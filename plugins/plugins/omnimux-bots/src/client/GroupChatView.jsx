@@ -17,6 +17,7 @@ import {
   activeSpeakersForRoom,
   EMPTY_ROOM_COMPOSER,
   approvalsForRoom,
+  delegationsForRoom,
   pausedWorksForRoom,
   resolveApprovalReason,
 } from './store.js'
@@ -379,6 +380,7 @@ export function GroupChatView({
   hooks,
   botsClient: botsClientProp,
   readCatalogs,
+  openSession,
   closeRoom,
   SessionProvider,
   renderSlot,
@@ -662,6 +664,7 @@ export function GroupChatView({
   const activeSpeakers = activeSpeakersForRoom(snapshot, room.id)
   const activeSpeakerIds = new Set(activeSpeakers.map(s => s.botId))
   const roomPaused = pausedWorksForRoom(snapshot, room.id)
+  const roomDelegations = delegationsForRoom(snapshot, room.id)
   const relayFailures = snapshot?.relayFailures?.filter(entry => entry.roomId === room.id) ?? []
   const sendFailure = failures[0]
   const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
@@ -1149,10 +1152,12 @@ export function GroupChatView({
       room={room}
       bots={bots}
       sections={sections}
+      delegations={roomDelegations}
       readOnly={readOnly}
       prefs={snapshot?.prefs}
       botsClient={botsClient}
       readCatalogs={readCatalogs}
+      openSession={openSession}
       t={t}
       onRoomDeleted={() => {
         const remaining = rooms.filter(r => r.id !== room.id)

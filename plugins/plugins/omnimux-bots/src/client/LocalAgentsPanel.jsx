@@ -14,6 +14,7 @@ import {
   InputField,
 } from 'dsh-ui-kit'
 import { IconAgentPresetOutlineRegular, IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { isImeComposing } from './a11y-helpers.js'
 import { errorKey } from './commands.jsx'
 
 const EMPTY_DATA = Object.freeze({
@@ -24,6 +25,8 @@ const EMPTY_DATA = Object.freeze({
   dirs: [],
   refreshedAt: null,
 })
+const EMPTY_SUB = () => () => {}
+const EMPTY_SNAP = Object.freeze({ readOnly: false, localAgents: EMPTY_DATA })
 
 function parseEnvLines(rawText) {
   const env = {}
@@ -56,9 +59,9 @@ function LocalAgentsPanelContent({
 
   const client = botsClient ?? hooks?.bots
   const snapshot = useSyncExternalStore(
-    client?.subscribe ?? (() => () => {}),
-    client?.getSnapshot ?? (() => ({ readOnly: false, localAgents: EMPTY_DATA })),
-    () => ({ readOnly: false, localAgents: EMPTY_DATA }),
+    client?.subscribe ?? EMPTY_SUB,
+    client?.getSnapshot ?? (() => EMPTY_SNAP),
+    () => EMPTY_SNAP,
   )
   const readOnly = readOnlyProp ?? (snapshot?.readOnly === true)
   const fallbackLocal = snapshot?.localAgents && typeof snapshot.localAgents === 'object'
@@ -72,13 +75,15 @@ function LocalAgentsPanelContent({
   const [errorDetail, setErrorDetail] = useState()
   const [showUnavailable, setShowUnavailable] = useState(false)
 
-  // Add isolated profile state
+  // Add isolated profile state (collapsed by default)
+  const [profileFormOpen, setProfileFormOpen] = useState(false)
   const [profBaseRoute, setProfBaseRoute] = useState('local-codex-cli')
   const [profName, setProfName] = useState('')
   const [profDir, setProfDir] = useState('')
   const [profEnvText, setProfEnvText] = useState('')
 
-  // Add custom ACP CLI state
+  // Add custom ACP CLI state (collapsed by default)
+  const [customFormOpen, setCustomFormOpen] = useState(false)
   const [customName, setCustomName] = useState('')
   const [customCommand, setCustomCommand] = useState('')
   const [customArgs, setCustomArgs] = useState('')
@@ -88,11 +93,20 @@ function LocalAgentsPanelContent({
 
   const envFieldId = useId()
   const mountedRef = useRef(true)
+  const openProfileBtnRef = useRef(null)
+  const openCustomBtnRef = useRef(null)
 
   useEffect(() => {
     mountedRef.current = true
     return () => { mountedRef.current = false }
   }, [])
+
+  useEffect(() => {
+    if (readOnly) {
+      setProfileFormOpen(false)
+      setCustomFormOpen(false)
+    }
+  }, [readOnly])
 
   useEffect(() => {
     if (!client || typeof client.readLocalAgents !== 'function') return
@@ -181,6 +195,17 @@ function LocalAgentsPanelContent({
       setProfName('')
       setProfDir('')
       setProfEnvText('')
+      setProfileFormOpen(false)
+    }
+  }
+
+  function closeProfileForm({ restoreFocus = false } = {}) {
+    setProfileFormOpen(false)
+    setProfName('')
+    setProfDir('')
+    setProfEnvText('')
+    if (restoreFocus) {
+      requestAnimationFrame(() => openProfileBtnRef.current?.focus?.())
     }
   }
 
@@ -196,6 +221,17 @@ function LocalAgentsPanelContent({
       setCustomName('')
       setCustomCommand('')
       setCustomArgs('')
+      setCustomFormOpen(false)
+    }
+  }
+
+  function closeCustomForm({ restoreFocus = false } = {}) {
+    setCustomFormOpen(false)
+    setCustomName('')
+    setCustomCommand('')
+    setCustomArgs('')
+    if (restoreFocus) {
+      requestAnimationFrame(() => openCustomBtnRef.current?.focus?.())
     }
   }
 
@@ -307,7 +343,21 @@ function LocalAgentsPanelContent({
           {' '}
           {labelText('localProfilesTitle', 'Isolated Profiles')}
         </span>
-        {profiles.length > 0 && <span className="omx-bot-section-count">{profiles.length}</span>}
+        <div className="omx-local-cli-toolbar">
+          {profiles.length > 0 && <span className="omx-bot-section-count">{profiles.length}</span>}
+          {!profileFormOpen && !readOnly && (
+            <Button
+              ref={openProfileBtnRef}
+              size="xs"
+              variant="outline"
+              leadingIcon={<IconPlusOutline16 size={12} />}
+              disabled={Boolean(busyKey)}
+              onClick={() => setProfileFormOpen(true)}
+            >
+              {labelText('localProfileOpenForm', 'New Profile')}
+            </Button>
+          )}
+        </div>
       </div>
 
       {profiles.length > 0 && (
@@ -346,63 +396,98 @@ function LocalAgentsPanelContent({
         </div>
       )}
 
-      <form className="omx-bot-form omx-local-agent-form" onSubmit={event => void handleAddProfile(event)}>
-        <div className="omx-bot-form-grid">
-          <div className="omx-bot-field">
-            <DropdownSelect
-              aria-label={labelText('localProfileEngine', 'CLI Engine')}
-              value={profBaseRoute}
-              options={profileBaseOptions}
+      {profileFormOpen && !readOnly && (
+        <form
+          className="omx-bot-form omx-local-agent-form"
+          onSubmit={event => void handleAddProfile(event)}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !isImeComposing(event)) {
+              event.preventDefault()
+              event.stopPropagation()
+              closeProfileForm({ restoreFocus: true })
+            }
+          }}
+        >
+          <div className="omx-bot-form-grid">
+            <div className="omx-bot-field">
+              <DropdownSelect
+                aria-label={labelText('localProfileEngine', 'CLI Engine')}
+                value={profBaseRoute}
+                options={profileBaseOptions}
+                disabled={readOnly || Boolean(busyKey)}
+                onChange={setProfBaseRoute}
+              />
+            </div>
+            <InputField
+              aria-label={labelText('localProfileName', 'Profile Name')}
+              placeholder={labelText('localProfileNamePlaceholder', 'Profile name (e.g. work)')}
+              value={profName}
+              maxLength={32}
               disabled={readOnly || Boolean(busyKey)}
-              onChange={setProfBaseRoute}
+              onChange={event => setProfName(event.target.value)}
             />
           </div>
           <InputField
-            aria-label={labelText('localProfileName', 'Profile Name')}
-            placeholder={labelText('localProfileNamePlaceholder', 'Profile name (e.g. work)')}
-            value={profName}
-            maxLength={32}
+            aria-label={labelText('localProfileDir', 'Config Directory')}
+            placeholder={labelText('localProfileDirPlaceholder', 'Optional isolated config path')}
+            value={profDir}
             disabled={readOnly || Boolean(busyKey)}
-            onChange={event => setProfName(event.target.value)}
+            onChange={event => setProfDir(event.target.value)}
           />
-        </div>
-        <InputField
-          aria-label={labelText('localProfileDir', 'Config Directory')}
-          placeholder={labelText('localProfileDirPlaceholder', 'Optional isolated config path')}
-          value={profDir}
-          disabled={readOnly || Boolean(busyKey)}
-          onChange={event => setProfDir(event.target.value)}
-        />
-        <div className="omx-bot-field">
-          <textarea
-            id={envFieldId}
-            aria-label={labelText('localProfileEnv', 'Environment Variables')}
-            placeholder={labelText('localProfileEnvPlaceholder', 'Optional KEY=VALUE lines')}
-            rows={2}
-            value={profEnvText}
-            disabled={readOnly || Boolean(busyKey)}
-            onChange={event => setProfEnvText(event.target.value)}
-          />
-        </div>
-        <div className="omx-bot-form-actions">
-          <Button
-            type="submit"
-            size="sm"
-            variant="outline"
-            leadingIcon={<IconPlusOutline16 size={13} />}
-            loading={busyKey === 'add-profile'}
-            disabled={readOnly || Boolean(busyKey) || !profName.trim()}
-          >
-            {labelText('localProfileAddBtn', 'Add Profile')}
-          </Button>
-        </div>
-      </form>
+          <div className="omx-bot-field">
+            <textarea
+              id={envFieldId}
+              aria-label={labelText('localProfileEnv', 'Environment Variables')}
+              placeholder={labelText('localProfileEnvPlaceholder', 'Optional KEY=VALUE lines')}
+              rows={2}
+              value={profEnvText}
+              disabled={readOnly || Boolean(busyKey)}
+              onChange={event => setProfEnvText(event.target.value)}
+            />
+          </div>
+          <div className="omx-bot-form-actions">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={busyKey === 'add-profile'}
+              onClick={() => closeProfileForm({ restoreFocus: true })}
+            >
+              {labelText('cancel', 'Cancel')}
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              leadingIcon={<IconPlusOutline16 size={13} />}
+              loading={busyKey === 'add-profile'}
+              disabled={readOnly || Boolean(busyKey) || !profName.trim()}
+            >
+              {labelText('localProfileAddBtn', 'Add Profile')}
+            </Button>
+          </div>
+        </form>
+      )}
 
       <Divider />
 
       <div className="omx-team-section-head">
         <span className="omx-task-section-title">{labelText('localCustomTitle', 'Custom ACP CLIs')}</span>
-        {customList.length > 0 && <span className="omx-bot-section-count">{customList.length}</span>}
+        <div className="omx-local-cli-toolbar">
+          {customList.length > 0 && <span className="omx-bot-section-count">{customList.length}</span>}
+          {!customFormOpen && !readOnly && (
+            <Button
+              ref={openCustomBtnRef}
+              size="xs"
+              variant="outline"
+              leadingIcon={<IconPlusOutline16 size={12} />}
+              disabled={Boolean(busyKey)}
+              onClick={() => setCustomFormOpen(true)}
+            >
+              {labelText('localCustomOpenForm', 'Add Custom CLI')}
+            </Button>
+          )}
+        </div>
       </div>
 
       {customList.length > 0 && (
@@ -430,44 +515,65 @@ function LocalAgentsPanelContent({
         </div>
       )}
 
-      <form className="omx-bot-form omx-local-agent-form" onSubmit={event => void handleAddCustom(event)}>
-        <div className="omx-bot-form-grid">
+      {customFormOpen && !readOnly && (
+        <form
+          className="omx-bot-form omx-local-agent-form"
+          onSubmit={event => void handleAddCustom(event)}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !isImeComposing(event)) {
+              event.preventDefault()
+              event.stopPropagation()
+              closeCustomForm({ restoreFocus: true })
+            }
+          }}
+        >
+          <div className="omx-bot-form-grid">
+            <InputField
+              aria-label={labelText('localCustomName', 'Agent Name')}
+              placeholder={labelText('localCustomNamePlaceholder', 'Display name')}
+              value={customName}
+              maxLength={40}
+              disabled={readOnly || Boolean(busyKey)}
+              onChange={event => setCustomName(event.target.value)}
+            />
+            <InputField
+              aria-label={labelText('localCustomCommand', 'Command')}
+              placeholder={labelText('localCustomCommandPlaceholder', 'Executable path or command')}
+              value={customCommand}
+              disabled={readOnly || Boolean(busyKey)}
+              onChange={event => setCustomCommand(event.target.value)}
+            />
+          </div>
           <InputField
-            aria-label={labelText('localCustomName', 'Agent Name')}
-            placeholder={labelText('localCustomNamePlaceholder', 'Display name')}
-            value={customName}
-            maxLength={40}
+            aria-label={labelText('localCustomArgs', 'Arguments')}
+            placeholder={labelText('localCustomArgsPlaceholder', 'Optional CLI arguments (e.g. --acp)')}
+            value={customArgs}
             disabled={readOnly || Boolean(busyKey)}
-            onChange={event => setCustomName(event.target.value)}
+            onChange={event => setCustomArgs(event.target.value)}
           />
-          <InputField
-            aria-label={labelText('localCustomCommand', 'Command')}
-            placeholder={labelText('localCustomCommandPlaceholder', 'Executable path or command')}
-            value={customCommand}
-            disabled={readOnly || Boolean(busyKey)}
-            onChange={event => setCustomCommand(event.target.value)}
-          />
-        </div>
-        <InputField
-          aria-label={labelText('localCustomArgs', 'Arguments')}
-          placeholder={labelText('localCustomArgsPlaceholder', 'Optional CLI arguments (e.g. --acp)')}
-          value={customArgs}
-          disabled={readOnly || Boolean(busyKey)}
-          onChange={event => setCustomArgs(event.target.value)}
-        />
-        <div className="omx-bot-form-actions">
-          <Button
-            type="submit"
-            size="sm"
-            variant="outline"
-            leadingIcon={<IconPlusOutline16 size={13} />}
-            loading={busyKey === 'add-custom'}
-            disabled={readOnly || Boolean(busyKey) || !customName.trim() || !customCommand.trim()}
-          >
-            {labelText('localCustomAddBtn', 'Add Custom CLI')}
-          </Button>
-        </div>
-      </form>
+          <div className="omx-bot-form-actions">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={busyKey === 'add-custom'}
+              onClick={() => closeCustomForm({ restoreFocus: true })}
+            >
+              {labelText('cancel', 'Cancel')}
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              leadingIcon={<IconPlusOutline16 size={13} />}
+              loading={busyKey === 'add-custom'}
+              disabled={readOnly || Boolean(busyKey) || !customName.trim() || !customCommand.trim()}
+            >
+              {labelText('localCustomAddBtn', 'Add Custom CLI')}
+            </Button>
+          </div>
+        </form>
+      )}
 
       <ConfirmModal
         open={Boolean(pendingDelete)}

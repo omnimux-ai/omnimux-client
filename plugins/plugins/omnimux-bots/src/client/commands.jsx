@@ -11,13 +11,13 @@ import {
   DEFAULT_BOT_COLORS,
   EFFORT_LEVELS,
   MAX_EXTRA_DIRS,
-  PERMISSION_PRESETS,
   SECTION_COLORS,
   SECTION_NAME_MAX,
 } from '../protocol.js'
 import { encodeAvatarShape, randomAvatarDna, resolveAvatarDna } from '../avatar.js'
 import { AvatarPicker } from './avatar-art.jsx'
 import { buildModelOptions } from './model-options.js'
+import { PermissionPicker } from './PermissionPicker.jsx'
 import { isNeverPermissionPreset } from './store.js'
 
 export function useBotCommand(run) {
@@ -257,31 +257,6 @@ export function BotFormModal({
     }
     return opts
   }, [catalogs.agentPresets, agentPreset, t])
-
-  const permissionOptions = useMemo(() => {
-    const raw = catalogs.permissions?.options?.length
-      ? catalogs.permissions.options
-      : PERMISSION_PRESETS.map(value => ({ value, name: value }))
-    const opts = [{ value: '', label: t('permissionDefault') }]
-    const seen = new Set([''])
-    for (const item of raw) {
-      if (!item?.value || seen.has(item.value)) continue
-      seen.add(item.value)
-      opts.push({
-        value: item.value,
-        label: item.name || item.value,
-        disabled: isPrivate && isNeverPermissionPreset(item),
-      })
-    }
-    if (permission && !seen.has(permission)) {
-      opts.push({
-        value: permission,
-        label: permission,
-        disabled: isPrivate && isNeverPermissionPreset(permission),
-      })
-    }
-    return opts
-  }, [catalogs.permissions, permission, isPrivate, t])
 
   const sectionOptions = useMemo(() => [
     { value: '', label: t('sectionNone') },
@@ -643,13 +618,17 @@ export function BotFormModal({
           </div>
           <div className="omx-bot-field">
             <label className="omx-bot-field-label" htmlFor={permissionField}>{t('permission')}</label>
-            <DropdownSelect
+            <PermissionPicker
               id={permissionField}
               aria-label={t('permission')}
               value={permission}
-              options={permissionOptions}
-              onChange={setPermission}
+              permissionsCatalog={catalogs.permissions}
+              includeDefault
+              showResolvedDefault={false}
+              disableNever={isPrivate}
               disabled={busy}
+              t={t}
+              onChange={setPermission}
             />
             {isPrivate && <span className="omx-bot-caption">{t('privacyPermissionHint')}</span>}
           </div>
@@ -1056,23 +1035,6 @@ export function GroupFormModal({
     { value: 'admin', label: t('replyModeAdmin') },
   ], [t])
 
-  const permissionOptions = useMemo(() => {
-    const raw = catalogs.permissions?.options?.length
-      ? catalogs.permissions.options
-      : PERMISSION_PRESETS.map(value => ({ value, name: value }))
-    const opts = [{ value: '', label: t('permissionDefault') }]
-    const seen = new Set([''])
-    for (const item of raw) {
-      if (!item?.value || seen.has(item.value)) continue
-      seen.add(item.value)
-      opts.push({ value: item.value, label: item.name || item.value })
-    }
-    if (permission && !seen.has(permission)) {
-      opts.push({ value: permission, label: permission })
-    }
-    return opts
-  }, [catalogs.permissions, permission, t])
-
   const sectionOptions = useMemo(() => [
     { value: '', label: t('sectionNone') },
     ...[...(sections ?? [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map(sec => ({
@@ -1194,13 +1156,16 @@ export function GroupFormModal({
         </div>
         <div className="omx-bot-field">
           <label className="omx-bot-field-label" htmlFor={permissionField}>{t('permission')}</label>
-          <DropdownSelect
+          <PermissionPicker
             id={permissionField}
             aria-label={t('permission')}
             value={permission}
-            options={permissionOptions}
-            onChange={setPermission}
+            permissionsCatalog={catalogs.permissions}
+            includeDefault
+            showResolvedDefault={false}
             disabled={busy}
+            t={t}
+            onChange={setPermission}
           />
         </div>
         <div className="omx-bot-field">

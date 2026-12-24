@@ -1305,7 +1305,7 @@ test('BotFormModal Edit mode and BotInspector Settings clear permission via Foll
   await h.act(async () => { settingsPermTrigger.click() })
   await h.flush()
   const askItem = [...h.dom.window.document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] button')]
-    .find(el => el.textContent.trim() === 'Ask')
+    .find(el => (el.querySelector('.omx-perm-item-name')?.textContent ?? el.textContent).trim() === 'Ask')
   assert.ok(askItem)
   await h.act(async () => { askItem.click() })
   await h.flush()
@@ -4133,7 +4133,11 @@ test('M6 LocalAgentsPanel, plugins.detail.section subject guard, TeamSettingsDia
   await h.act(async () => { refreshBtn.click() })
   await h.waitFor(() => h.requests.some(r => r.path === '/omnimux/bots/local-agents/refresh' && r.method === 'POST'))
 
-  // Add and retire an Isolated Profile (with ConfirmModal)
+  // Add and retire an Isolated Profile (progressive disclosure form + ConfirmModal)
+  const openProfFormBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.includes('新建 Profile'))
+  assert.ok(openProfFormBtn)
+  await h.act(async () => { openProfFormBtn.click() })
+  await h.flush()
   const profNameInput = dialog.querySelector('input[aria-label="Profile 名称"]')
   assert.ok(profNameInput)
   const setInputValue = (el, value) => {
@@ -4143,18 +4147,22 @@ test('M6 LocalAgentsPanel, plugins.detail.section subject guard, TeamSettingsDia
     el.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
   }
   await h.act(async () => { setInputValue(profNameInput, 'WorkProfile') })
-  const addProfBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.includes('新建 Profile'))
+  const addProfBtn = [...dialog.querySelectorAll('button[type="submit"]')].find(b => b.textContent.includes('新建 Profile'))
   await h.act(async () => { addProfBtn.click() })
   await h.waitFor(() => dialog.textContent.includes('local-codex-cli@workprofile'))
 
-  // Add and remove Custom ACP CLI (with ConfirmModal)
+  // Add and remove Custom ACP CLI (progressive disclosure form + ConfirmModal)
+  const openCustomFormBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.includes('添加自定义 CLI'))
+  assert.ok(openCustomFormBtn)
+  await h.act(async () => { openCustomFormBtn.click() })
+  await h.flush()
   const customNameInput = dialog.querySelector('input[aria-label="显示名称"]')
   const customCmdInput = dialog.querySelector('input[aria-label="可执行命令"]')
   await h.act(async () => {
     setInputValue(customNameInput, 'MyACP')
     setInputValue(customCmdInput, 'my-acp-bin')
   })
-  const addCustomBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.includes('添加自定义 CLI'))
+  const addCustomBtn = [...dialog.querySelectorAll('button[type="submit"]')].find(b => b.textContent.includes('添加自定义 CLI'))
   await h.act(async () => { addCustomBtn.click() })
   await h.waitFor(() => dialog.textContent.includes('MyACP'))
   assert.equal(h.dom.window.document.body.textContent.includes('\u00b7'), false)

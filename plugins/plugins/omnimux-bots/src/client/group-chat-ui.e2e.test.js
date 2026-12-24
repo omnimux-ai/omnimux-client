@@ -787,9 +787,16 @@ test('GroupChatView, MentionInput, approvals/pauses, live streaming, and all 4 G
   await h.flush()
   assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/goal' && r.body?.action === 'pause'))
 
-  const saveSettingsBtn = [...stage.querySelectorAll('.omx-room-drawer button')].find(b => b.textContent.trim() === '保存')
-  assert.ok(saveSettingsBtn)
-  await h.act(async () => { saveSettingsBtn.click() })
+  // Live auto-save PATCH on reply mode change (bottom Save button removed in Wave 2)
+  assert.equal([...stage.querySelectorAll('.omx-room-drawer button')].find(b => b.textContent.trim() === '保存'), undefined)
+  const replyModeTrigger = stage.querySelector('.omx-room-drawer [aria-label="回复策略"]')
+  assert.ok(replyModeTrigger)
+  await h.act(async () => { replyModeTrigger.click() })
+  await h.flush()
+  const adminReplyOpt = [...h.dom.window.document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] button')]
+    .find(el => el.textContent.includes('管理员先答'))
+  assert.ok(adminReplyOpt)
+  await h.act(async () => { adminReplyOpt.click() })
   await h.flush()
   assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1' && r.method === 'PATCH'))
 
@@ -809,6 +816,11 @@ test('GroupChatView, MentionInput, approvals/pauses, live streaming, and all 4 G
   const cancelTaskBtn = [...stage.querySelectorAll('.omx-room-drawer button')].find(b => b.textContent.trim() === '取消任务')
   assert.ok(cancelTaskBtn)
   await h.act(async () => { cancelTaskBtn.click() })
+  await h.flush()
+  assert.equal(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/tasks' && r.body?.action === 'cancel'), false)
+  const confirmCancelBtn = [...stage.querySelectorAll('.omx-room-drawer button')].find(b => b.textContent.trim() === '确认取消')
+  assert.ok(confirmCancelBtn)
+  await h.act(async () => { confirmCancelBtn.click() })
   await h.flush()
   assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/tasks' && r.body?.action === 'cancel' && r.body?.id === 'gt-1' && r.body?.bot === 'bot-visual'))
 
@@ -1416,10 +1428,14 @@ test('GroupDrawer and GroupFormModal normalize room.permission "default" to perm
   assert.match(permDropdown.textContent, /跟随默认权限/)
   assert.equal(/\bdefault\b/i.test(permDropdown.textContent), false)
 
-  // Save settings without changing permission -> still sends permission: null
-  const saveBtn = [...drawerSheet.querySelectorAll('button')].find(b => b.textContent.trim() === '保存')
-  assert.ok(saveBtn)
-  await h.act(async () => { saveBtn.click() })
+  // Re-select Follow default in PermissionPicker -> auto-saves PATCH with permission: null (bottom Save button removed in Wave 2)
+  assert.equal([...drawerSheet.querySelectorAll('button')].find(b => b.textContent.trim() === '保存'), undefined)
+  await h.act(async () => { permDropdown.click() })
+  await h.flush()
+  const followDefaultItem = [...h.dom.window.document.querySelectorAll('.omx-perm-menu [role="menuitem"]')]
+    .find(el => el.getAttribute('data-value') === '')
+  assert.ok(followDefaultItem)
+  await h.act(async () => { followDefaultItem.click() })
   await h.flush()
   const patchReq = h.requests.find(r => r.path === '/omnimux/bots/groups/room-1' && r.method === 'PATCH')
   assert.ok(patchReq)

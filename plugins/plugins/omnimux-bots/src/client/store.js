@@ -980,6 +980,82 @@ export function pausedWorksForRoom(snapshot, roomId) {
   return list.filter(w => w.roomId === roomId)
 }
 
+function isPrivateDelegation(item) {
+  return item?.visibility === 'private' || item?.privacyScoped === true
+}
+
+/**
+ * Merges active, paused, and recently stopped delegation records belonging to `roomId`,
+ * strictly excluding private/privacy-scoped entries and deduplicating in favor of live states.
+ */
+export function delegationsForRoom(snapshot, roomId) {
+  if (!roomId) return empty
+  const byId = new Map()
+  const upsert = (entry, priority) => {
+    if (!entry || entry.roomId !== roomId) return
+    const key = entry.workId ?? entry.id
+    if (!key) return
+    if (isPrivateDelegation(entry)) {
+      byId.delete(key)
+      return
+    }
+    const existing = byId.get(key)
+    if (!existing || priority >= existing.priority) {
+      const prev = existing?.item ?? {}
+      byId.set(key, {
+        priority,
+        item: {
+          ...prev,
+          ...entry,
+          workId: key,
+          fromBotId: entry.fromBotId ?? entry.from ?? prev.fromBotId ?? null,
+          toBotId: entry.toBotId ?? entry.to ?? prev.toBotId ?? null,
+          title: entry.title ?? entry.goal ?? prev.title ?? '',
+          createdAt: entry.createdAt ?? prev.createdAt,
+          endedAt: entry.endedAt ?? prev.endedAt,
+          updatedAt: entry.updatedAt ?? entry.at ?? entry.endedAt ?? prev.updatedAt ?? 0,
+        },
+      })
+    }
+  }
+  for (const w of (Array.isArray(snapshot?.recentStoppedWorks) ? snapshot.recentStoppedWorks : empty)) {
+    upsert({ ...w, status: w.status ?? 'stopped', stage: 'stopped' }, 1)
+  }
+  for (const w of (Array.isArray(snapshot?.works) ? snapshot.works : empty)) {
+    upsert({ ...w, stage: 'active' }, 2)
+  }
+  for (const p of (Array.isArray(snapshot?.pausedWorks) ? snapshot.pausedWorks : empty)) {
+    upsert({
+      workId: p.id,
+      ref: p.ref ?? null,
+      roomId: p.roomId,
+      visibility: p.visibility,
+      privacyScoped: p.privacyScoped,
+      fromBotId: p.from ?? null,
+      fromName: p.fromName ?? null,
+      toBotId: p.to ?? null,
+      toName: p.toName ?? null,
+      sessionId: p.sessionId ?? null,
+      status: 'paused',
+      pauseReason: p.reason,
+      title: p.goal ?? '',
+      updatedAt: p.at ?? 0,
+      stage: 'paused',
+    }, 3)
+  }
+  if (byId.size === 0) return empty
+  const isSettled = item => item.stage === 'stopped' || item.status === 'stopped' || item.status === 'done' || item.status === 'failed'
+  return [...byId.values()]
+    .map(entry => entry.item)
+    .sort((a, b) => {
+      const settledDiff = Number(isSettled(a)) - Number(isSettled(b))
+      if (settledDiff !== 0) return settledDiff
+      const tsA = a.endedAt ?? a.updatedAt ?? a.createdAt ?? 0
+      const tsB = b.endedAt ?? b.updatedAt ?? b.createdAt ?? 0
+      return tsB - tsA
+    })
+}
+
 export function activeSpeakersForRoom(snapshot, roomId, liveMap) {
   if (!roomId) return empty
   const row = Array.isArray(snapshot?.roomRows) ? snapshot.roomRows.find(r => r.id === roomId) : undefined

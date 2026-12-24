@@ -21,7 +21,7 @@ const SECTION_COLOR_OPTIONS = Object.freeze([
   ...SECTION_COLORS.map(id => ({ id, key: SECTION_COLOR_KEYS[id] ?? id })),
 ])
 
-function clampMenuPosition(x, y, width = 216, height = 280) {
+function clampMenuPosition(x, y, width = 244, height = 280) {
   const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
   const safeW = Math.min(width, Math.max(160, vw - 16))
@@ -32,7 +32,7 @@ function clampMenuPosition(x, y, width = 216, height = 280) {
   }
 }
 
-function computeSubmenuPosition(anchorEl, subWidth = 196, subHeight = 220) {
+function computeSubmenuPosition(anchorEl, subWidth = 244, subHeight = 220) {
   const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
   const rect = anchorEl?.getBoundingClientRect?.()
@@ -93,7 +93,7 @@ export function SidebarContextMenu({
     setPos(clampMenuPosition(
       menu.x,
       menu.y,
-      rect?.width > 0 ? rect.width : 216,
+      rect?.width > 0 ? rect.width : 244,
       rect?.height > 0 ? rect.height : 280,
     ))
   }, [menu?.kind, menu?.id, menu?.x, menu?.y, sections.length])
@@ -103,7 +103,7 @@ export function SidebarContextMenu({
     const rect = submenuRef.current?.getBoundingClientRect?.()
     setSubPos(computeSubmenuPosition(
       moveTriggerRef.current,
-      rect?.width > 0 ? rect.width : 196,
+      rect?.width > 0 ? rect.width : 244,
       rect?.height > 0 ? rect.height : 220,
     ))
   }, [submenuOpen, sections.length])
@@ -164,6 +164,10 @@ export function SidebarContextMenu({
   function handleMenuKeyDown(event) {
     if (event.key === 'ArrowRight' && !readOnly && moveTriggerRef.current && document.activeElement === moveTriggerRef.current) {
       event.preventDefault()
+      if (submenuOpen && submenuRef.current) {
+        focusFirstFocusable(submenuRef.current)
+        return
+      }
       submenuFocusRequestedRef.current = true
       setSubmenuOpen(true)
       return
@@ -234,7 +238,7 @@ export function SidebarContextMenu({
               variant="ghost"
               role="menuitem"
               aria-haspopup="menu"
-              aria-expanded={submenuOpen}
+              aria-expanded={showSubmenu}
               className="omx-bot-ctx-item"
               disabled={readOnly}
               onMouseEnter={() => {
@@ -342,7 +346,7 @@ export function SidebarContextMenu({
               variant="ghost"
               role="menuitem"
               aria-haspopup="menu"
-              aria-expanded={submenuOpen}
+              aria-expanded={showSubmenu}
               className="omx-bot-ctx-item"
               disabled={readOnly}
               onMouseEnter={() => {
