@@ -210,12 +210,32 @@ maybe('live: video_clean_region handles imageUrl -> .jpg output with previewDest
   assert.equal(isLosslessJson(res), true)
 })
 
-test('stems_engine.py passes AST syntax check without writing __pycache__', () => {
+maybe('live: video_clean_region cleans 4x4 edge box with boxblur chromaR=0 without crashing FFmpeg', async () => {
+  const outPath = join(dir, 'cleaned-4x4.mp4')
+  const res = await run('video_clean_region', {
+    videoUrl: fixtureOverlay,
+    regions: [{ bbox: [0.0, 0.0, 0.012, 0.02], kind: 'corner_badge' }],
+    padFraction: 0,
+    method: 'blur',
+    keepAudio: false,
+  }, outPath)
+  assert.ok((await stat(outPath)).size > 500)
+  assert.equal(res.result.cleanedRegions[0].method, 'blur')
+  assert.ok(res.result.cleanedRegions[0].w <= 5 && res.result.cleanedRegions[0].h <= 5)
+  assert.equal(isLosslessJson(res), true)
+})
+
+test('stems_engine.py passes AST syntax and --help checks without writing __pycache__', (t) => {
   const scriptPath = fileURLToPath(new URL('../scripts/stems_engine.py', import.meta.url))
   try {
     execFileSync('python3', ['-B', '-c', 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read(), filename=sys.argv[1])', scriptPath], { stdio: 'pipe' })
+    const helpOut = execFileSync('python3', ['-B', scriptPath, '--help'], { encoding: 'utf8', stdio: 'pipe' })
+    assert.match(helpOut, /--ffmpeg/)
   } catch (err) {
-    if (err && err.code === 'ENOENT') return
+    if (err && err.code === 'ENOENT') {
+      t.skip('python3 not available in environment')
+      return
+    }
     throw err
   }
 })

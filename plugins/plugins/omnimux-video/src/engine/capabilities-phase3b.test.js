@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { VideoError } from '../errors.js'
@@ -72,6 +72,20 @@ test('python-runtime: separate resolver instances maintain isolated caches and e
   const errB = await invalid(b.selectPython({ configured: '/bad/py', runProbe: async () => { throw new Error("No module named 'mod_b'") } }))
   assert.equal(errB.code, 'engine-b-missing')
   assert.match(errB.message, /configured python/)
+
+  // Non-VideoError abort with signal.aborted === true must propagate rather than falling through to uv.
+  const ac = new AbortController()
+  ac.abort()
+  let uvCalled = false
+  await assert.rejects(
+    () => b.resolveRuntime({
+      runProbe: async () => { throw new Error('aborted') },
+      runUvProbe: async () => { uvCalled = true },
+      signal: ac.signal,
+    }),
+    /aborted/i,
+  )
+  assert.equal(uvCalled, false)
 })
 
 // ---------------------------------------------------------------------------
@@ -84,6 +98,7 @@ test('clean-region: validate enforces XOR videoUrl/imageUrl, bounds, and safe pr
   assert.throws(() => cleanRegion.validate({ imageUrl: '/b.png', regions: 'auto' }), VideoError)
   assert.throws(() => cleanRegion.validate({ videoUrl: '/a.mp4', regions: [] }), VideoError)
   assert.throws(() => cleanRegion.validate({ videoUrl: '/a.mp4', regions: [{ bbox: [0.8, 0.1, 0.5, 0.2] }] }), VideoError)
+  assert.throws(() => cleanRegion.validate({ videoUrl: '/a.mp4', regions: [{ bbox: [1.0, 0.1, 0.001, 0.2] }] }), VideoError)
   assert.throws(() => cleanRegion.validate({ videoUrl: '/a.mp4', previewDest: 'file:///tmp/p.jpg' }), VideoError)
   assert.throws(() => cleanRegion.validate({ videoUrl: '/a.mp4', previewDest: '-bad.jpg' }), VideoError)
   assert.throws(() => cleanRegion.validate({ videoUrl: '/a.mp4', previewDest: 'rel/p.jpg' }), VideoError)
@@ -145,6 +160,15 @@ test('clean-region: previewDest collision rejected and preview failure unlinks c
     )
     assert.ok(out.result.degraded.includes('preview-render-failed'))
     assert.equal(out.result.previewPath, undefined)
+    await assert.rejects(() => stat(previewPath), { code: 'ENOENT' })
+
+    // previewDest equal to sourcePath must be rejected before spawning FFmpeg.
+    const srcErr = await invalid(cleanRegion.execute(
+      { videoUrl: dest, regions: [{ bbox: [0.2, 0.2, 0.2, 0.1] }], previewDest: dest },
+      { dest: join(dir, 'other.mp4'), tmpDir: dir, addFile() {}, runFprobe: async () => '{}', runFfmpeg: async () => {} },
+    ))
+    assert.equal(srcErr.code, 'video-invalid-input')
+    assert.match(srcErr.message, /source input/)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

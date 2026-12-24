@@ -352,6 +352,9 @@ async function renderPreviewSheet(firstFrames, labels, destPath, srcW, srcH, ctx
 async function runPrepare(input, ctx) {
   const sourcePath = await resolveInputPath(input.videoUrl, 'drive-prep-input', ctx)
   const stream = await probeVideoStream(sourcePath, ctx)
+  if (!stream.width || !stream.height) {
+    throw new VideoError('video-invalid-input', 'video_drive_prep prepare requires a valid video stream')
+  }
   const srcDur = stream.duration > 0 ? stream.duration : 1
   const startSec = input?.startSeconds !== undefined && input?.startSeconds !== null ? Number(input.startSeconds) : 0
   const endSec = input?.endSeconds !== undefined && input?.endSeconds !== null
@@ -371,7 +374,7 @@ async function runPrepare(input, ctx) {
       videoUrl: sourcePath,
       regions: regionsMode,
       method: input?.cleanMethod ?? 'auto',
-      keepAudio: stream.hasAudio,
+      keepAudio: false,
     }, { ...ctx, dest: cleanedPath, addFile() {} })
     activeVideo = cleanedPath
     cleanedRegions = cleanOut?.result?.cleanedRegions || []
@@ -427,6 +430,7 @@ async function runPrepare(input, ctx) {
 
   const curve = computeMaskedMotionCurve(grayFrames, curveW, curveH, curveFps, normMaskBoxes, {
     startSeconds: startSec,
+    timePadSeconds: 0,
   })
   const limits = {
     min: Number(input?.minSegmentSeconds ?? 2.5),
@@ -677,7 +681,11 @@ async function runJoin(input, ctx) {
       const sb = input.shotBoundaries[i]
       const shotIndex = sb.index ?? (i + 1)
       const shotStart = Number(sb.start)
-      const shotDur = round3(Math.max(0.05, Number(sb.end) - shotStart))
+      if (shotStart >= cursor) {
+        throw new VideoError('video-invalid-input', `shotBoundaries[${i}].start (${shotStart}) exceeds joined duration (${round3(cursor)})`)
+      }
+      const shotEnd = Math.min(cursor, Number(sb.end))
+      const shotDur = round3(Math.max(0.05, shotEnd - shotStart))
       const shotPath = join(ctx.dest, `shot-${String(shotIndex).padStart(3, '0')}.mp4`)
       ctx.addFile(shotPath)
       const shotArgs = [
@@ -693,7 +701,7 @@ async function runJoin(input, ctx) {
       shots.push({
         index: shotIndex,
         startSeconds: round3(shotStart),
-        endSeconds: round3(Number(sb.end)),
+        endSeconds: round3(shotEnd),
         durationSeconds: shotDur,
         path: shotPath,
       })

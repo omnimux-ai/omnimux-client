@@ -38,7 +38,7 @@ Phase 3A（#1156 / #1159）已落地容器取证、确定性画面/节奏/叠加
 - 固定版本：80deb2b46c09242aa3bf20fcd2ba65beb84c0345
 - 证据引用：https://github.com/JuneYaooo/rea-video/blob/80deb2b46c09242aa3bf20fcd2ba65beb84c0345/rea_video/drive.py 、https://github.com/JuneYaooo/rea-video/blob/80deb2b46c09242aa3bf20fcd2ba65beb84c0345/rea_video/stems.py 、https://github.com/JuneYaooo/rea-video/blob/80deb2b46c09242aa3bf20fcd2ba65beb84c0345/rea_video/audio.py 、https://github.com/JuneYaooo/rea-video/blob/80deb2b46c09242aa3bf20fcd2ba65beb84c0345/rea_video/sound_source.py
 - 证据等级：source-read
-- 许可证核验：Apache-2.0；仅借鉴叠加框掩码平滑运动曲线与低谷切点算法、UVR-MDX-NET 分块推理参数与 SHA-256 原子下载机制、HPSS/BPM/色度/24 频段底噪跳变与音轨来源概率框架。全部 JS/Python 实现均为 OmniMux 原创编写；`UVR-MDX-NET-Inst_HQ_3.onnx` 权重不在本仓分发，仅按需下载至用户缓存并写入 `NOTICE` 说明来源与哈希。
+- 许可证核验：Apache-2.0；仅借鉴叠加框掩码平滑运动曲线与低谷切点算法、UVR-MDX-NET 分块推理参数与 SHA-256 原子下载机制、HPSS/BPM/色度/24 频段底噪跳变与音轨来源概率框架。全部 JS/Python 实现均为 OmniMux 原创编写；`UVR-MDX-NET-Inst_HQ_3.onnx` 权重不在本仓分发，仅按需下载至用户缓存并写入 `README.md` 说明来源与哈希（`plugins/plugins/omnimux-video/NOTICE` 保持与 `plugins/NOTICE` 逐字节一致以符合仓内许可一致性门禁）。
 - 借鉴点：掩码剔除常驻字幕区后计算 12fps 运动能量低谷与拍点对齐切分；`delogo` 边界内缩与越界 `boxblur` 回退；`UVR-MDX-NET-Inst_HQ_3.onnx` 参数（`N_FFT=6144, HOP=1024, DIM_F=3072, DIM_T=256, COMPENSATE=1.022, SR=44100`）；HPSS 谐波/打击分离、音节调制 3-8Hz 人声检测、`sustainedNoteRatio`/`chorusRepeatShare` 区分唱/说、`steadyTone` 单音抑噪、24 频段 p15 底噪跳变、`unconfirmed` 保留 Suno vs 曲库器乐不确定性。
 - 不采用及原因：不把 `join` 缺失段落静默替换为原片画面（违反 OmniMux 复刻真实性红线）；不将 Python/OpenCV/librosa/scipy/WhisperX 设为基线必装依赖；不内置或随包分发上游 ONNX 权重文件。
 - 反面样本或已知限制：纯 JS 音频取证在强混音（人声+BGM）中对轻音效召回有限，结果须标记低置信度并由上层 VLM 复核清单；`UVR-MDX-NET-Inst_HQ_3.onnx` 首次运行需约 67 MB 网络下载，无网络且无本地缓存时按可控错误码显式失败。
@@ -67,7 +67,7 @@ Phase 3A（#1156 / #1159）已落地容器取证、确定性画面/节奏/叠加
 
 - 推翻条件：任一新增能力返回值非无损 JSON、未拦截 SSRF/非法协议、`join` 在缺段时仍产片或混入原片、`depth.js` 既有导出或测试回归、`omnimux-video` 超出 `8644.9` 工具字符上限，或 `probe.js` `"veo el mar"` / 不等亮度 1 帧白闪仍误判。
 - 最小实验：单测（`audio-math-phase3b.test.js`、`capabilities-phase3b.test.js`、`capabilities.test.js`、`job-security.test.js`）、真实 FFmpeg 端到端测试（`ffmpeg-phase3b.live.test.js`）以及全套仓库静态与契约门禁。
-- 原创与许可证声明：本任务新增与修改的源码、测试与文档均为 OmniMux 原创实现，仅参考 Apache-2.0 项目公开的算法与参数设计；第三方运行期按需下载模型来源及未显式附带 LICENSE 的情况已在 `plugins/plugins/omnimux-video/NOTICE` 显式记录。
+- 原创与许可证声明：本任务新增与修改的源码、测试与文档均为 OmniMux 原创实现，仅参考 Apache-2.0 项目公开的算法与参数设计；第三方运行期按需下载模型来源及未显式附带 LICENSE 的情况已在 `plugins/plugins/omnimux-video/README.md` 显式记录（`NOTICE` 与根 `plugins/NOTICE` 保持逐字节一致）。
 
 ## 涉及文件与验收清单
 
@@ -85,7 +85,6 @@ Phase 3A（#1156 / #1159）已落地容器取证、确定性画面/节奏/叠加
 - `plugins/plugins/omnimux-video/src/engine/capabilities/registry.js`
 - `plugins/plugins/omnimux-video/src/index.js`
 - `plugins/plugins/omnimux-video/README.md`
-- `plugins/plugins/omnimux-video/NOTICE`
 - `plugins/scripts/verify-skill-hygiene.mjs`
 - `plugins/docs/contracts/plugin-agent-tools-inventory.md`
 - `plugins/plugins/omnimux-video/src/engine/capabilities.test.js`

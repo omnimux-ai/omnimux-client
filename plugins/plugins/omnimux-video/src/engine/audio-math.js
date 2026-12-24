@@ -515,6 +515,7 @@ export function analyzeAudioPcm(samples, sampleRate, opts = {}) {
       voice: {
         present: false,
         style: 'none',
+        reliability: 'high',
         coverageRatio: 0,
         syllableModRatio: 0,
         sustainedNoteRatio: 0,
@@ -652,7 +653,7 @@ export function analyzeAudioPcm(samples, sampleRate, opts = {}) {
   const harmonicRatio = hEnergySum / totalHpE
   const percussiveRatio = pEnergySum / totalHpE
 
-  // Syllable modulation (3-8 Hz) on speech-band envelope
+  // Syllable modulation (2.5-8 Hz) on speech-band envelope
   const envRate = 1 / frameDt
   const modN = nextPow2(Math.max(16, T))
   const envRe = new Float64Array(modN)
@@ -666,13 +667,17 @@ export function analyzeAudioPcm(samples, sampleRate, opts = {}) {
     const hz = (k * envRate) / modN
     const e = envRe[k] * envRe[k] + envIm[k] * envIm[k]
     if (hz >= 0.5 && hz <= 16) modTotal += e
-    if (hz >= 3.0 && hz <= 8.0) modSpeech += e
+    if (hz >= 2.5 && hz <= 8.0) modSpeech += e
   }
   const syllableModRatio = modTotal > 1e-12 ? modSpeech / modTotal : 0
 
-  // Active speech frame gating (use upper percentile only so pause-free singing keeps voiced frames).
+  // Active speech frame gating with adaptive p15 floor subtraction so pauses over steady BGM drop out.
+  const spP15 = percentile(speechEnv, 15)
   const spP85 = percentile(speechEnv, 85)
-  const spThr = Math.max(spP85 * 0.22, 1e-3)
+  const hasContrast = spP85 >= Math.max(spP15 * 1.5, 1e-3)
+  const spThr = hasContrast
+    ? Math.max(spP15 + (spP85 - spP15) * 0.28, 1e-3)
+    : Math.max(spP85 * 0.35, 1e-3)
   const voicedFlags = Array.from({ length: T }, (_, t) => (
     !steadyTone && speechEnv[t] > spThr && rmsDbFromLinear(frameRms[t]) > -42
   ))
@@ -684,7 +689,14 @@ export function analyzeAudioPcm(samples, sampleRate, opts = {}) {
     f0Series[t] = f0
     if (f0 > 0) f0Values.push(f0)
   }
-  const voicePresent = !steadyTone && f0Values.length >= Math.max(3, Math.floor(T * 0.08)) && syllableModRatio >= 0.30
+
+  // Beat tracking computed before voicePresent so strictly percussive periodic chord pulses are excluded.
+  const beatInfo = steadyTone || percussiveRatio < 0.02
+    ? { bpm: null, halfTimeBpm: null, doubleTimeBpm: null, beatStrength: 0, beats: [] }
+    : detectBeatGrid(onset, frameDt)
+
+  const rhythmicPulseOnly = beatInfo.beatStrength > 0.72 && harmonicRatio < 0.40
+  const voicePresent = !steadyTone && !rhythmicPulseOnly && f0Values.length >= Math.max(3, Math.floor(T * 0.08)) && syllableModRatio >= 0.28
   const voiceSegments = voicePresent ? buildVoiceSegments(voicedFlags, frameDt) : []
   const voiceCoverage = voiceSegments.reduce((s, seg) => s + (seg.end - seg.start), 0) / Math.max(0.01, duration)
 
@@ -754,11 +766,6 @@ export function analyzeAudioPcm(samples, sampleRate, opts = {}) {
       : chorusRepeatShare > 0.10
         ? 'rap_or_rhythmic'
         : 'speech'
-
-  // Beat tracking & BGM presence
-  const beatInfo = steadyTone || percussiveRatio < 0.02
-    ? { bpm: null, halfTimeBpm: null, doubleTimeBpm: null, beatStrength: 0, beats: [] }
-    : detectBeatGrid(onset, frameDt)
 
   let nonVoiceFrames = 0
   let nonVoiceHarmSum = 0
@@ -921,6 +928,10 @@ export function analyzeAudioPcm(samples, sampleRate, opts = {}) {
     voice: {
       present: voicePresent,
       style: voiceStyle,
+      reliability: musicPresent ? 'medium' : 'high',
+      ...(musicPresent ? {
+        caveat: 'Raw mixdown heuristics may confuse rhythmic pitched BGM with voice; run audio_stems and re-analyze vocals.wav for reliable voice/style classification.',
+      } : {}),
       coverageRatio: round3(clamp(voiceCoverage, 0, 1)),
       syllableModRatio: round3(syllableModRatio),
       sustainedNoteRatio: round3(sustainedNoteRatio),

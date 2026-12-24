@@ -69,19 +69,44 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+MAX_MODEL_BYTES = 256 * 1024 * 1024
+DOWNLOAD_TIMEOUT_SECONDS = 60
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlparse(newurl)
+        allow_http = os.environ.get("OMNIMUX_STEMS_ALLOW_HTTP") == "1"
+        if parsed.scheme != "https" and not (allow_http and parsed.scheme == "http"):
+            raise ValueError(f"blocked model redirect to unsupported scheme: {parsed.scheme!r}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def ensure_model(model_path: Path, model_url: str, expected_sha256: str = MODEL_SHA256, force: bool = False) -> Path:
     if not force and model_path.is_file() and sha256_file(model_path) == expected_sha256:
         return model_path
 
     parsed = urllib.parse.urlparse(model_url)
-    if parsed.scheme not in ("https", "http"):
-        raise ValueError(f"unsupported model URL scheme: {parsed.scheme!r}")
+    allow_http = os.environ.get("OMNIMUX_STEMS_ALLOW_HTTP") == "1"
+    if parsed.scheme != "https" and not (allow_http and parsed.scheme == "http"):
+        raise ValueError(f"unsupported model URL scheme (https required): {parsed.scheme!r}")
 
     model_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = model_path.with_name(f"{model_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.part")
     try:
         print(f"[INFO] Downloading {model_path.name} from {model_url}", file=sys.stderr)
-        urllib.request.urlretrieve(model_url, str(tmp_path))
+        opener = urllib.request.build_opener(_SafeRedirectHandler())
+        with opener.open(model_url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as resp:
+            downloaded = 0
+            with tmp_path.open("wb") as out_fh:
+                while True:
+                    chunk = resp.read(64 * 1024)
+                    if not chunk:
+                        break
+                    downloaded += len(chunk)
+                    if downloaded > MAX_MODEL_BYTES:
+                        raise RuntimeError(f"model download exceeded {MAX_MODEL_BYTES} byte limit")
+                    out_fh.write(chunk)
         digest = sha256_file(tmp_path)
         if digest != expected_sha256:
             raise RuntimeError(

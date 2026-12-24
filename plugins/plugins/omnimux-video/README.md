@@ -115,8 +115,20 @@ Config.video = {
 
 - 环境变量 `OMNIMUX_VIDEO_FFMPEG_PATH` 非空则覆盖 `Config.video.ffmpegPath`。
 - 环境变量 `OMNIMUX_VIDEO_PYTHON_PATH` / `OMNIMUX_VIDEO_MODELS_DIR` 覆盖 python / 深度模型目录。
-- 环境变量 `OMNIMUX_STEMS_MODELS_DIR` / `OMNIMUX_STEMS_MODEL_URL` 覆盖 `audio_stems` 的 ONNX 模型缓存目录与下载源（仍强制校验 SHA-256，权重不随包分发，详见 [NOTICE](NOTICE)）。
+- 环境变量 `OMNIMUX_STEMS_MODELS_DIR` / `OMNIMUX_STEMS_MODEL_URL` 覆盖 `audio_stems` 的 ONNX 模型缓存目录与下载源（默认仅允许 `https://`，仍强制校验 SHA-256；权重不随包分发，详见下文）。
 - `maxConcurrent` 必须是 `整数 >= 1`，否则 Config validate 报 issue。
+
+## 可选运行期模型权重说明（不随包分发）
+
+本插件不捆绑或重新分发任何第三方 ONNX 模型权重。仅在用户显式调用对应可选能力时，运行期按需下载至用户本地缓存目录：
+
+1. **Depth Anything V2 Small (ONNX)** — 用于 `video_depth`
+   - 来源：https://huggingface.co/onnx-community/depth-anything-v2-small
+   - 许可：Apache-2.0（详见上游模型卡片）。
+2. **UVR-MDX-NET-Inst_HQ_3.onnx** — 用于 `audio_stems`
+   - 来源：https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Inst_HQ_3.onnx
+   - SHA-256：`317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc`
+   - 说明：上游 `TRvlvr/model_repo` 未声明标准 SPDX LICENSE，`Anjok07/ultimatevocalremovergui` 标注为 `NOASSERTION`。运行期经 HTTPS 流式下载（带超时、字节上限与防降级重定向校验）并校验 SHA-256 后原子落盘；可通过 `--model`（本地文件）或环境变量 `OMNIMUX_STEMS_MODEL_URL` 覆盖源。
 
 ## 错误码
 

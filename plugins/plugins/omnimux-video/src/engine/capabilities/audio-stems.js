@@ -124,15 +124,18 @@ export async function execute(input, ctx) {
 
   // Check audio presence BEFORE probing Python/uv so silent clips skip runtime setup.
   let hasAudioStream = false
+  let probedDuration = 0
   try {
     const probeRes = await ctx.runFprobe([
-      '-show_entries', 'stream=codec_type',
+      '-show_entries', 'stream=codec_type,duration:format=duration',
       '-of', 'json',
       sourcePath,
     ])
     const info = JSON.parse(parseProbeStdout(probeRes) || '{}')
     const streams = Array.isArray(info.streams) ? info.streams : []
     hasAudioStream = streams.some((s) => s?.codec_type === 'audio')
+    const rawDur = Number(info?.format?.duration ?? streams[0]?.duration ?? 0)
+    probedDuration = Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur * 1000) / 1000 : 0
   } catch (error) {
     if (ctx.signal?.aborted || (error instanceof VideoError && error.code === 'video-canceled')) {
       throw error
@@ -145,7 +148,7 @@ export async function execute(input, ctx) {
       files: [],
       result: {
         no_audio_stream: true,
-        durationSeconds: 0,
+        durationSeconds: probedDuration,
       },
     }
   }
@@ -224,7 +227,12 @@ export async function execute(input, ctx) {
   // Verify the three expected WAV stems exist when running against the real filesystem.
   if (typeof ctx.runPython !== 'function' && typeof ctx.runUv !== 'function') {
     for (const p of [origPath, vocalsPath, musicPath]) {
-      const info = await stat(p)
+      let info
+      try {
+        info = await stat(p)
+      } catch (err) {
+        throw new VideoError('audio-stems-failed', `expected stem output missing or unreadable (${p}): ${err?.message || err}`)
+      }
       if (!info.isFile() || info.size <= 0) {
         throw new VideoError('audio-stems-failed', `expected stem output missing or empty: ${p}`)
       }

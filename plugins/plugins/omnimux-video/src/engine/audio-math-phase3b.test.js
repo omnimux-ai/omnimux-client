@@ -215,12 +215,12 @@ test('audio-math: detects speech-like 4.5Hz modulated voice and male/female pitc
   assert.equal(resF.voice.genderHint, 'female_leaning')
 })
 
-test('audio-math: detects sustained-pitch singing and repeating chorus sections', () => {
+test('audio-math: detects sustained-pitch legato singing and repeating chorus sections', () => {
   const notes = [261.63, 293.66, 329.63, 392.0]
-  // Sustained 0.6s vocal notes with 4Hz vibrato-free pitch + gentle amplitude envelope so syllableMod stays active
+  // Pause-free legato sustained notes (no artificial 4 Hz amplitude modulation)
   const singing = makeHarmonicVoiceSample(
-    (t) => notes[Math.floor(t / 0.6) % notes.length],
-    (t) => 0.35 + 0.15 * Math.sin(2 * Math.PI * 4.0 * t),
+    (t) => notes[Math.floor(t) % notes.length],
+    () => 0.35,
     6.0,
   )
   const singRes = analyzeAudioPcm(singing, SR)
@@ -241,6 +241,46 @@ test('audio-math: detects sustained-pitch singing and repeating chorus sections'
   const chRes = analyzeAudioPcm(chorus, SR)
   assert.equal(chRes.voice.present, true)
   assert.ok(chRes.voice.chorusRepeatShare > 0.10, `expected chorusRepeatShare > 0.10, got ${chRes.voice.chorusRepeatShare}`)
+})
+
+test('audio-math: detects calm 2.8Hz narration, respects pauses over light BGM, and rejects percussive chord BGM as voice', () => {
+  const calm = makeHarmonicVoiceSample(
+    (t) => 130 + 25 * Math.sin(2 * Math.PI * 2.1 * t),
+    (t) => (Math.floor(t) % 3 === 2 ? 0 : 0.4 * Math.max(0, Math.sin(2 * Math.PI * 2.8 * t))),
+    6.0,
+  )
+  const calmRes = analyzeAudioPcm(calm, SR)
+  assert.equal(calmRes.voice.present, true)
+  assert.equal(calmRes.voice.style, 'speech')
+
+  const n = SR * 6
+  const spBgm = makeHarmonicVoiceSample(
+    (t) => 130 + 25 * Math.sin(2 * Math.PI * 3.1 * t),
+    (t) => (Math.floor(t) % 3 === 2 ? 0 : 0.45 * Math.max(0, Math.sin(2 * Math.PI * 4.5 * t))),
+    6.0,
+  )
+  for (let i = 0; i < n; i += 1) {
+    const t = i / SR
+    spBgm[i] += 0.08 * (Math.sin(2 * Math.PI * 261.63 * t) + Math.sin(2 * Math.PI * 329.63 * t))
+  }
+  const spBgmRes = analyzeAudioPcm(spBgm, SR)
+  assert.ok(spBgmRes.voice.coverageRatio < 0.85, `expected pauses dropped over light BGM, got coverageRatio=${spBgmRes.voice.coverageRatio}`)
+  if (spBgmRes.music.present) {
+    assert.equal(spBgmRes.voice.reliability, 'medium')
+    assert.ok(typeof spBgmRes.voice.caveat === 'string' && spBgmRes.voice.caveat.length > 0)
+  }
+
+  // 120 BPM 8th-note chord BGM without voice must not trigger voice.present
+  const bgm8 = new Float32Array(n)
+  for (let i = 0; i < n; i += 1) {
+    const t = i / SR
+    const env = Math.exp(-((t % 0.25) / 0.08))
+    bgm8[i] = 0.25 * env * (Math.sin(2 * Math.PI * 261.63 * t) + Math.sin(2 * Math.PI * 329.63 * t) + Math.sin(2 * Math.PI * 392 * t))
+  }
+  const bgm8Res = analyzeAudioPcm(bgm8, SR)
+  assert.equal(bgm8Res.music.present, true)
+  assert.equal(bgm8Res.voice.present, false)
+  assert.ok(bgm8Res.music.bpm !== null && Math.abs(bgm8Res.music.bpm - 120) <= 6)
 })
 
 test('audio-math: detects section change on chord and energy shift', () => {

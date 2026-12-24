@@ -64,7 +64,7 @@ export async function probeUv({ signal, procs, runProbe } = {}) {
       uvCache.bin = bin
       return bin
     } catch (error) {
-      if (error instanceof VideoError && error.code === 'video-canceled') throw error
+      if ((error instanceof VideoError && error.code === 'video-canceled') || signal?.aborted === true) throw error
     }
   }
   uvCache.checked = false
@@ -163,8 +163,8 @@ export function createPythonRuntimeResolver({
       return
     } catch (error) {
       if (
-        error instanceof VideoError &&
-        (error.code === 'video-canceled' || error.code === 'video-timeout')
+        (error instanceof VideoError && (error.code === 'video-canceled' || error.code === 'video-timeout'))
+        || signal?.aborted === true
       ) {
         throw error
       }
@@ -261,8 +261,8 @@ export function createPythonRuntimeResolver({
       return { kind: 'python', bin }
     } catch (error) {
       if (
-        error instanceof VideoError &&
-        (error.code === 'video-canceled' || error.code === 'video-timeout')
+        (error instanceof VideoError && (error.code === 'video-canceled' || error.code === 'video-timeout'))
+        || signal?.aborted === true
       ) {
         throw error
       }

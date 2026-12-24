@@ -41,24 +41,4 @@ Versions published before 2026-10-28 remain available under the license they
 were published with: the OmniMux Sustainable Source License 1.0, or MIT for
 upstream-derived packages.
 
-
-==== Optional Runtime-Downloaded Model Weights (Not Bundled) ====
-
-This package does NOT bundle or redistribute third-party ONNX model weights.
-When the user explicitly invokes the corresponding optional capability, the
-runtime downloads weights on demand into the user's local cache directory:
-
-1. Depth Anything V2 Small (ONNX) — used by `video_depth`
-   Source: https://huggingface.co/onnx-community/depth-anything-v2-small
-   License: Apache-2.0 (see upstream model card for details).
-
-2. UVR-MDX-NET-Inst_HQ_3.onnx — used by `audio_stems`
-   Source: https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Inst_HQ_3.onnx
-   SHA-256: 317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc
-   Note: Upstream repository `TRvlvr/model_repo` does not declare a standard
-   SPDX license file and `Anjok07/ultimatevocalremovergui` reports NOASSERTION.
-   Weights are fetched on demand into user cache and verified against SHA-256.
-   Users may override the source with `--model` (local file) or
-   `OMNIMUX_STEMS_MODEL_URL`.
-
 ==== End of Notices ====

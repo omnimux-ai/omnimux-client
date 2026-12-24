@@ -62,15 +62,20 @@ function normalizeBoxArray(region, idx) {
   } else {
     throw new VideoError('video-invalid-input', `regions[${idx}] must provide bbox: [x, y, w, h] or { x, y, w, h }`)
   }
-  const x = requireNumIn(raw[0], `regions[${idx}].x`, 0, 1)
-  const y = requireNumIn(raw[1], `regions[${idx}].y`, 0, 1)
+  const x = requireNumIn(raw[0], `regions[${idx}].x`, 0, 0.999)
+  const y = requireNumIn(raw[1], `regions[${idx}].y`, 0, 0.999)
   const w = requireNumIn(raw[2], `regions[${idx}].w`, 0.001, 1)
   const h = requireNumIn(raw[3], `regions[${idx}].h`, 0.001, 1)
   if (x + w > 1.001 || y + h > 1.001) {
     throw new VideoError('video-invalid-input', `regions[${idx}] exceeds normalized [0, 1] bounds`)
   }
+  const cw = Math.min(w, 1 - x)
+  const ch = Math.min(h, 1 - y)
+  if (cw < 0.001 || ch < 0.001) {
+    throw new VideoError('video-invalid-input', `regions[${idx}] width/height must remain >= 0.001 within frame bounds`)
+  }
   const out = {
-    bbox: [x, y, Math.min(w, 1 - x), Math.min(h, 1 - y)],
+    bbox: [x, y, cw, ch],
     kind: typeof region.kind === 'string'
       ? region.kind
       : (typeof region.kindHint === 'string' ? region.kindHint : 'overlay'),
@@ -242,7 +247,7 @@ export function buildCleanFilterComplex(resolvedRegions, { isImage = false } = {
     } else {
       const minSide = Math.min(r.w, r.h)
       const lumaR = Math.max(1, Math.min(12, Math.floor(minSide / 2) - 1))
-      const chromaR = Math.max(1, Math.min(6, Math.floor(minSide / 4) - 1))
+      const chromaR = Math.max(0, Math.min(6, Math.floor(minSide / 4) - 1))
       const b0 = `cb${i}a`
       const b1 = `cb${i}b`
       const bl = `cb${i}l`
@@ -300,6 +305,9 @@ export async function execute(input, ctx) {
     : ''
   if (previewDestRaw && resolve(previewDestRaw) === resolve(ctx.dest)) {
     throw new VideoError('video-invalid-input', 'previewDest must differ from dest')
+  }
+  if (previewDestRaw && resolve(previewDestRaw) === resolve(sourcePath)) {
+    throw new VideoError('video-invalid-input', 'previewDest must differ from source input')
   }
 
   const stream = await probeVideoStream(sourcePath, ctx)
