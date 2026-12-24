@@ -31,6 +31,7 @@ import {
 // NOTE: '@xyflow/react/dist/style.css' is injected by src/canvas/index.tsx
 // (esbuild text-loader turns CSS imports into strings — they need manual
 // <style> injection; see the island entry for the shared injector).
+import { Upload } from 'lucide-react';
 import { toast, CustomModal } from '../ui';
 import { useCanvasStore, useGraphStore, useCanUndo, useCanRedo } from '../store/canvasStore';
 import type { MaterialType } from '../types/materialNode';
@@ -74,6 +75,7 @@ import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useConnectionMenu } from './hooks/useConnectionMenu';
 import { useCanvasClipboard } from './hooks/useCanvasClipboard';
 import { useCanvasPaste } from './hooks/useCanvasPaste.ts';
+import { useCanvasFileDrop } from './hooks/useCanvasFileDrop.ts';
 import { useCanvasContextMenu } from './hooks/useCanvasContextMenu';
 import { useT } from '../i18n';
 import { CANVAS_ZOOM_CONFIG } from './utils/nodeSizeConfig';
@@ -1559,32 +1561,23 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     [setCenter, setNodes, toggleGroupCollapse],
   );
 
-  // 资产从抽屉拖拽释放到画布 (Drag-to-Mount)
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
-  }, []);
+  const canvasFileDrop = useCanvasFileDrop({
+    workspaceId,
+    screenToFlowPosition,
+    applyCanvasInputMutation,
+    setSelectedElement,
+    importGuard,
+    onFocusCanvasNode: handleFocusCanvasNode,
+    onMountAsset: mountImportFromAsset,
+    t,
+  });
 
+  // 资产从抽屉/大纲拖入（omnimux-asset / omnimux-canvas-node）与外部文件拖入统一分流
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
-      e.preventDefault();
-      try {
-        const raw = e.dataTransfer.getData('application/json');
-        if (!raw) return;
-        const payload = JSON.parse(raw);
-        if (payload?.type === 'omnimux-canvas-node' && typeof payload.nodeId === 'string') {
-          handleFocusCanvasNode(payload.nodeId);
-          return;
-        }
-        if (payload?.type === 'omnimux-asset' && payload.asset) {
-          const pos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-          mountImportFromAsset(payload.asset, pos);
-        }
-      } catch (err) {
-        console.error('Failed to parse dropped asset', err);
-      }
+      canvasFileDrop.handleDrop(e);
     },
-    [screenToFlowPosition, mountImportFromAsset, handleFocusCanvasNode],
+    [canvasFileDrop],
   );
 
   return (
@@ -1596,6 +1589,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       data-ref-pick-active={refPickSession ? 'true' : undefined}
       style={{ position: 'relative', height: '100%' }}
       onClick={handleEditorBackdropClick}
+      onDragOverCapture={canvasFileDrop.handleCaptureDragOver}
       onMouseMove={(e) => {
         lastPointerRef.current = { x: e.clientX, y: e.clientY };
       }}
@@ -1619,7 +1613,9 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         onPaneClick={handlePaneClick}
         onNodeContextMenu={handleNodeContextMenu}
         onPaneContextMenu={handlePaneContextMenu}
-        onDragOver={handleDragOver}
+        onDragEnter={canvasFileDrop.handleDragEnter}
+        onDragOver={canvasFileDrop.handleDragOver}
+        onDragLeave={canvasFileDrop.handleDragLeave}
         onDrop={handleDrop}
         onSelectionContextMenu={handleSelectionContextMenu}
         onDelete={handleDelete}
@@ -1651,6 +1647,22 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       >
         <Background color="var(--wb-grid-dot, #C9CBD6)" gap={48} size={3.5} variant={BackgroundVariant.Dots} />
       </ReactFlow>
+      {canvasFileDrop.isFileDragOver && (
+        <div
+          className="wf-canvas-drop-overlay"
+          data-testid="wf-canvas-drop-overlay"
+          aria-hidden="true"
+        >
+          <div className="wf-canvas-drop-overlay__badge">
+            <Upload size={16} aria-hidden="true" />
+            <span>
+              {canvasFileDrop.dragFileCount > 1
+                ? t('drop.overlayHintCount').replace('{count}', String(canvasFileDrop.dragFileCount))
+                : t('drop.overlayHint')}
+            </span>
+          </div>
+        </div>
+      )}
       <CanvasZoomSync containerRef={canvasContainerRef} />
 
       {/* 顶部左侧创作页切换与管理胶囊 */}

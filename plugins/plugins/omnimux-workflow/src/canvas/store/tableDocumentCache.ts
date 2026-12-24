@@ -305,6 +305,34 @@ class TableDocumentCache {
   }
 
   /**
+   * Seed a freshly persisted table document so newly created TableNodes render and
+   * serialize immediately without a redundant GET or dirty PUT.
+   */
+  seedSaved(
+    tableId: string,
+    tablePath: string,
+    contentRev: number,
+    document: HTableDocument,
+  ): TableSession {
+    const session: TableSession = {
+      tableId,
+      tablePath,
+      document: cloneDoc(document),
+      loadState: 'ready',
+      contentRev,
+      dirty: false,
+      saving: false,
+      lastError: undefined,
+      undoStack: [],
+      redoStack: [],
+      updatedAt: Date.now(),
+    };
+    this.sessions.set(tableId, session);
+    this.notify(tableId);
+    return session;
+  }
+
+  /**
    * Mark a table as successfully saved to server.
    */
   markSaved(tableId: string, newContentRev: number, savedDoc: HTableDocument): void {
