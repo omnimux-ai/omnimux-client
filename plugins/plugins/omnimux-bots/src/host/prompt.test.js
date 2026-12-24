@@ -49,6 +49,8 @@ test('mountBotPrompts registers sections at 640, 642, 10300 with interpolate: fa
   assert.match(firstRun[1], /\/shared\/assets/)
   assert.match(firstRun[2], /Chief/)
   assert.match(firstRun[2], /You are a Main Bot/)
+  assert.match(firstRun[2], /AGENTS\.md/)
+  assert.match(firstRun[2], /omnimux_bot_delete_section/)
 
   handle.close()
 })

@@ -7,6 +7,54 @@ import { ROOM_LOG_CACHE_MAX } from './ledger.js'
 import { canonicalDir } from './scheduler.js'
 import { BotError } from './state.js'
 
+const promptHistoryCache = new WeakMap()
+
+function getPromptHistoryIndex(history) {
+  const cached = promptHistoryCache.get(history)
+  const canResume = cached !== undefined
+    && history.length >= cached.len
+    && (cached.len === 0 || (history[0] === cached.first && history[cached.len - 1] === cached.last))
+  if (canResume && history.length === cached.len) return cached
+  const index = canResume
+    ? cached
+    : {
+        len: 0,
+        first: undefined,
+        last: undefined,
+        ascending: true,
+        lastSeq: -Infinity,
+        openingPosts: [],
+      }
+  for (let i = index.len; i < history.length; i += 1) {
+    const row = history[i]
+    const seq = row?.seq
+    if (!Number.isInteger(seq) || seq <= index.lastSeq) {
+      index.ascending = false
+    } else {
+      index.lastSeq = seq
+    }
+    if (row?.openingPost) {
+      index.openingPosts.push(Object.freeze({ seq, row, idx: i }))
+    }
+  }
+  index.len = history.length
+  index.first = history[0]
+  index.last = history[history.length - 1]
+  if (!canResume) promptHistoryCache.set(history, index)
+  return index
+}
+
+function lowerBoundSeq(rows, minExclusive) {
+  let lo = 0
+  let hi = rows.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if ((rows[mid]?.seq ?? 0) > minExclusive) hi = mid
+    else lo = mid + 1
+  }
+  return lo
+}
+
 export const MIN_GROUP_MEMBERS = 2
 export const MAX_GROUP_MEMBERS = 12
 export const MAX_NOTICE_CHARS = 2000
@@ -317,8 +365,44 @@ export function createGroupValidators({
     if (!clean) return undefined
     for (const room of Object.values(getState()?.rooms ?? {})) {
       if (!room?.sessionId) continue
+      if (room.sessionId === clean) return room.sessionId
+      if (Array.isArray(room.parts) && room.parts.some(part => part?.sessionId === clean)) return room.sessionId
       const sessionsMap = room.sessions ?? {}
       if (Object.values(sessionsMap).includes(clean)) return room.sessionId
+      const segmentsMap = room.segments ?? {}
+      for (const segList of Object.values(segmentsMap)) {
+        if (Array.isArray(segList) && segList.some(seg => seg?.sessionId === clean)) return room.sessionId
+      }
+    }
+    return undefined
+  }
+
+  function resolveGroupSession(sessionId) {
+    const clean = trimString(sessionId)
+    if (!clean) return undefined
+    const stateObj = getState()
+    for (const room of Object.values(stateObj?.rooms ?? {})) {
+      if (!room) continue
+      if (room.sessionId === clean) {
+        return { sessionId: clean, botId: null, roomId: room.id, roomName: room.name ?? null, roomSessionId: room.sessionId }
+      }
+      if (Array.isArray(room.parts) && room.parts.some(part => part?.sessionId === clean)) {
+        return { sessionId: clean, botId: null, roomId: room.id, roomName: room.name ?? null, roomSessionId: room.sessionId ?? null }
+      }
+      for (const [botId, sid] of Object.entries(room.sessions ?? {})) {
+        if (sid === clean) {
+          return { sessionId: clean, botId, roomId: room.id, roomName: room.name ?? null, roomSessionId: room.sessionId ?? null }
+        }
+      }
+      for (const [botId, segList] of Object.entries(room.segments ?? {})) {
+        if (Array.isArray(segList) && segList.some(seg => seg?.sessionId === clean)) {
+          return { sessionId: clean, botId, roomId: room.id, roomName: room.name ?? null, roomSessionId: room.sessionId ?? null }
+        }
+      }
+    }
+    const byId = stateObj?.rooms?.[clean]
+    if (byId) {
+      return { sessionId: clean, botId: null, roomId: byId.id, roomName: byId.name ?? null, roomSessionId: byId.sessionId ?? null }
     }
     return undefined
   }
@@ -329,8 +413,25 @@ export function createGroupValidators({
     const allRows = ledger?.records?.(groupBook(room.id))
     const history = Array.isArray(allRows) && allRows.length > 0 ? allRows : (room.log ?? [])
     // Ordered speakers may read earlier replies, never the next invitation.
-    const nextPost = throughSeq === undefined ? undefined : history.find(r => r.seq > throughSeq && r.openingPost)
-    const rows = history.filter(r => (r.seq ?? 0) > lastSeen && (!nextPost || r.seq < nextPost.seq)).slice(-30)
+    let nextPost
+    let rows
+    if (history.length > 0) {
+      const index = getPromptHistoryIndex(history)
+      if (index.ascending) {
+        if (throughSeq !== undefined && index.openingPosts.length > 0) {
+          const hit = lowerBoundSeq(index.openingPosts, throughSeq)
+          nextPost = index.openingPosts[hit]
+        }
+        const start = lowerBoundSeq(history, lastSeen)
+        const end = nextPost ? nextPost.idx : history.length
+        rows = start < end ? history.slice(Math.max(start, end - 30), end) : []
+      } else {
+        const nextRow = throughSeq === undefined ? undefined : history.find(r => r.seq > throughSeq && r.openingPost)
+        rows = history.filter(r => (r.seq ?? 0) > lastSeen && (!nextRow || r.seq < nextRow.seq)).slice(-30)
+      }
+    } else {
+      rows = []
+    }
 
     const blocks = []
     if (room.notice) {
@@ -401,6 +502,7 @@ export function createGroupValidators({
     resolveRoomTargetLocation,
     roomBySessionId,
     roomSessionForMemberSession,
+    resolveGroupSession,
     buildMemberPrompt,
   }
 }

@@ -76,6 +76,7 @@ import {
   reviewEntries,
   splitMeta,
   squash,
+  teamRepoNoiseProblem,
   tokenOverlap,
   topicAbout,
   wordsOf,
@@ -109,7 +110,10 @@ import {
   writtenIn,
 } from './memory-copy.js'
 import {
+  PROFILE_SHARE_MAX,
   TIDY_CHARS_DEFAULT,
+  TIDY_ENTRIES_MIN,
+  entryAuditKey,
   isEmptyTopicLines,
   parseTidy,
   planTidyMutations,
@@ -704,7 +708,26 @@ test('quoted-text-fence grows past embedded angle brackets and sanitizes inline 
   assert.equal(inlineUntrusted('a'.repeat(20), 10).endsWith('…'), true)
 })
 
-test('memory-copy uses OmniMux Bots branding, omnimux_bot_* tool names, and zero middle dots', () => {
+test('teamRepoNoiseProblem rejects single-repo volatile details while sparing standing rules', () => {
+  assert.ok(teamRepoNoiseProblem('PR #3975 fixed the timeout in dev'))
+  assert.ok(teamRepoNoiseProblem('See issue #4127 for details'))
+  assert.ok(teamRepoNoiseProblem('Tracked under #1234 in the repo'))
+  assert.ok(teamRepoNoiseProblem('Root cause is in src/host/memory.js:1907'))
+  assert.ok(teamRepoNoiseProblem('Regressed in commit 6abe99c52'))
+  assert.ok(teamRepoNoiseProblem('Always branch from origin/dev using git worktree add ../wt-feature'))
+  assert.ok(teamRepoNoiseProblem('Run git worktree remove ../wt-old after merging'))
+  assert.ok(teamRepoNoiseProblem('Run git checkout -b fix/foo before editing'))
+  assert.equal(teamRepoNoiseProblem('Fixed PR #3975 and kept style clean', ['PR #3975 fixed earlier']), undefined)
+
+  assert.equal(teamRepoNoiseProblem('Always isolate changes with git worktree add <path>.'), undefined)
+  assert.equal(teamRepoNoiseProblem('Use git checkout -b <branch> before starting work.'), undefined)
+  assert.equal(teamRepoNoiseProblem('Weekly sync is in meeting room #1203.'), undefined)
+  assert.equal(teamRepoNoiseProblem('Never force-push main.'), undefined)
+  assert.equal(teamRepoNoiseProblem('Brand accent color is #1234 in dark theme.'), undefined)
+  assert.equal(teamRepoNoiseProblem('Always reply in concise Chinese with short sentences.'), undefined)
+})
+
+test('memory-copy uses OmniMux Bots branding, omnimux_bot_* tool names, #4183 prompt sections, and zero middle dots', () => {
   const rules = memoryRules(true)
   assert.match(rules, /omnimux_bot_remember/)
   assert.match(rules, /omnimux_bot_delegate/)
@@ -722,6 +745,7 @@ test('memory-copy uses OmniMux Bots branding, omnimux_bot_* tool names, and zero
   assert.match(groupSummaryRequest({ name: 'Room', lines: ['- G'], language: 'English' }), /Room/)
   assert.match(askSystem(false), /OmniMux Bots/)
   assert.match(reviewSystem({ teamWrites: true, routes: true, rooms: ['Ops'] }), /omnimux_bot_recall/)
+  assert.match(reviewSystem({}), /Bot's own instructions already say/)
   assert.equal(writtenIn(['你好世界'], 'English'), 'Chinese (简体中文)')
   assert.equal(writtenIn(['Deploy on Fridays'], 'English'), 'English')
   const req = reviewRequest({
@@ -731,15 +755,36 @@ test('memory-copy uses OmniMux Bots branding, omnimux_bot_* tool names, and zero
     earlier: [],
     fresh: ['User: Hi'],
     language: 'English',
+    instructions: 'Always verify outputs.',
+    agentsMd: '# Project\n- Keep diffs small.',
   })
   assert.equal(req.includes('·'), false)
+  assert.match(req, /Bot's current instructions/)
+  assert.match(req, /Project AGENTS\.md/)
   assert.equal(askRequest({ name: 'Alpha', numbered: [{ scope: 'own', file: { topic: 'ops' }, text: 'Fact' }], language: 'English', text: 'Hi' }).includes('·'), false)
-  assert.equal(tidySystem({ who: 'Alpha', max: 2 }).includes('OmniMux Bots'), true)
-  assert.equal(tidyRequest({ entries: [{ file: { topic: 'ops' }, meta: { added: '2026-12-01' }, text: 'Fact' }], pinned: [{ file: { topic: 'ops' }, text: 'Pin' }], language: 'English' }).includes('·'), false)
+  const teamSys = tidySystem({ who: 'Alpha', max: 2, scopeKind: 'team', profileChanged: true })
+  assert.equal(teamSys.includes('OmniMux Bots'), true)
+  assert.equal(teamSys.includes('·'), false)
+  assert.match(teamSys, /single-project repo details/)
+  assert.match(teamSys, /role, instructions, or working folder recently changed/)
+  const tidyReq = tidyRequest({
+    entries: [{ file: { topic: 'ops' }, meta: { added: '2026-12-01' }, text: 'Fact' }],
+    pinned: [{ file: { topic: 'ops' }, text: 'Pin' }],
+    today: '2026-12-24',
+    language: 'English',
+    role: 'Backend Engineer',
+    instructions: 'Focus on reliability.',
+    teamCore: ['Reply concisely.'],
+  })
+  assert.equal(tidyReq.includes('·'), false)
+  assert.match(tidyReq, /Role: Backend Engineer/)
+  assert.match(tidyReq, /Team core memory/)
 })
 
-test('memory-tidy-planner selects bounded entries, parses tidy JSON, and plans merge/retire/move/about mutations', () => {
+test('memory-tidy-planner lowers TIDY_ENTRIES_MIN to 4, exposes PROFILE_SHARE_MAX=2, prioritizes unseen skipKeys first, and plans mutations', () => {
   assert.equal(TIDY_CHARS_DEFAULT, 24_000)
+  assert.equal(TIDY_ENTRIES_MIN, 4)
+  assert.equal(PROFILE_SHARE_MAX, 2)
   assert.equal(isEmptyTopicLines(['# ops', '> note', '']), true)
   assert.deepEqual(parseTidy('prose {"changes":[{"op":"retire","entry":1,"why":"stale"}]}'), [{ op: 'retire', entry: 1, why: 'stale' }])
 
@@ -760,6 +805,13 @@ test('memory-tidy-planner selects bounded entries, parses tidy JSON, and plans m
   const { selected, omitted } = selectTidyEntries(open, 10_000)
   assert.equal(selected.length, 14)
   assert.equal(omitted, 0)
+
+  // Unseen-first multi-pass ordering puts entries absent from skipKeys ahead of already-seen entries.
+  const seenKeys = new Set([entryAuditKey(open[0]), entryAuditKey(open[1])])
+  const pass2 = selectTidyEntries(open, 10_000, seenKeys)
+  assert.equal(entryId(pass2.selected[0]), 'e003')
+  assert.equal(entryId(pass2.selected.at(-1)), 'e002')
+
   assert.equal(selectPinnedContext([{ file: {}, text: 'keep' }], 100).length, 1)
   assert.equal(roomInDraftTopic(new Map([['MEMORY.md', parsedMain.lines]]), { kind: 'bot' }, 'work', 20), 'work')
 
@@ -802,7 +854,7 @@ test('M4 vendor modules maintain zero host coupling, de-branding, and license/SH
     'memory-copy.js',
     'memory-tidy-planner.js',
   ]
-  const adaptedFiles = new Set(['steward.js', 'context-pack.js', 'context-messages.js', 'memory-copy.js', 'memory-tidy-planner.js'])
+  const adaptedFiles = new Set(['memory-entries.js', 'steward.js', 'context-pack.js', 'context-messages.js', 'memory-copy.js', 'memory-tidy-planner.js'])
 
   const registry = JSON.parse(readFileSync(join(PLUGINS_ROOT, 'scripts/license-registry.json'), 'utf8'))
   const registeredPaths = new Set(registry.packages['omnimux-bots'].upstream[0].paths)
@@ -822,7 +874,7 @@ test('M4 vendor modules maintain zero host coupling, de-branding, and license/SH
     assert.equal(content.includes('group_relay'), false, `${name} must not reference group_relay`)
 
     if (adaptedFiles.has(name)) {
-      const codeWithoutNotice = content.split('\n').slice(8).join('\n')
+      const codeWithoutNotice = content.replace(/^(?:\/\/[^\n]*\n)+/, '')
       assert.equal(codeWithoutNotice.includes('DS Bot'), false, `${name} must be de-branded outside §4(b) notice`)
       assert.equal(codeWithoutNotice.includes('ds-bot'), false, `${name} must not contain ds-bot outside §4(b) notice`)
       assert.equal(/\bread_own_chat\b/.test(codeWithoutNotice), false, `${name} must use omnimux_bot_read_own_chat`)

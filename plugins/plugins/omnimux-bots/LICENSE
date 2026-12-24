@@ -12,9 +12,9 @@ Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476
 SHA-256: b8f8000aaad93abe2a8edb9907ff6d3aa1d9922d125aebeeec9cdd0b142293a3
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
-src/vendor/coordination-db.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-02: updated file header comment, omitted DS Bot host-coupled install(rt) and unused isFatalCorruptError, and updated corrupt-DB warning prefix from 'ds-bot:' to 'omnimux-bots:').
+src/vendor/coordination-db.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 through upstream range f45bf59c9..e818174f1 (2026-12-02: updated file header comment, omitted DS Bot host-coupled install(rt) and unused isFatalCorruptError, and updated corrupt-DB warning prefix from 'ds-bot:' to 'omnimux-bots:'; 2026-12-12/2026-12-13: orphan-wait reconciliation, detached-work recovery, atomic reserved task session binding, runtime receipt verification, and uncertain-tool hold/caller-notice updates; 2026-12-24: exactSeq + activeDelivery.exactSeq preservation across beginDeliveryAttempt/rotateDeliveryKey/reconcileDeliveryStatus, scopedTargetSessionId ack isolation and scoped-note watermark capping, listInbox filters, and secretWaitTargetOf + orphan secret wait sweep restricted to explicit-ID waits with sibling settled at or after wait creation).
 Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/coordination-db.js
-SHA-256: bbdcd3f794cad6deb59d571508074d3a0599e1c141d487c58b7d74912b64105b
+SHA-256: ceea05d077ffe7b3fac9e3554ba01171f9d01f44390052adf56da1e37d384a2f
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
 src/vendor/mentions.js is the unmodified DS Bot v0.4.3 implementation of group @mention and reference span parsing.
@@ -37,9 +37,9 @@ Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476
 SHA-256: 2a56a508ae729a05997288cda62f48a172f02e2d54e631bfb4e4d8642ef787b9
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
-src/vendor/memory-entries.js is the unmodified DS Bot v0.4.3 implementation of Agent Memory Repo Markdown parsing, entry formatting, secret/key filtering, 14-day re-add similarity guard, CJK/English tokenization, and memory review helpers.
+src/vendor/memory-entries.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 through upstream range f45bf59c9..e818174f1 (2026-12-24: added Apache-2.0 §4(b) notice, de-branded cleanEntry comment to 'OmniMux Bots', and ported teamRepoNoiseProblem/extractTeamRepoNoise team-memory repo-noise guard from DS Bot PR #4183).
 Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/memory-entries.js
-SHA-256: ecf4f017c669a556eca7665907e3faddf704eb99f4aff829444c6ea274da7831
+SHA-256: 51e2c13eda256881244a9233b073ef269c2206c88328262974b7f48d410c841d
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
 src/vendor/memory-search.js is the unmodified DS Bot v0.4.3 implementation of in-memory BM25 ranking and thresholded auto-recall selection over memory entries.
@@ -77,14 +77,14 @@ Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476
 SHA-256: a5ce5640a8da288bf3f2bb576619cb5b6af18fe7b7db685cfcf3772a15e741d0
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
-src/vendor/memory-copy.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-03: re-exported canonical memory source constants from ./context-messages.js, de-branded 'DS Bot' -> 'OmniMux Bots' and tool names to omnimux_bot_* including omnimux_bot_delegate/omnimux_bot_read_own_chat/omnimux_bot_group_read, and replaced middle-dot separators with ' | ').
+src/vendor/memory-copy.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 through upstream range f45bf59c9..e818174f1 (2026-12-03: re-exported canonical memory source constants from ./context-messages.js, de-branded 'DS Bot' -> 'OmniMux Bots' and tool names to omnimux_bot_* including omnimux_bot_delegate/omnimux_bot_read_own_chat/omnimux_bot_group_read, and replaced middle-dot separators with ' | '; 2026-12-24: ported PR #4183 instructions/agentsMd cross-source dedup sections in reviewSystem/reviewRequest and scopeKind/profileChanged/role/instructions/teamCore tidy sections in tidySystem/tidyRequest with zero middots).
 Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/memory-copy.js
-SHA-256: 7c59373d685a47a90ee3d02e58148684e410825a45635bbe52b50ca603664969
+SHA-256: 9b47bb8d10876196ba4464e1418249a957121f2f1bca8784161c35c6ca9703f9
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
-src/vendor/memory-tidy-planner.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-03: extracted pure tidy entry/pinned selection, roomInDraftTopic, parseTidy, and planTidyMutations from lines 14-330 of ds-bot/src/host/memory-tidy.js; omitted filesystem, crypto, timer, and host runtime installTidy wiring).
+src/vendor/memory-tidy-planner.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 through upstream range f45bf59c9..e818174f1 (2026-12-03: extracted pure tidy entry/pinned selection, roomInDraftTopic, parseTidy, and planTidyMutations from lines 14-330 of ds-bot/src/host/memory-tidy.js; omitted filesystem, crypto, timer, and host runtime installTidy wiring; 2026-12-24: lowered TIDY_ENTRIES_MIN to 4, added PROFILE_SHARE_MAX = 2, PROFILE_AUDIT_SKIP_MAX = 5_000, entryAuditKey, and unseen-first skipKeys ordering in selectTidyEntries from DS Bot PR #4183).
 Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/memory-tidy.js
-SHA-256: 033d0d41f9e1e5a522120ebdc2453e4c5a2f93293f3795613df0da63746f66c9
+SHA-256: 7034dd123f389d3eec9a8e3e79fa1d669596ee5759f046a81f2a5b257f9f0625
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
 src/vendor/local-agents/lines.js is the unmodified DS Bot v0.4.3 implementation of 64 MiB linear-cost newline stream framing.
@@ -97,9 +97,9 @@ Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476
 SHA-256: 349dec91b3e9727fcb7e3fd9d59f47b1e5089ab7428cecd6094725621677b72d
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
-src/vendor/local-agents/mcp.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-06: de-branded serverInfo to 'omnimux-bots', added constant-time Bearer token comparison via SHA-256 + timingSafeEqual, loopback Host validation, Origin rejection, JSON Content-Type enforcement, and streaming 4 MiB body cap).
+src/vendor/local-agents/mcp.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 through upstream range f45bf59c9..e818174f1 (2026-12-06: de-branded serverInfo to 'omnimux-bots', added constant-time Bearer token comparison via SHA-256 + timingSafeEqual, loopback Host validation, Origin rejection, JSON Content-Type enforcement, and streaming 4 MiB body cap; 2026-12-24: ported admissionEpoch closeAdmission/openAdmission/admissionError, bodyTimeoutMs total-deadline slab readBody, and detach/rebind bindingEpoch isolation from DS Bot PR #4145 while preserving all omnimux-bots hardening).
 Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/local-agents/mcp.js
-SHA-256: cddf755deb869ea55ad049c736f6c6441871693194c05984085e158d8a2ee492
+SHA-256: 0dd67818acbc45f13b8e95259db2e09450c8ccad64182331441ad967b2d5e0ec
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
 src/vendor/local-agents/mcp-stdio.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-06: updated env var names from 'DSBOT_MCP_URL' / 'DSBOT_MCP_TOKEN' to 'OMNIMUX_BOTS_MCP_URL' / 'OMNIMUX_BOTS_MCP_TOKEN' while retaining argv fallback and zero relative imports for standalone app.asar extraction).

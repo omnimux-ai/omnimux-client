@@ -1,28 +1,55 @@
 /**
  * OmniMux Bots daily memory tidy scheduler and conflict-checked batch undo host shell.
- * Pure entry selection, budget checks, and draft planning live in `../vendor/memory-tidy-planner.js`.
+ * Pure entry selection, budget checks, and audit key helpers live in `../vendor/memory-tidy-planner.js`.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { isExpired, isPinned } from '../vendor/memory-entries.js'
+import {
+  HEADING,
+  MAIN,
+  MEMORY_LIMITS,
+  addLink,
+  cleanEntry,
+  cleanTopic,
+  entryId,
+  formatEntry,
+  insertEntry,
+  isEmptyTopic,
+  isExpired,
+  isPinned,
+  joinLines,
+  parseMemory,
+  removeLink,
+  teamRepoNoiseProblem,
+  topicAbout,
+} from '../vendor/memory-entries.js'
 import { tidyRequest, tidySystem } from '../vendor/memory-copy.js'
 import {
+  PROFILE_AUDIT_SKIP_MAX,
+  PROFILE_SHARE_MAX,
   TIDY_CHARS_DEFAULT,
   TIDY_CHARS_MAX,
   TIDY_CHARS_MIN,
   TIDY_ENTRIES_MIN,
   TIDY_ITEMS_SHOWN,
+  TIDY_NOTE_MAX,
   TIDY_SHARE_MAX,
+  entryAuditKey,
+  isEmptyTopicLines,
   parseTidy,
-  planTidyMutations,
+  roomInDraftTopic,
   selectPinnedContext,
   selectTidyEntries,
 } from '../vendor/memory-tidy-planner.js'
 import { inlineUntrusted } from '../vendor/quoted-text-fence.js'
+import { redactSecretsForLog } from '../vendor/secret-mask.js'
 
 const DEFAULT_INTERVAL_MS = 30 * 60_000
+const DRIFT_DAYS = 14
+const INSTRUCTIONS_CONTEXT_MAX = 2_000
+const TEAM_CORE_CONTEXT_MAX = 3_000
 const RETIRED_LOG = 'retired.jsonl'
 const RETRY_SCHEDULE_MS = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000, 12 * 60 * 60_000]
 
@@ -98,7 +125,23 @@ export function installTidy(rt, memory) {
     windowUsable,
     USER,
     readdGuarded,
+    teamCoreLinesSync,
+    teamCoreLinesAsync,
   } = memory
+
+  const entriesMinFor = () => (
+    Number.isInteger(config.memoryTidyEntriesMin) && config.memoryTidyEntriesMin > 0
+      ? config.memoryTidyEntriesMin
+      : TIDY_ENTRIES_MIN
+  )
+  const driftDaysFor = () => (
+    typeof config.memoryTidyDriftDays === 'number' && Number.isFinite(config.memoryTidyDriftDays) && config.memoryTidyDriftDays >= 0
+      ? config.memoryTidyDriftDays
+      : DRIFT_DAYS
+  )
+  const profileHashOf = bot => digestSha256(`${bot?.role ?? ''}\n${bot?.instructions ?? ''}\n${bot?.workDir ?? ''}`).slice(0, 16)
+  const profileDirty = new Set()
+  const profileVersion = new Map()
 
   const statusFile = scope => join(dirOf(scope), 'tidied.json')
   const snapshotFolder = scope => join(dirOf(scope), 'tidy')
@@ -152,43 +195,259 @@ export function installTidy(rt, memory) {
     return Math.max(TIDY_CHARS_MIN, Math.min(TIDY_CHARS_MAX, quarter))
   }
 
-  async function commitPlannedTidy(job, key, day, changes, selected, ended, previousStamp) {
+  const maxChangesFor = (total, profileChanged) => (
+    profileChanged
+      ? Math.max(1, Math.floor(total / PROFILE_SHARE_MAX))
+      : Math.max(1, Math.floor(total / TIDY_SHARE_MAX))
+  )
+
+  async function commitPlannedTidy(
+    job,
+    key,
+    day,
+    changes,
+    selected,
+    ended,
+    {
+      expiredOnly = false,
+      usedLlm = false,
+      skippedCrossProvider = false,
+      parsedOk = false,
+      profileChanged = false,
+      hadPendingProfile = false,
+      profileHash,
+      profileAudited = false,
+      isStaleNow,
+    } = {},
+  ) {
+    const freshPrior = readLastRecord(job.scope)
     const currentFiles = loadScope(job.scope)
-    const currentEntries = unpinnedEntries(job, currentFiles)
+    const offered = unpinnedEntries(job, currentFiles)
     const batchId = randomUUID()
     const nowIso = new Date().toISOString()
 
-    const plan = planTidyMutations({
-      files: currentFiles,
-      offered: currentEntries,
-      ended,
-      changes,
-      numbered: selected,
-      scope: job.scope,
-      batch: batchId,
-      time: nowIso,
-      entryProblem,
-      isReaddGuarded: (text, liveInputs) => readdGuarded?.(job.scope, text, { liveInputs }) !== undefined,
-    })
+    const byId = new Map(offered.map(entry => [entryId(entry), entry]))
+    const draft = new Map(currentFiles.map(file => [file.file, [...file.lines]]))
+    const main = currentFiles[0]
+    const budget = { left: maxChangesFor(Math.min(offered.length, selected.length + ended.length), profileChanged && profileAudited) }
+    const retired = []
+    const items = []
+    const counts = { merged: 0, moved: 0, retired: 0 }
+    const take = (entry) => {
+      draft.set(entry.file.file, draft.get(entry.file.file).filter(line => line !== entry.file.lines[entry.line]))
+    }
+    const retire = (entry, why, extra = {}) => {
+      retired.push({ batch: batchId, time: nowIso, file: entry.file.file, line: entry.file.lines[entry.line], why, ...extra })
+    }
+    const unchanged = (expected) => {
+      if (expected === undefined) return undefined
+      const current = byId.get(entryId(expected))
+      if (current?.file.file === expected.file.file && current.file.lines[current.line] === expected.file.lines[expected.line]) {
+        return current
+      }
+      return undefined
+    }
+    const pick = at => unchanged(selected[Number(at) - 1])
+    const used = new Set()
+    const removedIds = new Set()
 
-    const nextStamp = {
-      time: nowIso,
-      day,
-      ...(previousStamp?.batch !== undefined ? { previous: previousStamp.batch } : {}),
-      ...plan.counts,
-      ...(plan.touched.length > 0 ? { batch: batchId, items: plan.items.slice(0, TIDY_ITEMS_SHOWN) } : {}),
+    for (const expected of ended) {
+      const entry = unchanged(expected)
+      if (entry === undefined) continue
+      take(entry)
+      retire(entry, 'ended')
+      used.add(entry)
+      removedIds.add(entryId(entry))
+      counts.retired += 1
+      items.push({ op: 'retired', text: entry.text })
     }
 
-    if (plan.touched.length === 0) {
-      if (rt.readOnly() === undefined) {
-        await writeText(statusFile(job.scope), JSON.stringify(nextStamp))
-        await Promise.all(listObsoleteSnapshots(job.scope, '').map(f => unlink(f).catch(() => {})))
+    for (const change of changes) {
+      const op = String(change?.op ?? '')
+      if (op === 'about') {
+        const name = cleanTopic(change.topic)
+        const lines = draft.get(`${name}.md`)
+        const text = cleanEntry(change.text).slice(0, TIDY_NOTE_MAX)
+        if (name === undefined || lines === undefined || text === '' || entryProblem(text) !== undefined) continue
+        if (job.scope.kind === 'team' && teamRepoNoiseProblem(text) !== undefined) continue
+        const kept = lines.filter(line => !/^>\s*\S/.test(line))
+        const title = kept.findIndex(line => HEADING.test(line))
+        while (title !== -1 && kept[title + 1] === '' && kept[title + 2] === '') kept.splice(title + 1, 1)
+        kept.splice(title + 1, 0, ...(kept[title + 1] === '' ? [] : ['']), `> ${text}`)
+        draft.set(`${name}.md`, kept)
+        continue
       }
-      return
+      if (op === 'merge') {
+        const rawEntries = [...new Set((Array.isArray(change.entries) ? change.entries : []).map(pick))]
+        if (rawEntries.some(entry => entry === undefined || used.has(entry))) continue
+        const text = cleanEntry(change.text)
+        if (rawEntries.length < 2 || rawEntries.length > budget.left || entryProblem(text) !== undefined) continue
+        if (job.scope.kind === 'team' && teamRepoNoiseProblem(text, rawEntries.map(entry => entry.text)) !== undefined) continue
+        if (readdGuarded?.(job.scope, text, { liveInputs: rawEntries.map(entry => ({ id: entryId(entry), text: entry.text })) }) !== undefined) continue
+        budget.left -= rawEntries.length
+        const entries = [...rawEntries].sort((a, b) => Number(b.file.topic === undefined) - Number(a.file.topic === undefined))
+        const [first, ...rest] = entries
+        const line = formatEntry(text, { ...first.meta, id: entryId(first), updated: day, merged: entries.map(entryId).join(' ') })
+        draft.set(first.file.file, draft.get(first.file.file).map(item => (item === first.file.lines[first.line] ? line : item)))
+        rest.forEach((entry) => {
+          take(entry)
+          removedIds.add(entryId(entry))
+        })
+        entries.forEach((entry) => {
+          retire(entry, 'merged', { into: entryId(first) })
+          used.add(entry)
+        })
+        counts.merged += entries.length
+        items.push({ op: 'merged', text })
+        continue
+      }
+      const entry = pick(change?.entry)
+      if (entry === undefined || used.has(entry) || budget.left < 1) continue
+      if (op === 'retire') {
+        budget.left -= 1
+        take(entry)
+        retire(entry, String(change.why ?? '').slice(0, TIDY_NOTE_MAX) || 'retired')
+        used.add(entry)
+        removedIds.add(entryId(entry))
+        counts.retired += 1
+        items.push({ op: 'retired', text: entry.text })
+      } else if (op === 'move' && entry.file.topic === undefined) {
+        const raw = cleanTopic(change.topic)
+        if (raw === undefined) continue
+        const line = entry.file.lines[entry.line]
+        const name = roomInDraftTopic(draft, job.scope, raw, line.length)
+        if (name === undefined) continue
+        budget.left -= 1
+        take(entry)
+        const base = draft.get(`${name}.md`) ?? parseMemory(`# ${name}\n`).lines
+        draft.set(`${name}.md`, insertEntry(base, line))
+        if (!parseMemory(joinLines(draft.get(MAIN))).links.includes(name)) draft.set(MAIN, addLink(draft.get(MAIN), name))
+        used.add(entry)
+        counts.moved += 1
+        items.push({ op: 'moved', text: entry.text, topic: name })
+      }
+    }
+
+    const touched = []
+    const before = new Map(currentFiles.map(file => [file.file, file.content]))
+    for (const [file, lines] of draft) {
+      const emptied = file !== MAIN && isEmptyTopicLines(lines)
+      const was = before.get(file) ?? null
+      const now = emptied ? null : lines.length === 0 ? '' : joinLines(lines)
+      if (was === now || (was === '' && lines.length === 0)) continue
+      touched.push({ file, before: was, after: now })
+    }
+    for (const item of touched.filter(entry => entry.after === null)) {
+      const name = item.file.slice(0, -3)
+      draft.set(MAIN, removeLink(draft.get(MAIN), name))
+    }
+    const mainNow = joinLines(draft.get(MAIN))
+    const mainItem = touched.find(item => item.file === MAIN)
+    if (mainItem !== undefined) mainItem.after = mainNow
+    else if (main.content !== mainNow && main.lines.length > 0) touched.push({ file: MAIN, before: main.content, after: mainNow })
+
+    const remainingOpen = offered.filter(entry => !isExpired(entry, day) && !removedIds.has(entryId(entry)))
+    const remainingOpenKeys = new Set(remainingOpen.map(entryAuditKey))
+    const auditingProfile = job.scope.kind === 'bot' && (
+      profileChanged
+      || freshPrior?.profileAuditPending === true
+      || (freshPrior?.profileHash !== undefined && freshPrior.profileHash !== profileHash)
+    )
+    const carrySkip = freshPrior?.profileAuditTarget === profileHash && Array.isArray(freshPrior?.profileAuditSkip)
+      ? freshPrior.profileAuditSkip.filter(skipKey => typeof skipKey === 'string' && skipKey.includes(':'))
+      : []
+    const nextSkipSet = new Set(carrySkip)
+    if (auditingProfile && profileAudited && budget.left > 0) {
+      for (const entry of selected) {
+        const live = unchanged(entry)
+        if (live !== undefined) nextSkipSet.add(entryAuditKey(live))
+      }
+    }
+    const liveSkip = [...nextSkipSet].filter(skipKey => remainingOpenKeys.has(skipKey)).slice(0, PROFILE_AUDIT_SKIP_MAX)
+    const hitCap = touched.length > 0 && budget.left === 0 && remainingOpen.length > 0
+    const unseenRemain = remainingOpenKeys.size <= PROFILE_AUDIT_SKIP_MAX && remainingOpen.some(entry => !nextSkipSet.has(entryAuditKey(entry)))
+    const profilePassIncomplete = auditingProfile && profileAudited && (hitCap || (budget.left > 0 && unseenRemain))
+    const profileAuditComplete = profileAudited && !profilePassIncomplete
+    const stampedProfileHash = profileAuditComplete ? profileHash : freshPrior?.profileHash
+    const profileAuditPending = job.scope.kind === 'bot'
+      && !profileAuditComplete
+      && (profileChanged || hadPendingProfile || freshPrior?.profileAuditPending === true)
+    const stampedProfileAttemptDay = profileAuditComplete
+      ? undefined
+      : profileChanged
+        ? day
+        : hadPendingProfile
+          ? undefined
+          : freshPrior?.profileAttemptDay
+    const stampedProfileTarget = !profileAuditPending
+      ? undefined
+      : auditingProfile && profileAudited && liveSkip.length > 0
+        ? profileHash
+        : freshPrior?.profileAuditTarget === profileHash
+          ? freshPrior.profileAuditTarget
+          : undefined
+    const stampedProfileSkip = stampedProfileTarget === undefined
+      ? []
+      : auditingProfile && profileAudited
+        ? liveSkip
+        : carrySkip.filter(skipKey => remainingOpenKeys.has(skipKey)).slice(0, PROFILE_AUDIT_SKIP_MAX)
+
+    const ranModelPass = usedLlm && !skippedCrossProvider && parsedOk
+    const advanceRegular = ranModelPass || (!usedLlm && !expiredOnly && !profileChanged)
+    const stampedTime = advanceRegular ? nowIso : freshPrior?.time
+    const stampedDay = advanceRegular ? day : freshPrior?.day
+
+    const profileFields = {
+      ...(stampedProfileHash === undefined ? {} : { profileHash: stampedProfileHash }),
+      ...(profileAuditPending ? { profileAuditPending: true } : {}),
+      ...(stampedProfileAttemptDay === undefined ? {} : { profileAttemptDay: stampedProfileAttemptDay }),
+      ...(stampedProfileTarget === undefined ? {} : { profileAuditTarget: stampedProfileTarget }),
+      ...(stampedProfileSkip.length === 0 ? {} : { profileAuditSkip: stampedProfileSkip }),
+    }
+    const record = {
+      ...(stampedTime === undefined ? {} : { time: stampedTime }),
+      ...(stampedDay === undefined ? {} : { day: stampedDay }),
+      ...(freshPrior?.batch === undefined ? {} : { previous: freshPrior.batch }),
+      ...profileFields,
+    }
+    const nextStamp = {
+      ...record,
+      ...counts,
+      ...(touched.length === 0 ? {} : { batch: batchId, batchTime: nowIso, items: items.slice(0, TIDY_ITEMS_SHOWN) }),
+    }
+
+    if (isStaleNow?.()) return { committed: false, profileAuditComplete: false }
+    if (touched.length === 0) {
+      if (rt.readOnly() === undefined) {
+        const keepBatch = typeof freshPrior?.batch === 'string' && freshPrior.batch !== ''
+        const {
+          time: _oldTime,
+          day: _oldDay,
+          profileHash: _oldProfileHash,
+          profileAuditPending: _oldProfileAuditPending,
+          profileAttemptDay: _oldProfileAttemptDay,
+          profileAuditTarget: _oldProfileAuditTarget,
+          profileAuditSkip: _oldProfileAuditSkip,
+          ...priorBase
+        } = freshPrior ?? {}
+        const noopStamp = keepBatch
+          ? {
+              ...priorBase,
+              batchTime: freshPrior.batchTime ?? freshPrior.time,
+              ...(stampedTime === undefined ? {} : { time: stampedTime }),
+              ...(stampedDay === undefined ? {} : { day: stampedDay }),
+              ...profileFields,
+            }
+          : nextStamp
+        if (isStaleNow?.()) return { committed: false, profileAuditComplete: false }
+        await writeText(statusFile(job.scope), JSON.stringify(noopStamp))
+        await Promise.all(listObsoleteSnapshots(job.scope, keepBatch ? freshPrior.batch : '').map(f => unlink(f).catch(() => {})))
+      }
+      return { committed: true, profileAuditComplete }
     }
 
     const scopeFolder = dirOf(job.scope)
-    const writeOps = plan.touched.map(entry => (
+    const writeOps = touched.map(entry => (
       entry.after === null
         ? removeStep(join(scopeFolder, entry.file))
         : writeStep(join(scopeFolder, entry.file), entry.after)
@@ -196,16 +455,16 @@ export function installTidy(rt, memory) {
 
     const retiredLogPath = join(scopeFolder, RETIRED_LOG)
     const offset = readByteLength(retiredLogPath)
-    const deltaText = plan.retired.length > 0 ? plan.retired.map(r => `${JSON.stringify(r)}\n`).join('') : ''
-    const deltaHash = plan.retired.length > 0 ? digestSha256(deltaText) : ''
+    const deltaText = retired.length > 0 ? retired.map(r => `${JSON.stringify(r)}\n`).join('') : ''
+    const deltaHash = retired.length > 0 ? digestSha256(deltaText) : ''
 
-    if (plan.retired.length > 0) writeOps.push(appendStep(retiredLogPath, deltaText, offset))
+    if (retired.length > 0) writeOps.push(appendStep(retiredLogPath, deltaText, offset))
     writeOps.push(writeStep(batchSnapshotFile(job.scope, batchId), JSON.stringify({
       batch: batchId,
       scope: key,
-      files: plan.touched,
+      files: touched,
       retiredOffset: offset,
-      retiredLines: plan.retired.length,
+      retiredLines: retired.length,
       retiredHash: deltaHash,
     })))
     for (const staleSnapshot of listObsoleteSnapshots(job.scope, batchId)) {
@@ -213,6 +472,7 @@ export function installTidy(rt, memory) {
     }
     writeOps.push(writeStep(statusFile(job.scope), JSON.stringify(nextStamp)))
 
+    if (isStaleNow?.()) return { committed: false, profileAuditComplete: false }
     await publish({
       op: 'tidy',
       scope: key,
@@ -221,18 +481,20 @@ export function installTidy(rt, memory) {
         op: 'tidy',
         scope: key,
         batch: batchId,
-        ...plan.counts,
+        ...counts,
         actor: job.keeper.id,
         actorName: job.keeper.name,
         auto: true,
       },
     })
+    return { committed: true, profileAuditComplete }
   }
 
-  async function runScopeTidy(job, { expiredOnly = false } = {}) {
+  async function runScopeTidy(job, { expiredOnly = false, reason = 'changed' } = {}) {
     const scopeId = scopeKey(job.scope)
-    const prevRecord = readLastRecord(job.scope)
     const currentDay = today()
+    const profileChanged = reason === 'profile'
+    const minEntries = profileChanged ? 1 : entriesMinFor()
 
     if (!expiredOnly) await noteWindow?.(job.keeper)?.catch?.(() => {})
     const loadedFiles = await settled(() => loadScope(job.scope))
@@ -240,43 +502,173 @@ export function installTidy(rt, memory) {
     const pinned = activePinnedEntries(job, loadedFiles, currentDay)
     const expired = unpinned.filter(e => isExpired(e, currentDay))
     const active = unpinned.filter(e => !isExpired(e, currentDay))
-    const { selected, omitted } = selectTidyEntries(active, computeTidyBudget(job.keeper))
 
+    const profileEpoch = job.scope.kind === 'bot' ? (profileVersion.get(scopeId) ?? 0) : 0
+    const profileHash = job.scope.kind === 'bot' ? profileHashOf(job.keeper) : undefined
+    const hadPendingProfile = job.scope.kind === 'bot' && profileDirty.has(scopeId)
+    const priorForSelection = job.scope.kind === 'bot' && profileChanged ? readLastRecord(job.scope) : undefined
+    const priorSkipKeys = job.scope.kind === 'bot' && profileChanged
+      && priorForSelection?.profileAuditTarget === profileHash
+      && Array.isArray(priorForSelection?.profileAuditSkip)
+      ? new Set(priorForSelection.profileAuditSkip.filter(skipKey => typeof skipKey === 'string' && skipKey.includes(':')))
+      : undefined
+
+    const { selected, omitted } = selectTidyEntries(active, computeTidyBudget(job.keeper), priorSkipKeys)
+    let profileAudited = false
+    let teamCoreSnapshot = ''
+    let usedLlm = false
+    let skippedCrossProvider = false
+    let parsedOk = false
     let modelChanges = []
-    if (!expiredOnly && selected.length >= TIDY_ENTRIES_MIN) {
-      const cap = Math.max(1, Math.floor((selected.length + expired.length) / TIDY_SHARE_MAX))
+
+    if (job.scope.kind === 'bot' && profileChanged && active.length === 0) {
+      await rt.loadSecrets?.()
+      if (rt.groupVaultUnavailable?.() !== true) profileAudited = true
+    } else if (!expiredOnly && selected.length >= minEntries) {
+      if (job.scope.kind === 'bot' && rt.botOf(job.keeper.id) === undefined) return
+      const cap = maxChangesFor(selected.length + expired.length, profileChanged)
       const cacheKey = job.scope.kind === 'group'
         ? `mem-tidy:group:${job.scope.roomId}`
         : (job.scope.kind === 'team' ? 'mem-tidy:team' : `mem-tidy:${job.keeper.id}`)
-      const rawReply = await botShot(
-        job.keeper,
-        tidySystem({ who: job.who, max: cap }),
-        tidyRequest({
-          entries: selected,
-          pinned: selectPinnedContext(pinned),
-          omitted,
-          language: languageNow(),
-        }),
-        {
-          sessionId: job.scope.kind === 'group' ? job.scope.roomId : rt.chatOf(job.keeper.id),
-          kind: 'memory',
-          cacheKey,
-        },
-      )
-      const parsed = parseTidy(rawReply)
-      if (parsed === undefined) {
-        rt.warn('omnimux-bots: the memory tidy of %s got no list of changes from the model', scopeId)
-      } else {
-        modelChanges = parsed
+      const existingTopics = loadedFiles.slice(1)
+        .filter(file => file.topic !== undefined && !isEmptyTopic(file.lines))
+        .map(file => ({ name: file.topic, about: topicAbout(file) }))
+
+      if (job.scope.kind === 'bot' || job.scope.kind === 'group') await rt.loadSecrets?.()
+      if (job.scope.kind === 'group' && rt.groupVaultUnavailable?.()) return
+      const vaultUnavailable = job.scope.kind === 'bot' && rt.groupVaultUnavailable?.() === true
+      if (profileChanged && vaultUnavailable) return
+
+      let crossProviderUsed = false
+      const scrubReference = (text) => {
+        if (typeof text !== 'string' || text === '') return ''
+        return redactSecretsForLog(rt.redactSecrets?.(text) ?? text)
+      }
+      const rawInstructions = job.scope.kind === 'bot' && !vaultUnavailable && typeof job.keeper.instructions === 'string'
+        ? job.keeper.instructions.trim()
+        : ''
+      const scrubbedInstructions = scrubReference(rawInstructions).trim()
+      const instructions = scrubbedInstructions === ''
+        ? undefined
+        : scrubbedInstructions.length > INSTRUCTIONS_CONTEXT_MAX
+          ? `${scrubbedInstructions.slice(0, INSTRUCTIONS_CONTEXT_MAX)} [...]`
+          : scrubbedInstructions
+      const rawRole = job.scope.kind === 'bot' && !vaultUnavailable && typeof job.keeper.role === 'string'
+        ? job.keeper.role.trim()
+        : ''
+      const scrubbedRole = scrubReference(rawRole).trim()
+      const role = scrubbedRole === '' ? undefined : scrubbedRole
+      const teamCore = job.scope.kind === 'bot' && typeof teamCoreLinesAsync === 'function'
+        ? await teamCoreLinesAsync(TEAM_CORE_CONTEXT_MAX).catch(() => [])
+        : []
+      teamCoreSnapshot = teamCore.join('\n')
+
+      const baseTidyArgs = {
+        entries: selected,
+        pinned: selectPinnedContext(pinned),
+        topics: existingTopics,
+        omitted,
+        today: currentDay,
+        language: languageNow(),
+        teamCore,
+      }
+      const request = tidyRequest({ ...baseTidyArgs, role, instructions })
+      const crossProviderRequest = role === undefined && instructions === undefined ? undefined : tidyRequest(baseTidyArgs)
+      const tag = {
+        sessionId: job.scope.kind === 'group' ? job.scope.roomId : rt.chatOf(job.keeper.id),
+        kind: 'memory',
+        cacheKey,
+      }
+      const shotOptions = crossProviderRequest === undefined && !profileChanged
+        ? undefined
+        : {
+            ...(crossProviderRequest === undefined ? {} : { crossProviderText: crossProviderRequest }),
+            forbidCrossProvider: profileChanged,
+            onCrossProvider: () => { crossProviderUsed = true },
+          }
+
+      usedLlm = true
+      let rawReply
+      try {
+        rawReply = await botShot(
+          job.keeper,
+          tidySystem({ who: job.who, max: cap, scopeKind: job.scope.kind, profileChanged }),
+          request,
+          tag,
+          shotOptions,
+        )
+      } catch (err) {
+        if (err?.code === 'MEMORY_CROSS_PROVIDER_SKIPPED') {
+          skippedCrossProvider = true
+          crossProviderUsed = true
+          if (profileChanged && selected.length >= entriesMinFor()) {
+            const prior = readLastRecord(job.scope)
+            const regularChanged = prior?.day !== currentDay && changedSince(scopeId, prior?.time)
+            const driftDays = driftDaysFor()
+            const lastMs = prior?.time === undefined ? Number.NaN : Date.parse(prior.time)
+            const regularDrift = prior?.day !== currentDay && driftDays > 0 && Number.isFinite(lastMs) && Date.now() - lastMs >= driftDays * 86_400_000
+            if (regularChanged || regularDrift) {
+              const safeCap = maxChangesFor(selected.length + expired.length, false)
+              const safeReq = tidyRequest(baseTidyArgs)
+              rawReply = await botShot(
+                job.keeper,
+                tidySystem({ who: job.who, max: safeCap, scopeKind: job.scope.kind, profileChanged: false }),
+                safeReq,
+                tag,
+              )
+              skippedCrossProvider = false
+            }
+          }
+        } else {
+          throw err
+        }
+      }
+
+      if (!skippedCrossProvider) {
+        const parsed = parseTidy(rawReply)
+        if (parsed === undefined) {
+          rt.warn('omnimux-bots: the memory tidy of %s got no list of changes from the model', scopeId)
+          if (expired.length === 0) throw new Error('the memory tidy got no list of changes from the model')
+        } else {
+          parsedOk = true
+          modelChanges = parsed
+          if (job.scope.kind === 'bot' && !vaultUnavailable && !crossProviderUsed) profileAudited = true
+        }
       }
     }
 
+    const isStaleNow = () => {
+      const cur = rt.botOf(job.keeper.id)
+      if (cur === undefined) return true
+      if (job.scope.kind !== 'bot') return false
+      return (profileVersion.get(scopeId) ?? 0) !== profileEpoch || profileHashOf(cur) !== profileHash
+    }
+
+    let commitOutcome = { committed: false, profileAuditComplete: false }
     await queued(async () => {
       await recoverPending()
-      if (rt.botOf(job.keeper.id) === undefined) return
+      if (isStaleNow()) return
+      if (job.scope.kind === 'bot' && usedLlm && modelChanges.length > 0 && typeof teamCoreLinesSync === 'function') {
+        const liveTeamCore = teamCoreLinesSync(TEAM_CORE_CONTEXT_MAX)
+        if (liveTeamCore.join('\n') !== teamCoreSnapshot) return
+      }
+      if (isStaleNow()) return
       writable(job.scope, USER)
-      await commitPlannedTidy(job, scopeId, currentDay, modelChanges, selected, expired, prevRecord)
+      commitOutcome = await commitPlannedTidy(job, scopeId, currentDay, modelChanges, selected, expired, {
+        expiredOnly,
+        usedLlm,
+        skippedCrossProvider,
+        parsedOk,
+        profileChanged,
+        hadPendingProfile,
+        profileHash,
+        profileAudited,
+        isStaleNow,
+      })
     })
+    if (commitOutcome.committed && (profileVersion.get(scopeId) ?? 0) === profileEpoch && (commitOutcome.profileAuditComplete || profileChanged)) {
+      profileDirty.delete(scopeId)
+    }
   }
 
   async function undoTidy(scope, batch) {
@@ -325,7 +717,7 @@ export function installTidy(rt, memory) {
       }
 
       steps.push(removeStep(batchSnapshotFile(scope, batch)))
-      const { batch: _b, items: _i, ...rest } = latest
+      const { batch: _b, batchTime: _bt, items: _i, ...rest } = latest
       steps.push(writeStep(statusFile(scope), JSON.stringify({ ...rest, undone: batch })))
 
       await publish({
@@ -341,13 +733,13 @@ export function installTidy(rt, memory) {
     const records = Object.entries(scopes)
       .map(([tag, scope]) => ({ tag, ...readLastRecord(scope) }))
       .filter(entry => entry.batch !== undefined)
-      .sort((a, b) => String(b.time).localeCompare(String(a.time)))
+      .sort((a, b) => String(b.batchTime ?? b.time ?? '').localeCompare(String(a.batchTime ?? a.time ?? '')))
     const latest = records[0]
     if (!latest) return null
     return {
       scope: latest.tag,
       batch: latest.batch,
-      at: latest.time,
+      at: latest.batchTime ?? latest.time,
       merged: latest.merged,
       moved: latest.moved,
       retired: latest.retired,
@@ -355,24 +747,47 @@ export function installTidy(rt, memory) {
     }
   }
 
-  function scopeHasExpiredEntries(job, day) {
+  function scopeEntryCounts(job, day) {
     try {
-      return searchEntries(job.scope).some(entry => (
-        (job.scope.kind !== 'team' || entry.file.topic !== undefined)
-        && !isPinned(entry)
-        && isExpired(entry, day)
-      ))
+      const list = searchEntries(job.scope)
+        .filter(entry => (job.scope.kind !== 'team' || entry.file.topic !== undefined) && !isPinned(entry))
+      let open = 0
+      let expired = false
+      for (const entry of list) {
+        if (isExpired(entry, day)) expired = true
+        else open += 1
+      }
+      return { open, expired }
     } catch {
-      return false
+      return { open: 0, expired: false }
     }
   }
 
   function reasonToTidy(job) {
     const last = readLastRecord(job.scope)
     const day = today()
+    const key = scopeKey(job.scope)
+    if (job.scope.kind === 'bot' && rt.groupVaultUnavailable?.() !== true) {
+      const dirty = profileDirty.has(key)
+      const persistedPending = last?.profileAuditPending === true
+        || (last?.profileHash !== undefined && last.profileHash !== profileHashOf(job.keeper))
+      if (dirty || (last?.profileAttemptDay !== day && persistedPending)) {
+        const { open } = scopeEntryCounts(job, day)
+        if (open > 0) return 'profile'
+        profileDirty.delete(key)
+      }
+    }
     if (last?.day === day) return undefined
-    if (changedSince(scopeKey(job.scope), last?.time)) return 'changed'
-    return scopeHasExpiredEntries(job, day) ? 'expired' : undefined
+    if (changedSince(key, last?.time)) return 'changed'
+    const { open, expired } = scopeEntryCounts(job, day)
+    if (open >= entriesMinFor()) {
+      const driftDays = driftDaysFor()
+      if (driftDays > 0 && last?.time !== undefined) {
+        const lastMs = Date.parse(last.time)
+        if (Number.isFinite(lastMs) && Date.now() - lastMs >= driftDays * 86_400_000) return 'drift'
+      }
+    }
+    return expired ? 'expired' : undefined
   }
 
   const failureMap = new Map()
@@ -415,7 +830,7 @@ export function installTidy(rt, memory) {
       roundRobinCursor = (chosen.idx + 1) % scopeList.length
 
       try {
-        await runScopeTidy(chosen.job, { expiredOnly: chosen.reason === 'expired' })
+        await runScopeTidy(chosen.job, { expiredOnly: chosen.reason === 'expired', reason: chosen.reason })
         failureMap.delete(chosen.key)
       } catch (err) {
         const attempts = (failureMap.get(chosen.key)?.count ?? 0) + 1
@@ -429,6 +844,38 @@ export function installTidy(rt, memory) {
     }
   }
 
+  const persistProfilePending = (scope, key, epoch) => queued(async () => {
+    await recoverPending()
+    if (rt.readOnly() !== undefined) return
+    if ((profileVersion.get(key) ?? 0) !== epoch) return
+    const cur = rt.botOf(scope.botId)
+    if (cur === undefined) return
+    const freshPrior = readLastRecord(scope)
+    const { open } = scopeEntryCounts({ scope, keeper: cur }, today())
+    if (open === 0 && freshPrior?.profileAuditPending !== true) return
+    if (rt.readOnly() !== undefined || (profileVersion.get(key) ?? 0) !== epoch || rt.botOf(scope.botId) === undefined) return
+    const {
+      profileAttemptDay: _oldProfileAttemptDay,
+      profileAuditTarget: _oldProfileAuditTarget,
+      profileAuditSkip: _oldProfileAuditSkip,
+      ...priorBase
+    } = freshPrior ?? {}
+    await writeText(statusFile(scope), JSON.stringify({ ...priorBase, profileAuditPending: true }))
+  })
+
+  const offBotUpdate = rt.onBotUpdate?.(({ bot, prev }) => {
+    if (!bot) return
+    const scope = ownScope(bot.id)
+    const key = scopeKey(scope)
+    if (bot.role !== prev?.role || bot.instructions !== prev?.instructions || bot.workDir !== prev?.workDir) {
+      failureMap.delete(key)
+      const epoch = (profileVersion.get(key) ?? 0) + 1
+      profileVersion.set(key, epoch)
+      profileDirty.add(key)
+      return persistProfilePending(scope, key, epoch)
+    }
+  })
+
   let timerHandle
   if (config.memoryTidy !== false) {
     timerHandle = setInterval(() => void tidyTick(), config.memoryTidyEveryMs ?? DEFAULT_INTERVAL_MS)
@@ -438,14 +885,25 @@ export function installTidy(rt, memory) {
   async function tidyNow(key) {
     await rt.load()
     const job = enumerateScopes().find(item => scopeKey(item.scope) === key)
-    if (job && readLastRecord(job.scope)?.day !== today()) {
-      await runScopeTidy(job)
+    if (!job) return
+    const last = readLastRecord(job.scope)
+    const dirty = job.scope.kind === 'bot' && (
+      profileDirty.has(key)
+      || last?.profileAuditPending === true
+      || (last?.profileHash !== undefined && last.profileHash !== profileHashOf(job.keeper))
+    )
+    if (dirty || last?.day !== today()) {
+      await runScopeTidy(job, { reason: dirty ? 'profile' : 'changed' })
       failureMap.delete(key)
     }
   }
 
   function forgetScope(key) {
-    if (typeof key === 'string') failureMap.delete(key)
+    if (typeof key === 'string') {
+      failureMap.delete(key)
+      profileDirty.delete(key)
+      profileVersion.delete(key)
+    }
   }
 
   function close() {
@@ -455,7 +913,14 @@ export function installTidy(rt, memory) {
       clearInterval(timerHandle)
       timerHandle = undefined
     }
+    try {
+      offBotUpdate?.()
+    } catch (err) {
+      rt.warn?.('omnimux-bots: offBotUpdate close skipped', err)
+    }
     failureMap.clear()
+    profileDirty.clear()
+    profileVersion.clear()
   }
 
   return {

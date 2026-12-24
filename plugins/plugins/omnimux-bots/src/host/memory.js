@@ -12,6 +12,7 @@ import {
   cleanTopic,
   formatEntry,
   insertEntry,
+  isExpired,
   looksSecret,
   matchEntries,
   parseAsk,
@@ -22,6 +23,7 @@ import {
   splitMeta,
 } from '../vendor/memory-entries.js'
 import { writtenIn } from '../vendor/memory-copy.js'
+import { splitRef } from './context-runtime.js'
 import { SYSTEM_USER_ACTOR, TEAM_SCOPE, createMemoryStore } from './memory-store.js'
 import { createMemoryRecall } from './memory-recall.js'
 import { installReview } from './memory-review.js'
@@ -59,6 +61,7 @@ export function install(rt) {
   if (config.memory === false) {
     const stub = disabledMemoryApi()
     Object.assign(rt, stub)
+    rt.botMemoryEntryCount = async () => 0
     return stub
   }
 
@@ -146,7 +149,8 @@ export function install(rt) {
   const {
     resolveModelForBot,
     currentLanguage,
-    botShot,
+    completeWithModel,
+    botShot: baseBotShot,
     estimatePanelCharBudget,
     abortActiveControllers,
   } = createMemoryLlm({
@@ -156,6 +160,83 @@ export function install(rt) {
     windowTokenCap: (...args) => recall.windowTokenCap(...args),
     isClosed: () => closed,
   })
+
+  async function resolveShotRoute(bot, reviewRoute) {
+    const configured = splitRef(bot?.model) ?? splitRef(bot?.appliedModel)
+    const desired = typeof rt.desiredModel === 'function'
+      ? await rt.desiredModel(bot)
+      : (bot?.model ?? bot?.appliedModel)
+    const own = splitRef(desired)
+    const localOwn = rt.isLocalAgentRoute?.(own?.provider) === true
+    if (reviewRoute !== undefined && !localOwn) {
+      const fallbackRef = typeof rt.defaultModel === 'function' ? await rt.defaultModel() : undefined
+      const authorizedProvider = configured?.provider ?? splitRef(fallbackRef)?.provider
+      return { route: reviewRoute, authorizedProvider }
+    }
+    const resolvedRef = own ? desired : await resolveModelForBot(bot)
+    const route = own ?? splitRef(resolvedRef)
+    const authorizedProvider = configured?.provider ?? route?.provider
+    return { route, authorizedProvider }
+  }
+
+  async function botShot(bot, systemPrompt, prompt, tag = {}, options = {}) {
+    const {
+      reviewRoute,
+      signal,
+      crossProviderText,
+      onCrossProvider,
+      forbidCrossProvider = false,
+    } = options ?? {}
+    signal?.throwIfAborted?.()
+    if (crossProviderText === undefined && !forbidCrossProvider && reviewRoute === undefined) {
+      return baseBotShot(bot, systemPrompt, prompt, tag)
+    }
+    const { route, authorizedProvider } = await resolveShotRoute(bot, reviewRoute)
+    signal?.throwIfAborted?.()
+    const payloadFor = (target) => {
+      const different = authorizedProvider === undefined || target?.provider !== authorizedProvider
+      if (different) {
+        if (forbidCrossProvider) {
+          onCrossProvider?.()
+          const skipped = new Error('Skipped cross-provider auxiliary request')
+          skipped.code = 'MEMORY_CROSS_PROVIDER_SKIPPED'
+          throw skipped
+        }
+        if (crossProviderText !== undefined) {
+          onCrossProvider?.()
+          return crossProviderText
+        }
+      }
+      return prompt
+    }
+    if (route && rt.isLocalAgentRoute?.(route.provider) === true && typeof rt.localAgentAsk === 'function') {
+      const promptForRoute = (crossProviderText !== undefined || forbidCrossProvider)
+        ? actualRoute => payloadFor({ provider: actualRoute })
+        : undefined
+      const initialPrompt = payloadFor(route)
+      const text = await rt.localAgentAsk(bot, systemPrompt, initialPrompt, {
+        ...tag,
+        botId: bot.id,
+        route: route.provider,
+        ...(promptForRoute === undefined ? {} : { promptForRoute }),
+      })
+      if (typeof text !== 'string' || text.trim() === '') {
+        throw new Error('Local CLI auxiliary completion returned empty output.')
+      }
+      return text
+    }
+    const effectivePrompt = payloadFor(route)
+    if (reviewRoute !== undefined && route) {
+      return completeWithModel(`${route.provider}/${route.model}`, systemPrompt, effectivePrompt, { ...tag, botId: bot.id })
+    }
+    return baseBotShot(bot, systemPrompt, effectivePrompt, tag)
+  }
+
+  function reviewShot(bot, systemPrompt, prompt, tag = {}, options = {}) {
+    const route = splitRef(rt.state?.prefs?.memoryReviewModel)
+    const reviewRoute = route?.model && !rt.isLocalAgentRoute?.(route.provider) ? route : undefined
+    return botShot(bot, systemPrompt, prompt, tag, { ...options, reviewRoute })
+  }
 
   recall = createMemoryRecall(rt, store, rt.contextRuntime, {
     reviewOn: () => rt.state?.prefs?.memoryReview !== false,
@@ -200,9 +281,49 @@ export function install(rt) {
     entryProblem,
     secretEntry,
     botShot,
+    reviewShot,
     languageNow: currentLanguage,
     taskOwnerOf: resolveTaskOwner,
   })
+
+  function teamCoreLinesSync(budget = 3_000) {
+    if (budget <= 0) return []
+    const day = today()
+    let teamMain
+    try {
+      ;[teamMain] = loadScope(TEAM_SCOPE)
+    } catch {
+      return []
+    }
+    if (!teamMain || !Array.isArray(teamMain.entries) || teamMain.entries.length === 0) return []
+    const lines = []
+    let used = 0
+    for (const entry of teamMain.entries) {
+      if (isExpired(entry, day)) continue
+      if (String(entry.meta?.until ?? '').trim() !== '') continue
+      const cost = entry.text.length + 3
+      if (used + cost > budget) break
+      lines.push(entry.text)
+      used += cost
+    }
+    return lines
+  }
+
+  async function teamCoreLinesAsync(budget = 3_000) {
+    if (budget <= 0) return []
+    return settled(() => teamCoreLinesSync(budget)).catch(() => [])
+  }
+
+  function botMemoryEntryCount(botId) {
+    if (rt.botOf?.(botId) === undefined) return 0
+    const day = today()
+    try {
+      const entries = searchEntries(ownScope(botId))
+      return entries.filter(entry => !isExpired(entry, day)).length
+    } catch {
+      return 0
+    }
+  }
 
   const tidySvc = installTidy(rt, {
     TEAM: TEAM_SCOPE,
@@ -233,6 +354,8 @@ export function install(rt) {
     noteWindow,
     windowUsable,
     readdGuarded,
+    teamCoreLinesSync,
+    teamCoreLinesAsync,
   })
 
   panel = createMemoryPanel({
@@ -324,5 +447,6 @@ export function install(rt) {
     close,
   }
   Object.assign(rt, api)
+  rt.botMemoryEntryCount = botMemoryEntryCount
   return api
 }

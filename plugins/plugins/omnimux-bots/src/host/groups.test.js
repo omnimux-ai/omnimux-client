@@ -4107,3 +4107,102 @@ test('group job bounds missing notices while another answer is in progress witho
     if (!accepted) assert.doesNotMatch(JSON.stringify(notices()), /both replies/)
   }
 })
+
+test('live runtime settles unclaimed discarded group deliveries for report_back, resolves group own session, and recovers from errored turns without wedging', async t => {
+  const h = makeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ requestId: 'disc-b0', action: 'createBot', name: 'Lead', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+  const peer = await runtime.run({ requestId: 'disc-b1', action: 'createBot', name: 'Peer', workspaceId: 'ws-1', role: 'Peer', instructions: 'Peer' })
+
+  const room = JSON.parse(await h.tools.get('omnimux_bot_group_create').def.execute({
+    name: 'OpsDiscard',
+    members: ['Lead', 'Peer'],
+    admin: 'Lead',
+  }, { agent: h.agents.get(mainBot.sessionId), callId: 'c-create' }))
+
+  const fullRoom = runtime.snapshot().rooms.find(r => r.id === room.id)
+  assert.deepEqual(runtime.groups.resolveGroupSession(fullRoom.sessionId), {
+    sessionId: fullRoom.sessionId,
+    botId: null,
+    roomId: room.id,
+    roomName: 'OpsDiscard',
+    roomSessionId: fullRoom.sessionId,
+  })
+  assert.equal(runtime.roomSessionForMemberSession(fullRoom.sessionId), fullRoom.sessionId)
+
+  // Enqueue a queued room delivery without claiming it on a turn, then emit agent/inbox/discarded.
+  const peerRoomSid = await runtime.groups.ensureMemberSession(fullRoom, { id: peer.botId, name: 'Peer' })
+  const peerAgent = h.agents.get(peerRoomSid)
+  const origFollowup = peerAgent.followup
+  peerAgent.followup = (msg) => {
+    peerAgent.inbox.nextTurn.push(msg)
+  }
+
+  const postRes = JSON.parse(await h.tools.get('omnimux_bot_group_post').def.execute({
+    group: 'OpsDiscard',
+    text: '@Peer check logs',
+    intent: 'request',
+    report_back: true,
+  }, { agent: h.agents.get(mainBot.sessionId), callId: 'c-post' }))
+
+  await waitForGroup(() => peerAgent.inbox.nextTurn.length === 1)
+  const queuedMsg = peerAgent.inbox.nextTurn.shift()
+  const db = runtime.scheduler.coordDb
+  const childWorkId = queuedMsg.source.coordWorkId
+  assert.equal(db.getWork(childWorkId).status, 'running')
+  assert.deepEqual(runtime.groups.resolveGroupSession(peerRoomSid), {
+    sessionId: peerRoomSid,
+    botId: peer.botId,
+    roomId: room.id,
+    roomName: 'OpsDiscard',
+    roomSessionId: fullRoom.sessionId,
+  })
+
+  h.emit('agent/inbox/discarded', {
+    agent: peerAgent,
+    message: queuedMsg,
+  })
+
+  await waitForGroup(() => db.getWork(postRes.reportBack.workId).status === 'done')
+  assert.equal(db.getWork(childWorkId).status, 'stopped')
+  assert.equal(runtime.groups.hasActiveRoomTurns(room.id), false)
+  assert.equal(runtime.groups.isSpeakingInRoom(peer.botId, room.id), false)
+
+  // Restore normal followup and verify an errored turn closes cleanly without wedging subsequent posts.
+  peerAgent.followup = origFollowup
+  let callIdx = 0
+  h.setResponder(async (payload) => {
+    callIdx += 1
+    if (callIdx === 1) {
+      const session = h.agents.get(payload.sessionId).session
+      queueMicrotask(() => {
+        h.emit('session/event', session, {
+          type: 'turn/end',
+          data: { reason: { kind: 'error', error: { message: 'Transient model failure' } } },
+        })
+      })
+      return { deferred: true }
+    }
+    return `Recovered reply for ${payload.sessionId}`
+  })
+  const errTurn = await runtime.groups.callInGroup({
+    roomId: room.id,
+    callerBot: { id: mainBot.botId, name: 'Lead' },
+    targetBot: { id: peer.botId, name: 'Peer' },
+    text: 'first attempt fails',
+  })
+  assert.equal(errTurn.status, 'failed')
+  assert.equal(runtime.groups.hasActiveRoomTurns(room.id), false)
+  assert.equal(runtime.groups.isSpeakingInRoom(peer.botId, room.id), false)
+
+  const okTurn = await runtime.groups.callInGroup({
+    roomId: room.id,
+    callerBot: { id: mainBot.botId, name: 'Lead' },
+    targetBot: { id: peer.botId, name: 'Peer' },
+    text: 'second attempt succeeds',
+  })
+  assert.equal(okTurn.status, 'done')
+  assert.match(okTurn.reply, /Recovered reply/)
+})

@@ -167,6 +167,7 @@ export function createReadOwnChatService(ctx, {
       offset: { type: 'integer', description: 'Optional character offset when paginating a long tool output via call_id.' },
       group: { type: 'string', description: 'Optional group id or name to inspect instead of 1v1 chat.' },
     },
+    isConcurrencySafe: () => true,
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],

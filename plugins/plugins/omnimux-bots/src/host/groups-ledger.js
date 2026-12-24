@@ -49,14 +49,84 @@ export function createGroupLedger({
   resolveRoomTargetLocation,
   restoreOpeningPost,
 }) {
+  const historyIndexCache = new WeakMap()
+
+  function getHistoryIndex(rows) {
+    const cached = historyIndexCache.get(rows)
+    const canResume = cached !== undefined
+      && rows.length >= cached.len
+      && (cached.len === 0 || (rows[0] === cached.first && rows[cached.len - 1] === cached.last))
+    if (canResume && rows.length === cached.len) return cached
+    const index = canResume
+      ? cached
+      : {
+          len: 0,
+          first: undefined,
+          last: undefined,
+          ascending: true,
+          lastSeq: -Infinity,
+          seqToIndex: new Map(),
+        }
+    for (let i = index.len; i < rows.length; i += 1) {
+      const s = rows[i]?.seq
+      if (Number.isInteger(s)) {
+        if (s <= index.lastSeq) index.ascending = false
+        else index.lastSeq = s
+        if (!index.seqToIndex.has(s)) index.seqToIndex.set(s, i)
+      } else {
+        index.ascending = false
+      }
+    }
+    index.len = rows.length
+    index.first = rows[0]
+    index.last = rows[rows.length - 1]
+    if (!canResume) historyIndexCache.set(rows, index)
+    return index
+  }
+
+  function lowerBoundRows(rows, minExclusive) {
+    let lo = 0
+    let hi = rows.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if ((rows[mid]?.seq ?? 0) > minExclusive) hi = mid
+      else lo = mid + 1
+    }
+    return lo
+  }
+
+  function upperBoundBefore(rows, maxExclusive) {
+    let lo = 0
+    let hi = rows.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if ((rows[mid]?.seq ?? 0) < maxExclusive) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+
+  function persistedCheck(book) {
+    if (typeof ledger?.persistedSnapshot === 'function') {
+      const check = ledger.persistedSnapshot(book)
+      if (typeof check === 'function') return check
+    }
+    if (typeof ledger?.isPersisted === 'function') {
+      return record => ledger.isPersisted(book, record) === true
+    }
+    return () => true
+  }
+
   async function reconcileLedger(room, postingKey) {
     if (!ledger) return
     const book = groupBook(room.id)
     const previous = room.seq ?? 0
     const restored = await ledger.reconcileRoom(book, room)
     if (restored.seq > previous && writableCoordDb()) {
+      const persisted = persistedCheck(book)
       // Only the uncommitted tail can contain intents without recipient records.
       for (const row of ledger.after(book, previous)) {
+        if (!persisted(row)) continue
         registerInvitations(coordDb(), room, row, roomReports())
         if (!runtime.adopting && row.openingPost && row.postKey && row.postKey !== postingKey && row.intent !== 'notice') {
           // Wait for the enclosing checkpoint, including callers outside this service.
@@ -171,7 +241,8 @@ export function createGroupLedger({
     }
 
     if (Number.isInteger(seq)) {
-      const center = rows.findIndex(r => r.seq === seq)
+      const index = rows.length > 0 ? getHistoryIndex(rows) : undefined
+      const center = index !== undefined ? (index.seqToIndex.get(seq) ?? -1) : -1
       if (center === -1) {
         return { roomId: room.id, name: room.name, seq: room.seq ?? 0, rows: [], hasMore: false }
       }
@@ -184,6 +255,24 @@ export function createGroupLedger({
         seq: room.seq ?? 0,
         rows: slice,
         hasMore: start > 0,
+      }
+    }
+
+    const index = rows.length > 0 ? getHistoryIndex(rows) : undefined
+    if (index?.ascending) {
+      const start = Number.isInteger(afterSeq) ? lowerBoundRows(rows, afterSeq) : 0
+      const end = Number.isInteger(beforeSeq) ? upperBoundBefore(rows, beforeSeq) : rows.length
+      const count = Math.max(0, end - start)
+      const hasMore = count > boundedLimit
+      const slice = Number.isInteger(afterSeq)
+        ? rows.slice(start, Math.min(end, start + boundedLimit))
+        : rows.slice(Math.max(start, end - boundedLimit), end)
+      return {
+        roomId: room.id,
+        name: room.name,
+        seq: room.seq ?? 0,
+        rows: slice,
+        hasMore,
       }
     }
 

@@ -104,9 +104,21 @@ export class CodexEngine {
       if (tid) {
         th.turnId = tid
         th.pendingStart = false
+        th.pendingStartAborted = false
         if (th.cancelWhenStarted) {
           th.cancelWhenStarted = false
-          void this.peer?.request('turn/interrupt', { threadId: th.id, turnId: tid }, { timeout: CONTROL_TIMEOUT_MS }).catch(() => {})
+          const interrupt = this.peer?.request('turn/interrupt', { threadId: th.id, turnId: tid }, { timeout: CONTROL_TIMEOUT_MS })
+          if (interrupt) {
+            th.pendingInterrupt = interrupt
+            void interrupt.then(
+              () => { if (th.pendingInterrupt === interrupt) th.pendingInterrupt = undefined },
+              (err) => {
+                if (th.pendingInterrupt === interrupt) th.pendingInterrupt = undefined
+                th.interruptFailed = true
+                debug('deferred codex turn interrupt failed', err)
+              },
+            )
+          }
         }
       }
       return
@@ -200,6 +212,10 @@ export class CodexEngine {
       if (th.turnId && completedId && completedId !== th.turnId) return
       th.turnId = undefined
       th.pendingStart = false
+      th.pendingInterrupt = undefined
+      th.interruptFailed = false
+      th.pendingStartAborted = false
+      th.compactionCancel = undefined
       if (turn?.status === 'failed') {
         th.queue.push({ type: 'error', message: turn.error?.message ?? 'Codex turn failed' })
       } else {
@@ -314,12 +330,18 @@ export class CodexEngine {
       resumed,
       turnId: undefined,
       pendingStart: false,
+      pendingStartAborted: false,
       cancelWhenStarted: false,
+      pendingInterrupt: undefined,
+      interruptFailed: false,
+      compactionCancel: undefined,
       lastTotal: undefined,
       queue,
-      send: async (input, { effort } = {}) => {
+      send: async (input, { effort, onBeforeSend } = {}) => {
         th.pendingStart = true
+        th.pendingStartAborted = false
         try {
+          onBeforeSend?.()
           const started = await peer.request('turn/start', {
             threadId: id,
             input,
@@ -361,17 +383,39 @@ export class CodexEngine {
       cancel: async () => {
         if (!th.turnId) {
           th.cancelWhenStarted = true
+          if (th.pendingStart) th.pendingStartAborted = true
           return
         }
-        await peer.request('turn/interrupt', { threadId: id, turnId: th.turnId }, { timeout: CONTROL_TIMEOUT_MS })
+        const interrupt = peer.request('turn/interrupt', { threadId: id, turnId: th.turnId }, { timeout: CONTROL_TIMEOUT_MS })
+        th.pendingInterrupt = interrupt
+        try {
+          await interrupt
+        } catch (err) {
+          th.interruptFailed = true
+          throw err
+        } finally {
+          if (th.pendingInterrupt === interrupt) th.pendingInterrupt = undefined
+        }
       },
       close: () => {
+        th.pendingInterrupt = undefined
+        th.compactionCancel = undefined
         this.threads.delete(id)
         this.dispose()
       },
     }
     this.threads.set(id, th)
     return th
+  }
+
+  hasPendingCancel(thread) {
+    return thread !== undefined && (
+      thread.pendingInterrupt !== undefined
+      || thread.interruptFailed === true
+      || thread.pendingStartAborted === true
+      || thread.cancelWhenStarted === true
+      || thread.compactionCancel !== undefined
+    )
   }
 
   async listModels(extraEnv = {}) {

@@ -4,7 +4,7 @@
  */
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, posix, resolve, sep, win32 } from 'node:path'
 
 export const ROUTE_PREFIX = 'local-'
 export const CUSTOM_PREFIX = 'local-acp-'
@@ -92,6 +92,9 @@ export function sortEfforts(efforts = []) {
   })
 }
 
+const QODER_CN_COMMANDS = ['qoderclicn', 'qodercn', 'qoder-cn']
+const QODER_CN_SIGN_IN = { type: 'file', parts: ['.qoder-cn', '.auth', 'user'] }
+
 export const ENGINES = Object.freeze({
   'local-claude-code': {
     id: 'local-claude-code',
@@ -123,6 +126,7 @@ export const ENGINES = Object.freeze({
     signedIn: {
       args: ['login', 'status'],
       okPattern: /logged in|authenticated|signed in/i,
+      codexCustomProvider: true,
       fallback: { type: 'file', parts: ['.codex', 'auth.json'], envDir: 'CODEX_HOME', jsonKeys: ['tokens', 'OPENAI_API_KEY'] },
     },
     modes: { 'read-only': 'read-only', 'workspace-write': 'workspace-write', 'danger-full-access': 'danger-full-access' },
@@ -270,9 +274,12 @@ export const ENGINES = Object.freeze({
     name: 'Qoder',
     kind: 'acp',
     cmd: 'qodercli',
-    cmds: ['qodercli', 'qoder', 'qoderclicn', 'qodercn', 'qoder-cn'],
+    cmds: ['qodercli', 'qoder', ...QODER_CN_COMMANDS],
     args: ['--acp'],
-    signIn: 'qodercli login',
+    signIn: 'qodercli',
+    signInBy: Object.fromEntries(QODER_CN_COMMANDS.map(command => [command, 'qoderclicn'])),
+    signedInBy: Object.fromEntries(QODER_CN_COMMANDS.map(command => [command, QODER_CN_SIGN_IN])),
+    signedIn: { type: 'file', parts: ['.qoder', '.auth', 'user'] },
   },
   'local-minimax-code': {
     id: 'local-minimax-code',
@@ -571,8 +578,22 @@ function quotePosix(value) {
   return `'${String(value).replace(/'/gu, "'\"'\"'")}'`
 }
 
-export function signInFor(spec, { configDir, profileEnv, platform = process.platform } = {}) {
-  const baseCmd = spec?.signIn ?? spec?.cmd ?? ''
+const executableCommand = (path, platform = process.platform) => {
+  if (typeof path !== 'string') return undefined
+  const base = (platform === 'win32' ? win32 : posix).basename(path)
+  const name = base.replace(/\.(cmd|exe|bat|com)$/i, '')
+  return platform === 'win32' ? name.toLowerCase() : name
+}
+
+export function signedInFor(spec, path, { platform = process.platform } = {}) {
+  return spec?.signedInBy?.[executableCommand(path, platform)] ?? spec?.signedIn
+}
+
+export function signInFor(spec, pathOrOpts, opts = {}) {
+  const path = typeof pathOrOpts === 'string' ? pathOrOpts : (pathOrOpts?.executable ?? pathOrOpts?.path)
+  const resolvedOpts = typeof pathOrOpts === 'object' && pathOrOpts !== null ? pathOrOpts : opts
+  const { configDir, profileEnv, platform = process.platform } = resolvedOpts
+  const baseCmd = spec?.signInBy?.[executableCommand(path, platform)] ?? spec?.signIn ?? spec?.cmd ?? ''
   if (!configDir || !profileEnv) return baseCmd
   if (platform === 'win32') {
     const escaped = String(configDir).replace(/'/gu, "''")

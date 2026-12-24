@@ -171,7 +171,12 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
   assert.deepEqual(toolNamesFor(projectAgent), [])
   assert.deepEqual(toolNamesFor(memberAgent), ['omnimux_bot_list', 'omnimux_bot_list_models', 'omnimux_bot_update'])
   assert.deepEqual(toolNamesFor(mainAgent), [
-    'omnimux_bot_create', 'omnimux_bot_list', 'omnimux_bot_list_models', 'omnimux_bot_stop', 'omnimux_bot_update',
+    'omnimux_bot_create',
+    'omnimux_bot_delete_section',
+    'omnimux_bot_list',
+    'omnimux_bot_list_models',
+    'omnimux_bot_stop',
+    'omnimux_bot_update',
   ])
 
   const byName = new Map(toolsMount.definitions.map(d => [d.name, d]))
@@ -264,7 +269,7 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
   assert.equal(helperBot.workDir, customMain.workDir)
 })
 
-test('all 28 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots', async t => {
+test('all 29 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-all-'))
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
   const dshHome = join(rootDir, 'dsh')
@@ -393,12 +398,72 @@ test('all 28 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   })
 
   const defs = registered.map(r => r.def)
-  assert.equal(defs.length, 28)
+  assert.equal(defs.length, 29)
   const manifestPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dsh.manifest.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   const manifestNames = manifest.capabilities.tools.map(entry => entry.name).sort()
   const regNames = defs.map(d => d.name).sort()
   assert.deepEqual(regNames, manifestNames)
+
+  const byName = new Map(defs.map(d => [d.name, d]))
+  const alwaysReadOnly = [
+    ['omnimux_bot_list', {}],
+    ['omnimux_bot_list_models', {}],
+    ['omnimux_bot_task_list', {}],
+    ['omnimux_bot_task_read', { task: 't1' }],
+    ['omnimux_bot_group_read', { group: 'g1' }],
+    ['omnimux_bot_read_own_chat', {}],
+    ['omnimux_bot_recall', {}],
+  ]
+  for (const [name, sampleArgs] of alwaysReadOnly) {
+    assert.equal(byName.get(name)?.isConcurrencySafe?.(sampleArgs), true, `${name} must declare isConcurrencySafe() === true`)
+  }
+  assert.equal(byName.get('omnimux_bot_group_task')?.isConcurrencySafe?.({ action: 'show' }), true)
+  assert.equal(byName.get('omnimux_bot_group_task')?.isConcurrencySafe?.({ action: 'open' }), false)
+  assert.equal(byName.get('omnimux_bot_group_todo')?.isConcurrencySafe?.({ action: 'list' }), true)
+  assert.equal(byName.get('omnimux_bot_group_todo')?.isConcurrencySafe?.({ action: 'add' }), false)
+  assert.equal(byName.get('omnimux_bot_group_goal')?.isConcurrencySafe?.({ action: 'show' }), true)
+  assert.equal(byName.get('omnimux_bot_group_goal')?.isConcurrencySafe?.({ action: 'start' }), false)
+  assert.equal(byName.get('omnimux_bot_delete_section')?.isConcurrencySafe, undefined)
+  assert.equal(byName.get('omnimux_bot_update')?.isConcurrencySafe, undefined)
+
+  // Every mutating tool outside the 7 read-only tools and 3 action-gated read verbs must never return true
+  const readOnlySet = new Set(alwaysReadOnly.map(([name]) => name))
+  const actionGatedReadVerbs = new Map([
+    ['omnimux_bot_group_task', { action: 'open' }],
+    ['omnimux_bot_group_todo', { action: 'add' }],
+    ['omnimux_bot_group_goal', { action: 'start' }],
+  ])
+  const sampleMutatingArgs = new Map([
+    ['omnimux_bot_remember', { text: 'fact' }],
+    ['omnimux_bot_forget', { entry: 'fact' }],
+    ['omnimux_bot_create', { name: 'Bot', role: 'Dev', instructions: 'Help' }],
+    ['omnimux_bot_update', { name: 'Bot' }],
+    ['omnimux_bot_stop', { bot_id: 'b1' }],
+    ['omnimux_bot_delete_section', { section_id: 'sec-1' }],
+    ['omnimux_bot_start_task', { title: 'Task', brief: 'Do work' }],
+    ['omnimux_bot_task_send', { task: 't1', message: 'hi' }],
+    ['omnimux_bot_task_stop', { task: 't1' }],
+    ['omnimux_bot_delegate', { to: 'b1', task: 'work' }],
+    ['omnimux_bot_ask_back', { work_id: 'w1', question: 'why?' }],
+    ['omnimux_bot_answer_work', { work_id: 'w1', answer: 'ok' }],
+    ['omnimux_bot_cancel_work', { work_id: 'w1' }],
+    ['omnimux_bot_note', { to: 'b1', text: 'fyi' }],
+    ['omnimux_bot_group_create', { name: 'G', members: ['b1', 'b2'] }],
+    ['omnimux_bot_group_update', { group: 'g1' }],
+    ['omnimux_bot_group_delete', { group: 'g1', confirm: true }],
+    ['omnimux_bot_group_post', { group: 'g1', text: 'hello' }],
+    ['omnimux_bot_approve_cli_action', { action: 'run' }],
+  ])
+  for (const def of defs) {
+    if (readOnlySet.has(def.name)) continue
+    const sampleArgs = actionGatedReadVerbs.get(def.name) ?? sampleMutatingArgs.get(def.name) ?? {}
+    assert.notEqual(
+      def.isConcurrencySafe?.(sampleArgs),
+      true,
+      `mutating tool ${def.name} must not declare isConcurrencySafe() === true`,
+    )
+  }
 
   for (const def of defs) {
     assert.equal(typeof def.output?.schema, 'object')
@@ -600,4 +665,27 @@ test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Membe
   const localAlphaAgent = makeAgent(localAlphaBot.sessionId)
   const localTools = toolNamesFor(localAlphaAgent)
   assert.equal(localTools.includes('omnimux_bot_approve_cli_action'), true)
+
+  // 10. Main Bot omnimux_bot_list includes Sidebar sections counts and omnimux_bot_delete_section deletes only empty sections
+  await runtime.run({ requestId: 'sec-occupied', action: 'saveSection', name: 'Occupied', items: [beta.botId] })
+  await runtime.run({ requestId: 'sec-empty', action: 'saveSection', name: 'Empty Drawer' })
+  const sectionsAfter = runtime.snapshot().sections
+  const occSec = sectionsAfter.find(s => s.name === 'Occupied')
+  const emptySec = sectionsAfter.find(s => s.name === 'Empty Drawer')
+  assert.ok(occSec && emptySec)
+
+  const listDef = root.tools.get('omnimux_bot_list', mainAgent)
+  const mainListText = await listDef.execute({}, { agent: mainAgent, callId: 'list-main-sec' })
+  assert.match(mainListText, /Sidebar sections:/)
+  assert.match(mainListText, new RegExp(`"${occSec.name}" \\[${occSec.id}\\] — 1 entry`))
+  assert.match(mainListText, new RegExp(`"${emptySec.name}" \\[${emptySec.id}\\] — 0 entries \\(empty\\)`))
+
+  const delSecDef = root.tools.get('omnimux_bot_delete_section', mainAgent)
+  const refNonEmpty = await delSecDef.execute({ section_id: occSec.id }, { agent: mainAgent, callId: 'del-occ' })
+  assert.match(refNonEmpty, /still has 1 entry/)
+  assert.ok(runtime.snapshot().sections.some(s => s.id === occSec.id))
+
+  const delEmptyOut = await delSecDef.execute({ section_id: emptySec.id }, { agent: mainAgent, callId: 'del-empty' })
+  assert.match(delEmptyOut, new RegExp(`Deleted empty sidebar section "${emptySec.name}" \\[${emptySec.id}\\]`))
+  assert.equal(runtime.snapshot().sections.some(s => s.id === emptySec.id), false)
 })

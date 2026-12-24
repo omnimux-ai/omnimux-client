@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -9,7 +9,10 @@ import { fileURLToPath } from 'node:url'
 import { createLocalAgentAdapter } from './adapter.js'
 import { createContextRuntime } from '../context-runtime.js'
 import { AcpEngine, extractStdioBridgePath } from './acp.js'
-import { cleanEnv, findExecutable, probeEnv, refreshSearchDirs, scanBuiltInEngines } from './discover.js'
+import { cleanEnv, codexConfigSkipsOpenAiAuth, findExecutable, probeEnv, probeSignIn, refreshSearchDirs, scanBuiltInEngines } from './discover.js'
+import { ClaudeEngine } from './claude.js'
+import { CodexEngine } from './codex.js'
+import { ENGINES, signInFor, signedInFor } from './engines.js'
 import { installLocalAgents } from './index.js'
 import { LoopbackMcp } from '../../vendor/local-agents/mcp.js'
 import { install as installParts } from '../parts.js'
@@ -1205,4 +1208,97 @@ test('persisted localAgents.modelCache hydrates real models with zero startup sp
   const mismatchModels = await facade2.adapter.listModels('local-acp-cached')
   assert.equal(spawnCount, 0)
   assert.deepEqual(mismatchModels.map(m => m.id), ['default'])
+})
+
+test('local-agents hardening: catalog retry delays, cancel keepalive withholding, LoopbackMcp admissionEpoch, Codex TOML auth skip, Windows exe case-folding, and Qoder auth file', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-m6-hardening-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const homeDir = join(root, 'home')
+  const binDir = join(root, 'bin')
+  mkdirSync(homeDir, { recursive: true })
+  mkdirSync(binDir, { recursive: true })
+
+  // 1. Windows vs POSIX executable case-folding on signInFor/signedInFor & international Qoder ~/.qoder/.auth/user
+  assert.equal(signInFor(ENGINES['local-qoder'], 'C:\\Tools\\QODERCN.EXE', { platform: 'win32' }), 'qoderclicn')
+  assert.equal(signInFor(ENGINES['local-qoder'], '/usr/local/bin/QODERCN', { platform: 'darwin' }), 'qodercli')
+  const qoderBin = join(binDir, 'qodercli')
+  writeFileSync(qoderBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  assert.equal(signInFor(ENGINES['local-qoder'], qoderBin, { platform: 'darwin' }), 'qodercli')
+  assert.equal(signedInFor(ENGINES['local-qoder'], qoderBin, { platform: 'darwin' })?.type, 'file')
+  assert.equal(await probeSignIn(qoderBin, signedInFor(ENGINES['local-qoder'], qoderBin, { platform: 'darwin' }), { home: homeDir }), null)
+  mkdirSync(join(homeDir, '.qoder', '.auth'), { recursive: true })
+  writeFileSync(join(homeDir, '.qoder', '.auth', 'user'), '{"user":"u1"}', 'utf8')
+  assert.equal(await probeSignIn(qoderBin, signedInFor(ENGINES['local-qoder'], qoderBin, { platform: 'darwin' }), { home: homeDir }), true)
+
+  // 2. Codex custom provider TOML auth skip (async + O_NOFOLLOW)
+  mkdirSync(join(homeDir, '.codex'), { recursive: true })
+  const codexCfg = join(homeDir, '.codex', 'config.toml')
+  writeFileSync(
+    codexCfg,
+    'model_provider = "custom"\n[model_providers.custom]\nrequires_openai_auth = false\n',
+    'utf8',
+  )
+  assert.equal(await codexConfigSkipsOpenAiAuth(homeDir, 'darwin', {}, false), true)
+  writeFileSync(
+    codexCfg,
+    'model_provider = "custom"\n[model_providers.custom]\nrequires_openai_auth = true\n',
+    'utf8',
+  )
+  assert.equal(await codexConfigSkipsOpenAiAuth(homeDir, 'darwin', {}, false), false)
+  // Symlinked config.toml must be rejected (O_NOFOLLOW)
+  const realCfg = join(homeDir, 'real-codex-config.toml')
+  writeFileSync(
+    realCfg,
+    'model_provider = "custom"\n[model_providers.custom]\nrequires_openai_auth = false\n',
+    'utf8',
+  )
+  rmSync(codexCfg)
+  symlinkSync(realCfg, codexCfg)
+  assert.equal(await codexConfigSkipsOpenAiAuth(homeDir, 'darwin', {}, false), false)
+
+  // 3. ClaudeEngine & CodexEngine & AcpEngine hasPendingCancel
+  const ce = new ClaudeEngine(ENGINES['local-claude-code'], '/bin/true')
+  const fakeClaudeSess = { pendingCancel: false, cancelledPrompts: 0 }
+  assert.equal(ce.hasPendingCancel(fakeClaudeSess), false)
+  fakeClaudeSess.pendingCancel = true
+  assert.equal(ce.hasPendingCancel(fakeClaudeSess), true)
+
+  // Failed interrupt write on ClaudeEngine.cancel() must not leak cancelledPrompts or pendingCancel
+  const failChild = join(homeDir, 'claude-fail-pipe.sh')
+  writeFileSync(failChild, '#!/bin/sh\nsleep 0.05\n', { mode: 0o755 })
+  const ceFail = new ClaudeEngine(ENGINES['local-claude-code'], failChild)
+  const started = await ceFail.open({ cwd: homeDir })
+  started.turnActive = true
+  started.write = () => false
+  assert.equal(started.cancel(), false)
+  assert.equal(started.cancelledPrompts, 0)
+  assert.equal(started.pendingCancel, false)
+  assert.equal(ceFail.hasPendingCancel(started), false)
+  started.close()
+
+  const cx = new CodexEngine(ENGINES['local-codex-cli'], '/bin/true')
+  const fakeThread = { pendingInterrupt: undefined, interruptFailed: false, pendingStartAborted: false, cancelWhenStarted: false, compactionCancel: undefined }
+  assert.equal(cx.hasPendingCancel(fakeThread), false)
+  fakeThread.interruptFailed = true
+  assert.equal(cx.hasPendingCancel(fakeThread), true)
+
+  // 4. AcpEngine catalogRetryDelaysMs defaults to [500, 1500]
+  const acp = new AcpEngine(ENGINES['local-opencode'], '/bin/true')
+  assert.deepEqual(acp.catalogRetryDelaysMs, [500, 1500])
+
+  // 5. LoopbackMcp admissionEpoch gating & approvalEvidence fail-closed against tampered allow text
+  const mcp = new LoopbackMcp(() => [], async () => ({ text: 'ok' }))
+  const e1 = mcp.openAdmission()
+  assert.equal(mcp.admissionError(e1), undefined)
+  mcp.closeAdmission('Turn aborted.')
+  assert.equal(mcp.admissionError(e1)?.isError, true)
+  mcp.close()
+
+  const adapter = createLocalAgentAdapter()
+  t.after(() => adapter.closeAll())
+  adapter.recordApprovalDecision('s-1', 'c-1', 'deny')
+  assert.equal(adapter.approvalEvidence('s-1', 'c-1'), 'deny')
+  adapter.recordApprovalDecision('s-1', 'c-2', 'allow')
+  assert.equal(adapter.approvalEvidence('s-1', 'c-2'), 'allow')
+  assert.equal(adapter.hasWarmSession('s-1'), false)
 })

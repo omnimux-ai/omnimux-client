@@ -263,6 +263,7 @@ export function createMemoryTools({
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: String(value) }],
     },
+    isConcurrencySafe: () => true,
     async execute(args, exec) {
       await rt.load()
       const caller = resolveCaller(exec)

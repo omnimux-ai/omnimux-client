@@ -579,6 +579,7 @@ export function createGroupGoalsService(ctx, {
       reason: { type: 'string', description: 'Reason for revise/rework/stop.' },
       summary: { type: 'string', description: 'Final summary for complete.' },
     },
+    isConcurrencySafe: args => args?.action === 'show',
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: String(value) }],

@@ -6,6 +6,7 @@ import test from 'node:test'
 
 import * as scheduler from './scheduler.js'
 import * as schedulerInfra from './scheduler-infra.js'
+import { openCoordinationDb } from '../vendor/coordination-db.js'
 import { createSchedulerDispatch } from './scheduler-dispatch.js'
 import { createSchedulerEvents } from './scheduler-events.js'
 import { createSchedulerRecovery } from './scheduler-recovery.js'
@@ -188,13 +189,123 @@ test('scheduler-dispatch and scheduler-events wire delivery metadata, stripped t
     runningJobsCount: dispatch.runningJobsCount,
   })
 
-  assert.equal(listeners.size, 3)
+  assert.equal(listeners.size, 4)
   events.markStrippedEmptyTurn('s-1', 4)
   assert.equal(strippedEmptyTurns.get('s-1')?.turn, 4)
   events.offPreStep()
   events.offSessionEvent()
   events.offAgentStatus()
   assert.equal(listeners.size, 0)
+})
+
+test('scheduler-events retires uncommitted foreground aborts/failures without acking unread inbox and handles agent/inbox/discarded', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'omx-sched-ev-'))
+  try {
+    const db = openCoordinationDb({ path: join(dir, 'coord.sqlite') })
+    const work = db.createWork({
+      workId: 'fg:bot-1',
+      botId: 'bot-1',
+      kind: 'foreground',
+      logicalAddress: 'foreground:bot-1',
+      sessionId: 'fg-1',
+      status: 'idle',
+    }).work
+    const msg = db.receiveMessage({ workId: work.workId, kind: 'request', bodyPreview: 'unread question', wake: true }).message
+    const claim = db.claimReady({ workId: work.workId })
+    const { deliveryKey } = db.beginDeliveryAttempt({
+      workId: work.workId,
+      claimToken: claim.claimToken,
+      exactSeq: msg.seq,
+    })
+
+    const listeners = new Map()
+    const activeClaims = new Map([[
+      'fg-1',
+      {
+        workId: work.workId,
+        claimToken: claim.claimToken,
+        claimedRevision: claim.claimedRevision,
+        claimedInboxSeq: 0,
+        deliveryKey,
+        exactSeq: msg.seq,
+      },
+    ]])
+    const activeWorkClaims = new Map([[work.workId, 'fg-1']])
+    const settled = []
+    const events = createSchedulerEvents({
+      ctx: {
+        on(ev, fn) {
+          const set = listeners.get(ev) ?? new Set()
+          listeners.set(ev, set)
+          set.add(fn)
+          return () => {
+            set.delete(fn)
+            if (set.size === 0) listeners.delete(ev)
+          }
+        },
+        get: () => undefined,
+      },
+      coordDb: db,
+      isStopped: () => false,
+      activeClaims,
+      activeWorkClaims,
+      liveTurns: new Map([['fg-1', { turn: 1, texts: [], tools: { count: 0, interrupted: () => [] } }]]),
+      fallbackYieldedSessions: new Map(),
+      strippedEmptyTurns: new Map(),
+      pendingFallbackNoteAcks: new Map(),
+      pendingDeliveryMeta: new Map(),
+      steeringInterrupts: new Map(),
+      recoveringSessions: new Set(),
+      reconcileReceipt: opts => db.reconcileDeliveryStatus(opts),
+      applyDeliveryEffects: () => {},
+      emitWorkSettled: ev => settled.push(ev),
+      kickScheduler: () => {},
+      runningJobsCount: () => 0,
+    })
+
+    // Uncommitted failed turn before user/message must preserve unread inbox row and requeue
+    for (const fn of listeners.get('session/event') ?? []) {
+      fn({ id: 'fg-1' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { message: 'prestep boom' } } } })
+    }
+    assert.deepEqual(db.listInbox(work.workId, { unreadOnly: true }).map(r => r.seq), [msg.seq])
+    assert.equal(db.getWork(work.workId).status, 'queued')
+
+    // Now test agent/inbox/discarded retiring uncommitted non-room task delivery
+    const taskWork = db.createWork({
+      workId: 'task:d1',
+      botId: 'bot-1',
+      kind: 'task',
+      originKind: 'bot',
+      logicalAddress: 'task:d1',
+      sessionId: 'sess-t1',
+      status: 'idle',
+    }).work
+    const req = db.receiveMessage({ workId: taskWork.workId, kind: 'request', bodyPreview: 'do thing', wake: true }).message
+    const taskClaim = db.claimReady({ workId: taskWork.workId })
+    const { deliveryKey: taskKey } = db.beginDeliveryAttempt({
+      workId: taskWork.workId,
+      claimToken: taskClaim.claimToken,
+      exactSeq: req.seq,
+    })
+    for (const fn of listeners.get('agent/inbox/discarded') ?? []) {
+      fn({
+        agent: { id: 'sess-t1' },
+        message: { id: taskKey, source: { kind: 'omnimux-bots', coordWorkId: taskWork.workId, idempotencyKey: taskKey } },
+        reason: 'dropped',
+      })
+    }
+    await new Promise(resolve => queueMicrotask(resolve))
+    assert.deepEqual(db.listInbox(taskWork.workId, { unreadOnly: true }).map(r => r.seq), [req.seq])
+    assert.equal(db.getWork(taskWork.workId).activeDeliveryKey, null)
+
+    events.offPreStep()
+    events.offSessionEvent()
+    events.offAgentStatus()
+    assert.equal(listeners.size, 0)
+    db.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('scheduler-recovery verifies current delivery guards, adopts live work, and guards stopped silent sweep', async () => {

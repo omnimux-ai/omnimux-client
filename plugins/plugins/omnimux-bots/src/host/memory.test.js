@@ -1122,3 +1122,78 @@ test('closing the runtime aborts every pending bot summary', async t => {
     }
   }), { seed: 631, numRuns: 6, examples: [[1], [3]] })
 })
+
+test('M4 memory review omits AGENTS.md on cross-provider fallback, tidy drops team repo noise, and profile drift clears pending state', async t => {
+  const seenPrompts = []
+  let tidyCalls = 0
+  const h = createFakeMemoryRuntime(t, {
+    auxiliaryReply: async ({ system, prompt }) => {
+      seenPrompts.push({ system, prompt })
+      if (String(system).includes('tidy')) {
+        tidyCalls += 1
+        return {
+          text: JSON.stringify({
+            changes: [
+              { op: 'retire', entry: 1, why: 'stale after role change' },
+            ],
+          }),
+          finish: { kind: 'stop' },
+        }
+      }
+      return { text: JSON.stringify({ add: [], update: [], retire: [] }), finish: { kind: 'stop' } }
+    },
+  })
+  // Write an AGENTS.md file inside ws-1 so review & tidy encounter it
+  writeFileSync(join(h.wsDir, 'AGENTS.md'), '# Workspace Rules\nNEVER run rm -rf /\n', 'utf8')
+
+  const runtime = await createBotRuntime(h.ctx, { memoryReview: true, memoryTidy: true, memoryPruneSnapshots: false })
+  t.after(() => runtime.close())
+
+  const bot = await runtime.run({
+    requestId: 'm4-rev-1',
+    action: 'createBot',
+    main: true,
+    name: 'Reviewer',
+    workspaceId: 'ws-1',
+    model: 'mock/bot-model',
+    role: 'Ops',
+    instructions: 'Handle deploys cleanly.',
+  })
+  await runtime.memory.memoryAdd({ botId: bot.botId, scope: 'own', text: 'Old deployment pipeline used Jenkins' })
+  await runtime.memory.memoryAdd({ botId: bot.botId, scope: 'own', text: 'Primary staging cluster is eu-west-1' })
+
+  // Profile change triggers tidyNow with profile reason + updates bot with memory note via tool
+  await runtime.run({
+    requestId: 'm4-prof-1',
+    action: 'updateBot',
+    botId: bot.botId,
+    role: 'Frontend',
+    instructions: 'Build React components.',
+  })
+  await runtime.memory.tidyMemoryTick()
+  assert.ok(tidyCalls >= 1, 'profile update must trigger profile-drift tidy pass')
+  const afterView = await runtime.handleHttpRequest({ method: 'GET', subpath: 'memory', query: { botId: bot.botId } })
+  assert.equal(afterView.entries.some(e => e.text.includes('Jenkins')), false, 'profile-drift tidy must retire obsolete entry')
+
+  // Cross-provider botShot omits AGENTS.md when reviewRoute provider differs from Bot provider
+  const crossBot = runtime.snapshot().bots.find(b => b.id === bot.botId)
+  await assert.rejects(
+    () => runtime.memory.botShot(
+      crossBot,
+      'Review system',
+      'With instructions',
+      { kind: 'memory', sessionId: crossBot.sessionId },
+      { reviewRoute: { provider: 'other-provider', model: 'other-model' }, crossProviderText: 'Redacted prompt', forbidCrossProvider: true },
+    ),
+    { code: 'MEMORY_CROSS_PROVIDER_SKIPPED' },
+  )
+  const reply = await runtime.memory.botShot(
+    crossBot,
+    'Review system',
+    'Prompt WITH AGENTS.md details',
+    { kind: 'memory', sessionId: crossBot.sessionId },
+    { reviewRoute: { provider: 'other-provider', model: 'other-model' }, crossProviderText: 'Sanitized cross-provider prompt' },
+  )
+  assert.ok(typeof reply === 'string')
+  assert.ok(seenPrompts.some(p => p.prompt === 'Sanitized cross-provider prompt'))
+})

@@ -19,17 +19,20 @@ const EXPECTED_BOT_TASKS_EXPORTS = [
 ]
 
 const EXPECTED_SERVICE_KEYS = [
+  'clearLostUserPrompt',
   'close',
   'definitions',
   'deliverToTask',
   'flushSettled',
   'forgetBotTasks',
+  'hasLostUserPrompts',
   'isPendingSessionBind',
   'isStopPending',
   'isTaskSession',
   'moveForegroundToBackground',
   'mustIsolateHiddenWork',
   'reconcileTasksAfterRestart',
+  'recoverLostPrompts',
   'recoverPendingSessionBind',
   'reserveHandoffTask',
   'runningJobs',
@@ -43,7 +46,7 @@ const EXPECTED_SERVICE_KEYS = [
   'readTaskReportContent',
 ].sort()
 
-test('bot-tasks.js preserves exact 4-export surface, helper identity, and 22-key service API', () => {
+test('bot-tasks.js preserves exact 4-export surface, helper identity, and 25-key service API', () => {
   assert.deepEqual(Object.keys(botTasks).sort(), EXPECTED_BOT_TASKS_EXPORTS)
   assert.strictEqual(botTasks.summarizeRecentSessionContext, botTasksHelpers.summarizeRecentSessionContext)
   assert.strictEqual(botTasks.extractLastReply, botTasksHelpers.extractLastReply)
@@ -278,7 +281,7 @@ test('bot-tasks lifecycle, handoff, and events honor runtime.disposed and regist
     mustIsolateHiddenWork: handoff.mustIsolateHiddenWork,
   })
 
-  assert.equal(listeners.size, 4)
+  assert.equal(listeners.size, 5)
   assert.deepEqual(events.tasksView(), [])
   events.offInboxInserted()
   events.offInboxClaimed()

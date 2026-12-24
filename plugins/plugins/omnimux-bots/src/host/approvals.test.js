@@ -136,3 +136,91 @@ test('approvals intercept hidden Bot task approvals after extraFolders, track co
   assert.equal(approvals.cancelApprovalsForSession('sess-task-1'), 1)
   assert.equal(await cancelledReq.promise, 'cancelled')
 })
+
+test('approvals ignore archived, blocked, and switching segments, resolve active subagents, and guard onApprovalRejected', async () => {
+  const handlers = new Map()
+  const rejectedCalls = []
+  const events = []
+  const state = { switching: { 'sess-switching-key': true } }
+  const owners = new Map([
+    ['sess-archived', { bot: { id: 'b1' }, task: { id: 't1', title: 'Archived' }, archived: true }],
+    ['sess-blocked', { bot: { id: 'b1' }, task: { id: 't2', title: 'Blocked' }, blocked: true }],
+    ['sess-switching', { bot: { id: 'b1' }, task: { id: 't3', title: 'Switching' }, switching: true }],
+    ['sess-switching-key', { bot: { id: 'b1' }, task: { id: 't4', title: 'Switching Key' } }],
+    ['sess-parent', { bot: { id: 'b1' }, task: { id: 't5', title: 'Parent Task' } }],
+  ])
+
+  const ctx = {
+    on(event, fn) {
+      const list = handlers.get(event) ?? []
+      list.push(fn)
+      handlers.set(event, list)
+      return () => {}
+    },
+    agents: {
+      get: id => (id === 'sess-parent'
+        ? { id: 'sess-parent', session: { id: 'sess-parent', header: { id: 'sess-parent', origin: 'primary' } } }
+        : undefined),
+    },
+  }
+  const approvals = createApprovalsService(ctx, {
+    ownerOf: sid => owners.get(sid),
+    getState: () => state,
+    onApprovalEvent: ev => events.push(ev),
+    onApprovalRejected: payload => rejectedCalls.push(payload),
+  })
+
+  const chain = [...(handlers.get('approval/request') ?? [])]
+  const runChain = payload => chain.reduceRight((next, fn) => () => fn(payload, next), () => Promise.resolve('fallback'))()
+
+  for (const sid of ['sess-archived', 'sess-blocked', 'sess-switching', 'sess-switching-key']) {
+    const out = await runChain({
+      agent: { id: sid, session: { id: sid } },
+      request: { kind: 'shell', command: 'echo test' },
+    })
+    assert.equal(out, 'fallback')
+    assert.equal(approvals.approvalsView().length, 0)
+  }
+
+  // Subagent inherits active parent task owner:
+  // 1) Rejection while parent is active notifies `onApprovalRejected` via `ownerSessionId`.
+  const activeSubPromise = runChain({
+    agent: {
+      id: 'sess-sub-active',
+      session: { id: 'sess-sub-active', header: { id: 'sess-sub-active', origin: 'subagent', parentSession: 'sess-parent' } },
+    },
+    request: { kind: 'shell', command: 'echo sub active' },
+  })
+  assert.equal(approvals.approvalsView().length, 1)
+  const activeItem = approvals.approvalsView()[0]
+  assert.equal(activeItem.botId, 'b1')
+  assert.equal(activeItem.taskId, 't5')
+  assert.equal(activeItem.ownerSessionId, undefined)
+  await approvals.resolveApproval(activeItem.id, 'reject', { reason: 'denied while active' })
+  assert.equal(await activeSubPromise, 'rejected')
+  assert.equal(rejectedCalls.length, 1)
+  assert.equal(rejectedCalls[0].approval.botId, 'b1')
+  assert.equal(rejectedCalls[0].approval.taskId, 't5')
+  assert.equal(rejectedCalls[0].approval.ownerSessionId, undefined)
+  assert.equal(rejectedCalls[0].ownerSessionId, 'sess-parent')
+  assert.equal(rejectedCalls[0].reason, 'denied while active')
+
+  // 2) If parent turns blocked before rejection settles, `onApprovalRejected` is suppressed.
+  const subPromise = runChain({
+    agent: {
+      id: 'sess-sub',
+      session: { id: 'sess-sub', header: { id: 'sess-sub', origin: 'subagent', parentSession: 'sess-parent' } },
+    },
+    request: { kind: 'shell', command: 'echo sub' },
+  })
+  assert.equal(approvals.approvalsView().length, 1)
+  const item = approvals.approvalsView()[0]
+  assert.equal(item.botId, 'b1')
+  assert.equal(item.taskId, 't5')
+
+  owners.set('sess-parent', { ...owners.get('sess-parent'), blocked: true })
+  await approvals.resolveApproval(item.id, 'reject', { reason: 'denied after block' })
+  assert.equal(await subPromise, 'rejected')
+  assert.equal(rejectedCalls.length, 1)
+  approvals.close()
+})

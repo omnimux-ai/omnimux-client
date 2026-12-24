@@ -421,7 +421,8 @@ test('groups-turns registers lifecycle listeners, skips startup parent wake whil
   assert.equal(typeof groupTurns.offTurnEvents, 'function')
   assert.equal(typeof groupTurns.offClaim, 'function')
   assert.equal(typeof groupTurns.offIdle, 'function')
-  assert.equal(listeners.size, 3)
+  assert.equal(typeof groupTurns.offDiscarded, 'function')
+  assert.equal(listeners.size, 4)
 
   await groupTurns.scheduleGroupParentWake('work-startup')
   assert.deepEqual(wakeAttempts, [])
@@ -440,6 +441,7 @@ test('groups-turns registers lifecycle listeners, skips startup parent wake whil
   groupTurns.offTurnEvents()
   groupTurns.offClaim()
   groupTurns.offIdle()
+  groupTurns.offDiscarded()
 })
 
 test('groups-recovery transitions adopting/startupDeadline on adoptRoomWorks and exposes roomRowsView & active queries', async () => {

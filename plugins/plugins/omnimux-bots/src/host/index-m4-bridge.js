@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { MEMORY_LIMITS } from '../vendor/memory-entries.js'
 import { createChatIndexService } from './chat-index.js'
 import { createContextRuntime } from './context-runtime.js'
+import { isGuardedDataDir, realBeyond } from './folders.js'
 import { mint } from './index-actions.js'
 import { installLocalAgents } from './local-agents/index.js'
 import { install as installMemory } from './memory.js'
@@ -119,6 +120,16 @@ export function createM4RuntimeBridge(ctx, {
       if (bot.private === true) return bot.workDir
       return bot.workDir ?? (bot.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : undefined)
     },
+    teamFolder: () => getTeamDir?.(),
+    defaultTeamFolder: () => getTeamDir?.(),
+    sessionFolder: session => session?.header?.cwd,
+    extraDirsOf: ({ botId } = {}) => getState().bots?.[botId]?.extraDirs ?? [],
+    real: targetPath => realBeyond(targetPath),
+    inData: targetPath => isGuardedDataDir(targetPath, { dataRoots: [getDshHome()], teamDir: getTeamDir?.() }),
+    isPrivatePathBlocked: async (targetPath, botId) => Boolean(
+      await services.privacy?.ownerOfPath?.(targetPath, { self: botId, search: true }),
+    ),
+    onBotUpdate: hook => services.roster?.onBotUpdate?.((bot, prev) => hook({ bot, prev })),
     createSession: async (title, { dir, bot, room } = {}) => {
       const sessionId = room && !bot
         ? mint('session-room')
@@ -238,6 +249,7 @@ export function mountM4Services(ctx, m4Rt, {
     localAgentSupportsFork: localAgents.localAgentSupportsFork,
     localAgentContext: localAgents.localAgentContext,
     localAgentActivity: localAgents.localAgentActivity,
+    hasWarmLocalAgentSession: localAgents.hasWarmLocalAgentSession,
     localAgentLaunchPreset: localAgents.localAgentLaunchPreset,
     localAgentCapability: localAgents.localAgentCapability,
     localAgentAsk: localAgents.localAgentAsk,

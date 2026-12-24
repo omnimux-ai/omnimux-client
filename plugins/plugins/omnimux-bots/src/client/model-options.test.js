@@ -154,3 +154,30 @@ test('buildModelOptions converges CLI default placeholders to engine labels for 
   assert.equal(claudeDefaultEn?.label, 'Default')
   assert.equal(claudeDefaultEn?.meta, 'Claude Code')
 })
+
+test('buildModelOptions marks unavailable cloud models and uncatalogued cloud refs cleanly', () => {
+  const models = [
+    {
+      ref: 'deepseek/deepseek-reasoner',
+      id: 'deepseek-reasoner',
+      provider: 'deepseek',
+      providerName: 'DeepSeek',
+      name: 'DeepSeek Reasoner',
+      isLocalCli: false,
+      selectable: false,
+      unavailable: true,
+    },
+  ]
+
+  const zhOpts = buildModelOptions(models, 'openai/gpt-legacy', makeT(zh))
+  const unavailableEntry = zhOpts.find(o => o.value === 'deepseek/deepseek-reasoner')
+  assert.equal(unavailableEntry?.disabled, true)
+  assert.match(unavailableEntry?.meta ?? '', /不可用/)
+  const legacyEntry = zhOpts.find(o => o.value === 'openai/gpt-legacy')
+  assert.equal(legacyEntry?.group, '云端模型')
+  assert.equal(legacyEntry?.meta, '不可用')
+
+  const enOpts = buildModelOptions(models, 'openai/gpt-legacy', makeT(en))
+  assert.match(enOpts.find(o => o.value === 'deepseek/deepseek-reasoner')?.meta ?? '', /Unavailable/)
+  assert.equal(enOpts.find(o => o.value === 'openai/gpt-legacy')?.meta, 'Unavailable')
+})
