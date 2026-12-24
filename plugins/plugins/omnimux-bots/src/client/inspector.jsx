@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Badge, Button, Divider, DropdownSelect, EmptyState,
-  IconButton, IconEditOutline16, IconTrashOutline16, Tabs,
+  IconButton, IconCloseOutline16, IconEditOutline16, IconTrashOutline16, InputField, Tabs,
 } from 'dsh-ui-kit'
+import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import {
   IconChecklistOutlineRegular, IconSettingsOutlineRegular, IconShieldOutlineRegular,
   IconStopFillRegular, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import { DEFAULT_BOT_COLORS, EFFORT_LEVELS, PERMISSION_PRESETS } from '../protocol.js'
+import { BOT_NAME_MAX, BOT_ROLE_MAX, DEFAULT_BOT_COLORS, EFFORT_LEVELS, MAX_EXTRA_DIRS } from '../protocol.js'
 import { encodeAvatarShape, randomAvatarDna } from '../avatar.js'
+import { isImeComposing } from './a11y-helpers.js'
 import { BotAvatar } from './avatar-art.jsx'
 import { buildModelOptions } from './model-options.js'
 import { ApprovalRejectEditor } from './AttentionInbox.jsx'
@@ -16,10 +18,11 @@ import {
   BotFormModal, CommandError, CreateDialog, DeleteBotConfirmModal, TaskReportModal, errorKey, useBotCommand,
 } from './commands.jsx'
 import { MemoryPanel } from './MemoryPanel.jsx'
+import { PermissionPicker } from './PermissionPicker.jsx'
 import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
 import {
-  approvalsForChat, askStateLabelKey, cancelCauseLabelKey, formatDefaultPermissionLabel,
-  formatWaitingDuration, isActiveTask, isMainBot, isNeverPermissionPreset, ownSession,
+  approvalsForChat, askStateLabelKey, cancelCauseLabelKey,
+  formatWaitingDuration, isActiveTask, isMainBot, ownSession,
   pausedWorksForBot, resolveApprovalReason, stoppedWorksForBot, worksForBot,
 } from './store.js'
 import {
@@ -29,6 +32,13 @@ import {
 import { PART_ICON, SessionRow, taskStatus } from './tree.jsx'
 
 const TERMINAL_TASK_STATUSES = new Set(['done', 'failed', 'stopped'])
+
+function engineFamilyOf(modelRef, catalogModels = []) {
+  if (!modelRef) return 'api'
+  if (String(modelRef).startsWith('local-')) return 'local'
+  const meta = Array.isArray(catalogModels) ? catalogModels.find(item => item?.ref === modelRef) : undefined
+  return meta?.isLocal === true ? 'local' : 'api'
+}
 
 export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, botsClient: botsClientProp, openSession, run, readCatalogs }) {
   const { tab } = useTabInfo()
@@ -56,7 +66,13 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const [soulEditing, setSoulEditing] = useState(false)
   const [soulDraft, setSoulDraft] = useState('')
   const [pendingModel, setPendingModel] = useState()
+  const [stagedModelSwitch, setStagedModelSwitch] = useState(null)
   const [pendingPrivate, setPendingPrivate] = useState()
+  const [nameDraft, setNameDraft] = useState('')
+  const [roleDraft, setRoleDraft] = useState('')
+  const [workDirDraft, setWorkDirDraft] = useState('')
+  const [extraDirInput, setExtraDirInput] = useState('')
+  const [lastBotSyncStamp, setLastBotSyncStamp] = useState('')
 
   const { busy, error, dismissError, submit } = useBotCommand(run)
   const botId = match?.bot?.id
@@ -93,7 +109,17 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     setSoulEditing(false)
     setSoulDraft('')
     setPendingModel(undefined)
+    setStagedModelSwitch(null)
     setPendingPrivate(undefined)
+    setExtraDirInput('')
+  }
+
+  const botSyncStamp = match ? `${match.bot.id}:${match.bot.name ?? ''}:${match.bot.role ?? ''}:${match.bot.workDir ?? ''}` : ''
+  if (match && lastBotSyncStamp !== botSyncStamp) {
+    setLastBotSyncStamp(botSyncStamp)
+    setNameDraft(match.bot.name ?? '')
+    setRoleDraft(match.bot.role ?? '')
+    setWorkDirDraft(match.bot.workDir ?? '')
   }
 
   useEffect(() => {
@@ -154,32 +180,6 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     }
     return opts
   }, [catalogs.agentPresets, match?.bot?.agentPreset, t])
-
-  const permissionOptions = useMemo(() => {
-    const raw = catalogs.permissions?.options?.length
-      ? catalogs.permissions.options
-      : PERMISSION_PRESETS.map(value => ({ value, name: value }))
-    const opts = [{ value: '', label: formatDefaultPermissionLabel(catalogs.permissions, t) }]
-    const seen = new Set([''])
-    const isBotPrivate = match?.bot?.private === true
-    for (const item of raw) {
-      if (!item?.value || seen.has(item.value)) continue
-      seen.add(item.value)
-      opts.push({
-        value: item.value,
-        label: item.name || item.value,
-        disabled: isBotPrivate && isNeverPermissionPreset(item),
-      })
-    }
-    if (match?.bot?.permission && !seen.has(match.bot.permission)) {
-      opts.push({
-        value: match.bot.permission,
-        label: match.bot.permission,
-        disabled: isBotPrivate && isNeverPermissionPreset(match.bot.permission),
-      })
-    }
-    return opts
-  }, [catalogs.permissions, match?.bot?.permission, match?.bot?.private, t])
 
   const sectionOptions = useMemo(() => [
     { value: '', label: t('sectionNone') },
@@ -821,149 +821,426 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
 
     {effectiveTab === 'settings' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabSettings')}>
       {readOnly && <p className="omx-bot-caption">{t('readOnlyWindowHint')}</p>}
-      <div className="omx-bot-card">
-        <div className="omx-bot-field">
-          <span className="omx-bot-field-label">{t('model')}</span>
-          <DropdownSelect
-            aria-label={t('model')}
-            value={pendingModel !== undefined ? pendingModel : (bot.model ?? '')}
-            options={modelOptions}
-            searchable
-            searchPlaceholder={t('modelSearchPlaceholder')}
-            emptyText={t('modelEmptySearch')}
-            disabled={busy || readOnly}
-            onChange={next => {
-              const callVersion = scopeVersionRef.current
-              setPendingModel(next)
-              const nextIsLocal = Boolean(next && next.startsWith('local-'))
-              const nextMeta = next ? (catalogs.models ?? []).find(item => item.ref === next) : undefined
-              const allowedEfforts = nextMeta?.reasoning?.efforts
-              const effortUnsupported = Boolean(
-                nextIsLocal && (!Array.isArray(allowedEfforts) || allowedEfforts.length === 0)
-                  ? bot.effort
-                  : (bot.effort && Array.isArray(allowedEfforts) && allowedEfforts.length > 0 && !allowedEfforts.some(e => e.id === bot.effort)),
-              )
-              void submit({
-                action: 'updateBot',
-                botId: bot.id,
-                model: next || null,
-                ...(!next || effortUnsupported ? { effort: null } : {}),
-              }, result => {
-                if (mountedRef.current && scopeVersionRef.current === callVersion) setPendingModel(undefined)
-                const nextSessionId = result?.bot?.sessionId
-                if (nextSessionId && nextSessionId !== sessionId) {
-                  openSession(nextSessionId, { details: true, from: sessionId })
-                }
-              }).finally(() => {
-                if (mountedRef.current && scopeVersionRef.current === callVersion) setPendingModel(undefined)
-              })
-            }}
-          />
-          <div className="omx-bot-field-row-inline">
-            <span className="omx-bot-caption">
-              {`${t('m6CliTitle')}: ${isLocalModel ? (selectedModelMeta?.label || selectedModelMeta?.name || bot.model) : t('engineBuiltIn')}`}
-            </span>
-            <Button
-              size="xs"
-              variant="ghost"
-              leadingIcon={<IconSettingsOutlineRegular size={13} />}
-              onClick={() => {
-                setTeamSettingsTab('local-agents')
-                setTeamSettingsOpen(true)
-              }}
-            >
-              {t('manageLocalAgents')}
-            </Button>
-          </div>
-          {isPrivate && isLocalModel && (
-            <p className="omx-local-cli-disclosure" role="note">{t('privateLocalCliDisclosure')}</p>
-          )}
-        </div>
-        {!hideEffort && <div className="omx-bot-field">
-          <span className="omx-bot-field-label">{t('effort')}</span>
-          <DropdownSelect
-            aria-label={t('effort')}
-            value={bot.effort ?? ''}
-            options={effortOptions}
-            disabled={busy || readOnly || !bot.model}
-            onChange={next => {
-              void submit({ action: 'updateBot', botId: bot.id, effort: next || null })
-            }}
-          />
-        </div>}
-        <div className="omx-bot-field">
-          <span className="omx-bot-field-label">{t('agentPreset')}</span>
-          <DropdownSelect
-            aria-label={t('agentPreset')}
-            value={isLocalModel ? '' : (bot.agentPreset ?? '')}
-            options={presetOptions}
-            disabled={busy || readOnly || isLocalModel}
-            onChange={next => {
-              void submit({ action: 'updateBot', botId: bot.id, agentPreset: next || null })
-            }}
-          />
-          {isLocalModel && <span className="omx-bot-caption">{t('localCliPresetDisabledHint')}</span>}
-        </div>
-        <div className="omx-bot-field">
-          <span className="omx-bot-field-label">{t('permission')}</span>
-          <DropdownSelect
-            aria-label={t('permission')}
-            value={bot.permission ?? ''}
-            options={permissionOptions}
-            disabled={busy || readOnly}
-            onChange={next => {
-              void submit({ action: 'updateBot', botId: bot.id, permission: next || null })
-            }}
-          />
-          {isPrivate && <span className="omx-bot-caption">{t('privacyPermissionHint')}</span>}
-        </div>
-        <div className="omx-bot-field">
-          <span className="omx-bot-field-label">{t('section')}</span>
-          <DropdownSelect
-            aria-label={t('section')}
-            value={bot.sectionId ?? ''}
-            options={sectionOptions}
-            disabled={busy || readOnly}
-            onChange={next => {
-              void submit({ action: 'updateBot', botId: bot.id, sectionId: next || null })
-            }}
-          />
-        </div>
-        <div className="omx-bot-field">
-          <span className="omx-bot-field-label">{t('avatar')}</span>
-          <div className="omx-avatar-picker-head">
-            <BotAvatar bot={bot} size={40} className="omx-avatar-preview" label={t('avatar')} />
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || readOnly}
-              onClick={() => {
-                void submit({ action: 'updateBot', botId: bot.id, avatar: { shape: encodeAvatarShape(randomAvatarDna()) } })
-              }}
-            >{t('avatarRandom')}</Button>
-          </div>
-        </div>
-        <div className="omx-bot-field">
-          <span className="omx-bot-field-label">{t('color')}</span>
-          <div className="omx-bot-swatches" role="group" aria-label={t('color')}>
-            {DEFAULT_BOT_COLORS.map(swatch => (
-              <Button
-                key={swatch}
-                size="xs"
-                variant="ghost"
-                className="omx-bot-swatch"
-                data-color={swatch}
-                aria-label={t('colorLabel', { color: swatch })}
-                aria-pressed={(bot.color || 'green') === swatch}
+      {(() => {
+        const applyModelChange = next => {
+          const callVersion = scopeVersionRef.current
+          setPendingModel(next)
+          setStagedModelSwitch(null)
+          const nextIsLocal = engineFamilyOf(next, catalogs.models) === 'local'
+          const nextMeta = next ? (catalogs.models ?? []).find(item => item.ref === next) : undefined
+          const allowedEfforts = nextMeta?.reasoning?.efforts
+          const effortUnsupported = Boolean(
+            nextIsLocal && (!Array.isArray(allowedEfforts) || allowedEfforts.length === 0)
+              ? bot.effort
+              : (bot.effort && Array.isArray(allowedEfforts) && allowedEfforts.length > 0 && !allowedEfforts.some(e => e.id === bot.effort)),
+          )
+          void submit({
+            action: 'updateBot',
+            botId: bot.id,
+            model: next || null,
+            ...(!next || effortUnsupported ? { effort: null } : {}),
+          }, result => {
+            if (mountedRef.current && scopeVersionRef.current === callVersion) setPendingModel(undefined)
+            const nextSessionId = result?.bot?.sessionId
+            if (nextSessionId && nextSessionId !== sessionId) {
+              openSession(nextSessionId, { details: true, from: sessionId })
+            }
+          }).finally(() => {
+            if (mountedRef.current && scopeVersionRef.current === callVersion) setPendingModel(undefined)
+          })
+        }
+
+        const commitInlineName = () => {
+          if (busy || readOnly) return
+          const trimmed = nameDraft.trim()
+          if (!trimmed) {
+            setNameDraft(bot.name ?? '')
+            return
+          }
+          if (trimmed !== (bot.name ?? '')) {
+            void submit({ action: 'updateBot', botId: bot.id, name: trimmed })
+          }
+        }
+
+        const commitInlineRole = () => {
+          if (busy || readOnly) return
+          const trimmed = roleDraft.trim()
+          if (trimmed !== (bot.role ?? '')) {
+            void submit({ action: 'updateBot', botId: bot.id, role: trimmed || null })
+          }
+        }
+
+        const commitInlineWorkDir = () => {
+          if (busy || readOnly) return
+          const trimmed = workDirDraft.trim()
+          if (isPrivate && !trimmed) {
+            setWorkDirDraft(bot.workDir ?? '')
+            return
+          }
+          if (trimmed !== (bot.workDir ?? '')) {
+            void submit({ action: 'updateBot', botId: bot.id, workDir: trimmed || null })
+          }
+        }
+
+        const currentExtraDirs = Array.isArray(bot.extraDirs) ? bot.extraDirs : []
+        const extraDirsDisabled = busy || readOnly || isPrivate || isLocalModel
+
+        const addExtraDirValue = rawPath => {
+          if (extraDirsDisabled) return
+          const clean = String(rawPath ?? '').trim()
+          if (!clean || currentExtraDirs.includes(clean) || currentExtraDirs.length >= MAX_EXTRA_DIRS) return
+          const nextDirs = [...currentExtraDirs, clean]
+          setExtraDirInput('')
+          void submit({ action: 'updateBot', botId: bot.id, extraDirs: nextDirs })
+        }
+
+        return (
+          <div className="omx-bot-card">
+            <div className="omx-inspector-inline-grid">
+              <InputField
+                label={t('name')}
+                placeholder={t('namePlaceholder')}
+                maxLength={BOT_NAME_MAX}
+                value={nameDraft}
                 disabled={busy || readOnly}
-                onClick={() => {
-                  void submit({ action: 'updateBot', botId: bot.id, color: swatch })
+                onChange={event => setNameDraft(event.target.value)}
+                onBlur={commitInlineName}
+                onKeyDown={event => {
+                  if (isImeComposing(event)) return
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    commitInlineName()
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault()
+                    setNameDraft(bot.name ?? '')
+                    event.currentTarget?.blur?.()
+                  }
                 }}
               />
-            ))}
+              <InputField
+                label={t('role')}
+                placeholder={t('rolePlaceholder')}
+                maxLength={BOT_ROLE_MAX}
+                value={roleDraft}
+                disabled={busy || readOnly}
+                onChange={event => setRoleDraft(event.target.value)}
+                onBlur={commitInlineRole}
+                onKeyDown={event => {
+                  if (isImeComposing(event)) return
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    commitInlineRole()
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault()
+                    setRoleDraft(bot.role ?? '')
+                    event.currentTarget?.blur?.()
+                  }
+                }}
+              />
+            </div>
+
+            <div className="omx-bot-field">
+              <span className="omx-bot-field-label">{t('model')}</span>
+              <DropdownSelect
+                aria-label={t('model')}
+                value={pendingModel !== undefined ? pendingModel : (stagedModelSwitch ? stagedModelSwitch.nextModel : (bot.model ?? ''))}
+                options={modelOptions}
+                searchable
+                searchPlaceholder={t('modelSearchPlaceholder')}
+                emptyText={t('modelEmptySearch')}
+                disabled={busy || readOnly}
+                onChange={next => {
+                  if ((next || '') === (bot.model ?? '')) {
+                    setStagedModelSwitch(null)
+                    return
+                  }
+                  const currentFamily = engineFamilyOf(bot.model, catalogs.models)
+                  const nextFamily = engineFamilyOf(next, catalogs.models)
+                  if (currentFamily !== nextFamily) {
+                    const matched = (catalogs.models ?? []).find(item => item.ref === next)
+                    setStagedModelSwitch({
+                      nextModel: next,
+                      fromFamily: currentFamily,
+                      toFamily: nextFamily,
+                      nextLabel: matched?.label || matched?.name || next || t('modelDefault'),
+                    })
+                    return
+                  }
+                  applyModelChange(next)
+                }}
+              />
+              {stagedModelSwitch && (
+                <div
+                  className="omx-engine-confirm-card"
+                  data-staged-engine-switch="true"
+                  role="region"
+                  aria-label={t('engineSwitchConfirmTitle')}
+                  onKeyDown={event => {
+                    if (event.key === 'Escape' && !isImeComposing(event)) {
+                      event.preventDefault()
+                      setStagedModelSwitch(null)
+                    }
+                  }}
+                >
+                  <div className="omx-engine-confirm-title">{t('engineSwitchConfirmTitle')}</div>
+                  <p className="omx-engine-confirm-desc">
+                    {stagedModelSwitch.toFamily === 'local' ? t('engineSwitchToLocalDesc') : t('engineSwitchToApiDesc')}
+                  </p>
+                  <div className="omx-task-actions">
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => setStagedModelSwitch(null)}
+                    >
+                      {t('cancel')}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      disabled={busy || readOnly}
+                      onClick={() => applyModelChange(stagedModelSwitch.nextModel)}
+                    >
+                      {t('engineSwitchConfirmAction')}
+                    </Button>
+                  </div>
+                </div>
+              )}
+              <div className="omx-bot-field-row-inline">
+                <span className="omx-bot-caption">
+                  {`${t('m6CliTitle')}: ${isLocalModel ? (selectedModelMeta?.label || selectedModelMeta?.name || bot.model) : t('engineBuiltIn')}`}
+                </span>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  leadingIcon={<IconSettingsOutlineRegular size={13} />}
+                  onClick={() => {
+                    setTeamSettingsTab('local-agents')
+                    setTeamSettingsOpen(true)
+                  }}
+                >
+                  {t('manageLocalAgents')}
+                </Button>
+              </div>
+              {isPrivate && isLocalModel && (
+                <p className="omx-local-cli-disclosure" role="note">{t('privateLocalCliDisclosure')}</p>
+              )}
+            </div>
+            {!hideEffort && <div className="omx-bot-field">
+              <span className="omx-bot-field-label">{t('effort')}</span>
+              <DropdownSelect
+                aria-label={t('effort')}
+                value={bot.effort ?? ''}
+                options={effortOptions}
+                disabled={busy || readOnly || !bot.model}
+                onChange={next => {
+                  void submit({ action: 'updateBot', botId: bot.id, effort: next || null })
+                }}
+              />
+            </div>}
+            <div className="omx-bot-field">
+              <span className="omx-bot-field-label">{t('agentPreset')}</span>
+              <DropdownSelect
+                aria-label={t('agentPreset')}
+                value={isLocalModel ? '' : (bot.agentPreset ?? '')}
+                options={presetOptions}
+                disabled={busy || readOnly || isLocalModel}
+                onChange={next => {
+                  void submit({ action: 'updateBot', botId: bot.id, agentPreset: next || null })
+                }}
+              />
+              {isLocalModel && <span className="omx-bot-caption">{t('localCliPresetDisabledHint')}</span>}
+            </div>
+            <div className="omx-bot-field">
+              <span className="omx-bot-field-label">{t('permission')}</span>
+              <PermissionPicker
+                aria-label={t('permission')}
+                value={bot.permission ?? ''}
+                permissionsCatalog={catalogs.permissions}
+                includeDefault
+                showResolvedDefault
+                disableNever={isPrivate}
+                disabled={busy || readOnly}
+                t={t}
+                onChange={next => {
+                  void submit({ action: 'updateBot', botId: bot.id, permission: next || null })
+                }}
+              />
+              {isPrivate && <span className="omx-bot-caption">{t('privacyPermissionHint')}</span>}
+            </div>
+            <div className="omx-bot-field">
+              <span className="omx-bot-field-label">{t('section')}</span>
+              <DropdownSelect
+                aria-label={t('section')}
+                value={bot.sectionId ?? ''}
+                options={sectionOptions}
+                disabled={busy || readOnly}
+                onChange={next => {
+                  void submit({ action: 'updateBot', botId: bot.id, sectionId: next || null })
+                }}
+              />
+            </div>
+            <div className="omx-bot-dir-add">
+              <div className="omx-bot-dir-input">
+                <InputField
+                  label={t('workspace')}
+                  placeholder={t('workDirPlaceholder')}
+                  value={workDirDraft}
+                  disabled={busy || readOnly}
+                  onChange={event => setWorkDirDraft(event.target.value)}
+                  onBlur={commitInlineWorkDir}
+                  onKeyDown={event => {
+                    if (isImeComposing(event)) return
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      commitInlineWorkDir()
+                    } else if (event.key === 'Escape') {
+                      event.preventDefault()
+                      setWorkDirDraft(bot.workDir ?? '')
+                      event.currentTarget?.blur?.()
+                    }
+                  }}
+                />
+              </div>
+              {hasDesktopFilePicker() && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || readOnly}
+                  onClick={() => {
+                    const targetScopeKey = scopeKeyRef.current
+                    const targetBotId = bot.id
+                    void requestFilePicker(
+                      { kind: 'directory', multiple: false, prompt: t('workspace') },
+                      async () => ({ ok: false, status: 503, body: { path: null } }),
+                    ).then(res => {
+                      if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey) return
+                      if (res?.ok && res.body?.path) {
+                        setWorkDirDraft(res.body.path)
+                        void submit({ action: 'updateBot', botId: targetBotId, workDir: res.body.path })
+                      }
+                    }).catch(err => {
+                      console.debug?.('omnimux-bots: inspector file picker skipped', err?.code ?? err?.message)
+                    })
+                  }}
+                >
+                  {t('browseFolder')}
+                </Button>
+              )}
+            </div>
+            <div className="omx-bot-field">
+              <span className="omx-bot-field-label">{t('extraDirs')}</span>
+              {isPrivate ? (
+                <span className="omx-bot-caption">{t('privacyExtraDirsNone')}</span>
+              ) : (
+                <>
+                  {currentExtraDirs.length > 0 && <div className="omx-bot-dir-list">
+                    {currentExtraDirs.map(dir => <div key={dir} className="omx-bot-dir-chip">
+                      <span className="omx-bot-dir-path" title={dir}>{dir}</span>
+                      <IconButton
+                        size="xs"
+                        variant="ghost"
+                        aria-label={t('removeDir', { path: dir })}
+                        disabled={extraDirsDisabled}
+                        onClick={() => {
+                          const nextDirs = currentExtraDirs.filter(item => item !== dir)
+                          void submit({ action: 'updateBot', botId: bot.id, extraDirs: nextDirs })
+                        }}
+                      >
+                        <IconCloseOutline16 size={12} />
+                      </IconButton>
+                    </div>)}
+                  </div>}
+                  <div className="omx-bot-dir-add">
+                    <div className="omx-bot-dir-input">
+                      <InputField
+                        aria-label={t('extraDirs')}
+                        placeholder={t('extraDirsPlaceholder')}
+                        value={extraDirInput}
+                        disabled={extraDirsDisabled || currentExtraDirs.length >= MAX_EXTRA_DIRS}
+                        onChange={event => setExtraDirInput(event.target.value)}
+                        onKeyDown={event => {
+                          if (!isImeComposing(event) && event.key === 'Enter') {
+                            event.preventDefault()
+                            addExtraDirValue(extraDirInput)
+                          }
+                        }}
+                      />
+                    </div>
+                    {hasDesktopFilePicker() && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={extraDirsDisabled || currentExtraDirs.length >= MAX_EXTRA_DIRS}
+                        onClick={() => {
+                          const targetScopeKey = scopeKeyRef.current
+                          const targetBotId = bot.id
+                          void requestFilePicker(
+                            { kind: 'directory', multiple: false, prompt: t('extraDirs') },
+                            async () => ({ ok: false, status: 503, body: { path: null } }),
+                          ).then(res => {
+                            if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey) return
+                            if (res?.ok && res.body?.path && targetBotId === bot.id) addExtraDirValue(res.body.path)
+                          }).catch(err => {
+                            console.debug?.('omnimux-bots: inspector file picker skipped', err?.code ?? err?.message)
+                          })
+                        }}
+                      >
+                        {t('browseFolder')}
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={extraDirsDisabled || !extraDirInput.trim() || currentExtraDirs.length >= MAX_EXTRA_DIRS}
+                      onClick={() => addExtraDirValue(extraDirInput)}
+                    >
+                      {t('addDir')}
+                    </Button>
+                  </div>
+                  {isLocalModel && <span className="omx-bot-caption">{t('localCliExtraDirsDisabledHint')}</span>}
+                </>
+              )}
+            </div>
+            <div className="omx-bot-field">
+              <span className="omx-bot-field-label">{t('avatar')}</span>
+              <div className="omx-avatar-picker-head">
+                <BotAvatar bot={bot} size={40} className="omx-avatar-preview" label={t('avatar')} />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || readOnly}
+                  onClick={() => {
+                    void submit({ action: 'updateBot', botId: bot.id, avatar: { shape: encodeAvatarShape(randomAvatarDna()) } })
+                  }}
+                >{t('avatarRandom')}</Button>
+              </div>
+            </div>
+            <div className="omx-bot-field">
+              <span className="omx-bot-field-label">{t('color')}</span>
+              <div className="omx-bot-swatches" role="group" aria-label={t('color')}>
+                {DEFAULT_BOT_COLORS.map(swatch => (
+                  <Button
+                    key={swatch}
+                    size="xs"
+                    variant="ghost"
+                    className="omx-bot-swatch"
+                    data-color={swatch}
+                    aria-label={t('colorLabel', { color: swatch })}
+                    aria-pressed={(bot.color || 'green') === swatch}
+                    disabled={busy || readOnly}
+                    onClick={() => {
+                      void submit({ action: 'updateBot', botId: bot.id, color: swatch })
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
+        )
+      })()}
 
       <div className="omx-bot-switch-row">
         <div className="omx-bot-switch-meta">

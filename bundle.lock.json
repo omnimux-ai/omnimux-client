@@ -31,7 +31,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-bots",
       "spec": "link:../../plugins/plugins/omnimux-bots",
-      "contentHash": "sha256:8896c36e25d54b79a90bb93ab1e9cecbebb8893f842cc96e277aee473608fda8"
+      "contentHash": "sha256:76f450928999c6aca974b8935af4c61a4907397ca732e005089249d5ff382e98"
     },
     {
       "name": "omnimux-browser",

@@ -683,6 +683,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
   }
 
   function scheduleHoverClose() {
+    if (dockOpenedByClickRef.current) return
     if (hoverOpenTimerRef.current !== null) {
       clearTimeout(hoverOpenTimerRef.current)
       hoverOpenTimerRef.current = null

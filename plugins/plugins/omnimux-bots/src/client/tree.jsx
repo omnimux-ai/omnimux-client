@@ -246,7 +246,7 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
         }
         return
       }
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || isImeComposing(event)) return
       event.preventDefault()
       event.stopPropagation?.()
       const shouldRestore = waitOpenedByClickRef.current
@@ -285,6 +285,7 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
   }
 
   function scheduleWaitClose() {
+    if (waitOpenedByClickRef.current) return
     cancelWaitClose()
     waitCloseTimerRef.current = setTimeout(() => {
       waitCloseTimerRef.current = null

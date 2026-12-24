@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OmniMux Bots Wave 2 混合 Apple Inspector 演示</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg-base: #f4f5f7;
+      --bg-panel: #ffffff;
+      --card-fill: #f8f9fb;
+      --menu-fill: #ffffff;
+      --border-l1: rgba(15, 23, 42, 0.08);
+      --border-l2: rgba(15, 23, 42, 0.14);
+      --label-primary: #14171f;
+      --label-secondary: #4e5668;
+      --label-tertiary: #697386;
+      --accent: #4f46e5;
+      --accent-soft: rgba(79, 70, 229, 0.1);
+      --accent-ring: #4f46e5;
+      --warn: #b45309;
+      --warn-bg: rgba(217, 119, 6, 0.12);
+      --danger: #b91c1c;
+      --danger-bg: rgba(220, 38, 38, 0.1);
+      --success: #047857;
+      --success-bg: rgba(5, 150, 105, 0.12);
+      --shadow-menu: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08);
+      --dur-fast: 120ms;
+      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg-base: #101216;
+      --bg-panel: #171a21;
+      --card-fill: #1f232c;
+      --menu-fill: #242934;
+      --border-l1: rgba(255, 255, 255, 0.08);
+      --border-l2: rgba(255, 255, 255, 0.15);
+      --label-primary: #f2f4f8;
+      --label-secondary: #aeb6c7;
+      --label-tertiary: #8d97ab;
+      --accent: #818cf8;
+      --accent-soft: rgba(129, 140, 248, 0.16);
+      --accent-ring: #818cf8;
+      --warn: #fbbf24;
+      --warn-bg: rgba(251, 191, 36, 0.14);
+      --danger: #f87171;
+      --danger-bg: rgba(248, 113, 113, 0.14);
+      --success: #34d399;
+      --success-bg: rgba(52, 211, 153, 0.14);
+      --shadow-menu: 0 16px 40px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      background: var(--bg-base);
+      color: var(--label-primary);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border-l1);
+      flex-wrap: wrap;
+    }
+    .topbar h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      text-wrap: balance;
+    }
+    .topbar-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 32px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-l2);
+      background: var(--bg-panel);
+      color: var(--label-primary);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+    }
+    .btn:hover { background: var(--card-fill); }
+    .btn:active { transform: scale(0.96); }
+    .btn:focus-visible, input:focus-visible, textarea:focus-visible, .perm-item:focus-visible {
+      outline: 2px solid var(--accent-ring);
+      outline-offset: 2px;
+    }
+    .btn-primary {
+      background: var(--accent);
+      border-color: transparent;
+      color: #ffffff;
+    }
+    html[data-theme="dark"] .btn-primary { color: #0f1117; }
+    .btn-primary:hover { opacity: 0.92; background: var(--accent); }
+    .btn-danger {
+      background: var(--danger-bg);
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+    .btn-ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--label-secondary);
+    }
+    .btn-ghost:hover { background: var(--card-fill); color: var(--label-primary); }
+    .btn-sm { min-height: 28px; padding: 0 10px; font-size: 12px; }
+    .workspace {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 20px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 1024px) {
+      .workspace { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+    }
+    .panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-l1);
+      border-radius: 12px;
+      padding: 16px;
+      display: grid;
+      gap: 12px;
+      min-width: 0;
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .panel-head h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 20px;
+      padding: 0 8px;
+      border-radius: 999px;
+      corner-shape: round;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--card-fill);
+      color: var(--label-secondary);
+      white-space: nowrap;
+    }
+    .badge-brand { background: var(--accent-soft); color: var(--accent); }
+    .badge-warn { background: var(--warn-bg); color: var(--warn); }
+    .badge-success { background: var(--success-bg); color: var(--success); }
+    .card {
+      background: var(--card-fill);
+      border: 1px solid var(--border-l1);
+      border-radius: 10px;
+      padding: 12px;
+      display: grid;
+      gap: 10px;
+      min-width: 0;
+    }
+    .field { display: grid; gap: 5px; min-width: 0; }
+    .field-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (max-width: 480px) {
+      .field-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+    label, .label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--label-secondary);
+    }
+    input[type="text"], textarea {
+      width: 100%;
+      min-width: 0;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-l2);
+      background: var(--bg-panel);
+      color: var(--label-primary);
+      font: inherit;
+      font-size: 13px;
+    }
+    .dir-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      min-width: 0;
+    }
+    .dir-chip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-l1);
+      font-size: 12px;
+      min-width: 0;
+    }
+    .dir-chip span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .engine-confirm {
+      border: 1px solid var(--warn);
+      background: var(--warn-bg);
+      border-radius: 8px;
+      padding: 10px;
+      display: grid;
+      gap: 8px;
+    }
+    .engine-confirm[hidden] { display: none; }
+    .engine-confirm p { margin: 0; font-size: 12px; color: var(--label-primary); }
+    .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .perm-wrap { position: relative; }
+    .perm-trigger {
+      width: 100%;
+      justify-content: space-between;
+      padding: 0 10px;
+      min-height: 34px;
+    }
+    .perm-trigger[data-danger="true"] { color: var(--danger); border-color: var(--danger); }
+    .perm-menu {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      right: 0;
+      z-index: 50;
+      background: var(--menu-fill);
+      border: 1px solid var(--border-l2);
+      border-radius: 10px;
+      padding: 4px;
+      display: grid;
+      gap: 2px;
+      box-shadow: var(--shadow-menu);
+    }
+    .perm-menu[hidden] { display: none; }
+    .perm-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      width: 100%;
+      padding: 8px 10px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--label-primary);
+      text-align: left;
+      font: inherit;
+      cursor: pointer;
+      transition: background-color var(--dur-fast) var(--ease-out);
+    }
+    .perm-item:hover { background: var(--card-fill); }
+    .perm-item[data-danger="true"] { color: var(--danger); }
+    .perm-copy { display: grid; gap: 2px; flex: 1; min-width: 0; }
+    .perm-name { font-size: 13px; font-weight: 500; }
+    .perm-desc { font-size: 12px; color: var(--label-secondary); line-height: 1.35; }
+    .sep { height: 1px; background: var(--border-l1); margin: 4px 6px; }
+    .deleg-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-l1);
+      min-width: 0;
+    }
+    .deleg-main {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .avatar {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      corner-shape: round;
+      background: var(--accent-soft);
+      color: var(--accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 600;
+      flex: none;
+    }
+    .muted { font-size: 12px; color: var(--label-tertiary); font-variant-numeric: tabular-nums; }
+    .compare-note {
+      margin: 0;
+      font-size: 12px;
+      color: var(--label-secondary);
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--accent-soft);
+    }
+    .collapse-body[hidden] { display: none; }
+    @media (prefers-reduced-motion: reduce) {
+      .btn, .perm-item { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Wave 2 混合 Apple Inspector 演示</h1>
+    <div class="topbar-controls">
+      <button type="button" class="btn btn-sm" id="toggle-compare">对比修改前</button>
+      <button type="button" class="btn btn-sm" id="toggle-theme">切换暗色</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Panel 1: BotInspector Settings -->
+    <section class="panel" aria-label="BotInspector 设置">
+      <div class="panel-head">
+        <h2>Bot 设置</h2>
+        <span class="badge badge-brand" id="mode-badge">行内自动保存</span>
+      </div>
+      <p class="compare-note" id="note-bot" hidden>修改前：修改名称、角色与附加目录需点击编辑按钮弹出模态框，跨引擎切换直接提交。</p>
+
+      <div class="card">
+        <div class="field-grid">
+          <div class="field">
+            <label for="bot-name">名称</label>
+            <input id="bot-name" type="text" value="架构评审官" />
+          </div>
+          <div class="field">
+            <label for="bot-role">角色标签</label>
+            <input id="bot-role" type="text" value="评审" />
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="label">运行引擎与模型</span>
+          <div class="actions">
+            <button type="button" class="btn btn-sm btn-primary" id="engine-api">Model API</button>
+            <button type="button" class="btn btn-sm" id="engine-local">Local CLI</button>
+          </div>
+          <div class="engine-confirm" id="engine-confirm" hidden>
+            <p>切换到 Local CLI 将开启新会话段落，并在本机命令行工具下运行，代理预设将停用。</p>
+            <div class="actions">
+              <button type="button" class="btn btn-sm btn-primary" id="confirm-engine">确认切换</button>
+              <button type="button" class="btn btn-sm" id="cancel-engine">取消</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field perm-wrap">
+          <span class="label">权限预设</span>
+          <button type="button" class="btn perm-trigger" id="perm-trigger" aria-haspopup="menu" aria-expanded="false">
+            <span id="perm-current">工作区可写</span>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+          </button>
+          <div class="perm-menu" id="perm-menu" role="menu" hidden>
+            <button type="button" class="perm-item" role="menuitem" data-perm="只读">
+              <span class="perm-copy"><span class="perm-name">只读</span><span class="perm-desc">仅读取文件，写入和执行命令前先询问。</span></span>
+            </button>
+            <button type="button" class="perm-item" role="menuitem" data-perm="工作区可写">
+              <span class="perm-copy"><span class="perm-name">工作区可写</span><span class="perm-desc">可在工作区内编辑文件，越界操作先询问。</span></span>
+            </button>
+            <button type="button" class="perm-item" role="menuitem" data-perm="智能审核">
+              <span class="perm-copy"><span class="perm-name">智能审核</span><span class="perm-desc">工作区内自动执行，不确定动作交由你审批。</span></span>
+            </button>
+            <div class="sep" role="separator"></div>
+            <button type="button" class="perm-item" role="menuitem" data-perm="完全访问" data-danger="true">
+              <span class="perm-copy"><span class="perm-name">完全访问</span><span class="perm-desc">直接编辑文件与运行命令，不弹出审批提示。</span></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="bot-workdir">工作目录</label>
+          <div class="dir-row">
+            <input id="bot-workdir" type="text" value="workspace/client" />
+            <button type="button" class="btn btn-sm">浏览</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="label">附加目录</span>
+          <div class="dir-chip"><span>shared/contracts</span><button type="button" class="btn btn-sm btn-ghost" aria-label="移除目录">×</button></div>
+          <div class="dir-row">
+            <input type="text" placeholder="输入目录路径" aria-label="附加目录路径" />
+            <button type="button" class="btn btn-sm">浏览</button>
+            <button type="button" class="btn btn-sm">添加</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Panel 2: GroupDrawer Delegations & Armed Cancel -->
+    <section class="panel" aria-label="群任务板">
+      <div class="panel-head">
+        <h2>群任务板</h2>
+        <span class="badge badge-warn">1 项运行中</span>
+      </div>
+      <p class="compare-note" id="note-group" hidden>修改前：群设置底部需手动点击保存，任务取消单次点击立即生效，无委派时间线。</p>
+
+      <div class="card">
+        <div class="panel-head">
+          <span class="label">群内委派时间线</span>
+          <span class="muted">仅展示非私密记录</span>
+        </div>
+        <div class="deleg-row">
+          <div class="deleg-main">
+            <span class="avatar" aria-hidden="true">研</span>
+            <div>
+              <div>研发工程师</div>
+              <div class="muted">#W12 进行中 2 分钟</div>
+            </div>
+          </div>
+          <button type="button" class="btn btn-sm btn-ghost">打开会话</button>
+        </div>
+        <div class="deleg-row">
+          <div class="deleg-main">
+            <span class="avatar" aria-hidden="true">测</span>
+            <div>
+              <div>质量校验员</div>
+              <div class="muted">#W11 已完成 42 秒</div>
+            </div>
+          </div>
+          <span class="badge badge-success">已完成</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="panel-head">
+          <span class="label">输出桌面设置走查清单</span>
+          <span class="badge badge-brand">进行中</span>
+        </div>
+        <div class="actions" id="cancel-actions">
+          <button type="button" class="btn btn-sm" id="arm-cancel">取消任务</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Panel 3: LocalAgentsPanel Progressive Disclosure -->
+    <section class="panel" aria-label="本地智能体">
+      <div class="panel-head">
+        <h2>本地智能体</h2>
+        <button type="button" class="btn btn-sm" id="toggle-profile-form">新建 Profile</button>
+      </div>
+      <p class="compare-note" id="note-local" hidden>修改前：隔离 Profile 与自定义 ACP CLI 两个添加表单默认全部展开，占用大段滚动高度。</p>
+
+      <div class="card">
+        <div class="panel-head">
+          <strong>Claude Code</strong>
+          <span class="badge badge-success">已就绪</span>
+        </div>
+        <div class="muted">已登录，可直接作为 Bot 本地执行引擎。</div>
+      </div>
+
+      <div class="card collapse-body" id="profile-form-card" hidden>
+        <div class="field-grid">
+          <div class="field">
+            <label for="prof-name">Profile 名称</label>
+            <input id="prof-name" type="text" placeholder="例如：work" />
+          </div>
+          <div class="field">
+            <label for="prof-dir">隔离配置目录</label>
+            <input id="prof-dir" type="text" placeholder="选填" />
+          </div>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn btn-sm btn-primary" id="save-profile">创建 Profile</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="cancel-profile">取消</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const root = document.documentElement;
+    const themeBtn = document.getElementById('toggle-theme');
+    themeBtn.addEventListener('click', () => {
+      const dark = root.getAttribute('data-theme') === 'dark';
+      root.setAttribute('data-theme', dark ? 'light' : 'dark');
+      themeBtn.textContent = dark ? '切换暗色' : '切换亮色';
+    });
+
+    const compareBtn = document.getElementById('toggle-compare');
+    let comparing = false;
+    compareBtn.addEventListener('click', () => {
+      comparing = !comparing;
+      document.getElementById('note-bot').hidden = !comparing;
+      document.getElementById('note-group').hidden = !comparing;
+      document.getElementById('note-local').hidden = !comparing;
+      compareBtn.textContent = comparing ? '隐藏对比' : '对比修改前';
+    });
+
+    const engineConfirm = document.getElementById('engine-confirm');
+    const apiBtn = document.getElementById('engine-api');
+    const localBtn = document.getElementById('engine-local');
+    localBtn.addEventListener('click', () => { engineConfirm.hidden = false; });
+    document.getElementById('cancel-engine').addEventListener('click', () => { engineConfirm.hidden = true; });
+    document.getElementById('confirm-engine').addEventListener('click', () => {
+      engineConfirm.hidden = true;
+      localBtn.classList.add('btn-primary');
+      apiBtn.classList.remove('btn-primary');
+    });
+    apiBtn.addEventListener('click', () => {
+      engineConfirm.hidden = true;
+      apiBtn.classList.add('btn-primary');
+      localBtn.classList.remove('btn-primary');
+    });
+
+    const permTrigger = document.getElementById('perm-trigger');
+    const permMenu = document.getElementById('perm-menu');
+    const permCurrent = document.getElementById('perm-current');
+    permTrigger.addEventListener('click', () => {
+      const next = permMenu.hidden;
+      permMenu.hidden = !next;
+      permTrigger.setAttribute('aria-expanded', String(next));
+    });
+    permMenu.querySelectorAll('.perm-item').forEach(btn => {
+      btn.addEventListener('click', () => {
+        permCurrent.textContent = btn.dataset.perm;
+        if (btn.dataset.danger === 'true') permTrigger.setAttribute('data-danger', 'true');
+        else permTrigger.removeAttribute('data-danger');
+        permMenu.hidden = true;
+        permTrigger.setAttribute('aria-expanded', 'false');
+      });
+    });
+
+    const cancelWrap = document.getElementById('cancel-actions');
+    function resetCancel() {
+      cancelWrap.innerHTML = '<button type="button" class="btn btn-sm" id="arm-cancel">取消任务</button>';
+      document.getElementById('arm-cancel').addEventListener('click', armCancel);
+    }
+    function armCancel() {
+      cancelWrap.innerHTML = '<button type="button" class="btn btn-sm btn-danger" id="confirm-cancel">确认取消</button><button type="button" class="btn btn-sm btn-ghost" id="abort-cancel">保留</button>';
+      document.getElementById('abort-cancel').addEventListener('click', resetCancel);
+      document.getElementById('confirm-cancel').addEventListener('click', resetCancel);
+    }
+    document.getElementById('arm-cancel').addEventListener('click', armCancel);
+
+    const profCard = document.getElementById('profile-form-card');
+    const profToggle = document.getElementById('toggle-profile-form');
+    profToggle.addEventListener('click', () => {
+      profCard.hidden = false;
+      profToggle.hidden = true;
+    });
+    const closeProf = () => { profCard.hidden = true; profToggle.hidden = false; };
+    document.getElementById('cancel-profile').addEventListener('click', closeProf);
+    document.getElementById('save-profile').addEventListener('click', closeProf);
+  </script>
+</body>
+</html>

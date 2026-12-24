@@ -7,12 +7,19 @@ import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-
 import {
   IconChecklistOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import { MAX_EXTRA_DIRS, PERMISSION_PRESETS } from '../protocol.js'
+import { MAX_EXTRA_DIRS } from '../protocol.js'
+import { isImeComposing } from './a11y-helpers.js'
 import { BotAvatar } from './avatar-art.jsx'
 import { DeleteGroupConfirmModal, errorKey } from './commands.jsx'
 import { MemoryPanel } from './MemoryPanel.jsx'
+import { PermissionPicker } from './PermissionPicker.jsx'
+import { cancelCauseLabelKey } from './store.js'
+import { workStatusLabelKey } from './TaskHeaderBar.jsx'
 
 const OPEN_TASK_STATUSES = new Set(['active', 'review', 'blocked'])
+const SETTLED_DELEGATION_STATUSES = new Set(['stopped', 'done', 'failed'])
+const DEFAULT_SETTLED_DELEGATIONS = 5
+const CANCEL_ARM_MS = 4000
 
 function goalStatusMeta(status) {
   if (status === 'active') return { key: 'goalStatusActive', variant: 'brand' }
@@ -68,10 +75,12 @@ export function GroupDrawer({
   room,
   bots = [],
   sections = [],
+  delegations = [],
   readOnly = false,
   prefs,
   botsClient,
   readCatalogs,
+  openSession,
   t,
   onRoomDeleted,
 }) {
@@ -104,14 +113,39 @@ export function GroupDrawer({
   const [busyKey, setBusyKey] = useState()
   const [actionError, setActionError] = useState()
   const [catalogs, setCatalogs] = useState({ permissions: { options: [] } })
+  const [showAllDelegations, setShowAllDelegations] = useState(false)
+  const [armedCancelTaskId, setArmedCancelTaskId] = useState(null)
 
   const mountedRef = useRef(true)
   const inFlightRef = useRef(null)
+  const patchQueueRef = useRef(null)
+  const roomIdRef = useRef(room?.id)
+  const armedCancelTimerRef = useRef(null)
+  roomIdRef.current = room?.id
+
+  function clearArmedCancel() {
+    if (armedCancelTimerRef.current !== null) {
+      clearTimeout(armedCancelTimerRef.current)
+      armedCancelTimerRef.current = null
+    }
+    setArmedCancelTaskId(null)
+  }
 
   useEffect(() => {
     mountedRef.current = true
-    return () => { mountedRef.current = false }
+    return () => {
+      mountedRef.current = false
+      if (armedCancelTimerRef.current !== null) {
+        clearTimeout(armedCancelTimerRef.current)
+        armedCancelTimerRef.current = null
+      }
+    }
   }, [])
+
+  useEffect(() => {
+    setShowAllDelegations(false)
+    clearArmedCancel()
+  }, [room?.id])
 
   const syncStamp = room ? `${room.id}:${room.name ?? ''}:${room.mode ?? ''}:${room.admin ?? ''}:${room.permission ?? ''}:${room.workDir ?? ''}:${room.sectionId ?? ''}:${room.notice ?? ''}:${(room.members ?? []).join(',')}:${(room.extraDirs ?? []).join(',')}` : ''
   if (room && lastSyncedRoom !== syncStamp) {
@@ -168,23 +202,6 @@ export function GroupDrawer({
     { value: 'admin', label: t('replyModeAdmin') },
   ], [t])
 
-  const permissionOptions = useMemo(() => {
-    const raw = catalogs.permissions?.options?.length
-      ? catalogs.permissions.options
-      : PERMISSION_PRESETS.map(value => ({ value, name: value }))
-    const opts = [{ value: '', label: t('permissionDefault') }]
-    const seen = new Set([''])
-    for (const item of raw) {
-      if (!item?.value || seen.has(item.value)) continue
-      seen.add(item.value)
-      opts.push({ value: item.value, label: item.name || item.value })
-    }
-    if (permission && !seen.has(permission)) {
-      opts.push({ value: permission, label: permission })
-    }
-    return opts
-  }, [catalogs.permissions, permission, t])
-
   const sectionOptions = useMemo(() => [
     { value: '', label: t('sectionNone') },
     ...[...sections].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map(sec => ({
@@ -226,40 +243,102 @@ export function GroupDrawer({
     }
   }
 
-  function toggleMember(botId) {
-    setMembers(prev => {
-      const exists = prev.includes(botId)
-      const next = exists ? prev.filter(id => id !== botId) : [...prev, botId]
-      if (exists && admin === botId) setAdmin(next[0] ?? '')
-      return next
+  function savePatch(patch) {
+    if (readOnly || !botsClient?.updateGroup) return Promise.resolve(undefined)
+    const targetRoomId = room.id
+    setActionError(undefined)
+    const execute = async () => {
+      try {
+        return await botsClient.updateGroup(targetRoomId, patch)
+      } catch (cause) {
+        if (mountedRef.current && roomIdRef.current === targetRoomId) {
+          setActionError(cause?.code ?? 'internal')
+          setLastSyncedRoom('')
+        }
+        return undefined
+      }
+    }
+    const next = patchQueueRef.current ? patchQueueRef.current.then(execute) : execute()
+    const tracked = next.finally(() => {
+      if (patchQueueRef.current === tracked) patchQueueRef.current = null
     })
+    patchQueueRef.current = tracked
+    return tracked
   }
 
-  function addExtraDir() {
-    const clean = extraDirInput.trim()
+  function armTaskCancel(taskId) {
+    if (armedCancelTimerRef.current !== null) clearTimeout(armedCancelTimerRef.current)
+    setArmedCancelTaskId(taskId)
+    armedCancelTimerRef.current = setTimeout(() => {
+      armedCancelTimerRef.current = null
+      if (mountedRef.current) setArmedCancelTaskId(null)
+    }, CANCEL_ARM_MS)
+  }
+
+  function toggleMember(botId) {
+    const exists = members.includes(botId)
+    const next = exists ? members.filter(id => id !== botId) : [...members, botId]
+    const nextAdmin = exists && admin === botId ? (next[0] ?? '') : admin
+    setMembers(next)
+    if (nextAdmin !== admin) setAdmin(nextAdmin)
+    if (next.length >= 2 && next.length <= 12) {
+      void savePatch({
+        members: next,
+        ...(nextAdmin !== admin ? { admin: nextAdmin || null } : {}),
+      })
+    }
+  }
+
+  function commitGroupName() {
+    if (readOnly) return
+    const trimmed = name.trim()
+    if (!trimmed) {
+      setName(room.name ?? '')
+      return
+    }
+    if (trimmed !== (room.name ?? '')) {
+      void savePatch({ name: trimmed })
+    }
+  }
+
+  function commitGroupWorkDir() {
+    if (readOnly) return
+    const trimmed = workDir.trim()
+    if (trimmed !== (room.workDir ?? '')) {
+      void savePatch({ work_dir: trimmed || null })
+    }
+  }
+
+  function commitGroupNotice() {
+    if (readOnly) return
+    const trimmed = notice.trim()
+    if (trimmed !== (room.notice ?? '').trim()) {
+      void savePatch({ notice: trimmed })
+    }
+  }
+
+  function addExtraDir(rawPath) {
+    const clean = String(rawPath ?? extraDirInput).trim()
     if (!clean || extraDirs.includes(clean) || extraDirs.length >= MAX_EXTRA_DIRS) return
-    setExtraDirs([...extraDirs, clean])
-    setExtraDirInput('')
+    const nextDirs = [...extraDirs, clean]
+    setExtraDirs(nextDirs)
+    if (rawPath === undefined) setExtraDirInput('')
+    void savePatch({ extra_dirs: nextDirs })
   }
 
   const validMembers = members.length >= 2 && members.length <= 12
-  const canSaveSettings = validMembers && name.trim() !== '' && !readOnly && busyKey === undefined
-
-  async function handleSaveSettings(event) {
-    event.preventDefault()
-    if (!canSaveSettings || !botsClient?.updateGroup) return
-    await runGuarded('save-settings', () => botsClient.updateGroup(room.id, {
-      name: name.trim(),
-      members,
-      admin: admin || null,
-      reply_mode: replyMode,
-      permission: permission || null,
-      work_dir: workDir.trim() || null,
-      extra_dirs: extraDirs,
-      sectionId: sectionId || null,
-      notice: notice.trim(),
-    }))
-  }
+  const visibleDelegations = (Array.isArray(delegations) ? delegations : []).filter(
+    item => item && item.visibility !== 'private' && item.privacyScoped !== true,
+  )
+  const activeDelegations = visibleDelegations.filter(
+    item => item.stage !== 'stopped' && !SETTLED_DELEGATION_STATUSES.has(item.status),
+  )
+  const settledDelegations = visibleDelegations.filter(
+    item => item.stage === 'stopped' || SETTLED_DELEGATION_STATUSES.has(item.status),
+  )
+  const shownSettledDelegations = showAllDelegations
+    ? settledDelegations
+    : settledDelegations.slice(0, DEFAULT_SETTLED_DELEGATIONS)
 
   async function handleDraftGoal(event) {
     event.preventDefault()
@@ -426,14 +505,26 @@ export function GroupDrawer({
 
       <Divider />
 
-      <form className="omx-bot-form" onSubmit={handleSaveSettings}>
+      <div className="omx-bot-form">
         <InputField
           label={t('groupName')}
           required
           maxLength={60}
           value={name}
-          disabled={readOnly || busyKey !== undefined}
+          disabled={readOnly}
           onChange={event => setName(event.target.value)}
+          onBlur={commitGroupName}
+          onKeyDown={event => {
+            if (isImeComposing(event)) return
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commitGroupName()
+            } else if (event.key === 'Escape') {
+              event.preventDefault()
+              setName(room.name ?? '')
+              event.currentTarget?.blur?.()
+            }
+          }}
         />
 
         <div className="omx-bot-field">
@@ -445,7 +536,7 @@ export function GroupDrawer({
                 <input
                   type="checkbox"
                   checked={checked}
-                  disabled={readOnly || busyKey !== undefined}
+                  disabled={readOnly}
                   onChange={() => toggleMember(bot.id)}
                 />
                 <BotAvatar bot={bot} size={16} />
@@ -454,6 +545,7 @@ export function GroupDrawer({
             })}
           </div>
           <span className="omx-bot-caption">{t('groupMembersHint', { count: members.length })}</span>
+          {!validMembers && <p className="omx-task-error" role="alert">{t('groupMembersMinError')}</p>}
         </div>
 
         <div className="omx-bot-field">
@@ -463,8 +555,11 @@ export function GroupDrawer({
             aria-label={t('replyMode')}
             value={replyMode}
             options={replyModeOptions}
-            onChange={setReplyMode}
-            disabled={readOnly || busyKey !== undefined}
+            onChange={next => {
+              setReplyMode(next)
+              void savePatch({ reply_mode: next })
+            }}
+            disabled={readOnly}
           />
         </div>
 
@@ -475,20 +570,29 @@ export function GroupDrawer({
             aria-label={t('groupAdmin')}
             value={admin}
             options={adminOptions}
-            onChange={setAdmin}
-            disabled={readOnly || busyKey !== undefined}
+            onChange={next => {
+              setAdmin(next)
+              void savePatch({ admin: next || null })
+            }}
+            disabled={readOnly}
           />
         </div>
 
         <div className="omx-bot-field">
           <label className="omx-bot-field-label" htmlFor={permissionId}>{t('permission')}</label>
-          <DropdownSelect
+          <PermissionPicker
             id={permissionId}
             aria-label={t('permission')}
             value={permission}
-            options={permissionOptions}
-            onChange={setPermission}
-            disabled={readOnly || busyKey !== undefined}
+            permissionsCatalog={catalogs.permissions}
+            includeDefault
+            showResolvedDefault={false}
+            disabled={readOnly}
+            t={t}
+            onChange={next => {
+              setPermission(next)
+              void savePatch({ permission: next || null })
+            }}
           />
         </div>
 
@@ -499,8 +603,11 @@ export function GroupDrawer({
             aria-label={t('section')}
             value={sectionId}
             options={sectionOptions}
-            onChange={setSectionId}
-            disabled={readOnly || busyKey !== undefined}
+            onChange={next => {
+              setSectionId(next)
+              void savePatch({ sectionId: next || null })
+            }}
+            disabled={readOnly}
           />
         </div>
 
@@ -510,8 +617,20 @@ export function GroupDrawer({
               label={t('groupDir')}
               placeholder={t('workDirPlaceholder')}
               value={workDir}
-              disabled={readOnly || busyKey !== undefined}
+              disabled={readOnly}
               onChange={event => setWorkDir(event.target.value)}
+              onBlur={commitGroupWorkDir}
+              onKeyDown={event => {
+                if (isImeComposing(event)) return
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  commitGroupWorkDir()
+                } else if (event.key === 'Escape') {
+                  event.preventDefault()
+                  setWorkDir(room.workDir ?? '')
+                  event.currentTarget?.blur?.()
+                }
+              }}
             />
           </div>
           {hasDesktopFilePicker() && (
@@ -519,13 +638,20 @@ export function GroupDrawer({
               type="button"
               size="sm"
               variant="outline"
-              disabled={readOnly || busyKey !== undefined}
+              disabled={readOnly}
               onClick={() => {
+                const targetRoomId = room.id
                 void requestFilePicker(
                   { kind: 'directory', multiple: false, prompt: t('groupDir') },
                   async () => ({ ok: false, status: 503, body: { path: null } }),
                 ).then(res => {
-                  if (res?.ok && res.body?.path) setWorkDir(res.body.path)
+                  if (!mountedRef.current || roomIdRef.current !== targetRoomId) return
+                  if (res?.ok && res.body?.path) {
+                    setWorkDir(res.body.path)
+                    void savePatch({ work_dir: res.body.path })
+                  }
+                }).catch(err => {
+                  console.debug?.('omnimux-bots: group file picker skipped', err?.code ?? err?.message)
                 })
               }}
             >
@@ -543,8 +669,12 @@ export function GroupDrawer({
                 size="xs"
                 variant="ghost"
                 aria-label={t('removeDir', { path: dir })}
-                disabled={readOnly || busyKey !== undefined}
-                onClick={() => setExtraDirs(extraDirs.filter(item => item !== dir))}
+                disabled={readOnly}
+                onClick={() => {
+                  const nextDirs = extraDirs.filter(item => item !== dir)
+                  setExtraDirs(nextDirs)
+                  void savePatch({ extra_dirs: nextDirs })
+                }}
               >
                 <IconCloseOutline16 size={12} />
               </IconButton>
@@ -556,15 +686,44 @@ export function GroupDrawer({
                 aria-label={t('extraDirs')}
                 placeholder={t('extraDirsPlaceholder')}
                 value={extraDirInput}
-                disabled={readOnly || busyKey !== undefined || extraDirs.length >= MAX_EXTRA_DIRS}
+                disabled={readOnly || extraDirs.length >= MAX_EXTRA_DIRS}
                 onChange={event => setExtraDirInput(event.target.value)}
+                onKeyDown={event => {
+                  if (!isImeComposing(event) && event.key === 'Enter') {
+                    event.preventDefault()
+                    addExtraDir()
+                  }
+                }}
               />
             </div>
+            {hasDesktopFilePicker() && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={readOnly || extraDirs.length >= MAX_EXTRA_DIRS}
+                onClick={() => {
+                  const targetRoomId = room.id
+                  void requestFilePicker(
+                    { kind: 'directory', multiple: false, prompt: t('extraDirs') },
+                    async () => ({ ok: false, status: 503, body: { path: null } }),
+                  ).then(res => {
+                    if (!mountedRef.current || roomIdRef.current !== targetRoomId) return
+                    if (res?.ok && res.body?.path) addExtraDir(res.body.path)
+                  }).catch(err => {
+                    console.debug?.('omnimux-bots: group file picker skipped', err?.code ?? err?.message)
+                  })
+                }}
+              >
+                {t('browseFolder')}
+              </Button>
+            )}
             <Button
+              type="button"
               size="sm"
               variant="outline"
-              disabled={readOnly || busyKey !== undefined || !extraDirInput.trim() || extraDirs.length >= MAX_EXTRA_DIRS}
-              onClick={addExtraDir}
+              disabled={readOnly || !extraDirInput.trim() || extraDirs.length >= MAX_EXTRA_DIRS}
+              onClick={() => addExtraDir()}
             >
               {t('addDir')}
             </Button>
@@ -578,22 +737,26 @@ export function GroupDrawer({
             value={notice}
             maxLength={2000}
             placeholder={t('groupNoticePlaceholder')}
-            disabled={readOnly || busyKey !== undefined}
+            disabled={readOnly}
             onChange={event => setNotice(event.target.value)}
+            onBlur={commitGroupNotice}
+            onKeyDown={event => {
+              if (isImeComposing(event)) return
+              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                event.preventDefault()
+                commitGroupNotice()
+              } else if (event.key === 'Escape') {
+                event.preventDefault()
+                setNotice(room.notice ?? '')
+                event.currentTarget?.blur?.()
+              }
+            }}
           />
         </div>
 
         <div className="omx-bot-danger-zone">
           <Button
-            type="submit"
-            size="sm"
-            variant="primary"
-            disabled={!canSaveSettings}
-            loading={busyKey === 'save-settings'}
-          >
-            {t('save')}
-          </Button>
-          <Button
+            type="button"
             size="sm"
             variant="danger"
             disabled={readOnly || busyKey !== undefined}
@@ -602,10 +765,58 @@ export function GroupDrawer({
             {t('deleteGroup')}
           </Button>
         </div>
-      </form>
+      </div>
     </div>}
 
     {activeTab === 'tasks' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('groupTabTasks')}>
+      {visibleDelegations.length > 0 && <div className="omx-room-delegations-card">
+        <div className="omx-task-meta">
+          <span className="omx-task-section-title">{t('groupDelegationsTitle')}</span>
+          <span className="omx-bot-section-count">{visibleDelegations.length}</span>
+        </div>
+        {[...activeDelegations, ...shownSettledDelegations].map(item => {
+          const isSettled = item.stage === 'stopped' || SETTLED_DELEGATION_STATUSES.has(item.status)
+          const isPaused = item.stage === 'paused' || item.status === 'paused'
+          const causeKey = cancelCauseLabelKey(item.cancelCause)
+          const fromLabel = item.fromName ?? (item.fromBotId ? (botNameById.get(item.fromBotId) ?? item.fromBotId) : '')
+          const toLabel = item.toName ?? (item.toBotId ? (botNameById.get(item.toBotId) ?? item.toBotId) : '')
+          const routeLabel = [fromLabel, toLabel].filter(Boolean).join(' → ')
+          const statusVariant = isPaused ? 'warning' : (isSettled ? 'neutral' : 'brand')
+          const statusLabel = isPaused
+            ? t('pauseReasonPaused')
+            : (isSettled ? t('stopped') : t(workStatusLabelKey(item.status)))
+          return <div key={item.workId ?? item.id} className="omx-room-delegation-row" data-settled={isSettled ? 'true' : undefined}>
+            <div className="omx-task-meta">
+              {item.ref && <Badge size="sm" variant="neutral">{`#${item.ref}`}</Badge>}
+              {routeLabel && <span className="omx-task-name">{routeLabel}</span>}
+              <Badge size="sm" variant={statusVariant}>{statusLabel}</Badge>
+              {causeKey && <Badge size="sm" variant="neutral">{t(causeKey)}</Badge>}
+            </div>
+            {(item.title || item.goal) && <p className="omx-task-desc">{item.title || item.goal}</p>}
+            {item.sessionId && typeof openSession === 'function' && (
+              <div className="omx-task-actions">
+                <Button size="xs" variant="ghost" onClick={() => openSession(item.sessionId, { details: true })}>
+                  {t('openTaskSession')}
+                </Button>
+              </div>
+            )}
+          </div>
+        })}
+        {settledDelegations.length > DEFAULT_SETTLED_DELEGATIONS && (
+          <div className="omx-task-actions">
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => setShowAllDelegations(prev => !prev)}
+            >
+              {showAllDelegations
+                ? t('groupDelegationsShowLess')
+                : t('groupDelegationsShowAll', { count: settledDelegations.length })}
+            </Button>
+          </div>
+        )}
+      </div>}
+
       {openTasks.length > 0 && <div className="omx-task-section">
         <span className="omx-task-section-title">{t('openTasksSection')}</span>
         {openTasks.map(task => {
@@ -645,19 +856,44 @@ export function GroupDrawer({
               </Button>
             </div>
             <div className="omx-task-actions">
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={readOnly || busyKey !== undefined}
-                loading={busyKey === `task-cancel:${task.id}`}
-                onClick={() => void runGuarded(`task-cancel:${task.id}`, () => botsClient.applyGroupTask(room.id, {
-                  action: 'cancel',
-                  id: task.id,
-                  bot: task.botId,
-                }))}
-              >
-                {t('taskCancel')}
-              </Button>
+              {armedCancelTaskId === task.id ? (
+                <>
+                  <Button
+                    size="xs"
+                    variant="danger"
+                    disabled={readOnly || busyKey !== undefined}
+                    loading={busyKey === `task-cancel:${task.id}`}
+                    onClick={() => {
+                      clearArmedCancel()
+                      void runGuarded(`task-cancel:${task.id}`, () => botsClient.applyGroupTask(room.id, {
+                        action: 'cancel',
+                        id: task.id,
+                        bot: task.botId,
+                      }))
+                    }}
+                  >
+                    {t('taskCancelConfirm')}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={busyKey !== undefined}
+                    onClick={clearArmedCancel}
+                  >
+                    {t('cancel')}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={readOnly || busyKey !== undefined}
+                  loading={busyKey === `task-cancel:${task.id}`}
+                  onClick={() => armTaskCancel(task.id)}
+                >
+                  {t('taskCancel')}
+                </Button>
+              )}
             </div>
           </div>
         })}
@@ -678,7 +914,7 @@ export function GroupDrawer({
         })}
       </div>}
 
-      {rawTasks.length === 0 && <EmptyState
+      {rawTasks.length === 0 && visibleDelegations.length === 0 && <EmptyState
         compact
         icon={<IconChecklistOutlineRegular size={20} />}
         title={t('taskBoardEmpty')}
