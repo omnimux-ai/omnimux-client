@@ -8,7 +8,7 @@
  * Never auto-adjusts classification weights; exports user labels for offline eval.
  */
 
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
@@ -55,8 +55,17 @@ export function resolveMemoryDir(explicitDir) {
 async function atomicWriteText(destPath, content) {
   await mkdir(dirname(destPath), { recursive: true })
   const tmpPath = `${destPath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`
-  await writeFile(tmpPath, content, 'utf8')
-  await rename(tmpPath, destPath)
+  try {
+    await writeFile(tmpPath, content, 'utf8')
+    await rename(tmpPath, destPath)
+  } catch (err) {
+    await unlink(tmpPath).catch((unlinkErr) => {
+      if (unlinkErr && typeof unlinkErr === 'object' && unlinkErr.code !== 'ENOENT') {
+        process.stderr.write(`[replication_memory] cleanup failed for ${tmpPath}: ${unlinkErr.message || String(unlinkErr)}\n`)
+      }
+    })
+    throw err
+  }
 }
 
 async function readTextIfExists(filePath) {
@@ -194,10 +203,11 @@ export async function lookupMemory({ memoryDir, sourceHash = '', fromClass = '' 
 function yamlScalar(v) {
   if (v === null || v === undefined) return 'null'
   if (typeof v === 'boolean' || typeof v === 'number') return String(v)
-  return JSON.stringify(String(v))
+  return JSON.stringify(String(v)).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
 }
 
 function formatEvalYaml(samples) {
+  if (samples.length === 0) return 'samples: []\n'
   const lines = ['samples:']
   for (const s of samples) {
     lines.push(`  - id: ${yamlScalar(s.id)}`)

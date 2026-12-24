@@ -34,6 +34,7 @@ const VALID_UNIT_STRATEGIES = new Set(['remix', 'edit', 'keyframes', 'frames', '
 const VALID_OVERLAY_KINDS = new Set(['subtitle', 'huazi', 'title', 'sticker', 'badge'])
 const VALID_REVIEW_DECISIONS = new Set(['confirm', 'override', 'unconfirmed'])
 const VALID_TRANSITIONS = new Set([
+  'start',
   'cut',
   'hard-cut',
   'jump',
@@ -47,6 +48,10 @@ const VALID_TRANSITIONS = new Set([
   'blur',
   'slide',
   'match-cut',
+  'shake',
+  'spin',
+  'whip',
+  'glitch',
 ])
 const VALID_EASINGS = new Set(['linear', 'ease-in', 'ease-out', 'ease-in-out'])
 const AI_GENERATION_ROUTES = new Set(['talking-head', 'b-roll', 'motion-drive'])
@@ -430,8 +435,31 @@ export function validateVideoReplicationPlan(plan) {
   if (plan.forensicsRef !== undefined && !nonEmptyString(plan.forensicsRef)) {
     errors.push(makeProblem('invalid-forensics-ref', 'forensicsRef', 'forensicsRef must be a non-empty string when provided', 'Provide the path or ID of the video_forensics JSON output.'))
   }
-  if (plan.audioPlan !== undefined && !isRecord(plan.audioPlan)) {
-    errors.push(makeProblem('invalid-audio-plan', 'audioPlan', 'audioPlan must be an object when provided', 'Provide an object with optional voiceTrack, bgmTrack, and sfxEvents.'))
+  if (plan.audioPlan !== undefined) {
+    if (!isRecord(plan.audioPlan)) {
+      errors.push(makeProblem('invalid-audio-plan', 'audioPlan', 'audioPlan must be an object when provided', 'Provide an object with optional voiceTrack, bgmTrack, and sfxEvents.'))
+    } else {
+      for (const trackKey of ['voiceTrack', 'bgmTrack']) {
+        if (plan.audioPlan[trackKey] !== undefined && typeof plan.audioPlan[trackKey] !== 'string') {
+          errors.push(makeProblem('invalid-audio-plan', `audioPlan.${trackKey}`, `audioPlan.${trackKey} must be a string`, `Set audioPlan.${trackKey} to a string path or omit it.`))
+        }
+      }
+      if (plan.audioPlan.sfxEvents !== undefined) {
+        if (!Array.isArray(plan.audioPlan.sfxEvents)) {
+          errors.push(makeProblem('invalid-audio-plan', 'audioPlan.sfxEvents', 'audioPlan.sfxEvents must be an array', 'Provide an array of { atSec, kind, note? } objects.'))
+        } else {
+          for (let i = 0; i < plan.audioPlan.sfxEvents.length; i += 1) {
+            const ev = plan.audioPlan.sfxEvents[i]
+            const evAt = `audioPlan.sfxEvents[${i}]`
+            if (!isRecord(ev) || typeof ev.atSec !== 'number' || !Number.isFinite(ev.atSec) || ev.atSec < 0 || !nonEmptyString(ev.kind)) {
+              errors.push(makeProblem('invalid-audio-plan', evAt, 'each sfxEvent requires finite atSec >= 0 and non-empty kind', 'Provide { "atSec": 1.2, "kind": "whoosh" }.'))
+            } else if (ev.note !== undefined && typeof ev.note !== 'string') {
+              errors.push(makeProblem('invalid-audio-plan', `${evAt}.note`, 'sfxEvent note must be a string', 'Set note to a string or omit it.'))
+            }
+          }
+        }
+      }
+    }
   }
 
   // Source validation
@@ -594,11 +622,11 @@ export function validateVideoReplicationPlan(plan) {
         }
       }
 
-      if (s.route === 'talking-head' && !nonEmptyString(speechText)) {
+      if (s.route === 'talking-head' && !isReusedShot && !nonEmptyString(speechText)) {
         errors.push(makeProblem('talking-head-missing-speech', `${at}.speechText`, 'talking-head shot requires non-empty speechText for word-level alignment', 'Populate speechText with the exact spoken lines for this segment.'))
       }
 
-      if (s.route === 'motion-drive') {
+      if (s.route === 'motion-drive' && !isReusedShot) {
         const hasDriverRef = Array.isArray(s.references) && s.references.some(nonEmptyString)
         if (!hasDriverRef && s.usesDepthDrive !== true) {
           errors.push(makeProblem('motion-drive-missing-driver', at, 'motion-drive shot requires a clean reference clip in references or usesDepthDrive: true', 'Attach an overlay-free driver video reference or generate a depth map via video_depth and set usesDepthDrive: true.'))

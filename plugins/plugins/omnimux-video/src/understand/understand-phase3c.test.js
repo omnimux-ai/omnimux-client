@@ -268,4 +268,89 @@ describe('Phase 3C video_analyze forensics fusion', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('handles negated artifact phrases, disjoint timestamps, audio-only fusion, no_visual_model without predLabel, and hard-evidence non-live overrides', () => {
+    // P1-3: negated artifact claims must NOT bypass single-shot AI cap; positive second clause MUST pass
+    const negatedZh = fuseForensicsWithAnalysis(
+      baseAnalyzeData({
+        shots: [{ index: 1, time_range: '0-5s', start_seconds: 0, end_seconds: 5, description: '画面稳定，无形变、无闪烁、无物理错误', production_class: 'ai-video', production_confidence: 0.95 }],
+      }),
+      { container: { forensic_tags: { transcoded: false, aigc_declared: false } }, cadence: { is24To30Cadence: false }, shots: [] },
+    )
+    assert.equal(negatedZh.shots[0].production_confidence, 0.7)
+    assert.equal(negatedZh.shots[0].unconfirmed, true)
+
+    const negatedEn = fuseForensicsWithAnalysis(
+      baseAnalyzeData({
+        shots: [{ index: 1, time_range: '0-5s', start_seconds: 0, end_seconds: 5, description: 'clean table', counter_evidence: 'no distortion observed', production_class: 'ai-video', production_confidence: 0.95 }],
+      }),
+      { container: { forensic_tags: { transcoded: false, aigc_declared: false } }, cadence: { is24To30Cadence: false }, shots: [] },
+    )
+    assert.equal(negatedEn.shots[0].production_confidence, 0.7)
+    assert.equal(negatedEn.shots[0].unconfirmed, true)
+
+    const mixedClause = fuseForensicsWithAnalysis(
+      baseAnalyzeData({
+        shots: [{ index: 1, time_range: '0-5s', start_seconds: 0, end_seconds: 5, description: '手部无形变但文字乱码明显', production_class: 'ai-video', production_confidence: 0.88 }],
+      }),
+      { container: { forensic_tags: { transcoded: false, aigc_declared: false } }, cadence: { is24To30Cadence: false }, shots: [] },
+    )
+    assert.equal(mixedClause.shots[0].production_confidence, 0.88)
+
+    // P1-4: disjoint timestamps must NOT fall back to matching by index or position
+    const disjoint = fuseForensicsWithAnalysis(
+      baseAnalyzeData({
+        shots: [
+          { index: 1, time_range: '0-1s', start_seconds: 0, end_seconds: 1, description: '开场' },
+          { index: 2, time_range: '1-2s', start_seconds: 1, end_seconds: 2, description: '特写' },
+        ],
+      }),
+      {
+        shots: [
+          { index: 1, start: 0, end: 1, transitionIn: 'start', spatial: { lightingSetupHint: 'high_key' }, prediction: { label: 'live-action', confidence: 0.8 } },
+          { index: 2, start: 5, end: 10, transitionIn: 'dissolve', sameClipAs: 1, spatial: { lightingSetupHint: 'night_ambient' }, prediction: { label: 'ai-video', confidence: 0.8 } },
+        ],
+      },
+    )
+    assert.equal(disjoint.shots[0].lighting, 'high_key')
+    assert.equal(disjoint.shots[1].lighting, undefined)
+    assert.equal(disjoint.shots[1].transition_in, undefined)
+    assert.equal(disjoint.shots[1].same_clip_as, undefined)
+
+    // P2-5: audio-only fusion must omit transcoded/aigc_declared/cadence_24_to_30
+    const audioOnly = fuseForensicsWithAnalysis(baseAnalyzeData(), undefined, { audioAnalysis: { silent: true } })
+    assert.equal('transcoded' in audioOnly.forensics_fusion, false)
+    assert.equal('aigc_declared' in audioOnly.forensics_fusion, false)
+    assert.equal('cadence_24_to_30' in audioOnly.forensics_fusion, false)
+    assert.equal(audioOnly.forensics_fusion.audio_summary, 'silent')
+    const audioMd = renderAnalyzeMarkdown(audioOnly)
+    assert.doesNotMatch(audioMd, /平台转码/)
+    assert.doesNotMatch(audioMd, /AIGC 声明标识/)
+
+    // P2-6a: no_visual_model without predLabel still caps and marks unconfirmed
+    const noVisNoPred = fuseForensicsWithAnalysis(
+      baseAnalyzeData({
+        shots: [{ index: 1, time_range: '0-3s', start_seconds: 0, end_seconds: 3, description: '街景', production_class: 'live-action', production_confidence: 0.96 }],
+      }),
+      undefined,
+      { visualReviewMode: 'no_visual_model' },
+    )
+    assert.equal(noVisNoPred.shots[0].production_confidence, 0.7)
+    assert.equal(noVisNoPred.shots[0].unconfirmed, true)
+
+    // P2-6b: hard-evidence conflict against cg-3d caps confidence and writes counter_evidence
+    const hardConflict = fuseForensicsWithAnalysis(
+      baseAnalyzeData({
+        shots: [{ index: 1, time_range: '0-3s', start_seconds: 0, end_seconds: 3, description: '写实金属质感', production_class: 'cg-3d', production_confidence: 0.95 }],
+      }),
+      {
+        container: { forensic_tags: { transcoded: false, aigc_declared: true } },
+        cadence: { is24To30Cadence: false },
+        shots: [{ index: 1, start: 0, end: 3, prediction: { label: 'ai-video', confidence: 0.85, unconfirmed: false } }],
+      },
+    )
+    assert.equal(hardConflict.shots[0].production_confidence, 0.7)
+    assert.equal(hardConflict.shots[0].unconfirmed, true)
+    assert.match(hardConflict.shots[0].counter_evidence, /cg-3d/)
+  })
 })

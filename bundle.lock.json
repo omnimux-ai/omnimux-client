@@ -66,7 +66,7 @@
       "version": "0.2.13-omni.9",
       "path": "plugins/plugins/omnimux-market",
       "spec": "link:../../plugins/plugins/omnimux-market",
-      "contentHash": "sha256:31792205a49fcab4ef8e54b9d7158f6aa713c11fdaee360851bd00542a32a5cd"
+      "contentHash": "sha256:617af48460889a23b5a0c2fbc257fa45855672ead872c3db39629c2d8cbea47a"
     },
     {
       "name": "omnimux-products",
@@ -94,7 +94,7 @@
       "version": "0.1.6",
       "path": "plugins/plugins/omnimux-video",
       "spec": "link:../../plugins/plugins/omnimux-video",
-      "contentHash": "sha256:36d40e091fcf2a5ba054392ee3879ca305a4f2b51aab55d62927f4c73bb2a6de"
+      "contentHash": "sha256:6f4a0d54edc8f86169f893daa1b6abbc79c5cab73eaf7b83db830d4db4ad38ac"
     },
     {
       "name": "omnimux-viewer",

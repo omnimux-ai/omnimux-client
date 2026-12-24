@@ -750,6 +750,32 @@ test('Phase 3C validate_video_replication_plan enforces sameClipAs, imageReviewD
     mod.lintPromptForModel('@Image1 tumbler, @Image2 hand, @Image3 desk.', { model: 'kling-4.0', refImageCount: 3 }).warnings.some((w) => w.code === 'prompt-kling-missing-asset-roles'),
     true,
   )
+
+  // P1-2, P2-7, P2-9: forensics-emitted transitions, reused talking-head/motion-drive, source.localPath, audioPlan sub-field checks
+  const extendedOk = {
+    schemaVersion: 1,
+    audioPlan: { voiceTrack: 'v.wav', bgmTrack: 'b.wav', sfxEvents: [{ atSec: 0.5, kind: 'whoosh', note: 'intro' }] },
+    source: { referenceKind: 'local-video', localPath: 'source.mp4', durationSec: 16, aspectRatio: '9:16' },
+    targetProduct: { name: 'Tumbler', confirmedFacts: [], forbiddenClaims: [] },
+    shots: [
+      { id: 's1', startSec: 0, endSec: 4, route: 'talking-head', transitionIn: 'start', speechText: 'Hello world', prompt: 'Presenter talks.' },
+      { id: 's2', startSec: 4, endSec: 8, route: 'motion-drive', transitionIn: 'whip', usesDepthDrive: true, sourceFrameClean: true, prompt: 'Full spin.' },
+      { id: 's3', startSec: 8, endSec: 12, route: 'talking-head', sameClipAs: 's1', transitionIn: 'shake' },
+      { id: 's4', startSec: 12, endSec: 16, route: 'motion-drive', sameClipAs: 's2', transitionIn: 'glitch' },
+    ],
+    qaCheckpointsSec: [1, 6, 14],
+  }
+  const extRes = mod.validateVideoReplicationPlan(extendedOk)
+  assert.equal(extRes.ok, true, JSON.stringify(extRes.errors))
+  assert.equal(
+    mod.validateVideoReplicationPlan({ ...extendedOk, shots: [{ ...extendedOk.shots[0], transitionIn: 'spin' }, ...extendedOk.shots.slice(1)] }).ok,
+    true,
+  )
+  const badAudioRes = mod.validateVideoReplicationPlan({
+    ...extendedOk,
+    audioPlan: { voiceTrack: 123, sfxEvents: 'bad' },
+  })
+  assert.equal(badAudioRes.errors.filter((e) => e.code === 'invalid-audio-plan').length, 2)
 })
 
 test('Phase 3C replication_state manages idempotent resume, reused clips, user media gating, and blocks original footage', async () => {
@@ -814,6 +840,42 @@ test('Phase 3C replication_state manages idempotent resume, reused clips, user m
   assert.equal(runCli(script, ['init', '--plan', planPath, '--state-dir', dir, '--reset']).status, 0)
   const nextReset = JSON.parse(runCli(script, ['next', '--state-dir', dir]).stdout)
   assert.deepEqual(nextReset.pendingGeneration, ['s1'])
+
+  // P1-1: symlink, hardlink, and relative source.localPath from another cwd must all fail closed
+  const { linkSync, symlinkSync } = await import('node:fs')
+  const symRef = join(dir, 'sym-ref.mp4')
+  const hardRef = join(dir, 'hard-ref.mp4')
+  symlinkSync(refVideo, symRef)
+  linkSync(refVideo, hardRef)
+  assert.equal(runCli(script, ['record-generated', '--state-dir', dir, '--shot', 's1', '--file', symRef]).status, 1)
+  assert.equal(runCli(script, ['record-generated', '--state-dir', dir, '--shot', 's1', '--file', hardRef]).status, 1)
+
+  const relPlanPath = join(dir, 'rel-plan.json')
+  writeFileSync(relPlanPath, JSON.stringify({
+    schemaVersion: 1,
+    source: { referenceKind: 'local-video', localPath: 'source.mp4', durationSec: 3, aspectRatio: '9:16' },
+    targetProduct: { name: 'Bottle', confirmedFacts: [], forbiddenClaims: [] },
+    shots: [{ id: 's1', startSec: 0, endSec: 3, route: 'b-roll', prompt: 'Shot 1.' }],
+    qaCheckpointsSec: [0.5, 1.5, 2.5],
+  }), 'utf8')
+  const relDir = mkdtempSync(join(tmpdir(), 'omx-rep-rel-'))
+  tempDirs.push(relDir)
+  assert.equal(spawnSync(process.execPath, [script, 'init', '--plan', relPlanPath, '--state-dir', relDir], { cwd: tmpdir(), encoding: 'utf8' }).status, 0)
+  assert.equal(spawnSync(process.execPath, [script, 'record-generated', '--state-dir', relDir, '--shot', 's1', '--file', refVideo], { cwd: tmpdir(), encoding: 'utf8' }).status, 1)
+
+  // P2-8: invalid sameClipAs graph in init must fail closed
+  const badGraphPath = join(dir, 'bad-graph.json')
+  writeFileSync(badGraphPath, JSON.stringify({
+    schemaVersion: 1,
+    source: { referenceKind: 'local-video', durationSec: 6, aspectRatio: '9:16' },
+    targetProduct: { name: 'Bottle', confirmedFacts: [], forbiddenClaims: [] },
+    shots: [
+      { id: 's1', startSec: 0, endSec: 3, route: 'b-roll', sameClipAs: 'missing' },
+      { id: 's2', startSec: 3, endSec: 6, route: 'b-roll', prompt: 'Shot 2.' },
+    ],
+    qaCheckpointsSec: [1, 3, 5],
+  }), 'utf8')
+  assert.equal(runCli(script, ['init', '--plan', badGraphPath, '--state-dir', relDir, '--reset']).status, 1)
 })
 
 test('Phase 3C replication_memory enforces user confirmation guard, class validation, pattern lookup, and eval export', async () => {
@@ -852,4 +914,17 @@ test('Phase 3C replication_memory enforces user confirmation guard, class valida
   const yamlText = readFileSync(yamlDest, 'utf8')
   assert.match(yamlText, /samples:/)
   assert.match(yamlText, /label: "stop-motion"/)
+
+  // P2-10: empty YAML export returns empty array and U+2028/U+2029 are escaped
+  const emptyMemDir = mkdtempSync(join(tmpdir(), 'omx-rep-mem-empty-'))
+  tempDirs.push(emptyMemDir)
+  const emptyYaml = JSON.parse(runCli(script, ['export-eval', '--memory-dir', emptyMemDir, '--format', 'yaml']).stdout)
+  assert.equal(emptyYaml.content, 'samples: []\n')
+
+  assert.equal(runCli(script, ['correct', '--memory-dir', emptyMemDir, '--confirmed-by-user', '--label', 'live-action', '--note', 'line\u2028sep\u2029end']).status, 0)
+  const escapedYaml = JSON.parse(runCli(script, ['export-eval', '--memory-dir', emptyMemDir, '--format', 'yaml']).stdout)
+  assert.equal(escapedYaml.content.includes('\u2028'), false)
+  assert.equal(escapedYaml.content.includes('\u2029'), false)
+  assert.match(escapedYaml.content, /\\u2028/)
+  assert.match(escapedYaml.content, /\\u2029/)
 })

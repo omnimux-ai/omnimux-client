@@ -7,6 +7,8 @@ import { resolveHeadlessSkill, writeDest } from './seam.js'
 import { VIDEO_ANALYZE_SKILL } from './skills.js'
 
 const AI_ARTIFACT_EVIDENCE_RE = /(形变|闪烁|纹理漂移|物理错误|文字乱码|畸变|穿模|手指异常|artifact|flicker|morphing|garbled|distortion|physics error)/i
+const ARTIFACT_CLAUSE_SPLIT_RE = /[.\n;。；!！?？,，、]+|但是|然而|但|\bbut\b|\bhowever\b/i
+const ARTIFACT_NEGATION_RE = /(?:\b(?:no|not|without|never|none|zero|absent|free\s+of)\b|无|未|没有|不存在|并无|毫无|未见|未发现)/i
 const NO_VISUAL_MODEL_DISCLAIMER = '未接入看图模型，实拍与 AI 等底层制作方式结论仅保留确定性取证倾向，待视觉复核确认。'
 const TRANSCODED_COUNTER_EVIDENCE = '平台转码已抹除传感器噪声并可能引入插帧，噪声类线索失效。'
 const SINGLE_SHOT_AI_COUNTER_EVIDENCE = '单镜头且无 AIGC 标识与 24→30 重复帧，未检出明确 AI 破绽时禁止给出高置信度结论，需同时保留实拍或定格动画反方可能。'
@@ -74,12 +76,20 @@ function summarizeAudio(audioAnalysis) {
   return parts.join(', ')
 }
 
-function matchForensicShot(shot, idx, forensicShots) {
-  if (!Array.isArray(forensicShots) || forensicShots.length === 0) return null
-  if (Number.isInteger(shot?.index)) {
-    const byIdx = forensicShots.find((item) => item && item.index === shot.index)
-    if (byIdx) return byIdx
+function hasPositiveAiArtifactEvidence(text) {
+  if (typeof text !== 'string' || !text.trim()) return false
+  const clauses = text.split(ARTIFACT_CLAUSE_SPLIT_RE)
+  for (const clause of clauses) {
+    const trimmed = clause.trim()
+    if (!trimmed) continue
+    if (ARTIFACT_NEGATION_RE.test(trimmed)) continue
+    if (AI_ARTIFACT_EVIDENCE_RE.test(trimmed)) return true
   }
+  return false
+}
+
+function matchForensicShot(shot, idx, forensicShots, totalRawShots) {
+  if (!Array.isArray(forensicShots) || forensicShots.length === 0) return null
   const start = typeof shot?.start_seconds === 'number' && Number.isFinite(shot.start_seconds) ? shot.start_seconds : null
   const end = typeof shot?.end_seconds === 'number' && Number.isFinite(shot.end_seconds) ? shot.end_seconds : null
   if (start !== null && end !== null && end > start) {
@@ -93,9 +103,16 @@ function matchForensicShot(shot, idx, forensicShots) {
         best = item
       }
     }
-    if (best && bestOverlap > 0) return best
+    return best && bestOverlap > 0 ? best : null
   }
-  return forensicShots[idx] && isPlainObject(forensicShots[idx]) ? forensicShots[idx] : null
+  if (Number.isInteger(shot?.index)) {
+    const byIdx = forensicShots.find((item) => item && item.index === shot.index)
+    if (byIdx) return byIdx
+  }
+  if (totalRawShots === forensicShots.length && forensicShots[idx] && isPlainObject(forensicShots[idx])) {
+    return forensicShots[idx]
+  }
+  return null
 }
 
 /**
@@ -169,10 +186,24 @@ export function fuseForensicsWithAnalysis(analysisData, forensics, opts = {}) {
     for (const item of analysisData.uncertainties) pushUncertainty(item)
   }
 
+  const matchedForensics = rawShots.map((shot, idx) => (
+    isPlainObject(shot) ? matchForensicShot(shot, idx, forensicShots, rawShots.length) : null
+  ))
+  const forensicToAnalysisIndex = new Map()
+  for (let i = 0; i < rawShots.length; i += 1) {
+    const shot = rawShots[i]
+    const fShot = matchedForensics[i]
+    if (!isPlainObject(shot) || !fShot || !Number.isInteger(fShot.index)) continue
+    const analysisIdx = Number.isInteger(shot.index) ? shot.index : i + 1
+    if (!forensicToAnalysisIndex.has(fShot.index)) {
+      forensicToAnalysisIndex.set(fShot.index, analysisIdx)
+    }
+  }
+
   const fusedShots = rawShots.map((shot, idx) => {
     if (!isPlainObject(shot)) return shot
     const next = { ...shot }
-    const fShot = matchForensicShot(shot, idx, forensicShots)
+    const fShot = matchedForensics[idx]
     const pred = isPlainObject(fShot?.prediction) ? fShot.prediction : null
     const sp = isPlainObject(fShot?.spatial) ? fShot.spatial : null
     const predLabel = typeof pred?.label === 'string' && pred.label.trim() ? pred.label.trim() : undefined
@@ -185,23 +216,29 @@ export function fuseForensicsWithAnalysis(analysisData, forensics, opts = {}) {
     let effUnconfirmed = shot.unconfirmed === true || pred?.unconfirmed === true
     let counterEvidence = typeof shot.counter_evidence === 'string' ? shot.counter_evidence.trim() : ''
 
-    if (isNoVisualModel && predLabel) {
-      effLabel = predLabel
-      effConf = predConf
-      if (NON_STATIC_CLASSES.has(predLabel) || pred?.unconfirmed === true) {
+    if (isNoVisualModel) {
+      if (predLabel) {
+        effLabel = predLabel
+        effConf = predConf
+        if (NON_STATIC_CLASSES.has(predLabel) || pred?.unconfirmed === true) {
+          effUnconfirmed = true
+        }
+        if (modelLabel && modelLabel !== predLabel) {
+          counterEvidence = appendNote(counterEvidence, `无看图模型模式保留取证标签 ${predLabel}（忽略未核实覆盖 ${modelLabel}）。`)
+        }
+      } else if (effLabel) {
+        effConf = Math.min(effConf ?? 0.6, 0.7)
         effUnconfirmed = true
+        counterEvidence = appendNote(counterEvidence, '无看图模型且缺少对应取证标签，保留待确认并封顶置信度。')
       }
-      if (modelLabel && modelLabel !== predLabel) {
-        counterEvidence = appendNote(counterEvidence, `无看图模型模式保留取证标签 ${predLabel}（忽略未核实覆盖 ${modelLabel}）。`)
-      }
-    } else if ((flags.aigcDeclared || flags.cadence24To30) && effLabel === 'live-action') {
+    } else if ((flags.aigcDeclared || flags.cadence24To30) && effLabel && !HARD_EVIDENCE_CLASSES.has(effLabel)) {
       const hardCues = [
         flags.aigcDeclared ? 'AIGC 声明标识' : '',
         flags.cadence24To30 ? '24→30 重复帧节奏' : '',
       ].filter(Boolean).join(' + ')
       effConf = Math.min(effConf ?? 0.65, 0.7)
       effUnconfirmed = true
-      counterEvidence = appendNote(counterEvidence, `存在硬证据 ${hardCues}，不得仅凭画面观感改判为实拍。`)
+      counterEvidence = appendNote(counterEvidence, `存在硬证据 ${hardCues}，不得仅凭画面观感改判为 ${effLabel}。`)
     }
 
     if (flags.transcoded && !flags.aigcDeclared && !flags.cadence24To30 && (effLabel === 'live-action' || effLabel === 'ai-video')) {
@@ -212,15 +249,11 @@ export function fuseForensicsWithAnalysis(analysisData, forensics, opts = {}) {
 
     if (rawShots.length === 1 && effLabel === 'ai-video' && !flags.aigcDeclared && !flags.cadence24To30) {
       const evidenceText = `${typeof shot.description === 'string' ? shot.description : ''} ${counterEvidence}`
-      if (!AI_ARTIFACT_EVIDENCE_RE.test(evidenceText)) {
+      if (!hasPositiveAiArtifactEvidence(evidenceText)) {
         effConf = Math.min(effConf ?? 0.7, 0.7)
         effUnconfirmed = true
         counterEvidence = appendNote(counterEvidence, SINGLE_SHOT_AI_COUNTER_EVIDENCE)
       }
-    }
-
-    if (effLabel && !HARD_EVIDENCE_CLASSES.has(effLabel) && predLabel && HARD_EVIDENCE_CLASSES.has(predLabel) && (flags.aigcDeclared || flags.cadence24To30)) {
-      effUnconfirmed = true
     }
 
     if (effLabel !== undefined) next.production_class = effLabel
@@ -232,8 +265,12 @@ export function fuseForensicsWithAnalysis(analysisData, forensics, opts = {}) {
     if (!next.transition_in && typeof fShot?.transitionIn === 'string' && fShot.transitionIn.trim()) {
       next.transition_in = fShot.transitionIn.trim()
     }
+    const selfAnalysisIdx = Number.isInteger(shot.index) ? shot.index : idx + 1
     if (!Number.isInteger(next.same_clip_as) && Number.isInteger(fShot?.sameClipAs)) {
-      next.same_clip_as = fShot.sameClipAs
+      const mappedTarget = forensicToAnalysisIndex.get(fShot.sameClipAs)
+      if (Number.isInteger(mappedTarget) && mappedTarget !== selfAnalysisIdx) {
+        next.same_clip_as = mappedTarget
+      }
     }
     if (!next.lighting && typeof sp?.lightingSetupHint === 'string' && sp.lightingSetupHint.trim()) {
       next.lighting = sp.lightingSetupHint.trim()
@@ -262,9 +299,11 @@ export function fuseForensicsWithAnalysis(analysisData, forensics, opts = {}) {
     ...analysisData,
     shots: fusedShots,
     forensics_fusion: {
-      transcoded: flags.transcoded,
-      aigc_declared: flags.aigcDeclared,
-      cadence_24_to_30: flags.cadence24To30,
+      ...(hasForensics ? {
+        transcoded: flags.transcoded,
+        aigc_declared: flags.aigcDeclared,
+        cadence_24_to_30: flags.cadence24To30,
+      } : {}),
       ...(audioSummary ? { audio_summary: audioSummary } : {}),
       visual_review_mode: visualReviewMode,
     },

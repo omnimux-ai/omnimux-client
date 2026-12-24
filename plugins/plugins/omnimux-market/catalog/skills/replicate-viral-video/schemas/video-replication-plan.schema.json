@@ -32,6 +32,7 @@
       "required": ["referenceKind", "durationSec", "aspectRatio"],
       "properties": {
         "referenceKind": { "type": "string", "enum": ["inspiration", "local-video", "url"] },
+        "localPath": { "type": "string", "minLength": 1 },
         "durationSec": { "type": "number", "exclusiveMinimum": 0 },
         "aspectRatio": { "type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"] },
         "lengthOverrideConfirmed": { "type": "boolean" }
@@ -116,6 +117,7 @@
           "transitionIn": {
             "type": "string",
             "enum": [
+              "start",
               "cut",
               "hard-cut",
               "jump",
@@ -128,7 +130,11 @@
               "white-flash",
               "blur",
               "slide",
-              "match-cut"
+              "match-cut",
+              "shake",
+              "spin",
+              "whip",
+              "glitch"
             ]
           },
           "stillMotionParams": {

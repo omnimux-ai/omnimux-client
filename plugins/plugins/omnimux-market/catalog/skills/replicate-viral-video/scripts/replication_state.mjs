@@ -7,7 +7,7 @@
  * Never falls back to mixing original reference footage into final outputs.
  */
 
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
@@ -32,8 +32,17 @@ async function atomicWriteText(destPath, content) {
   const dir = dirname(destPath)
   await mkdir(dir, { recursive: true })
   const tmpPath = `${destPath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`
-  await writeFile(tmpPath, content, 'utf8')
-  await rename(tmpPath, destPath)
+  try {
+    await writeFile(tmpPath, content, 'utf8')
+    await rename(tmpPath, destPath)
+  } catch (err) {
+    await unlink(tmpPath).catch((unlinkErr) => {
+      if (unlinkErr && typeof unlinkErr === 'object' && unlinkErr.code !== 'ENOENT') {
+        process.stderr.write(`[replication_state] cleanup failed for ${tmpPath}: ${unlinkErr.message || String(unlinkErr)}\n`)
+      }
+    })
+    throw err
+  }
 }
 
 async function atomicWriteJson(destPath, data) {
@@ -73,7 +82,31 @@ async function assertValidMediaFile(filePath, sourceLocalPath) {
   if (info.size <= 0) {
     throw makeError('media-file-empty', `media file is empty (0 bytes): ${abs}`)
   }
-  return { path: abs, bytes: info.size }
+  const realFile = await realpath(abs)
+  if (nonEmptyString(sourceLocalPath)) {
+    const absSource = resolve(sourceLocalPath)
+    let sourceInfo = null
+    let realSource = null
+    try {
+      sourceInfo = await stat(absSource)
+      realSource = await realpath(absSource)
+    } catch (err) {
+      if (!(err && typeof err === 'object' && err.code === 'ENOENT')) {
+        throw err
+      }
+    }
+    if (realSource && realFile === realSource) {
+      throw makeError('reference-footage-forbidden', `refusing to record symlink/alias to original reference footage "${absSource}"`)
+    }
+    if (sourceInfo && info.dev === sourceInfo.dev && info.ino === sourceInfo.ino) {
+      throw makeError('reference-footage-forbidden', `refusing to record hardlink to original reference footage "${absSource}"`)
+    }
+  }
+  return { path: realFile, bytes: info.size }
+}
+
+function escapeMdCell(value) {
+  return String(value ?? '').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|')
 }
 
 function classifyInitialStatus(shot) {
@@ -105,7 +138,7 @@ export function renderStatusMarkdown(state) {
     const target = s.status === 'reused'
       ? `reuses ${s.reusesShotId}${s.file ? ` (${s.file})` : ''}`
       : (s.file || '-')
-    lines.push(`| ${s.id} | ${span} | ${s.route || '-'} | ${s.productionClass || '-'} | ${s.status} | ${target} | ${s.note || '-'} |`)
+    lines.push(`| ${escapeMdCell(s.id)} | ${span} | ${escapeMdCell(s.route || '-')} | ${escapeMdCell(s.productionClass || '-')} | ${escapeMdCell(s.status)} | ${escapeMdCell(target)} | ${escapeMdCell(s.note || '-')} |`)
   }
   lines.push('')
   lines.push('> 严禁将原片片段作为缺失镜头占位混入成片；处于 `blocked_need_user_media` 的镜头须等待用户补齐真实素材后执行 `record-user-clip`。')
@@ -150,6 +183,40 @@ export async function initState({ planPath, stateDir, reset = false }) {
   const plan = JSON.parse(await readFile(absPlanPath, 'utf8'))
   if (!isRecord(plan) || !Array.isArray(plan.shots) || plan.shots.length === 0) {
     throw makeError('invalid-plan', 'plan must contain a non-empty shots array')
+  }
+
+  const planShotsById = new Map()
+  const planShotOrder = new Map()
+  for (let i = 0; i < plan.shots.length; i += 1) {
+    const shot = plan.shots[i]
+    if (!isRecord(shot) || !nonEmptyString(shot.id)) {
+      throw makeError('invalid-plan', `shots[${i}] must be an object with a non-empty id`)
+    }
+    if (planShotsById.has(shot.id)) {
+      throw makeError('duplicate-shot-id', `duplicate shot id "${shot.id}"`)
+    }
+    planShotsById.set(shot.id, shot)
+    planShotOrder.set(shot.id, i)
+  }
+  for (let i = 0; i < plan.shots.length; i += 1) {
+    const shot = plan.shots[i]
+    if (shot.sameClipAs === undefined) continue
+    if (!nonEmptyString(shot.sameClipAs)) {
+      throw makeError('same-clip-unknown-target', `shot "${shot.id}" has empty sameClipAs target`)
+    }
+    const targetId = shot.sameClipAs.trim()
+    if (targetId === shot.id) {
+      throw makeError('same-clip-self-ref', `shot "${shot.id}" cannot reuse itself via sameClipAs`)
+    }
+    if (!planShotsById.has(targetId)) {
+      throw makeError('same-clip-unknown-target', `shot "${shot.id}" references unknown sameClipAs target "${targetId}"`)
+    }
+    if (planShotOrder.get(targetId) >= i) {
+      throw makeError('same-clip-forward-ref', `shot "${shot.id}" must reference a strictly earlier shot than "${targetId}"`)
+    }
+    if (nonEmptyString(planShotsById.get(targetId)?.sameClipAs)) {
+      throw makeError('same-clip-chain', `shot "${shot.id}" chains through reused shot "${targetId}"`)
+    }
   }
 
   const existing = reset ? null : await readJsonIfExists(join(dir, 'state.json'))
@@ -197,7 +264,7 @@ export async function initState({ planPath, stateDir, reset = false }) {
   const state = {
     schemaVersion: 1,
     planPath: absPlanPath,
-    sourceLocalPath: nonEmptyString(plan.source?.localPath) ? resolve(plan.source.localPath) : null,
+    sourceLocalPath: nonEmptyString(plan.source?.localPath) ? resolve(dirname(absPlanPath), plan.source.localPath) : null,
     createdAt: existing?.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     shots,
