@@ -239,4 +239,53 @@ describe('native-first dual-stack workbench', () => {
     assert.equal(env.surface.openedTabs[0].title, 'My Custom App')
     assert.equal(env.surface.openedTabs[1].title, '资产库')
   })
+
+  it('clears an existing product stage and still enters native fullscreen for gui-mode native tabs', async () => {
+    const { sidebarRight, sidebarRightTabs, sessions, calls } = makeNativeEnv({
+      tabs: ['omnimux-assets:library'],
+    })
+    globalThis.window.document.documentElement.dataset.dshProductStage = 'omnimux-assets'
+    globalThis.window.__omnimuxWorkbench.bind({ sidebarRight, sidebarRightTabs, sessions })
+
+    const ok = await openWorkbench({
+      tabId: 'omnimux-assets:library',
+      focus: 'gui',
+      timeoutMs: 100,
+    })
+    assert.equal(ok, true)
+    assert.equal(globalThis.window.document.documentElement.dataset.dshProductStage, undefined)
+    assert.equal(calls.openTab.length, 1)
+    assert.equal(calls.enterFullscreen, 1)
+    assert.equal(sidebarRight.isFullscreen(), true)
+  })
+
+  it('prefers native tab when registered asynchronously even while betterSidebar is mounted', async () => {
+    const { sidebarRight, sessions, calls } = makeNativeEnv({ tabs: [] })
+    const registered = new Map()
+    const sidebarRightTabs = { get: (kind) => registered.get(kind) }
+    let legacyCalls = 0
+    const betterSidebar = {
+      getTab: () => undefined,
+      openTab: () => { legacyCalls += 1 },
+      getSnapshot: () => ({ sessionId: 's-1', state: {} }),
+    }
+    globalThis.window.__omnimuxWorkbench.bind({ sidebarRight, sidebarRightTabs, sessions, betterSidebar })
+
+    const timer = setTimeout(() => {
+      registered.set('omnimux-assets:library', { id: 'omnimux-tab:omnimux-assets:library', kind: 'omnimux-assets:library' })
+    }, 60)
+    try {
+      const ok = await openWorkbench({
+        tabId: 'omnimux-assets:library',
+        preserveLayout: true,
+        timeoutMs: 500,
+      })
+      assert.equal(ok, true)
+      assert.equal(legacyCalls, 0)
+      assert.equal(calls.openTab.length, 1)
+      assert.equal(calls.openTab[0].kind, 'omnimux-assets:library')
+    } finally {
+      clearTimeout(timer)
+    }
+  })
 })

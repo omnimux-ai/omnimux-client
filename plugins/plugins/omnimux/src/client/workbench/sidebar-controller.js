@@ -478,7 +478,7 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
       && getWorkbenchSidebarRight() === sidebarRight
       && getWorkbenchSessions() === sessions
       && getWorkbenchLayout() === layout
-      && hostDocument()?.documentElement?.dataset?.dshProductStage === stage
+      && !hostDocument()?.documentElement?.dataset?.dshProductStage
       && (expectedAfterReady === undefined || currentSessionId(sessions) === expectedAfterReady)
     )
     const targetMode = forcedFocus || resolveTargetFocusMode(sessionId, tabId)
@@ -504,6 +504,30 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
   }
 }
 
+async function waitForTabBackend(tabId, timeoutMs = 4000) {
+  const probe = () => {
+    if (getWorkbenchSidebarRight() && isNativeTabRegistered(tabId)) {
+      return { kind: 'native' }
+    }
+    const service = getWorkbenchService()
+    if (service && typeof service.openTab === 'function'
+      && (typeof service.getTab !== 'function' || service.getTab(tabId))) {
+      return { kind: 'legacy', service }
+    }
+    return null
+  }
+  const immediate = probe()
+  if (immediate) return immediate
+  if (timeoutMs <= 0) return null
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    await waitMs(50)
+    const ready = probe()
+    if (ready) return ready
+  }
+  return probe()
+}
+
 export async function openWorkbench(opts = {}) {
   const tabId = typeof opts.tabId === 'string' ? opts.tabId : ''
   if (!tabId) return false
@@ -525,26 +549,17 @@ export async function openWorkbench(opts = {}) {
   }
 
   const timeoutMs = typeof opts.timeoutMs === 'number' ? opts.timeoutMs : 4000
-  if (isNativeTabRegistered(tabId)) {
+  const backend = await waitForTabBackend(tabId, timeoutMs)
+  if (!backend) return false
+  if (backend.kind === 'native') {
+    if (!contextMatches(initialSession)) return false
     return openNativeWorkbenchTab({
       opts, tabId, forcedFocus, reqSeq, sessions, layout, stage,
       expectedInitialSession: initialSession, timeoutMs, contextMatches,
     })
   }
-  if (!getWorkbenchService() && getWorkbenchSidebarRightTabs() && getWorkbenchSidebarRight()) {
-    const nativeReady = await waitForNativeTab(tabId, timeoutMs)
-    if (!contextMatches(initialSession)) return false
-    if (nativeReady) {
-      return openNativeWorkbenchTab({
-        opts, tabId, forcedFocus, reqSeq, sessions, layout, stage,
-        expectedInitialSession: initialSession, timeoutMs, contextMatches,
-      })
-    }
-  }
-  const service = await waitForBetterSidebar(timeoutMs)
+  const service = backend.service
   if (!service || typeof service.openTab !== 'function') return false
-  if (!await waitForTab(service, tabId, timeoutMs)) return false
-
   if (!contextMatches(initialSession) || getWorkbenchService() !== service) return false
 
   const resolved = await resolveTargetSessionForWorkbench({
