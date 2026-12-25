@@ -87,6 +87,7 @@ import { createVideoDeconstructRoutes } from './videoDeconstructRoutes';
 import { createVideoStoryboardRoutes } from './videoStoryboardRoutes';
 import { createAudioExtractRoutes } from './audioExtractRoutes';
 import { createVideoDepthRoutes } from './videoDepthRoutes';
+import { createVideoFrameCaptureRoutes } from './videoFrameCaptureRoutes';
 import { createComfyBackendRoutes } from '../comfyBackend/routes.ts';
 import { resolveVideoAbsolutePath } from '../videoDeconstruct/service';
 import { createDirectorRoutes } from './directorRoutes.ts';
@@ -255,6 +256,12 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
         videoPath,
       ),
   });
+  const videoFrameCaptureRoutes = createVideoFrameCaptureRoutes({
+    store,
+    mediaDir,
+    getSeam: deps.getSeam,
+    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
+  });
 
   /**
    * Legacy M1 prefix compatibility: /dsh-workflow/* is rewritten (in-memory,
@@ -300,6 +307,9 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
 
       const fromVideoDepth = await videoDepthRoutes.tryHandle(method, path, req);
       if (fromVideoDepth) return fromVideoDepth;
+
+      const fromVideoFrameCapture = await videoFrameCaptureRoutes.tryHandle(method, path, req);
+      if (fromVideoFrameCapture) return fromVideoFrameCapture;
 
       if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
         try {

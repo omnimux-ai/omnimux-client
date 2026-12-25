@@ -1,0 +1,94 @@
+import { VideoFrameCaptureError } from './errors.ts';
+
+function invalid(message: string): never {
+  throw new VideoFrameCaptureError('invalid-request', message, 400);
+}
+
+export type VideoFrameCaptureMode = 'current' | 'first' | 'last';
+
+const VALID_MODES = new Set<VideoFrameCaptureMode>(['current', 'first', 'last']);
+const MAX_TITLE_LEN = 200;
+
+export interface VideoFrameCaptureRequest {
+  nodeId: string;
+  videoPath: string;
+  mode: VideoFrameCaptureMode;
+  timeSeconds?: number;
+  title?: string;
+}
+
+export interface ParsedVideoFrameCaptureRequest {
+  nodeId: string;
+  videoPath: string;
+  mode: VideoFrameCaptureMode;
+  timeSeconds?: number;
+  title: string;
+}
+
+export function parseVideoFrameCaptureRequest(raw: unknown): ParsedVideoFrameCaptureRequest {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    invalid('请求体必须是 JSON 对象');
+  }
+  const body = raw as Record<string, unknown>;
+  if (typeof body.nodeId !== 'string' || !body.nodeId.trim() || /[\x00-\x1f]/.test(body.nodeId)) {
+    invalid('nodeId 必须是非空节点标识');
+  }
+  if (typeof body.videoPath !== 'string' || !body.videoPath.trim() || /[\x00-\x1f]/.test(body.videoPath)) {
+    invalid('videoPath 必须是非空视频路径或可访问地址');
+  }
+  if (typeof body.mode !== 'string' || !VALID_MODES.has(body.mode as VideoFrameCaptureMode)) {
+    invalid('mode 必须是 current、first 或 last');
+  }
+  const mode = body.mode as VideoFrameCaptureMode;
+
+  let timeSeconds: number | undefined;
+  if (body.timeSeconds !== undefined) {
+    if (typeof body.timeSeconds !== 'number' || !Number.isFinite(body.timeSeconds) || body.timeSeconds < 0) {
+      invalid('timeSeconds 必须是大于等于 0 的有限数值');
+    }
+    timeSeconds = body.timeSeconds;
+  } else if (mode === 'current') {
+    timeSeconds = 0;
+  }
+
+  let title = mode === 'first' ? '首帧截图' : mode === 'last' ? '尾帧截图' : '当前帧截图';
+  if (body.title !== undefined) {
+    if (typeof body.title !== 'string' || /[\x00-\x1f]/.test(body.title)) {
+      invalid('title 必须是无控制字符的字符串');
+    }
+    const trimmed = body.title.trim();
+    if (trimmed) {
+      title = trimmed.slice(0, MAX_TITLE_LEN);
+    }
+  }
+
+  return {
+    nodeId: body.nodeId.trim(),
+    videoPath: body.videoPath.trim(),
+    mode,
+    ...(timeSeconds !== undefined ? { timeSeconds } : {}),
+    title,
+  };
+}
+
+export interface VideoFrameCaptureResult {
+  imagePath: string;
+  mediaUrl: string;
+  previewUrl: string;
+  mimeType: 'image/png';
+  sizeBytes: number;
+  width?: number;
+  height?: number;
+  mode: VideoFrameCaptureMode;
+  timeSeconds?: number;
+  title: string;
+}
+
+export interface VideoFrameCaptureResponse {
+  ok: boolean;
+  code: number;
+  data: VideoFrameCaptureResult | null;
+  message: string;
+  error?: string;
+  upstream?: { code: string };
+}
