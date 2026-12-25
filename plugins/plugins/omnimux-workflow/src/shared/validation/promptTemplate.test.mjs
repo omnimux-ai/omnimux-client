@@ -104,6 +104,13 @@ test('resolveSlottedMediaRef supports modality-first precedence and visual badge
   const anyRef = parseSlottedMediaRefs('参考 @素材2');
   assert.equal(resolveSlottedMediaRef(anyRef[0], candidates, anyRef)?.nodeId, 'vid_1');
 
+  // @文本1 stays verbatim so editor, display-length gate, and multimodal compiler never diverge
+  const textRef = parseSlottedMediaRefs('结合 @文本1');
+  assert.equal(
+    resolveSlottedMediaRef(textRef[0], [{ nodeId: 'txt_1', materialType: 'text', slotIndex: -1, label: '脚本' }], textRef),
+    null,
+  );
+
   assert.ok(slottedRefSearchAliases('image', 0).includes('image1'));
   assert.ok(slottedRefSearchAliases('video', 1).includes('视频2'));
 });

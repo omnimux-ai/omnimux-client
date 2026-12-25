@@ -209,9 +209,7 @@ test('Issue #1192 UI: auto-adapts @Image1/@Video1/@音频1 into thumbnail tokens
 
   await act(async () => {
     const pasteEvent = new window.Event('paste', { bubbles: true, cancelable: true });
-    Object.defineProperty(pasteEvent, 'clipboardData', {
-      value: { getData: (type) => (type === 'text/plain' ? userPrompt : '') },
-    });
+    pasteEvent.clipboardData = { getData: (type) => (type === 'text/plain' ? userPrompt : '') };
     editor.dispatchEvent(pasteEvent);
   });
 

@@ -664,8 +664,12 @@ test('StyleLibraryModal JSDOM: tabs, filters, star save, detail preview ESC LIFO
     assert.equal(selected[0].variant, 'sample');
     assert.equal(selected[0].promptText, 'Kodak Vision3 2383 look');
   } finally {
-    const { canvasNoticeService } = await import('../src/canvas/editor/notices/canvasNoticeService.ts');
-    canvasNoticeService.clear();
+    const dismissBtn = window.document.querySelector('.wf-canvas-notice__dismiss');
+    if (dismissBtn) {
+      await act(async () => {
+        dismissBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      });
+    }
     await act(async () => { root.unmount(); });
   }
 });

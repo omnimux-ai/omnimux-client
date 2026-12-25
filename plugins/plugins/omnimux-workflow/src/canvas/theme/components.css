@@ -3193,6 +3193,12 @@ body[data-ds-dark-theme] .ant-dropdown {
 }
 
 @media (max-width: 720px) {
+  .wf-canvas-notice,
+  .wf-toast {
+    border-radius: 20px;
+    corner-shape: superellipse(1.5);
+  }
+
   .wf-canvas-notice__message {
     white-space: normal;
     overflow-wrap: anywhere;

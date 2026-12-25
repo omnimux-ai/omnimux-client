@@ -440,14 +440,15 @@ describe('E2E #707: group × operation compatibility card & panel flow', () => {
       }),
     };
 
-    function Harness({ selected }) {
+    function Harness({ selected, promptText }) {
       const [, setTick] = React.useState(0);
       forceRender = () => setTick((n) => n + 1);
       const node = graph.nodes[0];
+      const data = promptText === undefined ? { ...node.data, __catalog: catalog } : { ...node.data, prompt: promptText, __catalog: catalog };
       return React.createElement(MaterialNode, {
         id: node.id,
         type: 'material',
-        data: { ...node.data, __catalog: catalog },
+        data,
         selected,
         dragging: false,
         isConnectable: true,
@@ -475,6 +476,14 @@ describe('E2E #707: group × operation compatibility card & panel flow', () => {
     const banner = dom.window.document.querySelector('[data-testid="wf-group-op-compat-banner"]');
     assert.ok(banner, 'compat pill must appear in top canvas notice host');
     assert.match(banner.textContent ?? '', /当前线路（文生\/参考专线）不支持/);
+
+    // Updating the prompt must refresh the pill in-place without unmounting/remounting it
+    act(() => root.render(React.createElement(Harness, { selected: true, promptText: 'A golden retriever running on the beach!' })));
+    assert.equal(
+      dom.window.document.querySelector('[data-testid="wf-group-op-compat-banner"]'),
+      banner,
+      'compat pill DOM node must stay mounted across prompt updates',
+    );
 
     const chips = [...dom.window.document.querySelectorAll('[data-testid="wf-compat-op-chip"]')];
     assert.deepEqual(

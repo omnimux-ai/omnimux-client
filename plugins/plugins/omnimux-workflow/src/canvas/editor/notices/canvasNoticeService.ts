@@ -142,6 +142,7 @@ export function createCanvasNoticeService(scheduler: NoticeScheduler = defaultSc
     );
     const existing = notices.find((notice) => notice.dedupeKey === dedupeKey);
     if (existing) {
+      const existingTimer = timers.get(existing.id);
       notices = notices.map((notice) => (notice.id === existing.id
         ? {
             ...notice,
@@ -156,7 +157,16 @@ export function createCanvasNoticeService(scheduler: NoticeScheduler = defaultSc
             dismissible: input.dismissible,
           }
         : notice));
-      arm(existing.id, ttlMs);
+      if (existingTimer?.paused && ttlMs > 0) {
+        timers.set(existing.id, {
+          handle: undefined,
+          startedAt: scheduler.now(),
+          remainingMs: ttlMs,
+          paused: true,
+        });
+      } else {
+        arm(existing.id, ttlMs);
+      }
       emit();
       return existing.id;
     }

@@ -127,6 +127,37 @@ describe('canvasNoticeService', () => {
     assert.equal(service.list().length, 0);
   });
 
+  it('registerHost transitions notify subscribers even when list reference is unchanged and dedupe preserves paused state', () => {
+    const { scheduler, advance } = fakeScheduler();
+    const service = createCanvasNoticeService(scheduler);
+    const id = service.publish({ kind: 'toast', level: 'info', message: 'hover-me', dedupeKey: 'hover-key', ttlMs: 2000 });
+    const listBefore = service.list();
+    let notifications = 0;
+    const unsubscribe = service.subscribe(() => { notifications += 1; });
+
+    const unregister = service.registerHost();
+    assert.equal(service.hasMountedHost(), true);
+    assert.equal(service.list(), listBefore, 'notices reference stays unchanged during host registration');
+    assert.equal(notifications, 1, 'subscribers must still be notified when main host mounts');
+
+    unregister();
+    assert.equal(service.hasMountedHost(), false);
+    assert.equal(notifications, 2, 'subscribers must still be notified when main host unmounts');
+    unsubscribe();
+
+    advance(1000);
+    service.pause(id);
+    service.publish({ kind: 'toast', level: 'info', message: 'hover-me-updated', dedupeKey: 'hover-key', ttlMs: 3000 });
+    advance(5000);
+    assert.equal(service.list().length, 1, 'dedupe refresh must preserve paused state while hovered/focused');
+    assert.equal(service.list()[0].message, 'hover-me-updated');
+    service.resume(id);
+    advance(2500);
+    assert.equal(service.list().length, 1, 'resumed notice waits for refreshed remaining ttl');
+    advance(600);
+    assert.equal(service.list().length, 0);
+  });
+
   it('list 快照引用在变化时替换（useSyncExternalStore 兼容）', () => {
     const { scheduler } = fakeScheduler();
     const service = createCanvasNoticeService(scheduler);

@@ -40,11 +40,12 @@ export function CanvasNoticeHost({
   }, [service, isFallbackRoot]);
 
   const notices = useSyncExternalStore(service.subscribe, service.list);
-  if (isFallbackRoot && service.hasMountedHost()) return null;
+  const hasMainHost = useSyncExternalStore(service.subscribe, service.hasMountedHost);
+  if (isFallbackRoot && hasMainHost) return null;
   if (notices.length === 0) return null;
 
   return (
-    <div className="wf-canvas-notices nodrag nopan" aria-live="polite">
+    <div className="wf-canvas-notices nodrag nopan">
       {notices.map((notice) => {
         const hasActions = Boolean(notice.actions && notice.actions.length > 0);
         const showDismiss = notice.dismissible !== false;

@@ -1335,16 +1335,39 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
   }, [blockGenerate, handleDisabledGenerateClick, isGeneratingNode, isSubmitting, nodeId, triggerGenerate]);
 
   // Selected-node actionable recovery pills live at the top of the canvas (never crammed into ConfigPanel).
+  // Keep action handlers in refs and scope teardown separate from metadata refreshes so prompt keystrokes
+  // never unmount/remount active pills, replay enter animations, or drop button focus.
+  const openLinePickerRef = useRef(openLinePicker);
+  const handleModelChangeRef = useRef(handleModelChange);
+  const updateParamRef = useRef(updateParam);
+  openLinePickerRef.current = openLinePicker;
+  handleModelChangeRef.current = handleModelChange;
+  updateParamRef.current = updateParam;
+
   const lineRecoveryScopeKey = `node:${nodeId}:line-recovery`;
   const groupCompatScopeKey = `node:${nodeId}:group-compat`;
   const showGroupCompatNotice = groupOpCompat.unsupportedByGroup && !showEmptyModels && !showLineRecovery;
+  const officialDefaultGroupId = officialDefaultGroup?.id ?? null;
+  const supportedOpsRef = useRef(groupOpCompat.supportedOperations);
+  supportedOpsRef.current = groupOpCompat.supportedOperations;
+  const supportedOpsKey = groupOpCompat.supportedOperations
+    .map((op) => `${op.id}:${op.label}:${op.labelEn ?? ''}`)
+    .join('|');
+
+  useEffect(() => () => {
+    canvasNoticeService.dismissScope(lineRecoveryScopeKey);
+  }, [lineRecoveryScopeKey]);
+
+  useEffect(() => () => {
+    canvasNoticeService.dismissScope(groupCompatScopeKey);
+  }, [groupCompatScopeKey]);
 
   useEffect(() => {
     if (!showLineRecovery) {
       canvasNoticeService.dismissScope(lineRecoveryScopeKey);
-      return undefined;
+      return;
     }
-    const actionLabel = fallbackState?.isFallback && officialDefaultGroup
+    const actionLabel = fallbackState?.isFallback && officialDefaultGroupId
       ? '切换为官方默认线路'
       : '重选线路';
     canvasNoticeService.publish({
@@ -1363,38 +1386,33 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
           testId: 'wf-channel-fallback-action',
           disabled: execBusy,
           onClick: () => {
-            if (!fallbackState?.isFallback || !officialDefaultGroup) {
-              openLinePicker();
+            if (!fallbackState?.isFallback || !officialDefaultGroupId) {
+              openLinePickerRef.current();
               return;
             }
-            handleModelChange(modelValue, {
+            handleModelChangeRef.current(modelValue, {
               strategy: 'auto',
-              allowedGroups: [officialDefaultGroup.id],
+              allowedGroups: [officialDefaultGroupId],
               sourceType: 'official',
             });
           },
         },
       ],
     });
-    return () => {
-      canvasNoticeService.dismissScope(lineRecoveryScopeKey);
-    };
   }, [
     showLineRecovery,
     lineRecoveryScopeKey,
     lineSelectionReason,
     fallbackState?.isFallback,
-    officialDefaultGroup,
+    officialDefaultGroupId,
     execBusy,
-    openLinePicker,
-    handleModelChange,
     modelValue,
   ]);
 
   useEffect(() => {
     if (!showGroupCompatNotice) {
       canvasNoticeService.dismissScope(groupCompatScopeKey);
-      return undefined;
+      return;
     }
     const actions = [
       {
@@ -1403,16 +1421,16 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
         variant: 'primary' as const,
         testId: 'wf-compat-switch-line',
         disabled: execBusy,
-        onClick: openLinePicker,
+        onClick: () => openLinePickerRef.current(),
       },
-      ...groupOpCompat.supportedOperations.map((op) => ({
+      ...supportedOpsRef.current.map((op) => ({
         id: `op-${op.id}`,
         label: locale === 'en' ? (op.labelEn || op.label) : op.label,
         variant: 'secondary' as const,
         testId: 'wf-compat-op-chip',
         dataAttrs: { 'data-operation-id': op.id },
         disabled: execBusy,
-        onClick: () => updateParam('operation', op.id),
+        onClick: () => updateParamRef.current('operation', op.id),
       })),
     ];
     canvasNoticeService.publish({
@@ -1425,18 +1443,13 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       message: groupOpBannerTitle,
       actions,
     });
-    return () => {
-      canvasNoticeService.dismissScope(groupCompatScopeKey);
-    };
   }, [
     showGroupCompatNotice,
     groupCompatScopeKey,
     groupOpBannerTitle,
-    groupOpCompat.supportedOperations,
+    supportedOpsKey,
     locale,
     execBusy,
-    openLinePicker,
-    updateParam,
     t,
   ]);
 

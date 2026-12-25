@@ -222,8 +222,9 @@ export function resolveSlottedMediaRef<T extends SlottedRefCandidate>(
   }
 
   if (ref.kind === 'text') {
-    const textCandidates = candidates.filter((c) => c.materialType === 'text' || c.materialType === 'table');
-    return textCandidates[ref.index - 1] ?? null;
+    // Slotted auto-adaptation binds numbered media slots (image/video/audio) end-to-end across
+    // editor, display-length gate, and multimodal compiler; keep @文本1/@text1 verbatim.
+    return null;
   }
 
   const sameModality = numberedMedia.filter((c) => c.materialType === ref.kind);
