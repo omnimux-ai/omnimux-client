@@ -95,6 +95,13 @@ test('schema & route: sanitizes control characters and preserves UTF-16 surrogat
   assert.equal(clamped.isWellFormed(), true);
   assert.equal(clamped, 'a'.repeat(199));
 
+  // Pre-existing lone UTF-16 surrogates are normalized via toWellFormed().
+  for (const loneSample of [`${'a'.repeat(199)}\ud83d`, `${'a'.repeat(198)}\udc00bc`, 'abc\ud800def']) {
+    const normalized = parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'first', title: loneSample }).title;
+    assert.equal(normalized.length <= 200, true);
+    assert.equal(normalized.isWellFormed(), true);
+  }
+
   // Route-level regression: HTTP POST with multi-line caption succeeds with sanitized data.title.
   const { mediaDir, videoPath, store } = makeFixture(t);
   const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);

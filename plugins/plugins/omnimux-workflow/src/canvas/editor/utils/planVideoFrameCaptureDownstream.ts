@@ -28,12 +28,18 @@ function clampUtf16Safe(value: string, maxLen: number): string {
   return value.slice(0, end).trimEnd();
 }
 
+function toWellFormedString(value: string): string {
+  const candidate = value as string & { toWellFormed?: () => string };
+  if (typeof candidate.toWellFormed === 'function') return candidate.toWellFormed();
+  return value.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
+}
+
 export function sanitizeCaptureFrameLabel(
   raw?: string,
   maxLen: number = MAX_CAPTURE_FRAME_LABEL_LEN,
 ): string {
   if (typeof raw !== 'string') return '';
-  const cleaned = raw.replace(CONTROL_CHAR_RE, ' ').replace(/\s+/g, ' ').trim();
+  const cleaned = toWellFormedString(raw).replace(CONTROL_CHAR_RE, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
   return clampUtf16Safe(cleaned, maxLen);
 }
@@ -199,7 +205,7 @@ export function planVideoFrameCaptureProvisioning(
     selected: true,
     ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
     data: {
-      label: sanitizeCaptureFrameLabel(input.label) || input.label.trim(),
+      label: sanitizeCaptureFrameLabel(input.label),
       materialType: 'image',
       nodeKind: 'import',
       tool: 'import',

@@ -24,8 +24,9 @@
 
 可执行验证命令：
 
-- `node --import plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/src/workflow/videoFrameCapture/videoFrameCapture.test.mjs plugins/plugins/omnimux-workflow/src/canvas/editor/utils/planVideoFrameCaptureDownstream.test.mjs`
-- `node --test plugins/plugins/omnimux-workflow/tests/e2e/video-frame-capture.e2e.test.mjs`
+- `node --import plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/src/workflow/videoFrameCapture/videoFrameCapture.test.mjs plugins/plugins/omnimux-workflow/src/canvas/editor/utils/planVideoFrameCaptureDownstream.test.mjs`（于插件目录使用 `--import ./test-setup.mjs` 执行）
+- `node --import ./test-setup.mjs --test tests/video-frame-capture-title-sanitize.e2e.test.mjs`（新增，已纳入 `omnimux-workflow` 默认 `test` 脚本自动门禁，使用桩 `videoProcess` 覆盖多行标题链路与旧失败节点重试自愈）
+- `node --test tests/e2e/video-frame-capture.e2e.test.mjs`（既有未改动，覆盖真实 FFmpeg 红/绿/蓝 3s 像素校验）
 - `corepack pnpm --filter omnimux-workflow test`
 
 ## 开源对标与方案决策
@@ -47,12 +48,12 @@
 
 ### 对标 2：仓内展示名安全清洗与 UTF-16 截断实现
 
-- 来源：`plugins/plugins/omnimux-assets/src/image-ingest.js` 与 `plugins/plugins/omnimux-assets/src/library.js`
+- 来源：`plugins/plugins/omnimux-assets/src/image-ingest.js` 与 `plugins/plugins/omnimux-assets/src/library.js`（委托 `plugins/plugins/omnimux-assets/src/utf16.js`）
 - 固定版本：`cbf89b757`
-- 证据引用：`plugins/plugins/omnimux-assets/src/image-ingest.js:59-70` 与 `plugins/plugins/omnimux-assets/src/library.js:54-60`
+- 证据引用：`plugins/plugins/omnimux-assets/src/image-ingest.js:59-70`、`plugins/plugins/omnimux-assets/src/library.js:54-60` 与 `plugins/plugins/omnimux-assets/src/utf16.js:14`
 - 证据等级：source-read
 - 许可证核验：仓内自有源码，未跨包导入内部实现，仅沿用同一展示名清洗策略。
-- 借鉴点：`sanitizeDisplayName` 明确区分标识硬校验与用户可见脏标题清洗——控制字符归一为空格、折叠连续空白、去除首尾空白，为空回退默认名；`sanitizePromotedAssetName` 使用 UTF-16 代理对安全截断避免切半表情符号。
+- 借鉴点：`sanitizeDisplayName` 明确区分标识硬校验与用户可见脏标题清洗——控制字符归一为空格、折叠连续空白、去除首尾空白，为空回退默认名；`utf16.js` 先调用 `toWellFormed()` 规整已有孤立代理项，再做 UTF-16 代理对安全截断避免切半表情符号。
 - 不采用及原因：不直接跨插件导入 `omnimux-assets` 的函数（遵循插件边界），也不剔除 `/`、`\`、`.` 等普通标题字符（截图 `title` 不用于拼接文件系统路径，保留社媒文案原义）。
 - 反面样本或已知限制：若直接使用 `String.prototype.slice(0, maxLen)` 在包含四字节表情字符的字符串边界截断，可能产生孤立高代理项导致 `isWellFormed()` 为 `false`；同时前端拼装时若不预留后缀长度，截断后会丢失「首帧 / 尾帧 / 当前帧 mm:ss」标识。
 
@@ -80,16 +81,16 @@
 
 ### 服务端 `parseVideoFrameCaptureRequest` 拒绝含控制字符的展示标题（#1206）
 
-- 输入范围：含 `\n`、`\r`、`\t` 的真实多行社媒标题（`'我在等你\n#黑长直 #高马尾\r\n\t 首帧'`）、全部 C0（`0x00..0x1f`）与 C1（`0x7f..0x9f`）控制字符、`U+2028`/`U+2029` 行段分隔符、纯控制字符标题、超过 200 字符且边界含四字节表情符号的标题，以及非字符串 `title`（`123`、`null`、`{}`）与含控制字符的 `nodeId`/`videoPath`。
-- 性质：字符串 `title` 清洗后单行无控制字符、保持合法 UTF-16 编码且长度不超过 200，纯控制字符或空白回退对应模式默认标题，HTTP `POST /omnimux-workflow/api/workspaces/:workspaceId/capture-frame` 返回 200 与清洗后 `data.title`；非字符串 `title` 及含控制字符的 `nodeId`/`videoPath` 仍返回 400。
+- 输入范围：含 `\n`、`\r`、`\t` 的真实多行社媒标题（`'我在等你\n#黑长直 #高马尾\r\n\t 首帧'`）、全部 C0（`0x00..0x1f`）与 C1（`0x7f..0x9f`）控制字符、`U+2028`/`U+2029` 行段分隔符、纯控制字符标题、超过 200 字符且边界含四字节表情符号的标题、自带孤立高/低 UTF-16 代理项的标题，以及非字符串 `title`（`123`、`null`、`{}`）与含控制字符的 `nodeId`/`videoPath`。
+- 性质：字符串 `title` 先经 `toWellFormed()` 归一化并清洗后单行无控制字符、保持合法 UTF-16 编码（`isWellFormed() === true`）且长度不超过 200，纯控制字符或空白回退对应模式默认标题，HTTP `POST /omnimux-workflow/api/workspaces/:workspaceId/capture-frame` 返回 200 与清洗后 `data.title`；非字符串 `title` 及含控制字符的 `nodeId`/`videoPath` 仍返回 400。
 - 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/videoFrameCapture/videoFrameCapture.test.mjs`
-- 撤回后失败：在保留导出签名的前提下仅撤回 `schema.ts` 中 `title` 清洗分支并回退 `/[\x00-\x1f]/` 硬拒绝，在插件目录运行 `node --import ./test-setup.mjs --test src/workflow/videoFrameCapture/videoFrameCapture.test.mjs src/canvas/editor/utils/planVideoFrameCaptureDownstream.test.mjs` 退出码为 1（`6 pass / 3 fail`），`schema: validates current/first/last modes and rejects bad inputs` 与 `schema & route: sanitizes control characters and preserves UTF-16 surrogates in title` 均抛出 `VideoFrameCaptureError: title 必须是无控制字符的字符串`（`status: 400`）。
-- 恢复后通过：恢复 `schema.ts` 清洗实现后运行同一命令退出码为 0（`9 pass / 0 fail / 0 skipped`），且 `node --import ./test-setup.mjs --test src/workflow/videoFrameCapture/videoFrameCapture.test.mjs src/canvas/editor/utils/planVideoFrameCaptureDownstream.test.mjs tests/e2e/video-frame-capture.e2e.test.mjs` 全量通过（`14 pass / 0 fail / 0 skipped`）。
+- 撤回后失败：在保留导出签名的前提下仅撤回 `schema.ts` 中 `title` 清洗与 `toWellFormed()` 分支并回退 `/[\x00-\x1f]/` 硬拒绝，在插件目录运行 `node --import ./test-setup.mjs --test src/workflow/videoFrameCapture/videoFrameCapture.test.mjs src/canvas/editor/utils/planVideoFrameCaptureDownstream.test.mjs` 退出码为 1（`7 pass / 2 fail / 0 skipped`），精确失败用例为 `schema: validates current/first/last modes and rejects bad inputs` 与 `schema & route: sanitizes control characters and preserves UTF-16 surrogates in title`。
+- 恢复后通过：恢复 `schema.ts` 清洗实现后联跑上述两份单测、`tests/video-frame-capture-title-sanitize.e2e.test.mjs`（新增，桩 `videoProcess` 覆盖多行标题链路与旧失败节点重试自愈）与 `tests/e2e/video-frame-capture.e2e.test.mjs`（既有未改动，真实 FFmpeg 像素校验），退出码为 0（`17 pass / 0 fail / 0 skipped`）。
 
 ### 前端截图标签拼装、预建、结算与重试未清理控制字符且截断丢失后缀（#1206）
 
-- 输入范围：含 `\n`、`\r`、`\t`、C0/C1 控制字符、`U+2028`/`U+2029` 的 `videoLabel`，以及超过 200 字符且边界含四字节表情符号的长标题搭配 `first` / `last` / `current`（`12s`）三种截图模式；另覆盖 `planVideoFrameCaptureProvisioning` 与 `planVideoFrameCaptureSettlement`（含回填与回退）输入。
-- 性质：`sanitizeCaptureFrameLabel` 与 `buildCaptureFrameNodeLabel` 输出不含任何控制字符、长度不超过 200、保持 UTF-16 合法（`isWellFormed() === true`）且始终保留 `' 首帧'` / `' 尾帧'` / `' 当前帧 00:12'` 后缀；预建与结算补丁均将脏 `label` 自愈清洗为单行文本。
+- 输入范围：含 `\n`、`\r`、`\t`、全量 C0/C1 控制字符、`U+2028`/`U+2029` 的 `videoLabel`，自带孤立高/低 UTF-16 代理项的字符串，超过 200 字符且边界含四字节表情符号的长标题搭配 `first` / `last` / `current`（`12s`）三种截图模式；另覆盖 `planVideoFrameCaptureProvisioning`（含纯控制字符与 250 个 `\x00`）与 `planVideoFrameCaptureSettlement`（含回填与回退）输入。
+- 性质：`sanitizeCaptureFrameLabel` 与 `buildCaptureFrameNodeLabel` 输出不含任何控制字符、长度不超过 200、保持 UTF-16 合法（`isWellFormed() === true`）且始终保留 `' 首帧'` / `' 尾帧'` / `' 当前帧 00:12'` 后缀；预建与结算补丁均严格清洗 `label` 且不回退原始脏文本。
 - 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/utils/planVideoFrameCaptureDownstream.test.mjs`
-- 撤回后失败：在保留导出签名的前提下仅撤回 `planVideoFrameCaptureDownstream.ts` 中 `sanitizeCaptureFrameLabel` 与 `buildCaptureFrameNodeLabel` 清洗逻辑，运行 `node --import ./test-setup.mjs --test src/workflow/videoFrameCapture/videoFrameCapture.test.mjs src/canvas/editor/utils/planVideoFrameCaptureDownstream.test.mjs` 退出码为 1（`6 pass / 3 fail`），断言报 `AssertionError: Expected '我在等你\n#黑长直\t#高马尾' === '我在等你 #黑长直 #高马尾'`。
-- 恢复后通过：恢复 `planVideoFrameCaptureDownstream.ts` 实现后运行同一命令退出码为 0（`9 pass / 0 fail / 0 skipped`），全部断言通过。
+- 撤回后失败：在保留导出签名的前提下仅撤回 `planVideoFrameCaptureDownstream.ts` 中 `sanitizeCaptureFrameLabel`、`buildCaptureFrameNodeLabel` 清洗逻辑及预建回退修复，在插件目录运行 `node --import ./test-setup.mjs --test src/workflow/videoFrameCapture/videoFrameCapture.test.mjs src/canvas/editor/utils/planVideoFrameCaptureDownstream.test.mjs` 退出码为 1（`8 pass / 1 fail / 0 skipped`），精确失败用例为 `sanitizeCaptureFrameLabel & buildCaptureFrameNodeLabel strip controls, preserve suffix, and keep UTF-16 well-formed`。
+- 恢复后通过：恢复 `planVideoFrameCaptureDownstream.ts` 实现后联跑上述两份单测及两份 E2E 测试，退出码为 0（`17 pass / 0 fail / 0 skipped`）。

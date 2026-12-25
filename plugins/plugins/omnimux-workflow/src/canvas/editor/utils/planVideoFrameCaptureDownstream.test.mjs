@@ -36,6 +36,26 @@ test('sanitizeCaptureFrameLabel & buildCaptureFrameNodeLabel strip controls, pre
   assert.equal(sanitizeCaptureFrameLabel('我在等你\n#黑长直\t#高马尾\r\n\u2028\u2029'), '我在等你 #黑长直 #高马尾');
   assert.equal(sanitizeCaptureFrameLabel('\x00\x0b\x1f\x7f\x9f'), '');
 
+  const controlCodes = [
+    ...Array.from({ length: 0x20 }, (_, i) => i),
+    ...Array.from({ length: 0x21 }, (_, i) => 0x7f + i),
+    0x2028,
+    0x2029,
+  ];
+  for (const code of controlCodes) {
+    const ch = String.fromCharCode(code);
+    const cleaned = sanitizeCaptureFrameLabel(`A${ch}B`);
+    assert.equal(dirtyControlsRe.test(cleaned), false, `control code 0x${code.toString(16)} leaked`);
+    assert.equal(cleaned, 'A B');
+    assert.equal(sanitizeCaptureFrameLabel(`${ch}${ch}`), '');
+  }
+
+  for (const loneSample of [`${'a'.repeat(199)}\ud83d`, `${'a'.repeat(198)}\udc00bc`, 'abc\ud800def']) {
+    const normalized = sanitizeCaptureFrameLabel(loneSample);
+    assert.equal(normalized.length <= MAX_CAPTURE_FRAME_LABEL_LEN, true);
+    assert.equal(normalized.isWellFormed(), true);
+  }
+
   const multiLineLabel = buildCaptureFrameNodeLabel({
     videoLabel: '我在等你\n#黑长直\t#高马尾',
     mode: 'first',
@@ -71,6 +91,29 @@ test('sanitizeCaptureFrameLabel & buildCaptureFrameNodeLabel strip controls, pre
     createNodeId: () => 'cap_clean',
   });
   assert.equal(prov.addNodes[0].data.label, '我在等你 #黑长直 首帧');
+
+  // Control-only and oversized control-only labels must never bypass sanitization or MAX_CAPTURE_FRAME_LABEL_LEN.
+  const controlOnlyProv = planVideoFrameCaptureProvisioning({
+    videoNodeId: 'vid_1',
+    videoPosition: { x: 0, y: 0 },
+    videoNodeWidth: 350,
+    mode: 'first',
+    label: '\x00\x07\x1f\x7f',
+    currentNodes: [],
+    createNodeId: () => 'cap_ctrl',
+  });
+  assert.equal(controlOnlyProv.addNodes[0].data.label, '');
+
+  const oversizedCtrlProv = planVideoFrameCaptureProvisioning({
+    videoNodeId: 'vid_1',
+    videoPosition: { x: 0, y: 0 },
+    videoNodeWidth: 350,
+    mode: 'first',
+    label: '\x00'.repeat(250),
+    currentNodes: [],
+    createNodeId: () => 'cap_ctrl_long',
+  });
+  assert.equal(oversizedCtrlProv.addNodes[0].data.label, '');
 
   const settled = planVideoFrameCaptureSettlement({
     targetNodeId: 'cap_clean',

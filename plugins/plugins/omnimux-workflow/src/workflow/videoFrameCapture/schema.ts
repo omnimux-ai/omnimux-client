@@ -18,8 +18,14 @@ function clampUtf16Safe(value: string, maxLen: number): string {
   return value.slice(0, end).trimEnd();
 }
 
+function toWellFormedString(value: string): string {
+  const candidate = value as string & { toWellFormed?: () => string };
+  if (typeof candidate.toWellFormed === 'function') return candidate.toWellFormed();
+  return value.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
+}
+
 export function sanitizeVideoFrameCaptureTitle(raw: string, maxLen: number = MAX_TITLE_LEN): string {
-  const cleaned = raw.replace(CONTROL_CHAR_RE, ' ').replace(/\s+/g, ' ').trim();
+  const cleaned = toWellFormedString(raw).replace(CONTROL_CHAR_RE, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
   return clampUtf16Safe(cleaned, maxLen);
 }
