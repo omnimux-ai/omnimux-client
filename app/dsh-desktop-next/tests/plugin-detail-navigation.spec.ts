@@ -646,7 +646,6 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   const realHooks = app.mainInject!().hooks as { configLedger?: { getSnapshot: () => { hiddenBundles: Set<string>; listedBundles: Set<string> } } }
   const realLedger = realHooks.configLedger!.getSnapshot()
   expect(realLedger.hiddenBundles.has('omnimux')).toBe(true)
-  expect(realLedger.hiddenBundles.has('dsh-better-sidebar')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux-workflow')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux-bots')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux-influencer')).toBe(true)
@@ -673,7 +672,6 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   // 1. Fresh production install: core hidden, preview + user-facing beta visible & toggleable without uninstall, headless beta hidden while disabled.
   app.state.packages = [
     shippedBundle('omnimux', { readOnlyReason: 'management-required' }),
-    shippedBundle('dsh-better-sidebar', { readOnlyReason: 'management-required' }),
     shippedBundle('omnimux-workflow', { meta: { title: '创作画布', description: '在画布上编排和运行多步骤创作流程，管理本地项目。' } }),
     shippedBundle('omnimux-clip', { enabled: false, meta: { title: '视频剪辑', description: '提供多轨道时间轴剪辑、字幕编辑与视频导出。' } }),
     shippedBundle('omnimux-bots', { enabled: false, meta: { title: 'Bots（内测版）', description: '在项目工作区旁打开 Bot 主对话与任务会话。' } }),
@@ -750,8 +748,8 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   // Simulate Dev omnimux:sync override (installed=true, availability='installation', removable=false):
   // omnimux core MUST remain hidden and omnimux-workflow detail MUST still omit uninstall.
   app.state.packages[0] = shippedBundle('omnimux', { installed: true, readOnlyReason: 'management-required' })
-  app.state.packages[2] = shippedBundle('omnimux-workflow', { installed: true, meta: { title: '创作画布', description: '在画布上编排和运行多步骤创作流程，管理本地项目。' } })
-  app.state.packages[5] = shippedBundle('omnimux-analytics', { enabled: true, listedByDefault: false, meta: { title: '数据分析', description: '统计使用数据，提供社媒发布效果与互动趋势看板。' } })
+  app.state.packages[1] = shippedBundle('omnimux-workflow', { installed: true, meta: { title: '创作画布', description: '在画布上编排和运行多步骤创作流程，管理本地项目。' } })
+  app.state.packages[4] = shippedBundle('omnimux-analytics', { enabled: true, listedByDefault: false, meta: { title: '数据分析', description: '统计使用数据，提供社媒发布效果与互动趋势看板。' } })
 
   const devDetail = component(app.page(), 'PackageDetail')!
   expect(hasUninstallButton(devDetail)).toBe(false)

@@ -24,7 +24,6 @@ fs.mkdirSync(base, {recursive:true});
 const evidence = join(base, randomUUID()); fs.mkdirSync(evidence);
 const executable = '/Applications/OmniMux Dev.app/Contents/MacOS/OmniMux';
 const cli = '/Applications/OmniMux Dev.app/Contents/Resources/app.asar/node_modules/@deepseek-ai/dsh/lib/bin.js';
-const sidebar = join(repository,'node_modules/.pnpm/dsh-better-sidebar@0.18.0_3339db82735af35f2ce8950b7c70af92/node_modules/dsh-better-sidebar');
 let proof;
 const starterIo = new Proxy(privateStarterFs(), {get(target,key) {
   if(key === 'mkdtempSync') return () => fs.mkdtempSync(join(base,'private-'));
@@ -40,7 +39,7 @@ const start = createTestEnvironmentStarter({fs:starterIo,repositoryRoot:reposito
    const settings=JSON.parse(fs.readFileSync(settingsPath,'utf8')); settings.locale={preference:'zh'};
    fs.writeFileSync(settingsPath,JSON.stringify(settings));
    const installed=installPrivatePluginPackages({root,repository,home,executable,cli,evidence,
-    packageNames:['omnimux','omnimux-workflow','omnimux-assets',sidebar],
+    packageNames:['omnimux','omnimux-workflow','omnimux-assets'],
     requiredLayers:['@deepseek-ai/dsh-base','@deepseek-ai/dsh-web-app','omnimux','omnimux-workflow','omnimux-assets'],
     entryFiles:{omnimux:['lib/client.js'],'omnimux-workflow':['dist/index.js','lib/client.js','lib/canvas.js'],'omnimux-assets':['src/index.js','lib/client.js']},options});
    const workspaceId=randomUUID(),workspacePath=join(options.env.HOME,'issue-3307-project'); fs.mkdirSync(workspacePath);

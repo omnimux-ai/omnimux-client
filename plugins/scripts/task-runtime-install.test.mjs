@@ -2,13 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { assertPreparedTaskArchives, assertSidebarSupportIdentity, assertTaskPeerSearchBoundary, applySupportPeerExemptions, exemptionKey, isReviewFresh, matchesTaskPeerVersion, preparePrivateTaskPackages, readHostRuntimeVersion, readSidebarSupportIdentity, readSupportPeerExemptions, resolveTaskSidebarPackage, SUPPORT_EXEMPTION_REVIEW_WINDOW_DAYS, supportPeerExemptionDecision, taskPackagePayload, unmetHostRequirements } from './task-runtime-install.mjs';
+import { dirname, join } from 'node:path';
+import { assertPreparedTaskArchives, assertSidebarSupportIdentity, assertTaskPeerSearchBoundary, applySupportPeerExemptions, exemptionKey, isReviewFresh, matchesTaskPeerVersion, preparePrivateTaskPackages, readHostRuntimeVersion, readSupportPeerExemptions, SUPPORT_EXEMPTION_REVIEW_WINDOW_DAYS, supportPeerExemptionDecision, taskPackagePayload, unmetHostRequirements } from './task-runtime-install.mjs';
 import { runPnpm, privatePnpmEnvironment, hashFile } from './isolated-pnpm.mjs';
 import { spawnSync } from 'node:child_process';
-
-const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 function fixture(t) {
   const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'omnimux-task-install-')));
@@ -192,62 +189,40 @@ test('installation supervision terminates an owned SIGTERM-resistant grandchild 
   assert.ok(!state || /^Z/.test(state), 'pnpm grandchild must have terminated before owned directory cleanup');
 });
 
-test('the desktop uses the exact vendored sidebar from the support identity', () => {
-  const identity = readSidebarSupportIdentity();
-  assert.equal(identity.name, 'dsh-better-sidebar');
-  assert.equal(exemptionKey(identity.name, identity.version), `${identity.name}@${identity.version}`);
-  const desktop = JSON.parse(fs.readFileSync(join(repositoryRoot, 'app/dsh-desktop-next/package.json'), 'utf8'));
-  assert.equal(desktop.dependencies['dsh-better-sidebar'], `file:../vendor/better-sidebar/${identity.name}-${identity.version}.tgz`);
-});
-
-test('a same-version upstream sidebar is refused when the candidate lacks the patched build', t => {
-  const f = fixture(t);
-  f.pkg('omnimux-assets');
-  const identity = readSidebarSupportIdentity();
-  const modules = join(f.root, 'app', 'node_modules');
-  const sidebar = join(modules, identity.name);
-  fs.mkdirSync(sidebar, { recursive: true });
-  fs.writeFileSync(join(sidebar, 'package.json'), JSON.stringify({ name: identity.name, version: identity.version }));
-  assert.throws(() => resolveTaskSidebarPackage(f.root), { code: 'TEST_ENV_INSTALL_SUPPORT_REQUIRED' });
-  fs.writeFileSync(join(sidebar, 'omnimux-build.json'), JSON.stringify({
-    package: identity.name,
+function supportFixture(t) {
+  const source = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'omnimux-support-fixture-')));
+  t.after(() => fs.rmSync(source, { recursive: true, force: true }));
+  const identity = { name: 'fixture-support', version: '1.0.0' };
+  fs.writeFileSync(join(source, 'package.json'), JSON.stringify({
+    name: identity.name,
     version: identity.version,
-    commit: identity.commit,
-    packageManager: identity.packageManager,
-    lockfileSha256: identity.upstreamLockSha256,
+    main: 'index.js',
+    peerDependencies: { '@deepseek-ai/dsh-tools': '^0.3.0-rc.5' },
   }));
-  assert.equal(resolveTaskSidebarPackage(f.root).source, sidebar);
-  assert.equal(f.run().support[0].name, identity.name);
-});
+  fs.writeFileSync(join(source, 'index.js'), 'export const supportFixture = true;\n');
+  return { source, identity };
+}
 
-test('sidebar support gate rejects any package that drifts from the identity', () => {
-  const identity = readSidebarSupportIdentity();
+test('sidebar support gate rejects any package that drifts from the identity', t => {
+  const { identity } = supportFixture(t);
   assert.equal(assertSidebarSupportIdentity({ name: identity.name, version: identity.version }, identity).version, identity.version);
   assert.throws(() => assertSidebarSupportIdentity({ name: identity.name, version: '0.0.0' }, identity), /INSTALL_SUPPORT_REQUIRED/);
   assert.throws(() => assertSidebarSupportIdentity({ name: 'dsh-other-sidebar', version: identity.version }, identity), /INSTALL_SUPPORT_REQUIRED/);
   assert.throws(() => assertSidebarSupportIdentity(undefined, identity), /INSTALL_SUPPORT_REQUIRED/);
-});
-
-test('sidebar support gate reads the identity file when no identity argument is given', () => {
-  // The production call site passes no identity: this exercises the file read itself.
-  const identity = readSidebarSupportIdentity();
-  assert.equal(assertSidebarSupportIdentity({ name: identity.name, version: identity.version }).version, identity.version);
-  assert.throws(() => assertSidebarSupportIdentity({ name: identity.name, version: '0.0.0' }), /INSTALL_SUPPORT_REQUIRED/);
+  assert.throws(() => assertSidebarSupportIdentity({ name: identity.name, version: identity.version }), /INSTALL_SUPPORT_IDENTITY_REQUIRED/);
 });
 
 // ---------------------------------------------------------------- 精确版本豁免（宿主 compatibility.json）
 
-/** The support package the installer actually admits: the identity is checked against this manifest. */
-function installedSupportManifest() {
-  const { source } = resolveTaskSidebarPackage(repositoryRoot);
+/** Read a physical support package manifest from the caller-supplied fixture directory. */
+function installedSupportManifest(source) {
   const path = join(source, 'package.json');
   if (!fs.lstatSync(path, { throwIfNoEntry: false })?.isFile()) assert.fail(`expected a physical sidebar manifest at ${path}`);
   return JSON.parse(fs.readFileSync(path, 'utf8'));
 }
 
 /**
- * 合成豁免声明：当前受管支持包适配了目标宿主，
- * 但豁免**机制**本身仍要能被验证，所以用一份刻意构造的声明当夹具。
+ * 合成豁免声明：用一份刻意构造的声明验证豁免机制本身。
  * 宿主世代取一个旧世代，让声明的 peer 需求在该世代下确实不满足。
  */
 function declaredExemptionFixture(identity) {
@@ -272,21 +247,10 @@ function isExactVersion(value) {
   return exemptionKey('probe', value) === `probe@${value}`;
 }
 
-test('the shipped support package needs no peer exemption on the running host', () => {
-  const identity = readSidebarSupportIdentity();
-  const manifest = assertSidebarSupportIdentity(installedSupportManifest(), identity);
-  const rows = readSupportPeerExemptions(identity);
-  assert.deepEqual(rows, [], 'the current support package must not need an exemption');
-  const { dsh } = JSON.parse(fs.readFileSync(join(repositoryRoot, 'dsh-version.json'), 'utf8'));
-  const hostVersion = dsh.runtimePackageVersion;
-  assert.deepEqual(unmetHostRequirements(manifest, hostVersion), {}, 'the vendored sidebar satisfies the pinned host without an exemption');
-  assert.equal(supportPeerExemptionDecision({ manifest, hostVersion, exemptions: rows }).status, 'not-needed');
-});
-
 test('an undeclared support package is reported loudly and gets no exemption file', t => {
   const profile = tempProfile(t);
-  const identity = readSidebarSupportIdentity();
-  const result = applySupportPeerExemptions({ profile, manifests: [installedSupportManifest()], hostVersion: declaredExemptionFixture(identity).peerExemptions[0].hostSpec, identity: Object.assign({}, identity, { peerExemptions: [] }) });
+  const { source, identity } = supportFixture(t);
+  const result = applySupportPeerExemptions({ profile, manifests: [installedSupportManifest(source)], hostVersion: declaredExemptionFixture(identity).peerExemptions[0].hostSpec, identity: Object.assign({}, identity, { peerExemptions: [] }) });
   assert.deepEqual(result.grants, {});
   assert.equal(result.filename, null);
   assert.deepEqual(result.warnings.map(warning => warning.code), ['support_exemption_undeclared']);
@@ -295,10 +259,10 @@ test('an undeclared support package is reported loudly and gets no exemption fil
 
 test('a declared exemption is written exactly as the host reads it, keyed by package and host', t => {
   const profile = tempProfile(t);
-  const identity = readSidebarSupportIdentity();
+  const { source, identity } = supportFixture(t);
   const declared = declaredExemptionFixture(identity);
   const hostSpec = declared.peerExemptions[0].hostSpec;
-  const result = applySupportPeerExemptions({ profile, manifests: [installedSupportManifest()], hostVersion: hostSpec, identity: declared });
+  const result = applySupportPeerExemptions({ profile, manifests: [installedSupportManifest(source)], hostVersion: hostSpec, identity: declared });
   const key = `${identity.name}@${identity.version}`;
   assert.deepEqual(result.grants, Object.fromEntries([[key, [hostSpec]]]));
   assert.equal(result.filename, join(profile, 'compatibility.json'));
@@ -316,8 +280,8 @@ test('a declared exemption is written exactly as the host reads it, keyed by pac
 
 test('a declaration for another host generation or an expired review refuses instead of granting', t => {
   const profile = tempProfile(t);
-  const identity = readSidebarSupportIdentity();
-  const manifest = installedSupportManifest();
+  const { source, identity } = supportFixture(t);
+  const manifest = installedSupportManifest(source);
   const fixture = declaredExemptionFixture(identity);
   const [declared] = readSupportPeerExemptions(fixture);
   // The plugin upgrade does not inherit permission: another generation is stale, not granted.
@@ -333,8 +297,8 @@ test('a declaration for another host generation or an expired review refuses ins
   assert.equal(isReviewFresh('2999-01-01'), false, 'a future review date is not a review');
 });
 
-test('a malformed declaration is a coded failure, never a silently dropped record', () => {
-  const identity = readSidebarSupportIdentity();
+test('a malformed declaration is a coded failure, never a silently dropped record', t => {
+  const { identity } = supportFixture(t);
   const [base] = declaredExemptionFixture(identity).peerExemptions;
   const malformed = [
     Object.assign({}, identity, { peerExemptions: 'not-a-list' }),
@@ -354,8 +318,8 @@ test('a malformed declaration is a coded failure, never a silently dropped recor
 
 test('peer exemptions never relax the support identity, and cannot be minted for another package', t => {
   const profile = tempProfile(t);
-  const identity = readSidebarSupportIdentity();
-  const manifest = installedSupportManifest();
+  const { source, identity } = supportFixture(t);
+  const manifest = installedSupportManifest(source);
   const hostSpec = declaredExemptionFixture(identity).peerExemptions[0].hostSpec;
   // The exemption path re-asserts identity first, so a drifted manifest never reaches it.
   assert.throws(() => applySupportPeerExemptions({ profile, manifests: [Object.assign({}, manifest, { version: '0.0.0' })], hostVersion: hostSpec, identity }),
@@ -372,11 +336,11 @@ test('peer exemptions never relax the support identity, and cannot be minted for
 
 test('an existing compatibility file is never overwritten by the installer', t => {
   const profile = tempProfile(t);
-  const identity = readSidebarSupportIdentity();
+  const { source, identity } = supportFixture(t);
   fs.mkdirSync(profile, { recursive: true });
   const filename = join(profile, 'compatibility.json');
   fs.writeFileSync(filename, '{ "hand-written": ["0.1.0"] }\n');
-  assert.throws(() => applySupportPeerExemptions({ profile, manifests: [installedSupportManifest()], hostVersion: declaredExemptionFixture(identity).peerExemptions[0].hostSpec, identity: declaredExemptionFixture(identity) }),
+  assert.throws(() => applySupportPeerExemptions({ profile, manifests: [installedSupportManifest(source)], hostVersion: declaredExemptionFixture(identity).peerExemptions[0].hostSpec, identity: declaredExemptionFixture(identity) }),
     { code: 'TEST_ENV_INSTALL_SUPPORT_EXEMPTION_CONFLICT' });
   assert.equal(fs.readFileSync(filename, 'utf8'), '{ "hand-written": ["0.1.0"] }\n');
 });
@@ -432,12 +396,11 @@ test('a bundle whose build record disagrees with the launcher fails instead of m
 
 test('a peer exemption never touches the admitted package payload or archive checks', t => {
   const profile = tempProfile(t);
-  const identity = readSidebarSupportIdentity();
-  const { source: support } = resolveTaskSidebarPackage(repositoryRoot);
+  const { source: support, identity } = supportFixture(t);
   const before = taskPackagePayload(support);
   assert.ok(before.length > 0, 'the admitted support payload is what the installer hashes');
-  applySupportPeerExemptions({ profile, manifests: [installedSupportManifest()], hostVersion: declaredExemptionFixture(identity).peerExemptions[0].hostSpec, identity: declaredExemptionFixture(identity) });
+  applySupportPeerExemptions({ profile, manifests: [installedSupportManifest(support)], hostVersion: declaredExemptionFixture(identity).peerExemptions[0].hostSpec, identity: declaredExemptionFixture(identity) });
   assert.deepEqual(taskPackagePayload(support), before, 'the exemption is profile metadata, never a package mutation');
   // Identity and bytes stay the gates: the exemption only ever relaxes the peer judgement.
-  assert.throws(() => assertSidebarSupportIdentity({ name: identity.name, version: '0.0.0' }), /INSTALL_SUPPORT_REQUIRED/);
+  assert.throws(() => assertSidebarSupportIdentity({ name: identity.name, version: '0.0.0' }, identity), /INSTALL_SUPPORT_REQUIRED/);
 });

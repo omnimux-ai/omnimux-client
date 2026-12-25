@@ -79,9 +79,6 @@ export function readPluginTiers(path = TIERS_PATH) {
 
 /**
  * Every plugin the shipped app preinstalls: infrastructure first, then preview.
- *
- * Order matters: `dsh-better-sidebar` has to load before the plugins that
- * register their shell entries through it, so infrastructure leads.
  * @param {string} [path] - Override for tests.
  * @returns {string[]}
  */
@@ -196,7 +193,7 @@ export function verifyPluginTierAlignment(options = {}) {
     ]
   }
   for (const [name] of inspectNonDevDeps(desktopPkg)) {
-    if (name !== 'dsh-better-sidebar' && !name.startsWith('omnimux')) continue
+    if (!name.startsWith('omnimux')) continue
     if (!bundledExpected.has(name)) {
       problems.push(`${desktopPkgPath}: unexpected production dependency ${name} outside infrastructure/preview/beta`)
     }

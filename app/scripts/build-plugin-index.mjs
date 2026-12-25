@@ -223,9 +223,8 @@ function entryFor(pluginsRoot, spec) {
 /**
  * The entries this index publishes: described plugins whose tier is `preview`.
  *
- * A preview plugin with no description is NOT an error: `dsh-better-sidebar` is a
- * third-party community plugin we preinstall but do not market, and the market
- * only lists what we author. A preview plugin that is also withheld IS an error,
+ * A preview plugin with no description is NOT an error. A preview plugin that
+ * is also withheld IS an error,
  * because the tier file would then contradict itself.
  */
 function publishedSpecs() {

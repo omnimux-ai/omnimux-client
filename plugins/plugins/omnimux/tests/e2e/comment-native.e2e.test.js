@@ -9,10 +9,10 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commentFixturePng, commentSeedSource } from '../../test-support/comment-native-seed.mjs';
 
-// Requires the installed official desktop runtime and the established sidebar bridge.
+// Requires the installed official desktop runtime with native ui-sidebar-right.
 // No fake composer, private store mutation, or model invocation is used.
 const root = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
-import { resolveHost, resolveSidebarBridge, stagePlugins, boundedCommand, hashFile, stopOwnedHost } from '../../test-support/comment-native-environment.mjs';
+import { resolveHost, stagePlugins, boundedCommand, hashFile, stopOwnedHost } from '../../test-support/comment-native-environment.mjs';
 assert.equal(typeof stagePlugins, 'function', 'private staging assembler is available');
 function command(binary, args, options = {}) {
   assert.equal(typeof binary, 'string');
@@ -50,10 +50,7 @@ test('1756 official native comment ready, full-text pre-step expansion, and remo
     await writeFile(`${seed}/cordis.patch.yml`, '- insert:\n    - id: qa-native-comments-1756\n      name: qa-native-comments-1756\n');
     assert.equal(env.DSH_HOME.startsWith(temp), true, 'all host state is task-private');
     const { executable, cli } = await resolveHost(root);
-    const sidebar = await resolveSidebarBridge(root, process.env, `${temp}/sidebar`);
-    assert.equal(sidebar.name, 'dsh-better-sidebar');
-    const staged = await stagePlugins(root, `${temp}/staging`, sidebar);
-    environment.sidebar = sidebar;
+    const staged = await stagePlugins(root, `${temp}/staging`);
     for (const [name, script] of Object.entries(staged.buildScripts)) {
       await boundedCommand(process.execPath, [script], { cwd: root });
       environment.artifactHashes[`${name}.builder`] = await hashFile(script);
@@ -62,8 +59,7 @@ test('1756 official native comment ready, full-text pre-step expansion, and remo
     environment.artifactHashes.hubClient = await hashFile(`${staged.hub}/lib/client.js`);
     environment.artifactHashes.viewerClient = await hashFile(`${staged.viewer}/lib/client.js`);
     await writeFile(`${env.DSH_HOME}/settings.yaml`, JSON.stringify({ omnimux: { runtimeMode: 'agent', runtimeAgentId: 'qa-synthetic', runtimeAgentVerified: true } }));
-    assert.equal(environment.sidebar.name, 'dsh-better-sidebar', 'public sidebar package identity is installed');
-    for (const pkg of [staged.hub, staged.viewer, sidebar.dir, seed]) await boundedCommand(executable, ['--max-http-header-size=65536', '--expose-internals', cli, 'plugin', '--profile', 'web', 'add', pkg], { cwd: root, env });
+    for (const pkg of [staged.hub, staged.viewer, seed]) await boundedCommand(executable, ['--max-http-header-size=65536', '--expose-internals', cli, 'plugin', '--profile', 'web', 'add', pkg], { cwd: root, env });
     host = spawn(executable, ['--max-http-header-size=65536', '--expose-internals', cli, '--profile', 'web', '--port', '0', '--host', '127.0.0.1', '--no-open'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
     const url = await new Promise((res, rej) => {
       const timer = setTimeout(() => rej(new Error('official host startup timeout')), 30000);

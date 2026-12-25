@@ -167,7 +167,6 @@ describe('Desktop Next upgrade-dev layout & graph preparation', () => {
       '@deepseek-ai/dsh-base',
       '@deepseek-ai/dsh-web-app',
       'omnimux',
-      'dsh-better-sidebar',
       'omnimux-analytics',
       'omnimux-bots',
       'omnimux-clip',

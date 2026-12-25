@@ -244,9 +244,14 @@ export class NextProfiles {
     for (const bundle of OMNIMUX_RETIRED_BUNDLES) {
       if (installationDeps?.has(bundle)) continue
       const depSpec = profileDeps[bundle]
-      if (typeof depSpec === 'string' && depSpec.startsWith('file:.materialize-snapshots/')) {
-        // Legacy dsh-plugin-desktop seeded product plugins into profile.dependencies as
-        // managed snapshot paths; retire those alongside bundles so stale snapshots cannot boot.
+      const isDesktopManagedSpec = typeof depSpec === 'string' && (
+        depSpec.startsWith('file:.materialize-snapshots/')
+        || depSpec === `file:./node_modules/${bundle}`
+        || (bundle === 'dsh-better-sidebar' && depSpec.startsWith('file:../vendor/better-sidebar/'))
+      )
+      if (isDesktopManagedSpec) {
+        // Legacy desktop shells seeded product/sidebar plugins into profile.dependencies as
+        // managed file paths; retire those alongside bundles while keeping user npm specs.
         retired.add(bundle)
         desktopManagedRetiredDeps.push(bundle)
       } else if (!Object.hasOwn(profileDeps, bundle)) {

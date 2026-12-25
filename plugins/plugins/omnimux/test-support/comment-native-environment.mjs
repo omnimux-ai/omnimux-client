@@ -3,9 +3,7 @@ import { constants } from 'node:fs';
 import { access, cp, mkdir, readFile, readdir, realpath, symlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 export const hashFile = async path => createHash('sha256').update(await readFile(path)).digest('hex');
 export async function resolveHost(_root, env = process.env) {
@@ -20,59 +18,6 @@ export async function resolveHost(_root, env = process.env) {
   } catch { /* Version metadata is optional; executable and CLI readability is mandatory. */ }
   return { executable, cli, version };
 }
-export async function resolveSidebarBridge(root, env = process.env, staging) {
-  if (env.OMNIMUX_E2E_SIDEBAR) {
-    const input = await realpath(env.OMNIMUX_E2E_SIDEBAR);
-    let dir = input;
-    let archiveSha256;
-    const dependencyVersions = {};
-    if (input.endsWith('.tgz')) {
-      if (!staging || !resolve(staging).startsWith(resolve(root, '.tmp') + '/')) throw new Error('Archive inputs require task-private sidebar staging');
-      await mkdir(staging, { recursive: true });
-      archiveSha256 = await hashFile(input);
-      await boundedCommand('tar', ['-xzf', input, '-C', staging]);
-      dir = join(staging, 'package');
-      // Node-half external imports resolve only through already installed task cache.
-      const store = join(root, 'node_modules/.pnpm');
-      const entries = await readdir(store);
-      await mkdir(join(dir, 'node_modules'), { recursive: true });
-      for (const name of ['schemastery', 'ws', 'parse5', 'css-tree', 'es-module-lexer', 'saxes', 'acorn']) {
-        const candidates = entries.filter(entry => entry.startsWith(name + '@'));
-        candidates.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-        if (!candidates.length) throw new Error(`Existing task cache dependency missing: ${name}`);
-        const target = await realpath(join(store, candidates[0], 'node_modules', name));
-        dependencyVersions[name] = JSON.parse(await readFile(join(target, 'package.json'), 'utf8')).version;
-        await symlink(target, join(dir, 'node_modules', name));
-      }
-    }
-    const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
-    if (pkg.name !== 'dsh-better-sidebar') throw new Error('Explicit sidebar input is not the public sidebar package');
-    return { dir, input, archiveSha256, dependencyVersions, name: pkg.name, version: pkg.version, source: 'explicit', hashes: { manifest: await hashFile(join(dir, 'package.json')), client: await hashFile(join(dir, 'lib/client.js')), host: await hashFile(join(dir, 'lib/index.js')) } };
-  }
-  for (const entry of await readdir(join(root, 'plugins'), { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const manifestPath = join(root, 'plugins', entry.name, 'package.json');
-    let pkg;
-    try { pkg = JSON.parse(await readFile(manifestPath, 'utf8')); }
-    catch (error) { if (error.code === 'ENOENT') continue; throw error; }
-    const wanted = { ...pkg.dependencies, ...pkg.devDependencies, ...pkg.peerDependencies }['dsh-better-sidebar'];
-    if (!wanted) continue;
-    const require = createRequire(manifestPath);
-    let dir;
-    try { dir = await realpath(dirname(require.resolve('dsh-better-sidebar/package.json'))); }
-    catch (error) {
-      if (error.code !== 'MODULE_NOT_FOUND') throw error;
-      const store = join(root, 'node_modules/.pnpm');
-      const candidates = (await readdir(store)).filter(name => name.startsWith(`dsh-better-sidebar@${wanted}_`) || name === `dsh-better-sidebar@${wanted}`);
-      if (candidates.length !== 1) throw new Error(`Expected one installed cache entry for declared sidebar ${wanted}; found ${candidates.length}`);
-      dir = await realpath(join(store, candidates[0], 'node_modules/dsh-better-sidebar'));
-    }
-    const installed = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
-    if (installed.version !== wanted) throw new Error(`Declared sidebar ${wanted} differs from installed ${installed.version}`);
-    return { dir, name: installed.name, version: installed.version, source: 'declared-dependency', declaredBy: entry.name, hashes: { manifest: await hashFile(join(dir, 'package.json')), client: await hashFile(join(dir, 'lib/client.js')), host: await hashFile(join(dir, 'lib/index.js')) } };
-  }
-  throw new Error('No declared sidebar dependency; supply OMNIMUX_E2E_SIDEBAR explicitly');
-}
 async function linkDependencies(src, dst) {
   await mkdir(dst, { recursive: true });
   for (const entry of await readdir(src, { withFileTypes: true })) {
@@ -83,7 +28,7 @@ async function linkDependencies(src, dst) {
     } else await symlink(await realpath(from), to);
   }
 }
-export async function stagePlugins(root, staging, sidebar = { dir: '' }) {
+export async function stagePlugins(root, staging) {
   const pluginsDir = join(staging, 'plugins');
   await mkdir(pluginsDir, { recursive: true });
   const staged = {};
@@ -98,7 +43,7 @@ export async function stagePlugins(root, staging, sidebar = { dir: '' }) {
   }
   await symlink(await realpath(join(root, 'node_modules')), join(staging, 'node_modules'));
   await symlink(join(root, 'packages'), join(staging, 'packages'));
-  return { hub: staged.omnimux, viewer: staged['omnimux-viewer'], sidebar: sidebar.dir,
+  return { hub: staged.omnimux, viewer: staged['omnimux-viewer'],
     buildScripts: { hub: join(staged.omnimux, 'scripts/build-client.mjs'), viewer: join(staged['omnimux-viewer'], 'scripts/build.mjs') } };
 }
 export function boundedCommand(binary, args, options = {}) {

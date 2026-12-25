@@ -218,7 +218,6 @@ test('sync-to-app.sh and sync-stable.sh abort before build or mutation when Dev 
     const devProfile = join(devHome, 'profiles', 'omnimux')
     mkdirSync(devProfile, { recursive: true })
     copySyncScripts(repoFixture)
-    cpSync(join(scriptsDir, 'sidebar-support-identity.json'), join(repoFixture, 'scripts', 'sidebar-support-identity.json'))
     const gitBinDir = fakeGitPath(scratch, repoFixture, '')
     writeControlLock(devHome, {
       id: '77777777-7777-4777-8777-777777777777',

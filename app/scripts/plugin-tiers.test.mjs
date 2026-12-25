@@ -31,15 +31,14 @@ function tierFile(tiers) {
 }
 
 describe('plugin release tiers', () => {
-  it('keeps the sidebar as infrastructure rather than a marketable product plugin', () => {
+  it('keeps dsh-better-sidebar retired rather than preinstalled or marketable', () => {
     const tiers = readPluginTiers()
 
-    // Every OmniMux plugin registers its shell entries through this service, so
-    // it is a hard preinstall and must never be offered as a market install.
-    assert.ok(tiers.infrastructure.includes('dsh-better-sidebar'))
+    assert.equal(tiers.infrastructure.includes('dsh-better-sidebar'), false)
+    assert.ok(tiers.retired.includes('dsh-better-sidebar'))
     assert.ok(!tiers.preview.includes('dsh-better-sidebar'))
     assert.ok(!marketablePlugins().includes('dsh-better-sidebar'))
-    assert.ok(preinstalledPlugins().includes('dsh-better-sidebar'))
+    assert.ok(!preinstalledPlugins().includes('dsh-better-sidebar'))
   })
 
   it('reads the shipped config with the expected tiers', () => {
@@ -56,6 +55,7 @@ describe('plugin release tiers', () => {
     assert.ok(!tiers.beta.includes('omnimux-publish'))
     assert.deepEqual(tiers.alpha, [])
     assert.deepEqual(devOnlyPlugins(), [])
+    assert.ok(tiers.retired.includes('dsh-better-sidebar'))
     assert.ok(tiers.retired.includes('omnimux-accounts'))
     assert.ok(tiers.retired.includes('omnimux-automation'))
     assert.ok(tiers.retired.includes('omnimux-device'))

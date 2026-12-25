@@ -48,7 +48,7 @@ test('keeps only the plugins a release ships', () => {
   assert.equal(isManaged('omnimux'), true)
   assert.equal(isManaged('omnimux-workflow'), true)
   assert.equal(isManaged('@deepseek-ai/dsh-invariants'), true)
-  assert.equal(isManaged('dsh-better-sidebar'), true)
+  assert.equal(isManaged('dsh-community-market'), true)
   assert.equal(isManaged('react'), false)
 })
 

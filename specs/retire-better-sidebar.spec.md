@@ -4,7 +4,7 @@ Tracking Issue: [#1199](https://github.com/omnimux-ai/omnimux-client/issues/1199
 
 ## Status
 
-In progress (phased delivery: Phase 1 -> Phase 2A -> Phase 2B -> Phase 3 -> Phase 4).
+Phase 1 (PR #1201), Step 0a (PR #1203), Step 0b (PR #1205), Phase 2A (PR #1207), Phase 2B (PR #1210), Phase 3-0 (PR #1211), and Phase 3 (PR #1221) merged. Phase 4 in progress (retiring `dsh-better-sidebar`, vendored tarball, patch, support identity, and preinstalled/desktop-managed references).
 
 ## Problem & Decision Summary
 
@@ -67,6 +67,13 @@ OmniMux (`app/dsh-desktop-next`, DSH `0.3.0-rc.5`) already runs on DSH's native 
 - 撤回/恢复实跑结果：将 `decoded = decodeURIComponent(stripped)` 临时撤回为 `decoded = stripped` 后运行 `plugins/plugins/omnimux/src/client/workspace-link-intercept.test.js`，`rejects traversal...` 与 `filters candidate file paths...` 2 项业务断言失败（`expected reject: "%2e%2e/outside.txt"`、`actual: 'docs/my%20file.md' !== 'docs/my file.md'`）；恢复修复后全部通过。
 - 原回归：`plugins/plugins/omnimux/src/client/retire-omnimux-device.e2e.test.js`
 - 覆盖边界：新增回归 `plugins/plugins/omnimux/src/client/workspace-link-intercept.test.js` 覆盖百分号解码/穿越拦截与嵌套 URL 误劫持保护，原回归 `retire-omnimux-device.e2e.test.js` 与 `plugins/plugins/omnimux-assets/src/asset-hub/asset-hub.test.js` 覆盖无参 `sweepRetiredWorkbenchTabs()` 与 `isAssetHubActive(null)`；真实 Electron 宿主 `openResource` 预览与异步 `sidebarRight` 冷启动时机将在 Phase 4 隔离桌面 Dev 验收中复核。
+
+### 原生 `sidebarRight.active` 与 `openTabs.getSnapshot` 方法接收者绑定（Phase 4 Golden E2E 发现）
+
+- 输入范围：DSH `0.3.0-rc.5` 原生 `sidebarRight` 对象上的原型/实例方法 `active()`（内部读取 `this.mountedSurface`）与 `openTabs.getSnapshot()`（内部读取 `this._rows` 或实例状态）。
+- 性质：`projectCanvas.js` 经由 `safeProp` 读取方法后必须以原对象作为 `this` 调用（`safeCall(target, name, ...args)`），确保 `activateProjectCanvas` 与 `openAppTab` 在真实 Electron 宿主下不抛出 `TypeError: Cannot read properties of undefined (reading 'mountedSurface')`。
+- 原回归：`plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.test.mjs`
+- 覆盖边界：`projectCanvas.test.mjs` 新增回归用例 `activateProjectCanvas and openAppTab preserve this when calling sidebarRight.active and sidebarRight.openTabs.getSnapshot` 覆盖 `active()` 与 `openTabs.getSnapshot()` 两种接收者绑定；真实 Electron 宿主行为由 `core-preview-stages.spec.ts` 端到端验证。
 
 ## 旧标准变更
 
@@ -448,3 +455,79 @@ Phase 3 将 `omnimux` Hub 工作台、侧栏 CSS 选择器、QA 脚本与相关�
   - 原断言：向 `sweepRetiredWorkbenchTabs(service)` 传入旧 `betterSidebar` 形状的 `{ getSnapshot, closeTab }` 参数并断言返回 2。
   - 变更理由：Phase 3 移除 `sweepRetiredWorkbenchTabs` 的旧 `service` 参数，改为直接读取已绑定的原生 `sidebarRight`（`mounted` / `openTabs` / `close`）。
   - 新期望证据：通过 `bindWorkbenchDeps({ sidebarRight })` 绑定原生桩，无参调用 `sweepRetiredWorkbenchTabs()`，断言返回 2 且仅关闭 `['tab:dev-lib', 'tab:dev-wb']`。
+
+### Phase 4（彻底退役 `dsh-better-sidebar` 与 `sidebar-support-identity.json`）
+
+Phase 4 将 `dsh-better-sidebar` 从 `app/config/plugin-tiers.json#tiers.infrastructure` 迁入 `tiers.retired`，从 `app/dsh-desktop-next/package.json` 的 `dependencies` 与 `dsh.protectedBundles` 中移除，删除 vendored tarball、patch、补丁构建脚本与 `plugins/scripts/sidebar-support-identity.json`，并移除各脚本与测试对已退役支持包的强依赖。下列既有用例因目标契约变化而改名、更新断言或随退役机制删除：
+
+- `app/scripts/plugin-tiers.test.mjs` :: `keeps the sidebar as infrastructure rather than a marketable product plugin`
+  - 变更理由：`dsh-better-sidebar` 已迁入 `tiers.retired`，不再属于 `infrastructure` 或 `preinstalledPlugins()`。
+  - 新期望证据：更名为 `keeps dsh-better-sidebar retired rather than preinstalled or marketable`，断言不在 `infrastructure`/`preview`/`marketablePlugins()`/`preinstalledPlugins()` 中，且位于 `tiers.retired`。
+- `app/scripts/plugin-tiers.test.mjs` :: `reads the shipped config with the expected tiers`
+  - 变更理由：补齐 `tiers.retired.includes('dsh-better-sidebar')` 断言。
+  - 新期望证据：保留全部既有档位断言并验证 `dsh-better-sidebar` 位于 `tiers.retired`。
+- `app/scripts/build-plugin-provenance.test.mjs` :: `keeps only the plugins a release ships`
+  - 变更理由：`dsh-better-sidebar` 不再随桌面包发布。
+  - 新期望证据：改用 `dsh-community-market` 验证 `dsh-` 前缀受管匹配逻辑。
+- `app/scripts/protected-bundles-compat.test.mjs` :: `dsh-desktop-next: dsh.protectedBundles stays aligned with plugin-tiers.json and guards both bundles and plugin rows on fresh install`
+  - 变更理由：`dsh.protectedBundles` 现仅包含 `["omnimux"]`。
+  - 新期望证据：移除 `dsh-better-sidebar` / `include:better-sidebar` 夹具，继续校验 `include:omnimux` 的受保护只读行为。
+- `app/scripts/protected-bundles-compat.test.mjs` :: `dsh-desktop-next: Dev omnimux:sync profile dependencies keep core bundles protected and shipped business bundles non-removable`
+  - 变更理由：同上，Dev sync 夹具不再包含 `dsh-better-sidebar`。
+  - 新期望证据：保留 `omnimux` 受保护与 `omnimux-workflow` 不可移除断言。
+- `app/dsh-desktop-next/tests/plugin-detail-navigation.spec.ts` :: `hides core OmniMux base bundles, lists shipped business bundles without uninstall, and gates beta bundles by listedByDefault`
+  - 变更理由：`dsh-better-sidebar` 已退出内置基础设施隐藏集合。
+  - 新期望证据：移除 `dsh-better-sidebar` 断言与夹具行并同步更新后续下标，保留 `omnimux` 隐藏与业务插件启停/详情验证。
+- `app/dsh-desktop-next/tests/shared/next-profile-upgrade.spec.ts` :: `keeps core and bundled defaults in order, carries over available beta opt-ins, and drops retired and alpha bundles`
+  - 变更理由：`computeNextProfileBundles` 输出不再包含 `dsh-better-sidebar`。
+  - 新期望证据：从预期数组移除 `'dsh-better-sidebar'`，保留其余有序核心/默认/beta 保留与退役剔除断言。
+- `plugins/scripts/dev-upgrade-lock.test.mjs` :: `sync-to-app.sh and sync-stable.sh abort before build or mutation when Dev upgrade lock is active`
+  - 变更理由：`plugins/scripts/sidebar-support-identity.json` 已删除。
+  - 新期望证据：移除夹具中对该文件的拷贝，锁互斥中止断言保持不变。
+- `plugins/scripts/sync-targets.test.mjs` :: `rejects an unowned node_modules self-reference before it can be moved to .ignored`
+  - 变更理由：`plugins/scripts/sidebar-support-identity.json` 已删除。
+  - 新期望证据：移除夹具拷贝并用字面量 `{ name: 'dsh-better-sidebar', version: '0.34.0-alpha.4', main: 'index.js' }` 保留非产品自引用拒绝回归。
+- `plugins/plugins/omnimux/tests/e2e/comment-native.e2e.test.js` :: `1756 official native comment ready, full-text pre-step expansion, and removal`
+  - 变更理由：`omnimux-viewer` 已直接注册至原生 `ui-sidebar-right`，不再安装 `dsh-better-sidebar` 桥接包。
+  - 新期望证据：移除 `resolveSidebarBridge` 与 `sidebar.dir` 安装步骤，仅安装 `[staged.hub, staged.viewer, seed]`。
+- `plugins/scripts/verify-profile-dependency-snapshots.test.mjs` :: `Desktop Next 应用通过 app.asar 提供内置 bundle，Profile 外部覆盖单插件时不产生假警告`
+  - 变更理由：`inspectProfile` 已移除 `supportIdentity` 支持包漂移选项。
+  - 新期望证据：去掉 `supportIdentity: SUPPORT_IDENTITY` 传入，保留 `app.asar` 内置 bundle 与零假警告断言。
+- `plugins/scripts/verify-profile-dependency-snapshots.test.mjs` :: `受管快照被打回旧版本时硬失败，并指名包名、期望版本、实际版本与路径（#3835 真机缺陷）`
+  - 变更理由：`dsh-better-sidebar` 与 `sidebar-support-identity.json` 已退役，支持包版本漂移校验不再适用（`--support-only` 保留兼容退出码 0 空操作）。
+- `plugins/scripts/verify-profile-dependency-snapshots.test.mjs` :: `node_modules 已被旧版本覆盖时同样硬失败`
+  - 变更理由：同上，随 `sidebar-support-identity.json` 退役移除。
+- `plugins/scripts/verify-profile-dependency-snapshots.test.mjs` :: `快照与 node_modules 都与身份声明一致时通过`
+  - 变更理由：同上，随 `sidebar-support-identity.json` 退役移除。
+- `plugins/scripts/verify-profile-dependency-snapshots.test.mjs` :: `没有安装支持包的 profile 不因身份文件而失败`
+  - 变更理由：同上，随 `sidebar-support-identity.json` 退役移除。
+- `plugins/scripts/verify-profile-dependency-snapshots.test.mjs` :: `身份声明不可读时指名失败，不静默放行`
+  - 变更理由：同上，随 `sidebar-support-identity.json` 退役移除。
+- `plugins/scripts/verify-profile-dependency-snapshots.test.mjs` :: `真身份文件可读，且版本是精确 semver（单一真源不得缺声明）`
+  - 变更理由：同上，随 `sidebar-support-identity.json` 退役移除。
+- `plugins/scripts/task-runtime-install.test.mjs` :: `the desktop uses the exact vendored sidebar from the support identity`
+  - 变更理由：`app/dsh-desktop-next/package.json` 不再依赖 vendored `dsh-better-sidebar`，`sidebar-support-identity.json` 已删除。
+- `plugins/scripts/task-runtime-install.test.mjs` :: `a same-version upstream sidebar is refused when the candidate lacks the patched build`
+  - 变更理由：`resolveTaskSidebarPackage` 仅用于已退役的 vendored `dsh-better-sidebar` 补丁包解析，已移除。
+- `plugins/scripts/task-runtime-install.test.mjs` :: `sidebar support gate reads the identity file when no identity argument is given`
+  - 变更理由：`readSidebarSupportIdentity` 默认读取已删除的 `sidebar-support-identity.json`；现要求调用方显式传入 `identity`（缺失抛 `TEST_ENV_INSTALL_SUPPORT_IDENTITY_REQUIRED`）。
+- `plugins/scripts/task-runtime-install.test.mjs` :: `the shipped support package needs no peer exemption on the running host`
+  - 变更理由：随仓库不再随包分发 vendored `dsh-better-sidebar`，移除该实包豁免断言；其余 13 项通用 `compatibility.json` 豁免与 `readHostRuntimeVersion` 测试通过 `supportFixture(t)` 全部保留并通过。
+- `plugins/scripts/task-runtime-install.test.mjs` :: `a declaration for another host generation or an expired review refuses instead of granting`
+  - 变更理由：夹具从读取已删除的 `sidebar-support-identity.json` 切换为 `supportFixture(t)` 并显式传入 `identity`。
+  - 新期望证据：保留跨世代 `stale` 与超期拒绝断言，以及不产生半有效 `compatibility.json` 与 `isReviewFresh` 边界检查。
+- `plugins/scripts/task-runtime-install.test.mjs` :: `a declared exemption is written exactly as the host reads it, keyed by package and host`
+  - 变更理由：同上，切换为 `supportFixture(t)` 物理临时 manifest 并显式传入 `identity`。
+  - 新期望证据：保留 `compatibility.json` 内容、`0o600` 权限、SHA-256 与精确 `package@version` 格式断言。
+- `plugins/scripts/task-runtime-install.test.mjs` :: `a peer exemption never touches the admitted package payload or archive checks`
+  - 变更理由：同上，切换为 `supportFixture(t)` 并在 `assertSidebarSupportIdentity` 调用中显式传入 `identity`。
+  - 新期望证据：保留支持包字节哈希不变与版本漂移拒绝断言。
+- `plugins/scripts/task-runtime-install.test.mjs` :: `an existing compatibility file is never overwritten by the installer`
+  - 变更理由：同上，切换为 `supportFixture(t)` 并显式传入 `identity`。
+  - 新期望证据：保留 `TEST_ENV_INSTALL_SUPPORT_EXEMPTION_CONFLICT` 与现有文件内容不变断言。
+- `plugins/scripts/task-runtime-install.test.mjs` :: `an undeclared support package is reported loudly and gets no exemption file`
+  - 变更理由：同上，切换为 `supportFixture(t)` 并显式传入 `identity`。
+  - 新期望证据：保留 `support_exemption_undeclared` 警告与不写入 `compatibility.json` 断言。
+- `plugins/scripts/task-runtime-install.test.mjs` :: `peer exemptions never relax the support identity, and cannot be minted for another package`
+  - 变更理由：同上，切换为 `supportFixture(t)` 并显式传入 `identity`。
+  - 新期望证据：保留版本/包名不符拒绝与异包豁免不生效断言。
