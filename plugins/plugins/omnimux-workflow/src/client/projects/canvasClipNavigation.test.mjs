@@ -12,18 +12,29 @@ function sidebarWith(meta) {
   return { tab, getSnapshot: () => snapshot, updateTab(id, props) { assert.equal(id, tabId); Object.assign(tab, props); } };
 }
 
-for (const meta of [{ workspaceId: binding.workspaceId, clip }, { extra: { workspaceId: binding.workspaceId, clip } }]) {
-  test(`workbench ${meta.extra ? 'nested' : 'direct'} Clip intent is consumed once and retains the correct page`, () => {
-    const sidebar = sidebarWith({ ...meta, focusGroupId: 'group_a' });
-    assert.deepEqual(readCanvasClipNavigation(sidebar.tab.meta), binding);
-    const options = { sidebar, sessionId: 'session_a', tabId, binding, pageId: 'page_target' };
-    assert.equal(claimCanvasClipNavigation(options), true);
-    assert.equal(sidebar.tab.meta.pageId, 'page_target');
-    assert.equal(sidebar.tab.meta.focusGroupId, 'group_a');
-    assert.equal(readCanvasClipNavigation(sidebar.tab.meta), undefined);
-    assert.equal(claimCanvasClipNavigation(options), false);
-  });
-}
+test('workbench direct Clip intent is consumed once and retains the correct page', () => {
+  const meta = { workspaceId: binding.workspaceId, clip };
+  const sidebar = sidebarWith({ ...meta, focusGroupId: 'group_a' });
+  assert.deepEqual(readCanvasClipNavigation(sidebar.tab.meta), binding);
+  const options = { sidebar, sessionId: 'session_a', tabId, binding, pageId: 'page_target' };
+  assert.equal(claimCanvasClipNavigation(options), true);
+  assert.equal(sidebar.tab.meta.pageId, 'page_target');
+  assert.equal(sidebar.tab.meta.focusGroupId, 'group_a');
+  assert.equal(readCanvasClipNavigation(sidebar.tab.meta), undefined);
+  assert.equal(claimCanvasClipNavigation(options), false);
+});
+
+test('workbench nested Clip intent is consumed once and retains the correct page', () => {
+  const meta = { extra: { workspaceId: binding.workspaceId, clip } };
+  const sidebar = sidebarWith({ ...meta, focusGroupId: 'group_a' });
+  assert.deepEqual(readCanvasClipNavigation(sidebar.tab.meta), binding);
+  const options = { sidebar, sessionId: 'session_a', tabId, binding, pageId: 'page_target' };
+  assert.equal(claimCanvasClipNavigation(options), true);
+  assert.equal(sidebar.tab.meta.pageId, 'page_target');
+  assert.equal(sidebar.tab.meta.focusGroupId, 'group_a');
+  assert.equal(readCanvasClipNavigation(sidebar.tab.meta), undefined);
+  assert.equal(claimCanvasClipNavigation(options), false);
+});
 
 test('stale session, invalid scope and mismatched request cannot claim the active canvas', () => {
   assert.equal(readCanvasClipNavigation({ workspaceId: 'ws_other', clip }), undefined);
