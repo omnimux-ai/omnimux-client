@@ -10,7 +10,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSaveRemoteAudio } from '../../hooks/useSaveRemoteAudio.ts';
-import { AudioLines, Check, Clapperboard, Copy, Download, FileEdit, FileJson, FileSpreadsheet, Layers, MessageSquarePlus, Music, RefreshCw, Scan, Upload } from 'lucide-react';
+import { AudioLines, Check, Clapperboard, Copy, Download, FileEdit, FileJson, FileSpreadsheet, Focus, Layers, MessageSquarePlus, Music, RefreshCw, Scan, Upload } from 'lucide-react';
 import { type NodeProps, useReactFlow } from '@xyflow/react';
 import type { MaterialNodeData, MaterialType, MaterialTool } from '../../../types/materialNode';
 import { resolveNodeKind } from '../../../types/materialNode';
@@ -45,6 +45,7 @@ import {
   canRunSpeechToText,
   canRunVideoDeconstruct,
   canRunVideoStoryboard,
+  DEFAULT_PILL_MAX_WIDTH,
   EMPTY_AUDIO_PILL_ACTION_ID,
   EMPTY_IMAGE_PILL_ACTION_ID,
   EMPTY_VIDEO_PILL_ACTION_ID,
@@ -53,7 +54,9 @@ import {
   isEmptyMediaGenerateNode,
   pillMaxWidthForNode,
   resolveVideoAudioExtractPath,
+  resolveVideoFrameCapturePath,
   shouldShowNodeToolbar,
+  VIDEO_PILL_MAX_WIDTH,
 } from '../../utils/nodeToolbarLogic';
 import {
   buildMaterialNodeSaveSpec,
@@ -77,7 +80,20 @@ import {
   releaseDepthConversion,
   shouldSelfHealDepthNode,
 } from '../../utils/depthConversionActivity.ts';
-import { convertVideoToDepth, extractAudioFromVideo, extractVideoFromUrl } from '../../../bridge/apiClient.ts';
+import {
+  buildCaptureFrameNodeLabel,
+  planVideoFrameCaptureProvisioning,
+  planVideoFrameCaptureSettlement,
+  VIDEO_FRAME_CAPTURE_ORIGIN,
+  type VideoFrameCaptureMode,
+} from '../../utils/planVideoFrameCaptureDownstream.ts';
+import {
+  isFrameCaptureActive,
+  registerFrameCapture,
+  releaseFrameCapture,
+  shouldSelfHealFrameCaptureNode,
+} from '../../utils/frameCaptureActivity.ts';
+import { captureVideoFrame, convertVideoToDepth, extractAudioFromVideo, extractVideoFromUrl } from '../../../bridge/apiClient.ts';
 import { planSelectAndPatchNode } from '../../utils/planSelectAndPatchNode';
 import { useExecutionStore } from '../../../store/executionStore';
 import { useCanvasStore, useIsMultiSelected } from '../../../store/canvasStore';
@@ -183,9 +199,11 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [isExtractingAudio, setIsExtractingAudio] = useState(false);
   const [isExtractingMedia, setIsExtractingMedia] = useState(false);
   const [isConvertingDepth, setIsConvertingDepth] = useState(false);
+  const [pillMenuOpen, setPillMenuOpen] = useState(false);
   const [isSavingFile, setIsSavingFile] = useState(false);
   const [submitPending, setSubmitPending] = useState(false);
   const [styleModalOpen, setStyleModalOpen] = useState(false);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
   const submitPendingRef = useRef(false);
   const extractingMediaRef = useRef(false);
   const savingFileRef = useRef(false);
@@ -565,7 +583,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
 
   const showFloatingPill = shouldShowNodeToolbar({
     hasMaterial,
-    hovered: isHovered,
+    hovered: isHovered || pillMenuOpen,
     selected,
     isMultiSelected,
     allowEmpty: isEmptyImageNode || canExtractVideo || isEmptyMediaNode,
@@ -982,6 +1000,124 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     }
   }, [applyCanvasInputMutation, id, isConvertingDepth, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
 
+  // 视频片段截图：每次点击在右侧新建独立导入图片节点（无执行连线），源视频节点零侵入
+  const handleCaptureFrame = useCallback(async (mode: VideoFrameCaptureMode) => {
+    const workspaceId = resolvedWorkspaceId ?? '';
+    if (!workspaceId) {
+      toast.error(t('captureFrame.noWorkspace'));
+      return;
+    }
+    const videoPath = resolveVideoFrameCapturePath(
+      {
+        realPath: nodeData.realPath,
+        relativePath: nodeData.relativePath,
+        mediaUrl,
+        previewUrl,
+        workspaceId,
+      },
+      { baseUrl: typeof window !== 'undefined' ? window.location.origin : undefined },
+    );
+    if (!videoPath) {
+      toast.error(t('captureFrame.noVideo'));
+      return;
+    }
+
+    const rawCurrentTime = mode === 'current' ? videoElRef.current?.currentTime : undefined;
+    const timeSeconds = typeof rawCurrentTime === 'number' && Number.isFinite(rawCurrentTime) && rawCurrentTime >= 0
+      ? rawCurrentTime
+      : (mode === 'current' ? 0 : undefined);
+
+    const frameLabel = buildCaptureFrameNodeLabel({
+      videoLabel: label,
+      mode,
+      timeSeconds,
+      labels: {
+        current: t('captureFrame.nodeLabel.current'),
+        first: t('captureFrame.nodeLabel.first'),
+        last: t('captureFrame.nodeLabel.last'),
+      },
+    });
+
+    const aspectWidth =
+      (videoElRef.current?.videoWidth && videoElRef.current.videoWidth > 0 ? videoElRef.current.videoWidth : undefined)
+      ?? nodeData.dimensions?.width;
+    const aspectHeight =
+      (videoElRef.current?.videoHeight && videoElRef.current.videoHeight > 0 ? videoElRef.current.videoHeight : undefined)
+      ?? nodeData.dimensions?.height;
+
+    const store = useCanvasStore.getState();
+    const videoNode = store.nodes.find((n) => n.id === id);
+    const provision = planVideoFrameCaptureProvisioning({
+      videoNodeId: id,
+      videoPosition: videoNode?.position ?? { x: 0, y: 0 },
+      videoNodeWidth: nodeWidth,
+      parentGroupId: videoNode?.parentId,
+      mode,
+      timeSeconds,
+      label: frameLabel,
+      sourceVideoPath: videoPath,
+      aspectWidth,
+      aspectHeight,
+      currentNodes: store.nodes as any,
+    });
+
+    const targetNodeId = provision.targetNodeId;
+    // Register active request before marking running so mount self-heal never flips it prematurely.
+    registerFrameCapture(targetNodeId);
+    try {
+      applyCanvasInputMutation(
+        {
+          addNodes: provision.addNodes as any,
+          nodePatches: provision.nodePatches as any,
+        },
+        { undoStep: true },
+      );
+      selectTargetNode(targetNodeId, setNodes);
+
+      const result = await captureVideoFrame(workspaceId, {
+        nodeId: id,
+        videoPath,
+        mode,
+        ...(timeSeconds !== undefined ? { timeSeconds } : {}),
+        title: frameLabel,
+      });
+
+      if (!result.ok || !result.body?.data) {
+        const message = result.body?.message || result.body?.error || t('captureFrame.toast.failed');
+        const settlement = planVideoFrameCaptureSettlement({ targetNodeId, error: message });
+        applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
+        toast.error(message);
+        return;
+      }
+
+      const d = result.body.data;
+      const settlement = planVideoFrameCaptureSettlement({
+        targetNodeId,
+        label: frameLabel,
+        captureResult: {
+          imagePath: d.imagePath,
+          mediaUrl: d.mediaUrl,
+          previewUrl: d.previewUrl,
+          mimeType: d.mimeType,
+          sizeBytes: d.sizeBytes,
+          width: d.width,
+          height: d.height,
+          mode: d.mode,
+          timeSeconds: d.timeSeconds,
+          title: d.title || frameLabel,
+        },
+      });
+      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
+    } catch (error) {
+      const message = error instanceof Error && error.message ? error.message : t('captureFrame.toast.failed');
+      const settlement = planVideoFrameCaptureSettlement({ targetNodeId, error: message });
+      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
+      toast.error(message);
+    } finally {
+      releaseFrameCapture(targetNodeId);
+    }
+  }, [applyCanvasInputMutation, id, label, mediaUrl, nodeData.dimensions?.height, nodeData.dimensions?.width, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
+
   const handleAddToConversation = useCallback(() => {
     const payload = buildConversationPayloadFromMaterialNodeData(
       id,
@@ -1264,6 +1400,36 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             void handleDepthVideo();
           },
         });
+        actions.push({
+          key: 'capture-frame',
+          label: t('pill.captureFrame'),
+          icon: Focus,
+          section: 'primary',
+          title: t('pill.captureFrame'),
+          menuItems: [
+            {
+              key: 'capture-frame-current',
+              label: t('captureFrame.currentFrame'),
+              onClick: () => {
+                void handleCaptureFrame('current');
+              },
+            },
+            {
+              key: 'capture-frame-first',
+              label: t('captureFrame.firstFrame'),
+              onClick: () => {
+                void handleCaptureFrame('first');
+              },
+            },
+            {
+              key: 'capture-frame-last',
+              label: t('captureFrame.lastFrame'),
+              onClick: () => {
+                void handleCaptureFrame('last');
+              },
+            },
+          ],
+        });
       }
       actions.push(saveFileAction, chat);
       return actions;
@@ -1294,6 +1460,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     copied,
     executionStatus,
     handleAddToConversation,
+    handleCaptureFrame,
     handleCopyText,
     handleDeconstructVideo,
     handleDepthVideo,
@@ -1574,7 +1741,116 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     });
   }, [id, nodeData, t, updateNodeData]);
 
+  // 片段截图节点失败重试：就地重新截取原模式/时间点，不落普通生图
+  const handleRetryFrameCapture = useCallback(async () => {
+    if (isFrameCaptureActive(id)) return;
+    const workspaceId = resolvedWorkspaceId ?? '';
+    if (!workspaceId) {
+      toast.error(t('captureFrame.noWorkspace'));
+      return;
+    }
+    const sourceNodeId = typeof nodeData.sourceVideoNodeId === 'string' ? nodeData.sourceVideoNodeId : '';
+    let videoPath = '';
+    if (sourceNodeId) {
+      const source = useCanvasStore.getState().nodes.find((n) => n.id === sourceNodeId);
+      if (source?.data) {
+        const sourceData = source.data as Record<string, unknown>;
+        videoPath = resolveVideoFrameCapturePath(
+          {
+            realPath: typeof sourceData.realPath === 'string' ? sourceData.realPath : undefined,
+            relativePath: typeof sourceData.relativePath === 'string' ? sourceData.relativePath : undefined,
+            mediaUrl: typeof sourceData.mediaUrl === 'string' ? sourceData.mediaUrl : undefined,
+            previewUrl: typeof sourceData.previewUrl === 'string' ? sourceData.previewUrl : undefined,
+            workspaceId,
+          },
+          { baseUrl: typeof window !== 'undefined' ? window.location.origin : undefined },
+        ) || '';
+      }
+    }
+    if (!videoPath && typeof nodeData.sourceVideoPath === 'string') {
+      videoPath = nodeData.sourceVideoPath;
+    }
+    if (!videoPath) {
+      toast.error(t('captureFrame.noVideo'));
+      return;
+    }
+    const mode: VideoFrameCaptureMode =
+      nodeData.captureMode === 'first' || nodeData.captureMode === 'last' || nodeData.captureMode === 'current'
+        ? nodeData.captureMode
+        : 'current';
+    const timeSeconds =
+      mode === 'current' && typeof nodeData.captureTimeSeconds === 'number' && Number.isFinite(nodeData.captureTimeSeconds) && nodeData.captureTimeSeconds >= 0
+        ? nodeData.captureTimeSeconds
+        : (mode === 'current' ? 0 : undefined);
+    const title = label || t('pill.captureFrame');
+    registerFrameCapture(id);
+    updateNodeData({
+      executionStatus: 'running',
+      executionError: undefined,
+      status: 'generating',
+      mediaUrl: undefined,
+      previewUrl: undefined,
+      mediaAssets: undefined,
+    });
+    try {
+      const result = await captureVideoFrame(workspaceId, {
+        nodeId: sourceNodeId || id,
+        videoPath,
+        mode,
+        ...(timeSeconds !== undefined ? { timeSeconds } : {}),
+        title,
+      });
+      if (!result.ok || !result.body?.data) {
+        const message = result.body?.message || result.body?.error || t('captureFrame.toast.failed');
+        updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed' });
+        toast.error(message);
+        return;
+      }
+      const d = result.body.data;
+      const settlement = planVideoFrameCaptureSettlement({
+        targetNodeId: id,
+        label: title,
+        captureResult: {
+          imagePath: d.imagePath,
+          mediaUrl: d.mediaUrl,
+          previewUrl: d.previewUrl,
+          mimeType: d.mimeType,
+          sizeBytes: d.sizeBytes,
+          width: d.width,
+          height: d.height,
+          mode: d.mode,
+          timeSeconds: d.timeSeconds,
+          title: d.title || title,
+        },
+      });
+      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
+    } catch (error) {
+      const message = error instanceof Error && error.message ? error.message : t('captureFrame.toast.failed');
+      updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed' });
+      toast.error(message);
+    } finally {
+      releaseFrameCapture(id);
+    }
+  }, [applyCanvasInputMutation, id, label, nodeData.captureMode, nodeData.captureTimeSeconds, nodeData.sourceVideoNodeId, nodeData.sourceVideoPath, resolvedWorkspaceId, t, updateNodeData]);
+
+  // 页面重载/宿主重启后，无活跃请求的 running 片段截图节点收敛为可重试错误
+  useEffect(() => {
+    if (!shouldSelfHealFrameCaptureNode(nodeData as unknown as Record<string, unknown>, id)) return;
+    updateNodeData({
+      executionStatus: 'error',
+      executionError: t('captureFrame.toast.interrupted'),
+      status: 'failed',
+      mediaUrl: undefined,
+      previewUrl: undefined,
+      mediaAssets: undefined,
+    });
+  }, [id, nodeData, t, updateNodeData]);
+
   const handleMediaRetry = useCallback(() => {
+    if (materialType === 'image' && nodeData.origin === VIDEO_FRAME_CAPTURE_ORIGIN) {
+      void handleRetryFrameCapture();
+      return;
+    }
     if (materialType === 'video' && nodeData.origin === 'video_depth') {
       void handleRetryDepthVideo();
       return;
@@ -1597,7 +1873,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       return;
     }
     handleGenerate();
-  }, [handleDeconstructVideo, handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleSpeechToText, handleStoryboardVideo, materialType, nodeData]);
+  }, [handleDeconstructVideo, handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryFrameCapture, handleSpeechToText, handleStoryboardVideo, materialType, nodeData]);
 
   const attachedStyleRefs = useMemo(() => normalizeNodeStyleRefs(nodeData.styleRefs), [nodeData.styleRefs]);
 
@@ -1701,7 +1977,11 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       {showFloatingPill && (
         <FloatingTopPill
           actions={pillActions}
-          maxWidth={pillMaxWidthForNode(nodeWidth)}
+          maxWidth={pillMaxWidthForNode(
+            nodeWidth,
+            materialType === 'video' ? VIDEO_PILL_MAX_WIDTH : DEFAULT_PILL_MAX_WIDTH,
+          )}
+          onMenuOpenChange={setPillMenuOpen}
         />
       )}
 
@@ -1830,6 +2110,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             onReplaceAudio={!isMultiSelected && !isGenerating ? () => { void resourcePicker.fillImportNode(); } : undefined}
             onImport={kind === 'import' ? () => { void resourcePicker.fillImportNode(); } : undefined}
             onRelink={(mType) => void resourcePicker.relinkLocalFile(mType)}
+            videoRef={materialType === 'video' ? videoElRef : undefined}
           />
         )}
 

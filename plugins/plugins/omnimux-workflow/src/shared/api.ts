@@ -116,6 +116,9 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: convert a video into a grayscale depth-map video (local Depth Anything). */
   videoDepth: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/video-depth`,
+  /** POST: capture a frame (current/first/last) from a video as a lossless PNG. */
+  captureVideoFrame: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/capture-frame`,
   /** GET: list templates. POST: create template. */
   templates: `${WORKFLOW_ROUTE_PREFIX}/api/templates`,
   /** GET/DELETE one template. */

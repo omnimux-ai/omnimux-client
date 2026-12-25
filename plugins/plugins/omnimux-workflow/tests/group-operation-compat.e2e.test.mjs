@@ -139,7 +139,7 @@ async function compileMaterialNodeBundle() {
         'AlertTriangle', 'ArrowLeftRight', 'ArrowUp', 'ArrowUpRight', 'AudioLines',
         'BookMarked', 'Check', 'ChevronDown', 'Clapperboard', 'Clock', 'Copy',
         'Crosshair', 'Download', 'ExternalLink', 'FileEdit', 'FileJson',
-        'FileSpreadsheet', 'FileText', 'Film', 'FolderOpen', 'Image', 'ImagePlus',
+        'FileSpreadsheet', 'FileText', 'Film', 'Focus', 'FolderOpen', 'Image', 'ImagePlus',
         'Layers', 'ListPlus', 'Loader2', 'LoaderCircle', 'Maximize2',
         'MessageSquarePlus', 'Minimize2', 'Music', 'Pause', 'PenLine', 'Play',
         'Plus', 'RefreshCw', 'Scan', 'Search', 'Sparkles', 'Table', 'Trash2',

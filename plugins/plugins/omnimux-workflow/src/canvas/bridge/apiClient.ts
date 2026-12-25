@@ -339,6 +339,17 @@ export function convertVideoToDepth(
   );
 }
 
+/** 视频节点：截取当前帧 / 首帧 / 尾帧并保存为新的独立图片节点 */
+export function captureVideoFrame(
+  workspaceId: string,
+  payload: import('../../workflow/videoFrameCapture/schema.ts').VideoFrameCaptureRequest,
+): Promise<ApiResult<import('../../workflow/videoFrameCapture/schema.ts').VideoFrameCaptureResponse>> {
+  return request<import('../../workflow/videoFrameCapture/schema.ts').VideoFrameCaptureResponse>(
+    WORKFLOW_API_ROUTES.captureVideoFrame(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload },
+  );
+}
+
 export interface ProjectPageDto {
   id: string;
   title: string;

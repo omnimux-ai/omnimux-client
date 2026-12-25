@@ -9,6 +9,8 @@ import { readCurrentText } from '../../../shared/graph/nodeInputSource.ts';
 import { isSupportedSocialVideoUrl } from '../../../shared/socialMediaVideoUrl.ts';
 
 export const DEFAULT_PILL_MAX_WIDTH = 424;
+/** 视频节点包含 5 个主操作胶囊（含「片段截图」下拉箭头）、保存图标与会话图标，标准 350px 宽度下需更宽预算以避免折叠。 */
+export const VIDEO_PILL_MAX_WIDTH = 600;
 /**
  * 旧版「胶囊最多与节点同宽再留白」的约束值。当前口径改为按节点宽度 + 两侧
  * PILL_NODE_OVERHANG 计算，本常量仅为兼容既有导出保留，新代码不要使用。
@@ -255,6 +257,7 @@ export function resolveSpeechToTextAudioPath(
 export const DECONSTRUCT_VIDEO_PILL_ACTION_ID = 'deconstruct-video';
 export const STORYBOARD_VIDEO_PILL_ACTION_ID = 'storyboard-video';
 export const EXTRACT_AUDIO_PILL_ACTION_ID = 'extract-audio';
+export const CAPTURE_FRAME_PILL_ACTION_ID = 'capture-frame';
 
 export interface VideoDeconstructEligibilityInput {
   materialType?: string;
@@ -289,6 +292,11 @@ export const canRunVideoStoryboard = canRunVideoDeconstruct;
  */
 export const canExtractAudioFromVideoNode = canRunVideoDeconstruct;
 
+/**
+ * 「片段截图」按钮可见性：与「内容拆解」/「深度视频」对称。
+ */
+export const canCaptureVideoFrame = canRunVideoDeconstruct;
+
 export function buildDeconstructVideoPillActionSpec(width: number = 88): ToolbarActionSpec {
   return {
     id: DECONSTRUCT_VIDEO_PILL_ACTION_ID,
@@ -313,6 +321,14 @@ export function buildExtractAudioPillActionSpec(width: number = 88): ToolbarActi
   };
 }
 
+export function buildCaptureFramePillActionSpec(width: number = 98): ToolbarActionSpec {
+  return {
+    id: CAPTURE_FRAME_PILL_ACTION_ID,
+    section: 'primary',
+    width,
+  };
+}
+
 /**
  * 解析分镜表来源视频路径（复用 resolveVideoDeconstructPath）。
  */
@@ -322,6 +338,11 @@ export const resolveVideoStoryboardPath = resolveVideoDeconstructPath;
  * 解析音频提取来源视频路径（复用 resolveVideoDeconstructPath）。
  */
 export const resolveVideoAudioExtractPath = resolveVideoDeconstructPath;
+
+/**
+ * 解析片段截图来源视频路径（复用 resolveVideoDeconstructPath）。
+ */
+export const resolveVideoFrameCapturePath = resolveVideoDeconstructPath;
 
 /**
  * 解析视频节点的拆解来源路径：
@@ -461,10 +482,14 @@ export function shouldShowNodeToolbar(input: {
   return Boolean(input.hovered || input.selected);
 }
 
-export function pillMaxWidthForNode(nodeWidth: number): number {
-  if (!Number.isFinite(nodeWidth) || nodeWidth <= 0) return DEFAULT_PILL_MAX_WIDTH;
-  // 胶囊允许略宽于节点：只按节点宽度夹取会把第 4 个主胶囊挤出圆角容器。
-  return Math.min(Math.max(0, nodeWidth) + PILL_NODE_OVERHANG * 2, DEFAULT_PILL_MAX_WIDTH);
+export function pillMaxWidthForNode(
+  nodeWidth: number,
+  maxWidth: number = DEFAULT_PILL_MAX_WIDTH,
+): number {
+  if (!Number.isFinite(nodeWidth) || nodeWidth <= 0) return maxWidth;
+  if (maxWidth > DEFAULT_PILL_MAX_WIDTH && nodeWidth >= 320) return maxWidth;
+  // 胶囊允许略宽于节点：只按节点宽度夹取会把主胶囊挤出圆角容器。
+  return Math.min(Math.max(0, nodeWidth) + PILL_NODE_OVERHANG * 2, maxWidth);
 }
 
 /**
