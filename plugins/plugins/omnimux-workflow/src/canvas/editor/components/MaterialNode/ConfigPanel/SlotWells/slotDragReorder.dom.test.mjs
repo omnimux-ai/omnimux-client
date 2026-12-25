@@ -340,13 +340,19 @@ describe('SlotWells + ConfigPanel + PromptTokenEditor drag reorder integration',
         wells[0].dispatchEvent(pointerEvent('pointerdown', 40, 60));
         window.dispatchEvent(pointerEvent('pointermove', 95, 60));
       });
-      assert.ok(document.querySelector('.wf-slot-well-ghost'), 'drag ghost portal mounts');
+      const ghost = document.querySelector('.wf-slot-well-ghost');
+      assert.ok(ghost, 'drag ghost portal mounts');
+      assert.ok(ghost.classList.contains('wf-slot-well--has-ordinal'), 'drag ghost includes has-ordinal padding class when numbered');
       assert.ok(document.querySelector('[data-slot-dragging="true"]'), 'dragging source attr set');
       assert.ok(document.querySelector('[data-slot-drop-target="true"]'), 'drop target highlight set');
       await act(async () => {
         window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       });
       assert.equal(document.querySelector('.wf-slot-well-ghost'), null);
+      // Matching pointerup finishes Escape suppression cleanly (JSDOM aliases PointerEvent to MouseEvent).
+      await act(async () => {
+        window.dispatchEvent(pointerEvent('pointerup', 95, 60));
+      });
       assert.equal(stubStoreState.nodes.find((n) => n.id === 'target').data.prompt, 'A @ref[img-a:0:scene.png] B @Image2 C @Video3');
 
       // 3. Complete drag from img-a (0) onto img-b (1).

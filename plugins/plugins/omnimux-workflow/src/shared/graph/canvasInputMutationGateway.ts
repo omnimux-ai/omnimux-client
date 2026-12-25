@@ -20,7 +20,7 @@ import type { SlotOccupant } from './feedSlot/types.ts';
 import { mirrorCanvasSlots, recomputeCanvasSlots } from './canvasSlotRecompute.ts';
 import { acceptsFeedAsset } from './feedSlot/autoFillSlots.ts';
 import { projectVideoSlotBindings, readVideoOperationDraft } from './feedSlot/videoSlotDrafts.ts';
-import { isStripReorderableSlot, orderMediaSlotItemsForDisplay } from './slotDisplayOrder.ts';
+import { isStripReorderableSlot } from './slotDisplayOrder.ts';
 export { buildCanvasUpstreamFingerprint } from './canvasInputSources.ts';
 
 export type CanvasNode = Node<Record<string, unknown>>;
@@ -314,18 +314,36 @@ function swapInDisplayOrder(
   const activeStripRecords = records.filter(
     (record) => isStripReorderableSlot(record.slot) && (record.state === 'ready' || record.state === 'pending'),
   );
-  const orderedRecords = orderMediaSlotItemsForDisplay(
-    layout as Parameters<typeof orderMediaSlotItemsForDisplay>[0],
-    activeStripRecords,
-    (record, index) => ({
-      slot: record.slot.slot,
-      edgeId: record.occupant.edgeId,
-      sourceNodeId: record.occupant.sourceNodeId,
-      ordinal: record.occupant.ordinal ?? index,
-      mediaType: record.asset?.type ?? record.slot.type,
-    }),
-    { explicitEdgeOrder: existing },
-  );
+  // Keep prompt/composition records aligned with assignOperationSlots; do not use the media-only display helper here.
+  const slotRank = new Map<string, number>();
+  layout.slots.forEach((slot, idx) => {
+    if (!slotRank.has(slot.slot)) slotRank.set(slot.slot, idx);
+  });
+  const explicitRank = new Map<string, number>();
+  if (layout.preset === 'strip' && existing?.length) {
+    existing.forEach((edgeId, idx) => {
+      if (edgeId && !explicitRank.has(edgeId)) explicitRank.set(edgeId, idx);
+    });
+  }
+  const orderedRecords = activeStripRecords
+    .map((record, index) => ({ record, index }))
+    .sort((left, right) => {
+      const rankL = explicitRank.get(left.record.occupant.edgeId);
+      const rankR = explicitRank.get(right.record.occupant.edgeId);
+      if (rankL !== undefined || rankR !== undefined) {
+        if (rankL === undefined) return 1;
+        if (rankR === undefined) return -1;
+        if (rankL !== rankR) return rankL - rankR;
+      }
+      const slotL = slotRank.get(left.record.slot.slot) ?? Number.MAX_SAFE_INTEGER;
+      const slotR = slotRank.get(right.record.slot.slot) ?? Number.MAX_SAFE_INTEGER;
+      if (slotL !== slotR) return slotL - slotR;
+      const ordL = left.record.occupant.ordinal ?? left.index;
+      const ordR = right.record.occupant.ordinal ?? right.index;
+      if (ordL !== ordR) return ordL - ordR;
+      return left.index - right.index;
+    })
+    .map((item) => item.record);
   const nextOrder = orderedRecords.map((record) => record.occupant.edgeId);
   const idxA = nextOrder.indexOf(edgeA);
   const idxB = nextOrder.indexOf(edgeB);

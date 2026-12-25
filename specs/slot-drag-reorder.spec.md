@@ -68,3 +68,13 @@
 - 推翻条件：真实浏览器拖拽在缩放面板下出现幽灵图偏移或误触点击，或 `slotDisplayOrder` 与 `videoSlotDrafts` / `assignOperationSlots` 发生顺序漂移导致单测或 E2E 失败。
 - 最小实验：先在仓外独立 HTML 演示页验证 Pointer Events + Portal 幽灵图 + 5px 阈值与 `@` 胶囊实时同步交互，再在工作树内编写单测、JSDOM 测试与真实浏览器 E2E 覆盖全预设。
 - 原创与许可证声明：全部交互、纯策略与状态同步代码均为本仓原创实现，未复制第三方代码或视觉资产。
+
+## 回归验证
+
+### `strip` 跨模态连续交换保留 `prompt`/组合文本卡位置
+
+- 输入范围：包含 `prompt` 组合文本上游（`e-txt`）、图片（`e-img`）与视频（`e-vid`）的 `video_multi_ref` `strip` 节点，以及同时包含 `-1`/`-2` 哨兵引用的提示词；依次执行 `e-txt`↔`e-img`、`e-vid`↔`e-img`、`e-txt`↔`e-img` 三次 `slotSwap`。
+- 性质：`slotDisplayOrder` 在连续交换中保持已重排 `prompt`/组合文本卡的位置不被重置到末尾，同时保留 `@ref[...:-1:...]` 与 `@ref[...:-2:...]` 哨兵序号并同步更新 `compat.fingerprint`。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/shared/graph/slotSwapAndPromptSync.test.mjs`
+- 撤回后失败：仅将 `swapInDisplayOrder` 临时撤回至调用 `orderMediaSlotItemsForDisplay` 的旧实现后，运行 `node --import ./plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/src/shared/graph/slotSwapAndPromptSync.test.mjs`，第 2 次交换后 `slotDisplayOrder` 实际为 `['e-img', 'e-vid', 'e-txt']`，业务断言预期 `['e-txt', 'e-img', 'e-vid']` 失败（4/5 通过，1/5 失败）。
+- 恢复后通过：恢复 `swapInDisplayOrder` 中与 `assignOperationSlots` 对齐的 `explicitRank` + `(slotRank, ordinal)` 比较器后，同一命令和输入 5/5 全部通过，退出码为 0。

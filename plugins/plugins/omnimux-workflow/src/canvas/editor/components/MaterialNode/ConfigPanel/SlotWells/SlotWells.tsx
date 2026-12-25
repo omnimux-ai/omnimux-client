@@ -167,11 +167,13 @@ interface PendingDrag {
   source: SlotDropDescriptor;
   model: WellModel;
   ordinalNumber?: number;
+  pointerId: number;
   startX: number;
   startY: number;
   offsetX: number;
   offsetY: number;
   activated: boolean;
+  cancelledByEscape: boolean;
   targetDropId: string | null;
 }
 
@@ -234,11 +236,13 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
       source: descriptor,
       model,
       ordinalNumber,
+      pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       offsetX: event.clientX - rect.left,
       offsetY: event.clientY - rect.top,
       activated: false,
+      cancelledByEscape: false,
       targetDropId: null,
     };
     pendingDragRef.current = pending;
@@ -256,6 +260,16 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
       return findDropTargetAtPoint(clientX, clientY, candidates, pending.source, presetRef.current);
     };
 
+    const armClickSuppression = () => {
+      suppressClickRef.current = true;
+      suppressHoverUntilRef.current = Date.now() + 350;
+      if (suppressClickTimerRef.current) clearTimeout(suppressClickTimerRef.current);
+      suppressClickTimerRef.current = setTimeout(() => {
+        suppressClickRef.current = false;
+        suppressClickTimerRef.current = null;
+      }, 250);
+    };
+
     const finishDrag = (commit: boolean) => {
       clearPendingListeners();
       const active = pendingDragRef.current;
@@ -264,15 +278,8 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
       setDragState(null);
       if (!active?.activated) return;
 
-      suppressClickRef.current = true;
-      suppressHoverUntilRef.current = Date.now() + 350;
-      if (suppressClickTimerRef.current) clearTimeout(suppressClickTimerRef.current);
-      suppressClickTimerRef.current = setTimeout(() => {
-        suppressClickRef.current = false;
-        suppressClickTimerRef.current = null;
-      }, 250);
-
-      if (!commit || !active.targetDropId || !active.source.edgeId) return;
+      armClickSuppression();
+      if (!commit || active.cancelledByEscape || !active.targetDropId || !active.source.edgeId) return;
       const target = dropDescriptorsRef.current.get(active.targetDropId);
       if (!target || !canSwapWells(active.source, target, presetRef.current)) return;
       onSwapWellRef.current?.({
@@ -285,7 +292,7 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
 
     const handleMove = (moveEvent: PointerEvent) => {
       const active = pendingDragRef.current;
-      if (!active) return;
+      if (!active || moveEvent.pointerId !== active.pointerId || active.cancelledByEscape) return;
       if (!active.activated) {
         if (Math.hypot(moveEvent.clientX - active.startX, moveEvent.clientY - active.startY) < DRAG_THRESHOLD_PX) {
           return;
@@ -309,13 +316,26 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
       setDragState(nextState);
     };
 
-    const handleUp = () => finishDrag(true);
-    const handleCancel = () => finishDrag(false);
+    const handleUp = (upEvent: PointerEvent) => {
+      if (pendingDragRef.current && upEvent.pointerId !== pendingDragRef.current.pointerId) return;
+      finishDrag(true);
+    };
+    const handleCancel = (cancelEvent: PointerEvent) => {
+      if (pendingDragRef.current && cancelEvent.pointerId !== pendingDragRef.current.pointerId) return;
+      finishDrag(false);
+    };
     const handleKey = (keyEvent: KeyboardEvent) => {
-      if (keyEvent.key === 'Escape' && pendingDragRef.current?.activated) {
+      const active = pendingDragRef.current;
+      if (keyEvent.key === 'Escape' && active?.activated && !active.cancelledByEscape) {
         keyEvent.preventDefault();
         keyEvent.stopImmediatePropagation();
-        finishDrag(false);
+        // Hide drag visuals immediately, keep pointerup/pointercancel attached so trailing click stays suppressed regardless of hold duration.
+        active.cancelledByEscape = true;
+        active.targetDropId = null;
+        dragStateRef.current = null;
+        setDragState(null);
+        suppressClickRef.current = true;
+        suppressHoverUntilRef.current = Date.now() + 350;
       }
     };
 
@@ -458,7 +478,7 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
     if (!dragState || typeof document === 'undefined') return null;
     return createPortal(
       <div
-        className="wf-slot-well wf-slot-well--filled wf-slot-well-ghost"
+        className={`wf-slot-well wf-slot-well--filled wf-slot-well-ghost${dragState.ordinalNumber !== undefined ? ' wf-slot-well--has-ordinal' : ''}`}
         aria-hidden="true"
         style={{ left: dragState.x - dragState.offsetX, top: dragState.y - dragState.offsetY }}
       >

@@ -497,3 +497,92 @@ test('named preset rejects incompatible cross-type swap, orderedSlotSwap syncs @
     'A @ref[img-ready:1:ready.png] B @ref[img-wait:0:pending.png]',
   );
 });
+
+test('strip cross-modality reorder preserves prompt/composition card across consecutive swaps and keeps sentinel refs intact', () => {
+  const txtNode = {
+    id: 'txt-1',
+    type: 'material',
+    position: { x: 0, y: 0 },
+    data: { label: '说明.txt', materialType: 'text', nodeKind: 'import', selectedTool: 'import', status: 'ready', content: '风格说明' },
+  };
+  const imgA = makeMediaNode('img-a', 'image', 'a.png');
+  const vid1 = makeMediaNode('vid-1', 'video', 'v.mp4');
+  const target = makeTarget(
+    'gen-txt',
+    'video',
+    'vid-multi',
+    'video_multi_ref',
+    '文 @ref[txt-1:-1:说明.txt] 节点 @ref[img-a:-2:a.png] 图 @ref[img-a:0:a.png] 视 @ref[vid-1:1:v.mp4]',
+  );
+  const connected = planCanvasInputMutation(
+    { nodes: [txtNode, imgA, vid1, target], edges: [] },
+    {
+      addEdges: [
+        { id: 'e-img', source: 'img-a', target: 'gen-txt' },
+        { id: 'e-vid', source: 'vid-1', target: 'gen-txt' },
+        { id: 'e-txt', source: 'txt-1', target: 'gen-txt' },
+      ],
+    },
+    { catalog },
+  );
+  assert.equal(connected.status, 'allowed', connected.reasonCode);
+
+  // First swap: drag prompt/composition text edge onto image edge (slot 0).
+  const swap1 = planCanvasInputMutation(
+    { nodes: connected.nodes, edges: connected.edges },
+    {
+      slotSwap: {
+        targetNodeId: 'gen-txt',
+        sourceSlot: 'prompt',
+        sourceEdgeId: 'e-txt',
+        targetSlot: 'reference_images',
+        targetEdgeId: 'e-img',
+      },
+    },
+    { catalog },
+  );
+  assert.equal(swap1.status, 'allowed', swap1.reasonCode);
+  const after1 = swap1.nodes.find((n) => n.id === 'gen-txt').data;
+  assert.deepEqual(after1.slotDisplayOrder, ['e-txt', 'e-vid', 'e-img']);
+  // Sentinel -1 and -2 refs stay untouched while numbered refs update to live media ordinals.
+  assert.match(after1.prompt, /@ref\[txt-1:-1:说明\.txt\]/);
+  assert.match(after1.prompt, /@ref\[img-a:-2:a\.png\]/);
+
+  // Second swap: swap e-vid (index 1) and e-img (index 2); e-txt must stay pinned at index 0.
+  const swap2 = planCanvasInputMutation(
+    { nodes: swap1.nodes, edges: swap1.edges },
+    {
+      slotSwap: {
+        targetNodeId: 'gen-txt',
+        sourceSlot: 'reference_videos',
+        sourceEdgeId: 'e-vid',
+        targetSlot: 'reference_images',
+        targetEdgeId: 'e-img',
+      },
+    },
+    { catalog },
+  );
+  assert.equal(swap2.status, 'allowed', swap2.reasonCode);
+  const after2 = swap2.nodes.find((n) => n.id === 'gen-txt').data;
+  assert.deepEqual(after2.slotDisplayOrder, ['e-txt', 'e-img', 'e-vid']);
+  assert.match(after2.prompt, /@ref\[txt-1:-1:说明\.txt\]/);
+  assert.match(after2.prompt, /@ref\[img-a:-2:a\.png\]/);
+  assert.notEqual(after2.compat?.fingerprint, after1.compat?.fingerprint, 'compat fingerprint must update after reorder/prompt sync');
+
+  // Third swap: drag e-txt from index 0 to index 1 (swap with e-img).
+  const swap3 = planCanvasInputMutation(
+    { nodes: swap2.nodes, edges: swap2.edges },
+    {
+      slotSwap: {
+        targetNodeId: 'gen-txt',
+        sourceSlot: 'prompt',
+        sourceEdgeId: 'e-txt',
+        targetSlot: 'reference_images',
+        targetEdgeId: 'e-img',
+      },
+    },
+    { catalog },
+  );
+  assert.equal(swap3.status, 'allowed', swap3.reasonCode);
+  assert.deepEqual(swap3.nodes.find((n) => n.id === 'gen-txt').data.slotDisplayOrder, ['e-img', 'e-txt', 'e-vid']);
+});
