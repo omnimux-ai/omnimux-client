@@ -13,6 +13,7 @@ import {
   fetchBotsSnapshot,
   inspectOverlayAndLayout,
   openBotsCreateMenuItem,
+  openPermissionMenu,
   sendComposerPrompt,
   waitForResponseText,
   type BotsFlowSession,
@@ -365,12 +366,8 @@ async function verifyFirstBotPrivacyBlocked(page: Page): Promise<void> {
 }
 
 async function assertPermissionPresetDangerDisabled(page: Page, scope: Locator): Promise<void> {
-  const permTrigger = scope.locator('button[aria-label="权限预设"], button[aria-label="Permission preset"]').first()
-  await permTrigger.waitFor({ state: 'visible', timeout: 10_000 })
-  await permTrigger.click()
-  const menu = page.locator('[role="menu"]').last()
-  await menu.waitFor({ state: 'visible', timeout: 10_000 })
-  const dangerOpt = menu.locator('[role="menuitem"], [role="menuitemradio"], button').filter({ hasText: /danger-full-access/iu }).first()
+  const menu = await openPermissionMenu(page, scope)
+  const dangerOpt = menu.locator('[role="menuitem"][data-value="danger-full-access"]')
   assert.ok((await dangerOpt.count()) > 0, 'Expected danger-full-access option in Permission preset menu')
   const isDisabled = await dangerOpt.evaluate(el => (el as HTMLButtonElement).disabled === true || el.getAttribute('aria-disabled') === 'true')
   assert.equal(isDisabled, true, 'danger-full-access preset MUST be disabled for private Bot')

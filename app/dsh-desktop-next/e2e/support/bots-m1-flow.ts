@@ -378,6 +378,17 @@ export async function assertBotInspectorTabs(inspector: Locator, hasMultiplePart
   }
 }
 
+export async function openPermissionMenu(page: Page, scope: Locator): Promise<Locator> {
+  const name = /^(?:权限预设|Permission preset)$/iu
+  const trigger = scope.getByRole('button', { name })
+  // The picker closes on ancestor scroll. Reveal the advanced field before opening its portal.
+  await trigger.scrollIntoViewIfNeeded()
+  await trigger.click()
+  const menu = page.getByRole('menu', { name })
+  await menu.waitFor({ state: 'visible', timeout: 10_000 })
+  return menu
+}
+
 export async function selectDropdownOption(
   page: Page,
   trigger: Locator,
@@ -727,7 +738,9 @@ export async function runBotsM1ParityFlow(
   const plannerInspector = await ensureBotInspectorOpen(session.page, '策划编辑')
   await plannerInspector.locator('[role="tab"]', { hasText: /^(?:设置|Settings)/u }).click()
   await selectDropdownOption(session.page, plannerInspector.locator('button[aria-label="模型"], button[aria-label="Model"]'), /gpt-5\.6-sol/iu)
-  await selectDropdownOption(session.page, plannerInspector.locator('button[aria-label="权限预设"], button[aria-label="Permission preset"]'), /^\s*workspace-write\s*$/iu)
+  const permissionMenu = await openPermissionMenu(session.page, plannerInspector)
+  await permissionMenu.locator('[role="menuitem"][data-value="workspace-write"]').click()
+  await permissionMenu.waitFor({ state: 'hidden' })
   await session.page.waitForTimeout(300)
 
   const snapshotAfterModel = await fetchBotsSnapshot(session.page)

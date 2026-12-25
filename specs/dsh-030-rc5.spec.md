@@ -67,3 +67,11 @@ The Host fixture previously required RC.4 at `22a53e1`. The same-version mismatc
 - `scripts/verify-docs-dsh-version.test.mjs` :: `passes against the current repository active public documentation`
 
 The eight active declarations must match RC.5 after replacing the RC.4 pin. The negative test still inserts a stale version into each document independently and requires an error naming that document, the stale version and the new expected version.
+
+### Bot Golden interaction coverage
+
+The [RC.4 baseline](https://github.com/omnimux-ai/omnimux-client/actions/runs/51684382230) and [first RC.5 run](https://github.com/omnimux-ai/omnimux-client/actions/runs/51712785167) stopped at the same four interactions after the [Bot settings update](bots-apple-hig-wave2.spec.md). Exercise the current controls in the existing Golden flows.
+
+- AC-5 and AC-9 use the permission menu for the active form or Inspector. Reveal the field before opening the menu because scrolling an ancestor dismisses it. Identify the exact preset by value, require the Host to store `workspace-write` for the specialist, and check that `danger-full-access` is disabled on both private Bot surfaces.
+- AC-7 checks the target group's saved reply mode after selection. The drawer saves on change. Verify the header and the three member responses.
+- AC-10 opens the Profile and custom CLI forms before submitting them. A staged change of engine must leave the model and session untouched until the user confirms. Verify the switch, session rotation, approvals and persistence after restart.
