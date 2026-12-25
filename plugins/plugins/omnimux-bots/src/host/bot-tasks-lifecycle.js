@@ -219,10 +219,20 @@ export function createBotTaskLifecycle({
     const targetSessionId = resolvedTarget
     if (!targetSessionId) return false
 
-    const tag = status === 'done' ? 'completed' : status
+    const model = bot?.appliedModel ?? bot?.model
+    const effort = bot?.appliedEffort ?? bot?.effort
+    const modelPart = status === 'done' && model
+      ? ` | model: ${model}${effort ? `, effort: ${effort}` : ''}`
+      : ''
+    const tag = status === 'done'
+      ? 'completed'
+      : (status === 'stopped' && task.cancelCause === 'user' ? 'stopped by user' : status)
+    const userStopNote = status === 'stopped' && task.cancelCause === 'user'
+      ? '\nDo not restart unless the user asks.'
+      : ''
     const body = text
-      ? `[Background task "${task.title}" (${task.id}) ${tag}]\n${text}`
-      : `[Background task "${task.title}" (${task.id}) ${tag}${error ? `: ${error}` : ''}]`
+      ? `[Background task "${task.title}" (${task.id}) ${tag}${modelPart}]\n${text}${userStopNote}`
+      : `[Background task "${task.title}" (${task.id}) ${tag}${modelPart}${error ? `: ${error}` : ''}]${userStopNote}`
 
     try {
       await deliverPrompt(ctx, {

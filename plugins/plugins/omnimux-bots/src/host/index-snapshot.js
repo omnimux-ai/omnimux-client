@@ -1,3 +1,4 @@
+import { sliceSafe } from './delivery.js'
 import { recentStoppedWorksFromDb } from './handoffs-work.js'
 import { historyEntry } from './parts.js'
 import { BotError } from './state.js'
@@ -20,7 +21,7 @@ export function cleanPreviewText(raw) {
   if (!collapsed || collapsed === '[PASS]' || collapsed === '[Stopped]' || collapsed === '[SILENT]') {
     return ''
   }
-  return collapsed.length > 80 ? `${collapsed.slice(0, 77)}...` : collapsed
+  return collapsed.length > 80 ? `${sliceSafe(collapsed, 77)}...` : collapsed
 }
 
 /** Build Bot runtime snapshot and live activity aggregators over host state and services. */

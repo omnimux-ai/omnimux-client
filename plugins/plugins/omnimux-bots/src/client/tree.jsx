@@ -15,6 +15,7 @@ import { focusFirstFocusable, isImeComposing, stepMenuFocus, trapDialogFocus } f
 import { SECTION_NAME_MAX } from '../protocol.js'
 import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
 import { createBotsScrollWheelHandler, formatGroupSubtitle, orderUnifiedSidebarEntries } from './sidebar-order.js'
+import { matchesBotSearch } from './sidebar-search.js'
 import {
   activeSpeakersForRoom, approvalsForRoom, attentionItems, formatWaitingDuration,
   partitionSidebarTasks, pausedWorksForRoom,
@@ -193,7 +194,7 @@ function computeWaitingPopoverPosition(triggerEl, popoverEl) {
 function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSession, onContextMenu, onDragStartEntry, onDragEndEntry, statuses, approvals = [], pausedWorks = [], activity, waitingEntry, searchQuery = '' }) {
   const validTasks = (bot.tasks ?? []).filter(task => task.sessionId)
   const filteredTasks = searchQuery
-    ? validTasks.filter(task => (task.title ?? '').toLowerCase().includes(searchQuery))
+    ? validTasks.filter(task => matchesBotSearch(task.title, searchQuery))
     : validTasks
   const ownsSelection = bot.sessionId === selected || validTasks.some(task => task.sessionId === selected
     || (task.segments ?? []).some(part => part.sessionId === selected))
@@ -298,7 +299,7 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
   }
 
   const { visible: renderedTasks, hiddenCount, totalOlderCount } = partitionSidebarTasks(
-    searchQuery && !bot.name.toLowerCase().includes(searchQuery) ? filteredTasks : validTasks,
+    searchQuery && !matchesBotSearch(`${bot.name ?? ''} ${bot.role ?? ''}`, searchQuery) ? filteredTasks : validTasks,
     selected,
     { limit: 3, expanded: historyExpanded || Boolean(searchQuery) },
   )
@@ -587,13 +588,13 @@ export function BotTree({
   const matchingBots = useMemo(() => {
     if (!normalizedQuery) return visibleBots
     return visibleBots.filter(bot => (
-      (bot.name ?? '').toLowerCase().includes(normalizedQuery)
-      || (bot.tasks ?? []).some(task => task?.sessionId && (task.title ?? '').toLowerCase().includes(normalizedQuery))
+      matchesBotSearch(`${bot.name ?? ''} ${bot.role ?? ''}`, normalizedQuery)
+      || (bot.tasks ?? []).some(task => task?.sessionId && matchesBotSearch(task.title, normalizedQuery))
     ))
   }, [visibleBots, normalizedQuery])
   const matchingRooms = useMemo(() => {
     if (!normalizedQuery) return rooms
-    return rooms.filter(room => (room.name ?? '').toLowerCase().includes(normalizedQuery))
+    return rooms.filter(room => matchesBotSearch(room.name, normalizedQuery))
   }, [rooms, normalizedQuery])
   const ungroupedBots = useMemo(
     () => matchingBots.filter(bot => !bot.sectionId || !sectionIds.has(bot.sectionId)),

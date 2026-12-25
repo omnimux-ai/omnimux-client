@@ -13,6 +13,13 @@ import {
   TEXT_KEPT,
 } from './scheduler-infra.js'
 
+function formatBotModelTag(bot) {
+  const model = bot?.appliedModel ?? bot?.model
+  if (!model) return ''
+  const effort = bot?.appliedEffort ?? bot?.effort
+  return `model: ${model}${effort ? `, effort: ${effort}` : ''}`
+}
+
 export function createSchedulerEvents({
   ctx,
   getState,
@@ -36,9 +43,11 @@ export function createSchedulerEvents({
   applyDeliveryEffects,
   kickScheduler,
   runningJobsCount,
+  onToolActivityChanged,
 }) {
   function buildResultMeta(work, outcome, bodyText, failure) {
-    const senderName = botOf?.(work.botId)?.name ?? 'The other Bot'
+    const bot = botOf?.(work.botId)
+    const senderName = bot?.name ?? 'The other Bot'
     const tag = work.workRef ? ` #${work.workRef}` : ''
     const parentWork = work.parentWorkId ? coordDb.getWork(work.parentWorkId) : undefined
     const grandAsker = parentWork && parentWork.kind !== 'foreground'
@@ -47,15 +56,22 @@ export function createSchedulerEvents({
     const goesOn = grandAsker === undefined
       ? ''
       : ` | for the work ${grandAsker} asked you for; your answer goes to ${grandAsker} once everything you handed on is back`
+    const modelTag = outcome === 'done' ? formatBotModelTag(bot) : ''
+    const modelPart = modelTag ? ` | ${modelTag}` : ''
+    const stopCause = outcome === 'stopped'
+      ? (failure?.cancelCause ?? work.apiMeta?.cancelCause ?? work.resultMeta?.cancelCause)
+      : undefined
     let renderedText
     if (outcome === 'done') {
-      const header = `[Work${tag} completed by ${senderName} | closed${goesOn}; reply [PASS] if nothing needs to be told to the user]`
+      const header = `[Work${tag} completed by ${senderName} | closed${modelPart}${goesOn}; reply [PASS] if nothing needs to be told to the user]`
       renderedText = typeof bodyText === 'string' && bodyText !== '' ? `${header}\n${bodyText}` : header
     } else if (outcome === 'failed') {
       const errDetail = failure?.code
         ? ` (${failure.code}${failure.message ? `: ${failure.message}` : ''})`
         : ''
       renderedText = `[Work${tag} failed | ${senderName}]\n${senderName} could not complete this work${errDetail}.`
+    } else if (stopCause === 'user') {
+      renderedText = `[Work${tag} stopped by user | ${senderName}]\nThe user stopped this work before it finished. Do not restart or re-delegate it unless the user asks.`
     } else {
       renderedText = `[Work${tag} stopped | ${senderName}]\n${senderName} was stopped before this work finished.`
     }
@@ -153,7 +169,15 @@ export function createSchedulerEvents({
     }
 
     if (event.type?.startsWith('tool/')) {
-      liveTurns.get(sessionId)?.tools.observe(event)
+      const turnEntry = liveTurns.get(sessionId)
+      if (turnEntry) {
+        const prevTool = turnEntry.tools.activeTool?.()?.name
+        turnEntry.tools.observe(event)
+        const nextTool = turnEntry.tools.activeTool?.()?.name
+        if (prevTool !== nextTool && (activeClaims.has(sessionId) || turnEntry.info?.taskId !== undefined)) {
+          onToolActivityChanged?.(sessionId)
+        }
+      }
       return
     }
 
@@ -228,7 +252,10 @@ export function createSchedulerEvents({
           if (claimed?.originKind === 'bot' && claimed.kind === 'task' && claimed.activeTurn !== eventTurn) return
         }
       }
+      const hadLiveTool = Boolean(turnEntry?.tools?.activeTool?.())
+      const shouldNotifyToolClear = hadLiveTool && (activeClaims.has(sessionId) || turnEntry?.info?.taskId !== undefined)
       liveTurns.delete(sessionId)
+      if (shouldNotifyToolClear) onToolActivityChanged?.(sessionId)
       const fallbackYield = fallbackYieldedSessions.get(sessionId)
       if (fallbackYield !== undefined) fallbackYieldedSessions.delete(sessionId)
       pendingFallbackNoteAcks.delete(sessionId)

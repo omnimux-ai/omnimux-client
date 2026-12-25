@@ -22,6 +22,7 @@ const EXPECTED_SCHEDULER_EXPORTS = [
 const EXPECTED_SERVICE_KEYS = [
   'abortWorkExecution',
   'activeClaims',
+  'activeToolOfSession',
   'addWorkHeldListener',
   'addWorkSettledListener',
   'adoptLiveWork',
@@ -47,7 +48,7 @@ const EXPECTED_SERVICE_KEYS = [
   'yieldToolTurn',
 ]
 
-test('scheduler.js preserves exact 5-export surface, helper identity, and 25-key service API', () => {
+test('scheduler.js preserves exact 5-export surface, helper identity, and 26-key service API', () => {
   assert.deepEqual(Object.keys(scheduler).sort(), EXPECTED_SCHEDULER_EXPORTS)
   assert.strictEqual(scheduler.sessionQueue, schedulerInfra.sessionQueue)
   assert.strictEqual(scheduler.acquireHostLock, schedulerInfra.acquireHostLock)

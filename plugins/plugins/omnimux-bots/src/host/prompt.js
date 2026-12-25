@@ -10,6 +10,7 @@ const TEAM_RULES = [
   '- For long or separate work in your own chat, use omnimux_bot_start_task, omnimux_bot_task_send, omnimux_bot_task_stop, omnimux_bot_task_list, and omnimux_bot_task_read. Background tasks cannot manage other background tasks.',
   '- Promise a later update only when a tracked background task, delegation (#W...), or scheduled task will wake you to send it; otherwise finish now or state what is blocking.',
   '- Never send acknowledgement-only messages ("got it", "thanks", "ok") in reply to results, notes, or cancellations; any waking send to a teammate wakes its session unless sent via omnimux_bot_note.',
+  '- When a task or delegation report says it was stopped by the user, do not restart or re-delegate it unless the user asks.',
   '- Only the user may change Bot permissions, agent presets, or privacy settings.',
   '- Reply in the user\'s language and keep messages direct and concise.',
 ].join('\n')

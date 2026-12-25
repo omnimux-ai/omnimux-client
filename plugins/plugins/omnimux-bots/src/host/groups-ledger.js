@@ -23,6 +23,64 @@ import {
   trimString,
 } from './groups-helpers.js'
 
+export const ROOM_PAGE_MAX_BYTES = 1024 * 1024
+
+export function boundRoomPageRows(rows, { fromEnd = true, anchorIndex, maxBytes = ROOM_PAGE_MAX_BYTES } = {}) {
+  if (!Array.isArray(rows) || rows.length === 0 || !Number.isFinite(maxBytes) || maxBytes <= 0) {
+    return { rows: Array.isArray(rows) ? rows : [], trimmed: false }
+  }
+  if (Number.isInteger(anchorIndex) && anchorIndex >= 0 && anchorIndex < rows.length) {
+    let lo = anchorIndex
+    let hi = anchorIndex
+    let usedBytes = Buffer.byteLength(JSON.stringify(rows[anchorIndex]), 'utf8') + 1
+    let canLeft = lo > 0
+    let canRight = hi + 1 < rows.length
+    while (canLeft || canRight) {
+      if (canLeft) {
+        const size = Buffer.byteLength(JSON.stringify(rows[lo - 1]), 'utf8') + 1
+        if (usedBytes + size <= maxBytes) {
+          lo -= 1
+          usedBytes += size
+          canLeft = lo > 0
+        } else {
+          canLeft = false
+        }
+      }
+      if (canRight) {
+        const size = Buffer.byteLength(JSON.stringify(rows[hi + 1]), 'utf8') + 1
+        if (usedBytes + size <= maxBytes) {
+          hi += 1
+          usedBytes += size
+          canRight = hi + 1 < rows.length
+        } else {
+          canRight = false
+        }
+      }
+    }
+    const kept = rows.slice(lo, hi + 1)
+    return { rows: kept, trimmed: kept.length < rows.length }
+  }
+  const kept = []
+  let usedBytes = 0
+  if (fromEnd) {
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const size = Buffer.byteLength(JSON.stringify(rows[i]), 'utf8') + 1
+      if (kept.length > 0 && usedBytes + size > maxBytes) break
+      kept.push(rows[i])
+      usedBytes += size
+    }
+    kept.reverse()
+  } else {
+    for (let i = 0; i < rows.length; i += 1) {
+      const size = Buffer.byteLength(JSON.stringify(rows[i]), 'utf8') + 1
+      if (kept.length > 0 && usedBytes + size > maxBytes) break
+      kept.push(rows[i])
+      usedBytes += size
+    }
+  }
+  return { rows: kept, trimmed: kept.length < rows.length }
+}
+
 export function createGroupLedger({
   ctx,
   getState,
@@ -220,7 +278,7 @@ export function createGroupLedger({
     }))
   }
 
-  function readRoomHistory(roomId, { seq, beforeSeq, afterSeq, limit = DEFAULT_READ_LIMIT, query } = {}) {
+  function readRoomHistory(roomId, { seq, beforeSeq, afterSeq, limit = DEFAULT_READ_LIMIT, query, maxBytes = ROOM_PAGE_MAX_BYTES } = {}) {
     const stateObj = getState()
     const room = pickRoom(roomId, stateObj)
     if (!room) throw new BotError('not-found', `Group "${String(roomId ?? '')}" does not exist.`)
@@ -248,13 +306,14 @@ export function createGroupLedger({
       }
       const half = Math.floor(boundedLimit / 2)
       const start = Math.max(0, center - half)
-      const slice = rows.slice(start, start + boundedLimit)
+      const rawSlice = rows.slice(start, start + boundedLimit)
+      const bounded = boundRoomPageRows(rawSlice, { anchorIndex: center - start, maxBytes })
       return {
         roomId: room.id,
         name: room.name,
         seq: room.seq ?? 0,
-        rows: slice,
-        hasMore: start > 0,
+        rows: bounded.rows,
+        hasMore: start > 0 || bounded.trimmed,
       }
     }
 
@@ -264,15 +323,16 @@ export function createGroupLedger({
       const end = Number.isInteger(beforeSeq) ? upperBoundBefore(rows, beforeSeq) : rows.length
       const count = Math.max(0, end - start)
       const hasMore = count > boundedLimit
-      const slice = Number.isInteger(afterSeq)
+      const rawSlice = Number.isInteger(afterSeq)
         ? rows.slice(start, Math.min(end, start + boundedLimit))
         : rows.slice(Math.max(start, end - boundedLimit), end)
+      const bounded = boundRoomPageRows(rawSlice, { fromEnd: !Number.isInteger(afterSeq), maxBytes })
       return {
         roomId: room.id,
         name: room.name,
         seq: room.seq ?? 0,
-        rows: slice,
-        hasMore,
+        rows: bounded.rows,
+        hasMore: hasMore || bounded.trimmed,
       }
     }
 
@@ -284,15 +344,16 @@ export function createGroupLedger({
       filtered = filtered.filter(r => (r.seq ?? 0) > afterSeq)
     }
     const hasMore = filtered.length > boundedLimit
-    const slice = Number.isInteger(afterSeq)
+    const rawSlice = Number.isInteger(afterSeq)
       ? filtered.slice(0, boundedLimit)
       : filtered.slice(-boundedLimit)
+    const bounded = boundRoomPageRows(rawSlice, { fromEnd: !Number.isInteger(afterSeq), maxBytes })
     return {
       roomId: room.id,
       name: room.name,
       seq: room.seq ?? 0,
-      rows: slice,
-      hasMore,
+      rows: bounded.rows,
+      hasMore: hasMore || bounded.trimmed,
     }
   }
 

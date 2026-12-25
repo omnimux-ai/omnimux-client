@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerBotTool } from './tool-admission.js'
 import { ACTIVE_TASK_STATUSES } from '../vendor/threads.js'
+import { sliceSafe } from './delivery.js'
 import { BotError } from './state.js'
 import { TITLE_MAX } from './bot-tasks-helpers.js'
 
@@ -12,6 +13,7 @@ export function createBotTaskTools({
   followUpToolRequests,
   coordDb,
   hasCoordDb,
+  needInputWorksFor,
   findTaskScoped,
   taskWorkIdOf,
   isTaskCaller,
@@ -23,6 +25,20 @@ export function createBotTaskTools({
   stopTask,
   readTaskReportContent,
 }) {
+  const formatPendingQuestionsSection = (botId) => {
+    const pending = typeof needInputWorksFor === 'function' ? (needInputWorksFor(botId) ?? []) : []
+    if (pending.length === 0) return ''
+    const lines = pending.map((entry) => {
+      const w = entry?.work ?? entry
+      const ref = w?.ref ? `#${w.ref}` : (w?.id ?? entry?.id ?? 'work')
+      const fromBot = w?.to ? botOf?.(w.to) : undefined
+      const fromName = fromBot?.name ?? w?.to ?? 'teammate'
+      const rawQ = String(entry?.wait?.meta?.question ?? w?.question ?? '').replace(/\s+/g, ' ').trim()
+      const excerpt = rawQ.length > 120 ? `${sliceSafe(rawQ, 117)}...` : rawQ
+      return `- ${ref} (from ${fromName})${excerpt ? `: ${excerpt}` : ''} — use omnimux_bot_answer_work`
+    })
+    return `\n\nPending questions awaiting your answer:\n${lines.join('\n')}`
+  }
   const textOutput = {
     schema: { type: 'string' },
     render: (_args, value) => [{ type: 'text', text: String(value) }],
@@ -51,9 +67,20 @@ export function createBotTaskTools({
       if (memoKey && startCallMemo.has(memoKey)) {
         return startCallMemo.get(memoKey)
       }
+      const wantedTitle = String(args?.title ?? '').trim().toLowerCase()
+      const duplicateActive = wantedTitle
+        ? (scope.bot.tasks ?? []).find(t => (
+            ACTIVE_TASK_STATUSES.has(t.status)
+            && (scope.roomId === undefined ? t.roomId === undefined : t.roomId === scope.roomId)
+            && String(t.title ?? '').trim().toLowerCase() === wantedTitle
+          ))
+        : undefined
       const task = await startTask(scope.sessionId, args, exec)
       const mode = task.forked ? 'with forked chat context' : 'in a fresh session with recent summary'
-      const text = `Started background task "${task.title}" (${task.id}) ${mode}. Its result will return automatically when finished.`
+      const dupWarning = duplicateActive
+        ? `\nWarning: Active task "${duplicateActive.title}" (${duplicateActive.id}) already uses this title; target tasks by id or stop one if duplicated.`
+        : ''
+      const text = `Started background task "${task.title}" (${task.id}) ${mode}. Its result will return automatically when finished.${dupWarning}`
       if (memoKey) startCallMemo.set(memoKey, text)
       return text
     },
@@ -96,7 +123,13 @@ export function createBotTaskTools({
         signal: exec.signal,
       })
       const acknowledgement = isOrdinaryDelegation(work) ? 'Saved follow-up for' : 'Sent follow-up to'
-      return `${acknowledgement} task "${task.title}" (${task.id}).`
+      const openAsks = hasCoordDb() && work
+        ? coordDb().listWaits({ workId: work.workId, kind: 'ask', status: 'open', limit: 5 })
+        : []
+      const askWarning = openAsks.length > 0
+        ? `\nWarning: ${work.workRef ? `#${work.workRef}` : work.workId} has ${openAsks.length} open blocking question(s) still awaiting omnimux_bot_answer_work; this follow-up did not answer the question.`
+        : ''
+      return `${acknowledgement} task "${task.title}" (${task.id}).${askWarning}`
     },
   })
 
@@ -144,10 +177,13 @@ export function createBotTaskTools({
       const scope = callerScopeOf(exec?.agent)
       if (!scope) throw new BotError('stale', 'Only active Bot chats can list background tasks.')
       const scoped = (scope.bot.tasks ?? []).filter(t => (scope.roomId === undefined ? t.roomId === undefined : t.roomId === scope.roomId))
-      if (scoped.length === 0) return 'No background tasks.'
+      const pendingSection = formatPendingQuestionsSection(scope.bot.id)
+      if (scoped.length === 0) {
+        return pendingSection ? `No background tasks.${pendingSection}` : 'No background tasks.'
+      }
       return scoped
         .map(t => `${t.id} | ${t.title} | ${t.status} | started ${new Date(t.startedAt ?? t.updatedAt ?? Date.now()).toISOString()}`)
-        .join('\n')
+        .join('\n') + pendingSection
     },
   })
 

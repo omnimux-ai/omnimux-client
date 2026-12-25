@@ -2,6 +2,10 @@
 // Licensed under the Apache License, Version 2.0 (see ./LICENSE and ./NOTICE).
 // Apache-2.0 §4(b) modification notice (2026-12-24):
 // - Ported `teamRepoNoiseProblem` and `extractTeamRepoNoise` deterministic team-memory repo-noise gate from DS Bot PR #4183 (`be39743d4`).
+// Apache-2.0 §4(b) modification notice (2026-12-25):
+// - Added numeric-conflict exclusion (`factNumbers` / `numbersConflict`) in `readdMatch` so changed values
+//   (e.g. retry counts or ports) are not falsely rejected while preserving single-sided number edits.
+// - Aligned `KEY_PATTERNS` with `src/vendor/secret-mask.js` (`glpat-`, `npm_`, `whsec_`, `ASIA`, `LTAI`, `AKID`, URL-embedded passwords).
 //
 // Memory as text: the entry and file format (Agent Memory Repo), and the checks an
 // entry passes. Nothing here touches the disk.
@@ -69,12 +73,16 @@ const sharedTokens = (a, b) => {
   return shared
 }
 
+const factNumbers = value => new Set(String(value ?? '').match(/\p{N}+/gu) ?? [])
+const numbersConflict = (a, b) => [...a].some(n => !b.has(n)) && [...b].some(n => !a.has(n))
+
 // The entries a write must not silently bring back while the removal is fresh:
-// identical after `squash`, or this close by words.
+// identical after `squash`, or this close by words without conflicting numeric values.
 export const readdMatch = (text, dropped) => {
   const candidate = squash(text)
   if (candidate === '') return false
   if (squash(dropped) === candidate) return true
+  if (numbersConflict(factNumbers(candidate), factNumbers(dropped))) return false
   if (sharedTokens(candidate, dropped) < READD_SHARED_MIN) return false
   return tokenOverlap(candidate, dropped) >= READD_SIMILARITY
 }
@@ -253,13 +261,19 @@ const KEY_PATTERNS = [
   /\bsk-[A-Za-z0-9_-]{16,}/,
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/,
-  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bglpat-[A-Za-z0-9_-]{20,}/,
+  /\bnpm_[A-Za-z0-9]{36,}/,
+  /\bwhsec_[A-Za-z0-9]{24,}/,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
+  /\bLTAI[A-Za-z0-9]{12,20}(?![A-Za-z0-9_])/,
+  /\bAKID[A-Za-z0-9]{28,36}(?![A-Za-z0-9_])/,
   /\bxox[abposr]-[A-Za-z0-9-]{10,}/,
   /\bAIza[0-9A-Za-z_-]{30,}/,
   /\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}/,
   /\bhf_[A-Za-z0-9]{30,}/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./,
+  /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s/:@?#]{1,256}:[^\s/@?#]+@/i,
 ]
 // Known key formats, or a long unbroken run of mixed-case letters and digits outside a
 // link. Separators break runs, so paths and names-with-dashes stay; a document id in

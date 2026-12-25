@@ -186,9 +186,37 @@ export function textOf(content) {
     .join('')
 }
 
-export function headOf(text, limit = 2000) {
+/** Slice a string without splitting a UTF-16 surrogate pair at the trailing boundary. */
+export function sliceSafe(text, limit) {
   const str = String(text ?? '')
-  return str.length <= limit ? str : str.slice(0, limit)
+  if (limit <= 0) return ''
+  if (str.length <= limit) return str
+  const last = str.charCodeAt(limit - 1)
+  const next = str.charCodeAt(limit)
+  if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+    return str.slice(0, limit - 1)
+  }
+  return str.slice(0, limit)
+}
+
+/** Slice the trailing `limit` UTF-16 code units without splitting a surrogate pair at the start. */
+export function sliceTailSafe(text, limit) {
+  const str = String(text ?? '')
+  if (limit <= 0) return ''
+  if (str.length <= limit) return str
+  let start = str.length - limit
+  if (start > 0) {
+    const first = str.charCodeAt(start)
+    const prev = str.charCodeAt(start - 1)
+    if (prev >= 0xd800 && prev <= 0xdbff && first >= 0xdc00 && first <= 0xdfff) {
+      start += 1
+    }
+  }
+  return str.slice(start)
+}
+
+export function headOf(text, limit = 2000) {
+  return sliceSafe(text, limit)
 }
 
 /**

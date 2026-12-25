@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { serviceOf } from './delivery.js'
+import { serviceOf, sliceSafe } from './delivery.js'
 import { BotError } from './state.js'
 
 const OUTCOMES = Object.freeze({
@@ -16,7 +16,7 @@ function cleanDisplayReason(raw) {
   const out = {}
   for (const [lang, text] of Object.entries(raw)) {
     if (typeof lang === 'string' && lang.length <= 16 && typeof text === 'string' && text.trim() !== '') {
-      out[lang] = text.slice(0, 500)
+      out[lang] = sliceSafe(text, 500)
     }
   }
   return Object.keys(out).length > 0 ? out : undefined
@@ -25,7 +25,7 @@ function cleanDisplayReason(raw) {
 function cleanRejectionReason(raw) {
   if (typeof raw !== 'string') return undefined
   const cleaned = raw.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim()
-  return cleaned !== '' ? cleaned.slice(0, 500) : undefined
+  return cleaned !== '' ? sliceSafe(cleaned, 500) : undefined
 }
 
 const sessionOf = agent => agent?.session?.id ?? agent?.id
@@ -194,7 +194,7 @@ export function createApprovalsService(ctx, {
     try {
       db.transaction(() => {
         const base = `[Approval ${outcome}] ${entry.toolName || 'tool'}${entry.reason ? `: ${entry.reason}` : ''}`
-        const summary = rejectionReason ? `${base} (User reason: ${rejectionReason})`.slice(0, 600) : base
+        const summary = rejectionReason ? sliceSafe(`${base} (User reason: ${rejectionReason})`, 600) : base
         const res = db.resolveWait({
           waitId: coordWait.waitId,
           status: outcome === 'cancelled' ? 'cancelled' : 'resolved',
@@ -248,8 +248,8 @@ export function createApprovalsService(ctx, {
         ...(owner.taskId !== undefined ? { taskId: owner.taskId, ...(owner.taskTitle ? { taskTitle: owner.taskTitle } : {}) } : {}),
         ...(owner.roomId !== undefined ? { roomId: owner.roomId } : {}),
         toolName: String(request.toolName ?? ''),
-        reason: String(request.reason ?? '').slice(0, 500),
-        summary: String(request.reason ?? request.toolName ?? '').slice(0, 200),
+        reason: sliceSafe(String(request.reason ?? ''), 500),
+        summary: sliceSafe(String(request.reason ?? request.toolName ?? ''), 200),
         ...(displayReason ? { displayReason } : {}),
         at: Date.now(),
         createdAt: Date.now(),
@@ -357,7 +357,7 @@ export function createApprovalsService(ctx, {
       if (wait) {
         const meta = wait.meta ?? {}
         const base = `[Approval ${outcome}] ${meta.tool || 'tool'}${meta.reason ? `: ${meta.reason}` : ''}`
-        const summary = rejectionReason ? `${base} (User reason: ${rejectionReason})`.slice(0, 600) : base
+        const summary = rejectionReason ? sliceSafe(`${base} (User reason: ${rejectionReason})`, 600) : base
         db.transaction(() => {
           const res = db.resolveWait({
             waitId: wait.waitId,
