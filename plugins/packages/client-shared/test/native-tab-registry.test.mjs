@@ -100,7 +100,69 @@ test('createNativeTabOverlayStore merges meta, preserves explicit nulls, syncs n
     title: 'Child Title',
     meta: { clip: null, pageId: 'p9' },
   })
+
+  // Empty/whitespace titles must not overwrite an existing non-empty title.
+  assert.equal(store.updateTab('tab-child-first', { title: '   ' }), false)
+  assert.equal(store.get('tab-child-first').title, 'Child Title')
+
+  // Later revision (rev 1 -> rev 2) replaces earlier rev 1 mutations.
+  assert.equal(store.syncFromNavigation('tab-child-first', {
+    revision: 2,
+    params: { title: 'Rev 2 Title', meta: { clip: { nodeId: 'n2' } } },
+  }), true)
+  assert.deepEqual(store.get('tab-child-first'), {
+    navigationRevision: 2,
+    title: 'Rev 2 Title',
+    meta: { clip: { nodeId: 'n2' }, pageId: 'p9' },
+  })
+
+  // Post-abort updateTab must not re-insert leaked entry.
+  assert.equal(store.updateTab('tab-1', { title: 'After Abort' }), false)
+  assert.equal(store.get('tab-1'), undefined)
   unsub()
+})
+
+test('registerNativeWorkbenchTab honors multiple: true, refreshes title on locale revision, and places NavSyncSentinel before BodyComponent', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { ctx, types, slots } = createMockCtx({ active: 'zh' })
+  const localeState = { active: 'zh', revision: 1 }
+  let dictTitle = '视频剪辑'
+  ctx.locale.getSnapshot = () => ({ ...localeState })
+  registerNativeWorkbenchTab(ctx, {
+    id: 'omnimux-clip:studio',
+    title: () => dictTitle,
+    multiple: true,
+    component: (props) => React.createElement('div', null, `${props.tab.meta?.clip?.nodeId}:${props.tab.title}`),
+  })
+  assert.equal(types[0].multiple, true)
+
+  const bodySlot = slots.find((s) => s.opts.name === 'sidebar.right.pane.tab')
+  const titleSlot = slots.find((s) => s.opts.name === 'sidebar.right.pane.tab.title')
+  const useTabInfo = () => ({
+    tab: {
+      id: 'tab-clip-1',
+      kind: 'omnimux-clip:studio',
+      title: '视频剪辑',
+      visible: true,
+      navigation: { revision: 2, params: { meta: { clip: { nodeId: 'n2' } } } },
+      signal: new AbortController().signal,
+      actions: { close() {} },
+    },
+    sidebar: { expanded: true, fullscreen: false },
+    panel: { id: 'pane-1', isFloating: false },
+  })
+  const html = renderToStaticMarkup(React.createElement(bodySlot.component, { sessionId: 's-1', useTabInfo }))
+  assert.match(html, /n2:视频剪辑/)
+  assert.equal(renderToStaticMarkup(React.createElement(titleSlot.component, { useTabInfo })), '视频剪辑')
+
+  dictTitle = 'Clip Studio'
+  localeState.revision = 2
+  assert.equal(renderToStaticMarkup(React.createElement(titleSlot.component, { useTabInfo })), 'Clip Studio')
+
+  const src = readFileSync(new URL('../src/workbench/native-tab-registry.js', import.meta.url), 'utf8')
+  const sentinelIdx = src.indexOf('createElement(NavSyncSentinel')
+  const bodyIdx = src.indexOf('createElement(BodyComponent')
+  assert.ok(sentinelIdx > 0 && bodyIdx > sentinelIdx, 'NavSyncSentinel must precede BodyComponent in Fragment')
 })
 
 test('resolveNativeTabTitle supports thunk, seed title, static string, and fallback', () => {

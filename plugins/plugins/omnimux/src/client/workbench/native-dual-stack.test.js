@@ -288,4 +288,66 @@ describe('native-first dual-stack workbench', () => {
       clearTimeout(timer)
     }
   })
+
+  it('retries flushPendingNativeOpens automatically when mounted fires before session seat renders', async () => {
+    const { sidebarRight, sidebarRightTabs, calls } = makeNativeEnv({
+      initialMounted: 's-1',
+      tabs: ['omnimux-clip:studio'],
+    })
+    let seatReady = false
+    const origOpenTab = sidebarRight.openTab.bind(sidebarRight)
+    sidebarRight.openTab = (kind, opts) => {
+      if (!seatReady) throw new Error('sidebarRight: no session surface is mounted')
+      return origOpenTab(kind, opts)
+    }
+    queueNativeBackgroundOpen({
+      sessionId: 's-2',
+      kind: 'omnimux-clip:studio',
+      params: { title: 'Queued Clip' },
+      dedupeKey: 'clip:q1',
+    })
+    sidebarRight.setMounted('s-2')
+    assert.equal(flushPendingNativeOpens('s-2', { sidebarRight, sidebarRightTabs }), 0)
+    assert.equal(calls.openTab.length, 0)
+
+    seatReady = true
+    await new Promise((r) => setTimeout(r, 80))
+    assert.equal(calls.openTab.length, 1)
+    assert.equal(calls.openTab[0].kind, 'omnimux-clip:studio')
+  })
+
+  it('returns false instead of rejecting on non-seat openTab errors and prefers active id in multi-instance getUiContext()', async () => {
+    const { sidebarRight, sidebarRightTabs, sessions } = makeNativeEnv({
+      tabs: ['omnimux-workflow:app'],
+      openTabs: [
+        { sessionId: 's-1', tabId: 'app-tab-1', kind: 'omnimux-workflow:app', contentId: 'page://app/1' },
+        { sessionId: 's-1', tabId: 'app-tab-2', kind: 'omnimux-workflow:app', contentId: 'page://app/2' },
+      ],
+    })
+    sidebarRight.setExpanded(true)
+    sidebarRight.active = () => ({ id: 'app-tab-2', kind: 'omnimux-workflow:app', title: 'App Two' })
+    globalThis.window.__omnimuxWorkbench.bind({ sidebarRight, sidebarRightTabs, sessions })
+    globalThis.window.__omnimuxWorkbench.updateTab('app-tab-1', { title: 'App One' })
+    globalThis.window.__omnimuxWorkbench.updateTab('app-tab-2', { title: 'App Two' })
+
+    const env = getUiContext()
+    assert.equal(env.surface.title, 'App Two')
+
+    sidebarRight.openTab = () => { throw new Error('unloaded during open') }
+    const ok = await openWorkbench({ tabId: 'omnimux-workflow:app', preserveLayout: true, timeoutMs: 50 })
+    assert.equal(ok, false)
+  })
+
+  it('does not mark legacy betterSidebar swept when only native retired tabs closed', () => {
+    const { sidebarRight, sidebarRightTabs, sessions } = makeNativeEnv({
+      openTabs: [{ sessionId: 's-1', tabId: 't-native-retired', kind: 'omnimux-forms:tasks', contentId: 'page://r' }],
+    })
+    globalThis.window.__omnimuxWorkbench.bind({ sidebarRight, sidebarRightTabs, sessions })
+    const legacyService = {
+      getSnapshot: () => ({ sessionId: 's-1', state: { splits: { kind: 'leaf', id: 'p', tabs: [] } } }),
+      closeTab: () => {},
+    }
+    sweepRetiredWorkbenchTabs(legacyService)
+    assert.equal(legacyService.__omnimuxRetiredTabsSweptSessions?.has('s-1') ?? false, false)
+  })
 })

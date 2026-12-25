@@ -31,7 +31,24 @@ const deps = {
 
 /** @type {Map<string, Array<{ sessionId: string, kind: string, params?: object, dedupeKey?: string }>>} */
 const pendingNativeOpens = new Map()
+/** @type {Map<string, ReturnType<typeof setTimeout>>} */
+const pendingFlushTimers = new Map()
 const SEAT_UNMOUNTED_ERROR_RE = /no session surface is mounted/i
+const PENDING_FLUSH_RETRY_MS = 50
+const PENDING_FLUSH_MAX_ATTEMPTS = 50
+
+function clearPendingFlushTimer(sessionId) {
+  const timer = pendingFlushTimers.get(sessionId)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    pendingFlushTimers.delete(sessionId)
+  }
+}
+
+function clearAllPendingFlushTimers() {
+  for (const timer of pendingFlushTimers.values()) clearTimeout(timer)
+  pendingFlushTimers.clear()
+}
 
 /** @type {string | undefined} 最近一次在屏的非空会话 id（内存级缓存，供非会话页切回上下文）。 */
 let lastMountedSessionId = undefined
@@ -146,18 +163,26 @@ export function queueNativeBackgroundOpen({ sessionId, kind, params, dedupeKey }
   return true
 }
 
-export function flushPendingNativeOpens(sessionId, { sidebarRight = deps.sidebarRight, sidebarRightTabs = deps.sidebarRightTabs } = {}) {
+export function flushPendingNativeOpens(sessionId, { sidebarRight = deps.sidebarRight, sidebarRightTabs = deps.sidebarRightTabs, _attempt = 0 } = {}) {
   const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
-  if (!sid || !pendingNativeOpens.has(sid)) return 0
+  if (!sid || !pendingNativeOpens.has(sid)) {
+    clearPendingFlushTimer(sid)
+    return 0
+  }
   if (!sidebarRight || typeof sidebarRight.openTab !== 'function') return 0
-  if (mountedSessionId(sidebarRight) !== sid) return 0
+  if (mountedSessionId(sidebarRight) !== sid) {
+    clearPendingFlushTimer(sid)
+    return 0
+  }
   const queue = pendingNativeOpens.get(sid) || []
   if (queue.length === 0) {
     pendingNativeOpens.delete(sid)
+    clearPendingFlushTimer(sid)
     return 0
   }
   pendingNativeOpens.delete(sid)
   const remaining = []
+  let retryForSeat = false
   let opened = 0
   for (const entry of queue) {
     if (!isNativeTabRegistered(entry.kind, sidebarRightTabs)) {
@@ -171,16 +196,31 @@ export function flushPendingNativeOpens(sessionId, { sidebarRight = deps.sidebar
       const msg = error instanceof Error ? error.message : String(error ?? '')
       if (SEAT_UNMOUNTED_ERROR_RE.test(msg)) {
         remaining.push(entry)
+        retryForSeat = true
       } else {
         console.warn('[omnimux-workbench] flushPendingNativeOpens failed:', entry.kind, error)
       }
     }
   }
-  if (remaining.length > 0) pendingNativeOpens.set(sid, remaining)
+  if (remaining.length > 0) {
+    pendingNativeOpens.set(sid, remaining)
+    // DSH mounted.subscribe fires before React mounts the arriving session seat;
+    // schedule bounded retries so queued opens do not stall until the user re-enters.
+    if (retryForSeat && _attempt < PENDING_FLUSH_MAX_ATTEMPTS && !pendingFlushTimers.has(sid)) {
+      const timer = setTimeout(() => {
+        pendingFlushTimers.delete(sid)
+        flushPendingNativeOpens(sid, { sidebarRight, sidebarRightTabs, _attempt: _attempt + 1 })
+      }, PENDING_FLUSH_RETRY_MS)
+      pendingFlushTimers.set(sid, timer)
+    }
+  } else {
+    clearPendingFlushTimer(sid)
+  }
   return opened
 }
 
 export function clearPendingNativeOpensForTests() {
+  clearAllPendingFlushTimers()
   pendingNativeOpens.clear()
 }
 
@@ -262,6 +302,7 @@ export function resetWorkbenchHostAdapter() {
   attachedStore = null
   classifiedSeedSessions.clear()
   inflightWorkspaceSessionCreates.clear()
+  clearAllPendingFlushTimers()
   pendingNativeOpens.clear()
 }
 

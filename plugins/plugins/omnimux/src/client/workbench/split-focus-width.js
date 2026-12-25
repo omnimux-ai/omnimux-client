@@ -156,10 +156,10 @@ export function setWorkbenchFocus(mode, store = getAttachedStore(), env = {}, ta
     const doc = env?.doc || hostDocument()
     const nativeSidebarRight = getWorkbenchSidebarRight()
     if (mode === WORKBENCH_FOCUS.chat && opts.collapseNativeRightbar !== false) {
-      if (isHostRightSidebarFullscreen(doc) || nativeSidebarRight?.isFullscreen?.()) {
-        exitHostRightSidebarFullscreen(doc, { allowFallback: false, sidebarRight: nativeSidebarRight })
-      }
-      changed = collapseHostRightSidebar(doc, { sidebarRight: nativeSidebarRight })
+      const exited = (isHostRightSidebarFullscreen(doc) || nativeSidebarRight?.isFullscreen?.())
+        ? exitHostRightSidebarFullscreen(doc, { allowFallback: false, sidebarRight: nativeSidebarRight })
+        : false
+      changed = collapseHostRightSidebar(doc, { sidebarRight: nativeSidebarRight }) || exited
     } else if (mode === WORKBENCH_FOCUS.gui && opts.syncNativeFullscreen !== false) {
       changed = enterHostRightSidebarFullscreen(doc, { allowFallback: false, sidebarRight: nativeSidebarRight })
     } else if (mode === WORKBENCH_FOCUS.split) {
@@ -177,8 +177,7 @@ export function setWorkbenchFocus(mode, store = getAttachedStore(), env = {}, ta
         }
       }
       const reconcile = hostWindow()?.__omnimuxWorkbench?.reconcileRightbar
-      if (typeof reconcile === 'function') {
-        reconcile(env)
+      if (typeof reconcile === 'function' && reconcile(env) === 'written') {
         changed = true
       }
     }

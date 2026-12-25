@@ -5,7 +5,7 @@
  * the keyed `sidebar.right.pane.tab` / `sidebar.right.pane.tab.title` slots
  * without going through `dsh-better-sidebar`.
  */
-import { createElement, Fragment, useEffect, useSyncExternalStore } from 'react'
+import { createElement, Fragment, useEffect, useLayoutEffect, useSyncExternalStore } from 'react'
 
 const CHIP_ICON_SIZE = 16
 const IMPL_ID_PREFIX = 'omnimux-tab:'
@@ -18,6 +18,14 @@ function getWorkbenchGlobal() {
 
 function getLocaleService(ctx) {
   if (!ctx || typeof ctx !== 'object') return undefined
+  if (typeof ctx.get === 'function') {
+    try {
+      const resolved = ctx.get('locale')
+      if (resolved) return resolved
+    } catch {
+      // Fall through to direct property access.
+    }
+  }
   try {
     return ctx.locale
   } catch {
@@ -93,8 +101,19 @@ export function createNativeTabOverlayStore() {
   const entries = new Map()
   /** @type {Map<string, { signal: AbortSignal, handler: () => void }>} */
   const abortBindings = new Map()
+  /** @type {Set<string>} */
+  const abortedIds = new Set()
   /** @type {Set<() => void>} */
   const listeners = new Set()
+
+  const rememberAborted = (tabId) => {
+    abortedIds.delete(tabId)
+    abortedIds.add(tabId)
+    if (abortedIds.size > 256) {
+      const oldest = abortedIds.values().next().value
+      if (oldest !== undefined) abortedIds.delete(oldest)
+    }
+  }
 
   const emit = () => {
     for (const listener of listeners) {
@@ -127,13 +146,18 @@ export function createNativeTabOverlayStore() {
   const bindSignal = (tabId, signal) => {
     if (!signal || typeof signal.addEventListener !== 'function') return false
     if (signal.aborted) {
+      rememberAborted(tabId)
       remove(tabId)
       return true
     }
+    abortedIds.delete(tabId)
     const existing = abortBindings.get(tabId)
     if (existing?.signal === signal) return false
     if (existing) detachAbort(tabId)
-    const handler = () => { remove(tabId) }
+    const handler = () => {
+      rememberAborted(tabId)
+      remove(tabId)
+    }
     signal.addEventListener('abort', handler, { once: true })
     abortBindings.set(tabId, { signal, handler })
     return false
@@ -190,12 +214,13 @@ export function createNativeTabOverlayStore() {
 
     updateTab(tabId, patch) {
       if (typeof tabId !== 'string' || !tabId || !isPlainObject(patch)) return false
+      if (abortedIds.has(tabId)) return false
       const prev = entries.get(tabId)
       let changed = false
       const next = {
         ...(prev || { navigationRevision: -1 }),
       }
-      if (typeof patch.title === 'string' && patch.title !== prev?.title) {
+      if (typeof patch.title === 'string' && patch.title.trim() && patch.title !== prev?.title) {
         next.title = patch.title
         changed = true
       }
@@ -216,6 +241,7 @@ export function createNativeTabOverlayStore() {
 
     clear() {
       for (const tabId of [...abortBindings.keys()]) detachAbort(tabId)
+      abortedIds.clear()
       if (entries.size === 0) return
       entries.clear()
       emit()
@@ -242,7 +268,10 @@ function useLocaleRevision(locale) {
     () => {
       if (!locale) return ''
       try {
-        return locale.getSnapshot?.()?.active ?? locale.getLocale?.()?.active ?? ''
+        const snap = locale.getSnapshot?.()
+        const active = snap?.active ?? locale.getLocale?.()?.active ?? ''
+        const revision = snap?.revision ?? ''
+        return `${active}:${revision}`
       } catch {
         return ''
       }
@@ -305,7 +334,34 @@ export function registerNativeWorkbenchTab(ctx, descriptor) {
   const kind = descriptor.id
   const implId = `${IMPL_ID_PREFIX}${kind}`
   const BodyComponent = descriptor.component
-  const locale = getLocaleService(ctx)
+  let liveLocale = getLocaleService(ctx)
+  const localeListeners = new Set()
+  const subscribeLocale = (listener) => {
+    localeListeners.add(listener)
+    const unsubCurrent = liveLocale && typeof liveLocale.subscribe === 'function'
+      ? liveLocale.subscribe(listener)
+      : () => {}
+    return () => {
+      localeListeners.delete(listener)
+      unsubCurrent()
+    }
+  }
+  const localeAdapter = {
+    subscribe: subscribeLocale,
+    getSnapshot: () => liveLocale?.getSnapshot?.(),
+    getLocale: () => liveLocale?.getLocale?.(),
+  }
+
+  function NavSyncSentinel({ tabId, navigation, signal }) {
+    const navRev = typeof navigation?.revision === 'number' ? navigation.revision : 0
+    // Runs as the first sibling before BodyComponent so re-navigation revisions (e.g. rev 1 -> rev 2)
+    // land before any child useLayoutEffect/useEffect calls updateTab().
+    useLayoutEffect(() => {
+      if (!tabId) return
+      getWorkbenchGlobal()?.syncNativeTabNavigation?.(tabId, navigation, signal)
+    }, [tabId, navigation, navRev, signal])
+    return null
+  }
 
   function NativeTabBodyBridge(props) {
     const info = typeof props?.useTabInfo === 'function' ? props.useTabInfo() : undefined
@@ -322,11 +378,6 @@ export function registerNativeWorkbenchTab(ctx, descriptor) {
 
     useEffect(() => {
       if (!tab?.id) return
-      getWorkbenchGlobal()?.syncNativeTabNavigation?.(tab.id, navigation, tab.signal)
-    }, [tab?.id, navigation, navRev, tab?.signal])
-
-    useEffect(() => {
-      if (!tab?.id) return
       getWorkbenchGlobal()?.notifyNativeTabStateChange?.()
     }, [tab?.id, tab?.visible, navRev])
 
@@ -337,25 +388,28 @@ export function registerNativeWorkbenchTab(ctx, descriptor) {
       ...(sessionId !== undefined ? { sessionId } : {}),
     }
 
-    return createElement(BodyComponent, {
-      visible: tab?.visible !== false,
-      tab: {
-        id: tabId,
-        type: kind,
-        title: effectiveTitle,
-        ...(params?.path !== undefined ? { path: params.path } : {}),
-        ...(effectiveMeta !== undefined ? { meta: effectiveMeta } : {}),
-        ...(tab?.contentId !== undefined ? { contentId: tab.contentId } : {}),
+    return createElement(Fragment, null,
+      createElement(NavSyncSentinel, { tabId: tab?.id, navigation, signal: tab?.signal }),
+      createElement(BodyComponent, {
+        visible: tab?.visible !== false,
+        tab: {
+          id: tabId,
+          type: kind,
+          title: effectiveTitle,
+          ...(params?.path !== undefined ? { path: params.path } : {}),
+          ...(effectiveMeta !== undefined ? { meta: effectiveMeta } : {}),
+          ...(tab?.contentId !== undefined ? { contentId: tab.contentId } : {}),
+          ...(params?.extra !== undefined ? { extra: params.extra } : {}),
+        },
+        scope: effectiveScope,
         ...(params?.extra !== undefined ? { extra: params.extra } : {}),
-      },
-      scope: effectiveScope,
-      ...(params?.extra !== undefined ? { extra: params.extra } : {}),
-      ...(params !== undefined ? { params } : {}),
-      ...(sidebar !== undefined ? { sidebar } : {}),
-      ...(panel !== undefined ? { panel } : {}),
-      ...(navigation !== undefined ? { navigation } : {}),
-      onClose: () => { tab?.actions?.close?.() },
-    })
+        ...(params !== undefined ? { params } : {}),
+        ...(sidebar !== undefined ? { sidebar } : {}),
+        ...(panel !== undefined ? { panel } : {}),
+        ...(navigation !== undefined ? { navigation } : {}),
+        onClose: () => { tab?.actions?.close?.() },
+      }),
+    )
   }
 
   function NativeTabTitleBridge(props) {
@@ -363,7 +417,7 @@ export function registerNativeWorkbenchTab(ctx, descriptor) {
     const tab = info?.tab
     const params = isPlainObject(tab?.navigation?.params) ? tab.navigation.params : undefined
     const overlay = useTabOverlay(tab?.id)
-    useLocaleRevision(locale)
+    useLocaleRevision(localeAdapter)
     const title = resolveEffectiveTitle(descriptor.title, params, overlay, tab, kind)
     const icon = buildTabIcon(descriptor.icon)
     if (!icon) return title
@@ -375,10 +429,26 @@ export function registerNativeWorkbenchTab(ctx, descriptor) {
     if (typeof disposer === 'function') disposers.push(disposer)
   }
 
+  if (!liveLocale && typeof ctx.inject === 'function') {
+    track(ctx.inject(['locale'], (inner) => {
+      const nextLocale = getLocaleService(inner)
+      if (!nextLocale) return () => {}
+      liveLocale = nextLocale
+      const off = typeof nextLocale.subscribe === 'function'
+        ? nextLocale.subscribe(() => { for (const fn of localeListeners) fn() })
+        : () => {}
+      for (const fn of localeListeners) fn()
+      return () => {
+        off()
+        if (liveLocale === nextLocale) liveLocale = undefined
+      }
+    }))
+  }
+
   const definition = {
     id: implId,
     kind,
-    multiple: descriptor.single === false,
+    multiple: descriptor.multiple === true || descriptor.single === false,
     keepMounted: descriptor.keepMounted !== false,
     priority: 'extension',
     title: () => resolveNativeTabTitle(descriptor.title, undefined, kind),

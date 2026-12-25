@@ -26,6 +26,7 @@ export interface NativeWorkbenchTabDescriptor {
   order?: number;
   hidden?: boolean;
   single?: boolean;
+  multiple?: boolean;
   keepMounted?: boolean;
   guide?: readonly Record<string, unknown>[];
   component: (props: Record<string, unknown>) => unknown;

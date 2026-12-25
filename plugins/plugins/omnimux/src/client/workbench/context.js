@@ -13,6 +13,7 @@ import {
   currentSessionId,
   getWorkbenchService,
   getWorkbenchSidebarRight,
+  hostWindow,
   isSeedFilesTab,
   listNativeOpenTabs,
   listOpenTabs,
@@ -186,7 +187,7 @@ export function getUiContext() {
   const conversationCollapsed = Boolean(getConversationCollapsed())
   const overlayTitleOf = (id, fallback) => {
     try {
-      const overlay = typeof window !== 'undefined' ? window.__omnimuxWorkbench?.getTabOverlay?.(id) : undefined
+      const overlay = hostWindow()?.__omnimuxWorkbench?.getTabOverlay?.(id)
       return (typeof overlay?.title === 'string' && overlay.title.trim()) ? overlay.title : fallback
     } catch {
       return fallback
@@ -208,7 +209,9 @@ export function getUiContext() {
       : [describeOpenTab(nativeTab && { id: nativeTab.id, type: nativeTab.kind, title: overlayTitleOf(nativeTab.id, nativeTab.title) })].filter(Boolean))
     : listOpenTabs(state).map(describeOpenTab).filter(Boolean)
   const activeDesc = hasNative
-    ? (openedTabs.find((t) => t.id === nativeTab?.id || t.type === activeTab) || (activeTab ? describeOpenTab({ id: activeTab, type: activeTab }) : null))
+    ? (openedTabs.find((t) => nativeTab?.id && t.id === nativeTab.id)
+      || openedTabs.find((t) => t.type === activeTab)
+      || (activeTab ? describeOpenTab({ id: activeTab, type: activeTab }) : null))
     : (openedTabs.find((t) => t.id === activeTab) || (activeTab ? describeOpenTab({ id: activeTab, type: activeTab }) : null))
 
   let reason = 'ok'

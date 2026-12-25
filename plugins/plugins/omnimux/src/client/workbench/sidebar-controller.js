@@ -341,7 +341,10 @@ async function openNativeTabWithSeatRetry(sidebarRight, kind, params, { timeoutM
       return true
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error ?? '')
-      if (!SEAT_UNMOUNTED_RE.test(message)) throw error
+      if (!SEAT_UNMOUNTED_RE.test(message)) {
+        console.warn('[omnimux-workbench] native openTab failed', error)
+        return false
+      }
       if (Date.now() >= deadline || !canRetry()) {
         console.warn('[omnimux-workbench] native openTab timed out waiting for mounted session surface', error)
         return false
@@ -486,7 +489,10 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
     if (targetMode === WORKBENCH_FOCUS.gui) {
       beginProgrammatic()
       const doc = hostDocument()
-      if (!isHostRightSidebarFullscreen(doc) && !sidebarRight.isFullscreen?.() && timeoutMs > 0) {
+      if (typeof sidebarRight.enterFullscreen !== 'function'
+        && !isHostRightSidebarFullscreen(doc)
+        && !sidebarRight.isFullscreen?.()
+        && timeoutMs > 0) {
         await waitForFullscreenEnterControl(doc, Math.min(timeoutMs, 1000), canApplyPostCommitLayout)
         if (!canApplyPostCommitLayout()) return false
       }
@@ -753,7 +759,7 @@ const RETIRED_WORKBENCH_TAB_TYPES = Object.freeze([
  * @returns {number} 本次关闭的 Tab 数
  */
 export function sweepRetiredWorkbenchTabs(service) {
-  let closed = 0
+  let nativeClosed = 0
   const nativeSidebarRight = getWorkbenchSidebarRight()
   const current = currentSessionId()
   const nativeTabs = current ? listNativeOpenTabs(current, nativeSidebarRight) : null
@@ -762,15 +768,15 @@ export function sweepRetiredWorkbenchTabs(service) {
       if (!RETIRED_WORKBENCH_TAB_TYPES.includes(entry?.kind)) continue
       try {
         nativeSidebarRight.close(entry.tabId)
-        closed += 1
+        nativeClosed += 1
       } catch (error) {
         console.warn('[omnimux-workbench] 关闭原生下架 Tab 失败:', error)
       }
     }
   }
   if (!service || typeof service.getSnapshot !== 'function' || typeof service.closeTab !== 'function') {
-    if (closed > 0) notifyWorkbenchChange()
-    return closed
+    if (nativeClosed > 0) notifyWorkbenchChange()
+    return nativeClosed
   }
 
   let snapshot
@@ -778,12 +784,12 @@ export function sweepRetiredWorkbenchTabs(service) {
     snapshot = service.getSnapshot()
   } catch (error) {
     console.warn('[omnimux-workbench] 读取快照以收编下架 Tab 失败:', error)
-    return closed
+    return nativeClosed
   }
   // 快照尚未物化：等下一次状态变更，不要提前打标记，否则真出现时反而漏扫。
   if (!snapshot?.state) {
-    if (closed > 0) notifyWorkbenchChange()
-    return closed
+    if (nativeClosed > 0) notifyWorkbenchChange()
+    return nativeClosed
   }
 
   const sessionKey = typeof snapshot.sessionId === 'string' && snapshot.sessionId ? snapshot.sessionId : ''
@@ -792,11 +798,12 @@ export function sweepRetiredWorkbenchTabs(service) {
   }
   const swept = service.__omnimuxRetiredTabsSweptSessions
   if (swept.has(sessionKey)) {
-    if (closed > 0) notifyWorkbenchChange()
-    return closed
+    if (nativeClosed > 0) notifyWorkbenchChange()
+    return nativeClosed
   }
 
   const scope = sessionKey ? { sessionId: sessionKey } : undefined
+  let legacyClosed = 0
   let failed = 0
   for (const tab of listOpenTabs(snapshot.state)) {
     if (!RETIRED_WORKBENCH_TAB_TYPES.includes(tab?.type)) continue
@@ -807,7 +814,7 @@ export function sweepRetiredWorkbenchTabs(service) {
           console.warn('[omnimux-workbench] 关闭下架 Tab 的异步结果失败:', error)
         })
       }
-      closed += 1
+      legacyClosed += 1
     } catch (error) {
       failed += 1
       console.warn('[omnimux-workbench] 关闭下架 Tab 失败:', error)
@@ -816,9 +823,9 @@ export function sweepRetiredWorkbenchTabs(service) {
   // 只有「本次确实关掉了残留」才封盘。快照可能先于旧 Tab 恢复完成（首次物化时
   // 还没有），那一刻若就记下「已扫过」，之后同一会话补回的旧 Tab 就永远不再扫。
   // 关闭失败同理不封盘，让下一次状态变更继续尝试。
-  if (closed > 0 && failed === 0) swept.add(sessionKey)
-  if (closed > 0) notifyWorkbenchChange()
-  return closed
+  if (legacyClosed > 0 && failed === 0) swept.add(sessionKey)
+  if (nativeClosed + legacyClosed > 0) notifyWorkbenchChange()
+  return nativeClosed + legacyClosed
 }
 
 export function closeWorkbenchTab(tabId) {

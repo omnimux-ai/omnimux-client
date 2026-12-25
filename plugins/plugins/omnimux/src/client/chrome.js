@@ -3,7 +3,7 @@ import { ensureProductStageChrome } from './conversation-box.js'
 import { installStageGlobal } from './stage.js'
 import { installSidebarGlobal } from './sidebar-coordinator.js'
 import { installAuthGlobal } from './auth-gate.js'
-import { installWorkbenchGlobal, installWorkbenchLeftRailObserver, installSidebarActivation, installSplitConversationMin, hydrateConversationCollapsed, reconcileRightbarFromRatio, requestRailActivationSync } from './workbench.js'
+import { installWorkbenchGlobal, installWorkbenchLeftRailObserver, installSidebarActivation, installSplitConversationMin, hydrateConversationCollapsed, reconcileRightbarFromRatio, requestRailActivationSync, sweepRetiredWorkbenchTabs } from './workbench.js'
 import { notifyWorkbenchChange } from './workbench/event-bus.js'
 import { installChatToggle } from './chat-toggle.js'
 import { ensureConversationCollapseChrome } from './conversation-collapse.js'
@@ -175,12 +175,18 @@ export function installHubChrome(ctx) {
         const mounted = inner.sidebarRight?.mounted
         const initialMounted = mountedSessionId(inner.sidebarRight)
         recordMountedSessionId(initialMounted)
-        if (initialMounted) flushPendingNativeOpens(initialMounted, { sidebarRight: inner.sidebarRight })
+        if (initialMounted) {
+          sweepRetiredWorkbenchTabs(getWorkbenchService())
+          flushPendingNativeOpens(initialMounted, { sidebarRight: inner.sidebarRight })
+        }
         const unsubscribeMounted = typeof mounted?.subscribe === 'function'
           ? mounted.subscribe(() => {
               const nextMounted = mountedSessionId(inner.sidebarRight)
               recordMountedSessionId(nextMounted)
-              if (nextMounted) flushPendingNativeOpens(nextMounted, { sidebarRight: inner.sidebarRight })
+              if (nextMounted) {
+                sweepRetiredWorkbenchTabs(getWorkbenchService())
+                flushPendingNativeOpens(nextMounted, { sidebarRight: inner.sidebarRight })
+              }
               requestRailActivationSync()
               notifyWorkbenchChange()
               reconcileRightbarFromRatio(undefined, { doc: document })

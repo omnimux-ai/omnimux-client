@@ -43,3 +43,12 @@ OmniMux (`app/dsh-desktop-next`, DSH `0.3.0-rc.5`) already runs on DSH's native 
 - **AC-4**: Native Files, Markdown, Code, HTML sandbox preview, PDF/Image preview, Terminal, and migrated relative workspace link click work without errors.
 - **AC-5**: Copied legacy profile containing `dsh-better-sidebar` and persisted open OmniMux tabs upgrades cleanly (auto-backed-up, `dsh-better-sidebar` pruned for preinstalled/desktop-managed specs, user-installed npm specs preserved, existing OmniMux tabs render).
 - **AC-6**: Agent tools `workbench_get_active_view` and `workbench_open_tab` operate against real native `ui-sidebar-right`.
+
+## 回归验证
+
+### 原生全屏与阶段清理守卫、双栈异步注册竞态及重导航覆盖保护
+
+- 输入范围：Phase 1 双栈工作台启动与切换时序（`dataset.dshProductStage` 已置位打开 `gui` 模式原生页签、`betterSidebar` 在场时原生 `sidebarRightTabs` 延迟 60ms 注册、`mounted.subscribe` 先于 React 挂载会话 seat 抛出 `no session surface is mounted`、多实例 `openTabs` 切换、以及 `updateTab` 与 `syncFromNavigation` 跨修订执行顺序）。
+- 性质：阶段清理后仍可进入原生全屏且不抛 `querySelectorAll` 类型错误；双栈异步注册优先走原生后端；`flushPendingNativeOpens` 遇未挂载瞬态错误自动做有限退避重试；多实例 `activeDesc` 优先按 `tab.id` 匹配；`updateTab` 忽略空白标题并拒绝已 `abort` 页签的回写；新导航修订先于子组件 effect 同步。
+- 原回归：`plugins/plugins/omnimux/src/client/workbench.test.js`
+- 覆盖边界：已有 `workbench.test.js` 覆盖旧 `betterSidebar` 路径标题兜底与焦点/分栏回归（本次同步新增 `plugins/plugins/omnimux/src/client/workbench/native-dual-stack.test.js` 与 `plugins/packages/client-shared/test/native-tab-registry.test.mjs` 覆盖上述原生路径离线契约）；真实 DSH 宿主 React seat 挂载时机与 `useLayoutEffect` 兄弟节点顺序需在 Phase 2A–4 的隔离桌面 Dev 实测中复核。
