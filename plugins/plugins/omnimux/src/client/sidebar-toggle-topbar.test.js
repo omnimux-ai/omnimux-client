@@ -356,14 +356,12 @@ describe('computeChromeLayout tab pad (overlap, not collapsed boolean)', () => {
     const doc = setup(`<!doctype html><html><body>
       <div data-sidebar-right-session="s-1">
         <div id="unrelated" class="settings_panel"></div>
-        <div data-sidebar-right-panel="push" data-sidebar-right-open="true">
-          <div id="bottom" class="nArs4W_panel nArs4W_bottomPanel"></div>
-          <div id="hidden" class="nArs4W_panelHidden"></div>
-          <div id="workbench" class="nArs4W_panel" data-omnimux-workbench-panel>
-            <div class="nArs4W_panelBody">
-              <div class="nArs4W_workbench">
-                <div class="nArs4W_pane"><div class="nArs4W_tabBar"></div></div>
-              </div>
+        <div id="bottom" class="nArs4W_panel nArs4W_bottomPanel"></div>
+        <div id="hidden" class="nArs4W_panelHidden"></div>
+        <div id="workbench" class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true" data-omnimux-workbench-panel>
+          <div class="nArs4W_panelBody">
+            <div class="nArs4W_workbench">
+              <div class="nArs4W_pane"><div class="nArs4W_tabBar"></div></div>
             </div>
           </div>
         </div>
@@ -382,10 +380,8 @@ describe('computeChromeLayout tab pad (overlap, not collapsed boolean)', () => {
         <div class="sidebarCol_x"></div>
       </div>
       <div data-sidebar-right-session="s-1">
-        <div data-sidebar-right-panel="push" data-sidebar-right-open="true">
-          <div class="nArs4W_panel">
-            <div class="nArs4W_tabBar"></div>
-          </div>
+        <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true">
+          <div class="nArs4W_tabBar"></div>
         </div>
       </div>
     </body></html>`)
@@ -406,10 +402,8 @@ describe('computeChromeLayout tab pad (overlap, not collapsed boolean)', () => {
         <div class="sidebarCol_x"></div>
       </div>
       <div data-sidebar-right-session="s-1">
-        <div data-sidebar-right-panel="push" data-sidebar-right-open="true">
-          <div class="nArs4W_panel">
-            <div class="nArs4W_tabBar"></div>
-          </div>
+        <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true">
+          <div class="nArs4W_tabBar"></div>
         </div>
       </div>
     </body></html>`)
@@ -426,10 +420,8 @@ describe('computeChromeLayout tab pad (overlap, not collapsed boolean)', () => {
         <div class="sidebarCol_x"></div>
       </div>
       <div data-sidebar-right-session="s-1">
-        <div data-sidebar-right-panel="push" data-sidebar-right-open="true">
-          <div class="nArs4W_panel">
-            <div class="nArs4W_tabBar"></div>
-          </div>
+        <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true">
+          <div class="nArs4W_tabBar"></div>
         </div>
       </div>
     </body></html>`)
@@ -445,10 +437,8 @@ describe('computeChromeLayout tab pad (overlap, not collapsed boolean)', () => {
         <div class="sidebarCol_x"></div>
       </div>
       <div data-sidebar-right-session="s-1">
-        <div data-sidebar-right-panel="push" data-sidebar-right-open="true">
-          <div class="nArs4W_panel">
-            <div class="nArs4W_tabBar"></div>
-          </div>
+        <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true">
+          <div class="nArs4W_tabBar"></div>
         </div>
       </div>
     </body></html>`)
@@ -462,10 +452,8 @@ describe('computeChromeLayout tab pad (overlap, not collapsed boolean)', () => {
         <div class="sidebarCol_x"></div>
       </div>
       <div data-sidebar-right-session="s-1">
-        <div data-sidebar-right-panel="push" data-sidebar-right-open="true">
-          <div class="nArs4W_panel">
-            <div class="nArs4W_tabBar"></div>
-          </div>
+        <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true">
+          <div class="nArs4W_tabBar"></div>
         </div>
       </div>
     </body></html>`)
@@ -487,9 +475,10 @@ describe('topbar host layout', () => {
     if (mode) doc.body.setAttribute('data-dsh-desktop-mode', mode)
     if (platform) doc.body.setAttribute('data-dsh-desktop-platform', platform)
     const host = doc.createElement('div')
-    panel.setAttribute('data-sidebar-right-panel', 'push'); panel.setAttribute('data-sidebar-right-open', 'true')
     const panel = doc.createElement('div')
     panel.className = 'test_panel'
+    panel.setAttribute('data-sidebar-right-panel', 'push')
+    panel.setAttribute('data-sidebar-right-open', 'true')
     host.append(panel)
     doc.querySelector('[data-sidebar-right-session]').append(host)
     let panelLeft = 0
@@ -513,9 +502,10 @@ describe('topbar host layout', () => {
     if (mode) doc.body.setAttribute('data-dsh-desktop-mode', mode)
     if (platform) doc.body.setAttribute('data-dsh-desktop-platform', platform)
     const host = doc.createElement('div')
-    panel.setAttribute('data-sidebar-right-panel', 'push'); panel.setAttribute('data-sidebar-right-open', 'true')
     const panel = doc.createElement('div')
     panel.className = 'test_panel'
+    panel.setAttribute('data-sidebar-right-panel', 'push')
+    panel.setAttribute('data-sidebar-right-open', 'true')
     host.append(panel)
     doc.querySelector('[data-sidebar-right-session]').append(host)
     let panelLeft = 0
@@ -539,9 +529,10 @@ describe('topbar host layout', () => {
     if (mode) doc.body.setAttribute('data-dsh-desktop-mode', mode)
     if (platform) doc.body.setAttribute('data-dsh-desktop-platform', platform)
     const host = doc.createElement('div')
-    panel.setAttribute('data-sidebar-right-panel', 'push'); panel.setAttribute('data-sidebar-right-open', 'true')
     const panel = doc.createElement('div')
     panel.className = 'test_panel'
+    panel.setAttribute('data-sidebar-right-panel', 'push')
+    panel.setAttribute('data-sidebar-right-open', 'true')
     host.append(panel)
     doc.querySelector('[data-sidebar-right-session]').append(host)
     let panelLeft = 0
@@ -565,9 +556,10 @@ describe('topbar host layout', () => {
     if (mode) doc.body.setAttribute('data-dsh-desktop-mode', mode)
     if (platform) doc.body.setAttribute('data-dsh-desktop-platform', platform)
     const host = doc.createElement('div')
-    panel.setAttribute('data-sidebar-right-panel', 'push'); panel.setAttribute('data-sidebar-right-open', 'true')
     const panel = doc.createElement('div')
     panel.className = 'test_panel'
+    panel.setAttribute('data-sidebar-right-panel', 'push')
+    panel.setAttribute('data-sidebar-right-open', 'true')
     host.append(panel)
     doc.querySelector('[data-sidebar-right-session]').append(host)
     let panelLeft = 0
@@ -604,12 +596,10 @@ describe('right topbar tab clearance', () => {
     const doc = setup(`<!doctype html><html><body>
       <div data-sidebar-right-session="s-1">
         <div class="test_toggleCluster"></div>
-        <div data-sidebar-right-panel="push" data-sidebar-right-open="true">
-          <div class="test_panel">
-            <div><div id="left" class="test_tabBar"></div></div>
-            <div><div id="right" class="test_tabBar"></div></div>
-            <div><div id="lower" class="test_tabBar"></div></div>
-          </div>
+        <div class="test_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true">
+          <div><div id="left" class="test_tabBar"></div></div>
+          <div><div id="right" class="test_tabBar"></div></div>
+          <div><div id="lower" class="test_tabBar"></div></div>
         </div>
         <div class="test_bottomPanel"><div id="bottom" class="test_tabBar"></div></div>
       </div>
@@ -814,14 +804,12 @@ describe('chrome CSS contracts (conversation-box PRODUCT_STAGE_CHROME)', () => {
     const doc = setup(`<!doctype html><html data-omnimux-sidebar-toggle-topbar><head>
       <style>.nArs4W_tabBarPlus{width:22px;height:22px;border-radius:5px}</style>
     </head><body><div data-sidebar-right-session="s-1">
-      <div data-sidebar-right-panel="push" data-sidebar-right-open="true">
-        <div class="nArs4W_panel nArs4W_panelHidden"><div class="nArs4W_tabBar"><button id="hidden-plus" class="nArs4W_tabBarPlus"></button></div></div>
-        <div class="nArs4W_panel nArs4W_bottomPanel"><div class="nArs4W_tabBar"><button id="bottom-plus" class="nArs4W_tabBarPlus"></button></div></div>
-        <div class="nArs4W_panel" data-omnimux-workbench-panel>
-          <div class="nArs4W_panelBody"><div class="nArs4W_workbench"><div class="nArs4W_pane">
-            <div id="workbench-tabbar" class="nArs4W_tabBar"><span class="nArs4W_tabList"><button id="workbench-plus" class="nArs4W_tabBarPlus"><svg id="workbench-plus-icon"></svg></button></span></div>
-          </div></div></div>
-        </div>
+      <div class="nArs4W_panel nArs4W_panelHidden"><div class="nArs4W_tabBar"><button id="hidden-plus" class="nArs4W_tabBarPlus"></button></div></div>
+      <div class="nArs4W_panel nArs4W_bottomPanel"><div class="nArs4W_tabBar"><button id="bottom-plus" class="nArs4W_tabBarPlus"></button></div></div>
+      <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true" data-omnimux-workbench-panel>
+        <div class="nArs4W_panelBody"><div class="nArs4W_workbench"><div class="nArs4W_pane">
+          <div id="workbench-tabbar" class="nArs4W_tabBar"><span class="nArs4W_tabList"><button id="workbench-plus" class="nArs4W_tabBarPlus"><svg id="workbench-plus-icon"></svg></button></span></div>
+        </div></div></div>
       </div>
     </div></body></html>`)
     const style = doc.createElement('style')
@@ -2604,9 +2592,7 @@ describe('Nav-rail Chrome offsets and direct new-session trigger', () => {
     const doc = setup(`<!doctype html><html data-platform="darwin" data-omnimux-sidebar-toggle-topbar style="--omnimux-topbar-toggle-size:28px;--omnimux-topbar-toggle-top:10px;"><body>
       <div data-sidebar-right-session="s-1">
         <div class="nArs4W_toggleCluster" id="cluster"></div>
-        <div data-sidebar-right-panel="push" data-sidebar-right-open="true">
-          <div class="nArs4W_panel"><div id="wb-tabbar" class="nArs4W_tabBar"></div></div>
-        </div>
+        <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true"><div id="wb-tabbar" class="nArs4W_tabBar"></div></div>
       </div>
     </body></html>`)
     const style = doc.createElement('style')

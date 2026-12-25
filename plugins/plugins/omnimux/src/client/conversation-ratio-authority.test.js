@@ -74,7 +74,7 @@ function createHarness() {
       <main class="dshDesktopConversationSurface"></main>
       <aside class="dshDesktopRightbarSurface"></aside>
     </div>
-    <div class="tabBar_n" data-sidebar-right-session="s-ratio-1" data-sidebar-right-panel="push" data-sidebar-right-open="true"><div class="tabList_m"></div></div>
+    <div class="tabBar_n" data-sidebar-right-session="${SESSION_ID}" data-sidebar-right-panel="push" data-sidebar-right-open="true"><div class="tabList_m"></div></div>
   </body></html>`, { url: 'http://127.0.0.1/' })
   Object.defineProperty(dom.window, 'innerWidth', { value: VIEWPORT_PX, configurable: true })
 

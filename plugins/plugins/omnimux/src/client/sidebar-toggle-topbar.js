@@ -1620,7 +1620,7 @@ export function installSidebarToggleTopbar(doc = typeof document !== 'undefined'
         safeDom(() => root.style.removeProperty(k))
       }
     }
-    for (const bar of doc.querySelectorAll('[data-sidebar-right-panel] [class*="tabBar"]:not([class*="Plus"])')) {
+    for (const bar of doc.querySelectorAll('[data-sidebar-right-panel] [class*="tabBar"]:not([class*="Plus"]), [data-sidebar-right-session] [class*="tabBar"]:not([class*="Plus"])')) {
       bar.style.removeProperty('--omnimux-tabbar-pad-right')
     }
     const injected = doc.querySelector?.(`[${SIDEBAR_TOGGLE_TOPBAR_ATTR}="1"]`)
