@@ -266,7 +266,7 @@ function buildHarnessHtml() {
         slots: ctx.slots,
         configForms: { get: () => omnimuxController, whileServed: (_ns, fn) => (typeof fn === 'function' ? fn() : undefined) },
         effect: (effectFn, label) => { try { const r = effectFn(); return typeof r === 'function' ? r : (() => {}) } catch (e) { window.__qaErrors.push('effect[' + (label || '?') + ']:' + e.message); return () => {} } },
-        betterSidebar: { registerTab: () => () => {} },
+        sidebarRightTabs: { register: () => () => {} },
         layout: {}, sessions: {}, sidebarRight: {}, commandUi: {},
         loader: {}, modules: {}, uiConversation: {},
       };

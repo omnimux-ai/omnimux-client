@@ -1,23 +1,16 @@
 /**
- * Workbench Agent context 投影：把宿主快照统一投影为 viewport 信封。
- *
- * `getUiContext` 优先消费官方 sidebarRight 当前活动标签/展开读面；
- * 无该公开能力时才消费旧 SidebarSnapshot.state，不猜测原生导航参数。
+ * Workbench Agent context 投影：把 DSH 原生 `ui-sidebar-right` 读面统一投影为 viewport 信封。
  * `formatCompactContextBlock` 把信封压缩为 `<ui_context>` 文本块，
  * `view.extra.workspaceId` 始终保持纯逻辑 ID（拒绝路径形态）。
  */
 
 import { getConversationCollapsed } from '../conversation-collapse.js'
 import {
-  activeTabId,
+  activeNativeTab,
   currentSessionId,
-  getWorkbenchService,
   getWorkbenchSidebarRight,
   hostWindow,
-  isSeedFilesTab,
   listNativeOpenTabs,
-  listOpenTabs,
-  snapshotState,
 } from './host-adapter.js'
 import {
   WORKBENCH_TAB_TITLE_FALLBACKS,
@@ -138,10 +131,8 @@ export function resetWorkbenchContextContributors() {
 }
 
 /**
- * Normalize a better-sidebar tab into a stable descriptor for Agent context.
- * Native official tabs (Files editor, terminal, browser, …) use opaque ids
- * like `tab:5`; their human title lives on `tab.title` / `tab.type`.
- * @param {{ id?: string, type?: string, title?: string, path?: string }} tab
+ * Normalize a native right-sidebar tab into a stable descriptor for Agent context.
+ * @param {{ id?: string, type?: string, title?: string }} tab
  */
 export function describeOpenTab(tab) {
   if (!tab || typeof tab !== 'object') return null
@@ -153,23 +144,20 @@ export function describeOpenTab(tab) {
   const title = rawTitle || fallback || id
   const kind = isWorkbenchTab(id) || isWorkbenchTab(type)
     ? 'workbench'
-    : type === 'editor' || title === 'Files' || isSeedFilesTab(tab)
+    : type === 'editor' || type === 'files' || title === 'Files'
       ? 'files'
       : 'native'
   return { id, type, title, kind }
 }
 
 function readActiveSurface() {
-  const snap = getWorkbenchService()?.getSnapshot?.()
-  const state = snapshotState(snap)
   const native = getWorkbenchSidebarRight()
-  const hasNative = typeof native?.active === 'function' && typeof native?.isExpanded === 'function'
   const current = currentSessionId()
-  const nativeTab = hasNative && current ? native.active() : null
-  const tabId = hasNative ? nativeTab?.kind : activeTabId(state)
-  const panelOpen = hasNative ? Boolean(current && nativeTab && native.isExpanded()) : Boolean(state?.panelOpen)
-  const sessionId = current || (!hasNative && snap?.sessionId) || 'default'
-  return { state, hasNative, nativeTab, tabId, panelOpen, sessionId }
+  const nativeTab = current ? activeNativeTab(native) : null
+  const tabId = nativeTab?.kind
+  const panelOpen = Boolean(current && nativeTab && typeof native?.isExpanded === 'function' && native.isExpanded())
+  const sessionId = current || 'default'
+  return { nativeTab, tabId, panelOpen, sessionId }
 }
 
 /** Read the official active Tab without calling domain contributors. */
@@ -182,7 +170,7 @@ export function getActiveSurface() {
  * @returns {import('../../workbench/contract.js').WorkbenchEnvelope}
  */
 export function getUiContext() {
-  const { state, hasNative, nativeTab, sessionId, tabId: activeTab, panelOpen } = readActiveSurface()
+  const { nativeTab, sessionId, tabId: activeTab, panelOpen } = readActiveSurface()
   const focus = getWorkbenchFocus()
   const conversationCollapsed = Boolean(getConversationCollapsed())
   const overlayTitleOf = (id, fallback) => {
@@ -193,26 +181,22 @@ export function getUiContext() {
       return fallback
     }
   }
-  const nativeList = hasNative ? listNativeOpenTabs(sessionId) : null
-  const openedTabs = hasNative
-    ? (Array.isArray(nativeList) && nativeList.length > 0
-      ? nativeList.map((entry) => describeOpenTab({
-          id: entry.tabId,
-          type: entry.kind,
-          title: overlayTitleOf(
-            entry.tabId,
-            nativeTab?.id === entry.tabId
-              ? nativeTab?.title
-              : (WORKBENCH_TAB_TITLE_FALLBACKS[entry.kind] || entry.kind),
-          ),
-        })).filter(Boolean)
-      : [describeOpenTab(nativeTab && { id: nativeTab.id, type: nativeTab.kind, title: overlayTitleOf(nativeTab.id, nativeTab.title) })].filter(Boolean))
-    : listOpenTabs(state).map(describeOpenTab).filter(Boolean)
-  const activeDesc = hasNative
-    ? (openedTabs.find((t) => nativeTab?.id && t.id === nativeTab.id)
-      || openedTabs.find((t) => t.type === activeTab)
-      || (activeTab ? describeOpenTab({ id: activeTab, type: activeTab }) : null))
-    : (openedTabs.find((t) => t.id === activeTab) || (activeTab ? describeOpenTab({ id: activeTab, type: activeTab }) : null))
+  const nativeList = listNativeOpenTabs(sessionId)
+  const openedTabs = Array.isArray(nativeList) && nativeList.length > 0
+    ? nativeList.map((entry) => describeOpenTab({
+        id: entry.tabId,
+        type: entry.kind,
+        title: overlayTitleOf(
+          entry.tabId,
+          nativeTab?.id === entry.tabId
+            ? nativeTab?.title
+            : (WORKBENCH_TAB_TITLE_FALLBACKS[entry.kind] || entry.kind),
+        ),
+      })).filter(Boolean)
+    : [describeOpenTab(nativeTab && { id: nativeTab.id, type: nativeTab.kind, title: overlayTitleOf(nativeTab.id, nativeTab.title) })].filter(Boolean)
+  const activeDesc = openedTabs.find((t) => nativeTab?.id && t.id === nativeTab.id)
+    || openedTabs.find((t) => t.type === activeTab)
+    || (activeTab ? describeOpenTab({ id: activeTab, type: activeTab }) : null)
 
   let reason = 'ok'
   let view = null
@@ -290,7 +274,7 @@ export function getUiContext() {
     sessionId,
     surface: {
       tabId: activeTab || null,
-      ...(hasNative ? { instanceId: nativeTab?.id || null } : {}),
+      instanceId: nativeTab?.id || null,
       title: activeDesc?.title || (activeTab && WORKBENCH_TAB_TITLE_FALLBACKS[activeTab]) || activeTab || null,
       type: activeDesc?.type || activeTab || null,
       kind: activeDesc?.kind || (activeTab ? 'workbench' : null),

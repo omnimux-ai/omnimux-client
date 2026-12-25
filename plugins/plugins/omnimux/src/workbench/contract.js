@@ -36,11 +36,12 @@ export const WORKBENCH_FOCUS = Object.freeze({
 export const VIEWPORT_STALE_THRESHOLD_MS = 3000
 
 /**
- * 官方 better-sidebar 快照（当前 pin 的唯一合法形状）。
- * 不允许 `snap.state || snap` 式兼容猜测：没有 `.state` 即视为无状态。
+ * 右侧工作台快照（原生 `ui-sidebar-right` 视图）。
  * @typedef {object} SidebarSnapshot
  * @property {string} [sessionId]
- * @property {object} [state] better-sidebar 布局状态（splits / width / panelOpen …）
+ * @property {object | null} [activeTab] 当前激活的原生页签
+ * @property {boolean} [panelOpen] 右侧栏是否展开
+ * @property {Array<object>} [openTabs] 当前会话已打开的原生页签清单
  */
 
 /**

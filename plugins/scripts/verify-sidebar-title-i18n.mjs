@@ -112,12 +112,6 @@ h2 { font-size:13px; color:#888; font-weight:500; margin:0 0 8px; }
 <script>
 window.__registeredTabs = []
 window.__ctxErrors = []
-const stubSidebar = {
-  registerTab(def) {
-    window.__registeredTabs.push(def)
-    return () => {}
-  },
-}
 const stubSidebarRightTabs = {
   register(def) {
     window.__registeredTabs.push({ id: def.kind, title: def.title, native: true, implId: def.id })
@@ -135,14 +129,12 @@ function makeCtx(zhDict) {
     effect(fn) { try { fn() } catch (e) { window.__ctxErrors.push(String(e && e.stack || e)) } return () => {} },
     inject(deps, cb) {
       const scope = {
-        betterSidebar: stubSidebar,
         sidebarRightTabs: stubSidebarRightTabs,
         slots: stubSlots,
         sessions: {},
         uiConversation: {},
         locale: ctx.locale,
         get: (name) => {
-          if (name === 'betterSidebar') return stubSidebar
           if (name === 'sidebarRightTabs') return stubSidebarRightTabs
           if (name === 'slots') return stubSlots
           return undefined
@@ -150,7 +142,7 @@ function makeCtx(zhDict) {
         inject: ctx.inject.bind(ctx),
         effect: ctx.effect.bind(ctx),
       }
-      if (deps.includes('betterSidebar') || deps.includes('sidebarRightTabs')) cb(scope)
+      if (deps.includes('sidebarRightTabs')) cb(scope)
     },
     slots: stubSlots,
     sidebarRightTabs: stubSidebarRightTabs,

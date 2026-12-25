@@ -7,7 +7,9 @@
  */
 
 import { getConversationCollapsed } from '../conversation-collapse.js'
-import { activeTabId, liveSnapshot } from './host-adapter.js'
+import { activeNativeTab, currentSessionId, getWorkbenchSidebarRight, hostDocument } from './host-adapter.js'
+import { readCurrentRightbarState } from './current-panel.js'
+import { isHostRightSidebarFullscreen } from './host-fullscreen.js'
 import { nearPx, workbenchGuiWidthPx } from './geometry.js'
 import {
   WORKBENCH_FOCUS,
@@ -28,34 +30,48 @@ export {
 } from './focus-store.js'
 
 /**
- * Infer the current focus from live panel geometry. Chat = collapsed panel
- * (conversation still mounted). GUI = panel ≈ viewport − left rail. Else split.
+ * Infer the current focus from native panel state (or explicit geometry object in unit tests).
+ * Chat = collapsed panel. GUI = fullscreen or panel ≈ viewport − left rail. Else split.
  */
 export function inferWorkbenchFocus(state, env = {}) {
-  if (!state || state.panelOpen === false) return WORKBENCH_FOCUS.chat
-  if (typeof state.width === 'number' && nearPx(state.width, workbenchGuiWidthPx(state, env))) {
-    return WORKBENCH_FOCUS.gui
+  if (state !== undefined) {
+    if (!state || state.panelOpen === false) return WORKBENCH_FOCUS.chat
+    if (state.fullscreen === true) return WORKBENCH_FOCUS.gui
+    if (typeof state.width === 'number' && nearPx(state.width, workbenchGuiWidthPx(state, env))) {
+      return WORKBENCH_FOCUS.gui
+    }
+    return WORKBENCH_FOCUS.split
   }
-  return WORKBENCH_FOCUS.split
+  const sidebarRight = getWorkbenchSidebarRight()
+  const doc = env?.doc || hostDocument()
+  const hasNative = typeof sidebarRight?.isExpanded === 'function'
+  const panelOpen = hasNative ? Boolean(sidebarRight.isExpanded()) : readCurrentRightbarState(doc).open
+  if (!panelOpen) return WORKBENCH_FOCUS.chat
+  const isFs = Boolean(sidebarRight?.isFullscreen?.() || isHostRightSidebarFullscreen(doc))
+  return isFs ? WORKBENCH_FOCUS.gui : WORKBENCH_FOCUS.split
 }
 
 export function getWorkbenchFocus(env = {}) {
-  const snapshot = liveSnapshot()
-  const state = snapshot?.state
-  if (!state || state.panelOpen === false) return WORKBENCH_FOCUS.chat
-  const inferred = inferWorkbenchFocus(state, env)
-  const tabId = activeTabId(state)
-  const record = focusRecordForTab(snapshot?.sessionId, tabId)
+  const sidebarRight = getWorkbenchSidebarRight()
+  const doc = env?.doc || hostDocument()
+  const hasNative = typeof sidebarRight?.isExpanded === 'function'
+  const nativeState = readCurrentRightbarState(doc)
+  const panelOpen = hasNative ? Boolean(sidebarRight.isExpanded()) : nativeState.open
+  if (!panelOpen) return WORKBENCH_FOCUS.chat
 
-  // Preserve explicit gui intent while the panel is open. A width sized for the
-  // collapsed ~56px rail is farther than NEAR from the expanded-rail gui target;
-  // rewriting record.mode to split here makes syncWorkbenchGuiWidth no-op and
-  // leaves the right panel covering the session list (#356).
-  if (record.mode === WORKBENCH_FOCUS.gui && state?.panelOpen !== false) {
+  const sessionId = currentSessionId()
+  const tabId = activeNativeTab(sidebarRight)?.kind
+  const record = focusRecordForTab(sessionId, tabId)
+  const inferred = (sidebarRight?.isFullscreen?.() || nativeState.fullscreen || isHostRightSidebarFullscreen(doc))
+    ? WORKBENCH_FOCUS.gui
+    : WORKBENCH_FOCUS.split
+
+  // Preserve explicit gui intent while the panel is open (#356).
+  if (record.mode === WORKBENCH_FOCUS.gui) {
     return WORKBENCH_FOCUS.gui
   }
   // Sticky middle-collapse also reports as gui while the right panel is open (#372).
-  if (getConversationCollapsed() && state?.panelOpen !== false) {
+  if (getConversationCollapsed()) {
     return WORKBENCH_FOCUS.gui
   }
   record.mode = inferred

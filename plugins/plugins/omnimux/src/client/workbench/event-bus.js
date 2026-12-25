@@ -1,13 +1,10 @@
 /**
- * Workbench Event Bus & Store Attachment.
- * Manages listeners, notifications, store reference counts, and host state subscriptions.
+ * Workbench Event Bus.
+ * Manages listeners and workbench change notifications.
  */
 
 /** @type {Set<() => void>} */
 const listeners = new Set()
-
-/** @type {WeakMap<object, number>} */
-const attachCounts = new WeakMap()
 
 /**
  * Emit change event to all registered workbench listeners.
@@ -40,32 +37,4 @@ export function subscribeWorkbench(listener) {
  */
 export function resetWorkbenchListeners() {
   listeners.clear()
-}
-
-/**
- * Track store attachment count.
- * @param {object} store
- * @returns {number} incremented count
- */
-export function incrementAttachCount(store) {
-  if (!store) return 0
-  const next = (attachCounts.get(store) || 0) + 1
-  attachCounts.set(store, next)
-  return next
-}
-
-/**
- * Decrement store attachment count.
- * @param {object} store
- * @returns {number} remaining count
- */
-export function decrementAttachCount(store) {
-  if (!store) return 0
-  const remaining = Math.max(0, (attachCounts.get(store) || 1) - 1)
-  if (remaining === 0) {
-    attachCounts.delete(store)
-  } else {
-    attachCounts.set(store, remaining)
-  }
-  return remaining
 }

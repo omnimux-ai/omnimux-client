@@ -27,7 +27,7 @@ import {
   uninstallSplitConversationMin,
   resetSplitReconciliationForTests,
 } from './workbench/split-layout.js'
-import { bindWorkbenchDeps, resetWorkbenchHostAdapter, setAttachedStore } from './workbench/host-adapter.js'
+import { bindWorkbenchDeps, resetWorkbenchHostAdapter } from './workbench/host-adapter.js'
 import {
   WORKBENCH_FOCUS,
   focusRecordForTab,
@@ -74,7 +74,7 @@ function createHarness() {
       <main class="dshDesktopConversationSurface"></main>
       <aside class="dshDesktopRightbarSurface"></aside>
     </div>
-    <div class="tabBar_n" data-dsh-better-sidebar><div class="tabList_m"></div></div>
+    <div class="tabBar_n" data-sidebar-right-session="s-ratio-1" data-sidebar-right-panel="push" data-sidebar-right-open="true"><div class="tabList_m"></div></div>
   </body></html>`, { url: 'http://127.0.0.1/' })
   Object.defineProperty(dom.window, 'innerWidth', { value: VIEWPORT_PX, configurable: true })
 
@@ -144,13 +144,14 @@ function countConversationWrites(doc) {
  * 工作台时也不该落盘」这条反向守卫，而不是本用例要证明的结算语义。
  */
 function armThreeColumnState() {
-  const state = {
-    panelOpen: true,
-    width: 800,
-    activePane: 'pane-main',
-    splits: { kind: 'leaf', id: 'pane-main', tabs: [{ id: TAB_ID }] },
-  }
-  setAttachedStore({ getSnapshot: () => ({ sessionId: SESSION_ID, state }) })
+  bindWorkbenchDeps({
+    sidebarRight: {
+      mounted: { getSnapshot: () => SESSION_ID, subscribe: () => () => {} },
+      active: () => ({ id: TAB_ID, kind: TAB_ID }),
+      isExpanded: () => true,
+      isFullscreen: () => false,
+    },
+  })
   focusRecordForTab(SESSION_ID, TAB_ID).mode = WORKBENCH_FOCUS.split
 }
 

@@ -74,24 +74,6 @@ export async function captureStageContract(root, stage) {
     reduce(fn) { states.set(sessionId, fn(state())); emit() },
     subscribe(listener) { stateListeners.add(listener); return () => stateListeners.delete(listener) },
   }
-  const sidebar = {
-    getSnapshot: () => ({ sessionId, state: state() }),
-    subscribeState: store.subscribe,
-    registerTab(tab) { tabs.set(tab.id, tab); return () => tabs.delete(tab.id) },
-    getTab: (id) => tabs.get(id),
-    openTab(tab) {
-      store.reduce((s) => ({ ...s, panelOpen: true, splits: {
-        ...s.splits, active: tab.id,
-        tabs: [...s.splits.tabs.filter((t) => t.id !== tab.id), tab],
-      } }))
-    },
-    closeTab(id) {
-      store.reduce((s) => {
-        const remaining = s.splits.tabs.filter((tab) => tab.id !== id)
-        return { ...s, splits: { ...s.splits, tabs: remaining, active: remaining.at(-1)?.id } }
-      })
-    },
-  }
   const sidebarRightTabs = {
     register(def) {
       const key = def.kind || def.id
@@ -164,7 +146,6 @@ export async function captureStageContract(root, stage) {
     },
   }
   const ctx = {
-    betterSidebar: sidebar,
     sidebarRight,
     sidebarRightTabs,
     get: (name) => ctx[name],
@@ -231,16 +212,15 @@ export async function captureStageContract(root, stage) {
     alias: localUiPackages,
   })).outputFiles[0].text
   const evaluate = (code) => {
-    win.module = { exports: {} }
-    win.eval(code)
-    return win.module.exports
+    const mod = { exports: {} }
+    win.eval(`(function(module, exports, require) {\n${code}\n})`)(mod, mod.exports, win.require)
+    return mod.exports
   }
   try {
     kitStage = evaluate(await compile('packages/dsh-ui-kit/src/stage/createSidebarEntry.ts'))
     const wb = evaluate(await compile('plugins/omnimux/src/client/workbench.js'))
     const api = wb.installWorkbenchGlobal(win)
     api.bind(ctx)
-    api.attachStore(store, { sessionId })
     disposers.push(wb.installSidebarActivation({ document: win.document }))
     const settle = async () => {
       for (let i = 0; i < 12; i++) await Promise.resolve()
@@ -390,24 +370,14 @@ export async function captureStageContract(root, stage) {
     assert.equal(state().splits.tabs.filter((tab) => tab.id === tabId).length, 1, `${plugin}: sidebar navigation must not duplicate its Tab`)
     for (const mode of ['split', 'gui']) {
       api.setFocus(mode)
-      if (mode === 'split') {
-        const defaultWidth = state().width
-        store.reduce((s) => ({ ...s, width: 480 }))
-        assert.equal(state().width, 480, `${plugin}: custom split width must be legal`)
-        assert.notEqual(state().width, defaultWidth, `${plugin}: split restoration must test a non-default width`)
-      }
-      const width = state().width
       api.closePanel()
       await settle()
       assert.equal(api.getFocus(), 'chat')
-      api.detachStore(store)
-      api.attachStore(store)
-      assert.equal(state().panelOpen, false, `${plugin}: attaching a closed session must not reopen it`)
+      assert.equal(state().panelOpen, false, `${plugin}: closing must leave the session panel closed`)
       // Ordinary opens restore the current tab's remembered split/gui preference.
       assert.equal(await api.open({ tabId }), true, `${plugin}: ordinary reopen must succeed`)
       await settle()
       assert.equal(api.getFocus(), mode, `${plugin}: reopen must preserve ${mode} preference`)
-      assert.equal(state().width, width, `${plugin}: reopen must preserve ${mode} width`)
     }
     const box = adapter.readBox()
     for (const key of ['top', 'left', 'width', 'height']) assert.ok(Number.isFinite(box[key]), `${plugin}: invalid readBox.${key}`)
@@ -425,11 +395,8 @@ export async function captureStageContract(root, stage) {
     await settle()
     assert.equal(adapter.getSnapshot(), false, `${plugin}: active Tab leaked across sessions`)
     assert.equal(sidebarRight.active(), null, `${plugin}: official current Tab leaked across sessions`)
-    // UI Context Envelope 的 sessionId 由 hub 读模块级 deps 投影，实测在「插件包
-    // 求值 + apply」之后会与夹具自己的服务绑定脱节（deps 仍指向夹具服务，读数却
-    // 退化成 default）。夹具因此断言自己控制的真源：侧栏服务快照与当前会话的
-    // split 树；Envelope 的会话语义由 hub 自身单测（workbench-context.test.js）覆盖。
-    assert.equal(sidebar.getSnapshot().sessionId, sessionId, `${plugin}: sidebar service must follow the session`)
+    assert.equal(sidebarRight.mounted.getSnapshot(), sessionId, `${plugin}: sidebarRight service must follow the session`)
+    assert.equal(api.getSnapshot()?.sessionId, sessionId, `${plugin}: workbench snapshot must follow the session`)
     assert.deepEqual(state().splits.tabs, [], `${plugin}: viewport leaked across sessions`)
     sessionId = 'qa-session-a'
     emit()

@@ -29,7 +29,7 @@ test('injection effects run immediately and withdrawal leaves root and sibling e
   });
   assert.equal(window.__worktreeQaState.ready, true);
   let inner;
-  const withdraw = ctx.inject(['betterSidebar'], (scope) => {
+  const withdraw = ctx.inject(['sidebarRight'], (scope) => {
     inner = scope;
     scope.effect(() => { calls.push('first+'); return () => calls.push('first-'); });
     scope.effect(() => { calls.push('second+'); return () => calls.push('second-'); });
@@ -52,13 +52,13 @@ test('manual effect release is idempotent and reinjection has a fresh independen
   const { ctx, dispose } = runner();
   const calls = [];
   let release;
-  const withdraw = ctx.inject(['betterSidebar'], (scope) => {
+  const withdraw = ctx.inject(['sidebarRight'], (scope) => {
     release = scope.effect(() => () => calls.push('old'));
   });
   release();
   release();
   withdraw();
-  const withdrawNew = ctx.inject(['betterSidebar'], (scope) => {
+  const withdrawNew = ctx.inject(['sidebarRight'], (scope) => {
     scope.effect(() => () => calls.push('new'));
   });
   withdraw();

@@ -1,13 +1,10 @@
 /**
  * Injects a chat expand/collapse toggle button at the first position of the
- * better-sidebar toggleCluster ([data-dsh-toggle-cluster]).
+ * right-sidebar toggleCluster ([data-dsh-toggle-cluster]).
  *
  * Click behavior (#372): toggles independent `conversationCollapsed`.
- * No longer uses setFocus(gui) alone to "hide" chat by stretching the right
- * panel — that re-coupled middle visibility to left-rail width.
  */
 
-import { activeTabId } from './workbench/host-adapter.js'
 import { isWorkbenchTab } from './workbench/focus-state.js'
 import {
   getConversationCollapsed,
@@ -60,9 +57,8 @@ export function syncChatToggleState(btn) {
   const api = getWorkbenchApi()
   if (!api) return
   const snapshot = api.getSnapshot?.()
-  const state = snapshot?.state
-  const panelOpen = state?.panelOpen === true
-  const activeTab = api.getActiveTab?.() || activeTabId(state)
+  const panelOpen = snapshot?.panelOpen === true
+  const activeTab = api.getActiveTab?.() || snapshot?.activeTab?.kind || snapshot?.activeTab?.id
   const isWorkbench = isWorkbenchTab(activeTab)
 
   // Only show if panel is open and the active tab is a registered workbench occupant

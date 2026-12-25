@@ -275,12 +275,10 @@ export function findVisibleWorkbenchPanel(doc) {
     }
   })()
   const nodes = doc.querySelectorAll(
-    '[data-dsh-better-sidebar] [data-dsh-panel-host] > [class*="_panel"]',
+    '[data-sidebar-right-panel][data-sidebar-right-open], [data-sidebar-right-panel="fullscreen"]',
   )
   for (const el of nodes) {
     const cls = typeof el.className === 'string' ? el.className : String(el.className || '')
-    // Official right panel class fragment is `_panel` (CSS-module hashed).
-    if (!/(^|[\s_])panel($|[\s_])/i.test(cls)) continue
     if (/panelHidden|bottomPanel|panelResize|panelBody|panelHost/i.test(cls)) continue
     const visible = safeDom(() => {
       const box = el.getBoundingClientRect?.()
@@ -313,7 +311,7 @@ export function isTopbarElementVisible(el, doc) {
   const top = Number(rect.top) || 0
   const width = Number(rect.width) || 0
   const height = Number(rect.height) || 0
-  // 零尺寸一律不可见：实测 `[data-dsh-better-sidebar]` 是 0 高 portal 宿主
+  // 零尺寸容器一律不可见
   if (width <= 0 || height <= 0) return false
   const vw = Number(win?.innerWidth) || 0
   const vh = Number(win?.innerHeight) || 0

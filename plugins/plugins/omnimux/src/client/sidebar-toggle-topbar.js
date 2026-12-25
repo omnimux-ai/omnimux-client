@@ -458,7 +458,7 @@ export function findTopbarAnchor(doc, options = {}) {
   // 1) 可见 workbench panel 的 tabBar；
   // 2) 可见 sidebarCol 内的 topStrip（真实壳里左侧可见侧栏的顶栏）；
   // 3) 可见 topStrip / logoRow；
-  // 4) null。`[data-dsh-better-sidebar]` 实测是 0 高 portal 宿主，不能当锚点。
+  // 4) null。不把 0 高 portal 宿主当作锚点。
   const panel = findVisibleWorkbenchPanel(doc)
   if (panel) {
     const bar = panel.querySelector('[class*="tabBar"]:not([class*="Plus"])')
@@ -1311,7 +1311,7 @@ export function installSidebarToggleTopbar(doc = typeof document !== 'undefined'
    * 自愈链只等有限时间；外壳若在 `#root` 里晚一步插入 tabBar / better-sidebar，
    * 用一次性过滤观察立刻接住，绑到即断开，不留全树观察。
    */
-  const TOPBAR_ANCHOR_APPEAR_SELECTOR = '[data-dsh-better-sidebar], [class*="tabBar"], [class*="topStrip"], [class*="logoRow"]'
+  const TOPBAR_ANCHOR_APPEAR_SELECTOR = '[data-sidebar-right-panel], [data-sidebar-right-session], [class*="tabBar"], [class*="topStrip"], [class*="logoRow"]'
   /** @type {MutationObserver | null} */
   let anchorWatchObserver = null
   /** @type {Element | null} */
@@ -1360,7 +1360,7 @@ export function installSidebarToggleTopbar(doc = typeof document !== 'undefined'
    * 内容，回调只在「外壳节点增删」时同步，避免正文流式渲染每帧重跑一次注入
    * （ensure 幂等，但几何读取代价高）。
    */
-  const TOPBAR_CHROME_SELECTOR = '[data-dsh-better-sidebar], [class*="tabBar"], [class*="topStrip"], [class*="logoRow"], [class*="toggleCluster"], [data-dsh-toggle-cluster], [data-omnimux-sidebar-toggle-topbar], [data-omnimux-topbar-new-session]'
+  const TOPBAR_CHROME_SELECTOR = '[data-sidebar-right-panel], [data-sidebar-right-session], [class*="tabBar"], [class*="topStrip"], [class*="logoRow"], [class*="toggleCluster"], [data-dsh-toggle-cluster], [data-omnimux-sidebar-toggle-topbar], [data-omnimux-topbar-new-session]'
   const isTopbarChromeMutation = (records) => {
     for (const record of records) {
       for (const node of [...record.addedNodes, ...record.removedNodes]) {
@@ -1402,7 +1402,7 @@ export function installSidebarToggleTopbar(doc = typeof document !== 'undefined'
     // 被整体替换时仍能收到信号并重注入。注入仍走 findTopbarAnchor() 的叶子，
     // 观察目标与注入目标分开。
     const leaf = findTopbarAnchor(doc)
-    const anchor = doc.querySelector('[data-dsh-better-sidebar]')
+    const anchor = doc.querySelector('[data-sidebar-right-session], [data-sidebar-right-panel]')
       || findSidebarColumn(doc)
       || (leaf && leaf.parentElement)
       || leaf
@@ -1620,7 +1620,7 @@ export function installSidebarToggleTopbar(doc = typeof document !== 'undefined'
         safeDom(() => root.style.removeProperty(k))
       }
     }
-    for (const bar of doc.querySelectorAll('[data-dsh-better-sidebar] [class*="tabBar"]:not([class*="Plus"])')) {
+    for (const bar of doc.querySelectorAll('[data-sidebar-right-panel] [class*="tabBar"]:not([class*="Plus"])')) {
       bar.style.removeProperty('--omnimux-tabbar-pad-right')
     }
     const injected = doc.querySelector?.(`[${SIDEBAR_TOGGLE_TOPBAR_ATTR}="1"]`)

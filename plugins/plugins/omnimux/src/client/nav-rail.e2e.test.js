@@ -1231,7 +1231,7 @@ window.cancelAnimationFrame = (id) => clearTimeout(id);
     )
     .replace(
       '</div>\n<script>',
-      `<div data-dsh-better-sidebar style="position:fixed;top:0;right:0;width:400px;"><div data-dsh-panel-host="true"><div class="nArs4W_panel"><div id="wb-tabbar" class="nArs4W_tabBar"><span class="nArs4W_tabList"></span></div></div></div></div>\n</div>\n<script>`,
+      `<div data-sidebar-right-session="s-1" style="position:fixed;top:0;right:0;width:400px;"><div data-sidebar-right-panel="push" data-sidebar-right-open="true" class="nArs4W_panel"><div id="wb-tabbar" class="nArs4W_tabBar"><span class="nArs4W_tabList"></span></div></div></div>\n</div>\n<script>`,
     )
 
   const metrics = runStyleDomProbe({

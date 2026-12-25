@@ -18,7 +18,6 @@ import { persistChatRatioNow, schedulePersistChatRatio } from './workspace-layou
 import {
   hostDocument,
   hostWindow,
-  liveSnapshot,
   resolveWorkbenchLayoutHandle,
 } from './host-adapter.js'
 import {
@@ -47,15 +46,11 @@ import {
   WORKBENCH_SPLIT_MIN_CSS,
   WORKBENCH_SPLIT_MIN_STYLE_ID,
   clampLiveSplitDom,
-  clampStoreOnPointerUp,
   ensureSplitMinChrome,
   syncSplitMaxCssVar,
   tagWorkbenchPanel,
-  wrapStoreReduce,
 } from './split-min-chrome.js'
 import {
-  applyDefaultWidth,
-  persistClampedSplitWidth,
   resetWorkbenchWidthMemory,
   setWorkbenchFocus,
 } from './split-focus-width.js'
@@ -63,16 +58,12 @@ import {
 export {
   WORKBENCH_SPLIT_MIN_CSS,
   WORKBENCH_SPLIT_MIN_STYLE_ID,
-  applyDefaultWidth,
   clampLiveSplitDom,
-  clampStoreOnPointerUp,
   ensureSplitMinChrome,
-  persistClampedSplitWidth,
   resetWorkbenchWidthMemory,
   setWorkbenchFocus,
   syncSplitMaxCssVar,
   tagWorkbenchPanel,
-  wrapStoreReduce,
 }
 
 let splitMinDoc = null
@@ -149,11 +140,10 @@ function isSplitLayoutActive(doc, state, env = {}) {
   }
   const nativeRightbar = readCurrentRightbarState(doc)
   if (nativeRightbar.panel) {
-    return isNativeRightbarSplitOpen(doc, snapshot)
+    return isNativeRightbarSplitOpen(doc, snapshot) && (state === undefined || splitConversationMinApplies(state, env))
   }
-  const resolved = state === undefined ? readAttachedStateSafely() : state
-  if (resolved !== undefined) {
-    return splitConversationMinApplies(resolved, env)
+  if (state !== undefined) {
+    return splitConversationMinApplies(state, env)
   }
   return Boolean(snapshot && isNativeRightbarSplitOpen(doc, snapshot))
 }
@@ -161,10 +151,6 @@ function isSplitLayoutActive(doc, state, env = {}) {
 export function reconcileRightbarFromRatio(state, env = {}) {
   const doc = env.doc || hostDocument()
   if (!doc) return 'skipped'
-  // 拖拽期判据必须与外壳同源（INV-16）。`isWorkbenchPanelDragging` 只看**已解析的工作台面板**
-  // 上的 `[data-dragging]`，而外壳右分隔线拖拽把标记打在 frame / 手柄上——只用它会漏判，
-  // 于是在指针拖拽进行中写 `panels.rightbar`，与指针抢同一根轨道（H-2）。
-  // 两者取并集：任一为真即不写（保守方向是「不写」，代价只是下一帧再协调）。
   if (isWorkbenchPanelDragging(doc) || isShellSplitDragging(doc)) return 'skipped'
   if (!isSplitLayoutActive(doc, state, env)) return 'skipped'
   const handle = resolveWorkbenchLayoutHandle(doc)
@@ -172,8 +158,7 @@ export function reconcileRightbarFromRatio(state, env = {}) {
   const snapshot = handle.getSnapshot?.()
   const frameViewport = readFrameWidthPx(doc)
   if (!(frameViewport > 0)) return 'skipped'
-  const resolvedState = state === undefined ? readAttachedStateSafely() : state
-  const target = workbenchDefaultWidthPx(resolvedState, { ...env, doc, viewportWidth: frameViewport })
+  const target = workbenchDefaultWidthPx(state, { ...env, doc, viewportWidth: frameViewport })
   if (typeof snapshot?.rightbar === 'number' && Math.abs(snapshot.rightbar - target) < 1) return 'consistent'
   const snapshotViewport = typeof snapshot?.viewportWidth === 'number' ? snapshot.viewportWidth : null
   if (
@@ -189,19 +174,8 @@ export function reconcileRightbarFromRatio(state, env = {}) {
   lastReconciledTarget = target
   lastReconciledViewport = frameViewport
   lastReconciledSnapshotViewport = snapshotViewport
-  // 登记「本插件写了面板宽」：写出去的数字下一帧会被读回来，不登记就会被老用户迁移探针
-  // 当成「用户亲手定过的版式」反推（H-1 的自证读数）。
   notePluginPanelWidthWrite()
   return 'written'
-}
-
-/** 宿主快照可能尚未就绪或自身抛错：协调写必须降级为「不适用」，不得冒泡。 */
-function readAttachedStateSafely() {
-  try {
-    return liveSnapshot()?.state
-  } catch {
-    return undefined
-  }
 }
 
 function scheduleNextFrame(callback) {
@@ -375,7 +349,7 @@ function resolveRightbarDragBudget(target) {
   const doc = handle.ownerDocument || hostDocument()
   const frame = readFrame(doc)
   if (!doc || !frame || !frame.contains?.(handle)) return null
-  if (!pluginControlsSplitGrid(doc, frame) || !isSplitLayoutActive(doc, readAttachedStateSafely())) return null
+  if (!pluginControlsSplitGrid(doc, frame) || !isSplitLayoutActive(doc, undefined)) return null
 
   const frameW = readFrameWidthPx(doc)
   if (!(frameW > 0)) return null
@@ -492,7 +466,6 @@ function onUpPointerSample(event) {
   // 释放即消费：`onSplitPointerSample` 可能因标记尚未清除而再次置位，这里统一清掉，
   // 绝不把「本次拖拽」的待结算留给下一次任意指针释放（H-5）。
   pendingShellSplitSettle = false
-  scheduleNextFrame(clampStoreOnPointerUp)
   if (endsShellSplitDrag) scheduleNextFrame(settleConversationRatioAfterDrag)
 }
 
@@ -514,7 +487,7 @@ export function settleConversationRatioAfterDrag() {
   // 拖拽确已结束 → 观察计数一律消费（即使随后被单栏态守卫拒掉）：否则一次在单栏态下被拒的
   // 拖拽会把待结算状态留到下一次任意指针释放，在恢复三栏态后反推一个陈旧比例（H-5）。
   consumedShellSplitDragObservations = getShellSplitDragObservationCount()
-  if (!isSplitLayoutActive(doc, readAttachedStateSafely())) return null
+  if (!isSplitLayoutActive(doc, undefined)) return null
   const ratio = settleConversationRatioFromAuthoredGeometry(doc)
   if (ratio === null) return null
   reconcileRightbarFromRatio(undefined, { doc })
