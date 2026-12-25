@@ -17,6 +17,26 @@ import { buildParentGroupExpansionPatch } from './planVideoExtractionDownstream.
 export const VIDEO_FRAME_CAPTURE_ORIGIN = 'video_frame_capture';
 export const VIDEO_FRAME_CAPTURE_DOWNSTREAM_GAP = 120;
 export const VIDEO_FRAME_CAPTURE_NODE_WIDTH = 350;
+export const MAX_CAPTURE_FRAME_LABEL_LEN = 200;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g;
+
+function clampUtf16Safe(value: string, maxLen: number): string {
+  if (maxLen <= 0) return '';
+  if (value.length <= maxLen) return value;
+  const lastCode = value.charCodeAt(maxLen - 1);
+  const end = lastCode >= 0xd800 && lastCode <= 0xdbff ? maxLen - 1 : maxLen;
+  return value.slice(0, end).trimEnd();
+}
+
+export function sanitizeCaptureFrameLabel(
+  raw?: string,
+  maxLen: number = MAX_CAPTURE_FRAME_LABEL_LEN,
+): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.replace(CONTROL_CHAR_RE, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return clampUtf16Safe(cleaned, maxLen);
+}
 
 export type VideoFrameCaptureMode = 'current' | 'first' | 'last';
 
@@ -117,12 +137,17 @@ export function buildCaptureFrameNodeLabel(input: {
     last: string;
   };
 }): string {
-  const base = (input.videoLabel || '').trim();
-  const suffix = input.mode === 'first'
+  const rawSuffix = input.mode === 'first'
     ? input.labels.first
     : input.mode === 'last'
       ? input.labels.last
       : `${input.labels.current} ${formatCaptureTimestamp(input.timeSeconds ?? 0)}`;
+  const suffix = sanitizeCaptureFrameLabel(rawSuffix, MAX_CAPTURE_FRAME_LABEL_LEN);
+  const maxBaseLen = suffix
+    ? Math.max(0, MAX_CAPTURE_FRAME_LABEL_LEN - suffix.length - 1)
+    : MAX_CAPTURE_FRAME_LABEL_LEN;
+  const base = maxBaseLen > 0 ? sanitizeCaptureFrameLabel(input.videoLabel, maxBaseLen) : '';
+  if (!suffix) return base;
   return base ? `${base} ${suffix}` : suffix;
 }
 
@@ -174,7 +199,7 @@ export function planVideoFrameCaptureProvisioning(
     selected: true,
     ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
     data: {
-      label: input.label,
+      label: sanitizeCaptureFrameLabel(input.label) || input.label.trim(),
       materialType: 'image',
       nodeKind: 'import',
       tool: 'import',
@@ -247,13 +272,15 @@ export function planVideoFrameCaptureSettlement(
     ? estimateCaptureNodeHeight(VIDEO_FRAME_CAPTURE_NODE_WIDTH, res.width, res.height)
     : undefined;
 
+  const nextLabel = sanitizeCaptureFrameLabel(res.title) || sanitizeCaptureFrameLabel(input.label);
+
   return {
     targetNodeId: input.targetNodeId,
     nodePatches: [
       {
         nodeId: input.targetNodeId,
         data: {
-          ...(res.title || input.label ? { label: res.title || input.label } : {}),
+          ...(nextLabel ? { label: nextLabel } : {}),
           materialType: 'image',
           nodeKind: 'import',
           tool: 'import',

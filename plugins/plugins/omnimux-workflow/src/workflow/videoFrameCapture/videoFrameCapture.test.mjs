@@ -45,10 +45,79 @@ test('schema: validates current/first/last modes and rejects bad inputs', () => 
 
   assert.throws(() => parseVideoFrameCaptureRequest(null), /JSON/);
   assert.throws(() => parseVideoFrameCaptureRequest({ nodeId: 'n1\n', videoPath: '/v.mp4', mode: 'first' }), /nodeId/);
-  assert.throws(() => parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'first', title: 'bad\ntitle' }), /title/);
+  assert.throws(() => parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4\n', mode: 'first' }), /videoPath/);
+  assert.equal(parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'first', title: 'bad\ntitle' }).title, 'bad title');
+  assert.throws(() => parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'first', title: 123 }), /title/);
+  assert.throws(() => parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'first', title: null }), /title/);
+  assert.throws(() => parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'first', title: {} }), /title/);
   assert.throws(() => parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'invalid' }), /mode/);
   assert.throws(() => parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'current', timeSeconds: -1 }), /timeSeconds/);
   assert.throws(() => parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'current', timeSeconds: Number.NaN }), /timeSeconds/);
+});
+
+test('schema & route: sanitizes control characters and preserves UTF-16 surrogates in title', async (t) => {
+  const dirtyControlsRe = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
+  assert.equal(
+    parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'current', title: '我在等你\n#黑长直 #高马尾\r\n\t 首帧' }).title,
+    '我在等你 #黑长直 #高马尾 首帧',
+  );
+
+  // Exhaustive C0/C1 + Unicode line/paragraph separator samples.
+  const controlCodes = [
+    ...Array.from({ length: 0x20 }, (_, i) => i),
+    ...Array.from({ length: 0x21 }, (_, i) => 0x7f + i),
+    0x2028,
+    0x2029,
+  ];
+  for (const code of controlCodes) {
+    const ch = String.fromCharCode(code);
+    const parsed = parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'first', title: `A${ch}B` });
+    assert.equal(dirtyControlsRe.test(parsed.title), false, `control code 0x${code.toString(16)} leaked`);
+    assert.equal(parsed.title, 'A B');
+
+    const onlyControl = parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'last', title: `${ch}${ch}` });
+    assert.equal(onlyControl.title, '尾帧截图');
+  }
+
+  assert.equal(
+    parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'current', title: '\n\t\r  ' }).title,
+    '当前帧截图',
+  );
+  assert.equal(
+    parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'first', title: '   ' }).title,
+    '首帧截图',
+  );
+
+  // Surrogate-pair emoji sitting directly across the 200-char boundary.
+  const boundaryTitle = `${'a'.repeat(199)}🎬tail`;
+  const clamped = parseVideoFrameCaptureRequest({ nodeId: 'n1', videoPath: '/v.mp4', mode: 'first', title: boundaryTitle }).title;
+  assert.equal(clamped.length <= 200, true);
+  assert.equal(clamped.isWellFormed(), true);
+  assert.equal(clamped, 'a'.repeat(199));
+
+  // Route-level regression: HTTP POST with multi-line caption succeeds with sanitized data.title.
+  const { mediaDir, videoPath, store } = makeFixture(t);
+  const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+  const routes = createVideoFrameCaptureRoutes({
+    store,
+    mediaDir,
+    getSeam: (name) => (name === 'videoProcess' ? {
+      async execute(args) {
+        writeFileSync(args.dest, fakePng);
+        return { files: [{ path: args.dest, kind: 'image', meta: { width: 640, height: 360, timeSeconds: 0 } }] };
+      },
+    } : undefined),
+  });
+  const res = await routes.tryHandle('POST', '/omnimux-workflow/api/workspaces/ws_ok/capture-frame', {
+    url: '/omnimux-workflow/api/workspaces/ws_ok/capture-frame',
+    method: 'POST',
+    host: '127.0.0.1:3000',
+    origin: 'http://127.0.0.1:3000',
+    body: { nodeId: 'vid_1', videoPath, mode: 'first', title: '我在等你\n#黑长直 #高马尾 首帧' },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.data.title, '我在等你 #黑长直 #高马尾 首帧');
 });
 
 test('service & route: captures first/current/last PNG with native resolution and forwards signal', async (t) => {

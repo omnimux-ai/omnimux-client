@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {
   buildCaptureFrameNodeLabel,
   formatCaptureTimestamp,
+  MAX_CAPTURE_FRAME_LABEL_LEN,
   planVideoFrameCaptureProvisioning,
   planVideoFrameCaptureSettlement,
+  sanitizeCaptureFrameLabel,
   VIDEO_FRAME_CAPTURE_ORIGIN,
 } from './planVideoFrameCaptureDownstream.ts';
 import {
@@ -25,6 +27,69 @@ test('formatCaptureTimestamp & buildCaptureFrameNodeLabel omit middots', () => {
   assert.equal(buildCaptureFrameNodeLabel({ videoLabel: '产品片', mode: 'last', labels }), '产品片 尾帧');
   assert.equal(buildCaptureFrameNodeLabel({ videoLabel: '产品片', mode: 'current', timeSeconds: 12.4, labels }), '产品片 当前帧 00:12');
   assert.equal(buildCaptureFrameNodeLabel({ mode: 'first', labels }), '首帧');
+});
+
+test('sanitizeCaptureFrameLabel & buildCaptureFrameNodeLabel strip controls, preserve suffix, and keep UTF-16 well-formed', () => {
+  const dirtyControlsRe = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
+  const labels = { current: '当前帧', first: '首帧', last: '尾帧' };
+
+  assert.equal(sanitizeCaptureFrameLabel('我在等你\n#黑长直\t#高马尾\r\n\u2028\u2029'), '我在等你 #黑长直 #高马尾');
+  assert.equal(sanitizeCaptureFrameLabel('\x00\x0b\x1f\x7f\x9f'), '');
+
+  const multiLineLabel = buildCaptureFrameNodeLabel({
+    videoLabel: '我在等你\n#黑长直\t#高马尾',
+    mode: 'first',
+    labels,
+  });
+  assert.equal(multiLineLabel, '我在等你 #黑长直 #高马尾 首帧');
+  assert.equal(dirtyControlsRe.test(multiLineLabel), false);
+
+  for (const [mode, expectedSuffix, timeSeconds] of [
+    ['first', '首帧', undefined],
+    ['last', '尾帧', undefined],
+    ['current', '当前帧 00:12', 12],
+  ]) {
+    const built = buildCaptureFrameNodeLabel({
+      videoLabel: `${'视'.repeat(198)}🎬\n后续文本`,
+      mode,
+      timeSeconds,
+      labels,
+    });
+    assert.equal(built.length <= MAX_CAPTURE_FRAME_LABEL_LEN, true);
+    assert.equal(built.endsWith(` ${expectedSuffix}`), true, `expected suffix ${expectedSuffix} in ${built}`);
+    assert.equal(dirtyControlsRe.test(built), false);
+    assert.equal(built.isWellFormed(), true);
+  }
+
+  const prov = planVideoFrameCaptureProvisioning({
+    videoNodeId: 'vid_1',
+    videoPosition: { x: 0, y: 0 },
+    videoNodeWidth: 350,
+    mode: 'first',
+    label: '我在等你\n#黑长直 首帧',
+    currentNodes: [],
+    createNodeId: () => 'cap_clean',
+  });
+  assert.equal(prov.addNodes[0].data.label, '我在等你 #黑长直 首帧');
+
+  const settled = planVideoFrameCaptureSettlement({
+    targetNodeId: 'cap_clean',
+    label: '旧标题\n带换行',
+    captureResult: {
+      mediaUrl: '/omnimux-workflow/media/video-frames/ws/f.png',
+      title: '回填标题\r\n带控制符\x07',
+    },
+  });
+  assert.equal(settled.nodePatches[0].data.label, '回填标题 带控制符');
+
+  const settledFallback = planVideoFrameCaptureSettlement({
+    targetNodeId: 'cap_clean',
+    label: '旧标题\n带换行',
+    captureResult: {
+      mediaUrl: '/omnimux-workflow/media/video-frames/ws/f.png',
+    },
+  });
+  assert.equal(settledFallback.nodePatches[0].data.label, '旧标题 带换行');
 });
 
 test('three captures create three distinct non-overlapping standalone image nodes with zero edges', () => {
