@@ -381,8 +381,12 @@ export async function assertBotInspectorTabs(inspector: Locator, hasMultiplePart
 export async function openPermissionMenu(page: Page, scope: Locator): Promise<Locator> {
   const name = /^(?:权限预设|Permission preset)$/iu
   const trigger = scope.getByRole('button', { name })
-  // The picker closes on ancestor scroll. Reveal the advanced field before opening its portal.
+  // A pending dialog scroll closes the portal even if the trigger is already in view.
+  // Let the renderer dispatch it before the pointer opens the permission menu.
   await trigger.scrollIntoViewIfNeeded()
+  await trigger.evaluate(() => new Promise<void>(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  }))
   await trigger.click()
   const menu = page.getByRole('menu', { name })
   await menu.waitFor({ state: 'visible', timeout: 10_000 })
