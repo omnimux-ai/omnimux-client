@@ -171,9 +171,9 @@ window.fetch = async (url) => {
   return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
 }
 
-function createScope(initialValue) {
+function createScope(initialValue, options = {}) {
   const listeners = new Set()
-  let snap = { status: 'ready', writable: true, user: {}, value: initialValue }
+  let snap = { status: 'ready', writable: options.writable ?? true, user: {}, value: initialValue }
   return {
     getSnapshot: () => snap,
     subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
@@ -213,6 +213,12 @@ function Harness() {
       <div id="stage-dark-narrow" className="apple-ui-stage" data-theme="dark" style={{ width: '390px' }}>
         <ModelsSettingsCard t={t} scope={createScope({ ...baseValue })} />
       </div>
+      <div id="stage-dark-narrow-pane" className="apple-ui-stage" data-theme="dark" style={{ width: '420px' }}>
+        <ModelsSettingsCard t={t} scope={createScope({ ...baseValue })} />
+      </div>
+      <div id="stage-dark-readonly" className="apple-ui-stage" data-theme="dark" style={{ width: '640px' }}>
+        <ModelsSettingsCard t={t} scope={createScope({ ...baseValue }, { writable: false })} />
+      </div>
     </div>
   )
 }
@@ -241,6 +247,11 @@ function measureProbe() {
       'catalog sync timestamp rendered',
     )
 
+    await until(
+      () => document.querySelectorAll('#stage-dark-readonly [data-group="composer-models"] [role="switch"]').length === 2,
+      'readonly composer switches rendered',
+    )
+
     const inspectStage = (selector) => {
       const root = document.querySelector(selector)
       const composerGroup = root.querySelector('[data-group="composer-models"]')
@@ -250,12 +261,14 @@ function measureProbe() {
       const syncBtn = syncCard?.querySelector('button')
       const syncStatus = syncCard?.querySelector('.omnimux-models-card__status')
       const cardRect = composerGroup.querySelector('.omnimux-models-card__group-card')
+      const triggerEl = root.querySelector('.omnimux-models-card__group-card [aria-haspopup="listbox"]')
       const rowBorderWidths = [...composerGroup.querySelectorAll('[data-composer-model]')].map((el) => getComputedStyle(el).borderTopWidth)
       return {
         overflowPx: Math.max(0, root.scrollWidth - root.clientWidth),
         switchCount: switches.length,
         checkboxCount: checkboxTiles.length,
         cardBg: getComputedStyle(cardRect).backgroundColor,
+        triggerBg: triggerEl ? getComputedStyle(triggerEl).backgroundColor : '',
         rowBorderWidths,
         hasSyncCard: Boolean(syncCard),
         syncBtnWidth: syncBtn ? Math.round(syncBtn.getBoundingClientRect().width) : 0,
@@ -267,6 +280,17 @@ function measureProbe() {
     const darkDesktop = inspectStage('#stage-dark-desktop')
     const lightDesktop = inspectStage('#stage-light-desktop')
     const darkNarrow = inspectStage('#stage-dark-narrow')
+    const darkNarrowPane = inspectStage('#stage-dark-narrow-pane')
+
+    const roRow = document.querySelector('#stage-dark-readonly [data-group="composer-models"] .omnimux-models-card__toggle-row--disabled')
+    const roLabel = roRow?.querySelector('.omnimux-models-card__toggle-label')
+    const roSwitch = roRow?.querySelector('[role="switch"]')
+    const readonlyRow = {
+      rowOpacity: roRow ? getComputedStyle(roRow).opacity : '',
+      labelOpacity: roLabel ? getComputedStyle(roLabel).opacity : '',
+      switchOpacity: roSwitch ? getComputedStyle(roSwitch).opacity : '',
+      switchDisabled: Boolean(roSwitch?.disabled),
+    }
 
     // Toggle off the first switch -> savebar appears. Toggle off the last one -> stays true & inline alert appears.
     const darkRoot = document.querySelector('#stage-dark-desktop')
@@ -274,9 +298,11 @@ function measureProbe() {
     const secondSwitch = darkRoot.querySelector('#omnimux-composer-gemini-4-neon')
     firstSwitch.click()
     await sleep(40)
+    const savebarEl = darkRoot.querySelector('.omnimux-settings-savebar')
     const afterFirst = {
       firstChecked: firstSwitch.getAttribute('aria-checked'),
-      savebarVisible: Boolean(darkRoot.querySelector('.omnimux-settings-savebar')),
+      savebarVisible: Boolean(savebarEl),
+      savebarBg: savebarEl ? getComputedStyle(savebarEl).backgroundColor : '',
     }
     secondSwitch.click()
     await sleep(40)
@@ -292,6 +318,8 @@ function measureProbe() {
       darkDesktop,
       lightDesktop,
       darkNarrow,
+      darkNarrowPane,
+      readonlyRow,
       afterFirst,
       afterLastAttempt,
     }
@@ -345,6 +373,7 @@ describe('ModelsSettingsCard Apple macOS UI & Switch E2E', () => {
         ['darkDesktop', result.darkDesktop],
         ['lightDesktop', result.lightDesktop],
         ['darkNarrow', result.darkNarrow],
+        ['darkNarrowPane', result.darkNarrowPane],
       ]) {
         assert.equal(stage.overflowPx <= 1, true, `${label}: overflow=${stage.overflowPx}`)
         assert.equal(stage.switchCount, 2, `${label}: expected 2 switch rows`)
@@ -358,8 +387,15 @@ describe('ModelsSettingsCard Apple macOS UI & Switch E2E', () => {
 
       assert.equal(result.lightDesktop.cardBg, 'rgb(250, 250, 250)', 'light mode card must use --dsw-alias-card-fill')
       assert.equal(result.darkDesktop.cardBg, 'rgb(33, 33, 35)', 'dark mode card must use --dsw-alias-card-fill')
+      assert.equal(result.lightDesktop.triggerBg, 'rgb(255, 255, 255)', 'light mode listbox trigger must use --dsw-alias-bg-base')
+      assert.equal(result.darkDesktop.triggerBg, 'rgb(44, 44, 46)', 'dark mode listbox trigger must use --dsw-alias-bg-layer-2')
+      assert.equal(result.readonlyRow.switchDisabled, true, 'readonly stage switch must be disabled')
+      assert.equal(result.readonlyRow.rowOpacity, '1', 'disabled row wrapper must not stack opacity over Switch')
+      assert.ok(Math.abs(parseFloat(result.readonlyRow.labelOpacity) - 0.48) < 0.02, `labelOpacity=${result.readonlyRow.labelOpacity}`)
+      assert.ok(Math.abs(parseFloat(result.readonlyRow.switchOpacity) - 0.45) < 0.02, `switchOpacity=${result.readonlyRow.switchOpacity}`)
       assert.equal(result.afterFirst.firstChecked, 'false')
       assert.equal(result.afterFirst.savebarVisible, true)
+      assert.equal(result.afterFirst.savebarBg, 'rgb(44, 44, 46)', 'sticky savebar must use opaque --dsw-alias-bg-layer-2')
       assert.equal(result.afterLastAttempt.secondChecked, 'true')
       assert.ok(result.afterLastAttempt.alertText.includes('至少保留一个模型'), `unexpected alert: ${result.afterLastAttempt.alertText}`)
     } finally {

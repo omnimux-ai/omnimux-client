@@ -29,6 +29,7 @@ describe('Switch component contract', () => {
 
   it('keeps expanded vertical hit area and zero raw hex/rgb/rgba literals', () => {
     assert.match(css, /\.switch::after\s*\{[^}]*inset:\s*-10px\s+-4px/s)
+    assert.match(css, /\.sm::after\s*\{[^}]*inset:\s*-11px\s+-4px/s)
     assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}/)
     assert.doesNotMatch(css, /rgba?\(/)
     assert.doesNotMatch(tsx, /#[0-9a-fA-F]{3,8}/)

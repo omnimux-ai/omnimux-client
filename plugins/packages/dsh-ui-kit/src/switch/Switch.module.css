@@ -61,6 +61,10 @@
   padding: 2px;
 }
 
+.sm::after {
+  inset: -11px -4px;
+}
+
 .thumb {
   display: block;
   width: 16px;
@@ -108,9 +112,7 @@
     transition: none;
   }
 
-  .switch:active:not(:disabled) .thumb,
-  .switch[aria-checked="true"]:active:not(:disabled) .thumb,
-  .sm[aria-checked="true"]:active:not(:disabled) .thumb {
+  .switch:active:not(:disabled) .thumb {
     transform: translateX(0);
   }
 

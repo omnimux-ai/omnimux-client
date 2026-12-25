@@ -463,7 +463,7 @@ body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
   padding: 10px 14px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 16px;
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
+  background: var(--dsw-alias-bg-layer-2);
   box-shadow: var(--dsw-elevation-panel);
 }
 .omnimux-settings-savebar__dot {
@@ -521,14 +521,20 @@ body[data-ds-dark-theme] .omx-segmented-tabs,
   border: 0;
   background: transparent;
 }
-.omx-tab-btn.active {
+.omx-tab-btn.active,
+.omx-tab-btn.active:hover:not(:disabled):not([aria-disabled="true"]),
+.omx-tab-btn.active:active:not(:disabled):not([aria-disabled="true"]) {
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   font-weight: 600;
   box-shadow: var(--dsw-elevation-soft);
 }
 body[data-ds-dark-theme] .omx-tab-btn.active,
-[data-theme="dark"] .omx-tab-btn.active {
+body[data-ds-dark-theme] .omx-tab-btn.active:hover:not(:disabled):not([aria-disabled="true"]),
+body[data-ds-dark-theme] .omx-tab-btn.active:active:not(:disabled):not([aria-disabled="true"]),
+[data-theme="dark"] .omx-tab-btn.active,
+[data-theme="dark"] .omx-tab-btn.active:hover:not(:disabled):not([aria-disabled="true"]),
+[data-theme="dark"] .omx-tab-btn.active:active:not(:disabled):not([aria-disabled="true"]) {
   background: var(--dsw-alias-bg-layer-3);
 }
 .omx-cloud-banner {
@@ -1728,12 +1734,11 @@ body[data-ds-dark-theme] .omx-tab-btn.active,
 .omnimux-models-card__group-error {
   padding-inline: 4px;
 }
-.omnimux-models-card__group-card [aria-haspopup="menu"] {
+.omnimux-models-card__group-card [aria-haspopup="listbox"] {
   background: var(--dsw-alias-bg-base);
   border-color: var(--dsw-alias-border-l2);
 }
-body[data-ds-dark-theme] .omnimux-models-card__group-card [aria-haspopup="menu"],
-[data-theme="dark"] .omnimux-models-card__group-card [aria-haspopup="menu"] {
+:where(body[data-ds-dark-theme], [data-theme="dark"]) .omnimux-models-card__group-card [aria-haspopup="listbox"] {
   background: var(--dsw-alias-bg-layer-2);
 }
 .omnimux-models-card__row {
@@ -1763,6 +1768,7 @@ body[data-ds-dark-theme] .omnimux-models-card__group-card [aria-haspopup="menu"]
 }
 .omnimux-models-card__row-main {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
@@ -1791,15 +1797,17 @@ body[data-ds-dark-theme] .omnimux-models-card__group-card [aria-haspopup="menu"]
 }
 .omnimux-models-card__row-body {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
 }
-.omnimux-models-card__row-body > * {
+.omnimux-models-card__row-body > :not(.omnimux-models-card__reset):not(.omnimux-models-card__action) {
+  flex: 0 1 240px;
   width: min(240px, 100%);
+  min-width: 0;
   max-width: 100%;
 }
 .omnimux-models-card__row-body > .omnimux-models-card__reset,
@@ -1841,9 +1849,6 @@ body[data-ds-dark-theme] .omnimux-models-card__group-card [aria-haspopup="menu"]
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
-.omnimux-models-card__toggle-row--disabled {
-  opacity: 0.48;
-}
 .omnimux-models-card__toggle-label {
   flex: 1 1 auto;
   min-width: 0;
@@ -1861,6 +1866,7 @@ body[data-ds-dark-theme] .omnimux-models-card__group-card [aria-haspopup="menu"]
   overflow-wrap: anywhere;
 }
 .omnimux-models-card__toggle-row--disabled .omnimux-models-card__toggle-label {
+  opacity: 0.48;
   cursor: not-allowed;
 }
 @media (max-width: 560px) {
@@ -1874,7 +1880,8 @@ body[data-ds-dark-theme] .omnimux-models-card__group-card [aria-haspopup="menu"]
     justify-content: flex-start;
     width: 100%;
   }
-  .omnimux-models-card__row-body > * {
+  .omnimux-models-card__row-body > :not(.omnimux-models-card__reset):not(.omnimux-models-card__action) {
+    flex: 1 1 100%;
     width: 100%;
   }
   .omnimux-models-card__row-body > .omnimux-models-card__reset {
@@ -2245,7 +2252,9 @@ body[data-ds-dark-theme] .omx-agent-card,
   background: var(--dsw-alias-interactive-bg-hover);
   border-color: var(--dsw-alias-border-l2);
 }
-.omx-agent-card.selected {
+.omx-agent-card.selected,
+.omx-agent-card.selected:hover:not(:disabled):not([aria-disabled="true"]),
+.omx-agent-card.selected:active:not(:disabled):not([aria-disabled="true"]) {
   background: var(--omnimux-accent-container, var(--dsw-alias-bg-layer-3));
   border-color: var(--omnimux-accent-ring, var(--dsw-alias-border-l3));
   box-shadow: none;
