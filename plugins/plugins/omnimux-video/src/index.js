@@ -258,7 +258,7 @@ export function apply(ctx, config = {}) {
           'video_merge:{videoUrls[],keepAudio?}. video_split:{videoUrl,segments[]}. ' +
           'audio_extract:{videoUrl,outputFormat?,startSeconds?,durationSeconds?}. audio_prepare:{audioUrl,outputFormat?,sampleRate?,channels?}. ' +
           'audio_analyze:{mediaUrl,cuts?,sampleRate?,maxSeconds?,aigcDeclared?,platformMusicTag?}. audio_stems:{mediaUrl,modelPath?,threads?}. ' +
-          'video_thumbnail_extract:{videoUrl,timeSeconds?,width?,height?,maxEdge?,fit?}. ' +
+          'video_thumbnail_extract:{videoUrl,timeSeconds?,mode?,originalResolution?,exactTime?,width?,height?,maxEdge?,fit?}. ' +
           'video_inline_analysis_prepare:{videoUrl,maxRequestBytes?,preserveTimeline?,keepAudio?}. ' +
           'video_scene_detect:{videoUrl,detector?,threshold?,classifyTransitions?,extractFrames?,extractShotFrames?}. ' +
           'video_unit_split:{videoUrl,shots[]|shotCount,trimToSeconds?,keepAudio?,fallback?}. ' +

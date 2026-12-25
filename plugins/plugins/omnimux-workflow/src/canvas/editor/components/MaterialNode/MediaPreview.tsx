@@ -54,6 +54,8 @@ export interface MediaPreviewProps {
   progress?: number;
   /** 真实状态文案（node_progress.message）。 */
   progressMessage?: string;
+  /** 可选：向父组件透出 `<video>` 元素引用（如读取 currentTime 执行片段截图）。 */
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
   /** 无状态文案时的兜底 loading 文案。 */
   loadingLabel?: string;
 }
@@ -75,6 +77,7 @@ const MediaPreview: React.FC<MediaPreviewProps> = ({
   intermediateFrameUrl,
   progress,
   progressMessage,
+  videoRef: externalVideoRef,
   loadingLabel,
 }) => {
   const url = useMemo(
@@ -82,6 +85,12 @@ const MediaPreview: React.FC<MediaPreviewProps> = ({
     [materialType, mediaAssets, mediaUrl],
   );
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const setVideoNode = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    if (externalVideoRef) {
+      externalVideoRef.current = el;
+    }
+  }, [externalVideoRef]);
   const [videoHovered, setVideoHovered] = useState(false);
   const [videoActivated, setVideoActivated] = useState(false);
 
@@ -167,7 +176,7 @@ const MediaPreview: React.FC<MediaPreviewProps> = ({
           onMouseLeave={() => setVideoHovered(false)}
         >
           <video
-            ref={videoRef}
+            ref={setVideoNode}
             src={url}
             controls={showNativeControls}
             preload="metadata"

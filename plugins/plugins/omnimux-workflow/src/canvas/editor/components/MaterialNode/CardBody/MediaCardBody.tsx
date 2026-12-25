@@ -46,6 +46,7 @@ export interface MediaCardBodyProps {
   onReplaceAudio?: () => void;
   onImport?: () => void;
   onRelink: (materialType: MaterialType) => void;
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
 }
 
 export const MediaCardBody: React.FC<MediaCardBodyProps> = memo(({
@@ -77,6 +78,7 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = memo(({
   onReplaceAudio,
   onImport,
   onRelink,
+  videoRef,
 }) => {
   const t = useT();
   const { workspaceId: runtimeWorkspaceId } = useCanvasRuntime();
@@ -152,6 +154,7 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = memo(({
             intermediateFrameUrl={liveProgress.previewUrl}
             progress={liveProgress.progress}
             progressMessage={liveProgress.progressMessage}
+            videoRef={videoRef}
             loadingLabel={generationStatus === 'pending' ? t('node.preparing') : t('node.generating')}
           />
         ) : (
