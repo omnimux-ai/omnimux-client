@@ -1,0 +1,1078 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OmniMux Bots 右侧详情与群抽屉前后对比演示</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg-base: #ffffff;
+      --bg-sidebar: #f9fafb;
+      --card-fill: #fafafa;
+      --card-fill-hover: #f5f5f5;
+      --platform: #f5f6f7;
+      --menu-bg: #f8f9fa;
+      --label-primary: #0f1115;
+      --label-secondary: #4e545f;
+      --label-tertiary: #606772;
+      --border-l1: rgba(0, 0, 0, 0.06);
+      --border-l2: rgba(0, 0, 0, 0.11);
+      --hover-bg: rgba(38, 49, 72, 0.06);
+      --accent: #4f46e5;
+      --accent-soft: rgba(79, 70, 229, 0.11);
+      --accent-text: #4338ca;
+      --on-accent: #ffffff;
+      --warn: #b45309;
+      --warn-bg: rgba(245, 158, 11, 0.12);
+      --warn-border: rgba(217, 119, 6, 0.35);
+      --ok: #047857;
+      --ok-bg: rgba(16, 185, 129, 0.12);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.10);
+      --shadow-pop: 0 12px 32px rgba(15, 17, 21, 0.12), 0 0 0 1px var(--border-l2);
+      --panel-w: 360px;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg-base: #151517;
+      --bg-sidebar: #1b1b1c;
+      --card-fill: #212123;
+      --card-fill-hover: #292929;
+      --platform: #353638;
+      --menu-bg: #2c2c2e;
+      --label-primary: #f9fafb;
+      --label-secondary: #cfd3d6;
+      --label-tertiary: #adb2b8;
+      --border-l1: rgba(255, 255, 255, 0.08);
+      --border-l2: rgba(255, 255, 255, 0.14);
+      --hover-bg: rgba(255, 255, 255, 0.08);
+      --accent: #b0b2ff;
+      --accent-soft: rgba(176, 178, 255, 0.17);
+      --accent-text: #ceceff;
+      --on-accent: #0b0d12;
+      --warn: #fbbf24;
+      --warn-bg: rgba(245, 158, 11, 0.16);
+      --warn-border: rgba(251, 191, 36, 0.38);
+      --ok: #34d399;
+      --ok-bg: rgba(52, 211, 153, 0.16);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.16);
+      --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.48), 0 0 0 1px var(--border-l2);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg-base);
+      color: var(--label-primary);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 14px;
+      padding: 10px 16px;
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--border-l2);
+    }
+    .toolbar-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .toolbar-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .seg {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 999px;
+      background: var(--platform);
+      border: 1px solid var(--border-l1);
+      gap: 2px;
+    }
+    .seg button, .btn {
+      appearance: none;
+      border: 0;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 16px;
+      color: var(--label-secondary);
+      background: transparent;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 90ms var(--ease-out);
+    }
+    .seg button:active, .btn:active { transform: scale(0.96); }
+    .seg button[aria-pressed="true"] {
+      background: var(--bg-base);
+      color: var(--label-primary);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+    .btn {
+      border: 1px solid var(--border-l2);
+      background: var(--card-fill);
+      color: var(--label-primary);
+    }
+    .btn:hover { background: var(--card-fill-hover); }
+    .btn-primary {
+      border-color: transparent;
+      background: var(--accent);
+      color: var(--on-accent);
+    }
+    .btn-primary:hover { filter: brightness(1.06); }
+    .btn-ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--label-secondary);
+    }
+    .btn-ghost:hover { background: var(--hover-bg); color: var(--label-primary); }
+    .btn-danger-ghost:hover { background: var(--danger-soft); color: var(--danger); }
+    .btn-sm { padding: 4px 8px; font-size: 12px; }
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border-radius: 999px;
+      border: 0;
+      background: transparent;
+      color: var(--label-secondary);
+      cursor: pointer;
+      transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+    }
+    .icon-btn:hover { background: var(--hover-bg); color: var(--label-primary); }
+    .icon-btn.danger:hover { background: var(--danger-soft); color: var(--danger); }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    .stage {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 18px 16px 36px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), var(--panel-w)));
+      justify-content: center;
+      gap: 24px;
+      align-items: start;
+    }
+
+    .column-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--label-secondary);
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 16px;
+      background: var(--platform);
+      color: var(--label-secondary);
+    }
+    .pill-brand { background: var(--accent-soft); color: var(--accent-text); }
+    .pill-warn { background: var(--warn-bg); color: var(--warn); }
+    .pill-ok { background: var(--ok-bg); color: var(--ok); }
+
+    .panel-frame {
+      container-type: inline-size;
+      width: 100%;
+      max-width: var(--panel-w);
+      height: 620px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      border-radius: var(--radius-lg);
+      background: var(--bg-sidebar);
+      border: 1px solid var(--border-l2);
+      display: flex;
+      flex-direction: column;
+    }
+    .panel-pad {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Legacy BEFORE styles */
+    .legacy-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 12px 12px 8px;
+      background: var(--bg-sidebar);
+    }
+    .legacy-title-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .legacy-title-row h2 { margin: 0; font-size: 14px; font-weight: 600; }
+    .legacy-tabs {
+      display: flex;
+      gap: 14px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--border-l2);
+    }
+    .legacy-tab {
+      position: relative;
+      border: 0;
+      background: transparent;
+      color: var(--label-secondary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 8px 0;
+      cursor: pointer;
+    }
+    .legacy-tab[aria-selected="true"] {
+      color: var(--label-primary);
+    }
+    .legacy-tab[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      bottom: 0;
+      height: 2px;
+      background: var(--accent);
+      border-radius: 2px;
+    }
+    .legacy-card {
+      background: var(--card-fill);
+      border: 1px solid var(--border-l2);
+      border-radius: var(--radius-sm);
+      padding: 10px;
+      display: grid;
+      gap: 8px;
+    }
+    .legacy-kv {
+      display: grid;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--label-secondary);
+    }
+    .legacy-kv div { display: flex; justify-content: space-between; gap: 8px; }
+    .legacy-kv span:last-child { color: var(--label-primary); }
+    .legacy-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .field-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--label-secondary);
+      margin-bottom: 4px;
+    }
+    .field-input, .field-select, .field-textarea {
+      width: 100%;
+      min-width: 0;
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-l2);
+      background: var(--bg-base);
+      color: var(--label-primary);
+      font: inherit;
+      font-size: 13px;
+    }
+    .field-textarea { min-height: 68px; resize: vertical; }
+
+    /* New AFTER styles (Orca-inspired PanelPrimitives) */
+    .sticky-head {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: var(--bg-sidebar);
+      padding: 12px 12px 0;
+      border-bottom: 1px solid transparent;
+      transition: border-color 140ms var(--ease-out);
+    }
+    .sticky-head[data-scrolled-under="true"] {
+      border-bottom-color: var(--border-l2);
+    }
+    .after-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 8px;
+    }
+    .avatar-btn {
+      position: relative;
+      flex: none;
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      border: 0;
+      border-radius: 10px;
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-size: 15px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .status-dot {
+      position: absolute;
+      right: -2px;
+      bottom: -2px;
+      width: 11px;
+      height: 11px;
+      border-radius: 999px;
+      border: 2px solid var(--bg-sidebar);
+      background: var(--label-tertiary);
+    }
+    .status-dot[data-state="waiting"] { background: var(--warn); }
+    .status-dot[data-state="running"] { background: var(--accent); }
+    .status-dot[data-state="idle"] { background: var(--ok); }
+
+    .avatar-cluster {
+      position: relative;
+      width: 36px;
+      height: 36px;
+      flex: none;
+    }
+    .cluster-dot {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 700;
+      border: 2px solid var(--bg-sidebar);
+    }
+    .cluster-dot.a { top: 0; right: 0; background: var(--ok-bg); color: var(--ok); }
+    .cluster-dot.b { bottom: 0; left: 0; background: var(--accent-soft); color: var(--accent-text); }
+
+    .after-meta { min-width: 0; flex: 1; }
+    .after-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .after-title-row h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .after-sub {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--label-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .after-status-warn { color: var(--warn); font-weight: 500; }
+    .after-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+
+    .panel-section {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .panel-section-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 26px;
+      padding: 0 4px;
+      border: 0;
+      background: transparent;
+      color: var(--label-secondary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      width: 100%;
+      text-align: left;
+      border-radius: 6px;
+    }
+    .panel-section-head:hover { background: var(--hover-bg); color: var(--label-primary); }
+    .section-count {
+      font-variant-numeric: tabular-nums;
+      color: var(--label-tertiary);
+      font-weight: 500;
+    }
+    .chevron {
+      margin-left: auto;
+      font-size: 11px;
+      color: var(--label-tertiary);
+      transition: transform 140ms var(--ease-out);
+    }
+    .panel-section[data-open="false"] .chevron { transform: rotate(-90deg); }
+    .panel-section[data-open="false"] .panel-section-body { display: none; }
+
+    .compact-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 7px 8px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background-color 140ms var(--ease-out);
+    }
+    .compact-row:hover { background: var(--hover-bg); }
+    .compact-row-icon {
+      flex: none;
+      width: 14px;
+      height: 18px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+    }
+    .row-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+    .row-dot.warn { background: var(--warn); }
+    .row-dot.muted { background: var(--label-tertiary); }
+    .compact-row-body { min-width: 0; flex: 1; display: grid; gap: 2px; }
+    .compact-row-title {
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 18px;
+      color: var(--label-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .compact-row-sub {
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--label-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .compact-row-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .compact-row-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex: none;
+    }
+    .approval-inline {
+      padding: 9px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      display: grid;
+      gap: 6px;
+    }
+    .approval-inline-title { font-size: 13px; font-weight: 500; color: var(--label-primary); }
+    .approval-inline-sub { font-size: 12px; color: var(--label-secondary); line-height: 1.4; }
+    .action-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+    .inset-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .inset-group-title {
+      padding: 0 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--label-secondary);
+    }
+    .inset-group-card {
+      background: var(--card-fill);
+      border: 1px solid var(--border-l1);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+    .inset-row {
+      padding: 10px 12px;
+      display: grid;
+      gap: 6px;
+    }
+    .inset-row + .inset-row {
+      border-top: 1px solid var(--border-l1);
+    }
+    .inset-row-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .inset-row-key { color: var(--label-secondary); font-weight: 500; }
+    .inset-row-val { color: var(--label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .inline-2col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .dir-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dir-row input { flex: 1; }
+
+    @container (max-width: 349px) {
+      .inline-2col { grid-template-columns: 1fr; }
+      .dir-row { flex-direction: column; align-items: stretch; }
+    }
+
+    .footer-note {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 0 16px 24px;
+      font-size: 12px;
+      color: var(--label-tertiary);
+      text-align: center;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="toolbar">
+    <div class="toolbar-title">PR 1 右侧 Bot 详情与群抽屉前后对比演示</div>
+    <div class="toolbar-controls">
+      <div class="seg" role="group" aria-label="视图切换">
+        <button id="btnViewInspector" aria-pressed="true" type="button">Bot 详情</button>
+        <button id="btnViewDrawer" aria-pressed="false" type="button">群聊抽屉</button>
+      </div>
+      <div class="seg" role="group" aria-label="宽度切换">
+        <button id="btnW320" aria-pressed="false" type="button">320px 窄栏</button>
+        <button id="btnW360" aria-pressed="true" type="button">360px 默认</button>
+      </div>
+      <div class="seg" role="group" aria-label="主题切换">
+        <button id="btnLight" aria-pressed="true" type="button">亮色</button>
+        <button id="btnDark" aria-pressed="false" type="button">暗色</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage" id="stage">
+    <!-- BEFORE -->
+    <section>
+      <div class="column-label">
+        <span>改造前（当前主分支）</span>
+        <span class="pill">卡片嵌套 静态首屏</span>
+      </div>
+      <div class="panel-frame" id="beforePanel">
+        <div id="beforeInspector">
+          <div class="legacy-head">
+            <div>
+              <div class="legacy-title-row">
+                <span class="pill pill-brand">A</span>
+                <h2>架构师</h2>
+                <span class="pill pill-brand">主 Bot</span>
+                <span class="pill pill-warn">待审批</span>
+              </div>
+              <div style="font-size:12px;color:var(--label-secondary);margin-top:4px;">系统架构评审</div>
+            </div>
+            <div style="display:flex;gap:4px;">
+              <button class="icon-btn" type="button" aria-label="编辑"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2L5 13H3v-2l8.5-8.5z"/></svg></button>
+              <button class="icon-btn danger" type="button" aria-label="删除"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.8 9.5h6.4L12 4"/></svg></button>
+            </div>
+          </div>
+          <div class="legacy-tabs" role="tablist">
+            <button class="legacy-tab" type="button" aria-selected="true">概览</button>
+            <button class="legacy-tab" type="button" aria-selected="false">任务 3</button>
+            <button class="legacy-tab" type="button" aria-selected="false">记忆</button>
+            <button class="legacy-tab" type="button" aria-selected="false">设置</button>
+          </div>
+          <div class="panel-pad">
+            <div class="legacy-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span class="field-label" style="margin:0;">角色指令</span>
+                <button class="btn btn-ghost btn-sm" type="button">编辑</button>
+              </div>
+              <div style="font-size:13px;line-height:1.5;color:var(--label-primary);">负责评审插件架构边界、数据一致性与异步交接风险，给出可验证的最小修改方案。</div>
+              <div style="height:1px;background:var(--border-l1);"></div>
+              <div class="legacy-kv">
+                <div><span>工作目录</span><span>/workspace/client</span></div>
+              </div>
+            </div>
+            <button class="btn btn-primary" type="button" style="width:fit-content;">新建任务</button>
+            <div style="font-size:12px;color:var(--label-tertiary);line-height:1.5;">
+              问题：1 项待审批与 2 个运行中任务藏在「任务」Tab 内，首屏看不到即时动作；页头堆叠多个徽标与常驻删除图标；设置页 12+ 控件单块平铺，320px 下挤压。
+            </div>
+          </div>
+        </div>
+
+        <div id="beforeDrawer" class="hidden">
+          <div class="legacy-head" style="border-bottom:1px solid var(--border-l2);">
+            <h2 style="margin:0;font-size:14px;">群聊设置</h2>
+            <button class="icon-btn" type="button" aria-label="关闭">×</button>
+          </div>
+          <div class="legacy-tabs">
+            <button class="legacy-tab" type="button" aria-selected="true">设置</button>
+            <button class="legacy-tab" type="button" aria-selected="false">任务 2</button>
+            <button class="legacy-tab" type="button" aria-selected="false">待办 1</button>
+            <button class="legacy-tab" type="button" aria-selected="false">记忆</button>
+          </div>
+          <div class="panel-pad">
+            <div class="legacy-card">
+              <span class="field-label" style="margin:0;">协作目标</span>
+              <input class="field-input" value="完成右侧详情视觉重构" readonly />
+            </div>
+            <div class="legacy-card">
+              <label class="field-label">群聊名称</label>
+              <input class="field-input" value="客户端设计评审群" readonly />
+              <label class="field-label" style="margin-top:4px;">回复策略</label>
+              <select class="field-select"><option>全员回复</option></select>
+              <label class="field-label" style="margin-top:4px;">工作目录</label>
+              <input class="field-input" value="/workspace/client" readonly />
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- AFTER -->
+    <section>
+      <div class="column-label">
+        <span>改造后（活动优先首屏 + Inset Grouped）</span>
+        <span class="pill pill-brand">PR 1 目标态</span>
+      </div>
+      <div class="panel-frame" id="afterPanel">
+        <div id="afterInspector">
+          <div class="sticky-head" id="afterStickyHead">
+            <div class="after-head">
+              <button class="avatar-btn" type="button" aria-label="更换头像" title="点击随机更换头像">
+                A
+                <span class="status-dot" data-state="waiting" aria-hidden="true"></span>
+              </button>
+              <div class="after-meta">
+                <div class="after-title-row">
+                  <h2>架构师</h2>
+                  <span class="pill pill-brand">主 Bot</span>
+                </div>
+                <div class="after-sub">
+                  <span>系统架构评审</span>
+                  <span class="after-status-warn">1 项待审批</span>
+                </div>
+              </div>
+              <div class="after-actions">
+                <button class="icon-btn" type="button" aria-label="编辑 Bot" title="编辑 Bot"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2L5 13H3v-2l8.5-8.5z"/></svg></button>
+                <button class="icon-btn danger" type="button" aria-label="删除 Bot" title="删除 Bot"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.8 9.5h6.4L12 4"/></svg></button>
+              </div>
+            </div>
+            <div class="legacy-tabs" style="padding:0;" role="tablist">
+              <button class="legacy-tab" type="button" data-after-tab="overview" aria-selected="true">概览</button>
+              <button class="legacy-tab" type="button" data-after-tab="tasks" aria-selected="false">任务 3</button>
+              <button class="legacy-tab" type="button" data-after-tab="memory" aria-selected="false">记忆</button>
+              <button class="legacy-tab" type="button" data-after-tab="settings" aria-selected="false">设置</button>
+            </div>
+          </div>
+
+          <!-- Overview Tab -->
+          <div class="panel-pad" id="afterTabOverview">
+            <div class="panel-section" data-open="true">
+              <button class="panel-section-head" type="button" data-toggle-section>
+                <span>待你处理</span>
+                <span class="section-count">2</span>
+                <span class="chevron">▾</span>
+              </button>
+              <div class="panel-section-body" style="display:grid;gap:6px;">
+                <div class="approval-inline">
+                  <div class="approval-inline-title">运行构建门禁检查</div>
+                  <div class="approval-inline-sub">bash 执行全量静态与单测校验</div>
+                  <div class="action-row">
+                    <button class="btn btn-primary btn-sm" type="button">本次允许</button>
+                    <button class="btn btn-sm" type="button">驳回</button>
+                  </div>
+                </div>
+                <div class="compact-row">
+                  <span class="compact-row-icon"><span class="row-dot warn"></span></span>
+                  <div class="compact-row-body">
+                    <div class="compact-row-title">#W18 架构师 → 研发</div>
+                    <div class="compact-row-sub">已等待 2 分钟 等待确认迁移边界</div>
+                  </div>
+                  <div class="compact-row-actions">
+                    <button class="btn btn-ghost btn-sm" type="button">打开</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-section" data-open="true">
+              <button class="panel-section-head" type="button" data-toggle-section>
+                <span>正在运行</span>
+                <span class="section-count">2</span>
+                <span class="chevron">▾</span>
+              </button>
+              <div class="panel-section-body">
+                <div class="compact-row">
+                  <span class="compact-row-icon"><span class="row-dot"></span></span>
+                  <div class="compact-row-body">
+                    <div class="compact-row-title">审查 mentions.js 扫描边界</div>
+                    <div class="compact-row-meta">
+                      <span class="pill">deepseek-reasoner high</span>
+                      <span style="font-size:12px;color:var(--label-secondary);">正在调用 read_file</span>
+                    </div>
+                  </div>
+                  <div class="compact-row-actions">
+                    <button class="btn btn-ghost btn-sm" type="button">停止</button>
+                  </div>
+                </div>
+                <div class="compact-row">
+                  <span class="compact-row-icon"><span class="row-dot"></span></span>
+                  <div class="compact-row-body">
+                    <div class="compact-row-title">#W22 架构师 → 测试</div>
+                    <div class="compact-row-meta">
+                      <span class="pill">claude-sonnet-4 medium</span>
+                      <span style="font-size:12px;color:var(--label-secondary);">正在调用 run_command</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="inset-group">
+              <div class="inset-group-title">角色与工作区</div>
+              <div class="inset-group-card">
+                <div class="inset-row">
+                  <div class="inset-row-line">
+                    <span class="inset-row-key">角色指令</span>
+                    <button class="btn btn-ghost btn-sm" type="button">编辑</button>
+                  </div>
+                  <div style="font-size:13px;line-height:1.5;color:var(--label-primary);">负责评审插件架构边界、数据一致性与异步交接风险，给出可验证的最小修改方案。</div>
+                </div>
+                <div class="inset-row">
+                  <div class="inset-row-line">
+                    <span class="inset-row-key">工作目录</span>
+                    <span class="inset-row-val">/workspace/client</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <button class="btn btn-primary" type="button" style="width:fit-content;">新建任务</button>
+          </div>
+
+          <!-- Tasks Tab -->
+          <div class="panel-pad hidden" id="afterTabTasks">
+            <div class="panel-section" data-open="true">
+              <button class="panel-section-head" type="button" data-toggle-section>
+                <span>活跃任务</span>
+                <span class="section-count">1</span>
+                <span class="chevron">▾</span>
+              </button>
+              <div class="panel-section-body">
+                <div class="compact-row">
+                  <span class="compact-row-icon"><span class="row-dot"></span></span>
+                  <div class="compact-row-body">
+                    <div class="compact-row-title">审查 mentions.js 扫描边界</div>
+                    <div class="compact-row-meta">
+                      <span class="pill pill-brand">运行中</span>
+                      <span class="pill">deepseek-reasoner high</span>
+                    </div>
+                  </div>
+                  <button class="btn btn-sm" type="button">报告</button>
+                </div>
+              </div>
+            </div>
+            <div class="panel-section" data-open="false">
+              <button class="panel-section-head" type="button" data-toggle-section>
+                <span>已完成任务</span>
+                <span class="section-count">3</span>
+                <span class="chevron">▾</span>
+              </button>
+              <div class="panel-section-body">
+                <div class="compact-row">
+                  <span class="compact-row-icon"><span class="row-dot muted"></span></span>
+                  <div class="compact-row-body">
+                    <div class="compact-row-title">整理 Wave 4 许可清单</div>
+                    <div class="compact-row-sub">已完成</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Memory Tab -->
+          <div class="panel-pad hidden" id="afterTabMemory">
+            <div class="inset-group">
+              <div class="inset-group-title">核心记忆</div>
+              <div class="inset-group-card">
+                <div class="inset-row" style="font-size:13px;line-height:1.5;">变更 vendor 文件须同步更新 Apache-2.0 §4(b) 声明与 SHA-256。</div>
+                <div class="inset-row" style="font-size:13px;line-height:1.5;">前端文案严禁使用中点分隔符。</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Settings Tab -->
+          <div class="panel-pad hidden" id="afterTabSettings">
+            <div class="inset-group">
+              <div class="inset-group-title">身份与外观</div>
+              <div class="inset-group-card">
+                <div class="inset-row">
+                  <div class="inline-2col">
+                    <div>
+                      <label class="field-label">名称</label>
+                      <input class="field-input" value="架构师" />
+                    </div>
+                    <div>
+                      <label class="field-label">角色</label>
+                      <input class="field-input" value="系统架构评审" />
+                    </div>
+                  </div>
+                </div>
+                <div class="inset-row">
+                  <div class="inset-row-line">
+                    <span class="inset-row-key">头像与主题色</span>
+                    <button class="btn btn-sm" type="button">随机外观</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="inset-group">
+              <div class="inset-group-title">运行与权限</div>
+              <div class="inset-group-card">
+                <div class="inset-row">
+                  <label class="field-label">模型</label>
+                  <select class="field-select"><option>deepseek-reasoner</option><option>claude-sonnet-4</option></select>
+                </div>
+                <div class="inset-row">
+                  <label class="field-label">权限预设</label>
+                  <select class="field-select"><option>工作区可写</option><option>只读</option></select>
+                </div>
+              </div>
+            </div>
+
+            <div class="inset-group">
+              <div class="inset-group-title">工作区与目录</div>
+              <div class="inset-group-card">
+                <div class="inset-row">
+                  <label class="field-label">工作目录</label>
+                  <div class="dir-row">
+                    <input class="field-input" value="/workspace/client" />
+                    <button class="btn btn-sm" type="button">浏览</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="inset-group">
+              <div class="inset-group-title">团队与隐私</div>
+              <div class="inset-group-card">
+                <div class="inset-row">
+                  <div class="inset-row-line">
+                    <span class="inset-row-key">主 Bot</span>
+                    <span class="pill pill-brand">已开启</span>
+                  </div>
+                </div>
+                <div class="inset-row">
+                  <div class="inset-row-line">
+                    <span class="inset-row-key">隐私隔离</span>
+                    <button class="btn btn-sm" type="button">开启</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- GroupDrawer After -->
+        <div id="afterDrawer" class="hidden">
+          <div class="sticky-head" id="afterDrawerStickyHead">
+            <div class="after-head">
+              <div class="avatar-cluster" aria-hidden="true">
+                <span class="cluster-dot a">开</span>
+                <span class="cluster-dot b">主</span>
+              </div>
+              <div class="after-meta">
+                <div class="after-title-row">
+                  <h2>客户端设计评审群</h2>
+                </div>
+                <div class="after-sub">
+                  <span>3 位成员</span>
+                  <span>全员回复</span>
+                </div>
+              </div>
+              <button class="icon-btn" type="button" aria-label="关闭">×</button>
+            </div>
+            <div class="legacy-tabs" style="padding:0;">
+              <button class="legacy-tab" type="button" aria-selected="true">设置</button>
+              <button class="legacy-tab" type="button" aria-selected="false">任务 2</button>
+              <button class="legacy-tab" type="button" aria-selected="false">待办 1</button>
+              <button class="legacy-tab" type="button" aria-selected="false">记忆</button>
+            </div>
+          </div>
+          <div class="panel-pad">
+            <div class="inset-group">
+              <div class="inset-group-title">协作目标</div>
+              <div class="inset-group-card">
+                <div class="inset-row">
+                  <div class="inset-row-line">
+                    <span class="inset-row-val" style="font-weight:600;">完成右侧详情视觉重构</span>
+                    <span class="pill pill-brand">1/3</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="inset-group">
+              <div class="inset-group-title">基础信息与成员</div>
+              <div class="inset-group-card">
+                <div class="inset-row">
+                  <label class="field-label">群聊名称</label>
+                  <input class="field-input" value="客户端设计评审群" />
+                </div>
+                <div class="inset-row">
+                  <div class="inset-row-line">
+                    <span class="inset-row-key">已选成员</span>
+                    <span class="pill">3 人</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="inset-group">
+              <div class="inset-group-title">回复与权限</div>
+              <div class="inset-group-card">
+                <div class="inset-row">
+                  <label class="field-label">回复策略</label>
+                  <select class="field-select"><option>全员回复</option><option>仅管理员</option></select>
+                </div>
+                <div class="inset-row">
+                  <label class="field-label">权限预设</label>
+                  <select class="field-select"><option>跟随默认</option></select>
+                </div>
+              </div>
+            </div>
+            <div class="inset-group">
+              <div class="inset-group-title">工作区与公告</div>
+              <div class="inset-group-card">
+                <div class="inset-row">
+                  <label class="field-label">工作目录</label>
+                  <div class="dir-row">
+                    <input class="field-input" value="/workspace/client" />
+                    <button class="btn btn-sm" type="button">浏览</button>
+                  </div>
+                </div>
+                <div class="inset-row">
+                  <label class="field-label">群公告</label>
+                  <textarea class="field-textarea">聚焦视觉层级减法与窄栏适配。</textarea>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="footer-note">提示：在右侧面板内向下滚动可观察吸顶底线；切换 320px 窄栏可验证容器查询单列折叠。</div>
+
+  <script>
+    const root = document.documentElement;
+    const setPressed = (btn, on) => btn.setAttribute('aria-pressed', String(on));
+
+    document.getElementById('btnLight').addEventListener('click', () => {
+      root.dataset.theme = 'light';
+      setPressed(document.getElementById('btnLight'), true);
+      setPressed(document.getElementById('btnDark'), false);
+    });
+    document.getElementById('btnDark').addEventListener('click', () => {
+      root.dataset.theme = 'dark';
+      setPressed(document.getElementById('btnLight'), false);
+      setPressed(document.getElementById('btnDark'), true);
+    });
+    document.getElementById('btnW320').addEventListener('click', () => {
+      root.style.setProperty('--panel-w', '320px');
+      setPressed(document.getElementById('btnW320'), true);
+      setPressed(document.getElementById('btnW360'), false);
+    });
+    document.getElementById('btnW360').addEventListener('click', () => {
+      root.style.setProperty('--panel-w', '360px');
+      setPressed(document.getElementById('btnW320'), false);
+      setPressed(document.getElementById('btnW360'), true);
+    });
+
+    const toggleView = (kind) => {
+      const isInsp = kind === 'inspector';
+      document.getElementById('beforeInspector').classList.toggle('hidden', !isInsp);
+      document.getElementById('afterInspector').classList.toggle('hidden', !isInsp);
+      document.getElementById('beforeDrawer').classList.toggle('hidden', isInsp);
+      document.getElementById('afterDrawer').classList.toggle('hidden', isInsp);
+      setPressed(document.getElementById('btnViewInspector'), isInsp);
+      setPressed(document.getElementById('btnViewDrawer'), !isInsp);
+    };
+    document.getElementById('btnViewInspector').addEventListener('click', () => toggleView('inspector'));
+    document.getElementById('btnViewDrawer').addEventListener('click', () => toggleView('drawer'));
+
+    document.querySelectorAll('[data-after-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.getAttribute('data-after-tab');
+        document.querySelectorAll('[data-after-tab]').forEach((b) => {
+          b.setAttribute('aria-selected', String(b === btn));
+        });
+        ['overview', 'tasks', 'memory', 'settings'].forEach((id) => {
+          const cap = id.charAt(0).toUpperCase() + id.slice(1);
+          document.getElementById('afterTab' + cap).classList.toggle('hidden', id !== target);
+        });
+      });
+    });
+
+    document.querySelectorAll('[data-toggle-section]').forEach((head) => {
+      head.addEventListener('click', () => {
+        const sec = head.closest('.panel-section');
+        sec.setAttribute('data-open', sec.getAttribute('data-open') === 'true' ? 'false' : 'true');
+      });
+    });
+
+    const afterPanel = document.getElementById('afterPanel');
+    afterPanel.addEventListener('scroll', () => {
+      const scrolled = afterPanel.scrollTop > 4;
+      document.getElementById('afterStickyHead').setAttribute('data-scrolled-under', String(scrolled));
+      document.getElementById('afterDrawerStickyHead').setAttribute('data-scrolled-under', String(scrolled));
+    });
+  </script>
+</body>
+</html>
