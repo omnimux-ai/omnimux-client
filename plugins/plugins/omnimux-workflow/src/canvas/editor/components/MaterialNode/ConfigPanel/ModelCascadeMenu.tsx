@@ -536,6 +536,7 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
       brandId,
       modelColRef.current?.getBoundingClientRect() ?? null,
       () => {
+        aim.cancel('model');
         setHoverBrandId(brandId);
         setHoverModelId(null);
       },
@@ -559,8 +560,8 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
   }, [channelModelId, showChannelColumn]);
 
   const handlePopoverLeave = useCallback(() => {
-    // 离开边缘仅取消待决切换，不立刻把预览弹回已提交品牌。
-    aimRef.current?.cancel();
+    // 离开边缘重置指针轨迹并取消待决切换，不立刻把预览弹回已提交品牌。
+    aimRef.current?.reset();
   }, []);
 
   const handleSelectModel = useCallback((modelId: string) => {
@@ -751,7 +752,7 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
         );
       })}
     </>
-  ), [brandList, brands, groupsForModel, runtimeSettings, fallbackState]);
+  ), [brandList, brands, groupsForModel, runtimeSettings, fallbackState, lineSelectionRequired, activeModelId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -859,7 +860,12 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
             }}
           >
             {/* 栏 1：品牌 */}
-            <div role="group" aria-label="选择品牌" className="wf-loomi-col wf-loomi-col--brand">
+            <div
+              role="group"
+              aria-label="选择品牌"
+              className="wf-loomi-col wf-loomi-col--brand"
+              onMouseEnter={() => aimRef.current?.cancel('model')}
+            >
               <div className="wf-cascade-col-header">品牌</div>
               {brandList.map((brand) => {
                 const isSelected = activeBrandId === brand.id;

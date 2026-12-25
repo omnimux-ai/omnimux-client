@@ -65,16 +65,18 @@ test('e2e: safe-triangle aiming, non-resetting edge leave, disclosure chevrons, 
   assert.match(cascadeSrc, /onMouseMove=\{\(event\) => aimRef\.current\?\.recordPointer\(event\.clientX, event\.clientY\)\}/);
   assert.match(cascadeSrc, /onMouseEnter=\{\(\) => aimRef\.current\?\.cancel\('brand'\)\}/);
   assert.match(cascadeSrc, /onMouseEnter=\{\(\) => aimRef\.current\?\.cancel\('model'\)\}/);
+  assert.match(cascadeSrc, /aim\.cancel\('model'\)/);
   assert.match(cascadeSrc, /onKeyDown=\{handlePopoverKeyDown\}/);
   assert.match(cascadeSrc, /ChevronRight/);
-  assert.doesNotMatch(
-    cascadeSrc.slice(cascadeSrc.indexOf('const handlePopoverLeave'), cascadeSrc.indexOf('const handleSelectModel')),
-    /setHoverBrandId\(null\)|setHoverModelId\(null\)/,
-  );
+  const leaveBlock = cascadeSrc.slice(cascadeSrc.indexOf('const handlePopoverLeave'), cascadeSrc.indexOf('const handleSelectModel'));
+  assert.match(leaveBlock, /aimRef\.current\?\.reset\(\)/);
+  assert.doesNotMatch(leaveBlock, /setHoverBrandId\(null\)|setHoverModelId\(null\)/);
 
   // Sibling omnimux-viewer MediaModelCascade carries identical safe-triangle wiring.
   assert.match(viewerSrc, /createCascadeAimController/);
   assert.match(viewerSrc, /onMouseMove=\{\(event\) => aimRef\.current\?\.recordPointer\(event\.clientX, event\.clientY\)\}/);
+  assert.match(viewerSrc, /onMouseLeave=\{\(\) => aimRef\.current\?\.reset\(\)\}/);
+  assert.match(viewerSrc, /aim\?\.cancel\('model'\)/);
   assert.match(viewerSrc, /onMouseEnter=\{\(\) => aimRef\.current\?\.cancel\('brand'\)\}/);
   assert.match(viewerSrc, /onMouseEnter=\{\(\) => aimRef\.current\?\.cancel\('model'\)\}/);
   assert.match(viewerSrc, /DisclosureChevron/);

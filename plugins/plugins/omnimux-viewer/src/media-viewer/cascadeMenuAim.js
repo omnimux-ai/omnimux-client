@@ -9,6 +9,7 @@ export const AIM_APEX_OFFSET_X = 2;
 export const AIM_DWELL_MS = 220;
 export const AIM_HISTORY_SIZE = 6;
 export const AIM_MAX_SAMPLE_AGE_MS = 350;
+export const AIM_VERTICAL_BREAK_PX = 6;
 
 function cross(a, b, c) {
   return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
@@ -28,8 +29,9 @@ export function isPointInTriangle(p, a, b, c) {
     const maxX = Math.max(a.x, b.x, c.x);
     const minY = Math.min(a.y, b.y, c.y);
     const maxY = Math.max(a.y, b.y, c.y);
+    const refEnd = (a.x !== b.x || a.y !== b.y) ? b : c;
     return p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY
-      && Math.abs(cross(a, b, p)) === 0;
+      && Math.abs(cross(a, refEnd, p)) === 0;
   }
   const d1 = cross(p, a, b);
   const d2 = cross(p, b, c);
@@ -72,6 +74,7 @@ export function createCascadeAimController(options = {}) {
 
   const history = [];
   const pending = {};
+  let verticalOnlyDy = 0;
 
   const clearTimer = (column) => {
     const entry = pending[column];
@@ -116,7 +119,20 @@ export function createCascadeAimController(options = {}) {
 
   const recordPointer = (x, y) => {
     const ts = nowFn();
+    const prev = history.at(-1);
     const current = { x, y, t: ts };
+    if (prev && current.x > prev.x) {
+      verticalOnlyDy = 0;
+    } else if (prev) {
+      verticalOnlyDy += Math.abs(current.y - prev.y);
+    }
+    if (verticalOnlyDy >= AIM_VERTICAL_BREAK_PX) {
+      history.length = 0;
+      history.push(current);
+      commitPending('brand');
+      commitPending('model');
+      return;
+    }
     history.push(current);
     while (history.length > AIM_HISTORY_SIZE) history.shift();
 
@@ -159,6 +175,7 @@ export function createCascadeAimController(options = {}) {
   const reset = () => {
     cancel();
     history.length = 0;
+    verticalOnlyDy = 0;
   };
 
   const hasPending = (column) => (

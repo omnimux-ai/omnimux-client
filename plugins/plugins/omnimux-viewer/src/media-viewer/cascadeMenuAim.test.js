@@ -97,3 +97,25 @@ test('omnimux-viewer safe triangle preserves anchor across trackpad stair-step t
   }
   assert.deepEqual(switched, []);
 });
+
+test('omnimux-viewer safe triangle commits sustained vertical browsing after horizontal entry', () => {
+  const targetRect = { left: 180, top: 0, right: 430, bottom: 340 };
+  const clock = createFakeClock();
+  const controller = createCascadeAimController({
+    now: clock.now,
+    schedule: clock.schedule,
+    cancel: clock.cancel,
+  });
+  const switched = [];
+  controller.recordPointer(30, 150);
+  clock.advance(20);
+  controller.recordPointer(110, 150);
+  clock.advance(80);
+  controller.recordPointer(110, 185);
+  const r1 = controller.requestHover('brand', 'b1', targetRect, () => switched.push('b1'));
+  clock.advance(40);
+  controller.recordPointer(110, 210);
+  const r2 = controller.requestHover('brand', 'b2', targetRect, () => switched.push('b2'));
+  assert.deepEqual([r1, r2], ['committed', 'committed']);
+  assert.deepEqual(switched, ['b1', 'b2']);
+});

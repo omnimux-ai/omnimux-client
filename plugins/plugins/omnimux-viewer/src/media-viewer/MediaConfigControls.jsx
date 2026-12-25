@@ -293,6 +293,7 @@ export function MediaModelCascade({ config, open, onToggle, onPicked }) {
       targetBrand.brandId,
       modelColRef.current?.getBoundingClientRect() ?? null,
       () => {
+        aim?.cancel('model');
         setHoveredBrand(targetBrand);
         setHoveredModel(targetBrand.models[0]);
       },
@@ -340,9 +341,9 @@ export function MediaModelCascade({ config, open, onToggle, onPicked }) {
           role="dialog"
           aria-label="模型级联选择"
           onMouseMove={(event) => aimRef.current?.recordPointer(event.clientX, event.clientY)}
-          onMouseLeave={() => aimRef.current?.cancel()}
+          onMouseLeave={() => aimRef.current?.reset()}
         >
-          <div className="omx-cascade-col omx-col-brand">
+          <div className="omx-cascade-col omx-col-brand" onMouseEnter={() => aimRef.current?.cancel('model')}>
             {!currentCascadeList.length ? (
               <div role="status" style={{ padding: '12px 8px', color: 'var(--dsw-alias-label-secondary)' }}>
                 <div>{config.catalogStatus?.[config.mode] === 'loading' ? '正在加载模型…' : (config.catalogError || '模型目录不可用')}</div>

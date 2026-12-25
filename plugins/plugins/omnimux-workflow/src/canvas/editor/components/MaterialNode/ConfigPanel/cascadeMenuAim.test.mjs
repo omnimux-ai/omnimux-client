@@ -64,6 +64,9 @@ test('property: isPointInTriangle covers interior, edges, both windings, and deg
   assert.equal(isPointInTriangle({ x: 50, y: -10 }, a, b, c), false);
   assert.equal(isPointInTriangle({ x: 50, y: 10 }, { x: 0, y: 10 }, { x: 100, y: 10 }, { x: 50, y: 10 }), true);
   assert.equal(isPointInTriangle({ x: 50, y: 11 }, { x: 0, y: 10 }, { x: 100, y: 10 }, { x: 50, y: 10 }), false);
+  // Degenerate triangle where a === b must still test collinearity against c.
+  assert.equal(isPointInTriangle({ x: 25, y: 25 }, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 50, y: 50 }), true);
+  assert.equal(isPointInTriangle({ x: 25, y: 10 }, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 50, y: 50 }), false);
 });
 
 test('property: diagonal trajectories toward varied child column geometries defer sibling switches', () => {
@@ -193,6 +196,34 @@ test('trackpad stair-step diagonal path preserves initial anchor without prematu
   controller.cancel('brand');
   clock.advance(AIM_DWELL_MS * 2);
   assert.deepEqual(committed, []);
+});
+
+test('sustained vertical browsing immediately commits even right after horizontal entry', () => {
+  const targetRect = { left: 176, top: 0, right: 412, bottom: 320 };
+  const clock = createFakeClock();
+  const controller = createCascadeAimController({
+    now: clock.now,
+    schedule: clock.schedule,
+    cancel: clock.cancel,
+  });
+  const committed = [];
+  // Horizontal entry into the brand column
+  controller.recordPointer(30, 150);
+  clock.advance(20);
+  controller.recordPointer(110, 150);
+  // Sustained vertical browsing down sibling rows
+  clock.advance(80);
+  controller.recordPointer(110, 185);
+  const r1 = controller.requestHover('brand', 'b1', targetRect, () => committed.push('b1'));
+  clock.advance(40);
+  controller.recordPointer(110, 210);
+  const r2 = controller.requestHover('brand', 'b2', targetRect, () => committed.push('b2'));
+  clock.advance(40);
+  controller.recordPointer(110, 235);
+  const r3 = controller.requestHover('brand', 'b3', targetRect, () => committed.push('b3'));
+  assert.deepEqual([r1, r2, r3], ['committed', 'committed', 'committed']);
+  assert.deepEqual(committed, ['b1', 'b2', 'b3']);
+  assert.equal(clock.pendingCount(), 0);
 });
 
 function Canvas({ catalog }) {

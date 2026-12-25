@@ -1399,8 +1399,8 @@ button.omx-slot-add:hover,
 .omx-col-brand {
   width: 180px;
   border-right: 1px solid var(--dsw-alias-border-l1);
-  padding: 10px 8px;
-  gap: 4px;
+  padding: 6px;
+  gap: 2px;
   background: rgba(0, 0, 0, 0.2); /* exempt-ui03: 品牌列分栏底色 */
 }
 
@@ -1548,12 +1548,11 @@ button.omx-slot-add:hover,
 
 .omx-version-row:hover {
   background: var(--dsw-alias-interactive-bg-hover);
-  border-color: var(--dsw-alias-border-l3);
 }
 
 .omx-version-row.is-active {
-  background: var(--dsw-alias-interactive-bg-active);
-  border-color: var(--dsw-alias-label-primary);
+  background: var(--omnimux-accent-container, var(--dsw-alias-interactive-bg-active));
+  color: var(--omnimux-accent-on-container, var(--dsw-alias-label-primary));
 }
 
 .omx-version-info {
