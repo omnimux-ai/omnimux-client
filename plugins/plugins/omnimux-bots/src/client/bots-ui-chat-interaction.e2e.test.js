@@ -25,7 +25,7 @@ async function compileChatBundle() {
     absWorkingDir: here,
     stdin: {
       contents: `
-        export { GroupChatView, GroupApprovalDock, RoomComposerApprovalDock } from './GroupChatView.jsx'
+        export { GroupChatView, GroupApprovalDock, RoomComposerApprovalDock, RoomTranscriptViews } from './GroupChatView.jsx'
         export { GroupReplyPicker, GroupComposerReplyPicker, resolveGroupDraftAudience, applyLeadingReplyTarget } from './GroupReplyPicker.jsx'
         export { registerRoomReplyHandler, triggerRoomReply } from './RoomMentionTrigger.jsx'
         export { TaskHeaderBar, TaskActionDock, formatRelativeAge } from './TaskHeaderBar.jsx'
@@ -133,6 +133,8 @@ test('PR 2: resolveGroupDraftAudience and applyLeadingReplyTarget handle leading
   const multi = h.mod.resolveGroupDraftAudience('@主编 @QA Bot 请确认', members, 'everyone', '所有人')
   assert.equal(multi.kind, 'members')
   assert.deepEqual(multi.targets.map(m => m.id), ['b1', 'b2'])
+  assert.equal(h.mod.resolveGroupDraftAudience('@主编) 请确认', members, 'everyone', '所有人').kind, 'members')
+  assert.equal(h.mod.resolveGroupDraftAudience('@主编、请确认', members, 'everyone', '所有人').kind, 'members')
   assert.equal(h.mod.applyLeadingReplyTarget('@主编 请确认', '研发', members, '所有人'), '@研发 请确认')
   assert.equal(h.mod.applyLeadingReplyTarget('@主编 请确认', '', members, '所有人'), '请确认')
   assert.equal(h.mod.applyLeadingReplyTarget('', '主编', members, '所有人'), '@主编 ')
@@ -165,6 +167,40 @@ test('PR 2: GroupComposerReplyPicker registers per-session reply bridge using in
   assert.equal(h.mod.triggerRoomReply('bot-room-relay-r1', '研发'), true)
   assert.deepEqual(drafts, ['@研发 看一下'])
   assert.equal(h.mod.triggerRoomReply('other-session', '研发'), false)
+
+  // insertText fallback requires captureInsertion() span with draftRev
+  const inserted = []
+  const spanObj = { start: 0, end: 0, draftRev: 7 }
+  await h.act(async () => {
+    h.root.render(h.React.createElement(h.mod.GroupComposerReplyPicker, {
+      t: h.t,
+      sessionId: 'bot-room-relay-r1',
+      useInput: sel => sel({ draft: '' }),
+      inputActions: {
+        captureInsertion: () => spanObj,
+        insertText: (text, span) => { inserted.push({ text, span }); return Boolean(span && span.draftRev === 7) },
+      },
+      useBots: sel => sel(snapshot),
+    }))
+  })
+  await h.flush()
+  assert.equal(h.mod.triggerRoomReply('bot-room-relay-r1', '研发'), true)
+  assert.deepEqual(inserted, [{ text: '@研发 ', span: spanObj }])
+
+  await h.act(async () => {
+    h.root.render(h.React.createElement(h.mod.GroupComposerReplyPicker, {
+      t: h.t,
+      sessionId: 'bot-room-relay-r1',
+      useInput: sel => sel({ draft: '' }),
+      inputActions: {
+        captureInsertion: () => null,
+        insertText: () => { throw new Error('must not be called without span') },
+      },
+      useBots: sel => sel(snapshot),
+    }))
+  })
+  await h.flush()
+  assert.equal(h.mod.triggerRoomReply('bot-room-relay-r1', '研发'), false)
 })
 
 test('PR 2: GroupChatView single-row avatar cluster popover, grouping, reply, live stop, jump-latest, and 1/2 approval dock', async t => {
@@ -194,6 +230,7 @@ test('PR 2: GroupChatView single-row avatar cluster popover, grouping, reply, li
           { seq: 1, from: 'b1', fromName: '主编', text: '第一条消息', ts: baseTs },
           { seq: 2, from: 'b1', fromName: '主编', text: '三分钟内同作者', ts: baseTs + 60_000 },
           { seq: 3, from: 'b1', fromName: '主编', text: '超过三分钟不合并', ts: baseTs + 300_000 },
+          { seq: 4, from: 'b1', fromName: '主编', text: '发送失败提示', kind: 'failed', ts: baseTs + 330_000 },
         ],
       },
     ],
@@ -254,12 +291,14 @@ test('PR 2: GroupChatView single-row avatar cluster popover, grouping, reply, li
   assert.equal(h.dom.window.document.body.querySelector('.omx-room-members-popover'), null)
   assert.equal(h.dom.window.document.activeElement, trigger)
 
-  // Consecutive-author 3-minute grouping
+  // Consecutive-author 3-minute grouping; failed follow-up must stay ungrouped with visible failed badge
   const botMsgs = [...h.container.querySelectorAll('.omx-room-msg[data-role="bot"]')]
-  assert.equal(botMsgs.length, 3)
+  assert.equal(botMsgs.length, 4)
   assert.equal(botMsgs[0].getAttribute('data-grouped'), null)
   assert.equal(botMsgs[1].getAttribute('data-grouped'), 'true')
   assert.equal(botMsgs[2].getAttribute('data-grouped'), null)
+  assert.equal(botMsgs[3].getAttribute('data-grouped'), null)
+  assert.match(botMsgs[3].querySelector('.omx-room-msg-head')?.textContent ?? '', /失败/)
 
   // Per-message reply inserts @name prefix
   const replyBtn = botMsgs[0].querySelector('.omx-room-reply-btn')
@@ -298,6 +337,122 @@ test('PR 2: GroupChatView single-row avatar cluster popover, grouping, reply, li
   await h.act(async () => { dock.querySelector('button[aria-label="下一条"]').click() })
   assert.match(dock.querySelector('.omx-dock-counter')?.textContent ?? '', /2 \/ 2/)
   assert.match(dock.textContent, /审批项二/)
+})
+
+test('PR 2: RoomComposerApprovalDock resets busyKey/inFlight on room switch and native scroll hosts sticky jump-latest', async t => {
+  const h = mountDom(t)
+  let resolveFirst
+  const makeSnap = (roomId, approvalId) => ({
+    readOnly: false,
+    bots: [{ id: 'b1', name: '主编', sessionId: 's1' }],
+    rooms: [{ id: roomId, name: roomId, members: ['b1'], sessionId: `relay-${roomId}` }],
+    approvals: [{ id: approvalId, roomId, botId: 'b1', toolName: 'bash', reason: `审批 ${approvalId}`, answerable: true }],
+    pausedWorks: [],
+  })
+  const snap1 = makeSnap('r1', 'ap-1')
+  const snap2 = makeSnap('r2', 'ap-2')
+  let resolvedCalls = 0
+  const client = {
+    subscribe: () => () => {},
+    getSnapshot: () => snap1,
+    resolveApproval: id => {
+      resolvedCalls += 1
+      if (id === 'ap-1') return new Promise(r => { resolveFirst = r })
+      return Promise.resolve({ ok: true })
+    },
+  }
+  await h.act(async () => {
+    h.root.render(h.React.createElement(h.mod.RoomComposerApprovalDock, {
+      t: h.t,
+      sessionId: 'relay-r1',
+      botsClient: client,
+      useBots: sel => sel(snap1),
+    }))
+  })
+  await h.flush()
+  const allow1 = [...h.container.querySelectorAll('button')].find(b => b.textContent.trim() === '允许一次')
+  await h.act(async () => { allow1.click() })
+  assert.equal(resolvedCalls, 1)
+
+  // Switch room while ap-1 request is still in flight -> ap-2 must remain enabled and actionable
+  await h.act(async () => {
+    h.root.render(h.React.createElement(h.mod.RoomComposerApprovalDock, {
+      t: h.t,
+      sessionId: 'relay-r2',
+      botsClient: client,
+      useBots: sel => sel(snap2),
+    }))
+  })
+  await h.flush()
+  const allow2 = [...h.container.querySelectorAll('button')].find(b => b.textContent.trim() === '允许一次')
+  assert.equal(allow2.disabled, false)
+  await h.act(async () => { allow2.click() })
+  assert.equal(resolvedCalls, 2)
+  await h.act(async () => { resolveFirst({ ok: true }) })
+
+  // Native host scroll mode places sticky jump-to-latest inside .omx-room-scroll-inner
+  const nativeSnap = {
+    readOnly: false,
+    activeRoomId: 'r1',
+    bots: [{ id: 'b1', name: '主编', color: 'blue', sessionId: 's1' }],
+    rooms: [{
+      id: 'r1',
+      name: '原生群',
+      members: ['b1'],
+      sessionId: 'relay-r1',
+      log: [{ seq: 1, from: 'b1', fromName: '主编', text: '测试消息', ts: Date.now() }],
+    }],
+    sections: [],
+    approvals: [],
+    pausedWorks: [],
+    works: [],
+    prefs: {},
+  }
+  const fakeSession = {
+    getSnapshot: () => ({ openState: 'open' }),
+    subscribe: () => () => {},
+  }
+  const fakeRef = {
+    sessionId: 'relay-r1',
+    ready: Promise.resolve({ session: fakeSession }),
+    release: () => {},
+  }
+  const fakeSessions = {
+    retain: () => fakeRef,
+    list: { getSnapshot: () => ({ byId: { 'relay-r1': {} } }), subscribe: () => () => {} },
+    refresh: async () => {},
+  }
+  const stableComp = { draft: '', sending: false, failures: [], activeRequestId: null }
+  const nativeClient = {
+    subscribe: () => () => {},
+    getSnapshot: () => nativeSnap,
+    subscribeRoomComposer: () => () => {},
+    getRoomComposer: () => stableComp,
+    readCatalogs: async () => ({ models: [], agentPresets: [], permissions: { options: [] } }),
+  }
+  const FakeSessionProvider = ({ children }) => children
+  await h.act(async () => {
+    h.root.render(h.React.createElement(h.mod.GroupChatView, {
+      t: h.t,
+      useBots: sel => sel(nativeSnap),
+      botsClient: nativeClient,
+      readCatalogs: nativeClient.readCatalogs,
+      openSession: () => {},
+      SessionProvider: FakeSessionProvider,
+      sessions: fakeSessions,
+      renderSlot: () => h.React.createElement('div', { 'data-conversation-scroll': 'true' }, h.React.createElement(h.mod.RoomTranscriptViews)),
+    }))
+  })
+  await h.flush()
+  const scrollHost = h.container.querySelector('[data-conversation-scroll="true"]')
+  assert.ok(scrollHost)
+  Object.defineProperty(scrollHost, 'scrollHeight', { value: 1200, configurable: true })
+  Object.defineProperty(scrollHost, 'clientHeight', { value: 400, configurable: true })
+  scrollHost.scrollTop = 100
+  await h.act(async () => { scrollHost.dispatchEvent(new h.dom.window.Event('scroll')) })
+  const stickyJump = scrollHost.querySelector('.omx-room-scroll-inner .omx-room-jump-latest-sticky')
+  assert.ok(stickyJump)
+  assert.equal(h.container.querySelector('.omx-room-jump-latest'), null)
 })
 
 test('PR 2: TaskActionDock gesture-hold freeze, >1 steer collapse, relative age, 1/N switcher, and quiet TaskHeaderBar pill', async t => {

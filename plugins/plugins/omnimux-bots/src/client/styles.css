@@ -3744,6 +3744,24 @@ button.omx-panel-row-main:focus-visible {
   box-shadow: var(--dsw-shadow-lv3, var(--dsw-elevation-prominent));
 }
 
+.omx-room-jump-latest-sticky {
+  position: sticky;
+  bottom: calc(var(--dsh-composer-height, 0px) + 12px);
+  justify-self: center;
+  align-self: center;
+  z-index: 8;
+  width: fit-content;
+  margin-top: 8px;
+  border-radius: 999px;
+  corner-shape: round;
+  box-shadow: var(--dsw-shadow-lv3, var(--dsw-elevation-prominent));
+}
+
+.omx-reply-picker-slot {
+  display: inline-flex;
+  align-items: center;
+}
+
 .omx-room-msg[data-grouped='true'] {
   margin-top: -10px;
 }

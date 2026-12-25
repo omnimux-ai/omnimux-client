@@ -430,6 +430,12 @@ export function GroupApprovalDock({
     setApprovalIdx(0)
   }, [roomId])
 
+  useEffect(() => {
+    if (roomApprovals.length > 0 && approvalIdx >= roomApprovals.length) {
+      setApprovalIdx(Math.max(0, roomApprovals.length - 1))
+    }
+  }, [roomApprovals.length, approvalIdx])
+
   if (roomApprovals.length === 0 && roomPaused.length === 0) return null
 
   const clampedApprIdx = roomApprovals.length > 0 ? Math.min(approvalIdx, roomApprovals.length - 1) : 0
@@ -543,7 +549,7 @@ export function GroupApprovalDock({
             <Button
               size="sm"
               variant="primary"
-              disabled={readOnly || busyKey !== undefined}
+              disabled={readOnly || busyKey !== undefined || !botsClient?.resumeWork}
               loading={busyKey === `resume:${work.id}`}
               onClick={() => void runGuarded(`resume:${work.id}`, () => botsClient.resumeWork(work.id, { resumeChain: work.reason !== 'room_delivery_unknown' }))}
             >
@@ -552,7 +558,7 @@ export function GroupApprovalDock({
             <Button
               size="sm"
               variant="outline"
-              disabled={readOnly || busyKey !== undefined}
+              disabled={readOnly || busyKey !== undefined || !botsClient?.cancelWork}
               loading={busyKey === `cancel:${work.id}`}
               onClick={() => void runGuarded(`cancel:${work.id}`, () => botsClient.cancelWork(work.id, {}))}
             >
@@ -586,12 +592,21 @@ export function RoomComposerApprovalDock({ t, sessionId, hooks, botsClient: bots
   }, [])
 
   useEffect(() => {
+    inFlightRef.current = null
+    setBusyKey(undefined)
     setRejectingApprovalId(null)
     setActionError(undefined)
   }, [room?.id])
 
+  const roomApprovals = room ? approvalsForRoom(snapshot, room.id) : []
+
+  useEffect(() => {
+    if (rejectingApprovalId && !roomApprovals.some(entry => entry.id === rejectingApprovalId)) {
+      setRejectingApprovalId(null)
+    }
+  }, [roomApprovals, rejectingApprovalId])
+
   if (!room) return null
-  const roomApprovals = approvalsForRoom(snapshot, room.id)
   const roomPaused = pausedWorksForRoom(snapshot, room.id)
   if (roomApprovals.length === 0 && roomPaused.length === 0 && !actionError) return null
 
@@ -722,6 +737,7 @@ export function GroupChatView({
     const targetRoomId = room?.id
     roomIdRef.current = targetRoomId
     loadEarlierTokenRef.current += 1
+    inFlightRef.current = null
     setLoadingEarlier(false)
     setActionError(undefined)
     setBusyKey(undefined)
@@ -946,7 +962,7 @@ export function GroupChatView({
       el.scrollTop = el.scrollHeight
       setShowJumpLatest(false)
     }
-  }, [rows.length, roomSessionRef])
+  }, [rows.length, roomSessionRef, room?.id])
 
   const botById = useMemo(() => new Map(bots.map(b => [b.id, b])), [bots])
   const memberBots = useMemo(
@@ -1283,6 +1299,7 @@ export function GroupChatView({
           if (lastUserIdx !== -1 && lastBotIdx !== -1) break
         }
 
+        const inNativeScroll = Boolean(useNativeHost && roomSessionRef && roomSessionRef.sessionId === relaySessionId)
         const scrollContent = <>
           {hasMore && <div className="omx-room-load-more">
             <Button size="xs" variant="ghost" loading={loadingEarlier} onClick={handleLoadEarlier}>
@@ -1391,6 +1408,7 @@ export function GroupChatView({
               const prevIsBot = Boolean(prevRow && prevRow.from !== 'user' && prevRow.from !== 'system' && prevRow.kind !== 'notice' && !prevEvent && !prevFailed)
               const withinGroupWindow = Boolean(
                 prevIsBot
+                && !isFailed
                 && prevRow.from === row.from
                 && !row.lateReply
                 && !prevRow.lateReply
@@ -1469,9 +1487,20 @@ export function GroupChatView({
               </span>
             </div>
           )}
+          {inNativeScroll && showJumpLatest && (
+            <Button
+              size="xs"
+              variant="secondary"
+              className="omx-room-jump-latest-sticky"
+              leadingIcon={<IconChevronDownOutlineRegular size={12} aria-hidden="true" />}
+              onClick={handleJumpToLatest}
+            >
+              {t('roomJumpToLatest')}
+            </Button>
+          )}
         </>
 
-        if (useNativeHost && roomSessionRef && roomSessionRef.sessionId === relaySessionId) {
+        if (inNativeScroll) {
           return (
             <div className="omx-room-scroll-wrap">
               <div ref={conversationHostRef} className="omx-room-conversation">
@@ -1481,17 +1510,6 @@ export function GroupChatView({
                   </SessionProvider>
                 </RoomTranscriptContext.Provider>
               </div>
-              {showJumpLatest && (
-                <Button
-                  size="xs"
-                  variant="secondary"
-                  className="omx-room-jump-latest"
-                  leadingIcon={<IconChevronDownOutlineRegular size={12} aria-hidden="true" />}
-                  onClick={handleJumpToLatest}
-                >
-                  {t('roomJumpToLatest')}
-                </Button>
-              )}
             </div>
           )
         }
@@ -1609,6 +1627,7 @@ export function GroupChatView({
               placeholder={t('groupInputPlaceholder')}
               leadingExtra={
                 <GroupReplyPicker
+                  key={room.id}
                   value={draft}
                   members={memberBots}
                   replyMode={room.mode ?? 'everyone'}

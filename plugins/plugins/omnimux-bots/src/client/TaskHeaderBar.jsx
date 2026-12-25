@@ -249,6 +249,7 @@ function useGestureHold(items, getId, active = true, scopeKey = '') {
     onMouseLeave: () => { flagsRef.current.hover = false; flagsRef.current.pointer = false; updateHolding() },
     onPointerDown: () => { flagsRef.current.pointer = true; updateHolding() },
     onPointerUp: () => { flagsRef.current.pointer = false; updateHolding() },
+    onPointerCancel: () => { flagsRef.current.pointer = false; updateHolding() },
     onFocusCapture: () => { flagsRef.current.focus = true; updateHolding() },
     onBlurCapture: event => {
       if (!event.currentTarget?.contains?.(event.relatedTarget)) {
@@ -831,6 +832,18 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
   const displayedWorks = dockOpen ? workHold.items : activeWorks
 
   useEffect(() => {
+    if (approvals.length > 0 && approvalIdx >= approvals.length) {
+      setApprovalIdx(Math.max(0, approvals.length - 1))
+    }
+  }, [approvals.length, approvalIdx])
+
+  useEffect(() => {
+    if (paused.length > 0 && pausedIdx >= paused.length) {
+      setPausedIdx(Math.max(0, paused.length - 1))
+    }
+  }, [paused.length, pausedIdx])
+
+  useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
@@ -1035,6 +1048,10 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
         onPointerUp={() => {
           taskHold.bind.onPointerUp()
           workHold.bind.onPointerUp()
+        }}
+        onPointerCancel={() => {
+          taskHold.bind.onPointerCancel()
+          workHold.bind.onPointerCancel()
         }}
         onFocusCapture={() => {
           taskHold.bind.onFocusCapture()

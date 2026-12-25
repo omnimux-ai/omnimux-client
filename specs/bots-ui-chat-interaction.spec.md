@@ -11,7 +11,7 @@
 2. 将群审批收敛为输入区停靠的 `GroupApprovalDock`（待审批项采用 `1 / N` 单焦点切换；`roomPaused` 恢复/待核验卡片保持全量堆叠可见以防遗漏阻断性恢复项；独立模式下内联在 `.omx-room-composer-shell` 或原生连接兜底期，原生宿主就绪后经 `conversation.input.dock` order 15 挂载），可消除审批堆顶与重复渲染。
 3. 新增 `GroupReplyPicker`（`conversation.input.left` order 18）并经 `RoomMentionTrigger.jsx` 按 `sessionId` 注册/注销回复插入桥接（消费 `inputActions.setDraft` / `insertText`），可在不修改 Host `@` 提及路由契约的前提下统一管理草稿前缀与消息级 `回复` 按钮。
 4. 在 `GroupChatView` 中对 3 分钟（`180000ms`）内连续同作者 Bot 消息标记 `data-grouped="true"`（隐藏重复标题行），保留 `.omx-room-msg-actions[data-align="end"]` 与 `.omx-room-copy-btn` 契约，在转录底部新增行内活跃发言停止条并在上滚超过 `160px` 时显示浮动 `回到最新` 按钮，可提升长群聊阅读连贯性。
-5. 在 `TaskActionDock` 引入 `useGestureHold()`（悬停/按下/聚焦期间冻结 ID 顺序与行移除，失焦离开后释放）、相对时长（`tabular-nums`）与智能插话折叠（`activeTasks.length === 1` 保持展开以兼容既有回归，`>1` 默认折叠至 `插话` 切换按钮），并在无急项时让 `.omx-task-pill` 退为 `ghost`，可降低误点与视觉噪音。
+5. 在 `TaskActionDock` 引入 `useGestureHold()`（悬停/按下/聚焦期间冻结 ID 顺序与行移除，失焦离开后释放）、相对时长（`tabular-nums`）、智能插话折叠（`activeTasks.length === 1` 保持展开以兼容既有回归，`>1` 默认折叠至 `插话` 切换按钮），对多项 `approvals` 与 `paused` 均提供 `1 / N` 单焦点切换（不同于群聊 `GroupApprovalDock` 保持 `roomPaused` 恢复卡同时可见），并在无急项时让 `.omx-task-pill` 退为 `ghost`，可降低误点与视觉噪音。
 
 ## 证伪方式
 
@@ -60,3 +60,14 @@
 - 推翻条件：任一现有或新增单测/E2E 失败、`verify:dsw-tokens` / `lint:i18n` / `guard:popover` / `test:ui` 检出违规、`bundle.lock.json` 或工作区元数据检查失败。
 - 最小实验：先在 `ui-demo/bots-ui-chat-interaction-demo.html` 完成亮/暗双主题及 `1440x900` / `390x844` 实测，随后运行 `build:all`、`bundle-lock.mjs`、`workspace-check.mjs --check`、`omnimux-bots` 与 `omnimux` 全量单测及 `prepush:check --strict-research`。
 - 原创与许可证声明：本规格、演示页面、`GroupReplyPicker.jsx`、`bots-ui-chat-interaction.e2e.test.js` 及全部改动代码均为本仓原创编写（AGPL-3.0-only）。
+
+## 回归验证
+
+### PR 2 评审修复：失败消息禁止聚合、原生宿主 `回到最新` sticky 定位、切群释放审批锁与 `insertText` `span` 契约
+
+- 输入范围：3 分钟内同作者 Bot 连续发言且尾条 `kind: 'failed'`、`useNativeHost` 原生滚动容器、`RoomComposerApprovalDock` 在途审批期间切换 `room.id`、缺失 `setDraft` 但提供 `captureInsertion`/`insertText` 的输入槽位、以及包含 `.`/`、`/`)`/`）` 尾标点的 `@Name` 前缀。
+- 性质：失败消息不得标记 `data-grouped="true"` 以保留 `failed` 徽标；原生宿主模式下 `回到最新` 必须挂载于 `.omx-room-scroll-inner` 内并以 `position: sticky; bottom: calc(var(--dsh-composer-height, 0px) + 12px); z-index: 8` 避免被 `composerSeat` 遮挡；切群时必须清除 `inFlightRef` 与 `busyKey`；`insertText` 兜底必须传入 `captureInsertion()` 返回的 `span`。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/bots-ui-chat-interaction.e2e.test.js`
+- 撤回后失败：临时移除 `GroupChatView.jsx` 中 `withinGroupWindow` 的 `&& !isFailed` 条件，执行 `node --test --test-name-pattern "single-row avatar cluster" plugins/plugins/omnimux-bots/src/client/bots-ui-chat-interaction.e2e.test.js` 退出码 1（`AssertionError: actual: 'true', expected: null`）。
+- 恢复后通过：恢复 `&& !isFailed` 后重跑同一命令及全量 `omnimux-bots` / `omnimux` 单测验证通过。
+- 覆盖边界：JSDOM 环境不执行真实 CSS 层叠合成与 sticky 像素遮挡计算，原生宿主 `composerSeat`（`z-index: 9`）与 `.omx-room-jump-latest-sticky`（`z-index: 8`）的最终可视表现待 Dev 同步后目视核验。

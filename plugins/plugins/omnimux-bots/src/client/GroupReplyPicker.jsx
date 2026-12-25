@@ -42,7 +42,7 @@ export function resolveGroupDraftAudience(text, members = [], replyMode = 'every
     const afterAt = source.slice(cursor + 1)
     let matched = null
     for (const candidate of candidates) {
-      const re = new RegExp(`^${escapeRegExp(candidate.name)}(?=$|[\\s,，。:：;；!！?？])`, 'i')
+      const re = new RegExp(`^${escapeRegExp(candidate.name)}(?=$|[\\s,.，、。:：;；!！?？)）])`, 'i')
       const m = re.exec(afterAt)
       if (m) {
         matched = { candidate, length: m[0].length }
@@ -128,6 +128,10 @@ export function GroupReplyPicker({
         : t('replyPickerAll'))
 
   useEffect(() => {
+    if (disabled || readOnly) setOpen(false)
+  }, [disabled, readOnly])
+
+  useEffect(() => {
     if (!open) return undefined
     const update = () => setPos(computeReplyPopoverPos(triggerRef.current))
     update()
@@ -140,6 +144,10 @@ export function GroupReplyPicker({
         event.stopPropagation()
         setOpen(false)
         triggerRef.current?.focus?.()
+        return
+      }
+      if (event.key === 'Tab') {
+        setOpen(false)
         return
       }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -290,21 +298,29 @@ export function GroupComposerReplyPicker({
   membersRef.current = members
   const allLabel = t('mentionAllName')
 
+  const rootRef = useRef(null)
   const applyTargetRef = useRef(null)
   applyTargetRef.current = targetName => {
     if (readOnly) return false
-    const nextDraft = applyLeadingReplyTarget(draftRef.current, targetName, membersRef.current, allLabel)
+    let applied = false
     if (typeof inputActions?.setDraft === 'function') {
+      const nextDraft = applyLeadingReplyTarget(draftRef.current, targetName, membersRef.current, allLabel)
       inputActions.setDraft(nextDraft)
+      applied = true
     } else if (typeof inputActions?.insertText === 'function' && targetName) {
-      inputActions.insertText(`@${targetName} `)
-    } else {
-      return false
-    }
-    queueMicrotask(() => {
-      const editable = typeof document !== 'undefined'
-        ? document.querySelector('[data-composer-card] [contenteditable="true"]')
+      const span = typeof inputActions?.captureInsertion === 'function'
+        ? inputActions.captureInsertion()
         : null
+      if (!span) return false
+      applied = Boolean(inputActions.insertText(`@${targetName} `, span))
+    }
+    if (!applied) return false
+    queueMicrotask(() => {
+      const scopedCard = rootRef.current?.closest?.('[data-composer-card]')
+      const editable = scopedCard?.querySelector?.('[contenteditable="true"]')
+        ?? (typeof document !== 'undefined'
+          ? document.querySelector('[data-composer-card] [contenteditable="true"]')
+          : null)
       editable?.focus?.({ preventScroll: true })
     })
     return true
@@ -316,13 +332,16 @@ export function GroupComposerReplyPicker({
   }, [room?.id, sessionId])
 
   if (!room) return null
-  return <GroupReplyPicker
-    value={draft}
-    members={members}
-    replyMode={room.mode ?? 'everyone'}
-    adminId={room.admin}
-    readOnly={readOnly}
-    t={t}
-    onSelectTarget={targetName => { applyTargetRef.current?.(targetName) }}
-  />
+  return <span ref={rootRef} className="omx-reply-picker-slot">
+    <GroupReplyPicker
+      key={room.id}
+      value={draft}
+      members={members}
+      replyMode={room.mode ?? 'everyone'}
+      adminId={room.admin}
+      readOnly={readOnly}
+      t={t}
+      onSelectTarget={targetName => { applyTargetRef.current?.(targetName) }}
+    />
+  </span>
 }
