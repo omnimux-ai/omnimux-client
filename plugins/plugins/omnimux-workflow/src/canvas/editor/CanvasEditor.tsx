@@ -209,10 +209,6 @@ interface CanvasEditorProps {
    * （subset 模式：nodeIds + 传递上游闭包，由 host 解析）。
    */
   onExecuteNodeIds?: (nodeIds: string[], meta?: { groupId?: string; graphHash?: string }) => void;
-  onPauseExecution?: () => void;
-  onResumeExecution?: () => void;
-  onCancelExecution?: () => void;
-  onResetExecution?: () => void;
   onSwitchWorkspaceId?: (newWorkspaceId: string) => void;
   /**
    * 「项目」页「AI应用」卡片「编辑」带过来的目标工作流组 id：
@@ -226,10 +222,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   catalog,
   workspaceId,
   onExecuteNodeIds,
-  onPauseExecution,
-  onResumeExecution,
-  onCancelExecution,
-  onResetExecution,
   onSwitchWorkspaceId,
   focusGroupId,
   clipMediaFocus,
@@ -1680,10 +1672,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         onToggleEdgesHidden={toggleEdgesHidden}
         snapToGrid={snapToGrid}
         onToggleSnapToGrid={toggleSnapToGrid}
-        onPauseExecution={onPauseExecution}
-        onResumeExecution={onResumeExecution}
-        onCancelExecution={onCancelExecution}
-        onResetExecution={onResetExecution}
         isQueueOpen={isQueueOpen}
         onToggleQueue={() => setIsQueueOpen((prev) => !prev)}
         canUndo={canUndo}

@@ -1,9 +1,10 @@
 /**
  * HeaderControls.tsx — Top-right capsule control bar for OmniMux Workflow Canvas.
  *
- * Provides streamlined viewport, layout, and execution operations aligned with modern
- * AI canvas experiences (Integrated Run All CTA, FitView, Zoom In/Out, Align Grid,
- * Minimap Popover toggle, and Split Layout mode dropdown).
+ * Provides streamlined viewport, layout, queue panel, minimap, and split layout
+ * controls (Undo/Redo, FitView, Zoom In/Out & Popover, Edge Visibility, Tidy
+ * Layout, Execution Queue drawer toggle, Minimap toggle, and Split Layout mode
+ * dropdown).
  *
  * Like Toolbar, this component is a ReactFlow sibling: root must include
  * .nodrag .nopan and stop native pointer/mouse events.
@@ -22,10 +23,6 @@ import {
   LayoutGrid,
   Map,
   SplitSquareVertical,
-  Play,
-  Pause,
-  X,
-  RotateCcw,
   Undo2,
   Redo2,
   ListOrdered,
@@ -34,8 +31,7 @@ import {
   Check,
   Grid,
 } from 'lucide-react';
-import { useExecutionStore, type ExecutionUiStatus } from '../../store/executionStore';
-import { useT, type DictKey } from '../../i18n';
+import { useT } from '../../i18n';
 import { CustomDropdown, type DropdownMenuItem } from '../../ui';
 import { useCanvasDismissLayer } from '../utils/canvasDismissLayer.ts';
 import { stopToolbarNativeEvent } from './toolbarPointerGuard';
@@ -53,10 +49,6 @@ export interface HeaderControlsProps {
   onToggleSnapToGrid?: () => void;
   layoutMode?: SplitLayoutMode;
   onLayoutModeChange?: (mode: SplitLayoutMode) => void;
-  onPauseExecution?: () => void;
-  onResumeExecution?: () => void;
-  onCancelExecution?: () => void;
-  onResetExecution?: () => void;
   /** 执行队列面板是否展开（Issue 3625）。 */
   isQueueOpen?: boolean;
   onToggleQueue?: () => void;
@@ -65,16 +57,6 @@ export interface HeaderControlsProps {
   onUndo?: () => void;
   onRedo?: () => void;
 }
-
-const STATUS_LABEL_KEYS: Record<ExecutionUiStatus, DictKey> = {
-  idle: 'exec.status.idle',
-  pending: 'exec.status.pending',
-  running: 'exec.status.running',
-  paused: 'exec.status.paused',
-  completed: 'exec.status.completed',
-  error: 'exec.status.error',
-  cancelled: 'exec.status.cancelled',
-};
 
 const zoomSelector = (s: ReactFlowState) => Math.round(s.transform[2] * 100);
 const clampZoomPercent = (rawPercent: number): number => Math.min(200, Math.max(25, Math.round(rawPercent)));
@@ -89,10 +71,6 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
   onToggleSnapToGrid,
   layoutMode = 'split-left',
   onLayoutModeChange,
-  onPauseExecution,
-  onResumeExecution,
-  onCancelExecution,
-  onResetExecution,
   isQueueOpen = false,
   onToggleQueue,
   canUndo = false,
@@ -119,15 +97,6 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
     containsTarget: (target) => Boolean(zoomPopoverWrapRef.current?.contains(target)),
     onDismiss: () => setIsZoomPopoverOpen(false),
   });
-
-  const status = useExecutionStore((state) => state.status);
-  const progress = useExecutionStore((state) => state.progress);
-  const error = useExecutionStore((state) => state.error);
-
-  const busy = status === 'pending' || status === 'running';
-  const paused = status === 'paused';
-  const terminal = status === 'completed' || status === 'error' || status === 'cancelled';
-  const hasProgress = progress.total > 0;
 
   const handleFitView = useCallback(() => {
     fitView({ duration: prefersReducedMotion ? 0 : 250, padding: 0.1 });
@@ -189,69 +158,7 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
       onPointerDown={stopToolbarNativeEvent}
       onMouseDown={stopToolbarNativeEvent}
     >
-      {/* 1. 执行控制（闲态不提供全画布一键运行；仅在执行中或终态时展示状态胶囊） */}
-      {(busy || paused || (terminal && onResetExecution)) && (
-        <div
-          className={`wf-header-capsule wf-header-capsule--exec ${
-            busy || paused ? 'wf-header-capsule--busy' : 'wf-header-capsule--terminal'
-          }`}
-        >
-          {busy || paused ? (
-            <>
-              <span className={`wf-header-capsule__status-pill wf-header-capsule__status-pill--${status}`}>
-                {t(STATUS_LABEL_KEYS[status])}
-                {hasProgress && ` (${progress.completed}/${progress.total})`}
-              </span>
-
-              {busy ? (
-                <button
-                  type="button"
-                  className="wf-header-capsule__btn"
-                  onClick={onPauseExecution}
-                  title={t('exec.pauseTitle')}
-                >
-                  <Pause size={14} />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="wf-header-capsule__btn wf-header-capsule__btn--active"
-                  onClick={onResumeExecution}
-                  title={t('exec.resumeTitle')}
-                >
-                  <Play size={14} />
-                </button>
-              )}
-
-              <button
-                type="button"
-                className="wf-header-capsule__btn wf-header-capsule__btn--danger"
-                onClick={onCancelExecution}
-                title={t('exec.cancelTitle')}
-              >
-                <X size={14} />
-              </button>
-            </>
-          ) : (
-            <span className={`wf-header-capsule__status-pill wf-header-capsule__status-pill--${status}`}>
-              {t(STATUS_LABEL_KEYS[status])}
-            </span>
-          )}
-
-          {terminal && onResetExecution && (
-            <button
-              type="button"
-              className="wf-header-capsule__btn"
-              onClick={onResetExecution}
-              title={t('exec.resetTitle')}
-            >
-              <RotateCcw size={14} />
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* 2. 视口与缩放胶囊 */}
+      {/* 1. 视口与缩放胶囊 */}
       <div className="wf-header-capsule">
         {onUndo && onRedo && (
           <>
@@ -455,7 +362,7 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
         </button>
       </div>
 
-      {/* 3. 辅助工具与小地图胶囊 */}
+      {/* 2. 辅助工具与小地图胶囊 */}
       <div className="wf-header-capsule">
         {onToggleEdgesHidden && (
           <button
