@@ -84,6 +84,7 @@ import {
   buildCaptureFrameNodeLabel,
   planVideoFrameCaptureProvisioning,
   planVideoFrameCaptureSettlement,
+  sanitizeCaptureFrameLabel,
   VIDEO_FRAME_CAPTURE_ORIGIN,
   type VideoFrameCaptureMode,
 } from '../../utils/planVideoFrameCaptureDownstream.ts';
@@ -1782,7 +1783,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       mode === 'current' && typeof nodeData.captureTimeSeconds === 'number' && Number.isFinite(nodeData.captureTimeSeconds) && nodeData.captureTimeSeconds >= 0
         ? nodeData.captureTimeSeconds
         : (mode === 'current' ? 0 : undefined);
-    const title = label || t('pill.captureFrame');
+    const title = sanitizeCaptureFrameLabel(label) || t('pill.captureFrame');
     registerFrameCapture(id);
     updateNodeData({
       executionStatus: 'running',

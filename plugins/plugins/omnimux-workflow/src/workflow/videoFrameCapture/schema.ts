@@ -8,6 +8,27 @@ export type VideoFrameCaptureMode = 'current' | 'first' | 'last';
 
 const VALID_MODES = new Set<VideoFrameCaptureMode>(['current', 'first', 'last']);
 const MAX_TITLE_LEN = 200;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g;
+
+function clampUtf16Safe(value: string, maxLen: number): string {
+  if (maxLen <= 0) return '';
+  if (value.length <= maxLen) return value;
+  const lastCode = value.charCodeAt(maxLen - 1);
+  const end = lastCode >= 0xd800 && lastCode <= 0xdbff ? maxLen - 1 : maxLen;
+  return value.slice(0, end).trimEnd();
+}
+
+function toWellFormedString(value: string): string {
+  const candidate = value as string & { toWellFormed?: () => string };
+  if (typeof candidate.toWellFormed === 'function') return candidate.toWellFormed();
+  return value.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
+}
+
+export function sanitizeVideoFrameCaptureTitle(raw: string, maxLen: number = MAX_TITLE_LEN): string {
+  const cleaned = toWellFormedString(raw).replace(CONTROL_CHAR_RE, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return clampUtf16Safe(cleaned, maxLen);
+}
 
 export interface VideoFrameCaptureRequest {
   nodeId: string;
@@ -53,12 +74,12 @@ export function parseVideoFrameCaptureRequest(raw: unknown): ParsedVideoFrameCap
 
   let title = mode === 'first' ? '首帧截图' : mode === 'last' ? '尾帧截图' : '当前帧截图';
   if (body.title !== undefined) {
-    if (typeof body.title !== 'string' || /[\x00-\x1f]/.test(body.title)) {
-      invalid('title 必须是无控制字符的字符串');
+    if (typeof body.title !== 'string') {
+      invalid('title 必须是字符串');
     }
-    const trimmed = body.title.trim();
-    if (trimmed) {
-      title = trimmed.slice(0, MAX_TITLE_LEN);
+    const cleaned = sanitizeVideoFrameCaptureTitle(body.title, MAX_TITLE_LEN);
+    if (cleaned) {
+      title = cleaned;
     }
   }
 
