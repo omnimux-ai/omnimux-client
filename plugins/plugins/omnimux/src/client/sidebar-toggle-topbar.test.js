@@ -479,35 +479,109 @@ describe('computeChromeLayout tab pad (overlap, not collapsed boolean)', () => {
 })
 
 describe('topbar host layout', () => {
-  for (const { name, mode, platform, inset } of [
-    { name: 'ordinary browser', inset: 8 },
-    { name: 'macOS desktop', mode: 'extended', platform: 'darwin', inset: 84 },
-    { name: 'Windows desktop', mode: 'extended', platform: 'win32', inset: 8 },
-    { name: 'platform without desktop host', platform: 'darwin', inset: 8 },
-  ]) {
-    it(`${name} reserves its gutter and only overlaps the full-width workbench`, () => {
-      const doc = setup()
-      if (mode) doc.body.setAttribute('data-dsh-desktop-mode', mode)
-      if (platform) doc.body.setAttribute('data-dsh-desktop-platform', platform)
-      const host = doc.createElement('div')
-      host.setAttribute('data-dsh-panel-host', 'true')
-      const panel = doc.createElement('div')
-      panel.className = 'test_panel'
-      host.append(panel)
-      doc.querySelector('[data-dsh-better-sidebar]').append(host)
-      let panelLeft = 0
-      panel.getBoundingClientRect = () => ({ left: panelLeft, width: 768 - panelLeft, height: 600 })
-      assert.equal(computeChromeLayout(doc).toggleLeft, inset)
-      assert.equal(computeChromeLayout(doc).tabPadLeft, inset + 80)
-      panelLeft = 400
-      assert.equal(computeChromeLayout(doc).tabPadLeft, 0)
+  it('ordinary browser reserves its gutter and only overlaps the full-width workbench', () => {
+    const mode = undefined
+    const platform = undefined
+    const inset = 8
+    const doc = setup()
+    if (mode) doc.body.setAttribute('data-dsh-desktop-mode', mode)
+    if (platform) doc.body.setAttribute('data-dsh-desktop-platform', platform)
+    const host = doc.createElement('div')
+    host.setAttribute('data-dsh-panel-host', 'true')
+    const panel = doc.createElement('div')
+    panel.className = 'test_panel'
+    host.append(panel)
+    doc.querySelector('[data-dsh-better-sidebar]').append(host)
+    let panelLeft = 0
+    panel.getBoundingClientRect = () => ({ left: panelLeft, width: 768 - panelLeft, height: 600 })
+    assert.equal(computeChromeLayout(doc).toggleLeft, inset)
+    assert.equal(computeChromeLayout(doc).tabPadLeft, inset + 80)
+    panelLeft = 400
+    assert.equal(computeChromeLayout(doc).tabPadLeft, 0)
 
-      doc.querySelector('[data-sidebar-collapsed]').removeAttribute('data-sidebar-collapsed')
-      Object.defineProperty(doc.querySelector('[class*="sidebarCol"]'), 'offsetWidth', { value: 280 })
-      assert.equal(computeChromeLayout(doc).toggleLeft, 240)
-      assert.equal(computeChromeLayout(doc).newSessionLeft, null)
-    })
-  }
+    doc.querySelector('[data-sidebar-collapsed]').removeAttribute('data-sidebar-collapsed')
+    doc.querySelector('[class*="sidebarCol"]').getBoundingClientRect = () => ({ left: 0, top: 0, width: 280, height: 600, right: 280, bottom: 600, x: 0, y: 0, toJSON() {} })
+    assert.equal(computeChromeLayout(doc).toggleLeft, 240)
+    assert.equal(computeChromeLayout(doc).newSessionLeft, null)
+  })
+
+  it('macOS desktop reserves its gutter and only overlaps the full-width workbench', () => {
+    const mode = 'extended'
+    const platform = 'darwin'
+    const inset = 84
+    const doc = setup()
+    if (mode) doc.body.setAttribute('data-dsh-desktop-mode', mode)
+    if (platform) doc.body.setAttribute('data-dsh-desktop-platform', platform)
+    const host = doc.createElement('div')
+    host.setAttribute('data-dsh-panel-host', 'true')
+    const panel = doc.createElement('div')
+    panel.className = 'test_panel'
+    host.append(panel)
+    doc.querySelector('[data-dsh-better-sidebar]').append(host)
+    let panelLeft = 0
+    panel.getBoundingClientRect = () => ({ left: panelLeft, width: 768 - panelLeft, height: 600 })
+    assert.equal(computeChromeLayout(doc).toggleLeft, inset)
+    assert.equal(computeChromeLayout(doc).tabPadLeft, inset + 80)
+    panelLeft = 400
+    assert.equal(computeChromeLayout(doc).tabPadLeft, 0)
+
+    doc.querySelector('[data-sidebar-collapsed]').removeAttribute('data-sidebar-collapsed')
+    doc.querySelector('[class*="sidebarCol"]').getBoundingClientRect = () => ({ left: 0, top: 0, width: 280, height: 600, right: 280, bottom: 600, x: 0, y: 0, toJSON() {} })
+    assert.equal(computeChromeLayout(doc).toggleLeft, 240)
+    assert.equal(computeChromeLayout(doc).newSessionLeft, null)
+  })
+
+  it('Windows desktop reserves its gutter and only overlaps the full-width workbench', () => {
+    const mode = 'extended'
+    const platform = 'win32'
+    const inset = 8
+    const doc = setup()
+    if (mode) doc.body.setAttribute('data-dsh-desktop-mode', mode)
+    if (platform) doc.body.setAttribute('data-dsh-desktop-platform', platform)
+    const host = doc.createElement('div')
+    host.setAttribute('data-dsh-panel-host', 'true')
+    const panel = doc.createElement('div')
+    panel.className = 'test_panel'
+    host.append(panel)
+    doc.querySelector('[data-dsh-better-sidebar]').append(host)
+    let panelLeft = 0
+    panel.getBoundingClientRect = () => ({ left: panelLeft, width: 768 - panelLeft, height: 600 })
+    assert.equal(computeChromeLayout(doc).toggleLeft, inset)
+    assert.equal(computeChromeLayout(doc).tabPadLeft, inset + 80)
+    panelLeft = 400
+    assert.equal(computeChromeLayout(doc).tabPadLeft, 0)
+
+    doc.querySelector('[data-sidebar-collapsed]').removeAttribute('data-sidebar-collapsed')
+    doc.querySelector('[class*="sidebarCol"]').getBoundingClientRect = () => ({ left: 0, top: 0, width: 280, height: 600, right: 280, bottom: 600, x: 0, y: 0, toJSON() {} })
+    assert.equal(computeChromeLayout(doc).toggleLeft, 240)
+    assert.equal(computeChromeLayout(doc).newSessionLeft, null)
+  })
+
+  it('platform without desktop host reserves its gutter and only overlaps the full-width workbench', () => {
+    const mode = undefined
+    const platform = 'darwin'
+    const inset = 8
+    const doc = setup()
+    if (mode) doc.body.setAttribute('data-dsh-desktop-mode', mode)
+    if (platform) doc.body.setAttribute('data-dsh-desktop-platform', platform)
+    const host = doc.createElement('div')
+    host.setAttribute('data-dsh-panel-host', 'true')
+    const panel = doc.createElement('div')
+    panel.className = 'test_panel'
+    host.append(panel)
+    doc.querySelector('[data-dsh-better-sidebar]').append(host)
+    let panelLeft = 0
+    panel.getBoundingClientRect = () => ({ left: panelLeft, width: 768 - panelLeft, height: 600 })
+    assert.equal(computeChromeLayout(doc).toggleLeft, inset)
+    assert.equal(computeChromeLayout(doc).tabPadLeft, inset + 80)
+    panelLeft = 400
+    assert.equal(computeChromeLayout(doc).tabPadLeft, 0)
+
+    doc.querySelector('[data-sidebar-collapsed]').removeAttribute('data-sidebar-collapsed')
+    doc.querySelector('[class*="sidebarCol"]').getBoundingClientRect = () => ({ left: 0, top: 0, width: 280, height: 600, right: 280, bottom: 600, x: 0, y: 0, toJSON() {} })
+    assert.equal(computeChromeLayout(doc).toggleLeft, 240)
+    assert.equal(computeChromeLayout(doc).newSessionLeft, null)
+  })
 
   it('updates an installed layout when desktop host markers arrive or disappear', async () => {
     const doc = setup()
