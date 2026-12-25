@@ -57,7 +57,7 @@ import { readActiveSkill, subscribeSkillChanged } from '@omnimux/client-shared/s
 import { findReplicateAttachment, shouldReleaseReplicateAttachments } from '@omnimux/client-shared/replicate-linkage'
 import { installGlobalReferenceApi } from './reference/index.ts'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
-import { ensureMotionTokens } from 'dsh-ui-kit'
+import { ensureAccentTokens, ensureMotionTokens } from 'dsh-ui-kit'
 
 export const name = 'omnimux'
 export const inject = ['slots', 'locale']
@@ -98,6 +98,7 @@ export function apply(ctx) {
   // never setState, never block apply().
   void getStatusCached().catch(() => {})
   ctx.effect?.(() => {
+    ensureAccentTokens()
     ensureMotionTokens()
     injectHubStyles()
     return () => { document.getElementById(STYLES_ID)?.remove() }

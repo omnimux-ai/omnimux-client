@@ -80,6 +80,7 @@ const EXPECTED_EXPORTS = [
   // P0 & P1 additions
   "Badge",
   "SelectableTile",
+  "Switch",
   "CopyButton",
   "Table",
   "TableHeader",

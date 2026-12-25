@@ -227,7 +227,7 @@ async function run() {
       defaultImageOperation: 'retired-image-op', defaultVideoOperation: 'retired-video-op',
     }) })
     flushSync(() => root.render(<ModelsSettingsCard t={t} scope={scope} />))
-    await until(() => Array.from(document.querySelectorAll('[role="checkbox"]')).some((item) => item.textContent.includes('Known text')), 'loaded catalog renders a known composer model')
+    await until(() => Array.from(document.querySelectorAll('[data-composer-model]')).some((item) => item.textContent.includes('Known text')), 'loaded catalog renders a known composer model')
     await until(() => document.getElementById('omnimux-defaultImageOperation')?.textContent.includes('retired-image-op'), 'stored operation remains visible after catalog rendering')
     observed = {
       text: document.getElementById('omnimux-defaultTextModel').textContent,
@@ -245,7 +245,7 @@ async function run() {
       defaultVideoModel: 'minimax-h3',
     }) })
     flushSync(() => root.render(<ModelsSettingsCard t={t} scope={scope} />))
-    await until(() => Array.from(document.querySelectorAll('[role="checkbox"]')).some((item) => item.textContent.includes('Known text')), 'catalog loaded for delisted-h3')
+    await until(() => Array.from(document.querySelectorAll('[data-composer-model]')).some((item) => item.textContent.includes('Known text')), 'catalog loaded for delisted-h3')
     const trigger = document.getElementById('omnimux-defaultVideoModel')
     flushSync(() => trigger.click())
     await until(() => document.querySelectorAll('[role="menuitem"]').length > 1, 'video model dropdown menu opens')

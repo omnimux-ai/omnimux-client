@@ -134,7 +134,7 @@ async function loadCard() {
           { id, 'data-testid': id, 'data-placeholder': placeholder, disabled, value, onChange: (event) => onChange(event.target.value), ...rest },
           options.map((option) => React.createElement('option', { key: option.value, value: option.value, disabled: option.disabled }, option.label)),
         ),
-        SelectableTile: ({ title, selected, onChange }) => React.createElement('div', { onClick: () => onChange && onChange(!selected) }, title),
+        Switch: ({ id, checked, disabled, onChange, ...rest }) => React.createElement('button', { type: 'button', role: 'switch', id, 'aria-checked': checked, disabled, onClick: () => onChange && onChange(!checked), ...rest }),
       };
     }
     return require(id);
