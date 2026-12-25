@@ -3,7 +3,7 @@
  *
  * 四区可视化：Queue / Pending / Running / History。**纯只读消费**
  * `executionStore` 的既有状态（+ 画布文档里的节点名），不排队、不暂停、
- * 不取消、不改并发上限 —— 控制语义仍归 ExecutionBar / HeaderControls。
+ * 不取消、不改并发上限 —— 画布顶栏不展示全局执行控制条；运行级暂停/恢复/取消仅保留宿主接口与 Agent 工具。
  *
  * 面板关闭时不订阅任何 store（内容组件仅在 open 时挂载），因此画布拖拽
  * 不会被一个隐藏面板拖着重渲染。

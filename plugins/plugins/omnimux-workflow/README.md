@@ -80,7 +80,7 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 1. 从 DSH Web 侧栏打开「项目」，进入项目库页签。
 2. 打开或新建本地项目，从项目会话进入「画布」页签。首次打开时，`CanvasBridge` 按构建哈希加载 `/omnimux-workflow/canvas.js`。
 3. 画布内：左侧工具栏添加素材节点（文本/图片/视频/音频）→ 选中节点展开配置面板（prompt + 模型）→ 悬停节点出现锚点拖线（类型校验 + 环检测）→ 更改自动保存（1s 防抖 + 乐观锁）
-4. 画布顶部执行控制条：**▶ 执行全部**（拓扑分层 + maxParallel 节流并行）/ **⏸ 暂停 / ▶ 恢复 / ✕ 取消**，进度 `completed/total` 实时更新；节点卡片显示执行徽标（运行中转圈 + 下游边流动动画 / 完成绿 / 失败红 + 错误信息），节点面板内可**单节点执行**（subset 子图：该节点 + 上游闭包）
+4. 节点卡片显示执行徽标（运行中转圈 + 下游边流动动画 / 完成绿 / 失败红 + 错误信息），节点面板内可**单节点执行**（subset 子图：该节点 + 上游闭包），分组顶部栏支持整组执行；画布顶栏不展示全局执行控制条，可通过右上角队列图标打开只读执行队列面板查看状态与进度（运行级暂停/恢复/取消仅保留宿主接口与 Agent 工具 `workflow_execution_control`）。
 5. **外部文件直接拖入建节点**：支持将图片（`.png/.jpg/.jpeg/.webp/.gif/.bmp/.avif/.heic/.heif/.tif/.tiff`）、视频（`.mp4/.webm/.mov/.mkv/.avi/.m4v`）、音频（`.mp3/.wav/.m4a/.aac/.flac/.ogg/.opus`）、文本与字幕（`.txt/.md/.markdown/.srt`，≤ 256 KiB / 200,000 字符）、JSON 文档（`.json`）以及表格（`.htable/.csv/.tsv`，≤ 2 MiB、≤ 5,000 行、≤ 100 列）直接拖入 `<ReactFlow>` 画布区域自动创建就绪节点。单文件按松手坐标居中，多文件按最多 3 列网格无重叠排布，整批作为单步 `Cmd/Ctrl+Z` 撤销事务提交。文件夹、`.svg`、损坏表格、空文件及超限文件会被显式拒收并告警；监听收敛在画布区域内，不劫持分屏对话区、弹窗、`AssetsDrawer` 或可填充 `MaterialNode`。
 
 ## 本地存储
@@ -188,7 +188,7 @@ corepack pnpm --filter omnimux-workflow run perf:canvas
 ├ ────────────────── React 边界（硬规则）──────────┤
 ┌ canvas island（自带 React 19.3.1，懒加载）──────┐
 │ React Flow 画布 + MaterialNode(memo) + canvasStore│
-│ 执行控制条 + useExecutionController(SSE) + 徽标  │
+│ useExecutionController(SSE) + 队列面板 + 徽标    │
 │ 连接校验链（Gxgen 移植） + --wb-* 主题变量层      │
 ├ HTTP /omnimux-workflow/*（同源 fetch + SSE）────┤
 ┌ host（Node，dist/index.js，零运行时三方依赖）───┐
