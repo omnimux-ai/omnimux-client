@@ -25,6 +25,7 @@
     "!src/client/apple-hig-wave2.e2e.test.js",
     "!src/client/avatar-art.test.js",
     "!src/client/bot-team-ui.e2e.test.js",
+    "!src/client/bots-ui-chat-interaction.e2e.test.js",
     "!src/client/bots-ui-inspector.e2e.test.js",
     "!src/client/conversation-presentation.test.js",
     "!src/client/ds-bot-sync-store.test.js",

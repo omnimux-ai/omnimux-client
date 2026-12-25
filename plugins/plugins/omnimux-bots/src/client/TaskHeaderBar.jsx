@@ -181,6 +181,86 @@ function TaskFollowUpRow({ t, taskId, draft, mode, readOnly, busyKey, onDraftCha
   </>
 }
 
+export function formatRelativeAge(ts, t, now = Date.now()) {
+  if (!Number.isFinite(ts) || ts <= 0) return ''
+  const diffSec = Math.max(0, Math.floor((now - ts) / 1000))
+  if (diffSec < 60) return t('workerAgeJustNow')
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return t('workerAgeMinutes', { count: diffMin })
+  return t('workerAgeHours', { count: Math.floor(diffMin / 60) })
+}
+
+function useGestureHold(items, getId, active = true, scopeKey = '') {
+  const [holding, setHolding] = useState(false)
+  const flagsRef = useRef({ hover: false, pointer: false, focus: false })
+  const heldOrderRef = useRef([])
+  const heldMapRef = useRef(new Map())
+
+  useEffect(() => {
+    if (!active) {
+      flagsRef.current = { hover: false, pointer: false, focus: false }
+      setHolding(false)
+    }
+  }, [active])
+
+  useEffect(() => {
+    flagsRef.current = { hover: false, pointer: false, focus: false }
+    heldOrderRef.current = []
+    heldMapRef.current = new Map()
+    setHolding(false)
+  }, [scopeKey])
+
+  const updateHolding = () => {
+    const next = flagsRef.current.hover || flagsRef.current.pointer || flagsRef.current.focus
+    setHolding(next)
+  }
+
+  let orderedItems = items
+  if (holding && heldOrderRef.current.length > 0) {
+    const liveMap = new Map(items.map(item => [getId(item), item]))
+    const merged = []
+    const seen = new Set()
+    for (const id of heldOrderRef.current) {
+      const live = liveMap.get(id)
+      const fallback = heldMapRef.current.get(id)
+      if (live) {
+        merged.push(live)
+        seen.add(id)
+      } else if (fallback) {
+        merged.push(fallback)
+        seen.add(id)
+      }
+    }
+    for (const item of items) {
+      const id = getId(item)
+      if (!seen.has(id)) {
+        merged.push(item)
+        seen.add(id)
+      }
+    }
+    orderedItems = merged
+  } else {
+    heldOrderRef.current = items.map(getId)
+    heldMapRef.current = new Map(items.map(item => [getId(item), item]))
+  }
+
+  const bind = {
+    onMouseEnter: () => { flagsRef.current.hover = true; updateHolding() },
+    onMouseLeave: () => { flagsRef.current.hover = false; flagsRef.current.pointer = false; updateHolding() },
+    onPointerDown: () => { flagsRef.current.pointer = true; updateHolding() },
+    onPointerUp: () => { flagsRef.current.pointer = false; updateHolding() },
+    onFocusCapture: () => { flagsRef.current.focus = true; updateHolding() },
+    onBlurCapture: event => {
+      if (!event.currentTarget?.contains?.(event.relatedTarget)) {
+        flagsRef.current.focus = false
+        updateHolding()
+      }
+    },
+  }
+
+  return { holding, items: orderedItems, bind }
+}
+
 export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus, hooks, botsClient: botsClientProp, openSession }) {
   const botsClient = botsClientProp ?? hooks?.bots
   const snapshot = useResolvedSnapshot(useBots, botsClient)
@@ -405,7 +485,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
     {hasSummaryItems && <Button
       ref={triggerRef}
       size="xs"
-      variant={urgentCount > 0 ? 'secondary' : 'outline'}
+      variant={urgentCount > 0 ? 'secondary' : 'ghost'}
       className="omx-task-pill"
       leadingIcon={<IconChecklistOutlineRegular size={13} />}
       aria-expanded={popoverOpen}
@@ -663,6 +743,9 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
   const [dockPos, setDockPos] = useState({ top: 120, left: 16, width: 416, maxHeight: 360 })
   const [draftByTask, setDraftByTask] = useState({})
   const [modeByTask, setModeByTask] = useState({})
+  const [openSteerTaskId, setOpenSteerTaskId] = useState(null)
+  const [approvalIdx, setApprovalIdx] = useState(0)
+  const [pausedIdx, setPausedIdx] = useState(0)
 
   const mountedRef = useRef(true)
   const pillRef = useRef(null)
@@ -732,6 +815,9 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
     setDockOpen(false)
     setDraftByTask({})
     setModeByTask({})
+    setOpenSteerTaskId(null)
+    setApprovalIdx(0)
+    setPausedIdx(0)
   }
 
   const activeTasks = match && snapshot ? tasksForChat(snapshot, sessionId).filter(isActiveTask) : []
@@ -739,6 +825,10 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
   const paused = match && snapshot ? pausedWorksForBot(snapshot, match.bot.id, match.task) : []
   const approvals = match && snapshot ? approvalsForChat(snapshot, sessionId, match.bot.id, match.task) : []
   const hasWorkerDock = activeTasks.length > 0 || activeWorks.length > 0
+  const taskHold = useGestureHold(activeTasks, item => item.id, dockOpen, scopeKey)
+  const workHold = useGestureHold(activeWorks, item => item.workId, dockOpen, scopeKey)
+  const displayedTasks = dockOpen ? taskHold.items : activeTasks
+  const displayedWorks = dockOpen ? workHold.items : activeWorks
 
   useEffect(() => {
     mountedRef.current = true
@@ -930,8 +1020,30 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
             clearTimeout(hoverCloseTimerRef.current)
             hoverCloseTimerRef.current = null
           }
+          taskHold.bind.onMouseEnter()
+          workHold.bind.onMouseEnter()
         }}
-        onMouseLeave={scheduleHoverClose}
+        onMouseLeave={() => {
+          taskHold.bind.onMouseLeave()
+          workHold.bind.onMouseLeave()
+          scheduleHoverClose()
+        }}
+        onPointerDown={() => {
+          taskHold.bind.onPointerDown()
+          workHold.bind.onPointerDown()
+        }}
+        onPointerUp={() => {
+          taskHold.bind.onPointerUp()
+          workHold.bind.onPointerUp()
+        }}
+        onFocusCapture={() => {
+          taskHold.bind.onFocusCapture()
+          workHold.bind.onFocusCapture()
+        }}
+        onBlurCapture={event => {
+          taskHold.bind.onBlurCapture(event)
+          workHold.bind.onBlurCapture(event)
+        }}
       >
         <div className="omx-task-popover-head">
           <div className="omx-task-meta">
@@ -952,18 +1064,22 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
           </IconButton>
         </div>
 
-        {activeTasks.length > 0 && <div className="omx-task-section">
+        {displayedTasks.length > 0 && <div className="omx-task-section">
           <span className="omx-task-section-title">{t('activeTasks')}</span>
-          {activeTasks.map(task => {
+          {displayedTasks.map(task => {
             const draft = draftByTask[task.id] ?? ''
             const askKey = askStateLabelKey(task.askState)
             const canOpenTask = Boolean(task.sessionId && task.sessionId !== sessionId && openSession)
-            return <div key={task.id} className="omx-task-card">
-              <div className="omx-task-meta">
+            const ageText = formatRelativeAge(task.updatedAt ?? task.createdAt, t)
+            const collapseFollowUp = displayedTasks.length > 1
+            const followUpOpen = !collapseFollowUp || openSteerTaskId === task.id
+            return <div key={task.id} className="omx-task-card omx-worker-row-compact">
+              <div className="omx-task-meta omx-worker-row-top">
                 {canOpenTask ? (
                   <Button
                     size="xs"
                     variant="ghost"
+                    staticScale
                     className="omx-task-name"
                     onClick={() => {
                       clearHoverTimers()
@@ -976,6 +1092,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
                 ) : (
                   <span className="omx-task-name">{task.title}</span>
                 )}
+                {ageText && <span className="omx-worker-age">{ageText}</span>}
                 <Badge size="sm" variant={taskStatusBadgeVariant(task.status)}>{t(taskStatusLabelKey(task.status))}</Badge>
                 <Badge size="sm" variant="neutral">{t(originLabelKey(task.origin))}</Badge>
                 {askKey && <Badge size="sm" variant={task.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
@@ -993,6 +1110,14 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
                 >
                   {t('openTaskSession')}
                 </Button>}
+                {collapseFollowUp && botsClient?.sendTask && <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-expanded={followUpOpen}
+                  onClick={() => setOpenSteerTaskId(prev => (prev === task.id ? null : task.id))}
+                >
+                  {t('workerDockSteerToggle')}
+                </Button>}
                 {botsClient?.stopTask && <Button
                   size="xs"
                   variant="outline"
@@ -1004,7 +1129,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
                   {t('stopTask')}
                 </Button>}
               </div>
-              {botsClient?.sendTask && <TaskFollowUpRow
+              {botsClient?.sendTask && followUpOpen && <TaskFollowUpRow
                 t={t}
                 taskId={task.id}
                 draft={draft}
@@ -1019,17 +1144,19 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
           })}
         </div>}
 
-        {activeWorks.length > 0 && <div className="omx-task-section">
+        {displayedWorks.length > 0 && <div className="omx-task-section">
           <span className="omx-task-section-title">{t('delegations')}</span>
-          {activeWorks.map(work => {
+          {displayedWorks.map(work => {
             const askKey = askStateLabelKey(work.askState)
             const canOpenWork = Boolean(work.sessionId && work.sessionId !== sessionId && openSession)
-            return <div key={work.workId} className="omx-work-card">
-              <div className="omx-task-meta">
+            const ageText = formatRelativeAge(work.updatedAt ?? work.createdAt, t)
+            return <div key={work.workId} className="omx-work-card omx-worker-row-compact">
+              <div className="omx-task-meta omx-worker-row-top">
                 {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
                 <span className="omx-task-name">
                   {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' → ')}
                 </span>
+                {ageText && <span className="omx-worker-age">{ageText}</span>}
                 <Badge size="sm" variant="default">{t(workStatusLabelKey(work.status))}</Badge>
                 {askKey && <Badge size="sm" variant={work.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
               </div>
@@ -1063,13 +1190,40 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
       document.body,
     )}
 
-    {approvals.map(entry => {
+    {approvals.length > 0 && (() => {
+      const clampedIdx = Math.min(approvalIdx, approvals.length - 1)
+      const entry = approvals[clampedIdx]
       const isRejecting = rejectingId === entry.id
       return <div key={entry.id} className="omx-approval-card">
-        <div className="omx-task-meta">
-          {entry.botId && <span className="omx-task-name">{botNameById.get(entry.botId) ?? entry.botId}</span>}
-          {entry.taskTitle && <span className="omx-bot-caption">{entry.taskTitle}</span>}
-          {entry.toolName && <span className="omx-bot-caption">{entry.toolName}</span>}
+        <div className="omx-dock-card-head">
+          <div className="omx-task-meta">
+            {entry.botId && <span className="omx-task-name">{botNameById.get(entry.botId) ?? entry.botId}</span>}
+            {entry.taskTitle && <span className="omx-bot-caption">{entry.taskTitle}</span>}
+            {entry.toolName && <span className="omx-bot-caption">{entry.toolName}</span>}
+          </div>
+          {approvals.length > 1 && (
+            <div className="omx-dock-switcher">
+              <Button
+                size="xs"
+                variant="ghost"
+                staticScale
+                aria-label={t('dockSwitcherPrev')}
+                onClick={() => setApprovalIdx((clampedIdx - 1 + approvals.length) % approvals.length)}
+              >
+                ‹
+              </Button>
+              <span className="omx-dock-counter">{t('dockSwitcherCounter', { current: clampedIdx + 1, total: approvals.length })}</span>
+              <Button
+                size="xs"
+                variant="ghost"
+                staticScale
+                aria-label={t('dockSwitcherNext')}
+                onClick={() => setApprovalIdx((clampedIdx + 1) % approvals.length)}
+              >
+                ›
+              </Button>
+            </div>
+          )}
         </div>
         <p className="omx-task-desc">{resolveApprovalReason(entry, activeLang)}</p>
         <div className="omx-task-actions">
@@ -1105,39 +1259,68 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
           />
         )}
       </div>
-    })}
+    })()}
 
-    {paused.map(work => (
-      <div key={work.id} className="omx-pause-card" role="group" aria-label={t(pauseReasonLabelKey(work.reason))}>
-        <PausedWorkHeading
-          workRef={work.ref}
-          from={work.fromName ?? botNameById.get(work.from)}
-          to={work.toName ?? botNameById.get(work.to)}
-        />
-        <p className="omx-task-desc">{t(pauseReasonLabelKey(work.reason))}</p>
-        {(work.question || work.goal) && <p className="omx-task-sub">{work.question || work.goal}</p>}
-        <div className="omx-task-actions">
-          <Button
-            size="xs"
-            variant="primary"
-            disabled={readOnly || busyKey !== undefined}
-            loading={busyKey === `resume:${work.id}`}
-            onClick={() => void runGuarded(`resume:${work.id}`, () => botsClient.resumeWork(work.id, { resumeChain: true }))}
-          >
-            {t('resumeWork')}
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={readOnly || busyKey !== undefined}
-            loading={busyKey === `cancel:${work.id}`}
-            onClick={() => void runGuarded(`cancel:${work.id}`, () => botsClient.cancelWork(work.id, {}))}
-          >
-            {t('cancelWork')}
-          </Button>
+    {paused.length > 0 && (() => {
+      const clampedIdx = Math.min(pausedIdx, paused.length - 1)
+      const work = paused[clampedIdx]
+      return (
+        <div key={work.id} className="omx-pause-card" role="group" aria-label={t(pauseReasonLabelKey(work.reason))}>
+          <div className="omx-dock-card-head">
+            <PausedWorkHeading
+              workRef={work.ref}
+              from={work.fromName ?? botNameById.get(work.from)}
+              to={work.toName ?? botNameById.get(work.to)}
+            />
+            {paused.length > 1 && (
+              <div className="omx-dock-switcher">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  staticScale
+                  aria-label={t('dockSwitcherPrev')}
+                  onClick={() => setPausedIdx((clampedIdx - 1 + paused.length) % paused.length)}
+                >
+                  ‹
+                </Button>
+                <span className="omx-dock-counter">{t('dockSwitcherCounter', { current: clampedIdx + 1, total: paused.length })}</span>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  staticScale
+                  aria-label={t('dockSwitcherNext')}
+                  onClick={() => setPausedIdx((clampedIdx + 1) % paused.length)}
+                >
+                  ›
+                </Button>
+              </div>
+            )}
+          </div>
+          <p className="omx-task-desc">{t(pauseReasonLabelKey(work.reason))}</p>
+          {(work.question || work.goal) && <p className="omx-task-sub">{work.question || work.goal}</p>}
+          <div className="omx-task-actions">
+            <Button
+              size="xs"
+              variant="primary"
+              disabled={readOnly || busyKey !== undefined}
+              loading={busyKey === `resume:${work.id}`}
+              onClick={() => void runGuarded(`resume:${work.id}`, () => botsClient.resumeWork(work.id, { resumeChain: true }))}
+            >
+              {t('resumeWork')}
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={readOnly || busyKey !== undefined}
+              loading={busyKey === `cancel:${work.id}`}
+              onClick={() => void runGuarded(`cancel:${work.id}`, () => botsClient.cancelWork(work.id, {}))}
+            >
+              {t('cancelWork')}
+            </Button>
+          </div>
         </div>
-      </div>
-    ))}
+      )
+    })()}
   </section>
 }
 
