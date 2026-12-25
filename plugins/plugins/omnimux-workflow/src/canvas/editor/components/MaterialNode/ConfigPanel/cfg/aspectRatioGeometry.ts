@@ -143,6 +143,66 @@ export const ASPECT_RATIO_GEOMETRIES: Record<string, AspectRatioGeometry> = {
     isDashed: false,
     viewBox: DEFAULT_VIEWBOX,
   },
+  '5:4': {
+    ratio: '5:4',
+    label: '5:4',
+    width: 19.5,
+    height: 15.6,
+    rectWidth: 19.5,
+    rectHeight: 15.6,
+    x: 2.25,
+    y: 4.2,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX,
+  },
+  '4:5': {
+    ratio: '4:5',
+    label: '4:5',
+    width: 15.6,
+    height: 19.5,
+    rectWidth: 15.6,
+    rectHeight: 19.5,
+    x: 4.2,
+    y: 2.25,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX,
+  },
+  '2:1': {
+    ratio: '2:1',
+    label: '2:1',
+    width: 22,
+    height: 11,
+    rectWidth: 22,
+    rectHeight: 11,
+    x: 1,
+    y: 6.5,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX,
+  },
+  '1:2': {
+    ratio: '1:2',
+    label: '1:2',
+    width: 11,
+    height: 22,
+    rectWidth: 11,
+    rectHeight: 22,
+    x: 6.5,
+    y: 1,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX,
+  },
   '21:9': {
     ratio: '21:9',
     label: '21:9',
@@ -152,6 +212,21 @@ export const ASPECT_RATIO_GEOMETRIES: Record<string, AspectRatioGeometry> = {
     rectHeight: 9.4,
     x: 1,
     y: 7.3,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX,
+  },
+  '9:21': {
+    ratio: '9:21',
+    label: '9:21',
+    width: 9.4,
+    height: 22,
+    rectWidth: 9.4,
+    rectHeight: 22,
+    x: 7.3,
+    y: 1,
     rx: DEFAULT_RX,
     ry: DEFAULT_RY,
     strokeWidth: DEFAULT_STROKE_WIDTH,
@@ -197,9 +272,16 @@ export const ASPECT_RATIO_GEOMETRIES: Record<string, AspectRatioGeometry> = {
  */
 export const SUPPORTED_ASPECT_RATIOS = Object.keys(ASPECT_RATIO_GEOMETRIES) as readonly string[];
 
+const NUMERIC_RATIO_RE = /^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/;
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
 /**
  * 获取指定比例的矢量几何规格。
- * 若遇到未知比例，优雅降级返回 16:9 标准规格。
+ * 显式预设未命中时，解析正数 `W:H` 并按 [1/3, 3] 钳制居中绘制；
+ * 非比例字符串仍降级返回 16:9 标准规格。
  */
 export function getAspectRatioGeometry(ratio: string): AspectRatioGeometry {
   if (!ratio) {
@@ -209,7 +291,41 @@ export function getAspectRatioGeometry(ratio: string): AspectRatioGeometry {
   if (normalized === 'auto' || normalized === 'adaptive') {
     return ASPECT_RATIO_GEOMETRIES['auto'] ?? DEFAULT_ASPECT_RATIO_GEOMETRY;
   }
-  return ASPECT_RATIO_GEOMETRIES[ratio] ?? ASPECT_RATIO_GEOMETRIES[normalized] ?? DEFAULT_ASPECT_RATIO_GEOMETRY;
+  const preset = (Object.hasOwn(ASPECT_RATIO_GEOMETRIES, ratio) ? ASPECT_RATIO_GEOMETRIES[ratio] : undefined)
+    ?? (Object.hasOwn(ASPECT_RATIO_GEOMETRIES, normalized) ? ASPECT_RATIO_GEOMETRIES[normalized] : undefined);
+  if (preset) {
+    return preset;
+  }
+  const match = NUMERIC_RATIO_RE.exec(ratio);
+  if (match) {
+    const rawW = Number(match[1]);
+    const rawH = Number(match[2]);
+    if (Number.isFinite(rawW) && Number.isFinite(rawH) && rawW > 0 && rawH > 0) {
+      const clampedRatio = Math.min(3, Math.max(1 / 3, rawW / rawH));
+      const isSquare = Math.abs(clampedRatio - 1) < 1e-6;
+      const maxSide = isSquare ? 18 : 22;
+      const width = isSquare ? 18 : (clampedRatio > 1 ? maxSide : Math.max(6, round1(maxSide * clampedRatio)));
+      const height = isSquare ? 18 : (clampedRatio > 1 ? Math.max(6, round1(maxSide / clampedRatio)) : maxSide);
+      const x = round1((24 - width) / 2);
+      const y = round1((24 - height) / 2);
+      return {
+        ratio: ratio.trim(),
+        label: ratio.trim(),
+        width,
+        height,
+        rectWidth: width,
+        rectHeight: height,
+        x,
+        y,
+        rx: DEFAULT_RX,
+        ry: DEFAULT_RY,
+        strokeWidth: DEFAULT_STROKE_WIDTH,
+        isDashed: false,
+        viewBox: DEFAULT_VIEWBOX,
+      };
+    }
+  }
+  return DEFAULT_ASPECT_RATIO_GEOMETRY;
 }
 
 /**

@@ -1260,14 +1260,38 @@ describe('P0 画布打开：右栏 seat 挂载后才允许 openTab（Issue #3928
       assert.equal(updates.length, 1)
       assert.equal(updates[0].tabId, 'canvas-bound-1')
 
+      // Fallback path: when active() returns undefined, findCanvasTabId calls openTabs.getSnapshot()
+      // and must still preserve `this` on openTabs.
+      sidebarRight.mountedSurface.activeTab = undefined
+      sidebarRight.openTab = () => {}
+      const okFallback = await activateProjectCanvas({
+        sidebarRight,
+        sidebarRightTabs: { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) },
+        sessionNavigation: { openSession() {} },
+        t: (key) => key,
+      }, {
+        sessionId: 'sess-bound',
+        cwd: '/tmp/ws',
+        canvasWorkspaceId: 'ws_bound_fallback',
+      })
+      assert.equal(okFallback, true)
+      assert.equal(updates.length, 2)
+      assert.equal(updates[1].tabId, 'canvas-bound-1')
+
+      sidebarRight.openTab = (kind) => {
+        sidebarRight.mountedSurface.activeTab = {
+          id: kind === CANVAS_TAB_ID ? 'canvas-bound-1' : 'app-bound-1',
+          kind,
+        }
+      }
       sidebarRight.mountedSurface.activeTab = undefined
       const okApp = openAppTab(
         { appId: 'app-bound', title: 'Bound App' },
         { sidebarRight, sidebarRightTabs: { get: (id) => (id === 'omnimux-workflow:app' ? { id } : undefined) } },
       )
       assert.equal(okApp, true)
-      assert.equal(updates.length, 2)
-      assert.equal(updates[1].tabId, 'app-bound-1')
+      assert.equal(updates.length, 3)
+      assert.equal(updates[2].tabId, 'app-bound-1')
     } finally {
       bindNativeSidebar(null)
       if (previous === undefined) delete globalThis.window

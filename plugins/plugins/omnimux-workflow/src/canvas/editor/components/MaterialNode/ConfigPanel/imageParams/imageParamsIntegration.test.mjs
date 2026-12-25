@@ -51,7 +51,8 @@ test('ImageParamPopover 消费 cfg 控件族，写路径先 assertImageParamWrit
   assert.match(popoverSrc, /比例/);
   assert.match(popoverSrc, /清晰度/);
   assert.match(popoverSrc, /质量/);
-  assert.doesNotMatch(popoverSrc, /生成方式|CfgChoiceTile|buildImageModeOptions|resolveControlKind/);
+  assert.match(popoverSrc, /CfgChoiceTile/);
+  assert.doesNotMatch(popoverSrc, /生成方式|buildImageModeOptions|resolveControlKind/);
   assert.doesNotMatch(popoverSrc, /writeParam\('operation'/);
   // 清晰度在 resolution.options 存在时渲染，质量在 quality.options 存在时渲染
   assert.match(popoverSrc, /resolutionOptions\.length > 0/);

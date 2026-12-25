@@ -6,6 +6,7 @@
  */
 
 import { type ReactElement, type ReactNode } from 'react';
+import { handleRadioGroupKeyDown } from './radioKeyboard.ts';
 
 /** 通用分段选项结构 */
 export interface CfgSegmentOption<T extends string | number | boolean> {
@@ -42,7 +43,7 @@ export function CfgSegment<T extends string | number | boolean>({
   const containerClass = className ? `wf-cfg-seg ${className}` : 'wf-cfg-seg';
   return (
     <div className={containerClass} role="radiogroup" aria-label={ariaLabel}>
-      {options.map((opt) => {
+      {options.map((opt, index) => {
         const isActive = opt.value === value;
         const isDisabled = opt.disabled ?? false;
         const isReadOnly = opt.readOnly ?? false;
@@ -68,6 +69,12 @@ export function CfgSegment<T extends string | number | boolean>({
                 onChange(opt.value);
               }
             }}
+            onKeyDown={(event) => handleRadioGroupKeyDown(event, {
+              items: options,
+              currentIndex: index,
+              columns: 1,
+              onSelect: (next) => onChange(next.value),
+            })}
           >
             {opt.icon}
             <span className="wf-cfg-seg__label">{opt.label}</span>

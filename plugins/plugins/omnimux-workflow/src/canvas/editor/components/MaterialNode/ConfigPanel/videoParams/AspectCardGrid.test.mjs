@@ -47,7 +47,7 @@ test('三个分段组件均消费矢量 SVG / lucide 图标，无 Emoji、无原
 
 test('CfgAspectGrid 采用 4 列网格类名与 wf-cfg-aspect-card 卡片结构', () => {
   assert.match(aspectSrc, /wf-cfg-aspect-grid/);
-  assert.match(aspectSrc, /grid-template-columns:\s*repeat\(4,\s*1fr\)/);
+  assert.match(aspectSrc, /grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(aspectSrc, /wf-cfg-aspect-card/);
   assert.match(aspectSrc, /wf-cfg-aspect-card--active/);
   // 上部消费 AspectRatioIcon（size 24），下部为 label

@@ -23,6 +23,6 @@ test('E2E: 参考图数量决定提交 operation', () => {
 
 test('E2E: 图片参数浮层不再渲染生成方式选择器', () => {
   const popover = readFileSync(join(here, '../../src/canvas/editor/components/MaterialNode/ConfigPanel/imageParams/ImageParamPopover.tsx'), 'utf8');
-  assert.doesNotMatch(popover, /wf-image-operation-mode-section|CfgChoiceTile|buildImageModeOptions|生成方式/);
+  assert.doesNotMatch(popover, /wf-image-operation-mode-section|buildImageModeOptions|生成方式/);
   assert.match(popover, /data-show-mode="false"/);
 });
