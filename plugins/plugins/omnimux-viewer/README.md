@@ -140,7 +140,7 @@ The same record covers successful `read` redirection without an error row, neste
 
 ## Harness compatibility
 
-Current `package.json` `peerDependencies` cover `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.1-rc.0 <0.1.2-0 || >=0.2.1-rc.3 <0.3.0-0 || >=0.2.2-rc.5 <0.3.0-0 || >=0.2.3-alpha.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0` (including the repository's pinned DSH `0.3.0-rc.4` baseline). Historical background below describes the original upstream `0.1.x` / `0.2.x` transition.
+Current `package.json` `peerDependencies` cover `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.1-rc.0 <0.1.2-0 || >=0.2.1-rc.3 <0.3.0-0 || >=0.2.2-rc.5 <0.3.0-0 || >=0.2.3-alpha.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0` (including the repository's pinned DSH `0.3.0-rc.5` baseline). Historical background below describes the original upstream `0.1.x` / `0.2.x` transition.
 
 Built and tested originally against `0.1.1-rc.2`, the peer ranges carry an explicit prerelease branch per generation because a single broad range silently excludes prereleases whose `major.minor.patch` tuple has no tagged comparator. The `0.2.x` branch reflects moving settings onto the plugin's own `Config` projected by the harness's settings service and durable reads onto the session-scoped service; the `0.3.x` branch extends support to the active repository baseline.
 

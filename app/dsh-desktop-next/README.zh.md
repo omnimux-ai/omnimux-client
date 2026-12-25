@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-OmniMux 唯一活跃的桌面产品壳（源自上游 DSH Desktop Next），基于 `../../dsh-version.json` 锁定的 DeepSeek Harness 版本（当前为 **0.3.0-rc.4**，详见 [桌面架构](../docs/architecture.md) 与 [app/AGENTS.md](../AGENTS.md)）。主窗口直接加载官方发布的 `@deepseek-ai/dsh-web-frontend`，复用官方 Web 应用、插件管理器和基本桌面样式；Next 添加系统托盘、桌面设置和工具、Profile、恢复、Agents Anywhere 手机远控、社区市场和 dshmarket。
+OmniMux 唯一活跃的桌面产品壳（源自上游 DSH Desktop Next），基于 `../../dsh-version.json` 锁定的 DeepSeek Harness 版本（当前为 **0.3.0-rc.5**，详见 [桌面架构](../docs/architecture.md) 与 [app/AGENTS.md](../AGENTS.md)）。主窗口直接加载官方发布的 `@deepseek-ai/dsh-web-frontend`，复用官方 Web 应用、插件管理器和基本桌面样式；Next 添加系统托盘、桌面设置和工具、Profile、恢复、Agents Anywhere 手机远控、社区市场和 dshmarket。
 
 ## 开发与验证
 

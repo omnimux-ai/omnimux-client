@@ -18,7 +18,7 @@ function extractMarketCss(source) {
 }
 
 function mountComposerDom() {
-  // Mirrors real upstream DSH 0.3.0-rc.4 DOM: Menu wraps the permission button
+  // Mirrors real upstream DSH 0.3.0-rc.5 DOM: Menu wraps the permission button
   // in a span and does NOT emit aria-haspopup="menu" on the button itself.
   const dom = new JSDOM(`
     <!DOCTYPE html>

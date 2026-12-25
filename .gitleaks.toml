@@ -87,7 +87,7 @@ regexes = ['''dsh-auth-(json|null)=v1\.(bm90LWpzb24|bnVsbA)\.signature''']
 description = "vendored ui-conversation patch property path"
 condition = "AND"
 targetRules = ["generic-api-key"]
-paths = ['''app/patches/dsh-client-ui-conversation@0\.3\.0-rc\.4\.patch$''']
+paths = ['''app/patches/dsh-client-ui-conversation@0\.3\.0-rc\.5\.patch$''']
 regexes = ['''r=i\.focus\.key''']
 
 # desktop: M2 E2E test harness keyed SSE hold identifiers (`holdKey: 'm2-...'`),
@@ -103,7 +103,7 @@ regexes = ['''holdKey:\s*['"](m2-director-busy-hold|m2-planner-busy-crash-hold)[
 [[allowlists]]
 description = "vendored ui-settings-models patch minified identifiers"
 targetRules = ["generic-api-key"]
-paths = ['''app/patches/dsh-client-ui-settings-models@0\.3\.0-rc\.4\.patch$''']
+paths = ['''app/patches/dsh-client-ui-settings-models@0\.3\.0-rc\.5\.patch$''']
 regexes = [
   '''"keyToggle":`NxA8Ha_keyToggle`''',
   '''keyText,\.\.\.keyRemoval===void''',

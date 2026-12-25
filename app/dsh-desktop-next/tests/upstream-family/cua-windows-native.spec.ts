@@ -34,10 +34,10 @@ function write(path: string, content: string | Buffer): void {
 function desktop(options: { composition?: boolean; provider?: boolean } = {}): string {
   const root = temporary('desktop-cua-windows-')
   const composition = options.composition ?? true
-  write(join(root, 'package.json'), JSON.stringify({ name: 'dsh-desktop-next', dependencies: composition ? { [COMPOSITION]: '0.3.0-rc.4' } : {} }))
-  if (composition) write(join(root, 'node_modules', COMPOSITION, 'package.json'), JSON.stringify({ name: COMPOSITION, version: '0.3.0-rc.4' }))
+  write(join(root, 'package.json'), JSON.stringify({ name: 'dsh-desktop-next', dependencies: composition ? { [COMPOSITION]: '0.3.0-rc.5' } : {} }))
+  if (composition) write(join(root, 'node_modules', COMPOSITION, 'package.json'), JSON.stringify({ name: COMPOSITION, version: '0.3.0-rc.5' }))
   if (composition && (options.provider ?? true)) {
-    write(join(root, ...NESTED_PROVIDER, 'package.json'), JSON.stringify({ name: PROVIDER, version: '0.3.0-rc.4' }))
+    write(join(root, ...NESTED_PROVIDER, 'package.json'), JSON.stringify({ name: PROVIDER, version: '0.3.0-rc.5' }))
     write(join(root, ...NESTED_PROVIDER, 'src', 'index.ts'), 'export const name = "cua-windows"\n')
   }
   return root
@@ -46,7 +46,7 @@ function desktop(options: { composition?: boolean; provider?: boolean } = {}): s
 /** The provider's copy in an upstream checkout: the same release, plus the helper sources the package omits. */
 function checkout(options: { version?: string; index?: string } = {}): string {
   const root = temporary('upstream-cua-windows-')
-  write(join(root, 'package.json'), JSON.stringify({ name: PROVIDER, version: options.version ?? '0.3.0-rc.4' }))
+  write(join(root, 'package.json'), JSON.stringify({ name: PROVIDER, version: options.version ?? '0.3.0-rc.5' }))
   write(join(root, 'src', 'index.ts'), options.index ?? 'export const name = "cua-windows"\n')
   write(join(root, 'native', 'Directory.Build.props'), '<Project />\n')
   write(join(root, 'native', 'protocol.schema.json'), '{}\n')

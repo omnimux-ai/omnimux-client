@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-OmniMux's sole active desktop product shell (derived from upstream DSH Desktop Next), built on the DeepSeek Harness version pinned in `../../dsh-version.json` (currently **0.3.0-rc.4**; see [desktop architecture](../docs/architecture.en.md) and [app/AGENTS.md](../AGENTS.md)). The main window loads the official published `@deepseek-ai/dsh-web-frontend`, sharing the official Web application, plugin manager, and basic Desktop presentation. Next adds the system tray, desktop preferences and tools, Profiles, recovery, Agents Anywhere remote control, Community Market, and dshmarket.
+OmniMux's sole active desktop product shell (derived from upstream DSH Desktop Next), built on the DeepSeek Harness version pinned in `../../dsh-version.json` (currently **0.3.0-rc.5**; see [desktop architecture](../docs/architecture.en.md) and [app/AGENTS.md](../AGENTS.md)). The main window loads the official published `@deepseek-ai/dsh-web-frontend`, sharing the official Web application, plugin manager, and basic Desktop presentation. Next adds the system tray, desktop preferences and tools, Profiles, recovery, Agents Anywhere remote control, Community Market, and dshmarket.
 
 ## Development and verification
 

@@ -81,7 +81,7 @@ function createMinimalRuntimeCtx(homeDir) {
       register: () => noopUnsub(),
       include: () => noopUnsub(),
     },
-    clientModules: { graph: () => ({ release: { version: '0.3.0-rc.4', commit: '22a53e1' } }) },
+    clientModules: { graph: () => ({ release: { version: '0.3.0-rc.5', commit: '42235f1' } }) },
   }
 }
 

@@ -50,7 +50,7 @@ the current artifact when its inputs and checksum match.
 Review and commit the generated dependency, artifact and provenance changes
 when adopting an update into the repository.
 
-The DSH `0.3.0-rc.4` refresh keeps the AA source commit in
+The DSH `0.3.0-rc.5` refresh keeps the AA source commit in
 [provenance.json](provenance.json). To reproduce the path cleanup, inspect
 `package/lib/client.js` in the generated archive. For each generated
 `// \0dsh-css:` comment that refers to the staging checkout, replace its

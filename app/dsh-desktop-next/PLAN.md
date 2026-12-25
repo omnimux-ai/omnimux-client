@@ -1,6 +1,6 @@
 # Desktop Next implementation boundary
 
-> **Historical document (archived):** This note records the initial `0.1.6-alpha.2` Desktop Next inception boundary. `dsh-desktop-next` is now the sole shipping OmniMux Desktop shell on DSH `0.3.0-rc.4`; see [README.md](README.md) and [../docs/architecture.en.md](../docs/architecture.en.md) for current behavior.
+> **Historical document (archived):** This note records the initial `0.1.6-alpha.2` Desktop Next inception boundary. `dsh-desktop-next` is now the sole shipping OmniMux Desktop shell on DSH `0.3.0-rc.5`; see [README.md](README.md) and [../docs/architecture.en.md](../docs/architecture.en.md) for current behavior.
 
 Desktop Next is a separate experimental package in the outer Yarn workspace.
 Its reference is the MIT-licensed upstream `apps/desktop` and `apps/desktop-host`

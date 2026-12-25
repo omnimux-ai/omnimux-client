@@ -4,7 +4,7 @@
 
 ## What this plugin supports
 
-Inside `omnimux-client`, this plugin targets the pinned DSH `0.3.0-rc.4` baseline. Current `package.json` `peerDependencies` cover `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.1-rc.0 <0.1.2-0 || >=0.2.1-rc.3 <0.3.0-0 || >=0.2.2-rc.5 <0.3.0-0 || >=0.2.3-alpha.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0` (with `@deepseek-ai/cordis` `^4.0.2 || ~4.2.0-alpha.1 || ~4.2.0-alpha.4` and `@deepseek-ai/schemastery` `^3.18.5 || ^3.20.0-alpha.1`).
+Inside `omnimux-client`, this plugin targets the pinned DSH `0.3.0-rc.5` baseline. Current `package.json` `peerDependencies` cover `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.1-rc.0 <0.1.2-0 || >=0.2.1-rc.3 <0.3.0-0 || >=0.2.2-rc.5 <0.3.0-0 || >=0.2.3-alpha.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0` (with `@deepseek-ai/cordis` `^4.0.2 || ~4.2.0-alpha.1 || ~4.2.0-alpha.4` and `@deepseek-ai/schemastery` `^3.18.5 || ^3.20.0-alpha.1`).
 
 The notes below preserve the original upstream `0.1.x` / `0.2.x` transition rationale. "Coherent" is the operative word — a train counts only when every package this plugin needs is published on it.
 

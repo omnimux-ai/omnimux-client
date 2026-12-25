@@ -76,7 +76,7 @@
 | **Windows (x64)** | [Download `OmniMux-Setup.exe`](https://dl.omnimux.ai/releases/latest/OmniMux-Setup.exe) | Run the installer and follow the setup wizard |
 
 > **Bundled runtime and data isolation**
-> Desktop installers built from this source include the pinned [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) runtime (`0.3.0-rc.4`). They run without a separate DSH or Node.js installation. OmniMux stores its profiles, sessions, products, and assets locally under `~/.omnimux` and never reads or modifies your existing `~/.dsh` directory.
+> Desktop installers built from this source include the pinned [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) runtime (`0.3.0-rc.5`). They run without a separate DSH or Node.js installation. OmniMux stores its profiles, sessions, products, and assets locally under `~/.omnimux` and never reads or modifies your existing `~/.dsh` directory.
 >
 > All release builds and checksums are also published on [GitHub Releases](https://github.com/omnimux-ai/omnimux-client/releases). Visit [omnimux.ai](https://omnimux.ai) for release highlights.
 
@@ -324,7 +324,7 @@ OmniMux develops and ships its Electron desktop shell (`app/`) and product plugi
 
 **Upstream layering and boundaries**
 
-OmniMux builds the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) runtime (`0.3.0-rc.4`) from the pinned source in `app/deepseek-harness` and applies [desktop compatibility patches](docs/desktop-patches.md) at install time. DeepSeek Harness provides Agent loops, sessions, and the [Cordis](https://github.com/cordiverse/cordis) plugin host. [DSH Desktop](https://github.com/anywhere-labs/deepseek-harness-desktop) provides the native shell foundation. OmniMux maintains the content commerce workbench plugins, Execution Hub, asset catalog, and standalone packaging (`~/.omnimux` data root).
+OmniMux builds the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) runtime (`0.3.0-rc.5`) from the pinned source in `app/deepseek-harness` and applies [desktop compatibility patches](docs/desktop-patches.md) at install time. DeepSeek Harness provides Agent loops, sessions, and the [Cordis](https://github.com/cordiverse/cordis) plugin host. [DSH Desktop](https://github.com/anywhere-labs/deepseek-harness-desktop) provides the native shell foundation. OmniMux maintains the content commerce workbench plugins, Execution Hub, asset catalog, and standalone packaging (`~/.omnimux` data root).
 
 <p align="center">
   <img src="docs/readme/architecture.svg" width="100%" alt="OmniMux Client System Architecture: Electron Desktop Shell, Dual-Surface Workbench, Execution Hub, Multimodal Model Channels, and Local-First Workspace Storage">
@@ -481,7 +481,7 @@ Code authored by the OmniMux project is licensed under **[AGPL-3.0](LICENSE)** w
 
 OmniMux is built with the help of the global open-source community. Every third-party component retains its original license and copyright notices:
 
-- **Core Runtime & Plugin Foundation**: [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (MIT, by the DeepSeek AI team) for the Agent runtime, session loop, and tool host, alongside [Cordis](https://github.com/cordiverse/cordis) (MIT) and the [Koishi.js](https://koishi.chat/) community. OmniMux bundles the DeepSeek Harness runtime (`0.3.0-rc.4`) with [desktop compatibility patches](docs/desktop-patches.md).
+- **Core Runtime & Plugin Foundation**: [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (MIT, by the DeepSeek AI team) for the Agent runtime, session loop, and tool host, alongside [Cordis](https://github.com/cordiverse/cordis) (MIT) and the [Koishi.js](https://koishi.chat/) community. OmniMux bundles the DeepSeek Harness runtime (`0.3.0-rc.5`) with [desktop compatibility patches](docs/desktop-patches.md).
 - **Desktop Shell & Workbench Subsystems**: [Anywhere Labs / DSH Desktop](https://github.com/anywhere-labs/deepseek-harness-desktop) (desktop shell foundation, MIT), [Augani / OpenReel Video](https://github.com/Augani/openreel-video) (multi-track NLE engine, MIT), [@cocofhu / SkillHub](https://github.com/cocofhu/skillhub) (plugin & skill market base, MIT), [Yuxiang Lin / dsh-browser](https://github.com/omdsh-dev/dsh-browser) (browser companion, MIT), [BeefTV Director](https://github.com/glanderness/BeefTV) (pinned MIT revision `5e2ad602`), [Quaternius](https://quaternius.itch.io/universal-base-characters) (CC0 1.0 3D actor models), and [Crosery / dsh-viewer](https://github.com/Crosery/dsh-viewer) (in-tree file & media viewer `omnimux-viewer`, MIT).
 - **Key Open-Source Libraries**: [React Flow](https://github.com/xyflow/xyflow), [Dagre](https://github.com/dagrejs/dagre), [Umami](https://github.com/umami-software/umami), and every community contributor who builds skills, reports bugs, or improves OmniMux.
 
