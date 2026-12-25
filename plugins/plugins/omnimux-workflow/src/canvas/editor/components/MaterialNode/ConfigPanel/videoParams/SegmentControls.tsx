@@ -89,7 +89,7 @@ export function OperationSegment({
   const kind = resolveControlKind({
     cardinality: options.length,
     labels: options.map((opt) => opt.label),
-    containerPx: 388,
+    containerPx: 362,
   });
 
   if (kind === 'choice-tile') {

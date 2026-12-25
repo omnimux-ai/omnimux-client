@@ -9,6 +9,7 @@
  */
 
 import { type ReactElement } from 'react';
+import { handleRadioGroupKeyDown } from './radioKeyboard.ts';
 
 /** CfgDurationGrid 属性 */
 export interface CfgDurationGridProps {
@@ -28,7 +29,7 @@ export function CfgDurationGrid({
 }: CfgDurationGridProps): ReactElement {
   return (
     <div className="wf-cfg-duration-grid" role="radiogroup" aria-label={ariaLabel}>
-      {options.map((opt) => {
+      {options.map((opt, index) => {
         const isActive = opt.value === value;
         const cls = isActive
           ? 'wf-cfg-duration-pill wf-cfg-duration-pill--active'
@@ -41,6 +42,12 @@ export function CfgDurationGrid({
             aria-checked={isActive}
             className={cls}
             onClick={() => onChange(opt.value)}
+            onKeyDown={(event) => handleRadioGroupKeyDown(event, {
+              items: options,
+              currentIndex: index,
+              columns: 1,
+              onSelect: (next) => onChange(next.value),
+            })}
           >
             {opt.label}
           </button>

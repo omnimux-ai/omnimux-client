@@ -1,0 +1,1054 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>画布模型配置面板交互演示</title>
+  <style>
+    :root {
+      --dsw-alias-bg-base: #ffffff;
+      --dsw-alias-card-fill: #fafafa;
+      --dsw-alias-card-fill-hover: #f5f5f5;
+      --dsw-alias-bg-module-platform: #f5f6f7;
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-bg-layer-2: #ffffff;
+      --dsw-alias-bg-layer-3: #ffffff;
+      --dsw-alias-label-primary: #0f1115;
+      --dsw-alias-label-secondary: #4e545f;
+      --dsw-alias-label-tertiary: #606772;
+      --dsw-alias-border-l1: rgba(0, 0, 0, 0.06);
+      --dsw-alias-border-l2: rgba(0, 0, 0, 0.12);
+      --dsw-alias-border-l3: rgba(0, 0, 0, 0.18);
+      --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+      --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.10);
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.16);
+      --dsw-alias-brand-primary: #4f46e5;
+      --dsw-alias-state-business-primary: #4f46e5;
+      --dsw-alias-state-business-tertiary: rgba(79, 70, 229, 0.14);
+      --dsw-elevation-soft: 0 1px 2px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.04);
+      --dsw-elevation-panel: 0 12px 32px rgba(15, 17, 21, 0.12), 0 2px 8px rgba(15, 17, 21, 0.06);
+      --omnimux-accent-solid: #4f46e5;
+      --omnimux-accent-on-solid: #ffffff;
+      --omnimux-accent-container: rgba(79, 70, 229, 0.11);
+      --omnimux-accent-on-container: #4338ca;
+      --omnimux-accent-ring: rgba(79, 70, 229, 0.75);
+      --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --omnimux-motion-dur-press: 90ms;
+      --omnimux-motion-dur-fast: 140ms;
+      --omnimux-motion-press-scale: 0.96;
+      --canvas-bg: #f3f4f6;
+      --canvas-dot: rgba(15, 17, 21, 0.10);
+    }
+
+    html[data-theme="dark"],
+    html[data-theme="dark"] body,
+    body[data-ds-dark-theme="true"],
+    body[data-ds-dark-theme=""] {
+      --dsw-alias-bg-base: #151517;
+      --dsw-alias-card-fill: #212123;
+      --dsw-alias-card-fill-hover: #292929;
+      --dsw-alias-bg-module-platform: #353638;
+      --dsw-alias-bg-layer-1: #232324;
+      --dsw-alias-bg-layer-2: #2c2c2e;
+      --dsw-alias-bg-layer-3: #353638;
+      --dsw-alias-label-primary: #f9fafb;
+      --dsw-alias-label-secondary: #cfd3d6;
+      --dsw-alias-label-tertiary: #adb2b8;
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.18);
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+      --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.45);
+      --dsw-alias-brand-primary: #b0b2ff;
+      --dsw-alias-state-business-primary: #b0b2ff;
+      --dsw-alias-state-business-tertiary: rgba(176, 178, 255, 0.22);
+      --dsw-elevation-soft: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --dsw-elevation-panel: 0 16px 40px rgba(0, 0, 0, 0.50), 0 0 0 1px rgba(255, 255, 255, 0.06);
+      --omnimux-accent-solid: #b0b2ff;
+      --omnimux-accent-on-solid: #0b0d12;
+      --omnimux-accent-container: rgba(176, 178, 255, 0.17);
+      --omnimux-accent-on-container: #ceceff;
+      --omnimux-accent-ring: rgba(176, 178, 255, 0.62);
+      --canvas-bg: #111113;
+      --canvas-dot: rgba(255, 255, 255, 0.07);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      background: var(--canvas-bg);
+      color: var(--dsw-alias-label-primary);
+      overflow-x: clip;
+    }
+
+    body {
+      background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    .demo-shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .demo-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 16px;
+      background: var(--dsw-alias-bg-layer-1);
+      border: 1px solid var(--dsw-alias-border-l2);
+      box-shadow: var(--dsw-elevation-soft);
+    }
+
+    .demo-heading {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 24px;
+      letter-spacing: -0.01em;
+    }
+
+    .demo-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .demo-switch-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      height: 42px;
+      border-radius: 9999px;
+      corner-shape: round;
+      background: var(--dsw-alias-bg-module-platform);
+      border: 1px solid var(--dsw-alias-border-l1);
+    }
+
+    html[data-theme="dark"] .demo-switch-group,
+    body[data-ds-dark-theme="true"] .demo-switch-group {
+      background: var(--dsw-alias-bg-base);
+    }
+
+    .demo-switch-btn {
+      appearance: none;
+      height: 36px;
+      padding: 0 12px;
+      border: none;
+      border-radius: 9999px;
+      corner-shape: round;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 90ms var(--omnimux-motion-ease-out), color 90ms var(--omnimux-motion-ease-out);
+    }
+
+    .demo-switch-btn:hover {
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .demo-switch-btn:focus-visible {
+      outline: 2px solid var(--omnimux-accent-ring);
+      outline-offset: 1px;
+    }
+
+    .demo-switch-btn.is-active {
+      background: var(--dsw-alias-bg-layer-3);
+      color: var(--dsw-alias-label-primary);
+      font-weight: 600;
+      box-shadow: var(--dsw-elevation-soft), inset 0 0 0 1px var(--dsw-alias-border-l2);
+    }
+
+    html[data-theme="dark"] .demo-switch-btn.is-active,
+    body[data-ds-dark-theme="true"] .demo-switch-btn.is-active {
+      box-shadow: var(--dsw-elevation-soft), inset 0 0 0 1px var(--dsw-alias-border-l3);
+    }
+
+    .demo-stage {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 24px;
+      align-items: start;
+    }
+
+    .demo-column {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .demo-col-label {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 18px;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    .demo-trigger-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .demo-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      max-width: 100%;
+      padding: 0 10px 0 12px;
+      border-radius: 9999px;
+      corner-shape: round;
+      border: 1px solid var(--omnimux-accent-solid);
+      background: var(--dsw-alias-bg-layer-1);
+      color: var(--dsw-alias-label-primary);
+      font-size: 13px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      box-shadow: var(--dsw-elevation-soft);
+    }
+
+    .demo-trigger-slot {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    .demo-trigger-slot + .demo-trigger-slot::before {
+      content: "";
+      display: inline-block;
+      width: 1px;
+      height: 11px;
+      margin: 0 4px 0 0;
+      background: var(--dsw-alias-border-l2);
+    }
+
+    /* ================= BEFORE (Old 500px squished layout) ================= */
+    .old-popover {
+      width: 500px;
+      max-width: 100%;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: var(--dsw-alias-bg-layer-1);
+      border: 1px solid var(--dsw-alias-border-l2);
+      box-shadow: var(--dsw-elevation-panel);
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .old-section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .old-title {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    .old-aspect-row {
+      display: flex;
+      flex-direction: row;
+      align-items: stretch;
+      gap: 6px;
+      width: 100%;
+    }
+
+    .old-aspect-card {
+      flex: 1 1 0;
+      min-width: 0;
+      height: 56px;
+      padding: 0 2px;
+      border-radius: 8px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      color: var(--dsw-alias-label-secondary);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      font: inherit;
+      cursor: default;
+    }
+
+    .old-aspect-card.is-active {
+      border-color: var(--dsw-alias-label-primary);
+      background: var(--dsw-alias-interactive-bg-active);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .old-aspect-label {
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 15px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .old-seg {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      height: 32px;
+      padding: 2px;
+      border-radius: 9999px;
+      corner-shape: round;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+    }
+
+    .old-seg-item {
+      flex: 1;
+      min-width: 0;
+      height: 26px;
+      padding: 0 6px;
+      border: none;
+      border-radius: 9999px;
+      corner-shape: round;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font: inherit;
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .old-seg-item.is-active {
+      background: var(--dsw-alias-interactive-bg-active);
+      color: var(--dsw-alias-label-primary);
+      box-shadow: inset 0 0 0 1px var(--dsw-alias-label-primary);
+      font-weight: 500;
+    }
+
+    /* ================= AFTER (396px Apple HIG + DESIGN.md v3.0) ================= */
+    .wf-cfg-popover {
+      width: 396px;
+      max-width: 100%;
+      padding: 16px;
+      border-radius: 16px;
+      corner-shape: superellipse(1.5);
+      background: var(--dsw-alias-bg-layer-1);
+      border: 1px solid var(--dsw-alias-border-l2);
+      box-shadow: var(--dsw-elevation-panel);
+      color: var(--dsw-alias-label-primary);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .wf-cfg-popover__scrollable {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-height: 0;
+    }
+
+    .wf-cfg-popover__section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 0;
+      border-top: none;
+    }
+
+    .wf-cfg-popover__section-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .wf-cfg-popover__section-title {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 18px;
+      letter-spacing: -0.005em;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    .wf-cfg-popover__value {
+      font-size: 13px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .wf-cfg-aspect-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+      width: 100%;
+    }
+
+    .wf-cfg-aspect-card {
+      appearance: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 60px;
+      min-width: 0;
+      padding: 6px 4px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      corner-shape: superellipse(1.5);
+      background: var(--dsw-alias-bg-module-platform);
+      color: var(--dsw-alias-label-secondary);
+      font: inherit;
+      cursor: pointer;
+      transition:
+        border-color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out),
+        background-color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out),
+        color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out),
+        transform var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out);
+    }
+
+    html[data-theme="dark"] .wf-cfg-aspect-card:not(.wf-cfg-aspect-card--active),
+    body[data-ds-dark-theme="true"] .wf-cfg-aspect-card:not(.wf-cfg-aspect-card--active) {
+      background: var(--dsw-alias-bg-layer-2);
+      border-color: var(--dsw-alias-border-l1);
+    }
+
+    .wf-cfg-aspect-card:hover:not(.wf-cfg-aspect-card--active) {
+      background: var(--dsw-alias-interactive-bg-hover);
+      border-color: var(--dsw-alias-border-l2);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    html[data-theme="dark"] .wf-cfg-aspect-card:hover:not(.wf-cfg-aspect-card--active),
+    body[data-ds-dark-theme="true"] .wf-cfg-aspect-card:hover:not(.wf-cfg-aspect-card--active) {
+      background: var(--dsw-alias-bg-layer-3);
+      border-color: var(--dsw-alias-border-l2);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .wf-cfg-aspect-card:active {
+      transform: scale(var(--omnimux-motion-press-scale));
+    }
+
+    .wf-cfg-aspect-card:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--omnimux-accent-ring);
+    }
+
+    .wf-cfg-aspect-card--active {
+      border-color: var(--omnimux-accent-solid);
+      background: var(--omnimux-accent-container);
+      color: var(--omnimux-accent-on-container);
+      box-shadow: inset 0 0 0 0.5px var(--omnimux-accent-solid);
+    }
+
+    .wf-cfg-aspect-card--active:focus-visible {
+      box-shadow:
+        inset 0 0 0 0.5px var(--omnimux-accent-solid),
+        0 0 0 2px var(--omnimux-accent-ring);
+    }
+
+    .wf-cfg-aspect-card__icon {
+      display: inline-flex;
+    }
+
+    .wf-cfg-aspect-card__label {
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 16px;
+      font-variant-numeric: tabular-nums;
+      color: inherit;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .wf-cfg-aspect-card--active .wf-cfg-aspect-card__label {
+      font-weight: 600;
+    }
+
+    .wf-cfg-seg {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      height: 34px;
+      padding: 3px;
+      border-radius: 9999px;
+      corner-shape: round;
+      border: 1px solid var(--dsw-alias-border-l1);
+      background: var(--dsw-alias-bg-module-platform);
+    }
+
+    html[data-theme="dark"] .wf-cfg-seg,
+    body[data-ds-dark-theme="true"] .wf-cfg-seg {
+      background: var(--dsw-alias-bg-base);
+    }
+
+    .wf-cfg-seg__item {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      flex: 1;
+      min-width: 0;
+      height: 26px;
+      padding: 0 8px;
+      border: none;
+      border-radius: 9999px;
+      corner-shape: round;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      transition:
+        background-color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out),
+        color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out),
+        transform var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out);
+    }
+
+    .wf-cfg-seg__item:hover:not(.wf-cfg-seg__item--active) {
+      background: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .wf-cfg-seg__item:active {
+      transform: scale(var(--omnimux-motion-press-scale));
+    }
+
+    .wf-cfg-seg__item:focus-visible {
+      outline: 2px solid var(--omnimux-accent-ring);
+      outline-offset: 1px;
+    }
+
+    .wf-cfg-seg__item--active {
+      background: var(--dsw-alias-bg-layer-3);
+      color: var(--dsw-alias-label-primary);
+      font-weight: 600;
+      box-shadow: var(--dsw-elevation-soft), inset 0 0 0 1px var(--dsw-alias-border-l2);
+    }
+
+    html[data-theme="dark"] .wf-cfg-seg__item--active,
+    body[data-ds-dark-theme="true"] .wf-cfg-seg__item--active {
+      box-shadow: var(--dsw-elevation-soft), inset 0 0 0 1px var(--dsw-alias-border-l3);
+    }
+
+    .wf-cfg-choice-tile-grid {
+      display: grid;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .wf-cfg-choice-tile {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 36px;
+      min-width: 0;
+      padding: 0 10px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      corner-shape: superellipse(1.5);
+      background: var(--dsw-alias-bg-module-platform);
+      color: var(--dsw-alias-label-secondary);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      word-break: keep-all;
+      cursor: pointer;
+      transition:
+        border-color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out),
+        background-color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out),
+        color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out),
+        transform var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out);
+    }
+
+    html[data-theme="dark"] .wf-cfg-choice-tile:not(.wf-cfg-choice-tile--active),
+    body[data-ds-dark-theme="true"] .wf-cfg-choice-tile:not(.wf-cfg-choice-tile--active) {
+      background: var(--dsw-alias-bg-layer-2);
+      border-color: var(--dsw-alias-border-l1);
+    }
+
+    .wf-cfg-choice-tile:hover:not(.wf-cfg-choice-tile--active) {
+      background: var(--dsw-alias-interactive-bg-hover);
+      border-color: var(--dsw-alias-border-l2);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    html[data-theme="dark"] .wf-cfg-choice-tile:hover:not(.wf-cfg-choice-tile--active),
+    body[data-ds-dark-theme="true"] .wf-cfg-choice-tile:hover:not(.wf-cfg-choice-tile--active) {
+      background: var(--dsw-alias-bg-layer-3);
+      border-color: var(--dsw-alias-border-l2);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .wf-cfg-choice-tile:active {
+      transform: scale(var(--omnimux-motion-press-scale));
+    }
+
+    .wf-cfg-choice-tile:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--omnimux-accent-ring);
+    }
+
+    .wf-cfg-choice-tile--active {
+      border-color: var(--omnimux-accent-solid);
+      background: var(--omnimux-accent-container);
+      color: var(--omnimux-accent-on-container);
+      font-weight: 600;
+      box-shadow: inset 0 0 0 0.5px var(--omnimux-accent-solid);
+    }
+
+    .wf-cfg-popover__quality-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 12px;
+    }
+
+    .wf-cfg-popover__quality-field {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+      min-width: 140px;
+    }
+
+    .wf-cfg-popover__quality-field--sound {
+      flex: 0 0 auto;
+    }
+
+    .wf-cfg-compact-toggle {
+      width: 160px;
+      flex-shrink: 0;
+    }
+
+    .wf-slider-input {
+      width: 100%;
+      accent-color: var(--omnimux-accent-solid);
+    }
+
+    .wf-range-labels {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    @media (max-width: 960px) {
+      .demo-stage {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 390px) {
+      .demo-shell {
+        padding: 12px 12px 32px;
+      }
+      .demo-toolbar {
+        padding: 10px 12px;
+      }
+    }
+
+    @media (max-width: 359px) {
+      .wf-cfg-aspect-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+      .wf-cfg-choice-tile-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .demo-switch-btn,
+      .wf-cfg-aspect-card,
+      .wf-cfg-seg__item,
+      .wf-cfg-choice-tile {
+        transition: none;
+      }
+      .wf-cfg-aspect-card:active,
+      .wf-cfg-seg__item:active,
+      .wf-cfg-choice-tile:active {
+        transform: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="demo-shell">
+    <header class="demo-toolbar">
+      <h1 class="demo-heading">画布模型参数配置面板</h1>
+      <div class="demo-controls">
+        <div class="demo-switch-group" role="tablist" aria-label="场景切换">
+          <button type="button" class="demo-switch-btn is-active" data-scenario="image-full" role="tab" aria-selected="true">图像 11 比例</button>
+          <button type="button" class="demo-switch-btn" data-scenario="image-compact" role="tab" aria-selected="false">图像精简</button>
+          <button type="button" class="demo-switch-btn" data-scenario="video" role="tab" aria-selected="false">视频参数</button>
+        </div>
+        <div class="demo-switch-group" role="tablist" aria-label="主题切换">
+          <button type="button" class="demo-switch-btn is-active" data-theme-btn="light" role="tab" aria-selected="true">浅色</button>
+          <button type="button" class="demo-switch-btn" data-theme-btn="dark" role="tab" aria-selected="false">深色</button>
+        </div>
+      </div>
+    </header>
+
+    <section class="demo-stage" aria-label="改前改后对比">
+      <div class="demo-column">
+        <h2 class="demo-col-label">改前（500px 单行挤压，缺失 4:5 与 5:4 几何）</h2>
+        <div id="beforeMount"></div>
+      </div>
+
+      <div class="demo-column">
+        <h2 class="demo-col-label">改后（396px，5 列比例网格与自适应控件）</h2>
+        <div id="afterMount"></div>
+        <div class="demo-trigger-wrap">
+          <div class="demo-trigger" id="summaryTrigger" aria-label="当前参数摘要"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const PRESETS = {
+      '16:9': { x: 1, y: 5.8, w: 22, h: 12.4, dashed: false },
+      '9:16': { x: 5.8, y: 1, w: 12.4, h: 22, dashed: false },
+      '1:1': { x: 3, y: 3, w: 18, h: 18, dashed: false },
+      '4:3': { x: 2, y: 4.5, w: 20, h: 15, dashed: false },
+      '3:4': { x: 4.5, y: 2, w: 15, h: 20, dashed: false },
+      '3:2': { x: 1.5, y: 5, w: 21, h: 14, dashed: false },
+      '2:3': { x: 5, y: 1.5, w: 14, h: 21, dashed: false },
+      '5:4': { x: 2.25, y: 4.2, w: 19.5, h: 15.6, dashed: false },
+      '4:5': { x: 4.2, y: 2.25, w: 15.6, h: 19.5, dashed: false },
+      '2:1': { x: 1, y: 6.5, w: 22, h: 11, dashed: false },
+      '1:2': { x: 6.5, y: 1, w: 11, h: 22, dashed: false },
+      '21:9': { x: 1, y: 7.3, w: 22, h: 9.4, dashed: false },
+      '9:21': { x: 7.3, y: 1, w: 9.4, h: 22, dashed: false },
+      auto: { x: 3, y: 3, w: 18, h: 18, dashed: true },
+    };
+
+    const OLD_PRESETS = { ...PRESETS, '5:4': PRESETS['16:9'], '4:5': PRESETS['16:9'] };
+
+    const IMAGE_RATIOS_11 = [
+      { value: 'auto', label: '自适应' },
+      { value: '1:1', label: '1:1' },
+      { value: '3:2', label: '3:2' },
+      { value: '2:3', label: '2:3' },
+      { value: '4:3', label: '4:3' },
+      { value: '3:4', label: '3:4' },
+      { value: '5:4', label: '5:4' },
+      { value: '4:5', label: '4:5' },
+      { value: '16:9', label: '16:9' },
+      { value: '9:16', label: '9:16' },
+      { value: '21:9', label: '21:9' },
+    ];
+
+    const QUALITY_6 = [
+      { value: 'auto', label: '自动', raw: 'auto' },
+      { value: 'low', label: '低', raw: 'low' },
+      { value: 'medium', label: '中', raw: 'medium' },
+      { value: 'high', label: '高', raw: 'high' },
+      { value: 'xhigh', label: '超高', raw: 'xhigh' },
+      { value: 'max', label: '极致', raw: 'max' },
+    ];
+
+    const QUALITY_2 = [
+      { value: 'standard', label: '标准', raw: '标准' },
+      { value: 'hd', label: '高清', raw: '高清 HD' },
+    ];
+
+    const VIDEO_MODES = [
+      { value: 'text_to_video', label: '文生视频' },
+      { value: 'first_frame', label: '首帧' },
+      { value: 'first_last_frame', label: '首尾帧' },
+      { value: 'video_multi_ref', label: '全能参考' },
+    ];
+
+    const VIDEO_RATIOS = [
+      { value: '16:9', label: '16:9' },
+      { value: '9:16', label: '9:16' },
+      { value: '1:1', label: '1:1' },
+      { value: '4:3', label: '4:3' },
+      { value: '3:4', label: '3:4' },
+      { value: '21:9', label: '21:9' },
+    ];
+
+    const state = {
+      scenario: 'image-full',
+      theme: 'light',
+      aspect: 'auto',
+      resolution: '1K',
+      quality: 'auto',
+      qualityCompact: 'standard',
+      videoMode: 'first_frame',
+      videoAspect: '16:9',
+      videoRes: '720p',
+      sound: true,
+      duration: 5,
+    };
+
+    function ratioSvg(value, size = 24, useOld = false) {
+      const map = useOld ? OLD_PRESETS : PRESETS;
+      const g = map[value] || PRESETS['16:9'];
+      const dash = g.dashed ? ' stroke-dasharray="2 2"' : '';
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="2" ry="2"${dash}/></svg>`;
+    }
+
+    function iconVolume(on) {
+      if (on) {
+        return `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`;
+      }
+      return `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
+    }
+
+    function renderBefore() {
+      const el = document.getElementById('beforeMount');
+      if (state.scenario === 'video') {
+        el.innerHTML = `
+          <div class="old-popover" role="region" aria-label="改前视频参数面板">
+            <section class="old-section">
+              <h3 class="old-title">生成模式</h3>
+              <div class="old-seg">
+                ${VIDEO_MODES.map((m) => `<button type="button" class="old-seg-item${m.value === state.videoMode ? ' is-active' : ''}">${m.label}</button>`).join('')}
+              </div>
+            </section>
+            <section class="old-section">
+              <h3 class="old-title">比例</h3>
+              <div class="old-aspect-row">
+                ${VIDEO_RATIOS.map((r) => `<button type="button" class="old-aspect-card${r.value === state.videoAspect ? ' is-active' : ''}">${ratioSvg(r.value, 24, true)}<span class="old-aspect-label">${r.label}</span></button>`).join('')}
+              </div>
+            </section>
+            <section class="old-section">
+              <h3 class="old-title">清晰度与有声</h3>
+              <div class="old-seg">
+                ${['480p', '720p', '1080p'].map((v) => `<button type="button" class="old-seg-item${v === state.videoRes ? ' is-active' : ''}">${v}</button>`).join('')}
+              </div>
+            </section>
+          </div>
+        `;
+        return;
+      }
+
+      const ratios = state.scenario === 'image-compact' ? IMAGE_RATIOS_11.filter((r) => r.value !== '5:4' && r.value !== '4:5') : IMAGE_RATIOS_11;
+      const quals = state.scenario === 'image-compact' ? QUALITY_2 : QUALITY_6;
+      const activeQual = state.scenario === 'image-compact' ? state.qualityCompact : state.quality;
+      el.innerHTML = `
+        <div class="old-popover" role="region" aria-label="改前图像参数面板">
+          <section class="old-section">
+            <h3 class="old-title">比例</h3>
+            <div class="old-aspect-row">
+              ${ratios.map((r) => `<button type="button" class="old-aspect-card${r.value === state.aspect ? ' is-active' : ''}">${ratioSvg(r.value, 24, true)}<span class="old-aspect-label">${r.label}</span></button>`).join('')}
+            </div>
+          </section>
+          <section class="old-section">
+            <h3 class="old-title">清晰度</h3>
+            <div class="old-seg">
+              ${['1K', '2K', '4K'].map((v) => `<button type="button" class="old-seg-item${v === state.resolution ? ' is-active' : ''}">${v}</button>`).join('')}
+            </div>
+          </section>
+          <section class="old-section">
+            <h3 class="old-title">质量</h3>
+            <div class="old-seg">
+              ${quals.map((q) => `<button type="button" class="old-seg-item${q.value === activeQual ? ' is-active' : ''}">${q.raw}</button>`).join('')}
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    function renderAfter() {
+      const el = document.getElementById('afterMount');
+      if (state.scenario === 'video') {
+        el.innerHTML = `
+          <div class="wf-cfg-popover" role="dialog" aria-label="视频参数配置">
+            <div class="wf-cfg-popover__scrollable">
+              <section class="wf-cfg-popover__section">
+                <h3 class="wf-cfg-popover__section-title">生成模式</h3>
+                <div class="wf-cfg-seg" role="radiogroup" aria-label="生成方式">
+                  ${VIDEO_MODES.map((m) => `<button type="button" role="radio" aria-checked="${m.value === state.videoMode}" class="wf-cfg-seg__item${m.value === state.videoMode ? ' wf-cfg-seg__item--active' : ''}" data-key="videoMode" data-val="${m.value}">${m.label}</button>`).join('')}
+                </div>
+              </section>
+              <section class="wf-cfg-popover__section">
+                <h3 class="wf-cfg-popover__section-title">比例</h3>
+                <div class="wf-cfg-aspect-grid" role="radiogroup" aria-label="画幅比例">
+                  ${VIDEO_RATIOS.map((r) => `<button type="button" role="radio" aria-checked="${r.value === state.videoAspect}" class="wf-cfg-aspect-card${r.value === state.videoAspect ? ' wf-cfg-aspect-card--active' : ''}" data-key="videoAspect" data-val="${r.value}"><span class="wf-cfg-aspect-card__icon">${ratioSvg(r.value)}</span><span class="wf-cfg-aspect-card__label">${r.label}</span></button>`).join('')}
+                </div>
+              </section>
+              <section class="wf-cfg-popover__section">
+                <div class="wf-cfg-popover__quality-row">
+                  <div class="wf-cfg-popover__quality-field">
+                    <h3 class="wf-cfg-popover__section-title">清晰度</h3>
+                    <div class="wf-cfg-seg" role="radiogroup" aria-label="分辨率">
+                      ${['480p', '720p', '1080p'].map((v) => `<button type="button" role="radio" aria-checked="${v === state.videoRes}" class="wf-cfg-seg__item${v === state.videoRes ? ' wf-cfg-seg__item--active' : ''}" data-key="videoRes" data-val="${v}">${v}</button>`).join('')}
+                    </div>
+                  </div>
+                  <div class="wf-cfg-popover__quality-field wf-cfg-popover__quality-field--sound">
+                    <h3 class="wf-cfg-popover__section-title">有声</h3>
+                    <div class="wf-cfg-seg wf-cfg-compact-toggle" role="radiogroup" aria-label="音效">
+                      <button type="button" role="radio" aria-checked="${state.sound}" class="wf-cfg-seg__item${state.sound ? ' wf-cfg-seg__item--active' : ''}" data-key="sound" data-val="true">${iconVolume(true)}<span>有声</span></button>
+                      <button type="button" role="radio" aria-checked="${!state.sound}" class="wf-cfg-seg__item${!state.sound ? ' wf-cfg-seg__item--active' : ''}" data-key="sound" data-val="false">${iconVolume(false)}<span>无声</span></button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+              <section class="wf-cfg-popover__section">
+                <div class="wf-cfg-popover__section-heading">
+                  <h3 class="wf-cfg-popover__section-title">时长</h3>
+                  <span class="wf-cfg-popover__value">${state.duration}s</span>
+                </div>
+                <input id="durationRange" class="wf-slider-input" type="range" min="4" max="15" step="1" value="${state.duration}" aria-label="视频时长" />
+                <div class="wf-range-labels"><span>4s</span><span>15s</span></div>
+              </section>
+            </div>
+          </div>
+        `;
+        const range = document.getElementById('durationRange');
+        range?.addEventListener('input', (e) => {
+          state.duration = Number(e.target.value);
+          renderAll();
+        });
+      } else {
+        const isCompact = state.scenario === 'image-compact';
+        const ratios = isCompact ? IMAGE_RATIOS_11.filter((r) => r.value !== '5:4' && r.value !== '4:5') : IMAGE_RATIOS_11;
+        const qualityHtml = isCompact
+          ? `<div class="wf-cfg-seg" role="radiogroup" aria-label="质量">
+              ${QUALITY_2.map((q) => `<button type="button" role="radio" aria-checked="${q.value === state.qualityCompact}" class="wf-cfg-seg__item${q.value === state.qualityCompact ? ' wf-cfg-seg__item--active' : ''}" data-key="qualityCompact" data-val="${q.value}">${q.label}</button>`).join('')}
+            </div>`
+          : `<div class="wf-cfg-choice-tile-grid" data-columns="3" style="grid-template-columns: repeat(3, minmax(0, 1fr));" role="radiogroup" aria-label="质量">
+              ${QUALITY_6.map((q) => `<button type="button" role="radio" aria-checked="${q.value === state.quality}" class="wf-cfg-choice-tile${q.value === state.quality ? ' wf-cfg-choice-tile--active' : ''}" data-key="quality" data-val="${q.value}">${q.label}</button>`).join('')}
+            </div>`;
+        el.innerHTML = `
+          <div class="wf-cfg-popover" role="dialog" aria-label="图像参数配置">
+            <div class="wf-cfg-popover__scrollable">
+              <section class="wf-cfg-popover__section">
+                <h3 class="wf-cfg-popover__section-title">比例</h3>
+                <div class="wf-cfg-aspect-grid" role="radiogroup" aria-label="画幅比例">
+                  ${ratios.map((r) => `<button type="button" role="radio" aria-checked="${r.value === state.aspect}" class="wf-cfg-aspect-card${r.value === state.aspect ? ' wf-cfg-aspect-card--active' : ''}" data-key="aspect" data-val="${r.value}"><span class="wf-cfg-aspect-card__icon">${ratioSvg(r.value)}</span><span class="wf-cfg-aspect-card__label">${r.label}</span></button>`).join('')}
+                </div>
+              </section>
+              <section class="wf-cfg-popover__section">
+                <h3 class="wf-cfg-popover__section-title">清晰度</h3>
+                <div class="wf-cfg-seg" role="radiogroup" aria-label="清晰度">
+                  ${['1K', '2K', '4K'].map((v) => `<button type="button" role="radio" aria-checked="${v === state.resolution}" class="wf-cfg-seg__item${v === state.resolution ? ' wf-cfg-seg__item--active' : ''}" data-key="resolution" data-val="${v}">${v}</button>`).join('')}
+                </div>
+              </section>
+              <section class="wf-cfg-popover__section">
+                <h3 class="wf-cfg-popover__section-title">质量</h3>
+                ${qualityHtml}
+              </section>
+            </div>
+          </div>
+        `;
+      }
+
+      el.querySelectorAll('[data-key]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-key');
+          const val = btn.getAttribute('data-val');
+          if (key === 'sound') state.sound = val === 'true';
+          else state[key] = val;
+          renderAll();
+        });
+      });
+    }
+
+    function renderSummary() {
+      const el = document.getElementById('summaryTrigger');
+      if (state.scenario === 'video') {
+        const modeLabel = VIDEO_MODES.find((m) => m.value === state.videoMode)?.label || state.videoMode;
+        el.innerHTML = `
+          <span class="demo-trigger-slot">${modeLabel}</span>
+          <span class="demo-trigger-slot">${ratioSvg(state.videoAspect, 14)}<span>${state.videoAspect}</span></span>
+          <span class="demo-trigger-slot">${state.videoRes}</span>
+          <span class="demo-trigger-slot">${state.duration}s</span>
+        `;
+        return;
+      }
+      const ratioText = state.aspect === 'auto' ? '自适应' : state.aspect;
+      const qualSummaryMap = { auto: '自动', low: '低', medium: '中', standard: '标准', high: '高', hd: '高', xhigh: '超高', max: '极致' };
+      const qVal = state.scenario === 'image-compact' ? state.qualityCompact : state.quality;
+      el.innerHTML = `
+        <span class="demo-trigger-slot">${ratioSvg(state.aspect, 14)}<span>${ratioText}</span></span>
+        <span class="demo-trigger-slot">${state.resolution}</span>
+        <span class="demo-trigger-slot">${qualSummaryMap[qVal] || qVal}</span>
+      `;
+    }
+
+    function renderAll() {
+      renderBefore();
+      renderAfter();
+      renderSummary();
+    }
+
+    document.querySelectorAll('[data-scenario]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.scenario = btn.getAttribute('data-scenario');
+        document.querySelectorAll('[data-scenario]').forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-selected', String(active));
+        });
+        renderAll();
+      });
+    });
+
+    document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const theme = btn.getAttribute('data-theme-btn');
+        state.theme = theme;
+        if (theme === 'dark') {
+          document.documentElement.setAttribute('data-theme', 'dark');
+          document.body.setAttribute('data-ds-dark-theme', 'true');
+        } else {
+          document.documentElement.removeAttribute('data-theme');
+          document.body.removeAttribute('data-ds-dark-theme');
+        }
+        document.querySelectorAll('[data-theme-btn]').forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-selected', String(active));
+        });
+      });
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

@@ -15,8 +15,10 @@ import { describe, it } from 'node:test';
 import { createCompatTestCatalog } from '../../../../../../shared/validation/compatTestCatalog.ts';
 import {
   assertImageParamWriteKey,
+  formatImageQualityLabel,
   formatImageSummary,
   resolveEffectiveImageParams,
+  shouldUseQualityChoiceTile,
 } from './imageParamAdapter.ts';
 
 const catalog = createCompatTestCatalog();
@@ -318,5 +320,43 @@ describe('imageParamAdapter - 通用线路约束收窄', () => {
     assert.equal(resolved.aspectRatio, '16:9');
     assert.deepEqual(resolved.schema.resolution?.options?.map((o) => o.value), ['1K']);
     assert.deepEqual(resolved.schema.aspectRatio?.options?.map((o) => o.value), ['16:9']);
+  });
+});
+
+describe('formatImageQualityLabel & shouldUseQualityChoiceTile', () => {
+  it('maps raw English quality enum labels to concise Chinese while preserving custom and unknown labels', () => {
+    assert.equal(formatImageQualityLabel('auto', 'auto', 'popover'), '自动');
+    assert.equal(formatImageQualityLabel('low', 'low', 'popover'), '低');
+    assert.equal(formatImageQualityLabel('medium', 'medium', 'popover'), '中');
+    assert.equal(formatImageQualityLabel('standard', 'standard', 'popover'), '标准');
+    assert.equal(formatImageQualityLabel('high', 'high', 'popover'), '高');
+    assert.equal(formatImageQualityLabel('hd', 'hd', 'popover'), '高清');
+    assert.equal(formatImageQualityLabel('hd', '高清 HD', 'popover'), '高清 HD');
+    assert.equal(formatImageQualityLabel('hd', '高清 HD', 'summary'), '高');
+    assert.equal(formatImageQualityLabel('xhigh', 'xhigh', 'popover'), '超高');
+    assert.equal(formatImageQualityLabel('ultra', 'ultra', 'popover'), '超高');
+    assert.equal(formatImageQualityLabel('max', 'max', 'popover'), '极致');
+    assert.equal(formatImageQualityLabel('custom_tier', '自定义精修', 'popover'), '自定义精修');
+    assert.equal(formatImageQualityLabel('experimental_v2', 'experimental_v2', 'popover'), 'experimental_v2');
+    assert.equal(formatImageQualityLabel('xhigh', 'ultra_hd', 'summary'), '超高');
+  });
+
+  it('adaptive aspectRatio summary renders 自适应', () => {
+    const resolved = resolveEffectiveImageParams({
+      params: { model: 'img-prompt-only', aspectRatio: 'adaptive' },
+      schema: { aspectRatio: { options: [{ value: 'adaptive', label: 'adaptive' }], defaultValue: 'adaptive' } },
+      modelItem: { id: 'img-prompt-only', label: 'img-prompt-only' },
+      catalog,
+      upstreams: [],
+      prompt: '',
+    });
+    assert.equal(formatImageSummary(resolved).ratioText, '自适应');
+  });
+
+  it('upgrades to choice tiles when cardinality >= 5, long labels exist, or segment overflows', () => {
+    assert.equal(shouldUseQualityChoiceTile([{ label: '标准' }, { label: '高清' }]), false);
+    assert.equal(shouldUseQualityChoiceTile([{ label: '1K' }, { label: '2K' }, { label: '4K' }]), false);
+    assert.equal(shouldUseQualityChoiceTile([{ label: '自动' }, { label: '低' }, { label: '中' }, { label: '高' }, { label: '超高' }]), true);
+    assert.equal(shouldUseQualityChoiceTile([{ label: '超精细渲染模式' }, { label: '普通' }]), true);
   });
 });

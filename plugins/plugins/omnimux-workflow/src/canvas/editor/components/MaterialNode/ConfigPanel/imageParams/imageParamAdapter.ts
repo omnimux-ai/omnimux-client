@@ -23,6 +23,7 @@ import {
   type UpstreamMediaSnapshot,
 } from '../../../../../../shared/validation/operationUi.ts';
 import { narrowModelByLineConstraints } from '../../../../../../shared/validation/lineConstraints.ts';
+import { estimateSegmentOverflow } from '../cfg/controlKind.ts';
 import { directoryChannelGroups, resolveLineConstraints } from '../channelGroups.ts';
 import type {
   EffectiveImageParams,
@@ -164,6 +165,64 @@ export function buildImageModeOptions(
   }));
 }
 
+const IMAGE_QUALITY_POPOVER_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  auto: '自动',
+  low: '低',
+  medium: '中',
+  standard: '标准',
+  high: '高',
+  hd: '高清',
+  xhigh: '超高',
+  ultra: '超高',
+  max: '极致',
+});
+
+const IMAGE_QUALITY_SUMMARY_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  ...IMAGE_QUALITY_POPOVER_LABELS,
+  hd: '高',
+});
+
+/**
+ * 将图像 quality 枚举映射为简短中文展示文案；保留非原始自定义模型标签，
+ * 未知枚举值原样透传，不影响底层写入或提交字段。
+ */
+export function formatImageQualityLabel(
+  value: string,
+  rawLabel?: string,
+  mode: 'popover' | 'summary' = 'popover',
+): string {
+  const val = value.trim();
+  const valKey = val.toLowerCase();
+  const lbl = (rawLabel ?? '').trim();
+  const lblKey = lbl.toLowerCase();
+  const dict = mode === 'summary' ? IMAGE_QUALITY_SUMMARY_LABELS : IMAGE_QUALITY_POPOVER_LABELS;
+
+  if (!lbl || lblKey === valKey) {
+    return dict[valKey] ?? (lbl || val);
+  }
+  if (dict[lblKey]) {
+    return dict[lblKey];
+  }
+  if (mode === 'summary') {
+    if (dict[valKey]) return dict[valKey];
+    if (/高清|hd/i.test(lbl)) return '高';
+    if (/标准|standard/i.test(lbl)) return '标准';
+  }
+  return lbl;
+}
+
+/**
+ * 决定浮层中的质量 / 清晰度选项是否从分段控件升级为对称多行选择块。
+ */
+export function shouldUseQualityChoiceTile(
+  options: ReadonlyArray<{ label: string }>,
+  containerPx = 362,
+): boolean {
+  if (options.length >= 5) return true;
+  if (options.some((opt) => [...opt.label].length > 4)) return true;
+  return estimateSegmentOverflow(options.map((opt) => opt.label), containerPx);
+}
+
 export function formatImageSummary(
   params: EffectiveImageParams,
   locale: OperationLabelLocale = getLocale(),
@@ -173,7 +232,7 @@ export function formatImageSummary(
   const modeText = params.showModeUi
     ? resolveOperationLabel({ id: params.operation, label: params.operationLabel }, locale)
     : '';
-  const ratioText = params.aspectRatio === 'auto'
+  const ratioText = params.aspectRatio === 'auto' || params.aspectRatio === 'adaptive'
     ? '自适应'
     : (params.aspectRatio.trim() || DEFAULT_IMAGE_ASPECT_RATIO);
   const resolutionText = params.resolution ? params.resolution.trim().toUpperCase() : null;
@@ -181,22 +240,7 @@ export function formatImageSummary(
   let qualityText: string | null = null;
   if (params.quality) {
     const option = params.schema.quality?.options?.find((opt) => opt.value === params.quality);
-    if (option?.label) {
-      const raw = option.label.trim();
-      if (/高清|hd/i.test(raw)) {
-        qualityText = '高';
-      } else if (/标准|standard/i.test(raw)) {
-        qualityText = '标准';
-      } else {
-        qualityText = raw;
-      }
-    } else if (params.quality === 'hd') {
-      qualityText = '高';
-    } else if (params.quality === 'standard') {
-      qualityText = '标准';
-    } else {
-      qualityText = params.quality;
-    }
+    qualityText = formatImageQualityLabel(params.quality, option?.label, 'summary');
   }
 
   const segments: string[] = [];
