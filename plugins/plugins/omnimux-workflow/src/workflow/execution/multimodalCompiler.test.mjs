@@ -334,7 +334,7 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
     assert.equal(result.templateValidation?.valid, true);
     assert.equal(
       result.cleanedPrompt,
-      '让 @图片1 与 @image2 站在雨中，动作参考 @视频1，并混入 图片 1。',
+      '让 图片 1 与 图片 2 站在雨中，动作参考 视频 1，并混入 图片 1。',
     );
     const longMixedPrompt = '结合 @ref[n_img1:2:分镜2关键帧_双人偶教学互动场景特写图.png] 与 @ref[n_vid1:-2:运镜参考视频片段.mp4]';
     const longMixedAssigned = [
@@ -377,11 +377,11 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
     assert.equal(deduped.resolvedReferences.length, 1);
   });
 
-  it('9. Issue #710: materialGatewayExecutor 对未填【】与越界 @视频2 在 gateway.submit 前阻断，并放行【mock 生成结果】', async () => {
-    let submitCount = 0;
+  it('9. Issue #1192: materialGatewayExecutor 对未匹配 @Image2 / @视频1 / 【...】 原文透传且不阻断提交', async () => {
+    const submissions = [];
     const mockGateway = {
-      submit: async () => {
-        submitCount += 1;
+      submit: async (req) => {
+        submissions.push(req);
         return { taskId: 't_ok', mode: 'stub' };
       },
       awaitTask: async () => ({ url: '/tmp/out.mp4' }),
@@ -400,65 +400,26 @@ describe('T05: 多模态执行编译网关 (multimodalCompiler)', () => {
         ['up_img', { mediaAssets: [{ type: 'image', url: 'https://cdn.example.com/1.png' }] }],
       ]),
       signal: new AbortController().signal,
-      mediaDir: '/tmp/workflow/media/executions/e_710',
+      mediaDir: '/tmp/workflow/media/executions/e_1192',
     };
 
-    await assert.rejects(
-      () => executor.execute(
-        {
-          id: 'vid_placeholder',
-          type: 'material',
-          data: {
-            materialType: 'video',
-            params: { model: 'v', operation: 'video_multi_ref' },
-            prompt: '让 @图片1 完成【未填动作】',
-          },
-        },
-        baseCtx,
-      ),
-      /未填写占位符 【未填动作】/,
-    );
-    assert.equal(submitCount, 0);
-
-    await assert.rejects(
-      () => executor.execute(
-        {
-          id: 'vid_missing_slot',
-          type: 'material',
-          data: {
-            materialType: 'video',
-            params: { model: 'v', operation: 'video_multi_ref' },
-            prompt: '让 @图片1 结合 @视频1 运动',
-          },
-        },
-        baseCtx,
-      ),
-      /未连接参考视频/,
-    );
-    assert.equal(submitCount, 0);
-
-    // 上游 mock 生成文本中的【mock 生成结果】哨兵不阻断下游执行
-    const mockTextCtx = {
-      upstreamOutputs: new Map([
-        ['up_txt', { text: '【mock 生成结果】这是 omnimux-workflow mock 网关的文本输出' }],
-        ['up_img', { mediaAssets: [{ type: 'image', url: 'https://cdn.example.com/1.png' }] }],
-      ]),
-      signal: new AbortController().signal,
-      mediaDir: '/tmp/workflow/media/executions/e_710_ok',
-    };
     await executor.execute(
       {
-        id: 'vid_mock_upstream_ok',
+        id: 'vid_unmatched_passthrough',
         type: 'material',
         data: {
           materialType: 'video',
           params: { model: 'v', operation: 'video_multi_ref' },
-          prompt: '结合 @图片1 推进镜头',
+          prompt: '请以 @Image1 为基础，用 @Image2 替换面部并保留【氛围构图】与 @视频1。',
         },
       },
-      mockTextCtx,
+      baseCtx,
     );
-    assert.equal(submitCount, 1);
+    assert.equal(submissions.length, 1);
+    assert.equal(
+      submissions[0].prompt,
+      '请以 图片 1 为基础，用 @Image2 替换面部并保留【氛围构图】与 @视频1。',
+    );
   });
 
   it('10. 混排 [image, video, video] 时 globalIndex 从左往右连续编号为 图片 1、视频 2、视频 3，与展示计数 1:1 对齐', () => {

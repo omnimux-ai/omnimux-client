@@ -136,11 +136,11 @@ async function compileMaterialNodeBundle() {
       import React from 'react';
       const icon = (name) => ({ size, ...rest }) => React.createElement('span', { 'data-icon': name, ...rest });
       ${[
-        'AlertTriangle', 'ArrowLeftRight', 'ArrowUp', 'ArrowUpRight', 'AudioLines',
-        'BookMarked', 'Check', 'ChevronDown', 'Clapperboard', 'Clock', 'Copy',
+        'AlertCircle', 'AlertTriangle', 'ArrowLeftRight', 'ArrowUp', 'ArrowUpRight', 'AudioLines',
+        'BookMarked', 'Check', 'CheckCircle2', 'ChevronDown', 'Clapperboard', 'Clock', 'Copy',
         'Crosshair', 'Download', 'ExternalLink', 'FileEdit', 'FileJson',
         'FileSpreadsheet', 'FileText', 'Film', 'Focus', 'FolderOpen', 'Image', 'ImagePlus',
-        'Layers', 'ListPlus', 'Loader2', 'LoaderCircle', 'Maximize2',
+        'Info', 'Layers', 'ListPlus', 'Loader2', 'LoaderCircle', 'Maximize2',
         'MessageSquarePlus', 'Minimize2', 'Music', 'Pause', 'PenLine', 'Play',
         'Plus', 'RefreshCw', 'Scan', 'Search', 'Sparkles', 'Table', 'Trash2',
         'Unlink', 'Upload', 'UploadCloud', 'Video', 'Volume2', 'VolumeX',
@@ -440,14 +440,15 @@ describe('E2E #707: group × operation compatibility card & panel flow', () => {
       }),
     };
 
-    function Harness({ selected }) {
+    function Harness({ selected, promptText }) {
       const [, setTick] = React.useState(0);
       forceRender = () => setTick((n) => n + 1);
       const node = graph.nodes[0];
+      const data = promptText === undefined ? { ...node.data, __catalog: catalog } : { ...node.data, prompt: promptText, __catalog: catalog };
       return React.createElement(MaterialNode, {
         id: node.id,
         type: 'material',
-        data: { ...node.data, __catalog: catalog },
+        data,
         selected,
         dragging: false,
         isConnectable: true,
@@ -469,14 +470,22 @@ describe('E2E #707: group × operation compatibility card & panel flow', () => {
     assert.ok(mount.querySelector('[data-testid="wf-compat-error-badge"]'), 'must render red compat error badge');
     assert.equal(mount.querySelector('[data-testid="wf-group-op-compat-banner"]'), null, 'banner only renders when selected panel is visible');
 
-    // 2. Selected card -> shows ConfigPanel compat banner + disabled GenerateButton blocking submit
+    // 2. Selected card -> shows top floating pill compat notice (NOT inside ConfigPanel) + disabled GenerateButton blocking submit
     act(() => root.render(React.createElement(Harness, { selected: true })));
-    const banner = mount.querySelector('[data-testid="wf-group-op-compat-banner"]');
-    assert.ok(banner, 'compat banner must appear inside ConfigPanel');
-    assert.match(banner.textContent ?? '', /当前线路支持/);
-    assert.match(banner.textContent ?? '', /当前线路支持的生成方式/);
+    assert.equal(mount.querySelector('[data-testid="wf-group-op-compat-banner"]'), null, 'compat banner must NOT render inline inside ConfigPanel');
+    const banner = dom.window.document.querySelector('[data-testid="wf-group-op-compat-banner"]');
+    assert.ok(banner, 'compat pill must appear in top canvas notice host');
+    assert.match(banner.textContent ?? '', /当前线路（文生\/参考专线）不支持/);
 
-    const chips = [...mount.querySelectorAll('[data-testid="wf-compat-op-chip"]')];
+    // Updating the prompt must refresh the pill in-place without unmounting/remounting it
+    act(() => root.render(React.createElement(Harness, { selected: true, promptText: 'A golden retriever running on the beach!' })));
+    assert.equal(
+      dom.window.document.querySelector('[data-testid="wf-group-op-compat-banner"]'),
+      banner,
+      'compat pill DOM node must stay mounted across prompt updates',
+    );
+
+    const chips = [...dom.window.document.querySelectorAll('[data-testid="wf-compat-op-chip"]')];
     assert.deepEqual(
       chips.map((el) => el.getAttribute('data-operation-id')),
       ['text_to_video', 'video_multi_ref'],
@@ -484,7 +493,7 @@ describe('E2E #707: group × operation compatibility card & panel flow', () => {
     assert.equal(chips[0].textContent, '文生视频');
     assert.equal(chips[1].textContent, '全能参考');
 
-    const switchBtn = mount.querySelector('[data-testid="wf-compat-switch-line"]');
+    const switchBtn = dom.window.document.querySelector('[data-testid="wf-compat-switch-line"]');
     assert.ok(switchBtn, 'switch line button must exist');
     assert.equal(switchBtn.textContent, '切换线路');
     act(() => {
@@ -501,7 +510,7 @@ describe('E2E #707: group × operation compatibility card & panel flow', () => {
     assert.equal(onGenerateCalls.length, 0, 'disabled GenerateButton click must NOT submit');
 
     // 3. Click supported op chip ("text_to_video") -> switches operation, clears red card & banner, enables GenerateButton
-    const t2vChip = mount.querySelector('[data-testid="wf-compat-op-chip"][data-operation-id="text_to_video"]');
+    const t2vChip = dom.window.document.querySelector('[data-testid="wf-compat-op-chip"][data-operation-id="text_to_video"]');
     assert.ok(t2vChip);
     act(() => {
       t2vChip.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
@@ -511,7 +520,7 @@ describe('E2E #707: group × operation compatibility card & panel flow', () => {
     assert.equal(graph.nodes[0].data.params.operation, 'text_to_video');
     assert.equal(mount.querySelector('.wf-material-node--compat-error'), null, 'compat error class must clear after switching op');
     assert.equal(mount.querySelector('[data-testid="wf-compat-error-badge"]'), null, 'compat error badge must clear');
-    assert.equal(mount.querySelector('[data-testid="wf-group-op-compat-banner"]'), null, 'compat banner must dismiss');
+    assert.equal(dom.window.document.querySelector('[data-testid="wf-group-op-compat-banner"]'), null, 'compat pill must dismiss');
     const recoveredSend = mount.querySelector('.wf-generate-btn__send');
     assert.equal(
       recoveredSend.getAttribute('aria-disabled'),
@@ -539,26 +548,37 @@ describe('E2E #707: group × operation compatibility card & panel flow', () => {
       edges: [],
     };
     act(() => root.render(React.createElement(Harness, { selected: true })));
-    const emptyBanner = mount.querySelector('[data-testid="wf-group-op-compat-banner"]');
-    assert.ok(emptyBanner, 'zero-supported-ops line must show compat banner');
+    const emptyBanner = dom.window.document.querySelector('[data-testid="wf-group-op-compat-banner"]');
+    assert.ok(emptyBanner, 'zero-supported-ops line must show compat pill');
     assert.match(emptyBanner.textContent ?? '', /当前线路暂无可用生成方式，请切换线路/);
-    assert.equal(mount.querySelectorAll('[data-testid="wf-compat-op-chip"]').length, 0);
-    assert.ok(mount.querySelector('[data-testid="wf-compat-switch-line"]'));
+    assert.equal(dom.window.document.querySelectorAll('[data-testid="wf-compat-op-chip"]').length, 0);
+    assert.ok(dom.window.document.querySelector('[data-testid="wf-compat-switch-line"]'));
     assert.equal(mount.querySelector('.wf-generate-btn__send')?.getAttribute('aria-disabled'), 'true');
   });
 
   it('Issue 707 CSS slice strictly consumes semantic/neutral tokens without bare hex/rgba or transition: all', () => {
-    const startMarker = '/* ==================== 节点线路 × 生成方式不兼容警示态 (Issue 707) ==================== */';
-    const start = componentsCss.indexOf(startMarker);
-    assert.notEqual(start, -1, 'components.css must include Issue 707 compat CSS section');
-    const slice = componentsCss.slice(start);
-    assert.equal(/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(slice), false, 'must not contain bare hex/rgb/rgba colors');
-    assert.equal(slice.includes('--wb-accent'), false, 'must not use --wb-accent');
-    assert.equal(slice.includes('--dsw-alias-brand-primary'), false, 'must not use --dsw-alias-brand-primary');
-    assert.equal(/transition\s*:\s*all\b/i.test(slice), false, 'must not use transition: all');
-    assert.match(slice, /\.wf-material-node--compat-error\s+\.wf-material-node__card/);
-    assert.match(slice, /\.wf-config-panel__compat-banner/);
-    assert.match(slice, /\.wf-compat-op-chip:focus-visible/);
-    assert.match(slice, /prefers-reduced-motion:\s*reduce/);
+    const noticeStartMarker = '/* ==================== 页面顶部统一浮动胶囊通知栈（Apple HIG / Material 3 / DESIGN.md v3.0） ==================== */';
+    const noticeStart = componentsCss.indexOf(noticeStartMarker);
+    assert.notEqual(noticeStart, -1, 'components.css must include unified top floating pill CSS section');
+    const noticeEnd = componentsCss.indexOf('/* =', noticeStart + noticeStartMarker.length);
+    const noticeSlice = componentsCss.slice(noticeStart, noticeEnd === -1 ? undefined : noticeEnd);
+    assert.equal(/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(noticeSlice), false, 'notice slice must not contain bare hex/rgb/rgba colors');
+    assert.equal(noticeSlice.includes('--wb-accent'), false, 'notice slice must not use --wb-accent');
+    assert.equal(noticeSlice.includes('--dsw-alias-brand-primary'), false, 'notice slice must not use --dsw-alias-brand-primary');
+    assert.equal(/transition\s*:\s*all\b/i.test(noticeSlice), false, 'notice slice must not use transition: all');
+    assert.match(noticeSlice, /\.wf-canvas-notice/);
+    assert.match(noticeSlice, /\.wf-canvas-notice__action:focus-visible/);
+    assert.match(noticeSlice, /prefers-reduced-motion:\s*reduce/);
+
+    const compatStartMarker = '/* ==================== 节点线路 × 生成方式不兼容警示态 (Issue 707) ==================== */';
+    const compatStart = componentsCss.indexOf(compatStartMarker);
+    assert.notEqual(compatStart, -1, 'components.css must include Issue 707 node card compat-error CSS section');
+    const compatEnd = componentsCss.indexOf('/* =', compatStart + compatStartMarker.length);
+    const compatSlice = componentsCss.slice(compatStart, compatEnd === -1 ? undefined : compatEnd);
+    assert.equal(/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(compatSlice), false, 'compat slice must not contain bare hex/rgb/rgba colors');
+    assert.equal(compatSlice.includes('--wb-accent'), false, 'compat slice must not use --wb-accent');
+    assert.equal(compatSlice.includes('--dsw-alias-brand-primary'), false, 'compat slice must not use --dsw-alias-brand-primary');
+    assert.equal(/transition\s*:\s*all\b/i.test(compatSlice), false, 'compat slice must not use transition: all');
+    assert.match(compatSlice, /\.wf-material-node--compat-error\s+\.wf-material-node__card/);
   });
 });

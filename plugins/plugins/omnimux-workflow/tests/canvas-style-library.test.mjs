@@ -449,7 +449,11 @@ test('StyleLibraryModal JSDOM: tabs, filters, star save, detail preview ESC LIFO
           const React = require('react');
           const icon = (n) => (p) => React.createElement('span', { 'data-icon': n, ...p });
           module.exports = {
+            AlertCircle: icon('AlertCircle'),
+            AlertTriangle: icon('AlertTriangle'),
+            CheckCircle2: icon('CheckCircle2'),
             ChevronDown: icon('ChevronDown'),
+            Info: icon('Info'),
             Maximize2: icon('Maximize2'),
             RefreshCw: icon('RefreshCw'),
             Search: icon('Search'),
@@ -645,7 +649,8 @@ test('StyleLibraryModal JSDOM: tabs, filters, star save, detail preview ESC LIFO
       modal.querySelector('[data-testid="wf-style-card"]').click();
     });
     assert.equal(selected.length, 0);
-    assert.ok(modal.querySelector('[role="alert"]'));
+    assert.equal(modal.querySelector('[role="alert"]'), null, 'apply error must not render inline inside modal');
+    assert.ok(window.document.querySelector('.wf-canvas-notice[role="alert"]'), 'apply error must appear in top floating pill');
     revokedPrompt = false;
 
     // Click card -> selects style & records recent
@@ -659,6 +664,12 @@ test('StyleLibraryModal JSDOM: tabs, filters, star save, detail preview ESC LIFO
     assert.equal(selected[0].variant, 'sample');
     assert.equal(selected[0].promptText, 'Kodak Vision3 2383 look');
   } finally {
+    const dismissBtn = window.document.querySelector('.wf-canvas-notice__dismiss');
+    if (dismissBtn) {
+      await act(async () => {
+        dismissBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      });
+    }
     await act(async () => { root.unmount(); });
   }
 });

@@ -336,11 +336,6 @@ export function createMaterialGatewayExecutor(opts: {
         },
       });
 
-      const firstTemplateError = compiled.templateValidation?.errors[0];
-      if (firstTemplateError) {
-        throw new SeamGatewayError(firstTemplateError.code, firstTemplateError.message);
-      }
-
       const prompt = compiled.cleanedPrompt;
 
       // Tokens annotate the prompt; they cannot add media beyond the resolved Slot set.

@@ -22,6 +22,97 @@ import {
   resolveEffectiveVideoGroup, resolveEffectiveVideoOperation, transitionEffectiveVideoParams, type EffectiveVideoGroupSelection,
 } from '../validation/lineConstraints.ts';
 import { mergeVideoSlotDraft, readVideoSlotDrafts, videoSlotDraftKey } from './feedSlot/videoSlotDrafts.ts';
+import { isNumberedMediaType, type NumberedMediaType } from './promptRefFormat.ts';
+import { mediaTypeZhLabel } from '../validation/promptTemplate.ts';
+import { inferPromptRefMaterialType } from './promptRefFormat.ts';
+import { resolveVisibleMediaSlotOrdinals } from './slotDisplayOrder.ts';
+
+const NODE_REF_TOKEN_RE = /@ref\[([^:]+):([^:]+):([^\]]+)\]/g;
+
+/**
+ * Sync `@ref[nodeId:slotIndex:label]` tokens when inbound edges are genuinely removed.
+ * - Tail numbered-media disconnect (prior modality ordinal `k > remainingCount`): degrade to `@图片{k}` / `@视频{k}` / `@音频{k}`
+ *   so the sentence stays intact and automatically re-lights when a replacement upstream is connected.
+ * - Leading numbered-media disconnect or text/document disconnect: strip the orphaned token to prevent misbinding.
+ * - Surviving `@ref[liveNodeId:...]` tokens refresh their stored slot index in the same undoable graph patch.
+ */
+function syncPromptRefsAfterDisconnect(args: {
+  prompt: string;
+  removedEdgeIds: ReadonlySet<string>;
+  previousData: Record<string, unknown> | undefined;
+  liveInbound: readonly Edge[];
+  assignment: InputAssignment;
+  graphNodes: readonly CanvasNode[];
+}): string {
+  const { prompt, removedEdgeIds, previousData, liveInbound, assignment, graphNodes } = args;
+  if (!prompt || removedEdgeIds.size === 0 || !NODE_REF_TOKEN_RE.test(prompt)) return prompt;
+  NODE_REF_TOKEN_RE.lastIndex = 0;
+
+  const liveSourceIds = new Set(liveInbound.map((edge) => edge.source));
+  const nodeById = new Map(graphNodes.map((node) => [node.id, node]));
+
+  const previousBindings = (previousData?.slotBindings && typeof previousData.slotBindings === 'object')
+    ? (previousData.slotBindings as SlotBindings)
+    : {};
+  const priorInfoByNodeId = new Map<string, { mediaType: MaterialType; modalityOrdinal: number }>();
+  const modalitySeen = new Map<NumberedMediaType, number>();
+  const orderedPriorOccupants = Object.values(previousBindings)
+    .flat()
+    .filter((occ) => occ && occ.use !== 'inactive')
+    .sort((left, right) => (left.ordinal ?? 0) - (right.ordinal ?? 0));
+  for (const occ of orderedPriorOccupants) {
+    if (priorInfoByNodeId.has(occ.sourceNodeId)) continue;
+    const node = nodeById.get(occ.sourceNodeId);
+    const mt = (node?.data?.materialType as MaterialType | undefined);
+    if (isNumberedMediaType(mt)) {
+      const next = (modalitySeen.get(mt) ?? 0) + 1;
+      modalitySeen.set(mt, next);
+      priorInfoByNodeId.set(occ.sourceNodeId, { mediaType: mt, modalityOrdinal: next });
+    }
+  }
+
+  const remainingByModality: Record<NumberedMediaType, number> = { image: 0, video: 0, audio: 0 };
+  const activeRecords = assignment.records.filter((record) => record.state === 'ready' || record.state === 'pending');
+  for (const record of activeRecords) {
+    const mt = record.asset?.type ?? record.slot.type;
+    if (isNumberedMediaType(mt)) remainingByModality[mt] += 1;
+  }
+  const liveOrdinals = resolveVisibleMediaSlotOrdinals({
+    layout: assignment.layout,
+    records: assignment.records,
+    bindings: assignment.bindings,
+  }).ordinals;
+
+  let changed = false;
+  const nextPrompt = prompt.replace(NODE_REF_TOKEN_RE, (raw, refNodeId: string, slotIndexStr: string, label: string) => {
+    if (liveSourceIds.has(refNodeId)) {
+      const updatedIndex = liveOrdinals.get(refNodeId);
+      if (typeof updatedIndex === 'number' && updatedIndex >= 0 && String(updatedIndex) !== slotIndexStr) {
+        changed = true;
+        return `@ref[${refNodeId}:${updatedIndex}:${label}]`;
+      }
+      return raw;
+    }
+
+    changed = true;
+    const parsedSlot = Number.parseInt(slotIndexStr, 10);
+    const prior = priorInfoByNodeId.get(refNodeId);
+    const inferredType = prior?.mediaType ?? inferPromptRefMaterialType(label, Number.isNaN(parsedSlot) ? -2 : parsedSlot);
+    if (isNumberedMediaType(inferredType)) {
+      const k = prior?.modalityOrdinal ?? (!Number.isNaN(parsedSlot) && parsedSlot >= 0 ? parsedSlot + 1 : 0);
+      if (k >= 1 && k > remainingByModality[inferredType]) {
+        return `@${mediaTypeZhLabel(inferredType)}${k}`;
+      }
+    }
+    return '';
+  });
+
+  if (!changed) return prompt;
+  return nextPrompt
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/^[ \t]+|[ \t]+$/gm, (m) => (m.length > 0 && nextPrompt.includes('\n') ? m : ''))
+    .trim();
+}
 
 /** Plan a default line and its parameters together. A missing or unusable default leaves the draft alone. */
 export function planDefaultVisualLineParams(catalog: CapabilityCatalog, outputType: MaterialType,
@@ -489,6 +580,19 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
       data.videoSlotDrafts = video.drafts;
       if (Object.keys(video.assetDrafts).length) data.videoAssetFieldDrafts = video.assetDrafts;
       data.inputBindingVersion = 1;
+    }
+  }
+  if (removed.size > 0 && typeof data.prompt === 'string') {
+    const syncedPrompt = syncPromptRefsAfterDisconnect({
+      prompt: data.prompt,
+      removedEdgeIds: removed,
+      previousData: previous?.data,
+      liveInbound: incoming,
+      assignment,
+      graphNodes: graph.nodes,
+    });
+    if (syncedPrompt !== data.prompt) {
+      data.prompt = syncedPrompt;
     }
   }
   return { ...node, data: { ...data, params, compat: canvasCompatibility(assignment, catalog, groupCompat) } };

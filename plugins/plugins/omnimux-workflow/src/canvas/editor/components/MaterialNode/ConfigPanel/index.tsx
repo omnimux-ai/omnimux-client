@@ -23,7 +23,6 @@ import {
   Image as ImageIcon,
   Loader2,
   X,
-  AlertTriangle,
   AudioLines,
   Crosshair,
   Wand2,
@@ -53,6 +52,7 @@ import type { CapabilityCatalog, CapabilityModelItem } from '../../../../../shar
 import { useT } from '../../../../i18n';
 
 import { CustomSelect, toast } from '../../../../ui';
+import '../../../notices/fallbackNoticeHost.tsx';
 import { rememberGenerationModel } from '../../../../store/generationPreferencesStore';
 import { generationReasonText } from '../../../../i18n/generationReason';
 import { resolveGenerationPrompt, retainAssignedPromptReferences, selectGenerationTextSources } from '../../../../../shared/graph/generationPrompt';
@@ -121,11 +121,6 @@ import {
 import { planCanvasInputMutation, type CanvasNode } from '../../../../../shared/graph/canvasInputMutationGateway.ts';
 import { readNodeInputSource } from '../../../../../shared/graph/nodeInputSource.ts';
 import { resolveInputAssignment } from '../../../../../shared/validation/inputAssignment.ts';
-import {
-  collectAssignedMediaSlotRefs,
-  parseSlottedPromptTemplate,
-  validateSlottedPromptTemplate,
-} from '../../../../../shared/validation/promptTemplate.ts';
 import type { PromptRefResolveEntry } from '../../../../../shared/graph/promptRefFormat.ts';
 import { resolveVisibleMediaSlotOrdinals } from '../../../../../shared/graph/slotDisplayOrder.ts';
 import { projectCanvasInputSources } from '../../../../../shared/graph/feedSlot/legacyH3Slots.ts';
@@ -133,7 +128,6 @@ import { isCatalogGeneration, type RunSnapshotProof } from '../../../../../share
 import { createMaterialNode } from '../../../../../shared/graph/nodeFactory.ts';
 import { resolveAllowedRefTypes } from '../../../utils/canvasRefPickPolicy.ts';
 import PromptPresetPopover from './PromptPresetPopover';
-import PromptTemplateStatusStrip from './PromptTemplateStatusStrip';
 
 export interface ConfigPanelProps {
   nodeId: string;
@@ -1243,30 +1237,6 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     [documentValidationErrors, materialType, consumedFingerprint.prompt, params, consumedUpstreams, videoEffectiveParams, opsState.effectiveOps, videoSelection, promptRefResolveEntries, locale],
   );
 
-  const localPlaceholders = useMemo(
-    () => parseSlottedPromptTemplate(editorDisplayPrompt, { ignoreMockSentinel: false }).placeholders,
-    [editorDisplayPrompt],
-  );
-  const templateValidation = useMemo(() => {
-    if (assignment.templateValidation) return assignment.templateValidation;
-    const fallbackRefs = collectAssignedMediaSlotRefs(
-      activeUpstreams.map((item) => ({
-        type: item.materialType,
-        sourceNodeId: item.nodeId,
-        edgeId: item.edgeId,
-        label: item.label,
-        url: item.url,
-        mimeType: item.mimeType,
-        availability: item.availability,
-      })),
-    );
-    return validateSlottedPromptTemplate(editorDisplayPrompt, fallbackRefs, { ignoreMockSentinel: false });
-  }, [assignment.templateValidation, activeUpstreams, editorDisplayPrompt]);
-  const templateEditorState: 'error' | 'warning' | undefined = templateValidation.errors.length > 0
-    ? 'error'
-    : templateValidation.warnings.length > 0
-      ? 'warning'
-      : undefined;
   const supportedOpsText = formatSupportedOperationsText(groupOpCompat.supportedOperations, locale);
   const groupOpUnsupportedReason = groupOpCompat.unsupportedByGroup
     ? (supportedOpsText
@@ -1364,112 +1334,127 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     return () => window.removeEventListener('omnimux:workflow:trigger-generate', onShortcutTrigger);
   }, [blockGenerate, handleDisabledGenerateClick, isGeneratingNode, isSubmitting, nodeId, triggerGenerate]);
 
+  // Selected-node actionable recovery pills live at the top of the canvas (never crammed into ConfigPanel).
+  // Keep action handlers in refs and scope teardown separate from metadata refreshes so prompt keystrokes
+  // never unmount/remount active pills, replay enter animations, or drop button focus.
+  const openLinePickerRef = useRef(openLinePicker);
+  const handleModelChangeRef = useRef(handleModelChange);
+  const updateParamRef = useRef(updateParam);
+  openLinePickerRef.current = openLinePicker;
+  handleModelChangeRef.current = handleModelChange;
+  updateParamRef.current = updateParam;
+
+  const lineRecoveryScopeKey = `node:${nodeId}:line-recovery`;
+  const groupCompatScopeKey = `node:${nodeId}:group-compat`;
+  const showGroupCompatNotice = groupOpCompat.unsupportedByGroup && !showEmptyModels && !showLineRecovery;
+  const officialDefaultGroupId = officialDefaultGroup?.id ?? null;
+  const supportedOpsRef = useRef(groupOpCompat.supportedOperations);
+  supportedOpsRef.current = groupOpCompat.supportedOperations;
+  const supportedOpsKey = groupOpCompat.supportedOperations
+    .map((op) => `${op.id}:${op.label}:${op.labelEn ?? ''}`)
+    .join('|');
+
+  useEffect(() => () => {
+    canvasNoticeService.dismissScope(lineRecoveryScopeKey);
+  }, [lineRecoveryScopeKey]);
+
+  useEffect(() => () => {
+    canvasNoticeService.dismissScope(groupCompatScopeKey);
+  }, [groupCompatScopeKey]);
+
+  useEffect(() => {
+    if (!showLineRecovery) {
+      canvasNoticeService.dismissScope(lineRecoveryScopeKey);
+      return;
+    }
+    const actionLabel = fallbackState?.isFallback && officialDefaultGroupId
+      ? '切换为官方默认线路'
+      : '重选线路';
+    canvasNoticeService.publish({
+      kind: 'line_recovery',
+      level: 'warning',
+      ttlMs: 0,
+      scopeKey: lineRecoveryScopeKey,
+      dedupeKey: lineRecoveryScopeKey,
+      testId: 'wf-channel-fallback-banner',
+      message: lineSelectionReason ?? '自备渠道已不可用，请重选线路',
+      actions: [
+        {
+          id: 'recover-line',
+          label: actionLabel,
+          variant: 'primary',
+          testId: 'wf-channel-fallback-action',
+          disabled: execBusy,
+          onClick: () => {
+            if (!fallbackState?.isFallback || !officialDefaultGroupId) {
+              openLinePickerRef.current();
+              return;
+            }
+            handleModelChangeRef.current(modelValue, {
+              strategy: 'auto',
+              allowedGroups: [officialDefaultGroupId],
+              sourceType: 'official',
+            });
+          },
+        },
+      ],
+    });
+  }, [
+    showLineRecovery,
+    lineRecoveryScopeKey,
+    lineSelectionReason,
+    fallbackState?.isFallback,
+    officialDefaultGroupId,
+    execBusy,
+    modelValue,
+  ]);
+
+  useEffect(() => {
+    if (!showGroupCompatNotice) {
+      canvasNoticeService.dismissScope(groupCompatScopeKey);
+      return;
+    }
+    const actions = [
+      {
+        id: 'switch-line',
+        label: t('panel.compat.switchLine'),
+        variant: 'primary' as const,
+        testId: 'wf-compat-switch-line',
+        disabled: execBusy,
+        onClick: () => openLinePickerRef.current(),
+      },
+      ...supportedOpsRef.current.map((op) => ({
+        id: `op-${op.id}`,
+        label: locale === 'en' ? (op.labelEn || op.label) : op.label,
+        variant: 'secondary' as const,
+        testId: 'wf-compat-op-chip',
+        dataAttrs: { 'data-operation-id': op.id },
+        disabled: execBusy,
+        onClick: () => updateParamRef.current('operation', op.id),
+      })),
+    ];
+    canvasNoticeService.publish({
+      kind: 'compat_action',
+      level: 'warning',
+      ttlMs: 0,
+      scopeKey: groupCompatScopeKey,
+      dedupeKey: groupCompatScopeKey,
+      testId: 'wf-group-op-compat-banner',
+      message: groupOpBannerTitle,
+      actions,
+    });
+  }, [
+    showGroupCompatNotice,
+    groupCompatScopeKey,
+    groupOpBannerTitle,
+    supportedOpsKey,
+    locale,
+    execBusy,
+    t,
+  ]);
+
   return (
     <div className="wf-config-panel" data-effective-ops={opsState.count}>
-      {showLineRecovery ? (
-        <div
-          className="wf-config-panel__fallback-banner"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '8px 12px',
-            background: 'var(--dsw-alias-bg-layer-2)',
-            borderRadius: 8,
-            border: '1px solid var(--dsw-alias-border-l1)',
-            marginBottom: 8,
-            gap: 12,
-          }}
-          role="alert"
-          data-testid="wf-channel-fallback-banner"
-        >
-          <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }}>
-            {lineSelectionReason ?? '自备渠道已不可用，请重选线路'}
-          </span>
-          <button
-            type="button"
-            disabled={execBusy}
-            onClick={() => {
-              if (!fallbackState?.isFallback || !officialDefaultGroup) {
-                openLinePicker();
-                return;
-              }
-              handleModelChange(modelValue, {
-                strategy: 'auto',
-                allowedGroups: [officialDefaultGroup.id],
-                sourceType: 'official',
-              });
-            }}
-            style={{
-              fontSize: 12,
-              padding: '4px 10px',
-              borderRadius: 6,
-              background: 'var(--dsw-alias-interactive-bg-hover)',
-              color: 'var(--dsw-alias-label-primary)',
-              border: '1px solid var(--dsw-alias-border-l2)',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-            data-testid="wf-channel-fallback-action"
-          >
-            {fallbackState?.isFallback && officialDefaultGroup ? '切换为官方默认线路' : '重选线路'}
-          </button>
-        </div>
-      ) : null}
-
-      {groupOpCompat.unsupportedByGroup && !showEmptyModels && !showLineRecovery ? (
-        <div
-          className="wf-config-panel__compat-banner"
-          role="alert"
-          data-testid="wf-group-op-compat-banner"
-        >
-          <div className="wf-config-panel__compat-head">
-            <div className="wf-config-panel__compat-msg">
-              <AlertTriangle size={14} aria-hidden="true" />
-              <span>{groupOpBannerTitle}</span>
-            </div>
-            <button
-              type="button"
-              className="wf-compat-switch-btn nodrag"
-              disabled={execBusy}
-              onClick={openLinePicker}
-              data-testid="wf-compat-switch-line"
-            >
-              {t('panel.compat.switchLine')}
-            </button>
-          </div>
-          {groupOpCompat.supportedOperations.length > 0 ? (
-            <div className="wf-config-panel__compat-ops">
-              <span className="wf-config-panel__compat-ops-label">
-                {t('panel.compat.supportedOperationsTitle')}
-              </span>
-              <div className="wf-config-panel__compat-ops-list">
-                {groupOpCompat.supportedOperations.map((op) => (
-                  <button
-                    key={op.id}
-                    type="button"
-                    className="wf-compat-op-chip nodrag"
-                    data-testid="wf-compat-op-chip"
-                    data-operation-id={op.id}
-                    disabled={execBusy}
-                    onClick={() => updateParam('operation', op.id)}
-                  >
-                    {locale === 'en' ? (op.labelEn || op.label) : op.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {videoValidationErrors.length > 0 && !opsState.blockGenerate && !showEmptyModels ? (
-        <div className="wf-config-panel__validation-list" role="alert" data-testid="wf-video-validation-errors">
-          <AlertTriangle size={14} aria-hidden="true" />
-          <span>{videoValidationErrors.join('；')}</span>
-        </div>
-      ) : null}
-
       {textPreview && <SlotHoverPreview anchor={textPreview.anchor}
         upstream={upstreams.find((source) => source.nodeId === textPreview.sourceId)}
         onReturnFocus={returnTextPreviewFocus} onClose={closeTextPreview} />}
@@ -1731,7 +1716,6 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
           className={`wf-config-panel__prompt-input nowheel nodrag${
             isExpanded ? ' wf-config-panel__prompt-input--expanded' : ''
           }`}
-          templateState={templateEditorState}
           value={editorDisplayPrompt}
           placeholder={placeholder}
           rows={isExpanded ? 8 : 2}
@@ -1757,13 +1741,6 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
             aria-hidden="true"
           />
         </PromptTokenEditor>
-        <PromptTemplateStatusStrip
-          validation={templateValidation}
-          localPlaceholders={localPlaceholders}
-          locale={locale}
-          disabled={execBusy}
-          onSelectPlaceholder={(start, end) => promptEditorRef.current?.selectTextRange(start, end)}
-        />
       </div>
 
       {/* 3. 底部参数与操作底栏 */}

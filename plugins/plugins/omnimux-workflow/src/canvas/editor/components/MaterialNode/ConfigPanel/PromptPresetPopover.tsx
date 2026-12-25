@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArrowUpRight, BookMarked, ListPlus, Search, Trash2, X } from 'lucide-react';
 import type { MaterialType } from '../../../../../shared/canvasTypes.ts';
 import { useT } from '../../../../i18n';
+import { toast } from '../../../../ui';
 import { useCanvasDismissLayer } from '../../../utils/canvasDismissLayer.ts';
 import {
   BUILTIN_PROMPT_PRESETS,
@@ -53,7 +54,6 @@ const PromptPresetPopover: React.FC<PromptPresetPopoverProps> = ({
   const [category, setCategory] = useState<'all' | PromptPresetCategoryId>('all');
   const [query, setQuery] = useState('');
   const [saveTitle, setSaveTitle] = useState('');
-  const [saveError, setSaveError] = useState<string | null>(null);
   const [customPresets, setCustomPresets] = useState<CustomPromptPreset[]>(() => readCustomPresets());
   const [recentIds, setRecentIds] = useState<string[]>(() => readRecentPresetIds());
 
@@ -64,7 +64,6 @@ const PromptPresetPopover: React.FC<PromptPresetPopoverProps> = ({
     if (!open) return;
     setCustomPresets(readCustomPresets());
     setRecentIds(readRecentPresetIds());
-    setSaveError(null);
   }, [open]);
 
   useCanvasDismissLayer({
@@ -150,12 +149,12 @@ const PromptPresetPopover: React.FC<PromptPresetPopoverProps> = ({
   const handleSaveCustom = useCallback(() => {
     const cleanBody = stripPromptRefTokens(currentPrompt);
     if (!cleanBody) {
-      setSaveError(t('preset.saveEmptyBody'));
+      toast.warning(t('preset.saveEmptyBody'));
       return;
     }
     const title = saveTitle.trim();
     if (!title) {
-      setSaveError(t('preset.saveEmptyTitle'));
+      toast.warning(t('preset.saveEmptyTitle'));
       return;
     }
     const fallbackCat: PromptPresetCategoryId =
@@ -169,7 +168,6 @@ const PromptPresetPopover: React.FC<PromptPresetPopoverProps> = ({
     const nextList = saveCustomPreset({ title, template: cleanBody, category: fallbackCat });
     setCustomPresets(nextList);
     setSaveTitle('');
-    setSaveError(null);
     setTab('custom');
   }, [category, currentPrompt, materialType, saveTitle, t]);
 
@@ -371,11 +369,6 @@ const PromptPresetPopover: React.FC<PromptPresetPopoverProps> = ({
                 </div>
 
                 <div className="wf-preset-footer">
-                  {saveError ? (
-                    <div className="wf-preset-footer__err" role="alert">
-                      {saveError}
-                    </div>
-                  ) : null}
                   <div className="wf-preset-footer__row">
                     <input
                       type="text"
@@ -386,7 +379,6 @@ const PromptPresetPopover: React.FC<PromptPresetPopoverProps> = ({
                       aria-label={t('preset.savePlaceholder')}
                       onChange={(event) => {
                         setSaveTitle(event.target.value);
-                        if (saveError) setSaveError(null);
                       }}
                       onKeyDown={(event) => {
                         if (event.key === 'Enter') {

@@ -7,7 +7,6 @@ import { assignOperationSlots, countAssignedMedia, type InputCandidate, type Slo
 import {
   collectAssignedMediaSlotRefs,
   MOCK_PROMPT_SENTINEL,
-  slotNameForMediaType,
   validateSlottedPromptTemplate,
   type SlottedPromptValidationResult,
 } from './promptTemplate.ts';
@@ -263,20 +262,6 @@ export function resolveInputAssignment(args: InputAssignmentArgs): InputAssignme
       ignoreMockSentinel: !String(effectiveFingerprint.localText ?? '').includes(MOCK_PROMPT_SENTINEL),
     },
   );
-  for (const err of templateValidation.errors) {
-    blocked.push({
-      code: err.code,
-      message: err.message,
-      slot: err.mediaType ? slotNameForMediaType(err.mediaType) : 'prompt',
-      meta: {
-        raw: err.raw,
-        mediaType: err.mediaType,
-        slotIndex: err.slotIndex,
-        availableCount: err.availableCount,
-        messageEn: err.messageEn,
-      },
-    });
-  }
   const parameters = args.params ? projectParamsForOperation(model, operation, args.params) : undefined;
   let videoNormalization: NormalizedVideoParams | undefined;
   if (parameters) {

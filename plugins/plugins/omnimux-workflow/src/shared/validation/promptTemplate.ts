@@ -1,18 +1,28 @@
 /**
- * Slotted Prompt Template Parser & Validator (Issue #710).
+ * Slotted Prompt Template Parser & Binding Resolver.
  *
- * Pure functions shared across UI (`ConfigPanel` / `PromptTokenEditor`),
- * canvas & execution readiness (`inputAssignment` / `executionReadiness`),
- * and multimodal execution compilation (`multimodalCompiler` / `materialGatewayExecutor`).
+ * Shared pure functions across UI (`ConfigPanel` / `PromptTokenEditor`) and
+ * multimodal execution compilation (`multimodalCompiler` / `materialGatewayExecutor`).
+ *
+ * Contract (Issue #1192):
+ * - Matches common Chinese/English media and text references against active connected upstreams only.
+ * - Unmatched references, out-of-order references, and `【...】` text never emit errors or block generation.
  */
+
+import {
+  findLegacyPromptRefRanges,
+  parseSlottedMediaRefs,
+  resolveSlottedMediaRef,
+  type SlottedRefKind,
+} from '../graph/promptRefFormat.ts';
 
 export type SlottedMediaType = 'image' | 'video' | 'audio';
 
 export const MOCK_PROMPT_SENTINEL = '【mock 生成结果】';
 
-const LEGACY_PROMPT_REF_RE = /@ref\[([^:]+):([^:]+):([^\]]+)\]/g;
-const SLOTTED_REF_RE = /(?<![A-Za-z0-9._%+-])[@＠](图片|图|视频|音频|image|img|video|vid|audio)(\d+)(?![A-Za-z0-9_])/gi;
 const PLACEHOLDER_RE = /【([^【】\n]*)】/g;
+
+export { findLegacyPromptRefRanges };
 
 export interface AssignedMediaSlotRef {
   mediaType: SlottedMediaType;
@@ -34,7 +44,7 @@ export interface SlottedPromptRefToken {
   kind: 'slot_ref';
   raw: string;
   canonicalTag: string;
-  mediaType: SlottedMediaType;
+  mediaType: SlottedRefKind;
   /** 1-based ordinal parsed from the prompt (0 indicates invalid index). */
   index: number;
   start: number;
@@ -140,33 +150,6 @@ export function slotNameForMediaType(mediaType: SlottedMediaType): string {
   }
 }
 
-function prefixToMediaType(prefix: string): { mediaType: SlottedMediaType; zh: boolean } {
-  const lower = prefix.toLowerCase();
-  if (lower === '视频') return { mediaType: 'video', zh: true };
-  if (lower === '音频') return { mediaType: 'audio', zh: true };
-  if (lower === '图片' || lower === '图') return { mediaType: 'image', zh: true };
-  if (lower === 'video' || lower === 'vid') return { mediaType: 'video', zh: false };
-  if (lower === 'audio') return { mediaType: 'audio', zh: false };
-  return { mediaType: 'image', zh: false };
-}
-
-function canonicalTagFor(mediaType: SlottedMediaType, index: number, zh: boolean): string {
-  if (zh) return `@${mediaTypeZhLabel(mediaType)}${index}`;
-  return `@${mediaType}${index}`;
-}
-
-/** Return [start, end) ranges for existing `@ref[id:slot:label]` tokens so slotted scanners never match inside labels. */
-export function findLegacyPromptRefRanges(prompt: string): Array<[number, number]> {
-  if (!prompt) return [];
-  const ranges: Array<[number, number]> = [];
-  LEGACY_PROMPT_REF_RE.lastIndex = 0;
-  let match: RegExpExecArray | null = null;
-  while ((match = LEGACY_PROMPT_REF_RE.exec(prompt)) !== null) {
-    ranges.push([match.index, LEGACY_PROMPT_REF_RE.lastIndex]);
-  }
-  return ranges;
-}
-
 function overlapsRange(ranges: readonly [number, number][], start: number, end: number): boolean {
   for (const [rStart, rEnd] of ranges) {
     if (start < rEnd && end > rStart) return true;
@@ -174,7 +157,7 @@ function overlapsRange(ranges: readonly [number, number][], start: number, end: 
   return false;
 }
 
-/** Parse slotted references (`@图片1`/`@视频1`/`@音频1`/`@image1`) and unfilled `【...】` placeholders. */
+/** Parse slotted media/text references and non-blocking `【...】` spans while skipping `@ref[...]` interiors. */
 export function parseSlottedPromptTemplate(
   prompt: string,
   options?: SlottedPromptValidationOptions,
@@ -187,33 +170,19 @@ export function parseSlottedPromptTemplate(
   }
 
   const protectedRanges = findLegacyPromptRefRanges(prompt);
-  const refs: SlottedPromptRefToken[] = [];
+  const refs: SlottedPromptRefToken[] = parseSlottedMediaRefs(prompt).map((parsed) => ({
+    kind: 'slot_ref',
+    raw: parsed.raw,
+    canonicalTag: parsed.canonicalTag,
+    mediaType: parsed.kind,
+    index: parsed.index,
+    start: parsed.start,
+    end: parsed.end,
+  }));
+
   const placeholders: SlottedPromptPlaceholderToken[] = [];
-
-  SLOTTED_REF_RE.lastIndex = 0;
-  let match: RegExpExecArray | null = null;
-  while ((match = SLOTTED_REF_RE.exec(prompt)) !== null) {
-    const start = match.index;
-    const end = SLOTTED_REF_RE.lastIndex;
-    if (overlapsRange(protectedRanges, start, end)) continue;
-    const raw = match[0] ?? '';
-    const prefix = match[1] ?? '图片';
-    const digits = match[2] ?? '0';
-    const { mediaType, zh } = prefixToMediaType(prefix);
-    const parsedIndex = Number.parseInt(digits, 10);
-    const index = Number.isSafeInteger(parsedIndex) ? parsedIndex : 0;
-    refs.push({
-      kind: 'slot_ref',
-      raw,
-      canonicalTag: canonicalTagFor(mediaType, index, zh),
-      mediaType,
-      index,
-      start,
-      end,
-    });
-  }
-
   PLACEHOLDER_RE.lastIndex = 0;
+  let match: RegExpExecArray | null = null;
   while ((match = PLACEHOLDER_RE.exec(prompt)) !== null) {
     const start = match.index;
     const end = PLACEHOLDER_RE.lastIndex;
@@ -263,7 +232,7 @@ export function collectAssignedMediaSlotRefs(
   return result;
 }
 
-/** Format a template validation issue into localized user-facing copy. */
+/** Format a template issue into localized user-facing copy. */
 export function formatSlottedPromptIssue(
   issue: Pick<SlottedPromptIssue, 'message' | 'messageEn'>,
   locale: 'zh' | 'en' = 'zh',
@@ -271,168 +240,45 @@ export function formatSlottedPromptIssue(
   return locale === 'en' ? issue.messageEn : issue.message;
 }
 
-/** Validate slotted prompt placeholders, modality counts, and reference order against assigned inputs. */
+/**
+ * Resolve slotted prompt references against assigned media without emitting blocking errors or warnings.
+ * Unmatched references, out-of-order references, and `【...】` text pass through verbatim.
+ */
 export function validateSlottedPromptTemplate(
   prompt: string,
   assignedMedia: readonly AssignedMediaSlotRef[],
   options?: SlottedPromptValidationOptions,
 ): SlottedPromptValidationResult {
-  const { refs, placeholders } = parseSlottedPromptTemplate(prompt, options);
-  const byType: Record<SlottedMediaType, AssignedMediaSlotRef[]> = {
-    image: [],
-    video: [],
-    audio: [],
-  };
+  const { refs } = parseSlottedPromptTemplate(prompt, options);
+  const parsedForResolve = parseSlottedMediaRefs(prompt);
+  const candidates = assignedMedia.map((item) => ({
+    assigned: item,
+    nodeId: item.sourceNodeId,
+    materialType: item.mediaType,
+    slotIndex: (item.globalIndex ?? item.index) - 1,
+    label: item.label,
+    mediaUrl: item.url,
+  }));
 
-  for (const item of assignedMedia) {
-    if (isSlottedMediaType(item.mediaType)) {
-      byType[item.mediaType].push(item);
-    }
-  }
-
-  const errors: Array<SlottedPromptIssue<SlottedPromptErrorCode>> = [];
-  const warnings: Array<SlottedPromptIssue<SlottedPromptWarningCode>> = [];
-  const bindings: SlottedPromptRefBinding[] = [];
-
-  for (const placeholder of placeholders) {
-    errors.push({
-      code: 'prompt_placeholder_unfilled',
-      severity: 'error',
-      raw: placeholder.raw,
-      start: placeholder.start,
-      end: placeholder.end,
-      message: placeholder.hint
-        ? `提示词中存在未填写占位符 ${placeholder.raw}，请填写或移除后再生成`
-        : '提示词中存在未填写占位符【】，请填写或移除后再生成',
-      messageEn: placeholder.hint
-        ? `Prompt still contains unfilled placeholder ${placeholder.raw}; fill or remove it before generating`
-        : 'Prompt still contains an unfilled 【】 placeholder; fill or remove it before generating',
-    });
-  }
-
-  const seenSequenceByType: Record<SlottedMediaType, SlottedPromptRefToken[]> = {
-    image: [],
-    video: [],
-    audio: [],
-  };
-
-  for (const ref of refs) {
-    const candidates = byType[ref.mediaType];
-    const availableCount = candidates.length;
-    const typeZh = mediaTypeZhLabel(ref.mediaType);
-    const typeEn = mediaTypeEnLabel(ref.mediaType);
-
+  const bindings: SlottedPromptRefBinding[] = refs.map((ref, idx) => {
     if (ref.index < 1) {
-      bindings.push({ token: ref, bound: null, status: 'invalid_index' });
-      errors.push({
-        code: 'prompt_slot_out_of_range',
-        severity: 'error',
-        raw: ref.raw,
-        mediaType: ref.mediaType,
-        slotIndex: ref.index,
-        availableCount,
-        start: ref.start,
-        end: ref.end,
-        message: `引用 ${ref.raw} 序号无效，${typeZh}参考序号从 1 开始`,
-        messageEn: `Reference ${ref.raw} has an invalid index; ${typeEn} slots are 1-based`,
-      });
-      continue;
+      return { token: ref, bound: null, status: 'invalid_index' };
     }
-
-    if (ref.index > availableCount) {
-      bindings.push({ token: ref, bound: null, status: 'missing' });
-      errors.push({
-        code: 'prompt_slot_out_of_range',
-        severity: 'error',
-        raw: ref.raw,
-        mediaType: ref.mediaType,
-        slotIndex: ref.index,
-        availableCount,
-        start: ref.start,
-        end: ref.end,
-        message: availableCount === 0
-          ? `提示词引用了 ${ref.raw}，但当前未连接参考${typeZh}`
-          : `提示词引用了 ${ref.raw}，但当前仅连接 ${availableCount} 个参考${typeZh}`,
-        messageEn: availableCount === 0
-          ? `Prompt references ${ref.raw}, but no ${typeEn} reference is connected`
-          : `Prompt references ${ref.raw}, but only ${availableCount} ${typeEn} reference(s) are connected`,
-      });
-      continue;
+    const parsed = parsedForResolve[idx];
+    const resolved = parsed ? resolveSlottedMediaRef(parsed, candidates, parsedForResolve) : null;
+    if (!resolved) {
+      return { token: ref, bound: null, status: 'missing' };
     }
-
-    const bound = candidates[ref.index - 1] ?? null;
-    bindings.push({ token: ref, bound, status: bound ? 'ok' : 'missing' });
-
-    const seenList = seenSequenceByType[ref.mediaType];
-    if (!seenList.some((existing) => existing.index === ref.index)) {
-      seenList.push(ref);
-    }
-  }
-
-  for (const mediaType of ['image', 'video', 'audio'] as const) {
-    const seq = seenSequenceByType[mediaType];
-    if (seq.length === 0) continue;
-    const availableCount = byType[mediaType].length;
-    const typeZh = mediaTypeZhLabel(mediaType);
-    const typeEn = mediaTypeEnLabel(mediaType);
-
-    let invertedPair: [SlottedPromptRefToken, SlottedPromptRefToken] | null = null;
-    for (let i = 1; i < seq.length; i += 1) {
-      const prev = seq[i - 1]!;
-      const curr = seq[i]!;
-      if (curr.index < prev.index) {
-        invertedPair = [prev, curr];
-        break;
-      }
-    }
-
-    if (invertedPair) {
-      const [firstRef, secondRef] = invertedPair;
-      warnings.push({
-        code: 'prompt_slot_order_mismatch',
-        severity: 'warning',
-        raw: secondRef.raw,
-        mediaType,
-        slotIndex: secondRef.index,
-        availableCount,
-        start: secondRef.start,
-        end: secondRef.end,
-        message: `参考${typeZh}引用顺序为 ${firstRef.canonicalTag} → ${secondRef.canonicalTag}，与当前槽位顺序不一致，请确认是否符合预期`,
-        messageEn: `${typeEn} references appear as ${firstRef.canonicalTag} before ${secondRef.canonicalTag}, which differs from the assigned slot order`,
-      });
-      continue;
-    }
-
-    if (availableCount > 1) {
-      const referencedSet = new Set(seq.map((item) => item.index));
-      const maxReferenced = Math.max(...seq.map((item) => item.index));
-      const skippedIndex = Array.from({ length: maxReferenced - 1 }, (_, idx) => idx + 1)
-        .find((idx) => !referencedSet.has(idx));
-      if (skippedIndex !== undefined) {
-        const anchor = seq[0]!;
-        warnings.push({
-          code: 'prompt_slot_order_mismatch',
-          severity: 'warning',
-          raw: anchor.raw,
-          mediaType,
-          slotIndex: anchor.index,
-          availableCount,
-          start: anchor.start,
-          end: anchor.end,
-          message: `当前已连接 ${availableCount} 个参考${typeZh}，但提示词跳过了 @${typeZh}${skippedIndex}，请确认槽位顺序是否正确`,
-          messageEn: `${availableCount} ${typeEn} references are connected, but the prompt skips @${typeEn}${skippedIndex}; verify slot ordering`,
-        });
-      }
-    }
-  }
+    return { token: ref, bound: resolved.assigned, status: 'ok' };
+  });
 
   return {
-    valid: errors.length === 0,
-    hasTemplateSyntax: refs.length > 0 || placeholders.length > 0,
+    valid: true,
+    hasTemplateSyntax: refs.length > 0,
     refs,
-    placeholders,
+    placeholders: [],
     bindings,
-    errors,
-    warnings,
+    errors: [],
+    warnings: [],
   };
 }
