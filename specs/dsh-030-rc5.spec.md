@@ -7,7 +7,7 @@ The [next release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/
 ## 验收标准
 
 - Match the gitlink, official build, 444 runtime package names, patched files, desktop and plugin pins, both lockfiles, and both Bot release checks. Rebuild Better Sidebar and the Agents Anywhere bridge from their existing source commits.
-- Update only the three versioned patch paths in the publication checks. Keep the fingerprint, rules and exact content matches. Run the public boundary checks and both staged and commit scans.
+- Move the three existing patch paths to RC.5. Keep the plugin manager fingerprint and conversation predicate. Require the models patch path and the complete CSS or React match together. Reject the old paths and changed identifiers on the same path. Run public boundary checks, staged and commit scans.
 - Exercise the tool and terminal card regressions. Verify the actual Electron launch, visible brand, empty composer, completed tool call, and a legacy Profile restart. Keep Computer Use off by default, preserve explicit selections and require the usual approvals.
 - Keep the existing Host shutdown protocol. Run the same Windows installer three times, each with a fresh and upgraded Profile, first boot and restart. Require a current acknowledgement, clean exit and no forced process cleanup. Exercise the native DMGs and Linux Golden suite.
 
@@ -81,3 +81,9 @@ The [RC.4 baseline](https://github.com/omnimux-ai/omnimux-client/actions/runs/51
 The desktop starts its Host and opens its main window concurrently. The smoke test must select the application origin from `src/ipc.ts` even if setup or recovery pages also exist. It requires the main bridge and a ready Host before timing the native guide. It still checks readiness and Profile identity after the guide. The original timeouts and shutdown requirements remain in effect.
 
 The first Intel run ended in the onboarding stage and returned a clean Host receipt. The stage timing alone cannot identify the selected page. The renderer selection regression uses mixed browser targets and rejects the shell and similarly named origins.
+
+With Playwright 1.63 an async predicate can resolve the wait on the first invocation even if the IPC result is false. Poll resolved Host state before the macOS guide and after the guide on both platforms. Include bridge availability in the existing macOS readiness deadline. A pending call, a Host that remains in startup, or a transition to recovery or error must fail. Onboarding failures retain the step, fixed surface labels and error classes without renderer text or URLs.
+
+### Scanner controls
+
+Run Gitleaks 8.30.1 on the RC.5 patches under the current and former names. With the same model patch path, change one character of the CSS module identifier or the React spread name. Only the original content should be exempt. The path and match must both apply because the [default combination](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/allowlist.go) is OR.

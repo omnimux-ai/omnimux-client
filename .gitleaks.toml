@@ -99,12 +99,14 @@ paths = ['''app/dsh-desktop-next/e2e/support/bots-m2-flow\.ts$''']
 regexes = ['''holdKey:\s*['"](m2-director-busy-hold|m2-planner-busy-crash-hold)['"]''']
 
 # desktop: vendored ui-settings-models patch carries minified CSS module class map
-# and React spread identifiers (`NxA8Ha_keyToggle`, `keyText,...keyRemoval`), not credentials.
+# and React spread identifiers (`_x48YG_keyToggle`, `keyText,...keyRemoval`), not credentials.
 [[allowlists]]
 description = "vendored ui-settings-models patch minified identifiers"
+condition = "AND"
+regexTarget = "match"
 targetRules = ["generic-api-key"]
 paths = ['''app/patches/dsh-client-ui-settings-models@0\.3\.0-rc\.5\.patch$''']
 regexes = [
-  '''"keyToggle":`NxA8Ha_keyToggle`''',
-  '''keyText,\.\.\.keyRemoval===void''',
+  '''^keyToggle":`_x48YG_keyToggle`$''',
+  '''^keyText,\.\.\.keyRemoval===void\x20$''',
 ]
