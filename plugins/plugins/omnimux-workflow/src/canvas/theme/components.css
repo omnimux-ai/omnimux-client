@@ -3938,71 +3938,6 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   border-left: 1px solid var(--wb-border-strong);
 }
 
-/* 独立纯圆形执行按钮（闲态：单层圆钮，完全杜绝嵌套方角） */
-.wf-header-capsule--exec-standalone {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 1px solid var(--wb-border);
-  border-radius: 50% !important;
-  background: var(--wb-header-capsule-bg);
-  backdrop-filter: var(--wb-dock-blur);
-  box-shadow: var(--wb-header-capsule-shadow);
-  color: var(--wb-text-primary);
-  cursor: pointer;
-  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-}
-
-.wf-header-capsule--exec-standalone:hover:not(:disabled) {
-  background: var(--wb-dock-item-hover);
-  border-color: var(--wb-border-strong, rgba(255, 255, 255, 0.2));
-  color: var(--wb-text-primary);
-  border-radius: 50% !important;
-}
-
-.wf-header-capsule--exec-standalone:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.wf-header-capsule__btn--run-all {
-  border-radius: 50% !important;
-  color: var(--wb-text-primary);
-}
-
-.wf-header-capsule__btn--run-all:hover:not(:disabled) {
-  background: var(--wb-dock-item-hover);
-  color: var(--wb-text-primary);
-  border-radius: 50% !important;
-}
-
-.wf-header-capsule__status-pill {
-  font-size: var(--wb-fs-caption);
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: 12px;
-  background: var(--wb-bg-elevated);
-  color: var(--wb-text-secondary);
-}
-
-.wf-header-capsule__status-pill--running {
-  background: var(--wb-accent-soft);
-  color: var(--wb-accent);
-}
-
-.wf-header-capsule__status-pill--completed {
-  background: rgba(34, 197, 94, 0.15);
-  color: #22c55e;
-}
-
-.wf-header-capsule__status-pill--error {
-  background: rgba(239, 68, 68, 0.15);
-  color: #ef4444;
-}
-
 .wf-header-capsule__btn {
   display: inline-flex;
   align-items: center;
@@ -11255,7 +11190,6 @@ body:has(.wf-voice-picker-modal) > .wf-custom-select-dropdown .wf-custom-select-
   .wf-page-header-capsule,
   .wf-page-header-more-btn,
   .wf-page-dropdown-item,
-  .wf-header-capsule--exec-standalone,
   .wf-header-capsule__btn,
   .wf-node-empty-pill,
   .wf-drawer-resize-handle,
