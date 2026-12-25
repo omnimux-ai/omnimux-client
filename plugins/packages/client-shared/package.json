@@ -231,6 +231,11 @@
       "types": "./types/model-contracts.d.ts",
       "import": "./src/model-contracts.js",
       "default": "./src/model-contracts.js"
+    },
+    "./native-workbench-tab": {
+      "types": "./types/workbench/native-tab-registry.d.ts",
+      "import": "./src/workbench/native-tab-registry.js",
+      "default": "./src/workbench/native-tab-registry.js"
     }
   },
   "files": [

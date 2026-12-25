@@ -9,6 +9,7 @@
 /** @type {{
  *   betterSidebar?: object | null,
  *   sidebarRight?: object | null,
+ *   sidebarRightTabs?: object | null,
  *   layout?: object | null,
  *   sessions?: object | null,
  *   workspaces?: object | null,
@@ -19,12 +20,34 @@
 const deps = {
   betterSidebar: null,
   sidebarRight: null,
+  sidebarRightTabs: null,
   layout: null,
   sessions: null,
   workspaces: null,
   uiWorkspace: null,
   getSessionNavigation: null,
   getPluginNavigation: null,
+}
+
+/** @type {Map<string, Array<{ sessionId: string, kind: string, params?: object, dedupeKey?: string }>>} */
+const pendingNativeOpens = new Map()
+/** @type {Map<string, ReturnType<typeof setTimeout>>} */
+const pendingFlushTimers = new Map()
+const SEAT_UNMOUNTED_ERROR_RE = /no session surface is mounted/i
+const PENDING_FLUSH_RETRY_MS = 50
+const PENDING_FLUSH_MAX_ATTEMPTS = 50
+
+function clearPendingFlushTimer(sessionId) {
+  const timer = pendingFlushTimers.get(sessionId)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    pendingFlushTimers.delete(sessionId)
+  }
+}
+
+function clearAllPendingFlushTimers() {
+  for (const timer of pendingFlushTimers.values()) clearTimeout(timer)
+  pendingFlushTimers.clear()
 }
 
 /** @type {string | undefined} 最近一次在屏的非空会话 id（内存级缓存，供非会话页切回上下文）。 */
@@ -65,6 +88,7 @@ export function bindWorkbenchDeps(next = {}) {
     deps.sidebarRight = next.sidebarRight || null
     if (deps.sidebarRight) recordMountedSessionId(mountedSessionId(deps.sidebarRight))
   }
+  if (next.sidebarRightTabs !== undefined) deps.sidebarRightTabs = next.sidebarRightTabs || null
   if (next.layout !== undefined) deps.layout = next.layout || null
   if (next.sessions !== undefined) deps.sessions = next.sessions || null
   if (next.workspaces !== undefined) deps.workspaces = next.workspaces || null
@@ -83,6 +107,121 @@ export function getWorkbenchService() {
 
 export function getWorkbenchSidebarRight() {
   return deps.sidebarRight || null
+}
+
+export function getWorkbenchSidebarRightTabs() {
+  return deps.sidebarRightTabs || null
+}
+
+export function isNativeTabRegistered(kind, sidebarRightTabs = deps.sidebarRightTabs) {
+  if (!kind || !sidebarRightTabs || typeof sidebarRightTabs.get !== 'function') return false
+  try {
+    return Boolean(sidebarRightTabs.get(kind))
+  } catch {
+    return false
+  }
+}
+
+export async function waitForNativeTab(kind, timeoutMs = 4000, sidebarRightTabs = deps.sidebarRightTabs) {
+  if (!kind) return false
+  const first = sidebarRightTabs || deps.sidebarRightTabs
+  if (isNativeTabRegistered(kind, first)) return true
+  if (timeoutMs <= 0) return false
+  const started = Date.now()
+  while (Date.now() - started <= timeoutMs) {
+    if (isNativeTabRegistered(kind, deps.sidebarRightTabs)) return true
+    await waitMs(50)
+  }
+  return isNativeTabRegistered(kind, deps.sidebarRightTabs)
+}
+
+export function listNativeOpenTabs(sessionId = undefined, sidebarRight = deps.sidebarRight) {
+  try {
+    const snap = sidebarRight?.openTabs?.getSnapshot?.()
+    if (!Array.isArray(snap)) return null
+    if (!sessionId) return snap
+    return snap.filter((entry) => entry && entry.sessionId === sessionId)
+  } catch {
+    return null
+  }
+}
+
+export function queueNativeBackgroundOpen({ sessionId, kind, params, dedupeKey } = {}) {
+  const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
+  const tabKind = typeof kind === 'string' ? kind.trim() : ''
+  if (!sid || !tabKind) return false
+  const key = typeof dedupeKey === 'string' && dedupeKey ? dedupeKey : `${sid}:${tabKind}`
+  const existing = pendingNativeOpens.get(sid) || []
+  const filtered = existing.filter((item) => item.dedupeKey !== key)
+  filtered.push({
+    sessionId: sid,
+    kind: tabKind,
+    ...(params && typeof params === 'object' ? { params } : {}),
+    dedupeKey: key,
+  })
+  pendingNativeOpens.set(sid, filtered)
+  return true
+}
+
+export function flushPendingNativeOpens(sessionId, { sidebarRight = deps.sidebarRight, sidebarRightTabs = deps.sidebarRightTabs, _attempt = 0 } = {}) {
+  const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
+  if (!sid || !pendingNativeOpens.has(sid)) {
+    clearPendingFlushTimer(sid)
+    return 0
+  }
+  if (!sidebarRight || typeof sidebarRight.openTab !== 'function') return 0
+  if (mountedSessionId(sidebarRight) !== sid) {
+    clearPendingFlushTimer(sid)
+    return 0
+  }
+  const queue = pendingNativeOpens.get(sid) || []
+  if (queue.length === 0) {
+    pendingNativeOpens.delete(sid)
+    clearPendingFlushTimer(sid)
+    return 0
+  }
+  pendingNativeOpens.delete(sid)
+  const remaining = []
+  let retryForSeat = false
+  let opened = 0
+  for (const entry of queue) {
+    if (!isNativeTabRegistered(entry.kind, sidebarRightTabs)) {
+      remaining.push(entry)
+      continue
+    }
+    try {
+      sidebarRight.openTab(entry.kind, entry.params ? { params: entry.params } : undefined)
+      opened += 1
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error ?? '')
+      if (SEAT_UNMOUNTED_ERROR_RE.test(msg)) {
+        remaining.push(entry)
+        retryForSeat = true
+      } else {
+        console.warn('[omnimux-workbench] flushPendingNativeOpens failed:', entry.kind, error)
+      }
+    }
+  }
+  if (remaining.length > 0) {
+    pendingNativeOpens.set(sid, remaining)
+    // DSH mounted.subscribe fires before React mounts the arriving session seat;
+    // schedule bounded retries so queued opens do not stall until the user re-enters.
+    if (retryForSeat && _attempt < PENDING_FLUSH_MAX_ATTEMPTS && !pendingFlushTimers.has(sid)) {
+      const timer = setTimeout(() => {
+        pendingFlushTimers.delete(sid)
+        flushPendingNativeOpens(sid, { sidebarRight, sidebarRightTabs, _attempt: _attempt + 1 })
+      }, PENDING_FLUSH_RETRY_MS)
+      pendingFlushTimers.set(sid, timer)
+    }
+  } else {
+    clearPendingFlushTimer(sid)
+  }
+  return opened
+}
+
+export function clearPendingNativeOpensForTests() {
+  clearAllPendingFlushTimers()
+  pendingNativeOpens.clear()
 }
 
 export function getWorkbenchLayout() {
@@ -151,6 +290,7 @@ export function setAttachedStore(store) {
 export function resetWorkbenchHostAdapter() {
   deps.betterSidebar = null
   deps.sidebarRight = null
+  deps.sidebarRightTabs = null
   deps.layout = null
   deps.sessions = null
   deps.workspaces = null
@@ -162,6 +302,8 @@ export function resetWorkbenchHostAdapter() {
   attachedStore = null
   classifiedSeedSessions.clear()
   inflightWorkspaceSessionCreates.clear()
+  clearAllPendingFlushTimers()
+  pendingNativeOpens.clear()
 }
 
 export function hostWindow() {

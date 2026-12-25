@@ -9,6 +9,7 @@
  * - host-adapter / focus-state / geometry / context: primitives and calculations
  */
 
+import { createNativeTabOverlayStore } from '@omnimux/client-shared/native-workbench-tab'
 import {
   CONVERSATION_COLLAPSED_ATTR,
   getConversationCollapsed,
@@ -28,6 +29,7 @@ import {
   hostDocument,
   hostWindow,
   liveSnapshot,
+  queueNativeBackgroundOpen,
   resetWorkbenchHostAdapter,
   setActiveEmbeddedSessionId,
   setAttachedStore,
@@ -110,6 +112,7 @@ import {
 } from './workbench/sidebar-activation.js'
 
 export const WORKBENCH_GLOBAL_KEY = '__omnimuxWorkbench'
+const nativeTabOverlayStore = createNativeTabOverlayStore()
 
 export {
   getRailVerdict,
@@ -274,6 +277,15 @@ function createApi() {
     openWorkbench,
     closeTab: closeWorkbenchTab,
     closePanel: closeWorkbenchPanel,
+    updateTab: (tabId, patch) => nativeTabOverlayStore.updateTab(tabId, patch),
+    getTabOverlay: (tabId) => nativeTabOverlayStore.get(tabId),
+    subscribeTabOverlay: (listener) => nativeTabOverlayStore.subscribe(listener),
+    syncNativeTabNavigation: (tabId, navigation, signal) => nativeTabOverlayStore.syncFromNavigation(tabId, navigation, signal),
+    notifyNativeTabStateChange: () => {
+      requestRailActivationSync()
+      notifyWorkbenchChange()
+    },
+    queueBackgroundOpen: (entry) => queueNativeBackgroundOpen(entry),
     isOpen: isWorkbenchOpen,
     isActive: isWorkbenchActive,
     // 诊断与测试：读完整裁决 / 强制重算一次。
@@ -370,6 +382,7 @@ export function resetWorkbenchForTests(target = hostWindow()) {
   resetWorkbenchGeometryMemory()
   resetConversationCollapseForTests()
   resetWorkbenchContextContributors()
+  nativeTabOverlayStore.clear()
   if (target && Object.prototype.hasOwnProperty.call(target, WORKBENCH_GLOBAL_KEY)) {
     try {
       delete target[WORKBENCH_GLOBAL_KEY]

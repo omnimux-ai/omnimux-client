@@ -8,7 +8,9 @@ import { setConversationCollapsed } from '../conversation-collapse.js'
 import {
   activeTabId,
   getAttachedStore,
+  getWorkbenchSidebarRight,
   hostDocument,
+  hostWindow,
   liveSnapshot,
 } from './host-adapter.js'
 import {
@@ -26,6 +28,7 @@ import {
 import { notifyWorkbenchChange } from './event-bus.js'
 import {
   collapseHostRightSidebar,
+  enterHostRightSidebarFullscreen,
   exitHostRightSidebarFullscreen,
   isHostRightSidebarFullscreen,
 } from './host-fullscreen.js'
@@ -150,12 +153,33 @@ export function setWorkbenchFocus(mode, store = getAttachedStore(), env = {}, ta
 
   if (!store || typeof store.reduce !== 'function') {
     let changed = false
+    const doc = env?.doc || hostDocument()
+    const nativeSidebarRight = getWorkbenchSidebarRight()
     if (mode === WORKBENCH_FOCUS.chat && opts.collapseNativeRightbar !== false) {
-      const doc = env?.doc || hostDocument()
-      if (isHostRightSidebarFullscreen(doc)) {
-        exitHostRightSidebarFullscreen(doc, { allowFallback: false })
+      const exited = (isHostRightSidebarFullscreen(doc) || nativeSidebarRight?.isFullscreen?.())
+        ? exitHostRightSidebarFullscreen(doc, { allowFallback: false, sidebarRight: nativeSidebarRight })
+        : false
+      changed = collapseHostRightSidebar(doc, { sidebarRight: nativeSidebarRight }) || exited
+    } else if (mode === WORKBENCH_FOCUS.gui && opts.syncNativeFullscreen !== false) {
+      changed = enterHostRightSidebarFullscreen(doc, { allowFallback: false, sidebarRight: nativeSidebarRight })
+    } else if (mode === WORKBENCH_FOCUS.split) {
+      if (isHostRightSidebarFullscreen(doc) || nativeSidebarRight?.isFullscreen?.()) {
+        changed = exitHostRightSidebarFullscreen(doc, { allowFallback: false, sidebarRight: nativeSidebarRight }) || changed
       }
-      changed = collapseHostRightSidebar(doc)
+      if (typeof nativeSidebarRight?.isExpanded === 'function'
+        && !nativeSidebarRight.isExpanded()
+        && typeof nativeSidebarRight.toggleExpanded === 'function') {
+        try {
+          nativeSidebarRight.toggleExpanded()
+          changed = true
+        } catch (error) {
+          console.debug('[omnimux-workbench] sidebarRight expand for split failed', error)
+        }
+      }
+      const reconcile = hostWindow()?.__omnimuxWorkbench?.reconcileRightbar
+      if (typeof reconcile === 'function' && reconcile(env) === 'written') {
+        changed = true
+      }
     }
     notifyWorkbenchChange()
     return changed

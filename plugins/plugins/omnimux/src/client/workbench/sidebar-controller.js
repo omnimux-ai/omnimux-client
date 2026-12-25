@@ -11,19 +11,24 @@ import {
   getWorkbenchService,
   getWorkbenchSessions,
   getWorkbenchSidebarRight,
+  getWorkbenchSidebarRightTabs,
   getWorkbenchWorkspaces,
   hasMountedSessionFeed,
   hostDocument,
   hostWindow,
+  isNativeTabRegistered,
   isSeedFilesTab,
+  listNativeOpenTabs,
   listOpenTabs,
   liveSnapshot,
   mountedSessionId,
   navigateToWorkbenchSession,
+  queueNativeBackgroundOpen,
   resolveTargetSessionForWorkbench,
   tabIsOpen,
   waitForBetterSidebar,
   waitForMountedSession,
+  waitForNativeTab,
   waitForSidebarSession,
   waitForTab,
   waitMs,
@@ -328,6 +333,207 @@ async function waitForFullscreenEnterControl(doc, maxWaitMs, isStillCurrent) {
  *   timeoutMs?: number, preserveLayout?: boolean, reveal?: boolean, focus?: string }} [opts]
  * @returns {Promise<boolean>}
  */
+async function openNativeTabWithSeatRetry(sidebarRight, kind, params, { timeoutMs = 4000, canRetry = () => true } = {}) {
+  const deadline = Date.now() + Math.max(0, timeoutMs)
+  while (true) {
+    try {
+      sidebarRight.openTab(kind, params ? { params } : undefined)
+      return true
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error ?? '')
+      if (!SEAT_UNMOUNTED_RE.test(message)) {
+        console.warn('[omnimux-workbench] native openTab failed', error)
+        return false
+      }
+      if (Date.now() >= deadline || !canRetry()) {
+        console.warn('[omnimux-workbench] native openTab timed out waiting for mounted session surface', error)
+        return false
+      }
+      await waitMs(50)
+      if (!canRetry()) return false
+    }
+  }
+}
+
+async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessions, layout, stage, expectedInitialSession, timeoutMs, contextMatches }) {
+  const sidebarRight = getWorkbenchSidebarRight()
+  if (!sidebarRight || typeof sidebarRight.openTab !== 'function') return false
+
+  const resolved = await resolveTargetSessionForWorkbench({
+    sessions,
+    workspaces: getWorkbenchWorkspaces(),
+    explicitId: opts.sessionId,
+  })
+  if (!contextMatches(expectedInitialSession) || getWorkbenchSidebarRight() !== sidebarRight) return false
+
+  const sessionId = resolved.sessionId
+  if (!sessionId) {
+    if (resolved.source === 'no-workspace') {
+      nudgeWorkbenchNeedsSession()
+    }
+    return false
+  }
+
+  const liveBeforeNav = currentSessionId(sessions)
+  if (expectedInitialSession === undefined && liveBeforeNav && liveBeforeNav !== sessionId) return false
+
+  const params = {}
+  if (typeof opts.title === 'string' && opts.title) params.title = opts.title
+  if (typeof opts.path === 'string' && opts.path && opts.path !== tabId) params.path = opts.path
+  if (opts.extra && typeof opts.extra === 'object') params.extra = opts.extra
+  if (opts.view && typeof opts.view === 'object') params.view = opts.view
+  const mergedMeta = opts.meta && typeof opts.meta === 'object'
+    ? (opts.view && typeof opts.view === 'object' ? { ...opts.meta, ...opts.view } : { ...opts.meta })
+    : (opts.view && typeof opts.view === 'object' ? { ...opts.view } : undefined)
+  if (mergedMeta) params.meta = mergedMeta
+
+  if (opts.reveal === false && hasMountedSessionFeed(sidebarRight) && mountedSessionId(sidebarRight) !== sessionId) {
+    queueNativeBackgroundOpen({
+      sessionId,
+      kind: tabId,
+      params,
+      dedupeKey: typeof opts.id === 'string' && opts.id ? opts.id : `${sessionId}:${tabId}`,
+    })
+    return true
+  }
+
+  const win = hostWindow()
+  const reconciler = win?.__omnimuxTabViewport
+  let programmaticActive = false
+  const beginProgrammatic = () => {
+    if (programmaticActive) return
+    programmaticActive = true
+    reconciler?.beginProgrammatic?.()
+  }
+  const endProgrammatic = () => {
+    if (!programmaticActive) return
+    programmaticActive = false
+    reconciler?.endProgrammatic?.()
+  }
+
+  try {
+    const needsNavNow = resolved.needsNavigation && (!hasMountedSessionFeed(sidebarRight) || mountedSessionId(sidebarRight) !== sessionId)
+    if (needsNavNow) {
+      beginProgrammatic()
+      if (!navigateToWorkbenchSession(sessionId, sessions)) return false
+      const mounted = await waitForMountedSession(sessionId, timeoutMs, {
+        sidebarRight,
+        shouldContinue: () => openRequestSeq === reqSeq && getWorkbenchSidebarRight() === sidebarRight,
+      })
+      if (!mounted || !contextMatches(hasMountedSessionFeed(sidebarRight) ? sessionId : undefined) || getWorkbenchSidebarRight() !== sidebarRight) {
+        return false
+      }
+    }
+
+    const expectedAfterReady = resolved.needsNavigation
+      ? (hasMountedSessionFeed(sidebarRight) || currentSessionId(sessions) !== undefined ? sessionId : undefined)
+      : (resolved.source === 'current' ? sessionId : expectedInitialSession)
+    if (!contextMatches(expectedAfterReady) || getWorkbenchSidebarRight() !== sidebarRight) return false
+
+    const opened = await openNativeTabWithSeatRetry(sidebarRight, tabId, Object.keys(params).length > 0 ? params : undefined, {
+      timeoutMs,
+      canRetry: () => getWorkbenchSidebarRight() === sidebarRight && contextMatches(expectedAfterReady),
+    })
+    if (!opened) return false
+    if (getWorkbenchSidebarRight() !== sidebarRight || !contextMatches(expectedAfterReady)) return false
+
+    const active = typeof sidebarRight.active === 'function' ? sidebarRight.active() : null
+    if (active?.id && active?.kind === tabId && (mergedMeta || typeof opts.title === 'string')) {
+      win?.__omnimuxWorkbench?.updateTab?.(active.id, {
+        ...(typeof opts.title === 'string' && opts.title ? { title: opts.title } : {}),
+        ...(mergedMeta ? { meta: mergedMeta } : {}),
+      })
+    }
+
+    const targetWsId = opts.view?.extra?.workspaceId || opts.view?.workspaceId || opts.view?.canvasWorkspaceId || opts.meta?.canvasWorkspaceId
+    if (targetWsId && typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('omnimux:active-canvas-changed', {
+          detail: { workspaceId: targetWsId, sessionId },
+        }))
+      } catch (error) {
+        console.debug('[omnimux-workbench] active-canvas-changed dispatch failed', error)
+      }
+    }
+
+    closeDetails()
+    releaseCurrentProductStage()
+
+    if (opts.reveal !== false
+      && typeof sidebarRight.isExpanded === 'function'
+      && !sidebarRight.isExpanded()
+      && typeof sidebarRight.toggleExpanded === 'function') {
+      try {
+        sidebarRight.toggleExpanded()
+      } catch (error) {
+        console.debug('[omnimux-workbench] sidebarRight expand failed', error)
+      }
+    }
+
+    if (opts.preserveLayout) {
+      requestRailActivationSync()
+      notifyWorkbenchChange()
+      return true
+    }
+
+    const canApplyPostCommitLayout = () => (
+      openRequestSeq === reqSeq
+      && getWorkbenchSidebarRight() === sidebarRight
+      && getWorkbenchSessions() === sessions
+      && getWorkbenchLayout() === layout
+      && !hostDocument()?.documentElement?.dataset?.dshProductStage
+      && (expectedAfterReady === undefined || currentSessionId(sessions) === expectedAfterReady)
+    )
+    const targetMode = forcedFocus || resolveTargetFocusMode(sessionId, tabId)
+    setWorkbenchFocus(targetMode, getAttachedStore(), {}, tabId, { persistUserIntent: false, syncNativeFullscreen: false })
+    if (targetMode === WORKBENCH_FOCUS.gui) {
+      beginProgrammatic()
+      const doc = hostDocument()
+      if (typeof sidebarRight.enterFullscreen !== 'function'
+        && !isHostRightSidebarFullscreen(doc)
+        && !sidebarRight.isFullscreen?.()
+        && timeoutMs > 0) {
+        await waitForFullscreenEnterControl(doc, Math.min(timeoutMs, 1000), canApplyPostCommitLayout)
+        if (!canApplyPostCommitLayout()) return false
+      }
+      try {
+        enterHostRightSidebarFullscreen(doc, { allowFallback: false, sidebarRight })
+      } catch (error) {
+        console.debug('[omnimux-workbench] enterHostRightSidebarFullscreen fallback:', error instanceof Error ? error.message : String(error))
+      }
+    }
+    requestRailActivationSync()
+    notifyWorkbenchChange()
+    return true
+  } finally {
+    endProgrammatic()
+  }
+}
+
+async function waitForTabBackend(tabId, timeoutMs = 4000) {
+  const probe = () => {
+    if (getWorkbenchSidebarRight() && isNativeTabRegistered(tabId)) {
+      return { kind: 'native' }
+    }
+    const service = getWorkbenchService()
+    if (service && typeof service.openTab === 'function'
+      && (typeof service.getTab !== 'function' || service.getTab(tabId))) {
+      return { kind: 'legacy', service }
+    }
+    return null
+  }
+  const immediate = probe()
+  if (immediate) return immediate
+  if (timeoutMs <= 0) return null
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    await waitMs(50)
+    const ready = probe()
+    if (ready) return ready
+  }
+  return probe()
+}
+
 export async function openWorkbench(opts = {}) {
   const tabId = typeof opts.tabId === 'string' ? opts.tabId : ''
   if (!tabId) return false
@@ -349,10 +555,17 @@ export async function openWorkbench(opts = {}) {
   }
 
   const timeoutMs = typeof opts.timeoutMs === 'number' ? opts.timeoutMs : 4000
-  const service = await waitForBetterSidebar(timeoutMs)
+  const backend = await waitForTabBackend(tabId, timeoutMs)
+  if (!backend) return false
+  if (backend.kind === 'native') {
+    if (!contextMatches(initialSession)) return false
+    return openNativeWorkbenchTab({
+      opts, tabId, forcedFocus, reqSeq, sessions, layout, stage,
+      expectedInitialSession: initialSession, timeoutMs, contextMatches,
+    })
+  }
+  const service = backend.service
   if (!service || typeof service.openTab !== 'function') return false
-  if (!await waitForTab(service, tabId, timeoutMs)) return false
-
   if (!contextMatches(initialSession) || getWorkbenchService() !== service) return false
 
   const resolved = await resolveTargetSessionForWorkbench({
@@ -546,27 +759,51 @@ const RETIRED_WORKBENCH_TAB_TYPES = Object.freeze([
  * @returns {number} 本次关闭的 Tab 数
  */
 export function sweepRetiredWorkbenchTabs(service) {
-  if (!service || typeof service.getSnapshot !== 'function' || typeof service.closeTab !== 'function') return 0
+  let nativeClosed = 0
+  const nativeSidebarRight = getWorkbenchSidebarRight()
+  const current = currentSessionId()
+  const nativeTabs = current ? listNativeOpenTabs(current, nativeSidebarRight) : null
+  if (Array.isArray(nativeTabs) && typeof nativeSidebarRight?.close === 'function') {
+    for (const entry of nativeTabs) {
+      if (!RETIRED_WORKBENCH_TAB_TYPES.includes(entry?.kind)) continue
+      try {
+        nativeSidebarRight.close(entry.tabId)
+        nativeClosed += 1
+      } catch (error) {
+        console.warn('[omnimux-workbench] 关闭原生下架 Tab 失败:', error)
+      }
+    }
+  }
+  if (!service || typeof service.getSnapshot !== 'function' || typeof service.closeTab !== 'function') {
+    if (nativeClosed > 0) notifyWorkbenchChange()
+    return nativeClosed
+  }
 
   let snapshot
   try {
     snapshot = service.getSnapshot()
   } catch (error) {
     console.warn('[omnimux-workbench] 读取快照以收编下架 Tab 失败:', error)
-    return 0
+    return nativeClosed
   }
   // 快照尚未物化：等下一次状态变更，不要提前打标记，否则真出现时反而漏扫。
-  if (!snapshot?.state) return 0
+  if (!snapshot?.state) {
+    if (nativeClosed > 0) notifyWorkbenchChange()
+    return nativeClosed
+  }
 
   const sessionKey = typeof snapshot.sessionId === 'string' && snapshot.sessionId ? snapshot.sessionId : ''
   if (!(service.__omnimuxRetiredTabsSweptSessions instanceof Set)) {
     service.__omnimuxRetiredTabsSweptSessions = new Set()
   }
   const swept = service.__omnimuxRetiredTabsSweptSessions
-  if (swept.has(sessionKey)) return 0
+  if (swept.has(sessionKey)) {
+    if (nativeClosed > 0) notifyWorkbenchChange()
+    return nativeClosed
+  }
 
   const scope = sessionKey ? { sessionId: sessionKey } : undefined
-  let closed = 0
+  let legacyClosed = 0
   let failed = 0
   for (const tab of listOpenTabs(snapshot.state)) {
     if (!RETIRED_WORKBENCH_TAB_TYPES.includes(tab?.type)) continue
@@ -577,7 +814,7 @@ export function sweepRetiredWorkbenchTabs(service) {
           console.warn('[omnimux-workbench] 关闭下架 Tab 的异步结果失败:', error)
         })
       }
-      closed += 1
+      legacyClosed += 1
     } catch (error) {
       failed += 1
       console.warn('[omnimux-workbench] 关闭下架 Tab 失败:', error)
@@ -586,13 +823,31 @@ export function sweepRetiredWorkbenchTabs(service) {
   // 只有「本次确实关掉了残留」才封盘。快照可能先于旧 Tab 恢复完成（首次物化时
   // 还没有），那一刻若就记下「已扫过」，之后同一会话补回的旧 Tab 就永远不再扫。
   // 关闭失败同理不封盘，让下一次状态变更继续尝试。
-  if (closed > 0 && failed === 0) swept.add(sessionKey)
-  if (closed > 0) notifyWorkbenchChange()
-  return closed
+  if (legacyClosed > 0 && failed === 0) swept.add(sessionKey)
+  if (nativeClosed + legacyClosed > 0) notifyWorkbenchChange()
+  return nativeClosed + legacyClosed
 }
 
 export function closeWorkbenchTab(tabId) {
   if (!tabId) return false
+  const nativeSidebarRight = getWorkbenchSidebarRight()
+  const current = currentSessionId()
+  const nativeTabs = current ? listNativeOpenTabs(current, nativeSidebarRight) : null
+  if (Array.isArray(nativeTabs) && typeof nativeSidebarRight?.close === 'function') {
+    const target = nativeTabs.find((entry) => entry.tabId === tabId || entry.kind === tabId)
+    if (target) {
+      try {
+        nativeSidebarRight.close(target.tabId)
+        const remaining = (listNativeOpenTabs(current, nativeSidebarRight) || [])
+          .filter((entry) => entry.tabId !== target.tabId && isWorkbenchTab(entry.kind))
+        if (remaining.length === 0) closeWorkbenchPanel()
+        notifyWorkbenchChange()
+        return true
+      } catch {
+        return false
+      }
+    }
+  }
   const service = getWorkbenchService()
   if (!service || typeof service.closeTab !== 'function') return false
   const snapshot = liveSnapshot()
@@ -613,6 +868,11 @@ export function closeWorkbenchTab(tabId) {
 }
 
 export function isWorkbenchOpen(tabId) {
+  const current = currentSessionId()
+  const nativeTabs = current ? listNativeOpenTabs(current) : null
+  if (Array.isArray(nativeTabs) && nativeTabs.some((entry) => entry.tabId === tabId || entry.kind === tabId)) {
+    return true
+  }
   const service = getWorkbenchService()
   const attached = getAttachedStore()
   let snapshot = null

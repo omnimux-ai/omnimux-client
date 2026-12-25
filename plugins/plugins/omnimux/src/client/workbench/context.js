@@ -13,7 +13,9 @@ import {
   currentSessionId,
   getWorkbenchService,
   getWorkbenchSidebarRight,
+  hostWindow,
   isSeedFilesTab,
+  listNativeOpenTabs,
   listOpenTabs,
   snapshotState,
 } from './host-adapter.js'
@@ -183,11 +185,34 @@ export function getUiContext() {
   const { state, hasNative, nativeTab, sessionId, tabId: activeTab, panelOpen } = readActiveSurface()
   const focus = getWorkbenchFocus()
   const conversationCollapsed = Boolean(getConversationCollapsed())
+  const overlayTitleOf = (id, fallback) => {
+    try {
+      const overlay = hostWindow()?.__omnimuxWorkbench?.getTabOverlay?.(id)
+      return (typeof overlay?.title === 'string' && overlay.title.trim()) ? overlay.title : fallback
+    } catch {
+      return fallback
+    }
+  }
+  const nativeList = hasNative ? listNativeOpenTabs(sessionId) : null
   const openedTabs = hasNative
-    ? [describeOpenTab(nativeTab && { id: nativeTab.id, type: nativeTab.kind, title: nativeTab.title })].filter(Boolean)
+    ? (Array.isArray(nativeList) && nativeList.length > 0
+      ? nativeList.map((entry) => describeOpenTab({
+          id: entry.tabId,
+          type: entry.kind,
+          title: overlayTitleOf(
+            entry.tabId,
+            nativeTab?.id === entry.tabId
+              ? nativeTab?.title
+              : (WORKBENCH_TAB_TITLE_FALLBACKS[entry.kind] || entry.kind),
+          ),
+        })).filter(Boolean)
+      : [describeOpenTab(nativeTab && { id: nativeTab.id, type: nativeTab.kind, title: overlayTitleOf(nativeTab.id, nativeTab.title) })].filter(Boolean))
     : listOpenTabs(state).map(describeOpenTab).filter(Boolean)
-  const activeDesc = hasNative ? openedTabs[0] : openedTabs.find((t) => t.id === activeTab)
-    || (activeTab ? describeOpenTab({ id: activeTab, type: activeTab }) : null)
+  const activeDesc = hasNative
+    ? (openedTabs.find((t) => nativeTab?.id && t.id === nativeTab.id)
+      || openedTabs.find((t) => t.type === activeTab)
+      || (activeTab ? describeOpenTab({ id: activeTab, type: activeTab }) : null))
+    : (openedTabs.find((t) => t.id === activeTab) || (activeTab ? describeOpenTab({ id: activeTab, type: activeTab }) : null))
 
   let reason = 'ok'
   let view = null
