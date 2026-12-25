@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { waitForPackagedMacExit } from '../../e2e/support/packaged-mac-harness.ts'
+import { isPackagedMacAppTarget, waitForPackagedMacExit } from '../../e2e/support/packaged-mac-harness.ts'
 import * as harness from '../../e2e/support/electron-harness.ts'
 import { DesktopDiagnostics } from '../../src/diagnostics.ts'
 import {
@@ -443,6 +443,15 @@ describe('installed Host shutdown evidence', () => {
     expect(() => verify(false, 2)).toThrow('nonzero-exit')
     expect(() => verify(false, null)).toThrow('nonzero-exit')
     expect(readDiagnostics).toHaveBeenCalledTimes(4)
+  })
+
+  it('selects only the macOS app renderer when recovery and auxiliary pages coexist', () => {
+    const targets = [
+      undefined, 'about:blank', 'dsh-app://shell/index.html#recovery',
+      'dsh-app://shell/index.html#onboarding', 'dsh-app://app.invalid/', 'dsh-app://app/',
+    ]
+    expect(targets.filter(isPackagedMacAppTarget)).toEqual(['dsh-app://app/'])
+    expect(isPackagedMacAppTarget('dsh-app://app/#home')).toBe(true)
   })
 
   it.each([false, true])('counts a macOS force attempt only for a still-live PID (alive=%s)', async alive => {

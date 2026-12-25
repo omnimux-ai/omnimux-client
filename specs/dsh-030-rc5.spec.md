@@ -75,3 +75,9 @@ The [RC.4 baseline](https://github.com/omnimux-ai/omnimux-client/actions/runs/51
 - AC-5 and AC-9 use the permission menu for the active form or Inspector. Reveal the field before opening the menu because scrolling an ancestor dismisses it. Identify the exact preset by value, require the Host to store `workspace-write` for the specialist, and check that `danger-full-access` is disabled on both private Bot surfaces.
 - AC-7 checks the target group's saved reply mode after selection. The drawer saves on change. Verify the header and the three member responses.
 - AC-10 opens the Profile and custom CLI forms before submitting them. A staged change of engine must leave the model and session untouched until the user confirms. Verify the switch, session rotation, approvals and persistence after restart.
+
+### Packaged macOS startup
+
+The desktop starts its Host and opens its main window concurrently. The smoke test must select the application origin from `src/ipc.ts` even if setup or recovery pages also exist. It requires the main bridge and a ready Host before timing the native guide. It still checks readiness and Profile identity after the guide. The original timeouts and shutdown requirements remain in effect.
+
+The first Intel run ended in the onboarding stage and returned a clean Host receipt. The stage timing alone cannot identify the selected page. The renderer selection regression uses mixed browser targets and rejects the shell and similarly named origins.
