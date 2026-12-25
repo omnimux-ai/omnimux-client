@@ -5819,40 +5819,72 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
 
 
 
-/* ==================== 模型级联与渠道策略面板 ==================== */
+/* ==================== 模型级联与渠道策略面板（Apple Miller-Column 一体浮层） ==================== */
+
+@keyframes wf-cascade-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
 
 .wf-loomi-popover {
-  /* The three columns share the space left by two 8px gaps and 12px edge margins. */
-  --wf-cascade-column-space: calc(100vw - 40px);
+  /* The three joined columns share viewport width minus 12px edge margins. */
+  --wf-cascade-column-space: calc(100vw - 24px);
   --wf-cascade-foreground: var(--wb-text-primary, var(--dsw-alias-label-primary));
   --wf-cascade-muted: var(--wb-text-secondary, var(--dsw-alias-label-secondary));
   --wf-cascade-border: color-mix(in srgb, var(--wf-cascade-foreground) 12%, transparent);
-  --wf-cascade-border-strong: color-mix(in srgb, var(--wf-cascade-foreground) 24%, transparent);
-  --wf-cascade-hover: color-mix(in srgb, var(--wf-cascade-foreground) 7%, transparent);
-  --wf-cascade-active: color-mix(in srgb, var(--wf-cascade-foreground) 13%, transparent);
+  --wf-cascade-border-strong: color-mix(in srgb, var(--wf-cascade-foreground) 22%, transparent);
+  --wf-cascade-divider: var(--dsw-alias-border-l2, color-mix(in srgb, var(--wf-cascade-foreground) 10%, transparent));
+  --wf-cascade-hover: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, var(--wf-cascade-foreground) 7%, transparent));
+  --wf-cascade-active: var(--dsw-alias-interactive-bg-active, color-mix(in srgb, var(--wf-cascade-foreground) 12%, transparent));
+  --wf-cascade-active-fill: var(--omnimux-accent-container, var(--wf-cascade-active));
+  --wf-cascade-active-fg: var(--omnimux-accent-on-container, var(--wf-cascade-foreground));
+  --wf-cascade-check: var(--omnimux-accent-on-container, var(--wb-accent, var(--dsw-alias-label-primary)));
+  --wf-cascade-focus-ring: var(--omnimux-accent-ring, var(--wb-accent, var(--dsw-alias-brand-primary)));
   position: fixed;
   display: flex;
-  gap: 8px;
+  gap: 0;
   z-index: 10000;
   align-items: stretch;
   user-select: none;
+  max-width: calc(100vw - 24px);
   min-height: 160px;
   max-height: min(400px, calc(100vh - 120px));
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, var(--wf-cascade-surface, Canvas)));
+  border: 1px solid var(--wf-cascade-border);
+  border-radius: 16px;
+  box-shadow: var(--dsw-elevation-panel, var(--wb-shadow-pop, 0 12px 32px var(--dsw-alias-bg-mask-1)));
+  overflow-x: auto;
+  overflow-y: hidden;
+  box-sizing: border-box;
+  transform-origin: bottom left;
+  animation: wf-cascade-popover-in var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
 .wf-loomi-col {
   background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, var(--wf-cascade-surface, Canvas)));
   color: var(--wf-cascade-foreground);
-  border: 1px solid var(--wf-cascade-border);
-  border-radius: 16px;
-  box-shadow: 0 12px 32px var(--dsw-alias-bg-mask-1);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
   overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: thin;
   scrollbar-color: var(--wf-cascade-border) transparent;
   box-sizing: border-box;
+  min-width: 0;
   min-height: 160px;
   max-height: min(400px, calc(100vh - 120px));
   height: auto;
+}
+
+.wf-loomi-col + .wf-loomi-col {
+  border-left: 1px solid var(--wf-cascade-divider);
 }
 
 .wf-loomi-col::-webkit-scrollbar {
@@ -5864,28 +5896,46 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
 }
 
 .wf-loomi-col--brand {
-  width: min(168px, calc(var(--wf-cascade-column-space) * 168 / 798));
-  padding: 8px;
+  width: min(176px, calc(var(--wf-cascade-column-space) * 176 / 798));
+  min-width: 132px;
+  flex-shrink: 0;
+  padding: 6px;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
 .wf-loomi-col--model {
-  width: min(230px, calc(var(--wf-cascade-column-space) * 230 / 798));
-  padding: 8px;
+  width: min(236px, calc(var(--wf-cascade-column-space) * 236 / 798));
+  min-width: 156px;
+  flex-shrink: 0;
+  padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
 }
 
 .wf-loomi-col--channel {
-  width: min(400px, calc(var(--wf-cascade-column-space) * 400 / 798));
-  padding: 12px;
+  width: min(386px, calc(var(--wf-cascade-column-space) * 386 / 798));
+  min-width: 200px;
+  flex-shrink: 0;
+  padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  border-radius: 18px;
+  gap: 4px;
+}
+
+.wf-cascade-col-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: inherit;
+  padding: 6px 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--wf-cascade-muted);
+  user-select: none;
 }
 
 .wf-loomi-section-title {
@@ -5896,106 +5946,153 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   letter-spacing: 0.2px;
 }
 
-/* --- 第一列：品牌列表项 --- */
+.wf-cascade-item__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wf-cascade-item__indicators {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: 6px;
+}
+
+.wf-cascade-item__badge {
+  font-size: 10px;
+  color: var(--wf-cascade-muted);
+  white-space: nowrap;
+}
+
+.wf-cascade-item__check {
+  color: var(--wf-cascade-check);
+  flex-shrink: 0;
+}
+
+.wf-cascade-item__chevron {
+  color: var(--wf-cascade-muted);
+  opacity: 0.45;
+  flex-shrink: 0;
+  transition: opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.wf-cascade-brand-item.is-branch-active .wf-cascade-item__chevron,
+.wf-cascade-model-item.is-branch-active .wf-cascade-item__chevron {
+  opacity: 0.95;
+  color: currentColor;
+  transform: translateX(1px);
+}
+
+/* --- 第一列：品牌列表项（10px 圆角与外框 16px - 6px 同心） --- */
 .wf-cascade-brand-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
+  min-height: 34px;
+  padding: 6px 10px;
   border-radius: 10px;
   cursor: pointer;
   font-size: 13px;
+  line-height: 18px;
   text-align: left;
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--wf-cascade-muted);
-  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), box-shadow var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  color: var(--wf-cascade-foreground);
+  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
   box-sizing: border-box;
 }
 
-.wf-cascade-brand-item:hover,
-.wf-cascade-brand-item.is-hovered {
-  background: var(--wf-cascade-hover) !important;
-  color: var(--wf-cascade-foreground) !important;
-}
-
-.wf-cascade-brand-item.is-selected {
-  background: var(--wf-cascade-active);
+.wf-cascade-brand-item:hover:not(.is-branch-active),
+.wf-cascade-brand-item.is-hovered:not(.is-branch-active) {
+  background: var(--wf-cascade-hover);
   color: var(--wf-cascade-foreground);
-  box-shadow: 0 0 0 1px var(--wf-cascade-border);
-  border-color: var(--wf-cascade-border);
-  font-weight: 600;
 }
 
-.wf-cascade-brand-item.is-selected:hover,
-.wf-cascade-brand-item.is-selected.is-hovered {
-  background: var(--wf-cascade-active) !important;
+.wf-cascade-brand-item.is-selected:not(.is-branch-active) {
+  background: transparent;
+  color: var(--wf-cascade-foreground);
+  font-weight: 500;
 }
 
-/* --- 第二列：型号卡片项 --- */
+.wf-cascade-brand-item.is-branch-active {
+  background: var(--wf-cascade-active-fill);
+  color: var(--wf-cascade-active-fg);
+  font-weight: 500;
+}
+
+/* --- 第二列：型号列表项（无静态硬框，单分支高亮） --- */
 .wf-cascade-model-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: 12px;
+  gap: 2px;
+  min-height: 34px;
+  padding: 7px 10px;
+  border-radius: 10px;
   cursor: pointer;
   text-align: left;
   width: 100%;
   background: transparent;
-  border: 1px solid var(--wf-cascade-border);
-  color: var(--wf-cascade-muted);
-  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), box-shadow var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  border: 1px solid transparent;
+  color: var(--wf-cascade-foreground);
+  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
   box-sizing: border-box;
 }
 
-.wf-cascade-model-item:hover,
-.wf-cascade-model-item.is-hovered {
-  background: var(--wf-cascade-hover) !important;
-  border-color: var(--wf-cascade-border-strong) !important;
-  color: var(--wf-cascade-foreground) !important;
+.wf-cascade-model-item__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-width: 0;
+  gap: 6px;
 }
 
-.wf-cascade-model-item:hover .wf-cascade-model-item__title,
-.wf-cascade-model-item.is-hovered .wf-cascade-model-item__title {
+.wf-cascade-model-item:hover:not(.is-disabled):not(.is-branch-active),
+.wf-cascade-model-item.is-hovered:not(.is-disabled):not(.is-branch-active) {
+  background: var(--wf-cascade-hover);
   color: var(--wf-cascade-foreground);
 }
 
-.wf-cascade-model-item.is-selected {
-  background: var(--wf-cascade-active);
-  border: 1px solid var(--wf-cascade-border-strong) !important;
-  box-shadow: 0 0 0 1px var(--wf-cascade-border);
+.wf-cascade-model-item.is-selected:not(.is-branch-active) {
+  background: transparent;
   color: var(--wf-cascade-foreground);
+  font-weight: 500;
 }
 
-.wf-cascade-model-item.is-selected:hover,
-.wf-cascade-model-item.is-selected.is-hovered {
-  background: var(--wf-cascade-active) !important;
+.wf-cascade-model-item.is-branch-active,
+.wf-cascade-model-item.is-selected.is-branch-active {
+  background: var(--wf-cascade-active-fill);
+  color: var(--wf-cascade-active-fg);
 }
 
 .wf-cascade-model-item.is-disabled,
 .wf-cascade-model-item:disabled {
-  opacity: 0.35;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
 .wf-cascade-model-item.is-disabled:hover,
 .wf-cascade-model-item:disabled:hover {
-  background: transparent !important;
-  border-color: var(--wf-cascade-border) !important;
-  color: var(--wf-cascade-muted) !important;
+  background: transparent;
+  color: var(--wf-cascade-muted);
 }
 
 .wf-cascade-model-item__title {
   font-size: 13px;
-  font-weight: 600;
+  line-height: 18px;
+  font-weight: 500;
   color: inherit;
-  transition: color 120ms ease;
-}
-
-.wf-cascade-model-item.is-selected .wf-cascade-model-item__title {
-  color: var(--wf-cascade-foreground);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wf-cascade-model-item__desc {
@@ -6008,7 +6105,7 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   overflow: hidden;
 }
 
-/* --- 第三列：多渠道策略横幅单选卡 --- */
+/* --- 第三列：多渠道策略横幅单选卡（历史类名保留兼容） --- */
 .wf-cascade-strategy-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -6018,67 +6115,63 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
 .wf-cascade-strategy-btn {
   padding: 8px 12px;
   height: 52px;
-  border-radius: 12px;
+  border-radius: 10px;
   cursor: pointer;
   background: transparent;
-  border: 1px solid var(--wf-cascade-border);
+  border: 1px solid transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
   color: var(--wf-cascade-foreground);
   font-size: 12px;
   font-weight: 600;
-  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), box-shadow var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
   box-sizing: border-box;
 }
 
 .wf-cascade-strategy-btn:hover:not(:disabled) {
-  background: var(--wf-cascade-hover) !important;
-  border-color: var(--wf-cascade-border-strong) !important;
+  background: var(--wf-cascade-hover);
 }
 
 .wf-cascade-strategy-btn.is-active {
-  background: var(--wf-cascade-active);
-  border: 1px solid var(--wf-cascade-border-strong) !important;
-  box-shadow: 0 0 0 1px var(--wf-cascade-border);
+  background: var(--wf-cascade-active-fill);
+  color: var(--wf-cascade-active-fg);
 }
 
-/* --- 第三列：渠道列表卡片 --- */
+/* --- 第三列：渠道列表 --- */
 .wf-cascade-channel-list {
   flex: 1;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-right: 2px;
+  gap: 2px;
 }
 
 .wf-cascade-channel-row {
-  padding: 10px 12px;
-  border-radius: 12px;
+  padding: 9px 10px;
+  border-radius: 10px;
   cursor: pointer;
   background: transparent;
-  border: 1px solid var(--wf-cascade-border);
+  border: 1px solid transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), box-shadow var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  gap: 8px;
+  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
   box-sizing: border-box;
 }
 
-.wf-cascade-channel-row:hover:not(.is-disabled) {
-  background: var(--wf-cascade-hover) !important;
-  border-color: var(--wf-cascade-border-strong) !important;
+.wf-cascade-channel-row:hover:not(.is-disabled):not(.is-checked) {
+  background: var(--wf-cascade-hover);
 }
 
 .wf-cascade-channel-row.is-checked:not(.is-disabled) {
-  background: var(--wf-cascade-active);
-  border: 1px solid var(--wf-cascade-border-strong) !important;
-  box-shadow: 0 0 0 1px var(--wf-cascade-border);
+  background: var(--wf-cascade-active-fill);
+  color: var(--wf-cascade-active-fg);
 }
 
 .wf-cascade-channel-row.is-disabled {
-  opacity: 0.6;
+  opacity: 0.5;
   cursor: default;
 }
 
@@ -6090,10 +6183,17 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   min-width: 0;
 }
 
+.wf-cascade-channel-row__check {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding-left: 6px;
+}
+
 .wf-cascade-channel-row__title {
-  color: var(--wf-cascade-foreground);
+  color: inherit;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -6117,6 +6217,25 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   color: var(--wf-cascade-muted);
   font-size: 11px;
   line-height: 1.4;
+}
+
+.wf-cascade-brand-item:focus-visible,
+.wf-cascade-model-item:focus-visible,
+.wf-cascade-channel-row:focus-visible {
+  outline: 2px solid var(--wf-cascade-focus-ring);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wf-loomi-popover {
+    animation: none;
+  }
+  .wf-cascade-brand-item,
+  .wf-cascade-model-item,
+  .wf-cascade-channel-row,
+  .wf-cascade-item__chevron {
+    transition: none;
+  }
 }
 
 /* --- 多彩语义标签胶囊（Loomi 1:1 风格） --- */
