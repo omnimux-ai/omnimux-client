@@ -535,6 +535,74 @@ export function partitionToolbarActions(
   return { visible: primary.slice(0, 1), overflow: [...primary.slice(1), ...secondary] };
 }
 
+export interface FloatingPillRenderSegment<T> {
+  items: T[];
+  appendMore?: boolean;
+}
+
+/** 判定胶囊动作是否存在可见短文案（空白字符串与空布尔视为纯图标动作）。 */
+export function hasVisiblePillLabel(label: unknown): boolean {
+  if (label === undefined || label === null || label === false) return false;
+  if (typeof label === 'string') return label.trim().length > 0;
+  return true;
+}
+
+/**
+ * 将可见胶囊动作切分为带分割线的渲染段：
+ * - 混排（同时包含带文字按钮与纯图标按钮）时，按文字/纯图标连续性切分，
+ *   确保「复制/拆分」等次区文字按钮与「保存/添加到会话」纯图标按钮之间也有分割线；
+ *   溢出「更多」自带文字，若末尾为纯图标段则另起新段。
+ * - 同构（全文字或全纯图标）时，沿用既有主/次分区语义。
+ */
+export function buildFloatingPillSegments<T extends { section?: ToolbarSection; label?: unknown }>(
+  visibleActions: T[],
+  hasOverflow: boolean,
+): FloatingPillRenderSegment<T>[] {
+  const primaryActions = visibleActions.filter((action) => action.section === 'primary');
+  const secondaryActions = visibleActions.filter((action) => action.section !== 'primary');
+  const ordered = [...primaryActions, ...secondaryActions];
+
+  if (ordered.length === 0) {
+    return hasOverflow ? [{ items: [], appendMore: true }] : [];
+  }
+
+  const hasLabeled = ordered.some((action) => hasVisiblePillLabel(action.label));
+  const hasIconOnly = ordered.some((action) => !hasVisiblePillLabel(action.label));
+
+  if (hasLabeled && hasIconOnly) {
+    const segments: FloatingPillRenderSegment<T>[] = [];
+    for (const action of ordered) {
+      const labeled = hasVisiblePillLabel(action.label);
+      const prev = segments[segments.length - 1];
+      const prevFirst = prev?.items[0];
+      if (!prev || prevFirst === undefined || hasVisiblePillLabel(prevFirst.label) !== labeled) {
+        segments.push({ items: [action] });
+      } else {
+        prev.items.push(action);
+      }
+    }
+    if (hasOverflow) {
+      const last = segments[segments.length - 1];
+      const lastFirst = last?.items[0];
+      if (last && lastFirst !== undefined && hasVisiblePillLabel(lastFirst.label)) {
+        last.appendMore = true;
+      } else {
+        segments.push({ items: [], appendMore: true });
+      }
+    }
+    return segments;
+  }
+
+  if (primaryActions.length > 0 && (secondaryActions.length > 0 || hasOverflow)) {
+    return [
+      { items: primaryActions },
+      { items: secondaryActions, appendMore: hasOverflow },
+    ];
+  }
+
+  return [{ items: ordered, appendMore: hasOverflow }];
+}
+
 const MAX_NODE_PROMPT_CHARS = 8000;
 const MAX_NODE_TEXT_PREVIEW_CHARS = 20000;
 

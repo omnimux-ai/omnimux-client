@@ -334,10 +334,10 @@
 
 .wf-floating-top-pill__divider {
   width: 1px;
-  height: 12px;
+  height: 14px;
   flex-shrink: 0;
-  background: var(--dsw-alias-border-l1);
-  margin: 0 2px;
+  background: var(--dsw-alias-border-l4, var(--wb-border-strong));
+  margin: 0 4px;
 }
 
 .wf-floating-top-pill__more-menu {
