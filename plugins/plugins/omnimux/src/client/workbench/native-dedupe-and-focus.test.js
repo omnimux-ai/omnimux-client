@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+import {
+  bindWorkbenchDeps,
+  clearPendingNativeOpensForTests,
+  flushPendingNativeOpens,
+  queueNativeBackgroundOpen,
+} from './host-adapter.js'
+import {
+  installWorkbenchGlobal,
+  resetWorkbenchForTests,
+} from '../workbench.js'
+import { openWorkbench } from './sidebar-controller.js'
+import { setWorkbenchFocus } from './split-focus-width.js'
+
+function makeNativeEnv({ initialMounted = 's-1', tabs = [], openTabs = [] } = {}) {
+  let mountedId = initialMounted
+  let expanded = false
+  let fullscreen = false
+  const mountedListeners = new Set()
+  const openTabsList = [...openTabs]
+  const registered = new Map(tabs.map((kind) => [kind, { id: `omnimux-tab:${kind}`, kind }]))
+  const calls = { openTab: [], close: [], toggleExpanded: 0, enterFullscreen: 0, exitFullscreen: 0 }
+
+  const sidebarRight = {
+    mounted: {
+      getSnapshot: () => mountedId,
+      subscribe(fn) {
+        mountedListeners.add(fn)
+        return () => mountedListeners.delete(fn)
+      },
+    },
+    openTabs: {
+      getSnapshot: () => [...openTabsList],
+      subscribe: () => () => {},
+    },
+    active() {
+      const current = openTabsList.find((row) => row.sessionId === mountedId)
+      return current ? { id: current.tabId, kind: current.kind, title: current.title || current.kind } : undefined
+    },
+    openTab(kind, opts) {
+      calls.openTab.push({ kind, opts, sessionId: mountedId })
+      const tabId = `native:${kind}:${calls.openTab.length}`
+      openTabsList.push({ sessionId: mountedId, tabId, kind, contentId: `page://${kind}` })
+      expanded = true
+    },
+    close(tabId) {
+      calls.close.push(tabId)
+      const idx = openTabsList.findIndex((row) => row.tabId === tabId)
+      if (idx >= 0) openTabsList.splice(idx, 1)
+    },
+    isExpanded: () => expanded,
+    toggleExpanded() {
+      calls.toggleExpanded += 1
+      expanded = !expanded
+    },
+    isFullscreen: () => fullscreen,
+    enterFullscreen() {
+      calls.enterFullscreen += 1
+      fullscreen = true
+      expanded = true
+    },
+    exitFullscreen() {
+      calls.exitFullscreen += 1
+      fullscreen = false
+    },
+    setMounted(next) {
+      mountedId = next
+      for (const fn of mountedListeners) fn()
+    },
+    setExpanded(next) { expanded = next },
+  }
+
+  const sidebarRightTabs = {
+    get: (kind) => registered.get(kind),
+  }
+
+  const sessions = {
+    list: {
+      getSnapshot: () => ({ current: mountedId, ids: ['s-1', 's-2'], byId: { 's-1': {}, 's-2': {} } }),
+    },
+  }
+
+  return { sidebarRight, sidebarRightTabs, sessions, calls, openTabsList }
+}
+
+describe('native dedupeKey, rebound retry, and focus session fallback', () => {
+  let prevWindow
+
+  beforeEach(() => {
+    prevWindow = globalThis.window
+    const attrs = new Map()
+    globalThis.window = {
+      document: {
+        documentElement: {
+          dataset: {},
+          style: { setProperty() {}, removeProperty() {} },
+          hasAttribute: (name) => attrs.has(name),
+          getAttribute: (name) => attrs.get(name) ?? null,
+          setAttribute: (name, value) => { attrs.set(name, String(value)) },
+          removeAttribute: (name) => { attrs.delete(name) },
+        },
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      },
+      dispatchEvent() {},
+      CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail } },
+    }
+    resetWorkbenchForTests(globalThis.window)
+    clearPendingNativeOpensForTests()
+    installWorkbenchGlobal(globalThis.window)
+  })
+
+  afterEach(() => {
+    resetWorkbenchForTests(globalThis.window)
+    clearPendingNativeOpensForTests()
+    globalThis.window = prevWindow
+  })
+
+  it('focuses existing multiple:true tab on matching dedupeKey and opens second tab on different projectId', async () => {
+    const { sidebarRight, sessions, calls, openTabsList } = makeNativeEnv({
+      tabs: [],
+    })
+    const focused = []
+    sidebarRight.focus = (tabId) => { focused.push(tabId) }
+    const sidebarRightTabs = {
+      get: (kind) => (kind === 'omnimux-clip:studio'
+        ? { id: `omnimux-tab:${kind}`, kind, multiple: true }
+        : undefined),
+    }
+    bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
+    const disposeDedupe = globalThis.window.__omnimuxWorkbench.registerTabDedupeKey(
+      'omnimux-clip:studio',
+      (tab) => (tab?.meta?.clip?.projectId ? `clip:${tab.meta.clip.projectId}` : undefined),
+    )
+
+    try {
+      const firstOk = await openWorkbench({
+        tabId: 'omnimux-clip:studio',
+        title: 'Project A',
+        meta: { clip: { mode: 'standalone', projectId: 'proj-a' } },
+        preserveLayout: true,
+      })
+      assert.equal(firstOk, true)
+      assert.equal(calls.openTab.length, 1)
+      const firstTabId = openTabsList[0].tabId
+
+      // Re-opening same projectId focuses existing tab and updates overlay instead of minting a duplicate.
+      const dupOk = await openWorkbench({
+        tabId: 'omnimux-clip:studio',
+        title: 'Project A Updated',
+        meta: { clip: { mode: 'standalone', projectId: 'proj-a', requestId: 'r2' } },
+        preserveLayout: true,
+      })
+      assert.equal(dupOk, true)
+      assert.equal(calls.openTab.length, 1)
+      assert.deepEqual(focused, [firstTabId])
+      assert.equal(globalThis.window.__omnimuxWorkbench.getTabOverlay(firstTabId)?.title, 'Project A Updated')
+
+      // Opening a different projectId opens a second tab.
+      const secondOk = await openWorkbench({
+        tabId: 'omnimux-clip:studio',
+        title: 'Project B',
+        meta: { clip: { mode: 'standalone', projectId: 'proj-b' } },
+        preserveLayout: true,
+      })
+      assert.equal(secondOk, true)
+      assert.equal(calls.openTab.length, 2)
+      assert.equal(openTabsList.length, 2)
+    } finally {
+      disposeDedupe()
+    }
+  })
+
+  it('re-reads rebound deps.sidebarRight inside flushPendingNativeOpens retry timer when called without explicit overrides', async () => {
+    const first = makeNativeEnv({ initialMounted: 's-2', tabs: ['omnimux-clip:studio'] })
+    first.sidebarRight.openTab = () => { throw new Error('sidebarRight: no session surface is mounted') }
+    const second = makeNativeEnv({ initialMounted: 's-2', tabs: ['omnimux-clip:studio'] })
+    bindWorkbenchDeps({
+      sidebarRight: first.sidebarRight,
+      sidebarRightTabs: first.sidebarRightTabs,
+      sessions: first.sessions,
+    })
+
+    queueNativeBackgroundOpen({
+      sessionId: 's-2',
+      kind: 'omnimux-clip:studio',
+      params: { title: 'Rebound Clip' },
+      dedupeKey: 'clip:rebound',
+    })
+    assert.equal(flushPendingNativeOpens('s-2'), 0)
+
+    bindWorkbenchDeps({
+      sidebarRight: second.sidebarRight,
+      sidebarRightTabs: second.sidebarRightTabs,
+      sessions: second.sessions,
+    })
+    await new Promise((r) => setTimeout(r, 80))
+    assert.equal(second.calls.openTab.length, 1)
+    assert.equal(second.calls.openTab[0].kind, 'omnimux-clip:studio')
+  })
+
+  it('falls back to currentSessionId() when setWorkbenchFocus runs in native-only mode', () => {
+    const { sidebarRight, sidebarRightTabs, sessions } = makeNativeEnv({
+      initialMounted: 's-native-1',
+      openTabs: [{ sessionId: 's-native-1', tabId: 'tab-native-1', kind: 'omnimux-assets:library', contentId: 'page://a' }],
+    })
+    bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
+    assert.equal(setWorkbenchFocus('gui', null), true)
+    assert.equal(globalThis.window.document.documentElement.hasAttribute('data-omnimux-conversation-collapsed'), true)
+  })
+})

@@ -244,12 +244,13 @@ describe('runNewProject', () => {
           },
         },
         layout: { closeDetails() {} },
-        betterSidebar: {
+        sidebarRight: {
+          mounted: { getSnapshot: () => 'sess-9', subscribe: () => () => {} },
           openTab() {},
-          closeTab() {},
-          getTab() { return { id: 'omnimux-workflow:canvas' } },
-          getSnapshot() { return { sessionId: 'sess-9', state: { splits: {}, width: 700 } } },
+          isExpanded: () => true,
+          active: () => undefined,
         },
+        sidebarRightTabs: { get: (id) => (id === 'omnimux-workflow:canvas' ? { id } : undefined) },
         t: (key) => key,
         stage: { set(open) { stageCalls.push(open) } },
       }, { title: '宣传片' })
@@ -343,12 +344,12 @@ describe('runNewProject', () => {
           async create() { throw new Error('must not create workspace') },
         },
         layout: { closeDetails() {} },
-        betterSidebar: {
+        sidebarRight: {
           openTab() {},
-          closeTab() {},
-          getTab() { return { id: 'omnimux-workflow:canvas' } },
-          getSnapshot() { return { sessionId: 's-now', state: { splits: {}, width: 700 } } },
+          isExpanded: () => true,
+          active: () => undefined,
         },
+        sidebarRightTabs: { get: (id) => (id === 'omnimux-workflow:canvas' ? { id } : undefined) },
         t: (key) => key,
       }, { title: '视频代做', workspaceDir: '/tmp/current' })
       assert.equal(result.ok, true)
@@ -398,12 +399,12 @@ describe('runNewProject', () => {
           async create() { return { workspaceId: 'ws-other' } },
         },
         layout: { closeDetails() {} },
-        betterSidebar: {
+        sidebarRight: {
           openTab() {},
-          closeTab() {},
-          getTab() { return { id: 'omnimux-workflow:canvas' } },
-          getSnapshot() { return { sessionId: 's-new', state: { splits: {}, width: 700 } } },
+          isExpanded: () => true,
+          active: () => undefined,
         },
+        sidebarRightTabs: { get: (id) => (id === 'omnimux-workflow:canvas' ? { id } : undefined) },
         t: (key) => key,
       }, { title: '别的项目', workspaceDir: '/tmp/other' })
       assert.equal(result.ok, true, '既有项目应直接打开，不再返回红字确认错误')
@@ -451,14 +452,13 @@ describe('runNewProject', () => {
           async create(input) { return { workspaceId: 'ws-enter', path: input.path } },
         },
         layout: { closeDetails() {} },
-        betterSidebar: {
+        sidebarRight: {
+          mounted: { getSnapshot: () => 'sess-enter', subscribe: () => () => {} },
           openTab() { order.push('openTab') },
-          closeTab() {},
-          getTab() { return { id: 'omnimux-workflow:canvas' } },
-          getSnapshot() {
-            return { sessionId: 'sess-enter', state: { splits: { kind: 'leaf', tabs: [] }, width: 700, panelOpen: true } }
-          },
+          isExpanded: () => true,
+          active: () => undefined,
         },
+        sidebarRightTabs: { get: (id) => (id === 'omnimux-workflow:canvas' ? { id } : undefined) },
         t: (key) => key,
         stage: { set() {} },
       }, { title: '进会话' })
@@ -502,17 +502,13 @@ describe('runResetSession', () => {
           list: { getSnapshot: () => ({ items: [{ workspaceId: 'ws-reset', path: '/lib/x' }] }) },
         },
         layout: { closeDetails() {} },
-        betterSidebar: {
+        sidebarRight: {
+          mounted: { getSnapshot: () => 'sess-reset', subscribe: () => () => {} },
           openTab() { order.push('openTab') },
-          closeTab() {},
-          getTab() { return { id: 'omnimux-workflow:canvas' } },
-          getSnapshot() {
-            return {
-              sessionId: 'sess-reset',
-              state: { splits: { kind: 'leaf', tabs: [] }, width: 700, panelOpen: true },
-            }
-          },
+          isExpanded: () => true,
+          active: () => undefined,
         },
+        sidebarRightTabs: { get: (id) => (id === 'omnimux-workflow:canvas' ? { id } : undefined) },
         t: (key) => key,
       }, { workspaceId: 'ws-reset', cwd: '/lib/x' })
 
@@ -539,10 +535,10 @@ describe('Issue #3928：项目打开走现行会话导航接缝', () => {
 
   function sidebarOn(sessionId) {
     return {
-      getTab() { return { id: 'omnimux-workflow:canvas' } },
-      closeTab() {},
+      mounted: { getSnapshot: () => sessionId, subscribe: () => () => {} },
       openTab() {},
-      getSnapshot() { return { sessionId, state: { splits: {}, panelSize: 700 } } },
+      isExpanded: () => true,
+      active: () => undefined,
     }
   }
 
@@ -557,7 +553,8 @@ describe('Issue #3928：项目打开走现行会话导航接缝', () => {
         sessions: { async create() { return 'sess-nav' } },
         workspaces: { async create(input) { return { workspaceId: 'ws-nav', path: input.path } } },
         layout: { closeDetails() {} },
-        betterSidebar: sidebarOn('sess-old'),
+        sidebarRight: sidebarOn('sess-old'),
+        sidebarRightTabs: { get: (id) => (id === 'omnimux-workflow:canvas' ? { id } : undefined) },
         getSessionNavigation: () => ({ openSession(id) { order.push(`openSession:${id}`) } }),
         t: (key) => key,
         stage: { set() {} },
@@ -578,7 +575,8 @@ describe('Issue #3928：项目打开走现行会话导航接缝', () => {
     const result = await runResetSession({
       sessions: { async create() { return 'sess-reset' } },
       workspaces: { async create() { return { workspaceId: 'ws-reset' } }, list: { getSnapshot: () => ({ items: [] }) } },
-      betterSidebar: { getTab() { return { id: 'omnimux-workflow:canvas' } }, openTab() { opened.push(1) }, closeTab() {}, getSnapshot() { return { sessionId: 'sess-old', state: { splits: {} } } } },
+      sidebarRight: { mounted: { getSnapshot: () => 'sess-old', subscribe: () => () => {} }, openTab() { opened.push(1) } },
+      sidebarRightTabs: { get: (id) => (id === 'omnimux-workflow:canvas' ? { id } : undefined) },
     }, { workspaceId: 'ws-reset', timeoutMs: 0 })
 
     assert.equal(result.ok, false)
@@ -591,12 +589,11 @@ describe('Issue #3928：项目打开走现行会话导航接缝', () => {
       sessions: { async create() { return 'sess-reset' } },
       workspaces: { async create() { return { workspaceId: 'ws-reset' } }, list: { getSnapshot: () => ({ items: [] }) } },
       sessionNavigation: { openSession() {} },
-      betterSidebar: {
-        getTab() { return { id: 'omnimux-workflow:canvas' } },
-        closeTab() {},
-        getSnapshot() { return { sessionId: 'sess-reset', state: { splits: {} } } },
+      sidebarRight: {
+        mounted: { getSnapshot: () => 'sess-reset', subscribe: () => () => {} },
         openTab() { throw new Error('sidebarRight: no session surface is mounted') },
       },
+      sidebarRightTabs: { get: (id) => (id === 'omnimux-workflow:canvas' ? { id } : undefined) },
     }, { workspaceId: 'ws-reset', timeoutMs: 0 })
 
     assert.equal(result.ok, false)

@@ -113,6 +113,23 @@ import {
 
 export const WORKBENCH_GLOBAL_KEY = '__omnimuxWorkbench'
 const nativeTabOverlayStore = createNativeTabOverlayStore()
+const nativeTabDedupeKeys = new Map()
+
+function registerTabDedupeKey(kind, fn) {
+  if (typeof kind !== 'string' || !kind || typeof fn !== 'function') return () => {}
+  nativeTabDedupeKeys.set(kind, fn)
+  let disposed = false
+  return () => {
+    if (disposed) return
+    disposed = true
+    if (nativeTabDedupeKeys.get(kind) === fn) nativeTabDedupeKeys.delete(kind)
+  }
+}
+
+function getTabDedupeKey(kind) {
+  if (typeof kind !== 'string' || !kind) return undefined
+  return nativeTabDedupeKeys.get(kind)
+}
 
 export {
   getRailVerdict,
@@ -280,6 +297,8 @@ function createApi() {
     updateTab: (tabId, patch) => nativeTabOverlayStore.updateTab(tabId, patch),
     getTabOverlay: (tabId) => nativeTabOverlayStore.get(tabId),
     subscribeTabOverlay: (listener) => nativeTabOverlayStore.subscribe(listener),
+    registerTabDedupeKey,
+    getTabDedupeKey,
     syncNativeTabNavigation: (tabId, navigation, signal) => nativeTabOverlayStore.syncFromNavigation(tabId, navigation, signal),
     notifyNativeTabStateChange: () => {
       requestRailActivationSync()
@@ -383,6 +402,7 @@ export function resetWorkbenchForTests(target = hostWindow()) {
   resetConversationCollapseForTests()
   resetWorkbenchContextContributors()
   nativeTabOverlayStore.clear()
+  nativeTabDedupeKeys.clear()
   if (target && Object.prototype.hasOwnProperty.call(target, WORKBENCH_GLOBAL_KEY)) {
     try {
       delete target[WORKBENCH_GLOBAL_KEY]

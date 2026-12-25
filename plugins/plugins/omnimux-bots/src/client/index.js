@@ -1,7 +1,8 @@
 import { createBotClient, bindComposerBlocks, ownSession } from './store.js'
 import { BotDetailsAction, BotTree } from './tree.jsx'
 import { BotInspector } from './inspector.jsx'
-import { GroupChatView, RoomConversationHost } from './GroupChatView.jsx'
+import { GroupChatView, RoomComposerApprovalDock, RoomConversationHost } from './GroupChatView.jsx'
+import { GroupComposerReplyPicker } from './GroupReplyPicker.jsx'
 import { LocalAgentsPanel } from './LocalAgentsPanel.jsx'
 import { GroupMentionButton, GroupStopButton, ROOM_MEMBER_TRIGGER_NAME, createRoomMemberTriggerSource } from './RoomMentionTrigger.jsx'
 import { BotComposerModelPill, TaskActionDock, TaskHeaderBar } from './TaskHeaderBar.jsx'
@@ -190,6 +191,17 @@ export function apply(ctx) {
       toggleRoomMemberMenu,
     }),
   }, GroupMentionButton)), 'omnimux-bots: room mention button')
+  ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+    name: 'conversation.input.left',
+    id: 'omnimux-bots-room-reply-picker',
+    order: 18,
+    locale: NS,
+    inject: sessionId => ({
+      hooks: { bots: client },
+      botsClient: client,
+      sessionId,
+    }),
+  }, GroupComposerReplyPicker)), 'omnimux-bots: room reply picker')
   ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right',
     id: 'omnimux-bots-room-stop',
@@ -213,6 +225,17 @@ export function apply(ctx) {
       openSession,
     }),
   }, TaskHeaderBar)), 'omnimux-bots: task header bar')
+  ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock',
+    id: 'omnimux-bots-room-approval-dock',
+    order: 15,
+    locale: NS,
+    inject: sessionId => ({
+      hooks: { bots: client },
+      botsClient: client,
+      sessionId,
+    }),
+  }, RoomComposerApprovalDock)), 'omnimux-bots: room approval dock')
   ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock',
     id: TASK_DOCK_SLOT_ID,

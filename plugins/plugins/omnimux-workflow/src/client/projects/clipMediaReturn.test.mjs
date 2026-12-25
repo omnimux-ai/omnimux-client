@@ -15,9 +15,9 @@ const request = (options = {}) => ({
 
 function setup({ opened = false, nativeTabs, workspaceExists, afterOpen } = {}) {
   const opens = []
-  const canvas = { id: CANVAS_TAB_ID, type: CANVAS_TAB_ID, meta: { pageId: openPage.id, canvasSessionId: sessionId } }
-  let legacyTabs = opened ? [canvas] : []
-  let inventory = nativeTabs
+  let inventory = Array.isArray(nativeTabs)
+    ? [...nativeTabs]
+    : (opened ? [{ sessionId, kind: CANVAS_TAB_ID, tabId: CANVAS_TAB_ID }] : [])
   let nextTab = 10
   const listeners = new Set()
   const subscribe = listener => {
@@ -29,38 +29,34 @@ function setup({ opened = false, nativeTabs, workspaceExists, afterOpen } = {}) 
     status: 'ready', sessionId, workspaceId: 'current-workspace', workspacePath: '/test/workspace',
     project: { id: 'workflow-project', pages: [openPage, recentPage] }, activePage: recentPage,
   }
-  const sidebar = {
-    getSnapshot: () => ({ sessionId: context.sessionId, state: { splits: { kind: 'leaf', tabs: legacyTabs } } }),
-    subscribeState: subscribe,
-    getTab: id => id === CANVAS_TAB_ID ? canvas : undefined,
-    async openTab(tab, scope) {
-      opens.push({ tab, scope })
-      if (inventory) {
-        if (!inventory.some(row => row.sessionId === scope.sessionId && row.kind === tab.type)) {
-          inventory = [...inventory, { sessionId: scope.sessionId, kind: tab.type, tabId: `tab${nextTab}` }]
-          nextTab += 1
-        }
-      } else if (!legacyTabs.length) legacyTabs = [tab]
+  const sidebarRight = {
+    mounted: { getSnapshot: () => context.sessionId },
+    openTabs: { getSnapshot: () => inventory, subscribe },
+    isExpanded: () => true,
+    async openTab(kind, opts) {
+      const params = opts?.params || {}
+      opens.push({ kind, tab: params, scope: params.scope })
+      if (!inventory.some(row => row.sessionId === params.scope?.sessionId && row.kind === kind)) {
+        inventory = [...inventory, { sessionId: params.scope?.sessionId, kind, tabId: `tab${nextTab}` }]
+        nextTab += 1
+      }
       notify()
       await afterOpen?.()
     },
   }
-  const sidebarRight = {
-    mounted: { getSnapshot: () => context.sessionId },
-    ...(nativeTabs && { openTabs: { getSnapshot: () => inventory, subscribe } }),
-  }
+  const sidebarRightTabs = { get: id => id === CANVAS_TAB_ID ? { id: `omnimux-tab:${id}`, kind: id } : undefined }
   const manager = createClipMediaReturn({
-    workspaceContext: { getSnapshot: () => context }, getSidebar: () => sidebar, getSidebarRight: () => sidebarRight,
-    t: () => 'Canvas', workspaceExists: workspaceExists ?? (async () => true),
+    workspaceContext: { getSnapshot: () => context },
+    getSidebarRight: () => sidebarRight,
+    getSidebarRightTabs: () => sidebarRightTabs,
+    t: () => 'Canvas',
+    workspaceExists: workspaceExists ?? (async () => true),
   })
   const closeTab = (tabId, owner = sessionId) => {
-    if (inventory) inventory = inventory.filter(row => row.tabId !== tabId || row.sessionId !== owner)
-    else legacyTabs = legacyTabs.filter(row => row.id !== tabId)
+    inventory = inventory.filter(row => row.tabId !== tabId || row.sessionId !== owner)
     notify()
   }
-  const openCanvasId = () => inventory
-    ? inventory.find(row => row.sessionId === sessionId && row.kind === CANVAS_TAB_ID)?.tabId
-    : legacyTabs[0]?.id
+  const openCanvasId = () => inventory.find(row => row.sessionId === sessionId && row.kind === CANVAS_TAB_ID)?.tabId
   return { manager, opens, context, closeTab, openCanvasId, listeners }
 }
 
@@ -68,6 +64,11 @@ async function assertStudioTarget(t, opened, page) {
   const checked = []
   const { manager, opens } = setup({ opened, workspaceExists: async id => { checked.push(id); return true } })
   t.after(() => manager.dispose())
+  if (opened) {
+    manager.registerSeat(sessionId, CANVAS_TAB_ID, {
+      read: () => ({ tab: { id: CANVAS_TAB_ID, meta: { pageId: openPage.id, canvasSessionId: sessionId } }, workspaceId: openPage.canvasWorkspaceId }),
+    })
+  }
   const received = []
   const transfer = await manager.prepare(request({ returnToStudio: async rows => { received.push(rows); return true } }))
   assert.deepEqual(checked, [page.canvasWorkspaceId])

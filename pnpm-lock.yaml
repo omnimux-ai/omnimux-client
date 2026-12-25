@@ -703,6 +703,9 @@ importers:
       '@huggingface/transformers':
         specifier: 3.8.1
         version: 3.8.1
+      '@omnimux/client-shared':
+        specifier: file:../../packages/client-shared
+        version: link:../../packages/client-shared
       autoprefixer:
         specifier: ^10.4.19
         version: 10.6.2(postcss@8.5.6)
@@ -1052,6 +1055,9 @@ importers:
       '@fix-webm-duration/fix':
         specifier: 1.0.1
         version: 1.0.1
+      '@omnimux/client-shared':
+        specifier: file:../../packages/client-shared
+        version: link:../../packages/client-shared
       '@react-three/drei':
         specifier: 10.7.7
         version: 10.7.7(@react-three/fiber@9.8.2(@types/react@19.3.3)(immer@11.2.9)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.185.1))(@types/react@19.3.3)(@types/three@0.186.0)(immer@11.2.9)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.185.1)

@@ -58,11 +58,12 @@ export async function captureStageContract(root, stage) {
   const entries = []
   const slots = []
   const tabs = new Map()
+  const nativeTabs = new Map()
   const disposers = []
   const stateListeners = new Set()
   const states = new Map()
   let sessionId = 'qa-session-a'
-  const blank = () => ({ panelOpen: false, width: 640, activePane: 'main', splits: { kind: 'leaf', id: 'main', tabs: [] } })
+  const blank = () => ({ panelOpen: false, fullscreen: false, width: 640, activePane: 'main', splits: { kind: 'leaf', id: 'main', tabs: [] } })
   const state = () => {
     if (!states.has(sessionId)) states.set(sessionId, blank())
     return states.get(sessionId)
@@ -91,16 +92,82 @@ export async function captureStageContract(root, stage) {
       })
     },
   }
+  const sidebarRightTabs = {
+    register(def) {
+      const key = def.kind || def.id
+      nativeTabs.set(key, def)
+      tabs.set(key, def)
+      return () => {
+        nativeTabs.delete(key)
+        tabs.delete(key)
+      }
+    },
+    get: (kind) => nativeTabs.get(kind),
+  }
   const sidebarRight = {
+    mounted: {
+      getSnapshot: () => sessionId,
+      subscribe: store.subscribe,
+    },
+    openTabs: {
+      getSnapshot: () => {
+        const rows = []
+        for (const [sid, s] of states.entries()) {
+          for (const t of s.splits?.tabs ?? []) {
+            rows.push({
+              sessionId: sid,
+              tabId: t.tabId || t.id,
+              kind: t.kind || t.id,
+              contentId: `page://${t.kind || t.id}`,
+            })
+          }
+        }
+        return rows
+      },
+      subscribe: store.subscribe,
+    },
     isExpanded: () => state().panelOpen === true,
+    toggleExpanded() {
+      store.reduce((s) => ({ ...s, panelOpen: !s.panelOpen, fullscreen: s.panelOpen ? false : s.fullscreen }))
+    },
+    isFullscreen: () => state().fullscreen === true,
+    enterFullscreen() {
+      store.reduce((s) => ({ ...s, panelOpen: true, fullscreen: true }))
+    },
+    exitFullscreen() {
+      store.reduce((s) => ({ ...s, fullscreen: false }))
+    },
     active: () => {
       const kind = state().splits.active
-      return kind ? { kind } : null
+      if (!kind) return null
+      const match = state().splits.tabs.find((t) => (t.kind || t.id) === kind || t.id === kind)
+      return { id: match?.tabId || match?.id || kind, kind }
+    },
+    openTab(kind, opts) {
+      const tabId = `native:${sessionId}:${kind}`
+      const tab = { id: kind, tabId, kind, ...(opts?.params ? { params: opts.params } : {}) }
+      store.reduce((s) => ({ ...s, panelOpen: true, splits: {
+        ...s.splits, active: kind,
+        tabs: [...s.splits.tabs.filter((t) => (t.kind || t.id) !== kind), tab],
+      } }))
+    },
+    focus(tabId) {
+      const match = state().splits.tabs.find((t) => (t.tabId || t.id) === tabId || (t.kind || t.id) === tabId)
+      if (!match) return
+      store.reduce((s) => ({ ...s, panelOpen: true, splits: { ...s.splits, active: match.kind || match.id } }))
+    },
+    close(tabId) {
+      store.reduce((s) => {
+        const remaining = s.splits.tabs.filter((t) => (t.tabId || t.id) !== tabId && t.id !== tabId)
+        return { ...s, splits: { ...s.splits, tabs: remaining, active: remaining.at(-1)?.kind || remaining.at(-1)?.id } }
+      })
     },
   }
   const ctx = {
     betterSidebar: sidebar,
     sidebarRight,
+    sidebarRightTabs,
+    get: (name) => ctx[name],
     sessions: { list: { getSnapshot: () => ({ current: sessionId }), subscribe: store.subscribe } },
     workspaces: { list: { getSnapshot: () => ({ workspaces: [] }), subscribe: () => () => {} } },
     layout: { closeDetails() {}, openDetails() {} },

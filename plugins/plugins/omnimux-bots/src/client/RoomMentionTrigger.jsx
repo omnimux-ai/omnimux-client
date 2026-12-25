@@ -8,6 +8,24 @@ export const ROOM_MEMBER_TRIGGER_NAME = 'omnimux-bots-members'
 
 const EMPTY_SUB = () => () => {}
 const leadingSpaceBySession = new Map()
+const replyHandlersBySession = new Map()
+
+export function registerRoomReplyHandler(sessionId, handler) {
+  if (typeof sessionId !== 'string' || !sessionId || typeof handler !== 'function') return () => {}
+  replyHandlersBySession.set(sessionId, handler)
+  return () => {
+    if (replyHandlersBySession.get(sessionId) === handler) {
+      replyHandlersBySession.delete(sessionId)
+    }
+  }
+}
+
+export function triggerRoomReply(sessionId, targetName) {
+  if (typeof sessionId !== 'string' || !sessionId) return false
+  const handler = replyHandlersBySession.get(sessionId)
+  if (typeof handler !== 'function') return false
+  return Boolean(handler(targetName))
+}
 
 export function markRoomMentionLeadingSpace(sessionId, needed) {
   if (typeof sessionId !== 'string' || !sessionId) return

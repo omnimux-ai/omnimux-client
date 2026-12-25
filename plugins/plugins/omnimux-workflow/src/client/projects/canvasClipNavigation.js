@@ -1,5 +1,4 @@
 import { isCanvasClipBinding, sameClipBinding } from '../../shared/clip/clipEvents.ts'
-import { collectTabs } from './projectCanvas.js'
 
 export function visibleClipBinding(host) {
   if (host?.dataset.visible !== 'true') return undefined
@@ -20,17 +19,16 @@ export function readCanvasClipNavigation(meta) {
   return { workspaceId, nodeId, projectId }
 }
 
-/** Consume the request from the live tab before waiting for the canvas island. */
-export function claimCanvasClipNavigation({ sidebar, sessionId, tabId, binding, pageId }) {
-  if (!tabId || !sessionId || typeof sidebar?.updateTab !== 'function') return false
-  const snapshot = sidebar.getSnapshot?.()
-  if (snapshot?.sessionId !== sessionId) return false
-  const tab = [
-    ...collectTabs(snapshot.state?.splits),
-    ...collectTabs(snapshot.state?.bottomSplits),
-  ].find(item => item.id === tabId)
-  if (!sameClipBinding(readCanvasClipNavigation(tab?.meta), binding)) return false
-  const meta = { ...tab.meta, clip: null, ...(pageId ? { pageId } : {}) }
+/** Consume the request from the live native tab overlay before waiting for the canvas island. */
+export function claimCanvasClipNavigation({ sessionId, tabId, binding, pageId, currentMeta, sidebarRight, workbench }) {
+  if (!tabId || !sessionId || typeof workbench?.updateTab !== 'function') return false
+  const mounted = sidebarRight?.mounted?.getSnapshot?.()
+  const activeSession = mounted !== undefined ? mounted : workbench.getCurrentSessionId?.()
+  if (activeSession !== undefined && activeSession !== sessionId) return false
+  const overlayMeta = typeof workbench.getTabOverlay === 'function' ? workbench.getTabOverlay(tabId)?.meta : undefined
+  const liveMeta = overlayMeta !== undefined ? { ...(currentMeta || {}), ...overlayMeta } : currentMeta
+  if (!sameClipBinding(readCanvasClipNavigation(liveMeta), binding)) return false
+  const meta = { ...liveMeta, clip: null, ...(pageId ? { pageId } : {}) }
   if (meta.extra?.clip) meta.extra = { ...meta.extra, clip: null }
-  return sidebar.updateTab(tabId, { meta }) !== false
+  return workbench.updateTab(tabId, { meta }) !== false
 }

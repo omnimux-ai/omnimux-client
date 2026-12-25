@@ -1,4 +1,5 @@
 import { createElement } from 'react'
+import { registerNativeWorkbenchTab } from '@omnimux/client-shared/native-workbench-tab'
 import { OpenReelStudioTab } from './OpenReelStudioTab.jsx'
 import { createStageStore } from './stage-store.js'
 import { createAndMountCanvasBridge } from './CanvasBridge.js'
@@ -123,7 +124,7 @@ function renderClipIcon(size = 16) {
  * Mounts:
  * 1. Locale dictionaries (NS: omnimux.clip)
  * 2. Overlay `ClipStage` kept only for the canvas-node portal
- * 3. Better Sidebar Tab (`omnimux-clip:studio`) — P1 main seat (open via canvas / Agent)
+ * 3. Native ui-sidebar-right Tab (`omnimux-clip:studio`) — P1 main seat (open via canvas / Agent)
  * 4. CanvasBridge event listener for omnimux-workflow integration
  *
  * Left sidebar row under 新会话 is intentionally not mounted (hidden from the rail).
@@ -148,9 +149,8 @@ export function apply(ctx) {
     : (key) => zh[key] || key
 
   const stage = createStageStore(() => window.__omnimuxStage)
-  let betterSidebarRef = null
   const runtime = typeof window !== 'undefined'
-    ? createClipRuntime(window, stage, { getBetterSidebar: () => betterSidebarRef })
+    ? createClipRuntime(window, stage)
     : undefined
   const stageFace = () => ({ t, stage, runtime, locale: ctx.locale })
 
@@ -179,8 +179,8 @@ export function apply(ctx) {
     }, ClipStage))
   }
 
-  const registerStudio = (sidebar) => {
-    if (!sidebar || typeof sidebar.registerTab !== 'function') return () => {}
+  const registerStudio = (sidebarRightTabs) => {
+    if (!sidebarRightTabs || typeof sidebarRightTabs.register !== 'function') return () => {}
     const resolveTitle = () => {
       try {
         const value = t('tab.title')
@@ -188,13 +188,11 @@ export function apply(ctx) {
       } catch { /* fall through */ }
       return '视频剪辑'
     }
-    const nextTabId = () => {
-      const uid = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-      return `omnimux-clip:studio:${uid}`
-    }
-    return sidebar.registerTab({
+    return registerNativeWorkbenchTab({
+      sidebarRightTabs,
+      slots: ctx.slots,
+      locale: ctx.locale,
+    }, {
       id: 'omnimux-clip:studio',
       title: resolveTitle,
       icon: renderClipIcon,
@@ -206,9 +204,6 @@ export function apply(ctx) {
         if (typeof projectId === 'string' && projectId) return `clip:${projectId}`
         return typeof tab?.id === 'string' && tab.id ? `tab:${tab.id}` : 'clip:new'
       },
-      createTab: () => ({
-        tab: { id: nextTabId(), title: resolveTitle() },
-      }),
       component: (props) => createElement(OpenReelStudioTab, { ...props, t, runtime, locale: ctx.locale }),
     })
   }
@@ -220,17 +215,15 @@ export function apply(ctx) {
   }
 
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['betterSidebar'], (inner) => {
-      const sidebar = inner.betterSidebar ?? inner.get?.('betterSidebar')
-      betterSidebarRef = sidebar
-      bindWorkbench({ betterSidebar: sidebar })
-      if (typeof ctx.effect === 'function') {
-        ctx.effect(() => () => {
-          if (betterSidebarRef === sidebar) betterSidebarRef = null
-        }, 'omnimux-clip: sidebar ref')
-        ctx.effect(() => registerStudio(sidebar), 'omnimux-clip: studio tab')
+    ctx.inject(['sidebarRight', 'sidebarRightTabs'], (inner) => {
+      const sidebarRight = inner.sidebarRight ?? inner.get?.('sidebarRight')
+      const sidebarRightTabs = inner.sidebarRightTabs ?? inner.get?.('sidebarRightTabs')
+      bindWorkbench({ sidebarRight, sidebarRightTabs })
+      const registerEffect = typeof inner.effect === 'function' ? inner.effect.bind(inner) : ctx.effect?.bind(ctx)
+      if (registerEffect) {
+        registerEffect(() => registerStudio(sidebarRightTabs), 'omnimux-clip: studio tab')
       } else {
-        registerStudio(sidebar)
+        registerStudio(sidebarRightTabs)
       }
     })
     ctx.inject(['layout', 'sessions'], (inner) => {

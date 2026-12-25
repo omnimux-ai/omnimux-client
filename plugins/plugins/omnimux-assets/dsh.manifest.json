@@ -31,8 +31,8 @@
     "seamsConsumed": ["identity"],
     "slots": [
       { "target": "sidebar.extra", "componentPath": "src/client/sidebar-entry.js" },
-      { "target": "betterSidebar", "tabId": "omnimux-assets:library", "componentPath": "src/client/AssetsStage.jsx" },
-      { "target": "betterSidebar", "tabId": "ASSET_HUB_TAB_ID", "componentPath": "src/asset-hub/AssetHubPanel.jsx" }
+      { "target": "sidebarRightTabs", "tabId": "omnimux-assets:library", "componentPath": "src/client/AssetsStage.jsx" },
+      { "target": "sidebarRightTabs", "tabId": "ASSET_HUB_TAB_ID", "componentPath": "src/asset-hub/AssetHubPanel.jsx" }
     ],
     "storageDomains": ["$DSH_HOME/omnimux/assets/"]
   },

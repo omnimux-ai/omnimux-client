@@ -145,7 +145,8 @@ function revealConversationAfterOpen(sessionId) {
  *   sessions: { create: (opts: { workspaceId: string }) => Promise<string> },
  *   workspaces: { create: Function },
  *   layout?: { closeDetails?: () => void },
- *   betterSidebar?: object,
+ *   getSidebarRight?: () => object | undefined,
+ *   getSidebarRightTabs?: () => object | undefined,
  *   getSessionNavigation?: () => ({ openSession?: (id: string) => void } | undefined),
  *   t: (key: string) => string,
  *   stage?: { set?: (open: boolean) => void },
@@ -210,8 +211,9 @@ export async function runNewProject(ctx, opts = {}) {
  * @param {{
  *   sessions: { create: (opts: { workspaceId: string }) => Promise<string> },
  *   workspaces: { create: Function, list?: object },
- *   betterSidebar?: object,
  *   layout?: { closeDetails?: () => void },
+ *   getSidebarRight?: () => object | undefined,
+ *   getSidebarRightTabs?: () => object | undefined,
  *   getSessionNavigation?: () => ({ openSession?: (id: string) => void } | undefined),
  *   t?: (key: string) => string,
  * }} ctx

@@ -71,6 +71,8 @@ export function MentionInput({
   running = false,
   readOnly = false,
   placeholder,
+  leadingExtra,
+  inputRef,
   t,
 }) {
   const inputId = useId()
@@ -78,6 +80,11 @@ export function MentionInput({
   const cardRef = useRef(null)
   const textareaRef = useRef(null)
   const popoverRef = useRef(null)
+  const setTextareaRef = el => {
+    textareaRef.current = el
+    if (typeof inputRef === 'function') inputRef(el)
+    else if (inputRef && typeof inputRef === 'object') inputRef.current = el
+  }
   const [cursorPos, setCursorPos] = useState(0)
   const [dismissedAt, setDismissedAt] = useState(null)
   const [highlightIndex, setHighlightIndex] = useState(0)
@@ -283,15 +290,18 @@ export function MentionInput({
         if (!disabled && !readOnly) textareaRef.current?.focus()
       }}
       leadingTools={
-        <Button
-          size="sm"
-          variant="ghost"
-          className="omx-room-mention-trigger"
-          disabled={disabled || readOnly || sending}
-          onClick={handleTriggerMentionButton}
-        >
-          {t('mentionButton')}
-        </Button>
+        <>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="omx-room-mention-trigger"
+            disabled={disabled || readOnly || sending}
+            onClick={handleTriggerMentionButton}
+          >
+            {t('mentionButton')}
+          </Button>
+          {leadingExtra}
+        </>
       }
       primaryAction={{
         mode: primaryMode,
@@ -302,7 +312,7 @@ export function MentionInput({
     >
       <label className="omx-sr-only" htmlFor={inputId}>{placeholder || t('groupInputPlaceholder')}</label>
       <textarea
-        ref={textareaRef}
+        ref={setTextareaRef}
         id={inputId}
         className="omx-room-textarea"
         rows={1}

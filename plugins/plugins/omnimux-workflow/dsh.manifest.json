@@ -122,7 +122,6 @@
       "agents",
       "assetLibrary",
       "audioGenerate",
-      "betterSidebar",
       "connection",
       "headlessSkill",
       "identity",
@@ -133,6 +132,7 @@
       "nativeFilePicker",
       "sessions",
       "sidebarRight",
+      "sidebarRightTabs",
       "skills",
       "socialData",
       "speechToText",
@@ -149,17 +149,17 @@
         "componentPath": "src/client/sidebar-entry.js"
       },
       {
-        "target": "betterSidebar.registerTab",
+        "target": "sidebarRightTabs.register",
         "id": "omnimux-workflow:library",
         "componentPath": "src/client/projects/ProjectLibraryPage.jsx"
       },
       {
-        "target": "betterSidebar.registerTab",
+        "target": "sidebarRightTabs.register",
         "id": "omnimux-workflow:canvas",
         "componentPath": "src/client/projects/CanvasTab.jsx"
       },
       {
-        "target": "betterSidebar.registerTab",
+        "target": "sidebarRightTabs.register",
         "id": "omnimux-workflow:app",
         "componentPath": "src/client/projects/AppTab.jsx"
       }

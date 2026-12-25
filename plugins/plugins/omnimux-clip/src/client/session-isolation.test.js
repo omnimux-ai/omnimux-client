@@ -176,6 +176,7 @@ test('live-channel + editor-session: background open-queued never calls wb.open 
     workbench: () => win.__omnimuxWorkbench,
   })
   win.__omnimuxWorkbench.open = async () => { wbOpenCalls += 1; return true }
+  win.__omnimuxWorkbench.queueBackgroundOpen = (entry) => openedTabs.push(entry)
   const channel = createLiveChannel({
     session,
     storage,
@@ -183,9 +184,6 @@ test('live-channel + editor-session: background open-queued never calls wb.open 
     execute: async () => ({}),
     window: win,
     stage,
-    getBetterSidebar: () => ({
-      openTab: (seed, scope) => openedTabs.push({ seed, scope }),
-    }),
   })
   t.after(() => {
     channel.dispose()
@@ -205,9 +203,9 @@ test('live-channel + editor-session: background open-queued never calls wb.open 
 
   assert.equal(wbOpenCalls, 0, 'background open-queued must NEVER call wb.open')
   assert.equal(openedTabs.length, 1)
-  assert.equal(openedTabs[0].scope.sessionId, 'sess-b')
-  assert.equal(openedTabs[0].seed.reveal, false)
-  assert.equal(openedTabs[0].seed.meta.clip.projectId, 'proj-b-1')
+  assert.equal(openedTabs[0].sessionId, 'sess-b')
+  assert.equal(openedTabs[0].kind, 'omnimux-clip:studio')
+  assert.equal(openedTabs[0].params.meta.clip.projectId, 'proj-b-1')
   assert.equal(storage.consumeQueuedStudioProject('sess-b'), 'proj-b-1')
 
   // Background canvas open-queued writes directly into sess-b bucket without affecting sess-a
@@ -225,9 +223,9 @@ test('live-channel + editor-session: background open-queued never calls wb.open 
   assert.equal(stage.getSnapshot('sess-a'), false)
   assert.equal(stage.getSessionSnapshot('sess-b')?.projectId, 'clip_node_2')
   assert.equal(stage.getSessionSnapshot('sess-b')?.queued, true)
-  assert.equal(openedTabs.some(item => item.seed.type === 'omnimux-workflow:canvas' && item.scope.sessionId === 'sess-b' && item.seed.reveal === false), true)
+  assert.equal(openedTabs.some(item => item.kind === 'omnimux-workflow:canvas' && item.sessionId === 'sess-b' && item.params.meta.workspaceId === 'ws_demo'), true)
 
-  // Active-session explicit background open must NOT call wb.open or sidebar.openTab (dsh-better-sidebar ignores reveal:false on mounted session)
+  // Active-session explicit background open must NOT call wb.open or queueBackgroundOpen
   const tabsBeforeActiveBg = openedTabs.length
   listeners.get('omnimux:clip:open-queued')({
     payload: {
@@ -239,10 +237,10 @@ test('live-channel + editor-session: background open-queued never calls wb.open 
   })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(wbOpenCalls, 0, 'explicit background open-queued on active session must NEVER call wb.open')
-  assert.equal(openedTabs.length, tabsBeforeActiveBg, 'explicit background open-queued on active session must NOT call sidebar.openTab')
+  assert.equal(openedTabs.length, tabsBeforeActiveBg, 'explicit background open-queued on active session must NOT call queueBackgroundOpen')
   assert.equal(storage.consumeQueuedStudioProject('sess-a'), 'proj-a-bg')
 
-  // Active-session explicit background canvas open must NOT mutate stage or call sidebar.openTab
+  // Active-session explicit background canvas open must NOT mutate stage or call queueBackgroundOpen
   listeners.get('omnimux:clip:open-queued')({
     payload: {
       requestId: 'req-bg-canvas-active',
@@ -256,7 +254,7 @@ test('live-channel + editor-session: background open-queued never calls wb.open 
   })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(stage.getSnapshot('sess-a'), false, 'active-session background canvas open must NOT alter stage')
-  assert.equal(openedTabs.length, tabsBeforeActiveBg, 'active-session background canvas open must NOT call sidebar.openTab')
+  assert.equal(openedTabs.length, tabsBeforeActiveBg, 'active-session background canvas open must NOT call queueBackgroundOpen')
 
   // Foreground open() deduplicates subsequent open-queued only when wb.open succeeds
   let wbReturn = false
@@ -421,7 +419,7 @@ test('Studio registration & OpenReel App source contracts enforce multi-tab isol
   assert.doesNotMatch(indexSrc, /\bsingle:\s*true\b/)
   assert.match(indexSrc, /\bmultiple:\s*true\b/)
   assert.match(indexSrc, /\bdedupeKey:/)
-  assert.match(indexSrc, /\bcreateTab:/)
+  assert.match(indexSrc, /registerNativeWorkbenchTab/)
   assert.match(indexSrc, /'tab\.scopeAll':\s*'全部'/)
   assert.doesNotMatch(indexSrc, /全部工程/)
   assert.doesNotMatch(indexSrc, /·/)

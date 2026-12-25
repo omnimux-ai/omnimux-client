@@ -4,19 +4,40 @@ import { claimCanvasClipNavigation, readCanvasClipNavigation } from './canvasCli
 
 const binding = { workspaceId: 'ws_target', nodeId: 'node_a', projectId: 'clip_node_a' };
 const clip = { mode: 'canvas', ...binding };
-const tabId = 'omnimux-workflow:canvas';
+const tabId = 'tab-canvas-1';
 
 function sidebarWith(meta) {
-  const tab = { type: tabId, id: tabId, meta, title: 'Canvas' };
-  const snapshot = { sessionId: 'session_a', state: { splits: { kind: 'leaf', tabs: [tab] } } };
-  return { tab, getSnapshot: () => snapshot, updateTab(id, props) { assert.equal(id, tabId); Object.assign(tab, props); } };
+  let overlayMeta = undefined;
+  const sidebarRight = { mounted: { getSnapshot: () => 'session_a' } };
+  const workbench = {
+    getTabOverlay: (id) => (id === tabId && overlayMeta ? { meta: overlayMeta } : undefined),
+    updateTab(id, patch) {
+      assert.equal(id, tabId);
+      overlayMeta = { ...(overlayMeta || {}), ...(patch.meta || {}) };
+      return true;
+    },
+  };
+  return {
+    sidebarRight,
+    workbench,
+    tab: { get meta() { return { ...meta, ...(overlayMeta || {}) }; } },
+  };
 }
 
 test('workbench direct Clip intent is consumed once and retains the correct page', () => {
   const meta = { workspaceId: binding.workspaceId, clip };
+  const initialMeta = { ...meta, focusGroupId: 'group_a' };
   const sidebar = sidebarWith({ ...meta, focusGroupId: 'group_a' });
   assert.deepEqual(readCanvasClipNavigation(sidebar.tab.meta), binding);
-  const options = { sidebar, sessionId: 'session_a', tabId, binding, pageId: 'page_target' };
+  const options = {
+    sessionId: 'session_a',
+    tabId,
+    binding,
+    pageId: 'page_target',
+    currentMeta: initialMeta,
+    sidebarRight: sidebar.sidebarRight,
+    workbench: sidebar.workbench,
+  };
   assert.equal(claimCanvasClipNavigation(options), true);
   assert.equal(sidebar.tab.meta.pageId, 'page_target');
   assert.equal(sidebar.tab.meta.focusGroupId, 'group_a');
@@ -26,9 +47,18 @@ test('workbench direct Clip intent is consumed once and retains the correct page
 
 test('workbench nested Clip intent is consumed once and retains the correct page', () => {
   const meta = { extra: { workspaceId: binding.workspaceId, clip } };
+  const initialMeta = { ...meta, focusGroupId: 'group_a' };
   const sidebar = sidebarWith({ ...meta, focusGroupId: 'group_a' });
   assert.deepEqual(readCanvasClipNavigation(sidebar.tab.meta), binding);
-  const options = { sidebar, sessionId: 'session_a', tabId, binding, pageId: 'page_target' };
+  const options = {
+    sessionId: 'session_a',
+    tabId,
+    binding,
+    pageId: 'page_target',
+    currentMeta: initialMeta,
+    sidebarRight: sidebar.sidebarRight,
+    workbench: sidebar.workbench,
+  };
   assert.equal(claimCanvasClipNavigation(options), true);
   assert.equal(sidebar.tab.meta.pageId, 'page_target');
   assert.equal(sidebar.tab.meta.focusGroupId, 'group_a');
@@ -41,7 +71,21 @@ test('stale session, invalid scope and mismatched request cannot claim the activ
   assert.equal(readCanvasClipNavigation({ clip, extra: { clip: { ...clip, nodeId: 'other' } } }), undefined);
   assert.equal(readCanvasClipNavigation({ clip: { ...clip, mode: 'standalone' } }), undefined);
   const sidebar = sidebarWith({ clip });
-  assert.equal(claimCanvasClipNavigation({ sidebar, sessionId: 'session_stale', tabId, binding }), false);
-  assert.equal(claimCanvasClipNavigation({ sidebar, sessionId: 'session_a', tabId, binding: { ...binding, projectId: 'other' } }), false);
+  assert.equal(claimCanvasClipNavigation({
+    sessionId: 'session_stale',
+    tabId,
+    binding,
+    currentMeta: { clip },
+    sidebarRight: sidebar.sidebarRight,
+    workbench: sidebar.workbench,
+  }), false);
+  assert.equal(claimCanvasClipNavigation({
+    sessionId: 'session_a',
+    tabId,
+    binding: { ...binding, projectId: 'other' },
+    currentMeta: { clip },
+    sidebarRight: sidebar.sidebarRight,
+    workbench: sidebar.workbench,
+  }), false);
   assert.deepEqual(readCanvasClipNavigation(sidebar.tab.meta), binding);
 });

@@ -1,19 +1,16 @@
 import { isCanvasClipBinding, isClipProjectId, sameClipBinding } from '../../shared/clip/clipEvents.ts'
 import { WORKFLOW_API_ROUTES } from '../../shared/api.ts'
 import { workflowRequest } from '../api.js'
-import { CANVAS_SENTINEL_PATH, CANVAS_TAB_ID, collectTabs } from './projectCanvas.js'
+import { CANVAS_SENTINEL_PATH, CANVAS_TAB_ID } from './projectCanvas.js'
 
 const transferKey = (sessionId, workspaceId) => `${sessionId}\u0000${workspaceId}`
-const isCanvasTab = tab => tab?.type === CANVAS_TAB_ID || tab?.id === CANVAS_TAB_ID
 
-function readCanvasTabs(sessionId, sidebar, openTabs) {
-  // Native right-sidebar tabs do not appear in betterSidebar's legacy split tree.
+function readCanvasTabs(sessionId, openTabs) {
   const inventory = openTabs?.getSnapshot?.()
-  if (Array.isArray(inventory)) return inventory.filter(row => row.sessionId === sessionId && row.kind === CANVAS_TAB_ID)
+  if (!Array.isArray(inventory)) return undefined
+  return inventory
+    .filter(row => row.sessionId === sessionId && row.kind === CANVAS_TAB_ID)
     .map(row => ({ id: row.tabId }))
-  const snapshot = sidebar?.getSnapshot?.()
-  if (snapshot?.sessionId !== sessionId || !snapshot.state) return undefined
-  return [...collectTabs(snapshot.state.splits), ...collectTabs(snapshot.state.bottomSplits)].filter(isCanvasTab)
 }
 
 async function existingCanvas(workspaceId) {
@@ -22,7 +19,7 @@ async function existingCanvas(workspaceId) {
 }
 
 /** Own the ephemeral handoff at Workflow Client lifetime, including tab remounts. */
-export function createClipMediaReturn({ workspaceContext, getSidebar, getSidebarRight, t, workspaceExists = existingCanvas }) {
+export function createClipMediaReturn({ workspaceContext, getSidebarRight, getSidebarRightTabs, t, workspaceExists = existingCanvas }) {
   let disposed = false
   let transfers = new Map()
   const listeners = new Set()
@@ -38,14 +35,14 @@ export function createClipMediaReturn({ workspaceContext, getSidebar, getSidebar
     for (const listener of listeners) listener()
   }
 
-  function beginTransfer(transfer, { sidebar, sidebarRight, tab }) {
+  function beginTransfer(transfer, { sidebarRight, tab }) {
     const { key, sessionId } = transfer
     const openTabs = sidebarRight?.openTabs
     let tabId = tab?.id
     const reconcileTab = () => {
       const item = transfers.get(key)
       if (item?.transfer !== transfer || transfer.tabClosed) return false
-      const tabs = readCanvasTabs(sessionId, sidebar, openTabs)
+      const tabs = readCanvasTabs(sessionId, openTabs)
       if (!tabId && tabs?.length === 1) tabId = tabs[0].id
       if (!tabId) return false
       if (!tabs || tabs.some(row => row.id === tabId)) return true
@@ -56,7 +53,7 @@ export function createClipMediaReturn({ workspaceContext, getSidebar, getSidebar
     // Tab membership outlives the render seat. Observe before opening so a
     // tab closed during navigation cannot leave a pending handoff behind.
     transfer.stopTabWatch = Array.isArray(openTabs?.getSnapshot?.())
-      ? openTabs.subscribe?.(reconcileTab) : sidebar.subscribeState?.(reconcileTab)
+      ? openTabs.subscribe?.(reconcileTab) : undefined
     publish(key, { transfer })
     return reconcileTab
   }
@@ -64,19 +61,17 @@ export function createClipMediaReturn({ workspaceContext, getSidebar, getSidebar
   function scope(sessionId) {
     if (disposed) return undefined
     const context = workspaceContext.getSnapshot()
-    const sidebar = getSidebar()
-    const snapshot = sidebar?.getSnapshot?.()
     const sidebarRight = getSidebarRight?.()
     const mounted = sidebarRight?.mounted?.getSnapshot?.()
-    if (context.status !== 'ready' || context.sessionId !== sessionId || snapshot?.sessionId !== sessionId
+    if (context.status !== 'ready' || context.sessionId !== sessionId || !sidebarRight
       || (mounted !== undefined && mounted !== sessionId)) return undefined
-    return { ...context, sidebar, sidebarRight }
+    return { ...context, sidebarRight, sidebarRightTabs: getSidebarRightTabs?.() }
   }
 
   function plan(request) {
     const current = scope(request.sessionId)
     if (!current || !Array.isArray(current.project?.pages)) return undefined
-    const tabs = readCanvasTabs(request.sessionId, current.sidebar, current.sidebarRight?.openTabs)
+    const tabs = readCanvasTabs(request.sessionId, current.sidebarRight?.openTabs)
     if (tabs?.length > 1) return undefined
     const openTab = tabs?.[0]
     const seat = openTab && seats.get(transferKey(request.sessionId, openTab.id))
@@ -94,7 +89,7 @@ export function createClipMediaReturn({ workspaceContext, getSidebar, getSidebar
   }
 
   function sameTarget(first, next) {
-    return next && first.sidebar === next.sidebar && first.sidebarRight === next.sidebarRight
+    return next && first.sidebarRight === next.sidebarRight
       && first.workspaceId === next.workspaceId && first.workspacePath === next.workspacePath && first.project.id === next.project.id
       && first.page.id === next.page.id && first.page.canvasWorkspaceId === next.page.canvasWorkspaceId
       && first.tab?.id === next.tab?.id
@@ -145,17 +140,28 @@ export function createClipMediaReturn({ workspaceContext, getSidebar, getSidebar
       return {
         async activate() {
           const current = currentPlan()
-          if (!current || !current.sidebar.getTab?.(CANVAS_TAB_ID) || typeof current.sidebar.openTab !== 'function') return false
+          if (!current || typeof current.sidebarRight.openTab !== 'function') return false
+          if (current.sidebarRightTabs && typeof current.sidebarRightTabs.get === 'function'
+            && !current.sidebarRightTabs.get(CANVAS_TAB_ID)) {
+            return false
+          }
           const meta = { ...current.tab?.meta, pageId: transfer.pageId, canvasWorkspaceId: workspaceId, canvasSessionId: transfer.sessionId }
-          const scope = { sessionId: transfer.sessionId, cwd: transfer.workspacePath, canvasWorkspaceId: workspaceId }
-          const seed = { type: CANVAS_TAB_ID, id: CANVAS_TAB_ID, title: current.tab?.title || t('details.canvasTab'), path: CANVAS_SENTINEL_PATH, meta }
+          const targetScope = { sessionId: transfer.sessionId, cwd: transfer.workspacePath, canvasWorkspaceId: workspaceId }
+          const params = { title: current.tab?.title || t('details.canvasTab'), path: CANVAS_SENTINEL_PATH, meta, scope: targetScope }
           try {
             const reconcileTab = beginTransfer(transfer, current)
-            if (await current.sidebar.openTab(seed, scope) !== false && reconcileTab() && isBound(transfer)) {
-              // Older singleton tabs retain their metadata when openTab focuses them.
-              // An already hydrated tab keeps its live page and in-memory graph.
-              if (current.tab && !current.canvas?.adapter && current.tab.meta?.pageId !== transfer.pageId) {
-                current.sidebar.updateTab?.(current.tab.id, { meta })
+            await current.sidebarRight.openTab(CANVAS_TAB_ID, { params })
+            if (typeof current.sidebarRight.isExpanded === 'function'
+              && !current.sidebarRight.isExpanded()
+              && typeof current.sidebarRight.toggleExpanded === 'function') {
+              current.sidebarRight.toggleExpanded()
+            }
+            if (reconcileTab() && isBound(transfer)) {
+              const targetTabId = current.tab?.id
+                || readCanvasTabs(transfer.sessionId, current.sidebarRight.openTabs)?.[0]?.id
+              if (targetTabId && !current.canvas?.adapter && current.tab?.meta?.pageId !== transfer.pageId) {
+                const wb = typeof globalThis !== 'undefined' && globalThis.window ? globalThis.window.__omnimuxWorkbench : undefined
+                wb?.updateTab?.(targetTabId, { meta })
               }
               return true
             }

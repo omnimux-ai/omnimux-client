@@ -1,5 +1,5 @@
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Badge, Button, EmptyState, IconButton } from 'dsh-ui-kit'
+import { Badge, Button, EmptyState, IconButton, createPortalSafe } from 'dsh-ui-kit'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
   IconCopyOutlineRegular, IconPaperclipOutlineRegular, IconSlidersTwoOutlineRegular,
@@ -7,12 +7,14 @@ import {
   MarkdownText, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { mentionSpans, speakerOf } from '../vendor/mentions.js'
-import { isImeComposing } from './a11y-helpers.js'
+import { focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
 import { ApprovalRejectEditor } from './AttentionInbox.jsx'
 import { BotAvatar } from './avatar-art.jsx'
 import { errorKey } from './commands.jsx'
 import { GroupDrawer } from './GroupDrawer.jsx'
+import { applyLeadingReplyTarget, GroupReplyPicker } from './GroupReplyPicker.jsx'
 import { MentionInput } from './MentionInput.jsx'
+import { triggerRoomReply } from './RoomMentionTrigger.jsx'
 import {
   activeSpeakersForRoom,
   EMPTY_ROOM_COMPOSER,
@@ -20,10 +22,14 @@ import {
   delegationsForRoom,
   pausedWorksForRoom,
   resolveApprovalReason,
+  roomForComposerSession,
 } from './store.js'
 import { PausedWorkHeading, pauseReasonLabelKey } from './TaskHeaderBar.jsx'
 
 const EMPTY_SUB = () => () => {}
+const MESSAGE_GROUP_WINDOW_MS = 180_000
+const JUMP_LATEST_THRESHOLD_PX = 160
+const MAX_HEADER_CLUSTER_AVATARS = 3
 
 function isReactComponent(value) {
   return typeof value === 'function' || (typeof value === 'object' && value !== null && '$$typeof' in value)
@@ -374,6 +380,285 @@ export function renderSafeMarkdown(text, members = [], options = {}) {
   return blocks
 }
 
+function computeMembersPopoverPos(triggerEl) {
+  const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
+  const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
+  const width = Math.min(288, Math.max(240, vw - 16))
+  const rect = triggerEl?.getBoundingClientRect?.() ?? { top: 44, bottom: 44, right: width + 16, left: 16 }
+  const anchorRight = rect.right > 0 ? rect.right : width + 16
+  const left = Math.max(8, Math.min(anchorRight - width, vw - width - 8))
+  const rawTop = (rect.bottom > 0 ? rect.bottom : 44) + 6
+  const top = Math.max(8, Math.min(rawTop, Math.max(8, vh - 260)))
+  return { top, left, width }
+}
+
+function ReplyGlyph() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 4L2 8l4 4" />
+      <path d="M2 8h8a4 4 0 0 1 4 4v1" />
+    </svg>
+  )
+}
+
+/**
+ * Composer-docked single-focus approval and paused-work card for group rooms.
+ * Displays a 1/N switcher when multiple items are pending so the chat feed stays calm.
+ */
+export function GroupApprovalDock({
+  t,
+  roomId,
+  roomApprovals = [],
+  roomPaused = [],
+  botById = new Map(),
+  readOnly = false,
+  busyKey,
+  runGuarded,
+  botsClient,
+  rejectingApprovalId,
+  setRejectingApprovalId,
+  rejectTriggerRefs,
+  activeLang = '',
+  mountedRef,
+  roomIdRef,
+}) {
+  const [approvalIdx, setApprovalIdx] = useState(0)
+  const localRejectRefs = useRef(new Map())
+  const refsMap = rejectTriggerRefs ?? localRejectRefs
+
+  useEffect(() => {
+    setApprovalIdx(0)
+  }, [roomId])
+
+  useEffect(() => {
+    if (roomApprovals.length > 0 && approvalIdx >= roomApprovals.length) {
+      setApprovalIdx(Math.max(0, roomApprovals.length - 1))
+    }
+  }, [roomApprovals.length, approvalIdx])
+
+  if (roomApprovals.length === 0 && roomPaused.length === 0) return null
+
+  const clampedApprIdx = roomApprovals.length > 0 ? Math.min(approvalIdx, roomApprovals.length - 1) : 0
+  const activeApproval = roomApprovals[clampedApprIdx]
+
+  return (
+    <div className="omx-room-approval-dock" data-omx-room-approval-dock="true">
+      {activeApproval && (() => {
+        const isRejecting = rejectingApprovalId === activeApproval.id
+        return (
+          <div
+            key={activeApproval.id}
+            className="omx-approval-card"
+            onKeyDown={event => {
+              if (isRejecting && event.key === 'Escape' && !isImeComposing(event)) {
+                event.preventDefault()
+                event.stopPropagation()
+                setRejectingApprovalId?.(null)
+                refsMap.current.get(activeApproval.id)?.focus?.()
+              }
+            }}
+          >
+            <div className="omx-dock-card-head">
+              <div className="omx-task-meta">
+                {activeApproval.botId && <span className="omx-task-name">{botById.get(activeApproval.botId)?.name ?? activeApproval.botId}</span>}
+                {activeApproval.toolName && <span className="omx-bot-caption">{activeApproval.toolName}</span>}
+              </div>
+              {roomApprovals.length > 1 && (
+                <div className="omx-dock-switcher">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    staticScale
+                    aria-label={t('dockSwitcherPrev')}
+                    onClick={() => setApprovalIdx((clampedApprIdx - 1 + roomApprovals.length) % roomApprovals.length)}
+                  >
+                    ‹
+                  </Button>
+                  <span className="omx-dock-counter">{t('dockSwitcherCounter', { current: clampedApprIdx + 1, total: roomApprovals.length })}</span>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    staticScale
+                    aria-label={t('dockSwitcherNext')}
+                    onClick={() => setApprovalIdx((clampedApprIdx + 1) % roomApprovals.length)}
+                  >
+                    ›
+                  </Button>
+                </div>
+              )}
+            </div>
+            <p className="omx-task-desc">{resolveApprovalReason(activeApproval, activeLang)}</p>
+            <div className="omx-task-actions">
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={readOnly || activeApproval.answerable === false || busyKey !== undefined || !botsClient?.resolveApproval}
+                loading={busyKey === `approve:${activeApproval.id}`}
+                onClick={() => void runGuarded(`approve:${activeApproval.id}`, () => botsClient.resolveApproval(activeApproval.id, 'allowed-once'))}
+              >
+                {t('allowOnce')}
+              </Button>
+              <Button
+                ref={el => {
+                  if (el) refsMap.current.set(activeApproval.id, el)
+                  else refsMap.current.delete(activeApproval.id)
+                }}
+                size="sm"
+                variant={isRejecting ? 'secondary' : 'outline'}
+                aria-expanded={isRejecting}
+                disabled={readOnly || activeApproval.answerable === false || busyKey !== undefined || !botsClient?.resolveApproval}
+                loading={busyKey === `reject:${activeApproval.id}`}
+                onClick={() => setRejectingApprovalId?.(prev => (prev === activeApproval.id ? null : activeApproval.id))}
+              >
+                {t('reject')}
+              </Button>
+            </div>
+            {isRejecting && (
+              <ApprovalRejectEditor
+                t={t}
+                disabled={readOnly || activeApproval.answerable === false}
+                loading={busyKey === `reject:${activeApproval.id}`}
+                onCancel={() => {
+                  setRejectingApprovalId?.(null)
+                  refsMap.current.get(activeApproval.id)?.focus?.()
+                }}
+                onConfirm={reason => void runGuarded(`reject:${activeApproval.id}`, async () => {
+                  await botsClient.resolveApproval(activeApproval.id, 'rejected', reason ? { reason } : undefined)
+                  if (!mountedRef || mountedRef.current) {
+                    if (!roomIdRef || roomIdRef.current === roomId) {
+                      setRejectingApprovalId?.(null)
+                    }
+                  }
+                })}
+              />
+            )}
+          </div>
+        )
+      })()}
+
+      {roomPaused.map(work => (
+        <div key={work.id} className="omx-pause-card" role="group" aria-label={t(pauseReasonLabelKey(work.reason))}>
+          <PausedWorkHeading
+            workRef={work.ref}
+            from={work.fromName ?? botById.get(work.from)?.name}
+            to={work.toName ?? botById.get(work.to)?.name}
+          />
+          <p className="omx-task-desc">{t(pauseReasonLabelKey(work.reason))}</p>
+          {(work.question || work.goal) && <p className="omx-task-sub">{work.question || work.goal}</p>}
+          <div className="omx-task-actions">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={readOnly || busyKey !== undefined || !botsClient?.resumeWork}
+              loading={busyKey === `resume:${work.id}`}
+              onClick={() => void runGuarded(`resume:${work.id}`, () => botsClient.resumeWork(work.id, { resumeChain: work.reason !== 'room_delivery_unknown' }))}
+            >
+              {t(work.reason === 'room_delivery_unknown' ? 'roomDeliveryReview' : 'resumeWork')}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={readOnly || busyKey !== undefined || !botsClient?.cancelWork}
+              loading={busyKey === `cancel:${work.id}`}
+              onClick={() => void runGuarded(`cancel:${work.id}`, () => botsClient.cancelWork(work.id, {}))}
+            >
+              {t('cancelWork')}
+            </Button>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * DSH slot adapter for conversation.input.dock (order 15) inside group rooms.
+ */
+export function RoomComposerApprovalDock({ t, sessionId, hooks, botsClient: botsClientProp, useBots }) {
+  const botsClient = botsClientProp ?? hooks?.bots
+  const snapshot = useResolvedSnapshot(useBots, botsClient)
+  const room = roomForComposerSession(snapshot, sessionId)
+  const [busyKey, setBusyKey] = useState()
+  const [actionError, setActionError] = useState()
+  const [rejectingApprovalId, setRejectingApprovalId] = useState(null)
+  const mountedRef = useRef(true)
+  const roomIdRef = useRef(room?.id)
+  const inFlightRef = useRef(null)
+  roomIdRef.current = room?.id
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  useEffect(() => {
+    inFlightRef.current = null
+    setBusyKey(undefined)
+    setRejectingApprovalId(null)
+    setActionError(undefined)
+  }, [room?.id])
+
+  const roomApprovals = room ? approvalsForRoom(snapshot, room.id) : []
+
+  useEffect(() => {
+    if (rejectingApprovalId && !roomApprovals.some(entry => entry.id === rejectingApprovalId)) {
+      setRejectingApprovalId(null)
+    }
+  }, [roomApprovals, rejectingApprovalId])
+
+  if (!room) return null
+  const roomPaused = pausedWorksForRoom(snapshot, room.id)
+  if (roomApprovals.length === 0 && roomPaused.length === 0 && !actionError) return null
+
+  const readOnly = snapshot?.readOnly === true
+  const botById = new Map((snapshot?.bots ?? []).map(b => [b.id, b]))
+  const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
+
+  async function runGuarded(key, fn) {
+    if (inFlightRef.current !== null || busyKey !== undefined || readOnly) return
+    const targetRoomId = room.id
+    const token = {}
+    inFlightRef.current = token
+    setBusyKey(key)
+    setActionError(undefined)
+    try {
+      return await fn()
+    } catch (cause) {
+      if (mountedRef.current && roomIdRef.current === targetRoomId) {
+        setActionError(cause?.code ?? 'internal')
+      }
+      return undefined
+    } finally {
+      if (inFlightRef.current === token) inFlightRef.current = null
+      if (mountedRef.current && roomIdRef.current === targetRoomId) {
+        setBusyKey(undefined)
+      }
+    }
+  }
+
+  return (
+    <section className="omx-room-composer-dock-slot" aria-label={t('pendingApprovals')}>
+      {actionError && <p className="omx-task-error" role="alert">{t(errorKey(actionError))}</p>}
+      <GroupApprovalDock
+        t={t}
+        roomId={room.id}
+        roomApprovals={roomApprovals}
+        roomPaused={roomPaused}
+        botById={botById}
+        readOnly={readOnly}
+        busyKey={busyKey}
+        runGuarded={runGuarded}
+        botsClient={botsClient}
+        rejectingApprovalId={rejectingApprovalId}
+        setRejectingApprovalId={setRejectingApprovalId}
+        activeLang={activeLang}
+        mountedRef={mountedRef}
+        roomIdRef={roomIdRef}
+      />
+    </section>
+  )
+}
+
 export function GroupChatView({
   t,
   useBots,
@@ -422,12 +707,18 @@ export function GroupChatView({
   ))
   const [drawerTab, setDrawerTab] = useState('settings')
   const [noticeExpanded, setNoticeExpanded] = useState(false)
+  const [membersOpen, setMembersOpen] = useState(false)
+  const [membersPopoverPos, setMembersPopoverPos] = useState({ top: 48, left: 16, width: 264 })
+  const [showJumpLatest, setShowJumpLatest] = useState(false)
   const [ensuredSession, setEnsuredSession] = useState(null)
   const [roomSessionLease, setRoomSessionLease] = useState(null)
   const [connectionFailed, setConnectionFailed] = useState(false)
   const [connectionAttempt, setConnectionAttempt] = useState(0)
   const [rejectingApprovalId, setRejectingApprovalId] = useState(null)
   const rejectTriggerRefs = useRef(new Map())
+  const membersTriggerRef = useRef(null)
+  const membersPopoverRef = useRef(null)
+  const mentionInputRef = useRef(null)
 
   const scrollRef = useRef(null)
   const conversationHostRef = useRef(null)
@@ -446,10 +737,13 @@ export function GroupChatView({
     const targetRoomId = room?.id
     roomIdRef.current = targetRoomId
     loadEarlierTokenRef.current += 1
+    inFlightRef.current = null
     setLoadingEarlier(false)
     setActionError(undefined)
     setBusyKey(undefined)
     setNoticeExpanded(false)
+    setMembersOpen(false)
+    setShowJumpLatest(false)
     setRejectingApprovalId(null)
     if (!targetRoomId) {
       setRows([])
@@ -619,11 +913,56 @@ export function GroupChatView({
   }, [useNativeHost, relaySessionId])
 
   useEffect(() => {
+    if (!membersOpen) return undefined
+    const update = () => setMembersPopoverPos(computeMembersPopoverPos(membersTriggerRef.current))
+    update()
+    focusFirstFocusable(membersPopoverRef.current)
+    const onKeyDown = event => {
+      if (event.key === 'Tab') {
+        trapDialogFocus(membersPopoverRef.current, event)
+        return
+      }
+      if (isImeComposing(event) || event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setMembersOpen(false)
+      membersTriggerRef.current?.focus?.()
+    }
+    const onPointerDown = event => {
+      if (membersPopoverRef.current?.contains(event.target) || membersTriggerRef.current?.contains(event.target)) return
+      setMembersOpen(false)
+    }
+    window.addEventListener('resize', update)
+    document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('resize', update)
+      document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [membersOpen])
+
+  useEffect(() => {
+    const el = conversationHostRef.current?.querySelector?.('[data-conversation-scroll]') ?? scrollRef.current
+    if (!el) return undefined
+    const syncJump = () => {
+      const dist = el.scrollHeight - el.scrollTop - el.clientHeight
+      setShowJumpLatest(dist > JUMP_LATEST_THRESHOLD_PX)
+    }
+    syncJump()
+    el.addEventListener('scroll', syncJump, { passive: true })
+    return () => el.removeEventListener('scroll', syncJump)
+  }, [rows.length, roomSessionRef, room?.id])
+
+  useEffect(() => {
     const el = conversationHostRef.current?.querySelector?.('[data-conversation-scroll]') ?? scrollRef.current
     if (!el) return
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120
-    if (nearBottom) el.scrollTop = el.scrollHeight
-  }, [rows.length, roomSessionRef])
+    if (nearBottom) {
+      el.scrollTop = el.scrollHeight
+      setShowJumpLatest(false)
+    }
+  }, [rows.length, roomSessionRef, room?.id])
 
   const botById = useMemo(() => new Map(bots.map(b => [b.id, b])), [bots])
   const memberBots = useMemo(
@@ -732,15 +1071,46 @@ export function GroupChatView({
     setDrawerTab('settings')
   }
 
+  function handleReplyToMember(targetName) {
+    if (readOnly) return
+    if (useNativeHost && relaySessionId && triggerRoomReply(relaySessionId, targetName)) {
+      return
+    }
+    const allLabel = t('mentionAllName')
+    const nextDraft = applyLeadingReplyTarget(draft, targetName, memberBots, allLabel)
+    botsClient?.setRoomDraft?.(room.id, nextDraft)
+    queueMicrotask(() => {
+      mentionInputRef.current?.focus?.()
+    })
+  }
+
+  function handleJumpToLatest() {
+    const el = conversationHostRef.current?.querySelector?.('[data-conversation-scroll]') ?? scrollRef.current
+    if (!el) return
+    el.scrollTop = el.scrollHeight
+    setShowJumpLatest(false)
+  }
+
+  const memberCount = memberBots.length || (room.members?.length ?? 0)
+  const clusterBots = memberBots.slice(0, MAX_HEADER_CLUSTER_AVATARS)
+  const hasAnyMemberApproval = roomApprovals.length > 0
+  const hasAnyMemberBusy = activeSpeakers.length > 0
+  const membersPopoverStyle = {
+    '--omnimux-bots-popover-top': `${membersPopoverPos.top}px`,
+    '--omnimux-bots-popover-left': `${membersPopoverPos.left}px`,
+    '--omnimux-bots-popover-width': `${membersPopoverPos.width}px`,
+  }
+  const activeSpeakerNames = activeSpeakers
+    .map(s => botById.get(s.botId)?.name ?? s.botId)
+    .filter(Boolean)
+    .join(', ')
+
   return <div className="omx-room-stage" data-panel-id="omnimux-bots:room">
     <div className="omx-room-main">
       <header className="omx-room-header">
         <div className="omx-room-header-top">
           <div className="omx-room-title-group">
             <h1 className="omx-room-title">{room.name}</h1>
-            <span className="omx-bot-caption">
-              {`${t('memberCount', { count: memberBots.length || (room.members?.length ?? 0) })}  ${room.mode === 'admin' ? t('replyModeAdmin') : t('replyModeEveryone')}`}
-            </span>
             {goal && <Button
               size="xs"
               variant="outline"
@@ -766,6 +1136,36 @@ export function GroupChatView({
             >
               {t('stopAll')}
             </Button>}
+            <Button
+              ref={membersTriggerRef}
+              size="xs"
+              variant="ghost"
+              staticScale
+              className="omx-room-members-trigger"
+              aria-expanded={membersOpen}
+              aria-haspopup="dialog"
+              aria-label={t('roomMembersTriggerLabel', { count: memberCount })}
+              onClick={() => {
+                if (!membersOpen) setMembersPopoverPos(computeMembersPopoverPos(membersTriggerRef.current))
+                setMembersOpen(prev => !prev)
+              }}
+            >
+              <span className="omx-room-cluster-stack" aria-hidden="true">
+                {clusterBots.map(member => (
+                  <span key={member.id} className="omx-room-cluster-avatar">
+                    <BotAvatar bot={member} size={20} />
+                  </span>
+                ))}
+              </span>
+              <span className="omx-room-cluster-count">{memberCount}</span>
+              {(hasAnyMemberApproval || hasAnyMemberBusy) && (
+                <span
+                  className="omx-room-cluster-dot"
+                  data-state={hasAnyMemberApproval ? 'waiting' : 'running'}
+                  aria-hidden="true"
+                />
+              )}
+            </Button>
             <IconButton
               size="sm"
               variant="ghost"
@@ -792,33 +1192,81 @@ export function GroupChatView({
           <p className="omx-room-notice-text" data-expanded={noticeExpanded || undefined}>{room.notice}</p>
         </div>}
 
-        <div className="omx-room-strip">
-          {memberBots.map(member => {
-            const isBusy = activeSpeakerIds.has(member.id)
-            const hasApproval = roomApprovals.some(a => a.botId === member.id)
-            return <div key={member.id} className="omx-room-member-chip" data-busy={isBusy || undefined}>
-              <BotAvatar bot={member} size={16} />
-              <span className="omx-room-member-name">{member.name}</span>
-              {hasApproval && <Badge size="sm" variant="warning">{t('waitingApproval')}</Badge>}
-              {isBusy && <>
-                <Badge size="sm" variant="info">{t('workingBadge')}</Badge>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  aria-label={t('stopMemberAria', { name: member.name })}
-                  disabled={readOnly || busyKey !== undefined}
-                  loading={busyKey === `stop:${member.id}`}
-                  onClick={() => void runGuarded(`stop:${member.id}`, () => botsClient.stopGroup(room.id, { botId: member.id }))}
-                >
-                  {t('stopMember')}
-                </Button>
-              </>}
+        {membersOpen && createPortalSafe(
+          <div
+            ref={membersPopoverRef}
+            className="omx-room-members-popover"
+            role="dialog"
+            aria-label={t('groupMembers')}
+            style={membersPopoverStyle}
+          >
+            <div className="omx-room-members-pop-head">
+              <span className="omx-bot-caption">
+                {`${t('memberCount', { count: memberCount })} ${room.mode === 'admin' ? t('replyModeAdmin') : t('replyModeEveryone')}`}
+              </span>
             </div>
-          })}
-        </div>
+            <div className="omx-room-members-pop-list">
+              {memberBots.map(member => {
+                const isBusy = activeSpeakerIds.has(member.id)
+                const hasApproval = roomApprovals.some(a => a.botId === member.id)
+                const statusText = hasApproval ? t('waitingApproval') : (isBusy ? t('workingBadge') : t('roomMemberIdle'))
+                return <div key={member.id} className="omx-room-members-pop-row" data-busy={isBusy || undefined}>
+                  <div className="omx-room-members-pop-info">
+                    <BotAvatar bot={member} size={22} />
+                    <div className="omx-room-members-pop-copy">
+                      <span className="omx-room-member-name">{member.name}</span>
+                      <span className="omx-bot-caption">{statusText}</span>
+                    </div>
+                  </div>
+                  <div className="omx-room-members-pop-actions">
+                    {isBusy && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        aria-label={t('stopMemberAria', { name: member.name })}
+                        disabled={readOnly || busyKey !== undefined}
+                        loading={busyKey === `stop:${member.id}`}
+                        onClick={() => void runGuarded(`stop:${member.id}`, () => botsClient.stopGroup(room.id, { botId: member.id }))}
+                      >
+                        {t('stopMember')}
+                      </Button>
+                    )}
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={readOnly}
+                      onClick={() => {
+                        setMembersOpen(false)
+                        handleReplyToMember(member.name)
+                      }}
+                    >
+                      {t('roomMemberMentionAction')}
+                    </Button>
+                  </div>
+                </div>
+              })}
+            </div>
+            <div className="omx-room-members-pop-foot">
+              <Button
+                size="xs"
+                variant="ghost"
+                staticScale
+                className="omx-room-members-open-settings"
+                onClick={() => {
+                  setMembersOpen(false)
+                  setDrawerOpen(true)
+                  setDrawerTab('settings')
+                }}
+              >
+                {t('roomOpenSettings')}
+              </Button>
+            </div>
+          </div>,
+          document.body,
+        )}
       </header>
 
-      {(roomApprovals.length > 0 || roomPaused.length > 0 || relayFailures.length > 0 || actionError) && <div className="omx-room-alerts">
+      {(relayFailures.length > 0 || actionError) && <div className="omx-room-alerts">
         {actionError && <p className="omx-task-error" role="alert">{t(errorKey(actionError))}</p>}
         {relayFailures.length > 0 && <div className="omx-room-relay-recoveries">
           {relayFailures.map(failure => <RoomSendRecovery
@@ -830,105 +1278,6 @@ export function GroupChatView({
             onRetry={() => void runGuarded(`relay:${failure.id}`, () => botsClient.retryGroupRelay(room.id, failure.id))}
           />)}
         </div>}
-
-        {roomApprovals.map(entry => {
-          const isRejecting = rejectingApprovalId === entry.id
-          const targetRoomId = room.id
-          return (
-            <div
-              key={entry.id}
-              className="omx-approval-card"
-              onKeyDown={event => {
-                if (isRejecting && event.key === 'Escape' && !isImeComposing(event)) {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  setRejectingApprovalId(null)
-                  rejectTriggerRefs.current.get(entry.id)?.focus?.()
-                }
-              }}
-            >
-              <div className="omx-task-meta">
-                {entry.botId && <span className="omx-task-name">{botById.get(entry.botId)?.name ?? entry.botId}</span>}
-                {entry.toolName && <span className="omx-bot-caption">{entry.toolName}</span>}
-              </div>
-              <p className="omx-task-desc">{resolveApprovalReason(entry, activeLang)}</p>
-              <div className="omx-task-actions">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={readOnly || entry.answerable === false || busyKey !== undefined || !botsClient?.resolveApproval}
-                  loading={busyKey === `approve:${entry.id}`}
-                  onClick={() => void runGuarded(`approve:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'allowed-once'))}
-                >
-                  {t('allowOnce')}
-                </Button>
-                <Button
-                  ref={el => {
-                    if (el) rejectTriggerRefs.current.set(entry.id, el)
-                    else rejectTriggerRefs.current.delete(entry.id)
-                  }}
-                  size="sm"
-                  variant={isRejecting ? 'secondary' : 'outline'}
-                  aria-expanded={isRejecting}
-                  disabled={readOnly || entry.answerable === false || busyKey !== undefined || !botsClient?.resolveApproval}
-                  loading={busyKey === `reject:${entry.id}`}
-                  onClick={() => setRejectingApprovalId(prev => (prev === entry.id ? null : entry.id))}
-                >
-                  {t('reject')}
-                </Button>
-              </div>
-              {isRejecting && (
-                <ApprovalRejectEditor
-                  t={t}
-                  disabled={readOnly || entry.answerable === false}
-                  loading={busyKey === `reject:${entry.id}`}
-                  onCancel={() => {
-                    setRejectingApprovalId(null)
-                    rejectTriggerRefs.current.get(entry.id)?.focus?.()
-                  }}
-                  onConfirm={reason => void runGuarded(`reject:${entry.id}`, async () => {
-                    await botsClient.resolveApproval(entry.id, 'rejected', reason ? { reason } : undefined)
-                    if (mountedRef.current && roomIdRef.current === targetRoomId) {
-                      setRejectingApprovalId(null)
-                    }
-                  })}
-                />
-              )}
-            </div>
-          )
-        })}
-
-        {roomPaused.map(work => (
-          <div key={work.id} className="omx-pause-card" role="group" aria-label={t(pauseReasonLabelKey(work.reason))}>
-            <PausedWorkHeading
-              workRef={work.ref}
-              from={work.fromName ?? botById.get(work.from)?.name}
-              to={work.toName ?? botById.get(work.to)?.name}
-            />
-            <p className="omx-task-desc">{t(pauseReasonLabelKey(work.reason))}</p>
-            {(work.question || work.goal) && <p className="omx-task-sub">{work.question || work.goal}</p>}
-            <div className="omx-task-actions">
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={readOnly || busyKey !== undefined}
-                loading={busyKey === `resume:${work.id}`}
-                onClick={() => void runGuarded(`resume:${work.id}`, () => botsClient.resumeWork(work.id, { resumeChain: work.reason !== 'room_delivery_unknown' }))}
-              >
-                {t(work.reason === 'room_delivery_unknown' ? 'roomDeliveryReview' : 'resumeWork')}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={readOnly || busyKey !== undefined}
-                loading={busyKey === `cancel:${work.id}`}
-                onClick={() => void runGuarded(`cancel:${work.id}`, () => botsClient.cancelWork(work.id, {}))}
-              >
-                {t('cancelWork')}
-              </Button>
-            </div>
-          </div>
-        ))}
       </div>}
 
       {(() => {
@@ -950,6 +1299,7 @@ export function GroupChatView({
           if (lastUserIdx !== -1 && lastBotIdx !== -1) break
         }
 
+        const inNativeScroll = Boolean(useNativeHost && roomSessionRef && roomSessionRef.sessionId === relaySessionId)
         const scrollContent = <>
           {hasMore && <div className="omx-room-load-more">
             <Button size="xs" variant="ghost" loading={loadingEarlier} onClick={handleLoadEarlier}>
@@ -1048,11 +1398,31 @@ export function GroupChatView({
 
               const isAdminSender = room.admin === row.from
               const useNativeMarkdown = mentions.length === 0 && isReactComponent(MarkdownText)
+              const prevRow = idx > 0 ? rows[idx - 1] : null
+              const prevFailed = Boolean(prevRow && (prevRow.kind === 'failed' || prevRow.error))
+              const prevEvent = Boolean(prevRow && !prevFailed && (
+                Boolean(prevRow.passed || prevRow.kind === 'passed' || prevRow.text === '[PASS]')
+                || prevRow.kind === 'stopped'
+                || prevRow.text === '[Stopped]'
+              ))
+              const prevIsBot = Boolean(prevRow && prevRow.from !== 'user' && prevRow.from !== 'system' && prevRow.kind !== 'notice' && !prevEvent && !prevFailed)
+              const withinGroupWindow = Boolean(
+                prevIsBot
+                && !isFailed
+                && prevRow.from === row.from
+                && !row.lateReply
+                && !prevRow.lateReply
+                && Number.isFinite(row.ts)
+                && Number.isFinite(prevRow.ts)
+                && row.ts >= prevRow.ts
+                && row.ts - prevRow.ts <= MESSAGE_GROUP_WINDOW_MS,
+              )
               return <li
                 key={row.seq ?? `row-${idx}`}
                 className="omx-room-msg"
                 data-role="bot"
                 data-seq={row.seq}
+                data-grouped={withinGroupWindow ? 'true' : undefined}
                 data-latest={idx === lastBotIdx ? 'true' : undefined}
               >
                 <div className="omx-room-msg-head">
@@ -1071,31 +1441,118 @@ export function GroupChatView({
                 </div>
                 {row.text ? (
                   <div className="omx-room-msg-actions" data-align="start">
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      staticScale
+                      className="omx-room-reply-btn"
+                      data-omx-reply-target={senderLabel}
+                      leadingIcon={<ReplyGlyph />}
+                      disabled={readOnly}
+                      onClick={() => handleReplyToMember(memberObj?.name ?? senderLabel)}
+                    >
+                      {t('roomReplyAction')}
+                    </Button>
                     <RoomCopyButton text={row.text} t={t} />
                   </div>
                 ) : null}
               </li>
             })}
           </ol>}
+
+          {activeSpeakers.length > 0 && (
+            <div className="omx-room-live-speaker" role="status">
+              <span className="omx-room-live-speaker-info">
+                <span className="omx-room-live-dot" aria-hidden="true" />
+                <span>{t('roomLiveSpeakerRunning', { names: activeSpeakerNames || t('workingBadge') })}</span>
+              </span>
+              <span className="omx-room-live-speaker-actions">
+                {activeSpeakers.map(speaker => {
+                  const speakerName = botById.get(speaker.botId)?.name ?? speaker.botId
+                  const label = activeSpeakers.length > 1 ? `${t('stopMember')} ${speakerName}` : t('stopMember')
+                  return (
+                    <Button
+                      key={speaker.botId}
+                      size="xs"
+                      variant="ghost"
+                      aria-label={t('stopMemberAria', { name: speakerName })}
+                      disabled={readOnly || busyKey !== undefined}
+                      loading={busyKey === `stop:${speaker.botId}`}
+                      onClick={() => void runGuarded(`stop:${speaker.botId}`, () => botsClient.stopGroup(room.id, { botId: speaker.botId }))}
+                    >
+                      {label}
+                    </Button>
+                  )
+                })}
+              </span>
+            </div>
+          )}
+          {inNativeScroll && showJumpLatest && (
+            <Button
+              size="xs"
+              variant="secondary"
+              className="omx-room-jump-latest-sticky"
+              leadingIcon={<IconChevronDownOutlineRegular size={12} aria-hidden="true" />}
+              onClick={handleJumpToLatest}
+            >
+              {t('roomJumpToLatest')}
+            </Button>
+          )}
         </>
 
-        if (useNativeHost && roomSessionRef && roomSessionRef.sessionId === relaySessionId) {
+        if (inNativeScroll) {
           return (
-            <div ref={conversationHostRef} className="omx-room-conversation">
-              <RoomTranscriptContext.Provider value={{ scrollContent, isEmpty: isRoomEmpty }}>
-                <SessionProvider session={roomSessionRef}>
-                  {renderSlot('omnimux-bots.room.conversation', {})}
-                </SessionProvider>
-              </RoomTranscriptContext.Provider>
+            <div className="omx-room-scroll-wrap">
+              <div ref={conversationHostRef} className="omx-room-conversation">
+                <RoomTranscriptContext.Provider value={{ scrollContent, isEmpty: isRoomEmpty }}>
+                  <SessionProvider session={roomSessionRef}>
+                    {renderSlot('omnimux-bots.room.conversation', {})}
+                  </SessionProvider>
+                </RoomTranscriptContext.Provider>
+              </div>
             </div>
           )
         }
 
         if (useNativeHost) {
           return <>
-            <div ref={scrollRef} className="omx-room-scroll">
-              {scrollContent}
+            <div className="omx-room-scroll-wrap">
+              <div ref={scrollRef} className="omx-room-scroll">
+                {scrollContent}
+              </div>
+              {showJumpLatest && (
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  className="omx-room-jump-latest"
+                  leadingIcon={<IconChevronDownOutlineRegular size={12} aria-hidden="true" />}
+                  onClick={handleJumpToLatest}
+                >
+                  {t('roomJumpToLatest')}
+                </Button>
+              )}
             </div>
+            {(roomApprovals.length > 0 || roomPaused.length > 0) && (
+              <div className="omx-room-composer-shell">
+                <GroupApprovalDock
+                  t={t}
+                  roomId={room.id}
+                  roomApprovals={roomApprovals}
+                  roomPaused={roomPaused}
+                  botById={botById}
+                  readOnly={readOnly}
+                  busyKey={busyKey}
+                  runGuarded={runGuarded}
+                  botsClient={botsClient}
+                  rejectingApprovalId={rejectingApprovalId}
+                  setRejectingApprovalId={setRejectingApprovalId}
+                  rejectTriggerRefs={rejectTriggerRefs}
+                  activeLang={activeLang}
+                  mountedRef={mountedRef}
+                  roomIdRef={roomIdRef}
+                />
+              </div>
+            )}
             <div className="omx-room-composer-connecting" role="status">
               <span className="omx-bot-caption">
                 {readOnly ? t('readOnlyWindowHint') : connectionFailed ? t('roomComposerFailed') : t('roomComposerUnavailable')}
@@ -1110,11 +1567,41 @@ export function GroupChatView({
         }
 
         return <>
-          <div ref={scrollRef} className="omx-room-scroll">
-            {scrollContent}
+          <div className="omx-room-scroll-wrap">
+            <div ref={scrollRef} className="omx-room-scroll">
+              {scrollContent}
+            </div>
+            {showJumpLatest && (
+              <Button
+                size="xs"
+                variant="secondary"
+                className="omx-room-jump-latest"
+                leadingIcon={<IconChevronDownOutlineRegular size={12} aria-hidden="true" />}
+                onClick={handleJumpToLatest}
+              >
+                {t('roomJumpToLatest')}
+              </Button>
+            )}
           </div>
 
           <div className="omx-room-composer-shell">
+            <GroupApprovalDock
+              t={t}
+              roomId={room.id}
+              roomApprovals={roomApprovals}
+              roomPaused={roomPaused}
+              botById={botById}
+              readOnly={readOnly}
+              busyKey={busyKey}
+              runGuarded={runGuarded}
+              botsClient={botsClient}
+              rejectingApprovalId={rejectingApprovalId}
+              setRejectingApprovalId={setRejectingApprovalId}
+              rejectTriggerRefs={rejectTriggerRefs}
+              activeLang={activeLang}
+              mountedRef={mountedRef}
+              roomIdRef={roomIdRef}
+            />
             {sendFailure && <RoomSendRecovery
               key={sendFailure.requestId}
               failure={sendFailure}
@@ -1125,6 +1612,7 @@ export function GroupChatView({
               onDismiss={() => botsClient.dismissRoomSendFailure(room.id, sendFailure.requestId)}
             />}
             <MentionInput
+              inputRef={mentionInputRef}
               value={draft}
               onChange={value => botsClient?.setRoomDraft?.(room.id, value)}
               onSend={() => void handleSend()}
@@ -1137,6 +1625,18 @@ export function GroupChatView({
               running={activeSpeakers.length > 0}
               readOnly={readOnly}
               placeholder={t('groupInputPlaceholder')}
+              leadingExtra={
+                <GroupReplyPicker
+                  key={room.id}
+                  value={draft}
+                  members={memberBots}
+                  replyMode={room.mode ?? 'everyone'}
+                  adminId={room.admin}
+                  readOnly={readOnly}
+                  t={t}
+                  onSelectTarget={handleReplyToMember}
+                />
+              }
               t={t}
             />
           </div>
