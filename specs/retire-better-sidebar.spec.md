@@ -53,6 +53,13 @@ OmniMux (`app/dsh-desktop-next`, DSH `0.3.0-rc.5`) already runs on DSH's native 
 - 原回归：`plugins/plugins/omnimux/src/client/workbench.test.js`
 - 覆盖边界：已有 `workbench.test.js` 覆盖旧 `betterSidebar` 路径标题兜底与焦点/分栏回归（本次同步新增 `plugins/plugins/omnimux/src/client/workbench/native-dual-stack.test.js` 与 `plugins/packages/client-shared/test/native-tab-registry.test.mjs` 覆盖上述原生路径离线契约）；真实 DSH 宿主 React seat 挂载时机与 `useLayoutEffect` 兄弟节点顺序需在 Phase 2A–4 的隔离桌面 Dev 实测中复核。
 
+### 原生 seat 挂载瞬态竞态退避重试（Phase 2A 评审修复）
+
+- 输入范围：`activateProjectCanvas` 在 `sidebarRight.mounted.getSnapshot()` 已等于目标 `sessionId` 但 `sidebarRight.openTab` 仍抛出 `/no session surface is mounted/i` 的瞬态窗口，以及主会话从 `sess-current` 切向 `sess-project` 的对齐时序。
+- 性质：主会话切换必须先于原生 `openTab`；`mounted === sessionId` 遇 seat 未挂载错误时必须异步退避（`min(50ms, seatTimeoutMs)`）后再重试一次，避免同 tick 空转且在二次失败后尽快显式返回 `false` 供页面展示错误横幅。
+- 原回归：`plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.test.mjs`
+- 覆盖边界：`projectCanvas.test.mjs` 与 `projectLibraryPage.apps.test.mjs` 共同覆盖会话切换顺序（`openSession:sess-project` 先于 `openTab`）、30ms 异步挂载对齐后重试 1 次成功、二次失败快速返回 `false` 与错误横幅展示（78/78 通过）；真实 Electron React seat 挂载耗时需在 Phase 4 隔离桌面 Dev 实测复核。
+
 ## 旧标准变更
 
 Phase 2A 将 `omnimux-assets`、`omnimux-clip`、`omnimux-viewer`、`omnimux-workflow` 迁移至原生 `ui-sidebar-right`（`ctx.sidebarRight` / `ctx.sidebarRightTabs` + `registerNativeWorkbenchTab`），下列既有用例因目标契约从旧 `betterSidebar` 切至原生服务而改名或更新 mock/断言：
@@ -60,7 +67,7 @@ Phase 2A 将 `omnimux-assets`、`omnimux-clip`、`omnimux-viewer`、`omnimux-wor
 - `plugins/plugins/omnimux-assets/src/client/workbench-seat.test.js` :: `client apply mounts the sidebar with a null product stage and registers tab`
   - 原断言：校验 `apply(ctx)` 通过 `betterSidebar.registerTab` 注册素材工作台页签。
   - 变更理由：Phase 2A 改为 `ctx.inject(['sidebarRight', 'sidebarRightTabs', 'slots'])` + `registerNativeWorkbenchTab`。
-  - 新期望证据：同名或迁移后用例断言原生 `sidebarRightTabs.register` 与 `sidebar.right.pane.tab` / `.title` slot 注册及卸载行为。
+  - 新期望证据：静态源码契约校验 `index.js` 包含 `mountSidebarEntry(null, t, ctx.locale)`、`id: ASSETS_TAB_ID`、`registerAssetsTab`、`registerNativeWorkbenchTab`，且不含 `betterSidebar` 与 `slots.inject('shell.overlay'`；实际原生 slot 注册与卸载由 `client-shared/test/native-tab-registry.test.mjs` 与 `verify-sidebar-title-i18n.mjs` 覆盖。
 - `plugins/plugins/omnimux-clip/src/client/session-isolation.test.js` :: `Studio registration & OpenReel App source contracts enforce multi-tab isolation and cut global autosave`
   - 原断言：源码契约匹配旧 `betterSidebar` 的 `createTab:`/`nextTabId`。
   - 变更理由：Phase 2A 移除旧 `createTab`/`nextTabId`，统一走 `registerNativeWorkbenchTab` 与 `dedupeKey`。
@@ -126,9 +133,9 @@ Phase 2A 将 `omnimux-assets`、`omnimux-clip`、`omnimux-viewer`、`omnimux-wor
   - 变更理由：原生 `ui-sidebar-right` 动态 meta 改走 `window.__omnimuxWorkbench.updateTab` overlay。
   - 新期望证据：断言 `activateProjectCanvas` 通过原生 `sidebarRight.openTab` 与 overlay 穿透更新 meta。
 - `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.test.mjs` :: `activateProjectCanvas closes official details, drops seed Files, opens canvas`
-  - 原断言：基于旧 `betterSidebar` mock 验证关 details 与清 seed。
-  - 变更理由：切换为原生 `sidebarRight` / `openTabs` mock。
-  - 新期望证据：断言原生打开画布页签、关闭 details 与清理 seed Files 行为。
+  - 原断言：基于旧 `betterSidebar` mock 验证关 details、清 seed Files 与打开画布。
+  - 变更理由：切换为原生 `sidebarRight` / `openTabs` mock；原生 `ui-sidebar-right` 不再在 `activateProjectCanvas` 内手动删除 seed Files。
+  - 新期望证据：更名为 `activateProjectCanvas closes official details and opens native canvas`，断言 `layout.closeDetails()` 与原生 `openTab`（含 `CANVAS_SENTINEL_PATH` 与 `scope.sessionId`）。
 - `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.test.mjs` :: `activateProjectCanvas switches the main session before opening the canvas tab`
   - 原断言：基于旧 `betterSidebar` mock 验证切会话顺序。
   - 变更理由：切换为原生 `sidebarRight` mock。
@@ -195,12 +202,12 @@ Phase 2A 将 `omnimux-assets`、`omnimux-clip`、`omnimux-viewer`、`omnimux-wor
   - 新期望证据：断言 `window.__omnimuxOpenAppTab` 委托至原生 `openAppTab`。
 - `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.test.mjs` :: `没有 sidebarRight 服务时保持原有同步 openTab 行为`
   - 原断言：在无 `sidebarRight` 时回落调用旧 `betterSidebar.openTab`。
-  - 变更理由：Phase 2A 移除旧 `betterSidebar` 回退，无原生 `sidebarRight` 时显式返回 `false`。
-  - 新期望证据：断言缺原生 `sidebarRight` 时安全返回 `false` 不抛错。
+  - 变更理由：Phase 2A 移除旧 `betterSidebar` 回退；本用例验证的是原生 `sidebarRight` 缺少 `mounted` 读面时的同步调用路径。
+  - 新期望证据：更名为 `没有 mounted 读面时保持原有同步 openTab 行为`，断言缺 `mounted` 时直接同步调用 `sidebarRight.openTab` 并返回 `true`。
 - `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.test.mjs` :: `首次 openTab 被「右栏没有挂载会话」拒绝时，等 seat 挂载后重试并成功`
   - 原断言：基于旧 `betterSidebar` 配合 `sidebarRight.mounted` 验证重试。
-  - 变更理由：直接针对原生 `sidebarRight.openTab` 与 `mounted` 验证重试。
-  - 新期望证据：断言首调抛 `no session surface is mounted` 后等待 seat 挂载重试成功。
+  - 变更理由：直接针对原生 `sidebarRight.openTab` 与 `mounted` 验证重试，并在 `mounted === sessionId` 仍遇 `no session surface is mounted` 时加入退避等待。
+  - 新期望证据：mock 初始为 `sess-other` 并在 30ms 后切至 `sess-target`；断言异步等待对齐与退避后恰好重试 1 次（总尝试 2 次）且耗时 >= 30ms。
 - `plugins/plugins/omnimux-workflow/src/client/projects/projectCanvasAlignment.test.mjs` :: `侧栏服务换绑/卸载时解绑补位监听，之后不再写 meta`
   - 原断言：基于旧 `betterSidebar` 绑定/卸载语义。
   - 变更理由：切换为原生 `bindNativeSidebar` 换绑与卸载语义。
@@ -209,6 +216,10 @@ Phase 2A 将 `omnimux-assets`、`omnimux-clip`、`omnimux-viewer`、`omnimux-wor
   - 原断言：基于旧 `betterSidebar` 补位逻辑。
   - 变更理由：切换为原生 `sidebarRight.mounted` / `openTab` 与 overlay。
   - 新期望证据：断言超时窗口内零写入，目标会话挂载后补开原生页签并写入 meta 随即解绑。
+- `plugins/plugins/omnimux-workflow/src/client/projects/projectLibraryPage.apps.test.mjs` :: `点创作页卡片：画布被宿主拒绝时页面给出可见错误（Issue #3928）`
+  - 原断言：点击卡片后仅等待 `setTimeout(resolve, 0)` 即断言错误横幅出现（依赖旧逻辑同 tick 重试）。
+  - 变更理由：Phase 2A 在 `mounted === sessionId` 仍遇 `no session surface is mounted` 时加入 50ms 退避后再重试一次，避免与 React seat 挂载时序竞态。
+  - 新期望证据：点击卡片后等待 100ms，断言错误横幅出现且包含「无法打开创作画布」。
 - `plugins/plugins/omnimux-workflow/src/client/projects/projectLibraryPage.apps.test.mjs` :: `旧记录没有 projectId 时按 workspaceId 反查所属项目并落到同一个会话`
   - 原断言：mock 旧 `betterSidebar` 并通过 `sidebar.getSnapshot` 读取会话。
   - 变更理由：切换为原生 `sidebarRight` mock（含 `mounted`/`openTabs`）。

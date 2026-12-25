@@ -721,7 +721,7 @@ test('点创作页卡片：画布被宿主拒绝时页面给出可见错误（Is
     await page.act(async () => { folderOpen.click() })
     await page.act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0) }) })
     await page.act(async () => { page.container.querySelector('.omnimux-page-card').click() })
-    await page.act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0) }) })
+    await page.act(async () => { await new Promise((resolve) => { setTimeout(resolve, 100) }) })
 
     const banner = page.container.querySelector('.omnimux-workflow-library-error')
     assert.ok(banner, '画布没打开必须出现页面错误横幅')

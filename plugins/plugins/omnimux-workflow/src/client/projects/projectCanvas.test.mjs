@@ -328,8 +328,13 @@ describe('projectCanvas isolation', () => {
   it('activateProjectCanvas switches the main session before opening the canvas tab', async () => {
     const order = []
     const opened = []
+    let currentSessionId = 'sess-current'
+    const listeners = new Set()
     const sidebarRight = {
-      mounted: { getSnapshot: () => 'sess-project', subscribe: () => () => {} },
+      mounted: {
+        getSnapshot: () => currentSessionId,
+        subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+      },
       active: () => undefined,
       isExpanded: () => true,
       openTab(kind, opts) { order.push('openTab'); opened.push({ kind, opts }) },
@@ -337,12 +342,18 @@ describe('projectCanvas isolation', () => {
     const ok = await activateProjectCanvas({
       sidebarRight,
       sidebarRightTabs: { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) },
-      sessionNavigation: { openSession: (id) => order.push(`openSession:${id}`) },
+      sessionNavigation: {
+        openSession: (id) => {
+          order.push(`openSession:${id}`)
+          currentSessionId = id
+          for (const fn of [...listeners]) fn()
+        },
+      },
       t: (key) => key,
-    }, { sessionId: 'sess-project', cwd: '/tmp/ws', timeoutMs: 0, alignmentTimeoutMs: 0 })
+    }, { sessionId: 'sess-project', cwd: '/tmp/ws', timeoutMs: 0, alignmentTimeoutMs: 500 })
 
     assert.equal(ok, true)
-    assert.equal(order[0], 'openTab')
+    assert.deepEqual(order.slice(0, 2), ['openSession:sess-project', 'openTab'])
     assert.equal(opened[0].opts.params.scope.sessionId, 'sess-project')
   })
 
@@ -1134,9 +1145,10 @@ describe('P0 画布打开：右栏 seat 挂载后才允许 openTab（Issue #3928
   }
 
   it('首次 openTab 被「右栏没有挂载会话」拒绝时，等 seat 挂载后重试并成功', async () => {
-    const mounted = createMountedStore('sess-target')
+    const mounted = createMountedStore('sess-other')
     const opened = []
     let attempts = 0
+    const started = Date.now()
     const sidebarRight = {
       mounted,
       isExpanded: () => true,
@@ -1153,12 +1165,17 @@ describe('P0 画布打开：右栏 seat 挂载后才允许 openTab（Issue #3928
       sessionNavigation: { openSession() {} },
       t: (key) => key,
     }
-    const ok = await activateProjectCanvas(ctx, { sessionId: 'sess-target', timeoutMs: 0, alignmentTimeoutMs: 0, seatTimeoutMs: 1000 })
-
-    assert.equal(ok, true, 'seat 挂载后重试必须成功')
-    assert.equal(attempts, 2, '必须恰好重试一次')
-    assert.equal(opened.length, 1)
-    assert.equal(opened[0].opts.params.scope.sessionId, 'sess-target')
+    const timer = setTimeout(() => mounted.set('sess-target'), 30)
+    try {
+      const ok = await activateProjectCanvas(ctx, { sessionId: 'sess-target', timeoutMs: 0, alignmentTimeoutMs: 1000, seatTimeoutMs: 1000 })
+      assert.equal(ok, true, 'seat 挂载后重试必须成功')
+      assert.equal(attempts, 2, '必须恰好重试一次')
+      assert.ok(Date.now() - started >= 30, '必须异步等待 mounted 对齐与 seat 退避重试')
+      assert.equal(opened.length, 1)
+      assert.equal(opened[0].opts.params.scope.sessionId, 'sess-target')
+    } finally {
+      clearTimeout(timer)
+    }
   })
 
   it('两次都被拒绝时返回 false，不把宿主异常抛给点击调用方', async () => {

@@ -917,7 +917,16 @@ export async function activateProjectCanvas(ctx, opts = {}) {
     if (!attempt.ok && sessionId) {
       const msg = attempt.error instanceof Error ? attempt.error.message : String(attempt.error ?? '')
       if (/no session surface is mounted/i.test(msg)) {
-        const seated = await waitForMountedSession({ sidebarRight }, sessionId, opts.seatTimeoutMs ?? 2500)
+        const seatTimeoutMs = opts.seatTimeoutMs ?? 2500
+        let seated = false
+        if (mountedSessionOf({ sidebarRight }).sessionId === sessionId) {
+          if (seatTimeoutMs > 0) {
+            await waitMs(Math.min(50, seatTimeoutMs))
+            seated = true
+          }
+        } else {
+          seated = await waitForMountedSession({ sidebarRight }, sessionId, seatTimeoutMs)
+        }
         if (seated) attempt = openCanvasTab(sidebarRight, CANVAS_TAB_ID, params)
       }
     }
