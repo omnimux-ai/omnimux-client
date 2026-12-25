@@ -693,6 +693,7 @@ export function GroupChatView({
   }, [rooms, activeRoomId])
 
   const [rows, setRows] = useState([])
+  const [rowsRoomId, setRowsRoomId] = useState(null)
   const [hasMore, setHasMore] = useState(false)
   const [loadingRows, setLoadingRows] = useState(false)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
@@ -747,6 +748,7 @@ export function GroupChatView({
     setRejectingApprovalId(null)
     if (!targetRoomId) {
       setRows([])
+      setRowsRoomId(null)
       setHasMore(false)
       setLoadingRows(false)
       return undefined
@@ -754,6 +756,7 @@ export function GroupChatView({
 
     const fallbackRows = Array.isArray(room?.log) ? room.log : []
     setRows(fallbackRows)
+    setRowsRoomId(fallbackRows.length > 0 ? targetRoomId : null)
     setHasMore(false)
 
     if (typeof botsClient?.readRoomRows !== 'function') return undefined
@@ -764,6 +767,7 @@ export function GroupChatView({
       if (cancelled || roomIdRef.current !== targetRoomId) return
       if (Array.isArray(page?.rows)) {
         setRows(prev => mergeRows(page.rows, prev))
+        setRowsRoomId(targetRoomId)
       }
       setHasMore(Boolean(page?.hasMore))
     }).catch(cause => {
@@ -786,6 +790,7 @@ export function GroupChatView({
       if (!ev || ev.roomId !== targetRoomId) return
       if (ev.type === 'room-row' && ev.row) {
         setRows(prev => mergeRows(prev, [ev.row]))
+        setRowsRoomId(targetRoomId)
       }
     })
   }, [room?.id, botsClient])
@@ -954,15 +959,29 @@ export function GroupChatView({
     return () => el.removeEventListener('scroll', syncJump)
   }, [rows.length, roomSessionRef, room?.id])
 
+  const activeSpeakers = room ? activeSpeakersForRoom(snapshot, room.id) : []
+  const initialScrolledRef = useRef({ roomId: null, el: null })
+
+  useEffect(() => {
+    initialScrolledRef.current = { roomId: null, el: null }
+  }, [room?.id])
+
   useEffect(() => {
     const el = conversationHostRef.current?.querySelector?.('[data-conversation-scroll]') ?? scrollRef.current
     if (!el) return
+    const alreadyScrolled = initialScrolledRef.current.roomId === room?.id && initialScrolledRef.current.el === el
+    if (rowsRoomId === room?.id && rows.length > 0 && !alreadyScrolled) {
+      el.scrollTop = el.scrollHeight
+      setShowJumpLatest(false)
+      initialScrolledRef.current = { roomId: room?.id, el }
+      return
+    }
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120
     if (nearBottom) {
       el.scrollTop = el.scrollHeight
       setShowJumpLatest(false)
     }
-  }, [rows.length, roomSessionRef, room?.id])
+  }, [rows.length, rowsRoomId, activeSpeakers.length, roomSessionRef, room?.id])
 
   const botById = useMemo(() => new Map(bots.map(b => [b.id, b])), [bots])
   const memberBots = useMemo(
@@ -1000,7 +1019,6 @@ export function GroupChatView({
     </div>
   }
 
-  const activeSpeakers = activeSpeakersForRoom(snapshot, room.id)
   const activeSpeakerIds = new Set(activeSpeakers.map(s => s.botId))
   const roomPaused = pausedWorksForRoom(snapshot, room.id)
   const roomDelegations = delegationsForRoom(snapshot, room.id)
@@ -1105,6 +1123,8 @@ export function GroupChatView({
     .filter(Boolean)
     .join(', ')
 
+  const inNativeHeaderScroll = Boolean(useNativeHost && roomSessionRef && roomSessionRef.sessionId === relaySessionId)
+
   return <div className="omx-room-stage" data-panel-id="omnimux-bots:room">
     <div className="omx-room-main">
       <header className="omx-room-header">
@@ -1126,7 +1146,7 @@ export function GroupChatView({
             </Button>}
           </div>
           <div className="omx-room-header-actions">
-            {activeSpeakers.length > 0 && <Button
+            {!inNativeHeaderScroll && activeSpeakers.length > 0 && <Button
               size="xs"
               variant="danger"
               leadingIcon={<IconStopFillRegular size={11} />}

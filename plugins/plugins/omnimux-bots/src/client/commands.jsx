@@ -97,6 +97,20 @@ export function CommandError({ t, code, details, dismiss }) {
   return code ? <Toast text={t(errorKey(code, details))} onDone={dismiss} /> : null
 }
 
+function ModalInlineError({ t, code, details, dismiss }) {
+  if (!code) return null
+  return (
+    <div className="omx-task-error omx-modal-inline-error" role="alert">
+      <span className="omx-modal-inline-error-text">{t(errorKey(code, details))}</span>
+      {typeof dismiss === 'function' && (
+        <Button size="xs" variant="ghost" staticScale onClick={dismiss}>
+          {t('dismiss')}
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function normalizeWorkspaces(workspaces = []) {
   return workspaces
     .map(item => {
@@ -719,7 +733,7 @@ export function BotFormModal({
         </div>}
       </div>
 
-      <CommandError t={t} code={error} details={errorDetails} dismiss={dismissError} />
+      <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
     </form>
   </ModalDialog>
 }
@@ -727,12 +741,11 @@ export function BotFormModal({
 export function DeleteBotConfirmModal({ open, bot, run, t, onClose, onDeleted }) {
   const { busy, error, errorDetails, dismissError, submit } = useBotCommand(run)
   if (!bot) return null
-  return <>
+  return (
     <ConfirmModal
       open={open}
       onClose={onClose}
       title={t('deleteBotTitle', { name: bot.name })}
-      message={bot.private ? t('deletePrivateBotConfirm') : t('deleteBotConfirm')}
       confirmLabel={t('deleteBot')}
       cancelLabel={t('cancel')}
       confirmVariant="danger"
@@ -740,9 +753,11 @@ export function DeleteBotConfirmModal({ open, bot, run, t, onClose, onDeleted })
       onConfirm={() => {
         void submit({ action: 'deleteBot', botId: bot.id }, result => onDeleted?.(result))
       }}
-    />
-    <CommandError t={t} code={error} details={errorDetails} dismiss={dismissError} />
-  </>
+    >
+      <p className="omx-confirm-message">{bot.private ? t('deletePrivateBotConfirm') : t('deleteBotConfirm')}</p>
+      <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
+    </ConfirmModal>
+  )
 }
 
 export function SectionFormModal({ open = true, mode = 'create', section, run, t, onClose, onSaved }) {
@@ -804,7 +819,7 @@ export function SectionFormModal({ open = true, mode = 'create', section, run, t
           ))}
         </div>
       </div>
-      <CommandError t={t} code={error} details={errorDetails} dismiss={dismissError} />
+      <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
     </form>
   </ModalDialog>
 }
@@ -860,7 +875,7 @@ export function CreateDialog({ target, t, hasAnyBot = false, bots = [], rooms = 
         <span className="omx-bot-field-label">{t('brief')}</span>
         <textarea value={brief} maxLength={6000} disabled={busy} onChange={event => setBrief(event.target.value)} />
       </label>
-      <CommandError t={t} code={error} details={errorDetails} dismiss={dismissError} />
+      <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
     </form>
   </ModalDialog>
 }
@@ -874,6 +889,22 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
   const [totalLength, setTotalLength] = useState(0)
   const [hasMore, setHasMore] = useState(false)
   const [status, setStatus] = useState(task?.status)
+  const [reloadTick, setReloadTick] = useState(0)
+  const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (task?.status) setStatus(task.status)
+  }, [task?.status])
 
   useEffect(() => {
     if (!open || !task?.id || typeof readTaskReport !== 'function') return
@@ -884,7 +915,7 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
     setContent('')
     setTotalLength(0)
     setHasMore(false)
-    setStatus(task.status)
+    setCopied(false)
     readTaskReport(task.id, { botId, offset: 0, limit: 8000 }).then(page => {
       if (cancelled || !page) return
       setContent(String(page.content ?? ''))
@@ -900,7 +931,22 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
       if (!cancelled) setLoading(false)
     })
     return () => { cancelled = true }
-  }, [open, task?.id, task?.status, botId, readTaskReport])
+  }, [open, task?.id, botId, readTaskReport, reloadTick])
+
+  async function handleCopyReport() {
+    if (!content || typeof navigator === 'undefined' || !navigator?.clipboard?.writeText) return
+    try {
+      await navigator.clipboard.writeText(content)
+      if (!mountedRef.current) return
+      setCopied(true)
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopied(false)
+      }, 1500)
+    } catch (err) {
+      console.debug?.('omnimux-bots: report copy failed', err?.message)
+    }
+  }
 
   async function handleLoadMore() {
     if (!task?.id || typeof readTaskReport !== 'function' || loadingMore) return
@@ -941,14 +987,26 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
     </div>}
   >
     <div className="omx-report-body">
-      <div className="omx-task-meta">
+      <div className="omx-task-meta omx-report-meta">
         {statusKey && <Badge size="sm" variant={badgeVariant}>{t(statusKey)}</Badge>}
         {totalLength > 0 && <span className="omx-bot-caption">
           {t('reportTruncatedHint', { loaded: content.length, total: totalLength })}
         </span>}
+        {!loading && !errorCode && content && (
+          <Button size="xs" variant="ghost" staticScale onClick={() => void handleCopyReport()}>
+            {t(copied ? 'copied' : 'copy')}
+          </Button>
+        )}
       </div>
       {loading && <p className="omx-bot-caption" role="status">{t('reportLoading')}</p>}
-      {errorCode && <p className="omx-task-error" role="alert">{t(errorKey(errorCode, errorDetails))}</p>}
+      {errorCode && (
+        <div className="omx-task-error omx-modal-inline-error" role="alert">
+          <span className="omx-modal-inline-error-text">{t(errorKey(errorCode, errorDetails))}</span>
+          <Button size="xs" variant="ghost" staticScale onClick={() => setReloadTick(n => n + 1)}>
+            {t('retry')}
+          </Button>
+        </div>
+      )}
       {!loading && !errorCode && <pre className="omx-report-pre">{content}</pre>}
     </div>
   </ModalDialog>
@@ -1251,7 +1309,7 @@ export function GroupFormModal({
         />
       </div>
 
-      <CommandError t={t} code={error} details={errorDetails} dismiss={dismissError} />
+      <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
     </form>
   </ModalDialog>
 }
@@ -1259,12 +1317,11 @@ export function GroupFormModal({
 export function DeleteGroupConfirmModal({ open, room, deleteGroup, t, onClose, onDeleted }) {
   const { busy, error, errorDetails, dismissError, submit } = useBotCommand(() => deleteGroup(room.id))
   if (!room) return null
-  return <>
+  return (
     <ConfirmModal
       open={open}
       onClose={onClose}
       title={t('deleteGroupTitle', { name: room.name })}
-      message={t('deleteGroupConfirm')}
       confirmLabel={t('deleteGroup')}
       cancelLabel={t('cancel')}
       confirmVariant="danger"
@@ -1272,7 +1329,9 @@ export function DeleteGroupConfirmModal({ open, room, deleteGroup, t, onClose, o
       onConfirm={() => {
         void submit(undefined, result => onDeleted?.(result))
       }}
-    />
-    <CommandError t={t} code={error} details={errorDetails} dismiss={dismissError} />
-  </>
+    >
+      <p className="omx-confirm-message">{t('deleteGroupConfirm')}</p>
+      <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
+    </ConfirmModal>
+  )
 }

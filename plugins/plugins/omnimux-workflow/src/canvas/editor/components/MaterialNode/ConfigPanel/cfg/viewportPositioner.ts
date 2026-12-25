@@ -12,7 +12,7 @@
  * 自 videoParams 原样迁入 cfg/，视频 / 图像 / 音频浮层共用。
  */
 
-import type { PopoverPlacement, PopoverPosition, RectLike, ViewportSize } from './types.ts';
+import type { PopoverHorizontalAlign, PopoverPlacement, PopoverPosition, RectLike, ViewportSize } from './types.ts';
 
 export const PANEL_WIDTH = 396;
 export const PANEL_DEFAULT_MAX_HEIGHT = 580;
@@ -34,12 +34,14 @@ export function resolvePanelWidth(viewportWidth: number, preferredWidth: number 
  * @param triggerRect 触发器元素在视口中的外接矩形 (getBoundingClientRect)
  * @param viewport 视口尺寸 (window.innerWidth / window.innerHeight)
  * @param preferredWidth 浮层目标 border-box 宽度，参与视口夹紧和边缘避让
+ * @param align 水平对齐方式：'start' 左边缘对齐（默认），'center' 相对触发器水平居中
  * @returns PopoverPosition 包含 placement、坐标与弹性限高
  */
 export function calculatePopoverPosition(
   triggerRect: RectLike | DOMRect,
   viewport: ViewportSize | { width: number; height: number },
   preferredWidth: number = PANEL_WIDTH,
+  align: PopoverHorizontalAlign = 'start',
 ): PopoverPosition {
   const vWidth = viewport?.width ?? 0;
   const vHeight = viewport?.height ?? 0;
@@ -70,7 +72,12 @@ export function calculatePopoverPosition(
 
   // 3. 按真实渲染宽度避让，定位后不再单独缩窄浮层。
   const width = resolvePanelWidth(vWidth, preferredWidth);
-  let left = triggerRect.left;
+  const triggerWidth = Number.isFinite(triggerRect.width) && triggerRect.width > 0
+    ? triggerRect.width
+    : Math.max(0, (triggerRect.right ?? triggerRect.left) - triggerRect.left);
+  let left = align === 'center'
+    ? triggerRect.left + triggerWidth / 2 - width / 2
+    : triggerRect.left;
 
   // 靠右边缘溢出防御：向左推移
   if (left + width > vWidth - VIEWPORT_PADDING) {

@@ -13,6 +13,7 @@ export type {
   CfgSummarySlot,
   CfgSummarySlotId,
   CfgSummaryVisibleState,
+  PopoverHorizontalAlign,
   PopoverPlacement,
   PopoverPosition,
   RectLike,

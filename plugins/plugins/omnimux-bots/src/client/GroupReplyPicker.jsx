@@ -218,21 +218,56 @@ export function GroupReplyPicker({
         aria-label={t('replyPickerTitle')}
         style={popoverStyle}
       >
-        <Button
-          size="sm"
-          variant="ghost"
-          staticScale
-          role="option"
-          aria-selected={audience.kind === 'all'}
-          className="omx-reply-picker-option"
-          onClick={() => pick('')}
-        >
-          <span className="omx-reply-picker-option-inner">
-            <IconUsersOutlineRegular size={14} aria-hidden="true" />
-            <span className="omx-reply-picker-option-name">{t('replyPickerAll')}</span>
-            <span className="omx-bot-caption">{t('replyPickerAllHint')}</span>
-          </span>
-        </Button>
+        {replyMode === 'admin' ? (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              staticScale
+              role="option"
+              aria-selected={audience.kind === 'admin-default'}
+              className="omx-reply-picker-option"
+              onClick={() => pick('')}
+            >
+              <span className="omx-reply-picker-option-inner">
+                {adminMember ? <BotAvatar bot={adminMember} size={18} /> : <IconUsersOutlineRegular size={14} aria-hidden="true" />}
+                <span className="omx-reply-picker-option-name">{adminMember?.name ? `@${adminMember.name}` : t('groupAdminBadge')}</span>
+                <span className="omx-bot-caption">{t('replyPickerAdminDefaultHint')}</span>
+              </span>
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              staticScale
+              role="option"
+              aria-selected={audience.kind === 'all'}
+              className="omx-reply-picker-option"
+              onClick={() => pick(allLabel)}
+            >
+              <span className="omx-reply-picker-option-inner">
+                <IconUsersOutlineRegular size={14} aria-hidden="true" />
+                <span className="omx-reply-picker-option-name">{t('replyPickerAll')}</span>
+                <span className="omx-bot-caption">{t('replyPickerAllHint')}</span>
+              </span>
+            </Button>
+          </>
+        ) : (
+          <Button
+            size="sm"
+            variant="ghost"
+            staticScale
+            role="option"
+            aria-selected={audience.kind === 'all'}
+            className="omx-reply-picker-option"
+            onClick={() => pick('')}
+          >
+            <span className="omx-reply-picker-option-inner">
+              <IconUsersOutlineRegular size={14} aria-hidden="true" />
+              <span className="omx-reply-picker-option-name">{t('replyPickerAll')}</span>
+              <span className="omx-bot-caption">{t('replyPickerAllHint')}</span>
+            </span>
+          </Button>
+        )}
         {members.filter(m => m?.name).map(member => {
           const selected = audience.kind === 'members' && audience.targets.some(tItem => tItem.id === member.id)
           return <Button
