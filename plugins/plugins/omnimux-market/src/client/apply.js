@@ -1,3 +1,4 @@
+    import { registerNativeWorkbenchTab } from "@omnimux/client-shared/native-workbench-tab";
     import { SkillShelf, createWorkbenchSidebarEntry, h } from "./boot.js";
     import { ensureCss } from "./css.js";
     import { EN, ZH, lookup } from "./i18n.js";
@@ -224,13 +225,27 @@
       }
 
       if (typeof ctx.inject === "function") {
-        ctx.inject(["betterSidebar"], (inner) => {
-          const sidebar = inner.betterSidebar ?? inner.get?.("betterSidebar");
-          if (!sidebar || typeof sidebar.registerTab !== "function") return;
+        ctx.inject(["sidebarRight", "sidebarRightTabs", "slots"], (inner) => {
+          const sidebarRight = inner.sidebarRight ?? inner.get?.("sidebarRight");
+          const sidebarRightTabs = inner.sidebarRightTabs ?? inner.get?.("sidebarRightTabs");
+          const innerSlots = inner.slots ?? inner.get?.("slots");
+          if (!sidebarRightTabs || typeof sidebarRightTabs.register !== "function" || !innerSlots) return;
           try {
-            window.__omnimuxWorkbench?.bind?.({ betterSidebar: sidebar });
-          } catch {}
-          const registerPlazaTab = () => sidebar.registerTab({
+            window.__omnimuxWorkbench?.bind?.({ sidebarRight, sidebarRightTabs });
+          } catch (error) {
+            console.debug("[omnimux-market] workbench bind unavailable:", error);
+          }
+          let localeService = undefined;
+          try {
+            localeService = typeof ctx.get === "function" ? ctx.get("locale") : undefined;
+          } catch (error) {
+            console.debug("[omnimux-market] lazy locale lookup failed:", error);
+          }
+          const registerPlazaTab = () => registerNativeWorkbenchTab({
+            sidebarRightTabs,
+            slots: innerSlots,
+            locale: localeService,
+          }, {
             id: PLAZA_TAB_ID,
             title: () => lookup("plaza.title") || "Skills & Experts",
             icon: renderPlazaIcon,
@@ -239,8 +254,9 @@
             single: true,
             component: (props) => h(PlazaView, { ...props }),
           });
-          if (typeof ctx.effect === "function") {
-            ctx.effect(() => registerPlazaTab(), "omnimux-market: plaza tab");
+          const registerEffect = typeof inner.effect === "function" ? inner.effect.bind(inner) : (typeof ctx.effect === "function" ? ctx.effect.bind(ctx) : null);
+          if (registerEffect) {
+            registerEffect(() => registerPlazaTab(), "omnimux-market: plaza tab");
           } else {
             registerPlazaTab();
           }

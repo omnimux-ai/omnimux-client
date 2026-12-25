@@ -746,6 +746,9 @@ importers:
         specifier: ^0.1.0
         version: link:../../packages/dsh-ui-kit
     devDependencies:
+      '@omnimux/client-shared':
+        specifier: file:../../packages/client-shared
+        version: link:../../packages/client-shared
       esbuild:
         specifier: ^0.25.0
         version: 0.25.12
@@ -826,6 +829,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: 3.20.1
         version: 3.20.1
+      '@omnimux/client-shared':
+        specifier: file:../../packages/client-shared
+        version: link:../../packages/client-shared
       '@types/node':
         specifier: ^24.3.0
         version: 24.19.2
@@ -876,6 +882,9 @@ importers:
         specifier: ^0.1.0
         version: link:../../packages/dsh-ui-kit
     devDependencies:
+      '@omnimux/client-shared':
+        specifier: file:../../packages/client-shared
+        version: link:../../packages/client-shared
       esbuild:
         specifier: ^0.25.0
         version: 0.25.12
@@ -895,6 +904,9 @@ importers:
         specifier: ^0.1.0
         version: link:../../packages/dsh-ui-kit
     devDependencies:
+      '@omnimux/client-shared':
+        specifier: file:../../packages/client-shared
+        version: link:../../packages/client-shared
       esbuild:
         specifier: ^0.25.0
         version: 0.25.12

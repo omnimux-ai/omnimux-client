@@ -76,19 +76,10 @@ function resolveHeaderBadge(overview, t, bootstrapping) {
   return <Badge variant="neutral">{t('statusStopped')}</Badge>
 }
 
-export function SocialStage({ t, store, visible = true }) {
+export function SocialStage({ t, visible = true }) {
   useEffect(() => {
     injectSocialStyles()
   }, [])
-
-  useEffect(() => {
-    const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
-    if (!wb || typeof wb.attachStore !== 'function' || !store) return undefined
-    wb.attachStore(store)
-    return () => {
-      wb.detachStore?.(store)
-    }
-  }, [store])
 
   const [activeTab, setActiveTab] = useState('accounts')
   const [everOpened, setEverOpened] = useState(visible)

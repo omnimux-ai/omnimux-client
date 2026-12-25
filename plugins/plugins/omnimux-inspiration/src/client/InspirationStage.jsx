@@ -6,24 +6,16 @@ import { injectInspirationStyles } from './styles.js'
 const TAB_ID = 'omnimux-inspiration:library'
 
 /**
- * Inspiration workbench tab component in dsh-better-sidebar.
+ * Inspiration workbench tab component in native ui-sidebar-right.
  * @param {{
  *   t: (key: string) => string,
  *   stage?: { getSnapshot: () => boolean, subscribe: Function, set: Function },
- *   store?: { reduce?: Function, getSnapshot?: Function },
  *   visible?: boolean,
  * }} props
  */
-export function InspirationStage({ t, stage, store, visible = true }) {
+export function InspirationStage({ t, stage, visible = true }) {
   useEffect(() => { injectInspirationStyles() }, [])
   const everOpened = true
-
-  useEffect(() => {
-    const api = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
-    if (!api || typeof api.attachStore !== 'function' || !store) return undefined
-    api.attachStore(store)
-    return () => { api.detachStore?.(store) }
-  }, [store])
 
   const handleClose = () => {
     const api = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined

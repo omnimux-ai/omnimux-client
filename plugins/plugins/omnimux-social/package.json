@@ -64,6 +64,7 @@
     }
   },
   "devDependencies": {
+    "@omnimux/client-shared": "file:../../packages/client-shared",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "esbuild": "^0.25.0"

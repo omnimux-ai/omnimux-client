@@ -94,7 +94,7 @@
         "componentPath": "src/client/sidebar-entry.js"
       },
       {
-        "target": "betterSidebar.registerTab",
+        "target": "sidebarRightTabs.register",
         "componentPath": "src/client/InfluencerStage.jsx"
       }
     ],

@@ -92,6 +92,7 @@
     "react-dom": "^18.2.0 || ^19.3.1"
   },
   "devDependencies": {
+    "@omnimux/client-shared": "file:../../packages/client-shared",
     "@deepseek-ai/cordis": "4.2.1",
     "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5",
     "@deepseek-ai/dsh-scope": "0.3.0-rc.5",

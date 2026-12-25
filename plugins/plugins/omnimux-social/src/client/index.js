@@ -1,4 +1,5 @@
 import { createElement } from 'react'
+import { registerNativeWorkbenchTab } from '@omnimux/client-shared/native-workbench-tab'
 import { NS, en, zh } from './locales.js'
 import { EXPLORE_ITEM_ID, SOCIAL_TAB_ID, mountSidebarEntry, registerMoreMenuEntry } from './sidebar-entry.js'
 import { SocialStage } from './SocialStage.jsx'
@@ -37,9 +38,13 @@ export function apply(ctx) {
 
   ctx.effect(() => mountSidebarEntry(null, t, ctx.locale), 'omnimux-social: sidebar entry')
 
-  const registerSocialTab = (sidebar) => {
-    if (!sidebar || typeof sidebar.registerTab !== 'function') return () => {}
-    return sidebar.registerTab({
+  const registerSocialTab = (sidebarRightTabs, slots) => {
+    if (!sidebarRightTabs || typeof sidebarRightTabs.register !== 'function' || !slots) return () => {}
+    return registerNativeWorkbenchTab({
+      sidebarRightTabs,
+      slots,
+      locale: ctx.locale,
+    }, {
       id: SOCIAL_TAB_ID,
       title: () => {
         const value = t('nav')
@@ -60,13 +65,16 @@ export function apply(ctx) {
   }
 
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['betterSidebar'], (inner) => {
-      const sidebar = inner.betterSidebar ?? inner.get?.('betterSidebar')
-      bindWorkbench({ betterSidebar: sidebar })
-      if (typeof ctx.effect === 'function') {
-        ctx.effect(() => registerSocialTab(sidebar), 'omnimux-social: workbench tab')
+    ctx.inject(['sidebarRight', 'sidebarRightTabs', 'slots'], (inner) => {
+      const sidebarRight = inner.sidebarRight ?? inner.get?.('sidebarRight')
+      const sidebarRightTabs = inner.sidebarRightTabs ?? inner.get?.('sidebarRightTabs')
+      const slots = inner.slots ?? inner.get?.('slots')
+      bindWorkbench({ sidebarRight, sidebarRightTabs })
+      const registerEffect = typeof inner.effect === 'function' ? inner.effect.bind(inner) : (typeof ctx.effect === 'function' ? ctx.effect.bind(ctx) : null)
+      if (registerEffect) {
+        registerEffect(() => registerSocialTab(sidebarRightTabs, slots), 'omnimux-social: workbench tab')
       } else {
-        registerSocialTab(sidebar)
+        registerSocialTab(sidebarRightTabs, slots)
       }
     })
     ctx.inject(['layout', 'sessions'], (inner) => {

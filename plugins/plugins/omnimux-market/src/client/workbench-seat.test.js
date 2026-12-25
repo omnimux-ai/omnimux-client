@@ -119,4 +119,11 @@ describe('market workbench seat (sidebar must not claim overlay)', () => {
     assert.match(picker, /if \(!presetBinding\)\s*\{\s*return null;\s*\}/)
     assert.match(picker, /presetBinding/)
   })
+
+  it('client apply registers plaza tab via native registerNativeWorkbenchTab without betterSidebar', () => {
+    const source = readFileSync(join(here, 'apply.js'), 'utf8')
+    assert.match(source, /registerNativeWorkbenchTab/)
+    assert.match(source, /\['sidebarRight', 'sidebarRightTabs', 'slots'\]|\["sidebarRight", "sidebarRightTabs", "slots"\]/)
+    assert.doesNotMatch(source, /betterSidebar/)
+  })
 })

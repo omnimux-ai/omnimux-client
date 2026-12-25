@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-25T11:07:54.488Z",
+  "updatedAt": "2026-12-25T12:46:33.185Z",
   "topology": {
     "tiers": [
       {
@@ -1450,7 +1450,7 @@
             "componentPath": "src/client/sidebar-entry.js"
           },
           {
-            "target": "betterSidebar.registerTab",
+            "target": "sidebarRightTabs.register",
             "componentPath": "src/client/InfluencerStage.jsx"
           }
         ],
@@ -1546,7 +1546,7 @@
             "componentPath": "src/client/sidebar-entry.js"
           },
           {
-            "target": "betterSidebar.registerTab",
+            "target": "sidebarRightTabs.register",
             "componentPath": "src/client/InspirationStage.jsx"
           },
           {
@@ -2117,7 +2117,7 @@
             "componentPath": "src/client/sidebar-entry.js"
           },
           {
-            "target": "betterSidebar.registerTab",
+            "target": "sidebarRightTabs.register",
             "componentPath": "src/client/SocialStage.jsx"
           }
         ],
@@ -2296,7 +2296,7 @@
             "componentPath": "src/client/sidebar-entry.js"
           },
           {
-            "target": "betterSidebar.registerTab",
+            "target": "sidebarRightTabs.register",
             "componentPath": "src/client/TiktokSelectionStage.jsx"
           }
         ],
