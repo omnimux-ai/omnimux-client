@@ -213,7 +213,7 @@ export async function captureStageContract(root, stage) {
   })).outputFiles[0].text
   const evaluate = (code) => {
     const mod = { exports: {} }
-    win.eval(`(function(module, exports, require) {\n${code}\n})`)(mod, mod.exports, win.require)
+    win.eval(`(function(module, exports, require) {\n${code}\n})`).call(win, mod, mod.exports, win.require)
     return mod.exports
   }
   try {

@@ -101,15 +101,34 @@ export function isCandidateFilePath(value) {
  * @param {string} rawPath
  * @returns {string | null}
  */
+function hasExplicitFileSignature(value) {
+  const lower = value.toLowerCase()
+  const baseName = lower.split(/[\\/]/).pop() ?? ''
+  if (KNOWN_EXACT_FILES.has(baseName)) return true
+  const dotIndex = value.lastIndexOf('.')
+  if (dotIndex > 0 && dotIndex < value.length - 1) {
+    const ext = value.slice(dotIndex + 1).toLowerCase()
+    if (KNOWN_EXTENSIONS.has(ext)) return true
+  }
+  return false
+}
+
 export function normalizeWorkspaceRelativePath(rawPath) {
   if (!rawPath || typeof rawPath !== 'string') return null
   const stripped = rawPath.trim().split(/[?#]/, 1)[0]
   if (!stripped || stripped.length > 300) return null
-  if (CONTROL_CHARS_REGEX.test(stripped) || stripped.includes('\0')) return null
-  if (stripped.includes('://') || URI_SCHEME_REGEX.test(stripped)) return null
-  if (WINDOWS_DRIVE_REGEX.test(stripped)) return null
+  let decoded
+  try {
+    decoded = decodeURIComponent(stripped)
+  } catch {
+    return null
+  }
+  if (!decoded || decoded.length > 300) return null
+  if (CONTROL_CHARS_REGEX.test(decoded) || decoded.includes('\0')) return null
+  if (decoded.includes('://') || URI_SCHEME_REGEX.test(decoded)) return null
+  if (WINDOWS_DRIVE_REGEX.test(decoded)) return null
 
-  const posix = stripped.replace(/\\/g, '/')
+  const posix = decoded.replace(/\\/g, '/')
   if (posix.startsWith('/') || posix.startsWith('~/') || posix === '~') return null
   if (posix.endsWith('/')) return null
 
@@ -153,9 +172,11 @@ export function shouldInterceptWorkspaceRelativeLink(rawHref, anchorHref, selfOr
       const resolved = new URL(anchorHref)
       const origin = new URL(selfOrigin).origin
       if (resolved.origin === origin) {
-        const pathname = decodeURIComponent(resolved.pathname.replace(/^\/+/, ''))
+        const pathname = resolved.pathname.replace(/^\/+/, '')
         const fromOrigin = normalizeWorkspaceRelativePath(pathname)
-        if (fromOrigin && isCandidateFilePath(fromOrigin)) return fromOrigin
+        if (fromOrigin && isCandidateFilePath(fromOrigin) && hasExplicitFileSignature(fromOrigin)) {
+          return fromOrigin
+        }
       }
     } catch {
       return null

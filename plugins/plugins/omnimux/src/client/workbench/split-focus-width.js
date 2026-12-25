@@ -70,9 +70,13 @@ export function setWorkbenchFocus(mode, storeOrEnv = undefined, maybeEnvOrTabId 
   let targetTabId = undefined
   let opts = {}
   // Normalize 4-arg native calls vs 5-arg legacy calls carrying a null/undefined store slot.
-  const isLegacyFiveArg = (storeOrEnv === null || storeOrEnv === undefined)
+  const isFourArgWithEmptyEnv = (storeOrEnv === null || storeOrEnv === undefined) && typeof maybeEnvOrTabId === 'string'
+  const isLegacyFiveArg = !isFourArgWithEmptyEnv && (
+    storeOrEnv === null
+    || storeOrEnv === undefined
     || typeof storeOrEnv?.getSnapshot === 'function'
     || typeof storeOrEnv?.reduce === 'function'
+  )
   if (isLegacyFiveArg) {
     env = (maybeEnvOrTabId && typeof maybeEnvOrTabId === 'object') ? maybeEnvOrTabId : {}
     targetTabId = typeof maybeTargetTabId === 'string' ? maybeTargetTabId : undefined

@@ -33,7 +33,8 @@ export const ASSET_HUB_CHAT_PX = 380
  * @returns {boolean}
  */
 export function isAssetHubActive(state) {
-  if (!state) return activeNativeTab()?.kind === ASSET_HUB_TAB_ID
+  if (state === undefined) return activeNativeTab()?.kind === ASSET_HUB_TAB_ID
+  if (!state) return false
   if (typeof state === 'string') return state === ASSET_HUB_TAB_ID
   if (typeof state !== 'object') return false
   if (state.activeTab === ASSET_HUB_TAB_ID || state.tabId === ASSET_HUB_TAB_ID || state.activeTabId === ASSET_HUB_TAB_ID || state.tab === ASSET_HUB_TAB_ID || state.kind === ASSET_HUB_TAB_ID) return true

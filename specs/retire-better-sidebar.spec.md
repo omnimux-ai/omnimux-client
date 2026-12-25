@@ -60,6 +60,14 @@ OmniMux (`app/dsh-desktop-next`, DSH `0.3.0-rc.5`) already runs on DSH's native 
 - 原回归：`plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.test.mjs`
 - 覆盖边界：`projectCanvas.test.mjs` 与 `projectLibraryPage.apps.test.mjs` 共同覆盖会话切换顺序（`openSession:sess-project` 先于 `openTab`）、30ms 异步挂载对齐后重试 1 次成功、二次失败快速返回 `false` 与错误横幅展示（78/78 通过）；真实 Electron React seat 挂载耗时需在 Phase 4 隔离桌面 Dev 实测复核。
 
+### 相对工作区链接百分号解码与评审缺陷修复（Phase 3 评审修复）
+
+- 输入范围：含百分号编码的工作区相对路径（`%2e%2e/outside.txt`、`docs/%2e%2e/%2e%2e/etc/passwd`、`%2e%2e%2fsecret.md`、`..%5coutside.txt`、`%2fetc/passwd`、`C%3a/Windows/win.ini`、`file%3A///etc/passwd`、`docs/a%00b.md`、非法编码 `docs/%E0%A4%A.md`、合法单次编码 `docs/my%20file.md` 与 `docs/%E6%8A%A5%E5%91%8A.md`）、嵌套 URL 下的无扩展名链接（`settings` -> `/sessions/abc/settings`）、以及原生 `sweepRetiredWorkbenchTabs()` 无参调用。
+- 性质：`normalizeWorkspaceRelativePath` 必须在安全校验之前执行一次 `decodeURIComponent`（非法编码 fail-closed 返回 `null`），并保持与 DSH 0.3.0-rc.5 `parseFileAddress` 一致的单次编码；`anchorHref` 回退仅命中显式文件特征（已知文件名或扩展名）；`sweepRetiredWorkbenchTabs()` 仅操作已绑定原生 `sidebarRight.openTabs` 中已退役的 tab kind；`isAssetHubActive(null)` 显式返回 `false`；`openWorkbench` 允许冷启动 `initialSidebarRight === null` 在等待期内完成异步绑定。
+- 撤回/恢复实跑结果：将 `decoded = decodeURIComponent(stripped)` 临时撤回为 `decoded = stripped` 后运行 `plugins/plugins/omnimux/src/client/workspace-link-intercept.test.js`，`rejects traversal...` 与 `filters candidate file paths...` 2 项业务断言失败（`expected reject: "%2e%2e/outside.txt"`、`actual: 'docs/my%20file.md' !== 'docs/my file.md'`）；恢复修复后全部通过。
+- 原回归：`plugins/plugins/omnimux/src/client/retire-omnimux-device.e2e.test.js`
+- 覆盖边界：新增回归 `plugins/plugins/omnimux/src/client/workspace-link-intercept.test.js` 覆盖百分号解码/穿越拦截与嵌套 URL 误劫持保护，原回归 `retire-omnimux-device.e2e.test.js` 与 `plugins/plugins/omnimux-assets/src/asset-hub/asset-hub.test.js` 覆盖无参 `sweepRetiredWorkbenchTabs()` 与 `isAssetHubActive(null)`；真实 Electron 宿主 `openResource` 预览与异步 `sidebarRight` 冷启动时机将在 Phase 4 隔离桌面 Dev 验收中复核。
+
 ## 旧标准变更
 
 Phase 2A 将 `omnimux-assets`、`omnimux-clip`、`omnimux-viewer`、`omnimux-workflow` 迁移至原生 `ui-sidebar-right`（`ctx.sidebarRight` / `ctx.sidebarRightTabs` + `registerNativeWorkbenchTab`），下列既有用例因目标契约从旧 `betterSidebar` 切至原生服务而改名或更新 mock/断言：
@@ -436,3 +444,7 @@ Phase 3 将 `omnimux` Hub 工作台、侧栏 CSS 选择器、QA 脚本与相关�
   - 原断言：校验 `registerNativeWorkbenchTab` 经由 `window.__omnimuxWorkbench.registerTabDedupeKey` 注册/注销 `dedupeKey`。
   - 变更理由：Phase 3 将跨包 `dedupeKey` 注册表收口到 `globalThis[Symbol.for('omnimux.nativeTabDedupeKeys')]`（通过 `registerNativeTabDedupeKey` / `getNativeTabDedupeKey` 读写），避免消费插件早于 Hub 加载时丢失自定义去重键。
   - 新期望证据：分别在无 Hub 全局与有 Hub 全局两种加载顺序下断言 `getNativeTabDedupeKey('omnimux-clip:studio') === dedupeKey`，并在幂等 `dispose()` 后返回 `undefined`。
+- `plugins/plugins/omnimux/src/client/retire-omnimux-device.e2e.test.js` :: `E2E: sweepRetiredWorkbenchTabs closes stale omnimux-device tabs without closing omnimux-social and resolves pinned rail without legacy device`
+  - 原断言：向 `sweepRetiredWorkbenchTabs(service)` 传入旧 `betterSidebar` 形状的 `{ getSnapshot, closeTab }` 参数并断言返回 2。
+  - 变更理由：Phase 3 移除 `sweepRetiredWorkbenchTabs` 的旧 `service` 参数，改为直接读取已绑定的原生 `sidebarRight`（`mounted` / `openTabs` / `close`）。
+  - 新期望证据：通过 `bindWorkbenchDeps({ sidebarRight })` 绑定原生桩，无参调用 `sweepRetiredWorkbenchTabs()`，断言返回 2 且仅关闭 `['tab:dev-lib', 'tab:dev-wb']`。

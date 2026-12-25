@@ -6,7 +6,6 @@
 
 import { getNativeTabDedupeKey } from '@omnimux/client-shared/native-workbench-tab'
 import {
-  activeNativeTab,
   currentSessionId,
   getWorkbenchLayout,
   getWorkbenchSessions,
@@ -517,16 +516,18 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
   }
 }
 
-async function waitForNativeTabReady(tabId, timeoutMs = 4000) {
+async function waitForNativeTabReady(tabId, timeoutMs = 4000, shouldContinue = () => true) {
   const probe = () => (getWorkbenchSidebarRight() && isNativeTabRegistered(tabId))
   if (probe()) return true
   if (timeoutMs <= 0) return false
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
+    if (!shouldContinue()) return false
     await waitMs(50)
+    if (!shouldContinue()) return false
     if (probe()) return true
   }
-  return probe()
+  return shouldContinue() && probe()
 }
 
 export async function openWorkbench(opts = {}) {
@@ -551,8 +552,8 @@ export async function openWorkbench(opts = {}) {
   }
 
   const timeoutMs = typeof opts.timeoutMs === 'number' ? opts.timeoutMs : 4000
-  const ready = await waitForNativeTabReady(tabId, timeoutMs)
-  if (!ready || !contextMatches(initialSession) || getWorkbenchSidebarRight() !== initialSidebarRight) return false
+  const ready = await waitForNativeTabReady(tabId, timeoutMs, () => contextMatches(initialSession))
+  if (!ready || !contextMatches(initialSession) || (initialSidebarRight !== null && getWorkbenchSidebarRight() !== initialSidebarRight)) return false
   return openNativeWorkbenchTab({
     opts, tabId, forcedFocus, reqSeq, sessions, layout, stage,
     expectedInitialSession: initialSession, timeoutMs, contextMatches,

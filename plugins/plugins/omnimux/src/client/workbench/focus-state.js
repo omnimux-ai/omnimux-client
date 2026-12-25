@@ -67,13 +67,15 @@ export function getWorkbenchFocus(env = {}) {
     : WORKBENCH_FOCUS.split
 
   // Preserve explicit gui intent while the panel is open (#356).
-  if (record.mode === WORKBENCH_FOCUS.gui) {
+  if (record.explicit === true && record.mode === WORKBENCH_FOCUS.gui) {
     return WORKBENCH_FOCUS.gui
   }
   // Sticky middle-collapse also reports as gui while the right panel is open (#372).
   if (getConversationCollapsed()) {
     return WORKBENCH_FOCUS.gui
   }
-  record.mode = inferred
+  if (record.explicit !== true) {
+    record.mode = inferred
+  }
   return inferred
 }

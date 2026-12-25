@@ -41,9 +41,20 @@ describe('workspace-link-intercept', () => {
       '',
       'a\0b.txt',
       'docs/\nfile.md',
+      '%2e%2e/outside.txt',
+      'docs/%2e%2e/%2e%2e/etc/passwd',
+      '%2e%2e%2fsecret.md',
+      '..%5coutside.txt',
+      '%2fetc/passwd',
+      'C%3a/Windows/win.ini',
+      'file%3A///etc/passwd',
+      'docs/a%00b.md',
+      'docs/%E0%A4%A.md',
     ]) {
       assert.equal(normalizeWorkspaceRelativePath(bad), null, `expected reject: ${JSON.stringify(bad)}`)
     }
+    assert.equal(normalizeWorkspaceRelativePath('docs/my%20file.md'), 'docs/my file.md')
+    assert.equal(normalizeWorkspaceRelativePath('docs/%E6%8A%A5%E5%91%8A.md'), 'docs/报告.md')
   })
 
   it('filters candidate file paths and resolves same-origin relative anchors only', () => {
@@ -72,6 +83,18 @@ describe('workspace-link-intercept', () => {
     assert.equal(
       shouldInterceptWorkspaceRelativeLink('../outside.txt', 'http://127.0.0.1:43120/outside.txt', 'http://127.0.0.1:43120'),
       null,
+    )
+    assert.equal(
+      shouldInterceptWorkspaceRelativeLink('settings', 'http://127.0.0.1:43120/sessions/abc/settings', 'http://127.0.0.1:43120'),
+      null,
+    )
+    assert.equal(
+      shouldInterceptWorkspaceRelativeLink('docs/my%20file.md', 'http://127.0.0.1:43120/docs/my%20file.md', 'http://127.0.0.1:43120'),
+      'docs/my file.md',
+    )
+    assert.equal(
+      buildSessionFileResourceAddress('sess-1', shouldInterceptWorkspaceRelativeLink('docs/my%20file.md', 'http://127.0.0.1:43120/docs/my%20file.md', 'http://127.0.0.1:43120')),
+      'dsh-resource://file/session/sess-1/docs/my%20file.md',
     )
   })
 
