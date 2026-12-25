@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerBotTool } from './tool-admission.js'
 import { ACTIVE_TASK_STATUSES } from '../vendor/threads.js'
-import { sliceSafe } from './delivery.js'
+import { formatPendingQuestionsSection } from './delivery.js'
 import { BotError } from './state.js'
 import { TITLE_MAX } from './bot-tasks-helpers.js'
 
@@ -25,20 +25,6 @@ export function createBotTaskTools({
   stopTask,
   readTaskReportContent,
 }) {
-  const formatPendingQuestionsSection = (botId) => {
-    const pending = typeof needInputWorksFor === 'function' ? (needInputWorksFor(botId) ?? []) : []
-    if (pending.length === 0) return ''
-    const lines = pending.map((entry) => {
-      const w = entry?.work ?? entry
-      const ref = w?.ref ? `#${w.ref}` : (w?.id ?? entry?.id ?? 'work')
-      const fromBot = w?.to ? botOf?.(w.to) : undefined
-      const fromName = fromBot?.name ?? w?.to ?? 'teammate'
-      const rawQ = String(entry?.wait?.meta?.question ?? w?.question ?? '').replace(/\s+/g, ' ').trim()
-      const excerpt = rawQ.length > 120 ? `${sliceSafe(rawQ, 117)}...` : rawQ
-      return `- ${ref} (from ${fromName})${excerpt ? `: ${excerpt}` : ''} — use omnimux_bot_answer_work`
-    })
-    return `\n\nPending questions awaiting your answer:\n${lines.join('\n')}`
-  }
   const textOutput = {
     schema: { type: 'string' },
     render: (_args, value) => [{ type: 'text', text: String(value) }],
@@ -124,7 +110,7 @@ export function createBotTaskTools({
       })
       const acknowledgement = isOrdinaryDelegation(work) ? 'Saved follow-up for' : 'Sent follow-up to'
       const openAsks = hasCoordDb() && work
-        ? coordDb().listWaits({ workId: work.workId, kind: 'ask', status: 'open', limit: 5 })
+        ? coordDb().listWaits({ workId: work.workId, kind: 'ask', status: 'open', limit: 20 })
         : []
       const askWarning = openAsks.length > 0
         ? `\nWarning: ${work.workRef ? `#${work.workRef}` : work.workId} has ${openAsks.length} open blocking question(s) still awaiting omnimux_bot_answer_work; this follow-up did not answer the question.`
@@ -177,7 +163,8 @@ export function createBotTaskTools({
       const scope = callerScopeOf(exec?.agent)
       if (!scope) throw new BotError('stale', 'Only active Bot chats can list background tasks.')
       const scoped = (scope.bot.tasks ?? []).filter(t => (scope.roomId === undefined ? t.roomId === undefined : t.roomId === scope.roomId))
-      const pendingSection = formatPendingQuestionsSection(scope.bot.id)
+      const pending = typeof needInputWorksFor === 'function' ? needInputWorksFor(scope.bot.id) : []
+      const pendingSection = formatPendingQuestionsSection(pending, { roomId: scope.roomId, botOf })
       if (scoped.length === 0) {
         return pendingSection ? `No background tasks.${pendingSection}` : 'No background tasks.'
       }

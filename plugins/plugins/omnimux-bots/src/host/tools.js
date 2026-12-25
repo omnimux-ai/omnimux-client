@@ -2,7 +2,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerBotTool } from './tool-admission.js'
 import { AVATAR_ACCESSORIES, AVATAR_EYES, AVATAR_OUTFITS, AVATAR_VARIANTS } from '../avatar.js'
 import { cleanExtraDirs, cleanWorkDir } from './folders.js'
-import { sliceSafe } from './delivery.js'
+import { formatPendingQuestionsSection } from './delivery.js'
 import { BotError } from './state.js'
 
 function hasForbiddenBotMutation(args) {
@@ -117,18 +117,12 @@ export function mountBotTeamTools(ctx, {
         lines.push('', `Sections: ${sections.map(s => `"${s.name}" (${s.id})`).join(', ')}`)
       }
       if (!(typeof args?.bot === 'string' && args.bot.trim() !== '') && typeof needInputWorksFor === 'function') {
-        const pending = needInputWorksFor(owner.bot.id) ?? []
-        if (pending.length > 0) {
-          lines.push('', 'Pending questions awaiting your answer:')
-          for (const entry of pending) {
-            const w = entry?.work ?? entry
-            const ref = w?.ref ? `#${w.ref}` : (w?.id ?? entry?.id ?? 'work')
-            const fromName = (w?.to ? state.bots?.[w.to]?.name : undefined) ?? w?.to ?? 'teammate'
-            const rawQ = String(entry?.wait?.meta?.question ?? w?.question ?? '').replace(/\s+/g, ' ').trim()
-            const excerpt = rawQ.length > 120 ? `${sliceSafe(rawQ, 117)}...` : rawQ
-            lines.push(`- ${ref} (from ${fromName})${excerpt ? `: ${excerpt}` : ''} — use omnimux_bot_answer_work`)
-          }
-        }
+        const pendingSection = formatPendingQuestionsSection(needInputWorksFor(owner.bot.id), {
+          roomId: owner.room?.id,
+          isTaskCaller: Boolean(owner.task),
+          botOf: id => state.bots?.[id],
+        })
+        if (pendingSection) lines.push('', pendingSection.trimStart())
       }
       return lines.join('\n')
     },

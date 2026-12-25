@@ -220,6 +220,34 @@ export function headOf(text, limit = 2000) {
 }
 
 /**
+ * Format open `ask_back` questions visible to the caller scope.
+ * Never leaks privacy-scoped, private, or cross-room questions into a group room,
+ * and omits pending questions inside background task callers.
+ */
+export function formatPendingQuestionsSection(pending, { roomId, isTaskCaller = false, botOf } = {}) {
+  if (isTaskCaller || !Array.isArray(pending) || pending.length === 0) return ''
+  const visible = pending.filter((entry) => {
+    const w = entry?.work ?? entry
+    if (roomId !== undefined) {
+      if (w?.privacyScoped === true || w?.visibility === 'private') return false
+      if ((w?.roomId || undefined) !== roomId) return false
+    }
+    return true
+  })
+  if (visible.length === 0) return ''
+  const lines = visible.map((entry) => {
+    const w = entry?.work ?? entry
+    const ref = w?.ref ? `#${w.ref}` : (w?.id ?? entry?.id ?? 'work')
+    const fromBot = w?.to ? botOf?.(w.to) : undefined
+    const fromName = fromBot?.name ?? w?.to ?? 'teammate'
+    const rawQ = String(entry?.wait?.meta?.question ?? w?.question ?? '').replace(/\s+/g, ' ').trim()
+    const excerpt = rawQ.length > 120 ? `${sliceSafe(rawQ, 117)}...` : rawQ
+    return `- ${ref} (from ${fromName})${excerpt ? `: ${excerpt}` : ''} — use omnimux_bot_answer_work`
+  })
+  return `\n\nPending questions awaiting your answer:\n${lines.join('\n')}`
+}
+
+/**
  * Return the target work revision associated with a coordination inbox item,
  * falling back to payload.askedRevision when resolveWait stores it in payload.
  */

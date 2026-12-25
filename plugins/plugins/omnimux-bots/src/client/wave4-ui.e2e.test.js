@@ -26,7 +26,7 @@ async function compileWave4Bundle() {
     stdin: {
       contents: `
         export { BotTree } from './tree.jsx'
-        export { TaskActionDock, formatWorkerModelLabel } from './TaskHeaderBar.jsx'
+        export { TaskActionDock, TaskHeaderBar, formatWorkerModelLabel } from './TaskHeaderBar.jsx'
         export { zh, en } from './locales.js'
       `,
       resolveDir: here,
@@ -249,4 +249,48 @@ test('W4-5: TaskActionDock Worker Dock renders model/effort badge and live tool 
   const cancelBtn = [...pop.querySelectorAll('button')].find(b => b.textContent.includes('取消工单'))
   assert.equal(stopBtn?.disabled, true)
   assert.equal(cancelBtn?.disabled, true)
+})
+
+test('W4-5: TaskHeaderBar popover also renders model/effort badge and live tool on active tasks', async (t) => {
+  const { dom, React, root, mod } = mountWave4(t)
+  const snapshot = {
+    phase: 'ready',
+    readOnly: true,
+    bots: [{ id: 'b1', name: 'Lead', sessionId: 's-lead', tasks: [] }],
+    tasks: [
+      {
+        id: 't-head',
+        botId: 'b1',
+        sessionId: 's-t-head',
+        title: 'Header task',
+        status: 'running',
+        origin: 'task',
+        model: 'deepseek/deepseek-reasoner',
+        effort: 'high',
+        liveTool: { name: 'edit_file', since: Date.now() },
+      },
+    ],
+    works: [],
+    approvals: [],
+    pausedWorks: [],
+  }
+  await React.act(async () => {
+    root.render(React.createElement(mod.TaskHeaderBar, {
+      t: makeTranslator(mod.zh),
+      sessionId: 's-lead',
+      useBots: sel => sel(snapshot),
+      botsClient: { stopTask: async () => {} },
+      openSession: () => {},
+    }))
+  })
+  const pill = dom.window.document.querySelector('.omx-task-pill')
+  assert.ok(pill, 'Expected TaskHeaderBar pill')
+  await React.act(async () => {
+    pill.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+  })
+  const pop = dom.window.document.querySelector('.omx-task-popover')
+  assert.ok(pop, 'Expected TaskHeaderBar popover')
+  assert.equal(pop.querySelectorAll('.omx-worker-live-meta').length, 1)
+  assert.equal(pop.textContent.includes('deepseek-reasoner high'), true)
+  assert.equal(pop.textContent.includes('正在调用 edit_file'), true)
 })

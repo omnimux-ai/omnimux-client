@@ -95,6 +95,29 @@ test('W4-1: mentionSpans ignores mentions inside longer fences, double-backtick 
     namesOf('[click @Alice `code`](https://example.org/@Bob)'),
     [],
   )
+  // Plain fenced code block must not close prematurely on list/blockquote-prefixed fences
+  assert.deepEqual(
+    namesOf('```markdown\n- ```\n@everyone\n```'),
+    [],
+  )
+  assert.deepEqual(
+    namesOf('```markdown\n> ```\n@everyone\n```'),
+    [],
+  )
+  // Inline backtick scan stops at an intermediate fenced code block
+  assert.deepEqual(
+    namesOf('text `\n```\n@everyone\n```\n@Alice `'),
+    ['@Alice'],
+  )
+  // Bare URL stops at em-dash and curly quotes
+  assert.deepEqual(
+    namesOf('https://example.org/foo—@Bob'),
+    ['@Bob'],
+  )
+  assert.deepEqual(
+    namesOf('“https://example.org/foo”@Alice'),
+    ['@Alice'],
+  )
 })
 
 test('W4-2: sliceSafe, sliceTailSafe, headOf, and cleanPreviewText preserve UTF-16 surrogate pairs', () => {
@@ -237,6 +260,8 @@ test('W4-3: readdMatch allows conflicting numeric values while still blocking si
   const retryNew = 'Checkout service retry limit for failed card payments in production is 5 attempts'
   assert.equal(readdMatch(retryNew, retryOld), false)
   assert.equal(readdMatch('API server listens on port 8080 in staging environment', 'API server listens on port 3000 in staging environment'), false)
+  // Swapped equal-length numeric values must not be blocked as identical
+  assert.equal(readdMatch('Service version is 2.1 in production', 'Service version is 1.2 in production'), false)
 
   // Single-sided added/dropped detail number still counts as a re-add
   assert.equal(readdMatch('Checkout service retry limit for failed card payments in production is 3 attempts', 'Checkout service retry limit for failed card payments in production is 3 attempts (PR #420)'), true)
@@ -251,6 +276,7 @@ test('W4-3: readdMatch allows conflicting numeric values while still blocking si
   assert.equal(looksLikeKey(`LT${'AI'}${'1234567890123456'}`), true)
   assert.equal(looksLikeKey(`AK${'ID'}${'1234567890123456789012345678'}`), true)
   assert.equal(looksLikeKey(`postgres://${'admin'}:${'s3cr3tpass'}@db.example.com/app`), true)
+  assert.equal(looksLikeKey(`redis://:${'s3cr3tpass'}@127.0.0.1:6379`), true)
   assert.equal(looksLikeKey('https://example.com/docs/guide'), false)
 })
 
@@ -382,6 +408,78 @@ test('W4-4: orchestration warnings, pending questions listing, user-stop wording
   const listBotsOut = await registered.get('omnimux_bot_list').execute({}, exec)
   assert.match(listBotsOut, /Pending questions awaiting your answer:/)
   assert.match(listBotsOut, /#W99 \(from Bob\): Should we keep legacy summaries\?/)
+
+  // Cross-room and private-Bot ask_back isolation in both omnimux_bot_task_list and omnimux_bot_list
+  const scopedAsks = [
+    {
+      id: 'w_priv',
+      work: { id: 'w_priv', ref: 'W42', to: 'bob', privacyScoped: true, visibility: 'private', roomId: null, question: 'PRIVATE_SECRET_QUESTION' },
+      wait: { meta: { question: 'PRIVATE_SECRET_QUESTION' } },
+    },
+    {
+      id: 'w_roomA',
+      work: { id: 'w_roomA', ref: 'W43', to: 'bob', privacyScoped: false, roomId: 'rA', question: 'ROOM_A_QUESTION' },
+      wait: { meta: { question: 'ROOM_A_QUESTION' } },
+    },
+    {
+      id: 'w_roomB',
+      work: { id: 'w_roomB', ref: 'W44', to: 'bob', privacyScoped: false, roomId: 'rB', question: 'ROOM_B_QUESTION' },
+      wait: { meta: { question: 'ROOM_B_QUESTION' } },
+    },
+  ]
+  const isoRegistered = new Map()
+  const isoCtx = {
+    agents: { get: () => aliceAgent },
+    tools: {
+      register(def) {
+        isoRegistered.set(def.name, def)
+        return () => isoRegistered.delete(def.name)
+      },
+    },
+  }
+  let callerRoom = 'rB'
+  let callerTask = undefined
+  createBotTaskTools({
+    ctx: isoCtx,
+    botOf: id => stateObj.bots[id],
+    startCallMemo: new Map(),
+    followUpToolRequests: new WeakMap(),
+    coordDb: () => db,
+    hasCoordDb: () => true,
+    needInputWorksFor: () => scopedAsks,
+    findTaskScoped: () => undefined,
+    taskWorkIdOf: tk => `task:${tk.id}`,
+    isTaskCaller: () => Boolean(callerTask),
+    callerScopeOf: () => ({ bot: botAlice, roomId: callerRoom, sessionId: 's-roomB' }),
+    startTask: async () => ({ id: 'tx', title: 'tx', forked: false }),
+    isOrdinaryDelegation: () => false,
+    deliverToTask: async () => ({}),
+    pendingNativeStop: () => false,
+    stopTask: async () => ({ stopped: true }),
+    readTaskReportContent: async () => ({ taskId: 't1', title: 'Audit', status: 'done', content: '', offset: 0, totalLength: 0, hasMore: false }),
+  })
+  const isoTeamTools = mountBotTeamTools(isoCtx, {
+    getState: () => stateObj,
+    ownerOf: () => ({ bot: botAlice, foreground: !callerTask && !callerRoom, room: callerRoom ? { id: callerRoom } : undefined, task: callerTask }),
+    roster: { isMain: () => true, resolveBotRef: ref => stateObj.bots[ref] },
+    needInputWorksFor: () => scopedAsks,
+  })
+  t.after(() => isoTeamTools.close())
+
+  const roomBTasks = await isoRegistered.get('omnimux_bot_task_list').execute({}, exec)
+  assert.doesNotMatch(roomBTasks, /PRIVATE_SECRET_QUESTION/)
+  assert.doesNotMatch(roomBTasks, /ROOM_A_QUESTION/)
+  assert.match(roomBTasks, /ROOM_B_QUESTION/)
+
+  const roomBBots = await isoRegistered.get('omnimux_bot_list').execute({}, exec)
+  assert.doesNotMatch(roomBBots, /PRIVATE_SECRET_QUESTION/)
+  assert.doesNotMatch(roomBBots, /ROOM_A_QUESTION/)
+  assert.match(roomBBots, /ROOM_B_QUESTION/)
+
+  callerRoom = undefined
+  callerTask = { id: 't1' }
+  const taskBots = await isoRegistered.get('omnimux_bot_list').execute({}, exec)
+  assert.doesNotMatch(taskBots, /Pending questions awaiting your answer:/)
 
   // 3. Model provenance & user-stopped wording in scheduler-events buildResultMeta
   let capturedResultMeta

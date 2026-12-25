@@ -644,7 +644,6 @@
     const addrBefore = /[a-z0-9_./]/i;
 
     function collectNewLiterals(value) {
-      const spans = [];
       const len = value.length;
       const lines = [];
       let pos = 0;
@@ -654,51 +653,80 @@
         lines.push({ start: pos, end, next: nl === -1 ? len : nl + 1, text: value.slice(pos, end) });
         pos = nl === -1 ? len : nl + 1;
       }
-      const fenceOpenRe = /^(?:[ \t]{0,3}|[ \t]*(?:>|[-*+]|\d+[.)])[ \t]+)(`{3,}|~{3,})(.*)$/;
+      const blockSpans = [];
+      const inlineCodeSpans = [];
+      const fenceOpenRe = /^([ \t]{0,3}|[ \t]*(?:>|[-*+]|\d+[.)])[ \t]+)(`{3,}|~{3,})(.*)$/;
+      const matchFenceOpen = (lineText) => {
+        const fm = fenceOpenRe.exec(lineText);
+        if (!fm) return null;
+        const prefix = fm[1];
+        const marker = fm[2];
+        const info = fm[3] || '';
+        if (marker[0] === '`' && info.includes('`')) return null;
+        return { prefix, ch: marker[0], count: marker.length };
+      };
+      const closePrefixPattern = (prefix) => {
+        if (prefix.includes('>')) return '[ \\t]*>[ \\t]*';
+        if (/[-*+]|\d/.test(prefix)) return '(?:[ \\t]{0,3}|[ \\t]*(?:[-*+]|\\d+[.)])[ \\t]+)';
+        return '[ \\t]{0,3}';
+      };
+      const maskSpans = (text, list) => {
+        if (!list.length) return text;
+        const chars = text.split('');
+        for (const sp of list) {
+          for (let idx = Math.max(0, sp.start); idx < Math.min(chars.length, sp.end); idx += 1) chars[idx] = '\n';
+        }
+        return chars.join('');
+      };
+      const overlaps = (list, s, e) => list.some((sp) => s < sp.end && sp.start < e);
       let i = 0;
       let prevBlank = true;
       let prevIndentCode = false;
+      let seenNonBlank = false;
       while (i < lines.length) {
         const line = lines[i];
         const isBlank = /^[ \t]*\r?$/.test(line.text);
-        const fm = fenceOpenRe.exec(line.text);
-        if (fm) {
-          const ch = fm[1][0];
-          const count = fm[1].length;
-          const info = fm[2] || '';
-          if (ch !== '`' || !info.includes('`')) {
-            const openStart = line.start;
-            let closeEnd = len;
-            const closeRe = new RegExp('^(?:[ \\t]{0,3}|[ \\t]*(?:>|[-*+]|\\d+[.)])[ \\t]+)' + ch + '{' + count + ',}[ \\t]*\\r?$');
-            let j = i + 1;
-            while (j < lines.length) {
-              if (closeRe.test(lines[j].text)) {
-                closeEnd = lines[j].next;
-                i = j + 1;
-                break;
-              }
-              j += 1;
+        const fo = matchFenceOpen(line.text);
+        if (fo) {
+          const openStart = line.start;
+          let closeEnd = len;
+          const closeRe = new RegExp('^' + closePrefixPattern(fo.prefix) + '\\' + fo.ch + '{' + fo.count + ',}[ \\t]*\\r?$');
+          let j = i + 1;
+          while (j < lines.length) {
+            if (closeRe.test(lines[j].text)) {
+              closeEnd = lines[j].next;
+              i = j + 1;
+              break;
             }
-            if (j === lines.length) i = lines.length;
-            spans.push({ start: openStart, end: closeEnd });
-            prevBlank = false;
-            prevIndentCode = false;
-            continue;
+            j += 1;
           }
+          if (j === lines.length) i = lines.length;
+          blockSpans.push({ start: openStart, end: closeEnd });
+          prevBlank = false;
+          prevIndentCode = false;
+          seenNonBlank = true;
+          continue;
         }
         const isIndented = /^(?: {4}|\t)/.test(line.text);
-        if (isIndented && !isBlank && (prevBlank || prevIndentCode)) {
-          spans.push({ start: line.start, end: line.next });
+        if (!isBlank && seenNonBlank && isIndented && (prevBlank || prevIndentCode)) {
+          blockSpans.push({ start: line.start, end: line.next });
           prevBlank = false;
           prevIndentCode = true;
           i += 1;
           continue;
         }
-        let cursor = line.start;
-        while (cursor < line.end) {
-          if (value[cursor] === '`') {
+        let scanStart = line.start;
+        while (true) {
+          const curLine = lines[i];
+          let cursor = scanStart;
+          let jumpedLine = false;
+          while (cursor < curLine.end) {
+            if (value[cursor] !== '`') {
+              cursor += 1;
+              continue;
+            }
             let openEnd = cursor;
-            while (openEnd < line.end && value[openEnd] === '`') openEnd += 1;
+            while (openEnd < curLine.end && value[openEnd] === '`') openEnd += 1;
             const ticks = openEnd - cursor;
             let scan = openEnd;
             let foundClose = -1;
@@ -707,6 +735,8 @@
                 const restNl = value.indexOf('\n', scan + 1);
                 const nextLine = value.slice(scan + 1, restNl === -1 ? len : restNl);
                 if (/^[ \t]*\r?$/.test(nextLine)) break;
+                const nextFence = matchFenceOpen(nextLine);
+                if (nextFence && (nextFence.ch !== '`' || nextFence.count !== ticks)) break;
               }
               if (value[scan] === '`') {
                 let cEnd = scan;
@@ -721,32 +751,45 @@
               scan += 1;
             }
             if (foundClose !== -1) {
-              spans.push({ start: cursor, end: foundClose });
+              inlineCodeSpans.push({ start: cursor, end: foundClose });
+              if (foundClose > curLine.end) {
+                while (i + 1 < lines.length && lines[i].end < foundClose) i += 1;
+                scanStart = foundClose;
+                jumpedLine = true;
+                break;
+              }
               cursor = foundClose;
               continue;
             }
             cursor = openEnd;
-            continue;
           }
-          cursor += 1;
-        }
-        const linkRe = /\[[^\]\n]*\]\([^)\s]*(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/g;
-        let lm;
-        while ((lm = linkRe.exec(line.text)) !== null) {
-          spans.push({ start: line.start + lm.index, end: line.start + lm.index + lm[0].length });
-        }
-        const urlRe = /https?:\/\/[^\s<>"'`\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+/gi;
-        let um;
-        while ((um = urlRe.exec(line.text)) !== null) {
-          let raw = um[0];
-          while (/[.,;:!?)\]]$/.test(raw)) raw = raw.slice(0, -1);
-          if (raw) spans.push({ start: line.start + um.index, end: line.start + um.index + raw.length });
+          if (!jumpedLine) break;
         }
         prevBlank = isBlank;
         prevIndentCode = false;
+        if (!isBlank) seenNonBlank = true;
         i += 1;
       }
-      return spans;
+      const linkAndUrlSpans = [];
+      const urlHaystack = maskSpans(value, blockSpans.concat(inlineCodeSpans));
+      const urlRe = /https?:\/\/[^\s<>"'`\u2014\u2018\u2019\u201c\u201d\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+/gi;
+      let um;
+      while ((um = urlRe.exec(urlHaystack)) !== null) {
+        let raw = um[0];
+        while (/[.,;:!?)\]]$/.test(raw)) raw = raw.slice(0, -1);
+        if (raw) linkAndUrlSpans.push({ start: um.index, end: um.index + raw.length });
+      }
+      const linkHaystack = maskSpans(value, blockSpans);
+      const linkRe = /\[([^\]\n]*)\]\(([^)\s]*(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?)\)/g;
+      let lm;
+      while ((lm = linkRe.exec(linkHaystack)) !== null) {
+        const openBracket = lm.index;
+        const closeBracket = lm.index + 1 + lm[1].length;
+        const closeParen = lm.index + lm[0].length - 1;
+        const delimHitsCode = [openBracket, closeBracket, closeBracket + 1, closeParen].some((p) => overlaps(inlineCodeSpans, p, p + 1));
+        if (!delimHitsCode) linkAndUrlSpans.push({ start: openBracket, end: closeParen + 1 });
+      }
+      return blockSpans.concat(inlineCodeSpans, linkAndUrlSpans);
     }
 
     function parseWithSpans(value, skip) {

@@ -2,10 +2,11 @@
 // Licensed under the Apache License, Version 2.0 (see ./LICENSE and ./NOTICE).
 // Apache-2.0 §4(b) modification notice (2026-12-25):
 // - Replaced single LITERAL regex with deterministic two-phase scanner `collectLiteralSpans`
-//   covering longer backtick/tilde line-start fences (ignoring inline `~~~`), multi-backtick
-//   inline code spans, indented code blocks after blank lines, bare URLs (stopping before CJK
-//   full-width punctuation, masked by code spans), and Markdown links (masked by block spans
-//   while skipping matches whose delimiters overlap inline code spans).
+//   covering longer backtick/tilde line-start fences (ignoring inline `~~~` and deriving
+//   closing prefix from opener), multi-backtick inline code spans (stopping before intermediate
+//   fences), indented code blocks after blank lines, bare URLs (stopping before CJK full-width
+//   punctuation, em-dash, and curly quotes, masked by code spans), and Markdown links (masked
+//   by block spans while skipping matches whose delimiters overlap inline code spans).
 //
 // "@Name" is read by one rule everywhere: the group host picks who answers with it,
 // and the client draws the same mentions in the bubbles, so what the user sees called
@@ -24,12 +25,28 @@ export const speakerOf = line => (line.botId !== undefined && USER_NAMES.include
 // digit, "_", "." or "/" before "@" means an address ("a@b", "medium.com/@Writer").
 const NAME_GOES_ON = /^(?:[a-z0-9_\-/\\]|\.[a-z0-9_-])/i
 const ADDRESS_BEFORE = /[a-z0-9_./]/i
-const FENCE_OPEN_RE = /^(?:[ \t]{0,3}|[ \t]*(?:>|[-*+]|\d+[.)])[ \t]+)(`{3,}|~{3,})(.*)$/
+const FENCE_OPEN_RE = /^([ \t]{0,3}|[ \t]*(?:>|[-*+]|\d+[.)])[ \t]+)(`{3,}|~{3,})(.*)$/
 const BLANK_LINE_RE = /^[ \t]*\r?$/
 const INDENTED_CODE_RE = /^(?: {4}|\t)/
 const MARKDOWN_LINK_RE = /\[([^\]\n]*)\]\(([^)\s]*(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?)\)/g
-const BARE_URL_RE = /https?:\/\/[^\s<>"'`\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+/gi
+const BARE_URL_RE = /https?:\/\/[^\s<>"'`\u2014\u2018\u2019\u201c\u201d\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+/gi
 const TRAILING_URL_PUNCT_RE = /[.,;:!?)\]]$/
+
+function matchFenceOpen(lineText) {
+  const match = FENCE_OPEN_RE.exec(lineText)
+  if (!match) return null
+  const prefix = match[1]
+  const marker = match[2]
+  const info = match[3] ?? ''
+  if (marker[0] === '`' && info.includes('`')) return null
+  return { prefix, fenceChar: marker[0], fenceLen: marker.length }
+}
+
+function closePrefixPattern(prefix) {
+  if (prefix.includes('>')) return '[ \\t]*>[ \\t]*'
+  if (/[-*+]|\d/.test(prefix)) return '(?:[ \\t]{0,3}|[ \\t]*(?:[-*+]|\\d+[.)])[ \\t]+)'
+  return '[ \\t]{0,3}'
+}
 
 function splitLinesWithOffsets(value) {
   const lines = []
@@ -72,32 +89,26 @@ function collectLiteralSpans(value) {
     const isBlank = BLANK_LINE_RE.test(line.text)
 
     // 1. Line-start fenced code blocks (backticks with no backtick in info string, or tildes).
-    const fenceMatch = FENCE_OPEN_RE.exec(line.text)
-    if (fenceMatch) {
-      const marker = fenceMatch[1]
-      const fenceChar = marker[0]
-      const fenceLen = marker.length
-      const info = fenceMatch[2] ?? ''
-      if (fenceChar !== '`' || !info.includes('`')) {
-        const openStart = line.start
-        let closeEnd = len
-        const closeRe = new RegExp(`^(?:[ \\t]{0,3}|[ \\t]*(?:>|[-*+]|\\d+[.)])[ \\t]+)\\${fenceChar}{${fenceLen},}[ \\t]*\\r?$`)
-        let j = i + 1
-        while (j < lines.length) {
-          if (closeRe.test(lines[j].text)) {
-            closeEnd = lines[j].next
-            i = j + 1
-            break
-          }
-          j += 1
+    const fenceOpen = matchFenceOpen(line.text)
+    if (fenceOpen) {
+      const openStart = line.start
+      let closeEnd = len
+      const closeRe = new RegExp(`^${closePrefixPattern(fenceOpen.prefix)}\\${fenceOpen.fenceChar}{${fenceOpen.fenceLen},}[ \\t]*\\r?$`)
+      let j = i + 1
+      while (j < lines.length) {
+        if (closeRe.test(lines[j].text)) {
+          closeEnd = lines[j].next
+          i = j + 1
+          break
         }
-        if (j === lines.length) i = lines.length
-        blockSpans.push({ start: openStart, end: closeEnd })
-        prevBlank = false
-        prevIndentCode = false
-        seenNonBlank = true
-        continue
+        j += 1
       }
+      if (j === lines.length) i = lines.length
+      blockSpans.push({ start: openStart, end: closeEnd })
+      prevBlank = false
+      prevIndentCode = false
+      seenNonBlank = true
+      continue
     }
 
     // 2. Indented code blocks (4+ spaces or leading tab), only after a blank line or another indented code line.
@@ -130,6 +141,8 @@ function collectLiteralSpans(value) {
             const nextNl = value.indexOf('\n', scan + 1)
             const nextLine = value.slice(scan + 1, nextNl === -1 ? len : nextNl)
             if (BLANK_LINE_RE.test(nextLine)) break
+            const nextFence = matchFenceOpen(nextLine)
+            if (nextFence && (nextFence.fenceChar !== '`' || nextFence.fenceLen !== tickCount)) break
           }
           if (value[scan] === '`') {
             let runEnd = scan
