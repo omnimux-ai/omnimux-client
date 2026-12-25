@@ -389,10 +389,6 @@ const App: React.FC<CanvasAppProps> = ({
                   ...(meta?.graphHash ? { graphHash: meta.graphHash } : {}),
                 });
               }}
-              onPauseExecution={() => void execution.pause()}
-              onResumeExecution={() => void execution.resume()}
-              onCancelExecution={() => void execution.cancel()}
-              onResetExecution={execution.reset}
               onSwitchWorkspaceId={handleSwitchWorkspace}
             />
             <DirectorPanel workspaceId={workspace?.id ?? null} saveGraph={persistence.saveNow} />

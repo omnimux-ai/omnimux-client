@@ -121,7 +121,7 @@ test('VideoCompositionNode 契约：接入 Shell/Header/Pill/Launcher/GSC 与状
   assert.match(videoNodeSrc, /VIDEO_COMPOSITION_NODE_HEIGHT = 440/);
 });
 
-test('VideoCompositionNode chat 胶囊是次区图标，下载为 primary 主按钮', () => {
+test('VideoCompositionNode 保存与 chat 胶囊均为次区纯图标按钮', () => {
   const chatStart = videoNodeSrc.indexOf("key: 'add-to-conversation'");
   assert.ok(chatStart >= 0, 'missing add-to-conversation action');
   const chatObjStart = videoNodeSrc.lastIndexOf('{', chatStart);
@@ -144,24 +144,27 @@ test('VideoCompositionNode chat 胶囊是次区图标，下载为 primary 主按
   assert.doesNotMatch(chat, /label:\s*t\('pill\.addToConversation'\)/);
   assert.doesNotMatch(chat, /variant:\s*'primary'/);
 
-  const downloadStart = videoNodeSrc.indexOf("key: 'download_video'");
-  assert.ok(downloadStart >= 0, 'missing download_video action');
-  const downloadObjStart = videoNodeSrc.lastIndexOf('{', downloadStart);
+  const saveStart = videoNodeSrc.indexOf("key: 'save-file'");
+  assert.ok(saveStart >= 0, 'missing save-file action');
+  const saveObjStart = videoNodeSrc.lastIndexOf('{', saveStart);
   depth = 0;
-  let downloadEnd = -1;
-  for (let i = downloadObjStart; i < videoNodeSrc.length; i++) {
+  let saveEnd = -1;
+  for (let i = saveObjStart; i < videoNodeSrc.length; i++) {
     if (videoNodeSrc[i] === '{') depth += 1;
     else if (videoNodeSrc[i] === '}') {
       depth -= 1;
       if (depth === 0) {
-        downloadEnd = i + 1;
+        saveEnd = i + 1;
         break;
       }
     }
   }
-  const download = videoNodeSrc.slice(downloadObjStart, downloadEnd);
-  assert.match(download, /section:\s*'primary'/);
-  assert.match(download, /label:\s*t\('pill\.download'\)/);
+  const save = videoNodeSrc.slice(saveObjStart, saveEnd);
+  assert.match(save, /section:\s*'secondary'/);
+  assert.match(save, /icon:\s*Download/);
+  assert.match(save, /t\('pill\.save'\)/);
+  assert.doesNotMatch(save, /label:/);
+  assert.match(videoNodeSrc, /saveUrlToLocal/);
 });
 
 test('videoCompositionStatus 模块契约：三条映射矩阵导出（纯逻辑已由同名单测断言）', () => {
