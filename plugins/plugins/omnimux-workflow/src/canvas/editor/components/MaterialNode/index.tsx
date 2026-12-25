@@ -10,7 +10,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSaveRemoteAudio } from '../../hooks/useSaveRemoteAudio.ts';
-import { AudioLines, Check, Clapperboard, Copy, FileEdit, FileJson, FileSpreadsheet, Layers, MessageSquarePlus, Music, RefreshCw, Scan, Upload } from 'lucide-react';
+import { AudioLines, Check, Clapperboard, Copy, Download, FileEdit, FileJson, FileSpreadsheet, Layers, MessageSquarePlus, Music, RefreshCw, Scan, Upload } from 'lucide-react';
 import { type NodeProps, useReactFlow } from '@xyflow/react';
 import type { MaterialNodeData, MaterialType, MaterialTool } from '../../../types/materialNode';
 import { resolveNodeKind } from '../../../types/materialNode';
@@ -55,6 +55,11 @@ import {
   resolveVideoAudioExtractPath,
   shouldShowNodeToolbar,
 } from '../../utils/nodeToolbarLogic';
+import {
+  buildMaterialNodeSaveSpec,
+  saveTextToLocal,
+  saveUrlToLocal,
+} from '../../utils/nodeFileActions.ts';
 import { extractSocialVideoUrl } from '../../../../shared/socialMediaVideoUrl.ts';
 import { applyPreviewMediaDuration } from '../../utils/directorConfirmedMediaDuration.ts';
 import { planVideoExtractionDownstream } from '../../utils/planVideoExtractionDownstream.ts';
@@ -178,10 +183,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [isExtractingAudio, setIsExtractingAudio] = useState(false);
   const [isExtractingMedia, setIsExtractingMedia] = useState(false);
   const [isConvertingDepth, setIsConvertingDepth] = useState(false);
+  const [isSavingFile, setIsSavingFile] = useState(false);
   const [submitPending, setSubmitPending] = useState(false);
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const submitPendingRef = useRef(false);
   const extractingMediaRef = useRef(false);
+  const savingFileRef = useRef(false);
 
   const { setNodes } = useReactFlow();
 
@@ -984,6 +991,66 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     if (payload) addToConversation(payload);
   }, [addToConversation, data, id, label, materialType, previewUrl]);
 
+  const handleSaveFile = useCallback(async () => {
+    if (savingFileRef.current) return;
+    const spec = buildMaterialNodeSaveSpec({
+      materialType,
+      contentFormat,
+      label,
+      originalName: typeof nodeData.originalName === 'string' ? nodeData.originalName : undefined,
+      previewUrl,
+      mediaUrl,
+      relativePath: nodeData.relativePath,
+      realPath: nodeData.realPath,
+      textContent: effectiveTextContent,
+      documentText: typeof nodeData.documentText === 'string' ? nodeData.documentText : undefined,
+      mimeType: nodeData.mimeType,
+    });
+    if (!spec) {
+      toast.warning(t('nodeFile.noContent'));
+      return;
+    }
+    savingFileRef.current = true;
+    setIsSavingFile(true);
+    try {
+      const result = spec.kind === 'text'
+        ? await saveTextToLocal(spec.text, {
+            rawName: spec.filename,
+            fallbackStem: spec.fallbackStem,
+            fallbackExt: spec.fallbackExt,
+            mimeType: spec.mediaType,
+          })
+        : await saveUrlToLocal({
+            url: spec.url,
+            filename: spec.filename,
+            fallbackStem: spec.fallbackStem,
+            fallbackExt: spec.fallbackExt,
+            mediaType: spec.mediaType,
+          });
+      if (result.status === 'saved') {
+        toast.success(t('nodeFile.saved'));
+      }
+    } catch {
+      toast.error(t('nodeFile.saveFailed'));
+    } finally {
+      savingFileRef.current = false;
+      setIsSavingFile(false);
+    }
+  }, [
+    contentFormat,
+    effectiveTextContent,
+    label,
+    materialType,
+    mediaUrl,
+    nodeData.documentText,
+    nodeData.mimeType,
+    nodeData.originalName,
+    nodeData.realPath,
+    nodeData.relativePath,
+    previewUrl,
+    t,
+  ]);
+
   const pillActions: FloatingPillAction[] = useMemo(() => {
     if (isEmptyImageNode) {
       return [
@@ -1023,6 +1090,18 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       ];
     }
 
+    const saveFileAction: FloatingPillAction = {
+      key: 'save-file',
+      icon: Download,
+      section: 'secondary',
+      disabled: isSavingFile,
+      title: isSavingFile ? t('pill.saving') : t('pill.save'),
+      onClick: (event) => {
+        event.stopPropagation();
+        void handleSaveFile();
+      },
+    };
+
     const chat: FloatingPillAction = {
       key: 'add-to-conversation',
       icon: MessageSquarePlus,
@@ -1048,6 +1127,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             void handleExtractVideo();
           },
         },
+        saveFileAction,
         chat,
       ];
     }
@@ -1087,6 +1167,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             handleSplitText();
           },
         },
+        saveFileAction,
         chat,
       ];
     }
@@ -1119,7 +1200,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           },
         });
       }
-      actions.push(chat);
+      actions.push(saveFileAction, chat);
       return actions;
     }
 
@@ -1184,7 +1265,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           },
         });
       }
-      actions.push(chat);
+      actions.push(saveFileAction, chat);
       return actions;
     }
 
@@ -1204,10 +1285,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     }
 
     if (importManagementActions.length > 0) {
-      return [...importManagementActions, chat];
+      return [...importManagementActions, saveFileAction, chat];
     }
 
-    return [chat];
+    return [saveFileAction, chat];
   }, [
     canExtractVideo,
     copied,
@@ -1219,12 +1300,15 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     handleExtractAudio,
     handleExtractVideo,
     handleOpenTextStage,
+    handleSaveFile,
     handleSpeechToText,
     handleSplitText,
     handleStoryboardVideo,
+    isEmptyImageNode,
     isEmptyMediaNode,
     isGenerating,
     isOffline,
+    isSavingFile,
     isExtractingAudio,
     isExtractingMedia,
     isConvertingDepth,

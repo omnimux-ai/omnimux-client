@@ -11,7 +11,7 @@
  * 节点保留原有 ports、executorKey 和尺寸。
  */
 
-import { memo, useCallback, useContext, useEffect, useSyncExternalStore } from 'react';
+import { memo, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { type NodeProps } from '@xyflow/react';
 import { Download, Film, Layers, Pencil, MessageSquarePlus } from 'lucide-react';
 import CanvasNodeShell from '../../editor/components/CanvasNodeShell';
@@ -25,6 +25,7 @@ import {
   pillMaxWidthForNode,
   shouldShowNodeToolbar,
 } from '../../editor/utils/nodeToolbarLogic';
+import { sanitizeDownloadFilename, saveUrlToLocal } from '../../editor/utils/nodeFileActions.ts';
 import NodeHeader from '../../editor/components/MaterialNode/NodeHeader';
 import StatusBadge from '../../editor/components/MaterialNode/StatusBadge';
 import GenerationStateContainer from '../../editor/components/GenerationStateContainer';
@@ -41,6 +42,7 @@ import {
 import { useCanvasStore } from '../../store/canvasStore';
 import { useCanvasRuntime } from '../../editor/CanvasRuntimeContext';
 import { useT } from '../../i18n';
+import { toast } from '../../ui';
 import type { NodeDefinition } from '../registry';
 import { type VideoCompositionNodeData, type VideoCompositionStatus } from '../../../shared/clip/clipEvents';
 
@@ -93,6 +95,8 @@ const VideoCompositionNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const applyCanvasInputMutation = useCanvasStore((state) => state.applyCanvasInputMutation);
   const activeClipKey = useSyncExternalStore(subscribeClipStage, readActiveClipBinding, () => '');
   const t = useT();
+  const [isSavingFile, setIsSavingFile] = useState(false);
+  const savingFileRef = useRef(false);
 
   const rawStatus: VideoCompositionStatus = nodeData.status ?? 'idle';
   const hasOutput = Boolean(nodeData.outputVideoUrl);
@@ -185,17 +189,31 @@ const VideoCompositionNode: React.FC<NodeProps> = ({ id, data, selected }) => {
     if (payload) addToConversation(payload);
   }, [addToConversation, id, nodeData, title]);
 
-  const handleDownload = useCallback(() => {
+  const handleSaveFile = useCallback(async (e: React.MouseEvent) => {
+    e.stopPropagation();
     const url = nodeData.outputVideoUrl;
-    if (!url) return;
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${projectFileName(title)}.mp4`;
-    anchor.rel = 'noopener';
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-  }, [nodeData.outputVideoUrl, title]);
+    if (!url || savingFileRef.current) return;
+    savingFileRef.current = true;
+    setIsSavingFile(true);
+    try {
+      const stem = projectFileName(title);
+      const result = await saveUrlToLocal({
+        url,
+        filename: sanitizeDownloadFilename(stem, stem, 'mp4', 'video/mp4'),
+        fallbackStem: stem,
+        fallbackExt: 'mp4',
+        mediaType: 'video/mp4',
+      });
+      if (result.status === 'saved') {
+        toast.success(t('nodeFile.saved'));
+      }
+    } catch {
+      toast.error(t('nodeFile.saveFailed'));
+    } finally {
+      savingFileRef.current = false;
+      setIsSavingFile(false);
+    }
+  }, [nodeData.outputVideoUrl, t, title]);
 
   return (
     <CanvasNodeShell
@@ -225,12 +243,12 @@ const VideoCompositionNode: React.FC<NodeProps> = ({ id, data, selected }) => {
         })) return null;
         const pillActions: FloatingPillAction[] = [
           {
-            key: 'download_video',
-            label: t('pill.download'),
+            key: 'save-file',
             icon: Download,
-            section: 'primary',
-            onClick: handleDownload,
-            title: t('clip.downloadTitle'),
+            section: 'secondary',
+            disabled: isSavingFile,
+            onClick: (event) => { void handleSaveFile(event); },
+            title: isSavingFile ? t('pill.saving') : t('pill.save'),
           },
           {
             key: 'add-to-conversation',

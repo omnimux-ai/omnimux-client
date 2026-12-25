@@ -8,7 +8,7 @@ import { localFilePathFromUrl, projectFileMediaUrl } from '../../../shared/local
 import { readCurrentText } from '../../../shared/graph/nodeInputSource.ts';
 import { isSupportedSocialVideoUrl } from '../../../shared/socialMediaVideoUrl.ts';
 
-export const DEFAULT_PILL_MAX_WIDTH = 380;
+export const DEFAULT_PILL_MAX_WIDTH = 424;
 /**
  * 旧版「胶囊最多与节点同宽再留白」的约束值。当前口径改为按节点宽度 + 两侧
  * PILL_NODE_OVERHANG 计算，本常量仅为兼容既有导出保留，新代码不要使用。
@@ -16,7 +16,7 @@ export const DEFAULT_PILL_MAX_WIDTH = 380;
  */
 export const PILL_NODE_GUTTER = 24;
 /** 胶囊浮在节点上方，允许左右各超出节点这么宽，容纳 4 个主胶囊而不被夹断。 */
-export const PILL_NODE_OVERHANG = 24;
+export const PILL_NODE_OVERHANG = 40;
 
 export type ToolbarSection = 'primary' | 'secondary';
 

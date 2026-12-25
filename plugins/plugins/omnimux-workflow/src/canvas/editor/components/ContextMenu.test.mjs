@@ -100,3 +100,21 @@ test('ContextMenu 契约：pane 与 selection 模式在 paste 项上方必须包
     'useCanvasContextMenu 必须派发 onCreateWorkflow(flowPosition)',
   );
 });
+
+test('ContextMenu 契约：node 模式在 paste 与 delete 之间支持 reveal-file-location 并含上下分割线', () => {
+  const nodeBlock = contextMenuSrc.slice(
+    contextMenuSrc.indexOf("if (context.type === 'node')"),
+    contextMenuSrc.indexOf("if (context.type === 'selection')"),
+  );
+  const pasteIdx = nodeBlock.indexOf("action: 'paste'");
+  const revealIdx = nodeBlock.indexOf("action: 'reveal-file-location'");
+  const deleteIdx = nodeBlock.indexOf("action: 'delete'");
+  assert.ok(pasteIdx > 0 && revealIdx > pasteIdx && deleteIdx > revealIdx);
+  assert.match(nodeBlock, /if\s*\(showRevealFileLocation\)/);
+  assert.match(nodeBlock, /disabled:\s*!canRevealFileLocation/);
+  assert.match(contextMenuSrc, /context\.type\s*===\s*'node'\s*&&\s*item\.action\s*===\s*'reveal-file-location'/);
+  assert.match(
+    useCanvasContextMenuSrc,
+    /case\s+'reveal-file-location':\s*\{\s*if\s*\(context\.type\s*===\s*'node'\)\s*onRevealNodeFileLocation\?\.\(context\.nodeId\);/s,
+  );
+});
