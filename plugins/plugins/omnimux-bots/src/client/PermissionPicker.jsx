@@ -2,7 +2,7 @@
  * Permission preset menu picker with descriptions, icons, and danger divider.
  * Copyright (C) OmniMux contributors — Licensed under AGPL-3.0-or-later.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button, IconCheckOutline16, createPortalSafe } from 'dsh-ui-kit'
 import {
   IconChevronDownOutlineRegular,
@@ -165,6 +165,7 @@ export function PermissionPicker({
   const [pos, setPos] = useState({ left: 16, top: 64, minWidth: 260 })
   const triggerRef = useRef(null)
   const menuRef = useRef(null)
+  const menuId = useId()
   const openEdgeRef = useRef('first')
 
   const normalizedValue = value && value !== 'default' ? value : ''
@@ -285,10 +286,12 @@ export function PermissionPicker({
         key={opt.value || '__default__'}
         size="sm"
         variant="ghost"
+        staticScale
         role="menuitem"
         className="omx-perm-item"
         data-value={opt.value}
         data-selected={selected ? 'true' : undefined}
+        aria-current={selected ? 'true' : undefined}
         data-danger={opt.danger ? 'true' : undefined}
         disabled={opt.disabled}
         onClick={() => handleSelect(opt.value)}
@@ -311,12 +314,14 @@ export function PermissionPicker({
         ref={triggerRef}
         id={id}
         type="button"
-        size="sm"
+        size="md"
         variant="outline"
+        staticScale
         className={['omx-perm-trigger', className].filter(Boolean).join(' ')}
         aria-label={resolvedAriaLabel}
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         data-danger={selectedIsDanger ? 'true' : undefined}
         disabled={disabled}
         onClick={() => { if (!disabled) setOpen(prev => !prev) }}
@@ -334,6 +339,7 @@ export function PermissionPicker({
       {open && createPortalSafe(
         <div
           ref={menuRef}
+          id={menuId}
           className="omx-perm-menu"
           role="menu"
           aria-label={resolvedAriaLabel}

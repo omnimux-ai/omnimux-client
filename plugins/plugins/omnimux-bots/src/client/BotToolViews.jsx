@@ -108,13 +108,19 @@ export function BotToolView(props) {
   const parsed = useMemo(() => parseBotToolBlock(props), [props])
   const { toolName, args, resultText, resultJson, phase } = parsed
   const statusMeta = phaseBadgeMeta(phase, t)
+  const isError = phase === 'error'
+  const errorMessage = isError
+    ? clampPreview(resultText || (typeof props.block?.error === 'string' ? props.block.error : ''), 220)
+    : ''
 
   if (toolName === 'omnimux_bot_create') {
-    const botRef = parseBotToolReceiptId(toolName, resultJson, resultText)
-    const botObj = (botRef ? bots.find(b => b.id === botRef) : undefined)
-      ?? (args.name ? bots.find(b => b.name === args.name) : undefined)
+    const botRef = !isError ? parseBotToolReceiptId(toolName, resultJson, resultText) : ''
+    const botObj = isError
+      ? undefined
+      : ((botRef ? bots.find(b => b.id === botRef) : undefined)
+        ?? (args.name ? bots.find(b => b.name === args.name) : undefined))
     const displayName = botObj?.name || args.name || t('toolCardCreateBot')
-    const targetSessionId = resultJson?.sessionId || botObj?.sessionId
+    const targetSessionId = !isError ? (resultJson?.sessionId || botObj?.sessionId) : undefined
     const desc = clampPreview(args.role || args.instructions || '')
     const fallbackBot = {
       id: String(botRef || args.name || 'new-bot'),
@@ -137,7 +143,7 @@ export function BotToolView(props) {
           </Button>
         )}
       </div>
-      {desc && <p className="omx-toolview-body">{desc}</p>}
+      {errorMessage ? <p className="omx-toolview-error" role="alert">{errorMessage}</p> : (desc && <p className="omx-toolview-body">{desc}</p>)}
     </div>
   }
 
@@ -145,7 +151,7 @@ export function BotToolView(props) {
     const targetKey = String(resultJson?.botId ?? args.to ?? args.bot ?? args.bot_id ?? '')
     const targetBot = bots.find(b => b.id === targetKey || b.name === targetKey)
     const targetName = targetBot?.name || args.to || args.bot || ''
-    const targetSessionId = resultJson?.sessionId || targetBot?.sessionId
+    const targetSessionId = !isError ? (resultJson?.sessionId || targetBot?.sessionId) : undefined
     const summary = clampPreview(args.goal || args.brief || args.message || args.prompt || resultText)
     return <div className="omx-toolview-card" data-toolview={toolName}>
       <div className="omx-toolview-head">
@@ -163,17 +169,19 @@ export function BotToolView(props) {
           </Button>
         )}
       </div>
-      {summary && <p className="omx-toolview-body">{summary}</p>}
+      {errorMessage ? <p className="omx-toolview-error" role="alert">{errorMessage}</p> : (summary && <p className="omx-toolview-body">{summary}</p>)}
     </div>
   }
 
   if (toolName === 'omnimux_bot_start_task') {
-    const taskId = parseBotToolReceiptId(toolName, resultJson, resultText)
+    const taskId = !isError ? parseBotToolReceiptId(toolName, resultJson, resultText) : ''
     const allTasks = [...tasks, ...bots.flatMap(b => Array.isArray(b.tasks) ? b.tasks : [])]
-    const matchedTask = (taskId ? allTasks.find(tk => tk.id === taskId) : undefined)
-      ?? (args.title ? [...allTasks].reverse().find(tk => tk.title === args.title) : undefined)
+    const matchedTask = isError
+      ? undefined
+      : ((taskId ? allTasks.find(tk => tk.id === taskId) : undefined)
+        ?? (args.title ? [...allTasks].reverse().find(tk => tk.title === args.title) : undefined))
     const title = args.title || matchedTask?.title || t('toolCardStartTask')
-    const targetSessionId = resultJson?.sessionId || matchedTask?.sessionId
+    const targetSessionId = !isError ? (resultJson?.sessionId || matchedTask?.sessionId) : undefined
     const desc = clampPreview(args.brief || args.prompt || resultText)
     return <div className="omx-toolview-card" data-toolview={toolName}>
       <div className="omx-toolview-head">
@@ -189,15 +197,17 @@ export function BotToolView(props) {
           </Button>
         )}
       </div>
-      {desc && <p className="omx-toolview-body">{desc}</p>}
+      {errorMessage ? <p className="omx-toolview-error" role="alert">{errorMessage}</p> : (desc && <p className="omx-toolview-body">{desc}</p>)}
     </div>
   }
 
   if (toolName === 'omnimux_bot_group_create' || toolName === 'omnimux_bot_group_post') {
     const isCreate = toolName === 'omnimux_bot_group_create'
     const roomRef = String(resultJson?.roomId ?? resultJson?.id ?? args.group ?? args.room ?? '')
-    const roomObj = rooms.find(r => r.id === roomRef || r.name === roomRef)
-    const targetRoomId = roomObj?.id || resultJson?.roomId || resultJson?.id
+    const roomObj = isError && isCreate
+      ? undefined
+      : rooms.find(r => r.id === roomRef || r.name === roomRef)
+    const targetRoomId = !isError ? (roomObj?.id || resultJson?.roomId || resultJson?.id) : undefined
     const title = isCreate
       ? (args.name || roomObj?.name || t('toolCardGroupCreate'))
       : (roomObj?.name || t('toolCardGroupPost'))
@@ -218,26 +228,31 @@ export function BotToolView(props) {
           </Button>
         )}
       </div>
-      {body && <p className="omx-toolview-body">{body}</p>}
+      {errorMessage ? <p className="omx-toolview-error" role="alert">{errorMessage}</p> : (body && <p className="omx-toolview-body">{body}</p>)}
     </div>
   }
 
   const labelKey = toolName === 'omnimux_bot_remember'
     ? 'toolCardRemember'
     : (toolName === 'omnimux_bot_forget' ? 'toolCardForget' : 'toolCardRecall')
-  const memBody = clampPreview(args.entry || args.text || args.query || args.match || resultText)
+  const isRecall = toolName === 'omnimux_bot_recall'
+  const queryChip = isRecall && args.query ? clampPreview(String(args.query), 48) : ''
+  const memBody = isRecall && phase === 'done' && resultText
+    ? clampPreview(resultText)
+    : clampPreview(args.entry || args.text || args.query || args.match || resultText)
   return <div className="omx-toolview-card" data-toolview={toolName}>
     <div className="omx-toolview-head">
       <div className="omx-toolview-title-group">
         <span className="omx-toolview-title">{t(labelKey)}</span>
         {args.scope && <span className="omx-bot-caption">{resolveScopeLabel(args.scope, t)}</span>}
         {args.topic && <span className="omx-bot-caption">{String(args.topic)}</span>}
+        {queryChip && phase === 'done' && resultText && <span className="omx-bot-caption">{queryChip}</span>}
         {statusMeta.label !== t('toolCardDone') && (
           <Badge size="sm" variant={statusMeta.variant}>{statusMeta.label}</Badge>
         )}
       </div>
     </div>
-    {memBody && <p className="omx-toolview-body">{memBody}</p>}
+    {errorMessage ? <p className="omx-toolview-error" role="alert">{errorMessage}</p> : (memBody && <p className="omx-toolview-body">{memBody}</p>)}
   </div>
 }
 

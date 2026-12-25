@@ -954,15 +954,29 @@ export function GroupChatView({
     return () => el.removeEventListener('scroll', syncJump)
   }, [rows.length, roomSessionRef, room?.id])
 
+  const activeSpeakersList = room ? activeSpeakersForRoom(snapshot, room.id) : []
+  const initialScrolledRef = useRef({ roomId: null, el: null })
+
+  useEffect(() => {
+    initialScrolledRef.current = { roomId: null, el: null }
+  }, [room?.id])
+
   useEffect(() => {
     const el = conversationHostRef.current?.querySelector?.('[data-conversation-scroll]') ?? scrollRef.current
     if (!el) return
+    const alreadyScrolled = initialScrolledRef.current.roomId === room?.id && initialScrolledRef.current.el === el
+    if (rows.length > 0 && !alreadyScrolled) {
+      el.scrollTop = el.scrollHeight
+      setShowJumpLatest(false)
+      initialScrolledRef.current = { roomId: room?.id, el }
+      return
+    }
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120
     if (nearBottom) {
       el.scrollTop = el.scrollHeight
       setShowJumpLatest(false)
     }
-  }, [rows.length, roomSessionRef, room?.id])
+  }, [rows.length, activeSpeakersList.length, roomSessionRef, room?.id])
 
   const botById = useMemo(() => new Map(bots.map(b => [b.id, b])), [bots])
   const memberBots = useMemo(
@@ -1105,6 +1119,8 @@ export function GroupChatView({
     .filter(Boolean)
     .join(', ')
 
+  const inNativeHeaderScroll = Boolean(useNativeHost && roomSessionRef && roomSessionRef.sessionId === relaySessionId)
+
   return <div className="omx-room-stage" data-panel-id="omnimux-bots:room">
     <div className="omx-room-main">
       <header className="omx-room-header">
@@ -1126,7 +1142,7 @@ export function GroupChatView({
             </Button>}
           </div>
           <div className="omx-room-header-actions">
-            {activeSpeakers.length > 0 && <Button
+            {!inNativeHeaderScroll && activeSpeakers.length > 0 && <Button
               size="xs"
               variant="danger"
               leadingIcon={<IconStopFillRegular size={11} />}
