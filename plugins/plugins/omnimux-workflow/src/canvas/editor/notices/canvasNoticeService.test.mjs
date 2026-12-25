@@ -94,6 +94,39 @@ describe('canvasNoticeService', () => {
     assert.deepEqual(seen, [1, 0]);
   });
 
+  it('supports dismissScope, pause/resume, actions, and enforces MAX_VISIBLE_NOTICES=3 preferring persistent notices', () => {
+    const { scheduler, advance } = fakeScheduler();
+    const service = createCanvasNoticeService(scheduler);
+    const calls = [];
+    service.publish({
+      kind: 'line_recovery',
+      message: '原线路已下线',
+      scopeKey: 'node:n1:line-recovery',
+      actions: [{ id: 'pick', label: '重选线路', onClick: () => calls.push('pick') }],
+    });
+    const t1 = service.publish({ kind: 'toast', level: 'info', message: 't1', ttlMs: 2000 });
+    service.publish({ kind: 'toast', level: 'info', message: 't2', ttlMs: 2000 });
+    service.publish({ kind: 'toast', level: 'info', message: 't3', ttlMs: 2000 });
+    assert.equal(service.list().length, 3);
+    assert.ok(service.list().some((n) => n.kind === 'line_recovery'), 'persistent notice must not be evicted');
+    assert.ok(!service.list().some((n) => n.id === t1), 'oldest transient toast should be evicted');
+
+    const t2 = service.list().find((n) => n.message === 't2');
+    advance(1000);
+    service.pause(t2.id);
+    advance(5000);
+    assert.ok(service.list().some((n) => n.id === t2.id), 'paused notice must stay visible');
+    assert.ok(!service.list().some((n) => n.message === 't3'), 'unpaused notice expires');
+    service.resume(t2.id);
+    advance(1100);
+    assert.ok(!service.list().some((n) => n.id === t2.id), 'resumed notice expires after remaining ttl');
+
+    service.list()[0].actions[0].onClick();
+    assert.deepEqual(calls, ['pick']);
+    service.dismissScope('node:n1:line-recovery');
+    assert.equal(service.list().length, 0);
+  });
+
   it('list 快照引用在变化时替换（useSyncExternalStore 兼容）', () => {
     const { scheduler } = fakeScheduler();
     const service = createCanvasNoticeService(scheduler);

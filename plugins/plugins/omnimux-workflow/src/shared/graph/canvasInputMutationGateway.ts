@@ -150,11 +150,13 @@ export function planCanvasInputSelection(current: CanvasInputMutationState, requ
   if (replacements.length > 1) return rejectMutation(current, 'role_required');
   const replacing = replacements[0];
   const previousReplacingEdgeId = replacing?.occupant.edgeId;
+  const previousReplacingSourceNodeId = replacing?.occupant.sourceNodeId;
   if (request.replaceEdgeId && (!replacing || request.selections?.length !== 1)) return rejectMutation(current, 'invalid_selection');
   const orderedFeed = layout.slots.some(isOrderedImageReferenceSlot)
     ? new Map(feedFromFingerprint(buildCanvasUpstreamFingerprint(target.id, current.nodes, current.edges), 1).map(asset => [asset.edgeId, asset]))
     : undefined;
   let ordinal = all.reduce((max, item) => Math.max(max, item.occupant.ordinal ?? -1), -1) + 1;
+  let replacedPromptPatch: string | undefined;
   for (const selection of request.selections ?? []) {
     const sourceNode = current.nodes.find(node => node.id === selection.sourceNodeId);
     if (!sourceNode) return rejectMutation(current, 'input_unavailable');
@@ -190,6 +192,17 @@ export function planCanvasInputSelection(current: CanvasInputMutationState, requ
     if (updating) {
       bindings[updating.slot] = bindings[updating.slot]!.map(item => item === updating.occupant ? next : item);
       updating.occupant = next;
+      if (replacing && previousReplacingSourceNodeId && previousReplacingSourceNodeId !== source.nodeId && typeof target.data.prompt === 'string') {
+        const safeLabel = String(source.label ?? '').replace(/\]/g, '］');
+        const nextSlotIndex = source.materialType === 'text' ? -1 : Math.max(0, next.ordinal ?? 0);
+        const updatedPrompt = target.data.prompt.replace(
+          /@ref\[([^:]+):([^:]+):([^\]]+)\]/g,
+          (raw, refNodeId: string) => refNodeId === previousReplacingSourceNodeId
+            ? `@ref[${source.nodeId}:${nextSlotIndex}:${safeLabel}]`
+            : raw,
+        );
+        if (updatedPrompt !== target.data.prompt) replacedPromptPatch = updatedPrompt;
+      }
     } else {
       (bindings[spec.slot] ??= []).push(next);
       all.push({ slot: spec.slot, occupant: next });
@@ -228,6 +241,7 @@ export function planCanvasInputSelection(current: CanvasInputMutationState, requ
   if (isImage && !imageOperationId) return rejectMutation(current, 'operation_incompatible');
   return planCanvasInputMutation(current, { addEdges, removeEdgeIds: removeEdgeIds.length ? removeEdgeIds : undefined,
     nodePatches: [{ nodeId: target.id, data: { slotBindings: bindings,
+      ...(replacedPromptPatch !== undefined ? { prompt: replacedPromptPatch } : {}),
       ...(isImage ? { params: { ...params, operation: imageOperationId }, autoOperationId: imageOperationId } : {}),
       ...(managed ? { inputBindingVersion: 1 } : {}),
       ...(standbyChanged ? { slotStandbyEdgeIds: remainingStandby } : {}) } }],

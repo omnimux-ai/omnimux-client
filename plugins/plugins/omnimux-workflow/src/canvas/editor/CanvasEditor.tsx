@@ -1877,22 +1877,22 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         }}
       />
 
-      {/* 画板级通知宿主（T05：Toast / Banner 自动淡出，替代节点内静态错误条） */}
-      <CanvasNoticeHost />
-
-      {/* 画布点选参考顶部浮动提示条 */}
-      {refPickSession ? (
-        <CanvasRefPickBanner
-          targetLabel={refPickSession.targetLabel}
-          pickedCount={refPickSession.pickedNodeIds.length}
-          onReturnToTarget={() => {
-            const targetId = refPickSession.targetNodeId;
-            cancelRefPickSession();
-            handleFocusCanvasNode(targetId);
-          }}
-          onCancel={cancelRefPickSession}
-        />
-      ) : null}
+      {/* 页面顶部统一浮动栈：参考拾取条与通知气泡协同排布，零重叠 */}
+      <div className="wf-canvas-top-stack nodrag nopan">
+        {refPickSession ? (
+          <CanvasRefPickBanner
+            targetLabel={refPickSession.targetLabel}
+            pickedCount={refPickSession.pickedNodeIds.length}
+            onReturnToTarget={() => {
+              const targetId = refPickSession.targetNodeId;
+              cancelRefPickSession();
+              handleFocusCanvasNode(targetId);
+            }}
+            onCancel={cancelRefPickSession}
+          />
+        ) : null}
+        <CanvasNoticeHost />
+      </div>
 
       <CustomModal
         open={Boolean(pendingDeleteGroup)}

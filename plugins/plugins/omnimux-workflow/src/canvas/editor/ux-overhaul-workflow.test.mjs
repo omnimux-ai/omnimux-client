@@ -105,10 +105,11 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.match(queue, /onClick=\{\(\)\s*=>\s*onFocusNode\?\.\(row\.nodeId\)\}/);
     assert.match(queue, /isCompletelyEmpty/);
 
-    assert.match(pageHeader, /pageError/);
+    assert.doesNotMatch(pageHeader, /pageError/);
+    assert.match(pageHeader, /toast\.error/);
     assert.match(pageHeader, /prevTitle/);
     assert.match(pageHeader, /renameTrackerRef/);
-    assert.match(pageHeader, /role="alert"/);
+    assert.doesNotMatch(pageHeader, /role="alert"/);
 
     assert.match(read('src/canvas/editor/CanvasEditor.tsx'), /descendantIdsOfGroup\(nodes,\s*groupId\)/);
     assert.match(contextMenuHook, /planSingleNodeDeletion\(state\.nodes,\s*context\.nodeId\)/);

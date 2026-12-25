@@ -6,6 +6,7 @@ import {
   formatPromptTokenDisplayLabel,
   formatPromptTokenTitle,
   isNumberedMediaType,
+  slottedRefSearchAliases,
   type PromptRefLocale,
 } from '../../../../shared/graph/promptRefFormat.ts';
 import { useT } from '../../../i18n';
@@ -125,6 +126,8 @@ export default function MentionPopover({
       if (item.connected && isNumberedMediaType(item.materialType) && item.slotIndex >= 0) {
         const display = formatPromptTokenDisplayLabel(item, locale).toLocaleLowerCase();
         if (display.includes(q) || display.replace(/\s+/g, '').includes(compactQ)) return true;
+        const aliases = slottedRefSearchAliases(item.materialType, item.slotIndex);
+        if (aliases.some((alias) => alias.toLocaleLowerCase().includes(compactQ))) return true;
       }
       return false;
     };

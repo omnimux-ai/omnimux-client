@@ -337,48 +337,60 @@ export function compileMultimodalPrompt(args: CompileMultimodalPromptArgs): Comp
       }
     } else {
       const { token, bound } = item;
-      cleanedPrompt += token.canonicalTag;
-      const zeroSlotIndex = Math.max(0, token.index - 1);
-      const mediaUrl = bound?.url;
-      const label = bound?.label || token.canonicalTag;
-      const sourceNodeId = bound?.sourceNodeId ?? '';
-
-      if (mediaUrl) {
-        const refKey = sourceNodeId ? `${sourceNodeId}:${mediaUrl}` : `${token.canonicalTag}:${zeroSlotIndex}:${mediaUrl}`;
-        if (!seenRefKeys.has(refKey)) {
-          seenRefKeys.add(refKey);
-          resolvedReferences.push({
-            role: 'reference',
-            type: token.mediaType,
-            materialType: token.mediaType,
-            pathOrUrl: mediaUrl,
-            mediaUrl,
-            sourceNodeId,
-            slotIndex: zeroSlotIndex,
-            label,
-            ...(bound?.mimeType ? { mimeType: bound.mimeType } : {}),
-          });
-        }
-
+      if (!bound) {
+        cleanedPrompt += token.raw;
         if (supportsInterleaved) {
-          const partType = `${token.mediaType}_url`;
           interleavedParts.push({
-            type: partType,
-            [partType]: { url: mediaUrl },
-            url: mediaUrl,
-            mediaUrl,
-            ...(bound?.mimeType ? { mimeType: bound.mimeType } : {}),
-            slotIndex: zeroSlotIndex,
-            sourceNodeId,
-            label,
-            materialType: token.mediaType,
+            type: 'text',
+            text: token.raw,
           });
         }
-      } else if (supportsInterleaved) {
-        interleavedParts.push({
-          type: 'text',
-          text: token.canonicalTag,
-        });
+      } else {
+        const effectiveSlotIndex = Math.max(0, (bound.globalIndex ?? bound.index) - 1);
+        const mediaType = bound.mediaType;
+        const label = bound.label || token.raw;
+        const friendlyTag = formatFriendlyTag(mediaType, label, effectiveSlotIndex);
+        cleanedPrompt += friendlyTag;
+        const mediaUrl = bound.url;
+        const sourceNodeId = bound.sourceNodeId ?? '';
+
+        if (mediaUrl) {
+          const refKey = sourceNodeId ? `${sourceNodeId}:${mediaUrl}` : `${friendlyTag}:${effectiveSlotIndex}:${mediaUrl}`;
+          if (!seenRefKeys.has(refKey)) {
+            seenRefKeys.add(refKey);
+            resolvedReferences.push({
+              role: 'reference',
+              type: mediaType,
+              materialType: mediaType,
+              pathOrUrl: mediaUrl,
+              mediaUrl,
+              sourceNodeId,
+              slotIndex: effectiveSlotIndex,
+              label,
+              ...(bound.mimeType ? { mimeType: bound.mimeType } : {}),
+            });
+          }
+
+          if (supportsInterleaved) {
+            const partType = `${mediaType}_url`;
+            interleavedParts.push({
+              type: partType,
+              [partType]: { url: mediaUrl },
+              url: mediaUrl,
+              mediaUrl,
+              ...(bound.mimeType ? { mimeType: bound.mimeType } : {}),
+              slotIndex: effectiveSlotIndex,
+              sourceNodeId,
+              label,
+              materialType: mediaType,
+            });
+          }
+        } else if (supportsInterleaved) {
+          interleavedParts.push({
+            type: 'text',
+            text: friendlyTag,
+          });
+        }
       }
     }
 

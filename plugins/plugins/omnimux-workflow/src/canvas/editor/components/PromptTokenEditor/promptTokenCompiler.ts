@@ -1,22 +1,19 @@
 /**
- * Prompt Token Compiler — Markdown 与 Token 胶囊双向解析器 (Issue #714 / T04).
+ * Prompt Token Compiler — Markdown 与 Token 胶囊双向解析器 (Issue #714 / #1192).
  *
- * 正则无歧义契约：
- *   /@ref\[([^:]+):([^:]+):([^\]]+)\]/g
- * 对应格式：
- *   @ref[nodeId:slotIndex:fileName]
- *
- * 纯函数：
- * 1. parseMarkdownToTokenSegments: Markdown 串解析为纯文本切片与 Token 胶囊切片结构化数组；
- * 2. serializeSegmentsToMarkdown: 切片数组转回标准 Markdown 存储格式；
- * 3. calculatePromptVisualLength: 计算视觉字数（Token 计为 1 视觉字符）与底层字符长度；
- * 4. extractPromptTokens: 从 Markdown 提取所有被引用的 Token 对象。
+ * 支持两类原子引用：
+ * 1. node-ref: `@ref[nodeId:slotIndex:fileName]`（来自 `@` 菜单 / 点击卡槽）
+ * 2. slot-ref: 常见中英文槽位引用（`@Image1` / `@图片1` / `@Video1` / `@音频1` / `@素材1` 等），
+ *    仅在匹配到当前节点已连接有效上游（`options.slottedReferences`）时生成胶囊，未匹配保留原文。
  */
 
 import type { MaterialType } from '../../../../shared/graph/materialNode.ts';
 import {
+  findLegacyPromptRefRanges,
   formatPromptTokenDisplayLabel,
   inferPromptRefMaterialType,
+  parseSlottedMediaRefs,
+  resolveSlottedMediaRef,
   type PromptRefLocale,
 } from '../../../../shared/graph/promptRefFormat.ts';
 import type {
@@ -26,6 +23,8 @@ import type {
 
 export const PROMPT_REF_REGEX = /@ref\[([^:]+):([^:]+):([^\]]+)\]/g;
 
+export type PromptTokenKind = 'node-ref' | 'slot-ref';
+
 export type TokenSegment =
   | {
       type: 'text';
@@ -33,9 +32,27 @@ export type TokenSegment =
     }
   | {
       type: 'token';
+      tokenKind?: PromptTokenKind;
       token: PromptReferenceToken;
       raw: string;
     };
+
+export interface ParseTokenSegmentsOptions {
+  /** Only active connected upstreams of the current node — never unconnected canvas nodes. */
+  slottedReferences?: readonly PromptReferenceToken[];
+  /** Enable matching common slotted refs (`@Image1`, `@图片1`, `@Video1`, etc.). */
+  matchSlottedRefs?: boolean;
+}
+
+function appendTextSegment(segments: TokenSegment[], text: string): void {
+  if (!text) return;
+  const last = segments[segments.length - 1];
+  if (last?.type === 'text') {
+    last.text += text;
+  } else {
+    segments.push({ type: 'text', text });
+  }
+}
 
 /**
  * 将存储的 Markdown 串解析为包含纯文本切片与 Token 胶囊切片的结构化数组。
@@ -44,96 +61,153 @@ export function parseMarkdownToTokenSegments(
   markdown: string,
   slotState?: NodeSlotEngineState,
   references: PromptReferenceToken[] = [],
+  options?: ParseTokenSegmentsOptions,
 ): TokenSegment[] {
   if (!markdown) {
     return [];
   }
 
+  const slottedReferences = options?.matchSlottedRefs ? (options.slottedReferences ?? []) : [];
+  const legacyRanges = findLegacyPromptRefRanges(markdown);
+  const slottedRefs = slottedReferences.length > 0 ? parseSlottedMediaRefs(markdown) : [];
+
+  type CandidateMatch =
+    | {
+        kind: 'node-ref';
+        start: number;
+        end: number;
+        raw: string;
+        nodeId: string;
+        slotIndexStr: string;
+        label: string;
+      }
+    | {
+        kind: 'slot-ref';
+        start: number;
+        end: number;
+        raw: string;
+        ref: (typeof slottedRefs)[number];
+      };
+
+  const matches: CandidateMatch[] = [];
+  PROMPT_REF_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null = null;
+  while ((match = PROMPT_REF_REGEX.exec(markdown)) !== null) {
+    matches.push({
+      kind: 'node-ref',
+      start: match.index,
+      end: PROMPT_REF_REGEX.lastIndex,
+      raw: match[0] ?? '',
+      nodeId: match[1] ?? '',
+      slotIndexStr: match[2] ?? '0',
+      label: match[3] ?? '',
+    });
+  }
+
+  for (const ref of slottedRefs) {
+    if (legacyRanges.some(([rStart, rEnd]) => ref.start < rEnd && ref.end > rStart)) continue;
+    matches.push({
+      kind: 'slot-ref',
+      start: ref.start,
+      end: ref.end,
+      raw: ref.raw,
+      ref,
+    });
+  }
+
+  matches.sort((left, right) => left.start - right.start);
+
   const segments: TokenSegment[] = [];
   let lastIndex = 0;
 
-  // 重置正则状态
-  PROMPT_REF_REGEX.lastIndex = 0;
-  let match: RegExpExecArray | null = null;
+  for (const item of matches) {
+    if (item.start < lastIndex) continue;
 
-  while ((match = PROMPT_REF_REGEX.exec(markdown)) !== null) {
-    const matchStart = match.index;
-    const matchEnd = PROMPT_REF_REGEX.lastIndex;
-    const raw = match[0];
-    const nodeId = match[1] ?? '';
-    const slotIndexStr = match[2] ?? '0';
-    const label = match[3] ?? '';
-    const parsedSlotIndex = parseInt(slotIndexStr, 10);
-    let resolvedSlotIndex = Number.isNaN(parsedSlotIndex) ? -2 : parsedSlotIndex;
-
-    // 前置纯文本切片
-    if (matchStart > lastIndex) {
-      segments.push({
-        type: 'text',
-        text: markdown.slice(lastIndex, matchStart),
-      });
+    if (item.start > lastIndex) {
+      appendTextSegment(segments, markdown.slice(lastIndex, item.start));
     }
 
-    // 从 slotState 查找丰富信息
-    let materialType: MaterialType = inferPromptRefMaterialType(label, resolvedSlotIndex);
-    let mediaUrl: string | undefined;
+    if (item.kind === 'node-ref') {
+      const { raw, nodeId, slotIndexStr, label } = item;
+      const parsedSlotIndex = parseInt(slotIndexStr, 10);
+      let resolvedSlotIndex = Number.isNaN(parsedSlotIndex) ? -2 : parsedSlotIndex;
 
-    if (slotState) {
-      const activeItem = slotState.activeSlots.find(
-        (s) => s.sourceNodeId === nodeId && s.slotIndex === resolvedSlotIndex,
-      ) ?? slotState.activeSlots.find((s) => s.sourceNodeId === nodeId);
-      if (activeItem) {
-        materialType = activeItem.materialType;
-        mediaUrl = activeItem.mediaUrl;
+      let materialType: MaterialType = inferPromptRefMaterialType(label, resolvedSlotIndex);
+      let mediaUrl: string | undefined;
+
+      if (slotState) {
+        const activeItem = slotState.activeSlots.find(
+          (s) => s.sourceNodeId === nodeId && s.slotIndex === resolvedSlotIndex,
+        ) ?? slotState.activeSlots.find((s) => s.sourceNodeId === nodeId);
+        if (activeItem) {
+          materialType = activeItem.materialType;
+          mediaUrl = activeItem.mediaUrl;
+          if (materialType === 'text') {
+            resolvedSlotIndex = -1;
+          } else if (activeItem.slotIndex >= 0) {
+            resolvedSlotIndex = activeItem.slotIndex;
+          }
+        } else {
+          const overflowItem = slotState.overflowPool.find(
+            (o) => o.sourceNodeId === nodeId,
+          );
+          if (overflowItem) {
+            materialType = overflowItem.materialType;
+            mediaUrl = overflowItem.mediaUrl;
+          }
+        }
+      }
+
+      const reference = references.find((ref) => ref.nodeId === nodeId);
+      if (reference) {
+        materialType = reference.materialType;
+        mediaUrl = reference.mediaUrl;
         if (materialType === 'text') {
           resolvedSlotIndex = -1;
-        } else if (activeItem.slotIndex >= 0) {
-          resolvedSlotIndex = activeItem.slotIndex;
-        }
-      } else {
-        const overflowItem = slotState.overflowPool.find(
-          (o) => o.sourceNodeId === nodeId,
-        );
-        if (overflowItem) {
-          materialType = overflowItem.materialType;
-          mediaUrl = overflowItem.mediaUrl;
+        } else if (reference.slotIndex >= 0) {
+          resolvedSlotIndex = reference.slotIndex;
         }
       }
-    }
 
-    const reference = references.find((item) => item.nodeId === nodeId);
-    if (reference) {
-      materialType = reference.materialType;
-      mediaUrl = reference.mediaUrl;
-      if (materialType === 'text') {
-        resolvedSlotIndex = -1;
-      } else if (reference.slotIndex >= 0) {
-        resolvedSlotIndex = reference.slotIndex;
-      }
-    }
-
-    segments.push({
-      type: 'token',
-      token: {
+      segments.push({
+        type: 'token',
+        tokenKind: 'node-ref',
+        token: {
+          raw,
+          nodeId,
+          slotIndex: resolvedSlotIndex,
+          label,
+          materialType,
+          mediaUrl,
+        },
         raw,
-        nodeId,
-        slotIndex: resolvedSlotIndex,
-        label,
-        materialType,
-        mediaUrl,
-      },
-      raw,
-    });
+      });
+    } else {
+      const matched = resolveSlottedMediaRef(item.ref, slottedReferences, slottedRefs);
+      if (!matched) {
+        appendTextSegment(segments, item.raw);
+      } else {
+        segments.push({
+          type: 'token',
+          tokenKind: 'slot-ref',
+          token: {
+            raw: item.raw,
+            nodeId: matched.nodeId,
+            slotIndex: matched.materialType === 'text' ? -1 : matched.slotIndex,
+            label: matched.label,
+            materialType: matched.materialType,
+            mediaUrl: matched.mediaUrl,
+          },
+          raw: item.raw,
+        });
+      }
+    }
 
-    lastIndex = matchEnd;
+    lastIndex = item.end;
   }
 
-  // 尾部纯文本切片
   if (lastIndex < markdown.length) {
-    segments.push({
-      type: 'text',
-      text: markdown.slice(lastIndex),
-    });
+    appendTextSegment(segments, markdown.slice(lastIndex));
   }
 
   return segments;
@@ -164,6 +238,8 @@ export function calculatePromptVisualLength(
     locale?: PromptRefLocale;
     slotState?: NodeSlotEngineState;
     references?: PromptReferenceToken[];
+    slottedReferences?: readonly PromptReferenceToken[];
+    matchSlottedRefs?: boolean;
   },
 ): { visualLength: number; rawLength: number; tokenCount: number } {
   if (!markdown) {
@@ -171,7 +247,15 @@ export function calculatePromptVisualLength(
   }
 
   const rawLength = markdown.length;
-  const segments = parseMarkdownToTokenSegments(markdown, options?.slotState, options?.references ?? []);
+  const segments = parseMarkdownToTokenSegments(
+    markdown,
+    options?.slotState,
+    options?.references ?? [],
+    {
+      slottedReferences: options?.slottedReferences,
+      matchSlottedRefs: options?.matchSlottedRefs,
+    },
+  );
   let visualLength = 0;
   let tokenCount = 0;
   const countMode = options?.countTokenAs ?? 'single';
@@ -205,8 +289,10 @@ export function calculatePromptVisualLength(
 export function extractPromptTokens(
   markdown: string,
   slotState?: NodeSlotEngineState,
+  references: PromptReferenceToken[] = [],
+  options?: ParseTokenSegmentsOptions,
 ): PromptReferenceToken[] {
-  const segments = parseMarkdownToTokenSegments(markdown, slotState);
+  const segments = parseMarkdownToTokenSegments(markdown, slotState, references, options);
   return segments
     .filter((s): s is TokenSegment & { type: 'token' } => s.type === 'token')
     .map((s) => s.token);

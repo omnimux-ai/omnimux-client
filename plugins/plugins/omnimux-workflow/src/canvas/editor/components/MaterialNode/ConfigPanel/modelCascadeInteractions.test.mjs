@@ -192,6 +192,7 @@ test('opening a retired-line legacy video panel preserves parameters and history
   assert.equal(document.querySelector('.wf-config-panel'), null);
   assert.deepEqual(writes, []);
   await click(control(`.react-flow__node[data-id="${draftId}"]`));
+  assert.equal(document.querySelector('.wf-config-panel [data-testid="wf-channel-fallback-banner"]'), null, 'fallback banner must not render inside ConfigPanel');
   assert.match(control('[data-testid="wf-channel-fallback-banner"]').textContent, /原线路已下线，请重选/);
   assert.deepEqual(writes, [], 'Opening the retired-line panel must not write the draft');
   await click(control('[data-testid="wf-channel-fallback-action"]'));

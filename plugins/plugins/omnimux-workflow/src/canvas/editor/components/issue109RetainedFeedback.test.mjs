@@ -26,7 +26,9 @@ test('Issue #109: 无音轨失败提示保持 warning 语义', () => {
   assert.doesNotMatch(noAudioBlock, /toast\.info\(/);
 });
 
-test('Issue #109: 自备渠道失效横幅与一键切换入口保留', () => {
-  assert.match(configPanelSrc, /data-testid="wf-channel-fallback-banner"/);
-  assert.match(configPanelSrc, /data-testid="wf-channel-fallback-action"/);
+test('Issue #109 / #1192: 自备渠道失效恢复入口迁移至顶部统一气泡并保留一键切换测试钩子', () => {
+  assert.match(configPanelSrc, /canvasNoticeService\.publish\(/);
+  assert.match(configPanelSrc, /testId:\s*'wf-channel-fallback-banner'/);
+  assert.match(configPanelSrc, /testId:\s*'wf-channel-fallback-action'/);
+  assert.doesNotMatch(configPanelSrc, /wf-config-panel__fallback-banner/);
 });
