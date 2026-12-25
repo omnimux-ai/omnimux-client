@@ -796,7 +796,8 @@ test('nested report uses the full persisted result when the report directory can
   const text = `${nestedReportPrefix.slice(0, 1999)}📋${nestedReportPrefix.slice(2001)}Final result: approved.`
   const { parentId, child, receipt } = await completeNestedReport(h, 'unwritable', text)
   assert.equal(child.resultRef, null)
-  assert.ok(receipt.bodyPreview.endsWith('\ufffd'))
+  assert.equal(receipt.bodyPreview, receipt.bodyPreview.toWellFormed())
+  assert.ok(!receipt.bodyPreview.endsWith('\ufffd'))
   assert.deepEqual(warnings, [['omnimux-bots: result file write failed', 'EEXIST']])
   db.ackInboxSeq(parentId, receipt.seq)
   assert.notEqual(db.getInboxByDedupKey(parentId, receipt.dedupKey).readAt, null)

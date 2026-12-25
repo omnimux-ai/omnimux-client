@@ -886,12 +886,20 @@ export function createBotTaskEvents({
             ? (signals.cancelCause ?? inferCancelCause({ reason: task.error, hasParent: Boolean(task.parentWorkId) }))
             : undefined)
         const askState = ACTIVE_TASK_STATUSES.has(task.status) ? signals.askState : undefined
+        const model = bot.appliedModel ?? bot.model
+        const effort = bot.appliedEffort ?? bot.effort
+        const liveTool = task.status === 'running' && task.sessionId
+          ? scheduler?.activeToolOfSession?.(task.sessionId)
+          : undefined
         out.push({
           id: task.id,
           botId: bot.id,
           sessionId: task.sessionId,
           title: task.title,
           status: task.status,
+          ...(model ? { model } : {}),
+          ...(effort ? { effort } : {}),
+          ...(liveTool ? { liveTool } : {}),
           ...(cancelCause ? { cancelCause } : {}),
           ...(askState ? { askState } : {}),
           startedAt: task.startedAt ?? task.updatedAt ?? 0,

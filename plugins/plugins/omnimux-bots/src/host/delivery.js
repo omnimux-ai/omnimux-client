@@ -186,9 +186,65 @@ export function textOf(content) {
     .join('')
 }
 
-export function headOf(text, limit = 2000) {
+/** Slice a string without splitting a UTF-16 surrogate pair at the trailing boundary. */
+export function sliceSafe(text, limit) {
   const str = String(text ?? '')
-  return str.length <= limit ? str : str.slice(0, limit)
+  if (limit <= 0) return ''
+  if (str.length <= limit) return str
+  const last = str.charCodeAt(limit - 1)
+  const next = str.charCodeAt(limit)
+  if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+    return str.slice(0, limit - 1)
+  }
+  return str.slice(0, limit)
+}
+
+/** Slice the trailing `limit` UTF-16 code units without splitting a surrogate pair at the start. */
+export function sliceTailSafe(text, limit) {
+  const str = String(text ?? '')
+  if (limit <= 0) return ''
+  if (str.length <= limit) return str
+  let start = str.length - limit
+  if (start > 0) {
+    const first = str.charCodeAt(start)
+    const prev = str.charCodeAt(start - 1)
+    if (prev >= 0xd800 && prev <= 0xdbff && first >= 0xdc00 && first <= 0xdfff) {
+      start += 1
+    }
+  }
+  return str.slice(start)
+}
+
+export function headOf(text, limit = 2000) {
+  return sliceSafe(text, limit)
+}
+
+/**
+ * Format open `ask_back` questions visible to the caller scope.
+ * Never leaks privacy-scoped, private, or cross-room questions into a group room,
+ * and omits pending questions inside background task callers.
+ */
+export function formatPendingQuestionsSection(pending, { roomId, isTaskCaller = false, botOf } = {}) {
+  if (isTaskCaller || !Array.isArray(pending) || pending.length === 0) return ''
+  const visible = pending.filter((entry) => {
+    const w = entry?.work ?? entry
+    if (roomId !== undefined) {
+      if (w?.privacyScoped === true || w?.visibility === 'private') return false
+      if ((w?.roomId || undefined) !== roomId) return false
+    }
+    return true
+  })
+  if (visible.length === 0) return ''
+  const lines = visible.map((entry) => {
+    const w = entry?.work ?? entry
+    const ref = w?.ref ? `#${w.ref}` : (w?.id ?? entry?.id ?? 'work')
+    const fromBot = w?.to ? botOf?.(w.to) : undefined
+    const fromName = fromBot?.name ?? w?.to ?? 'teammate'
+    const rawQ = String(entry?.wait?.meta?.question ?? w?.question ?? '').replace(/\s+/g, ' ').trim()
+    const excerpt = rawQ.length > 120 ? `${sliceSafe(rawQ, 117)}...` : rawQ
+    return `- ${ref} (from ${fromName})${excerpt ? `: ${excerpt}` : ''} — use omnimux_bot_answer_work`
+  })
+  return `\n\nPending questions awaiting your answer:\n${lines.join('\n')}`
 }
 
 /**

@@ -17,9 +17,9 @@ Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476
 SHA-256: ceea05d077ffe7b3fac9e3554ba01171f9d01f44390052adf56da1e37d384a2f
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
-src/vendor/mentions.js is the unmodified DS Bot v0.4.3 implementation of group @mention and reference span parsing.
+src/vendor/mentions.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-25: replaced single LITERAL regex with deterministic two-phase scanner `collectLiteralSpans` covering longer backtick/tilde line-start fences while ignoring inline `~~~` and deriving closing prefix from opener, multi-backtick inline code spans stopping before intermediate fences, indented code blocks after blank lines, bare URLs stopping before CJK full-width punctuation/em-dash/curly quotes masked by code spans, and Markdown links masked by block spans while skipping matches whose delimiters overlap inline code spans).
 Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/shared/mentions.js
-SHA-256: a011d792da173dcf86f3a480ea8b9f8411528bf0b9a99db36a37e6b0e0aeecec
+SHA-256: 5dc3416093fc944b65766d6e37a3fa3ad568f5640597da59c43fd1ea4fb450dd
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
 src/vendor/room-message.js is the unmodified DS Bot v0.4.3 implementation of the 3-way group message protocol and wait-cycle checks.
@@ -37,9 +37,9 @@ Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476
 SHA-256: 2a56a508ae729a05997288cda62f48a172f02e2d54e631bfb4e4d8642ef787b9
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
-src/vendor/memory-entries.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 through upstream range f45bf59c9..e818174f1 (2026-12-24: added Apache-2.0 §4(b) notice, de-branded cleanEntry comment to 'OmniMux Bots', and ported teamRepoNoiseProblem/extractTeamRepoNoise team-memory repo-noise guard from DS Bot PR #4183).
+src/vendor/memory-entries.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 through upstream range f45bf59c9..e818174f1 (2026-12-24: added Apache-2.0 §4(b) notice, de-branded cleanEntry comment to 'OmniMux Bots', and ported teamRepoNoiseProblem/extractTeamRepoNoise team-memory repo-noise guard from DS Bot PR #4183; 2026-12-25: added numeric-conflict and equal-length swapped-number exclusion in readdMatch and aligned KEY_PATTERNS with src/vendor/secret-mask.js including password-only URLs).
 Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/memory-entries.js
-SHA-256: 51e2c13eda256881244a9233b073ef269c2206c88328262974b7f48d410c841d
+SHA-256: 17761c882177610ca1dad8c88e110da47b52537ed445634faa5a1547e35d7d75
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
 src/vendor/memory-search.js is the unmodified DS Bot v0.4.3 implementation of in-memory BM25 ranking and thresholded auto-recall selection over memory entries.

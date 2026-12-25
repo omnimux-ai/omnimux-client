@@ -33,6 +33,7 @@ export function createScheduler(ctx, {
   onGroupWorkReady,
   onUnrecoveredWorkFailure,
   onSilentWorkStalled,
+  onToolActivityChanged,
   runningJobsOfSession,
   hasActiveLocalCliActivity,
   getStallNotified,
@@ -242,6 +243,7 @@ export function createScheduler(ctx, {
     applyDeliveryEffects,
     kickScheduler,
     runningJobsCount,
+    onToolActivityChanged,
   })
 
   const {
@@ -358,6 +360,7 @@ export function createScheduler(ctx, {
     isLiveTurn: sessionId => liveTurns.has(sessionId),
     liveTurnInfo: sessionId => liveTurns.get(sessionId)?.info,
     liveTurnEntry: sessionId => liveTurns.get(sessionId),
+    activeToolOfSession: sessionId => liveTurns.get(sessionId)?.tools?.activeTool?.(),
     noteTurnInfo(sessionId, info) {
       const entry = liveTurns.get(sessionId)
       if (entry) entry.info = info

@@ -720,6 +720,24 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
   border: 1px solid var(--dsw-alias-border-l2);
 }
 
+.omx-worker-live-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.omx-worker-live-tool {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
 .omx-approval-card,
 .omx-pause-card {
   background: var(--dsw-alias-state-warn-tertiary);

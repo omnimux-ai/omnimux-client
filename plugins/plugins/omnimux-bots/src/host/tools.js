@@ -2,6 +2,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerBotTool } from './tool-admission.js'
 import { AVATAR_ACCESSORIES, AVATAR_EYES, AVATAR_OUTFITS, AVATAR_VARIANTS } from '../avatar.js'
 import { cleanExtraDirs, cleanWorkDir } from './folders.js'
+import { formatPendingQuestionsSection } from './delivery.js'
 import { BotError } from './state.js'
 
 function hasForbiddenBotMutation(args) {
@@ -20,6 +21,7 @@ export function mountBotTeamTools(ctx, {
   getTeamDir,
   getDataRoots,
   botMemoryEntryCount,
+  needInputWorksFor,
 } = {}) {
   if (typeof ctx.tools?.register !== 'function') {
     return { definitions: [], close() {} }
@@ -113,6 +115,14 @@ export function mountBotTeamTools(ctx, {
         }
       } else if (sections.length > 0) {
         lines.push('', `Sections: ${sections.map(s => `"${s.name}" (${s.id})`).join(', ')}`)
+      }
+      if (!(typeof args?.bot === 'string' && args.bot.trim() !== '') && typeof needInputWorksFor === 'function') {
+        const pendingSection = formatPendingQuestionsSection(needInputWorksFor(owner.bot.id), {
+          roomId: owner.room?.id,
+          isTaskCaller: Boolean(owner.task),
+          botOf: id => state.bots?.[id],
+        })
+        if (pendingSection) lines.push('', pendingSection.trimStart())
       }
       return lines.join('\n')
     },

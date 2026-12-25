@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OmniMux Bots Orca Wave 4 交互演示</title>
+  <style>
+    :root {
+      --bg-base: #f5f6fa;
+      --bg-layer-1: #ffffff;
+      --bg-layer-2: #ffffff;
+      --bg-subtle: #eceef5;
+      --border-l1: #e1e4ee;
+      --border-l2: #d2d6e4;
+      --label-primary: #141724;
+      --label-secondary: #4c5368;
+      --label-tertiary: #6a7188;
+      --accent: #5548d9;
+      --accent-soft: #eeecfc;
+      --ok-bg: #e7f6ee;
+      --ok-fg: #136c43;
+      --warn-bg: #fff4e0;
+      --warn-fg: #8c5200;
+      --err-bg: #fdecec;
+      --err-fg: #9f1d20;
+      --shadow-pop: 0 12px 32px rgba(20, 23, 36, 0.14);
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --radius-sm: 6px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg-base: #11131a;
+      --bg-layer-1: #181b25;
+      --bg-layer-2: #202432;
+      --bg-subtle: #252a3a;
+      --border-l1: #2b3143;
+      --border-l2: #383f56;
+      --label-primary: #eef0f7;
+      --label-secondary: #b1b7cb;
+      --label-tertiary: #8790a9;
+      --accent: #8f84ff;
+      --accent-soft: #262346;
+      --ok-bg: #123125;
+      --ok-fg: #6fdca4;
+      --warn-bg: #362812;
+      --warn-fg: #f4c16a;
+      --err-bg: #38181b;
+      --err-fg: #f68d90;
+      --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.45);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-base);
+      color: var(--label-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      overflow-x: hidden;
+    }
+
+    .page {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 20px 16px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 18px;
+      background: var(--bg-layer-1);
+      border: 1px solid var(--border-l1);
+      border-radius: var(--radius-lg);
+    }
+
+    .topbar-title {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .topbar-title h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+
+    .topbar-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button.ctrl-btn {
+      appearance: none;
+      border: 1px solid var(--border-l2);
+      background: var(--bg-layer-2);
+      color: var(--label-primary);
+      border-radius: var(--radius-sm);
+      padding: 6px 12px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      min-height: 32px;
+    }
+
+    button.ctrl-btn[aria-pressed="true"] {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .panel {
+      background: var(--bg-layer-1);
+      border: 1px solid var(--border-l1);
+      border-radius: var(--radius-lg);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .panel h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .compare-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    @media (max-width: 760px) {
+      .compare-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .page {
+        padding: 12px 10px 28px;
+      }
+      .panel {
+        padding: 14px;
+      }
+    }
+
+    .surface-card {
+      background: var(--bg-base);
+      border: 1px solid var(--border-l1);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .surface-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--label-secondary);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.4;
+      white-space: nowrap;
+    }
+
+    .badge-neutral {
+      background: var(--bg-subtle);
+      color: var(--label-secondary);
+    }
+
+    .badge-brand {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .badge-ok {
+      background: var(--ok-bg);
+      color: var(--ok-fg);
+    }
+
+    .badge-warn {
+      background: var(--warn-bg);
+      color: var(--warn-fg);
+    }
+
+    .badge-err {
+      background: var(--err-bg);
+      color: var(--err-fg);
+    }
+
+    .dock-popover {
+      background: var(--bg-layer-2);
+      border: 1px solid var(--border-l2);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-pop);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .dock-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .task-card {
+      background: var(--bg-layer-1);
+      border: 1px solid var(--border-l1);
+      border-radius: var(--radius-sm);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .task-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .task-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--label-primary);
+      overflow-wrap: anywhere;
+    }
+
+    .worker-live-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .worker-live-tool {
+      font-size: 12px;
+      color: var(--label-secondary);
+      font-family: var(--font-mono);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+
+    .search-input, .mention-textarea {
+      width: 100%;
+      border: 1px solid var(--border-l2);
+      border-radius: var(--radius-sm);
+      background: var(--bg-layer-2);
+      color: var(--label-primary);
+      padding: 8px 10px;
+      font: inherit;
+      font-size: 13px;
+    }
+
+    .mention-textarea {
+      min-height: 118px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.5;
+      resize: vertical;
+    }
+
+    .preset-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .bot-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .bot-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-layer-2);
+      border: 1px solid var(--border-l1);
+      min-width: 0;
+    }
+
+    .bot-item-main {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .bot-item-name {
+      font-weight: 600;
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+
+    .empty-msg {
+      margin: 0;
+      padding: 12px;
+      text-align: center;
+      color: var(--label-tertiary);
+      font-size: 13px;
+      background: var(--bg-layer-2);
+      border: 1px dashed var(--border-l2);
+      border-radius: var(--radius-sm);
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .mono-note {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--label-secondary);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-layer-2);
+      border: 1px solid var(--border-l1);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="topbar">
+      <div class="topbar-title">
+        <h1>OmniMux Bots Orca Wave 4 交互演示</h1>
+      </div>
+      <div class="topbar-controls">
+        <div class="tabs" role="tablist" aria-label="演示视图">
+          <button type="button" class="ctrl-btn" role="tab" id="tab-all" aria-selected="true" aria-pressed="true">全部对比</button>
+          <button type="button" class="ctrl-btn" role="tab" id="tab-dock" aria-selected="false" aria-pressed="false">后台工作栏</button>
+          <button type="button" class="ctrl-btn" role="tab" id="tab-search" aria-selected="false" aria-pressed="false">侧栏搜索</button>
+          <button type="button" class="ctrl-btn" role="tab" id="tab-mention" aria-selected="false" aria-pressed="false">群提及解析</button>
+        </div>
+        <button type="button" class="ctrl-btn" id="theme-toggle" aria-pressed="false">切换暗色</button>
+      </div>
+    </header>
+
+    <section class="panel" id="panel-dock">
+      <div class="topbar-controls" style="justify-content: space-between; width: 100%;">
+        <h2>后台工作栏实时工具与模型徽标</h2>
+        <button type="button" class="ctrl-btn" id="dock-cycle-tool">切换调用工具</button>
+      </div>
+      <div class="compare-grid">
+        <div class="surface-card">
+          <div class="surface-label">
+            <span>修改前</span>
+            <span class="badge badge-neutral">无实时工具与模型</span>
+          </div>
+          <div class="dock-popover">
+            <div class="dock-head"><span>后台工作栏</span><span class="badge badge-brand">运行中 2</span></div>
+            <div class="task-card">
+              <div class="task-meta">
+                <span class="task-name">审计协调账本恢复边界</span>
+                <span class="badge badge-brand">运行中</span>
+                <span class="badge badge-neutral">后台任务</span>
+              </div>
+            </div>
+            <div class="task-card">
+              <div class="task-meta">
+                <span class="badge badge-neutral">#W18</span>
+                <span class="task-name">主编 → 架构师</span>
+                <span class="badge badge-neutral">运行中</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="surface-card">
+          <div class="surface-label">
+            <span>修改后</span>
+            <span class="badge badge-ok">实时工具与模型溯源</span>
+          </div>
+          <div class="dock-popover">
+            <div class="dock-head"><span>后台工作栏</span><span class="badge badge-brand">运行中 2</span></div>
+            <div class="task-card">
+              <div class="task-meta">
+                <span class="task-name">审计协调账本恢复边界</span>
+                <span class="badge badge-brand">运行中</span>
+                <span class="badge badge-neutral">后台任务</span>
+              </div>
+              <div class="worker-live-meta">
+                <span class="badge badge-neutral">deepseek-reasoner high</span>
+                <span class="worker-live-tool" id="live-tool-task">正在调用 read_file</span>
+              </div>
+            </div>
+            <div class="task-card">
+              <div class="task-meta">
+                <span class="badge badge-neutral">#W18</span>
+                <span class="task-name">主编 → 架构师</span>
+                <span class="badge badge-neutral">运行中</span>
+              </div>
+              <div class="worker-live-meta">
+                <span class="badge badge-neutral">claude-sonnet-4 medium</span>
+                <span class="worker-live-tool" id="live-tool-work">正在调用 run_command</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-search">
+      <h2>侧栏无空格中英混排、角色与 NFD 重音搜索</h2>
+      <div class="preset-row">
+        <button type="button" class="ctrl-btn" data-search-preset="代码 review">示例：代码 review</button>
+        <button type="button" class="ctrl-btn" data-search-preset="cafe">示例：cafe</button>
+        <button type="button" class="ctrl-btn" data-search-preset="café">示例：café</button>
+        <button type="button" class="ctrl-btn" data-search-preset="架构">示例：架构</button>
+        <button type="button" class="ctrl-btn" data-search-preset="">清空</button>
+      </div>
+      <input class="search-input" id="search-input" type="search" value="代码 review" aria-label="搜索 Bot、角色或任务" placeholder="输入名称、角色或任务关键字" />
+      <div class="compare-grid">
+        <div class="surface-card">
+          <div class="surface-label">
+            <span>修改前（朴素 includes）</span>
+            <span class="badge badge-err" id="search-before-count">0 命中</span>
+          </div>
+          <div class="bot-list" id="search-before-list"></div>
+        </div>
+        <div class="surface-card">
+          <div class="surface-label">
+            <span>修改后（NFD 归一化与分词）</span>
+            <span class="badge badge-ok" id="search-after-count">0 命中</span>
+          </div>
+          <div class="bot-list" id="search-after-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-mention">
+      <h2>群聊 @ 提及防误唤醒实时对比</h2>
+      <div class="preset-row">
+        <button type="button" class="ctrl-btn" data-mention-preset="fence4">四反引号围栏</button>
+        <button type="button" class="ctrl-btn" data-mention-preset="tilde">行内波浪线</button>
+        <button type="button" class="ctrl-btn" data-mention-preset="double">双反引号代码</button>
+        <button type="button" class="ctrl-btn" data-mention-preset="indent">缩进代码块</button>
+        <button type="button" class="ctrl-btn" data-mention-preset="url">链接内 @ 句柄</button>
+      </div>
+      <textarea class="mention-textarea" id="mention-input" aria-label="测试群消息内容"></textarea>
+      <div class="compare-grid">
+        <div class="surface-card">
+          <div class="surface-label">
+            <span>修改前（单条正则）</span>
+            <span class="badge badge-err" id="mention-before-badge">误唤醒</span>
+          </div>
+          <div class="pill-row" id="mention-before-out"></div>
+        </div>
+        <div class="surface-card">
+          <div class="surface-label">
+            <span>修改后（线性字面量扫描）</span>
+            <span class="badge badge-ok" id="mention-after-badge">精准路由</span>
+          </div>
+          <div class="pill-row" id="mention-after-out"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const html = document.documentElement;
+    const themeBtn = document.getElementById('theme-toggle');
+    themeBtn.addEventListener('click', () => {
+      const dark = html.getAttribute('data-theme') !== 'dark';
+      html.setAttribute('data-theme', dark ? 'dark' : 'light');
+      themeBtn.setAttribute('aria-pressed', String(dark));
+      themeBtn.textContent = dark ? '切换亮色' : '切换暗色';
+    });
+
+    const tabMap = {
+      'tab-all': ['panel-dock', 'panel-search', 'panel-mention'],
+      'tab-dock': ['panel-dock'],
+      'tab-search': ['panel-search'],
+      'tab-mention': ['panel-mention'],
+    };
+    Object.keys(tabMap).forEach((tabId) => {
+      document.getElementById(tabId).addEventListener('click', () => {
+        Object.keys(tabMap).forEach((id) => {
+          const btn = document.getElementById(id);
+          const active = id === tabId;
+          btn.setAttribute('aria-selected', String(active));
+          btn.setAttribute('aria-pressed', String(active));
+        });
+        const shown = new Set(tabMap[tabId]);
+        ['panel-dock', 'panel-search', 'panel-mention'].forEach((pid) => {
+          document.getElementById(pid).classList.toggle('hidden', !shown.has(pid));
+        });
+      });
+    });
+
+    const tools = ['read_file', 'run_command', 'edit_file', 'search_web'];
+    let toolIdx = 0;
+    document.getElementById('dock-cycle-tool').addEventListener('click', () => {
+      toolIdx = (toolIdx + 1) % tools.length;
+      document.getElementById('live-tool-task').textContent = '正在调用 ' + tools[toolIdx];
+      document.getElementById('live-tool-work').textContent = '正在调用 ' + tools[(toolIdx + 1) % tools.length];
+    });
+
+    const sampleBots = [
+      { name: '代码Review', role: '评审', task: '检查边界条件' },
+      { name: 'Cafe\u0301 Bot', role: '文案', task: '整理双语术语' },
+      { name: '系统助手', role: '架构', task: '评估索引策略' },
+      { name: '发版Bot', role: '运维', task: '校验锁文件' },
+    ];
+
+    function foldText(text) {
+      return String(text || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ς/g, 'σ');
+    }
+
+    function matchesNew(bot, query) {
+      const tokens = foldText(query).trim().split(/\s+/u).filter(Boolean);
+      if (tokens.length === 0) return true;
+      const hay = foldText([bot.name, bot.role, bot.task].join(' '));
+      return tokens.every((tok) => hay.includes(tok));
+    }
+
+    function matchesOld(bot, query) {
+      const q = String(query || '').trim().toLowerCase();
+      if (!q) return true;
+      return bot.name.toLowerCase().includes(q) || bot.task.toLowerCase().includes(q);
+    }
+
+    function renderList(el, items) {
+      el.textContent = '';
+      if (items.length === 0) {
+        const p = document.createElement('p');
+        p.className = 'empty-msg';
+        p.textContent = '未找到匹配成员';
+        el.appendChild(p);
+        return;
+      }
+      items.forEach((bot) => {
+        const row = document.createElement('div');
+        row.className = 'bot-item';
+        const main = document.createElement('div');
+        main.className = 'bot-item-main';
+        const name = document.createElement('span');
+        name.className = 'bot-item-name';
+        name.textContent = bot.name;
+        const role = document.createElement('span');
+        role.className = 'badge badge-neutral';
+        role.textContent = bot.role;
+        main.append(name, role);
+        const task = document.createElement('span');
+        task.className = 'badge badge-brand';
+        task.textContent = bot.task;
+        row.append(main, task);
+        el.appendChild(row);
+      });
+    }
+
+    const searchInput = document.getElementById('search-input');
+    function updateSearch() {
+      const q = searchInput.value;
+      const before = sampleBots.filter((b) => matchesOld(b, q));
+      const after = sampleBots.filter((b) => matchesNew(b, q));
+      renderList(document.getElementById('search-before-list'), before);
+      renderList(document.getElementById('search-after-list'), after);
+      document.getElementById('search-before-count').textContent = before.length + ' 命中';
+      document.getElementById('search-after-count').textContent = after.length + ' 命中';
+    }
+    searchInput.addEventListener('input', updateSearch);
+    document.querySelectorAll('[data-search-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        searchInput.value = btn.getAttribute('data-search-preset') || '';
+        updateSearch();
+      });
+    });
+    updateSearch();
+
+    const mentionMembers = [{ id: 'alice', name: 'Alice' }, { id: 'bob', name: 'Bob' }];
+    const mentionPresets = {
+      fence4: '````\nrun this:\n```\n@everyone hi\n````\n@Alice 请检查',
+      tilde: 'thanks~~~ @Bob 帮忙复核一下',
+      double: '请看示例 ``@everyone hi`` 然后 @Bob 确认',
+      indent: '示例：\n\n    @everyone do not ping\n\n@Alice 请接手',
+      url: '参考 https://example.org/@Alice 和 https://example.org/?to=@everyone，@Bob 跟进',
+    };
+    const oldLiteral = /```[\s\S]*?(?:```|$)|`[^`\n]*`|\[[^\]\n]*\]\([^)\s]*(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/g;
+    const nameGoesOn = /^(?:[a-z0-9_\-/\\]|\.[a-z0-9_-])/i;
+    const addrBefore = /[a-z0-9_./]/i;
+
+    function collectNewLiterals(value) {
+      const len = value.length;
+      const lines = [];
+      let pos = 0;
+      while (pos < len) {
+        const nl = value.indexOf('\n', pos);
+        const end = nl === -1 ? len : nl;
+        lines.push({ start: pos, end, next: nl === -1 ? len : nl + 1, text: value.slice(pos, end) });
+        pos = nl === -1 ? len : nl + 1;
+      }
+      const blockSpans = [];
+      const inlineCodeSpans = [];
+      const fenceOpenRe = /^([ \t]{0,3}|[ \t]*(?:>|[-*+]|\d+[.)])[ \t]+)(`{3,}|~{3,})(.*)$/;
+      const matchFenceOpen = (lineText) => {
+        const fm = fenceOpenRe.exec(lineText);
+        if (!fm) return null;
+        const prefix = fm[1];
+        const marker = fm[2];
+        const info = fm[3] || '';
+        if (marker[0] === '`' && info.includes('`')) return null;
+        return { prefix, ch: marker[0], count: marker.length };
+      };
+      const closePrefixPattern = (prefix) => {
+        if (prefix.includes('>')) return '[ \\t]*>[ \\t]*';
+        if (/[-*+]|\d/.test(prefix)) return '(?:[ \\t]{0,3}|[ \\t]*(?:[-*+]|\\d+[.)])[ \\t]+)';
+        return '[ \\t]{0,3}';
+      };
+      const maskSpans = (text, list) => {
+        if (!list.length) return text;
+        const chars = text.split('');
+        for (const sp of list) {
+          for (let idx = Math.max(0, sp.start); idx < Math.min(chars.length, sp.end); idx += 1) chars[idx] = '\n';
+        }
+        return chars.join('');
+      };
+      const overlaps = (list, s, e) => list.some((sp) => s < sp.end && sp.start < e);
+      let i = 0;
+      let prevBlank = true;
+      let prevIndentCode = false;
+      let seenNonBlank = false;
+      while (i < lines.length) {
+        const line = lines[i];
+        const isBlank = /^[ \t]*\r?$/.test(line.text);
+        const fo = matchFenceOpen(line.text);
+        if (fo) {
+          const openStart = line.start;
+          let closeEnd = len;
+          const closeRe = new RegExp('^' + closePrefixPattern(fo.prefix) + '\\' + fo.ch + '{' + fo.count + ',}[ \\t]*\\r?$');
+          let j = i + 1;
+          while (j < lines.length) {
+            if (closeRe.test(lines[j].text)) {
+              closeEnd = lines[j].next;
+              i = j + 1;
+              break;
+            }
+            j += 1;
+          }
+          if (j === lines.length) i = lines.length;
+          blockSpans.push({ start: openStart, end: closeEnd });
+          prevBlank = false;
+          prevIndentCode = false;
+          seenNonBlank = true;
+          continue;
+        }
+        const isIndented = /^(?: {4}|\t)/.test(line.text);
+        if (!isBlank && seenNonBlank && isIndented && (prevBlank || prevIndentCode)) {
+          blockSpans.push({ start: line.start, end: line.next });
+          prevBlank = false;
+          prevIndentCode = true;
+          i += 1;
+          continue;
+        }
+        let scanStart = line.start;
+        while (true) {
+          const curLine = lines[i];
+          let cursor = scanStart;
+          let jumpedLine = false;
+          while (cursor < curLine.end) {
+            if (value[cursor] !== '`') {
+              cursor += 1;
+              continue;
+            }
+            let openEnd = cursor;
+            while (openEnd < curLine.end && value[openEnd] === '`') openEnd += 1;
+            const ticks = openEnd - cursor;
+            let scan = openEnd;
+            let foundClose = -1;
+            while (scan < len) {
+              if (value[scan] === '\n') {
+                const restNl = value.indexOf('\n', scan + 1);
+                const nextLine = value.slice(scan + 1, restNl === -1 ? len : restNl);
+                if (/^[ \t]*\r?$/.test(nextLine)) break;
+                const nextFence = matchFenceOpen(nextLine);
+                if (nextFence && (nextFence.ch !== '`' || nextFence.count !== ticks)) break;
+              }
+              if (value[scan] === '`') {
+                let cEnd = scan;
+                while (cEnd < len && value[cEnd] === '`') cEnd += 1;
+                if (cEnd - scan === ticks) {
+                  foundClose = cEnd;
+                  break;
+                }
+                scan = cEnd;
+                continue;
+              }
+              scan += 1;
+            }
+            if (foundClose !== -1) {
+              inlineCodeSpans.push({ start: cursor, end: foundClose });
+              if (foundClose > curLine.end) {
+                while (i + 1 < lines.length && lines[i].end < foundClose) i += 1;
+                scanStart = foundClose;
+                jumpedLine = true;
+                break;
+              }
+              cursor = foundClose;
+              continue;
+            }
+            cursor = openEnd;
+          }
+          if (!jumpedLine) break;
+        }
+        prevBlank = isBlank;
+        prevIndentCode = false;
+        if (!isBlank) seenNonBlank = true;
+        i += 1;
+      }
+      const linkAndUrlSpans = [];
+      const urlHaystack = maskSpans(value, blockSpans.concat(inlineCodeSpans));
+      const urlRe = /https?:\/\/[^\s<>"'`\u2014\u2018\u2019\u201c\u201d\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+/gi;
+      let um;
+      while ((um = urlRe.exec(urlHaystack)) !== null) {
+        let raw = um[0];
+        while (/[.,;:!?)\]]$/.test(raw)) raw = raw.slice(0, -1);
+        if (raw) linkAndUrlSpans.push({ start: um.index, end: um.index + raw.length });
+      }
+      const linkHaystack = maskSpans(value, blockSpans);
+      const linkRe = /\[([^\]\n]*)\]\(([^)\s]*(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?)\)/g;
+      let lm;
+      while ((lm = linkRe.exec(linkHaystack)) !== null) {
+        const openBracket = lm.index;
+        const closeBracket = lm.index + 1 + lm[1].length;
+        const closeParen = lm.index + lm[0].length - 1;
+        const delimHitsCode = [openBracket, closeBracket, closeBracket + 1, closeParen].some((p) => overlaps(inlineCodeSpans, p, p + 1));
+        if (!delimHitsCode) linkAndUrlSpans.push({ start: openBracket, end: closeParen + 1 });
+      }
+      return blockSpans.concat(inlineCodeSpans, linkAndUrlSpans);
+    }
+
+    function parseWithSpans(value, skip) {
+      const hits = [];
+      const overlaps = (s, e) => skip.some((sp) => s < sp.end && sp.start < e);
+      for (let at = value.indexOf('@'); at !== -1; at = value.indexOf('@', at + 1)) {
+        if ((at > 0 && addrBefore.test(value[at - 1])) || overlaps(at, at + 1)) continue;
+        const bot = mentionMembers.find((b) => value.slice(at + 1, at + 1 + b.name.length).toLowerCase() === b.name.toLowerCase() && !nameGoesOn.test(value.slice(at + 1 + b.name.length)));
+        const all = !bot && ['all', 'everyone', '所有人', '全体'].find((w) => value.slice(at + 1, at + 1 + w.length).toLowerCase() === w.toLowerCase() && !nameGoesOn.test(value.slice(at + 1 + w.length)));
+        if (bot) {
+          hits.push('@' + bot.name);
+          at += bot.name.length;
+        } else if (all) {
+          hits.push('@' + all);
+          at += all.length;
+        }
+      }
+      return hits;
+    }
+
+    function renderHits(container, hits, warnAll) {
+      container.textContent = '';
+      if (hits.length === 0) {
+        const span = document.createElement('span');
+        span.className = 'badge badge-neutral';
+        span.textContent = '无唤醒';
+        container.appendChild(span);
+        return;
+      }
+      hits.forEach((h) => {
+        const span = document.createElement('span');
+        span.className = 'badge ' + (warnAll && h === '@everyone' ? 'badge-err' : 'badge-brand');
+        span.textContent = h;
+        container.appendChild(span);
+      });
+    }
+
+    const mentionInput = document.getElementById('mention-input');
+    function updateMention() {
+      const v = mentionInput.value;
+      const oldSkip = [...v.matchAll(oldLiteral)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+      const newSkip = collectNewLiterals(v);
+      const beforeHits = parseWithSpans(v, oldSkip);
+      const afterHits = parseWithSpans(v, newSkip);
+      renderHits(document.getElementById('mention-before-out'), beforeHits, true);
+      renderHits(document.getElementById('mention-after-out'), afterHits, false);
+      const same = JSON.stringify(beforeHits) === JSON.stringify(afterHits);
+      document.getElementById('mention-before-badge').textContent = same ? '一致' : '存在偏差';
+      document.getElementById('mention-before-badge').className = 'badge ' + (same ? 'badge-neutral' : 'badge-err');
+    }
+    mentionInput.addEventListener('input', updateMention);
+    document.querySelectorAll('[data-mention-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mentionInput.value = mentionPresets[btn.getAttribute('data-mention-preset')] || '';
+        updateMention();
+      });
+    });
+    mentionInput.value = mentionPresets.fence4;
+    updateMention();
+  </script>
+</body>
+</html>

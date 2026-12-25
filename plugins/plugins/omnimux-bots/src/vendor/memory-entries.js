@@ -2,6 +2,12 @@
 // Licensed under the Apache License, Version 2.0 (see ./LICENSE and ./NOTICE).
 // Apache-2.0 §4(b) modification notice (2026-12-24):
 // - Ported `teamRepoNoiseProblem` and `extractTeamRepoNoise` deterministic team-memory repo-noise gate from DS Bot PR #4183 (`be39743d4`).
+// Apache-2.0 §4(b) modification notice (2026-12-25):
+// - Added numeric-conflict exclusion (`factNumbers` / `numbersConflict`) in `readdMatch` so changed
+//   or swapped numeric values (e.g. retry counts, ports, or `2.1` vs `1.2`) are not falsely rejected
+//   while preserving single-sided number edits.
+// - Aligned `KEY_PATTERNS` with `src/vendor/secret-mask.js` (`glpat-`, `npm_`, `whsec_`, `ASIA`,
+//   `LTAI`, `AKID`, URL-embedded passwords including password-only URLs).
 //
 // Memory as text: the entry and file format (Agent Memory Repo), and the checks an
 // entry passes. Nothing here touches the disk.
@@ -42,11 +48,10 @@ export const ROUTED = new Set([NO_MATCH, GONE, DENIED, REFUSED, RECENT_REMOVAL])
 // fall out in `wordsOf`, so what is compared is the fact's own words. At or past
 // `READD_SIMILARITY` of the smaller text shared, one counts as the other
 // re-added. One guard keeps the measure honest: fewer than `READD_SHARED_MIN`
-// shared words is coincidence, not closeness. There is deliberately no smarter
-// exception: a lexical scan cannot tell "does not like" the correction apart
-// from "no doubt" the filler, and any such door is the guard's own bypass —
-// a real correction is the user's, and the user's own writes never face the
-// guard at all.
+// shared words is coincidence, not closeness. One narrow exception prevents
+// numeric value updates (e.g. "3 attempts" -> "5 attempts", "2.1" -> "1.2") from
+// blocking as re-adds, while still flagging single-sided number additions/removals.
+// Lexical negation ("does not like") still has no heuristic bypass.
 export const READD_SIMILARITY = 0.8
 export const READD_SHARED_MIN = 2
 
@@ -69,12 +74,24 @@ const sharedTokens = (a, b) => {
   return shared
 }
 
+const factNumbers = value => String(value ?? '').match(/\p{N}+/gu) ?? []
+const numbersConflict = (a, b) => {
+  if (a.length === 0 || b.length === 0) return false
+  const setA = new Set(a)
+  const setB = new Set(b)
+  const diffA = a.some(n => !setB.has(n))
+  const diffB = b.some(n => !setA.has(n))
+  if (diffA && diffB) return true
+  return a.length === b.length && a.some((n, idx) => n !== b[idx])
+}
+
 // The entries a write must not silently bring back while the removal is fresh:
-// identical after `squash`, or this close by words.
+// identical after `squash`, or this close by words without conflicting numeric values.
 export const readdMatch = (text, dropped) => {
   const candidate = squash(text)
   if (candidate === '') return false
   if (squash(dropped) === candidate) return true
+  if (numbersConflict(factNumbers(candidate), factNumbers(dropped))) return false
   if (sharedTokens(candidate, dropped) < READD_SHARED_MIN) return false
   return tokenOverlap(candidate, dropped) >= READD_SIMILARITY
 }
@@ -253,13 +270,19 @@ const KEY_PATTERNS = [
   /\bsk-[A-Za-z0-9_-]{16,}/,
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/,
-  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bglpat-[A-Za-z0-9_-]{20,}/,
+  /\bnpm_[A-Za-z0-9]{36,}/,
+  /\bwhsec_[A-Za-z0-9]{24,}/,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
+  /\bLTAI[A-Za-z0-9]{12,20}(?![A-Za-z0-9_])/,
+  /\bAKID[A-Za-z0-9]{28,36}(?![A-Za-z0-9_])/,
   /\bxox[abposr]-[A-Za-z0-9-]{10,}/,
   /\bAIza[0-9A-Za-z_-]{30,}/,
   /\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}/,
   /\bhf_[A-Za-z0-9]{30,}/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./,
+  /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s/:@?#]{0,256}:[^\s/@?#]+@/i,
 ]
 // Known key formats, or a long unbroken run of mixed-case letters and digits outside a
 // link. Separators break runs, so paths and names-with-dashes stay; a document id in

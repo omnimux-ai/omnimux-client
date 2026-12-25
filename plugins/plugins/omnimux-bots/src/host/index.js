@@ -138,6 +138,16 @@ async function mountRuntime(ctx, domain, options = {}) {
     }
   }
 
+  let toolNotifyTimer
+  function scheduleToolActivityNotify() {
+    if (closing || quarantined || toolNotifyTimer !== undefined) return
+    toolNotifyTimer = setTimeout(() => {
+      toolNotifyTimer = undefined
+      if (!closing && !quarantined) notifySubscribers()
+    }, 100)
+    toolNotifyTimer.unref?.()
+  }
+
   function emitBotEvent(event) {
     for (const listener of listeners) {
       try {
@@ -388,6 +398,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     },
     answerText: (workId, reply, name) => services.handoffs?.answerText(workId, reply, name),
     keepResultFile: (id, text) => services.handoffs?.keepResultFile(id, text),
+    onToolActivityChanged: () => scheduleToolActivityNotify(),
     onUnrecoveredWorkFailure: (work) => {
       if (!work?.botId || !work?.sessionId) return
       const bot = state.bots?.[work.botId]
@@ -851,6 +862,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     getTeamDir,
     getDataRoots,
     botMemoryEntryCount: botId => m4Rt.botMemoryEntryCount?.(botId) ?? 0,
+    needInputWorksFor: botId => handoffs?.needInputWorksFor?.(botId) ?? [],
   })
   scopes = mountBotAgentScopes(ctx, sessionId => owned.get(sessionId), actions.run, {
     isMain: botId => roster.isMain(botId),
@@ -902,6 +914,10 @@ async function mountRuntime(ctx, domain, options = {}) {
     close() {
       if (disposal) return disposal
       closing = true
+      if (toolNotifyTimer !== undefined) {
+        clearTimeout(toolNotifyTimer)
+        toolNotifyTimer = undefined
+      }
       disposal = chain.then(async () => {
         listeners.clear()
         offWorkSettled()

@@ -58,6 +58,26 @@ export function workStatusLabelKey(status) {
   return 'workStatusRunning'
 }
 
+export function formatWorkerModelLabel(model, effort) {
+  const raw = String(model ?? '').trim()
+  if (!raw) return ''
+  let label = raw
+  if (!raw.startsWith('local-')) {
+    const slash = raw.indexOf('/')
+    if (slash > 0 && slash < raw.length - 1) label = raw.slice(slash + 1)
+  }
+  const cleanEffort = String(effort ?? '').trim()
+  return cleanEffort ? `${label} ${cleanEffort}` : label
+}
+
+function WorkerLiveMeta({ t, item }) {
+  if (!item?.model && !item?.liveTool?.name) return null
+  return <div className="omx-worker-live-meta">
+    {item.model && <Badge size="sm" variant="neutral">{formatWorkerModelLabel(item.model, item.effort)}</Badge>}
+    {item.liveTool?.name && <span className="omx-worker-live-tool" title={t('workerLiveTool', { tool: item.liveTool.name })}>{t('workerLiveTool', { tool: item.liveTool.name })}</span>}
+  </div>
+}
+
 export function PausedWorkHeading({ workRef, from, to }) {
   const participants = [from, to].filter(Boolean).join(' → ')
   if (!workRef && !participants) return null
@@ -521,6 +541,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
                 <Badge size="sm" variant="default">{t(workStatusLabelKey(work.status))}</Badge>
                 {askKey && <Badge size="sm" variant={work.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
               </div>
+              <WorkerLiveMeta t={t} item={work} />
               <div className="omx-task-actions">
                 <Button
                   size="xs"
@@ -564,6 +585,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
                 {askKey && <Badge size="sm" variant={task.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
                 {causeKey && <span className="omx-bot-caption">{t(causeKey)}</span>}
               </div>
+              {active && <WorkerLiveMeta t={t} item={task} />}
               <div className="omx-task-actions">
                 {task.sessionId && task.sessionId !== sessionId && <Button
                   size="xs"
@@ -958,6 +980,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
                 <Badge size="sm" variant="neutral">{t(originLabelKey(task.origin))}</Badge>
                 {askKey && <Badge size="sm" variant={task.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
               </div>
+              <WorkerLiveMeta t={t} item={task} />
               <div className="omx-task-actions">
                 {canOpenTask && <Button
                   size="xs"
@@ -1010,6 +1033,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
                 <Badge size="sm" variant="default">{t(workStatusLabelKey(work.status))}</Badge>
                 {askKey && <Badge size="sm" variant={work.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
               </div>
+              <WorkerLiveMeta t={t} item={work} />
               <div className="omx-task-actions">
                 {canOpenWork && <Button
                   size="xs"

@@ -560,6 +560,9 @@ export function createHandoffsWork({
       ?? inferCancelCause({ reason: cleanReason, by, hasParent: Boolean(work.parentWorkId) })
     const targetName = nameOf(work.botId) ?? work.title ?? 'The other Bot'
     const tag = work.workRef ? ` #${work.workRef}` : ''
+    const renderedStop = resolvedCause === 'user'
+      ? `[Work${tag} stopped by user | ${targetName}]\n${cleanReason}\nDo not restart or re-delegate this work unless the user asks.`
+      : `[Work${tag} stopped | ${targetName}]\n${cleanReason}`
     let res
     db.transaction(() => {
       res = db.stopWork(work.workId, {
@@ -574,7 +577,7 @@ export function createHandoffsWork({
           ...(work.workRef ? { workRef: work.workRef } : {}),
           cancelCause: resolvedCause,
           senderName: targetName,
-          renderedText: `[Work${tag} stopped | ${targetName}]\n${cleanReason}`,
+          renderedText: renderedStop,
           source: {
             replyTo: work.workId,
             ...(work.workRef ? { workRef: work.workRef } : {}),
@@ -898,6 +901,12 @@ export function createHandoffsWork({
       const call = db.listCalls({ childWorkId: work.workId, limit: 1 })[0]
       const parentWork = work.parentWorkId ? db.getWork(work.parentWorkId) : undefined
       const askState = projectWorkAskState(db, work.workId)
+      const workerBot = botOf?.(work.botId)
+      const model = workerBot?.appliedModel ?? workerBot?.model
+      const effort = workerBot?.appliedEffort ?? workerBot?.effort
+      const liveTool = work.status === 'running' && work.sessionId
+        ? scheduler?.activeToolOfSession?.(work.sessionId)
+        : undefined
       out.push({
         workId: work.workId,
         ref: work.workRef ?? null,
@@ -907,6 +916,9 @@ export function createHandoffsWork({
         sessionId: work.sessionId ?? null,
         status: work.status,
         rootWorkId: work.rootWorkId ?? work.workId,
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+        ...(liveTool ? { liveTool } : {}),
         ...(work.pauseReason ? { pauseReason: work.pauseReason } : {}),
         ...(askState ? { askState } : {}),
         ...(work.roomId ? { roomId: work.roomId } : {}),

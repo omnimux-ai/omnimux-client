@@ -553,6 +553,7 @@ export function createBotTasksService(ctx, {
     followUpToolRequests,
     coordDb,
     hasCoordDb,
+    needInputWorksFor: botId => handoffs?.needInputWorksFor?.(botId) ?? [],
     findTaskScoped,
     taskWorkIdOf,
     isTaskCaller,

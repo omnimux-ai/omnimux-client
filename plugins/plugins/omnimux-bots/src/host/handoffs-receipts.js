@@ -118,8 +118,9 @@ export function createHandoffsReceipts({
     const headerEnd = payload.renderedText.indexOf('\n')
     if (headerEnd < 0) return undefined
     const text = payload.renderedText.slice(headerEnd + 1)
-    // SQLite stores the preview as UTF-8, replacing any surrogate split by headOf.
-    if (text.length === length && headOf(text, TEXT_KEPT).toWellFormed() === call.resultSummary) return text
+    // SQLite stores previews as UTF-8, replacing any surrogate split by legacy slice().
+    // Accept both surrogate-safe `headOf` and legacy `slice().toWellFormed()` summaries.
+    if (text.length === length && (headOf(text, TEXT_KEPT) === call.resultSummary || text.slice(0, TEXT_KEPT).toWellFormed() === call.resultSummary)) return text
     return undefined
   }
 

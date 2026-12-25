@@ -66,7 +66,7 @@ export function inspectActiveWorkSignals({ agent, baseSignals, coordDb, locateSe
     }
     addWork(coordDb.getWorkBySessionId?.(id))
     if (typeof coordDb.listWorks === 'function') {
-      for (const w of coordDb.listWorks({ activeOnly: true, limit: 50 })) {
+      for (const w of coordDb.listWorks({ activeOnly: true, limit: -1 })) {
         if (w?.sessionId === id) addWork(w)
       }
     }

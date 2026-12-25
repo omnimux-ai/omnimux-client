@@ -106,6 +106,10 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 `#1168` 补齐了面向 Apple HIG 与 `DESIGN.md` v3.0 的基础组件与侧栏直操交互：侧栏 Bot、分组与区段支持右键上下文菜单与级联子菜单（含内联配色与 `ConfirmModal` 安全确认）、`F2` 行内重命名（IME 组合输入守卫与 `Enter`/`Blur` 去重）、`TaskHeaderBar` 等待明细浮层改为仅悬停/点击触发（移除 `onFocus`），并保持语义 `--dsw-*` Token 消费。详见 [Wave 1 规格](../../../specs/bots-apple-hig-wave1.spec.md)。
 
+## Orca Wave 4 编排加固与实时工作栏
+
+`#1198` 进一步吸收 `stablyai/orca`（`3a46e1de0`）五类高价值改进（不改变 29 项工具清单与数据库 Schema）：群 `@` 提及改用两阶段扫描器以忽略多反引号/行首波浪线围栏（保留行内 `~~~`）、双反引号代码、空行后四空格或制表符缩进代码块、Markdown 链接及裸 Web URL（含中文全角标点、破折号与弯引号边界）；提供 UTF-16 代理对安全截断 `sliceSafe` / `sliceTailSafe` 并为 `readRoomHistory` 增加 1 MiB 页预算（保留既有 `.toWellFormed()` 摘要兼容）；记忆 `readdMatch` 增加数字冲突免误伤并补齐 `glpat-`/`npm_`/`whsec_`/`ASIA`/`LTAI`/`AKID`/URL 密码检测；补齐追发未答反问告警、同名活跃任务提醒、待答问题清单、用户停止防自动重启说明、完成回报模型/思考强度溯源及 `inspectActiveWorkSignals` 全量扫描；客户端侧栏搜索支持无空格中英混排、角色与 NFD/NFC 归一化，Worker Dock 浮层展示运行中任务与委托的模型徽标及实时工具名。详见 [Wave 4 规格](../../../specs/bots-orca-wave4.spec.md)。
+
 ## 验证
 
 ```sh
