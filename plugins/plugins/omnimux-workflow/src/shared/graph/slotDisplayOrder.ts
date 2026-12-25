@@ -1,8 +1,14 @@
 import type { MaterialType } from '../canvasTypes.ts';
 import { isPromptInput } from '../validation/compatKernel.ts';
 import type { SlotSelection } from './feedSlot/assembleEffectiveInputs.ts';
-import type { SlotBindings, SlotLayout } from './feedSlot/index.ts';
+import type { SlotBindings, SlotLayout, SlotSpec } from './feedSlot/index.ts';
 import { isNumberedMediaType, type NumberedMediaType } from './promptRefFormat.ts';
+
+export function isStripReorderableSlot(
+  spec: Pick<SlotSpec, 'slot' | 'role' | 'type' | 'composition'>,
+): boolean {
+  return (spec.role === 'reference' && spec.type !== 'text') || isPromptInput(spec) || Boolean(spec.composition);
+}
 
 export interface DisplayOrderItemMeta {
   slot?: string;
@@ -37,6 +43,7 @@ export function orderMediaSlotItemsForDisplay<T>(
   layout: Pick<SlotLayout, 'preset' | 'slots'> | undefined,
   items: readonly T[],
   readMeta: (item: T, index: number) => DisplayOrderItemMeta,
+  options?: { explicitEdgeOrder?: readonly string[] },
 ): T[] {
   if (items.length <= 1 || !layout || layout.slots.length === 0) {
     return [...items];
@@ -58,6 +65,13 @@ export function orderMediaSlotItemsForDisplay<T>(
     if (!slotRank.has(spec.slot)) slotRank.set(spec.slot, idx);
   });
 
+  const explicitRank = new Map<string, number>();
+  if (layout.preset === 'strip' && options?.explicitEdgeOrder?.length) {
+    options.explicitEdgeOrder.forEach((edgeId, idx) => {
+      if (edgeId && !explicitRank.has(edgeId)) explicitRank.set(edgeId, idx);
+    });
+  }
+
   const compareEntries = (a: (typeof indexed)[number], b: (typeof indexed)[number]): number => {
     const rankA = a.meta.slot !== undefined ? (slotRank.get(a.meta.slot) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
     const rankB = b.meta.slot !== undefined ? (slotRank.get(b.meta.slot) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
@@ -66,6 +80,19 @@ export function orderMediaSlotItemsForDisplay<T>(
     const ordB = b.meta.ordinal ?? b.inputIndex;
     if (ordA !== ordB) return ordA - ordB;
     return a.inputIndex - b.inputIndex;
+  };
+
+  const compareReferenceEntries = (a: (typeof indexed)[number], b: (typeof indexed)[number]): number => {
+    if (explicitRank.size > 0) {
+      const expA = a.meta.edgeId !== undefined ? explicitRank.get(a.meta.edgeId) : undefined;
+      const expB = b.meta.edgeId !== undefined ? explicitRank.get(b.meta.edgeId) : undefined;
+      if (expA !== undefined || expB !== undefined) {
+        if (expA === undefined) return 1;
+        if (expB === undefined) return -1;
+        if (expA !== expB) return expA - expB;
+      }
+    }
+    return compareEntries(a, b);
   };
 
   if (layout.preset === 'pair' || layout.preset === 'named') {
@@ -95,7 +122,7 @@ export function orderMediaSlotItemsForDisplay<T>(
     }
   }
 
-  referenceEntries.sort(compareEntries);
+  referenceEntries.sort(compareReferenceEntries);
   namedEntries.sort(compareEntries);
 
   return [...referenceEntries, ...namedEntries, ...extraEntries].map((entry) => entry.item);
@@ -110,11 +137,12 @@ export function resolveVisibleMediaSlotOrdinals(args: {
   records?: readonly SlotSelection[];
   bindings?: SlotBindings;
   upstreams?: readonly { edgeId?: string; nodeId: string; materialType: MaterialType }[];
+  explicitEdgeOrder?: readonly string[];
 }): {
   entries: VisibleMediaSlotEntry[];
   ordinals: Map<string, number>;
 } {
-  const { layout, records, bindings, upstreams = [] } = args;
+  const { layout, records, bindings, upstreams = [], explicitEdgeOrder } = args;
   const upstreamByEdge = new Map(
     upstreams.flatMap((item) => (item.edgeId ? [[item.edgeId, item] as const] : [])),
   );
@@ -170,13 +198,18 @@ export function resolveVisibleMediaSlotOrdinals(args: {
     }
   }
 
-  const ordered = orderMediaSlotItemsForDisplay(layout, rawEntries, (entry) => ({
-    slot: entry.slot,
-    edgeId: entry.edgeId,
-    sourceNodeId: entry.sourceNodeId,
-    ordinal: entry.ordinal,
-    mediaType: entry.mediaType,
-  }));
+  const ordered = orderMediaSlotItemsForDisplay(
+    layout,
+    rawEntries,
+    (entry) => ({
+      slot: entry.slot,
+      edgeId: entry.edgeId,
+      sourceNodeId: entry.sourceNodeId,
+      ordinal: entry.ordinal,
+      mediaType: entry.mediaType,
+    }),
+    { explicitEdgeOrder },
+  );
 
   const ordinals = new Map<string, number>();
   const entries: VisibleMediaSlotEntry[] = [];

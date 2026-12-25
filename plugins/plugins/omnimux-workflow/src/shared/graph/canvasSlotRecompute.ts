@@ -36,6 +36,34 @@ const NODE_REF_TOKEN_RE = /@ref\[([^:]+):([^:]+):([^\]]+)\]/g;
  * - Leading numbered-media disconnect or text/document disconnect: strip the orphaned token to prevent misbinding.
  * - Surviving `@ref[liveNodeId:...]` tokens refresh their stored slot index in the same undoable graph patch.
  */
+function syncPromptRefOrdinals(
+  prompt: string,
+  assignment: InputAssignment,
+  explicitEdgeOrder?: readonly string[],
+): string {
+  if (!prompt || !NODE_REF_TOKEN_RE.test(prompt)) return prompt;
+  NODE_REF_TOKEN_RE.lastIndex = 0;
+
+  const liveOrdinals = resolveVisibleMediaSlotOrdinals({
+    layout: assignment.layout,
+    records: assignment.records,
+    bindings: assignment.bindings,
+    explicitEdgeOrder,
+  }).ordinals;
+
+  let changed = false;
+  const nextPrompt = prompt.replace(NODE_REF_TOKEN_RE, (raw, refNodeId: string, slotIndexStr: string, label: string) => {
+    if (slotIndexStr === '-1' || slotIndexStr === '-2') return raw;
+    const updatedIndex = liveOrdinals.get(refNodeId);
+    if (typeof updatedIndex === 'number' && updatedIndex >= 0 && String(updatedIndex) !== slotIndexStr) {
+      changed = true;
+      return `@ref[${refNodeId}:${updatedIndex}:${label}]`;
+    }
+    return raw;
+  });
+  return changed ? nextPrompt : prompt;
+}
+
 function syncPromptRefsAfterDisconnect(args: {
   prompt: string;
   removedEdgeIds: ReadonlySet<string>;
@@ -43,8 +71,9 @@ function syncPromptRefsAfterDisconnect(args: {
   liveInbound: readonly Edge[];
   assignment: InputAssignment;
   graphNodes: readonly CanvasNode[];
+  explicitEdgeOrder?: readonly string[];
 }): string {
-  const { prompt, removedEdgeIds, previousData, liveInbound, assignment, graphNodes } = args;
+  const { prompt, removedEdgeIds, previousData, liveInbound, assignment, graphNodes, explicitEdgeOrder } = args;
   if (!prompt || removedEdgeIds.size === 0 || !NODE_REF_TOKEN_RE.test(prompt)) return prompt;
   NODE_REF_TOKEN_RE.lastIndex = 0;
 
@@ -81,6 +110,7 @@ function syncPromptRefsAfterDisconnect(args: {
     layout: assignment.layout,
     records: assignment.records,
     bindings: assignment.bindings,
+    explicitEdgeOrder,
   }).ordinals;
 
   let changed = false;
@@ -517,12 +547,19 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
     for (const asset of raw.assets) if (asset.edgeId && !added.has(asset.edgeId) && emptyTypes.has(asset.type)) standby.add(asset.edgeId);
   }
   if (standby.size || Array.isArray(data.slotStandbyEdgeIds)) data.slotStandbyEdgeIds = [...standby];
+  const rawDisplayOrder = Array.isArray(data.slotDisplayOrder)
+    ? data.slotDisplayOrder.filter((id): id is string => typeof id === 'string' && !removed.has(id))
+    : undefined;
+  const slotDisplayOrder = rawDisplayOrder && rawDisplayOrder.length > 0 ? rawDisplayOrder : undefined;
+  if (slotDisplayOrder) data.slotDisplayOrder = slotDisplayOrder;
+  else if ('slotDisplayOrder' in data) delete data.slotDisplayOrder;
   let args: InputAssignmentArgs = {
     catalog, modelId: model?.id ?? modelRef.modelId, outputType, params,
     fingerprint: buildUpstreamFingerprint({ ...raw, nodeFields: params }),
     preferredOperationId: systemChosen ? undefined : savedOp || undefined, autoOperationId,
     forceOperationId: video?.variant?.id ?? preservedOperationId,
-    slotBindings: saved, slotConflicts: staysClear ? [] : conflicts, ignoredEdgeIds: [...standby],
+    slotBindings: saved, slotConflicts: staysClear ? [] : conflicts,
+    slotDisplayOrder, ignoredEdgeIds: [...standby],
     inputBindingVersion: data.inputBindingVersion === 1 ? 1 : undefined,
     deferVisualPrompt: false,
   };
@@ -582,20 +619,36 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
       data.inputBindingVersion = 1;
     }
   }
-  if (removed.size > 0 && typeof data.prompt === 'string') {
-    const syncedPrompt = syncPromptRefsAfterDisconnect({
-      prompt: data.prompt,
-      removedEdgeIds: removed,
-      previousData: previous?.data,
-      liveInbound: incoming,
-      assignment,
-      graphNodes: graph.nodes,
-    });
-    if (syncedPrompt !== data.prompt) {
+  let finalAssignment = assignment;
+  if (typeof data.prompt === 'string') {
+    const originalPrompt = data.prompt;
+    let syncedPrompt = originalPrompt;
+    if (removed.size > 0) {
+      syncedPrompt = syncPromptRefsAfterDisconnect({
+        prompt: syncedPrompt,
+        removedEdgeIds: removed,
+        previousData: previous?.data,
+        liveInbound: incoming,
+        assignment,
+        graphNodes: graph.nodes,
+        explicitEdgeOrder: slotDisplayOrder,
+      });
+    }
+    syncedPrompt = syncPromptRefOrdinals(syncedPrompt, assignment, slotDisplayOrder);
+    if (syncedPrompt !== originalPrompt) {
       data.prompt = syncedPrompt;
+      finalAssignment = resolveInputAssignment({
+        ...args,
+        fingerprint: buildUpstreamFingerprint({
+          ...args.fingerprint,
+          localText: syncedPrompt,
+          prompt: syncedPrompt,
+          nodeFields: params,
+        }),
+      });
     }
   }
-  return { ...node, data: { ...data, params, compat: canvasCompatibility(assignment, catalog, groupCompat) } };
+  return { ...node, data: { ...data, params, compat: canvasCompatibility(finalAssignment, catalog, groupCompat) } };
 }
 
 function canvasCompatibility(

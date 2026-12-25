@@ -37,6 +37,15 @@ export interface SlotPickRequest {
   onReturnFocus?: (anchor: HTMLElement) => void;
 }
 
+/** 拖放交换或移入空卡槽请求。 */
+export interface SlotSwapRequest {
+  sourceSlot: string;
+  sourceEdgeId: string;
+  targetSlot: string;
+  /** 目标槽位已有占位者时传入；拖入兼容空槽时留空。 */
+  targetEdgeId?: string;
+}
+
 export interface SlotWellsProps {
   /** deriveSlotLayout 派生的布局预设与槽位定义。 */
   layout: SlotLayout;
@@ -53,6 +62,8 @@ export interface SlotWellsProps {
   /** pair 预设的首尾帧对调（保持边不变，仅交换槽位占用）。 */
   onSwapSlots?: (firstSlot: SlotSpec, lastSlot: SlotSpec) => void;
   onSwapOrderedSlot?: (slot: string, firstEdgeId: string, secondEdgeId: string) => void;
+  /** 全部卡槽通用拖拽/键盘交换顺序与兼容移槽入口。 */
+  onSwapWell?: (request: SlotSwapRequest) => void;
   /** 卸装填：仅摘除槽位占用，不断开供给边。 */
   onClearOccupant: (slot: string, edgeId: string) => void;
   /** 点击已装填卡槽本体插入 Token 到提示词输入框。 */

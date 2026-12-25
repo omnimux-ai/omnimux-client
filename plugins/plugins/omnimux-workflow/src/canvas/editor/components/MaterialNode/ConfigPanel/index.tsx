@@ -65,7 +65,7 @@ import { resolveNodeLifecycle } from '../../../utils/nodeMaterialLifecycle';
 import { canvasNoticeService } from '../../../notices/canvasNoticeService.ts';
 import GenerateButton from './GenerateButton';
 import SlotWells from './SlotWells/SlotWells';
-import type { SlotPickRequest } from './SlotWells/types.ts';
+import type { SlotPickRequest, SlotSwapRequest } from './SlotWells/types.ts';
 import { VideoTriggerBar } from './videoParams/VideoTriggerBar';
 import { buildVideoParameterSelection, type VideoParameterSelections, type VideoParameterSelectionResult } from './videoParams/videoParameterSelection.ts';
 import { VideoParamPopover } from './videoParams/VideoParamPopover';
@@ -376,6 +376,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       forceOperationId: managedVideo ? operation : undefined,
       ignoredEdgeIds: (nodeData.slotStandbyEdgeIds ?? []) as string[],
       slotBindings, slotConflicts: (managedVideo ? [] : projected.data.slotConflicts ?? []) as SlotConflict[],
+      slotDisplayOrder: Array.isArray(nodeData.slotDisplayOrder) ? nodeData.slotDisplayOrder : undefined,
       inputBindingVersion: nodeData.inputBindingVersion,
     });
   }, [canvasEdges, fingerprint, managedVideo, modelValue, nodeData, nodeId, opsCatalog, outputTypeForCompat, params, preferredOperationId]);
@@ -842,11 +843,37 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
 
   const isMusicOperation = opsState.selectedOperationId === 'text_to_music';
 
+  const handleSwapWell = useCallback((request: SlotSwapRequest) => {
+    const store = useCanvasStore.getState();
+    const result = store.applyCanvasInputMutation(
+      { slotSwap: { targetNodeId: nodeId, ...request } },
+      { undoStep: true },
+    );
+    if (result.status !== 'allowed') {
+      toast.error(t(pickerReasonKey(result.reasonCode)));
+    }
+  }, [nodeId, t]);
+
   const handleSwapSlots = useCallback(
     (firstSlot: SlotSpec, lastSlot: SlotSpec) => {
+      const firstActive = assignment.records.find(
+        (record) => record.slot.slot === firstSlot.slot && (record.state === 'ready' || record.state === 'pending'),
+      );
+      const lastActive = assignment.records.find(
+        (record) => record.slot.slot === lastSlot.slot && (record.state === 'ready' || record.state === 'pending'),
+      );
+      if (firstActive && lastActive) {
+        handleSwapWell({
+          sourceSlot: firstSlot.slot,
+          sourceEdgeId: firstActive.occupant.edgeId,
+          targetSlot: lastSlot.slot,
+          targetEdgeId: lastActive.occupant.edgeId,
+        });
+        return;
+      }
       patchSlotBindings(swapNamedSlots(slotBindings, firstSlot, lastSlot));
     },
-    [patchSlotBindings, slotBindings],
+    [assignment.records, handleSwapWell, patchSlotBindings, slotBindings],
   );
 
   const handleSwapOrderedSlot = useCallback((slot: string, firstEdgeId: string, secondEdgeId: string) => {
@@ -992,8 +1019,9 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       records: assignment.records,
       bindings: slotBindings,
       upstreams,
+      explicitEdgeOrder: Array.isArray(nodeData.slotDisplayOrder) ? nodeData.slotDisplayOrder : undefined,
     }).ordinals,
-    [displayedSlotLayout, assignment.records, slotBindings, upstreams],
+    [displayedSlotLayout, assignment.records, slotBindings, upstreams, nodeData.slotDisplayOrder],
   );
 
   const currentMentionReferences = useMemo(
@@ -1702,6 +1730,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
                   onPickSlot={handlePickSlot}
                   onSwapSlots={handleSwapSlots}
                   onSwapOrderedSlot={handleSwapOrderedSlot}
+                  onSwapWell={handleSwapWell}
                   onClearOccupant={handleClearOccupant}
                   onInsertToken={handleInsertToken}
                   mediaSlotOrdinals={mediaSlotOrdinals}
