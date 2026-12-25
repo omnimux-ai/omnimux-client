@@ -82,3 +82,21 @@
   - 允许 `ImageParamPopover` 在多档 `quality` 时消费 `CfgChoiceTile`，但继续严格禁止 `生成方式`、`buildImageModeOptions`、`resolveControlKind` 与 `writeParam('operation')`。
 - `plugins/plugins/omnimux-workflow/tests/e2e/image-reference-mode.e2e.test.mjs` :: `E2E: 图片参数浮层不再渲染生成方式选择器`
   - 允许 `CfgChoiceTile` 用于多档 `quality`，继续严格禁止 `wf-image-operation-mode-section`、`buildImageModeOptions` 与 `生成方式`。
+
+## 回归验证
+
+### 深色模式未选中规则覆盖选中态样式
+
+- 输入范围：深色主题双重挂点（`body[data-ds-dark-theme]` 与 `html[data-theme="dark"]`）下的 `wf-cfg-aspect-card--active`、`wf-cfg-choice-tile--active` 与 `wf-cfg-duration-pill--active` 控件（含 `wf-video-*` 双选择器兄弟路径）。
+- 性质：深色未选中表面规则与悬停规则均通过 `:not(...--active)` 排除选中态，选中态背景保持 `--omnimux-accent-container` 且不被 `var(--dsw-alias-bg-layer-2)` 覆盖。
+- 属性用例：`plugins/plugins/omnimux-workflow/tests/e2e/config-panel-popover-layout.e2e.test.mjs`
+- 撤回后失败：在 `plugins/plugins/omnimux-workflow` 目录仅撤回 `components.css` 深色未选中 `.wf-cfg-aspect-card` 规则上的 `:not(.wf-cfg-aspect-card--active):not(.wf-video-aspect-card--active)`，执行 `node --import ./test-setup.mjs --test --test-name-pattern "dark-mode unselected rules" tests/e2e/config-panel-popover-layout.e2e.test.mjs` 退出码 1，`AssertionError`: `.wf-cfg-aspect-card--active dark background must keep --omnimux-accent-container`（`actual: 'var(--dsw-alias-bg-layer-2)'`）。
+- 恢复后通过：恢复该选择器排除条件后执行同一命令，1 项通过、0 项失败、0 项跳过，退出码 0。
+
+### 二维网格方向键纵向导航斜向漂移
+
+- 输入范围：5 列 11 项画幅网格（末行仅 1 项，含第 2 行第 1 列索引 6 按 `ArrowDown`、第 0 行第 0 列索引 0 按 `ArrowUp`、索引 10 按 `ArrowDown` 及 `Meta`/`Ctrl` 组合键）与 3 列 6 项 `CfgChoiceTile` 质量网格（索引 1 与 4 往返）。
+- 性质：纵向方向键严格按列对齐移动并跳过未填满的短末行（索引 6 按 `ArrowDown` 落至第 0 行第 1 列索引 1），不斜向钳制到短行末尾；修饰键组合被忽略。
+- 属性用例：`plugins/plugins/omnimux-workflow/tests/e2e/config-panel-popover-layout.e2e.test.mjs`
+- 撤回后失败：在 `plugins/plugins/omnimux-workflow` 目录仅将 `radioKeyboard.ts` 中 `findNextEnabledVertical` 的短行跳过分支替换为 `const desired = Math.min(rowStart + targetCol, rowEnd);`，执行 `node --import ./test-setup.mjs --test --test-name-pattern "radiogroup 2D vertical" tests/e2e/config-panel-popover-layout.e2e.test.mjs` 退出码 1，`AssertionError` 停在索引 6 `ArrowDown` 断言（实际聚焦 `key: '21:9'` 索引 10，预期 `key: '1:1'` 索引 1）。
+- 恢复后通过：恢复 `if (desired > rowEnd) { continue; }` 后执行同一命令，1 项通过、0 项失败、0 项跳过，退出码 0。

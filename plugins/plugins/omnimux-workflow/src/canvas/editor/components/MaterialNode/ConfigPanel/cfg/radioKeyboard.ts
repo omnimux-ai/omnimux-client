@@ -48,6 +48,9 @@ function resolveGridColumns(target: HTMLElement, fallbackColumns: number): numbe
       const count = Number(repeatMatch[1]);
       if (Number.isInteger(count) && count >= 1) return count;
     }
+    if (template.includes('(')) {
+      return Math.max(1, fallbackColumns);
+    }
     const tracks = template.split(/\s+/).filter((token) => token && token !== '0px');
     if (tracks.length >= 1) return tracks.length;
   }

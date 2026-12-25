@@ -422,7 +422,7 @@ test('dark-mode unselected rules never override active background or border-colo
   });
 });
 
-test('radiogroup 2D vertical navigation stays aligned to columns, skips disabled/readOnly items, and ignores modifier combos', async () => {
+test('radiogroup 2D vertical navigation stays aligned to columns and ignores modifier combos', async () => {
   await withDom(async ({ dom, document, root }) => {
     const writes = [];
     const schema = {
