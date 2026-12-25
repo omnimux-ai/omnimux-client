@@ -70,7 +70,7 @@ export function formatWorkerModelLabel(model, effort) {
   return cleanEffort ? `${label} ${cleanEffort}` : label
 }
 
-function WorkerLiveMeta({ t, item }) {
+export function WorkerLiveMeta({ t, item }) {
   if (!item?.model && !item?.liveTool?.name) return null
   return <div className="omx-worker-live-meta">
     {item.model && <Badge size="sm" variant="neutral">{formatWorkerModelLabel(item.model, item.effort)}</Badge>}

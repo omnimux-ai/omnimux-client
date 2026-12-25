@@ -110,6 +110,10 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 `#1198` 进一步吸收 `stablyai/orca`（`3a46e1de0`）五类高价值改进（不改变 29 项工具清单与数据库 Schema）：群 `@` 提及改用两阶段扫描器以忽略多反引号/行首波浪线围栏（保留行内 `~~~`）、双反引号代码、空行后四空格或制表符缩进代码块、Markdown 链接及裸 Web URL（含中文全角标点、破折号与弯引号边界）；提供 UTF-16 代理对安全截断 `sliceSafe` / `sliceTailSafe` 并为 `readRoomHistory` 增加 1 MiB 页预算（保留既有 `.toWellFormed()` 摘要兼容）；记忆 `readdMatch` 增加数字冲突免误伤并补齐 `glpat-`/`npm_`/`whsec_`/`ASIA`/`LTAI`/`AKID`/URL 密码检测；补齐追发未答反问告警、同名活跃任务提醒、待答问题清单、用户停止防自动重启说明、完成回报模型/思考强度溯源及 `inspectActiveWorkSignals` 全量扫描；客户端侧栏搜索支持无空格中英混排、角色与 NFD/NFC 归一化，Worker Dock 浮层展示运行中任务与委托的模型徽标及实时工具名。详见 [Wave 4 规格](../../../specs/bots-orca-wave4.spec.md)。
 
+## 检查器与群抽屉交互升级（PR 1）
+
+`#1202` 第一阶段抽取共享 `PanelPrimitives.jsx`（`PanelStickyHeader`、`PanelSection`、`InsetGroup`、`PanelCompactRow`）重构 `BotInspector` 与 `GroupDrawer`：检查器与群抽屉采用吸顶滚动底线头部（36px 可点击头像状态点与叠放成员头像簇），`概览` 页签切换为动态优先（`待你处理` 中审批项永不折叠、其余超过 5 项折叠；`正在运行` 展示实时工具与模型徽标并支持直达会话），`任务` 页签采用无边框可折叠分段（超过 5 项历史默认折叠），`设置` 页签按 macOS Inset Grouped 语义分组并经 `@container` 在窄宽（`<=350px`）自动单列堆叠；保留既有编辑/删除按钮、自动保存、权限预设、最小成员守卫与 `readOnly` 契约，不改变 29 项工具清单与数据库 Schema。详见 [检查器与群抽屉规格](../../../specs/bots-ui-inspector.spec.md)。
+
 ## 验证
 
 ```sh
