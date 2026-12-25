@@ -71,3 +71,21 @@
 - 推翻条件：任一 `dsh-ui-kit` 或 `omnimux` 构建/单测/E2E 失败、`verify:dsw-tokens` 报告未定义 Token、`guard:popover` / `test:ui` / `lint:i18n` / `verify:decision-research` 检出违规，或渲染截图在亮/暗主题、`390px` 窄屏出现溢出与对比度问题。
 - 最小实验：先在 `ui-demo/models-settings-apple-ui-demo.html` 完成亮/暗双主题、`1440x900` 与 `390x844` 的 `ui-gate.mjs` + `copy-lint.mjs` 验证及截图实看，再实施 `dsh-ui-kit/src/switch/` 与 `ModelsSettingsCard` 改动并跑真实打包后的 Chromium E2E 探针。
 - 原创与许可证声明：本规格、交互演示、`dsh-ui-kit/src/switch/*`（MIT）及 `plugins/plugins/omnimux` 改动（AGPL-3.0-only）均为本仓原创编写，未复制第三方源码或视觉资产。
+
+## 回归验证
+
+### 模型设置页样式修复（保存条不透明、下拉触发器表面、禁用单层透明与窄窗格换行）
+
+- 输入范围：`ModelsSettingsCard` 在亮/暗双主题、桌面 `960px` / 窄桌面窗格 `420px` / 窄屏 `390px` 与只读 `writable: false` 模式下渲染，并包含脏草稿触发吸底保存条的状态。兄弟路径已排查 `FfmpegSettingsSection`、`ReferenceStorageSection`、`ScenarioSelection`（仅 `ModelsSettingsCard` 使用 `__row-main` / `__row-body`，`ScenarioSelection` 同步受益于 `[aria-haspopup="listbox"]` 选择器），并一并补齐 `.omx-tab-btn.active` 与 `.omx-agent-card.selected` 悬停/按压态优先级（`0,5,0` 覆盖 `dsh-ui-kit` ghost 按钮 `0,4,0`）。
+- 性质：分组下拉框触发器（`[aria-haspopup="listbox"]`）在暗色为 `#2c2c2e`（`rgb(44, 44, 46)`）、亮色为 `#ffffff`（`rgb(255, 255, 255)`）；脏状态吸底保存条为不透明 `--dsw-alias-bg-layer-2`（暗色 `rgb(44, 44, 46)`）；只读禁用开关行外层保持 `opacity: 1`、标签 `0.48`、开关自身 `0.45`（不双重叠加）；`420px` 窄桌面窗格与 `390px` 窄屏下零横向溢出。
+- 属性用例：`plugins/plugins/omnimux/src/client/models-settings-apple-ui.e2e.test.js`
+- 撤回后失败：在提交 `bab8fcc67495` 隔离撤回 `plugins/plugins/omnimux/src/client/styles.js` 至 `b30b90dba` 后运行 `node --test plugins/plugins/omnimux/src/client/models-settings-apple-ui.e2e.test.js`，退出码 `1`（fail 1）：`AssertionError [ERR_ASSERTION]: dark mode listbox trigger must use --dsw-alias-bg-layer-2`，实际 `rgb(35, 35, 36)`，预期 `rgb(44, 44, 46)`。
+- 恢复后通过：恢复 `HEAD` 的 `plugins/plugins/omnimux/src/client/styles.js` 后执行同一命令，退出码 `0`（tests 1, pass 1, fail 0, 1112.9ms）。
+
+### dsh-ui-kit Switch sm 尺寸纵向热区不足 40px
+
+- 输入范围：`plugins/packages/dsh-ui-kit/src/switch/Switch.module.css` 中 `size="default"`（`36x20`）与 `size="sm"`（`32x18`）两种开关规格及其伪元素点击热区与减弱动态规则。
+- 性质：`Switch` 的 `size="sm"` 规格必须通过 `.sm::after { inset: -11px -4px; }` 将纵向可点击热区扩展至 `40px`（`18 + 22`），与 `README.md` 契约一致；同步精简 `prefers-reduced-motion` 下被覆盖的冗余 `translateX(0)` 选择器并重建 `lib/index.js`。
+- 属性用例：`plugins/packages/dsh-ui-kit/src/switch/Switch.test.js`
+- 撤回后失败：在提交 `bab8fcc67495` 隔离撤回 `plugins/packages/dsh-ui-kit/src/switch/Switch.module.css` 至 `b30b90dba` 后运行 `node --test plugins/packages/dsh-ui-kit/src/switch/Switch.test.js`，退出码 `1`（pass 2, fail 1）：`AssertionError [ERR_ASSERTION]: The input did not match the regular expression /\.sm::after\s*\{[^}]*inset:\s*-11px\s+-4px/s.`。
+- 恢复后通过：恢复 `HEAD` 的 `plugins/packages/dsh-ui-kit/src/switch/Switch.module.css` 后执行同一命令，退出码 `0`（tests 3, pass 3, fail 0, 1.3ms）。
