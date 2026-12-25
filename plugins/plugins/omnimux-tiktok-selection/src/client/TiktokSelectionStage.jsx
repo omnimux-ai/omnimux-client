@@ -8,19 +8,10 @@ import { SELECTION_TAB_ID } from './sidebar-entry.js'
 import { injectTiktokSelectionStyles } from './styles.js'
 import { ThreeGatePanel } from './ThreeGatePanel.jsx'
 
-export function TiktokSelectionStage({ t, stage, store, visible = true }) {
+export function TiktokSelectionStage({ t, stage, visible = true }) {
   useEffect(() => {
     injectTiktokSelectionStyles()
   }, [])
-
-  useEffect(() => {
-    const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
-    if (!wb || typeof wb.attachStore !== 'function' || !store) return undefined
-    wb.attachStore(store)
-    return () => {
-      wb.detachStore?.(store)
-    }
-  }, [store])
 
   const [activeTab, setActiveTab] = useState('discovery')
   const [overview, setOverview] = useState(null)

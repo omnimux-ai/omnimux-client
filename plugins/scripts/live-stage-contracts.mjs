@@ -279,8 +279,11 @@ export async function captureStageContract(root, stage) {
       assert.equal(sidebarRight.active()?.kind, tabId, 'Market must be the official current right Tab')
       // workbench-split.md Primary-entry intents (#2516): an untouched left-row Tab opens fullscreen.
       assert.equal(api.getFocus(), 'gui', 'Market first left-row open must be right-panel fullscreen')
-      assert.equal(tabs.get(tabId).single, true)
-      assert.equal(tabs.get(tabId).hidden, false)
+      assert.equal(nativeTabs.has(tabId), true, 'Market must register via native sidebarRightTabs')
+      assert.equal(tabs.get(tabId).id, `omnimux-tab:${tabId}`)
+      assert.equal(tabs.get(tabId).kind, tabId)
+      assert.equal(tabs.get(tabId).multiple, false)
+      assert.equal(tabs.get(tabId).priority, 'extension')
       assert.equal(action.dataset.active, 'true')
       assert.ok(!win.document.documentElement.dataset.dshProductStage, 'Market must not claim an overlay')
       // Session precedence applies only while the conversation is visible (not in fullscreen).

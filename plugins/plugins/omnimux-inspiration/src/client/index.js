@@ -1,4 +1,5 @@
 import { createElement } from 'react'
+import { registerNativeWorkbenchTab } from '@omnimux/client-shared/native-workbench-tab'
 import { NS, en, zh } from './locales.js'
 import { mountSidebarEntry } from './sidebar-entry.js'
 import { InspirationStage } from './InspirationStage.jsx'
@@ -35,7 +36,7 @@ function renderInspirationIcon(size = 16) {
 }
 
 /**
- * Inspiration renders as a workbench tab in dsh-better-sidebar.
+ * Inspiration renders as a workbench tab in native ui-sidebar-right.
  * @param {{
  *   locale: { register: Function, bind: Function },
  *   slots: { inject: Function, register: Function },
@@ -56,15 +57,21 @@ export function apply(ctx) {
 
   mountSessionGuide(ctx)
   ctx.effect(() => mountSidebarEntry(null, t, ctx.locale), 'omnimux-inspiration: sidebar entry')
-  const registerInspirationTab = (sidebar) => {
-    if (!sidebar || typeof sidebar.registerTab !== 'function') return () => {}
-    return sidebar.registerTab({
+  const registerInspirationTab = (sidebarRightTabs, slots) => {
+    if (!sidebarRightTabs || typeof sidebarRightTabs.register !== 'function' || !slots) return () => {}
+    return registerNativeWorkbenchTab({
+      sidebarRightTabs,
+      slots,
+      locale: ctx.locale,
+    }, {
       id: INSPIRATION_TAB_ID,
       title: () => {
         try {
           const value = t('nav')
           if (value && value !== 'nav') return value
-        } catch {}
+        } catch (error) {
+          console.debug('[omnimux-inspiration] nav title lookup failed', error)
+        }
         return '灵感社区'
       },
       icon: renderInspirationIcon,
@@ -78,17 +85,22 @@ export function apply(ctx) {
   const bindWorkbench = (patch) => {
     try {
       window.__omnimuxWorkbench?.bind?.(patch)
-    } catch {}
+    } catch (error) {
+      console.debug('[omnimux-inspiration] workbench bind unavailable', error)
+    }
   }
 
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['betterSidebar'], (inner) => {
-      const sidebar = inner.betterSidebar ?? inner.get?.('betterSidebar')
-      bindWorkbench({ betterSidebar: sidebar })
-      if (typeof ctx.effect === 'function') {
-        ctx.effect(() => registerInspirationTab(sidebar), 'omnimux-inspiration: library tab')
+    ctx.inject(['sidebarRight', 'sidebarRightTabs', 'slots'], (inner) => {
+      const sidebarRight = inner.sidebarRight ?? inner.get?.('sidebarRight')
+      const sidebarRightTabs = inner.sidebarRightTabs ?? inner.get?.('sidebarRightTabs')
+      const slots = inner.slots ?? inner.get?.('slots')
+      bindWorkbench({ sidebarRight, sidebarRightTabs })
+      const registerEffect = typeof inner.effect === 'function' ? inner.effect.bind(inner) : (typeof ctx.effect === 'function' ? ctx.effect.bind(ctx) : null)
+      if (registerEffect) {
+        registerEffect(() => registerInspirationTab(sidebarRightTabs, slots), 'omnimux-inspiration: library tab')
       } else {
-        registerInspirationTab(sidebar)
+        registerInspirationTab(sidebarRightTabs, slots)
       }
     })
     ctx.inject(['layout', 'sessions'], (inner) => {

@@ -62,13 +62,6 @@
       });
 
       useEffect(() => {
-        const api = typeof window !== "undefined" ? window.__omnimuxWorkbench : undefined;
-        if (!api || typeof api.attachStore !== "function" || !store) return undefined;
-        api.attachStore(store);
-        return () => { api.detachStore?.(store); };
-      }, [store]);
-
-      useEffect(() => {
         const apply = () => {
           const intent = consumePlazaIntent();
           if (intent) setTab(intent);

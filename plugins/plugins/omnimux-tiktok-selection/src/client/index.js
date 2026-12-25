@@ -1,4 +1,5 @@
 import { createElement } from 'react'
+import { registerNativeWorkbenchTab } from '@omnimux/client-shared/native-workbench-tab'
 import { NS, en, zh } from './locales.js'
 import { EXPLORE_ITEM_ID, mountSidebarEntry, registerMoreMenuEntry, SELECTION_TAB_ID } from './sidebar-entry.js'
 import { TiktokSelectionStage } from './TiktokSelectionStage.jsx'
@@ -36,9 +37,13 @@ export function apply(ctx) {
 
   ctx.effect(() => mountSidebarEntry(null, t, ctx.locale), 'omnimux-tiktok-selection: sidebar entry')
 
-  const registerSelectionTab = (sidebar) => {
-    if (!sidebar || typeof sidebar.registerTab !== 'function') return () => {}
-    return sidebar.registerTab({
+  const registerSelectionTab = (sidebarRightTabs, slots) => {
+    if (!sidebarRightTabs || typeof sidebarRightTabs.register !== 'function' || !slots) return () => {}
+    return registerNativeWorkbenchTab({
+      sidebarRightTabs,
+      slots,
+      locale: ctx.locale,
+    }, {
       id: SELECTION_TAB_ID,
       title: () => {
         const value = t('nav')
@@ -59,13 +64,16 @@ export function apply(ctx) {
   }
 
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['betterSidebar'], (inner) => {
-      const sidebar = inner.betterSidebar ?? inner.get?.('betterSidebar')
-      bindWorkbench({ betterSidebar: sidebar })
-      if (typeof ctx.effect === 'function') {
-        ctx.effect(() => registerSelectionTab(sidebar), 'omnimux-tiktok-selection: workbench tab')
+    ctx.inject(['sidebarRight', 'sidebarRightTabs', 'slots'], (inner) => {
+      const sidebarRight = inner.sidebarRight ?? inner.get?.('sidebarRight')
+      const sidebarRightTabs = inner.sidebarRightTabs ?? inner.get?.('sidebarRightTabs')
+      const slots = inner.slots ?? inner.get?.('slots')
+      bindWorkbench({ sidebarRight, sidebarRightTabs })
+      const registerEffect = typeof inner.effect === 'function' ? inner.effect.bind(inner) : (typeof ctx.effect === 'function' ? ctx.effect.bind(ctx) : null)
+      if (registerEffect) {
+        registerEffect(() => registerSelectionTab(sidebarRightTabs, slots), 'omnimux-tiktok-selection: workbench tab')
       } else {
-        registerSelectionTab(sidebar)
+        registerSelectionTab(sidebarRightTabs, slots)
       }
     })
     ctx.inject(['layout', 'sessions'], (inner) => {
