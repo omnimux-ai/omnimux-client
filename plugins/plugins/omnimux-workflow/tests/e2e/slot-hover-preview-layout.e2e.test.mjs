@@ -20,8 +20,11 @@ const defaultEvidenceDir = join(root, 'docs/evidence/slot-preview-card-fit');
 const PORT = 4943;
 const ORIGIN = `http://localhost:${PORT}`;
 
-/** 在 body 上模拟宿主暗色主题的半透明菜单底色。 */
-const HOST_TOKENS = 'body{--dsw-specific-menu:#303136f0;--dsw-alias-bg-mask-1:#00000080;--dsw-alias-border-l2:rgba(255,255,255,0.12);--dsw-alias-label-primary:#f5f5f5;--dsw-alias-label-secondary:#a1a1aa;--dsw-alias-label-tertiary:#71717a;--dsw-alias-bg-layer-2:#2c2c2e;--dsw-alias-interactive-bg-hover:rgba(255,255,255,0.08);--dsw-alias-border-l3:rgba(255,255,255,0.2);--dsw-alias-bg-secondary:#222226;--dsw-alias-label-primary-foreground:#fff}';
+/** 在 body 上分别模拟宿主暗色与亮色主题的菜单与表面语义令牌。 */
+const HOST_TOKENS = [
+  'body[data-ds-dark-theme]{--dsw-specific-menu:#303136f0;--dsw-alias-bg-mask-1:#00000080;--dsw-alias-border-l2:rgba(255,255,255,0.12);--dsw-alias-label-primary:#f5f5f5;--dsw-alias-label-secondary:#a1a1aa;--dsw-alias-label-tertiary:#71717a;--dsw-alias-bg-layer-2:#2c2c2e;--dsw-alias-interactive-bg-hover:rgba(255,255,255,0.08);--dsw-alias-border-l3:rgba(255,255,255,0.2);--dsw-alias-bg-secondary:#222226;--dsw-alias-label-primary-foreground:#fff}',
+  'body:not([data-ds-dark-theme]){--dsw-specific-menu:#fffffff0;--dsw-alias-bg-mask-1:#00000029;--dsw-alias-border-l2:rgba(15,23,42,0.14);--dsw-alias-label-primary:#18181b;--dsw-alias-label-secondary:#52525b;--dsw-alias-label-tertiary:#71717a;--dsw-alias-bg-layer-2:#f4f4f5;--dsw-alias-interactive-bg-hover:rgba(15,23,42,0.06);--dsw-alias-border-l3:rgba(15,23,42,0.22);--dsw-alias-bg-secondary:#f8fafc;--dsw-alias-label-primary-foreground:#18181b}',
+].join('\n');
 
 /** 内联 SVG 自带固有尺寸：无需网络即可验证「卡片随图比例」。 */
 function svgDataUrl(width, height, fill) {
@@ -33,6 +36,8 @@ function svgDataUrl(width, height, fill) {
 const SQUARE_IMAGE = svgDataUrl(96, 96, '#3b82f6');
 /** 竖图（240×480）：卡片应呈竖长比例。 */
 const PORTRAIT_IMAGE = svgDataUrl(240, 480, '#f97316');
+/** 横图（480×240）：卡片应呈横宽比例。 */
+const LANDSCAPE_IMAGE = svgDataUrl(480, 240, '#10b981');
 
 function runEgo(code) {
   return new Promise((resolveRun, reject) => {
@@ -65,78 +70,142 @@ async function browserJourney(config) {
       document.body.setAttribute('data-ds-dark-theme', '');
     }, config.tokens);
 
-    /** 把上游图片接到 vision_chat 的参考素材槽位，并悬停该槽位。 */
-    const mountAndHover = async (imageUrl) => {
-      await page.evaluate((url) => {
+    /** 把两张上游图片接到 vision_chat 的参考素材槽位，并悬停指定索引的槽位。 */
+    const mountTwoAndHover = async (image1Url, image2Url, hoverIndex = 1, nodePosition = null) => {
+      await page.evaluate(({ url1, url2, pos }) => {
         const store = window.__canvasStore;
-        const base = store.getState().nodes.filter((n) => n.id !== 'n-vsrc');
+        const base = store.getState().nodes.filter((n) => n.id !== 'n-vsrc' && n.id !== 'n-vsrc-2');
         const nodes = base.map((n) => (n.id === 'n-text'
-          ? { ...n, data: { ...n.data, inputBindingVersion: 1, params: { ...n.data.params, operation: 'vision_chat' } } }
+          ? {
+              ...n,
+              ...(pos ? { position: pos } : {}),
+              data: {
+                ...n.data,
+                inputBindingVersion: 1,
+                params: { ...n.data.params, operation: 'vision_chat' },
+                slotBindings: {
+                  reference_images: [
+                    { edgeId: 'e-vsrc-text', sourceNodeId: 'n-vsrc', role: 'reference', pinned: true, ordinal: 0 },
+                    { edgeId: 'e-vsrc-2-text', sourceNodeId: 'n-vsrc-2', role: 'reference', pinned: true, ordinal: 1 },
+                  ],
+                },
+              },
+            }
           : n));
         nodes.push({
-          id: 'n-vsrc', type: 'material', position: { x: -600, y: 300 },
+          id: 'n-vsrc', type: 'material', position: { x: -600, y: 200 },
           data: {
-            materialType: 'image', label: '参考图片', nodeWidth: 320, selectedTool: 'image-generation',
+            materialType: 'image', label: '参考图片 1', nodeWidth: 320, selectedTool: 'image-generation',
             inputBindingVersion: 1, params: { model: 'mock-image-1k' }, executionStatus: 'completed',
-            mediaAssets: [{ type: 'image', url }],
+            mediaAssets: [{ type: 'image', url: url1 }],
           },
         });
-        store.getState().hydrateGraph(nodes, [...store.getState().edges.filter((e) => e.id !== 'e-vsrc-text'), { id: 'e-vsrc-text', source: 'n-vsrc', target: 'n-text', type: 'animated' }]);
-      }, imageUrl);
-      await page.click('.react-flow__node[data-id="n-text"]', { label: '选中目标素材节点', timeout: 8000 });
-      await page.waitForSelector('.wf-slot-well--filled', { state: 'visible', timeout: 8000 });
-      await page.hover('.wf-slot-well--filled', { label: '悬停已填充卡槽', timeout: 8000 });
+        nodes.push({
+          id: 'n-vsrc-2', type: 'material', position: { x: -600, y: 520 },
+          data: {
+            materialType: 'image', label: '参考图片 2', nodeWidth: 320, selectedTool: 'image-generation',
+            inputBindingVersion: 1, params: { model: 'mock-image-1k' }, executionStatus: 'completed',
+            mediaAssets: [{ type: 'image', url: url2 }],
+          },
+        });
+        const edges = store.getState().edges.filter((e) => e.id !== 'e-vsrc-text' && e.id !== 'e-vsrc-2-text');
+        store.getState().hydrateGraph(nodes, [
+          ...edges,
+          { id: 'e-vsrc-text', source: 'n-vsrc', target: 'n-text', type: 'animated' },
+          { id: 'e-vsrc-2-text', source: 'n-vsrc-2', target: 'n-text', type: 'animated' },
+        ]);
+      }, { url1: image1Url, url2: image2Url, pos: nodePosition });
+      const isSelected = await page.evaluate(() => Boolean(document.querySelector('.react-flow__node[data-id="n-text"].selected')));
+      if (!isSelected) {
+        await page.click('.react-flow__node[data-id="n-text"]', { label: '选中目标素材节点', timeout: 8000 });
+      }
+      await page.waitForFunction(() => document.querySelectorAll('.wf-slot-well--filled').length >= 2, undefined, { timeout: 8000 });
+      const slotSelector = `.wf-slot-well--filled[data-slot-edge="${hoverIndex === 0 ? 'e-vsrc-text' : 'e-vsrc-2-text'}"]`;
+      // 先移开指针再悬停目标槽位，确保触发最新锚点切换。
+      await page.hover('.wf-config-panel__prompt-header', { label: '重置悬停状态', timeout: 8000 });
+      await new Promise((r) => setTimeout(r, 260));
+      await page.hover(slotSelector, { label: `悬停第 ${hoverIndex + 1} 个已填充卡槽`, timeout: 8000 });
       await page.waitForSelector('.wf-slot-hover-preview', { state: 'visible', timeout: 8000 });
       await page.waitForFunction(() => {
         const card = document.querySelector('.wf-slot-hover-preview__card');
         const image = document.querySelector('.wf-slot-hover-preview__media img');
         return Boolean(card && image && image.naturalWidth > 0);
       }, undefined, { timeout: 8000 });
+      return slotSelector;
     };
 
-    const readGeometry = () => page.evaluate(() => {
+    const readGeometry = (slotSelector) => page.evaluate((selector) => {
+      const anchor = document.querySelector(selector);
       const popover = document.querySelector('.wf-slot-hover-preview');
       const card = document.querySelector('.wf-slot-hover-preview__card');
       const image = document.querySelector('.wf-slot-hover-preview__media img');
       const actions = document.querySelector('.wf-slot-hover-preview__actions');
+      const anchorBox = anchor.getBoundingClientRect();
       const cardBox = card.getBoundingClientRect();
       const imageBox = image.getBoundingClientRect();
       const actionsBox = actions ? actions.getBoundingClientRect() : null;
       const popoverBox = popover.getBoundingClientRect();
       const cardStyle = getComputedStyle(card);
+      const popoverStyle = getComputedStyle(popover);
+      const actionsStyle = actions ? getComputedStyle(actions) : null;
       const buttons = [...document.querySelectorAll('.wf-slot-hover-preview__actions button')].map((b) => {
         const r = b.getBoundingClientRect();
         return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, label: b.textContent.trim() };
       });
+      // 检测透明侧翼穿透：取操作行高度内、紧贴容器左边缘的点（若按钮组居中且宽度明显小于容器宽）。
+      const flankX = Math.round(popoverBox.left + 4);
+      const flankY = actionsBox ? Math.round(actionsBox.top + actionsBox.height / 2) : Math.round(cardBox.top + 4);
+      const flankHit = document.elementFromPoint(flankX, flankY);
       return {
         hasCard: Boolean(card),
         hasActionsOutsideCard: Boolean(actions) && !card.contains(actions),
         natural: { width: image.naturalWidth, height: image.naturalHeight },
+        anchor: { top: anchorBox.top, bottom: anchorBox.bottom, left: anchorBox.left, right: anchorBox.right, width: anchorBox.width, height: anchorBox.height },
         card: { top: cardBox.top, bottom: cardBox.bottom, left: cardBox.left, right: cardBox.right, width: cardBox.width, height: cardBox.height },
         image: { width: imageBox.width, height: imageBox.height },
-        popover: { width: popoverBox.width, left: popoverBox.left, right: popoverBox.right },
-        actions: actionsBox ? { top: actionsBox.top, bottom: actionsBox.bottom, left: actionsBox.left, right: actionsBox.right } : null,
+        popover: { width: popoverBox.width, left: popoverBox.left, right: popoverBox.right, pointerEvents: popoverStyle.pointerEvents },
+        actions: actionsBox ? { top: actionsBox.top, bottom: actionsBox.bottom, left: actionsBox.left, right: actionsBox.right, width: actionsBox.width, pointerEvents: actionsStyle?.pointerEvents ?? null } : null,
+        cardPointerEvents: cardStyle.pointerEvents,
         cardBackground: cardStyle.backgroundColor,
         cardBorderWidth: cardStyle.borderTopWidth,
         cardRadius: cardStyle.borderTopLeftRadius,
+        flankHitIsPopover: flankHit === popover,
+        flankHitTag: flankHit?.tagName ?? null,
+        flankHitClass: typeof flankHit?.className === 'string' ? flankHit.className : null,
         buttons,
         buttonsSameRow: buttons.length === 2 && Math.abs(buttons[0].top - buttons[1].top) <= 2,
         labels: buttons.map((b) => b.label),
       };
-    });
+    }, slotSelector);
 
     await fs.mkdir(config.evidenceDir, { recursive: true });
-    await mountAndHover(config.squareImage);
-    const square = await readGeometry();
+    // 桌面暗色主题：先在视口中下部触发「正中上方」弹出，分别验证第 1 个与第 2 个缩略图（方形 / 竖图 / 横图）
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false });
+    await new Promise((r) => setTimeout(r, 150));
+    const slot1Selector = await mountTwoAndHover(config.squareImage, config.portraitImage, 0, { x: 80, y: 1550 });
+    const square = await readGeometry(slot1Selector);
     await page.screenshot({ path: `${config.evidenceDir}/e2e-square-card.png`, scale: 'css' });
 
-    await mountAndHover(config.portraitImage);
-    const portrait = await readGeometry();
+    const slot2Selector = await mountTwoAndHover(config.squareImage, config.portraitImage, 1, { x: 80, y: 1550 });
+    const portrait = await readGeometry(slot2Selector);
     await page.screenshot({ path: `${config.evidenceDir}/e2e-portrait-card.png`, scale: 'css' });
 
-    // 压力场景：把媒体拉到超高，操作按钮仍须留在视口内。
+    const slot2LandscapeSelector = await mountTwoAndHover(config.squareImage, config.landscapeImage, 1, { x: 80, y: 1550 });
+    const landscape = await readGeometry(slot2LandscapeSelector);
+    await page.screenshot({ path: `${config.evidenceDir}/e2e-landscape-dark.png`, scale: 'css' });
+
+    // 亮色主题复核（缩略图 2 竖图，正中上方弹出）
+    await page.evaluate(() => { document.body.removeAttribute('data-ds-dark-theme'); });
+    const lightSlot2Selector = await mountTwoAndHover(config.squareImage, config.portraitImage, 1, { x: 80, y: 1550 });
+    const lightPortrait = await readGeometry(lightSlot2Selector);
+    await page.screenshot({ path: `${config.evidenceDir}/e2e-portrait-light.png`, scale: 'css' });
+
+    // 压力场景：恢复节点至顶部默认位置，确保下方有充足高度把媒体拉到 >= 500px，操作按钮仍须留在视口内。
+    await page.evaluate(() => { document.body.setAttribute('data-ds-dark-theme', ''); });
+    const stressedSelector = await mountTwoAndHover(config.squareImage, config.landscapeImage, 1, { x: 80, y: 60 });
     await page.evaluate(() => {
       const style = document.createElement('style');
+      style.id = 'stress-img-style';
       style.textContent = '.wf-slot-hover-preview__media img{height:520px !important;max-height:none !important}';
       document.head.appendChild(style);
     });
@@ -144,11 +213,28 @@ async function browserJourney(config) {
       const card = document.querySelector('.wf-slot-hover-preview__card');
       return Boolean(card) && card.getBoundingClientRect().height >= 500;
     }, undefined, { timeout: 8000 });
-    const stressed = await readGeometry();
+    const stressed = await readGeometry(stressedSelector);
     await page.screenshot({ path: `${config.evidenceDir}/e2e-stressed.png`, scale: 'css' });
+    await page.evaluate(() => { document.getElementById('stress-img-style')?.remove(); });
 
-    const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
-    const geometry = { square, portrait, stressed, viewport };
+    // 窄屏 390×844 边界钳位复核：先设窄视口并重载，让画布 fitView 完成适配，再将节点居中避免裁切。
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+    await page.goto(config.origin, { timeout: 20000 });
+    await page.waitForSelector('.wf-canvas-root .react-flow', { state: 'visible', timeout: 20000 });
+    await page.evaluate((css) => {
+      const style = document.createElement('style');
+      style.textContent = css;
+      document.head.appendChild(style);
+      document.body.setAttribute('data-ds-dark-theme', '');
+    }, config.tokens);
+    await new Promise((r) => setTimeout(r, 200));
+    const narrowSlot2Selector = await mountTwoAndHover(config.squareImage, config.portraitImage, 1, { x: 480, y: 220 });
+    const narrowPortrait = await readGeometry(narrowSlot2Selector);
+    await page.screenshot({ path: `${config.evidenceDir}/e2e-narrow-390.png`, scale: 'css' });
+
+    const viewport = { width: 1280, height: 820 };
+    const narrowViewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+    const geometry = { square, portrait, landscape, stressed, lightPortrait, narrowPortrait, viewport, narrowViewport };
     await fs.writeFile(`${config.evidenceDir}/e2e-geometry.json`, `${JSON.stringify(geometry, null, 2)}\n`);
     return geometry;
   } finally {
@@ -169,12 +255,15 @@ async function waitForServer(origin, timeoutMs = 60000) {
 }
 
 test('素材卡槽悬浮预览：卡片随素材比例，操作按钮在卡片外侧下方', async (t) => {
+  const customEvidenceDir = process.env.OMNIMUX_EVIDENCE_DIR?.trim() || '';
   const writeEvidence = process.env.OMNIMUX_WRITE_EVIDENCE === '1';
-  const evidenceDir = writeEvidence
-    ? defaultEvidenceDir
-    : await mkdtemp(join(tmpdir(), 'omnimux-slot-preview-card-fit-'));
+  const evidenceDir = customEvidenceDir
+    ? resolve(customEvidenceDir)
+    : writeEvidence
+      ? defaultEvidenceDir
+      : await mkdtemp(join(tmpdir(), 'omnimux-slot-preview-card-fit-'));
   await mkdir(evidenceDir, { recursive: true });
-  if (!writeEvidence) {
+  if (!customEvidenceDir && !writeEvidence) {
     t.after(() => rm(evidenceDir, { recursive: true, force: true }));
   }
   const harness = spawn(process.execPath, [join('scripts', 'canvas-harness.mjs'), '--port', String(PORT)], {
@@ -197,6 +286,7 @@ test('素材卡槽悬浮预览：卡片随素材比例，操作按钮在卡片�
     tokens: HOST_TOKENS,
     squareImage: SQUARE_IMAGE,
     portraitImage: PORTRAIT_IMAGE,
+    landscapeImage: LANDSCAPE_IMAGE,
     taskName: `slot-preview-card-fit-${randomUUID().slice(0, 8)}`,
   };
   // 旅程自身落盘几何结果；删除旧文件，只有本次运行写出的才算数。
@@ -210,12 +300,13 @@ test('素材卡槽悬浮预览：卡片随素材比例，操作按钮在卡片�
   const geometry = JSON.parse(await readFile(geometryFile, 'utf8'));
   await writeFile(join(evidenceDir, 'e2e-report.json'), `${JSON.stringify({ origin: ORIGIN, geometry }, null, 2)}\n`);
 
-  const { square, portrait, stressed } = geometry;
+  const { square, portrait, landscape, stressed, lightPortrait, narrowPortrait, narrowViewport } = geometry;
 
   // A1 卡片尺寸跟随素材：小方图不得把卡片撑到定位轨道满宽（240）。
   assert.ok(square.card.width < 240, `A1: 96×96 方图下卡片仍占满轨道宽度 ${square.card.width}`);
   assert.ok(Math.abs(square.card.width - (square.image.width + 12)) <= 2, `A1: 卡片宽度应≈图片宽+内边距，card=${square.card.width} image=${square.image.width}`);
   assert.ok(portrait.card.height > portrait.card.width, 'A1: 竖图卡片未呈竖长');
+  assert.ok(landscape.card.width > landscape.card.height, 'A1: 横图卡片未呈横宽');
   // A2 卡片比例跟随素材：方图 → 方卡；竖图 → 竖卡。
   assert.ok(Math.abs(square.card.width / square.card.height - 1) <= 0.05, `A2: 方图卡片比例 ${(square.card.width / square.card.height).toFixed(3)}`);
   assert.ok(Math.abs(portrait.card.width / portrait.card.height - 0.5) <= 0.05, `A2: 竖图卡片比例 ${(portrait.card.width / portrait.card.height).toFixed(3)} 应≈0.5`);
@@ -223,6 +314,7 @@ test('素材卡槽悬浮预览：卡片随素材比例，操作按钮在卡片�
   assert.ok(square.hasActionsOutsideCard, 'A3: 按钮组仍在卡片内部');
   assert.ok(square.actions.top >= square.card.bottom, `A3: 按钮组未在卡片下方 actions.top=${square.actions.top} card.bottom=${square.card.bottom}`);
   assert.ok(portrait.actions.top >= portrait.card.bottom, `A3: 竖图下按钮组未在卡片下方 actions.top=${portrait.actions.top} card.bottom=${portrait.card.bottom}`);
+  assert.ok(landscape.actions.top >= landscape.card.bottom, `A3: 横图下按钮组未在卡片下方 actions.top=${landscape.actions.top} card.bottom=${landscape.card.bottom}`);
   // A4 卡片自身仍是可见的卡片。
   assert.notEqual(square.cardBackground, 'rgba(0, 0, 0, 0)', 'A4: 卡片背景透明');
   assert.notEqual(square.cardBorderWidth, '0px', 'A4: 卡片无边框');
@@ -236,4 +328,23 @@ test('素材卡槽悬浮预览：卡片随素材比例，操作按钮在卡片�
   // A7 卡片与按钮组共用同一定位容器（悬停判定区域未被破坏）。
   assert.ok(square.popover.width >= square.card.width, 'A7: 定位容器窄于卡片');
   assert.ok(square.actions.left >= square.popover.left - 1 && square.actions.right <= square.popover.right + 1, 'A7: 按钮组超出定位容器横向范围');
+  // A8 预览容器、卡片、操作行均在被悬停缩略图正中上方。
+  for (const [label, sample] of [['square-slot1', square], ['portrait-slot2', portrait], ['landscape-slot2', landscape], ['light-portrait-slot2', lightPortrait]]) {
+    const anchorCx = sample.anchor.left + sample.anchor.width / 2;
+    const popoverCx = sample.popover.left + sample.popover.width / 2;
+    const cardCx = sample.card.left + sample.card.width / 2;
+    const actionsCx = sample.actions.left + sample.actions.width / 2;
+    assert.ok(Math.abs(popoverCx - anchorCx) <= 1.5, `A8(${label}): popover center ${popoverCx.toFixed(2)} != anchor center ${anchorCx.toFixed(2)}`);
+    assert.ok(Math.abs(cardCx - anchorCx) <= 1.5, `A8(${label}): card center ${cardCx.toFixed(2)} != anchor center ${anchorCx.toFixed(2)}`);
+    assert.ok(Math.abs(actionsCx - anchorCx) <= 1.5, `A8(${label}): actions center ${actionsCx.toFixed(2)} != anchor center ${anchorCx.toFixed(2)}`);
+    assert.ok(sample.actions.bottom <= sample.anchor.top, `A8(${label}): actions.bottom=${sample.actions.bottom} > anchor.top=${sample.anchor.top}`);
+  }
+  // A9 透明两侧指针穿透，卡片与操作行保持可交互。
+  assert.equal(square.popover.pointerEvents, 'none', 'A9: .wf-slot-hover-preview 必须 pointer-events: none');
+  assert.equal(square.cardPointerEvents, 'auto', 'A9: .wf-slot-hover-preview__card 必须 pointer-events: auto');
+  assert.equal(square.actions.pointerEvents, 'auto', 'A9: .wf-slot-hover-preview__actions 必须 pointer-events: auto');
+  assert.equal(square.flankHitIsPopover, false, `A9: 侧翼空白不应拦截 pointer 事件 (hit=${square.flankHitTag}.${square.flankHitClass})`);
+  // A10 窄屏 390px 钳位在视口安全边距 [12, width - 12] 内。
+  assert.ok(narrowPortrait.popover.left >= 11.5, `A10: narrow left=${narrowPortrait.popover.left} < 12`);
+  assert.ok(narrowPortrait.popover.right <= narrowViewport.width - 11.5, `A10: narrow right=${narrowPortrait.popover.right} > ${narrowViewport.width - 12}`);
 });

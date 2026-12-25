@@ -36,7 +36,7 @@ export default function SlotHoverPreview({ anchor, upstream, state, reasonCode, 
       const signature = `${rect.x}:${rect.y}:${rect.width}:${rect.height}:${window.innerWidth}:${window.innerHeight}`;
       if (signature !== previous) {
         previous = signature;
-        setPosition(calculatePopoverPosition(rect, { width: window.innerWidth, height: window.innerHeight }, 240));
+        setPosition(calculatePopoverPosition(rect, { width: window.innerWidth, height: window.innerHeight }, 240, 'center'));
       }
       frame = requestAnimationFrame(update);
     };
