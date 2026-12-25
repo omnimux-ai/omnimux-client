@@ -198,3 +198,90 @@ test('registerBotToolViews injects keyed tool.call.toolview entries with explici
     assert.equal(hit.id, key)
   }
 })
+
+test('BotToolView surfaces real error messages, avoids mislinking duplicate names, and shows recall results', () => {
+  const snap = {
+    bots: [{ id: 'bot-a', name: '策划编辑', sessionId: 'sess-a', color: 'blue' }],
+    rooms: [{ id: 'room-1', name: '上线同步群', members: ['bot-a'] }],
+    tasks: [{ id: 'task-1', title: '巡检报错日志', sessionId: 'sess-task-1' }],
+  }
+  const client = makeClient(snap)
+
+  const dupCreateHtml = renderToStaticMarkup(React.createElement(BotToolView, {
+    toolName: 'omnimux_bot_create',
+    phase: 'result',
+    block: {
+      isError: true,
+      call: { argsRaw: '{"name":"策划编辑","role":"重复测试"}' },
+      content: 'Bot name already exists',
+    },
+    botsClient: client,
+    openSession: () => {},
+    t: makeT(zh),
+  }))
+  assert.match(dupCreateHtml, /Bot name already exists/)
+  assert.equal(dupCreateHtml.includes('打开'), false, 'failed duplicate create must not link existing bot')
+
+  const dupGroupHtml = renderToStaticMarkup(React.createElement(BotToolView, {
+    toolName: 'omnimux_bot_group_create',
+    phase: 'result',
+    block: {
+      isError: true,
+      call: { argsRaw: '{"name":"上线同步群","members":["bot-a"]}' },
+      content: 'Group name already exists',
+    },
+    botsClient: client,
+    openRoom: () => {},
+    t: makeT(zh),
+  }))
+  assert.match(dupGroupHtml, /Group name already exists/)
+  assert.equal(dupGroupHtml.includes('打开群'), false, 'failed duplicate group create must not link existing room')
+
+  const delegateErrHtml = renderToStaticMarkup(React.createElement(BotToolView, {
+    toolName: 'omnimux_bot_delegate',
+    phase: 'result',
+    block: {
+      isError: true,
+      call: { argsRaw: '{"to":"bot-a","goal":"核对日志"}' },
+      content: 'Target session busy',
+    },
+    botsClient: client,
+    openSession: () => {},
+    t: makeT(zh),
+  }))
+  assert.match(delegateErrHtml, /Target session busy/)
+  assert.equal(delegateErrHtml.includes('核对日志'), false)
+
+  const recallHtml = renderToStaticMarkup(React.createElement(BotToolView, {
+    toolName: 'omnimux_bot_recall',
+    phase: 'result',
+    block: {
+      call: { argsRaw: '{"query":"style"}' },
+      content: '2 matches in team/style.md',
+    },
+    botsClient: client,
+    t: makeT(zh),
+  }))
+  assert.match(recallHtml, /2 matches in team\/style\.md/)
+  assert.match(recallHtml, /style/)
+
+  const runningDupHtml = renderToStaticMarkup(React.createElement(BotToolView, {
+    toolName: 'omnimux_bot_create',
+    phase: 'preparing',
+    block: { call: { argsRaw: '{"name":"策划编辑","role":"准备创建"}' } },
+    botsClient: client,
+    openSession: () => {},
+    t: makeT(zh),
+  }))
+  assert.equal(runningDupHtml.includes('打开'), false, 'running create must not link pre-existing bot')
+
+  const objErrHtml = renderToStaticMarkup(React.createElement(BotToolView, {
+    toolName: 'omnimux_bot_delegate',
+    phase: 'error',
+    block: { call: { argsRaw: '{"to":"bot-a","goal":"核对"}' }, error: { message: 'Host timeout' } },
+    botsClient: client,
+    openSession: () => {},
+    t: makeT(zh),
+  }))
+  assert.match(objErrHtml, /Host timeout/)
+})

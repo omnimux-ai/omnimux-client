@@ -51,7 +51,7 @@ export default function StyleSlotHoverPreview({
       const sig = `${rect.x}:${rect.y}:${rect.width}:${rect.height}:${window.innerWidth}:${window.innerHeight}`;
       if (sig !== previous) {
         previous = sig;
-        setPosition(calculatePopoverPosition(rect, { width: window.innerWidth, height: window.innerHeight }, 264));
+        setPosition(calculatePopoverPosition(rect, { width: window.innerWidth, height: window.innerHeight }, 264, 'center'));
       }
       frame = requestAnimationFrame(update);
     };

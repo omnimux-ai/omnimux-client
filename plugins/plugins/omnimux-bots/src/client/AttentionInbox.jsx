@@ -48,7 +48,16 @@ export function ApprovalRejectEditor({ t, disabled = false, loading = false, onC
   }
 
   return (
-    <div className="omx-reject-editor">
+    <div
+      className="omx-reject-editor"
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !isImeComposing(event)) {
+          event.preventDefault()
+          event.stopPropagation()
+          onCancel?.()
+        }
+      }}
+    >
       <div className="omx-reject-chips">
         {presets.map(label => (
           <Button
@@ -73,7 +82,8 @@ export function ApprovalRejectEditor({ t, disabled = false, loading = false, onC
         disabled={disabled || loading}
         onChange={event => setReason(event.target.value)}
         onKeyDown={event => {
-          if (event.key === 'Enter' && !isImeComposing(event)) {
+          if (isImeComposing(event)) return
+          if (event.key === 'Enter') {
             event.preventDefault()
             if (!disabled && !loading) onConfirm?.(reason.trim())
           }

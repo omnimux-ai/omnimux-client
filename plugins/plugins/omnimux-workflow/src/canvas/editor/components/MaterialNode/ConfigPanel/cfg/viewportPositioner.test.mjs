@@ -193,6 +193,93 @@ describe('ViewportPositioner - 视口自适应弹性定位纯算法', () => {
     assert.equal(pos.maxHeight, 200);
     assert.equal(pos.left, VIEWPORT_PADDING);
   });
+
+  it('场景 7: align=center 无遮挡居中、左右边界夹紧、窄视口、顶部翻转及默认 start 保持不变', () => {
+    const viewport = { width: 1200, height: 800 };
+    const anchorPositions = [200, 320, 480, 720, 900];
+    const preferredWidths = [240, 264, 500];
+    for (const left of anchorPositions) {
+      for (const triggerWidth of [44, 47, 120]) {
+        const triggerRect = {
+          top: 600,
+          bottom: 647,
+          left,
+          right: left + triggerWidth,
+          width: triggerWidth,
+          height: 47,
+        };
+        // 默认（省略 align）与显式 'start' 保持左边缘对齐不变
+        assert.equal(calculatePopoverPosition(triggerRect, viewport, 240).left, left);
+        assert.equal(calculatePopoverPosition(triggerRect, viewport, 240, 'start').left, left);
+
+        for (const preferredWidth of preferredWidths) {
+          if (left + triggerWidth / 2 - preferredWidth / 2 >= VIEWPORT_PADDING
+            && left + triggerWidth / 2 + preferredWidth / 2 <= viewport.width - VIEWPORT_PADDING) {
+            const pos = calculatePopoverPosition(triggerRect, viewport, preferredWidth, 'center');
+            assert.equal(pos.placement, 'top');
+            assert.ok(
+              Math.abs((pos.left + pos.width / 2) - (triggerRect.left + triggerRect.width / 2)) <= 1e-9,
+              `expected centered popover for left=${left} triggerWidth=${triggerWidth} preferredWidth=${preferredWidth}, got left=${pos.left} width=${pos.width}`,
+            );
+          }
+        }
+      }
+    }
+
+    // 靠左边界夹紧：trigger.left = 0..80，240px 居中后理论 left < 12，须钳位到 12
+    for (const left of [0, 24, 60, 80]) {
+      const pos = calculatePopoverPosition(
+        { top: 600, bottom: 647, left, right: left + 47, width: 47, height: 47 },
+        viewport,
+        240,
+        'center',
+      );
+      assert.equal(pos.left, VIEWPORT_PADDING);
+      assert.ok(pos.left + pos.width <= viewport.width - VIEWPORT_PADDING);
+    }
+
+    // 靠右边界夹紧：trigger.left 接近视口右侧，须钳位到 viewport.width - 12 - width
+    const rightPos = calculatePopoverPosition(
+      { top: 600, bottom: 647, left: 1120, right: 1167, width: 47, height: 47 },
+      viewport,
+      240,
+      'center',
+    );
+    assert.equal(rightPos.left + rightPos.width, viewport.width - VIEWPORT_PADDING);
+
+    // 窄视口夹紧（220px 与 390px）
+    for (const vw of [220, 390]) {
+      const pos = calculatePopoverPosition(
+        { top: 600, bottom: 647, left: vw - 60, right: vw - 13, width: 47, height: 47 },
+        { width: vw, height: 800 },
+        240,
+        'center',
+      );
+      assert.ok(pos.width <= vw - VIEWPORT_PADDING * 2);
+      assert.ok(pos.left >= VIEWPORT_PADDING);
+      assert.ok(pos.left + pos.width <= vw - VIEWPORT_PADDING);
+    }
+
+    // 顶部翻转（placement='bottom'）下仍保持相对触发器水平居中
+    const flipPos = calculatePopoverPosition(
+      { top: 40, bottom: 87, left: 500, right: 547, width: 47, height: 47 },
+      viewport,
+      240,
+      'center',
+    );
+    assert.equal(flipPos.placement, 'bottom');
+    assert.equal(flipPos.top, 95);
+    assert.ok(Math.abs((flipPos.left + flipPos.width / 2) - 523.5) <= 1e-9);
+
+    // width 缺失/为 0 时退化回 right - left 计算中心点
+    const zeroWidthPos = calculatePopoverPosition(
+      { top: 600, bottom: 647, left: 500, right: 547, width: 0, height: 47 },
+      viewport,
+      240,
+      'center',
+    );
+    assert.ok(Math.abs((zeroWidthPos.left + zeroWidthPos.width / 2) - 523.5) <= 1e-9);
+  });
 });
 
 describe('AspectRatioGeometry - 画幅几何规格与映射校验', () => {

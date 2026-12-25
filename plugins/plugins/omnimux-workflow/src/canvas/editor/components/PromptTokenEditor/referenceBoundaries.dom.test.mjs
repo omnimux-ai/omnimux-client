@@ -28,6 +28,7 @@ async function load(relative) {
 }
 const Editor = await load('./PromptTokenEditor.tsx');
 const Preview = await load('../MaterialNode/ConfigPanel/SlotWells/SlotHoverPreview.tsx');
+const StylePreview = await load('../MaterialNode/ConfigPanel/SlotWells/StyleSlotHoverPreview.tsx');
 const Menu = await load('./MentionPopover.tsx');
 const token = referenceToken('image', 'image.png', 'image');
 let root;
@@ -119,6 +120,44 @@ test('consecutive insertions follow the newly placed caret', async () => {
   await act(() => ref.current.insertToken(token));
   await act(() => ref.current.insertToken(token));
   assert.equal(commits[1], 'ab@ref[image:-2:image.png] @ref[image:-2:image.png] cdef');
+});
+
+test('SlotHoverPreview centers horizontally above an unobstructed 47px slot', async () => {
+  window.innerWidth = 1200;
+  window.innerHeight = 800;
+  const anchor = document.querySelector('#slot');
+  anchor.getBoundingClientRect = () => ({ x: 400, y: 600, left: 400, right: 447, top: 600, bottom: 647, width: 47, height: 47 });
+  await render(Preview, { anchor, upstream: { materialType: 'image', availability: 'ready', url: 'https://example.test/image.png', label: 'image.png' }, onClose() {}, onReplace() {} });
+  const panel = document.querySelector('.wf-slot-hover-preview');
+  const width = parseFloat(panel.style.width);
+  const left = parseFloat(panel.style.left);
+  assert.equal(width, 240);
+  assert.ok(Math.abs((left + width / 2) - 423.5) <= 0.5, `expected SlotHoverPreview center 423.5, got ${left + width / 2} (left=${left})`);
+});
+
+test('StyleSlotHoverPreview centers horizontally above an unobstructed 47px style slot and clamps at edges', async () => {
+  window.innerWidth = 1200;
+  window.innerHeight = 800;
+  const anchor = document.querySelector('#slot');
+  const styleRef = { id: 'style-1', name: '胶片', promptText: 'film grain', coverUrl: '' };
+
+  anchor.getBoundingClientRect = () => ({ x: 400, y: 600, left: 400, right: 447, top: 600, bottom: 647, width: 47, height: 47 });
+  await render(StylePreview, { anchor, styleRef, onClose() {}, onReplace() {}, onRemove() {} });
+  let panel = document.querySelector('.wf-slot-hover-preview');
+  let width = parseFloat(panel.style.width);
+  let left = parseFloat(panel.style.left);
+  assert.equal(width, 264);
+  assert.ok(Math.abs((left + width / 2) - 423.5) <= 0.5, `expected StyleSlotHoverPreview center 423.5, got ${left + width / 2} (left=${left})`);
+
+  anchor.getBoundingClientRect = () => ({ x: 10, y: 600, left: 10, right: 57, top: 600, bottom: 647, width: 47, height: 47 });
+  await render(StylePreview, { anchor, styleRef, onClose() {} });
+  panel = document.querySelector('.wf-slot-hover-preview');
+  assert.equal(parseFloat(panel.style.left), 12);
+
+  anchor.getBoundingClientRect = () => ({ x: 1140, y: 600, left: 1140, right: 1187, top: 600, bottom: 647, width: 47, height: 47 });
+  await render(StylePreview, { anchor, styleRef, onClose() {} });
+  panel = document.querySelector('.wf-slot-hover-preview');
+  assert.equal(parseFloat(panel.style.left) + parseFloat(panel.style.width), 1188);
 });
 
 for (const [name, viewportWidth, left, top] of [
