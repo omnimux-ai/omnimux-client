@@ -97,4 +97,27 @@ test('video can connect to video_frame_capture image node only', () => {
   const audioToCaptureVerdict = validateConnectionDetailed({ source: 'aud-1', target: 'cap-1' }, [captureTarget, audioSrc], [], catalog);
   assert.equal(audioToCaptureVerdict.valid, false);
   assert.equal(audioToCaptureVerdict.reasonCode, 'type_contract');
+
+  const compositionSrc = {
+    id: 'comp-1',
+    type: 'video_composition',
+    data: { materialType: 'video' },
+  };
+  const compToCaptureVerdict = validateConnectionDetailed({ source: 'comp-1', target: 'cap-1' }, [captureTarget, compositionSrc], [], catalog);
+  assert.equal(compToCaptureVerdict.valid, false);
+  assert.equal(compToCaptureVerdict.reasonCode, 'type_contract');
+
+  const generativeCaptureTarget = {
+    id: 'cap-gen-1',
+    type: 'material',
+    data: {
+      materialType: 'image',
+      nodeKind: 'generate',
+      selectedTool: 'image-to-image',
+      origin: 'video_frame_capture',
+    },
+  };
+  const videoToGenCaptureVerdict = validateConnectionDetailed({ source: 'vid-1', target: 'cap-gen-1' }, [generativeCaptureTarget, videoSrc], [], catalog);
+  assert.equal(videoToGenCaptureVerdict.valid, false);
+  assert.equal(videoToGenCaptureVerdict.reasonCode, 'type_contract');
 });

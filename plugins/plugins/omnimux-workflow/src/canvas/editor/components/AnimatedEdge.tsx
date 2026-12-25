@@ -40,6 +40,19 @@ function getSelectedNodeIds(nodes: readonly Node[]): ReadonlySet<string> {
   return ids;
 }
 
+const runningNodeIdsCache = new WeakMap<readonly Node[], ReadonlySet<string>>();
+function getRunningNodeIds(nodes: readonly Node[]): ReadonlySet<string> {
+  let cached = runningNodeIdsCache.get(nodes);
+  if (cached) return cached;
+  const ids = new Set<string>();
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node?.data?.executionStatus === 'running') ids.add(node.id);
+  }
+  runningNodeIdsCache.set(nodes, ids);
+  return ids;
+}
+
 const AnimatedEdge = ({
   id,
   source,
@@ -76,10 +89,7 @@ const AnimatedEdge = ({
 
   // 2. 下游节点 running 状态激活流光（同时覆盖执行队列与工具栏直写运行态）
   const isTargetExecRunning = useExecutionStore((state) => state.nodeStatuses[target] === 'running');
-  const isTargetNodeRunning = useCanvasStore((state) => {
-    const targetNode = state.nodes.find((n) => n.id === target);
-    return targetNode?.data?.executionStatus === 'running' || targetNode?.data?.status === 'generating';
-  });
+  const isTargetNodeRunning = useCanvasStore((state) => getRunningNodeIds(state.nodes).has(target));
   const isTargetRunning = isTargetExecRunning || isTargetNodeRunning;
 
   // 3. 边本身被选中或显式声明 flowing

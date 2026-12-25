@@ -172,8 +172,26 @@ test('E2E 接线：片段截图原子连线、处理态文案、自适应骨架�
     materialNodeSrc,
     /materialType === 'text' \|\| \(materialType === 'image' && nodeData\.origin === VIDEO_FRAME_CAPTURE_ORIGIN\)\s*\?\s*'auto'/,
   );
-  assert.match(animatedEdgeSrc, /targetNode\?\.data\?\.executionStatus === 'running'/);
-  assert.match(animatedEdgeSrc, /targetNode\?\.data\?\.status === 'generating'/);
+  assert.match(animatedEdgeSrc, /runningNodeIdsCache\s*=\s*new WeakMap/);
+  assert.match(animatedEdgeSrc, /function getRunningNodeIds\(/);
+  assert.match(animatedEdgeSrc, /node\?\.data\?\.executionStatus === 'running'/);
+  assert.match(animatedEdgeSrc, /getRunningNodeIds\(state\.nodes\)\.has\(target\)/);
+  assert.doesNotMatch(animatedEdgeSrc, /status === 'generating'/);
+
+  const retryStart = materialNodeSrc.indexOf('const handleRetryFrameCapture = useCallback');
+  const selfHealStart = materialNodeSrc.indexOf('shouldSelfHealFrameCaptureNode', retryStart);
+  assert.ok(retryStart >= 0 && selfHealStart > retryStart, 'missing retry/self-heal handlers');
+  const retryBody = materialNodeSrc.slice(retryStart, selfHealStart);
+  assert.match(retryBody, /executionProgress:\s*undefined,\s*executionProgressMessage:\s*t\('captureFrame\.running'\)/);
+  const retryClears = retryBody.match(/executionProgress:\s*undefined,\s*executionProgressMessage:\s*undefined/g) ?? [];
+  assert.equal(retryClears.length, 2, 'retry error and catch branches must both clear executionProgress fields');
+
+  const selfHealEnd = materialNodeSrc.indexOf('const handleMediaRetry = useCallback', selfHealStart);
+  assert.ok(selfHealEnd > selfHealStart, 'missing handleMediaRetry after self-heal effect');
+  assert.match(
+    materialNodeSrc.slice(selfHealStart, selfHealEnd),
+    /executionProgress:\s*undefined,\s*executionProgressMessage:\s*undefined/,
+  );
 });
 
 test('E2E 重试自愈：既有失败截图节点携带脏 label 重试后原地收敛并清洗标题', async (t) => {

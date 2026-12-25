@@ -1001,7 +1001,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     }
   }, [applyCanvasInputMutation, id, isConvertingDepth, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
 
-  // 视频片段截图：每次点击在右侧新建独立导入图片节点（无执行连线），源视频节点零侵入
+  // 视频片段截图：每次点击在右侧新建独立导入图片节点（建立非执行溯源连线），源视频节点零侵入
   const handleCaptureFrame = useCallback(async (mode: VideoFrameCaptureMode) => {
     const workspaceId = resolvedWorkspaceId ?? '';
     if (!workspaceId) {
