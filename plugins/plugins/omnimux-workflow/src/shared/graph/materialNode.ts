@@ -141,6 +141,8 @@ export interface MaterialNodeData {
   localTextRole?: 'body' | 'instruction' | 'lyrics' | 'style';
   /** Upstream consumption authority; absent on legacy graphs awaiting migration. */
   slotBindings?: SlotBindings;
+  /** Explicit user-ordered edgeId sequence for strip layouts (including cross-modality swaps). */
+  slotDisplayOrder?: string[];
   /** Ordered video inputs retained by operation purpose, including inputs outside the current line's limits. */
   videoSlotDrafts?: import('./feedSlot/videoSlotDrafts.ts').VideoSlotDrafts;
   videoAssetFieldDrafts?: Record<string, { fileUrl?: string; linkUrl?: string }>;

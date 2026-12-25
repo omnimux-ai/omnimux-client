@@ -21,6 +21,7 @@ export type { InputCandidate, SlotAssignment, UnusedCandidate, UnusedReason } fr
 export interface InputAssignmentArgs extends InputCapabilityArgs {
   slotBindings?: SlotBindings;
   slotConflicts?: readonly SlotConflict[];
+  slotDisplayOrder?: readonly string[];
   inputBindingVersion?: number;
   /** Managed groups and captured executions fix the operation before allocation. */
   forceOperationId?: string;

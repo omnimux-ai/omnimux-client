@@ -312,6 +312,9 @@ export function createMaterialGatewayExecutor(opts: {
       const upstreamOutputs = new Map(inputReferences.flatMap(ref => ref.sourceNodeId
         ? [[ref.sourceNodeId, { mediaUrl: ref.pathOrUrl, mimeType: ref.mimeType }] as const] : []));
 
+      const explicitEdgeOrder = Array.isArray(data.slotDisplayOrder)
+        ? data.slotDisplayOrder.filter((id): id is string => typeof id === 'string')
+        : undefined;
       const displayOrderedReferences = orderMediaSlotItemsForDisplay(
         upstream.slotLayout,
         inputReferences,
@@ -321,6 +324,7 @@ export function createMaterialGatewayExecutor(opts: {
           sourceNodeId: ref.sourceNodeId,
           mediaType: ref.type,
         }),
+        { explicitEdgeOrder },
       );
       const assignedReferences = collectAssignedMediaSlotRefs(displayOrderedReferences);
       const compiled = compileMultimodalPrompt({
@@ -344,6 +348,7 @@ export function createMaterialGatewayExecutor(opts: {
       const image = references.find((r) => r.type === 'image')?.pathOrUrl || undefined;
       const audio = references.find((r) => r.type === 'audio')?.pathOrUrl || audioTrack?.pathOrUrl;
 
+      const orderedReferences = displayOrderedReferences.filter((ref) => ref !== upstream.audioTrack);
       const request: SubmitRequest = {
         capability,
         prompt,
@@ -355,7 +360,7 @@ export function createMaterialGatewayExecutor(opts: {
           ? compiled.interleavedParts
           : undefined,
         ...(managed ? {} : { image, audio }),
-        references: references.length > 0 ? references : undefined,
+        references: orderedReferences.length > 0 ? orderedReferences : undefined,
         audioTrack,
         duration: managed ? readNumber(params, 'duration')
           : upstream.documentDuration ?? (runSnapshot ? readNumber(params, 'duration') : readDuration(data)),

@@ -198,10 +198,13 @@ export function prepareExecutionSlotGraph<N extends ExecutionSlotNode, E extends
     const drafts = readVideoSlotDrafts(data.videoSlotDrafts);
     const slotBindings = draftKey && Object.hasOwn(drafts, draftKey) ? drafts[draftKey] : data.slotBindings as SlotBindings | undefined;
     const slotConflicts = data.slotConflicts as SlotConflict[] | undefined;
+    const slotDisplayOrder = Array.isArray(data.slotDisplayOrder)
+      ? data.slotDisplayOrder.filter((id): id is string => typeof id === 'string')
+      : undefined;
     const inputBindingVersion = data.inputBindingVersion === 1 ? 1 : undefined;
     const resolverArgs = { catalog, modelId: model?.id ?? requestedModel, outputType, ignoredEdgeIds: standby,
       preferredOperationId: readPreferredOperationId(params, autoOperationId), autoOperationId,
-      slotBindings, slotConflicts, inputBindingVersion };
+      slotBindings, slotConflicts, slotDisplayOrder, inputBindingVersion };
     const assign = (assets: UpstreamAssetFingerprint[], fields: Record<string, unknown>, forceOperationId?: string) => resolveInputAssignment({
       ...resolverArgs, params: { ...fields, ...(model ? { model: model.id } : {}) }, forceOperationId,
       fingerprint: buildUpstreamFingerprint({ prompt: localText, localText, assets, nodeFields: fields }),
