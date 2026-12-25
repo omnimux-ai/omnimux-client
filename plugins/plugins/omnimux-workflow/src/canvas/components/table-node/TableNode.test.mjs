@@ -42,6 +42,13 @@ test('TableNode 顶部胶囊栏契约：通用 FloatingTopPill + 有行才显示
   assert.doesNotMatch(chat, /variant:\s*'primary'/);
   assert.doesNotMatch(chat, /label:\s*['"]/);
 
+  const save = sliceActionBlock(tableNodeSrc, 'save-file');
+  assert.match(save, /icon:\s*Download/);
+  assert.match(save, /section:\s*'secondary'/);
+  assert.match(save, /t\('pill\.save'\)/);
+  assert.doesNotMatch(save, /label:/);
+  assert.match(tableNodeSrc, /saveTableToLocal/);
+
   const fullscreen = sliceActionBlock(tableNodeSrc, 'fullscreen-edit');
   assert.match(fullscreen, /icon:\s*Maximize2/);
   assert.match(fullscreen, /section:\s*'primary'/);

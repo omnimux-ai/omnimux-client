@@ -69,6 +69,12 @@ test('MaterialNode chat 胶囊是次区图标：section secondary，无可见 la
   assert.doesNotMatch(chat, /variant:\s*'primary'/);
   assert.doesNotMatch(chat, /label:\s*['"]/);
 
+  const save = sliceActionBlock(nodeSrc, 'save-file');
+  assert.match(save, /section:\s*'secondary'/);
+  assert.match(save, /icon:\s*Download/);
+  assert.match(save, /t\('pill\.save'\)/);
+  assert.doesNotMatch(save, /label:/);
+
   const edit = sliceActionBlock(nodeSrc, 'edit');
   assert.match(edit, /section:\s*'primary'/);
   assert.match(edit, /label:\s*t\('pill\.edit'\)/);

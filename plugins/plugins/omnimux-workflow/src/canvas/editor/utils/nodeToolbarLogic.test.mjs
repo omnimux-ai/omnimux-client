@@ -143,12 +143,13 @@ test('partitionToolbarActions：仅主区时不计入 divider / more', () => {
   assert.deepEqual(result.overflow, []);
 });
 
-test('partitionToolbarActions：350px 视频节点 4 主胶囊 + 聊天图标全部可见', () => {
+test('partitionToolbarActions：350px 视频节点 4 主胶囊 + 保存图标 + 聊天图标全部可见', () => {
   const actions = [
     spec('deconstruct-video', 'primary', 82),
     spec('storyboard-video', 'primary', 70),
     spec('extract-audio', 'primary', 82),
     spec('depth-video', 'primary', 82),
+    spec('save-file', 'secondary', 29),
     spec('chat', 'secondary', 29),
   ];
   const result = partitionToolbarActions(actions, {
@@ -162,6 +163,7 @@ test('partitionToolbarActions：350px 视频节点 4 主胶囊 + 聊天图标全
     'storyboard-video',
     'extract-audio',
     'depth-video',
+    'save-file',
     'chat',
   ]);
   assert.deepEqual(result.overflow.map((item) => item.id), []);

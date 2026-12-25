@@ -77,6 +77,10 @@ import { useCanvasClipboard } from './hooks/useCanvasClipboard';
 import { useCanvasPaste } from './hooks/useCanvasPaste.ts';
 import { useCanvasFileDrop } from './hooks/useCanvasFileDrop.ts';
 import { useCanvasContextMenu } from './hooks/useCanvasContextMenu';
+import {
+  resolveNodeLocalFileTarget,
+  revealCanvasNodeFileLocation,
+} from './utils/nodeFileActions.ts';
 import { useT } from '../i18n';
 import { CANVAS_ZOOM_CONFIG } from './utils/nodeSizeConfig';
 import { validateConnection, rejectReasonKey } from './utils/connectionValidator';
@@ -1087,6 +1091,29 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     t,
   });
 
+  const handleRevealNodeFileLocation = useCallback(
+    async (nodeId: string) => {
+      if (!workspaceId) {
+        toast.error(t('nodeFile.revealFailed'));
+        return;
+      }
+      const node = useCanvasStore.getState().nodes.find((item) => item.id === nodeId);
+      const info = resolveNodeLocalFileTarget(
+        node ? { id: node.id, type: node.type, data: node.data as Record<string, unknown> } : null,
+        workspaceId,
+      );
+      if (!info.supported || !info.target) {
+        toast.warning(t('menu.revealFileLocationUnavailable'));
+        return;
+      }
+      const result = await revealCanvasNodeFileLocation(workspaceId, info.target);
+      if (!result.ok) {
+        toast.error(t(result.errorKey));
+      }
+    },
+    [t, workspaceId],
+  );
+
   const {
     menu,
     handleNodeContextMenu,
@@ -1111,9 +1138,24 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     onExecuteNodeIds,
     onAddNode: handleAddNode,
     onCreateWorkflow: handleCreateWorkflowFromMenu,
+    onRevealNodeFileLocation: (nodeId) => {
+      void handleRevealNodeFileLocation(nodeId);
+    },
     setSelectedElement,
     onConfirmGroupDelete: setPendingDeleteGroup,
   });
+
+  const nodeRevealInfo = useMemo(() => {
+    const context = menu.context;
+    if (!menu.visible || context.type !== 'node') {
+      return { supported: false, target: null };
+    }
+    const targetNode = nodes.find((item) => item.id === context.nodeId);
+    return resolveNodeLocalFileTarget(
+      targetNode ? { id: targetNode.id, type: targetNode.type, data: targetNode.data as Record<string, unknown> } : null,
+      workspaceId,
+    );
+  }, [menu.context, menu.visible, nodes, workspaceId]);
 
   // 项目资产按所属工作区解析相对路径；原生导入仍使用绝对路径。
   const mountImportFromAsset = useCallback(
@@ -1823,6 +1865,9 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         hasClipboard={clipboard.hasClipboard}
         canPaste
         hasSelection={hasSelection}
+        showRevealFileLocation={nodeRevealInfo.supported}
+        canRevealFileLocation={Boolean(nodeRevealInfo.target)}
+        revealFileLocationDisabledReason={t('menu.revealFileLocationUnavailable')}
       />
 
       <CanvasNodeActionMenu

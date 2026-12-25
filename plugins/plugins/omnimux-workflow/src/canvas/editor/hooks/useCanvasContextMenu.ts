@@ -33,6 +33,7 @@ export interface CanvasContextMenuDeps {
   onExecuteNodeIds?: (nodeIds: string[]) => void;
   onAddNode?: (type: CanvasAddNodeType, position?: { x: number; y: number }) => void;
   onCreateWorkflow?: (position: { x: number; y: number }) => void;
+  onRevealNodeFileLocation?: (nodeId: string) => void;
   setSelectedElement?: (type: 'none' | 'node', id: string | null) => void;
   onConfirmGroupDelete?: (plan: PendingGroupDelete) => void;
 }
@@ -52,6 +53,7 @@ export function useCanvasContextMenu(deps: CanvasContextMenuDeps) {
     onExecuteNodeIds,
     onAddNode,
     onCreateWorkflow,
+    onRevealNodeFileLocation,
     setSelectedElement,
     onConfirmGroupDelete,
   } = deps;
@@ -225,6 +227,10 @@ export function useCanvasContextMenu(deps: CanvasContextMenuDeps) {
           onCreateWorkflow?.(flowPosition);
           break;
         }
+        case 'reveal-file-location': {
+          if (context.type === 'node') onRevealNodeFileLocation?.(context.nodeId);
+          break;
+        }
       }
       closeMenu();
     },
@@ -245,6 +251,7 @@ export function useCanvasContextMenu(deps: CanvasContextMenuDeps) {
       onExecuteNodeIds,
       onAddNode,
       onCreateWorkflow,
+      onRevealNodeFileLocation,
       onConfirmGroupDelete,
     ],
   );

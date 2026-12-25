@@ -1,4 +1,4 @@
-import React, { memo, useState, useCallback, useMemo, useEffect } from 'react';
+import React, { memo, useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import type { NodeProps } from '@xyflow/react';
 import {
   Table,
@@ -6,6 +6,7 @@ import {
   Maximize2,
   FileSpreadsheet,
   MessageSquarePlus,
+  Download,
 } from 'lucide-react';
 import { useTableStore, useTableSession } from '../../store/tableStore.ts';
 import { useIsMultiSelected, useCanvasStore } from '../../store/canvasStore.ts';
@@ -21,12 +22,14 @@ import type { GenerationStatus } from '../../editor/utils/nodeVisualMath.ts';
 import type { NodeExecutionApiStatus, ApiUpstream } from '../../../shared/api.ts';
 import { useAddToConversation } from '../../hooks/useAddToConversation';
 import { useT } from '../../i18n';
+import { toast } from '../../ui';
 import {
   buildConversationPayloadFromNode,
   hasNodeMaterial,
   pillMaxWidthForNode,
   shouldShowNodeToolbar,
 } from '../../editor/utils/nodeToolbarLogic.ts';
+import { saveTableToLocal } from '../../editor/utils/nodeFileActions.ts';
 
 const DEFAULT_TABLE_NODE_WIDTH = 380;
 const DEFAULT_TABLE_NODE_HEIGHT = 280;
@@ -68,6 +71,8 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
   }, [effectiveTableId, workspaceId]);
 
   const [isHovered, setIsHovered] = useState(false);
+  const [isSavingFile, setIsSavingFile] = useState(false);
+  const savingFileRef = useRef(false);
 
   const rows = document.rows || [];
   const effectiveRowCount = rows.length > 0 ? rows.length : l1RowCount;
@@ -139,6 +144,37 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
     if (payload) addToConversation(payload);
   }, [addToConversation, id, nodeTitle, tableRelPath]);
 
+  const handleSaveFile = useCallback(async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!isDerivedReady || savingFileRef.current) return;
+    savingFileRef.current = true;
+    setIsSavingFile(true);
+    try {
+      if (effectiveTableId && workspaceId && session.loadState !== 'ready') {
+        await tableDocumentCache.ensure(workspaceId, effectiveTableId, { forceReload: false });
+      }
+      const latestDoc = tableDocumentCache.getSession(effectiveTableId)?.document || session.document;
+      if (!latestDoc || !latestDoc.columns?.length) {
+        toast.warning(t('nodeFile.noContent'));
+        return;
+      }
+      const result = await saveTableToLocal({
+        columns: latestDoc.columns,
+        rows: latestDoc.rows || [],
+        rawName: latestDoc.title || nodeTitle,
+        fallbackStem: nodeTitle || 'table',
+      });
+      if (result.status === 'saved') {
+        toast.success(t('nodeFile.saved'));
+      }
+    } catch {
+      toast.error(t('nodeFile.saveFailed'));
+    } finally {
+      savingFileRef.current = false;
+      setIsSavingFile(false);
+    }
+  }, [effectiveTableId, isDerivedReady, nodeTitle, session.document, session.loadState, t, workspaceId]);
+
   const pillActions: FloatingPillAction[] = useMemo(() => [
     {
       key: 'fullscreen-edit',
@@ -152,13 +188,23 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
       },
     },
     {
+      key: 'save-file',
+      icon: Download,
+      section: 'secondary',
+      disabled: isSavingFile || !isDerivedReady,
+      title: isSavingFile ? t('pill.saving') : t('pill.save'),
+      onClick: (e) => {
+        void handleSaveFile(e);
+      },
+    },
+    {
       key: 'add-to-conversation',
       icon: MessageSquarePlus,
       section: 'secondary',
       title: t('pill.addToConversation'),
       onClick: handleAddToConversation,
     },
-  ], [handleAddToConversation, handleOpenFullscreen, t]);
+  ], [handleAddToConversation, handleOpenFullscreen, handleSaveFile, isDerivedReady, isSavingFile, t]);
 
   // 构建预览记录列表：优先从内存 rows 智能格式化，次选 L1 previewRows
   const previewItems: string[] = useMemo(() => {

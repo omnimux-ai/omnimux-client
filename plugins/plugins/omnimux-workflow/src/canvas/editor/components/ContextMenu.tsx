@@ -30,6 +30,7 @@ export type ContextMenuAction =
   | 'copy'
   | 'paste'
   | 'duplicate'
+  | 'reveal-file-location'
   | 'delete'
   | 'undo'
   | 'redo'
@@ -58,11 +59,14 @@ interface ContextMenuProps {
   /** Whether paste is actionable (supports external OS clipboard as well as in-island nodes). */
   canPaste?: boolean;
   hasSelection?: boolean;
+  showRevealFileLocation?: boolean;
+  canRevealFileLocation?: boolean;
+  revealFileLocationDisabledReason?: string;
 }
 
 const MENU_WIDTH = 210;
 const ADD_MENU_WIDTH = 230;
-const MENU_HEIGHT_ESTIMATE = 260;
+const MENU_HEIGHT_ESTIMATE = 300;
 /**
  * 「添加节点」钻取面板的高度估算（锚点偏低时按它夹取 `top`，避免溢出视口）。
  *
@@ -89,6 +93,7 @@ interface MenuItemSpec {
   label: string;
   shortcut?: string;
   disabled?: boolean;
+  title?: string;
   icon?: ReactNode;
 }
 
@@ -105,6 +110,9 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
   hasClipboard = false,
   canPaste,
   hasSelection = false,
+  showRevealFileLocation = false,
+  canRevealFileLocation = false,
+  revealFileLocationDisabledReason,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<'main' | 'add-node'>('main');
@@ -126,13 +134,22 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
 
   const items = useMemo((): MenuItemSpec[] => {
     if (context.type === 'node') {
-      return [
+      const nodeItems: MenuItemSpec[] = [
         { action: 'execute-node', label: t('panel.runHint') },
         { action: 'copy', label: t('menu.copy'), shortcut: '⌘C' },
         { action: 'duplicate', label: t('menu.duplicate'), shortcut: '⌘D' },
         { action: 'paste', label: t('menu.paste'), shortcut: '⌘V', disabled: !(canPaste ?? hasClipboard) },
-        { action: 'delete', label: t('menu.delete'), shortcut: 'Del' },
       ];
+      if (showRevealFileLocation) {
+        nodeItems.push({
+          action: 'reveal-file-location',
+          label: t('menu.revealFileLocation'),
+          disabled: !canRevealFileLocation,
+          title: !canRevealFileLocation ? revealFileLocationDisabledReason : undefined,
+        });
+      }
+      nodeItems.push({ action: 'delete', label: t('menu.delete'), shortcut: 'Del' });
+      return nodeItems;
     }
     if (context.type === 'selection') {
       return [
@@ -158,7 +175,18 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
       paneItems.push({ action: 'delete', label: t('menu.delete'), shortcut: 'Del' });
     }
     return paneItems;
-  }, [context, canUndo, canRedo, hasClipboard, canPaste, hasSelection, t]);
+  }, [
+    context,
+    canUndo,
+    canRedo,
+    hasClipboard,
+    canPaste,
+    hasSelection,
+    showRevealFileLocation,
+    canRevealFileLocation,
+    revealFileLocationDisabledReason,
+    t,
+  ]);
 
   if (!visible) return null;
 
@@ -195,6 +223,9 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
             {context.type !== 'pane' && item.action === 'create-workflow' ? (
               <div className="wf-context-menu__separator" />
             ) : null}
+            {context.type === 'node' && item.action === 'reveal-file-location' ? (
+              <div className="wf-context-menu__separator" />
+            ) : null}
             {context.type !== 'pane' && item.action === 'delete' ? (
               <div className="wf-context-menu__separator" />
             ) : null}
@@ -202,6 +233,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
               type="button"
               className={`wf-context-menu__item${item.disabled ? ' wf-context-menu__item--disabled' : ''}`}
               disabled={item.disabled}
+              title={item.title}
               onClick={(e) => {
                 e.stopPropagation();
                 if (item.action === 'open-add-node') {
