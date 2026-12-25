@@ -240,3 +240,18 @@ test('components.css 契约：.wf-floating-top-pill 块消费 DSW Token，本块
   assert.match(block, /width:\s*max-content;/);
   assert.doesNotMatch(block, /max-width:\s*100%;/);
 });
+
+test('components.css 与 FloatingTopPill 契约：文字/纯图标按钮间分割线可见且带外宽测量与 separator 语义', () => {
+  const dividerStart = cssSrc.indexOf('.wf-floating-top-pill__divider {');
+  assert.ok(dividerStart >= 0, '缺少 .wf-floating-top-pill__divider 规则');
+  const dividerEnd = cssSrc.indexOf('}', dividerStart);
+  const dividerRule = cssSrc.slice(dividerStart, dividerEnd + 1);
+  assert.match(dividerRule, /background:\s*var\(--dsw-alias-border-l4,\s*var\(--wb-border-strong\)\);/);
+  assert.match(dividerRule, /height:\s*14px;/);
+  assert.match(dividerRule, /margin:\s*0 4px;/);
+
+  assert.match(pillSrc, /buildFloatingPillSegments/);
+  assert.match(pillSrc, /role="separator"/);
+  assert.match(pillSrc, /aria-orientation="vertical"/);
+  assert.match(pillSrc, /measureOuterWidth/);
+});

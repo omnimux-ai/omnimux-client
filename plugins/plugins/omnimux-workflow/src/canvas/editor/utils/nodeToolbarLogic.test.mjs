@@ -13,8 +13,10 @@ import {
   buildConversationPayloadFromNode,
   buildEmptyImagePillActionSpec,
   buildEmptyMediaPillActionSpec,
+  buildFloatingPillSegments,
   formatMediaDuration,
   hasNodeMaterial,
+  hasVisiblePillLabel,
   isEmptyImageGenerateNode,
   isEmptyMediaGenerateNode,
   normalizeWorkflowMediaUrl,
@@ -755,4 +757,254 @@ test('buildConversationPayloadFromMaterialNodeData：透传真实路径、时长
     content: '残留旧文本',
   });
   assert.equal(clearedTextPayload?.metadata?.textPreview, undefined);
+});
+
+test('hasVisiblePillLabel：与 PillButton 真值渲染对齐并过滤纯空白与布尔值', () => {
+  assert.equal(hasVisiblePillLabel(undefined), false);
+  assert.equal(hasVisiblePillLabel(null), false);
+  assert.equal(hasVisiblePillLabel(false), false);
+  assert.equal(hasVisiblePillLabel(true), false);
+  assert.equal(hasVisiblePillLabel(0), false);
+  assert.equal(hasVisiblePillLabel(Number.NaN), false);
+  assert.equal(hasVisiblePillLabel(''), false);
+  assert.equal(hasVisiblePillLabel('   \t\n  '), false);
+  assert.equal(hasVisiblePillLabel(1), true);
+  assert.equal(hasVisiblePillLabel('保存'), true);
+  assert.equal(hasVisiblePillLabel(' Copy '), true);
+  assert.equal(hasVisiblePillLabel({ type: 'span', props: { children: 'ok' } }), true);
+});
+
+test('buildFloatingPillSegments：在文字按钮与纯图标按钮之间准确切分，并保留同构主/次语义', () => {
+  const act = (key, section, label) => ({ key, section, label });
+  const keys = (segments) => segments.map((s) => ({
+    keys: s.items.map((item) => item.key),
+    more: Boolean(s.appendMore),
+  }));
+
+  // 视频节点：4 文字 primary + 2 纯图标 secondary → 2 片，1 根分割线
+  assert.deepEqual(
+    keys(buildFloatingPillSegments([
+      act('deconstruct-video', 'primary', '内容拆解'),
+      act('storyboard-video', 'primary', '分镜表'),
+      act('extract-audio', 'primary', '提取音频'),
+      act('depth-video', 'primary', '深度视频'),
+      act('save-file', 'secondary'),
+      act('add-to-conversation', 'secondary'),
+    ], false)),
+    [
+      { keys: ['deconstruct-video', 'storyboard-video', 'extract-audio', 'depth-video'], more: false },
+      { keys: ['save-file', 'add-to-conversation'], more: false },
+    ],
+  );
+
+  // 文本节点：编辑(primary 文字) + 复制/拆分(secondary 文字) + 保存/对话(secondary 纯图标)
+  // 分割线应落在「拆分」与「保存」之间，而非「编辑」与「复制」之间。
+  assert.deepEqual(
+    keys(buildFloatingPillSegments([
+      act('edit', 'primary', '编辑'),
+      act('copy', 'secondary', '复制'),
+      act('split', 'secondary', '拆分'),
+      act('save-file', 'secondary'),
+      act('add-to-conversation', 'secondary'),
+    ], false)),
+    [
+      { keys: ['edit', 'copy', 'split'], more: false },
+      { keys: ['save-file', 'add-to-conversation'], more: false },
+    ],
+  );
+
+  // 表格 / 音频 / 导入图 / 提取视频 / ComfyPage：文字 + 纯图标 → 2 片
+  assert.deepEqual(
+    keys(buildFloatingPillSegments([
+      act('fullscreen-edit', 'primary', '全屏编辑'),
+      act('save-file', 'secondary'),
+      act('add-to-conversation', 'secondary'),
+    ], false)),
+    [
+      { keys: ['fullscreen-edit'], more: false },
+      { keys: ['save-file', 'add-to-conversation'], more: false },
+    ],
+  );
+
+  // 合成视频 / 生成图：全纯图标 → 1 片，0 根分割线
+  assert.deepEqual(
+    keys(buildFloatingPillSegments([
+      act('save-file', 'secondary'),
+      act('add-to-conversation', 'secondary'),
+    ], false)),
+    [{ keys: ['save-file', 'add-to-conversation'], more: false }],
+  );
+
+  // 空态导入：全文字单区 → 1 片，0 根分割线
+  assert.deepEqual(
+    keys(buildFloatingPillSegments([
+      act('import-image', 'primary', '导入图片'),
+    ], false)),
+    [{ keys: ['import-image'], more: false }],
+  );
+
+  // 窄视频溢出：2 文字 primary + overflow → 2 片：[内容拆解, 分镜表] | [更多]
+  assert.deepEqual(
+    keys(buildFloatingPillSegments([
+      act('deconstruct-video', 'primary', '内容拆解'),
+      act('storyboard-video', 'primary', '分镜表'),
+    ], true)),
+    [
+      { keys: ['deconstruct-video', 'storyboard-video'], more: false },
+      { keys: [], more: true },
+    ],
+  );
+
+  // 窄文本溢出：编辑(primary) + 复制/拆分(secondary) + overflow → 2 片
+  assert.deepEqual(
+    keys(buildFloatingPillSegments([
+      act('edit', 'primary', '编辑'),
+      act('copy', 'secondary', '复制'),
+      act('split', 'secondary', '拆分'),
+    ], true)),
+    [
+      { keys: ['edit'], more: false },
+      { keys: ['copy', 'split'], more: true },
+    ],
+  );
+
+  // 混排 + 溢出：文字 + 纯图标 + overflow(带文字「更多」) → 3 片
+  assert.deepEqual(
+    keys(buildFloatingPillSegments([
+      act('edit', 'primary', '编辑'),
+      act('save-file', 'secondary'),
+    ], true)),
+    [
+      { keys: ['edit'], more: false },
+      { keys: ['save-file'], more: false },
+      { keys: [], more: true },
+    ],
+  );
+
+  // 纯图标次区 + overflow(带文字「更多」) → 2 片，纯图标与「更多」间保留分割线
+  assert.deepEqual(
+    keys(buildFloatingPillSegments([
+      act('save-file', 'secondary'),
+      act('add-to-conversation', 'secondary'),
+    ], true)),
+    [
+      { keys: ['save-file', 'add-to-conversation'], more: false },
+      { keys: [], more: true },
+    ],
+  );
+
+  // 空动作 + 溢出 → 单片「更多」；全空无溢出 → 空数组
+  assert.deepEqual(keys(buildFloatingPillSegments([], true)), [{ keys: [], more: true }]);
+  assert.deepEqual(keys(buildFloatingPillSegments([], false)), []);
+});
+
+test('buildFloatingPillSegments 属性：所有组合不丢不重且混排时单片内不混合文字与纯图标', () => {
+  for (let len = 1; len <= 4; len += 1) {
+    const total = Math.pow(4, len);
+    for (let mask = 0; mask < total; mask += 1) {
+      const actions = [];
+      let cur = mask;
+      for (let i = 0; i < len; i += 1) {
+        const s = cur % 2 === 0 ? 'primary' : 'secondary';
+        cur = Math.floor(cur / 2);
+        const l = cur % 2 === 0 ? undefined : '文案';
+        cur = Math.floor(cur / 2);
+        actions.push({ key: `k${i}`, section: s, label: l });
+      }
+      for (const hasOverflow of [false, true]) {
+        const segments = buildFloatingPillSegments(actions, hasOverflow);
+        const expectedOrder = [
+          ...actions.filter((a) => a.section === 'primary'),
+          ...actions.filter((a) => a.section !== 'primary'),
+        ];
+        const flattened = segments.flatMap((s) => s.items);
+        assert.deepEqual(flattened, expectedOrder);
+        const moreCount = segments.filter((s) => s.appendMore).length;
+        assert.equal(moreCount, hasOverflow ? 1 : 0);
+
+        const hasLabeled = expectedOrder.some((a) => hasVisiblePillLabel(a.label)) || hasOverflow;
+        const hasIconOnly = expectedOrder.some((a) => !hasVisiblePillLabel(a.label));
+        if (hasLabeled && hasIconOnly) {
+          for (const seg of segments) {
+            const flags = seg.items.map((a) => hasVisiblePillLabel(a.label));
+            if (seg.appendMore) flags.push(true);
+            let prevFlag = null;
+            for (const flag of flags) {
+              if (prevFlag !== null) {
+                assert.equal(flag, prevFlag, `segment mixed labeled/icon-only: ${JSON.stringify(seg)}`);
+              }
+              prevFlag = flag;
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test('partitionToolbarActions：真实分割线外宽 9px 下 350px 视频节点 6 动作全部可见且 200px 窄节点折叠', () => {
+  const actions = [
+    spec('deconstruct-video', 'primary', 82),
+    spec('storyboard-video', 'primary', 70),
+    spec('extract-audio', 'primary', 82),
+    spec('depth-video', 'primary', 82),
+    spec('save-file', 'secondary', 29),
+    spec('chat', 'secondary', 29),
+  ];
+  const wide = partitionToolbarActions(actions, {
+    maxWidth: pillMaxWidthForNode(350),
+    moreWidth: 58,
+    dividerWidth: 9,
+    gap: 0,
+  });
+  assert.deepEqual(wide.visible.map((item) => item.id), [
+    'deconstruct-video',
+    'storyboard-video',
+    'extract-audio',
+    'depth-video',
+    'save-file',
+    'chat',
+  ]);
+  assert.deepEqual(wide.overflow, []);
+
+  const narrow = partitionToolbarActions(actions, {
+    maxWidth: pillMaxWidthForNode(200),
+    moreWidth: 58,
+    dividerWidth: 9,
+    gap: 0,
+  });
+  assert.ok(narrow.overflow.length > 0);
+});
+
+test('partitionToolbarActions：传入 hasLabel 时按实际分割线数量计费', () => {
+  // 纯图标次区 + overflow（带文字「更多」）需要 1 根分割线（9px）。
+  const iconOnlySecondary = [
+    { id: 'save', section: 'secondary', width: 30, hasLabel: false },
+    { id: 'chat', section: 'secondary', width: 30, hasLabel: false },
+    { id: 'extra', section: 'secondary', width: 70, hasLabel: false },
+  ];
+  // 3 项总宽 130 > 126/127 必然溢出；保留 2 项 + 9px 分割线 + 58px 更多 = 127。
+  // 预算 126 放不下（应折叠为 []），预算 127 恰好放下 ['save', 'chat']。
+  assert.deepEqual(
+    partitionToolbarActions(iconOnlySecondary, { maxWidth: 126, moreWidth: 58, dividerWidth: 9, gap: 0 }).visible,
+    [],
+  );
+  assert.deepEqual(
+    partitionToolbarActions(iconOnlySecondary, { maxWidth: 127, moreWidth: 58, dividerWidth: 9, gap: 0 }).visible.map((i) => i.id),
+    ['save', 'chat'],
+  );
+
+  // [edit(文字 primary), save(图标 secondary), chat(图标 secondary), extra(文字 secondary)]
+  // 4 项总宽 50 + 9 + 29 + 29 + 9 + 70 = 196 > 184 必然溢出；
+  // 保留 edit + save + chat + 更多 时共 2 根分割线（18px）：50 + 9 + 29 + 29 + 9 + 58 = 184。
+  const mixedTwoDividers = [
+    { id: 'edit', section: 'primary', width: 50, hasLabel: true },
+    { id: 'save', section: 'secondary', width: 29, hasLabel: false },
+    { id: 'chat', section: 'secondary', width: 29, hasLabel: false },
+    { id: 'extra', section: 'secondary', width: 70, hasLabel: true },
+  ];
+  const tight = partitionToolbarActions(mixedTwoDividers, { maxWidth: 183, moreWidth: 58, dividerWidth: 9, gap: 0 });
+  assert.deepEqual(tight.visible.map((i) => i.id), ['edit']);
+  const exact = partitionToolbarActions(mixedTwoDividers, { maxWidth: 184, moreWidth: 58, dividerWidth: 9, gap: 0 });
+  assert.deepEqual(exact.visible.map((i) => i.id), ['edit', 'save', 'chat']);
 });

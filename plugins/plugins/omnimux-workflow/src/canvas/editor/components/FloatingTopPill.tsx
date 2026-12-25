@@ -1,7 +1,8 @@
 /**
  * FloatingTopPill — 节点上方唯一胶囊操作栏。
  *
- * 声明式 actions：主区在左、次区在右，中间一根竖分割线；
+ * 声明式 actions：主区在左、次区在右；同构时主/次间加竖分割线，
+ * 混排文字按钮与纯图标按钮时在两者边界加竖分割线；
  * 支持带 menuItems 的下拉动作菜单（Portal 渲染、键盘导航、视口夹取与底边翻转）；
  * 超 maxWidth 时次区与尾部主区折进「更多」，并内联展开溢出项的子菜单项。
  * 空 actions / visible=false 不渲染。
@@ -15,6 +16,8 @@ import { useT } from '../../i18n';
 import { inverseScaleForZoom } from '../utils/nodeVisualMath';
 import {
   DEFAULT_PILL_MAX_WIDTH,
+  buildFloatingPillSegments,
+  hasVisiblePillLabel,
   partitionToolbarActions,
   type ToolbarSection,
 } from '../utils/nodeToolbarLogic';
@@ -68,6 +71,16 @@ function renderIcon(icon: FloatingPillAction['icon']) {
   if (React.isValidElement(icon)) return icon;
   const IconComp = icon as React.ComponentType<{ size?: number; className?: string }>;
   return <IconComp size={13} className="wf-floating-top-pill__icon" />;
+}
+
+function measureOuterWidth(el: HTMLElement | null): number {
+  if (!el) return 0;
+  const base = el.offsetWidth ?? 0;
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return base;
+  const computed = window.getComputedStyle(el);
+  const ml = Number.parseFloat(computed.marginLeft) || 0;
+  const mr = Number.parseFloat(computed.marginRight) || 0;
+  return base + ml + mr;
 }
 
 function actionClassName(
@@ -254,6 +267,7 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
           id: action.key,
           section: (action.section ?? 'secondary') as ToolbarSection,
           width: el?.offsetWidth ?? 0,
+          hasLabel: hasVisiblePillLabel(action.label),
         };
       });
       const moreEl = root.querySelector('[data-pill-measure-key="__more__"]') as HTMLElement | null;
@@ -261,7 +275,7 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
       const result = partitionToolbarActions(specs, {
         maxWidth,
         moreWidth: moreEl?.offsetWidth ?? 0,
-        dividerWidth: dividerEl?.offsetWidth ?? 0,
+        dividerWidth: measureOuterWidth(dividerEl),
         gap: 0,
       });
       const nextKeys = result.overflow.map((item) => item.id);
@@ -414,9 +428,7 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
   if (!visible) return null;
   if (!children && list.length === 0) return null;
 
-  const primaryActions = visibleActions.filter((action) => action.section === 'primary');
-  const secondaryActions = visibleActions.filter((action) => action.section !== 'primary');
-  const showDivider = primaryActions.length > 0 && (secondaryActions.length > 0 || overflowActions.length > 0);
+  const segments = buildFloatingPillSegments(visibleActions, overflowActions.length > 0);
 
   const openMore = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -463,53 +475,45 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
           </div>
 
           <div className="wf-floating-top-pill__group">
-            {primaryActions.length > 0 && (
-              <div className="wf-floating-top-pill__section">
-                {primaryActions.map((action) => (
-                  <PillButton
-                    key={action.key}
-                    action={action}
-                    isOpen={openMenuKey === action.key}
-                    onTriggerMenu={handleToggleActionMenu}
-                    buttonRef={(el) => {
-                      if (el) actionBtnRefs.current.set(action.key, el);
-                      else actionBtnRefs.current.delete(action.key);
-                    }}
+            {segments.map((segment, index) => (
+              <React.Fragment key={segment.items[0]?.key ?? '__more__'}>
+                {index > 0 && (
+                  <span
+                    className="wf-floating-top-pill__divider"
+                    role="separator"
+                    aria-orientation="vertical"
                   />
-                ))}
-              </div>
-            )}
-            {showDivider && <span className="wf-floating-top-pill__divider" />}
-            {(secondaryActions.length > 0 || overflowActions.length > 0) && (
-              <div className="wf-floating-top-pill__section">
-                {secondaryActions.map((action) => (
-                  <PillButton
-                    key={action.key}
-                    action={action}
-                    isOpen={openMenuKey === action.key}
-                    onTriggerMenu={handleToggleActionMenu}
-                    buttonRef={(el) => {
-                      if (el) actionBtnRefs.current.set(action.key, el);
-                      else actionBtnRefs.current.delete(action.key);
-                    }}
-                  />
-                ))}
-                {overflowActions.length > 0 && (
-                  <button
-                    ref={moreBtnRef}
-                    type="button"
-                    className={`wf-floating-top-pill__btn${moreOpen ? ' wf-floating-top-pill__btn--open' : ''}`}
-                    title={t('pill.more')}
-                    aria-haspopup="menu"
-                    aria-expanded={moreOpen}
-                    onClick={openMore}
-                  >
-                    {renderIcon(Ellipsis)}
-                    <span>{t('pill.more')}</span>
-                  </button>
                 )}
-              </div>
-            )}
+                <div className="wf-floating-top-pill__section">
+                  {segment.items.map((action) => (
+                    <PillButton
+                      key={action.key}
+                      action={action}
+                      isOpen={openMenuKey === action.key}
+                      onTriggerMenu={handleToggleActionMenu}
+                      buttonRef={(el) => {
+                        if (el) actionBtnRefs.current.set(action.key, el);
+                        else actionBtnRefs.current.delete(action.key);
+                      }}
+                    />
+                  ))}
+                  {segment.appendMore && (
+                    <button
+                      ref={moreBtnRef}
+                      type="button"
+                      className={`wf-floating-top-pill__btn${moreOpen ? ' wf-floating-top-pill__btn--open' : ''}`}
+                      title={t('pill.more')}
+                      aria-haspopup="menu"
+                      aria-expanded={moreOpen}
+                      onClick={openMore}
+                    >
+                      {renderIcon(Ellipsis)}
+                      <span>{t('pill.more')}</span>
+                    </button>
+                  )}
+                </div>
+              </React.Fragment>
+            ))}
           </div>
         </>
       )}
