@@ -167,5 +167,16 @@ export function isNodeConnectionValid(
     return targetMaterialType === 'video' && (targetTool === undefined || targetTool === 'video-generation');
   }
 
+  // Video toolbar frame capture derives a standalone import image node linked
+  // from its source video; ordinary video -> image connections remain rejected.
+  if (
+    sourceInfo.materialType === 'video'
+    && targetNode.type === 'material'
+    && targetNode.data?.materialType === 'image'
+    && targetNode.data?.origin === 'video_frame_capture'
+  ) {
+    return true;
+  }
+
   return targetRequirements.acceptedTypes.includes(sourceInfo.materialType);
 }

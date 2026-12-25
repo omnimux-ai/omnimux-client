@@ -22,13 +22,20 @@ import {
   planVideoFrameCaptureSettlement,
   sanitizeCaptureFrameLabel,
   VIDEO_FRAME_CAPTURE_ORIGIN,
+  VIDEO_FRAME_CAPTURE_SOURCE_HANDLE,
+  VIDEO_FRAME_CAPTURE_TARGET_HANDLE,
 } from '../src/canvas/editor/utils/planVideoFrameCaptureDownstream.ts';
+import { planCanvasInputMutation } from '../src/shared/graph/canvasInputMutationGateway.ts';
 import { createVideoFrameCaptureRoutes } from '../src/workflow/routes/videoFrameCaptureRoutes.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = join(here, '..');
 const materialNodeSrc = readFileSync(
   join(pluginRoot, 'src/canvas/editor/components/MaterialNode/index.tsx'),
+  'utf8',
+);
+const animatedEdgeSrc = readFileSync(
+  join(pluginRoot, 'src/canvas/editor/components/AnimatedEdge.tsx'),
   'utf8',
 );
 
@@ -103,12 +110,28 @@ test('E2E 链路：多行社媒标题视频截图从构建标签到路由与结�
     videoNodeWidth: 350,
     mode: 'first',
     label: frameLabel,
+    runningMessage: '正在截取画面…',
     currentNodes: [sourceVideo],
     createNodeId: () => 'cap_social_1',
   });
-  assert.deepEqual(prov.addEdges, []);
+  assert.deepEqual(prov.addEdges, [
+    {
+      id: 'edge_vid_social_cap_social_1',
+      source: 'vid_social',
+      target: 'cap_social_1',
+      sourceHandle: VIDEO_FRAME_CAPTURE_SOURCE_HANDLE,
+      targetHandle: VIDEO_FRAME_CAPTURE_TARGET_HANDLE,
+    },
+  ]);
+  const committed = planCanvasInputMutation(
+    { nodes: [sourceVideo], edges: [] },
+    { addNodes: prov.addNodes, addEdges: prov.addEdges, nodePatches: prov.nodePatches },
+  );
+  assert.equal(committed.status, 'allowed');
+  assert.equal(committed.edges.length, 1);
   assert.equal(prov.addNodes[0].data.origin, VIDEO_FRAME_CAPTURE_ORIGIN);
   assert.equal(prov.addNodes[0].data.label, '我在等你 #黑长直 #高马尾 日常 首帧');
+  assert.equal(prov.addNodes[0].data.executionProgressMessage, '正在截取画面…');
 
   const res = await routes.tryHandle('POST', '/omnimux-workflow/api/workspaces/ws_e2e/capture-frame', {
     url: '/omnimux-workflow/api/workspaces/ws_e2e/capture-frame',
@@ -130,7 +153,27 @@ test('E2E 链路：多行社媒标题视频截图从构建标签到路由与结�
   assert.equal(settled.nodePatches[0].nodeId, 'cap_social_1');
   assert.equal(settled.nodePatches[0].data.status, 'ready');
   assert.equal(settled.nodePatches[0].data.executionStatus, 'completed');
+  assert.equal(settled.nodePatches[0].data.executionProgress, undefined);
+  assert.equal(settled.nodePatches[0].data.executionProgressMessage, undefined);
   assert.equal(settled.nodePatches[0].data.label, '我在等你 #黑长直 #高马尾 日常 首帧');
+});
+
+test('E2E 接线：片段截图原子连线、处理态文案、自适应骨架与运行态连线流光', () => {
+  const captureStart = materialNodeSrc.indexOf('const handleCaptureFrame = useCallback');
+  assert.ok(captureStart >= 0, 'missing handleCaptureFrame');
+  const captureEnd = materialNodeSrc.indexOf('const handleAddToConversation = useCallback', captureStart);
+  assert.ok(captureEnd > captureStart, 'missing handleAddToConversation after handleCaptureFrame');
+  const captureBody = materialNodeSrc.slice(captureStart, captureEnd);
+  assert.match(captureBody, /runningMessage:\s*t\('captureFrame\.running'\)/);
+  assert.match(captureBody, /addEdges:\s*provision\.addEdges/);
+  assert.match(captureBody, /applied\.status !== 'allowed'/);
+
+  assert.match(
+    materialNodeSrc,
+    /materialType === 'text' \|\| \(materialType === 'image' && nodeData\.origin === VIDEO_FRAME_CAPTURE_ORIGIN\)\s*\?\s*'auto'/,
+  );
+  assert.match(animatedEdgeSrc, /targetNode\?\.data\?\.executionStatus === 'running'/);
+  assert.match(animatedEdgeSrc, /targetNode\?\.data\?\.status === 'generating'/);
 });
 
 test('E2E 重试自愈：既有失败截图节点携带脏 label 重试后原地收敛并清洗标题', async (t) => {

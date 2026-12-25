@@ -557,7 +557,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       ? 'video'
       : materialType === 'audio'
         ? 'audio'
-        : materialType === 'text'
+        : materialType === 'text' || (materialType === 'image' && nodeData.origin === VIDEO_FRAME_CAPTURE_ORIGIN)
           ? 'auto'
           : 'square';
 
@@ -1056,6 +1056,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       mode,
       timeSeconds,
       label: frameLabel,
+      runningMessage: t('captureFrame.running'),
       sourceVideoPath: videoPath,
       aspectWidth,
       aspectHeight,
@@ -1066,13 +1067,18 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     // Register active request before marking running so mount self-heal never flips it prematurely.
     registerFrameCapture(targetNodeId);
     try {
-      applyCanvasInputMutation(
+      const applied = applyCanvasInputMutation(
         {
           addNodes: provision.addNodes as any,
+          addEdges: provision.addEdges as any,
           nodePatches: provision.nodePatches as any,
         },
         { undoStep: true },
       );
+      if (applied.status !== 'allowed') {
+        toast.error(t('captureFrame.toast.failed'));
+        return;
+      }
       selectTargetNode(targetNodeId, setNodes);
 
       const result = await captureVideoFrame(workspaceId, {
@@ -1788,6 +1794,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     updateNodeData({
       executionStatus: 'running',
       executionError: undefined,
+      executionProgress: undefined,
+      executionProgressMessage: t('captureFrame.running'),
       status: 'generating',
       mediaUrl: undefined,
       previewUrl: undefined,
@@ -1803,7 +1811,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       });
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('captureFrame.toast.failed');
-        updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed' });
+        updateNodeData({
+          executionStatus: 'error',
+          executionError: message,
+          executionProgress: undefined,
+          executionProgressMessage: undefined,
+          status: 'failed',
+        });
         toast.error(message);
         return;
       }
@@ -1827,7 +1841,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : t('captureFrame.toast.failed');
-      updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed' });
+      updateNodeData({
+        executionStatus: 'error',
+        executionError: message,
+        executionProgress: undefined,
+        executionProgressMessage: undefined,
+        status: 'failed',
+      });
       toast.error(message);
     } finally {
       releaseFrameCapture(id);
@@ -1840,6 +1860,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     updateNodeData({
       executionStatus: 'error',
       executionError: t('captureFrame.toast.interrupted'),
+      executionProgress: undefined,
+      executionProgressMessage: undefined,
       status: 'failed',
       mediaUrl: undefined,
       previewUrl: undefined,

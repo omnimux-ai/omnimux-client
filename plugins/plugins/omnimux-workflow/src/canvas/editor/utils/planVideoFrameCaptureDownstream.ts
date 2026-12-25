@@ -5,9 +5,9 @@
  * 1. 每次截图均创建一个全新的 `origin === 'video_frame_capture'` 导入图片节点
  *    （`materialType: 'image'`，`nodeKind: 'import'`），绝不覆盖历史截图节点，
  *    也绝不写入源视频节点的 running / error 状态。
- * 2. 始终返回 `addEdges: []`：existing `connectionConfig.ts` / `materialNodeSpec.ts`
- *    拒绝 `video -> image` 的 `type_contract` 连线，且截图为静态导出的图片资产，
- *    不应该成为会重触发源视频生成的执行依赖边。
+ * 2. 返回从源视频节点到新建截图节点的 `out -> in` 连线（仅针对
+ *    `origin === 'video_frame_capture'` 放行类型契约，普通 `video -> image` 仍拒绝），
+ *    并在运行态写入 `executionProgressMessage`，结算成功或失败后清空进度字段。
  * 3. 在源视频节点右侧列按纵向步长查找无重叠空槽；若源视频位于 GroupNode 内，
  *    同步继承 `parentId` / `extent: 'parent'` 并扩展父分组包围盒。
  */
@@ -15,6 +15,8 @@
 import { buildParentGroupExpansionPatch } from './planVideoExtractionDownstream.ts';
 
 export const VIDEO_FRAME_CAPTURE_ORIGIN = 'video_frame_capture';
+export const VIDEO_FRAME_CAPTURE_SOURCE_HANDLE = 'out';
+export const VIDEO_FRAME_CAPTURE_TARGET_HANDLE = 'in';
 export const VIDEO_FRAME_CAPTURE_DOWNSTREAM_GAP = 120;
 export const VIDEO_FRAME_CAPTURE_NODE_WIDTH = 350;
 export const MAX_CAPTURE_FRAME_LABEL_LEN = 200;
@@ -71,6 +73,14 @@ export interface VideoFrameCaptureOutputData {
   title?: string;
 }
 
+export interface VideoFrameCaptureGraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  sourceHandle: string;
+  targetHandle: string;
+}
+
 export interface VideoFrameCaptureNodePatch {
   nodeId: string;
   data: Record<string, unknown>;
@@ -95,6 +105,7 @@ export interface PlanVideoFrameCaptureProvisioningInput {
   mode: VideoFrameCaptureMode;
   timeSeconds?: number;
   label: string;
+  runningMessage?: string;
   sourceVideoPath?: string;
   aspectWidth?: number;
   aspectHeight?: number;
@@ -106,7 +117,7 @@ export interface VideoFrameCaptureProvisionPlan {
   mode: 'create';
   targetNodeId: string;
   addNodes: VideoFrameCaptureCreatedNode[];
-  addEdges: [];
+  addEdges: VideoFrameCaptureGraphEdge[];
   nodePatches: VideoFrameCaptureNodePatch[];
 }
 
@@ -198,6 +209,8 @@ export function planVideoFrameCaptureProvisioning(
     targetY += rowStep;
   }
 
+  const runningMessage = sanitizeCaptureFrameLabel(input.runningMessage);
+
   const newNode: VideoFrameCaptureCreatedNode = {
     id: newNodeId,
     type: 'material',
@@ -213,6 +226,8 @@ export function planVideoFrameCaptureProvisioning(
       status: 'generating',
       executionStatus: 'running',
       executionError: undefined,
+      executionProgress: undefined,
+      ...(runningMessage ? { executionProgressMessage: runningMessage } : {}),
       origin: VIDEO_FRAME_CAPTURE_ORIGIN,
       sourceVideoNodeId: input.videoNodeId,
       ...(input.sourceVideoPath ? { sourceVideoPath: input.sourceVideoPath } : {}),
@@ -222,6 +237,14 @@ export function planVideoFrameCaptureProvisioning(
       nodeHeight: estimatedHeight,
       params: {},
     },
+  };
+
+  const linkingEdge: VideoFrameCaptureGraphEdge = {
+    id: `edge_${input.videoNodeId}_${newNodeId}`,
+    source: input.videoNodeId,
+    target: newNodeId,
+    sourceHandle: VIDEO_FRAME_CAPTURE_SOURCE_HANDLE,
+    targetHandle: VIDEO_FRAME_CAPTURE_TARGET_HANDLE,
   };
 
   const nodePatches: VideoFrameCaptureNodePatch[] = [];
@@ -239,7 +262,7 @@ export function planVideoFrameCaptureProvisioning(
     mode: 'create',
     targetNodeId: newNodeId,
     addNodes: [newNode],
-    addEdges: [],
+    addEdges: [linkingEdge],
     nodePatches,
   };
 }
@@ -256,6 +279,8 @@ export function planVideoFrameCaptureSettlement(
           data: {
             executionStatus: 'error',
             executionError: input.error || '片段截图失败',
+            executionProgress: undefined,
+            executionProgressMessage: undefined,
             status: 'failed',
             mediaUrl: undefined,
             previewUrl: undefined,
@@ -294,6 +319,8 @@ export function planVideoFrameCaptureSettlement(
           status: 'ready',
           executionStatus: 'completed',
           executionError: undefined,
+          executionProgress: undefined,
+          executionProgressMessage: undefined,
           mediaUrl,
           previewUrl,
           mimeType,

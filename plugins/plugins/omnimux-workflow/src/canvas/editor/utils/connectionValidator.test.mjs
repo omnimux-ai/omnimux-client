@@ -64,3 +64,37 @@ test('capacity and operation failures are not edge rejection messages', () => {
   for (const code of ['slot_capacity', 'min_unsatisfied', 'operation_incompatible']) assert.equal(rejectReasonKey(code), 'edge.reject.invalid');
   assert.equal(rejectReasonKey('cycle'), 'edge.reject.cycle');
 });
+
+test('video can connect to video_frame_capture image node only', () => {
+  const captureTarget = {
+    id: 'cap-1',
+    type: 'material',
+    data: {
+      materialType: 'image',
+      nodeKind: 'import',
+      selectedTool: 'import',
+      origin: 'video_frame_capture',
+    },
+  };
+  const ordinaryImportTarget = {
+    id: 'img-import-1',
+    type: 'material',
+    data: {
+      materialType: 'image',
+      nodeKind: 'import',
+      selectedTool: 'import',
+    },
+  };
+  const videoSrc = source('vid-1', 'video', { mimeType: 'video/mp4' });
+  const audioSrc = source('aud-1', 'audio', { mimeType: 'audio/mpeg' });
+
+  assert.deepEqual(validateConnectionDetailed({ source: 'vid-1', target: 'cap-1' }, [captureTarget, videoSrc], [], catalog), { valid: true });
+
+  const plainImportVerdict = validateConnectionDetailed({ source: 'vid-1', target: 'img-import-1' }, [ordinaryImportTarget, videoSrc], [], catalog);
+  assert.equal(plainImportVerdict.valid, false);
+  assert.equal(plainImportVerdict.reasonCode, 'type_contract');
+
+  const audioToCaptureVerdict = validateConnectionDetailed({ source: 'aud-1', target: 'cap-1' }, [captureTarget, audioSrc], [], catalog);
+  assert.equal(audioToCaptureVerdict.valid, false);
+  assert.equal(audioToCaptureVerdict.reasonCode, 'type_contract');
+});

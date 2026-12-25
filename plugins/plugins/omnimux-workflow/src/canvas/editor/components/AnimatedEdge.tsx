@@ -74,8 +74,13 @@ const AnimatedEdge = ({
     return selectedIds.has(source) || selectedIds.has(target);
   });
 
-  // 2. 下游节点 running 状态激活流光
-  const isTargetRunning = useExecutionStore((state) => state.nodeStatuses[target] === 'running');
+  // 2. 下游节点 running 状态激活流光（同时覆盖执行队列与工具栏直写运行态）
+  const isTargetExecRunning = useExecutionStore((state) => state.nodeStatuses[target] === 'running');
+  const isTargetNodeRunning = useCanvasStore((state) => {
+    const targetNode = state.nodes.find((n) => n.id === target);
+    return targetNode?.data?.executionStatus === 'running' || targetNode?.data?.status === 'generating';
+  });
+  const isTargetRunning = isTargetExecRunning || isTargetNodeRunning;
 
   // 3. 边本身被选中或显式声明 flowing
   const isEdgeSelected = selected === true;

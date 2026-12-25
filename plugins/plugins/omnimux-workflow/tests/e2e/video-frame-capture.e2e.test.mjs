@@ -162,7 +162,15 @@ test('E2E 旅程：连续截取首帧/当前帧/尾帧产生 3 个独立无连�
       currentNodes: nodes,
       createNodeId: () => `cap_${++seq}`,
     });
-    assert.deepEqual(prov.addEdges, []);
+    assert.deepEqual(prov.addEdges, [
+      {
+        id: `edge_vid_1_cap_${seq}`,
+        source: 'vid_1',
+        target: `cap_${seq}`,
+        sourceHandle: 'out',
+        targetHandle: 'in',
+      },
+    ]);
     assert.equal(prov.nodePatches.length, 0);
     assert.equal(prov.addNodes[0].data.origin, VIDEO_FRAME_CAPTURE_ORIGIN);
     assert.equal(prov.addNodes[0].data.materialType, 'image');
