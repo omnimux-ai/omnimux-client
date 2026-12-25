@@ -47,11 +47,23 @@ Reject a skipped patch, duplicate Host tool registry, dependency range conflict,
 
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
-| 整体同步 RC.5 | 保持当前宿主与工作区协议 | 重建两套依赖和安装包 | 上游修复未打入归档或旧补丁缺失时拒绝交付 | 采用 |
-| 切换 0.4 开发线 | 引入下一版宿主功能 | 需要迁移存储和工作流工具 | 旧客户端不能直接读回新格式的工作区数据 | 放弃 |
+| 方案 A（基于现状最小改动）整体同步 RC.5 | 保持当前宿主与工作区协议 | 重建两套依赖和安装包 | 上游修复未打入归档或旧补丁缺失时拒绝交付 | 采用 |
+| 方案 B 切换 0.4 开发线 | 引入下一版宿主功能 | 需要迁移存储和工作流工具 | 旧客户端不能直接读回新格式的工作区数据 | 放弃 |
 
 ### 证伪条件与最小验证
 
 - 推翻条件：原包名集合变化、批准范围扩大或旧配置无法重启时暂停切换并重新核查。
 - 最小实验：逐包核对固定提交产物，重放补丁并验证三个精确文件名，仅匹配核准内容。
 - 原创与许可证声明：兼容性验证与适配由本项目维护，随包分发的上游来源和许可保留在 NOTICE 及桌面第三方许可清单。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-bots/src/host/index.test.js` :: `the Host entry rejects a same-version DSH build with a different Session append implementation`
+- `plugins/plugins/omnimux-bots/src/host/privacy.test.js` :: `DSH 0.3.0-rc.4 non-never approval policy guard rejects never presets and forces ask on real ApprovalService`
+
+The Host fixture previously required RC.4 at `22a53e1`. The same-version mismatch test now requires RC.5 at `42235f1` and still rejects `ffe65ce` before opening sessions or registering dispatch. The approval test now names the active version and continues to reject never presets and require ask against the installed ApprovalService.
+
+- `scripts/verify-docs-dsh-version.test.mjs` :: `fails when any active public document drifts to a stale DSH version`
+- `scripts/verify-docs-dsh-version.test.mjs` :: `passes against the current repository active public documentation`
+
+The eight active declarations must match RC.5 after replacing the RC.4 pin. The negative test still inserts a stale version into each document independently and requires an error naming that document, the stale version and the new expected version.
