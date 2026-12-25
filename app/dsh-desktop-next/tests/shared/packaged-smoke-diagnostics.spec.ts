@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { isPackagedMacAppTarget, waitForPackagedMacExit } from '../../e2e/support/packaged-mac-harness.ts'
+import { waitForPackagedHostReady } from '../../e2e/support/packaged-host-ready.ts'
 import * as harness from '../../e2e/support/electron-harness.ts'
 import { DesktopDiagnostics } from '../../src/diagnostics.ts'
 import {
@@ -445,6 +446,43 @@ describe('installed Host shutdown evidence', () => {
     expect(readDiagnostics).toHaveBeenCalledTimes(4)
   })
 
+  it('waits for resolved Host readiness after a delayed bridge and a starting phase', async () => {
+    vi.useFakeTimers()
+    try {
+      const ready = { phase: 'ready', selected: 'fixture' }
+      const evaluate = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce({ phase: 'starting' }).mockResolvedValueOnce(ready)
+      const result = waitForPackagedHostReady({ evaluate } as unknown as import('playwright').Page, 2_000)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(await result).toBe(ready)
+      expect(evaluate).toHaveBeenCalledTimes(3)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['error', 'recovery'])('does not accept a Host in %s', async phase => {
+    const evaluate = vi.fn().mockResolvedValue({ phase })
+    await expect(waitForPackagedHostReady({ evaluate } as unknown as import('playwright').Page, 500))
+      .rejects.toThrow(phase)
+    expect(evaluate).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['starting', 'unanswered'])('bounds a %s Host by the original readiness deadline', async mode => {
+    vi.useFakeTimers()
+    try {
+      const evaluate = vi.fn(() => mode === 'starting' ? Promise.resolve({ phase: mode }) : new Promise(() => {}))
+      const result = waitForPackagedHostReady({ evaluate } as unknown as import('playwright').Page, 460)
+      const expired = expect(result).rejects.toThrow('timed out')
+      await vi.advanceTimersByTimeAsync(460)
+      await expired
+      expect(evaluate).toHaveBeenCalledTimes(mode === 'starting' ? 2 : 1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('selects only the macOS app renderer when recovery and auxiliary pages coexist', () => {
     const targets = [
       undefined, 'about:blank', 'dsh-app://shell/index.html#recovery',
@@ -598,6 +636,28 @@ describe('installed Host shutdown evidence', () => {
       category: 'stage-timeout', cleanupCategory: 'forced-cleanup',
       quitElapsedMs: 4200, exitCode: 1, survivingProcessNames: ['conhost'],
     })
+  })
+
+  it('records only fixed onboarding signals before cleanup, preserving the original failure', async () => {
+    const receipt = { exitCode: 0, signal: null, expected: true, acknowledged: true, escalated: false, closeMs: 2 }
+    let closed = false
+    const run = runPackagedProfileSmoke(async () => ({
+      page: {
+        evaluate: async () => closed ? {} : { surface: true, guide: false, rail: 'private fixture', unknown: true },
+      } as unknown as import('playwright').Page,
+      oracle: createFakeOracle({ pageErrors: ['TypeError: private fixture'] }),
+      async dismissPreviewNoticeIfPresent() { throw new Error('onboarding timeout 30000ms exceeded') },
+      async close() { closed = true },
+      get hostExit() { return closed ? receipt : undefined },
+    }), 'fixture')
+    const error = await run.catch((cause: unknown) => cause)
+    expect(error).toBeInstanceOf(PackagedProfileSmokeError)
+    const attempt = (error as PackagedProfileSmokeError).attempts[0]
+    expect(attempt).toMatchObject({
+      failedStage: 'onboarding', hostExit: receipt, status: 'failed',
+      onboarding: { step: 'preview', visible: ['surface'], pageErrors: ['type-error'] },
+    })
+    expect(JSON.stringify(attempt)).not.toContain('private fixture')
   })
 
   it('reports the Host receipt obtained while cleaning up an earlier scenario failure', async () => {

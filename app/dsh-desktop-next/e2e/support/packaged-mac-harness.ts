@@ -21,6 +21,7 @@ import {
   type RuntimeOracle,
   type RuntimeOracleOptions,
 } from './runtime-oracle.ts'
+import { waitForPackagedHostReady } from './packaged-host-ready.ts'
 import {
   PackagedSmokeFailureError,
   assertCleanAppExit,
@@ -375,13 +376,14 @@ export async function launchPackagedMacApp(
 
     // The main window opens concurrently with the Host. The runtime guide depends on
     // Host plugins and cannot mount in the separate setup or recovery window.
+    const readyDeadline = Date.now() + readyTimeoutMs
     await page.waitForFunction(
-      async appUrl => location.href.startsWith(appUrl) && document.readyState !== 'loading'
-        && typeof window.desktopNext?.state === 'function' && typeof window.desktopNext.command === 'function'
-        && (await window.desktopNext.state()).phase === 'ready',
+      appUrl => location.href.startsWith(appUrl) && document.readyState !== 'loading'
+        && typeof window.desktopNext?.state === 'function' && typeof window.desktopNext.command === 'function',
       APP_URL,
       { timeout: readyTimeoutMs, polling: 250 },
     )
+    await waitForPackagedHostReady(page, readyDeadline - Date.now())
 
     const dismissPreviewNoticeIfPresent = async (timeoutMs = 3_000): Promise<boolean> => {
       const deadline = Date.now() + timeoutMs

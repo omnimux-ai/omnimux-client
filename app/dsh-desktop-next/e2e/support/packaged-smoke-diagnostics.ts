@@ -233,7 +233,18 @@ export function assertCleanHostExit(exit: HostExitSummary | undefined, quitElaps
   }
 }
 
+export interface PackagedOnboardingFailure {
+  readonly step: 'preview' | 'guide' | 'skip' | 'rail' | 'dismissed'
+  readonly visible: string[] | null
+  readonly catalogRequested: boolean
+  readonly pageErrors?: SanitizedPageErrorClass[]
+  readonly consoleErrors?: SanitizedConsoleErrorClass[]
+  readonly requestErrors?: SanitizedRequestFailureClass[]
+  readonly httpErrors?: number
+}
+
 export interface PackagedProfileAttemptTiming {
+  readonly onboarding?: PackagedOnboardingFailure
   readonly hostExit?: HostExitSummary
   readonly profile: string
   readonly boot: 'first' | 'restart'
