@@ -74,6 +74,27 @@ export interface ResolvedExecutionSubgraph<TNode extends SubgraphNodeLike, TEdge
   requestedNodeIds?: string[];
 }
 
+/**
+ * Video frame capture links a standalone import image back to its source video
+ * for visual lineage only; it must not pull the video into execution or block on it.
+ */
+export function isNonExecutingLineageEdge(
+  edge: Pick<SubgraphEdgeLike, 'source' | 'target'>,
+  nodeMap: ReadonlyMap<string, Pick<SubgraphNodeLike, 'id'> & { type?: unknown; data?: unknown }>,
+): boolean {
+  const targetNode = nodeMap.get(edge.target);
+  if (!targetNode || targetNode.type !== 'material') return false;
+  const rawData = targetNode.data;
+  if (!rawData || typeof rawData !== 'object') return false;
+  const data = rawData as Record<string, unknown>;
+  if (data.materialType !== 'image' || data.origin !== 'video_frame_capture') return false;
+  try {
+    return resolveNodeKind(data) === 'import';
+  } catch {
+    return false;
+  }
+}
+
 export function resolveExecutionSubgraph<TNode extends SubgraphNodeLike, TEdge extends SubgraphEdgeLike>(
   input: {
     nodes: TNode[];
@@ -84,11 +105,16 @@ export function resolveExecutionSubgraph<TNode extends SubgraphNodeLike, TEdge e
 ): ResolvedExecutionSubgraph<TNode, TEdge> {
   const { nodes, edges, executionMode } = input;
 
+  const nodeMap = new Map<string, TNode>();
+  for (const node of nodes) {
+    nodeMap.set(node.id, node);
+  }
+
   if (executionMode === 'full') {
     const executableNodes = nodes.filter((n) => n.type !== 'group');
     return {
       nodes: executableNodes,
-      edges,
+      edges: edges.filter((edge) => !isNonExecutingLineageEdge(edge, nodeMap)),
       nodeIdSet: new Set(executableNodes.map((node) => node.id)),
     };
   }
@@ -98,32 +124,29 @@ export function resolveExecutionSubgraph<TNode extends SubgraphNodeLike, TEdge e
     throw new Error(`${executionMode} 模式必须提供 nodeIds`);
   }
 
-  const nodeMap = new Map<string, TNode>();
-  for (const node of nodes) {
-    nodeMap.set(node.id, node);
-  }
-
   const invalidNodeIds = targetNodeIds.filter((nodeId) => !nodeMap.has(nodeId));
   if (invalidNodeIds.length > 0) {
     throw new Error(`包含无效节点 ID: ${invalidNodeIds.join(', ')}`);
   }
 
-  // single mode: only the selected target nodes; include incoming edges so upstream outputs can be wired
+  // single mode: only the selected target nodes; include incoming execution edges so upstream outputs can be wired
   if (executionMode === 'single') {
     const targetIdSet = new Set(targetNodeIds);
     const targetNodes = nodes.filter((node) => targetIdSet.has(node.id) && node.type !== 'group');
     return {
       nodes: targetNodes,
-      edges: edges.filter((edge) => targetIdSet.has(edge.target) && nodeMap.has(edge.source)),
+      edges: edges.filter(
+        (edge) => targetIdSet.has(edge.target) && nodeMap.has(edge.source) && !isNonExecutingLineageEdge(edge, nodeMap),
+      ),
       nodeIdSet: new Set(targetNodes.map((n) => n.id)),
       requestedNodeIds: targetNodeIds,
     };
   }
 
-  // Incoming edge index (only edges between known nodes).
+  // Incoming edge index (only execution edges between known nodes).
   const incomingMap = new Map<string, string[]>();
   for (const edge of edges) {
-    if (!nodeMap.has(edge.source) || !nodeMap.has(edge.target)) continue;
+    if (!nodeMap.has(edge.source) || !nodeMap.has(edge.target) || isNonExecutingLineageEdge(edge, nodeMap)) continue;
     const incoming = incomingMap.get(edge.target) ?? [];
     incoming.push(edge.source);
     incomingMap.set(edge.target, incoming);
@@ -145,7 +168,9 @@ export function resolveExecutionSubgraph<TNode extends SubgraphNodeLike, TEdge e
 
   return {
     nodes: resultNodes,
-    edges: edges.filter((edge) => closure.has(edge.source) && closure.has(edge.target)),
+    edges: edges.filter(
+      (edge) => closure.has(edge.source) && closure.has(edge.target) && !isNonExecutingLineageEdge(edge, nodeMap),
+    ),
     nodeIdSet: new Set(resultNodes.map((n) => n.id)),
     requestedNodeIds: targetNodeIds,
   };
