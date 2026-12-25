@@ -305,6 +305,21 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.wf-floating-top-pill__btn--open {
+  background: var(--dsw-alias-interactive-bg-active);
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-floating-top-pill__chevron {
+  color: var(--dsw-alias-label-secondary);
+  flex-shrink: 0;
+  transition: transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.wf-floating-top-pill__chevron--open {
+  transform: rotate(180deg);
+}
+
 .wf-floating-top-pill__btn--success {
   background: color-mix(in srgb, var(--dsw-alias-state-success-primary, var(--wb-success)) 12%, transparent);
   color: var(--dsw-alias-state-success-primary, var(--wb-success));
@@ -373,6 +388,25 @@
 
 .wf-floating-top-pill__more-item:hover {
   background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.wf-floating-top-pill__more-item:focus-visible {
+  outline: 2px solid var(--dsw-alias-interactive-bg-active);
+  outline-offset: -2px;
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.wf-floating-top-pill__more-group-label {
+  padding: 4px 8px 2px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  user-select: none;
+}
+
+.wf-floating-top-pill__more-divider {
+  height: 1px;
+  margin: 2px 6px;
+  background: var(--dsw-alias-border-l1);
 }
 
 /* ==================== 空态引导模板 (NodeEmptyState) ==================== */
@@ -11321,6 +11355,7 @@ body:has(.wf-voice-picker-modal) > .wf-custom-select-dropdown .wf-custom-select-
   .wf-modal-close,
   .wf-node-launcher-state__pill-btn,
   .wf-group-node,
+  .wf-floating-top-pill__chevron,
   .wf-group-header-pill,
   .wf-group-topbar__palette-dot,
   .wf-group-topbar__badge,

@@ -94,7 +94,7 @@
       "version": "0.1.6",
       "path": "plugins/plugins/omnimux-video",
       "spec": "link:../../plugins/plugins/omnimux-video",
-      "contentHash": "sha256:c6e7ab1b5b22bdaf1a75528e715b47109a914771e4025d6ee7b34f27a2ad0f24"
+      "contentHash": "sha256:f955adf446fabccd419de8c16f45984d616372a3707913043679d9990eb5e984"
     },
     {
       "name": "omnimux-viewer",
@@ -108,7 +108,7 @@
       "version": "1.0.0-rc.8",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:493582ef51d513cbf339c1139c321b3b23366111c48e528b084dda5faedf0a05"
+      "contentHash": "sha256:66e6e8b72005c88cfaf6d97494ba9422e8d0a8974876ded8d57ce4bec4a2889b"
     }
   ]
 }
