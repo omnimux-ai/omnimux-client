@@ -20,6 +20,8 @@ import { resolveNodeOutputType } from '../shared/graph/materialNode';
 import { useCanvasBoot } from './hooks/useCanvasBoot';
 import { setLocale, useT, type Locale } from './i18n';
 import { toast } from './ui';
+import { canvasNoticeService } from './editor/notices/canvasNoticeService.ts';
+import './editor/notices/fallbackNoticeHost.tsx';
 import { useWorkspacePersistence } from './bridge/useWorkspacePersistence';
 import { useComfyFrameSlots } from './store/comfyFrameSlots';
 import { useTablePersistence } from './bridge/useTablePersistence';
@@ -288,6 +290,41 @@ const App: React.FC<CanvasAppProps> = ({
     },
   });
 
+  const conflictScopeKey = 'canvas:persistence-conflict';
+  useEffect(() => {
+    if (boot.phase !== 'ready' || persistence.status !== 'conflict') {
+      canvasNoticeService.dismissScope(conflictScopeKey);
+      return undefined;
+    }
+    canvasNoticeService.publish({
+      kind: 'persistence_conflict',
+      level: 'error',
+      ttlMs: 0,
+      scopeKey: conflictScopeKey,
+      dedupeKey: conflictScopeKey,
+      testId: 'wf-canvas-conflict-banner',
+      message: t('app.conflictBanner'),
+      dismissible: false,
+      actions: [
+        {
+          id: 'overwrite',
+          label: t('app.conflictOverwrite'),
+          variant: 'primary',
+          onClick: () => void persistence.resolveConflict(),
+        },
+        {
+          id: 'reload',
+          label: t('app.conflictReload'),
+          variant: 'secondary',
+          onClick: () => void persistence.reloadFromServer(),
+        },
+      ],
+    });
+    return () => {
+      canvasNoticeService.dismissScope(conflictScopeKey);
+    };
+  }, [boot.phase, persistence.status, persistence.resolveConflict, persistence.reloadFromServer, t]);
+
   if (boot.phase === 'loading') {
     // 与宿主 CanvasBridge 加载态同构：一道 1.6px 细弧 + 一行说明，单一动效。
     // 两棵 React 树只共享视觉契约（DOM 结构 + CSS），不共享组件。
@@ -334,23 +371,6 @@ const App: React.FC<CanvasAppProps> = ({
 
   return (
     <div className={`wf-canvas-root${fullscreenComfyNode ? ' wf-canvas-root--comfy-fullscreen' : ''}`}>
-      {persistence.status === 'conflict' ? (
-        <div className="wf-canvas-conflict-banner" role="alert">
-          <span>
-            {t('app.conflictBanner')}
-          </span>
-          <button type="button" className="wf-canvas-header__button" onClick={() => void persistence.resolveConflict()}>
-            {t('app.conflictOverwrite')}
-          </button>
-          <button
-            type="button"
-            className="wf-canvas-header__button wf-canvas-header__button--ghost"
-            onClick={() => void persistence.reloadFromServer()}
-          >
-            {t('app.conflictReload')}
-          </button>
-        </div>
-      ) : null}
       <main className="wf-canvas-main">
         <CanvasErrorBoundary>
           <CanvasClipLauncher.Provider value={openClip}>

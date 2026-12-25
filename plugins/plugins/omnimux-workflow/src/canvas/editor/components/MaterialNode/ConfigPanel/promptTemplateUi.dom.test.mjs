@@ -37,7 +37,7 @@ const stubMap = new Map([
   ['canvasStore', 'const state = () => ({ nodes: globalThis.__tplNodes ?? [], edges: globalThis.__tplEdges ?? [], catalogRuntime: globalThis.__tplCatalog, future: [], applyCanvasInputMutation: () => ({ status: "allowed" }) }); export const useCanvasStore = Object.assign((selector) => selector(state()), { getState: state, subscribe: () => () => {} });'],
   ['generationPreferencesStore', 'export const rememberGenerationModel = async () => {};'],
   ['i18n', `import zh from ${JSON.stringify(resolve(root, 'src/canvas/i18n/dict.zh.ts'))}; export const useT = () => (key) => new Map(Object.entries(zh)).get(key) ?? key;`],
-  ['ui', 'export const CustomSelect = () => null; export const CustomSlider = () => null; export const toast = { error: () => {} };'],
+  ['ui', 'export const CustomSelect = () => null; export const CustomSlider = () => null; export const toast = { error: () => {}, warning: () => {}, info: () => {}, success: () => {} };'],
 ]);
 
 const bundle = await build({
@@ -105,6 +105,7 @@ const catalog = {
             },
             { slot: 'reference_images', type: 'image', role: 'reference', source: 'upstream_edge', min: 0, max: 4 },
             { slot: 'reference_videos', type: 'video', role: 'reference', source: 'upstream_edge', min: 0, max: 2 },
+            { slot: 'reference_audios', type: 'audio', role: 'reference', source: 'upstream_edge', min: 0, max: 2 },
           ],
           execution: { status: 'live' },
         },
@@ -119,7 +120,7 @@ after(async () => {
   dom.window.close();
 });
 
-async function renderPanel({ prompt, images = [], videos = [] }) {
+async function renderPanel({ prompt, images = [], videos = [], audios = [], onUpdateNodeData = () => {} }) {
   const mediaNodes = [
     ...images.map((item) => ({
       id: item.id,
@@ -132,6 +133,12 @@ async function renderPanel({ prompt, images = [], videos = [] }) {
       type: 'material',
       position: { x: 0, y: 120 },
       data: { label: item.label, materialType: 'video', nodeKind: 'import', status: 'ready', mediaUrl: item.url },
+    })),
+    ...audios.map((item) => ({
+      id: item.id,
+      type: 'material',
+      position: { x: 0, y: 240 },
+      data: { label: item.label, materialType: 'audio', nodeKind: 'import', status: 'ready', mediaUrl: item.url },
     })),
   ];
   const edges = mediaNodes.map((n, idx) => ({
@@ -167,7 +174,7 @@ async function renderPanel({ prompt, images = [], videos = [] }) {
         nodeId: 'target',
         nodeData: targetData,
         catalog,
-        onUpdateNodeData: () => {},
+        onUpdateNodeData,
         onGenerate: () => {},
         execBusy: false,
       }),
@@ -175,65 +182,90 @@ async function renderPanel({ prompt, images = [], videos = [] }) {
   });
 }
 
-test('Issue #710 UI: renders zero strip for plain prompt, shows live bindings for valid slotted refs, blocks & jumps on 【】, warns non-blocking on order', async () => {
-  const imgA = { id: 'img1', label: '主图人物.png', url: 'https://example.test/a.png' };
-  const imgB = { id: 'img2', label: '商品白底.jpg', url: 'https://example.test/b.jpg' };
-  const vidA = { id: 'vid1', label: '运镜参考.mp4', url: 'https://example.test/v.mp4' };
+test('Issue #1192 UI: auto-adapts @Image1/@Video1/@音频1 into thumbnail tokens with zero noisy strip, keeps unmatched @Image2 verbatim, and syncs live on connect/disconnect/swap', async () => {
+  const imgA = { id: 'img1', label: '氛围场景图.png', url: 'https://example.test/scene.png' };
+  const imgB = { id: 'img2', label: '角色三视图.png', url: 'https://example.test/char.png' };
+  const vidA = { id: 'vid1', label: '运镜参考.mp4', url: 'https://example.test/cam.mp4' };
+  const audA = { id: 'aud1', label: '对白.wav', url: 'https://example.test/voice.wav' };
 
-  // 1. Plain prompt -> no template strip and Generate enabled
-  await renderPanel({ prompt: '暖光照亮主体缓缓推近。', images: [imgA] });
+  const userPrompt = [
+    '请以 @Image1（确认好的氛围场景图）为基础，用 @Image2（我的原创角色三视图）替换人物的面部五官与脸型。',
+    '- @Image1 决定：9:16 构图、身体姿势、视线方向、发型、服装、背景和环境受光。',
+    '- @Image2 决定：新角色的面部骨相与五官身份。',
+    '保持自然头颈衔接与统一色温，绝不把 @Image2 的纯白背景、A-pose 站姿或另一套衣服带进画面。',
+  ].join('\n');
+
+  // 1. Pasting user's exact prompt with 1 connected image: @Image1 -> thumb pill 图片 1, @Image2 stays plain text, zero strips/banners/blocking
+  let latestPrompt = '';
+  await renderPanel({ prompt: '', images: [imgA], onUpdateNodeData: (u) => { latestPrompt = u.prompt ?? latestPrompt; } });
+  const editor = document.querySelector('[role="textbox"]');
+  assert.ok(editor);
+  editor.focus();
+  const range = document.createRange();
+  range.selectNodeContents(editor);
+  range.collapse(true);
+  window.getSelection().removeAllRanges();
+  window.getSelection().addRange(range);
+
+  await act(async () => {
+    const pasteEvent = new window.Event('paste', { bubbles: true, cancelable: true });
+    pasteEvent.clipboardData = { getData: (type) => (type === 'text/plain' ? userPrompt : '') };
+    editor.dispatchEvent(pasteEvent);
+  });
+
   assert.equal(document.querySelector('[data-testid="wf-prompt-template-strip"]'), null);
-  assert.equal(document.querySelector('[data-submission-state]').getAttribute('aria-disabled'), 'false');
-
-  // 2. Valid slotted prompt -> bound chips with target filenames & Generate enabled
-  await renderPanel({ prompt: '让 @图片1 手持 @图片2 跟随 @视频1 运动。', images: [imgA, imgB], videos: [vidA] });
-  assert.ok(document.querySelector('[data-testid="wf-prompt-template-strip"]'));
   assert.equal(document.querySelector('[data-testid="wf-prompt-template-errors"]'), null);
   assert.equal(document.querySelector('[data-testid="wf-prompt-template-warnings"]'), null);
-  const okChips = [...document.querySelectorAll('[data-testid="wf-prompt-template-chip"][data-template-status="ok"]')];
-  assert.equal(okChips.length, 3);
-  assert.match(okChips[0].textContent ?? '', /@图片1.*主图人物\.png/);
-  assert.match(okChips[2].textContent ?? '', /@视频1.*运镜参考\.mp4/);
-  assert.equal(document.querySelector('[data-submission-state]').getAttribute('aria-disabled'), 'false');
+  assert.equal(document.querySelector('.wf-prompt-editor-container')?.hasAttribute('data-template-state'), false);
+  assert.equal(document.querySelector('[data-submission-state]')?.getAttribute('aria-disabled'), 'false');
+  const tokens1 = [...editor.querySelectorAll('.wf-prompt-token')];
+  assert.equal(tokens1.length, 2);
+  assert.ok(tokens1.every((el) => el.getAttribute('data-token-kind') === 'slot-ref'));
+  assert.ok(tokens1.every((el) => el.querySelector('.wf-prompt-token__label')?.textContent === '图片 1'));
+  assert.ok(tokens1.every((el) => el.querySelector('img.wf-prompt-token__thumb')?.getAttribute('src') === imgA.url));
+  assert.match(editor.textContent ?? '', /@Image2/);
+  assert.equal(latestPrompt, userPrompt);
 
-  // 3. Unfilled 【运镜动作】 & missing @视频1 -> error banner + disabled Generate + clicking 【运镜动作】 selects range
-  await renderPanel({ prompt: '主角 @图片1 完成【运镜动作】，参考 @视频1。', images: [imgA], videos: [] });
-  assert.ok(document.querySelector('[data-testid="wf-prompt-template-errors"]'));
-  const phBtn = document.querySelector('[data-testid="wf-prompt-placeholder-chip"]');
-  assert.ok(phBtn);
-  assert.equal(document.querySelector('[data-submission-state]').getAttribute('aria-disabled'), 'true');
-  assert.match(document.querySelector('[data-submission-state]').getAttribute('title') ?? '', /【运镜动作】/);
+  // 2. Connect 2nd image -> @Image2 dynamically promotes to thumb pill 图片 2
+  await renderPanel({ prompt: userPrompt, images: [imgA, imgB] });
+  const tokens2 = [...editor.querySelectorAll('.wf-prompt-token')];
+  assert.equal(tokens2.length, 5);
+  assert.deepEqual(
+    tokens2.map((el) => el.querySelector('.wf-prompt-token__label')?.textContent),
+    ['图片 1', '图片 2', '图片 1', '图片 2', '图片 2'],
+  );
+  assert.equal(tokens2[1].querySelector('img')?.getAttribute('src'), imgB.url);
 
-  await act(async () => {
-    phBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  // 3. Swap order -> thumbnails update live
+  await renderPanel({ prompt: userPrompt, images: [imgB, imgA] });
+  const tokensSwapped = [...editor.querySelectorAll('.wf-prompt-token')];
+  assert.equal(tokensSwapped[0].querySelector('img')?.getAttribute('src'), imgB.url);
+  assert.equal(tokensSwapped[1].querySelector('img')?.getAttribute('src'), imgA.url);
+
+  // 4. Disconnect 2nd image -> @Image2 reverts cleanly to plain text
+  await renderPanel({ prompt: userPrompt, images: [imgA] });
+  const tokensAfterDisconnect = [...editor.querySelectorAll('.wf-prompt-token')];
+  assert.equal(tokensAfterDisconnect.length, 2);
+  assert.match(editor.textContent ?? '', /@Image2/);
+
+  // 5. Multi-modality (@Video1 / @音频1 / @素材1) render matching pills
+  await renderPanel({
+    prompt: '参考 @素材1，动作 @Video1，配音 @音频1，保留【分节标题】与 @Image9。',
+    images: [imgA],
+    videos: [vidA],
+    audios: [audA],
   });
-  const selected = window.getSelection()?.toString();
-  assert.equal(selected, '【运镜动作】');
+  const mixTokens = [...editor.querySelectorAll('.wf-prompt-token')];
+  assert.deepEqual(
+    mixTokens.map((el) => el.querySelector('.wf-prompt-token__label')?.textContent),
+    ['图片 1', '视频 2', '音频 3'],
+  );
+  assert.match(editor.textContent ?? '', /【分节标题】/);
+  assert.match(editor.textContent ?? '', /@Image9/);
+  assert.equal(document.querySelector('[data-submission-state]')?.getAttribute('aria-disabled'), 'false');
 
-  // 4. Clicking placeholder chip after an atomic @ref[...] token pill still selects exact 【...】 text
-  await renderPanel({ prompt: '看 @ref[img1:0:主图人物.png] 完成【特写镜头】', images: [imgA] });
-  const mixedPhBtn = document.querySelector('[data-testid="wf-prompt-placeholder-chip"]');
-  assert.ok(mixedPhBtn);
-  await act(async () => {
-    mixedPhBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  });
-  assert.equal(window.getSelection()?.toString(), '【特写镜头】');
-
-  // 5. Repeated @图片1 renders only one deduplicated chip
-  await renderPanel({ prompt: '@图片1 开场，结尾再出现 @图片1。', images: [imgA] });
-  const dedupedOkChips = [...document.querySelectorAll('[data-testid="wf-prompt-template-chip"][data-template-status="ok"]')];
-  assert.equal(dedupedOkChips.length, 1);
-
-  // 6. Out-of-order (@图片2 before @图片1) shows non-blocking warning while keeping Generate enabled
-  await renderPanel({ prompt: '先看 @图片2，再看 @图片1。', images: [imgA, imgB] });
-  const warnBanner = document.querySelector('[data-testid="wf-prompt-template-warnings"]');
-  assert.ok(warnBanner);
-  assert.match(warnBanner.textContent ?? '', /@图片2 → @图片1/);
-  assert.equal(document.querySelector('[data-testid="wf-prompt-template-errors"]'), null);
-  assert.equal(document.querySelector('[data-submission-state]').getAttribute('aria-disabled'), 'false');
-
-  // 7. CSS defines semantic [data-template-state="error"|"warning"] rules in components.css
+  // 6. Legacy noisy template strip CSS rules removed
   const css = readFileSync(resolve(root, 'src/canvas/theme/components.css'), 'utf8');
-  assert.match(css, /\.wf-prompt-editor-container\[data-template-state="error"\]/);
-  assert.match(css, /\.wf-prompt-editor-container\[data-template-state="warning"\]/);
+  assert.doesNotMatch(css, /\.wf-prompt-template-strip\b/);
+  assert.doesNotMatch(css, /\[data-template-state=/);
 });

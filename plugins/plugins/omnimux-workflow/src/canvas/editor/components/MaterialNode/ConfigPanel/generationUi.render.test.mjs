@@ -54,12 +54,13 @@ test('retired image line shows a reselect action only until a valid choice is sa
   const params = { model: 'test-model', operation: 'plain', routing: { allowedGroups: ['retired'] } };
   const material = { selectedTool: 'text-to-image', params, prompt: 'Preserved draft' };
   const blocked = render(node('image', material), catalog);
-  assert.match(blocked, /原线路已下线，请重选/);
-  assert.match(blocked, /data-testid="wf-channel-fallback-action">重选线路<\/button>/);
+  assert.doesNotMatch(blocked, /wf-channel-fallback-banner/);
+  assert.match(blocked, /title="原线路已下线，请重选"/);
   assert.match(blocked, /aria-disabled="true" class="wf-generate-btn__send"/);
   assert.match(blocked, /Preserved draft/);
   const chosen = render(node('image', { ...material, params: { ...params, routing: { allowedGroups: ['available'] } } }), catalog);
   assert.doesNotMatch(chosen, /wf-channel-fallback-banner/);
+  assert.doesNotMatch(chosen, /aria-disabled="true"/);
 });
 
 test('H3 keeps its editor available, names the missing well, and blocks another click while busy', () => {

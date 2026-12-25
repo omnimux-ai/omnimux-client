@@ -7,6 +7,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Maximize2, RefreshCw, Search, Wand2, X } from 'lucide-react';
 import { CustomModal } from '../../../ui/CustomModal.tsx';
+import { canvasNoticeService } from '../../notices/canvasNoticeService.ts';
+import '../../notices/fallbackNoticeHost.tsx';
 import { getLocale, useT } from '../../../i18n';
 import type { NodeStyleRef } from '../../../../shared/graph/styleContext.ts';
 import {
@@ -101,7 +103,6 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
 
   const [recentItems, setRecentItems] = useState<StyleLibraryItem[]>([]);
   const [savingIds, setSavingIds] = useState<Set<string>>(() => new Set());
-  const [saveFeedbackError, setSaveFeedbackError] = useState<string | null>(null);
   const [brokenCovers, setBrokenCovers] = useState<Set<string>>(() => new Set());
   const [detailItem, setDetailItem] = useState<StyleLibraryItem | null>(null);
   const [selectingId, setSelectingId] = useState<string | null>(null);
@@ -126,7 +127,6 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
     if (!open) {
       setPackMenuOpen(false);
       setDetailItem(null);
-      setSaveFeedbackError(null);
       return;
     }
     setTab('official');
@@ -291,12 +291,18 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
     if (selectingId) return;
     setSelectingId(item.id);
     try {
-      setSaveFeedbackError(null);
       const promptText = item.source === 'cloud'
         ? await client.readOfficialStylePrompt(item)
         : await resolvePromptText(item);
       if (promptText === null) {
-        setSaveFeedbackError(t('styleLib.applyFailed'));
+        const message = t('styleLib.applyFailed');
+        canvasNoticeService.publish({
+          kind: 'toast',
+          level: 'error',
+          message,
+          ttlMs: 4000,
+          dedupeKey: `toast:error:${message}`,
+        });
         return;
       }
       const ref = toNodeStyleRef(item, promptText);
@@ -324,7 +330,6 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
     event?.stopPropagation();
     const key = cloudStyleKey(item);
     if (item.source !== 'cloud' || item.canSave === false || savedCloudIds.has(key) || savingIds.has(key)) return;
-    setSaveFeedbackError(null);
     setSavingIds((prev) => new Set([...prev, key]));
     const res = await client.saveCloudStyleToLocal(item);
     setSavingIds((prev) => {
@@ -333,7 +338,14 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
       return next;
     });
     if (!res.ok) {
-      setSaveFeedbackError(t('styleLib.saveFailed'));
+      const message = t('styleLib.saveFailed');
+      canvasNoticeService.publish({
+        kind: 'toast',
+        level: 'error',
+        message,
+        ttlMs: 4000,
+        dedupeKey: `toast:error:${message}`,
+      });
       return;
     }
     await refreshMyStyles(tab === 'my' && debouncedQuery ? debouncedQuery : undefined);
@@ -514,20 +526,6 @@ export const StyleLibraryModal: React.FC<StyleLibraryModalProps> = ({
             </div>
           </div>
         </div>
-
-        {saveFeedbackError ? (
-          <div className="wf-style-alert" role="alert" data-testid="wf-style-save-error">
-            <span>{saveFeedbackError}</span>
-            <button
-              type="button"
-              className="wf-style-alert__close"
-              aria-label={t('styleLib.close')}
-              onClick={() => setSaveFeedbackError(null)}
-            >
-              <X size={12} aria-hidden="true" />
-            </button>
-          </div>
-        ) : null}
 
         <div className="wf-style-scroll">
           {activeError ? (

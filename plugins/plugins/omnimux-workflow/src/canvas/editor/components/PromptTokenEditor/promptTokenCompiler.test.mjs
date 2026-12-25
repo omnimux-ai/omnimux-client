@@ -163,3 +163,23 @@ test('6. calculatePromptVisualLength：按展示标签计数与实时 slotIndex 
   });
   assert.equal(reorderedStats.visualLength, 4 + '图片 3'.length + 4);
 });
+
+test('7. Issue #1192: matchSlottedRefs parses @Image1/@Video1/@音频1 into slot-ref pills, keeps unmatched @Image2 verbatim and round-trips losslessly', () => {
+  const currentRefs = [
+    { raw: '@ref[n1:0:scene.png]', nodeId: 'n1', slotIndex: 0, label: 'scene.png', materialType: 'image', mediaUrl: 'https://example.test/s.png' },
+    { raw: '@ref[v1:1:cam.mp4]', nodeId: 'v1', slotIndex: 1, label: 'cam.mp4', materialType: 'video', mediaUrl: 'https://example.test/c.mp4' },
+  ];
+  const md = '以 @Image1 与 @Image2 为参考，跟随 @Video1 和 @音频1。';
+  const segments = parseMarkdownToTokenSegments(md, undefined, currentRefs, {
+    slottedReferences: currentRefs,
+    matchSlottedRefs: true,
+  });
+  assert.equal(serializeSegmentsToMarkdown(segments), md);
+  const tokens = segments.filter((s) => s.type === 'token');
+  assert.equal(tokens.length, 2);
+  assert.equal(tokens[0].tokenKind, 'slot-ref');
+  assert.equal(tokens[0].token.nodeId, 'n1');
+  assert.equal(tokens[1].tokenKind, 'slot-ref');
+  assert.equal(tokens[1].token.nodeId, 'v1');
+  assert.equal(tokens[1].token.slotIndex, 1);
+});

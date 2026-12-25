@@ -27,11 +27,13 @@ import {
   formatPromptTokenDisplayLabel,
   formatPromptTokenTitle,
   measurePromptDisplayLength,
+  parseSlottedMediaRefs,
   type PromptRefLocale,
   type PromptRefResolveEntry,
 } from '../../../../shared/graph/promptRefFormat.ts';
 import {
   parseMarkdownToTokenSegments,
+  type PromptTokenKind,
 } from './promptTokenCompiler.ts';
 import MentionPopover from './MentionPopover.tsx';
 import { sanitizePromptRefLabel, type ReferenceCandidate } from './referenceCandidates.ts';
@@ -51,7 +53,6 @@ export interface PromptTokenEditorProps {
   isExpanded?: boolean;
   disabled?: boolean;
   className?: string;
-  templateState?: 'valid' | 'warning' | 'error';
   slotState?: NodeSlotEngineState;
   currentReferences?: ReferenceCandidate[];
   canvasReferences?: ReferenceCandidate[];
@@ -174,6 +175,93 @@ function resolveDomPositionForMarkdownOffset(container: HTMLElement, targetOffse
   return walk(container) ?? { node: container, offset: container.childNodes.length };
 }
 
+/** Inverse of resolveDomPositionForMarkdownOffset: compute serialized markdown offset for a DOM boundary point. */
+function getMarkdownOffsetForDomPoint(container: HTMLElement, targetNode: Node, targetOffset: number): number {
+  let cursor = 0;
+
+  const walk = (parent: HTMLElement): number | null => {
+    const nodes = parent.childNodes;
+    if (parent === targetNode && targetOffset === 0) return cursor;
+    for (let i = 0; i < nodes.length; i += 1) {
+      if (parent === targetNode && i === targetOffset) return cursor;
+      const node = nodes[i];
+      if (!node) continue;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const len = node.nodeValue?.length ?? 0;
+        if (node === targetNode) {
+          return cursor + Math.max(0, Math.min(targetOffset, len));
+        }
+        cursor += len;
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        const el = node as HTMLElement;
+        if (el.classList.contains('wf-prompt-token')) {
+          const raw = el.getAttribute('data-raw')
+            || `@ref[${el.getAttribute('data-node-id') ?? ''}:${el.getAttribute('data-slot-index') ?? '0'}:${sanitizePromptRefLabel(el.getAttribute('data-label') ?? '')}]`;
+          if (el.contains(targetNode)) return cursor + raw.length;
+          cursor += raw.length;
+        } else if (el.tagName === 'BR') {
+          cursor += 1;
+        } else if (BLOCK_TAGS.has(el.tagName)) {
+          if (i > 0) cursor += 1;
+          if (!isSentinelBrBlock(el)) {
+            const found = walk(el);
+            if (found !== null) return found;
+          } else if (el.contains(targetNode)) {
+            return cursor;
+          }
+        } else {
+          const found = walk(el);
+          if (found !== null) return found;
+        }
+      }
+    }
+    if (parent === targetNode && targetOffset >= nodes.length) return cursor;
+    return null;
+  };
+
+  return walk(container) ?? cursor;
+}
+
+function captureMarkdownSelection(editor: HTMLElement): { start: number; end: number } | null {
+  if (typeof window === 'undefined' || !window.getSelection) return null;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!editor.contains(range.startContainer) || !editor.contains(range.endContainer)) return null;
+  const a = getMarkdownOffsetForDomPoint(editor, range.startContainer, range.startOffset);
+  const b = getMarkdownOffsetForDomPoint(editor, range.endContainer, range.endOffset);
+  return { start: Math.min(a, b), end: Math.max(a, b) };
+}
+
+function restoreMarkdownSelection(editor: HTMLElement, offsets: { start: number; end: number } | null): Range | null {
+  if (!offsets || typeof window === 'undefined' || !window.getSelection) return null;
+  const sel = window.getSelection();
+  if (!sel) return null;
+  const startPoint = resolveDomPositionForMarkdownOffset(editor, offsets.start);
+  const endPoint = resolveDomPositionForMarkdownOffset(editor, offsets.end);
+  const range = document.createRange();
+  range.setStart(startPoint.node, startPoint.offset);
+  range.setEnd(endPoint.node, endPoint.offset);
+  sel.removeAllRanges();
+  sel.addRange(range);
+  return range;
+}
+
+function computeTokenStructureSignature(
+  segments: ReturnType<typeof parseMarkdownToTokenSegments>,
+): string {
+  return segments
+    .filter((seg): seg is Extract<(typeof segments)[number], { type: 'token' }> => seg.type === 'token')
+    .map((seg) => `${seg.tokenKind ?? 'node-ref'}:${seg.raw}:${seg.token.nodeId}`)
+    .join('|');
+}
+
+function readDomTokenStructureSignature(editor: HTMLElement): string {
+  return [...editor.querySelectorAll<HTMLElement>('.wf-prompt-token')]
+    .map((el) => `${el.getAttribute('data-token-kind') ?? 'node-ref'}:${el.getAttribute('data-raw') ?? ''}:${el.getAttribute('data-node-id') ?? ''}`)
+    .join('|');
+}
+
 /** 根据素材类型创建对应的 24x24 矢量图标 SVG。 */
 function createMaterialIconSvg(materialType: MaterialType | string): SVGSVGElement {
   const icon = document.createElementNS(SVG_NS, 'svg');
@@ -255,12 +343,14 @@ function createTokenSpan(
   token: PromptReferenceToken,
   raw: string,
   locale: PromptRefLocale = 'zh',
+  tokenKind: PromptTokenKind = 'node-ref',
 ): HTMLElement {
   const displayLabel = formatPromptTokenDisplayLabel(token, locale);
   const titleText = formatPromptTokenTitle(token, locale);
   const span = document.createElement('span');
   span.className = 'wf-prompt-token nodrag';
   span.setAttribute('contenteditable', 'false');
+  span.setAttribute('data-token-kind', tokenKind);
   span.setAttribute('data-raw', raw);
   span.setAttribute('data-node-id', token.nodeId);
   span.setAttribute('data-slot-index', String(token.slotIndex));
@@ -344,7 +434,6 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
       isExpanded = false,
       disabled = false,
       className = '',
-      templateState,
       slotState,
       currentReferences = EMPTY_REFS,
       canvasReferences = EMPTY_REFS,
@@ -401,8 +490,12 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
 
     // 按当前展示格式（图片 N / 视频 N / 音频 N）计算可视字符数，确保与模型侧口径一致
     const visualLength = useMemo(
-      () => measurePromptDisplayLength(value, { references: resolveEntries, locale }),
-      [value, resolveEntries, locale],
+      () => measurePromptDisplayLength(value, {
+        references: resolveEntries,
+        slottedReferences: currentReferences,
+        locale,
+      }),
+      [value, resolveEntries, currentReferences, locale],
     );
 
     // 展示计数与超限态：外部闸门计数优先，保证与生成阻断口径一致
@@ -460,7 +553,10 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
         editor.innerHTML = '';
 
         const { slotState: state, currentReferences: currRefs, canvasReferences: canvasRefs } = metaRef.current;
-        const segments = parseMarkdownToTokenSegments(md, state, [...currRefs, ...canvasRefs]);
+        const segments = parseMarkdownToTokenSegments(md, state, [...currRefs, ...canvasRefs], {
+          slottedReferences: currRefs,
+          matchSlottedRefs: true,
+        });
         for (const seg of segments) {
           if (seg.type === 'text') {
             const lines = seg.text.split('\n');
@@ -473,7 +569,7 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
               }
             });
           } else {
-            const tokenSpan = createTokenSpan(seg.token, seg.raw, locale);
+            const tokenSpan = createTokenSpan(seg.token, seg.raw, locale, seg.tokenKind ?? 'node-ref');
             editor.appendChild(tokenSpan);
           }
         }
@@ -482,14 +578,49 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
       [locale],
     );
 
-    // Refresh atomic token label, slot ordinal and media; retain text nodes and selection.
-    const syncTokenMedia = useCallback(() => {
-      if (!editorRef.current || composingRef.current) return;
+    // Refresh atomic token label, slot ordinal and media; promote/demote slotted tokens when structure changes.
+    const syncTokenMedia = useCallback((options?: { allowWhenFocused?: boolean }) => {
+      const editor = editorRef.current;
+      if (!editor || composingRef.current) return;
       const { slotState: state, currentReferences: currRefs, canvasReferences: canvasRefs } = metaRef.current;
       const refs = [...currRefs, ...canvasRefs];
-      for (const span of editorRef.current.querySelectorAll<HTMLElement>('.wf-prompt-token')) {
+      const currentMd = domToMarkdown(editor);
+      const expectedSegments = parseMarkdownToTokenSegments(currentMd, state, refs, {
+        slottedReferences: currRefs,
+        matchSlottedRefs: true,
+      });
+      const expectedSig = computeTokenStructureSignature(expectedSegments);
+      const domSig = readDomTokenStructureSignature(editor);
+
+      if (expectedSig !== domSig) {
+        const isFocused = typeof document !== 'undefined' && document.activeElement === editor;
+        const sel = typeof window !== 'undefined' && window.getSelection ? window.getSelection() : null;
+        const inActiveAtQuery = isFocused && (mentionOpen || Boolean(resolveAtQueryAtSelection(editor, sel)));
+        if (!isFocused || (options?.allowWhenFocused && !inActiveAtQuery)) {
+          const savedOffsets = isFocused ? captureMarkdownSelection(editor) : null;
+          syncMarkdownToDom(currentMd);
+          if (isFocused && savedOffsets) {
+            const restored = restoreMarkdownSelection(editor, savedOffsets);
+            if (restored) caretRangeRef.current = restored.cloneRange();
+          }
+          return;
+        }
+      }
+
+      const tokenSpans = [...editor.querySelectorAll<HTMLElement>('.wf-prompt-token')];
+      const tokenSegs = expectedSegments.filter(
+        (seg): seg is Extract<(typeof expectedSegments)[number], { type: 'token' }> => seg.type === 'token',
+      );
+      for (let i = 0; i < tokenSpans.length; i += 1) {
+        const span = tokenSpans[i]!;
+        const matchedSeg = tokenSegs[i];
         const raw = span.getAttribute('data-raw') ?? '';
-        const segment = parseMarkdownToTokenSegments(raw, state, refs)[0];
+        const segment = matchedSeg && matchedSeg.raw === raw
+          ? matchedSeg
+          : parseMarkdownToTokenSegments(raw, state, refs, {
+              slottedReferences: currRefs,
+              matchSlottedRefs: true,
+            })[0];
         if (segment?.type !== 'token') continue;
         const token = segment.token;
         const displayLabel = formatPromptTokenDisplayLabel(token, locale);
@@ -499,6 +630,7 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
           labelEl.textContent = displayLabel;
         }
         if (span.title !== titleText) span.title = titleText;
+        span.setAttribute('data-token-kind', segment.tokenKind ?? 'node-ref');
         span.setAttribute('data-slot-index', String(token.slotIndex));
         span.setAttribute('data-display-label', displayLabel);
         const prevMaterialType = span.getAttribute('data-material-type');
@@ -520,9 +652,11 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
         }
         span.setAttribute('data-material-type', token.materialType);
       }
-    }, [locale]);
+    }, [locale, mentionOpen, syncMarkdownToDom]);
 
-    useEffect(syncTokenMedia, [syncTokenMedia, slotState, currentReferences, canvasReferences, locale]);
+    useEffect(() => {
+      syncTokenMedia({ allowWhenFocused: true });
+    }, [syncTokenMedia, slotState, currentReferences, canvasReferences, locale]);
 
     // 仅当外部受控 value 实质发生变化且与当前编辑器内容不一致时才重建 DOM，绝不在本地输入期间重置光标
     useEffect(() => {
@@ -594,12 +728,30 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
             setMentionOpen(true);
             return;
           }
+          setMentionOpen(false);
+          // Promote closed slotted refs (e.g. after typing space/punctuation/newline past @Image1) without disrupting typing.
+          const { slotState: state, currentReferences: currRefs, canvasReferences: canvasRefs } = metaRef.current;
+          if (currRefs.length > 0 && parseSlottedMediaRefs(md).length > 0) {
+            const expectedSegments = parseMarkdownToTokenSegments(md, state, [...currRefs, ...canvasRefs], {
+              slottedReferences: currRefs,
+              matchSlottedRefs: true,
+            });
+            if (computeTokenStructureSignature(expectedSegments) !== readDomTokenStructureSignature(editor)) {
+              const savedOffsets = captureMarkdownSelection(editor);
+              syncMarkdownToDom(md);
+              if (savedOffsets) {
+                const restored = restoreMarkdownSelection(editor, savedOffsets);
+                if (restored) caretRangeRef.current = restored.cloneRange();
+              }
+            }
+          }
+          return;
         }
       }
       setMentionOpen(false);
-    }, [disabled, onChange]);
+    }, [disabled, onChange, syncMarkdownToDom]);
 
-    // 粘贴纯文本清洗：防止从网页/富文本编辑器带入嵌套 span 与样式
+    // 粘贴纯文本清洗与常见 `@` 素材引用即时适配（匹配即显示缩略图胶囊，不匹配保留原文）
     const handlePaste = useCallback(
       (e: React.ClipboardEvent<HTMLDivElement>) => {
         if (disabled) {
@@ -617,20 +769,34 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
           return;
         }
         range.deleteContents();
-        const lines = plain.replace(/\r\n?/g, '\n').split('\n');
+        const normalizedPlain = plain.replace(/\r\n?/g, '\n');
+        const { slotState: state, currentReferences: currRefs, canvasReferences: canvasRefs } = metaRef.current;
+        const segments = parseMarkdownToTokenSegments(normalizedPlain, state, [...currRefs, ...canvasRefs], {
+          slottedReferences: currRefs,
+          matchSlottedRefs: true,
+        });
         const frag = document.createDocumentFragment();
         let lastInserted: Node | null = null;
-        for (let idx = 0; idx < lines.length; idx++) {
-          const line = lines[idx] ?? '';
-          if (idx > 0) {
-            const br = document.createElement('br');
-            frag.appendChild(br);
-            lastInserted = br;
-          }
-          if (line.length > 0) {
-            const tn = document.createTextNode(line);
-            frag.appendChild(tn);
-            lastInserted = tn;
+        for (const seg of segments) {
+          if (seg.type === 'text') {
+            const lines = seg.text.split('\n');
+            for (let idx = 0; idx < lines.length; idx++) {
+              const line = lines[idx] ?? '';
+              if (idx > 0) {
+                const br = document.createElement('br');
+                frag.appendChild(br);
+                lastInserted = br;
+              }
+              if (line.length > 0) {
+                const tn = document.createTextNode(line);
+                frag.appendChild(tn);
+                lastInserted = tn;
+              }
+            }
+          } else {
+            const tokenSpan = createTokenSpan(seg.token, seg.raw, locale, seg.tokenKind ?? 'node-ref');
+            frag.appendChild(tokenSpan);
+            lastInserted = tokenSpan;
           }
         }
         range.insertNode(frag);
@@ -648,7 +814,7 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
         }
         handleInput();
       },
-      [disabled, handleInput],
+      [disabled, handleInput, locale],
     );
 
     // 插入 Token 纯实现
@@ -841,7 +1007,6 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
       <div
         ref={containerRef}
         className="wf-prompt-editor-container"
-        data-template-state={templateState}
       >
         <div
           ref={editorRef}
@@ -860,10 +1025,16 @@ export const PromptTokenEditor = forwardRef<PromptTokenEditorRef, PromptTokenEdi
             }
           }}
           onCompositionStart={() => { composingRef.current = true; setMentionOpen(false); }}
-          onCompositionEnd={() => { composingRef.current = false; handleInput(); syncTokenMedia(); }}
+          onCompositionEnd={() => { composingRef.current = false; handleInput(); syncTokenMedia({ allowWhenFocused: true }); }}
           onBlur={() => {
             const selection = window.getSelection();
             if (selection?.rangeCount && editorRef.current?.contains(selection.anchorNode)) caretRangeRef.current = selection.getRangeAt(0).cloneRange();
+            // Promote any trailing `@Image1` / `@图片1` once the user leaves the field.
+            queueMicrotask(() => {
+              if (!editorRef.current || composingRef.current) return;
+              if (typeof document !== 'undefined' && document.activeElement === editorRef.current) return;
+              syncTokenMedia();
+            });
           }}
           onKeyDown={handleKeyDown}
           role="textbox"
