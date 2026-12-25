@@ -69,5 +69,5 @@
 - 性质：`TaskActionDock` 必须回退读取 `startedAt` 并渲染 `3m` 相对时长；失败重名创建工具卡不得跳转已有 Bot/群；`omnimux_bot_recall` 完成态必须展示 `resultText`；弹窗错误必须以 `role="alert"` 内联常驻。
 - 属性用例：`plugins/plugins/omnimux-bots/src/client/bots-ui-wave-a.e2e.test.js`
 - 撤回后失败：临时将 `TaskHeaderBar.jsx` 中 `task.updatedAt ?? task.startedAt ?? task.createdAt` 撤回为 `task.updatedAt ?? task.createdAt`，执行 `node --test --test-name-pattern "TaskActionDock shows startedAt" plugins/plugins/omnimux-bots/src/client/bots-ui-wave-a.e2e.test.js` 退出码 1（`ROLLBACK_EXIT=1`，`AssertionError [ERR_ASSERTION]: actual: '', expected: /3m/`）。
-- 恢复后通过：恢复 `startedAt` 回退后重跑同一命令退出码 0（`RESTORE_EXIT=0`），同时 `plugins/plugins/omnimux-bots/src/client/BotToolViews.test.js` 与 `bots-ui-wave-a.e2e.test.js` 共 10/10 通过（1.6s），`omnimux-bots` 全量 845/845 通过（0 失败 / 0 跳过）。
+- 恢复后通过：恢复 `startedAt` 回退后重跑同一命令退出码 0（`RESTORE_EXIT=0`），评审修复后 `plugins/plugins/omnimux-bots/src/client/BotToolViews.test.js`、`bots-ui-wave-a.e2e.test.js` 及 `omnimux-bots` 全量单测 846/846 通过（0 失败 / 0 跳过）。
 - 覆盖边界：JSDOM 环境不执行真实 CSS 像素合成与 Electron `<Drawer>` 层叠光栅化，暗色对比度、32px 选择器视觉对齐及 `.omx-mem-move-menu` 在窄屏抽屉之上的最终像素表现待 Dev 同步后目视复核。

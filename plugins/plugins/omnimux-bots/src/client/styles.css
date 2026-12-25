@@ -837,6 +837,13 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
   overflow-wrap: anywhere;
 }
 
+.omx-confirm-message {
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-secondary);
+}
+
 .omx-report-body {
   display: grid;
   gap: 10px;
@@ -3074,6 +3081,12 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
 
 .omx-perm-item[data-selected='true'] {
   background: var(--omnimux-accent-container);
+  color: var(--omnimux-accent-on-container);
+}
+
+.omx-perm-item[data-selected='true'] .omx-perm-item-name,
+.omx-perm-item[data-selected='true'] .omx-perm-item-desc,
+.omx-perm-item[data-selected='true'] .omx-perm-icon {
   color: var(--omnimux-accent-on-container);
 }
 

@@ -29,8 +29,8 @@ async function compileWaveABundle() {
         export { GroupChatView, RoomTranscriptViews } from './GroupChatView.jsx'
         export { GroupReplyPicker } from './GroupReplyPicker.jsx'
         export { PermissionPicker } from './PermissionPicker.jsx'
-        export { TaskActionDock, formatRelativeAge } from './TaskHeaderBar.jsx'
-        export { TaskReportModal, SectionFormModal } from './commands.jsx'
+        export { TaskHeaderBar, TaskActionDock, formatRelativeAge } from './TaskHeaderBar.jsx'
+        export { TaskReportModal, SectionFormModal, DeleteBotConfirmModal, DeleteGroupConfirmModal } from './commands.jsx'
         export { zh, en } from './locales.js'
       `,
       resolveDir: here,
@@ -238,9 +238,22 @@ test('Wave A: TaskActionDock shows startedAt age, sends follow-up on Enter, rele
   assert.equal(h.container.querySelector('.omx-reject-editor'), null)
   assert.equal(h.dom.window.document.activeElement, rejectBtn)
 
-  // Open Worker Dock popover -> startedAt renders 3m
+  // Escape inside reject editor while Worker Dock is open cancels rejection without closing Worker Dock
   await h.act(async () => { h.container.querySelector('.omx-worker-dock-pill').click() })
   await h.flush()
+  const rejectBtn2 = [...h.container.querySelectorAll('button')].find(b => b.textContent.trim() === '驳回')
+  await h.act(async () => { rejectBtn2.click() })
+  const chip = h.container.querySelector('.omx-reject-chip')
+  assert.ok(chip)
+  await h.act(async () => {
+    chip.focus()
+    chip.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  })
+  await h.flush()
+  assert.equal(h.container.querySelector('.omx-reject-editor'), null)
+  assert.ok(h.dom.window.document.body.querySelector('.omx-worker-dock-popover'), 'Escape in reject editor must not close Worker Dock')
+
+  // Open Worker Dock popover -> startedAt renders 3m
   const pop = h.dom.window.document.body.querySelector('.omx-worker-dock-popover')
   assert.ok(pop)
   assert.match(pop.querySelector('.omx-worker-age')?.textContent ?? '', /3m/)
@@ -269,6 +282,59 @@ test('Wave A: TaskActionDock shows startedAt age, sends follow-up on Enter, rele
   await h.flush()
   assert.deepEqual(stopped, ['t1'])
   assert.equal(h.dom.window.document.body.querySelector('.omx-worker-dock-popover'), null)
+})
+
+test('Wave A: TaskHeaderBar Stop Task and Cancel Work run cleanly without undefined hold refs', async t => {
+  const h = mountDom(t)
+  const called = []
+  const snap = {
+    readOnly: false,
+    bots: [{
+      id: 'b1',
+      name: '主编',
+      sessionId: 's1',
+      segments: [],
+      tasks: [{ id: 't1', title: '任务一', status: 'running', sessionId: 'st1', segments: [], origin: 'task', startedAt: Date.now() - 5000 }],
+    }],
+    tasks: [{ id: 't1', botId: 'b1', title: '任务一', status: 'running', sessionId: 'st1', segments: [], origin: 'task', startedAt: Date.now() - 5000 }],
+    works: [{ workId: 'w1', ref: 'W1', fromBotId: 'b1', toBotId: 'b2', status: 'running', sessionId: 'sw1', startedAt: Date.now() - 5000 }],
+    recentStoppedWorks: [],
+    pausedWorks: [],
+    approvals: [],
+    rooms: [],
+    sections: [],
+  }
+  const client = {
+    subscribe: () => () => {},
+    getSnapshot: () => snap,
+    stopTask: async id => { called.push(`stop:${id}`); return { ok: true } },
+    cancelWork: async id => { called.push(`cancel:${id}`); return { ok: true } },
+  }
+  await h.act(async () => {
+    h.root.render(h.React.createElement(h.mod.TaskHeaderBar, {
+      t: h.t,
+      sessionId: 's1',
+      useBots: sel => sel(snap),
+      useSessionStatus: sel => sel(new Map()),
+      botsClient: client,
+      openSession: () => {},
+    }))
+  })
+  await h.flush()
+  await h.act(async () => { h.container.querySelector('.omx-task-pill').click() })
+  await h.flush()
+  const pop = h.dom.window.document.body.querySelector('.omx-task-popover')
+  assert.ok(pop)
+  const cancelBtn = [...pop.querySelectorAll('button')].find(b => b.textContent.trim() === '取消工单')
+  const stopBtn = [...pop.querySelectorAll('button')].find(b => b.textContent.trim() === '停止任务')
+  assert.ok(cancelBtn)
+  assert.ok(stopBtn)
+  await h.act(async () => { cancelBtn.click() })
+  await h.flush()
+  await h.act(async () => { stopBtn.click() })
+  await h.flush()
+  assert.deepEqual(called, ['cancel:w1', 'stop:t1'])
+  assert.equal(h.container.querySelector('.omx-task-error'), null)
 })
 
 test('Wave A: GroupReplyPicker splits admin default vs everyone broadcast in admin reply mode', async t => {
@@ -379,6 +445,38 @@ test('Wave A: GroupChatView opens at scroll bottom on initial room load and hide
   await h.act(async () => { resolveRows({ rows, hasMore: false }) })
   await h.flush()
   assert.equal(scrollEl.scrollTop, 2000, 'initial room load must auto-scroll to latest message even when starting at scrollTop 0')
+
+  // Switching from populated r1 -> async-loaded r2 must also scroll r2 to bottom (no stale-rows latch)
+  let resolveR2Rows
+  const twoRoomSnap = {
+    ...snapshot,
+    activeRoomId: 'r2',
+    rooms: [
+      room,
+      { id: 'r2', name: '第二群', members: ['b1'], mode: 'everyone' },
+    ],
+  }
+  const r2Client = {
+    ...client,
+    getSnapshot: () => twoRoomSnap,
+    readRoomRows: () => new Promise(resolve => { resolveR2Rows = resolve }),
+  }
+  await h.act(async () => {
+    h.root.render(h.React.createElement(h.mod.GroupChatView, {
+      t: h.t,
+      useBots: sel => sel(twoRoomSnap),
+      botsClient: r2Client,
+      readCatalogs: r2Client.readCatalogs,
+      openSession: () => {},
+    }))
+  })
+  await h.flush()
+  scrollEl.scrollTop = 0
+  await h.act(async () => {
+    resolveR2Rows({ rows: rows.map(r => ({ ...r, text: `二群消息 ${r.seq}` })), hasMore: false })
+  })
+  await h.flush()
+  assert.equal(scrollEl.scrollTop, 2000, 'switching rooms must auto-scroll newly loaded room to latest message')
 
   // Native host scroll mode suppresses duplicate header Stop all button
   const nativeSnap = {
@@ -491,4 +589,41 @@ test('Wave A: ModalInlineError persists inside modals and TaskReportModal keeps 
   await h.flush()
   const inlineErr = h.dom.window.document.body.querySelector('.omx-modal-inline-error[role="alert"]')
   assert.ok(inlineErr, 'SectionFormModal must display persistent inline error alert')
+
+  // DeleteBotConfirmModal and DeleteGroupConfirmModal must show message AND persistent inline error on failure
+  await h.act(async () => {
+    h.root.render(h.React.createElement(h.mod.DeleteBotConfirmModal, {
+      open: true,
+      bot: { id: 'b1', name: '测试 Bot', private: false },
+      run: async () => { throw Object.assign(new Error('forbidden'), { code: 'forbidden' }) },
+      t: h.t,
+      onClose: () => {},
+      onDeleted: () => {},
+    }))
+  })
+  await h.flush()
+  assert.ok(h.dom.window.document.body.querySelector('.omx-confirm-message'))
+  const delBotBtn = [...h.dom.window.document.body.querySelectorAll('button')].find(b => b.textContent.trim() === '删除 Bot')
+  assert.ok(delBotBtn)
+  await h.act(async () => { delBotBtn.click() })
+  await h.flush()
+  assert.ok(h.dom.window.document.body.querySelector('.omx-modal-inline-error[role="alert"]'), 'DeleteBotConfirmModal must render inline error')
+
+  await h.act(async () => {
+    h.root.render(h.React.createElement(h.mod.DeleteGroupConfirmModal, {
+      open: true,
+      room: { id: 'r1', name: '测试群' },
+      deleteGroup: async () => { throw Object.assign(new Error('unavailable'), { code: 'unavailable' }) },
+      t: h.t,
+      onClose: () => {},
+      onDeleted: () => {},
+    }))
+  })
+  await h.flush()
+  assert.ok(h.dom.window.document.body.querySelector('.omx-confirm-message'))
+  const delGrpBtn = [...h.dom.window.document.body.querySelectorAll('button')].find(b => b.textContent.trim() === '删除群聊')
+  assert.ok(delGrpBtn)
+  await h.act(async () => { delGrpBtn.click() })
+  await h.flush()
+  assert.ok(h.dom.window.document.body.querySelector('.omx-modal-inline-error[role="alert"]'), 'DeleteGroupConfirmModal must render inline error')
 })

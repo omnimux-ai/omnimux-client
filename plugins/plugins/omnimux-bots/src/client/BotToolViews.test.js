@@ -264,4 +264,24 @@ test('BotToolView surfaces real error messages, avoids mislinking duplicate name
   }))
   assert.match(recallHtml, /2 matches in team\/style\.md/)
   assert.match(recallHtml, /style/)
+
+  const runningDupHtml = renderToStaticMarkup(React.createElement(BotToolView, {
+    toolName: 'omnimux_bot_create',
+    phase: 'preparing',
+    block: { call: { argsRaw: '{"name":"策划编辑","role":"准备创建"}' } },
+    botsClient: client,
+    openSession: () => {},
+    t: makeT(zh),
+  }))
+  assert.equal(runningDupHtml.includes('打开'), false, 'running create must not link pre-existing bot')
+
+  const objErrHtml = renderToStaticMarkup(React.createElement(BotToolView, {
+    toolName: 'omnimux_bot_delegate',
+    phase: 'error',
+    block: { call: { argsRaw: '{"to":"bot-a","goal":"核对"}' }, error: { message: 'Host timeout' } },
+    botsClient: client,
+    openSession: () => {},
+    t: makeT(zh),
+  }))
+  assert.match(objErrHtml, /Host timeout/)
 })

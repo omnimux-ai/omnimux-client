@@ -314,7 +314,7 @@ export function PermissionPicker({
         ref={triggerRef}
         id={id}
         type="button"
-        size="md"
+        size="default"
         variant="outline"
         staticScale
         className={['omx-perm-trigger', className].filter(Boolean).join(' ')}

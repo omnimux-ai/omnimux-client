@@ -746,7 +746,6 @@ export function DeleteBotConfirmModal({ open, bot, run, t, onClose, onDeleted })
       open={open}
       onClose={onClose}
       title={t('deleteBotTitle', { name: bot.name })}
-      message={bot.private ? t('deletePrivateBotConfirm') : t('deleteBotConfirm')}
       confirmLabel={t('deleteBot')}
       cancelLabel={t('cancel')}
       confirmVariant="danger"
@@ -755,6 +754,7 @@ export function DeleteBotConfirmModal({ open, bot, run, t, onClose, onDeleted })
         void submit({ action: 'deleteBot', botId: bot.id }, result => onDeleted?.(result))
       }}
     >
+      <p className="omx-confirm-message">{bot.private ? t('deletePrivateBotConfirm') : t('deleteBotConfirm')}</p>
       <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
     </ConfirmModal>
   )
@@ -892,9 +892,14 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
   const [reloadTick, setReloadTick] = useState(0)
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef(null)
+  const mountedRef = useRef(true)
 
-  useEffect(() => () => {
-    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+    }
   }, [])
 
   useEffect(() => {
@@ -932,9 +937,12 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
     if (!content || typeof navigator === 'undefined' || !navigator?.clipboard?.writeText) return
     try {
       await navigator.clipboard.writeText(content)
+      if (!mountedRef.current) return
       setCopied(true)
       if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = setTimeout(() => setCopied(false), 1500)
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopied(false)
+      }, 1500)
     } catch (err) {
       console.debug?.('omnimux-bots: report copy failed', err?.message)
     }
@@ -1314,7 +1322,6 @@ export function DeleteGroupConfirmModal({ open, room, deleteGroup, t, onClose, o
       open={open}
       onClose={onClose}
       title={t('deleteGroupTitle', { name: room.name })}
-      message={t('deleteGroupConfirm')}
       confirmLabel={t('deleteGroup')}
       cancelLabel={t('cancel')}
       confirmVariant="danger"
@@ -1323,6 +1330,7 @@ export function DeleteGroupConfirmModal({ open, room, deleteGroup, t, onClose, o
         void submit(undefined, result => onDeleted?.(result))
       }}
     >
+      <p className="omx-confirm-message">{t('deleteGroupConfirm')}</p>
       <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
     </ConfirmModal>
   )

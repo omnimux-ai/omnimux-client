@@ -642,10 +642,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
                   variant="outline"
                   disabled={readOnly || busyKey !== undefined}
                   loading={busyKey === `cancel:${work.workId}`}
-                  onClick={() => void runGuarded(`cancel:${work.workId}`, async () => {
-                    await botsClient.cancelWork(work.workId, {})
-                    workHold.releaseId(work.workId)
-                  })}
+                  onClick={() => void runGuarded(`cancel:${work.workId}`, () => botsClient.cancelWork(work.workId, {}))}
                 >
                   {t('cancelWork')}
                 </Button>
@@ -710,10 +707,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
                   leadingIcon={<IconStopFillRegular size={11} />}
                   disabled={readOnly || busyKey !== undefined}
                   loading={busyKey === `stop:${task.id}`}
-                  onClick={() => void runGuarded(`stop:${task.id}`, async () => {
-                    await botsClient.stopTask(task.id, {})
-                    taskHold.releaseId(task.id)
-                  })}
+                  onClick={() => void runGuarded(`stop:${task.id}`, () => botsClient.stopTask(task.id, {}))}
                 >
                   {t('stopTask')}
                 </Button>}
@@ -906,6 +900,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
         return
       }
       if (event.key !== 'Escape' || isImeComposing(event)) return
+      if (active?.closest?.('.omx-reject-editor')) return
       event.preventDefault()
       event.stopPropagation()
       const activeOutsideFocused = Boolean(
@@ -1187,10 +1182,16 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
                   leadingIcon={<IconStopFillRegular size={11} />}
                   disabled={readOnly || busyKey !== undefined}
                   loading={busyKey === `stop:${task.id}`}
-                  onClick={() => void runGuarded(`stop:${task.id}`, async () => {
-                    await botsClient.stopTask(task.id, {})
-                    taskHold.releaseId(task.id)
-                  })}
+                  onClick={() => {
+                    const callScopeKey = scopeKeyRef.current
+                    const callVersion = scopeVersionRef.current
+                    void runGuarded(`stop:${task.id}`, async () => {
+                      await botsClient.stopTask(task.id, {})
+                      if (scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+                        taskHold.releaseId(task.id)
+                      }
+                    })
+                  }}
                 >
                   {t('stopTask')}
                 </Button>}
@@ -1244,10 +1245,16 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
                   variant="outline"
                   disabled={readOnly || busyKey !== undefined}
                   loading={busyKey === `cancel:${work.workId}`}
-                  onClick={() => void runGuarded(`cancel:${work.workId}`, async () => {
-                    await botsClient.cancelWork(work.workId, {})
-                    workHold.releaseId(work.workId)
-                  })}
+                  onClick={() => {
+                    const callScopeKey = scopeKeyRef.current
+                    const callVersion = scopeVersionRef.current
+                    void runGuarded(`cancel:${work.workId}`, async () => {
+                      await botsClient.cancelWork(work.workId, {})
+                      if (scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+                        workHold.releaseId(work.workId)
+                      }
+                    })
+                  }}
                 >
                   {t('cancelWork')}
                 </Button>}

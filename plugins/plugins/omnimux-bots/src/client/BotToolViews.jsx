@@ -53,7 +53,7 @@ export function parseBotToolBlock(props) {
   const resultJson = tryParseJson(resultText)
   const phase = props?.phase === 'preparing' || props?.phase === 'start'
     ? 'running'
-    : (block?.isError === true || Boolean(block?.error) ? 'error' : 'done')
+    : (props?.phase === 'error' || block?.isError === true || Boolean(block?.error) ? 'error' : 'done')
 
   return {
     toolName,
@@ -109,18 +109,20 @@ export function BotToolView(props) {
   const { toolName, args, resultText, resultJson, phase } = parsed
   const statusMeta = phaseBadgeMeta(phase, t)
   const isError = phase === 'error'
-  const errorMessage = isError
-    ? clampPreview(resultText || (typeof props.block?.error === 'string' ? props.block.error : ''), 220)
-    : ''
+  const rawBlockErr = props.block?.error
+  const blockErrText = typeof rawBlockErr === 'string'
+    ? rawBlockErr
+    : (typeof rawBlockErr?.message === 'string' ? rawBlockErr.message : '')
+  const errorMessage = isError ? clampPreview(resultText || blockErrText, 220) : ''
 
   if (toolName === 'omnimux_bot_create') {
-    const botRef = !isError ? parseBotToolReceiptId(toolName, resultJson, resultText) : ''
-    const botObj = isError
+    const botRef = phase === 'done' ? parseBotToolReceiptId(toolName, resultJson, resultText) : ''
+    const botObj = phase !== 'done'
       ? undefined
       : ((botRef ? bots.find(b => b.id === botRef) : undefined)
         ?? (args.name ? bots.find(b => b.name === args.name) : undefined))
     const displayName = botObj?.name || args.name || t('toolCardCreateBot')
-    const targetSessionId = !isError ? (resultJson?.sessionId || botObj?.sessionId) : undefined
+    const targetSessionId = phase === 'done' ? (resultJson?.sessionId || botObj?.sessionId) : undefined
     const desc = clampPreview(args.role || args.instructions || '')
     const fallbackBot = {
       id: String(botRef || args.name || 'new-bot'),
@@ -174,14 +176,14 @@ export function BotToolView(props) {
   }
 
   if (toolName === 'omnimux_bot_start_task') {
-    const taskId = !isError ? parseBotToolReceiptId(toolName, resultJson, resultText) : ''
+    const taskId = phase === 'done' ? parseBotToolReceiptId(toolName, resultJson, resultText) : ''
     const allTasks = [...tasks, ...bots.flatMap(b => Array.isArray(b.tasks) ? b.tasks : [])]
-    const matchedTask = isError
+    const matchedTask = phase !== 'done'
       ? undefined
       : ((taskId ? allTasks.find(tk => tk.id === taskId) : undefined)
         ?? (args.title ? [...allTasks].reverse().find(tk => tk.title === args.title) : undefined))
     const title = args.title || matchedTask?.title || t('toolCardStartTask')
-    const targetSessionId = !isError ? (resultJson?.sessionId || matchedTask?.sessionId) : undefined
+    const targetSessionId = phase === 'done' ? (resultJson?.sessionId || matchedTask?.sessionId) : undefined
     const desc = clampPreview(args.brief || args.prompt || resultText)
     return <div className="omx-toolview-card" data-toolview={toolName}>
       <div className="omx-toolview-head">
@@ -204,10 +206,10 @@ export function BotToolView(props) {
   if (toolName === 'omnimux_bot_group_create' || toolName === 'omnimux_bot_group_post') {
     const isCreate = toolName === 'omnimux_bot_group_create'
     const roomRef = String(resultJson?.roomId ?? resultJson?.id ?? args.group ?? args.room ?? '')
-    const roomObj = isError && isCreate
+    const roomObj = phase !== 'done' && isCreate
       ? undefined
       : rooms.find(r => r.id === roomRef || r.name === roomRef)
-    const targetRoomId = !isError ? (roomObj?.id || resultJson?.roomId || resultJson?.id) : undefined
+    const targetRoomId = phase === 'done' || (!isCreate && !isError) ? (roomObj?.id || resultJson?.roomId || resultJson?.id) : undefined
     const title = isCreate
       ? (args.name || roomObj?.name || t('toolCardGroupCreate'))
       : (roomObj?.name || t('toolCardGroupPost'))
