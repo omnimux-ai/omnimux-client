@@ -114,6 +114,10 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 `#1202` 第一阶段抽取共享 `PanelPrimitives.jsx`（`PanelStickyHeader`、`PanelSection`、`InsetGroup`、`PanelCompactRow`）重构 `BotInspector` 与 `GroupDrawer`：检查器与群抽屉采用吸顶滚动底线头部（36px 可点击头像状态点与叠放成员头像簇），`概览` 页签切换为动态优先（`待你处理` 中审批项永不折叠、其余超过 5 项折叠；`正在运行` 展示实时工具与模型徽标并支持直达会话），`任务` 页签采用无边框可折叠分段（超过 5 项历史默认折叠），`设置` 页签按 macOS Inset Grouped 语义分组并经 `@container` 在窄宽（`<=350px`）自动单列堆叠；保留既有编辑/删除按钮、自动保存、权限预设、最小成员守卫与 `readOnly` 契约，不改变 29 项工具清单与数据库 Schema。详见 [检查器与群抽屉规格](../../../specs/bots-ui-inspector.spec.md)。
 
+## 群聊会话交互与工作栏升级（PR 2）
+
+`#1202` 第二阶段优化 `GroupChatView`、`GroupReplyPicker`、`MentionInput`、`RoomMentionTrigger` 与 `TaskActionDock`：群聊头收敛为单行并由可点击叠放头像簇弹层替代全宽成员条（保留 `--dsh-frame-leading-clearance` 仅作用于 `.omx-room-header-top` 与窄屏目标胶囊截断）；群审批停靠至输入区上方 `GroupApprovalDock`（`conversation.input.dock` order 15，待审批多项时提供 `1 / N` 单焦点切换，`roomPaused` 恢复卡保持全量可见）；新增输入区 `GroupReplyPicker`（`conversation.input.left` order 18）与按 `sessionId` 隔离的 `回复` 插入桥接；消息流支持 3 分钟内同作者聚合、消息级 `回复`/`复制` 操作、底部行内发言停止条与浮动 `回到最新` 按钮；`TaskActionDock` 增加手势悬停/聚焦排序冻结、相对时长、`>1` 活跃任务默认折叠 `插话` 行、待审批与暂停工单 `1 / N` 切换与无急项静默幽灵态胶囊，不改变 29 项工具清单与数据库 Schema。详见 [群聊交互升级规格](../../../specs/bots-ui-chat-interaction.spec.md)。
+
 ## 验证
 
 ```sh

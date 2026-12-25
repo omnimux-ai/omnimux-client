@@ -1,0 +1,936 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>群聊交互与工作栏重构演示</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg-canvas: #f3f4f6;
+      --bg-base: #ffffff;
+      --bg-layer-2: #f8f9fb;
+      --bg-menu: #ffffff;
+      --bg-card: #f5f6f8;
+      --bg-platform: #eceff3;
+      --border-l1: #e4e7ec;
+      --border-l2: #d0d5dd;
+      --label-primary: #111827;
+      --label-secondary: #4b5563;
+      --label-tertiary: #667085;
+      --brand: #2563eb;
+      --brand-soft: #eff6ff;
+      --warn: #b45309;
+      --warn-soft: #fef3c7;
+      --success: #047857;
+      --success-soft: #d1fae5;
+      --danger: #b91c1c;
+      --danger-soft: #fee2e2;
+      --shadow-pop: 0 12px 32px rgba(17, 24, 39, 0.14);
+      --radius-md: 12px;
+      --radius-sm: 8px;
+      --radius-xs: 6px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", sans-serif;
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg-canvas: #0b0d12;
+      --bg-base: #13161d;
+      --bg-layer-2: #1b202b;
+      --bg-menu: #1e2430;
+      --bg-card: #1a1f29;
+      --bg-platform: #242b38;
+      --border-l1: #28303f;
+      --border-l2: #384255;
+      --label-primary: #f3f4f6;
+      --label-secondary: #cbd5e1;
+      --label-tertiary: #94a3b8;
+      --brand: #60a5fa;
+      --brand-soft: #172554;
+      --warn: #fbbf24;
+      --warn-soft: #3f2d0c;
+      --success: #34d399;
+      --success-soft: #064e3b;
+      --danger: #f87171;
+      --danger-soft: #450a0a;
+      --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.45);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-canvas);
+      color: var(--label-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      background: var(--bg-base);
+      border-bottom: 1px solid var(--border-l1);
+      flex-wrap: wrap;
+    }
+    .topbar h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .seg {
+      display: inline-flex;
+      background: var(--bg-platform);
+      border-radius: 999px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      min-height: 28px;
+      padding: 0 10px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-l2);
+      background: var(--bg-base);
+      color: var(--label-primary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+    .btn:hover { background: var(--bg-platform); }
+    .btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    .btn-ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--label-secondary);
+    }
+    .btn-ghost:hover { color: var(--label-primary); background: var(--bg-platform); }
+    .btn-primary {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: #ffffff;
+    }
+    html[data-theme="dark"] .btn-primary { color: #0b0d12; }
+    .btn-danger {
+      color: var(--danger);
+      border-color: var(--danger-soft);
+      background: var(--danger-soft);
+    }
+    .seg .btn {
+      border: 0;
+      background: transparent;
+      border-radius: 999px;
+      min-height: 26px;
+      padding: 0 12px;
+      color: var(--label-secondary);
+    }
+    .seg .btn[aria-pressed="true"] {
+      background: var(--bg-base);
+      color: var(--label-primary);
+      font-weight: 600;
+    }
+
+    .stage {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 18px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.65fr);
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 960px) {
+      .stage { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+    }
+
+    .panel {
+      background: var(--bg-base);
+      border: 1px solid var(--border-l1);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .panel-tag {
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--label-secondary);
+      background: var(--bg-layer-2);
+      border-bottom: 1px solid var(--border-l1);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Room header */
+    .room-header-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border-l1);
+      min-width: 0;
+      position: relative;
+    }
+    .room-title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .room-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .goal-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      max-width: 210px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-l1);
+      color: var(--label-secondary);
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: none;
+    }
+    .avatar-cluster-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px 2px 4px;
+      border-radius: 999px;
+      border: 1px solid var(--border-l1);
+      background: var(--bg-base);
+      color: var(--label-primary);
+      cursor: pointer;
+      min-height: 28px;
+      font: inherit;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .avatar-cluster-btn:hover { background: var(--bg-platform); }
+    .cluster-stack { display: inline-flex; align-items: center; }
+    .avatar {
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 600;
+      color: #ffffff;
+      flex: none;
+    }
+    .cluster-stack .avatar { box-shadow: 0 0 0 2px var(--bg-base); }
+    .cluster-stack .avatar + .avatar { margin-left: -6px; }
+    .av-blue { background: #2563eb; }
+    .av-green { background: #059669; }
+    .av-violet { background: #7c3aed; }
+    .av-amber { background: #d97706; }
+
+    /* Opaque popover */
+    .popover {
+      position: absolute;
+      z-index: 20;
+      background: var(--bg-menu);
+      border: 1px solid var(--border-l2);
+      border-radius: var(--radius-sm);
+      box-shadow: var(--shadow-pop);
+      padding: 6px;
+      min-width: 240px;
+      max-width: min(300px, calc(100vw - 32px));
+    }
+    .members-popover { top: 46px; right: 14px; }
+    .reply-popover { bottom: calc(100% + 6px); left: 0; }
+    .hidden { display: none !important; }
+    .pop-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: var(--radius-xs);
+    }
+    .pop-row:hover { background: var(--bg-platform); }
+    .pop-row-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .pop-name { font-size: 13px; font-weight: 500; }
+    .pop-sub { font-size: 12px; color: var(--label-secondary); }
+    .pop-sep { height: 1px; background: var(--border-l1); margin: 4px 2px; }
+
+    /* Legacy strip for before mode */
+    .legacy-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border-l1);
+      background: var(--bg-layer-2);
+    }
+    .legacy-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--bg-base);
+      border: 1px solid var(--border-l2);
+      font-size: 12px;
+    }
+
+    /* Transcript */
+    .transcript-wrap { position: relative; min-width: 0; }
+    .transcript {
+      height: 360px;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .msg {
+      display: grid;
+      grid-template-columns: 26px minmax(0, 1fr);
+      gap: 10px;
+      align-items: start;
+      min-width: 0;
+    }
+    .msg[data-grouped="true"] { margin-top: -8px; }
+    .msg[data-grouped="true"] .msg-avatar,
+    .msg[data-grouped="true"] .msg-head { visibility: hidden; height: 0; overflow: hidden; margin: 0; }
+    .msg-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 2px;
+    }
+    .msg-author { font-size: 13px; font-weight: 600; }
+    .msg-time {
+      font-size: 11px;
+      color: var(--label-tertiary);
+      font-variant-numeric: tabular-nums;
+    }
+    .msg-body {
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--label-primary);
+      overflow-wrap: anywhere;
+    }
+    .msg-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      margin-top: 4px;
+      opacity: 0;
+      transition: opacity 120ms ease;
+    }
+    .msg:hover .msg-actions,
+    .msg:focus-within .msg-actions,
+    .msg[data-latest="true"] .msg-actions { opacity: 1; }
+    @media (hover: none) {
+      .msg-actions { opacity: 1; }
+    }
+    .msg-user {
+      display: flex;
+      justify-content: flex-end;
+    }
+    .user-bubble {
+      max-width: 78%;
+      background: var(--bg-card);
+      border: 1px solid var(--border-l1);
+      border-radius: 12px 12px 4px 12px;
+      padding: 8px 12px;
+      font-size: 13.5px;
+    }
+    .mention {
+      background: var(--brand-soft);
+      color: var(--brand);
+      padding: 0 4px;
+      border-radius: 4px;
+      font-weight: 500;
+    }
+    .live-speaker {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-layer-2);
+      font-size: 12px;
+      color: var(--label-secondary);
+    }
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--success);
+      flex: none;
+    }
+    .jump-latest {
+      position: absolute;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      box-shadow: var(--shadow-pop);
+      border-radius: 999px;
+      padding: 0 12px;
+    }
+
+    /* Composer dock */
+    .composer-shell {
+      border-top: 1px solid var(--border-l1);
+      padding: 10px 14px 12px;
+      display: grid;
+      gap: 8px;
+      background: var(--bg-base);
+    }
+    .approval-dock {
+      border: 1px solid var(--border-l2);
+      background: var(--bg-card);
+      border-radius: var(--radius-sm);
+      padding: 9px 10px;
+      display: grid;
+      gap: 6px;
+    }
+    .dock-switcher {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--label-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .approval-title { font-size: 13px; font-weight: 600; }
+    .approval-desc { font-size: 12px; color: var(--label-secondary); margin: 0; }
+    .composer-box {
+      border: 1px solid var(--border-l2);
+      border-radius: var(--radius-sm);
+      padding: 8px 10px;
+      background: var(--bg-base);
+      display: grid;
+      gap: 6px;
+    }
+    .composer-input {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--label-primary);
+      font: inherit;
+      font-size: 13px;
+      resize: none;
+      outline: none;
+    }
+    .composer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      position: relative;
+    }
+    .reply-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-height: 26px;
+      padding: 0 8px;
+      border-radius: var(--radius-xs);
+      border: 0;
+      background: var(--bg-platform);
+      color: var(--label-primary);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    /* Worker dock card */
+    .worker-panel-body {
+      padding: 14px;
+      display: grid;
+      gap: 12px;
+    }
+    .worker-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--label-secondary);
+      cursor: pointer;
+      width: fit-content;
+    }
+    .worker-pill.urgent {
+      background: var(--bg-card);
+      border-color: var(--border-l2);
+      color: var(--label-primary);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      background: var(--bg-platform);
+      color: var(--label-secondary);
+      white-space: nowrap;
+    }
+    .badge-brand { background: var(--brand-soft); color: var(--brand); }
+    .badge-warn { background: var(--warn-soft); color: var(--warn); }
+    .worker-pop-card {
+      background: var(--bg-menu);
+      border: 1px solid var(--border-l2);
+      border-radius: var(--radius-sm);
+      box-shadow: var(--shadow-pop);
+      padding: 10px;
+      display: grid;
+      gap: 8px;
+    }
+    .worker-row {
+      display: grid;
+      gap: 4px;
+      padding: 7px 8px;
+      border-radius: var(--radius-xs);
+    }
+    .worker-row:hover { background: var(--bg-platform); }
+    .worker-row-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .worker-row-title {
+      font-size: 13px;
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .worker-age {
+      font-size: 11px;
+      color: var(--label-tertiary);
+      font-variant-numeric: tabular-nums;
+      flex: none;
+    }
+    .worker-row-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--label-secondary);
+    }
+    .followup-box {
+      display: flex;
+      gap: 6px;
+      margin-top: 4px;
+    }
+    .followup-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: 4px 8px;
+      font-size: 12px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-l2);
+      background: var(--bg-base);
+      color: var(--label-primary);
+    }
+    .row-flex { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <h1>群聊交互演示</h1>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="视图切换">
+        <button class="btn" type="button" id="modeAfter" aria-pressed="true">改版后</button>
+        <button class="btn" type="button" id="modeBefore" aria-pressed="false">改版前</button>
+      </div>
+      <div class="seg" role="group" aria-label="主题切换">
+        <button class="btn" type="button" id="themeLight" aria-pressed="true">浅色</button>
+        <button class="btn" type="button" id="themeDark" aria-pressed="false">深色</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage">
+    <!-- Left: GroupChatView -->
+    <section class="panel" aria-label="群聊主视图">
+      <div class="panel-tag">
+        <span>群聊主视图</span>
+        <span class="badge" id="headerModeLabel">单行头 + 头像簇弹窗 + 底部单焦点审批</span>
+      </div>
+
+      <div class="room-header-top">
+        <div class="room-title-group">
+          <h2 class="room-title">发布协同群</h2>
+          <span class="goal-pill">目标：完成客户端交互重构</span>
+        </div>
+        <div class="header-actions">
+          <button class="avatar-cluster-btn" type="button" id="membersTrigger" aria-expanded="false" aria-haspopup="dialog">
+            <span class="cluster-stack" aria-hidden="true">
+              <span class="avatar av-blue">主</span>
+              <span class="avatar av-green">研</span>
+              <span class="avatar av-violet">测</span>
+            </span>
+            <span>4</span>
+          </button>
+          <button class="btn btn-ghost" type="button" aria-label="打开群设置">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h12M2 8h12M2 12h12"/><circle cx="5" cy="4" r="1.5" fill="var(--bg-base)"/><circle cx="11" cy="8" r="1.5" fill="var(--bg-base)"/><circle cx="6" cy="12" r="1.5" fill="var(--bg-base)"/></svg>
+          </button>
+        </div>
+
+        <div class="popover members-popover hidden" id="membersPopover" role="dialog" aria-label="群成员">
+          <div class="pop-row">
+            <div class="pop-row-left">
+              <span class="avatar av-blue">主</span>
+              <div><div class="pop-name">主编</div><div class="pop-sub">管理员，空闲</div></div>
+            </div>
+            <button class="btn btn-ghost" type="button" data-mention="主编">@ 提及</button>
+          </div>
+          <div class="pop-row">
+            <div class="pop-row-left">
+              <span class="avatar av-green">研</span>
+              <div><div class="pop-name">研发</div><div class="pop-sub">回复中</div></div>
+            </div>
+            <button class="btn btn-danger" type="button">停止</button>
+          </div>
+          <div class="pop-row">
+            <div class="pop-row-left">
+              <span class="avatar av-violet">测</span>
+              <div><div class="pop-name">测试</div><div class="pop-sub">待审批</div></div>
+            </div>
+            <button class="btn btn-ghost" type="button" data-mention="测试">@ 提及</button>
+          </div>
+          <div class="pop-sep"></div>
+          <button class="btn btn-ghost" type="button" style="width:100%;justify-content:flex-start;">打开群设置</button>
+        </div>
+      </div>
+
+      <!-- Legacy full-width member strip (shown only in Before mode) -->
+      <div class="legacy-strip hidden" id="legacyStrip">
+        <span class="legacy-chip"><span class="avatar av-blue" style="width:16px;height:16px;font-size:10px;">主</span>主编</span>
+        <span class="legacy-chip"><span class="avatar av-green" style="width:16px;height:16px;font-size:10px;">研</span>研发 <span class="badge badge-brand">运行中</span></span>
+        <span class="legacy-chip"><span class="avatar av-violet" style="width:16px;height:16px;font-size:10px;">测</span>测试 <span class="badge badge-warn">待审批</span></span>
+        <span class="legacy-chip"><span class="avatar av-amber" style="width:16px;height:16px;font-size:10px;">运</span>运营</span>
+      </div>
+
+      <div class="transcript-wrap">
+        <div class="transcript" id="transcript">
+          <div class="msg-user">
+            <div class="user-bubble"><span class="mention">@主编</span> 先确认群聊头单行化和审批停靠方案。</div>
+          </div>
+
+          <div class="msg" data-author="主编">
+            <span class="avatar av-blue msg-avatar">主</span>
+            <div>
+              <div class="msg-head">
+                <strong class="msg-author">主编</strong>
+                <span class="badge">管理员</span>
+                <time class="msg-time">19:20</time>
+              </div>
+              <div class="msg-body">已按单行头收敛，成员条移入右上叠放头像簇弹层，释放对话纵向空间。</div>
+              <div class="msg-actions">
+                <button class="btn btn-ghost" type="button" data-reply="主编">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L2 8l4 4"/><path d="M2 8h8a4 4 0 0 1 4 4v1"/></svg>
+                  回复
+                </button>
+                <button class="btn btn-ghost" type="button" aria-label="复制消息">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="5" y="5" width="8" height="8" rx="1.5"/><path d="M3 10.5V4a1 1 0 0 1 1-1h6.5"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="msg" data-author="主编" data-grouped="true" data-latest="true" id="groupedMsg">
+            <span class="avatar av-blue msg-avatar">主</span>
+            <div>
+              <div class="msg-head">
+                <strong class="msg-author">主编</strong>
+                <time class="msg-time">19:21</time>
+              </div>
+              <div class="msg-body">相邻 3 分钟内同作者消息自动合并头像和标题行，只保留最新条与悬停操作。</div>
+              <div class="msg-actions">
+                <button class="btn btn-ghost" type="button" data-reply="主编">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L2 8l4 4"/><path d="M2 8h8a4 4 0 0 1 4 4v1"/></svg>
+                  回复
+                </button>
+                <button class="btn btn-ghost" type="button" aria-label="复制消息">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="5" y="5" width="8" height="8" rx="1.5"/><path d="M3 10.5V4a1 1 0 0 1 1-1h6.5"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="live-speaker" id="liveSpeaker">
+            <span class="row-flex"><span class="pulse-dot"></span><span>研发正在回复</span></span>
+            <button class="btn btn-ghost" type="button">停止</button>
+          </div>
+        </div>
+
+        <button class="btn jump-latest" type="button" id="jumpLatest">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M4 9l4 4 4-4"/></svg>
+          回到最新
+        </button>
+      </div>
+
+      <div class="composer-shell">
+        <div class="approval-dock" id="approvalDock">
+          <div class="dock-switcher">
+            <span class="badge badge-warn">待审批</span>
+            <div class="row-flex">
+              <button class="btn btn-ghost" type="button" id="apprPrev" aria-label="上一条">‹</button>
+              <span id="apprCounter">1 / 2</span>
+              <button class="btn btn-ghost" type="button" id="apprNext" aria-label="下一条">›</button>
+            </div>
+          </div>
+          <div class="approval-title" id="apprTitle">测试 请求执行 run_command</div>
+          <p class="approval-desc" id="apprDesc">运行定向端到端校验并核对界面状态。</p>
+          <div class="row-flex">
+            <button class="btn btn-primary" type="button">允许一次</button>
+            <button class="btn" type="button">驳回</button>
+          </div>
+        </div>
+
+        <div class="composer-box">
+          <textarea class="composer-input" id="composerInput" rows="2" placeholder="输入群聊消息，使用 @ 指定成员"></textarea>
+          <div class="composer-toolbar">
+            <button class="reply-pill" type="button" id="replyTrigger" aria-expanded="false" aria-haspopup="listbox">
+              <span id="replyLabel">回复：全部成员</span>
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>
+            </button>
+
+            <div class="popover reply-popover hidden" id="replyPopover" role="listbox" aria-label="选择回复对象">
+              <div class="pop-row" data-pick="all">
+                <span class="pop-name">全部成员</span>
+                <span class="pop-sub">默认广播</span>
+              </div>
+              <div class="pop-sep"></div>
+              <div class="pop-row" data-pick="主编"><span class="pop-name">@主编</span><span class="pop-sub">管理员</span></div>
+              <div class="pop-row" data-pick="研发"><span class="pop-name">@研发</span><span class="pop-sub">回复中</span></div>
+              <div class="pop-row" data-pick="测试"><span class="pop-name">@测试</span><span class="pop-sub">待审批</span></div>
+            </div>
+
+            <button class="btn btn-primary" type="button">发送</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right: TaskActionDock Worker Dock -->
+    <aside class="panel" aria-label="后台工作栏演示">
+      <div class="panel-tag">
+        <span>后台工作栏</span>
+        <span class="badge" id="dockModeLabel">多任务折叠插话 + 相对时长</span>
+      </div>
+      <div class="worker-panel-body">
+        <div class="row-flex">
+          <button class="worker-pill urgent" type="button" id="workerPill" aria-label="后台工作栏">
+            <span>工作栏</span>
+            <span class="badge badge-brand">2 个运行中</span>
+            <span class="badge badge-warn">1 项待审批</span>
+          </button>
+          <button class="btn btn-ghost" type="button" id="toggleQuiet">切换无急项态</button>
+        </div>
+
+        <div class="worker-pop-card">
+          <div class="dock-switcher">
+            <strong style="font-size:13px;color:var(--label-primary);">运行中任务</strong>
+            <span class="badge">手势悬停冻结排序</span>
+          </div>
+
+          <div class="worker-row">
+            <div class="worker-row-top">
+              <span class="worker-row-title">审查 GroupChatView 单行头</span>
+              <span class="worker-age">2m</span>
+            </div>
+            <div class="worker-row-meta">
+              <span class="badge">deepseek-chat high</span>
+              <span>正在调用 read_file</span>
+              <button class="btn btn-ghost" type="button" data-steer="1" style="margin-left:auto;">插话</button>
+            </div>
+            <div class="followup-box hidden" id="steerBox1">
+              <input class="followup-input" type="text" placeholder="输入追问或纠偏指令">
+              <button class="btn btn-primary" type="button">发送</button>
+            </div>
+          </div>
+
+          <div class="worker-row">
+            <div class="worker-row-top">
+              <span class="worker-row-title">#W19 主编 → 研发</span>
+              <span class="worker-age">18s</span>
+            </div>
+            <div class="worker-row-meta">
+              <span class="badge">claude-sonnet medium</span>
+              <span>正在调用 edit_file</span>
+              <button class="btn btn-ghost" type="button" data-steer="2" style="margin-left:auto;">插话</button>
+            </div>
+            <div class="followup-box hidden" id="steerBox2">
+              <input class="followup-input" type="text" placeholder="输入追问或纠偏指令">
+              <button class="btn btn-primary" type="button">发送</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    const html = document.documentElement;
+    const approvals = [
+      { title: '测试 请求执行 run_command', desc: '运行定向端到端校验并核对界面状态。' },
+      { title: '研发 请求执行 edit_file', desc: '更新群聊输入区回复对象选择桥接逻辑。' },
+    ];
+    let apprIdx = 0;
+
+    function setTheme(theme) {
+      html.setAttribute('data-theme', theme);
+      document.getElementById('themeLight').setAttribute('aria-pressed', String(theme === 'light'));
+      document.getElementById('themeDark').setAttribute('aria-pressed', String(theme === 'dark'));
+    }
+    document.getElementById('themeLight').addEventListener('click', () => setTheme('light'));
+    document.getElementById('themeDark').addEventListener('click', () => setTheme('dark'));
+
+    function setMode(mode) {
+      const before = mode === 'before';
+      document.getElementById('modeAfter').setAttribute('aria-pressed', String(!before));
+      document.getElementById('modeBefore').setAttribute('aria-pressed', String(before));
+      document.getElementById('legacyStrip').classList.toggle('hidden', !before);
+      document.getElementById('membersTrigger').classList.toggle('hidden', before);
+      document.getElementById('replyTrigger').classList.toggle('hidden', before);
+      document.getElementById('jumpLatest').classList.toggle('hidden', before);
+      document.getElementById('groupedMsg').setAttribute('data-grouped', String(!before));
+      document.getElementById('headerModeLabel').textContent = before ? '旧版双行头 + 全宽成员条' : '单行头 + 头像簇弹窗 + 底部单焦点审批';
+      document.getElementById('dockModeLabel').textContent = before ? '全部展开追问输入' : '多任务折叠插话 + 相对时长';
+      document.getElementById('steerBox1').classList.toggle('hidden', !before);
+      document.getElementById('steerBox2').classList.toggle('hidden', !before);
+    }
+    document.getElementById('modeAfter').addEventListener('click', () => setMode('after'));
+    document.getElementById('modeBefore').addEventListener('click', () => setMode('before'));
+
+    const membersTrigger = document.getElementById('membersTrigger');
+    const membersPopover = document.getElementById('membersPopover');
+    membersTrigger.addEventListener('click', () => {
+      const open = membersPopover.classList.toggle('hidden') === false;
+      membersTrigger.setAttribute('aria-expanded', String(open));
+    });
+
+    const replyTrigger = document.getElementById('replyTrigger');
+    const replyPopover = document.getElementById('replyPopover');
+    const composerInput = document.getElementById('composerInput');
+    replyTrigger.addEventListener('click', () => {
+      const open = replyPopover.classList.toggle('hidden') === false;
+      replyTrigger.setAttribute('aria-expanded', String(open));
+    });
+    replyPopover.querySelectorAll('[data-pick]').forEach(row => {
+      row.addEventListener('click', () => {
+        const pick = row.getAttribute('data-pick');
+        if (pick === 'all') {
+          composerInput.value = composerInput.value.replace(/^@\S+\s*/, '');
+          document.getElementById('replyLabel').textContent = '回复：全部成员';
+        } else {
+          composerInput.value = '@' + pick + ' ' + composerInput.value.replace(/^@\S+\s*/, '');
+          document.getElementById('replyLabel').textContent = '回复：@' + pick;
+        }
+        replyPopover.classList.add('hidden');
+        replyTrigger.setAttribute('aria-expanded', 'false');
+        composerInput.focus();
+      });
+    });
+
+    document.querySelectorAll('[data-reply],[data-mention]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const name = btn.getAttribute('data-reply') || btn.getAttribute('data-mention');
+        composerInput.value = '@' + name + ' ' + composerInput.value.replace(/^@\S+\s*/, '');
+        document.getElementById('replyLabel').textContent = '回复：@' + name;
+        membersPopover.classList.add('hidden');
+        membersTrigger.setAttribute('aria-expanded', 'false');
+        composerInput.focus();
+      });
+    });
+
+    function renderApproval() {
+      const item = approvals[apprIdx];
+      document.getElementById('apprCounter').textContent = (apprIdx + 1) + ' / ' + approvals.length;
+      document.getElementById('apprTitle').textContent = item.title;
+      document.getElementById('apprDesc').textContent = item.desc;
+    }
+    document.getElementById('apprPrev').addEventListener('click', () => {
+      apprIdx = (apprIdx - 1 + approvals.length) % approvals.length;
+      renderApproval();
+    });
+    document.getElementById('apprNext').addEventListener('click', () => {
+      apprIdx = (apprIdx + 1) % approvals.length;
+      renderApproval();
+    });
+
+    document.querySelectorAll('[data-steer]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-steer');
+        document.getElementById('steerBox' + id).classList.toggle('hidden');
+      });
+    });
+
+    document.getElementById('toggleQuiet').addEventListener('click', () => {
+      const pill = document.getElementById('workerPill');
+      pill.classList.toggle('urgent');
+    });
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        membersPopover.classList.add('hidden');
+        membersTrigger.setAttribute('aria-expanded', 'false');
+        replyPopover.classList.add('hidden');
+        replyTrigger.setAttribute('aria-expanded', 'false');
+      }
+    });
+  </script>
+</body>
+</html>

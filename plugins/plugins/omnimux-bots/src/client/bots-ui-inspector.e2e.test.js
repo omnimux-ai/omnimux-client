@@ -80,8 +80,19 @@ function mountDom(t) {
   }
   dom.window.matchMedia = () => ({ matches: false, media: '', addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
   dom.window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
-  dom.window.requestAnimationFrame = cb => setTimeout(() => cb(Date.now()), 0)
-  dom.window.cancelAnimationFrame = id => clearTimeout(id)
+  const pendingRafs = new Set()
+  dom.window.requestAnimationFrame = cb => {
+    const id = setTimeout(() => {
+      pendingRafs.delete(id)
+      cb(Date.now())
+    }, 0)
+    pendingRafs.add(id)
+    return id
+  }
+  dom.window.cancelAnimationFrame = id => {
+    pendingRafs.delete(id)
+    clearTimeout(id)
+  }
   const observers = []
   dom.window.IntersectionObserver = class {
     constructor(cb) { this.cb = cb; observers.push(this) }
@@ -91,6 +102,7 @@ function mountDom(t) {
   }
   setGlobal('window', dom.window)
   setGlobal('document', dom.window.document)
+  setGlobal('Element', dom.window.Element)
   setGlobal('HTMLElement', dom.window.HTMLElement)
   setGlobal('Node', dom.window.Node)
   setGlobal('Event', dom.window.Event)
@@ -114,6 +126,8 @@ function mountDom(t) {
   const flush = (ms = 0) => React.act(async () => { await new Promise(r => setTimeout(r, ms)) })
 
   t.after(async () => {
+    for (const id of pendingRafs) clearTimeout(id)
+    pendingRafs.clear()
     await React.act(async () => { root.unmount() })
     dom.window.close()
     for (const [key, desc] of prevGlobals.entries()) {
