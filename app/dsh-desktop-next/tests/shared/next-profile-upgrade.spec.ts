@@ -178,7 +178,7 @@ describe('Desktop Next upgrade-dev layout & graph preparation', () => {
 
   it('carries an existing Computer Use choice only until the new Host can migrate it', () => {
     const old = '@deepseek-ai/dsh-cua-bundle'
-    const candidate = { dependencies: { '@deepseek-ai/dsh-web-app': '0.3.0-rc.4' } }
+    const candidate = { dependencies: { '@deepseek-ai/dsh-web-app': '0.3.0-rc.5' } }
     expect(computeNextProfileBundles(candidate, [old, old]).filter(name => name === old)).toEqual([old])
     expect(computeNextProfileBundles(candidate, [])).not.toContain(old)
   })

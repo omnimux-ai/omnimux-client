@@ -312,17 +312,18 @@ export async function runBotsM6ParityFlow(
   }
 
   // Create isolated Codex profile (`M6Work` -> `local-codex-cli@m6work`)
-  const profNameInput = teamDialog.locator('input[aria-label="Profile 名称"], input[aria-label="Profile name"]').first()
-  await profNameInput.fill('M6Work')
-  await teamDialog.locator('button', { hasText: /^(?:新建 Profile|Add Profile)$/iu }).first().click()
+  await teamDialog.getByRole('button', { name: /^(?:新建 Profile|New Profile)$/iu }).click()
+  const profileForm = teamDialog.locator('form').filter({ has: session.page.getByRole('textbox', { name: /^(?:Profile 名称|Profile name)$/iu }) })
+  await profileForm.getByRole('textbox', { name: /^(?:Profile 名称|Profile name)$/iu }).fill('M6Work')
+  await profileForm.locator('button[type="submit"]', { hasText: /^(?:新建 Profile|Add Profile)$/iu }).click()
   await teamDialog.locator('text=/local-codex-cli@m6work/u').first().waitFor({ state: 'visible', timeout: 20_000 })
 
   // Create custom ACP CLI (`FakeACP` -> `local-acp-*`)
-  const customNameInput = teamDialog.locator('input[aria-label="显示名称"], input[aria-label="Agent name"]').first()
-  const customCmdInput = teamDialog.locator('input[aria-label="可执行命令"], input[aria-label="Command"]').first()
-  await customNameInput.fill('FakeACP')
-  await customCmdInput.fill(options.fakeAcpBin)
-  await teamDialog.locator('button', { hasText: /^(?:添加自定义 CLI|Add Custom CLI)$/iu }).first().click()
+  await teamDialog.getByRole('button', { name: /^(?:添加自定义 CLI|Add Custom CLI)$/iu }).click()
+  const customForm = teamDialog.locator('form').filter({ has: session.page.getByRole('textbox', { name: /^(?:可执行命令|Command)$/iu }) })
+  await customForm.getByRole('textbox', { name: /^(?:显示名称|Agent name)$/iu }).fill('FakeACP')
+  await customForm.getByRole('textbox', { name: /^(?:可执行命令|Command)$/iu }).fill(options.fakeAcpBin)
+  await customForm.locator('button[type="submit"]', { hasText: /^(?:添加自定义 CLI|Add Custom CLI)$/iu }).click()
   await teamDialog.locator('text=/FakeACP/u').first().waitFor({ state: 'visible', timeout: 20_000 })
 
   const postCreateSnap = await fetchBotsM6Snapshot(session.page)
@@ -385,8 +386,18 @@ export async function runBotsM6ParityFlow(
   // Select M6 工程助手 and switch engine from built-in GPT-6.1 -> Sonnet (Claude Code) in BotInspector Settings tab.
   await clickBotRow(session.page, /^M6 工程助手/u)
   let inspector = await openInspectorTab(session.page, /^(?:设置|Settings)$/iu)
+  const beforeSwitch = (await fetchBotsM6Snapshot(session.page)).bots.find(b => b.id === engCreateRes.botId)
+  assert.ok(beforeSwitch)
   const modelTrigger = inspector.locator('[aria-label="模型"], [aria-label="Model"]').first()
   await selectDropdownOption(session.page, modelTrigger, /Sonnet.*Claude Code|local-claude-code/iu, 20_000)
+
+  const confirmation = inspector.locator('[data-staged-engine-switch="true"]')
+  await confirmation.waitFor({ state: 'visible' })
+  const staged = (await fetchBotsM6Snapshot(session.page)).bots.find(b => b.id === engCreateRes.botId)
+  assert.ok(staged)
+  assert.equal(staged.model, beforeSwitch.model, 'Selecting a different engine must wait for confirmation')
+  assert.equal(staged.sessionId, engCreateRes.sessionId, 'Staging an engine change must keep the active session')
+  await confirmation.getByRole('button', { name: /^(?:确认切换|Confirm switch)$/iu }).click()
 
   const switchDeadline = Date.now() + 20_000
   let switchedSnap = await fetchBotsM6Snapshot(session.page)

@@ -21,7 +21,7 @@ function desktop(options: { composition?: boolean; provider?: boolean } = {}): s
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'desktop-cua-native-')))
   roots.push(root)
   const composition = options.composition ?? true
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'dsh-desktop-next', dependencies: composition ? { [COMPOSITION]: '0.3.0-rc.4' } : {} }))
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'dsh-desktop-next', dependencies: composition ? { [COMPOSITION]: '0.3.0-rc.5' } : {} }))
   for (const [name, installed] of [[COMPOSITION, composition], [PROVIDER, composition && (options.provider ?? true)]] as const) {
     if (!installed) continue
     mkdirSync(join(root, 'node_modules', name), { recursive: true })

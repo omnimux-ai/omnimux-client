@@ -6,7 +6,7 @@
 
 [Beta 内测插件](../../../app/config/plugin-tiers.json)随正式桌面安装包打包但全新 Profile 默认关闭，声明 `"private": true`，不上架在线市场索引、不发布 npm。用户可在插件中心找到 `Bots（内测版）` / `Bots (Beta)` 手动开启或关闭；本地研发也可在 `app/` 运行 `corepack yarn omnimux:sync --isolated --wait omnimux omnimux-bots`，再运行 `corepack yarn omnimux:restart dev --wait` 在 Dev 环境启用。
 
-Bot Host 和侧栏组合要求当前捆绑的 DSH `0.3.0-rc.4` 源提交 `22a53e1`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
+Bot Host 和侧栏组合要求当前捆绑的 DSH `0.3.0-rc.5` 源提交 `42235f1`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
 
 ## 会话与任务
 

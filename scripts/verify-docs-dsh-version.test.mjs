@@ -23,7 +23,7 @@ describe('verify-docs-dsh-version', () => {
   it('passes against the current repository active public documentation', () => {
     const result = verifyDocsDshVersion({ repoRoot: REPO_ROOT })
     assert.equal(result.ok, true, `unexpected errors: ${result.errors.join('; ')}`)
-    assert.equal(result.expectedVersion, '0.3.0-rc.4')
+    assert.equal(result.expectedVersion, '0.3.0-rc.5')
     assert.equal(result.checkedCount, 8)
     assert.deepEqual(result.errors, [])
   })
@@ -36,7 +36,7 @@ describe('verify-docs-dsh-version', () => {
         const original = readFileSync(filePath, 'utf8')
         // Historical release notes can mention the same version before the active declaration.
         const [active] = original.matchAll(target.pattern)
-        assert.equal(active?.[1], '0.3.0-rc.4')
+        assert.equal(active?.[1], '0.3.0-rc.5')
         const drifted = original.replace(active[0], active[0].replace(active[1], '0.2.1-rc.3'))
         assert.notEqual(drifted, original, `${target.path} must contain active version before drift mutation`)
         writeFileSync(filePath, drifted, 'utf8')
@@ -44,7 +44,7 @@ describe('verify-docs-dsh-version', () => {
         const result = verifyDocsDshVersion({ repoRoot: root })
         assert.equal(result.ok, false, `expected drift in ${target.path} to fail`)
         assert.ok(
-          result.errors.some(error => error.includes(target.path) && error.includes('0.2.1-rc.3') && error.includes('0.3.0-rc.4')),
+          result.errors.some(error => error.includes(target.path) && error.includes('0.2.1-rc.3') && error.includes('0.3.0-rc.5')),
           `expected precise drift error for ${target.path}, got: ${result.errors.join('; ')}`,
         )
       } finally {

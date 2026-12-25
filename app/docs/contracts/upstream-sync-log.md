@@ -4,6 +4,13 @@ This log records upstream synchronization decisions between OmniMux (`app/`) and
 
 ---
 
+## DSH 0.3.0-rc.5 integration
+
+- **Auto-merge**. Track [DSH RC.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.5) at `42235f1263a2e7bd2e07617d27f498dcbb77a261`. This updates PowerShell execution when a description is absent and avoids inferring an exit status for commands moved to the background.
+- **Template-resolve**. Rebuild the official runtime and replay the desktop patches. Retain the RC.4 Computer Use opt-in, approval checks, HTTP shutdown handling, and the existing proxy timeouts. Rebuild Better Sidebar and the Agents Anywhere bridge from their pinned source commits and align the two Bot release checks.
+- **User-confirm**. Bind the three existing scan exceptions to the RC.5 patch names. Remove the RC.4 paths and keep the plugin manager fingerprint and conversation predicate. Require both the models patch path and an exact match of the compiled CSS or React identifier.
+- **Reject**. Leave the 0.4 Alpha workspace storage transition and changed tool set out of this update. See the [acceptance criteria](../../../specs/dsh-030-rc5.spec.md).
+
 ## DSH 0.3.0-rc.4 integration — [#1000](https://github.com/omnimux-ai/omnimux-client/issues/1000)
 
 - Pin the [official RC.4 release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4) at `22a53e17f6b4c38096bfa655da76c46f2f9887b3`. Rebuild all 444 archives with the official build profile and replay the desktop compatibility patches. Update both dependency locks, the bundled plugin fingerprints, and the Bots runtime checks.

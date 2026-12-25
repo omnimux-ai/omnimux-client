@@ -13,22 +13,62 @@ import {
   SUPPORTED_LEGACY_BUNDLES,
   seedLegacyOmnimuxProfile,
 } from './legacy-profile-fixture.ts'
-import type { RuntimeOracleOptions } from './runtime-oracle.ts'
+import type { RuntimeOracle, RuntimeOracleOptions } from './runtime-oracle.ts'
+import { waitForPackagedHostReady } from './packaged-host-ready.ts'
 import {
   PackagedSmokeFailureError,
   assertCleanHostExit,
   classifyPackagedSmokeError,
   summarizeGatewayRequests,
+  collectBestEffortCloseContext,
+  type PackagedOnboardingFailure,
   type PackagedProfileAttemptTiming,
 } from './packaged-smoke-diagnostics.ts'
 import { ScriptedGateway } from './scripted-gateway.ts'
 
 interface PackagedProfileSession {
+  readonly oracle?: RuntimeOracle
   readonly page: Page
   readonly lastQuitElapsedMs?: number
   readonly hostExit?: PackagedProfileAttemptTiming['hostExit']
   dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
   close(options?: { skipOracleAssert?: boolean; skipDiagnosticsAssert?: boolean }): Promise<void>
+}
+
+const onboardingSelectors = {
+  boot: '[data-dsh-boot]',
+  surface: '[data-desktop-onboarding-surface]',
+  loading: '[data-desktop-onboarding-surface] [role="status"]',
+  setup: '.dshDesktopSetupContent',
+  account: '.dshDesktopAccountSetup',
+  guide: '[data-omnimux-native-runtime]',
+  skip: '.omnimux-native-runtime-skip',
+  rail: '#omnimux-nav-rail[data-omnimux-nav-rail="1"]',
+  dialog: '[role="dialog"], dialog',
+  alert: '[role="alert"]',
+  inert: '#root[inert]',
+  content: '#root > *',
+}
+
+// The public report must contain only fixed labels and error classes. Never
+// wait on a stalled renderer indefinitely, or replace the original failure.
+async function readOnboardingSignals(page: Page): Promise<string[] | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const flags = await Promise.race([
+      page.evaluate(selectors => Object.fromEntries(Object.entries(selectors).map(([key, selector]) => {
+        const element = document.querySelector(selector)
+        return [key, !!element?.getClientRects().length && getComputedStyle(element).visibility !== 'hidden']
+      })), onboardingSelectors),
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 1_000) }),
+    ])
+    return flags ? Object.keys(onboardingSelectors).filter(key => flags[key] === true) : null
+  } catch {
+    // The renderer may have closed before the failed wait returned.
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export type LaunchPackagedProfile = (
@@ -134,6 +174,7 @@ export async function runPackagedProfileSmoke(
           let closeQuitElapsedMs: number | undefined
           let hostExit: PackagedProfileAttemptTiming['hostExit']
           let stage = 'launch'
+          let onboardingStep: PackagedOnboardingFailure['step'] = 'preview'
           const attemptStartedAt = Date.now()
           let stageStartedAt = attemptStartedAt
           const stageMs: Record<string, number> = {}
@@ -158,9 +199,10 @@ export async function runPackagedProfileSmoke(
             enterStage('onboarding')
             await session.dismissPreviewNoticeIfPresent()
             const { page } = session
-            const rail = page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]')
-            const guide = page.locator('[data-omnimux-native-runtime]')
+            const rail = page.locator(onboardingSelectors.rail)
+            const guide = page.locator(onboardingSelectors.guide)
             const skip = page.getByRole('button', { name: /^(?:跳过|Skip)$/u })
+            onboardingStep = 'guide'
             if (profile === 'fresh') {
               // With no configured account, Golden 01 expects the guide on every launch.
               await guide.waitFor({ state: 'visible', timeout: 30_000 })
@@ -168,18 +210,22 @@ export async function runPackagedProfileSmoke(
               await rail.or(skip).filter({ visible: true }).first().waitFor({ timeout: 30_000 })
             }
             const guideSkipped = profile === 'fresh' || await skip.isVisible()
-            if (guideSkipped) await skip.click({ timeout: 10_000 })
+            if (guideSkipped) {
+              onboardingStep = 'skip'
+              await skip.click({ timeout: 10_000 })
+            }
+            onboardingStep = 'rail'
             await rail.waitFor({ state: 'visible', timeout: 25_000 })
+            onboardingStep = 'dismissed'
             await guide.waitFor({ state: 'hidden', timeout: 10_000 })
 
             enterStage('host-ready')
-            await page.waitForFunction(async () => (await window.desktopNext?.state())?.phase === 'ready', undefined, { timeout: 45_000 })
-            const state = await page.evaluate(() => window.desktopNext?.state())
-            assert.equal(state?.selected, selectedProfile)
-            assert.equal(state?.version, expectedVersion)
-            assert.equal(state?.platform, process.platform)
-            assert.equal(state?.dataDirectory?.source, 'environment')
-            assert.ok(state?.home)
+            const state = await waitForPackagedHostReady(page, 45_000)
+            assert.equal(state.selected, selectedProfile)
+            assert.equal(state.version, expectedVersion)
+            assert.equal(state.platform, process.platform)
+            assert.equal(state.dataDirectory?.source, 'environment')
+            assert.ok(state.home)
             assert.equal(canonicalPath(state.home), canonicalPath(sandbox.desktopNextHome))
 
             enterStage('profile-state')
@@ -284,6 +330,19 @@ export async function runPackagedProfileSmoke(
             })
           } catch (error) {
             finishCurrentStage()
+            let onboarding: PackagedOnboardingFailure | undefined
+            if (session && stage === 'onboarding') {
+              const { oracle: errors } = collectBestEffortCloseContext({ oracle: session.oracle })
+              onboarding = {
+                step: onboardingStep,
+                catalogRequested: countCatalogPricingRequests() > 0,
+                visible: await readOnboardingSignals(session.page),
+                pageErrors: errors?.pageErrorClasses,
+                consoleErrors: errors?.consoleErrorClasses,
+                requestErrors: errors?.failedRequests.map(request => request.errorClass),
+                httpErrors: errors && errors.httpServerErrorCount + errors.httpClientErrorCount,
+              }
+            }
             let cleanupFailure: AggregateError | undefined
             if (session && stage !== 'shutdown') {
               try {
@@ -301,6 +360,7 @@ export async function runPackagedProfileSmoke(
               boot,
               status: 'failed',
               failedStage: stage,
+              onboarding,
               totalMs: Math.max(0, Date.now() - attemptStartedAt),
               stageMs,
               ...(quitElapsedMs !== undefined ? { quitElapsedMs } : {}),

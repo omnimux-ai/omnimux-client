@@ -1,0 +1,13 @@
+diff --git a/lib/devtools/chunks/legacy-BYz-XZr8.js b/lib/devtools/chunks/legacy-BYz-XZr8.js
+index a12e221..12e93e6 100644
+--- a/lib/devtools/chunks/legacy-BYz-XZr8.js
++++ b/lib/devtools/chunks/legacy-BYz-XZr8.js
+@@ -867,7 +867,7 @@ var Wn = function(e, t, n, r, i) {
+ 	setWhitelistedShortcuts(e) {}
+ 	setEyeDropperActive(e) {}
+ 	showCertificateViewer(e) {}
+-	reattach(e) {}
++	reattach(e) { e(); }
+ 	readyForTest() {}
+ 	connectionReady() {}
+ 	setOpenNewWindowForPopups(e) {}

@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright'
+import { APP_URL } from '../../src/ipc.ts'
 import { E2E_BACKGROUND_CHROMIUM_SWITCHES, resolveE2eBackgroundMode } from '../../src/e2e-background.ts'
 import {
   assertSandboxIsolation,
@@ -20,6 +21,7 @@ import {
   type RuntimeOracle,
   type RuntimeOracleOptions,
 } from './runtime-oracle.ts'
+import { waitForPackagedHostReady } from './packaged-host-ready.ts'
 import {
   PackagedSmokeFailureError,
   assertCleanAppExit,
@@ -239,6 +241,10 @@ export async function waitForPackagedMacExit(trackedPids: readonly number[], san
   return { forced, leftover }
 }
 
+export function isPackagedMacAppTarget(url?: string): boolean {
+  return typeof url === 'string' && url.startsWith(APP_URL)
+}
+
 export async function launchPackagedMacApp(
   sandbox: GoldenSandbox,
   options: LaunchPackagedMacOptions,
@@ -327,7 +333,7 @@ export async function launchPackagedMacApp(
         if (!res.ok) return undefined
         const targets = (await res.json()) as Array<{ type?: string; url?: string; title?: string }>
         lastTargetsJson = JSON.stringify(targets.map(t => ({ type: t.type, url: t.url, title: t.title })))
-        const readyTarget = targets.find(t => t.type === 'page' && typeof t.url === 'string' && t.url.startsWith('dsh-app://'))
+        const readyTarget = targets.find(t => t.type === 'page' && isPackagedMacAppTarget(t.url))
         if (readyTarget) return readyTarget
       } catch (err) {
         lastFetchNote = `fetchErr=${String(err)}`
@@ -353,13 +359,7 @@ export async function launchPackagedMacApp(
       lastContextPages = JSON.stringify(snapshot)
       for (const context of browser!.contexts()) {
         for (const candidate of context.pages()) {
-          if (candidate.url().startsWith('dsh-app://')) return candidate
-        }
-      }
-      const firstContext = browser!.contexts()[0]
-      if (firstContext) {
-        for (const candidate of firstContext.pages()) {
-          if (candidate.url() !== 'about:blank') return candidate
+          if (isPackagedMacAppTarget(candidate.url())) return candidate
         }
       }
       return undefined
@@ -374,11 +374,16 @@ export async function launchPackagedMacApp(
       focusCdpSession = await enableFocusEmulation(() => page.context().newCDPSession(page))
     }
 
+    // The main window opens concurrently with the Host. The runtime guide depends on
+    // Host plugins and cannot mount in the separate setup or recovery window.
+    const readyDeadline = Date.now() + readyTimeoutMs
     await page.waitForFunction(
-      () => location.href.startsWith('dsh-app://') && document.readyState !== 'loading',
-      undefined,
-      { timeout: readyTimeoutMs },
+      appUrl => location.href.startsWith(appUrl) && document.readyState !== 'loading'
+        && typeof window.desktopNext?.state === 'function' && typeof window.desktopNext.command === 'function',
+      APP_URL,
+      { timeout: readyTimeoutMs, polling: 250 },
     )
+    await waitForPackagedHostReady(page, readyDeadline - Date.now())
 
     const dismissPreviewNoticeIfPresent = async (timeoutMs = 3_000): Promise<boolean> => {
       const deadline = Date.now() + timeoutMs

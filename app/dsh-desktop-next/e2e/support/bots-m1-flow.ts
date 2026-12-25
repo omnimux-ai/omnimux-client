@@ -378,6 +378,21 @@ export async function assertBotInspectorTabs(inspector: Locator, hasMultiplePart
   }
 }
 
+export async function openPermissionMenu(page: Page, scope: Locator): Promise<Locator> {
+  const name = /^(?:权限预设|Permission preset)$/iu
+  const trigger = scope.getByRole('button', { name })
+  // A model save disables and can reposition the picker. Wait for actionability
+  // before draining the scroll event that would otherwise dismiss its portal.
+  await trigger.click({ trial: true })
+  await trigger.evaluate(() => new Promise<void>(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  }))
+  await trigger.click()
+  const menu = page.getByRole('menu', { name })
+  await menu.waitFor({ state: 'visible', timeout: 10_000 })
+  return menu
+}
+
 export async function selectDropdownOption(
   page: Page,
   trigger: Locator,
@@ -727,11 +742,18 @@ export async function runBotsM1ParityFlow(
   const plannerInspector = await ensureBotInspectorOpen(session.page, '策划编辑')
   await plannerInspector.locator('[role="tab"]', { hasText: /^(?:设置|Settings)/u }).click()
   await selectDropdownOption(session.page, plannerInspector.locator('button[aria-label="模型"], button[aria-label="Model"]'), /gpt-5\.6-sol/iu)
-  await selectDropdownOption(session.page, plannerInspector.locator('button[aria-label="权限预设"], button[aria-label="Permission preset"]'), /^\s*workspace-write\s*$/iu)
-  await session.page.waitForTimeout(300)
+  const permissionMenu = await openPermissionMenu(session.page, plannerInspector)
+  await permissionMenu.locator('[role="menuitem"][data-value="workspace-write"]').click()
+  await permissionMenu.waitFor({ state: 'hidden' })
 
-  const snapshotAfterModel = await fetchBotsSnapshot(session.page)
-  const plannerBotAfterSwitch = snapshotAfterModel.bots.find(b => b.name === '策划编辑')
+  const deadline = Date.now() + 10_000
+  let plannerBotAfterSwitch: BotsSnapshot['bots'][number] | undefined
+  do {
+    const snapshot = await fetchBotsSnapshot(session.page)
+    plannerBotAfterSwitch = snapshot.bots.find(b => b.name === '策划编辑')
+    if (plannerBotAfterSwitch?.model === 'byok-custom/gpt-5.6-sol' && plannerBotAfterSwitch.permission === 'workspace-write') break
+    await session.page.waitForTimeout(150)
+  } while (Date.now() < deadline)
   assert.equal(plannerBotAfterSwitch?.model, 'byok-custom/gpt-5.6-sol')
   assert.equal(plannerBotAfterSwitch?.permission, 'workspace-write')
 

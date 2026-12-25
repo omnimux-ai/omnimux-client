@@ -138,9 +138,9 @@
   },
   "devDependencies": {
     "fast-check": "4.9.0",
-    "@deepseek-ai/dsh-client-store": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-util-code-language": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-util-workspace-path": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-store": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-util-code-language": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-util-workspace-path": "0.3.0-rc.5",
     "@shikijs/langs": "4.4.3",
     "acorn": "8.15.0",
     "anser": "2.3.5",

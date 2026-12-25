@@ -846,7 +846,11 @@ export async function runBotsM3ParityFlow(
     drawerForMode.locator('button[aria-label="回复策略"], button[aria-label="Reply mode"]').first(),
     /^(?:全员并行|Everyone)$/u,
   )
-  await drawerForMode.locator('button[type="submit"]', { hasText: /^(?:保存|Save)$/u }).click()
+  await waitForM3Snapshot(
+    session.page,
+    snap => snap.rooms?.find(room => room.id === roomId)?.mode === 'everyone',
+    'group reply mode auto-saved',
+  )
   await session.page.locator('.omx-room-stage .omx-room-header-top', { hasText: /(?:全员并行|Everyone)/u }).waitFor({ state: 'visible', timeout: 15_000 })
 
   await sendGroupMessage(session.page, 'M3_EVERYONE_MODE_PING')
