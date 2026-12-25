@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, DropdownSelect, SelectableTile } from 'dsh-ui-kit'
+import { Button, DropdownSelect, Switch } from 'dsh-ui-kit'
 import { filterComposerHubRows } from '../catalog/composer-list.js'
 import { RuntimeModeSection } from './RuntimeModeSection.jsx'
 import { useStagedConfigScope } from './staged-config-scope.js'
@@ -124,23 +124,33 @@ function CatalogSyncPanel({ t }) {
         <p className="omnimux-models-card__desc">{t('models.syncDescription')}</p>
       </div>
       <div className="omnimux-models-card__body">
-        <div className="omnimux-models-card__row">
-          <span className="omnimux-models-card__row-label">{t('models.syncStatus')}</span>
-          <div className="omnimux-models-card__row-body">
-            <span className="omnimux-models-card__status" role="status">
-              {snapshot
-                ? `${updatedText}${snapshot.stale ? ` (${t('models.syncStale')})` : ''}`
-                : t('models.syncLoading')}
-            </span>
-            <Button type="button" size="sm" variant="secondary" disabled={busy} loading={busy ? true : undefined} onClick={() => { void refresh() }}>
+        <div className="omnimux-models-card__group-card">
+          <div className="omnimux-models-card__row omnimux-models-card__sync-row">
+            <div className="omnimux-models-card__row-stack">
+              <span className="omnimux-models-card__row-label">{t('models.syncStatus')}</span>
+              <span className="omnimux-models-card__status" role="status">
+                {snapshot
+                  ? `${updatedText}${snapshot.stale ? ` (${t('models.syncStale')})` : ''}`
+                  : t('models.syncLoading')}
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="tonal"
+              className="omnimux-models-card__action"
+              disabled={busy}
+              loading={busy ? true : undefined}
+              onClick={() => { void refresh() }}
+            >
               {t('models.syncNow')}
             </Button>
           </div>
         </div>
         {refreshState?.errorCode ? (
-          <p className="omnimux-models-card__error" role="status">{t('runtime.error')}</p>
+          <p className="omnimux-models-card__error omnimux-models-card__group-error" role="alert">{t('runtime.error')}</p>
         ) : null}
-        {syncError ? <p className="omnimux-models-card__error" role="status">{syncError}</p> : null}
+        {syncError ? <p className="omnimux-models-card__error omnimux-models-card__group-error" role="alert">{syncError}</p> : null}
       </div>
     </div>
   )
@@ -171,6 +181,7 @@ export function ModelsSettingsCard({ t, scope }) {
   const catalogStatus = catalogState.status
   const catalogLoadSeq = useRef(0)
   const [error, setError] = useState('')
+  const [composerError, setComposerError] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -334,20 +345,28 @@ export function ModelsSettingsCard({ t, scope }) {
       // Hiding the last visible model would leave the composer with nothing
       // usable, and the sync refuses to write an empty list anyway. Say so
       // rather than staging a choice that cannot take effect.
-      setError(t('models.composerKeepOne'))
+      setComposerError(t('models.composerKeepOne'))
       return
     }
     const next = visible
       ? current.filter((entry) => entry !== id)
       : [...new Set([...current, id])]
-    setError('')
+    setComposerError('')
     await formScope.set('composerHiddenModels', next)
   }, [draft.state.saving, formScope, writable, value, composerModels, t])
 
+  const discardDraft = useCallback(() => {
+    setComposerError('')
+    draft.discard()
+  }, [draft])
+
   const saveDraft = useCallback(async () => {
     const saved = await draft.save()
-    if (saved && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('omnimux:model-catalog-updated'))
+    if (saved) {
+      setComposerError('')
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('omnimux:model-catalog-updated'))
+      }
     }
   }, [draft])
 
@@ -357,6 +376,11 @@ export function ModelsSettingsCard({ t, scope }) {
     <div className="omnimux-settings-sections">
       {draft.state.dirty || draft.state.saving || draft.state.failed ? (
         <div className="omnimux-settings-savebar" data-dirty="true" role="region" aria-label={t('models.unsaved')}>
+          <span
+            className="omnimux-settings-savebar__dot"
+            data-failed={draft.state.failed ? 'true' : undefined}
+            aria-hidden="true"
+          />
           <span className="omnimux-settings-savebar__label" role="status">
             {draft.state.failed ? t('models.saveFailed') : t('models.unsaved')}
           </span>
@@ -365,7 +389,7 @@ export function ModelsSettingsCard({ t, scope }) {
             size="sm"
             variant="ghost"
             disabled={draft.state.saving}
-            onClick={draft.discard}
+            onClick={discardDraft}
           >
             {t('models.discard')}
           </Button>
@@ -456,22 +480,43 @@ export function ModelsSettingsCard({ t, scope }) {
             </div>
           ))}
           {composerModels.length > 0 ? (
-            <div className="omnimux-models-card__group">
+            <div className="omnimux-models-card__group" data-group="composer-models">
               <p className="omnimux-models-card__group-title">{t('models.composerTitle')}</p>
-              <p className="omnimux-models-card__desc">{t('models.composerHint')}</p>
               <div className="omnimux-models-card__group-card">
-                {composerModels.map((model) => (
-                  <SelectableTile
-                    key={model.id}
-                    id={`omnimux-composer-${model.id}`}
-                    selectionType="checkbox"
-                    selected={!hiddenModels.includes(model.id)}
-                    title={model.label || model.id}
-                    disabled={!writable || draft.state.saving}
-                    onChange={(next) => { void onToggleComposerModel(model.id, next) }}
-                  />
-                ))}
+                {composerModels.map((model) => {
+                  const visible = !hiddenModels.includes(model.id)
+                  const switchId = `omnimux-composer-${model.id}`
+                  const labelId = `${switchId}-label`
+                  const modelLabel = model.label || model.id
+                  const isDisabled = !writable || draft.state.saving
+                  return (
+                    <div
+                      key={model.id}
+                      className={isDisabled
+                        ? 'omnimux-models-card__row omnimux-models-card__toggle-row omnimux-models-card__toggle-row--disabled'
+                        : 'omnimux-models-card__row omnimux-models-card__toggle-row'}
+                      data-composer-model={model.id}
+                    >
+                      <label id={labelId} htmlFor={switchId} className="omnimux-models-card__toggle-label">
+                        {modelLabel}
+                      </label>
+                      <Switch
+                        id={switchId}
+                        checked={visible}
+                        disabled={isDisabled}
+                        aria-labelledby={labelId}
+                        onChange={(next) => { void onToggleComposerModel(model.id, next) }}
+                      />
+                    </div>
+                  )
+                })}
               </div>
+              <p className="omnimux-models-card__group-foot">{t('models.composerHint')}</p>
+              {composerError ? (
+                <p className="omnimux-models-card__error omnimux-models-card__group-error" role="alert">
+                  {composerError}
+                </p>
+              ) : null}
             </div>
           ) : null}
         </div>

@@ -1,0 +1,1404 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>模型设置页优化演示</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+      --font-mono: "SF Mono", "JetBrains Mono", "Fira Code", Consolas, Menlo, "PingFang SC", monospace;
+
+      --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --omnimux-motion-ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.3%, 1.044 21.8%, 1.048 24.5%, 1.038 27.9%, 1.011 36.1%, 0.998 44.6%, 1.001 58.6%, 1);
+      --omnimux-motion-dur-press: 90ms;
+      --omnimux-motion-dur-fast: 140ms;
+      --omnimux-motion-dur-spring: 320ms;
+      --omnimux-motion-press-scale: 0.96;
+
+      --dsw-alias-bg-base: #ffffff;
+      --dsw-alias-card-fill: #fafafa;
+      --dsw-alias-card-fill-hover: #f5f5f5;
+      --dsw-alias-bg-module-platform: #f5f6f7;
+      --dsw-specific-sidebar-fill: #f9fafb;
+      --dsw-specific-menu: rgba(248, 249, 250, 0.96);
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-bg-layer-2: #ffffff;
+      --dsw-alias-bg-layer-3: #ffffff;
+      --dsw-alias-label-primary: #0f1115;
+      --dsw-alias-label-secondary: #4e545f;
+      --dsw-alias-label-tertiary: #606772;
+      --dsw-alias-label-primary-foreground: #ffffff;
+      --dsw-alias-border-l1: rgba(0, 0, 0, 0.06);
+      --dsw-alias-border-l2: rgba(0, 0, 0, 0.11);
+      --dsw-alias-border-l3: rgba(0, 0, 0, 0.16);
+      --dsw-alias-border-l4: rgba(0, 0, 0, 0.22);
+      --dsw-alias-interactive-hover: rgba(38, 49, 72, 0.06);
+      --dsw-alias-interactive-active: rgba(38, 49, 72, 0.10);
+      --dsw-alias-brand-primary: #0f1115;
+      --dsw-alias-switch-thumb: #ffffff;
+      --dsw-alias-state-success-primary: #047857;
+      --dsw-alias-state-warn-label: #9a3412;
+      --dsw-alias-state-warn-tertiary: rgba(234, 88, 12, 0.10);
+      --dsw-alias-state-error-primary: #b42318;
+      --dsw-alias-state-error-bg: rgba(180, 35, 24, 0.10);
+      --dsw-elevation-soft: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+      --dsw-elevation-panel: 0 10px 28px rgba(15, 17, 21, 0.12), 0 2px 6px rgba(15, 17, 21, 0.06);
+      --dsw-elevation-stroke: inset 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+
+      --omnimux-accent-solid: #4f46e5;
+      --omnimux-accent-hover: #4338ca;
+      --omnimux-accent-on-solid: #ffffff;
+      --omnimux-accent-container: rgba(79, 70, 229, 0.11);
+      --omnimux-accent-on-container: #4338ca;
+      --omnimux-accent-ring: rgba(79, 70, 229, 0.75);
+    }
+
+    html[data-theme="dark"] {
+      --dsw-alias-bg-base: #151517;
+      --dsw-alias-card-fill: #212123;
+      --dsw-alias-card-fill-hover: #292929;
+      --dsw-alias-bg-module-platform: #353638;
+      --dsw-specific-sidebar-fill: #1b1b1c;
+      --dsw-specific-menu: rgba(44, 44, 48, 0.96);
+      --dsw-alias-bg-layer-1: #232324;
+      --dsw-alias-bg-layer-2: #2c2c2e;
+      --dsw-alias-bg-layer-3: #353638;
+      --dsw-alias-label-primary: #f9fafb;
+      --dsw-alias-label-secondary: #cfd3d6;
+      --dsw-alias-label-tertiary: #adb2b8;
+      --dsw-alias-label-primary-foreground: #151517;
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.07);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.18);
+      --dsw-alias-border-l4: rgba(255, 255, 255, 0.28);
+      --dsw-alias-interactive-hover: rgba(255, 255, 255, 0.08);
+      --dsw-alias-interactive-active: rgba(255, 255, 255, 0.14);
+      --dsw-alias-brand-primary: #f9fafb;
+      --dsw-alias-switch-thumb: #cfd3d6;
+      --dsw-alias-state-success-primary: #6ee7b7;
+      --dsw-alias-state-warn-label: #fdba74;
+      --dsw-alias-state-warn-tertiary: rgba(251, 146, 60, 0.14);
+      --dsw-alias-state-error-primary: #fca5a5;
+      --dsw-alias-state-error-bg: rgba(248, 113, 113, 0.14);
+      --dsw-elevation-soft: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+      --dsw-elevation-panel: 0 12px 32px rgba(0, 0, 0, 0.52), 0 0 0 0.5px rgba(255, 255, 255, 0.10);
+      --dsw-elevation-stroke: inset 0 0 0 0.5px rgba(255, 255, 255, 0.09);
+
+      --omnimux-accent-solid: #b0b2ff;
+      --omnimux-accent-hover: #c4c5ff;
+      --omnimux-accent-on-solid: #0b0d12;
+      --omnimux-accent-container: rgba(176, 178, 255, 0.17);
+      --omnimux-accent-on-container: #ceceff;
+      --omnimux-accent-ring: rgba(176, 178, 255, 0.62);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: clip;
+    }
+
+    .demo-shell {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .demo-bar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+      padding: 10px 20px;
+      border-bottom: 1px solid var(--dsw-alias-border-l1);
+      background: var(--dsw-specific-sidebar-fill);
+    }
+    .demo-bar__brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .demo-bar__title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--dsw-alias-label-primary);
+      white-space: nowrap;
+    }
+    .demo-bar__controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .demo-seg {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: 9999px;
+      background: var(--dsw-alias-bg-module-platform);
+      border: 1px solid var(--dsw-alias-border-l1);
+    }
+    .demo-seg button {
+      position: relative;
+      height: 28px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 9999px;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms var(--omnimux-motion-ease-out), color 140ms var(--omnimux-motion-ease-out);
+    }
+    .demo-seg button::after {
+      content: "";
+      position: absolute;
+      inset: -6px 0;
+    }
+    .demo-seg button[aria-pressed="true"] {
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font-weight: 600;
+      box-shadow: var(--dsw-elevation-soft);
+    }
+    html[data-theme="dark"] .demo-seg button[aria-pressed="true"] {
+      background: var(--dsw-alias-bg-layer-3);
+    }
+    .demo-seg button:focus-visible {
+      outline: 2px solid var(--omnimux-accent-ring);
+      outline-offset: 1px;
+    }
+
+    .app-frame {
+      flex: 1;
+      display: flex;
+      min-width: 0;
+    }
+    .app-rail {
+      width: 56px;
+      flex: 0 0 56px;
+      background: var(--dsw-specific-sidebar-fill);
+      border-right: 1px solid var(--dsw-alias-border-l1);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 18px 0;
+    }
+    .rail-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--dsw-alias-label-secondary);
+    }
+    .rail-icon.is-active {
+      background: var(--dsw-alias-bg-module-platform);
+      color: var(--dsw-alias-label-primary);
+    }
+    @media (max-width: 680px) {
+      .app-rail { display: none; }
+    }
+
+    .page-stage {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      justify-content: center;
+      padding: 28px 24px 72px;
+    }
+    @media (max-width: 560px) {
+      .page-stage { padding: 18px 14px 56px; }
+    }
+    .page-column {
+      width: 100%;
+      max-width: 780px;
+      min-width: 0;
+    }
+    .page-head {
+      margin-bottom: 24px;
+    }
+    .page-head h1 {
+      margin: 0;
+      font-size: 20px;
+      line-height: 28px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--dsw-alias-label-primary);
+      text-wrap: balance;
+    }
+    .page-head p {
+      margin: 4px 0 0;
+      font-size: 13px;
+      line-height: 18px;
+      color: var(--dsw-alias-label-secondary);
+      text-wrap: pretty;
+    }
+
+    /* Shared button styles (dsh-ui-kit mirror) */
+    .btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 14px;
+      border-radius: 9999px;
+      border: 1px solid transparent;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 18px;
+      white-space: nowrap;
+      cursor: pointer;
+      user-select: none;
+      transition:
+        background-color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out),
+        color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out),
+        transform var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out),
+        opacity var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+    }
+    .btn::after {
+      content: "";
+      position: absolute;
+      inset: -4px 0;
+    }
+    .btn:active:not(:disabled) { transform: scale(var(--omnimux-motion-press-scale)); }
+    .btn:focus-visible { outline: 2px solid var(--omnimux-accent-ring); outline-offset: 2px; }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .btn-sm { height: 32px; padding: 0 12px; font-size: 12px; line-height: 16px; }
+    .btn-sm::after { inset: -4px 0; }
+    .btn-primary {
+      background: var(--omnimux-accent-solid);
+      color: var(--omnimux-accent-on-solid);
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--omnimux-accent-hover); }
+    .btn-tonal {
+      background: var(--dsw-alias-bg-module-platform);
+      color: var(--dsw-alias-label-primary);
+    }
+    .btn-tonal:hover:not(:disabled) { background: var(--dsw-alias-interactive-hover); }
+    .btn-ghost {
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+    }
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--dsw-alias-interactive-hover);
+      color: var(--dsw-alias-label-primary);
+    }
+    .btn-secondary-old {
+      background: var(--dsw-alias-bg-layer-1);
+      border-color: var(--dsw-alias-border-l2);
+      border-radius: 6px;
+      color: var(--dsw-alias-label-primary);
+    }
+
+    /* Switch primitive (dsh-ui-kit mirror) */
+    .switch {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      flex: 0 0 auto;
+      width: 36px;
+      height: 20px;
+      padding: 2px;
+      margin: 0;
+      border: 0;
+      border-radius: 9999px;
+      background: var(--dsw-alias-border-l3);
+      box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2);
+      cursor: pointer;
+      transition:
+        background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+        box-shadow var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      inset: -10px -4px;
+      border-radius: 9999px;
+    }
+    .switch:hover:not(:disabled) { background: var(--dsw-alias-border-l4); }
+    .switch[aria-checked="true"] {
+      background: var(--omnimux-accent-solid);
+      box-shadow: none;
+    }
+    .switch[aria-checked="true"]:hover:not(:disabled) { background: var(--omnimux-accent-hover); }
+    .switch:focus-visible { outline: 2px solid var(--omnimux-accent-ring); outline-offset: 2px; }
+    .switch__thumb {
+      display: block;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--dsw-alias-switch-thumb);
+      box-shadow: var(--dsw-elevation-soft);
+      transform: translateX(0);
+      pointer-events: none;
+      transition:
+        transform var(--omnimux-motion-dur-spring) var(--omnimux-motion-ease-spring),
+        background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+    }
+    .switch[aria-checked="true"] .switch__thumb {
+      transform: translateX(16px);
+      background: var(--omnimux-accent-on-solid);
+    }
+    .switch:active:not(:disabled) .switch__thumb { transform: scale(var(--omnimux-motion-press-scale)); }
+    .switch[aria-checked="true"]:active:not(:disabled) .switch__thumb {
+      transform: translateX(16px) scale(var(--omnimux-motion-press-scale));
+    }
+
+    /* Dropdown trigger */
+    .select-wrap {
+      position: relative;
+      width: min(240px, 100%);
+      max-width: 100%;
+    }
+    .select-trigger {
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      height: 32px;
+      padding: 0 10px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 8px;
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      text-align: left;
+      transition:
+        background-color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out),
+        border-color var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out);
+    }
+    html[data-theme="dark"] .select-trigger {
+      background: var(--dsw-alias-bg-layer-2);
+    }
+    .select-trigger:hover { border-color: var(--dsw-alias-border-l3); }
+    .select-trigger:focus-visible { outline: 2px solid var(--omnimux-accent-ring); outline-offset: 2px; }
+    .select-trigger__text {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .select-trigger svg {
+      flex: none;
+      color: var(--dsw-alias-label-secondary);
+      transition: transform 140ms var(--omnimux-motion-ease-out);
+    }
+    .select-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+    .select-menu {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 6px);
+      z-index: 30;
+      min-width: 100%;
+      max-width: min(320px, calc(100vw - 32px));
+      padding: 4px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 12px;
+      background: var(--dsw-specific-menu);
+      box-shadow: var(--dsw-elevation-panel);
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .select-menu[hidden] { display: none; }
+    .select-opt {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      width: 100%;
+      min-height: 32px;
+      padding: 6px 10px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 13px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .select-opt:hover { background: var(--dsw-alias-interactive-hover); }
+    .select-opt[aria-checked="true"] {
+      background: var(--omnimux-accent-container);
+      color: var(--omnimux-accent-on-container);
+      font-weight: 500;
+    }
+    .select-opt:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* AFTER (Apple macOS Inset Grouped UI) */
+    .settings-sections {
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+    .savebar {
+      position: sticky;
+      top: 60px;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px 10px;
+      padding: 10px 14px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 16px;
+      background: var(--dsw-alias-bg-layer-2);
+      box-shadow: var(--dsw-elevation-panel);
+    }
+    .savebar[hidden] { display: none; }
+    .savebar__dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--omnimux-accent-solid);
+      flex: none;
+    }
+    .savebar__label {
+      margin-right: auto;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .card-section {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card-head {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding-inline: 2px;
+    }
+    .card-title {
+      margin: 0;
+      font-size: 16px;
+      line-height: 24px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--dsw-alias-label-primary);
+    }
+    .card-desc {
+      margin: 0;
+      font-size: 13px;
+      line-height: 18px;
+      color: var(--dsw-alias-label-secondary);
+    }
+    .card-body {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .cloud-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 16px;
+      border: 1px solid var(--dsw-alias-border-l1);
+      border-radius: 16px;
+      background: var(--dsw-alias-card-fill);
+    }
+    .cloud-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 2px;
+    }
+    .cloud-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--dsw-alias-state-success-primary);
+      flex: none;
+    }
+    .cloud-content strong {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--dsw-alias-label-primary);
+    }
+    .cloud-content p {
+      margin: 0;
+      font-size: 13px;
+      line-height: 18px;
+      color: var(--dsw-alias-label-secondary);
+    }
+    @media (max-width: 560px) {
+      .cloud-banner { flex-direction: column; align-items: flex-start; }
+    }
+
+    .seg-tabs {
+      display: flex;
+      padding: 3px;
+      gap: 2px;
+      border-radius: 9999px;
+      background: var(--dsw-alias-bg-module-platform);
+      border: 1px solid var(--dsw-alias-border-l1);
+    }
+    html[data-theme="dark"] .seg-tabs {
+      background: var(--dsw-alias-card-fill);
+    }
+    .seg-tab {
+      position: relative;
+      flex: 1;
+      height: 34px;
+      border: 0;
+      border-radius: 9999px;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 140ms var(--omnimux-motion-ease-out), color 140ms var(--omnimux-motion-ease-out);
+    }
+    .seg-tab::after {
+      content: "";
+      position: absolute;
+      inset: -3px 0;
+    }
+    .seg-tab.active {
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font-weight: 600;
+      box-shadow: var(--dsw-elevation-soft);
+    }
+    html[data-theme="dark"] .seg-tab.active {
+      background: var(--dsw-alias-bg-layer-3);
+    }
+    .seg-tab:focus-visible { outline: 2px solid var(--omnimux-accent-ring); outline-offset: 1px; }
+
+    .agent-shell {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      padding: 16px;
+      border: 1px solid var(--dsw-alias-border-l1);
+      border-radius: 16px;
+      background: var(--dsw-alias-card-fill);
+    }
+    .agent-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .agent-head h4 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--dsw-alias-label-primary);
+    }
+    .agent-head p {
+      margin: 2px 0 0;
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--dsw-alias-label-secondary);
+    }
+    .agent-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 560px) {
+      .agent-head { flex-direction: column; align-items: flex-start; }
+      .agent-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+    .agent-card {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      border: 1px solid var(--dsw-alias-border-l1);
+      border-radius: 12px;
+      background: var(--dsw-alias-bg-base);
+      text-align: left;
+      cursor: pointer;
+      color: var(--dsw-alias-label-primary);
+    }
+    html[data-theme="dark"] .agent-card {
+      background: var(--dsw-alias-bg-layer-2);
+    }
+    .agent-card.selected {
+      background: var(--omnimux-accent-container);
+      border-color: var(--omnimux-accent-ring);
+    }
+    .agent-monogram {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 600;
+      background: var(--dsw-alias-bg-module-platform);
+      color: var(--dsw-alias-label-primary);
+      flex: none;
+    }
+    .agent-copy { min-width: 0; flex: 1; }
+    .agent-copy strong { display: block; font-size: 13px; font-weight: 600; }
+    .agent-copy span { display: block; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+
+    .provider-form {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 16px;
+      border: 1px solid var(--dsw-alias-border-l1);
+      border-radius: 16px;
+      background: var(--dsw-alias-card-fill);
+    }
+    .provider-form[hidden] { display: none; }
+    .provider-field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .provider-field label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--dsw-alias-label-secondary);
+    }
+    .provider-input {
+      height: 34px;
+      padding: 0 12px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 8px;
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 13px;
+    }
+    html[data-theme="dark"] .provider-input { background: var(--dsw-alias-bg-layer-2); }
+
+    /* Inset Grouped Form */
+    .group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+    .group-title {
+      margin: 0;
+      padding-inline: 4px;
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 600;
+      color: var(--dsw-alias-label-secondary);
+    }
+    .group-card {
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--dsw-alias-border-l1);
+      border-radius: 16px;
+      background: var(--dsw-alias-card-fill);
+      overflow: visible;
+    }
+    .group-foot {
+      margin: 2px 0 0;
+      padding-inline: 4px;
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--dsw-alias-label-secondary);
+    }
+    .group-error {
+      margin: 2px 0 0;
+      padding-inline: 4px;
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--dsw-alias-state-error-primary);
+    }
+    .group-error[hidden] { display: none; }
+
+    .row {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 48px;
+      padding: 8px 16px;
+    }
+    .row + .row::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      inset-inline: 16px;
+      height: 1px;
+      background: var(--dsw-alias-border-l1);
+      pointer-events: none;
+    }
+    .row--with-note {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 6px;
+      padding-block: 10px;
+    }
+    .row-main {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      width: 100%;
+      min-width: 0;
+    }
+    .row-label {
+      flex: 0 0 auto;
+      font-size: 13px;
+      line-height: 20px;
+      font-weight: 400;
+      color: var(--dsw-alias-label-primary);
+    }
+    .row-body {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .row-note {
+      margin: 0;
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--dsw-alias-state-warn-label);
+    }
+    .row-note[hidden] { display: none; }
+    .row-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .sync-status {
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--dsw-alias-label-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .toggle-row {
+      min-height: 44px;
+      padding: 0 16px;
+      gap: 16px;
+      transition: background-color 90ms var(--omnimux-motion-ease-out);
+    }
+    .toggle-row:first-child { border-top-left-radius: 15px; border-top-right-radius: 15px; }
+    .toggle-row:last-child { border-bottom-left-radius: 15px; border-bottom-right-radius: 15px; }
+    @media (hover: hover) {
+      .toggle-row:hover { background: var(--dsw-alias-interactive-hover); }
+    }
+    .toggle-label {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      min-height: 44px;
+      padding-block: 10px;
+      font-size: 13px;
+      line-height: 20px;
+      font-weight: 400;
+      color: var(--dsw-alias-label-primary);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    @media (max-width: 560px) {
+      .row-main { flex-direction: column; align-items: stretch; gap: 6px; }
+      .row-body { flex-wrap: wrap; justify-content: flex-start; width: 100%; }
+      .select-wrap { width: 100%; }
+    }
+
+    /* BEFORE snapshot fidelity */
+    .before-wrap[hidden], .after-wrap[hidden] { display: none; }
+    .old-card + .old-card {
+      border-top: 1px solid var(--dsw-alias-border-l2);
+      padding-top: 20px;
+      margin-top: 20px;
+    }
+    .old-group-card {
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 16px;
+      background: var(--dsw-alias-bg-layer-2);
+      overflow: hidden;
+    }
+    .old-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      min-height: 44px;
+      border-bottom: 1px solid var(--dsw-alias-border-l2);
+    }
+    .old-row:last-child { border-bottom: 0; }
+    .old-tile {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      min-height: 48px;
+      padding: 12px 14px;
+      border: 1px solid var(--dsw-alias-brand-primary);
+      box-shadow: inset 0 0 0 1px var(--dsw-alias-brand-primary);
+      border-radius: 8px;
+      background: var(--dsw-alias-interactive-active);
+      color: var(--dsw-alias-label-primary);
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .old-check {
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      background: var(--dsw-alias-brand-primary);
+      color: var(--dsw-alias-label-primary-foreground);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+    .old-sync-btn {
+      min-width: 150px;
+      height: 28px;
+      border-radius: 6px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 12px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .switch, .switch__thumb, .btn, .seg-tab, .demo-seg button, .select-trigger, .toggle-row {
+        transition: none;
+      }
+      .btn:active:not(:disabled), .switch:active:not(:disabled) .switch__thumb { transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-shell">
+    <header class="demo-bar" aria-label="演示切换栏">
+      <div class="demo-bar__brand">
+        <span class="demo-bar__title">模型设置页交互演示</span>
+      </div>
+      <div class="demo-bar__controls">
+        <div class="demo-seg" role="group" aria-label="视图切换">
+          <button type="button" id="btn-after" aria-pressed="true">改后</button>
+          <button type="button" id="btn-before" aria-pressed="false">改前</button>
+        </div>
+        <div class="demo-seg" role="group" aria-label="主题切换">
+          <button type="button" id="btn-dark" aria-pressed="true">深色</button>
+          <button type="button" id="btn-light" aria-pressed="false">浅色</button>
+        </div>
+        <div class="demo-seg" role="group" aria-label="状态切换">
+          <button type="button" id="btn-clean" aria-pressed="true">常规态</button>
+          <button type="button" id="btn-edge" aria-pressed="false">恢复态</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="app-frame">
+      <aside class="app-rail" aria-hidden="true">
+        <span class="rail-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span>
+        <span class="rail-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+        <span class="rail-icon is-active"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="18" cy="12" r="1.5" fill="currentColor"/></svg></span>
+      </aside>
+
+      <main class="page-stage">
+        <div class="page-column">
+          <div class="page-head">
+            <h1>模型设置</h1>
+            <p>默认模型、运行方式与目录同步</p>
+          </div>
+
+          <!-- AFTER VIEW -->
+          <div id="view-after" class="after-wrap settings-sections">
+            <div id="savebar" class="savebar" role="region" aria-label="有未保存的修改" hidden>
+              <span class="savebar__dot" aria-hidden="true"></span>
+              <span class="savebar__label" role="status">有未保存的修改</span>
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-discard">放弃修改</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-save">保存</button>
+            </div>
+
+            <section class="card-section">
+              <div class="card-head">
+                <h2 class="card-title">模型服务</h2>
+                <p class="card-desc">连接本机 CLI 对话或配置图片、视频、音频生成服务</p>
+              </div>
+              <div class="card-body">
+                <div class="cloud-banner">
+                  <div class="cloud-content">
+                    <div class="cloud-title-row">
+                      <span class="cloud-dot" aria-hidden="true"></span>
+                      <strong>OmniMux Cloud 已连接</strong>
+                    </div>
+                    <p>账号已连接；模型调用仍按所选用途检查凭据与能力。</p>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-tonal">退出登录</button>
+                </div>
+
+                <div class="seg-tabs" role="tablist" aria-label="服务类型">
+                  <button type="button" role="tab" id="tab-cli" class="seg-tab active" aria-selected="true">本机 CLI</button>
+                  <button type="button" role="tab" id="tab-media" class="seg-tab" aria-selected="false">媒体生成提供商</button>
+                </div>
+
+                <div id="panel-cli" class="agent-shell">
+                  <div class="agent-head">
+                    <div>
+                      <h4>本机 CLI</h4>
+                      <p>选择订阅账号或本地命令行工具以启用对话模型。</p>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-tonal">重新扫描</button>
+                  </div>
+                  <div class="agent-grid">
+                    <button type="button" class="agent-card selected" aria-pressed="true">
+                      <span class="agent-monogram">C</span>
+                      <span class="agent-copy"><strong>Claude Code</strong><span>已连接</span></span>
+                    </button>
+                    <button type="button" class="agent-card" aria-pressed="false">
+                      <span class="agent-monogram">X</span>
+                      <span class="agent-copy"><strong>Codex CLI</strong><span>已安装</span></span>
+                    </button>
+                  </div>
+                </div>
+
+                <div id="panel-media" class="provider-form" hidden>
+                  <div class="provider-field">
+                    <label for="demo-provider">服务商</label>
+                    <input id="demo-provider" class="provider-input" value="OpenRouter" readonly />
+                  </div>
+                  <div class="provider-field">
+                    <label for="demo-endpoint">接口地址</label>
+                    <input id="demo-endpoint" class="provider-input" value="https://openrouter.ai/api/v1" readonly />
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="card-section">
+              <div class="card-head">
+                <h2 class="card-title">默认模型</h2>
+                <p class="card-desc">未指定模型时，对话生成与画布新建节点共用此默认配置</p>
+              </div>
+              <div class="card-body">
+                <div class="group">
+                  <p class="group-title">图片</p>
+                  <div class="group-card">
+                    <div class="row">
+                      <div class="row-main">
+                        <span class="row-label">默认模式</span>
+                        <div class="row-body">
+                          <div class="select-wrap" data-select="imageMode">
+                            <button type="button" class="select-trigger" aria-haspopup="menu" aria-expanded="false">
+                              <span class="select-trigger__text">文生图</span>
+                              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.25 7 8.75l3.5-3.5"/></svg>
+                            </button>
+                            <div class="select-menu" role="menu" hidden>
+                              <button type="button" class="select-opt" role="menuitemradio" aria-checked="true" data-val="文生图">文生图</button>
+                              <button type="button" class="select-opt" role="menuitemradio" aria-checked="false" data-val="图生图">图生图</button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="group">
+                  <p class="group-title">视频</p>
+                  <div class="group-card">
+                    <div id="video-model-row" class="row">
+                      <div class="row-main">
+                        <span class="row-label">默认模型</span>
+                        <div class="row-body">
+                          <button type="button" class="btn btn-sm btn-ghost" id="btn-reset-video">恢复默认</button>
+                          <div class="select-wrap" data-select="videoModel">
+                            <button type="button" class="select-trigger" id="video-model-trigger" aria-haspopup="menu" aria-expanded="false">
+                              <span class="select-trigger__text">Seedance 2.5</span>
+                              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.25 7 8.75l3.5-3.5"/></svg>
+                            </button>
+                            <div class="select-menu" role="menu" hidden>
+                              <button type="button" class="select-opt" role="menuitemradio" aria-checked="false" data-val="自动（当前：Seedance 2.5）">自动（当前：Seedance 2.5）</button>
+                              <button type="button" class="select-opt" role="menuitemradio" aria-checked="true" data-val="Seedance 2.5">Seedance 2.5</button>
+                              <button type="button" class="select-opt" role="menuitemradio" aria-checked="false" data-val="Seedance 2.0">Seedance 2.0</button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      <p id="video-unavailable-note" class="row-note" role="status" hidden>已选模型不可用，调用将暂停直到重选或恢复自动（当前推荐：Seedance 2.5）</p>
+                    </div>
+                    <div class="row">
+                      <div class="row-main">
+                        <span class="row-label">默认模式</span>
+                        <div class="row-body">
+                          <div class="select-wrap" data-select="videoMode">
+                            <button type="button" class="select-trigger" aria-haspopup="menu" aria-expanded="false">
+                              <span class="select-trigger__text">全能参考</span>
+                              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.25 7 8.75l3.5-3.5"/></svg>
+                            </button>
+                            <div class="select-menu" role="menu" hidden>
+                              <button type="button" class="select-opt" role="menuitemradio" aria-checked="true" data-val="全能参考">全能参考</button>
+                              <button type="button" class="select-opt" role="menuitemradio" aria-checked="false" data-val="文生视频">文生视频</button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="group">
+                  <p class="group-title">音频</p>
+                  <div class="group-card">
+                    <div class="row">
+                      <div class="row-main">
+                        <span class="row-label">默认模型</span>
+                        <div class="row-body">
+                          <div class="select-wrap" data-select="audioModel">
+                            <button type="button" class="select-trigger" aria-haspopup="menu" aria-expanded="false">
+                              <span class="select-trigger__text">自动（当前：Suno Music）</span>
+                              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.25 7 8.75l3.5-3.5"/></svg>
+                            </button>
+                            <div class="select-menu" role="menu" hidden>
+                              <button type="button" class="select-opt" role="menuitemradio" aria-checked="true" data-val="自动（当前：Suno Music）">自动（当前：Suno Music）</button>
+                              <button type="button" class="select-opt" role="menuitemradio" aria-checked="false" data-val="Suno Music">Suno Music</button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="group">
+                  <p class="group-title">输入框可见模型</p>
+                  <div class="group-card" id="composer-switch-list"></div>
+                  <p class="group-foot">仅显示当前已上架的模型；下架后会自动隐藏。</p>
+                  <p id="composer-error" class="group-error" role="alert" hidden>至少保留一个模型，否则输入框里将没有可选模型</p>
+                </div>
+              </div>
+            </section>
+
+            <section class="card-section">
+              <div class="card-head">
+                <h2 class="card-title">模型目录同步</h2>
+                <p class="card-desc">拉取最新可用模型目录，新增、删除和更新会实时同步到本地选择器</p>
+              </div>
+              <div class="card-body">
+                <div class="group-card">
+                  <div class="row">
+                    <div class="row-stack">
+                      <span class="row-label">当前目录</span>
+                      <span id="sync-time" class="sync-status" role="status">2026/12/25 00:26:56</span>
+                    </div>
+                    <button type="button" id="btn-sync" class="btn btn-sm btn-tonal">立即同步</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- BEFORE VIEW -->
+          <div id="view-before" class="before-wrap" hidden>
+            <div class="old-card">
+              <p class="group-title" style="margin-bottom:6px;">视频</p>
+              <div class="old-group-card">
+                <div class="old-row">
+                  <span style="font-size:13px;color:var(--dsw-alias-label-secondary);">默认模型</span>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span style="font-size:12px;">恢复默认</span>
+                    <button type="button" class="select-trigger" style="width:168px;" disabled><span class="select-trigger__text">Seedance 2.5</span></button>
+                  </div>
+                </div>
+                <div class="old-row">
+                  <span style="font-size:13px;color:var(--dsw-alias-label-secondary);">默认模式</span>
+                  <button type="button" class="select-trigger" style="width:150px;" disabled><span class="select-trigger__text">全能参考</span></button>
+                </div>
+              </div>
+              <p class="group-title" style="margin:18px 0 6px;">输入框可见模型</p>
+              <p style="margin:0 0 8px;font-size:12px;color:var(--dsw-alias-label-tertiary);">仅显示当前已上架的模型；下架后会自动隐藏。</p>
+              <div class="old-group-card" id="old-tile-list"></div>
+            </div>
+            <div class="old-card">
+              <h3 style="margin:0 0 4px;font-size:14px;font-weight:600;">模型目录同步</h3>
+              <p style="margin:0 0 12px;font-size:12px;color:var(--dsw-alias-label-tertiary);">拉取最新可用模型目录，新增、删除和更新会实时同步到本地选择器</p>
+              <div class="old-row" style="padding-inline:0;">
+                <span style="font-size:13px;color:var(--dsw-alias-label-secondary);">当前目录</span>
+                <span style="font-size:12px;color:var(--dsw-alias-label-tertiary);">2026/12/25 00:26:56</span>
+                <button type="button" class="old-sync-btn">立即同步</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    const MODELS = [
+      "DeepSeek Flash",
+      "Gemini 4 Argon",
+      "Gemini 4 Carbon",
+      "Gemini 4 Hydrogen",
+      "Gemini 4 Neon",
+      "GPT 6.3 Astra",
+      "Seed Evolving"
+    ];
+    let savedVisible = new Set(MODELS);
+    let draftVisible = new Set(MODELS);
+    let dirty = false;
+
+    const root = document.documentElement;
+    const syncThemeFromSystem = () => {
+      const dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      const t = root.getAttribute("data-theme") || (dark ? "dark" : "light");
+      if (!root.getAttribute("data-theme")) root.setAttribute("data-theme", t);
+      setPressedGroup(["btn-dark", "btn-light"], root.getAttribute("data-theme") === "dark" ? "btn-dark" : "btn-light");
+    };
+    syncThemeFromSystem();
+    if (window.matchMedia) {
+      window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (ev) => {
+        const next = ev.matches ? "dark" : "light";
+        root.setAttribute("data-theme", next);
+        setPressedGroup(["btn-dark", "btn-light"], next === "dark" ? "btn-dark" : "btn-light");
+      });
+    }
+
+    function setPressedGroup(ids, activeId) {
+      for (const id of ids) {
+        document.getElementById(id).setAttribute("aria-pressed", id === activeId ? "true" : "false");
+      }
+    }
+
+    function renderSwitches() {
+      const list = document.getElementById("composer-switch-list");
+      list.innerHTML = "";
+      MODELS.forEach((name, idx) => {
+        const id = "sw-" + idx;
+        const row = document.createElement("div");
+        row.className = "row toggle-row";
+        const label = document.createElement("label");
+        label.className = "toggle-label";
+        label.htmlFor = id;
+        label.id = id + "-label";
+        label.textContent = name;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.id = id;
+        btn.className = "switch";
+        btn.setAttribute("role", "switch");
+        btn.setAttribute("aria-checked", draftVisible.has(name) ? "true" : "false");
+        btn.setAttribute("aria-labelledby", id + "-label");
+        const thumb = document.createElement("span");
+        thumb.className = "switch__thumb";
+        thumb.setAttribute("aria-hidden", "true");
+        btn.appendChild(thumb);
+        btn.addEventListener("click", () => {
+          const err = document.getElementById("composer-error");
+          if (draftVisible.has(name)) {
+            if (draftVisible.size <= 1) {
+              err.hidden = false;
+              return;
+            }
+            draftVisible.delete(name);
+          } else {
+            draftVisible.add(name);
+          }
+          err.hidden = true;
+          dirty = true;
+          syncSavebar();
+          renderSwitches();
+        });
+        row.appendChild(label);
+        row.appendChild(btn);
+        list.appendChild(row);
+      });
+    }
+
+    function renderOldTiles() {
+      const list = document.getElementById("old-tile-list");
+      list.innerHTML = "";
+      MODELS.forEach((name) => {
+        const tile = document.createElement("div");
+        tile.className = "old-tile";
+        const check = document.createElement("span");
+        check.className = "old-check";
+        check.innerHTML = '<svg width="10" height="10" viewBox="0 0 11 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.5 4.5 8 8.5 2.5"/></svg>';
+        const txt = document.createElement("span");
+        txt.textContent = name;
+        tile.appendChild(check);
+        tile.appendChild(txt);
+        list.appendChild(tile);
+      });
+    }
+
+    function syncSavebar() {
+      document.getElementById("savebar").hidden = !dirty;
+    }
+
+    document.getElementById("btn-after").addEventListener("click", () => {
+      document.getElementById("view-after").hidden = false;
+      document.getElementById("view-before").hidden = true;
+      setPressedGroup(["btn-after", "btn-before"], "btn-after");
+    });
+    document.getElementById("btn-before").addEventListener("click", () => {
+      document.getElementById("view-after").hidden = true;
+      document.getElementById("view-before").hidden = false;
+      setPressedGroup(["btn-after", "btn-before"], "btn-before");
+    });
+    document.getElementById("btn-dark").addEventListener("click", () => {
+      root.setAttribute("data-theme", "dark");
+      setPressedGroup(["btn-dark", "btn-light"], "btn-dark");
+    });
+    document.getElementById("btn-light").addEventListener("click", () => {
+      root.setAttribute("data-theme", "light");
+      setPressedGroup(["btn-dark", "btn-light"], "btn-light");
+    });
+    document.getElementById("btn-clean").addEventListener("click", () => {
+      dirty = false;
+      document.getElementById("video-unavailable-note").hidden = true;
+      document.getElementById("video-model-row").classList.remove("row--with-note");
+      document.getElementById("video-model-trigger").querySelector(".select-trigger__text").textContent = "Seedance 2.5";
+      syncSavebar();
+      setPressedGroup(["btn-clean", "btn-edge"], "btn-clean");
+    });
+    document.getElementById("btn-edge").addEventListener("click", () => {
+      dirty = true;
+      document.getElementById("video-unavailable-note").hidden = false;
+      document.getElementById("video-model-row").classList.add("row--with-note");
+      document.getElementById("video-model-trigger").querySelector(".select-trigger__text").textContent = "MiniMax H3（已不可用）";
+      syncSavebar();
+      setPressedGroup(["btn-clean", "btn-edge"], "btn-edge");
+    });
+
+    document.getElementById("btn-discard").addEventListener("click", () => {
+      draftVisible = new Set(savedVisible);
+      dirty = false;
+      document.getElementById("composer-error").hidden = true;
+      syncSavebar();
+      renderSwitches();
+    });
+    document.getElementById("btn-save").addEventListener("click", () => {
+      savedVisible = new Set(draftVisible);
+      dirty = false;
+      document.getElementById("composer-error").hidden = true;
+      syncSavebar();
+    });
+    document.getElementById("btn-reset-video").addEventListener("click", () => {
+      document.getElementById("video-unavailable-note").hidden = true;
+      document.getElementById("video-model-row").classList.remove("row--with-note");
+      document.getElementById("video-model-trigger").querySelector(".select-trigger__text").textContent = "自动（当前：Seedance 2.5）";
+      dirty = true;
+      syncSavebar();
+    });
+    document.getElementById("btn-sync").addEventListener("click", (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "同步中…";
+      setTimeout(() => {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        document.getElementById("sync-time").textContent =
+          `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+        btn.disabled = false;
+        btn.textContent = "立即同步";
+      }, 450);
+    });
+
+    document.getElementById("tab-cli").addEventListener("click", () => {
+      document.getElementById("tab-cli").classList.add("active");
+      document.getElementById("tab-cli").setAttribute("aria-selected", "true");
+      document.getElementById("tab-media").classList.remove("active");
+      document.getElementById("tab-media").setAttribute("aria-selected", "false");
+      document.getElementById("panel-cli").hidden = false;
+      document.getElementById("panel-media").hidden = true;
+    });
+    document.getElementById("tab-media").addEventListener("click", () => {
+      document.getElementById("tab-media").classList.add("active");
+      document.getElementById("tab-media").setAttribute("aria-selected", "true");
+      document.getElementById("tab-cli").classList.remove("active");
+      document.getElementById("tab-cli").setAttribute("aria-selected", "false");
+      document.getElementById("panel-cli").hidden = true;
+      document.getElementById("panel-media").hidden = false;
+    });
+
+    document.querySelectorAll("[data-select]").forEach((wrap) => {
+      const trigger = wrap.querySelector(".select-trigger");
+      const menu = wrap.querySelector(".select-menu");
+      trigger.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const willOpen = menu.hidden;
+        document.querySelectorAll(".select-menu").forEach((m) => {
+          m.hidden = true;
+          m.parentElement.querySelector(".select-trigger").setAttribute("aria-expanded", "false");
+        });
+        menu.hidden = !willOpen;
+        trigger.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      });
+      menu.querySelectorAll(".select-opt").forEach((opt) => {
+        opt.addEventListener("click", () => {
+          menu.querySelectorAll(".select-opt").forEach((o) => o.setAttribute("aria-checked", "false"));
+          opt.setAttribute("aria-checked", "true");
+          trigger.querySelector(".select-trigger__text").textContent = opt.dataset.val;
+          menu.hidden = true;
+          trigger.setAttribute("aria-expanded", "false");
+          dirty = true;
+          syncSavebar();
+        });
+      });
+    });
+    document.addEventListener("click", () => {
+      document.querySelectorAll(".select-menu").forEach((m) => {
+        m.hidden = true;
+        m.parentElement.querySelector(".select-trigger").setAttribute("aria-expanded", "false");
+      });
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        document.querySelectorAll(".select-menu").forEach((m) => {
+          m.hidden = true;
+          m.parentElement.querySelector(".select-trigger").setAttribute("aria-expanded", "false");
+        });
+      }
+    });
+
+    renderSwitches();
+    renderOldTiles();
+  </script>
+</body>
+</html>

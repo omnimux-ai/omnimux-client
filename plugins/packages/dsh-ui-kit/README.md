@@ -396,7 +396,7 @@ node --test src/kit-export.test.js
 
 ## 其余导出组件与子路径
 
-- **顶层组件与工具**（`src/index.ts`）：`Table` / `TableHeader` / `TableBody` / `TableRow` / `TableHead` / `TableCell` / `DataTable`、`Drawer` / `DrawerPortal`、`CopyButton`、`SelectableTile`、`Divider`、`Badge`、`EmptyState`、`StageContainer`、兼容 `Icon*` 导出，以及 `copyToClipboard` / `focusFirstDescendant` / `trapFocus` / `createPortalSafe` / `resolvePortalContainer`。
+- **顶层组件与工具**（`src/index.ts`）：`Table` / `TableHeader` / `TableBody` / `TableRow` / `TableHead` / `TableCell` / `DataTable`、`Drawer` / `DrawerPortal`、`CopyButton`、`SelectableTile`、`Switch`、`Divider`、`Badge`、`EmptyState`、`StageContainer`、兼容 `Icon*` 导出，以及 `copyToClipboard` / `focusFirstDescendant` / `trapFocus` / `createPortalSafe` / `resolvePortalContainer`。
 - **额外子路径**：`dsh-ui-kit/model-brands`（模型品牌展示辅助）与 `dsh-ui-kit/release-channel`（发布渠道判定）。
 
 ## 原生文件选择
@@ -453,3 +453,28 @@ import { ComposerCard } from 'dsh-ui-kit'
   <textarea ref={textareaRef} value={draft} onChange={...} />
 </ComposerCard>
 ```
+
+---
+
+### 16. 开关（`Switch`）
+
+遵循 Apple macOS 分组表单与 `DESIGN.md` v3.0 契约的胶囊开关原语：基于 `aria-checked` 单一状态源驱动，开启轨道消费 `--omnimux-accent-solid`，滑块使用 `320ms` `--omnimux-motion-ease-spring` 与 `corner-shape: round`，并通过 `::after` 扩展纵向热区至 `>= 40px`；`prefers-reduced-motion: reduce` 下自动折叠过渡动画。
+
+```tsx
+import { Switch } from 'dsh-ui-kit'
+
+<label id="model-visible-label" htmlFor="model-visible">Gemini 4 Neon</label>
+<Switch
+  id="model-visible"
+  checked={visible}
+  aria-labelledby="model-visible-label"
+  onChange={setVisible}
+/>
+```
+
+| Prop | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `checked` | `boolean` | **必填** | 受控开关状态 |
+| `onChange` | `(checked: boolean) => void` | — | 点击后触发目标布尔状态 |
+| `size` | `'default' \| 'sm'` | `'default'` | 尺寸（`36×20` / `32×18`） |
+| `disabled` | `boolean` | `false` | 禁用态（`opacity: 0.45`） |

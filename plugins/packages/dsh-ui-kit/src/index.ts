@@ -43,6 +43,9 @@ export type { BadgeProps, BadgeShape, BadgeSize, BadgeVariant } from "./badge/Ba
 export { SelectableTile } from "./tile/SelectableTile.tsx";
 export type { SelectableTileProps, TileSelectionMode } from "./tile/SelectableTile.tsx";
 
+export { Switch } from "./switch/Switch.tsx";
+export type { SwitchProps, SwitchSize } from "./switch/Switch.tsx";
+
 export {
   Table,
   TableBody,
