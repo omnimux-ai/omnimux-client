@@ -136,13 +136,13 @@ describe('Stage Mutual Exclusion & Host Chrome Rules', () => {
     const chrome = document.getElementById('dsh-product-stage-chrome')?.textContent ?? ''
     assert.match(
       chrome,
-      /html\[data-dsh-product-stage\]:not\(\[data-dsh-product-stage="omnimux-apps"\]\)(?::not\(\[data-dsh-product-stage="omnimux-vids"\]\))?\s+\[data-dsh-better-sidebar\]/,
-      'better-sidebar must never be hidden when omnimux-apps or omnimux-vids is active',
+      /html\[data-dsh-product-stage\]:not\(\[data-dsh-product-stage="omnimux-apps"\]\)(?::not\(\[data-dsh-product-stage="omnimux-vids"\]\))?\s+\[data-sidebar-right-panel\]/,
+      'native right-sidebar panel must never be hidden when omnimux-apps or omnimux-vids is active',
     )
     assert.match(
       chrome,
-      /html\[data-dsh-product-stage\]:not\(\[data-dsh-product-stage="omnimux-apps"\]\)(?::not\(\[data-dsh-product-stage="omnimux-vids"\]\))?\s+\[data-dsh-panel-host\]/,
-      'panel-host must never be hidden when omnimux-apps or omnimux-vids is active',
+      /html\[data-dsh-product-stage\]:not\(\[data-dsh-product-stage="omnimux-apps"\]\)(?::not\(\[data-dsh-product-stage="omnimux-vids"\]\))?\s+\[data-sidebar-right-session\]/,
+      'native right-sidebar session must never be hidden when omnimux-apps or omnimux-vids is active',
     )
   })
 

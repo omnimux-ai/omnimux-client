@@ -182,7 +182,7 @@ corepack pnpm --filter omnimux-workflow run perf:canvas
 
 ```
 ┌ dsh web（宿主 React 19.3.1）────────────────────┐
-│ 「项目」入口 → betterSidebar 项目库页签          │
+│ 「项目」入口 → 原生右侧栏项目库页签              │
 │ 项目会话 → CanvasTab / AppTab                   │
 │ CanvasTab → CanvasBridge → DOM 容器 + 普通数据   │
 ├ ────────────────── React 边界（硬规则）──────────┤

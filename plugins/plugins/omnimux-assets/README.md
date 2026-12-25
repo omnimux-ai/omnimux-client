@@ -9,7 +9,7 @@ OmniMux **创作资产库**（v0.2）：一条资产是有名字、类型、描�
 - **入口**：侧栏「资产库」→ 一级页「+ 添加资产」弹窗。本轮不做导入资产包
 - **产物**：`assets_upload` 仍写入自有 artifacts 区；一级页不再作为主视图
 
-一级页入口：侧栏「资产库」行（新会话下方）。页面通过 `betterSidebar.registerTab` 注册 `omnimux-assets:library`（「资产库」）与 `ASSET_HUB_TAB_ID`（「素材工作台」）两个工作台页签，顶栏 chrome `12px 20px 12px`。
+一级页入口：侧栏「资产库」行（新会话下方）。页面通过 `registerNativeWorkbenchTab` 注册到 DSH 原生 `sidebarRightTabs`（`omnimux-assets:library`「资产库」与 `ASSET_HUB_TAB_ID`「素材工作台」两个工作台页签），顶栏 chrome `12px 20px 12px`。
 
 ## 对外 Seam：`ctx.get('assetLibrary')` 与 `ctx.get('assetImportSources')`
 

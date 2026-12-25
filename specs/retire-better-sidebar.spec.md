@@ -60,6 +60,14 @@ OmniMux (`app/dsh-desktop-next`, DSH `0.3.0-rc.5`) already runs on DSH's native 
 - 原回归：`plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.test.mjs`
 - 覆盖边界：`projectCanvas.test.mjs` 与 `projectLibraryPage.apps.test.mjs` 共同覆盖会话切换顺序（`openSession:sess-project` 先于 `openTab`）、30ms 异步挂载对齐后重试 1 次成功、二次失败快速返回 `false` 与错误横幅展示（78/78 通过）；真实 Electron React seat 挂载耗时需在 Phase 4 隔离桌面 Dev 实测复核。
 
+### 相对工作区链接百分号解码与评审缺陷修复（Phase 3 评审修复）
+
+- 输入范围：含百分号编码的工作区相对路径（`%2e%2e/outside.txt`、`docs/%2e%2e/%2e%2e/etc/passwd`、`%2e%2e%2fsecret.md`、`..%5coutside.txt`、`%2fetc/passwd`、`C%3a/Windows/win.ini`、`file%3A///etc/passwd`、`docs/a%00b.md`、非法编码 `docs/%E0%A4%A.md`、合法单次编码 `docs/my%20file.md` 与 `docs/%E6%8A%A5%E5%91%8A.md`）、嵌套 URL 下的无扩展名链接（`settings` -> `/sessions/abc/settings`）、以及原生 `sweepRetiredWorkbenchTabs()` 无参调用。
+- 性质：`normalizeWorkspaceRelativePath` 必须在安全校验之前执行一次 `decodeURIComponent`（非法编码 fail-closed 返回 `null`），并保持与 DSH 0.3.0-rc.5 `parseFileAddress` 一致的单次编码；`anchorHref` 回退仅命中显式文件特征（已知文件名或扩展名）；`sweepRetiredWorkbenchTabs()` 仅操作已绑定原生 `sidebarRight.openTabs` 中已退役的 tab kind；`isAssetHubActive(null)` 显式返回 `false`；`openWorkbench` 允许冷启动 `initialSidebarRight === null` 在等待期内完成异步绑定。
+- 撤回/恢复实跑结果：将 `decoded = decodeURIComponent(stripped)` 临时撤回为 `decoded = stripped` 后运行 `plugins/plugins/omnimux/src/client/workspace-link-intercept.test.js`，`rejects traversal...` 与 `filters candidate file paths...` 2 项业务断言失败（`expected reject: "%2e%2e/outside.txt"`、`actual: 'docs/my%20file.md' !== 'docs/my file.md'`）；恢复修复后全部通过。
+- 原回归：`plugins/plugins/omnimux/src/client/retire-omnimux-device.e2e.test.js`
+- 覆盖边界：新增回归 `plugins/plugins/omnimux/src/client/workspace-link-intercept.test.js` 覆盖百分号解码/穿越拦截与嵌套 URL 误劫持保护，原回归 `retire-omnimux-device.e2e.test.js` 与 `plugins/plugins/omnimux-assets/src/asset-hub/asset-hub.test.js` 覆盖无参 `sweepRetiredWorkbenchTabs()` 与 `isAssetHubActive(null)`；真实 Electron 宿主 `openResource` 预览与异步 `sidebarRight` 冷启动时机将在 Phase 4 隔离桌面 Dev 验收中复核。
+
 ## 旧标准变更
 
 Phase 2A 将 `omnimux-assets`、`omnimux-clip`、`omnimux-viewer`、`omnimux-workflow` 迁移至原生 `ui-sidebar-right`（`ctx.sidebarRight` / `ctx.sidebarRightTabs` + `registerNativeWorkbenchTab`），下列既有用例因目标契约从旧 `betterSidebar` 切至原生服务而改名或更新 mock/断言：
@@ -252,3 +260,191 @@ Phase 2A 将 `omnimux-assets`、`omnimux-clip`、`omnimux-viewer`、`omnimux-wor
   - 原断言：页面桩注入旧 `__omnimuxBetterSidebar` 与旧 `openAppTab` 绑定。
   - 变更理由：切换为原生 `sidebarRight` / `sidebarRightTabs` 与 `bindNativeSidebar`。
   - 新期望证据：断言空会话打开应用时官方全屏按钮在程序化保护内点击一次且应用正常打开。
+
+### Phase 3（移除 Hub `betterSidebar` / `[data-dsh-better-sidebar]` / 旧 store 耦合）
+
+Phase 3 将 `omnimux` Hub 工作台、侧栏 CSS 选择器、QA 脚本与相关测试完全切换至 DSH 原生 `ui-sidebar-right`（`ctx.sidebarRight` / `ctx.sidebarRightTabs`、`[data-sidebar-right-panel]` / `[data-sidebar-right-session]`），并移除 `attachStore`、`detachStore`、`wrapStoreReduce`、`clampStoreOnPointerUp`、`clearInitialFilesSeed`、`applyDefaultWidth` 及旧 `betterSidebar` 分支。下列具名用例因目标契约迁移或旧私有函数退役而更新/移除：
+
+- `plugins/plugins/omnimux/src/client/apps-stage-box.test.js` :: `hides the session header and selected-row highlight while a product stage is active`
+  - 变更理由：产品舞台隐藏规则从 `[data-dsh-better-sidebar]` / `[data-dsh-panel-host]` 切换为原生 `[data-sidebar-right-panel]` / `[data-sidebar-right-session]`，并移除旧 `--dsh-sidebar-width/height` 声明。
+  - 新期望证据：断言包含 `[data-sidebar-right-panel]` 与 `[data-sidebar-right-session]` 且不含 `[data-dsh-better-sidebar]`。
+- `plugins/plugins/omnimux/src/client/apps-stage-box.test.js` :: `rewrites injected chrome that has window-drag but not scoped better-sidebar panel rule`
+  - 变更理由：同上，验证重注入规则改用原生 `[data-sidebar-right-panel]` / `[data-sidebar-right-session]`。
+  - 新期望证据：断言重写后样式包含原生选择器且不含 `[data-dsh-better-sidebar]`。
+- `plugins/plugins/omnimux/src/client/chrome-inject.test.js` :: `binds workbench services through ctx.inject, never ctx.layout at apply time`
+  - 变更理由：`chrome.js` 移除 `ctx.inject(['betterSidebar'])`，改为懒注入 `sidebarRight` / `sidebarRightTabs`。
+  - 新期望证据：断言 `ctx.inject(['sidebarRight']` 与 `ctx.inject(['sidebarRightTabs']` 存在且无 `ctx.inject(['betterSidebar']` 或顶层直读。
+- `plugins/plugins/omnimux/src/client/rightbar-splitter-drag.test.js` :: `keeps native Next split drag, reconcile, and settle active even when attached store/betterSidebar reports closed or bottom gui state`
+  - 变更理由：移除 `setAttachedStore` 后，更名为原生无 store 拖拽/协调/结算用例。
+  - 新期望证据：断言原生 `push` 模式下 `reconcileRightbarFromRatio`、拖拽与 `settleConversationRatioAfterDrag` 全部正常生效。
+- `plugins/plugins/omnimux/src/client/stage-mutual-exclusion.test.js` :: `never hides better-sidebar or panel-host when omnimux-apps or omnimux-vids stage is active`
+  - 变更理由：规则从 `[data-dsh-better-sidebar]` / `[data-dsh-panel-host]` 切换为原生 `[data-sidebar-right-panel]` / `[data-sidebar-right-session]`。
+  - 新期望证据：断言 `omnimux-apps` / `omnimux-vids` 舞台下不隐藏原生右栏面板与会话节点。
+- `plugins/plugins/omnimux/src/client/workbench-context.test.js` :: `correctly reads state from snap.state when panel is open`
+  - 变更理由：移除旧 `betterSidebar.getSnapshot().state` 读取，改为纯原生 `sidebarRight`。
+  - 新期望证据：更名为 `correctly reads native sidebarRight state when panel is open`，断言原生 `active`/`isExpanded`/`openTabs` 投影正确。
+- `plugins/plugins/omnimux/src/client/workbench-context.test.js` :: `restores the pure legacy read only when optional native API is removed`
+  - 变更理由：移除旧 `betterSidebar` 回退后，原生 `sidebarRight` 缺席时返回关闭态空上下文。
+  - 新期望证据：更名为 `reports closed context when optional native sidebarRight is removed`，断言 `panelOpen: false`、`tabId: null`、`instanceId: null`。
+- `plugins/plugins/omnimux/src/client/workbench/ensure-conversation-visible.test.js` :: `DSH 原生收起与顺序不变量：forceCloseRightSidebar、newSession 与 setFocus(chat)/closePanel 均先退全屏再调 toggleExpanded`
+  - 变更理由：移除 `setAttachedStore` 旧 store 状态分支，保留原生顺序与幂等属性测试。
+  - 新期望证据：断言所有变体均严格遵循 `mode:push` 先于 `expanded:false`。
+- `plugins/plugins/omnimux/src/client/workbench/native-dual-stack.test.js` :: `falls back to betterSidebar when tab kind is not registered natively yet`
+  - 变更理由：Phase 3 移除旧 `betterSidebar` 回退路径。
+  - 新期望证据：更名为 `returns false when tab kind is not registered natively`，断言未注册页签返回 `false` 且不调用 `openTab`。
+- `plugins/plugins/omnimux/src/client/workbench/native-dual-stack.test.js` :: `does not mark legacy betterSidebar swept when only native retired tabs closed`
+  - 变更理由：Phase 3 移除旧 `betterSidebar` `__omnimuxRetiredTabsSweptSessions` 标记逻辑。
+  - 新期望证据：更名为 `sweeps retired native tabs without mutating unrelated objects`，断言只关闭原生退役页签且不污染传入对象。
+- `plugins/plugins/omnimux/src/client/workbench/split-layout-modules.test.js` :: `preserves 1:1 export parity and re-export identity across split modules`
+  - 变更理由：移除已退役导出 `applyDefaultWidth`、`clampStoreOnPointerUp`、`persistClampedSplitWidth`、`wrapStoreReduce`。
+  - 新期望证据：断言精简后的 14 项原生导出 1:1 对齐。
+- `plugins/plugins/omnimux/src/client/workbench/split-layout-modules.test.js` :: `split-focus-width manages focus modes, split width persistence, and session default width application`
+  - 变更理由：移除旧 `store.reduce` 与 `applyDefaultWidth`，改为测试原生 `sidebarRight` 模式切换与意图持久化。
+  - 新期望证据：更名为 `split-focus-width switches native sidebarRight focus modes and persists user intent`。
+- `plugins/plugins/omnimux/src/client/workbench/split-layout-modules.test.js` :: `split-min-chrome injects styles idempotently, tags panel cleanly, and clamps store + DOM widths`
+  - 变更理由：移除 `wrapStoreReduce` / `clampStoreOnPointerUp` / `--dsh-sidebar-width` 夹紧，保留 DOM 与 `--omnimux-split-max` 夹紧验证。
+  - 新期望证据：更名为 `split-min-chrome injects styles idempotently, tags native panel cleanly, and clamps DOM widths`。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `#505 regression: mid-drag samples do not fight inline drag writes, release clamps`
+  - 变更理由：依赖旧 `[class*="panelResize"]` / `--dsh-sidebar-width` / `betterSidebar` store 拖拽逻辑，已由原生 `rightbar-splitter-drag.test.js` 覆盖。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `#505 regression: panel resolution never mistakes an AppFrame [data-dragging] node`
+  - 变更理由：精简为直接断言无 `[data-sidebar-right-panel]` 时不误选 decoy `[data-dragging]` 节点。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `#505 regression: post-release oversized Files panel is clamped on the real panel node`
+  - 变更理由：依赖旧 `panelResize` / `--dsh-sidebar-width` / `betterSidebar` 服务，已由原生 `rightbar-splitter-drag.test.js` 覆盖。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `#610 regression: a panel inside the viewport host receives the split marker`
+  - 变更理由：更新夹具 DOM 从 `[data-dsh-panel-host]`/`_panelResize` 切换至原生 `[data-sidebar-right-session]`/`[data-sidebar-right-panel]`。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `#610 viewport resize updates split limits and preserves focus and drag intent`
+  - 变更理由：依赖旧 `api.attachStore` 与 `store.reduce`，已由原生 `ratio-reconcile.test.js` 与 `rightbar-splitter-drag.test.js` 覆盖。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `applyDefaultWidth skips while focus is gui`
+  - 变更理由：`applyDefaultWidth` 已随旧 `betterSidebar` store 机制退役。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `applyDefaultWidth writes via store.reduce and skips a second write`
+  - 变更理由：`applyDefaultWidth` 已随旧 `betterSidebar` store 机制退役。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `async open does not commit old navigation after provider changes`
+  - 变更理由：旧 `betterSidebar` 异步 `openTab` 返回 Promise；原生 `openTab` 为同步 void 调用，并发切换由 `non-session-open.test.js` 与下方 `registration readiness` 用例覆盖。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `async open does not commit old navigation after session changes`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `async open does not commit old navigation after snapshot changes`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `async open does not commit old navigation after stage changes`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `attachStore reapplies gui focus so default width cannot stomp it`
+  - 变更理由：`attachStore` 已随旧 `betterSidebar` store 机制退役。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `bind is idempotent and subscribes to one better-sidebar service only once`
+  - 变更理由：`subscribeState` 旧服务监听已随 `betterSidebar` 退役。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `bind preserves an existing persisted layout even when it contains only Files`
+  - 变更理由：`clearInitialFilesSeed` 工厂空 Files 种子清理已随 `betterSidebar` 退役。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `bind removes the default Files seed from an already materialized new-session snapshot`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `bind removes the default Files seed when a new session snapshot materializes`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `collectTabs / isSeedFilesTab / tabIsOpen walk split trees`
+  - 变更理由：`collectTabs` / `isSeedFilesTab` / `tabIsOpen` 已随旧分屏树快照结构退役。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `default seed cleanup is a safe no-op when storage or service capabilities are unavailable`
+  - 变更理由：`clearInitialFilesSeed` 已随 `betterSidebar` 退役。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `default seed cleanup is once per session so a user-opened Files tab stays open`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `default seed cleanup safely ignores no-session and non-seed snapshots`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `getFocus keeps gui intent when stale collapsed-rail width looks like split (#356)`
+  - 变更理由：依赖旧 `attachStore`/`store.width` 几何推测；原生 `getWorkbenchFocus` 直接读 `isFullscreen()` 与意图记录。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `gui + left collapse → width = viewport − collapsedRail`
+  - 变更理由：依赖已退役的 `syncWorkbenchGuiWidth(store)` 与 `store.reduce`。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `gui collapse settle never leaves 16px gutter (panel = viewport − 56)`
+  - 变更理由：依赖已退役的 `store.reduce` 与旧 `betterSidebar` 宽写入。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `illegal split widths are not persisted`
+  - 变更理由：依赖旧 `betterSidebar.subscribeState` 宽持久化机制，已随 `betterSidebar` 退役。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `left-rail collapse sync does not call setConversationCollapsed (#372 gate)`
+  - 变更理由：迁移至原生 `api.syncGuiWidth` 与 `sidebarRight` 桩，保留不调用 `setConversationCollapsed` 的核心断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `missing session leaves the old stage and details intact while showing a cue`
+  - 变更理由：夹具从旧 `betterSidebar` 迁移为原生 `sidebarRight` / `sidebarRightTabs`，保留提示与阶段保护断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `open failure async-false preserves existing stage, details and seed`
+  - 变更理由：原生 `sidebarRight.openTab` 为同步 void 调用，不再返回 async false。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `open failure false preserves existing stage, details and seed`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `open failure no-provider preserves existing stage, details and seed`
+  - 变更理由：夹具改为 `bindWorkbenchDeps({ sidebarRight: null })`，保留阶段与 details 保护断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `open failure not-ready preserves existing stage, details and seed`
+  - 变更理由：原生 `sidebarRight` 无旧 `snapshot.sessionId` 就绪检查。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `open failure rejection preserves existing stage, details and seed`
+  - 变更理由：原生 `sidebarRight.openTab` 为同步 void 调用，同步 throw 路径已保留。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `open failure throw preserves existing stage, details and seed`
+  - 变更理由：夹具改为原生 `sidebarRight.openTab` 抛错并返回 `false`（符合原生错误边界）。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `open failure unregistered preserves existing stage, details and seed`
+  - 变更理由：夹具改为清空原生 `sidebarRightTabs` 注册表，保留阶段与 details 保护断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `openWorkbench expands collapsed sidebarRight on preserveLayout reopen unless reveal is false (#1137)`
+  - 变更理由：夹具从旧 `betterSidebar` 迁移为纯原生 `sidebarRight` / `sidebarRightTabs`，保留全部 4 组展开与 `reveal: false` 断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `openWorkbench exposes provider async false without changing focus`
+  - 变更理由：原生 `sidebarRight.openTab` 为同步 void 调用。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `openWorkbench exposes provider false without changing focus`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `openWorkbench exposes provider rejection without changing focus`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `openWorkbench exposes provider throw without changing focus`
+  - 变更理由：同上（同步 throw 行为由 `open failure throw` 与 `native-dual-stack.test.js` 覆盖）。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `openWorkbench forwards app instance identity without replacing its registered type`
+  - 变更理由：夹具改为原生 `sidebarRight.openTab(kind, { params })`，断言参数完整透传。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `openWorkbench preserveLayout does not change focus (Issue #2516)`
+  - 变更理由：夹具改为原生 `sidebarRight`，断言 `preserveLayout: true` 不修改 `isFullscreen()` / `isExpanded()`。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `openWorkbench refuses an unregistered app without opening or closing seed tabs`
+  - 变更理由：夹具改为原生 `sidebarRightTabs` 未注册断言，确保不调用 `open`/`close`。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `openWorkbench returns false without better-sidebar and does not throw`
+  - 变更理由：更名为 `openWorkbench returns false without native sidebarRight and does not throw`。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `openWorkbench switches focus mode to default per tab without cross-tab leakage`
+  - 变更理由：夹具改为原生 `sidebarRight` / `sidebarRightTabs`，保留默认 `gui` 焦点断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `openWorkbench uses human title fallback when getTab has no title (#345)`
+  - 变更理由：原生标题解析归属 `@omnimux/client-shared/native-workbench-tab`，纯标题回退逻辑仍由 `resolveWorkbenchTabTitle prefers opts, then getTab, then human fallback (#345)` 保留。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `openWorkbench waits for provider completion before reporting success`
+  - 变更理由：旧 `betterSidebar` 异步 `openTab` 已退役。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `openWorkbench without current session does not create a session or claim overlay`
+  - 变更理由：夹具改为原生 `sidebarRight` / `sidebarRightTabs`，保留不自动建会话/不 claim overlay 断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `registration readiness does not redirect after provider changes`
+  - 变更理由：夹具改为原生 `sidebarRight` 换绑，保留重定向中止断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `registration readiness does not redirect after session changes`
+  - 变更理由：夹具改为原生 `mounted` 切换，保留重定向中止断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `setWorkbenchFocus chat forces middle conversation open (right-closed session view)`
+  - 变更理由：夹具改为原生 `sidebarRight`，保留收起右栏强制展开会话栏断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `setWorkbenchFocus chat/gui/split writes panel geometry and restores split width`
+  - 变更理由：夹具改为原生 `sidebarRight`，断言 `gui`/`split`/`chat` 正确驱动 `isFullscreen()` / `isExpanded()` 与 `getConversationCollapsed()`。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `sidebar session may catch up before navigation commits`
+  - 变更理由：依赖旧 `waitForSidebarSession`；原生等待由 `non-session-open.test.js` 覆盖。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `sidebar session timeout preserves navigation safety and cannot open late`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `split + left collapse only clamps; mode stays split; convCollapsed stays false`
+  - 变更理由：依赖已退役的 `syncWorkbenchGuiWidth(store)` 与 `store.reduce`。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `successful open commits old seed cleanup only after confirmation`
+  - 变更理由：旧 Files 种子清理已随 `betterSidebar` 退役。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `sweepRetiredWorkbenchTabs: 同一会话晚到的旧 Tab 仍会被补扫`
+  - 变更理由：原生 `sweepRetiredWorkbenchTabs` 无服务级幂等封盘集合，每次调用均扫描当前会话 `openTabs`（已在 `native-dual-stack.test.js` 覆盖）。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `sweepRetiredWorkbenchTabs: 幂等按会话记，切到仍带旧 Tab 的会话不漏扫`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `sweepRetiredWorkbenchTabs: 快照未物化时不做任何关闭，也不打标记`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `sweepRetiredWorkbenchTabs: 自动关闭已下线的任务表单与社交采收残留 Tab`
+  - 变更理由：夹具迁移至原生 `openTabs`，保留精确关闭断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `sweepRetiredWorkbenchTabs: 自动关闭已归档的 omnimux-device 残留 Tab，不误伤 omnimux-social 与活跃 Tab`
+  - 变更理由：夹具迁移至原生 `openTabs`，保留精确关闭断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `sweepRetiredWorkbenchTabs: 自动关闭已退役的 accounts/publish/pibrowse 残留 Tab，不误伤活跃 Tab`
+  - 变更理由：夹具迁移至原生 `openTabs`，保留精确关闭断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `sweepRetiredWorkbenchTabs: 返回关闭数、幂等、不误伤其它 type、失败不冒泡`
+  - 变更理由：夹具迁移至原生 `openTabs`，保留返回关闭数与幂等断言。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `syncWorkbenchGuiWidth clamps oversized width even after mode was clobbered to split`
+  - 变更理由：依赖已退役的 `store.reduce` 宽度夹紧。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `syncWorkbenchGuiWidth clamps split width so the conversation column keeps its min (360px)`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `syncWorkbenchGuiWidth expands gui when left rail collapses`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `syncWorkbenchGuiWidth never clamps gui / collapsed middle column`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `syncWorkbenchGuiWidth resizes gui panel after left rail width changes`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `syncWorkbenchGuiWidth suspends clamping while user is actively dragging`
+  - 变更理由：同上。
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `workbench module reload refreshes binding closures without replacing the global API`
+  - 变更理由：夹具迁移至原生 `sidebarRight` / `sidebarRightTabs`，保留 HMR 闭包刷新断言。
+- `plugins/packages/client-shared/test/native-tab-registry.test.mjs` :: `registerNativeWorkbenchTab registers and disposes dedupeKey on __omnimuxWorkbench`
+  - 原断言：校验 `registerNativeWorkbenchTab` 经由 `window.__omnimuxWorkbench.registerTabDedupeKey` 注册/注销 `dedupeKey`。
+  - 变更理由：Phase 3 将跨包 `dedupeKey` 注册表收口到 `globalThis[Symbol.for('omnimux.nativeTabDedupeKeys')]`（通过 `registerNativeTabDedupeKey` / `getNativeTabDedupeKey` 读写），避免消费插件早于 Hub 加载时丢失自定义去重键。
+  - 新期望证据：分别在无 Hub 全局与有 Hub 全局两种加载顺序下断言 `getNativeTabDedupeKey('omnimux-clip:studio') === dedupeKey`，并在幂等 `dispose()` 后返回 `undefined`。
+- `plugins/plugins/omnimux/src/client/retire-omnimux-device.e2e.test.js` :: `E2E: sweepRetiredWorkbenchTabs closes stale omnimux-device tabs without closing omnimux-social and resolves pinned rail without legacy device`
+  - 原断言：向 `sweepRetiredWorkbenchTabs(service)` 传入旧 `betterSidebar` 形状的 `{ getSnapshot, closeTab }` 参数并断言返回 2。
+  - 变更理由：Phase 3 移除 `sweepRetiredWorkbenchTabs` 的旧 `service` 参数，改为直接读取已绑定的原生 `sidebarRight`（`mounted` / `openTabs` / `close`）。
+  - 新期望证据：通过 `bindWorkbenchDeps({ sidebarRight })` 绑定原生桩，无参调用 `sweepRetiredWorkbenchTabs()`，断言返回 2 且仅关闭 `['tab:dev-lib', 'tab:dev-wb']`。

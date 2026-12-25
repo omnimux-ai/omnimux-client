@@ -71,7 +71,7 @@ export function releaseProductStage(id) {
 // `bg-stage-bg`) whenever no product stage is active — the clip editor opened
 // from the workflow canvas tab (#84).
 // Idle hide MUST stay scoped to overlay direct children. Workbench Tab roots
-// (e.g. `.omnimux-assets-stage` inside dsh-better-sidebar) also end in
+// (e.g. `.omnimux-assets-stage` inside native ui-sidebar-right) also end in
 // `-stage`; a document-wide idle rule blanks those panels (#344).
 export const PRODUCT_STAGE_CHROME = `
 [data-slot="shell.overlay"]{pointer-events:none!important;}
@@ -80,10 +80,7 @@ html:not([data-dsh-product-stage]) [data-slot="shell.overlay"] > [class$="-stage
 ${STAGE_MUTUAL_EXCLUSION_RULES}
 html:not([data-dsh-product-stage]) [class*="toggleCluster"],
 html:not([data-dsh-product-stage]) [class*="toggleCluster"] *{pointer-events:auto!important;z-index:300!important;}
-/* Hide bottom-dock toggles completely so only the right sidebar toggle is shown */
-[data-dsh-bottom-toggle], [class*="bottomDockToggle"], [class*="BottomDockToggle"] { display:none!important; pointer-events:none!important; }
-/* Desktop compatibility/extended used to mark better-sidebar tabBar as drag; that
-   strip sits under toggleCluster and Electron app-region swallows the clicks. */
+/* Desktop compatibility/extended may mark tabBar as drag; keep clicks interactive. */
 body[data-dsh-desktop-mode] [class*="tabBar"],
 body[data-dsh-desktop-mode] [class*="tabBar"] *{-webkit-app-region:no-drag!important;}
 /* legacy-shell-only: DP-001 lifts Next macOS logoRow into the draggable 52px title strip,
@@ -93,13 +90,10 @@ body[data-dsh-desktop-platform="darwin"] [class*="sidebarCol"] [class*="logoRow"
 body[data-dsh-desktop-platform="darwin"] [class*="sidebarCol"] [class*="logoRow"] *{
   position:relative;z-index:11;-webkit-app-region:no-drag!important;pointer-events:auto!important;
 }
-html[data-dsh-product-stage]:not([data-dsh-product-stage="omnimux-apps"]):not([data-dsh-product-stage="omnimux-vids"]) [data-dsh-better-sidebar],
-html[data-dsh-product-stage]:not([data-dsh-product-stage="omnimux-apps"]):not([data-dsh-product-stage="omnimux-vids"]) [data-dsh-better-sidebar] [class*="_panel"],
-html[data-dsh-product-stage]:not([data-dsh-product-stage="omnimux-apps"]):not([data-dsh-product-stage="omnimux-vids"]) [data-dsh-better-sidebar] [class*="_bottomPanel"],
-html[data-dsh-product-stage]:not([data-dsh-product-stage="omnimux-apps"]):not([data-dsh-product-stage="omnimux-vids"]) [data-dsh-panel-host],
+html[data-dsh-product-stage]:not([data-dsh-product-stage="omnimux-apps"]):not([data-dsh-product-stage="omnimux-vids"]) [data-sidebar-right-panel],
+html[data-dsh-product-stage]:not([data-dsh-product-stage="omnimux-apps"]):not([data-dsh-product-stage="omnimux-vids"]) [data-sidebar-right-session],
 html[data-dsh-product-stage]:not([data-dsh-product-stage="omnimux-apps"]):not([data-dsh-product-stage="omnimux-vids"]) [class*="toggleCluster"],
 html[data-dsh-product-stage]:not([data-dsh-product-stage="omnimux-apps"]):not([data-dsh-product-stage="omnimux-vids"]) [data-slot="shell.sidebar.auxiliary"]{display:none!important;visibility:hidden!important;pointer-events:none!important;}
-html[data-dsh-product-stage]:not([data-dsh-product-stage="omnimux-apps"]):not([data-dsh-product-stage="omnimux-vids"]){--dsh-sidebar-width:0px!important;--dsh-sidebar-height:0px!important;}
 html[data-dsh-product-stage]:not([data-dsh-product-stage="omnimux-apps"]):not([data-dsh-product-stage="omnimux-vids"]) #root{margin-right:0px!important;}
 html[data-dsh-product-stage]:not([data-dsh-product-stage="omnimux-apps"]) #dsh-window-drag{-webkit-app-region:no-drag!important;pointer-events:none!important;}
 html[data-dsh-product-stage]:not([data-dsh-product-stage="omnimux-apps"]) header:not([data-window-drag-exclude] *){-webkit-app-region:drag!important;}
@@ -163,24 +157,24 @@ html[data-omnimux-sidebar-toggle-topbar] [data-omnimux-topbar-new-session="1"]:h
 html[data-omnimux-sidebar-toggle-topbar] [data-omnimux-topbar-new-session="1"] svg{
   display:block;width:16px;height:16px;
 }
-html[data-omnimux-sidebar-toggle-topbar] [data-dsh-better-sidebar] [class*="toggleCluster"]{
+html[data-omnimux-sidebar-toggle-topbar] [data-sidebar-right-session] [class*="toggleCluster"]{
   right:8px;
   gap:var(--omnimux-topbar-toggle-gap)!important;
   align-items:center;
 }
-html[data-omnimux-sidebar-toggle-topbar] body:is(:not([data-dsh-title-bar-compat]),[data-dsh-desktop-platform="darwin"]) [data-dsh-better-sidebar] [class*="toggleCluster"]{
+html[data-omnimux-sidebar-toggle-topbar] body:is(:not([data-dsh-title-bar-compat]),[data-dsh-desktop-platform="darwin"]) [data-sidebar-right-session] [class*="toggleCluster"]{
   top:calc((var(--omnimux-topbar-tabbar-height,41px) - var(--omnimux-topbar-toggle-size,32px)) / 2)!important;
 }
-html[data-omnimux-sidebar-toggle-topbar] [data-dsh-better-sidebar] [class*="toggleCluster"] > button,
-html[data-omnimux-sidebar-toggle-topbar] [data-dsh-better-sidebar] [data-dsh-panel-host] > [class*="_panel"]:not([class*="bottom"]):not([class*="Hidden"]) [class*="tabBarPlus"]{
+html[data-omnimux-sidebar-toggle-topbar] [data-sidebar-right-session] [class*="toggleCluster"] > button,
+html[data-omnimux-sidebar-toggle-topbar] [data-sidebar-right-panel][data-sidebar-right-open] [class*="tabBarPlus"]{
   width:var(--omnimux-topbar-toggle-size)!important;
   height:var(--omnimux-topbar-toggle-size)!important;
   padding:0!important;
   flex-shrink:0;
   border-radius:8px!important;
 }
-html[data-omnimux-sidebar-toggle-topbar] [data-dsh-better-sidebar] [class*="toggleCluster"] > button svg,
-html[data-omnimux-sidebar-toggle-topbar] [data-dsh-better-sidebar] [data-dsh-panel-host] > [class*="_panel"]:not([class*="bottom"]):not([class*="Hidden"]) [class*="tabBarPlus"] svg{
+html[data-omnimux-sidebar-toggle-topbar] [data-sidebar-right-session] [class*="toggleCluster"] > button svg,
+html[data-omnimux-sidebar-toggle-topbar] [data-sidebar-right-panel][data-sidebar-right-open] [class*="tabBarPlus"] svg{
   width:16px;height:16px;
 }
 /* Icon swap: collapse glyph while expanded, expand glyph while collapsed. */
@@ -308,7 +302,7 @@ html[data-omnimux-rightbar-dragging] [class*="frame"] > [data-side="rightbar"] {
    Selector is the OPEN right-panel tab strip only (never tabBarPlus / bottom).
    The semantic panel host wraps the panel; tabBar remains a deep descendant
    (panelBody > workbench > pane > tabBar). */
-html[data-omnimux-sidebar-toggle-topbar] [data-dsh-better-sidebar] [data-dsh-panel-host] > [class*="_panel"]:not([class*="bottom"]):not([class*="Hidden"]) [class*="tabBar"]:not([class*="Plus"]){
+html[data-omnimux-sidebar-toggle-topbar] [data-sidebar-right-panel][data-sidebar-right-open] [class*="tabBar"]:not([class*="Plus"]){
   padding-left:var(--omnimux-tabbar-pad-left,0px)!important;
   padding-right:var(--omnimux-tabbar-pad-right,0px)!important;
   height:var(--omnimux-topbar-tabbar-height,41px)!important;
@@ -347,9 +341,9 @@ html[data-omnimux-sidebar-toggle-topbar][data-omnimux-left-collapsed] [data-omni
 /* Settings shell mounts its fixed overlay under the left-rail foot, not as a
    body portal. Two traps then bury it under the right workbench:
    1) Desktop frames put transform/isolation on #root, so the overlay's own
-      z-index:1000 only competes inside #root and loses to body-portaled
-      better-sidebar panels (z-index:40) and our toggleCluster override (300).
-   2) better-sidebar gui mode squeezes #root width to the left conversation
+      z-index:1000 only competes inside #root and loses to native right-sidebar
+      layers and our toggleCluster override (300).
+   2) Fullscreen workbench mode squeezes #root width to the left conversation
       column with overflow:hidden, so the fixed overlay is clipped to ~280px
       and looks like the right panel "ate" the settings window.
    While any true aria-modal dialog is open, expand #root to the viewport and

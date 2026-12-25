@@ -107,29 +107,44 @@ function createHostHarness({
   const { win, doc } = setupDom(domBody)
   const api = installWorkbenchGlobal(win)
   const mounted = createObservable(initialMounted)
-  const sidebarRight = { mounted }
-  let sidebarSnapshot = { sessionId: initialMounted, state: initialMounted ? makeState([]) : undefined }
+  const openTabsList = []
+  let expanded = false
   const openedTabs = []
   const navigated = []
   const createdRequests = []
 
-  const betterSidebar = {
-    getTab: (id) => ({ id }),
-    getSnapshot: () => sidebarSnapshot,
-    subscribeState: () => () => {},
-    openTab(seed, scope) {
+  const sidebarRightTabs = {
+    get: (kind) => ({ id: `omnimux-tab:${kind}`, kind }),
+  }
+
+  const sidebarRight = {
+    mounted,
+    openTabs: {
+      getSnapshot: () => [...openTabsList],
+      subscribe: () => () => {},
+    },
+    isExpanded: () => expanded,
+    toggleExpanded: () => { expanded = !expanded },
+    active: () => {
+      const current = openTabsList.find((row) => row.sessionId === mounted.getSnapshot())
+      return current ? { id: current.tabId, kind: current.kind } : undefined
+    },
+    openTab(kind, opts) {
+      const sid = mounted.getSnapshot()
+      const seed = { id: kind, type: kind, ...(opts?.params || {}) }
+      const scope = sid ? { sessionId: sid } : undefined
       if (onOpenTab) {
-        const res = onOpenTab({ seed, scope, setSidebarSnapshot: (next) => { sidebarSnapshot = next } })
-        if (res !== undefined) return res
+        const res = onOpenTab({ seed, scope, setSidebarSnapshot: () => {} })
+        if (res === false) return false
       }
       openedTabs.push({ seed, scope })
-      sidebarSnapshot = {
-        sessionId: scope?.sessionId ?? sidebarSnapshot.sessionId,
-        state: makeState([{ id: seed.id, type: seed.type }]),
+      if (sid) {
+        openTabsList.push({ sessionId: sid, tabId: `native:${kind}`, kind, contentId: `page://${kind}` })
       }
+      expanded = true
       return true
     },
-    closeTab() {},
+    close() {},
   }
 
   const sessions = {
@@ -157,7 +172,7 @@ function createHostHarness({
             navigated.push({ via: 'sessions.open', sessionId: id })
             legacySessionsOpen(id, {
               setMounted: (next) => mounted.set(next),
-              setSidebarSnapshot: (next) => { sidebarSnapshot = next },
+              setSidebarSnapshot: () => {},
             })
           },
         }
@@ -186,20 +201,19 @@ function createHostHarness({
           if (onOpenSession) {
             onOpenSession(id, {
               setMounted: (next) => mounted.set(next),
-              setSidebarSnapshot: (next) => { sidebarSnapshot = next },
+              setSidebarSnapshot: () => {},
             })
           } else {
             setTimeout(() => {
               mounted.set(id)
-              sidebarSnapshot = { sessionId: id, state: makeState([]) }
             }, 10)
           }
         },
       }
 
   api.bind({
-    betterSidebar,
-    sidebarRight: legacySessionsOpen ? null : sidebarRight,
+    sidebarRight,
+    sidebarRightTabs,
     sessions,
     workspaces: workspacesService,
     ...(uiWorkspace ? { uiWorkspace } : {}),
@@ -213,9 +227,7 @@ function createHostHarness({
     openedTabs,
     navigated,
     createdRequests,
-    setSidebarSnapshot(next) {
-      sidebarSnapshot = next
-    },
+    setSidebarSnapshot() {},
   }
 }
 
@@ -291,9 +303,9 @@ test('老壳缺少 uiWorkspace 时回退 sessions.open 并成功打开目标面�
       's-legacy-1': { id: 's-legacy-1', updatedAt: 100 },
       's-legacy-2': { id: 's-legacy-2', updatedAt: 400 },
     },
-    legacySessionsOpen(id, { setSidebarSnapshot }) {
+    legacySessionsOpen(id, { setMounted }) {
       setTimeout(() => {
-        setSidebarSnapshot({ sessionId: id, state: makeState([]) })
+        setMounted(id)
       }, 10)
     },
   })
@@ -486,8 +498,8 @@ test('installHubChrome 通过可选 inject 与懒 ctx.get 绑定 workspaces/uiWo
         || prop === 'uiWorkspace'
         || prop === 'layout'
         || prop === 'sessions'
-        || prop === 'betterSidebar'
         || prop === 'sidebarRight'
+        || prop === 'sidebarRightTabs'
         || prop === 'pluginNavigation'
       ) {
         throw new Error(`cannot get property "${String(prop)}" without inject`)
@@ -636,7 +648,35 @@ test('并发连点搭配真实调和器：旧请求退出不提前解除程序�
     },
   })
   // 换用可计数订阅器的 mounted 读面
-  bindWorkbenchDeps({ sidebarRight: { mounted } })
+  bindWorkbenchDeps({
+    sidebarRight: {
+      mounted,
+      openTabs: { getSnapshot: () => [], subscribe: () => () => {} },
+      isExpanded: () => true,
+      toggleExpanded() {},
+      openTab(kind, opts) {
+        env.openedTabs.push({ seed: { id: kind, type: kind, ...(opts?.params || {}) }, scope: { sessionId: mounted.getSnapshot() } })
+        setTimeout(() => {
+          const frame = env.doc.querySelector('.dshDesktopFrame')
+          if (!frame) return
+          const panel = env.doc.createElement('div')
+          panel.setAttribute('data-sidebar-right-panel', 'push')
+          panel.setAttribute('data-sidebar-right-open', '')
+          const btn = env.doc.createElement('button')
+          btn.setAttribute('data-sidebar-right-mode', 'fullscreen')
+          btn.addEventListener('click', () => {
+            panel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+            reconciler.sync()
+          })
+          panel.appendChild(btn)
+          frame.appendChild(panel)
+          reconciler.sync()
+        }, 120)
+        return true
+      },
+      close() {},
+    },
+  })
 
   const reconciler = createTabViewportReconciler({
     getDoc: () => env.doc,

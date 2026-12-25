@@ -124,7 +124,6 @@ async function mountLibrary(apiOverrides) {
         sessions: { list: { getSnapshot: () => ({ current: null, byId: {}, archivedSessionIds: [] }), subscribe: () => () => {} } },
         workspaces: { list: { getSnapshot: () => ({ items: [] }), subscribe: () => () => {} } },
         layout: { closeDetails() {} },
-        betterSidebar: null,
         ...overrides,
       }))
     })

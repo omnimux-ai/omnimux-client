@@ -18,24 +18,12 @@ import {
   setReleaseChannelForTests,
 } from './sidebar-coordinator.js'
 import { WORKBENCH_TAB_TITLE_FALLBACKS, WORKBENCH_TAB_TITLE_FALLBACKS_EN } from './workbench/focus-state.js'
+import { bindWorkbenchDeps, resetWorkbenchHostAdapter } from './workbench/host-adapter.js'
 import { sweepRetiredWorkbenchTabs } from './workbench/sidebar-controller.js'
 import { WORKBENCH_OCCUPANTS } from '../workbench/contract.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '../../../../..')
-
-function makeTabState(tabs) {
-  return {
-    width: 780,
-    panelOpen: true,
-    activePane: 'main',
-    splits: {
-      kind: 'leaf',
-      id: 'main',
-      tabs,
-    },
-  }
-}
 
 test('E2E: retired omnimux-device is declared in tiers.retired with zero active hub entries while omnimux-social and remote-control remain intact', async () => {
   assert.equal(existsSync(join(repoRoot, 'plugins/plugins/omnimux-device')), false, 'omnimux-device package dir must not exist')
@@ -111,23 +99,24 @@ test('E2E: retired omnimux-device is declared in tiers.retired with zero active 
 
 test('E2E: sweepRetiredWorkbenchTabs closes stale omnimux-device tabs without closing omnimux-social and resolves pinned rail without legacy device', () => {
   const closed = []
-  const snapshot = {
-    sessionId: 'e2e-retire-device',
-    state: makeTabState([
-      { id: 'tab:dev-lib', type: 'omnimux-device:library', title: '移动设备' },
-      { id: 'tab:dev-wb', type: 'omnimux-device:workbench', title: '移动设备' },
-      { id: 'tab:social', type: 'omnimux-social:workbench', title: '社媒运营' },
-    ]),
+  const sessionId = 'e2e-retire-device'
+  const openTabs = [
+    { sessionId, tabId: 'tab:dev-lib', kind: 'omnimux-device:library' },
+    { sessionId, tabId: 'tab:dev-wb', kind: 'omnimux-device:workbench' },
+    { sessionId, tabId: 'tab:social', kind: 'omnimux-social:workbench' },
+  ]
+  const sidebarRight = {
+    mounted: { getSnapshot: () => sessionId, subscribe: () => () => {} },
+    openTabs: { getSnapshot: () => openTabs, subscribe: () => () => {} },
+    close(tabId) { closed.push(tabId) },
   }
-  const service = {
-    getSnapshot() { return snapshot },
-    closeTab(id, scope) { closed.push({ id, scope }) },
+  bindWorkbenchDeps({ sidebarRight })
+  try {
+    assert.equal(sweepRetiredWorkbenchTabs(), 2)
+    assert.deepEqual(closed, ['tab:dev-lib', 'tab:dev-wb'])
+  } finally {
+    resetWorkbenchHostAdapter()
   }
-  assert.equal(sweepRetiredWorkbenchTabs(service), 2)
-  assert.deepEqual(closed, [
-    { id: 'tab:dev-lib', scope: { sessionId: 'e2e-retire-device' } },
-    { id: 'tab:dev-wb', scope: { sessionId: 'e2e-retire-device' } },
-  ])
 
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
   const previousWindow = globalThis.window

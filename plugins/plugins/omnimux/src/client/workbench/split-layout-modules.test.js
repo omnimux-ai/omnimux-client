@@ -17,25 +17,20 @@ import {
 import {
   WORKBENCH_PANEL_ATTR,
   WORKBENCH_SPLIT_MAX_CSS_VAR,
-  workbenchDefaultWidthPx,
-  workbenchGuiWidthPx,
   workbenchSplitMaxPanelPx,
 } from './geometry.js'
 import {
   bindWorkbenchDeps,
   resetWorkbenchHostAdapter,
-  setAttachedStore,
 } from './host-adapter.js'
+import { resetHostFullscreenGuardForTests } from './host-fullscreen.js'
 
 const EXPECTED_SPLIT_EXPORTS = [
   'WORKBENCH_SPLIT_MIN_CSS',
   'WORKBENCH_SPLIT_MIN_STYLE_ID',
-  'applyDefaultWidth',
   'clampLiveSplitDom',
-  'clampStoreOnPointerUp',
   'ensureSplitMinChrome',
   'installSplitConversationMin',
-  'persistClampedSplitWidth',
   'reconcileRightbarFromRatio',
   'resetSplitReconciliationForTests',
   'resetWorkbenchWidthMemory',
@@ -45,7 +40,6 @@ const EXPECTED_SPLIT_EXPORTS = [
   'syncSplitMaxCssVar',
   'tagWorkbenchPanel',
   'uninstallSplitConversationMin',
-  'wrapStoreReduce',
 ]
 
 function setupWorkbenchDom() {
@@ -56,9 +50,7 @@ function setupWorkbenchDom() {
           <aside class="dshDesktopSidebarSurface" style="width: 280px;"></aside>
           <main class="dshDesktopConversationSurface" style="width: 600px;"></main>
           <aside class="dshDesktopRightbarSurface" style="width: 560px;">
-            <div class="panelBox" data-sidebar-right-panel="push" data-sidebar-right-open="true" style="width: 950px;">
-              <div class="panelResize_handle"></div>
-            </div>
+            <div class="panelBox" data-sidebar-right-panel="push" data-sidebar-right-open="true" style="width: 950px;"></div>
           </aside>
         </div>
       </body>
@@ -99,29 +91,6 @@ function setupWorkbenchDom() {
   }
 }
 
-function makeFakeStore({ sessionId = 's-split-517', tabId = 'omnimux-assets:library', width = 600, panelOpen = true } = {}) {
-  let state = {
-    panelOpen,
-    width,
-    activePane: 'pane-1',
-    splits: {
-      kind: 'split',
-      children: [{ kind: 'leaf', id: 'pane-1', active: tabId, tabs: [{ id: tabId, type: tabId }] }],
-    },
-  }
-  let reduceCalls = 0
-  return {
-    getSnapshot: () => ({ sessionId, state }),
-    reduce: (fn) => {
-      reduceCalls += 1
-      state = fn(state)
-      return state
-    },
-    getState: () => state,
-    getReduceCalls: () => reduceCalls,
-  }
-}
-
 describe('workbench/split-layout split modules', () => {
   let activeEnv = null
 
@@ -145,15 +114,11 @@ describe('workbench/split-layout split modules', () => {
     assert.equal(splitLayout.ensureSplitMinChrome, splitMinChrome.ensureSplitMinChrome)
     assert.equal(splitLayout.syncSplitMaxCssVar, splitMinChrome.syncSplitMaxCssVar)
     assert.equal(splitLayout.clampLiveSplitDom, splitMinChrome.clampLiveSplitDom)
-    assert.equal(splitLayout.wrapStoreReduce, splitMinChrome.wrapStoreReduce)
-    assert.equal(splitLayout.clampStoreOnPointerUp, splitMinChrome.clampStoreOnPointerUp)
-    assert.equal(splitLayout.persistClampedSplitWidth, splitFocusWidth.persistClampedSplitWidth)
     assert.equal(splitLayout.setWorkbenchFocus, splitFocusWidth.setWorkbenchFocus)
     assert.equal(splitLayout.resetWorkbenchWidthMemory, splitFocusWidth.resetWorkbenchWidthMemory)
-    assert.equal(splitLayout.applyDefaultWidth, splitFocusWidth.applyDefaultWidth)
   })
 
-  it('split-min-chrome injects styles idempotently, tags panel cleanly, and clamps store + DOM widths', () => {
+  it('split-min-chrome injects styles idempotently, tags native panel cleanly, and clamps DOM widths', () => {
     activeEnv = setupWorkbenchDom()
     const { doc } = activeEnv
     const frame = doc.querySelector('.dshDesktopFrame')
@@ -173,100 +138,75 @@ describe('workbench/split-layout split modules', () => {
     assert.equal(frame.hasAttribute(WORKBENCH_PANEL_ATTR), false)
     assert.equal(panel.hasAttribute(WORKBENCH_PANEL_ATTR), true)
 
-    const env = { viewportWidth: 1440, officialSidebarWidth: 280 }
-    const store = makeFakeStore({ width: 950, panelOpen: true })
-    setAttachedStore(store)
-    focusRecordForTab(store.getSnapshot().sessionId, 'omnimux-assets:library').mode = WORKBENCH_FOCUS.split
-
-    const maxPx = workbenchSplitMaxPanelPx(store.getState(), env)
+    const env = { doc, viewportWidth: 1440, officialSidebarWidth: 280 }
+    const state = { panelOpen: true, width: 950 }
+    const maxPx = workbenchSplitMaxPanelPx(state, env)
     assert.ok(maxPx < 950)
 
-    const wrapped = splitMinChrome.wrapStoreReduce(store)
-    assert.equal(splitMinChrome.wrapStoreReduce(wrapped), wrapped)
-    wrapped.reduce((cur) => ({ ...cur, width: 1200 }))
-    assert.equal(store.getState().width, maxPx)
-
-    doc.documentElement.style.setProperty('--dsh-sidebar-width', '1100px')
     panel.style.width = '1150px'
-    splitMinChrome.clampLiveSplitDom(store.getState(), env)
+    splitMinChrome.clampLiveSplitDom(state, env)
     assert.equal(doc.documentElement.style.getPropertyValue(WORKBENCH_SPLIT_MAX_CSS_VAR), `${maxPx}px`)
-    assert.equal(doc.documentElement.style.getPropertyValue('--dsh-sidebar-width'), `${maxPx}px`)
     assert.equal(panel.style.width, `${maxPx}px`)
 
-    // Verify clampStoreOnPointerUp clamps an unwrapped oversized store snapshot
-    const rawOversizedStore = makeFakeStore({ sessionId: 's-raw-517', width: 1120, panelOpen: true })
-    setAttachedStore(rawOversizedStore)
-    focusRecordForTab('s-raw-517', 'omnimux-assets:library').mode = WORKBENCH_FOCUS.split
-    splitMinChrome.clampStoreOnPointerUp()
-    assert.equal(rawOversizedStore.getState().width, workbenchSplitMaxPanelPx(rawOversizedStore.getState()))
     assert.equal(splitMinChrome.syncSplitMaxCssVar({ panelOpen: false }, env), false)
     assert.equal(doc.documentElement.style.getPropertyValue(WORKBENCH_SPLIT_MAX_CSS_VAR), '')
 
-    assert.equal(splitMinChrome.syncSplitMaxCssVar(rawOversizedStore.getState(), env), true)
+    assert.equal(splitMinChrome.syncSplitMaxCssVar(state, env), true)
     assert.equal(doc.documentElement.style.getPropertyValue(WORKBENCH_SPLIT_MAX_CSS_VAR), `${maxPx}px`)
   })
 
-  it('split-focus-width manages focus modes, split width persistence, and session default width application', () => {
+  it('split-focus-width switches native sidebarRight focus modes and persists user intent', () => {
     activeEnv = setupWorkbenchDom()
     const { doc } = activeEnv
     const env = { doc, viewportWidth: 1440, officialSidebarWidth: 280 }
     const sessionId = 's-focus-517'
     const tabId = 'omnimux-assets:library'
-    const store = makeFakeStore({ sessionId, tabId, width: 520, panelOpen: true })
-    setAttachedStore(store)
+    let expanded = true
+    let fullscreen = false
+    const panel = doc.querySelector('.panelBox')
+    const syncDom = () => {
+      panel.setAttribute('data-sidebar-right-panel', fullscreen ? 'fullscreen' : 'push')
+      if (expanded) panel.setAttribute('data-sidebar-right-open', 'true')
+      else panel.removeAttribute('data-sidebar-right-open')
+    }
+    syncDom()
+    bindWorkbenchDeps({
+      sidebarRight: {
+        mounted: { getSnapshot: () => sessionId, subscribe: () => () => {} },
+        active: () => (expanded ? { id: 'tab-1', kind: tabId } : null),
+        isExpanded: () => expanded,
+        isFullscreen: () => fullscreen,
+        enterFullscreen: () => { expanded = true; fullscreen = true; syncDom() },
+        exitFullscreen: () => { fullscreen = false; syncDom() },
+        toggleExpanded: () => { expanded = !expanded; if (!expanded) fullscreen = false; syncDom() },
+      },
+    })
 
     let changes = 0
     const unsub = subscribeWorkbench(() => {
       changes += 1
     })
 
-    assert.equal(splitFocusWidth.setWorkbenchFocus('invalid-mode', store, env, tabId), false)
+    assert.equal(splitFocusWidth.setWorkbenchFocus('invalid-mode', env, tabId), false)
 
-    const guiWidth = workbenchGuiWidthPx(store.getState(), env)
-    const guiRecord = { mode: WORKBENCH_FOCUS.gui }
-    splitFocusWidth.persistClampedSplitWidth({ state: { panelOpen: true, width: 520 }, record: guiRecord, sessionId, tabId, env })
-    assert.equal(guiRecord.splitWidth, undefined)
-
-    const nearGuiRecord = { mode: WORKBENCH_FOCUS.split }
-    splitFocusWidth.persistClampedSplitWidth({ state: { panelOpen: true, width: guiWidth }, record: nearGuiRecord, sessionId, tabId, env })
-    assert.equal(nearGuiRecord.splitWidth, undefined)
-
-    const splitRecord = focusRecordForTab(sessionId, tabId)
-    splitRecord.mode = WORKBENCH_FOCUS.split
-    splitFocusWidth.persistClampedSplitWidth({ state: { panelOpen: true, width: 1200 }, record: splitRecord, sessionId, tabId, env })
-    const clampedSplit = workbenchSplitMaxPanelPx({ panelOpen: true, width: 1200 }, env)
-    assert.equal(splitRecord.splitWidth, clampedSplit)
-
-    assert.equal(splitFocusWidth.setWorkbenchFocus(WORKBENCH_FOCUS.gui, store, env, tabId), true)
-    assert.equal(store.getState().width, guiWidth)
+    assert.equal(splitFocusWidth.setWorkbenchFocus(WORKBENCH_FOCUS.gui, env, tabId), true)
+    assert.equal(fullscreen, true)
     assert.equal(getConversationCollapsed(), true)
+    assert.equal(focusRecordForTab(sessionId, tabId).mode, WORKBENCH_FOCUS.gui)
 
-    assert.equal(splitFocusWidth.setWorkbenchFocus(WORKBENCH_FOCUS.split, store, env, tabId), true)
-    assert.equal(store.getState().panelOpen, true)
+    assert.equal(splitFocusWidth.setWorkbenchFocus(WORKBENCH_FOCUS.split, env, tabId), true)
+    assert.equal(expanded, true)
+    assert.equal(fullscreen, false)
     assert.equal(getConversationCollapsed(), false)
 
-    assert.equal(splitFocusWidth.setWorkbenchFocus(WORKBENCH_FOCUS.chat, store, env, tabId), true)
-    assert.equal(store.getState().panelOpen, false)
+    assert.equal(splitFocusWidth.setWorkbenchFocus(WORKBENCH_FOCUS.chat, env, tabId), true)
+    assert.equal(expanded, false)
 
-    // Without an attached store, chat focus notifies workbench listeners and returns host collapse state
-    bindWorkbenchDeps({})
-    assert.equal(splitFocusWidth.setWorkbenchFocus(WORKBENCH_FOCUS.chat, null, env, tabId), false)
+    bindWorkbenchDeps({ sidebarRight: null })
+    panel.removeAttribute('data-sidebar-right-open')
+    resetHostFullscreenGuardForTests(doc)
+    assert.equal(splitFocusWidth.setWorkbenchFocus(WORKBENCH_FOCUS.chat, env, tabId), false)
     assert.ok(changes >= 4)
     unsub()
-
-    // applyDefaultWidth applies once per session+tab unless reset or forced
-    const defaultStore = makeFakeStore({ sessionId: 's-default-517', tabId, width: 320, panelOpen: true })
-    focusRecordForTab('s-default-517', tabId).mode = WORKBENCH_FOCUS.split
-    const expectedDefault = Math.min(
-      workbenchDefaultWidthPx(defaultStore.getState(), env),
-      workbenchSplitMaxPanelPx(defaultStore.getState(), env),
-    )
-    const applied = splitFocusWidth.applyDefaultWidth(null, 's-default-517', defaultStore, env, false, tabId)
-    assert.equal(applied, expectedDefault)
-    assert.equal(defaultStore.getState().width, expectedDefault)
-    assert.equal(splitFocusWidth.applyDefaultWidth(null, 's-default-517', defaultStore, env, false, tabId), null)
-
-    splitFocusWidth.resetWorkbenchWidthMemory()
-    assert.equal(splitFocusWidth.applyDefaultWidth(null, 's-default-517', defaultStore, env, false, tabId), expectedDefault)
   })
 })

@@ -45,7 +45,8 @@
       );
     }
 
-    function PlazaView({ t, onClose, active = true, store }) {
+    function PlazaView({ t, onClose, visible, active = true }) {
+      const isActive = visible !== undefined ? visible !== false : active !== false;
       const tr = typeof t === "function" ? t : lookup;
       const [tab, setTab] = useState("skills");
       const [tabQueries, setTabQueries] = useState({
@@ -66,11 +67,11 @@
           const intent = consumePlazaIntent();
           if (intent) setTab(intent);
         };
-        if (active !== false) apply();
+        if (isActive) apply();
         if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
         window.addEventListener("omnimux-market:plaza-intent", apply);
         return () => window.removeEventListener("omnimux-market:plaza-intent", apply);
-      }, [active]);
+      }, [isActive]);
 
       const currentQuery = tabQueries[tab] || "";
       const handleQueryChange = (val) => {
@@ -103,9 +104,9 @@
           className: "sh-plaza-page",
           role: "region",
           "aria-label": tr("plaza.title"),
-          "aria-hidden": active ? undefined : "true",
+          "aria-hidden": isActive ? undefined : "true",
           style: {
-            display: active ? "flex" : "none",
+            display: isActive ? "flex" : "none",
             position: "relative",
             width: "100%",
             height: "100%",

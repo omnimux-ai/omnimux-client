@@ -18,10 +18,6 @@ describe('Native sidebar context admission', () => {
     const state = { current, expanded, tab }
     bindWorkbenchDeps({
       sessions: { list: { getSnapshot: () => ({ current: state.current }) } },
-      betterSidebar: { getSnapshot: () => ({ sessionId: 'stale-session', state: {
-        panelOpen: true, activePane: 'pane:old',
-        splits: { kind: 'leaf', id: 'pane:old', active: media, tabs: [{ id: media }] },
-      } }) },
       sidebarRight: { active: () => state.tab, isExpanded: () => state.expanded },
     })
     return state
@@ -63,12 +59,12 @@ describe('Native sidebar context admission', () => {
     assert.equal(getUiContext().surface.panelOpen, false)
     assert.equal(getUiContext().surface.tabId, null)
   })
-  it('restores the pure legacy read only when optional native API is removed', () => {
+  it('reports closed context when optional native sidebarRight is removed', () => {
     setup({ expanded: false })
     bindWorkbenchDeps({ sidebarRight: null })
-    assert.equal(getUiContext().surface.panelOpen, true)
-    assert.equal(getUiContext().surface.tabId, media)
-    assert.equal(getUiContext().surface.instanceId, undefined)
+    assert.equal(getUiContext().surface.panelOpen, false)
+    assert.equal(getUiContext().surface.tabId, null)
+    assert.equal(getUiContext().surface.instanceId, null)
   })
 })
 
@@ -157,24 +153,19 @@ describe('Workbench UI Context and Envelope', () => {
     unsub()
   })
 
-  it('correctly reads state from snap.state when panel is open', () => {
+  it('correctly reads native sidebarRight state when panel is open', () => {
     resetWorkbenchForTests()
     const api = installWorkbenchGlobal()
     api.bind({
-      betterSidebar: {
-        getSnapshot: () => ({
-          sessionId: 'ses_test',
-          state: {
-            panelOpen: true,
-            activePane: 'pane:1',
-            splits: {
-              kind: 'leaf',
-              id: 'pane:1',
-              tabs: [{ id: 'omnimux-assets:library' }],
-              active: 'omnimux-assets:library',
-            },
-          },
-        }),
+      sessions: { list: { getSnapshot: () => ({ current: 'ses_test' }) } },
+      sidebarRight: {
+        mounted: { getSnapshot: () => 'ses_test', subscribe: () => () => {} },
+        isExpanded: () => true,
+        active: () => ({ id: 'tab:assets', kind: 'omnimux-assets:library', title: '资产库' }),
+        openTabs: {
+          getSnapshot: () => [{ sessionId: 'ses_test', tabId: 'tab:assets', kind: 'omnimux-assets:library' }],
+          subscribe: () => () => {},
+        },
       },
     })
 
@@ -187,42 +178,45 @@ describe('Workbench UI Context and Envelope', () => {
   })
 
   it('describes native Files editor tab with human title (not opaque tab:N)', () => {
-    resetWorkbenchForTests()
-    const api = installWorkbenchGlobal()
-    api.bind({
-      betterSidebar: {
-        getSnapshot: () => ({
-          sessionId: 'ses_native',
-          state: {
-            panelOpen: true,
-            activePane: 'pane:1',
-            splits: {
-              kind: 'leaf',
-              id: 'pane:1',
-              tabs: [
-                { id: 'tab:5', type: 'editor', title: 'Files', meta: { treeOpen: true } },
-                { id: 'omnimux-workflow:canvas', type: 'omnimux-workflow:canvas', title: '创作画布' },
-              ],
-              active: 'omnimux-workflow:canvas',
-            },
+    const prevWin = globalThis.window
+    globalThis.window = {}
+    try {
+      resetWorkbenchForTests(globalThis.window)
+      const api = installWorkbenchGlobal(globalThis.window)
+      api.bind({
+        sessions: { list: { getSnapshot: () => ({ current: 'ses_native' }) } },
+        sidebarRight: {
+          mounted: { getSnapshot: () => 'ses_native', subscribe: () => () => {} },
+          isExpanded: () => true,
+          active: () => ({ id: 'tab:canvas', kind: 'omnimux-workflow:canvas', title: '创作画布' }),
+          openTabs: {
+            getSnapshot: () => [
+              { sessionId: 'ses_native', tabId: 'tab:5', kind: 'editor' },
+              { sessionId: 'ses_native', tabId: 'tab:canvas', kind: 'omnimux-workflow:canvas' },
+            ],
+            subscribe: () => () => {},
           },
-        }),
-      },
-    })
+        },
+      })
+      api.updateTab('tab:5', { title: 'Files' })
 
-    const ctx = api.getUiContext()
-    assert.equal(ctx.ok, true)
-    assert.equal(ctx.surface.tabId, 'omnimux-workflow:canvas')
-    assert.equal(ctx.surface.title, '创作画布')
-    assert.equal(ctx.surface.openedTabs.length, 2)
-    assert.equal(ctx.surface.openedTabs[0].id, 'tab:5')
-    assert.equal(ctx.surface.openedTabs[0].title, 'Files')
-    assert.equal(ctx.surface.openedTabs[0].kind, 'files')
-    assert.equal(ctx.surface.openedTabs[1].kind, 'workbench')
+      const ctx = api.getUiContext()
+      assert.equal(ctx.ok, true)
+      assert.equal(ctx.surface.tabId, 'omnimux-workflow:canvas')
+      assert.equal(ctx.surface.title, '创作画布')
+      assert.equal(ctx.surface.openedTabs.length, 2)
+      assert.equal(ctx.surface.openedTabs[0].id, 'tab:5')
+      assert.equal(ctx.surface.openedTabs[0].title, 'Files')
+      assert.equal(ctx.surface.openedTabs[0].kind, 'files')
+      assert.equal(ctx.surface.openedTabs[1].kind, 'workbench')
 
-    const block = formatCompactContextBlock(ctx)
-    assert.ok(block.includes('创作画布'))
-    assert.ok(block.includes('Files'))
-    assert.ok(block.includes('open:'))
+      const block = formatCompactContextBlock(ctx)
+      assert.ok(block.includes('创作画布'))
+      assert.ok(block.includes('Files'))
+      assert.ok(block.includes('open:'))
+    } finally {
+      resetWorkbenchForTests(globalThis.window)
+      globalThis.window = prevWin
+    }
   })
 })

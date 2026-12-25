@@ -3,29 +3,14 @@
  * Monitors left rail expand/collapse transitions and keeps workbench GUI width aligned.
  */
 
-import { getConversationCollapsed } from '../conversation-collapse.js'
+import { hostDocument, hostWindow } from './host-adapter.js'
 import {
-  activeTabId,
-  getAttachedStore,
-  hostDocument,
-  hostWindow,
-  liveSnapshot,
-} from './host-adapter.js'
-import {
-  WORKBENCH_FOCUS,
-  focusRecordForTab,
-} from './focus-state.js'
-import {
-  WORKBENCH_FOCUS_NEAR_PX,
-  clampSplitPanelWidth,
   findOfficialSidebarColumn,
   isWorkbenchPanelDragging,
   officialSidebarCollapsedHost,
-  workbenchGuiWidthPx,
-  workbenchSplitMaxPanelPx,
 } from './geometry.js'
-import { notifyWorkbenchChange } from './event-bus.js'
 import {
+  reconcileRightbarFromRatio,
   setSplitResizeHandler,
   syncSplitMaxCssVar,
 } from './split-layout.js'
@@ -155,98 +140,19 @@ export function uninstallWorkbenchLeftRailObserver() {
   leftRailObserverDoc = null
 }
 
-function resolveGuiWidthReducer(current, nextWidth) {
-  if (!current || current.panelOpen === false) return current
-  const isWidthMatching = typeof current.width === 'number'
-    && Number.isFinite(current.width)
-    && Math.abs(current.width - nextWidth) < 1
-  if (isWidthMatching && current.panelOpen === true) {
-    return current
-  }
-  return { ...current, panelOpen: true, width: nextWidth }
-}
-
-function applyGuiWidthWrite(store, env) {
-  if (!store || typeof store.reduce !== 'function') return false
-  let wrote = false
-  store.reduce((current) => {
-    const nextWidth = workbenchGuiWidthPx(current, env)
-    const updated = resolveGuiWidthReducer(current, nextWidth)
-    if (updated !== current) wrote = true
-    return updated
-  })
-  if (wrote) notifyWorkbenchChange()
-  const currentSnapshot = liveSnapshot(store)
-  syncSplitMaxCssVar(currentSnapshot?.state, env)
-  return wrote
-}
-
-function clampSplitReducer(current, sessionId, env) {
-  if (typeof current?.width !== 'number' || !Number.isFinite(current.width)) return current
-  const next = clampSplitPanelWidth(current.width, current, { ...env, sessionId })
-  if (Math.abs(current.width - next) < 1) return current
-  return { ...current, width: next }
-}
-
-function clampSplitWidthWrite(store, snapshot, env) {
-  const sessionId = snapshot?.sessionId
-  store.reduce((current) => clampSplitReducer(current, sessionId, env))
-  notifyWorkbenchChange()
-  const nextSnapshot = liveSnapshot(store)
-  const syncEnv = { ...env, sessionId }
-  syncSplitMaxCssVar(nextSnapshot?.state, syncEnv)
-  return true
-}
-
-function handleDraggingSync(doc, store, env) {
-  if (!isWorkbenchPanelDragging(doc)) return false
-  const draggingSnapshot = liveSnapshot(store)
-  const sessionId = draggingSnapshot?.sessionId
-  const syncEnv = { ...env, sessionId }
-  syncSplitMaxCssVar(draggingSnapshot?.state, syncEnv)
-  return true
-}
-
-function isPanelOversized(state, env) {
-  if (typeof state?.width !== 'number' || !Number.isFinite(state.width)) return false
-  const target = workbenchSplitMaxPanelPx(state, env)
-  return state.width > target + WORKBENCH_FOCUS_NEAR_PX
-}
-
-function wantsGuiFocus(sessionId, state) {
-  const tabId = activeTabId(state)
-  const record = focusRecordForTab(sessionId, tabId)
-  return record.mode === WORKBENCH_FOCUS.gui || getConversationCollapsed()
-}
-
-function canReduceStore(store) {
-  return Boolean(store && typeof store.reduce === 'function')
-}
-
 /**
- * Re-apply gui geometry from the live left rail.
- * @param {object} [store]
+ * Re-align split bounds and native rightbar width from the live left rail.
  * @param {object} [env]
- * @returns {boolean} whether a write was attempted
+ * @returns {boolean} whether reconciliation updated the shell layout
  */
-export function syncWorkbenchGuiWidth(store = getAttachedStore(), env = {}) {
-  const doc = hostDocument()
-  if (handleDraggingSync(doc, store, env)) return false
-
-  const snapshot = liveSnapshot(store)
-  const state = snapshot?.state
-  if (!state || state.panelOpen === false) return false
-
-  if (wantsGuiFocus(snapshot?.sessionId, state)) {
-    return applyGuiWidthWrite(store, env)
+export function syncWorkbenchGuiWidth(env = {}) {
+  const doc = env?.doc || hostDocument()
+  if (isWorkbenchPanelDragging(doc)) {
+    syncSplitMaxCssVar(undefined, env)
+    return false
   }
-
-  if (isPanelOversized(state, env) && canReduceStore(store)) {
-    return clampSplitWidthWrite(store, snapshot, env)
-  }
-
-  syncSplitMaxCssVar(state, env)
-  return false
+  syncSplitMaxCssVar(undefined, env)
+  return reconcileRightbarFromRatio(undefined, { ...env, doc }) === 'written'
 }
 
 setSplitResizeHandler(() => {

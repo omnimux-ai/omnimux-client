@@ -366,14 +366,17 @@ export function generateRunnerHtml(stageKey, bundledJs) {
           injections.add(release);
           try {
             fn({
-              betterSidebar: {
-                registerTab: (tab) => {
-                  registeredTabs.set(tab.id, tab);
+              sidebarRightTabs: {
+                register: (def) => {
+                  const key = def.kind || def.id;
+                  registeredTabs.set(key, def);
                   return () => {
-                    if (registeredTabs.get(tab.id) === tab) registeredTabs.delete(tab.id);
+                    if (registeredTabs.get(key) === def) registeredTabs.delete(key);
                   };
-                }
+                },
               },
+              sidebarRight: {},
+              slots: { inject: (_name, cb) => (typeof cb === 'function' ? cb() : () => {}), register: () => () => {} },
               layout: {},
               sessions: {},
               effect: scope.effect,

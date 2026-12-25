@@ -281,7 +281,7 @@ export function appCategoryLabelKey(category) {
 /**
  * 已打开的应用标签页登记表：`标签页 id -> 该标签页当前展示的 appId`。
  *
- * 宿主 dsh-better-sidebar 的原生 surface 会另发一个标签页 id（实测形如 `tab6`），
+ * DSH 原生 `ui-sidebar-right` 会另发一个标签页 id（实测形如 `tab6`），
  * 插件在 openTab 时拿不到；只有标签页组件渲染时能从自己的 tab 上读到它。
  * 「确认删除后关掉该应用的标签页」必须按这个真实 id 关（宿主的 close 只认它，
  * 查不到就整体放弃），因此由组件把「哪个标签页正开着哪个应用」登记回来。
