@@ -1,5 +1,5 @@
 /**
- * 项目库列表与工程中心页（workbench tab on dsh-better-sidebar）。
+ * 项目库列表与工程中心页（workbench tab on native ui-sidebar-right）。
  *
  * 架构层级：
  * 1. 顶层：紧凑单行页头 + 吸顶筛选排序栏 + 项目文件夹网格（两阶段渐进加载与 SWR 缓存）；
@@ -146,19 +146,12 @@ function mergeProjectCoverPayload(project, coverEntry) {
 }
 
 export function ProjectLibraryPage(props) {
-  const { t, stage, store, visible = true, sessions, workspaces, layout, betterSidebar, getSessionNavigation, getSidebarRight, presence } = props
+  const { t, stage, visible = true, sessions, workspaces, layout, getSessionNavigation, getSidebarRight, getSidebarRightTabs, presence } = props
   useEffect(() => { injectWorkflowStyles() }, [])
   const navigation = React.useMemo(
-    () => createProjectNavigation({ sessions, workspaces, layout, betterSidebar, getSessionNavigation, getSidebarRight, t, presence }),
-    [sessions, workspaces, layout, betterSidebar, getSessionNavigation, getSidebarRight, t, presence],
+    () => createProjectNavigation({ sessions, workspaces, layout, getSessionNavigation, getSidebarRight, getSidebarRightTabs, t, presence }),
+    [sessions, workspaces, layout, getSessionNavigation, getSidebarRight, getSidebarRightTabs, t, presence],
   )
-
-  useEffect(() => {
-    const api = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
-    if (!api || typeof api.attachStore !== 'function' || !store) return undefined
-    api.attachStore(store)
-    return () => { api.detachStore?.(store) }
-  }, [store])
 
   const workspacesRef = useRef(workspaces)
   workspacesRef.current = workspaces
@@ -469,11 +462,11 @@ export function ProjectLibraryPage(props) {
   const handleOpenApp = useCallback((app) => {
     const opened = openAppTab(
       app?.manifest || { appId: app?.appId },
-      { appId: app?.appId, title: app?.name },
+      { appId: app?.appId, title: app?.name, sidebarRight: getSidebarRight?.() },
     )
     if (!opened) setAppsError(t('projects.genericError') || '打开应用失败，请重试。')
     else setAppsError('')
-  }, [t])
+  }, [t, getSidebarRight])
 
   // 4c. 卡片「编辑」→ 打开该应用所属项目的创作画布，并聚焦发布时的工作流组。
   const handleEditApp = useCallback(async (app) => {
@@ -513,7 +506,7 @@ export function ProjectLibraryPage(props) {
         || '删除应用失败，请重试。')
       return
     }
-    closeAppTab(target.appId)
+    closeAppTab(target.appId, { sidebarRight: getSidebarRight?.() })
     reloadApps()
   }
 
@@ -668,11 +661,11 @@ export function ProjectLibraryPage(props) {
         sessions,
         workspaces,
         layout,
-        betterSidebar,
         stage,
         t,
         getSessionNavigation,
         getSidebarRight,
+        getSidebarRightTabs,
       }, payload)
       if (!created?.ok) {
         setError(created?.error || t('projects.genericError') || '创建失败')

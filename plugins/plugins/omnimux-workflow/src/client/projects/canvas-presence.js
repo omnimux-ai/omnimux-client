@@ -2,7 +2,7 @@
  * CanvasPresenceController — keeps the creative-canvas tab tied to the
  * workspace, not to a single conversation.
  *
- * dsh-better-sidebar still stores tabs per session. This controller materialises
+ * Native `ui-sidebar-right` stores tabs per session. This controller materialises
  * the workspace-level canvas into whichever session becomes active, when the
  * workspace has a project and the user has the canvas open for that workspace.
  */
@@ -71,23 +71,23 @@ function findWorkspaceByPath(workspaces, path) {
   }
 }
 
-function hasCanvasTab(snapshot) {
-  const state = snapshot?.state
-  if (!state) return false
-  const walk = (node) => {
-    if (!node || typeof node !== 'object') return false
-    if (node.kind === 'leaf') return Array.isArray(node.tabs) && node.tabs.some((tab) => tab?.type === CANVAS_TAB_ID || tab?.id === CANVAS_TAB_ID)
-    return Array.isArray(node.children) && node.children.some(walk)
+function hasNativeCanvasTab(sidebarRight, sessionId) {
+  try {
+    const inventory = sidebarRight?.openTabs?.getSnapshot?.()
+    if (!Array.isArray(inventory)) return false
+    return inventory.some((row) => row?.sessionId === sessionId && row?.kind === CANVAS_TAB_ID)
+  } catch (error) {
+    console.debug('[omnimux-workflow] native canvas tab snapshot unavailable', error)
+    return false
   }
-  return walk(state.splits) || walk(state.bottomSplits)
 }
 
 export function createCanvasPresence({
   sessions,
   workspaces,
   getSidebarRight,
+  getSidebarRightTabs,
   getSessionNavigation,
-  betterSidebar,
   layout,
   t,
   fetchProject = findProjectByRoot,
@@ -109,10 +109,10 @@ export function createCanvasPresence({
     const workspace = findWorkspaceByPath(workspaces, workspacePath)
     if (!workspace) return
     if (!canvasVisibleForWorkspace(workspacePath)) return
-    const service = betterSidebar
-    const snapshot = service?.getSnapshot?.()
-    if (snapshot?.sessionId !== sessionId) return
-    if (hasCanvasTab(snapshot)) {
+    const sidebarRight = getSidebarRight?.()
+    const mounted = sidebarRight?.mounted?.getSnapshot?.()
+    if (mounted !== undefined && mounted !== sessionId) return
+    if (hasNativeCanvasTab(sidebarRight, sessionId)) {
       lastEnsuredKey = `${sessionId}\u0000${workspacePath}`
       return
     }
@@ -128,7 +128,7 @@ export function createCanvasPresence({
     opening = true
     try {
       const opened = await activateCanvas(
-        { layout, betterSidebar, t, sessions, getSessionNavigation, getSidebarRight },
+        { layout, t, sessions, getSessionNavigation, getSidebarRight, getSidebarRightTabs },
         {
           sessionId,
           cwd: workspacePath,

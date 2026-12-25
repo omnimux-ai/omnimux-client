@@ -1,41 +1,74 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { it } from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { mountMediaViewerTabWith } from './mount-registration.js'
 
-// Execute the production registration callback without loading unrelated UI modules.
 const source = readFileSync(new URL('./mount.js', import.meta.url), 'utf8')
-const start = source.indexOf("  ctx.inject(['betterSidebar', 'sessions', 'uiConversation'], (inner) => {")
-const end = source.indexOf("\n  })", start)
+const start = source.indexOf('mountMediaViewerTabWith(ctx,')
+const end = source.indexOf('})', start)
 assert.ok(start >= 0 && end > start, 'production media registration must exist')
-// Function 体内为完整 ctx.inject(...) 调用表达式
-const register = new Function('ctx', 'MEDIA_VIEWER_TAB_ID', 't', 'createElement', 'MediaViewerTab', source.slice(start, end + 5))
 
 function mount() {
-  let tab, fileMount, dependencies
+  let definition = null
+  let bodySlot = null
+  let titleSlot = null
+  let receivedProps = null
+  let fileMount, dependencies
   const cleanups = []
   const fileCleanups = []
+  const slots = {
+    inject(_name, cb) { return cb() },
+    register(opts, component) {
+      if (opts.name === 'sidebar.right.pane.tab') bodySlot = { opts, component }
+      if (opts.name === 'sidebar.right.pane.tab.title') titleSlot = { opts, component }
+      return () => {
+        if (opts.name === 'sidebar.right.pane.tab') bodySlot = null
+        if (opts.name === 'sidebar.right.pane.tab.title') titleSlot = null
+      }
+    },
+  }
   const inner = {
-    betterSidebar: { registerTab(value) { tab = value; return () => { tab = null } } },
+    sidebarRightTabs: {
+      register(def) { definition = def; return () => { definition = null } },
+    },
+    slots,
     sessions: {},
     uiConversation: { imageUrl: (...args) => args },
     inject(keys, callback) { dependencies = keys; fileMount = callback },
     effect(setup) { cleanups.push(setup()) },
     get() { return undefined },
+    get remote() { throw new Error('remote without inject') },
   }
-  Object.defineProperty(inner, 'remote', { get() { throw new Error('remote without inject') } })
   const ctx = {
     inject(keys, callback) {
-      assert.deepEqual(keys, ['betterSidebar', 'sessions', 'uiConversation'])
+      assert.deepEqual(keys, ['sidebarRightTabs', 'slots', 'sessions', 'uiConversation'])
       callback(inner)
     },
     effect() { throw new Error('registration belongs to inner lifecycle') },
     locale: { bind: () => (key) => key },
     get() { return undefined },
   }
-  register(ctx, 'omnimux:media-viewer', (key) => key, (C, props) => props, () => null)
+  mountMediaViewerTabWith(ctx, {
+    tabId: 'omnimux:media-viewer',
+    MediaViewerComponent: (props) => {
+      receivedProps = props
+      return null
+    },
+  })
+  if (bodySlot) {
+    const useTabInfo = () => ({
+      tab: { id: 'tab-mv-1', kind: 'omnimux:media-viewer', visible: true, navigation: { revision: 0 }, signal: new AbortController().signal },
+    })
+    renderToStaticMarkup(createElement(bodySlot.component, { sessionId: 's', useTabInfo }))
+  }
   return {
-    props: tab.component({}),
-    hasTab: () => Boolean(tab),
+    definition,
+    bodySlot,
+    titleSlot,
+    props: receivedProps,
+    hasTab: () => Boolean(definition && bodySlot && titleSlot),
     ready(readAll) {
       assert.deepEqual(dependencies, ['remote', 'remote.workspaceFiles'])
       let alive = true
@@ -63,6 +96,10 @@ function mount() {
 it('registers image tab without file capability and fails file reads explicitly', async () => {
   const scope = mount()
   assert.equal(scope.hasTab(), true)
+  assert.equal(scope.definition.kind, 'omnimux:media-viewer')
+  assert.equal(scope.definition.id, 'omnimux-tab:omnimux:media-viewer')
+  assert.equal(scope.bodySlot.opts.key, 'omnimux-tab:omnimux:media-viewer')
+  assert.equal(scope.titleSlot.opts.key, 'omnimux-tab:omnimux:media-viewer')
   assert.deepEqual(scope.props.imageUrl('s', 'attachment'), ['s', 'attachment'])
   await assert.rejects(scope.props.readFile('s', '/sample.mp4'), /File preview unavailable/)
   scope.dispose()

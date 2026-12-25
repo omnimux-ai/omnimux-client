@@ -119,7 +119,17 @@ async function mountPage({ sidebar = null, t = (key) => zh[key] || key, projects
     globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} }
   }
   globalThis.__testProjects = projects
-  if (sidebar) dom.window.__omnimuxBetterSidebar = sidebar
+  const nativeSidebarRight = sidebar
+    ? {
+      mounted: { getSnapshot: () => sidebar.getSnapshot?.()?.sessionId || 'sess-1', subscribe: () => () => {} },
+      openTabs: { getSnapshot: () => [{ sessionId: sidebar.getSnapshot?.()?.sessionId || 'sess-1', tabId: 'native-app-tab-1', kind: 'omnimux-workflow:app' }] },
+      active: () => undefined,
+      isExpanded: () => true,
+      openTab: (kind, opts) => sidebar.openTab?.({ type: kind, ...(opts?.params || {}) }, opts?.params?.scope),
+      close: (tabId) => sidebar.closeTab?.(tabId),
+      focus: (tabId) => sidebar.focus?.(tabId),
+    }
+    : null
 
   const { ProjectLibraryPage } = await loadPage()
   const reactDomClient = require('react-dom/client')
@@ -163,7 +173,8 @@ async function mountPage({ sidebar = null, t = (key) => zh[key] || key, projects
         },
       },
       layout: { closeDetails() {} },
-      betterSidebar: sidebar,
+      getSidebarRight: () => nativeSidebarRight,
+      getSidebarRightTabs: () => (nativeSidebarRight ? { get: (id) => ({ id }) } : undefined),
     }))
   })
   await setVisible(true)
@@ -302,7 +313,7 @@ test('清单损坏 → 真实空态（不抛异常、不伪造数据）；存储
   } finally { await blocked.teardown() }
 })
 
-test('点卡片打开应用标签页，tab.id 走 app_<appId> 约定', async () => {
+test('点卡片打开应用标签页，使用 native APP_TAB_ID 与 meta.appId', async () => {
   const opened = []
   const sidebar = { openTab: (seed, scope) => opened.push({ seed, scope }), closeTab() {} }
   const page = await mountPage({ sidebar, projects: [{ id: 'proj_1', title: '项目一', path: '/tmp/proj_1', pages: [{ id: 'page_1', title: '创作页 1', canvasWorkspaceId: 'ws_page_1' }] }] })
@@ -313,7 +324,7 @@ test('点卡片打开应用标签页，tab.id 走 app_<appId> 约定', async () 
 
     assert.equal(opened.length, 1)
     assert.equal(opened[0].seed.type, 'omnimux-workflow:app')
-    assert.equal(opened[0].seed.id, 'app_app_marketing')
+    assert.equal(opened[0].seed.meta?.appId, 'app_marketing')
     assert.equal(opened[0].seed.title, '营销短片')
   } finally { await page.teardown() }
 })
@@ -351,6 +362,9 @@ test('确认删除：移除记录、关掉对应应用标签页、列表刷新',
   const closed = []
   const sidebar = { openTab() {}, closeTab: (id) => closed.push(id) }
   const page = await mountPage({ sidebar, projects: [{ id: 'proj_1', title: '项目一', path: '/tmp/proj_1', pages: [{ id: 'page_1', title: '创作页 1', canvasWorkspaceId: 'ws_page_1' }] }] })
+  page.dom.window.__omnimuxWorkbench = {
+    getTabOverlay: (tabId) => (tabId === 'native-app-tab-1' ? { meta: { appId: 'app_marketing' } } : undefined),
+  }
   try {
     seedManifests([
       appRow('app_marketing', '营销短片', '2026-09-10T00:00:00.000Z'),
@@ -367,9 +381,11 @@ test('确认删除：移除记录、关掉对应应用标签页、列表刷新',
     const left = JSON.parse(realStorage().getItem(MANIFESTS_KEY))
     assert.equal(left.app_marketing, undefined, '确认后目标记录必须被移除')
     assert.ok(left.app_keep, '其他应用必须原样保留')
-    assert.deepEqual(closed, ['app_app_marketing'], '必须关掉对应的应用标签页')
+    assert.deepEqual(closed, ['native-app-tab-1'], '必须关掉对应的原生应用标签页')
     assert.equal(cardEls(page.container).length, 1, '列表必须刷新')
-  } finally { await page.teardown() }
+  } finally {
+    await page.teardown()
+  }
 })
 
 test('删除写盘失败：卡片保留并报错，不伪造成功', async () => {
@@ -428,7 +444,7 @@ test('卡片「编辑」打开所属项目画布并把工作流组写进 tab met
     await page.act(async () => menuItems()[0].click())
     await page.act(async () => { await Promise.resolve() })
 
-    const canvasOpen = opened.find((entry) => entry.seed.id === 'omnimux-workflow:canvas')
+    const canvasOpen = opened.find((entry) => entry.seed.type === 'omnimux-workflow:canvas')
     assert.ok(canvasOpen, '「编辑」必须打开画布标签页')
     assert.equal(canvasOpen.seed.meta?.focusGroupId, 'group_7', '画布 tab seed 必须携带工作流组 id')
     assert.equal(dialogEl(), null, '「编辑」不得弹出删除确认')
@@ -484,7 +500,7 @@ test('旧记录没有 projectId 时按 workspaceId 反查所属项目并落到�
     await page.act(async () => { await Promise.resolve() })
 
     assert.ok(
-      opened.some((entry) => entry.seed.id === 'omnimux-workflow:canvas'),
+      opened.some((entry) => entry.seed.type === 'omnimux-workflow:canvas'),
       '旧记录没有 projectId，也要能按 workspaceId 反查并打开画布',
     )
     assert.equal(cardEls(page.container).length, 1, '反查所属项目不得改动应用列表')
@@ -655,7 +671,7 @@ test('点创作页卡片：打开期间显示「打开中」并忽略重复点�
     })
     assert.equal(page.container.querySelector('.omnimux-page-card-opening'), null, '打开结束必须复位「打开中」')
     assert.equal(opened.length, 1)
-    assert.equal(opened[0].seed.id, 'omnimux-workflow:canvas')
+    assert.equal(opened[0].seed.type, 'omnimux-workflow:canvas')
     assert.equal(opened[0].scope.sessionId, 'sess_open')
 
     // 复位后可以再次打开
@@ -692,7 +708,7 @@ test('点创作页卡片：画布被宿主拒绝时页面给出可见错误（Is
   const sidebar = {
     getTab: (id) => ({ id }),
     getSnapshot: () => ({
-      sessionId: 'sess_deny',
+      sessionId: 'sess-1',
       state: { splits: { kind: 'leaf', tabs: [] }, bottomSplits: { kind: 'leaf', tabs: [] } },
     }),
     openTab: () => { throw new Error('sidebarRight: no session surface is mounted') },

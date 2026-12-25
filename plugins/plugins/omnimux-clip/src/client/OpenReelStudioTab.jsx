@@ -251,7 +251,7 @@ function StudioCreateForm({ t, runtime, sessionId, onCreated, onWelcome, onSelec
   )
 }
 
-export function OpenReelStudioTab({ t, store, scope, tab, sessionId: propSessionId, locale, runtime, visible = true }) {
+export function OpenReelStudioTab({ t, scope, tab, sessionId: propSessionId, locale, runtime, visible = true }) {
   useHostLocale(locale)
   useEffect(() => {
     injectClipStyles()
@@ -268,13 +268,6 @@ export function OpenReelStudioTab({ t, store, scope, tab, sessionId: propSession
       projectId: clip.projectId, key: clip.requestId ?? clip.projectId, mediaReturn: clip.mediaReturn,
     } : undefined,
   })
-
-  useEffect(() => {
-    const api = window.__omnimuxWorkbench
-    if (!api?.attachStore || !store) return undefined
-    api.attachStore(store)
-    return () => api.detachStore?.(store)
-  }, [store])
 
   const editorRootRef = useEditorInert(view.resolving)
   const { mode: uiMode } = useClipUiMode()

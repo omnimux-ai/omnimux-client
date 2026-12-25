@@ -27,6 +27,7 @@ export interface NativeWorkbenchTabDescriptor {
   hidden?: boolean;
   single?: boolean;
   multiple?: boolean;
+  dedupeKey?: (tab: { id?: string; meta?: Record<string, unknown> }) => string | undefined;
   keepMounted?: boolean;
   guide?: readonly Record<string, unknown>[];
   component: (props: Record<string, unknown>) => unknown;

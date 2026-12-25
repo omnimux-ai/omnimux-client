@@ -160,7 +160,7 @@
     ],
     "slots": [
       {
-        "target": "betterSidebar.registerTab",
+        "target": "sidebarRightTabs.register",
         "id": "omnimux-clip:studio",
         "componentPath": "src/client/OpenReelStudioTab.jsx"
       }

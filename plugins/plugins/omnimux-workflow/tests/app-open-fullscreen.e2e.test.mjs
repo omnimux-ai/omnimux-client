@@ -36,7 +36,7 @@ async function bundle(entry) {
   return module.exports
 }
 
-const { openAppTab, enterFullscreenWhenBlankConversation } = await bundle('../src/client/projects/projectCanvas.js')
+const { bindNativeSidebar, openAppTab, enterFullscreenWhenBlankConversation } = await bundle('../src/client/projects/projectCanvas.js')
 const { enterHostRightSidebarFullscreen } = await bundle('../../omnimux/src/client/workbench/host-fullscreen.js')
 
 const PANEL_OPEN = '<div data-sidebar-right-panel="push" data-sidebar-right-open="true"><button data-sidebar-right-mode="fullscreen" id="enter-fs">全屏</button></div>'
@@ -52,8 +52,10 @@ function setup({ conversation, panel }) {
     btn.addEventListener('click', () => clicks.push(btn.id))
   })
   const opened = []
-  win.__omnimuxBetterSidebar = {
-    openTab(seed) { opened.push(seed); return true },
+  const sidebarRight = {
+    openTab(kind, opts) { opened.push({ kind, opts }) },
+    active: () => undefined,
+    isExpanded: () => true,
   }
   win.__omnimuxEnterRightSidebarFullscreen = enterHostRightSidebarFullscreen
   const guard = []
@@ -63,7 +65,15 @@ function setup({ conversation, panel }) {
   }
   const previous = globalThis.window
   globalThis.window = win
-  return { dom, win, clicks, opened, guard, restore: () => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous } }
+  const disposeBinding = bindNativeSidebar({ sidebarRight })
+  return {
+    dom, win, clicks, opened, guard,
+    restore: () => {
+      disposeBinding()
+      if (previous === undefined) delete globalThis.window
+      else globalThis.window = previous
+    },
+  }
 }
 
 describe('E2E: 新会话页打开应用默认全屏', () => {
@@ -72,7 +82,8 @@ describe('E2E: 新会话页打开应用默认全屏', () => {
     try {
       assert.equal(openAppTab({ appId: 'demo_app', metadata: { name: '演示应用' } }), true)
       assert.equal(ctx.opened.length, 1, '应用标签必须照常打开')
-      assert.equal(ctx.opened[0].id, 'app_demo_app')
+      assert.equal(ctx.opened[0].kind, 'omnimux-workflow:app')
+      assert.equal(ctx.opened[0].opts.params.meta.appId, 'demo_app')
       assert.deepEqual(ctx.clicks, ['enter-fs'], '官方进入全屏按钮必须被点击恰好一次')
       assert.deepEqual(ctx.guard, ['begin', 'end'], '全屏动作必须包在调和器程序化保护内，不写用户意图')
     } finally {

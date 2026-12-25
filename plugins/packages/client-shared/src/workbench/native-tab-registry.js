@@ -311,6 +311,8 @@ function buildTabIcon(icon) {
  *   order?: number,
  *   hidden?: boolean,
  *   single?: boolean,
+ *   multiple?: boolean,
+ *   dedupeKey?: (tab: { id?: string, meta?: Record<string, unknown> }) => string | undefined,
  *   keepMounted?: boolean,
  *   guide?: readonly object[],
  *   component: Function,
@@ -456,6 +458,10 @@ export function registerNativeWorkbenchTab(ctx, descriptor) {
   }
 
   track(ctx.sidebarRightTabs.register(definition))
+  if (typeof descriptor.dedupeKey === 'function') {
+    const unregisterDedupe = getWorkbenchGlobal()?.registerTabDedupeKey?.(kind, descriptor.dedupeKey)
+    track(unregisterDedupe)
+  }
   track(ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
     { name: 'sidebar.right.pane.tab', key: implId },
     NativeTabBodyBridge,

@@ -6,7 +6,7 @@ import { createMediaHandoff } from './media-handoff.js'
 import { nativeEditorState } from './native-state.ts'
 import { runNativeCommand } from './run-command.ts'
 
-export function createClipRuntime(window, stage, { getBetterSidebar } = {}) {
+export function createClipRuntime(window, stage) {
   const storage = createClipPersistence(window)
   const logError = error => console.warn('[Clip] Project operation failed.', error?.code ?? error?.name)
   let channel
@@ -17,7 +17,7 @@ export function createClipRuntime(window, stage, { getBetterSidebar } = {}) {
     onVisibility: () => channel?.changed({ immediate: true }),
     onRelease: owner => channel?.release(owner),
   })
-  channel = createLiveChannel({ session, storage, native: nativeEditorState, execute: runNativeCommand, window, stage, getBetterSidebar })
+  channel = createLiveChannel({ session, storage, native: nativeEditorState, execute: runNativeCommand, window, stage })
   const stopStage = stage.subscribe(session.reconcile)
   const stopSession = session.subscribe(() => channel.changed())
   const refresh = () => {

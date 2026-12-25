@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { APP_TAB_ID, openAppTab, bindBetterSidebar } from './projectCanvas.js'
+import { APP_TAB_ID, openAppTab, bindNativeSidebar } from './projectCanvas.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -53,7 +53,7 @@ describe('AppTab and AI App Workflow integration', () => {
     assert.match(stylesSrc, /\.omx-apptab-restore-btn\s*\{/)
   })
 
-  it('index.js: 源码契约向 betterSidebar 注册 APP_TAB_ID', () => {
+  it('index.js: 源码契约向 native sidebarRightTabs 注册 APP_TAB_ID', () => {
     const src = readFileSync(join(here, '../index.js'), 'utf8')
     assert.match(src, /APP_TAB_ID/)
     assert.match(src, /registerAppTab/)
@@ -62,16 +62,17 @@ describe('AppTab and AI App Workflow integration', () => {
     assert.match(src, /component:\s*\(props\)\s*=>\s*createElement\(AppTab/)
   })
 
-  it('openAppTab coordinates with betterSidebar to open APP_TAB_ID', () => {
+  it('openAppTab coordinates with native sidebarRight to open APP_TAB_ID', () => {
     const opened = []
-    const mockSidebar = {
-      openTab(seed, scope) {
-        opened.push({ seed, scope })
-        return true
+    const mockSidebarRight = {
+      openTab(kind, opts) {
+        opened.push({ kind, opts })
       },
+      active: () => undefined,
+      isExpanded: () => true,
     }
 
-    bindBetterSidebar(mockSidebar)
+    bindNativeSidebar({ sidebarRight: mockSidebarRight })
 
     const manifest = {
       appId: 'app_marketing_v1',
@@ -85,14 +86,13 @@ describe('AppTab and AI App Workflow integration', () => {
     const res = openAppTab(manifest, { scope: { sessionId: 'sess_123' } })
     assert.equal(res, true)
     assert.equal(opened.length, 1)
-    assert.equal(opened[0].seed.type, APP_TAB_ID)
-    assert.equal(opened[0].seed.id, 'app_app_marketing_v1')
-    assert.equal(opened[0].seed.title, '营销文案视频生成器')
-    assert.equal(opened[0].seed.path, 'app://app_marketing_v1')
-    assert.deepEqual(opened[0].seed.extra.manifest, manifest)
-    assert.equal(opened[0].scope.sessionId, 'sess_123')
+    assert.equal(opened[0].kind, APP_TAB_ID)
+    assert.equal(opened[0].opts.params.title, '营销文案视频生成器')
+    assert.equal(opened[0].opts.params.path, 'app://app_marketing_v1')
+    assert.deepEqual(opened[0].opts.params.extra.manifest, manifest)
+    assert.equal(opened[0].opts.params.scope.sessionId, 'sess_123')
 
-    bindBetterSidebar(null)
+    bindNativeSidebar(null)
   })
 
   it('AppTab.jsx: 不请求已下线的 omnimux-apps 接口并在缓存缺失时清空旧 manifest（Issue #801）', () => {

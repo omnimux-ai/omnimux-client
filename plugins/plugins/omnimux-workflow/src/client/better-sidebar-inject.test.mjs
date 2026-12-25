@@ -1,11 +1,6 @@
 /**
- * 回归：顶层 apply 不得读 ctx.betterSidebar。
- *
- * 事故：Failed to load plugins / cannot get property "betterSidebar" without inject
- * 根因：Cordis 客户端 Proxy 对未 inject 的服务直接 throw；方案 C 在 apply
- * 里把 ctx.betterSidebar 塞进 mountNewProjectEntry / stageFace。
- *
- * 可选依赖只能 ctx.inject(['betterSidebar'], …)；不要写进顶层 export const inject。
+ * 回归：顶层 apply 不得读未声明的 ctx.sidebarRight / ctx.sidebarRightTabs / ctx.slots。
+ * 可选依赖只能经 ctx.inject(['sidebarRight', 'sidebarRightTabs', 'slots'], …) 获取。
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -14,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
-import { bindBetterSidebar, getBetterSidebar } from './projects/projectCanvas.js'
+import { bindNativeSidebar, getNativeSidebarRight } from './projects/projectCanvas.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const applySource = readFileSync(join(here, 'index.js'), 'utf8')
@@ -190,7 +185,7 @@ function applyBodyWithoutComments(source) {
   return body.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
 }
 
-function createApplyServices({ callInject = false, sidebar = null } = {}) {
+function createApplyServices({ callInject = false, sidebarRight = null, sidebarRightTabs = null, slots = null } = {}) {
   const injectCalls = []
   const effects = []
   const injectionEffects = []
@@ -213,52 +208,55 @@ function createApplyServices({ callInject = false, sidebar = null } = {}) {
     },
     inject(deps, cb) {
       injectCalls.push(deps)
-      if (callInject) cb(createCordisCtx({
-        betterSidebar: sidebar,
-        effect(fn) {
-          const dispose = fn()
-          if (typeof dispose === 'function') injectionEffects.push(dispose)
-          return dispose
-        },
-      }, ['betterSidebar']))
+      if (callInject) {
+        cb(createCordisCtx({
+          sidebarRight,
+          sidebarRightTabs,
+          slots,
+          effect(fn) {
+            const dispose = fn()
+            if (typeof dispose === 'function') injectionEffects.push(dispose)
+            return dispose
+          },
+        }, ['sidebarRight', 'sidebarRightTabs', 'slots']))
+      }
     },
   }
   return { services, injectCalls, effects, injectionEffects, disposeInjection }
 }
 
-describe('omnimux-workflow betterSidebar inject', () => {
-  it('源码：顶层 inject 列表不含 betterSidebar', () => {
+describe('omnimux-workflow native sidebarRight inject', () => {
+  it('源码：顶层 inject 列表不含 betterSidebar / sidebarRight / sidebarRightTabs / slots', () => {
     const match = applySource.match(/export const inject = \[([^\]]*)\]/)
     assert.ok(match, 'missing export const inject')
     assert.equal(match[1].includes('betterSidebar'), false)
+    assert.equal(match[1].includes('sidebarRight'), false)
+    assert.equal(match[1].includes('slots'), false)
   })
 
-  it('源码：apply 不得读 ctx.betterSidebar，只能 ctx.inject', () => {
+  it('源码：apply 仅经 ctx.inject 获取 sidebarRight/sidebarRightTabs/slots，无 betterSidebar', () => {
     const body = applyBodyWithoutComments(applySource)
-    assert.doesNotMatch(body, /ctx\.betterSidebar/)
-    assert.match(body, /ctx\.inject\(\['betterSidebar'\]/)
-    assert.doesNotMatch(
-      body,
-      /betterSidebar:\s*ctx\.betterSidebar/,
-      'stageFace / mountNewProjectEntry must not close over ctx.betterSidebar',
-    )
-    assert.match(body, /inner\.betterSidebar/)
+    assert.doesNotMatch(body, /betterSidebar/)
+    assert.match(body, /ctx\.inject\(\['sidebarRight', 'sidebarRightTabs', 'slots'\]/)
+    assert.doesNotMatch(body, /ctx\.sidebarRight\b/)
+    assert.doesNotMatch(body, /ctx\.sidebarRightTabs\b/)
+    assert.doesNotMatch(body, /ctx\.slots\b/)
   })
 
-  it('getBetterSidebar：未 inject 的 Proxy 不抛，回落到 bind', () => {
-    bindBetterSidebar(null)
+  it('getNativeSidebarRight：未 inject 的 Proxy 不抛，回落到 bind', () => {
+    bindNativeSidebar(null)
     const ctx = createCordisCtx({}, [])
-    assert.equal(getBetterSidebar(ctx), null)
+    assert.equal(getNativeSidebarRight(ctx), null)
     const service = { openTab() {} }
-    bindBetterSidebar(service)
-    assert.equal(getBetterSidebar(ctx), service)
-    const plain = { betterSidebar: { openTab() {}, id: 'plain' } }
-    assert.equal(getBetterSidebar(plain).id, 'plain')
-    bindBetterSidebar(null)
+    bindNativeSidebar({ sidebarRight: service })
+    assert.equal(getNativeSidebarRight(ctx), service)
+    const plain = { sidebarRight: { openTab() {}, id: 'plain' } }
+    assert.equal(getNativeSidebarRight(plain).id, 'plain')
+    bindNativeSidebar(null)
   })
 })
 
-describe('apply(ctx) 未 inject betterSidebar', () => {
+describe('apply(ctx) 未 inject native sidebarRight', () => {
   let restore
   let mod
 
@@ -269,14 +267,14 @@ describe('apply(ctx) 未 inject betterSidebar', () => {
 
   after(() => {
     restore?.()
-    bindBetterSidebar(null)
+    bindNativeSidebar(null)
   })
 
-  it('未就绪时 apply 不抛，也不读 betterSidebar', () => {
+  it('未就绪时 apply 不抛，也不读未注入服务', () => {
     const { services, injectCalls, effects } = createApplyServices({ callInject: false })
     const ctx = createCordisCtx(services, ['locale', 'sessions', 'workspaces', 'layout', 'effect', 'inject'])
     assert.doesNotThrow(() => { mod.apply(ctx) })
-    assert.deepEqual(injectCalls, [['betterSidebar']])
+    assert.deepEqual(injectCalls, [['sidebarRight', 'sidebarRightTabs', 'slots']])
     assert.equal(mod.inject.includes('betterSidebar'), false)
     assert.equal(mod.inject.includes('slots'), false)
     for (const dispose of effects) dispose()
@@ -286,12 +284,26 @@ describe('apply(ctx) 未 inject betterSidebar', () => {
     const registered = []
     const disposed = []
     const opened = []
-    const sidebar = {
-      registerTab(tab) {
-        registered.push(tab)
-        return () => { disposed.push(tab.id) }
+    const slotRegs = []
+    const sidebarRight = {
+      mounted: { getSnapshot: () => 'sess-1', subscribe: () => () => {} },
+      openTabs: { getSnapshot: () => [], subscribe: () => () => {} },
+      openTab(kind, opts) { opened.push({ kind, opts }) },
+      active: () => undefined,
+      isExpanded: () => true,
+    }
+    const sidebarRightTabs = {
+      register(def) {
+        registered.push(def)
+        return () => { disposed.push(def.kind) }
       },
-      openTab(seed) { opened.push(seed) },
+    }
+    const slots = {
+      inject(_name, cb) { return cb() },
+      register(opts, comp) {
+        slotRegs.push({ opts, comp })
+        return () => {}
+      },
     }
     const entries = []
     window.__omnimuxSidebar = {
@@ -300,25 +312,31 @@ describe('apply(ctx) 未 inject betterSidebar', () => {
         return () => {}
       },
     }
-    const { services, effects, injectionEffects, disposeInjection } = createApplyServices({ callInject: true, sidebar })
+    const { services, effects, injectionEffects, disposeInjection } = createApplyServices({
+      callInject: true,
+      sidebarRight,
+      sidebarRightTabs,
+      slots,
+    })
     const ctx = createCordisCtx(services, ['locale', 'sessions', 'workspaces', 'layout', 'effect', 'inject'])
     try {
       assert.doesNotThrow(() => { mod.apply(ctx) })
       assert.equal(registered.length, 3)
-      assert.ok(registered.some((t) => t.id === 'omnimux-workflow:canvas'))
-      assert.ok(registered.some((t) => t.id === 'omnimux-workflow:library'))
-      assert.ok(registered.some((t) => t.id === 'omnimux-workflow:app'))
+      assert.ok(registered.some((t) => t.kind === 'omnimux-workflow:canvas'))
+      assert.ok(registered.some((t) => t.kind === 'omnimux-workflow:library'))
+      assert.ok(registered.some((t) => t.kind === 'omnimux-workflow:app' && t.multiple === true))
+      assert.equal(slotRegs.length, 6)
       const manifest = JSON.parse(readFileSync(new URL('../../dsh.manifest.json', import.meta.url), 'utf8'))
       assert.deepEqual(entries, ['omnimux-workflow-entry'])
       const entryIds = manifest.capabilities.slots.filter(({ target }) => target === '__omnimuxSidebar.register')
         .map(({ id }) => id)
       assert.deepEqual(entryIds, entries)
-      const tabIds = manifest.capabilities.slots.filter(({ target }) => target === 'betterSidebar.registerTab')
+      const tabIds = manifest.capabilities.slots.filter(({ target }) => target === 'sidebarRightTabs.register')
         .map(({ id }) => id)
-      assert.deepEqual(tabIds.sort(), registered.map(({ id }) => id).sort())
+      assert.deepEqual(tabIds.sort(), registered.map(({ kind }) => kind).sort())
       assert.ok(manifest.capabilities.slots.every(({ target }) => target !== 'shell.overlay'))
       assert.equal(injectionEffects.length, 5, 'binding, three registrations and canvas presence belong to inner lifetime')
-      assert.equal(window.__omnimuxBetterSidebar, sidebar)
+      assert.equal(Object.hasOwn(window, '__omnimuxBetterSidebar'), false)
       const openApp = window.__omnimuxOpenAppTab
       assert.equal(typeof openApp, 'function')
       assert.equal(openApp({ appId: 'injected-app' }), true)
@@ -326,8 +344,7 @@ describe('apply(ctx) 未 inject betterSidebar', () => {
 
       // Only dispose the provider injection; root effects remain alive.
       disposeInjection()
-      assert.deepEqual(disposed.slice().sort(), registered.map((tab) => tab.id).sort())
-      assert.equal(Object.hasOwn(window, '__omnimuxBetterSidebar'), false)
+      assert.deepEqual(disposed.slice().sort(), registered.map((tab) => tab.kind).sort())
       assert.equal(Object.hasOwn(window, '__omnimuxOpenAppTab'), false)
       assert.equal(openApp({ appId: 'after-dispose' }), false, 'retained callers cannot use a disposed service')
       assert.equal(opened.length, 1)

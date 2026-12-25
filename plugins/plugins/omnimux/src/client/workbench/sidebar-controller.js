@@ -26,11 +26,8 @@ import {
   queueNativeBackgroundOpen,
   resolveTargetSessionForWorkbench,
   tabIsOpen,
-  waitForBetterSidebar,
   waitForMountedSession,
-  waitForNativeTab,
   waitForSidebarSession,
-  waitForTab,
   waitMs,
 } from './host-adapter.js'
 import {
@@ -355,8 +352,50 @@ async function openNativeTabWithSeatRetry(sidebarRight, kind, params, { timeoutM
   }
 }
 
+function resolveFallbackDedupeKey(tab) {
+  const projectId = tab?.meta?.clip?.projectId
+  if (typeof projectId === 'string' && projectId) return `clip:${projectId}`
+  const appId = tab?.meta?.appId
+  if (typeof appId === 'string' && appId) return `app:${appId}`
+  return undefined
+}
+
+function findExistingNativeTabForDedupe({ sidebarRight, sidebarRightTabs, sessionId, tabId, opts, mergedMeta, win }) {
+  if (typeof sidebarRight?.focus !== 'function') return undefined
+  const wb = win?.__omnimuxWorkbench
+  const dedupeKeyFn = typeof wb?.getTabDedupeKey === 'function' ? wb.getTabDedupeKey(tabId) : undefined
+  const definition = typeof sidebarRightTabs?.get === 'function' ? sidebarRightTabs.get(tabId) : undefined
+  const isMultiple = definition?.multiple === true || typeof dedupeKeyFn === 'function'
+  if (!isMultiple) return undefined
+  const openTabs = listNativeOpenTabs(sessionId, sidebarRight)
+  if (!Array.isArray(openTabs) || openTabs.length === 0) return undefined
+  const computeKey = (tab) => {
+    if (typeof dedupeKeyFn === 'function') {
+      try {
+        const key = dedupeKeyFn(tab)
+        if (typeof key === 'string' && key) return key
+      } catch (error) {
+        console.debug('[omnimux-workbench] dedupeKey failed for', tabId, error)
+      }
+    }
+    return resolveFallbackDedupeKey(tab)
+  }
+  const wantedId = typeof opts.id === 'string' && opts.id ? opts.id : undefined
+  const wantedKey = computeKey({ id: wantedId, meta: mergedMeta })
+  for (const entry of openTabs) {
+    if (entry?.kind !== tabId || !entry.tabId) continue
+    if (wantedId && entry.tabId === wantedId) return entry.tabId
+    if (!wantedKey) continue
+    const overlayMeta = typeof wb?.getTabOverlay === 'function' ? wb.getTabOverlay(entry.tabId)?.meta : undefined
+    const existingKey = computeKey({ id: entry.tabId, meta: overlayMeta })
+    if (existingKey && existingKey === wantedKey) return entry.tabId
+  }
+  return undefined
+}
+
 async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessions, layout, stage, expectedInitialSession, timeoutMs, contextMatches }) {
   const sidebarRight = getWorkbenchSidebarRight()
+  const sidebarRightTabs = getWorkbenchSidebarRightTabs()
   if (!sidebarRight || typeof sidebarRight.openTab !== 'function') return false
 
   const resolved = await resolveTargetSessionForWorkbench({
@@ -430,16 +469,31 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
       : (resolved.source === 'current' ? sessionId : expectedInitialSession)
     if (!contextMatches(expectedAfterReady) || getWorkbenchSidebarRight() !== sidebarRight) return false
 
-    const opened = await openNativeTabWithSeatRetry(sidebarRight, tabId, Object.keys(params).length > 0 ? params : undefined, {
-      timeoutMs,
-      canRetry: () => getWorkbenchSidebarRight() === sidebarRight && contextMatches(expectedAfterReady),
+    const matchedTabId = findExistingNativeTabForDedupe({
+      sidebarRight,
+      sidebarRightTabs,
+      sessionId,
+      tabId,
+      opts,
+      mergedMeta,
+      win,
     })
-    if (!opened) return false
-    if (getWorkbenchSidebarRight() !== sidebarRight || !contextMatches(expectedAfterReady)) return false
+    let focusedTabId = matchedTabId
+    if (matchedTabId) {
+      sidebarRight.focus(matchedTabId)
+    } else {
+      const opened = await openNativeTabWithSeatRetry(sidebarRight, tabId, Object.keys(params).length > 0 ? params : undefined, {
+        timeoutMs,
+        canRetry: () => getWorkbenchSidebarRight() === sidebarRight && contextMatches(expectedAfterReady),
+      })
+      if (!opened) return false
+      if (getWorkbenchSidebarRight() !== sidebarRight || !contextMatches(expectedAfterReady)) return false
+      const active = typeof sidebarRight.active === 'function' ? sidebarRight.active() : null
+      if (active?.id && active?.kind === tabId) focusedTabId = active.id
+    }
 
-    const active = typeof sidebarRight.active === 'function' ? sidebarRight.active() : null
-    if (active?.id && active?.kind === tabId && (mergedMeta || typeof opts.title === 'string')) {
-      win?.__omnimuxWorkbench?.updateTab?.(active.id, {
+    if (focusedTabId && (mergedMeta || typeof opts.title === 'string')) {
+      win?.__omnimuxWorkbench?.updateTab?.(focusedTabId, {
         ...(typeof opts.title === 'string' && opts.title ? { title: opts.title } : {}),
         ...(mergedMeta ? { meta: mergedMeta } : {}),
       })
