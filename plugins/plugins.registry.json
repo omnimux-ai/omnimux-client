@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-24T08:57:23.613Z",
+  "updatedAt": "2026-12-25T11:07:54.488Z",
   "topology": {
     "tiers": [
       {
@@ -650,12 +650,12 @@
             "componentPath": "src/client/sidebar-entry.js"
           },
           {
-            "target": "betterSidebar",
+            "target": "sidebarRightTabs",
             "tabId": "omnimux-assets:library",
             "componentPath": "src/client/AssetsStage.jsx"
           },
           {
-            "target": "betterSidebar",
+            "target": "sidebarRightTabs",
             "tabId": "ASSET_HUB_TAB_ID",
             "componentPath": "src/asset-hub/AssetHubPanel.jsx"
           }
@@ -1320,7 +1320,7 @@
         ],
         "slots": [
           {
-            "target": "betterSidebar.registerTab",
+            "target": "sidebarRightTabs.register",
             "id": "omnimux-clip:studio",
             "componentPath": "src/client/OpenReelStudioTab.jsx"
           }
@@ -2490,7 +2490,6 @@
           "agents",
           "assetLibrary",
           "audioGenerate",
-          "betterSidebar",
           "connection",
           "headlessSkill",
           "identity",
@@ -2501,6 +2500,7 @@
           "nativeFilePicker",
           "sessions",
           "sidebarRight",
+          "sidebarRightTabs",
           "skills",
           "socialData",
           "speechToText",
@@ -2517,17 +2517,17 @@
             "componentPath": "src/client/sidebar-entry.js"
           },
           {
-            "target": "betterSidebar.registerTab",
+            "target": "sidebarRightTabs.register",
             "id": "omnimux-workflow:library",
             "componentPath": "src/client/projects/ProjectLibraryPage.jsx"
           },
           {
-            "target": "betterSidebar.registerTab",
+            "target": "sidebarRightTabs.register",
             "id": "omnimux-workflow:canvas",
             "componentPath": "src/client/projects/CanvasTab.jsx"
           },
           {
-            "target": "betterSidebar.registerTab",
+            "target": "sidebarRightTabs.register",
             "id": "omnimux-workflow:app",
             "componentPath": "src/client/projects/AppTab.jsx"
           }

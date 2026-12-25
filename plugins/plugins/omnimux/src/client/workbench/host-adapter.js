@@ -163,7 +163,12 @@ export function queueNativeBackgroundOpen({ sessionId, kind, params, dedupeKey }
   return true
 }
 
-export function flushPendingNativeOpens(sessionId, { sidebarRight = deps.sidebarRight, sidebarRightTabs = deps.sidebarRightTabs, _attempt = 0 } = {}) {
+export function flushPendingNativeOpens(sessionId, options = {}) {
+  const hasExplicitSidebar = Object.prototype.hasOwnProperty.call(options, 'sidebarRight') && options.sidebarRight !== undefined
+  const hasExplicitTabs = Object.prototype.hasOwnProperty.call(options, 'sidebarRightTabs') && options.sidebarRightTabs !== undefined
+  const sidebarRight = hasExplicitSidebar ? options.sidebarRight : deps.sidebarRight
+  const sidebarRightTabs = hasExplicitTabs ? options.sidebarRightTabs : deps.sidebarRightTabs
+  const attempt = typeof options._attempt === 'number' ? options._attempt : 0
   const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
   if (!sid || !pendingNativeOpens.has(sid)) {
     clearPendingFlushTimer(sid)
@@ -206,10 +211,14 @@ export function flushPendingNativeOpens(sessionId, { sidebarRight = deps.sidebar
     pendingNativeOpens.set(sid, remaining)
     // DSH mounted.subscribe fires before React mounts the arriving session seat;
     // schedule bounded retries so queued opens do not stall until the user re-enters.
-    if (retryForSeat && _attempt < PENDING_FLUSH_MAX_ATTEMPTS && !pendingFlushTimers.has(sid)) {
+    if (retryForSeat && attempt < PENDING_FLUSH_MAX_ATTEMPTS && !pendingFlushTimers.has(sid)) {
       const timer = setTimeout(() => {
         pendingFlushTimers.delete(sid)
-        flushPendingNativeOpens(sid, { sidebarRight, sidebarRightTabs, _attempt: _attempt + 1 })
+        flushPendingNativeOpens(sid, {
+          ...(hasExplicitSidebar ? { sidebarRight } : {}),
+          ...(hasExplicitTabs ? { sidebarRightTabs } : {}),
+          _attempt: attempt + 1,
+        })
       }, PENDING_FLUSH_RETRY_MS)
       pendingFlushTimers.set(sid, timer)
     }

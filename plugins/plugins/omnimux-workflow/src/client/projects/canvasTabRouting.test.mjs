@@ -41,25 +41,21 @@ describe('Canvas Tab Routing and Workspace Activation Contract', () => {
     assert.equal(res2, 'ws_tab_meta_1')
   })
 
-  it('AC-03: activateProjectCanvas 穿透单例更新 meta', async () => {
+  it('AC-03: activateProjectCanvas 穿透单例更新 overlay meta', async () => {
     const opened = []
     const updated = []
     const events = []
     const previousWin = globalThis.window
 
-    const service = {
-      getTab(id) { return id === CANVAS_TAB_ID ? { id } : undefined },
-      getSnapshot() {
-        return {
-          sessionId: 'sess-p1',
-          state: {
-            splits: { kind: 'leaf', tabs: [{ id: CANVAS_TAB_ID, type: CANVAS_TAB_ID }] },
-            bottomSplits: { kind: 'leaf', tabs: [] },
-          },
-        }
-      },
-      openTab(seed, scope) { opened.push({ seed, scope }) },
-      updateTab(tabId, data) { updated.push({ tabId, data }) },
+    const sidebarRight = {
+      mounted: { getSnapshot: () => 'sess-p1', subscribe: () => () => {} },
+      openTabs: { getSnapshot: () => [{ sessionId: 'sess-p1', tabId: 'native-canvas-1', kind: CANVAS_TAB_ID }] },
+      active: () => ({ id: 'native-canvas-1', kind: CANVAS_TAB_ID }),
+      openTab(kind, opts) { opened.push({ kind, opts }) },
+      isExpanded: () => true,
+    }
+    const sidebarRightTabs = {
+      get(id) { return id === CANVAS_TAB_ID ? { id: `omnimux-tab:${id}`, kind: id } : undefined },
     }
 
     class MockCustomEvent {
@@ -78,12 +74,15 @@ describe('Canvas Tab Routing and Workspace Activation Contract', () => {
         events.push(e)
         return true
       },
-      __omnimuxBetterSidebar: service,
+      __omnimuxWorkbench: {
+        updateTab(tabId, data) { updated.push({ tabId, data }); return true },
+      },
     }
 
     try {
       const ok = await activateProjectCanvas({
-        betterSidebar: service,
+        sidebarRight,
+        sidebarRightTabs,
         t: (k) => k,
       }, {
         sessionId: 'sess-p1',
@@ -95,13 +94,14 @@ describe('Canvas Tab Routing and Workspace Activation Contract', () => {
 
       assert.equal(ok, true)
       assert.equal(opened.length, 1)
-      assert.equal(opened[0].seed.meta?.canvasWorkspaceId, 'ws_canvas_page_3')
-      assert.equal(opened[0].seed.meta?.canvasSessionId, 'sess-p1')
-      assert.equal(opened[0].scope?.canvasWorkspaceId, 'ws_canvas_page_3')
+      assert.equal(opened[0].kind, CANVAS_TAB_ID)
+      assert.equal(opened[0].opts.params.meta?.canvasWorkspaceId, 'ws_canvas_page_3')
+      assert.equal(opened[0].opts.params.meta?.canvasSessionId, 'sess-p1')
+      assert.equal(opened[0].opts.params.scope?.canvasWorkspaceId, 'ws_canvas_page_3')
 
-      // 单例已打开时必须显式 updateTab 覆盖 meta 并记录 canvasSessionId (缺陷 3)
+      // 单例已打开时必须显式 updateTab 覆盖 overlay meta 并记录 canvasSessionId
       assert.equal(updated.length, 1)
-      assert.equal(updated[0].tabId, CANVAS_TAB_ID)
+      assert.equal(updated[0].tabId, 'native-canvas-1')
       assert.equal(updated[0].data?.meta?.canvasWorkspaceId, 'ws_canvas_page_3')
       assert.equal(updated[0].data?.meta?.canvasSessionId, 'sess-p1')
 
@@ -173,22 +173,29 @@ describe('Canvas Tab Routing and Workspace Activation Contract', () => {
       }
     }
 
-    const service = {
-      getTab(id) { return id === CANVAS_TAB_ID ? { id } : undefined },
-      getSnapshot() { return { sessionId: 'sess-ctx', state: { splits: { kind: 'leaf', tabs: [] } } } },
+    const sidebarRight = {
+      mounted: { getSnapshot: () => 'sess-ctx', subscribe: () => () => {} },
+      openTabs: { getSnapshot: () => [{ sessionId: 'sess-ctx', tabId: 'native-canvas-ctx', kind: CANVAS_TAB_ID }] },
+      active: () => ({ id: 'native-canvas-ctx', kind: CANVAS_TAB_ID }),
       openTab() {},
-      updateTab(tabId, data) { updated.push({ tabId, data }) },
+      isExpanded: () => true,
+    }
+    const sidebarRightTabs = {
+      get(id) { return id === CANVAS_TAB_ID ? { id: `omnimux-tab:${id}`, kind: id } : undefined },
     }
 
     globalThis.window = {
       CustomEvent: MockCustomEvent,
       dispatchEvent(e) { events.push(e); return true },
-      __omnimuxBetterSidebar: service,
+      __omnimuxWorkbench: {
+        updateTab(tabId, data) { updated.push({ tabId, data }); return true },
+      },
     }
 
     try {
       await activateProjectCanvas({
-        betterSidebar: service,
+        sidebarRight,
+        sidebarRightTabs,
         t: (k) => k,
       }, {
         sessionId: 'sess-ctx',

@@ -1,6 +1,7 @@
 /** Client half: locale dictionaries, sidebar entry under 新会话, and the
- *  assets workbench tab on dsh-better-sidebar. */
+ *  assets workbench tabs on native ui-sidebar-right. */
 import { createElement } from 'react'
+import { registerNativeWorkbenchTab } from '@omnimux/client-shared/native-workbench-tab'
 import { NS, en, zh } from './locales.js'
 import { NS as PRODUCTS_NS, en as productsEn, zh as productsZh } from 'omnimux-products/ui'
 import { mountSidebarEntry } from './sidebar-entry.js'
@@ -55,9 +56,16 @@ export function apply(ctx) {
 
   ctx.effect(() => mountSidebarEntry(null, t, ctx.locale), 'omnimux-assets: sidebar entry')
 
-  const registerAssetsTab = (sidebar) => {
-    if (!sidebar || typeof sidebar.registerTab !== 'function') return () => {}
-    const unregisterAssets = sidebar.registerTab({
+  const registerAssetsTab = (sidebarRightTabs) => {
+    if (!sidebarRightTabs || typeof sidebarRightTabs.register !== 'function') return () => {}
+    const tabCtx = {
+      sidebarRightTabs,
+      slots: ctx.slots,
+      locale: ctx.locale,
+      get: typeof ctx.get === 'function' ? ctx.get.bind(ctx) : undefined,
+      inject: typeof ctx.inject === 'function' ? ctx.inject.bind(ctx) : undefined,
+    }
+    const unregisterAssets = registerNativeWorkbenchTab(tabCtx, {
       id: ASSETS_TAB_ID,
       title: () => {
         try {
@@ -72,7 +80,7 @@ export function apply(ctx) {
       single: true,
       component: (props) => createElement(AssetsStage, { ...props, t, productT }),
     })
-    const unregisterAssetHub = sidebar.registerTab({
+    const unregisterAssetHub = registerNativeWorkbenchTab(tabCtx, {
       id: ASSET_HUB_TAB_ID,
       title: () => {
         try {
@@ -99,13 +107,15 @@ export function apply(ctx) {
   }
 
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['betterSidebar'], (inner) => {
-      const sidebar = inner.betterSidebar ?? inner.get?.('betterSidebar')
-      bindWorkbench({ betterSidebar: sidebar })
-      if (typeof ctx.effect === 'function') {
-        ctx.effect(() => registerAssetsTab(sidebar), 'omnimux-assets: library tab')
+    ctx.inject(['sidebarRight', 'sidebarRightTabs'], (inner) => {
+      const sidebarRight = inner.sidebarRight ?? inner.get?.('sidebarRight')
+      const sidebarRightTabs = inner.sidebarRightTabs ?? inner.get?.('sidebarRightTabs')
+      bindWorkbench({ sidebarRight, sidebarRightTabs })
+      const registerEffect = typeof inner.effect === 'function' ? inner.effect.bind(inner) : ctx.effect?.bind(ctx)
+      if (registerEffect) {
+        registerEffect(() => registerAssetsTab(sidebarRightTabs), 'omnimux-assets: library tab')
       } else {
-        registerAssetsTab(sidebar)
+        registerAssetsTab(sidebarRightTabs)
       }
     })
     ctx.inject(['layout', 'sessions'], (inner) => {

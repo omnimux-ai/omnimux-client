@@ -1,14 +1,15 @@
 /** Client half: locale dictionaries, sidebar「项目」row,
  *  the project library tab, and the
- *  project-session canvas tab on dsh-better-sidebar. */
+ *  project-session canvas tab on native ui-sidebar-right. */
 import { createElement } from 'react'
+import { registerNativeWorkbenchTab } from '@omnimux/client-shared/native-workbench-tab'
 import '../shared/validation/installLineConstraintResolver.ts'
 import { NS, en, zh } from './locales.js'
 import { mountSidebarEntry } from './sidebar-entry.js'
 import { ProjectLibraryPage, WORKFLOW_LIBRARY_TAB_ID } from './projects/ProjectLibraryPage.jsx'
 import { CanvasTab } from './projects/CanvasTab.jsx'
 import { AppTab } from './projects/AppTab.jsx'
-import { bindBetterSidebar, getBetterSidebar, CANVAS_TAB_ID, APP_TAB_ID } from './projects/projectCanvas.js'
+import { bindNativeSidebar, CANVAS_TAB_ID, APP_TAB_ID } from './projects/projectCanvas.js'
 import { createClipMediaReturn } from './projects/clipMediaReturn.js'
 import { installWorkflowGlobal } from './projects/workflow-global.js'
 import { createWorkspaceContextStore } from './projects/workspace-context.js'
@@ -23,7 +24,6 @@ export const inject = ['locale', 'sessions', 'workspaces', 'layout']
  *   sessions: { create: Function, open: Function, list: { getSnapshot: Function } },
  *   workspaces?: { list: { getSnapshot: Function } },
  *   layout: { openDetails: Function, closeDetails: Function },
- *   betterSidebar?: { registerTab: Function },
  *   inject?: Function,
  *   effect?: Function,
  * }} ctx
@@ -50,8 +50,16 @@ export function apply(ctx) {
   const getSidebarRight = () => {
     try {
       if (typeof ctx.get === 'function') return ctx.get('sidebarRight')
-    } catch {
-      // ignore: 缺服务时保持旧行为
+    } catch (error) {
+      console.debug('[omnimux-workflow] sidebarRight unavailable', error)
+    }
+    return undefined
+  }
+  const getSidebarRightTabs = () => {
+    try {
+      if (typeof ctx.get === 'function') return ctx.get('sidebarRightTabs')
+    } catch (error) {
+      console.debug('[omnimux-workflow] sidebarRightTabs unavailable', error)
     }
     return undefined
   }
@@ -64,8 +72,8 @@ export function apply(ctx) {
   ctx.effect(() => () => workspaceContext.dispose(), 'omnimux-workflow: workspace context')
   const clipMediaReturn = createClipMediaReturn({
     workspaceContext,
-    getSidebar: () => getBetterSidebar(ctx),
     getSidebarRight,
+    getSidebarRightTabs,
     t,
   })
   ctx.effect(() => () => clipMediaReturn.dispose(), 'omnimux-workflow: Clip media return')
@@ -102,9 +110,31 @@ export function apply(ctx) {
     }),
   ])
 
-  const registerWorkflowLibraryTab = (sidebar) => {
-    if (!sidebar || typeof sidebar.registerTab !== 'function') return () => {}
-    return sidebar.registerTab({
+  const makeTabCtx = (sidebarRightTabs, slots) => ({
+    sidebarRightTabs,
+    slots,
+    locale: ctx.locale,
+    get: (serviceName) => {
+      try {
+        return typeof ctx.get === 'function' ? ctx.get(serviceName) : undefined
+      } catch (error) {
+        console.debug('[omnimux-workflow] optional service unavailable', serviceName, error)
+        return undefined
+      }
+    },
+    inject: (deps, cb) => {
+      try {
+        return typeof ctx.inject === 'function' ? ctx.inject(deps, cb) : () => {}
+      } catch (error) {
+        console.debug('[omnimux-workflow] optional service inject failed', deps, error)
+        return () => {}
+      }
+    },
+  })
+
+  const registerWorkflowLibraryTab = (sidebarRightTabs, slots) => {
+    if (!sidebarRightTabs || typeof sidebarRightTabs.register !== 'function' || !slots) return () => {}
+    return registerNativeWorkbenchTab(makeTabCtx(sidebarRightTabs, slots), {
       id: WORKFLOW_LIBRARY_TAB_ID,
       title: () => t('nav') || '项目',
       icon: renderWorkflowIcon,
@@ -117,17 +147,17 @@ export function apply(ctx) {
         sessions: ctx.sessions,
         workspaces: ctx.workspaces,
         layout: ctx.layout,
-        betterSidebar: sidebar,
         getSessionNavigation,
         getSidebarRight,
+        getSidebarRightTabs,
         presence: canvasPresence,
       }),
     })
   }
 
-  const registerCanvas = (sidebar) => {
-    if (!sidebar || typeof sidebar.registerTab !== 'function') return () => {}
-    return sidebar.registerTab({
+  const registerCanvas = (sidebarRightTabs, slots) => {
+    if (!sidebarRightTabs || typeof sidebarRightTabs.register !== 'function' || !slots) return () => {}
+    return registerNativeWorkbenchTab(makeTabCtx(sidebarRightTabs, slots), {
       id: CANVAS_TAB_ID,
       title: () => t('details.canvasTab'),
       icon: renderWorkflowIcon,
@@ -140,9 +170,9 @@ export function apply(ctx) {
         sessions: ctx.sessions,
         workspaces: ctx.workspaces,
         layout: ctx.layout,
-        betterSidebar: sidebar,
         getSessionNavigation,
         getSidebarRight,
+        getSidebarRightTabs,
         workspaceContext,
         clipMediaReturn,
         presence: canvasPresence,
@@ -150,24 +180,28 @@ export function apply(ctx) {
     })
   }
 
-  const registerAppTab = (sidebar) => {
-    if (!sidebar || typeof sidebar.registerTab !== 'function') return () => {}
-    return sidebar.registerTab({
+  const registerAppTab = (sidebarRightTabs, slots) => {
+    if (!sidebarRightTabs || typeof sidebarRightTabs.register !== 'function' || !slots) return () => {}
+    return registerNativeWorkbenchTab(makeTabCtx(sidebarRightTabs, slots), {
       id: APP_TAB_ID,
       title: (seed) => seed?.title || t('workflow.tab.aiApps') || t('projects.appCategoryUnknown') || 'AI Apps',
       icon: renderWorkflowIcon,
       order: 6,
       hidden: false,
       single: false,
+      dedupeKey: (tab) => {
+        const appId = tab?.meta?.appId
+        return typeof appId === 'string' && appId ? `app:${appId}` : undefined
+      },
       component: (props) => createElement(AppTab, {
         ...props,
         t,
         sessions: ctx.sessions,
         workspaces: ctx.workspaces,
         layout: ctx.layout,
-        betterSidebar: sidebar,
         getSessionNavigation,
         getSidebarRight,
+        getSidebarRightTabs,
       }),
     })
   }
@@ -179,23 +213,25 @@ export function apply(ctx) {
   }
 
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['betterSidebar'], (inner) => {
-      const sidebar = inner.betterSidebar ?? inner.get?.('betterSidebar')
+    ctx.inject(['sidebarRight', 'sidebarRightTabs', 'slots'], (inner) => {
+      const sidebarRight = inner.sidebarRight ?? inner.get?.('sidebarRight')
+      const sidebarRightTabs = inner.sidebarRightTabs ?? inner.get?.('sidebarRightTabs')
+      const slots = inner.slots ?? inner.get?.('slots')
       canvasPresence = createCanvasPresence({
         sessions: ctx.sessions,
         workspaces: ctx.workspaces,
-        getSidebarRight,
+        getSidebarRight: () => sidebarRight ?? getSidebarRight(),
+        getSidebarRightTabs: () => sidebarRightTabs ?? getSidebarRightTabs(),
         getSessionNavigation,
-        betterSidebar: sidebar,
         layout: ctx.layout,
         t,
       })
       inner.effect(() => () => canvasPresence?.dispose(), 'omnimux-workflow: canvas presence')
-      bindWorkbench({ betterSidebar: sidebar, layout: ctx.layout, sessions: ctx.sessions })
-      inner.effect(() => bindBetterSidebar(sidebar), 'omnimux-workflow: sidebar binding')
-      inner.effect(() => registerWorkflowLibraryTab(sidebar), 'omnimux-workflow: library tab')
-      inner.effect(() => registerCanvas(sidebar), 'omnimux-workflow: canvas tab')
-      inner.effect(() => registerAppTab(sidebar), 'omnimux-workflow: app tab')
+      bindWorkbench({ sidebarRight, sidebarRightTabs, layout: ctx.layout, sessions: ctx.sessions })
+      inner.effect(() => bindNativeSidebar({ sidebarRight, sidebarRightTabs }), 'omnimux-workflow: sidebar binding')
+      inner.effect(() => registerWorkflowLibraryTab(sidebarRightTabs, slots), 'omnimux-workflow: library tab')
+      inner.effect(() => registerCanvas(sidebarRightTabs, slots), 'omnimux-workflow: canvas tab')
+      inner.effect(() => registerAppTab(sidebarRightTabs, slots), 'omnimux-workflow: app tab')
     })
   }
 }

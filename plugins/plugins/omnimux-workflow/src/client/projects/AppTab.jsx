@@ -1,7 +1,7 @@
 /**
  * plugins/omnimux-workflow/src/client/projects/AppTab.jsx
  *
- * Dedicated AI Application Tab for dsh-better-sidebar.
+ * Dedicated AI Application Tab for native ui-sidebar-right.
  * Structure:
  * - Left (448px outer, 398px inner): Dynamic Form Panel with 40px inputs, 80px textareas, 44px Ink CTA "立即生成".
  * - Right: Task outputs & Showcase management with real media playback and state tracking.
@@ -26,7 +26,6 @@ import {
   toPublishedAppEntry,
 } from './appLibrary.js'
 import { findProjectByRoot, listProjects } from '../api.js'
-import { getBetterSidebar } from './projectCanvas.js'
 import { createProjectNavigation } from './project-navigation.js'
 import { ForkAppProjectDialog } from './ForkAppProjectDialog.jsx'
 import {
@@ -390,7 +389,7 @@ export function writeCachedTasks(appId, tasks) {
 }
 
 /**
- * AppTab component for better-sidebar.
+ * AppTab component for native ui-sidebar-right.
  * @param {object} props
  */
 export function AppTab(props) {
@@ -404,11 +403,11 @@ export function AppTab(props) {
     sessions: props?.sessions,
     workspaces: props?.workspaces,
     layout: props?.layout,
-    betterSidebar: props?.betterSidebar,
     getSessionNavigation: props?.getSessionNavigation,
     getSidebarRight: props?.getSidebarRight,
+    getSidebarRightTabs: props?.getSidebarRightTabs,
     t: props?.t,
-  }), [props?.sessions, props?.workspaces, props?.layout, props?.betterSidebar, props?.getSessionNavigation, props?.getSidebarRight, props?.t])
+  }), [props?.sessions, props?.workspaces, props?.layout, props?.getSessionNavigation, props?.getSidebarRight, props?.getSidebarRightTabs, props?.t])
   const tabId = typeof seed?.id === 'string' ? seed.id : ''
   const explicitManifest = seed?.extra?.manifest || props?.extra?.manifest || props?.manifest
   // 标签页 id 里绑定的应用：只有插件自有面板布局才是 `app_<appId>`。
@@ -440,6 +439,7 @@ export function AppTab(props) {
       const detail = e?.detail
       const nextId = typeof detail?.appId === 'string' ? detail.appId : ''
       if (!nextId) return
+      if (detail?.tabId && tabId && detail.tabId !== tabId) return
       if (tabBoundAppId && tabBoundAppId !== nextId) return
       setAppId(nextId)
       const next = detail?.manifest || readCachedManifest(nextId)
@@ -454,7 +454,7 @@ export function AppTab(props) {
     return () => {
       window.removeEventListener('omnimux-app-open', onAppOpen)
     }
-  }, [tabBoundAppId])
+  }, [tabBoundAppId, tabId])
 
   // 应用身份变化（或显式 manifest 后到）时同步面板内容。
   useEffect(() => {
@@ -488,10 +488,10 @@ export function AppTab(props) {
   const manifestName = manifest?.metadata?.name
   useEffect(() => {
     if (!tabId || !manifestName) return
-    const service = getBetterSidebar(props?.ctx)
-    if (!service || typeof service.updateTab !== 'function') return
-    service.updateTab(tabId, { title: manifestName, meta: { appId } })
-  }, [tabId, appId, manifestName, props?.ctx])
+    const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
+    if (!wb || typeof wb.updateTab !== 'function') return
+    wb.updateTab(tabId, { title: manifestName, meta: { appId } })
+  }, [tabId, appId, manifestName])
 
   // 登记「哪个标签页正开着哪个应用」：宿主给的标签页 id 只有这里读得到，
   // 删除应用时按它关闭。卸载时**不**注销——删除操作发生时应用标签页通常正在

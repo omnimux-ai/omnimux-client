@@ -4,14 +4,14 @@ import {
   activateProjectCanvas,
   applyProjectCanvasRatio,
   APP_TAB_ID,
-  bindBetterSidebar,
+  bindNativeSidebar,
   CANVAS_SENTINEL_PATH,
   CANVAS_TAB_ID,
   collectTabs,
   enterFullscreenWhenBlankConversation,
   factorySidebarWidthPx,
   focusSessionForCanvas,
-  getBetterSidebar,
+  getNativeSidebarRight,
   isSeedFilesTab,
   leftoverHalfSidebarWidthPx,
   legacyProjectCanvasWidthPx,
@@ -26,20 +26,19 @@ import {
 } from './projectCanvas.js'
 
 describe('projectCanvas isolation', () => {
-  it('bindBetterSidebar cleans normalized undefined on its original window only', () => {
-    const service = undefined
+  it('bindNativeSidebar cleans normalized undefined on its original window only', () => {
+    const binding = undefined
     const previous = globalThis.window
     const original = {}
     globalThis.window = original
-    const dispose = bindBetterSidebar(service)
-    assert.equal(original.__omnimuxBetterSidebar, null)
-    const replacement = { __omnimuxBetterSidebar: { owner: 'other' }, __omnimuxOpenAppTab: () => {} }
+    const dispose = bindNativeSidebar(binding)
+    assert.equal(Object.hasOwn(original, '__omnimuxBetterSidebar'), false)
+    assert.equal(typeof original.__omnimuxOpenAppTab, 'function')
+    const replacement = { __omnimuxOpenAppTab: () => {} }
     globalThis.window = replacement
     try {
       dispose()
-      assert.equal(Object.hasOwn(original, '__omnimuxBetterSidebar'), false)
       assert.equal(Object.hasOwn(original, '__omnimuxOpenAppTab'), false)
-      assert.equal(replacement.__omnimuxBetterSidebar.owner, 'other')
       assert.equal(typeof replacement.__omnimuxOpenAppTab, 'function')
     } finally {
       dispose()
@@ -48,20 +47,40 @@ describe('projectCanvas isolation', () => {
     }
   })
 
-  it('bindBetterSidebar cleans normalized null on its original window only', () => {
-    const service = null
+  it('bindNativeSidebar cleans normalized null on its original window only', () => {
+    const binding = null
     const previous = globalThis.window
     const original = {}
     globalThis.window = original
-    const dispose = bindBetterSidebar(service)
-    assert.equal(original.__omnimuxBetterSidebar, null)
-    const replacement = { __omnimuxBetterSidebar: { owner: 'other' }, __omnimuxOpenAppTab: () => {} }
+    const dispose = bindNativeSidebar(binding)
+    assert.equal(Object.hasOwn(original, '__omnimuxBetterSidebar'), false)
+    assert.equal(typeof original.__omnimuxOpenAppTab, 'function')
+    const replacement = { __omnimuxOpenAppTab: () => {} }
     globalThis.window = replacement
     try {
       dispose()
-      assert.equal(Object.hasOwn(original, '__omnimuxBetterSidebar'), false)
       assert.equal(Object.hasOwn(original, '__omnimuxOpenAppTab'), false)
-      assert.equal(replacement.__omnimuxBetterSidebar.owner, 'other')
+      assert.equal(typeof replacement.__omnimuxOpenAppTab, 'function')
+    } finally {
+      dispose()
+      if (previous === undefined) delete globalThis.window
+      else globalThis.window = previous
+    }
+  })
+
+  it('bindNativeSidebar cleans normalized empty object on its original window only', () => {
+    const binding = {}
+    const previous = globalThis.window
+    const original = {}
+    globalThis.window = original
+    const dispose = bindNativeSidebar(binding)
+    assert.equal(Object.hasOwn(original, '__omnimuxBetterSidebar'), false)
+    assert.equal(typeof original.__omnimuxOpenAppTab, 'function')
+    const replacement = { __omnimuxOpenAppTab: () => {} }
+    globalThis.window = replacement
+    try {
+      dispose()
+      assert.equal(Object.hasOwn(original, '__omnimuxOpenAppTab'), false)
       assert.equal(typeof replacement.__omnimuxOpenAppTab, 'function')
     } finally {
       dispose()
@@ -74,14 +93,11 @@ describe('projectCanvas isolation', () => {
     const previous = globalThis.window
     const win = {}
     globalThis.window = win
-    const dispose = bindBetterSidebar(undefined)
-    const externalService = {}
+    const dispose = bindNativeSidebar(undefined)
     const externalOpen = () => {}
-    win.__omnimuxBetterSidebar = externalService
     win.__omnimuxOpenAppTab = externalOpen
     try {
       dispose()
-      assert.equal(win.__omnimuxBetterSidebar, externalService)
       assert.equal(win.__omnimuxOpenAppTab, externalOpen)
     } finally {
       dispose()
@@ -89,20 +105,19 @@ describe('projectCanvas isolation', () => {
       else globalThis.window = previous
     }
   })
-  it('getBetterSidebar: Proxy 未 inject 不炸，回落到 bind', async () => {
-    const { getBetterSidebar } = await import('./projectCanvas.js')
-    bindBetterSidebar(null)
+  it('getNativeSidebarRight: Proxy 未 inject 不炸，回落到 bind', () => {
+    bindNativeSidebar(null)
     const forbidden = new Proxy({}, {
       get(_t, prop) {
-        if (prop === 'betterSidebar') throw new Error('cannot get property "betterSidebar" without inject')
+        if (prop === 'sidebarRight') throw new Error('cannot get property "sidebarRight" without inject')
         return undefined
       },
     })
-    assert.equal(getBetterSidebar(forbidden), null)
+    assert.equal(getNativeSidebarRight(forbidden), null)
     const service = { openTab() {} }
-    bindBetterSidebar(service)
-    assert.equal(getBetterSidebar(forbidden), service)
-    bindBetterSidebar(null)
+    bindNativeSidebar({ sidebarRight: service })
+    assert.equal(getNativeSidebarRight(forbidden), service)
+    bindNativeSidebar(null)
   })
 
   it('collectTabs walks split trees', () => {
@@ -126,44 +141,29 @@ describe('projectCanvas isolation', () => {
     assert.equal(isSeedFilesTab({ type: CANVAS_TAB_ID }), false)
   })
 
-  it('activateProjectCanvas closes official details, drops seed Files, opens canvas', async () => {
-    const closed = []
+  it('activateProjectCanvas closes official details and opens native canvas', async () => {
     const opened = []
     const details = []
-    const service = {
-      getTab(id) { return id === CANVAS_TAB_ID ? { id } : undefined },
-      getSnapshot() {
-        return {
-          sessionId: 'sess-1',
-          state: {
-            splits: {
-              kind: 'leaf',
-              tabs: [
-                { id: 'tab:1', type: 'editor', title: 'Files' },
-                { id: 'tab:keep', type: 'editor', path: '/tmp/keep.ts' },
-              ],
-            },
-            bottomSplits: { kind: 'leaf', tabs: [] },
-          },
-        }
-      },
-      closeTab(id, scope) { closed.push({ id, scope }) },
-      openTab(seed, scope) { opened.push({ seed, scope }) },
+    const sidebarRight = {
+      mounted: { getSnapshot: () => 'sess-1', subscribe: () => () => {} },
+      openTab(kind, opts) { opened.push({ kind, opts }) },
+      active: () => undefined,
+      isExpanded: () => true,
     }
+    const sidebarRightTabs = { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) }
     const ok = await activateProjectCanvas({
-      betterSidebar: service,
+      sidebarRight,
+      sidebarRightTabs,
       layout: { closeDetails: () => { details.push('close') } },
       t: (key) => key,
     }, { sessionId: 'sess-1', cwd: '/tmp/ws', timeoutMs: 0 })
 
     assert.equal(ok, true)
     assert.deepEqual(details, ['close'])
-    assert.deepEqual(closed.map((row) => row.id), ['tab:1'])
     assert.equal(opened.length, 1)
-    assert.equal(opened[0].seed.type, CANVAS_TAB_ID)
-    assert.equal(opened[0].seed.id, CANVAS_TAB_ID)
-    assert.equal(opened[0].seed.path, CANVAS_SENTINEL_PATH)
-    assert.equal(opened[0].scope.sessionId, 'sess-1')
+    assert.equal(opened[0].kind, CANVAS_TAB_ID)
+    assert.equal(opened[0].opts.params.path, CANVAS_SENTINEL_PATH)
+    assert.equal(opened[0].opts.params.scope.sessionId, 'sess-1')
   })
 
   it('activateProjectCanvas 传递 canvasWorkspaceId 到 scope、meta、updateTab', async () => {
@@ -172,20 +172,14 @@ describe('projectCanvas isolation', () => {
     const dispatchedEvents = []
     const previousWin = globalThis.window
 
-    const service = {
-      getTab(id) { return id === CANVAS_TAB_ID ? { id } : undefined },
-      getSnapshot() {
-        return {
-          sessionId: 'sess-page-1',
-          state: {
-            splits: { kind: 'leaf', tabs: [{ id: CANVAS_TAB_ID, type: CANVAS_TAB_ID }] },
-            bottomSplits: { kind: 'leaf', tabs: [] },
-          },
-        }
-      },
-      openTab(seed, scope) { opened.push({ seed, scope }) },
-      updateTab(tabId, data) { updated.push({ tabId, data }) },
+    const sidebarRight = {
+      mounted: { getSnapshot: () => 'sess-page-1', subscribe: () => () => {} },
+      openTabs: { getSnapshot: () => [{ sessionId: 'sess-page-1', tabId: 'native-canvas-p1', kind: CANVAS_TAB_ID }] },
+      active: () => ({ id: 'native-canvas-p1', kind: CANVAS_TAB_ID }),
+      openTab(kind, opts) { opened.push({ kind, opts }) },
+      isExpanded: () => true,
     }
+    const sidebarRightTabs = { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) }
 
     class MockCustomEvent {
       constructor(name, init) {
@@ -203,12 +197,15 @@ describe('projectCanvas isolation', () => {
         dispatchedEvents.push(e)
         return true
       },
-      __omnimuxBetterSidebar: service,
+      __omnimuxWorkbench: {
+        updateTab(tabId, data) { updated.push({ tabId, data }); return true },
+      },
     }
 
     try {
       const ok = await activateProjectCanvas({
-        betterSidebar: service,
+        sidebarRight,
+        sidebarRightTabs,
         t: (key) => key,
       }, {
         sessionId: 'sess-page-1',
@@ -220,13 +217,13 @@ describe('projectCanvas isolation', () => {
 
       assert.equal(ok, true)
       assert.equal(opened.length, 1)
-      assert.equal(opened[0].seed.meta?.canvasWorkspaceId, 'ws_canvas_page_2')
-      assert.equal(opened[0].seed.title, '创作页 2')
-      assert.equal(opened[0].scope?.canvasWorkspaceId, 'ws_canvas_page_2')
+      assert.equal(opened[0].opts.params.meta?.canvasWorkspaceId, 'ws_canvas_page_2')
+      assert.equal(opened[0].opts.params.title, '创作页 2')
+      assert.equal(opened[0].opts.params.scope?.canvasWorkspaceId, 'ws_canvas_page_2')
 
-      // 单例 updateTab 穿透
+      // 单例 updateTab 穿透 overlay
       assert.equal(updated.length, 1)
-      assert.equal(updated[0].tabId, CANVAS_TAB_ID)
+      assert.equal(updated[0].tabId, 'native-canvas-p1')
       assert.equal(updated[0].data?.meta?.canvasWorkspaceId, 'ws_canvas_page_2')
       assert.equal(updated[0].data?.meta?.canvasSessionId, 'sess-page-1')
 
@@ -258,25 +255,16 @@ describe('projectCanvas isolation', () => {
     try {
       const opened = []
       const ok = await activateProjectCanvas({
-        betterSidebar: {
-          getTab(id) { return id === CANVAS_TAB_ID ? { id } : undefined },
-          getSnapshot() {
-            return {
-              sessionId: 'sess-enter',
-              state: {
-                width: 560,
-                panelOpen: true,
-                splits: { kind: 'leaf', tabs: [] },
-                bottomSplits: { kind: 'leaf', tabs: [] },
-              },
-            }
-          },
-          closeTab() {},
-          openTab(seed, scope) {
-            opened.push({ seed, scope })
+        sidebarRight: {
+          mounted: { getSnapshot: () => 'sess-enter', subscribe: () => () => {} },
+          active: () => undefined,
+          isExpanded: () => true,
+          openTab(kind, opts) {
+            opened.push({ kind, opts })
             order.push('openTab')
           },
         },
+        sidebarRightTabs: { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) },
         layout: { closeDetails() {} },
         t: (key) => key,
       }, { sessionId: 'sess-enter', cwd: '/tmp/ws', timeoutMs: 0 })
@@ -311,16 +299,16 @@ describe('projectCanvas isolation', () => {
 
   it('focusSessionForCanvas switches through uiWorkspace.openSession and skips when already foreground', () => {
     const calls = []
-    const service = { getSnapshot: () => ({ sessionId: 'sess-old' }) }
+    const sidebarRight = { mounted: { getSnapshot: () => 'sess-old' } }
     const switched = focusSessionForCanvas({
       sessionNavigation: { openSession: (id) => calls.push(id) },
-    }, 'sess-target', service)
+    }, 'sess-target', sidebarRight)
     assert.equal(switched, true)
     assert.deepEqual(calls, ['sess-target'])
 
     const foreground = focusSessionForCanvas({
       sessionNavigation: { openSession: (id) => calls.push(`again:${id}`) },
-    }, 'sess-old', service)
+    }, 'sess-old', sidebarRight)
     assert.equal(foreground, true)
     assert.deepEqual(calls, ['sess-target'], '已在前台时不得重复切换')
   })
@@ -330,43 +318,54 @@ describe('projectCanvas isolation', () => {
     const legacy = {
       sessions: { open: (id) => legacyCalls.push(id) },
     }
-    assert.equal(focusSessionForCanvas(legacy, 'sess-legacy', { getSnapshot: () => ({ sessionId: 'sess-old' }) }), true)
+    assert.equal(focusSessionForCanvas(legacy, 'sess-legacy', { mounted: { getSnapshot: () => 'sess-old' } }), true)
     assert.deepEqual(legacyCalls, ['sess-legacy'])
 
-    assert.equal(focusSessionForCanvas({}, 'sess-target', { getSnapshot: () => ({ sessionId: 'sess-old' }) }), false)
-    assert.equal(focusSessionForCanvas({}, '', { getSnapshot: () => ({ sessionId: 'sess-old' }) }), true)
+    assert.equal(focusSessionForCanvas({}, 'sess-target', { mounted: { getSnapshot: () => 'sess-old' } }), false)
+    assert.equal(focusSessionForCanvas({}, '', { mounted: { getSnapshot: () => 'sess-old' } }), true)
   })
 
   it('activateProjectCanvas switches the main session before opening the canvas tab', async () => {
     const order = []
     const opened = []
-    const service = {
-      getTab(id) { return id === CANVAS_TAB_ID ? { id } : undefined },
-      getSnapshot() { return { sessionId: 'sess-current', state: { splits: { kind: 'leaf', tabs: [] } } } },
-      openTab(seed, scope) { order.push('openTab'); opened.push({ seed, scope }) },
-      closeTab() {},
+    let currentSessionId = 'sess-current'
+    const listeners = new Set()
+    const sidebarRight = {
+      mounted: {
+        getSnapshot: () => currentSessionId,
+        subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+      },
+      active: () => undefined,
+      isExpanded: () => true,
+      openTab(kind, opts) { order.push('openTab'); opened.push({ kind, opts }) },
     }
     const ok = await activateProjectCanvas({
-      betterSidebar: service,
-      sessionNavigation: { openSession: (id) => order.push(`openSession:${id}`) },
+      sidebarRight,
+      sidebarRightTabs: { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) },
+      sessionNavigation: {
+        openSession: (id) => {
+          order.push(`openSession:${id}`)
+          currentSessionId = id
+          for (const fn of [...listeners]) fn()
+        },
+      },
       t: (key) => key,
-    }, { sessionId: 'sess-project', cwd: '/tmp/ws', timeoutMs: 0, alignmentTimeoutMs: 0 })
+    }, { sessionId: 'sess-project', cwd: '/tmp/ws', timeoutMs: 0, alignmentTimeoutMs: 500 })
 
     assert.equal(ok, true)
-    assert.deepEqual(order.slice(0, 2), ['openSession:sess-project', 'openTab'], '必须先切会话再 openTab')
-    assert.equal(opened[0].scope.sessionId, 'sess-project')
+    assert.deepEqual(order.slice(0, 2), ['openSession:sess-project', 'openTab'])
+    assert.equal(opened[0].opts.params.scope.sessionId, 'sess-project')
   })
 
   it('activateProjectCanvas refuses to open a hidden canvas when the session switch fails', async () => {
     const opened = []
-    const service = {
-      getTab(id) { return id === CANVAS_TAB_ID ? { id } : undefined },
-      getSnapshot() { return { sessionId: 'sess-current', state: { splits: { kind: 'leaf', tabs: [] } } } },
-      openTab(seed) { opened.push(seed) },
-      closeTab() {},
+    const sidebarRight = {
+      mounted: { getSnapshot: () => 'sess-current', subscribe: () => () => {} },
+      openTab(kind) { opened.push(kind) },
     }
     const ok = await activateProjectCanvas({
-      betterSidebar: service,
+      sidebarRight,
+      sidebarRightTabs: { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) },
       sessionNavigation: {
         openSession() { throw new Error('session-gone') },
       },
@@ -380,12 +379,11 @@ describe('projectCanvas isolation', () => {
   it('activateProjectCanvas refuses when no session navigation seam exists', async () => {
     const opened = []
     const ok = await activateProjectCanvas({
-      betterSidebar: {
-        getTab(id) { return id === CANVAS_TAB_ID ? { id } : undefined },
-        getSnapshot() { return { sessionId: 'sess-current', state: { splits: { kind: 'leaf', tabs: [] } } } },
-        openTab(seed) { opened.push(seed) },
-        closeTab() {},
+      sidebarRight: {
+        mounted: { getSnapshot: () => 'sess-current', subscribe: () => () => {} },
+        openTab(kind) { opened.push(kind) },
       },
+      sidebarRightTabs: { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) },
       sessions: {},
       t: (key) => key,
     }, { sessionId: 'sess-project', timeoutMs: 0 })
@@ -396,12 +394,11 @@ describe('projectCanvas isolation', () => {
   it('activateProjectCanvas refuses when canvas tab is not registered yet', async () => {
     const opened = []
     const ok = await activateProjectCanvas({
-      betterSidebar: {
-        getTab() { return undefined },
-        getSnapshot() { return { sessionId: 'sess-1', state: { splits: { kind: 'leaf', tabs: [] } } } },
-        openTab(seed) { opened.push(seed) },
-        closeTab() {},
+      sidebarRight: {
+        mounted: { getSnapshot: () => 'sess-1', subscribe: () => () => {} },
+        openTab(kind) { opened.push(kind) },
       },
+      sidebarRightTabs: { get: () => undefined },
     }, { sessionId: 'sess-1', timeoutMs: 0 })
     assert.equal(ok, false)
     assert.equal(opened.length, 0)
@@ -721,96 +718,90 @@ describe('projectCanvas isolation', () => {
     assert.equal(APP_TAB_ID, 'omnimux-workflow:app')
   })
 
-  it('bindBetterSidebar mounts boundService and openAppTab onto globalThis.window', () => {
+  it('bindNativeSidebar mounts openAppTab onto globalThis.window', () => {
     const previous = globalThis.window
     const fakeWin = {}
     globalThis.window = fakeWin
     try {
       const mockService = { openTab: () => {} }
-      bindBetterSidebar(mockService)
-      assert.equal(fakeWin.__omnimuxBetterSidebar, mockService)
+      bindNativeSidebar({ sidebarRight: mockService })
+      assert.equal(Object.hasOwn(fakeWin, '__omnimuxBetterSidebar'), false)
       assert.equal(typeof fakeWin.__omnimuxOpenAppTab, 'function')
     } finally {
       if (previous === undefined) delete globalThis.window
       else globalThis.window = previous
-      bindBetterSidebar(null)
+      bindNativeSidebar(null)
     }
   })
 
-  it('binding disposer preserves a newer different-service owner', async () => {
+  it('binding disposer preserves a newer different-service owner', () => {
     const sameService = false
     const previous = globalThis.window
     const fakeWin = {}
     globalThis.window = fakeWin
     const oldCalls = []
     const newCalls = []
-    const oldService = { openTab(seed) { oldCalls.push(seed) } }
-    const newService = sameService ? oldService : { openTab(seed) { newCalls.push(seed) } }
+    const oldService = { openTab(kind, opts) { oldCalls.push({ kind, opts }) }, active: () => undefined, isExpanded: () => true }
+    const newService = sameService ? oldService : { openTab(kind, opts) { newCalls.push({ kind, opts }) }, active: () => undefined, isExpanded: () => true }
     let disposeOld
     let disposeNew
     try {
-      disposeOld = bindBetterSidebar(oldService)
-      disposeNew = bindBetterSidebar(newService)
+      disposeOld = bindNativeSidebar({ sidebarRight: oldService })
+      disposeNew = bindNativeSidebar({ sidebarRight: newService })
       disposeOld()
-      assert.equal(getBetterSidebar(), newService)
-      assert.equal(fakeWin.__omnimuxBetterSidebar, newService)
+      assert.equal(getNativeSidebarRight(), newService)
       assert.equal(fakeWin.__omnimuxOpenAppTab, openAppTab)
       assert.equal(fakeWin.__omnimuxOpenAppTab({ appId: 'new-owner' }), true)
       assert.equal((sameService ? oldCalls : newCalls).length, 1)
       if (!sameService) assert.equal(oldCalls.length, 0)
       disposeNew()
-      assert.equal(getBetterSidebar(), null)
-      assert.equal(Object.hasOwn(fakeWin, '__omnimuxBetterSidebar'), false)
+      assert.equal(getNativeSidebarRight(), null)
       assert.equal(Object.hasOwn(fakeWin, '__omnimuxOpenAppTab'), false)
       assert.equal(openAppTab({ appId: 'disposed' }), false)
       disposeOld()
       disposeNew()
-      assert.equal(getBetterSidebar(), null, 'disposal remains idempotent')
+      assert.equal(getNativeSidebarRight(), null, 'disposal remains idempotent')
     } finally {
       disposeNew?.()
       disposeOld?.()
-      // Reset module state while the isolated test window is still installed.
-      const reset = bindBetterSidebar(null)
+      const reset = bindNativeSidebar(null)
       reset()
       if (previous === undefined) delete globalThis.window
       else globalThis.window = previous
     }
   })
 
-  it('binding disposer preserves a newer same-service owner', async () => {
+  it('binding disposer preserves a newer same-service owner', () => {
     const sameService = true
     const previous = globalThis.window
     const fakeWin = {}
     globalThis.window = fakeWin
     const oldCalls = []
     const newCalls = []
-    const oldService = { openTab(seed) { oldCalls.push(seed) } }
-    const newService = sameService ? oldService : { openTab(seed) { newCalls.push(seed) } }
+    const oldService = { openTab(kind, opts) { oldCalls.push({ kind, opts }) }, active: () => undefined, isExpanded: () => true }
+    const newService = sameService ? oldService : { openTab(kind, opts) { newCalls.push({ kind, opts }) }, active: () => undefined, isExpanded: () => true }
     let disposeOld
     let disposeNew
     try {
-      disposeOld = bindBetterSidebar(oldService)
-      disposeNew = bindBetterSidebar(newService)
+      disposeOld = bindNativeSidebar({ sidebarRight: oldService })
+      disposeNew = bindNativeSidebar({ sidebarRight: newService })
       disposeOld()
-      assert.equal(getBetterSidebar(), newService)
-      assert.equal(fakeWin.__omnimuxBetterSidebar, newService)
+      assert.equal(getNativeSidebarRight(), newService)
       assert.equal(fakeWin.__omnimuxOpenAppTab, openAppTab)
       assert.equal(fakeWin.__omnimuxOpenAppTab({ appId: 'new-owner' }), true)
       assert.equal((sameService ? oldCalls : newCalls).length, 1)
       if (!sameService) assert.equal(oldCalls.length, 0)
       disposeNew()
-      assert.equal(getBetterSidebar(), null)
-      assert.equal(Object.hasOwn(fakeWin, '__omnimuxBetterSidebar'), false)
+      assert.equal(getNativeSidebarRight(), null)
       assert.equal(Object.hasOwn(fakeWin, '__omnimuxOpenAppTab'), false)
       assert.equal(openAppTab({ appId: 'disposed' }), false)
       disposeOld()
       disposeNew()
-      assert.equal(getBetterSidebar(), null, 'disposal remains idempotent')
+      assert.equal(getNativeSidebarRight(), null, 'disposal remains idempotent')
     } finally {
       disposeNew?.()
       disposeOld?.()
-      // Reset module state while the isolated test window is still installed.
-      const reset = bindBetterSidebar(null)
+      const reset = bindNativeSidebar(null)
       reset()
       if (previous === undefined) delete globalThis.window
       else globalThis.window = previous
@@ -822,18 +813,15 @@ describe('projectCanvas isolation', () => {
     const fakeWin = {}
     globalThis.window = fakeWin
     const ownedService = { openTab() {} }
-    const otherService = { openTab() {} }
     const otherOpen = () => 'other-owner'
-    const dispose = bindBetterSidebar(ownedService)
+    const dispose = bindNativeSidebar({ sidebarRight: ownedService })
     try {
-      fakeWin.__omnimuxBetterSidebar = otherService
       fakeWin.__omnimuxOpenAppTab = otherOpen
       dispose()
-      assert.equal(fakeWin.__omnimuxBetterSidebar, otherService)
       assert.equal(fakeWin.__omnimuxOpenAppTab, otherOpen)
     } finally {
       dispose()
-      const reset = bindBetterSidebar(null)
+      const reset = bindNativeSidebar(null)
       reset()
       if (previous === undefined) delete globalThis.window
       else globalThis.window = previous
@@ -843,12 +831,13 @@ describe('projectCanvas isolation', () => {
   it('openAppTab opens app tab with APP_TAB_ID and manifest details', () => {
     const opened = []
     const mockService = {
-      openTab(seed, scope) {
-        opened.push({ seed, scope })
-        return true
+      openTab(kind, opts) {
+        opened.push({ kind, opts })
       },
+      active: () => undefined,
+      isExpanded: () => true,
     }
-    bindBetterSidebar(mockService)
+    bindNativeSidebar({ sidebarRight: mockService })
     try {
       const manifest = {
         appId: 'app_creative_video_01',
@@ -860,46 +849,45 @@ describe('projectCanvas isolation', () => {
       const ok = openAppTab(manifest, { scope: { sessionId: 'sess-test-app' } })
       assert.equal(ok, true)
       assert.equal(opened.length, 1)
-      assert.equal(opened[0].seed.type, APP_TAB_ID)
-      assert.equal(opened[0].seed.id, 'app_app_creative_video_01')
-      assert.equal(opened[0].seed.title, '爆款创意短视频')
-      assert.equal(opened[0].seed.path, 'app://app_creative_video_01')
-      assert.deepEqual(opened[0].seed.extra, { manifest, appId: 'app_creative_video_01' })
-      assert.deepEqual(opened[0].scope, { sessionId: 'sess-test-app' })
+      assert.equal(opened[0].kind, APP_TAB_ID)
+      assert.equal(opened[0].opts.params.title, '爆款创意短视频')
+      assert.equal(opened[0].opts.params.path, 'app://app_creative_video_01')
+      assert.deepEqual(opened[0].opts.params.extra, { manifest, appId: 'app_creative_video_01' })
+      assert.deepEqual(opened[0].opts.params.scope, { sessionId: 'sess-test-app' })
     } finally {
-      bindBetterSidebar(null)
+      bindNativeSidebar(null)
     }
   })
 
   it('openAppTab supports fallback and opts parameters when manifest fields are missing', () => {
     const opened = []
     const mockService = {
-      openTab(seed, scope) {
-        opened.push({ seed, scope })
-        return true
+      openTab(kind, opts) {
+        opened.push({ kind, opts })
       },
+      active: () => undefined,
+      isExpanded: () => true,
     }
-    bindBetterSidebar(mockService)
+    bindNativeSidebar({ sidebarRight: mockService })
     try {
       const ok = openAppTab({}, { appId: 'custom_id_99', title: '自定义标题' })
       assert.equal(ok, true)
       assert.equal(opened.length, 1)
-      assert.equal(opened[0].seed.type, APP_TAB_ID)
-      assert.equal(opened[0].seed.id, 'app_custom_id_99')
-      assert.equal(opened[0].seed.title, '自定义标题')
-      assert.equal(opened[0].seed.path, 'app://custom_id_99')
-      assert.equal(opened[0].seed.extra.appId, 'custom_id_99')
+      assert.equal(opened[0].kind, APP_TAB_ID)
+      assert.equal(opened[0].opts.params.title, '自定义标题')
+      assert.equal(opened[0].opts.params.path, 'app://custom_id_99')
+      assert.equal(opened[0].opts.params.extra.appId, 'custom_id_99')
     } finally {
-      bindBetterSidebar(null)
+      bindNativeSidebar(null)
     }
   })
 
   it('openAppTab returns false when sidebar service is missing or lacks openTab', () => {
-    bindBetterSidebar(null)
+    bindNativeSidebar(null)
     assert.equal(openAppTab({ appId: 'no_service' }), false)
-    bindBetterSidebar({})
+    bindNativeSidebar({ sidebarRight: {} })
     assert.equal(openAppTab({ appId: 'no_open_tab' }), false)
-    bindBetterSidebar(null)
+    bindNativeSidebar(null)
   })
 
   it('window.__omnimuxOpenAppTab delegates to openAppTab', () => {
@@ -908,32 +896,34 @@ describe('projectCanvas isolation', () => {
     globalThis.window = fakeWin
     const opened = []
     const mockService = {
-      openTab(seed, scope) {
-        opened.push({ seed, scope })
-        return true
+      openTab(kind, opts) {
+        opened.push({ kind, opts })
       },
+      active: () => undefined,
+      isExpanded: () => true,
     }
     try {
-      bindBetterSidebar(mockService)
+      bindNativeSidebar({ sidebarRight: mockService })
       assert.equal(typeof fakeWin.__omnimuxOpenAppTab, 'function')
       const ok = fakeWin.__omnimuxOpenAppTab({ appId: 'from_window_global', metadata: { name: '全局打开测试' } })
       assert.equal(ok, true)
       assert.equal(opened.length, 1)
-      assert.equal(opened[0].seed.id, 'app_from_window_global')
-      assert.equal(opened[0].seed.title, '全局打开测试')
+      assert.equal(opened[0].kind, APP_TAB_ID)
+      assert.equal(opened[0].opts.params.title, '全局打开测试')
     } finally {
       if (previous === undefined) delete globalThis.window
       else globalThis.window = previous
-      bindBetterSidebar(null)
+      bindNativeSidebar(null)
     }
   })
 
-  it('activateProjectCanvas 先 openTab，会话未对齐时不阻塞且不把 meta 写到当前会话', async () => {
+  it('activateProjectCanvas 会话未对齐时不写入当前会话，挂起等待前台切换', async () => {
     const previous = globalThis.window
     const previousCustomEvent = globalThis.CustomEvent
     const opened = []
     const updated = []
     const events = []
+    const listeners = new Set()
     class MockCustomEvent {
       constructor(name, init) {
         this.name = name
@@ -945,19 +935,22 @@ describe('projectCanvas isolation', () => {
     globalThis.window = {
       CustomEvent: MockCustomEvent,
       dispatchEvent(event) { events.push(event); return true },
+      __omnimuxWorkbench: {
+        updateTab(tabId, data) { updated.push({ tabId, data }); return true },
+      },
     }
     try {
-      const service = {
-        getTab(id) { return id === CANVAS_TAB_ID ? { id } : undefined },
-        getSnapshot() {
-          return { sessionId: 'sess-foreground', state: { splits: { kind: 'leaf', tabs: [] } } }
+      const sidebarRight = {
+        mounted: {
+          getSnapshot: () => 'sess-foreground',
+          subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
         },
-        openTab(seed, scope) { opened.push({ seed, scope }) },
-        updateTab(tabId, data) { updated.push({ tabId, data }) },
+        openTab(kind, opts) { opened.push({ kind, opts }) },
+        isExpanded: () => true,
       }
-      const started = Date.now()
       const ok = await activateProjectCanvas({
-        betterSidebar: service,
+        sidebarRight,
+        sidebarRightTabs: { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) },
         sessionNavigation: { openSession() {} },
         t: (key) => key,
       }, {
@@ -969,32 +962,26 @@ describe('projectCanvas isolation', () => {
       })
 
       assert.equal(ok, true)
-      assert.ok(Date.now() - started < 200, 'openTab 之前不得有合计超过 200ms 的串行等待')
-      assert.equal(opened.length, 1, 'openTab 必须发生在会话对齐之前')
-      assert.equal(opened[0].scope.sessionId, 'sess-target', 'tab 必须带目标会话 scope，不得降级到当前会话')
-      assert.equal(opened[0].seed.meta.canvasSessionId, 'sess-target')
+      assert.equal(opened.length, 0, 'native openTab 不得在会话未对齐时写入当前会话')
       assert.equal(updated.length, 0, '会话未对齐时不得把 meta 写进当前会话')
       assert.equal(events.length, 0, '会话未对齐时不得广播')
-
-      // 对齐超时后同样保持：tab 仍绑定目标会话，不重开、不写别的会话。
-      await new Promise((resolve) => { setTimeout(resolve, 20) })
-      assert.equal(opened.length, 1)
-      assert.equal(updated.length, 0)
-      assert.equal(events.length, 0)
+      assert.equal(listeners.size, 1)
     } finally {
+      bindNativeSidebar(null)
       globalThis.CustomEvent = previousCustomEvent
       if (previous === undefined) delete globalThis.window
       else globalThis.window = previous
     }
   })
 
-  it('activateProjectCanvas 在 openTab 之后异步对齐会话，对齐成功才补 meta', async () => {
+  it('activateProjectCanvas 等 mounted 切到目标会话后才 openTab + 写 overlay meta', async () => {
     const previous = globalThis.window
     const previousCustomEvent = globalThis.CustomEvent
     const order = []
     const opened = []
     const updated = []
     const events = []
+    const listeners = new Set()
     class MockCustomEvent {
       constructor(name, init) {
         this.name = name
@@ -1006,18 +993,29 @@ describe('projectCanvas isolation', () => {
     globalThis.window = {
       CustomEvent: MockCustomEvent,
       dispatchEvent(event) { events.push(event); return true },
+      __omnimuxWorkbench: {
+        updateTab(tabId, data) { order.push('updateTab'); updated.push({ tabId, data }); return true },
+      },
     }
     let currentSessionId = 'sess-background'
-    const service = {
-      getTab(id) { return id === CANVAS_TAB_ID ? { id } : undefined },
-      getSnapshot() { return { sessionId: currentSessionId, state: { splits: { kind: 'leaf', tabs: [] } } } },
-      openTab(seed, scope) { order.push('openTab'); opened.push({ seed, scope }) },
-      updateTab(tabId, data) { order.push('updateTab'); updated.push({ tabId, data }) },
+    const sidebarRight = {
+      mounted: {
+        getSnapshot: () => currentSessionId,
+        subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+      },
+      openTabs: { getSnapshot: () => (opened.length > 0 ? [{ sessionId: currentSessionId, tabId: 'native-canvas-a', kind: CANVAS_TAB_ID }] : []) },
+      active: () => (opened.length > 0 ? { id: 'native-canvas-a', kind: CANVAS_TAB_ID } : undefined),
+      openTab(kind, opts) { order.push('openTab'); opened.push({ kind, opts }) },
+      isExpanded: () => true,
     }
-    const flip = setTimeout(() => { currentSessionId = 'sess-target' }, 30)
+    const flip = setTimeout(() => {
+      currentSessionId = 'sess-target'
+      for (const fn of [...listeners]) fn()
+    }, 30)
     try {
       const ok = await activateProjectCanvas({
-        betterSidebar: service,
+        sidebarRight,
+        sidebarRightTabs: { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) },
         sessionNavigation: { openSession() {} },
         t: (key) => key,
       }, {
@@ -1028,19 +1026,16 @@ describe('projectCanvas isolation', () => {
       })
 
       assert.equal(ok, true)
-      assert.deepEqual(order, ['openTab'], '返回时不得被会话对齐阻塞')
-      assert.equal(events.length, 0)
-
-      await new Promise((resolve) => { setTimeout(resolve, 500) })
-      assert.deepEqual(order, ['openTab', 'openTab', 'updateTab'], '对齐后补一次带 scope 的 openTab，再写 meta')
-      assert.equal(opened.length, 2)
-      assert.equal(opened[1].scope.sessionId, 'sess-target')
+      assert.deepEqual(order, ['openTab', 'updateTab'])
+      assert.equal(opened.length, 1)
+      assert.equal(opened[0].opts.params.scope.sessionId, 'sess-target')
       assert.equal(updated.length, 1)
       assert.equal(updated[0].data.meta.canvasWorkspaceId, 'ws_target')
       assert.equal(updated[0].data.meta.canvasSessionId, 'sess-target')
       assert.equal(events.length, 0, '不再派发全局画布事件')
     } finally {
       clearTimeout(flip)
+      bindNativeSidebar(null)
       globalThis.CustomEvent = previousCustomEvent
       if (previous === undefined) delete globalThis.window
       else globalThis.window = previous
@@ -1113,7 +1108,7 @@ describe('空会话打开应用自动全屏', () => {
     })
     try {
       globalThis.window = makeWin(true)
-      bindBetterSidebar(mockService)
+      bindNativeSidebar({ sidebarRight: mockService })
       assert.equal(openAppTab({ appId: 'hero_app' }), true)
       assert.equal(enterCalls.length, 1, '空会话页打开应用必须自动进入全屏')
       assert.deepEqual(guard, ['begin', 'end'], '自动全屏必须包在调和器程序化保护内')
@@ -1127,7 +1122,7 @@ describe('空会话打开应用自动全屏', () => {
     } finally {
       if (previous === undefined) delete globalThis.window
       else globalThis.window = previous
-      bindBetterSidebar(null)
+      bindNativeSidebar(null)
     }
   })
 })
@@ -1149,55 +1144,49 @@ describe('P0 画布打开：右栏 seat 挂载后才允许 openTab（Issue #3928
     }
   }
 
-  function createSidebar(sessionId) {
-    const opened = []
-    const service = {
-      getTab(id) { return id === CANVAS_TAB_ID ? { id } : undefined },
-      getSnapshot() { return { sessionId, state: { splits: { kind: 'leaf', tabs: [] }, bottomSplits: { kind: 'leaf', tabs: [] } } } },
-      closeTab() {},
-      openTab(seed, scope) { opened.push({ seed, scope }) },
-    }
-    return { service, opened }
-  }
-
   it('首次 openTab 被「右栏没有挂载会话」拒绝时，等 seat 挂载后重试并成功', async () => {
     const mounted = createMountedStore('sess-other')
-    const { service, opened } = createSidebar('sess-target')
+    const opened = []
     let attempts = 0
-    const flaky = {
-      ...service,
-      openTab(seed, scope) {
+    const started = Date.now()
+    const sidebarRight = {
+      mounted,
+      isExpanded: () => true,
+      active: () => undefined,
+      openTab(kind, opts) {
         attempts += 1
         if (attempts === 1) throw new Error('sidebarRight: no session surface is mounted')
-        opened.push({ seed, scope })
+        opened.push({ kind, opts })
       },
     }
     const ctx = {
-      betterSidebar: flaky,
+      sidebarRight,
+      sidebarRightTabs: { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) },
       sessionNavigation: { openSession() {} },
-      getSidebarRight: () => ({ mounted }),
       t: (key) => key,
     }
-    setTimeout(() => mounted.set('sess-target'), 30)
-    const ok = await activateProjectCanvas(ctx, { sessionId: 'sess-target', timeoutMs: 0, alignmentTimeoutMs: 0, seatTimeoutMs: 1000 })
-
-    assert.equal(ok, true, 'seat 挂载后重试必须成功')
-    assert.equal(attempts, 2, '必须恰好重试一次')
-    assert.equal(opened.length, 1)
-    assert.equal(opened[0].scope.sessionId, 'sess-target')
+    const timer = setTimeout(() => mounted.set('sess-target'), 30)
+    try {
+      const ok = await activateProjectCanvas(ctx, { sessionId: 'sess-target', timeoutMs: 0, alignmentTimeoutMs: 1000, seatTimeoutMs: 1000 })
+      assert.equal(ok, true, 'seat 挂载后重试必须成功')
+      assert.equal(attempts, 2, '必须恰好重试一次')
+      assert.ok(Date.now() - started >= 30, '必须异步等待 mounted 对齐与 seat 退避重试')
+      assert.equal(opened.length, 1)
+      assert.equal(opened[0].opts.params.scope.sessionId, 'sess-target')
+    } finally {
+      clearTimeout(timer)
+    }
   })
 
   it('两次都被拒绝时返回 false，不把宿主异常抛给点击调用方', async () => {
-    const mounted = createMountedStore('sess-other')
-    const { service } = createSidebar('sess-target')
-    const throwing = {
-      ...service,
-      openTab() { throw new Error('sidebarRight: no session surface is mounted') },
-    }
+    const mounted = createMountedStore('sess-target')
     const ctx = {
-      betterSidebar: throwing,
+      sidebarRight: {
+        mounted,
+        openTab() { throw new Error('sidebarRight: no session surface is mounted') },
+      },
+      sidebarRightTabs: { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) },
       sessionNavigation: { openSession() {} },
-      getSidebarRight: () => ({ mounted }),
       t: (key) => key,
     }
     const ok = await activateProjectCanvas(ctx, { sessionId: 'sess-target', timeoutMs: 0, alignmentTimeoutMs: 0, seatTimeoutMs: 200 })
@@ -1205,10 +1194,16 @@ describe('P0 画布打开：右栏 seat 挂载后才允许 openTab（Issue #3928
     assert.equal(ok, false, '画布没打开必须返回失败，由调用方给出可见错误')
   })
 
-  it('没有 sidebarRight 服务时保持原有同步 openTab 行为', async () => {
-    const { service, opened } = createSidebar('sess-current')
+  it('没有 mounted 读面时保持原有同步 openTab 行为', async () => {
+    const opened = []
     const ok = await activateProjectCanvas({
-      betterSidebar: service,
+      sidebarRight: {
+        isExpanded: () => true,
+        active: () => undefined,
+        openTab(kind, opts) { opened.push({ kind, opts }) },
+      },
+      sidebarRightTabs: { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) },
+      sessionNavigation: { openSession() {} },
       t: (key) => key,
     }, { sessionId: 'sess-current', timeoutMs: 0 })
 

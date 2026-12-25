@@ -10,7 +10,7 @@
  * - 新建/打开项目：关掉官方 details，关掉空 Files 种子，打开画布 tab，
  *   并把本会话右侧栏默认设成对话:画布 = 15:85。
  */
-import { appTabIdFor, forgetOpenAppTab, openAppTabIdFor } from './appLibrary.js'
+import { forgetOpenAppTab, openAppTabIdFor } from './appLibrary.js'
 
 export const CANVAS_TAB_ID = 'omnimux-workflow:canvas'
 export const APP_TAB_ID = 'omnimux-workflow:app'
@@ -47,23 +47,23 @@ function releaseAllAlignments() {
   for (const sessionId of [...PENDING_ALIGNMENTS.keys()]) releaseAlignment(sessionId)
 }
 
-let boundService = null
+let boundSidebarRight = null
+let boundSidebarRightTabs = null
 let bindingOwner = null
 
-/** Bind a provider for this injection lifetime; return its identity-owned disposer. */
-export function bindBetterSidebar(service) {
-  // 换绑/卸载：旧服务上的补位监听已无法再等到目标会话，先全部解绑。
+/** Bind native right-sidebar services for this injection lifetime; return an identity-owned disposer. */
+export function bindNativeSidebar(binding) {
+  const { sidebarRight = null, sidebarRightTabs = null } = binding && typeof binding === 'object' ? binding : {}
   releaseAllAlignments()
   const owner = {}
   bindingOwner = owner
-  const installedService = service || null
-  boundService = installedService
+  boundSidebarRight = sidebarRight || null
+  boundSidebarRightTabs = sidebarRightTabs || null
   const win = typeof globalThis !== 'undefined' && globalThis.window
     ? globalThis.window
     : (typeof window !== 'undefined' ? window : undefined)
   if (win) {
     try {
-      win.__omnimuxBetterSidebar = boundService
       win.__omnimuxOpenAppTab = openAppTab
     } catch {
       // ignore
@@ -72,26 +72,19 @@ export function bindBetterSidebar(service) {
   return () => {
     if (bindingOwner !== owner) return
     bindingOwner = null
-    boundService = null
+    boundSidebarRight = null
+    boundSidebarRightTabs = null
     releaseAllAlignments()
-    if (win?.__omnimuxBetterSidebar === installedService) delete win.__omnimuxBetterSidebar
     if (win?.__omnimuxOpenAppTab === openAppTab) delete win.__omnimuxOpenAppTab
   }
 }
 
-export function getBetterSidebar(ctx) {
-  if (ctx && typeof ctx === 'object') {
-    try {
-      // 普通 deps 对象可以带 betterSidebar；Cordis 顶层 ctx 未 inject 时 Proxy 会 throw。
-      if (ctx.betterSidebar) return ctx.betterSidebar
-    } catch {
-      // ignore: 走 boundService
-    }
-  }
-  const win = typeof globalThis !== 'undefined' && globalThis.window
-    ? globalThis.window
-    : (typeof window !== 'undefined' ? window : undefined)
-  return boundService || win?.__omnimuxBetterSidebar || null
+export function getNativeSidebarRight(ctx) {
+  return sidebarRightOf(ctx) || boundSidebarRight || null
+}
+
+export function getNativeSidebarRightTabs(ctx) {
+  return sidebarRightTabsOf(ctx) || boundSidebarRightTabs || null
 }
 
 /** 读普通对象/服务上的属性；Cordis 顶层 ctx 的 Proxy 会在未注入时 throw。 */
@@ -172,19 +165,11 @@ export function resolveSessionNavigation(ctx) {
  * @param {object | null} [service] 已解析好的 better-sidebar 服务（可选）
  * @returns {boolean}
  */
-export function focusSessionForCanvas(ctx, sessionId, service = getBetterSidebar(ctx)) {
+export function focusSessionForCanvas(ctx, sessionId, sidebarRight = getNativeSidebarRight(ctx)) {
   const id = typeof sessionId === 'string' ? sessionId.trim() : ''
   if (!id) return true
-  const snapshot = safeProp(service, 'getSnapshot')
-  if (typeof snapshot === 'function') {
-    let current
-    try {
-      current = snapshot.call(service)?.sessionId
-    } catch {
-      current = undefined
-    }
-    if (current === id) return true
-  }
+  const currentMounted = mountedSessionOf({ sidebarRight }).sessionId
+  if (currentMounted === id) return true
   const navigation = resolveSessionNavigation(ctx)
   if (!navigation) return false
   try {
@@ -193,6 +178,39 @@ export function focusSessionForCanvas(ctx, sessionId, service = getBetterSidebar
     return true
   } catch {
     return false
+  }
+}
+
+function sidebarRightTabsOf(ctx) {
+  for (const source of [ctx, safeProp(ctx, 'cordis')]) {
+    const direct = safeProp(source, 'sidebarRightTabs')
+    if (direct) return direct
+  }
+  const getter = safeProp(ctx, 'getSidebarRightTabs')
+  if (typeof getter === 'function') {
+    try {
+      const lazy = getter()
+      if (lazy) return lazy
+    } catch (error) {
+      console.debug('[omnimux-workflow] lazy sidebarRightTabs lookup failed', error)
+    }
+  }
+  for (const source of [ctx, safeProp(ctx, 'cordis')]) {
+    const fromCtx = serviceByName(source, 'sidebarRightTabs')
+    if (fromCtx) return fromCtx
+  }
+  return null
+}
+
+function readOpenTabsList(sidebarRight, sessionId) {
+  try {
+    const snap = safeProp(safeProp(sidebarRight, 'openTabs'), 'getSnapshot')?.()
+    if (!Array.isArray(snap)) return null
+    if (!sessionId) return snap
+    return snap.filter((row) => row && row.sessionId === sessionId)
+  } catch (error) {
+    console.debug('[omnimux-workflow] sidebarRight.openTabs read failed', error)
+    return null
   }
 }
 
@@ -240,9 +258,9 @@ function mountedSessionOf(ctx) {
  * seat 往往晚一步挂载，所以这里不能把异常抛给点击调用方——交给调用方等
  * seat 挂载后重试。
  */
-function openCanvasTab(service, seed, scope) {
+function openCanvasTab(sidebarRight, kind, params) {
   try {
-    service.openTab(seed, scope)
+    sidebarRight.openTab(kind, params ? { params } : undefined)
     return { ok: true }
   } catch (error) {
     return { ok: false, error }
@@ -262,6 +280,7 @@ export async function waitForMountedSession(ctx, sessionId, timeoutMs = 2500) {
   const { mounted, sessionId: current } = mountedSessionOf(ctx)
   if (!mounted) return false
   if (current === sessionId) return true
+  if (timeoutMs <= 0) return false
   const started = Date.now()
   return new Promise((resolve) => {
     let settled = false
@@ -300,21 +319,21 @@ export async function waitForMountedSession(ctx, sessionId, timeoutMs = 2500) {
 }
 
 /** 广播「某个应用被打开」：应用标签页据此切到被点应用（含标签页已挂载的情况）。 */
-function announceAppOpen(appId, title, manifest) {
+function announceAppOpen(appId, title, manifest, tabId) {
   const win = typeof globalThis !== 'undefined' && globalThis.window
     ? globalThis.window
     : (typeof window !== 'undefined' ? window : undefined)
   if (!win || typeof win.dispatchEvent !== 'function' || typeof win.CustomEvent !== 'function') return
   try {
     win.dispatchEvent(new win.CustomEvent('omnimux-app-open', {
-      detail: { id: appId, appId, title, manifest },
+      detail: { id: appId, appId, title, manifest, ...(tabId ? { tabId } : {}) },
     }))
   } catch {
     // ignore: 事件只是加急通道，标签页仍会按 tab 上的 appId 自行解析。
   }
 }
 
-/** 解析宿主窗口（与 getBetterSidebar 同一条 globalThis 解析链）。 */
+/** 解析宿主窗口（与 getNativeSidebarRight 同一条 globalThis 解析链）。 */
 function resolveHostWindow() {
   return typeof globalThis !== 'undefined' && globalThis.window
     ? globalThis.window
@@ -351,76 +370,96 @@ export function enterFullscreenWhenBlankConversation(win = resolveHostWindow()) 
   }
 }
 
+function findOpenAppTabId(sidebarRight, appId, win = resolveHostWindow()) {
+  if (!appId) return ''
+  const mountedId = mountedSessionOf({ sidebarRight }).sessionId
+  const openTabs = readOpenTabsList(sidebarRight, mountedId)
+  const registeredId = openAppTabIdFor(appId)
+  if (registeredId) {
+    if (!openTabs || openTabs.some((row) => row.tabId === registeredId)) return registeredId
+  }
+  if (!openTabs) return ''
+  const getOverlay = win?.__omnimuxWorkbench?.getTabOverlay
+  for (const row of openTabs) {
+    if (row?.kind !== APP_TAB_ID || !row.tabId) continue
+    if (typeof getOverlay === 'function' && getOverlay(row.tabId)?.meta?.appId === appId) {
+      return row.tabId
+    }
+  }
+  return ''
+}
+
+function expandIfCollapsed(sidebarRight) {
+  if (typeof sidebarRight?.isExpanded === 'function'
+    && !sidebarRight.isExpanded()
+    && typeof sidebarRight.toggleExpanded === 'function') {
+    try {
+      sidebarRight.toggleExpanded()
+    } catch (error) {
+      console.debug('[omnimux-workflow] sidebarRight expand failed', error)
+    }
+  }
+}
+
 /**
- * 打开发布生成的独立 AI 应用 Tab。
- *
- * 应用身份靠 `meta.appId` 穿过宿主：宿主 dsh-better-sidebar 启用原生 surface 后
- * 只把 `title` 与 `meta` 转给标签页（`seed.id` 与 `extra` 都会被丢掉），
- * 且同一个 kind 只保留一个标签页——重复打开是「聚焦已存在 + 用新 params 重挂载」，
- * 所以 meta 既要带在 open 上，也要在标签页渲染后由 AppTab 用 updateTab 维持。
- *
+ * Open or focus a published AI Application tab on native `sidebarRight`.
  * @param {object} [manifest]
- * @param {{ appId?: string, title?: string, scope?: object }} [opts]
+ * @param {{ appId?: string, title?: string, scope?: object, sidebarRight?: object }} [opts]
  * @returns {boolean}
  */
 export function openAppTab(manifest = {}, opts = {}) {
-  const service = getBetterSidebar()
+  const sidebarRight = opts?.sidebarRight || getNativeSidebarRight()
   const appId = typeof manifest?.appId === 'string' && manifest.appId
     ? manifest.appId
     : (typeof opts?.appId === 'string' ? opts.appId : '')
   const title = manifest?.metadata?.name || opts?.title || 'AI 应用'
-  if (service && typeof service.openTab === 'function') {
-    const fallback = Date.now()
-    const tabKey = appId || fallback
-    service.openTab({
-      type: APP_TAB_ID,
-      id: appTabIdFor(appId) || `app_${tabKey}`,
-      title,
-      path: `app://${tabKey}`,
-      meta: { appId },
-      extra: { manifest, appId },
-    }, opts?.scope)
-    announceAppOpen(appId, title, manifest)
+  if (!sidebarRight || typeof sidebarRight.openTab !== 'function') return false
+  const win = resolveHostWindow()
+  const existingTabId = findOpenAppTabId(sidebarRight, appId, win)
+  if (existingTabId) {
+    if (typeof sidebarRight.focus === 'function') sidebarRight.focus(existingTabId)
+    expandIfCollapsed(sidebarRight)
+    win?.__omnimuxWorkbench?.updateTab?.(existingTabId, { title, meta: { appId } })
+    announceAppOpen(appId, title, manifest, existingTabId)
     enterFullscreenWhenBlankConversation()
     return true
   }
-  return false
-}
-
-/**
- * 关闭某个已发布应用的侧栏 Tab（「项目」页「AI应用」卡片删除后的收尾）。
- *
- * 宿主原生 surface 会另发标签页 id（实测形如 `tab6`），`close` 只认这个 id，
- * 认不出就整体放弃；该 id 只有标签页组件读得到，已由 AppTab 登记回
- * `appLibrary` 的登记表。登记表没命中时回落到插件自有面板布局的 `app_<appId>` 约定。
- *
- * @param {string} appId
- * @returns {boolean} 真正调用了 closeTab 才为 true
- */
-export function closeAppTab(appId) {
-  const id = typeof appId === 'string' ? appId.trim() : ''
-  if (!id) return false
-  const service = getBetterSidebar()
-  if (!service || typeof service.closeTab !== 'function') return false
-  const tabId = openAppTabIdFor(id) || appTabIdFor(id)
-  if (!tabId) return false
-  service.closeTab(tabId)
-  forgetOpenAppTab(tabId)
+  const fallback = Date.now()
+  const tabKey = appId || fallback
+  const params = {
+    title,
+    path: `app://${tabKey}`,
+    meta: { appId },
+    extra: { manifest, appId },
+    ...(opts?.scope ? { scope: opts.scope } : {}),
+  }
+  sidebarRight.openTab(APP_TAB_ID, { params })
+  const active = safeProp(sidebarRight, 'active')?.()
+  const openedTabId = active?.kind === APP_TAB_ID && active.id ? active.id : undefined
+  if (openedTabId) {
+    win?.__omnimuxWorkbench?.updateTab?.(openedTabId, { title, meta: { appId } })
+  }
+  expandIfCollapsed(sidebarRight)
+  announceAppOpen(appId, title, manifest, openedTabId)
+  enterFullscreenWhenBlankConversation()
   return true
 }
 
-/** workflow 与 better-sidebar 谁先加载不确定，新建项目时可能还没 provide。 */
-export async function waitForBetterSidebar(ctx, timeoutMs = 4000) {
-  const first = getBetterSidebar(ctx)
-  if (first && typeof first.openTab === 'function') return first
-  if (timeoutMs <= 0) return first
-  const started = Date.now()
-  while (Date.now() - started <= timeoutMs) {
-    const service = getBetterSidebar(ctx)
-    if (service && typeof service.openTab === 'function') return service
-    await waitMs(50)
-  }
-  return getBetterSidebar(ctx)
+/**
+ * Close a published AI Application tab on native `sidebarRight`.
+ * @param {string} appId
+ * @returns {boolean}
+ */
+export function closeAppTab(appId, opts = {}) {
+  const id = typeof appId === 'string' ? appId.trim() : ''
+  if (!id) return false
+  const sidebarRight = opts?.sidebarRight || getNativeSidebarRight()
+  if (!sidebarRight || typeof sidebarRight.close !== 'function') return false
+  const tabId = findOpenAppTabId(sidebarRight, id)
+  if (!tabId) return false
+  sidebarRight.close(tabId)
+  forgetOpenAppTab(tabId)
+  return true
 }
 
 /**
@@ -748,27 +787,14 @@ export async function waitForSidebarSession(service, sessionId, timeoutMs = 4000
 }
 
 /**
- * 会话对齐超时/失败后的最终一致补位（P1-1）。
- *
- * 只订阅 better-sidebar 的快照变化（`subscribeState`；旧服务没有时回落
- * `subscribe`），每次变化都读 `getSnapshot().sessionId`：只有目标会话真正成为
- * 右侧栏前台才补 `openTab` + commit。超时窗口内不写任何 meta，也不向当前会话
- * 降级。目标达成、同一会话被更近一次 activate 取代、或插件换绑/卸载侧栏服务时
- * 解绑。没有订阅能力的假服务（测试）直接放弃，不引入轮询。
- *
- * @param {object | null} service
- * @param {string | undefined} sessionId
- * @param {() => void} onAligned
- * @returns {boolean} 是否挂上了监听
+ * Wait until native `sidebarRight.mounted` equals `sessionId`, then run `onAligned` once.
+ * Cancels cleanly when superseded by a newer click or when `bindNativeSidebar` rebinds/disposes.
  */
-export function watchCanvasForegroundAlignment(service, sessionId, onAligned) {
-  if (!service || !sessionId) return false
-  const subscribe = typeof service.subscribeState === 'function'
-    ? (listener) => service.subscribeState(listener)
-    : (typeof service.subscribe === 'function'
-      ? (listener) => service.subscribe(listener)
-      : null)
-  if (!subscribe) return false
+export function watchCanvasForegroundAlignment(sidebarRight, sessionId, onAligned) {
+  const mounted = safeProp(sidebarRight, 'mounted')
+  if (!mounted || !sessionId || typeof mounted.subscribe !== 'function' || typeof mounted.getSnapshot !== 'function') {
+    return false
+  }
 
   const watcher = { dispose: () => {} }
   let stopped = false
@@ -776,15 +802,20 @@ export function watchCanvasForegroundAlignment(service, sessionId, onAligned) {
   watcher.dispose = () => {
     if (stopped) return
     stopped = true
-    try { unsubscribe?.() } catch { /* ignore */ }
+    try {
+      unsubscribe?.()
+    } catch (error) {
+      console.debug('[omnimux-workflow] alignment watcher unsubscribe failed', error)
+    }
     if (PENDING_ALIGNMENTS.get(sessionId) === watcher) PENDING_ALIGNMENTS.delete(sessionId)
   }
   const fireIfForeground = () => {
     if (stopped) return
     let foreground
     try {
-      foreground = service.getSnapshot?.()?.sessionId
-    } catch {
+      foreground = mounted.getSnapshot()
+    } catch (error) {
+      console.debug('[omnimux-workflow] alignment watcher mounted read failed', error)
       return
     }
     if (foreground !== sessionId) return
@@ -798,72 +829,39 @@ export function watchCanvasForegroundAlignment(service, sessionId, onAligned) {
 
   releaseAlignment(sessionId)
   try {
-    unsubscribe = subscribe(fireIfForeground)
-  } catch {
+    unsubscribe = mounted.subscribe(fireIfForeground)
+  } catch (error) {
+    console.debug('[omnimux-workflow] alignment watcher subscribe failed', error)
     return false
   }
-  // 订阅回调可能在 subscribe 返回前就同步触发；此时 disposer 还没拿到，补一次解绑。
   if (stopped) {
-    try { unsubscribe?.() } catch { /* ignore */ }
+    try {
+      unsubscribe?.()
+    } catch (error) {
+      console.debug('[omnimux-workflow] sync alignment watcher unsubscribe failed', error)
+    }
     return false
   }
   PENDING_ALIGNMENTS.set(sessionId, watcher)
-  // 订阅前的窗口里可能已经切到目标会话：立即复核一次，避免永远等不到下一次变化。
   fireIfForeground()
   return !stopped
 }
 
-/** 等到画布 tab 已 register（workflow 与 better-sidebar 加载顺序不确定）。 */
-export async function waitForCanvasTab(service, timeoutMs = 4000) {
-  if (!service || typeof service.getTab !== 'function') return false
-  if (service.getTab(CANVAS_TAB_ID)) return true
-  if (timeoutMs <= 0) return false
-  const started = Date.now()
-  while (Date.now() - started <= timeoutMs) {
-    if (service.getTab(CANVAS_TAB_ID)) return true
-    await waitMs(50)
-  }
-  return Boolean(service.getTab(CANVAS_TAB_ID))
-}
-
-/**
- * 项目会话占用右侧栏：切会话 → 关官方 details → 关空 Files 种子 → 打开画布 → 异步对齐。
- *
- * 时序契约（AC-4）：`openTab` 之前只做同步就绪判定与主区会话切换（`uiWorkspace.openSession`，
- * 旧宿主回退 `sessions.open`），不再等待右侧栏服务、画布 tab 注册或会话切前台
- * （原先是三次最长 4s 的串行等待，tab 出现前界面毫无变化）。
- * 画布先按目标 `scope` + `meta` 打开；会话对齐（等主区切换生效，再补
- * `updateTab` / 广播 `omnimux:active-canvas-changed` / 布局）是 openTab 之后的
- * 异步步骤。对齐超时或失败时 tab 仍绑定目标会话，绝不降级成「不带 scope 打开
- * 到当前会话」；此时改为挂一次快照监听，等目标会话真正成为前台再补
- * `openTab(tabSeed, scope)` + commit（最终一致），监听随成功/换绑/卸载解绑；
- * `meta.canvasSessionId` 的跨会话校验语义保持不变。
- *
- * @param {{ betterSidebar?: object, layout?: { closeDetails?: Function }, t?: Function }} ctx
- * @param {{ sessionId?: string, cwd?: string, focusGroupId?: string, canvasWorkspaceId?: string, projectId?: string, pageId?: string, title?: string, timeoutMs?: number, alignmentTimeoutMs?: number }} [opts]
- *   `focusGroupId`：「项目」页「AI应用」卡片「编辑」的目标工作流组，
- *   写入画布 tab 的 `meta`（契约字段，随布局持久化），由 CanvasTab 读出并透传。
- *   `canvasWorkspaceId`：具体创作页绑定的画布工作区 ID。
- *   `alignmentTimeoutMs`：会话对齐的最长等待，默认沿用 `timeoutMs`（4000ms）。
- * @returns {Promise<boolean>} 画布 tab 是否已在本次调用内打开
- */
+/** Open the project canvas on native `sidebarRight` without writing into the wrong session. */
 export async function activateProjectCanvas(ctx, opts = {}) {
-  const service = getBetterSidebar(ctx)
-  if (!service || typeof service.openTab !== 'function') return false
-  // 画布 tab 类型还没注册时宿主渲染不出画布：同步判定失败、交给用户重试，
-  // 不再为「等注册」阻塞 openTab。
-  if (typeof service.getTab === 'function' && !service.getTab(CANVAS_TAB_ID)) return false
+  const sidebarRight = getNativeSidebarRight(ctx)
+  const sidebarRightTabs = getNativeSidebarRightTabs(ctx)
+  if (!sidebarRight || typeof sidebarRight.openTab !== 'function') return false
+  if (sidebarRightTabs && typeof sidebarRightTabs.get === 'function' && !sidebarRightTabs.get(CANVAS_TAB_ID)) {
+    return false
+  }
 
   const sessionId = opts.sessionId
-  // 目标会话不在前台时，先把主区切过去；旧宿主用 sessions.open、现行壳用
-  // uiWorkspace.openSession。切换不了就失败：否则 openTab 会被 better-sidebar
-  // 排进非前台会话的 pending 队列，用户看到的是「点了没反应」。
-  if (!focusSessionForCanvas(ctx, sessionId, service)) return false
+  if (!focusSessionForCanvas(ctx, sessionId, sidebarRight)) return false
 
   if (typeof ctx?.layout?.closeDetails === 'function') {
     ctx.layout.closeDetails()
   }
-  // 本次点击接管该会话的画布目标：作废上一次还没等到前台的补位监听。
   releaseAlignment(sessionId)
   const cwd = opts.cwd
   const canvasWorkspaceId = typeof opts.canvasWorkspaceId === 'string' ? opts.canvasWorkspaceId.trim() : ''
@@ -881,94 +879,84 @@ export async function activateProjectCanvas(ctx, opts = {}) {
     ...(pageId ? { pageId } : {}),
     ...(focusGroupId ? { focusGroupId } : {}),
   }
-  const tabSeed = {
-    type: CANVAS_TAB_ID,
-    id: CANVAS_TAB_ID,
+  const params = {
     title,
     path: CANVAS_SENTINEL_PATH,
     meta,
+    ...(scope ? { scope } : {}),
   }
 
-  const state = service.getSnapshot?.()?.state
-  if (state) {
-    const tabs = collectTabs(state.splits).concat(collectTabs(state.bottomSplits))
-    for (const tab of tabs) {
-      if (isSeedFilesTab(tab) && tab.id && tab.id !== CANVAS_TAB_ID) {
-        service.closeTab(tab.id, scope)
-      }
-    }
+  const findCanvasTabId = () => {
+    const active = safeProp(sidebarRight, 'active')?.()
+    if (active?.id && active?.kind === CANVAS_TAB_ID) return active.id
+    const openTabs = readOpenTabsList(sidebarRight, sessionId || mountedSessionOf({ sidebarRight }).sessionId)
+    return openTabs?.find((row) => row.kind === CANVAS_TAB_ID)?.tabId
   }
 
-  // ① 先让画布出现：上面全是同步调用，openTab 落在本次点击的同一执行栈里。
-  // 目标会话刚切过去时右栏可能还没有它的 seat：宿主会直接拒绝（而不再排队），
-  // 所以这里等 seat 挂载后重开一次；两次都失败才算打开失败，交给调用方报错。
-  let firstOpen = openCanvasTab(service, tabSeed, scope)
-  if (!firstOpen.ok && sessionId) {
-    const seated = await waitForMountedSession(ctx, sessionId, opts.seatTimeoutMs ?? 2500)
-    if (seated) firstOpen = openCanvasTab(service, tabSeed, scope)
-  }
-  if (!firstOpen.ok) {
-    console.warn('[omnimux-workflow] canvas tab open refused', firstOpen.error)
-    return false
-  }
-  // ② 会话已在目标会话前台时的收尾（会话未对齐时由下面的异步步骤补上）。
   const commit = () => {
-    // 穿透单例：画布 tab 是 single:true，已打开时重复 openTab 只聚焦、
-    // 不会写入新的 meta，必须用 updateTab 显式覆盖（meta 随布局持久化）。
     const nextMeta = {}
     if (focusGroupId) nextMeta.focusGroupId = focusGroupId
     if (scopedCanvasWorkspaceId) nextMeta.canvasWorkspaceId = scopedCanvasWorkspaceId
     if (scopedCanvasWorkspaceId && canvasSessionId) nextMeta.canvasSessionId = canvasSessionId
     if (pageId) nextMeta.pageId = pageId
-    if (Object.keys(nextMeta).length > 0 && typeof service.updateTab === 'function') {
-      service.updateTab(CANVAS_TAB_ID, { meta: nextMeta })
+    const win = resolveHostWindow()
+    const tabId = findCanvasTabId()
+    if (tabId && Object.keys(nextMeta).length > 0) {
+      win?.__omnimuxWorkbench?.updateTab?.(tabId, { meta: nextMeta })
     }
-
-    // Enter-Conversation Intent：从一级库（gui + conversationCollapsed）新建/打开项目时，
-    // 必须显式解除中间会话栏折叠并切到 split，否则 conversation-collapse.css 会把
-    // centerCol 藏成黑屏占位，且 applyProjectCanvasRatio 因 getFocus()==='gui' 直接跳过。
-    // 与 omnimux-inspiration #552 revealConversationColumn 对齐。
-    const workbench = typeof globalThis.window !== 'undefined' ? globalThis.window.__omnimuxWorkbench : undefined
+    expandIfCollapsed(sidebarRight)
+    const workbench = win?.__omnimuxWorkbench
     if (workbench) {
       try { workbench.setConversationCollapsed?.(false, { sessionId }) } catch { /* ignore */ }
       try { workbench.setFocus?.('split') } catch { /* ignore */ }
     }
-
-    // force：新建项目会话尚无人手拖拽记录，必须写入 15:85；此前 focus 已切 split，
-    // 不会再被 gui/chat 守卫挡回。
-    applyProjectCanvasRatio(service, sessionId, null, {}, true)
   }
 
-  const foregroundSessionId = typeof service.getSnapshot === 'function' ? service.getSnapshot()?.sessionId : undefined
-  if (!sessionId || foregroundSessionId === sessionId) {
+  const openAndCommit = async () => {
+    let attempt = openCanvasTab(sidebarRight, CANVAS_TAB_ID, params)
+    if (!attempt.ok && sessionId) {
+      const msg = attempt.error instanceof Error ? attempt.error.message : String(attempt.error ?? '')
+      if (/no session surface is mounted/i.test(msg)) {
+        const seatTimeoutMs = opts.seatTimeoutMs ?? 2500
+        let seated = false
+        if (mountedSessionOf({ sidebarRight }).sessionId === sessionId) {
+          if (seatTimeoutMs > 0) {
+            await waitMs(Math.min(50, seatTimeoutMs))
+            seated = true
+          }
+        } else {
+          seated = await waitForMountedSession({ sidebarRight }, sessionId, seatTimeoutMs)
+        }
+        if (seated) attempt = openCanvasTab(sidebarRight, CANVAS_TAB_ID, params)
+      }
+    }
+    if (!attempt.ok) {
+      console.warn('[omnimux-workflow] canvas tab open refused', attempt.error)
+      return false
+    }
     commit()
     return true
   }
 
-  // ③ 主区切换还没落到右侧栏快照：保留已打开的目标会话 tab，后台等会话切到前台，
-  // 再补一次带 scope 的 openTab（让右栏按 targeted open 自动展开）+ meta/广播/布局。
-  // 超时或失败时 tab 已带 scope 与 meta.canvasSessionId 绑定目标会话，不向当前会话
-  // 写 meta，也不重开到别的会话；改为挂一次快照监听，等目标会话真正成为前台再补
-  // openTab + commit，保证「点了 B，画布最终一定是 B」。
-  const alignmentTimeoutMs = opts.alignmentTimeoutMs ?? opts.timeoutMs ?? 4000
-  const commitAfterAlignment = () => {
-    const retried = openCanvasTab(service, tabSeed, scope)
-    if (!retried.ok) console.warn('[omnimux-workflow] canvas tab re-open refused', retried.error)
-    commit()
+  const { mounted, sessionId: foregroundSessionId } = mountedSessionOf({ sidebarRight })
+  if (!sessionId || !mounted || foregroundSessionId === sessionId) {
+    return openAndCommit()
   }
-  void waitForSidebarSession(service, sessionId, alignmentTimeoutMs)
-    .then((aligned) => {
-      if (aligned) {
-        commitAfterAlignment()
-        return
-      }
-      watchCanvasForegroundAlignment(service, sessionId, commitAfterAlignment)
-    })
-    .catch((error) => {
-      console.warn('[omnimux-workflow] canvas tab session alignment failed', error)
-      watchCanvasForegroundAlignment(service, sessionId, commitAfterAlignment)
-    })
-  return true
+
+  // Native sidebarRight.openTab always acts on the currently mounted session; wait for alignment first.
+  const alignmentTimeoutMs = opts.alignmentTimeoutMs ?? opts.timeoutMs ?? 2500
+  const aligned = await waitForMountedSession({ sidebarRight }, sessionId, alignmentTimeoutMs)
+  if (aligned) {
+    return openAndCommit()
+  }
+  return watchCanvasForegroundAlignment(sidebarRight, sessionId, () => {
+    const retried = openCanvasTab(sidebarRight, CANVAS_TAB_ID, params)
+    if (!retried.ok) {
+      console.warn('[omnimux-workflow] canvas tab re-open refused', retried.error)
+      return
+    }
+    commit()
+  })
 }
 
 /**

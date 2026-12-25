@@ -1,5 +1,5 @@
 /**
- * better-sidebar canvas tab: the workspace-scoped canvas projection.
+ * Native right-sidebar canvas tab: the workspace-scoped canvas projection.
  *
  * The tab no longer owns a canvas target. WorkspaceContextStore derives the
  * target from the active session's workspace + project + active page; this
@@ -13,7 +13,7 @@ import { CanvasBridge, CanvasLoadingState } from '../CanvasBridge.jsx'
 import { injectWorkflowStyles } from '../styles.js'
 import { NewLocalProjectDialog } from './NewLocalProjectDialog.jsx'
 import { runNewProject } from './newProject.js'
-import { applyProjectCanvasRatio, CANVAS_TAB_ID, getBetterSidebar } from './projectCanvas.js'
+import { applyProjectCanvasRatio, CANVAS_TAB_ID } from './projectCanvas.js'
 import { resolveWorkspaceContextPage, useWorkspaceContext } from './workspace-context.js'
 import { sameClipBinding } from '../../shared/clip/clipEvents.ts'
 import { claimCanvasClipNavigation, readCanvasClipNavigation, visibleClipBinding } from './canvasClipNavigation.js'
@@ -34,17 +34,17 @@ function safeGetService(target, prop) {
 
 /**
  * @param {{
- *   ctx: { locale?: { subscribe: Function, getLocale: Function }, betterSidebar?: object },
+ *   ctx: { locale?: { subscribe: Function, getLocale: Function } },
  *   t: (key: string) => string,
  *   visible: boolean,
- *   store?: { reduce?: Function, getSnapshot?: Function, getPrefs?: Function },
  *   scope?: { sessionId?: string, pageId?: string },
  *   tab?: { id?: string, meta?: { focusGroupId?: unknown, pageId?: unknown } },
  *   sessions?: object,
  *   workspaces?: object,
  *   layout?: object,
- *   betterSidebar?: object,
  *   getSessionNavigation?: () => ({ openSession?: (id: string) => void } | undefined),
+ *   getSidebarRight?: () => object | undefined,
+ *   getSidebarRightTabs?: () => object | undefined,
  *   workspaceContext?: object,
  * }} props
  */
@@ -58,8 +58,9 @@ export function CanvasTab({
   sessions: propSessions,
   workspaces: propWorkspaces,
   layout: propLayout,
-  betterSidebar: propBetterSidebar,
   getSessionNavigation,
+  getSidebarRight,
+  getSidebarRightTabs,
   workspaceContext,
   clipMediaReturn,
   presence,
@@ -115,12 +116,20 @@ export function CanvasTab({
     }
     if (!requestedWorkspaceId || requestedWorkspaceId !== targetWorkspaceId || !sessionId || !tabId) return
     const binding = { workspaceId: requestedWorkspaceId, nodeId: requestedNodeId, projectId: requestedProjectId }
-    const sidebar = propBetterSidebar || getBetterSidebar(ctx)
-    if (!claimCanvasClipNavigation({ sidebar, sessionId, tabId, binding, pageId: resolvedPageId })) return
+    const workbench = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
+    if (!claimCanvasClipNavigation({
+      sessionId,
+      tabId,
+      binding,
+      pageId: resolvedPageId,
+      currentMeta: tab?.meta,
+      sidebarRight: getSidebarRight?.(),
+      workbench,
+    })) return
     if (!sameClipBinding(visibleClipBinding(hostRef.current), binding)) {
       setClipNavigation({ ...binding, sessionId })
     }
-  }, [visible, sessionId, tabId, requestedWorkspaceId, requestedNodeId, requestedProjectId, resolvedPageId, targetWorkspaceId, propBetterSidebar, ctx])
+  }, [visible, sessionId, tabId, requestedWorkspaceId, requestedNodeId, requestedProjectId, resolvedPageId, targetWorkspaceId, getSidebarRight, tab?.meta])
   const handleClipNavigation = useCallback(operation => {
     setClipNavigation(current => current === operation ? null : current)
   }, [])
@@ -133,13 +142,6 @@ export function CanvasTab({
   }, [visible, isUnprojected, autoPromptedSession, sessionId])
 
   const focusGroupId = typeof tab?.meta?.focusGroupId === 'string' ? tab.meta.focusGroupId : undefined
-
-  useEffect(() => {
-    const api = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
-    if (!api || typeof api.attachStore !== 'function' || !store) return undefined
-    api.attachStore(store)
-    return () => { api.detachStore?.(store) }
-  }, [store])
 
   // Contribute session-bound canvas workspaceId into the UI Context Envelope.
   useEffect(() => {
@@ -174,8 +176,7 @@ export function CanvasTab({
       if (typeof document !== 'undefined' && (document.body?.hasAttribute('data-dsh-sidebar-dragging') || document.querySelector?.('[data-dragging]'))) {
         return
       }
-      const activeSidebar = propBetterSidebar || getBetterSidebar(ctx)
-      const result = applyProjectCanvasRatio(activeSidebar, sessionId, store, {}, force)
+      const result = applyProjectCanvasRatio(null, sessionId, store, {}, force)
       if (result === undefined && attempts < 80) {
         attempts += 1
         timer = window.setTimeout(() => tick(force), 50)
@@ -217,7 +218,7 @@ export function CanvasTab({
       sidebarObserver?.disconnect?.()
       if (typeof window !== 'undefined') window.removeEventListener('resize', onResize)
     }
-  }, [visible, sessionId, store, ctx, propBetterSidebar])
+  }, [visible, sessionId, store])
 
   const onClose = useCallback(() => {}, [])
 
@@ -295,15 +296,15 @@ export function CanvasTab({
               const effectiveLayout = propLayout
                 || safeGetService(ctx, 'layout')
                 || (typeof window !== 'undefined' ? window.__omnimuxWorkflow?.layout : undefined)
-              const effectiveSidebar = propBetterSidebar || getBetterSidebar(ctx)
               const res = await runNewProject(
                 {
                   sessions: effectiveSessions,
                   workspaces: effectiveWorkspaces,
                   layout: effectiveLayout,
-                  betterSidebar: effectiveSidebar,
                   cordis: ctx,
                   getSessionNavigation,
+                  getSidebarRight,
+                  getSidebarRightTabs,
                   t,
                 },
                 payload,

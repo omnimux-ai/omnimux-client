@@ -112,6 +112,7 @@
     }
   },
   "devDependencies": {
+    "@omnimux/client-shared": "file:../../packages/client-shared",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "@deepseek-ai/cordis": "4.2.1",

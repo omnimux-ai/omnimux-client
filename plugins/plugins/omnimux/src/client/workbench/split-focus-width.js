@@ -7,6 +7,7 @@
 import { setConversationCollapsed } from '../conversation-collapse.js'
 import {
   activeTabId,
+  currentSessionId,
   getAttachedStore,
   getWorkbenchSidebarRight,
   hostDocument,
@@ -142,8 +143,10 @@ export function setWorkbenchFocus(mode, store = getAttachedStore(), env = {}, ta
   const persistUserIntent = opts.persistUserIntent !== false
   const snapshot = liveSnapshot(store)
   const state = snapshot?.state
-  const sessionId = snapshot?.sessionId
-  const prevTabId = activeTabId(state)
+  const nativeSidebarRight = getWorkbenchSidebarRight()
+  const sessionId = snapshot?.sessionId || currentSessionId()
+  const activeNative = nativeSidebarRight?.active?.()
+  const prevTabId = activeTabId(state) || activeNative?.kind || activeNative?.id
   const prevRecord = focusRecordForTab(sessionId, prevTabId)
   persistClampedSplitWidth({ state, record: prevRecord, sessionId, tabId: prevTabId, env })
 
@@ -154,7 +157,6 @@ export function setWorkbenchFocus(mode, store = getAttachedStore(), env = {}, ta
   if (!store || typeof store.reduce !== 'function') {
     let changed = false
     const doc = env?.doc || hostDocument()
-    const nativeSidebarRight = getWorkbenchSidebarRight()
     if (mode === WORKBENCH_FOCUS.chat && opts.collapseNativeRightbar !== false) {
       const exited = (isHostRightSidebarFullscreen(doc) || nativeSidebarRight?.isFullscreen?.())
         ? exitHostRightSidebarFullscreen(doc, { allowFallback: false, sidebarRight: nativeSidebarRight })

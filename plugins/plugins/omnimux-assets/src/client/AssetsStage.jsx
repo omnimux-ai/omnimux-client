@@ -631,16 +631,15 @@ function CloudSaveToast(props) {
 }
 
 /**
- * Creative asset library workbench tab component mounted in dsh-better-sidebar.
+ * Creative asset library workbench tab component mounted in native ui-sidebar-right.
  * @param {{
  *   t: (key: string) => string,
  *   stage?: { getSnapshot: () => boolean, subscribe: Function, set: Function },
- *   store?: { reduce?: Function, getSnapshot?: Function },
  *   visible?: boolean,
  * }} props
  */
 export function AssetsStage(props) {
-  const { t, productT = t, stage, store, visible = true, tab } = props
+  const { t, productT = t, stage, visible = true, tab } = props
   const [previewTarget, setPreviewTarget] = useState(null)
   const [detailModalOpen, setDetailModalOpen] = useState(false)
   const [batchRecipeAsset, setBatchRecipeAsset] = useState(null)
@@ -673,13 +672,6 @@ export function AssetsStage(props) {
     return () => { window.clearTimeout(timer) }
   }, [visible])
   const everOpened = true
-
-  useEffect(() => {
-    const api = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
-    if (!api || typeof api.attachStore !== 'function' || !store) return undefined
-    api.attachStore(store)
-    return () => { api.detachStore?.(store) }
-  }, [store])
 
   const emptyProps = computeEmptyState(feed.filterType, feed.query, t)
   /**

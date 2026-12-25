@@ -135,15 +135,36 @@ function registerClip(React, ReactDOM, createRoot, jsx, isPropValid, primitives,
       slots: {
         inject: (_seat, register) => register(),
         register: (options, Component) => {
-          createRoot(document.getElementById('overlay')).render(React.createElement(Component, options.inject()));
+          if (options.name === 'sidebar.right.pane.tab' && options.key === 'omnimux-tab:omnimux-clip:studio') {
+            const root = createRoot(studio);
+            renderStudio = (visible, tab) => {
+              const useTabInfo = () => ({
+                tab: {
+                  id: tab.id,
+                  kind: 'omnimux-clip:studio',
+                  title: tab.title,
+                  visible,
+                  navigation: { revision: 0, params: { meta: tab.meta } },
+                  signal: new AbortController().signal,
+                  actions: { close() {} },
+                },
+              });
+              root.render(React.createElement(Component, { key: tab.id, sessionId: fixture.sessionId, useTabInfo }));
+            };
+            return () => root.unmount();
+          }
+          if (options.name === 'shell.overlay') {
+            createRoot(document.getElementById('overlay')).render(React.createElement(Component, options.inject()));
+          }
+          return () => {};
         },
       },
       inject: (services, register) => {
-        if (!services.includes('betterSidebar')) return;
-        register({ betterSidebar: { registerTab({ component }) {
-          const root = createRoot(studio);
-          renderStudio = (visible, tab) => root.render(React.createElement(component, { key: tab.id, visible, tab, sessionId: fixture.sessionId }));
-        } } });
+        if (!services.includes('sidebarRightTabs')) return;
+        register({
+          sidebarRight: { mounted: { getSnapshot: () => fixture.sessionId, subscribe: () => () => {} } },
+          sidebarRightTabs: { register: () => () => {} },
+        });
       },
     });
   } };

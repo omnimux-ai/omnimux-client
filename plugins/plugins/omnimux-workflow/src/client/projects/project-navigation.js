@@ -95,9 +95,9 @@ export function createProjectNavigation({
   sessions,
   workspaces,
   layout,
-  betterSidebar,
   getSessionNavigation,
   getSidebarRight,
+  getSidebarRightTabs,
   t,
   presence,
   activateCanvas = activateProjectCanvas,
@@ -162,7 +162,7 @@ export function createProjectNavigation({
     const picked = await pickSession(resolved.workspace)
     if (!picked.ok) return { ok: false, error: picked.error }
     const opened = await activateCanvas(
-      { layout, betterSidebar, t, sessions, getSessionNavigation, getSidebarRight },
+      { layout, t, sessions, getSessionNavigation, getSidebarRight, getSidebarRightTabs },
       {
         sessionId: picked.sessionId,
         cwd: resolved.workspace.path,
@@ -194,9 +194,8 @@ export function createProjectNavigation({
     const picked = await pickSession(resolved.workspace)
     if (!picked.ok) return { ok: false, error: picked.error }
     const focused = focusSessionForCanvas(
-      { sessions, getSessionNavigation },
+      { sessions, getSessionNavigation, getSidebarRight },
       picked.sessionId,
-      betterSidebar,
     )
     if (!focused) return { ok: false, error: 'session-navigation-unavailable' }
     return { ok: true, sessionId: picked.sessionId, workspace: resolved.workspace }

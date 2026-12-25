@@ -254,3 +254,34 @@ test('registerNativeWorkbenchTab registers exact kind, omnimux-tab implId, body/
     globalThis.window = prevWin
   }
 })
+
+test('registerNativeWorkbenchTab registers and disposes dedupeKey on __omnimuxWorkbench', () => {
+  const prevWin = globalThis.window
+  const dedupeMap = new Map()
+  globalThis.window = {
+    __omnimuxWorkbench: {
+      registerTabDedupeKey(kind, fn) {
+        dedupeMap.set(kind, fn)
+        return () => { if (dedupeMap.get(kind) === fn) dedupeMap.delete(kind) }
+      },
+    },
+  }
+  try {
+    const { ctx, types } = createMockCtx({ active: 'zh' })
+    const dedupeKey = (tab) => (tab?.meta?.clip?.projectId ? `clip:${tab.meta.clip.projectId}` : undefined)
+    const dispose = registerNativeWorkbenchTab(ctx, {
+      id: 'omnimux-clip:studio',
+      title: '视频剪辑',
+      multiple: true,
+      dedupeKey,
+      component: () => null,
+    })
+    assert.equal(types[0].multiple, true)
+    assert.equal(dedupeMap.get('omnimux-clip:studio'), dedupeKey)
+    dispose()
+    dispose()
+    assert.equal(dedupeMap.has('omnimux-clip:studio'), false)
+  } finally {
+    globalThis.window = prevWin
+  }
+})

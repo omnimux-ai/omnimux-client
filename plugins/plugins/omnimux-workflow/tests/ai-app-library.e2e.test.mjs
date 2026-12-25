@@ -71,7 +71,7 @@ exports.runNewProject = async () => ({ ok: true })
 const ENTRY_SOURCE = `
 export { ProjectLibraryPage, WORKFLOW_LIBRARY_TAB_ID } from './ProjectLibraryPage.jsx'
 export { AppTab, readCachedManifest } from './AppTab.jsx'
-export { openAppTab, closeAppTab, APP_TAB_ID } from './projectCanvas.js'
+export { bindNativeSidebar, openAppTab, closeAppTab, APP_TAB_ID } from './projectCanvas.js'
 export { resetOpenAppTabs, openAppTabIdFor, appIdOfOpenAppTab } from './appLibrary.js'
 `
 
@@ -116,21 +116,58 @@ async function loadPage() {
   return pageModule
 }
 
-/** 侧栏服务桩：记录 openTab / closeTab / updateTab，并可回答 getTab / getSnapshot。 */
+/** 原生右侧栏服务桩：记录 openTab / close / updateTab（overlay）。 */
 function makeSidebar() {
   const opened = []
   const closed = []
   const updated = []
+  const openTabsList = []
+  const overlays = new Map()
+  let nextSeq = 1
+  const sidebarRight = {
+    mounted: { getSnapshot: () => 'sess-1', subscribe: () => () => {} },
+    openTabs: { getSnapshot: () => [...openTabsList], subscribe: () => () => {} },
+    active: () => {
+      const last = openTabsList.at(-1)
+      return last ? { id: last.tabId, kind: last.kind } : undefined
+    },
+    isExpanded: () => true,
+    openTab: (kind, opts) => {
+      const params = opts?.params || {}
+      const tabId = `native-tab-${nextSeq++}`
+      openTabsList.push({ sessionId: 'sess-1', tabId, kind })
+      if (params.meta) overlays.set(tabId, { meta: { ...params.meta }, title: params.title })
+      opened.push({ kind, tabId, seed: { type: kind, ...params }, scope: params.scope })
+    },
+    close: (id) => {
+      closed.push(id)
+      const idx = openTabsList.findIndex((row) => row.tabId === id)
+      if (idx >= 0) openTabsList.splice(idx, 1)
+    },
+    focus: () => {},
+  }
+  const sidebarRightTabs = { get: (id) => ({ id: `omnimux-tab:${id}`, kind: id }) }
   return {
     opened,
     closed,
     updated,
-    getTab: (id) => ({ id }),
-    // 形状对齐实测的侧栏快照：{ sessionId, state, prefs }
-    getSnapshot: () => ({ sessionId: 'sess-1', state: { splits: { kind: 'leaf', tabs: [] }, bottomSplits: { kind: 'leaf', tabs: [] } }, prefs: {} }),
-    openTab: (seed, scope) => opened.push({ seed, scope }),
-    updateTab: (id, patch) => updated.push({ id, patch }),
-    closeTab: (id) => closed.push(id),
+    openTabsList,
+    overlays,
+    sidebarRight,
+    sidebarRightTabs,
+    workbench: {
+      updateTab: (id, patch) => {
+        updated.push({ id, patch })
+        const prev = overlays.get(id) || {}
+        overlays.set(id, {
+          ...prev,
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.meta ? { meta: { ...(prev.meta || {}), ...patch.meta } } : {}),
+        })
+        return true
+      },
+      getTabOverlay: (id) => overlays.get(id),
+    },
   }
 }
 
@@ -179,7 +216,7 @@ function createDomEnv(sidebar, fetchImpl = null) {
     }
     return { ok: true, status: 200, async json() { return {} } }
   }))
-  if (sidebar) dom.window.__omnimuxBetterSidebar = sidebar
+  if (sidebar?.workbench) dom.window.__omnimuxWorkbench = sidebar.workbench
   return {
     dom,
     fetchCalls: recordedFetches,
@@ -232,7 +269,8 @@ async function mountPage({ sidebar, fetchImpl = null, t = (key) => zh[key] || ke
         },
       },
       layout: { closeDetails() {} },
-      betterSidebar: sidebar,
+      getSidebarRight: () => sidebar?.sidebarRight,
+      getSidebarRightTabs: () => sidebar?.sidebarRightTabs,
     }))
   })
   await act(async () => { await Promise.resolve() })
@@ -262,10 +300,12 @@ async function mountAppTab({ sidebar, tab, seed, fetchImpl = null, t = (key) => 
   const root = reactDomClient.createRoot(env.container)
   await act(async () => {
     root.render(React.createElement(AppTab, {
-      ctx: { t, betterSidebar: sidebar },
+      ctx: { t },
       t,
       store: null,
       scope: { sessionId: 'sess-1' },
+      getSidebarRight: () => sidebar?.sidebarRight,
+      getSidebarRightTabs: () => sidebar?.sidebarRightTabs,
       tab,
       visible: true,
       expanded: [],
@@ -283,10 +323,12 @@ async function mountAppTab({ sidebar, tab, seed, fetchImpl = null, t = (key) => 
     /** 重挂载成新的导航参数：宿主对同一 kind 只保留一个标签页，换应用就是这样重建记录的。 */
     rerender(nextTab) {
       root.render(React.createElement(AppTab, {
-        ctx: { t, betterSidebar: sidebar },
+        ctx: { t },
         t,
         store: null,
         scope: { sessionId: 'sess-1' },
+        getSidebarRight: () => sidebar?.sidebarRight,
+        getSidebarRightTabs: () => sidebar?.sidebarRightTabs,
         tab: { ...tab, ...nextTab },
         visible: true,
         expanded: [],
@@ -385,15 +427,15 @@ test('旅程 1→7：一次会话走完分类切换、空态、网格、过滤�
     await typeSearch(page.act, page.container, '')
     assert.equal(cardEls(page.container).length, 2, '清空搜索后恢复全部结果')
 
-    // ── 旅程 3：点卡片 → 右侧栏打开应用标签页（id 契约 app_<appId>，标题为应用名）
+    // ── 旅程 3：点卡片 → 右侧栏打开应用标签页（原生 APP_TAB_ID + meta.appId，标题为应用名）
     cards = cardEls(page.container)
     const openedCardName = cardName(cards[0])
     await page.act(async () => cards[0].click())
-    const appOpen = sidebar.opened.find((entry) => String(entry.seed.id).startsWith(APP_TAB_ID_PREFIX))
+    const appOpen = sidebar.opened.find((entry) => entry.kind === APP_TAB_ID)
     assert.ok(appOpen, '点卡片必须调用侧栏 openTab')
-    assert.equal(appOpen.seed.id, `${APP_TAB_ID_PREFIX}app_demo_image_002`, '插件自有面板布局仍按 app_<appId> 约定开标签页')
+    assert.equal(appOpen.seed.type, APP_TAB_ID, '使用原生 APP_TAB_ID')
     assert.equal(appOpen.seed.title, openedCardName, '标签页标题必须是应用名')
-    assert.deepEqual(appOpen.seed.meta, { appId: 'app_demo_image_002' }, '应用身份必须同时走宿主唯一转发的 meta.appId')
+    assert.deepEqual(appOpen.seed.meta, { appId: 'app_demo_image_002' }, '应用身份必须走宿主转发的 meta.appId')
 
     // ── 旅程 4：卡片「⋯」→ 菜单含「编辑」「删除」
     await page.act(async () => moreButton(page.container, 0).click())
@@ -426,7 +468,7 @@ test('旅程 1→7：一次会话走完分类切换、空态、网格、过滤�
     assert.equal(cardEls(page.container).length, 1, '确认后卡片从列表消失')
     assert.deepEqual(cardEls(page.container).map(cardName), ['爆款复刻助手'])
     assert.deepEqual(Object.keys(JSON.parse(globalThis.window.localStorage.getItem(APP_MANIFESTS_STORAGE_KEY))), ['app_demo_video_001'])
-    assert.deepEqual(sidebar.closed, [`${APP_TAB_ID_PREFIX}app_demo_image_002`], '确认后按 app_<appId> 关闭该应用标签页')
+    assert.deepEqual(sidebar.closed, [appOpen.tabId], '确认后按真实原生 tabId 关闭该应用标签页')
     assert.equal(page.container.querySelectorAll('.omnimux-workflow-library-error').length, 0, '成功路径不得报错')
 
     // ── 旅程 6：编辑 → 打开所属项目画布，并把发布时的工作流组写进 tab meta
@@ -434,9 +476,13 @@ test('旅程 1→7：一次会话走完分类切换、空态、网格、过滤�
     await page.act(async () => menuItemEls()[0].click())
     // 「编辑」要等建会话 + 画布 tab 注册的异步链落地
     await page.act(async () => { await new Promise((done) => setTimeout(done, 50)) })
-    const canvasOpen = sidebar.opened.find((entry) => entry.seed.id === 'omnimux-workflow:canvas')
+    const canvasOpen = sidebar.opened.find((entry) => entry.kind === 'omnimux-workflow:canvas')
     assert.ok(canvasOpen, '「编辑」必须打开创作画布标签页')
-    assert.deepEqual(sidebar.updated, [{ id: 'omnimux-workflow:canvas', patch: { meta: { focusGroupId: 'group_demo_1' } } }], '必须把工作流组 id 写进画布 tab meta')
+    assert.deepEqual(
+      sidebar.updated.find((entry) => entry.id === canvasOpen.tabId),
+      { id: canvasOpen.tabId, patch: { meta: { focusGroupId: 'group_demo_1' } } },
+      '必须把工作流组 id 写进画布 tab overlay meta',
+    )
     assert.equal(cardEls(page.container).length, 1, '「编辑」不得改动列表')
   } finally {
     await page.teardown()
@@ -493,6 +539,7 @@ test('旅程 3b：原生 surface 下标签页按 tab.meta 认领应用，chip �
   const sidebar = makeSidebar()
   const mod = await loadPage()
   mod.resetOpenAppTabs()
+  const disposeBinding = mod.bindNativeSidebar({ sidebarRight: sidebar.sidebarRight, sidebarRightTabs: sidebar.sidebarRightTabs })
   const tab = await mountAppTab({
     sidebar,
     tab: nativeTab('app_demo_video_001'),
@@ -501,23 +548,24 @@ test('旅程 3b：原生 surface 下标签页按 tab.meta 认领应用，chip �
   try {
     assert.equal(tab.title(), '爆款复刻助手', '必须渲染 meta 指定的应用，而不是回落最新的「商品图生成器」')
     assert.equal(tab.badge(), zh['projects.appCategoryVideo'])
-    // 宿主记录表首次铸造时不通知订阅者：不主动 updateTab，chip 会一直停在兜底名。
     assert.deepEqual(
       sidebar.updated.at(-1),
       { id: 'tab6', patch: { title: '爆款复刻助手', meta: { appId: 'app_demo_video_001' } } },
-      '标签页必须用宿主文档化的 updateTab 把自己改名为应用名',
+      '标签页必须经 workbench.updateTab 把自己改名为应用名',
     )
     assert.equal(mod.appIdOfOpenAppTab('tab6'), 'app_demo_video_001', '必须把宿主生成的标签页 id 登记回来')
 
     // 删除该应用后的收尾：按宿主 id 关，而不是插件自己的 app_<appId> 约定。
+    sidebar.openTabsList.push({ sessionId: 'sess-1', tabId: 'tab6', kind: APP_TAB_ID })
     assert.equal(mod.closeAppTab('app_demo_video_001'), true)
     assert.deepEqual(sidebar.closed, ['tab6'], '必须按宿主生成的标签页 id 关闭')
     assert.equal(mod.openAppTabIdFor('app_demo_video_001'), '', '关闭后必须清掉登记，避免误关别的应用')
 
-    // 没登记过宿主 id 的旧布局：仍按 app_<appId> 约定关。
-    assert.equal(mod.closeAppTab('app_demo_image_002'), true)
-    assert.deepEqual(sidebar.closed, ['tab6', `${APP_TAB_ID_PREFIX}app_demo_image_002`])
+    // 未打开的应用不产生伪造 close 调用。
+    assert.equal(mod.closeAppTab('app_demo_image_002'), false)
+    assert.deepEqual(sidebar.closed, ['tab6'])
   } finally {
+    disposeBinding()
     await tab.teardown()
   }
 })
@@ -644,8 +692,8 @@ test('旅程 8：零死接口请求、showcase 封面端到端渲染与 AppTab �
     assert.equal(cards[1].querySelector('img')?.getAttribute('src'), 'https://files.example.test/ugc-poster.webp')
 
     await page.act(async () => cards[0].click())
-    const appOpen = sidebar.opened.find((entry) => String(entry.seed.id).startsWith(APP_TAB_ID_PREFIX))
-    assert.equal(appOpen?.seed?.id, `${APP_TAB_ID_PREFIX}app-creatify-3d-cute-vfx`)
+    const appOpen = sidebar.opened.find((entry) => entry.kind === APP_TAB_ID)
+    assert.equal(appOpen?.seed?.meta?.appId, 'app-creatify-3d-cute-vfx')
   } finally {
     await page.teardown()
   }

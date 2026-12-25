@@ -18,7 +18,7 @@ const TOKEN = /^[A-Za-z0-9_:-]{1,180}$/
 const bindingMatches = (left, right) => left?.workspaceId === right?.workspaceId
   && left?.nodeId === right?.nodeId && left?.projectId === right?.projectId
 
-export function createLiveChannel({ session, storage, native, execute, window, stage, getBetterSidebar, presence = agentPresenceStore }) {
+export function createLiveChannel({ session, storage, native, execute, window, stage, presence = agentPresenceStore }) {
   const pending = new Map()
   const inFlight = new Set()
   const handledQueuedOpens = new Set()
@@ -404,20 +404,22 @@ export function createLiveChannel({ session, storage, native, execute, window, s
       }
       deferredVisibleOpens.delete(requestId)
       rememberHandledQueuedOpen(requestId)
-      const sidebar = getBetterSidebar?.()
+      const wb = window.__omnimuxWorkbench
       if (clip.mode === 'standalone') {
         const tabId = `omnimux-clip:studio:${clip.projectId}`
         storage.rememberStudioProject?.(JSON.stringify([sessionId, tabId]), clip.projectId)
         storage.rememberQueuedStudioProject?.(sessionId, clip.projectId)
-        // dsh-better-sidebar ignores reveal:false for brand-new tabs on the mounted session.
-        if (!isActiveSession && typeof sidebar?.openTab === 'function') {
-          sidebar.openTab({
-            id: tabId,
-            type: STUDIO_TAB,
-            title: clip.title || 'Clip',
-            meta: { clip: { ...clip, requestId, sessionId } },
-            reveal: false,
-          }, { sessionId })
+        // Native sidebarRight.openTab always targets the mounted session; queue non-mounted opens until arrival.
+        if (!isActiveSession) {
+          wb?.queueBackgroundOpen?.({
+            sessionId,
+            kind: STUDIO_TAB,
+            dedupeKey: tabId,
+            params: {
+              title: clip.title || 'Clip',
+              meta: { clip: { ...clip, requestId, sessionId } },
+            },
+          })
         }
         return
       }
@@ -430,15 +432,15 @@ export function createLiveChannel({ session, storage, native, execute, window, s
           queued: true,
           ...(clip.title ? { nodeTitle: clip.title } : {}),
         })
-        if (typeof sidebar?.openTab === 'function') {
-          sidebar.openTab({
-            id: `${CANVAS_TAB}:${clip.workspaceId}`,
-            type: CANVAS_TAB,
+        wb?.queueBackgroundOpen?.({
+          sessionId,
+          kind: CANVAS_TAB,
+          dedupeKey: `${CANVAS_TAB}:${clip.workspaceId}`,
+          params: {
             title: clip.title || 'Canvas',
             meta: { workspaceId: clip.workspaceId },
-            reveal: false,
-          }, { sessionId })
-        }
+          },
+        })
       }
     } catch (error) {
       console.warn('[Clip] Could not queue the background project open.', error.code)
