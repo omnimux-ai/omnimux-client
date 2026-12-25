@@ -88,6 +88,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const taskInFlightRef = useRef(null)
   const skipBlurCommitRef = useRef(null)
   const extraDirsRef = useRef([])
+  const rejectTriggerRefs = useRef(new Map())
   extraDirsRef.current = Array.isArray(match?.bot?.extraDirs) ? match.bot.extraDirs : []
   const lastBotModelRef = useRef(match?.bot?.model)
   if (lastBotModelRef.current !== match?.bot?.model) {
@@ -357,6 +358,10 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           {t('allowOnce')}
         </Button>
         <Button
+          ref={el => {
+            if (el) rejectTriggerRefs.current.set(entry.id, el)
+            else rejectTriggerRefs.current.delete(entry.id)
+          }}
           size="xs"
           variant={isRejecting ? 'secondary' : 'outline'}
           aria-expanded={isRejecting}
@@ -371,7 +376,10 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           t={t}
           disabled={readOnly || entry.answerable === false}
           loading={taskBusyKey === `reject:${entry.id}`}
-          onCancel={() => setRejectingApprovalId(null)}
+          onCancel={() => {
+            setRejectingApprovalId(null)
+            rejectTriggerRefs.current.get(entry.id)?.focus?.()
+          }}
           onConfirm={reason => void runTaskAction(`reject:${entry.id}`, async () => {
             await botsClient.resolveApproval(entry.id, 'rejected', reason ? { reason } : undefined)
             if (mountedRef.current) setRejectingApprovalId(null)

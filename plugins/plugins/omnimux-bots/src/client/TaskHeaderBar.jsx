@@ -165,6 +165,14 @@ function TaskFollowUpRow({ t, taskId, draft, mode, readOnly, busyKey, onDraftCha
           value={draft}
           disabled={readOnly || sendBusy}
           onChange={event => onDraftChange(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)) {
+              event.preventDefault()
+              if (!readOnly && !sendBusy && busyKey === undefined && draft.trim()) {
+                onSend()
+              }
+            }
+          }}
         />
       </div>
       <Button
@@ -259,7 +267,12 @@ function useGestureHold(items, getId, active = true, scopeKey = '') {
     },
   }
 
-  return { holding, items: orderedItems, bind }
+  const releaseId = id => {
+    heldOrderRef.current = heldOrderRef.current.filter(itemId => itemId !== id)
+    heldMapRef.current.delete(id)
+  }
+
+  return { holding, items: orderedItems, bind, releaseId }
 }
 
 export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus, hooks, botsClient: botsClientProp, openSession }) {
@@ -747,10 +760,12 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
   const [openSteerTaskId, setOpenSteerTaskId] = useState(null)
   const [approvalIdx, setApprovalIdx] = useState(0)
   const [pausedIdx, setPausedIdx] = useState(0)
+  const [ageNow, setAgeNow] = useState(() => Date.now())
 
   const mountedRef = useRef(true)
   const pillRef = useRef(null)
   const dockPopoverRef = useRef(null)
+  const rejectTriggerRefs = useRef(new Map())
   const dockOpenedByClickRef = useRef(false)
   const hoverOpenTimerRef = useRef(null)
   const hoverCloseTimerRef = useRef(null)
@@ -870,6 +885,11 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
     const rafId = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
       ? window.requestAnimationFrame(updatePos)
       : null
+    let resizeObserver = null
+    if (typeof ResizeObserver === 'function' && dockPopoverRef.current) {
+      resizeObserver = new ResizeObserver(() => updatePos())
+      resizeObserver.observe(dockPopoverRef.current)
+    }
     const onKeyDown = event => {
       const doc = dockPopoverRef.current?.ownerDocument ?? document
       const active = doc?.activeElement
@@ -880,6 +900,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
         return
       }
       if (event.key !== 'Escape' || isImeComposing(event)) return
+      if (active?.closest?.('.omx-reject-editor')) return
       event.preventDefault()
       event.stopPropagation()
       const activeOutsideFocused = Boolean(
@@ -906,11 +927,30 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
     document.addEventListener('pointerdown', onPointerDown)
     return () => {
       if (rafId !== null && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(rafId)
+      resizeObserver?.disconnect?.()
       window.removeEventListener('resize', updatePos)
       document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('pointerdown', onPointerDown)
     }
   }, [dockOpen, hasWorkerDock])
+
+  useEffect(() => {
+    if (!dockOpen) return undefined
+    setAgeNow(Date.now())
+    const timer = setInterval(() => setAgeNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [dockOpen])
+
+  useEffect(() => {
+    if (!dockOpen || !hasWorkerDock) return undefined
+    const updatePos = () => setDockPos(computeDockPopoverPosition(pillRef.current, dockPopoverRef.current))
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      const rafId = window.requestAnimationFrame(updatePos)
+      return () => window.cancelAnimationFrame(rafId)
+    }
+    updatePos()
+    return undefined
+  }, [dockOpen, hasWorkerDock, openSteerTaskId, displayedTasks.length, displayedWorks.length, rejectingId, approvalIdx, pausedIdx])
 
   if (!match || !snapshot) return null
   if (!hasWorkerDock && paused.length === 0 && approvals.length === 0) return null
@@ -1087,7 +1127,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
             const draft = draftByTask[task.id] ?? ''
             const askKey = askStateLabelKey(task.askState)
             const canOpenTask = Boolean(task.sessionId && task.sessionId !== sessionId && openSession)
-            const ageText = formatRelativeAge(task.updatedAt ?? task.createdAt, t)
+            const ageText = formatRelativeAge(task.updatedAt ?? task.startedAt ?? task.createdAt, t, ageNow)
             const collapseFollowUp = displayedTasks.length > 1
             const followUpOpen = !collapseFollowUp || openSteerTaskId === task.id
             return <div key={task.id} className="omx-task-card omx-worker-row-compact">
@@ -1098,16 +1138,17 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
                     variant="ghost"
                     staticScale
                     className="omx-task-name"
+                    title={task.title}
                     onClick={() => {
                       clearHoverTimers()
                       setDockOpen(false)
                       openSession(task.sessionId)
                     }}
                   >
-                    {task.title}
+                    <span className="omx-task-name-text">{task.title}</span>
                   </Button>
                 ) : (
-                  <span className="omx-task-name">{task.title}</span>
+                  <span className="omx-task-name" title={task.title}>{task.title}</span>
                 )}
                 {ageText && <span className="omx-worker-age">{ageText}</span>}
                 <Badge size="sm" variant={taskStatusBadgeVariant(task.status)}>{t(taskStatusLabelKey(task.status))}</Badge>
@@ -1141,7 +1182,16 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
                   leadingIcon={<IconStopFillRegular size={11} />}
                   disabled={readOnly || busyKey !== undefined}
                   loading={busyKey === `stop:${task.id}`}
-                  onClick={() => void runGuarded(`stop:${task.id}`, () => botsClient.stopTask(task.id, {}))}
+                  onClick={() => {
+                    const callScopeKey = scopeKeyRef.current
+                    const callVersion = scopeVersionRef.current
+                    void runGuarded(`stop:${task.id}`, async () => {
+                      await botsClient.stopTask(task.id, {})
+                      if (scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+                        taskHold.releaseId(task.id)
+                      }
+                    })
+                  }}
                 >
                   {t('stopTask')}
                 </Button>}
@@ -1166,7 +1216,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
           {displayedWorks.map(work => {
             const askKey = askStateLabelKey(work.askState)
             const canOpenWork = Boolean(work.sessionId && work.sessionId !== sessionId && openSession)
-            const ageText = formatRelativeAge(work.updatedAt ?? work.createdAt, t)
+            const ageText = formatRelativeAge(work.updatedAt ?? work.startedAt ?? work.createdAt, t, ageNow)
             return <div key={work.workId} className="omx-work-card omx-worker-row-compact">
               <div className="omx-task-meta omx-worker-row-top">
                 {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
@@ -1195,7 +1245,16 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
                   variant="outline"
                   disabled={readOnly || busyKey !== undefined}
                   loading={busyKey === `cancel:${work.workId}`}
-                  onClick={() => void runGuarded(`cancel:${work.workId}`, () => botsClient.cancelWork(work.workId, {}))}
+                  onClick={() => {
+                    const callScopeKey = scopeKeyRef.current
+                    const callVersion = scopeVersionRef.current
+                    void runGuarded(`cancel:${work.workId}`, async () => {
+                      await botsClient.cancelWork(work.workId, {})
+                      if (scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+                        workHold.releaseId(work.workId)
+                      }
+                    })
+                  }}
                 >
                   {t('cancelWork')}
                 </Button>}
@@ -1254,6 +1313,10 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
             {t('allowOnce')}
           </Button>
           <Button
+            ref={el => {
+              if (el) rejectTriggerRefs.current.set(entry.id, el)
+              else rejectTriggerRefs.current.delete(entry.id)
+            }}
             size="xs"
             variant={isRejecting ? 'secondary' : 'outline'}
             aria-expanded={isRejecting}
@@ -1268,7 +1331,10 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
             t={t}
             disabled={readOnly || entry.answerable === false}
             loading={busyKey === `reject:${entry.id}`}
-            onCancel={() => setRejectingId(null)}
+            onCancel={() => {
+              setRejectingId(null)
+              rejectTriggerRefs.current.get(entry.id)?.focus?.()
+            }}
             onConfirm={reason => void runGuarded(`reject:${entry.id}`, async () => {
               await botsClient.resolveApproval(entry.id, 'rejected', reason ? { reason } : undefined)
               if (mountedRef.current) setRejectingId(null)

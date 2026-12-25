@@ -118,6 +118,10 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 `#1202` 第二阶段优化 `GroupChatView`、`GroupReplyPicker`、`MentionInput`、`RoomMentionTrigger` 与 `TaskActionDock`：群聊头收敛为单行并由可点击叠放头像簇弹层替代全宽成员条（保留 `--dsh-frame-leading-clearance` 仅作用于 `.omx-room-header-top` 与窄屏目标胶囊截断）；群审批停靠至输入区上方 `GroupApprovalDock`（`conversation.input.dock` order 15，待审批多项时提供 `1 / N` 单焦点切换，`roomPaused` 恢复卡保持全量可见）；新增输入区 `GroupReplyPicker`（`conversation.input.left` order 18）与按 `sessionId` 隔离的 `回复` 插入桥接；消息流支持 3 分钟内同作者聚合、消息级 `回复`/`复制` 操作、底部行内发言停止条与浮动 `回到最新` 按钮；`TaskActionDock` 增加手势悬停/聚焦排序冻结、相对时长、`>1` 活跃任务默认折叠 `插话` 行、待审批与暂停工单 `1 / N` 切换与无急项静默幽灵态胶囊，不改变 29 项工具清单与数据库 Schema。详见 [群聊交互升级规格](../../../specs/bots-ui-chat-interaction.spec.md)。
 
+## Wave A 硬缺陷修复与设计系统底座收敛
+
+`#1217` 第一阶段修复已核实的 P0 运行时与视觉退化：将 `.omx-task-error` 切换为 `DESIGN.md` v3.0 柔和错误色阶（修复暗色模式对比度不达标），抬高 `.omx-mem-move-menu` / `.omx-perm-menu` 层级至 `<Drawer>` 之上，统一 L2 浮层 `16px` 圆角、`>= 12px` 字号底线、单底线吸顶头部、`corner-shape: round` 使用边界与 `prefers-reduced-motion`；修复 Worker Dock `startedAt` 时长回退、长标题截断、回车追发、停止后即时释放手势冻结与 `ApprovalRejectEditor` `Escape` 回焦；修复 `GroupReplyPicker` 管理员模式拆分、进群默认滚底、原生宿主单一停止按钮、工具卡真实报错展示与防错链、`PermissionPicker` 32px 对齐与 `aria-controls`/`aria-current`、以及弹窗常驻内联错误和 `TaskReportModal` 跨状态保持与复制/重试。详见 [Wave A 规格](../../../specs/bots-ui-wave-a.spec.md)。
+
 ## 验证
 
 ```sh

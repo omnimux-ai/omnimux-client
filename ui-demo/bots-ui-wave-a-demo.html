@@ -1,0 +1,826 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>omnimux-bots Wave A UI 与交互缺陷修复演示</title>
+<style>
+  :root,
+  [data-theme="light"] {
+    --bg-base: #ffffff;
+    --card-fill: #fafafa;
+    --module-platform: #f5f6f7;
+    --bg-layer-1: #ffffff;
+    --bg-layer-2: #ffffff;
+    --menu-bg: #f8f9fa;
+    --label-primary: #0f1115;
+    --label-secondary: #4e545f;
+    --label-tertiary: #606772;
+    --border-l1: rgba(0, 0, 0, 0.06);
+    --border-l2: rgba(0, 0, 0, 0.11);
+    --border-l3: rgba(0, 0, 0, 0.16);
+    --accent-solid: #4f46e5;
+    --accent-on-solid: #ffffff;
+    --accent-container: rgba(79, 70, 229, 0.11);
+    --accent-on-container: #4338ca;
+    --error-primary: #c93333;
+    --error-secondary-old: #f25a5a;
+    --error-tonal-bg: rgba(201, 51, 51, 0.08);
+    --warn-primary: #d97706;
+    --warn-label: #9a5400;
+    --warn-bg: rgba(217, 119, 6, 0.10);
+    --success-primary: #047857;
+    --success-bg: rgba(4, 120, 87, 0.10);
+    --shadow-popover: 0 12px 32px rgba(15, 17, 21, 0.12), 0 2px 6px rgba(15, 17, 21, 0.06);
+    --radius-xs: 4px;
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --radius-panel: 28px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --font-mono: "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei";
+  }
+
+  [data-theme="dark"] {
+    --bg-base: #151517;
+    --card-fill: #212123;
+    --module-platform: #353638;
+    --bg-layer-1: #232324;
+    --bg-layer-2: #2c2c2e;
+    --menu-bg: #303136;
+    --label-primary: #f9fafb;
+    --label-secondary: #cfd3d6;
+    --label-tertiary: #adb2b8;
+    --border-l1: rgba(255, 255, 255, 0.07);
+    --border-l2: rgba(255, 255, 255, 0.14);
+    --border-l3: rgba(255, 255, 255, 0.22);
+    --accent-solid: #b0b2ff;
+    --accent-on-solid: #0b0d12;
+    --accent-container: rgba(176, 178, 255, 0.17);
+    --accent-on-container: #ceceff;
+    --error-primary: #ff8080;
+    --error-secondary-old: #f25a5a;
+    --error-tonal-bg: rgba(242, 90, 90, 0.16);
+    --warn-primary: #fbbf24;
+    --warn-label: #fcd34d;
+    --warn-bg: rgba(251, 191, 36, 0.14);
+    --success-primary: #6ee7b7;
+    --success-bg: rgba(110, 231, 183, 0.14);
+    --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg-base);
+    color: var(--label-primary);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 20px 20px 48px;
+    display: grid;
+    gap: 20px;
+  }
+
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border-l1);
+  }
+
+  .topbar h1 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+  }
+
+  .topbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .btn {
+    appearance: none;
+    border: 1px solid var(--border-l2);
+    background: var(--module-platform);
+    color: var(--label-primary);
+    font: 500 13px/18px var(--font-sans);
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 9999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .btn:hover { border-color: var(--border-l3); }
+  .btn:focus-visible { outline: 2px solid var(--accent-solid); outline-offset: 2px; }
+  .btn-primary { background: var(--accent-solid); color: var(--accent-on-solid); border-color: transparent; }
+  .btn-ghost { background: transparent; border-color: transparent; color: var(--label-secondary); }
+  .btn-ghost:hover { background: var(--module-platform); color: var(--label-primary); }
+  .btn-danger { background: var(--error-primary); color: #ffffff; border-color: transparent; }
+  [data-theme="dark"] .btn-danger { color: #0b0d12; }
+  .btn-sm { min-height: 28px; font-size: 12px; padding: 0 10px; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  @media (max-width: 820px) {
+    .grid { grid-template-columns: minmax(0, 1fr); }
+    .page { padding: 14px 12px 36px; }
+  }
+
+  .section-card {
+    background: var(--card-fill);
+    border: 1px solid var(--border-l1);
+    border-radius: var(--radius-lg);
+    padding: 16px;
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .section-card.wide {
+    grid-column: 1 / -1;
+  }
+
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .section-head h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    font-size: 12px;
+    line-height: 16px;
+    padding: 2px 8px;
+    border-radius: 9999px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .tag-old { background: var(--module-platform); color: var(--label-secondary); }
+  .tag-new { background: var(--accent-container); color: var(--accent-on-container); }
+  .tag-warn { background: var(--warn-bg); color: var(--warn-label); }
+  .tag-err { background: var(--error-tonal-bg); color: var(--error-primary); }
+  .tag-ok { background: var(--success-bg); color: var(--success-primary); }
+
+  .compare {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+    min-width: 0;
+  }
+
+  @media (max-width: 560px) {
+    .compare { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  .pane {
+    background: var(--bg-base);
+    border: 1px solid var(--border-l1);
+    border-radius: var(--radius-md);
+    padding: 12px;
+    display: grid;
+    gap: 8px;
+    align-content: start;
+    min-width: 0;
+  }
+
+  .pane-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--label-secondary);
+  }
+
+  /* 1. Tonal error */
+  .err-old {
+    margin: 0;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--error-secondary-old);
+    border: 1px solid var(--error-primary);
+    color: var(--label-primary);
+    font-size: 12px;
+  }
+
+  .err-new {
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--error-tonal-bg);
+    color: var(--error-primary);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  /* 2. PermissionPicker alignment */
+  .form-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    align-items: end;
+  }
+
+  .field-label {
+    display: block;
+    font-size: 12px;
+    color: var(--label-secondary);
+    margin-bottom: 4px;
+  }
+
+  .mock-input {
+    width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: var(--radius-md);
+    background: var(--bg-layer-1);
+    border: 1px solid var(--border-l2);
+    color: var(--label-primary);
+    font: 400 13px/32px var(--font-sans);
+  }
+
+  .perm-old {
+    width: 100%;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: transparent;
+    border: 1px solid var(--border-l2);
+    color: var(--label-primary);
+    font: 500 12px/1 var(--font-sans);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .perm-new {
+    width: 100%;
+    min-height: 32px;
+    padding: 0 10px;
+    border-radius: var(--radius-md);
+    background: var(--bg-layer-1);
+    border: 1px solid var(--border-l2);
+    color: var(--label-primary);
+    font: 500 13px/18px var(--font-sans);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+
+  .perm-new .perm-txt {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .perm-new svg.chev { margin-left: auto; flex: none; color: var(--label-tertiary); }
+
+  .perm-menu-demo {
+    margin-top: 6px;
+    padding: 4px;
+    border-radius: var(--radius-md);
+    background: var(--menu-bg);
+    border: 1px solid var(--border-l2);
+    box-shadow: var(--shadow-popover);
+    display: grid;
+    gap: 2px;
+  }
+
+  .perm-menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    color: var(--label-primary);
+  }
+
+  .perm-menu-item[data-selected="true"] {
+    background: var(--accent-container);
+    color: var(--accent-on-container);
+    font-weight: 500;
+  }
+
+  /* 3. Worker dock row */
+  .worker-row {
+    border: 1px solid var(--border-l2);
+    border-radius: var(--radius-sm);
+    padding: 8px;
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    overflow-x: hidden;
+  }
+
+  .worker-top-old {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .worker-top-old .tname { flex: 0 0 auto; white-space: nowrap; font-weight: 500; font-size: 13px; }
+
+  .worker-top-new {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .worker-top-new .tname {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+    font-size: 13px;
+  }
+
+  .age {
+    flex: none;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--label-secondary);
+  }
+
+  .steer-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .steer-row input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 30px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-l2);
+    background: var(--bg-layer-1);
+    color: var(--label-primary);
+    padding: 0 8px;
+    font: 400 13px var(--font-sans);
+  }
+
+  /* 4. ToolViews */
+  .tool-card {
+    border: 1px solid var(--border-l2);
+    background: var(--card-fill);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    display: grid;
+    gap: 6px;
+  }
+
+  .tool-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .tool-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .tool-title { font-size: 13px; font-weight: 600; }
+  .tool-body { margin: 0; font-size: 12px; color: var(--label-secondary); }
+  .tool-err { margin: 0; font-size: 13px; line-height: 1.45; color: var(--error-primary); }
+
+  /* 5. Reply picker */
+  .reply-pop {
+    padding: 4px;
+    border-radius: var(--radius-md);
+    background: var(--menu-bg);
+    border: 1px solid var(--border-l2);
+    box-shadow: var(--shadow-popover);
+    display: grid;
+    gap: 2px;
+  }
+
+  .reply-opt {
+    border: none;
+    background: transparent;
+    color: var(--label-primary);
+    text-align: left;
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    font: 400 13px var(--font-sans);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+  }
+
+  .reply-opt[aria-selected="true"] {
+    background: var(--accent-container);
+    color: var(--accent-on-container);
+    font-weight: 500;
+  }
+
+  .reply-opt .hint { font-size: 12px; color: var(--label-secondary); }
+  .reply-opt[aria-selected="true"] .hint { color: var(--accent-on-container); }
+
+  /* 6. Report pre & inline modal error */
+  .modal-inline-err {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--error-tonal-bg);
+    color: var(--error-primary);
+    font-size: 13px;
+  }
+
+  .report-pre {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--module-platform);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.55;
+    overflow-x: auto;
+    color: var(--label-primary);
+  }
+
+  .report-meta {
+    font-size: 12px;
+    color: var(--label-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 7. Popover radius & single hairline */
+  .pop-box-old {
+    padding: 10px 12px;
+    background: var(--menu-bg);
+    border: 1px solid var(--border-l2);
+    border-radius: var(--radius-panel);
+    font-size: 12px;
+    color: var(--label-secondary);
+  }
+
+  .pop-box-new {
+    padding: 10px 12px;
+    background: var(--menu-bg);
+    border: 1px solid var(--border-l2);
+    border-radius: var(--radius-lg);
+    font-size: 12px;
+    color: var(--label-secondary);
+  }
+
+  .sticky-demo {
+    border: 1px solid var(--border-l1);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+    display: grid;
+    gap: 6px;
+  }
+
+  .sticky-old {
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-l1);
+    box-shadow: 0 2px 0 var(--border-l2);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .sticky-new {
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-l2);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .muted { color: var(--label-secondary); font-size: 12px; margin: 0; }
+  .status-line { font-size: 12px; color: var(--success-primary); font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="topbar">
+    <h1>omnimux-bots Wave A 修复演示</h1>
+    <div class="topbar-actions">
+      <button type="button" class="btn" id="themeToggle" aria-pressed="false">切换暗色</button>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- 1. Tonal error -->
+    <section class="section-card">
+      <div class="section-head">
+        <h2>1. 错误提示色阶与暗色对比度</h2>
+        <span class="tag tag-new">对比度修复</span>
+      </div>
+      <div class="compare">
+        <div class="pane">
+          <span class="pane-label">改前</span>
+          <p class="err-old">暗色下白字压红底（对比度 3.15:1），且带硬边框。</p>
+        </div>
+        <div class="pane">
+          <span class="pane-label">改后</span>
+          <p class="err-new" role="alert">无法连接到目标工作区，请确认路径存在后重试。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. PermissionPicker -->
+    <section class="section-card">
+      <div class="section-head">
+        <h2>2. 权限选择器高度与箭头对齐</h2>
+        <span class="tag tag-new">32px 对齐</span>
+      </div>
+      <div class="compare">
+        <div class="pane">
+          <span class="pane-label">改前（28px 且箭头靠左）</span>
+          <div class="form-row">
+            <div>
+              <span class="field-label">工作目录</span>
+              <div class="mock-input">/workspace/app</div>
+            </div>
+            <div>
+              <span class="field-label">权限预设</span>
+              <div class="perm-old">
+                <span>需要询问</span>
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6l4 4 4-4"/></svg>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="pane">
+          <span class="pane-label">改后（32px 且箭头右对齐）</span>
+          <div class="form-row">
+            <div>
+              <span class="field-label">工作目录</span>
+              <div class="mock-input">/workspace/app</div>
+            </div>
+            <div>
+              <span class="field-label">权限预设</span>
+              <button type="button" class="perm-new" id="permBtn" aria-expanded="false" aria-controls="permMenu">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 1.5l5 2v4.2c0 3.2-2.1 5.8-5 6.8-2.9-1-5-3.6-5-6.8V3.5l5-2z"/></svg>
+                <span class="perm-txt" id="permLabel">需要询问</span>
+                <svg class="chev" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="perm-menu-demo" id="permMenu" hidden>
+            <div class="perm-menu-item" data-selected="false"><span>仅只读浏览</span></div>
+            <div class="perm-menu-item" data-selected="true"><span>需要询问</span><span>当前</span></div>
+            <div class="perm-menu-item" data-selected="false"><span>工作区自动写入</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Worker Dock -->
+    <section class="section-card wide">
+      <div class="section-head">
+        <h2>3. 工作栏时长回退、长标题截断与回车追发</h2>
+        <span class="tag tag-new">startedAt 修复</span>
+      </div>
+      <div class="compare">
+        <div class="pane">
+          <span class="pane-label">改前（标题撑爆徽章且时长为空）</span>
+          <div class="worker-row">
+            <div class="worker-top-old">
+              <span class="tname">排查多端同步消息延迟与队列重排异常</span>
+              <span class="tag tag-ok">运行中</span>
+              <span class="tag tag-old">任务</span>
+            </div>
+            <p class="muted">Host 下发 startedAt，旧逻辑只读 updatedAt。</p>
+          </div>
+        </div>
+        <div class="pane">
+          <span class="pane-label">改后（省略号截断、实时时长、回车追发）</span>
+          <div class="worker-row">
+            <div class="worker-top-new">
+              <span class="tname" title="排查多端同步消息延迟与队列重排异常">排查多端同步消息延迟与队列重排异常</span>
+              <span class="age">4m</span>
+              <span class="tag tag-ok">运行中</span>
+              <span class="tag tag-old">任务</span>
+            </div>
+            <div class="steer-row">
+              <input type="text" id="steerInput" placeholder="输入追问或纠偏指令，回车发送" aria-label="输入追问指令" />
+              <button type="button" class="btn btn-primary btn-sm" id="steerSend">追发</button>
+            </div>
+            <span class="status-line" id="steerStatus" hidden></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. BotToolViews -->
+    <section class="section-card">
+      <div class="section-head">
+        <h2>4. 工具卡错误展示与召回结果</h2>
+        <span class="tag tag-new">8 类卡片全覆盖</span>
+      </div>
+      <div class="compare">
+        <div class="pane">
+          <span class="pane-label">改前（吞报错且错链重名 Bot）</span>
+          <div class="tool-card">
+            <div class="tool-head">
+              <div class="tool-title-group">
+                <span class="tool-title">研发助手</span>
+                <span class="tag tag-err">失败</span>
+              </div>
+              <button type="button" class="btn btn-sm">打开</button>
+            </div>
+            <p class="tool-body">负责排查线上缺陷</p>
+          </div>
+        </div>
+        <div class="pane">
+          <span class="pane-label">改后（展示真实错误并移除错链）</span>
+          <div class="tool-card">
+            <div class="tool-head">
+              <div class="tool-title-group">
+                <span class="tool-title">研发助手</span>
+                <span class="tag tag-err">失败</span>
+              </div>
+            </div>
+            <p class="tool-err" role="alert">名称已存在，无法重复创建。</p>
+          </div>
+          <div class="tool-card">
+            <div class="tool-head">
+              <div class="tool-title-group">
+                <span class="tool-title">检索记忆</span>
+                <span class="tag tag-old">style</span>
+              </div>
+            </div>
+            <p class="tool-body">命中 2 条：禁用中点分隔符，弹窗错误保持常驻。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. GroupReplyPicker admin mode -->
+    <section class="section-card">
+      <div class="section-head">
+        <h2>5. 管理员模式下回复对象拆分</h2>
+        <span class="tag tag-new">语义一致</span>
+      </div>
+      <div class="compare">
+        <div class="pane">
+          <span class="pane-label">改前（选中全部仍路由给管理员）</span>
+          <div class="reply-pop">
+            <button type="button" class="reply-opt" aria-selected="false">
+              <span>全部成员</span>
+              <span class="hint">实际仅触发管理员</span>
+            </button>
+          </div>
+        </div>
+        <div class="pane">
+          <span class="pane-label">改后（拆为默认管理员与全员广播）</span>
+          <div class="reply-pop" role="listbox" aria-label="选择回复对象">
+            <button type="button" class="reply-opt" role="option" aria-selected="true" data-reply-opt="admin">
+              <span>@主编</span>
+              <span class="hint">默认仅管理员回复</span>
+            </button>
+            <button type="button" class="reply-opt" role="option" aria-selected="false" data-reply-opt="all">
+              <span>全部成员</span>
+              <span class="hint">插入 @所有人 广播</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Modal inline error + TaskReportModal -->
+    <section class="section-card">
+      <div class="section-head">
+        <h2>6. 弹窗常驻错误与等宽任务报告</h2>
+        <span class="tag tag-new">可复制重试</span>
+      </div>
+      <div class="modal-inline-err" id="modalErr" role="alert">
+        <span>目标工作区路径不存在，请检查后重新保存。</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="dismissModalErr">忽略</button>
+      </div>
+      <div class="section-head">
+        <span class="report-meta">已加载 1,240 / 3,860 字符</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="copyReportBtn">复制</button>
+      </div>
+      <pre class="report-pre" id="reportPre">task: audit-ui-contrast
+dark_error_ratio_before: 3.15:1 (FAIL)
+dark_error_ratio_after:  tonal danger surface (AA)</pre>
+    </section>
+
+    <!-- 7. Popover radius & sticky hairline -->
+    <section class="section-card">
+      <div class="section-head">
+        <h2>7. L2 浮层 16px 圆角与单底线吸顶</h2>
+        <span class="tag tag-new">几何统一</span>
+      </div>
+      <div class="compare">
+        <div class="pane">
+          <span class="pane-label">改前（28px 浮层与双底线）</span>
+          <div class="pop-box-old">radius-panel 解析为 28px</div>
+          <div class="sticky-demo"><div class="sticky-old">概览 任务 设置</div></div>
+        </div>
+        <div class="pane">
+          <span class="pane-label">改后（16px 浮层与单底线）</span>
+          <div class="pop-box-new">radius-lg 对齐 L2 浮层规范</div>
+          <div class="sticky-demo"><div class="sticky-new">概览 任务 设置</div></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<script>
+  const root = document.documentElement
+  const themeToggle = document.getElementById('themeToggle')
+  themeToggle.addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'
+    root.setAttribute('data-theme', next)
+    themeToggle.setAttribute('aria-pressed', String(next === 'dark'))
+    themeToggle.textContent = next === 'dark' ? '切换亮色' : '切换暗色'
+  })
+
+  const permBtn = document.getElementById('permBtn')
+  const permMenu = document.getElementById('permMenu')
+  permBtn.addEventListener('click', () => {
+    const open = !permMenu.hidden
+    permMenu.hidden = open
+    permBtn.setAttribute('aria-expanded', String(!open))
+  })
+
+  const steerInput = document.getElementById('steerInput')
+  const steerSend = document.getElementById('steerSend')
+  const steerStatus = document.getElementById('steerStatus')
+  function sendSteer() {
+    const val = steerInput.value.trim()
+    if (!val) return
+    steerStatus.hidden = false
+    steerStatus.textContent = '已触发追发：' + val
+    steerInput.value = ''
+  }
+  steerSend.addEventListener('click', sendSteer)
+  steerInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendSteer() }
+  })
+
+  document.querySelectorAll('[data-reply-opt]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-reply-opt]').forEach(el => el.setAttribute('aria-selected', 'false'))
+      btn.setAttribute('aria-selected', 'true')
+    })
+  })
+
+  document.getElementById('dismissModalErr').addEventListener('click', () => {
+    document.getElementById('modalErr').hidden = true
+  })
+
+  const copyBtn = document.getElementById('copyReportBtn')
+  copyBtn.addEventListener('click', () => {
+    copyBtn.textContent = '已复制'
+    setTimeout(() => { copyBtn.textContent = '复制' }, 1500)
+  })
+</script>
+</body>
+</html>
