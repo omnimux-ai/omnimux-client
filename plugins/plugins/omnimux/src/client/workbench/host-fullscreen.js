@@ -162,6 +162,7 @@ export function findHostFullscreenExitButton(doc) {
     }
   }
   for (const selector of DOCUMENT_WIDE_EXIT_SELECTORS) {
+    if (typeof doc.querySelectorAll !== 'function') break
     const found = [...doc.querySelectorAll(selector)].find(isVisibleSidebarPanel)
     if (found && typeof found.click === 'function') return found
   }
@@ -309,12 +310,24 @@ export function collapseHostRightSidebar(doc, deps = {}) {
  * @returns {boolean} 是否实际执行了一次退出动作
  */
 export function exitHostRightSidebarFullscreen(doc, deps = {}) {
-  if (!isHostRightSidebarFullscreen(doc)) return false
+  const sidebarRight = deps.sidebarRight !== undefined ? deps.sidebarRight : getWorkbenchSidebarRight()
+  const nativeFs = typeof sidebarRight?.isFullscreen === 'function' ? Boolean(sidebarRight.isFullscreen()) : false
+  if (!nativeFs && !isHostRightSidebarFullscreen(doc)) return false
 
   const currentPanel = findHostRightPanel(doc)
   const pending = getPendingModeClick(doc)
   if (pending && pending.target === 'push' && (!pending.panel || !currentPanel || pending.panel === currentPanel)) {
     return true
+  }
+
+  if (nativeFs && typeof sidebarRight?.exitFullscreen === 'function') {
+    try {
+      sidebarRight.exitFullscreen()
+      recordPendingModeClick(doc, 'push', currentPanel)
+      return true
+    } catch (error) {
+      console.debug('[omnimux-host-fullscreen] sidebarRight.exitFullscreen failed', error)
+    }
   }
 
   const button = findHostFullscreenExitButton(doc)
@@ -367,6 +380,7 @@ export function findHostFullscreenEnterButton(doc) {
     }
   }
   for (const selector of DOCUMENT_WIDE_ENTER_SELECTORS) {
+    if (typeof doc.querySelectorAll !== 'function') break
     const found = [...doc.querySelectorAll(selector)].find(isVisibleSidebarPanel)
     if (found && typeof found.click === 'function') return found
   }
@@ -381,12 +395,24 @@ export function findHostFullscreenEnterButton(doc) {
  * @returns {boolean} 是否实际执行了一次进入全屏动作
  */
 export function enterHostRightSidebarFullscreen(doc, deps = {}) {
-  if (isHostRightSidebarFullscreen(doc)) return false
+  const sidebarRight = deps.sidebarRight !== undefined ? deps.sidebarRight : getWorkbenchSidebarRight()
+  const nativeFs = typeof sidebarRight?.isFullscreen === 'function' ? Boolean(sidebarRight.isFullscreen()) : false
+  if (nativeFs || isHostRightSidebarFullscreen(doc)) return false
 
   const currentPanel = findHostRightPanel(doc)
   const pending = getPendingModeClick(doc)
   if (pending && pending.target === 'fullscreen' && (!pending.panel || !currentPanel || pending.panel === currentPanel)) {
     return true
+  }
+
+  if (typeof sidebarRight?.enterFullscreen === 'function') {
+    try {
+      sidebarRight.enterFullscreen()
+      recordPendingModeClick(doc, 'fullscreen', currentPanel)
+      return true
+    } catch (error) {
+      console.debug('[omnimux-host-fullscreen] sidebarRight.enterFullscreen failed', error)
+    }
   }
 
   const button = findHostFullscreenEnterButton(doc)
@@ -401,13 +427,15 @@ export function enterHostRightSidebarFullscreen(doc, deps = {}) {
     }
   }
 
-  const setFocus = typeof deps.setFocus === 'function' ? deps.setFocus : resolveHostSetFocus()
-  if (typeof setFocus === 'function') {
-    try {
-      setFocus('gui', undefined, {}, undefined, { persistUserIntent: false })
-      return true
-    } catch {
-      return false
+  if (deps.allowFallback !== false) {
+    const setFocus = typeof deps.setFocus === 'function' ? deps.setFocus : resolveHostSetFocus()
+    if (typeof setFocus === 'function') {
+      try {
+        setFocus('gui', undefined, {}, undefined, { persistUserIntent: false })
+        return true
+      } catch {
+        return false
+      }
     }
   }
   return false

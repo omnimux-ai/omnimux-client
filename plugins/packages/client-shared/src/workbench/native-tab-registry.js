@@ -1,0 +1,410 @@
+/**
+ * Native DSH ui-sidebar-right registration adapter for OmniMux workbench tabs.
+ *
+ * Bridges OmniMux tab descriptors directly onto `ctx.sidebarRightTabs` and
+ * the keyed `sidebar.right.pane.tab` / `sidebar.right.pane.tab.title` slots
+ * without going through `dsh-better-sidebar`.
+ */
+import { createElement, Fragment, useEffect, useSyncExternalStore } from 'react'
+
+const CHIP_ICON_SIZE = 16
+const IMPL_ID_PREFIX = 'omnimux-tab:'
+
+function getWorkbenchGlobal() {
+  return typeof globalThis !== 'undefined' && globalThis.window
+    ? globalThis.window.__omnimuxWorkbench
+    : undefined
+}
+
+function getLocaleService(ctx) {
+  if (!ctx || typeof ctx !== 'object') return undefined
+  try {
+    return ctx.locale
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Resolve a descriptor title callback or string into a non-empty display string.
+ * @param {string | ((seed?: object) => string) | undefined} title
+ * @param {object} [seed]
+ * @param {string} [fallback]
+ * @returns {string}
+ */
+export function resolveNativeTabTitle(title, seed, fallback = '') {
+  if (typeof title === 'function') {
+    try {
+      const value = seed === undefined ? title() : title(seed)
+      if (typeof value === 'string' && value.trim()) return value
+    } catch {
+      // Fall back to static seed title or tab id when locale lookup throws early.
+    }
+  } else if (typeof title === 'string' && title.trim()) {
+    return title
+  }
+  if (typeof seed?.title === 'string' && seed.title.trim()) return seed.title
+  return fallback
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function mergeMeta(paramsMeta, overlayMeta, overlayRev, navRev) {
+  const hasParams = isPlainObject(paramsMeta)
+  const hasOverlay = isPlainObject(overlayMeta)
+  if (!hasParams && !hasOverlay) return undefined
+  if (!hasOverlay) return paramsMeta
+  if (!hasParams) return overlayMeta
+  // Same navigation revision: overlay mutations (e.g. claimCanvasClipNavigation clearing clip: null)
+  // win over the original params.meta. A newer navigation revision lets fresh params override old keys.
+  if (overlayRev >= navRev || overlayRev === -1) {
+    return { ...paramsMeta, ...overlayMeta }
+  }
+  return { ...overlayMeta, ...paramsMeta }
+}
+
+function resolveEffectiveTitle(descriptorTitle, params, overlay, tab, fallback) {
+  const navRev = typeof tab?.navigation?.revision === 'number' ? tab.navigation.revision : 0
+  const overlayRev = typeof overlay?.navigationRevision === 'number' ? overlay.navigationRevision : -2
+  if ((overlayRev >= navRev || overlayRev === -1) && typeof overlay?.title === 'string' && overlay.title.trim()) {
+    return overlay.title
+  }
+  if (typeof params?.title === 'string' && params.title.trim()) {
+    return params.title
+  }
+  if (overlayRev >= 0 && overlayRev < navRev && typeof overlay?.title === 'string' && overlay.title.trim()) {
+    return overlay.title
+  }
+  const resolved = resolveNativeTabTitle(descriptorTitle, params, '')
+  if (resolved) return resolved
+  if (typeof tab?.title === 'string' && tab.title.trim()) return tab.title
+  return fallback
+}
+
+/**
+ * Create a per-workbench overlay store keyed by native `tab.id`.
+ * Keeps mutable dynamic title/meta (such as AppTab renaming or Canvas clip claim
+ * clears) outside DSH's immutable layout record and cleans up on `tab.signal` abort.
+ */
+export function createNativeTabOverlayStore() {
+  /** @type {Map<string, { title?: string, meta?: Record<string, unknown>, navigationRevision: number }>} */
+  const entries = new Map()
+  /** @type {Map<string, { signal: AbortSignal, handler: () => void }>} */
+  const abortBindings = new Map()
+  /** @type {Set<() => void>} */
+  const listeners = new Set()
+
+  const emit = () => {
+    for (const listener of listeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.error('[native-tab-overlay] listener error:', error)
+      }
+    }
+  }
+
+  const detachAbort = (tabId) => {
+    const binding = abortBindings.get(tabId)
+    if (!binding) return
+    abortBindings.delete(tabId)
+    try {
+      binding.signal.removeEventListener?.('abort', binding.handler)
+    } catch {
+      // ignore
+    }
+  }
+
+  const remove = (tabId) => {
+    detachAbort(tabId)
+    if (!entries.delete(tabId)) return false
+    emit()
+    return true
+  }
+
+  const bindSignal = (tabId, signal) => {
+    if (!signal || typeof signal.addEventListener !== 'function') return false
+    if (signal.aborted) {
+      remove(tabId)
+      return true
+    }
+    const existing = abortBindings.get(tabId)
+    if (existing?.signal === signal) return false
+    if (existing) detachAbort(tabId)
+    const handler = () => { remove(tabId) }
+    signal.addEventListener('abort', handler, { once: true })
+    abortBindings.set(tabId, { signal, handler })
+    return false
+  }
+
+  return {
+    get(tabId) {
+      if (typeof tabId !== 'string' || !tabId) return undefined
+      return entries.get(tabId)
+    },
+
+    subscribe(listener) {
+      if (typeof listener !== 'function') return () => {}
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+
+    syncFromNavigation(tabId, navigation, signal) {
+      if (typeof tabId !== 'string' || !tabId) return false
+      if (bindSignal(tabId, signal)) return false
+      const revision = typeof navigation?.revision === 'number' ? navigation.revision : 0
+      const prev = entries.get(tabId)
+      if (prev && prev.navigationRevision >= 0 && revision <= prev.navigationRevision) return false
+      const params = isPlainObject(navigation?.params) ? navigation.params : undefined
+      const preSyncedMutation = Boolean(prev && prev.navigationRevision === -1)
+      const next = {
+        ...(prev || {}),
+        navigationRevision: revision,
+      }
+      if (preSyncedMutation) {
+        // React runs child effects before parent effects; preserve local mutations applied before initial sync.
+        if (typeof next.title !== 'string' && typeof params?.title === 'string' && params.title.trim()) {
+          next.title = params.title
+        }
+        if (isPlainObject(params?.meta)) {
+          next.meta = isPlainObject(prev?.meta)
+            ? { ...params.meta, ...prev.meta }
+            : { ...params.meta }
+        }
+      } else {
+        if (typeof params?.title === 'string' && params.title.trim()) {
+          next.title = params.title
+        }
+        if (isPlainObject(params?.meta)) {
+          next.meta = isPlainObject(prev?.meta)
+            ? { ...prev.meta, ...params.meta }
+            : { ...params.meta }
+        }
+      }
+      entries.set(tabId, next)
+      emit()
+      return true
+    },
+
+    updateTab(tabId, patch) {
+      if (typeof tabId !== 'string' || !tabId || !isPlainObject(patch)) return false
+      const prev = entries.get(tabId)
+      let changed = false
+      const next = {
+        ...(prev || { navigationRevision: -1 }),
+      }
+      if (typeof patch.title === 'string' && patch.title !== prev?.title) {
+        next.title = patch.title
+        changed = true
+      }
+      if (isPlainObject(patch.meta)) {
+        // Explicit `null` values in patch.meta are preserved (used to clear consumed fields such as `clip: null`).
+        next.meta = isPlainObject(prev?.meta)
+          ? { ...prev.meta, ...patch.meta }
+          : { ...patch.meta }
+        changed = true
+      }
+      if (!changed) return false
+      entries.set(tabId, next)
+      emit()
+      return true
+    },
+
+    delete: remove,
+
+    clear() {
+      for (const tabId of [...abortBindings.keys()]) detachAbort(tabId)
+      if (entries.size === 0) return
+      entries.clear()
+      emit()
+    },
+  }
+}
+
+const NOOP_SUBSCRIBE = () => () => {}
+
+function useTabOverlay(tabId) {
+  const wb = getWorkbenchGlobal()
+  const subscribe = typeof wb?.subscribeTabOverlay === 'function'
+    ? wb.subscribeTabOverlay
+    : NOOP_SUBSCRIBE
+  const getSnapshot = () => (tabId && typeof wb?.getTabOverlay === 'function' ? wb.getTabOverlay(tabId) : undefined)
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
+function useLocaleRevision(locale) {
+  return useSyncExternalStore(
+    locale && typeof locale.subscribe === 'function'
+      ? (listener) => locale.subscribe(listener)
+      : NOOP_SUBSCRIBE,
+    () => {
+      if (!locale) return ''
+      try {
+        return locale.getSnapshot?.()?.active ?? locale.getLocale?.()?.active ?? ''
+      } catch {
+        return ''
+      }
+    },
+    () => '',
+  )
+}
+
+function buildTabIcon(icon) {
+  if (typeof icon === 'function') {
+    try {
+      return icon(CHIP_ICON_SIZE)
+    } catch {
+      return null
+    }
+  }
+  return icon ?? null
+}
+
+/**
+ * Register an OmniMux workbench tab directly against DSH native `sidebarRightTabs`
+ * and `sidebar.right.pane.tab` / `sidebar.right.pane.tab.title` slots.
+ *
+ * Preserves `kind === descriptor.id` so persisted layouts created under
+ * `dsh-better-sidebar` continue rendering without migration.
+ *
+ * @param {{
+ *   sidebarRightTabs: { register: (definition: object) => () => void },
+ *   slots: { inject: (name: string, cb: () => (() => void)) => (() => void), register: (opts: object, component: Function) => (() => void) },
+ *   locale?: { subscribe?: Function, getSnapshot?: Function, getLocale?: Function },
+ *   effect?: (cb: () => (() => void), label?: string) => (() => void),
+ * }} ctx
+ * @param {{
+ *   id: string,
+ *   title: string | ((seed?: object) => string),
+ *   icon?: ((size: number) => unknown) | unknown,
+ *   order?: number,
+ *   hidden?: boolean,
+ *   single?: boolean,
+ *   keepMounted?: boolean,
+ *   guide?: readonly object[],
+ *   component: Function,
+ * }} descriptor
+ * @returns {() => void} idempotent composite disposer
+ */
+export function registerNativeWorkbenchTab(ctx, descriptor) {
+  if (!ctx?.sidebarRightTabs || typeof ctx.sidebarRightTabs.register !== 'function') {
+    throw new Error('registerNativeWorkbenchTab: ctx.sidebarRightTabs.register is required')
+  }
+  if (!ctx?.slots || typeof ctx.slots.inject !== 'function' || typeof ctx.slots.register !== 'function') {
+    throw new Error('registerNativeWorkbenchTab: ctx.slots.inject/register is required')
+  }
+  if (!descriptor || typeof descriptor.id !== 'string' || !descriptor.id) {
+    throw new Error('registerNativeWorkbenchTab: descriptor.id is required')
+  }
+  if (typeof descriptor.component !== 'function') {
+    throw new Error(`registerNativeWorkbenchTab(${descriptor.id}): descriptor.component is required`)
+  }
+
+  const kind = descriptor.id
+  const implId = `${IMPL_ID_PREFIX}${kind}`
+  const BodyComponent = descriptor.component
+  const locale = getLocaleService(ctx)
+
+  function NativeTabBodyBridge(props) {
+    const info = typeof props?.useTabInfo === 'function' ? props.useTabInfo() : undefined
+    const tab = info?.tab
+    const sidebar = info?.sidebar
+    const panel = info?.panel
+    const tabId = tab?.id ?? kind
+    const navigation = tab?.navigation
+    const navRev = typeof navigation?.revision === 'number' ? navigation.revision : 0
+    const params = isPlainObject(navigation?.params) ? navigation.params : undefined
+    const sessionId = props?.sessionId ?? params?.scope?.sessionId
+    const overlay = useTabOverlay(tab?.id)
+    const overlayRev = typeof overlay?.navigationRevision === 'number' ? overlay.navigationRevision : -2
+
+    useEffect(() => {
+      if (!tab?.id) return
+      getWorkbenchGlobal()?.syncNativeTabNavigation?.(tab.id, navigation, tab.signal)
+    }, [tab?.id, navigation, navRev, tab?.signal])
+
+    useEffect(() => {
+      if (!tab?.id) return
+      getWorkbenchGlobal()?.notifyNativeTabStateChange?.()
+    }, [tab?.id, tab?.visible, navRev])
+
+    const effectiveMeta = mergeMeta(params?.meta, overlay?.meta, overlayRev, navRev)
+    const effectiveTitle = resolveEffectiveTitle(descriptor.title, params, overlay, tab, kind)
+    const effectiveScope = {
+      ...(isPlainObject(params?.scope) ? params.scope : {}),
+      ...(sessionId !== undefined ? { sessionId } : {}),
+    }
+
+    return createElement(BodyComponent, {
+      visible: tab?.visible !== false,
+      tab: {
+        id: tabId,
+        type: kind,
+        title: effectiveTitle,
+        ...(params?.path !== undefined ? { path: params.path } : {}),
+        ...(effectiveMeta !== undefined ? { meta: effectiveMeta } : {}),
+        ...(tab?.contentId !== undefined ? { contentId: tab.contentId } : {}),
+        ...(params?.extra !== undefined ? { extra: params.extra } : {}),
+      },
+      scope: effectiveScope,
+      ...(params?.extra !== undefined ? { extra: params.extra } : {}),
+      ...(params !== undefined ? { params } : {}),
+      ...(sidebar !== undefined ? { sidebar } : {}),
+      ...(panel !== undefined ? { panel } : {}),
+      ...(navigation !== undefined ? { navigation } : {}),
+      onClose: () => { tab?.actions?.close?.() },
+    })
+  }
+
+  function NativeTabTitleBridge(props) {
+    const info = typeof props?.useTabInfo === 'function' ? props.useTabInfo() : undefined
+    const tab = info?.tab
+    const params = isPlainObject(tab?.navigation?.params) ? tab.navigation.params : undefined
+    const overlay = useTabOverlay(tab?.id)
+    useLocaleRevision(locale)
+    const title = resolveEffectiveTitle(descriptor.title, params, overlay, tab, kind)
+    const icon = buildTabIcon(descriptor.icon)
+    if (!icon) return title
+    return createElement(Fragment, null, icon, title)
+  }
+
+  const disposers = []
+  const track = (disposer) => {
+    if (typeof disposer === 'function') disposers.push(disposer)
+  }
+
+  const definition = {
+    id: implId,
+    kind,
+    multiple: descriptor.single === false,
+    keepMounted: descriptor.keepMounted !== false,
+    priority: 'extension',
+    title: () => resolveNativeTabTitle(descriptor.title, undefined, kind),
+    ...(Array.isArray(descriptor.guide) ? { guide: descriptor.guide } : {}),
+  }
+
+  track(ctx.sidebarRightTabs.register(definition))
+  track(ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
+    { name: 'sidebar.right.pane.tab', key: implId },
+    NativeTabBodyBridge,
+  )))
+  track(ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register(
+    { name: 'sidebar.right.pane.tab.title', key: implId },
+    NativeTabTitleBridge,
+  )))
+
+  let disposed = false
+  return () => {
+    if (disposed) return
+    disposed = true
+    for (let i = disposers.length - 1; i >= 0; i -= 1) {
+      try {
+        disposers[i]()
+      } catch (error) {
+        console.error(`[native-tab-registry] dispose failed for ${kind}:`, error)
+      }
+    }
+  }
+}

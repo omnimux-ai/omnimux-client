@@ -1,0 +1,45 @@
+# Retire `dsh-better-sidebar` and Migrate Directly to Native `ui-sidebar-right`
+
+Tracking Issue: [#1199](https://github.com/omnimux-ai/omnimux-client/issues/1199)
+
+## Status
+
+In progress (phased delivery: Phase 1 -> Phase 2A -> Phase 2B -> Phase 3 -> Phase 4).
+
+## Problem & Decision Summary
+
+OmniMux (`app/dsh-desktop-next`, DSH `0.3.0-rc.5`) already runs on DSH's native `@deepseek-ai/dsh-client-ui-sidebar-right` container, yet still preinstalls and protects `dsh-better-sidebar@0.34.0-alpha.4` (a ~7 MB vendored tarball with a 3,800+ line `omnimux.patch`) mainly as a registration bridge for 9 OmniMux plugins and `__omnimuxWorkbench`.
+
+### Confirmed Decisions
+
+1. **Direct native registration**: All 9 consumer plugins register directly into `ctx.sidebarRightTabs` and `sidebar.right.pane.tab` / `sidebar.right.pane.tab.title` via `@omnimux/client-shared/native-workbench-tab`.
+2. **Relative workspace link interception (Option A)**: Migrate lightweight candidate-path resolution and click interception into `plugins/plugins/omnimux/src/client/workspace-link-intercept.js` (Phase 3), routing resolved workspace-contained files to native `ctx.sidebarRight.openResource('dsh-resource://file/...')`.
+3. **Profile retirement policy (Option A)**: Move `dsh-better-sidebar` from `tiers.infrastructure` to `tiers.retired` (Phase 4). `retireUpstreamBundles` prunes preinstalled `'dsh-better-sidebar'` from `manifest.dsh.profile.bundles` and desktop-managed dependency specs (`.materialize-snapshots/`, `file:./node_modules/dsh-better-sidebar`, `file:../vendor/better-sidebar/...`), while preserving any user-installed npm registry dependency in `profile/package.json#dependencies`.
+4. **Accepted feature tradeoffs**:
+   - Text/code previews fall back to native read-only `ui-sidebar-documentpreview` (no CodeMirror write-back, Git tree coloring, or archive download).
+   - Standalone bottom workbench panel is removed (terminal remains in native right sidebar via `ui-sidebar-terminal`).
+   - Third-party Git/Commit Graph panel, subagent topology dual-view, sidechat fork enhancements, GitHub/Feishu Clues, and generic `sidebar_open` tool are retired (`workbench_open_tab` / `workbench_get_active_view` remain on native `sidebarRight`).
+
+## Runtime Invariants
+
+1. **Persisted tab kind continuity**: Every migrated plugin registers `kind === descriptor.id` (matching what `dsh-better-sidebar` previously registered), using implementation id `omnimux-tab:${descriptor.id}` and `priority: 'extension'`. Existing persisted session layouts continue rendering without migration.
+2. **Zero-collision coexistence during Phase 2**: Each plugin switches to `registerNativeWorkbenchTab` and removes `betterSidebar.registerTab` / `ctx.inject(['betterSidebar'])` in the same PR so no two `'extension'` implementations claim the same `kind`.
+3. **Lazy service injection**: Plugins continue using `ctx.inject(['sidebarRightTabs', 'slots'], ...)` rather than top-level `inject` so restricted hosts do not stall boot.
+4. **Session & overlay isolation**: Dynamic tab titles/meta live in `NativeTabOverlayStore` keyed by native `tab.id`, cleared on `tab.signal` abort. Background opens for non-mounted sessions queue per `sessionId` and replay only when that session mounts, never hijacking the active session.
+
+## Phased Breakdown
+
+- **Phase 1 (PR #1)**: `specs/retire-better-sidebar.spec.md`, `@omnimux/client-shared/native-workbench-tab`, dual-stack native-first `__omnimuxWorkbench`, dual-mode `verify-sidebar-title-i18n.mjs`.
+- **Phase 2A (PR #2A)**: Migrate `omnimux-workflow`, `omnimux-clip`, `omnimux-assets`, `omnimux-viewer`.
+- **Phase 2B (PR #2B)**: Migrate `omnimux-market`, `omnimux-inspiration`, `omnimux-influencer`, `omnimux-social`, `omnimux-tiktok-selection` and sync `plugins/plugins.registry.json`.
+- **Phase 3 (PR #3)**: Remove all remaining `betterSidebar` / `data-dsh-better-sidebar` coupling in `omnimux` and QA scripts; add `workspace-link-intercept.js`.
+- **Phase 4 (PR #4)**: Retire `dsh-better-sidebar` from `app/config/plugin-tiers.json`, `app/dsh-desktop-next/package.json`, `app/vendor/`, `app/patches/`, build scripts, CI gates, and docs; verify release preflight and isolated Desktop Dev acceptance.
+
+## Acceptance Criteria (Verified Across Phases 1–4; Desktop AC Required in Phase 4)
+
+- **AC-1**: All left-rail entries open native `ui-sidebar-right` tabs with single active rail highlight, split/fullscreen toggles, and DP-004 topbar button clearance.
+- **AC-2**: Opening 2 distinct AI Apps from Projects creates independent native tabs with live app titles; re-clicking focuses the existing tab; deleting closes the corresponding native tab.
+- **AC-3**: Canvas <-> Clip handoff and Media Return work; non-active session Clip background opens do not hijack the active session and replay on session switch.
+- **AC-4**: Native Files, Markdown, Code, HTML sandbox preview, PDF/Image preview, Terminal, and migrated relative workspace link click work without errors.
+- **AC-5**: Copied legacy profile containing `dsh-better-sidebar` and persisted open OmniMux tabs upgrades cleanly (auto-backed-up, `dsh-better-sidebar` pruned for preinstalled/desktop-managed specs, user-installed npm specs preserved, existing OmniMux tabs render).
+- **AC-6**: Agent tools `workbench_get_active_view` and `workbench_open_tab` operate against real native `ui-sidebar-right`.

@@ -118,16 +118,47 @@ const stubSidebar = {
     return () => {}
   },
 }
+const stubSidebarRightTabs = {
+  register(def) {
+    window.__registeredTabs.push({ id: def.kind, title: def.title, native: true, implId: def.id })
+    return () => {}
+  },
+}
+const stubSlots = {
+  inject(_name, cb) { return typeof cb === 'function' ? cb() : () => {} },
+  register() { return () => {} },
+}
 function makeCtx(zhDict) {
   const t = (key) => Object.prototype.hasOwnProperty.call(zhDict, key) ? zhDict[key] : key
   const ctx = {
-    locale: { register() {}, bind: () => t },
+    locale: { register() {}, bind: () => t, subscribe: () => () => {}, getSnapshot: () => ({ active: 'zh' }) },
     effect(fn) { try { fn() } catch (e) { window.__ctxErrors.push(String(e && e.stack || e)) } return () => {} },
     inject(deps, cb) {
-      if (deps.includes('betterSidebar')) cb({ betterSidebar: stubSidebar, get: () => stubSidebar, inject: ctx.inject.bind(ctx), effect: ctx.effect.bind(ctx) })
+      const scope = {
+        betterSidebar: stubSidebar,
+        sidebarRightTabs: stubSidebarRightTabs,
+        slots: stubSlots,
+        sessions: {},
+        uiConversation: {},
+        locale: ctx.locale,
+        get: (name) => {
+          if (name === 'betterSidebar') return stubSidebar
+          if (name === 'sidebarRightTabs') return stubSidebarRightTabs
+          if (name === 'slots') return stubSlots
+          return undefined
+        },
+        inject: ctx.inject.bind(ctx),
+        effect: ctx.effect.bind(ctx),
+      }
+      if (deps.includes('betterSidebar') || deps.includes('sidebarRightTabs')) cb(scope)
     },
-    slots: { inject() {}, register() {} },
-    get() { return undefined },
+    slots: stubSlots,
+    sidebarRightTabs: stubSidebarRightTabs,
+    get(name) {
+      if (name === 'sidebarRightTabs') return stubSidebarRightTabs
+      if (name === 'slots') return stubSlots
+      return undefined
+    },
   }
   return ctx
 }

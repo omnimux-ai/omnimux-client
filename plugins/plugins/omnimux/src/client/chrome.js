@@ -24,9 +24,11 @@ import { registerBotWorkspace } from './bot-workspace/index.js'
 import { NS, en, zh } from './locales.js'
 import {
   bindWorkbenchDeps,
+  flushPendingNativeOpens,
   getWorkbenchPluginNavigation,
   getWorkbenchService,
   getWorkbenchSessionNavigation,
+  getWorkbenchSidebarRightTabs,
   getWorkbenchUiWorkspace,
   getWorkbenchWorkspaces,
   mountedSessionId,
@@ -156,23 +158,44 @@ export function installHubChrome(ctx) {
         }
       }, 'omnimux: sidebar context')
     })
+    ctx.inject(['sidebarRightTabs'], (inner) => {
+      inner.effect(() => {
+        const tabs = inner.sidebarRightTabs ?? inner.get?.('sidebarRightTabs')
+        workbench.bind({ sidebarRightTabs: tabs })
+        return () => {
+          if (getWorkbenchSidebarRightTabs() === tabs) workbench.bind({ sidebarRightTabs: null })
+        }
+      }, 'omnimux: native sidebar tabs registry')
+    })
     ctx.inject(['sidebarRight'], (inner) => {
       inner.effect(() => {
         bindWorkbenchDeps({ sidebarRight: inner.sidebarRight })
         // 在屏会话是工作台唯一的会话真源（Issue #3800）：会话切换后必须立刻
         // 让左栏激活位与工作台状态跟上，否则入口点击会继续拿旧/空会话。
         const mounted = inner.sidebarRight?.mounted
-        recordMountedSessionId(mountedSessionId(inner.sidebarRight))
-        const unsubscribe = typeof mounted?.subscribe === 'function'
+        const initialMounted = mountedSessionId(inner.sidebarRight)
+        recordMountedSessionId(initialMounted)
+        if (initialMounted) flushPendingNativeOpens(initialMounted, { sidebarRight: inner.sidebarRight })
+        const unsubscribeMounted = typeof mounted?.subscribe === 'function'
           ? mounted.subscribe(() => {
-              recordMountedSessionId(mountedSessionId(inner.sidebarRight))
+              const nextMounted = mountedSessionId(inner.sidebarRight)
+              recordMountedSessionId(nextMounted)
+              if (nextMounted) flushPendingNativeOpens(nextMounted, { sidebarRight: inner.sidebarRight })
               requestRailActivationSync()
               notifyWorkbenchChange()
               reconcileRightbarFromRatio(undefined, { doc: document })
             })
           : () => {}
+        const openTabs = inner.sidebarRight?.openTabs
+        const unsubscribeOpenTabs = typeof openTabs?.subscribe === 'function'
+          ? openTabs.subscribe(() => {
+              requestRailActivationSync()
+              notifyWorkbenchChange()
+            })
+          : () => {}
         return () => {
-          unsubscribe()
+          unsubscribeMounted()
+          unsubscribeOpenTabs()
           bindWorkbenchDeps({ sidebarRight: null })
         }
       }, 'omnimux: native sidebar context')
