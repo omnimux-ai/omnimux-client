@@ -1,4 +1,4 @@
-import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Badge, Button, EmptyState, IconButton, createPortalSafe } from 'dsh-ui-kit'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
@@ -24,7 +24,7 @@ import {
   resolveApprovalReason,
   roomForComposerSession,
 } from './store.js'
-import { PausedWorkHeading, pauseReasonLabelKey } from './TaskHeaderBar.jsx'
+import { formatRelativeAge, PausedWorkHeading, pauseReasonLabelKey } from './TaskHeaderBar.jsx'
 
 const EMPTY_SUB = () => () => {}
 const MESSAGE_GROUP_WINDOW_MS = 180_000
@@ -166,6 +166,170 @@ function formatTime(ts) {
   } catch {
     return ''
   }
+}
+
+function localDayKey(ts) {
+  if (!Number.isFinite(ts) || ts <= 0) return ''
+  const d = new Date(ts)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function formatDayLabel(ts, t) {
+  const key = localDayKey(ts)
+  if (!key) return ''
+  const todayKey = localDayKey(Date.now())
+  if (key === todayKey) return t('roomDateToday')
+  const yesterdayKey = localDayKey(Date.now() - 86_400_000)
+  if (key === yesterdayKey) return t('roomDateYesterday')
+  return key
+}
+
+function resolveRoomRowError(err, t) {
+  if (!err) return ''
+  if (typeof err === 'string') return t(errorKey(err)) === t('failedAction') ? err : t(errorKey(err))
+  if (typeof err?.code === 'string') return t(errorKey(err.code, err.details))
+  if (typeof err?.message === 'string' && err.message.trim()) return err.message.trim()
+  return t('failedAction')
+}
+
+function isPassedRow(item) {
+  if (!item) return false
+  const itemFailed = item.kind === 'failed' || Boolean(item.error)
+  if (itemFailed) return false
+  return Boolean(item.passed || item.kind === 'passed' || item.text === '[PASS]')
+}
+
+function isUnaskedOwnerRow(rows, idx, activeSpeakersCount) {
+  const row = rows[idx]
+  if (!row || row.from !== 'user') return false
+  if (row.kind === 'failed' || Boolean(row.error)) return false
+  if (!row.route || typeof row.route !== 'object') return false
+  const routeUnasked = row.route.kind === 'visible'
+    || (row.route.kind === 'invite' && Array.isArray(row.route.to) && row.route.to.length === 0)
+  if (!routeUnasked) return false
+  let hasLaterUser = false
+  for (let i = idx + 1; i < rows.length; i += 1) {
+    const next = rows[i]
+    if (!next) continue
+    if (next.from === 'user') {
+      hasLaterUser = true
+      break
+    }
+    if (next.from !== 'system' && next.kind !== 'notice') return false
+  }
+  if (!hasLaterUser && activeSpeakersCount > 0) return false
+  return true
+}
+
+const SKIP_MENTION_TAGS = new Set(['CODE', 'PRE', 'A', 'KBD', 'MARK', 'SCRIPT', 'STYLE', 'BUTTON'])
+
+function collectDecoratableTextNodes(root, out) {
+  if (!root || !root.childNodes) return
+  for (const child of root.childNodes) {
+    if (child.nodeType === 3) {
+      if (child.nodeValue && child.nodeValue.includes('@')) out.push(child)
+    } else if (child.nodeType === 1) {
+      const tag = String(child.tagName ?? '').toUpperCase()
+      if (!SKIP_MENTION_TAGS.has(tag)) collectDecoratableTextNodes(child, out)
+    }
+  }
+}
+
+function RoomMarkdownWithMentions({ text, memberBots, labels, isZeroEcho, zeroEchoHint }) {
+  const containerRef = useRef(null)
+  const memberNamesKey = memberBots.map(b => `${b.id}:${b.name}`).join('|')
+  const zeroEchoTitle = isZeroEcho ? (zeroEchoHint || '') : ''
+  const wrapperKey = `${String(text ?? '')}\0${memberNamesKey}\0${isZeroEcho ? '1' : '0'}\0${zeroEchoTitle}`
+  useLayoutEffect(() => {
+    const root = containerRef.current
+    if (!root || memberBots.length === 0) return undefined
+    const textNodes = []
+    collectDecoratableTextNodes(root, textNodes)
+    const doc = root.ownerDocument ?? document
+    const replacements = []
+    for (const node of textNodes) {
+      const source = node.nodeValue ?? ''
+      const spans = mentionSpans(source, memberBots)
+      const parent = node.parentNode
+      if (spans.length === 0 || !parent) continue
+      const frag = doc.createDocumentFragment()
+      let cursor = 0
+      for (const span of spans) {
+        if (span.start > cursor) {
+          frag.appendChild(doc.createTextNode(source.slice(cursor, span.start)))
+        }
+        const mark = doc.createElement('mark')
+        mark.className = 'omx-room-mention'
+        if (isZeroEcho) {
+          mark.setAttribute('data-zero-echo', 'true')
+          if (zeroEchoTitle) mark.setAttribute('title', zeroEchoTitle)
+        }
+        mark.textContent = source.slice(span.start, span.end)
+        frag.appendChild(mark)
+        cursor = span.end
+      }
+      if (cursor < source.length) {
+        frag.appendChild(doc.createTextNode(source.slice(cursor)))
+      }
+      const inserted = [...frag.childNodes]
+      if (inserted.length === 0) continue
+      parent.replaceChild(frag, node)
+      replacements.push({ parent, original: node, inserted })
+    }
+    return () => {
+      for (let i = replacements.length - 1; i >= 0; i -= 1) {
+        const { parent, original, inserted } = replacements[i]
+        if (!inserted[0] || inserted[0].parentNode !== parent) continue
+        parent.insertBefore(original, inserted[0])
+        for (const added of inserted) {
+          if (added.parentNode === parent) parent.removeChild(added)
+        }
+      }
+    }
+  }, [wrapperKey])
+  return (
+    <div key={wrapperKey} ref={containerRef} className="omx-room-md-native">
+      <MarkdownText text={String(text ?? '')} labels={labels} />
+    </div>
+  )
+}
+
+function CollapsiblePassGroup({ entries, t }) {
+  const [expanded, setExpanded] = useState(false)
+  return (
+    <li className="omx-room-event-group" data-room-event="pass-group">
+      <Button
+        size="xs"
+        variant="ghost"
+        staticScale
+        aria-expanded={expanded}
+        leadingIcon={expanded ? <IconChevronDownOutlineRegular size={12} aria-hidden="true" /> : <IconChevronRightOutlineRegular size={12} aria-hidden="true" />}
+        onClick={() => setExpanded(prev => !prev)}
+      >
+        {t('roomPassGroupSummary', { count: entries.length })}
+      </Button>
+      {expanded && (
+        <ol className="omx-room-event-group-list">
+          {entries.map(item => (
+            <li
+              key={item.key}
+              className="omx-room-event"
+              data-room-event="pass"
+              data-role={item.role}
+              data-seq={item.seq}
+            >
+              {item.memberObj && <BotAvatar bot={item.memberObj} size={14} />}
+              <span className="omx-room-event-text">{t('roomEventPassed', { name: item.senderLabel })}</span>
+              {item.timeStr && <time className="omx-room-msg-time">{item.timeStr}</time>}
+            </li>
+          ))}
+        </ol>
+      )}
+    </li>
+  )
 }
 
 function isSafeLinkUrl(rawUrl) {
@@ -711,6 +875,7 @@ export function GroupChatView({
   const [membersOpen, setMembersOpen] = useState(false)
   const [membersPopoverPos, setMembersPopoverPos] = useState({ top: 48, left: 16, width: 264 })
   const [showJumpLatest, setShowJumpLatest] = useState(false)
+  const [unreadBelowCount, setUnreadBelowCount] = useState(0)
   const [ensuredSession, setEnsuredSession] = useState(null)
   const [roomSessionLease, setRoomSessionLease] = useState(null)
   const [connectionFailed, setConnectionFailed] = useState(false)
@@ -720,6 +885,13 @@ export function GroupChatView({
   const membersTriggerRef = useRef(null)
   const membersPopoverRef = useRef(null)
   const mentionInputRef = useRef(null)
+  const pendingPrependAnchorRef = useRef(null)
+  const suppressNextAutoScrollRef = useRef(false)
+  const prevRowMetaRef = useRef({ roomId: null, count: 0 })
+  const showJumpLatestRef = useRef(false)
+  const prevNarrowRef = useRef(
+    typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 960,
+  )
 
   const scrollRef = useRef(null)
   const conversationHostRef = useRef(null)
@@ -745,6 +917,11 @@ export function GroupChatView({
     setNoticeExpanded(false)
     setMembersOpen(false)
     setShowJumpLatest(false)
+    showJumpLatestRef.current = false
+    setUnreadBelowCount(0)
+    pendingPrependAnchorRef.current = null
+    suppressNextAutoScrollRef.current = false
+    prevRowMetaRef.current = { roomId: targetRoomId ?? null, count: 0 }
     setRejectingApprovalId(null)
     if (!targetRoomId) {
       setRows([])
@@ -948,11 +1125,32 @@ export function GroupChatView({
   }, [membersOpen])
 
   useEffect(() => {
+    showJumpLatestRef.current = showJumpLatest
+    if (!showJumpLatest) setUnreadBelowCount(0)
+  }, [showJumpLatest])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const onResize = () => {
+      const narrow = typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 960
+      if (!prevNarrowRef.current && narrow) {
+        setDrawerOpen(false)
+      }
+      prevNarrowRef.current = narrow
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  useEffect(() => {
     const el = conversationHostRef.current?.querySelector?.('[data-conversation-scroll]') ?? scrollRef.current
     if (!el) return undefined
     const syncJump = () => {
       const dist = el.scrollHeight - el.scrollTop - el.clientHeight
-      setShowJumpLatest(dist > JUMP_LATEST_THRESHOLD_PX)
+      const next = dist > JUMP_LATEST_THRESHOLD_PX
+      showJumpLatestRef.current = next
+      setShowJumpLatest(next)
+      if (!next) setUnreadBelowCount(0)
     }
     syncJump()
     el.addEventListener('scroll', syncJump, { passive: true })
@@ -966,20 +1164,47 @@ export function GroupChatView({
     initialScrolledRef.current = { roomId: null, el: null }
   }, [room?.id])
 
+  useLayoutEffect(() => {
+    const el = conversationHostRef.current?.querySelector?.('[data-conversation-scroll]') ?? scrollRef.current
+    const anchor = pendingPrependAnchorRef.current
+    if (anchor && el && anchor.roomId === rowsRoomId && rows.length > anchor.prevCount) {
+      pendingPrependAnchorRef.current = null
+      el.scrollTop = anchor.scrollTop + Math.max(0, el.scrollHeight - anchor.scrollHeight)
+      suppressNextAutoScrollRef.current = true
+      prevRowMetaRef.current = { roomId: rowsRoomId, count: rows.length }
+      return
+    }
+    if (rowsRoomId === room?.id && prevRowMetaRef.current.roomId === room?.id && rows.length > prevRowMetaRef.current.count) {
+      if (showJumpLatestRef.current) {
+        const delta = rows.length - prevRowMetaRef.current.count
+        setUnreadBelowCount(prev => prev + delta)
+      }
+    }
+    prevRowMetaRef.current = { roomId: rowsRoomId, count: rows.length }
+  }, [rows.length, rowsRoomId, room?.id])
+
   useEffect(() => {
     const el = conversationHostRef.current?.querySelector?.('[data-conversation-scroll]') ?? scrollRef.current
     if (!el) return
+    if (suppressNextAutoScrollRef.current) {
+      suppressNextAutoScrollRef.current = false
+      return
+    }
     const alreadyScrolled = initialScrolledRef.current.roomId === room?.id && initialScrolledRef.current.el === el
     if (rowsRoomId === room?.id && rows.length > 0 && !alreadyScrolled) {
       el.scrollTop = el.scrollHeight
+      showJumpLatestRef.current = false
       setShowJumpLatest(false)
+      setUnreadBelowCount(0)
       initialScrolledRef.current = { roomId: room?.id, el }
       return
     }
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120
     if (nearBottom) {
       el.scrollTop = el.scrollHeight
+      showJumpLatestRef.current = false
       setShowJumpLatest(false)
+      setUnreadBelowCount(0)
     }
   }, [rows.length, rowsRoomId, activeSpeakers.length, roomSessionRef, room?.id])
 
@@ -1060,8 +1285,20 @@ export function GroupChatView({
     try {
       const page = await botsClient.readRoomRows(targetRoomId, { beforeSeq: firstSeq, limit: 40 })
       if (!mountedRef.current || roomIdRef.current !== targetRoomId || loadEarlierTokenRef.current !== token) return
-      if (Array.isArray(page?.rows)) {
+      if (Array.isArray(page?.rows) && page.rows.length > 0) {
+        const existingSeqs = new Set(rows.map(r => r?.seq).filter(Number.isInteger))
+        const hasNewOlder = page.rows.some(r => !Number.isInteger(r?.seq) || !existingSeqs.has(r.seq))
+        const el = conversationHostRef.current?.querySelector?.('[data-conversation-scroll]') ?? scrollRef.current
+        if (hasNewOlder && el) {
+          pendingPrependAnchorRef.current = {
+            roomId: targetRoomId,
+            prevCount: rows.length,
+            scrollHeight: el.scrollHeight,
+            scrollTop: el.scrollTop,
+          }
+        }
         setRows(prev => mergeRows(page.rows, prev))
+        setRowsRoomId(targetRoomId)
       }
       setHasMore(Boolean(page?.hasMore))
     } catch (cause) {
@@ -1106,7 +1343,9 @@ export function GroupChatView({
     const el = conversationHostRef.current?.querySelector?.('[data-conversation-scroll]') ?? scrollRef.current
     if (!el) return
     el.scrollTop = el.scrollHeight
+    showJumpLatestRef.current = false
     setShowJumpLatest(false)
+    setUnreadBelowCount(0)
   }
 
   const memberCount = memberBots.length || (room.members?.length ?? 0)
@@ -1203,13 +1442,25 @@ export function GroupChatView({
           <Button
             size="xs"
             variant="ghost"
+            title={t(noticeExpanded ? 'noticeToggleCollapse' : 'noticeToggleExpand')}
             leadingIcon={noticeExpanded ? <IconChevronDownOutlineRegular size={12} /> : <IconChevronRightOutlineRegular size={12} />}
             aria-expanded={noticeExpanded}
             onClick={() => setNoticeExpanded(prev => !prev)}
           >
             {t('groupNotice')}
           </Button>
-          <p className="omx-room-notice-text" data-expanded={noticeExpanded || undefined}>{room.notice}</p>
+          <Button
+            size="xs"
+            variant="ghost"
+            staticScale
+            className="omx-room-notice-toggle-text"
+            aria-label={t(noticeExpanded ? 'noticeToggleCollapse' : 'noticeToggleExpand')}
+            title={t(noticeExpanded ? 'noticeToggleCollapse' : 'noticeToggleExpand')}
+            aria-expanded={noticeExpanded}
+            onClick={() => setNoticeExpanded(prev => !prev)}
+          >
+            <span className="omx-room-notice-text" data-expanded={noticeExpanded || undefined}>{room.notice}</span>
+          </Button>
         </div>}
 
         {membersOpen && createPortalSafe(
@@ -1328,185 +1579,321 @@ export function GroupChatView({
           </div>}
 
           {loadingRows && rows.length === 0 && (
-            <p className="omx-bot-caption" role="status">{t('groupLoadingMessages')}</p>
+            <div className="omx-room-loading-skeleton" role="status" aria-label={t('groupLoadingMessages')}>
+              <span className="omx-sr-only">{t('groupLoadingMessages')}</span>
+              <span className="omx-room-skeleton-line" data-width="short" aria-hidden="true" />
+              <span className="omx-room-skeleton-line" data-width="wide" aria-hidden="true" />
+              <span className="omx-room-skeleton-line" data-width="short" aria-hidden="true" />
+            </div>
           )}
 
           {isRoomEmpty && (
             <div className="omx-room-empty-state">
-              <EmptyState compact title={t('groupEmptyMessages')} />
+              <EmptyState
+                compact
+                icon={<IconUsersOutlineRegular size={22} aria-hidden="true" />}
+                title={t('groupEmptyMessages')}
+                description={memberBots.length > 0 && !readOnly ? t('groupEmptyHint') : undefined}
+                action={!readOnly && !draft.trim() && memberBots.length > 0 ? (
+                  <div className="omx-room-empty-starters">
+                    {memberBots.slice(0, 4).map(member => (
+                      <Button
+                        key={member.id}
+                        size="xs"
+                        variant="outline"
+                        staticScale
+                        onClick={() => handleReplyToMember(member.name)}
+                      >
+                        <BotAvatar bot={member} size={16} />
+                        <span>{`@${member.name}`}</span>
+                      </Button>
+                    ))}
+                  </div>
+                ) : undefined}
+              />
             </div>
           )}
 
           {rows.length > 0 && <ol className="omx-room-messages">
-            {rows.map((row, idx) => {
-              const isUser = row.from === 'user'
-              const isSystem = row.from === 'system' || row.kind === 'notice'
-              const memberObj = !isUser && !isSystem ? botById.get(row.from) : undefined
-              const senderLabel = isUser
-                ? t('userSender')
-                : (isSystem
-                    ? (row.fromName || t('systemSender'))
-                    : speakerOf({ who: row.fromName ?? memberObj?.name ?? row.from, botId: row.from }))
-              const mentions = mentionSpans(row.text ?? '', memberBots)
-              const isZeroEcho = !isUser && !isSystem && row.route?.kind === 'visible' && mentions.length > 0
-              const isPassed = Boolean(row.passed || row.kind === 'passed' || row.text === '[PASS]')
-              const isStopped = row.kind === 'stopped' || row.text === '[Stopped]'
-              const isFailed = row.kind === 'failed' || Boolean(row.error)
-              const timeStr = formatTime(row.ts)
+            {(() => {
+              const items = []
+              let lastDayKey = ''
+              let i = 0
+              while (i < rows.length) {
+                const row = rows[i]
+                const dayKey = localDayKey(row?.ts)
+                if (dayKey && lastDayKey && dayKey !== lastDayKey) {
+                  items.push(
+                    <li key={`date-${dayKey}-${row.seq ?? i}`} className="omx-room-date-sep" data-date-key={dayKey}>
+                      <span>{formatDayLabel(row.ts, t)}</span>
+                    </li>,
+                  )
+                }
+                if (dayKey) lastDayKey = dayKey
 
-              if ((isPassed || isStopped) && !isFailed) {
-                return <li
-                  key={row.seq ?? `row-${idx}`}
-                  className="omx-room-event"
-                  data-room-event={isPassed ? 'pass' : 'stopped'}
-                  data-role={isUser ? 'user' : (isSystem ? 'system' : 'bot')}
-                  data-seq={row.seq}
-                >
-                  {memberObj && <BotAvatar bot={memberObj} size={14} />}
-                  <span className="omx-room-event-text">
-                    {t(isPassed ? 'roomEventPassed' : 'roomEventStopped', { name: senderLabel })}
-                  </span>
-                  {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
-                </li>
-              }
+                if (isPassedRow(row)) {
+                  const run = []
+                  while (i < rows.length && isPassedRow(rows[i])) {
+                    const pRow = rows[i]
+                    const pDay = localDayKey(pRow?.ts)
+                    if (run.length > 0 && pDay && lastDayKey && pDay !== lastDayKey) break
+                    if (pDay) lastDayKey = pDay
+                    const pUser = pRow.from === 'user'
+                    const pSys = pRow.from === 'system' || pRow.kind === 'notice'
+                    const pBot = !pUser && !pSys ? botById.get(pRow.from) : undefined
+                    const pLabel = pUser
+                      ? t('userSender')
+                      : (pSys ? (pRow.fromName || t('systemSender')) : speakerOf({ who: pRow.fromName ?? pBot?.name ?? pRow.from, botId: pRow.from }))
+                    run.push({
+                      key: pRow.seq ?? `pass-${i}`,
+                      seq: pRow.seq,
+                      role: pUser ? 'user' : (pSys ? 'system' : 'bot'),
+                      memberObj: pBot,
+                      senderLabel: pLabel,
+                      timeStr: formatTime(pRow.ts),
+                    })
+                    i += 1
+                  }
+                  if (run.length >= 2) {
+                    items.push(<CollapsiblePassGroup key={`pass-group-${run[0].key}-${run.length}`} entries={run} t={t} />)
+                  } else {
+                    const single = run[0]
+                    items.push(
+                      <li
+                        key={single.key}
+                        className="omx-room-event"
+                        data-room-event="pass"
+                        data-role={single.role}
+                        data-seq={single.seq}
+                      >
+                        {single.memberObj && <BotAvatar bot={single.memberObj} size={14} />}
+                        <span className="omx-room-event-text">{t('roomEventPassed', { name: single.senderLabel })}</span>
+                        {single.timeStr && <time className="omx-room-msg-time">{single.timeStr}</time>}
+                      </li>,
+                    )
+                  }
+                  continue
+                }
 
-              if (isUser) {
-                const userContent = renderTextWithMentions(row.text ?? '', memberBots, `u-${row.seq ?? idx}`)
-                const userBubble = isReactComponent(UserMessageBubble)
-                  ? <UserMessageBubble className="omx-room-user-bubble">{userContent}</UserMessageBubble>
-                  : <div className="omx-room-user-bubble">{userContent}</div>
-                return <li
-                  key={row.seq ?? `row-${idx}`}
-                  className="omx-room-msg"
-                  data-role="user"
-                  data-seq={row.seq}
-                  data-latest={idx === lastUserIdx ? 'true' : undefined}
-                >
-                  <div className="omx-room-user-stack">
-                    {row.text ? userBubble : null}
-                    {renderRoomFiles(row.files, t('roomFilesLabel'))}
-                    {(timeStr || row.text || isFailed) && (
-                      <div className="omx-room-msg-actions" data-align="end">
-                        {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
-                        {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
-                        {row.text ? <RoomCopyButton text={row.text} t={t} /> : null}
-                      </div>
-                    )}
-                  </div>
-                </li>
-              }
+                const idx = i
+                i += 1
+                const isUser = row.from === 'user'
+                const isSystem = row.from === 'system' || row.kind === 'notice'
+                const memberObj = !isUser && !isSystem ? botById.get(row.from) : undefined
+                const senderLabel = isUser
+                  ? t('userSender')
+                  : (isSystem
+                      ? (row.fromName || t('systemSender'))
+                      : speakerOf({ who: row.fromName ?? memberObj?.name ?? row.from, botId: row.from }))
+                const mentions = mentionSpans(row.text ?? '', memberBots)
+                const isZeroEcho = !isUser && !isSystem && row.route?.kind === 'visible' && mentions.length > 0
+                const isStopped = row.kind === 'stopped' || row.text === '[Stopped]'
+                const isFailed = row.kind === 'failed' || Boolean(row.error)
+                const timeStr = formatTime(row.ts)
 
-              if (isSystem) {
-                return <li
-                  key={row.seq ?? `row-${idx}`}
-                  className="omx-room-msg"
-                  data-role="system"
-                  data-seq={row.seq}
-                >
-                  <div className="omx-room-msg-head">
-                    <strong className="omx-room-msg-author">{senderLabel}</strong>
-                    {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
-                    {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
-                    {row.reason === 'goal' && <Badge size="sm" variant="brand">{t('goalLabel')}</Badge>}
-                  </div>
-                  <div className="omx-room-msg-body">
-                    {renderSafeMarkdown(row.text ?? '', memberBots)}
-                    {renderRoomFiles(row.files, t('roomFilesLabel'))}
-                  </div>
-                </li>
-              }
-
-              const isAdminSender = room.admin === row.from
-              const useNativeMarkdown = mentions.length === 0 && isReactComponent(MarkdownText)
-              const prevRow = idx > 0 ? rows[idx - 1] : null
-              const prevFailed = Boolean(prevRow && (prevRow.kind === 'failed' || prevRow.error))
-              const prevEvent = Boolean(prevRow && !prevFailed && (
-                Boolean(prevRow.passed || prevRow.kind === 'passed' || prevRow.text === '[PASS]')
-                || prevRow.kind === 'stopped'
-                || prevRow.text === '[Stopped]'
-              ))
-              const prevIsBot = Boolean(prevRow && prevRow.from !== 'user' && prevRow.from !== 'system' && prevRow.kind !== 'notice' && !prevEvent && !prevFailed)
-              const withinGroupWindow = Boolean(
-                prevIsBot
-                && !isFailed
-                && prevRow.from === row.from
-                && !row.lateReply
-                && !prevRow.lateReply
-                && Number.isFinite(row.ts)
-                && Number.isFinite(prevRow.ts)
-                && row.ts >= prevRow.ts
-                && row.ts - prevRow.ts <= MESSAGE_GROUP_WINDOW_MS,
-              )
-              return <li
-                key={row.seq ?? `row-${idx}`}
-                className="omx-room-msg"
-                data-role="bot"
-                data-seq={row.seq}
-                data-grouped={withinGroupWindow ? 'true' : undefined}
-                data-latest={idx === lastBotIdx ? 'true' : undefined}
-              >
-                <div className="omx-room-msg-head">
-                  {memberObj && <BotAvatar bot={memberObj} size={20} />}
-                  <strong className="omx-room-msg-author">{senderLabel}</strong>
-                  {isAdminSender && <span className="omx-bot-caption">{t('groupAdminBadge')}</span>}
-                  {row.lateReply && <span className="omx-bot-caption">{t('lateReplyBadge')}</span>}
-                  {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
-                  {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
-                </div>
-                <div className="omx-room-msg-body">
-                  {useNativeMarkdown
-                    ? <MarkdownText text={String(row.text ?? '')} labels={markdownLabels} />
-                    : renderSafeMarkdown(row.text ?? '', memberBots, isZeroEcho ? { zeroEchoHint: t('zeroEchoHint') } : undefined)}
-                  {renderRoomFiles(row.files, t('roomFilesLabel'))}
-                </div>
-                {row.text ? (
-                  <div className="omx-room-msg-actions" data-align="start">
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      staticScale
-                      className="omx-room-reply-btn"
-                      data-omx-reply-target={senderLabel}
-                      leadingIcon={<ReplyGlyph />}
-                      disabled={readOnly}
-                      onClick={() => handleReplyToMember(memberObj?.name ?? senderLabel)}
+                if (isStopped && !isFailed) {
+                  items.push(
+                    <li
+                      key={row.seq ?? `row-${idx}`}
+                      className="omx-room-event"
+                      data-room-event="stopped"
+                      data-role={isUser ? 'user' : (isSystem ? 'system' : 'bot')}
+                      data-seq={row.seq}
                     >
-                      {t('roomReplyAction')}
-                    </Button>
-                    <RoomCopyButton text={row.text} t={t} />
-                  </div>
-                ) : null}
-              </li>
-            })}
+                      {memberObj && <BotAvatar bot={memberObj} size={14} />}
+                      <span className="omx-room-event-text">
+                        {t('roomEventStopped', { name: senderLabel })}
+                      </span>
+                      {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
+                    </li>,
+                  )
+                  continue
+                }
+
+                if (isUser) {
+                  const userContent = renderTextWithMentions(row.text ?? '', memberBots, `u-${row.seq ?? idx}`)
+                  const userBubble = isReactComponent(UserMessageBubble)
+                    ? <UserMessageBubble className="omx-room-user-bubble">{userContent}</UserMessageBubble>
+                    : <div className="omx-room-user-bubble">{userContent}</div>
+                  const unasked = isUnaskedOwnerRow(rows, idx, activeSpeakers.length)
+                  items.push(
+                    <li
+                      key={row.seq ?? `row-${idx}`}
+                      className="omx-room-msg"
+                      data-role="user"
+                      data-seq={row.seq}
+                      data-latest={idx === lastUserIdx ? 'true' : undefined}
+                    >
+                      <div className="omx-room-user-stack">
+                        {row.text ? userBubble : null}
+                        {renderRoomFiles(row.files, t('roomFilesLabel'))}
+                        {unasked && (
+                          <p className="omx-room-unasked" data-group-unasked="true">{t('roomNoBotAsked')}</p>
+                        )}
+                        {(timeStr || row.text || isFailed) && (
+                          <div className="omx-room-msg-actions" data-align="end">
+                            {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
+                            {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
+                            {row.text ? <RoomCopyButton text={row.text} t={t} /> : null}
+                          </div>
+                        )}
+                      </div>
+                    </li>,
+                  )
+                  continue
+                }
+
+                if (isSystem) {
+                  items.push(
+                    <li
+                      key={row.seq ?? `row-${idx}`}
+                      className="omx-room-msg"
+                      data-role="system"
+                      data-seq={row.seq}
+                    >
+                      <div className="omx-room-msg-head">
+                        <strong className="omx-room-msg-author">{senderLabel}</strong>
+                        {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
+                        {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
+                        {row.reason === 'goal' && <Badge size="sm" variant="brand">{t('goalLabel')}</Badge>}
+                      </div>
+                      <div className="omx-room-msg-body">
+                        {renderSafeMarkdown(row.text ?? '', memberBots)}
+                        {renderRoomFiles(row.files, t('roomFilesLabel'))}
+                      </div>
+                    </li>,
+                  )
+                  continue
+                }
+
+                const isAdminSender = room.admin === row.from
+                const useNativeMarkdown = isReactComponent(MarkdownText)
+                const prevRow = idx > 0 ? rows[idx - 1] : null
+                const prevFailed = Boolean(prevRow && (prevRow.kind === 'failed' || prevRow.error))
+                const prevEvent = Boolean(prevRow && !prevFailed && (
+                  isPassedRow(prevRow)
+                  || prevRow.kind === 'stopped'
+                  || prevRow.text === '[Stopped]'
+                ))
+                const prevIsBot = Boolean(prevRow && prevRow.from !== 'user' && prevRow.from !== 'system' && prevRow.kind !== 'notice' && !prevEvent && !prevFailed)
+                const withinGroupWindow = Boolean(
+                  prevIsBot
+                  && !isFailed
+                  && prevRow.from === row.from
+                  && !row.lateReply
+                  && !prevRow.lateReply
+                  && Number.isFinite(row.ts)
+                  && Number.isFinite(prevRow.ts)
+                  && row.ts >= prevRow.ts
+                  && row.ts - prevRow.ts <= MESSAGE_GROUP_WINDOW_MS,
+                )
+                const failedDetailText = isFailed && row.error ? resolveRoomRowError(row.error, t) : ''
+                items.push(
+                  <li
+                    key={row.seq ?? `row-${idx}`}
+                    className="omx-room-msg"
+                    data-role="bot"
+                    data-seq={row.seq}
+                    data-grouped={withinGroupWindow ? 'true' : undefined}
+                    data-latest={idx === lastBotIdx ? 'true' : undefined}
+                  >
+                    <div className="omx-room-msg-head">
+                      {memberObj && <BotAvatar bot={memberObj} size={20} />}
+                      <strong className="omx-room-msg-author">{senderLabel}</strong>
+                      {isAdminSender && <span className="omx-bot-caption">{t('groupAdminBadge')}</span>}
+                      {row.lateReply && <span className="omx-bot-caption">{t('lateReplyBadge')}</span>}
+                      {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
+                      {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
+                    </div>
+                    <div className="omx-room-msg-body">
+                      {useNativeMarkdown
+                        ? <RoomMarkdownWithMentions
+                            text={String(row.text ?? '')}
+                            memberBots={memberBots}
+                            labels={markdownLabels}
+                            isZeroEcho={isZeroEcho}
+                            zeroEchoHint={t('zeroEchoHint')}
+                          />
+                        : renderSafeMarkdown(row.text ?? '', memberBots, isZeroEcho ? { zeroEchoHint: t('zeroEchoHint') } : undefined)}
+                      {failedDetailText && <p className="omx-room-failed-detail" role="alert">{failedDetailText}</p>}
+                      {renderRoomFiles(row.files, t('roomFilesLabel'))}
+                    </div>
+                    {row.text ? (
+                      <div className="omx-room-msg-actions" data-align="start">
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          staticScale
+                          className="omx-room-reply-btn"
+                          data-omx-reply-target={senderLabel}
+                          leadingIcon={<ReplyGlyph />}
+                          disabled={readOnly}
+                          onClick={() => handleReplyToMember(memberObj?.name ?? senderLabel)}
+                        >
+                          {t('roomReplyAction')}
+                        </Button>
+                        <RoomCopyButton text={row.text} t={t} />
+                      </div>
+                    ) : null}
+                  </li>,
+                )
+              }
+              return items
+            })()}
           </ol>}
 
-          {activeSpeakers.length > 0 && (
-            <div className="omx-room-live-speaker" role="status">
-              <span className="omx-room-live-speaker-info">
-                <span className="omx-room-live-dot" aria-hidden="true" />
-                <span>{t('roomLiveSpeakerRunning', { names: activeSpeakerNames || t('workingBadge') })}</span>
-              </span>
-              <span className="omx-room-live-speaker-actions">
-                {activeSpeakers.map(speaker => {
-                  const speakerName = botById.get(speaker.botId)?.name ?? speaker.botId
-                  const label = activeSpeakers.length > 1 ? `${t('stopMember')} ${speakerName}` : t('stopMember')
-                  return (
-                    <Button
-                      key={speaker.botId}
-                      size="xs"
-                      variant="ghost"
-                      aria-label={t('stopMemberAria', { name: speakerName })}
-                      disabled={readOnly || busyKey !== undefined}
-                      loading={busyKey === `stop:${speaker.botId}`}
-                      onClick={() => void runGuarded(`stop:${speaker.botId}`, () => botsClient.stopGroup(room.id, { botId: speaker.botId }))}
-                    >
-                      {label}
-                    </Button>
-                  )
-                })}
-              </span>
-            </div>
-          )}
+          {activeSpeakers.length > 0 && (() => {
+            const speakerAvatars = activeSpeakers.slice(0, 3).map(s => botById.get(s.botId)).filter(Boolean)
+            const earliestStartedAt = activeSpeakers
+              .map(s => s.startedAt)
+              .filter(ts => Number.isFinite(ts) && ts > 0)
+              .sort((a, b) => a - b)[0]
+            const liveAgeText = earliestStartedAt ? formatRelativeAge(earliestStartedAt, t) : ''
+            const speakerIds = new Set(activeSpeakers.map(s => s.botId))
+            const activeLiveTool = (snapshot?.works ?? []).find(
+              w => w?.roomId === room.id && speakerIds.has(w?.botId) && w?.liveTool?.name,
+            )?.liveTool?.name
+            return (
+              <div className="omx-room-live-speaker" role="status">
+                <span className="omx-room-live-speaker-info">
+                  <span className="omx-room-live-dot" aria-hidden="true" />
+                  {speakerAvatars.length > 0 && (
+                    <span className="omx-room-live-avatars" aria-hidden="true">
+                      {speakerAvatars.map(bot => (
+                        <span key={bot.id} className="omx-room-live-avatar">
+                          <BotAvatar bot={bot} size={18} />
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                  <span>{t('roomLiveSpeakerRunning', { names: activeSpeakerNames || t('workingBadge') })}</span>
+                  {activeLiveTool && (
+                    <Badge size="sm" variant="info">{t('roomLiveTool', { tool: activeLiveTool })}</Badge>
+                  )}
+                  {liveAgeText && <span className="omx-room-live-age">{liveAgeText}</span>}
+                </span>
+                <span className="omx-room-live-speaker-actions">
+                  {activeSpeakers.map(speaker => {
+                    const speakerName = botById.get(speaker.botId)?.name ?? speaker.botId
+                    const label = activeSpeakers.length > 1 ? `${t('stopMember')} ${speakerName}` : t('stopMember')
+                    return (
+                      <Button
+                        key={speaker.botId}
+                        size="xs"
+                        variant="ghost"
+                        aria-label={t('stopMemberAria', { name: speakerName })}
+                        disabled={readOnly || busyKey !== undefined}
+                        loading={busyKey === `stop:${speaker.botId}`}
+                        onClick={() => void runGuarded(`stop:${speaker.botId}`, () => botsClient.stopGroup(room.id, { botId: speaker.botId }))}
+                      >
+                        {label}
+                      </Button>
+                    )
+                  })}
+                </span>
+              </div>
+            )
+          })()}
           {inNativeScroll && showJumpLatest && (
             <Button
               size="xs"
@@ -1515,7 +1902,7 @@ export function GroupChatView({
               leadingIcon={<IconChevronDownOutlineRegular size={12} aria-hidden="true" />}
               onClick={handleJumpToLatest}
             >
-              {t('roomJumpToLatest')}
+              {unreadBelowCount > 0 ? t('roomJumpToLatestUnread', { count: unreadBelowCount }) : t('roomJumpToLatest')}
             </Button>
           )}
         </>
@@ -1548,7 +1935,7 @@ export function GroupChatView({
                   leadingIcon={<IconChevronDownOutlineRegular size={12} aria-hidden="true" />}
                   onClick={handleJumpToLatest}
                 >
-                  {t('roomJumpToLatest')}
+                  {unreadBelowCount > 0 ? t('roomJumpToLatestUnread', { count: unreadBelowCount }) : t('roomJumpToLatest')}
                 </Button>
               )}
             </div>
@@ -1599,7 +1986,7 @@ export function GroupChatView({
                 leadingIcon={<IconChevronDownOutlineRegular size={12} aria-hidden="true" />}
                 onClick={handleJumpToLatest}
               >
-                {t('roomJumpToLatest')}
+                {unreadBelowCount > 0 ? t('roomJumpToLatestUnread', { count: unreadBelowCount }) : t('roomJumpToLatest')}
               </Button>
             )}
           </div>

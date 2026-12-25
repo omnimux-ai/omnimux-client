@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, createPortalSafe } from 'dsh-ui-kit'
 import { IconChevronDownOutlineRegular, IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { isImeComposing } from './a11y-helpers.js'
@@ -86,13 +86,14 @@ export function applyLeadingReplyTarget(text, targetName, members = [], allLabel
   return rest ? `@${cleanTarget} ${rest}` : `@${cleanTarget} `
 }
 
-function computeReplyPopoverPos(triggerEl) {
+function computeReplyPopoverPos(triggerEl, popoverEl) {
   const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
   const width = Math.min(260, Math.max(200, vw - 16))
   const rect = triggerEl?.getBoundingClientRect?.() ?? { top: 420, bottom: 448, left: 16, right: 160 }
   const left = Math.max(8, Math.min(rect.left > 0 ? rect.left : 16, vw - width - 8))
-  const estHeight = 240
+  const measured = popoverEl?.offsetHeight > 0 ? popoverEl.offsetHeight : 0
+  const estHeight = measured > 0 ? Math.min(measured, Math.max(120, vh - 16)) : 240
   const aboveTop = rect.top - estHeight - 6
   const top = aboveTop >= 8 ? aboveTop : Math.max(8, Math.min((rect.bottom > 0 ? rect.bottom : 80) + 6, vh - estHeight - 8))
   return { top, left, width }
@@ -131,10 +132,20 @@ export function GroupReplyPicker({
     if (disabled || readOnly) setOpen(false)
   }, [disabled, readOnly])
 
+  useLayoutEffect(() => {
+    if (!open) return undefined
+    const update = () => setPos(computeReplyPopoverPos(triggerRef.current, popoverRef.current))
+    update()
+    window.addEventListener('resize', update)
+    window.addEventListener('scroll', update, true)
+    return () => {
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update, true)
+    }
+  }, [open, members.length, replyMode])
+
   useEffect(() => {
     if (!open) return undefined
-    const update = () => setPos(computeReplyPopoverPos(triggerRef.current))
-    update()
     const items = [...(popoverRef.current?.querySelectorAll?.('button:not([disabled])') ?? [])]
     items[0]?.focus?.()
     const onKeyDown = event => {
@@ -165,11 +176,9 @@ export function GroupReplyPicker({
       if (popoverRef.current?.contains(event.target) || triggerRef.current?.contains(event.target)) return
       setOpen(false)
     }
-    window.addEventListener('resize', update)
     document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('pointerdown', onPointerDown)
     return () => {
-      window.removeEventListener('resize', update)
       document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('pointerdown', onPointerDown)
     }

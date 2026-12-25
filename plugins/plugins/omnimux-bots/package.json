@@ -28,6 +28,7 @@
     "!src/client/bots-ui-chat-interaction.e2e.test.js",
     "!src/client/bots-ui-inspector.e2e.test.js",
     "!src/client/bots-ui-wave-a.e2e.test.js",
+    "!src/client/bots-ui-wave-b.e2e.test.js",
     "!src/client/conversation-presentation.test.js",
     "!src/client/ds-bot-sync-store.test.js",
     "!src/client/group-chat-ui.e2e.test.js",
