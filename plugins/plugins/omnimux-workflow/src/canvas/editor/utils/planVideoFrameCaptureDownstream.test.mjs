@@ -8,7 +8,10 @@ import {
   planVideoFrameCaptureSettlement,
   sanitizeCaptureFrameLabel,
   VIDEO_FRAME_CAPTURE_ORIGIN,
+  VIDEO_FRAME_CAPTURE_SOURCE_HANDLE,
+  VIDEO_FRAME_CAPTURE_TARGET_HANDLE,
 } from './planVideoFrameCaptureDownstream.ts';
+import { planCanvasInputMutation } from '../../../shared/graph/canvasInputMutationGateway.ts';
 import {
   clearFrameCaptureActivity,
   isFrameCaptureActive,
@@ -154,18 +157,29 @@ test('three captures create three distinct non-overlapping standalone image node
       mode,
       timeSeconds: mode === 'current' ? 1.5 : undefined,
       label: `片子 ${mode}`,
+      runningMessage: '正在截取画面…',
       aspectWidth: 640,
       aspectHeight: 360,
       currentNodes: nodes,
       createNodeId: () => `frame_${++seq}`,
     });
     assert.equal(plan.mode, 'create');
-    assert.deepEqual(plan.addEdges, []);
+    assert.deepEqual(plan.addEdges, [
+      {
+        id: `edge_vid_1_frame_${seq}`,
+        source: 'vid_1',
+        target: `frame_${seq}`,
+        sourceHandle: VIDEO_FRAME_CAPTURE_SOURCE_HANDLE,
+        targetHandle: VIDEO_FRAME_CAPTURE_TARGET_HANDLE,
+      },
+    ]);
     assert.equal(plan.nodePatches.length, 0);
     assert.equal(plan.addNodes[0].data.origin, VIDEO_FRAME_CAPTURE_ORIGIN);
     assert.equal(plan.addNodes[0].data.materialType, 'image');
     assert.equal(plan.addNodes[0].data.nodeKind, 'import');
     assert.equal(plan.addNodes[0].data.executionStatus, 'running');
+    assert.equal(plan.addNodes[0].data.executionProgressMessage, '正在截取画面…');
+    assert.equal('executionProgress' in plan.addNodes[0].data && plan.addNodes[0].data.executionProgress, undefined);
     nodes.push(plan.addNodes[0]);
     created.push(plan.addNodes[0]);
   }
@@ -189,6 +203,8 @@ test('three captures create three distinct non-overlapping standalone image node
   });
   assert.equal(settled.nodePatches[0].data.status, 'ready');
   assert.equal(settled.nodePatches[0].data.executionStatus, 'completed');
+  assert.equal(settled.nodePatches[0].data.executionProgress, undefined);
+  assert.equal(settled.nodePatches[0].data.executionProgressMessage, undefined);
   assert.deepEqual(settled.nodePatches[0].data.dimensions, { width: 640, height: 360 });
   assert.equal(settled.nodePatches[0].data.nodeHeight, 197);
 
@@ -199,6 +215,64 @@ test('three captures create three distinct non-overlapping standalone image node
   assert.equal(failed.nodePatches[0].data.status, 'failed');
   assert.equal(failed.nodePatches[0].data.executionStatus, 'error');
   assert.equal(failed.nodePatches[0].data.executionError, 'ffmpeg missing');
+  assert.equal(failed.nodePatches[0].data.executionProgress, undefined);
+  assert.equal(failed.nodePatches[0].data.executionProgressMessage, undefined);
+});
+
+test('planCanvasInputMutation commits linked frame capture node and clears progress on settlement', () => {
+  const sourceVideo = {
+    id: 'vid_mut',
+    type: 'material',
+    position: { x: 40, y: 80 },
+    data: { materialType: 'video', executionStatus: 'completed' },
+  };
+  const plan = planVideoFrameCaptureProvisioning({
+    videoNodeId: 'vid_mut',
+    videoPosition: sourceVideo.position,
+    videoNodeWidth: 350,
+    mode: 'current',
+    timeSeconds: 2.3,
+    label: '演示视频 当前帧 00:02',
+    runningMessage: '正在截取画面…',
+    aspectWidth: 720,
+    aspectHeight: 1280,
+    currentNodes: [sourceVideo],
+    createNodeId: () => 'cap_mut_1',
+  });
+
+  const committed = planCanvasInputMutation(
+    { nodes: [sourceVideo], edges: [] },
+    { addNodes: plan.addNodes, addEdges: plan.addEdges, nodePatches: plan.nodePatches },
+  );
+  assert.equal(committed.status, 'allowed');
+  assert.equal(committed.edges.length, 1);
+  assert.equal(committed.edges[0].source, 'vid_mut');
+  assert.equal(committed.edges[0].target, 'cap_mut_1');
+  assert.equal(committed.edges[0].sourceHandle, VIDEO_FRAME_CAPTURE_SOURCE_HANDLE);
+  assert.equal(committed.edges[0].targetHandle, VIDEO_FRAME_CAPTURE_TARGET_HANDLE);
+  const created = committed.nodes.find((n) => n.id === 'cap_mut_1');
+  assert.equal(created?.data.status, 'generating');
+  assert.equal(created?.data.executionStatus, 'running');
+  assert.equal(created?.data.executionProgressMessage, '正在截取画面…');
+
+  const settled = planVideoFrameCaptureSettlement({
+    targetNodeId: 'cap_mut_1',
+    captureResult: {
+      mediaUrl: '/omnimux-workflow/media/video-frames/ws/cap_mut_1.png',
+      mimeType: 'image/png',
+      sizeBytes: 4096,
+      width: 720,
+      height: 1280,
+    },
+  });
+  const afterSettle = planCanvasInputMutation(committed, { nodePatches: settled.nodePatches });
+  assert.equal(afterSettle.status, 'allowed');
+  const settledNode = afterSettle.nodes.find((n) => n.id === 'cap_mut_1');
+  assert.equal(settledNode?.data.status, 'ready');
+  assert.equal(settledNode?.data.executionStatus, 'completed');
+  assert.equal(settledNode?.data.executionProgress, undefined);
+  assert.equal(settledNode?.data.executionProgressMessage, undefined);
+  assert.equal(afterSettle.edges.length, 1);
 });
 
 test('group containment inherits parentId and expands group bounds', () => {

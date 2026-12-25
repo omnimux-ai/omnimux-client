@@ -10,6 +10,7 @@
 import {
   MATERIAL_TOOLS,
   MATERIAL_TOOL_INPUT_TYPES,
+  resolveNodeKind,
   resolveNodeOutputType,
   type MaterialType,
   type MaterialTool,
@@ -165,6 +166,19 @@ export function isNodeConnectionValid(
     const targetMaterialType = targetNode.data?.materialType;
     const targetTool = targetNode.data?.selectedTool;
     return targetMaterialType === 'video' && (targetTool === undefined || targetTool === 'video-generation');
+  }
+
+  // Video toolbar frame capture derives a standalone import image node linked
+  // from its source video; ordinary video -> image connections remain rejected.
+  if (
+    sourceNode.type === 'material'
+    && sourceInfo.materialType === 'video'
+    && targetNode.type === 'material'
+    && targetNode.data?.materialType === 'image'
+    && targetNode.data?.origin === 'video_frame_capture'
+    && resolveNodeKind(targetNode.data) === 'import'
+  ) {
+    return true;
   }
 
   return targetRequirements.acceptedTypes.includes(sourceInfo.materialType);

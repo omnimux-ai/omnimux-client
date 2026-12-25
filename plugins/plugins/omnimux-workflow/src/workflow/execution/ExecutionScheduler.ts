@@ -17,6 +17,7 @@
 import { DEFAULT_MAX_PARALLEL } from '../../shared/canvasTypes';
 import { ExecutionContext, type ExecutionStatusValue } from './ExecutionContext';
 import { createWorkflowLogger } from './logger';
+import { isNonExecutingLineageEdge } from './subgraph.ts';
 
 const LOG_TAG = 'ExecutionScheduler';
 
@@ -175,15 +176,16 @@ export class ExecutionScheduler {
     nodes: ExecutableNode[],
     edges: ExecutableEdge[],
   ): Map<string, Set<string>> {
-    const nodeSet = new Set(nodes.map((n) => n.id));
+    const nodeMap = new Map<string, ExecutableNode>(nodes.map((n) => [n.id, n]));
     const graph = new Map<string, Set<string>>();
     for (const node of nodes) {
       graph.set(node.id, new Set<string>());
     }
     for (const edge of edges) {
-      // Only an edge whose source is also being executed creates a dependency to await.
-      // External upstream edges (e.g. in single-node mode) are consumed via context.nodeOutputs.
-      if (nodeSet.has(edge.source)) {
+      // Only an execution edge whose source is also being executed creates a dependency to await.
+      // External upstream edges (e.g. in single-node mode) are consumed via context.nodeOutputs;
+      // non-executing lineage edges (video -> video_frame_capture import image) never block execution.
+      if (nodeMap.has(edge.source) && !isNonExecutingLineageEdge(edge, nodeMap)) {
         graph.get(edge.target)?.add(edge.source);
       }
     }
@@ -201,7 +203,7 @@ export class ExecutionScheduler {
     const groups: string[][] = [];
     const inDegree = new Map<string, number>();
     const adjList = new Map<string, string[]>();
-    const nodeSet = new Set(this.nodes.map((n) => n.id));
+    const nodeMap = new Map<string, ExecutableNode>(this.nodes.map((n) => [n.id, n]));
 
     for (const node of this.nodes) {
       inDegree.set(node.id, 0);
@@ -209,7 +211,7 @@ export class ExecutionScheduler {
     }
 
     for (const edge of this.edges) {
-      if (!nodeSet.has(edge.source)) continue;
+      if (!nodeMap.has(edge.source) || isNonExecutingLineageEdge(edge, nodeMap)) continue;
       const current = inDegree.get(edge.target);
       if (current !== undefined) inDegree.set(edge.target, current + 1);
       adjList.get(edge.source)?.push(edge.target);

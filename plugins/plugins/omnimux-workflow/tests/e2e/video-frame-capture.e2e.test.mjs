@@ -4,7 +4,7 @@
  * 覆盖四层真实契约：
  * 1. 工具栏下拉菜单、保活、隐藏测量副本隔离、API/路由接线与双语词典齐备；
  * 2. 350px 标准视频节点 5 主胶囊宽度预算 & 200px 窄节点折叠；
- * 3. 连续截取首帧/当前帧/尾帧创建 3 个独立无重叠图片节点（addEdges: []，零侵入源视频）；
+ * 3. 连续截取首帧/当前帧/尾帧创建 3 个独立无重叠图片节点（建立非执行溯源连线，零侵入源视频）；
  * 4. 真实 FFmpeg + 真实 videoFrameCaptureRoutes 在 3 色合成 MP4 上的像素级端到端校验。
  */
 import test from 'node:test';
@@ -162,7 +162,15 @@ test('E2E 旅程：连续截取首帧/当前帧/尾帧产生 3 个独立无连�
       currentNodes: nodes,
       createNodeId: () => `cap_${++seq}`,
     });
-    assert.deepEqual(prov.addEdges, []);
+    assert.deepEqual(prov.addEdges, [
+      {
+        id: `edge_vid_1_cap_${seq}`,
+        source: 'vid_1',
+        target: `cap_${seq}`,
+        sourceHandle: 'out',
+        targetHandle: 'in',
+      },
+    ]);
     assert.equal(prov.nodePatches.length, 0);
     assert.equal(prov.addNodes[0].data.origin, VIDEO_FRAME_CAPTURE_ORIGIN);
     assert.equal(prov.addNodes[0].data.materialType, 'image');
