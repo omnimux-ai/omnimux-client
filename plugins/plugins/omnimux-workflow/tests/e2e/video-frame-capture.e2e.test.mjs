@@ -28,7 +28,6 @@ import {
 } from '../../src/canvas/editor/utils/planVideoFrameCaptureDownstream.ts';
 import { pathToFileURL } from 'node:url';
 import { createVideoFrameCaptureRoutes } from '../../src/workflow/routes/videoFrameCaptureRoutes.ts';
-import { resolveVideoAbsolutePath } from '../../src/workflow/videoDeconstruct/service.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = join(here, '../..');
@@ -91,8 +90,12 @@ test('E2E 文案：中英词典键齐备且无中点分隔符', () => {
     'captureFrame.noVideo',
   ];
   for (const key of keys) {
-    assert.match(zhDict, new RegExp(`'${key.replace(/\./g, '\\.')}':`));
-    assert.match(enDict, new RegExp(`'${key.replace(/\./g, '\\.')}':`));
+    const zhMatch = zhDict.match(new RegExp(`'${key.replace(/\./g, '\\.')}':\\s*'([^']*)'`));
+    const enMatch = enDict.match(new RegExp(`'${key.replace(/\./g, '\\.')}':\\s*'([^']*)'`));
+    assert.ok(zhMatch, `missing zh key ${key}`);
+    assert.ok(enMatch, `missing en key ${key}`);
+    assert.equal(zhMatch[1].includes('·'), false, `zh key ${key} contains middot`);
+    assert.equal(enMatch[1].includes('·'), false, `en key ${key} contains middot`);
   }
   assert.match(zhDict, /'pill\.captureFrame': '片段截图'/);
   assert.match(zhDict, /'captureFrame\.currentFrame': '截取当前帧'/);
@@ -100,17 +103,18 @@ test('E2E 文案：中英词典键齐备且无中点分隔符', () => {
   assert.match(zhDict, /'captureFrame\.lastFrame': '截取尾帧'/);
 });
 
-test('E2E 宽度预算：350px 视频节点容纳 5 主胶囊，200px 窄节点折入更多', () => {
+test('E2E 宽度预算：350px 视频节点容纳 5 主胶囊 + 保存 + 会话，200px 窄节点折入更多', () => {
   const VIDEO_ACTIONS_5 = [
     { id: 'deconstruct-video', section: 'primary', width: 82 },
     { id: 'storyboard-video', section: 'primary', width: 70 },
     { id: 'extract-audio', section: 'primary', width: 82 },
     { id: 'depth-video', section: 'primary', width: 82 },
     { id: 'capture-frame', section: 'primary', width: 102 },
+    { id: 'save-file', section: 'secondary', width: 29 },
     { id: 'chat', section: 'secondary', width: 29 },
   ];
 
-  assert.equal(DEFAULT_PILL_MAX_WIDTH, 380);
+  assert.equal(DEFAULT_PILL_MAX_WIDTH, 424);
   const fullBudget = pillMaxWidthForNode(350, VIDEO_PILL_MAX_WIDTH);
   assert.equal(fullBudget, VIDEO_PILL_MAX_WIDTH);
   const fullPlan = partitionToolbarActions(VIDEO_ACTIONS_5, {
@@ -121,7 +125,7 @@ test('E2E 宽度预算：350px 视频节点容纳 5 主胶囊，200px 窄节点�
   });
   assert.deepEqual(
     fullPlan.visible.map((item) => item.id),
-    ['deconstruct-video', 'storyboard-video', 'extract-audio', 'depth-video', 'capture-frame', 'chat'],
+    ['deconstruct-video', 'storyboard-video', 'extract-audio', 'depth-video', 'capture-frame', 'save-file', 'chat'],
   );
   assert.deepEqual(fullPlan.overflow, []);
 
@@ -197,7 +201,7 @@ const ffprobeBin = resolveToolBin('ffprobe');
 
 test(
   'E2E 真实 FFmpeg 像素校验：红/绿/蓝 3 秒合成视频精准截取首帧、1.5s 当前帧、尾帧与 EOF',
-  ffmpegBin && ffprobeBin ? {} : { skip: '[by-design] host environment has no ffmpeg/ffprobe on PATH' },
+  ffmpegBin && ffprobeBin ? {} : { skip: '[environment-unavailable] host environment has no ffmpeg/ffprobe on PATH' },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'wf-frame-e2e-'));
     const mediaDir = join(root, 'media');
@@ -248,7 +252,6 @@ test(
       store,
       mediaDir,
       getSeam: (name) => (name === 'videoProcess' ? videoProcess : undefined),
-      resolveVideoPath: (wsId, p) => resolveVideoAbsolutePath({ store, mediaDir }, wsId, p),
     });
 
     async function captureAndSample(mode, timeSeconds) {

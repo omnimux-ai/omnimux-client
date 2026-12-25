@@ -23,7 +23,7 @@ export function createVideoFrameCaptureRoutes(
         throw new VideoFrameCaptureError('not-local', '拒绝跨来源的片段截图请求', 403);
       }
       const input = parseVideoFrameCaptureRequest(req.body);
-      const result = await captureFrame(match[1]!, input);
+      const result = await captureFrame(match[1]!, input, req.signal);
       const body: VideoFrameCaptureResponse = {
         ok: true,
         code: 0,

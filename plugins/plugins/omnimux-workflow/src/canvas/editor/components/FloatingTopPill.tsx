@@ -187,6 +187,8 @@ const PillButton: React.FC<{
   );
 };
 
+const EMPTY_ACTIONS: FloatingPillAction[] = [];
+
 export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
   actions,
   visible = true,
@@ -219,8 +221,15 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
   const [menuPos, setMenuPos] = useState<{ top: number; left: number; transformOrigin: string } | null>(null);
   const [actionMenuPos, setActionMenuPos] = useState<{ top: number; left: number; transformOrigin: string } | null>(null);
 
-  const list = actions ?? [];
-  const anyMenuOpen = Boolean(visible && (moreOpen || openMenuKey));
+  const list = actions ?? EMPTY_ACTIONS;
+  const overflowSet = useMemo(() => new Set(overflowKeys), [overflowKeys]);
+  const visibleActions = useMemo(() => list.filter((action) => !overflowSet.has(action.key)), [list, overflowSet]);
+  const overflowActions = useMemo(() => list.filter((action) => overflowSet.has(action.key)), [list, overflowSet]);
+  const openAction = openMenuKey ? visibleActions.find((action) => action.key === openMenuKey) : undefined;
+  const openMenuItems = openAction?.menuItems ?? [];
+  const hasValidOpenMenu = Boolean(openAction && openMenuItems.length > 0);
+  const hasValidMoreMenu = Boolean(moreOpen && overflowActions.length > 0);
+  const anyMenuOpen = Boolean(visible && (hasValidMoreMenu || hasValidOpenMenu));
 
   useEffect(() => {
     onMenuOpenChange?.(anyMenuOpen);
@@ -273,25 +282,33 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
       setActionMenuPos(null);
       return;
     }
-    if (!moreOpen) {
+    if (moreOpen && overflowActions.length === 0) {
+      setMoreOpen(false);
+      setMenuPos(null);
+    } else if (!moreOpen) {
       setMenuPos(null);
     }
-    if (!openMenuKey) {
+    if (openMenuKey && !hasValidOpenMenu) {
+      setOpenMenuKey(null);
+      setActionMenuPos(null);
+    } else if (!openMenuKey) {
       setActionMenuPos(null);
     }
-  }, [visible, moreOpen, openMenuKey]);
+  }, [visible, moreOpen, openMenuKey, overflowActions.length, hasValidOpenMenu]);
 
   // Clamp portal menu position against live viewport after mount so tall menus flip upward cleanly.
   useLayoutEffect(() => {
-    if (!moreOpen || !moreBtnRef.current || !moreMenuRef.current) return;
+    if (!hasValidMoreMenu || !moreBtnRef.current || !moreMenuRef.current) return;
     const triggerRect = moreBtnRef.current.getBoundingClientRect();
     const menuEl = moreMenuRef.current;
     const next = computeClampedMenuPosition(triggerRect, menuEl.offsetWidth || 156, menuEl.offsetHeight || 120);
     setMenuPos(next);
-  }, [moreOpen, overflowKeys]);
+    const firstItem = menuEl.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+    firstItem?.focus();
+  }, [hasValidMoreMenu, overflowKeys]);
 
   useLayoutEffect(() => {
-    if (!openMenuKey) return;
+    if (!hasValidOpenMenu || !openMenuKey) return;
     const triggerEl = actionBtnRefs.current.get(openMenuKey) ?? null;
     activeActionBtnRef.current = triggerEl;
     if (!triggerEl || !actionMenuRef.current) return;
@@ -304,21 +321,20 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
     setActionMenuPos(next);
     const firstItem = menuEl.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
     firstItem?.focus();
-  }, [openMenuKey]);
+  }, [hasValidOpenMenu, openMenuKey]);
 
   useCanvasDismissLayer({
-    open: Boolean(visible && moreOpen),
+    open: Boolean(visible && hasValidMoreMenu),
     containsTarget: (target) => {
       if (moreBtnRef.current?.contains(target)) return true;
-      const menu = document.querySelector('[data-pill-more-menu="true"]');
-      return Boolean(menu?.contains(target));
+      return Boolean(moreMenuRef.current?.contains(target));
     },
     onDismiss: () => setMoreOpen(false),
     returnFocusRef: moreBtnRef,
   });
 
   useCanvasDismissLayer({
-    open: Boolean(visible && openMenuKey),
+    open: Boolean(visible && hasValidOpenMenu),
     containsTarget: (target) => {
       const triggerEl = openMenuKey ? actionBtnRefs.current.get(openMenuKey) : null;
       if (triggerEl?.contains(target)) return true;
@@ -398,14 +414,9 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
   if (!visible) return null;
   if (!children && list.length === 0) return null;
 
-  const overflowSet = new Set(overflowKeys);
-  const visibleActions = list.filter((action) => !overflowSet.has(action.key));
-  const overflowActions = list.filter((action) => overflowSet.has(action.key));
   const primaryActions = visibleActions.filter((action) => action.section === 'primary');
   const secondaryActions = visibleActions.filter((action) => action.section !== 'primary');
   const showDivider = primaryActions.length > 0 && (secondaryActions.length > 0 || overflowActions.length > 0);
-  const openAction = openMenuKey ? visibleActions.find((action) => action.key === openMenuKey) : undefined;
-  const openMenuItems = openAction?.menuItems ?? [];
 
   const openMore = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -563,6 +574,8 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
               {overflowActions.map((action, index) => {
                 const menuLabel = action.label || action.title;
                 if (Array.isArray(action.menuItems) && action.menuItems.length > 0) {
+                  const nextAction = overflowActions[index + 1];
+                  const nextIsGroup = Boolean(nextAction && Array.isArray(nextAction.menuItems) && nextAction.menuItems.length > 0);
                   return (
                     <React.Fragment key={action.key}>
                       {index > 0 ? <span className="wf-floating-top-pill__more-divider" role="separator" /> : null}
@@ -589,6 +602,7 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
                           <span>{item.label}</span>
                         </button>
                       ))}
+                      {nextAction && !nextIsGroup ? <span className="wf-floating-top-pill__more-divider" role="separator" /> : null}
                     </React.Fragment>
                   );
                 }

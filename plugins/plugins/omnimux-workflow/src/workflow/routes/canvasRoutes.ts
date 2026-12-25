@@ -71,6 +71,7 @@ import { createMediaRelinkService } from '../media/mediaRelinkService.ts';
 import { createMediaRelinkRoutes } from './mediaRelinkRoutes.ts';
 import { createLocalFileRoutes } from './localFileRoutes';
 import { createProjectAssetsRoutes } from './projectAssetsRoutes';
+import { createNodeFileRevealRoutes } from './nodeFileRevealRoutes.ts';
 import { createAudioBytesRoutes, assertAudioRequestOrigin } from './audioBytesRoutes.ts';
 import { createMediaBytesRoutes } from './mediaBytesRoutes.ts';
 import { createWorkflowImportSelection, type WorkflowImportScope } from '../library/importSelection.ts';
@@ -181,6 +182,7 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
       projectStore.create(snapshot.name, { canvasWorkspaceIds: [workspaceId] });
     }
   }, media);
+  const nodeFileRevealRoutes = createNodeFileRevealRoutes(store, assetsStore, { mediaDir });
   const directorAssistant = createDirectorAssistantRoutes({ store, assetsStore, getSeam: deps.getSeam });
   const directorOperationRoutes = createDirectorOperationRoutes(deps.directorOperations);
   const appExecutionRoutes = createAppExecutionRoutes({ headlessSeam: deps.headlessSeam });
@@ -258,17 +260,7 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     store,
     mediaDir,
     getSeam: deps.getSeam,
-    resolveVideoPath: (workspaceId, videoPath) =>
-      resolveVideoAbsolutePath(
-        {
-          store,
-          mediaDir,
-          getSeam: deps.getSeam,
-          resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
-        },
-        workspaceId,
-        videoPath,
-      ),
+    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
   });
 
   /**
@@ -350,6 +342,8 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
       if (fromWorkspace) return fromWorkspace;
       const fromProjectAssets = await Promise.resolve(projectAssetsRoutes.tryHandle(method, path, req));
       if (fromProjectAssets) return fromProjectAssets;
+      const fromNodeFileReveal = await Promise.resolve(nodeFileRevealRoutes.tryHandle(method, path, req));
+      if (fromNodeFileReveal) return fromNodeFileReveal;
       const fromTemplates = await Promise.resolve(templateRoutes.tryHandle(method, path, req));
       if (fromTemplates) return fromTemplates;
       const fromExecution = await Promise.resolve(executionRoutes.tryHandle(method, path, req));

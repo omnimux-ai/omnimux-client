@@ -53,8 +53,8 @@ export function parseVideoFrameCaptureRequest(raw: unknown): ParsedVideoFrameCap
 
   let title = mode === 'first' ? '首帧截图' : mode === 'last' ? '尾帧截图' : '当前帧截图';
   if (body.title !== undefined) {
-    if (typeof body.title !== 'string') {
-      invalid('title 必须是字符串');
+    if (typeof body.title !== 'string' || /[\x00-\x1f]/.test(body.title)) {
+      invalid('title 必须是无控制字符的字符串');
     }
     const trimmed = body.title.trim();
     if (trimmed) {
@@ -90,5 +90,5 @@ export interface VideoFrameCaptureResponse {
   data: VideoFrameCaptureResult | null;
   message: string;
   error?: string;
-  upstream?: { code: string; detail: string };
+  upstream?: { code: string };
 }
