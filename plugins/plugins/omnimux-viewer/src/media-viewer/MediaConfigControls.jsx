@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createCascadeAimController } from './cascadeMenuAim.js';
 import {
   defaultMediaChannel,
   imageParameterOptions,
@@ -248,14 +249,31 @@ const CheckIcon = ({ size = 14, stroke = 'var(--dsw-alias-state-success-primary)
   </svg>
 );
 
+const DisclosureChevron = () => (
+  <svg className="omx-cascade-disclosure" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polyline points="9 18 15 12 9 6" />
+  </svg>
+);
+
 /** 模型级联触发器 + 三列级联面板（品牌 → 型号 → 版本渠道）。 */
 export function MediaModelCascade({ config, open, onToggle, onPicked }) {
   const {
     currentCascadeList, brand, setBrand, model, setModel, channel, setChannel,
     hoveredBrand, setHoveredBrand, hoveredModel, setHoveredModel,
   } = config;
+  const modelColRef = useRef(null);
+  const versionColRef = useRef(null);
+  const aimRef = useRef(null);
+  if (!aimRef.current) aimRef.current = createCascadeAimController();
+
+  useEffect(() => {
+    if (!open) aimRef.current?.reset();
+  }, [open]);
+
+  useEffect(() => () => aimRef.current?.reset(), []);
 
   const pickChannel = useCallback((targetBrand, targetModel, targetChannel) => {
+    aimRef.current?.reset();
     setBrand(targetBrand);
     setModel(targetModel);
     setChannel(targetChannel);
@@ -263,6 +281,38 @@ export function MediaModelCascade({ config, open, onToggle, onPicked }) {
       onPicked({ brand: targetBrand || null, model: targetModel || null, channel: targetChannel || null });
     }
   }, [onPicked, setBrand, setChannel, setModel]);
+
+  const handleBrandHover = useCallback((targetBrand) => {
+    const aim = aimRef.current;
+    if (hoveredBrand?.brandId === targetBrand.brandId) {
+      aim?.cancel('brand');
+      return;
+    }
+    aim?.requestHover(
+      'brand',
+      targetBrand.brandId,
+      modelColRef.current?.getBoundingClientRect() ?? null,
+      () => {
+        aim?.cancel('model');
+        setHoveredBrand(targetBrand);
+        setHoveredModel(targetBrand.models[0]);
+      },
+    );
+  }, [hoveredBrand, setHoveredBrand, setHoveredModel]);
+
+  const handleModelHover = useCallback((targetModel) => {
+    const aim = aimRef.current;
+    if (hoveredModel?.id === targetModel.id) {
+      aim?.cancel('model');
+      return;
+    }
+    aim?.requestHover(
+      'model',
+      targetModel.id,
+      versionColRef.current?.getBoundingClientRect() ?? null,
+      () => setHoveredModel(targetModel),
+    );
+  }, [hoveredModel, setHoveredModel]);
 
   return (
     <div className="omx-popover-anchor">
@@ -286,8 +336,14 @@ export function MediaModelCascade({ config, open, onToggle, onPicked }) {
       </button>
 
       {open && (
-        <div className="omx-popover-shell omx-cascade-panel" role="dialog" aria-label="模型级联选择">
-          <div className="omx-cascade-col omx-col-brand">
+        <div
+          className="omx-popover-shell omx-cascade-panel"
+          role="dialog"
+          aria-label="模型级联选择"
+          onMouseMove={(event) => aimRef.current?.recordPointer(event.clientX, event.clientY)}
+          onMouseLeave={() => aimRef.current?.reset()}
+        >
+          <div className="omx-cascade-col omx-col-brand" onMouseEnter={() => aimRef.current?.cancel('model')}>
             {!currentCascadeList.length ? (
               <div role="status" style={{ padding: '12px 8px', color: 'var(--dsw-alias-label-secondary)' }}>
                 <div>{config.catalogStatus?.[config.mode] === 'loading' ? '正在加载模型…' : (config.catalogError || '模型目录不可用')}</div>
@@ -301,36 +357,48 @@ export function MediaModelCascade({ config, open, onToggle, onPicked }) {
                 key={b.brandId}
                 type="button"
                 className={`omx-brand-tile ${hoveredBrand?.brandId === b.brandId ? 'is-active' : ''}`}
-                onMouseEnter={() => { setHoveredBrand(b); setHoveredModel(b.models[0]); }}
-                onFocus={() => { setHoveredBrand(b); setHoveredModel(b.models[0]); }}
+                onMouseEnter={() => handleBrandHover(b)}
+                onFocus={() => { aimRef.current?.reset(); setHoveredBrand(b); setHoveredModel(b.models[0]); }}
                 onClick={() => pickChannel(b, b.models[0], defaultMediaChannel(b.models[0]))}
               >
                 <span className="omx-brand-name">{b.brandName}</span>
                 {brand?.brandId === b.brandId && <CheckIcon />}
+                <DisclosureChevron />
               </button>
             ))}
           </div>
 
-          <div className="omx-cascade-col omx-col-model">
+          <div
+            ref={modelColRef}
+            className="omx-cascade-col omx-col-model"
+            onMouseEnter={() => aimRef.current?.cancel('brand')}
+          >
             {(hoveredBrand?.models || []).map((m) => (
               <button // exempt-ui01: 型号卡片按钮
                 key={m.id}
                 type="button"
                 className={`omx-model-card-tile ${hoveredModel?.id === m.id ? 'is-active' : ''}`}
-                onMouseEnter={() => setHoveredModel(m)}
-                onFocus={() => setHoveredModel(m)}
+                onMouseEnter={() => handleModelHover(m)}
+                onFocus={() => { aimRef.current?.reset(); setHoveredModel(m); }}
                 onClick={() => pickChannel(hoveredBrand, m, defaultMediaChannel(m))}
               >
                 <div className="omx-model-card-head">
                   <span>{m.name}</span>
-                  {model?.id === m.id && <CheckIcon />}
+                  <span className="omx-cascade-indicators">
+                    {model?.id === m.id && <CheckIcon />}
+                    {Array.isArray(m.channels) && m.channels.length > 0 && <DisclosureChevron />}
+                  </span>
                 </div>
                 <div className="omx-model-card-desc">{m.desc}</div>
               </button>
             ))}
           </div>
 
-          <div className="omx-cascade-col omx-col-version">
+          <div
+            ref={versionColRef}
+            className="omx-cascade-col omx-col-version"
+            onMouseEnter={() => aimRef.current?.cancel('model')}
+          >
             <div className="omx-version-title">选择版本</div>
             {(hoveredModel?.channels || []).map((c) => (
               <button // exempt-ui01: 模型版本选择按钮

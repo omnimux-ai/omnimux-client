@@ -83,10 +83,22 @@ export function RuntimeModeSection({ t, scope }) {
     <div className="omx-runtime-section">
       <div className={`omx-cloud-banner ${cloudLogged ? 'logged' : ''}`}>
         <div className="omx-banner-content">
-          <strong>{cloudLogged ? cloudLoggedWithUser : t('runtime.cloudTitle')}</strong>
+          <div className="omx-banner-title-row">
+            <span
+              className="omx-cloud-status-dot"
+              data-connected={cloudLogged ? 'true' : 'false'}
+              aria-hidden="true"
+            />
+            <strong>{cloudLogged ? cloudLoggedWithUser : t('runtime.cloudTitle')}</strong>
+          </div>
           <p>{bannerDesc}</p>
         </div>
-        <Button variant="secondary" className="omx-banner-btn" onClick={handleCloudAction}>
+        <Button
+          size="sm"
+          variant={cloudLogged ? 'tonal' : 'primary'}
+          className="omx-banner-btn"
+          onClick={handleCloudAction}
+        >
           {cloudLogged ? t('runtime.logout') : t('runtime.loginOrRegister')}
         </Button>
       </div>

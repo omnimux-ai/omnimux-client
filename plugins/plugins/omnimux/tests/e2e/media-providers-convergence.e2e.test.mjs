@@ -128,8 +128,8 @@ async function loadCardComponent() {
           React.createElement('select', { id, value, onChange: (e) => onChange(e.target.value), className: 'omx-stub-select' },
             (options || []).map(o => React.createElement('option', { key: o.value, value: o.value }, o.label))
           ),
-        SelectableTile: ({ title, selected, onChange }) =>
-          React.createElement('div', { onClick: () => onChange(!selected), className: 'omx-stub-tile' }, title),
+        Switch: ({ id, checked, disabled, onChange, ...rest }) =>
+          React.createElement('button', { type: 'button', role: 'switch', id, 'aria-checked': checked, disabled, onClick: () => onChange && onChange(!checked), ...rest }),
       }
     }
     return require(id)

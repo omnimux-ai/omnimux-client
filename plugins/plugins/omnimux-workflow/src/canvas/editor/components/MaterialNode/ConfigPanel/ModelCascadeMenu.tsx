@@ -18,10 +18,11 @@
 
 import React, { useState, useMemo, useCallback, useRef, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { ModelBrandIcon } from '../../../../ui/ModelBrandIcon';
 import { useT } from '../../../../i18n/index.ts';
 import { useCanvasDismissLayer } from '../../../utils/canvasDismissLayer.ts';
+import { createCascadeAimController } from './cascadeMenuAim';
 import {
   groupPickerCandidates,
   isPickerCandidate,
@@ -127,7 +128,7 @@ function resolvePopoverSurface(anchor: HTMLElement | null): string {
     const painted = getComputedStyle(panel).backgroundColor;
     if (painted && painted !== 'rgba(0, 0, 0, 0)') return painted;
   }
-  return 'var(--dsw-alias-bg-elevated)';
+  return 'var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base))';
 }
 
 /** 三列全开时的最大宽度；定位锚点固定按它钳制，避免列数变化导致浮层横移。 */
@@ -232,8 +233,8 @@ const ChannelRow: React.FC<{
           </div>
         ) : null}
       </div>
-      <div style={{ paddingLeft: 10, display: 'flex', alignItems: 'center' }}>
-        {checked && !disabled ? <Check size={15} color="var(--wb-accent, var(--dsw-alias-brand-primary))" strokeWidth={2.5} /> : null}
+      <div className="wf-cascade-channel-row__check">
+        {checked && !disabled ? <Check className="wf-cascade-item__check" size={14} strokeWidth={2.25} aria-hidden="true" /> : null}
       </div>
     </div>
   );
@@ -249,20 +250,23 @@ const CascadeBrandItem: React.FC<{
   brand: PickerCandidateGroup;
   brands?: Readonly<Record<string, CatalogBrandMeta>> | null;
   isSelected: boolean;
+  isBranchActive?: boolean;
   isHovered?: boolean;
   interactive?: boolean;
   onHover?: () => void;
   onSelect?: () => void;
-}> = ({ brand, brands, isSelected, isHovered = false, interactive = true, onHover, onSelect }) => (
+}> = ({ brand, brands, isSelected, isBranchActive = false, isHovered = false, interactive = true, onHover, onSelect }) => (
   <button
     type="button"
     role={interactive ? 'menuitem' : undefined}
     aria-current={interactive ? isSelected : undefined}
+    aria-haspopup={interactive ? 'menu' : undefined}
+    aria-expanded={interactive ? isBranchActive : undefined}
     data-testid={interactive ? `wf-cascade-brand-${brand.id}` : undefined}
     tabIndex={interactive ? undefined : -1}
     onMouseEnter={interactive ? onHover : undefined}
     onClick={interactive ? onSelect : undefined}
-    className={`wf-cascade-brand-item ${isSelected ? 'is-selected' : ''} ${isHovered ? 'is-hovered' : ''}`}
+    className={`wf-cascade-brand-item ${isSelected ? 'is-selected' : ''} ${isBranchActive ? 'is-branch-active' : ''} ${isHovered ? 'is-hovered' : ''}`}
   >
     <ModelBrandIcon
       modelId={brand.iconModelId}
@@ -273,19 +277,24 @@ const CascadeBrandItem: React.FC<{
       brands={brands}
       size={18}
     />
-    <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{brand.name}</span>
-    {isSelected ? <Check size={15} color="rgb(0, 230, 118)" strokeWidth={2.5} /> : null}
+    <span className="wf-cascade-item__label">{brand.name}</span>
+    <span className="wf-cascade-item__indicators">
+      {isSelected ? <Check className="wf-cascade-item__check" size={14} strokeWidth={2.25} aria-hidden="true" /> : null}
+      <ChevronRight className="wf-cascade-item__chevron" size={14} strokeWidth={1.75} aria-hidden="true" />
+    </span>
   </button>
 );
 
 const CascadeModelItem: React.FC<{
   item: PickerCandidate;
   isSelected: boolean;
+  isBranchActive?: boolean;
+  hasSubmenu?: boolean;
   isHovered?: boolean;
   interactive?: boolean;
   onHover?: () => void;
   onSelect?: () => void;
-}> = ({ item, isSelected, isHovered = false, interactive = true, onHover, onSelect }) => {
+}> = ({ item, isSelected, isBranchActive = false, hasSubmenu = false, isHovered = false, interactive = true, onHover, onSelect }) => {
   // Issue #4113（F2）：菜单徽标/title 走 i18n，不再硬编码中文。
   const t = useT();
   // 文案解析是纯函数（resolveModelMenuItemCopy），行为由单测覆盖，不靠源码 grep。
@@ -296,24 +305,29 @@ const CascadeModelItem: React.FC<{
     type="button"
     role={interactive ? 'menuitem' : undefined}
     aria-current={interactive ? isSelected : undefined}
+    aria-haspopup={interactive && hasSubmenu ? 'menu' : undefined}
+    aria-expanded={interactive && hasSubmenu ? isBranchActive : undefined}
     data-testid={interactive ? `wf-cascade-model-${item.id}` : undefined}
     tabIndex={interactive ? undefined : -1}
     disabled={interactive && isDisabled}
     title={title}
     onMouseEnter={interactive ? onHover : undefined}
     onClick={interactive && !isDisabled ? onSelect : undefined}
-    className={`wf-cascade-model-item ${isSelected ? 'is-selected' : ''} ${isHovered ? 'is-hovered' : ''} ${isDisabled ? 'is-disabled' : ''}`}
+    className={`wf-cascade-model-item ${isSelected ? 'is-selected' : ''} ${isBranchActive ? 'is-branch-active' : ''} ${isHovered ? 'is-hovered' : ''} ${isDisabled ? 'is-disabled' : ''}`}
   >
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+    <div className="wf-cascade-model-item__row">
       <span className="wf-cascade-model-item__title">
         {item.effectiveVideoVersion === undefined ? item.id : item.label}
       </span>
-      {item.executable === false ? (
-        <span style={{ fontSize: 10, color: 'var(--wf-cascade-muted)', marginLeft: 6 }}>
-          {badge}
-        </span>
-      ) : null}
-      {isSelected ? <Check size={15} color="rgb(0, 230, 118)" strokeWidth={2.5} /> : null}
+      <span className="wf-cascade-item__indicators">
+        {item.executable === false ? (
+          <span className="wf-cascade-item__badge">
+            {badge}
+          </span>
+        ) : null}
+        {isSelected ? <Check className="wf-cascade-item__check" size={14} strokeWidth={2.25} aria-hidden="true" /> : null}
+        {hasSubmenu ? <ChevronRight className="wf-cascade-item__chevron" size={14} strokeWidth={1.75} aria-hidden="true" /> : null}
+      </span>
     </div>
   </button>
   );
@@ -352,7 +366,7 @@ const CascadeChannelColumn: React.FC<{
 
   return (
     <>
-      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--wf-cascade-muted)', padding: '6px 8px 8px' }}>
+      <div className="wf-cascade-col-header">
         渠道
       </div>
 
@@ -426,7 +440,11 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
 }) => {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const modelColRef = useRef<HTMLDivElement | null>(null);
+  const channelColRef = useRef<HTMLDivElement | null>(null);
   const probeRef = useRef<HTMLDivElement | null>(null);
+  const aimRef = useRef<ReturnType<typeof createCascadeAimController> | null>(null);
+  if (!aimRef.current) aimRef.current = createCascadeAimController();
   const [isOpen, setIsOpen] = useState(false);
   const [lockedHeight, setLockedHeight] = useState<number | null>(null);
   /** place() 只在展开时注册一次，用 ref 读锁定高度，避免闭包读到展开那一刻的旧值。 */
@@ -506,22 +524,48 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
       ? { ...payload, channelGroupId: groupIds[0], sourceType: 'official' } : payload);
   }, [onSelect, options, groupsForModel]);
 
-  /** 悬停只切换预览；写入节点只发生在点击与渠道单选。 */
+  /** 悬停只切换预览；写入节点只发生在点击与渠道单选。安全三角防止斜移误触。 */
   const handleBrandHover = useCallback((brandId: string) => {
-    setHoverBrandId(brandId);
-    setHoverModelId(null);
-  }, []);
+    const aim = aimRef.current!;
+    if (brandId === shownBrandId) {
+      aim.cancel('brand');
+      return;
+    }
+    aim.requestHover(
+      'brand',
+      brandId,
+      modelColRef.current?.getBoundingClientRect() ?? null,
+      () => {
+        aim.cancel('model');
+        setHoverBrandId(brandId);
+        setHoverModelId(null);
+      },
+    );
+  }, [shownBrandId]);
 
   const handleModelHover = useCallback((modelId: string) => {
-    setHoverModelId(modelId);
-  }, []);
+    const aim = aimRef.current!;
+    if (modelId === channelModelId) {
+      aim.cancel('model');
+      return;
+    }
+    aim.requestHover(
+      'model',
+      modelId,
+      showChannelColumn ? (channelColRef.current?.getBoundingClientRect() ?? null) : null,
+      () => {
+        setHoverModelId(modelId);
+      },
+    );
+  }, [channelModelId, showChannelColumn]);
 
   const handlePopoverLeave = useCallback(() => {
-    setHoverBrandId(null);
-    setHoverModelId(null);
+    // 离开边缘重置指针轨迹并取消待决切换，不立刻把预览弹回已提交品牌。
+    aimRef.current?.reset();
   }, []);
 
   const handleSelectModel = useCallback((modelId: string) => {
+    aimRef.current?.reset();
     if (!isPickerCandidate(options, modelId)) return;
     const candidate = options.find((item) => item.id === modelId);
     if (candidate?.executable === false || candidate?.inputIncompatible === true) return;
@@ -537,6 +581,7 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
   }, [options, groupsForModel, activeModelId, activeGroup, emit]);
 
   const handleBrandClick = useCallback((brandId: string) => {
+    aimRef.current?.reset();
     const models = modelsForBrand(brandId);
     if (models.some((item) => item.effectiveVideoVersion !== undefined)) {
       handleBrandHover(brandId);
@@ -549,9 +594,104 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
   }, [handleBrandHover, handleSelectModel, modelsForBrand]);
 
   const handleSelectGroup = useCallback((groupId: string) => {
+    aimRef.current?.reset();
     if (isReadOnlyPreview) return;
     emit(channelModelId, [groupId]);
   }, [isReadOnlyPreview, channelModelId, emit]);
+
+  const handlePopoverKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    const key = event.key;
+    if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(key)) return;
+    const popover = popoverRef.current;
+    if (!popover) return;
+    const target = event.target as HTMLElement | null;
+    const col = target?.closest('.wf-loomi-col') as HTMLElement | null;
+    const focusableIn = (selector: string): HTMLElement[] => {
+      const column = popover.querySelector(selector);
+      if (!column) return [];
+      return Array.from(
+        column.querySelectorAll<HTMLElement>('button[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not([aria-disabled="true"])'),
+      );
+    };
+    const moveFocus = (el: HTMLElement | undefined) => {
+      if (!el) return;
+      aimRef.current?.reset();
+      el.focus();
+      const brandTestId = el.getAttribute('data-testid');
+      if (brandTestId?.startsWith('wf-cascade-brand-')) {
+        const id = brandTestId.slice('wf-cascade-brand-'.length);
+        setHoverBrandId(id);
+        setHoverModelId(null);
+      } else if (brandTestId?.startsWith('wf-cascade-model-')) {
+        setHoverModelId(brandTestId.slice('wf-cascade-model-'.length));
+      }
+    };
+    if (!col) {
+      if (key === 'ArrowDown' || key === 'Home') {
+        event.preventDefault();
+        moveFocus(focusableIn('.wf-loomi-col--brand[role="group"]')[0]);
+      }
+      return;
+    }
+    const isBrandCol = col.classList.contains('wf-loomi-col--brand');
+    const isModelCol = col.classList.contains('wf-loomi-col--model');
+    const isChannelCol = col.classList.contains('wf-loomi-col--channel');
+    const colSelector = isBrandCol
+      ? '.wf-loomi-col--brand[role="group"]'
+      : isModelCol
+        ? '.wf-loomi-col--model[role="group"]'
+        : '.wf-loomi-col--channel[role="group"]';
+    if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Home' || key === 'End') {
+      const items = focusableIn(colSelector);
+      if (!items.length) return;
+      event.preventDefault();
+      const index = target ? items.indexOf(target) : -1;
+      const nextIndex = key === 'Home'
+        ? 0
+        : key === 'End'
+          ? items.length - 1
+          : key === 'ArrowDown'
+            ? (index + 1 + items.length) % items.length
+            : (index - 1 + items.length) % items.length;
+      moveFocus(items[nextIndex]);
+      return;
+    }
+    if (key === 'ArrowRight') {
+      if (isBrandCol) {
+        const models = focusableIn('.wf-loomi-col--model[role="group"]');
+        if (!models.length) return;
+        event.preventDefault();
+        const preferred = models.find((el) => el.classList.contains('is-selected')) ?? models[0];
+        moveFocus(preferred);
+      } else if (isModelCol && showChannelColumn) {
+        const channels = focusableIn('.wf-loomi-col--channel[role="group"]');
+        if (!channels.length) return;
+        event.preventDefault();
+        const preferred = channels.find((el) => el.getAttribute('aria-checked') === 'true') ?? channels[0];
+        moveFocus(preferred);
+      }
+      return;
+    }
+    if (key === 'ArrowLeft') {
+      if (isChannelCol) {
+        const models = focusableIn('.wf-loomi-col--model[role="group"]');
+        if (!models.length) return;
+        event.preventDefault();
+        const preferred = models.find((el) => el.getAttribute('data-testid') === `wf-cascade-model-${channelModelId}`)
+          ?? models.find((el) => el.classList.contains('is-branch-active'))
+          ?? models[0];
+        moveFocus(preferred);
+      } else if (isModelCol) {
+        const brands = focusableIn('.wf-loomi-col--brand[role="group"]');
+        if (!brands.length) return;
+        event.preventDefault();
+        const preferred = brands.find((el) => el.getAttribute('data-testid') === `wf-cascade-brand-${shownBrandId}`)
+          ?? brands.find((el) => el.classList.contains('is-branch-active'))
+          ?? brands[0];
+        moveFocus(preferred);
+      }
+    }
+  }, [channelModelId, shownBrandId, showChannelColumn]);
 
   const [popoverPos, setPopoverPos] = useState<{ bottom: number; left: number }>({ bottom: 44, left: 16 });
 
@@ -576,16 +716,22 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
   const probeColumns = useMemo(() => (
     <>
       <div className="wf-loomi-col wf-loomi-col--brand" data-cascade-probe-col="">
-        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--wf-cascade-muted)', padding: '6px 8px 8px' }}>品牌</div>
+        <div className="wf-cascade-col-header">品牌</div>
         {brandList.map((brand) => (
           <CascadeBrandItem key={brand.id} brand={brand} brands={brands} isSelected={false} interactive={false} />
         ))}
       </div>
       {brandList.map((brand) => (
         <div key={brand.id} className="wf-loomi-col wf-loomi-col--model" data-cascade-probe-col="">
-          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--wf-cascade-muted)', padding: '6px 8px 8px' }}>型号</div>
+          <div className="wf-cascade-col-header">型号</div>
           {brand.rows.map((item) => (
-            <CascadeModelItem key={item.id} item={item} isSelected={false} interactive={false} />
+            <CascadeModelItem
+              key={item.id}
+              item={item}
+              isSelected={false}
+              hasSubmenu={hasChannelColumn(groupsForModel(item.id), lineSelectionRequired && item.id === activeModelId)}
+              interactive={false}
+            />
           ))}
         </div>
       ))}
@@ -606,7 +752,7 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
         );
       })}
     </>
-  ), [brandList, brands, groupsForModel, runtimeSettings, fallbackState]);
+  ), [brandList, brands, groupsForModel, runtimeSettings, fallbackState, lineSelectionRequired, activeModelId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -646,9 +792,14 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
 
   useEffect(() => {
     if (isOpen) return;
+    aimRef.current?.reset();
     setHoverBrandId(null);
     setHoverModelId(null);
   }, [isOpen]);
+
+  useEffect(() => () => {
+    aimRef.current?.reset();
+  }, []);
 
   const { modelId: triggerModelId } = parseModelAndGroup(activeModelId);
   const activeOption = options.find((item) => item.id === activeModelId);
@@ -699,7 +850,9 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
             className="wf-model-cascade-popover wf-loomi-popover nodrag nopan"
             role="menu"
             aria-label="选择模型与渠道策略"
+            onMouseMove={(event) => aimRef.current?.recordPointer(event.clientX, event.clientY)}
             onMouseLeave={handlePopoverLeave}
+            onKeyDown={handlePopoverKeyDown}
             style={{
               bottom: popoverPos.bottom,
               left: popoverPos.left,
@@ -707,17 +860,24 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
             }}
           >
             {/* 栏 1：品牌 */}
-            <div role="group" aria-label="选择品牌" className="wf-loomi-col wf-loomi-col--brand">
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--wf-cascade-muted)', padding: '6px 8px 8px' }}>品牌</div>
+            <div
+              role="group"
+              aria-label="选择品牌"
+              className="wf-loomi-col wf-loomi-col--brand"
+              onMouseEnter={() => aimRef.current?.cancel('model')}
+            >
+              <div className="wf-cascade-col-header">品牌</div>
               {brandList.map((brand) => {
                 const isSelected = activeBrandId === brand.id;
-                const isHovered = shownBrandId === brand.id && hoverBrandId !== null;
+                const isBranchActive = shownBrandId === brand.id;
+                const isHovered = isBranchActive && hoverBrandId !== null;
                 return (
                   <CascadeBrandItem
                     key={brand.id}
                     brand={brand}
                     brands={brands}
                     isSelected={isSelected}
+                    isBranchActive={isBranchActive}
                     isHovered={isHovered}
                     onHover={() => handleBrandHover(brand.id)}
                     onSelect={() => handleBrandClick(brand.id)}
@@ -727,16 +887,29 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
             </div>
 
             {/* 栏 2：型号 */}
-            <div role="group" aria-label="选择模型版本" className="wf-loomi-col wf-loomi-col--model">
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--wf-cascade-muted)', padding: '6px 8px 8px' }}>型号</div>
+            <div
+              ref={modelColRef}
+              role="group"
+              aria-label="选择模型版本"
+              className="wf-loomi-col wf-loomi-col--model"
+              onMouseEnter={() => aimRef.current?.cancel('brand')}
+            >
+              <div className="wf-cascade-col-header">型号</div>
               {shownModels.map((item) => {
                 const isSelected = activeModelId === item.id;
+                const modelGroups = groupsForModel(item.id);
+                const modelHasSubmenu = hasChannelColumn(modelGroups, lineSelectionRequired && item.id === activeModelId);
+                const isBranchActive = modelHasSubmenu
+                  ? (channelModelId === item.id && showChannelColumn)
+                  : (isSelected && hoverModelId === null) || hoverModelId === item.id;
                 const isHovered = hoverModelId === item.id;
                 return (
                   <CascadeModelItem
                     key={item.id}
                     item={item}
                     isSelected={isSelected}
+                    isBranchActive={isBranchActive}
+                    hasSubmenu={modelHasSubmenu}
                     isHovered={isHovered}
                     onHover={() => handleModelHover(item.id)}
                     onSelect={() => handleSelectModel(item.id)}
@@ -748,9 +921,11 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
             {/* 栏 3：渠道分组单选 */}
             {showChannelColumn ? (
               <div
+                ref={channelColRef}
                 role="group"
                 aria-label="选择渠道策略"
                 className="wf-loomi-col wf-loomi-col--channel"
+                onMouseEnter={() => aimRef.current?.cancel('model')}
               >
                 <CascadeChannelColumn
                   channelGroups={channelGroups}
