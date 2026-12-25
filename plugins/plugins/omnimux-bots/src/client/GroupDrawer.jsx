@@ -488,8 +488,6 @@ export function GroupDrawer({
   </PanelStickyHeader>
 
   const drawerContent = <div className="omx-room-drawer-content">
-    {stickyHeader}
-
     {actionError && <p className="omx-task-error" role="alert">{t(errorKey(actionError))}</p>}
 
     {activeTab === 'settings' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('groupTabSettings')}>
@@ -1165,11 +1163,13 @@ export function GroupDrawer({
       closeLabel={t('close')}
       className="omx-room-drawer-sheet"
     >
+      {stickyHeader}
       {drawerContent}
     </Drawer>
   }
 
   return <aside className="omx-room-drawer" aria-label={t('groupDrawerTitle')}>
+    {stickyHeader}
     {drawerContent}
   </aside>
 }

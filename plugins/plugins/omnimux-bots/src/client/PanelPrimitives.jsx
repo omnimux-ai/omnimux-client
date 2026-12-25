@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useRef, useState } from 'react'
 import { Button } from 'dsh-ui-kit'
 import {
@@ -9,14 +9,20 @@ import {
 function findScrollContainer(node) {
   let current = node?.parentElement ?? null
   while (current) {
+    let overflowY = ''
     if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
       const style = window.getComputedStyle(current)
-      const overflowY = style?.overflowY
+      overflowY = style?.overflowY ?? ''
       if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
         return current
       }
     }
-    if (typeof current.scrollHeight === 'number' && typeof current.clientHeight === 'number' && current.scrollHeight > current.clientHeight) {
+    if (
+      overflowY === ''
+      && typeof current.scrollHeight === 'number'
+      && typeof current.clientHeight === 'number'
+      && current.scrollHeight > current.clientHeight
+    ) {
       return current
     }
     current = current.parentElement ?? null
@@ -48,7 +54,7 @@ export function PanelStickyHeader({ children, className = '' }) {
       observer = new IntersectionObserver(
         entries => {
           const entry = entries[0]
-          if (entry) setScrolledUnder(!entry.isIntersecting)
+          if (entry) setScrolledUnder(!entry.isIntersecting || (scrollEl?.scrollTop ?? 0) > 2)
         },
         { root: scrollEl ?? null, threshold: 0 },
       )
@@ -182,6 +188,7 @@ export function PanelCompactRow({
     className={classes}
     data-active={active ? 'true' : undefined}
     data-dimmed={dimmed ? 'true' : undefined}
+    data-has-icon={icon ? 'true' : undefined}
     {...rest}
   >
     <div className="omx-panel-row-body">

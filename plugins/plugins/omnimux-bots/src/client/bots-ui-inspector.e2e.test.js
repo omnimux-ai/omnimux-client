@@ -80,6 +80,8 @@ function mountDom(t) {
   }
   dom.window.matchMedia = () => ({ matches: false, media: '', addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
   dom.window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
+  dom.window.requestAnimationFrame = cb => setTimeout(() => cb(Date.now()), 0)
+  dom.window.cancelAnimationFrame = id => clearTimeout(id)
   const observers = []
   dom.window.IntersectionObserver = class {
     constructor(cb) { this.cb = cb; observers.push(this) }
@@ -97,6 +99,8 @@ function mountDom(t) {
   setGlobal('KeyboardEvent', dom.window.KeyboardEvent)
   setGlobal('ResizeObserver', dom.window.ResizeObserver)
   setGlobal('IntersectionObserver', dom.window.IntersectionObserver)
+  setGlobal('requestAnimationFrame', dom.window.requestAnimationFrame)
+  setGlobal('cancelAnimationFrame', dom.window.cancelAnimationFrame)
   setGlobal('getComputedStyle', dom.window.getComputedStyle.bind(dom.window))
   setGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
@@ -239,9 +243,17 @@ test('PR 1: BotInspector sticky header, 36px status dot, activity-first folding,
     inspector.dispatchEvent(new h.dom.window.Event('scroll'))
   })
   assert.equal(sticky.getAttribute('data-scrolled-under'), 'true')
+  // Async IntersectionObserver reporting intersecting while scrollTop > 2 must keep hairline
+  inspector.scrollTop = 8
+  const lastObs = h.observers.at(-1)
+  assert.ok(lastObs)
+  await h.act(async () => {
+    lastObs.cb([{ isIntersecting: true }])
+  })
+  assert.equal(sticky.getAttribute('data-scrolled-under'), 'true')
   inspector.scrollTop = 0
   await h.act(async () => {
-    inspector.dispatchEvent(new h.dom.window.Event('scroll'))
+    lastObs.cb([{ isIntersecting: true }])
   })
   assert.equal(sticky.getAttribute('data-scrolled-under'), null)
 
@@ -285,7 +297,10 @@ test('PR 1: BotInspector sticky header, 36px status dot, activity-first folding,
   const expandRunBtn = [...runningSec.querySelectorAll('button')].find(b => b.textContent.includes('展开其余 2 项'))
   assert.ok(expandRunBtn)
   await h.act(async () => { expandRunBtn.click() })
-  assert.equal(runningSec.querySelectorAll('.omx-inspector-running-row').length, 7)
+  const allRunRows = [...runningSec.querySelectorAll('.omx-inspector-running-row')]
+  assert.equal(allRunRows.length, 7)
+  assert.equal(allRunRows[0].getAttribute('data-has-icon'), 'true')
+  assert.equal(allRunRows[6].getAttribute('data-has-icon'), null)
 
   // Tasks tab: non-collapsible approvals; >5 completed tasks default collapsed & toggleable
   const tabs = [...h.container.querySelectorAll('.omx-bot-inspector [role="tab"]')]
@@ -394,6 +409,7 @@ test('PR 1: GroupDrawer sticky avatar-cluster header, inset settings groups, and
   await h.act(async () => { renderDrawer('settings') })
   await h.flush()
   assert.ok(h.container.querySelector('.omx-room-drawer-sticky'))
+  assert.equal(h.container.querySelector('.omx-room-drawer-content .omx-room-drawer-sticky'), null)
   assert.equal(h.container.querySelectorAll('.omx-drawer-avatar-cluster .omx-drawer-avatar-item').length, 3)
   const summary = h.container.querySelector('.omx-room-drawer-summary')?.textContent ?? ''
   assert.match(summary, /4 位成员/)
@@ -411,13 +427,103 @@ test('PR 1: GroupDrawer sticky avatar-cluster header, inset settings groups, and
   assert.equal(pastTrigger.getAttribute('aria-expanded'), 'false')
   await h.act(async () => { pastTrigger.click() })
   assert.equal(pastTrigger.getAttribute('aria-expanded'), 'true')
+
+  // Narrow viewport (<960) renders sticky header outside .omx-room-drawer-content inside Drawer sheet
+  const prevWidth = h.dom.window.innerWidth
+  Object.defineProperty(h.dom.window, 'innerWidth', { value: 390, configurable: true, writable: true })
+  await h.act(async () => {
+    h.dom.window.dispatchEvent(new h.dom.window.Event('resize'))
+  })
+  await h.flush()
+  const sheet = h.dom.window.document.body.querySelector('.omx-room-drawer-sheet')
+  assert.ok(sheet)
+  assert.ok(sheet.querySelector('.omx-room-drawer-sticky'))
+  assert.equal(sheet.querySelector('.omx-room-drawer-content .omx-room-drawer-sticky'), null)
+  Object.defineProperty(h.dom.window, 'innerWidth', { value: prevWidth, configurable: true, writable: true })
+})
+
+test('PR 1: PanelStickyHeader skips overflow-y visible wrapper when binding scroll listener', async t => {
+  const h = mountDom(t)
+  const mod = await esbuild.build({
+    absWorkingDir: here,
+    stdin: {
+      contents: `export { PanelStickyHeader } from './PanelPrimitives.jsx'`,
+      resolveDir: here,
+      loader: 'js',
+    },
+    bundle: true,
+    write: false,
+    format: 'cjs',
+    platform: 'browser',
+    jsx: 'automatic',
+    plugins: [dshPrimitivesForTest()],
+    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
+    nodePaths: [join(repoRoot, 'node_modules'), join(here, '../../node_modules')],
+    logLevel: 'silent',
+  })
+  const m = { exports: {} }
+  runInThisContext(`(function (require, module, exports) { ${mod.outputFiles[0].text}\n})`)(require, m, m.exports)
+
+  await h.act(async () => {
+    h.root.render(h.React.createElement(
+      'div',
+      { id: 'scroller', style: { overflowY: 'auto' } },
+      h.React.createElement(
+        'div',
+        { id: 'visible-wrap', style: { overflowY: 'visible' } },
+        h.React.createElement(m.exports.PanelStickyHeader, { className: 'probe-head' }, h.React.createElement('span', null, 'Header')),
+      ),
+    ))
+  })
+  await h.flush()
+  const visibleWrap = h.container.querySelector('#visible-wrap')
+  Object.defineProperty(visibleWrap, 'scrollHeight', { value: 500, configurable: true })
+  Object.defineProperty(visibleWrap, 'clientHeight', { value: 200, configurable: true })
+  const scroller = h.container.querySelector('#scroller')
+  const head = h.container.querySelector('.probe-head')
+  // Remount so findScrollContainer sees visibleWrap scrollHeight > clientHeight
+  await h.act(async () => {
+    h.root.render(null)
+  })
+  await h.act(async () => {
+    h.root.render(h.React.createElement(
+      'div',
+      { id: 'scroller-2', style: { overflowY: 'auto' } },
+      h.React.createElement(
+        'div',
+        {
+          id: 'visible-wrap-2',
+          style: { overflowY: 'visible' },
+          ref: el => {
+            if (!el) return
+            Object.defineProperty(el, 'scrollHeight', { value: 500, configurable: true })
+            Object.defineProperty(el, 'clientHeight', { value: 200, configurable: true })
+          },
+        },
+        h.React.createElement(m.exports.PanelStickyHeader, { className: 'probe-head-2' }, h.React.createElement('span', null, 'Header')),
+      ),
+    ))
+  })
+  await h.flush()
+  const scroller2 = h.container.querySelector('#scroller-2')
+  const head2 = h.container.querySelector('.probe-head-2')
+  assert.ok(scroller && head && scroller2 && head2)
+  scroller2.scrollTop = 32
+  await h.act(async () => {
+    scroller2.dispatchEvent(new h.dom.window.Event('scroll'))
+  })
+  assert.equal(head2.getAttribute('data-scrolled-under'), 'true')
 })
 
 test('PR 1: styles.css container queries and locales stay compliant with DESIGN.md v3.0', () => {
   const css = readFileSync(join(here, 'styles.css'), 'utf8')
   const localesSrc = readFileSync(join(here, 'locales.js'), 'utf8')
+  const primitivesSrc = readFileSync(join(here, 'PanelPrimitives.jsx'), 'utf8')
+  assert.match(primitivesSrc, /SPDX-License-Identifier:\s*AGPL-3\.0-only/)
   assert.match(css, /\.omx-bot-inspector\s*\{[^}]*container-type:\s*inline-size;/s)
   assert.match(css, /\.omx-room-drawer\s*\{[^}]*container-type:\s*inline-size;/s)
+  assert.match(css, /\.omx-room-drawer-sheet\s+\.omx-room-drawer-content\s*\{[^}]*container-type:\s*inline-size;/s)
+  assert.match(css, /\.omx-room-drawer-sheet\s+\.omx-drawer-avatar-item\s*\{[^}]*var\(--dsw-alias-bg-layer-2\)/s)
   assert.match(css, /@container\s+omx-panel\s+\(max-width:\s*350px\)/)
   assert.equal(/#[0-9a-fA-F]{3,8}\b|rgba?\(/i.test(css), false)
   assert.equal(/transition\s*:\s*all\b/i.test(css), false)
