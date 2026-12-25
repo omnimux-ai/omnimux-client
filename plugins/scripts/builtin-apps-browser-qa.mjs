@@ -115,21 +115,23 @@ import { zh } from './locales.js'
 
 window.__boot = (options) => {
   const t = (key) => zh[key] || key
-  const sidebar = {
+  const sidebarRight = {
     opened: [],
-    openTab(seed) { this.opened.push(seed); window.__lastOpenedTab = seed; return true },
-    updateTab() {},
-    closeTab() {},
-    getSnapshot: () => ({ sessionId: 'sess-1', state: { splits: { kind: 'leaf', tabs: [] }, bottomSplits: { kind: 'leaf', tabs: [] } }, prefs: {} }),
+    openTab(kind, opts) { const seed = { kind, ...(opts?.params || {}) }; this.opened.push(seed); window.__lastOpenedTab = seed; return true },
+    focus() {},
+    close() {},
+    isExpanded: () => true,
+    toggleExpanded() {},
+    mounted: { getSnapshot: () => 'sess-1', subscribe: () => () => {} },
+    openTabs: { getSnapshot: () => [], subscribe: () => () => {} },
   }
-  window.__omnimuxBetterSidebar = sidebar
   const libRoot = createRoot(document.getElementById('library-root'))
   libRoot.render(React.createElement(ProjectLibraryPage, {
     t, stage: { set() {} }, store: null, visible: true,
     sessions: { create: async () => ({ id: 'sess-1' }), open() {} },
-    workspaces: {}, layout: { closeDetails() {} }, betterSidebar: sidebar,
+    workspaces: {}, layout: { closeDetails() {} }, sidebarRight,
   }))
-  window.__sidebar = sidebar
+  window.__sidebarRight = sidebarRight
   return true
 }
 
@@ -138,7 +140,7 @@ window.__mountAppTab = (appId) => {
   host.innerHTML = ''
   const root = createRoot(host)
   root.render(React.createElement(AppTab, {
-    ctx: { t: (key) => zh[key] || key, betterSidebar: window.__omnimuxBetterSidebar },
+    ctx: { t: (key) => zh[key] || key, sidebarRight: window.__sidebarRight },
     t: (key) => zh[key] || key,
     store: null, scope: { sessionId: 'sess-1' },
     tab: { id: 'tab6', meta: { appId }, title: 'AI 应用' },

@@ -245,6 +245,7 @@
             sidebarRightTabs,
             slots: innerSlots,
             locale: localeService,
+            inject: typeof inner.inject === "function" ? inner.inject.bind(inner) : (typeof ctx.inject === "function" ? ctx.inject.bind(ctx) : undefined),
           }, {
             id: PLAZA_TAB_ID,
             title: () => lookup("plaza.title") || "Skills & Experts",

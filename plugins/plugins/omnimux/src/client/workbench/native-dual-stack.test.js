@@ -145,21 +145,13 @@ describe('native-first dual-stack workbench', () => {
     assert.equal(isWorkbenchOpen('omnimux-assets:library'), false)
   })
 
-  it('falls back to betterSidebar when tab kind is not registered natively yet', async () => {
+  it('returns false when tab kind is not registered natively', async () => {
     const { sidebarRight, sidebarRightTabs, sessions, calls } = makeNativeEnv({ tabs: [] })
-    const legacyOpened = []
-    const betterSidebar = {
-      getTab: (id) => (id === 'omnimux-social:workbench' ? { id, title: 'Social' } : undefined),
-      openTab: (payload, scope) => { legacyOpened.push({ payload, scope }); return true },
-      getSnapshot: () => ({ sessionId: 's-1', state: { panelOpen: true, splits: { kind: 'leaf', id: 'p', tabs: [] } } }),
-    }
-    globalThis.window.__omnimuxWorkbench.bind({ sidebarRight, sidebarRightTabs, sessions, betterSidebar })
+    globalThis.window.__omnimuxWorkbench.bind({ sidebarRight, sidebarRightTabs, sessions })
 
-    const ok = await openWorkbench({ tabId: 'omnimux-social:workbench', preserveLayout: true })
-    assert.equal(ok, true)
+    const ok = await openWorkbench({ tabId: 'omnimux-social:workbench', preserveLayout: true, timeoutMs: 0 })
+    assert.equal(ok, false)
     assert.equal(calls.openTab.length, 0)
-    assert.equal(legacyOpened.length, 1)
-    assert.equal(legacyOpened[0].payload.type, 'omnimux-social:workbench')
   })
 
   it('queues background native opens for non-mounted sessions and flushes only when that session mounts', () => {
@@ -197,7 +189,7 @@ describe('native-first dual-stack workbench', () => {
     assert.equal(openTabsList.length, 1)
 
     openTabsList.push({ sessionId: 's-1', tabId: 't-retired-2', kind: 'omnimux-device:library', contentId: 'page://r2' })
-    const closed = sweepRetiredWorkbenchTabs(null)
+    const closed = sweepRetiredWorkbenchTabs()
     assert.equal(closed, 1)
     assert.deepEqual(calls.close, ['t-retired', 't-retired-2'])
   })
@@ -338,16 +330,14 @@ describe('native-first dual-stack workbench', () => {
     assert.equal(ok, false)
   })
 
-  it('does not mark legacy betterSidebar swept when only native retired tabs closed', () => {
-    const { sidebarRight, sidebarRightTabs, sessions } = makeNativeEnv({
+  it('sweeps retired native tabs without mutating unrelated objects', () => {
+    const { sidebarRight, sidebarRightTabs, sessions, calls } = makeNativeEnv({
       openTabs: [{ sessionId: 's-1', tabId: 't-native-retired', kind: 'omnimux-forms:tasks', contentId: 'page://r' }],
     })
     globalThis.window.__omnimuxWorkbench.bind({ sidebarRight, sidebarRightTabs, sessions })
-    const legacyService = {
-      getSnapshot: () => ({ sessionId: 's-1', state: { splits: { kind: 'leaf', id: 'p', tabs: [] } } }),
-      closeTab: () => {},
-    }
-    sweepRetiredWorkbenchTabs(legacyService)
-    assert.equal(legacyService.__omnimuxRetiredTabsSweptSessions?.has('s-1') ?? false, false)
+    const unrelated = { marker: true }
+    assert.equal(sweepRetiredWorkbenchTabs(unrelated), 0)
+    assert.deepEqual(calls.close, ['t-native-retired'])
+    assert.equal(unrelated.marker, true)
   })
 })

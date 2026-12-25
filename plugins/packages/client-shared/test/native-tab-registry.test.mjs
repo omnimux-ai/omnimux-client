@@ -3,7 +3,9 @@ import test from 'node:test'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
+  clearNativeTabDedupeKeysForTests,
   createNativeTabOverlayStore,
+  getNativeTabDedupeKey,
   registerNativeWorkbenchTab,
   resolveNativeTabTitle,
 } from '../src/workbench/native-tab-registry.js'
@@ -257,19 +259,12 @@ test('registerNativeWorkbenchTab registers exact kind, omnimux-tab implId, body/
 
 test('registerNativeWorkbenchTab registers and disposes dedupeKey on __omnimuxWorkbench', () => {
   const prevWin = globalThis.window
-  const dedupeMap = new Map()
-  globalThis.window = {
-    __omnimuxWorkbench: {
-      registerTabDedupeKey(kind, fn) {
-        dedupeMap.set(kind, fn)
-        return () => { if (dedupeMap.get(kind) === fn) dedupeMap.delete(kind) }
-      },
-    },
-  }
+  const dedupeKey = (tab) => (tab?.meta?.clip?.projectId ? `clip:${tab.meta.clip.projectId}` : undefined)
   try {
+    // Works even before Hub installs window.__omnimuxWorkbench.
+    globalThis.window = undefined
     const { ctx, types } = createMockCtx({ active: 'zh' })
-    const dedupeKey = (tab) => (tab?.meta?.clip?.projectId ? `clip:${tab.meta.clip.projectId}` : undefined)
-    const dispose = registerNativeWorkbenchTab(ctx, {
+    const disposeWithoutHub = registerNativeWorkbenchTab(ctx, {
       id: 'omnimux-clip:studio',
       title: '视频剪辑',
       multiple: true,
@@ -277,11 +272,26 @@ test('registerNativeWorkbenchTab registers and disposes dedupeKey on __omnimuxWo
       component: () => null,
     })
     assert.equal(types[0].multiple, true)
-    assert.equal(dedupeMap.get('omnimux-clip:studio'), dedupeKey)
-    dispose()
-    dispose()
-    assert.equal(dedupeMap.has('omnimux-clip:studio'), false)
+    assert.equal(getNativeTabDedupeKey('omnimux-clip:studio'), dedupeKey)
+    disposeWithoutHub()
+    disposeWithoutHub()
+    assert.equal(getNativeTabDedupeKey('omnimux-clip:studio'), undefined)
+
+    // Also works when Hub global is already present.
+    globalThis.window = { __omnimuxWorkbench: {} }
+    const disposeWithHub = registerNativeWorkbenchTab(ctx, {
+      id: 'omnimux-clip:studio',
+      title: '视频剪辑',
+      multiple: true,
+      dedupeKey,
+      component: () => null,
+    })
+    assert.equal(getNativeTabDedupeKey('omnimux-clip:studio'), dedupeKey)
+    disposeWithHub()
+    disposeWithHub()
+    assert.equal(getNativeTabDedupeKey('omnimux-clip:studio'), undefined)
   } finally {
+    clearNativeTabDedupeKeysForTests()
     globalThis.window = prevWin
   }
 })

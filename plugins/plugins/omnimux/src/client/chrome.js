@@ -26,7 +26,6 @@ import {
   bindWorkbenchDeps,
   flushPendingNativeOpens,
   getWorkbenchPluginNavigation,
-  getWorkbenchService,
   getWorkbenchSessionNavigation,
   getWorkbenchSidebarRightTabs,
   getWorkbenchUiWorkspace,
@@ -34,6 +33,7 @@ import {
   mountedSessionId,
   recordMountedSessionId,
 } from './workbench/host-adapter.js'
+import { installWorkspaceLinkIntercept } from './workspace-link-intercept.js'
 // x.ai 全壳 overrideTokens 已临时关闭：发送钮在暗色下变成白底白箭头。
 // 恢复时：重新 import applyXaiShellTheme，并把 'theme' 加回 inject + package.json dsh.client.inject。
 // import { applyXaiShellTheme } from './xai-theme.js'
@@ -110,8 +110,8 @@ export function installHubChrome(ctx) {
       }
     }
   }, 'omnimux: plugin navigation lookup')
-  // Optional services: layout/sessions ship with the web client; betterSidebar
-  // is a community plugin. Never read them on the top-level inject list.
+  // Optional services: layout/sessions/sidebarRight ship with the web client.
+  // Never read them on the top-level inject list.
   if (typeof ctx.inject === 'function') {
     ctx.inject(['omnimuxBotsClient', 'modules', 'workspaces', 'sessions'], (inner) => {
       inner.effect(() => registerBotWorkspace(inner), 'omnimux: Bot workspace slot')
@@ -149,15 +149,6 @@ export function installHubChrome(ctx) {
         }
       }, 'omnimux: uiWorkspace context')
     })
-    ctx.inject(['betterSidebar'], (inner) => {
-      inner.effect(() => {
-        const service = inner.betterSidebar ?? inner.get?.('betterSidebar')
-        workbench.bind({ betterSidebar: service })
-        return () => {
-          if (getWorkbenchService() === service) workbench.bind({ betterSidebar: null })
-        }
-      }, 'omnimux: sidebar context')
-    })
     ctx.inject(['sidebarRightTabs'], (inner) => {
       inner.effect(() => {
         const tabs = inner.sidebarRightTabs ?? inner.get?.('sidebarRightTabs')
@@ -176,7 +167,7 @@ export function installHubChrome(ctx) {
         const initialMounted = mountedSessionId(inner.sidebarRight)
         recordMountedSessionId(initialMounted)
         if (initialMounted) {
-          sweepRetiredWorkbenchTabs(getWorkbenchService())
+          sweepRetiredWorkbenchTabs()
           flushPendingNativeOpens(initialMounted, { sidebarRight: inner.sidebarRight })
         }
         const unsubscribeMounted = typeof mounted?.subscribe === 'function'
@@ -184,7 +175,7 @@ export function installHubChrome(ctx) {
               const nextMounted = mountedSessionId(inner.sidebarRight)
               recordMountedSessionId(nextMounted)
               if (nextMounted) {
-                sweepRetiredWorkbenchTabs(getWorkbenchService())
+                sweepRetiredWorkbenchTabs()
                 flushPendingNativeOpens(nextMounted, { sidebarRight: inner.sidebarRight })
               }
               requestRailActivationSync()
@@ -243,6 +234,7 @@ export function installHubChrome(ctx) {
     })
     const unsubWidthGuard = installComposerWidthGuard()
     const unsubTabReconciler = installTabViewportReconciler()
+    const unsubWorkspaceLinks = installWorkspaceLinkIntercept(document)
     return () => {
       unsubActivation?.()
       unsubNavRail?.()
@@ -262,6 +254,7 @@ export function installHubChrome(ctx) {
       unsubRightbarMirror?.()
       unsubWidthGuard?.()
       unsubTabReconciler?.()
+      unsubWorkspaceLinks?.()
     }
   }, 'omnimux: product-stage chrome, chat toggle, topbar sidebar toggle & workbench left-rail sync')
   // 临时关闭：ctx.effect(() => applyXaiShellTheme(ctx), 'omnimux: xai shell theme')

@@ -138,7 +138,7 @@ function setup(html) {
         <button type="button" class="newSession_n" aria-label="新建会话">新会话</button>
       </div>
     </div>
-    <div class="tabBar_n" data-dsh-better-sidebar>
+    <div class="tabBar_n" data-sidebar-right-session="s-1">
       <div class="tabList_m"></div>
     </div>
   </body></html>`, { url: 'http://127.0.0.1/' })
@@ -157,7 +157,7 @@ function setup(html) {
  */
 function stubDefaultAnchorRects(doc) {
   const box = { left: 0, top: 0, width: 280, height: 52, right: 280, bottom: 52, x: 0, y: 0, toJSON() {} }
-  for (const el of doc.querySelectorAll('[data-dsh-better-sidebar], [class*="tabBar"], [class*="topStrip"], [class*="logoRow"]')) {
+  for (const el of doc.querySelectorAll('[data-sidebar-right-session], [class*="tabBar"], [class*="topStrip"], [class*="logoRow"]')) {
     if (!Object.hasOwn(el, 'getBoundingClientRect')) el.getBoundingClientRect = () => box
   }
 }
@@ -354,16 +354,14 @@ describe('computeChromeLayout tab pad (overlap, not collapsed boolean)', () => {
 
   it('uses the semantic panel host and ignores bottom, hidden, and unrelated panels', () => {
     const doc = setup(`<!doctype html><html><body>
-      <div data-dsh-better-sidebar>
+      <div data-sidebar-right-session="s-1">
         <div id="unrelated" class="settings_panel"></div>
-        <div data-dsh-panel-host="true">
-          <div id="bottom" class="nArs4W_panel nArs4W_bottomPanel"></div>
-          <div id="hidden" class="nArs4W_panelHidden"></div>
-          <div id="workbench" class="nArs4W_panel" data-omnimux-workbench-panel>
-            <div class="nArs4W_panelBody">
-              <div class="nArs4W_workbench">
-                <div class="nArs4W_pane"><div class="nArs4W_tabBar"></div></div>
-              </div>
+        <div id="bottom" class="nArs4W_panel nArs4W_bottomPanel"></div>
+        <div id="hidden" class="nArs4W_panelHidden"></div>
+        <div id="workbench" class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true" data-omnimux-workbench-panel>
+          <div class="nArs4W_panelBody">
+            <div class="nArs4W_workbench">
+              <div class="nArs4W_pane"><div class="nArs4W_tabBar"></div></div>
             </div>
           </div>
         </div>
@@ -381,11 +379,9 @@ describe('computeChromeLayout tab pad (overlap, not collapsed boolean)', () => {
       <div class="frame_abc">
         <div class="sidebarCol_x"></div>
       </div>
-      <div data-dsh-better-sidebar>
-        <div data-dsh-panel-host="true">
-          <div class="nArs4W_panel">
-            <div class="nArs4W_tabBar"></div>
-          </div>
+      <div data-sidebar-right-session="s-1">
+        <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true">
+          <div class="nArs4W_tabBar"></div>
         </div>
       </div>
     </body></html>`)
@@ -405,11 +401,9 @@ describe('computeChromeLayout tab pad (overlap, not collapsed boolean)', () => {
       <div class="frame_abc" data-sidebar-collapsed>
         <div class="sidebarCol_x"></div>
       </div>
-      <div data-dsh-better-sidebar>
-        <div data-dsh-panel-host="true">
-          <div class="nArs4W_panel">
-            <div class="nArs4W_tabBar"></div>
-          </div>
+      <div data-sidebar-right-session="s-1">
+        <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true">
+          <div class="nArs4W_tabBar"></div>
         </div>
       </div>
     </body></html>`)
@@ -425,11 +419,9 @@ describe('computeChromeLayout tab pad (overlap, not collapsed boolean)', () => {
       <div class="frame_abc" data-sidebar-collapsed>
         <div class="sidebarCol_x"></div>
       </div>
-      <div data-dsh-better-sidebar>
-        <div data-dsh-panel-host="true">
-          <div class="nArs4W_panel">
-            <div class="nArs4W_tabBar"></div>
-          </div>
+      <div data-sidebar-right-session="s-1">
+        <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true">
+          <div class="nArs4W_tabBar"></div>
         </div>
       </div>
     </body></html>`)
@@ -444,11 +436,9 @@ describe('computeChromeLayout tab pad (overlap, not collapsed boolean)', () => {
       <div class="frame_abc" data-sidebar-collapsed>
         <div class="sidebarCol_x"></div>
       </div>
-      <div data-dsh-better-sidebar>
-        <div data-dsh-panel-host="true">
-          <div class="nArs4W_panel">
-            <div class="nArs4W_tabBar"></div>
-          </div>
+      <div data-sidebar-right-session="s-1">
+        <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true">
+          <div class="nArs4W_tabBar"></div>
         </div>
       </div>
     </body></html>`)
@@ -461,11 +451,9 @@ describe('computeChromeLayout tab pad (overlap, not collapsed boolean)', () => {
       <div class="frame_abc" data-sidebar-collapsed>
         <div class="sidebarCol_x"></div>
       </div>
-      <div data-dsh-better-sidebar>
-        <div data-dsh-panel-host="true">
-          <div class="nArs4W_panel">
-            <div class="nArs4W_tabBar"></div>
-          </div>
+      <div data-sidebar-right-session="s-1">
+        <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true">
+          <div class="nArs4W_tabBar"></div>
         </div>
       </div>
     </body></html>`)
@@ -487,11 +475,12 @@ describe('topbar host layout', () => {
     if (mode) doc.body.setAttribute('data-dsh-desktop-mode', mode)
     if (platform) doc.body.setAttribute('data-dsh-desktop-platform', platform)
     const host = doc.createElement('div')
-    host.setAttribute('data-dsh-panel-host', 'true')
     const panel = doc.createElement('div')
     panel.className = 'test_panel'
+    panel.setAttribute('data-sidebar-right-panel', 'push')
+    panel.setAttribute('data-sidebar-right-open', 'true')
     host.append(panel)
-    doc.querySelector('[data-dsh-better-sidebar]').append(host)
+    doc.querySelector('[data-sidebar-right-session]').append(host)
     let panelLeft = 0
     panel.getBoundingClientRect = () => ({ left: panelLeft, width: 768 - panelLeft, height: 600 })
     assert.equal(computeChromeLayout(doc).toggleLeft, inset)
@@ -513,11 +502,12 @@ describe('topbar host layout', () => {
     if (mode) doc.body.setAttribute('data-dsh-desktop-mode', mode)
     if (platform) doc.body.setAttribute('data-dsh-desktop-platform', platform)
     const host = doc.createElement('div')
-    host.setAttribute('data-dsh-panel-host', 'true')
     const panel = doc.createElement('div')
     panel.className = 'test_panel'
+    panel.setAttribute('data-sidebar-right-panel', 'push')
+    panel.setAttribute('data-sidebar-right-open', 'true')
     host.append(panel)
-    doc.querySelector('[data-dsh-better-sidebar]').append(host)
+    doc.querySelector('[data-sidebar-right-session]').append(host)
     let panelLeft = 0
     panel.getBoundingClientRect = () => ({ left: panelLeft, width: 768 - panelLeft, height: 600 })
     assert.equal(computeChromeLayout(doc).toggleLeft, inset)
@@ -539,11 +529,12 @@ describe('topbar host layout', () => {
     if (mode) doc.body.setAttribute('data-dsh-desktop-mode', mode)
     if (platform) doc.body.setAttribute('data-dsh-desktop-platform', platform)
     const host = doc.createElement('div')
-    host.setAttribute('data-dsh-panel-host', 'true')
     const panel = doc.createElement('div')
     panel.className = 'test_panel'
+    panel.setAttribute('data-sidebar-right-panel', 'push')
+    panel.setAttribute('data-sidebar-right-open', 'true')
     host.append(panel)
-    doc.querySelector('[data-dsh-better-sidebar]').append(host)
+    doc.querySelector('[data-sidebar-right-session]').append(host)
     let panelLeft = 0
     panel.getBoundingClientRect = () => ({ left: panelLeft, width: 768 - panelLeft, height: 600 })
     assert.equal(computeChromeLayout(doc).toggleLeft, inset)
@@ -565,11 +556,12 @@ describe('topbar host layout', () => {
     if (mode) doc.body.setAttribute('data-dsh-desktop-mode', mode)
     if (platform) doc.body.setAttribute('data-dsh-desktop-platform', platform)
     const host = doc.createElement('div')
-    host.setAttribute('data-dsh-panel-host', 'true')
     const panel = doc.createElement('div')
     panel.className = 'test_panel'
+    panel.setAttribute('data-sidebar-right-panel', 'push')
+    panel.setAttribute('data-sidebar-right-open', 'true')
     host.append(panel)
-    doc.querySelector('[data-dsh-better-sidebar]').append(host)
+    doc.querySelector('[data-sidebar-right-session]').append(host)
     let panelLeft = 0
     panel.getBoundingClientRect = () => ({ left: panelLeft, width: 768 - panelLeft, height: 600 })
     assert.equal(computeChromeLayout(doc).toggleLeft, inset)
@@ -602,14 +594,12 @@ describe('topbar host layout', () => {
 describe('right topbar tab clearance', () => {
   it('tracks the visible control cluster without padding other split panes', () => {
     const doc = setup(`<!doctype html><html><body>
-      <div data-dsh-better-sidebar>
+      <div data-sidebar-right-session="s-1">
         <div class="test_toggleCluster"></div>
-        <div data-dsh-panel-host="true">
-          <div class="test_panel">
-            <div><div id="left" class="test_tabBar"></div></div>
-            <div><div id="right" class="test_tabBar"></div></div>
-            <div><div id="lower" class="test_tabBar"></div></div>
-          </div>
+        <div class="test_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true">
+          <div><div id="left" class="test_tabBar"></div></div>
+          <div><div id="right" class="test_tabBar"></div></div>
+          <div><div id="lower" class="test_tabBar"></div></div>
         </div>
         <div class="test_bottomPanel"><div id="bottom" class="test_tabBar"></div></div>
       </div>
@@ -657,7 +647,7 @@ describe('installSidebarToggleTopbar', () => {
     const tabBar = doc.createElement('div')
     tabBar.className = 'test_tabBar'
     tabBar.style.setProperty('--omnimux-tabbar-pad-right', '88px')
-    doc.querySelector('[data-dsh-better-sidebar]').append(tabBar)
+    doc.querySelector('[data-sidebar-right-session]').append(tabBar)
     assert.equal(doc.documentElement.hasAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR), true)
     assert.ok(doc.querySelector(`[${TOPBAR_NEW_SESSION_ATTR}="1"]`))
     cleanup()
@@ -813,15 +803,13 @@ describe('chrome CSS contracts (conversation-box PRODUCT_STAGE_CHROME)', () => {
   it('styles the real panel-host hierarchy without touching hidden or bottom panels', () => {
     const doc = setup(`<!doctype html><html data-omnimux-sidebar-toggle-topbar><head>
       <style>.nArs4W_tabBarPlus{width:22px;height:22px;border-radius:5px}</style>
-    </head><body><div data-dsh-better-sidebar>
-      <div data-dsh-panel-host="true">
-        <div class="nArs4W_panel nArs4W_panelHidden"><div class="nArs4W_tabBar"><button id="hidden-plus" class="nArs4W_tabBarPlus"></button></div></div>
-        <div class="nArs4W_panel nArs4W_bottomPanel"><div class="nArs4W_tabBar"><button id="bottom-plus" class="nArs4W_tabBarPlus"></button></div></div>
-        <div class="nArs4W_panel" data-omnimux-workbench-panel>
-          <div class="nArs4W_panelBody"><div class="nArs4W_workbench"><div class="nArs4W_pane">
-            <div id="workbench-tabbar" class="nArs4W_tabBar"><span class="nArs4W_tabList"><button id="workbench-plus" class="nArs4W_tabBarPlus"><svg id="workbench-plus-icon"></svg></button></span></div>
-          </div></div></div>
-        </div>
+    </head><body><div data-sidebar-right-session="s-1">
+      <div class="nArs4W_panel nArs4W_panelHidden"><div class="nArs4W_tabBar"><button id="hidden-plus" class="nArs4W_tabBarPlus"></button></div></div>
+      <div class="nArs4W_panel nArs4W_bottomPanel"><div class="nArs4W_tabBar"><button id="bottom-plus" class="nArs4W_tabBarPlus"></button></div></div>
+      <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true" data-omnimux-workbench-panel>
+        <div class="nArs4W_panelBody"><div class="nArs4W_workbench"><div class="nArs4W_pane">
+          <div id="workbench-tabbar" class="nArs4W_tabBar"><span class="nArs4W_tabList"><button id="workbench-plus" class="nArs4W_tabBarPlus"><svg id="workbench-plus-icon"></svg></button></span></div>
+        </div></div></div>
       </div>
     </div></body></html>`)
     const style = doc.createElement('style')
@@ -939,7 +927,7 @@ describe('chrome CSS contracts (conversation-box PRODUCT_STAGE_CHROME)', () => {
           <button id="leading-new" type="button" aria-label="新建会话">N</button>
         </div>
       </div>
-      <div class="tabBar_n" data-dsh-better-sidebar><div class="tabList_m"></div></div>
+      <div class="tabBar_n" data-sidebar-right-session="s-1"><div class="tabList_m"></div></div>
     </body></html>`)
     const leading = doc.querySelector('[data-shell-leading]')
     const leadingToggle = doc.getElementById('leading-toggle')
@@ -1052,7 +1040,7 @@ describe('chrome CSS contracts (conversation-box PRODUCT_STAGE_CHROME)', () => {
                 </div>
               </header>
             </div>
-            <div class="tabBar_n" data-dsh-better-sidebar><div class="tabList_m"></div></div>
+            <div class="tabBar_n" data-sidebar-right-session="s-1"><div class="tabList_m"></div></div>
           </div>
         </body></html>`)
         const style = doc.createElement('style')
@@ -1934,7 +1922,7 @@ describe('first-run onboarding gating (#67)', () => {
       doc.getElementById('root').appendChild(shell)
       await new Promise((resolve) => setTimeout(resolve, 60))
       const host = doc.createElement('div')
-      host.setAttribute('data-dsh-better-sidebar', '')
+      host.setAttribute('data-sidebar-right-session', 's-1')
       const bar = doc.createElement('div')
       bar.className = 'late_tabBar'
       bar.getBoundingClientRect = () => ({ left: 280, top: 4, width: 1000, height: 34, right: 1280, bottom: 38 })
@@ -1971,7 +1959,7 @@ describe('first-run onboarding gating (#67)', () => {
       await new Promise((resolve) => setTimeout(resolve, 120))
       assert.equal(injected(), false, '还没有外壳标记时不注入')
 
-      host.setAttribute('data-dsh-better-sidebar', '')
+      host.setAttribute('data-sidebar-right-session', 's-1')
       bar.className = 'late_tabBar'
       bar.getBoundingClientRect = () => ({ left: 280, top: 4, width: 1000, height: 34, right: 1280, bottom: 38 })
       await waitFor(injected)
@@ -1995,7 +1983,7 @@ describe('first-run onboarding gating (#67)', () => {
       again.setAttribute('data-omnimux-native-runtime', '')
       doc.body.appendChild(again)
       const late = doc.createElement('div')
-      late.setAttribute('data-dsh-better-sidebar', '')
+      late.setAttribute('data-sidebar-right-session', 's-1')
       const bar = doc.createElement('div')
       bar.className = 'late_tabBar'
       bar.getBoundingClientRect = () => ({ left: 280, top: 4, width: 1000, height: 34, right: 1280, bottom: 38 })
@@ -2021,7 +2009,7 @@ describe('first-run onboarding gating (#67)', () => {
     stop()
 
     const host = doc.createElement('div')
-    host.setAttribute('data-dsh-better-sidebar', '')
+    host.setAttribute('data-sidebar-right-session', 's-1')
     const bar = doc.createElement('div')
     bar.className = 'late_tabBar'
     host.appendChild(bar)
@@ -2040,7 +2028,7 @@ describe('first-run onboarding gating (#67)', () => {
           <button type="button" class="newSession_n" aria-label="新建会话">新会话</button>
         </div>
       </div>
-      <div data-dsh-better-sidebar>
+      <div data-sidebar-right-session="s-1">
         <div class="pane_x"><div class="tabBar_n"><div class="tabList_m"></div></div></div>
       </div>
     </body></html>`)
@@ -2050,7 +2038,7 @@ describe('first-run onboarding gating (#67)', () => {
       assert.equal(injectedIn(doc), true)
 
       // tabBar 整体替换、better-sidebar 宿主不变：靠绑宿主的 childList 观察重注入。
-      const host = doc.querySelector('[data-dsh-better-sidebar]')
+      const host = doc.querySelector('[data-sidebar-right-session]')
       const oldBar = doc.querySelector('.tabBar_n')
       const nextBar = doc.createElement('div')
       nextBar.className = 'replacement_tabBar'
@@ -2060,7 +2048,7 @@ describe('first-run onboarding gating (#67)', () => {
 
       // 宿主整体替换：body 直接子节点变化触发重绑，注入目标重新指向新 tabBar。
       const nextHost = doc.createElement('div')
-      nextHost.setAttribute('data-dsh-better-sidebar', '')
+      nextHost.setAttribute('data-sidebar-right-session', 's-1')
       const nextNextBar = doc.createElement('div')
       nextNextBar.className = 'second_tabBar'
       nextNextBar.getBoundingClientRect = () => ({ left: 280, top: 4, width: 1000, height: 34, right: 1280, bottom: 38 })
@@ -2088,8 +2076,8 @@ describe('topbar anchor visibility (#67 AC-4)', () => {
           <button type="button" class="newSession_n" aria-label="新建会话">新会话</button>
         </div>
       </div>
-      <div data-dsh-better-sidebar>
-        <div data-dsh-panel-host="true">
+      <div data-sidebar-right-session="s-1">
+        <div data-sidebar-right-panel="push" data-sidebar-right-open="true">
           <div class="x_bottomPanel x_bottomPanelHidden"><div class="hidden_tabBar"></div></div>
           ${withVisiblePanel ? '<div class="x_panel"><div class="visible_tabBar"></div></div>' : ''}
         </div>
@@ -2158,7 +2146,7 @@ describe('topbar anchor visibility (#67 AC-4)', () => {
 
   it('does not inject when every candidate anchor is hidden', () => {
     const doc = shellFixture({ withVisiblePanel: false })
-    const host = doc.querySelector('[data-dsh-better-sidebar]')
+    const host = doc.querySelector('[data-sidebar-right-session]')
     host.style.display = 'none'
     doc.querySelector('.logoRow_y').style.display = 'none'
     mockRect(doc.querySelector('.hidden_tabBar'), rect(280, 845, 1000, 34))
@@ -2183,10 +2171,11 @@ describe('topbar anchor visibility (#67 AC-4)', () => {
 
       // 先出现隐藏的 bottomPanel tabBar：不注入、观察不能被撤销。
       const host = doc.createElement('div')
-      host.setAttribute('data-dsh-better-sidebar', '')
+      host.setAttribute('data-sidebar-right-session', 's-1')
       host.style.display = 'none' // 宿主也不可见：只有 hidden 锚点时不得注入
       const panelHost = doc.createElement('div')
-      panelHost.setAttribute('data-dsh-panel-host', 'true')
+      panelHost.setAttribute('data-sidebar-right-panel', 'push')
+      panelHost.setAttribute('data-sidebar-right-open', 'true')
       const hiddenPanel = doc.createElement('div')
       hiddenPanel.className = 'x_bottomPanel x_bottomPanelHidden'
       const hiddenBar = doc.createElement('div')
@@ -2302,8 +2291,8 @@ describe('topbar anchor visibility (#67 AC-4)', () => {
   })
 
   it('does not treat a zero-size better-sidebar host as an anchor', () => {
-    const doc = setup('<!doctype html><html><body><div data-dsh-better-sidebar></div></body></html>')
-    const host = doc.querySelector('[data-dsh-better-sidebar]')
+    const doc = setup('<!doctype html><html><body><div data-sidebar-right-session="s-1"></div></body></html>')
+    const host = doc.querySelector('[data-sidebar-right-session]')
     mockRect(host, rect(0, 840, 1280, 0))
     assert.equal(findTopbarAnchor(doc), null)
     assert.equal(ensureSidebarToggleTopbar(doc), null)
@@ -2528,7 +2517,7 @@ describe('Next shell readShellSplitPx and RIGHTBAR_CHROME_STYLES parity', () => 
           </div>
         </div>
       </div>
-      <div class="tabBar_n" data-dsh-better-sidebar><div class="tabList_m"></div></div>
+      <div class="tabBar_n" data-sidebar-right-session="s-1"><div class="tabList_m"></div></div>
     </body></html>`)
     const stop = installSidebarToggleTopbar(doc)
     try {
@@ -2601,11 +2590,9 @@ describe('Nav-rail Chrome offsets and direct new-session trigger', () => {
 
   it('decouples workbench tabBar height (41px) from --omnimux-topbar-toggle-top on darwin windowed', () => {
     const doc = setup(`<!doctype html><html data-platform="darwin" data-omnimux-sidebar-toggle-topbar style="--omnimux-topbar-toggle-size:28px;--omnimux-topbar-toggle-top:10px;"><body>
-      <div data-dsh-better-sidebar>
+      <div data-sidebar-right-session="s-1">
         <div class="nArs4W_toggleCluster" id="cluster"></div>
-        <div data-dsh-panel-host="true">
-          <div class="nArs4W_panel"><div id="wb-tabbar" class="nArs4W_tabBar"></div></div>
-        </div>
+        <div class="nArs4W_panel" data-sidebar-right-panel="push" data-sidebar-right-open="true"><div id="wb-tabbar" class="nArs4W_tabBar"></div></div>
       </div>
     </body></html>`)
     const style = doc.createElement('style')
@@ -2622,7 +2609,7 @@ describe('Nav-rail Chrome offsets and direct new-session trigger', () => {
   })
 
   it('RIGHTBAR_CHROME_STYLES includes 5.6 nav-rail width subtraction rules', () => {
-    const doc = setup('<!doctype html><html data-omnimux-nav-rail-active="1" data-omnimux-nav-view="business"><body><div class="tabBar_n" data-dsh-better-sidebar><div class="tabList_m"></div></div></body></html>')
+    const doc = setup('<!doctype html><html data-omnimux-nav-rail-active="1" data-omnimux-nav-view="business"><body><div class="tabBar_n" data-sidebar-right-session="s-1"><div class="tabList_m"></div></div></body></html>')
     syncNativeRightbarControls(doc)
     const css = doc.getElementById('omnimux-rightbar-chrome-styles')?.textContent || ''
     assert.match(css, /--omnimux-nav-rail-width/)
@@ -2631,7 +2618,7 @@ describe('Nav-rail Chrome offsets and direct new-session trigger', () => {
   })
 
   it('business 视图未带 data-omnimux-left-collapsed 时强制 --omnimux-sidebar-width 为 0px 并注入独占 100vw-52px 规则与红绿灯避让', () => {
-    const doc = setup('<!doctype html><html data-platform="darwin" data-omnimux-nav-rail-active="1" data-omnimux-nav-view="business"><body><div class="dshDesktopFrame"><div class="tabBar_n" data-dsh-better-sidebar><div class="tabList_m"></div></div></div></body></html>')
+    const doc = setup('<!doctype html><html data-platform="darwin" data-omnimux-nav-rail-active="1" data-omnimux-nav-view="business"><body><div class="dshDesktopFrame"><div class="tabBar_n" data-sidebar-right-session="s-1"><div class="tabList_m"></div></div></div></body></html>')
     applyTopbarToggleCssVars(doc, { collapsed: false, leftRailW: 280 })
     assert.equal(
       doc.documentElement.style.getPropertyValue('--omnimux-sidebar-width'),
@@ -2813,7 +2800,7 @@ describe('generated sidebar chrome states', () => {
 
     const doc = setup(`<!doctype html><html><body>
       <div class="frame_abc" data-sidebar-collapsed><div class="sidebarCol_x"></div></div>
-      <div class="tabBar_n" data-dsh-better-sidebar><div class="tabList_m"></div></div>
+      <div class="tabBar_n" data-sidebar-right-session="s-1"><div class="tabList_m"></div></div>
     </body></html>`)
     const added = []
     const removed = []

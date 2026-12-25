@@ -11,7 +11,7 @@ import { afterEach, test } from 'node:test'
 import fc from 'fast-check'
 import { JSDOM } from 'jsdom'
 import { ensureConversationVisible } from './ensure-conversation-visible.js'
-import { bindWorkbenchDeps, resetWorkbenchHostAdapter, setAttachedStore } from './host-adapter.js'
+import { bindWorkbenchDeps, resetWorkbenchHostAdapter } from './host-adapter.js'
 import { resetHostFullscreenGuardForTests } from './host-fullscreen.js'
 import { setWorkbenchFocus } from './split-layout.js'
 import { closeWorkbenchPanel } from './sidebar-controller.js'
@@ -239,14 +239,6 @@ test('DSH 原生收起与顺序不变量：forceCloseRightSidebar、newSession �
     resetConversationCollapseForTests()
 
     const { doc, dshState, events } = setupRealDshRightbarFixture({ threeColumn: hadThreeColumn })
-    let storeState = { panelOpen: true, width: 600 }
-    if (variant === 'attached-workbench') {
-      // The product stage store controls its own panel state, independent of native expansion.
-      setAttachedStore({
-        getSnapshot: () => ({ sessionId: 'sess-1', state: storeState }),
-        reduce: (update) => { storeState = update(storeState) },
-      })
-    }
     const api = variant === 'real-workbench' || variant === 'attached-workbench'
       ? { setFocus: setWorkbenchFocus, closePanel: closeWorkbenchPanel, getConversationCollapsed: () => false }
       : variant === 'minimal-api'
@@ -262,7 +254,6 @@ test('DSH 原生收起与顺序不变量：forceCloseRightSidebar、newSession �
       assert.equal(res.sessionFullscreen, true, '会话必须进入主对话全屏')
       assert.equal(res.rightSidebarCollapsed, true, '必须通过原生 API 收起右栏')
       assert.deepEqual(dshState, { expanded: false, mode: 'push' }, '终态必须为 push + collapsed')
-      if (variant === 'attached-workbench') assert.equal(storeState.panelOpen, false)
       assert.deepEqual(events, ['mode:push', 'expanded:false'], '必须严格先 mode:push 后 expanded:false，否则 toggleFullscreen 会早退或残留 mode=fullscreen')
 
       // 同帧内二次同步调用不得产生二次翻转重新打开
@@ -321,22 +312,15 @@ test('push 模式原生右栏（如 Bot 详情 / Files）：会话点击与新�
   bindWorkbenchDeps({ sidebarRight })
   const api = { setFocus: setWorkbenchFocus, closePanel: closeWorkbenchPanel, getConversationCollapsed: () => false }
 
-  let storeState = { panelOpen: true, width: 600 }
-  for (const store of [null, {
-    getSnapshot: () => ({ sessionId: 'sess-bot', state: storeState }),
-    reduce: (update) => { storeState = update(storeState) },
-  }]) {
-    setAttachedStore(store)
-    const resNew = ensureConversationVisible(doc, api, { newSession: true })
-    assert.equal(resNew.rightSidebarCollapsed, false)
-    assert.equal(toggleCalls, 0, '捕获阶段新对话不得调用 toggleExpanded 误关旧会话 push 面板')
-    assert.equal(expanded, true)
+  const resNew = ensureConversationVisible(doc, api, { newSession: true })
+  assert.equal(resNew.rightSidebarCollapsed, false)
+  assert.equal(toggleCalls, 0, '捕获阶段新对话不得调用 toggleExpanded 误关旧会话 push 面板')
+  assert.equal(expanded, true)
 
-    const resOther = ensureConversationVisible(doc, api, { sessionId: 'other-sess', newSession: false })
-    assert.equal(resOther.rightSidebarCollapsed, false)
-    assert.equal(toggleCalls, 0, '捕获阶段点击普通会话行不得调用 toggleExpanded 误关旧会话 push 面板')
-    assert.equal(expanded, true)
-  }
+  const resOther = ensureConversationVisible(doc, api, { sessionId: 'other-sess', newSession: false })
+  assert.equal(resOther.rightSidebarCollapsed, false)
+  assert.equal(toggleCalls, 0, '捕获阶段点击普通会话行不得调用 toggleExpanded 误关旧会话 push 面板')
+  assert.equal(expanded, true)
 
   const resHome = ensureConversationVisible(doc, api, { sessionId: 'sess-bot', forceCloseRightSidebar: true })
   assert.equal(resHome.rightSidebarCollapsed, true)

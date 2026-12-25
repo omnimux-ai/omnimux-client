@@ -113,14 +113,29 @@ window.__ModuleLoader__ = { load({ id, factory }) {
     return modules[name];
   });
   const ctx = { sessions,
-    betterSidebar: { registerTab(tab) {
-      if (tab.id === 'omnimux:media-viewer') MediaViewerTab = tab.component;
-      return () => {};
-    } },
+    sidebarRightTabs: { register: () => () => {} },
     uiConversation: { imageUrl: async () => image },
     remote: { workspaceFiles: { readAll: readFile } },
     locale: { register: () => () => {}, bind: () => (key) => key },
-    slots: { inject: (_name, fn) => fn(), register: () => () => {} },
+    slots: {
+      inject: (_name, fn) => fn(),
+      register: (opts, comp) => {
+        if (opts?.name === 'sidebar.right.pane.tab' && opts?.key === 'omnimux-tab:omnimux:media-viewer') {
+          MediaViewerTab = (props) => React.createElement(comp, {
+            ...props,
+            useTabInfo: () => ({
+              tab: {
+                id: 'media-viewer-fixture',
+                visible: props.visible !== false,
+                navigation: { revision: 1, params: { scope: props.scope, meta: props.tab?.meta, title: props.tab?.title } },
+                actions: { close: () => props.onClose?.() },
+              },
+            }),
+          });
+        }
+        return () => {};
+      },
+    },
     inject: (_deps, fn) => { fn(ctx); return { dispose() {} }; },
     effect: (fn) => { const dispose = fn(); if (typeof dispose === 'function') disposers.push(dispose); },
   };

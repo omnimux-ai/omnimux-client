@@ -22,7 +22,6 @@ import { WORKBENCH_FOCUS } from '../../workbench/contract.js'
 import {
   bindWorkbenchDeps,
   resetWorkbenchHostAdapter,
-  setAttachedStore,
 } from './host-adapter.js'
 import {
   reconcileRightbarFromRatio,
@@ -273,8 +272,7 @@ describe('T04 面板宽度协调（D7-S1′）', () => {
     setupWindow(1920)
     const layout = createShellLayout({ rightbar: 300 })
     bindWorkbenchDeps({ layout })
-    // 生产路径里状态来自已 attach 的 tab store；健康宽度兜底同样读它。
-    setAttachedStore({ getSnapshot: () => ({ sessionId: SESSION_ID, state: makeState() }) })
+    // 生产路径里三栏分栏状态由原生 sidebarRight 与外壳 layout 提供。
     focusRecordForTab(SESSION_ID, TAB_ID).mode = WORKBENCH_FOCUS.split
     writeChatRatio(RATIO)
 
@@ -288,7 +286,6 @@ describe('T04 面板宽度协调（D7-S1′）', () => {
     setupWindow(1920)
     const layout = createShellLayout({ rightbar: 300, rightbarShown: false })
     bindWorkbenchDeps({ layout })
-    setAttachedStore({ getSnapshot: () => ({ sessionId: SESSION_ID, state: makeState() }) })
     focusRecordForTab(SESSION_ID, TAB_ID).mode = WORKBENCH_FOCUS.split
 
     ensureHealthySplitWidth(globalThis.document)
@@ -410,7 +407,6 @@ describe('Next 壳（DSH 0.2.2-rc.5 + DP-007）面板宽度协调与 Fiber 兜�
       return: null,
     }
     bindWorkbenchDeps({ layout: null })
-    setAttachedStore({ getSnapshot: () => ({ sessionId: SESSION_ID, state: makeState() }) })
     focusRecordForTab(SESSION_ID, TAB_ID).mode = WORKBENCH_FOCUS.split
 
     ensureHealthySplitWidth(dom.window.document)
@@ -433,7 +429,6 @@ describe('Next 壳（DSH 0.2.2-rc.5 + DP-007）面板宽度协调与 Fiber 兜�
       rightbarInstant: false,
     }
     const calls = []
-    setAttachedStore(null)
     bindWorkbenchDeps({
       layout: {
         getSnapshot: () => ({ ...state }),
@@ -497,8 +492,6 @@ describe('Next 壳（DSH 0.2.2-rc.5 + DP-007）面板宽度协调与 Fiber 兜�
         },
       },
     })
-    setAttachedStore(null)
-
     const env = { doc: dom.window.document, officialSidebarWidth: RAIL_PX, chatRatio: RATIO }
     // First call during window.resize before ResizeObserver: store clamps 1148 to 840 (1200 * 0.7).
     assert.equal(reconcileRightbarFromRatio(undefined, env), 'written')
@@ -557,7 +550,6 @@ describe('Next 壳（DSH 0.2.2-rc.5 + DP-007）面板宽度协调与 Fiber 兜�
       rightbarInstant: false,
     }
     const calls = []
-    setAttachedStore(null)
     bindWorkbenchDeps({
       layout: {
         getSnapshot: () => ({ ...storeState }),

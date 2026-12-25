@@ -9,6 +9,52 @@ import { createElement, Fragment, useEffect, useLayoutEffect, useSyncExternalSto
 
 const CHIP_ICON_SIZE = 16
 const IMPL_ID_PREFIX = 'omnimux-tab:'
+const DEDUPE_REGISTRY_KEY = Symbol.for('omnimux.nativeTabDedupeKeys')
+
+function getNativeTabDedupeRegistry() {
+  const host = typeof globalThis !== 'undefined' ? globalThis : {}
+  if (!(host[DEDUPE_REGISTRY_KEY] instanceof Map)) {
+    host[DEDUPE_REGISTRY_KEY] = new Map()
+  }
+  return host[DEDUPE_REGISTRY_KEY]
+}
+
+/**
+ * Register a cross-bundle dedupeKey resolver for a native workbench tab kind.
+ * Stored on `globalThis[Symbol.for('omnimux.nativeTabDedupeKeys')]` so consumer
+ * plugins loaded before the Hub never drop custom dedupe keys.
+ * @param {string} kind
+ * @param {(tab: { id?: string, meta?: Record<string, unknown> }) => string | undefined} fn
+ * @returns {() => void}
+ */
+export function registerNativeTabDedupeKey(kind, fn) {
+  if (typeof kind !== 'string' || !kind || typeof fn !== 'function') return () => {}
+  const registry = getNativeTabDedupeRegistry()
+  registry.set(kind, fn)
+  let disposed = false
+  return () => {
+    if (disposed) return
+    disposed = true
+    if (registry.get(kind) === fn) registry.delete(kind)
+  }
+}
+
+/**
+ * Look up the registered dedupeKey resolver for a native workbench tab kind.
+ * @param {string} kind
+ * @returns {((tab: { id?: string, meta?: Record<string, unknown> }) => string | undefined) | undefined}
+ */
+export function getNativeTabDedupeKey(kind) {
+  if (typeof kind !== 'string' || !kind) return undefined
+  return getNativeTabDedupeRegistry().get(kind)
+}
+
+/**
+ * Test-only: clear all registered native tab dedupeKey resolvers.
+ */
+export function clearNativeTabDedupeKeysForTests() {
+  getNativeTabDedupeRegistry().clear()
+}
 
 function getWorkbenchGlobal() {
   return typeof globalThis !== 'undefined' && globalThis.window
@@ -459,8 +505,7 @@ export function registerNativeWorkbenchTab(ctx, descriptor) {
 
   track(ctx.sidebarRightTabs.register(definition))
   if (typeof descriptor.dedupeKey === 'function') {
-    const unregisterDedupe = getWorkbenchGlobal()?.registerTabDedupeKey?.(kind, descriptor.dedupeKey)
-    track(unregisterDedupe)
+    track(registerNativeTabDedupeKey(kind, descriptor.dedupeKey))
   }
   track(ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
     { name: 'sidebar.right.pane.tab', key: implId },

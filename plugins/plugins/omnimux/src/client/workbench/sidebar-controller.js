@@ -4,11 +4,10 @@
  * and workbench tab operations.
  */
 
+import { getNativeTabDedupeKey } from '@omnimux/client-shared/native-workbench-tab'
 import {
   currentSessionId,
-  getAttachedStore,
   getWorkbenchLayout,
-  getWorkbenchService,
   getWorkbenchSessions,
   getWorkbenchSidebarRight,
   getWorkbenchSidebarRightTabs,
@@ -17,17 +16,12 @@ import {
   hostDocument,
   hostWindow,
   isNativeTabRegistered,
-  isSeedFilesTab,
   listNativeOpenTabs,
-  listOpenTabs,
-  liveSnapshot,
   mountedSessionId,
   navigateToWorkbenchSession,
   queueNativeBackgroundOpen,
   resolveTargetSessionForWorkbench,
-  tabIsOpen,
   waitForMountedSession,
-  waitForSidebarSession,
   waitMs,
 } from './host-adapter.js'
 import {
@@ -35,7 +29,6 @@ import {
   isWorkbenchTab,
   loadSessionFocusMap,
   resolveDefaultFocus,
-  resolveWorkbenchTabTitle,
 } from './focus-state.js'
 import { notifyWorkbenchChange } from './event-bus.js'
 import { isRailRowActive, requestRailActivationSync } from './sidebar-activation.js'
@@ -104,8 +97,8 @@ function dispatchStageEvent(win) {
 }
 
 /**
- * Library overlays claim data-dsh-product-stage, which hides the
- * better-sidebar panel. Opening a workbench tab must drop that claim.
+ * Library overlays claim data-dsh-product-stage, which hides the native
+ * right-sidebar panel. Opening a workbench tab must drop that claim.
  */
 export function releaseCurrentProductStage() {
   const win = hostWindow()
@@ -238,54 +231,12 @@ function resolveTargetFocusMode(sessionId, tabId) {
   return resolveDefaultFocus(tabId)
 }
 
-function resolveTabScope(sessionId, cwd, ready) {
-  if (!ready) return undefined
-  const scope = { sessionId }
-  if (cwd) scope.cwd = cwd
-  return scope
-}
-
-function resolveTabPayload(service, tabId, titleOpt, pathOpt) {
-  let titleResolver = undefined
-  if (service && typeof service.getTab === 'function') {
-    titleResolver = (id) => service.getTab(id)
-  }
-  const title = resolveWorkbenchTabTitle(tabId, titleOpt, titleResolver)
-  const payload = { type: tabId, id: tabId, title }
-  if (typeof pathOpt === 'string' && pathOpt && pathOpt !== tabId) {
-    payload.path = pathOpt
-  }
-  return payload
-}
-
 let openRequestSeq = 0
 
 /** 测试专用：重置并发打开请求序号与 Toast 定时器。 */
 export function resetSidebarControllerForTests() {
   openRequestSeq = 0
   clearToastTimer()
-}
-
-/**
- * 调用 `service.openTab` 并在 React 尚未完成新会话右侧栏 seat 采纳的瞬态窗口做受限短重试。
- * 仅对宿主明确的 `no session surface is mounted` 瞬态错重试，其他业务/契约错误原样抛出。
- */
-async function openTabWithSeatRetry(service, payload, openScope, { timeoutMs = 4000, canRetry = () => true } = {}) {
-  const deadline = Date.now() + Math.max(0, timeoutMs)
-  while (true) {
-    try {
-      return await service.openTab(payload, openScope)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error ?? '')
-      if (!SEAT_UNMOUNTED_RE.test(message)) throw error
-      if (Date.now() >= deadline || !canRetry()) {
-        console.warn('[omnimux-workbench] openTab timed out waiting for mounted session surface', error)
-        return false
-      }
-      await waitMs(50)
-      if (!canRetry()) return false
-    }
-  }
 }
 
 /**
@@ -363,7 +314,8 @@ function resolveFallbackDedupeKey(tab) {
 function findExistingNativeTabForDedupe({ sidebarRight, sidebarRightTabs, sessionId, tabId, opts, mergedMeta, win }) {
   if (typeof sidebarRight?.focus !== 'function') return undefined
   const wb = win?.__omnimuxWorkbench
-  const dedupeKeyFn = typeof wb?.getTabDedupeKey === 'function' ? wb.getTabDedupeKey(tabId) : undefined
+  const dedupeKeyFn = getNativeTabDedupeKey(tabId)
+    || (typeof wb?.getTabDedupeKey === 'function' ? wb.getTabDedupeKey(tabId) : undefined)
   const definition = typeof sidebarRightTabs?.get === 'function' ? sidebarRightTabs.get(tabId) : undefined
   const isMultiple = definition?.multiple === true || typeof dedupeKeyFn === 'function'
   if (!isMultiple) return undefined
@@ -539,7 +491,7 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
       && (expectedAfterReady === undefined || currentSessionId(sessions) === expectedAfterReady)
     )
     const targetMode = forcedFocus || resolveTargetFocusMode(sessionId, tabId)
-    setWorkbenchFocus(targetMode, getAttachedStore(), {}, tabId, { persistUserIntent: false, syncNativeFullscreen: false })
+    setWorkbenchFocus(targetMode, {}, tabId, { persistUserIntent: false, syncNativeFullscreen: false })
     if (targetMode === WORKBENCH_FOCUS.gui) {
       beginProgrammatic()
       const doc = hostDocument()
@@ -564,28 +516,18 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
   }
 }
 
-async function waitForTabBackend(tabId, timeoutMs = 4000) {
-  const probe = () => {
-    if (getWorkbenchSidebarRight() && isNativeTabRegistered(tabId)) {
-      return { kind: 'native' }
-    }
-    const service = getWorkbenchService()
-    if (service && typeof service.openTab === 'function'
-      && (typeof service.getTab !== 'function' || service.getTab(tabId))) {
-      return { kind: 'legacy', service }
-    }
-    return null
-  }
-  const immediate = probe()
-  if (immediate) return immediate
-  if (timeoutMs <= 0) return null
+async function waitForNativeTabReady(tabId, timeoutMs = 4000, shouldContinue = () => true) {
+  const probe = () => (getWorkbenchSidebarRight() && isNativeTabRegistered(tabId))
+  if (probe()) return true
+  if (timeoutMs <= 0) return false
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
+    if (!shouldContinue()) return false
     await waitMs(50)
-    const ready = probe()
-    if (ready) return ready
+    if (!shouldContinue()) return false
+    if (probe()) return true
   }
-  return probe()
+  return shouldContinue() && probe()
 }
 
 export async function openWorkbench(opts = {}) {
@@ -594,6 +536,7 @@ export async function openWorkbench(opts = {}) {
   const forcedFocus = opts.focus || getForcedWorkbenchFocus() || undefined
   const reqSeq = ++openRequestSeq
   const sessions = getWorkbenchSessions()
+  const initialSidebarRight = getWorkbenchSidebarRight()
   const initialSession = currentSessionId(sessions)
   const stage = hostDocument()?.documentElement?.dataset?.dshProductStage
   const layout = getWorkbenchLayout()
@@ -609,175 +552,12 @@ export async function openWorkbench(opts = {}) {
   }
 
   const timeoutMs = typeof opts.timeoutMs === 'number' ? opts.timeoutMs : 4000
-  const backend = await waitForTabBackend(tabId, timeoutMs)
-  if (!backend) return false
-  if (backend.kind === 'native') {
-    if (!contextMatches(initialSession)) return false
-    return openNativeWorkbenchTab({
-      opts, tabId, forcedFocus, reqSeq, sessions, layout, stage,
-      expectedInitialSession: initialSession, timeoutMs, contextMatches,
-    })
-  }
-  const service = backend.service
-  if (!service || typeof service.openTab !== 'function') return false
-  if (!contextMatches(initialSession) || getWorkbenchService() !== service) return false
-
-  const resolved = await resolveTargetSessionForWorkbench({
-    sessions,
-    workspaces: getWorkbenchWorkspaces(),
-    explicitId: opts.sessionId,
+  const ready = await waitForNativeTabReady(tabId, timeoutMs, () => contextMatches(initialSession))
+  if (!ready || !contextMatches(initialSession) || (initialSidebarRight !== null && getWorkbenchSidebarRight() !== initialSidebarRight)) return false
+  return openNativeWorkbenchTab({
+    opts, tabId, forcedFocus, reqSeq, sessions, layout, stage,
+    expectedInitialSession: initialSession, timeoutMs, contextMatches,
   })
-  if (!contextMatches(initialSession) || getWorkbenchService() !== service) return false
-
-  const sessionId = resolved.sessionId
-  if (!sessionId) {
-    if (resolved.source === 'no-workspace') {
-      nudgeWorkbenchNeedsSession()
-    }
-    return false
-  }
-
-  // 非会话页异步创建会话期间，若用户已手动切入另一会话，则放弃本次自动切回。
-  const liveBeforeNav = currentSessionId(sessions)
-  if (initialSession === undefined && liveBeforeNav && liveBeforeNav !== sessionId) return false
-
-  const win = hostWindow()
-  const reconciler = win?.__omnimuxTabViewport
-  let programmaticActive = false
-  const beginProgrammatic = () => {
-    if (programmaticActive) return
-    programmaticActive = true
-    reconciler?.beginProgrammatic?.()
-  }
-  const endProgrammatic = () => {
-    if (!programmaticActive) return
-    programmaticActive = false
-    reconciler?.endProgrammatic?.()
-  }
-
-  try {
-    const needsNavNow = resolved.needsNavigation && (!hasMountedSessionFeed() || mountedSessionId() !== sessionId)
-    if (needsNavNow) {
-      // 切回会话并立即展开面板：标记程序化过渡，避免调和器把回退会话误判为用户点击会话而收起右栏。
-      beginProgrammatic()
-      if (!navigateToWorkbenchSession(sessionId, sessions)) return false
-      const mounted = await waitForMountedSession(sessionId, timeoutMs, {
-        shouldContinue: () => openRequestSeq === reqSeq && getWorkbenchService() === service,
-      })
-      if (!mounted || !contextMatches(hasMountedSessionFeed() ? sessionId : undefined) || getWorkbenchService() !== service) {
-        return false
-      }
-    }
-
-    const ready = await waitForSidebarSession(service, sessionId, timeoutMs)
-    const expectedAfterReady = resolved.needsNavigation
-      ? (hasMountedSessionFeed() || currentSessionId(sessions) !== undefined ? sessionId : undefined)
-      : (resolved.source === 'current' ? sessionId : initialSession)
-    if (!ready || !contextMatches(expectedAfterReady) || getWorkbenchService() !== service) return false
-
-    const openScope = resolveTabScope(sessionId, opts.cwd, ready)
-    const seedIds = new Set(listOpenTabs(service.getSnapshot?.()?.state)
-      .filter((tab) => isSeedFilesTab(tab) && tab.id).map((tab) => tab.id))
-
-    const payload = resolveTabPayload(service, tabId, opts.title, opts.path)
-    if (typeof opts.id === 'string' && opts.id) payload.id = opts.id
-    if (opts.meta && typeof opts.meta === 'object') payload.meta = opts.meta
-    if (opts.extra && typeof opts.extra === 'object') payload.extra = opts.extra
-    if (opts.view && typeof opts.view === 'object') {
-      payload.view = opts.view
-      payload.meta = { ...payload.meta, ...opts.view }
-    }
-    // A provider may have unloaded while session/registration readiness was awaited.
-    if (getWorkbenchService() !== service || !contextMatches(expectedAfterReady)) return false
-    const opened = await openTabWithSeatRetry(service, payload, openScope, {
-      timeoutMs,
-      canRetry: () => getWorkbenchService() === service && contextMatches(expectedAfterReady),
-    })
-    if (opened === false) return false
-    if (getWorkbenchService() !== service || !contextMatches(expectedAfterReady)
-      || service.getSnapshot?.()?.sessionId !== sessionId) return false
-
-    // Commit only after the same provider has opened in the captured session.
-    if (payload.meta && typeof service.updateTab === 'function') {
-      try {
-        service.updateTab(payload.id || tabId, { meta: payload.meta })
-      } catch (error) {
-        console.debug('[omnimux-workbench] updateTab after open failed', error)
-      }
-    }
-    const targetWsId = opts.view?.extra?.workspaceId || opts.view?.workspaceId || opts.view?.canvasWorkspaceId || opts.meta?.canvasWorkspaceId
-    if (targetWsId && typeof window !== 'undefined') {
-      try {
-        window.dispatchEvent(new CustomEvent('omnimux:active-canvas-changed', {
-          detail: { workspaceId: targetWsId, sessionId },
-        }))
-      } catch (error) {
-        console.debug('[omnimux-workbench] active-canvas-changed dispatch failed', error)
-      }
-    }
-    for (const tab of listOpenTabs(service.getSnapshot?.()?.state)) {
-      if (seedIds.has(tab.id) && tab.id !== payload.id && isSeedFilesTab(tab)) {
-        try {
-          service.closeTab?.(tab.id, openScope)
-        } catch (error) {
-          console.debug('[omnimux-workbench] seed tab close failed', error)
-        }
-      }
-    }
-    closeDetails()
-    releaseCurrentProductStage()
-
-    if (opts.reveal !== false) {
-      try {
-        const nativeSidebarRight = getWorkbenchSidebarRight()
-        // dsh-better-sidebar focuses an existing tab via dedupeKey instead of
-        // calling sidebarRight.openTab, and DSH planFocusTab leaves a collapsed
-        // sidebar closed. Expand explicitly when reveal is not suppressed.
-        if (typeof nativeSidebarRight?.isExpanded === 'function'
-          && !nativeSidebarRight.isExpanded()
-          && typeof nativeSidebarRight.toggleExpanded === 'function') {
-          nativeSidebarRight.toggleExpanded()
-        }
-      } catch (error) {
-        console.debug('[omnimux-workbench] sidebarRight expand failed', error)
-      }
-    }
-
-    if (opts.preserveLayout) {
-      requestRailActivationSync()
-      notifyWorkbenchChange()
-      return true
-    }
-
-    const canApplyPostCommitLayout = () => (
-      openRequestSeq === reqSeq
-      && getWorkbenchService() === service
-      && getWorkbenchSessions() === sessions
-      && getWorkbenchLayout() === layout
-      && !hostDocument()?.documentElement?.dataset?.dshProductStage
-      && (expectedAfterReady === undefined || currentSessionId(sessions) === expectedAfterReady)
-    )
-    const targetMode = forcedFocus || resolveTargetFocusMode(sessionId, tabId)
-    setWorkbenchFocus(targetMode, getAttachedStore(), {}, tabId, { persistUserIntent: false })
-    if (targetMode === WORKBENCH_FOCUS.gui) {
-      beginProgrammatic()
-      const doc = hostDocument()
-      if (!isHostRightSidebarFullscreen(doc) && timeoutMs > 0) {
-        await waitForFullscreenEnterControl(doc, Math.min(timeoutMs, 1000), canApplyPostCommitLayout)
-        if (!canApplyPostCommitLayout()) return false
-      }
-      try {
-        enterHostRightSidebarFullscreen(doc)
-      } catch (error) {
-        console.debug('[omnimux-workbench] enterHostRightSidebarFullscreen fallback:', error instanceof Error ? error.message : String(error))
-      }
-    }
-    requestRailActivationSync()
-    notifyWorkbenchChange()
-    return true
-  } finally {
-    endProgrammatic()
-  }
 }
 
 export function closeWorkbenchPanel() {
@@ -801,18 +581,10 @@ const RETIRED_WORKBENCH_TAB_TYPES = Object.freeze([
 
 /**
  * 一次性收编残留的下架 Tab（已合并或下线归档的插件页）。
- *
- * 约束：幂等（同一会话只扫一遍，且关闭动作本身可重复执行）、不阻塞（不 await 任何
- * 异步结果）、失败不影响主流程（只 console.warn，绝不吞掉原因）。
- * 只关闭 type 恰好等于下架类型的 Tab，不按 id 前缀或黑名单猜测。
- *
- * 幂等按会话记而不是整个服务记一次：better-sidebar 服务跨会话复用，先物化的会话
- * 可能没有旧 Tab，若那时就打上全局标记，切到仍带旧 Tab 的会话就会漏扫。
- *
- * @param {object | null | undefined} service better-sidebar 服务
+ * 只关闭 kind 恰好等于下架类型的原生 Tab，失败不冒泡。
  * @returns {number} 本次关闭的 Tab 数
  */
-export function sweepRetiredWorkbenchTabs(service) {
+export function sweepRetiredWorkbenchTabs() {
   let nativeClosed = 0
   const nativeSidebarRight = getWorkbenchSidebarRight()
   const current = currentSessionId()
@@ -828,58 +600,8 @@ export function sweepRetiredWorkbenchTabs(service) {
       }
     }
   }
-  if (!service || typeof service.getSnapshot !== 'function' || typeof service.closeTab !== 'function') {
-    if (nativeClosed > 0) notifyWorkbenchChange()
-    return nativeClosed
-  }
-
-  let snapshot
-  try {
-    snapshot = service.getSnapshot()
-  } catch (error) {
-    console.warn('[omnimux-workbench] 读取快照以收编下架 Tab 失败:', error)
-    return nativeClosed
-  }
-  // 快照尚未物化：等下一次状态变更，不要提前打标记，否则真出现时反而漏扫。
-  if (!snapshot?.state) {
-    if (nativeClosed > 0) notifyWorkbenchChange()
-    return nativeClosed
-  }
-
-  const sessionKey = typeof snapshot.sessionId === 'string' && snapshot.sessionId ? snapshot.sessionId : ''
-  if (!(service.__omnimuxRetiredTabsSweptSessions instanceof Set)) {
-    service.__omnimuxRetiredTabsSweptSessions = new Set()
-  }
-  const swept = service.__omnimuxRetiredTabsSweptSessions
-  if (swept.has(sessionKey)) {
-    if (nativeClosed > 0) notifyWorkbenchChange()
-    return nativeClosed
-  }
-
-  const scope = sessionKey ? { sessionId: sessionKey } : undefined
-  let legacyClosed = 0
-  let failed = 0
-  for (const tab of listOpenTabs(snapshot.state)) {
-    if (!RETIRED_WORKBENCH_TAB_TYPES.includes(tab?.type)) continue
-    try {
-      const result = service.closeTab(tab.id, scope)
-      if (result && typeof result.catch === 'function') {
-        result.catch((error) => {
-          console.warn('[omnimux-workbench] 关闭下架 Tab 的异步结果失败:', error)
-        })
-      }
-      legacyClosed += 1
-    } catch (error) {
-      failed += 1
-      console.warn('[omnimux-workbench] 关闭下架 Tab 失败:', error)
-    }
-  }
-  // 只有「本次确实关掉了残留」才封盘。快照可能先于旧 Tab 恢复完成（首次物化时
-  // 还没有），那一刻若就记下「已扫过」，之后同一会话补回的旧 Tab 就永远不再扫。
-  // 关闭失败同理不封盘，让下一次状态变更继续尝试。
-  if (legacyClosed > 0 && failed === 0) swept.add(sessionKey)
-  if (nativeClosed + legacyClosed > 0) notifyWorkbenchChange()
-  return nativeClosed + legacyClosed
+  if (nativeClosed > 0) notifyWorkbenchChange()
+  return nativeClosed
 }
 
 export function closeWorkbenchTab(tabId) {
@@ -887,62 +609,30 @@ export function closeWorkbenchTab(tabId) {
   const nativeSidebarRight = getWorkbenchSidebarRight()
   const current = currentSessionId()
   const nativeTabs = current ? listNativeOpenTabs(current, nativeSidebarRight) : null
-  if (Array.isArray(nativeTabs) && typeof nativeSidebarRight?.close === 'function') {
-    const target = nativeTabs.find((entry) => entry.tabId === tabId || entry.kind === tabId)
-    if (target) {
-      try {
-        nativeSidebarRight.close(target.tabId)
-        const remaining = (listNativeOpenTabs(current, nativeSidebarRight) || [])
-          .filter((entry) => entry.tabId !== target.tabId && isWorkbenchTab(entry.kind))
-        if (remaining.length === 0) closeWorkbenchPanel()
-        notifyWorkbenchChange()
-        return true
-      } catch {
-        return false
-      }
-    }
-  }
-  const service = getWorkbenchService()
-  if (!service || typeof service.closeTab !== 'function') return false
-  const snapshot = liveSnapshot()
-  const sessionId = snapshot?.sessionId
-  const scope = sessionId ? { sessionId } : undefined
+  if (!Array.isArray(nativeTabs) || typeof nativeSidebarRight?.close !== 'function') return false
+  const target = nativeTabs.find((entry) => entry.tabId === tabId || entry.kind === tabId)
+  if (!target) return false
   try {
-    service.closeTab(tabId, scope)
+    nativeSidebarRight.close(target.tabId)
+    const remaining = (listNativeOpenTabs(current, nativeSidebarRight) || [])
+      .filter((entry) => entry.tabId !== target.tabId && isWorkbenchTab(entry.kind))
+    if (remaining.length === 0) closeWorkbenchPanel()
+    notifyWorkbenchChange()
+    return true
   } catch {
     return false
   }
-  const afterSnap = liveSnapshot()
-  const remaining = listOpenTabs(afterSnap?.state).filter((t) => isWorkbenchTab(t.id || t.type))
-  if (remaining.length === 0) {
-    closeWorkbenchPanel()
-  }
-  notifyWorkbenchChange()
-  return true
 }
 
 export function isWorkbenchOpen(tabId) {
   const current = currentSessionId()
   const nativeTabs = current ? listNativeOpenTabs(current) : null
-  if (Array.isArray(nativeTabs) && nativeTabs.some((entry) => entry.tabId === tabId || entry.kind === tabId)) {
-    return true
-  }
-  const service = getWorkbenchService()
-  const attached = getAttachedStore()
-  let snapshot = null
-  if (typeof attached?.getSnapshot === 'function') {
-    snapshot = attached.getSnapshot()
-  } else if (typeof service?.getSnapshot === 'function') {
-    snapshot = service.getSnapshot()
-  }
-  return tabIsOpen(snapshot?.state, tabId)
+  if (!Array.isArray(nativeTabs)) return false
+  return nativeTabs.some((entry) => entry.tabId === tabId || entry.kind === tabId)
 }
 
 /**
  * 行的激活读数：唯一真源是统一仲裁裁决（会话记录优先，其次官方右栏聚焦页签）。
- *
- * 不再读 better-sidebar 快照：右栏已交还官方 `ctx.sidebarRight`，那份镜像上的
- * `panelOpen` / `splits` 在本宿主上已不存在，谓词因此恒为 false（点击插件项不高亮的根因）。
  * @param {string} tabId
  * @returns {boolean}
  */

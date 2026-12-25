@@ -11,8 +11,6 @@
 
 import {
   hostDocument,
-  liveSnapshot,
-  activeTabId,
   currentSessionId,
   getWorkbenchSidebarRight,
   getWorkbenchLayout,
@@ -61,7 +59,7 @@ export function ensureHealthySplitWidth(doc = hostDocument()) {
   if (!doc) return
   // 拖拽期间严格禁止任何写入（INV-16 / H-2）：绝对不穿透至 45% 兜底写，彻底阻断与指针抢轨
   if (isWorkbenchPanelDragging(doc) || isShellSplitDragging(doc)) return
-  if (reconcileRightbarFromRatio(liveSnapshot()?.state, { doc }) !== 'skipped') return
+  if (reconcileRightbarFromRatio(undefined, { doc }) !== 'skipped') return
   const win = doc.defaultView || globalThis.window
   const viewport = win?.innerWidth || 1728
   const targetHealthyWidth = Math.max(500, Math.round(viewport * 0.45))
@@ -95,7 +93,7 @@ export function ensureHealthySplitWidth(doc = hostDocument()) {
 
 /**
  * 解析当前激活的 Tab 标识符。
- * 优先级：官方公开读面 ctx.sidebarRight.active() > better-sidebar 状态 snapshot.activeTabId > DOM 活跃 tab 标题反查。
+ * 优先级：官方公开读面 ctx.sidebarRight.active() > 原生 DOM 活跃 tab 标识与标题反查。
  * @param {Document} [doc]
  * @param {object} [sidebarRight]
  * @returns {string | undefined}
@@ -108,14 +106,13 @@ export function resolveCurrentTabId(doc = hostDocument(), sidebarRight = getWork
       if (typeof key === 'string' && key) return key
     } catch {}
   }
-  const snap = liveSnapshot()
-  const fromSnap = activeTabId(snap?.state)
-  if (typeof fromSnap === 'string' && fromSnap && isWorkbenchTab(fromSnap)) return fromSnap
 
-  // DOM 查找：检查 better-sidebar 活跃 Tab 或 dockkit tab
+  // DOM 查找：检查原生 ui-sidebar-right 活跃 Tab 属性或 dockkit tab
   if (doc && typeof doc.querySelector === 'function') {
     try {
-      const activeTabEl = doc.querySelector('[data-dsh-better-sidebar] [class*="tabActive"], [class*="tabActive"]')
+      const activeTabEl = doc.querySelector('[data-sidebar-right-panel] [role="tab"][aria-selected="true"], [data-sidebar-right-tab][aria-selected="true"], [class*="tabActive"]')
+      const nativeTabKind = activeTabEl?.getAttribute?.('data-sidebar-right-tab')
+      if (nativeTabKind) return nativeTabKind
       const title = activeTabEl?.getAttribute?.('title') || activeTabEl?.textContent?.trim()
       if (title && TITLE_TO_TAB_ID.has(title)) {
         return TITLE_TO_TAB_ID.get(title)
@@ -134,7 +131,7 @@ export function resolveCurrentTabId(doc = hostDocument(), sidebarRight = getWork
     } catch {}
   }
 
-  return fromSnap || undefined
+  return undefined
 }
 
 /**

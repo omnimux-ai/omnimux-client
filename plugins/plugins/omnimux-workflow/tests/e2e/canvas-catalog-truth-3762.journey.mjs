@@ -229,8 +229,7 @@ export default async function canvasCatalogTruthJourney({ send, sleep, evidenceD
   // sessions seam 没有 open/current 切换口，openWorkbench 接受显式 sessionId。
   const directOpen = await evaluate(`(async () => {
     const wb = window.__omnimuxWorkbench;
-    const bs = window.__omnimuxBetterSidebar;
-    const snap = typeof bs?.getSnapshot === 'function' ? bs.getSnapshot() : null;
+    const snap = typeof wb?.getSnapshot === 'function' ? wb.getSnapshot() : null;
     const sid = snap?.sessionId ?? "${sessionId}";
     const r = await wb.openWorkbench({ tabId: 'omnimux-workflow:canvas', title: ${JSON.stringify(TITLE)},
       sessionId: sid, meta: { canvasWorkspaceId: "${WORKSPACE_ID}" } });

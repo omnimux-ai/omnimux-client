@@ -14,9 +14,9 @@ import {
 } from '../conversation-ratio.js'
 import { ASSET_HUB_TAB_ID } from '@omnimux/client-shared/asset-hub-store'
 import { WORKBENCH_FOCUS } from '../../workbench/contract.js'
-import { activeTabId, hostDocument, hostWindow, liveSnapshot } from './host-adapter.js'
+import { activeNativeTab, currentSessionId, hostDocument, hostWindow } from './host-adapter.js'
 import { focusRecordForTab } from './focus-store.js'
-import { currentRightbarPanel } from './current-panel.js'
+import { currentRightbarPanel, readCurrentRightbarState } from './current-panel.js'
 // 比例解析的唯一真源在顶栏模块（存储 → 老用户迁移 → 默认 + 缓存）。本模块只消费它的结果，
 // 不得自己实现一套（H-4）。依赖方向：workbench/geometry → client/sidebar-toggle-topbar，
 // 后者只依赖 conversation-ratio / workspace-layout-store / host-adapter，不构成环。
@@ -33,15 +33,15 @@ export const ASSET_HUB_CHAT_PX = 380
  * @returns {boolean}
  */
 export function isAssetHubActive(state) {
+  if (state === undefined) return activeNativeTab()?.kind === ASSET_HUB_TAB_ID
   if (!state) return false
   if (typeof state === 'string') return state === ASSET_HUB_TAB_ID
   if (typeof state !== 'object') return false
-  if (state.activeTab === ASSET_HUB_TAB_ID || state.tabId === ASSET_HUB_TAB_ID || state.activeTabId === ASSET_HUB_TAB_ID || state.tab === ASSET_HUB_TAB_ID) return true
+  if (state.activeTab === ASSET_HUB_TAB_ID || state.tabId === ASSET_HUB_TAB_ID || state.activeTabId === ASSET_HUB_TAB_ID || state.tab === ASSET_HUB_TAB_ID || state.kind === ASSET_HUB_TAB_ID) return true
   if (state.state && typeof state.state === 'object' && state.state !== state) {
     if (isAssetHubActive(state.state)) return true
   }
-  const currentTab = activeTabId(state)
-  return currentTab === ASSET_HUB_TAB_ID
+  return false
 }
 
 /**
@@ -183,31 +183,23 @@ function isLikelyWorkbenchPanel(el) {
 }
 
 /**
- * Resolve the real rendered better-sidebar right panel (#505).
- *
- * The panel element itself has no stable marker: `data-dragging` exists only
- * mid-drag and `data-dsh-panel-host` belongs to a different host. Resolution
- * order, most to least specific:
- * 1. The width resize strip — a direct child of the panel with the stable
- *    semantic class fragment `panelResize` (the CSS-module hash prefix
- *    varies; the bottom panel uses `bottomResize`, so no collision).
- * 2. A panel we already tagged with {@link WORKBENCH_PANEL_ATTR}.
- * 3. A `[data-dragging]` node that passes the right-anchored geometry check
- *    (official AppFrame drag targets do not hug the viewport's right edge).
+ * Resolve the rendered native right-sidebar panel element.
+ * Resolution order:
+ * 1. Native `[data-sidebar-right-panel]` from `currentRightbarPanel(doc)`.
+ * 2. A panel already tagged with {@link WORKBENCH_PANEL_ATTR}.
+ * 3. A `[data-dragging]` node that passes the right-anchored geometry check.
  */
 export function findWorkbenchPanelElement(doc = hostDocument()) {
   if (!doc || typeof doc.querySelector !== 'function') return null
   try {
-    const handle = doc.querySelector('[class*="panelResize"]')
-    if (handle?.parentElement && isLikelyWorkbenchPanel(handle.parentElement)) {
-      return handle.parentElement
+    const rightPanel = currentRightbarPanel(doc)
+    if (rightPanel && rightPanel.hasAttribute?.('data-sidebar-right-open') && isLikelyWorkbenchPanel(rightPanel)) {
+      return rightPanel
     }
     const tagged = doc.querySelector(`[${WORKBENCH_PANEL_ATTR}]:not(.dshDesktopFrame):not([class*="frame"])`)
     if (tagged && isLikelyWorkbenchPanel(tagged)) return tagged
     const dragging = doc.querySelector('[data-dragging]:not(.dshDesktopFrame):not([class*="frame"])')
     if (dragging && isLikelyWorkbenchPanel(dragging)) return dragging
-    const rightPanel = currentRightbarPanel(doc)
-    if (rightPanel && rightPanel.hasAttribute?.('data-sidebar-right-open') && isLikelyWorkbenchPanel(rightPanel)) return rightPanel
   } catch {
     // ignore
   }
@@ -430,13 +422,13 @@ function workbenchConversationGeometryPx(arg1 = {}, arg2 = undefined) {
   let state = undefined
   if (isEnvConfig(arg1)) {
     env = arg1
-    state = arg2 ?? liveSnapshot()?.state
+    state = arg2
   } else if (isEnvConfig(arg2)) {
     state = arg1
     env = arg2
   } else {
     env = arg1 || {}
-    state = arg2 ?? liveSnapshot()?.state
+    state = arg2
   }
 
   const viewport = typeof env.viewportWidth === 'number' ? env.viewportWidth : viewportWidth()
@@ -534,11 +526,32 @@ export function workbenchSplitMaxPanelPx(state, env = {}) {
   return Math.max(WORKBENCH_PANEL_MIN_PX, current, gui)
 }
 
+function firstStateTabId(node) {
+  if (!node || typeof node !== 'object') return undefined
+  if (typeof node.active === 'string' && node.active) return node.active
+  if (Array.isArray(node.tabs) && node.tabs[0]?.id) return node.tabs[0].id
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) {
+      const found = firstStateTabId(child)
+      if (found) return found
+    }
+  }
+  return undefined
+}
+
 export function splitConversationMinApplies(state, env = {}) {
-  if (!state || state.panelOpen === false) return false
   if (getConversationCollapsed()) return false
-  const sessionId = env.sessionId || liveSnapshot()?.sessionId
-  const record = focusRecordForTab(sessionId, activeTabId(state))
+  if (state !== undefined) {
+    if (!state || state.panelOpen === false || state.fullscreen === true) return false
+    const sessionId = env.sessionId || currentSessionId()
+    const tabId = state.activeTab?.kind || state.activeTab || firstStateTabId(state.splits) || activeNativeTab()?.kind
+    const record = focusRecordForTab(sessionId, tabId)
+    return record.mode !== WORKBENCH_FOCUS.gui
+  }
+  const nativeState = readCurrentRightbarState(env.doc || hostDocument())
+  if (!nativeState.open || nativeState.fullscreen) return false
+  const sessionId = env.sessionId || currentSessionId()
+  const record = focusRecordForTab(sessionId, activeNativeTab()?.kind)
   return record.mode !== WORKBENCH_FOCUS.gui
 }
 

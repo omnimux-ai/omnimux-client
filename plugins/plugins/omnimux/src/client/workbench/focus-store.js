@@ -4,7 +4,7 @@
  */
 
 import { WORKBENCH_FOCUS, WORKBENCH_OCCUPANTS } from '../../workbench/contract.js'
-import { activeTabId, currentSessionId, hostWindow, liveSnapshot } from './host-adapter.js'
+import { activeNativeTab, currentSessionId, hostWindow } from './host-adapter.js'
 
 export { WORKBENCH_FOCUS }
 
@@ -91,7 +91,7 @@ const focusStorageBySession = new Map()
 const STORAGE_PREFIX = 'omnimux-workbench-focus:v1:'
 
 function sessionKey(explicitId) {
-  return explicitId || currentSessionId() || liveSnapshot()?.sessionId || '__none__'
+  return explicitId || currentSessionId() || '__none__'
 }
 
 export function loadSessionFocusMap(sessionId = sessionKey()) {
@@ -117,8 +117,7 @@ export function persistSessionFocus(sessionId, tabId, patch) {
 }
 
 export function focusRecordForTab(sessionId = sessionKey(), tabId = undefined) {
-  const snap = liveSnapshot()
-  const effectiveTabId = tabId || activeTabId(snap?.state) || 'default'
+  const effectiveTabId = tabId || activeNativeTab()?.kind || 'default'
   const map = loadSessionFocusMap(sessionId)
   if (!map[effectiveTabId]) {
     map[effectiveTabId] = {

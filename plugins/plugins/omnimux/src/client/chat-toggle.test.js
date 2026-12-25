@@ -147,7 +147,7 @@ test('clicking chat toggle collapses conversation then restores split', () => {
       return true
     },
     getActiveTab: () => 'omnimux-assets:library',
-    getSnapshot: () => ({ state: { panelOpen: true } }),
+    getSnapshot: () => ({ panelOpen: true }),
     subscribe: () => () => {},
   }
   setConversationCollapsed(false, { persist: false, doc })
@@ -169,7 +169,7 @@ function setupToggleApi(win, doc) {
     getFocus: () => WORKBENCH_FOCUS.split,
     setFocus: () => true,
     getActiveTab: () => 'omnimux-assets:library',
-    getSnapshot: () => ({ state: { panelOpen: true } }),
+    getSnapshot: () => ({ panelOpen: true }),
     subscribe: () => () => {},
   }
   setConversationCollapsed(false, { persist: false, doc })
@@ -319,7 +319,7 @@ test('syncChatToggleState hides button when panel is closed or tab is not workbe
   win.__omnimuxWorkbench = {
     getFocus: () => WORKBENCH_FOCUS.gui,
     getActiveTab: () => activeTab,
-    getSnapshot: () => ({ state: { panelOpen } }),
+    getSnapshot: () => ({ panelOpen }),
     t: (k) => (k === 'workbench.chatShow' ? '显示会话栏' : '全屏铺满右侧栏'),
   }
   setConversationCollapsed(true, { persist: false, doc })
