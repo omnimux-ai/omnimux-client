@@ -759,34 +759,78 @@ test('openWorkbench refuses an unregistered app without opening or closing seed 
   assert.deepEqual(actions, [])
 })
 
-for (const [label, openTab] of [
-  ['false', () => false],
-  ['async false', async () => false],
-  ['throw', () => { throw new Error('app open rejected') }],
-  ['rejection', async () => { throw new Error('app open rejected') }],
-]) {
-  test(`openWorkbench exposes provider ${label} without changing focus`, async () => {
-    const api = installWorkbenchGlobal(setupWindow())
-    let opens = 0
-    api.bind({
-      betterSidebar: {
-        getTab: (id) => ({ id }),
-        getSnapshot: () => ({ sessionId: 's-app', state: makeState([]) }),
-        openTab(...args) { opens += 1; return openTab(...args) },
-      },
-      sessions: { list: { getSnapshot: () => ({ current: 's-app' }) } },
-    })
-    const before = api.getFocus()
-    const result = api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
-    if (label === 'throw' || label === 'rejection') {
-      await assert.rejects(result, /app open rejected/)
-    } else {
-      assert.equal(await result, false)
-    }
-    assert.equal(opens, 1)
-    assert.equal(api.getFocus(), before)
+function setupProviderOpenCase(openTab, onOpen) {
+  const api = installWorkbenchGlobal(setupWindow())
+  bindWorkbenchDeps({
+    betterSidebar: {
+      getTab: (id) => ({ id }),
+      getSnapshot: () => ({ sessionId: 's-app', state: makeState([]) }),
+      openTab(seed, scope) { onOpen(); return openTab(seed, scope) },
+    },
+    sessions: { list: { getSnapshot: () => ({ current: 's-app' }) } },
   })
+  return api
 }
+
+test('openWorkbench exposes provider false without changing focus', async () => {
+  const label = 'false'
+  let opens = 0
+  const api = setupProviderOpenCase(() => false, () => { opens += 1 })
+  const before = api.getFocus()
+  const result = api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  if (label === 'throw' || label === 'rejection') {
+    await assert.rejects(result, /app open rejected/)
+  } else {
+    assert.equal(await result, false)
+  }
+  assert.equal(opens, 1)
+  assert.equal(api.getFocus(), before)
+})
+
+test('openWorkbench exposes provider async false without changing focus', async () => {
+  const label = 'async false'
+  let opens = 0
+  const api = setupProviderOpenCase(async () => false, () => { opens += 1 })
+  const before = api.getFocus()
+  const result = api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  if (label === 'throw' || label === 'rejection') {
+    await assert.rejects(result, /app open rejected/)
+  } else {
+    assert.equal(await result, false)
+  }
+  assert.equal(opens, 1)
+  assert.equal(api.getFocus(), before)
+})
+
+test('openWorkbench exposes provider throw without changing focus', async () => {
+  const label = 'throw'
+  let opens = 0
+  const api = setupProviderOpenCase(() => { throw new Error('app open rejected') }, () => { opens += 1 })
+  const before = api.getFocus()
+  const result = api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  if (label === 'throw' || label === 'rejection') {
+    await assert.rejects(result, /app open rejected/)
+  } else {
+    assert.equal(await result, false)
+  }
+  assert.equal(opens, 1)
+  assert.equal(api.getFocus(), before)
+})
+
+test('openWorkbench exposes provider rejection without changing focus', async () => {
+  const label = 'rejection'
+  let opens = 0
+  const api = setupProviderOpenCase(async () => { throw new Error('app open rejected') }, () => { opens += 1 })
+  const before = api.getFocus()
+  const result = api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  if (label === 'throw' || label === 'rejection') {
+    await assert.rejects(result, /app open rejected/)
+  } else {
+    assert.equal(await result, false)
+  }
+  assert.equal(opens, 1)
+  assert.equal(api.getFocus(), before)
+})
 
 function setupPendingNavigation() {
   const win = setupWindow()
@@ -818,22 +862,85 @@ function setupPendingNavigation() {
   }
 }
 
-for (const mode of ['unregistered', 'no-provider', 'not-ready', 'false', 'async-false', 'throw', 'rejection']) {
-  test(`open failure ${mode} preserves existing stage, details and seed`, async () => {
-    const env = setupPendingNavigation()
-    if (mode === 'unregistered') env.service.getTab = () => undefined
-    if (mode === 'no-provider') env.api.bind({ betterSidebar: null })
-    if (mode === 'not-ready') env.setSnapshot({ sessionId: 'other', state: makeState([]) })
-    if (mode === 'false') env.service.openTab = () => false
-    if (mode === 'async-false') env.service.openTab = async () => false
-    if (mode === 'throw') env.service.openTab = () => { throw new Error('rejected') }
-    if (mode === 'rejection') env.service.openTab = async () => { throw new Error('rejected') }
-    const result = env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
-    if (mode === 'throw' || mode === 'rejection') await assert.rejects(result, /rejected/)
-    else assert.equal(await result, false)
-    env.assertPreserved()
-  })
+function applyOpenFailureMode(env, mode) {
+  if (mode === 'unregistered') env.service.getTab = () => undefined
+  if (mode === 'no-provider') bindWorkbenchDeps({ betterSidebar: null })
+  if (mode === 'not-ready') env.setSnapshot({ sessionId: 'other', state: makeState([]) })
+  if (mode === 'false') env.service.openTab = () => false
+  if (mode === 'async-false') env.service.openTab = async () => false
+  if (mode === 'throw') env.service.openTab = () => { throw new Error('rejected') }
+  if (mode === 'rejection') env.service.openTab = async () => { throw new Error('rejected') }
 }
+
+test('open failure unregistered preserves existing stage, details and seed', async () => {
+  const mode = 'unregistered'
+  const env = setupPendingNavigation()
+  applyOpenFailureMode(env, mode)
+  const result = env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  if (mode === 'throw' || mode === 'rejection') await assert.rejects(result, /rejected/)
+  else assert.equal(await result, false)
+  env.assertPreserved()
+})
+
+test('open failure no-provider preserves existing stage, details and seed', async () => {
+  const mode = 'no-provider'
+  const env = setupPendingNavigation()
+  applyOpenFailureMode(env, mode)
+  const result = env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  if (mode === 'throw' || mode === 'rejection') await assert.rejects(result, /rejected/)
+  else assert.equal(await result, false)
+  env.assertPreserved()
+})
+
+test('open failure not-ready preserves existing stage, details and seed', async () => {
+  const mode = 'not-ready'
+  const env = setupPendingNavigation()
+  applyOpenFailureMode(env, mode)
+  const result = env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  if (mode === 'throw' || mode === 'rejection') await assert.rejects(result, /rejected/)
+  else assert.equal(await result, false)
+  env.assertPreserved()
+})
+
+test('open failure false preserves existing stage, details and seed', async () => {
+  const mode = 'false'
+  const env = setupPendingNavigation()
+  applyOpenFailureMode(env, mode)
+  const result = env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  if (mode === 'throw' || mode === 'rejection') await assert.rejects(result, /rejected/)
+  else assert.equal(await result, false)
+  env.assertPreserved()
+})
+
+test('open failure async-false preserves existing stage, details and seed', async () => {
+  const mode = 'async-false'
+  const env = setupPendingNavigation()
+  applyOpenFailureMode(env, mode)
+  const result = env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  if (mode === 'throw' || mode === 'rejection') await assert.rejects(result, /rejected/)
+  else assert.equal(await result, false)
+  env.assertPreserved()
+})
+
+test('open failure throw preserves existing stage, details and seed', async () => {
+  const mode = 'throw'
+  const env = setupPendingNavigation()
+  applyOpenFailureMode(env, mode)
+  const result = env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  if (mode === 'throw' || mode === 'rejection') await assert.rejects(result, /rejected/)
+  else assert.equal(await result, false)
+  env.assertPreserved()
+})
+
+test('open failure rejection preserves existing stage, details and seed', async () => {
+  const mode = 'rejection'
+  const env = setupPendingNavigation()
+  applyOpenFailureMode(env, mode)
+  const result = env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  if (mode === 'throw' || mode === 'rejection') await assert.rejects(result, /rejected/)
+  else assert.equal(await result, false)
+  env.assertPreserved()
+})
 
 test('sidebar session may catch up before navigation commits', async () => {
   const env = setupPendingNavigation()
@@ -860,41 +967,113 @@ test('sidebar session timeout preserves navigation safety and cannot open late',
   env.assertPreserved()
 })
 
-for (const change of ['provider', 'session', 'snapshot', 'stage']) {
-  test(`async open does not commit old navigation after ${change} changes`, async () => {
-    const env = setupPendingNavigation()
-    let finish
-    let enter
-    const entered = new Promise((resolve) => { enter = resolve })
-    env.service.openTab = () => { enter(); return new Promise((resolve) => { finish = resolve }) }
-    const result = env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
-    await entered
-    const before = env.api.getFocus()
-    if (change === 'provider') env.api.bind({ betterSidebar: { getSnapshot: () => ({ sessionId: 's-app', state: makeState([]) }) } })
-    if (change === 'session') env.setSession('s-new')
-    if (change === 'snapshot') env.setSnapshot({ sessionId: 's-new', state: makeState([]) })
-    if (change === 'stage') env.win.document.documentElement.dataset.dshProductStage = 'new-stage'
-    finish(true)
-    assert.equal(await result, false)
-    assert.deepEqual(env.actions, [])
-    assert.equal(env.api.getFocus(), before)
-    assert.equal(env.win.document.documentElement.dataset.dshProductStage, change === 'stage' ? 'new-stage' : 'old-stage')
-  })
+function mutateAsyncOpenEnv(env, change) {
+  if (change === 'provider') bindWorkbenchDeps({ betterSidebar: { getSnapshot: () => ({ sessionId: 's-app', state: makeState([]) }) } })
+  if (change === 'session') env.setSession('s-new')
+  if (change === 'snapshot') env.setSnapshot({ sessionId: 's-new', state: makeState([]) })
+  if (change === 'stage') env.win.document.documentElement.dataset.dshProductStage = 'new-stage'
 }
 
-for (const change of ['provider', 'session']) {
-  test(`registration readiness does not redirect after ${change} changes`, async () => {
-    const env = setupPendingNavigation()
-    env.service.getTab = (id) => {
-      if (change === 'provider') env.api.bind({ betterSidebar: { getSnapshot: () => ({ sessionId: 's-app', state: makeState([]) }) } })
-      else env.setSession('s-new')
-      return { id }
-    }
-    assert.equal(await env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 }), false)
-    assert.deepEqual(env.actions, [])
-    env.assertPreserved()
-  })
+test('async open does not commit old navigation after provider changes', async () => {
+  const change = 'provider'
+  const env = setupPendingNavigation()
+  let finish
+  let enter
+  const entered = new Promise((resolve) => { enter = resolve })
+  env.service.openTab = () => { enter(); return new Promise((resolve) => { finish = resolve }) }
+  const result = env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  await entered
+  const before = env.api.getFocus()
+  mutateAsyncOpenEnv(env, change)
+  finish(true)
+  assert.equal(await result, false)
+  assert.deepEqual(env.actions, [])
+  assert.equal(env.api.getFocus(), before)
+  assert.equal(env.win.document.documentElement.dataset.dshProductStage, change === 'stage' ? 'new-stage' : 'old-stage')
+})
+
+test('async open does not commit old navigation after session changes', async () => {
+  const change = 'session'
+  const env = setupPendingNavigation()
+  let finish
+  let enter
+  const entered = new Promise((resolve) => { enter = resolve })
+  env.service.openTab = () => { enter(); return new Promise((resolve) => { finish = resolve }) }
+  const result = env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  await entered
+  const before = env.api.getFocus()
+  mutateAsyncOpenEnv(env, change)
+  finish(true)
+  assert.equal(await result, false)
+  assert.deepEqual(env.actions, [])
+  assert.equal(env.api.getFocus(), before)
+  assert.equal(env.win.document.documentElement.dataset.dshProductStage, change === 'stage' ? 'new-stage' : 'old-stage')
+})
+
+test('async open does not commit old navigation after snapshot changes', async () => {
+  const change = 'snapshot'
+  const env = setupPendingNavigation()
+  let finish
+  let enter
+  const entered = new Promise((resolve) => { enter = resolve })
+  env.service.openTab = () => { enter(); return new Promise((resolve) => { finish = resolve }) }
+  const result = env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  await entered
+  const before = env.api.getFocus()
+  mutateAsyncOpenEnv(env, change)
+  finish(true)
+  assert.equal(await result, false)
+  assert.deepEqual(env.actions, [])
+  assert.equal(env.api.getFocus(), before)
+  assert.equal(env.win.document.documentElement.dataset.dshProductStage, change === 'stage' ? 'new-stage' : 'old-stage')
+})
+
+test('async open does not commit old navigation after stage changes', async () => {
+  const change = 'stage'
+  const env = setupPendingNavigation()
+  let finish
+  let enter
+  const entered = new Promise((resolve) => { enter = resolve })
+  env.service.openTab = () => { enter(); return new Promise((resolve) => { finish = resolve }) }
+  const result = env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 })
+  await entered
+  const before = env.api.getFocus()
+  mutateAsyncOpenEnv(env, change)
+  finish(true)
+  assert.equal(await result, false)
+  assert.deepEqual(env.actions, [])
+  assert.equal(env.api.getFocus(), before)
+  assert.equal(env.win.document.documentElement.dataset.dshProductStage, change === 'stage' ? 'new-stage' : 'old-stage')
+})
+
+function mutateRegistrationEnv(env, change) {
+  if (change === 'provider') bindWorkbenchDeps({ betterSidebar: { getSnapshot: () => ({ sessionId: 's-app', state: makeState([]) }) } })
+  else env.setSession('s-new')
 }
+
+test('registration readiness does not redirect after provider changes', async () => {
+  const change = 'provider'
+  const env = setupPendingNavigation()
+  env.service.getTab = (id) => {
+    mutateRegistrationEnv(env, change)
+    return { id }
+  }
+  assert.equal(await env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 }), false)
+  assert.deepEqual(env.actions, [])
+  env.assertPreserved()
+})
+
+test('registration readiness does not redirect after session changes', async () => {
+  const change = 'session'
+  const env = setupPendingNavigation()
+  env.service.getTab = (id) => {
+    mutateRegistrationEnv(env, change)
+    return { id }
+  }
+  assert.equal(await env.api.open({ tabId: 'omnimux-workflow:app', timeoutMs: 0 }), false)
+  assert.deepEqual(env.actions, [])
+  env.assertPreserved()
+})
 
 test('missing session leaves the old stage and details intact while showing a cue', async () => {
   const env = setupPendingNavigation()
