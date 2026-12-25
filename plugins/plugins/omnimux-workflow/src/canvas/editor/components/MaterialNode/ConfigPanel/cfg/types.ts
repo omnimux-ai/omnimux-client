@@ -75,6 +75,9 @@ export interface CfgSummaryItem {
  */
 export type PopoverPlacement = 'top' | 'bottom';
 
+/** Popover 水平对齐方式：start 为触发器左边缘对齐（默认），center 为相对触发器水平居中 */
+export type PopoverHorizontalAlign = 'start' | 'center';
+
 /** Popover 浮层绝对定位计算结果 */
 export interface PopoverPosition {
   placement: PopoverPlacement;

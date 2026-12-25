@@ -36,9 +36,10 @@ test('submenu overrides the shared mention popover layer at equal specificity', 
 test('slot hover previews use opaque host surfaces and the host foreground', () => {
   const css = readFileSync(new URL('../../../theme/components.css', import.meta.url), 'utf8');
   const previewRules = postcss.parse(css).nodes.filter(rule => rule.type === 'rule'
-    && /^\.wf-(?:slot-hover-preview(?:__card)?|slot-well__replace-pill(?::hover)?)$/.test(rule.selector));
+    && /^\.wf-(?:slot-hover-preview(?:__(?:card|actions))?|slot-well__replace-pill(?::hover)?)$/.test(rule.selector));
   const wrapper = previewRules.find(rule => rule.selector === '.wf-slot-hover-preview');
   const card = previewRules.find(rule => rule.selector === '.wf-slot-hover-preview__card');
+  const actions = previewRules.find(rule => rule.selector === '.wf-slot-hover-preview__actions');
   const pill = previewRules.find(rule => rule.selector === '.wf-slot-well__replace-pill');
   const hovered = previewRules.find(rule => rule.selector === '.wf-slot-well__replace-pill:hover');
   const value = (rule, property) => rule.nodes.find(node => node.type === 'decl' && node.prop === property)?.value;
@@ -46,6 +47,9 @@ test('slot hover previews use opaque host surfaces and the host foreground', () 
     assert.doesNotMatch(rule.toString(), /--dsw-alias-bg-elevated|--wb-|#[\da-f]{3,8}\b|rgba?\(\s*\d/i);
   }
   assert.equal(value(wrapper, 'color'), 'var(--dsw-alias-label-primary)');
+  assert.equal(value(wrapper, 'pointer-events'), 'none');
+  assert.equal(value(card, 'pointer-events'), 'auto');
+  assert.equal(value(actions, 'pointer-events'), 'auto');
   assert.equal(value(card, 'background'), `rgb(from ${menuSurface} r g b / 1)`);
   assert.equal(value(card, 'border'), '1px solid var(--dsw-alias-border-l2)');
   assert.equal(value(card, 'box-shadow'), '0 8px 24px var(--dsw-alias-bg-mask-1)');
