@@ -54,7 +54,7 @@ export function createNodeFileRevealRoutes(
       await revealNodeFile(
         store,
         assetsStore,
-        decodeURIComponent(match[1] ?? ''),
+        match[1] ?? '',
         (req.body ?? {}) as NodeFileRevealRequest,
         deps,
       );

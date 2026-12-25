@@ -23,6 +23,8 @@ test('sanitizeDownloadFilename: cleans illegal chars, preserves source ext, fall
   assert.equal(sanitizeDownloadFilename('doc', 'doc', 'json', 'application/json; charset=utf-8'), 'doc.json');
   assert.equal(sanitizeDownloadFilename('v1.2', 'video', 'mp4', 'video/mp4'), 'v1.2.mp4');
   assert.equal(sanitizeDownloadFilename('镜头1.5', 'image', 'png', 'image/png'), '镜头1.5.png');
+  assert.equal(sanitizeDownloadFilename('CON.mp4', 'video', 'mp4', 'video/mp4'), '_CON.mp4');
+  assert.equal(sanitizeDownloadFilename(`${'a'.repeat(200)}.mp4`, 'video', 'mp4', 'video/mp4'), `${'a'.repeat(160)}.mp4`);
 });
 
 test('serializeTableToCsv: writes UTF-8 BOM and escapes commas, quotes, newlines, arrays, objects', () => {
@@ -205,8 +207,16 @@ test('resolveNodeLocalFileTarget & revealCanvasNodeFileLocation cover supported,
     { supported: true, target: null },
   );
   assert.deepEqual(
+    resolveNodeLocalFileTarget({ id: 't3', type: 'table', data: { tableId: 'tbl_3', rowCount: 2, executionStatus: 'running' } }, 'ws_1'),
+    { supported: true, target: null },
+  );
+  assert.deepEqual(
     resolveNodeLocalFileTarget({ id: 'v1', type: 'video_composition', data: { outputVideoUrl: '/omnimux-workflow/api/local-file?path=%2Ftmp%2Fout.mp4' } }, 'ws_1'),
-    { supported: true, target: { nodeId: 'v1', localPath: '/tmp/out.mp4' } },
+    { supported: true, target: { nodeId: 'v1' } },
+  );
+  assert.deepEqual(
+    resolveNodeLocalFileTarget({ id: 'm1', type: 'material', data: { materialType: 'image', realPath: '/tmp/pic.png' } }, 'ws_1'),
+    { supported: true, target: { nodeId: 'm1' } },
   );
 
   assert.equal(mapRevealErrorCodeToKey('not-found'), 'nodeFile.revealNotFound');

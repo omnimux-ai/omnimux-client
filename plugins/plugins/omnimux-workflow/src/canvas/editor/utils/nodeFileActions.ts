@@ -40,7 +40,6 @@ export interface RevealTargetPayload {
   tableId?: string;
   relativePath?: string;
   mediaPath?: string;
-  localPath?: string;
 }
 
 export interface NodeRevealTargetInfo {
@@ -134,6 +133,9 @@ function stripMimeParams(mime: string | undefined | null): string {
   return mime.split(';')[0]?.trim().toLowerCase() ?? '';
 }
 
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+const MAX_FILENAME_STEM_LEN = 160;
+
 function sanitizeStem(raw: string): string {
   const cleaned = raw
     .replace(INVALID_FILENAME_CHARS_RE, '_')
@@ -141,7 +143,8 @@ function sanitizeStem(raw: string): string {
     .trim()
     .replace(/\.+$/g, '');
   if (!cleaned || cleaned === '.' || cleaned === '..') return '';
-  return cleaned.slice(0, 160);
+  const guarded = WINDOWS_RESERVED_NAME_RE.test(cleaned) ? `_${cleaned}` : cleaned;
+  return guarded.slice(0, MAX_FILENAME_STEM_LEN);
 }
 
 /**
@@ -164,7 +167,9 @@ export function sanitizeDownloadFilename(
   const candidate = cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned : safeFallbackStem;
   const existingExt = extensionOf(candidate);
   if (existingExt && KNOWN_DOWNLOAD_EXTS.has(existingExt)) {
-    return candidate;
+    const rawStem = candidate.slice(0, -(existingExt.length + 1));
+    const stem = sanitizeStem(rawStem) || safeFallbackStem;
+    return `${stem}.${existingExt}`;
   }
 
   const fromMime = EXT_BY_RESPONSE_MIME[stripMimeParams(mimeType)];
@@ -300,11 +305,18 @@ export async function saveUrlToLocal(
     && Boolean(origin)
     && parsed.origin !== origin;
 
+  const cleanInputFilename = sanitizeDownloadFilename(
+    input.filename,
+    input.fallbackStem ?? input.filename,
+    input.fallbackExt,
+    input.mediaType,
+  );
+
   const desktopSave = deps?.desktopSave === null ? undefined : (deps?.desktopSave ?? readDesktopSave());
   if (desktopSave && isExternalHttp) {
     return desktopSave({
       url: parsed.href,
-      name: input.filename,
+      name: cleanInputFilename,
       ...(input.mediaType ? { mediaType: input.mediaType } : {}),
       mode: 'saveAs',
     });
@@ -325,7 +337,7 @@ export async function saveUrlToLocal(
   } catch (error) {
     // Browser CORS block on cross-origin media falls back to direct anchor download.
     if (!desktopSave && isExternalHttp) {
-      triggerAnchorDownload(parsed.href, input.filename, true);
+      triggerAnchorDownload(parsed.href, cleanInputFilename, true);
       return { status: 'requested' };
     }
     throw error;
@@ -488,7 +500,7 @@ function extractLocalTargetFromUrl(
   const rel = projectRelativePathFromUrl(url, workspaceId);
   if (rel) return { nodeId, relativePath: rel };
   const local = localFilePathFromUrl(url);
-  if (local) return { nodeId, localPath: local };
+  if (local) return { nodeId };
   if (/^\/?(?:omnimux-workflow|dsh-workflow)\/media\//.test(url)) {
     return { nodeId, mediaPath: url.split(/[?#]/)[0] };
   }
@@ -521,7 +533,8 @@ export function resolveNodeLocalFileTarget(
     const tableId = asTrimmed(data.tableId) || node.id;
     const rowCount = typeof data.rowCount === 'number' ? data.rowCount : 0;
     const tablePath = asTrimmed(data.tablePath ?? data.path);
-    if (!wsId || (rowCount <= 0 && !tablePath)) {
+    const busy = data.executionStatus === 'running' || data.executionStatus === 'pending' || data.status === 'generating';
+    if (!wsId || busy || (rowCount <= 0 && !tablePath)) {
       return { supported: true, target: null };
     }
     return { supported: true, target: { nodeId: node.id, tableId } };
@@ -560,7 +573,8 @@ export function resolveNodeLocalFileTarget(
   for (const localCandidate of [data.realPath, data.audioPath, data.filePath, firstAsset?.path]) {
     const localPath = asTrimmed(localCandidate);
     if (localPath && (localPath.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(localPath))) {
-      return { supported: true, target: { nodeId: node.id, localPath } };
+      // Never send raw localPath in HTTP request body; backend resolves it from the persisted node snapshot.
+      return { supported: true, target: { nodeId: node.id } };
     }
   }
 

@@ -3,7 +3,7 @@
 ## 假设
 
 1. 将资源型画布节点（`video` / `image` / `audio` / `document` / `text` / `video_composition` / `table`）的本地保存操作收敛至统一纯图标按钮（`FloatingTopPill` 次区 `section: 'secondary'`，分割线右侧与「添加到会话」并排，`title` / `aria-label` 为「保存」/ `Save`），并经由 `nodeFileActions.ts` 分流桌面端 `window.dshDesktop.fileActions.save({ mode: 'saveAs' })`（同源先转 `Blob` + `ObjectURL`）与浏览器 `<a download>`，可以解决 Electron `dsh-app://` 下裸 `<a download>` 403 问题，且不挤占 350px 标准视频节点主操作区。
-2. 在单节点右键菜单（`ContextMenu.tsx`）的「粘贴」与「删除」之间增加「打开文件位置」（仅对 `material` / `video_composition` / `table` 展示；无本地文件、离线或生成中置灰禁用），并通过新增全异步受控端点 `POST /omnimux-workflow/api/workspaces/:id/node-file-reveal`（同步兼容 `/dsh-workflow` 前缀）执行跨平台文件管理器定位，可以在零同步 Host I/O 与满足 `plugin-security-boundaries.md` 的前提下支持项目文件、工作流媒体目录、本地导入媒体及 `.htable` 表格文件定位。
+2. 在单节点右键菜单（`ContextMenu.tsx`）的「粘贴」与「删除」之间增加「打开文件位置」（仅对 `material` / `video_composition` / `table` 展示；无本地文件、离线或生成中置灰禁用），并通过新增受控端点 `POST /omnimux-workflow/api/workspaces/:id/node-file-reveal`（同步兼容 `/dsh-workflow` 前缀）执行跨平台文件管理器定位，路径解析与验证全部采用 `node:fs/promises`（不调用同步 `assetsStore.resolveProjectFile`；`store.get(workspaceId)` 沿用既有 `WorkspaceStore` 契约），在满足 `plugin-security-boundaries.md` 的前提下支持项目文件、工作流媒体目录、已持久化节点本地导入媒体及 `.htable` 表格文件定位（拒绝请求体直传 `localPath`）。
 
 ## 证伪方式
 
@@ -65,3 +65,37 @@
   - 原断言：校验 350px 视频节点在原 `DEFAULT_PILL_MAX_WIDTH = 380` 下容纳 `4 主胶囊 + chat`。
   - 变更理由：350px 视频节点新增次区纯图标 `save-file`（29px）后，需将预算放宽至 `DEFAULT_PILL_MAX_WIDTH = 424`（`PILL_NODE_OVERHANG = 40`）确保 6 个动作全部可见不误折进「更多」。
   - 新期望证据：用例重命名为 `partitionToolbarActions：350px 视频节点 4 主胶囊 + 保存图标 + 聊天图标全部可见` 并显式断言 `['deconstruct-video', 'storyboard-video', 'extract-audio', 'depth-video', 'save-file', 'chat']` 全部可见、`overflow` 为空；真实浏览器 `visibleAudit` 实测 `visibleGroupWidth: 391px <= 424px` 且无 `更多` 按钮。
+
+## 回归验证
+
+### 请求体直传 localPath 与离线/非文件节点回退绕过（B1）
+
+- 输入范围：未传或传入未知 `nodeId` 附带 `localPath`，以及持久化节点为 `offline` / `group` / `executionStatus: 'running'` 但请求体附带 `relativePath` 的定位请求；另含持久化节点指向 Windows UNC、`.config/token.json`、`cert.pem` 的情形。
+- 性质：HTTP 请求体不得直传任意 `localPath`，且已命中快照的离线/忙碌/非文件节点不得回退到请求体参数；敏感路径与 UNC 路径始终拒绝。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/revealNodeFile.test.mjs`
+- 撤回后失败：在初版提交 `942254b06` 上，`extractCandidatesFromRequest` 接受 `body.localPath` 且 `persistedCandidates.length === 0` 时回退至 `requestCandidates`；同一 `B1` 用例会调用 `run`（`calls.length > 0`）或绕过 `404` 拒绝断言。
+- 恢复后通过：在当前提交运行 `node --import ./test-setup.mjs --test src/workflow/revealNodeFile.test.mjs`，B1 与 UNC/敏感路径用例全部通过（exit 0，`calls.length === 0`）。
+
+### 单飞并发锁在 TOCTOU 复检后置位竞态（B2）
+
+- 输入范围：同一事件循环 tick 内同时发起的两个合法 `revealNodeFile` 并发请求（`Promise.allSettled([p1, p2])`）。
+- 性质：同一时刻至多 1 个请求进入 TOCTOU 复检并调用原生命令，另一个立即以 `409 reveal-busy` 拒绝。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/revealNodeFile.test.mjs`
+- 撤回后失败：在初版提交 `942254b06` 上，`revealing = true` 位于 `await resolveCandidate(...)` 之后，同 tick 发起的 `p1` 与 `p2` 会同时通过守卫并触发两次 `run`（`fulfilled.length === 2` 违背预期 `1`）。
+- 恢复后通过：在当前提交运行同一命令，实测 `fulfilled.length === 1`、`rejected[0].reason.code === 'reveal-busy'`、`status === 409`、`calls.length === 1`。
+
+### 自由画布分支同步 resolveProjectFile 与缺少内部符号链接校验（B3）
+
+- 输入范围：`resolveProjectRoot(workspaceId)` 返回 `null` 的未绑定工作区，包含正常相对文件、缺失文件及指向工作区内部的符号链接。
+- 性质：不调用同步 `assetsStore.resolveProjectFile`；正常文件定位成功，缺失文件返回 `404 not-found`，工作区内部符号链接返回 `400 path-denied`。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/revealNodeFile.test.mjs`
+- 撤回后失败：在初版提交 `942254b06` 上，该分支直接调用 `assetsStore.resolveProjectFile`（夹具抛错或主线程执行同步 fs），且将缺失文件映射为 `400 path-denied` 而非 `404 not-found`，放行内部符号链接。
+- 恢复后通过：在当前提交注入抛错的同步 `resolveProjectFile` 桩运行同一命令，全部 3 种场景按 `200` / `404` / `400` 准确通过（exit 0）。
+
+### 合法 peer 经 registerWorkflowRoutes 放行与防双重 URL 解码
+
+- 输入范围：经 `registerWorkflowRoutes` 挂载的 `POST /omnimux-workflow/api/workspaces/:id/node-file-reveal`，覆盖缺失 `connection`、未鉴权、`validPeer` 放行，以及含 `%25` 的工作区 ID。
+- 性质：缺失 `connection` 返回 `503`，未鉴权返回 `401`，合法 `peer` 通过鉴权与同源守卫进入路由返回业务 `404 not-found`，畸形 `%25` ID 返回 `400 invalid-id`。
+- 属性用例：`plugins/plugins/omnimux-workflow/tests/canvas-node-save-reveal.e2e.test.mjs`
+- 撤回后失败：修复前 `nodeFileRevealRoutes.ts` 对已解码 `match[1]` 再次调用 `decodeURIComponent` 会在畸形 `%25` 路径上抛 `URIError` 返回 `500`；原测试夹具也未覆盖 `validPeer` 经过 `registerWorkflowRoutes` 的完整链路。
+- 恢复后通过：在当前提交运行 `node --import ./test-setup.mjs --test tests/canvas-node-save-reveal.e2e.test.mjs`，全部 3 条 E2E 用例通过（exit 0）。

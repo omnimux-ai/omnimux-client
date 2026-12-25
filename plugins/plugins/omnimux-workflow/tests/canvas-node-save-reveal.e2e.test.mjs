@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -47,7 +48,8 @@ const {
 
 function invokeRegisteredHandler(handler, reqInput, peer) {
   return new Promise((resolve) => {
-    const req = Object.assign(new EventEmitter(), {
+    const payload = reqInput.body !== undefined ? [Buffer.from(JSON.stringify(reqInput.body))] : [];
+    const req = Object.assign(Readable.from(payload), {
       method: reqInput.method ?? 'POST',
       url: reqInput.url,
       headers: reqInput.headers ?? {},
@@ -80,14 +82,6 @@ function invokeRegisteredHandler(handler, reqInput, peer) {
       destroy() { this.destroyed = true; this.emit('close'); },
     });
     void handler(req, res, peer);
-    if (reqInput.body !== undefined) {
-      queueMicrotask(() => {
-        req.emit('data', Buffer.from(JSON.stringify(reqInput.body)));
-        req.emit('end');
-      });
-    } else {
-      queueMicrotask(() => req.emit('end'));
-    }
   });
 }
 
@@ -236,6 +230,20 @@ test('E2E: registerWorkflowRoutes fails closed with 503 (missing connection) and
       });
       assert.equal(unauth.status, 401);
       assert.equal(unauth.body?.error, 'unauthorized');
+
+      // Valid admitted peer passes auth & origin gates and reaches route logic (404 for unknown node, not 401/403/503).
+      const validPeer = { signal: new AbortController().signal };
+      const allowed = await invokeRegisteredHandler(
+        canonical.handler,
+        {
+          url: targetUrl,
+          headers: { host: '127.0.0.1:43210', origin: 'http://127.0.0.1:43210', 'content-type': 'application/json' },
+          body: { nodeId: 'missing_node' },
+        },
+        validPeer,
+      );
+      assert.equal(allowed.status, 404);
+      assert.equal(allowed.body?.error, 'not-found');
     } finally {
       dispose();
     }

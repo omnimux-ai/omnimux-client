@@ -1,6 +1,7 @@
 /**
  * Cross-platform, async, bounded native file-location reveal for workflow canvas nodes.
- * Host main thread must not perform synchronous filesystem I/O here.
+ * Host main thread must not perform synchronous filesystem I/O inside reveal resolution.
+ * (Note: the injected `WorkspaceStore.get` remains the existing store contract.)
  */
 import { spawn } from 'node:child_process';
 import { constants as fsConstants } from 'node:fs';
@@ -23,7 +24,6 @@ export interface NodeFileRevealRequest {
   tableId?: unknown;
   relativePath?: unknown;
   mediaPath?: unknown;
-  localPath?: unknown;
 }
 
 export interface NodeFileRevealDeps {
@@ -46,7 +46,26 @@ export class NodeFileRevealError extends Error {
 }
 
 const WORKSPACE_ID_RE = /^ws_[a-zA-Z0-9_-]{1,128}$/;
-const SENSITIVE_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.kube', '.netrc', '.npmrc', '.pypirc']);
+const SENSITIVE_SEGMENTS = new Set([
+  '.ssh',
+  '.aws',
+  '.gnupg',
+  '.kube',
+  '.config',
+  '.netrc',
+  '.npmrc',
+  '.pypirc',
+  'keychains',
+]);
+const SENSITIVE_BASENAMES = new Set([
+  'id_rsa',
+  'id_ed25519',
+  'id_ecdsa',
+  'credentials.json',
+  'auth.json',
+  'token.json',
+]);
+const SENSITIVE_EXTENSIONS = /\.(?:pem|key|p12|pfx)$/i;
 const SENSITIVE_POSIX_PREFIXES = ['/etc', '/private/etc', '/system', '/proc', '/sys', '/dev', '/boot', '/root'];
 const DARWIN_OK_CODES = new Set([0]);
 const WIN32_OK_CODES = new Set([0, 1]);
@@ -56,12 +75,8 @@ let revealing = false;
 
 function isInsideRoot(target: string, root: string): boolean {
   const rel = relative(root, target);
-  if (!rel) return false;
-  return !rel.startsWith('..') && !isAbsolute(rel) && rel !== '.';
-}
-
-function isInsideOrEqualRoot(target: string, root: string): boolean {
-  return target === root || isInsideRoot(target, root);
+  if (!rel || rel === '.' || rel === '..') return false;
+  return !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 function isSensitiveLocalPath(candidate: string): boolean {
@@ -70,8 +85,9 @@ function isSensitiveLocalPath(candidate: string): boolean {
   for (const seg of segments) {
     if (SENSITIVE_SEGMENTS.has(seg)) return true;
     if (seg === '.env' || seg.startsWith('.env.')) return true;
-    if (seg === 'id_rsa' || seg === 'id_ed25519' || seg === 'id_ecdsa' || seg === 'credentials.json') return true;
+    if (SENSITIVE_BASENAMES.has(seg)) return true;
   }
+  if (SENSITIVE_EXTENSIONS.test(normalizedPosix)) return true;
   for (const prefix of SENSITIVE_POSIX_PREFIXES) {
     if (normalizedPosix === prefix || normalizedPosix.startsWith(`${prefix}/`)) return true;
   }
@@ -117,7 +133,8 @@ function normalizeMediaRelative(raw: string): string | null {
   }
   try {
     stripped = decodeURIComponent(stripped);
-  } catch {
+  } catch (err) {
+    console.debug('[revealNodeFile] invalid media path encoding:', err instanceof Error ? err.message : String(err));
     return null;
   }
   if (!stripped || stripped.includes('\0') || stripped.includes('\\') || isAbsolute(stripped)) return null;
@@ -131,6 +148,10 @@ interface ParsedTargetCandidate {
   value: string;
 }
 
+/**
+ * Unsaved fallback only accepts root-contained identifiers (`tableId`, `relativePath`, `mediaPath`).
+ * Arbitrary client-supplied `localPath` is never accepted from HTTP request bodies.
+ */
 function extractCandidatesFromRequest(body: NodeFileRevealRequest): ParsedTargetCandidate[] {
   const out: ParsedTargetCandidate[] = [];
   const tableId = nonEmptyString(body.tableId);
@@ -139,15 +160,22 @@ function extractCandidatesFromRequest(body: NodeFileRevealRequest): ParsedTarget
   if (relativePath) out.push({ kind: 'relative', value: relativePath });
   const mediaPath = nonEmptyString(body.mediaPath);
   if (mediaPath) out.push({ kind: 'media', value: mediaPath });
-  const localPath = nonEmptyString(body.localPath);
-  if (localPath) out.push({ kind: 'local', value: localPath });
   return out;
+}
+
+function isNodeBusy(data: Record<string, unknown>): boolean {
+  return (
+    data.executionStatus === 'running'
+    || data.executionStatus === 'pending'
+    || data.status === 'generating'
+  );
 }
 
 function extractCandidatesFromNode(node: SerializedCanvasNode, workspaceId: string): ParsedTargetCandidate[] {
   const out: ParsedTargetCandidate[] = [];
   const data = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
   if (node.type === 'table') {
+    if (isNodeBusy(data)) return out;
     const rawTableId = nonEmptyString(data.tableId);
     if (rawTableId) out.push({ kind: 'table', value: rawTableId });
     const tablePath = nonEmptyString(data.tablePath ?? data.path);
@@ -169,7 +197,7 @@ function extractCandidatesFromNode(node: SerializedCanvasNode, workspaceId: stri
   }
 
   if (node.type === 'material') {
-    if (data.status === 'offline' || data.isMissing === true) return out;
+    if (data.status === 'offline' || data.isMissing === true || isNodeBusy(data)) return out;
     const rel = nonEmptyString(data.relativePath ?? data.relPath);
     if (rel) out.push({ kind: 'relative', value: rel });
 
@@ -229,7 +257,15 @@ async function assertNoSymlinkChain(rootAbs: string, relPosix: string): Promise<
 }
 
 async function openRegularFileReadOnly(filePath: string): Promise<string> {
-  const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+  const linkStat = await lstat(filePath);
+  if (linkStat.isSymbolicLink()) {
+    throw new NodeFileRevealError('path-denied', 400, 'symlink target is refused');
+  }
+  if (!linkStat.isFile()) {
+    throw new NodeFileRevealError('not-a-file', 400, 'target is not a regular file');
+  }
+  // O_NONBLOCK prevents opening a FIFO/named pipe from hanging libuv and holding the single-flight lock.
+  const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
   const handle = await open(filePath, flags);
   try {
     const info = await handle.stat();
@@ -287,9 +323,38 @@ async function resolveTableTarget(
   throw new NodeFileRevealError('not-found', 404, 'table file not found');
 }
 
+async function resolveRelativeWithinRoot(rootDir: string, safeRel: string, label: string): Promise<string> {
+  const rootAbs = resolve(rootDir);
+  const realRoot = await realpath(rootAbs).catch(() => {
+    throw new NodeFileRevealError('not-found', 404, `${label} root not found`);
+  });
+  const absCandidate = resolve(rootAbs, safeRel);
+  if (!isInsideRoot(absCandidate, rootAbs)) {
+    throw new NodeFileRevealError('path-denied', 400, `relative path escapes ${label} root`);
+  }
+  try {
+    await assertNoSymlinkChain(rootAbs, safeRel);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      throw new NodeFileRevealError('not-found', 404, 'file not found');
+    }
+    throw err;
+  }
+  let realTarget: string;
+  try {
+    realTarget = await realpath(absCandidate);
+  } catch {
+    throw new NodeFileRevealError('not-found', 404, 'file not found');
+  }
+  if (!isInsideRoot(realTarget, realRoot)) {
+    throw new NodeFileRevealError('path-denied', 400, `file escapes ${label} root`);
+  }
+  await openRegularFileReadOnly(realTarget);
+  return realTarget;
+}
+
 async function resolveRelativeTarget(
   store: Pick<WorkspaceStore, 'resolveProjectRoot' | 'workspacesDir'>,
-  assetsStore: Pick<ProjectAssetsStore, 'resolveProjectFile'> | undefined,
   workspaceId: string,
   rawRel: string,
 ): Promise<string> {
@@ -299,57 +364,11 @@ async function resolveRelativeTarget(
   }
   const bound = store.resolveProjectRoot(workspaceId);
   if (bound?.path) {
-    const rootAbs = resolve(bound.path);
-    const realRoot = await realpath(rootAbs).catch(() => {
-      throw new NodeFileRevealError('not-found', 404, 'project root not found');
-    });
-    const absCandidate = resolve(rootAbs, safeRel);
-    if (!isInsideRoot(absCandidate, rootAbs)) {
-      throw new NodeFileRevealError('path-denied', 400, 'relative path escapes project root');
-    }
-    try {
-      await assertNoSymlinkChain(rootAbs, safeRel);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-        throw new NodeFileRevealError('not-found', 404, 'file not found');
-      }
-      throw err;
-    }
-    let realTarget: string;
-    try {
-      realTarget = await realpath(absCandidate);
-    } catch {
-      throw new NodeFileRevealError('not-found', 404, 'file not found');
-    }
-    if (!isInsideRoot(realTarget, realRoot)) {
-      throw new NodeFileRevealError('path-denied', 400, 'file escapes project root');
-    }
-    await openRegularFileReadOnly(realTarget);
-    return realTarget;
+    return resolveRelativeWithinRoot(bound.path, safeRel, 'project');
   }
-
-  // Free-canvas fallback delegates path containment to assetsStore, then re-validates asynchronously.
-  if (!assetsStore) {
-    throw new NodeFileRevealError('not-found', 404, 'project root not found');
-  }
-  let resolved: string;
-  try {
-    resolved = assetsStore.resolveProjectFile(workspaceId, safeRel);
-  } catch {
-    throw new NodeFileRevealError('path-denied', 400, 'relative path denied');
-  }
-  let realTarget: string;
-  try {
-    realTarget = await realpath(resolved);
-  } catch {
-    throw new NodeFileRevealError('not-found', 404, 'file not found');
-  }
-  const realWsRoot = await realpath(join(store.workspacesDir, workspaceId)).catch(() => null);
-  if (!realWsRoot || !isInsideOrEqualRoot(realTarget, realWsRoot)) {
-    throw new NodeFileRevealError('path-denied', 400, 'file escapes workspace root');
-  }
-  await openRegularFileReadOnly(realTarget);
-  return realTarget;
+  // Free-canvas fallback stays strictly async under `<workspacesDir>/<workspaceId>` without calling sync store helpers.
+  const wsRoot = join(store.workspacesDir, workspaceId);
+  return resolveRelativeWithinRoot(wsRoot, safeRel, 'workspace');
 }
 
 async function resolveMediaTarget(mediaDir: string | undefined, rawMediaPath: string): Promise<string> {
@@ -360,38 +379,12 @@ async function resolveMediaTarget(mediaDir: string | undefined, rawMediaPath: st
   if (!rel) {
     throw new NodeFileRevealError('path-denied', 400, 'invalid media path');
   }
-  const rootAbs = resolve(mediaDir);
-  const realRoot = await realpath(rootAbs).catch(() => {
-    throw new NodeFileRevealError('not-found', 404, 'media directory not found');
-  });
-  const absCandidate = resolve(rootAbs, rel);
-  if (!isInsideRoot(absCandidate, rootAbs)) {
-    throw new NodeFileRevealError('path-denied', 400, 'media path escapes media root');
-  }
-  try {
-    await assertNoSymlinkChain(rootAbs, rel);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-      throw new NodeFileRevealError('not-found', 404, 'media file not found');
-    }
-    throw err;
-  }
-  let realTarget: string;
-  try {
-    realTarget = await realpath(absCandidate);
-  } catch {
-    throw new NodeFileRevealError('not-found', 404, 'media file not found');
-  }
-  if (!isInsideRoot(realTarget, realRoot)) {
-    throw new NodeFileRevealError('path-denied', 400, 'media file escapes media root');
-  }
-  await openRegularFileReadOnly(realTarget);
-  return realTarget;
+  return resolveRelativeWithinRoot(mediaDir, rel, 'media');
 }
 
 async function resolveLocalTarget(rawPath: string): Promise<string> {
-  if (!rawPath || rawPath.includes('\0') || !looksAbsolutePath(rawPath) || !isAbsolute(rawPath)) {
-    throw new NodeFileRevealError('invalid-path', 400, 'local path must be absolute');
+  if (!rawPath || rawPath.includes('\0') || /^[\\/]{2}/.test(rawPath) || !looksAbsolutePath(rawPath) || !isAbsolute(rawPath)) {
+    throw new NodeFileRevealError('invalid-path', 400, 'local path must be a non-UNC absolute path');
   }
   if (isSensitiveLocalPath(rawPath)) {
     throw new NodeFileRevealError('path-denied', 403, 'sensitive path is refused');
@@ -404,6 +397,9 @@ async function resolveLocalTarget(rawPath: string): Promise<string> {
   }
   if (linkStat.isSymbolicLink()) {
     throw new NodeFileRevealError('path-denied', 400, 'symlink target is refused');
+  }
+  if (!linkStat.isFile()) {
+    throw new NodeFileRevealError('not-a-file', 400, 'target is not a regular file');
   }
   let realTarget: string;
   try {
@@ -424,7 +420,6 @@ async function resolveLocalTarget(rawPath: string): Promise<string> {
 async function resolveCandidate(
   candidate: ParsedTargetCandidate,
   store: Pick<WorkspaceStore, 'resolveProjectRoot' | 'workspacesDir'>,
-  assetsStore: Pick<ProjectAssetsStore, 'resolveProjectFile'> | undefined,
   mediaDir: string | undefined,
   workspaceId: string,
 ): Promise<string> {
@@ -432,7 +427,7 @@ async function resolveCandidate(
     case 'table':
       return resolveTableTarget(store, workspaceId, candidate.value);
     case 'relative':
-      return resolveRelativeTarget(store, assetsStore, workspaceId, candidate.value);
+      return resolveRelativeTarget(store, workspaceId, candidate.value);
     case 'media':
       return resolveMediaTarget(mediaDir, candidate.value);
     case 'local':
@@ -442,7 +437,7 @@ async function resolveCandidate(
 
 export async function revealNodeFile(
   store: Pick<WorkspaceStore, 'get' | 'resolveProjectRoot' | 'workspacesDir'>,
-  assetsStore: Pick<ProjectAssetsStore, 'resolveProjectFile'> | undefined,
+  _assetsStore: Pick<ProjectAssetsStore, 'resolveProjectFile'> | undefined,
   workspaceId: string,
   body: NodeFileRevealRequest,
   deps: NodeFileRevealDeps = {},
@@ -453,10 +448,10 @@ export async function revealNodeFile(
   const snapshot = store.get(workspaceId);
   const nodeId = nonEmptyString(body.nodeId);
   const persistedNode = nodeId ? snapshot.nodes.find((item) => item.id === nodeId) : undefined;
-  const persistedCandidates = persistedNode ? extractCandidatesFromNode(persistedNode, workspaceId) : [];
-  const requestCandidates = extractCandidatesFromRequest(body);
-  // Prefer persisted node fields when present; fall back to validated request fields for newly-edited unsaved nodes.
-  const candidates = persistedCandidates.length > 0 ? persistedCandidates : requestCandidates;
+  // Fail closed when the node exists in snapshot: never fall back to request body for offline, busy, or non-file nodes.
+  const candidates = persistedNode
+    ? extractCandidatesFromNode(persistedNode, workspaceId)
+    : extractCandidatesFromRequest(body);
   if (candidates.length === 0) {
     throw new NodeFileRevealError('not-found', 404, 'no revealable file for this node');
   }
@@ -466,7 +461,7 @@ export async function revealNodeFile(
   let lastError: NodeFileRevealError | null = null;
   for (const candidate of candidates) {
     try {
-      resolvedPath = await resolveCandidate(candidate, store, assetsStore, deps.mediaDir, workspaceId);
+      resolvedPath = await resolveCandidate(candidate, store, deps.mediaDir, workspaceId);
       selectedCandidate = candidate;
       break;
     } catch (err) {
@@ -505,17 +500,16 @@ export async function revealNodeFile(
     throw new NodeFileRevealError('reveal-unsupported', 501, 'unsupported platform');
   }
 
+  // Acquire the single-flight lock synchronously before the TOCTOU recheck await.
   if (revealing) {
     throw new NodeFileRevealError('reveal-busy', 409, 'another file reveal is in progress');
   }
-  // Re-verify immediately before spawn to defeat TOCTOU symlink swaps.
-  const rechecked = await resolveCandidate(selectedCandidate, store, assetsStore, deps.mediaDir, workspaceId);
-  if (rechecked !== resolvedPath) {
-    throw new NodeFileRevealError('file-changed', 409, 'target file changed before reveal');
-  }
-
   revealing = true;
   try {
+    const rechecked = await resolveCandidate(selectedCandidate, store, deps.mediaDir, workspaceId);
+    if (rechecked !== resolvedPath) {
+      throw new NodeFileRevealError('file-changed', 409, 'target file changed before reveal');
+    }
     await (deps.run ?? runNativeCommand)(command, args, acceptedCodes);
   } catch (err) {
     if (err instanceof NodeFileRevealError) throw err;
