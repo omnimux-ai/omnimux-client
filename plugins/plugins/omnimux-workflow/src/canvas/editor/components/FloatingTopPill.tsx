@@ -15,6 +15,7 @@ import { inverseScaleForZoom } from '../utils/nodeVisualMath';
 import {
   DEFAULT_PILL_MAX_WIDTH,
   buildFloatingPillSegments,
+  hasVisiblePillLabel,
   partitionToolbarActions,
   type ToolbarSection,
 } from '../utils/nodeToolbarLogic';
@@ -134,6 +135,7 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
           id: action.key,
           section: (action.section ?? 'secondary') as ToolbarSection,
           width: el?.offsetWidth ?? 0,
+          hasLabel: hasVisiblePillLabel(action.label),
         };
       });
       const moreEl = root.querySelector('[data-pill-measure-key="__more__"]') as HTMLElement | null;

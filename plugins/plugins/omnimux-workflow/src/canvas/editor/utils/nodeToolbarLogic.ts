@@ -24,6 +24,8 @@ export interface ToolbarActionSpec {
   id: string;
   section: ToolbarSection;
   width: number;
+  /** 可选：该动作是否渲染可见短文案；传入时 partitionToolbarActions 按真实分割线数量计费。 */
+  hasLabel?: boolean;
 }
 
 export interface HasNodeMaterialInput {
@@ -494,14 +496,13 @@ export function partitionToolbarActions(
       const morePart = overflow.length > 0
         ? moreWidth + (visibleSecondary.length > 0 ? gap : 0)
         : 0;
-      if (secWidth + morePart <= maxWidth) {
+      const dividerCount = countDividersForPlan(visibleSecondary, overflow.length > 0);
+      if (secWidth + dividerCount * dividerWidth + morePart <= maxWidth) {
         return { visible: visibleSecondary, overflow };
       }
     }
     return { visible: secondary.slice(0, 1), overflow: secondary.slice(1) };
   }
-
-  const hasDivider = primary.length > 0;
 
   for (let p = primary.length; p >= 1; p -= 1) {
     const visiblePrimary = primary.slice(0, p);
@@ -519,12 +520,12 @@ export function partitionToolbarActions(
       const morePart = needMore
         ? moreWidth + (visibleSecondary.length > 0 || visiblePrimary.length > 0 ? gap : 0)
         : 0;
-      // 分割线只在主区与右侧内容（次区或更多）同时存在时渲染。
-      const needDivider = hasDivider && (visibleSecondary.length > 0 || overflowCount > 0);
-      const total = primaryWidth + (needDivider ? dividerWidth : 0) + secWidth + morePart;
+      const visible = [...visiblePrimary, ...visibleSecondary];
+      const dividerCount = countDividersForPlan(visible, needMore);
+      const total = primaryWidth + dividerCount * dividerWidth + secWidth + morePart;
       if (total <= maxWidth) {
         return {
-          visible: [...visiblePrimary, ...visibleSecondary],
+          visible,
           overflow: [...primaryOverflow, ...secondaryOverflow],
         };
       }
@@ -535,24 +536,39 @@ export function partitionToolbarActions(
   return { visible: primary.slice(0, 1), overflow: [...primary.slice(1), ...secondary] };
 }
 
+function countDividersForPlan(visible: ToolbarActionSpec[], hasOverflow: boolean): number {
+  if (visible.some((item) => typeof item.hasLabel === 'boolean')) {
+    const segments = buildFloatingPillSegments(
+      visible.map((item) => ({
+        section: item.section,
+        label: item.hasLabel ? 'x' : undefined,
+      })),
+      hasOverflow,
+    );
+    return Math.max(0, segments.length - 1);
+  }
+  const hasPrimary = visible.some((item) => item.section === 'primary');
+  const hasSecondary = visible.some((item) => item.section !== 'primary');
+  return hasPrimary && (hasSecondary || hasOverflow) ? 1 : 0;
+}
+
 export interface FloatingPillRenderSegment<T> {
   items: T[];
   appendMore?: boolean;
 }
 
-/** 判定胶囊动作是否存在可见短文案（空白字符串与空布尔视为纯图标动作）。 */
+/** 判定胶囊动作是否存在可见短文案（与 PillButton 渲染真值对齐，并过滤纯空白与布尔 true）。 */
 export function hasVisiblePillLabel(label: unknown): boolean {
-  if (label === undefined || label === null || label === false) return false;
+  if (!label || label === true) return false;
   if (typeof label === 'string') return label.trim().length > 0;
   return true;
 }
 
 /**
  * 将可见胶囊动作切分为带分割线的渲染段：
- * - 混排（同时包含带文字按钮与纯图标按钮）时，按文字/纯图标连续性切分，
- *   确保「复制/拆分」等次区文字按钮与「保存/添加到会话」纯图标按钮之间也有分割线；
- *   溢出「更多」自带文字，若末尾为纯图标段则另起新段。
- * - 同构（全文字或全纯图标）时，沿用既有主/次分区语义。
+ * - 混排（同时包含带文字按钮或「更多」按钮与纯图标按钮）时，按文字/纯图标连续性切分，
+ *   确保「复制/拆分」等次区文字按钮及溢出「更多」与「保存/添加到会话」纯图标按钮之间也有分割线。
+ * - 同构（全文字或全纯图标无溢出）时，沿用既有主/次分区语义。
  */
 export function buildFloatingPillSegments<T extends { section?: ToolbarSection; label?: unknown }>(
   visibleActions: T[],
@@ -566,7 +582,7 @@ export function buildFloatingPillSegments<T extends { section?: ToolbarSection; 
     return hasOverflow ? [{ items: [], appendMore: true }] : [];
   }
 
-  const hasLabeled = ordered.some((action) => hasVisiblePillLabel(action.label));
+  const hasLabeled = ordered.some((action) => hasVisiblePillLabel(action.label)) || hasOverflow;
   const hasIconOnly = ordered.some((action) => !hasVisiblePillLabel(action.label));
 
   if (hasLabeled && hasIconOnly) {

@@ -759,15 +759,18 @@ test('buildConversationPayloadFromMaterialNodeData：透传真实路径、时长
   assert.equal(clearedTextPayload?.metadata?.textPreview, undefined);
 });
 
-test('hasVisiblePillLabel：区分空/空白/布尔标签与可见文字或节点', () => {
+test('hasVisiblePillLabel：与 PillButton 真值渲染对齐并过滤纯空白与布尔值', () => {
   assert.equal(hasVisiblePillLabel(undefined), false);
   assert.equal(hasVisiblePillLabel(null), false);
   assert.equal(hasVisiblePillLabel(false), false);
+  assert.equal(hasVisiblePillLabel(true), false);
+  assert.equal(hasVisiblePillLabel(0), false);
+  assert.equal(hasVisiblePillLabel(Number.NaN), false);
   assert.equal(hasVisiblePillLabel(''), false);
   assert.equal(hasVisiblePillLabel('   \t\n  '), false);
+  assert.equal(hasVisiblePillLabel(1), true);
   assert.equal(hasVisiblePillLabel('保存'), true);
   assert.equal(hasVisiblePillLabel(' Copy '), true);
-  assert.equal(hasVisiblePillLabel(0), true);
   assert.equal(hasVisiblePillLabel({ type: 'span', props: { children: 'ok' } }), true);
 });
 
@@ -878,6 +881,18 @@ test('buildFloatingPillSegments：在文字按钮与纯图标按钮之间准确�
     ],
   );
 
+  // 纯图标次区 + overflow(带文字「更多」) → 2 片，纯图标与「更多」间保留分割线
+  assert.deepEqual(
+    keys(buildFloatingPillSegments([
+      act('save-file', 'secondary'),
+      act('add-to-conversation', 'secondary'),
+    ], true)),
+    [
+      { keys: ['save-file', 'add-to-conversation'], more: false },
+      { keys: [], more: true },
+    ],
+  );
+
   // 空动作 + 溢出 → 单片「更多」；全空无溢出 → 空数组
   assert.deepEqual(keys(buildFloatingPillSegments([], true)), [{ keys: [], more: true }]);
   assert.deepEqual(keys(buildFloatingPillSegments([], false)), []);
@@ -907,7 +922,7 @@ test('buildFloatingPillSegments 属性：所有组合不丢不重且混排时单
         const moreCount = segments.filter((s) => s.appendMore).length;
         assert.equal(moreCount, hasOverflow ? 1 : 0);
 
-        const hasLabeled = expectedOrder.some((a) => hasVisiblePillLabel(a.label));
+        const hasLabeled = expectedOrder.some((a) => hasVisiblePillLabel(a.label)) || hasOverflow;
         const hasIconOnly = expectedOrder.some((a) => !hasVisiblePillLabel(a.label));
         if (hasLabeled && hasIconOnly) {
           for (const seg of segments) {
@@ -959,4 +974,37 @@ test('partitionToolbarActions：真实分割线外宽 9px 下 350px 视频节点
     gap: 0,
   });
   assert.ok(narrow.overflow.length > 0);
+});
+
+test('partitionToolbarActions：传入 hasLabel 时按实际分割线数量计费', () => {
+  // 纯图标次区 + overflow（带文字「更多」）需要 1 根分割线（9px）。
+  const iconOnlySecondary = [
+    { id: 'save', section: 'secondary', width: 30, hasLabel: false },
+    { id: 'chat', section: 'secondary', width: 30, hasLabel: false },
+    { id: 'extra', section: 'secondary', width: 70, hasLabel: false },
+  ];
+  // 3 项总宽 130 > 126/127 必然溢出；保留 2 项 + 9px 分割线 + 58px 更多 = 127。
+  // 预算 126 放不下（应折叠为 []），预算 127 恰好放下 ['save', 'chat']。
+  assert.deepEqual(
+    partitionToolbarActions(iconOnlySecondary, { maxWidth: 126, moreWidth: 58, dividerWidth: 9, gap: 0 }).visible,
+    [],
+  );
+  assert.deepEqual(
+    partitionToolbarActions(iconOnlySecondary, { maxWidth: 127, moreWidth: 58, dividerWidth: 9, gap: 0 }).visible.map((i) => i.id),
+    ['save', 'chat'],
+  );
+
+  // [edit(文字 primary), save(图标 secondary), chat(图标 secondary), extra(文字 secondary)]
+  // 4 项总宽 50 + 9 + 29 + 29 + 9 + 70 = 196 > 184 必然溢出；
+  // 保留 edit + save + chat + 更多 时共 2 根分割线（18px）：50 + 9 + 29 + 29 + 9 + 58 = 184。
+  const mixedTwoDividers = [
+    { id: 'edit', section: 'primary', width: 50, hasLabel: true },
+    { id: 'save', section: 'secondary', width: 29, hasLabel: false },
+    { id: 'chat', section: 'secondary', width: 29, hasLabel: false },
+    { id: 'extra', section: 'secondary', width: 70, hasLabel: true },
+  ];
+  const tight = partitionToolbarActions(mixedTwoDividers, { maxWidth: 183, moreWidth: 58, dividerWidth: 9, gap: 0 });
+  assert.deepEqual(tight.visible.map((i) => i.id), ['edit']);
+  const exact = partitionToolbarActions(mixedTwoDividers, { maxWidth: 184, moreWidth: 58, dividerWidth: 9, gap: 0 });
+  assert.deepEqual(exact.visible.map((i) => i.id), ['edit', 'save', 'chat']);
 });
