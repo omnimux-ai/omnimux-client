@@ -966,7 +966,7 @@
     "test:release-guards": "node --test scripts/plugin-tiers.test.mjs scripts/release-preflight-plan.test.mjs scripts/sign-release-manifest.test.mjs scripts/verify-version-advance.test.mjs scripts/verify-version.test.mjs scripts/build-release-metadata.test.mjs scripts/r2-dist-sync.test.mjs scripts/upload-market-assets.test.mjs",
     "check:architecture": "yarn test:architecture-gates && node scripts/verify-market-dependency-direction.mjs && node scripts/verify-desktop-boundaries.mjs && node scripts/verify-desktop-golden-policy.mjs",
     "check:vendored-runtime": "node scripts/sync-vendored-runtime.mjs --check",
-    "check:layout": "yarn check:bilingual-docs && yarn check:architecture && yarn check:vendored-runtime && node scripts/better-sidebar/build-patched-sidebar.mts --check && node scripts/verify-layout.mjs",
+    "check:layout": "yarn check:bilingual-docs && yarn check:architecture && yarn check:vendored-runtime && node scripts/verify-layout.mjs",
     "check": "yarn check:layout && yarn workspace dsh-community-fabric check && yarn workspace dsh-community-market check && yarn workspace dsh-desktop-next check && yarn test:script-paths && yarn test:release-guards && yarn test:next-compat",
     "dev": "yarn market:prepare && yarn aa:prepare-release && yarn workspace dsh-community-market build && yarn workspace dsh-desktop-next dev",
     "start": "yarn market:prepare && yarn workspace dsh-desktop-next start",

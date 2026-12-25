@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 export const RETIRED_LEGACY_BUNDLE = 'omnimux-publish'
-export const RETIRED_LEGACY_BUNDLES = ['omnimux-accounts', RETIRED_LEGACY_BUNDLE] as const
+export const RETIRED_LEGACY_BUNDLES = ['dsh-better-sidebar', 'omnimux-accounts', RETIRED_LEGACY_BUNDLE] as const
 export const LEGACY_PROFILE_LOCALE = 'zh'
 export const LEGACY_MANAGED_HUB_SPEC = 'file:.materialize-snapshots/plugins/omnimux'
 
@@ -11,7 +11,6 @@ export const LEGACY_MANAGED_HUB_SPEC = 'file:.materialize-snapshots/plugins/omni
 const LEGACY_BUNDLES = [
   '@deepseek-ai/dsh-base',
   '@deepseek-ai/dsh-web-app',
-  'dsh-better-sidebar',
   'omnimux',
   'omnimux-assets',
   'omnimux-workflow',
@@ -23,7 +22,6 @@ const LEGACY_BUNDLES = [
 export const SUPPORTED_LEGACY_BUNDLES = [
   '@deepseek-ai/dsh-base',
   '@deepseek-ai/dsh-web-app',
-  'dsh-better-sidebar',
   'omnimux',
   'omnimux-assets',
   'omnimux-workflow',

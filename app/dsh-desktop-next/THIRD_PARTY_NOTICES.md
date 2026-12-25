@@ -522,7 +522,7 @@ the package names, versions, and licenses for transparency.
 | @vscode/ripgrep-darwin-x64 | 1.18.0 | MIT |
 | @xterm/addon-serialize | 0.14.0 | MIT |
 | @xterm/headless | 6.0.0 | MIT |
-| acorn | 8.18.0 | MIT |
+| acorn | 8.19.0 | MIT |
 | acorn-walk | 8.3.5 | MIT |
 | agent-base | 9.0.0 | MIT |
 | ajv | 8.20.0 | MIT |
@@ -561,7 +561,6 @@ the package names, versions, and licenses for transparency.
 | compression | 1.8.1 | MIT |
 | content-type | 2.1.0 | MIT |
 | cross-spawn | 7.0.6 | MIT |
-| css-tree | 3.2.1 | MIT |
 | data-uri-to-buffer | 4.0.1 | MIT |
 | debug | 2.6.9 | MIT |
 | decamelize | 1.2.0 | MIT |
@@ -577,15 +576,12 @@ the package names, versions, and licenses for transparency.
 | dfa | 1.2.0 | MIT |
 | diff | 9.0.0 | BSD-3-Clause |
 | dijkstrajs | 1.0.3 | MIT |
-| dsh-better-sidebar | 0.34.0-alpha.4 | MIT |
 | dsh-community-market | 0.1.0-dev.0 | MIT |
 | dshmarket | 1.88.0 | MIT |
 | ecdsa-sig-formatter | 1.0.11 | Apache-2.0 |
 | ee-first | 1.1.1 | MIT |
 | emoji-regex | 8.0.0 | MIT |
 | encodeurl | 2.0.0 | MIT |
-| entities | 8.0.0 | BSD-2-Clause |
-| es-module-lexer | 2.3.2 | MIT |
 | escape-html | 1.0.3 | MIT |
 | escape-string-regexp | 5.0.0 | MIT |
 | etag | 1.8.1 | MIT |
@@ -667,7 +663,6 @@ the package names, versions, and licenses for transparency.
 | mdast-util-phrasing | 4.1.0 | MIT |
 | mdast-util-to-markdown | 2.1.2 | MIT |
 | mdast-util-to-string | 4.0.0 | MIT |
-| mdn-data | 2.27.1 | CC0-1.0 |
 | meshcall | 0.3.0 | MIT |
 | meshcall-router-darwin-arm64 | 0.3.0 | MIT |
 | meshcall-router-darwin-x64 | 0.3.0 | MIT |
@@ -729,7 +724,6 @@ the package names, versions, and licenses for transparency.
 | p-retry | 4.6.2 | MIT |
 | pako | 0.2.9 | MIT |
 | parse-ms | 4.0.0 | MIT |
-| parse5 | 8.0.1 | MIT |
 | parseurl | 1.3.3 | MIT |
 | partial-json | 0.1.7 | MIT |
 | path-exists | 4.0.0 | MIT |
@@ -782,7 +776,6 @@ the package names, versions, and licenses for transparency.
 | sherpa-onnx-node | 1.13.8 | Apache-2.0 |
 | signal-exit | 4.1.0 | ISC |
 | smol-toml | 1.9.1 | BSD-3-Clause |
-| source-map-js | 1.2.1 | BSD-3-Clause |
 | ssh-config | 5.3.0 | MIT |
 | standardwebhooks | 1.1.1 | MIT |
 | statuses | 2.0.2 | MIT |

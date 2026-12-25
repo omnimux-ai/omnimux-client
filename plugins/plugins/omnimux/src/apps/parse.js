@@ -12,7 +12,6 @@ export const FORBIDDEN_APP_NAMES = Object.freeze([
   'omnimux',
   '@deepseek-ai/dsh-base',
   '@deepseek-ai/dsh-web-app',
-  'dsh-better-sidebar',
 ])
 
 const CAPABILITIES = new Set(['identity', 'videoGenerate', 'imageGenerate', 'official'])

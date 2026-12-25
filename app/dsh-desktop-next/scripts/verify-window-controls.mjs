@@ -26,8 +26,7 @@ manager.setFeatures('desktop', { market: true, remoteControl: false })
 // This harness verifies the base dsh-desktop-next official shell controls (official
 // [data-shell-leading] opener, dockkit right sidebar, sidebar browser, settings, market).
 // Strip OmniMux product bundles here because omnimux (DP-004 Route B) intentionally hides
-// [data-shell-leading] and dsh-better-sidebar replaces the official right sidebar, and
-// re-enable official client-hmr in this temp profile so live optional-plugin toggles
+// [data-shell-leading] and re-enable official client-hmr in this temp profile so live optional-plugin toggles
 // push their client modules without the omnimux WebSocket HMR hub.
 {
   const profileDir = manager.directory('desktop')

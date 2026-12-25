@@ -1,8 +1,0 @@
-{
-  "name": "dsh-better-sidebar",
-  "version": "0.34.0-alpha.4",
-  "repository": "https://github.com/omdsh-dev/DSH-better-sidebar.git",
-  "commit": "168ac3443194e1e65f6e84fa17e489455cdd1b95",
-  "packageManager": "pnpm@11.8.0",
-  "upstreamLockSha256": "cdf31a7d3e9e7eeedf79410b5f99316d7a4f3a69bbd0bc478d0ed9e82be01a9e"
-}

@@ -97,6 +97,12 @@ function safeProp(target, name) {
   }
 }
 
+function safeCall(target, name, ...args) {
+  const fn = safeProp(target, name)
+  if (typeof fn !== 'function') return undefined
+  return fn.apply(target, args)
+}
+
 /** 按名字读 Cordis 服务：未注入也能取，未提供时返回 undefined（不 throw）。 */
 function serviceByName(target, name) {
   if (!target || typeof target !== 'object') return undefined
@@ -204,7 +210,8 @@ function sidebarRightTabsOf(ctx) {
 
 function readOpenTabsList(sidebarRight, sessionId) {
   try {
-    const snap = safeProp(safeProp(sidebarRight, 'openTabs'), 'getSnapshot')?.()
+    const openTabs = safeProp(sidebarRight, 'openTabs')
+    const snap = safeCall(openTabs, 'getSnapshot')
     if (!Array.isArray(snap)) return null
     if (!sessionId) return snap
     return snap.filter((row) => row && row.sessionId === sessionId)
@@ -434,7 +441,7 @@ export function openAppTab(manifest = {}, opts = {}) {
     ...(opts?.scope ? { scope: opts.scope } : {}),
   }
   sidebarRight.openTab(APP_TAB_ID, { params })
-  const active = safeProp(sidebarRight, 'active')?.()
+  const active = safeCall(sidebarRight, 'active')
   const openedTabId = active?.kind === APP_TAB_ID && active.id ? active.id : undefined
   if (openedTabId) {
     win?.__omnimuxWorkbench?.updateTab?.(openedTabId, { title, meta: { appId } })
@@ -887,7 +894,7 @@ export async function activateProjectCanvas(ctx, opts = {}) {
   }
 
   const findCanvasTabId = () => {
-    const active = safeProp(sidebarRight, 'active')?.()
+    const active = safeCall(sidebarRight, 'active')
     if (active?.id && active?.kind === CANVAS_TAB_ID) return active.id
     const openTabs = readOpenTabsList(sidebarRight, sessionId || mountedSessionOf({ sidebarRight }).sessionId)
     return openTabs?.find((row) => row.kind === CANVAS_TAB_ID)?.tabId

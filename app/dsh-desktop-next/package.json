@@ -247,7 +247,6 @@
     "@deepseek-ai/dsh-working-directory-context": "0.3.0-rc.5",
     "@deepseek-ai/dsh-workspace": "0.3.0-rc.5",
     "@deepseek-ai/schemastery": "^3.20.1",
-    "dsh-better-sidebar": "file:../vendor/better-sidebar/dsh-better-sidebar-0.34.0-alpha.4.tgz",
     "dsh-community-market": "0.1.0-dev.0",
     "dshmarket": "1.88.0",
     "koffi": "3.1.5",
@@ -377,8 +376,7 @@
       ]
     ],
     "protectedBundles": [
-      "omnimux",
-      "dsh-better-sidebar"
+      "omnimux"
     ]
   },
   "build": {

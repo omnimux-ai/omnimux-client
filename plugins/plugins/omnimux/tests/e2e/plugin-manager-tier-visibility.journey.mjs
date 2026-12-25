@@ -1,6 +1,6 @@
 /**
  * Browser journey verifying OmniMux plugin-manager tier visibility:
- * - Core base bundles (`omnimux`, `dsh-better-sidebar`) are hidden from Installed plugins.
+ * - Core base bundle (`omnimux`) is hidden from Installed plugins.
  * - Model settings remain reachable under Built-in plugin settings (`omnimux-model-settings`).
  * - Shipped business bundles (`omnimux-workflow`) are listed, open detail without an Uninstall
  *   button, and render one shared model settings section via `plugins.detail.section`.

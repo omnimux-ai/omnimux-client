@@ -1463,7 +1463,7 @@ export function createTestEnvironmentStarter(deps = {}) {
           if (io.existsSync(devSettingsPath)) {
             const parsedDoc = parseDocument(io.readFileSync(devSettingsPath, 'utf8'));
             const devSettings = parsedDoc?.toJS?.() || {};
-            for (const key of ['locale', 'permission', 'agent-presets', 'dsh-better-sidebar', 'dsh-desktop', 'ui-theme']) {
+            for (const key of ['locale', 'permission', 'agent-presets', 'dsh-desktop', 'ui-theme']) {
               if (devSettings[key] !== undefined) initialSettings[key] = devSettings[key];
             }
             if (mode === 'live') {

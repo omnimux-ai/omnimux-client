@@ -6,7 +6,7 @@
 
 | 分层 | 适用对象 | 打入发布包（`app.asar`） | 默认预装 | 市场目录上架 | npm 发布 | 本地 Dev 同步（`omnimux:sync`） |
 | --- | --- | --- | --- | --- | --- | --- |
-| `infrastructure` | 底座基础设施（如 `dsh-better-sidebar`） | 是 | 是（最先加载） | 否 | 按包属性决定 | 是 |
+| `infrastructure` | 底座基础设施（当前已空置；原 `dsh-better-sidebar` 已迁入 `retired`） | 是 | 是（最先加载） | 否 | 按包属性决定 | 是 |
 | `preview` | 公开预览可用插件 | 是 | 是（随 `preview` 档预装） | 是 | 允许 | 是 |
 | `beta` | 内测插件（随正式版打包、默认关闭） | 是 | 否（`withheld`；用户可见项以 `（内测版）`/`(Beta)` 名称在插件中心手动开关；无头遥测项设 `listedByDefault: false` 默认隐藏） | 否 | 按包属性决定（用户可见内部模块保持 `"private": true`） | 是（用户可见项在 `production` 启用后完整注册能力） |
 | `alpha` | 仅限本地 Dev 研发测试的内测插件 | 否（不进 `dsh-desktop-next` 依赖） | 否（`withheld`） | 否 | 否（强制 `private: true`） | 是（默认仅本地研发物化） |

@@ -2,8 +2,8 @@
  * Desktop Next (`dsh-desktop-next`) layout detection, Dev build verification,
  * and clean managed-profile graph preparation for `yarn omnimux:profile upgrade-dev`.
  *
- * Next bundles OmniMux product plugins and `dsh-better-sidebar` inside
- * `Contents/Resources/app.asar` and supports external Profile-local overrides
+ * Next bundles OmniMux product plugins inside `Contents/Resources/app.asar` and
+ * supports external Profile-local overrides
  * (`<profile>/node_modules/<pkg>`) without mutating `app.asar` or breaking `.app`
  * code signatures.
  */
@@ -287,7 +287,7 @@ export interface PreparedNextProfileGraph {
 
 /**
  * Stage the 5 `MANAGED_GRAPH_ENTRIES` for a Desktop Next `profiles/omnimux` cutover:
- * - Drops legacy 0.2.1-rc.3 snapshot dependencies (including old `dsh-better-sidebar@0.28.1`)
+ * - Drops legacy snapshot dependencies (including retired `dsh-better-sidebar`)
  *   so Next serves its bundled 0.2.2-rc.5 plugins from `app.asar` cleanly;
  * - Seeds `.materialize-snapshots/plugins/dsh-ui-kit` from the frozen App's `app.asar` so
  *   subsequent `yarn omnimux:sync [plugin]` external overrides work out of the box without

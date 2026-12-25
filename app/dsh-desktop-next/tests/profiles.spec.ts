@@ -282,6 +282,51 @@ it('recovers like upstream without parsing broken patches or deleting plugin pac
   expect(readFileSync(join(dir, 'node_modules', 'missing-third-party-plugin', 'keep'), 'utf8')).toBe('plugin')
   expect(readFileSync(join(manager.home, 'cordis.patch.yml'), 'utf8')).toContain('keep home patch')
 })
+
+it.each([
+  ['managed snapshot', 'file:.materialize-snapshots/plugins/dsh-better-sidebar'],
+  ['managed node_modules self-ref', 'file:./node_modules/dsh-better-sidebar'],
+  ['managed vendored tarball', 'file:../vendor/better-sidebar/dsh-better-sidebar-0.34.0-alpha.4.tgz'],
+])('retires desktop-managed dsh-better-sidebar (%s) from profile manifest and dependencies', (_label, depSpec) => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const manifestPath = join(dir, 'package.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  manifest.dependencies = { ...(manifest.dependencies ?? {}), 'dsh-better-sidebar': depSpec }
+  manifest.dsh.profile.bundles = [...manifest.dsh.profile.bundles, 'dsh-better-sidebar']
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
+  manager.ensure('desktop')
+  const updated = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  expect(updated.dsh.profile.bundles).not.toContain('dsh-better-sidebar')
+  expect(updated.dependencies?.['dsh-better-sidebar']).toBeUndefined()
+})
+
+it('prunes a legacy dsh-better-sidebar bundle entry when no dependency entry exists', () => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const manifestPath = join(dir, 'package.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  delete manifest.dependencies?.['dsh-better-sidebar']
+  manifest.dsh.profile.bundles = [...manifest.dsh.profile.bundles, 'dsh-better-sidebar']
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
+  manager.ensure('desktop')
+  const updated = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  expect(updated.dsh.profile.bundles).not.toContain('dsh-better-sidebar')
+})
+
+it('preserves a user-installed npm registry dsh-better-sidebar dependency during profile upgrade', () => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const manifestPath = join(dir, 'package.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  manifest.dependencies = { ...(manifest.dependencies ?? {}), 'dsh-better-sidebar': '0.34.0-alpha.4' }
+  manifest.dsh.profile.bundles = [...manifest.dsh.profile.bundles, 'dsh-better-sidebar']
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
+  manager.ensure('desktop')
+  const updated = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  expect(updated.dependencies?.['dsh-better-sidebar']).toBe('0.34.0-alpha.4')
+  expect(updated.dsh.profile.bundles).toContain('dsh-better-sidebar')
+})
 it.each([
   ['an unreadable manifest', '{ broken JSON', {}],
   ['a manifest whose dsh section is not an object', JSON.stringify({ name: 'desktop', dependencies: { kept: '1.0.0' }, dsh: 'broken' }), { dependencies: { kept: '1.0.0' } }],

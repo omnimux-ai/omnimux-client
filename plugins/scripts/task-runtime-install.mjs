@@ -3,7 +3,6 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { hashFile, stable, privatePnpmEnvironment, runPnpm } from './isolated-pnpm.mjs';
 import { captureCandidate } from './evidence-contract.mjs';
 import semver from 'semver';
@@ -15,25 +14,10 @@ const failDetail = (code, detail) => { throw Object.assign(new Error(`TEST_ENV_$
 const inside = (root, path) => path === root || path.startsWith(root + sep);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = path => JSON.parse(fs.readFileSync(path, 'utf8'));
-const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 
-/**
- * Single source of truth for the optional sidebar support package (Issue #3766).
- *
- * Both the desktop build and the private task installer use this identity for the
- * pinned, patched sidebar.
- */
-export function readSidebarSupportIdentity() {
-  try {
-    return json(join(scriptDirectory, 'sidebar-support-identity.json'));
-  } catch {
-    // Missing or unparsable identity is a coded failure, never a silent fallback to a literal.
-    fail('INSTALL_SUPPORT_IDENTITY_REQUIRED');
-  }
-}
-
-/** Reject any support package that is not the identity's package at the identity's version. */
-export function assertSidebarSupportIdentity(manifest, identity = readSidebarSupportIdentity()) {
+/** Reject any support package that is not the caller-supplied identity at its exact version. */
+export function assertSidebarSupportIdentity(manifest, identity) {
+  if (!identity || typeof identity.name !== 'string' || typeof identity.version !== 'string') fail('INSTALL_SUPPORT_IDENTITY_REQUIRED');
   if (!manifest || manifest.name !== identity.name || manifest.version !== identity.version) fail('INSTALL_SUPPORT_REQUIRED');
   return manifest;
 }
@@ -95,13 +79,14 @@ export function isReviewFresh(reviewedAt, now = new Date(), windowDays = SUPPORT
 }
 
 /**
- * Declared exact-version exemptions from the identity file.
+ * Declared exact-version exemptions from a caller-supplied identity record.
  *
  * The declaration is the only place an exemption may come from. A missing list authorizes nothing;
  * a malformed one is a coded failure rather than a silently dropped record, because dropping it
  * would turn an explicit decision into an invisible one.
  */
-export function readSupportPeerExemptions(identity = readSidebarSupportIdentity()) {
+export function readSupportPeerExemptions(identity) {
+  if (!identity || typeof identity !== 'object') fail('INSTALL_SUPPORT_IDENTITY_REQUIRED');
   const rows = identity.peerExemptions;
   if (rows === undefined) return [];
   if (!Array.isArray(rows)) failDetail('INSTALL_SUPPORT_EXEMPTION_INVALID', 'peerExemptions must be a list');
@@ -162,13 +147,14 @@ export function supportPeerExemptionDecision({ manifest, hostVersion, exemptions
 
 /**
  * Write the profile-local `compatibility.json` the host reads, granting only the exemptions the
- * identity explicitly declares for this exact host generation.
+ * caller-supplied identity explicitly declares for this exact host generation.
  *
  * Every manifest is re-asserted against the identity first, so this path cannot mint a permission
  * for anything but the declared support package; identity, archive and byte checks stay untouched.
  * A missing declaration writes nothing and returns a loud warning instead of a silent grant.
  */
-export function applySupportPeerExemptions({ profile, manifests, hostVersion, identity = readSidebarSupportIdentity(), now = new Date() }) {
+export function applySupportPeerExemptions({ profile, manifests, hostVersion, identity, now = new Date() }) {
+  if (!identity || typeof identity !== 'object') fail('INSTALL_SUPPORT_IDENTITY_REQUIRED');
   if (!isExactPluginVersion(hostVersion)) failDetail('INSTALL_HOST_GENERATION_REQUIRED', `host generation ${JSON.stringify(hostVersion)} is not an exact semver`);
   const exemptions = readSupportPeerExemptions(identity);
   const grants = {}, applied = [], warnings = [];
@@ -178,7 +164,7 @@ export function applySupportPeerExemptions({ profile, manifests, hostVersion, id
     if (decision.status === 'not-needed') continue;
     if (decision.status === 'stale' || decision.status === 'expired') {
       failDetail('INSTALL_SUPPORT_EXEMPTION_STALE', `${decision.key} is declared but does not cover this host (${decision.detail}); `
-        + 're-review scripts/sidebar-support-identity.json peerExemptions instead of falling back silently');
+        + 're-review support peerExemptions instead of falling back silently');
     }
     if (decision.status === 'undeclared') {
       warnings.push({ code: 'support_exemption_undeclared', package: manifest.name, version: manifest.version, unmet: decision.unmet,
@@ -282,26 +268,6 @@ export function taskPackagePayload(root) {
   return files;
 }
 
-/** Resolve the patched package from the candidate desktop installation. */
-export function resolveTaskSidebarPackage(root, identity = readSidebarSupportIdentity()) {
-  const appRoot = join(fs.realpathSync(root), 'app');
-  const desktopRoot = join(appRoot, 'dsh-desktop-next');
-  const moduleRoots = [join(desktopRoot, 'node_modules'), join(appRoot, 'node_modules')];
-  const manifestPath = moduleRoots.map(directory => join(directory, identity.name, 'package.json'))
-    .find(path => fs.existsSync(path));
-  if (manifestPath === undefined) fail('INSTALL_SUPPORT_REQUIRED');
-  const actual = dirname(fs.realpathSync(manifestPath));
-  if (!moduleRoots.some(directory => inside(directory, actual))) fail('INSTALL_DEPENDENCY_UNSAFE');
-  assertSidebarSupportIdentity(json(join(actual, 'package.json')), identity);
-  if (!fs.existsSync(join(actual, 'omnimux-build.json'))) fail('INSTALL_SUPPORT_REQUIRED');
-  const build = json(join(actual, 'omnimux-build.json'));
-  if (build.package !== identity.name || build.version !== identity.version || build.commit !== identity.commit
-    || build.lockfileSha256 !== identity.upstreamLockSha256 || build.packageManager !== identity.packageManager) {
-    fail('INSTALL_SUPPORT_REQUIRED');
-  }
-  return { source: actual, moduleRoots };
-}
-
 /** Build a production-only local graph from verified archives and repository-installed libraries.
  * No peer is acquired: official host peers are supplied by the packaged runtime resolver.
  */
@@ -309,10 +275,8 @@ export function preparePrivateTaskPackages({ preparation, root, repository, priv
   const records = new Map(), byName = new Map(preparation.packages.map(item => [item.name, item]));
   const graphRoot = join(privateRoot, 'task-packages');
   fs.mkdirSync(graphRoot, { recursive: true, mode: 0o700 });
-  const sidebar = ['omnimux-assets', 'omnimux-workflow'].some(name => byName.has(name))
-    ? resolveTaskSidebarPackage(root) : null;
   const admitted = source => inside(join(root, 'node_modules'), source) || inside(join(repository, 'node_modules'), source)
-    || inside(preparation.preparationPath, source) || (sidebar?.moduleRoots.some(directory => inside(directory, source)) ?? false);
+    || inside(preparation.preparationPath, source);
   function dependency(source, name) {
     if (byName.has(name)) return { source: byName.get(name).extractedRoot, resolveRoot: join(preparation.stageRoot, byName.get(name).sourcePath), archive: byName.get(name) };
     let directory = source;
@@ -387,8 +351,7 @@ export function preparePrivateTaskPackages({ preparation, root, repository, priv
     return record;
   }
   const targets = preparation.packages.map(item => visit({ source: item.extractedRoot, resolveRoot: join(preparation.stageRoot, item.sourcePath), archive: item }));
-  // The isolated web profile mounts the sidebar seam when a workbench plugin needs it.
-  const support = sidebar === null ? [] : [visit({ source: sidebar.source, resolveRoot: sidebar.source })];
+  const support = [];
   const peerSupport = [];
   // The packaged host supplies React but has no Node react-dom package. This one
   // admitted pure-library support is copied locally; it is never a plugin bundle.
@@ -445,17 +408,8 @@ export async function installTaskRuntime({ root, repository, privateRoot, ownerI
   const installCommand = join(tool.toolRoot, 'dsh-install');
   const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
   fs.writeFileSync(installCommand, `#!/bin/sh\nexec ${quote(executable)} --expose-internals ${quote(wrapper)} "$@"\n`, { mode: 0o700 });
-  // The task profile gets exactly the exact-version exemptions the identity declares for the
-  // running host generation. Without a declaration nothing is written, so the host's own
-  // compatibility refusal ends the install instead of a silent grant; the generation itself is
-  // read from the host that will enforce it, never from a literal here.
   const profile = join(env.DSH_HOME, 'profiles', 'web');
-  let supportPeerExemption = { hostVersion: null, filename: null, sha256: null, grants: {}, applied: [], warnings: [] };
-  if (graph.support.length > 0) {
-    const hostVersion = readHostRuntimeVersion({ executable, wrapper, env: installEnv });
-    supportPeerExemption = applySupportPeerExemptions({ profile, manifests: graph.support.map(item => item.manifest), hostVersion });
-    for (const warning of supportPeerExemption.warnings) process.stderr.write(`dsh: ${warning.code}: ${warning.detail}\n`);
-  }
+  const supportPeerExemption = { hostVersion: null, filename: null, sha256: null, grants: {}, applied: [], warnings: [] };
   const result = await runPnpm(['plugin', '--profile', 'web', 'add', ...topLevel.map(item => item.target), '--ignore-scripts', '--offline', '--prod', '--config.auto-install-peers=false', '--config.strict-peer-dependencies=false', `--store-dir=${installEnv.npm_config_store_dir}`],
     { cwd: installEnv.HOME, env: installEnv, executable: installCommand, timeoutMs: 120000, maxOutput: 8 << 20 });
   if (result.code !== 0 || result.signal) {
