@@ -25,14 +25,15 @@ function findActiveMention(value, cursorPos, members = [], allLabel = '所有人
   return { start: atIndex, end: cursorPos, query }
 }
 
-function computeMentionPopoverPos(anchorEl) {
+function computeMentionPopoverPos(anchorEl, popoverEl) {
   const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
   const width = Math.min(320, Math.max(220, vw - 16))
   const rect = anchorEl?.getBoundingClientRect?.() ?? { top: 420, bottom: 480, left: 24, right: 344 }
   const rawLeft = rect.left > 0 ? rect.left : 16
   const left = Math.max(8, Math.min(rawLeft, vw - width - 8))
-  const estHeight = 220
+  const measured = popoverEl?.offsetHeight > 0 ? popoverEl.offsetHeight : 0
+  const estHeight = measured > 0 ? Math.min(measured, Math.max(120, vh - 16)) : 220
   const aboveTop = rect.top - estHeight - 8
   const top = aboveTop >= 8 ? aboveTop : Math.max(8, Math.min((rect.bottom > 0 ? rect.bottom : 100) + 8, vh - estHeight - 8))
   return { top, left, width }
@@ -161,9 +162,12 @@ export function MentionInput({
     }
   }, [])
 
-  useEffect(() => {
-    if (!pickerOpen) return
-    const updatePos = () => setPopoverPos(computeMentionPopoverPos(cardRef.current ?? textareaRef.current))
+  useLayoutEffect(() => {
+    if (!pickerOpen) return undefined
+    const updatePos = () => {
+      const next = computeMentionPopoverPos(cardRef.current ?? textareaRef.current, popoverRef.current)
+      setPopoverPos(prev => (prev.top === next.top && prev.left === next.left && prev.width === next.width ? prev : next))
+    }
     updatePos()
     const onPointerDown = event => {
       const target = event.target
@@ -182,7 +186,7 @@ export function MentionInput({
       window.removeEventListener('resize', updatePos)
       document.removeEventListener('pointerdown', onPointerDown)
     }
-  }, [pickerOpen, activeMention])
+  }, [pickerOpen, activeMention, filteredCandidates.length])
 
   function syncCursorFromEl(el) {
     if (!el) return
@@ -296,6 +300,7 @@ export function MentionInput({
             variant="ghost"
             className="omx-room-mention-trigger"
             disabled={disabled || readOnly || sending}
+            onMouseDown={event => event.preventDefault()}
             onClick={handleTriggerMentionButton}
           >
             {t('mentionButton')}

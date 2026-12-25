@@ -1101,11 +1101,23 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
 }
 
 .omx-room-notice-text[data-expanded] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.omx-room-notice-toggle-text {
+  flex: 1 1 0;
+  min-width: 0;
+  height: auto;
+  min-height: 24px;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 2px 4px;
+  white-space: normal;
 }
 
 .omx-room-strip {
@@ -1426,16 +1438,18 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
   margin: 0;
   padding: 8px 10px;
   overflow-x: auto;
-  border-radius: var(--dsw-radius-xs, 6px);
+  border-radius: var(--dsw-radius-xs, 4px);
   background: var(--dsw-alias-markdown-code-block, var(--dsw-alias-bg-base));
   border: 1px solid var(--dsw-alias-border-l1);
+  font-family: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas, 'Liberation Mono', Menlo, Courier, 'PingFang SC', 'Microsoft YaHei', monospace;
   font-size: 12px;
 }
 
 .omx-room-inline-code {
   padding: 1px 4px;
-  border-radius: var(--dsw-radius-xs, 6px);
+  border-radius: var(--dsw-radius-xs, 4px);
   background: var(--dsw-alias-markdown-inline-code, var(--dsw-alias-bg-layer-2));
+  font-family: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas, 'Liberation Mono', Menlo, Courier, 'PingFang SC', 'Microsoft YaHei', monospace;
   font-size: 12px;
 }
 
@@ -3826,6 +3840,7 @@ button.omx-panel-row-main:focus-visible {
 
 .omx-room-live-speaker {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -3839,6 +3854,7 @@ button.omx-panel-row-main:focus-visible {
 
 .omx-room-live-speaker-info {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
   min-width: 0;
@@ -3851,13 +3867,139 @@ button.omx-panel-row-main:focus-visible {
   flex: none;
 }
 
+@keyframes omx-room-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.35;
+  }
+}
+
 .omx-room-live-dot {
   width: 7px;
   height: 7px;
   border-radius: 999px;
   corner-shape: round;
   flex: none;
-  background: var(--dsw-alias-state-success-primary);
+  background: var(--omx-state-running);
+  animation: omx-room-pulse 1.8s ease-in-out infinite;
+}
+
+.omx-room-live-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.omx-room-live-avatar {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  corner-shape: round;
+  overflow: hidden;
+  box-shadow: 0 0 0 1.5px var(--dsw-alias-card-fill);
+}
+
+.omx-room-live-avatar + .omx-room-live-avatar {
+  margin-inline-start: -5px;
+}
+
+.omx-room-live-age {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.omx-room-md-native {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.omx-room-loading-skeleton {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  max-width: var(--dsh-composer-card-max-width, min(100%, 912px));
+  margin-inline: auto;
+  padding: 8px 0;
+}
+
+.omx-room-skeleton-line {
+  display: block;
+  height: 14px;
+  border-radius: var(--dsw-radius-xs, 4px);
+  background: var(--dsw-alias-bg-layer-2);
+  animation: omx-room-pulse 1.6s ease-in-out infinite;
+}
+
+.omx-room-skeleton-line[data-width='short'] {
+  width: 48%;
+}
+
+.omx-room-skeleton-line[data-width='wide'] {
+  width: 82%;
+}
+
+.omx-room-empty-starters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.omx-room-unasked {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.omx-room-date-sep {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.omx-room-date-sep::before,
+.omx-room-date-sep::after {
+  content: '';
+  flex: 1 1 0;
+  height: 1px;
+  background: var(--dsw-alias-border-l1);
+}
+
+.omx-room-failed-detail {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-state-error-primary);
+  overflow-wrap: anywhere;
+}
+
+.omx-room-event-group {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  min-width: 0;
+}
+
+.omx-room-event-group-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0 0 0 14px;
+  display: grid;
+  gap: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .omx-room-live-dot,
+  .omx-room-skeleton-line {
+    animation: none;
+  }
 }
 
 .omx-room-approval-dock {

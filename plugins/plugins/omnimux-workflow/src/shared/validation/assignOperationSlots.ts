@@ -6,6 +6,7 @@ import {
 import type { SlotSelection } from '../graph/feedSlot/assembleEffectiveInputs.ts';
 import type { FeedAsset, SlotBindings, SlotConflict, SlotLayout, SlotOccupant, SlotSpec } from '../graph/feedSlot/types.ts';
 import { resolveGenerationPrompt, retainAssignedPromptReferences } from '../graph/generationPrompt.ts';
+import { isStripReorderableSlot } from '../graph/slotDisplayOrder.ts';
 import { buildUpstreamFingerprint, isMediaInputType, type CompatRejection, type UpstreamFingerprint } from './compatKernel.ts';
 
 export type InputCandidate = FeedAsset & { sourceLabel?: string; availabilityMessage?: string };
@@ -119,6 +120,7 @@ export function assignOperationSlots(layout: SlotLayout, raw: UpstreamFingerprin
   ignoredEdgeIds?: readonly string[];
   slotBindings?: SlotBindings;
   slotConflicts?: readonly SlotConflict[];
+  slotDisplayOrder?: readonly string[];
   inputBindingVersion?: number;
 } = {}) {
   const candidates = listCandidates(raw);
@@ -220,7 +222,34 @@ export function assignOperationSlots(layout: SlotLayout, raw: UpstreamFingerprin
     placed.set(identity, record);
   }
 
-  const records = layout.slots.flatMap(slot => positions.get(slot.slot)!.sort((left, right) => compareCandidates(left.asset!, right.asset!)));
+  const rawRecords = layout.slots.flatMap(slot => positions.get(slot.slot)!.sort((left, right) => compareCandidates(left.asset!, right.asset!)));
+  const explicitRank = new Map<string, number>();
+  if (layout.preset === 'strip' && options.slotDisplayOrder?.length) {
+    options.slotDisplayOrder.forEach((edgeId, idx) => {
+      if (edgeId && !explicitRank.has(edgeId)) explicitRank.set(edgeId, idx);
+    });
+  }
+  const records = explicitRank.size > 0
+    ? (() => {
+        const reorderable: SlotSelection[] = [];
+        const fixed: SlotSelection[] = [];
+        for (const rec of rawRecords) {
+          if (isStripReorderableSlot(rec.slot)) reorderable.push(rec);
+          else fixed.push(rec);
+        }
+        reorderable.sort((left, right) => {
+          const rankL = explicitRank.get(left.occupant.edgeId);
+          const rankR = explicitRank.get(right.occupant.edgeId);
+          if (rankL !== undefined || rankR !== undefined) {
+            if (rankL === undefined) return 1;
+            if (rankR === undefined) return -1;
+            if (rankL !== rankR) return rankL - rankR;
+          }
+          return 0;
+        });
+        return [...reorderable, ...fixed];
+      })()
+    : rawRecords;
   const assignedBySlot = new Map(layout.slots.map(slot => [slot.slot, positions.get(slot.slot)!
     .filter(record => record.state === 'ready')
     .map(({ asset }) => ({ ...asset!, targetSlot: slot.slot, role: slot.role }))]));
@@ -231,7 +260,9 @@ export function assignOperationSlots(layout: SlotLayout, raw: UpstreamFingerprin
   }
   freePrompt.sort(compareCandidates);
   const textSlot = layout.slots.find(slot => slot.type === 'text' && slot.composition);
-  const assets = [...assignedBySlot.values()].flat();
+  const assets = records
+    .filter(record => record.state === 'ready')
+    .map(({ slot, asset }) => ({ ...asset!, targetSlot: slot.slot, role: slot.role }));
   const localText = layout.acceptsText === false || textSlot && !textSlot.valueSources?.includes('local_field')
     ? '' : retainAssignedPromptReferences(raw.localText ?? raw.prompt, [...assets, ...freePrompt]);
   const composed = [...(textSlot ? assignedBySlot.get(textSlot.slot) ?? [] : []), ...freePrompt]

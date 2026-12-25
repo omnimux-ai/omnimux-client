@@ -122,6 +122,10 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 `#1217` 第一阶段修复已核实的 P0 运行时与视觉退化：将 `.omx-task-error` 切换为 `DESIGN.md` v3.0 柔和错误色阶（修复暗色模式对比度不达标），抬高 `.omx-mem-move-menu` / `.omx-perm-menu` 层级至 `<Drawer>` 之上，统一 L2 浮层 `16px` 圆角、`>= 12px` 字号底线、单底线吸顶头部、`corner-shape: round` 使用边界与 `prefers-reduced-motion`；修复 Worker Dock `startedAt` 时长回退、长标题截断、回车追发、停止后即时释放手势冻结与 `ApprovalRejectEditor` `Escape` 回焦；修复 `GroupReplyPicker` 管理员模式拆分、进群默认滚底、原生宿主单一停止按钮、工具卡真实报错展示与防错链、`PermissionPicker` 32px 对齐与 `aria-controls`/`aria-current`、以及弹窗常驻内联错误和 `TaskReportModal` 跨状态保持与复制/重试。详见 [Wave A 规格](../../../specs/bots-ui-wave-a.spec.md)。
 
+## Wave B 群聊交互深化与 Orca 对标优化
+
+`#1217` 第二阶段深化群聊阅读与交互体验（不改变 29 项工具清单与数据库 Schema）：含 `@提及` 的 Bot 消息继续通过原生 `MarkdownText` 渲染（保留表格、代码高亮与复制按钮），并以文本节点后处理标注 `<mark class="omx-room-mention">`（跳过 `CODE`/`PRE`/`A` 等节点并保留 `data-zero-echo="true"`）；空群展示最多 4 位成员的快捷 `@` 开聊按钮；基于 Host `row.route` 确定性信号在未唤醒任何 Bot 的用户消息下展示轻提示；增强底部发言状态条（成员头像、脉冲运行点、`liveTool.name` 与耗时，窄屏自动换行）；补齐 `加载更早` 滚动锚定、`回到最新 (N)` 未读计数、跨天日期分隔、失败 Bot 错误明细、连续 `[PASS]` 事件折叠、加载骨架、公告文案点击展开与 `< 960px` 缩窗自动收起 `GroupDrawer`；`GroupReplyPicker` 与 `MentionInput` 改用 `useLayoutEffect` 实测浮层高度并给 `@` 触发按钮增加 `onMouseDown` 防失焦。详见 [Wave B 规格](../../../specs/bots-ui-wave-b.spec.md)。
+
 ## 验证
 
 ```sh

@@ -20,6 +20,7 @@ import type { SlotOccupant } from './feedSlot/types.ts';
 import { mirrorCanvasSlots, recomputeCanvasSlots } from './canvasSlotRecompute.ts';
 import { acceptsFeedAsset } from './feedSlot/autoFillSlots.ts';
 import { projectVideoSlotBindings, readVideoOperationDraft } from './feedSlot/videoSlotDrafts.ts';
+import { isStripReorderableSlot } from './slotDisplayOrder.ts';
 export { buildCanvasUpstreamFingerprint } from './canvasInputSources.ts';
 
 export type CanvasNode = Node<Record<string, unknown>>;
@@ -43,11 +44,20 @@ export interface CanvasInputSelectionVerdict {
   contractFingerprint: string;
   fingerprint: string;
 }
+export interface CanvasSlotSwapMutation {
+  targetNodeId: string;
+  sourceSlot: string;
+  sourceEdgeId: string;
+  targetSlot: string;
+  /** Present when swapping two occupied wells; omitted when moving into an empty compatible well. */
+  targetEdgeId?: string;
+}
 export interface CanvasInputMutation {
   strictConsumption?: CanvasStrictConsumptionIntent;
   strictAssignments?: readonly { slot: string; edgeId: string }[];
   preserveOperation?: { targetNodeId: string; operationId: string };
   orderedSlotSwap?: { targetNodeId: string; slot: string; firstEdgeId: string; secondEdgeId: string };
+  slotSwap?: CanvasSlotSwapMutation;
   addNodes?: CanvasNode[];
   addEdges?: CanvasConnectionLike[];
   removeNodeIds?: string[];
@@ -291,7 +301,195 @@ export function validateCanvasInputSelection(graph: CanvasInputMutationState, in
     ...(reasonCode ? { reasonCode } : {}), contractFingerprint: catalog?.fingerprint ?? '', fingerprint: fingerprint.signature };
 }
 
+function swapInDisplayOrder(
+  existingOrder: unknown,
+  layout: { preset: 'none' | 'named' | 'pair' | 'strip'; slots: readonly { slot: string; role: string; type: string; composition?: unknown }[] },
+  records: readonly SlotSelection[],
+  edgeA: string,
+  edgeB: string,
+): string[] | undefined {
+  const existing = Array.isArray(existingOrder)
+    ? existingOrder.filter((id): id is string => typeof id === 'string')
+    : undefined;
+  const activeStripRecords = records.filter(
+    (record) => isStripReorderableSlot(record.slot) && (record.state === 'ready' || record.state === 'pending'),
+  );
+  // Keep prompt/composition records aligned with assignOperationSlots; do not use the media-only display helper here.
+  const slotRank = new Map<string, number>();
+  layout.slots.forEach((slot, idx) => {
+    if (!slotRank.has(slot.slot)) slotRank.set(slot.slot, idx);
+  });
+  const explicitRank = new Map<string, number>();
+  if (layout.preset === 'strip' && existing?.length) {
+    existing.forEach((edgeId, idx) => {
+      if (edgeId && !explicitRank.has(edgeId)) explicitRank.set(edgeId, idx);
+    });
+  }
+  const orderedRecords = activeStripRecords
+    .map((record, index) => ({ record, index }))
+    .sort((left, right) => {
+      const rankL = explicitRank.get(left.record.occupant.edgeId);
+      const rankR = explicitRank.get(right.record.occupant.edgeId);
+      if (rankL !== undefined || rankR !== undefined) {
+        if (rankL === undefined) return 1;
+        if (rankR === undefined) return -1;
+        if (rankL !== rankR) return rankL - rankR;
+      }
+      const slotL = slotRank.get(left.record.slot.slot) ?? Number.MAX_SAFE_INTEGER;
+      const slotR = slotRank.get(right.record.slot.slot) ?? Number.MAX_SAFE_INTEGER;
+      if (slotL !== slotR) return slotL - slotR;
+      const ordL = left.record.occupant.ordinal ?? left.index;
+      const ordR = right.record.occupant.ordinal ?? right.index;
+      if (ordL !== ordR) return ordL - ordR;
+      return left.index - right.index;
+    })
+    .map((item) => item.record);
+  const nextOrder = orderedRecords.map((record) => record.occupant.edgeId);
+  const idxA = nextOrder.indexOf(edgeA);
+  const idxB = nextOrder.indexOf(edgeB);
+  if (idxA < 0 || idxB < 0 || idxA === idxB) return existing?.length ? [...existing] : undefined;
+  [nextOrder[idxA], nextOrder[idxB]] = [nextOrder[idxB]!, nextOrder[idxA]!];
+  return nextOrder;
+}
+
 export function planCanvasInputMutation(current: CanvasInputMutationState, mutation: CanvasInputMutation, context?: CanvasMutationRuntimeContext): CanvasInputMutationPlan {
+  if (mutation.slotSwap) {
+    if (mutation.orderedSlotSwap || mutation.strictConsumption || mutation.preserveOperation || mutation.addNodes?.length
+      || mutation.addEdges?.length || mutation.removeNodeIds?.length || mutation.removeEdgeIds?.length || mutation.nodePatches?.length) {
+      return rejectMutation(current, 'invalid_selection');
+    }
+    const { targetNodeId, sourceSlot, sourceEdgeId, targetSlot, targetEdgeId } = mutation.slotSwap;
+    if (!sourceSlot || !sourceEdgeId || !targetSlot || (sourceSlot === targetSlot && sourceEdgeId === targetEdgeId)) {
+      return rejectMutation(current, 'invalid_selection');
+    }
+    const target = current.nodes.find(node => node.id === targetNodeId);
+    if (!isGenerate(target)) return rejectMutation(current, 'missing_node');
+    const params = readCanvasParams(target);
+    const managed = target.data.materialType === 'video' ? resolveEffectiveVideoGroup(context?.catalog, params.model, params.routing) : null;
+    const catalog = narrowCatalogByRouting(context?.catalog, params.model, params.routing, params);
+    if (!catalog) return rejectMutation(current, 'catalog_unavailable');
+    const modelId = typeof params.model === 'string' ? params.model : undefined;
+    const opId = typeof params.operation === 'string' ? params.operation : undefined;
+    const layout = (target.data.materialType === 'image' ? deriveImageGenerationLayout(catalog, modelId, opId) : undefined)
+      ?? deriveSlotLayout(catalog, modelId, opId);
+    const sourceSpec = layout.slots.find(spec => spec.slot === sourceSlot);
+    const targetSpec = layout.slots.find(spec => spec.slot === targetSlot);
+    if (!sourceSpec || !targetSpec) return rejectMutation(current, 'operation_incompatible');
+
+    const version = managed || target.data.inputBindingVersion === 1 ? 1 : undefined;
+    const raw = buildCanvasUpstreamFingerprint(target.id, current.nodes, current.edges);
+    const feed = feedFromFingerprint(raw, version);
+    const saved = managed ? projectVideoSlotBindings(layout, feed,
+      readVideoOperationDraft(target.data, resolveEffectiveVideoOperation(managed.group, params.operation, params)))
+      : target.data.slotBindings as SlotBindings | undefined;
+    const loaded = effectiveInputDisplay(layout, feed, saved,
+      (target.data.slotConflicts ?? []) as SlotConflict[], current.edges.filter(edge => edge.target === target.id),
+      (target.data.slotStandbyEdgeIds ?? []) as string[], version);
+    const isActiveRecord = (record: SlotSelection) => record.state === 'ready' || record.state === 'pending';
+    const sourceRecord = loaded.records.find(record => record.slot.slot === sourceSlot
+      && record.occupant.edgeId === sourceEdgeId && isActiveRecord(record));
+    if (!sourceRecord) return rejectMutation(current, 'input_changed');
+    const targetRecord = targetEdgeId !== undefined
+      ? loaded.records.find(record => record.slot.slot === targetSlot && record.occupant.edgeId === targetEdgeId && isActiveRecord(record))
+      : undefined;
+    if (targetEdgeId !== undefined && !targetRecord) return rejectMutation(current, 'input_changed');
+
+    const feedByEdge = new Map(feed.map(asset => [asset.edgeId, asset]));
+    const rank = (occupant: SlotOccupant) => resolveSlotOccupantOrdinal(occupant, feedByEdge.get(occupant.edgeId));
+    const existingDisplayOrder = Array.isArray(target.data.slotDisplayOrder) && target.data.slotDisplayOrder.length > 0
+      ? target.data.slotDisplayOrder as string[]
+      : undefined;
+
+    // Case A: Same-slot reorder/swap
+    if (sourceSlot === targetSlot) {
+      if (!targetRecord || !targetEdgeId) return rejectMutation(current, 'invalid_selection');
+      const reordered = [...(loaded.bindings[sourceSlot] ?? [])]
+        .sort((left, right) => rank(left) - rank(right))
+        .map((occupant, ordinal) => {
+          if (occupant.edgeId === sourceEdgeId) return { ...targetRecord.occupant, pinned: true, ordinal };
+          if (occupant.edgeId === targetEdgeId) return { ...sourceRecord.occupant, pinned: true, ordinal };
+          return { ...occupant, ordinal };
+        });
+      const nextDisplayOrder = existingDisplayOrder
+        ? swapInDisplayOrder(existingDisplayOrder, layout, loaded.records, sourceEdgeId, targetEdgeId)
+        : undefined;
+      return planCanvasInputMutation(current, { nodePatches: [{ nodeId: target.id, data: {
+        slotBindings: { ...loaded.bindings, [sourceSlot]: reordered },
+        slotConflicts: loaded.conflicts,
+        ...(nextDisplayOrder ? { slotDisplayOrder: nextDisplayOrder } : {}),
+      } }] }, context);
+    }
+
+    // Case C: Cross-modality strip visual reorder (preserve contract slot, persist slotDisplayOrder)
+    if (targetRecord && targetEdgeId && layout.preset === 'strip'
+      && isStripReorderableSlot(sourceSpec) && isStripReorderableSlot(targetSpec)
+      && sourceSpec.type !== targetSpec.type) {
+      const nextDisplayOrder = swapInDisplayOrder(target.data.slotDisplayOrder, layout, loaded.records, sourceEdgeId, targetEdgeId);
+      if (!nextDisplayOrder) return rejectMutation(current, 'input_changed');
+      const nextBindings: SlotBindings = {
+        ...loaded.bindings,
+        [sourceSlot]: (loaded.bindings[sourceSlot] ?? []).map((occupant) => (
+          occupant.edgeId === sourceEdgeId ? { ...occupant, pinned: true } : occupant
+        )),
+        [targetSlot]: (loaded.bindings[targetSlot] ?? []).map((occupant) => (
+          occupant.edgeId === targetEdgeId ? { ...occupant, pinned: true } : occupant
+        )),
+      };
+      return planCanvasInputMutation(current, { nodePatches: [{ nodeId: target.id, data: {
+        slotBindings: nextBindings,
+        slotConflicts: loaded.conflicts,
+        slotDisplayOrder: nextDisplayOrder,
+      } }] }, context);
+    }
+
+    // Case B: Cross-slot compatible content swap or move into empty compatible well
+    const sourceFitsTarget = sourceRecord.asset
+      ? acceptsFeedAsset(targetSpec, sourceRecord.asset)
+      : sourceSpec.type === targetSpec.type;
+    const targetFitsSource = !targetRecord
+      ? true
+      : (targetRecord.asset ? acceptsFeedAsset(sourceSpec, targetRecord.asset) : targetSpec.type === sourceSpec.type);
+    if (!sourceFitsTarget || !targetFitsSource) return rejectMutation(current, 'role_conflict');
+    if (!targetRecord) {
+      const activeInTarget = loaded.records.filter(record => record.slot.slot === targetSlot && isActiveRecord(record)).length;
+      if (activeInTarget >= (targetSpec.max ?? Infinity)) return rejectMutation(current, 'slot_capacity');
+    }
+
+    const sortedSource = [...(loaded.bindings[sourceSlot] ?? [])].sort((left, right) => rank(left) - rank(right));
+    const sortedTarget = [...(loaded.bindings[targetSlot] ?? [])].sort((left, right) => rank(left) - rank(right));
+    const nextSource = targetRecord && targetEdgeId
+      ? sortedSource.map((occupant, ordinal) => occupant.edgeId === sourceEdgeId
+        ? { ...targetRecord.occupant, role: sourceSpec.role, pinned: true, ordinal }
+        : { ...occupant, ordinal })
+      : sortedSource
+        .filter(occupant => occupant.edgeId !== sourceEdgeId)
+        .map((occupant, ordinal) => ({ ...occupant, ordinal }));
+    const nextTarget = targetRecord && targetEdgeId
+      ? sortedTarget.map((occupant, ordinal) => occupant.edgeId === targetEdgeId
+        ? { ...sourceRecord.occupant, role: targetSpec.role, pinned: true, ordinal }
+        : { ...occupant, ordinal })
+      : [...sortedTarget, { ...sourceRecord.occupant, role: targetSpec.role, pinned: true }]
+        .map((occupant, ordinal) => ({ ...occupant, ordinal }));
+
+    const nextBindings: SlotBindings = {
+      ...loaded.bindings,
+      [sourceSlot]: nextSource,
+      [targetSlot]: nextTarget,
+    };
+    const prevStandby = Array.isArray(target.data.slotStandbyEdgeIds) ? target.data.slotStandbyEdgeIds as string[] : [];
+    const reactivated = new Set([sourceEdgeId, ...(targetEdgeId ? [targetEdgeId] : [])]);
+    const nextStandby = prevStandby.filter(id => !reactivated.has(id));
+    const standbyChanged = nextStandby.length !== prevStandby.length;
+    const nextDisplayOrder = existingDisplayOrder && targetEdgeId
+      ? swapInDisplayOrder(existingDisplayOrder, layout, loaded.records, sourceEdgeId, targetEdgeId)
+      : undefined;
+    return planCanvasInputMutation(current, { nodePatches: [{ nodeId: target.id, data: {
+      slotBindings: nextBindings,
+      slotConflicts: loaded.conflicts,
+      ...(standbyChanged ? { slotStandbyEdgeIds: nextStandby } : {}),
+      ...(nextDisplayOrder ? { slotDisplayOrder: nextDisplayOrder } : {}),
+    } }] }, context);
+  }
   if (mutation.orderedSlotSwap) {
     if (mutation.strictConsumption || mutation.preserveOperation || mutation.addNodes?.length || mutation.addEdges?.length
       || mutation.removeNodeIds?.length || mutation.removeEdgeIds?.length || mutation.nodePatches?.length) {
@@ -335,8 +533,12 @@ export function planCanvasInputMutation(current: CanvasInputMutationState, mutat
         if (occupant.edgeId === secondEdgeId) return { ...first.occupant, pinned: true, ordinal };
         return { ...occupant, ordinal };
       });
+    const nextDisplayOrder = Array.isArray(target.data.slotDisplayOrder) && target.data.slotDisplayOrder.length > 0
+      ? swapInDisplayOrder(target.data.slotDisplayOrder, layout, loaded.records, firstEdgeId, secondEdgeId)
+      : undefined;
     return planCanvasInputMutation(current, { nodePatches: [{ nodeId: target.id, data: {
       slotBindings: { ...loaded.bindings, [slot]: reordered }, slotConflicts: loaded.conflicts,
+      ...(nextDisplayOrder ? { slotDisplayOrder: nextDisplayOrder } : {}),
     } }] }, context);
   }
   const ids = new Set(current.nodes.map((node) => node.id));
