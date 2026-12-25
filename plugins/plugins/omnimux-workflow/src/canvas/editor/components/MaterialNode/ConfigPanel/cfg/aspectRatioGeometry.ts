@@ -291,7 +291,8 @@ export function getAspectRatioGeometry(ratio: string): AspectRatioGeometry {
   if (normalized === 'auto' || normalized === 'adaptive') {
     return ASPECT_RATIO_GEOMETRIES['auto'] ?? DEFAULT_ASPECT_RATIO_GEOMETRY;
   }
-  const preset = ASPECT_RATIO_GEOMETRIES[ratio] ?? ASPECT_RATIO_GEOMETRIES[normalized];
+  const preset = (Object.hasOwn(ASPECT_RATIO_GEOMETRIES, ratio) ? ASPECT_RATIO_GEOMETRIES[ratio] : undefined)
+    ?? (Object.hasOwn(ASPECT_RATIO_GEOMETRIES, normalized) ? ASPECT_RATIO_GEOMETRIES[normalized] : undefined);
   if (preset) {
     return preset;
   }
@@ -301,9 +302,10 @@ export function getAspectRatioGeometry(ratio: string): AspectRatioGeometry {
     const rawH = Number(match[2]);
     if (Number.isFinite(rawW) && Number.isFinite(rawH) && rawW > 0 && rawH > 0) {
       const clampedRatio = Math.min(3, Math.max(1 / 3, rawW / rawH));
-      const maxSide = 22;
-      const width = clampedRatio >= 1 ? maxSide : Math.max(6, round1(maxSide * clampedRatio));
-      const height = clampedRatio >= 1 ? Math.max(6, round1(maxSide / clampedRatio)) : maxSide;
+      const isSquare = Math.abs(clampedRatio - 1) < 1e-6;
+      const maxSide = isSquare ? 18 : 22;
+      const width = isSquare ? 18 : (clampedRatio > 1 ? maxSide : Math.max(6, round1(maxSide * clampedRatio)));
+      const height = isSquare ? 18 : (clampedRatio > 1 ? Math.max(6, round1(maxSide / clampedRatio)) : maxSide);
       const x = round1((24 - width) / 2);
       const y = round1((24 - height) / 2);
       return {

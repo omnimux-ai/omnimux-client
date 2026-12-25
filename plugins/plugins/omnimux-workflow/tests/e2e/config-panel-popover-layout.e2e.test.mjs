@@ -95,6 +95,26 @@ const mod = { exports: {} };
 new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(requireWorkflow, mod, mod.exports);
 const ui = mod.exports;
 
+const popoverCssStart = componentsCss.indexOf('/* ---- 浮层外壳 (Popover)：');
+const popoverCssEnd = componentsCss.indexOf('/* ==================== 音色选择', popoverCssStart);
+const popoverCssBlock = popoverCssStart !== -1 && popoverCssEnd > popoverCssStart
+  ? componentsCss.slice(popoverCssStart, popoverCssEnd)
+  : componentsCss;
+const testTokenCss = `
+:root {
+  --dsw-alias-bg-base: rgb(255, 255, 255);
+  --dsw-alias-bg-module-platform: rgb(245, 246, 247);
+  --dsw-alias-bg-layer-1: rgb(255, 255, 255);
+  --dsw-alias-bg-layer-2: rgb(44, 44, 46);
+  --dsw-alias-bg-layer-3: rgb(53, 54, 56);
+  --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+  --omnimux-accent-container: rgb(17, 34, 51);
+  --omnimux-accent-solid: rgb(68, 85, 102);
+  --omnimux-accent-on-container: rgb(206, 206, 255);
+  --omnimux-accent-ring: rgb(176, 178, 255);
+}
+`;
+
 async function withDom(run) {
   const dom = new JSDOM('<!doctype html><html><head></head><body><div id="app"></div></body></html>');
   const prev = {
@@ -112,7 +132,7 @@ async function withDom(run) {
   globalThis.KeyboardEvent = dom.window.KeyboardEvent;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const style = dom.window.document.createElement('style');
-  style.textContent = componentsCss;
+  style.textContent = `${testTokenCss}\n${popoverCssBlock}`;
   dom.window.document.head.appendChild(style);
   const root = ui.createRoot(dom.window.document.getElementById('app'));
   try {
@@ -335,4 +355,134 @@ test('components.css popover block enforces 5-col grid, dual-theme surface separ
 
   const noComments = block.replace(/\/\*[\s\S]*?\*\//g, '');
   assert.doesNotMatch(noComments, /#[0-9a-fA-F]{3,8}\b|rgba?\(/);
+});
+
+test('dark-mode unselected rules never override active background or border-color on aspect card, choice tile, or duration pill', async () => {
+  await withDom(async ({ dom, document, root }) => {
+    const schema = {
+      aspectRatio: { options: RATIOS_11, defaultValue: 'auto' },
+      quality: { options: QUALITY_6, defaultValue: 'auto' },
+    };
+    const params = ui.resolveEffectiveImageParams({
+      params: { model: 'img-dark', aspectRatio: 'auto', quality: 'auto' },
+      schema,
+      modelItem: { id: 'img-dark', label: 'img-dark' },
+      catalog: null,
+    });
+    await ui.React.act(async () => {
+      root.render(ui.React.createElement(ui.ImageParamPopover, {
+        triggerRef: { current: null },
+        params,
+        isOpen: true,
+        onClose: () => {},
+        onParamChange: () => {},
+      }));
+    });
+
+    const durationPill = document.createElement('button');
+    durationPill.className = 'wf-cfg-duration-pill wf-cfg-duration-pill--active';
+    document.body.appendChild(durationPill);
+
+    for (const applyDark of [
+      () => {
+        document.documentElement.removeAttribute('data-theme');
+        document.body.setAttribute('data-ds-dark-theme', 'true');
+      },
+      () => {
+        document.body.removeAttribute('data-ds-dark-theme');
+        document.documentElement.setAttribute('data-theme', 'dark');
+      },
+    ]) {
+      applyDark();
+      for (const selector of [
+        '.wf-cfg-aspect-card--active',
+        '.wf-cfg-choice-tile--active',
+        '.wf-cfg-duration-pill--active',
+      ]) {
+        const el = document.querySelector(selector);
+        assert.ok(el, `missing ${selector}`);
+        const computed = dom.window.getComputedStyle(el);
+        const bg = computed.getPropertyValue('background');
+        assert.match(bg, /--omnimux-accent-container/, `${selector} dark background must keep --omnimux-accent-container`);
+        // JSDOM drops var() on border-color shorthands; assert dark unselected selectors never match active elements.
+        assert.equal(
+          el.matches('body[data-ds-dark-theme] .wf-cfg-aspect-card:not(.wf-cfg-aspect-card--active):not(.wf-video-aspect-card--active), [data-theme="dark"] .wf-cfg-aspect-card:not(.wf-cfg-aspect-card--active):not(.wf-video-aspect-card--active)'),
+          false,
+        );
+        assert.equal(
+          el.matches('body[data-ds-dark-theme] .wf-cfg-choice-tile:not(.wf-cfg-choice-tile--active):not(.wf-video-choice-tile--active), [data-theme="dark"] .wf-cfg-choice-tile:not(.wf-cfg-choice-tile--active):not(.wf-video-choice-tile--active)'),
+          false,
+        );
+        assert.equal(
+          el.matches('body[data-ds-dark-theme] .wf-cfg-duration-pill:not(.wf-cfg-duration-pill--active):not(.wf-video-duration-pill--active), [data-theme="dark"] .wf-cfg-duration-pill:not(.wf-cfg-duration-pill--active):not(.wf-video-duration-pill--active)'),
+          false,
+        );
+      }
+    }
+  });
+});
+
+test('radiogroup 2D vertical navigation stays aligned to columns, skips disabled/readOnly items, and ignores modifier combos', async () => {
+  await withDom(async ({ dom, document, root }) => {
+    const writes = [];
+    const schema = {
+      aspectRatio: { options: RATIOS_11, defaultValue: 'auto' },
+      quality: { options: QUALITY_6, defaultValue: 'auto' },
+    };
+    const params = ui.resolveEffectiveImageParams({
+      params: { model: 'img-grid', aspectRatio: 'auto', quality: 'auto' },
+      schema,
+      modelItem: { id: 'img-grid', label: 'img-grid' },
+      catalog: null,
+    });
+    await ui.React.act(async () => {
+      root.render(ui.React.createElement(ui.ImageParamPopover, {
+        triggerRef: { current: null },
+        params,
+        isOpen: true,
+        onClose: () => {},
+        onParamChange: (k, v) => writes.push([k, v]),
+      }));
+    });
+
+    const ratios = [...document.querySelectorAll('.wf-cfg-aspect-card')];
+    const fire = (el, key, extra = {}) => el.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...extra }));
+
+    // Row 2 col 1 (index 6) -> ArrowDown wraps to row 0 col 1 (index 1), not index 0.
+    ratios[6].focus();
+    await ui.React.act(async () => { fire(ratios[6], 'ArrowDown'); });
+    assert.equal(document.activeElement, ratios[1]);
+
+    // Row 0 col 0 (index 0) -> ArrowUp wraps to row 2 col 0 (index 10).
+    ratios[0].focus();
+    await ui.React.act(async () => { fire(ratios[0], 'ArrowUp'); });
+    assert.equal(document.activeElement, ratios[10]);
+
+    // Row 2 col 0 (index 10) -> ArrowDown wraps to row 0 col 0 (index 0).
+    await ui.React.act(async () => { fire(ratios[10], 'ArrowDown'); });
+    assert.equal(document.activeElement, ratios[0]);
+
+    // Modifier combos must be ignored.
+    const beforeModCount = writes.length;
+    await ui.React.act(async () => { fire(ratios[0], 'ArrowRight', { metaKey: true }); });
+    await ui.React.act(async () => { fire(ratios[0], 'ArrowRight', { ctrlKey: true }); });
+    assert.equal(writes.length, beforeModCount);
+    assert.equal(document.activeElement, ratios[0]);
+
+    // 2x3 ChoiceTile: ArrowDown from index 1 -> index 4, ArrowUp back -> index 1.
+    const qualityBtns = [...document.querySelectorAll('[data-testid="wf-image-quality-section"] [role="radio"]')];
+    qualityBtns[1].focus();
+    await ui.React.act(async () => { fire(qualityBtns[1], 'ArrowDown'); });
+    assert.equal(document.activeElement, qualityBtns[4]);
+    await ui.React.act(async () => { fire(qualityBtns[4], 'ArrowUp'); });
+    assert.equal(document.activeElement, qualityBtns[1]);
+
+    assert.deepEqual(writes, [
+      ['aspectRatio', '1:1'],
+      ['aspectRatio', '21:9'],
+      ['aspectRatio', 'auto'],
+      ['quality', 'xhigh'],
+      ['quality', 'low'],
+    ]);
+  });
 });

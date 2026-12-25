@@ -54,4 +54,12 @@ test('aspectRatioGeometry defines 5:4, 4:5, 2:1, 1:2, 9:21 presets and dynamic W
 
   const gFallback = getAspectRatioGeometry('not-a-ratio');
   assert.equal(gFallback.ratio, '16:9');
+
+  const gSquare = getAspectRatioGeometry('2:2');
+  assert.equal(gSquare.width, 18);
+  assert.equal(gSquare.height, 18);
+
+  const gProto = getAspectRatioGeometry('toString');
+  assert.equal(gProto.ratio, '16:9');
+  assert.equal(gProto.width, 22);
 });

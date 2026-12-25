@@ -338,6 +338,7 @@ describe('formatImageQualityLabel & shouldUseQualityChoiceTile', () => {
     assert.equal(formatImageQualityLabel('max', 'max', 'popover'), '极致');
     assert.equal(formatImageQualityLabel('custom_tier', '自定义精修', 'popover'), '自定义精修');
     assert.equal(formatImageQualityLabel('experimental_v2', 'experimental_v2', 'popover'), 'experimental_v2');
+    assert.equal(formatImageQualityLabel('xhigh', 'ultra_hd', 'summary'), '超高');
   });
 
   it('adaptive aspectRatio summary renders 自适应', () => {

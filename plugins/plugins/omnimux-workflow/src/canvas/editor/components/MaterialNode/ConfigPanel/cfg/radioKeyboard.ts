@@ -1,7 +1,8 @@
 /**
  * Radio group keyboard navigation helper for cfg/ option controls.
- * Supports roving arrow navigation (with optional 2D grid step), Home/End,
- * skipping disabled or read-only entries and keeping DOM focus aligned.
+ * Supports roving arrow navigation (with column-aligned 2D grid movement and
+ * responsive column detection from computed grid tracks), Home/End, skipping
+ * disabled or read-only entries, ignoring modifier combos, and keeping DOM focus aligned.
  */
 
 import type { KeyboardEvent } from 'react';
@@ -31,16 +32,77 @@ function focusRadioAtIndex(target: HTMLElement, index: number): void {
   radios[index]?.focus();
 }
 
-function findNextEnabled<T>(
+function resolveGridColumns(target: HTMLElement, fallbackColumns: number): number {
+  const group = target.closest('[role="radiogroup"]');
+  if (!group || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return Math.max(1, fallbackColumns);
+  }
+  const style = window.getComputedStyle(group);
+  if (style.display !== 'grid' && style.display !== 'inline-grid') {
+    return 1;
+  }
+  const template = style.gridTemplateColumns.trim();
+  if (template && template !== 'none') {
+    const repeatMatch = /^repeat\(\s*(\d+)\s*,/i.exec(template);
+    if (repeatMatch) {
+      const count = Number(repeatMatch[1]);
+      if (Number.isInteger(count) && count >= 1) return count;
+    }
+    const tracks = template.split(/\s+/).filter((token) => token && token !== '0px');
+    if (tracks.length >= 1) return tracks.length;
+  }
+  return Math.max(1, fallbackColumns);
+}
+
+function findNextEnabledLinear<T>(
   items: ReadonlyArray<T>,
   startIndex: number,
-  step: number,
+  step: 1 | -1,
 ): number {
   const len = items.length;
   if (len === 0) return -1;
   for (let offset = 1; offset <= len; offset += 1) {
     const idx = ((startIndex + step * offset) % len + len) % len;
     if (isNavigable(items[idx])) return idx;
+  }
+  return -1;
+}
+
+/**
+ * Move vertically within the same column (clamping onto the last populated cell
+ * of a target row when that row is shorter, never drifting diagonally).
+ */
+function findNextEnabledVertical<T>(
+  items: ReadonlyArray<T>,
+  startIndex: number,
+  direction: 1 | -1,
+  columns: number,
+): number {
+  const len = items.length;
+  if (len === 0) return -1;
+  const cols = Math.max(1, columns);
+  const totalRows = Math.ceil(len / cols);
+  if (totalRows <= 1) return -1;
+
+  const startRow = Math.floor(startIndex / cols);
+  const targetCol = startIndex % cols;
+
+  for (let step = 1; step < totalRows; step += 1) {
+    const row = ((startRow + direction * step) % totalRows + totalRows) % totalRows;
+    const rowStart = row * cols;
+    const rowEnd = Math.min(len - 1, rowStart + cols - 1);
+    const desired = rowStart + targetCol;
+    if (desired > rowEnd) {
+      continue;
+    }
+    if (isNavigable(items[desired])) return desired;
+    // If the aligned cell in that row is disabled, check the nearest enabled cell in the same row.
+    for (let dist = 1; dist < cols; dist += 1) {
+      const left = desired - dist;
+      const right = desired + dist;
+      if (left >= rowStart && isNavigable(items[left])) return left;
+      if (right <= rowEnd && isNavigable(items[right])) return right;
+    }
   }
   return -1;
 }
@@ -63,22 +125,27 @@ export function handleRadioGroupKeyDown<T>(
   { items, currentIndex, columns = 1, onSelect }: HandleRadioGroupKeyDownOptions<T>,
 ): void {
   if (items.length === 0) return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 
   let nextIndex = -1;
-  const colStep = columns > 1 ? columns : 1;
+  const resolvedColumns = resolveGridColumns(event.currentTarget, columns);
 
   switch (event.key) {
     case 'ArrowRight':
-      nextIndex = findNextEnabled(items, currentIndex, 1);
+      nextIndex = findNextEnabledLinear(items, currentIndex, 1);
       break;
     case 'ArrowLeft':
-      nextIndex = findNextEnabled(items, currentIndex, -1);
+      nextIndex = findNextEnabledLinear(items, currentIndex, -1);
       break;
     case 'ArrowDown':
-      nextIndex = findNextEnabled(items, currentIndex, colStep);
+      nextIndex = resolvedColumns > 1
+        ? findNextEnabledVertical(items, currentIndex, 1, resolvedColumns)
+        : findNextEnabledLinear(items, currentIndex, 1);
       break;
     case 'ArrowUp':
-      nextIndex = findNextEnabled(items, currentIndex, -colStep);
+      nextIndex = resolvedColumns > 1
+        ? findNextEnabledVertical(items, currentIndex, -1, resolvedColumns)
+        : findNextEnabledLinear(items, currentIndex, -1);
       break;
     case 'Home':
       nextIndex = findEdgeEnabled(items, false);

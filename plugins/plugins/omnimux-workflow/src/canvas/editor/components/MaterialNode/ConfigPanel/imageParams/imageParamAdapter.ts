@@ -197,15 +197,16 @@ export function formatImageQualityLabel(
   const lblKey = lbl.toLowerCase();
   const dict = mode === 'summary' ? IMAGE_QUALITY_SUMMARY_LABELS : IMAGE_QUALITY_POPOVER_LABELS;
 
-  if (mode === 'summary' && lbl) {
-    if (/高清|hd/i.test(lbl)) return '高';
-    if (/标准|standard/i.test(lbl)) return '标准';
-  }
   if (!lbl || lblKey === valKey) {
     return dict[valKey] ?? (lbl || val);
   }
   if (dict[lblKey]) {
     return dict[lblKey];
+  }
+  if (mode === 'summary') {
+    if (dict[valKey]) return dict[valKey];
+    if (/高清|hd/i.test(lbl)) return '高';
+    if (/标准|standard/i.test(lbl)) return '标准';
   }
   return lbl;
 }
