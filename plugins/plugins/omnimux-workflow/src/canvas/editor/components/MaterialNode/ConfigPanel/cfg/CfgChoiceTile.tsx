@@ -7,6 +7,7 @@
  */
 
 import { type ReactElement } from 'react';
+import { handleRadioGroupKeyDown } from './radioKeyboard.ts';
 
 /** CfgChoiceTile 属性 */
 export interface CfgChoiceTileProps<T extends string | number> {
@@ -20,22 +21,27 @@ export interface CfgChoiceTileProps<T extends string | number> {
   ariaLabel: string;
 }
 
-/** 一行最多 3 列等高 nowrap 选择块网格 */
+/** 对称等高 nowrap 选择块网格（2项2列 / 3项3列 / 4项2×2 / 5项及以上3列） */
 export function CfgChoiceTile<T extends string | number>({
   options,
   value,
   onChange,
   ariaLabel,
 }: CfgChoiceTileProps<T>): ReactElement {
-  const columns = options.length <= 2 ? options.length : 3;
+  const columns = options.length <= 2
+    ? Math.max(1, options.length)
+    : options.length === 4
+      ? 2
+      : 3;
   return (
     <div
       className="wf-cfg-choice-tile-grid"
       role="radiogroup"
       aria-label={ariaLabel}
-      style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}
+      data-columns={columns}
+      style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
     >
-      {options.map((opt) => {
+      {options.map((opt, index) => {
         const isActive = opt.value === value;
         const isDisabled = opt.disabled === true;
         const cls = [
@@ -56,6 +62,12 @@ export function CfgChoiceTile<T extends string | number>({
             onClick={() => {
               if (!isDisabled) onChange(opt.value);
             }}
+            onKeyDown={(event) => handleRadioGroupKeyDown(event, {
+              items: options,
+              currentIndex: index,
+              columns,
+              onSelect: (next) => onChange(next.value),
+            })}
           >
             <span className="wf-cfg-choice-tile__label">{opt.label}</span>
           </button>

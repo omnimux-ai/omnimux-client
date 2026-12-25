@@ -76,3 +76,6 @@ export type { CfgAspectGridProps } from './CfgAspectGrid.tsx';
 
 export { CfgDurationGrid } from './CfgDurationGrid.tsx';
 export type { CfgDurationGridProps } from './CfgDurationGrid.tsx';
+
+export { handleRadioGroupKeyDown } from './radioKeyboard.ts';
+export type { HandleRadioGroupKeyDownOptions, RadioKeyboardItem } from './radioKeyboard.ts';

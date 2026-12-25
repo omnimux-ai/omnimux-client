@@ -220,9 +220,9 @@ test('components.css 新样式块含 overflow-y:auto 与关键设计规格（32p
   // chevron 过渡与 open 态旋转
   assert.match(videoCssBlock, /\.wf-video-trigger-bar__chevron \{[\s\S]*?transition:\s*transform 150ms/);
   assert.match(videoCssBlock, /\.wf-video-trigger-bar--open \.wf-video-trigger-bar__chevron \{[\s\S]*?rotate\(180deg\)/);
-  // 浮层规格：圆角 12px / padding 12px 16px / zIndex 9999 / 宽夹紧 min(500, 100vw-24)
-  assert.match(videoCssBlock, /\.wf-video-param-popover \{[\s\S]*?border-radius:\s*12px/);
-  assert.match(videoCssBlock, /\.wf-video-param-popover \{[\s\S]*?padding:\s*12px\s+16px/);
+  // 浮层规格：圆角 16px / padding 16px / zIndex 9999 / 宽夹紧 min(396, 100vw-24)
+  assert.match(videoCssBlock, /\.wf-video-param-popover \{[\s\S]*?border-radius:\s*16px/);
+  assert.match(videoCssBlock, /\.wf-video-param-popover \{[\s\S]*?padding:\s*16px/);
   assert.match(videoCssBlock, /\.wf-video-param-popover \{[\s\S]*?z-index:\s*9999/);
   assert.match(videoCssBlock, /\.wf-video-param-popover \{[\s\S]*?max-width:\s*calc\(100vw - 24px\)/);
   // 入场位移随 placement 同向（top 从下方 4px 长出；keyframes 单处定义于 cfg 名）
@@ -239,16 +239,13 @@ test('components.css 新样式块含 overflow-y:auto 与关键设计规格（32p
   assert.match(videoCssBlock, /\.wf-video-choice-tile--active \{[\s\S]*?brand-primary/);
   // Compact Toggle：160px 定宽（禁止通栏）
   assert.match(videoCssBlock, /\.wf-video-compact-toggle \{[\s\S]*?width:\s*160px/);
-  // 画幅网格：单行自适应平铺（flex 等分）——断言精确到本规则块，
-  // 不再用 [\s\S]*? 跨块惰性匹配（历史上曾误吃无关 .wf-voice-picker__filters 的
-  // repeat(4, 1fr) 形成假阳性）；卡片 56px、激活 brand 描边、标签 12px
+  // 画幅网格：5 列多行网格（repeat(5, minmax(0, 1fr))），卡片 60px、激活强调色描边、标签 12px
   const aspectGrid = extractRuleBlock('.wf-video-aspect-grid');
-  assert.match(aspectGrid, /display:\s*flex/);
-  assert.match(aspectGrid, /flex-direction:\s*row/);
+  assert.match(aspectGrid, /display:\s*grid/);
+  assert.match(aspectGrid, /grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/);
   const aspectCard = extractRuleBlock('.wf-video-aspect-card');
-  assert.match(aspectCard, /flex:\s*1 1 0/);
   assert.match(aspectCard, /min-width:\s*0/);
-  assert.match(videoCssBlock, /\.wf-video-aspect-card \{[\s\S]*?height:\s*56px/);
+  assert.match(videoCssBlock, /\.wf-video-aspect-card \{[\s\S]*?height:\s*60px/);
   assert.match(videoCssBlock, /\.wf-video-aspect-card--active \{[\s\S]*?brand-primary/);
   assert.match(videoCssBlock, /\.wf-video-aspect-card__label \{[\s\S]*?font-size:\s*12px/);
   // 时长胶囊 32px / 8px（废除 28px / 999px）、激活 brand 描边

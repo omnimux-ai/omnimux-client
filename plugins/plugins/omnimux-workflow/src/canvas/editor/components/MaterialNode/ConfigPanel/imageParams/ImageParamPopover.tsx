@@ -2,18 +2,23 @@
  * Image Param Popover — 图像参数浮层门面（2026-09-07 全模态收敛 / T04）。
  *
  * CfgPopoverShell（Portal 契约）+ 图像区块信息架构：
- *   Section 1 比例（CfgAspectGrid 4 列，末行诚实空列；auto 走虚线几何卡）
- *   Section 2 清晰度（resolution.options → Segment；无 resolution 时 quality 补位）
- *   Section 3 高级（schema.seed）
+ *   Section 1 比例（CfgAspectGrid 5 列多行网格，末行诚实空列；auto/adaptive 走虚线几何卡）
+ *   Section 2 清晰度（resolution.options → 2–4 项短标签走 Segment，≥5/溢出走 ChoiceTile）
+ *   Section 3 质量（quality.options → 已知英文档位中文化，≥5/溢出自动切换对称 ChoiceTile）
  * 模式选择由参考图槽派生，浮层不再提供可切换控件。
  * schema 驱动显隐；写路径先 assertImageParamWriteKey 再透传宿主 updateParam。
  */
 
 import type { ReactElement } from 'react';
 import { CfgAspectGrid } from '../cfg/CfgAspectGrid.tsx';
+import { CfgChoiceTile } from '../cfg/CfgChoiceTile.tsx';
 import { CfgPopoverShell } from '../cfg/CfgPopoverShell.tsx';
 import { CfgSegment } from '../cfg/CfgSegment.tsx';
-import { assertImageParamWriteKey } from './imageParamAdapter.ts';
+import {
+  assertImageParamWriteKey,
+  formatImageQualityLabel,
+  shouldUseQualityChoiceTile,
+} from './imageParamAdapter.ts';
 import type { ImageParamPopoverProps } from './types.ts';
 
 /** 图像参数浮层：schema 驱动显隐，无幽灵控件。 */
@@ -28,6 +33,12 @@ export function ImageParamPopover({
   const ratioOptions = schema.aspectRatio?.options ?? [];
   const resolutionOptions = schema.resolution?.options ?? [];
   const qualityOptions = schema.quality?.options ?? [];
+  const mappedQualityOptions = qualityOptions.map((opt) => ({
+    value: opt.value,
+    label: formatImageQualityLabel(opt.value, opt.label, 'popover'),
+  }));
+  const useResolutionTiles = shouldUseQualityChoiceTile(resolutionOptions);
+  const useQualityTiles = shouldUseQualityChoiceTile(mappedQualityOptions);
 
   const writeParam = (key: string, value: unknown): void => {
     assertImageParamWriteKey(key);
@@ -56,24 +67,42 @@ export function ImageParamPopover({
         {resolutionOptions.length > 0 ? (
           <section className="wf-cfg-popover__section" data-testid="wf-image-clarity-section">
             <h4 className="wf-cfg-popover__section-title">清晰度</h4>
-            <CfgSegment
-              options={resolutionOptions.map((opt) => ({ value: opt.value, label: opt.label }))}
-              value={params.resolution}
-              onChange={(v) => writeParam('resolution', v)}
-              ariaLabel="清晰度"
-            />
+            {useResolutionTiles ? (
+              <CfgChoiceTile
+                options={resolutionOptions.map((opt) => ({ value: opt.value, label: opt.label }))}
+                value={params.resolution}
+                onChange={(v) => writeParam('resolution', v)}
+                ariaLabel="清晰度"
+              />
+            ) : (
+              <CfgSegment
+                options={resolutionOptions.map((opt) => ({ value: opt.value, label: opt.label }))}
+                value={params.resolution}
+                onChange={(v) => writeParam('resolution', v)}
+                ariaLabel="清晰度"
+              />
+            )}
           </section>
         ) : null}
 
         {qualityOptions.length > 0 ? (
           <section className="wf-cfg-popover__section" data-testid="wf-image-quality-section">
             <h4 className="wf-cfg-popover__section-title">质量</h4>
-            <CfgSegment
-              options={qualityOptions.map((opt) => ({ value: opt.value, label: opt.label }))}
-              value={params.quality}
-              onChange={(v) => writeParam('quality', v)}
-              ariaLabel="质量"
-            />
+            {useQualityTiles ? (
+              <CfgChoiceTile
+                options={mappedQualityOptions}
+                value={params.quality}
+                onChange={(v) => writeParam('quality', v)}
+                ariaLabel="质量"
+              />
+            ) : (
+              <CfgSegment
+                options={mappedQualityOptions}
+                value={params.quality}
+                onChange={(v) => writeParam('quality', v)}
+                ariaLabel="质量"
+              />
+            )}
           </section>
         ) : null}
       </div>
