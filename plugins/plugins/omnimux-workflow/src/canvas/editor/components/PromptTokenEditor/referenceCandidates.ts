@@ -78,7 +78,7 @@ export function currentReferenceCandidates(
     return matched ? matched.materialType !== 'text' : true;
   });
 
-  return ordered.flatMap((item) => {
+  const candidates = ordered.flatMap((item) => {
     if (seen.has(item.nodeId)) return [];
     seen.add(item.nodeId);
     const matchedEntry = bindingEntries.find((entry) => entry.occupant.edgeId === item.edgeId);
@@ -121,6 +121,27 @@ export function currentReferenceCandidates(
       },
     ];
   });
+
+  if (options?.mediaSlotOrdinals && options.mediaSlotOrdinals.size > 0) {
+    return candidates
+      .map((candidate, inputOrder) => ({ candidate, inputOrder }))
+      .sort((left, right) => {
+        const isNumL = isNumberedMediaType(left.candidate.materialType) && left.candidate.slotIndex >= 0;
+        const isNumR = isNumberedMediaType(right.candidate.materialType) && right.candidate.slotIndex >= 0;
+        if (isNumL && isNumR) {
+          if (left.candidate.slotIndex !== right.candidate.slotIndex) {
+            return left.candidate.slotIndex - right.candidate.slotIndex;
+          }
+          return left.inputOrder - right.inputOrder;
+        }
+        if (isNumL) return -1;
+        if (isNumR) return 1;
+        return left.inputOrder - right.inputOrder;
+      })
+      .map((entry) => entry.candidate);
+  }
+
+  return candidates;
 }
 
 export interface CanvasReferenceOptions {

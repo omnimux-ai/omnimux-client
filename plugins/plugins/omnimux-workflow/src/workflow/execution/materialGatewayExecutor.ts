@@ -312,6 +312,9 @@ export function createMaterialGatewayExecutor(opts: {
       const upstreamOutputs = new Map(inputReferences.flatMap(ref => ref.sourceNodeId
         ? [[ref.sourceNodeId, { mediaUrl: ref.pathOrUrl, mimeType: ref.mimeType }] as const] : []));
 
+      const explicitEdgeOrder = Array.isArray(data.slotDisplayOrder)
+        ? data.slotDisplayOrder.filter((id): id is string => typeof id === 'string')
+        : undefined;
       const displayOrderedReferences = orderMediaSlotItemsForDisplay(
         upstream.slotLayout,
         inputReferences,
@@ -321,6 +324,7 @@ export function createMaterialGatewayExecutor(opts: {
           sourceNodeId: ref.sourceNodeId,
           mediaType: ref.type,
         }),
+        { explicitEdgeOrder },
       );
       const assignedReferences = collectAssignedMediaSlotRefs(displayOrderedReferences);
       const compiled = compileMultimodalPrompt({
