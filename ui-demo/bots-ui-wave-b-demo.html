@@ -300,6 +300,10 @@
     50% { opacity: 0.35; }
   }
 
+  @media (prefers-reduced-motion: reduce) {
+    .live-dot { animation: none; }
+  }
+
   .failed-detail {
     margin: 6px 0 0;
     padding: 6px 8px;

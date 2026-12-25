@@ -164,7 +164,10 @@ export function MentionInput({
 
   useLayoutEffect(() => {
     if (!pickerOpen) return undefined
-    const updatePos = () => setPopoverPos(computeMentionPopoverPos(cardRef.current ?? textareaRef.current, popoverRef.current))
+    const updatePos = () => {
+      const next = computeMentionPopoverPos(cardRef.current ?? textareaRef.current, popoverRef.current)
+      setPopoverPos(prev => (prev.top === next.top && prev.left === next.left && prev.width === next.width ? prev : next))
+    }
     updatePos()
     const onPointerDown = event => {
       const target = event.target

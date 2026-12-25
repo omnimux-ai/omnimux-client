@@ -182,15 +182,22 @@ function formatDayLabel(ts, t) {
   if (!key) return ''
   const todayKey = localDayKey(Date.now())
   if (key === todayKey) return t('roomDateToday')
-  const yesterdayKey = localDayKey(Date.now() - 86_400_000)
-  if (key === yesterdayKey) return t('roomDateYesterday')
+  const yesterday = new Date()
+  yesterday.setDate(yesterday.getDate() - 1)
+  if (key === localDayKey(yesterday.getTime())) return t('roomDateYesterday')
   return key
 }
 
 function resolveRoomRowError(err, t) {
   if (!err) return ''
   if (typeof err === 'string') return t(errorKey(err)) === t('failedAction') ? err : t(errorKey(err))
-  if (typeof err?.code === 'string') return t(errorKey(err.code, err.details))
+  if (typeof err?.code === 'string') {
+    const mapped = t(errorKey(err.code, err.details))
+    if (mapped === t('failedAction') && typeof err?.message === 'string' && err.message.trim()) {
+      return err.message.trim()
+    }
+    return mapped
+  }
   if (typeof err?.message === 'string' && err.message.trim()) return err.message.trim()
   return t('failedAction')
 }
@@ -208,6 +215,7 @@ function isUnaskedOwnerRow(rows, idx, activeSpeakersCount) {
   if (row.kind === 'failed' || Boolean(row.error)) return false
   if (!row.route || typeof row.route !== 'object') return false
   const routeUnasked = row.route.kind === 'visible'
+    || row.route.kind === 'note'
     || (row.route.kind === 'invite' && Array.isArray(row.route.to) && row.route.to.length === 0)
   if (!routeUnasked) return false
   let hasLaterUser = false
@@ -224,7 +232,10 @@ function isUnaskedOwnerRow(rows, idx, activeSpeakersCount) {
   return true
 }
 
-const SKIP_MENTION_TAGS = new Set(['CODE', 'PRE', 'A', 'KBD', 'MARK', 'SCRIPT', 'STYLE', 'BUTTON'])
+const SKIP_MENTION_TAGS = new Set([
+  'CODE', 'PRE', 'A', 'KBD', 'MARK', 'SCRIPT', 'STYLE', 'BUTTON',
+  'SVG', 'MATH', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'SAMP', 'VAR', 'NOSCRIPT',
+])
 
 function collectDecoratableTextNodes(root, out) {
   if (!root || !root.childNodes) return
@@ -240,9 +251,10 @@ function collectDecoratableTextNodes(root, out) {
 
 function RoomMarkdownWithMentions({ text, memberBots, labels, isZeroEcho, zeroEchoHint }) {
   const containerRef = useRef(null)
-  const memberNamesKey = memberBots.map(b => `${b.id}:${b.name}`).join('|')
+  const memberNamesKey = JSON.stringify(memberBots.map(b => [b.id, b.name]))
   const zeroEchoTitle = isZeroEcho ? (zeroEchoHint || '') : ''
-  const wrapperKey = `${String(text ?? '')}\0${memberNamesKey}\0${isZeroEcho ? '1' : '0'}\0${zeroEchoTitle}`
+  const labelsKey = JSON.stringify([labels?.code?.copyLabel ?? '', labels?.code?.copiedLabel ?? '', labels?.footnotes ?? ''])
+  const wrapperKey = `${String(text ?? '')}\0${memberNamesKey}\0${isZeroEcho ? '1' : '0'}\0${zeroEchoTitle}\0${labelsKey}`
   useLayoutEffect(() => {
     const root = containerRef.current
     if (!root || memberBots.length === 0) return undefined
@@ -282,8 +294,8 @@ function RoomMarkdownWithMentions({ text, memberBots, labels, isZeroEcho, zeroEc
     return () => {
       for (let i = replacements.length - 1; i >= 0; i -= 1) {
         const { parent, original, inserted } = replacements[i]
-        if (!inserted[0] || inserted[0].parentNode !== parent) continue
-        parent.insertBefore(original, inserted[0])
+        const first = inserted.find(n => n.parentNode === parent)
+        if (first) parent.insertBefore(original, first)
         for (const added of inserted) {
           if (added.parentNode === parent) parent.removeChild(added)
         }
@@ -876,6 +888,7 @@ export function GroupChatView({
   const [membersPopoverPos, setMembersPopoverPos] = useState({ top: 48, left: 16, width: 264 })
   const [showJumpLatest, setShowJumpLatest] = useState(false)
   const [unreadBelowCount, setUnreadBelowCount] = useState(0)
+  const [, setLiveAgeTick] = useState(0)
   const [ensuredSession, setEnsuredSession] = useState(null)
   const [roomSessionLease, setRoomSessionLease] = useState(null)
   const [connectionFailed, setConnectionFailed] = useState(false)
@@ -885,6 +898,8 @@ export function GroupChatView({
   const membersTriggerRef = useRef(null)
   const membersPopoverRef = useRef(null)
   const mentionInputRef = useRef(null)
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
   const pendingPrependAnchorRef = useRef(null)
   const suppressNextAutoScrollRef = useRef(false)
   const prevRowMetaRef = useRef({ roomId: null, count: 0 })
@@ -1158,6 +1173,12 @@ export function GroupChatView({
   }, [rows.length, roomSessionRef, room?.id])
 
   const activeSpeakers = room ? activeSpeakersForRoom(snapshot, room.id) : []
+  const hasActiveSpeakers = activeSpeakers.length > 0
+  useEffect(() => {
+    if (!hasActiveSpeakers) return undefined
+    const id = setInterval(() => setLiveAgeTick(v => v + 1), 30_000)
+    return () => clearInterval(id)
+  }, [hasActiveSpeakers])
   const initialScrolledRef = useRef({ roomId: null, el: null })
 
   useEffect(() => {
@@ -1167,12 +1188,20 @@ export function GroupChatView({
   useLayoutEffect(() => {
     const el = conversationHostRef.current?.querySelector?.('[data-conversation-scroll]') ?? scrollRef.current
     const anchor = pendingPrependAnchorRef.current
-    if (anchor && el && anchor.roomId === rowsRoomId && rows.length > anchor.prevCount) {
+    if (anchor && anchor.roomId !== room?.id) {
       pendingPrependAnchorRef.current = null
-      el.scrollTop = anchor.scrollTop + Math.max(0, el.scrollHeight - anchor.scrollHeight)
-      suppressNextAutoScrollRef.current = true
-      prevRowMetaRef.current = { roomId: rowsRoomId, count: rows.length }
-      return
+    } else if (anchor && anchor.roomId === rowsRoomId) {
+      pendingPrependAnchorRef.current = null
+      if (el && rows.length > anchor.prevCount) {
+        el.scrollTop = anchor.scrollTop + Math.max(0, el.scrollHeight - anchor.scrollHeight)
+        suppressNextAutoScrollRef.current = true
+        const extraLive = rows.length - anchor.prevCount - (anchor.addedOlder ?? 0)
+        if (extraLive > 0 && showJumpLatestRef.current) {
+          setUnreadBelowCount(prev => prev + extraLive)
+        }
+        prevRowMetaRef.current = { roomId: rowsRoomId, count: rows.length }
+        return
+      }
     }
     if (rowsRoomId === room?.id && prevRowMetaRef.current.roomId === room?.id && rows.length > prevRowMetaRef.current.count) {
       if (showJumpLatestRef.current) {
@@ -1286,13 +1315,15 @@ export function GroupChatView({
       const page = await botsClient.readRoomRows(targetRoomId, { beforeSeq: firstSeq, limit: 40 })
       if (!mountedRef.current || roomIdRef.current !== targetRoomId || loadEarlierTokenRef.current !== token) return
       if (Array.isArray(page?.rows) && page.rows.length > 0) {
-        const existingSeqs = new Set(rows.map(r => r?.seq).filter(Number.isInteger))
-        const hasNewOlder = page.rows.some(r => !Number.isInteger(r?.seq) || !existingSeqs.has(r.seq))
+        const latestRows = rowsRef.current
+        const existingSeqs = new Set(latestRows.map(r => r?.seq).filter(Number.isInteger))
+        const addedOlder = page.rows.filter(r => !Number.isInteger(r?.seq) || !existingSeqs.has(r.seq)).length
         const el = conversationHostRef.current?.querySelector?.('[data-conversation-scroll]') ?? scrollRef.current
-        if (hasNewOlder && el) {
+        if (addedOlder > 0 && el) {
           pendingPrependAnchorRef.current = {
             roomId: targetRoomId,
-            prevCount: rows.length,
+            prevCount: latestRows.length,
+            addedOlder,
             scrollHeight: el.scrollHeight,
             scrollTop: el.scrollTop,
           }
@@ -1454,7 +1485,6 @@ export function GroupChatView({
             variant="ghost"
             staticScale
             className="omx-room-notice-toggle-text"
-            aria-label={t(noticeExpanded ? 'noticeToggleCollapse' : 'noticeToggleExpand')}
             title={t(noticeExpanded ? 'noticeToggleCollapse' : 'noticeToggleExpand')}
             aria-expanded={noticeExpanded}
             onClick={() => setNoticeExpanded(prev => !prev)}
@@ -1787,7 +1817,16 @@ export function GroupChatView({
                   && row.ts >= prevRow.ts
                   && row.ts - prevRow.ts <= MESSAGE_GROUP_WINDOW_MS,
                 )
+                const rawText = String(row.text ?? '')
                 const failedDetailText = isFailed && row.error ? resolveRoomRowError(row.error, t) : ''
+                const trimmedRaw = rawText.trim()
+                const hideRedundantErrorText = Boolean(
+                  isFailed && failedDetailText && (
+                    (typeof row.error === 'string' && trimmedRaw === `[Error: ${row.error.trim()}]`)
+                    || trimmedRaw === `[Error: ${failedDetailText}]`
+                    || trimmedRaw === failedDetailText
+                  ),
+                )
                 items.push(
                   <li
                     key={row.seq ?? `row-${idx}`}
@@ -1806,15 +1845,15 @@ export function GroupChatView({
                       {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
                     </div>
                     <div className="omx-room-msg-body">
-                      {useNativeMarkdown
+                      {!hideRedundantErrorText && (useNativeMarkdown
                         ? <RoomMarkdownWithMentions
-                            text={String(row.text ?? '')}
+                            text={rawText}
                             memberBots={memberBots}
                             labels={markdownLabels}
                             isZeroEcho={isZeroEcho}
                             zeroEchoHint={t('zeroEchoHint')}
                           />
-                        : renderSafeMarkdown(row.text ?? '', memberBots, isZeroEcho ? { zeroEchoHint: t('zeroEchoHint') } : undefined)}
+                        : renderSafeMarkdown(rawText, memberBots, isZeroEcho ? { zeroEchoHint: t('zeroEchoHint') } : undefined))}
                       {failedDetailText && <p className="omx-room-failed-detail" role="alert">{failedDetailText}</p>}
                       {renderRoomFiles(row.files, t('roomFilesLabel'))}
                     </div>
@@ -1850,8 +1889,12 @@ export function GroupChatView({
               .sort((a, b) => a - b)[0]
             const liveAgeText = earliestStartedAt ? formatRelativeAge(earliestStartedAt, t) : ''
             const speakerIds = new Set(activeSpeakers.map(s => s.botId))
+            const speakerWorkIds = new Set(activeSpeakers.map(s => s.workId).filter(Boolean))
             const activeLiveTool = (snapshot?.works ?? []).find(
-              w => w?.roomId === room.id && speakerIds.has(w?.botId) && w?.liveTool?.name,
+              w => w?.roomId === room.id
+                && w?.status === 'running'
+                && (speakerWorkIds.has(w?.workId) || speakerIds.has(w?.toBotId))
+                && w?.liveTool?.name,
             )?.liveTool?.name
             return (
               <div className="omx-room-live-speaker" role="status">

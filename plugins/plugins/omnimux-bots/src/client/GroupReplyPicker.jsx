@@ -134,7 +134,10 @@ export function GroupReplyPicker({
 
   useLayoutEffect(() => {
     if (!open) return undefined
-    const update = () => setPos(computeReplyPopoverPos(triggerRef.current, popoverRef.current))
+    const update = () => {
+      const next = computeReplyPopoverPos(triggerRef.current, popoverRef.current)
+      setPos(prev => (prev.top === next.top && prev.left === next.left && prev.width === next.width ? prev : next))
+    }
     update()
     window.addEventListener('resize', update)
     window.addEventListener('scroll', update, true)

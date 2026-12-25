@@ -171,6 +171,8 @@ test('Wave B: styles.css and locales.js invariants', () => {
   const liveSpeakerBlock = css.match(/\.omx-room-live-speaker\s*\{([^}]*)\}/s)?.[1] ?? ''
   assert.equal(/corner-shape:\s*round/.test(liveSpeakerBlock), false)
   assert.match(css, /\.omx-room-live-dot\s*\{[^}]*background:\s*var\(--omx-state-running\);[^}]*animation:\s*omx-room-pulse/s)
+  assert.match(css, /\.omx-room-failed-detail\s*\{[^}]*color:\s*var\(--dsw-alias-state-error-primary\);/s)
+  assert.equal(/\.omx-room-failed-detail\s*\{[^}]*state-error-secondary/s.test(css), false)
   assert.match(css, /@keyframes\s+omx-room-pulse\b/)
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.omx-room-live-dot[^}]*\.omx-room-skeleton-line[^}]*animation:\s*none;/s)
   assert.ok(css.indexOf('.omx-room-delegations-card') > css.indexOf('.omx-perm-trigger'))
@@ -267,6 +269,21 @@ test('Wave B: RoomMarkdownWithMentions renders GFM table, wraps outside @mention
   await h.flush()
   const updatedMarks = [...h.container.querySelectorAll('.omx-room-msg[data-role="bot"] mark.omx-room-mention[data-zero-echo="true"]')]
   assert.deepEqual(updatedMarks.map(m => m.textContent), ['@研发', '@设计'])
+
+  // Switching locale labels remounts RoomMarkdownWithMentions cleanly without NotFoundError
+  const enT = makeTranslator(h.mod.en)
+  await h.act(async () => {
+    h.root.render(h.React.createElement(h.mod.GroupChatView, {
+      t: enT,
+      useBots: sel => sel(snap2),
+      botsClient: client2,
+      readCatalogs: client2.readCatalogs,
+      openSession: () => {},
+    }))
+  })
+  await h.flush()
+  const enMarks = [...h.container.querySelectorAll('.omx-room-msg[data-role="bot"] mark.omx-room-mention[data-zero-echo="true"]')]
+  assert.deepEqual(enMarks.map(m => m.textContent), ['@研发', '@设计'])
 })
 
 test('Wave B: empty room starter pills cap at 4, notice text toggles with distinct accessible names, and loading skeleton renders', async t => {
@@ -332,20 +349,25 @@ test('Wave B: empty room starter pills cap at 4, notice text toggles with distin
   assert.equal(noticeBtns.length, 2)
   assert.equal(noticeBtns[0].getAttribute('aria-label'), null)
   assert.equal(noticeBtns[0].textContent.trim(), '群公告')
-  assert.equal(noticeBtns[1].getAttribute('aria-label'), '展开公告')
+  assert.equal(noticeBtns[1].getAttribute('aria-label'), null)
+  assert.match(noticeBtns[1].textContent, /本周五前冻结发布分支/)
+  assert.equal(noticeBtns[1].getAttribute('title'), '展开公告')
+  assert.equal(noticeBtns[1].getAttribute('aria-expanded'), 'false')
   await h.act(async () => { noticeBtns[1].click() })
   assert.equal(noticeBar.querySelector('.omx-room-notice-text').getAttribute('data-expanded'), 'true')
-  assert.equal(noticeBtns[1].getAttribute('aria-label'), '收起公告')
+  assert.equal(noticeBtns[1].getAttribute('title'), '收起公告')
+  assert.equal(noticeBtns[1].getAttribute('aria-expanded'), 'true')
 })
 
 test('Wave B: deterministic unasked owner hint handles visible/empty-invite routes and avoids historical flicker', async t => {
   const h = mountDom(t)
   const rows = [
     { seq: 1, from: 'user', text: '仅记录一下', route: { kind: 'visible' }, ts: 1_700_000_001_000 },
-    { seq: 2, from: 'user', text: '空邀请', route: { kind: 'invite', to: [] }, ts: 1_700_000_002_000 },
-    { seq: 3, from: 'user', text: '已点名', route: { kind: 'invite', to: ['b1'] }, ts: 1_700_000_003_000 },
-    { seq: 4, from: 'b1', fromName: '研发', text: '收到', ts: 1_700_000_004_000 },
-    { seq: 5, from: 'user', text: '当前正在回复', route: { kind: 'visible' }, ts: 1_700_000_005_000 },
+    { seq: 2, from: 'user', text: '旧 note 路由', route: { kind: 'note' }, ts: 1_700_000_001_500 },
+    { seq: 3, from: 'user', text: '空邀请', route: { kind: 'invite', to: [] }, ts: 1_700_000_002_000 },
+    { seq: 4, from: 'user', text: '已点名', route: { kind: 'invite', to: ['b1'] }, ts: 1_700_000_003_000 },
+    { seq: 5, from: 'b1', fromName: '研发', text: '收到', ts: 1_700_000_004_000 },
+    { seq: 6, from: 'user', text: '当前正在回复', route: { kind: 'visible' }, ts: 1_700_000_005_000 },
   ]
   const snapshot = {
     readOnly: false,
@@ -373,7 +395,7 @@ test('Wave B: deterministic unasked owner hint handles visible/empty-invite rout
   const unaskedRows = [...h.container.querySelectorAll('.omx-room-msg[data-role="user"]')]
     .filter(li => li.querySelector('[data-group-unasked="true"]'))
     .map(li => li.getAttribute('data-seq'))
-  assert.deepEqual(unaskedRows, ['1', '2'], 'Historical unasked rows stay hinted during active reply while latest active row stays suppressed')
+  assert.deepEqual(unaskedRows, ['1', '2', '3'], 'Historical visible/note/empty-invite rows stay hinted during active reply while latest active row stays suppressed')
 })
 
 test('Wave B: enriched live speaker strip displays avatar, active tool, elapsed age, and per-speaker stop', async t => {
@@ -387,8 +409,12 @@ test('Wave B: enriched live speaker strip displays avatar, active tool, elapsed 
     sections: [],
     approvals: [],
     pausedWorks: [],
-    works: [{ workId: 'w1', roomId: 'r1', botId: 'b1', liveTool: { name: 'bash' } }],
-    roomSpeakers: { r1: [{ botId: 'b1', status: 'running', startedAt: Date.now() - 185_000 }] },
+    works: [
+      { workId: 'w-other', roomId: 'r1', toBotId: 'b2', status: 'running', liveTool: { name: 'wrong_bot' } },
+      { workId: 'w-done', roomId: 'r1', toBotId: 'b1', status: 'done', liveTool: { name: 'finished_tool' } },
+      { workId: 'w1', roomId: 'r1', toBotId: 'b1', status: 'running', liveTool: { name: 'bash' } },
+    ],
+    roomSpeakers: { r1: [{ botId: 'b1', workId: 'w1', status: 'running', startedAt: Date.now() - 185_000 }] },
     prefs: {},
   }
   const client = makeRoomClient({
@@ -411,6 +437,7 @@ test('Wave B: enriched live speaker strip displays avatar, active tool, elapsed 
   assert.ok(bar.querySelector('.omx-room-live-dot'))
   assert.ok(bar.querySelector('.omx-room-live-avatar'))
   assert.match(bar.textContent, /正在调用 bash/)
+  assert.doesNotMatch(bar.textContent, /wrong_bot|finished_tool/)
   assert.match(bar.querySelector('.omx-room-live-age')?.textContent ?? '', /3m/)
   const stopBtn = [...bar.querySelectorAll('button')].find(b => b.textContent.includes('停止'))
   assert.ok(stopBtn)
@@ -467,6 +494,29 @@ test('Wave B: loadEarlier preserves scroll anchor and unread count updates on bo
   })
   await h.flush()
 
+  // Click loadEarlier, emit a live room-row while loadEarlier is in flight, then resolve older rows
+  let resolveEarlier
+  const raceClient = makeRoomClient({
+    snapshot,
+    readRoomRows: (_id, opts) => {
+      if (opts?.beforeSeq) {
+        return new Promise(resolve => { resolveEarlier = resolve })
+      }
+      return Promise.resolve({ rows: initialRows, hasMore: true })
+    },
+    subscribeRoomEvents: cb => { roomEventCb = cb; return () => {} },
+  })
+  await h.act(async () => {
+    h.root.render(h.React.createElement(h.mod.GroupChatView, {
+      t: h.t,
+      useBots: sel => sel(snapshot),
+      botsClient: raceClient,
+      readCatalogs: raceClient.readCatalogs,
+      openSession: () => {},
+    }))
+  })
+  await h.flush()
+
   const scrollEl = h.container.querySelector('.omx-room-scroll')
   assert.ok(scrollEl)
   Object.defineProperty(scrollEl, 'scrollHeight', {
@@ -485,15 +535,27 @@ test('Wave B: loadEarlier preserves scroll anchor and unread count updates on bo
   const loadMoreBtn = [...h.container.querySelectorAll('.omx-room-load-more button')][0]
   assert.ok(loadMoreBtn)
   await h.act(async () => { loadMoreBtn.click() })
-  await h.flush()
-  assert.equal(scrollEl.scrollTop, 700, 'scrollTop must shift by exact height delta (200px) without jumping to bottom')
-
-  // Emit 2 new live rows while scrolled up -> unread badge counts up
+  // Live row 13 arrives BEFORE loadEarlier resolves -> unread increments to 1
   await h.act(async () => {
     roomEventCb({ roomId: 'r1', type: 'room-row', row: { seq: 13, from: 'b1', fromName: '研发', text: '新消息 13', ts: 1_700_000_020_000 } })
   })
   await h.flush()
   assert.equal(h.container.querySelector('.omx-room-jump-latest')?.textContent?.trim(), '回到最新 (1)')
+  // Resolve 2 older rows (seq 1, 2) -> scrollTop shifts by height delta (200px) and unread stays 1 (not swallowed)
+  await h.act(async () => {
+    resolveEarlier({
+      rows: [
+        { seq: 1, from: 'b1', fromName: '研发', text: '更早 1', ts: 1_699_999_998_000 },
+        { seq: 2, from: 'b1', fromName: '研发', text: '更早 2', ts: 1_699_999_999_000 },
+      ],
+      hasMore: false,
+    })
+  })
+  await h.flush()
+  assert.equal(scrollEl.scrollTop, 700, 'scrollTop must shift by exact height delta (200px) without jumping to bottom')
+  assert.equal(h.container.querySelector('.omx-room-jump-latest')?.textContent?.trim(), '回到最新 (1)')
+
+  // Emit another live row while scrolled up -> unread counts up to (2)
   await h.act(async () => {
     roomEventCb({ roomId: 'r1', type: 'room-row', row: { seq: 14, from: 'b1', fromName: '研发', text: '新消息 14', ts: 1_700_000_021_000 } })
   })
@@ -577,7 +639,7 @@ test('Wave B: date separators, failed Bot error detail, consecutive [PASS] colla
     { seq: 4, from: 'b1', fromName: '研发', text: '[PASS]', passed: true, ts: yesterday + 2000 },
     { seq: 5, from: 'b1', fromName: '研发', text: '今天回复', ts: now - 5000 },
     { seq: 6, from: 'b2', fromName: '设计', text: '[PASS]', passed: true, ts: now - 4000 },
-    { seq: 7, from: 'b1', fromName: '研发', text: '失败答复', kind: 'failed', error: { message: '模型超时' }, ts: now - 3000 },
+    { seq: 7, from: 'b1', fromName: '研发', text: '[Error: 模型超时]', kind: 'failed', error: '模型超时', ts: now - 3000 },
   ]
   const snapshot = {
     readOnly: false,
@@ -610,10 +672,12 @@ test('Wave B: date separators, failed Bot error detail, consecutive [PASS] colla
   const seps = [...h.container.querySelectorAll('li.omx-room-date-sep')].map(el => el.textContent.trim())
   assert.deepEqual(seps, ['昨天', '今天'])
 
-  // Failed Bot error detail
-  const failDetail = h.container.querySelector('p.omx-room-failed-detail[role="alert"]')
+  // Failed Bot error detail renders once without echoing Host [Error: ...] wrapper text
+  const failRow = h.container.querySelector('li.omx-room-msg[data-seq="7"]')
+  const failDetail = failRow?.querySelector('p.omx-room-failed-detail[role="alert"]')
   assert.ok(failDetail)
   assert.equal(failDetail.textContent.trim(), '模型超时')
+  assert.equal(failRow.querySelector('.omx-room-msg-body').textContent.trim(), '模型超时')
 
   // Consecutive >=2 [PASS] collapsed; single [PASS] remains inline
   const passGroup = h.container.querySelector('li.omx-room-event-group[data-room-event="pass-group"]')
