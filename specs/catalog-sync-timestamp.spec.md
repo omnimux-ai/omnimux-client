@@ -5,8 +5,8 @@
 设置页「模型目录同步」卡片当前展示的是目录内容的生成时间（`snapshot.generatedAt`），而不是最近一次成功同步的时间（`snapshot.fetchedAt`）。当云端目录内容无变化时，`acceptRefresh` 返回 `unchanged`，后台仅推进了磁盘元数据里的 `fetchedAt`，既没有同步更新内存中已选中的快照副本的 `fetchedAt`，前端也仍继续读取 `generatedAt`，导致用户点击「立即同步」成功后页面时间不更新。
 
 目标：
-1. 前端「模型目录同步」状态优先展示 `snapshot.fetchedAt`，在离线或内置目录尚未同步过（无 `fetchedAt`）时回退 `snapshot.generatedAt`，两者均缺失时展示 `models.syncUnknown`；绝不读取失败请求也会推进的 `refresh.fetchedAt`。
-2. 后台在内容无变化（`unchanged`）的成功刷新路径上，同步推进内存中活跃快照的 `fetchedAt`（并在调用 `onUnchanged` 重建视图之前完成）；在 `resolve()` 中，当内存副本与已接受的磁盘副本内容指纹一致且磁盘 `fetchedAt` 更新时，也返回更新后的磁盘 `fetchedAt`。
+1. 前端「模型目录同步」状态优先展示合法可解析的 `snapshot.fetchedAt`，在离线或内置目录尚未同步过（无 `fetchedAt` 或值非法/纯空白）时回退合法的 `snapshot.generatedAt`，两者均缺失时展示 `models.syncUnknown`；绝不读取失败请求也会推进的 `refresh.fetchedAt`。
+2. 后台在内容无变化（`unchanged`）的成功刷新路径上，同步推进内存中活跃快照的 `fetchedAt`（校验摘要/展示摘要匹配且不回退时间戳，并在调用 `onUnchanged` 重建视图之前完成）；在 `resolve()` 中，仅当活跃内存副本与已接受的磁盘副本内容指纹与展示指纹均一致且磁盘 `fetchedAt` 更新时才采用更新后的磁盘 `fetchedAt`，且不将已丢弃磁盘缓存的 `fetchedAt` 泄漏给 `bundled` 等其他胜出副本。
 
 ## 假设
 

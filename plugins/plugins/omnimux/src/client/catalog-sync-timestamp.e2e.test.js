@@ -163,6 +163,12 @@ window.fetch = async (url, init = {}) => {
         refresh: { refresh: 'idle', errorCode: null, fetchedAt: null, due: true },
       }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
+    if (mode === 'invalid-fetched') {
+      return new Response(JSON.stringify({
+        snapshot: { source: 'bundled', generatedAt: T0, fetchedAt: 'not-a-date', stale: true },
+        refresh: { refresh: 'idle', errorCode: null, fetchedAt: null, due: true },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
     return new Response(JSON.stringify(diagnosticsState), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   if (path === '/omnimux/model-catalog/refresh' && method === 'POST') {
@@ -229,9 +235,14 @@ function createScope() {
 
 function Harness() {
   const [showBundled, setShowBundled] = React.useState(false)
+  const [showInvalid, setShowInvalid] = React.useState(false)
   window.__mountBundled = () => {
     window.__setHarnessMode('bundled')
     setShowBundled(true)
+  }
+  window.__mountInvalidFetched = () => {
+    window.__setHarnessMode('invalid-fetched')
+    setShowInvalid(true)
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -246,6 +257,11 @@ function Harness() {
       </div>
       {showBundled ? (
         <div id="stage-bundled" className="sync-ts-stage" data-theme="dark" style={{ width: '640px' }}>
+          <ModelsSettingsCard t={t} scope={createScope()} />
+        </div>
+      ) : null}
+      {showInvalid ? (
+        <div id="stage-invalid" className="sync-ts-stage" data-theme="dark" style={{ width: '640px' }}>
           <ModelsSettingsCard t={t} scope={createScope()} />
         </div>
       ) : null}
@@ -345,6 +361,12 @@ function measureProbe() {
       overflow: overflowOf('#stage-bundled'),
     }
 
+    window.__mountInvalidFetched()
+    await until(() => statusText('#stage-invalid').includes(expectedT0), 'invalid fetchedAt fallback rendered')
+    const invalidFetched = {
+      text: statusText('#stage-invalid'),
+    }
+
     document.title = 'RESULT:' + JSON.stringify({
       done: true,
       consoleErrors: window.__consoleErrors || [],
@@ -354,6 +376,7 @@ function measureProbe() {
       afterFailure,
       afterFailureReload,
       bundled,
+      invalidFetched,
     })
   })().catch((err) => {
     document.title = 'RESULT:' + JSON.stringify({ done: false, error: err && err.message ? err.message : String(err) })
@@ -427,6 +450,7 @@ describe('ModelsSettingsCard catalog sync timestamp E2E', () => {
 
       assert.equal(result.bundled.text, `${result.expected.T0} (已过期)`, 'bundled floor without fetchedAt must fall back to generatedAt')
       assert.equal(result.bundled.overflow <= 1, true)
+      assert.equal(result.invalidFetched.text, `${result.expected.T0} (已过期)`, 'unparseable fetchedAt must fall back to generatedAt')
     } finally {
       await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }

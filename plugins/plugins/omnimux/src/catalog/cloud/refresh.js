@@ -182,7 +182,10 @@ export function createCatalogRefresher(deps) {
         // attempt time and any stale mark still have to move.
         deps.live.store.markFresh({ fetchedAt })
         if (accepted.reason === 'unchanged') {
-          deps.live.markMemoryFresh?.(fetchedAt)
+          deps.live.markMemoryFresh?.(fetchedAt, {
+            digest: accepted.digest,
+            presentationDigest: accepted.presentationDigest,
+          })
           deps.onUnchanged?.()
         }
         return { status: 'ok', changed: false, reason: accepted.reason, digest: accepted.digest }

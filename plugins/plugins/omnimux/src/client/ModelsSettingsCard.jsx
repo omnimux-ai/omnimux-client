@@ -53,6 +53,15 @@ const GROUPS = [
 
 const cap = (kind) => `${kind[0].toUpperCase()}${kind.slice(1)}`
 
+function pickSyncTimestamp(snapshot) {
+  for (const raw of [snapshot?.fetchedAt, snapshot?.generatedAt]) {
+    if (typeof raw !== 'string') continue
+    const trimmed = raw.trim()
+    if (trimmed && Number.isFinite(Date.parse(trimmed))) return trimmed
+  }
+  return ''
+}
+
 function formatSyncTimestamp(raw) {
   if (!raw || typeof raw !== 'string') return ''
   const parsed = Date.parse(raw)
@@ -116,7 +125,7 @@ function CatalogSyncPanel({ t }) {
 
   const snapshot = state?.snapshot
   const refreshState = state?.refresh
-  const syncedAt = snapshot?.fetchedAt || snapshot?.generatedAt
+  const syncedAt = pickSyncTimestamp(snapshot)
   const updatedText = syncedAt ? formatSyncTimestamp(syncedAt) : t('models.syncUnknown')
   return (
     <div className="omnimux-models-card" data-section="catalog-sync">

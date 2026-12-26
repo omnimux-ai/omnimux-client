@@ -90,6 +90,7 @@ test('a cache older than the bundled floor is dropped, not served', (t) => {
   })
   const resolved = live.resolve()
   assert.equal(resolved.source, 'bundled')
+  assert.equal(resolved.fetchedAt, null)
   assert.deepEqual(resolved.drop, [{ kind: 'disk', reason: 'older_than_bundled' }])
 })
 
@@ -136,4 +137,30 @@ test('resolve adopts newer disk fetchedAt only when the winning memory copy has 
   assert.equal(mismatched.source, 'remote')
   assert.equal(mismatched.snapshot.models[0].id, 'different-model')
   assert.equal(mismatched.fetchedAt, '2026-10-24T01:00:00.000Z')
+
+  const branded = snapshotWith('shared-model', '2026-10-24T00:00:00.000Z')
+  branded.models[0].brandName = 'Brand A'
+  live.setMemory(branded, { fetchedAt: '2026-10-24T01:30:00.000Z' })
+  const presentationMismatch = live.resolve()
+  assert.equal(presentationMismatch.source, 'remote')
+  assert.equal(presentationMismatch.fetchedAt, '2026-10-24T01:30:00.000Z')
+})
+
+test('markMemoryFresh rejects mismatched digests, backward timestamps, and falls back on invalid values', (t) => {
+  const live = fixture(t, { bundled: 'bundled-model', bundledAt: '2026-10-20T00:00:00.000Z' })
+  const initial = live.setMemory(snapshotWith('memory-model', '2026-10-24T00:00:00.000Z'), { fetchedAt: '   ' })
+  assert.equal(initial.fetchedAt, '2026-10-24T12:00:00.000Z')
+
+  assert.equal(live.markMemoryFresh('2026-10-24T13:00:00.000Z', { digest: 'other' }), false)
+  assert.equal(live.markMemoryFresh('2026-10-24T13:00:00.000Z', { presentationDigest: 'other' }), false)
+  assert.equal(live.markMemoryFresh('2026-10-24T11:00:00.000Z'), false)
+  assert.equal(live.resolve().fetchedAt, '2026-10-24T12:00:00.000Z')
+
+  assert.equal(live.markMemoryFresh('2026-10-24T14:00:00.000Z', {
+    digest: initial.digest,
+    presentationDigest: initial.presentationDigest,
+  }), true)
+  assert.equal(live.resolve().fetchedAt, '2026-10-24T14:00:00.000Z')
+  assert.equal(live.markMemoryFresh('not-a-date'), false)
+  assert.equal(live.resolve().fetchedAt, '2026-10-24T14:00:00.000Z')
 })

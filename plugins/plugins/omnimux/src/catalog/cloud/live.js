@@ -29,6 +29,14 @@ function timeOf(value) {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+/** @param {unknown} value @returns {string|null} */
+function validTimestamp(value) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  return Number.isFinite(Date.parse(trimmed)) ? trimmed : null
+}
+
 /**
  * @param {{
  *   home: string,
@@ -48,8 +56,8 @@ export function createLiveCatalog(deps) {
   function describe(snapshot, meta = {}) {
     return {
       snapshot,
-      generatedAt: typeof snapshot?.generatedAt === 'string' ? snapshot.generatedAt : null,
-      fetchedAt: typeof meta?.fetchedAt === 'string' ? meta.fetchedAt : null,
+      generatedAt: validTimestamp(snapshot?.generatedAt),
+      fetchedAt: validTimestamp(meta?.fetchedAt),
       digest: snapshotContentDigest(snapshot),
       presentationDigest: snapshotPresentationDigest(snapshot),
     }
@@ -117,8 +125,8 @@ export function createLiveCatalog(deps) {
       && winner.digest === disk.digest
       && winner.presentationDigest === disk.presentationDigest
     const fetchedAt = memoryMatchesDisk && timeOf(diskMeta?.fetchedAt) > timeOf(winner.fetchedAt)
-      ? diskMeta.fetchedAt
-      : (winner?.fetchedAt ?? diskMeta?.fetchedAt ?? null)
+      ? validTimestamp(diskMeta.fetchedAt)
+      : (winner?.fetchedAt ?? null)
     const stale = winner?.kind === 'bundled'
       ? Boolean(floor)
       : diskMeta?.stale === true && winner?.kind !== 'memory'
@@ -143,19 +151,19 @@ export function createLiveCatalog(deps) {
 
     /** Record a freshly accepted snapshot for this process. */
     setMemory(snapshot, meta = {}) {
-      const fetchedAt = typeof meta?.fetchedAt === 'string' && meta.fetchedAt
-        ? meta.fetchedAt
-        : new Date(now()).toISOString()
+      const fetchedAt = validTimestamp(meta?.fetchedAt) ?? new Date(now()).toISOString()
       memory = describe(snapshot, { fetchedAt })
       return memory
     },
 
     /** Advance the active in-memory snapshot's last successful sync time without changing its content. */
-    markMemoryFresh(fetchedAt) {
+    markMemoryFresh(fetchedAt, expected) {
       if (!memory) return false
-      const stamp = typeof fetchedAt === 'string' && fetchedAt
-        ? fetchedAt
-        : new Date(now()).toISOString()
+      if (expected?.digest !== undefined && memory.digest !== expected.digest) return false
+      if (expected?.presentationDigest !== undefined && memory.presentationDigest !== expected.presentationDigest) return false
+      const stamp = fetchedAt === undefined ? new Date(now()).toISOString() : validTimestamp(fetchedAt)
+      if (!stamp) return false
+      if (memory.fetchedAt && timeOf(stamp) < timeOf(memory.fetchedAt)) return false
       memory = { ...memory, fetchedAt: stamp }
       return true
     },
