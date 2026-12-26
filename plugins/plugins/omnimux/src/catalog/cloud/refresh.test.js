@@ -192,3 +192,60 @@ test('disappearance math is exposed for callers that need to explain a refusal',
   assert.equal(disappearance(undefined, after).known, 0)
   assert.equal(DISAPPEARANCE_LIMIT, 0.5)
 })
+
+test('fetchedAt advances on changed and unchanged syncs while failures leave snapshot fetchedAt untouched', async (t) => {
+  const T1 = '2026-10-24T12:00:00.000Z'
+  const T2 = '2026-10-24T12:15:00.000Z'
+  const T3 = '2026-10-24T12:30:00.000Z'
+  const home = mkdtempSync(join(tmpdir(), 'refresh-fetched-at-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  let clock = Date.parse(T1)
+  let step = 'initial'
+  const live = createLiveCatalog({ home, bundledDir: join(home, 'no-bundled'), now: () => clock })
+  const refresher = createCatalogRefresher({
+    live,
+    url: 'https://api.omnimux.ai/api/pricing',
+    ttlSeconds: 21600,
+    timeoutMs: 1000,
+    now: () => clock,
+    origin: 'test',
+    fetchImpl: async () => {
+      if (step === 'initial' || step === 'unchanged') {
+        return { ok: true, status: 200, json: async () => payload(['a-1', 'b-1', 'c-1', 'd-1']) }
+      }
+      if (step === 'network') throw new Error('offline')
+      if (step === 'http503') return { ok: false, status: 503, json: async () => ({}) }
+      if (step === 'empty') return { ok: true, status: 200, json: async () => payload([]) }
+      return { ok: true, status: 200, json: async () => payload(['a-1']) }
+    },
+  })
+
+  const first = await refresher.refreshOnce(true)
+  assert.equal(first.status, 'ok')
+  assert.equal(first.changed, true)
+  assert.equal(live.resolve().source, 'remote')
+  assert.equal(live.resolve().generatedAt, T1)
+  assert.equal(live.resolve().fetchedAt, T1)
+
+  clock = Date.parse(T2)
+  step = 'unchanged'
+  const second = await refresher.refreshOnce(true)
+  assert.equal(second.status, 'ok')
+  assert.equal(second.changed, false)
+  assert.equal(second.reason, 'unchanged')
+  assert.equal(live.resolve().source, 'remote')
+  assert.equal(live.resolve().generatedAt, T1)
+  assert.equal(live.resolve().fetchedAt, T2)
+  assert.equal(live.store.read().meta.fetchedAt, T2)
+
+  for (const mode of ['network', 'http503', 'empty', 'disappearance']) {
+    clock = Date.parse(T3)
+    step = mode
+    const failed = await refresher.refreshOnce(true)
+    assert.equal(failed.status, 'failed', `expected failure for ${mode}`)
+    assert.equal(refresher.state().fetchedAt, T3)
+    assert.ok(refresher.state().errorCode)
+    assert.equal(live.resolve().fetchedAt, T2, `${mode} must not advance snapshot fetchedAt`)
+    assert.equal(live.store.read().meta.fetchedAt, T2, `${mode} must not advance disk fetchedAt`)
+  }
+})

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createAccountCatalog } from './account-view.js'
+import { createCatalogDiagnostics } from './diagnostics.js'
 
 const siteBaseUrl = 'https://catalog.example.test'
 
@@ -119,4 +120,64 @@ test('a denied member directory stays closed across restarts until an authorized
   status = 200
   await catalog.refreshOnce(true)
   assert.deepEqual(catalog.resolve().snapshot.models.map(m => m.id), ['model-member'])
+})
+
+test('diagnostics snapshot fetchedAt advances on unchanged refresh before onUnchanged rebuilds the view', async (t) => {
+  const T1 = '2026-10-24T12:00:00.000Z'
+  const T2 = '2026-10-24T12:20:00.000Z'
+  const T3 = '2026-10-24T12:40:00.000Z'
+  const T4 = '2026-10-24T13:00:00.000Z'
+  const setup = fixture(t)
+  let clock = Date.parse(T1)
+  let failNext = false
+  const deps = {
+    ...setup,
+    now: () => clock,
+    fetchImpl: async () => {
+      if (failNext) throw new Error('network down')
+      return Response.json(pricing('public'))
+    },
+  }
+  const makeDiagnostics = (catalog) => createCatalogDiagnostics({
+    live: { resolve: catalog.diagnosticsView },
+    refresher: catalog,
+    listCatalog: () => ({ models: [], text: [], image: [], video: [], audio: [] }),
+  })
+
+  const catalog = createAccountCatalog(deps)
+  const diagnostics = makeDiagnostics(catalog)
+
+  await catalog.refreshOnce(true)
+  const afterFirst = diagnostics()
+  assert.equal(afterFirst.snapshot.source, 'remote')
+  assert.equal(afterFirst.snapshot.generatedAt, T1)
+  assert.equal(afterFirst.snapshot.fetchedAt, T1)
+
+  clock = Date.parse(T2)
+  const unchanged = await catalog.refreshOnce(true)
+  assert.equal(unchanged.reason, 'unchanged')
+  const afterUnchanged = diagnostics()
+  assert.equal(afterUnchanged.snapshot.source, 'remote')
+  assert.equal(afterUnchanged.snapshot.generatedAt, T1)
+  assert.equal(afterUnchanged.snapshot.fetchedAt, T2)
+
+  clock = Date.parse(T3)
+  failNext = true
+  const failed = await catalog.refreshOnce(true)
+  assert.equal(failed.status, 'failed')
+  const afterFailure = diagnostics()
+  assert.equal(afterFailure.snapshot.fetchedAt, T2)
+  assert.equal(afterFailure.refresh.fetchedAt, T3)
+  assert.equal(afterFailure.refresh.errorCode, 'fetch-failed')
+
+  clock = Date.parse(T4)
+  failNext = false
+  const restarted = createAccountCatalog(deps)
+  const restartedDiagnostics = makeDiagnostics(restarted)
+  const afterRestartUnchanged = await restarted.refreshOnce(true)
+  assert.equal(afterRestartUnchanged.reason, 'unchanged')
+  const restartedBody = restartedDiagnostics()
+  assert.equal(restartedBody.snapshot.source, 'cache')
+  assert.equal(restartedBody.snapshot.generatedAt, T1)
+  assert.equal(restartedBody.snapshot.fetchedAt, T4)
 })

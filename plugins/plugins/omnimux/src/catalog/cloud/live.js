@@ -29,6 +29,14 @@ function timeOf(value) {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+/** @param {unknown} value @returns {string|null} */
+function validTimestamp(value) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  return Number.isFinite(Date.parse(trimmed)) ? trimmed : null
+}
+
 /**
  * @param {{
  *   home: string,
@@ -41,15 +49,15 @@ export function createLiveCatalog(deps) {
   const viewKey = deps.viewKey ?? ANONYMOUS_VIEW
   const store = createCloudCatalogStore(deps.home, { viewKey })
   const now = deps.now ?? Date.now
-  /** @type {{ snapshot: object, generatedAt: string|null, digest: string }|undefined} */
+  /** @type {{ snapshot: object, generatedAt: string|null, fetchedAt: string|null, digest: string, presentationDigest: string }|undefined} */
   let memory
 
   /** @param {object} snapshot @param {{ generatedAt?: string|null, fetchedAt?: string|null }} [meta] */
   function describe(snapshot, meta = {}) {
     return {
       snapshot,
-      generatedAt: typeof snapshot?.generatedAt === 'string' ? snapshot.generatedAt : null,
-      fetchedAt: typeof meta?.fetchedAt === 'string' ? meta.fetchedAt : null,
+      generatedAt: validTimestamp(snapshot?.generatedAt),
+      fetchedAt: validTimestamp(meta?.fetchedAt),
       digest: snapshotContentDigest(snapshot),
       presentationDigest: snapshotPresentationDigest(snapshot),
     }
@@ -84,8 +92,9 @@ export function createLiveCatalog(deps) {
     const candidates = floor ? [floor] : []
 
     const diskRead = store.read()
+    let disk
     if (diskRead?.snapshot) {
-      const disk = { kind: 'disk', ...describe(diskRead.snapshot, diskRead.meta), meta: diskRead.meta }
+      disk = { kind: 'disk', ...describe(diskRead.snapshot, diskRead.meta), meta: diskRead.meta }
       if (floor && timeOf(disk.generatedAt ?? disk.fetchedAt) < timeOf(floor.generatedAt ?? floor.fetchedAt)) {
         drop.push({ kind: 'disk', reason: 'older_than_bundled' })
       } else {
@@ -110,6 +119,14 @@ export function createLiveCatalog(deps) {
 
     const winner = candidates[0]
     const diskMeta = diskRead?.meta
+    const diskAccepted = Boolean(disk) && !drop.some((item) => item.kind === 'disk')
+    const memoryMatchesDisk = winner?.kind === 'memory'
+      && diskAccepted
+      && winner.digest === disk.digest
+      && winner.presentationDigest === disk.presentationDigest
+    const fetchedAt = memoryMatchesDisk && timeOf(diskMeta?.fetchedAt) > timeOf(winner.fetchedAt)
+      ? validTimestamp(diskMeta.fetchedAt)
+      : (winner?.fetchedAt ?? null)
     const stale = winner?.kind === 'bundled'
       ? Boolean(floor)
       : diskMeta?.stale === true && winner?.kind !== 'memory'
@@ -119,7 +136,7 @@ export function createLiveCatalog(deps) {
       digest: winner?.digest ?? null,
       presentationDigest: winner?.presentationDigest ?? null,
       generatedAt: winner?.generatedAt ?? null,
-      fetchedAt: winner?.fetchedAt ?? diskMeta?.fetchedAt ?? null,
+      fetchedAt,
       stale,
       drop,
       bundledIssue: bundledRead.snapshot ? null : bundledRead.issue,
@@ -133,9 +150,22 @@ export function createLiveCatalog(deps) {
     resolve,
 
     /** Record a freshly accepted snapshot for this process. */
-    setMemory(snapshot) {
-      memory = describe(snapshot, { fetchedAt: new Date(now()).toISOString() })
+    setMemory(snapshot, meta = {}) {
+      const fetchedAt = validTimestamp(meta?.fetchedAt) ?? new Date(now()).toISOString()
+      memory = describe(snapshot, { fetchedAt })
       return memory
+    },
+
+    /** Advance the active in-memory snapshot's last successful sync time without changing its content. */
+    markMemoryFresh(fetchedAt, expected) {
+      if (!memory) return false
+      if (expected?.digest !== undefined && memory.digest !== expected.digest) return false
+      if (expected?.presentationDigest !== undefined && memory.presentationDigest !== expected.presentationDigest) return false
+      const stamp = fetchedAt === undefined ? new Date(now()).toISOString() : validTimestamp(fetchedAt)
+      if (!stamp) return false
+      if (memory.fetchedAt && timeOf(stamp) < timeOf(memory.fetchedAt)) return false
+      memory = { ...memory, fetchedAt: stamp }
+      return true
     },
 
     /** @returns {boolean} whether a snapshot was held in memory. */
