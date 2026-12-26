@@ -84,17 +84,40 @@ function measureEnv(doc) {
   }
 }
 
+function findMarkedPanels(doc) {
+  const marked = new Set()
+  if (typeof doc?.querySelectorAll === 'function') {
+    try {
+      for (const el of doc.querySelectorAll(`[${FILL_MARK_ATTR}="1"]`)) {
+        if (el) marked.add(el)
+      }
+    } catch (error) {
+      console.debug('[omnimux-collapsed-fill] query marked panels failed', error)
+    }
+  }
+  const active = findPanel(doc)
+  if (active && active.getAttribute?.(FILL_MARK_ATTR) === '1') {
+    marked.add(active)
+  }
+  return [...marked]
+}
+
 /** 松手：移除本模块写入的内联几何，把控制权还给外壳。 */
-export function releaseCollapsedPanelFill(doc) {
-  const panel = findPanel(doc)
-  if (!panel?.style) return false
-  if (panel.getAttribute?.(FILL_MARK_ATTR) !== '1') return false
-  try {
-    panel.style.removeProperty('width')
-    panel.style.removeProperty('transition')
-  } catch { /* ignore */ }
-  panel.removeAttribute?.(FILL_MARK_ATTR)
-  return true
+export function releaseCollapsedPanelFill(doc, excludePanel = null) {
+  let released = false
+  for (const panel of findMarkedPanels(doc)) {
+    if (panel === excludePanel) continue
+    if (!panel?.style) continue
+    try {
+      panel.style.removeProperty('width')
+      panel.style.removeProperty('transition')
+    } catch (error) {
+      console.debug('[omnimux-collapsed-fill] release style failed', error)
+    }
+    panel.removeAttribute?.(FILL_MARK_ATTR)
+    released = true
+  }
+  return released
 }
 
 /**
@@ -106,7 +129,10 @@ export function syncCollapsedPanelFill(doc) {
   const root = doc?.documentElement
   const collapsed = Boolean(root?.hasAttribute?.(COLLAPSED_ATTR))
 
-  if (!panel) return false
+  if (!panel) {
+    releaseCollapsedPanelFill(doc)
+    return false
+  }
   const panelMode = panel.getAttribute?.('data-sidebar-right-panel')
   if (!collapsed || panel.getAttribute?.('data-sidebar-right-open') == null || panelMode === 'push') {
     releaseCollapsedPanelFill(doc)
@@ -130,9 +156,12 @@ export function syncCollapsedPanelFill(doc) {
       // 先中和过渡：过渡中的值在层叠里高于 author !important，不中和则写不进宽度。
       style.setProperty('transition', 'none', 'important')
       style.setProperty('width', target, 'important')
-    } catch { /* ignore */ }
+    } catch (error) {
+      console.debug('[omnimux-collapsed-fill] apply style failed', error)
+    }
   }
   panel.setAttribute?.(FILL_MARK_ATTR, '1')
+  releaseCollapsedPanelFill(doc, panel)
   return true
 }
 

@@ -2818,3 +2818,29 @@ describe('generated sidebar chrome states', () => {
     doc.defaultView.close()
   })
 })
+
+describe('closed docked rightbar visibility and fullscreen border guard', () => {
+  it('injects visibility:inherit for closed docked explicit-visible nodes and hides closed fullscreen border-left', () => {
+    const doc = setup(`<!doctype html><html><head></head><body></body></html>`)
+    syncNativeRightbarControls(doc)
+    const styleEl = doc.getElementById('omnimux-rightbar-chrome-styles')
+    assert.ok(styleEl, 'omnimux-rightbar-chrome-styles must be injected')
+    const css = styleEl.textContent
+    assert.match(
+      css,
+      /\[data-sidebar-right-panel\]:not\(\[data-sidebar-right-open\]\)\s+\[data-dockkit-host="dock"\]\s+:is\([\s\S]*?\.react-flow__node:not\(\[style\*="hidden"\]\)[\s\S]*?\[style\*="visibility:\s*visible"\][\s\S]*?\[visibility="visible"\][\s\S]*?\.wf-handle__plus[\s\S]*?\.wf-slot-wells svg[\s\S]*?\.omnimux-inspiration-card-overlay[\s\S]*?\)\s*\{\s*visibility:\s*inherit\s*!important;/,
+      'closed docked panels must inherit hidden visibility for explicit-visible descendants',
+    )
+    assert.match(
+      css,
+      /\[data-sidebar-right-panel="fullscreen"\]:not\(\[data-sidebar-right-open\]\),\s*\[class\*="_panel"\]\[data-sidebar-right-panel="fullscreen"\]:not\(\[data-sidebar-right-open\]\)\s*\{\s*border-left-color:\s*transparent\s*!important;/,
+      'closed fullscreen panels must hide left border hairline',
+    )
+    assert.doesNotMatch(
+      css,
+      /\[data-dockkit-float\][^{]*visibility:\s*inherit/,
+      'guard rule must never target floating panes',
+    )
+    doc.defaultView.close()
+  })
+})

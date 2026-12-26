@@ -987,6 +987,28 @@ html:not([data-fullscreen])[data-omnimux-nav-rail-active="1"][data-omnimux-nav-v
 html:not([data-fullscreen])[data-omnimux-nav-rail-active="1"][data-omnimux-nav-view="business"] body[data-dsh-desktop-platform="darwin"] [data-sidebar-right-panel="fullscreen"] [class*="_tabStrip"] {
   padding-left: 34px !important;
 }
+
+/* 5.7 右栏收起时，宿主通过 [data-dockkit-host="dock"] 的 visibility:hidden 隐藏停靠内容。
+   React Flow（.react-flow__node 内联 style="visibility:visible"、SVG edge text）等子元素
+   显式声明 visibility:visible 会穿透父级隐藏；在收起态改为 inherit，关闭滑出过渡期间随父级
+   保持可见，过渡结束父级切为 hidden 后同步隐藏，且不波及独立浮窗 [data-dockkit-float]。 */
+[data-sidebar-right-panel]:not([data-sidebar-right-open]) [data-dockkit-host="dock"] :is(
+  .react-flow__node:not([style*="hidden"]),
+  [style*="visibility: visible"],
+  [style*="visibility:visible"],
+  [visibility="visible"],
+  .wf-handle__plus,
+  .wf-slot-wells svg,
+  .omnimux-inspiration-card-overlay
+) {
+  visibility: inherit !important;
+}
+
+/* 5.8 全屏面板未展开时隐藏左边界细线，避免收起后在会话区留下静止竖线 */
+[data-sidebar-right-panel="fullscreen"]:not([data-sidebar-right-open]),
+[class*="_panel"][data-sidebar-right-panel="fullscreen"]:not([data-sidebar-right-open]) {
+  border-left-color: transparent !important;
+}
 `
 
 /**
