@@ -5467,6 +5467,56 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
     left: auto;
   }
 }
+.omnimux-social-proxy-smart-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px dashed var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.omnimux-social-proxy-smart-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.omnimux-social-proxy-smart-row > :first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.omnimux-social-proxy-preview-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.omnimux-social-proxy-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.omnimux-social-proxy-preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+}
+.omnimux-social-proxy-preview-main {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+}
 @media (prefers-reduced-motion: reduce) {
   .omnimux-social-stage *,
   .omnimux-social-stage *::before,

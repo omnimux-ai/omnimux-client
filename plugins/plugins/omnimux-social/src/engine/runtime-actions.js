@@ -1,8 +1,9 @@
 import { resolveAccountProfileUrl, validateNavigationUrl } from '../accounts/profile-url.js'
 import { SocialError } from '../errors.js'
-import { redactAny } from '../redact.js'
+import { redactAny, redactProxy } from '../redact.js'
 import { requireConfirm } from '../../lib/host-kit.js'
 import { normalizeExplicitProfileIds } from '../dispatcher-helpers.js'
+import { parseProxyBatch, redactParsedProxy } from './proxy-parser.js'
 
 /**
  * Create browser runtime, profile/proxy/extension, and team sync action handlers
@@ -17,6 +18,7 @@ export function createRuntimeActions({
   getOverview,
   getDiagnostics,
   getResidentSessions,
+  logger,
 }) {
   async function manageRuntime(params = {}, opts = {}) {
     const caller = opts.caller === 'ui' ? 'ui' : 'agent'
@@ -199,8 +201,112 @@ export function createRuntimeActions({
         return { ok: true, ...(await driver.listProxies()) }
       case 'upsert_proxy':
         return driver.upsertProxy(params.proxy || params)
-      case 'import_proxies':
-        return driver.importProxies(params)
+      case 'parse_proxies': {
+        const rawText = typeof params.text === 'string'
+          ? params.text
+          : Array.isArray(params.lines)
+            ? params.lines.map((l) => String(l ?? '')).join('\n')
+            : ''
+        if (!rawText.trim()) {
+          throw new SocialError('invalid-input', 'At least one proxy line is required')
+        }
+        let existingPoolCheckFailed = false
+        const existingRes = typeof driver.listProxies === 'function'
+          ? await driver.listProxies().catch((err) => {
+              existingPoolCheckFailed = true
+              logger?.warn?.('omnimux-social: parse_proxies listProxies failed', { error: err instanceof Error ? err.message : String(err) })
+              return { proxies: [] }
+            })
+          : { proxies: [] }
+        const existingProxies = Array.isArray(existingRes?.proxies) ? existingRes.proxies : []
+        const parsed = parseProxyBatch(rawText, {
+          existingProxies,
+          defaultProtocol: params.defaultProtocol || params.kind || 'http',
+        })
+        return {
+          ok: true,
+          existingPoolCheckFailed,
+          items: parsed.items.map((item) => ({
+            lineNumber: item.lineNumber,
+            sameEndpointWarning: Boolean(item.sameEndpointWarning),
+            ...redactParsedProxy(item),
+          })),
+          errors: parsed.errors,
+          duplicates: parsed.duplicates,
+          summary: parsed.summary,
+        }
+      }
+      case 'import_proxies': {
+        const rawText = typeof params.text === 'string'
+          ? params.text
+          : Array.isArray(params.lines)
+            ? params.lines.map((l) => String(l ?? '')).join('\n')
+            : ''
+        if (!rawText.trim()) {
+          throw new SocialError('invalid-input', 'At least one proxy line is required')
+        }
+        const allowDuplicates = Boolean(params.allowDuplicates)
+        const existingRes = (!allowDuplicates && typeof driver.listProxies === 'function')
+          ? await driver.listProxies()
+          : { proxies: [] }
+        const existingProxies = Array.isArray(existingRes?.proxies) ? existingRes.proxies : []
+        const parsed = parseProxyBatch(rawText, {
+          existingProxies: allowDuplicates ? [] : existingProxies,
+          defaultProtocol: params.defaultProtocol || params.kind || 'http',
+        })
+        if (parsed.items.length === 0) {
+          if (parsed.duplicates.length > 0 && parsed.errors.length === 0) {
+            return {
+              ok: true,
+              importedCount: 0,
+              skippedDuplicates: parsed.duplicates,
+              errors: parsed.errors,
+              summary: parsed.summary,
+              proxies: [],
+            }
+          }
+          throw new SocialError('invalid-input', 'No valid proxy entries found to import', {
+            errors: parsed.errors,
+            duplicates: parsed.duplicates,
+          })
+        }
+        const namePrefix = typeof params.namePrefix === 'string' ? params.namePrefix.trim() : ''
+        const imported = []
+        const writeErrors = []
+        for (let idx = 0; idx < parsed.items.length; idx += 1) {
+          const item = parsed.items[idx]
+          const label = namePrefix ? `${namePrefix}-${idx + 1}` : item.name
+          try {
+            const upserted = await driver.upsertProxy({
+              name: label,
+              kind: item.kind,
+              host: item.host,
+              port: item.port,
+              username: item.username,
+              password: item.password,
+            })
+            imported.push(redactProxy(upserted?.proxy || { ...item, id: upserted?.id || null, name: label }))
+          } catch (err) {
+            writeErrors.push({
+              lineNumber: item.lineNumber,
+              rawPreview: redactParsedProxy(item)?.preview || `${item.host}:${item.port}`,
+              error: err instanceof Error ? err.message : String(err),
+            })
+          }
+        }
+        return {
+          ok: writeErrors.length === 0 || imported.length > 0,
+          importedCount: imported.length,
+          skippedDuplicates: parsed.duplicates,
+          errors: [...parsed.errors, ...writeErrors],
+          summary: {
+            ...parsed.summary,
+            invalid: parsed.errors.length + writeErrors.length,
+            imported: imported.length,
+          },
+          proxies: imported,
+        }
+      }
       case 'check_proxy':
         return driver.checkProxy({ proxyId: params.proxyId, action: 'check', geoipPath: params.geoipPath })
       case 'diagnose_proxy':

@@ -177,7 +177,10 @@ export function createPiBrowseBootstrap({
         residentSessions: config.residentSessions !== false,
         sessionIdleSeconds: config.sessionIdleSeconds ?? 1800,
         maxLiveProfiles: config.maxLiveProfiles ?? 4,
+        publishUploadTimeoutSeconds: config.publishUploadTimeoutSeconds ?? 600,
         backgroundWindowStrategy: config.backgroundWindowStrategy || 'auto',
+        iphoneControlPath: config.iphoneControlPath || null,
+        defaultDeviceDriverBackend: config.defaultDeviceDriverBackend || 'auto',
         collectionTransportModes: config.collectionTransportModes && typeof config.collectionTransportModes === 'object'
           ? { ...config.collectionTransportModes }
           : {},

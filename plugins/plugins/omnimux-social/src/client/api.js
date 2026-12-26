@@ -80,6 +80,8 @@ export const api = {
 
   listProxies: () => request('/proxies'),
   upsertProxy: (body) => request('/proxies', { method: 'POST', body }),
+  parseProxies: (body) => request('/proxies/parse', { method: 'POST', body }),
+  importProxies: (body) => request('/proxies/import', { method: 'POST', body }),
   checkProxy: (body) => request('/proxies/check', { method: 'POST', body }),
   deleteProxy: (body) => request('/proxies/delete', { method: 'POST', body }),
 

@@ -75,11 +75,26 @@ function cleanOptionalAvatarUrl(value) {
   return sanitizeSafeHttpUrl(value)
 }
 
+const accountsWriteTails = new Map()
+
 /**
  * Atomic JSON account matrix store under `$DSH_HOME/omnimux/social/accounts.json`.
- * Enforces strict UI-Only owner lock on `agent_usable` / `agentUsable`.
+ * Enforces strict UI-Only owner lock on `agent_usable` / `agentUsable` and serializes mutations.
  */
 export function createAccountsStore({ accountsFile, now = () => new Date().toISOString(), logger }) {
+  async function withWriteLock(fn) {
+    const prev = accountsWriteTails.get(accountsFile) ?? Promise.resolve()
+    const run = prev.then(fn, fn)
+    const tail = run.then(() => undefined, () => undefined)
+    accountsWriteTails.set(accountsFile, tail)
+    try {
+      return await run
+    } finally {
+      if (accountsWriteTails.get(accountsFile) === tail) {
+        accountsWriteTails.delete(accountsFile)
+      }
+    }
+  }
   async function readAll() {
     let parsed
     try {
@@ -143,57 +158,59 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
         'AI authorization toggle (agent_usable) is locked to direct UI owner actions only',
       )
     }
-    const all = await readAll()
-    const platform = cleanPlatform(input.platform || 'tiktok')
-    const handle = normalizeHandle(input.handle)
-    const duplicate = all.find(
-      (item) => item.platform === platform && item.handle.toLowerCase() === handle.toLowerCase() && item.status !== 'archived',
-    )
-    if (duplicate) {
-      throw new SocialError('conflict', `Account "${handle}" on "${platform}" already exists`)
-    }
-    const ts = now()
-    const loginState = LOGIN_SET.has(input.loginState) ? input.loginState : 'needs_login'
-    const status = STATUS_SET.has(input.status) ? input.status : 'active'
-    const deviceId = typeof input.deviceId === 'string' && input.deviceId.trim() ? input.deviceId.trim() : null
-    const runtimeKind = cleanRuntimeKind(input.runtimeKind, deviceId)
-    const deviceProvider = runtimeKind === 'device' ? cleanDeviceProvider(input.deviceProvider) : null
-    const deviceOs = runtimeKind === 'device' ? cleanDeviceOs(input.deviceOs) : null
-    const record = {
-      id: input.id || `acc_${randomUUID().slice(0, 8)}`,
-      platform,
-      handle,
-      displayName: typeof input.displayName === 'string' && input.displayName.trim() ? input.displayName.trim() : handle,
-      group: typeof input.group === 'string' && input.group.trim() ? input.group.trim() : 'default',
-      runtimeKind,
-      profileId: runtimeKind === 'browser' && typeof input.profileId === 'string' && input.profileId.trim() ? input.profileId.trim() : null,
-      proxyId: runtimeKind === 'browser' && typeof input.proxyId === 'string' && input.proxyId.trim() ? input.proxyId.trim() : null,
-      deviceId: runtimeKind === 'device' ? deviceId : null,
-      deviceProvider,
-      deviceOs,
-      platformUid: typeof input.platformUid === 'string' && input.platformUid.trim() ? input.platformUid.trim() : null,
-      avatarUrl: cleanOptionalAvatarUrl(input.avatarUrl),
-      status,
-      loginState,
-      agent_usable: caller === 'ui'
-        ? (typeof input.agent_usable === 'boolean'
-          ? input.agent_usable
-          : typeof input.agentUsable === 'boolean'
-            ? input.agentUsable
-            : true)
-        : true,
-      notes: typeof input.notes === 'string' ? input.notes : '',
-      lastProbedAt: input.lastProbedAt || null,
-      lastUsedAt: input.lastUsedAt || null,
-      followerCount: cleanOptionalCount(input.followerCount),
-      worksCount: cleanOptionalCount(input.worksCount),
-      lastAnalyticsSyncAt: cleanOptionalIso(input.lastAnalyticsSyncAt),
-      createdAt: ts,
-      updatedAt: ts,
-    }
-    all.push(record)
-    await writeAll(all)
-    return record
+    return withWriteLock(async () => {
+      const all = await readAll()
+      const platform = cleanPlatform(input.platform || 'tiktok')
+      const handle = normalizeHandle(input.handle)
+      const duplicate = all.find(
+        (item) => item.platform === platform && item.handle.toLowerCase() === handle.toLowerCase() && item.status !== 'archived',
+      )
+      if (duplicate) {
+        throw new SocialError('conflict', `Account "${handle}" on "${platform}" already exists`)
+      }
+      const ts = now()
+      const loginState = LOGIN_SET.has(input.loginState) ? input.loginState : 'needs_login'
+      const status = STATUS_SET.has(input.status) ? input.status : 'active'
+      const deviceId = typeof input.deviceId === 'string' && input.deviceId.trim() ? input.deviceId.trim() : null
+      const runtimeKind = cleanRuntimeKind(input.runtimeKind, deviceId)
+      const deviceProvider = runtimeKind === 'device' ? cleanDeviceProvider(input.deviceProvider) : null
+      const deviceOs = runtimeKind === 'device' ? cleanDeviceOs(input.deviceOs) : null
+      const record = {
+        id: input.id || `acc_${randomUUID().slice(0, 8)}`,
+        platform,
+        handle,
+        displayName: typeof input.displayName === 'string' && input.displayName.trim() ? input.displayName.trim() : handle,
+        group: typeof input.group === 'string' && input.group.trim() ? input.group.trim() : 'default',
+        runtimeKind,
+        profileId: runtimeKind === 'browser' && typeof input.profileId === 'string' && input.profileId.trim() ? input.profileId.trim() : null,
+        proxyId: runtimeKind === 'browser' && typeof input.proxyId === 'string' && input.proxyId.trim() ? input.proxyId.trim() : null,
+        deviceId: runtimeKind === 'device' ? deviceId : null,
+        deviceProvider,
+        deviceOs,
+        platformUid: typeof input.platformUid === 'string' && input.platformUid.trim() ? input.platformUid.trim() : null,
+        avatarUrl: cleanOptionalAvatarUrl(input.avatarUrl),
+        status,
+        loginState,
+        agent_usable: caller === 'ui'
+          ? (typeof input.agent_usable === 'boolean'
+            ? input.agent_usable
+            : typeof input.agentUsable === 'boolean'
+              ? input.agentUsable
+              : true)
+          : true,
+        notes: typeof input.notes === 'string' ? input.notes : '',
+        lastProbedAt: input.lastProbedAt || null,
+        lastUsedAt: input.lastUsedAt || null,
+        followerCount: cleanOptionalCount(input.followerCount),
+        worksCount: cleanOptionalCount(input.worksCount),
+        lastAnalyticsSyncAt: cleanOptionalIso(input.lastAnalyticsSyncAt),
+        createdAt: ts,
+        updatedAt: ts,
+      }
+      all.push(record)
+      await writeAll(all)
+      return record
+    })
   }
 
   async function update(id, patch = {}, { caller = 'ui' } = {}) {
@@ -203,72 +220,76 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
         'Only direct owner actions in the UI may enable or disable agent_usable for an account',
       )
     }
-    const all = await readAll()
-    const idx = all.findIndex((item) => item.id === id)
-    if (idx === -1) throw new SocialError('not-found', `Account "${id}" not found`)
-    const cur = all[idx]
-    const next = { ...cur }
+    return withWriteLock(async () => {
+      const all = await readAll()
+      const idx = all.findIndex((item) => item.id === id)
+      if (idx === -1) throw new SocialError('not-found', `Account "${id}" not found`)
+      const cur = all[idx]
+      const next = { ...cur }
 
-    if (patch.platform !== undefined) next.platform = cleanPlatform(patch.platform)
-    if (patch.handle !== undefined) next.handle = normalizeHandle(patch.handle)
-    if (patch.displayName !== undefined) next.displayName = String(patch.displayName || '').trim() || next.handle
-    if (patch.group !== undefined) next.group = String(patch.group || '').trim() || 'default'
-    if (patch.runtimeKind !== undefined) next.runtimeKind = cleanRuntimeKind(patch.runtimeKind, patch.deviceId ?? next.deviceId)
-    if (patch.deviceId !== undefined) next.deviceId = patch.deviceId ? String(patch.deviceId).trim() : null
-    if (patch.deviceProvider !== undefined) {
-      next.deviceProvider = patch.deviceProvider ? cleanDeviceProvider(patch.deviceProvider) : null
-    }
-    if (patch.deviceOs !== undefined) {
-      next.deviceOs = patch.deviceOs ? cleanDeviceOs(patch.deviceOs) : null
-    }
-    if ((next.runtimeKind || 'browser') === 'device') {
-      next.deviceProvider = next.deviceProvider || 'local'
-      next.deviceOs = next.deviceOs || 'ios'
-      next.profileId = null
-      next.proxyId = null
-    }
-    if (patch.profileId !== undefined && (next.runtimeKind || 'browser') !== 'device') {
-      next.profileId = patch.profileId ? String(patch.profileId).trim() : null
-    }
-    if (patch.proxyId !== undefined && (next.runtimeKind || 'browser') !== 'device') {
-      next.proxyId = patch.proxyId ? String(patch.proxyId).trim() : null
-    }
-    if (patch.platformUid !== undefined) next.platformUid = patch.platformUid ? String(patch.platformUid).trim() : null
-    if (patch.avatarUrl !== undefined) next.avatarUrl = cleanOptionalAvatarUrl(patch.avatarUrl)
-    if (patch.notes !== undefined) next.notes = String(patch.notes || '')
-    if (patch.lastProbedAt !== undefined) next.lastProbedAt = patch.lastProbedAt
-    if (patch.lastUsedAt !== undefined) next.lastUsedAt = patch.lastUsedAt
-    if (patch.followerCount !== undefined) next.followerCount = cleanOptionalCount(patch.followerCount)
-    if (patch.worksCount !== undefined) next.worksCount = cleanOptionalCount(patch.worksCount)
-    if (patch.lastAnalyticsSyncAt !== undefined) next.lastAnalyticsSyncAt = cleanOptionalIso(patch.lastAnalyticsSyncAt)
-    if (patch.loginState !== undefined) {
-      if (!LOGIN_SET.has(patch.loginState)) {
-        throw new SocialError('invalid-input', `Invalid loginState "${patch.loginState}"`)
+      if (patch.platform !== undefined) next.platform = cleanPlatform(patch.platform)
+      if (patch.handle !== undefined) next.handle = normalizeHandle(patch.handle)
+      if (patch.displayName !== undefined) next.displayName = String(patch.displayName || '').trim() || next.handle
+      if (patch.group !== undefined) next.group = String(patch.group || '').trim() || 'default'
+      if (patch.runtimeKind !== undefined) next.runtimeKind = cleanRuntimeKind(patch.runtimeKind, patch.deviceId ?? next.deviceId)
+      if (patch.deviceId !== undefined) next.deviceId = patch.deviceId ? String(patch.deviceId).trim() : null
+      if (patch.deviceProvider !== undefined) {
+        next.deviceProvider = patch.deviceProvider ? cleanDeviceProvider(patch.deviceProvider) : null
       }
-      next.loginState = patch.loginState
-    }
-    if (patch.status !== undefined) {
-      if (!STATUS_SET.has(patch.status)) {
-        throw new SocialError('invalid-input', `Invalid status "${patch.status}"`)
+      if (patch.deviceOs !== undefined) {
+        next.deviceOs = patch.deviceOs ? cleanDeviceOs(patch.deviceOs) : null
       }
-      next.status = patch.status
-    }
-    if (caller === 'ui' && (typeof patch.agent_usable === 'boolean' || typeof patch.agentUsable === 'boolean')) {
-      next.agent_usable = Boolean(patch.agent_usable ?? patch.agentUsable)
-    }
-    next.updatedAt = now()
-    all[idx] = next
-    await writeAll(all)
-    return next
+      if ((next.runtimeKind || 'browser') === 'device') {
+        next.deviceProvider = next.deviceProvider || 'local'
+        next.deviceOs = next.deviceOs || 'ios'
+        next.profileId = null
+        next.proxyId = null
+      }
+      if (patch.profileId !== undefined && (next.runtimeKind || 'browser') !== 'device') {
+        next.profileId = patch.profileId ? String(patch.profileId).trim() : null
+      }
+      if (patch.proxyId !== undefined && (next.runtimeKind || 'browser') !== 'device') {
+        next.proxyId = patch.proxyId ? String(patch.proxyId).trim() : null
+      }
+      if (patch.platformUid !== undefined) next.platformUid = patch.platformUid ? String(patch.platformUid).trim() : null
+      if (patch.avatarUrl !== undefined) next.avatarUrl = cleanOptionalAvatarUrl(patch.avatarUrl)
+      if (patch.notes !== undefined) next.notes = String(patch.notes || '')
+      if (patch.lastProbedAt !== undefined) next.lastProbedAt = patch.lastProbedAt
+      if (patch.lastUsedAt !== undefined) next.lastUsedAt = patch.lastUsedAt
+      if (patch.followerCount !== undefined) next.followerCount = cleanOptionalCount(patch.followerCount)
+      if (patch.worksCount !== undefined) next.worksCount = cleanOptionalCount(patch.worksCount)
+      if (patch.lastAnalyticsSyncAt !== undefined) next.lastAnalyticsSyncAt = cleanOptionalIso(patch.lastAnalyticsSyncAt)
+      if (patch.loginState !== undefined) {
+        if (!LOGIN_SET.has(patch.loginState)) {
+          throw new SocialError('invalid-input', `Invalid loginState "${patch.loginState}"`)
+        }
+        next.loginState = patch.loginState
+      }
+      if (patch.status !== undefined) {
+        if (!STATUS_SET.has(patch.status)) {
+          throw new SocialError('invalid-input', `Invalid status "${patch.status}"`)
+        }
+        next.status = patch.status
+      }
+      if (caller === 'ui' && (typeof patch.agent_usable === 'boolean' || typeof patch.agentUsable === 'boolean')) {
+        next.agent_usable = Boolean(patch.agent_usable ?? patch.agentUsable)
+      }
+      next.updatedAt = now()
+      all[idx] = next
+      await writeAll(all)
+      return next
+    })
   }
 
   async function remove(id) {
-    const all = await readAll()
-    const idx = all.findIndex((item) => item.id === id)
-    if (idx === -1) throw new SocialError('not-found', `Account "${id}" not found`)
-    const [removed] = all.splice(idx, 1)
-    await writeAll(all)
-    return removed
+    return withWriteLock(async () => {
+      const all = await readAll()
+      const idx = all.findIndex((item) => item.id === id)
+      if (idx === -1) throw new SocialError('not-found', `Account "${id}" not found`)
+      const [removed] = all.splice(idx, 1)
+      await writeAll(all)
+      return removed
+    })
   }
 
   return {
