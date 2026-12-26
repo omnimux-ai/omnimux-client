@@ -591,6 +591,65 @@ test('workspace changes while recovering a reserved session leave existing nativ
   assert.deepEqual(archived, [])
 })
 
+async function checkColdReservation(t, scenario) {
+  const model = fixture()
+  const { runtime, ctx, state, workspace } = await makeRuntime(t, model)
+  let request = newBot
+  if (scenario === 'createTask' || scenario === 'nextPart') {
+    const bot = await runtime.run(newBot)
+    request = newTask(bot.botId)
+    if (scenario === 'nextPart') request = taskAction('nextPart', await runtime.run(request))
+  }
+  const create = ctx.sessionController.create
+  ctx.sessionController.create = async () => { throw new Error('Interrupted before native creation') }
+  await assert.rejects(runtime.run(request), { code: 'unavailable' })
+  const [reserved] = runtime.snapshot().blockedSessionIds
+  assert.ok(reserved && !state.persisted.has(reserved))
+  await runtime.close()
+  model.evict()
+  if (scenario === 'legacy') {
+    const pending = Object.values(state.saved.operations).find(op => op.sessionId === reserved)
+    delete pending.directoryFingerprint
+  } else if (scenario !== 'unchanged') {
+    const moved = realpathSync(mkdirSync(join(state.dshHome, 'next-folder'), { recursive: true }))
+    ctx.workspaceRegistry.environments.setMainDirectory(workspace.defaultEnvironmentId, moved)
+    state.expectedNativeDirectory = moved
+  }
+  ctx.sessionController.create = create
+  const { runtime: restarted } = await makeRuntime(t, model)
+  if (scenario === 'unchanged') {
+    assert.equal((await restarted.run(request)).sessionId, reserved)
+    return
+  }
+  const before = state.calls.length
+  await assert.rejects(restarted.run(request), { code: 'workspace-not-found' })
+  assert.equal(state.calls.length, before)
+  assert.equal(state.persisted.has(reserved), false)
+  await assert.rejects(restarted.run(request), { code: 'conflict' })
+  const fresh = await restarted.run({ ...request, requestId: 'after-reselection' })
+  assert.equal(state.live.get(fresh.sessionId).header.cwd, state.expectedNativeDirectory ?? state.directory)
+}
+
+test('a cold reservation rejects a moved project for a new Bot', async t => {
+  await checkColdReservation(t, 'createBot')
+})
+
+test('a cold reservation rejects a moved project for a new task', async t => {
+  await checkColdReservation(t, 'createTask')
+})
+
+test('a cold reservation rejects a moved project for a task continuation', async t => {
+  await checkColdReservation(t, 'nextPart')
+})
+
+test('a cold reservation resumes with the original directory', async t => {
+  await checkColdReservation(t, 'unchanged')
+})
+
+test('a cold reservation rejects an unverifiable legacy directory', async t => {
+  await checkColdReservation(t, 'legacy')
+})
+
 test('a partial native create resumes the reserved ID across a cold restart', async t => {
   const model = fixture()
   const { runtime } = await makeRuntime(t, model)
@@ -606,6 +665,22 @@ test('a partial native create resumes the reserved ID across a cold restart', as
   assert.equal(bot.sessionId, reserved)
   assert.deepEqual(model.state.calls, [['create', reserved], ['rename', reserved, newBot.name]])
   assert.equal(model.state.leases, 0)
+})
+
+test('a partial native create with a legacy reservation resumes from a verified session header', async t => {
+  const model = fixture()
+  const { runtime, state } = await makeRuntime(t, model)
+  state.createFailure = true
+  await assert.rejects(runtime.run(newBot), { code: 'unavailable' })
+  const [reserved] = runtime.snapshot().ownedSessionIds
+  await runtime.close()
+  model.evict()
+  const pending = Object.values(state.saved.operations).find(op => op.sessionId === reserved)
+  delete pending.directoryFingerprint
+  const restarted = await makeRuntime(t, model)
+  assert.equal((await restarted.runtime.run(newBot)).sessionId, reserved)
+  assert.deepEqual(state.calls, [['create', reserved], ['rename', reserved, newBot.name]])
+  assert.equal(state.leases, 0)
 })
 
 test('an unexpected native create identity is never adopted or renamed', async t => {

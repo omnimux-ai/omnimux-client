@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { isAbsolute } from 'node:path'
 import { serviceOf } from './delivery.js'
 import { checkDirectoryOverlap, isFolder } from './folders.js'
-import { BotError } from './state.js'
+import { BotError, hash } from './state.js'
 
 const NATIVE_DELIVERY_TIMEOUT_MS = 15_000
 
@@ -167,7 +167,7 @@ export async function verifySessionDirectory({ bots, privateArchives }, dir, pri
 }
 
 export async function provisionSession(ctx, {
-  sessionId, getState, privateBotId, workspaceId, expectedWorkspaceDirectory,
+  sessionId, getState, privateBotId, workspaceId, expectedWorkspaceDirectory, reservation,
   cwd: explicitCwd, title, agentPreset, allowSeeded = false,
 }, signal) {
   if (!nonEmptySessionId(sessionId)) {
@@ -189,6 +189,9 @@ export async function provisionSession(ctx, {
     }
   } else {
     throw new BotError('workspace-not-found', 'A workspace or working directory is required.')
+  }
+  if (reservation?.directoryFingerprint !== undefined && reservation.directoryFingerprint !== hash(targetPath)) {
+    throw new WorkspaceProvisionInvalidated()
   }
   const controller = serviceOf(ctx, 'sessionController')
   const registry = serviceOf(ctx, 'workspaceRegistry')
@@ -236,6 +239,9 @@ export async function provisionSession(ctx, {
     }
   } else {
     signal?.throwIfAborted()
+    // Pre-upgrade reservations have no directory fingerprint. Only an existing
+    // native header can prove that their original directory still matches.
+    if (reservation && reservation.directoryFingerprint === undefined) throw new WorkspaceProvisionInvalidated()
     // A working directory gives the Agent its project context without enrolling
     // it as a candidate for native Workspace blank-session reuse.
     const created = await controller.create({

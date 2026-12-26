@@ -204,12 +204,10 @@ export function createRuntimeActions(ctx, {
       }
     }
 
-    let expectedWorkspaceDirectory
     if (!operation) {
       let resolvedWs
       if (workspaceId !== undefined || !explicitCwd) {
         resolvedWs = await resolveWorkspace(ctx, workspaceId)
-        if (explicitCwd === undefined) expectedWorkspaceDirectory = resolvedWs.directory
       }
       if (input.action === 'createBot') {
         const candidateDir = explicitCwd ?? resolvedWs?.directory
@@ -222,6 +220,7 @@ export function createRuntimeActions(ctx, {
       const taskId = input.action === 'createTask' ? mint('task') : task?.id
       operation = {
         action: input.action, fingerprint, stage: 'provisioning', sessionId: mint('session-bot'), botId,
+        directoryFingerprint: hash(explicitCwd ?? resolvedWs.directory),
         logicalAddress: taskId === undefined ? foregroundAddress(botId) : taskAddress(taskId),
         ...(taskId === undefined ? {} : { taskId }),
       }
@@ -229,6 +228,7 @@ export function createRuntimeActions(ctx, {
     }
     const { sessionId, botId, taskId, logicalAddress } = operation
     if (operation.stage === 'provisioning') {
+      const { directoryFingerprint, ...receiptFields } = operation
       const title = input.name ?? input.title ?? task.title
       let checkWorkspaceBinding
       try {
@@ -238,14 +238,14 @@ export function createRuntimeActions(ctx, {
           sessionId,
           ...(workspaceId !== undefined ? { workspaceId } : {}),
           ...(explicitCwd !== undefined ? { cwd: explicitCwd } : {}),
-          expectedWorkspaceDirectory,
+          reservation: { directoryFingerprint },
           title,
         }, runnerSignal)
         const rejection = checkWorkspaceBinding()
         if (rejection) await rejection
       } catch (cause) {
         if (cause?.code === 'conflict' || cause instanceof WorkspaceProvisionInvalidated) {
-          await save(key, { ...operation, stage: 'invalidated' })
+          await save(key, { ...receiptFields, stage: 'invalidated' })
         }
         throw cause
       }
@@ -262,7 +262,7 @@ export function createRuntimeActions(ctx, {
           ...(taskExplicitWorkDir !== undefined ? { workDir: taskExplicitWorkDir } : {}),
         })
       }
-      operation = { ...operation, stage: input.brief === undefined ? 'complete' : 'ready' }
+      operation = { ...receiptFields, stage: input.brief === undefined ? 'complete' : 'ready' }
       if (task) {
         const segment = { sessionId: task.sessionId, endedAt: Date.now() }
         if (!pushThreadPart(nextBot, task.sessionId, sessionId, segment)) {
