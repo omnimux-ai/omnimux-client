@@ -73,6 +73,9 @@
   min-width: 60px;
   max-width: 180px;
   padding: 0;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .wf-material-node__badge {
@@ -249,6 +252,7 @@
   width: max-content;
   white-space: nowrap;
   pointer-events: auto;
+  cursor: default;
 }
 
 .wf-floating-top-pill__measure {
@@ -1626,6 +1630,7 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
 .wf-panel-shell {
   position: absolute;
   z-index: 50;
+  cursor: default;
 }
 
 @keyframes wf-panel-card-in {
@@ -2381,6 +2386,9 @@ button.wf-slot-well.wf-slot-well--append:hover {
   padding: 0;
   min-height: 40px;
   overflow-y: auto;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
   transition: min-height 180ms ease;
 }
 
@@ -8054,6 +8062,9 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   font-weight: 500;
   padding: 1px 6px;
   outline: none;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* ==================== 编组顶部整行 (GroupTopRow: 名称在左，工具栏在右) ==================== */
