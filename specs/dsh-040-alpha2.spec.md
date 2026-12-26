@@ -110,7 +110,8 @@ Gitleaks 8.30.1 对实际 Alpha.2 会话和模型补丁均未报告误报。换�
 
 - 输入范围：本机文件、相对位置、远端文件、无法核实来源的旧会话、拒绝读取的文件和独立 Blob。
 - 性质：仅允许会话可读的本机原文件。拒绝后不得下载同一资源或用字节副本重试。独立 Blob 保留原行为。
-- 属性用例：`app/dsh-desktop-next/tests/upstream-family/file-drag-resource.spec.ts`、`app/dsh-desktop-next/tests/upstream-family/file-drag-renderer.spec.ts`
+- 属性用例：`app/dsh-desktop-next/tests/upstream-family/file-drag-resource.spec.ts`
+- 相关验证：`app/dsh-desktop-next/tests/upstream-family/file-drag-renderer.spec.ts`
 - 撤回后失败：旧 Host 在相对路径、远端地址、远端会话及来源未知四类输入上失败。原客户端在两种拒绝以及已加载 Blob 的摘要不匹配时仍然成功拖出，7 项有 3 项失败。
 - 恢复后通过：客户端 7/7，真实 Host 原文件核验和操作系统拒读用例通过。异平台路径负例补齐后，桌面拖出与相邻用例合计 147/147。
 
@@ -126,6 +127,7 @@ Gitleaks 8.30.1 对实际 Alpha.2 会话和模型补丁均未报告误报。换�
 
 - 输入范围：当前会话和已关闭的会话、有多页历史的任务、隐藏会话、尚未结束的轮次和取消请求。
 - 性质：使用官方会话事件接口按序列范围分页，保留调用方的授权和取消信号。助手自己的历史、记忆摘录和投递核对读取同一格式。
-- 属性用例：`plugins/plugins/omnimux-bots/src/host/chat-index.test.js`、`plugins/plugins/omnimux-bots/src/host/memory.test.js`、`app/dsh-desktop-next/e2e/support/bots-m4-flow.ts`
-- 撤回后失败：新版宿主移除了旧的分页别名，桌面空闲记忆检查未发出任何摘要请求，指定偏好未写入。
-- 恢复后通过：实际桌面连接脚本化网关，空闲记忆写入、敏感条目拒绝、上下文检查点、历史搜索和恢复均通过。助手单测 856 项通过。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/chat-index.test.js`
+- 相关验证：`plugins/plugins/omnimux-bots/src/host/memory.test.js`、`app/dsh-desktop-next/e2e/support/bots-m4-flow.ts`
+- 撤回后失败：新版宿主移除了旧的分页别名，桌面空闲记忆检查未发出任何摘要请求，指定偏好未写入。只还原旧版回读时，历史搜索用例也未能找到指定消息。
+- 恢复后通过：实际桌面连接脚本化网关，空闲记忆写入、敏感条目拒绝、上下文检查点、历史搜索和恢复均通过。同一搜索用例在恢复后通过。助手单测 856 项通过。补充取消与缺失信号对照后，相关单测 126 项通过。

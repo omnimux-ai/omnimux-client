@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { createChatIndexService } from './chat-index.js'
+import { readSessionHistoryPage } from './delivery.js'
 import { createBotRuntime } from './index.js'
 
 test('M4 chat-index FTS5 trigram, CJK bigram, tool call_id pagination, hidden/throughSeq bounds, and replacement stub skip', async t => {
@@ -56,7 +57,7 @@ test('M4 chat-index FTS5 trigram, CJK bigram, tool call_id pagination, hidden/th
   const ctx = {
     sessionController: {
       async events({ address: { sessionId } }, signal) {
-        assert.ok(signal instanceof AbortSignal)
+        signal.throwIfAborted()
         const list = sessions.get(sessionId) ?? []
         return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
@@ -103,6 +104,24 @@ test('M4 chat-index FTS5 trigram, CJK bigram, tool call_id pagination, hidden/th
   const around = await chatIndex.aroundOwnChat('b1', 'part 1 #0')
   assert.equal(around.exact, true)
   assert.ok(around.lines.some(l => l.includes('中文分词检索')))
+})
+
+test('M4 native history adds a required read signal and preserves caller cancellation', async () => {
+  const event = { seq: 1, type: 'user/message' }
+  const controller = {
+    async events(_request, signal) {
+      signal.throwIfAborted()
+      return { records: [{ event }], hasMore: false }
+    },
+  }
+
+  await assert.rejects(controller.events({ address: { kind: 'session', sessionId: 's-cur' } }), TypeError)
+  const page = await readSessionHistoryPage(controller, 's-cur', { maxMessages: 1 })
+  assert.deepEqual(page, { events: [event], hasMore: false })
+
+  const cancellation = new Error('History read cancelled')
+  const signal = AbortSignal.abort(cancellation)
+  await assert.rejects(readSessionHistoryPage(controller, 's-cur', { signal, maxMessages: 1 }), cancellation)
 })
 
 test('M4 read_own_chat falls back cleanly when SQLite is unavailable and reads externalized segment-notes', async t => {
@@ -155,7 +174,7 @@ test('M4 read_own_chat falls back cleanly when SQLite is unavailable and reads e
       cancel: async () => {},
       prompt: async () => ({ accepted: true }),
       async events({ address: { sessionId } }, signal) {
-        assert.ok(signal instanceof AbortSignal)
+        signal.throwIfAborted()
         const evs = sessionsMap.get(sessionId)?.events ?? []
         return { records: evs.map(event => ({ event })), hasMore: false }
       },
@@ -237,7 +256,7 @@ test('M4 chat-index enforces hiddenSessions, open turn/start exclusion, SQLite-u
       cancel: async () => {},
       prompt: async () => ({ accepted: true, deferred: true }),
       async events({ address: { sessionId: sid } }, signal) {
-        assert.ok(signal instanceof AbortSignal)
+        signal.throwIfAborted()
         const evs = sessionsMap.get(sid)?.events ?? []
         return { records: evs.map(event => ({ event })), hasMore: false }
       },
@@ -325,7 +344,7 @@ test('M4 chat-index enforces hiddenSessions, open turn/start exclusion, SQLite-u
   const ci2 = createChatIndexService({
     sessionController: {
       async events({ address: { sessionId } }, signal) {
-        assert.ok(signal instanceof AbortSignal)
+        signal.throwIfAborted()
         const evs = hiddenSessionsMap.get(sessionId) ?? []
         return { records: evs.map(event => ({ event })), hasMore: false }
       },
@@ -372,7 +391,7 @@ test('M4 chat-index SQLite mode excludes open turn/start until turn/end across r
   const chatIndex = createChatIndexService({
     sessionController: {
       async events({ address: { sessionId } }, signal) {
-        assert.ok(signal instanceof AbortSignal)
+        signal.throwIfAborted()
         const list = sessionId === 's-cur' ? sCurEvents : []
         return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
@@ -483,7 +502,7 @@ test('M4 omnimux_bot_read_own_chat hides first-turn-only open turn with SQLite e
       cancel: async () => {},
       prompt: async () => ({ accepted: true }),
       async events({ address: { sessionId } }, signal) {
-        assert.ok(signal instanceof AbortSignal)
+        signal.throwIfAborted()
         const evs = sessionsMap.get(sessionId)?.events ?? []
         return { records: evs.map(event => ({ event })), hasMore: false }
       },
@@ -601,7 +620,7 @@ test('M4 chat-index SQLite combined hiddenSessions + openTurn, task s-cur isolat
     sessionController: {
       // Simulate real DSH backwards pagination: filter seq < beforeSeq, return last `maxMessages` ascending
       async events({ address: { sessionId }, beforeSeq, maxMessages }, signal) {
-        assert.ok(signal instanceof AbortSignal)
+        signal.throwIfAborted()
         const all = sessions.get(sessionId) ?? []
         const filtered = beforeSeq !== undefined ? all.filter(ev => ev.seq < beforeSeq) : all
         const slice = filtered.slice(-maxMessages)
@@ -680,7 +699,7 @@ test('SM2: chat-index ownerOfSession defense-in-depth excludes foreign private B
   const chatIndex = createChatIndexService({
     sessionController: {
       async events({ address: { sessionId } }, signal) {
-        assert.ok(signal instanceof AbortSignal)
+        signal.throwIfAborted()
         const list = sessions.get(sessionId) ?? []
         return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
