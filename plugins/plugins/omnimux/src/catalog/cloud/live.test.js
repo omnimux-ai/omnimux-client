@@ -100,3 +100,40 @@ test('no usable copy at all reports source none without throwing', (t) => {
   assert.equal(resolved.source, 'none')
   assert.equal(resolved.digest, null)
 })
+
+test('markMemoryFresh returns false when empty and advances fetchedAt without changing generatedAt', (t) => {
+  const live = fixture(t, { bundled: 'bundled-model', bundledAt: '2026-10-20T00:00:00.000Z' })
+  assert.equal(live.markMemoryFresh('2026-10-24T01:00:00.000Z'), false)
+
+  live.setMemory(snapshotWith('memory-model', '2026-10-24T00:00:00.000Z'), { fetchedAt: '2026-10-24T00:00:00.000Z' })
+  assert.equal(live.resolve().fetchedAt, '2026-10-24T00:00:00.000Z')
+  assert.equal(live.resolve().generatedAt, '2026-10-24T00:00:00.000Z')
+
+  assert.equal(live.markMemoryFresh('2026-10-24T02:00:00.000Z'), true)
+  const resolved = live.resolve()
+  assert.equal(resolved.source, 'remote')
+  assert.equal(resolved.generatedAt, '2026-10-24T00:00:00.000Z')
+  assert.equal(resolved.fetchedAt, '2026-10-24T02:00:00.000Z')
+})
+
+test('resolve adopts newer disk fetchedAt only when the winning memory copy has identical content', (t) => {
+  const live = fixture(t, {
+    bundled: 'bundled-model',
+    bundledAt: '2026-10-20T00:00:00.000Z',
+    disk: 'shared-model',
+    diskAt: '2026-10-24T00:00:00.000Z',
+  })
+  live.setMemory(snapshotWith('shared-model', '2026-10-24T00:00:00.000Z'), { fetchedAt: '2026-10-24T00:00:00.000Z' })
+  live.store.markFresh({ fetchedAt: '2026-10-24T03:00:00.000Z' })
+  const matched = live.resolve()
+  assert.equal(matched.source, 'remote')
+  assert.equal(matched.generatedAt, '2026-10-24T00:00:00.000Z')
+  assert.equal(matched.fetchedAt, '2026-10-24T03:00:00.000Z')
+
+  live.setMemory(snapshotWith('different-model', '2026-10-24T00:00:00.000Z'), { fetchedAt: '2026-10-24T01:00:00.000Z' })
+  live.store.markFresh({ fetchedAt: '2026-10-24T04:00:00.000Z' })
+  const mismatched = live.resolve()
+  assert.equal(mismatched.source, 'remote')
+  assert.equal(mismatched.snapshot.models[0].id, 'different-model')
+  assert.equal(mismatched.fetchedAt, '2026-10-24T01:00:00.000Z')
+})

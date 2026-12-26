@@ -116,7 +116,8 @@ function CatalogSyncPanel({ t }) {
 
   const snapshot = state?.snapshot
   const refreshState = state?.refresh
-  const updatedText = snapshot?.generatedAt ? formatSyncTimestamp(snapshot.generatedAt) : t('models.syncUnknown')
+  const syncedAt = snapshot?.fetchedAt || snapshot?.generatedAt
+  const updatedText = syncedAt ? formatSyncTimestamp(syncedAt) : t('models.syncUnknown')
   return (
     <div className="omnimux-models-card" data-section="catalog-sync">
       <div className="omnimux-models-card__head">

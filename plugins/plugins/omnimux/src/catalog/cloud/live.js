@@ -41,7 +41,7 @@ export function createLiveCatalog(deps) {
   const viewKey = deps.viewKey ?? ANONYMOUS_VIEW
   const store = createCloudCatalogStore(deps.home, { viewKey })
   const now = deps.now ?? Date.now
-  /** @type {{ snapshot: object, generatedAt: string|null, digest: string }|undefined} */
+  /** @type {{ snapshot: object, generatedAt: string|null, fetchedAt: string|null, digest: string, presentationDigest: string }|undefined} */
   let memory
 
   /** @param {object} snapshot @param {{ generatedAt?: string|null, fetchedAt?: string|null }} [meta] */
@@ -84,8 +84,9 @@ export function createLiveCatalog(deps) {
     const candidates = floor ? [floor] : []
 
     const diskRead = store.read()
+    let disk
     if (diskRead?.snapshot) {
-      const disk = { kind: 'disk', ...describe(diskRead.snapshot, diskRead.meta), meta: diskRead.meta }
+      disk = { kind: 'disk', ...describe(diskRead.snapshot, diskRead.meta), meta: diskRead.meta }
       if (floor && timeOf(disk.generatedAt ?? disk.fetchedAt) < timeOf(floor.generatedAt ?? floor.fetchedAt)) {
         drop.push({ kind: 'disk', reason: 'older_than_bundled' })
       } else {
@@ -110,6 +111,14 @@ export function createLiveCatalog(deps) {
 
     const winner = candidates[0]
     const diskMeta = diskRead?.meta
+    const diskAccepted = Boolean(disk) && !drop.some((item) => item.kind === 'disk')
+    const memoryMatchesDisk = winner?.kind === 'memory'
+      && diskAccepted
+      && winner.digest === disk.digest
+      && winner.presentationDigest === disk.presentationDigest
+    const fetchedAt = memoryMatchesDisk && timeOf(diskMeta?.fetchedAt) > timeOf(winner.fetchedAt)
+      ? diskMeta.fetchedAt
+      : (winner?.fetchedAt ?? diskMeta?.fetchedAt ?? null)
     const stale = winner?.kind === 'bundled'
       ? Boolean(floor)
       : diskMeta?.stale === true && winner?.kind !== 'memory'
@@ -119,7 +128,7 @@ export function createLiveCatalog(deps) {
       digest: winner?.digest ?? null,
       presentationDigest: winner?.presentationDigest ?? null,
       generatedAt: winner?.generatedAt ?? null,
-      fetchedAt: winner?.fetchedAt ?? diskMeta?.fetchedAt ?? null,
+      fetchedAt,
       stale,
       drop,
       bundledIssue: bundledRead.snapshot ? null : bundledRead.issue,
@@ -133,9 +142,22 @@ export function createLiveCatalog(deps) {
     resolve,
 
     /** Record a freshly accepted snapshot for this process. */
-    setMemory(snapshot) {
-      memory = describe(snapshot, { fetchedAt: new Date(now()).toISOString() })
+    setMemory(snapshot, meta = {}) {
+      const fetchedAt = typeof meta?.fetchedAt === 'string' && meta.fetchedAt
+        ? meta.fetchedAt
+        : new Date(now()).toISOString()
+      memory = describe(snapshot, { fetchedAt })
       return memory
+    },
+
+    /** Advance the active in-memory snapshot's last successful sync time without changing its content. */
+    markMemoryFresh(fetchedAt) {
+      if (!memory) return false
+      const stamp = typeof fetchedAt === 'string' && fetchedAt
+        ? fetchedAt
+        : new Date(now()).toISOString()
+      memory = { ...memory, fetchedAt: stamp }
+      return true
     },
 
     /** @returns {boolean} whether a snapshot was held in memory. */

@@ -20,7 +20,12 @@ export function createAccountCatalog(deps) {
     if (active?.id === id) return active
     const changed = Boolean(active)
     const viewKey = id ? `member-${createHash('sha256').update(`${canonicalUrl}\n${id}`).digest('hex')}` : undefined
-    const live = createLiveCatalog({ home: deps.home, bundledDir: deps.bundledDir, viewKey })
+    const live = createLiveCatalog({
+      home: deps.home,
+      bundledDir: deps.bundledDir,
+      viewKey,
+      ...(deps.now ? { now: deps.now } : {}),
+    })
     const buildView = (denied = false) => {
       const view = live.resolve()
       return {
@@ -47,6 +52,7 @@ export function createAccountCatalog(deps) {
       timeoutMs: deps.timeoutMs,
       origin: deps.siteBaseUrl,
       fetchImpl: deps.fetchImpl,
+      ...(deps.now ? { now: deps.now } : {}),
       isCurrent,
       accountScoped: Boolean(id),
       authorizationHeaders: id ? async () => {

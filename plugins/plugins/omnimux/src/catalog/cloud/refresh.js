@@ -51,7 +51,7 @@ export function disappearance(current, incoming) {
 
 /**
  * @param {{
- *   live: { resolve: Function, setMemory: Function, store: object },
+ *   live: { resolve: Function, setMemory: Function, markMemoryFresh?: Function, store: object },
  *   url: string,
  *   ttlSeconds: number,
  *   timeoutMs: number,
@@ -181,10 +181,13 @@ export function createCatalogRefresher(deps) {
         // 'unchanged' is a healthy outcome: nothing to announce, but the
         // attempt time and any stale mark still have to move.
         deps.live.store.markFresh({ fetchedAt })
-        if (accepted.reason === 'unchanged') deps.onUnchanged?.()
+        if (accepted.reason === 'unchanged') {
+          deps.live.markMemoryFresh?.(fetchedAt)
+          deps.onUnchanged?.()
+        }
         return { status: 'ok', changed: false, reason: accepted.reason, digest: accepted.digest }
       }
-      deps.live.setMemory(snapshot)
+      deps.live.setMemory(snapshot, { fetchedAt })
       if (typeof deps.onChanged === 'function') deps.onChanged(snapshot)
       return { status: 'ok', changed: true, digest: accepted.digest, summary: { models: modelIds(snapshot).size } }
     })()
