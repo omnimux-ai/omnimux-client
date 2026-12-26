@@ -467,6 +467,8 @@ export function sanitizeProviderKey(providerKey?: string): string | null {
   return norm;
 }
 
+const SOCIAL_DATA_PREFIX_RE = /^(?:tiktok|youtube|instagram|x)-/;
+
 /**
  * 启发式推导模型所属模态（image / video / audio），用于 BYOK 渠道可用性精细门禁。
  */
@@ -475,7 +477,7 @@ export function detectModelModality(modelId: string): 'image' | 'video' | 'audio
   const id = parsed.toLowerCase();
 
   // 社交数据采集模型前缀不得误判为生成式视频模型
-  if (/^(?:tiktok|youtube|instagram|x)-/.test(id)) {
+  if (SOCIAL_DATA_PREFIX_RE.test(id)) {
     return null;
   }
 
@@ -559,6 +561,11 @@ export function resolveModelChannelGroups(
   const officialGroups = normalizeDirectoryGroups(directoryGroups);
 
   if (!isRuntimeByokChannelSettings(runtimeSettings)) {
+    return officialGroups;
+  }
+
+  // 社交数据采集模型不接受仅覆盖 image/video/audio 的自备媒体渠道
+  if (SOCIAL_DATA_PREFIX_RE.test(parsedModelId.toLowerCase().trim())) {
     return officialGroups;
   }
 

@@ -176,7 +176,7 @@ export function inferCapabilityFromModel(modelId, snapshot) {
       const listedOutput = Array.isArray(snapModel?.contract?.operations)
         ? snapModel.contract.operations.find((op) => op && op.output && typeof op.output.type === 'string')?.output?.type?.toLowerCase().trim()
         : ''
-      if (listedOutput && ['image', 'video', 'audio', 'text'].includes(listedOutput)) {
+      if (listedOutput && ['image', 'video', 'audio', 'text', 'data'].includes(listedOutput)) {
         return listedOutput
       }
     }
@@ -187,8 +187,8 @@ export function inferCapabilityFromModel(modelId, snapshot) {
   if (INFERRED_VIDEO_MODELS.has(id)) return 'video'
   if (INFERRED_AUDIO_MODELS.has(id)) return 'audio'
 
-  // 3. 社交数据模型前缀不得误判为生成式视频模型
-  if (SOCIAL_DATA_PREFIX_RE.test(id)) return ''
+  // 3. 社交数据模型前缀不得误判为生成式视频模型，且须标记为 data 以隔离媒体 BYOK
+  if (SOCIAL_DATA_PREFIX_RE.test(id)) return 'data'
 
   // 4. 模式关键字推导
   if (id.includes('image') || id.includes('flux') || id.includes('midjourney') || id.startsWith('mj-') || id.includes('seedream') || id.includes('imagen') || id.includes('banana') || id.includes('dall-e') || id.includes('sd-') || id.includes('stable-diffusion')) {

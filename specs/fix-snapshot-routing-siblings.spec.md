@@ -7,10 +7,11 @@
 在 #1232 修复文字与媒体执行入口单次调用快照分裂后，对 `omnimux` 与 `omnimux-workflow` 全量调用点做兄弟路径排查，确认仍存在 6 处同源隐患：
 
 1. `submit-guard/guard.js`：`guardSubmit` 在入口处只读一次快照并存入 `suggestionCtx.snapshot`，但 `validateAndMapSubmission` 调用 `gatewayMembershipRejection(modelAdmit.modelId, opts)` 时未传入该快照，导致未显式传入 `opts.snapshot` 的调用触发第二次全局快照读取。
-2. `media/generation-mapping.js` 与 `catalog/generation-products.js`：单次映射在 `getModelChannelGroups` 与 `resolveMediaRoute` 间读取两次全局快照；`createGenerationProducts.snapshot()` 在遍历模型与分组时也未共享同一份快照。
-3. `catalog/serving/byok-channels.js`、`channel-groups.js` 与 `omnimux-workflow` `channelGroups.ts`：能力/模态判断忽略网关快照契约并缺少近期上线模型族（`seedream-5-5`、`mj-v8-2`、`happywan`、`happywan-task`、`magi-2`、`vidu-q3`、`pixverse-v6`、`seedasr-auc`、`bigasr-auc`），且将社交数据模型 `tiktok-video` / `youtube-video` 误判为 `video`，导致错模态 BYOK 渠道串入。
-4. `media/speech.js` 与 `media/execute.js`：同步 `/v1/audio/speech` 未通过 `withRoutingGroup` 透传 `X-Omnimux-Group` 请求头，且调用 `generateSpeech` 时未统一使用 `guardPlan.modelId`。
-5. `omnimux-workflow` `materialGatewayExecutor.ts`、`materialSlotInputs.ts`、`prepareExecutionSlotGraph.ts` 与 `canvasSlotRecompute.ts`：将 `@group` 拆解与 `pinnedGroup` 透传限制在 `image`/`video` 节点，导致 `text`/`audio` 节点的内联 `model@group` 被拒（`model-not-allowed`）或显式单线分组被静默丢弃。
+2. `media/generation-mapping.js`：单次映射在 `getModelChannelGroups` 与 `resolveMediaRoute` 间读取两次全局快照。
+3. `catalog/generation-products.js`：`createGenerationProducts.snapshot()` 在遍历模型与分组时未共享同一份快照。
+4. `catalog/serving/byok-channels.js`、`channel-groups.js` 与 `omnimux-workflow` `channelGroups.ts`：能力/模态判断忽略网关快照契约并缺少近期上线模型族（`seedream-5-5`、`mj-v8-2`、`happywan`、`happywan-task`、`magi-2`、`vidu-q3`、`pixverse-v6`、`seedasr-auc`、`bigasr-auc`）；`tiktok-`/`youtube-`/`instagram-`/`x-` 社交数据前缀与仅含 `output.type: 'data'` 而无 `contract.family` 的模型须识别为 `data`（在工作流无快照路径直接拦截媒体 BYOK），防止返回空值绕过模态过滤导致视频、图片和音频 BYOK 均被误挂载。
+5. `media/speech.js` 与 `media/execute.js`：同步 `/v1/audio/speech` 未通过 `withRoutingGroup` 透传 `X-Omnimux-Group` 请求头，且调用 `generateSpeech` 时未统一使用 `guardPlan.modelId`。
+6. `omnimux-workflow` `materialGatewayExecutor.ts`、`materialSlotInputs.ts`、`prepareExecutionSlotGraph.ts` 与 `canvasSlotRecompute.ts`：将 `@group` 拆解与 `pinnedGroup` 透传限制在 `image`/`video` 节点，导致 `text`/`audio` 节点的内联 `model@group` 被拒（`model-not-allowed`）或显式单线分组被静默丢弃。
 
 ## 回归验证
 
@@ -32,8 +33,8 @@
 
 ### 网关快照契约优先于启发式能力判断（BYOK 隔离）
 
-- 输入范围：带 `contract.family` 的网关快照样本（`seedream-5-5` `image`、`happywan` `video`、`gemini-4-hydrogen` `llm`、`tiktok-video` `data`）及无快照的新模型族（`mj-v8-2`、`happywan-task`、`magi-2`、`seedasr-auc`、`youtube-video`），配合仅视频或仅图片的 BYOK 配置。
-- 性质：有快照时优先使用网关 `contract.family`（缺省再读操作 `output.type`），仅视频 BYOK 不得挂载到图片/文本/数据模型，仅图片 BYOK 挂载到 `seedream-5-5` 时保留 `{ inputs: { image: { max: 1 } } }` 默认约束且不得挂载到视频模型。
+- 输入范围：带 `contract.family` 的网关快照样本（`seedream-5-5` `image`、`happywan` `video`、`gemini-4-hydrogen` `llm`、`tiktok-video` `data`）、无 `contract.family` 但操作输出为 `output.type: 'data'` 的 `custom-scraper`，以及无快照的新模型族与社交数据前缀（`mj-v8-2`、`happywan-task`、`magi-2`、`seedasr-auc`、`tiktok-video`、`youtube-video`、`instagram-reel`、`x-post`），配合仅视频、仅图片或仅音频 BYOK 配置。
+- 性质：有快照时优先使用网关 `contract.family`（缺省再读操作 `output.type`，含 `'data'`）；社交数据前缀无快照时返回 `'data'`；仅视频/图片/音频 BYOK 均不得挂载到 `data` 模型（含缺 `contract.family` 与空快照路径），仅图片 BYOK 挂载到 `seedream-5-5` 时保留 `{ inputs: { image: { max: 1 } } }` 默认约束且不得挂载到视频模型。
 - 属性用例：`plugins/plugins/omnimux/src/catalog/serving/channel-groups.test.js`
 - 撤回后失败：运行隔离 `DSH_HOME` 的 `node --test plugins/plugins/omnimux/src/catalog/serving/channel-groups.test.js`，`inferCapabilityFromModel('seedream-5-5', snapshot)` 断言失败（`actual: ''`，`expected: 'image'`）。
 - 恢复后通过：同一命令与输入通过（整组 `110/110` 退出码 0）。
@@ -48,8 +49,8 @@
 
 ### 画布模态识别对齐近期视频/ASR 模型与社交数据前缀隔离
 
-- 输入范围：`tiktok-video`、`youtube-video` 社交数据模型与 `happywan`、`happywan-task`、`magi-2`、`vidu-q3`、`pixverse-v6`、`seedasr-auc`、`bigasr-auc`、`doubao-asr-bigmodel` 新上线模型族。
-- 性质：社交数据前缀固定返回 `null`，新上线生成式视频与 ASR 音频族分别准确返回 `'video'` 与 `'audio'`，现有负例（`software-wan-demo`、`illumina`、`bespeech-tool`、`unspeechable-model`）保持 `null`。
+- 输入范围：`tiktok-video`、`youtube-video`、`instagram-reel`、`x-post` 社交数据模型与 `happywan`、`happywan-task`、`magi-2`、`vidu-q3`、`pixverse-v6`、`seedasr-auc`、`bigasr-auc`、`doubao-asr-bigmodel` 新上线模型族，以及仅视频/图片/音频 BYOK 设置。
+- 性质：社交数据前缀的 `detectModelModality` 固定返回 `null` 且 `resolveModelChannelGroups` 排除所有仅覆盖 `image`/`video`/`audio` 的自备媒体渠道；新上线生成式视频与 ASR 音频族分别准确返回 `'video'` 与 `'audio'`，现有负例（`software-wan-demo`、`illumina`、`bespeech-tool`、`unspeechable-model`）保持 `null`。
 - 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.test.mjs`
 - 撤回后失败：运行 `node --import ./plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.test.mjs`，`tiktok-video` 断言失败（`'video' !== null`），`happywan` 断言失败（`null !== 'video'`）。
 - 恢复后通过：同一命令与输入通过（整组 `57/57` 退出码 0）。
