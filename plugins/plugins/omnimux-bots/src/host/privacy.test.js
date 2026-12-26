@@ -244,6 +244,14 @@ function makeRuntimeHarness(t, opts = {}) {
       },
     },
     sessionQuery: {
+      async filterSessions(filters) {
+        assert.equal(filters.length, 1)
+        assert.equal(filters[0].kind, 'id')
+        return filters[0].values.flatMap(id => {
+          const session = liveSessions.get(id) ?? persistedSessions.get(id)
+          return session ? [{ header: structuredClone(session.header) }] : []
+        })
+      },
       async observeSession(id) {
         const s = liveSessions.get(id) ?? persistedSessions.get(id)
         if (!s) throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
@@ -292,6 +300,47 @@ function makeRuntimeHarness(t, opts = {}) {
     },
   }
 }
+
+test('a private Bot cannot take the directory of a current Bot session after its workspace moves', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+  const team = await runtime.run({
+    action: 'createBot', requestId: 'old-root-team', name: 'Team', workspaceId: 'ws-team',
+  })
+  const replacement = join(h.root, 'replacement')
+  const oldChild = join(h.teamDir, 'child')
+  const independent = join(h.root, 'independent')
+  const unverifiedDir = join(h.root, 'unverified')
+  for (const dir of [replacement, oldChild, independent, unverifiedDir]) mkdirSync(dir)
+  h.ctx.workspaceRegistry.environments.setMainDirectory('env-ws-team', replacement)
+
+  const establishPrivate = (requestId, workDir, extraDirs) => runtime.run({
+    action: 'createBot', requestId, name: requestId, private: true, workDir, extraDirs,
+  })
+  await assert.rejects(() => establishPrivate('old-root-hot', oldChild), { code: 'conflict' })
+
+  h.liveSessions.delete(team.sessionId)
+  h.agents.delete(team.sessionId)
+  const readHeaders = h.ctx.sessionQuery.filterSessions
+  h.ctx.sessionQuery.filterSessions = filters => {
+    assert.deepEqual(filters, [{ kind: 'id', values: [team.sessionId] }])
+    return readHeaders(filters)
+  }
+  await assert.rejects(() => establishPrivate('old-root-cold', h.teamDir), { code: 'conflict' })
+  await assert.rejects(() => establishPrivate('old-root-extra', independent, [oldChild]), { code: 'forbidden' })
+  const vault = await establishPrivate('old-root-disjoint', independent)
+  await assert.rejects(() => runtime.run({
+    action: 'updateBot', requestId: 'old-root-update', botId: vault.botId, workDir: oldChild,
+  }), { code: 'conflict' })
+
+  for (const header of [undefined, { id: 'different-session', cwd: h.teamDir }, { id: team.sessionId, cwd: 'relative' }]) {
+    h.ctx.sessionQuery.filterSessions = async () => header ? [{ header }] : []
+    await assert.rejects(() => establishPrivate('old-root-unverified', unverifiedDir), { code: 'unavailable' })
+  }
+  await runtime.run({ action: 'updateBot', requestId: 'old-root-rename', botId: vault.botId, name: 'Renamed Vault' })
+  assert.equal(runtime.snapshot().bots.find(bot => bot.id === vault.botId)?.workDir, await realBeyond(independent))
+})
 
 test('privacy mounts earliest tools/execute & tools/pre-execute with { prepend: true } before extraFolders and disposes on close', async t => {
   const h = makeRuntimeHarness(t)

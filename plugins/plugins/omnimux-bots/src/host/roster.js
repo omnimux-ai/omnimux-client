@@ -292,6 +292,7 @@ export function createRosterService(ctx, {
       // Validate before provisioning so a malformed code can never leave an orphan session behind.
       const avatar = input.avatar ? cleanAvatarInput(input.avatar) : { shape: encodeAvatarShape(avatarFromSeed(botId)) }
       const checkWorkspaceBinding = await provisionSession(ctx, {
+        getState,
         sessionId,
         ...(isPrivate && cleanedWorkDir ? {} : { workspaceId: input.workspaceId }),
         cwd: sessionCwd,
@@ -566,6 +567,8 @@ export function createRosterService(ctx, {
         rotatedSessionId = mintId('session-bot')
         rotatedForEngine = switchingEngine
         await provisionSession(ctx, {
+          getState,
+          privateBotId: target.private === true ? target.id : undefined,
           sessionId: rotatedSessionId,
           cwd: resolvedWorkDir,
           title: nextName,
@@ -575,6 +578,8 @@ export function createRosterService(ctx, {
         rotatedSessionId = mintId('session-bot')
         rotatedForEngine = true
         await provisionSession(ctx, {
+          getState,
+          privateBotId: target.private === true ? target.id : undefined,
           sessionId: rotatedSessionId,
           ...(nextPrivate ? {} : { workspaceId: target.workspaceId }),
           cwd: resolvedWorkDir ?? wsDir ?? getTeamDir?.(),

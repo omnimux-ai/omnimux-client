@@ -140,6 +140,8 @@ export function createM4RuntimeBridge(ctx, {
         ? dir.trim()
         : (bot?.workDir ?? room?.workDir ?? (bot?.workspaceId ? undefined : getTeamDir?.()))
       await provisionSession(ctx, {
+        getState,
+        privateBotId: bot?.private === true ? bot.id : undefined,
         sessionId,
         ...(explicitDir ? { cwd: explicitDir } : { workspaceId: bot?.workspaceId }),
         title,

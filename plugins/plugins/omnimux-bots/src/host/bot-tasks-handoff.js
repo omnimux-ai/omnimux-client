@@ -343,6 +343,8 @@ export function createBotTaskHandoff({
         const effectiveCwd = bot.workDir ?? (bot.workspaceId ? workspaceDirectoryOf(ctx, bot.workspaceId) : undefined) ?? getTeamDir?.()
         const useExplicitCwd = bot.workDir !== undefined
         await provisionSession(ctx, {
+          getState,
+          privateBotId: bot.private === true ? bot.id : undefined,
           sessionId: actualNewSid,
           workspaceId: useExplicitCwd ? undefined : bot.workspaceId,
           cwd: useExplicitCwd ? effectiveCwd : undefined,

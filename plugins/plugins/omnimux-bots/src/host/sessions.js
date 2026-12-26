@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { serviceOf } from './delivery.js'
-import { isFolder } from './folders.js'
+import { checkDirectoryOverlap, isFolder } from './folders.js'
 import { BotError } from './state.js'
 
 const NATIVE_DELIVERY_TIMEOUT_MS = 15_000
@@ -157,7 +157,10 @@ async function abandonNewWorkspaceSession(ctx, registry, session) {
   if (isUnclaimed()) await registry.archiveSession?.(session.id)
 }
 
-export async function provisionSession(ctx, { sessionId, workspaceId, expectedWorkspaceDirectory, cwd: explicitCwd, title, agentPreset, allowSeeded = false }, signal) {
+export async function provisionSession(ctx, {
+  sessionId, getState, privateBotId, workspaceId, expectedWorkspaceDirectory,
+  cwd: explicitCwd, title, agentPreset, allowSeeded = false,
+}, signal) {
   if (!nonEmptySessionId(sessionId)) {
     throw new BotError('unavailable', 'The native Bot session identity could not be verified.')
   }
@@ -189,6 +192,15 @@ export async function provisionSession(ctx, { sessionId, workspaceId, expectedWo
     () => observe(ctx, sessionId, signal),
     result => result?.[Symbol.dispose]?.(),
   )
+  // Check the effective native directory, including an implicit project or team
+  // directory. Those may have changed since the Bot was registered.
+  try {
+    const { bots, privateArchives } = getState()
+    await checkDirectoryOverlap({ dir: targetPath, bots, privateArchives, excludeBotId: privateBotId })
+  } catch (cause) {
+    existing?.[Symbol.dispose]()
+    throw cause
+  }
   // Recheck the selected main directory after the cold read. A Workspace
   // entity keeps its identity when its environment resources change.
   if (workspaceChanged()) {

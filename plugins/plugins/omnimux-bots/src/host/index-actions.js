@@ -101,7 +101,7 @@ export function createRuntimeActions(ctx, {
     })
   }
 
-  async function saveClosingPart(key, operation, bot, closedSessionId, signal) {
+  async function saveClosingPart(key, operation, bot, closedSessionId, signal, checkWorkspaceBinding) {
     let agent = ctx.agents.get(closedSessionId)
     requireIdle(agent)
     closingParts.set(closedSessionId, operation.action)
@@ -123,6 +123,8 @@ export function createRuntimeActions(ctx, {
         requireIdle(agent)
       }
       signal?.throwIfAborted()
+      const rejection = checkWorkspaceBinding?.()
+      if (rejection) await rejection
       await save(key, operation, { ...getState().bots, [bot.id]: bot })
     } finally {
       closingParts.delete(closedSessionId)
@@ -202,10 +204,12 @@ export function createRuntimeActions(ctx, {
       }
     }
 
+    let expectedWorkspaceDirectory
     if (!operation) {
       let resolvedWs
       if (workspaceId !== undefined || !explicitCwd) {
         resolvedWs = await resolveWorkspace(ctx, workspaceId)
+        if (explicitCwd === undefined) expectedWorkspaceDirectory = resolvedWs.directory
       }
       if (input.action === 'createBot') {
         const candidateDir = explicitCwd ?? resolvedWs?.directory
@@ -225,29 +229,20 @@ export function createRuntimeActions(ctx, {
     }
     const { sessionId, botId, taskId, logicalAddress } = operation
     if (operation.stage === 'provisioning') {
-      const expectedWorkspaceDirectory = explicitCwd === undefined && input.action === 'createBot'
-        ? workspaceDirectoryOf(ctx, workspaceId)
-        : undefined
-      if (input.action === 'createBot') {
-        const candidateDir = explicitCwd ?? expectedWorkspaceDirectory
-        if (candidateDir) {
-          try {
-            await verifyDirectoryOverlap(candidateDir, { isPrivate: false, teamDir: getTeamDir() })
-          } catch (cause) {
-            if (cause?.code === 'conflict') await save(key, { ...operation, stage: 'invalidated' })
-            throw cause
-          }
-        }
-      }
       const title = input.name ?? input.title ?? task.title
+      let checkWorkspaceBinding
       try {
-        await provisionSession(ctx, {
+        checkWorkspaceBinding = await provisionSession(ctx, {
+          getState,
+          privateBotId: bot?.private === true ? bot.id : undefined,
           sessionId,
           ...(workspaceId !== undefined ? { workspaceId } : {}),
           ...(explicitCwd !== undefined ? { cwd: explicitCwd } : {}),
           expectedWorkspaceDirectory,
           title,
         }, runnerSignal)
+        const rejection = checkWorkspaceBinding()
+        if (rejection) await rejection
       } catch (cause) {
         if (cause?.code === 'conflict' || cause instanceof WorkspaceProvisionInvalidated) {
           await save(key, { ...operation, stage: 'invalidated' })
@@ -273,7 +268,12 @@ export function createRuntimeActions(ctx, {
         if (!pushThreadPart(nextBot, task.sessionId, sessionId, segment)) {
           throw new BotError('stale', 'The task session could not be replaced.')
         }
-        await saveClosingPart(key, operation, nextBot, task.sessionId, runnerSignal)
+        try {
+          await saveClosingPart(key, operation, nextBot, task.sessionId, runnerSignal, checkWorkspaceBinding)
+        } catch (cause) {
+          if (cause instanceof WorkspaceProvisionInvalidated) await save(key, { ...operation, stage: 'invalidated' })
+          throw cause
+        }
       } else {
         const currentState = getState()
         const extraState = input.action === 'createBot'

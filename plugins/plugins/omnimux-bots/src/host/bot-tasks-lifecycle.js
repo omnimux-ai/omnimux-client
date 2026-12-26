@@ -71,6 +71,7 @@ export function createBotTaskLifecycle({
   async function openTaskSession(bot, fromSessionId, baseTask, { workDir, fork, binding } = {}) {
     let sessionId
     let forked = false
+    let checkWorkspaceBinding
     const controller = serviceOf(ctx, 'sessionController')
 
     if (fork && typeof controller?.fork === 'function') {
@@ -92,7 +93,9 @@ export function createBotTaskLifecycle({
       sessionId = binding?.meta.pendingSessionId ?? mintId('session-bot')
       // Match foreground provisioning. Never substitute the team folder for a missing assigned workspace.
       const cwd = workDir ?? bot.workDir ?? (bot.workspaceId === undefined && !bot.private ? getTeamDir?.() : undefined)
-      await provisionSession(ctx, {
+      checkWorkspaceBinding = await provisionSession(ctx, {
+        getState,
+        privateBotId: bot.private === true ? bot.id : undefined,
         sessionId,
         workspaceId: cwd === undefined ? bot.workspaceId : undefined,
         cwd,
@@ -117,6 +120,8 @@ export function createBotTaskLifecycle({
       if (binding && !currentSessionBind(binding)) {
         throw new BotError('stale', 'The background delegation is no longer awaiting its session.')
       }
+      const rejection = checkWorkspaceBinding?.()
+      if (rejection) await rejection
       const updatedBot = {
         ...latestBot,
         tasks: [...(latestBot.tasks ?? []), nextTask],

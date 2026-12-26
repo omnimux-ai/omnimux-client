@@ -3043,6 +3043,25 @@ test('background delegation uses the team directory only for Bots without an ass
   }
 })
 
+test('background delegation rejects a project moved onto a private or archived folder before native creation', async t => {
+  for (const archived of [false, true]) {
+    const h = createBindingFixture(t)
+    const state = h.getState()
+    const bot = state.bots['bot-1']
+    delete bot.workDir
+    const protectedDir = archived ? h.altDir : state.bots['bot-priv'].workDir
+    if (archived) state.privateArchives = [{ archivePath: protectedDir }]
+    h.ctx.workspaceRegistry = workspaceRegistryFixture({ 'ws-team': protectedDir })
+    const before = [...h.sessions.keys()]
+    const run = startBackgroundDelegation(t, h, 'Keep the previous sessions untouched')
+    await run.submission
+    assert.equal(run.work().status, 'failed')
+    assert.deepEqual([...h.sessions.keys()], before)
+    assert.deepEqual(h.getState().bots['bot-1'].tasks, [])
+    assert.deepEqual(h.prompts.map(entry => entry.sessionId), [run.sender.sessionId])
+  }
+})
+
 test('background delegation holds the original task when the Bot preset changes during creation', async t => {
   const h = createBindingFixture(t)
   const target = h.getState().bots['bot-1']

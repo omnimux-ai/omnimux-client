@@ -1,5 +1,8 @@
-import { checkDirectoryOverlap } from './folders.js'
-import { BotError } from './state.js'
+import { realpath } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
+import { serviceOf } from './delivery.js'
+import { checkDirectoryOverlap, realBeyond, within } from './folders.js'
+import { BotError, indexSessions } from './state.js'
 import { hasDirectHostModuleAccess } from './privacy-shell-expand.js'
 import { createPrivacyPathScope } from './privacy-path-scope.js'
 import { createPrivacyTextOwner } from './privacy-text-owner.js'
@@ -50,6 +53,43 @@ function safeResolvePreset(presets, name, warn) {
   } catch (err) {
     warn?.(`omnimux-bots: could not resolve permission preset "${name}"`, err)
     return undefined
+  }
+}
+
+async function checkPrivateSessionDirectories(ctx, state, botId, workDir) {
+  const sessions = serviceOf(ctx, 'sessions')
+  const ids = [...indexSessions(state)].flatMap(([id, owner]) =>
+    !owner.blocked && (owner.bot?.id === undefined || owner.bot.id !== botId)
+      && owner.bot?.private !== true && (owner.bot || owner.room)
+      ? [id] : [])
+  if (ids.length === 0) return
+
+  const unverified = cause => new BotError('unavailable', 'Could not verify the working folders of current Bot sessions.', { cause })
+  const headers = new Map(ids.map(id => [id, sessions?.get(id)?.header]))
+  const missing = ids.filter(id => headers.get(id) === undefined)
+  if (missing.length > 0) {
+    // The exact-ID filter reads persisted headers without loading the Agent or its events.
+    const query = serviceOf(ctx, 'sessionQuery')
+    if (typeof query?.filterSessions !== 'function') throw unverified()
+    const records = await query.filterSessions([{ kind: 'id', values: missing }]).catch(cause => { throw unverified(cause) })
+    const remaining = new Set(missing)
+    for (const { header } of records) {
+      if (!remaining.delete(header?.id)) throw unverified()
+      headers.set(header.id, header)
+    }
+    if (remaining.size > 0) throw unverified()
+  }
+
+  const candidate = await realBeyond(workDir)
+  for (const [id, header] of headers) {
+    const cwd = header?.cwd
+    if (header?.id !== id || header.origin === 'subagent' || typeof cwd !== 'string' || !isAbsolute(cwd) || cwd.includes('\0')) {
+      throw unverified()
+    }
+    const canonical = await realpath(cwd).catch(cause => { throw unverified(cause) })
+    if (within(candidate, canonical) || within(canonical, candidate)) {
+      throw new BotError('conflict', 'The private folder overlaps a working folder of a current Bot session.')
+    }
   }
 }
 
@@ -341,6 +381,9 @@ export function createPrivacyService(ctx, {
         excludeBotId: botId,
         resolveWorkspacePath,
       })
+      if (botOrCandidate?.private !== true || botOrCandidate.workDir !== workDir) {
+        await checkPrivateSessionDirectories(ctx, state, botId, workDir)
+      }
       return
     }
 

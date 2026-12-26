@@ -142,7 +142,8 @@ function fixture() {
       async create(input) {
         const { sessionId, cwd } = input
         assert.equal(input.workspaceId, undefined)
-        assert.equal(cwd, directory)
+        if (state.expectedNativeDirectory === undefined) assert.equal(cwd, directory)
+        else assert.equal(cwd, state.expectedNativeDirectory)
         if (!state.allowDirectProvision) {
           assert.ok(Object.values(state.saved.operations).some(op => op.sessionId === sessionId && op.stage === 'provisioning'))
         }
@@ -223,6 +224,17 @@ async function makeRuntime(t, model = fixture(), options) {
   return { ...model, runtime }
 }
 
+async function mountWorkspaceRegistry(cordis, model) {
+  await cordis.plugin(Storage)
+  await cordis.plugin(StorageJson, { root: join(model.state.dshHome, 'workspace-storage') })
+  await cordis.plugin(StorageDomain, { backend: 'json' })
+  cordis.provide('sessionPersistence', { async list() { return [] } })
+  await cordis.plugin(WorkspaceRegistry)
+  const registry = cordis.workspaceRegistry
+  model.ctx.workspaceRegistry = registry
+  return registry
+}
+
 test('the Host entry rejects a same-version DSH build with a different Session append implementation', async t => {
   const { ctx, state } = fixture()
   t.after(() => rmSync(state.dshHome, { recursive: true, force: true }))
@@ -288,21 +300,14 @@ test('Bot creation uses the real workspace environment and rejects a directory c
   const model = fixture()
   const { ctx, state } = model
   const cordis = new Context()
-  const mounts = []
   let runtime
   t.after(async () => {
     await runtime?.close()
-    for (const mount of mounts.reverse()) await mount.dispose()
+    await cordis.fiber.dispose()
     rmSync(state.dshHome, { recursive: true, force: true })
   })
 
-  mounts.push(await cordis.plugin(Storage))
-  mounts.push(await cordis.plugin(StorageJson, { root: join(state.dshHome, 'workspace-storage') }))
-  mounts.push(await cordis.plugin(StorageDomain, { backend: 'json' }))
-  cordis.provide('sessionPersistence', { async list() { return [] } })
-  mounts.push(await cordis.plugin(WorkspaceRegistry))
-  const registry = cordis.workspaceRegistry
-  ctx.workspaceRegistry = registry
+  const registry = await mountWorkspaceRegistry(cordis, model)
   const workspace = await registry.create(state.directory)
   const second = realpathSync(mkdirSync(join(state.dshHome, 'second'), { recursive: true }))
   await registry.environments.setResources(workspace.defaultEnvironmentId, [
@@ -372,6 +377,111 @@ test('Bot creation uses the real workspace environment and rejects a directory c
   const stable = await runtime.run({ ...create, requestId: 'after-model-directory-change', name: 'Fourth Bot' })
   assert.equal(Object.values(state.saved.bots).find(entry => entry.id === stable.botId)?.sessionId, stable.sessionId)
   assert.equal(Object.hasOwn(state.saved.sessionModelSelections ?? {}, modelSession), false)
+})
+
+async function workspaceDirectoryFixture(t) {
+  const model = fixture()
+  const { ctx, state } = model
+  const cordis = new Context()
+  const root = mkdtempSync(join(tmpdir(), 'omx-bot-workspace-dirs-'))
+  const [original, dedicated, moved] = ['original', 'dedicated', 'moved'].map(name =>
+    realpathSync(mkdirSync(join(root, name), { recursive: true })),
+  )
+  const runtimes = []
+  t.after(async () => {
+    for (const runtime of runtimes.reverse()) await runtime.close()
+    await cordis.fiber.dispose()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(state.dshHome, { recursive: true, force: true })
+  })
+  const registry = await mountWorkspaceRegistry(cordis, model)
+  const workspace = await registry.create(original)
+  const persistedLookups = []
+  ctx.sessionPersistence = {
+    async stat(id) {
+      persistedLookups.push(id)
+      if (state.unavailableSessionHeaders?.has(id)) return undefined
+      const header = state.persisted.get(id)?.header
+      return header && { header: structuredClone(header) }
+    },
+  }
+  ctx.sessionQuery.filterSessions = async ([filter], signal) => {
+    assert.equal(filter.kind, 'id')
+    const records = await Promise.all(filter.values.map(id => ctx.sessionPersistence.stat(id)))
+    signal?.throwIfAborted()
+    return records.filter(Boolean)
+  }
+  const start = async () => {
+    const runtime = await createBotRuntime(ctx)
+    runtimes.push(runtime)
+    return runtime
+  }
+  const runtime = await start()
+  state.expectedNativeDirectory = original
+  const bot = await runtime.run({ ...newBot, workspaceId: workspace.id })
+  const setDirectory = path => registry.environments.setResources(workspace.defaultEnvironmentId, [{ kind: 'dir', path }])
+  const directoryOf = id => state.persisted.get(id)?.header.cwd
+  const restart = async () => {
+    await runtime.close()
+    model.evict()
+    return start()
+  }
+  return { original, dedicated, moved, state, runtime, bot, setDirectory, directoryOf, restart, persistedLookups }
+}
+
+test('ordinary tasks and continuations require a directory clear of private Bot bindings', async t => {
+  const f = await workspaceDirectoryFixture(t)
+  const { bot, runtime, state } = f
+  const initialTask = await runtime.run(newTask(bot.botId))
+  const originalTask = structuredClone(state.persisted.get(initialTask.sessionId))
+  state.expectedNativeDirectory = f.dedicated
+  state.allowDirectProvision = true
+  const privateBot = await runtime.run({
+    action: 'createBot', requestId: 'private-dedicated', name: 'Private', private: true, workDir: f.dedicated,
+  })
+  await f.setDirectory(f.dedicated)
+  state.expectedNativeDirectory = f.original
+  const before = [...state.persisted.keys()]
+  const beforeCalls = state.calls.length
+  await assert.rejects(runtime.run(newTask(bot.botId, { requestId: 'ordinary-task-conflict' })), { code: 'conflict' })
+  await assert.rejects(runtime.run(taskAction('nextPart', initialTask)), { code: 'conflict' })
+  assert.deepEqual([...state.persisted.keys()], before)
+  assert.equal(state.calls.length, beforeCalls)
+
+  await f.setDirectory(f.moved)
+  state.expectedNativeDirectory = f.moved
+  const safe = await runtime.run(newTask(bot.botId, { requestId: 'ordinary-task-after-move' }))
+  const continued = await runtime.run({ ...taskAction('nextPart', initialTask), requestId: 'continue-task-after-move' })
+  assert.equal(f.directoryOf(safe.sessionId), f.moved)
+  assert.equal(f.directoryOf(continued.sessionId), f.moved)
+  assert.deepEqual(state.persisted.get(initialTask.sessionId), originalTask)
+  assert.equal(f.directoryOf(bot.sessionId), f.original)
+  assert.equal(f.directoryOf(privateBot.sessionId), f.dedicated)
+})
+
+test('a project move preserves ordinary native directory reservations across restart', async t => {
+  const f = await workspaceDirectoryFixture(t)
+  const { bot, state } = f
+  await f.setDirectory(f.moved)
+  const restarted = await f.restart()
+  const before = [...state.persisted.keys()]
+  const beforeCalls = state.calls.length
+  assert.equal(state.live.has(bot.sessionId), false)
+  state.expectedNativeDirectory = f.dedicated
+  state.allowDirectProvision = true
+  const request = { action: 'createBot', name: 'Separate', private: true }
+  await assert.rejects(restarted.run({ ...request, requestId: 'private-original', workDir: f.original }), { code: 'conflict' })
+  assert.ok(f.persistedLookups.includes(bot.sessionId))
+  state.unavailableSessionHeaders = new Set([bot.sessionId])
+  await assert.rejects(restarted.run({ ...request, requestId: 'private-unverified', workDir: f.dedicated }), { code: 'unavailable' })
+  assert.deepEqual([...state.persisted.keys()], before)
+  assert.equal(state.calls.length, beforeCalls)
+  assert.equal(state.live.has(bot.sessionId), false)
+
+  state.unavailableSessionHeaders.clear()
+  const privateBot = await restarted.run({ ...request, requestId: 'private-safe', workDir: f.dedicated })
+  assert.equal(f.directoryOf(privateBot.sessionId), f.dedicated)
+  assert.equal(f.directoryOf(bot.sessionId), f.original)
 })
 
 test('workspace changes during native creation or flush leave no usable Bot binding', async t => {

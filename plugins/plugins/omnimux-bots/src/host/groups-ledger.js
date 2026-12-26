@@ -421,6 +421,7 @@ export function createGroupLedger({
     const latestRoom = findRoom(getState(), room.id) ?? room
     const workDir = latestRoom.workDir || bot.workDir || (bot.workspaceId ? undefined : getTeamDir?.()) || undefined
     await provisionSession(ctx, {
+      getState,
       sessionId,
       ...(workDir ? { cwd: workDir } : { workspaceId: bot.workspaceId }),
       title: `${latestRoom.name} (${bot.name})`,
@@ -496,6 +497,7 @@ export function createGroupLedger({
 
       const latestRoom = findRoom(getState(), room.id) ?? room
       await provisionSession(ctx, {
+        getState,
         sessionId,
         ...(targetLoc.cwd ? { cwd: targetLoc.cwd } : { workspaceId: targetLoc.workspaceId }),
         title: latestRoom.name,
