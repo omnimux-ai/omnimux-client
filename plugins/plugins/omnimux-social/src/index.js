@@ -32,6 +32,7 @@ import { createConfigStore } from './engine/config-store.js'
 import { createInstaller } from './engine/installer.js'
 import { createIpcClient } from './engine/ipc-client.js'
 import { createMcpBridge } from './engine/mcp-bridge.js'
+import { createSocialNotifier } from './engine/notifier.js'
 import { createPiBrowseDriver } from './engine/pibrowse-driver.js'
 import { resolveAgentBinary } from './engine/platform.js'
 import { createProgressHub } from './engine/progress-hub.js'
@@ -44,6 +45,7 @@ import { registerSocialRoutes } from './http-routes.js'
 import { resolveSocialPaths } from './paths.js'
 import { createMediaStore } from './publish/media-store.js'
 import { createPublishOrchestrator } from './publish/orchestrator.js'
+import { createPublishScheduler } from './publish/publish-scheduler.js'
 import { createPublishRecordsStore } from './publish/records-store.js'
 import { redactAny, redactLogLine, toLosslessJson } from './redact.js'
 import { createRiskController } from './risk/controller.js'
@@ -252,6 +254,8 @@ export function apply(ctx, config = {}) {
   })
   const mediaStore = config.mediaStore ?? createMediaStore({ paths })
   const publishRecordsStore = config.publishRecordsStore ?? createPublishRecordsStore({ paths })
+  const notifier = config.notifier ?? createSocialNotifier({ configStore, logger: ctx.logger })
+  let publishScheduler = null
   const publishOrchestrator = createPublishOrchestrator({
     accountsStore,
     devicesStore,
@@ -265,6 +269,15 @@ export function apply(ctx, config = {}) {
     progressHub,
     getAssetLibraryService: () => ctx.get?.('assetLibrary') ?? null,
     onPublishedAccount: ({ accountId }) => analyticsService.schedulePostPublishRefresh({ accountId }),
+    notifier,
+    getScheduler: () => publishScheduler,
+    logger: ctx.logger,
+  })
+  publishScheduler = config.publishScheduler ?? createPublishScheduler({
+    recordsStore: publishRecordsStore,
+    executeTask: ({ recordId, taskId }) =>
+      publishOrchestrator.executeClaimedScheduledTask({ recordId, taskId, caller: 'ui' }),
+    notifier,
     logger: ctx.logger,
   })
   let disposed = false
@@ -283,6 +296,7 @@ export function apply(ctx, config = {}) {
     .then(async () => {
       await publishOrchestrator.reconcileOrphanedTasks()
       if (!disposed) {
+        await publishScheduler.start()
         await automation.start()
       }
     })
@@ -307,6 +321,7 @@ export function apply(ctx, config = {}) {
     sessionPool,
     directRegistry,
     progressHub,
+    notifier,
     logger: ctx.logger,
   })
 
@@ -383,7 +398,13 @@ export function apply(ctx, config = {}) {
       () => () => {
         disposed = true
         try { offMcpPreExecute?.() } catch {}
-        void Promise.resolve(publishOrchestrator.dispose({ waitMs: 1000 }))
+        void Promise.resolve(publishScheduler.dispose())
+          .catch((err) => {
+            ctx.logger?.warn?.('omnimux-social: publishScheduler dispose failed', {
+              error: redactLogLine(err instanceof Error ? err.message : String(err)),
+            })
+          })
+          .then(() => Promise.resolve(publishOrchestrator.dispose({ waitMs: 1000 })))
           .catch((err) => {
             ctx.logger?.warn?.('omnimux-social: publishOrchestrator dispose failed', {
               error: redactLogLine(err instanceof Error ? err.message : String(err)),
@@ -817,12 +838,31 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_publish_manage',
-    description: 'Manage publish drafts across 10 platforms, stage media by SHA-256, run publish_now (confirm: true), cancel/retry tasks, or resolve uncertain records.',
+    description: 'Manage publish drafts across 10 platforms, stage media by SHA-256, run publish_now or schedule_publish (confirm: true), pause/resume schedules, open post manager, cancel/retry tasks, or resolve uncertain records.',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
-        enum: ['list', 'get', 'stage_media', 'create_draft', 'preflight', 'inject', 'confirm_publish', 'publish_now', 'cancel_task', 'retry_task', 'resolve_uncertain', 'clear_stats', 'clear_records', 'delete'],
+        enum: [
+          'list',
+          'get',
+          'stage_media',
+          'create_draft',
+          'preflight',
+          'inject',
+          'confirm_publish',
+          'publish_now',
+          'schedule_publish',
+          'emergency_pause',
+          'resume_paused',
+          'open_post_manager',
+          'cancel_task',
+          'retry_task',
+          'resolve_uncertain',
+          'clear_stats',
+          'clear_records',
+          'delete',
+        ],
         description: 'Action',
       },
       recordId: { type: 'string' },
@@ -855,7 +895,12 @@ export function apply(ctx, config = {}) {
       resolution: { type: 'string', enum: ['confirmed_published', 'confirmed_not_published'] },
       reason: { type: 'string' },
       publishedUrl: { type: 'string' },
-      confirm: { type: 'boolean', description: 'Required true for confirm_publish, publish_now, resolve_uncertain, clear_records, delete' },
+      scheduledAt: { type: 'string', description: 'ISO start datetime for schedule_publish' },
+      staggerMinutes: { type: 'number', description: 'Stagger interval in minutes between accounts (0-240)' },
+      jitterMinutes: { type: 'number', description: 'Positive deterministic jitter window in minutes (0-60)' },
+      missedGraceMinutes: { type: 'number', description: 'Offline missed grace window in minutes (default 60)' },
+      rescheduleFrom: { type: 'string', description: 'Optional ISO start time when resuming paused tasks' },
+      confirm: { type: 'boolean', description: 'Required true for confirm_publish, publish_now, schedule_publish, emergency_pause, resolve_uncertain, clear_records, delete' },
     }),
     output: jsonOut,
     execute: (args) => safeTool((a) => dispatcher.managePublish(a, { caller: 'agent' }), args),

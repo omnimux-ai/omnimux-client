@@ -20,6 +20,12 @@ const DEFAULT_CONFIG = Object.freeze({
   defaultDeviceDriverBackend: 'auto',
   teamServerUrl: null,
   orkGenerations: {},
+  notifications: {
+    desktopEnabled: true,
+    notifyOnSuccess: false,
+    webhookUrl: null,
+    webhookSecret: null,
+  },
 })
 
 const VALID_WINDOW_STRATEGIES = new Set(['auto', 'minimized', 'offscreen'])
@@ -67,6 +73,9 @@ function normalizeConfigDoc(raw = {}) {
       }
     }
   }
+  const rawNotif = src.notifications && typeof src.notifications === 'object' ? src.notifications : {}
+  const rawWebhookUrl = typeof rawNotif.webhookUrl === 'string' && rawNotif.webhookUrl.trim() ? rawNotif.webhookUrl.trim() : null
+  const rawWebhookSecret = typeof rawNotif.webhookSecret === 'string' && rawNotif.webhookSecret.trim() ? rawNotif.webhookSecret.trim() : null
   return {
     ...DEFAULT_CONFIG,
     ...src,
@@ -78,6 +87,12 @@ function normalizeConfigDoc(raw = {}) {
     iphoneControlPath,
     defaultDeviceDriverBackend,
     collectionTransportModes,
+    notifications: {
+      desktopEnabled: rawNotif.desktopEnabled !== false,
+      notifyOnSuccess: Boolean(rawNotif.notifyOnSuccess),
+      webhookUrl: rawWebhookUrl,
+      webhookSecret: rawWebhookSecret,
+    },
     orkGenerations:
       src.orkGenerations && typeof src.orkGenerations === 'object'
         ? { ...src.orkGenerations }

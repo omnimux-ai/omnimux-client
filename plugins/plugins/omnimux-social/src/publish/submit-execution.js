@@ -1,5 +1,6 @@
 import { assertAccountAgentUsable, assertDevicesAgentUsable } from '../accounts/permission.js'
 import { SocialError } from '../errors.js'
+import { captureEvidenceBytes } from './adapters/common.js'
 import { confirmDevicePublish, prepareDevicePublish } from './device-runner.js'
 import {
   ACTIVE_PUBLISH_STATUSES,
@@ -36,8 +37,63 @@ export function createSubmitExecutionStage({
   riskController,
   createDraft,
   executeTaskPreflight,
+  notifier = null,
+  getScheduler = null,
   logger,
 }) {
+  const EVIDENCE_TERMINAL_STATUSES = new Set(['published', 'saved_to_platform_draft', 'failed', 'needs_human_auth', 'uncertain'])
+
+  async function recordTerminalHooks({ record, recordId, task, accountId, status, reasonCode, message }) {
+    if (status === 'needs_human_auth') {
+      const sched = typeof getScheduler === 'function' ? getScheduler() : null
+      if (sched && typeof sched.tripAccountScheduleBreaker === 'function') {
+        try {
+          await sched.tripAccountScheduleBreaker(accountId, reasonCode || 'needs_human_auth')
+        } catch (err) {
+          logger?.warn?.('omnimux-social: account schedule breaker failed', {
+            accountId,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        }
+      }
+    }
+    if (EVIDENCE_TERMINAL_STATUSES.has(status) && notifier && typeof notifier.notifyPublishOutcome === 'function') {
+      void Promise.resolve(
+        notifier.notifyPublishOutcome({
+          record: record || { id: recordId },
+          task,
+          status,
+          reason: message || reasonCode || '',
+        }),
+      ).catch((err) => {
+        logger?.warn?.('omnimux-social: publish outcome notify failed', {
+          recordId,
+          taskId: task?.id,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
+    }
+  }
+
+  async function captureAndPersistEvidence({ recordId, taskId, cdpSession, outcome }) {
+    if (!mediaStore || typeof mediaStore.saveEvidenceImage !== 'function') return null
+    try {
+      const rawBytes = Buffer.isBuffer(outcome?.evidenceBytes)
+        ? outcome.evidenceBytes
+        : await captureEvidenceBytes(cdpSession)
+      if (!rawBytes || rawBytes.length === 0) return null
+      const saved = await mediaStore.saveEvidenceImage({ bytes: rawBytes, taskId })
+      await recordsStore.updateTask(recordId, taskId, { evidenceImage: saved })
+      return saved
+    } catch (err) {
+      logger?.warn?.('omnimux-social: evidence screenshot capture failed', {
+        recordId,
+        taskId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return null
+    }
+  }
   async function executeSingleConfirmTask({
     recordId,
     task,
@@ -85,6 +141,15 @@ export function createSubmitExecutionStage({
         message: `Account "${effectiveAccount.handle}" is paused and cannot run publish tasks.`,
       })
       runtime.emitProgress({ record: res.record, task, status: 'failed', phase: 'preflight', detail: res.task?.message || '' })
+      await recordTerminalHooks({
+        record: res.record,
+        recordId,
+        task,
+        accountId: effectiveAccount.id,
+        status: 'failed',
+        reasonCode: 'account_paused',
+        message: res.task?.message || '',
+      })
       return res.record
     }
     if (isAccountLoginConfirmedInvalid(effectiveAccount)) {
@@ -95,6 +160,15 @@ export function createSubmitExecutionStage({
         message: `Account "${effectiveAccount.handle}" login state is "${effectiveAccount.loginState}"; re-authenticate before publishing.`,
       })
       runtime.emitProgress({ record: res.record, task, status: 'needs_human_auth', phase: 'preflight', detail: res.task?.message || '' })
+      await recordTerminalHooks({
+        record: res.record,
+        recordId,
+        task,
+        accountId: effectiveAccount.id,
+        status: 'needs_human_auth',
+        reasonCode: 'account_login_invalid',
+        message: res.task?.message || '',
+      })
       return res.record
     }
 
@@ -137,6 +211,15 @@ export function createSubmitExecutionStage({
           outcome,
         })
         runtime.notifyPublishedAccount({ status: finalized.nextStatus, account: effectiveAccount, recordId, taskId: task.id })
+        await recordTerminalHooks({
+          record: finalized.record,
+          recordId,
+          task,
+          accountId: effectiveAccount.id,
+          status: finalized.nextStatus,
+          reasonCode: outcome?.reasonCode || '',
+          message: outcome?.message || '',
+        })
         return finalized.record
       } finally {
         runtime.unregisterTaskController(task.id)
@@ -242,6 +325,15 @@ export function createSubmitExecutionStage({
       if (finalStatus === 'needs_human_auth') {
         await runtime.surfaceBrowserForHumanAuth(profile)
       }
+      await recordTerminalHooks({
+        record: finalized.record,
+        recordId,
+        task,
+        accountId: effectiveAccount.id,
+        status: finalStatus,
+        reasonCode: outcome?.reasonCode || '',
+        message: outcome?.message || '',
+      })
       return finalized.record
     } finally {
       runtime.unregisterTaskController(task.id)
@@ -444,7 +536,20 @@ export function createSubmitExecutionStage({
         let latestRecord = pre.record
         profile = pre.profile
         lastStatus = pre.status || 'failed'
-        if (!pre.passed) return latestRecord
+        if (!pre.passed) {
+          if (EVIDENCE_TERMINAL_STATUSES.has(lastStatus)) {
+            await recordTerminalHooks({
+              record: latestRecord,
+              recordId: baseRecord.id,
+              task,
+              accountId: task.accountId,
+              status: lastStatus,
+              reasonCode: latestRecord?.tasks?.find((t) => t.id === task.id)?.reasonCode || '',
+              message: latestRecord?.tasks?.find((t) => t.id === task.id)?.message || '',
+            })
+          }
+          return latestRecord
+        }
 
         if (runtime.isTaskCancelled(task.id) || controller.signal.aborted) {
           const canceledRes = await recordsStore.updateTask(baseRecord.id, task.id, {
@@ -503,6 +608,17 @@ export function createSubmitExecutionStage({
             percent: devOutcome.ok ? 100 : null,
             detail: devOutcome.message || '',
           })
+          if (!devOutcome.ok && EVIDENCE_TERMINAL_STATUSES.has(devStatus)) {
+            await recordTerminalHooks({
+              record: latestRecord,
+              recordId: baseRecord.id,
+              task,
+              accountId: task.accountId,
+              status: devStatus,
+              reasonCode: reasonCode || '',
+              message: devOutcome.message || '',
+            })
+          }
           return latestRecord
         }
 
@@ -564,6 +680,25 @@ export function createSubmitExecutionStage({
             percent: injectNextStatus === 'published' || injectNextStatus === 'saved_to_platform_draft' ? 100 : null,
             detail: injectOutcome.message || '',
           })
+          if (EVIDENCE_TERMINAL_STATUSES.has(injectNextStatus)) {
+            if (Buffer.isBuffer(injectOutcome?.evidenceBytes) || cdpSession) {
+              await captureAndPersistEvidence({
+                recordId: baseRecord.id,
+                taskId: task.id,
+                cdpSession,
+                outcome: injectOutcome,
+              })
+            }
+            await recordTerminalHooks({
+              record: latestRecord,
+              recordId: baseRecord.id,
+              task,
+              accountId: task.accountId,
+              status: injectNextStatus,
+              reasonCode: injectOutcome?.reasonCode || '',
+              message: injectOutcome?.message || '',
+            })
+          }
           return latestRecord
         }
         if (injectOutcome?.injected === false || handoffMode === 'browser_assisted') {
@@ -672,6 +807,23 @@ export function createSubmitExecutionStage({
         })
         latestRecord = finalized.record
         lastStatus = finalized.nextStatus
+        if (EVIDENCE_TERMINAL_STATUSES.has(lastStatus) && (Buffer.isBuffer(submitOutcome?.evidenceBytes) || cdpSession)) {
+          await captureAndPersistEvidence({
+            recordId: baseRecord.id,
+            taskId: task.id,
+            cdpSession,
+            outcome: submitOutcome,
+          })
+        }
+        await recordTerminalHooks({
+          record: latestRecord,
+          recordId: baseRecord.id,
+          task,
+          accountId: task.accountId,
+          status: lastStatus,
+          reasonCode: submitOutcome?.reasonCode || '',
+          message: submitOutcome?.message || '',
+        })
         return latestRecord
       } finally {
         runtime.unregisterTaskController(task.id)
@@ -824,8 +976,38 @@ export function createSubmitExecutionStage({
     }
   }
 
+  async function executeClaimedScheduledTask({ recordId, taskId, caller = 'ui' } = {}) {
+    const baseRecord = await recordsStore.getById(recordId)
+    if (!baseRecord) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+    const task = (baseRecord.tasks || []).find((t) => t.id === taskId)
+    if (!task) throw new SocialError('not-found', `Publish task "${taskId}" not found`)
+    if (task.status !== 'queued') {
+      throw new SocialError('conflict', `Scheduled task "${taskId}" must be claimed in queued state before execution (got "${task.status}")`)
+    }
+    const adapter = adapters.get(baseRecord.platform)
+    const queueAccount = await accountsStore.getById(task.accountId).catch(() => null)
+    return runtime.enqueueAccountJob(resolvePublishQueueKey(queueAccount, task), () =>
+      runtime.runQueuedTaskWithFailureGuard({
+        recordId: baseRecord.id,
+        taskId: task.id,
+        studioUrl: adapter.studioUrl,
+        fallbackCode: 'schedule-exec-failed',
+        runner: () =>
+          executeSinglePublishNowTask({
+            baseRecord,
+            task,
+            effectiveRecord: baseRecord,
+            adapter,
+            ctxData: null,
+            caller,
+          }),
+      }),
+    )
+  }
+
   return {
     confirmPublish,
     publishNow,
+    executeClaimedScheduledTask,
   }
 }

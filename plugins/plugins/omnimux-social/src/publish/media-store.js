@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto'
-import { lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { createHash, randomBytes } from 'node:crypto'
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, relative } from 'node:path'
 import { SocialError } from '../errors.js'
 import { validateUserPath } from '../paths.js'
@@ -12,7 +12,12 @@ export const MAX_UPLOAD_BYTES = 128 * 1024 * 1024
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const WEBM_SIGNATURE = Buffer.from([0x1a, 0x45, 0xdf, 0xa3])
 const NON_VIDEO_ISOBMFF_BRANDS = new Set(['avif', 'avis', 'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'])
+const EVIDENCE_ID_RE = /^ev_[a-z0-9_-]{8,64}\.(jpg|png)$/i
+const MAX_EVIDENCE_BYTES = 15 * 1024 * 1024
+const MAX_EVIDENCE_FILES = 200
+const MAX_EVIDENCE_TOTAL_BYTES = 100 * 1024 * 1024
 const indexWriteTails = new Map()
+const evidenceWriteTails = new Map()
 
 /**
  * Sniff real file magic bytes to allow only safe raster image or video containers.
@@ -95,6 +100,7 @@ async function statIfExists(filePath) {
 export function createMediaStore(opts) {
   const mediaDir = opts.paths.mediaDir
   const objectsDir = join(mediaDir, 'objects')
+  const evidenceDir = join(mediaDir, 'evidence')
   const indexFile = join(mediaDir, 'index.json')
 
   async function readIndex() {
@@ -332,6 +338,134 @@ export function createMediaStore(opts) {
     return Object.values(index.items)
   }
 
+  async function runEvidenceLock(fn) {
+    const run = (evidenceWriteTails.get(evidenceDir) ?? Promise.resolve()).then(fn)
+    const tail = run.then(() => undefined, () => undefined)
+    evidenceWriteTails.set(evidenceDir, tail)
+    try {
+      return await run
+    } finally {
+      if (evidenceWriteTails.get(evidenceDir) === tail) evidenceWriteTails.delete(evidenceDir)
+    }
+  }
+
+  async function pruneEvidenceLocked(maxFiles = MAX_EVIDENCE_FILES, maxTotalBytes = MAX_EVIDENCE_TOTAL_BYTES) {
+    const entries = await readdir(evidenceDir).catch(() => [])
+    const stats = []
+    for (const name of entries) {
+      if (!EVIDENCE_ID_RE.test(name)) continue
+      const fullPath = join(evidenceDir, name)
+      const st = await statIfExists(fullPath)
+      if (!st || st.isSymbolicLink() || !st.isFile()) continue
+      stats.push({ name, fullPath, size: st.size, mtimeMs: st.mtimeMs })
+    }
+    stats.sort((a, b) => a.mtimeMs - b.mtimeMs)
+    let totalBytes = stats.reduce((acc, item) => acc + item.size, 0)
+    while (stats.length > maxFiles || totalBytes > maxTotalBytes) {
+      const oldest = stats.shift()
+      if (!oldest) break
+      await rm(oldest.fullPath, { force: true }).catch(() => {})
+      totalBytes -= oldest.size
+    }
+  }
+
+  /**
+   * Persist a post-publish evidence screenshot (JPEG/PNG only) under a managed
+   * `evidence/` directory with magic-byte sniffing, 0o600 atomic write, and LRU eviction.
+   */
+  async function saveEvidenceImage({ bytes, taskId = 'task', maxFiles = MAX_EVIDENCE_FILES, maxTotalBytes = MAX_EVIDENCE_TOTAL_BYTES } = {}) {
+    if (!Buffer.isBuffer(bytes) || bytes.length <= 0) {
+      throw new SocialError('media-invalid', 'Evidence screenshot payload is empty')
+    }
+    if (bytes.length > MAX_EVIDENCE_BYTES) {
+      throw new SocialError('payload-too-large', `Evidence screenshot exceeds ${MAX_EVIDENCE_BYTES} bytes limit`)
+    }
+    const sniffed = sniffSafeMedia(bytes)
+    if (!sniffed || (sniffed.mimeType !== 'image/jpeg' && sniffed.mimeType !== 'image/png')) {
+      throw new SocialError('media-unsupported', 'Evidence screenshot must be a valid JPEG or PNG image')
+    }
+    const safeTask = String(taskId || 'task').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24) || 'task'
+    const nonce = randomBytes(6).toString('hex')
+    const id = `ev_${safeTask}_${nonce}${sniffed.ext}`
+    if (!EVIDENCE_ID_RE.test(id)) {
+      throw new SocialError('invalid-input', 'Generated evidence ID failed safety pattern')
+    }
+
+    return runEvidenceLock(async () => {
+      await mkdir(evidenceDir, { recursive: true, mode: 0o700 })
+      const dirStat = await lstat(evidenceDir)
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+        throw new SocialError('invalid-path', 'Evidence directory must not be a symlink')
+      }
+      const rootReal = await realpath(evidenceDir)
+      const targetPath = join(evidenceDir, id)
+      const tmpTarget = `${targetPath}.tmp.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}`
+      try {
+        await writeFile(tmpTarget, bytes, { mode: 0o600 })
+        await rename(tmpTarget, targetPath)
+      } catch (err) {
+        await rm(tmpTarget, { force: true }).catch(() => {})
+        throw err
+      }
+      const targetReal = await realpath(targetPath)
+      assertInsideRoot(rootReal, targetReal)
+      await pruneEvidenceLocked(maxFiles, maxTotalBytes)
+      return {
+        id,
+        mimeType: sniffed.mimeType,
+        bytes: bytes.length,
+        capturedAt: new Date().toISOString(),
+      }
+    })
+  }
+
+  /**
+   * Resolve a read-only preview descriptor for a saved evidence screenshot.
+   * Rejects malformed IDs, symlinks, and non-JPEG/PNG payloads.
+   */
+  async function openEvidencePreview(evidenceId) {
+    const id = String(evidenceId || '').trim()
+    if (!EVIDENCE_ID_RE.test(id)) {
+      throw new SocialError('invalid-input', 'Invalid evidence screenshot ID')
+    }
+    const dirStat = await statIfExists(evidenceDir)
+    if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      throw new SocialError('not-found', `Evidence screenshot "${id}" not found`)
+    }
+    const candidatePath = join(evidenceDir, id)
+    const objStat = await statIfExists(candidatePath)
+    if (!objStat) {
+      throw new SocialError('not-found', `Evidence screenshot "${id}" not found`)
+    }
+    if (objStat.isSymbolicLink() || !objStat.isFile()) {
+      throw new SocialError('invalid-path', 'Evidence screenshot must not be a symlink')
+    }
+    const rootReal = await realpath(evidenceDir)
+    const targetReal = await realpath(candidatePath)
+    assertInsideRoot(rootReal, targetReal)
+    const head = Buffer.alloc(16)
+    let bytesRead = 0
+    const handle = await open(targetReal, 'r')
+    try {
+      const readRes = await handle.read(head, 0, head.length, 0)
+      bytesRead = readRes.bytesRead
+    } finally {
+      await handle.close()
+    }
+    const sniffed = sniffSafeMedia(head.subarray(0, bytesRead))
+    if (!sniffed || (sniffed.mimeType !== 'image/jpeg' && sniffed.mimeType !== 'image/png')) {
+      throw new SocialError('media-unsupported', 'Stored evidence file failed image magic-byte check')
+    }
+    return {
+      id,
+      absolutePath: targetReal,
+      size: objStat.size,
+      mimeType: sniffed.mimeType,
+      safeInline: true,
+      fileName: id,
+    }
+  }
+
   return {
     stageMedia,
     stageMediaBytes,
@@ -339,5 +473,7 @@ export function createMediaStore(opts) {
     inspectMedia,
     resolveMediaItems,
     listMedia,
+    saveEvidenceImage,
+    openEvidencePreview,
   }
 }

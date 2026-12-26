@@ -32,7 +32,10 @@ export function createEmptyBatchDraft(defaultPlatform = 'tiktok') {
     tags: [],
     visibility: cap.visibilities[0] || 'public',
     headless: true,
+    scheduleEnabled: false,
     scheduledAt: null,
+    staggerMinutes: 15,
+    jitterMinutes: 5,
     mediaItems: [],
     coverMode: 'default',
     autoCover: null,
@@ -65,7 +68,10 @@ export function resolveAccountEffectiveDraft(account, batchDraft, accountOverrid
     tags: Array.isArray(ov?.tags) ? ov.tags : (Array.isArray(base.tags) ? base.tags : []),
     visibility: ov?.visibility !== undefined ? ov.visibility : (base.visibility || 'public'),
     headless: ov?.headless !== undefined ? ov.headless : (base.headless !== false),
+    scheduleEnabled: ov?.scheduleEnabled !== undefined ? Boolean(ov.scheduleEnabled) : Boolean(base.scheduleEnabled),
     scheduledAt: ov?.scheduledAt !== undefined ? ov.scheduledAt : (base.scheduledAt || null),
+    staggerMinutes: ov?.staggerMinutes !== undefined ? Number(ov.staggerMinutes) : (Number(base.staggerMinutes) || 0),
+    jitterMinutes: ov?.jitterMinutes !== undefined ? Number(ov.jitterMinutes) : (Number(base.jitterMinutes) || 0),
     mediaItems: effectiveMediaItems,
     coverMode: ov?.coverMode !== undefined ? ov.coverMode : (base.coverMode === 'custom' ? 'custom' : 'default'),
     autoCover,
@@ -290,7 +296,10 @@ function serializeDraftSnapshot({ batchDraft, accountOverrides, selectedAccountI
     tags: Array.isArray(batchDraft?.tags) ? batchDraft.tags : [],
     visibility: batchDraft?.visibility || 'public',
     headless: batchDraft?.headless !== false,
+    scheduleEnabled: Boolean(batchDraft?.scheduleEnabled),
     scheduledAt: batchDraft?.scheduledAt || null,
+    staggerMinutes: Number(batchDraft?.staggerMinutes) || 0,
+    jitterMinutes: Number(batchDraft?.jitterMinutes) || 0,
     media: serializeMediaSignature(batchDraft?.mediaItems),
     coverMode: batchDraft?.coverMode === 'custom' ? 'custom' : 'default',
     customCover: batchDraft?.customCover?.sha256 || null,
@@ -317,7 +326,7 @@ export function isPublishDraftDirty({
   const tagsNonEmpty = Array.isArray(batchDraft?.tags) && batchDraft.tags.length > 0
   const mediaNonEmpty = Array.isArray(batchDraft?.mediaItems) && batchDraft.mediaItems.length > 0
   const coverCustomized = batchDraft?.coverMode === 'custom' || Boolean(batchDraft?.customCover?.sha256)
-  const scheduledSet = Boolean(batchDraft?.scheduledAt)
+  const scheduledSet = Boolean(batchDraft?.scheduleEnabled || batchDraft?.scheduledAt)
   const hasOverrides = Boolean(
     accountOverrides &&
     Object.values(accountOverrides).some((ov) => ov && Object.keys(ov).length > 0),

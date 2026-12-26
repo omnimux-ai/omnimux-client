@@ -32,6 +32,7 @@ const EXPECTED_DISPATCHER_KEYS = [
   'getDataCollectionCapabilities',
   'getDeviceScreenshot',
   'getDiagnostics',
+  'getNotificationConfig',
   'getOverview',
   'getResidentSessions',
   'getRiskOverview',
@@ -55,13 +56,16 @@ const EXPECTED_DISPATCHER_KEYS = [
   'manageTeamSync',
   'openDeviceMjpegStream',
   'openProgressStream',
+  'openPublishEvidencePreview',
   'openPublishMediaPreview',
+  'saveNotificationConfig',
+  'sendTestNotification',
   'syncAnalytics',
   'uploadPublishMedia',
 ]
 
 describe('SocialDispatcher facade contract', () => {
-  it('exports createSocialDispatcher only and preserves all 39 facade keys', () => {
+  it('exports createSocialDispatcher only and preserves all 43 facade keys', () => {
     assert.deepEqual(Object.keys(dispatcherModule).sort(), ['createSocialDispatcher'])
     const dispatcher = createSocialDispatcher({})
     assert.deepEqual(Object.keys(dispatcher).sort(), EXPECTED_DISPATCHER_KEYS)

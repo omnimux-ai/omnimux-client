@@ -202,4 +202,14 @@ export const api = {
     request(`/automation/runs/${encodeURIComponent(id)}/retry`, { method: 'POST', body: { confirm } }),
   resumeAutoRunHumanAuth: (id, confirm = true) =>
     request(`/automation/runs/${encodeURIComponent(id)}/resume-human-auth`, { method: 'POST', body: { confirm } }),
+
+  schedulePublish: (body) => request('/publish/schedule', { method: 'POST', body }),
+  emergencyPausePublish: (body) => request('/publish/emergency-pause', { method: 'POST', body }),
+  resumePausedPublish: (body) => request('/publish/resume-paused', { method: 'POST', body }),
+  openPostManager: (recordId, body = {}) =>
+    request(`/publish/records/${encodeURIComponent(recordId)}/open-manager`, { method: 'POST', body }),
+  publishEvidenceUrl: (evidenceId) => `${BASE}/publish/evidence/${encodeURIComponent(String(evidenceId || ''))}`,
+  getNotificationConfig: () => request('/notifications/config'),
+  saveNotificationConfig: (body) => request('/notifications/config', { method: 'POST', body }),
+  testNotification: () => request('/notifications/test', { method: 'POST', body: {} }),
 }

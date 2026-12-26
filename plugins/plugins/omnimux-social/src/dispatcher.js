@@ -32,6 +32,7 @@ export function createSocialDispatcher(deps) {
     sessionPool,
     directRegistry,
     progressHub = null,
+    notifier = null,
     logger,
   } = deps
 
@@ -246,6 +247,44 @@ export function createSocialDispatcher(deps) {
     return publishOrchestrator.openMediaPreview(sha256)
   }
 
+  async function openPublishEvidencePreview(evidenceId) {
+    if (!publishOrchestrator) {
+      throw new SocialError('runtime-unavailable', 'Publish orchestrator is not configured')
+    }
+    return publishOrchestrator.openEvidencePreview(evidenceId)
+  }
+
+  async function getNotificationConfig() {
+    if (!notifier) {
+      return {
+        ok: true,
+        desktopEnabled: true,
+        notifyOnSuccess: false,
+        hasWebhookUrl: false,
+        webhookHost: null,
+        webhookKind: null,
+        webhookUrlMasked: null,
+        hasWebhookSecret: false,
+        recentReceipts: [],
+      }
+    }
+    return { ok: true, ...(await notifier.getPublicConfig()) }
+  }
+
+  async function saveNotificationConfig(patch = {}) {
+    if (!notifier) {
+      throw new SocialError('runtime-unavailable', 'Notifier service is not configured')
+    }
+    return { ok: true, ...(await notifier.updateConfig(patch)) }
+  }
+
+  async function sendTestNotification() {
+    if (!notifier) {
+      throw new SocialError('runtime-unavailable', 'Notifier service is not configured')
+    }
+    return { ok: true, results: await notifier.sendTestNotification() }
+  }
+
   async function managePublish(params = {}, opts = {}) {
     if (!publishOrchestrator) {
       throw new SocialError('runtime-unavailable', 'Publish orchestrator is not configured')
@@ -332,6 +371,44 @@ export function createSocialDispatcher(deps) {
           caller,
         })
         return { ok: true, record }
+      }
+      case 'schedule_publish': {
+        const guard = requireConfirm(params.confirm, 'schedule_publish')
+        if (guard) return guard
+        const record = await publishOrchestrator.schedulePublish({
+          ...params,
+          confirm: params.confirm,
+          caller,
+        })
+        return { ok: true, record }
+      }
+      case 'emergency_pause': {
+        const guard = requireConfirm(params.confirm, 'emergency_pause')
+        if (guard) return guard
+        return publishOrchestrator.emergencyPause({
+          recordId: params.recordId,
+          accountId: params.accountId,
+          reason: params.reason,
+          confirm: params.confirm,
+          caller,
+        })
+      }
+      case 'resume_paused': {
+        return publishOrchestrator.resumePaused({
+          recordId: params.recordId,
+          accountId: params.accountId,
+          rescheduleFrom: params.rescheduleFrom,
+          staggerMinutes: params.staggerMinutes,
+          jitterMinutes: params.jitterMinutes,
+          caller,
+        })
+      }
+      case 'open_post_manager': {
+        return publishOrchestrator.openPostManager({
+          recordId: params.recordId,
+          taskId: params.taskId,
+          caller,
+        })
       }
       case 'retry_task': {
         const record = await publishOrchestrator.retryTask({
@@ -614,6 +691,10 @@ export function createSocialDispatcher(deps) {
     managePublish,
     uploadPublishMedia,
     openPublishMediaPreview,
+    openPublishEvidencePreview,
+    getNotificationConfig,
+    saveNotificationConfig,
+    sendTestNotification,
     getRiskOverview,
     manageRisk,
     getAnalyticsDashboard,
