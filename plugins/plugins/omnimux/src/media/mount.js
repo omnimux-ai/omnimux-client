@@ -79,6 +79,8 @@ export function mountMedia(ctx, opts) {
         ffmpegResolver: opts.ffmpegResolver ?? ctx.get?.('ffmpegResolver'),
         runtimeSettings: current,
         requireListed: plan.requireListed,
+        ...(plan.catalogView ? { catalogView: plan.catalogView } : {}),
+        ...(plan.snapshot !== undefined ? { snapshot: plan.snapshot } : {}),
       })
     },
   }

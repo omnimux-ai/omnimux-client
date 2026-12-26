@@ -126,6 +126,7 @@ export function resolveTextOutputCap(input, configured, provider) {
  *   runtimeIndex: unknown,
  *   specsDir?: string,
  *   gate?: Record<string, any>,
+ *   snapshot?: object,
  * }} params
  */
 export function runOfficialSubmitGuard({
@@ -138,6 +139,7 @@ export function runOfficialSubmitGuard({
   runtimeIndex,
   specsDir,
   gate,
+  snapshot,
 }) {
   return assertGuardSubmit(
     {
@@ -157,6 +159,7 @@ export function runOfficialSubmitGuard({
       capability: 'text',
       outputType: 'text',
       gateAllows: buildGateAllows(gate),
+      ...(snapshot !== undefined ? { snapshot } : {}),
     },
   )
 }

@@ -212,7 +212,9 @@ export async function executeOmnimuxMedia(capability, input) {
     : (taskId ? findMediaTaskByUpstreamId(taskId) : null)
 
   let media = parseMediaConfig(input.media)
-  const plannedCatalog = resolveCurrentSnapshot()
+  const plannedCatalog = input.catalogView != null
+    ? (input.snapshot != null ? { ...input.catalogView, snapshot: input.snapshot } : input.catalogView)
+    : (input.snapshot != null ? { snapshot: input.snapshot } : resolveCurrentSnapshot())
   const runtimeContractIndex = getRuntimeContractIndex({
     ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
     snapshot: plannedCatalog.snapshot,
@@ -257,7 +259,14 @@ export async function executeOmnimuxMedia(capability, input) {
   try {
     plan = serverConfigured
       ? { finalReq: { ...input, provider: configuredProvider }, requireListed: false, isByok: false }
-      : resolveExecutionPlan({ kind: capability, req: input, current: input.runtimeSettings, media, env: input.env })
+      : resolveExecutionPlan({
+        kind: capability,
+        req: input,
+        current: input.runtimeSettings,
+        media,
+        env: input.env,
+        snapshot: plannedCatalog.snapshot,
+      })
   } catch (err) {
     if (err?.code === 'unknown-group') throw enrichFailure(err, { recomputeFromCatalog: true })
     throw err

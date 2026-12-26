@@ -140,7 +140,7 @@ export async function dispatchMediaCandidates({
     try {
       acceptedRoute = candidateRoute
       if (!managedVideo && !isByok && guardRequest) {
-        const candidateRow = getModelChannelGroups(route.modelId).find((row) =>
+        const candidateRow = getModelChannelGroups(route.modelId, snapshot).find((row) =>
           (row.wireModel || route.modelId) === candidateRoute.modelId
           && (row.wireGroup || row.id) === candidateRoute.group)
         const candidateGroupId = candidateRow?.id || candidateRoute.group
@@ -174,7 +174,7 @@ export async function dispatchMediaCandidates({
         }
         try {
           assertGuardSubmit({ ...guardRequest, group: candidateGroupId }, {
-            index: runtimeContractIndex.index, seam, capability, outputType: capability, requireListed: input.requireListed, deferVisualPrompt,
+            index: runtimeContractIndex.index, seam, capability, outputType: capability, requireListed: input.requireListed, deferVisualPrompt, snapshot,
           })
         } catch (guardError) {
           throw enrichFailure(guardError, {
@@ -191,7 +191,7 @@ export async function dispatchMediaCandidates({
         let remapped
         try {
           remapped = assertGuardSubmit({ ...guardRequest, group: candidateRoute.group }, {
-            index: runtimeContractIndex.index, seam, capability, outputType: capability, requireListed: input.requireListed, deferVisualPrompt,
+            index: runtimeContractIndex.index, seam, capability, outputType: capability, requireListed: input.requireListed, deferVisualPrompt, snapshot,
           }).vendorPayload
         } catch (guardError) {
           throw enrichFailure(guardError, {

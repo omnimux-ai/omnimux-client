@@ -275,6 +275,8 @@ export function registerDirectMediaRoutes(webServer, deps) {
         const recoveredHandle = (ledgerRecord?.upstreamTaskId || ledgerRecord?.artifact?.sourceUrl) && canRecoverMediaTask(ledgerRecord)
         const executePayload = {
           ...plan.finalReq,
+          ...(plan.catalogView ? { catalogView: plan.catalogView } : {}),
+          ...(plan.snapshot !== undefined ? { snapshot: plan.snapshot } : {}),
           ...(!plan.isTaskCollect && !plan.finalReq.model && plan.modelId ? { model: plan.modelId } : {}),
           prompt,
           dest,

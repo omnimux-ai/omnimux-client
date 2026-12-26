@@ -162,6 +162,7 @@ export function mountTextComplete(ctx, hub, jsonOut, onError, deps = {}) {
           env: process.env,
           specsDir: exec?.specsDir,
           catalogIndex: exec?.catalogIndex,
+          ...(exec?.snapshot !== undefined ? { snapshot: exec.snapshot } : {}),
         })
       } catch (error) {
         if (error instanceof OmnimuxError) throw error
