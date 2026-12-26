@@ -4,11 +4,11 @@
 
 在画布节点配置面板（`ConfigPanelShell`）中，鼠标悬停在富文本提示词输入区（`PromptTokenEditor`）以及面板非交互空白处时，指针显示为抓手（`grab`），而不是预期的文本输入光标（`text` I 型）与默认箭头（`default`）。同级挂载在节点 DOM 内的节点标题输入框、编组标题输入框与顶部悬浮胶囊栏也存在同类继承风险。
 
-目标：隔断 `@xyflow/react` 节点层 `.react-flow__node.draggable` 的 `cursor: grab` 与 `user-select: none` 向配置面板及同级输入区的继承，恢复输入框文本输入区 `text` 光标与可选文本行为、面板壳层与行内引用胶囊 `default` 光标、禁用编辑态 `not-allowed` 光标，同时保持现有按钮 `pointer` 与可拖拽素材卡槽 `grab` 行为不变。
+目标：隔断 `@xyflow/react` 节点层 `.react-flow__node` 的 `user-select: none` 与 `.react-flow__node.draggable` 的 `cursor: grab` 向配置面板及同级输入区的继承，恢复输入框文本输入区 `text` 光标与可选文本行为、面板壳层与行内引用胶囊 `default` 光标、禁用编辑态 `not-allowed` 光标，同时保持现有按钮 `pointer` 与可拖拽素材卡槽 `grab` 行为不变。
 
 ## 假设
 
-1. `@xyflow/react/dist/style.css` 对 `.react-flow__node.draggable` 声明了 `cursor: grab` 与 `user-select: none`，而 `ConfigPanelShell`（`.wf-panel-shell`）直接挂载在所属节点 DOM 内，`PromptTokenEditor`（`.wf-prompt-token-editor`，`<div contentEditable>`）及其父级 `.wf-panel-shell`、`.wf-prompt-editor-container` 均未声明 `cursor`，导致 `cursor: grab` 一路继承到文本输入区；且 `user-select: none` 同样可能影响文本选区交互。
+1. `@xyflow/react/dist/style.css` 对 `.react-flow__node`（lines 215–221）声明了 `user-select: none`，对 `.react-flow__node.draggable`（lines 229–232）声明了 `cursor: grab`，而 `ConfigPanelShell`（`.wf-panel-shell`）直接挂载在所属节点 DOM 内，`PromptTokenEditor`（`.wf-prompt-token-editor`，`<div contentEditable>`）及其父级 `.wf-panel-shell`、`.wf-prompt-editor-container` 均未声明 `cursor`，导致 `cursor: grab` 一路继承到文本输入区；且 `user-select: none` 同样可能影响文本选区交互。
 2. 同级挂载在节点 DOM 内的 `.wf-node-header__input`、`.wf-group-header-pill__input` 同样缺少显式 `cursor: text` 与 `user-select: text`，`.wf-floating-top-pill` 缺少显式 `cursor: default`。
 3. 在 `promptTokenEditor.css`（最后注入，顺序晚于 `xyflowCss` 与 `components.css`）及 `components.css` 中分别补齐上述显式声明后，所有输入态、禁用态、胶囊与壳层区域的计算样式均可恢复正确，且不影响 `.wf-material-node__text-editor`（未聚焦 `grab`、聚焦 `.nodrag` 为 `text`）、按钮 `pointer` 与可拖拽素材槽位 `grab`。
 
@@ -46,5 +46,5 @@
 - 输入范围：生产构建 `lib/canvas.js` 与锁定版本 DSH 主题，在真实 Chromium（`ego-browser`）中覆盖暗色 `1280×860`、亮色 `1280×860`、窄屏 `390×844`、展开态、空态、`pending` 排队禁用态、节点标题双击重命名输入框及已填充素材节点的顶部悬浮胶囊栏。
 - 性质：上述全部区域在真实层叠上下文中的 `getComputedStyle(el).cursor` 与 `userSelect` 均符合契约，且现有按钮与可拖拽槽位指针不受影响。
 - 属性用例：`plugins/plugins/omnimux-workflow/tests/e2e/prompt-editor-cursor.e2e.test.mjs`
-- 撤回后失败：基于源码层与样式注入顺序验证，撤回 `promptTokenEditor.css` 与 `components.css` 声明后无显式 `cursor`/`user-select` 覆盖 `.react-flow__node.draggable` 的 `cursor: grab` 与 `user-select: none`（已由 `promptCursor.styles.test.mjs` 在撤回态以 `REVERT_EXIT=1` 证实，前置用例同时确认 `@xyflow/react/dist/style.css` 中 `.react-flow__node.draggable` 声明 `cursor: grab`）。
-- 恢复后通过：运行 `node --test plugins/plugins/omnimux-workflow/tests/e2e/prompt-editor-cursor.e2e.test.mjs`，退出码 0（`1 pass / 0 fail / 0 skipped`），暗色、亮色、`390×844` 窄屏与禁用态断言全部通过。
+- 撤回后失败：仅将 `promptTokenEditor.css` 与 `components.css` 撤回至 `origin/main` 并重建 `lib/canvas.js`，运行同一命令 `node --test plugins/plugins/omnimux-workflow/tests/e2e/prompt-editor-cursor.e2e.test.mjs`，退出码为 1（`0 pass / 1 fail`），在真实 Chromium 断言处失败：`Error: dark-populated: panel shell cursor: "grab" !== "default"`。
+- 恢复后通过：恢复两份 CSS 并重建 `lib/canvas.js` 后同一命令全部通过（`1 pass / 0 fail / 0 skipped`，退出码 0），暗色、亮色、`390×844` 窄屏与禁用态断言全部通过。

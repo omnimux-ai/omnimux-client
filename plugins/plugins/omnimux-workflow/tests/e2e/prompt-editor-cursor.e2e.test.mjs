@@ -457,21 +457,22 @@ async function driveBrowser(config) {
 
 test('prompt editor and sibling node inputs isolate cursor and selection from xyflow grab', { timeout: 120000 }, async () => {
   const scratch = await mkdtemp(join(tmpdir(), 'omnimux-prompt-cursor-e2e-'));
-  const evidenceDir = process.env.OMNIMUX_EVIDENCE_DIR || null;
-  if (evidenceDir) {
-    await mkdir(evidenceDir, { recursive: true });
-  }
-  const canvasBundle = await readFile(join(plugin, 'lib/canvas.js'));
-  const themeCss = await loadVendoredTheme();
-  const fixture = await mountFixture(scratch, canvasBundle, themeCss);
+  let fixture = null;
   try {
+    const evidenceDir = process.env.OMNIMUX_EVIDENCE_DIR || null;
+    if (evidenceDir) {
+      await mkdir(evidenceDir, { recursive: true });
+    }
+    const canvasBundle = await readFile(join(plugin, 'lib/canvas.js'));
+    const themeCss = await loadVendoredTheme();
+    fixture = await mountFixture(scratch, canvasBundle, themeCss);
     await driveBrowser({
       origin: fixture.origin,
       evidenceDir,
       taskName: `OmniMux Prompt Cursor E2E ${randomUUID().slice(0, 8)}`,
     });
   } finally {
-    await fixture.close();
+    if (fixture) await fixture.close();
     await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

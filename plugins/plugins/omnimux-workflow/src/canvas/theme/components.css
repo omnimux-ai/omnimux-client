@@ -2387,6 +2387,8 @@ button.wf-slot-well.wf-slot-well--append:hover {
   min-height: 40px;
   overflow-y: auto;
   cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
   transition: min-height 180ms ease;
 }
 

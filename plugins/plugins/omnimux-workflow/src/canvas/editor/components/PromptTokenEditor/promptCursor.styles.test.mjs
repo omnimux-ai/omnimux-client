@@ -67,7 +67,10 @@ test('components.css explicitly sets cursor and selection on ConfigPanel shell a
 
   assert.equal(getDeclarations(rules, '.wf-panel-shell').cursor, 'default');
   assert.equal(getDeclarations(rules, '.wf-floating-top-pill').cursor, 'default');
-  assert.equal(getDeclarations(rules, '.wf-config-panel__prompt-input').cursor, 'text');
+
+  const promptInput = getDeclarations(rules, '.wf-config-panel__prompt-input');
+  assert.equal(promptInput.cursor, 'text');
+  assert.equal(promptInput['user-select'], 'text');
 
   const nodeHeaderInput = getDeclarations(rules, '.wf-node-header__input');
   assert.equal(nodeHeaderInput.cursor, 'text');
