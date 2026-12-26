@@ -52,6 +52,7 @@ function makeRosterFixture(t) {
         cancel(opts) { calls.push(['agentCancel', req.sessionId, opts]) },
         whenIdle: async () => {},
       })
+      return () => undefined
     },
     deliverMessage: async (msg) => { delivered.push(msg) },
     mintId: prefix => `${prefix}-${++seq}`,
@@ -110,7 +111,7 @@ test('holdName prevents concurrent duplicate Bot creation', async t => {
       getTeamDir: () => f.teamDir,
       getDataRoots: () => [f.dshHome],
       provisionSession: () => new Promise(done => {
-        releaseProvision = done
+        releaseProvision = () => done(() => undefined)
         resolve()
       }),
       mintId: p => `${p}-1`,
@@ -160,7 +161,7 @@ test('roster.updateBot truncates >40-char name before holdName so concurrent cre
       getTeamDir: () => f.teamDir,
       getDataRoots: () => [f.dshHome],
       provisionSession: () => new Promise(done => {
-        releaseCreate = done
+        releaseCreate = () => done(() => undefined)
         resolve()
       }),
       mintId: p => `${p}-slow`,
@@ -224,7 +225,7 @@ test('deleteBot does not invoke onBotDeleted if commitState throws', async t => 
     runtimeConfig: createRuntimeConfig(f.ctx, { getState: f.getState }),
     getTeamDir: () => f.teamDir,
     getDataRoots: () => [f.dshHome],
-    provisionSession: async () => {},
+    provisionSession: async () => () => undefined,
     onBotDeleted: id => { deletedCallbacks.push(id) },
     mintId: p => `${p}-fail`,
   })
@@ -300,7 +301,7 @@ test('updateBot clears unsupported effort when switching models without explicit
     runtimeConfig,
     getTeamDir: () => teamDir,
     getDataRoots: () => [dshHome],
-    provisionSession: async () => {},
+    provisionSession: async () => () => undefined,
     mintId: prefix => `${prefix}-${++seq}`,
   })
 
@@ -377,6 +378,7 @@ test('updateBot accepts permission: null, deletes bot.permission, and reapplies 
       const session = { id: req.sessionId }
       sessionsById.set(req.sessionId, session)
       agentsById.set(req.sessionId, { id: req.sessionId, session })
+      return () => undefined
     },
     mintId: prefix => `${prefix}-${++seq}`,
   })

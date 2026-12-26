@@ -53,6 +53,7 @@ function makeRosterFixture(t) {
         cancel(opts) { calls.push(['agentCancel', req.sessionId, opts]) },
         whenIdle: async () => {},
       })
+      return () => undefined
     },
     deliverMessage: async (msg) => { delivered.push(msg) },
     mintId: prefix => `${prefix}-${++seq}`,

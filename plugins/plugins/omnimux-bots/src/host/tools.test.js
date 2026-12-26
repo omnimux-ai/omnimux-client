@@ -141,6 +141,7 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
         whenIdle: async () => {},
       }
       agentsMap.set(req.sessionId, agent)
+      return () => undefined
     },
     mintId: p => `${p}-${++seq}`,
   })
