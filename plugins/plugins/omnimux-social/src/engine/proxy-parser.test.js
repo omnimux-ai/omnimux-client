@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  buildMaskedProxyPreview,
+  formatProxyLineForImport,
+  parseProxyBatch,
+  parseProxyLine,
+  redactParsedProxy,
+} from './proxy-parser.js'
+import { containsLeakedSecret } from '../redact.js'
+
+describe('smart proxy parser and deduplication', () => {
+  it('parses curl snippets, URIs, compact host:port:user:pass, @ passwords, IPv6, and KV blocks', () => {
+    const curl = parseProxyLine(
+      'curl -U “user-region-us:P@ss_2026” -x “isp.example.com:10001” “https://ipinfo.io/json”',
+      { remark: '美国 1 号' },
+    )
+    assert.equal(curl.ok, true)
+    assert.equal(curl.proxy.name, '美国 1 号')
+    assert.equal(curl.proxy.kind, 'http')
+    assert.equal(curl.proxy.host, 'isp.example.com')
+    assert.equal(curl.proxy.port, 10001)
+    assert.equal(curl.proxy.username, 'user-region-us')
+    assert.equal(curl.proxy.password, 'P@ss_2026')
+
+    const socks = parseProxyLine('socks5h://u1:p%40ss@203.0.113.5:1080')
+    assert.equal(socks.ok, true)
+    assert.equal(socks.proxy.kind, 'socks5')
+    assert.equal(socks.proxy.password, 'p@ss')
+
+    const rawAt = parseProxyLine('user:my@secret@203.0.113.6:8080')
+    assert.equal(rawAt.ok, true)
+    assert.equal(rawAt.proxy.username, 'user')
+    assert.equal(rawAt.proxy.password, 'my@secret')
+    assert.equal(rawAt.proxy.host, '203.0.113.6')
+    assert.equal(rawAt.proxy.port, 8080)
+
+    const swapped = parseProxyLine('203.0.113.7:9090@acct:pw99')
+    assert.equal(swapped.ok, true)
+    assert.equal(swapped.proxy.host, '203.0.113.7')
+    assert.equal(swapped.proxy.port, 9090)
+    assert.equal(swapped.proxy.username, 'acct')
+    assert.equal(swapped.proxy.password, 'pw99')
+
+    const compact = parseProxyLine('203.0.113.8:7000:bob:pa:ss')
+    assert.equal(compact.ok, true)
+    assert.equal(compact.proxy.host, '203.0.113.8')
+    assert.equal(compact.proxy.port, 7000)
+    assert.equal(compact.proxy.username, 'bob')
+    assert.equal(compact.proxy.password, 'pa:ss')
+
+    const v6 = parseProxyLine('[2001:db8::1]:1080:v6user:v6pass')
+    assert.equal(v6.ok, true)
+    assert.equal(v6.proxy.host, '2001:db8::1')
+    assert.equal(v6.proxy.port, 1080)
+    assert.equal(v6.proxy.username, 'v6user')
+    assert.equal(v6.proxy.password, 'v6pass')
+
+    const formatted = formatProxyLineForImport(socks.proxy)
+    assert.equal(formatted, 'socks5://u1:p%40ss@203.0.113.5:1080')
+  })
+
+  it('detects intra-batch and existing duplicates, parses KV blocks, and masks passwords in previews', () => {
+    const raw = [
+      '美国主力',
+      'curl -U "user-region-us:supersecret1" -x "isp.example.com:10001" "https://ipinfo.io/json"',
+      'socks5://demo:secret2@203.0.113.10:1080',
+      '203.0.113.11:8080:acct:pw999',
+      '203.0.113.11:8080:acct:pw999',
+      'bad-line-no-port',
+      '',
+      '主机：203.0.113.20',
+      '端口：3128',
+      '协议：socks5',
+      '账号：kvuser',
+      '密码：kvpass77',
+      '备注：日本节点',
+    ].join('\n')
+
+    const res = parseProxyBatch(raw, {
+      existingProxies: [{ kind: 'socks5', host: '203.0.113.10', port: 1080, username: 'demo' }],
+    })
+
+    assert.deepEqual(res.summary, {
+      total: 6,
+      valid: 3,
+      invalid: 1,
+      duplicateInBatch: 1,
+      duplicateExisting: 1,
+    })
+    assert.equal(res.items[0].name, '美国主力')
+    assert.equal(res.items[2].name, '日本节点')
+    assert.equal(res.items[2].kind, 'socks5')
+    assert.equal(res.duplicates.some((d) => d.reason === 'existing_duplicate'), true)
+    assert.equal(res.duplicates.some((d) => d.reason === 'batch_duplicate'), true)
+    assert.equal(res.errors[0].lineNumber, 6)
+
+    // Ensure redacted payload never leaks raw password and passes response secret guard
+    const publicPayload = {
+      items: res.items.map(redactParsedProxy),
+      duplicates: res.duplicates,
+      errors: res.errors,
+    }
+    const serialized = JSON.stringify(publicPayload)
+    assert.equal(serialized.includes('supersecret1'), false)
+    assert.equal(serialized.includes('secret2'), false)
+    assert.equal(serialized.includes('pw999'), false)
+    assert.equal(serialized.includes('kvpass77'), false)
+    assert.equal(containsLeakedSecret(serialized), false)
+
+    const maskedCurl = buildMaskedProxyPreview('curl -U "u1:TopSecret!" -x "1.2.3.4:80"')
+    assert.equal(maskedCurl.includes('TopSecret!'), false)
+  })
+})

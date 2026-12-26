@@ -1,7 +1,16 @@
+import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { assertLoopbackWsUrl as assertLoopbackWsUrlCore, createLoopbackCdpClient } from '../../lib/host-kit.js'
 import { SocialError } from '../errors.js'
+import {
+  createCursorTracker,
+  generateMouseTrajectory,
+  generateTypingPlan,
+  generateWheelSteps,
+  sampleClickDynamics,
+  sampleHitboxPoint,
+} from './cdp-humanize.js'
 
 /**
  * Enforce strict loopback-only CDP WebSocket URLs (SSRF / remote target guard).
@@ -279,10 +288,111 @@ export async function createCdpPageSession({
     await client.call('DOM.setFileInputFiles', { nodeId, files }, sessionId)
   }
 
-  async function clickPoint(x, y) {
-    await client.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', clickCount: 0 }, sessionId)
+  const cursorTracker = createCursorTracker()
+  const cursorSessionKey = createHash('sha256').update(String(wsEndpoint || 'cdp')).digest('hex').slice(0, 12)
+  const humanSleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve())
+
+  async function readViewportSize() {
+    try {
+      const vp = await evalMain('({ w: window.innerWidth || 1280, h: window.innerHeight || 800 })')
+      if (vp && Number.isFinite(vp.w) && Number.isFinite(vp.h)) {
+        return { viewportWidth: vp.w, viewportHeight: vp.h }
+      }
+    } catch {
+      // Fallback to desktop viewport bounds when isolated evaluation is unavailable
+    }
+    return { viewportWidth: 1280, viewportHeight: 800 }
+  }
+
+  async function clickPoint(x, y, { mode = 'fast', targetWidth = 36, speed = 1.0, allowOvershoot = true, rng = Math.random } = {}) {
+    if (mode !== 'human') {
+      await client.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', clickCount: 0 }, sessionId)
+      await client.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, sessionId)
+      await client.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, sessionId)
+      cursorTracker.set(cursorSessionKey, targetId, x, y)
+      return { x, y, mode: 'fast' }
+    }
+
+    const viewport = await readViewportSize()
+    const start = cursorTracker.getOrSeed(cursorSessionKey, targetId, { ...viewport, rng })
+    const trajectory = generateMouseTrajectory(start, { x, y }, { targetWidth, speed, allowOvershoot, rng })
+    for (const step of trajectory) {
+      if (step.delayMs > 0) await humanSleep(step.delayMs)
+      await client.call(
+        'Input.dispatchMouseEvent',
+        { type: 'mouseMoved', x: step.x, y: step.y, button: 'none', clickCount: 0 },
+        sessionId,
+      )
+    }
+    const dyn = sampleClickDynamics({ rng })
+    if (dyn.prePressMs > 0) await humanSleep(dyn.prePressMs)
     await client.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, sessionId)
-    await client.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, sessionId)
+    if (dyn.holdMs > 0) await humanSleep(dyn.holdMs)
+    const relX = x + dyn.slipDx
+    const relY = y + dyn.slipDy
+    if (dyn.slipDx !== 0 || dyn.slipDy !== 0) {
+      await client.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: relX, y: relY, button: 'left', clickCount: 1 }, sessionId)
+    }
+    await client.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: relX, y: relY, button: 'left', clickCount: 1 }, sessionId)
+    cursorTracker.set(cursorSessionKey, targetId, relX, relY)
+    return { x: relX, y: relY, mode: 'human', trajectorySteps: trajectory.length }
+  }
+
+  async function clickBox(rect, { mode = 'human', tag = '', inputType = '', speed = 1.0, allowOvershoot = true, rng = Math.random } = {}) {
+    const pt = sampleHitboxPoint(rect, { tag, inputType, rng })
+    return clickPoint(pt.x, pt.y, {
+      mode,
+      targetWidth: Math.max(8, Number(rect?.width) || 36),
+      speed,
+      allowOvershoot,
+      rng,
+    })
+  }
+
+  async function scrollHuman(deltaX = 0, deltaY = 0, { x, y, mode = 'human', speed = 1.0, rng = Math.random } = {}) {
+    const viewport = await readViewportSize()
+    const pt = Number.isFinite(x) && Number.isFinite(y)
+      ? { x, y }
+      : cursorTracker.getOrSeed(cursorSessionKey, targetId, { ...viewport, rng })
+    if (mode !== 'human') {
+      await client.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: pt.x, y: pt.y, deltaX, deltaY }, sessionId)
+      return { steps: 1, deltaX, deltaY }
+    }
+    const frames = generateWheelSteps(deltaX, deltaY, { speed, rng })
+    for (const frame of frames) {
+      await client.call(
+        'Input.dispatchMouseEvent',
+        { type: 'mouseWheel', x: pt.x, y: pt.y, deltaX: frame.deltaX, deltaY: frame.deltaY },
+        sessionId,
+      )
+      if (frame.delayMs > 0) await humanSleep(frame.delayMs)
+    }
+    return { steps: frames.length, deltaX, deltaY }
+  }
+
+  async function typeTextHuman(text, { mode = 'human', maxKeystrokeChars = 48, rng = Math.random } = {}) {
+    const value = String(text ?? '')
+    if (!value) return { mode: mode === 'human' ? 'keystrokes' : 'fast', steps: 0 }
+    if (mode !== 'human') {
+      await client.call('Input.insertText', { text: value }, sessionId)
+      return { mode: 'fast', steps: 1 }
+    }
+    const plan = generateTypingPlan(value, { maxKeystrokeChars, rng })
+    if (plan.mode === 'keystrokes') {
+      for (const step of plan.steps) {
+        if (step.flightMs > 0) await humanSleep(step.flightMs)
+        const vk = step.text.toUpperCase().charCodeAt(0)
+        await client.call('Input.dispatchKeyEvent', { type: 'keyDown', key: step.text, text: step.text, windowsVirtualKeyCode: vk }, sessionId)
+        if (step.dwellMs > 0) await humanSleep(step.dwellMs)
+        await client.call('Input.dispatchKeyEvent', { type: 'keyUp', key: step.text, windowsVirtualKeyCode: vk }, sessionId)
+      }
+      return { mode: plan.mode, steps: plan.steps.length }
+    }
+    for (const step of plan.steps) {
+      if (step.delayMs > 0) await humanSleep(step.delayMs)
+      await client.call('Input.insertText', { text: step.text }, sessionId)
+    }
+    return { mode: plan.mode, steps: plan.steps.length }
   }
 
   async function clickShadowButton(hostTagName, labelRe = /./) {
@@ -401,6 +511,7 @@ export async function createCdpPageSession({
     const unsubs = []
     let started = false
     let stopped = false
+    let droppedBodies = 0
 
     async function fetchBody(reqInfo) {
       if (stopped || captured.length >= maxEntries) return
@@ -433,6 +544,7 @@ export async function createCdpPageSession({
         }
       } catch {
         // Response bodies can be evicted or unavailable on aborted/redirected subresources
+        droppedBodies += 1
       }
     }
 
@@ -700,6 +812,9 @@ export async function createCdpPageSession({
     findFileInput,
     setFileInputFiles,
     clickPoint,
+    clickBox,
+    scrollHuman,
+    typeTextHuman,
     clickShadowButton,
     clearAndInsertText,
     clearCookies,

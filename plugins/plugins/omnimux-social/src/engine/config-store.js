@@ -85,11 +85,28 @@ function normalizeConfigDoc(raw = {}) {
   }
 }
 
+const configWriteTails = new Map()
+
 /**
- * Atomic JSON configuration store under `$DSH_HOME/omnimux/social/config.json`.
+ * Atomic JSON configuration store under `$DSH_HOME/omnimux/social/config.json`
+ * with serialized read-modify-write updates per file.
  */
 export function createConfigStore({ configFile, logger }) {
   let cache = null
+
+  async function withWriteLock(fn) {
+    const prev = configWriteTails.get(configFile) ?? Promise.resolve()
+    const run = prev.then(fn, fn)
+    const tail = run.then(() => undefined, () => undefined)
+    configWriteTails.set(configFile, tail)
+    try {
+      return await run
+    } finally {
+      if (configWriteTails.get(configFile) === tail) {
+        configWriteTails.delete(configFile)
+      }
+    }
+  }
 
   async function writeAtomic(doc) {
     await atomicWriteJson(configFile, doc, { mode: 0o600, dirMode: 0o700, fsync: false })
@@ -112,7 +129,7 @@ export function createConfigStore({ configFile, logger }) {
     return normalizeConfigDoc(cache)
   }
 
-  async function update(patch) {
+  async function updateLocked(patch) {
     const current = await load()
     const next = normalizeConfigDoc({
       ...current,
@@ -131,27 +148,33 @@ export function createConfigStore({ configFile, logger }) {
     return normalizeConfigDoc(next)
   }
 
+  async function update(patch) {
+    return withWriteLock(() => updateLocked(patch))
+  }
+
   async function assertAndRecordOrkGeneration(serverUrl, generation) {
     const gen = Number(generation)
     if (!Number.isFinite(gen) || gen < 1) return 1
-    const cfg = await load()
-    const key = String(serverUrl || '').replace(/\/+$/, '').toLowerCase()
-    const previous = Number(cfg.orkGenerations?.[key] || 0)
-    if (previous > 0 && gen < previous) {
-      throw new SocialError(
-        'rollback-detected',
-        `Team Server key generation rolled back (${gen} < ${previous}); refusing downgrade`,
-      )
-    }
-    if (gen > previous) {
-      await update({
-        orkGenerations: {
-          ...cfg.orkGenerations,
-          [key]: gen,
-        },
-      })
-    }
-    return gen
+    return withWriteLock(async () => {
+      const cfg = await load()
+      const key = String(serverUrl || '').replace(/\/+$/, '').toLowerCase()
+      const previous = Number(cfg.orkGenerations?.[key] || 0)
+      if (previous > 0 && gen < previous) {
+        throw new SocialError(
+          'rollback-detected',
+          `Team Server key generation rolled back (${gen} < ${previous}); refusing downgrade`,
+        )
+      }
+      if (gen > previous) {
+        await updateLocked({
+          orkGenerations: {
+            ...cfg.orkGenerations,
+            [key]: gen,
+          },
+        })
+      }
+      return gen
+    })
   }
 
   return {

@@ -147,8 +147,15 @@ export async function findVisibleElementInFrames(cdp, {
           text: txt,
           disabled,
           tag: el.tagName,
+          inputType: String(el.type || '').toLowerCase(),
           ariaChecked: el.getAttribute('aria-checked'),
           checked: Boolean(el.checked),
+          rect: {
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
+          },
           x: rect.left + rect.width / 2,
           y: rect.top + rect.height / 2,
         };
@@ -167,7 +174,11 @@ export async function findVisibleElementInFrames(cdp, {
 export async function clickMatchingElement(cdp, opts = {}) {
   const hit = await findVisibleElementInFrames(cdp, opts)
   if (!hit) return null
-  await cdp.clickPoint(hit.x, hit.y)
+  if (opts.humanize !== false && hit.rect && typeof cdp.clickBox === 'function') {
+    await cdp.clickBox(hit.rect, { mode: 'human', tag: hit.tag, inputType: hit.inputType })
+  } else {
+    await cdp.clickPoint(hit.x, hit.y)
+  }
   return hit
 }
 

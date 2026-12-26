@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { Readable } from 'node:stream'
 import { describe, it } from 'node:test'
 import { ROUTE_PREFIX } from './constants.js'
 import { registerSocialRoutes } from './http-routes.js'
@@ -54,5 +55,26 @@ describe('omnimux-social HTTP route Host session auth', () => {
     const pub401 = mockRes()
     await route401.handler({ method: 'POST', url: `${ROUTE_PREFIX}/risk/override`, headers: {} }, pub401)
     assert.equal(pub401.status, 401)
+
+    // New smart proxy parse route enforces auth, fails closed when connection missing, and blocks cross-site writes
+    const parse401 = mockRes()
+    await route401.handler({ method: 'POST', url: `${ROUTE_PREFIX}/proxies/parse`, headers: {} }, parse401)
+    assert.equal(parse401.status, 401)
+
+    const parse503 = mockRes()
+    await routeMissing.handler({ method: 'POST', url: `${ROUTE_PREFIX}/proxies/parse`, headers: {} }, parse503)
+    assert.equal(parse503.status, 503)
+
+    const parseCrossSite = mockRes()
+    const crossSiteReq = Object.assign(
+      Readable.from([Buffer.from(JSON.stringify({ text: '203.0.113.1:8080' }))]),
+      {
+        method: 'POST',
+        url: `${ROUTE_PREFIX}/proxies/parse`,
+        headers: { 'sec-fetch-site': 'cross-site' },
+      },
+    )
+    await routeMissing.handler(crossSiteReq, parseCrossSite, { principal: { kind: 'owner' } })
+    assert.equal(parseCrossSite.status, 403)
   })
 })

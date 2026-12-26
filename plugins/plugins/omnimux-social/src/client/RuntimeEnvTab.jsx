@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { Badge, Button, ConfirmModal, copyToClipboard, DropdownSelect, InputField, ModalDialog } from 'dsh-ui-kit'
 import { requestFilePicker } from 'dsh-ui-kit/native-file-picker'
+import { parseProxyLine } from '../engine/proxy-parser.js'
 import { api } from './api.js'
 
 function formatBinarySource(source, t) {
@@ -48,6 +49,12 @@ export function RuntimeEnvTab({
   const [proxyPort, setProxyPort] = useState('')
   const [proxyUser, setProxyUser] = useState('')
   const [proxyPass, setProxyPass] = useState('')
+  const [proxySmartInput, setProxySmartInput] = useState('')
+  const [proxySmartError, setProxySmartError] = useState('')
+  const [bulkProxyOpen, setBulkProxyOpen] = useState(false)
+  const [bulkProxyText, setBulkProxyText] = useState('')
+  const [bulkProxyPreview, setBulkProxyPreview] = useState(null)
+  const [bulkProxyError, setBulkProxyError] = useState('')
   const [proxyFieldErrors, setProxyFieldErrors] = useState({})
   const [proxyResults, setProxyResults] = useState({})
   const [teamUrl, setTeamUrl] = useState(overview?.team?.configuredServerUrl || '')
@@ -65,6 +72,7 @@ export function RuntimeEnvTab({
       setPathsOpen(false)
       setAddProfileOpen(false)
       setProxyModalOpen(false)
+      setBulkProxyOpen(false)
       setEditingProxy(null)
       setClearCacheOpen(false)
       setDeleteProxyTarget(null)
@@ -220,8 +228,92 @@ export function RuntimeEnvTab({
     setProxyPort('')
     setProxyUser('')
     setProxyPass('')
+    setProxySmartInput('')
+    setProxySmartError('')
     setProxyFieldErrors({})
     setProxyModalOpen(true)
+  }
+
+  const applySmartProxyParse = (rawValue) => {
+    const raw = String(rawValue ?? proxySmartInput).trim()
+    if (!raw) {
+      setProxySmartError('')
+      return
+    }
+    const parsed = parseProxyLine(raw, { defaultProtocol: proxyKind })
+    if (!parsed.ok || !parsed.proxy) {
+      setProxySmartError(parsed.error || t('proxySmartParseFailed'))
+      return
+    }
+    const px = parsed.proxy
+    setProxySmartError('')
+    setProxyKind(px.kind === 'socks5' ? 'socks5' : 'http')
+    setProxyHost(px.host)
+    setProxyPort(String(px.port))
+    if (px.username) setProxyUser(px.username)
+    if (px.password) setProxyPass(px.password)
+    if (px.name && px.name !== `${px.host}:${px.port}`) setProxyName(px.name)
+    setProxyFieldErrors({})
+  }
+
+  const openBulkProxyModal = () => {
+    setBulkProxyText('')
+    setBulkProxyPreview(null)
+    setBulkProxyError('')
+    setBulkProxyOpen(true)
+  }
+
+  const handlePreviewBulkProxies = async () => {
+    if (!bulkProxyText.trim()) {
+      setBulkProxyError(t('proxyBulkEmptyError'))
+      setBulkProxyPreview(null)
+      return
+    }
+    setBusyKey('parse_proxies')
+    setBulkProxyError('')
+    try {
+      const res = await api.parseProxies({ text: bulkProxyText, defaultProtocol: 'http' })
+      setBulkProxyPreview(res)
+    } catch (err) {
+      setBulkProxyPreview(null)
+      setBulkProxyError(err instanceof Error ? err.message : t('errorOperation'))
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleImportBulkProxies = async () => {
+    if (!bulkProxyText.trim()) {
+      setBulkProxyError(t('proxyBulkEmptyError'))
+      return
+    }
+    setBusyKey('import_proxies')
+    setBulkProxyError('')
+    try {
+      const res = await api.importProxies({ text: bulkProxyText, defaultProtocol: 'http' })
+      const importedCount = Number(res?.importedCount ?? 0)
+      const failCount = Array.isArray(res?.errors) ? res.errors.length : 0
+      await reloadAll({ silent: true })
+      if (importedCount === 0 && failCount === 0) {
+        setBulkProxyError(t('proxyBulkNoValidError'))
+        return
+      }
+      if (failCount > 0) {
+        notify(
+          t('proxyBulkPartialError')
+            .replace('{ok}', String(importedCount))
+            .replace('{fail}', String(failCount)),
+          true,
+        )
+      }
+      setBulkProxyOpen(false)
+      setBulkProxyText('')
+      setBulkProxyPreview(null)
+    } catch (err) {
+      setBulkProxyError(err instanceof Error ? err.message : t('errorOperation'))
+    } finally {
+      setBusyKey(null)
+    }
   }
 
   const openEditProxyModal = (px) => {
@@ -294,6 +386,7 @@ export function RuntimeEnvTab({
     })
     if (ok) {
       setProxyModalOpen(false)
+      setBulkProxyOpen(false)
       setEditingProxy(null)
     }
   }
@@ -527,9 +620,14 @@ export function RuntimeEnvTab({
             <h2 className="omnimux-social-card-title">{t('proxiesTitle')}</h2>
             {!sidecarStopped && <span className="omnimux-social-muted-tag">{proxies.length}</span>}
           </span>
-          <Button variant="primary" size="sm" disabled={!sidecar.running} onClick={openAddProxyModal}>
-            {t('addProxy')}
-          </Button>
+          <div className="omnimux-social-row">
+            <Button variant="secondary" size="sm" disabled={!sidecar.running} onClick={openBulkProxyModal}>
+              {t('proxyBulkImportBtn')}
+            </Button>
+            <Button variant="primary" size="sm" disabled={!sidecar.running} onClick={openAddProxyModal}>
+              {t('addProxy')}
+            </Button>
+          </div>
         </div>
         {sidecarStopped && (
           <div className="omnimux-social-subline">{t('runtimeStoppedZeroHint')}</div>
@@ -837,6 +935,37 @@ export function RuntimeEnvTab({
         }
       >
         <div className="omnimux-social-kv-list">
+          {!editingProxy && (
+            <div className="omnimux-social-proxy-smart-box">
+              <label className="omnimux-social-field-label" htmlFor={`${baseId}-proxy-smart`}>
+                {t('proxySmartPasteLabel')}
+              </label>
+              <div className="omnimux-social-proxy-smart-row">
+                <InputField
+                  id={`${baseId}-proxy-smart`}
+                  value={proxySmartInput}
+                  placeholder={t('proxySmartPastePlaceholder')}
+                  onChange={(e) => {
+                    setProxySmartInput(e.target.value)
+                    if (proxySmartError) setProxySmartError('')
+                  }}
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData?.getData('text')
+                    if (pasted) {
+                      setTimeout(() => applySmartProxyParse(pasted), 0)
+                    }
+                  }}
+                  aria-label={t('proxySmartPasteLabel')}
+                />
+                <Button variant="secondary" size="sm" onClick={() => applySmartProxyParse()}>
+                  {t('proxySmartParseBtn')}
+                </Button>
+              </div>
+              {proxySmartError && (
+                <div className="omnimux-social-field-error" role="alert">{proxySmartError}</div>
+              )}
+            </div>
+          )}
           <InputField
             id={`${baseId}-proxy-name`}
             label={t('proxyNameLabel')}
@@ -910,6 +1039,120 @@ export function RuntimeEnvTab({
             onChange={(e) => setProxyPass(e.target.value)}
             aria-label={t('proxyPassLabel')}
           />
+        </div>
+      </ModalDialog>
+
+      <ModalDialog
+        open={bulkProxyOpen}
+        onClose={() => {
+          if (busyKey !== 'import_proxies' && busyKey !== 'parse_proxies') {
+            setBulkProxyOpen(false)
+          }
+        }}
+        title={t('proxyBulkImportTitle')}
+        footer={
+          <div className="omnimux-social-row">
+            <Button
+              variant="secondary"
+              disabled={busyKey === 'import_proxies' || busyKey === 'parse_proxies'}
+              onClick={() => setBulkProxyOpen(false)}
+            >
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={!sidecar.running || !bulkProxyText.trim() || (bulkProxyPreview && (bulkProxyPreview.items?.length || 0) === 0)}
+              loading={busyKey === 'import_proxies'}
+              onClick={() => void handleImportBulkProxies()}
+            >
+              {bulkProxyPreview
+                ? t('proxyBulkConfirmBtn').replace('{n}', String(bulkProxyPreview.items?.length || 0))
+                : t('proxyBulkImportBtn')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="omnimux-social-kv-list">
+          <div className="omnimux-social-field-group">
+            <label className="omnimux-social-field-label" htmlFor={`${baseId}-proxy-bulk-text`}>
+              {t('proxyBulkImportLabel')}
+            </label>
+            <textarea
+              id={`${baseId}-proxy-bulk-text`}
+              className="omnimux-social-textarea omnimux-social-mono"
+              rows={6}
+              value={bulkProxyText}
+              placeholder={t('proxyBulkImportPlaceholder')}
+              onChange={(e) => {
+                setBulkProxyText(e.target.value)
+                setBulkProxyPreview(null)
+                if (bulkProxyError) setBulkProxyError('')
+              }}
+            />
+          </div>
+          <div className="omnimux-social-row">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!bulkProxyText.trim()}
+              loading={busyKey === 'parse_proxies'}
+              onClick={() => void handlePreviewBulkProxies()}
+            >
+              {t('proxyBulkPreviewBtn')}
+            </Button>
+          </div>
+          {bulkProxyError && (
+            <div className="omnimux-social-field-error" role="alert">{bulkProxyError}</div>
+          )}
+          {bulkProxyPreview && (
+            <>
+              <div className="omnimux-social-proxy-preview-summary">
+                <Badge variant="success">
+                  {t('proxyBulkValidCount').replace('{n}', String(bulkProxyPreview.summary?.valid || 0))}
+                </Badge>
+                <Badge variant="warning">
+                  {t('proxyBulkDupCount').replace(
+                    '{n}',
+                    String((bulkProxyPreview.summary?.duplicateInBatch || 0) + (bulkProxyPreview.summary?.duplicateExisting || 0)),
+                  )}
+                </Badge>
+                <Badge variant="error">
+                  {t('proxyBulkErrCount').replace('{n}', String(bulkProxyPreview.summary?.invalid || 0))}
+                </Badge>
+              </div>
+              <div className="omnimux-social-proxy-preview-list">
+                {(bulkProxyPreview.items || []).map((item) => (
+                  <div key={`ok-${item.lineNumber}-${item.host}-${item.port}`} className="omnimux-social-proxy-preview-row">
+                    <div className="omnimux-social-proxy-preview-main omnimux-social-mono">
+                      {`#${item.lineNumber} ${item.preview}`}
+                    </div>
+                    <div className="omnimux-social-row">
+                      {item.sameEndpointWarning && <Badge variant="warning">{t('proxyBulkEndpointWarn')}</Badge>}
+                      <Badge variant="success">{t('proxyBulkStatusValid')}</Badge>
+                    </div>
+                  </div>
+                ))}
+                {(bulkProxyPreview.duplicates || []).map((dup) => (
+                  <div key={`dup-${dup.lineNumber}-${dup.key}`} className="omnimux-social-proxy-preview-row">
+                    <div className="omnimux-social-proxy-preview-main omnimux-social-mono">
+                      {`#${dup.lineNumber} ${dup.preview}`}
+                    </div>
+                    <Badge variant="warning">
+                      {dup.reason === 'existing_duplicate' ? t('proxyBulkStatusDupExisting') : t('proxyBulkStatusDupBatch')}
+                    </Badge>
+                  </div>
+                ))}
+                {(bulkProxyPreview.errors || []).map((errItem) => (
+                  <div key={`err-${errItem.lineNumber}`} className="omnimux-social-proxy-preview-row">
+                    <div className="omnimux-social-proxy-preview-main omnimux-social-mono">
+                      {`#${errItem.lineNumber} ${errItem.rawPreview} (${errItem.error})`}
+                    </div>
+                    <Badge variant="error">{t('proxyBulkStatusError')}</Badge>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </ModalDialog>
 
