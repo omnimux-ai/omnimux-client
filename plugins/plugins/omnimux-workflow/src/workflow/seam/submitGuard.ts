@@ -84,7 +84,7 @@ export function resolveCanvasSubmission(req: SubmitRequest, inputCatalog: Capabi
   const submitted = submissionFingerprint(req);
   if (req.textInputs !== undefined && (!Array.isArray(req.textInputs) || req.textInputs.some(input => !input
     || typeof input.sourceNodeId !== 'string' || typeof input.edgeId !== 'string' || typeof input.targetSlot !== 'string'
-    || typeof input.textContent !== 'string'))) throw new SeamGatewayError('input_unavailable', '文本输入无效，请替换或停用');
+    || typeof input.textContent !== 'string'))) throw new SeamGatewayError('input_unavailable', '文本输入无效，请替换或移除');
   const fingerprint = buildUpstreamFingerprint({ ...submitted, localText: req.localText,
     assets: [...submitted.assets, ...(req.textInputs ?? []).map(input => ({ ...input, type: 'text', availability: 'ready' as const }))] });
   // Limit the matcher to the requested operation; never replace an explicit creative choice.

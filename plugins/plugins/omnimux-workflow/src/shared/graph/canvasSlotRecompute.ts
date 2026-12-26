@@ -218,6 +218,28 @@ function pruneDisconnected(bindings: SlotBindings | undefined, disconnected: Rea
     occupants.filter(occupant => !disconnected.has(occupant.edgeId))]));
 }
 
+function pruneDisconnectedNodeFields(data: Record<string, unknown>, removed: ReadonlySet<string>): Record<string, unknown> {
+  if (!removed.size) return {};
+  const patch: Record<string, unknown> = {};
+  if (data.slotBindings && typeof data.slotBindings === 'object') {
+    patch.slotBindings = pruneDisconnected(data.slotBindings as SlotBindings, removed);
+  }
+  if (Array.isArray(data.slotConflicts)) {
+    patch.slotConflicts = (data.slotConflicts as SlotConflict[]).filter(conflict => !removed.has(conflict.occupant.edgeId));
+  }
+  if (Array.isArray(data.slotStandbyEdgeIds)) {
+    patch.slotStandbyEdgeIds = data.slotStandbyEdgeIds.filter((id): id is string => typeof id === 'string' && !removed.has(id));
+  }
+  if (Array.isArray(data.slotDisplayOrder)) {
+    const nextOrder = data.slotDisplayOrder.filter((id): id is string => typeof id === 'string' && !removed.has(id));
+    patch.slotDisplayOrder = nextOrder.length > 0 ? nextOrder : undefined;
+  }
+  if (data.videoSlotDrafts && typeof data.videoSlotDrafts === 'object') {
+    patch.videoSlotDrafts = readVideoSlotDrafts(data.videoSlotDrafts, removed);
+  }
+  return patch;
+}
+
 function bindingKey(slot: string, occupant: SlotOccupant): string {
   return JSON.stringify([slot, occupant.edgeId, occupant.sourceNodeId]);
 }
@@ -421,6 +443,9 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
         : undefined);
     params = planned ?? params;
   }
+  const incoming = graph.edges.filter(edge => edge.target === node.id);
+  const live = new Set(incoming.map(edge => edge.id));
+  const removed = new Set([...disconnected].filter(id => !live.has(id)));
   if (keepUnresolvedVisualDraft(directory, params, outputType)) {
     const groupCompat = evaluateGroupOperationCompat({ catalog: directory, outputType, params });
     const unresolvedOp = mapLegacyOperation(typeof params.operation === 'string' ? params.operation : undefined) || undefined;
@@ -442,15 +467,13 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
       ...node,
       data: {
         ...node.data,
+        ...pruneDisconnectedNodeFields(node.data, removed),
         ...(hadModel ? {} : { params }),
         ...(unresolvedCompat !== undefined ? { compat: unresolvedCompat } : {}),
       },
     };
   }
 
-  const incoming = graph.edges.filter(edge => edge.target === node.id);
-  const live = new Set(incoming.map(edge => edge.id));
-  const removed = new Set([...disconnected].filter(id => !live.has(id)));
   const added = new Set(incoming.filter(edge => newEdgeIds.has(edge.id)).map(edge => edge.id));
   const catalog = narrowCatalogByRouting(directory, params.model, params.routing, params);
   const modelRef = isVisualGeneration(outputType) ? parseModelAndGroup(params.model)
@@ -502,8 +525,7 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
       ...node,
       data: {
         ...node.data,
-        ...(removed.size > 0 && saved !== undefined ? { slotBindings: saved } : {}),
-        ...(removed.size > 0 && Array.isArray(node.data.slotConflicts) ? { slotConflicts: conflicts } : {}),
+        ...pruneDisconnectedNodeFields(node.data, removed),
         params,
         compat: {
           status: 'configuration_error' as const,

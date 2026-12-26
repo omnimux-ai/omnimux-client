@@ -5,7 +5,7 @@
  * 2. 全能参考（strip）+ 图片 + 长名称文本 + 长名称音频：全部排在 + 添加位之前，47×47 单行省略截断，无溢出；
  * 3. 首尾帧（pair）+ 文本：保留首尾帧互换按钮，文本并排顶部；
  * 4. 数字人（named）+ 驱动音频：已填音频展示图标 + 节点名，不与底标重叠；
- * 5. 亮/暗双主题与窄屏下悬停预览（标题 + 正文/音频播放 + 不透明表面 ≥4.5:1 对比度 + 替换/停用）完整可用。
+ * 5. 亮/暗双主题与窄屏下悬停预览（标题 + 正文/音频播放 + 不透明表面 ≥4.5:1 对比度 + 替换/移除）完整可用。
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -416,7 +416,7 @@ async function driveBrowser(config) {
       const textPreview = await page.evaluate(readPreviewColors, '.wf-slot-hover-preview');
       assert.equal(textPreview.titleText, '核心文案槽位 (Copywriting)');
       assert.match(textPreview.bodyText, /雨后的橱窗映着街灯/);
-      assert.deepEqual(textPreview.actions.map((a) => a.label), ['替换', '停用']);
+      assert.deepEqual(textPreview.actions.map((a) => a.label), ['替换', '移除']);
       for (const s of [textPreview.title, textPreview.card, ...textPreview.actions]) {
         assert.equal(s.alpha, 1);
         assert.equal(s.textAlpha, 1);
@@ -446,10 +446,14 @@ async function driveBrowser(config) {
     await page.click('loc=css:.wf-picker-modal .wf-picker-btn--primary:not(:disabled)', { label: 'Confirm replacement' });
     const replacedTileSel = stripNode + ' [data-testid="wf-slot-wells"] [data-slot="prompt"][data-slot-edge]';
     await page.waitForFunction((sel) => document.querySelector(sel + ' .wf-slot-well__tile-name')?.textContent?.trim() === '备用分镜文案_最终确认版', replacedTileSel);
+    const removedTextEdgeId = await page.evaluate((sel) => document.querySelector(sel)?.getAttribute('data-slot-edge') ?? '', replacedTileSel);
     await page.hover('loc=css:' + replacedTileSel, { label: 'Hover replaced text tile' });
-    await page.click('loc=css:.wf-slot-hover-preview button:has-text("停用")', { label: 'Disable text source' });
+    await page.click('loc=css:.wf-slot-hover-preview button:has-text("移除")', { label: 'Remove text source and disconnect edge' });
     await page.waitForFunction((sel) => !document.querySelector(sel), replacedTileSel);
-    report.replaceAndDisable = true;
+    if (removedTextEdgeId) {
+      await page.waitForFunction((edgeId) => !document.querySelector(`.react-flow__edge[data-id=${JSON.stringify(edgeId)}]`), removedTextEdgeId);
+    }
+    report.replaceAndRemove = true;
 
     // 3. Multi-layout verification: named (first_frame), pair (first_last_frame), digital_human (named audio), unbound none (text_to_video)
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false });

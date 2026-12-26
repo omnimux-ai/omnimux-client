@@ -156,7 +156,7 @@ function collectLegacyMaterialSlotInputs(data: Record<string, unknown>, ctx: Exe
   const { bindings, conflicts } = loaded;
   if (loaded.requiredUnavailable) {
     const reason = currentVersion ? loaded.records.find(record => record.occupant.edgeId === loaded.requiredUnavailable!.occupant.edgeId)?.reasonCode : undefined;
-    throw new SeamGatewayError(reason === 'input_waiting' ? reason : 'input_unavailable', `来源 ${loaded.requiredUnavailable.occupant.sourceNodeId} 的素材尚不可用，请替换或停用`);
+    throw new SeamGatewayError(reason === 'input_waiting' ? reason : 'input_unavailable', `来源 ${loaded.requiredUnavailable.occupant.sourceNodeId} 的素材尚不可用，请替换或移除`);
   }
   for (const { occupant } of loaded.selected) {
     const asset = feed.find((item) => item.edgeId === occupant.edgeId);

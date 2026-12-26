@@ -898,6 +898,54 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     store.pushHistory(true);
   }, [nodeId, t]);
 
+  // 移除槽位素材并取消对应上游连线；边已不存在（历史坏边/失效 pinned 占位）时清理节点内残留绑定。
+  const handleRemoveOccupant = useCallback((_slot: string, edgeId: string) => {
+    const store = useCanvasStore.getState();
+    if (store.edges.some((edge) => edge.id === edgeId)) {
+      const result = store.applyCanvasInputMutation({ removeEdgeIds: [edgeId] }, { undoStep: true });
+      if (result.status !== 'allowed') {
+        toast.error(t(pickerReasonKey(result.reasonCode)));
+      }
+      return;
+    }
+    const liveNode = store.nodes.find((node) => node.id === nodeId);
+    if (!liveNode) return;
+    const removedSet = new Set([edgeId]);
+    const patch: Record<string, unknown> = {};
+    const liveBindings = liveNode.data.slotBindings as SlotBindings | undefined;
+    if (liveBindings && typeof liveBindings === 'object') {
+      patch.slotBindings = Object.fromEntries(
+        Object.entries(liveBindings).map(([slotKey, occupants]) => [
+          slotKey,
+          Array.isArray(occupants) ? occupants.filter((item) => item?.edgeId !== edgeId) : [],
+        ]),
+      );
+    }
+    if (Array.isArray(liveNode.data.slotConflicts)) {
+      patch.slotConflicts = (liveNode.data.slotConflicts as SlotConflict[])
+        .filter((conflict) => conflict?.occupant?.edgeId !== edgeId);
+    }
+    if (Array.isArray(liveNode.data.slotStandbyEdgeIds)) {
+      patch.slotStandbyEdgeIds = liveNode.data.slotStandbyEdgeIds
+        .filter((id): id is string => typeof id === 'string' && id !== edgeId);
+    }
+    if (Array.isArray(liveNode.data.slotDisplayOrder)) {
+      const nextOrder = liveNode.data.slotDisplayOrder
+        .filter((id): id is string => typeof id === 'string' && id !== edgeId);
+      patch.slotDisplayOrder = nextOrder.length > 0 ? nextOrder : undefined;
+    }
+    if (liveNode.data.videoSlotDrafts && typeof liveNode.data.videoSlotDrafts === 'object') {
+      patch.videoSlotDrafts = readVideoSlotDrafts(liveNode.data.videoSlotDrafts, removedSet);
+    }
+    const result = store.applyCanvasInputMutation(
+      { nodePatches: [{ nodeId, data: patch }] },
+      { undoStep: true },
+    );
+    if (result.status !== 'allowed') {
+      toast.error(t(pickerReasonKey(result.reasonCode)));
+    }
+  }, [nodeId, t]);
+
   // Legacy unversioned supply unloading remains separate from explicit current use.
   // 卸装填：只摘除槽位占用，供给边保留，素材回到 Feed。
   const handleClearOccupant = useCallback(
@@ -1481,10 +1529,13 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     t,
   ]);
 
+  const textPreviewUpstream = textPreview ? upstreams.find((source) => source.nodeId === textPreview.sourceId) : undefined;
+
   return (
     <div className="wf-config-panel" data-effective-ops={opsState.count}>
       {textPreview && <SlotHoverPreview anchor={textPreview.anchor}
-        upstream={upstreams.find((source) => source.nodeId === textPreview.sourceId)}
+        upstream={textPreviewUpstream}
+        onRemove={textPreviewUpstream?.edgeId ? () => handleRemoveOccupant('prompt', textPreviewUpstream.edgeId!) : undefined}
         onReturnFocus={returnTextPreviewFocus} onClose={closeTextPreview} />}
       {stylePreview && (
         <StyleSlotHoverPreview
@@ -1725,6 +1776,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
                   bindings={slotBindings}
                   records={assignment.records}
                   onSetUse={currentInputs ? handleSetUse : undefined}
+                  onRemoveOccupant={handleRemoveOccupant}
                   conflicts={slotConflicts}
                   upstreams={upstreams}
                   onPickSlot={handlePickSlot}
