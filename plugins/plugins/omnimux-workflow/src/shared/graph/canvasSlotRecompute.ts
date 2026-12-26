@@ -218,26 +218,27 @@ function pruneDisconnected(bindings: SlotBindings | undefined, disconnected: Rea
     occupants.filter(occupant => !disconnected.has(occupant.edgeId))]));
 }
 
-function pruneDisconnectedNodeFields(data: Record<string, unknown>, removed: ReadonlySet<string>): Record<string, unknown> {
-  if (!removed.size) return {};
-  const patch: Record<string, unknown> = {};
+function applyPrunedDisconnectedNodeFields(data: Record<string, unknown>, removed: ReadonlySet<string>): Record<string, unknown> {
+  if (!removed.size) return data;
+  const next: Record<string, unknown> = { ...data };
   if (data.slotBindings && typeof data.slotBindings === 'object') {
-    patch.slotBindings = pruneDisconnected(data.slotBindings as SlotBindings, removed);
+    next.slotBindings = pruneDisconnected(data.slotBindings as SlotBindings, removed);
   }
   if (Array.isArray(data.slotConflicts)) {
-    patch.slotConflicts = (data.slotConflicts as SlotConflict[]).filter(conflict => !removed.has(conflict.occupant.edgeId));
+    next.slotConflicts = (data.slotConflicts as SlotConflict[]).filter(conflict => !removed.has(conflict.occupant.edgeId));
   }
   if (Array.isArray(data.slotStandbyEdgeIds)) {
-    patch.slotStandbyEdgeIds = data.slotStandbyEdgeIds.filter((id): id is string => typeof id === 'string' && !removed.has(id));
+    next.slotStandbyEdgeIds = data.slotStandbyEdgeIds.filter((id): id is string => typeof id === 'string' && !removed.has(id));
   }
   if (Array.isArray(data.slotDisplayOrder)) {
     const nextOrder = data.slotDisplayOrder.filter((id): id is string => typeof id === 'string' && !removed.has(id));
-    patch.slotDisplayOrder = nextOrder.length > 0 ? nextOrder : undefined;
+    if (nextOrder.length > 0) next.slotDisplayOrder = nextOrder;
+    else delete next.slotDisplayOrder;
   }
   if (data.videoSlotDrafts && typeof data.videoSlotDrafts === 'object') {
-    patch.videoSlotDrafts = readVideoSlotDrafts(data.videoSlotDrafts, removed);
+    next.videoSlotDrafts = readVideoSlotDrafts(data.videoSlotDrafts, removed);
   }
-  return patch;
+  return next;
 }
 
 function bindingKey(slot: string, occupant: SlotOccupant): string {
@@ -466,8 +467,7 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
     return {
       ...node,
       data: {
-        ...node.data,
-        ...pruneDisconnectedNodeFields(node.data, removed),
+        ...applyPrunedDisconnectedNodeFields(node.data, removed),
         ...(hadModel ? {} : { params }),
         ...(unresolvedCompat !== undefined ? { compat: unresolvedCompat } : {}),
       },
@@ -524,8 +524,7 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
     return {
       ...node,
       data: {
-        ...node.data,
-        ...pruneDisconnectedNodeFields(node.data, removed),
+        ...applyPrunedDisconnectedNodeFields(node.data, removed),
         params,
         compat: {
           status: 'configuration_error' as const,

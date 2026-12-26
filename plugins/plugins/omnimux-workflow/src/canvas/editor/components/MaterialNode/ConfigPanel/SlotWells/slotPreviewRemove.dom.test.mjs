@@ -442,7 +442,7 @@ describe('SlotHoverPreview remove action', () => {
       assert.deepEqual(cleaned.slotBindings?.reference_images ?? [], []);
       assert.deepEqual(cleaned.slotConflicts, []);
       assert.deepEqual(cleaned.slotStandbyEdgeIds, ['e-other']);
-      assert.equal(cleaned.slotDisplayOrder, undefined);
+      assert.equal(Object.hasOwn(cleaned, 'slotDisplayOrder') ? cleaned.slotDisplayOrder : undefined, undefined);
       assert.deepEqual(cleaned.videoSlotDrafts.video_multi_ref.reference_images, []);
 
       await act(async () => { stubStoreState.undo(); });
@@ -522,7 +522,89 @@ describe('SlotHoverPreview remove action', () => {
     assert.deepEqual(result.data.slotBindings.reference_images, []);
     assert.deepEqual(result.data.slotConflicts, []);
     assert.deepEqual(result.data.slotStandbyEdgeIds, ['e-keep']);
-    assert.equal(result.data.slotDisplayOrder, undefined);
+    assert.equal(Object.hasOwn(result.data, 'slotDisplayOrder'), false);
     assert.deepEqual(result.data.videoSlotDrafts.image_to_image.reference_images, []);
+  });
+
+  test('recomputeCanvasSlots prunes disconnected refs on unsupported group operation early return without leaving slotDisplayOrder key', () => {
+    const groupCatalog = {
+      source: 'omnimux',
+      models: [{
+        id: 'grouped-img',
+        label: 'grouped-img',
+        listed: true,
+        channelGroups: [{
+          id: 'g1',
+          label: '线路1',
+          enabled: true,
+          constraints: { operations: ['text_to_image'] },
+        }],
+        operations: [
+          { id: 'text_to_image', listed: true, output: { type: 'image' }, inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', source: 'node_field', min: 1, max: 1 }] },
+          { id: 'image_to_image', listed: true, output: { type: 'image' }, inputs: [{ slot: 'reference_images', type: 'image', role: 'reference', source: 'upstream_edge', min: 1, max: 4 }] },
+        ],
+      }],
+      image: [], video: [], text: [], audio: [],
+    };
+    const node = {
+      id: 'target',
+      type: 'material',
+      position: { x: 0, y: 0 },
+      data: {
+        materialType: 'image',
+        nodeKind: 'generate',
+        params: { model: 'grouped-img', operation: 'image_to_image', routing: { allowedGroups: ['g1'] } },
+        slotBindings: { reference_images: [{ edgeId: 'e-gone', sourceNodeId: 'src-gone', pinned: true }] },
+        slotConflicts: [{ slot: 'reference_images', occupant: { edgeId: 'e-gone', sourceNodeId: 'src-gone', pinned: true }, reason: 'input_unavailable' }],
+        slotStandbyEdgeIds: ['e-gone', 'e-keep'],
+        slotDisplayOrder: ['e-gone'],
+        videoSlotDrafts: { image_to_image: { reference_images: [{ edgeId: 'e-gone', sourceNodeId: 'src-gone', pinned: true }] } },
+      },
+    };
+    const result = recomputeCanvasSlots(node, { nodes: [node], edges: [] }, { catalog: groupCatalog }, node, new Set(), new Set(['e-gone']));
+    assert.deepEqual(result.data.slotBindings.reference_images, []);
+    assert.deepEqual(result.data.slotConflicts, []);
+    assert.deepEqual(result.data.slotStandbyEdgeIds, ['e-keep']);
+    assert.equal(Object.hasOwn(result.data, 'slotDisplayOrder'), false);
+    assert.deepEqual(result.data.videoSlotDrafts.image_to_image.reference_images, []);
+  });
+
+  test('shows error toast when removing occupant is rejected by mutation gateway', async () => {
+    stubToasts.length = 0;
+    const img1 = { id: 'img-1', type: 'material', position: { x: 0, y: 0 }, data: { label: 'a.png', materialType: 'image', nodeKind: 'import', status: 'ready', mediaUrl: 'https://example.test/1.png', mimeType: 'image/png' } };
+    const target = {
+      id: 'target',
+      type: 'material',
+      position: { x: 400, y: 0 },
+      data: {
+        materialType: 'video',
+        nodeKind: 'generate',
+        selectedTool: 'video-generation',
+        inputBindingVersion: 1,
+        params: { model: 'vid-multi', operation: 'video_multi_ref' },
+        prompt: '',
+      },
+    };
+    stubStoreState.catalogRuntime = catalog;
+    const init = planCanvasInputMutation(
+      { nodes: [img1, target], edges: [] },
+      { addEdges: [{ id: 'e-fail', source: 'img-1', target: 'target' }] },
+      { catalog },
+    );
+    stubStoreState.nodes = init.nodes;
+    stubStoreState.edges = init.edges;
+    const originalApply = stubStoreState.applyCanvasInputMutation;
+    stubStoreState.applyCanvasInputMutation = () => ({ status: 'rejected', reasonCode: 'input_unavailable', nodes: stubStoreState.nodes, edges: stubStoreState.edges });
+    const { unsub } = await mountConfigPanel();
+    try {
+      await act(async () => { document.querySelector('[data-slot-edge="e-fail"]').focus(); });
+      await act(async () => { document.querySelector('.wf-slot-hover-preview button[aria-label="移除"]').click(); });
+      assert.equal(stubToasts.length, 1);
+      assert.equal(stubToasts[0], '素材不可用，请替换或移除');
+      assert.deepEqual(stubStoreState.edges.map((e) => e.id), ['e-fail']);
+    } finally {
+      stubStoreState.applyCanvasInputMutation = originalApply;
+      unsub();
+    }
   });
 });

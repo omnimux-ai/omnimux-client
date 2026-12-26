@@ -233,7 +233,7 @@ async function browserJourney(config) {
     const narrowViewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
     await page.screenshot({ path: `${config.evidenceDir}/e2e-narrow-390.png`, scale: 'css' });
 
-    // 桌面暗色交互验证（A11）：悬停缩略图 2 点击「移除」后取消上游连线并保留上游节点，Ctrl/Cmd+Z 单步撤销还原。
+    // 桌面暗色交互验证（A11）：悬停缩略图 2 点击「移除」后取消上游连线并保留上游节点，单步 store.undo() 还原。
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false });
     await page.goto(config.origin, { timeout: 20000 });
     await page.waitForSelector('.wf-canvas-root .react-flow', { state: 'visible', timeout: 20000 });

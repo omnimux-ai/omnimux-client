@@ -432,7 +432,7 @@ async function driveBrowser(config) {
       report.strip.push({ theme, width, ...metrics, hasAudioEl });
     }
 
-    // 2. Unified + button picker flow + replace & disable text interaction on strip node
+    // 2. Unified + button picker flow + replace & remove text interaction on strip node
     await page.click('loc=css:' + stripNode + ' [data-testid="wf-add-reference"]', { label: 'Open unified reference picker' });
     await page.waitForSelector('loc=css:.wf-picker-modal .wf-picker-card[aria-label="补充参考图.png"]');
     await page.click('loc=css:.wf-picker-modal .wf-picker-card[aria-label="补充参考图.png"]', { label: 'Pick extra reference image' });
@@ -447,12 +447,11 @@ async function driveBrowser(config) {
     const replacedTileSel = stripNode + ' [data-testid="wf-slot-wells"] [data-slot="prompt"][data-slot-edge]';
     await page.waitForFunction((sel) => document.querySelector(sel + ' .wf-slot-well__tile-name')?.textContent?.trim() === '备用分镜文案_最终确认版', replacedTileSel);
     const removedTextEdgeId = await page.evaluate((sel) => document.querySelector(sel)?.getAttribute('data-slot-edge') ?? '', replacedTileSel);
+    assert.ok(removedTextEdgeId, 'replaced text tile must expose data-slot-edge before removal');
     await page.hover('loc=css:' + replacedTileSel, { label: 'Hover replaced text tile' });
     await page.click('loc=css:.wf-slot-hover-preview button:has-text("移除")', { label: 'Remove text source and disconnect edge' });
     await page.waitForFunction((sel) => !document.querySelector(sel), replacedTileSel);
-    if (removedTextEdgeId) {
-      await page.waitForFunction((edgeId) => !document.querySelector(`.react-flow__edge[data-id=${JSON.stringify(edgeId)}]`), removedTextEdgeId);
-    }
+    await page.waitForFunction((edgeId) => !document.querySelector(`.react-flow__edge[data-id=${JSON.stringify(edgeId)}]`), removedTextEdgeId);
     report.replaceAndRemove = true;
 
     // 3. Multi-layout verification: named (first_frame), pair (first_last_frame), digital_human (named audio), unbound none (text_to_video)

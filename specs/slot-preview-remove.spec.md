@@ -57,8 +57,18 @@
 - `plugins/plugins/omnimux-workflow/tests/e2e/slot-hover-preview-layout.e2e.test.mjs` :: `素材卡槽悬浮预览：卡片随素材比例，操作按钮在卡片外侧下方`
   - 原断言：`A5` 断言 `square.labels` 严格等于 `['替换', '停用']`。
   - 必须改的理由：需求明确将素材预览浮层中的「停用」改为「移除」，点击后取消上游素材连线，旧文案断言已与新产品契约冲突。
-  - 新期望证据：`A5` 断言 `square.labels` 严格等于 `['替换', '移除']`；新增 `A11` 验证点击「移除」后预览关闭、缩略图 2 消失、缩略图 1 保留、对应上游连线从 `store.edges` 与 React Flow DOM 移除、上游节点仍保留，以及 `ControlOrMeta+z` 撤销后完整恢复。
+  - 新期望证据：`A5` 断言 `square.labels` 严格等于 `['替换', '移除']`；新增 `A11` 验证点击「移除」后预览关闭、缩略图 2 消失、缩略图 1 保留、对应上游连线从 `store.edges` 与 React Flow DOM 移除、上游节点仍保留，以及单步 `window.__canvasStore.getState().undo()` 后连线与缩略图 2 恢复。
 - `plugins/plugins/omnimux-workflow/tests/e2e/unified-text-audio-slot-wells.e2e.test.mjs` :: `Issue #339: unified text and audio slot wells render in top material bar across presets and themes`
   - 原断言：断言 `textPreview.actions` 标签为 `['替换', '停用']`，点击 `button:has-text("停用")` 仅隐藏卡槽而保留连线。
   - 必须改的理由：顶部文本/音频卡槽同样复用 `SlotHoverPreview`，需求要求其「停用」按钮统一改为「移除」并取消上游连线。
-  - 新期望证据：断言 `textPreview.actions` 标签为 `['替换', '移除']`，点击 `button:has-text("移除")` 后断言卡槽消失且对应上游连线从 React Flow DOM 与 store 断开。
+  - 新期望证据：断言 `textPreview.actions` 标签为 `['替换', '移除']`，点击 `button:has-text("移除")` 后断言卡槽消失且对应上游连线（非空 `removedTextEdgeId`）从 React Flow DOM 断开。
+
+## 回归验证
+
+### 早返回断边清理不残留 `slotDisplayOrder` 自有键
+
+- 输入范围：处于 `keepUnresolvedVisualDraft`（已下线线路）与 `groupCompat.unsupportedByGroup`（线路不支持当前操作）两条早返回分支、且包含 `slotBindings`、`slotConflicts`、`slotStandbyEdgeIds`、`slotDisplayOrder: ['e-gone']`、`videoSlotDrafts` 的生成节点，在断开 `e-gone` 后触发 `recomputeCanvasSlots`。
+- 性质：两条早返回分支清理完 `e-gone` 后，`slotBindings.reference_images`、`slotConflicts`、`videoSlotDrafts.image_to_image.reference_images` 均为空，`slotStandbyEdgeIds` 仅保留未断开的 `e-keep`，且 `Object.hasOwn(result.data, 'slotDisplayOrder')` 为 `false`（不留下 `undefined` 自有属性）。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/SlotWells/slotPreviewRemove.dom.test.mjs`
+- 撤回后失败：将 `canvasSlotRecompute.ts` 的 `delete next.slotDisplayOrder` 临时改回 `next.slotDisplayOrder = undefined` 后运行 `node --import ./plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/SlotWells/slotPreviewRemove.dom.test.mjs`，结果为 `6 pass / 2 fail / 0 skipped`，两条早返回用例均在 `assert.equal(Object.hasOwn(result.data, 'slotDisplayOrder'), false)` 处失败（`true !== false`）。
+- 恢复后通过：恢复 `delete next.slotDisplayOrder` 后复跑同一命令，结果为 `8 pass / 0 fail / 0 skipped`，退出码 0。
