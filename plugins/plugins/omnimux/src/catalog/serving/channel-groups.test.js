@@ -1051,5 +1051,87 @@ describe('OmniMux Model Channel Groups & Routing Strategies', () => {
       const falGroupWithCap = groupsWithCap.find((g) => g.id === 'byok-fal')
       assert.ok(falGroupWithCap)
     })
+
+    it('uses gateway snapshot contract family over heuristics and keeps social data models isolated from media BYOK', () => {
+      const { snapshot } = normalizePricingPayload({
+        data: [
+          { model_name: 'seedream-5-5', enable_groups: ['default'], contract: { family: 'image', operations: [{ id: 'text_to_image', output: { type: 'image' } }] } },
+          { model_name: 'happywan', enable_groups: ['default'], contract: { family: 'video', operations: [{ id: 'text_to_video', output: { type: 'video' } }] } },
+          { model_name: 'gemini-4-hydrogen', enable_groups: ['gemini-4-multimodal'], contract: { family: 'llm', operations: [{ id: 'chat', output: { type: 'text' } }] } },
+          { model_name: 'tiktok-video', enable_groups: ['default'], contract: { family: 'data', operations: [{ id: 'fetch_video', output: { type: 'data' } }] } },
+          { model_name: 'custom-scraper', enable_groups: ['default'], contract: { operations: [{ id: 'fetch_video', output: { type: 'data' } }] } },
+        ],
+        usable_group: { default: 'Standard', 'gemini-4-multimodal': 'Gemini 4' },
+        group_ratio: { default: 1, 'gemini-4-multimodal': 1 },
+      })
+      const emptySnapshot = { models: [], groups: { usable: {}, ratio: {} } }
+      assert.equal(inferCapabilityFromModel('seedream-5-5', snapshot), 'image')
+      assert.equal(inferCapabilityFromModel('happywan', snapshot), 'video')
+      assert.equal(inferCapabilityFromModel('gemini-4-hydrogen', snapshot), 'text')
+      assert.equal(inferCapabilityFromModel('tiktok-video', snapshot), 'data')
+      assert.equal(inferCapabilityFromModel('custom-scraper', snapshot), 'data')
+      assert.equal(inferCapabilityFromModel('tiktok-video'), 'data')
+      assert.equal(inferCapabilityFromModel('youtube-video'), 'data')
+      assert.equal(inferCapabilityFromModel('instagram-reel'), 'data')
+      assert.equal(inferCapabilityFromModel('x-post'), 'data')
+      assert.equal(inferCapabilityFromModel('mj-v8-2'), 'image')
+      assert.equal(inferCapabilityFromModel('happywan-task'), 'video')
+      assert.equal(inferCapabilityFromModel('magi-2'), 'video')
+      assert.equal(inferCapabilityFromModel('seedasr-auc'), 'audio')
+
+      const videoOnlyByok = {
+        runtimeKeyVerified: true,
+        runtimeMediaProvider: 'fal',
+        runtimeMediaVideo: true,
+        runtimeMediaImage: false,
+        byokProviders: [{ provider: 'fal', verified: true, capabilities: ['video'] }],
+      }
+      const imageOnlyByok = {
+        runtimeKeyVerified: true,
+        runtimeMediaProvider: 'openai',
+        runtimeMediaImage: true,
+        runtimeMediaVideo: false,
+        byokProviders: [{ provider: 'openai', verified: true, capabilities: ['image'] }],
+      }
+      const audioOnlyByok = {
+        runtimeKeyVerified: true,
+        runtimeMediaProvider: 'siliconflow',
+        runtimeMediaAudio: true,
+        runtimeMediaImage: false,
+        runtimeMediaVideo: false,
+        byokProviders: [{ provider: 'siliconflow', verified: true, capabilities: ['audio'] }],
+      }
+
+      assert.equal(resolveModelChannelGroups('seedream-5-5', videoOnlyByok, snapshot).some((g) => g.id === 'byok-fal'), false)
+      assert.equal(resolveModelChannelGroups('gemini-4-hydrogen', videoOnlyByok, snapshot).some((g) => g.id === 'byok-fal'), false)
+      assert.equal(resolveModelChannelGroups('tiktok-video', videoOnlyByok, snapshot).some((g) => g.id === 'byok-fal'), false)
+      assert.equal(resolveModelChannelGroups('custom-scraper', videoOnlyByok, snapshot).some((g) => g.id === 'byok-fal'), false)
+      for (const socialId of ['tiktok-video', 'youtube-video', 'instagram-reel', 'x-post']) {
+        assert.equal(resolveModelChannelGroups(socialId, videoOnlyByok, emptySnapshot).some((g) => g.id === 'byok-fal'), false)
+        assert.equal(resolveModelChannelGroups(socialId, imageOnlyByok, emptySnapshot).some((g) => g.id === 'byok-openai'), false)
+        assert.equal(resolveModelChannelGroups(socialId, audioOnlyByok, emptySnapshot).some((g) => g.id === 'byok-siliconflow'), false)
+      }
+      const blockedSocialPlan = resolveChannelPlan('tiktok-video', {
+        group: 'byok-fal',
+        runtimeSettings: videoOnlyByok,
+        snapshot: emptySnapshot,
+      })
+      assert.deepEqual(blockedSocialPlan.candidates, [])
+      assert.deepEqual(blockedSocialPlan.unresolvedGroups, ['byok-fal'])
+      assert.equal(resolveModelChannelGroups('happywan', imageOnlyByok, snapshot).some((g) => g.id === 'byok-openai'), false)
+
+      const seedreamWithImg = resolveModelChannelGroups('seedream-5-5', imageOnlyByok, snapshot)
+      const imgGroup = seedreamWithImg.find((g) => g.id === 'byok-openai')
+      assert.ok(imgGroup)
+      assert.deepEqual(imgGroup.constraints, { inputs: { image: { max: 1 } } })
+
+      const blockedPlan = resolveChannelPlan('seedream-5-5', {
+        group: 'byok-fal',
+        runtimeSettings: videoOnlyByok,
+        snapshot,
+      })
+      assert.deepEqual(blockedPlan.candidates, [])
+      assert.deepEqual(blockedPlan.unresolvedGroups, ['byok-fal'])
+    })
   })
 })

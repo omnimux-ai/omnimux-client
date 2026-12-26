@@ -217,3 +217,27 @@ test('gracefully falls back when remote media HEAD probe fails or times out (#27
     globalThis.fetch = originalFetch;
   }
 });
+
+test('preserves explicit pinnedGroup and inline model@group routing for text and audio nodes', async () => {
+  const textCatalog = catalogFor('text', 'gpt-6.3-astra', [operation('chat', 'text', [slot('prompt', 'prompt', 1, 1, 'prompt')])]);
+  const textGateway = captureGateway(textCatalog, { type: 'text', text: 'ok' });
+  textGateway.awaitTask = async (_id, dest) => { writeFileSync(dest, 'ok'); return { type: 'text', text: 'ok', url: dest }; };
+  await createMaterialGatewayExecutor({ gateway: textGateway }).execute(
+    node('text', { model: 'gpt-6.3-astra', routing: { channelGroupId: 'gpt-codex-pro' } }),
+    context(),
+  );
+  await createMaterialGatewayExecutor({ gateway: textGateway }).execute(
+    node('text', { model: 'gpt-6.3-astra@gpt-codex-lite' }),
+    context(),
+  );
+  assert.deepEqual(textGateway.requests[0].allowedGroups, ['gpt-codex-pro']);
+  assert.deepEqual(textGateway.requests[1].allowedGroups, ['gpt-codex-lite']);
+
+  const audioCatalog = catalogFor('audio', 'seed-tts-3.0', [operation('text_to_speech', 'audio', [slot('prompt', 'prompt', 1, 1, 'prompt')])]);
+  const audioGateway = captureGateway(audioCatalog, { type: 'audio', url: 'https://example.test/out.mp3' });
+  await createMaterialGatewayExecutor({ gateway: audioGateway }).execute(
+    node('audio', { model: 'seed-tts-3.0', routing: { group: 'tts-pro' } }),
+    context(),
+  );
+  assert.deepEqual(audioGateway.requests[0].allowedGroups, ['tts-pro']);
+});

@@ -318,3 +318,58 @@ test('#584 property: synchronous TTS saves supported audio bytes under generic b
   assert.equal(existsSync(badDest), false, 'non-audio octet-stream must not write destination file')
 })
 
+test('generateSpeech forwards X-Omnimux-Group for routed official TTS and omits it for unrouted or BYOK TTS', async (t) => {
+  const seen = []
+  const mkFetcher = () => async (url, init) => {
+    const headers = new Headers(init.headers)
+    seen.push({ url, groupHeader: headers.get('X-Omnimux-Group'), model: JSON.parse(init.body).model })
+    return response()
+  }
+  const basePayload = { input: '你好', voice, speed: 1, response_format: 'mp3' }
+
+  const audioGuardPlan = { byok: false, operation: { output: { type: 'audio' } } }
+  const routed = await generateSpeech({
+    route: {
+      baseUrl: 'https://speech.example/v1',
+      modelId: 'seed-tts-3.0',
+      group: 'tts-fallback',
+      candidates: ['seed-tts-3.0@tts-pro'],
+    },
+    guardPlan: audioGuardPlan,
+    payload: basePayload,
+    apiKey: 'sk-fixture',
+    dest: destFor(t),
+    fetcher: mkFetcher(),
+  })
+  assert.equal(routed.model, 'seed-tts-3.0')
+
+  await generateSpeech({
+    route: { baseUrl: 'https://speech.example/v1', modelId: 'seed-tts-3.0' },
+    guardPlan: audioGuardPlan,
+    payload: basePayload,
+    apiKey: 'sk-fixture',
+    dest: destFor(t),
+    fetcher: mkFetcher(),
+  })
+
+  await generateSpeech({
+    route: {
+      baseUrl: 'https://byok.example/v1',
+      modelId: 'seed-tts-3.0',
+      group: 'byok-openai',
+      candidates: ['seed-tts-3.0@byok-openai'],
+    },
+    guardPlan: { byok: true },
+    payload: basePayload,
+    apiKey: 'sk-byok',
+    dest: destFor(t),
+    fetcher: mkFetcher(),
+  })
+
+  assert.deepEqual(seen, [
+    { url: 'https://speech.example/v1/audio/speech', groupHeader: 'tts-pro', model: 'seed-tts-3.0' },
+    { url: 'https://speech.example/v1/audio/speech', groupHeader: null, model: 'seed-tts-3.0' },
+    { url: 'https://byok.example/v1/audio/speech', groupHeader: null, model: 'seed-tts-3.0' },
+  ])
+})
+

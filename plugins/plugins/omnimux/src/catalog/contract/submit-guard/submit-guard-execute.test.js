@@ -9,6 +9,8 @@ import { executeOmnimuxVideo } from '../../../media/video.js'
 import { executeOmnimuxImage } from '../../../media/image.js'
 import { executeOmnimuxText } from '../../../text/execute.js'
 import { OmnimuxError } from '../../../errors/omnimux-error.js'
+import { readBundledSnapshot } from '../../cloud/bundled.js'
+import { resetCurrentSnapshotResolver, setCurrentSnapshotResolver } from '../../cloud/current.js'
 
 const index = getContractIndex()
 const profiles = loadAdapterProfiles()
@@ -165,5 +167,25 @@ describe('SubmitGuard execute integration', () => {
       () => assertGuardOutput(plan, { mode: 'live', outputs: [{ type: 'image', url: 'https://x' }] }, { capability: 'video' }),
       (e) => e instanceof OmnimuxError && e.code === 'omnimux-invalid-response',
     )
+  })
+
+  it('guardSubmit reads the global snapshot once across admission and membership checks', () => {
+    const { snapshot: fresh } = readBundledSnapshot()
+    const delisted = { ...fresh, models: [] }
+    let resolverCalls = 0
+    setCurrentSnapshotResolver(() => {
+      resolverCalls += 1
+      return { snapshot: resolverCalls === 1 ? fresh : delisted, source: 'remote', digest: `d-${resolverCalls}` }
+    })
+    try {
+      const plan = assertGuardSubmit(
+        { model: 'seedance-2-0', operation: 'text_to_video', prompt: 'a lamp' },
+        { index, profiles, seam: 'videoGenerate', capability: 'video', outputType: 'video' },
+      )
+      assert.equal(plan.modelId, 'seedance-2-0')
+      assert.equal(resolverCalls, 1)
+    } finally {
+      resetCurrentSnapshotResolver()
+    }
   })
 })

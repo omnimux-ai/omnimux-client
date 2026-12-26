@@ -4,13 +4,15 @@ import { assertGuardOutput } from '../catalog/contract/submit-guard/index.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 import { OmnimuxError } from './errors.js'
 import { assertDownloadedMediaType } from './job.js'
+import { withRoutingGroup } from './protocols/openai-media.js'
+import { splitRoutingCandidate } from './collect.js'
 import { SPEECH_TASK_DEADLINE_MS } from './task-deadline.js'
 import { SPEECH_PATH } from './vendors/omnimux.js'
 
 /**
  * Internal synchronous transport; executeOmnimuxMedia admits and maps first.
  * @param {{
- *   route: { baseUrl: string, modelId: string },
+ *   route: { baseUrl: string, modelId: string, group?: string, candidates?: string[] },
  *   guardPlan: import('../catalog/contract/submit-guard/guard.js').GuardPlan,
  *   payload: Record<string, unknown>,
  *   apiKey: string,
@@ -25,7 +27,11 @@ export async function generateSpeech(input) {
   // longer one (see task-deadline.js). Named here so neither path hardcodes it.
   const timeout = AbortSignal.timeout(SPEECH_TASK_DEADLINE_MS)
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout
-  const fetcher = input.fetcher ?? fetch
+  const candidateGroup = splitRoutingCandidate(input.route.candidates?.[0]).group
+  const wireGroup = !input.guardPlan?.byok
+    ? (candidateGroup || (typeof input.route.group === 'string' && input.route.group.trim() ? input.route.group.trim() : ''))
+    : ''
+  const { fetcher } = withRoutingGroup(input.fetcher ?? fetch, wireGroup)
   try {
     signal.throwIfAborted()
     const response = await fetcher(`${input.route.baseUrl}/${SPEECH_PATH}`, {

@@ -139,7 +139,7 @@ function reject(partial) {
  * @returns {{ code: string, message: string, extra: Record<string, unknown> } | null}
  */
 function gatewayMembershipRejection(modelId, opts = {}) {
-  const snapshot = typeof opts.snapshot === 'object' && opts.snapshot !== null
+  const snapshot = Object.hasOwn(opts, 'snapshot')
     ? opts.snapshot
     : resolveCurrentSnapshot().snapshot
   // No snapshot at all (bundled floor and disk cache both unreadable) means the
@@ -371,7 +371,7 @@ function validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdm
   // unverified reports the operation problem, and only an otherwise-admissible
   // request is refused with "该模型已下架".
   if (!managed && opts.requireListed !== false && opts.gatewayMembership !== false) {
-    const delisted = gatewayMembershipRejection(modelAdmit.modelId, opts)
+    const delisted = gatewayMembershipRejection(modelAdmit.modelId, { snapshot: suggestionCtx.snapshot })
     if (delisted) {
       return withSameFamilySuggestions(reject({
         code: delisted.code,

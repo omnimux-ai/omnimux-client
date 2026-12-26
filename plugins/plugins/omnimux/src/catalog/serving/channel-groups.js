@@ -448,8 +448,9 @@ export function resolveRequestChannelIntent(req, snapshot) {
 export function resolveModelChannelGroups(modelId, runtimeSettings, snapshot) {
   const { modelId: parsedModelId } = parseModelAndGroup(modelId)
   const canonicalId = parsedModelId || toProductId(modelId)
-  const capability = inferCapabilityFromModel(canonicalId || modelId)
-  const officialGroups = getModelChannelGroups(canonicalId, snapshot).map((group) => ({
+  const resolvedSnapshot = snapshot ?? resolveCurrentSnapshot().snapshot
+  const capability = inferCapabilityFromModel(canonicalId || modelId, resolvedSnapshot)
+  const officialGroups = getModelChannelGroups(canonicalId, resolvedSnapshot).map((group) => ({
     ...group,
     category: 'official',
     sourceType: 'official',
@@ -537,7 +538,7 @@ export function resolveChannelPlan(modelId, options = {}) {
 
   const isByok = (id) => typeof id === 'string' && id.toLowerCase().startsWith('byok-')
   const ensureByokGroup = (byokId) => {
-    const group = synthesizeExplicitByokGroup(byokId, canonicalModel || modelId, options.runtimeSettings, groups)
+    const group = synthesizeExplicitByokGroup(byokId, canonicalModel || modelId, options.runtimeSettings, groups, snapshot)
     if (group) {
       groups = [...groups, group]
     }

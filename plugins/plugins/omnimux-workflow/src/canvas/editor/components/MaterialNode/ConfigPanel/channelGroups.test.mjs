@@ -656,6 +656,53 @@ describe('Canvas ConfigPanel ChannelGroups', () => {
       it('prevents false positives like software-wan-demo or illumina from being detected as video', () => {
         assert.equal(detectModelModality('software-wan-demo'), null);
         assert.equal(detectModelModality('illumina'), null);
+        assert.equal(detectModelModality('tiktok-video'), null);
+        assert.equal(detectModelModality('youtube-video'), null);
+        assert.equal(detectModelModality('instagram-reel'), null);
+        assert.equal(detectModelModality('x-post'), null);
+      });
+
+      it('excludes media-only BYOK providers from social data models when no snapshot is passed', () => {
+        const videoOnlyByok = {
+          runtimeKeyVerified: true,
+          runtimeMediaProvider: 'fal',
+          runtimeMediaVideo: true,
+          runtimeMediaImage: false,
+          runtimeMediaAudio: false,
+          byokProviders: [{ provider: 'fal', verified: true, capabilities: ['video'] }],
+        };
+        const imageOnlyByok = {
+          runtimeKeyVerified: true,
+          runtimeMediaProvider: 'openai',
+          runtimeMediaImage: true,
+          runtimeMediaVideo: false,
+          runtimeMediaAudio: false,
+          byokProviders: [{ provider: 'openai', verified: true, capabilities: ['image'] }],
+        };
+        const audioOnlyByok = {
+          runtimeKeyVerified: true,
+          runtimeMediaProvider: 'siliconflow',
+          runtimeMediaAudio: true,
+          runtimeMediaImage: false,
+          runtimeMediaVideo: false,
+          byokProviders: [{ provider: 'siliconflow', verified: true, capabilities: ['audio'] }],
+        };
+        for (const socialId of ['tiktok-video', 'youtube-video', 'instagram-reel', 'x-post']) {
+          assert.deepEqual(resolveModelChannelGroups(socialId, [], videoOnlyByok), [], `${socialId} must exclude video-only BYOK`);
+          assert.deepEqual(resolveModelChannelGroups(socialId, [], imageOnlyByok), [], `${socialId} must exclude image-only BYOK`);
+          assert.deepEqual(resolveModelChannelGroups(socialId, [], audioOnlyByok), [], `${socialId} must exclude audio-only BYOK`);
+        }
+      });
+
+      it('detects newly onboarded generative video and ASR audio families', () => {
+        assert.equal(detectModelModality('happywan'), 'video');
+        assert.equal(detectModelModality('happywan-task'), 'video');
+        assert.equal(detectModelModality('magi-2'), 'video');
+        assert.equal(detectModelModality('vidu-q3'), 'video');
+        assert.equal(detectModelModality('pixverse-v6'), 'video');
+        assert.equal(detectModelModality('seedasr-auc'), 'audio');
+        assert.equal(detectModelModality('bigasr-auc'), 'audio');
+        assert.equal(detectModelModality('doubao-asr-bigmodel'), 'audio');
       });
     });
 

@@ -103,7 +103,7 @@ export function resolveExecutionContract(data: Record<string, unknown>, sourceCa
   const model = params.model ?? sourceCatalog?.defaults?.[outputType as keyof NonNullable<CapabilityCatalog['defaults']>];
   const requestedModel = typeof model === 'string' ? model : undefined;
   const visual = isVisualGeneration(outputType);
-  const modelId = visual ? parseModelAndGroup(requestedModel).modelId : requestedModel;
+  const modelId = parseModelAndGroup(requestedModel).modelId || requestedModel;
   const managed = outputType === 'video' ? resolveEffectiveVideoGroup(sourceCatalog, requestedModel, params.routing) : null;
   const variant = managed?.group ? resolveEffectiveVideoOperation(managed.group, params.operation, params) : undefined;
   const groupCompat = evaluateGroupOperationCompat({ catalog: sourceCatalog, outputType, params: { ...params, ...(requestedModel ? { model: requestedModel } : {}) } });
@@ -183,7 +183,7 @@ export function prepareExecutionSlotGraph<N extends ExecutionSlotNode, E extends
     const rawData = structuredClone(node.data ?? {});
     let params = readCanvasParams({ data: rawData });
     const { outputType, requestedModel, catalog, model, managed, variant, groupCompat } = resolveExecutionContract(rawData, sourceCatalog, params);
-    const inline = isVisualGeneration(outputType) && parseModelAndGroup(requestedModel).group;
+    const inline = parseModelAndGroup(requestedModel).group;
     const modelForParams = inline ? requestedModel : model?.id ?? requestedModel;
     if (variant) params = { ...params, operation: variant.id };
     const projected = projectCanvasInputSources(node.id, { ...rawData, params }, nodes as unknown as CanvasNode[], nextEdges, catalog, model);

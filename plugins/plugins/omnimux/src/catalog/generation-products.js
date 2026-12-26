@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { canonicalStringify, loadAll } from './contract/load.js'
 import { resetSchemaCaches } from './contract/schema.js'
 import { getModelChannelGroups } from './serving/channel-groups.js'
+import { resolveCurrentSnapshot } from './cloud/current.js'
 import { adapterProfileCompatible } from './contract/status.js'
 import { assertVendorBodyAllowed, resolveProfilePayloadContract } from './contract/submit-guard/map-contract.js'
 import { createGenerationMapping } from '../media/generation-mapping.js'
@@ -289,7 +290,12 @@ export function createGenerationProducts(deps = {}) {
   const readIndex = deps.readIndex ?? (() => { resetSchemaCaches(); return loadAll(undefined, { useCache: false }) })
   const readGroups = deps.readGroups ?? getModelChannelGroups
   const readMapping = deps.readMapping ?? createGenerationMapping(parseMediaConfig(undefined))
+  const passSnapshotToGroups = !deps.readGroups
+  const passSnapshotToMapping = !deps.readMapping || deps.readMapping.length >= 2
   function snapshot() {
+    const gatewaySnapshot = passSnapshotToGroups || passSnapshotToMapping
+      ? resolveCurrentSnapshot().snapshot
+      : undefined
     const index = readIndex()
     if (!index || typeof index.all !== 'function' || !array(index.registry?.operations)
       || (index.parseErrors?.length) || index.issues?.some(item => item.level === 'error')) throw new Error('catalog unavailable')
@@ -306,7 +312,7 @@ export function createGenerationProducts(deps = {}) {
       const model = pick(raw, ['id', 'label', 'family', 'badge', 'subtitle', 'role', 'managementGroup', 'aliases', 'listed', 'listedOperations', 'parameters', 'operations'])
       for (const key of ['research', 'implementation', 'execution']) if (record(raw[key])) model[key] = pick(raw[key], ['status', 'verifiedAt', 'profileId', 'seam', 'docUrl', 'notes'])
       if (record(raw.routing)) model.routing = pick(raw.routing, ['channel', 'wireModel', 'protocol', 'automaticFallback'])
-      const groups = readGroups(raw.id)
+      const groups = passSnapshotToGroups ? readGroups(raw.id, gatewaySnapshot) : readGroups(raw.id)
       if (!array(groups)) throw new Error('catalog unavailable')
       const mappingGroups = groups.map(g => pick(g, ['id', 'wireGroup', 'wireModel', 'channelId', 'protocol', 'enabled', 'constraints']))
       covered.push({ model: semantic(model, 'model'), groups: semantic(mappingGroups, 'group') })
@@ -320,7 +326,12 @@ export function createGenerationProducts(deps = {}) {
           const constraints = own(group, 'constraints') ? group.constraints : {}
           const mappingInput = { model: { id: model.id }, operation: { id: operation.id, output: { type: operation.output.type } },
             group: pick(group, ['id', 'wireGroup', 'wireModel', 'enabled']) }
-          const mapping = mappingProjection(readMapping(freeze(mappingInput)), group)
+          const mapping = mappingProjection(
+            passSnapshotToMapping
+              ? readMapping(freeze(mappingInput), gatewaySnapshot)
+              : readMapping(freeze(mappingInput)),
+            group,
+          )
           const identity = { canonicalModelId: model.id, operationId: operation.id, purpose: operation.id, realGroupId: group.id,
             ...(mapping ? pick(mapping, ['providerId', 'channelId', 'protocol', 'wireGroup', 'wireModel', 'sourceVersion']) : {}) }
           const domain = { inputs: copy(operation.inputs), inputGroups: copy(operation.inputGroups ?? []), parameters: copy(defs), output: copy(operation.output), constraints: copy(constraints) }
