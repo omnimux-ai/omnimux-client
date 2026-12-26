@@ -52,9 +52,7 @@ For a shared macOS Dev rebuild with NAS recovery, use the [Dev upgrade procedure
 
 ## Repository ecosystem
 
-This desktop product is one part of the OmniMux client: the whole client ships as this single repository, which contains the desktop shell (`app/`) and the preset OmniMux product plugins (`plugins/`), and talks to the OmniMux Go gateway over `OMNIMUX_BASE_URL`. The DeepSeek Harness upstream is a pinned submodule under `app/deepseek-harness`; never edit it from a feature branch.
-
-- **Public repository.** `omnimux-client` is already the public unified client repository (`app/` and `plugins/`), carrying desktop source, installers, and GitHub Releases; follow the public-repo boundaries in root [../AGENTS.md](../AGENTS.md) and never commit secrets, internal endpoints, or local operator paths.
+This desktop product is one part of the OmniMux client: the whole client ships as this single public repository (`app/` and `plugins/`), carrying desktop source, installers, and GitHub Releases, and talks to the OmniMux Go gateway over `OMNIMUX_BASE_URL`. Public-repo boundaries live in [../AGENTS.md](../AGENTS.md); `app/deepseek-harness` is a pinned submodule and must never be edited from a feature branch.
 
 ## Upstream sync contract
 
@@ -76,8 +74,8 @@ Distribution assets (macOS arm64/x64 DMGs & Windows x64 NSIS) are hosted in Clou
 
 ## Parallel development & PR contract
 
-Multi-session feature work follows one task → one path lease → one worktree → one branch → one PR. The main checkout is read-only for day-to-day coding. Keep the local board and leases under `.workbuddy/` and update `.workbuddy/pr-board.md` when the PR opens or merges. Plugin work uses this repository's `plugins/` tree.
+Multi-session desktop work tracks leases under `.workbuddy/` and updates `.workbuddy/pr-board.md` when a PR opens or merges; plugin work stays in `plugins/`.
 
-After requirements are confirmed, follow the [repository research and design process](../AGENTS.md#从需求到方案), then the [merge and acceptance rules](../AGENTS.md#合并与复核) for local end-to-end checks, PR merge, and verification of the merged build in Dev. Fix failures within the agreed acceptance criteria and rerun the affected checks. Never use the desktop `scripts/worktree.sh ship` for PR delivery. It merges locally, pushes the default branch directly, and removes the worktree before Dev verification.
+Follow root [research and design](../AGENTS.md#从需求到方案) and [merge and acceptance](../AGENTS.md#合并与复核) rules. Never use the desktop `scripts/worktree.sh ship` for PR delivery (it merges locally, pushes directly, and removes the worktree before Dev verification).
 
 DSH PreToolUse worktree guard: `scripts/ops/guard-worktree.mjs` denies tracked-file edits and protected-scope new files in the main checkout — enforced both through `edit`/`write` and through shell writes (`>`/`tee`/`cp`/`mv`/`sed -i`, nested `bash -c`) — plus primary `git switch`/`checkout`. It is wired in via the hub dispatcher `.dsh/hooks.local.json` → `.dsh/guard-dispatch.mjs` (`REPO_GUARDS`), and may also be registered in this repo's own `.dsh/hooks.json` for standalone sessions. Guards/config: bash-editable only.

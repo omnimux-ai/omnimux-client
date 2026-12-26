@@ -39,7 +39,7 @@ plugins/    产品插件；仓库根单一 pnpm workspace；含共享包（如 p
    - **禁止为测试加 UI 文案**：自动化测试必须断言控件真实状态、值或 DOM，不得为了方便断言而在用户界面塞状态回执文案。
    - **Toast / 提示条唯一适用范围**：仅限 ① 失败或阻断性错误；② 需要用户介入补救的异常（如原线路已下线需重选、自备渠道失效需切换扣费源）；③ 界面本身无直观视觉变化的回执（如复制到剪贴板）。
 5. **契约单一真源与工具面同源**：网关目录/模型/品牌与宿主运行时服务/状态均以上游真实契约为唯一真源，客户端不得自造默认值、推导命名、伪造就绪态或静默回退，缺失/未识别须显式降级或报错。新增或调整核心能力时，UI（HTTP/IPC）与 Agent 工具面（`ctx.tools`）须共享同一领域 Store/Service 与版本/校验/冲突语义（破坏性操作带显式确认守卫），并同 PR 更新[插件工具契约清单](plugins/docs/contracts/plugin-agent-tools-inventory.md)与说明。
-6. **i18n 与子模块**：i18n 走脚本，不手改多语言 JSON；密钥不入库、不入日志、不入群。子模块 `app/deepseek-harness` 的 pin 改动必须同时更新 `PROVENANCE.json`，并在 PR 里说明升级原因。
+6. **i18n 与子模块**：i18n 走脚本，不手改多语言 JSON；密钥不入日志、不入群。子模块 `app/deepseek-harness` 的 pin 改动必须同时更新 `PROVENANCE.json`，并在 PR 里说明升级原因。
 7. **文档随改动复核**：凡改变结构、工具契约、构建脚本或发布边界的 PR，必须同步核查并更新受影响的 `README.md`、`app/docs/`、`plugins/docs/contracts/` 或 `specs/`；文档严格区分「当前已实现」与「规划中」。涉及试点子系统时，改前从[子系统索引](docs/subsystems.md)定位主文档与源码。开 PR 前核对行为并记录文档影响。独立评审 Agent 对照实际改动、文档和证据，协调 Agent 核对当前提交的通过结果后入队。
 8. **运行时回归与异步交接边界**：插件入口与运行时契约回归须挂接真实宿主包、代理或所依赖的运行时（覆盖延迟 `inject` 与真实加载顺序），不得用宽松假桩掩盖契约漂移；跨会话、跨节点及后台委派的异步交接须带作用域、代际取消与可验证回执，重启恢复隔离已停止或已替代上下文，Host 主线程严禁同步文件 I/O。
 9. **依赖源与发布载荷守卫**：禁提交 `.npmrc`，`pnpm-lock.yaml`、`app/yarn.lock` 与 `app/.yarnrc.yml` 仅允许官方 npm registry（[锁文件源门禁](scripts/verify-lockfile-registry.mjs)）；npm 发布包须通过 [发布前置自检](plugins/scripts/release-check.mjs) 与 [隔离解包冒烟](plugins/scripts/release-smoke.mjs) 的真实 tarball 载荷、禁入缓存/凭据与入口语法校验。
@@ -57,7 +57,7 @@ plugins/    产品插件；仓库根单一 pnpm workspace；含共享包（如 p
 | `app/` 类型与壳代码 | `cd app && corepack yarn typecheck` + 受影响桌面单测 |
 | `app/` 打包（仅打包/发版边界） | `cd app && corepack yarn workspace dsh-desktop-next dist:mac`（前置需按 [app/AGENTS.md](app/AGENTS.md) staging） |
 
-报告只写真正跑过的命令与真实输出；CI 负责全量矩阵。
+本地按上表执行最小验证集；CI 负责全量矩阵。
 
 - **推前快速门禁**：推送分支前执行 `corepack pnpm prepush:check`（可按需加 `--strict-research` 或 `--fix-lock`），在本地一次拦截 `bundle.lock.json` 过期、旧测试声明、一坑一测试、静默吞错/媒体增量、文档漂移与静态边界问题，避免首推 CI 失败返工。
 
