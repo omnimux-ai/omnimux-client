@@ -14,7 +14,8 @@ export function isRetryableTask(task) {
   if (task.status === 'uncertain' || task.ambiguousAfterSubmit === true) return false
   if (task.status === 'published' || task.status === 'saved_to_platform_draft' || task.status === 'cancelled') return false
   if (task.status === 'awaiting_confirm' || task.status === 'submitting' || task.status === 'queued' || task.status === 'inject') return false
-  return task.status === 'failed' || task.status === 'needs_human_auth' || task.status === 'draft'
+  if (task.status === 'scheduled' || task.status === 'paused_schedule') return false
+  return task.status === 'failed' || task.status === 'needs_human_auth' || task.status === 'draft' || task.status === 'missed'
 }
 
 export function isAccountLoginConfirmedInvalid(account) {
@@ -97,6 +98,9 @@ export function getSummaryFromRecords(records = []) {
   let needsHumanAuth = 0
   let published = 0
   let savedToPlatformDraft = 0
+  let scheduled = 0
+  let pausedSchedule = 0
+  let missed = 0
   for (const r of records) {
     for (const t of r.tasks || []) {
       if (t.status === 'awaiting_confirm') awaitingConfirm += 1
@@ -104,6 +108,9 @@ export function getSummaryFromRecords(records = []) {
       else if (t.status === 'needs_human_auth') needsHumanAuth += 1
       else if (t.status === 'published') published += 1
       else if (t.status === 'saved_to_platform_draft') savedToPlatformDraft += 1
+      else if (t.status === 'scheduled') scheduled += 1
+      else if (t.status === 'paused_schedule') pausedSchedule += 1
+      else if (t.status === 'missed') missed += 1
     }
   }
   return {
@@ -113,6 +120,9 @@ export function getSummaryFromRecords(records = []) {
     needsHumanAuth,
     published,
     savedToPlatformDraft,
+    scheduled,
+    pausedSchedule,
+    missed,
   }
 }
 

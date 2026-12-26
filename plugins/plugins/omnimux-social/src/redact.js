@@ -59,6 +59,8 @@ const SECRET_KEY_NAMES = new Set([
   'passcode',
   'device_passcode',
   'devicepasscode',
+  'webhook_secret',
+  'webhooksecret',
 ])
 
 export const SECRET_VALUE_PATTERN =

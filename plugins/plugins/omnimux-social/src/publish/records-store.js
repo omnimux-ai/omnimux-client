@@ -9,7 +9,7 @@ const STATUS_SET = new Set(PUBLISH_STATUSES)
 const ACTION_SET = new Set(PUBLISH_ACTIONS)
 const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
 const VISIBILITY_SET = new Set(PUBLISH_VISIBILITIES)
-const PROTECTED_CLEAR_STATUSES = new Set(['preflight', 'queued', 'inject', 'submitting', 'awaiting_confirm'])
+const PROTECTED_CLEAR_STATUSES = new Set(['preflight', 'queued', 'inject', 'submitting', 'awaiting_confirm', 'scheduled', 'paused_schedule'])
 const ORPHAN_FAIL_STATUSES = new Set(['preflight', 'queued', 'inject'])
 const writeTails = new Map()
 
@@ -23,6 +23,9 @@ function summarizeRecordStatus(tasks = []) {
   if (statuses.has('preflight')) return 'preflight'
   if (statuses.has('needs_human_auth')) return 'needs_human_auth'
   if (statuses.has('awaiting_confirm')) return 'awaiting_confirm'
+  if (statuses.has('scheduled')) return 'scheduled'
+  if (statuses.has('paused_schedule')) return 'paused_schedule'
+  if (statuses.has('missed')) return 'missed'
   if (statuses.size === 1 && statuses.has('published')) return 'published'
   if (statuses.size === 1 && statuses.has('saved_to_platform_draft')) return 'saved_to_platform_draft'
   if (
@@ -147,6 +150,12 @@ export function createPublishRecordsStore(opts) {
       message: null,
       progress: null,
       publishedUrl: null,
+      scheduledAt: acc.scheduledAt || null,
+      effectiveRunAt: acc.effectiveRunAt || null,
+      staggerMinutes: Number.isFinite(acc.staggerMinutes) ? acc.staggerMinutes : null,
+      jitterMinutes: Number.isFinite(acc.jitterMinutes) ? acc.jitterMinutes : null,
+      missedGraceMinutes: Number.isFinite(acc.missedGraceMinutes) ? acc.missedGraceMinutes : null,
+      evidenceImage: null,
       stageHistory: [{ stage: 'draft', at: ts, detail: 'created' }],
       createdAt: ts,
       updatedAt: ts,
@@ -168,6 +177,7 @@ export function createPublishRecordsStore(opts) {
       media: Array.isArray(input.media) ? input.media : [],
       coverMode: effectiveMode === 'video' ? coverModeRaw : 'default',
       cover: effectiveMode === 'video' && input.cover ? input.cover : null,
+      scheduleMeta: input.scheduleMeta && typeof input.scheduleMeta === 'object' ? { ...input.scheduleMeta } : null,
       status: 'draft',
       tasks,
       createdAt: ts,

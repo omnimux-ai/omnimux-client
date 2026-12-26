@@ -132,6 +132,15 @@ export function PublishHubTab({
   const [clearStats, setClearStats] = useState(null)
   const [clearScope, setClearScope] = useState('finished')
   const [clearLoading, setClearLoading] = useState(false)
+  const [notifyModalOpen, setNotifyModalOpen] = useState(false)
+  const [notifyConfig, setNotifyConfig] = useState({ desktopEnabled: true, notifyOnSuccess: false, hasWebhookUrl: false, webhookUrlMasked: null, hasWebhookSecret: false, recentReceipts: [] })
+  const [notifyWebhookUrl, setNotifyWebhookUrl] = useState('')
+  const [notifyWebhookSecret, setNotifyWebhookSecret] = useState('')
+  const [notifyClearUrl, setNotifyClearUrl] = useState(false)
+  const [notifyClearSecret, setNotifyClearSecret] = useState(false)
+  const [notifySaving, setNotifySaving] = useState(false)
+  const [notifyTesting, setNotifyTesting] = useState(false)
+  const [emergencyPauseConfirmOpen, setEmergencyPauseConfirmOpen] = useState(false)
   const lastCheckedRecordIdRef = useRef(null)
 
   const activeAccounts = useMemo(
@@ -177,6 +186,8 @@ export function PublishHubTab({
     setDeleteTargetId(null)
     setBatchDeleteOpen(false)
     setClearModalOpen(false)
+    setNotifyModalOpen(false)
+    setEmergencyPauseConfirmOpen(false)
     setDiscardConfirmAction(null)
     setSyncAllConfirmOpen(false)
   }, [effectiveActive])
@@ -771,6 +782,9 @@ export function PublishHubTab({
   const statusOptions = [
     { value: 'all', label: t('filterAll') },
     { value: 'draft', label: t('pubStageDraft') },
+    { value: 'scheduled', label: t('pubStageScheduled') },
+    { value: 'paused_schedule', label: t('pubStagePausedSchedule') },
+    { value: 'missed', label: t('pubStageMissed') },
     { value: 'queued', label: t('pubStageQueued') },
     { value: 'preflight', label: t('pubStagePreflight') },
     { value: 'awaiting_confirm', label: t('pubStageAwaiting') },
@@ -780,6 +794,64 @@ export function PublishHubTab({
     { value: 'saved_to_platform_draft', label: t('pubStagePlatformDraft') },
     { value: 'failed', label: t('pubStageFailed') },
   ]
+
+  const scheduleCounts = useMemo(() => {
+    let scheduled = 0
+    let paused = 0
+    for (const rec of publishRecords) {
+      for (const tk of rec.tasks || []) {
+        if (tk.status === 'scheduled') scheduled += 1
+        else if (tk.status === 'paused_schedule') paused += 1
+      }
+    }
+    return { scheduled, paused }
+  }, [publishRecords])
+
+  const openNotifyModal = async () => {
+    setNotifyModalOpen(true)
+    setNotifyWebhookUrl('')
+    setNotifyWebhookSecret('')
+    setNotifyClearUrl(false)
+    setNotifyClearSecret(false)
+    try {
+      const res = await api.getNotificationConfig()
+      if (res) setNotifyConfig(res)
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    }
+  }
+
+  const handleSaveNotifyConfig = async () => {
+    setNotifySaving(true)
+    try {
+      const res = await api.saveNotificationConfig({
+        desktopEnabled: notifyConfig.desktopEnabled,
+        notifyOnSuccess: notifyConfig.notifyOnSuccess,
+        ...(notifyClearUrl ? { clearWebhookUrl: true } : notifyWebhookUrl.trim() ? { webhookUrl: notifyWebhookUrl.trim() } : {}),
+        ...(notifyClearSecret ? { clearWebhookSecret: true } : notifyWebhookSecret.trim() ? { webhookSecret: notifyWebhookSecret.trim() } : {}),
+      })
+      if (res) setNotifyConfig(res)
+      setNotifyModalOpen(false)
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setNotifySaving(false)
+    }
+  }
+
+  const handleSendTestNotify = async () => {
+    setNotifyTesting(true)
+    try {
+      await api.testNotification()
+      const fresh = await api.getNotificationConfig().catch(() => null)
+      if (fresh) setNotifyConfig(fresh)
+      notify(t('pubNotifyTestSent'))
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setNotifyTesting(false)
+    }
+  }
 
   const hasActiveFilters = Boolean(search.trim() || platformFilter !== 'all' || statusFilter !== 'all')
 
@@ -1474,6 +1546,42 @@ export function PublishHubTab({
           onLaunchAccount={(accountId) => void handleOpenPublishTarget(accountId, `launch-acc:${accountId}`)}
           onCancel={() => requestGuardedAction({ type: 'cancel' })}
           onSaveDraft={handleCreateDraft}
+          onSchedulePublish={() => {
+            const groups = buildSubmissionGroups(selectedAccounts, batchDraft, accountOverrides)
+            if (groups.length === 0) return
+            const rawStart = batchDraft?.scheduledAt || ''
+            const parsedStart = Date.parse(rawStart)
+            if (!Number.isFinite(parsedStart)) {
+              notify(t('errorOperation'), true)
+              return
+            }
+            const stagger = Math.max(0, Math.min(240, Number(batchDraft?.staggerMinutes) || 0))
+            const jitter = Math.max(0, Math.min(60, Number(batchDraft?.jitterMinutes) || 0))
+            void runOp(
+              'schedule-publish:create',
+              async () => {
+                let offsetAccounts = 0
+                await submitGroupsSequentially(groups, (group) => {
+                  const startIso = new Date(parsedStart + offsetAccounts * stagger * 60_000).toISOString()
+                  offsetAccounts += group.accountIds.length
+                  return api.schedulePublish({
+                    ...group.payload,
+                    accountIds: group.accountIds,
+                    scheduledAt: startIso,
+                    staggerMinutes: stagger,
+                    jitterMinutes: jitter,
+                    confirm: true,
+                  })
+                })
+              },
+              {
+                onSettledSuccess: () => {
+                  resetDraftForm({ toRecords: false })
+                  setSubTab('records')
+                },
+              },
+            )
+          }}
           onPublishNow={() => {
             const groups = buildSubmissionGroups(selectedAccounts, batchDraft, accountOverrides)
             if (groups.length === 0) return
@@ -1589,6 +1697,14 @@ export function PublishHubTab({
                   <Button
                     variant="outline"
                     size="sm"
+                    data-pub-notify-open="true"
+                    onClick={() => void openNotifyModal()}
+                  >
+                    {t('pubNotifySettingsBtn')}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
                     data-pub-clear-open="true"
                     disabled={publishRecords.length === 0}
                     onClick={() => void handleOpenClearModal()}
@@ -1610,6 +1726,38 @@ export function PublishHubTab({
                 </div>
               }
             />
+          )}
+
+          {!batchMode && (scheduleCounts.scheduled > 0 || scheduleCounts.paused > 0) && (
+            <div className="omnimux-social-sched-banner" data-schedule-banner="true">
+              <span>
+                {t('pubScheduleBannerText')
+                  .replace('{scheduled}', String(scheduleCounts.scheduled))
+                  .replace('{paused}', String(scheduleCounts.paused))}
+              </span>
+              <div className="omnimux-social-row">
+                {scheduleCounts.scheduled > 0 && (
+                  <Button
+                    variant="danger"
+                    size="xs"
+                    data-emergency-pause-open="true"
+                    onClick={() => setEmergencyPauseConfirmOpen(true)}
+                  >
+                    {t('pubEmergencyPauseBtn')}
+                  </Button>
+                )}
+                {scheduleCounts.paused > 0 && (
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    data-resume-all-paused="true"
+                    onClick={() => void runOp('resume-all-paused', () => api.resumePausedPublish({}))}
+                  >
+                    {t('pubResumeAllPausedBtn')}
+                  </Button>
+                )}
+              </div>
+            </div>
           )}
 
           {filteredRecords.length === 0 ? (
@@ -1661,6 +1809,8 @@ export function PublishHubTab({
                   setVerifyReason('')
                   setVerifyTarget({ recordId, task })
                 }}
+                onPauseSchedule={(recId, task) => void runOp(`pause:${recId}:${task.id}`, () => api.emergencyPausePublish({ recordId: recId, accountId: task.accountId, confirm: true }))}
+                onResumeSchedule={(recId, task) => void runOp(`resume:${recId}:${task.id}`, () => api.resumePausedPublish({ recordId: recId, accountId: task.accountId }))}
                 onDelete={(recId) => setDeleteTargetId(recId)}
               />
               <PaginationBar
@@ -1782,8 +1932,121 @@ export function PublishHubTab({
           setVerifyReason('')
           setVerifyTarget({ recordId, task })
         }}
+        onOpenManager={(recId, task) => void runOp(`mgr:${recId}:${task.id}`, () => api.openPostManager(recId, { taskId: task.id }))}
+        onPauseSchedule={(recId, task) => void runOp(`pause:${recId}:${task.id}`, () => api.emergencyPausePublish({ recordId: recId, accountId: task.accountId, confirm: true }))}
+        onResumeSchedule={(recId, task) => void runOp(`resume:${recId}:${task.id}`, () => api.resumePausedPublish({ recordId: recId, accountId: task.accountId }))}
         onDelete={(recId) => setDeleteTargetId(recId)}
       />
+
+      <ConfirmModal
+        open={emergencyPauseConfirmOpen}
+        onClose={() => setEmergencyPauseConfirmOpen(false)}
+        title={t('pubEmergencyPauseTitle')}
+        message={t('pubEmergencyPauseDesc')}
+        confirmVariant="danger"
+        confirmLabel={t('pubEmergencyPauseBtn')}
+        cancelLabel={t('cancel')}
+        onConfirm={() => {
+          setEmergencyPauseConfirmOpen(false)
+          void runOp('emergency-pause-all', () => api.emergencyPausePublish({ confirm: true }))
+        }}
+      />
+
+      <ModalDialog
+        open={notifyModalOpen}
+        onClose={() => { if (!notifySaving) setNotifyModalOpen(false) }}
+        title={t('pubNotifyModalTitle')}
+        closeLabel={t('close')}
+        footer={(
+          <div className="omnimux-social-row">
+            <Button variant="outline" size="sm" loading={notifyTesting} disabled={notifySaving} onClick={() => void handleSendTestNotify()}>
+              {t('pubNotifyTestBtn')}
+            </Button>
+            <Button variant="secondary" size="sm" disabled={notifySaving} onClick={() => setNotifyModalOpen(false)}>
+              {t('cancel')}
+            </Button>
+            <Button variant="primary" size="sm" loading={notifySaving} onClick={() => void handleSaveNotifyConfig()}>
+              {t('pubNotifySaveBtn')}
+            </Button>
+          </div>
+        )}
+      >
+        <div className="omnimux-social-notify-form" data-notify-modal="true">
+          <label className="omnimux-social-notify-toggle">
+            <span>{t('pubNotifyDesktopLabel')}</span>
+            <input
+              type="checkbox"
+              checked={Boolean(notifyConfig.desktopEnabled)}
+              onChange={(e) => setNotifyConfig((prev) => ({ ...prev, desktopEnabled: e.target.checked }))}
+            />
+          </label>
+          <label className="omnimux-social-notify-toggle">
+            <span>{t('pubNotifyOnSuccessLabel')}</span>
+            <input
+              type="checkbox"
+              checked={Boolean(notifyConfig.notifyOnSuccess)}
+              onChange={(e) => setNotifyConfig((prev) => ({ ...prev, notifyOnSuccess: e.target.checked }))}
+            />
+          </label>
+          <div className="omnimux-social-field-group">
+            <InputField
+              label={t('pubNotifyWebhookUrlLabel')}
+              type="url"
+              placeholder={t('pubNotifyWebhookUrlPlaceholder')}
+              value={notifyWebhookUrl}
+              onChange={(e) => {
+                setNotifyWebhookUrl(e.target.value)
+                if (e.target.value) setNotifyClearUrl(false)
+              }}
+            />
+            {notifyConfig.hasWebhookUrl && !notifyClearUrl && (
+              <div className="omnimux-social-row">
+                <span className="omnimux-social-subline">
+                  {t('pubNotifyWebhookConfigured').replace('{masked}', notifyConfig.webhookUrlMasked || notifyConfig.webhookHost || '')}
+                </span>
+                <Button variant="ghost" size="xs" onClick={() => setNotifyClearUrl(true)}>
+                  {t('pubNotifyWebhookClearBtn')}
+                </Button>
+              </div>
+            )}
+          </div>
+          <div className="omnimux-social-field-group">
+            <InputField
+              label={t('pubNotifyWebhookSecretLabel')}
+              type="password"
+              placeholder={t('pubNotifyWebhookSecretPlaceholder')}
+              value={notifyWebhookSecret}
+              onChange={(e) => {
+                setNotifyWebhookSecret(e.target.value)
+                if (e.target.value) setNotifyClearSecret(false)
+              }}
+            />
+            {notifyConfig.hasWebhookSecret && !notifyClearSecret && (
+              <div className="omnimux-social-row">
+                <span className="omnimux-social-subline">{t('pubNotifySecretSavedHint')}</span>
+                <Button variant="ghost" size="xs" onClick={() => setNotifyClearSecret(true)}>
+                  {t('pubNotifySecretClearBtn')}
+                </Button>
+              </div>
+            )}
+          </div>
+          {Array.isArray(notifyConfig.recentReceipts) && notifyConfig.recentReceipts.length > 0 && (
+            <div className="omnimux-social-field-group">
+              <span className="omnimux-social-field-label">{t('pubNotifyReceiptsTitle')}</span>
+              <div className="omnimux-social-notify-receipts">
+                {notifyConfig.recentReceipts.slice(0, 6).map((rc, idx) => (
+                  <div key={`${rc.at || idx}-${idx}`} className="omnimux-social-notify-receipt-row">
+                    <span>{`${rc.channel || ''}${rc.host ? ` ${rc.host}` : ''} ${rc.eventType || ''}`}</span>
+                    <span className="omnimux-social-muted-tag">
+                      {rc.skipped ? t('pubNotifyReceiptSkipped') : rc.ok ? t('pubNotifyReceiptOk') : (rc.error || t('pubNotifyReceiptFail'))}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </ModalDialog>
 
       <ConfirmModal
         open={Boolean(confirmPublishTarget)}

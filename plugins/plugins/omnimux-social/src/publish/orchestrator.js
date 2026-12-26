@@ -1,9 +1,10 @@
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
-import { PLATFORM_DRAFT_SUPPORTED, PUBLISH_ACTIONS } from '../constants.js'
+import { PLATFORM_DRAFT_SUPPORTED, PLATFORM_MANAGE_URLS, PUBLISH_ACTIONS } from '../constants.js'
 import { assertAccountAgentUsable, assertDevicesAgentUsable } from '../accounts/permission.js'
 import { SocialError } from '../errors.js'
 import { createAdapterRegistry } from './adapters/registry.js'
 import { createCloudMediaStager } from './cloud-media-stage.js'
+import { buildTaskSchedules } from './publish-scheduler.js'
 import {
   ACTIVE_PUBLISH_STATUSES,
   createPublishRuntime,
@@ -48,6 +49,8 @@ export function createPublishOrchestrator(deps) {
     progressHub = null,
     getAssetLibraryService,
     onPublishedAccount,
+    notifier = null,
+    getScheduler = null,
     logger,
   } = deps
   const adapters = deps.adapters || createAdapterRegistry()
@@ -184,6 +187,8 @@ export function createPublishOrchestrator(deps) {
     riskController,
     createDraft,
     executeTaskPreflight: preflightStage.executeTaskPreflight,
+    notifier,
+    getScheduler,
     logger,
   })
 
@@ -386,12 +391,142 @@ export function createPublishOrchestrator(deps) {
     return recordsStore.clearByScope(scope)
   }
 
+  async function assertAccountsUsableForTasks(tasks = [], caller = 'agent') {
+    if (caller !== 'agent') return
+    const accountsList = await accountsStore.list()
+    const accountsById = new Map(accountsList.map((a) => [a.id, a]))
+    for (const task of tasks) {
+      const acc = accountsById.get(task.accountId)
+      if (acc) assertAccountAgentUsable(acc, caller)
+      const devId = acc?.deviceId || task.deviceId
+      if (devId) assertDevicesAgentUsable(accountsList, [devId], caller)
+    }
+  }
+
+  async function schedulePublish({
+    recordId,
+    scheduledAt,
+    staggerMinutes = 0,
+    jitterMinutes = 0,
+    missedGraceMinutes = 60,
+    confirm,
+    caller = 'agent',
+    ...draftInput
+  } = {}) {
+    if (confirm !== true) {
+      throw new SocialError('confirmation-required', 'Scheduling publish tasks requires explicit confirm: true')
+    }
+    const baseRecord = recordId
+      ? await recordsStore.getById(recordId)
+      : await createDraft(draftInput, { caller })
+    if (!baseRecord) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+    const eligible = (baseRecord.tasks || []).filter((t) => {
+      if (t.status === 'uncertain' || t.ambiguousAfterSubmit) {
+        throw new SocialError('uncertain-locked', `Task "${t.id}" is uncertain and locked against scheduling`)
+      }
+      return t.status === 'draft' || t.status === 'failed' || t.status === 'missed' || t.status === 'paused_schedule'
+    })
+    if (eligible.length === 0) {
+      throw new SocialError('conflict', 'No schedulable tasks found on this publish record')
+    }
+    await assertAccountsUsableForTasks(eligible, caller)
+    const plans = buildTaskSchedules({
+      tasks: eligible,
+      startAt: scheduledAt,
+      staggerMinutes,
+      jitterMinutes,
+      missedGraceMinutes,
+    })
+    let latestRecord = baseRecord
+    for (const plan of plans) {
+      const res = await recordsStore.updateTask(baseRecord.id, plan.taskId, (prev) => {
+        if (prev.status === 'uncertain' || prev.ambiguousAfterSubmit) {
+          throw new SocialError('uncertain-locked', `Task "${prev.id}" is uncertain and locked against scheduling`)
+        }
+        return {
+          status: 'scheduled',
+          scheduledAt: plan.scheduledAt,
+          effectiveRunAt: plan.effectiveRunAt,
+          staggerMinutes: plan.staggerMinutes,
+          jitterMinutes: plan.jitterMinutes,
+          missedGraceMinutes: plan.missedGraceMinutes,
+          reasonCode: null,
+          progress: null,
+          message: `Scheduled for ${plan.effectiveRunAt}`,
+          historyDetail: 'scheduled',
+        }
+      })
+      latestRecord = res.record
+    }
+    const sched = typeof getScheduler === 'function' ? getScheduler() : null
+    sched?.nudge?.()
+    return latestRecord
+  }
+
+  async function emergencyPause({ recordId, accountId, reason, confirm, caller = 'agent' } = {}) {
+    const sched = typeof getScheduler === 'function' ? getScheduler() : null
+    if (!sched) throw new SocialError('runtime-unavailable', 'Publish scheduler is not configured')
+    return sched.emergencyPause({
+      recordId,
+      accountId,
+      reason,
+      confirm,
+      caller,
+      assertAllowedAccounts: (tasks) => assertAccountsUsableForTasks(tasks, caller),
+    })
+  }
+
+  async function resumePaused({ recordId, accountId, rescheduleFrom, staggerMinutes, jitterMinutes, caller = 'agent' } = {}) {
+    const sched = typeof getScheduler === 'function' ? getScheduler() : null
+    if (!sched) throw new SocialError('runtime-unavailable', 'Publish scheduler is not configured')
+    return sched.resumePaused({
+      recordId,
+      accountId,
+      rescheduleFrom,
+      staggerMinutes,
+      jitterMinutes,
+      caller,
+      assertAllowedAccounts: (tasks) => assertAccountsUsableForTasks(tasks, caller),
+    })
+  }
+
+  async function openPostManager({ recordId, taskId, caller = 'agent' } = {}) {
+    const record = await recordsStore.getById(recordId)
+    if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+    const task = taskId
+      ? (record.tasks || []).find((t) => t.id === taskId)
+      : (record.tasks || [])[0]
+    if (!task) throw new SocialError('not-found', `Publish task "${taskId || ''}" not found`)
+    const acc = await accountsStore.getById(task.accountId)
+    if (!acc) throw new SocialError('not-found', `Account "${task.accountId}" not found`)
+    assertAccountAgentUsable(acc, caller)
+    const platform = normalizePlatformId(task.platform || record.platform)
+    const url = PLATFORM_MANAGE_URLS[platform]
+    if (!url) {
+      throw new SocialError('platform-unsupported', `No management URL registered for platform "${platform}"`)
+    }
+    const profileId = acc.profileId || task.profileId
+    if (!profileId) {
+      throw new SocialError('profile-missing', `Account "${acc.handle}" has no bound browser profile`)
+    }
+    if (typeof driver?.openUrl !== 'function') {
+      throw new SocialError('runtime-unavailable', 'Browser driver openUrl is unavailable')
+    }
+    await driver.openUrl({ profileId, url })
+    return { ok: true, url, profileId, platform }
+  }
+
+  async function openEvidencePreview(evidenceId) {
+    return mediaStore.openEvidencePreview(evidenceId)
+  }
+
   return {
     adapters,
     stageMedia,
     stageCloudMedia,
     stageMediaBytes,
     openMediaPreview,
+    openEvidencePreview,
     listRecords,
     getRecord,
     createDraft,
@@ -399,6 +534,11 @@ export function createPublishOrchestrator(deps) {
     injectDraft: preflightStage.injectDraft,
     confirmPublish: submitStage.confirmPublish,
     publishNow: submitStage.publishNow,
+    executeClaimedScheduledTask: submitStage.executeClaimedScheduledTask,
+    schedulePublish,
+    emergencyPause,
+    resumePaused,
+    openPostManager,
     retryTask,
     resolveUncertain,
     cancelTask,

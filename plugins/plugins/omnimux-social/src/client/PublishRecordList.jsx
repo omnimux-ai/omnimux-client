@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, Drawer, IconButton, IconTrashOutline16 } from 'dsh-ui-kit'
+import { Badge, Button, Drawer, IconButton, IconTrashOutline16, ModalDialog } from 'dsh-ui-kit'
 import { SelectionCheckbox } from './AccountCard.jsx'
 import { formatDateTime } from './analytics/format.js'
 import { api } from './api.js'
@@ -41,6 +41,12 @@ export function taskStatusIndicator(status, t) {
       return <Badge variant="error">{t('pubStageUncertain')}</Badge>
     case 'failed':
       return <Badge variant="error">{t('pubStageFailed')}</Badge>
+    case 'scheduled':
+      return <Badge variant="info">{t('pubStageScheduled')}</Badge>
+    case 'paused_schedule':
+      return <Badge variant="warning">{t('pubStagePausedSchedule')}</Badge>
+    case 'missed':
+      return <Badge variant="warning">{t('pubStageMissed')}</Badge>
     case 'queued':
       return <Badge variant="info">{t('pubStageQueued')}</Badge>
     case 'preflight':
@@ -292,9 +298,80 @@ function TaskStageButtons({
   onOpenWindow,
   onRetry,
   onVerifyUncertain,
+  onPauseSchedule,
+  onResumeSchedule,
 }) {
   const keyPrefix = `${rec.id}:${task.id}`
   const isDeviceTask = task?.runtimeKind === 'device' || Boolean(task?.deviceId)
+  if (task.status === 'scheduled') {
+    return (
+      <>
+        {typeof onPauseSchedule === 'function' && (
+          <Button
+            variant="outline"
+            size={size}
+            data-pause-task={task.id}
+            disabled={isTaskPublishing}
+            onClick={() => onPauseSchedule(rec.id, task)}
+          >
+            {t('pubPauseScheduleBtn')}
+          </Button>
+        )}
+        {typeof onCancelTask === 'function' && (
+          <Button
+            variant="ghost"
+            size={size}
+            data-cancel-task={task.id}
+            disabled={isTaskPublishing}
+            onClick={() => onCancelTask(rec.id, task)}
+          >
+            {t('pubCancelBtn')}
+          </Button>
+        )}
+      </>
+    )
+  }
+  if (task.status === 'paused_schedule') {
+    return (
+      <>
+        {typeof onResumeSchedule === 'function' && (
+          <Button
+            variant="secondary"
+            size={size}
+            data-resume-task={task.id}
+            disabled={isTaskPublishing}
+            onClick={() => onResumeSchedule(rec.id, task)}
+          >
+            {t('pubResumeScheduleBtn')}
+          </Button>
+        )}
+        {typeof onCancelTask === 'function' && (
+          <Button
+            variant="ghost"
+            size={size}
+            data-cancel-task={task.id}
+            disabled={isTaskPublishing}
+            onClick={() => onCancelTask(rec.id, task)}
+          >
+            {t('pubCancelBtn')}
+          </Button>
+        )}
+      </>
+    )
+  }
+  if (task.status === 'missed') {
+    return (
+      <Button
+        variant="secondary"
+        size={size}
+        disabled={isTaskPublishing}
+        loading={inflightKeys.has(`${keyPrefix}:retry`) || busyKey === `${keyPrefix}:retry`}
+        onClick={() => onRetry?.(rec.id, { taskId: task.id }, `${keyPrefix}:retry`)}
+      >
+        {t('pubRetry')}
+      </Button>
+    )
+  }
   if (task.status === 'queued' || task.status === 'preflight' || task.status === 'inject' || task.status === 'submitting') {
     const cancelKey = `cancel:${rec.id}:${task.id}`
     const cancelling = inflightKeys.has(cancelKey) || busyKey === cancelKey
@@ -475,6 +552,8 @@ export function PublishRecordList({
   onOpenWindow,
   onRetry,
   onVerifyUncertain,
+  onPauseSchedule,
+  onResumeSchedule,
   onDelete,
 }) {
   const [expandedIds, setExpandedIds] = useState(() => new Set())
@@ -651,6 +730,8 @@ export function PublishRecordList({
                         onOpenWindow={onOpenWindow}
                         onRetry={onRetry}
                         onVerifyUncertain={onVerifyUncertain}
+                        onPauseSchedule={onPauseSchedule}
+                        onResumeSchedule={onResumeSchedule}
                       />
                     ) : (
                       <>
@@ -764,6 +845,8 @@ export function PublishRecordList({
                         onOpenWindow={onOpenWindow}
                         onRetry={onRetry}
                         onVerifyUncertain={onVerifyUncertain}
+                        onPauseSchedule={onPauseSchedule}
+                        onResumeSchedule={onResumeSchedule}
                       />
                     </div>
                   </div>
@@ -795,8 +878,12 @@ export function PublishRecordDrawer({
   onOpenWindow,
   onRetry,
   onVerifyUncertain,
+  onOpenManager,
+  onPauseSchedule,
+  onResumeSchedule,
   onDelete,
 }) {
+  const [evidenceLightbox, setEvidenceLightbox] = useState(null)
   const { tasks, hasActiveTask, isRecordInFlight } = computeRecordFlags(record, inflightKeys, busyRecordIds)
   const plat = record ? resolvePlatformInfo(record.platform) : null
   const media = Array.isArray(record?.media) ? record.media : []
@@ -998,8 +1085,39 @@ export function PublishRecordDrawer({
                         {t('pubDetailPublishedLink')}
                       </a>
                     )}
+                    {task.evidenceImage?.id && (
+                      <button
+                        type="button"
+                        className="omnimux-social-evidence-thumb-btn"
+                        data-evidence-thumb={task.evidenceImage.id}
+                        aria-label={t('pubEvidencePreviewBtn')}
+                        onClick={() => setEvidenceLightbox({
+                          id: task.evidenceImage.id,
+                          url: api.publishEvidenceUrl(task.evidenceImage.id),
+                          label: task.handle || record.title || t('pubEvidenceTitle'),
+                        })}
+                      >
+                        <img
+                          src={api.publishEvidenceUrl(task.evidenceImage.id)}
+                          alt={t('pubEvidenceTitle')}
+                          className="omnimux-social-evidence-thumb-img"
+                          loading="lazy"
+                        />
+                        <span className="omnimux-social-subline">{t('pubEvidencePreviewBtn')}</span>
+                      </button>
+                    )}
                   </div>
                   <div className="omnimux-social-row">
+                    {typeof onOpenManager === 'function' && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        data-open-manager={task.id}
+                        onClick={() => onOpenManager(record.id, task)}
+                      >
+                        {t('pubOpenManagerBtn')}
+                      </Button>
+                    )}
                     <TaskStageButtons
                       rec={record}
                       task={task}
@@ -1016,6 +1134,8 @@ export function PublishRecordDrawer({
                       onOpenWindow={onOpenWindow}
                       onRetry={onRetry}
                       onVerifyUncertain={onVerifyUncertain}
+                      onPauseSchedule={onPauseSchedule}
+                      onResumeSchedule={onResumeSchedule}
                     />
                   </div>
                 </div>
@@ -1024,6 +1144,28 @@ export function PublishRecordDrawer({
           </div>
         </>
       )}
+      <ModalDialog
+        open={Boolean(evidenceLightbox)}
+        onClose={() => setEvidenceLightbox(null)}
+        title={t('pubEvidenceTitle')}
+        closeLabel={t('close')}
+        size="lg"
+        footer={(
+          <Button variant="outline" size="sm" onClick={() => setEvidenceLightbox(null)}>
+            {t('close')}
+          </Button>
+        )}
+      >
+        {evidenceLightbox && (
+          <div className="omnimux-social-evidence-lightbox" data-evidence-lightbox="true">
+            <img
+              src={evidenceLightbox.url}
+              alt={evidenceLightbox.label}
+              className="omnimux-social-evidence-lightbox-img"
+            />
+          </div>
+        )}
+      </ModalDialog>
     </Drawer>
   )
 }

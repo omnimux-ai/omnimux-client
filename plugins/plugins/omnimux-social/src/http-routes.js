@@ -610,6 +610,11 @@ export function createHttpHandler(dispatcher, logger) {
         const preview = await dispatcher.openPublishMediaPreview(pubMediaGetMatch[1])
         return { status: 200, preview }
       }
+      const pubEvGetMatch = /^\/publish\/evidence\/(ev_[a-z0-9_-]{8,64}\.(?:jpg|png))$/i.exec(pathname)
+      if ((method === 'GET' || method === 'HEAD') && pubEvGetMatch) {
+        const preview = await dispatcher.openPublishEvidencePreview(pubEvGetMatch[1])
+        return { status: 200, preview }
+      }
       if (method === 'POST' && pathname === '/publish/records') {
         return { status: 200, body: await dispatcher.managePublish({ ...body, action: 'create_draft' }, { caller: 'ui' }) }
       }
@@ -617,6 +622,31 @@ export function createHttpHandler(dispatcher, logger) {
         return withConfirmStatus(
           await dispatcher.managePublish({ ...body, async: body.async !== false, action: 'publish_now' }, { caller: 'ui' }),
         )
+      }
+      if (method === 'POST' && pathname === '/publish/schedule') {
+        return withConfirmStatus(
+          await dispatcher.managePublish({ ...body, action: 'schedule_publish' }, { caller: 'ui' }),
+        )
+      }
+      if (method === 'POST' && pathname === '/publish/emergency-pause') {
+        return withConfirmStatus(
+          await dispatcher.managePublish({ ...body, action: 'emergency_pause' }, { caller: 'ui' }),
+        )
+      }
+      if (method === 'POST' && pathname === '/publish/resume-paused') {
+        return {
+          status: 200,
+          body: await dispatcher.managePublish({ ...body, action: 'resume_paused' }, { caller: 'ui' }),
+        }
+      }
+      if (method === 'GET' && pathname === '/notifications/config') {
+        return { status: 200, body: await dispatcher.getNotificationConfig() }
+      }
+      if (method === 'POST' && pathname === '/notifications/config') {
+        return { status: 200, body: await dispatcher.saveNotificationConfig(body) }
+      }
+      if (method === 'POST' && pathname === '/notifications/test') {
+        return { status: 200, body: await dispatcher.sendTestNotification() }
       }
       if (method === 'GET' && pathname === '/publish/records/clear-stats') {
         return { status: 200, body: await dispatcher.managePublish({ action: 'clear_stats' }, { caller: 'ui' }) }
@@ -641,7 +671,7 @@ export function createHttpHandler(dispatcher, logger) {
           )
         }
       }
-      const pubActionMatch = /^\/publish\/records\/([^/]+)\/(preflight|inject|confirm|publish-now|retry|cancel|resolve-uncertain)$/.exec(pathname)
+      const pubActionMatch = /^\/publish\/records\/([^/]+)\/(preflight|inject|confirm|publish-now|retry|cancel|resolve-uncertain|open-manager)$/.exec(pathname)
       if (method === 'POST' && pubActionMatch) {
         const recordId = decodeURIComponent(pubActionMatch[1])
         const op = pubActionMatch[2]
@@ -653,6 +683,7 @@ export function createHttpHandler(dispatcher, logger) {
           retry: 'retry_task',
           cancel: 'cancel_task',
           'resolve-uncertain': 'resolve_uncertain',
+          'open-manager': 'open_post_manager',
         }
         const asyncDefault = op === 'confirm' || op === 'publish-now' ? { async: body.async !== false } : {}
         return withConfirmStatus(
@@ -897,6 +928,13 @@ export function registerSocialRoutes(webServer, dispatcher, logger, deps = {}) {
         const mediaGetMatch = /^\/publish\/media\/([a-f0-9]{64})$/i.exec(pathname)
         if ((method === 'GET' || method === 'HEAD') && mediaGetMatch) {
           const preview = await dispatcher.openPublishMediaPreview(mediaGetMatch[1])
+          sendMediaPreview(res, req, preview, logger)
+          return
+        }
+
+        const evidenceGetMatch = /^\/publish\/evidence\/(ev_[a-z0-9_-]{8,64}\.(?:jpg|png))$/i.exec(pathname)
+        if ((method === 'GET' || method === 'HEAD') && evidenceGetMatch) {
+          const preview = await dispatcher.openPublishEvidencePreview(evidenceGetMatch[1])
           sendMediaPreview(res, req, preview, logger)
           return
         }

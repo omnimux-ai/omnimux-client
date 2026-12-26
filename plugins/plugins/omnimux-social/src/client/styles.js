@@ -5517,6 +5517,110 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   font-size: 12px;
   color: var(--dsw-alias-label-primary);
 }
+.omnimux-social-sched-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.omnimux-social-sched-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+.omnimux-social-sched-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.omnimux-social-sched-preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+  font-size: 12px;
+}
+.omnimux-social-sched-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+}
+.omnimux-social-evidence-thumb-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2);
+  cursor: pointer;
+}
+.omnimux-social-evidence-thumb-img {
+  max-width: 180px;
+  max-height: 110px;
+  border-radius: 6px;
+  object-fit: cover;
+  display: block;
+}
+.omnimux-social-evidence-lightbox {
+  display: flex;
+  justify-content: center;
+}
+.omnimux-social-evidence-lightbox-img {
+  max-width: 100%;
+  max-height: 70vh;
+  border-radius: 8px;
+  object-fit: contain;
+}
+.omnimux-social-notify-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.omnimux-social-notify-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+}
+.omnimux-social-notify-receipts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 140px;
+  overflow-y: auto;
+}
+.omnimux-social-notify-receipt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2);
+}
 @media (prefers-reduced-motion: reduce) {
   .omnimux-social-stage *,
   .omnimux-social-stage *::before,

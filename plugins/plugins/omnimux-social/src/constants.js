@@ -147,6 +147,9 @@ export const PLATFORM_DRAFT_SUPPORTED = Object.freeze([
 ])
 export const PUBLISH_STATUSES = Object.freeze([
   'draft',
+  'scheduled',
+  'paused_schedule',
+  'missed',
   'queued',
   'preflight',
   'inject',
