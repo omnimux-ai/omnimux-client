@@ -216,6 +216,7 @@ export function createSocialDispatcher(deps) {
     getOverview,
     getDiagnostics,
     getResidentSessions,
+    logger,
   })
 
   async function listPublishRecords(query = {}) {

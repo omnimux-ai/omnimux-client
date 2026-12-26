@@ -18,6 +18,7 @@ export function createRuntimeActions({
   getOverview,
   getDiagnostics,
   getResidentSessions,
+  logger,
 }) {
   async function manageRuntime(params = {}, opts = {}) {
     const caller = opts.caller === 'ui' ? 'ui' : 'agent'

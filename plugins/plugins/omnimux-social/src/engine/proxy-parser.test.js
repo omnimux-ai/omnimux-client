@@ -120,6 +120,23 @@ describe('smart proxy parser and deduplication', () => {
       { raw: 'curl -U "user:my secret pw" -x bad:99999', secrets: ['my secret pw', 'secret pw'] },
       { raw: '密码：ZhSecret77', secrets: ['ZhSecret77'] },
       { raw: 'password: EnSecretPw88', secrets: ['EnSecretPw88'] },
+      { raw: 'http://user:pw?q@203.0.113.1:99999', secrets: ['pw?q'] },
+      { raw: 'http://user:pw#h@203.0.113.1:99999', secrets: ['pw#h'] },
+      { raw: 'http://user:pw/s@203.0.113.1:99999', secrets: ['pw/s'] },
+      { raw: 'http://user:my secret@203.0.113.1:99999', secrets: ['my secret', 'secret'] },
+      { raw: 'user:my secret@203.0.113.1:99999', secrets: ['my secret', 'secret'] },
+      { raw: '203.0.113.1:99999@acct:my secret', secrets: ['my secret', 'secret'] },
+      { raw: '203.0.113.1:99999:user:my secret', secrets: ['my secret', 'secret'] },
+      { raw: 'curl -U user:my\\ secret -x 203.0.113.1:99999', secrets: ['my secret', 'secret'] },
+      { raw: 'curl -U "user:a\\"b" -x 203.0.113.1:99999', secrets: ['a"b'] },
+      { raw: '“user:my@secret@badhost:99999”', secrets: ['my@secret', 'secret'] },
+      { raw: ['curl', '--user', 'user:cmdpw99', '-x', 'bad:99999'].join(' '), secrets: ['cmdpw99'] },
+      { raw: 'user:TailPw@host1:notaport', secrets: ['TailPw'] },
+      { raw: 'user:CommaPw@bad:99999,', secrets: ['CommaPw'] },
+      { raw: '代理密码：SecWord88', secrets: ['SecWord88'] },
+      { raw: 'pw: SecWord88', secrets: ['SecWord88'] },
+      { raw: 'secret: SecWord88', secrets: ['SecWord88'] },
+      { raw: 'proxy_password: SecWord88', secrets: ['SecWord88'] },
     ]
     for (const tc of trickyLines) {
       const preview = buildMaskedProxyPreview(tc.raw)

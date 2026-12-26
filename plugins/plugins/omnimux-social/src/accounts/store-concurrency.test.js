@@ -131,6 +131,11 @@ describe('store write serialization, config overview completeness, and proxy act
       getResidentSessions: () => ({ count: 0, sessions: [] }),
     })
     await assert.rejects(() => failActions.manageRuntime({ action: 'import_proxies', text }, { caller: 'ui' }), /ipc down/)
+
+    const parsedFallback = await failActions.manageRuntime({ action: 'parse_proxies', text }, { caller: 'ui' })
+    assert.equal(parsedFallback.ok, true)
+    assert.equal(parsedFallback.existingPoolCheckFailed, true)
+    assert.equal(JSON.stringify(parsedFallback).includes('pw12345'), false)
   })
 
   it('recovers write locks cleanly after a rejected mutation', async () => {

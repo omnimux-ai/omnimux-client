@@ -60,8 +60,8 @@
 
 ### 格式错误代理行预览密码脱敏与 URI 保真
 
-- 输入范围：含 `@` 字符密码的 URI 与裸串（`http://user:my@secret@badhost:99999`、`user:my@secret@badhost:99999`）、交换式 `host:port@user:pass`、紧凑与带引号空格的 `curl -U` 认证串、中英文键值密码行（`密码：ZhSecret77`、`password: EnSecretPw88`）、回落为错误的混合键值批处理文本，以及带尾斜杠合法 URI `http://user:pw@203.0.113.1:8080/`。
-- 性质：任意非法或混合代理行的脱敏预览及序列化响应均不得包含原始明文密码且 `containsLeakedSecret` 返回 `false`，同时合法 URI 预览保持 `http://user:***@203.0.113.1:8080/` 不被误截断。
+- 输入范围：含 `@`、`?`、`#`、`/`、空格与转义引号密码的 URI 与裸串（`http://user:my@secret@badhost:99999`、`http://user:pw?q@203.0.113.1:99999`、`http://user:pw#h@203.0.113.1:99999`、`http://user:pw/s@203.0.113.1:99999`、`http://user:my secret@203.0.113.1:99999`、`“user:my@secret@badhost:99999”` 等）、交换式 `host:port@user:pass`、`host:port:user:pass`、`curl -U`/`--proxy-user`/`--user` 认证串（含紧凑写法、带引号空格与反斜杠转义）、中英文键值密码行（`密码：`/`代理密码：`/`password`/`pw`/`secret`/`proxy_password`）、混合键值批处理文本，以及带尾斜杠合法 URI `http://user:pw@203.0.113.1:8080/`。
+- 性质：上述被测非法或混合代理行的脱敏预览及序列化响应均不得包含原始明文密码且 `containsLeakedSecret` 返回 `false`，同时合法 URI 预览保持 `http://user:***@203.0.113.1:8080/` 不被误截断。
 - 属性用例：`plugins/plugins/omnimux-social/src/engine/proxy-parser.test.js`
 - 撤回后失败：将 `proxy-parser.js` 撤回至 `403644b71` 后运行 `node --test plugins/plugins/omnimux-social/src/engine/proxy-parser.test.js`，退出码 1，`AssertionError [ERR_ASSERTION]: Preview leaked "secret" for http://user:my@secret@badhost:99999: http://user:***@secret@badhost:99999`。
-- 恢复后通过：恢复 `proxy-parser.js` 至修复版本 `b68aede39` 后运行同一命令，2/2 全部通过，退出码为 0。
+- 恢复后通过：使用结构化脱敏实现后运行同一命令（及全量单测），全部通过，退出码为 0。
