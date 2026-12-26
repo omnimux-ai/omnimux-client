@@ -147,17 +147,27 @@ export function enableBundleInProfileManifest(sandbox: GoldenSandbox, bundleName
   writeFileSync(path, `${JSON.stringify(raw, null, 2)}\n`, 'utf8')
 }
 
-export function configureFixtureWorkspaceDirectory(sandbox: GoldenSandbox): void {
+export function configureFixtureWorkspaceDirectory(
+  sandbox: GoldenSandbox,
+  { projectSearch = false }: { projectSearch?: boolean } = {},
+): void {
   const { path } = locateActiveProfileManifest(sandbox)
   const patchPath = join(dirname(path), 'cordis.patch.yml')
   const existing = existsSync(patchPath) ? readFileSync(patchPath, 'utf8').trim() : '[]'
-  if (existing.includes('id: workspace-controller')) return
-  const entry = [
-    '- id: workspace-controller',
-    '  config:',
-    `    documentsDirectory: ${JSON.stringify(join(sandbox.homeDir, 'Documents'))}`,
-    '',
-  ].join('\n')
+  const entries: string[] = []
+  if (!existing.includes('id: workspace-controller')) {
+    entries.push(
+      '- id: workspace-controller',
+      '  config:',
+      `    documentsDirectory: ${JSON.stringify(join(sandbox.homeDir, 'Documents'))}`,
+    )
+  }
+  // Projects text lookup uses the opt-in SessionQuery index.
+  if (projectSearch && !existing.includes('id: session-query-sqlite')) {
+    entries.push('- id: session-query-sqlite', '  config:', "    path: ':memory:'", '    openAt: first-search')
+  }
+  if (!entries.length) return
+  const entry = `${entries.join('\n')}\n`
   const next = existing === '' || existing === '[]' ? entry : `${existing}\n${entry}`
   writeFileSync(patchPath, next, 'utf8')
 }
@@ -561,7 +571,7 @@ export async function runBotsM1ParityFlow(
     clearGatewayLogs: true,
     beforeRelaunch: sandbox => {
       enableBundleInProfileManifest(sandbox, 'omnimux-bots')
-      configureFixtureWorkspaceDirectory(sandbox)
+      configureFixtureWorkspaceDirectory(sandbox, { projectSearch: true })
     },
   })
   await session.dismissPreviewNoticeIfPresent()

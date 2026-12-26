@@ -31,25 +31,40 @@ export class DragFiles {
 
   /** @param bytes - complete file bytes. @param naming - desired export name. @returns an opaque preparation handle. */
   prepare(bytes: Uint8Array, naming: DragFileName): Promise<FileDragHandle> {
-    if (this.disposed || bytes.byteLength > MAX_TOTAL_DRAG_FILE_BYTES - this.stagedBytes) {
+    return this.stage(bytes.byteLength, naming, path => writeFile(path, bytes, { flag: 'wx', mode: 0o600 }))
+  }
+
+  /** Reserve the same budget before reading an authorized original into a temporary export. */
+  prepareCopy(size: number, naming: DragFileName, read: () => Promise<Uint8Array>, signal: AbortSignal): Promise<FileDragHandle> {
+    return this.stage(size, naming, async path => {
+      signal.throwIfAborted()
+      const bytes = await read()
+      if (bytes.byteLength !== size) throw new Error('File drag resource unavailable')
+      await writeFile(path, bytes, { flag: 'wx', mode: 0o600, signal })
+    })
+  }
+
+  private stage(size: number, naming: DragFileName, writeContent: (path: string) => Promise<void>): Promise<FileDragHandle> {
+    if (this.disposed || !Number.isSafeInteger(size) || size < 0 || size > MAX_TOTAL_DRAG_FILE_BYTES - this.stagedBytes) {
       return Promise.reject(new Error('File drag temporary storage unavailable'))
     }
-    this.stagedBytes += bytes.byteLength
-    const operation = this.write(bytes, resolveDragFileName(naming))
+    const name = resolveDragFileName(naming)
+    this.stagedBytes += size
+    const operation = this.write(size, name, writeContent)
     this.pending.add(operation)
     void operation.then(() => { this.pending.delete(operation) }, () => { this.pending.delete(operation) })
     return operation
   }
 
-  private async write(bytes: Uint8Array, name: string): Promise<FileDragHandle> {
+  private async write(size: number, name: string, writeContent: (path: string) => Promise<void>): Promise<FileDragHandle> {
     let directory: string
     try { directory = await mkdtemp(join(this.temporaryDirectory, 'dsh-file-drag-')) }
-    catch (error) { this.stagedBytes -= bytes.byteLength; throw error }
+    catch (error) { this.stagedBytes -= size; throw error }
     const handle = randomUUID() as FileDragHandle
-    const file: DragFile = { directory, path: join(directory, name), bytes: bytes.byteLength, used: false, ready: false }
+    const file: DragFile = { directory, path: join(directory, name), bytes: size, used: false, ready: false }
     this.files.set(handle, file)
     try {
-      await writeFile(file.path, bytes, { flag: 'wx', mode: 0o600 })
+      await writeContent(file.path)
       if (this.disposed) throw new Error('File transfer closed')
       file.ready = true
       return handle

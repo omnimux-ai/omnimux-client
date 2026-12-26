@@ -357,7 +357,7 @@ test('M4 parts.startSwitch integrates with real createBotRuntime (provisionSessi
       async rename() {},
       async cancel() {},
       async prompt() { return { accepted: true, deferred: true } },
-      async page() { return { records: [], hasMore: false } },
+      async events() { return { records: [], hasMore: false } },
     },
   }
 

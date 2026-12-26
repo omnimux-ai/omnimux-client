@@ -2,7 +2,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import type { BrowserWindow, IpcMainInvokeEvent, NativeImage, WebContents, WebFrameMain } from 'electron'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { installDesktopFileDrag, type FileDragElectron } from '../../src/upstream-family/file-drag.ts'
@@ -40,6 +41,18 @@ async function fixture() {
   })
   const prepare = (bytes: Uint8Array, name = 'original.pdf', mediaType = 'application/pdf') => call(FILE_DRAG_IPC.prepare, { kind: 'bytes', bytes, name, mediaType })
   return { root, window, frame, event, icon, call, prepare, dispose, resolve, handlers, detach: () => { current = undefined } }
+}
+
+async function namedImageFixture(bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYo0AAAAASUVORK5CYII=', 'base64')) {
+  const f = await fixture()
+  const name = 'sales|may.png'
+  const path = join(f.root, name)
+  await writeFile(path, bytes)
+  const size = bytes.length
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  f.resolve.mockResolvedValue({ path, size, sha256 })
+  const request = { kind: 'resource', address: sessionFileAddress('image-session', path), name, mediaType: 'image/png', size, sha256 }
+  return { ...f, bytes, path, request }
 }
 
 it('delivers original PDF bytes and filename through native copy drag', async () => {
@@ -165,7 +178,90 @@ it('borrows only authorized unchanged files with the requested export name, neve
   expect(await readFile(path)).toEqual(bytes)
 })
 
-it('requests a copy for renamed, changed, and nonlocal resources', async () => {
+it.skipIf(process.platform === 'win32')('drags a private copy of a verified image whose original filename needs platform sanitization', async () => {
+  const f = await namedImageFixture()
+  const handle = await f.call(FILE_DRAG_IPC.prepare, f.request)
+  expect(handle).toEqual(expect.any(String))
+  expect(f.resolve).toHaveBeenCalledWith(f.request.address, expect.any(AbortSignal))
+  expect(await f.call(FILE_DRAG_IPC.start, handle)).toBe(true)
+  const [drag] = vi.mocked(f.window.webContents.startDrag).mock.calls[0]!
+  expect(drag.file).not.toBe(f.path)
+  expect(basename(drag.file)).toBe('sales_may.png')
+  expect(await readFile(drag.file)).toEqual(f.bytes)
+  await f.call(FILE_DRAG_IPC.release, handle)
+  expect(await readFile(drag.file)).toEqual(f.bytes)
+  await f.dispose()
+  expect(await readdir(f.root)).toEqual([f.request.name])
+  expect(await readFile(f.path)).toEqual(f.bytes)
+})
+
+it.skipIf(process.platform === 'win32')('limits sanitized copies to the authorized original image and preserves its extension and identity', async () => {
+  const f = await namedImageFixture()
+  const { size, sha256, ...naming } = f.request
+  for (const request of [
+    { ...f.request, name: 'sales_may.png' },
+    { ...f.request, name: undefined },
+    { ...f.request, outputExtension: '.jpg' },
+    { ...f.request, outputExtension: '.png' },
+    { ...f.request, mediaType: 'image/jpeg' },
+    { ...f.request, mediaType: 'image/unknown-fixture' },
+    { ...f.request, mediaType: 'application/octet-stream' },
+    { ...f.request, sha256: '0'.repeat(64) },
+    { ...f.request, size: size + 1 },
+    { ...naming, size },
+    { ...naming, sha256 },
+  ]) {
+    await expect(f.call(FILE_DRAG_IPC.prepare, request)).resolves.toBeUndefined()
+  }
+  f.resolve.mockResolvedValue(null)
+  const remote = sessionFileAddress('image-session', f.path, 'remote-fixture')
+  await expect(f.call(FILE_DRAG_IPC.prepare, { ...f.request, address: remote })).resolves.toBeUndefined()
+  expect(electron.getFileIcon).not.toHaveBeenCalled()
+  expect(await readdir(f.root)).toEqual([f.request.name])
+})
+
+it.skipIf(process.platform === 'win32')('declines a sanitized copy of an empty file', async () => {
+  const f = await namedImageFixture(Buffer.alloc(0))
+  await expect(f.call(FILE_DRAG_IPC.prepare, f.request)).resolves.toBeUndefined()
+  expect(electron.getFileIcon).not.toHaveBeenCalled()
+  expect(await readdir(f.root)).toEqual([f.request.name])
+})
+
+it.skipIf(process.platform === 'win32')('cleans a sanitized copy when the file digest or later version changes', async () => {
+  const f = await namedImageFixture()
+  const changed = Buffer.from(f.bytes)
+  changed[changed.length - 1] = 0
+  await writeFile(f.path, changed)
+  await expect(f.call(FILE_DRAG_IPC.prepare, f.request)).rejects.toThrow('File drag resource unavailable')
+  expect(electron.getFileIcon).not.toHaveBeenCalled()
+  expect(await readdir(f.root)).toEqual([f.request.name])
+  await writeFile(f.path, f.bytes)
+  const handle = await f.call(FILE_DRAG_IPC.prepare, f.request)
+  expect(handle).toEqual(expect.any(String))
+  await writeFile(f.path, Buffer.concat([f.bytes, Buffer.from([0])]))
+  expect(await f.call(FILE_DRAG_IPC.start, handle)).toBe(false)
+  expect(f.window.webContents.startDrag).not.toHaveBeenCalled()
+  await vi.waitFor(async () => { expect(await readdir(f.root)).toEqual([f.request.name]) })
+})
+
+it.skipIf(process.platform === 'win32')('shares the temporary storage limit and releases a sanitized copy when preparation is cancelled', async () => {
+  const f = await namedImageFixture()
+  const full = await f.prepare(new Uint8Array(64 * 1024 * 1024))
+  await expect(f.call(FILE_DRAG_IPC.prepare, f.request)).rejects.toThrow('File drag temporary storage unavailable')
+  await f.call(FILE_DRAG_IPC.release, full)
+  const icon = Promise.withResolvers<NativeImage>()
+  electron.getFileIcon.mockReturnValueOnce(icon.promise)
+  const preparing = f.call(FILE_DRAG_IPC.prepare, f.request, 'copy-cancelled')
+  const rejected = expect(preparing).rejects.toThrow('File preparation cancelled')
+  await vi.waitFor(() => { expect(electron.getFileIcon).toHaveBeenCalledTimes(2) })
+  await f.call(FILE_DRAG_IPC.cancel, 'copy-cancelled')
+  await rejected
+  expect(await readdir(f.root)).toEqual([f.request.name])
+  expect(await f.prepare(new Uint8Array(64 * 1024 * 1024))).toEqual(expect.any(String))
+  icon.resolve(f.icon)
+})
+
+it('refuses renamed, changed, and nonlocal resources', async () => {
   const f = await fixture()
   const path = join(f.root, 'report.pdf')
   const bytes = Buffer.from('PDF')

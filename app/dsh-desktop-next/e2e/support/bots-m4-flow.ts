@@ -838,7 +838,15 @@ export async function runBotsM4ParityFlow(
     v => v.entries.some(e => e.text.includes('M4_REVIEWED_PREF: captured by idle review')),
     'idle memoryReview adds M4_REVIEWED_PREF',
     20_000,
-  )
+  ).catch((cause: unknown) => {
+    const requests = gateway.getChatRequests()
+    const isReviewMessage = (message: RecordedChatMessage) => extractMessageText(message.content).includes('You keep the long-term memory of')
+    const reviews = requests.filter(req => req.messages.some(isReviewMessage))
+    const captures = reviews.filter(req => req.lastUserText.includes('__M4_REVIEW_CAPTURE__'))
+    const roles = [...new Set(reviews.flatMap(req => req.messages.filter(isReviewMessage).map(message => message.role)))]
+    const reports = { reviews: reviews.length, captures: captures.length, roles }
+    throw new Error(`Expected an idle memory capture. Gateway evidence: ${JSON.stringify(reports)}.`, { cause })
+  })
   assert.equal(
     reviewedView.entries.some(e => e.text.includes(secretReviewFixture)),
     false,

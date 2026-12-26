@@ -113,6 +113,7 @@ async function openTaskPopover(page: Page): Promise<Locator> {
 export async function setupBotsM2TeamForGolden(
   initialSession: BotsFlowSession,
   gateway: ScriptedGateway,
+  { projectSearch = false }: { readonly projectSearch?: boolean } = {},
 ): Promise<{ session: BotsFlowSession; mainBotId: string }> {
   let session = initialSession
   gateway.addChatRule({
@@ -131,7 +132,7 @@ export async function setupBotsM2TeamForGolden(
     clearGatewayLogs: true,
     beforeRelaunch: sandbox => {
       enableBundleInProfileManifest(sandbox, 'omnimux-bots')
-      configureFixtureWorkspaceDirectory(sandbox)
+      configureFixtureWorkspaceDirectory(sandbox, { projectSearch })
     },
   })
   await session.dismissPreviewNoticeIfPresent()

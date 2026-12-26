@@ -55,7 +55,7 @@ Product pages in Next use `dshDesktop.filePicker.open` to choose files or a dire
 
 Desktop sends picker results and trusted file drops to the current Host over internal IPC. Only requests from the desktop renderer can consume these selections for asset import. The importer verifies file identity before copying. The Host retains at most 256 selected paths for 15 minutes, with one use per selection. Web selections are scoped separately to the connection and session. Workflow checks project and asset records for managed canvas media.
 
-Dragging a session file out of Desktop requires an absolute local address and a verified local session scope. The Host checks the actual read and file identity. If it refuses the file, the desktop client cannot retry that resource as a byte copy. An independent rendered image or Blob keeps its existing drag behavior.
+Dragging a session file out of Desktop requires an absolute local address and a verified local session scope. The Host checks the actual read and file identity. For an image name containing unsupported characters, Desktop stages a copy with a sanitized name and the original extension only after checking the version, size and digest. If it refuses the file, the desktop client cannot retry that resource as a byte copy. An independent rendered image or Blob keeps its existing drag behavior.
 
 Browser sessions use the existing Host path; the legacy `dsh-plugin-desktop` shell has been retired and removed. Verify matching shell and plugin builds together, as an older shell without the bridge presents an update message for the affected path selectors.
 

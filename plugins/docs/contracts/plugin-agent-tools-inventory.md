@@ -372,6 +372,8 @@ superseded_by: null
 
 ### 3.17 `omnimux-bots`（Bot 会话与任务）
 
+创建 Bot 时，桌面与工具入口都按工作区编号查找默认环境的主目录。创建期间主目录发生变化时，本次操作失败。Bot 会话使用该目录，独立于项目的会话列表。指定额外目录仍需原有审批。
+
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 主对话或群成员会话可发起或分叉当前 Bot 的后台任务（≤60% 上下文且同目录自动分叉，支持额外 `workdir` 审批），完成后向核验过的目标回报。群成员退出或原目标失效时保留任务结果，不改投私聊 | Bots → 新建后台任务 / `POST /omnimux/bots` (`createTask`) | `omnimux_bot_start_task` | L1 | `Implemented` | 否 (外部目录走审批) |
@@ -404,7 +406,7 @@ superseded_by: null
 | 检索自有、群聊与团队长期记忆或读取指定主题与索引 | 记忆面板 / `GET /omnimux/bots/memory` | `omnimux_bot_recall` | L2 | `Implemented` | 否 |
 | 将本地 CLI 智能体的待审批操作桥接至用户审批弹窗并回传允许或拒绝决议 | 审批卡片 / 本地 CLI MCP 审批桥 | `omnimux_bot_approve_cli_action` | L1 | `Implemented` | 是 (按动作一次性审批) |
 
-工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆与 M6 本地 CLI 审批桥四阶段全量工具（共 29 项，均声明 `output: { schema, render }`）。DSH 0.3 通过 `ctx.tools.include` 提供按会话动态筛选的工具源，`get` 与 `getAll` 按当前角色和会话范围判断主对话、群聊与本地 CLI 工具的可见性。缺少作用域时不提供 Bot 工具，执行时再次校验权限，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
+工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆与 M6 本地 CLI 审批桥四阶段全量工具（共 29 项，均声明 `output: { schema, render }`）。DSH 0.4.0-alpha.2 通过 `ctx.tools.include` 提供按会话动态筛选的工具源，`get` 与 `getAll` 按当前角色和会话范围判断主对话、群聊与本地 CLI 工具的可见性。缺少作用域时不提供 Bot 工具，执行时再次校验权限，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
 
 - 群聊发送的工具、HTTP 与原生入口共用持久化和成员投递服务。HTTP 发送与工具使用各自的请求标识，同一调用方在同一群内用同一标识重复提交一致的内容时查回原序号。原生入口按群、原会话和消息标识逐条核对拆批投递，已入账的用户消息只补缺失回显。未确认的原批次保留待核验。新标识的引用即使同文也单独核对，已舍弃的引用标识不用于恢复内容。原生失败恢复使用 `POST /omnimux/bots/groups/:id/relay-retry` 和原生发送记录的 `id`。该路由仅恢复当前群内的原始发送或补回显，不能替其他来源创建新消息。
 - `omnimux_bot_group_post` 和 HTTP 新投递遇到正在停止的收件人时返回冲突，不消耗新请求标识。停止完成后可重试。单成员停止保留其他成员的正常投递。停止前发起的旧核验不能重新唤醒该成员。有序群帖停止时解除对旧会话读取、挂载和图片能力查询的等待。若宿主仍在挂载某位已停止成员的会话，新帖中该成员的邀请保留为待核验，其他成员可继续回复。挂载完成后可单独继续该邀请。若挂载由权限设置等其他入口发起，停止后再次准备成员会话时，对冷读取和挂载的等待受群回复宽限期限制，默认 15 秒。
@@ -487,7 +489,7 @@ superseded_by: null
 - **功能域**：10 平台社媒账号矩阵（TikTok / X / YouTube / Instagram / Facebook / 抖音 / 小红书 / 快手 / 微信视频号 / B 站，支持 `browser` 指纹浏览器与 `device` 本地 iOS USB/Wi-Fi 真机双通道；云端设备池预留禁用占位）、交互式登录导入与手机端授权确认、静态防关联一致性预检（`ConsistencyGuard`）、动态跨号风控与出口 IP 熔断（`RiskController`）、内容寻址暂存与四阶段/后台一键 CDP 及手机真机辅助发布（`PublishOrchestrator`）、10 平台浏览器账号内无外部 API 本地数据采集与趋势分析（`AnalyticsService`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
 - **存储**：`$DSH_HOME/omnimux/social/`（Stage 1/2 独立隔离于 legacy 插件存储）。
 - **状态**：已实装 15 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
-- **挂载计数**：运行环境通过 DSH 0.3 的 `ctx.tools.getAll()` 读取当前工具，仅统计 `mcp__omnimux-social-browser__` 命名空间。预期数量与实时数量分开。注册表缺失或暂不可读时桥接返回 `unavailable`，下次查询重新读取。服务运行中，摘要和详情在此状态显示“运行异常”。只有读到真实空列表才显示零挂载，服务未启动时保留停用提示。
+- **挂载计数**：运行环境通过 DSH 的 `ctx.tools.getAll()` 读取当前工具，仅统计 `mcp__omnimux-social-browser__` 命名空间。预期数量与实时数量分开。注册表缺失或暂不可读时桥接返回 `unavailable`，下次查询重新读取。服务运行中，摘要和详情在此状态显示“运行异常”。只有读到真实空列表才显示零挂载，服务未启动时保留停用提示。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|

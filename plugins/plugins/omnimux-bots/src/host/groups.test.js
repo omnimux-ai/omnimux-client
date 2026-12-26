@@ -203,7 +203,8 @@ function makeHarness(t, opts = {}) {
         })
         return { accepted: true, via: 'controller' }
       },
-      async page({ sessionId }) {
+      async events({ address: { sessionId } }, signal) {
+        assert.ok(signal instanceof AbortSignal)
         return {
           records: pagedMessages.get(sessionId) ?? [],
           hasMore: false,
@@ -461,7 +462,7 @@ test('M3 group_post report_back, tasks, todos (<=100), goals (11 verbs), read_ow
   const a1 = await runAction({ action: 'createBot', name: 'Dev', workspaceId: 'ws-1', role: 'Dev', instructions: 'Dev' })
   const a2 = await runAction({ action: 'createBot', name: 'Reviewer', workspaceId: 'ws-1', role: 'Rev', instructions: 'Rev' })
 
-  // Populate paged messages for Dev's 1v1 session (tests M3 sessionController.page fallback)
+  // Populate paged messages for Dev's 1v1 session (tests M3 sessionController.events fallback)
   h.pagedMessages.set(a1.sessionId, [
     { event: { type: 'user/message', seq: 1, content: [{ type: 'text', text: 'Check billing endpoint' }] } },
     { event: { type: 'assistant/message', seq: 2, content: [{ type: 'text', text: 'Billing endpoint fixed in #W1' }] } },
@@ -531,7 +532,7 @@ test('M3 group_post report_back, tasks, todos (<=100), goals (11 verbs), read_ow
   await goalTool.execute({ group: 'DeliveryRoom', action: 'complete', summary: 'V1 shipped', evidence: 'CI green' }, mainCtx)
   assert.equal(runtime.snapshot().rooms.find(r => r.id === room.id).goal.status, 'complete')
 
-  // omnimux_bot_read_own_chat uses sessionController.page fallback when observeSession fails
+  // omnimux_bot_read_own_chat uses sessionController.events fallback when observeSession fails
   const readOwnTool = h.tools.get('omnimux_bot_read_own_chat').def
   const ownPageRes = JSON.parse(await readOwnTool.execute({ query: 'billing' }, devFgCtx))
   assert.equal(ownPageRes.ok, true)

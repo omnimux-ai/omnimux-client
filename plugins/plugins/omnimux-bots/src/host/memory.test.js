@@ -113,10 +113,10 @@ function createFakeMemoryRuntime(t, extra = {}) {
     sessionController: {
       create: async ({ sessionId, cwd }) => { makeAgent(sessionId, cwd); return { sessionId } },
       resolveAgent: async id => ({ agent: makeAgent(id) }),
-      page: async ({ sessionId, address }) => {
-        const sid = sessionId ?? address?.sessionId
+      events: async ({ address: { sessionId: sid } }, signal) => {
+        assert.ok(signal instanceof AbortSignal)
         const list = extra.pagedEvents?.get(sid) ?? []
-        return { events: list, records: list.map(ev => ({ event: ev })), hasMore: false }
+        return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
       rename: async () => {},
       selectModel: async () => ({}),
@@ -618,10 +618,10 @@ function createRealBridgeHarness(t, { streamResponder, resolveInfo } = {}) {
     sessionController: {
       create: async ({ sessionId, cwd }) => { makeAgent(sessionId, cwd); return { sessionId } },
       resolveAgent: async id => ({ agent: makeAgent(id) }),
-      page: async ({ sessionId, address }) => {
-        const sid = sessionId ?? address?.sessionId
+      events: async ({ address: { sessionId: sid } }, signal) => {
+        assert.ok(signal instanceof AbortSignal)
         const list = pagedEvents.get(sid) ?? []
-        return { events: list, records: list.map(ev => ({ event: ev })), hasMore: false }
+        return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
       rename: async () => {},
       selectModel: async () => ({}),

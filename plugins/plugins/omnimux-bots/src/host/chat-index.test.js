@@ -55,7 +55,8 @@ test('M4 chat-index FTS5 trigram, CJK bigram, tool call_id pagination, hidden/th
 
   const ctx = {
     sessionController: {
-      async page({ sessionId }) {
+      async events({ address: { sessionId } }, signal) {
+        assert.ok(signal instanceof AbortSignal)
         const list = sessions.get(sessionId) ?? []
         return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
@@ -153,7 +154,8 @@ test('M4 read_own_chat falls back cleanly when SQLite is unavailable and reads e
       rename: async () => {},
       cancel: async () => {},
       prompt: async () => ({ accepted: true }),
-      async page({ sessionId }) {
+      async events({ address: { sessionId } }, signal) {
+        assert.ok(signal instanceof AbortSignal)
         const evs = sessionsMap.get(sessionId)?.events ?? []
         return { records: evs.map(event => ({ event })), hasMore: false }
       },
@@ -234,10 +236,10 @@ test('M4 chat-index enforces hiddenSessions, open turn/start exclusion, SQLite-u
       rename: async () => {},
       cancel: async () => {},
       prompt: async () => ({ accepted: true, deferred: true }),
-      async page({ sessionId, address }) {
-        const sid = sessionId ?? address?.sessionId
+      async events({ address: { sessionId: sid } }, signal) {
+        assert.ok(signal instanceof AbortSignal)
         const evs = sessionsMap.get(sid)?.events ?? []
-        return { events: evs, records: evs.map(event => ({ event })), hasMore: false }
+        return { records: evs.map(event => ({ event })), hasMore: false }
       },
     },
   }
@@ -322,9 +324,10 @@ test('M4 chat-index enforces hiddenSessions, open turn/start exclusion, SQLite-u
   ])
   const ci2 = createChatIndexService({
     sessionController: {
-      async page({ sessionId }) {
+      async events({ address: { sessionId } }, signal) {
+        assert.ok(signal instanceof AbortSignal)
         const evs = hiddenSessionsMap.get(sessionId) ?? []
-        return { events: evs, records: evs.map(event => ({ event })), hasMore: false }
+        return { records: evs.map(event => ({ event })), hasMore: false }
       },
     },
   }, {
@@ -368,9 +371,10 @@ test('M4 chat-index SQLite mode excludes open turn/start until turn/end across r
 
   const chatIndex = createChatIndexService({
     sessionController: {
-      async page({ sessionId }) {
+      async events({ address: { sessionId } }, signal) {
+        assert.ok(signal instanceof AbortSignal)
         const list = sessionId === 's-cur' ? sCurEvents : []
-        return { events: list, records: list.map(ev => ({ event: ev })), hasMore: false }
+        return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
     },
   }, {
@@ -478,9 +482,10 @@ test('M4 omnimux_bot_read_own_chat hides first-turn-only open turn with SQLite e
       rename: async () => {},
       cancel: async () => {},
       prompt: async () => ({ accepted: true }),
-      async page({ sessionId }) {
+      async events({ address: { sessionId } }, signal) {
+        assert.ok(signal instanceof AbortSignal)
         const evs = sessionsMap.get(sessionId)?.events ?? []
-        return { events: evs, records: evs.map(event => ({ event })), hasMore: false }
+        return { records: evs.map(event => ({ event })), hasMore: false }
       },
     },
   }
@@ -594,13 +599,13 @@ test('M4 chat-index SQLite combined hiddenSessions + openTurn, task s-cur isolat
 
   const chatIndex = createChatIndexService({
     sessionController: {
-      // Simulate real DSH backwards pagination: filter seq < beforeSeq, return last `limit` ascending
-      async page({ sessionId, beforeSeq, limit = 200 }) {
+      // Simulate real DSH backwards pagination: filter seq < beforeSeq, return last `maxMessages` ascending
+      async events({ address: { sessionId }, beforeSeq, maxMessages }, signal) {
+        assert.ok(signal instanceof AbortSignal)
         const all = sessions.get(sessionId) ?? []
         const filtered = beforeSeq !== undefined ? all.filter(ev => ev.seq < beforeSeq) : all
-        const slice = filtered.slice(-limit)
+        const slice = filtered.slice(-maxMessages)
         return {
-          events: slice,
           records: slice.map(ev => ({ event: ev })),
           hasMore: filtered.length > slice.length,
         }
@@ -674,9 +679,10 @@ test('SM2: chat-index ownerOfSession defense-in-depth excludes foreign private B
 
   const chatIndex = createChatIndexService({
     sessionController: {
-      async page({ sessionId }) {
+      async events({ address: { sessionId } }, signal) {
+        assert.ok(signal instanceof AbortSignal)
         const list = sessions.get(sessionId) ?? []
-        return { events: list, records: list.map(ev => ({ event: ev })), hasMore: false }
+        return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
     },
   }, {

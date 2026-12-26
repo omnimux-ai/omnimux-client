@@ -851,26 +851,48 @@ export async function runBotsM3ParityFlow(
     snap => snap.rooms?.find(room => room.id === roomId)?.mode === 'everyone',
     'group reply mode auto-saved',
   )
-  await session.page.locator('.omx-room-stage .omx-room-header-top', { hasText: /(?:全员并行|Everyone)/u }).waitFor({ state: 'visible', timeout: 15_000 })
+  await drawerForMode.locator('.omx-room-drawer-summary', { hasText: /(?:全员并行|Everyone)/u }).waitFor({ state: 'visible', timeout: 15_000 })
 
-  await sendGroupMessage(session.page, 'M3_EVERYONE_MODE_PING')
+  const roomStage = session.page.locator('.omx-room-stage[data-panel-id="omnimux-bots:room"]')
+  const everyonePrompt = 'M3_EVERYONE_MODE_PING'
+  await sendGroupMessage(session.page, everyonePrompt)
+  await waitForRoomMessageText(session.page, everyonePrompt, 15_000)
   await waitForRoomMessageText(session.page, 'M3_EVERYONE_ADMIN_ACK', 25_000)
-  await session.page.waitForFunction(
-    () => document.querySelectorAll('.omx-room-stage li.omx-room-msg [class*="Badge"], .omx-room-stage li.omx-room-msg').length >= 4,
-    undefined,
-    { timeout: 15_000 },
-  ).catch(() => {})
-  // Wait for both non-admin members to finish quiet pass event row
+  const everyoneRequests = () => gateway.getChatRequests().filter(
+    req => isGroupMemberReq(req) && groupTriggerText(req).includes(everyonePrompt),
+  )
   await waitForM3Snapshot(
     session.page,
-    snap => (snap.roomSpeakers?.[roomId]?.length ?? 0) === 0
-      && gateway.getChatRequests().filter(req => isGroupMemberReq(req) && groupTriggerText(req).includes('M3_EVERYONE_MODE_PING')).length >= 3,
+    snap => (snap.roomSpeakers?.[roomId]?.length ?? 0) === 0 && everyoneRequests().length >= 3,
     'all 3 members woken in everyone mode',
   )
-  await session.page.locator('.omx-room-stage li.omx-room-event[data-room-event="pass"]').first().waitFor({ state: 'visible', timeout: 15_000 })
+  const wakes = everyoneRequests()
+  assert.equal(wakes.length, 3, 'everyone mode must wake each of the 3 members only once')
+  for (const member of [planner, director, storyboard]) {
+    assert.equal(wakes.filter(req => isGroupMemberReq(req, member.name)).length, 1, `${member.name} must wake exactly once`)
+  }
+
+  // Adjacent passes collapse into one summary. A reply can also separate them into two visible rows.
+  const passRows = roomStage.locator('li.omx-room-event[data-room-event="pass"][data-role="bot"]')
+  const expandPasses = roomStage.locator('li[data-room-event="pass-group"]').getByRole('button', { name: /^2\s/u })
+  await expandPasses.or(passRows.nth(1)).first().waitFor({ state: 'visible', timeout: 15_000 })
+  if (await expandPasses.isVisible()) {
+    assert.equal(await expandPasses.getAttribute('aria-expanded'), 'false')
+    await expandPasses.click()
+    assert.equal(await expandPasses.getAttribute('aria-expanded'), 'true')
+  }
+  for (const skipped of [director, storyboard]) {
+    await passRows.filter({ hasText: skipped.name }).waitFor({ state: 'visible', timeout: 10_000 })
+  }
+  assert.equal(await passRows.count(), 2, 'only the two non-admin members should have passed')
+  await recordStep(
+    'AC-7',
+    'everyone-mode-passes',
+    'Send a group message in everyone mode and open the skip summary when shown',
+    'All three Bots woke once and both non-admin skip records were visible with their names',
+  )
 
   // ── Clause 2: @ Mention popover (opaque anchored trigger menu) + resolveUserInvite + Zero-Echo Bot @Name ──
-  const roomStage = session.page.locator('.omx-room-stage[data-panel-id="omnimux-bots:room"]')
   const mentionBtn = roomStage.locator('[data-composer-card] [data-omx-room-mention="true"]').first()
   await mentionBtn.click()
   const mentionPopover = roomStage.locator('[data-trigger-menu]').filter({ has: session.page.locator('[role="listbox"]') }).first()
@@ -949,8 +971,9 @@ export async function runBotsM3ParityFlow(
   await clickGroupRow(session.page, new RegExp(groupName, 'u'))
   await gateway.waitForChatHold('m3DelegateHold', 25_000)
 
-  // Verify working chip & the native composer Stop all button while 视觉导演 is held.
-  await session.page.locator('.omx-room-strip .omx-room-member-chip[data-busy="true"]', { hasText: '视觉导演' }).waitFor({ state: 'visible', timeout: 10_000 })
+  // The live status names the held member and keeps the Stop all control available.
+  await roomStage.locator('.omx-room-live-speaker[role="status"]', { hasText: /视觉导演.*(?:正在回复|replying)/u })
+    .waitFor({ state: 'visible', timeout: 10_000 })
   const composerStopAll = session.page.locator('[data-omx-room-stop="true"]').and(
     session.page.getByRole('button', { name: /^(?:全部停止|Stop all)$/u }),
   )
@@ -969,11 +992,14 @@ export async function runBotsM3ParityFlow(
   // Release m3DelegateHold -> 视觉导演 finishes -> 策划编辑 wakes with Delegation results -> attempts outside write -> hidden approval card
   assert.equal(gateway.releaseChatHold('m3DelegateHold'), true, 'Expected m3DelegateHold to be active')
 
-  const roomAlerts = session.page.locator('.omx-room-stage .omx-room-alerts').first()
-  const roomApprovalCard = roomAlerts.locator('.omx-approval-card').first()
+  const roomApprovalCard = roomStage.locator('[data-omx-room-approval-dock="true"] .omx-approval-card', { hasText: planner.name })
   await roomApprovalCard.waitFor({ state: 'visible', timeout: 25_000 })
-  await session.page.locator('.omx-room-strip .omx-room-member-chip', { hasText: '策划编辑' })
-    .locator('text=/^(?:待确认|Needs confirmation)$/u')
+  assert.equal(existsSync(outsideRoomAllowFile), false, 'The write must wait for room approval')
+  const membersTrigger = roomStage.locator('button.omx-room-members-trigger[aria-haspopup="dialog"]')
+  await membersTrigger.click()
+  const membersPopover = session.page.getByRole('dialog', { name: /^(?:群成员|Group members)$/iu })
+  await membersPopover.locator('.omx-room-members-pop-row', { hasText: '策划编辑' })
+    .getByText(/^(?:待确认|Needs confirmation)$/u)
     .waitFor({ state: 'visible', timeout: 10_000 })
 
   // Verify room-report STILL waits while hidden room approval is open
@@ -986,8 +1012,11 @@ export async function runBotsM3ParityFlow(
     'AC-7',
     'room-approval-card-and-delegate-barrier',
     'Trigger >15s group delegation barrier and hidden workspace-write member approval card',
-    'Delegation yielded past 15s, resumed on result, and surfaced inline .omx-approval-card with 待确认 chip while room-report remained parked',
+    'Delegation yielded past 15s, resumed on result, and surfaced inline .omx-approval-card and 策划编辑 pending status in the member list while room-report remained parked',
   )
+
+  await membersTrigger.click()
+  await membersPopover.waitFor({ state: 'hidden', timeout: 10_000 })
 
   // Click Allow once -> write succeeds on disk -> room synthesis completes -> room-report delivers atomically to Main Bot
   await roomApprovalCard.locator('button', { hasText: /^(?:允许一次|Allow once)$/u }).click()
@@ -1294,7 +1323,7 @@ export async function runBotsM3ParityFlow(
       headerTop: box(document.querySelector('.omx-room-header-top')),
       goalPill: box(document.querySelector('.omx-room-goal-pill')),
       noticeBar: box(document.querySelector('.omx-room-notice-bar')),
-      strip: box(document.querySelector('.omx-room-strip')),
+      membersTrigger: box(stageRoot?.querySelector('button.omx-room-members-trigger') ?? null),
       firstMsg: box(msgs[0] ?? null),
       lastMsg: box(msgs.at(-1) ?? null),
       composer: box(stageRoot?.querySelector('[data-composer-card]') ?? null),
@@ -1304,7 +1333,7 @@ export async function runBotsM3ParityFlow(
   })
   assert.ok(narrowMentionGeom.left >= 0 && narrowMentionGeom.right <= 390, `Narrow mention popover clipped: ${JSON.stringify(narrowMentionGeom)}`)
   assert.ok(narrowMentionGeom.scrollWidth <= 390, `Narrow 390px overflow: ${JSON.stringify(narrowMentionGeom)}`)
-  for (const key of ['stage', 'header', 'headerTop', 'strip', 'firstMsg', 'lastMsg', 'composer', 'textarea', 'sendBtn'] as const) {
+  for (const key of ['stage', 'header', 'headerTop', 'membersTrigger', 'firstMsg', 'lastMsg', 'composer', 'textarea', 'sendBtn'] as const) {
     const geom = narrowMentionGeom[key]
     assert.ok(geom && geom.width > 0, `Expected visible 390px geometry for ${key}: ${JSON.stringify(narrowMentionGeom)}`)
     assert.ok(
