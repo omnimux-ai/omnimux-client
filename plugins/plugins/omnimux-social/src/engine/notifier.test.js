@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 import { createConfigStore } from './config-store.js'
-import { buildWebhookPayload, createSocialNotifier, maskWebhookUrl, sendPinnedWebhook } from './notifier.js'
+import { buildAppleScriptArgs, buildWebhookPayload, createSocialNotifier, maskWebhookUrl, sendPinnedWebhook } from './notifier.js'
 import { containsLeakedSecret } from '../redact.js'
 
 const tempDirs = []
@@ -137,6 +137,19 @@ describe('social notifier SSRF guards, redaction, signatures, and receipts', () 
     assert.equal(serialized.includes('signsecretvalue456'), false)
     assert.equal(containsLeakedSecret(serialized), false)
     assert.equal(maskWebhookUrl('https://open.feishu.cn/open-apis/bot/v2/hook/abc123'), 'https://open.feishu.cn/open-apis/bot/v2/hook/***')
+    assert.equal(maskWebhookUrl('https://hooks.slack.com/services/T0/B0/secret'), 'https://hooks.slack.com/services/***')
+    assert.equal(maskWebhookUrl('https://discord.com/api/webhooks/123/secret'), 'https://discord.com/api/webhooks/***')
+    assert.equal(maskWebhookUrl('https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=sec'), 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=***')
+    assert.equal(maskWebhookUrl('https://example.com/custom-hook/secret'), 'https://example.com/***')
+    assert.equal(maskWebhookUrl('https://oapi.dingtalk.com/robot/send/extra-secret'), 'https://oapi.dingtalk.com/***')
+
+    const trickyMsg = `${'a'.repeat(219)}"`
+    const args = buildAppleScriptArgs('Title', trickyMsg)
+    assert.ok(args.includes('on run argv'))
+    assert.ok(args.includes('--'))
+    assert.equal(args.at(-2), 'Title')
+    assert.equal(args.at(-1), trickyMsg)
+    assert.equal(args.slice(0, args.indexOf('--')).some((s) => s.includes('aaa')), false)
 
     for (let i = 0; i < 60; i += 1) {
       await notifier.sendTestNotification()

@@ -83,6 +83,7 @@ export function createPublishScheduler({
   let disposed = false
   let ticking = false
   const runningTaskIds = new Set()
+  const activeExecutions = new Set()
 
   function clearTimer() {
     if (timer) {
@@ -193,31 +194,45 @@ export function createPublishScheduler({
               })
             })
             if (!claimed) continue
+            if (disposed) {
+              await recordsStore.updateTask(rec.id, task.id, (prev) => (
+                prev.status === 'queued'
+                  ? { status: 'scheduled', historyDetail: 'dispose_rollback_claim' }
+                  : {}
+              )).catch((rbErr) => {
+                logger?.warn?.('omnimux-social: failed rolling back claim on dispose', { error: rbErr?.message })
+              })
+              break
+            }
             dueCount += 1
             runningTaskIds.add(task.id)
-            try {
-              await executeTask({ recordId: rec.id, taskId: task.id, record: rec, task })
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err)
-              logger?.warn?.('omnimux-social: scheduled executeTask failed', {
-                recordId: rec.id,
-                taskId: task.id,
-                error: msg,
-              })
-              await recordsStore.updateTask(rec.id, task.id, (prev) => (
-                prev.status === 'queued' || prev.status === 'preflight' || prev.status === 'inject'
-                  ? { status: 'failed', reasonCode: 'schedule_exec_failed', message: msg, progress: null }
-                  : {}
-              )).catch((persistErr) => {
-                logger?.warn?.('omnimux-social: failed persisting scheduled task failure', {
+            const execPromise = Promise.resolve()
+              .then(() => executeTask({ recordId: rec.id, taskId: task.id, record: rec, task }))
+              .catch(async (err) => {
+                const msg = err instanceof Error ? err.message : String(err)
+                logger?.warn?.('omnimux-social: scheduled executeTask failed', {
                   recordId: rec.id,
                   taskId: task.id,
-                  error: persistErr?.message,
+                  error: msg,
+                })
+                await recordsStore.updateTask(rec.id, task.id, (prev) => (
+                  prev.status === 'queued' || prev.status === 'preflight' || prev.status === 'inject'
+                    ? { status: 'failed', reasonCode: 'schedule_exec_failed', message: msg, progress: null }
+                    : {}
+                )).catch((persistErr) => {
+                  logger?.warn?.('omnimux-social: failed persisting scheduled task failure', {
+                    recordId: rec.id,
+                    taskId: task.id,
+                    error: persistErr?.message,
+                  })
                 })
               })
-            } finally {
-              runningTaskIds.delete(task.id)
-            }
+              .finally(() => {
+                runningTaskIds.delete(task.id)
+                activeExecutions.delete(execPromise)
+              })
+            activeExecutions.add(execPromise)
+            await execPromise
           }
         }
       }
@@ -318,8 +333,14 @@ export function createPublishScheduler({
       await assertAllowedAccounts(candidates.map((entry) => entry.task))
     }
 
-    const baseMs = rescheduleFrom ? Date.parse(String(rescheduleFrom)) : nowMs() + 60_000
-    const safeBaseMs = Number.isFinite(baseMs) ? baseMs : nowMs() + 60_000
+    let safeBaseMs = nowMs() + 60_000
+    if (rescheduleFrom !== undefined && rescheduleFrom !== null && String(rescheduleFrom).trim() !== '') {
+      const parsedBase = Date.parse(String(rescheduleFrom))
+      if (!Number.isFinite(parsedBase)) {
+        throw new SocialError('invalid-input', 'Invalid rescheduleFrom timestamp')
+      }
+      safeBaseMs = parsedBase
+    }
     const resumedTaskIds = []
     for (let i = 0; i < candidates.length; i += 1) {
       const { rec, task } = candidates[i]
@@ -364,10 +385,26 @@ export function createPublishScheduler({
     })
   }
 
-  async function dispose() {
+  async function dispose({ waitMs = 1_000 } = {}) {
     disposed = true
     started = false
     clearTimer()
+    if (activeExecutions.size > 0) {
+      const pending = Promise.allSettled([...activeExecutions])
+      if (waitMs > 0) {
+        let timeoutId = null
+        await Promise.race([
+          pending,
+          new Promise((resolve) => {
+            timeoutId = setTimeout(resolve, waitMs)
+            timeoutId.unref?.()
+          }),
+        ])
+        if (timeoutId) clearTimeout(timeoutId)
+      } else {
+        await pending
+      }
+    }
   }
 
   return {

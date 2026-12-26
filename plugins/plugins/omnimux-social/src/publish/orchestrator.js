@@ -443,6 +443,9 @@ export function createPublishOrchestrator(deps) {
         if (prev.status === 'uncertain' || prev.ambiguousAfterSubmit) {
           throw new SocialError('uncertain-locked', `Task "${prev.id}" is uncertain and locked against scheduling`)
         }
+        if (prev.status !== 'draft' && prev.status !== 'failed' && prev.status !== 'missed' && prev.status !== 'paused_schedule') {
+          throw new SocialError('conflict', `Task "${prev.id}" changed to "${prev.status}" and can no longer be scheduled`)
+        }
         return {
           status: 'scheduled',
           scheduledAt: plan.scheduledAt,
@@ -500,6 +503,9 @@ export function createPublishOrchestrator(deps) {
     const acc = await accountsStore.getById(task.accountId)
     if (!acc) throw new SocialError('not-found', `Account "${task.accountId}" not found`)
     assertAccountAgentUsable(acc, caller)
+    if (caller === 'agent' && acc.deviceId) {
+      assertDevicesAgentUsable(await accountsStore.list(), [acc.deviceId], caller)
+    }
     const platform = normalizePlatformId(task.platform || record.platform)
     const url = PLATFORM_MANAGE_URLS[platform]
     if (!url) {

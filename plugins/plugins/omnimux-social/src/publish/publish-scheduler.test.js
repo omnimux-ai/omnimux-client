@@ -3,9 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
-import { isRetryableTask } from './orchestrator-runtime.js'
+import { createMediaStore } from './media-store.js'
+import { createPublishRuntime, isRetryableTask } from './orchestrator-runtime.js'
 import { buildTaskSchedules, computeDeterministicJitterMs, createPublishScheduler } from './publish-scheduler.js'
 import { createPublishRecordsStore } from './records-store.js'
+import { createSubmitExecutionStage } from './submit-execution.js'
 
 const tempDirs = []
 afterEach(async () => {
@@ -155,10 +157,105 @@ describe('publish-scheduler staggered timing, anti-stampede, and circuit breaker
     const pausedAll = await scheduler.emergencyPause({ confirm: true, caller: 'ui' })
     assert.equal(pausedAll.pausedCount, 3)
 
+    await assert.rejects(
+      () => scheduler.resumePaused({ accountId: 'acc_a', rescheduleFrom: 'not-a-date', caller: 'ui' }),
+      /rescheduleFrom/,
+    )
+
     const cleared = await recordsStore.clearByScope('all_removable')
     assert.equal(cleared.removedCount, 0)
     assert.equal(cleared.protectedActive, 1)
 
     await scheduler.dispose()
+  })
+
+  it('awaits in-flight execution in dispose and runs breaker, notify, and evidence capture on early inject needs_human_auth', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'omx-soc-sched-hook-'))
+    tempDirs.push(dir)
+    const recordsStore = createPublishRecordsStore({ paths: { publishRecordsFile: join(dir, 'publish-records.json') } })
+    const mediaStore = createMediaStore({ paths: { mediaDir: join(dir, 'media') } })
+    const rec = await recordsStore.create({
+      platform: 'tiktok',
+      title: 'Early auth exit',
+      accounts: [{ id: 'acc_h', platform: 'tiktok', handle: '@h', profileId: 'p_h' }],
+    })
+    const baseMs = Date.parse('2026-12-27T14:00:00.000Z')
+    await recordsStore.updateTask(rec.id, rec.tasks[0].id, {
+      status: 'scheduled',
+      scheduledAt: new Date(baseMs - 10_000).toISOString(),
+      effectiveRunAt: new Date(baseMs - 10_000).toISOString(),
+    })
+
+    let finished = false
+    const disposeScheduler = createPublishScheduler({
+      recordsStore,
+      nowMs: () => baseMs,
+      executeTask: async () => {
+        await new Promise((r) => setTimeout(r, 60))
+        finished = true
+      },
+    })
+    const tickPromise = disposeScheduler.tick()
+    await new Promise((r) => setTimeout(r, 10))
+    await disposeScheduler.dispose({ waitMs: 500 })
+    await tickPromise
+    assert.equal(finished, true)
+
+    const rec2 = await recordsStore.create({
+      platform: 'tiktok',
+      title: 'Inject auth test',
+      accounts: [{ id: 'acc_auth', platform: 'tiktok', handle: '@auth', profileId: 'p_auth' }],
+    })
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9])
+    const breakerCalls = []
+    const notifyCalls = []
+    const accountsStore = {
+      list: async () => [{ id: 'acc_auth', platform: 'tiktok', handle: '@auth', profileId: 'p_auth', status: 'active', loginState: 'logged_in', agent_usable: true }],
+      getById: async () => ({ id: 'acc_auth', platform: 'tiktok', handle: '@auth', profileId: 'p_auth', status: 'active', loginState: 'logged_in', agent_usable: true }),
+    }
+    const driver = {
+      listProfiles: async () => ({ profiles: [{ id: 'p_auth', name: 'P' }] }),
+      listProxies: async () => ({ proxies: [] }),
+    }
+    const runtime = createPublishRuntime({ accountsStore, driver, recordsStore, riskController: { acquireWriteSlot: async () => ({ release() {} }) } })
+    const adapter = {
+      platform: 'tiktok',
+      studioUrl: 'https://www.tiktok.com/tiktokstudio/upload',
+      injectDraft: async () => ({
+        ok: false,
+        status: 'needs_human_auth',
+        reasonCode: 'captcha_detected',
+        message: 'CAPTCHA',
+        evidenceBytes: jpegBytes,
+      }),
+    }
+    const stage = createSubmitExecutionStage({
+      runtime,
+      adapters: { get: () => adapter },
+      accountsStore,
+      mediaStore,
+      driver,
+      recordsStore,
+      riskController: { acquireWriteSlot: async () => ({ release() {} }) },
+      createDraft: async () => rec2,
+      executeTaskPreflight: async ({ record, task }) => ({
+        passed: true,
+        record,
+        profile: { id: 'p_auth' },
+        account: { id: 'acc_auth', platform: 'tiktok', handle: '@auth', profileId: 'p_auth', status: 'active', loginState: 'logged_in' },
+        exitKey: 'direct:local',
+        status: task.status,
+      }),
+      notifier: { notifyPublishOutcome: async (info) => notifyCalls.push(info) },
+      getScheduler: () => ({ tripAccountScheduleBreaker: async (accId, reason) => breakerCalls.push({ accId, reason }) }),
+    })
+    await recordsStore.updateTask(rec2.id, rec2.tasks[0].id, { status: 'queued' })
+    await stage.executeClaimedScheduledTask({ recordId: rec2.id, taskId: rec2.tasks[0].id, caller: 'ui' })
+    await new Promise((r) => setTimeout(r, 20))
+    const savedRec = await recordsStore.getById(rec2.id)
+    assert.equal(savedRec.tasks[0].status, 'needs_human_auth')
+    assert.ok(savedRec.tasks[0].evidenceImage?.id)
+    assert.deepEqual(breakerCalls, [{ accId: 'acc_auth', reason: 'captcha_detected' }])
+    assert.equal(notifyCalls[0].status, 'needs_human_auth')
   })
 })

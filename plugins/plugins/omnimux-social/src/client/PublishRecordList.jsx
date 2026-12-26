@@ -884,6 +884,9 @@ export function PublishRecordDrawer({
   onDelete,
 }) {
   const [evidenceLightbox, setEvidenceLightbox] = useState(null)
+  useEffect(() => {
+    setEvidenceLightbox(null)
+  }, [record?.id])
   const { tasks, hasActiveTask, isRecordInFlight } = computeRecordFlags(record, inflightKeys, busyRecordIds)
   const plat = record ? resolvePlatformInfo(record.platform) : null
   const media = Array.isArray(record?.media) ? record.media : []

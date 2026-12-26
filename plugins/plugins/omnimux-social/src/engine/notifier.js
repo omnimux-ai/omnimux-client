@@ -33,14 +33,25 @@ export function maskWebhookUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return null
   try {
     const parsed = new URL(rawUrl.trim())
-    const path = parsed.pathname
-      .replace(/(\/(?:hook|hooks|webhooks|send)\/)[^/?#]+/i, '$1***')
-      .replace(/(\/bot\/v\d+\/hook\/)[^/?#]+/i, '$1***')
+    const kind = detectWebhookKind(parsed.href)
+    let maskedPath = '/***'
+    if (kind === 'slack') {
+      maskedPath = '/services/***'
+    } else if (kind === 'discord') {
+      maskedPath = parsed.pathname.includes('/webhooks/') ? '/api/webhooks/***' : '/***'
+    } else if (kind === 'feishu') {
+      maskedPath = parsed.pathname.replace(/(\/bot\/v\d+\/hook\/).+$/i, '$1***')
+      if (maskedPath === parsed.pathname) maskedPath = '/***'
+    } else if (kind === 'dingtalk') {
+      maskedPath = parsed.pathname === '/robot/send' ? '/robot/send' : '/***'
+    } else if (kind === 'wecom') {
+      maskedPath = parsed.pathname === '/cgi-bin/webhook/send' ? '/cgi-bin/webhook/send' : '/***'
+    }
     const queryKeys = [...parsed.searchParams.keys()]
     const query = queryKeys.length > 0
       ? `?${queryKeys.map((k) => `${k}=***`).join('&')}`
       : ''
-    return `${parsed.origin}${path}${query}`
+    return `${parsed.origin}${maskedPath}${query}`
   } catch {
     return '[REDACTED]'
   }
@@ -144,21 +155,26 @@ export function buildWebhookPayload({ kind, title, message, secret, timestampMs 
   }
 }
 
-function escapeAppleScriptString(str) {
-  return String(str ?? '')
-    .replace(/[\r\n\0]+/g, ' ')
-    .replace(/\\/g, '\\\\')
-    .replace(/"/g, '\\"')
-    .slice(0, 220)
+export function buildAppleScriptArgs(title, message) {
+  const cleanTitle = String(title ?? '').replace(/[\r\n\0]+/g, ' ').slice(0, 120)
+  const cleanMsg = String(message ?? '').replace(/[\r\n\0]+/g, ' ').slice(0, 220)
+  return [
+    '-e', 'on run argv',
+    '-e', 'display notification (item 2 of argv) with title (item 1 of argv)',
+    '-e', 'end run',
+    '--',
+    cleanTitle,
+    cleanMsg,
+  ]
 }
 
 function sendMacOsDesktopNotification(title, message, execFileImpl = execFile) {
   if (process.platform !== 'darwin' || process.env.NODE_TEST_CONTEXT) {
     return Promise.resolve({ ok: false, skipped: true, reason: 'desktop-disabled-env' })
   }
-  const script = `display notification "${escapeAppleScriptString(message)}" with title "${escapeAppleScriptString(title)}"`
+  const args = buildAppleScriptArgs(title, message)
   return new Promise((resolve) => {
-    execFileImpl('osascript', ['-e', script], { timeout: 3_000 }, (err) => {
+    execFileImpl('osascript', args, { timeout: 3_000 }, (err) => {
       if (err) {
         resolve({ ok: false, skipped: false, error: redactLogLine(err.message || 'osascript failed') })
         return
@@ -224,6 +240,7 @@ export async function sendPinnedWebhook({
     const timer = setTimeout(() => {
       fail(new SocialError('ipc-timeout', `Webhook request timed out after ${timeoutMs}ms`))
     }, timeoutMs)
+    timer.unref?.()
 
     try {
       req = requestImpl(

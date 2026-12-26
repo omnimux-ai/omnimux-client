@@ -1568,7 +1568,12 @@ export function PublishComposer({
                   data-active={scheduleEnabled ? 'true' : 'false'}
                   aria-pressed={scheduleEnabled}
                   onClick={() => {
-                    const fallbackDt = scheduledAt || new Date(Date.now() + 30 * 60_000).toISOString().slice(0, 16)
+                    let fallbackDt = scheduledAt
+                    if (!fallbackDt) {
+                      const d = new Date(Date.now() + 30 * 60_000)
+                      const pad = (n) => String(n).padStart(2, '0')
+                      fallbackDt = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+                    }
                     onUpdateActiveDraft({ scheduleEnabled: true, scheduledAt: fallbackDt }, 'batch')
                   }}
                 >
