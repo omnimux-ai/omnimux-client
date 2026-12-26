@@ -80,7 +80,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-social",
       "spec": "link:../../plugins/plugins/omnimux-social",
-      "contentHash": "sha256:6369b30231b4a10316b7b75ed14784f47c6b9dbde4838423febbd75ba82c7792"
+      "contentHash": "sha256:74bb780418bb37fc9d13f5b5d4ff61e2f86664e720a5c8e85ba6d115cc1cc254"
     },
     {
       "name": "omnimux-tiktok-selection",

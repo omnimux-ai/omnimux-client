@@ -534,6 +534,9 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/proxies') {
         return { status: 200, body: await dispatcher.manageRuntime({ ...body, action: 'upsert_proxy' }, { caller: 'ui' }) }
       }
+      if (method === 'POST' && pathname === '/proxies/parse') {
+        return { status: 200, body: await dispatcher.manageRuntime({ ...body, action: 'parse_proxies' }, { caller: 'ui' }) }
+      }
       if (method === 'POST' && pathname === '/proxies/import') {
         return { status: 200, body: await dispatcher.manageRuntime({ ...body, action: 'import_proxies' }, { caller: 'ui' }) }
       }
