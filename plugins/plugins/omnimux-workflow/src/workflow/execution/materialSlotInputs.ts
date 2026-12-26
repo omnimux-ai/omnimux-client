@@ -37,7 +37,7 @@ function collectLegacyMaterialSlotInputs(data: Record<string, unknown>, ctx: Exe
   const params = (data.params ?? {}) as Record<string, unknown>;
   const kind = (data.materialType ?? 'text') as keyof NonNullable<CapabilityCatalog['defaults']>;
   const requestedModel = typeof params.model === 'string' ? params.model : inputCatalog.defaults?.[kind];
-  const modelId = isVisualGeneration(kind) ? parseModelAndGroup(requestedModel).modelId : requestedModel;
+  const modelId = parseModelAndGroup(requestedModel).modelId || requestedModel;
   const managed = kind === 'video' ? resolveEffectiveVideoGroup(inputCatalog, requestedModel, params.routing) : null;
   const reviewed = data.managedVideoGeneration;
   if ((managed || reviewed) && !managed?.group) {

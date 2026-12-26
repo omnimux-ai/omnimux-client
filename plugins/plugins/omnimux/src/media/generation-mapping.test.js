@@ -7,6 +7,8 @@ import { createGenerationMapping } from './generation-mapping.js'
 import { parseMediaConfig, resolveMediaRoute } from './route.js'
 import { getModelChannelGroups, MODEL_CHANNEL_GROUPS } from '../catalog/serving/channel-groups.js'
 import { createGenerationProducts } from '../catalog/generation-products.js'
+import { readBundledSnapshot } from '../catalog/cloud/bundled.js'
+import { resetCurrentSnapshotResolver, setCurrentSnapshotResolver } from '../catalog/cloud/current.js'
 
 const candidate = (id = 'gpt-image-2.5', groupId = 'standard', type = 'image') => {
   const row = getModelChannelGroups(id).find(group => group.id === groupId)
@@ -178,4 +180,30 @@ test('#3276 unreadable packaged decision never yields a usable mapping or catalo
       assert.throws(() => createGenerationProducts({ readMapping }).list(), error => error.message === 'catalog unavailable')
     } finally { fs.readFileSync = read; syncBuiltinESMExports() }
   })
+})
+
+test('single-call createGenerationMapping and createGenerationProducts.list share one snapshot read', () => {
+  const { snapshot: fresh } = readBundledSnapshot()
+  const stale = { ...fresh, models: [] }
+  const imgCandidate = candidate('gpt-image-2.5', 'standard', 'image')
+  let resolverCalls = 0
+  setCurrentSnapshotResolver(() => {
+    resolverCalls += 1
+    return { snapshot: resolverCalls === 1 ? fresh : stale, source: 'remote', digest: `map-${resolverCalls}` }
+  })
+  try {
+    const mapping = createGenerationMapping(parsed())
+    const mapped = mapping(imgCandidate)
+    assert.ok(mapped)
+    assert.equal(mapped.wireGroup, 'default')
+    assert.equal(resolverCalls, 1)
+
+    resolverCalls = 0
+    const products = createGenerationProducts({ readMapping: createGenerationMapping(parsed()) })
+    const listed = products.list()
+    assert.ok(listed.products.length > 0)
+    assert.equal(resolverCalls, 1)
+  } finally {
+    resetCurrentSnapshotResolver()
+  }
 })

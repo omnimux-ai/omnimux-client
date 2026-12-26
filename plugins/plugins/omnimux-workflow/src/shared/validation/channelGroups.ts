@@ -474,6 +474,11 @@ export function detectModelModality(modelId: string): 'image' | 'video' | 'audio
   const { modelId: parsed } = parseModelAndGroup(modelId);
   const id = parsed.toLowerCase();
 
+  // 社交数据采集模型前缀不得误判为生成式视频模型
+  if (/^(?:tiktok|youtube|instagram|x)-/.test(id)) {
+    return null;
+  }
+
   // 1. 优先推导视频模型：避免带音频特性的视频模型（如 seedance-1.0-sound）被误判为纯音频模型
   if (
     id.includes('video') ||
@@ -481,6 +486,10 @@ export function detectModelModality(modelId: string): 'image' | 'video' | 'audio
     id.includes('kling') ||
     id.includes('minimax-h3') ||
     id.includes('hailuo') ||
+    id.includes('happywan') ||
+    /(?:^|[-_])magi(?:[-_0-9]|$)/.test(id) ||
+    id.includes('vidu') ||
+    id.includes('pixverse') ||
     /(?:^|[-_])wan(?:[-_]?[0-9]|[-_]?(?:i2v|t2v)|x|$)/.test(id) ||
     id.includes('sora') ||
     id.includes('runway') ||
@@ -518,6 +527,9 @@ export function detectModelModality(modelId: string): 'image' | 'video' | 'audio
     id.includes('voice') ||
     /(?:^|[-_])speech(?:[-_0-9]|$)/.test(id) ||
     /(?:^|[-_])sound(?:[-_0-9]|fx|effect|$)/.test(id) ||
+    id.includes('seedasr') ||
+    id.includes('bigasr') ||
+    /(?:^|[-_])asr(?:[-_0-9]|$)/.test(id) ||
     id.includes('whisper') ||
     id.startsWith('seed-audio')
   ) {

@@ -476,8 +476,7 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
 
   const added = new Set(incoming.filter(edge => newEdgeIds.has(edge.id)).map(edge => edge.id));
   const catalog = narrowCatalogByRouting(directory, params.model, params.routing, params);
-  const modelRef = isVisualGeneration(outputType) ? parseModelAndGroup(params.model)
-    : { modelId: typeof params.model === 'string' ? params.model : undefined, group: undefined };
+  const modelRef = parseModelAndGroup(params.model);
   const model = resolveModelView(buildContractView(catalog), modelRef.modelId);
   if (model && !modelRef.group) params.model = model.id;
   const projected = projectCanvasInputSources(node.id, { ...node.data, params }, graph.nodes, graph.edges, catalog, model);

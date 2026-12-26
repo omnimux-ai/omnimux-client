@@ -77,7 +77,7 @@ function readRouting(params: Record<string, unknown> | undefined, catalog: Capab
   capability: SubmitRequest['capability']): Pick<SubmitRequest, 'strategy' | 'allowedGroups'> {
   const visual = capability === 'image' || capability === 'video';
   const model = readString(params, 'model') ?? catalog.defaults?.[capability];
-  const inlineGroup = visual ? parseModelAndGroup(model).group : null;
+  const inlineGroup = parseModelAndGroup(model).group;
   const intent = readChannelRouting(params?.routing, inlineGroup);
   const line = visual ? readVisualLineSelection(catalog, { ...params, model }) : undefined;
   if (line?.message) {
@@ -92,7 +92,7 @@ function readRouting(params: Record<string, unknown> | undefined, catalog: Capab
     throw new SeamGatewayError('line_selection_required', line.message, detail);
   }
   const groups = line?.requestGroups ?? (intent.allowedGroups.length ? intent.allowedGroups
-    : visual && intent.pinnedGroup ? [intent.pinnedGroup] : []);
+    : intent.pinnedGroup ? [intent.pinnedGroup] : []);
   return { ...(intent.strategy ? { strategy: intent.strategy } : {}), ...(groups.length ? { allowedGroups: groups } : {}) };
 }
 

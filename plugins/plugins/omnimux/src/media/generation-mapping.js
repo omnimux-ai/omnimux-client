@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { canonicalStringify } from '../catalog/contract/load.js'
+import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
 import { getModelChannelGroups } from '../catalog/serving/channel-groups.js'
 import { PROTOCOLS, resolveMediaRoute } from './route.js'
 
@@ -65,11 +66,11 @@ function projectMedia(media) {
  * Current non-secret transport identity for one explicit registered group.
  * No channel binding is inferred from the provider or supplier contract.
  * @param {unknown} media Already parsed Hub media configuration.
- * @returns {(candidate: {model: {id: string}, operation: {id: string, output: {type: string}}, group: object}) => object | null}
+ * @returns {(candidate: {model: {id: string}, operation: {id: string, output: {type: string}}, group: object}, gatewaySnapshot?: object) => object | null}
  */
 export function createGenerationMapping(media) {
   const projected = projectMedia(media)
-  return candidate => {
+  return (candidate, gatewaySnapshot) => {
     if (!sourceVersion || !projected) throw new Error('catalog unavailable')
     if (!record(candidate) || Object.keys(candidate).some(key => !['model', 'operation', 'group'].includes(key))) return null
     const { model, operation, group } = candidate
@@ -81,12 +82,13 @@ export function createGenerationMapping(media) {
       || group.enabled !== true || !name(group.id) || (own(group, 'wireGroup') && !name(group.wireGroup))
       || (own(group, 'wireModel') && !name(group.wireModel))) return null
     const wireGroup = group.wireGroup ?? group.id, expectedModel = group.wireModel ?? model.id
-    const registered = getModelChannelGroups(model.id).find(row => row.id === group.id)
+    const snapshot = gatewaySnapshot !== undefined ? gatewaySnapshot : resolveCurrentSnapshot().snapshot
+    const registered = getModelChannelGroups(model.id, snapshot).find(row => row.id === group.id)
     if (!registered || registered.enabled !== true || (registered.wireGroup || registered.id) !== wireGroup
       || (registered.wireModel || model.id) !== expectedModel) return null
     let route
     try {
-      route = resolveMediaRoute(operation.output.type, { model: model.id, group: wireGroup, allowedGroups: [group.id] }, projected, {})
+      route = resolveMediaRoute(operation.output.type, { model: model.id, group: wireGroup, allowedGroups: [group.id] }, projected, {}, snapshot)
     } catch { return null }
     if (route.modelId !== model.id || route.group !== wireGroup || route.candidates.length !== 1 || route.unresolvedGroups.length) return null
     // Preserve the literal candidate spelling, including execute's bare-candidate group fallback.

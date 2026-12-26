@@ -632,7 +632,7 @@ export async function executeOmnimuxMedia(capability, input) {
         )
       }
       return generateSpeech({
-        route, guardPlan, payload: speechPayload, apiKey: auth.apiKey,
+        route: { ...route, modelId: guardPlan.modelId }, guardPlan, payload: speechPayload, apiKey: auth.apiKey,
         dest: input.dest, fetcher: input.fetcher, signal: input.signal,
       })
     }

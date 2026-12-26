@@ -1,4 +1,5 @@
 import { parseModelAndGroup } from './id-universe.js'
+import { findSnapshotModel } from '../cloud/view.js'
 import { BYOK_DEFAULT_BADGE, BYOK_PROVIDER_DISPLAY_MAP } from '../../../lib/model-contracts.js'
 
 export { BYOK_PROVIDER_DISPLAY_MAP }
@@ -26,7 +27,18 @@ const INFERRED_AUDIO_MODELS = Object.freeze(new Set([
 ]))
 
 const WAN_VIDEO_RE = /(?:^|[-_])wan(?:[-_]?(?:[0-9]|i2v|t2v)|x|$)/
+const MAGI_VIDEO_RE = /(?:^|[-_])magi(?:[-_0-9]|$)/
+const ASR_AUDIO_RE = /(?:^|[-_])asr(?:[-_0-9]|$)/
 const SOUND_AUDIO_RE = /(?:^|[-_])sound(?:[-_0-9]|fx|effect|$)/
+const SOCIAL_DATA_PREFIX_RE = /^(?:tiktok|youtube|instagram|x)-/
+const SNAPSHOT_FAMILY_MAP = Object.freeze({
+  image: 'image',
+  video: 'video',
+  audio: 'audio',
+  llm: 'text',
+  text: 'text',
+  data: 'data',
+})
 
 function isPlainObject(value) {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
@@ -53,6 +65,7 @@ function resolveLegacyPrimaryProvider(runtimeSettings) {
 }
 
 function isLegacyCapabilityEnabled(runtimeSettings, capability) {
+  if (capability === 'text' || capability === 'data') return false
   const capFlag = capabilityFlagFor(capability)
   if (capFlag) return runtimeSettings[capFlag] === true
   const allFalse =
@@ -84,9 +97,15 @@ function isByokProviderItemReady(item, capability) {
   if (!capability) {
     return true
   }
+  if (capability === 'data') {
+    return Array.isArray(item.capabilities) && item.capabilities.includes('data')
+  }
   // 精确模态匹配：优先对齐前端 TypeScript 检查 item.capabilities.includes(capability)
   if (Array.isArray(item.capabilities) && item.capabilities.length > 0) {
     return item.capabilities.includes(capability)
+  }
+  if (capability === 'text') {
+    return Boolean(item.text === true || (item.models && typeof item.models === 'object' && item.models.text) || item.textModel)
   }
   // 兼容支持单独的布尔开关 (image/video/audio 或 runtimeMediaImage/Video/Audio) 与分模态模型配置
   const isCurrentCapTrue = Boolean(capFlag && (item[capFlag] === true || item[capability] === true))
@@ -134,28 +153,51 @@ export function extractByokConstraints(provider, runtimeSettings) {
 }
 
 /**
- * 根据模型标识推导其媒体能力类型（image / video / audio / text）。
+ * 根据网关快照契约或模型标识推导其能力类型（image / video / audio / text / data）。
  * @param {string} [modelId]
- * @returns {'image' | 'video' | 'audio' | 'text' | ''}
+ * @param {object} [snapshot]
+ * @returns {'image' | 'video' | 'audio' | 'text' | 'data' | ''}
  */
-export function inferCapabilityFromModel(modelId) {
+export function inferCapabilityFromModel(modelId, snapshot) {
   if (!modelId || typeof modelId !== 'string') return ''
   const parsed = parseModelAndGroup(modelId).modelId || modelId
   const id = parsed.toLowerCase().trim()
 
-  // 1. 精确匹配已知标准模型
+  // 1. 优先读取网关快照真实契约声明
+  if (snapshot) {
+    const snapModel = findSnapshotModel(snapshot, id)
+    if (snapModel) {
+      const family = typeof snapModel?.contract?.family === 'string'
+        ? snapModel.contract.family.toLowerCase().trim()
+        : ''
+      if (family && Object.prototype.hasOwnProperty.call(SNAPSHOT_FAMILY_MAP, family)) {
+        return SNAPSHOT_FAMILY_MAP[family]
+      }
+      const listedOutput = Array.isArray(snapModel?.contract?.operations)
+        ? snapModel.contract.operations.find((op) => op && op.output && typeof op.output.type === 'string')?.output?.type?.toLowerCase().trim()
+        : ''
+      if (listedOutput && ['image', 'video', 'audio', 'text'].includes(listedOutput)) {
+        return listedOutput
+      }
+    }
+  }
+
+  // 2. 精确匹配已知标准模型
   if (INFERRED_IMAGE_MODELS.has(id)) return 'image'
   if (INFERRED_VIDEO_MODELS.has(id)) return 'video'
   if (INFERRED_AUDIO_MODELS.has(id)) return 'audio'
 
-  // 2. 模式关键字推导
-  if (id.includes('image') || id.includes('flux') || id.includes('banana') || id.includes('midjourney') || id.includes('dall-e') || id.includes('sd-') || id.includes('stable-diffusion')) {
+  // 3. 社交数据模型前缀不得误判为生成式视频模型
+  if (SOCIAL_DATA_PREFIX_RE.test(id)) return ''
+
+  // 4. 模式关键字推导
+  if (id.includes('image') || id.includes('flux') || id.includes('midjourney') || id.startsWith('mj-') || id.includes('seedream') || id.includes('imagen') || id.includes('banana') || id.includes('dall-e') || id.includes('sd-') || id.includes('stable-diffusion')) {
     return 'image'
   }
-  if (id.includes('video') || id.includes('seedance') || id.includes('kling') || id.includes('minimax-h3') || id.includes('sora') || id.includes('runway') || id.includes('luma') || id.includes('cogvideo') || WAN_VIDEO_RE.test(id)) {
+  if (id.includes('video') || id.includes('seedance') || id.includes('kling') || id.includes('minimax-h3') || id.includes('hailuo') || id.includes('happywan') || id.includes('vidu') || id.includes('pixverse') || id.includes('veo') || MAGI_VIDEO_RE.test(id) || id.includes('sora') || id.includes('runway') || id.includes('luma') || id.includes('cogvideo') || WAN_VIDEO_RE.test(id)) {
     return 'video'
   }
-  if (id.includes('audio') || id.includes('voice') || id.includes('speech') || id.includes('tts') || SOUND_AUDIO_RE.test(id) || id.includes('music') || id.includes('suno') || id.includes('whisper')) {
+  if (id.includes('audio') || id.includes('voice') || id.includes('speech') || id.includes('tts') || id.includes('seedasr') || id.includes('bigasr') || ASR_AUDIO_RE.test(id) || SOUND_AUDIO_RE.test(id) || id.includes('music') || id.includes('suno') || id.includes('whisper')) {
     return 'audio'
   }
 
@@ -315,9 +357,10 @@ export function collectByokChannelGroups(capability, runtimeSettings, existingId
  * @param {string} modelId
  * @param {Record<string, unknown> | null | undefined} runtimeSettings
  * @param {Array<{ id?: string, wireGroup?: string }>} [existingGroups]
+ * @param {object} [snapshot]
  * @returns {object | null}
  */
-export function synthesizeExplicitByokGroup(byokId, modelId, runtimeSettings, existingGroups = []) {
+export function synthesizeExplicitByokGroup(byokId, modelId, runtimeSettings, existingGroups = [], snapshot) {
   if (!runtimeSettings || typeof runtimeSettings !== 'object') return null
   const normalizedId = typeof byokId === 'string'
     ? byokId.toLowerCase().trim()
@@ -326,7 +369,7 @@ export function synthesizeExplicitByokGroup(byokId, modelId, runtimeSettings, ex
     return null
   }
   const provider = normalizedId.startsWith('byok-') ? normalizedId.slice(5).trim() : normalizedId
-  const capability = inferCapabilityFromModel(modelId)
+  const capability = inferCapabilityFromModel(modelId, snapshot)
   // 显式 BYOK 请求必须在 runtimeSettings 通过验证且端点/能力就绪时才允许合成
   if (!isByokProviderVerifiedAndCapReady(provider, capability, runtimeSettings)) {
     return null

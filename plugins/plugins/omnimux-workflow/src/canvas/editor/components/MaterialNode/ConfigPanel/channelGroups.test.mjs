@@ -656,6 +656,19 @@ describe('Canvas ConfigPanel ChannelGroups', () => {
       it('prevents false positives like software-wan-demo or illumina from being detected as video', () => {
         assert.equal(detectModelModality('software-wan-demo'), null);
         assert.equal(detectModelModality('illumina'), null);
+        assert.equal(detectModelModality('tiktok-video'), null);
+        assert.equal(detectModelModality('youtube-video'), null);
+      });
+
+      it('detects newly onboarded generative video and ASR audio families', () => {
+        assert.equal(detectModelModality('happywan'), 'video');
+        assert.equal(detectModelModality('happywan-task'), 'video');
+        assert.equal(detectModelModality('magi-2'), 'video');
+        assert.equal(detectModelModality('vidu-q3'), 'video');
+        assert.equal(detectModelModality('pixverse-v6'), 'video');
+        assert.equal(detectModelModality('seedasr-auc'), 'audio');
+        assert.equal(detectModelModality('bigasr-auc'), 'audio');
+        assert.equal(detectModelModality('doubao-asr-bigmodel'), 'audio');
       });
     });
 
