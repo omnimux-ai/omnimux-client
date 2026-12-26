@@ -5562,11 +5562,12 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   font-size: 12px;
   color: var(--dsw-alias-label-primary);
 }
-.omnimux-social-evidence-thumb-btn {
+button.omnimux-social-evidence-thumb-btn {
   display: inline-flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
+  height: auto;
   padding: 6px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l1);

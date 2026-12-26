@@ -1089,8 +1089,10 @@ export function PublishRecordDrawer({
                       </a>
                     )}
                     {task.evidenceImage?.id && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        staticScale
                         className="omnimux-social-evidence-thumb-btn"
                         data-evidence-thumb={task.evidenceImage.id}
                         aria-label={t('pubEvidencePreviewBtn')}
@@ -1107,7 +1109,7 @@ export function PublishRecordDrawer({
                           loading="lazy"
                         />
                         <span className="omnimux-social-subline">{t('pubEvidencePreviewBtn')}</span>
-                      </button>
+                      </Button>
                     )}
                   </div>
                   <div className="omnimux-social-row">
