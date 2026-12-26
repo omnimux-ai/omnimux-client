@@ -6,6 +6,7 @@ import { normalizeTextReferences } from './references.js'
 import { resolveScenarioChoice, readScenarioSettings, assertScenarioRequestIntent } from '../settings/runtime-mode.js'
 import { parseModelAndGroup, resolveRequestChannelIntent, ROUTING_STRATEGIES } from '../catalog/serving/channel-groups.js'
 import { buildModelCatalog } from '../catalog/list.js'
+import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
 import { getGatewayTextRows, getRuntimeContractIndex } from '../catalog/runtime-index.js'
 import { normalizeReasoningPolicy, resolveDeclaredReasoning } from './stream-reply.js'
 import {
@@ -67,6 +68,7 @@ function safeReadScenarioSettings(settingsService) {
  *   agentDefaultModel?: { currentSelection?: () => { provider?: string, model?: string } | undefined },
  *   toolModel?: string,
  *   assetMeta?: object,
+ *   snapshot?: object,
  * }} input
  */
 export async function executeOmnimuxText(input) {
@@ -106,7 +108,10 @@ export async function executeOmnimuxText(input) {
   // models or configure `toolModel`.
   try { assertScenarioRequestIntent(input) }
   catch (cause) { throw new OmnimuxError('omnimux-invalid-request', cause.message) }
-  const requestedIntent = resolveRequestChannelIntent(input)
+  // Capture the gateway snapshot once per call so channel intent, contract
+  // overlay, route planning, and submit guard evaluate the same view.
+  const snapshot = input.snapshot ?? resolveCurrentSnapshot().snapshot
+  const requestedIntent = resolveRequestChannelIntent(input, snapshot)
   const explicitModel = typeof input.model === 'string' ? input.model.trim() : ''
   const normalizedStrategy = typeof input.strategy === 'string' ? input.strategy.trim() : ''
   const hasExplicitStrategy = ROUTING_STRATEGIES.includes(normalizedStrategy)
@@ -133,16 +138,19 @@ export async function executeOmnimuxText(input) {
       text,
       gate,
       input,
+      snapshot,
     })
   }
 
   const runtimeSettings = safeReadScenarioSettings(input.settings)
-  const runtime = getRuntimeContractIndex(
-    input.catalogIndex ? { localIndex: input.catalogIndex } : {},
-  )
-  const gatewayTextRows = getGatewayTextRows(
-    input.catalogIndex ? { localIndex: input.catalogIndex } : {},
-  )
+  const runtime = getRuntimeContractIndex({
+    ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
+    snapshot,
+  })
+  const gatewayTextRows = getGatewayTextRows({
+    ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
+    snapshot,
+  })
   const gatewayTextIds = new Set(gatewayTextRows.map((row) => row.id))
   const scenario = references.length ? 'analysis' : 'text'
   const { modelId: inputModelId } = parseModelAndGroup(input.model)
@@ -204,7 +212,7 @@ export async function executeOmnimuxText(input) {
   // recommendation rather than silently submitting an incompatible call.
   let officialText = text
   if (isOfficialRequest && !input.model) {
-    const catalog = buildModelCatalog({ text, gate, env: input.env || {}, settingsDefaults: runtimeSettings })
+    const catalog = buildModelCatalog({ text, gate, env: input.env || {}, settingsDefaults: runtimeSettings, snapshot })
     // `defaults.text` is the plain-text pick; `defaults.analysis` is already a
     // compatibility-filtered multimodal pick (catalog/list.js), so a saved id
     // that can't take the references degrades to it instead of an invalid call.
@@ -226,7 +234,8 @@ export async function executeOmnimuxText(input) {
       strategy: input.strategy,
       group: input.group,
       allowedGroups: input.allowedGroups,
-    }, officialText, input.env, gate, gatewayTextRows)
+      snapshot,
+    }, officialText, input.env, gate, gatewayTextRows, snapshot)
 
   const maxTokens = resolveTextOutputCap(input, route ? route.maxTokens : text.maxTokens, route?.providerId)
   const system = typeof input.system === 'string' ? input.system.trim() : ''
@@ -246,6 +255,7 @@ export async function executeOmnimuxText(input) {
       runtimeIndex: runtime.index,
       specsDir: input.specsDir,
       gate,
+      snapshot,
     })
 
   // BYOK mode: every text request goes directly to the user's endpoint.

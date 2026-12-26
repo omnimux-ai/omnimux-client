@@ -96,13 +96,14 @@ export function enabledTextModels(text, gate, extraRows = []) {
  * DEFAULT_MODEL` overlays it. The chosen row must be enabled; image/video
  * requests must land on a row whose contract includes that modality.
  * `image` and `video` are mutually exclusive on one request.
- * @param {{ model?: string, image?: string, video?: string, audio?: string, audioTrack?: object, references?: import('./references.js').TextReference[] }} request
+ * @param {{ model?: string, image?: string, video?: string, audio?: string, audioTrack?: object, references?: import('./references.js').TextReference[], strategy?: string, group?: string, allowedGroups?: unknown, snapshot?: object }} request
  * @param {ReturnType<typeof parseTextConfig>} text
  * @param {Record<string, string | undefined>} [env]
  * @param {object} [gate]
  * @param {Array<{ id: string, brand?: string, role?: string, input?: string[], inputCapability?: object }>} [extraRows]
+ * @param {object} [snapshot]
  */
-export function resolveTextRoute(request, text, env = process.env, gate, extraRows = []) {
+export function resolveTextRoute(request, text, env = process.env, gate, extraRows = [], snapshot) {
   const enabled = enabledTextModels(text, gate, extraRows)
   const references = normalizeTextReferences(request)
   const hasImage = references.some((asset) => asset.type === 'image')
@@ -135,12 +136,14 @@ export function resolveTextRoute(request, text, env = process.env, gate, extraRo
   // A channel selection cannot ride the streaming path: `llm.stream` resolves a
   // declared session model id, so `model@group` never reaches the gateway.
   // `routed` tells the executor to use the direct chat path instead.
+  const resolvedSnapshot = snapshot ?? request?.snapshot
   const plan = resolveChannelPlan(baseModelId ? requested : row.id, {
     // 只有调用方显式给了策略才算"有意图"；否则不能传 'auto'，
     // 否则会把「没选渠道」的请求当成按 auto 排名自动选组。
     ...(explicitStrategy ? { strategy: request.strategy } : {}),
     group: fieldGroup,
     allowedGroups,
+    ...(resolvedSnapshot !== undefined ? { snapshot: resolvedSnapshot } : {}),
   })
   const hasRoutingIntent = Boolean(group || hasAllowedIntent || explicitStrategy)
   if (hasRoutingIntent && plan.candidates.length === 0) {

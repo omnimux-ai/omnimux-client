@@ -9,6 +9,8 @@ import { decodeDataUri, mediaFromMagic } from './image.js'
 import { executeOmnimuxText } from './execute.js'
 import { completeTextViaChat } from './chat.js'
 import { loadTextVideo, toVideoImageUrlPart } from './video.js'
+import { readBundledSnapshot } from '../catalog/cloud/bundled.js'
+import { resetCurrentSnapshotResolver, setCurrentSnapshotResolver } from '../catalog/cloud/current.js'
 
 const PNG = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -1157,6 +1159,215 @@ describe('textComplete toolModel bypass', () => {
       )
     } finally {
       rmSync(videoDir, { recursive: true, force: true })
+    }
+  })
+})
+
+function buildTextSnapshotVariant({ addGroup = false, extraRatioOnlyGroup = false, delistGemini = false, generatedAt }) {
+  const snapshot = structuredClone(readBundledSnapshot().snapshot)
+  snapshot.generatedAt = generatedAt
+  if (extraRatioOnlyGroup) {
+    snapshot.groups.ratio = { ...snapshot.groups.ratio, 'ratio-only-2026': 1.5 }
+    snapshot.groups.usable = { ...snapshot.groups.usable, 'ratio-only-2026': 'Ratio Only' }
+  }
+  if (delistGemini) {
+    snapshot.models = snapshot.models.filter((row) => row.id !== 'gemini-3.8-flash')
+    return snapshot
+  }
+  const gemini = snapshot.models.find((row) => row.id === 'gemini-3.8-flash')
+  assert.ok(gemini)
+  if (addGroup) {
+    snapshot.groups.ratio = { ...snapshot.groups.ratio, 'vip-text-2026': 1.2 }
+    snapshot.groups.usable = { ...snapshot.groups.usable, 'vip-text-2026': 'Dynamic Text VIP' }
+    gemini.enableGroups = [...new Set([...(gemini.enableGroups ?? []), 'vip-text-2026'])]
+    gemini.groupOrder = [...new Set([...(gemini.groupOrder ?? []), 'vip-text-2026'])]
+  }
+  return snapshot
+}
+
+describe('text execution single-call gateway snapshot propagation', () => {
+  const dynamicGroup = 'vip-text-2026'
+
+  it('accepts a newly published official group from the live snapshot without input.snapshot', async () => {
+    const fresh = buildTextSnapshotVariant({ addGroup: true, generatedAt: '2026-12-26T02:00:00.000Z' })
+    const variants = [
+      { label: 'inline', req: { model: `gemini-3.8-flash@${dynamicGroup}` } },
+      { label: 'group', req: { model: 'gemini-3.8-flash', group: dynamicGroup } },
+      { label: 'allowedGroups', req: { model: 'gemini-3.8-flash', allowedGroups: [dynamicGroup] } },
+    ]
+    for (const variant of variants) {
+      const requests = []
+      let resolverCalls = 0
+      setCurrentSnapshotResolver(() => {
+        resolverCalls += 1
+        return { snapshot: fresh, source: 'remote', digest: 'fresh-digest' }
+      })
+      try {
+        const result = await executeOmnimuxText({
+          prompt: `hello ${variant.label}`,
+          ...variant.req,
+          env: { OMNIMUX_API_KEY: 'sk-snapshot-test' },
+          fetcher: async (url, init) => {
+            requests.push({
+              url: String(url),
+              body: JSON.parse(init.body),
+            })
+            return new Response(JSON.stringify({
+              id: 'chatcmpl-dynamic',
+              choices: [{ message: { content: `ok-${variant.label}` } }],
+            }), { status: 200, headers: { 'content-type': 'application/json' } })
+          },
+          llm: collectStream([]),
+        })
+        assert.equal(result.text, `ok-${variant.label}`, variant.label)
+        assert.equal(requests.length, 1, variant.label)
+        assert.equal(requests[0].body.model, `gemini-3.8-flash@${dynamicGroup}`, variant.label)
+        assert.equal(resolverCalls, 1, `${variant.label} must read live snapshot once`)
+      } finally {
+        resetCurrentSnapshotResolver()
+      }
+    }
+  })
+
+  it('prefers explicit input.snapshot over a stale global resolver with zero global reads', async () => {
+    const stale = buildTextSnapshotVariant({ generatedAt: '2026-12-26T00:00:00.000Z' })
+    const fresh = buildTextSnapshotVariant({ addGroup: true, generatedAt: '2026-12-26T02:01:00.000Z' })
+    const requests = []
+    let resolverCalls = 0
+    setCurrentSnapshotResolver(() => {
+      resolverCalls += 1
+      return { snapshot: stale, source: 'remote', digest: 'stale-digest' }
+    })
+    try {
+      const result = await executeOmnimuxText({
+        prompt: 'hello explicit snapshot',
+        model: `gemini-3.8-flash@${dynamicGroup}`,
+        snapshot: fresh,
+        env: { OMNIMUX_API_KEY: 'sk-snapshot-test' },
+        fetcher: async (url, init) => {
+          requests.push({ body: JSON.parse(init.body) })
+          return new Response(JSON.stringify({
+            id: 'chatcmpl-explicit',
+            choices: [{ message: { content: 'explicit-ok' } }],
+          }), { status: 200, headers: { 'content-type': 'application/json' } })
+        },
+        llm: collectStream([]),
+      })
+      assert.equal(result.text, 'explicit-ok')
+      assert.equal(requests.length, 1)
+      assert.equal(requests[0].body.model, `gemini-3.8-flash@${dynamicGroup}`)
+      assert.equal(resolverCalls, 0)
+    } finally {
+      resetCurrentSnapshotResolver()
+    }
+  })
+
+  it('keeps one snapshot across intent check, route resolution, async media probing, and submit guard', async () => {
+    const { dir, dest } = pngFile()
+    const fresh = buildTextSnapshotVariant({ addGroup: true, generatedAt: '2026-12-26T02:02:00.000Z' })
+    const delisted = buildTextSnapshotVariant({ delistGemini: true, generatedAt: '2026-12-26T02:03:00.000Z' })
+    let resolverCalls = 0
+    let flipped = false
+    const requests = []
+    setCurrentSnapshotResolver(() => {
+      resolverCalls += 1
+      const snap = resolverCalls === 1 && !flipped ? fresh : delisted
+      return { snapshot: snap, source: 'remote', digest: snap === fresh ? 'fresh' : 'delisted' }
+    })
+    try {
+      const result = await executeOmnimuxText({
+        prompt: 'describe image on dynamic group',
+        model: `gemini-3.8-flash@${dynamicGroup}`,
+        image: dest,
+        env: { OMNIMUX_API_KEY: 'sk-snapshot-test' },
+        attachments: {
+          async saveImage(data) {
+            flipped = true
+            return { attachmentId: 'att-1', mediaType: 'image/png', bytes: data.byteLength }
+          },
+        },
+        fetcher: async (url, init) => {
+          requests.push({ body: JSON.parse(init.body) })
+          return new Response(JSON.stringify({
+            id: 'chatcmpl-image',
+            choices: [{ message: { content: 'image-ok' } }],
+          }), { status: 200, headers: { 'content-type': 'application/json' } })
+        },
+        llm: collectStream([]),
+      })
+      assert.equal(result.text, 'image-ok')
+      assert.equal(requests.length, 1)
+      assert.equal(requests[0].body.model, `gemini-3.8-flash@${dynamicGroup}`)
+      assert.equal(resolverCalls, 1)
+    } finally {
+      resetCurrentSnapshotResolver()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the pinned official text lane on one snapshot when the resolver flips mid-call', async () => {
+    const fresh = buildTextSnapshotVariant({ addGroup: true, generatedAt: '2026-12-26T02:04:00.000Z' })
+    const delisted = buildTextSnapshotVariant({ delistGemini: true, generatedAt: '2026-12-26T02:05:00.000Z' })
+    let resolverCalls = 0
+    const requests = []
+    setCurrentSnapshotResolver(() => {
+      resolverCalls += 1
+      const snap = resolverCalls === 1 ? fresh : delisted
+      return { snapshot: snap, source: 'remote', digest: snap === fresh ? 'fresh' : 'delisted' }
+    })
+    try {
+      const result = await executeOmnimuxText({
+        prompt: 'hello pinned dynamic group',
+        env: { OMNIMUX_API_KEY: 'sk-snapshot-test' },
+        settings: {
+          get: (key) => (key === 'omnimux' ? { toolModel: `omnimux:gemini-3.8-flash@${dynamicGroup}` } : undefined),
+        },
+        fetcher: async (url, init) => {
+          requests.push({ body: JSON.parse(init.body) })
+          return new Response(JSON.stringify({
+            id: 'chatcmpl-pinned',
+            choices: [{ message: { content: 'pinned-ok' } }],
+          }), { status: 200, headers: { 'content-type': 'application/json' } })
+        },
+        llm: collectStream([]),
+      })
+      assert.equal(result.text, 'pinned-ok')
+      assert.equal(result.model, `omnimux:gemini-3.8-flash@${dynamicGroup}`)
+      assert.equal(requests.length, 1)
+      assert.equal(requests[0].body.model, `gemini-3.8-flash@${dynamicGroup}`)
+      assert.equal(resolverCalls, 1)
+    } finally {
+      resetCurrentSnapshotResolver()
+    }
+  })
+
+  it('still rejects unknown, unattached ratio-only, and mixed official+BYOK groups', async () => {
+    const fresh = buildTextSnapshotVariant({
+      addGroup: true,
+      extraRatioOnlyGroup: true,
+      generatedAt: '2026-12-26T02:06:00.000Z',
+    })
+    setCurrentSnapshotResolver(() => ({ snapshot: fresh, source: 'remote', digest: 'fresh-guard' }))
+    try {
+      const cases = [
+        { req: { model: 'gemini-3.8-flash@totally-unknown-group' }, code: 'unknown-group' },
+        { req: { model: 'gemini-3.8-flash@ratio-only-2026' }, code: 'unknown-group' },
+        { req: { model: 'gemini-3.8-flash', allowedGroups: [dynamicGroup, 'byok-custom'] }, code: 'omnimux-invalid-request' },
+      ]
+      for (const entry of cases) {
+        await assert.rejects(
+          () => executeOmnimuxText({
+            prompt: 'must reject',
+            ...entry.req,
+            env: { OMNIMUX_API_KEY: 'sk-snapshot-test' },
+            fetcher: async () => { throw new Error('HTTP must not be called') },
+            llm: collectStream([]),
+          }),
+          (error) => error instanceof OmnimuxError && error.code === entry.code,
+        )
+      }
+    } finally {
+      resetCurrentSnapshotResolver()
     }
   })
 })

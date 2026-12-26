@@ -31,19 +31,22 @@ function throwUnknownGroup(message, req, snapshot, fallbackGroup) {
   throw attachGenerationErrorDetail(err, detail)
 }
 
-/** @typedef {{modelId:string, channelIntent:object, isOfficialRequest:boolean, isOfficialBypass:boolean, isTaskCollect:boolean, isByok:boolean, requireListed:boolean, finalReq:object}} RouteDecision */
+/** @typedef {{modelId:string, channelIntent:object, isOfficialRequest:boolean, isOfficialBypass:boolean, isTaskCollect:boolean, isByok:boolean, requireListed:boolean, finalReq:object, snapshot?:object, catalogView?:object}} RouteDecision */
 
 /** Resolve the saved scenario once; accepted tasks retain their recorded route.
- * @param {{kind:'image'|'video'|'audio', req:object, current?:object}} input
+ * @param {{kind:'image'|'video'|'audio', req:object, current?:object, media?:object, env?:Record<string, string | undefined>, snapshot?:object}} input
  * @returns {RouteDecision}
  */
-export function resolveExecutionPlan({ kind, req, current, media, env }) {
+export function resolveExecutionPlan({ kind, req, current, media, env, snapshot: explicitSnapshot }) {
   try { assertScenarioRequestIntent(req) }
   catch (cause) { throw new OmnimuxError('omnimux-invalid-request', cause.message) }
   // P1b: the gateway snapshot is the authority for "which lines exist", so a
   // dedicated line only the gateway publishes must still classify as official
-  // instead of being rejected as an unknown channel.
-  const snapshot = resolveCurrentSnapshot().snapshot
+  // instead of being rejected as an unknown channel. Capture once per call.
+  const injectedSnapshot = explicitSnapshot ?? req?.snapshot
+  const catalogView = injectedSnapshot != null ? undefined : resolveCurrentSnapshot()
+  const snapshot = injectedSnapshot ?? catalogView.snapshot
+  const snapshotCarrier = { snapshot, ...(catalogView ? { catalogView } : {}) }
   const channelIntent = resolveRequestChannelIntent(req, snapshot)
   const serverEnv = Object.fromEntries(['OMNIMUX_API_KEY', 'OMNIMUX_TOKEN']
     .filter((key) => typeof process.env[key] === 'string' && process.env[key].trim().startsWith('sk-'))
@@ -51,7 +54,8 @@ export function resolveExecutionPlan({ kind, req, current, media, env }) {
   const isTaskCollect = Boolean(req.taskRef || req.taskId)
   if (isTaskCollect) {
     return { modelId: req.model || '', channelIntent, isOfficialRequest: false,
-      isOfficialBypass: true, isTaskCollect: true, isByok: false, requireListed: false, finalReq: { ...req, env: serverEnv } }
+      isOfficialBypass: true, isTaskCollect: true, isByok: false, requireListed: false,
+      finalReq: { ...req, env: serverEnv }, ...snapshotCarrier }
   }
   const { modelId: requestModelId } = parseModelAndGroup(req.model)
   const explicitProvider = typeof req.provider === 'string' ? req.provider.trim().toLowerCase() : ''
@@ -60,7 +64,7 @@ export function resolveExecutionPlan({ kind, req, current, media, env }) {
     throwUnknownGroup('所选媒体渠道不可用', req, snapshot, target)
   }
   const explicitOfficial = channelIntent.isOfficialChannel || explicitProvider === 'omnimux'
-    || Boolean(requestModelId && findMediaModel(kind, requestModelId) && !target && !explicitProvider)
+    || Boolean(requestModelId && findMediaModel(kind, requestModelId, snapshot) && !target && !explicitProvider)
   if (channelIntent.isOfficialChannel && target && requestModelId) {
     const lines = resolveChannelPlan(req.model, { group: req.group, allowedGroups: req.allowedGroups, snapshot })
     if (!lines.candidates.length) throwUnknownGroup('所选线路尚未配置或已停用', req, snapshot, target)
@@ -159,5 +163,5 @@ export function resolveExecutionPlan({ kind, req, current, media, env }) {
     ...(shouldSetFinalReqModel ? { model: req.model || modelId } : {}),
     ...(isOfficialRequest ? { env: serverEnv } : {}) }
   return { modelId, channelIntent, isOfficialRequest, isOfficialBypass: isOfficialRequest,
-    isTaskCollect: false, isByok, requireListed: !isByok, finalReq }
+    isTaskCollect: false, isByok, requireListed: !isByok, finalReq, ...snapshotCarrier }
 }

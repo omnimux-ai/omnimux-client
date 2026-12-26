@@ -9,6 +9,8 @@ import {
   parseTextConfig,
   resolveTextRoute,
 } from './catalog.js'
+import { readBundledSnapshot } from '../catalog/cloud/bundled.js'
+import { resetCurrentSnapshotResolver, setCurrentSnapshotResolver } from '../catalog/cloud/current.js'
 
 describe('text whitelist', () => {
   it('defaults to the single listed chat-directory model, all enabled', () => {
@@ -169,6 +171,55 @@ describe('text whitelist', () => {
       () => resolveTextRoute({ model: 'claude-opus-4-6@claude-plus' }, parseTextConfig(undefined)),
       { code: 'unknown-model' },
     )
+  })
+
+  it('uses explicit request.snapshot or 6th snapshot parameter over a stale global resolver', () => {
+    const base = readBundledSnapshot().snapshot
+    const stale = structuredClone(base)
+    const fresh = structuredClone(base)
+    const groupName = 'vip-text-2026'
+    fresh.generatedAt = '2026-12-26T01:00:00.000Z'
+    fresh.groups.ratio = { ...fresh.groups.ratio, 'vip-text-2026': 1.25 }
+    fresh.groups.usable = { ...fresh.groups.usable, 'vip-text-2026': 'VIP Text' }
+    const gemini = fresh.models.find((row) => row.id === 'gemini-3.8-flash')
+    assert.ok(gemini)
+    gemini.enableGroups = [...new Set([...(gemini.enableGroups ?? []), groupName])]
+    gemini.groupOrder = [...new Set([...(gemini.groupOrder ?? []), groupName])]
+
+    let resolverCalls = 0
+    setCurrentSnapshotResolver(() => {
+      resolverCalls += 1
+      return { snapshot: stale, source: 'remote', digest: 'stale' }
+    })
+    try {
+      const viaArg = resolveTextRoute(
+        { model: `gemini-3.8-flash@${groupName}` },
+        parseTextConfig(undefined),
+        {},
+        undefined,
+        [],
+        fresh,
+      )
+      assert.equal(viaArg.group, groupName)
+      assert.deepEqual(viaArg.candidates, [`gemini-3.8-flash@${groupName}`])
+
+      const viaReq = resolveTextRoute(
+        { model: 'gemini-3.8-flash', group: groupName, snapshot: fresh },
+        parseTextConfig(undefined),
+        {},
+      )
+      assert.equal(viaReq.group, groupName)
+      assert.deepEqual(viaReq.candidates, [`gemini-3.8-flash@${groupName}`])
+      assert.equal(resolverCalls, 0)
+
+      assert.throws(
+        () => resolveTextRoute({ model: `gemini-3.8-flash@${groupName}` }, parseTextConfig(undefined), {}),
+        { code: 'unknown-group' },
+      )
+      assert.equal(resolverCalls > 0, true)
+    } finally {
+      resetCurrentSnapshotResolver()
+    }
   })
 })
 

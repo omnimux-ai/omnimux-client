@@ -2,6 +2,7 @@ import { isModelEnabled } from '../gate/guard.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { resolveModelId } from '../catalog/contract/index.js'
 import { parseModelAndGroup } from '../catalog/serving/channel-groups.js'
+import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
 import { getGatewayTextRows, getRuntimeContractIndex } from '../catalog/runtime-index.js'
 import { enabledTextModels, resolveTextRoute } from './catalog.js'
 import { completeTextViaChat } from './chat.js'
@@ -169,6 +170,7 @@ function contractAcceptedModalities(runtimeIndex, modelId) {
  *   text: ReturnType<import('./catalog.js').parseTextConfig>,
  *   gate: Record<string, any> | undefined,
  *   input: Record<string, any>,
+ *   snapshot?: object,
  * }} params
  */
 export async function executePinnedTextLane({
@@ -180,6 +182,7 @@ export async function executePinnedTextLane({
   text,
   gate,
   input,
+  snapshot,
 }) {
   const pinnedMaxTokens = resolveTextOutputCap(input, text.maxTokens, pinnedTarget.provider)
   const pinnedSystem = typeof input.system === 'string' ? input.system.trim() : ''
@@ -196,12 +199,15 @@ export async function executePinnedTextLane({
       throw new OmnimuxError('unknown-model', `model '${pinnedBaseModel}' is not on the enabled text whitelist`)
     }
     const officialEnv = input.env ?? process.env
-    const runtime = getRuntimeContractIndex(
-      input.catalogIndex ? { localIndex: input.catalogIndex } : {},
-    )
-    const gatewayTextRows = getGatewayTextRows(
-      input.catalogIndex ? { localIndex: input.catalogIndex } : {},
-    )
+    const resolvedSnapshot = snapshot ?? input.snapshot ?? resolveCurrentSnapshot().snapshot
+    const runtime = getRuntimeContractIndex({
+      ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
+      snapshot: resolvedSnapshot,
+    })
+    const gatewayTextRows = getGatewayTextRows({
+      ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
+      snapshot: resolvedSnapshot,
+    })
     const enabledOfficial = enabledTextModels(text, gate, gatewayTextRows)
     const isWhitelisted = enabledOfficial.some((row) => row.id === pinnedBaseModel)
 
@@ -209,7 +215,8 @@ export async function executePinnedTextLane({
       const route = resolveTextRoute({
         model: pinnedTarget.model,
         references,
-      }, text, officialEnv, gate, gatewayTextRows)
+        snapshot: resolvedSnapshot,
+      }, text, officialEnv, gate, gatewayTextRows, resolvedSnapshot)
       // Declared downgrade target for this exact route: chat and stream lanes
       // read the same declaration so the reported effort cannot drift.
       const declaredReasoning = resolveDeclaredReasoning(input.settings, text.defaultProvider, route.modelId, reasoning)
@@ -228,6 +235,7 @@ export async function executePinnedTextLane({
           runtimeIndex: runtime.index,
           specsDir: input.specsDir,
           gate,
+          snapshot: resolvedSnapshot,
         })
         return dispatchOfficialChat({
           route,
@@ -258,6 +266,7 @@ export async function executePinnedTextLane({
         runtimeIndex: runtime.index,
         specsDir: input.specsDir,
         gate,
+        snapshot: resolvedSnapshot,
       })
       return dispatchOfficialStream({
         provider: pinnedTarget.provider,

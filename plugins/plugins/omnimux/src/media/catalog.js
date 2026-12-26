@@ -36,9 +36,10 @@ const TABLES = Object.freeze({
  * same row shape as local directory rows.
  *
  * @param {'image' | 'video' | 'audio'} kind
+ * @param {object} [snapshot]
  */
-export function gatewayMediaModels(kind) {
-  const runtime = getRuntimeContractIndex()
+export function gatewayMediaModels(kind, snapshot) {
+  const runtime = getRuntimeContractIndex(snapshot != null ? { snapshot } : {})
   return runtime.index.all()
     .filter((model) => model.gatewaySource === true && model.managementGroup === kind)
     .filter((model) => (model.operations ?? []).some((operation) =>
@@ -46,8 +47,8 @@ export function gatewayMediaModels(kind) {
     .map((model) => projectRow(model, model.operations ?? [], runtime.snapshot))
 }
 
-export function mediaModels(kind) {
-  const rows = [...(TABLES[kind] ?? []), ...gatewayMediaModels(kind)]
+export function mediaModels(kind, snapshot) {
+  const rows = [...(TABLES[kind] ?? []), ...gatewayMediaModels(kind, snapshot)]
   const seen = new Set()
   return rows.filter((row) => {
     if (!row?.id || seen.has(row.id)) return false
@@ -56,22 +57,23 @@ export function mediaModels(kind) {
   })
 }
 
-/** @param {'image' | 'video' | 'audio'} kind */
-export function mediaModelIds(kind) {
-  return mediaModels(kind).map((row) => row.id)
+/** @param {'image' | 'video' | 'audio'} kind @param {object} [snapshot] */
+export function mediaModelIds(kind, snapshot) {
+  return mediaModels(kind, snapshot).map((row) => row.id)
 }
 
 /**
  * Exact id → documented contract alias normalization (resolveModelId).
  * @param {'image' | 'video' | 'audio'} kind
  * @param {string} id
+ * @param {object} [snapshot]
  */
-export function findMediaModel(kind, id) {
+export function findMediaModel(kind, id, snapshot) {
   if (!id || typeof id !== 'string') return null
-  const models = mediaModels(kind)
+  const models = mediaModels(kind, snapshot)
   const match = models.find((row) => row.id === id)
   if (match) return match
-  const canonical = resolveModelId(getRuntimeContractIndex().index, id)
+  const canonical = resolveModelId(getRuntimeContractIndex(snapshot != null ? { snapshot } : {}).index, id)
   if (canonical) {
     const aliased = models.find((row) => row.id === canonical)
     if (aliased) return aliased
