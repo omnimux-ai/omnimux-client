@@ -11,7 +11,8 @@ Desktop Next can run the upstream Alpha.2 package family with one copy of the Ho
 - Exercise a real local file read through the desktop, observe completion, verify sidebar and composer branding in light and dark mode and ensure cold start does not open an external browser.
 - Preserve Computer Use opt-in, explicit choices, first-use approval and the existing system-input defaults. A script may not silently extend an approval to its inner tools.
 - Require positive and negative controls for changed scanner paths. Keep the model identifier check scoped to both the repository path and full match.
-- Verify Host acknowledgements on first launch and restart using the same Windows installer for three rounds. Exercise native macOS installers and Linux Golden. No public release.
+- Verify Host acknowledgements on first launch and restart using the same Windows installer for three rounds. Exercise native macOS installers and Linux Golden.
+- Prepare OmniMux Desktop 2.0.40. Publish only from the reviewed main commit after backing up the previous Dev installation and verifying the upgraded Dev. Check both signed and notarized macOS images, the Windows installer, the in-app update notes and the stable downloads against the same build. Do not publish standalone plugins.
 
 ## 证伪方式
 
