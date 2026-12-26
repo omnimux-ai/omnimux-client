@@ -330,6 +330,138 @@ test('Bot creation uses the real workspace environment and rejects a directory c
   const bot = await runtime.run(create)
   assert.equal(state.live.get(bot.sessionId).header.cwd, state.directory)
   assert.deepEqual(workspace.sessionIds, [])
+
+  // The full roster path has no operation reservation before native creation.
+  cordis.provide('sessions', { get: ctx.sessions.get, list: () => [...state.live.values()] })
+  ctx.agents.turnBoundaryOf = () => ({ lastTurn: 0, openTurnStartSeq: null })
+  const cancelled = []
+  ctx.sessionController.cancel = ({ sessionId }) => cancelled.push(sessionId)
+  state.allowDirectProvision = true
+  state.afterCreate = () => registry.environments.setResources(
+    workspace.defaultEnvironmentId, [{ kind: 'dir', path: second }],
+  )
+  await assert.rejects(runtime.run({ ...create, requestId: 'create-full-roster', name: 'Second Bot', role: 'Support' }), {
+    code: 'workspace-not-found',
+  })
+  const [abandoned] = cancelled
+  assert.ok(abandoned)
+  assert.notEqual(abandoned, bot.sessionId)
+  assert.deepEqual(registry.archivedSessionIds, [abandoned])
+  assert.deepEqual(workspace.sessionIds, [])
+  assert.deepEqual(runtime.snapshot().bots.map(entry => entry.sessionId), [bot.sessionId])
+
+  state.afterCreate = undefined
+  await registry.environments.setResources(workspace.defaultEnvironmentId, [{ kind: 'dir', path: state.directory }])
+  const selected = []
+  ctx.sessionController.selectModel = async ({ sessionId, provider, model }) => {
+    selected.push(sessionId)
+    await registry.environments.setResources(workspace.defaultEnvironmentId, [{ kind: 'dir', path: second }])
+    return { selected: { provider, model } }
+  }
+  await assert.rejects(runtime.run({
+    ...create, requestId: 'model-directory-change', name: 'Third Bot', model: 'fixture/test-model',
+  }), { code: 'workspace-not-found' })
+  assert.equal(selected.length, 1)
+  const [modelSession] = selected
+  assert.deepEqual(cancelled, [abandoned, modelSession])
+  assert.deepEqual(registry.archivedSessionIds, [abandoned, modelSession])
+  assert.deepEqual(workspace.sessionIds, [])
+  assert.deepEqual(runtime.snapshot().bots.map(entry => entry.sessionId), [bot.sessionId])
+
+  await registry.environments.setResources(workspace.defaultEnvironmentId, [{ kind: 'dir', path: state.directory }])
+  const stable = await runtime.run({ ...create, requestId: 'after-model-directory-change', name: 'Fourth Bot' })
+  assert.equal(Object.values(state.saved.bots).find(entry => entry.id === stable.botId)?.sessionId, stable.sessionId)
+  assert.equal(Object.hasOwn(state.saved.sessionModelSelections ?? {}, modelSession), false)
+})
+
+test('workspace changes during native creation or flush leave no usable Bot binding', async t => {
+  const { ctx, state, workspace, runtime } = await makeRuntime(t)
+  const second = realpathSync(mkdirSync(join(state.dshHome, 'second'), { recursive: true }))
+  const cancelled = []
+  const archived = []
+  ctx.sessionController.cancel = ({ sessionId }) => cancelled.push(sessionId)
+  ctx.agents.turnBoundaryOf = () => ({ lastTurn: 0, openTurnStartSeq: null })
+  ctx.workspaceRegistry.archiveSession = async sessionId => archived.push(sessionId)
+  const select = directory => ctx.workspaceRegistry.environments.setMainDirectory(workspace.defaultEnvironmentId, directory)
+  const shiftWorkspace = () => select(second)
+
+  state.afterCreate = shiftWorkspace
+  await assert.rejects(runtime.run(newBot), { code: 'workspace-not-found' })
+  const [created] = runtime.snapshot().blockedSessionIds
+  assert.ok(created)
+  assert.deepEqual(state.calls, [['create', created]])
+  assert.deepEqual(cancelled, [created])
+  assert.deepEqual(archived, [created])
+  assert.deepEqual(runtime.snapshot().bots, [])
+
+  state.afterCreate = undefined
+  select(state.directory)
+  await assert.rejects(runtime.run(newBot), { code: 'conflict' })
+  assert.deepEqual(state.calls, [['create', created]])
+
+  const duringFlush = { ...newBot, requestId: 'create-bot-flush' }
+  state.beforeFlush = shiftWorkspace
+  await assert.rejects(runtime.run(duringFlush), { code: 'workspace-not-found' })
+  const [first, secondCancelled] = cancelled
+  assert.equal(first, created)
+  assert.ok(secondCancelled)
+  assert.notEqual(secondCancelled, created)
+  assert.deepEqual(runtime.snapshot().blockedSessionIds, [created, secondCancelled])
+  assert.deepEqual(runtime.snapshot().bots, [])
+
+  state.beforeFlush = undefined
+  select(state.directory)
+  await assert.rejects(runtime.run(duringFlush), { code: 'conflict' })
+  const fresh = await runtime.run({ ...newBot, requestId: 'create-bot-fresh' })
+  assert.deepEqual(archived, cancelled)
+  assert.ok(!cancelled.includes(fresh.sessionId))
+  assert.deepEqual(runtime.snapshot().bots.map(bot => bot.sessionId), [fresh.sessionId])
+})
+
+test('workspace changes do not cancel a native session already in use', async t => {
+  const { ctx, state, workspace, runtime } = await makeRuntime(t)
+  const second = realpathSync(mkdirSync(join(state.dshHome, 'second'), { recursive: true }))
+  const cancelled = []
+  const archived = []
+  ctx.sessionController.cancel = ({ sessionId }) => cancelled.push(sessionId)
+  ctx.agents.turnBoundaryOf = () => ({ lastTurn: 0, openTurnStartSeq: null })
+  ctx.workspaceRegistry.archiveSession = async sessionId => archived.push(sessionId)
+  state.afterCreate = sessionId => {
+    workspace.sessionIds = [sessionId]
+    ctx.workspaceRegistry.environments.setMainDirectory(workspace.defaultEnvironmentId, second)
+  }
+
+  await assert.rejects(runtime.run(newBot), { code: 'workspace-not-found' })
+  assert.deepEqual(runtime.snapshot().bots, [])
+  assert.deepEqual(cancelled, [])
+  assert.deepEqual(archived, [])
+  assert.equal(workspace.sessionIds.length, 1)
+})
+
+test('workspace changes while recovering a reserved session leave existing native work alone', async t => {
+  const { ctx, state, workspace, runtime } = await makeRuntime(t)
+  const second = realpathSync(mkdirSync(join(state.dshHome, 'second'), { recursive: true }))
+  const cancelled = []
+  const archived = []
+  ctx.sessionController.cancel = ({ sessionId }) => cancelled.push(sessionId)
+  ctx.agents.turnBoundaryOf = () => ({ lastTurn: 0, openTurnStartSeq: null })
+  ctx.workspaceRegistry.archiveSession = async sessionId => archived.push(sessionId)
+  state.createFailure = true
+  await assert.rejects(runtime.run(newBot), { code: 'unavailable' })
+  const [reserved] = runtime.snapshot().blockedSessionIds
+  assert.ok(reserved)
+
+  state.createFailure = false
+  const resolveAgent = ctx.sessionController.resolveAgent
+  ctx.sessionController.resolveAgent = async sessionId => {
+    ctx.workspaceRegistry.environments.setMainDirectory(workspace.defaultEnvironmentId, second)
+    return resolveAgent(sessionId)
+  }
+  await assert.rejects(runtime.run(newBot), { code: 'workspace-not-found' })
+  assert.deepEqual(state.calls, [['create', reserved]])
+  assert.deepEqual(runtime.snapshot().bots, [])
+  assert.deepEqual(cancelled, [])
+  assert.deepEqual(archived, [])
 })
 
 test('a partial native create resumes the reserved ID across a cold restart', async t => {

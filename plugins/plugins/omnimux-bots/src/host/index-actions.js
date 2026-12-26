@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { foregroundAddress, isActiveTask, pushThreadPart, resolveLogicalSession, taskAddress } from '../vendor/threads.js'
 import { checkDirectoryOverlap, cleanWorkDir, realBeyond, within } from './folders.js'
 import { TERMINAL_WORK_STATUSES } from './index-snapshot.js'
-import { deliver, flushNativeSession, hasPendingNativeInput, provisionSession, resolveWorkspace, workspaceDirectoryOf } from './sessions.js'
+import { deliver, flushNativeSession, hasPendingNativeInput, provisionSession, resolveWorkspace, workspaceDirectoryOf, WorkspaceProvisionInvalidated } from './sessions.js'
 import { BotError, findBot, hash, parseInput } from './state.js'
 
 /** Look up a Bot task by ID or throw a structured not-found error. */
@@ -249,7 +249,9 @@ export function createRuntimeActions(ctx, {
           title,
         }, runnerSignal)
       } catch (cause) {
-        if (cause?.code === 'conflict') await save(key, { ...operation, stage: 'invalidated' })
+        if (cause?.code === 'conflict' || cause instanceof WorkspaceProvisionInvalidated) {
+          await save(key, { ...operation, stage: 'invalidated' })
+        }
         throw cause
       }
       const nextBot = bot ? structuredClone(bot) : {

@@ -72,6 +72,16 @@ it.each(['relative', 'explicit remote host'] as const)('does not inspect the loc
   expect(read).not.toHaveBeenCalled()
 })
 
+it.each(['//files.invalid/share/photo.png', String.raw`\\files.invalid\share\photo.png`, '//?/UNC/files.invalid/share/photo.png'])(
+  'refuses a network share before local inspection: %s',
+  async (path) => {
+    const f = await fixture()
+    const lstat = vi.spyOn(f.ctx.fs, 'lstat').mockResolvedValue(undefined)
+    await expect(localDragResource(f.ctx, sessionFileAddress(f.id, path))).resolves.toBeNull()
+    expect(lstat).not.toHaveBeenCalled()
+  },
+)
+
 it.skipIf(process.platform === 'win32')('refuses a Windows path spelling that the local filesystem treats as relative', async () => {
   const f = await fixture()
   const lstat = vi.spyOn(f.ctx.fs, 'lstat')
@@ -121,6 +131,14 @@ it('rejects unscoped references and missing Sessions', async () => {
   await expect(localDragResource(f.ctx, f.path)).rejects.toThrow('Session resource')
   await expect(localDragResource(f.ctx, sessionFileAddress('missing', f.path))).rejects.toThrow('Session unavailable')
   await expect(localDragResource(f.ctx, sessionFileAddress(f.id, f.root))).resolves.toBeNull()
+})
+
+it('rejects a resolved network share before opening the mapped file', async () => {
+  const f = await fixture()
+  vi.spyOn(f.ctx.fs, 'processPath').mockReturnValue('//files.invalid/share/photo.png')
+  const read = vi.spyOn(f.ctx.fs, 'readByteRange')
+  await expect(localDragResource(f.ctx, f.address)).resolves.toBeNull()
+  expect(read).not.toHaveBeenCalled()
 })
 
 it('does not authorize borrowing when the filesystem has no Host mapping', async () => {

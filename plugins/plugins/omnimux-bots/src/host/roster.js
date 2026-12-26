@@ -291,7 +291,7 @@ export function createRosterService(ctx, {
       const sessionCwd = finalWorkDir ?? (!isPrivate && input.workspaceId === undefined ? getTeamDir?.() : undefined)
       // Validate before provisioning so a malformed code can never leave an orphan session behind.
       const avatar = input.avatar ? cleanAvatarInput(input.avatar) : { shape: encodeAvatarShape(avatarFromSeed(botId)) }
-      await provisionSession(ctx, {
+      const checkWorkspaceBinding = await provisionSession(ctx, {
         sessionId,
         ...(isPrivate && cleanedWorkDir ? {} : { workspaceId: input.workspaceId }),
         cwd: sessionCwd,
@@ -385,6 +385,14 @@ export function createRosterService(ctx, {
         mainBotIds: nextMainIds,
         operations: nextOperations,
         sessionModelSelections: { ...(state.sessionModelSelections ?? {}), ...pendingSelections },
+      }
+      const rejection = checkWorkspaceBinding()
+      if (rejection) {
+        const selection = pendingSelections[sessionId]
+        if (selection && state.sessionModelSelections?.[sessionId] === selection) {
+          delete state.sessionModelSelections[sessionId]
+        }
+        await rejection
       }
       await commitState(nextState, { sessionId })
 

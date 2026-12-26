@@ -4,15 +4,47 @@ import { createProjectSearchContinuations, searchProjectSessions } from './bot-p
 
 const signal = new AbortController().signal
 const record = id => ({ header: { id, cwd: '/project' } })
-const hit = id => ({
-  ...record(id), bestMatch: { sessionId: id, snippet: id, surface: 'current', type: 'user/message' },
+const hit = (id, { seq = 3, field = 'prompt', snippet = id } = {}) => ({
+  sessionId: id, match: { seq, field, snippet, time: seq * 10, highlights: [] },
 })
 const result = id => ({ sessionId: id, snippet: id })
-const providerError = code => Object.assign(new Error(code), { code })
+
+function services(ids, {
+  ranked = ids, maxLimit = 100, stream, traceEvent, searchSession, archivedSessionIds = [],
+} = {}) {
+  return {
+    sessionQuery: {
+      async listSessions() { return ids.map(record) },
+      async searchSessions() { throw new Error('Legacy index is disabled') },
+      async traceEvent({ sessionId, seq }, signal) {
+        if (traceEvent) return traceEvent({ sessionId, seq }, signal)
+        return { target: { sessionId, seq, type: 'user/message', time: seq * 10, surface: 'current' } }
+      },
+    },
+    sessionSearch: {
+      capabilities() { return { enabled: true, maxLimit } },
+      async *stream(input, options) {
+        if (stream) {
+          yield* stream(input, options)
+          return
+        }
+        const allowed = new Set(input.includeSessionIds)
+        const candidates = ranked.filter(id => allowed.has(id))
+        yield { type: 'matches', items: candidates.slice(0, input.limit).map(id => hit(id)) }
+        yield { type: 'done', complete: true, hasMore: candidates.length > input.limit }
+      },
+      async searchSession(input, options) {
+        if (searchSession) return searchSession(input, options)
+        return { sessionId: input.sessionId, items: [], hasMore: false, complete: true }
+      },
+    },
+    workspaceRegistry: { archivedSessionIds },
+  }
+}
 
 async function search(provider, readOwnedSessionIds = () => []) {
   const { items, hasMore } = await searchProjectSessions({ query: 'marker', archived: 'include' }, {
-    getSearchServices: () => ({ sessionQuery: provider }), readOwnedSessionIds, signal,
+    getSearchServices: () => provider, readOwnedSessionIds, signal,
   })
   return { items: items.map(({ sessionId, snippet }) => ({ sessionId, snippet })), hasMore }
 }
@@ -21,94 +53,96 @@ test('a corpus above the SQLite binding limit still uses a Project allowlist and
   const projectIds = Array.from({ length: 32_750 }, (_, index) => `unmatched-${index}`)
     .concat('project-a', 'project-b', 'project-c')
   const ranked = ['bot', 'project-c', 'project-a', 'project-b']
-  const lengths = []
-  const response = await search({
-    async listSessions() { return ['bot', ...projectIds].map(record) },
-    async searchSessions({ sessionFilters, limit }) {
-      const allowed = new Set(sessionFilters[0].values)
-      lengths.push(allowed.size)
+  const response = await search(services(['bot', ...projectIds], {
+    async *stream({ includeSessionIds, limit }) {
+      const allowed = new Set(includeSessionIds)
+      assert.equal(allowed.size, projectIds.length)
       assert.equal(allowed.has('bot'), false)
-      return { items: ranked.filter(id => allowed.has(id)).slice(0, limit).map(hit) }
+      yield { type: 'matches', items: ranked.filter(id => allowed.has(id)).slice(0, limit).map(id => hit(id)) }
+      yield { type: 'done', complete: true, hasMore: false }
     },
-  }, () => ['bot'])
-  assert.deepEqual(lengths, [32_751, 2, 3])
+  }), () => ['bot'])
   assert.deepEqual(response, { items: ranked.slice(1).map(result), hasMore: false })
 })
 
-test('handles a smaller provider page size and discards hits from a stale cursor generation', async () => {
+test('handles a smaller provider page size and fetches enough ranked current matches', async () => {
   const ids = Array.from({ length: 22 }, (_, index) => `project-${index}`)
   const calls = []
-  const response = await search({
-    async listSessions() { return ['stale', ...ids].map(record) },
-    async searchSessions({ limit, cursor }) {
-      calls.push({ limit, cursor })
-      if (limit > 10) throw providerError('SESSION_QUERY_INVALID_LIMIT')
-      if (calls.length === 2) return { items: [hit('stale')], nextCursor: 'old' }
-      if (cursor === 'old') throw providerError('SESSION_QUERY_STALE_CURSOR')
-      const offset = Number(cursor ?? 0)
-      return { items: ids.slice(offset, offset + limit).map(hit), nextCursor: String(offset + limit) }
+  const response = await search(services(['shadowed', ...ids], {
+    maxLimit: 10,
+    async *stream({ includeSessionIds, limit }, { continuation }) {
+      calls.push({ size: includeSessionIds.length, limit, continuation })
+      yield { type: 'matches', items: includeSessionIds.slice(0, limit).map(id => hit(id)) }
+      yield { type: 'done', complete: true, hasMore: includeSessionIds.length > limit }
     },
-  })
+    async traceEvent({ sessionId, seq }) {
+      const surface = sessionId === 'shadowed' ? 'shadowed' : 'current'
+      return { target: { sessionId, seq, type: 'user/message', time: seq * 10, surface } }
+    },
+  }))
   assert.deepEqual(calls, [
-    { limit: 21, cursor: undefined }, { limit: 10, cursor: undefined }, { limit: 10, cursor: 'old' },
-    { limit: 10, cursor: undefined }, { limit: 10, cursor: '10' }, { limit: 10, cursor: '20' },
+    { size: 23, limit: 10, continuation: false },
+    { size: 13, limit: 10, continuation: true },
+    { size: 3, limit: 10, continuation: true },
   ])
   assert.deepEqual(response, { items: ids.slice(0, 20).map(result), hasMore: true })
 })
 
 test('fails at the native provider work budget if pages cannot finish', async () => {
-  let calls = 0
-  await assert.rejects(search({
-    async listSessions() { return [record('project')] },
-    async searchSessions() { return { items: [], nextCursor: String(++calls) } },
-  }), { code: 'unavailable' })
-  assert.equal(calls, 100)
+  const ids = Array.from({ length: 1_050 }, (_, index) => `shadowed-${index}`)
+  let streamCalls = 0
+  let traceCalls = 0
+  let withinCalls = 0
+  const provider = services(ids, {
+    async *stream({ includeSessionIds, limit }) {
+      streamCalls += 1
+      yield { type: 'matches', items: includeSessionIds.slice(0, limit).map(id => hit(id)) }
+      yield { type: 'done', complete: true, hasMore: includeSessionIds.length > limit }
+    },
+    async traceEvent({ sessionId, seq }) {
+      traceCalls += 1
+      return { target: { sessionId, seq, type: 'user/message', time: seq * 10, surface: 'shadowed' } }
+    },
+    async searchSession({ sessionId }) {
+      withinCalls += 1
+      return { sessionId, items: [], hasMore: false, complete: true }
+    },
+  })
+  await assert.rejects(search(provider), { code: 'unavailable' })
+  assert.equal(streamCalls + traceCalls + withinCalls, 1_000)
 })
 
 test('does not return a snippet from a session that became Bot-owned during search', async () => {
   const owners = []
-  await assert.rejects(search({
-    async listSessions() { return [record('project')] },
-    async searchSessions() {
+  await assert.rejects(search(services(['project'], {
+    async *stream() {
       owners.push('project')
-      return { items: [hit('project')] }
+      yield { type: 'matches', items: [hit('project')] }
+      yield { type: 'done', complete: true, hasMore: false }
     },
-  }, () => owners), { code: 'stale' })
+  }), () => owners), { code: 'stale' })
 })
 
 test('excludes group member sessions (room.sessions & room.segments) listed in ownedSessionIds from project search', async () => {
-  const response = await search({
-    async listSessions() {
-      return [record('bot-room-m1'), record('bot-room-seg-1'), record('project-visible')]
+  const ids = ['bot-room-m1', 'bot-room-seg-1', 'project-visible']
+  const response = await search(services(ids, {
+    async *stream({ includeSessionIds }) {
+      assert.deepEqual(includeSessionIds, ['project-visible'])
+      yield { type: 'matches', items: [hit('project-visible')] }
+      yield { type: 'done', complete: true, hasMore: false }
     },
-    async searchSessions({ sessionFilters }) {
-      const allowed = new Set(sessionFilters[0].values)
-      assert.equal(allowed.has('bot-room-m1'), false)
-      assert.equal(allowed.has('bot-room-seg-1'), false)
-      assert.equal(allowed.has('project-visible'), true)
-      return { items: [hit('project-visible')] }
-    },
-  }, () => ['bot-room-m1', 'bot-room-seg-1'])
+  }), () => ['bot-room-m1', 'bot-room-seg-1'])
   assert.deepEqual(response, { items: [result('project-visible')], hasMore: false })
 })
 
 test('excludes deleted private Bot sessionIds (privateArchives) until archive is released from ownedSessionIds', async () => {
   const archivedSessions = ['priv-fg-1', 'priv-task-1']
   let ownedIds = [...archivedSessions]
-  const provider = {
-    async listSessions() {
-      return [record('priv-fg-1'), record('priv-task-1'), record('project-open')]
-    },
-    async searchSessions({ sessionFilters }) {
-      const allowed = new Set(sessionFilters[0].values)
-      return { items: [...allowed].map(hit) }
-    },
-  }
+  const provider = services(['priv-fg-1', 'priv-task-1', 'project-open'])
 
   const whileArchived = await search(provider, () => ownedIds)
   assert.deepEqual(whileArchived, { items: [result('project-open')], hasMore: false })
 
-  // After double-confirmed archive release removes sessionIds from ownedSessionIds:
   ownedIds = []
   const afterRelease = await search(provider, () => ownedIds)
   assert.deepEqual(afterRelease.items.map(i => i.sessionId), ['priv-fg-1', 'priv-task-1', 'project-open'])
@@ -116,35 +150,67 @@ test('excludes deleted private Bot sessionIds (privateArchives) until archive is
 
 test('Alpha requests keep only current messages within the selected archive scope and skip previously shown IDs', async () => {
   const ids = ['shown', 'archived', 'private', 'active', 'shadowed']
-  const readOwnedSessionIds = () => ['private']
-  const provider = {
-    async listSessions() { return ids.map(record) },
-    async searchSessions({ sessionFilters, eventFilters, limit }) {
-      assert.deepEqual(sessionFilters, [{ kind: 'id', values: ['archived', 'shadowed'] }])
-      assert.deepEqual(eventFilters, [
-        { kind: 'type', values: ['user/message', 'assistant/message'] },
-        { kind: 'surface', values: ['current'] },
-      ])
+  const provider = services(ids, {
+    maxLimit: 200,
+    archivedSessionIds: ['shown', 'archived', 'private', 'shadowed'],
+    async *stream({ includeSessionIds, fields, limit }) {
+      assert.deepEqual(includeSessionIds, ['archived', 'shadowed'])
+      assert.deepEqual(fields, ['prompt', 'response'])
       assert.equal(limit, 101)
-      const superseded = hit('shadowed')
-      superseded.bestMatch.surface = 'shadowed'
-      return { items: [superseded, hit('archived')] }
+      yield { type: 'matches', items: [hit('shadowed'), hit('archived')] }
+      yield { type: 'done', complete: false, hasMore: false, progress: { state: 'indexing', indexedSessions: 4 } }
     },
-  }
+    async traceEvent({ sessionId, seq }) {
+      const surface = sessionId === 'shadowed' ? 'shadowed' : 'current'
+      return { target: { sessionId, seq, type: 'user/message', time: seq * 10, surface } }
+    },
+  })
   const response = await searchProjectSessions({
     query: 'marker', archived: 'only', seen: ['shown'], expanded: true,
   }, {
-    getSearchServices: () => ({
-      sessionQuery: provider,
-      workspaceRegistry: { archivedSessionIds: ['shown', 'archived', 'private', 'shadowed'] },
-    }),
-    readOwnedSessionIds,
+    getSearchServices: () => provider,
+    readOwnedSessionIds: () => ['private'],
     signal,
   })
   assert.deepEqual(response, {
-    available: true, complete: true, hasMore: false,
+    available: true, complete: false, hasMore: false, progress: { state: 'indexing' },
     items: [{ sessionId: 'archived', field: 'prompt', snippet: 'archived', highlights: [] }],
   })
+})
+
+test('uses a different matching current message when the top indexed event was replaced', async () => {
+  const response = await search(services(['project'], {
+    async traceEvent({ sessionId, seq }, readSignal) {
+      assert.equal(readSignal, signal)
+      const surface = seq === 3 ? 'shadowed' : 'current'
+      const type = seq === 3 ? 'user/message' : 'assistant/message'
+      return { target: { sessionId, seq, type, time: seq * 10, surface } }
+    },
+    async searchSession(input, options) {
+      assert.deepEqual(input, { sessionId: 'project', query: 'marker', fields: ['prompt', 'response'], limit: 100 })
+      assert.equal(options.signal, signal)
+      return {
+        sessionId: 'project', complete: true, hasMore: false,
+        items: [
+          hit('project').match,
+          hit('project', { seq: 7, field: 'response', snippet: 'current marker' }).match,
+        ],
+      }
+    },
+  }))
+  assert.deepEqual(response, { items: [{ sessionId: 'project', snippet: 'current marker' }], hasMore: false })
+})
+
+test('an incomplete candidate window fails without silently dropping a potentially visible match', async () => {
+  const provider = services(['project'], {
+    async traceEvent({ sessionId, seq }) {
+      return { target: { sessionId, seq, type: 'user/message', time: seq * 10, surface: 'shadowed' } }
+    },
+    async searchSession({ sessionId }) {
+      return { sessionId, items: [], hasMore: true, complete: true }
+    },
+  })
+  await assert.rejects(search(provider), { code: 'unavailable' })
 })
 
 test('continuation references expire, evict oldest inactive windows, and can be cleared', () => {

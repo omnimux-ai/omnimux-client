@@ -18,6 +18,13 @@ export interface LocalDragResource {
   readonly size: number
 }
 
+// The workspace parser also accepts UNC names and paths rooted on the current Windows drive.
+// Neither spelling identifies a local absolute file unambiguously.
+function isLocalAbsolutePath(path: string): boolean {
+  return isAbsoluteWorkspacePath(path) && isAbsolute(path)
+    && (process.platform === 'win32' ? /^[A-Za-z]:[/\\]/u.test(path) : !/^[/\\]{2}/u.test(path))
+}
+
 /**
  * Authorize an unmodified local file through the composed filesystem's actual read operations.
  * @param ctx - booted Desktop Host.
@@ -28,7 +35,7 @@ export interface LocalDragResource {
 export async function localDragResource(ctx: Context, address: string, cancellation?: AbortSignal): Promise<LocalDragResource | null> {
   const resource = parseFileAddress(address)
   if (resource?.scope !== 'session') throw new Error('File drag requires a Session resource')
-  if (resource.hostId !== undefined || !isAbsoluteWorkspacePath(resource.path) || !isAbsolute(resource.path)) return null
+  if (resource.hostId !== undefined || !isLocalAbsolutePath(resource.path)) return null
   const fs = ctx.get('fs')
   const workspaceFiles = ctx.get('workspaceFiles')
   if (fs === undefined || workspaceFiles === undefined) throw new Error('File access unavailable')
@@ -41,6 +48,7 @@ export async function localDragResource(ctx: Context, address: string, cancellat
   if (entry?.type !== 'file') return null
   const target = await fs.resolve(resource.path, { signal })
   const path = fs.processPath(target)
+  if (!isLocalAbsolutePath(path)) return null
   const mapped = fs.processPathFromHostPath(path)
   if (mapped === undefined) return null
   const roundTrip = await fs.resolve(mapped, { signal })

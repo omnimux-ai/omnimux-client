@@ -59,7 +59,7 @@ Clip sends live commands through the target window and confirms them through its
 
 ## Project session search
 
-The managed Bots sidebar uses the pinned DSH stream format to show Project search results. The existing owner-only route filters the Host's session list for Bot ownership and archive selection before it asks the DSH index to rank results. It searches current user and assistant messages and checks ownership again before returning excerpts. The existing SessionQuery setting controls availability for this scoped search. Short-lived page references let large result lists continue without sending every earlier session ID again. References are scoped to the signed-in browser, query, and archive selection. Without a managed Bot tree, the sidebar uses the native DSH search.
+The managed Bots sidebar uses the pinned DSH stream format to show Project search results. The existing owner-only route filters the Host's session list for Bot ownership and archive selection before it asks the default DSH full-text index to rank user prompts and assistant responses. The route verifies that each excerpt comes from a current message and checks ownership again before returning it. Short-lived page references let large result lists continue without sending every earlier session ID again. References are scoped to the signed-in browser, query, and archive selection. Without a managed Bot tree, the sidebar uses the native DSH search.
 
 ## Product chrome
 

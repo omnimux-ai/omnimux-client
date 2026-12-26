@@ -131,6 +131,7 @@ export function mountHostInjectedRoutes(ctx, deps) {
       console.warn('[omnimux] Bot request failed at the Host')
     }, () => ({
       sessionQuery: ctx.get?.('sessionQuery'),
+      sessionSearch: ctx.get?.('sessionSearch'),
       workspaceRegistry: ctx.get?.('workspaceRegistry'),
     })), 'omnimux: Bot HTTP')
     botCtx.effect(() => botCtx.omnimuxBots.subscribe((event) => {

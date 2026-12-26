@@ -5,10 +5,9 @@ const RESULT_LIMIT = 20
 const EXPANDED_RESULT_LIMIT = 100
 const QUERY_LIMIT = 500
 const SNIPPET_LIMIT = 240
-const PROVIDER_CALL_LIMIT = 100
-// The SessionQuery SQLite provider uses 15 bind parameters besides the Session IDs.
-const PROJECT_ID_FILTER_LIMIT = 32_766 - 15
-const MESSAGE_TYPES = ['user/message', 'assistant/message']
+const QUERY_WORK_LIMIT = 1_000
+const FIELDS = ['prompt', 'response']
+const EVENT_BY_FIELD = new Map([['prompt', 'user/message'], ['response', 'assistant/message']])
 const ARCHIVE_CHOICES = new Set(['exclude', 'include', 'only'])
 const CURSOR_LIFETIME_MS = 15 * 60 * 1000
 const MAX_CURSORS = 32
@@ -69,77 +68,107 @@ function parseRequest(request) {
     || seen.some(id => typeof id !== 'string' || id.length === 0)) {
     throw searchError('bad-request', 'Invalid session search request.')
   }
-  return { query, archived, seen, expanded: request.expanded === true }
+  return { query, archived, seen, expanded: request.expanded === true, continuation: request.continuation === true }
 }
 
-function limitSnippet(text) {
-  let result = ''
-  let length = 0
-  for (const character of text) {
-    result += character
-    if (++length === SNIPPET_LIMIT) break
-  }
-  return result
+function toSearchItem(sessionId, match) {
+  const snippet = Array.from(match.snippet).slice(0, SNIPPET_LIMIT).join('')
+  const highlights = match.highlights
+    .filter(({ start }) => start < snippet.length)
+    .map(({ start, end }) => ({ start, end: Math.min(end, snippet.length) }))
+  return { sessionId, field: match.field, snippet, highlights }
 }
 
-async function collectMatches(provider, query, ids, signal, budget, windowSize) {
-  const projectIds = new Set(ids)
-  const request = {
-    query,
-    sessionFilters: [{ kind: 'id', values: ids }],
-    eventFilters: [
-      { kind: 'type', values: MESSAGE_TYPES },
-      { kind: 'surface', values: ['current'] },
-    ],
+function charge(budget, signal) {
+  signal.throwIfAborted()
+  if (budget.remaining-- === 0) {
+    throw searchError('unavailable', 'DSH session search exceeded its work budget.')
   }
-  const cursors = new Set()
-  const matches = new Map()
-  let cursor
-  while (budget.remaining > 0) {
+}
+
+async function isCurrent(sessionQuery, sessionId, match, signal, budget) {
+  const expected = EVENT_BY_FIELD.get(match.field)
+  if (!expected || !Number.isSafeInteger(match.seq) || match.seq < 0) return false
+  charge(budget, signal)
+  try {
+    const { target } = await sessionQuery.traceEvent({ sessionId, seq: match.seq }, signal)
     signal.throwIfAborted()
-    budget.remaining -= 1
-    const limit = budget.pageSize
-    let page
-    try {
-      page = await provider.searchSessions({ ...request, limit, ...(cursor === undefined ? {} : { cursor }) }, { signal })
-    } catch (error) {
+    return target.sessionId === sessionId && target.seq === match.seq && target.type === expected
+      && target.time === match.time && target.surface === 'current'
+  } catch (error) {
+    signal.throwIfAborted()
+    if (error?.code === 'SESSION_QUERY_EVENT_NOT_FOUND' || error?.code === 'SESSION_QUERY_SESSION_NOT_FOUND') return false
+    throw error
+  }
+}
+
+async function currentMatch(hit, { sessionQuery, sessionSearch, query, limit, signal, budget }) {
+  const { sessionId, match } = hit
+  if (await isCurrent(sessionQuery, sessionId, match, signal, budget)) return match
+  // The strongest indexed event may no longer be on the current surface.
+  // A different matching event in the same session can still be eligible.
+  charge(budget, signal)
+  const result = await sessionSearch.searchSession({ sessionId, query, fields: FIELDS, limit }, { signal })
+  signal.throwIfAborted()
+  if (result.sessionId !== sessionId || result.items.length > limit) {
+    throw new Error('DSH returned an invalid Project event search result.')
+  }
+  for (const item of result.items) {
+    if (item.seq === match.seq && item.field === match.field) continue
+    if (await isCurrent(sessionQuery, sessionId, item, signal, budget)) return item
+  }
+  if (result.hasMore) throw searchError('unavailable', 'Could not verify every matching Project event within the search limit.')
+  return undefined
+}
+
+async function collectMatches(projectIds, windowSize, continuation, deps) {
+  const { query, sessionSearch, limit, signal, budget } = deps
+  const remaining = new Set(projectIds)
+  const items = []
+  while (remaining.size > 0) {
+    charge(budget, signal)
+    const frames = sessionSearch.stream({
+      query, includeSessionIds: [...remaining], requireCwd: true, fields: FIELDS,
+      limit: Math.min(windowSize + 1, limit),
+    }, { signal, continuation, preferContentExcerpt: true })
+    let status
+    let received = 0
+    for await (const frame of frames) {
       signal.throwIfAborted()
-      if (cursor === undefined && error?.code === 'SESSION_QUERY_INVALID_LIMIT' && limit > 1) {
-        budget.pageSize = Math.floor(limit / 2)
-        continue
+      if (frame.type === 'done') {
+        status = frame
+        break
       }
-      if (cursor !== undefined && error?.code === 'SESSION_QUERY_STALE_CURSOR') {
-        cursor = undefined
-        cursors.clear()
-        matches.clear()
-        continue
-      }
-      throw error
-    }
-    signal.throwIfAborted()
-    if (page.items.length > limit || cursors.has(page.nextCursor)) {
-      throw new Error('DSH returned an invalid session search page.')
-    }
-    for (const { header, bestMatch } of page.items) {
-      if (projectIds.has(header.id) && bestMatch.sessionId === header.id && bestMatch.surface === 'current'
-        && MESSAGE_TYPES.includes(bestMatch.type) && !matches.has(header.id)) {
-        matches.set(header.id, {
-          sessionId: header.id, snippet: limitSnippet(bestMatch.snippet),
-          field: bestMatch.type === 'user/message' ? 'prompt' : 'response', highlights: [],
-        })
-        if (matches.size > windowSize) return [...matches.values()]
+      if (frame.type !== 'matches') throw new Error('DSH returned an invalid Project search frame.')
+      for (const hit of frame.items) {
+        received += 1
+        if (!remaining.delete(hit.sessionId) || !EVENT_BY_FIELD.has(hit.match.field)
+          || received > Math.min(windowSize + 1, limit)) {
+          throw new Error('DSH returned an invalid Project search result.')
+        }
+        if (items.length > windowSize) continue
+        const match = await currentMatch(hit, deps)
+        if (match !== undefined) items.push(toSearchItem(hit.sessionId, match))
       }
     }
-    if (page.nextCursor === undefined) return [...matches.values()]
-    cursor = page.nextCursor
-    cursors.add(cursor)
+    if (!status || (received === 0 && status.hasMore)) {
+      throw new Error('DSH session search ended without a result.')
+    }
+    if (items.length > windowSize || !status.hasMore || remaining.size === 0) {
+      return {
+        items: items.slice(0, windowSize), hasMore: items.length > windowSize, available: true,
+        complete: status.complete,
+        ...(status.progress === undefined ? {} : { progress: { state: status.progress.state } }),
+      }
+    }
+    continuation = true
   }
-  throw searchError('unavailable', 'DSH session search exceeded its provider call budget.')
+  return { items: [], hasMore: false, available: true, complete: true }
 }
 
 /** Search current Project messages with Host ownership applied before ranking and again before returning excerpts. */
 export async function searchProjectSessions(request, { getSearchServices, readOwnedSessionIds, signal, pagination }) {
-  const { query, archived, seen: explicitSeen, expanded } = parseRequest(request)
+  const { query, archived, seen: explicitSeen, expanded, continuation } = parseRequest(request)
   signal.throwIfAborted()
   let seen = explicitSeen
   if (request.cursor !== undefined) {
@@ -148,12 +177,14 @@ export async function searchProjectSessions(request, { getSearchServices, readOw
     }
     seen = pagination.cache.read(request.cursor, pagination.peer, query, archived)
   }
-  const { sessionQuery, workspaceRegistry } = getSearchServices?.() ?? {}
-  if (typeof sessionQuery?.listSessions !== 'function' || typeof sessionQuery.searchSessions !== 'function'
+
+  const { sessionQuery, sessionSearch, workspaceRegistry } = getSearchServices?.() ?? {}
+  if (typeof sessionQuery?.listSessions !== 'function' || typeof sessionQuery.traceEvent !== 'function'
     || (!workspaceRegistry && archived !== 'include')) {
     throw searchError('unavailable', 'DSH session search is unavailable.')
   }
-
+  const capabilities = sessionSearch?.capabilities()
+  if (!capabilities?.enabled) return { items: [], hasMore: false, available: false, complete: true }
   const visible = await sessionQuery.listSessions(signal)
   signal.throwIfAborted()
   const excluded = new Set([...readOwnedSessionIds(), ...seen])
@@ -162,45 +193,18 @@ export async function searchProjectSessions(request, { getSearchServices, readOw
     .filter(({ header }) => header.cwd !== undefined && !excluded.has(header.id)
       && (archived === 'include' || archiveIds.has(header.id) === (archived === 'only')))
     .map(({ header }) => header.id)
-  if (projects.length === 0) return { items: [], hasMore: false, available: true, complete: true }
 
   const windowSize = expanded ? EXPANDED_RESULT_LIMIT : RESULT_LIMIT
-  const budget = { remaining: PROVIDER_CALL_LIMIT, pageSize: windowSize + 1 }
-  const collect = ids => collectMatches(sessionQuery, query, ids, signal, budget, windowSize)
-  let matches
-  try {
-    if (projects.length <= PROJECT_ID_FILTER_LIMIT) {
-      matches = await collect(projects)
-    } else {
-      // Rank a bounded set of each batch's top hits together on the Host.
-      const candidates = []
-      for (let start = 0; start < projects.length; start += PROJECT_ID_FILTER_LIMIT) {
-        const batch = await collect(projects.slice(start, start + PROJECT_ID_FILTER_LIMIT))
-        for (const { sessionId } of batch) candidates.push(sessionId)
-      }
-      matches = candidates.length === 0 ? [] : await collect(candidates)
-    }
-  } catch (error) {
-    signal.throwIfAborted()
-    if (error?.code === 'SESSION_QUERY_SEARCH_DISABLED') {
-      return { items: [], hasMore: false, available: false, complete: true }
-    }
-    if (error?.code === 'SESSION_QUERY_ABORTED') {
-      throw searchError('unavailable', 'DSH session search is unavailable.', error)
-    }
-    throw error
-  }
+  const result = await collectMatches(projects, windowSize, continuation, {
+    sessionQuery, sessionSearch, query, limit: capabilities.maxLimit, signal, budget: { remaining: QUERY_WORK_LIMIT },
+  })
   signal.throwIfAborted()
-  // Ownership can change while an index read is in flight. The subscribed
-  // sidebar will rerun the query with its new ownership view.
   const currentOwned = new Set(readOwnedSessionIds())
-  if (matches.some(({ sessionId }) => currentOwned.has(sessionId))) {
+  if (result.items.some(({ sessionId }) => currentOwned.has(sessionId))) {
     throw searchError('stale', 'Bot session ownership changed during search.')
   }
-  const items = matches.slice(0, windowSize)
-  const hasMore = matches.length > windowSize
-  const cursor = hasMore && pagination
-    ? pagination.cache.write(pagination.peer, query, archived, [...new Set([...seen, ...items.map(hit => hit.sessionId)])])
+  const cursor = result.hasMore && pagination
+    ? pagination.cache.write(pagination.peer, query, archived, [...new Set([...seen, ...result.items.map(hit => hit.sessionId)])])
     : undefined
-  return { items, hasMore, available: true, complete: true, ...(cursor === undefined ? {} : { cursor }) }
+  return { ...result, ...(cursor === undefined ? {} : { cursor }) }
 }

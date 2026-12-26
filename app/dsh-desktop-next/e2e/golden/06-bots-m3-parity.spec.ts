@@ -107,7 +107,7 @@ describe('06 Bots M3 parity (Golden E2E)', () => {
     })
     let failed = true
     try {
-      const setup = await setupBotsM2TeamForGolden(initialWrapped, gateway, { projectSearch: true })
+      const setup = await setupBotsM2TeamForGolden(initialWrapped, gateway)
       currentSession = setup.session
 
       const outcome = await runBotsM3ParityFlow(currentSession, gateway)

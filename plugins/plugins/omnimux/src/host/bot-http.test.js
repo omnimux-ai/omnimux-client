@@ -9,7 +9,7 @@ const HOST = '127.0.0.1:23567'
 const ORIGIN = `http://${HOST}`
 const OWNER = { principal: { kind: 'owner' } }
 
-function setup({ getSessionQuery, getProjectSearchServices, ownedSessionIds = [], handleHttpRequest } = {}) {
+function setup({ getProjectSearchServices, ownedSessionIds = [], handleHttpRequest } = {}) {
   const routes = new Map()
   let unavailable = false
   const requests = []
@@ -30,7 +30,7 @@ function setup({ getSessionQuery, getProjectSearchServices, ownedSessionIds = []
       return { sessionId: 'session-new' }
     },
     ...(handleHttpRequest ? { handleHttpRequest } : {}),
-  }, undefined, getProjectSearchServices ?? (() => ({ sessionQuery: getSessionQuery?.() })))
+  }, undefined, getProjectSearchServices)
   const route = routes.get('exact:/omnimux/bots')
   const prefixRoute = routes.get('prefix:/omnimux/bots')
   async function request({ method = 'GET', url = '/omnimux/bots', targetRoute = route, headers, chunks = [], peer = OWNER, missingPeer = false, onResponse } = {}) {
@@ -93,7 +93,40 @@ test('Bot mutations reject cross origins and enforce byte caps before calling th
 })
 
 function searchHit(sessionId, snippet, { cwd = '/project', type = 'user/message', surface = 'current' } = {}) {
-  return { header: { id: sessionId, cwd }, bestMatch: { sessionId, snippet, type, surface } }
+  const field = type === 'user/message' ? 'prompt' : type === 'assistant/message' ? 'response' : 'tool'
+  return {
+    header: { id: sessionId, ...(cwd === null ? {} : { cwd }) },
+    sessionId, match: { field, seq: 3, time: 10, snippet, highlights: [] }, type, surface,
+  }
+}
+
+async function* streamProjectHits(hits, { includeSessionIds, fields, limit }) {
+  const allowed = new Set(includeSessionIds)
+  const visible = hits.filter(({ sessionId, match }) => allowed.has(sessionId) && fields.includes(match.field))
+  yield { type: 'matches', items: visible.slice(0, limit) }
+  yield { type: 'done', complete: true, hasMore: visible.length > limit }
+}
+
+function projectSearchServices(hits, { listed = hits, stream = input => streamProjectHits(hits, input) } = {}) {
+  const events = new Map(hits.map(hit => [hit.sessionId, hit]))
+  return {
+    sessionQuery: {
+      async listSessions() { return listed },
+      async traceEvent({ sessionId, seq }) {
+        const { type, surface, match } = events.get(sessionId)
+        assert.equal(seq, match.seq)
+        return { target: { sessionId, seq, time: match.time, type, surface } }
+      },
+    },
+    sessionSearch: {
+      capabilities() { return { enabled: true, maxLimit: 100 } },
+      stream,
+      async searchSession({ sessionId }) {
+        return { sessionId, items: [events.get(sessionId).match], hasMore: false, complete: true }
+      },
+    },
+    workspaceRegistry: { archivedSessionIds: [] },
+  }
 }
 
 test('Project search excludes Host Bot ownership before the pinned 20-result cap', async () => {
@@ -110,18 +143,11 @@ test('Project search excludes Host Bot ownership before the pinned 20-result cap
   const calls = []
   const qa = setup({
     ownedSessionIds,
-    getSessionQuery: () => ({
-      async listSessions() {
-        return hits.filter(hit => hit.header.id !== 'unlisted').map(({ header }) => ({
-          header: header.cwd === null ? { id: header.id } : header,
-          live: true, persisted: true,
-        }))
-      },
-      async searchSessions(input) {
+    getProjectSearchServices: () => projectSearchServices(hits, {
+      listed: hits.filter(hit => hit.header.id !== 'unlisted'),
+      stream(input) {
         calls.push(input)
-        const visible = hits.filter(hit => (!input.sessionFilters || input.sessionFilters[0].values.includes(hit.header.id))
-          && input.eventFilters.every(filter => filter.values.includes(hit.bestMatch[filter.kind])))
-        return { items: visible.slice(0, input.limit), ...(visible.length > input.limit ? { nextCursor: 'page2' } : {}) }
+        return streamProjectHits(hits, input)
       },
     }),
   })
@@ -136,8 +162,8 @@ test('Project search excludes Host Bot ownership before the pinned 20-result cap
   })
   assert.deepEqual(calls, [{
     query: 'marker', limit: 21,
-    sessionFilters: [{ kind: 'id', values: ['shadowed', 'tool', 'project-b', 'project-a'] }],
-    eventFilters: [{ kind: 'type', values: ['user/message', 'assistant/message'] }, { kind: 'surface', values: ['current'] }],
+    includeSessionIds: ['shadowed', 'tool', 'project-b', 'project-a'],
+    fields: ['prompt', 'response'], requireCwd: true,
   }])
   assert.deepEqual(qa.requests, [])
 })
@@ -149,16 +175,7 @@ test('the sidebar pages past 720 IDs without lifting the HTTP byte threshold', a
   const records = ids.map(id => searchHit(id, 'marker'))
   const qa = setup({
     ownedSessionIds,
-    getProjectSearchServices: () => ({
-      sessionQuery: {
-        async listSessions() { return records },
-        async searchSessions({ sessionFilters, limit }) {
-          const [{ values }] = sessionFilters
-          return { items: values.slice(0, limit).map(id => searchHit(id, 'marker')) }
-        },
-      },
-      workspaceRegistry: { archivedSessionIds: [] },
-    }),
+    getProjectSearchServices: () => projectSearchServices(records),
   })
   const rawPayload = { action: 'searchProjects', request: { query: 'marker', seen: ids.slice(0, 720), expanded: true } }
   assert.ok(Buffer.byteLength(JSON.stringify(rawPayload)) > 32 * 1024)
@@ -195,20 +212,18 @@ test('the sidebar pages past 720 IDs without lifting the HTTP byte threshold', a
 
 test('a failed provider page publishes neither its partial hits nor a new cursor and can be retried', async () => {
   const ids = Array.from({ length: 105 }, (_, index) => `project-${index}`)
+  const hits = ids.map(id => searchHit(id, 'marker'))
   let fail = false
   const qa = setup({
-    getProjectSearchServices: () => ({
-      sessionQuery: {
-        async listSessions() { return ids.map(id => searchHit(id, 'marker')) },
-        async searchSessions({ sessionFilters, limit, cursor }) {
-          const [{ values }] = sessionFilters
-          const items = values.slice(0, limit).map(id => searchHit(id, 'marker'))
-          if (!fail) return { items }
-          if (cursor !== undefined) throw new Error('Synthetic provider failure after delivering a partial page')
-          return { items: items.slice(0, 10), nextCursor: 'next-provider-page' }
-        },
+    getProjectSearchServices: () => projectSearchServices(hits, {
+      async *stream(input) {
+        if (!fail) {
+          yield* streamProjectHits(hits, input)
+          return
+        }
+        yield { type: 'matches', items: hits.slice(20, 30) }
+        throw new Error('Synthetic provider failure after delivering a partial page')
       },
-      workspaceRegistry: { archivedSessionIds: [] },
     }),
   })
   const first = await qa.search(undefined, {}, { request: { query: 'marker' } })
@@ -230,16 +245,7 @@ test('Project page references stay within the admitted Peer, query, and archive 
   const qa = setup({
     getProjectSearchServices: () => {
       reads += 1
-      return {
-        sessionQuery: {
-          async listSessions() { return ids.map(id => searchHit(id, 'marker')) },
-          async searchSessions({ sessionFilters, limit }) {
-            const [{ values }] = sessionFilters
-            return { items: values.slice(0, limit).map(id => searchHit(id, 'marker')) }
-          },
-        },
-        workspaceRegistry: { archivedSessionIds: [] },
-      }
+      return projectSearchServices(ids.map(id => searchHit(id, 'marker')))
     },
   })
   function page(request, requestOptions = {}) {
@@ -296,7 +302,7 @@ test('the sidebar reuses the current page reference during an indexing refresh',
 
 test('Project search requires a same-origin owner peer and validates the native query bound', async () => {
   let reads = 0
-  const qa = setup({ getSessionQuery: () => { reads += 1 } })
+  const qa = setup({ getProjectSearchServices: () => { reads += 1 } })
   assert.equal((await qa.search('marker', { missingPeer: true })).status, 503)
   assert.equal((await qa.search('marker', { peer: { principal: { kind: 'readonly' } } })).status, 403)
   assert.equal((await qa.search('marker', { headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
@@ -315,14 +321,15 @@ test('Project search forwards HTTP disconnect and owner revocation to the native
     const hit = searchHit('project', 'marker')
     let confirmedAbort = false
     let disconnect
-    const qa = setup({ getSessionQuery: () => ({
-      async listSessions() { return [hit] },
-      searchSessions(_input, { signal }) {
-        return new Promise(resolve => {
-          signal.addEventListener('abort', () => { confirmedAbort = true; resolve({ items: [hit] }) }, { once: true })
+    const qa = setup({ getProjectSearchServices: () => projectSearchServices([hit], {
+      async *stream(_input, { signal }) {
+        await new Promise(resolve => {
+          signal.addEventListener('abort', () => { confirmedAbort = true; resolve() }, { once: true })
           if (abortPeer) owner.abort()
           else disconnect()
         })
+        yield { type: 'matches', items: [hit] }
+        yield { type: 'done', complete: true, hasMore: false }
       },
     }) })
     const response = await qa.search('marker', {

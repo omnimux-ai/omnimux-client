@@ -133,6 +133,30 @@ export async function waitForSignal(signal, run, disposeLate) {
   }
 }
 
+export class WorkspaceProvisionInvalidated extends BotError {
+  constructor(options) {
+    super('workspace-not-found', 'The selected workspace directory changed. Select it again.', options)
+  }
+}
+
+async function abandonNewWorkspaceSession(ctx, registry, session) {
+  const agents = serviceOf(ctx, 'agents')
+  const sessions = serviceOf(ctx, 'sessions')
+  const isUnclaimed = () => {
+    const agent = agents?.get(session.id)
+    if (sessions?.get(session.id) !== session || agent?.session !== session || agent.status !== 'idle') return false
+    const boundary = agents.turnBoundaryOf?.(session)
+    return boundary?.lastTurn === 0 && boundary.openTurnStartSeq === null &&
+      !agent.inbox.nextTurn.length && !agent.inbox.nextStep.length &&
+      !registry.pinnedSessionIds?.includes(session.id) &&
+      !registry.list().some(workspace => workspace.sessionIds?.includes(session.id))
+  }
+
+  if (!isUnclaimed()) return
+  await cancelNativeSession(ctx, session.id)
+  if (isUnclaimed()) await registry.archiveSession?.(session.id)
+}
+
 export async function provisionSession(ctx, { sessionId, workspaceId, expectedWorkspaceDirectory, cwd: explicitCwd, title, agentPreset, allowSeeded = false }, signal) {
   if (!nonEmptySessionId(sessionId)) {
     throw new BotError('unavailable', 'The native Bot session identity could not be verified.')
@@ -157,6 +181,7 @@ export async function provisionSession(ctx, { sessionId, workspaceId, expectedWo
   const controller = serviceOf(ctx, 'sessionController')
   const registry = serviceOf(ctx, 'workspaceRegistry')
   const sessionsSvc = serviceOf(ctx, 'sessions')
+  const workspaceChanged = () => workspaceSelection && !sameWorkspaceDirectory(registry, workspaceId, workspaceSelection)
   let alreadyTitled = false
   // The reservation predates the native write. A cold exact-ID read lets a retry
   // recover a partial create without asking create() to reuse a blank Session.
@@ -166,7 +191,7 @@ export async function provisionSession(ctx, { sessionId, workspaceId, expectedWo
   )
   // Recheck the selected main directory after the cold read. A Workspace
   // entity keeps its identity when its environment resources change.
-  if (workspaceSelection && !sameWorkspaceDirectory(registry, workspaceId, workspaceSelection)) {
+  if (workspaceChanged()) {
     existing?.[Symbol.dispose]()
     throw new BotError('workspace-not-found', 'The selected workspace directory is unavailable.')
   }
@@ -207,8 +232,29 @@ export async function provisionSession(ctx, { sessionId, workspaceId, expectedWo
   if (session.header.cwd !== targetPath) {
     throw new BotError('conflict', 'The Bot session directory could not be verified.')
   }
-  if (!alreadyTitled) await controller.rename({ sessionId, title })
-  await flushNativeSession(ctx, session)
+  async function rejectChangedWorkspace() {
+    // A resumed reservation can already have a different owner. Only clean
+    // up a freshly created, still unclaimed native Session.
+    try {
+      if (!existing) await abandonNewWorkspaceSession(ctx, registry, session)
+    } catch (cause) {
+      throw new WorkspaceProvisionInvalidated({ cause })
+    }
+    throw new WorkspaceProvisionInvalidated()
+  }
+
+  // A valid binding is checked synchronously so callers can immediately commit.
+  const checkWorkspaceBinding = () => workspaceChanged() ? rejectChangedWorkspace() : undefined
+  try {
+    if (!workspaceChanged()) {
+      if (!alreadyTitled) await controller.rename({ sessionId, title })
+      if (!workspaceChanged()) await flushNativeSession(ctx, session)
+    }
+  } finally {
+    const rejection = checkWorkspaceBinding()
+    if (rejection) await rejection
+  }
+  return checkWorkspaceBinding
 }
 
 function hasMatchingAdmission(observed, cutoff, requestIds, text, sourceKinds) {

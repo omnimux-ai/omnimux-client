@@ -397,7 +397,7 @@ export async function setupBotsM5TeamForGolden(
     clearGatewayLogs: true,
     beforeRelaunch: sandbox => {
       enableBundleInProfileManifest(sandbox, 'omnimux-bots')
-      configureFixtureWorkspaceDirectory(sandbox, { projectSearch: true })
+      configureFixtureWorkspaceDirectory(sandbox)
     },
   })
   await session.dismissPreviewNoticeIfPresent()

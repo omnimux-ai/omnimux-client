@@ -67,7 +67,17 @@ The Host guard now requires Alpha.2 at `22f5e5b` instead of RC.5 at `42235f1`. A
 
 - `plugins/plugins/omnimux/src/client/bot-workspace/index.test.js` :: `uses the owner route only for the managed Projects search and passes through native search with no Bots`
 
-The Alpha.2 browser reads a stream. The managed Projects view adapts the existing owner-only SessionQuery to this interface. Its current-message filter excludes replaced history and its original provider budget and ranking tests still apply. The browser uses the native stream when there are no Bot-owned sessions. Paging uses short-lived references scoped to the same peer, search text and archive filter. They only remember which results to omit. The 32 KiB request limit stays in place. Recompute session visibility for each page and check ownership again before returning excerpts.
+- `plugins/plugins/omnimux/src/host/bot-http.test.js` :: `Project search excludes Host Bot ownership before the pinned 20-result cap`
+
+- `plugins/plugins/omnimux/src/host/bot-project-search.test.js` :: `a corpus above the SQLite binding limit still uses a Project allowlist and DSH ranking`
+- `plugins/plugins/omnimux/src/host/bot-project-search.test.js` :: `does not return a snippet from a session that became Bot-owned during search`
+- `plugins/plugins/omnimux/src/host/bot-project-search.test.js` :: `excludes group member sessions (room.sessions & room.segments) listed in ownedSessionIds from project search`
+- `plugins/plugins/omnimux/src/host/bot-project-search.test.js` :: `fails at the native provider work budget if pages cannot finish`
+- `plugins/plugins/omnimux/src/host/bot-project-search.test.js` :: `handles a smaller provider page size and discards hits from a stale cursor generation`
+
+The default index streams ranked matches and accepts a session allowlist. Tests exercise a large allowlist, group ownership and ownership changes during a live stream. A smaller result window now advances by excluding already processed sessions. This replaces the old provider cursor generation test. An interrupted stream cannot publish its partial result. The work budget now includes per-event verification and searches within a session as well as calls for another ranked window.
+
+The Alpha.2 browser reads a stream. When Bots manages Projects, the owner-only route searches the default SessionSearch index for eligible sessions. It verifies each match against the current event surface through SessionQuery without enabling the retired full-text index. The provider ranks candidates. Both the number of candidates checked and the size of a result page are bounded. The browser uses the native stream when there are no Bot-owned sessions. Paging uses short-lived references scoped to the same peer, search text and archive filter. They only remember which results to omit. The 32 KiB request limit stays in place. Recompute session visibility for each page and check ownership again before returning excerpts.
 
 - `scripts/verify-docs-dsh-version.test.mjs` :: `fails when any active public document drifts to a stale DSH version`
 - `scripts/verify-docs-dsh-version.test.mjs` :: `passes against the current repository active public documentation`
@@ -86,7 +96,7 @@ Alpha.2 rejects the retired key and performs [one compaction per pressure check]
 
 ### 群聊验收
 
-群聊验收在现有成员弹窗核对待批准人、在输入区核对批准卡，写入前先核对目标文件不存在。两条跳过记录如被折叠，展开后仍逐人核对。模型按钮用父级蒙版显示图标，保留原始图标引用检查并核验替代图案能解码、可见且可以点击。独立移除蒙版时检查失败，恢复后通过。桌面群聊的委派、逐次批准、会话搜索隔离和重启恢复均在脚本化网关上验证。需要正文检索的测试沿用隔离的内存索引，不改用户选项。
+群聊验收在现有成员弹窗核对待批准人、在输入区核对批准卡，写入前先核对目标文件不存在。两条跳过记录如被折叠，展开后仍逐人核对。模型按钮用父级蒙版显示图标，保留原始图标引用检查并核验替代图案能解码、可见且可以点击。独立移除蒙版时检查失败，恢复后通过。桌面群聊的委派、逐次批准、会话搜索隔离和重启恢复均在脚本化网关上验证。项目正文检索使用官方默认搜索服务。桌面测试不再另行开启旧的内存索引。
 
 ### 扫描范围复核
 
@@ -151,3 +161,28 @@ Gitleaks 8.30.1 对实际 Alpha.2 会话和模型补丁均未报告误报。换�
 - 属性用例：`app/dsh-desktop-next/tests/native-image-drag.spec.ts`
 - 撤回后失败：停用监听时，隔离 Electron 中的跨站图片手势具有 PNG 文件项且默认动作未取消。仅阻止客户端的额外下载无法阻止该行为。
 - 恢复后通过：同一鼠标手势的默认文件拖动被取消，已准备好的桌面处理器仍只触发一次，链接和内部文本保留默认动作。桌面拖出相关 98 项通过。
+
+### 网络共享文件拖出
+
+- 输入范围：正斜线和反斜线共享地址、设备命名空间、解析后指向共享地址的文件。
+- 性质：共享地址不能作为本机绝对路径使用，Windows 必须包含明确的本机盘符。地址和解析结果均须核实。
+- 属性用例：`app/dsh-desktop-next/tests/upstream-family/file-drag-resource.spec.ts`
+- 撤回后失败：在模拟文件系统边界，三类共享地址均发起了本机文件检查，断言 3 项失败。测试没有连接真实共享。
+- 恢复后通过：三类共享地址均在文件检查前被拒绝，重映射到网络地址的请求也没有读取文件内容，相关 23 项通过。
+
+### 默认配置下的项目搜索
+
+- 输入范围：有助手的工作区、普通项目正文、私聊、已替换的消息、归档会话、分页和查询期间归属发生变化的会话。
+- 性质：沿用官方默认全文索引。先排除不属于该次搜索的会话，再用当前消息核验每个片段，返回前复核助手归属。拒绝不属于本次请求的续页信息。
+- 属性用例：`plugins/plugins/omnimux/src/host/bot-http.test.js`
+- 相关验证：`app/dsh-desktop-next/e2e/support/bots-m1-flow.ts`
+- 撤回后失败：恢复默认配置后，旧全文索引关闭，桌面项目检索请求返回 503。临时开启旧索引的测试不能覆盖用户默认安装。
+- 恢复后通过：使用默认服务和真实桌面创建助手后，项目搜索准确找到目标项目会话且未返回助手专有消息。桌面上按区别于标题的正文检索并打开目标会话。真实服务对照确认已替换的消息被排除，新内容可搜到。默认配置下通过 HTTP 分 13 次查完 1,050 个会话，无重复。
+
+### 创建助手期间切换工作目录
+
+- 输入范围：工作区默认目录在创建会话、命名、应用模型设置或提交期间发生变化，重试时已有失效的请求预留。
+- 性质：未完成创建时发现目录变更，拒绝绑定旧目录。失效的请求不可复用。只处理本次新建且仍未被接管的空会话。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/index.test.js`
+- 撤回后失败：分别在等待原生创建、等待模型设置生效时切换目录，缺少对应复核的版本仍返回成功，预期拒绝的断言失败。
+- 恢复后通过：创建期间及应用模型设置后提交前的对照均拒绝绑定，旧请求重试发生冲突，不保留本次临时模型选择。新建且未使用的会话停止并归档，不删除原生日志。
