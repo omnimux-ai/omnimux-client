@@ -3043,6 +3043,51 @@ test('background delegation uses the team directory only for Bots without an ass
   }
 })
 
+test('background tasks recheck private folders when they acquire the state lock', async t => {
+  let competingBind
+  const h = createBindingFixture(t, {
+    async withStateLock(fn) {
+      if (competingBind) {
+        competingBind()
+        competingBind = undefined
+      }
+      return fn()
+    },
+  })
+  competingBind = () => h.updateState(draft => { draft.bots['bot-priv'].workDir = h.altDir })
+  const tool = h.tools.get('omnimux_bot_start_task').def
+  await assert.rejects(tool.execute(
+    { title: 'Separate folder', brief: 'Check the working folder', workdir: h.altDir },
+    { agent: h.agents.get('sess-fg'), callId: 'competing-binding' },
+  ), { code: 'conflict' })
+  assert.equal(h.getState().bots['bot-priv'].workDir, h.altDir)
+  assert.deepEqual(h.getState().bots['bot-1'].tasks, [])
+  assert.deepEqual(h.prompts, [])
+})
+
+test('pending delegation stays on hold when the original directory has become private', async t => {
+  let ready = false
+  const h = createBindingFixture(t, {
+    beforeModel() { if (!ready) throw new Error('Model selection pending') },
+  })
+  const goal = 'Recover only in a verified workspace'
+  const run = startBackgroundDelegation(t, h, goal)
+  assert.match(await run.submission, /needs verification/i)
+  const original = run.work().meta.pendingSessionId
+  const previous = structuredClone(h.getState().bots['bot-1'].tasks)
+  h.botTasks.close()
+  h.updateState(draft => { draft.privateArchives = [{ archivePath: h.teamDir }] })
+  ready = true
+  const restarted = h.newBotTasksService()
+  t.after(() => restarted.close())
+  await restarted.recoverPendingSessionBind(run.work())
+  assert.equal(run.work().sessionId, null)
+  assert.equal(run.work().meta.pendingSessionId, original)
+  assert.equal(run.work().pauseReason, 'session_bind_unknown')
+  assert.deepEqual(h.getState().bots['bot-1'].tasks, previous)
+  assert.equal(h.prompts.some(p => p.sessionId === original), false)
+})
+
 test('background delegation rejects a project moved onto a private or archived folder before native creation', async t => {
   for (const archived of [false, true]) {
     const h = createBindingFixture(t)

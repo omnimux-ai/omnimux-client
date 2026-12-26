@@ -332,7 +332,9 @@ test('Bot creation uses the real workspace environment and rejects a directory c
     { kind: 'dir', path: state.directory },
     { kind: 'dir', path: second },
   ])
-  const bot = await runtime.run(create)
+  await assert.rejects(runtime.run(create), { code: 'conflict' })
+  assert.deepEqual(state.calls, [])
+  const bot = await runtime.run({ ...create, requestId: 'create-after-reselect' })
   assert.equal(state.live.get(bot.sessionId).header.cwd, state.directory)
   assert.deepEqual(workspace.sessionIds, [])
 
@@ -482,6 +484,21 @@ test('a project move preserves ordinary native directory reservations across res
   const privateBot = await restarted.run({ ...request, requestId: 'private-safe', workDir: f.dedicated })
   assert.equal(f.directoryOf(privateBot.sessionId), f.dedicated)
   assert.equal(f.directoryOf(bot.sessionId), f.original)
+})
+
+test('a directory change during reservation invalidates the operation before any native creation', async t => {
+  const { ctx, state, workspace, runtime } = await makeRuntime(t)
+  const replacement = realpathSync(mkdirSync(join(state.dshHome, 'replacement'), { recursive: true }))
+  state.beforeSave = () => {
+    state.beforeSave = undefined
+    ctx.workspaceRegistry.environments.setMainDirectory(workspace.defaultEnvironmentId, replacement)
+  }
+  await assert.rejects(runtime.run(newBot), { code: 'workspace-not-found' })
+  state.expectedNativeDirectory = replacement
+  await assert.rejects(runtime.run(newBot), { code: 'conflict' })
+  assert.deepEqual(state.calls, [])
+  const fresh = await runtime.run({ ...newBot, requestId: 'fresh-directory' })
+  assert.equal(state.live.get(fresh.sessionId).header.cwd, replacement)
 })
 
 test('workspace changes during native creation or flush leave no usable Bot binding', async t => {

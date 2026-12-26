@@ -3,7 +3,7 @@ import { ACTIVE_TASK_STATUSES, foregroundAddress, roomMemberAddress, taskAddress
 import { BOTS_SOURCE_KIND, TASK_FOLLOW_UP_DELIVERY_PREFIX, deliverPrompt, headOf, serviceOf } from './delivery.js'
 import { checkDirectoryOverlap, cleanWorkDir, within } from './folders.js'
 import { canonicalDir } from './scheduler.js'
-import { cancelNativeSession, deliver, provisionSession, workspaceDirectoryOf } from './sessions.js'
+import { cancelNativeSession, deliver, provisionSession, verifySessionDirectory, workspaceDirectoryOf } from './sessions.js'
 import { inferCancelCause, normalizeCancelCause, normalizeTaskSendMode } from '../protocol.js'
 import { BotError, findBot, hash } from './state.js'
 import {
@@ -120,6 +120,10 @@ export function createBotTaskLifecycle({
       if (binding && !currentSessionBind(binding)) {
         throw new BotError('stale', 'The background delegation is no longer awaiting its session.')
       }
+      // Session creation runs outside this lock. Another Bot may have
+      // reserved the directory before this task acquired ownership.
+      const session = serviceOf(ctx, 'sessions')?.get(sessionId)
+      await verifySessionDirectory(state, session?.header.cwd, latestBot.private === true ? latestBot.id : undefined)
       const rejection = checkWorkspaceBinding?.()
       if (rejection) await rejection
       const updatedBot = {

@@ -1,6 +1,6 @@
 import { ACTIVE_TASK_STATUSES, foregroundAddress, pushThreadPart, taskAddress } from '../vendor/threads.js'
 import { BOTS_SOURCE_KIND, headOf } from './delivery.js'
-import { assertSession, flushNativeSession, observe, provisionSession, workspaceDirectoryOf } from './sessions.js'
+import { assertSession, flushNativeSession, observe, provisionSession, verifySessionDirectory, workspaceDirectoryOf } from './sessions.js'
 import { BotError, findBot } from './state.js'
 import {
   BRIEF_KEPT,
@@ -129,6 +129,8 @@ export function createBotTaskHandoff({
         throw new BotError('stale', 'The native background session or its setup changed.')
       }
     }
+    await verifySessionDirectory(getState(), workspaceDir)
+    guard()
     await applyTaskConfig({ ...bot }, sessionId, { guard })
     guard()
     await flushNativeSession(ctx, session)

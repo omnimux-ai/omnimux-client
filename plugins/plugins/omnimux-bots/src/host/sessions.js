@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { isAbsolute } from 'node:path'
 import { serviceOf } from './delivery.js'
 import { checkDirectoryOverlap, isFolder } from './folders.js'
 import { BotError } from './state.js'
@@ -157,6 +158,14 @@ async function abandonNewWorkspaceSession(ctx, registry, session) {
   if (isUnclaimed()) await registry.archiveSession?.(session.id)
 }
 
+/** Revalidate the actual native directory whenever a pending session acquires an owner. */
+export async function verifySessionDirectory({ bots, privateArchives }, dir, privateBotId) {
+  if (typeof dir !== 'string' || !isAbsolute(dir) || dir.includes('\0')) {
+    throw new BotError('unavailable', 'The native Bot working directory could not be verified.')
+  }
+  await checkDirectoryOverlap({ dir, bots, privateArchives, excludeBotId: privateBotId })
+}
+
 export async function provisionSession(ctx, {
   sessionId, getState, privateBotId, workspaceId, expectedWorkspaceDirectory,
   cwd: explicitCwd, title, agentPreset, allowSeeded = false,
@@ -171,7 +180,7 @@ export async function provisionSession(ctx, {
   if (workspaceId !== undefined) {
     workspaceSelection = await waitForSignal(signal, () => resolveWorkspace(ctx, workspaceId))
     if (expectedWorkspaceDirectory !== undefined && workspaceSelection.directory !== expectedWorkspaceDirectory) {
-      throw new BotError('workspace-not-found', 'The selected workspace directory changed. Select it again.')
+      throw new WorkspaceProvisionInvalidated()
     }
     targetPath ??= workspaceSelection.directory
   } else if (targetPath !== undefined) {
@@ -195,8 +204,7 @@ export async function provisionSession(ctx, {
   // Check the effective native directory, including an implicit project or team
   // directory. Those may have changed since the Bot was registered.
   try {
-    const { bots, privateArchives } = getState()
-    await checkDirectoryOverlap({ dir: targetPath, bots, privateArchives, excludeBotId: privateBotId })
+    await verifySessionDirectory(getState(), targetPath, privateBotId)
   } catch (cause) {
     existing?.[Symbol.dispose]()
     throw cause
@@ -205,7 +213,7 @@ export async function provisionSession(ctx, {
   // entity keeps its identity when its environment resources change.
   if (workspaceChanged()) {
     existing?.[Symbol.dispose]()
-    throw new BotError('workspace-not-found', 'The selected workspace directory is unavailable.')
+    throw new WorkspaceProvisionInvalidated()
   }
   if (existing) {
     try {
