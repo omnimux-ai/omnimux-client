@@ -55,3 +55,13 @@
 - 推翻条件：拟人点击在现有发布适配器单测中引发超时/点击失效或触发 `Runtime.enable`；代理批量解析在 `curl`、IPv6 或含 `@` 密码用例失败或泄漏明文密码；新增路由未通过未鉴权/跨站拦截测试。
 - 最小实验：先在独立单测中用固定伪随机种子验证轨迹收敛与安全内边距、用 8 类真实代理格式样本与重复样本验证脱敏解析输出、用并发 `Promise.all` 验证账本与配置写队列零丢写，再经隔离浏览器验证亮/暗主题与窄屏弹窗交互。
 - 原创与许可证声明：本方案涉及的全部 Node.js 与 React 代码均为 OmniMux 原创实现，未复制第三方源码、文案或视觉资产；无需向 `NOTICE` 追加第三方代码复制声明。
+
+## 回归验证
+
+### 格式错误代理行预览密码脱敏与 URI 保真
+
+- 输入范围：含 `@` 字符密码的 URI 与裸串（`http://user:my@secret@badhost:99999`、`user:my@secret@badhost:99999`）、交换式 `host:port@user:pass`、紧凑与带引号空格的 `curl -U` 认证串、中英文键值密码行（`密码：ZhSecret77`、`password: EnSecretPw88`）、回落为错误的混合键值批处理文本，以及带尾斜杠合法 URI `http://user:pw@203.0.113.1:8080/`。
+- 性质：任意非法或混合代理行的脱敏预览及序列化响应均不得包含原始明文密码且 `containsLeakedSecret` 返回 `false`，同时合法 URI 预览保持 `http://user:***@203.0.113.1:8080/` 不被误截断。
+- 属性用例：`plugins/plugins/omnimux-social/src/engine/proxy-parser.test.js`
+- 撤回后失败：将 `proxy-parser.js` 撤回至 `403644b71` 后运行 `node --test plugins/plugins/omnimux-social/src/engine/proxy-parser.test.js`，退出码 1，`AssertionError [ERR_ASSERTION]: Preview leaked "secret" for http://user:my@secret@badhost:99999: http://user:***@secret@badhost:99999`。
+- 恢复后通过：恢复 `proxy-parser.js` 至修复版本 `b68aede39` 后运行同一命令，2/2 全部通过，退出码为 0。
