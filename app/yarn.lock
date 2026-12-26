@@ -2458,10 +2458,10 @@ __metadata:
 
 "@deepseek-ai/dsh-client-ui-file-drag@patch:@deepseek-ai/dsh-client-ui-file-drag@file%3Avendor/dsh-runtime/0.4.0-alpha.2/deepseek-ai-dsh-client-ui-file-drag-0.4.0-alpha.2.tgz#./patches/dsh-client-ui-file-drag@0.4.0-alpha.2.patch::locator=deepseek-harness-desktop%40workspace%3A.":
   version: 0.4.0-alpha.2
-  resolution: "@deepseek-ai/dsh-client-ui-file-drag@patch:@deepseek-ai/dsh-client-ui-file-drag@file%3Avendor/dsh-runtime/0.4.0-alpha.2/deepseek-ai-dsh-client-ui-file-drag-0.4.0-alpha.2.tgz%23vendor/dsh-runtime/0.4.0-alpha.2/deepseek-ai-dsh-client-ui-file-drag-0.4.0-alpha.2.tgz%3A%3Ahash=3916cd&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-client-ui-file-drag@0.4.0-alpha.2.patch::version=0.4.0-alpha.2&hash=0253bc&locator=deepseek-harness-desktop%40workspace%3A."
+  resolution: "@deepseek-ai/dsh-client-ui-file-drag@patch:@deepseek-ai/dsh-client-ui-file-drag@file%3Avendor/dsh-runtime/0.4.0-alpha.2/deepseek-ai-dsh-client-ui-file-drag-0.4.0-alpha.2.tgz%23vendor/dsh-runtime/0.4.0-alpha.2/deepseek-ai-dsh-client-ui-file-drag-0.4.0-alpha.2.tgz%3A%3Ahash=3916cd&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-client-ui-file-drag@0.4.0-alpha.2.patch::version=0.4.0-alpha.2&hash=c7e0eb&locator=deepseek-harness-desktop%40workspace%3A."
   peerDependencies:
     "@deepseek-ai/cordis": ~4.2.2-alpha.4
-  checksum: 10c0/28b9b947d2670178eb975848c0631bcf6275c6fbcf136bd2fd84feb63f23d69e06c64475313776ec1fcfd48cb91ae0c796eaf27fd78ef51e25cacb891fa2de57
+  checksum: 10c0/c92cf262c366b8f34714cd81d086b9e9e580b54770c48c424b44ff7f313a113e2b24a1f0125b9b260804e1c90ea4b3e8f9a595ace8ffe3cd15232a112198654f
   languageName: node
   linkType: hard
 

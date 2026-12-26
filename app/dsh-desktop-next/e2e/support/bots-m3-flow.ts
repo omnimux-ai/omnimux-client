@@ -217,7 +217,7 @@ async function closeGroupDrawerIfOpen(page: Page): Promise<void> {
 }
 
 async function assertIconSpriteHealthy(page: Page, scopeSelector: string): Promise<number> {
-  const report = await page.evaluate((selector) => {
+  const report = await page.evaluate(async (selector) => {
     const sprite = document.querySelector('svg[data-dsh-icon-sprite]')
     if (!sprite) return { ok: false, reason: 'missing svg[data-dsh-icon-sprite]', checked: 0 }
     const symbolIds = new Set(Array.from(sprite.querySelectorAll('symbol[id]')).map(el => el.id))
@@ -233,10 +233,32 @@ async function assertIconSpriteHealthy(page: Page, scopeSelector: string): Promi
         broken.push(`missing-symbol:${href}`)
         continue
       }
-      // A collapsed control can retain its SVG. When the control still has a
-      // layout, the compact composer's intentionally hidden model chevron is
-      // the only glyph allowed to disappear on its own.
+      // The compact composer masks the native model glyph on its parent.
       if (!svg.checkVisibility({ visibilityProperty: true })) {
+        if (id === 'dsw-icon-data-outline-regular' && svg.matches(
+          '[data-composer-card] [data-slot="conversation.input.model"] button[aria-haspopup="menu"] > [class*="triggerIcon"] > svg',
+        ) && getComputedStyle(svg).display === 'none') {
+          const icon = svg.parentElement!
+          const button = icon.closest('button')!
+          const iconRect = icon.getBoundingClientRect()
+          const style = getComputedStyle(icon)
+          const mask = /^url\("(data:image\/svg\+xml[^"]+)"\)$/u.exec(style.maskImage)
+          const hasVisibleMask = mask && icon.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+            && iconRect.width > 0 && iconRect.height > 0 && style.maskSize === 'contain'
+            && style.backgroundColor === style.color && style.backgroundColor !== 'rgba(0, 0, 0, 0)'
+          const hit = document.elementFromPoint(iconRect.left + iconRect.width / 2, iconRect.top + iconRect.height / 2)
+          if (hasVisibleMask && !button.disabled && button.getAttribute('aria-disabled') !== 'true' && button.contains(hit)) {
+            const image = new Image()
+            image.src = mask[1]!
+            if (await image.decode().then(() => true, () => false)) {
+              checked += 1
+              continue
+            }
+          }
+          broken.push(`hidden-model-mask:${href}`)
+          continue
+        }
+        // A collapsed control can retain its SVG in the DOM.
         let hiddenByContainer = false
         for (let ancestor = svg.parentElement; ancestor; ancestor = ancestor.parentElement) {
           const style = getComputedStyle(ancestor)

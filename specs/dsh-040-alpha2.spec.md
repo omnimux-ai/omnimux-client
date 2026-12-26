@@ -84,6 +84,10 @@ The plugin manager now selects a row and presents actions in its detail pane. Te
 
 Alpha.2 rejects the retired key and performs [one compaction per pressure check](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/docs/upgrade-guide/v0.3.0-rc.4/compaction-basic-retain-keys/guide.md). Preserve the original message tail and both existing budgets. Remove only the [retired workflow and Ralph tools](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/docs/upgrade-guide/v0.3.0-rc.3/workflow-ralph-removal/guide.md) and their obsolete configuration. Keep the existing subagent providers and the separate product canvas tools. A rollback restores the RC.5 application, bundled presets and data together.
 
+### 群聊验收
+
+群聊验收在现有成员弹窗核对待批准人、在输入区核对批准卡，写入前先核对目标文件不存在。两条跳过记录如被折叠，展开后仍逐人核对。模型按钮用父级蒙版显示图标，保留原始图标引用检查并核验替代图案能解码、可见且可以点击。独立移除蒙版时检查失败，恢复后通过。桌面群聊的委派、逐次批准、会话搜索隔离和重启恢复均在脚本化网关上验证。需要正文检索的测试沿用隔离的内存索引，不改用户选项。
+
 ### 扫描范围复核
 
 Gitleaks 8.30.1 对实际 Alpha.2 会话和模型补丁均未报告误报。换回旧路径分别命中两次。改变展开式、分隔符、模型路径前缀或换回旧类名也被拦截。插件管理页补丁只有当前路径与原有指纹同时匹配才通过。
@@ -130,4 +134,12 @@ Gitleaks 8.30.1 对实际 Alpha.2 会话和模型补丁均未报告误报。换�
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/chat-index.test.js`
 - 相关验证：`plugins/plugins/omnimux-bots/src/host/memory.test.js`、`app/dsh-desktop-next/e2e/support/bots-m4-flow.ts`
 - 撤回后失败：新版宿主移除了旧的分页别名，桌面空闲记忆检查未发出任何摘要请求，指定偏好未写入。只还原旧版回读时，历史搜索用例也未能找到指定消息。
-- 恢复后通过：实际桌面连接脚本化网关，空闲记忆写入、敏感条目拒绝、上下文检查点、历史搜索和恢复均通过。同一搜索用例在恢复后通过。助手单测 856 项通过。补充取消与缺失信号对照后，相关单测 126 项通过。
+- 恢复后通过：实际桌面连接脚本化网关，空闲记忆写入、敏感条目拒绝、上下文检查点、历史搜索和恢复均通过。同一搜索用例在恢复后通过。补充取消与缺失信号对照后，相关单测 126 项通过，助手全量 857 项通过。
+
+### 只有网址的桌面图片
+
+- 输入范围：无会话文件地址的 HTTP、HTTPS、协议相对、站内绝对、相对、Blob 网址、data 和 file 网址，另对照独立 Blob、经过核验的本机资源和无桌面桥的浏览器。
+- 性质：桌面不下载这些网址，不向文件拖出接口提交字节。独立 Blob、本机授权文件和普通浏览器传输不受影响。
+- 属性用例：`app/dsh-desktop-next/tests/upstream-family/file-drag-renderer.spec.ts`
+- 撤回后失败：原渲染包在 8 类地址上都发起模拟下载，并将响应交给桌面文件接口。
+- 恢复后通过：8 类地址均在下载和桌面调用前被拒绝。桌面拖出相关 8 个测试文件 96 项通过。

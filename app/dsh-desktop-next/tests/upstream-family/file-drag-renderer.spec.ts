@@ -8,7 +8,7 @@ import type { DesktopFileDrag, FileDragHandle } from '@deepseek-ai/dsh-util-file
 const resolveFromWebApp = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh-web-app/package.json'))
 const shippedModule = readFileSync(resolveFromWebApp.resolve('@deepseek-ai/dsh-client-ui-file-drag/client'), 'utf8')
 
-const address = 'dsh-resource://file/session/demo/report.png'
+const address = 'dsh-resource://file/session/demo//workspace/report.png'
 const handle = 'drag-handle' as FileDragHandle
 const urlSource: FileDragSource = { kind: 'url', url: '/resource/preview', resourceAddress: address, name: 'report.png', mediaType: 'image/png' }
 const blobSource: FileDragSource = { kind: 'blob', blob: new Blob(['image'], { type: 'image/png' }), name: 'image.png', mediaType: 'image/png' }
@@ -98,10 +98,32 @@ it('keeps the native bytes path for a standalone Blob', async () => {
   prepared.release()
 })
 
-it('keeps the web transfer when there is no native bridge', async () => {
+it.each([
+  'https://images.example.invalid/report.png',
+  'http://images.example.invalid/report.png',
+  '//images.example.invalid/report.png',
+  '/resource/preview',
+  './report.png',
+  'blob:https://images.example.invalid/generated',
+  'data:image/png;base64,YQ==',
+  'file:///fixture/report.png',
+])('does not fetch or export an unaddressed desktop URL: %s', async (url) => {
+  const desktop = nativeBridge()
+  const { actions, fetchFile } = loadRenderer(desktop)
+  await expect(actions.prepare({ ...urlSource, url, resourceAddress: undefined }, new AbortController().signal))
+    .rejects.toThrow('File preparation unavailable')
+  expect(fetchFile).not.toHaveBeenCalled()
+  expect(desktop.prepare).not.toHaveBeenCalled()
+  expect(desktop.start).not.toHaveBeenCalled()
+})
+
+it.each([
+  urlSource,
+  { ...urlSource, url: 'https://images.example.invalid/report.png', resourceAddress: undefined },
+])('keeps browser transfers for $url when there is no native bridge', async (source) => {
   const { actions, fetchFile } = loadRenderer(undefined)
-  const prepared = await actions.prepare(urlSource, new AbortController().signal)
-  expect(fetchFile).toHaveBeenCalledExactlyOnceWith('/resource/preview', expect.objectContaining({ referrerPolicy: 'no-referrer' }))
+  const prepared = await actions.prepare(source, new AbortController().signal)
+  expect(fetchFile).toHaveBeenCalledExactlyOnceWith(source.url, expect.objectContaining({ referrerPolicy: 'no-referrer' }))
   prepared.release()
 })
 
