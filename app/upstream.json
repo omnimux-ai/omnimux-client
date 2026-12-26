@@ -3,10 +3,10 @@
   "activeChannel": "next",
   "channels": {
     "next": {
-      "commit": "42235f1263a2e7bd2e07617d27f498dcbb77a261",
-      "sourceVersion": "0.3.0-rc.5",
-      "runtimePackageVersion": "0.3.0-rc.5",
-      "runtimeSource": "vendor/dsh-runtime/0.3.0-rc.5/manifest.json",
+      "commit": "22f5e5ba5fe4990824a6d5101e75d752763d9ac0",
+      "sourceVersion": "0.4.0-alpha.2",
+      "runtimePackageVersion": "0.4.0-alpha.2",
+      "runtimeSource": "vendor/dsh-runtime/0.4.0-alpha.2/manifest.json",
       "package": "dsh-desktop-next"
     }
   }
