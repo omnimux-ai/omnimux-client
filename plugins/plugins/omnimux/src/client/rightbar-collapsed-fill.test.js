@@ -7,6 +7,7 @@ import {
   LEFT_COLLAPSED_ATTR,
   FILL_MARK_ATTR,
   computeCollapsedPanelSpan,
+  installCollapsedPanelFill,
   releaseCollapsedPanelFill,
   syncCollapsedPanelFill,
 } from './rightbar-collapsed-fill.js'
@@ -282,6 +283,106 @@ describe('syncCollapsedPanelFill', () => {
           }
         }
       }
+    }
+  })
+
+  it('属性测试：面板收起带 aria-hidden="true"（切回首页或直接折叠全屏）时必须立即释放内联宽度与持锁标记', (t) => {
+    for (const innerWidth of [960, 1280, 1440, 1728, 1920]) {
+      for (const navRailActive of [false, true]) {
+        for (const closedMode of ['push', 'fullscreen']) {
+          const { doc, panel } = makeNativeEnv(t)
+          doc.defaultView.innerWidth = innerWidth
+          if (navRailActive) doc.documentElement.setAttribute('data-omnimux-nav-rail-active', '1')
+          doc.documentElement.setAttribute('data-omnimux-nav-view', 'business')
+
+          // 1. 进入全屏并写入内联铺满几何
+          assert.equal(syncCollapsedPanelFill(doc), true)
+          assert.equal(panel.getAttribute(FILL_MARK_ATTR), '1')
+          assert.equal(panel.style.getPropertyPriority('width'), 'important')
+          assert.equal(panel.style.getPropertyValue('transition'), 'none')
+
+          // 2. 模拟 DSH SidebarRight.tsx 真实收起提交：移除 open、写 aria-hidden="true"、切回 closedMode
+          doc.documentElement.removeAttribute(COLLAPSED_ATTR)
+          doc.documentElement.setAttribute('data-omnimux-nav-view', 'home')
+          panel.removeAttribute('data-sidebar-right-open')
+          panel.setAttribute('aria-hidden', 'true')
+          panel.setAttribute('data-sidebar-right-panel', closedMode)
+
+          assert.equal(syncCollapsedPanelFill(doc), false)
+          assert.equal(panel.style.getPropertyValue('width'), '', `${innerWidth}/${navRailActive}/${closedMode}: 收起后必须清空内联 width`)
+          assert.equal(panel.style.getPropertyValue('transition'), '', `${innerWidth}/${navRailActive}/${closedMode}: 收起后必须清空内联 transition`)
+          assert.equal(panel.hasAttribute(FILL_MARK_ATTR), false, `${innerWidth}/${navRailActive}/${closedMode}: 收起后必须移除持锁标记`)
+
+          // 3. 直接调用 releaseCollapsedPanelFill 也须能回收 aria-hidden="true" 的已打标面板且保持幂等
+          panel.setAttribute(FILL_MARK_ATTR, '1')
+          panel.style.setProperty('width', `${innerWidth}px`, 'important')
+          panel.style.setProperty('transition', 'none', 'important')
+          assert.equal(releaseCollapsedPanelFill(doc), true)
+          assert.equal(panel.style.getPropertyValue('width'), '')
+          assert.equal(panel.hasAttribute(FILL_MARK_ATTR), false)
+          assert.equal(releaseCollapsedPanelFill(doc), false)
+        }
+      }
+    }
+  })
+
+  it('installCollapsedPanelFill 观察者收到 aria-hidden="true" 收起提交后自动释放内联宽度', async (t) => {
+    const { doc, panel } = makeNativeEnv(t)
+    const cleanup = installCollapsedPanelFill(doc)
+    t.after(cleanup)
+
+    assert.equal(panel.getAttribute(FILL_MARK_ATTR), '1')
+    assert.ok(panel.style.getPropertyValue('width').endsWith('px'))
+
+    doc.documentElement.removeAttribute(COLLAPSED_ATTR)
+    panel.removeAttribute('data-sidebar-right-open')
+    panel.setAttribute('aria-hidden', 'true')
+    panel.setAttribute('data-sidebar-right-panel', 'push')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    assert.equal(panel.style.getPropertyValue('width'), '')
+    assert.equal(panel.style.getPropertyValue('transition'), '')
+    assert.equal(panel.hasAttribute(FILL_MARK_ATTR), false)
+  })
+
+  it('多会话切换：会话 A 在全屏持锁后被 hidden 隐藏时，切到会话 B（收起或全屏）必须释放会话 A 的内联宽度', (t) => {
+    for (const sessionBState of ['closed', 'fullscreen']) {
+      const { doc, frame, panel: initialPanel } = makeNativeEnv(t, '280px minmax(0px, 1fr) 551px')
+      initialPanel.remove()
+      doc.defaultView.innerWidth = 1728
+      frame.insertAdjacentHTML('beforeend', `
+        <div data-sidebar-right-session="session-a">
+          <div id="panel-a" data-sidebar-right-panel="fullscreen" data-sidebar-right-open></div>
+        </div>
+        <div data-sidebar-right-session="session-b" hidden>
+          <div id="panel-b" data-sidebar-right-panel="${sessionBState === 'fullscreen' ? 'fullscreen' : 'push'}"${sessionBState === 'fullscreen' ? ' data-sidebar-right-open' : ' aria-hidden="true"'}></div>
+        </div>
+      `)
+      const sessionA = doc.querySelector('[data-sidebar-right-session="session-a"]')
+      const sessionB = doc.querySelector('[data-sidebar-right-session="session-b"]')
+      const panelA = doc.getElementById('panel-a')
+      const panelB = doc.getElementById('panel-b')
+
+      assert.equal(syncCollapsedPanelFill(doc), true)
+      assert.equal(panelA.getAttribute(FILL_MARK_ATTR), '1')
+      assert.equal(panelA.style.getPropertyValue('width'), '1448px')
+
+      // 切换至会话 B：会话 A 包装置 hidden，会话 B 移除 hidden
+      sessionA.setAttribute('hidden', '')
+      sessionB.removeAttribute('hidden')
+      if (sessionBState === 'closed') {
+        doc.documentElement.removeAttribute(COLLAPSED_ATTR)
+        assert.equal(syncCollapsedPanelFill(doc), false)
+        assert.equal(panelB.hasAttribute(FILL_MARK_ATTR), false)
+      } else {
+        assert.equal(syncCollapsedPanelFill(doc), true)
+        assert.equal(panelB.getAttribute(FILL_MARK_ATTR), '1')
+        assert.equal(panelB.style.getPropertyValue('width'), '1448px')
+      }
+
+      assert.equal(panelA.style.getPropertyValue('width'), '', `${sessionBState}: 后台会话 A 必须释放内联 width`)
+      assert.equal(panelA.style.getPropertyValue('transition'), '', `${sessionBState}: 后台会话 A 必须释放内联 transition`)
+      assert.equal(panelA.hasAttribute(FILL_MARK_ATTR), false, `${sessionBState}: 后台会话 A 必须移除持锁标记`)
     }
   })
 })
