@@ -266,6 +266,7 @@ export function PublishComposer({
   onCancel,
   onSaveDraft,
   onPublishNow,
+  onSchedulePublish,
   canSubmit = false,
   busyKey = null,
   t,
@@ -337,6 +338,23 @@ export function PublishComposer({
   const tagsList = Array.isArray(activeDraft.tags) ? activeDraft.tags : []
   const mediaList = Array.isArray(activeDraft.mediaItems) ? activeDraft.mediaItems : []
   const headless = activeDraft.headless !== false
+  const scheduleEnabled = Boolean(batchDraft?.scheduleEnabled)
+  const scheduledAt = String(batchDraft?.scheduledAt || '')
+  const staggerMinutes = Number.isFinite(Number(batchDraft?.staggerMinutes)) ? Number(batchDraft.staggerMinutes) : 15
+  const jitterMinutes = Number.isFinite(Number(batchDraft?.jitterMinutes)) ? Number(batchDraft.jitterMinutes) : 5
+  const schedulePreviewItems = useMemo(() => {
+    if (!scheduleEnabled || !scheduledAt) return []
+    const baseMs = Date.parse(scheduledAt)
+    if (!Number.isFinite(baseMs)) return []
+    return selectedAccounts.slice(0, 6).map((acc, idx) => {
+      const slotMs = baseMs + idx * Math.max(0, Math.min(240, staggerMinutes)) * 60_000
+      const dt = new Date(slotMs)
+      const label = `${String(dt.getMonth() + 1).padStart(2, '0')}/${String(dt.getDate()).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`
+      const maxLabel = jitterMinutes > 0 ? `+0~${jitterMinutes}m` : ''
+      return { id: acc.id, handle: resolveAccountDisplayName(acc, t), label, maxLabel }
+    })
+  }, [scheduleEnabled, scheduledAt, staggerMinutes, jitterMinutes, selectedAccounts, t])
+  const isScheduleInputValid = !scheduleEnabled || Boolean(scheduledAt && Number.isFinite(Date.parse(scheduledAt)))
 
   const titleCountText = titleMax
     ? `${titleText.length} / ${titleMax}`
@@ -1525,7 +1543,86 @@ export function PublishComposer({
                 </Button>
               </div>
             </div>
+
+            <div className="omnimux-social-field-group">
+              <span className="omnimux-social-field-label">{t('pubScheduleModeLabel')}</span>
+              <div className="omnimux-social-seg-group" role="group" aria-label={t('pubScheduleModeLabel')}>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  staticScale
+                  className="omnimux-social-seg-btn"
+                  data-schedule-mode="now"
+                  data-active={!scheduleEnabled ? 'true' : 'false'}
+                  aria-pressed={!scheduleEnabled}
+                  onClick={() => onUpdateActiveDraft({ scheduleEnabled: false }, 'batch')}
+                >
+                  {t('pubScheduleNow')}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  staticScale
+                  className="omnimux-social-seg-btn"
+                  data-schedule-mode="scheduled"
+                  data-active={scheduleEnabled ? 'true' : 'false'}
+                  aria-pressed={scheduleEnabled}
+                  onClick={() => {
+                    let fallbackDt = scheduledAt
+                    if (!fallbackDt) {
+                      const d = new Date(Date.now() + 30 * 60_000)
+                      const pad = (n) => String(n).padStart(2, '0')
+                      fallbackDt = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+                    }
+                    onUpdateActiveDraft({ scheduleEnabled: true, scheduledAt: fallbackDt }, 'batch')
+                  }}
+                >
+                  {t('pubScheduleLater')}
+                </Button>
+              </div>
+            </div>
           </div>
+
+          {scheduleEnabled && (
+            <div className="omnimux-social-sched-panel" data-schedule-panel="true">
+              <div className="omnimux-social-sched-grid">
+                <InputField
+                  label={t('pubScheduleStartLabel')}
+                  type="datetime-local"
+                  value={scheduledAt}
+                  onChange={(e) => onUpdateActiveDraft({ scheduledAt: e.target.value }, 'batch')}
+                />
+                <InputField
+                  label={t('pubScheduleStaggerLabel')}
+                  type="number"
+                  min={0}
+                  max={240}
+                  value={String(staggerMinutes)}
+                  onChange={(e) => onUpdateActiveDraft({ staggerMinutes: Math.max(0, Math.min(240, Number(e.target.value) || 0)) }, 'batch')}
+                />
+                <InputField
+                  label={t('pubScheduleJitterLabel')}
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={String(jitterMinutes)}
+                  onChange={(e) => onUpdateActiveDraft({ jitterMinutes: Math.max(0, Math.min(60, Number(e.target.value) || 0)) }, 'batch')}
+                />
+              </div>
+              {schedulePreviewItems.length > 0 && (
+                <div className="omnimux-social-sched-preview" data-schedule-preview="true">
+                  {schedulePreviewItems.map((item) => (
+                    <div key={item.id} className="omnimux-social-sched-preview-row">
+                      <span>{item.handle}</span>
+                      <span className="omnimux-social-muted-tag">
+                        {`${item.label}${item.maxLabel ? ` (${item.maxLabel})` : ''}`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Sticky Bottom Footer */}
           <div className="omnimux-social-pub-footer">
@@ -1545,10 +1642,13 @@ export function PublishComposer({
               <Button
                 variant="primary"
                 loading={isPublishingNow}
-                disabled={!canSubmit || isSavingDraft}
-                onClick={onPublishNow}
+                disabled={!canSubmit || isSavingDraft || !isScheduleInputValid}
+                data-publish-primary-cta={scheduleEnabled ? 'schedule' : 'now'}
+                onClick={() => (scheduleEnabled && typeof onSchedulePublish === 'function' ? onSchedulePublish() : onPublishNow?.())}
               >
-                {publishAction === 'platform_draft' ? t('pubActionPlatformDraft') : t('pubNowBtn')}
+                {scheduleEnabled
+                  ? t('pubScheduleSubmitBtn')
+                  : (publishAction === 'platform_draft' ? t('pubActionPlatformDraft') : t('pubNowBtn'))}
               </Button>
             </div>
           </div>

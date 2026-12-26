@@ -55,6 +55,9 @@ test('orchestrator-runtime pure helpers classify retryability, login validity, t
     needsHumanAuth: 0,
     published: 1,
     savedToPlatformDraft: 1,
+    scheduled: 0,
+    pausedSchedule: 0,
+    missed: 0,
   })
 
   const adapter = { studioUrl: 'https://studio.example.com' }

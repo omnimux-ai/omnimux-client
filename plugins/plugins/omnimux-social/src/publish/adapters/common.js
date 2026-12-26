@@ -102,6 +102,31 @@ export async function captureDebugShot(driver, cdp, profileId, tag) {
 }
 
 /**
+ * Best-effort JPEG evidence capture from an active CDP page session before teardown.
+ * Returns a raw Buffer on success or null on timeout/unsupported session.
+ */
+export async function captureEvidenceBytes(cdp, { quality = 72, timeoutMs = 4_000 } = {}) {
+  if (!cdp || typeof cdp.call !== 'function') return null
+  const clampedQ = Math.max(30, Math.min(90, Math.round(Number(quality) || 72)))
+  let timer = null
+  try {
+    const res = await Promise.race([
+      cdp.call('Page.captureScreenshot', { format: 'jpeg', quality: clampedQ }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('evidence capture timeout')), Math.max(250, timeoutMs))
+      }),
+    ])
+    const data = res && typeof res.data === 'string' ? res.data : ''
+    if (!data) return null
+    return Buffer.from(data, 'base64')
+  } catch {
+    return null
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+/**
  * Search across all frames in isolated world for the first visible button-like element matching `patternSource`.
  */
 export async function findVisibleElementInFrames(cdp, {
