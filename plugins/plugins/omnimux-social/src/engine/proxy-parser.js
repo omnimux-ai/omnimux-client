@@ -292,6 +292,13 @@ function maskCredentialSegment(segment) {
   return maskCredentialPair(s)
 }
 
+function maskQuerySecrets(str) {
+  return String(str ?? '').replace(
+    /([?&](?:api[_-]?key|token|access_token|refresh_token|secret|password|passwd|auth|key)=)([^&#\s]+)/gi,
+    '$1[REDACTED]',
+  )
+}
+
 function maskEndpointTokenPreview(rawToken) {
   let rest = String(rawToken ?? '').trim()
   while (
@@ -302,11 +309,27 @@ function maskEndpointTokenPreview(rawToken) {
   }
   if (!rest) return ''
   const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(rest)
+  if (!hasScheme) {
+    const swapped = /^((?:\[[^\]]+\]|[^:\s/@]+):\d{1,5})@(.*)$/.exec(rest)
+    if (swapped && swapped[2].includes(':')) {
+      return `${swapped[1]}@${maskCredentialPair(swapped[2])}`
+    }
+  }
+  const firstAt = rest.indexOf('@')
   const lastAt = rest.lastIndexOf('@')
+  if (
+    hasScheme &&
+    firstAt >= 0 &&
+    lastAt > firstAt &&
+    /\s/.test(rest.slice(firstAt, lastAt)) &&
+    /^(?:\[[^\]]+\]|[^:\s/@]+):\d{1,5}(?:[/?#]\S*)?(?=\s)/.test(rest.slice(firstAt + 1))
+  ) {
+    return rest.split(/\s+/).map((part) => maskEndpointTokenPreview(part)).join(' ')
+  }
   if (lastAt >= 0) {
     const left = rest.slice(0, lastAt)
     const right = rest.slice(lastAt + 1)
-    if (!hasScheme && /^(?:\[[^\]]+\]|[^:\s/@]+):\d{1,5}$/.test(left) && right.includes(':')) {
+    if (!hasScheme && !left.includes(':') && right.includes(':')) {
       return `${left}@${maskCredentialPair(right)}`
     }
     return `${maskCredentialSegment(left)}@${right}`
@@ -316,14 +339,18 @@ function maskEndpointTokenPreview(rawToken) {
     if (v6) return `${v6[1]}:***`
     const v4 = /^([^:\s/@]+:\d{1,5}:[^:]+):(.*)$/.exec(rest)
     if (v4) return `${v4[1]}:***`
+    const fallback4 = /^([^:\s/@]+:[^:\s/@]+:[^:\s/@]+):(.*)$/.exec(rest)
+    if (fallback4) return `${fallback4[1]}:***`
   }
   return rest
 }
 
 const PREVIEW_KV_SECRET_KEY_RE = /(?:password|passwd|pass|pwd|pw|secret|token|auth|key|密码|口令|密钥)/i
+const PREVIEW_KV_KEY_SHAPE_RE = /^[A-Za-z_\u4e00-\u9fff -]{1,24}$/
+const PREVIEW_PROTOCOL_KEY_RE = /^(?:https?|socks5h?|socks4a?|socks)$/i
 const PREVIEW_HEADER_SECRET_RE = /(?:authorization|cookie|token|secret|key)/i
 const PREVIEW_LEAKED_URI_RE = /[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:(?!\*\*\*@)[^/\s@]+@/i
-const PREVIEW_LEAKED_KV_RE = /(?:password|passwd|pass|pwd|pw|secret|token|authorization|密码|口令)\s*[:=：]\s*(?!\[REDACTED\])\S+/i
+const PREVIEW_LEAKED_KV_RE = /(?:password|passwd|pass|pwd|pw|secret|token|authorization|api[_-]?key|rotate_url|client_secret|profile_key|cookie_key|private_key|密码|口令)\s*[:=：]\s*(?!\[REDACTED\])\S+/i
 const PREVIEW_LEAKED_BEARER_RE = /Bearer\s+(?!\[REDACTED\])\S+/i
 
 /**
@@ -344,24 +371,25 @@ export function buildMaskedProxyPreview(rawOrProxy) {
 
   let masked = ''
   const kvMatch = /^([^:=：]{1,32}?)\s*([:=：])\s*(.+)$/.exec(text)
-  if (kvMatch && PREVIEW_KV_SECRET_KEY_RE.test(kvMatch[1].trim())) {
-    const key = kvMatch[1].trim()
-    const sep = kvMatch[2]
-    masked = `${key}${sep}${sep === '：' ? '' : ' '}[REDACTED]`
-  } else if (isCurlLine(text)) {
+  if (isCurlLine(text)) {
     const tokens = tokenizeShellWords(text)
     const out = []
     for (let i = 0; i < tokens.length; i += 1) {
       const tok = tokens[i]
+      const combinedUserFlag = /^(-[a-zA-Z]*[Uu])(.+)$/.exec(tok)
       if ((tok === '-U' || tok === '--proxy-user' || tok === '-u' || tok === '--user') && i + 1 < tokens.length) {
         out.push(tok, maskCredentialPair(tokens[i + 1]))
         i += 1
       } else if (tok.startsWith('--proxy-user=')) {
         out.push(`--proxy-user=${maskCredentialPair(tok.slice('--proxy-user='.length))}`)
+      } else if (tok.startsWith('--proxy-user:')) {
+        out.push(`--proxy-user:${maskCredentialPair(tok.slice('--proxy-user:'.length))}`)
       } else if (tok.startsWith('--user=')) {
         out.push(`--user=${maskCredentialPair(tok.slice('--user='.length))}`)
-      } else if ((tok.startsWith('-U') || tok.startsWith('-u')) && tok.length > 2) {
-        out.push(`${tok.slice(0, 2)}${maskCredentialPair(tok.slice(2))}`)
+      } else if (tok.startsWith('--user:')) {
+        out.push(`--user:${maskCredentialPair(tok.slice('--user:'.length))}`)
+      } else if (combinedUserFlag) {
+        out.push(`${combinedUserFlag[1]}${maskCredentialPair(combinedUserFlag[2])}`)
       } else if ((tok === '-x' || tok === '--proxy') && i + 1 < tokens.length) {
         out.push(tok, maskEndpointTokenPreview(tokens[i + 1]))
         i += 1
@@ -386,15 +414,30 @@ export function buildMaskedProxyPreview(rawOrProxy) {
         } else {
           out.push(tok)
         }
-      } else if (tok.includes('://') || tok.includes('@')) {
-        out.push(maskEndpointTokenPreview(tok))
       } else {
-        out.push(tok)
+        out.push(maskQuerySecrets(tok.includes('://') || tok.includes('@') ? maskEndpointTokenPreview(tok) : tok))
       }
     }
     masked = out.join(' ')
+  } else if (kvMatch) {
+    const key = kvMatch[1].trim()
+    const sep = kvMatch[2]
+    const val = kvMatch[3]
+    const hasSchemePrefix = /^[a-z][a-z0-9+.-]*:\/\//i.test(text)
+    const validKeyShape = PREVIEW_KV_KEY_SHAPE_RE.test(key) && !hasSchemePrefix
+    if (validKeyShape && PREVIEW_KV_SECRET_KEY_RE.test(key)) {
+      masked = `${key}${sep}${sep === '：' ? '' : ' '}[REDACTED]`
+    } else if (
+      validKeyShape &&
+      !PREVIEW_PROTOCOL_KEY_RE.test(key) &&
+      (sep !== ':' || /^[^:=：]+\s*:\s+/.test(text))
+    ) {
+      masked = `${key}${sep}${sep === '：' ? '' : ' '}${maskQuerySecrets(maskEndpointTokenPreview(val))}`
+    } else {
+      masked = maskQuerySecrets(maskEndpointTokenPreview(text))
+    }
   } else {
-    masked = maskEndpointTokenPreview(text)
+    masked = maskQuerySecrets(maskEndpointTokenPreview(text))
   }
 
   if (

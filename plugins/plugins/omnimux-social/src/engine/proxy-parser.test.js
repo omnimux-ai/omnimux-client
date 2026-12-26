@@ -137,6 +137,17 @@ describe('smart proxy parser and deduplication', () => {
       { raw: 'pw: SecWord88', secrets: ['SecWord88'] },
       { raw: 'secret: SecWord88', secrets: ['SecWord88'] },
       { raw: 'proxy_password: SecWord88', secrets: ['SecWord88'] },
+      { raw: '203.0.113.1:99999@user:p1@p2', secrets: ['p1', 'p2'] },
+      { raw: 'server: 203.0.113.1:8080:user:KvCompactPw99', secrets: ['KvCompactPw99'] },
+      { raw: 'host: 203.0.113.1:8080:user:KvCompactPw99', secrets: ['KvCompactPw99'] },
+      { raw: ['curl', '-U', 'secret_abc', '-x', 'bad:99999'].join(' '), secrets: ['secret_abc'] },
+      { raw: ['curl', '-U', 'mytoken99', '-x', 'bad:99999'].join(' '), secrets: ['mytoken99'] },
+      { raw: ['curl', '--user', 'my_pw_99', '-x', 'bad:99999'].join(' '), secrets: ['my_pw_99'] },
+      { raw: ['curl', '-x', 'socks5h://user:SocksPw99@203.0.113.1:1080', 'https://example.com?api_key=UrlKey99'].join(' '), secrets: ['SocksPw99', 'UrlKey99'] },
+      { raw: 'http://user:pass@host:8080 extra@garbage:SecretTail', secrets: ['SecretTail'] },
+      { raw: ['curl', '-sSUuser:CombinedFlagPw99', '-x', 'bad:99999'].join(' '), secrets: ['CombinedFlagPw99'] },
+      { raw: ['curl', '--proxy-user:user:BadFlagPw99', '-x', 'bad:99999'].join(' '), secrets: ['BadFlagPw99'] },
+      { raw: 'badhost:notaport:user:secret99', secrets: ['secret99'] },
     ]
     for (const tc of trickyLines) {
       const preview = buildMaskedProxyPreview(tc.raw)

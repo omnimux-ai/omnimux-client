@@ -115,7 +115,8 @@ describe('store write serialization, config overview completeness, and proxy act
     assert.equal(inserted[0].host, '203.0.113.11')
     assert.equal(JSON.stringify(imported).includes('pw12345'), false)
 
-    // Failing listProxies fails closed when allowDuplicates=false
+    // Failing listProxies fails closed when allowDuplicates=false and logs warning on parse_proxies
+    const warnCalls = []
     const failActions = createRuntimeActions({
       ctx: {
         assertProfileIdsUsableForCaller: async () => {},
@@ -129,12 +130,14 @@ describe('store write serialization, config overview completeness, and proxy act
       getOverview: async () => ({}),
       getDiagnostics: async () => ({}),
       getResidentSessions: () => ({ count: 0, sessions: [] }),
+      logger: { warn: (...args) => warnCalls.push(args) },
     })
     await assert.rejects(() => failActions.manageRuntime({ action: 'import_proxies', text }, { caller: 'ui' }), /ipc down/)
 
     const parsedFallback = await failActions.manageRuntime({ action: 'parse_proxies', text }, { caller: 'ui' })
     assert.equal(parsedFallback.ok, true)
     assert.equal(parsedFallback.existingPoolCheckFailed, true)
+    assert.equal(warnCalls.length, 1)
     assert.equal(JSON.stringify(parsedFallback).includes('pw12345'), false)
   })
 

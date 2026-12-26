@@ -64,4 +64,4 @@
 - 性质：上述被测非法或混合代理行的脱敏预览及序列化响应均不得包含原始明文密码且 `containsLeakedSecret` 返回 `false`，同时合法 URI 预览保持 `http://user:***@203.0.113.1:8080/` 不被误截断。
 - 属性用例：`plugins/plugins/omnimux-social/src/engine/proxy-parser.test.js`
 - 撤回后失败：将 `proxy-parser.js` 撤回至 `403644b71` 后运行 `node --test plugins/plugins/omnimux-social/src/engine/proxy-parser.test.js`，退出码 1，`AssertionError [ERR_ASSERTION]: Preview leaked "secret" for http://user:my@secret@badhost:99999: http://user:***@secret@badhost:99999`。
-- 恢复后通过：使用结构化脱敏实现后运行同一命令（及全量单测），全部通过，退出码为 0。
+- 恢复后通过：使用结构化脱敏实现后运行 `node --test plugins/plugins/omnimux-social/src/engine/proxy-parser.test.js`，2/2 全部通过，退出码为 0。
