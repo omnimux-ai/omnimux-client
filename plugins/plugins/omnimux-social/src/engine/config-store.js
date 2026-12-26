@@ -143,8 +143,8 @@ export function createConfigStore({ configFile, logger }) {
           ? { ...current.orkGenerations, ...patch.orkGenerations }
           : { ...(current.orkGenerations || {}) },
     })
-    cache = next
     await writeAtomic(next)
+    cache = next
     return normalizeConfigDoc(next)
   }
 

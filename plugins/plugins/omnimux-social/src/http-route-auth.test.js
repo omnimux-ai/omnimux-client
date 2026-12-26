@@ -76,5 +76,32 @@ describe('omnimux-social HTTP route Host session auth', () => {
     )
     await routeMissing.handler(crossSiteReq, parseCrossSite, { principal: { kind: 'owner' } })
     assert.equal(parseCrossSite.status, 403)
+
+    // Authenticated same-origin request returns 200 with redacted preview
+    let routeParseOk = null
+    registerSocialRoutes(
+      { register(r) { routeParseOk = r; return () => {} } },
+      {
+        manageRuntime: async () => ({
+          ok: true,
+          items: [{ host: '203.0.113.1', port: 8080, preview: 'http://u:***@203.0.113.1:8080' }],
+          errors: [],
+          duplicates: [],
+          summary: { total: 1, valid: 1, invalid: 0, duplicateInBatch: 0, duplicateExisting: 0 },
+        }),
+      },
+    )
+    const parseOk = mockRes()
+    const okReq = Object.assign(
+      Readable.from([Buffer.from(JSON.stringify({ text: 'http://u:SecretPass@203.0.113.1:8080' }))]),
+      {
+        method: 'POST',
+        url: `${ROUTE_PREFIX}/proxies/parse`,
+        headers: { 'sec-fetch-site': 'same-origin' },
+      },
+    )
+    await routeParseOk.handler(okReq, parseOk, { principal: { kind: 'owner' } })
+    assert.equal(parseOk.status, 200)
+    assert.equal(parseOk.body.includes('SecretPass'), false)
   })
 })

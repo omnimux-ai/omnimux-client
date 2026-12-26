@@ -209,8 +209,13 @@ export function createRuntimeActions({
         if (!rawText.trim()) {
           throw new SocialError('invalid-input', 'At least one proxy line is required')
         }
+        let existingPoolCheckFailed = false
         const existingRes = typeof driver.listProxies === 'function'
-          ? await driver.listProxies().catch(() => ({ proxies: [] }))
+          ? await driver.listProxies().catch((err) => {
+              existingPoolCheckFailed = true
+              logger?.warn?.('omnimux-social: parse_proxies listProxies failed', { error: err instanceof Error ? err.message : String(err) })
+              return { proxies: [] }
+            })
           : { proxies: [] }
         const existingProxies = Array.isArray(existingRes?.proxies) ? existingRes.proxies : []
         const parsed = parseProxyBatch(rawText, {
@@ -219,6 +224,7 @@ export function createRuntimeActions({
         })
         return {
           ok: true,
+          existingPoolCheckFailed,
           items: parsed.items.map((item) => ({
             lineNumber: item.lineNumber,
             sameEndpointWarning: Boolean(item.sameEndpointWarning),
@@ -239,8 +245,8 @@ export function createRuntimeActions({
           throw new SocialError('invalid-input', 'At least one proxy line is required')
         }
         const allowDuplicates = Boolean(params.allowDuplicates)
-        const existingRes = typeof driver.listProxies === 'function'
-          ? await driver.listProxies().catch(() => ({ proxies: [] }))
+        const existingRes = (!allowDuplicates && typeof driver.listProxies === 'function')
+          ? await driver.listProxies()
           : { proxies: [] }
         const existingProxies = Array.isArray(existingRes?.proxies) ? existingRes.proxies : []
         const parsed = parseProxyBatch(rawText, {

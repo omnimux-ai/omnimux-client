@@ -381,10 +381,17 @@ export async function createCdpPageSession({
     if (plan.mode === 'keystrokes') {
       for (const step of plan.steps) {
         if (step.flightMs > 0) await humanSleep(step.flightMs)
-        const vk = step.text.toUpperCase().charCodeAt(0)
-        await client.call('Input.dispatchKeyEvent', { type: 'keyDown', key: step.text, text: step.text, windowsVirtualKeyCode: vk }, sessionId)
+        const isAlnum = /^[A-Za-z0-9]$/.test(step.text)
+        const keyDown = { type: 'keyDown', key: step.text, text: step.text }
+        const keyUp = { type: 'keyUp', key: step.text }
+        if (isAlnum) {
+          const vk = step.text.toUpperCase().charCodeAt(0)
+          keyDown.windowsVirtualKeyCode = vk
+          keyUp.windowsVirtualKeyCode = vk
+        }
+        await client.call('Input.dispatchKeyEvent', keyDown, sessionId)
         if (step.dwellMs > 0) await humanSleep(step.dwellMs)
-        await client.call('Input.dispatchKeyEvent', { type: 'keyUp', key: step.text, windowsVirtualKeyCode: vk }, sessionId)
+        await client.call('Input.dispatchKeyEvent', keyUp, sessionId)
       }
       return { mode: plan.mode, steps: plan.steps.length }
     }
@@ -610,7 +617,7 @@ export async function createCdpPageSession({
       return [...captured]
     }
 
-    const api = { start, getCaptured, stop }
+    const api = { start, getCaptured, stop, getDroppedCount: () => droppedBodies }
     return api
   }
 

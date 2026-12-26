@@ -288,12 +288,27 @@ export function buildMaskedProxyPreview(rawOrProxy) {
     return `${kind}://${userPart}${host}:${port}`
   }
   const text = cleanQuotes(rawOrProxy).trim().replace(/\s+/g, ' ')
-  // Mask credentials after -U / --proxy-user and URI user:pass@ segments
+  // Mask credentials across curl flags, KV secret lines, URIs (last '@' in authority),
+  // swapped host:port@user:pass, bare user:pass@host:port, and host:port:user:pass.
   const masked = text
-    .replace(/((?:-U|--proxy-user)\s+["']?)([^:\s"']+):([^\s"']+)/gi, '$1$2:***')
-    .replace(/((?:--proxy-user=)[^:\s"']+):([^\s"']+)/gi, '$1:***')
-    .replace(/([a-z][a-z0-9+.-]*:\/\/[^:\s/@]+):([^@\s]+)@/gi, '$1:***@')
-    .replace(/(^|\s)([^:\s/@]+):([^@\s]+)@(?=(?:\[[^\]]+\]|[^:\s/@]+):\d{1,5})/g, '$1$2:***@')
+    .replace(/((?:--proxy-user(?:=|\s+)|-U\s*))(")([^":]+):([^"]*)(")/gi, '$1$2$3:***$5')
+    .replace(/((?:--proxy-user(?:=|\s+)|-U\s*))(')([^':]+):([^']*)(')/gi, '$1$2$3:***$5')
+    .replace(/((?:--proxy-user(?:=|\s+)|-U\s*))([^:\s"']+):([^\s"']+)/gi, '$1$2:***')
+    .replace(/^((?:password|passwd|pass|pwd|密码|口令)\s*[:=：]\s*)(.+)$/i, '$1[REDACTED]')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)([^/\s?#]+)@/gi, (full, scheme, creds) => {
+      const colon = creds.indexOf(':')
+      if (colon === -1) return full
+      return `${scheme}${creds.slice(0, colon)}:***@`
+    })
+    .replace(/(^|\s)((?:\[[^\]]+\]|[^:\s/@]+):\d{1,5})@([^:\s]+):([^\s"']+)/g, '$1$2@$3:***')
+    .replace(
+      /(^|\s)(?![a-z][a-z0-9+.-]*:\/\/)([^\s]+)@((?:\[[^\]]+\]|[^:\s/@]+):\d{1,5}(?:[/?#]\S*)?)(?=\s|$)/gi,
+      (full, lead, creds, hostPort) => {
+        const colon = creds.indexOf(':')
+        if (colon === -1) return full
+        return `${lead}${creds.slice(0, colon)}:***@${hostPort}`
+      },
+    )
     .replace(/((?:\[[^\]]+\]|[^:\s/@]+):\d{1,5}:[^:\s]+):(\S+)/g, '$1:***')
   return masked.slice(0, 96)
 }

@@ -114,5 +114,44 @@ describe('store write serialization, config overview completeness, and proxy act
     assert.equal(inserted.length, 1)
     assert.equal(inserted[0].host, '203.0.113.11')
     assert.equal(JSON.stringify(imported).includes('pw12345'), false)
+
+    // Failing listProxies fails closed when allowDuplicates=false
+    const failActions = createRuntimeActions({
+      ctx: {
+        assertProfileIdsUsableForCaller: async () => {},
+        assertNoDisabledProfilesForWildcard: async () => {},
+        launchInteractiveWindow: async () => ({}),
+      },
+      driver: { ...driver, listProxies: async () => { throw new Error('ipc down') } },
+      accountsStore: { list: async () => [] },
+      teamClient: {},
+      sessionPool: null,
+      getOverview: async () => ({}),
+      getDiagnostics: async () => ({}),
+      getResidentSessions: () => ({ count: 0, sessions: [] }),
+    })
+    await assert.rejects(() => failActions.manageRuntime({ action: 'import_proxies', text }, { caller: 'ui' }), /ipc down/)
+  })
+
+  it('recovers write locks cleanly after a rejected mutation', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'omx-soc-lock-err-'))
+    tempDirs.push(dir)
+    const store = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+    const created = await store.create({ platform: 'tiktok', handle: '@tail_recover' }, { caller: 'ui' })
+
+    const results = await Promise.allSettled([
+      store.update('missing-id', { displayName: 'Nope' }, { caller: 'ui' }),
+      store.update(created.id, { displayName: 'Recovered' }, { caller: 'ui' }),
+    ])
+    assert.equal(results[0].status, 'rejected')
+    assert.equal(results[1].status, 'fulfilled')
+    const after = await store.getById(created.id)
+    assert.equal(after.displayName, 'Recovered')
+
+    const cfgStore = createConfigStore({ configFile: join(dir, 'config.json') })
+    await cfgStore.update({ maxLiveProfiles: 3 })
+    await assert.rejects(() => cfgStore.assertAndRecordOrkGeneration('https://team.example', 2).then(() => cfgStore.assertAndRecordOrkGeneration('https://team.example', 1)), /rolled back/)
+    await cfgStore.update({ maxLiveProfiles: 5 })
+    assert.equal((await cfgStore.load()).maxLiveProfiles, 5)
   })
 })

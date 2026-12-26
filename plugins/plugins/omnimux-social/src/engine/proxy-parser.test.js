@@ -110,5 +110,31 @@ describe('smart proxy parser and deduplication', () => {
 
     const maskedCurl = buildMaskedProxyPreview('curl -U "u1:TopSecret!" -x "1.2.3.4:80"')
     assert.equal(maskedCurl.includes('TopSecret!'), false)
+
+    // Verify malformed/edge lines never leak credentials or mangle valid URI previews
+    const trickyLines = [
+      { raw: 'http://user:my@secret@badhost:99999', secrets: ['my@secret', 'secret'] },
+      { raw: 'user:my@secret@badhost:99999', secrets: ['my@secret', 'secret'] },
+      { raw: 'badhost:99999@acct:SuperSecret99', secrets: ['SuperSecret99'] },
+      { raw: 'curl -Uuser:SuperSecret99 -x bad:99999', secrets: ['SuperSecret99'] },
+      { raw: 'curl -U "user:my secret pw" -x bad:99999', secrets: ['my secret pw', 'secret pw'] },
+      { raw: '密码：ZhSecret77', secrets: ['ZhSecret77'] },
+      { raw: 'password: EnSecretPw88', secrets: ['EnSecretPw88'] },
+    ]
+    for (const tc of trickyLines) {
+      const preview = buildMaskedProxyPreview(tc.raw)
+      for (const secret of tc.secrets) {
+        assert.equal(preview.includes(secret), false, `Preview leaked "${secret}" for ${tc.raw}: ${preview}`)
+      }
+      assert.equal(containsLeakedSecret(preview), false, `Secret guard flagged preview: ${preview}`)
+    }
+    assert.equal(
+      buildMaskedProxyPreview('http://user:pw@203.0.113.1:8080/'),
+      'http://user:***@203.0.113.1:8080/',
+    )
+    const mixedKvBatch = parseProxyBatch('password: EnSecretPw88\n主机：203.0.113.1\n端口：99999\n非法行')
+    const mixedJson = JSON.stringify({ errors: mixedKvBatch.errors, items: mixedKvBatch.items.map(redactParsedProxy) })
+    assert.equal(mixedJson.includes('EnSecretPw88'), false)
+    assert.equal(containsLeakedSecret(mixedJson), false)
   })
 })

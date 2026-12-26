@@ -4,8 +4,13 @@ function clamp(val, min, max) {
   return Math.max(min, Math.min(max, val))
 }
 
+function finiteOrZero(val) {
+  const num = Number(val)
+  return Number.isFinite(num) ? num : 0
+}
+
 function round1(val) {
-  return Math.round(val * 10) / 10
+  return Math.round(finiteOrZero(val) * 10) / 10
 }
 
 function sampleStandardNormal(rng) {
@@ -42,8 +47,10 @@ export function createCursorTracker({ maxEntries = MAX_CURSOR_ENTRIES_DEFAULT } 
       map.set(key, point)
       return { x: point.x, y: point.y }
     }
-    const vw = Math.max(320, Number(viewportWidth) || 1280)
-    const vh = Math.max(240, Number(viewportHeight) || 800)
+    const rawVw = finiteOrZero(viewportWidth)
+    const rawVh = finiteOrZero(viewportHeight)
+    const vw = Math.max(320, rawVw > 0 ? rawVw : 1280)
+    const vh = Math.max(240, rawVh > 0 ? rawVh : 800)
     const seeded = {
       x: round1(vw * sampleUniform(rng, 0.22, 0.76)),
       y: round1(vh * sampleUniform(rng, 0.14, 0.54)),
@@ -55,7 +62,7 @@ export function createCursorTracker({ maxEntries = MAX_CURSOR_ENTRIES_DEFAULT } 
   function set(sessionKey, targetId, x, y) {
     const key = makeKey(sessionKey, targetId)
     map.delete(key)
-    map.set(key, { x: round1(Number(x) || 0), y: round1(Number(y) || 0) })
+    map.set(key, { x: round1(finiteOrZero(x)), y: round1(finiteOrZero(y)) })
     while (map.size > cap) {
       const oldestKey = map.keys().next().value
       if (oldestKey === undefined) break
@@ -84,10 +91,10 @@ export function createCursorTracker({ maxEntries = MAX_CURSOR_ENTRIES_DEFAULT } 
  * using a truncated 2D Gaussian distribution (wide text inputs bias left near text entry).
  */
 export function sampleHitboxPoint(rect, { tag = '', inputType = '', rng = Math.random } = {}) {
-  const left = Number(rect?.left) || 0
-  const top = Number(rect?.top) || 0
-  const width = Math.max(0, Number(rect?.width) || 0)
-  const height = Math.max(0, Number(rect?.height) || 0)
+  const left = finiteOrZero(rect?.left)
+  const top = finiteOrZero(rect?.top)
+  const width = Math.max(0, finiteOrZero(rect?.width))
+  const height = Math.max(0, finiteOrZero(rect?.height))
 
   if (width <= 4 || height <= 4) {
     return { x: round1(left + width / 2), y: round1(top + height / 2) }
@@ -209,9 +216,10 @@ export function generateMouseTrajectory(
   end,
   { targetWidth = 36, speed = 1.0, allowOvershoot = true, rng = Math.random } = {},
 ) {
-  const sPt = { x: Number(start?.x) || 0, y: Number(start?.y) || 0 }
-  const ePt = { x: Number(end?.x) || 0, y: Number(end?.y) || 0 }
-  const spd = clamp(Number(speed) || 1, 0.25, 4)
+  const sPt = { x: finiteOrZero(start?.x), y: finiteOrZero(start?.y) }
+  const ePt = { x: finiteOrZero(end?.x), y: finiteOrZero(end?.y) }
+  const rawSpeed = finiteOrZero(speed)
+  const spd = clamp(rawSpeed > 0 ? rawSpeed : 1, 0.25, 4)
   const dx = ePt.x - sPt.x
   const dy = ePt.y - sPt.y
   const dist = Math.hypot(dx, dy)
@@ -265,10 +273,11 @@ export function sampleClickDynamics({ rng = Math.random } = {}) {
  * exactly to `(deltaX, deltaY)`.
  */
 export function generateWheelSteps(deltaX, deltaY, { speed = 1.0, rng = Math.random } = {}) {
-  const tx = Number(deltaX) || 0
-  const ty = Number(deltaY) || 0
+  const tx = finiteOrZero(deltaX)
+  const ty = finiteOrZero(deltaY)
   const mag = Math.hypot(tx, ty)
-  const spd = clamp(Number(speed) || 1, 0.25, 4)
+  const rawSpeed = finiteOrZero(speed)
+  const spd = clamp(rawSpeed > 0 ? rawSpeed : 1, 0.25, 4)
 
   if (mag < 4) {
     return [{ deltaX: Math.round(tx), deltaY: Math.round(ty), delayMs: 0 }]

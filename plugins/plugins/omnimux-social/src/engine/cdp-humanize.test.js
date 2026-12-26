@@ -107,4 +107,25 @@ describe('cdp-humanize behavioral biomechanics', () => {
     assert.equal(longAscii.mode, 'chunked_insert')
     assert.equal(longAscii.steps.map((s) => s.text).join(''), 'a'.repeat(80))
   })
+
+  it('sanitizes NaN and Infinity inputs to finite coordinates and deltas', () => {
+    const rng = createSeededRng(7)
+    const tracker = createCursorTracker()
+    tracker.set('s1', 't1', Number.POSITIVE_INFINITY, Number.NaN)
+    const seeded = tracker.getOrSeed('s1', 't1', { viewportWidth: Number.POSITIVE_INFINITY, viewportHeight: -1 })
+    assert.ok(Number.isFinite(seeded.x) && Number.isFinite(seeded.y))
+
+    const pt = sampleHitboxPoint({ left: Number.NaN, top: Number.POSITIVE_INFINITY, width: -10, height: Number.NaN }, { rng })
+    assert.ok(Number.isFinite(pt.x) && Number.isFinite(pt.y))
+
+    const traj = generateMouseTrajectory({ x: Number.NaN, y: Number.POSITIVE_INFINITY }, { x: 100, y: 200 }, { speed: Number.POSITIVE_INFINITY, rng })
+    for (const step of traj) {
+      assert.ok(Number.isFinite(step.x) && Number.isFinite(step.y) && Number.isFinite(step.delayMs))
+    }
+
+    const wheel = generateWheelSteps(Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, { rng })
+    for (const w of wheel) {
+      assert.ok(Number.isFinite(w.deltaX) && Number.isFinite(w.deltaY) && Number.isFinite(w.delayMs))
+    }
+  })
 })

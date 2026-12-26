@@ -250,9 +250,9 @@ export function RuntimeEnvTab({
     setProxyKind(px.kind === 'socks5' ? 'socks5' : 'http')
     setProxyHost(px.host)
     setProxyPort(String(px.port))
-    if (px.username) setProxyUser(px.username)
-    if (px.password) setProxyPass(px.password)
-    if (px.name && px.name !== `${px.host}:${px.port}`) setProxyName(px.name)
+    setProxyUser(px.username || '')
+    setProxyPass(px.password || '')
+    setProxyName(px.name && px.name !== `${px.host}:${px.port}` ? px.name : '')
     setProxyFieldErrors({})
   }
 
