@@ -64,6 +64,8 @@ export interface SlotWellsProps {
   onSwapOrderedSlot?: (slot: string, firstEdgeId: string, secondEdgeId: string) => void;
   /** 全部卡槽通用拖拽/键盘交换顺序与兼容移槽入口。 */
   onSwapWell?: (request: SlotSwapRequest) => void;
+  /** 移除槽位素材并取消对应上游连线（边已不存在时仅清理残留绑定）。 */
+  onRemoveOccupant?: (slot: string, edgeId: string) => void;
   /** 卸装填：仅摘除槽位占用，不断开供给边。 */
   onClearOccupant: (slot: string, edgeId: string) => void;
   /** 点击已装填卡槽本体插入 Token 到提示词输入框。 */

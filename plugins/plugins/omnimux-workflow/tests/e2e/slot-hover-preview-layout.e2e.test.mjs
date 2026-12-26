@@ -230,11 +230,50 @@ async function browserJourney(config) {
     await new Promise((r) => setTimeout(r, 200));
     const narrowSlot2Selector = await mountTwoAndHover(config.squareImage, config.portraitImage, 1, { x: 480, y: 220 });
     const narrowPortrait = await readGeometry(narrowSlot2Selector);
+    const narrowViewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
     await page.screenshot({ path: `${config.evidenceDir}/e2e-narrow-390.png`, scale: 'css' });
 
+    // 桌面暗色交互验证（A11）：悬停缩略图 2 点击「移除」后取消上游连线并保留上游节点，单步 store.undo() 还原。
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false });
+    await page.goto(config.origin, { timeout: 20000 });
+    await page.waitForSelector('.wf-canvas-root .react-flow', { state: 'visible', timeout: 20000 });
+    await page.evaluate((css) => {
+      const style = document.createElement('style');
+      style.textContent = css;
+      document.head.appendChild(style);
+      document.body.setAttribute('data-ds-dark-theme', '');
+    }, config.tokens);
+    await new Promise((r) => setTimeout(r, 150));
+    const removeSlot2Selector = await mountTwoAndHover(config.squareImage, config.portraitImage, 1, { x: 80, y: 1550 });
+    await page.click('.wf-slot-hover-preview button[aria-label="移除"]', { label: '点击移除并取消上游连线', timeout: 8000 });
+    await page.waitForSelector('.wf-slot-hover-preview', { state: 'hidden', timeout: 8000 });
+    await page.waitForFunction(() => !document.querySelector('.wf-slot-well--filled[data-slot-edge="e-vsrc-2-text"]'), undefined, { timeout: 8000 });
+    const afterRemove = await page.evaluate(() => {
+      const st = window.__canvasStore.getState();
+      return {
+        edgeIds: st.edges.filter((e) => e.target === 'n-text').map((e) => e.id).sort(),
+        hasEdge2Dom: Boolean(document.querySelector('.react-flow__edge[data-id="e-vsrc-2-text"]')),
+        hasNode2: st.nodes.some((n) => n.id === 'n-vsrc-2'),
+        hasSlot1: Boolean(document.querySelector('.wf-slot-well--filled[data-slot-edge="e-vsrc-text"]')),
+        hasSlot2: Boolean(document.querySelector('.wf-slot-well--filled[data-slot-edge="e-vsrc-2-text"]')),
+      };
+    });
+    await page.screenshot({ path: `${config.evidenceDir}/e2e-after-remove.png`, scale: 'css' });
+    // 单步撤销恢复连线与缩略图 2（undo 恢复快照中若未选中 n-text，则重选节点核对缩略图 DOM）
+    await page.evaluate(() => { window.__canvasStore.getState().undo(); });
+    await page.waitForFunction(() => window.__canvasStore.getState().edges.filter((e) => e.target === 'n-text').length === 2, undefined, { timeout: 8000 });
+    const selectedAfterUndo = await page.evaluate(() => Boolean(document.querySelector('.react-flow__node[data-id="n-text"].selected')));
+    if (!selectedAfterUndo) {
+      await page.click('.react-flow__node[data-id="n-text"]', { label: '撤销后重新选中目标节点', timeout: 8000 });
+    }
+    await page.waitForFunction(() => Boolean(document.querySelector('.wf-slot-well--filled[data-slot-edge="e-vsrc-2-text"]')), undefined, { timeout: 8000 });
+    const afterUndo = await page.evaluate(() => ({
+      edgeIds: window.__canvasStore.getState().edges.filter((e) => e.target === 'n-text').map((e) => e.id).sort(),
+      hasSlot2: Boolean(document.querySelector('.wf-slot-well--filled[data-slot-edge="e-vsrc-2-text"]')),
+    }));
+
     const viewport = { width: 1280, height: 820 };
-    const narrowViewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
-    const geometry = { square, portrait, landscape, stressed, lightPortrait, narrowPortrait, viewport, narrowViewport };
+    const geometry = { square, portrait, landscape, stressed, lightPortrait, narrowPortrait, viewport, narrowViewport, afterRemove, afterUndo, removeSlot2Selector };
     await fs.writeFile(`${config.evidenceDir}/e2e-geometry.json`, `${JSON.stringify(geometry, null, 2)}\n`);
     return geometry;
   } finally {
@@ -319,9 +358,9 @@ test('素材卡槽悬浮预览：卡片随素材比例，操作按钮在卡片�
   assert.notEqual(square.cardBackground, 'rgba(0, 0, 0, 0)', 'A4: 卡片背景透明');
   assert.notEqual(square.cardBorderWidth, '0px', 'A4: 卡片无边框');
   assert.notEqual(square.cardRadius, '0px', 'A4: 卡片无圆角');
-  // A5 两个按钮仍是横向单行且文案不变。
+  // A5 两个按钮仍是横向单行且文案已更新为「替换」「移除」。
   assert.equal(square.buttonsSameRow, true, `A5: 两个按钮不在同一行 ${JSON.stringify(square.buttons)}`);
-  assert.deepEqual(square.labels, ['替换', '停用'], `A5: 按钮文案 ${JSON.stringify(square.labels)}`);
+  assert.deepEqual(square.labels, ['替换', '移除'], `A5: 按钮文案 ${JSON.stringify(square.labels)}`);
   // A6 压力场景：媒体超高时按钮组仍留在视口内且仍在卡片下方。
   assert.ok(stressed.actions.bottom <= geometry.viewport.height, `A6: 按钮组被挤出视口 actions.bottom=${stressed.actions.bottom} viewport=${geometry.viewport.height}`);
   assert.ok(stressed.actions.top >= stressed.card.bottom, 'A6: 压力场景下按钮组未在卡片下方');
@@ -347,4 +386,12 @@ test('素材卡槽悬浮预览：卡片随素材比例，操作按钮在卡片�
   // A10 窄屏 390px 钳位在视口安全边距 [12, width - 12] 内。
   assert.ok(narrowPortrait.popover.left >= 11.5, `A10: narrow left=${narrowPortrait.popover.left} < 12`);
   assert.ok(narrowPortrait.popover.right <= narrowViewport.width - 11.5, `A10: narrow right=${narrowPortrait.popover.right} > ${narrowViewport.width - 12}`);
+  // A11 点击「移除」后上游连线取消、上游节点保留、缩略图 1 保留、单步撤销完整恢复。
+  assert.deepEqual(geometry.afterRemove.edgeIds, ['e-vsrc-text'], `A11: 移除后残留连线 ${JSON.stringify(geometry.afterRemove)}`);
+  assert.equal(geometry.afterRemove.hasEdge2Dom, false, 'A11: React Flow DOM 中仍保留已移除连线');
+  assert.equal(geometry.afterRemove.hasNode2, true, 'A11: 上游素材节点不应被删除');
+  assert.equal(geometry.afterRemove.hasSlot1, true, 'A11: 未移除的缩略图 1 不应受影响');
+  assert.equal(geometry.afterRemove.hasSlot2, false, 'A11: 被移除的缩略图 2 应消失');
+  assert.deepEqual(geometry.afterUndo.edgeIds, ['e-vsrc-2-text', 'e-vsrc-text'], 'A11: 撤销后连线未恢复');
+  assert.equal(geometry.afterUndo.hasSlot2, true, 'A11: 撤销后缩略图 2 未恢复');
 });

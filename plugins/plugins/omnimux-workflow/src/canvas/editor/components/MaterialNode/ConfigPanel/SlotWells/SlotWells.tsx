@@ -647,7 +647,8 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
               ...pickRequest(spec, hover.anchor), replaceEdgeId: occupant.edgeId, onReturnFocus: returnPreviewFocus,
             }) : undefined}
             onUseAsStart={model.onUseAsStart}
-            onClear={(model.positionLabel || isPromptSlot) && !props.onSetUse ? () => onClearOccupant(spec.slot, occupant.edgeId) : undefined}
+            onRemove={props.onRemoveOccupant ? () => props.onRemoveOccupant!(spec.slot, occupant.edgeId) : undefined}
+            onClear={(model.positionLabel || isPromptSlot) && !props.onSetUse && !props.onRemoveOccupant ? () => onClearOccupant(spec.slot, occupant.edgeId) : undefined}
             use={model.state === 'inactive' ? 'inactive' : 'active'} onSetUse={props.onSetUse ? use => props.onSetUse!(spec.slot, occupant.edgeId, use) : undefined} onClose={closeHover} />
         ) : null}
         {occupant && !props.records ? (
