@@ -6,6 +6,7 @@ import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir } from './folders.j
 import { ROOM_LOG_CACHE_MAX } from './ledger.js'
 import { canonicalDir } from './scheduler.js'
 import { BotError } from './state.js'
+import { workspaceDirectoryOf } from './sessions.js'
 
 const promptHistoryCache = new WeakMap()
 
@@ -309,7 +310,7 @@ export function createGroupValidators({
     if (extraDirs.length > MAX_EXTRA_DIRS) {
       throw new BotError('invalid', `Group can attach at most ${MAX_EXTRA_DIRS} extra directories.`)
     }
-    const resolveWorkspacePath = id => ctx.workspaceRegistry?.get?.(id)?.path
+    const resolveWorkspacePath = id => workspaceDirectoryOf(ctx, id)
     if (workDir) {
       await checkDirectoryOverlap({
         dir: workDir,

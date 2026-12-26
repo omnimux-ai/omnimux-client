@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { createScope } from '@deepseek-ai/dsh-scope'
@@ -101,7 +102,7 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
       return undefined
     },
     workspaceRegistry: {
-      get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined),
+      ...workspaceRegistryFixture({ 'ws-team': teamDir }),
     },
     sessionController: {
       rename: async () => {},
@@ -548,10 +549,7 @@ test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Membe
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      return { get: id => (id === 'ws-1' ? ws1 : undefined) }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }),
     sessionQuery: {
       observeSession: async () => {
         throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })

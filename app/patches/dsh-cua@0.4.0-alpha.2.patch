@@ -1,0 +1,22 @@
+diff --git a/lib/index.js b/lib/index.js
+index c4c4f4d..ea1aac7 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -3614,7 +3614,7 @@ function observeNativeWindows(request, result, coordinates) {
+ //#endregion
+ //#region lib/types/index.js
+ /** Shared CUA tool execution, application consent, and object-runtime integration. */
+-const DEFAULT_BLOCK_SYSTEM_INPUT = false;
++const DEFAULT_BLOCK_SYSTEM_INPUT = true;
+ /** Validate shared configuration for native providers. */
+ const CuaConfig = Schema.object(CuaConfigFields);
+ function executionAgent(execution) {
+@@ -4137,7 +4137,7 @@ function installCuaRuntime(ctx, config, backend, native, access, systemInput) {
+ }
+ /** Expose the switches through the standard profile configuration form. */
+ const Config = Schema.object({
+-	enabled: Schema.boolean().default(true).volatile(),
++	enabled: Schema.boolean().default(false).volatile(),
+ 	blockSystemInput: Schema.boolean().default(DEFAULT_BLOCK_SYSTEM_INPUT).volatile(),
+ 	blockPreview: Schema.boolean().default(false).volatile(),
+ 	blockAnimations: Schema.boolean().default(false).volatile()

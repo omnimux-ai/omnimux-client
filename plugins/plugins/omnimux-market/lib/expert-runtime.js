@@ -118,7 +118,7 @@ export function buildMarketExpertPluginRows(persona, opts = {}) {
                 {
                     id: 'compaction-basic',
                     name: '@deepseek-ai/dsh-compaction-basic',
-                    config: { compactionRetries: 0, headroomTokens: 24576, maxTokens: 24576 },
+                    config: { retainTail: true, headroomTokens: 24576, maxTokens: 24576 },
                 },
                 { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
                 {
@@ -132,7 +132,6 @@ export function buildMarketExpertPluginRows(persona, opts = {}) {
             id: 'delegation',
             name: 'cordis:group',
             group: true,
-            isolate: { workflowEngine: true },
             config: [
                 { id: 'tool-subagent-control', name: '@deepseek-ai/dsh-tool-subagent-control' },
                 ...(opts.resolvesSpecifier === undefined || opts.resolvesSpecifier(LIST_AGENTS_SUBPATH)
@@ -141,23 +140,12 @@ export function buildMarketExpertPluginRows(persona, opts = {}) {
                 {
                     id: 'tool-subagent',
                     name: '@deepseek-ai/dsh-tool-subagent',
-                    config: { provider: 'spawn', toolName: 'subagent', backgroundMode: 'continuable' },
+                    config: { provider: 'spawn', toolName: 'subagent' },
                 },
                 {
                     id: 'tool-subagent-fork',
                     name: '@deepseek-ai/dsh-tool-subagent',
-                    config: { provider: 'fork', toolName: 'subagent_fork', backgroundMode: 'continuable' },
-                },
-                {
-                    id: 'workflow-ptc',
-                    name: '@deepseek-ai/dsh-workflow-ptc',
-                    config: { provider: 'spawn' },
-                },
-                { id: 'tool-workflow', name: '@deepseek-ai/dsh-tool-workflow' },
-                {
-                    id: 'tool-ralph',
-                    name: '@deepseek-ai/dsh-tool-ralph',
-                    config: { subagentProvider: 'spawn', maxRounds: 64 },
+                    config: { provider: 'fork', toolName: 'subagent_fork' },
                 },
             ],
         },

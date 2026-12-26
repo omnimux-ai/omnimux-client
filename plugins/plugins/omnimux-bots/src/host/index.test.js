@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { Context } from '@deepseek-ai/cordis'
+import Storage from '@deepseek-ai/dsh-storage'
+import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
+import * as StorageJson from '@deepseek-ai/dsh-storage-json'
+import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import fc from 'fast-check'
@@ -19,8 +24,10 @@ function fixture() {
     saved: undefined, controllers: new Map(), live: new Map(), persisted: new Map(),
     calls: [], handlers: new Map(), rootTools: new Map(), leases: 0, opens: 0, closes: 0,
   }
-  const directory = '/fixture/project'
-  const workspace = { path: directory, status: async () => 'ok' }
+  const directory = realpathSync(mkdirSync(join(dshHome, 'project'), { recursive: true }))
+  const workspaceRegistry = workspaceRegistryFixture({ 'workspace-fixture': directory })
+  const workspace = workspaceRegistry.get('workspace-fixture')
+  state.directory = directory
   const emit = (event, agent) => {
     for (const listener of state.handlers.get(event) ?? []) listener({ agent })
   }
@@ -100,7 +107,7 @@ function fixture() {
         }
       },
     },
-    workspaceRegistry: { get: id => id === 'workspace-fixture' ? workspace : undefined },
+    workspaceRegistry,
     sessions: {
       get: id => state.live.get(id),
       async flush(session) {
@@ -219,8 +226,8 @@ async function makeRuntime(t, model = fixture(), options) {
 test('the Host entry rejects a same-version DSH build with a different Session append implementation', async t => {
   const { ctx, state } = fixture()
   t.after(() => rmSync(state.dshHome, { recursive: true, force: true }))
-  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-rc.5', commit: 'ffe65ce' } }) }
-  await assert.rejects(apply(ctx, { releaseChannel: 'development' }), /requires DSH 0\.3\.0-rc\.5 \(42235f1\)/u)
+  ctx.clientModules = { graph: () => ({ release: { version: '0.4.0-alpha.2', commit: 'ffe65ce' } }) }
+  await assert.rejects(apply(ctx, { releaseChannel: 'development' }), /requires DSH 0\.4\.0-alpha\.2 \(22f5e5b\)/u)
   assert.equal(state.opens, 0)
   assert.equal(state.handlers.has('internal/dispatch'), false)
 })
@@ -233,7 +240,7 @@ test('the Host entry mounts runtime and domain service in production release cha
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup?.()
     rmSync(state.dshHome, { recursive: true, force: true })
   })
-  ctx.clientModules = { graph: () => ({ release: { version: '0.3.0-rc.5', commit: '42235f1' } }) }
+  ctx.clientModules = { graph: () => ({ release: { version: '0.4.0-alpha.2', commit: '22f5e5b' } }) }
   ctx.tools.include = () => () => {}
   ctx.systemPrompt = { section: () => () => {} }
   ctx.effect = fn => { cleanups.push(fn?.()) }
@@ -251,14 +258,14 @@ test('the Host entry mounts runtime and domain service in production release cha
 })
 
 test('Bot creation reserves a separate native ID and validates the registered workspace', async t => {
-  const { state, workspace, runtime } = await makeRuntime(t)
+  const { ctx, state, workspace, runtime } = await makeRuntime(t)
   async function create(request) { return runtime.run(request) }
   await assert.rejects(create({ ...newBot, workspaceId: 'unknown' }), { code: 'workspace-not-found' })
   await assert.rejects(create({ ...newBot, cwd: '/arbitrary' }), { code: 'invalid' })
-  workspace.status = async () => 'missing-dir'
+  ctx.workspaceRegistry.environments.setMainDirectory(workspace.defaultEnvironmentId, join(state.dshHome, 'missing'))
   await assert.rejects(create(newBot), { code: 'workspace-not-found' })
   assert.deepEqual(state.calls, [])
-  workspace.status = async () => 'ok'
+  ctx.workspaceRegistry.environments.setMainDirectory(workspace.defaultEnvironmentId, state.directory)
   const snapshots = []
   const stop = runtime.subscribe(snapshot => snapshots.push(snapshot))
   const [first, second] = await Promise.all([create(newBot), create(newBot)])
@@ -275,6 +282,54 @@ test('Bot creation reserves a separate native ID and validates the registered wo
   assert.equal(runtime.snapshot().bots[0].name, newBot.name)
   await assert.rejects(create({ ...newBot, name: 'Other Bot' }), { code: 'conflict' })
   stop()
+})
+
+test('Bot creation uses the real workspace environment and rejects a directory changed during provisioning', async t => {
+  const model = fixture()
+  const { ctx, state } = model
+  const cordis = new Context()
+  const mounts = []
+  let runtime
+  t.after(async () => {
+    await runtime?.close()
+    for (const mount of mounts.reverse()) await mount.dispose()
+    rmSync(state.dshHome, { recursive: true, force: true })
+  })
+
+  mounts.push(await cordis.plugin(Storage))
+  mounts.push(await cordis.plugin(StorageJson, { root: join(state.dshHome, 'workspace-storage') }))
+  mounts.push(await cordis.plugin(StorageDomain, { backend: 'json' }))
+  cordis.provide('sessionPersistence', { async list() { return [] } })
+  mounts.push(await cordis.plugin(WorkspaceRegistry))
+  const registry = cordis.workspaceRegistry
+  ctx.workspaceRegistry = registry
+  const workspace = await registry.create(state.directory)
+  const second = realpathSync(mkdirSync(join(state.dshHome, 'second'), { recursive: true }))
+  await registry.environments.setResources(workspace.defaultEnvironmentId, [
+    { kind: 'dir', path: state.directory },
+    { kind: 'dir', path: second },
+  ])
+  assert.equal(workspace.path, undefined)
+  assert.equal(workspace.status, undefined)
+  runtime = await createBotRuntime(ctx)
+  const create = { ...newBot, workspaceId: workspace.id }
+  const observe = ctx.sessionQuery.observeSession
+  ctx.sessionQuery.observeSession = async (id, options) => {
+    await registry.environments.setResources(workspace.defaultEnvironmentId, [{ kind: 'dir', path: second }])
+    return observe(id, options)
+  }
+  await assert.rejects(runtime.run(create), { code: 'workspace-not-found' })
+  assert.deepEqual(state.calls, [])
+  assert.deepEqual(workspace.sessionIds, [])
+
+  ctx.sessionQuery.observeSession = observe
+  await registry.environments.setResources(workspace.defaultEnvironmentId, [
+    { kind: 'dir', path: state.directory },
+    { kind: 'dir', path: second },
+  ])
+  const bot = await runtime.run(create)
+  assert.equal(state.live.get(bot.sessionId).header.cwd, state.directory)
+  assert.deepEqual(workspace.sessionIds, [])
 })
 
 test('a partial native create resumes the reserved ID across a cold restart', async t => {
@@ -1545,7 +1600,7 @@ test('fg-handoff migrates createBot operations, allowSeeded supports cold forked
     const forkedId = `forked-seed-${++forkSeq}`
     const forked = {
       id: forkedId,
-      header: { id: forkedId, cwd: src?.header?.cwd ?? '/fixture/project', isSeeded: true },
+      header: { id: forkedId, cwd: src?.header?.cwd ?? state.directory, isSeeded: true },
       events: structuredClone(src?.events ?? []),
     }
     state.persisted.set(forkedId, structuredClone(forked))
@@ -1741,7 +1796,7 @@ test('fg-handoff migrates createBot operations, allowSeeded supports cold forked
   // Simulate SIGKILL before the initial prompt event was flushed to persisted JSONL on disk
   state.persisted.set(sigkillTask.sessionId, {
     id: sigkillTask.sessionId,
-    header: { id: sigkillTask.sessionId, cwd: '/fixture/project', isSeeded: false },
+    header: { id: sigkillTask.sessionId, cwd: state.directory, isSeeded: false },
     events: [],
   })
 

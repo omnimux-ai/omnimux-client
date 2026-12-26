@@ -3,7 +3,7 @@ import { afterEach, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import { LEGACY_OMNIMUX_PROFILE } from '../../src/profiles.ts'
 import { createGoldenSandbox, launchGoldenElectron, type GoldenElectronSession, type GoldenSandbox } from '../support/electron-harness.ts'
-import { LEGACY_PROFILE_LOCALE, seedLegacyOmnimuxProfile, SUPPORTED_LEGACY_BUNDLES } from '../support/legacy-profile-fixture.ts'
+import { LEGACY_PROFILE_LOCALE, seedLegacyOmnimuxProfile, seedLegacyWorkspaceSchedule, SUPPORTED_LEGACY_BUNDLES } from '../support/legacy-profile-fixture.ts'
 import { ScriptedGateway } from '../support/scripted-gateway.ts'
 
 let sandbox: GoldenSandbox | undefined
@@ -25,7 +25,7 @@ afterEach(async () => {
   }
 })
 
-async function verifySelectedProfile(openSession: GoldenElectronSession): Promise<void> {
+async function verifySelectedProfile(openSession: GoldenElectronSession, legacy: ReturnType<typeof seedLegacyWorkspaceSchedule>): Promise<void> {
   await openSession.dismissPreviewNoticeIfPresent()
   const { page } = openSession
   const rail = page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]')
@@ -35,10 +35,17 @@ async function verifySelectedProfile(openSession: GoldenElectronSession): Promis
   if (await skip.isVisible()) await skip.click({ timeout: 10_000 })
   await rail.locator('[data-omnimux-rail-item="projects"]').waitFor({ timeout: 15_000 })
   await rail.locator('[data-omnimux-rail-item="assets"]').waitFor({ timeout: 15_000 })
-  // The rail can appear before the first session. Its onboarding handoff closes
-  // open settings, so verify the selected Profile from the restored workbench.
-  await page.locator('[data-conversation-session] [data-composer-card] [contenteditable="true"]')
-    .first().waitFor({ state: 'visible', timeout: 15_000 })
+  await page.getByRole('treeitem').filter({ hasText: legacy.workspaceTitle })
+    .waitFor({ state: 'visible', timeout: 15_000 })
+  await rail.locator('[data-omnimux-rail-item="more"]').click({ timeout: 15_000 })
+  await page.locator('[data-omnimux-more-item="panel:schedules"]').getByRole('menuitem').click({ timeout: 10_000 })
+  const manager = page.getByTestId('task-manager-page')
+  const filters = manager.getByRole('group', { name: /^(?:任务状态|Task status)$/u })
+  await filters.getByRole('button', { name: /^(?:已暂停|Paused)$/u }).click({ timeout: 15_000 })
+  await manager.getByRole('button', { name: legacy.scheduleTitle, exact: true }).click({ timeout: 15_000 })
+  const detail = manager.getByRole('complementary', { name: /^(?:任务详情|Task details)$/u })
+  await detail.getByRole('button', { name: `工作区 ${legacy.workspaceTitle}`, exact: true })
+    .or(detail.getByRole('button', { name: `Workspace ${legacy.workspaceTitle}`, exact: true })).waitFor({ timeout: 15_000 })
   await rail.locator('[data-omnimux-rail-item="settings"]').click({ timeout: 15_000 })
   await page.getByRole('menuitem').filter({ hasText: /^(?:设置|Settings)/u }).first().click({ timeout: 10_000 })
 
@@ -49,10 +56,12 @@ async function verifySelectedProfile(openSession: GoldenElectronSession): Promis
   await choices.getByRole('radio', { name: /^omnimux\b/u, checked: true }).waitFor({ timeout: 15_000 })
 }
 
-it('adopts and migrates the legacy OmniMux Profile and keeps it selected after restart', async () => {
+it('adopts the legacy Profile and preserves its migrated workspace and paused reminder after restart', async () => {
   sandbox = createGoldenSandbox('legacy-profile-upgrade')
   const fixture = seedLegacyOmnimuxProfile(sandbox.desktopNextHome)
+  const legacy = seedLegacyWorkspaceSchedule(sandbox.desktopNextHome)
   gateway = await ScriptedGateway.start()
+  let firstEnvironmentId: string | undefined
 
   for (const boot of ['first-launch', 'restart']) {
     session = await launchGoldenElectron(sandbox, {
@@ -75,7 +84,27 @@ it('adopts and migrates the legacy OmniMux Profile and keeps it selected after r
       expect(manifest.dependencies).toEqual({})
       const patches = parse(readFileSync(fixture.patchPath, 'utf8')) as Array<{ id?: string; config?: { preference?: string } }>
       expect(patches.filter(row => row.id === 'locale').map(row => row.config?.preference)).toEqual([LEGACY_PROFILE_LOCALE])
-      await verifySelectedProfile(session)
+      await verifySelectedProfile(session, legacy)
+      const workspace = JSON.parse(readFileSync(legacy.workspacePath, 'utf8'))
+      expect(workspace.unit).toEqual({ name: 'workspace', version: 3 })
+      expect(workspace.global.defaultWorkspaceId).toBe(legacy.workspaceId)
+      expect(workspace.global.workspaceIds).toContain(legacy.workspaceId)
+      const savedWorkspace = workspace.tables.workspaces[legacy.workspaceId]
+      expect(savedWorkspace).toMatchObject({ title: legacy.workspaceTitle, defaultEnvironmentId: expect.any(String) })
+      expect(savedWorkspace).not.toHaveProperty('path')
+      const environmentId = savedWorkspace.defaultEnvironmentId
+      expect(workspace.tables.environments[environmentId].resources).toEqual([{ kind: 'dir', path: legacy.projectDirectory }])
+      if (firstEnvironmentId === undefined) firstEnvironmentId = environmentId
+      else expect(environmentId).toBe(firstEnvironmentId)
+      const schedule = JSON.parse(readFileSync(legacy.schedulePath, 'utf8'))
+      expect(schedule.unit).toEqual({ name: 'schedule', version: 3 })
+      expect(schedule.tables.tasks[legacy.scheduleId]).toMatchObject({
+        record: { id: legacy.scheduleId, title: legacy.scheduleTitle, scheduledAt: '2099-01-01T09:00:00.000Z' },
+        status: 'paused',
+      })
+      expect(schedule.tables.tasks[legacy.scheduleId].target).toEqual({
+        kind: 'new', create: { destination: { kind: 'workspace', workspaceId: legacy.workspaceId } },
+      })
       expect(gateway.getUnexpectedRequests()).toEqual([])
     } catch (error) {
       const artifactDir = await session.captureFailureArtifacts(`legacy-profile-upgrade-${boot}`)

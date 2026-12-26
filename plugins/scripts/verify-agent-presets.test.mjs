@@ -18,7 +18,6 @@ const FORK_END = [
   '      config:',
   '        provider: fork',
   '        toolName: subagent_fork',
-  '        backgroundMode: continuable',
 ].join('\n')
 
 function read(rel) {
@@ -302,13 +301,7 @@ test('omnimux bundle declaratively ships omni-agent.patch.yml with a DSH-version
   equal(read(patchRel), beforePatch, 'build-agent-presets.mjs must be idempotent for omni-agent.patch.yml')
 })
 
-test('omni-agent disables extra synchronous compaction retries via compactionRetries: 0 across generator and shipped forms', () => {
-  const generator = read('scripts/build-agent-presets.mjs')
-  ok(
-    /- id: compaction-basic\n\s+name: '@deepseek-ai\/dsh-compaction-basic'\n\s+config:\n\s+compactionRetries: 0\b/.test(generator),
-    'generator must configure compactionRetries: 0 on compaction-basic',
-  )
-
+test('omni-agent keeps original recent messages and built-in delegation with the installed DSH configuration contract', () => {
   const cordisRows = parsePresetDocuments('presets/omni-agent/agent.cordis.yml', read('presets/omni-agent/agent.cordis.yml'))[0]
   const patchDocs = parsePresetDocuments('plugins/omnimux/presets/omni-agent.patch.yml', read('plugins/omnimux/presets/omni-agent.patch.yml'))[0]
   const patchRows = patchDocs[0]?.insert?.[0]?.config?.plugins
@@ -320,8 +313,20 @@ test('omni-agent disables extra synchronous compaction retries via compactionRet
     const basic = compactionGroup.config.find((row) => row?.id === 'compaction-basic')
     ok(basic, `${label} must declare compaction-basic inside compaction group`)
     equal(basic.name, '@deepseek-ai/dsh-compaction-basic', `${label} compaction-basic must keep official package name`)
-    equal(basic.config?.compactionRetries, 0, `${label} compaction-basic must configure compactionRetries: 0`)
+    equal(Object.hasOwn(basic.config ?? {}, 'compactionRetries'), false, `${label} must omit the retired config key`)
+    equal(basic.config?.retainTail, true, `${label} must retain recent original messages`)
     equal(basic.config?.headroomTokens, 24576, `${label} compaction-basic must configure headroomTokens: 24576`)
     equal(basic.config?.maxTokens, 24576, `${label} compaction-basic must configure maxTokens: 24576`)
+
+    const delegation = rows.find((row) => row?.id === 'delegation')
+    ok(Array.isArray(delegation?.config), `${label} must declare delegation`)
+    equal(Object.hasOwn(delegation.isolate ?? {}, 'workflowEngine'), false)
+    ok(delegation.config.some(({ name }) => name === '@deepseek-ai/dsh-tool-subagent-control'))
+    const tools = delegation.config.filter(({ name }) => name === '@deepseek-ai/dsh-tool-subagent')
+    deepEqual(tools.map(({ config }) => config), [
+      { provider: 'spawn', toolName: 'subagent' },
+      { provider: 'fork', toolName: 'subagent_fork' },
+    ])
+    ok(!delegation.config.some(({ name }) => /dsh-(?:workflow-ptc|tool-workflow|tool-ralph)$/.test(name)))
   }
 })

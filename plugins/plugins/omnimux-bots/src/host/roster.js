@@ -12,6 +12,7 @@ import { nameProblem } from '../vendor/mentions.js'
 import { foregroundAddress, isActiveTask, ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir, realBeyond, unquote } from './folders.js'
 import { BotError, findBot } from './state.js'
+import { workspaceDirectoryOf } from './sessions.js'
 
 const normalizeName = value => String(value ?? '').trim().toLowerCase()
 
@@ -56,7 +57,7 @@ export function createRosterService(ctx, {
 } = {}) {
   const heldNames = new Set()
   const botUpdateHooks = new Set()
-  const resolveWorkspacePath = id => ctx.workspaceRegistry?.get?.(id)?.path
+  const resolveWorkspacePath = id => workspaceDirectoryOf(ctx, id)
 
   function onBotUpdate(fn) {
     if (typeof fn !== 'function') return () => {}
@@ -294,6 +295,7 @@ export function createRosterService(ctx, {
         sessionId,
         ...(isPrivate && cleanedWorkDir ? {} : { workspaceId: input.workspaceId }),
         cwd: sessionCwd,
+        expectedWorkspaceDirectory: sessionCwd === undefined ? workspaceDir : undefined,
         title: cleanName,
         agentPreset: effectivePresetId,
       })

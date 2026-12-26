@@ -52,13 +52,28 @@ export async function hasPendingNativeInput(ctx, sessionId, signal, { allowSeede
   }
 }
 
+function workspaceDirectory(registry, workspace) {
+  return workspace === undefined ? undefined : registry.environments.mainDirectory(workspace.defaultEnvironmentId)
+}
+
+export function workspaceDirectoryOf(ctx, workspaceId) {
+  if (workspaceId === undefined) return undefined
+  const registry = serviceOf(ctx, 'workspaceRegistry')
+  return workspaceDirectory(registry, registry?.get(workspaceId))
+}
+
+function sameWorkspaceDirectory(registry, workspaceId, { workspace, directory }) {
+  return registry.get(workspaceId) === workspace && workspaceDirectory(registry, workspace) === directory
+}
+
 export async function resolveWorkspace(ctx, workspaceId) {
   const registry = serviceOf(ctx, 'workspaceRegistry')
-  const workspace = registry?.get(workspaceId)
-  if (!workspace || await workspace.status() !== 'ok' || registry.get(workspaceId) !== workspace) {
+  const workspace = workspaceId === undefined ? undefined : registry?.get(workspaceId)
+  const directory = workspaceDirectory(registry, workspace)
+  if (directory === undefined || !await isFolder(directory) || !sameWorkspaceDirectory(registry, workspaceId, { workspace, directory })) {
     throw new BotError('workspace-not-found', 'The selected workspace directory is unavailable.')
   }
-  return workspace
+  return { workspace, directory }
 }
 
 /** A false barrier means no persistence listener acknowledged the write. */
@@ -118,17 +133,20 @@ export async function waitForSignal(signal, run, disposeLate) {
   }
 }
 
-export async function provisionSession(ctx, { sessionId, workspaceId, cwd: explicitCwd, title, agentPreset, allowSeeded = false }, signal) {
+export async function provisionSession(ctx, { sessionId, workspaceId, expectedWorkspaceDirectory, cwd: explicitCwd, title, agentPreset, allowSeeded = false }, signal) {
   if (!nonEmptySessionId(sessionId)) {
     throw new BotError('unavailable', 'The native Bot session identity could not be verified.')
   }
   // Only reads and attachment are interruptible here. Keep native creation
   // serialized so a retry cannot provision the same reservation twice.
   let targetPath = explicitCwd
-  let workspace
+  let workspaceSelection
   if (workspaceId !== undefined) {
-    workspace = await waitForSignal(signal, () => resolveWorkspace(ctx, workspaceId))
-    targetPath ??= workspace.path
+    workspaceSelection = await waitForSignal(signal, () => resolveWorkspace(ctx, workspaceId))
+    if (expectedWorkspaceDirectory !== undefined && workspaceSelection.directory !== expectedWorkspaceDirectory) {
+      throw new BotError('workspace-not-found', 'The selected workspace directory changed. Select it again.')
+    }
+    targetPath ??= workspaceSelection.directory
   } else if (targetPath !== undefined) {
     if (!(await waitForSignal(signal, () => isFolder(targetPath)))) {
       throw new BotError('workspace-not-found', `The selected working directory (${targetPath}) is unavailable.`)
@@ -146,6 +164,12 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
     () => observe(ctx, sessionId, signal),
     result => result?.[Symbol.dispose]?.(),
   )
+  // Recheck the selected main directory after the cold read. A Workspace
+  // entity keeps its identity when its environment resources change.
+  if (workspaceSelection && !sameWorkspaceDirectory(registry, workspaceId, workspaceSelection)) {
+    existing?.[Symbol.dispose]()
+    throw new BotError('workspace-not-found', 'The selected workspace directory is unavailable.')
+  }
   if (existing) {
     try {
       signal?.throwIfAborted()
@@ -169,9 +193,6 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
     signal?.throwIfAborted()
     // A working directory gives the Agent its project context without enrolling
     // it as a candidate for native Workspace blank-session reuse.
-    if (workspaceId !== undefined && registry?.get(workspaceId) !== workspace) {
-      throw new BotError('workspace-not-found', 'The selected workspace directory is unavailable.')
-    }
     const created = await controller.create({
       sessionId,
       cwd: targetPath,

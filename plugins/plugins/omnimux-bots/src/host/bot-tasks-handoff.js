@@ -1,6 +1,6 @@
 import { ACTIVE_TASK_STATUSES, foregroundAddress, pushThreadPart, taskAddress } from '../vendor/threads.js'
 import { BOTS_SOURCE_KIND, headOf } from './delivery.js'
-import { assertSession, flushNativeSession, observe, provisionSession } from './sessions.js'
+import { assertSession, flushNativeSession, observe, provisionSession, workspaceDirectoryOf } from './sessions.js'
 import { BotError, findBot } from './state.js'
 import {
   BRIEF_KEPT,
@@ -114,7 +114,7 @@ export function createBotTaskHandoff({
     }
     const { bot } = requireHandoffTask(work, signal)
     const expectedCwd = entry => entry.workDir
-      ?? (entry.workspaceId ? ctx.workspaceRegistry?.get?.(entry.workspaceId)?.path : getTeamDir?.())
+      ?? (entry.workspaceId ? workspaceDirectoryOf(ctx, entry.workspaceId) : getTeamDir?.())
     const workspaceDir = session.header.cwd
     if (!workspaceDir || workspaceDir !== expectedCwd(bot)) {
       throw new BotError('conflict', 'The background session directory no longer matches the Bot workspace.')
@@ -340,7 +340,7 @@ export function createBotTaskHandoff({
         } catch {}
       }
       if (!forked) {
-        const effectiveCwd = bot.workDir ?? (bot.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : undefined) ?? getTeamDir?.()
+        const effectiveCwd = bot.workDir ?? (bot.workspaceId ? workspaceDirectoryOf(ctx, bot.workspaceId) : undefined) ?? getTeamDir?.()
         const useExplicitCwd = bot.workDir !== undefined
         await provisionSession(ctx, {
           sessionId: actualNewSid,

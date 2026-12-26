@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { avatarFromSeed, encodeAvatarShape, parseAvatarShape } from '../avatar.js'
 import { cleanAvatarInput, createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
@@ -27,7 +28,7 @@ function makeRosterFixture(t) {
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => ({ id }) },
     workspaceRegistry: {
-      get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined),
+      ...workspaceRegistryFixture({ 'ws-team': teamDir }),
       archiveSession: async (id) => { calls.push(['archiveSession', id]) },
     },
     sessionController: {
@@ -274,7 +275,7 @@ test('updateBot clears unsupported effort when switching models without explicit
     logger: { warn() {} },
     agents: { get: () => undefined, list: () => [] },
     sessions: { get: id => ({ id }) },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     sessionController: {
       selectModel: async (sel) => {
         selectCalls.push(sel)
@@ -349,7 +350,7 @@ test('updateBot accepts permission: null, deletes bot.permission, and reapplies 
     logger: { warn() {} },
     agents: { get: id => agentsById.get(id), list: () => [...agentsById.values()] },
     sessions: { get: id => sessionsById.get(id) },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get(name) {
       if (name === 'permissionPresets') {
         return {

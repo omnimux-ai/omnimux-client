@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { searchProjectSessions } from './bot-project-search.js'
+import { createProjectSearchContinuations, searchProjectSessions } from './bot-project-search.js'
 
 const signal = new AbortController().signal
 const record = id => ({ header: { id, cwd: '/project' } })
@@ -10,8 +10,11 @@ const hit = id => ({
 const result = id => ({ sessionId: id, snippet: id })
 const providerError = code => Object.assign(new Error(code), { code })
 
-function search(provider, readOwnedSessionIds = () => []) {
-  return searchProjectSessions('marker', { getSessionQuery: () => provider, readOwnedSessionIds, signal })
+async function search(provider, readOwnedSessionIds = () => []) {
+  const { items, hasMore } = await searchProjectSessions({ query: 'marker', archived: 'include' }, {
+    getSearchServices: () => ({ sessionQuery: provider }), readOwnedSessionIds, signal,
+  })
+  return { items: items.map(({ sessionId, snippet }) => ({ sessionId, snippet })), hasMore }
 }
 
 test('a corpus above the SQLite binding limit still uses a Project allowlist and DSH ranking', async () => {
@@ -109,4 +112,56 @@ test('excludes deleted private Bot sessionIds (privateArchives) until archive is
   ownedIds = []
   const afterRelease = await search(provider, () => ownedIds)
   assert.deepEqual(afterRelease.items.map(i => i.sessionId), ['priv-fg-1', 'priv-task-1', 'project-open'])
+})
+
+test('Alpha requests keep only current messages within the selected archive scope and skip previously shown IDs', async () => {
+  const ids = ['shown', 'archived', 'private', 'active', 'shadowed']
+  const readOwnedSessionIds = () => ['private']
+  const provider = {
+    async listSessions() { return ids.map(record) },
+    async searchSessions({ sessionFilters, eventFilters, limit }) {
+      assert.deepEqual(sessionFilters, [{ kind: 'id', values: ['archived', 'shadowed'] }])
+      assert.deepEqual(eventFilters, [
+        { kind: 'type', values: ['user/message', 'assistant/message'] },
+        { kind: 'surface', values: ['current'] },
+      ])
+      assert.equal(limit, 101)
+      const superseded = hit('shadowed')
+      superseded.bestMatch.surface = 'shadowed'
+      return { items: [superseded, hit('archived')] }
+    },
+  }
+  const response = await searchProjectSessions({
+    query: 'marker', archived: 'only', seen: ['shown'], expanded: true,
+  }, {
+    getSearchServices: () => ({
+      sessionQuery: provider,
+      workspaceRegistry: { archivedSessionIds: ['shown', 'archived', 'private', 'shadowed'] },
+    }),
+    readOwnedSessionIds,
+    signal,
+  })
+  assert.deepEqual(response, {
+    available: true, complete: true, hasMore: false,
+    items: [{ sessionId: 'archived', field: 'prompt', snippet: 'archived', highlights: [] }],
+  })
+})
+
+test('continuation references expire, evict oldest inactive windows, and can be cleared', () => {
+  let now = 0
+  const cache = createProjectSearchContinuations(() => now)
+  const peer = {}
+  const initial = cache.write(peer, 'marker', 'exclude', ['a'])
+  assert.deepEqual(cache.read(initial, peer, 'marker', 'exclude'), ['a'])
+  let recent
+  for (let position = 0; position < 32; position += 1) {
+    recent = cache.write(peer, 'marker', 'exclude', [`later-${position}`])
+  }
+  assert.throws(() => cache.read(initial, peer, 'marker', 'exclude'), { code: 'stale' })
+  assert.deepEqual(cache.read(recent, peer, 'marker', 'exclude'), ['later-31'])
+  now = 15 * 60 * 1000
+  assert.throws(() => cache.read(recent, peer, 'marker', 'exclude'), { code: 'stale' })
+  const active = cache.write(peer, 'marker', 'exclude', ['b'])
+  cache.clear()
+  assert.throws(() => cache.read(active, peer, 'marker', 'exclude'), { code: 'stale' })
 })

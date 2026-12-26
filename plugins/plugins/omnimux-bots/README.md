@@ -6,13 +6,13 @@
 
 [Beta 内测插件](../../../app/config/plugin-tiers.json)随正式桌面安装包打包但全新 Profile 默认关闭，声明 `"private": true`，不上架在线市场索引、不发布 npm。用户可在插件中心找到 `Bots（内测版）` / `Bots (Beta)` 手动开启或关闭；本地研发也可在 `app/` 运行 `corepack yarn omnimux:sync --isolated --wait omnimux omnimux-bots`，再运行 `corepack yarn omnimux:restart dev --wait` 在 Dev 环境启用。
 
-Bot Host 和侧栏组合要求当前捆绑的 DSH `0.3.0-rc.5` 源提交 `42235f1`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
+Bot Host 和侧栏组合要求当前捆绑的 DSH `0.4.0-alpha.2` 源提交 `22f5e5b`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
 
 ## 会话与任务
 
 重启时，如果侧栏加载早于 Bot 服务，服务就绪后会通知已连接的侧栏重新读取列表。群聊消息可能先于 DSH 会话目录恢复。群聊会先尝试连接已有会话。若会话尚未列出，会刷新目录，并在该会话出现后自动接入原生输入框。取得会话引用后，还会检查历史消息流是否打开。目录刷新后仍找不到会话、首次打开失败或连接中断时，保留群聊记录并提供「重试」。切换群聊或关闭视图会释放原会话和等待中的订阅。
 
-[Host 领域服务](src/host/index.js)通过 StorageDomain 持久化 Bot、任务、分段和请求回执。新建 Bot 时选择已登记的目录。Host 按该目录创建独立 Session 并保存实际 Session ID，项目的新建会话仍按工作区成员查找可复用草稿。Hub 根据归属索引投影项目列表，并由有权限的桌面或浏览器窗口通过 [HTTP](../omnimux/src/host/bot-http.js) 读取变更。
+[Host 领域服务](src/host/index.js)通过 StorageDomain 持久化 Bot、任务、分段和请求回执。新建 Bot 时选择已登记的目录。Host 按该目录创建独立 Session 并保存实际 Session ID，工作区有多个目录时，使用所选工作区的主目录作为新建 Bot 会话的目录。该会话独立于工作区，项目的新建会话仍按工作区成员查找可复用草稿。Hub 根据归属索引投影项目列表，并由有权限的桌面或浏览器窗口通过 [HTTP](../omnimux/src/host/bot-http.js) 读取变更。
 
 任务的原生执行、模型选择、提问和审批由 DSH 提供。Bot 主会话的 Agent 可调用 `omnimux_bot_start_task` 委派任务。DSH 工具注册表按 Agent 当前的 Bot、任务或群组归属提供对应工具。项目会话和无 Agent 上下文的调用看不到这些工具。工具和新建任务界面调用同一个状态服务。Bot 身份、提示词和任务说明进入原生交互链路，任务输出留在对应会话中。
 

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { foregroundAddress, isActiveTask, pushThreadPart, resolveLogicalSession, taskAddress } from '../vendor/threads.js'
 import { checkDirectoryOverlap, cleanWorkDir, realBeyond, within } from './folders.js'
 import { TERMINAL_WORK_STATUSES } from './index-snapshot.js'
-import { deliver, flushNativeSession, hasPendingNativeInput, provisionSession, resolveWorkspace } from './sessions.js'
+import { deliver, flushNativeSession, hasPendingNativeInput, provisionSession, resolveWorkspace, workspaceDirectoryOf } from './sessions.js'
 import { BotError, findBot, hash, parseInput } from './state.js'
 
 /** Look up a Bot task by ID or throw a structured not-found error. */
@@ -97,7 +97,7 @@ export function createRuntimeActions(ctx, {
       rooms: state.rooms,
       privateArchives: state.privateArchives,
       ...(excludeBotId !== undefined ? { excludeBotId } : {}),
-      resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+      resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
     })
   }
 
@@ -208,7 +208,7 @@ export function createRuntimeActions(ctx, {
         resolvedWs = await resolveWorkspace(ctx, workspaceId)
       }
       if (input.action === 'createBot') {
-        const candidateDir = explicitCwd ?? resolvedWs?.path
+        const candidateDir = explicitCwd ?? resolvedWs?.directory
         if (candidateDir) {
           await verifyDirectoryOverlap(candidateDir, { isPrivate: false, teamDir: getTeamDir() })
         }
@@ -225,8 +225,11 @@ export function createRuntimeActions(ctx, {
     }
     const { sessionId, botId, taskId, logicalAddress } = operation
     if (operation.stage === 'provisioning') {
+      const expectedWorkspaceDirectory = explicitCwd === undefined && input.action === 'createBot'
+        ? workspaceDirectoryOf(ctx, workspaceId)
+        : undefined
       if (input.action === 'createBot') {
-        const candidateDir = explicitCwd ?? (workspaceId !== undefined ? ctx.workspaceRegistry?.get?.(workspaceId)?.path : undefined)
+        const candidateDir = explicitCwd ?? expectedWorkspaceDirectory
         if (candidateDir) {
           try {
             await verifyDirectoryOverlap(candidateDir, { isPrivate: false, teamDir: getTeamDir() })
@@ -242,6 +245,7 @@ export function createRuntimeActions(ctx, {
           sessionId,
           ...(workspaceId !== undefined ? { workspaceId } : {}),
           ...(explicitCwd !== undefined ? { cwd: explicitCwd } : {}),
+          expectedWorkspaceDirectory,
           title,
         }, runnerSignal)
       } catch (cause) {

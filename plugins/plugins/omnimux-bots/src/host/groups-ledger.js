@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { roomVisible } from '../vendor/room-message.js'
 import { searchGroupBook } from './group-search.js'
 import { canonicalDir } from './scheduler.js'
-import { observe, provisionSession } from './sessions.js'
+import { observe, provisionSession, workspaceDirectoryOf } from './sessions.js'
 import { BotError } from './state.js'
 import {
   postReceipt,
@@ -452,7 +452,7 @@ export function createGroupLedger({
       if (!targetLoc.cwd && !targetLoc.workspaceId) {
         throw new BotError('workspace-not-found', 'A workspace or working directory is required.')
       }
-      const expectedCwd = targetLoc.cwd ?? ctx.workspaceRegistry?.get?.(targetLoc.workspaceId)?.path
+      const expectedCwd = targetLoc.cwd ?? workspaceDirectoryOf(ctx, targetLoc.workspaceId)
 
       let needsRotate = false
       if (room.sessionId) {

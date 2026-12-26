@@ -181,7 +181,14 @@ export function install(rt) {
   const sessionLostRetries = new Map()
 
   if (typeof ctx?.on === 'function') {
-    const offStop = ctx.on('workspace/session-stop', keepSessionLive)
+    const offStop = ctx.on('workspace/session-stop', ({ sessionIds }) => {
+      // The same signal is sent before permanent deletion. Only a session
+      // already archived by the workspace can be restored here.
+      const archived = ctx.workspaceRegistry?.archivedSessionIds
+      for (const sessionId of sessionIds) {
+        if (archived?.includes(sessionId)) keepSessionLive({ sessionId })
+      }
+    })
     if (typeof offStop === 'function') disposers.push(offStop)
 
     const offAct = ctx.on('workspace/session-activity', (req, next) => {
@@ -197,8 +204,8 @@ export function install(rt) {
     })
     if (typeof offStatus === 'function') disposers.push(offStatus)
 
-    const offReqErr = ctx.on('agent/request-error', async ({ agent, failure }, next) => {
-      if (failure?.code !== 'LOCAL_AGENT_SESSION_LOST' || !agent?.id || isReadOnly()) {
+    const offRequestFinish = ctx.on('agent/request-finish', async ({ agent, reason }, next) => {
+      if (reason.kind !== 'error' || reason.failure.code !== 'LOCAL_AGENT_SESSION_LOST' || !agent?.id || isReadOnly()) {
         return next()
       }
       if (!rt.isBotSession?.(agent.id) || rt.roomOf?.(agent.id) !== undefined) {
@@ -222,7 +229,7 @@ export function install(rt) {
       }
       return next()
     })
-    if (typeof offReqErr === 'function') disposers.push(offReqErr)
+    if (typeof offRequestFinish === 'function') disposers.push(offRequestFinish)
 
     const offDisposed = ctx.on('agent/disposed', ({ agent }) => {
       const sid = agent?.id

@@ -111,12 +111,34 @@ it('records cancelled tools and model requests as completions, not failures', as
     .toEqual([true, true, 'cancelled'])
 })
 
-it('records the retry decision while delegating the official request-error waterfall exactly once', async () => {
-  const { ctx, records, dispatch } = await environment()
-  const next = vi.fn(async () => ({ kind: 'retry' }))
-  const action = await dispatch('agent/request-error', { agent: { id: 'session-a' }, turn: 1, step: 2, provider: 'test', failure: { code: 'RATE_LIMIT' } }, next)
-  expect(action).toEqual({ kind: 'retry' }); expect(next).toHaveBeenCalledOnce()
+it.each(['error', 'aborted'])('records the %s finish while forwarding the retry decision exactly once', async (kind) => {
+  const { records, dispatch } = await environment()
+  const retry = { kind: 'retry', beforeResend: vi.fn() }
+  const next = vi.fn(async () => retry)
+  const action = await dispatch('agent/request-finish', {
+    agent: { id: 'session-a' }, turn: 1, step: 2, config: { provider: 'test' },
+    reason: { kind, failure: { code: 'RATE_LIMIT' } },
+  }, next)
+  expect(action).toBe(retry)
+  expect(next).toHaveBeenCalledOnce()
+  expect(retry.beforeResend).not.toHaveBeenCalled()
+  expect(records()).toContainEqual(expect.objectContaining({
+    event: 'request.attempt-failed', fields: { sessionId: 'session-a', turn: 1, step: 2, provider: 'test', failureCode: 'RATE_LIMIT' },
+  }))
   expect(records().at(-1)).toMatchObject({ event: 'request.retry-decision', fields: { sessionId: 'session-a', turn: 1, step: 2, retry: true } })
+})
+
+it('does not count a successful finish as a failure and delegates the action to downstream listeners', async () => {
+  const { records, dispatch } = await environment()
+  const retry = { kind: 'retry', beforeResend: vi.fn() }
+  const next = vi.fn(async () => retry)
+  const action = await dispatch('agent/request-finish', {
+    agent: { id: 'session-a' }, turn: 1, step: 2, config: { provider: 'test' }, reason: { kind: 'stop' },
+  }, next)
+  expect(action).toBe(retry)
+  expect(next).toHaveBeenCalledOnce()
+  expect(retry.beforeResend).not.toHaveBeenCalled()
+  expect(records().filter(record => record.source === 'host.llm')).toEqual([])
 })
 
 it('correlates metadata with canonical Session Log sequence and time without recording its payloads', async () => {
@@ -153,7 +175,12 @@ it('summarizes a running turn\'s failed requests once and keeps the error that e
   await new Promise(resolve => setTimeout(resolve, 0))
   const session = { header: { id: 'a' } } as never
   ctx.emit('session/event', session, { type: 'turn/start', seq: 1, time: 1, data: { turn: 1 } } as never)
-  for (let i = 0; i < 5; i++) await dispatch('agent/request-error', { agent: { id: 'a' }, turn: 1, step: 1, provider: 'test', failure: { code: 'NETWORK', message: 'socket hang up' } }, async () => ({ kind: 'retry' }))
+  for (let i = 0; i < 5; i++) {
+    await dispatch('agent/request-finish', {
+      agent: { id: 'a' }, turn: 1, step: 1, config: { provider: 'test' },
+      reason: { kind: 'error', failure: { code: 'NETWORK', message: 'socket hang up' } },
+    }, async () => ({ kind: 'retry' }))
+  }
   const request = { provider: 'test', model: 'example', sessionId: 'a', messages: [{ role: 'user', content: 'private prompt' }] }
   const failed = dispatch('llm/stream', request, async function* () { throw new Error('socket hang up') })
   await expect(failed.next()).rejects.toThrow('socket hang up')
@@ -167,7 +194,8 @@ it('summarizes a running turn\'s failed requests once and keeps the error that e
   expect(records()[0]).toMatchObject({ level: 'error', fields: { purpose: 'session-title' }, error: { message: 'title failed' } })
   expect(records()[1]).toMatchObject({ level: 'error', fields: { sessionId: 'a', turn: 1 }, error: { message: 'Provider failed: Authorization: Bearer ****' } })
   expect(records()[2]).toMatchObject({ level: 'error', message: 'Turn failed: NETWORK', fields: { sessionId: 'a', turn: 1, outcome: 'error', modelFailures: 5, failureCode: 'NETWORK', failureStatus: 503 } })
-  expect(JSON.stringify(records())).not.toContain('private')
+  expect(JSON.stringify(records())).not.toContain('private prompt')
+  expect(JSON.stringify(records())).not.toContain('private-value')
 })
 
 it('records an MCP outage once with its last error, the end of retries and the recovery, and forgets removed servers', async () => {

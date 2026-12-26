@@ -57,6 +57,10 @@ The existing Hub WebSocket associates each authenticated window with its current
 
 Clip sends live commands through the target window and confirms them through its Host routes. Automatic surface following leaves Clip tools on the current workbench. `clip_open` handles explicit project navigation to the canvas Portal or standalone editor. [Clip command contract](../../docs/contracts/clip-live-control.md#租约命令与失败)
 
+## Project session search
+
+The managed Bots sidebar uses the pinned DSH stream format to show Project search results. The existing owner-only route filters the Host's session list for Bot ownership and archive selection before it asks the DSH index to rank results. It searches current user and assistant messages and checks ownership again before returning excerpts. The existing SessionQuery setting controls availability for this scoped search. Short-lived page references let large result lists continue without sending every earlier session ID again. References are scoped to the signed-in browser, query, and archive selection. Without a managed Bot tree, the sidebar uses the native DSH search.
+
 ## Product chrome
 
 The host half embeds overlay config in the Web index (`window.__OMNIMUX_BRAND__`). The browser half covers official whale / wordmark / tab title / favicon without detaching React nodes. Empty-session hero mark prefers the official `conversation.hero.brand.mark` slot (`priority: -10`); `coverHeroFish` remains the DOM fallback. Config fields (all optional): `productName`, `logoSvg`, `wordmarkText`, `replaceHeroMark`, `hidePreviewBadge`, `rewriteWelcome`, `heroHeadline`, `heroHeadlineFit`, `heroHeadlineMaxPx`, `heroHeadlineMinPx`. Brand defaults are existing configuration, not the current public positioning; read the Config source rather than restoring an old social-team tagline from this document.

@@ -1,13 +1,14 @@
 import { createElement, Fragment, useCallback, useMemo } from 'react'
 import { workspaceBrowserSources } from './projection.js'
+import { createProjectSearch } from './project-search.js'
 import { SidebarBotsProjectsSplit } from './sidebar-split.js'
 
 const WORKSPACE_SLOT = 'sidebar.workspaces'
 const NATIVE_MODULE = '@deepseek-ai/dsh-client-ui-workspace'
 const MANAGED_PRIORITY = -10
-const DSH_VERSION = '0.3.0-rc.5'
+const DSH_VERSION = '0.4.0-alpha.2'
 // The packaged Client publishes the seven-character form in its boot manifest.
-const DSH_COMMIT = '42235f1263a2e7bd2e07617d27f498dcbb77a261'
+const DSH_COMMIT = '22f5e5ba5fe4990824a6d5101e75d752763d9ac0'
 
 export const BOT_TREE_SLOT = 'omnimux.bots.tree'
 
@@ -15,6 +16,7 @@ export const BOT_TREE_SLOT = 'omnimux.bots.tree'
 // Session context-menu content and its legacy menu-item seat stay with DSH.
 const BROWSER_SLOTS = [
   { native: 'sidebar.workspaces.directoryFlow', alias: 'omnimux.bots.projects.directoryFlow', kind: 'single' },
+  { native: 'sidebar.workspaces.header.action', alias: 'omnimux.bots.projects.header.action', kind: 'list' },
   { native: 'sidebar.workspaces.session.row.action', alias: 'omnimux.bots.projects.row.action', kind: 'list' },
   { native: 'sidebar.session.row.leading', alias: 'omnimux.bots.projects.row.leading', kind: 'list', inline: true },
   { native: 'sidebar.session.row.trailing', alias: 'omnimux.bots.projects.row.trailing', kind: 'list', inline: true },
@@ -54,21 +56,6 @@ function readNativeEntry(slots) {
   return matches ? entry : undefined
 }
 
-async function searchProjects(query, signal) {
-  const response = await fetch('/omnimux/bots', {
-    method: 'POST', credentials: 'same-origin', redirect: 'error', signal,
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ action: 'searchProjects', query }),
-  })
-  if (!response.ok) throw new Error('Project content search failed.')
-  const { ok, result } = await response.json()
-  signal.throwIfAborted()
-  if (ok !== true || !Array.isArray(result?.items) || typeof result.hasMore !== 'boolean') {
-    throw new Error('Invalid Project content search response.')
-  }
-  return result
-}
-
 function createWorkspaceRegion(NativeWorkspaceBrowser, readProjectsTitle, readSplitLabel, readSplitTooltip) {
   return function BotWorkspaceRegion({
     renderSlot, t, wide, expandSidebar, useBotTreeAvailable, useProjectOwnership, searchSessions, ...nativeProps
@@ -77,7 +64,7 @@ function createWorkspaceRegion(NativeWorkspaceBrowser, readProjectsTitle, readSp
     const owned = useProjectOwnership(value => value)
     // WorkspaceBrowser restarts (and aborts) its active search when this
     // binding changes. The observable keeps equal ownership sets stable.
-    const search = useMemo(() => owned.size === 0 ? searchSessions : (query, signal) => searchProjects(query, signal),
+    const search = useMemo(() => owned.size === 0 ? searchSessions : createProjectSearch(),
       [owned, searchSessions])
     const renderBrowserSlot = useCallback((name, owner, options) => {
       const alias = ALIAS_BY_NAME.get(name)

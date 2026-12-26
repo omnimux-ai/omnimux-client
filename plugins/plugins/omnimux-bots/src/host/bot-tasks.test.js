@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { createApprovalsService } from './approvals.js'
 import { createBotTasksService } from './bot-tasks.js'
 import { createHandoffsService } from './handoffs.js'
@@ -96,7 +97,7 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
     },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get(name) {
       if (name === 'jobs') {
         return {
@@ -401,7 +402,7 @@ test('concurrent task completions on the same Bot serialize cleanly and failed a
     tools: { register(def, opts) { tools.set(def.name, { def, opts }); return () => tools.delete(def.name) } },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -594,7 +595,7 @@ test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() a
     tools: { register: () => () => {} },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -928,7 +929,7 @@ test('auto fg-handoff preserves peer workId across Turn 1 ask_back ending during
     },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -1272,7 +1273,7 @@ test('cancelling parked waiting work reconciles fg-handoff movedTask, bot-handof
     },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -1614,7 +1615,7 @@ test('findPeerWorkOnSession prefers non-terminal queued work #W2 over terminal h
     },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -1897,7 +1898,7 @@ test('ADV_cancel_during_handleTaskTurnEnd_waiting_work_race settles task to stop
     },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -2156,7 +2157,7 @@ test('ADV_w2_bound_to_movedTask_completes_while_w3_queued_on_oldSid rebinds W3 o
     },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -3026,8 +3027,7 @@ test('background delegation uses the team directory only for Bots without an ass
     delete target.workDir
     if (mode === 'team') delete target.workspaceId
     if (mode === 'missing') target.workspaceId = 'removed'
-    const workspace = { id: 'ws-team', path: h.altDir, status: async () => 'ok' }
-    h.ctx.workspaceRegistry.get = id => id === workspace.id ? workspace : undefined
+    h.ctx.workspaceRegistry = workspaceRegistryFixture({ 'ws-team': h.altDir })
     const run = startBackgroundDelegation(t, h, 'Use only the assigned working directory')
     const receipt = await run.submission
     if (mode === 'missing') {

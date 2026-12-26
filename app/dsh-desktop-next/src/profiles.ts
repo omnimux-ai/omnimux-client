@@ -472,7 +472,7 @@ export class NextProfiles {
     const dir = this.directory(name)
     const declared = this.manifest(name).dependencies
     const dependencies = isRecord(declared) ? declared : {}
-    const stale = ON_DEMAND_BUNDLES.filter((bundle) => {
+    const stale: string[] = ON_DEMAND_BUNDLES.filter((bundle) => {
       if (!Object.hasOwn(dependencies, bundle)) return false
       // The installed copy decides; a dependency pnpm never placed keeps the exact version it was saved with.
       let version = dependencies[bundle]

@@ -3,7 +3,7 @@ import { ACTIVE_TASK_STATUSES, foregroundAddress, roomMemberAddress, taskAddress
 import { BOTS_SOURCE_KIND, TASK_FOLLOW_UP_DELIVERY_PREFIX, deliverPrompt, headOf, serviceOf } from './delivery.js'
 import { checkDirectoryOverlap, cleanWorkDir, within } from './folders.js'
 import { canonicalDir } from './scheduler.js'
-import { cancelNativeSession, deliver, provisionSession } from './sessions.js'
+import { cancelNativeSession, deliver, provisionSession, workspaceDirectoryOf } from './sessions.js'
 import { inferCancelCause, normalizeCancelCause, normalizeTaskSendMode } from '../protocol.js'
 import { BotError, findBot, hash } from './state.js'
 import {
@@ -399,7 +399,7 @@ export function createBotTaskLifecycle({
           rooms: state.rooms,
           privateArchives: state.privateArchives,
           excludeBotId: bot.id,
-          resolveWorkspacePath: id => serviceOf(ctx, 'workspaceRegistry')?.get?.(id)?.path,
+          resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
         })
         if (exec !== undefined && typeof extraFolders?.approveFolder === 'function') {
           await extraFolders.approveFolder(exec, {

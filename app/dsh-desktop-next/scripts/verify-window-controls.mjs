@@ -460,8 +460,10 @@ try {
 
   // The official Plugins header owns its own draggable geometry.
   await page.getByRole('button', { name: /^(插件|Plugins)$/ }).click()
-  await page.locator('[data-plugin-panel]').waitFor({ state: 'visible' })
-  const controls = page.locator('[data-next-plugin-controls]')
+  const pluginPanel = page.locator('[data-plugin-panel]')
+  await pluginPanel.waitFor({ state: 'visible' })
+  const overview = pluginPanel.locator('[data-plugin-overview]')
+  const controls = overview.locator('[data-next-plugin-controls]')
   await controls.waitFor({ state: 'visible' })
   for (const name of ['dsh-community-market', 'dshmarket', '@agents-anywhere/dsh-bridge-next', 'omnimux', 'dsh-better-sidebar']) {
     assert.equal(await page.locator(`[data-plugin-package="${name}"]`).count(), 0)
@@ -562,7 +564,7 @@ try {
   await page.locator('[data-dsh-market-root]').waitFor({ state: 'visible' })
   assert.ok(await page.locator('[data-dsh-market-root] svg').count() > 0)
   assert.deepEqual(errors, [])
-  await pluginViews.getByRole('tab', { name: /^(已安装|Installed)$/ }).click()
+  await pluginViews.getByRole('tab', { name: /^(我的|My plugins)$/ }).click()
   await controls.waitFor({ state: 'visible' })
   await assertMarketStyles('after opening and closing dsh-market')
   await communityChoice.click({ position: { x: 10, y: 10 } })
@@ -585,11 +587,15 @@ try {
   await controls.getByRole('button', { name: /^(重试|Retry)$/ }).click()
   await controls.getByRole('alert').waitFor({ state: 'hidden' })
   const cuaSettings = controls.locator('[data-next-computer-use]')
+  const desktopCuaDetail = pluginPanel.locator('[data-plugin-item-detail="desktop-next-computer-use"]')
+  const openCuaDetail = () => controls.getByRole('button', { name: /^(电脑操作|Computer Use) — / }).click()
+  const pluginDetailHeader = pluginPanel.locator('[data-plugin-page-header="detail"]')
+  const backToPlugins = pluginDetailHeader.getByRole('button', { name: /^(返回插件|Back to plugins)$/ })
   // The overview now uses compact plugin rows; runtime status lives on the detail page.
   const checkCuaStatus = async status => {
-    await controls.getByRole('button', { name: /^(电脑操作|Computer Use) — / }).click()
-    await page.locator('[data-next-computer-use]').getByRole('status').getByText(status).waitFor()
-    await page.getByRole('button', { name: /^(返回插件(?:列表)?|Back to plugins)$/ }).click()
+    await openCuaDetail()
+    await desktopCuaDetail.getByRole('status').getByText(status).waitFor()
+    await backToPlugins.click()
     await controls.waitFor({ state: 'visible' })
     await page.waitForFunction(() => {
       const toggle = document.querySelector('[data-next-plugin-controls] [data-next-computer-use] [role="switch"]')
@@ -600,12 +606,13 @@ try {
   const cuaSwitch = cuaSettings.getByRole('switch', { name: /^(启用电脑操作|Enable Computer Use)$/ })
   assert.equal(await cuaSwitch.isChecked(), false)
   assert.equal(await cuaSwitch.isDisabled(), false)
-  const firstGroup = page.locator('[data-plugin-group]').first()
+  const builtInGroup = pluginPanel.locator('[data-mine-group="builtin"]')
   const topBox = await controls.boundingBox()
-  const groupBox = await firstGroup.boundingBox()
-  assert.ok(topBox.y + topBox.height <= groupBox.y, 'Special controls belong above ordinary plugin groups')
-  assert.ok(Math.abs(topBox.x - groupBox.x) < 1 && Math.abs(topBox.width - groupBox.width) < 1,
-    'Overview controls must fill the same content width as the official plugin list')
+  const groupBox = await builtInGroup.boundingBox()
+  const overviewBox = await overview.boundingBox()
+  assert.ok(groupBox.x + groupBox.width <= topBox.x, 'Desktop controls stay in the detail column beside built-in plugins')
+  assert.ok(Math.abs(topBox.x - overviewBox.x) < 1 && Math.abs(topBox.width - overviewBox.width) < 1,
+    'Overview controls fill the official detail content')
   const cards = controls.locator('[data-next-plugin-card]')
   const remoteCard = await cards.filter({ has: page.locator('[data-next-remote-control]') }).boundingBox()
   const cuaCard = await cards.filter({ has: page.locator('[data-next-computer-use]') }).boundingBox()
@@ -660,10 +667,8 @@ try {
   const refresh = page.getByRole('button', { name: /^(刷新|Refresh)$/ })
   await checkClickableRegion(refresh)
   await refresh.click()
-  const pluginPanel = page.locator('[data-plugin-panel]')
-  // dsh 0.2.2 scrolls the page body under a pinned header bar; earlier releases scroll the whole panel.
-  const pluginScroller = page.locator('[data-plugin-panel] [data-plugin-body], [data-plugin-panel]:not(:has([data-plugin-body]))')
-  const pluginHeader = page.locator('[data-plugin-page-header="list"]')
+  const pluginScroller = pluginPanel.locator('[data-plugin-body]')
+  const pluginHeader = pluginPanel.locator('[data-plugin-page-header="list"]')
   const checkPluginReopen = async () => {
     await reopen.waitFor({ state: 'visible' })
     await page.waitForFunction(() => Number.parseFloat(getComputedStyle(document.querySelector('[data-shell-overlay]').parentElement).gridTemplateColumns) === 0)
@@ -686,63 +691,71 @@ try {
       inPageHeader: false, clickable: true },
     'The official toggle stays beside the native traffic lights, independently of the centered content and scrolling')
   }
-  const checkPluginHeader = async () => {
-    const geometry = await drag.evaluate(header => {
+  const checkPluginHeader = async (header = pluginHeader) => {
+    const geometry = await header.evaluate(header => {
       const column = document.querySelector(':has(> [data-shell-overlay]) > :has([data-plugin-panel])')
       const style = getComputedStyle(header)
       const pseudo = getComputedStyle(column, '::before')
       return { headerPosition: style.position, region: style.getPropertyValue('-webkit-app-region'),
-        // dsh 0.2.2 positions the head relative to its sticky bar once that bar measured its natural height.
-        naturalBar: header.closest('[data-plugin-bar]')?.hasAttribute('data-natural') === true,
+        height: header.getBoundingClientRect().height,
         extraCaption: pseudo.content, extraRegion: pseudo.getPropertyValue('-webkit-app-region') }
     })
     assert.equal(geometry.region, 'drag')
-    assert.equal(geometry.headerPosition, geometry.naturalBar ? 'relative' : 'static', 'Keep the official header in normal document flow')
+    assert.match(geometry.headerPosition, /^(relative|static)$/, 'Keep the official header in normal document flow')
     assert.equal(geometry.extraCaption, 'none', 'Next must not add its old fixed caption band')
     assert.notEqual(geometry.extraRegion, 'drag')
+    return geometry.height
   }
-  await checkPluginHeader()
-  const titleBox = await pluginHeader.getByRole('heading', { level: 1 }).boundingBox()
-  const contentBox = await controls.boundingBox()
-  assert.ok(Math.abs(titleBox.x - contentBox.x) < 1, 'The official plugin title stays aligned with its content')
-  // 0.1.7 pads the official plugin page head by `--dsh-frame-top-clearance` (48px on darwin),
-  // so the title now clears the caption band instead of scrolling underneath it.
-  const frameClearance = await page.evaluate(() =>
-    Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dsh-frame-top-clearance')) || 0)
-  assert.equal(titleBox.y, 28 + frameClearance, 'The caption must preserve the official title position')
+  const checkPluginToolbar = async (rows = 1) => {
+    assert.equal(await checkPluginHeader(), rows * 52, 'Each plugin toolbar row must match the official 52px window chrome')
+    const bounds = await refresh.evaluate(button => {
+      const header = button.closest('[data-plugin-page-header="list"]')
+      const title = header.querySelector('[data-plugin-header-part="title"]')
+      const text = document.createRange()
+      text.selectNodeContents(title)
+      const toolbar = header.querySelector('[data-plugin-toolbar]')
+      const buttonBox = button.getBoundingClientRect()
+      return {
+        title: text.getBoundingClientRect().toJSON(),
+        header: header.getBoundingClientRect().toJSON(),
+        toolbar: toolbar.getBoundingClientRect().toJSON(),
+        refreshHit: button.contains(document.elementFromPoint(buttonBox.x + buttonBox.width / 2, buttonBox.y + buttonBox.height / 2)),
+      }
+    })
+    assert.ok(bounds.title.width > 0 && bounds.title.left >= bounds.header.left - 1,
+      `The official toolbar title must be visible inside its header: ${JSON.stringify(bounds)}`)
+    assert.ok(bounds.title.right <= bounds.toolbar.left && bounds.refreshHit,
+      `The toolbar cannot cover the title or obstruct Refresh: ${JSON.stringify(bounds)}`)
+    assert.ok(Math.abs(bounds.title.y + bounds.title.height / 2 - (bounds.header.bottom - 26)) < 2,
+      'The title stays vertically centered in its toolbar row')
+    await checkClickableRegion(refresh)
+    await refresh.click({ trial: true })
+  }
+  await checkPluginToolbar()
   await page.setViewportSize({ width: 1800, height: 840 })
-  await checkPluginHeader()
-  assert.ok(Math.abs((await pluginHeader.getByRole('heading', { level: 1 }).boundingBox()).x - (await controls.boundingBox()).x) < 1,
-    'A wide window keeps the title aligned with the centered content column')
+  await checkPluginToolbar()
   const addPlugin = page.getByRole('button', { name: /^(添加插件|Add plugin)$/ })
   await checkClickableRegion(addPlugin)
   await addPlugin.click()
   await page.getByRole('dialog').waitFor()
   await page.getByRole('dialog').press('Escape')
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
-  await page.setViewportSize({ width: 1280, height: 480 })
+  await page.setViewportSize({ width: 1280, height: 320 })
   const beforeScroll = await pluginHeader.boundingBox()
   await pluginScroller.evaluate(element => { element.scrollTop = 220 })
   const scrollTop = await pluginScroller.evaluate(element => element.scrollTop)
   assert.ok(scrollTop > 0)
-  const pinnedHeader = await pluginHeader.evaluate(header => header.closest('[data-plugin-bar]') !== null)
-  assert.ok(Math.abs((await pluginHeader.boundingBox()).y - (pinnedHeader ? beforeScroll.y : beforeScroll.y - scrollTop)) < 1,
-    'The official plugin header keeps its original scrolling behavior')
-  await checkPluginHeader()
+  assert.ok(Math.abs((await pluginHeader.boundingBox()).y - beforeScroll.y) < 1, 'The toolbar stays at the top while its detail content scrolls')
+  await checkPluginToolbar()
   await checkRowAboveScroller(pluginHeader, '[data-plugin-body]')
-  // The collapsed head paints only its top part, so only that part drags.
-  const headerTrim = await pluginHeader.evaluate(header => ({
-    region: getComputedStyle(header, '::after').getPropertyValue('-webkit-app-region'),
-    top: getComputedStyle(header, '::after').top,
-    paint: getComputedStyle(header.closest('[data-plugin-bar]')).getPropertyValue('--plugin-header-paint-height'),
-  }))
-  assert.deepEqual(headerTrim, { region: 'no-drag', top: headerTrim.paint, paint: headerTrim.paint })
-  // Controls remain interactive when scrolled to the top of the window.
+  // Visible controls stay interactive as they scroll up to the pinned toolbar.
+  const pinnedBottom = (await pluginHeader.boundingBox()).y + 52
+  await pluginScroller.evaluate(element => { element.scrollTop = 0 })
   const remoteGearY = (await remoteGear.boundingBox()).y
-  await pluginScroller.evaluate((element, delta) => { element.scrollTop += delta }, remoteGearY - 16)
-  assert.ok((await remoteGear.boundingBox()).y < 52)
-  await remoteGear.scrollIntoViewIfNeeded()
+  await pluginScroller.evaluate((element, delta) => { element.scrollTop = delta }, remoteGearY - pinnedBottom - 8)
   const remoteGearBox = await remoteGear.boundingBox()
+  assert.ok(remoteGearBox.y < remoteGearY && remoteGearBox.y >= pinnedBottom
+    && remoteGearBox.y + remoteGearBox.height <= 320, 'The scrolled action remains fully visible below the toolbar')
   assert.notDeepEqual(await page.evaluate(points => globalThis.__nextDragRegions(points),
     [[remoteGearBox.x + remoteGearBox.width / 2, remoteGearBox.y + remoteGearBox.height / 2]]), ['drag'])
   await remoteGear.click()
@@ -751,25 +764,23 @@ try {
   await page.screenshot({ path: join(screenshots, 'plugins-scrolled.png'), animations: 'disabled' })
   await pluginScroller.evaluate(element => { element.scrollTop = 0 })
   await page.setViewportSize({ width: 1280, height: 840 })
-  await page.locator('[data-plugin-item]').first().getByRole('button').first().click()
-  const detailHeader = page.locator('[data-plugin-page-header="detail"]')
-  await detailHeader.waitFor()
-  await checkPluginHeader()
+  await openCuaDetail()
+  await pluginDetailHeader.waitFor()
+  await checkPluginHeader(pluginDetailHeader)
   await collapse.click()
-  await checkPluginHeader()
+  await checkPluginHeader(pluginDetailHeader)
   await checkPluginReopen()
   await expand()
-  await detailHeader.click()
+  await backToPlugins.click()
   await controls.waitFor({ state: 'visible' })
   await collapse.click()
-  for (const width of [1800, 800, 1280]) {
+  for (const width of [1800, 800, 390, 1280]) {
     await page.setViewportSize({ width, height: 840 })
-    await checkPluginHeader()
+    await checkPluginToolbar(width === 390 ? 2 : 1)
     await checkPluginReopen()
-    assert.ok(await pluginPanel.evaluate(panel => Math.abs(panel.querySelector('h1').getBoundingClientRect().x
-      - panel.querySelector('[data-next-plugin-controls]').getBoundingClientRect().x) < 1),
-      'Collapsing the sidebar must not shift the official title away from its content')
-    if (width === 800) await page.screenshot({ path: join(screenshots, 'plugins-collapsed-narrow.png'), animations: 'disabled' })
+    if (width === 800 || width === 390) {
+      await page.screenshot({ path: join(screenshots, `plugins-collapsed-${String(width)}.png`), animations: 'disabled' })
+    }
   }
   await addPlugin.click()
   await page.getByRole('dialog').waitFor()
@@ -778,7 +789,7 @@ try {
   await page.getByRole('dialog').press('Escape')
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   await page.screenshot({ path: join(screenshots, 'plugins-collapsed.png'), animations: 'disabled' })
-  await page.setViewportSize({ width: 1280, height: 480 })
+  await page.setViewportSize({ width: 1280, height: 320 })
   await pluginScroller.evaluate(element => { element.scrollTop = 220 })
   assert.ok(await pluginScroller.evaluate(element => element.scrollTop) > 0)
   await checkPluginReopen()

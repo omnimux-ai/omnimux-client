@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
 import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
@@ -2652,13 +2653,9 @@ test('M4 MemoryPanel integrates with real SM2 host memory/tidy runtime: empty->a
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      return {
-        get: id => (id === 'ws-1' ? ws1 : undefined),
-        async archiveSession() {},
-      }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }, {
+      async archiveSession() {},
+    }),
     sessionQuery: {
       observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) },
     },

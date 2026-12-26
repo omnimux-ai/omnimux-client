@@ -140,12 +140,12 @@ it('aborts pending Host authorization when the bridge closes', async () => {
   expect(await readdir(f.root)).toEqual([])
 })
 
-it('rejects a preparation whose Host authorization fails, so the window copies the bytes instead', async () => {
+it('rejects an unauthorized resource and still accepts a separate byte export', async () => {
   const f = await fixture()
   f.resolve.mockRejectedValue(new Error('File drag resource unavailable'))
   await expect(f.call(FILE_DRAG_IPC.prepare,
     { kind: 'resource', address: 'dsh-resource://file/session/s/file.pdf', name: 'file.pdf', mediaType: 'application/pdf' })).rejects.toThrow('File drag resource unavailable')
-  await expect(f.prepare(new Uint8Array([1]), 'file.pdf')).resolves.toEqual(expect.any(String))
+  await expect(f.prepare(new Uint8Array([1]), 'independent.pdf')).resolves.toEqual(expect.any(String))
 })
 
 it('borrows only authorized unchanged files with the requested export name, never deleting the source', async () => {

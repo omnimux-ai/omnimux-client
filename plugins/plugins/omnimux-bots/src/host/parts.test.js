@@ -3,11 +3,40 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { REPLY_KIND } from '../vendor/context-pack.js'
 import { createContextRuntime } from './context-runtime.js'
 import { BOTS_SOURCE_KIND, HANDOFF_ACK } from './delivery.js'
 import { createBotRuntime } from './index.js'
 import { historyEntry, install as installParts } from './parts.js'
+
+test('a workspace stop batch restores archived Bot sessions without reopening active or project sessions', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'omx-parts-stop-'))
+  const ctx = new Context()
+  const archivedSessionIds = ['bot-main', 'bot-room', 'project']
+  const restored = []
+  ctx.provide('workspaceRegistry', {
+    archivedSessionIds,
+    async unarchiveSession(sessionId) { restored.push(sessionId) },
+  })
+  const parts = installParts({
+    ctx,
+    home,
+    config: {},
+    state: { bots: {}, rooms: {} },
+    warn() {},
+    isBotSession: id => id === 'bot-main' || id === 'bot-unarchived',
+    roomOwners: new Map([['bot-room', 'room']]),
+  })
+  t.after(() => {
+    parts.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  await ctx.parallel('workspace/session-stop', { sessionIds: ['bot-main', 'bot-room', 'bot-unarchived', 'project'] })
+  assert.deepEqual(restored, ['bot-main', 'bot-room'])
+})
 
 test('M4 parts compaction hook disables auto/manual DSH compaction, routes summarize to writeCheckpoint, and restores cleanly on close', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-parts-'))
@@ -312,10 +341,7 @@ test('M4 parts.startSwitch integrates with real createBotRuntime (provisionSessi
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      return { get: id => (id === 'ws-1' ? ws1 : undefined) }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }),
     sessionQuery: { observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) } },
     sessionController: {
       async create(opts) {

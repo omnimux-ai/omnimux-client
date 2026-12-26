@@ -12,6 +12,7 @@ const { SlotCore } = await loadSlotLedgerFixture()
 const SLOT = 'sidebar.workspaces'
 const FLOW = 'sidebar.workspaces.directoryFlow'
 const FLOW_ALIAS = 'omnimux.bots.projects.directoryFlow'
+const HEADER_ALIAS = 'omnimux.bots.projects.header.action'
 const ROW = 'sidebar.workspaces.session.row.action'
 const ROW_ALIAS = 'omnimux.bots.projects.row.action'
 const SINGLE = { kind: 'single', scope: 'root' }
@@ -19,12 +20,13 @@ const LIST = { kind: 'list', scope: 'root' }
 const INLINE = { ...LIST, inline: true }
 const NATIVE_CHILDREN = {
   [FLOW]: SINGLE,
+  'sidebar.workspaces.header.action': LIST,
   [ROW]: LIST,
   'sidebar.session.row.leading': INLINE,
   'sidebar.session.row.trailing': INLINE,
   'sidebar.session.row.hover': LIST,
 }
-const RELEASE = { version: '0.3.0-rc.5', commit: '42235f1' }
+const RELEASE = { version: '0.4.0-alpha.2', commit: '22f5e5b' }
 const settled = () => new Promise(resolve => setImmediate(resolve))
 
 function observable(initial) {
@@ -246,6 +248,8 @@ test('passes native scroll and action bindings through in both sidebar widths', 
   assert.equal(nativeProps.open, open)
   assert.equal(nativeProps.expandSidebar, expandSidebar)
   assert.deepEqual(calls, [{ name: BOT_TREE_SLOT, owner: { wide: true, expandSidebar }, options: undefined }])
+  nativeProps.renderSlot('sidebar.workspaces.header.action', { busy: false })
+  assert.deepEqual(calls.at(-1), { name: HEADER_ALIAS, owner: { busy: false }, options: undefined })
   nativeProps.renderSlot(ROW, { sessionId: 'project' }, { only: 'pin' })
   assert.deepEqual(calls.at(-1), { name: ROW_ALIAS, owner: { sessionId: 'project' }, options: { only: 'pin' } })
   assert.equal(renderToStaticMarkup(createElement(entry.component, { ...props, wide: false })), '<button aria-label="Bots"></button><main>项目section.sessions</main>')
@@ -258,9 +262,10 @@ test('passes native scroll and action bindings through in both sidebar widths', 
 test('uses the owner route only for the managed Projects search and passes through native search with no Bots', async t => {
   const { ctx, slots, bots, renderShell, nativeStore } = fixture()
   renderShell()
-  const nativeResult = { items: [{ sessionId: 'bot-old', snippet: 'marker' }], hasMore: true }
-  const nativeSearch = async () => nativeResult
-  ctx.sessions.search = nativeSearch
+  const nativeFrame = { type: 'matches', items: [{ sessionId: 'bot-old', snippet: 'marker' }] }
+  const complete = { type: 'done', hasMore: false, complete: true, available: true }
+  const nativeSearch = async function* () { yield nativeFrame; yield complete }
+  ctx.sessions.searchStream = nativeSearch
   let browserProps
   slots.register({
     name: SLOT, module: '@deepseek-ai/dsh-client-ui-workspace', children: NATIVE_CHILDREN,
@@ -278,23 +283,27 @@ test('uses the owner route only for the managed Projects search and passes throu
       useProjectOwnership: selector => selector(bindings.hooks.projectOwnership.getSnapshot()),
     }))
   }
-  const scopedResult = { items: [{ sessionId: 'project', snippet: 'marker' }], hasMore: false }
+  const items = [{ sessionId: 'project', field: 'prompt', snippet: 'marker', highlights: [{ start: 0, end: 6 }] }]
+  const scopedResult = { items, available: true, complete: true, hasMore: false }
   const transport = t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ ok: true, result: scopedResult })))
   const controller = new AbortController()
+  const searchRequest = { query: 'marker', archived: 'only', seen: ['elsewhere'], expanded: true, continuation: true }
 
   render()
   assert.equal(browserProps.searchSessions, nativeSearch)
-  assert.equal(await browserProps.searchSessions('marker', controller.signal), nativeResult)
+  assert.deepEqual(await Array.fromAsync(browserProps.searchSessions(searchRequest, controller.signal)), [nativeFrame, complete])
   const removeTree = renderBotTree(slots)
   render()
   assert.equal(browserProps.searchResultLimit, 20)
-  assert.deepEqual(await browserProps.searchSessions('marker', controller.signal), scopedResult)
+  assert.deepEqual(await Array.fromAsync(browserProps.searchSessions(searchRequest, controller.signal)), [
+    { type: 'matches', items }, complete,
+  ])
   assert.equal(transport.mock.callCount(), 1)
   const [path, request] = transport.mock.calls[0].arguments
   assert.equal(path, '/omnimux/bots')
   assert.equal(request.signal, controller.signal)
-  assert.deepEqual(JSON.parse(request.body), { action: 'searchProjects', query: 'marker' })
-  assert.equal(ctx.sessions.search, nativeSearch)
+  assert.deepEqual(JSON.parse(request.body), { action: 'searchProjects', request: searchRequest })
+  assert.equal(ctx.sessions.searchStream, nativeSearch)
   assert.equal(native.inject().searchSessions, nativeSearch)
 
   bots.set({ ownedSessionIds: [] })

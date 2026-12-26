@@ -58,9 +58,9 @@
   },
   "devDependencies": {
     "@omnimux/client-shared": "file:../../packages/client-shared",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-session-format-v3-to-v4": "0.3.0-rc.5",
-    "@deepseek-ai/schemastery": "3.20.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-alpha.2",
+    "@deepseek-ai/dsh-session-format-v3-to-v4": "0.4.0-alpha.2",
+    "@deepseek-ai/schemastery": "3.20.2-alpha.4",
     "@shikijs/langs": "4.4.3",
     "anser": "2.3.5",
     "esbuild": "0.25.12",
@@ -81,9 +81,9 @@
     "typescript": "5.9.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-client-ui-primitives": ">=0.1.0-rc.6 || >=0.2.1-rc.3 <0.3.0-0 || >=0.2.2-rc.5 <0.3.0-0 || >=0.2.3-alpha.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0",
-    "@deepseek-ai/dsh-llm": ">=0.2.1-rc.3 <0.3.0-0 || >=0.2.2-rc.5 <0.3.0-0 || >=0.2.3-alpha.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0",
-    "@deepseek-ai/schemastery": "^3.19.0 || ^3.20.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-primitives": ">=0.1.0-rc.6 || >=0.2.1-rc.3 <0.3.0-0 || >=0.2.2-rc.5 <0.3.0-0 || >=0.2.3-alpha.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0 || 0.4.0-alpha.2",
+    "@deepseek-ai/dsh-llm": ">=0.2.1-rc.3 <0.3.0-0 || >=0.2.2-rc.5 <0.3.0-0 || >=0.2.3-alpha.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0 || 0.4.0-alpha.2",
+    "@deepseek-ai/schemastery": "^3.19.0 || ^3.20.0-alpha.1 || 3.20.2-alpha.4",
     "react": "^18.2.0 || ^19.3.1",
     "react-dom": "^18.2.0 || ^19.3.1"
   },

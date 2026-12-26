@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { createChatIndexService } from './chat-index.js'
 import { createBotRuntime } from './index.js'
 
@@ -144,10 +145,7 @@ test('M4 read_own_chat falls back cleanly when SQLite is unavailable and reads e
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      return { get: id => (id === 'ws-1' ? ws1 : undefined) }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }),
     sessionQuery: { observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) } },
     sessionController: {
       create: async ({ sessionId }) => { makeAgent(sessionId); return { sessionId } },
@@ -228,10 +226,7 @@ test('M4 chat-index enforces hiddenSessions, open turn/start exclusion, SQLite-u
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      return { get: id => (id === 'ws-1' ? ws1 : undefined) }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }),
     sessionQuery: { observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) } },
     sessionController: {
       create: async ({ sessionId }) => { makeAgent(sessionId); return { sessionId } },
@@ -475,10 +470,7 @@ test('M4 omnimux_bot_read_own_chat hides first-turn-only open turn with SQLite e
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      return { get: id => (id === 'ws-1' ? ws1 : undefined) }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }),
     sessionQuery: { observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) } },
     sessionController: {
       create: async ({ sessionId }) => { makeAgent(sessionId); return { sessionId } },

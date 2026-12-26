@@ -4,6 +4,7 @@ import { appendFile, open, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { Context } from '@deepseek-ai/cordis'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
@@ -149,11 +150,7 @@ function makeHarness(t, opts = {}) {
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      const wsPriv = { id: 'ws-priv', path: privDir, status: async () => 'ok' }
-      return { get: id => (id === 'ws-1' ? ws1 : (id === 'ws-priv' ? wsPriv : undefined)) }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir, 'ws-priv': privDir }),
     sessions: {
       get: id => liveSessions.get(id),
       async flush(session) {
