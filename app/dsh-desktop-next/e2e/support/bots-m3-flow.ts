@@ -1019,7 +1019,7 @@ export async function runBotsM3ParityFlow(
   assert.equal(existsSync(outsideRoomAllowFile), false, 'The write must wait for room approval')
   const membersTrigger = roomStage.locator('button.omx-room-members-trigger[aria-haspopup="dialog"]')
   await membersTrigger.click()
-  const membersPopover = session.page.getByRole('dialog', { name: /^(?:群成员|Group members)$/iu })
+  const membersPopover = session.page.getByRole('dialog', { name: /^(?:群成员|Members)$/u })
   await membersPopover.locator('.omx-room-members-pop-row', { hasText: '策划编辑' })
     .getByText(/^(?:待确认|Needs confirmation)$/u)
     .waitFor({ state: 'visible', timeout: 10_000 })
