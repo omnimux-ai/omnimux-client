@@ -35,7 +35,7 @@ export interface FloatingPillMenuItem {
   /** Optional cascading submenu items rendered in an opaque L2 flyout portal. */
   subItems?: FloatingPillMenuItem[];
   /** Optional custom content inside the flyout submenu (e.g. 5x5 grid picker). */
-  customSubContent?: React.ReactNode;
+  customSubContent?: React.ReactNode | ((helpers: { closeMenus: () => void }) => React.ReactNode);
   /** Render a hairline divider above this menu item. */
   dividerBefore?: boolean;
 }
@@ -534,6 +534,13 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
     [],
   );
 
+  const closeAllMenus = useCallback(() => {
+    setOpenSubItemKey(null);
+    setSubMenuPos(null);
+    setOpenMenuKey(null);
+    setMoreOpen(false);
+  }, []);
+
   const handleOpenSubmenu = useCallback((item: FloatingPillMenuItem, trigger: HTMLButtonElement) => {
     const hasSub = Boolean((item.subItems && item.subItems.length > 0) || item.customSubContent);
     if (!hasSub) {
@@ -745,7 +752,9 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
               onClick={(e) => e.stopPropagation()}
             >
               {activeSubItem.customSubContent
-                ? activeSubItem.customSubContent
+                ? (typeof activeSubItem.customSubContent === 'function'
+                    ? activeSubItem.customSubContent({ closeMenus: closeAllMenus })
+                    : activeSubItem.customSubContent)
                 : activeSubItems.map((sub) => (
                     <React.Fragment key={sub.key}>
                       {sub.dividerBefore ? <span className="wf-floating-top-pill__more-divider" role="separator" /> : null}

@@ -74,3 +74,65 @@ export async function rotateImage90Blob(
     loaded.release();
   }
 }
+
+export interface GridSliceBlobItem {
+  row: number;
+  col: number;
+  width: number;
+  height: number;
+  blob: Blob;
+}
+
+/**
+ * Decode the image once and sequentially slice into lossless PNG blobs using
+ * cumulative rounded rects so total pixel coverage matches the original image.
+ */
+export async function sliceImageToGridBlobs(
+  url: string,
+  computeRects: (width: number, height: number) => Array<{
+    row: number;
+    col: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }>,
+): Promise<{ width: number; height: number; slices: GridSliceBlobItem[] }> {
+  const loaded = await loadImageElement(url);
+  const canvas = document.createElement('canvas');
+  try {
+    const rects = computeRects(loaded.width, loaded.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
+    const slices: GridSliceBlobItem[] = [];
+    for (const rect of rects) {
+      canvas.width = rect.width;
+      canvas.height = rect.height;
+      ctx.clearRect(0, 0, rect.width, rect.height);
+      ctx.drawImage(
+        loaded.img,
+        rect.x,
+        rect.y,
+        rect.width,
+        rect.height,
+        0,
+        0,
+        rect.width,
+        rect.height,
+      );
+      const blob = await canvasToPngBlob(canvas);
+      slices.push({
+        row: rect.row,
+        col: rect.col,
+        width: rect.width,
+        height: rect.height,
+        blob,
+      });
+    }
+    return { width: loaded.width, height: loaded.height, slices };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+    loaded.release();
+  }
+}
