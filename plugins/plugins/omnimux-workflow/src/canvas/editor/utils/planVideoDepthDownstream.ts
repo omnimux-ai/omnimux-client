@@ -35,6 +35,12 @@ export interface VideoDepthOutputData {
   depthPath: string;
   mediaUrl?: string;
   previewUrl?: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
+  sizeBytes?: number;
+  mimeType?: string;
   title?: string;
 }
 
@@ -260,6 +266,7 @@ export function planVideoDepthSettlement(
   }
 
   const result = input.depthResult;
+  const rel = result.relativePath || result.relPath;
   return {
     targetNodeId: input.targetNodeId,
     nodePatches: [
@@ -274,9 +281,39 @@ export function planVideoDepthSettlement(
           status: 'ready',
           executionStatus: 'completed',
           executionError: undefined,
-          realPath: result.depthPath,
+          isMissing: false,
+          fileMissing: undefined,
+          isOffline: undefined,
+          probeStatus: undefined,
+          ...(rel
+            ? {
+                realPath: undefined,
+                real_path: undefined,
+                relativePath: rel,
+                relPath: rel,
+                ...(result.sha256 ? { sha256: result.sha256 } : { sha256: undefined }),
+                ...(result.assetId ? { assetId: result.assetId } : { assetId: undefined }),
+                ...(result.sizeBytes !== undefined ? { sizeBytes: result.sizeBytes } : {}),
+                ...(result.mimeType ? { mimeType: result.mimeType } : {}),
+              }
+            : { realPath: result.depthPath }),
           mediaUrl: result.mediaUrl,
-          previewUrl: result.previewUrl,
+          previewUrl: result.previewUrl || result.mediaUrl,
+          ...(result.mediaUrl
+            ? {
+                mediaAssets: [
+                  {
+                    type: 'video',
+                    url: result.mediaUrl,
+                    ...(rel ? { relativePath: rel, relPath: rel } : { path: result.depthPath }),
+                    ...(result.sha256 ? { sha256: result.sha256 } : {}),
+                    ...(result.assetId ? { assetId: result.assetId } : {}),
+                    ...(result.mimeType ? { mimeType: result.mimeType } : {}),
+                    ...(result.sizeBytes !== undefined ? { sizeBytes: result.sizeBytes } : {}),
+                  },
+                ],
+              }
+            : {}),
           params: {},
         },
       },

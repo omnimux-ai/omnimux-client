@@ -53,6 +53,12 @@ export interface ExtractAudioResult {
   audioPath?: string;
   mediaUrl?: string;
   previewUrl?: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
+  sizeBytes?: number;
+  mimeType?: string;
   duration?: number;
   format?: 'mp3' | 'm4a';
   title: string;

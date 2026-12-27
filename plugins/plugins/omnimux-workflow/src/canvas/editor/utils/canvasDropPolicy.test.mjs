@@ -104,14 +104,14 @@ test('classifyDroppedFiles: routes all supported formats, rejects SVG/unknown/ov
   assert.deepEqual(
     result.entries.map((entry) => [entry.file.name, entry.kind, entry.contentFormat ?? entry.materialType ?? (entry.localDraft ? 'local' : '')]),
     [
-      ['hero.png', 'local-media', ''],
+      ['hero.png', 'upload-media', 'image'],
       ['scan.tiff', 'upload-media', 'image'],
       ['photo.heif', 'upload-media', 'image'],
       ['clip.mp4', 'upload-media', 'video'],
       ['bgm.wav', 'upload-media', 'audio'],
       ['notes.md', 'text-file', ''],
       ['sub.srt', 'text-file', 'srt'],
-      ['params.json', 'document-file', 'local'],
+      ['params.json', 'document-file', ''],
       ['inline.json', 'document-file', ''],
       ['shots.csv', 'table-file', ''],
       ['shots.tsv', 'table-file', ''],

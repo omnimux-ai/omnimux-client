@@ -47,7 +47,7 @@ import {
   edgeDraft,
   toCanvasResourceItem,
   type CanvasResourceItem,
-  type LocalFileDraft,
+  type ImportFileDraft,
   type PickerSelections,
 } from './resourcePickerShared.ts';
 import { createPickerImportNode } from './resourcePickerImport.ts';
@@ -118,7 +118,7 @@ export function openNamedPicker(state: NamedPickerState, request: SlotIntentTarg
 }
 
 type NamedPickerSelection = NonNullable<CanvasInputSelectionRequest['selections']>[number];
-type NamedPickerChoice = { candidate: UpstreamAssetFingerprint; file?: LocalFileDraft };
+type NamedPickerChoice = { candidate: UpstreamAssetFingerprint; file?: ImportFileDraft };
 
 function pickCanvasSource(state: NamedPickerState, intent: SlotIntent, selection: NamedPickerSelection): NamedPickerChoice | { reasonCode: string } {
   const node = state.graph.nodes.find(item => item.id === selection.sourceNodeId);
@@ -150,7 +150,7 @@ function pickCanvasSource(state: NamedPickerState, intent: SlotIntent, selection
 }
 
 export function checkNamedPickerSelection(state: NamedPickerState, intent: SlotIntent, selections: readonly NamedPickerSelection[],
-  files: readonly LocalFileDraft[], partial = false): { choices: NamedPickerChoice[]; reasonCode?: never } | { reasonCode: string; choices?: never } {
+  files: readonly ImportFileDraft[], partial = false): { choices: NamedPickerChoice[]; reasonCode?: never } | { reasonCode: string; choices?: never } {
   const choices: NamedPickerChoice[] = [];
   for (const selection of selections) {
     const choice = pickCanvasSource(state, intent, selection);
@@ -158,11 +158,18 @@ export function checkNamedPickerSelection(state: NamedPickerState, intent: SlotI
     choices.push(choice);
   }
   for (const file of files) {
-    if (!looksAbsolutePath(file.realPath) || !IMPORTABLE_TYPES.includes(file.materialType)
+    const isProject = 'relativePath' in file;
+    const hasIdentity = isProject
+      ? Boolean(file.workspaceId && file.relativePath)
+      : looksAbsolutePath(file.realPath);
+    if (!hasIdentity || !IMPORTABLE_TYPES.includes(file.materialType)
       || file.materialType === 'document' && !file.documentText) return { reasonCode: 'input_unavailable' };
+    const sourceKey = isProject
+      ? `project:${file.workspaceId}:${file.relativePath}:${file.sha256 ?? ''}`
+      : `local:${file.fileRevision ?? file.realPath}`;
     choices.push({ file, candidate: {
-      sourceNodeId: `local:${file.fileRevision ?? file.realPath}`, outputId: 'current', type: file.materialType, availability: 'ready',
-      mimeType: file.mime, declaredExtension: extensionOf(file.name), sizeBytes: file.size, durationSec: file.durationSec ?? undefined,
+      sourceNodeId: sourceKey, outputId: 'current', type: file.materialType, availability: 'ready',
+      mimeType: file.mime, declaredExtension: extensionOf(file.name), sizeBytes: file.size ?? undefined, durationSec: file.durationSec ?? undefined,
     } });
   }
   const verdict = validateSlotIntent(state, intent, choices.map(choice => choice.candidate), { partial });
@@ -171,7 +178,7 @@ export function checkNamedPickerSelection(state: NamedPickerState, intent: SlotI
 
 /** Convert validated intent into one normal graph mutation and verify its real assignment. */
 export function planNamedPickerMutation(state: NamedPickerState, intent: SlotIntent, selections: readonly NamedPickerSelection[],
-  files: readonly LocalFileDraft[], runtime: CanvasMutationRuntimeContext): { mutation?: CanvasInputMutation; reasonCode?: string } {
+  files: readonly ImportFileDraft[], runtime: CanvasMutationRuntimeContext): { mutation?: CanvasInputMutation; reasonCode?: string } {
   const checked = checkNamedPickerSelection(state, intent, selections, files);
   if (!checked.choices) return { reasonCode: checked.reasonCode };
   const slot = readSlotIntent(state, intent);
@@ -236,7 +243,7 @@ export function planNamedPickerMutation(state: NamedPickerState, intent: SlotInt
 }
 
 export function listNamedPickerResources(state: NamedPickerState, intent: SlotIntent,
-  selected: PickerSelections = [], files: LocalFileDraft[] = []): CanvasResourceItem[] {
+  selected: PickerSelections = [], files: ImportFileDraft[] = []): CanvasResourceItem[] {
   const slot = readSlotIntent(state, intent);
   if (!slot.accepted) return [];
   const items: CanvasResourceItem[] = [];

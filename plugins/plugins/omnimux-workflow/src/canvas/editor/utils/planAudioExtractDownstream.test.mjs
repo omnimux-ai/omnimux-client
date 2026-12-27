@@ -299,3 +299,33 @@ test('planAudioExtractDownstream: 参数缺失时安全返回 null', () => {
     null,
   );
 });
+
+test('planAudioExtractSettlement: 持久化项目字段并清除旧路径与脱机标志', () => {
+  const sha = 'c'.repeat(64);
+  const url = `/omnimux-workflow/api/workspaces/ws_1/file?rel=artifacts%2Faudio.mp3&rev=sha256%3A${sha}`;
+  const plan = planAudioExtractSettlement({
+    targetNodeId: 'audio_durable_1',
+    extractResult: {
+      audioPath: '/tmp/audio.mp3',
+      mediaUrl: url,
+      previewUrl: url,
+      relativePath: 'artifacts/audio.mp3',
+      relPath: 'artifacts/audio.mp3',
+      sha256: sha,
+      assetId: 'ast_aud_1',
+      sizeBytes: 512,
+      mimeType: 'audio/mpeg',
+      format: 'mp3',
+      duration: 3.5,
+    },
+  });
+  const data = plan.nodePatches[0].data;
+  assert.equal(data.relativePath, 'artifacts/audio.mp3');
+  assert.equal(data.relPath, 'artifacts/audio.mp3');
+  assert.equal(data.sha256, sha);
+  assert.equal(data.assetId, 'ast_aud_1');
+  assert.equal(data.realPath, undefined);
+  assert.equal(data.isMissing, false);
+  assert.equal(data.isOffline, undefined);
+  assert.equal(data.mediaAssets[0].relativePath, 'artifacts/audio.mp3');
+});

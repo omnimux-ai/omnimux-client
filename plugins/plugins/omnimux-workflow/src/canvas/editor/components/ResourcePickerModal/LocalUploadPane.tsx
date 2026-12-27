@@ -1,44 +1,58 @@
 /**
- * 本地导入面板：系统选择器 + 带 path 的拖拽。不把 blob 写入节点。
+ * 本地导入面板：系统选择器与拖拽均拷贝至当前项目目录，不写入 blob 或裸外部路径。
  */
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { hasDesktopFilePicker } from 'dsh-ui-kit/native-file-picker';
 import { FileUp, Trash2, Upload } from 'lucide-react';
 import { useT } from '../../../i18n';
 import { toast } from '../../../ui';
+import { useCanvasRuntime } from '../../CanvasRuntimeContext';
 import { pickLocalFiles } from '../../../bridge/apiClient.ts';
 import {
   formatFileSize,
-  type LocalFileDraft,
+  type ImportFileDraft,
 } from '../../utils/resourcePickerPolicy.ts';
-import { draftFromRealPath, draftsFromPickedPaths, filterDraftsByTypes, hasDesktopFilePaths, nativePathOf } from '../../utils/localFileDraft.ts';
+import { filterDraftsByTypes, hasDesktopFilePaths } from '../../utils/localFileDraft.ts';
+import { ingestPickedPathsToProjectDrafts, uploadFileToProjectDraft } from '../../utils/ingestProjectDrafts.ts';
 import { probePickerDrafts } from '../../utils/probePickerDrafts.ts';
-import { localFileMediaUrl, type SlotFileFilter } from '../../../../shared/localMedia.ts';
+import { MEDIA_BYTES_SAVE_LIMITS } from '../../../../shared/projectAssets.ts';
+import { extensionOf, localFileMediaUrl, materialTypeFromFilename, type SlotFileFilter } from '../../../../shared/localMedia.ts';
 import PreviewThumb from './PreviewThumb.tsx';
 import { useAsyncInstanceGuard } from '../../hooks/useAsyncInstanceGuard.ts';
 import { reportLocalFilePickerFailure } from '../../utils/reportLocalFilePickerFailure.ts';
 
 export interface LocalUploadPaneProps {
-  files: LocalFileDraft[];
+  files: ImportFileDraft[];
   active: boolean;
-  onAddFiles: (files: LocalFileDraft[]) => void;
+  workspaceId?: string | null;
+  onAddFiles: (files: ImportFileDraft[]) => void;
   onRemove: (id: string) => void;
   /** 卡槽装填会话：仅接受这些素材类型，其余在入口处拦截。 */
   acceptedTypes?: string[];
-  namedSlot?: { extensions: string[]; filter?: SlotFileFilter; remaining: number; readDuration: boolean; accepts: (file: LocalFileDraft) => boolean };
+  namedSlot?: { extensions: string[]; filter?: SlotFileFilter; remaining: number; readDuration: boolean; accepts: (file: ImportFileDraft) => boolean };
 }
 
-const LocalUploadPane: React.FC<LocalUploadPaneProps> = ({ files, active, onAddFiles, onRemove, acceptedTypes, namedSlot }) => {
-  const guard = useAsyncInstanceGuard(active);
+const LocalUploadPane: React.FC<LocalUploadPaneProps> = ({ files, active, workspaceId, onAddFiles, onRemove, acceptedTypes, namedSlot }) => {
+  const { workspaceId: runtimeWorkspaceId } = useCanvasRuntime();
+  const effectiveWorkspaceId = workspaceId ?? runtimeWorkspaceId;
+  const guard = useAsyncInstanceGuard(JSON.stringify([active, effectiveWorkspaceId]));
+  const activeUploadsRef = useRef<Set<AbortController>>(new Set());
   const t = useT();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [measured, setMeasured] = useState<Record<string, { width: number; height: number }>>({});
   const canChoose = !namedSlot || (namedSlot.remaining > 0 && (!namedSlot.filter || namedSlot.extensions.length > 0));
 
+  useEffect(() => () => {
+    for (const controller of activeUploadsRef.current) {
+      controller.abort();
+    }
+    activeUploadsRef.current.clear();
+  }, [active, effectiveWorkspaceId]);
+
   const ingest = useCallback(
-    async (drafts: LocalFileDraft[], incomingCount: number) => {
+    async (drafts: ImportFileDraft[], incomingCount: number) => {
       if (!active) return;
       const ticket = guard.capture();
       if (!guard.isCurrent(ticket)) return;
@@ -71,33 +85,82 @@ const LocalUploadPane: React.FC<LocalUploadPaneProps> = ({ files, active, onAddF
     }
     const paths = result.body.paths ?? [];
     if (paths.length === 0) return;
-    await ingest(draftsFromPickedPaths(paths), paths.length);
-  }, [active, canChoose, guard, ingest, namedSlot, t]);
+    if (!effectiveWorkspaceId) {
+      toast.warning(t('paste.noWorkspace'));
+      return;
+    }
+    const ingested = await ingestPickedPathsToProjectDrafts(effectiveWorkspaceId, paths).catch(() => null);
+    if (!guard.isCurrent(ticket)) return;
+    if (!ingested || ingested.drafts.length === 0) {
+      toast.error(t('picker.commitFailed'));
+      return;
+    }
+    await ingest(ingested.drafts, paths.length);
+  }, [active, canChoose, effectiveWorkspaceId, guard, ingest, namedSlot, t]);
 
   const ingestFiles = useCallback(
-    (list: FileList | File[]) => {
-      const incoming = Array.from(list);
-      const drafted: LocalFileDraft[] = [];
-      let missingPath = 0;
-      for (const file of incoming) {
-        const path = nativePathOf(file);
-        if (!path) {
-          missingPath += 1;
-          continue;
-        }
-        const draft = draftFromRealPath(path, {
-          name: file.name,
-          mime: file.type,
-          size: file.size,
-        });
-        if (draft) {
-          drafted.push(draft);
-        }
+    async (list: FileList | File[]) => {
+      if (!active) return;
+      if (!effectiveWorkspaceId) {
+        toast.warning(t('paste.noWorkspace'));
+        return;
       }
-      void ingest(drafted, incoming.length - missingPath);
-      if (missingPath > 0 && !namedSlot?.filter) toast.warning(t('picker.needPath'));
+      const incoming = Array.from(list);
+      const ticket = guard.capture();
+      const controller = new AbortController();
+      activeUploadsRef.current.add(controller);
+      const drafted: ImportFileDraft[] = [];
+      let tooLargeCount = 0;
+      let unsupportedCount = 0;
+      let uploadFailedCount = 0;
+      try {
+        for (const file of incoming) {
+          if (controller.signal.aborted || !guard.isCurrent(ticket)) return;
+          const mime = (file.type || '').toLowerCase().split(';')[0]?.trim() ?? '';
+          const ext = extensionOf(file.name || '');
+          if (mime === 'image/svg+xml' || ext === 'svg') {
+            unsupportedCount += 1;
+            continue;
+          }
+          const kind = materialTypeFromFilename(file.name || '', mime);
+          if (kind !== 'image' && kind !== 'video' && kind !== 'audio') {
+            unsupportedCount += 1;
+            continue;
+          }
+          if (file.size > MEDIA_BYTES_SAVE_LIMITS.bytes) {
+            tooLargeCount += 1;
+            continue;
+          }
+          try {
+            const draft = await uploadFileToProjectDraft(effectiveWorkspaceId, file, {
+              signal: controller.signal,
+              materialType: kind,
+            });
+            drafted.push(draft);
+          } catch (error) {
+            if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
+            const code = (error as { code?: string })?.code ?? '';
+            if (code === 'media-save-budget' || code === 'disk-space-insufficient') {
+              tooLargeCount += 1;
+            } else if (code === 'unsupported-media') {
+              unsupportedCount += 1;
+            } else {
+              uploadFailedCount += 1;
+            }
+          }
+        }
+      } finally {
+        activeUploadsRef.current.delete(controller);
+      }
+      if (controller.signal.aborted || !guard.isCurrent(ticket)) return;
+      if (drafted.length > 0) {
+        await ingest(drafted, incoming.length - tooLargeCount - unsupportedCount - uploadFailedCount);
+      }
+      if (tooLargeCount > 0) toast.warning(t('paste.mediaTooLarge'));
+      else if (uploadFailedCount > 0 && drafted.length === 0) toast.error(t('paste.uploadFailed'));
+      else if (unsupportedCount > 0 && !namedSlot?.filter && drafted.length === 0) toast.warning(t('picker.unsupported'));
     },
-    [ingest, namedSlot?.filter, t],
+    [active, effectiveWorkspaceId, guard, ingest, namedSlot?.filter, t],
   );
 
   const handleClick = useCallback(() => {
@@ -113,7 +176,7 @@ const LocalUploadPane: React.FC<LocalUploadPaneProps> = ({ files, active, onAddF
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const list = e.target.files;
       if (list?.length) {
-        ingestFiles(list);
+        void ingestFiles(list);
         e.target.value = '';
       }
     },
@@ -125,7 +188,7 @@ const LocalUploadPane: React.FC<LocalUploadPaneProps> = ({ files, active, onAddF
       e.preventDefault();
       e.stopPropagation();
       setDragging(false);
-      if (e.dataTransfer.files?.length) ingestFiles(e.dataTransfer.files);
+      if (e.dataTransfer.files?.length) void ingestFiles(e.dataTransfer.files);
     },
     [ingestFiles],
   );
@@ -171,7 +234,7 @@ const LocalUploadPane: React.FC<LocalUploadPaneProps> = ({ files, active, onAddF
       {files.length > 0 ? (
         <ul className="wf-picker-file-list">
           {files.map((file) => {
-            const preview = file.previewUrl || localFileMediaUrl(file.realPath);
+            const preview = file.previewUrl || ('realPath' in file ? localFileMediaUrl(file.realPath) : '');
             return (
               <li key={file.id} className="wf-picker-file-item">
                 <div className="wf-picker-file-item__thumb">

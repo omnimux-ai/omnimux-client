@@ -64,6 +64,10 @@ export interface VideoFrameCaptureOutputData {
   imagePath?: string;
   mediaUrl: string;
   previewUrl?: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
   mimeType?: 'image/png';
   sizeBytes?: number;
   width?: number;
@@ -304,6 +308,7 @@ export function planVideoFrameCaptureSettlement(
     : undefined;
 
   const nextLabel = sanitizeCaptureFrameLabel(res.title) || sanitizeCaptureFrameLabel(input.label);
+  const rel = res.relativePath || res.relPath;
 
   return {
     targetNodeId: input.targetNodeId,
@@ -321,6 +326,20 @@ export function planVideoFrameCaptureSettlement(
           executionError: undefined,
           executionProgress: undefined,
           executionProgressMessage: undefined,
+          isMissing: false,
+          fileMissing: undefined,
+          isOffline: undefined,
+          probeStatus: undefined,
+          realPath: undefined,
+          real_path: undefined,
+          ...(rel
+            ? {
+                relativePath: rel,
+                relPath: rel,
+                ...(res.sha256 ? { sha256: res.sha256 } : { sha256: undefined }),
+                ...(res.assetId ? { assetId: res.assetId } : { assetId: undefined }),
+              }
+            : {}),
           mediaUrl,
           previewUrl,
           mimeType,
@@ -331,6 +350,9 @@ export function planVideoFrameCaptureSettlement(
             {
               type: 'image',
               url: mediaUrl,
+              ...(rel ? { relativePath: rel, relPath: rel } : {}),
+              ...(res.sha256 ? { sha256: res.sha256 } : {}),
+              ...(res.assetId ? { assetId: res.assetId } : {}),
               mimeType,
               ...(sizeBytes !== undefined ? { sizeBytes } : {}),
             },

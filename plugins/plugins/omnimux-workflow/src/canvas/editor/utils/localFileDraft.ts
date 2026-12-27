@@ -62,10 +62,10 @@ export function draftsFromPickedPaths(paths: string[]): LocalFileDraft[] {
  * Slot-fill sessions only accept the slot's media types; any other draft is
  * intercepted at ingest. An undefined or empty whitelist accepts everything.
  */
-export function filterDraftsByTypes(
-  drafts: LocalFileDraft[],
+export function filterDraftsByTypes<T extends { materialType: string }>(
+  drafts: T[],
   acceptedTypes?: readonly string[],
-): LocalFileDraft[] {
+): T[] {
   if (!acceptedTypes?.length) return drafts;
   return drafts.filter((draft) => acceptedTypes.includes(draft.materialType));
 }

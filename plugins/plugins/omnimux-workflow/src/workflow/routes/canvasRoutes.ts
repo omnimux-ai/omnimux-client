@@ -68,6 +68,7 @@ import { createExecutionRoutes } from './executionRoutes';
 import { createAppExecutionRoutes } from './appRoutes.ts';
 import { createMediaRoutes } from './mediaRoutes';
 import { createMediaRelinkService } from '../media/mediaRelinkService.ts';
+import { createProjectMediaPersister } from '../ingest/persistProjectMedia.ts';
 import { createMediaRelinkRoutes } from './mediaRelinkRoutes.ts';
 import { createLocalFileRoutes } from './localFileRoutes';
 import { createProjectAssetsRoutes } from './projectAssetsRoutes';
@@ -213,11 +214,16 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     getSeam: deps.getSeam,
     resolveProjectFile: (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath),
   });
+  const persistProjectMedia = createProjectMediaPersister({
+    resolveProjectRoot: resolveAssetsRoot,
+    assetsStore,
+  });
   const videoExtractionRoutes = createVideoExtractionRoutes({
     store,
     mediaDir,
     getSeam: deps.getSeam,
     fetcher: deps.fetcher,
+    persistProjectMedia,
   });
   const videoDeconstructRoutes = createVideoDeconstructRoutes({
     store,
@@ -230,12 +236,14 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     mediaDir,
     getSeam: deps.getSeam,
     resolveProjectFile: (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath),
+    persistProjectMedia,
   });
   const audioExtractRoutes = createAudioExtractRoutes({
     store,
     mediaDir,
     getSeam: deps.getSeam,
     resolveProjectFile: (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath),
+    persistProjectMedia,
   });
   const comfyBackendRoutes = deps.comfyBackend
     ? createComfyBackendRoutes(deps.comfyBackend)
@@ -244,6 +252,7 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     store,
     mediaDir,
     getSeam: deps.getSeam,
+    persistProjectMedia,
     resolveVideoPath: (workspaceId, videoPath) =>
       resolveVideoAbsolutePath(
         {
@@ -261,6 +270,7 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     mediaDir,
     getSeam: deps.getSeam,
     resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
+    persistProjectMedia,
   });
 
   /**

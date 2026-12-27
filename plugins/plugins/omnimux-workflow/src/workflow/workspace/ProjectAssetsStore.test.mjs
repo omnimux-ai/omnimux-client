@@ -398,3 +398,31 @@ test('8. 源码无「机甲」「Lora」当 type id、无 Mock「主角·艾拉�
     assert.equal(/id:\s*['"]Lora['"]/.test(source), false, `${file} 不得把 Lora 当 type id`);
   }
 });
+
+test('ingestDetailed and POST /assets/ingest return ordered ingested items with sizeBytes and sha256', async () => {
+  const root = makeRoot();
+  try {
+    const id = root.seed();
+    const first = join(root.dir, 'first.png');
+    const second = join(root.dir, 'second.png');
+    writeFileSync(first, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]));
+    writeFileSync(second, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 2, 3]));
+    const routes = createProjectAssetsRoutes(root.assetsStore);
+    const res = await routes.tryHandle('POST', `/omnimux-workflow/api/workspaces/${id}/assets/ingest`, {
+      method: 'POST',
+      url: `/omnimux-workflow/api/workspaces/${id}/assets/ingest`,
+      body: { paths: [first, second], expectedRev: 0 },
+    });
+    assert.equal(res.status, 200);
+    assert.ok(Array.isArray(res.body.ingested));
+    assert.equal(res.body.ingested.length, 2);
+    assert.equal(res.body.ingested[0].relative_path, 'assets/imported/first.png');
+    assert.equal(res.body.ingested[1].relative_path, 'assets/imported/second.png');
+    assert.equal(res.body.ingested[0].sizeBytes, 9);
+    assert.equal(res.body.ingested[1].sizeBytes, 10);
+    assert.match(res.body.ingested[0].sha256, /^[a-f0-9]{64}$/);
+    assert.match(res.body.ingested[1].sha256, /^[a-f0-9]{64}$/);
+  } finally {
+    root.cleanup();
+  }
+});

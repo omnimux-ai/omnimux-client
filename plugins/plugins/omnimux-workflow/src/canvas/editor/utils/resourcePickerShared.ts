@@ -51,7 +51,7 @@ export function pickerCandidateAvailability(item: Pick<CanvasResourceItem, 'inUs
 }
 
 /** Source-selection intent: a cancelled file choice leaves the current selection intact. */
-export function updatePickerLocalDrafts(mode: ResourcePickerMode, selectedIds: string[], localFiles: LocalFileDraft[], incoming: LocalFileDraft[]) {
+export function updatePickerLocalDrafts(mode: ResourcePickerMode, selectedIds: string[], localFiles: ImportFileDraft[], incoming: ImportFileDraft[]) {
   if (!incoming.length) return { selectedIds, localFiles };
   return mode === 'replace' ? { selectedIds: [], localFiles: [incoming[incoming.length - 1]!] }
     : { selectedIds, localFiles: [...localFiles, ...incoming] };
@@ -93,7 +93,7 @@ export interface ResourcePickerCommitInput {
   catalog?: CanvasMutationRuntimeContext['catalog'];
   targetNodeId: string;
   selectedCanvasNodeIds: string[];
-  localFiles: LocalFileDraft[];
+  localFiles: ImportFileDraft[];
   /** T03：装填目标 slot；选中后 pinned 进该槽位而非仅连线。 */
   targetSlot?: string;
   /** Replace this occupant in the current named slot, never an index from a stale view. */
@@ -114,7 +114,7 @@ export interface ResourcePickerReplaceCommitInput {
   targetSlotIndex: number;
   slotState?: NodeSlotEngineState;
   selectedCanvasNodeId?: string;
-  localFile?: LocalFileDraft;
+  localFile?: ImportFileDraft;
 }
 
 /**

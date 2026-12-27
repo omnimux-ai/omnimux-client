@@ -20,12 +20,13 @@ import {
   pickerReasonKey,
   resourcePickerContextKey,
   usesQualifiedResourcePicker,
-  type LocalFileDraft,
+  type ImportFileDraft,
   type ResourcePickerTab,
   type ResourcePickerMode,
 } from '../utils/resourcePickerPolicy.ts';
-import { draftFromRealPath, draftsFromPickedPaths } from '../utils/localFileDraft.ts';
-import { buildImportedMediaData, extensionOf, extensionsForMaterialType } from '../../../shared/localMedia.ts';
+import { ingestPickedPathsToProjectDrafts } from '../utils/ingestProjectDrafts.ts';
+import { draftFromRealPath } from '../utils/localFileDraft.ts';
+import { extensionOf, extensionsForMaterialType, normalizeSha256, projectFileMediaUrl } from '../../../shared/localMedia.ts';
 import { readNodeInputSource } from '../../../shared/graph/nodeInputSource.ts';
 import { MATERIAL_TYPES, type MaterialType } from '../../../shared/graph/materialNode.ts';
 import type { NodeSlotEngineState } from '../../../shared/graph/slotContractTypes.ts';
@@ -57,7 +58,7 @@ export interface ResourcePickerCommitPayload {
   chosenOperationId?: string;
   chosenRouteId?: string;
   selectedCanvasNodeIds: string[];
-  localFiles: LocalFileDraft[];
+  localFiles: ImportFileDraft[];
   mode?: ResourcePickerMode;
   targetSlotIndex?: number;
 }
@@ -281,9 +282,20 @@ export function useResourcePicker(nodeId: string, workspaceId?: string | null): 
       toast.error(t('picker.pickFailed'));
       return false;
     }
-    const draft = draftFromRealPath(path);
-    if (draft?.materialType !== materialType || !extensions.includes(extensionOf(path))) {
+    const probeDraft = draftFromRealPath(path);
+    if (probeDraft?.materialType !== materialType || !extensions.includes(extensionOf(path))) {
       toast.warning(t('picker.unsupported'));
+      return false;
+    }
+    if (!workspaceId) {
+      toast.warning(t('paste.noWorkspace'));
+      return false;
+    }
+    const ingested = await ingestPickedPathsToProjectDrafts(workspaceId, [path]).catch(() => null);
+    if (!guard.isCurrent(ticket)) return false;
+    const draft = ingested?.drafts[0];
+    if (!draft) {
+      toast.error(t('picker.commitFailed'));
       return false;
     }
     const state = useCanvasStore.getState();
@@ -310,7 +322,7 @@ export function useResourcePicker(nodeId: string, workspaceId?: string | null): 
       return false;
     }
     return true;
-  }, [guard, nodeId, t]);
+  }, [guard, nodeId, t, workspaceId]);
 
   const importLocalFiles = useCallback(async () => {
     const ticket = guard.capture();
@@ -323,13 +335,19 @@ export function useResourcePicker(nodeId: string, workspaceId?: string | null): 
     }
     const paths = result.body.paths ?? [];
     if (paths.length === 0) return false;
-    const drafts = draftsFromPickedPaths(paths);
+    if (!workspaceId) {
+      toast.warning(t('paste.noWorkspace'));
+      return false;
+    }
+    const ingested = await ingestPickedPathsToProjectDrafts(workspaceId, paths).catch(() => null);
+    if (!guard.isCurrent(ticket)) return false;
+    const drafts = ingested?.drafts ?? [];
     if (drafts.length === 0) {
       toast.warning(t('picker.unsupported'));
       return false;
     }
     return commit({ selectedCanvasNodeIds: [], localFiles: drafts });
-  }, [commit, guard, t]);
+  }, [commit, guard, t, workspaceId]);
 
   const relinkLocalFile = useCallback(async (materialType: MaterialType) => {
     const ticket = guard.capture();
@@ -342,33 +360,58 @@ export function useResourcePicker(nodeId: string, workspaceId?: string | null): 
     }
     const path = result.body.path;
     if (!path) return false;
-    const drafts = draftsFromPickedPaths([path]);
-    const draft = drafts[0];
-    if (!draft || draft.materialType !== materialType) {
+    const probeDraft = draftFromRealPath(path);
+    if (!probeDraft || probeDraft.materialType !== materialType) {
       toast.warning(t('picker.unsupported'));
       return false;
     }
-    const imported = buildImportedMediaData({
-      realPath: draft.realPath,
-      name: draft.name,
-      materialType: draft.materialType,
-      mime: draft.mime,
-      size: draft.size,
-      relPath: draft.relPath,
-      sha256: draft.sha256,
-    });
+    if (!workspaceId) {
+      toast.warning(t('paste.noWorkspace'));
+      return false;
+    }
+    const ingested = await ingestPickedPathsToProjectDrafts(workspaceId, [path]).catch(() => null);
+    if (!guard.isCurrent(ticket)) return false;
+    const draft = ingested?.drafts[0];
+    if (!draft) {
+      toast.error(t('picker.commitFailed'));
+      return false;
+    }
+    const sha256 = normalizeSha256(draft.sha256) ?? undefined;
+    const mediaUrl = projectFileMediaUrl(workspaceId, draft.relativePath, sha256);
     const patch: Record<string, unknown> = {
-      relativePath: undefined,
-      relPath: undefined,
-      sha256: undefined,
-      assetId: undefined,
-      filePath: undefined,
+      realPath: undefined,
       real_path: undefined,
+      filePath: undefined,
       fileMissing: undefined,
       fileCorrupted: undefined,
       isOffline: undefined,
       probeStatus: undefined,
-      ...imported,
+      isMissing: false,
+      status: 'ready',
+      relativePath: draft.relativePath,
+      relPath: draft.relativePath,
+      sha256,
+      assetId: draft.assetId,
+      mediaUrl,
+      previewUrl: mediaUrl,
+      originalName: draft.name,
+      content: draft.name,
+      mimeType: draft.mime || null,
+      sizeBytes: draft.size,
+      fileSize: draft.size,
+      durationSec: draft.durationSec ?? null,
+      duration: draft.durationSec ?? null,
+      mediaAssets: [{
+        type: draft.materialType,
+        url: mediaUrl,
+        relativePath: draft.relativePath,
+        relPath: draft.relativePath,
+        ...(sha256 ? { sha256 } : {}),
+        ...(draft.assetId ? { assetId: draft.assetId } : {}),
+        ...(draft.mime ? { mimeType: draft.mime } : {}),
+        ...(draft.size !== null ? { sizeBytes: draft.size } : {}),
+        ...(draft.durationSec != null ? { durationSec: draft.durationSec } : {}),
+      }],
     };
     const applied = useCanvasStore.getState().applyCanvasInputMutation({
       nodePatches: [{ nodeId, data: patch }],
@@ -378,7 +421,7 @@ export function useResourcePicker(nodeId: string, workspaceId?: string | null): 
       return false;
     }
     return true;
-  }, [guard, nodeId, t]);
+  }, [guard, nodeId, t, workspaceId]);
 
   return {
     open,

@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
+import type { PersistProjectMediaFn } from '../ingest/persistProjectMedia.ts';
 import { localFileMediaUrl } from '../../shared/localMedia.ts';
 import { resolveVideoAbsolutePath } from '../videoDeconstruct/service.ts';
 import { AudioExtractError } from './errors.ts';
@@ -12,6 +13,8 @@ export interface AudioExtractServiceDeps {
   mediaDir?: string;
   getSeam?: (name: string) => unknown;
   resolveProjectFile?: (workspaceId: string, rel: string) => string;
+  /** Optional project-local persister; moves extracted audio into `<ProjectRoot>/artifacts/`. */
+  persistProjectMedia?: PersistProjectMediaFn;
 }
 
 export function createAudioExtractService(deps: AudioExtractServiceDeps) {
@@ -82,12 +85,59 @@ export function createAudioExtractService(deps: AudioExtractServiceDeps) {
       };
     }
 
-    // 7. 成功返回产物信息
-    const mediaUrl = getMediaUrl(filename);
-    const previewUrl = localFileMediaUrl(destAudioPath);
+    // 7. 成功返回产物信息（绑定项目时移入项目 artifacts/ 并返回项目文件 URL）
     const duration = typeof extractResult?.result?.duration === 'number'
       ? extractResult.result.duration
       : undefined;
+    const hintMime = input.outputFormat === 'm4a' ? 'audio/mp4' : 'audio/mpeg';
+
+    if (deps.persistProjectMedia) {
+      let persisted;
+      try {
+        persisted = await deps.persistProjectMedia({
+          workspaceId,
+          sourcePath: destAudioPath,
+          mode: 'move',
+          bucket: 'artifacts',
+          materialType: 'audio',
+          filename: input.title || filename,
+          mimeType: hintMime,
+          durationSec: duration,
+          lineage: {
+            kind: 'audio_extract',
+            sourceVideoNodeId: input.nodeId,
+            format: input.outputFormat,
+          },
+        });
+      } catch (err) {
+        try {
+          if (existsSync(destAudioPath)) unlinkSync(destAudioPath);
+        } catch (unlinkErr) {
+          console.debug?.('[audioExtract] Failed to remove staging audio:', unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr));
+        }
+        throw err;
+      }
+      if (persisted) {
+        return {
+          noAudioStream: false,
+          audioPath: persisted.destAbs,
+          mediaUrl: persisted.url,
+          previewUrl: persisted.url,
+          relativePath: persisted.relativePath,
+          relPath: persisted.relPath,
+          sha256: persisted.sha256,
+          assetId: persisted.assetId,
+          sizeBytes: persisted.sizeBytes,
+          mimeType: persisted.mimeType,
+          duration,
+          format: input.outputFormat,
+          title: input.title,
+        };
+      }
+    }
+
+    const mediaUrl = getMediaUrl(filename);
+    const previewUrl = localFileMediaUrl(destAudioPath);
 
     return {
       noAudioStream: false,

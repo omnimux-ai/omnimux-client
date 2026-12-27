@@ -15,8 +15,10 @@ import {
   relinkWorkspaceMedia,
 } from '../bridge/apiClient';
 import {
+  applyLegacyWorkflowMediaProbe,
   applyLocalMediaProbe,
   applyWorkspaceMediaRelink,
+  collectLegacyWorkflowMediaUrls,
   collectRealPaths,
   collectRelinkableMediaTargets,
   LOCAL_FILE_PROBE_LIMIT,
@@ -79,6 +81,7 @@ export function useCanvasBoot(opts: UseCanvasBootOptions = {}) {
     }
 
     let catalogRequest: { controller?: AbortController } | undefined;
+    const legacyProbeController = typeof AbortController === 'function' ? new AbortController() : undefined;
     async function refreshCatalog(force = false): Promise<void> {
       catalogRequest?.controller?.abort();
       const request = { controller: typeof AbortController === 'function' ? new AbortController() : undefined };
@@ -142,26 +145,68 @@ export function useCanvasBoot(opts: UseCanvasBootOptions = {}) {
         workspaceId: targetWorkspaceId,
         includeMissingExternal: true,
       });
-      if (relinkTargets.length === 0) return;
-
-      const relinkItems: import('../../shared/localMedia.ts').WorkspaceMediaRelinkItem[] = [];
-      for (let i = 0; i < relinkTargets.length; i += LOCAL_FILE_PROBE_LIMIT) {
-        const batch = relinkTargets.slice(i, i + LOCAL_FILE_PROBE_LIMIT);
-        const relinked = await relinkWorkspaceMedia(targetWorkspaceId, {
-          targets: batch,
-          apply: false,
-        });
-        if (cancelled) return;
-        if (relinked.ok && Array.isArray(relinked.body.items)) {
-          relinkItems.push(...relinked.body.items);
+      if (relinkTargets.length > 0) {
+        const relinkItems: import('../../shared/localMedia.ts').WorkspaceMediaRelinkItem[] = [];
+        for (let i = 0; i < relinkTargets.length; i += LOCAL_FILE_PROBE_LIMIT) {
+          const batch = relinkTargets.slice(i, i + LOCAL_FILE_PROBE_LIMIT);
+          const relinked = await relinkWorkspaceMedia(targetWorkspaceId, {
+            targets: batch,
+            apply: false,
+          });
+          if (cancelled) return;
+          if (relinked.ok && Array.isArray(relinked.body.items)) {
+            relinkItems.push(...relinked.body.items);
+          }
+        }
+        if (relinkItems.length > 0 && !cancelled) {
+          const latest = useCanvasStore.getState();
+          const repaired = applyWorkspaceMediaRelink(latest.nodes, relinkItems, targetWorkspaceId);
+          const changed = repaired.some((node, index) => node !== latest.nodes[index]);
+          if (changed && !cancelled) {
+            latest.setNodes(repaired);
+          }
         }
       }
-      if (relinkItems.length === 0 || cancelled) return;
-      const latest = useCanvasStore.getState();
-      const repaired = applyWorkspaceMediaRelink(latest.nodes, relinkItems, targetWorkspaceId);
-      const changed = repaired.some((node, index) => node !== latest.nodes[index]);
-      if (!changed || cancelled) return;
-      latest.setNodes(repaired);
+
+      if (cancelled) return;
+      const legacyTargets = collectLegacyWorkflowMediaUrls(useCanvasStore.getState().nodes);
+      const uniqueLegacyUrls = [...new Set(legacyTargets.map((entry) => entry.url))];
+      if (uniqueLegacyUrls.length > 0) {
+        const missingUrls = new Set<string>();
+        let cursor = 0;
+        const workerCount = Math.min(4, uniqueLegacyUrls.length);
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (!cancelled) {
+              const index = cursor;
+              cursor += 1;
+              if (index >= uniqueLegacyUrls.length) break;
+              const url = uniqueLegacyUrls[index]!;
+              try {
+                const res = await fetch(url, {
+                  method: 'HEAD',
+                  credentials: 'same-origin',
+                  cache: 'no-store',
+                  ...(legacyProbeController ? { signal: legacyProbeController.signal } : {}),
+                });
+                if (res.status === 404) {
+                  missingUrls.add(url);
+                }
+              } catch (err) {
+                console.debug?.('[useCanvasBoot] legacy media HEAD probe skipped:', err instanceof Error ? err.message : String(err));
+              }
+            }
+          }),
+        );
+        if (missingUrls.size > 0 && !cancelled) {
+          const live = useCanvasStore.getState();
+          const patchedLegacy = applyLegacyWorkflowMediaProbe(live.nodes, missingUrls);
+          const legacyChanged = patchedLegacy.some((node, index) => node !== live.nodes[index]);
+          if (legacyChanged && !cancelled) {
+            live.setNodes(patchedLegacy);
+          }
+        }
+      }
     }
 
     const onCatalogUpdated = () => {
@@ -217,6 +262,7 @@ export function useCanvasBoot(opts: UseCanvasBootOptions = {}) {
     return () => {
       cancelled = true;
       catalogRequest?.controller?.abort();
+      legacyProbeController?.abort();
       if (typeof window !== 'undefined') {
         window.removeEventListener('omnimux:model-catalog-updated', onCatalogUpdated);
       }

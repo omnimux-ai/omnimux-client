@@ -1,7 +1,8 @@
-import { access, mkdir, stat } from 'node:fs/promises';
+import { access, mkdir, stat, unlink } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
+import type { PersistProjectMediaFn } from '../ingest/persistProjectMedia.ts';
 import { localFileMediaUrl, materialTypeFromFilename } from '../../shared/localMedia.ts';
 import { resolveProjectRelPath, resolveSafeProjectPath } from '../../projects/paths.ts';
 import { formatFfmpegInstallHint } from '../ffmpegHint.ts';
@@ -17,6 +18,8 @@ export interface VideoFrameCaptureServiceDeps {
   resolveProjectFile?: (workspaceId: string, rel: string) => string;
   /** Optional custom video path resolver override (used by unit tests). */
   resolveVideoPath?: (workspaceId: string, videoPath: string) => string;
+  /** Optional project-local persister; moves captured PNGs into `<ProjectRoot>/artifacts/`. */
+  persistProjectMedia?: PersistProjectMediaFn;
 }
 
 const WORKSPACE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -369,6 +372,52 @@ export function createVideoFrameCaptureService(deps: VideoFrameCaptureServiceDep
     const timeSeconds = Number.isFinite(timeSecondsRaw) && timeSecondsRaw >= 0
       ? timeSecondsRaw
       : input.timeSeconds;
+
+    if (deps.persistProjectMedia) {
+      let persisted;
+      try {
+        persisted = await deps.persistProjectMedia({
+          workspaceId,
+          sourcePath: destImagePath,
+          mode: 'move',
+          bucket: 'artifacts',
+          materialType: 'image',
+          filename: input.title || filename,
+          mimeType: 'image/png',
+          lineage: {
+            kind: 'video_frame_capture',
+            sourceVideoNodeId: input.nodeId,
+            mode: input.mode,
+            ...(timeSeconds !== undefined ? { timeSeconds } : {}),
+          },
+          signal,
+        });
+      } catch (err) {
+        await unlink(destImagePath).catch((unlinkErr: unknown) => {
+          logger.debug('failed to remove staging frame after persist error', { code: errorCodeOf(unlinkErr) });
+        });
+        throw err;
+      }
+      if (persisted) {
+        return {
+          imagePath: persisted.destAbs,
+          mediaUrl: persisted.url,
+          previewUrl: persisted.url,
+          relativePath: persisted.relativePath,
+          relPath: persisted.relPath,
+          sha256: persisted.sha256,
+          assetId: persisted.assetId,
+          mimeType: 'image/png',
+          sizeBytes: persisted.sizeBytes,
+          ...(width ? { width: Math.round(width) } : {}),
+          ...(height ? { height: Math.round(height) } : {}),
+          mode: input.mode,
+          ...(timeSeconds !== undefined ? { timeSeconds } : {}),
+          title: input.title,
+        };
+      }
+    }
+
     const mediaUrl = getMediaUrl(filename);
 
     return {

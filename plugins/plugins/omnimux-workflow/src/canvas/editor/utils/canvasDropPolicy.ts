@@ -9,8 +9,6 @@ import type { CanvasNode } from '../../../shared/graph/canvasInputMutationGatewa
 import { createImportNode, createMaterialNode } from '../../../shared/graph/nodeFactory.ts';
 import {
   extensionOf,
-  extensionsForMaterialType,
-  looksAbsolutePath,
   materialTypeFromFilename,
 } from '../../../shared/localMedia.ts';
 import { MEDIA_BYTES_SAVE_LIMITS } from '../../../shared/projectAssets.ts';
@@ -23,7 +21,6 @@ import {
   type DomElementLike,
   type PasteMediaKind,
 } from './canvasPastePolicy.ts';
-import { draftFromRealPath } from './localFileDraft.ts';
 import { resolveNodeDimensions } from './nodeVisualMath.ts';
 import { planStandaloneImportNodes } from './resourcePickerImport.ts';
 import type { ImportFileDraft, LocalFileDraft } from './resourcePickerShared.ts';
@@ -153,13 +150,6 @@ function normalizedMime(file: File): string {
   return (file.type || '').toLowerCase().split(';')[0]?.trim() ?? '';
 }
 
-function canStreamNativeMediaPath(nativePath: string, materialType: PasteMediaKind): boolean {
-  if (!looksAbsolutePath(nativePath)) return false;
-  const ext = extensionOf(nativePath);
-  if (!ext || ext === 'svg') return false;
-  return extensionsForMaterialType(materialType).includes(ext);
-}
-
 function detectDroppedMediaKind(file: File, ext: string, mime: string): PasteMediaKind | null {
   if (mime === 'image/svg+xml' || ext === 'svg') return null;
   if (EXTRA_IMAGE_EXTENSIONS.has(ext)) return 'image';
@@ -213,14 +203,6 @@ export function classifyDroppedFiles(
     }
 
     if (ext === 'json' || mime === 'application/json') {
-      const nativePath = opts.getNativePath ? opts.getNativePath(file) : '';
-      const localDraft = nativePath && looksAbsolutePath(nativePath) && extensionOf(nativePath) === 'json'
-        ? draftFromRealPath(nativePath, { name: file.name, mime: file.type, size: file.size })
-        : null;
-      if (localDraft && localDraft.materialType === 'document') {
-        entries.push({ kind: 'document-file', file, label: stemOfFilename(file.name), localDraft });
-        continue;
-      }
       if (file.size > MAX_PASTED_TEXT_BYTES) {
         textTooLargeCount += 1;
       } else {
@@ -231,22 +213,11 @@ export function classifyDroppedFiles(
 
     const mediaKind = detectDroppedMediaKind(file, ext, mime);
     if (mediaKind) {
-      const nativePath = opts.getNativePath ? opts.getNativePath(file) : '';
-      if (nativePath && canStreamNativeMediaPath(nativePath, mediaKind)) {
-        const draft = draftFromRealPath(nativePath, {
-          name: file.name,
-          mime: file.type,
-          size: file.size,
-        });
-        if (draft && SUPPORTED_MEDIA_TYPES.has(draft.materialType as PasteMediaKind)) {
-          entries.push({ kind: 'local-media', draft, file });
-          continue;
-        }
-      }
       if (file.size > MEDIA_BYTES_SAVE_LIMITS.bytes) {
         mediaTooLargeCount += 1;
         continue;
       }
+      // Always copy dropped media (including OS files with native paths) into the project folder.
       entries.push({
         kind: 'upload-media',
         file,

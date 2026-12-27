@@ -5,7 +5,7 @@ import { useTableStore } from '../../../store/tableStore.ts';
 import { useCanvasStore } from '../../../store/canvasStore.ts';
 import { renderFieldTypeIcon } from './popovers/PopoverFieldConfig.tsx';
 import ResourcePickerModal from '../../../editor/components/ResourcePickerModal/ResourcePickerModal.tsx';
-import type { LocalFileDraft } from '../../../editor/utils/resourcePickerPolicy.ts';
+import type { ImportFileDraft } from '../../../editor/utils/resourcePickerPolicy.ts';
 import type {
   HTableCellValue,
   HTableAttachment,
@@ -578,7 +578,7 @@ export const VirtualDataGrid: React.FC = () => {
   const handleCommitResource = useCallback(
     (payload: {
       selectedCanvasNodeIds: string[];
-      localFiles: LocalFileDraft[];
+      localFiles: ImportFileDraft[];
     }) => {
       if (!pickerTarget) return false;
 
@@ -610,16 +610,31 @@ export const VirtualDataGrid: React.FC = () => {
         })
         .filter((x): x is HTableAttachment => Boolean(x));
 
-      const localAttachments: HTableAttachment[] = (payload.localFiles || []).map((file) => ({
-        assetId: file.id,
-        name: file.name,
-        kind: file.materialType === 'video' ? 'video' : file.materialType === 'audio' ? 'audio' : 'image',
-        thumbnailUrl: file.previewUrl,
-        url: file.previewUrl,
-        path: file.realPath,
-        size: file.size,
-        mimeType: file.mime,
-      }));
+      const localAttachments: HTableAttachment[] = (payload.localFiles || []).map((file) => {
+        if ('relativePath' in file) {
+          return {
+            assetId: file.assetId || file.id,
+            name: file.name,
+            kind: file.materialType === 'video' ? 'video' : file.materialType === 'audio' ? 'audio' : 'image',
+            thumbnailUrl: file.previewUrl,
+            url: file.previewUrl,
+            relativePath: file.relativePath,
+            ...(file.sha256 ? { sha256: file.sha256 } : {}),
+            ...(file.size !== null ? { size: file.size } : {}),
+            ...(file.mime ? { mimeType: file.mime } : {}),
+          };
+        }
+        return {
+          assetId: file.id,
+          name: file.name,
+          kind: file.materialType === 'video' ? 'video' : file.materialType === 'audio' ? 'audio' : 'image',
+          thumbnailUrl: file.previewUrl,
+          url: file.previewUrl,
+          path: file.realPath,
+          size: file.size,
+          mimeType: file.mime,
+        };
+      });
 
       const allNew = [...canvasAttachments, ...localAttachments];
       if (allNew.length === 0) {

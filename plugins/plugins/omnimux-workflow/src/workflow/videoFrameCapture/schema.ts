@@ -96,6 +96,10 @@ export interface VideoFrameCaptureResult {
   imagePath: string;
   mediaUrl: string;
   previewUrl: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
   mimeType: 'image/png';
   sizeBytes: number;
   width?: number;

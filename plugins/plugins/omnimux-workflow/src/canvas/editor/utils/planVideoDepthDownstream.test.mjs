@@ -222,3 +222,32 @@ test('isVideoDepthDownstreamNode: 只认来源标记，不误认普通视频节�
     false,
   );
 });
+
+test('settlement: 持久化项目字段并清除旧路径与脱机标志', () => {
+  const sha = 'd'.repeat(64);
+  const url = `/omnimux-workflow/api/workspaces/ws_1/file?rel=artifacts%2Fdepth.mp4&rev=sha256%3A${sha}`;
+  const plan = planVideoDepthSettlement({
+    targetNodeId: 'depth_durable_1',
+    depthResult: {
+      depthPath: '/tmp/depth.mp4',
+      mediaUrl: url,
+      previewUrl: url,
+      relativePath: 'artifacts/depth.mp4',
+      relPath: 'artifacts/depth.mp4',
+      sha256: sha,
+      assetId: 'ast_dep_1',
+      sizeBytes: 999,
+      mimeType: 'video/mp4',
+      title: '深度视频',
+    },
+  });
+  const data = plan.nodePatches[0].data;
+  assert.equal(data.relativePath, 'artifacts/depth.mp4');
+  assert.equal(data.relPath, 'artifacts/depth.mp4');
+  assert.equal(data.sha256, sha);
+  assert.equal(data.assetId, 'ast_dep_1');
+  assert.equal(data.realPath, undefined);
+  assert.equal(data.isMissing, false);
+  assert.equal(data.isOffline, undefined);
+  assert.equal(data.mediaAssets[0].relativePath, 'artifacts/depth.mp4');
+});

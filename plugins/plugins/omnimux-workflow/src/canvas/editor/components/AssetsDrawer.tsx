@@ -402,7 +402,7 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
     void createNewSubject(subjectLibrary, guard, ticket, requestPrompt, t);
   };
 
-  const handleCanvasImport = () => void executeCanvasImport({ guard, onInsertAsset });
+  const handleCanvasImport = () => void executeCanvasImport({ guard, workspaceId, onInsertAsset });
   const handleAssetsImport = () => void executeAssetsImport({ guard, projectAssets });
   const handleCreateFolder = () => void executeCreateFolder({ guard, projectAssets, requestPrompt, t });
 

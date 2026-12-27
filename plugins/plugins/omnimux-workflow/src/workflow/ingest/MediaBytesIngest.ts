@@ -239,6 +239,7 @@ export async function ingestMediaBytes<T>(options: {
   signal: AbortSignal;
   originalName?: string;
   maxBytes?: number;
+  declaredLength?: number;
   register: (media: ImportedMediaBytes) => T;
   statfs?: StatFsFn;
 }): Promise<T> {
@@ -246,7 +247,10 @@ export async function ingestMediaBytes<T>(options: {
   const maxBytes = options.maxBytes ?? MEDIA_BYTES_SAVE_LIMITS.bytes;
   signal.throwIfAborted();
   const paths = resolveProjectPaths(projectRoot);
-  assertDiskSpace(projectRoot, Math.min(maxBytes, 64 * 1024 * 1024), options.statfs);
+  const precheckBytes = typeof options.declaredLength === 'number' && Number.isFinite(options.declaredLength) && options.declaredLength > 0
+    ? Math.min(maxBytes, options.declaredLength)
+    : Math.min(maxBytes, 64 * 1024 * 1024);
+  assertDiskSpace(projectRoot, precheckBytes, options.statfs);
 
   await ensureManagedDirectory(join(projectRoot, 'assets'), projectRoot, signal);
   await ensureManagedDirectory(paths.importedDir, projectRoot, signal);
