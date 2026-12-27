@@ -71,6 +71,10 @@ export const VideoCreativeIntroModal: React.FC<VideoCreativeIntroModalProps> = (
   const wasOpenRef = useRef(false);
   const runningRef = useRef(false);
   const isMountedRef = useRef(true);
+  const safeDurationRef = useRef(safeDuration);
+  const videoModelRef = useRef(videoModel);
+  safeDurationRef.current = safeDuration;
+  videoModelRef.current = videoModel;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -83,12 +87,12 @@ export const VideoCreativeIntroModal: React.FC<VideoCreativeIntroModalProps> = (
     if (open && !wasOpen) {
       prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setStep(1);
-      setLiveDuration(safeDuration);
+      setLiveDuration(safeDurationRef.current);
       setTimeSeconds(0);
       setTitle('');
       setPresetId('smart_match');
       setCustomStyle('');
-      setIncludeMotionVideo(Boolean(videoModel));
+      setIncludeMotionVideo(Boolean(videoModelRef.current));
       setErrorMessage('');
       setSubmitting(false);
       runningRef.current = false;
@@ -99,7 +103,7 @@ export const VideoCreativeIntroModal: React.FC<VideoCreativeIntroModalProps> = (
       if (prevFocusRef.current?.isConnected) prevFocusRef.current.focus();
       prevFocusRef.current = null;
     }
-  }, [open, safeDuration, videoModel]);
+  }, [open]);
 
   useEffect(() => () => {
     if (wasOpenRef.current && prevFocusRef.current?.isConnected) {
@@ -143,7 +147,7 @@ export const VideoCreativeIntroModal: React.FC<VideoCreativeIntroModalProps> = (
         timeSeconds,
         title: title.trim(),
         presetId,
-        customStyle: customStyle.trim(),
+        customStyle: presetId === 'custom' ? customStyle.trim() : '',
         includeMotionVideo: Boolean(videoModel) && includeMotionVideo,
       });
       if (!isMountedRef.current) return;

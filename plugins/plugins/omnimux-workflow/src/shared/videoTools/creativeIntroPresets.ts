@@ -32,7 +32,7 @@ export const CREATIVE_INTRO_PRESETS: readonly CreativeIntroPresetDef[] = [
     labelEn: 'Smart Match',
     descZh: '依据画面光影与色调自动匹配片名排版',
     descEn: 'Adapts title lettering to scene lighting and palette',
-    styleDirectiveZh: '依据画面原有光影、景深和色彩气质，自然融入具有电影海报质感的中文主标题排版',
+    styleDirectiveZh: '依据画面原有光影、景深和色彩气质，自然融入具有电影海报质感的主标题排版',
     styleDirectiveEn: 'Blend cinematic title typography naturally into the existing lighting, depth, and palette',
     motionDirectiveZh: '镜头轻微推近，文字伴随柔和光影浮现并保持稳定停留',
     motionDirectiveEn: 'Gentle push-in as the title fades in smoothly with soft ambient light',
@@ -137,12 +137,12 @@ export function buildCreativeIntroImagePrompt(input: {
   if (input.locale === 'en') {
     const styleText = input.presetId === 'custom' && custom
       ? custom
-      : `${preset.styleDirectiveEn}${custom ? `; ${custom}` : ''}`;
+      : preset.styleDirectiveEn;
     return `Keep the base scene frame intact and add a prominent main title reading "${cleanTitle}". ${styleText}. Maintain crisp legibility and balanced film-poster composition.`;
   }
   const styleText = input.presetId === 'custom' && custom
     ? custom
-    : `${preset.styleDirectiveZh}${custom ? `；${custom}` : ''}`;
+    : preset.styleDirectiveZh;
   return `保留原定格画面的主体与构图，在合适留白区域添加醒目的片头主标题“${cleanTitle}”。${styleText}。保持字迹清晰易读、画面比例协调自然。`;
 }
 

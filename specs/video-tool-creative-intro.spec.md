@@ -23,7 +23,7 @@
 
 - 决策级别：L2-Heavy
 - 决策类型：contract
-- 决策边界：在 `omnimux-workflow` 新增 `creativeIntroPresets.ts`、`planVideoCreativeIntroDownstream.ts`、`videoCreativeIntroRunner.ts`、`useVideoCreativeIntroAction.ts`、`VideoCreativeIntroModal.tsx`，并接入 `registry.ts`、`useVideoNodeTools.tsx`、`MaterialNode/index.tsx`、`videoTools.css` 与双语字典；不改动服务端路由与上游协议。
+- 决策边界：在 `omnimux-workflow` 新增 `creativeIntroPresets.ts`、`planVideoCreativeIntroDownstream.ts`、`videoCreativeIntroRunner.ts`、`useVideoCreativeIntroAction.ts`、`VideoCreativeIntroModal.tsx`，并接入 `lineageOrigins.ts`、`registry.ts`、`useVideoNodeTools.tsx`、`MaterialNode/index.tsx`、`videoTools.css` 与双语字典；不改动服务端路由与上游协议。
 
 ### 对标 1：仓内生图目录解析器 `catalogResolver`
 

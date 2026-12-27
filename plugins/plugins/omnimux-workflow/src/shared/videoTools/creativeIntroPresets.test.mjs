@@ -51,4 +51,27 @@ test('creative intro prompt builders honor preset, custom style, and locale', ()
     locale: 'zh',
   });
   assert.match(motionZh, /扫描光波/);
+
+  const nonCustomIgnoresHidden = buildCreativeIntroImagePrompt({
+    title: '山海之旅',
+    presetId: 'minimal_editorial',
+    customStyle: 'LEAKED_STYLE_TOKEN',
+    locale: 'zh',
+  });
+  assert.equal(nonCustomIgnoresHidden.includes('LEAKED_STYLE_TOKEN'), false);
+
+  const nonCustomEnIgnoresHidden = buildCreativeIntroImagePrompt({
+    title: 'HORIZON',
+    presetId: 'minimal_editorial',
+    customStyle: 'LEAKED_STYLE_TOKEN',
+    locale: 'en',
+  });
+  assert.equal(nonCustomEnIgnoresHidden.includes('LEAKED_STYLE_TOKEN'), false);
+
+  const unknownFallback = buildCreativeIntroImagePrompt({
+    title: '山海之旅',
+    presetId: 'does_not_exist',
+    locale: 'zh',
+  });
+  assert.match(unknownFallback, /主标题排版/);
 });

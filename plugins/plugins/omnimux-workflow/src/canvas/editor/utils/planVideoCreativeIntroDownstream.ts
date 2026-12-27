@@ -28,10 +28,15 @@ export const VIDEO_CREATIVE_INTRO_POSTER_ORIGIN = 'video_creative_intro_poster';
 export const VIDEO_CREATIVE_INTRO_MOTION_ORIGIN = 'video_creative_intro_motion';
 
 export interface CapturedIntroFrameData {
-  imagePath: string;
+  imagePath?: string;
   mediaUrl: string;
   previewUrl: string;
   relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
+  mimeType?: string;
+  sizeBytes?: number;
   width?: number;
   height?: number;
 }
@@ -99,6 +104,12 @@ export function planCreativeIntroChain(input: PlanCreativeIntroChainInput): Crea
     currentNodes: input.currentNodes,
   });
 
+  const rel = input.frame.relativePath || input.frame.relPath;
+  const mimeType = input.frame.mimeType || 'image/png';
+  const sizeBytes = typeof input.frame.sizeBytes === 'number' && Number.isFinite(input.frame.sizeBytes) && input.frame.sizeBytes >= 0
+    ? input.frame.sizeBytes
+    : undefined;
+
   const frameNode: DownstreamCreatedNode = {
     id: ids.frameId,
     type: 'material',
@@ -109,19 +120,40 @@ export function planCreativeIntroChain(input: PlanCreativeIntroChainInput): Crea
       label: sanitizeVideoToolLabel(input.frameLabel) || '片头定格帧',
       materialType: 'image',
       nodeKind: 'import',
+      tool: 'import',
       selectedTool: 'import',
       status: 'ready',
       executionStatus: 'completed',
       origin: VIDEO_CREATIVE_INTRO_FRAME_ORIGIN,
       sourceVideoNodeId: input.sourceVideoNodeId,
+      ...(rel
+        ? {
+            relativePath: rel,
+            relPath: rel,
+            ...(input.frame.sha256 ? { sha256: input.frame.sha256 } : {}),
+            ...(input.frame.assetId ? { assetId: input.frame.assetId } : {}),
+          }
+        : {}),
       mediaUrl: input.frame.mediaUrl,
       previewUrl: input.frame.previewUrl,
-      ...(input.frame.relativePath ? { relativePath: input.frame.relativePath } : {}),
-      realPath: input.frame.imagePath,
+      mimeType,
+      ...(sizeBytes !== undefined ? { sizeBytes } : {}),
       nodeWidth: VIDEO_DOWNSTREAM_NODE_WIDTH,
       ...(input.frame.width && input.frame.height
         ? { dimensions: { width: input.frame.width, height: input.frame.height } }
         : {}),
+      mediaAssets: [
+        {
+          type: 'image',
+          url: input.frame.mediaUrl,
+          ...(rel ? { relativePath: rel, relPath: rel } : {}),
+          ...(input.frame.sha256 ? { sha256: input.frame.sha256 } : {}),
+          ...(input.frame.assetId ? { assetId: input.frame.assetId } : {}),
+          mimeType,
+          ...(sizeBytes !== undefined ? { sizeBytes } : {}),
+        },
+      ],
+      params: {},
     },
   };
 
@@ -156,6 +188,8 @@ export function planCreativeIntroChain(input: PlanCreativeIntroChainInput): Crea
       prompt: input.imagePrompt.trim(),
       status: 'empty',
       executionStatus: 'idle',
+      inputBindingVersion: 1,
+      slotBindings: {},
       origin: VIDEO_CREATIVE_INTRO_POSTER_ORIGIN,
       sourceVideoNodeId: input.sourceVideoNodeId,
       nodeWidth: VIDEO_DOWNSTREAM_NODE_WIDTH,
@@ -191,6 +225,8 @@ export function planCreativeIntroChain(input: PlanCreativeIntroChainInput): Crea
         prompt: input.motionPrompt.trim(),
         status: 'empty',
         executionStatus: 'idle',
+        inputBindingVersion: 1,
+        slotBindings: {},
         origin: VIDEO_CREATIVE_INTRO_MOTION_ORIGIN,
         sourceVideoNodeId: input.sourceVideoNodeId,
         nodeWidth: VIDEO_DOWNSTREAM_NODE_WIDTH,
