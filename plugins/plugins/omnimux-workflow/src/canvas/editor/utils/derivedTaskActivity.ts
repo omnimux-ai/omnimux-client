@@ -20,6 +20,8 @@ export const DERIVED_TASK_ORIGINS = [
   'video_trim',
   'video_crop',
   'video_remove_subtitle',
+  'video_separate_video',
+  'video_separate_audio',
 ] as const;
 
 export type DerivedTaskOrigin = (typeof DERIVED_TASK_ORIGINS)[number];

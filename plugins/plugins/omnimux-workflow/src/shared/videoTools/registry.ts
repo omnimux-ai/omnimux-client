@@ -122,6 +122,18 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
       { id: 'remove-subtitle-box', labelKey: 'removeSubtitle.boxTitle', iconKey: 'Eraser' },
     ],
   },
+  {
+    id: 'separate-av',
+    labelKey: 'pill.separateAv',
+    iconKey: 'AudioLines',
+    category: 'audio',
+    pinnable: true,
+    subItems: [
+      { id: 'separate-av-split', labelKey: 'separateAv.split', iconKey: 'AudioLines' },
+      { id: 'separate-av-vocals', labelKey: 'separateAv.vocals', iconKey: 'Mic' },
+      { id: 'separate-av-music', labelKey: 'separateAv.music', iconKey: 'Music' },
+    ],
+  },
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(
