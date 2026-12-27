@@ -260,7 +260,7 @@ test('handoffs enforce request_id idempotency, conflict, echo follow_up_to guard
 
   // 1. Private Bot refusal
   await assert.rejects(
-    delegate.execute({ to: 'bot-priv', goal: 'Inspect secret', request_id: 'req-priv' }, mainExec),
+    delegate.execute({ to: 'bot-priv', goal: 'Inspect secret', deliver_to: 'me', request_id: 'req-priv' }, mainExec),
     { code: 'forbidden' },
   )
   await assert.rejects(
@@ -269,7 +269,7 @@ test('handoffs enforce request_id idempotency, conflict, echo follow_up_to guard
   )
 
   // 2. Successful delegation + idempotent request_id replay + conflict on altered body
-  const args = { to: 'Dev', goal: 'Implement X', request_id: 'req-dev-1' }
+  const args = { to: 'Dev', goal: 'Implement X', deliver_to: 'me', request_id: 'req-dev-1' }
   const first = await delegate.execute(args, mainExec)
   assert.match(first, /Delegated work #W/)
   const replay = await delegate.execute(args, mainExec)
@@ -293,12 +293,13 @@ test('handoffs enforce request_id idempotency, conflict, echo follow_up_to guard
   })
   h.scheduler.noteTurnInfo('sess-main', { kind: BOTS_SOURCE_KIND, role: 'reply', resultRef: devWork.workRef })
   await assert.rejects(
-    delegate.execute({ to: 'Dev', goal: 'Re-check step 1', request_id: 'req-echo-bad' }, mainExec),
+    delegate.execute({ to: 'Dev', goal: 'Re-check step 1', deliver_to: 'me', request_id: 'req-echo-bad' }, mainExec),
     { code: 'conflict' },
   )
   const validFollowUp = await delegate.execute({
     to: 'Dev',
     goal: 'Now extend step 2',
+    deliver_to: 'me',
     follow_up_to: devWork.workRef,
     request_id: 'req-echo-ok',
   }, mainExec)
@@ -480,7 +481,7 @@ test('delegate reports actual delivery to the target and replays the original re
       const db = h.scheduler.coordDb
       const delegate = h.tools.get('omnimux_bot_delegate').def
       const exec = { agent: h.agents.get('sess-main'), callId: 'delegate-receipt' }
-      const args = { to: 'Dev', goal: 'Check the project', request_id: 'test-receipt', ...scenario.args }
+      const args = { to: 'Dev', goal: 'Check the project', deliver_to: 'me', request_id: 'test-receipt', ...scenario.args }
       scenario.setup?.(h)
 
       const receipt = await delegate.execute(args, exec)
@@ -540,7 +541,7 @@ async function verifyParkedInput(t, unreadable) {
   const agent = h.agents.get('sess-dev')
   const delegate = h.tools.get('omnimux_bot_delegate').def
   const exec = { agent: h.agents.get('sess-main'), callId: 'delegate-wake-error' }
-  const args = { to: 'Dev', goal: 'Check the project', request_id: 'test-wake-error' }
+  const args = { to: 'Dev', goal: 'Check the project', deliver_to: 'me', request_id: 'test-wake-error' }
   const nextTurn = agent.inbox.nextTurn
   let original
   let attempted = 0
@@ -644,8 +645,8 @@ test('handoffs enforce wait-graph cycles, concurrent barrier waking once, ask_ba
   h.owners.set('sess-main-task', { bot: { ...h.state.bots['bot-main'] }, task: { id: 'parent', sessionId: 'sess-main-task', workId: 'w-parent', status: 'running' } })
 
   const parentExec = { agent: h.agents.get('sess-main-task'), callId: 'c-parent' }
-  const d1 = await delegate.execute({ to: 'Dev', goal: 'Build module', request_id: 'req-w1' }, parentExec)
-  const d2 = await delegate.execute({ to: 'QA', goal: 'Write tests', request_id: 'req-w2' }, parentExec)
+  const d1 = await delegate.execute({ to: 'Dev', goal: 'Build module', deliver_to: 'me', request_id: 'req-w1' }, parentExec)
+  const d2 = await delegate.execute({ to: 'QA', goal: 'Write tests', deliver_to: 'me', request_id: 'req-w2' }, parentExec)
   assert.match(d1, /#W/)
   assert.match(d2, /#W/)
 
@@ -935,13 +936,13 @@ test('D1 silent note prepended before waking reply still enforces follow_up_to e
 
   // Without follow_up_to, echo guard MUST reject with conflict
   await assert.rejects(
-    delegate.execute({ to: 'Dev', goal: 'Echo work', request_id: 'req-shadow-echo' }, { agent: mainAgent, callId: 'c-echo' }),
+    delegate.execute({ to: 'Dev', goal: 'Echo work', deliver_to: 'me', request_id: 'req-shadow-echo' }, { agent: mainAgent, callId: 'c-echo' }),
     { code: 'conflict' },
   )
 
   // With follow_up_to: W1, succeeds
   const ok = await delegate.execute(
-    { to: 'Dev', goal: 'Follow up', follow_up_to: 'W1', request_id: 'req-shadow-ok' },
+    { to: 'Dev', goal: 'Follow up', deliver_to: 'me', follow_up_to: 'W1', request_id: 'req-shadow-ok' },
     { agent: mainAgent, callId: 'c-ok' },
   )
   assert.match(ok, /Delegated work #W/)
@@ -956,7 +957,7 @@ test('D1 silent note prepended before waking reply still enforces follow_up_to e
   h.owners.set('sess-manual-t1', { bot: h.state.bots['bot-main'], task: manualTask })
 
   await delegate.execute(
-    { to: 'QA', goal: 'Check manual task artifact', request_id: 'req-manual-ret' },
+    { to: 'QA', goal: 'Check manual task artifact', deliver_to: 'me', request_id: 'req-manual-ret' },
     { agent: manualAgent, callId: 'c-manual-ret' },
   )
   const qaWork = db.listWorks({ botId: 'bot-qa' }).find(w => w.title === 'Check manual task artifact')
@@ -994,7 +995,7 @@ test('delegate recovers a held reply once and leaves the original request receip
   })
   const db = h.scheduler.coordDb
   const delegate = h.tools.get('omnimux_bot_delegate').def
-  const args = { to: 'Dev', goal: 'Review this change', request_id: 'review-once' }
+  const args = { to: 'Dev', goal: 'Review this change', deliver_to: 'me', request_id: 'review-once' }
   const exec = { agent: h.agents.get('sess-main'), callId: 'delegate-review' }
   const receipt = await delegate.execute(args, exec)
   const [work] = db.listWorks({ botId: 'bot-dev', kind: 'task' })
@@ -1033,7 +1034,7 @@ test('ask_back keeps the original delivery until tool effects are known, even wi
       let h = createHandoffsFixture(root)
       t.after(() => h.cleanup())
       const caller = { agent: h.agents.get('sess-main'), callId: 'delegate' }
-      await h.tools.get('omnimux_bot_delegate').def.execute({ to: 'Dev', goal: 'Check once' }, caller)
+      await h.tools.get('omnimux_bot_delegate').def.execute({ to: 'Dev', goal: 'Check once', deliver_to: 'me' }, caller)
       caller.agent.status = 'running'
       const { workId, workRef, parentWorkId, activeDeliveryKey } = h.scheduler.coordDb.listWorks({ botId: 'bot-dev' })[0]
       const agent = h.agents.get('sess-dev')
@@ -1093,7 +1094,7 @@ test('answerWork and detectSupersededRevisionWarning flag revisions from other a
   t.after(() => h.cleanup())
 
   const caller = { agent: h.agents.get('sess-main'), callId: 'delegate-sup' }
-  await h.tools.get('omnimux_bot_delegate').def.execute({ to: 'Dev', goal: 'Initial task' }, caller)
+  await h.tools.get('omnimux_bot_delegate').def.execute({ to: 'Dev', goal: 'Initial task', deliver_to: 'me' }, caller)
   const work = h.scheduler.coordDb.listWorks({ botId: 'bot-dev' })[0]
 
   // Ask back at revision 1
@@ -1141,7 +1142,7 @@ test('deferred revision arriving after answerWork still triggers superseded warn
   t.after(() => h.cleanup())
 
   const caller = { agent: h.agents.get('sess-main'), callId: 'delegate-def' }
-  await h.tools.get('omnimux_bot_delegate').def.execute({ to: 'Dev', goal: 'Initial task' }, caller)
+  await h.tools.get('omnimux_bot_delegate').def.execute({ to: 'Dev', goal: 'Initial task', deliver_to: 'me' }, caller)
   const db = h.scheduler.coordDb
   const work = db.listWorks({ botId: 'bot-dev' })[0]
   const workerAgent = h.agents.get('sess-dev')

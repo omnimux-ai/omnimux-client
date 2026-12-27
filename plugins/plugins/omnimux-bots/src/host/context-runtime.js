@@ -394,14 +394,21 @@ export function createContextRuntime(ctx, opts = {}) {
     return resolved
   }
 
-  async function resolveWindow(target, { route: explicitRoute, info: explicitInfo, cacheMs = 0 } = {}) {
+  async function resolveWindow(target, { route: explicitRoute, info: explicitInfo, cacheMs = 0, outputCap: rawOutputCap } = {}) {
     const sid = extractSessionId(target)
     const activeRoute = await resolveRouteFor(target, explicitRoute)
     if (!activeRoute?.provider || !activeRoute?.model) return undefined
     const key = modelRouteKey(activeRoute.provider, activeRoute.model)
     const explicitRouteMaxTokens = Number.isInteger(activeRoute?.maxTokens) && activeRoute.maxTokens > 0 ? activeRoute.maxTokens : undefined
+    const outputCap = Number.isInteger(rawOutputCap) && rawOutputCap > 0 ? rawOutputCap : undefined
 
-    const applyLearned = (resolved, observedDeclared, observedDeclaredMaxTokens) => {
+    const applyLearned = (
+      resolved,
+      observedDeclared,
+      observedDeclaredMaxTokens,
+      effectiveMaxTokens = explicitRouteMaxTokens,
+      fallbackExplicitMaxTokens = undefined,
+    ) => {
       if (key !== undefined && observedDeclared !== undefined) lastDeclared.set(key, observedDeclared)
       if (key !== undefined && observedDeclaredMaxTokens !== undefined) lastDeclaredMaxTokens.set(key, observedDeclaredMaxTokens)
       const entry = learnedEntryOf(activeRoute.provider, activeRoute.model, {
@@ -449,9 +456,31 @@ export function createContextRuntime(ctx, opts = {}) {
         : (nextWindow - nextReserve >= MIN_LEARNED_WINDOW
             ? nextWindow - nextReserve
             : Math.floor(nextWindow / 2))
-      const scopedCeiling = explicitRouteMaxTokens === undefined
+      const explainedByDeclaredReserve = outputCap !== undefined
+        && explicitRouteMaxTokens === undefined
+        && observedDeclaredMaxTokens !== undefined
+        && observedDeclaredMaxTokens !== null
+        && entry.limitWindow !== undefined
+        && entry.defaultInputCeiling !== undefined
+        && entry.limitWindow > observedDeclaredMaxTokens
+        && (entry.defaultReserve !== undefined
+          ? entry.defaultReserve <= observedDeclaredMaxTokens
+            && entry.defaultInputCeiling >= entry.limitWindow - observedDeclaredMaxTokens
+          : entry.defaultInputCeiling >= Math.floor((entry.limitWindow - observedDeclaredMaxTokens) * 0.9))
+      const defaultScoped = effectiveMaxTokens === undefined
+        || (explicitRouteMaxTokens === undefined
+            && outputCap !== undefined
+            && observedDeclaredMaxTokens !== undefined
+            && observedDeclaredMaxTokens !== null
+            && effectiveMaxTokens < observedDeclaredMaxTokens
+            && !explainedByDeclaredReserve)
         ? entry.defaultInputCeiling
-        : entry.explicitInputCeilings?.get(explicitRouteMaxTokens)
+        : undefined
+      const explicitKey = effectiveMaxTokens ?? fallbackExplicitMaxTokens
+      const explicitScoped = explicitKey !== undefined ? entry.explicitInputCeilings?.get(explicitKey) : undefined
+      const scopedCeiling = defaultScoped !== undefined && explicitScoped !== undefined
+        ? Math.min(defaultScoped, explicitScoped)
+        : (defaultScoped ?? explicitScoped)
       const estimateCeiling = !useInputEstimateAsWindow ? inputEstimate : undefined
       const candidateCeiling = scopedCeiling !== undefined && estimateCeiling !== undefined
         ? Math.min(scopedCeiling, estimateCeiling)
@@ -497,22 +526,36 @@ export function createContextRuntime(ctx, opts = {}) {
     const rawDeclaredMax = Number.isInteger(modelMeta?.defaultMaxTokens) && modelMeta.defaultMaxTokens > 0
       ? modelMeta.defaultMaxTokens
       : null
-    const rawMax = activeRoute.maxTokens ?? rawDeclaredMax
-    const validReserve = Number.isInteger(rawMax) && rawMax > 0 ? rawMax : 0
+    const uncappedReserve = activeRoute.maxTokens ?? rawDeclaredMax
+    const reserve = outputCap !== undefined
+      ? (Number.isInteger(uncappedReserve) && uncappedReserve > 0
+          ? Math.min(uncappedReserve, outputCap)
+          : (hasDeclared ? outputCap : 0))
+      : uncappedReserve
+    const validReserve = Number.isInteger(reserve) && reserve > 0 ? reserve : 0
     const baseResolved = {
       window: hasDeclared ? declaredCtx : undefined,
       reserve: validReserve,
       source: hasDeclared ? 'model-declared' : 'default',
       reported: false,
     }
-    if (baseResolved.source !== 'default' && validReserve > 0 && baseResolved.window - validReserve < MIN_LEARNED_WINDOW) {
+    if (outputCap === undefined && baseResolved.source !== 'default' && validReserve > 0 && baseResolved.window - validReserve < MIN_LEARNED_WINDOW) {
       const warnKey = `${activeRoute.provider}/${activeRoute.model}:${baseResolved.window}:${validReserve}`
       if (!reserveWarned.has(warnKey)) {
         reserveWarned.add(warnKey)
         warn(`omnimux-bots: configured maxTokens (${validReserve}) for ${activeRoute.provider}/${activeRoute.model} leaves insufficient input room in contextWindow (${baseResolved.window})`)
       }
     }
-    return applyLearned(baseResolved, hasDeclared ? declaredCtx : null, rawDeclaredMax)
+    const sentCappedMaxTokens = outputCap !== undefined
+      ? (validReserve > 0 ? validReserve : outputCap)
+      : undefined
+    const effectiveMaxTokens = outputCap !== undefined
+      ? (explicitRouteMaxTokens !== undefined
+          ? Math.min(explicitRouteMaxTokens, outputCap)
+          : (rawDeclaredMax === null || rawDeclaredMax <= outputCap ? undefined : outputCap))
+      : explicitRouteMaxTokens
+    const fallbackExplicitMaxTokens = effectiveMaxTokens === undefined ? sentCappedMaxTokens : undefined
+    return applyLearned(baseResolved, hasDeclared ? declaredCtx : null, rawDeclaredMax, effectiveMaxTokens, fallbackExplicitMaxTokens)
   }
 
   async function linesForSession(session, { route, info, checkRatio: ratio = checkRatio, checkTokens: tokens = checkTokens, cacheMs = 0 } = {}) {

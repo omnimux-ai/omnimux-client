@@ -252,12 +252,12 @@ export async function runBotsM2ParityFlow(
       {
         id: 'call_m2_delegate_w1',
         name: 'omnimux_bot_delegate',
-        arguments: { to: '策划编辑', goal: '[M2_W1_GOAL] Draft editorial outline', request_id: 'm2-req-w1' },
+        arguments: { to: '策划编辑', goal: '[M2_W1_GOAL] Draft editorial outline', deliver_to: 'me', request_id: 'm2-req-w1' },
       },
       {
         id: 'call_m2_delegate_w2',
         name: 'omnimux_bot_delegate',
-        arguments: { to: '视觉导演', goal: '[M2_W2_GOAL] Design visual palette', request_id: 'm2-req-w2' },
+        arguments: { to: '视觉导演', goal: '[M2_W2_GOAL] Design visual palette', deliver_to: 'me', request_id: 'm2-req-w2' },
       },
       {
         id: 'call_m2_note_d1',
@@ -355,7 +355,7 @@ export async function runBotsM2ParityFlow(
       {
         id: 'call_m2_bot_handoff_1',
         name: 'omnimux_bot_delegate',
-        arguments: { to: '视觉导演', goal: '[M2_BOT_HANDOFF_WORK] Urgent visual check', when: 'now' },
+        arguments: { to: '视觉导演', goal: '[M2_BOT_HANDOFF_WORK] Urgent visual check', deliver_to: 'me', when: 'now' },
       },
     ],
     finishReason: 'tool_calls',
@@ -647,7 +647,7 @@ export async function runBotsM2ParityFlow(
       {
         id: 'call_m2_delegate_crash',
         name: 'omnimux_bot_delegate',
-        arguments: { to: '策划编辑', goal: '[M2_CRASH_WORK_GOAL] Write crash artifact', request_id: 'm2-req-crash' },
+        arguments: { to: '策划编辑', goal: '[M2_CRASH_WORK_GOAL] Write crash artifact', deliver_to: 'me', request_id: 'm2-req-crash' },
       },
     ],
     finishReason: 'tool_calls',

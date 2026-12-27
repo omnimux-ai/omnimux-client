@@ -41,13 +41,13 @@ export function createHandoffTools({
 
   const delegateTool = defineTool({
     name: 'omnimux_bot_delegate',
-    description: 'Delegate a concrete task or specific question to another teammate Bot, opening tracked work (#W...) whose reply returns automatically.',
+    description: 'Delegate a concrete task or specific question to another teammate Bot. In a Bot chat, deliver_to is required: "me" opens tracked work (#W...) whose reply returns here; "user" answers directly in target chat with nothing returning. In group chats, omit deliver_to (results return in the group).',
     parameters: {
       to: { type: 'string', required: true, description: 'Exact Bot id or name from omnimux_bot_list.' },
       goal: { type: 'string', required: true, description: 'Self-contained task or question; target cannot see this chat.' },
       follow_up_to: { type: 'string', description: 'Cite completed work ref (e.g. W1) when delegating a follow-up from a result turn.' },
-      deliver_to: { type: 'string', enum: ['me', 'user'], description: '"me" returns reply here; "user" answers user in target chat.' },
-      when: { type: 'string', enum: ['now', 'queue'], description: '"now" runs promptly (spawns background task if busy); "queue" runs at background priority.' },
+      deliver_to: { type: 'string', enum: ['me', 'user'], description: 'Required in Bot chats (omitted in group chats). "me" returns reply here; "user" answers user in target chat.' },
+      when: { type: 'string', enum: ['now', 'queue'], description: 'For deliver_to "me" in Bot chats: "now" runs promptly (spawns background task if busy); "queue" runs at background priority.' },
       request_id: { type: 'string', description: 'Optional unique idempotency key (<= 64 chars) for safe retries.' },
     },
     output: textOutput,
@@ -69,7 +69,14 @@ export function createHandoffTools({
       if (reqName.length > NAME_MAX || reqName.length > REQUEST_NAME_MAX) {
         throw new BotError('invalid', `request_id must be at most ${NAME_MAX} characters.`)
       }
-      const deliverTo = args?.deliver_to === 'user' ? 'user' : 'me'
+      const rawDeliver = args?.deliver_to
+      if (!owner.room && rawDeliver !== 'me' && rawDeliver !== 'user') {
+        throw new BotError(
+          'invalid',
+          'Specify deliver_to: "me" (tracked work whose final reply returns privately to you) or "user" (direct handoff where the receiving Bot replies to the user in its own chat and nothing comes back to you).',
+        )
+      }
+      const deliverTo = owner.room ? 'me' : (rawDeliver === 'user' ? 'user' : 'me')
       const when = args?.when === 'queue' ? 'queue' : 'now'
       const followUp = String(args?.follow_up_to ?? '').trim().replace(/^#/, '').toUpperCase()
 
@@ -80,8 +87,7 @@ export function createHandoffTools({
         payload: {
           to: target.id,
           goal: rawGoal.replace(/\r\n?/g, '\n'),
-          deliver_to: deliverTo,
-          when,
+          ...(!owner.room ? { deliver_to: deliverTo, when } : {}),
           ...(followUp ? { followUp } : {}),
         },
       })

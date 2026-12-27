@@ -1615,7 +1615,7 @@ test('SM2: outbound-send TOCTOU approval, privacyScoped propagation, private tar
 
   // 3. Private Bot outbound delegate approved once -> creates privacyScoped work on Dev
   nextOutcome = 'allowed-once'
-  const delRes = await execToolExact(privAgent, 'omnimux_bot_delegate', { to: 'Dev', goal: 'Audit config', request_id: 'priv-del-1' })
+  const delRes = await execToolExact(privAgent, 'omnimux_bot_delegate', { to: 'Dev', goal: 'Audit config', deliver_to: 'me', request_id: 'priv-del-1' })
   assert.match(delRes, /Delegated work #W/)
   assert.equal(approvalCalls.length, 2)
 
@@ -2179,6 +2179,7 @@ test('SM2 remediation: real DSH native tool registry and ApprovalService allow b
   const delOut = await runBatch(privAgent, 'omnimux_bot_delegate', {
     to: 'Dev',
     goal: 'Check config',
+    deliver_to: 'me',
     request_id: 'req-f2-del',
   })
   assert.equal(delOut.isError, false, JSON.stringify(delOut))
@@ -2201,7 +2202,7 @@ test('SM2 remediation: real DSH native tool registry and ApprovalService allow b
   assert.equal(approvalCardSeen, 1)
 
   approvalCardSeen = 0
-  const devToQaOut = await runBatch(devAgent, 'omnimux_bot_delegate', { to: 'QA', goal: 'Verify', request_id: 'req-f2-qa' })
+  const devToQaOut = await runBatch(devAgent, 'omnimux_bot_delegate', { to: 'QA', goal: 'Verify', deliver_to: 'me', request_id: 'req-f2-qa' })
   assert.equal(devToQaOut.isError, false)
   assert.equal(approvalCardSeen, 1)
 

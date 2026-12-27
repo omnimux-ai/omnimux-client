@@ -223,6 +223,7 @@ export function createMemoryPanel({
         ...Object.values(rt.state?.rooms ?? {}).map(r => ({ key: scopeKey(groupScope(r.id)), kind: 'group', name: r.name })),
       ],
       memoryAutoRecall: rt.state?.prefs?.memoryAutoRecall !== false,
+      auxiliaryModel: rt.state?.prefs?.auxiliaryModel ?? null,
       error: failed !== undefined && !activeSummaries.has(panel.id) ? failed.message : null,
     }
   }
@@ -729,7 +730,7 @@ export function createMemoryPanel({
 
   async function setMemoryConfig(body = {}) {
     await rt.load()
-    validateMemoryConfigPatch(body)
+    validateMemoryConfigPatch(body, { isLocalAgentRoute: rt.isLocalAgentRoute })
     if (typeof rt.updateMemoryPrefs === 'function') {
       await rt.updateMemoryPrefs(body)
     }
@@ -738,6 +739,7 @@ export function createMemoryPanel({
       ok: true,
       memoryAutoRecall: rt.state?.prefs?.memoryAutoRecall !== false,
       memoryLimits: rt.state?.prefs?.memoryLimits ?? {},
+      auxiliaryModel: rt.state?.prefs?.auxiliaryModel ?? null,
     }
   }
 
