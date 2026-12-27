@@ -11,6 +11,7 @@ import {
   RotateCw,
   SlidersHorizontal,
   Sparkles,
+  Sun,
 } from 'lucide-react';
 import { getLocale, useT } from '../../../i18n';
 import { useCanvasStore } from '../../../store/canvasStore';
@@ -94,6 +95,11 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   const annotatingRef = useRef(false);
   const croppingRef = useRef(false);
   const reversingRef = useRef(false);
+  const relightingRef = useRef(false);
+
+  useEffect(() => {
+    if (mode !== 'relight') relightingRef.current = false;
+  }, [mode]);
 
   useEffect(() => {
     if (mode === 'lightbox' && !previewUrl) {
@@ -103,6 +109,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     } else if (mode === 'annotate' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     } else if (mode === 'multi_angle' && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
+    } else if (mode === 'relight' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     }
   }, [isGenerating, isOffline, mode, previewUrl]);
@@ -331,6 +339,27 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     },
     [canOperateImage, label, nodeId, previewUrl, t],
   );
+
+  const handleSubmitRelight = useCallback(
+    ({ prompt, model }: { prompt: string; model: ResolvedImageEditModel }) => {
+      if (!canOperateImage || !previewUrl || relightingRef.current) return;
+      relightingRef.current = true;
+      setMode('idle');
+      const nextLabel = label
+        ? `${label} ${t('imgTool.relight.suffix')}`
+        : t('imgTool.relight.title');
+      spawnCloudImageEditNode({
+        sourceNodeId: nodeId,
+        model,
+        prompt,
+        label: nextLabel,
+        origin: 'image_relight',
+        autoRun: true,
+        onError: (msg) => toast.error(msg || t('imgTool.relight.failed')),
+      });
+    },
+    [canOperateImage, label, nodeId, previewUrl, t],
+  );
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {
       if (isGenerating) return null;
@@ -347,6 +376,19 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           onClick: (event) => {
             event.stopPropagation();
             setMode('multi_angle');
+          },
+        };
+      }
+      if (id === 'relight') {
+        return {
+          key: 'image-relight',
+          label: t('imgTool.relight.title'),
+          icon: Sun,
+          section: 'primary',
+          title: t('imgTool.relight.title'),
+          onClick: (event) => {
+            event.stopPropagation();
+            setMode('relight');
           },
         };
       }
@@ -456,6 +498,14 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           label: t('imgTool.multiAngle.title'),
           icon: Orbit,
           onClick: () => setMode('multi_angle'),
+        });
+      }
+      if (meta.id === 'relight') {
+        moreItems.push({
+          key: 'image-relight',
+          label: t('imgTool.relight.title'),
+          icon: Sun,
+          onClick: () => setMode('relight'),
         });
       }
       if (meta.id === 'grid_split') {
@@ -611,8 +661,9 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     onApplyCrop: handleApplyCrop,
     onSaveAnnotate: handleSaveAnnotate,
     onSubmitMultiAngle: handleSubmitMultiAngle,
+    onSubmitRelight: handleSubmitRelight,
     onClose: closeMode,
-  }), [closeMode, handleApplyCrop, handleSaveAnnotate, handleSubmitMultiAngle, label, mode, pinnedIds, previewUrl, savePins]);
+  }), [closeMode, handleApplyCrop, handleSaveAnnotate, handleSubmitMultiAngle, handleSubmitRelight, label, mode, pinnedIds, previewUrl, savePins]);
 
   return {
     mode,
