@@ -86,7 +86,7 @@ test('E2E 旅程：预建 running 节点 → 成功结算 ready，源视频节�
   assert.equal(data.previewUrl, '/api/local-file?path=%2Ftmp%2Fout%2Fdepth_1.mp4');
 });
 
-test('E2E 失败路径：缺依赖错误只落下游节点，可再次点击复用并重试', () => {
+test('E2E 失败路径：缺依赖错误只落下游节点，卡片内传 existingNodeId 就地重试，工具栏再次点击新建节点', () => {
   const failedNode = {
     id: 'depth_1',
     type: 'material',
@@ -104,16 +104,29 @@ test('E2E 失败路径：缺依赖错误只落下游节点，可再次点击复�
     videoNodeId: 'video_1',
     videoPosition: { x: 100, y: 200 },
     videoNodeWidth: 360,
+    existingNodeId: 'depth_1',
     label: '产品视频 深度视频',
     currentNodes: [{ id: 'video_1', type: 'material', data: { materialType: 'video' } }, failedNode],
     currentEdges: [{ source: 'video_1', target: 'depth_1' }],
   });
 
-  assert.equal(retry.mode, 'update', '失败后再次点击必须复用已有下游节点');
+  assert.equal(retry.mode, 'update', '传入 existingNodeId 的卡片内重试必须复用已有下游节点');
   assert.equal(retry.targetNodeId, 'depth_1');
-  assert.equal(retry.addNodes.length, 0, '不得重复堆叠节点');
+  assert.equal(retry.addNodes.length, 0, '卡片内重试不得重复堆叠节点');
   assert.equal(retry.nodePatches[0].data.executionStatus, 'running');
   assert.equal(retry.nodePatches[0].data.executionError, undefined);
+
+  const created = planVideoDepthProvisioning({
+    videoNodeId: 'video_1',
+    videoPosition: { x: 100, y: 200 },
+    videoNodeWidth: 360,
+    label: '产品视频 深度视频',
+    currentNodes: [{ id: 'video_1', type: 'material', data: { materialType: 'video' } }, failedNode],
+    currentEdges: [{ source: 'video_1', target: 'depth_1' }],
+    createNodeId: () => 'depth_2',
+  });
+  assert.equal(created.mode, 'create', '工具栏点击未传 existingNodeId 必须新建独立节点');
+  assert.equal(created.targetNodeId, 'depth_2');
 });
 
 test('E2E 文案：中英字典均提供胶囊与错误/成功文案', () => {

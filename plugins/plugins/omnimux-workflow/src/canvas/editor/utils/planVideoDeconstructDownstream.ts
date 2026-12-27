@@ -1,19 +1,17 @@
 /**
  * 视频节点「内容拆解」下游表格节点规划工具。
  *
- * 纯函数、无 React 依赖（对齐 planSpeechToTextDownstream / planVideoExtractionDownstream 先例）：
- * - 画布中已存在与本视频节点关联的 `origin === 'video_deconstruct'` 表格节点
- *   → 仅就地补丁表格路径、行数列数及预览记录（多次拆解不产生重复冗余节点），缺连线时补线；
- * - 否则在视频节点右侧（横向偏移 videoNodeWidth + 120、纵向对齐）创建
- *   type: 'table' 节点并创建 out→in 连线。
- *
- * Handle id 必须沿用 CanvasNodeHandle 的 `in` / `out`，使 React Flow 正确渲染连线。
- *
- * 「先建节点、隔离执行」两阶段（对齐 planAudioExtractDownstream）：
- * - `planVideoDeconstructProvisioning`：点击瞬间预建/激活下游拆解表节点（running + generating），
- *   源视频节点零侵入；已在下游节点中执行时 noop 防抖；
- * - `planVideoDeconstructSettlement`：后端返回后就地收敛目标节点（成功回填表格产物，失败落错误态）。
+ * 统一工具栏派生规范：
+ * - `planVideoDeconstructProvisioning`：
+ *   - 工具栏点击（未传 existingNodeId）：始终新建独立拆解表节点（running + generating + out->in 连线），
+ *     在源视频右侧查找无重叠空槽，支持父分组继承与扩张；
+ *   - 卡片内重试（传 existingNodeId）：就地将该节点置回 running；活跃执行中则返回 noop 防抖。
+ * - `planVideoDeconstructSettlement`：后端返回后就地收敛目标节点并清空进度文案。
+ * - 保留 `planVideoDeconstructDownstream` 兼容直接传入结果的一步式调用。
  */
+
+import { buildParentGroupExpansionPatch } from './planVideoExtractionDownstream.ts';
+import { findDerivedDownstreamPosition } from './toolbarDerivedTaskContract.ts';
 
 export const VIDEO_DECONSTRUCT_ORIGIN = 'video_deconstruct';
 export const VIDEO_DECONSTRUCT_SOURCE_HANDLE = 'out';
@@ -23,6 +21,10 @@ export const VIDEO_DECONSTRUCT_DOWNSTREAM_GAP = 120;
 export interface VideoDeconstructGraphNode {
   id: string;
   type?: string;
+  parentId?: string;
+  width?: number;
+  height?: number;
+  style?: object;
   data?: Record<string, unknown>;
   position?: { x: number; y: number };
   selected?: boolean;
@@ -60,6 +62,7 @@ export interface PlanVideoDeconstructDownstreamInput {
 export interface VideoDeconstructNodePatch {
   nodeId: string;
   data: Record<string, unknown>;
+  node?: Record<string, unknown>;
 }
 
 export interface VideoDeconstructCreatedNode {
@@ -67,6 +70,8 @@ export interface VideoDeconstructCreatedNode {
   type: 'table';
   position: { x: number; y: number };
   selected: boolean;
+  parentId?: string;
+  extent?: 'parent';
   data: Record<string, unknown>;
 }
 
@@ -128,11 +133,15 @@ export interface PlanVideoDeconstructProvisioningInput {
   videoNodeId: string;
   videoPosition: { x: number; y: number };
   videoNodeWidth: number;
+  parentGroupId?: string;
   /** 新节点标题（调用方传 i18n 文案），缺省「视频拆解表」。 */
   label?: string;
+  runningMessage?: string;
+  existingNodeId?: string;
   currentNodes: VideoDeconstructGraphNode[];
   currentEdges: VideoDeconstructGraphEdge[];
   createNodeId?: () => string;
+  isNodeActive?: (nodeId: string) => boolean;
 }
 
 export interface VideoDeconstructProvisionPlan {
@@ -162,105 +171,89 @@ export interface VideoDeconstructSettlementPlan {
 }
 
 /**
- * 阶段一：乐观预建占位规划（点击「内容拆解」立即调用）
- * 在源视频右侧创建或激活下游拆解表节点（running + generating），源视频本身不做任何状态修改。
- *
- * - 已有同源下游 table（origin === 'video_deconstruct' 且 sourceVideoNodeId 匹配）→ update；
- *   已处于 running/generating 时返回 noop 防抖；
- * - 未标记 origin 但已与该视频连线的遗留通用表格 → 沿用单一下游约束，就地 update；
- * - origin === 'video_storyboard' 等其它来源的表格节点严格隔离，绝不跨类型匹配。
+ * 阶段一：乐观预建占位规划。
+ * 未传 existingNodeId 时始终新建独立拆解表节点；传入 existingNodeId 时就地重试。
  */
 export function planVideoDeconstructProvisioning(
   input: PlanVideoDeconstructProvisioningInput,
 ): VideoDeconstructProvisionPlan {
-  const connectedTableNodeIds = new Set(
-    input.currentEdges
-      .filter((edge) => edge.source === input.videoNodeId)
-      .map((edge) => edge.target),
-  );
-
-  const existingNode = input.currentNodes.find((node) => {
-    if (node.type !== 'table') return false;
-    if (isVideoDeconstructDownstreamNode(node, input.videoNodeId)) return true;
-    // 其它来源（含 video_storyboard）严格隔离，不参与拆解表单一下游匹配
-    if (node.data?.origin) return false;
-    return connectedTableNodeIds.has(node.id);
-  });
-
   const nodeLabel = input.label || '视频拆解表';
+  const runningMessage = input.runningMessage || undefined;
 
-  if (existingNode) {
-    // 已在下游节点中执行时，重复点击只防抖，不重复创建/重置
-    if (
-      existingNode.data?.executionStatus === 'running' ||
-      existingNode.data?.status === 'generating'
-    ) {
+  if (input.existingNodeId) {
+    const existingNode = input.currentNodes.find((node) => node.id === input.existingNodeId && node.type === 'table');
+    if (existingNode) {
+      const stillActive = input.isNodeActive ? input.isNodeActive(existingNode.id) : true;
+      if (
+        (existingNode.data?.executionStatus === 'running' || existingNode.data?.status === 'generating')
+        && stillActive
+      ) {
+        return {
+          mode: 'noop',
+          targetNodeId: existingNode.id,
+          addNodes: [],
+          addEdges: [],
+          nodePatches: [],
+        };
+      }
+
       return {
-        mode: 'noop',
+        mode: 'update',
         targetNodeId: existingNode.id,
         addNodes: [],
-        addEdges: [],
-        nodePatches: [],
+        addEdges: input.videoNodeId && !hasDrawableEdge(input.currentEdges, input.videoNodeId, existingNode.id)
+          ? [edgeBetween(input.videoNodeId, existingNode.id)]
+          : [],
+        nodePatches: [
+          {
+            nodeId: existingNode.id,
+            // 只写运行态字段；不写 tableId/tablePath 等结果字段，重试期间保留旧产物可用
+            data: {
+              label: nodeLabel,
+              title: nodeLabel,
+              materialType: 'table',
+              status: 'generating',
+              executionStatus: 'running',
+              executionError: undefined,
+              executionProgress: undefined,
+              executionProgressMessage: runningMessage,
+              origin: VIDEO_DECONSTRUCT_ORIGIN,
+              sourceVideoNodeId: input.videoNodeId,
+            },
+          },
+        ],
       };
     }
-
-    return {
-      mode: 'update',
-      targetNodeId: existingNode.id,
-      addNodes: [],
-      addEdges: hasDrawableEdge(input.currentEdges, input.videoNodeId, existingNode.id)
-        ? []
-        : [edgeBetween(input.videoNodeId, existingNode.id)],
-      nodePatches: [
-        {
-          nodeId: existingNode.id,
-          // 只写运行态字段；不写 tableId/tablePath 等结果字段，重试期间保留旧产物可用
-          data: {
-            label: nodeLabel,
-            title: nodeLabel,
-            materialType: 'table',
-            status: 'generating',
-            executionStatus: 'running',
-            executionError: undefined,
-            origin: VIDEO_DECONSTRUCT_ORIGIN,
-            sourceVideoNodeId: input.videoNodeId,
-          },
-        },
-      ],
-    };
   }
 
   const newNodeId =
     input.createNodeId?.() ??
     `node_table_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const width =
-    Number.isFinite(input.videoNodeWidth) && input.videoNodeWidth > 0
-      ? input.videoNodeWidth
-      : 350;
-
-  // 分镜表与拆解表共用视频右侧列；分镜表与视频同 y 时拆解表上移 320 避让
-  const isStoryboardAtY = input.currentNodes.some((node) => {
-    const data = node.data as Record<string, unknown> | undefined;
-    if (data?.origin !== 'video_storyboard') return false;
-    if (data?.sourceVideoNodeId !== input.videoNodeId) return false;
-    if (!node.position) return false;
-    return Math.abs(node.position.y - input.videoPosition.y) < 50;
+  const position = findDerivedDownstreamPosition({
+    sourceNodeId: input.videoNodeId,
+    sourcePosition: input.videoPosition,
+    sourceNodeWidth: input.videoNodeWidth,
+    estimatedHeight: 280,
+    rowStep: 320,
+    overlapY: 260,
+    parentGroupId: input.parentGroupId,
+    currentNodes: input.currentNodes,
+    horizontalGap: VIDEO_DECONSTRUCT_DOWNSTREAM_GAP,
   });
 
   const newNode: VideoDeconstructCreatedNode = {
     id: newNodeId,
     type: 'table',
-    position: {
-      x: input.videoPosition.x + width + VIDEO_DECONSTRUCT_DOWNSTREAM_GAP,
-      y: isStoryboardAtY ? input.videoPosition.y - 320 : input.videoPosition.y,
-    },
+    position,
     selected: true,
+    ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
     data: {
       label: nodeLabel,
       title: nodeLabel,
       materialType: 'table',
       status: 'generating',
       executionStatus: 'running',
+      ...(runningMessage ? { executionProgressMessage: runningMessage } : {}),
       tableId: '',
       tablePath: '',
       columnCount: 0,
@@ -271,12 +264,19 @@ export function planVideoDeconstructProvisioning(
     },
   };
 
+  const parentGroupPatch = buildParentGroupExpansionPatch(
+    input.currentNodes,
+    input.parentGroupId,
+    [newNode as any],
+    [],
+  );
+
   return {
     mode: 'create',
     targetNodeId: newNodeId,
     addNodes: [newNode],
     addEdges: [edgeBetween(input.videoNodeId, newNodeId)],
-    nodePatches: [],
+    nodePatches: parentGroupPatch ? [parentGroupPatch as VideoDeconstructNodePatch] : [],
   };
 }
 
@@ -299,6 +299,8 @@ export function planVideoDeconstructSettlement(
             executionStatus: 'error',
             executionError: input.error || '视频拆解失败',
             executionUpstream: input.upstream,
+            executionProgress: undefined,
+            executionProgressMessage: undefined,
           },
         },
       ],
@@ -318,8 +320,9 @@ export function planVideoDeconstructSettlement(
     executionStatus: 'completed',
     executionError: undefined,
     executionUpstream: undefined,
+    executionProgress: undefined,
+    executionProgressMessage: undefined,
   };
-  // origin / sourceVideoNodeId 由调用方传入并原样写入；缺省不落键，避免清空既有归属
   if (input.origin !== undefined) data.origin = input.origin;
   if (input.sourceVideoNodeId !== undefined) {
     data.sourceVideoNodeId = input.sourceVideoNodeId;
@@ -339,10 +342,6 @@ export function planVideoDeconstructDownstream(
     return null;
   }
 
-  // 强化已有节点判定（单一下游约束与强类型防误判）：
-  // 1. 优先找显式标记 origin === 'video_deconstruct' 且所属 sourceVideoNodeId 的表格
-  // 2. 绝不跨类型匹配 origin === 'video_storyboard' 的分镜表节点（即使已连线）
-  // 3. 仅对完全没有 origin 标识的遗留通用表格做连线容错
   const connectedTableNodeIds = new Set(
     input.currentEdges
       .filter((edge) => edge.source === input.videoNodeId)

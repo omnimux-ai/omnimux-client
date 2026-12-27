@@ -169,20 +169,35 @@ test('E2E A2: 分镜表点击瞬间预建独立下游表格节点，并与拆解
   assert.notEqual(plan.addNodes[0].id, deconstruct.id);
 });
 
-test('E2E A3/A5: 已有下游节点复用且执行中重复点击只防抖', () => {
+test('E2E A3/A5: 工具栏重复点击新建第二个独立表节点，显式传 existingNodeId 重试时复用并防抖', () => {
   const source = videoNode();
   const existing = deconstructDownstream();
-  const update = planVideoDeconstructProvisioning({
+  const createdSecond = planVideoDeconstructProvisioning({
     videoNodeId: 'video-1',
     videoPosition: source.position,
     videoNodeWidth: 350,
     label: '源视频 内容拆解表',
     currentNodes: [source, existing],
     currentEdges: [edgeTo(existing.id)],
+    createNodeId: () => 'table-dc-2',
+  });
+  assert.equal(createdSecond.mode, 'create');
+  assert.equal(createdSecond.targetNodeId, 'table-dc-2');
+  assert.equal(createdSecond.addNodes.length, 1);
+  assert.equal(createdSecond.addNodes[0].position.y, 520);
+
+  const update = planVideoDeconstructProvisioning({
+    videoNodeId: 'video-1',
+    videoPosition: source.position,
+    videoNodeWidth: 350,
+    existingNodeId: 'table-dc',
+    label: '源视频 内容拆解表',
+    currentNodes: [source, existing],
+    currentEdges: [edgeTo(existing.id)],
   });
   assert.equal(update.mode, 'update');
   assert.equal(update.targetNodeId, 'table-dc');
-  assert.equal(update.addNodes.length, 0, '重复点击不得新增第二个下游节点');
+  assert.equal(update.addNodes.length, 0, '卡片内重试不得新增第二个下游节点');
   assert.equal(update.nodePatches.length, 1);
   assert.equal(update.nodePatches[0].data.executionStatus, 'running');
 
@@ -193,6 +208,7 @@ test('E2E A3/A5: 已有下游节点复用且执行中重复点击只防抖', () 
     videoNodeId: 'video-1',
     videoPosition: source.position,
     videoNodeWidth: 350,
+    existingNodeId: 'table-dc',
     currentNodes: [source, running],
     currentEdges: [edgeTo(running.id)],
   });

@@ -114,7 +114,7 @@ test('planVideoStoryboardProvisioning: 默认 id 为 node_table_<ts>_<rand>', ()
   assert.equal(plan.addNodes[0].id, plan.targetNodeId);
 });
 
-test('planVideoStoryboardProvisioning: 重复执行 update 复用同一节点并保留既有表格结果字段', () => {
+test('planVideoStoryboardProvisioning: 未传 existingNodeId 时重复点击始终新建独立分镜表并下移避让', () => {
   const existing = storyboardNode();
   const edge = {
     id: 'edge_video_1_node_table_storyboard',
@@ -125,7 +125,32 @@ test('planVideoStoryboardProvisioning: 重复执行 update 复用同一节点并
   };
 
   const plan = planVideoStoryboardProvisioning(
-    baseInput([VIDEO_NODE, existing], [edge]),
+    baseInput([VIDEO_NODE, existing], [edge], { createNodeId: () => 'node_table_sb_second' }),
+  );
+
+  assert.equal(plan.mode, 'create');
+  assert.equal(plan.targetNodeId, 'node_table_sb_second');
+  assert.equal(plan.addNodes.length, 1);
+  assert.equal(plan.addEdges.length, 1);
+  assert.deepEqual(plan.addNodes[0].position, {
+    x: 570,
+    y: VIDEO_NODE.position.y + VIDEO_STORYBOARD_DOWNSTREAM_Y_OFFSET + 320,
+  });
+  assert.equal(plan.nodePatches.length, 0);
+});
+
+test('planVideoStoryboardProvisioning: 传入 existingNodeId 时就地重试复用同一节点并保留既有表格结果字段', () => {
+  const existing = storyboardNode();
+  const edge = {
+    id: 'edge_video_1_node_table_storyboard',
+    source: 'video_1',
+    target: 'node_table_storyboard',
+    sourceHandle: 'out',
+    targetHandle: 'in',
+  };
+
+  const plan = planVideoStoryboardProvisioning(
+    baseInput([VIDEO_NODE, existing], [edge], { existingNodeId: 'node_table_storyboard' }),
   );
 
   assert.equal(plan.mode, 'update');
@@ -147,9 +172,9 @@ test('planVideoStoryboardProvisioning: 重复执行 update 复用同一节点并
   assert.equal('tablePath' in patch.data, false);
 });
 
-test('planVideoStoryboardProvisioning: update 时缺连线补 out→in 连线', () => {
+test('planVideoStoryboardProvisioning: 传入 existingNodeId 重试时缺连线补 out→in 连线', () => {
   const plan = planVideoStoryboardProvisioning(
-    baseInput([VIDEO_NODE, storyboardNode()], []),
+    baseInput([VIDEO_NODE, storyboardNode()], [], { existingNodeId: 'node_table_storyboard' }),
   );
 
   assert.equal(plan.mode, 'update');
@@ -164,14 +189,16 @@ test('planVideoStoryboardProvisioning: update 时缺连线补 out→in 连线', 
   ]);
 });
 
-test('planVideoStoryboardProvisioning: 下游节点 running/generating 时返回 noop 防抖', () => {
+test('planVideoStoryboardProvisioning: 传入 existingNodeId 且运行中返回 noop 防抖', () => {
   const runningNode = storyboardNode({
     executionStatus: 'running',
     status: 'generating',
   });
 
   const plan = planVideoStoryboardProvisioning(
-    baseInput([VIDEO_NODE, runningNode], [{ source: 'video_1', target: 'node_table_storyboard' }]),
+    baseInput([VIDEO_NODE, runningNode], [{ source: 'video_1', target: 'node_table_storyboard' }], {
+      existingNodeId: 'node_table_storyboard',
+    }),
   );
 
   assert.deepEqual(plan, {
@@ -183,7 +210,7 @@ test('planVideoStoryboardProvisioning: 下游节点 running/generating 时返回
   });
 });
 
-test('planVideoStoryboardProvisioning: 只认 status=generating 时也 noop 防抖', () => {
+test('planVideoStoryboardProvisioning: 传入 existingNodeId 且仅 status=generating 时也 noop 防抖', () => {
   const generatingOnly = {
     id: 'node_table_sb_generating',
     type: 'table',
@@ -195,7 +222,7 @@ test('planVideoStoryboardProvisioning: 只认 status=generating 时也 noop 防�
   };
 
   const plan = planVideoStoryboardProvisioning(
-    baseInput([VIDEO_NODE, generatingOnly]),
+    baseInput([VIDEO_NODE, generatingOnly], [], { existingNodeId: 'node_table_sb_generating' }),
   );
 
   assert.equal(plan.mode, 'noop');
@@ -250,8 +277,12 @@ test('两个 origin 互不串扰：同一视频同时有拆解表与分镜表时
     { source: 'video_1', target: 'node_table_storyboard' },
   ];
 
-  const deconstructPlan = planVideoDeconstructProvisioning(baseInput(nodes, edges));
-  const storyboardPlan = planVideoStoryboardProvisioning(baseInput(nodes, edges));
+  const deconstructPlan = planVideoDeconstructProvisioning(
+    baseInput(nodes, edges, { existingNodeId: 'node_table_deconstruct' }),
+  );
+  const storyboardPlan = planVideoStoryboardProvisioning(
+    baseInput(nodes, edges, { existingNodeId: 'node_table_storyboard' }),
+  );
 
   assert.equal(deconstructPlan.mode, 'update');
   assert.equal(deconstructPlan.targetNodeId, 'node_table_deconstruct');
@@ -297,6 +328,8 @@ test('planVideoStoryboardSettlement: 成功时只 patch 目标节点并回填分
       executionStatus: 'completed',
       executionError: undefined,
       executionUpstream: undefined,
+      executionProgress: undefined,
+      executionProgressMessage: undefined,
       origin: VIDEO_STORYBOARD_ORIGIN,
       sourceVideoNodeId: 'video_1',
     },
@@ -335,6 +368,8 @@ test('planVideoStoryboardSettlement: 失败时落错误态，只 patch 目标节
       executionStatus: 'error',
       executionError: '分镜识别失败',
       executionUpstream: 'hub',
+      executionProgress: undefined,
+      executionProgressMessage: undefined,
     },
   });
   assert.equal('tableId' in plan.nodePatches[0].data, false);

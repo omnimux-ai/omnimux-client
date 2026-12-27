@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import {
   STT_DOWNSTREAM_GAP,
   planSpeechToTextDownstream,
+  planSpeechToTextProvisioning,
+  planSpeechToTextSettlement,
 } from './planSpeechToTextDownstream.ts';
 
 const AUDIO = {
@@ -48,6 +50,7 @@ test('无下游节点：右侧创建 import 文本节点并连线（硬性数据
     sourceAudioNodeId: 'audio_1',
     label: '字幕',
     status: 'ready',
+    executionStatus: 'completed',
     content: plan.addNodes[0].data.content,
     params: {},
   });
@@ -97,6 +100,7 @@ test('已有连线 speech_to_text 节点：仅就地更新 content，不产生�
       data: {
         content: '新 SRT',
         status: 'ready',
+        executionStatus: 'completed',
         contentFormat: 'srt',
         origin: 'speech_to_text',
         sourceAudioNodeId: 'audio_1',
@@ -186,4 +190,58 @@ test('异常宽度回退 350，label 缺省为「字幕」', () => {
   }));
   assert.deepEqual(plan.addNodes[0].position, { x: 100 + 350 + 120, y: 200 });
   assert.equal(plan.addNodes[0].data.label, '字幕');
+});
+
+test('provisioning/settlement: 工具栏每次新建独立字幕卡，重试传入 existingNodeId 就地更新', () => {
+  const first = planSpeechToTextProvisioning({
+    audioNodeId: AUDIO.id,
+    audioPosition: AUDIO.position,
+    audioNodeWidth: 350,
+    sourceAudioPath: '/tmp/a.mp3',
+    label: '字幕',
+    runningMessage: '正在识别语音…',
+    currentNodes: [AUDIO],
+    currentEdges: [],
+    createNodeId: () => 'srt_1',
+  });
+  assert.equal(first.mode, 'create');
+  assert.equal(first.addNodes[0].data.executionStatus, 'running');
+  assert.equal(first.addNodes[0].data.status, 'generating');
+  assert.equal(first.addNodes[0].data.executionProgressMessage, '正在识别语音…');
+
+  const second = planSpeechToTextProvisioning({
+    audioNodeId: AUDIO.id,
+    audioPosition: AUDIO.position,
+    audioNodeWidth: 350,
+    sourceAudioPath: '/tmp/a.mp3',
+    label: '字幕',
+    runningMessage: '正在识别语音…',
+    currentNodes: [AUDIO, first.addNodes[0]],
+    currentEdges: first.addEdges,
+    createNodeId: () => 'srt_2',
+  });
+  assert.equal(second.mode, 'create');
+  assert.equal(second.targetNodeId, 'srt_2');
+  assert.ok(second.addNodes[0].position.y > first.addNodes[0].position.y);
+
+  const failed = planSpeechToTextSettlement({ targetNodeId: 'srt_1', error: '转写失败' });
+  assert.equal(failed.nodePatches[0].data.executionStatus, 'error');
+  assert.equal(failed.nodePatches[0].data.executionProgressMessage, undefined);
+
+  const retry = planSpeechToTextProvisioning({
+    audioNodeId: AUDIO.id,
+    audioPosition: AUDIO.position,
+    audioNodeWidth: 350,
+    existingNodeId: 'srt_1',
+    currentNodes: [AUDIO, { ...first.addNodes[0], data: { ...first.addNodes[0].data, ...failed.nodePatches[0].data } }],
+    currentEdges: first.addEdges,
+  });
+  assert.equal(retry.mode, 'update');
+  assert.equal(retry.targetNodeId, 'srt_1');
+  assert.equal(retry.nodePatches[0].data.executionStatus, 'running');
+
+  const done = planSpeechToTextSettlement({ targetNodeId: 'srt_1', srtText: '1\n00:00:00,000 --> 00:00:01,000\nhi\n' });
+  assert.equal(done.nodePatches[0].data.executionStatus, 'completed');
+  assert.equal(done.nodePatches[0].data.status, 'ready');
+  assert.equal(done.nodePatches[0].data.executionProgressMessage, undefined);
 });

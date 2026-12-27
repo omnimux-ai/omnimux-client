@@ -16,6 +16,8 @@ import NodeHeader from '../../editor/components/MaterialNode/NodeHeader.tsx';
 import CanvasNodeHandle from '../../editor/components/CanvasNodeHandle.tsx';
 import FloatingTopPill, { type FloatingPillAction } from '../../editor/components/FloatingTopPill.tsx';
 import GenerationStateContainer from '../../editor/components/GenerationStateContainer.tsx';
+import { readNodeExecutionProgress } from '../../editor/components/intermediateFrame.ts';
+import { shouldSelfHealDerivedTaskNode } from '../../editor/utils/derivedTaskActivity.ts';
 import { retryDerivedTableNode } from '../../editor/components/MaterialNode/nodeMediaOperations.ts';
 import { useCanvasRuntime } from '../../editor/CanvasRuntimeContext.tsx';
 import type { GenerationStatus } from '../../editor/utils/nodeVisualMath.ts';
@@ -56,6 +58,11 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
     (typeof (data as any)?.workspaceId === 'string' && (data as any).workspaceId) ||
     (useCanvasStore.getState().nodes.find((n) => n.id === id)?.data as any)?.__workspaceId ||
     '';
+  const workspaceIdRef = useRef<string | null>(workspaceId || null);
+  workspaceIdRef.current = workspaceId || null;
+  useEffect(() => () => {
+    workspaceIdRef.current = null;
+  }, []);
 
   const { openStage } = useTableStore();
   const session = useTableSession(effectiveTableId, {
@@ -99,9 +106,34 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
     typeof (data as any)?.executionError === 'string' ? ((data as any).executionError as string) : undefined;
   const derivedExecutionUpstream = (data as any)?.executionUpstream as ApiUpstream | undefined;
   const derivedTaskId = typeof (data as any)?.taskId === 'string' ? ((data as any).taskId as string) : undefined;
+  const liveProgress = readNodeExecutionProgress(data as Record<string, unknown>);
+  const applyCanvasInputMutation = useCanvasStore((state) => state.applyCanvasInputMutation);
 
   const isMultiSelected = useIsMultiSelected();
   const t = useT();
+
+  useEffect(() => {
+    const staleOrigin = shouldSelfHealDerivedTaskNode(data as Record<string, unknown>, id);
+    if (staleOrigin !== 'video_deconstruct' && staleOrigin !== 'video_storyboard') return;
+    applyCanvasInputMutation({
+      nodePatches: [
+        {
+          nodeId: id,
+          data: {
+            executionStatus: 'error',
+            executionError: t(
+              staleOrigin === 'video_storyboard'
+                ? 'storyboardVideo.toast.interrupted'
+                : 'deconstructVideo.toast.interrupted',
+            ),
+            executionProgress: undefined,
+            executionProgressMessage: undefined,
+            status: 'failed',
+          },
+        },
+      ],
+    });
+  }, [applyCanvasInputMutation, data, id, t]);
   const hasMaterial = hasNodeMaterial({ nodeType: 'table', tableRowCount: effectiveRowCount });
   const showFloatingPill = shouldShowNodeToolbar({
     hasMaterial,
@@ -128,7 +160,7 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
   const handleRetryDerived = useCallback(
     (e?: React.MouseEvent) => {
       e?.stopPropagation();
-      retryDerivedTableNode(id, t, workspaceId);
+      retryDerivedTableNode(id, t, workspaceId, () => workspaceIdRef.current);
     },
     [id, t, workspaceId],
   );
@@ -377,6 +409,8 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
               errorMessage={derivedExecutionError}
               errorUpstream={derivedExecutionUpstream}
               taskId={derivedTaskId}
+              progress={liveProgress.progress}
+              progressMessage={liveProgress.progressMessage}
               onRetry={generationStatus === 'failed' ? handleRetryDerived : undefined}
             >
               {renderCardContent()}

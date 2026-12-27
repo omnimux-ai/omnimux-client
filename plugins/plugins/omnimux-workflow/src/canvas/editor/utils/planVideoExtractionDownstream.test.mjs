@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   planVideoExtractionDownstream,
+  planVideoExtractionProvisioning,
+  planVideoExtractionSettlement,
   VIDEO_EXTRACTION_ORIGIN,
   VIDEO_EXTRACTION_SOURCE_HANDLE,
   VIDEO_EXTRACTION_TARGET_HANDLE,
@@ -367,4 +369,175 @@ test('planVideoExtractionDownstream: 持久化字段写入并清空旧 realPath 
   assert.equal(patch.isMissing, false);
   assert.equal(patch.isOffline, undefined);
   assert.equal(patch.mediaAssets[0].relativePath, 'assets/imported/v.mp4');
+});
+
+test('planVideoExtractionProvisioning: 工具栏连续点击始终新建独立占位视频节点且互不重叠', () => {
+  const source = { id: 'node_text_1', type: 'material', position: textPosition, data: { materialType: 'text' } };
+  const first = planVideoExtractionProvisioning({
+    textNodeId: 'node_text_1',
+    textPosition,
+    textNodeWidth: textWidth,
+    sourceUrl: 'https://example.com/a',
+    label: '提取素材',
+    runningMessage: '正在提取素材…',
+    currentNodes: [source],
+    currentEdges: [],
+    createNodeId: () => 'ext_1',
+  });
+  assert.equal(first.mode, 'create');
+  assert.equal(first.targetNodeId, 'ext_1');
+  assert.equal(first.addNodes[0].data.status, 'generating');
+  assert.equal(first.addNodes[0].data.executionStatus, 'running');
+  assert.equal(first.addNodes[0].data.executionProgressMessage, '正在提取素材…');
+  assert.equal(first.addNodes[0].data.sourceUrl, 'https://example.com/a');
+  assert.equal(first.addNodes[0].selected, true);
+
+  const second = planVideoExtractionProvisioning({
+    textNodeId: 'node_text_1',
+    textPosition,
+    textNodeWidth: textWidth,
+    sourceUrl: 'https://example.com/a',
+    label: '提取素材',
+    runningMessage: '正在提取素材…',
+    currentNodes: [source, first.addNodes[0]],
+    currentEdges: first.addEdges,
+    createNodeId: () => 'ext_2',
+  });
+  assert.equal(second.mode, 'create');
+  assert.equal(second.targetNodeId, 'ext_2');
+  assert.notEqual(second.addNodes[0].position.y, first.addNodes[0].position.y);
+  assert.equal(second.nodePatches.length, 0);
+});
+
+test('planVideoExtractionProvisioning: 传入 existingNodeId 就地重试，活跃执行中防抖返回 noop', () => {
+  const source = { id: 'node_text_1', type: 'material', position: textPosition, data: { materialType: 'text' } };
+  const failed = {
+    id: 'ext_1',
+    type: 'material',
+    position: { x: 570, y: 200 },
+    data: {
+      materialType: 'video',
+      origin: VIDEO_EXTRACTION_ORIGIN,
+      sourceTextNodeId: 'node_text_1',
+      status: 'failed',
+      executionStatus: 'error',
+      executionError: '提取超时',
+    },
+  };
+  const retry = planVideoExtractionProvisioning({
+    textNodeId: 'node_text_1',
+    textPosition,
+    textNodeWidth: textWidth,
+    existingNodeId: 'ext_1',
+    label: '提取素材',
+    runningMessage: '正在提取素材…',
+    currentNodes: [source, failed],
+    currentEdges: [{ id: 'e1', source: 'node_text_1', target: 'ext_1', sourceHandle: 'out', targetHandle: 'in' }],
+  });
+  assert.equal(retry.mode, 'update');
+  assert.equal(retry.targetNodeId, 'ext_1');
+  assert.equal(retry.addNodes.length, 0);
+  assert.equal(retry.nodePatches[0].data.executionStatus, 'running');
+  assert.equal(retry.nodePatches[0].data.executionError, undefined);
+
+  const running = {
+    id: 'ext_1',
+    type: 'material',
+    position: { x: 570, y: 200 },
+    data: {
+      materialType: 'video',
+      origin: VIDEO_EXTRACTION_ORIGIN,
+      sourceTextNodeId: 'node_text_1',
+      status: 'generating',
+      executionStatus: 'running',
+    },
+  };
+  const noop = planVideoExtractionProvisioning({
+    textNodeId: 'node_text_1',
+    textPosition,
+    textNodeWidth: textWidth,
+    existingNodeId: 'ext_1',
+    currentNodes: [source, running],
+    currentEdges: [{ id: 'e1', source: 'node_text_1', target: 'ext_1' }],
+    isNodeActive: () => true,
+  });
+  assert.equal(noop.mode, 'noop');
+  assert.equal(noop.addNodes.length, 0);
+});
+
+test('planVideoExtractionSettlement: 图文轮播展开仅删除目标占位卡，保留同源兄弟提取节点', () => {
+  const source = { id: 'node_text_1', type: 'material', position: textPosition, data: { materialType: 'text' } };
+  const sibling = {
+    id: 'ext_sibling',
+    type: 'material',
+    position: { x: 570, y: 200 },
+    data: {
+      materialType: 'video',
+      origin: VIDEO_EXTRACTION_ORIGIN,
+      sourceTextNodeId: 'node_text_1',
+      status: 'ready',
+      executionStatus: 'completed',
+    },
+  };
+  const placeholder = {
+    id: 'ext_placeholder',
+    type: 'material',
+    position: { x: 570, y: 560 },
+    data: {
+      materialType: 'video',
+      origin: VIDEO_EXTRACTION_ORIGIN,
+      sourceTextNodeId: 'node_text_1',
+      status: 'generating',
+      executionStatus: 'running',
+    },
+  };
+  let seq = 0;
+  const settled = planVideoExtractionSettlement({
+    targetNodeId: 'ext_placeholder',
+    textNodeId: 'node_text_1',
+    textPosition,
+    textNodeWidth: textWidth,
+    sourceUrl: 'https://example.com/carousel',
+    videoResult: {
+      mediaKind: 'carousel',
+      videoPath: '',
+      mediaUrl: '',
+      previewUrl: '',
+      title: '图文合集',
+      images: [
+        { imagePath: '/tmp/1.jpg', mediaUrl: '/media/1.jpg', previewUrl: '/media/1.jpg' },
+        { imagePath: '/tmp/2.jpg', mediaUrl: '/media/2.jpg', previewUrl: '/media/2.jpg' },
+      ],
+    },
+    currentNodes: [source, sibling, placeholder],
+    currentEdges: [
+      { id: 'edge_sib', source: 'node_text_1', target: 'ext_sibling', sourceHandle: 'out', targetHandle: 'in' },
+      { id: 'edge_ph', source: 'node_text_1', target: 'ext_placeholder', sourceHandle: 'out', targetHandle: 'in' },
+    ],
+    createNodeId: () => `img_${++seq}`,
+    createGroupId: () => 'grp_carousel_1',
+  });
+  assert.deepEqual(settled.removeNodeIds, ['ext_placeholder']);
+  assert.deepEqual(settled.removeEdgeIds, ['edge_ph']);
+  assert.equal(settled.addNodes[0].type, 'group');
+  assert.equal(settled.addNodes[0].id, 'grp_carousel_1');
+  assert.equal(settled.addNodes[0].position.y > 460, true);
+  assert.equal(settled.addNodes[0].position.y + settled.addNodes[1].position.y, 560);
+  assert.equal(settled.addEdges.length, 2);
+});
+
+test('planVideoExtractionSettlement: 失败只将目标占位卡置为 error 并清空进度文案', () => {
+  const settled = planVideoExtractionSettlement({
+    targetNodeId: 'ext_fail',
+    textNodeId: 'node_text_1',
+    sourceUrl: 'https://example.com/fail',
+    error: '链接解析失败',
+  });
+  assert.equal(settled.nodePatches.length, 1);
+  assert.equal(settled.nodePatches[0].nodeId, 'ext_fail');
+  assert.equal(settled.nodePatches[0].data.status, 'failed');
+  assert.equal(settled.nodePatches[0].data.executionStatus, 'error');
+  assert.equal(settled.nodePatches[0].data.executionError, '链接解析失败');
+  assert.equal(settled.nodePatches[0].data.executionProgressMessage, undefined);
+  assert.equal(settled.nodePatches[0].data.sourceUrl, 'https://example.com/fail');
 });

@@ -247,20 +247,18 @@ export function createVideoDeconstructService(deps: VideoDeconstructServiceDeps)
       existingNode = currentNodes.find((node) => {
         if (node.type !== 'table') return false;
         const d = node.data as Record<string, unknown> | undefined;
-        // 1. 严格匹配自身来源 (origin === 'video_deconstruct' && sourceVideoNodeId === input.nodeId)
+        // 显式传 targetNodeId 时只匹配目标节点本身，避免并发多次拆解互相覆盖旧表
+        if (targetNodeId) {
+          return node.id === targetNodeId || d?.tableId === targetNodeId;
+        }
+        // 未传 targetNodeId（旧版调用方）：保留按同源下游表复用的兼容逻辑
         if (d?.origin === 'video_deconstruct' && d?.sourceVideoNodeId === input.nodeId) {
           return true;
         }
-        // 2. 绝不跨类型匹配分镜表节点（即便连线连接）
         if (d?.origin === 'video_storyboard') {
           return false;
         }
-        // 3. 仅对完全没有 origin 标识的遗留通用表格做连线容错
         if (!d?.origin && connectedTableNodeIds.has(node.id)) {
-          return true;
-        }
-        // 4. 客户端预建的 targetNodeId 下游节点（node.id 或 data.tableId 对齐即视为同一节点）
-        if (targetNodeId && (node.id === targetNodeId || d?.tableId === targetNodeId)) {
           return true;
         }
         return false;
@@ -270,7 +268,7 @@ export function createVideoDeconstructService(deps: VideoDeconstructServiceDeps)
     }
 
     const existingTableId = (existingNode?.data as Record<string, unknown> | undefined)?.tableId;
-    // tableId 优先级：服务端已有同源下游 tableId > 客户端预建 targetNodeId > 已有节点 id > 随机 id
+    // 显式传 targetNodeId 时锁定该目标节点；未传时保留旧版同源下游复用逻辑
     const tableId = typeof existingTableId === 'string' && existingTableId.trim()
       ? existingTableId.trim()
       : (targetNodeId || existingNode?.id || `tbl_${randomUUID().slice(0, 8)}`);
@@ -422,8 +420,36 @@ export function createVideoDeconstructService(deps: VideoDeconstructServiceDeps)
     // 9. 服务端图变更：单一下游约束，原子写入工作区 canvas.json 持久化
     let workspaceSnapshot: CanvasWorkspaceSnapshot | undefined;
     try {
-      const videoPos = videoNode?.position ?? { x: 0, y: 0 };
-      const rawWidth = (videoNode?.data as Record<string, unknown> | undefined)?.nodeWidth;
+      // 执行期间画布可能已自动保存预建占位节点，写回前重读快照避免同 id 冲突
+      let latestNodes = currentNodes;
+      let latestEdges = currentEdges;
+      let latestVideoNode = videoNode;
+      let latestExistingNode = existingNode;
+      try {
+        const latestSnapshot = deps.store.get(workspaceId);
+        latestNodes = (latestSnapshot.nodes || []) as CanvasNode[];
+        latestEdges = (latestSnapshot.edges || []) as SerializedCanvasEdge[];
+        latestVideoNode = latestNodes.find((n) => n.id === input.nodeId) ?? videoNode;
+        latestExistingNode = latestNodes.find((node) => {
+          if (node.type !== 'table') return false;
+          const d = node.data as Record<string, unknown> | undefined;
+          if (targetNodeId) {
+            return node.id === targetNodeId || d?.tableId === targetNodeId || node.id === tableId || d?.tableId === tableId;
+          }
+          if (d?.origin === 'video_deconstruct' && d?.sourceVideoNodeId === input.nodeId) {
+            return true;
+          }
+          if (node.id === tableId || d?.tableId === tableId) {
+            return true;
+          }
+          return false;
+        }) ?? existingNode;
+      } catch (err) {
+        console.warn('[omnimux-workflow/videoDeconstruct] failed to re-read workspace snapshot before graph update:', err);
+      }
+
+      const videoPos = latestVideoNode?.position ?? { x: 0, y: 0 };
+      const rawWidth = (latestVideoNode?.data as Record<string, unknown> | undefined)?.nodeWidth;
       const videoWidth = typeof rawWidth === 'number' && rawWidth > 0 ? rawWidth : 350;
 
       const nodeData: Record<string, unknown> = {
@@ -438,24 +464,29 @@ export function createVideoDeconstructService(deps: VideoDeconstructServiceDeps)
         origin: 'video_deconstruct',
         sourceVideoNodeId: input.nodeId,
         status: 'ready',
+        executionStatus: 'completed',
+        executionError: undefined,
+        executionUpstream: undefined,
+        executionProgress: undefined,
+        executionProgressMessage: undefined,
       };
 
       let mutation: CanvasInputMutation;
-      const canConnectEdge = Boolean(videoNode);
+      const canConnectEdge = Boolean(latestVideoNode);
 
-      if (existingNode) {
+      if (latestExistingNode) {
         // 已有与该视频节点连线或关联的表格节点：就地更新，严格复用已有 tableId，缺线补线
-        const hasEdge = currentEdges.some(
+        const hasEdge = latestEdges.some(
           (e) =>
             e.source === input.nodeId &&
-            e.target === existingNode.id &&
+            e.target === latestExistingNode.id &&
             (e.sourceHandle === undefined || e.sourceHandle === null || e.sourceHandle === 'out') &&
             (e.targetHandle === undefined || e.targetHandle === null || e.targetHandle === 'in'),
         );
         mutation = {
           nodePatches: [
             {
-              nodeId: existingNode.id,
+              nodeId: latestExistingNode.id,
               data: nodeData,
             },
           ],
@@ -463,9 +494,9 @@ export function createVideoDeconstructService(deps: VideoDeconstructServiceDeps)
             ? []
             : [
                 {
-                  id: `edge_${input.nodeId}_${existingNode.id}`,
+                  id: `edge_${input.nodeId}_${latestExistingNode.id}`,
                   source: input.nodeId,
-                  target: existingNode.id,
+                  target: latestExistingNode.id,
                   sourceHandle: 'out',
                   targetHandle: 'in',
                 },
@@ -473,12 +504,12 @@ export function createVideoDeconstructService(deps: VideoDeconstructServiceDeps)
         };
       } else {
         // 新建节点：在视频节点右侧插入，如果已有分镜表在 y，则错开排布避免重叠
-        const hasStoryboardDownstream = currentNodes.some((n) => {
+        const hasStoryboardDownstream = latestNodes.some((n) => {
           const d = n.data as Record<string, unknown> | undefined;
           return d?.origin === 'video_storyboard' && d?.sourceVideoNodeId === input.nodeId;
         });
         const storyboardNode = hasStoryboardDownstream
-          ? currentNodes.find((n) => (n.data as any)?.origin === 'video_storyboard' && (n.data as any)?.sourceVideoNodeId === input.nodeId)
+          ? latestNodes.find((n) => (n.data as any)?.origin === 'video_storyboard' && (n.data as any)?.sourceVideoNodeId === input.nodeId)
           : undefined;
         const isStoryboardAtY = storyboardNode && Math.abs((storyboardNode.position?.y ?? 0) - videoPos.y) < 50;
 
@@ -512,8 +543,8 @@ export function createVideoDeconstructService(deps: VideoDeconstructServiceDeps)
       if (mutResult.ok) {
         workspaceSnapshot = mutResult.snapshot;
       }
-    } catch {
-      // 容错处理：图变更若异常，不阻断拆解核心产物返回
+    } catch (err) {
+      console.warn('[omnimux-workflow/videoDeconstruct] graph mutation failed after table write:', err);
     }
 
     return {

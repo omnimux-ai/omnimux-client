@@ -41,7 +41,7 @@ test('planAudioExtractProvisioning: 点击提取时立即创建 Running 态占�
   assert.equal(edge.target, 'audio_provision_1');
 });
 
-test('planAudioExtractProvisioning: 已有下游音频节点时就地置为 running 态', () => {
+test('planAudioExtractProvisioning: 未传 existingNodeId 时每次新建独立音频节点', () => {
   const existingAudioNode = {
     id: 'audio_exist',
     type: 'material',
@@ -63,45 +63,65 @@ test('planAudioExtractProvisioning: 已有下游音频节点时就地置为 runn
       existingAudioNode,
     ],
     currentEdges: [{ source: 'video_1', target: 'audio_exist' }],
+    createNodeId: () => 'audio_second',
   });
 
-  assert.equal(plan.mode, 'update');
-  assert.equal(plan.targetNodeId, 'audio_exist');
-  assert.equal(plan.nodePatches.length, 1);
-  assert.equal(plan.nodePatches[0].nodeId, 'audio_exist');
-  assert.equal(plan.nodePatches[0].data.executionStatus, 'running');
-  assert.equal(plan.nodePatches[0].data.status, 'generating');
-  assert.equal(plan.nodePatches[0].data.executionError, undefined);
+  assert.equal(plan.mode, 'create');
+  assert.equal(plan.targetNodeId, 'audio_second');
+  assert.equal(plan.addNodes.length, 1);
+  assert.equal(plan.addNodes[0].position.y, 200 + 220);
+  assert.equal(plan.nodePatches.length, 0);
 });
 
-test('planAudioExtractProvisioning: 下游音频节点已处于 running 态时返回 noop 防抖', () => {
-  const runningAudioNode = {
-    id: 'audio_running',
+test('planAudioExtractProvisioning: 传入 existingNodeId 就地重试，运行中返回 noop 防抖', () => {
+  const existingAudioNode = {
+    id: 'audio_exist',
     type: 'material',
     position: { x: 580, y: 200 },
     data: {
       materialType: 'audio',
       origin: AUDIO_EXTRACT_ORIGIN,
       sourceVideoNodeId: 'video_1',
-      executionStatus: 'running',
+      executionStatus: 'error',
     },
   };
 
-  const plan = planAudioExtractProvisioning({
+  const retryPlan = planAudioExtractProvisioning({
     videoNodeId: 'video_1',
     videoPosition: { x: 100, y: 200 },
     videoNodeWidth: 360,
+    existingNodeId: 'audio_exist',
+    currentNodes: [
+      { id: 'video_1', type: 'material', data: { materialType: 'video' }, position: { x: 100, y: 200 } },
+      existingAudioNode,
+    ],
+    currentEdges: [{ source: 'video_1', target: 'audio_exist' }],
+  });
+
+  assert.equal(retryPlan.mode, 'update');
+  assert.equal(retryPlan.targetNodeId, 'audio_exist');
+  assert.equal(retryPlan.nodePatches[0].data.executionStatus, 'running');
+  assert.equal(retryPlan.nodePatches[0].data.status, 'generating');
+  assert.equal(retryPlan.nodePatches[0].data.executionError, undefined);
+
+  const runningAudioNode = {
+    ...existingAudioNode,
+    id: 'audio_running',
+    data: { ...existingAudioNode.data, executionStatus: 'running' },
+  };
+  const noopPlan = planAudioExtractProvisioning({
+    videoNodeId: 'video_1',
+    videoPosition: { x: 100, y: 200 },
+    videoNodeWidth: 360,
+    existingNodeId: 'audio_running',
     currentNodes: [
       { id: 'video_1', type: 'material', data: { materialType: 'video' }, position: { x: 100, y: 200 } },
       runningAudioNode,
     ],
     currentEdges: [{ source: 'video_1', target: 'audio_running' }],
   });
-
-  assert.equal(plan.mode, 'noop');
-  assert.equal(plan.targetNodeId, 'audio_running');
-  assert.equal(plan.addNodes.length, 0);
-  assert.equal(plan.nodePatches.length, 0);
+  assert.equal(noopPlan.mode, 'noop');
+  assert.equal(noopPlan.targetNodeId, 'audio_running');
 });
 
 test('planAudioExtractSettlement: 成功时回填音频产物数据并完成态收敛', () => {
@@ -201,7 +221,7 @@ test('planAudioExtractDownstream: 初次提取时创建新音频节点与连线'
   assert.equal(edge.targetHandle, AUDIO_EXTRACT_TARGET_HANDLE);
 });
 
-test('planAudioExtractDownstream: 再次提取时就地更新已有音频节点（update 模式）', () => {
+test('planAudioExtractDownstream: 再次提取时也新建独立音频节点', () => {
   const existingAudioNode = {
     id: 'audio_exist',
     type: 'material',
@@ -238,20 +258,19 @@ test('planAudioExtractDownstream: 再次提取时就地更新已有音频节点�
         targetHandle: 'in',
       },
     ],
+    createNodeId: () => 'audio_new_2',
   });
 
   assert.ok(plan);
-  assert.equal(plan.mode, 'update');
-  assert.equal(plan.targetNodeId, 'audio_exist');
-  assert.equal(plan.addNodes.length, 0);
-  assert.equal(plan.addEdges.length, 0, '已连线时不重复加线');
-  assert.equal(plan.nodePatches.length, 1);
-  assert.equal(plan.nodePatches[0].nodeId, 'audio_exist');
-  assert.equal(plan.nodePatches[0].data.realPath, '/new/path.mp3');
-  assert.equal(plan.nodePatches[0].data.label, '更新视频原声');
+  assert.equal(plan.mode, 'create');
+  assert.equal(plan.targetNodeId, 'audio_new_2');
+  assert.equal(plan.addNodes.length, 1);
+  assert.equal(plan.addEdges.length, 1);
+  assert.equal(plan.addNodes[0].data.realPath, '/new/path.mp3');
+  assert.equal(plan.addNodes[0].data.label, '更新视频原声');
 });
 
-test('planAudioExtractDownstream: 当右侧同水平位置已被占用时，智能避让下移 +360', () => {
+test('planAudioExtractDownstream: 当右侧同水平位置已被占用时，智能避让下移 +220', () => {
   const tableNode = {
     id: 'tbl_deconstruct_1',
     type: 'table',
@@ -282,7 +301,7 @@ test('planAudioExtractDownstream: 当右侧同水平位置已被占用时，智�
 
   assert.ok(plan);
   assert.equal(plan.mode, 'create');
-  assert.equal(plan.addNodes[0].position.y, 200 + 360); // 560，成功避开 200
+  assert.equal(plan.addNodes[0].position.y, 200 + 220);
 });
 
 test('planAudioExtractDownstream: 参数缺失时安全返回 null', () => {

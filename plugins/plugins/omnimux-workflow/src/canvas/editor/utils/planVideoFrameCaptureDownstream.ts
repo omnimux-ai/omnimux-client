@@ -13,6 +13,7 @@
  */
 
 import { buildParentGroupExpansionPatch } from './planVideoExtractionDownstream.ts';
+import { findDerivedDownstreamPosition } from './toolbarDerivedTaskContract.ts';
 
 export const VIDEO_FRAME_CAPTURE_ORIGIN = 'video_frame_capture';
 export const VIDEO_FRAME_CAPTURE_SOURCE_HANDLE = 'out';
@@ -190,35 +191,27 @@ export function planVideoFrameCaptureProvisioning(
   const newNodeId =
     input.createNodeId?.() ??
     `node_frame_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const videoWidth =
-    Number.isFinite(input.videoNodeWidth) && input.videoNodeWidth > 0
-      ? input.videoNodeWidth
-      : VIDEO_FRAME_CAPTURE_NODE_WIDTH;
   const nodeWidth = VIDEO_FRAME_CAPTURE_NODE_WIDTH;
   const estimatedHeight = estimateCaptureNodeHeight(nodeWidth, input.aspectWidth, input.aspectHeight);
-  const targetX = input.videoPosition.x + videoWidth + VIDEO_FRAME_CAPTURE_DOWNSTREAM_GAP;
-  const rowStep = Math.max(estimatedHeight + 48, 360);
-  const verticalOverlap = Math.max(estimatedHeight, 260);
-
-  const overlapsAnyNode = (y: number) =>
-    input.currentNodes.some((node) => {
-      if (!node.position || node.id === input.videoNodeId) return false;
-      if (input.parentGroupId && node.parentId !== input.parentGroupId) return false;
-      if (!input.parentGroupId && node.parentId) return false;
-      return Math.abs(node.position.x - targetX) < 420 && Math.abs(node.position.y - y) < verticalOverlap;
-    });
-
-  let targetY = input.videoPosition.y;
-  for (let step = 0; step < 50 && overlapsAnyNode(targetY); step += 1) {
-    targetY += rowStep;
-  }
+  const position = findDerivedDownstreamPosition({
+    sourceNodeId: input.videoNodeId,
+    sourcePosition: input.videoPosition,
+    sourceNodeWidth: input.videoNodeWidth,
+    nodeWidth,
+    estimatedHeight,
+    parentGroupId: input.parentGroupId,
+    currentNodes: input.currentNodes,
+    horizontalGap: VIDEO_FRAME_CAPTURE_DOWNSTREAM_GAP,
+    rowStep: Math.max(estimatedHeight + 48, 360),
+    overlapY: Math.max(estimatedHeight, 260),
+  });
 
   const runningMessage = sanitizeCaptureFrameLabel(input.runningMessage);
 
   const newNode: VideoFrameCaptureCreatedNode = {
     id: newNodeId,
     type: 'material',
-    position: { x: targetX, y: targetY },
+    position,
     selected: true,
     ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
     data: {
