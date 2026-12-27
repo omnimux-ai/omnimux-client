@@ -703,6 +703,18 @@ export function installTidy(rt, memory) {
       ))
 
       const retiredLogPath = join(folder, RETIRED_LOG)
+      const extractLinesFromJsonl = (rawText) => {
+        const lines = []
+        for (const row of String(rawText ?? '').split('\n')) {
+          if (!row) continue
+          try {
+            const rec = JSON.parse(row)
+            if (typeof rec?.line === 'string' && rec.line !== '') lines.push(rec.line)
+          } catch {}
+        }
+        return lines
+      }
+      let restoredLines = []
       if (typeof snap.retiredOffset === 'number') {
         const tail = readAppendedTail(retiredLogPath, snap.retiredOffset)
         if (tail === undefined) throw codedError(conflictMsg, 'conflict')
@@ -710,9 +722,15 @@ export function installTidy(rt, memory) {
           if (tail.length !== 0) throw codedError(conflictMsg, 'conflict')
         } else {
           if (digestSha256(tail) !== snap.retiredHash) throw codedError(conflictMsg, 'conflict')
+          restoredLines = extractLinesFromJsonl(tail.toString('utf8'))
           steps.push(snap.retiredOffset === 0 ? removeStep(retiredLogPath) : truncateStep(retiredLogPath, snap.retiredOffset))
         }
       } else if (typeof snap.retiredBefore === 'string') {
+        const currentRetired = readFileOrNull(RETIRED_LOG) ?? ''
+        const removedPart = currentRetired.startsWith(snap.retiredBefore)
+          ? currentRetired.slice(snap.retiredBefore.length)
+          : currentRetired
+        restoredLines = extractLinesFromJsonl(removedPart)
         steps.push(snap.retiredBefore === '' ? removeStep(retiredLogPath) : writeStep(retiredLogPath, snap.retiredBefore))
       }
 
@@ -724,7 +742,14 @@ export function installTidy(rt, memory) {
         op: 'tidy-undo',
         scope: scopeId,
         steps,
-        row: { op: 'tidy-undo', scope: scopeId, batch, actor: 'user', actorName: 'user' },
+        row: {
+          op: 'tidy-undo',
+          scope: scopeId,
+          batch,
+          actor: 'user',
+          actorName: 'user',
+          ...(restoredLines.length > 0 ? { restoredLines } : {}),
+        },
       })
     })
   }

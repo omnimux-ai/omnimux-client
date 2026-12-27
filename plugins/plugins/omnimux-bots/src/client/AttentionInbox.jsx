@@ -115,6 +115,13 @@ export function ApprovalRejectEditor({ t, disabled = false, loading = false, onC
 /**
  * Portaled cross-Bot attention inbox popover aggregating pending approvals and paused/verification works.
  */
+const ATTENTION_FILTERS = new Set(['all', 'approval', 'paused'])
+let persistedAttentionFilter = 'all'
+
+export function resetAttentionInboxFilterForTest() {
+  persistedAttentionFilter = 'all'
+}
+
 export function AttentionInbox({
   open,
   onClose,
@@ -127,7 +134,12 @@ export function AttentionInbox({
   openRoom,
   t,
 }) {
-  const [filter, setFilter] = useState('all')
+  const [filter, setFilter] = useState(() => persistedAttentionFilter)
+  const selectFilter = next => {
+    const valid = ATTENTION_FILTERS.has(next) ? next : 'all'
+    persistedAttentionFilter = valid
+    setFilter(valid)
+  }
   const [rejectingKey, setRejectingKey] = useState(null)
   const [busyKey, setBusyKey] = useState()
   const [actionError, setActionError] = useState()
@@ -294,7 +306,7 @@ export function AttentionInbox({
           size="sm"
           aria-label={t('attentionTitle')}
           activeId={filter}
-          onChange={setFilter}
+          onChange={selectFilter}
           items={filterTabs.map(tab => ({
             id: tab.id,
             label: tab.label,

@@ -1,4 +1,4 @@
-import { sliceSafe } from './delivery.js'
+import { markdownPreviewText } from '../preview-text.js'
 import { recentStoppedWorksFromDb } from './handoffs-work.js'
 import { historyEntry } from './parts.js'
 import { BotError } from './state.js'
@@ -12,16 +12,9 @@ export function eventTimeMs(ev) {
   return Date.parse(String(raw ?? '')) || 0
 }
 
-/** Collapse markup and sentinel tokens into a concise single-line activity preview. */
+/** Collapse Markdown markup, HTML comments, and sentinel tokens into a single-line activity preview. */
 export function cleanPreviewText(raw) {
-  const collapsed = String(raw ?? '')
-    .replace(/<[^>]{1,120}>/gu, ' ')
-    .replace(/\s+/gu, ' ')
-    .trim()
-  if (!collapsed || collapsed === '[PASS]' || collapsed === '[Stopped]' || collapsed === '[SILENT]') {
-    return ''
-  }
-  return collapsed.length > 80 ? `${sliceSafe(collapsed, 77)}...` : collapsed
+  return markdownPreviewText(raw, 80)
 }
 
 /** Build Bot runtime snapshot and live activity aggregators over host state and services. */

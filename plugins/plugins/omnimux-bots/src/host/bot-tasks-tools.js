@@ -24,6 +24,7 @@ export function createBotTaskTools({
   pendingNativeStop,
   stopTask,
   readTaskReportContent,
+  runningJobs,
 }) {
   const textOutput = {
     schema: { type: 'string' },
@@ -169,7 +170,13 @@ export function createBotTaskTools({
         return pendingSection ? `No background tasks.${pendingSection}` : 'No background tasks.'
       }
       return scoped
-        .map(t => `${t.id} | ${t.title} | ${t.status} | started ${new Date(t.startedAt ?? t.updatedAt ?? Date.now()).toISOString()}`)
+        .map(t => {
+          const jobCount = ACTIVE_TASK_STATUSES.has(t.status) && t.sessionId
+            ? (runningJobs?.(t.sessionId)?.length ?? 0)
+            : 0
+          const jobSuffix = jobCount > 0 ? ` | background jobs: ${jobCount}` : ''
+          return `${t.id} | ${t.title} | ${t.status} | started ${new Date(t.startedAt ?? t.updatedAt ?? Date.now()).toISOString()}${jobSuffix}`
+        })
         .join('\n') + pendingSection
     },
   })

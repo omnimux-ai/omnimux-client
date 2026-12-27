@@ -65,10 +65,11 @@ export function formatCompactRelativeTime(ts, t) {
 }
 
 export function SessionRow({
-  sessionId, selected, openSession, label, icon: Icon, leading, badge, state, subtitle, urgent = false, timeLabel, rowKind, botId, roomId, pinned = false, t,
+  sessionId, selected, openSession, label, icon: Icon, leading, badge, state, subtitle, urgent = false, urgentCount = 0, timeLabel, rowKind, botId, roomId, pinned = false, t,
 }) {
   const useRowBody = Boolean(subtitle || timeLabel || rowKind === 'bot' || rowKind === 'group')
   const isSelected = selected !== undefined && sessionId === selected
+  const urgentLabel = urgentCount > 0 && typeof t === 'function' ? t('sidebarPendingCount', { count: urgentCount }) : undefined
   return <button /* exempt-ui01: sidebar tree row matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-session" title={label}
     data-row-kind={rowKind || undefined}
     data-bot-id={botId || undefined}
@@ -90,6 +91,11 @@ export function SessionRow({
         <span className="omx-bot-row-name">{label}</span>
         {badge}
       </>
+    )}
+    {urgentCount > 0 && (
+      <span className="omx-bot-urgent-badge" data-urgent-count={urgentCount} title={urgentLabel} aria-label={urgentLabel}>
+        {urgentCount}
+      </span>
     )}
     {state && state !== 'waiting' && <span className="omx-bot-status-dot" data-state={state} role="img" aria-label={t(state)} title={t(state)} />}
   </button>
@@ -150,6 +156,7 @@ function GroupRow({ room, roomRow, botsById, snapshot, isCurrentRoom, readOnly =
       state={roomState === 'idle' ? undefined : roomState}
       subtitle={subtitle}
       urgent={urgent}
+      urgentCount={urgentCount}
       timeLabel={timeLabel}
       rowKind="group"
       roomId={room.id}
@@ -366,6 +373,7 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
         state={liveStatus}
         subtitle={subtitle}
         urgent={hasUrgent}
+        urgentCount={displayUrgent}
         timeLabel={timeLabel}
         rowKind="bot"
         botId={bot.id}
@@ -1204,13 +1212,39 @@ export function BotTree({
           }
         }
         const extraPileCount = Math.max(0, seenBotIds.size - pileBots.length)
-        const secHasPending = secBots.some(b => {
+        const seenApprovalIds = new Set()
+        const seenPausedIds = new Set()
+        let fallbackUrgentBots = 0
+        for (const b of secBots) {
+          let botCounted = 0
+          for (const a of approvals) {
+            if (a.botId === b.id && !seenApprovalIds.has(a.id)) {
+              seenApprovalIds.add(a.id)
+              botCounted += 1
+            }
+          }
+          for (const p of pausedWorks) {
+            if ((p.from === b.id || p.to === b.id) && !seenPausedIds.has(p.id)) {
+              seenPausedIds.add(p.id)
+              botCounted += 1
+            }
+          }
           const st = botStatus(statuses?.get?.(b.sessionId))
-          return st === 'waitingApproval'
-            || (botActivity?.[b.id]?.pendingApprovalCount ?? 0) > 0
-            || approvals.some(a => a.botId === b.id)
-            || pausedWorks.some(p => p.from === b.id || p.to === b.id)
-        }) || secRooms.some(r => approvalsForRoom(snapshot, r.id).length > 0 || pausedWorksForRoom(snapshot, r.id).length > 0)
+          const activityPending = botActivity?.[b.id]?.pendingApprovalCount ?? 0
+          if (botCounted === 0 && (st === 'waitingApproval' || activityPending > 0)) {
+            fallbackUrgentBots += activityPending > 0 ? activityPending : 1
+          }
+        }
+        for (const r of secRooms) {
+          for (const a of approvalsForRoom(snapshot, r.id)) {
+            seenApprovalIds.add(a.id)
+          }
+          for (const p of pausedWorksForRoom(snapshot, r.id)) {
+            seenPausedIds.add(p.id)
+          }
+        }
+        const secPendingCount = seenApprovalIds.size + seenPausedIds.size + fallbackUrgentBots
+        const secHasPending = secPendingCount > 0
         const secHasRunning = !secHasPending && (
           secBots.some(b => (
             botStatus(statuses?.get?.(b.sessionId)) === 'running'
@@ -1305,6 +1339,16 @@ export function BotTree({
                     {extraPileCount > 0 && (
                       <span className="omx-bot-section-pile-more" title={t('moreMembersCount', { count: extraPileCount })}>{`+${extraPileCount}`}</span>
                     )}
+                  </span>
+                )}
+                {secPendingCount > 0 && (
+                  <span
+                    className="omx-bot-urgent-badge"
+                    data-section-urgent={sec.id}
+                    title={t('sidebarPendingCount', { count: secPendingCount })}
+                    aria-label={t('sidebarPendingCount', { count: secPendingCount })}
+                  >
+                    {secPendingCount}
                   </span>
                 )}
                 {isCollapsed && (secHasPending || secHasRunning) && (

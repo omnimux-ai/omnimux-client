@@ -11,6 +11,7 @@ import {
   queryDeliveryStatus,
   readSessionEvidence,
   serviceOf,
+  sliceSafe,
   targetRevisionOf,
   textOf,
 } from './delivery.js'
@@ -629,7 +630,7 @@ export function createSchedulerDispatch({
       dedupKey: opts.dedupKey ?? idempotencyKey,
       senderAddress: opts.senderAddress,
       senderBotId: opts.senderBotId,
-      bodyPreview: opts.bodyPreview ?? renderedText.slice(0, 400),
+      bodyPreview: opts.bodyPreview ?? sliceSafe(renderedText, 400),
       payload: { ...(opts.payload ?? {}), renderedText },
       dshIdempotencyKey: idempotencyKey,
       wake: false,

@@ -56,6 +56,7 @@ import {
 } from '../vendor/memory-pending.js'
 import { entryWords } from '../vendor/memory-search.js'
 import { redactSecretsForLog } from '../vendor/secret-mask.js'
+import { sliceSafe } from './delivery.js'
 
 const OVERFLOW_TOPIC = 'earlier'
 const JOURNAL_CHUNK_BYTES = 64 * 1024
@@ -545,7 +546,7 @@ export function createMemoryStore(rt, { root, today, onBeforeArchiveBot, onBefor
   }
 
   const tombCache = new Map()
-  function readDroppedFromFile(filePath, cutoff, sourceType, scopeFilter) {
+  function readRecentRowsCached(filePath, cutoff, scopeFilter) {
     let fileTag
     try {
       const st = statSync(filePath, { bigint: true, throwIfNoEntry: false })
@@ -556,27 +557,74 @@ export function createMemoryStore(rt, { root, today, onBeforeArchiveBot, onBefor
     if (!fileTag) return []
     const cacheKey = `${filePath}::${scopeFilter ?? ''}`
     const cached = tombCache.get(cacheKey)
-    if (cached?.sig === fileTag && cached.window === cutoff) return cached.entries
+    if (cached?.sig === fileTag && cached.window === cutoff) return cached.rows
 
     let rows = []
     try { rows = scanBackwardsToCutoff(filePath, cutoff) } catch {}
-    const restoredSet = new Set(rows.map(r => r.restored).filter(v => typeof v === 'string'))
-    const withinWindow = r => typeof r.time !== 'string' || r.time === '' || r.time >= cutoff
-    const resultEntries = []
+    const filtered = scopeFilter !== undefined
+      ? rows.filter(r => r.scope === undefined || r.scope === scopeFilter)
+      : rows
+    if (tombCache.size > 64) tombCache.clear()
+    tombCache.set(cacheKey, { sig: fileTag, window: cutoff, rows: filtered })
+    return filtered
+  }
 
-    const pushDropped = (rawLine, mergedInto) => {
-      if (typeof rawLine !== 'string') return
-      const parsed = splitMeta(rawLine.replace(/^\s*[-*]\s+/, ''))
-      if (parsed.text !== '') resultEntries.push({ text: parsed.text, mergedInto })
+  function extractLineText(rawLine) {
+    if (typeof rawLine !== 'string') return ''
+    return splitMeta(rawLine.replace(/^\s*[-*]\s+/, '')).text
+  }
+
+  function readdGuarded(scope, text, { liveInputs } = {}) {
+    if (config.memoryReaddGuard === false) return undefined
+    const windowMs = typeof config.memoryReaddGuardMs === 'number' ? config.memoryReaddGuardMs : READD_WINDOW_DEFAULT_MS
+    const cutoffIso = new Date(Math.floor((Date.now() - windowMs) / 3_600_000) * 3_600_000).toISOString()
+    const withinWindow = r => typeof r.time !== 'string' || r.time === '' || r.time >= cutoffIso
+    const key = scopeKey(scope)
+
+    const journalRows = []
+    for (const p of botJournalPaths(key.startsWith('bot:') ? key.slice(4) : undefined)) {
+      if (existsSync(p)) {
+        journalRows.push(...readRecentRowsCached(p, cutoffIso, p === mainJournalPath ? key : undefined))
+      }
+    }
+    const restoredIds = new Set(journalRows.map(r => r.restored).filter(v => typeof v === 'string'))
+    const undoneBatchTime = new Map()
+    for (const r of journalRows) {
+      if (r.op === 'tidy-undo' && typeof r.batch === 'string' && r.batch !== '') {
+        const prev = undoneBatchTime.get(r.batch)
+        const undoTime = typeof r.time === 'string' ? r.time : ''
+        if (prev === undefined || undoTime > prev) undoneBatchTime.set(r.batch, undoTime)
+      }
     }
 
-    if (sourceType !== 'retired') {
-      for (const r of rows) {
-        if (r.op !== 'remove' || !withinWindow(r) || restoredSet.has(r.id)) continue
-        if (scopeFilter !== undefined && r.scope !== undefined && r.scope !== scopeFilter) continue
-        pushDropped(r.before, undefined)
+    const timeline = []
+    let order = 0
+    for (const r of journalRows) {
+      if (!withinWindow(r)) continue
+      const rowTime = typeof r.time === 'string' ? r.time : ''
+      if (r.op === 'tidy-undo' && Array.isArray(r.restoredLines)) {
+        for (const rawLine of r.restoredLines) {
+          const releasedText = extractLineText(rawLine)
+          if (releasedText !== '') {
+            timeline.push({ kind: 'release', time: rowTime, order: order++, text: releasedText })
+          }
+        }
+      } else if ((r.op === 'add' || r.op === 'replace') && (r.actor === 'user' || typeof r.restored === 'string')) {
+        const releasedText = extractLineText(r.after)
+        if (releasedText !== '') {
+          timeline.push({ kind: 'release', time: rowTime, order: order++, text: releasedText })
+        }
+      } else if (r.op === 'remove' && !restoredIds.has(r.id)) {
+        const droppedText = extractLineText(r.before)
+        if (droppedText !== '') {
+          timeline.push({ kind: 'drop', time: rowTime, order: order++, text: droppedText, mergedInto: undefined })
+        }
       }
-    } else {
+    }
+
+    const retiredFile = join(dirOf(scope), 'retired.jsonl')
+    if (existsSync(retiredFile)) {
+      const retiredRows = readRecentRowsCached(retiredFile, cutoffIso)
       const mergeTargets = new Map()
       const traceMergeTarget = (id) => {
         let cur = id
@@ -590,41 +638,71 @@ export function createMemoryStore(rt, { root, today, onBeforeArchiveBot, onBefor
         }
         return cur
       }
-      for (const r of rows) {
+      for (const r of retiredRows) {
         if (!withinWindow(r)) continue
         const raw = typeof r.line === 'string' ? r.line : undefined
         const parsed = raw ? splitMeta(raw.replace(/^\s*[-*]\s+/, '')) : undefined
-        const srcId = (parsed && parsed.text !== '') ? entryId(parsed) : undefined
+        const factText = parsed?.text ?? ''
+        const srcId = (parsed && factText !== '') ? entryId(parsed) : undefined
+        const undoTime = (typeof r.batch === 'string' && undoneBatchTime.has(r.batch))
+          ? undoneBatchTime.get(r.batch)
+          : undefined
+        if (undoTime !== undefined) {
+          if (factText !== '') {
+            const effTime = undoTime >= (typeof r.time === 'string' ? r.time : '') ? undoTime : String(r.time ?? '')
+            timeline.push({ kind: 'release', time: effTime, order: order++, text: factText })
+          }
+          continue
+        }
         if (r.why === 'ended') {
           if (srcId !== undefined) mergeTargets.set(srcId, null)
           continue
         }
         if (r.why === 'merged' && typeof r.into === 'string' && r.into !== '') {
-          pushDropped(raw, traceMergeTarget(r.into))
+          if (factText !== '') {
+            timeline.push({
+              kind: 'drop',
+              time: typeof r.time === 'string' ? r.time : '',
+              order: order++,
+              text: factText,
+              mergedInto: traceMergeTarget(r.into),
+            })
+          }
           if (srcId !== undefined && srcId !== r.into) mergeTargets.set(srcId, r.into)
         } else {
-          pushDropped(raw, undefined)
+          if (factText !== '') {
+            timeline.push({
+              kind: 'drop',
+              time: typeof r.time === 'string' ? r.time : '',
+              order: order++,
+              text: factText,
+              mergedInto: undefined,
+            })
+          }
           if (srcId !== undefined) mergeTargets.set(srcId, null)
         }
       }
     }
 
-    if (tombCache.size > 64) tombCache.clear()
-    tombCache.set(cacheKey, { sig: fileTag, window: cutoff, entries: resultEntries })
-    return resultEntries
-  }
+    timeline.sort((a, b) => {
+      if (a.time !== b.time) return a.time > b.time ? -1 : 1
+      if (a.kind !== b.kind) return a.kind === 'release' ? -1 : 1
+      return a.order - b.order
+    })
 
-  function readdGuarded(scope, text, { liveInputs } = {}) {
-    if (config.memoryReaddGuard === false) return undefined
-    const windowMs = typeof config.memoryReaddGuardMs === 'number' ? config.memoryReaddGuardMs : READD_WINDOW_DEFAULT_MS
-    const cutoffIso = new Date(Math.floor((Date.now() - windowMs) / 3_600_000) * 3_600_000).toISOString()
-    const key = scopeKey(scope)
+    const decided = new Map()
     const dropped = []
-    for (const p of botJournalPaths(key.startsWith('bot:') ? key.slice(4) : undefined)) {
-      if (existsSync(p)) dropped.push(...readDroppedFromFile(p, cutoffIso, 'journal', p === mainJournalPath ? key : undefined))
+    for (const ev of timeline) {
+      const factKey = squash(ev.text)
+      if (!factKey) continue
+      if (ev.kind === 'release') {
+        if (!decided.has(factKey)) decided.set(factKey, 'released')
+        continue
+      }
+      if (decided.get(factKey) === 'released') continue
+      dropped.push({ text: ev.text, mergedInto: ev.mergedInto })
+      if (!decided.has(factKey)) decided.set(factKey, 'dropped')
     }
-    const retiredFile = join(dirOf(scope), 'retired.jsonl')
-    if (existsSync(retiredFile)) dropped.push(...readDroppedFromFile(retiredFile, cutoffIso, 'retired'))
 
     const liveList = Array.isArray(liveInputs) ? liveInputs : []
     for (const candidate of dropped) {
@@ -637,7 +715,7 @@ export function createMemoryStore(rt, { root, today, onBeforeArchiveBot, onBefor
   }
 
   const readdError = text => createCodedError(
-    `This closely matches "${String(text).slice(0, READD_EXCERPT_CAP)}", which memory dropped within the last 14 days. Memory does not silently re-add what was removed; the user can restore it from the memory panel's change history, or save it as a new entry there.`,
+    `This closely matches "${sliceSafe(String(text), READD_EXCERPT_CAP)}", which memory dropped within the last 14 days. Memory does not silently re-add what was removed; the user can restore it from the memory panel's change history, or save it as a new entry there.`,
     RECENT_REMOVAL,
   )
 
@@ -862,7 +940,7 @@ export function createMemoryStore(rt, { root, today, onBeforeArchiveBot, onBefor
     newsMap.set(ownerId, {
       at: Date.now(),
       op,
-      text: splitMeta(String(line ?? '').replace(/^- /, '')).text.slice(0, NEWS_EXCERPT_CAP),
+      text: sliceSafe(splitMeta(String(line ?? '').replace(/^- /, '')).text, NEWS_EXCERPT_CAP),
     })
   }
 

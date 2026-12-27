@@ -126,6 +126,10 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 `#1217` 第二阶段深化群聊阅读与交互体验（不改变 29 项工具清单与数据库 Schema）：含 `@提及` 的 Bot 消息继续通过原生 `MarkdownText` 渲染（保留表格、代码高亮与复制按钮），并以文本节点后处理标注 `<mark class="omx-room-mention">`（跳过 `CODE`/`PRE`/`A` 等节点并保留 `data-zero-echo="true"`）；空群展示最多 4 位成员的快捷 `@` 开聊按钮；基于 Host `row.route` 确定性信号在未唤醒任何 Bot 的用户消息下展示轻提示；增强底部发言状态条（成员头像、脉冲运行点、`liveTool.name` 与耗时，窄屏自动换行）；补齐 `加载更早` 滚动锚定、`回到最新 (N)` 未读计数、跨天日期分隔、失败 Bot 错误明细、连续 `[PASS]` 事件折叠、加载骨架、公告文案点击展开与 `< 960px` 缩窗自动收起 `GroupDrawer`；`GroupReplyPicker` 与 `MentionInput` 改用 `useLayoutEffect` 实测浮层高度并给 `@` 触发按钮增加 `onMouseDown` 防失焦。详见 [Wave B 规格](../../../specs/bots-ui-wave-b.spec.md)。
 
+## Orca Wave 5 多语言搜索、预览清洗与协作打磨
+
+`#1277` 选择性吸收 `stablyai/orca`（`3a46e1de0..4bb7a267d`）六组高价值改进（不改变 29 项工具清单与数据库 Schema）：`foldSearchText` 保留印地语/尼泊尔语/泰语语义元音符号并折叠土耳其语 `İ` 与可选附加音标；共享 `src/preview-text.js` 清理表格、围栏代码语言标签、单行三反引号代码、多行 HTML 注释、引用前缀与下划线命名差异，并将宿主侧自由文本截断统一改用 `sliceSafe`；`parseBotText` 保护代码边界内的 `[PASS]` 并剥离正文外尾部 `[PASS]`，系统提示补充共享 `git stash` 提醒、群活跃同伴名单与后台任务完整文件路径要求；`readdGuarded` 按统一时间线让 `tidy-undo`、`restored` 与用户手动添加释放旧删除拦截；`answerWork` 拒收空白答复并引用原问题，`tasksView`/`worksView` 投影 `turnStartedAt`，`omnimux_bot_list` 与 `omnimux_bot_task_list` 区分后台作业运行态；侧栏补齐 Bot/群聊/分组数字待处理徽标（`>=12px`）、未着色分组悬停对比、长模型徽标悬停完整名称、长审批说明有界滚动与 `AttentionInbox` 筛选状态保持。详见 [Wave 5 规格](../../../specs/bots-orca-wave5.spec.md)。
+
 ## 验证
 
 ```sh

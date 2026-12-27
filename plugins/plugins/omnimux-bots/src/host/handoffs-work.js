@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { CoordinationError, requiresDeliveryProof } from '../vendor/coordination-db.js'
+import { fenceQuotedText } from '../vendor/quoted-text-fence.js'
 import { foregroundAddress, roomMemberAddress, taskAddress } from '../vendor/threads.js'
 import { detectSupersededRevisionWarning, headOf, listWorkInbox } from './delivery.js'
 import { TERMINAL_STATUSES, TEXT_KEPT } from './handoffs-receipts.js'
@@ -499,8 +500,11 @@ export function createHandoffsWork({
     const askWait = db.listWaits({ workId: work.workId, kind: 'ask', status: 'open', limit: 1 })[0]
     if (askWait === undefined) return { error: `state_${work.status}`, work: mapWorkCompat(work) }
     const text = String(answer ?? '').trim()
+    if (!text) return { error: 'empty_answer', work: mapWorkCompat(work) }
     const callerName = (senderBotId ? nameOf(senderBotId) : undefined) ?? 'the caller'
     const tag = work.workRef ? ` #${work.workRef}` : ''
+    const asked = typeof askWait.meta?.question === 'string' ? askWait.meta.question.trim() : ''
+    const questionBlock = asked ? `The question:\n${fenceQuotedText(asked)}\nThe answer:\n` : ''
     const inboxMessages = listWorkInbox(db, work.workId)
     const supersededWarning = detectSupersededRevisionWarning({
       work,
@@ -526,8 +530,9 @@ export function createHandoffsWork({
           work: work.workId,
           ...(work.workRef ? { workRef: work.workRef } : {}),
           ...(Number.isInteger(askWait.meta?.askedRevision) ? { askedRevision: askWait.meta.askedRevision } : {}),
+          ...(asked ? { answeredQuestion: asked } : {}),
           text,
-          renderedText: `[Work${tag} | ${callerName} answered your question | continue and reply when done]\n${warningLine}${text}`,
+          renderedText: `[Work${tag} | ${callerName} answered your question | continue and reply when done]\n${warningLine}${questionBlock}${text}`,
           source: {
             work: work.workId,
             senderName: callerName,
@@ -904,6 +909,10 @@ export function createHandoffsWork({
       const workerBot = botOf?.(work.botId)
       const model = workerBot?.appliedModel ?? workerBot?.model
       const effort = workerBot?.appliedEffort ?? workerBot?.effort
+      const liveTurn = work.status === 'running' && work.sessionId
+        ? scheduler?.liveTurnEntry?.(work.sessionId)
+        : undefined
+      const turnStartedAt = Number.isFinite(liveTurn?.since) ? liveTurn.since : undefined
       const liveTool = work.status === 'running' && work.sessionId
         ? scheduler?.activeToolOfSession?.(work.sessionId)
         : undefined
@@ -918,6 +927,7 @@ export function createHandoffsWork({
         rootWorkId: work.rootWorkId ?? work.workId,
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
+        ...(turnStartedAt !== undefined ? { turnStartedAt } : {}),
         ...(liveTool ? { liveTool } : {}),
         ...(work.pauseReason ? { pauseReason: work.pauseReason } : {}),
         ...(askState ? { askState } : {}),

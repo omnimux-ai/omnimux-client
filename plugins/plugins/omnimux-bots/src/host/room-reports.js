@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { ACTIVE_TASK_STATUSES, taskAddress } from '../vendor/threads.js'
+import { sliceSafe } from './delivery.js'
 
 const REPORT_WORK_PREFIX = 'room-report:'
 const REPORT_CALL_PREFIX = 'call:report:'
@@ -590,7 +591,7 @@ export function createRoomReportsService({
         senderAddress: `room-report:${room.id}:${report.id}`,
         senderBotId: report.botId,
         bodyRef: long?.bodyRef,
-        bodyPreview: body.slice(0, 400),
+        bodyPreview: sliceSafe(body, 400),
         payload: resultMeta,
         wake: true,
       })
