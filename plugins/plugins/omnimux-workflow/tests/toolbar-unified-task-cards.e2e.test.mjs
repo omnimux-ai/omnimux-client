@@ -21,6 +21,8 @@ const pluginRoot = join(here, '..');
 const read = (rel) => readFileSync(join(pluginRoot, rel), 'utf8');
 
 const materialNodeSrc = read('src/canvas/editor/components/MaterialNode/index.tsx');
+const videoToolsRegistrySrc = read('src/shared/videoTools/registry.ts');
+const videoToolsHookSrc = read('src/canvas/editor/hooks/useVideoNodeTools.tsx');
 const operationsSrc = read('src/canvas/editor/components/MaterialNode/nodeMediaOperations.ts');
 const mediaCardBodySrc = read('src/canvas/editor/components/MaterialNode/CardBody/MediaCardBody.tsx');
 const tableNodeSrc = read('src/canvas/components/table-node/TableNode.tsx');
@@ -28,9 +30,11 @@ const zhDict = read('src/canvas/i18n/dict.zh.ts');
 const enDict = read('src/canvas/i18n/dict.en.ts');
 
 test('E2E: 全部 7 个工具栏胶囊按钮均为纯触发器，无禁用态和运行中状态文案', () => {
-  const pillKeys = [
+  const inlineKeys = [
     'extract-video',
     'speech-to-text',
+  ];
+  const videoRegistryKeys = [
     'deconstruct-video',
     'storyboard-video',
     'extract-audio',
@@ -38,7 +42,7 @@ test('E2E: 全部 7 个工具栏胶囊按钮均为纯触发器，无禁用态和
     'capture-frame',
   ];
 
-  for (const key of pillKeys) {
+  for (const key of inlineKeys) {
     const marker = `key: '${key}',`;
     const idx = materialNodeSrc.indexOf(marker);
     assert.ok(idx >= 0, `缺少工具栏胶囊定义: ${key}`);
@@ -48,6 +52,13 @@ test('E2E: 全部 7 个工具栏胶囊按钮均为纯触发器，无禁用态和
     assert.doesNotMatch(entry, /\bdisabled\s*:/, `胶囊 ${key} 不得因任务运行禁用`);
     assert.doesNotMatch(entry, /isExtracting|isConverting|extractingMedia|running/i, `胶囊 ${key} 不得展示运行态文案`);
   }
+
+  for (const key of videoRegistryKeys) {
+    assert.match(videoToolsRegistrySrc, new RegExp(`id: '${key}'`), `VIDEO_TOOL_REGISTRY 缺少视频工具定义: ${key}`);
+  }
+  assert.match(materialNodeSrc, /useVideoNodeTools\(/, 'MaterialNode 必须通过 useVideoNodeTools 构建视频工具栏');
+  assert.doesNotMatch(videoToolsHookSrc, /\bdisabled\s*:/, '视频工具栏胶囊不得因任务运行禁用');
+  assert.doesNotMatch(videoToolsHookSrc, /isExtracting|isConverting|extractingMedia|running/i, '视频工具栏胶囊不得展示运行态文案');
 
   assert.doesNotMatch(materialNodeSrc, /const \[isExtractingAudio,\s*setIsExtractingAudio\]/);
   assert.doesNotMatch(materialNodeSrc, /const \[isExtractingMedia,\s*setIsExtractingMedia\]/);

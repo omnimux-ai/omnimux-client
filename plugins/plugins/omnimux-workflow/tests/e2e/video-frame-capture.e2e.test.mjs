@@ -38,6 +38,8 @@ const { PNG } = require('pngjs');
 
 const pillSrc = read('src/canvas/editor/components/FloatingTopPill.tsx');
 const materialNodeSrc = read('src/canvas/editor/components/MaterialNode/index.tsx');
+const videoToolsRegistrySrc = read('src/shared/videoTools/registry.ts');
+const videoToolsHookSrc = read('src/canvas/editor/hooks/useVideoNodeTools.tsx');
 const apiClientSrc = read('src/canvas/bridge/apiClient.ts');
 const sharedApiSrc = read('src/shared/api.ts');
 const canvasRoutesSrc = read('src/workflow/routes/canvasRoutes.ts');
@@ -53,10 +55,12 @@ test('E2E 接线：片段截图胶囊、Portal 菜单保活、隐藏测量副本
   assert.match(pillSrc, /data-pill-action-key=\{measureKey \? undefined : action\.key\}/);
   assert.match(pillSrc, /wf-floating-top-pill__more-group-label/);
 
-  assert.match(materialNodeSrc, /key: 'capture-frame'/);
-  assert.match(materialNodeSrc, /key: 'capture-frame-current'/);
-  assert.match(materialNodeSrc, /key: 'capture-frame-first'/);
-  assert.match(materialNodeSrc, /key: 'capture-frame-last'/);
+  assert.match(videoToolsRegistrySrc, /id: 'capture-frame'/);
+  assert.match(videoToolsRegistrySrc, /id: 'capture-frame-current'/);
+  assert.match(videoToolsRegistrySrc, /id: 'capture-frame-first'/);
+  assert.match(videoToolsRegistrySrc, /id: 'capture-frame-last'/);
+  assert.match(videoToolsHookSrc, /def\.id === 'capture-frame'/);
+  assert.match(materialNodeSrc, /useVideoNodeTools/);
   assert.match(materialNodeSrc, /onMenuOpenChange=\{setPillMenuOpen\}/);
   assert.match(materialNodeSrc, /hovered: isHovered \|\| pillMenuOpen/);
   assert.match(materialNodeSrc, /videoRef=\{materialType === 'video' \? videoElRef : undefined\}/);
