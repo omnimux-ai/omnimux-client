@@ -1135,6 +1135,17 @@ const en: Record<DictKey, string> = {
   'videoTools.customize.remove': 'Remove',
   'videoTools.customize.reset': 'Reset Defaults',
   'videoTools.customize.save': 'Save',
+  'imgTool.gridSplit.title': 'Grid Split',
+  'imgTool.gridSplit.preset2x2': '4 Tiles (2×2)',
+  'imgTool.gridSplit.preset3x3': '9 Tiles (3×3)',
+  'imgTool.gridSplit.preset4x4': '16 Tiles (4×4)',
+  'imgTool.gridSplit.preset5x5': '25 Tiles (5×5)',
+  'imgTool.gridSplit.custom': 'Custom',
+  'imgTool.gridSplit.pickSize': 'Grid size',
+  'imgTool.gridSplit.tileCount': '{count} separate tiles',
+  'imgTool.gridSplit.minTiles': 'Select at least 2 tiles',
+  'imgTool.gridSplit.tileBase': 'Tile',
+  'imgTool.gridSplit.failed': 'Grid split failed. Please try again',
 };
 
 export default en;

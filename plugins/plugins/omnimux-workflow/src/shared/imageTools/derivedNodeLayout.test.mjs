@@ -58,6 +58,13 @@ test('planDerivedImageSettlement converges success and error cleanly', () => {
   assert.equal(ok[0].data.executionStatus, 'completed');
   assert.equal(ok[0].data.nodeHeight, 175);
 
+  const customWidth = planDerivedImageSettlement({
+    targetNodeId: 'n2',
+    nodeWidth: 220,
+    result: { mediaUrl: '/y.png', width: 600, height: 600 },
+  });
+  assert.equal(customWidth[0].data.nodeHeight, 220);
+
   const err = planDerivedImageSettlement({ targetNodeId: 'n1', error: 'boom' });
   assert.equal(err[0].data.status, 'failed');
   assert.equal(err[0].data.executionStatus, 'error');
