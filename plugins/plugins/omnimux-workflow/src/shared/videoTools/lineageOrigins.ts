@@ -1,0 +1,55 @@
+/**
+ * Shared registry of origin tags for non-executing video-derived nodes.
+ *
+ * Edges from a source video node to a material node whose `origin` is listed
+ * here represent visual lineage only: they pass type validation without opening
+ * arbitrary video -> image/text/video execution edges, and ExecutionScheduler
+ * excludes them when building the upstream dependency closure.
+ */
+
+export const VIDEO_LINEAGE_ORIGINS = [
+  'video_frame_capture',
+  'video_trim',
+  'video_crop',
+  'video_remove_subtitle',
+  'video_separate_av',
+  'video_depth',
+  'video_reverse_prompt',
+] as const;
+
+export type VideoLineageOrigin = (typeof VIDEO_LINEAGE_ORIGINS)[number];
+
+const VIDEO_LINEAGE_ORIGIN_SET: ReadonlySet<string> = new Set(VIDEO_LINEAGE_ORIGINS);
+
+/**
+ * Active `(origin -> allowed derived materialType)` pairs for non-executing
+ * lineage edges. PR 1 only activates `video_frame_capture -> image`; future
+ * tool PRs register their own pair here as each module lands.
+ */
+export const ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES: Readonly<Partial<Record<VideoLineageOrigin, 'image' | 'video' | 'audio' | 'text'>>> = {
+  video_frame_capture: 'image',
+};
+
+/** Returns true when `origin` identifies a local video-derived import node. */
+export function isVideoLineageOrigin(origin: unknown): origin is VideoLineageOrigin {
+  return typeof origin === 'string' && VIDEO_LINEAGE_ORIGIN_SET.has(origin);
+}
+
+/**
+ * Returns true for an active `video -> derived import material` lineage edge.
+ * Strictly checks `ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES` so unimplemented
+ * origins never prematurely relax connection or subgraph rules.
+ */
+export function isVideoDerivedLineageTarget(
+  targetType: unknown,
+  targetData: Record<string, unknown> | undefined | null,
+  expectedMaterialType?: 'image' | 'video' | 'audio' | 'text',
+): boolean {
+  if (targetType !== 'material' || !targetData || typeof targetData !== 'object') return false;
+  if (!isVideoLineageOrigin(targetData.origin)) return false;
+  const activeType = ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES[targetData.origin];
+  if (!activeType) return false;
+  if (targetData.materialType !== activeType) return false;
+  if (expectedMaterialType && targetData.materialType !== expectedMaterialType) return false;
+  return true;
+}

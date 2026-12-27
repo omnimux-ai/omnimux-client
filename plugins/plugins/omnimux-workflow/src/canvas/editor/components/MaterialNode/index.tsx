@@ -129,6 +129,10 @@ import {
   executeSpeechToText,
   retrySpeechToTextNode,
 } from './nodeMediaOperations';
+import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
+import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
+import { VideoNodeInlineToolHost, type ActiveVideoInlineTool } from '../VideoTools/VideoNodeInlineToolHost';
+import { renderVideoToolIcon, useVideoNodeTools } from '../../hooks/useVideoNodeTools';
 
 const DEFAULT_GEN_TOOLS: Record<MaterialType, MaterialTool> = {
   text: 'text-to-text',
@@ -211,6 +215,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [isSavingFile, setIsSavingFile] = useState(false);
   const [submitPending, setSubmitPending] = useState(false);
   const [styleModalOpen, setStyleModalOpen] = useState(false);
+  const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
+  const [videoPreviewOpen, setVideoPreviewOpen] = useState(false);
+  const [activeVideoInlineTool, setActiveVideoInlineTool] = useState<ActiveVideoInlineTool>(null);
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const submitPendingRef = useRef(false);
@@ -1461,6 +1468,45 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     chatAction: chatPillAction,
   });
 
+  const allowVideoToolbarTools = useMemo(
+    () => materialType === 'video' && canRunVideoDeconstruct({
+      materialType,
+      executionStatus,
+      isOffline: effectiveOffline,
+      realPath: nodeData.realPath,
+      relativePath: nodeData.relativePath,
+      mediaUrl,
+      previewUrl,
+    }),
+    [effectiveOffline, executionStatus, materialType, mediaUrl, nodeData.realPath, nodeData.relativePath, previewUrl],
+  );
+
+  const handleOpenVideoPreview = useCallback(() => {
+    setVideoPreviewOpen(true);
+  }, []);
+
+  const handleOpenVideoCustomize = useCallback(() => {
+    setVideoCustomizeOpen(true);
+  }, []);
+
+  const {
+    pinnedTools: pinnedVideoTools,
+    savePinned: savePinnedVideoTools,
+    videoPillActions,
+  } = useVideoNodeTools({
+    enabled: allowVideoToolbarTools,
+    t,
+    onDeconstructVideo: () => { void handleDeconstructVideo(); },
+    onStoryboardVideo: () => { void handleStoryboardVideo(); },
+    onExtractAudio: () => { void handleExtractAudio(); },
+    onDepthVideo: () => { void handleDepthVideo(); },
+    onCaptureFrame: (mode) => { void handleCaptureFrame(mode); },
+    onOpenPreview: handleOpenVideoPreview,
+    onOpenCustomize: handleOpenVideoCustomize,
+    saveFileAction: saveFilePillAction,
+    chatAction: chatPillAction,
+  });
+
   const pillActions: FloatingPillAction[] = useMemo(() => {
     if (isEmptyImageNode) {
       return [
@@ -1594,94 +1640,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     }
 
     if (materialType === 'video') {
-      const actions: FloatingPillAction[] = [];
-      const allowVideoTools = canRunVideoDeconstruct({
-        materialType,
-        executionStatus,
-        isOffline: effectiveOffline,
-        realPath: nodeData.realPath,
-        relativePath: nodeData.relativePath,
-        mediaUrl,
-        previewUrl,
-      });
-      if (allowVideoTools) {
-        actions.push({
-          key: 'deconstruct-video',
-          label: t('pill.deconstructVideo'),
-          icon: FileSpreadsheet,
-          section: 'primary',
-          title: t('pill.deconstructVideo'),
-          onClick: (event) => {
-            event.stopPropagation();
-            void handleDeconstructVideo();
-          },
-        });
-        actions.push({
-          key: 'storyboard-video',
-          label: t('pill.storyboardVideo'),
-          icon: Clapperboard,
-          section: 'primary',
-          title: t('pill.storyboardVideo'),
-          onClick: (event) => {
-            event.stopPropagation();
-            void handleStoryboardVideo();
-          },
-        });
-        actions.push({
-          key: 'extract-audio',
-          label: t('pill.extractAudio'),
-          icon: Music,
-          section: 'primary',
-          title: t('pill.extractAudio'),
-          onClick: (event) => {
-            event.stopPropagation();
-            void handleExtractAudio();
-          },
-        });
-        actions.push({
-          key: 'depth-video',
-          label: t('pill.depthVideo'),
-          icon: Scan,
-          section: 'primary',
-          title: t('pill.depthVideo'),
-          onClick: (event) => {
-            event.stopPropagation();
-            void handleDepthVideo();
-          },
-        });
-        actions.push({
-          key: 'capture-frame',
-          label: t('pill.captureFrame'),
-          icon: Focus,
-          section: 'primary',
-          title: t('pill.captureFrame'),
-          menuItems: [
-            {
-              key: 'capture-frame-current',
-              label: t('captureFrame.currentFrame'),
-              onClick: () => {
-                void handleCaptureFrame('current');
-              },
-            },
-            {
-              key: 'capture-frame-first',
-              label: t('captureFrame.firstFrame'),
-              onClick: () => {
-                void handleCaptureFrame('first');
-              },
-            },
-            {
-              key: 'capture-frame-last',
-              label: t('captureFrame.lastFrame'),
-              onClick: () => {
-                void handleCaptureFrame('last');
-              },
-            },
-          ],
-        });
-      }
-      actions.push(saveFileAction, chat);
-      return actions;
+      return videoPillActions;
     }
 
     if (materialType === 'image') {
@@ -1694,16 +1653,11 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     chatPillAction,
     copied,
     executionStatus,
-    handleCaptureFrame,
     handleCopyText,
-    handleDeconstructVideo,
-    handleDepthVideo,
-    handleExtractAudio,
     handleExtractVideo,
     handleOpenTextStage,
     handleSpeechToText,
     handleSplitText,
-    handleStoryboardVideo,
     imageTools.pillActions,
     isEmptyImageNode,
     isEmptyMediaNode,
@@ -1721,6 +1675,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     resourcePicker,
     saveFilePillAction,
     t,
+    videoPillActions,
   ]);
 
   const showReplaceButton =
@@ -2575,7 +2530,15 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           (errorMessage || executionError) && (
           <div className="wf-material-node__error">{executionError ?? errorMessage}</div>
         )}
+
+        {materialType === 'video' && (
+          <VideoNodeInlineToolHost activeTool={activeVideoInlineTool} slot="overlay" />
+        )}
       </div>
+
+      {materialType === 'video' && (
+        <VideoNodeInlineToolHost activeTool={activeVideoInlineTool} slot="bar" />
+      )}
 
       {/* 配置面板（SRT 字幕节点防御性不渲染，闸门见 isConfigPanelVisible） */}
       {panelVisible && !isSrtSubtitle && (
@@ -2624,6 +2587,26 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           onSavePins={imageTools.savePins}
           onClose={imageTools.closeMode}
         />
+      )}
+
+      {materialType === 'video' && (
+        <>
+          <VideoToolbarCustomizeModal
+            open={videoCustomizeOpen}
+            pinnedTools={pinnedVideoTools}
+            onSave={savePinnedVideoTools}
+            onClose={() => setVideoCustomizeOpen(false)}
+            renderToolIcon={renderVideoToolIcon}
+          />
+          <VideoPreviewModal
+            open={videoPreviewOpen}
+            src={previewUrl || mediaUrl}
+            title={label}
+            width={nodeData.dimensions?.width}
+            height={nodeData.dimensions?.height}
+            onClose={() => setVideoPreviewOpen(false)}
+          />
+        </>
       )}
     </div>
   );

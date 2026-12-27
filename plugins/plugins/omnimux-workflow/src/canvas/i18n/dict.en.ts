@@ -1119,6 +1119,22 @@ const en: Record<DictKey, string> = {
   'imgTool.rotate.title': 'Rotate 90°',
   'imgTool.rotate.suffix': 'Rotated',
   'imgTool.rotate.failed': 'Failed to rotate image. Please try again',
+  // Video node toolbar (videoTools.*)
+  'videoTools.common.close': 'Close',
+  'videoTools.common.cancel': 'Cancel',
+  'videoTools.preview.title': 'Video Preview',
+  'videoTools.customize.entry': 'Customize Toolbar',
+  'videoTools.customize.title': 'Customize Video Toolbar',
+  'videoTools.customize.desc': 'Pin up to 5 frequent tools on top; the rest stay in the More menu',
+  'videoTools.customize.pinnedLabel': 'Pinned Tools',
+  'videoTools.customize.availableLabel': 'Available Tools',
+  'videoTools.customize.emptySlot': 'Empty Slot',
+  'videoTools.customize.allPinned': 'All available tools are pinned',
+  'videoTools.customize.moveUp': 'Move Up',
+  'videoTools.customize.moveDown': 'Move Down',
+  'videoTools.customize.remove': 'Remove',
+  'videoTools.customize.reset': 'Reset Defaults',
+  'videoTools.customize.save': 'Save',
 };
 
 export default en;

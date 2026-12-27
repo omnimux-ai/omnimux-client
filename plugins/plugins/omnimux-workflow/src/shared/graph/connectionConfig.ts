@@ -17,6 +17,7 @@ import {
 // 显式 .ts 扩展名：node --test 的 type-stripping 不做 TS 扩展名解析
 } from './materialNode.ts';
 import { NodeSpecRegistry } from '../specs/registry.ts';
+import { isVideoDerivedLineageTarget } from '../videoTools/lineageOrigins.ts';
 
 export { MATERIAL_TOOLS, MATERIAL_TOOL_INPUT_TYPES };
 
@@ -173,10 +174,8 @@ export function isNodeConnectionValid(
   if (
     sourceNode.type === 'material'
     && sourceInfo.materialType === 'video'
-    && targetNode.type === 'material'
-    && targetNode.data?.materialType === 'image'
-    && targetNode.data?.origin === 'video_frame_capture'
-    && resolveNodeKind(targetNode.data) === 'import'
+    && isVideoDerivedLineageTarget(targetNode.type, targetNode.data, 'image')
+    && resolveNodeKind(targetNode.data ?? {}) === 'import'
   ) {
     return true;
   }

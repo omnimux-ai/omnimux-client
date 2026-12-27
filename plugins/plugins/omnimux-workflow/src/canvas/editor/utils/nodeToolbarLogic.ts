@@ -9,8 +9,8 @@ import { readCurrentText } from '../../../shared/graph/nodeInputSource.ts';
 import { isSupportedSocialVideoUrl } from '../../../shared/socialMediaVideoUrl.ts';
 
 export const DEFAULT_PILL_MAX_WIDTH = 424;
-/** 视频节点包含 5 个主操作胶囊（含「片段截图」下拉箭头）、保存图标与会话图标，标准 350px 宽度下需更宽预算以避免折叠。 */
-export const VIDEO_PILL_MAX_WIDTH = 600;
+/** 视频节点包含 5 个可钉选主胶囊（含「片段截图」下拉箭头）、「更多」级联入口及保存/预览/会话图标，标准 350px 宽度下需更宽预算以避免折叠。 */
+export const VIDEO_PILL_MAX_WIDTH = 700;
 /** 图片节点包含自定义主工具区、更多二级菜单与右侧图标操作。 */
 export const IMAGE_PILL_MAX_WIDTH = 640;
 /**
