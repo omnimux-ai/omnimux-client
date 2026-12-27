@@ -85,7 +85,7 @@ jobs:
         run: node scripts/workspace-check.mjs --check
 
       - name: Test public-boundary checks
-        run: node --test scripts/verify-public-boundaries.test.mjs scripts/check-pr-body.test.mjs
+        run: node --test scripts/verify-public-boundaries.test.mjs scripts/check-pr-body.test.mjs scripts/bundle-lock.test.mjs
 
       - name: Test lockfile-registry checks
         run: node --test scripts/verify-lockfile-registry.test.mjs

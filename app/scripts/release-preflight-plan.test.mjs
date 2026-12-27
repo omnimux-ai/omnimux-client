@@ -27,7 +27,7 @@ test('skips release preflight when plugin package.json only edits non-packaging 
     [
       { status: 'M', path: manifestPath },
       { status: 'M', path: 'plugins/plugins/omnimux-bots/src/index.js' },
-      { status: 'M', path: 'bundle.lock.json' },
+      { status: 'M', path: 'plugins/plugins/omnimux-bots/README.md' },
     ],
     () => baseManifest,
     () => updated,

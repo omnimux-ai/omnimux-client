@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url))
 const guide = 'https://github.com/omnimux-ai/omnimux-client/blob/main/AGENTS.md#desktop-ac'
 const inputPaths = [
   'app', 'plugins', 'scripts', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
-  'dsh-version.json', 'bundle.lock.json', '.gitmodules', '.gitattributes', '.npmrc',
+  'dsh-version.json', '.gitmodules', '.gitattributes', '.npmrc',
 ]
 const sha256 = /^[a-f0-9]{64}$/
 const fullCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/

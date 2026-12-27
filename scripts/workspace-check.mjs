@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Workspace metadata gate: validate the single root pnpm workspace, regenerate
- * or verify `dsh-version.json` / `bundle.lock.json`, and keep the retired
- * nested plugin workspace from coming back.
+ * or verify `dsh-version.json`, verify live desktop plugin links (and reject
+ * retired root `bundle.lock.json`), and keep the retired nested plugin
+ * workspace from coming back.
  *
  * Usage:
  *   node scripts/workspace-check.mjs --check  # CI gate
@@ -47,7 +48,6 @@ if (!importerSection.includes('\n  plugins:\n')) fail('pnpm-lock.yaml has no plu
 
 if (!check) {
   run('dsh-version.mjs', [])
-  run('bundle-lock.mjs', [])
 }
 run('dsh-version.mjs', ['--check'])
 run('bundle-lock.mjs', ['--check'])

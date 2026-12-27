@@ -152,7 +152,7 @@ jobs:
           preflight: 'true'
 
   publish:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/v')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -173,6 +173,7 @@ jobs:
           INPUT_MIN_SUPPORTED_VERSION: ${{ inputs.min_supported_version }}
           INPUT_ROLLOUT_PERCENTAGE: ${{ inputs.rollout_percentage }}
           INPUT_URGENCY: ${{ inputs.urgency }}
+          TARGET_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           raw="${INPUT_VERSION}"
@@ -180,6 +181,17 @@ jobs:
           if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
             echo "::error::version input '$raw' is not a valid x.y.z (or x.y.z-tag) version"
             exit 1
+          fi
+          if [ "$TARGET_REF" != "refs/heads/main" ]; then
+            if ! printf '%s' "$TARGET_REF" | grep -Eq '^refs/heads/release/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+              echo "::error::R2 publish must run from main or release/v<semver>; github.ref=${TARGET_REF}"
+              exit 1
+            fi
+            branch_ver="${TARGET_REF#refs/heads/release/v}"
+            if [ "$branch_ver" != "$version" ]; then
+              echo "::error::release branch version '${branch_ver}' does not match requested version '${version}'"
+              exit 1
+            fi
           fi
           if [ -n "${INPUT_MIN_SUPPORTED_VERSION}" ]; then
             min_ver="${INPUT_MIN_SUPPORTED_VERSION#v}"

@@ -11,7 +11,7 @@ const roots: string[] = []
 function makeRepo(): string {
   const root = mkdtempSync(join(tmpdir(), 'omnimux-build-info-'))
   roots.push(root)
-  execFileSync('git', ['init', '--quiet'], { cwd: root })
+  execFileSync('git', ['init', '--quiet', '-b', 'main'], { cwd: root })
   execFileSync('git', ['config', 'user.email', 'release@example.test'], { cwd: root })
   execFileSync('git', ['config', 'user.name', 'Release Test'], { cwd: root })
   mkdirSync(join(root, 'dsh-desktop-next'), { recursive: true })
@@ -60,6 +60,25 @@ describe('release build-info verification', () => {
     writeAppBuildInfo(appPath, 'release', { repoRoot: root, packageDir: 'dsh-desktop-next' })
     expect(() => verifyAppBuildInfo(appPath, { repoRoot: root, packageDir: 'dsh-desktop-next' })).toThrow('not origin/main')
     expect(verifyAppBuildInfo(appPath, { repoRoot: root, packageDir: 'dsh-desktop-next', allowNonOriginMain: true }).repo?.commit).toBeTruthy()
+  })
+
+  it('accepts a clean version-matched release/v<semver> branch and rejects mismatches or feature branches', () => {
+    const root = makeRepo()
+    const appPath = makeApp(root)
+    execFileSync('git', ['checkout', '-q', '-b', 'release/v9.9.9'], { cwd: root })
+    writeFileSync(join(root, 'release-note.txt'), '9.9.9\n')
+    execFileSync('git', ['add', 'release-note.txt'], { cwd: root })
+    execFileSync('git', ['commit', '-q', '-m', 'release'], { cwd: root })
+    execFileSync('git', ['update-ref', 'refs/remotes/origin/release/v9.9.9', 'HEAD'], { cwd: root })
+    writeAppBuildInfo(appPath, 'release', { repoRoot: root, packageDir: 'dsh-desktop-next' })
+    expect(verifyAppBuildInfo(appPath, { repoRoot: root, packageDir: 'dsh-desktop-next', env: {} }).version).toBe('9.9.9')
+
+    execFileSync('git', ['checkout', '-q', '-b', 'release/v9.9.8'], { cwd: root })
+    execFileSync('git', ['update-ref', 'refs/remotes/origin/release/v9.9.8', 'HEAD'], { cwd: root })
+    expect(() => verifyAppBuildInfo(appPath, { repoRoot: root, packageDir: 'dsh-desktop-next', env: {} })).toThrow(/does not match package version 9\.9\.9/)
+
+    execFileSync('git', ['checkout', '-q', '-b', 'feat/demo'], { cwd: root })
+    expect(() => verifyAppBuildInfo(appPath, { repoRoot: root, packageDir: 'dsh-desktop-next', env: {} })).toThrow(/not allowed/)
   })
 })
 

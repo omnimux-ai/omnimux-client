@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Local pre-push gate aggregating the fast checks that account for most
- * first-push CI failures (stale bundle.lock.json, declaration closures,
+ * first-push CI failures (workspace metadata / retired bundle.lock.json, declaration closures,
  * fix-regression entries, diff ratchets, doc drift, static repo gates,
  * and governance inventory).
  *
@@ -9,7 +9,8 @@
  *   node scripts/prepush-check.mjs [--base <ref>] [--head <ref>] [--strict-research] [--fix-lock] [--json]
  */
 import { spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
+import { existsSync, rmSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -70,7 +71,7 @@ export function buildGatePlan({ base = 'origin/main', head = 'HEAD', strictResea
       cwd: '.',
       command: process.execPath,
       args: ['scripts/workspace-check.mjs', '--check'],
-      hint: 'If bundle.lock.json is stale, run `node scripts/bundle-lock.mjs` and commit the updated lock.',
+      hint: 'Fix workspace metadata errors (remove retired root bundle.lock.json, refresh dsh-version.json via `node scripts/dsh-version.mjs`, or fix desktop plugin link specs).',
     },
     {
       id: 'test-standard-declarations',
@@ -181,10 +182,21 @@ export function runPrepushChecks(options = {}, deps = {}) {
       gate.id === 'workspace-check'
       && options.fixLock
       && res.status !== 0
-      && /bundle-lock/i.test(`${res.stdout}\n${res.stderr}`)
     ) {
-      const fixRes = execCommand(process.execPath, ['scripts/bundle-lock.mjs'], { cwd: root })
-      if (fixRes.status === 0) {
+      const combined = `${res.stdout}\n${res.stderr}`
+      let touched = false
+      if (/bundle\.lock\.json is retired/i.test(combined)) {
+        const retiredLock = join(root, 'bundle.lock.json')
+        if (existsSync(retiredLock)) {
+          rmSync(retiredLock, { force: true })
+          touched = true
+        }
+      }
+      if (/dsh-version/i.test(combined)) {
+        const fixDsh = execCommand(process.execPath, ['scripts/dsh-version.mjs'], { cwd: root })
+        if (fixDsh.status === 0) touched = true
+      }
+      if (touched) {
         fixedLock = true
         res = execCommand(gate.command, gate.args, { cwd })
       }
@@ -221,7 +233,7 @@ export function formatSummary(summary) {
     lines.push('WARN: Working tree has uncommitted changes; committed-range gates inspect HEAD.')
   }
   if (summary.fixedLock) {
-    lines.push('INFO: Regenerated bundle.lock.json via --fix-lock; commit the updated lock before pushing.')
+    lines.push('INFO: Cleaned retired root bundle.lock.json or refreshed dsh-version.json via --fix-lock; stage the changes before pushing.')
   }
   for (const item of summary.results) {
     const sec = (item.durationMs / 1000).toFixed(1)
