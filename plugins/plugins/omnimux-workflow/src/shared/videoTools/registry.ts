@@ -104,6 +104,13 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
     pinnable: true,
     minDurationSeconds: 0.1,
   },
+  {
+    id: 'video-crop',
+    labelKey: 'pill.videoCrop',
+    iconKey: 'Crop',
+    category: 'edit',
+    pinnable: true,
+  },
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(
