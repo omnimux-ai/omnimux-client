@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Badge, Button, IconButton, IconCloseOutline16, InputField, createPortalSafe } from 'dsh-ui-kit'
+import { Badge, Button, IconButton, IconCloseOutline16, InputField, createPortalSafe } from 'dsh-ui-kit/controls'
 import {
   IconAgentPresetOutlineRegular, IconChecklistOutlineRegular, IconLayersOutlineRegular,
   IconPaperPlaneOutlineRegular, IconStopFillRegular,

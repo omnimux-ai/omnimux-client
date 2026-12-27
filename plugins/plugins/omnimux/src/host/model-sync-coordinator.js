@@ -16,7 +16,11 @@ import { createComposerListSync } from '../catalog/composer-sync.js'
 import { buildModelCatalog } from '../catalog/list.js'
 import { listSessionModels } from '../catalog/session-models.js'
 import { SECRET_PATTERN } from '../http/server.js'
-import { describeSettingsCached, invalidateDescribeCache } from '../settings/describe-cache.js'
+import {
+  describeSettingsCached,
+  invalidateDescribeCache,
+  markSettingsEventBacked,
+} from '../settings/describe-cache.js'
 import { findDescriptor, PI_AI_NAMESPACE } from '../settings/pi-ai-store.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { SettingsConfig } from '../settings/schema.js'
@@ -78,6 +82,18 @@ export function createModelSyncCoordinator(ctx, deps) {
 
   const getSettings = () => (typeof ctx.get === 'function' ? ctx.get('settings') : undefined)
 
+  const ensureEventBackedSettings = (settingsService) => {
+    if (typeof ctx.on === 'function' && settingsService) {
+      markSettingsEventBacked(settingsService)
+    }
+  }
+
+  const readDescriptors = (settingsService) => {
+    if (!settingsService || typeof settingsService.describe !== 'function') return undefined
+    ensureEventBackedSettings(settingsService)
+    return describeSettingsCached(settingsService)
+  }
+
   // Exit DSH Hmr.executing explicitly rather than snapshotting an ambient store at
   // module load time, so reloads imported inside an active transaction still escape.
   const runOutsideHmr = (fn) => {
@@ -85,13 +101,16 @@ export function createModelSyncCoordinator(ctx, deps) {
     return typeof hmr?.executing?.exit === 'function' ? hmr.executing.exit(fn) : fn()
   }
 
-  const readOmnimuxSettings = () => {
+  const readOmnimuxSettings = (preloadedDescriptors) => {
     if (registeredScope && typeof registeredScope.get === 'function') return registeredScope.get()
-    const settingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
+    const settingsService = getSettings()
     if (settingsService && typeof settingsService.get === 'function') return settingsService.get('omnimux')
+    if (preloadedDescriptors !== undefined) {
+      return findDescriptor(preloadedDescriptors, 'omnimux')?.value
+    }
     if (settingsService && typeof settingsService.describe === 'function') {
       try {
-        return findDescriptor(describeSettingsCached(settingsService), 'omnimux')?.value
+        return findDescriptor(readDescriptors(settingsService), 'omnimux')?.value
       } catch (error) {
         ctx.logger?.warn?.('omnimux: settings describe failed', {
           message: error instanceof Error ? error.message : String(error),
@@ -186,16 +205,14 @@ export function createModelSyncCoordinator(ctx, deps) {
     return run
   }
 
-  const buildCatalogCacheKey = (currentCatalogView, settingsService, settingsDefaults) => {
+  const buildCatalogCacheKey = (currentCatalogView, descriptors, settingsDefaults) => {
     const envKey = `${process.env.OMNIMUX_TEXT_DEFAULT_MODEL ?? ''}\0${process.env.OMNIMUX_IMAGE_MODEL ?? ''}\0${process.env.OMNIMUX_VIDEO_MODEL ?? ''}\0${process.env.OMNIMUX_AUDIO_MODEL ?? ''}`
     let piAiRev = ''
-    if (settingsService && typeof settingsService.describe === 'function') {
-      try {
-        const desc = findDescriptor(describeSettingsCached(settingsService), PI_AI_NAMESPACE)
-        if (desc && desc.revision !== undefined) piAiRev = String(desc.revision)
-      } catch {
-        piAiRev = 'err'
-      }
+    if (descriptors === 'err') {
+      piAiRev = 'err'
+    } else if (descriptors !== undefined) {
+      const desc = findDescriptor(descriptors, PI_AI_NAMESPACE)
+      if (desc && desc.revision !== undefined) piAiRev = String(desc.revision)
     }
     const settingsKey = JSON.stringify(settingsDefaults ?? null)
     return {
@@ -223,9 +240,20 @@ export function createModelSyncCoordinator(ctx, deps) {
 
   const getCachedCatalogEntry = () => {
     const currentCatalogView = accountCatalog.resolve()
-    const settingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
-    const settingsDefaults = readOmnimuxSettings()
-    const key = buildCatalogCacheKey(currentCatalogView, settingsService, settingsDefaults)
+    const settingsService = getSettings()
+    let descriptors
+    if (settingsService && typeof settingsService.describe === 'function') {
+      try {
+        descriptors = readDescriptors(settingsService)
+      } catch (error) {
+        descriptors = 'err'
+        ctx.logger?.warn?.('omnimux: settings describe failed', {
+          message: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    const settingsDefaults = readOmnimuxSettings(descriptors === 'err' ? undefined : descriptors)
+    const key = buildCatalogCacheKey(currentCatalogView, descriptors, settingsDefaults)
     if (catalogCache && catalogKeysEqual(catalogCache.key, key)) {
       return catalogCache
     }
@@ -243,7 +271,7 @@ export function createModelSyncCoordinator(ctx, deps) {
         snapshotDigest: currentCatalogView.digest,
       }),
       // Session-reachable provider:model pairs for the tool-model picker.
-      tools: listSessionModels(settingsService, liveLlmModelSnapshot),
+      tools: listSessionModels(settingsService, liveLlmModelSnapshot, descriptors === 'err' ? undefined : descriptors),
     })
     catalogCache = { key, body, buf: null, etag: '' }
     return catalogCache
@@ -481,7 +509,8 @@ export function createModelSyncCoordinator(ctx, deps) {
   const start = () => {
     // settings.register 仅在旧版可编程注册宿主上存在；DSH 0.2.2-rc.5 的 SettingsForms
     // 提供 describe/update/mutate，而无 register/get。按需注册命名空间，其余同步逻辑统一在外部执行。
-    const omnimuxSettingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
+    const omnimuxSettingsService = getSettings()
+    ensureEventBackedSettings(omnimuxSettingsService)
     let legacySettings = undefined
     if (omnimuxSettingsService && typeof omnimuxSettingsService.register === 'function') {
       legacySettings = omnimuxSettingsService
@@ -562,6 +591,7 @@ export function createModelSyncCoordinator(ctx, deps) {
       })
       ctx.on('settings/document-updated', (ns) => {
         if (disposed) return
+        invalidateDescribeCache(getSettings())
         if (ns === 'omnimux' || ns === PI_AI_NAMESPACE) {
           invalidateCatalogCache()
           if (ns === 'omnimux') onOmnimuxSettingsChanged?.()
@@ -602,7 +632,7 @@ export function createModelSyncCoordinator(ctx, deps) {
         if (disposed) return
         runSubscriptionReconcile()
         void refreshLiveLlmSnapshot()
-        void syncComposerList(0)
+        scheduleComposerSync()
         if (getCredentials()) {
           void runCloudChatSync({ mode: 'pending' })
         }

@@ -40,7 +40,25 @@ export function parseVersion(raw: unknown): string {
   return v
 }
 
+const INSTALLED_CACHE_TTL_MS = 5000
+const installedSkillsCache = new Map<string, { rootMtimeMs: number; expiresAt: number; items: InstalledSkill[] }>()
+
+export function invalidateInstalledSkillsCache(skillsDir?: string): void {
+  if (skillsDir) {
+    installedSkillsCache.delete(resolve(skillsDir))
+  } else {
+    installedSkillsCache.clear()
+  }
+}
+
 export async function installSkill(slug: string, cfg: PluginConfig, deps: InstallDeps = defaultDeps, signal?: AbortSignal, version?: string, catalogId?: string): Promise<InstallResult> {
+  const result = await installSkillInner(slug, cfg, deps, signal, version, catalogId)
+  invalidateInstalledSkillsCache(cfg.skillsDir)
+  invalidateCatalogMemos()
+  return result
+}
+
+async function installSkillInner(slug: string, cfg: PluginConfig, deps: InstallDeps = defaultDeps, signal?: AbortSignal, version?: string, catalogId?: string): Promise<InstallResult> {
   const raw = String(slug || '')
   let lookup = raw
   try {
@@ -211,10 +229,23 @@ export function normalizeZipFiles(files: Record<string, Buffer>): Record<string,
 
 export async function listInstalled(skillsDir: string): Promise<InstalledSkill[]> {
   const root = resolve(skillsDir)
+  let rootStat
+  try {
+    rootStat = await stat(root)
+  } catch {
+    installedSkillsCache.delete(root)
+    return []
+  }
+  const now = Date.now()
+  const hit = installedSkillsCache.get(root)
+  if (hit && hit.rootMtimeMs === rootStat.mtimeMs && now < hit.expiresAt) {
+    return hit.items.map((item) => ({ ...item }))
+  }
   let entries: string[] = []
   try {
     entries = await readdir(root)
   } catch {
+    installedSkillsCache.delete(root)
     return []
   }
   const out: InstalledSkill[] = []
@@ -238,7 +269,8 @@ export async function listInstalled(skillsDir: string): Promise<InstalledSkill[]
       continue
     }
   }
-  return out
+  installedSkillsCache.set(root, { rootMtimeMs: rootStat.mtimeMs, expiresAt: now + INSTALLED_CACHE_TTL_MS, items: out })
+  return out.map((item) => ({ ...item }))
 }
 
 export async function installedSlugs(skillsDir: string): Promise<Set<string>> {
@@ -282,6 +314,7 @@ export async function uninstallSkill(slug: string, skillsDir: string): Promise<{
   if (!hasTargetSkill && !hasHomeSkill) throw new Error(`未安装或不含 SKILL.md: ${id}`)
   if (hasTargetSkill) await rm(target, { recursive: true, force: true })
   if (hasHomeSkill) await rm(homeSkillsTarget, { recursive: true, force: true })
+  invalidateInstalledSkillsCache(skillsDir)
   invalidateCatalogMemos()
   return { slug: id, path: hasTargetSkill ? target : homeSkillsTarget }
 }

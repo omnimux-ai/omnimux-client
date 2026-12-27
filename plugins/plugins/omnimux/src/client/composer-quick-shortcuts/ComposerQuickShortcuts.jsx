@@ -13,7 +13,9 @@ import { QuickWriteNotice, useQuickWriteNotice } from './notice.jsx';
 import { resolveComposerSessionId } from './session.js';
 import { acquireQuickShortcutStyles } from './styles.js';
 import { QuickShortcutArrow, QuickShortcutIcon } from './icons.jsx';
-import { ModelPicker } from './ModelPicker.jsx';
+import { makeLazyPickersView } from '../lazy-pickers-loader.js';
+
+const ModelPicker = makeLazyPickersView('ModelPicker');
 import { publishActiveSkill, subscribeSkillChanged } from '@omnimux/client-shared/skill-event';
 import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store';
 import { isBlankConversation, isBotRoomRelaySession } from '@omnimux/client-shared/session-guide-state';

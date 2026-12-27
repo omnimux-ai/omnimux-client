@@ -18,6 +18,7 @@ const defaultDeps: DetailDeps = { fetchJson }
 
 /** Evaluation score memo: slug → { at, score }. Default TTL 20 min. */
 const evalScoreMemo = new Map<string, { at: number, score: number | null }>()
+const evalScoreInFlight = new Map<string, Promise<number | null>>()
 const EVAL_TTL_MS = 20 * 60 * 1000
 let evalNow = () => Date.now()
 
@@ -32,6 +33,7 @@ export function resetEvalNow(): void {
 
 export function clearEvalScoreMemo(): void {
   evalScoreMemo.clear()
+  evalScoreInFlight.clear()
 }
 
 export function evalScoreMemoSize(): number {
@@ -61,15 +63,29 @@ export async function fetchEvalScore(
   const id = parseSlug(slug)
   const hit = evalScoreMemo.get(id)
   if (hit && evalNow() - hit.at < EVAL_TTL_MS) return hit.score
-  try {
-    const raw = await deps.fetchJson<EvalRaw>(url(cfg, id, 'evaluation'), fetchOpts(cfg), signal)
-    const score = overallScore(raw.dimensions)
-    evalScoreMemo.set(id, { at: evalNow(), score })
-    return score
-  } catch {
-    evalScoreMemo.set(id, { at: evalNow(), score: null })
-    return null
+  const canDedupe = deps === defaultDeps && !signal
+  if (canDedupe) {
+    const pending = evalScoreInFlight.get(id)
+    if (pending) return pending
   }
+  const run = (async (): Promise<number | null> => {
+    try {
+      const raw = await deps.fetchJson<EvalRaw>(url(cfg, id, 'evaluation'), fetchOpts(cfg), signal)
+      const score = overallScore(raw.dimensions)
+      evalScoreMemo.set(id, { at: evalNow(), score })
+      return score
+    } catch {
+      evalScoreMemo.set(id, { at: evalNow(), score: null })
+      return null
+    }
+  })()
+  if (canDedupe) {
+    evalScoreInFlight.set(id, run)
+    void run.finally(() => {
+      if (evalScoreInFlight.get(id) === run) evalScoreInFlight.delete(id)
+    })
+  }
+  return run
 }
 
 export async function fetchSkillTab(

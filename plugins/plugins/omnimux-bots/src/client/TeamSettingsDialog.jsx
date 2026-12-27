@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Badge, Button, EmptyState, ModalDialog, Tabs } from 'dsh-ui-kit'
+import { Badge, Button, EmptyState, ModalDialog, Tabs } from 'dsh-ui-kit/controls'
 import { IconSettingsOutlineRegular, IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { errorKey } from './commands.jsx'
 import { LocalAgentsPanel } from './LocalAgentsPanel.jsx'

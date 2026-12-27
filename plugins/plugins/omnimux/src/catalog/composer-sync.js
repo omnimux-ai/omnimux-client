@@ -21,6 +21,7 @@ import {
   sameModelList,
 } from './composer-list.js';
 
+import { describeSettingsCached, isSettingsEventBacked } from '../settings/describe-cache.js';
 import {
   findDescriptor,
   findPiAiConfigEntry,
@@ -238,6 +239,33 @@ export function createComposerListSync(deps) {
     // a cold hub, an unreadable contract, or a host that has not finished
     // loading must never empty a working list. Keep the last accepted one.
     if (hubIds.length === 0) return { written: false, reason: 'hub-empty' };
+
+    // Fast unchanged check against the event-invalidated descriptor cache; only
+    // enter the fresh describe-and-retry write path when a mutation is needed.
+    if (isSettingsEventBacked(settings)) {
+      try {
+        const cachedDesc = findDescriptor(describeSettingsCached(settings), PI_AI_NAMESPACE);
+        if (cachedDesc) {
+          const cachedTarget = composeComposerModels({
+            hubText: eligibleHub,
+            shippedModels: providerModels(cachedDesc.base),
+            hiddenIds: input?.hiddenIds,
+          });
+          if (cachedTarget.length === 0) return { written: false, reason: 'hidden-all' };
+          const cachedCurrent = providerModels(cachedDesc.user);
+          const cachedUserReasoning = providerReasoning(cachedDesc.user);
+          const cachedBaseReasoning = providerReasoning(cachedDesc.base);
+          const cachedClearReasoning = (cachedUserReasoning !== undefined && !isRouteReasoningCompatible(cachedTarget, cachedUserReasoning))
+            || (cachedBaseReasoning !== undefined && !isRouteReasoningCompatible(cachedTarget, cachedBaseReasoning));
+          if (sameModelList(cachedCurrent, cachedTarget) && !cachedClearReasoning) {
+            await reconcileAgentDefaultReasoning(cachedTarget);
+            return { written: false, reason: 'unchanged', modelIds: cachedTarget.map((row) => String(row.id)) };
+          }
+        }
+      } catch {
+        // Fall through to withPiAiDescriptorRetry so describe errors preserve their reported reason.
+      }
+    }
 
     // A concurrent writer moves the revision; re-read and recompose once rather
     // than overwrite a change this sync never saw.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Button, createPortalSafe } from 'dsh-ui-kit'
+import { Button, createPortalSafe } from 'dsh-ui-kit/controls'
 import { IconChevronDownOutlineRegular, IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { isImeComposing } from './a11y-helpers.js'
 import { BotAvatar } from './avatar-art.jsx'

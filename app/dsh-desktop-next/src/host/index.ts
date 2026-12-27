@@ -140,10 +140,12 @@ export async function main(): Promise<void> {
   }, MEMORY_SAMPLE_INTERVAL_MS)
   memory.unref()
   let stopping: Promise<void> | undefined
+  let postBootGcTimer: ReturnType<typeof setTimeout> | undefined
   const accountWatch = new AbortController()
   const disconnected = new AbortController()
   const stop = (): Promise<void> => stopping ??= (async () => {
     const end = hostOperation('host', 'shutdown')
+    if (postBootGcTimer !== undefined) { clearTimeout(postBootGcTimer); postBootGcTimer = undefined }
     clearInterval(memory)
     hostHealth.stop()
     accountWatch.abort()
@@ -267,6 +269,11 @@ export async function main(): Promise<void> {
   hostLog({ source: 'host', event: 'process.ready' })
   await send({ type: 'ready', url: hostLaunchUrl(ctx, `http://127.0.0.1:${ctx.webServer.port}`),
     injections: webIndexInjections(ctx) })
+  postBootGcTimer = setTimeout(() => {
+    postBootGcTimer = undefined
+    if (!stopping && typeof globalThis.gc === 'function') globalThis.gc()
+  }, 2500)
+  postBootGcTimer.unref?.()
   const postReadyTimer = setImmediate(() => {
     if (stopping || accountWatch.signal.aborted) return
     auditHostPlugins(ctx)

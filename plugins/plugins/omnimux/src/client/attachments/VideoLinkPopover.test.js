@@ -13,10 +13,10 @@ Object.assign(globalThis, { window: dom.window, document: dom.window.document, E
 const { default: React, act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const require = createRequire(import.meta.url);
-const output = await build({ entryPoints: [new URL('./VideoLinkPopover.tsx', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react', 'react-dom', 'dsh-ui-kit'] });
+const output = await build({ entryPoints: [new URL('./VideoLinkPopover.tsx', import.meta.url).pathname], bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react', 'react-dom', 'dsh-ui-kit', 'dsh-ui-kit/button'] });
 const module = { exports: {} };
 const semanticButton = React.forwardRef((props, ref) => React.createElement('button', { ...props, ref }));
-new Function('require', 'module', 'exports', output.outputFiles[0].text)(name => name === 'dsh-ui-kit' ? { Button: semanticButton } : require(name), module, module.exports);
+new Function('require', 'module', 'exports', output.outputFiles[0].text)(name => (name === 'dsh-ui-kit' || name === 'dsh-ui-kit/button') ? { Button: semanticButton } : require(name), module, module.exports);
 const { VideoLinkPopover } = module.exports;
 test.after(() => {
   dom.window.close();

@@ -73,17 +73,13 @@ export async function aggregateSkillSearch(
     ? (opts.catalog || (opts.loadCatalog || loadCatalogDefault)())
     : { items: [] as CatalogSkillItem[] }
 
-  const catalog: CatalogDoc = {
-    ...rawCatalog,
-    items: [...(rawCatalog.items || [])],
-  }
-
+  const extraItems: CatalogSkillItem[] = []
   if ((!browsing || opts.includeInstalledInBrowse === true) && Array.isArray(opts.installedSkills) && opts.installedSkills.length) {
-    const existing = new Set(catalog.items.map((it) => String(it.skill || it.id).toLowerCase()))
+    const existing = new Set((rawCatalog.items || []).map((it) => String(it.skill || it.id).toLowerCase()))
     for (const inst of opts.installedSkills) {
       const slug = String(inst.slug || '').trim().toLowerCase()
       if (!slug || existing.has(slug) || existing.has(`sk-omx-${slug}`)) continue
-      catalog.items.push({
+      extraItems.push({
         id: `sk-omx-${slug}`,
         title: inst.name || slug,
         summary: inst.description || '',
@@ -98,7 +94,7 @@ export async function aggregateSkillSearch(
   }
 
   const custom = want.has('custom')
-    ? rankCatalogChannel(catalog, 'custom', tokens, category, cfg, installed)
+    ? rankCatalogChannel(rawCatalog, extraItems, 'custom', tokens, category, cfg, installed)
     : []
   if (want.has('custom')) {
     channelsServed.push('custom')
@@ -106,7 +102,7 @@ export async function aggregateSkillSearch(
   }
 
   const workbuddy = want.has('workbuddy')
-    ? rankCatalogChannel(catalog, 'workbuddy', tokens, category, cfg, installed)
+    ? rankCatalogChannel(rawCatalog, extraItems, 'workbuddy', tokens, category, cfg, installed)
     : []
   if (want.has('workbuddy')) {
     channelsServed.push('workbuddy')
@@ -114,13 +110,14 @@ export async function aggregateSkillSearch(
   }
 
   const localHits = custom.length + workbuddy.length
+  const localMerged = mergeRanked([custom, workbuddy])
   const remoteCards: SkillCard[] = []
-  const seen = new Set(mergeRanked([custom, workbuddy]).map(dedupeKey))
   const target = offset + limit + 1
   let remote: SearchResult | undefined
   let remoteOffset = 0
   let remoteEnd = 0
   if (want.has('skillhub')) {
+    const seen = new Set(localMerged.map(dedupeKey))
     const searchFn = opts.searchSkills || searchSkillsRemote
     try {
       // Replay only the prefix needed for a stable, deduplicated offset window.
@@ -182,7 +179,9 @@ export async function aggregateSkillSearch(
     index,
   }))
 
-  const merged = mergeRanked([custom, workbuddy, remoteRanked])
+  const merged = remoteRanked.length
+    ? mergeRanked([custom, workbuddy, remoteRanked])
+    : localMerged
   const extraRemote = remote && !remote.fallback
     ? Math.max(0, remote.total - remote.items.length)
     : 0
@@ -369,15 +368,68 @@ export function catalogItemToCard(
   return card
 }
 
+const channelPartitionCache = new WeakMap<CatalogDoc, { custom: CatalogSkillItem[]; workbuddy: CatalogSkillItem[] }>()
+const baseCardCache = new WeakMap<CatalogDoc, Map<string, Map<CatalogSkillItem, { card: SkillCard; pluginPreinstalled: boolean }>>>()
+
+function getCachedCatalogCard(
+  catalog: CatalogDoc,
+  item: CatalogSkillItem,
+  channel: SkillChannel,
+  cfg: PluginConfig,
+  installed?: Set<string>,
+): SkillCard {
+  let byKey = baseCardCache.get(catalog)
+  if (!byKey) {
+    byKey = new Map()
+    baseCardCache.set(catalog, byKey)
+  }
+  const cacheKey = `${channel}\0${cfg.webBase}`
+  let cards = byKey.get(cacheKey)
+  if (!cards) {
+    cards = new Map()
+    byKey.set(cacheKey, cards)
+  }
+  let cached = cards.get(item)
+  if (!cached) {
+    const card = catalogItemToCard(item, channel, cfg, undefined)
+    cached = { card, pluginPreinstalled: Boolean(card.installed) }
+    cards.set(item, cached)
+  }
+  return {
+    ...cached.card,
+    installed: Boolean(installed?.has(cached.card.slug) || cached.pluginPreinstalled),
+  }
+}
+
+function getChannelPool(catalog: CatalogDoc, extraItems: CatalogSkillItem[], channel: SkillChannel): CatalogSkillItem[] {
+  let partition = channelPartitionCache.get(catalog)
+  if (!partition) {
+    const custom: CatalogSkillItem[] = []
+    const workbuddy: CatalogSkillItem[] = []
+    for (const item of catalog.items || []) {
+      const ch = catalogSkillChannel(item)
+      if (ch === 'custom') custom.push(item)
+      else if (ch === 'workbuddy') workbuddy.push(item)
+    }
+    partition = { custom, workbuddy }
+    channelPartitionCache.set(catalog, partition)
+  }
+  const base = channel === 'custom' ? partition.custom : channel === 'workbuddy' ? partition.workbuddy : []
+  if (!extraItems.length) return base
+  const additions = extraItems.filter((item) => catalogSkillChannel(item) === channel)
+  return additions.length ? [...base, ...additions] : base
+}
+
 function rankCatalogChannel(
   catalog: CatalogDoc,
+  extraItems: CatalogSkillItem[],
   channel: SkillChannel,
   tokens: string[],
   category: string | undefined,
   cfg: PluginConfig,
   installed?: Set<string>,
 ): RankedCard[] {
-  const pool = (catalog.items || []).filter((item) => catalogSkillChannel(item) === channel)
+  const pool = getChannelPool(catalog, extraItems, channel)
   const filtered = category
     ? pool.filter((item) => localCategoryMatch(item, category))
     : pool
@@ -386,7 +438,7 @@ function rankCatalogChannel(
     .filter((row) => row.score > 0)
     .sort((a, b) => b.score - a.score || a.index - b.index)
   return ranked.map((row) => ({
-    card: catalogItemToCard(row.item, channel, cfg, installed),
+    card: getCachedCatalogCard(catalog, row.item, channel, cfg, installed),
     score: row.score,
     weight: CHANNEL_WEIGHT[channel],
     index: row.index,

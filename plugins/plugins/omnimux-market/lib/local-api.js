@@ -1093,7 +1093,7 @@ export async function handleIcon(req, res, cfg, deps) {
     }
 }
 async function attachRatings(items, cfg) {
-    await Promise.all(items.slice(0, 24).map(async (it) => {
+    await Promise.all(items.filter((it) => it.channel === 'skillhub').slice(0, 24).map(async (it) => {
         const rating = await fetchEvalScore(it.slug, cfg);
         if (rating != null)
             it.rating = rating;

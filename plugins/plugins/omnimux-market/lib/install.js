@@ -34,7 +34,23 @@ export function parseVersion(raw) {
         throw new Error('无效版本');
     return v;
 }
+const INSTALLED_CACHE_TTL_MS = 5000;
+const installedSkillsCache = new Map();
+export function invalidateInstalledSkillsCache(skillsDir) {
+    if (skillsDir) {
+        installedSkillsCache.delete(resolve(skillsDir));
+    }
+    else {
+        installedSkillsCache.clear();
+    }
+}
 export async function installSkill(slug, cfg, deps = defaultDeps, signal, version, catalogId) {
+    const result = await installSkillInner(slug, cfg, deps, signal, version, catalogId);
+    invalidateInstalledSkillsCache(cfg.skillsDir);
+    invalidateCatalogMemos();
+    return result;
+}
+async function installSkillInner(slug, cfg, deps = defaultDeps, signal, version, catalogId) {
     const raw = String(slug || '');
     let lookup = raw;
     try {
@@ -209,11 +225,25 @@ export function normalizeZipFiles(files) {
 }
 export async function listInstalled(skillsDir) {
     const root = resolve(skillsDir);
+    let rootStat;
+    try {
+        rootStat = await stat(root);
+    }
+    catch {
+        installedSkillsCache.delete(root);
+        return [];
+    }
+    const now = Date.now();
+    const hit = installedSkillsCache.get(root);
+    if (hit && hit.rootMtimeMs === rootStat.mtimeMs && now < hit.expiresAt) {
+        return hit.items.map((item) => ({ ...item }));
+    }
     let entries = [];
     try {
         entries = await readdir(root);
     }
     catch {
+        installedSkillsCache.delete(root);
         return [];
     }
     const out = [];
@@ -240,7 +270,8 @@ export async function listInstalled(skillsDir) {
             continue;
         }
     }
-    return out;
+    installedSkillsCache.set(root, { rootMtimeMs: rootStat.mtimeMs, expiresAt: now + INSTALLED_CACHE_TTL_MS, items: out });
+    return out.map((item) => ({ ...item }));
 }
 export async function installedSlugs(skillsDir) {
     return new Set((await listInstalled(skillsDir)).map((it) => it.slug));
@@ -285,6 +316,7 @@ export async function uninstallSkill(slug, skillsDir) {
         await rm(target, { recursive: true, force: true });
     if (hasHomeSkill)
         await rm(homeSkillsTarget, { recursive: true, force: true });
+    invalidateInstalledSkillsCache(skillsDir);
     invalidateCatalogMemos();
     return { slug: id, path: hasTargetSkill ? target : homeSkillsTarget };
 }

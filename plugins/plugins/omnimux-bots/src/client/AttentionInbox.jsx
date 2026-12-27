@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Badge, Button, IconButton, IconCloseOutline16, InputField, Tabs, createPortalSafe } from 'dsh-ui-kit'
+import { Badge, Button, IconButton, IconCloseOutline16, InputField, Tabs, createPortalSafe } from 'dsh-ui-kit/controls'
 import { focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
 import { errorKey } from './commands.jsx'
 import { pauseReasonLabelKey, resolveApprovalReason } from './store.js'

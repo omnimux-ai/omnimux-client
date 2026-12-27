@@ -149,4 +149,15 @@ export default defineConfig([
     outDir: "lib",
     clean: false,
   },
+  {
+    ...sharedConfig,
+    name: "dsh-ui-kit-slim-entries",
+    entry: {
+      tokens: "src/tokens-entry.ts",
+      button: "src/button-entry.ts",
+      controls: "src/controls-entry.ts",
+    },
+    outDir: "lib",
+    clean: false,
+  },
 ]);

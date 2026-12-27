@@ -682,7 +682,11 @@ export class NextDesktopRuntime {
             if (edge.state === 'failed') this.diagnostics.append(`LAN HTTPS: ${edge.errorCode}`, 'warn')
           }
           if (!this.safeMode) {
-            try { this.recovery.checkpoint(this.selected) } catch (error) { this.diagnostics.append(`Recovery checkpoint: ${String(error)}`, 'warn') }
+            const selectedProfile = this.selected
+            setImmediate(() => {
+              if (this.closing || this.safeMode) return
+              try { this.recovery.checkpoint(selectedProfile) } catch (error) { this.diagnostics.append(`Recovery checkpoint: ${String(error)}`, 'warn') }
+            }).unref?.()
           }
           started()
           // From here a Host failure stops a running Desktop rather than its startup.

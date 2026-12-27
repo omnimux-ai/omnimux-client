@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button } from 'dsh-ui-kit';
+import { Button } from 'dsh-ui-kit/button';
 import { normalizeUserLinkInput, validLinkUrl, type LinkKind } from './linkReference.ts';
 import { ensureStylesInjected } from './trayStyles.ts';
 

@@ -92,7 +92,7 @@ describe('composer inner attachment slot', () => {
     assert.match(traySource, /import \{ useLinkReference, type InsertLinkRequest \} from '\.\/useLinkReference\.ts'/)
     assert.doesNotMatch(traySource, /insertNativeVideoChip|usePasteVideoInterceptor/)
     assert.match(traySource, /import \{ useDragDrop \} from '\.\/useDragDrop\.ts'/)
-    assert.match(traySource, /import \{ VideoLinkPopover \} from '\.\/VideoLinkPopover\.tsx'/)
+    assert.match(traySource, /const VideoLinkPopover = makeLazyPickersView\('VideoLinkPopover'\)/)
     assert.match(traySource, /import \{ DropOverlay \} from '\.\/DropOverlay\.tsx'/)
     assert.match(traySource, /import \{ AttachmentPreviewModal/)
     assert.match(traySource, /import \{[\s\S]*NativeAttachmentCard[\s\S]*\} from '\.\/NativeAttachmentCard\.tsx'/)

@@ -3,7 +3,7 @@
  * Copyright (C) OmniMux contributors — Licensed under AGPL-3.0-or-later.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Button, IconCheckOutline16, createPortalSafe } from 'dsh-ui-kit'
+import { Button, IconCheckOutline16, createPortalSafe } from 'dsh-ui-kit/controls'
 import { IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { focusFirstFocusable, stepMenuFocus } from './a11y-helpers.js'
 import { SECTION_COLORS } from '../protocol.js'

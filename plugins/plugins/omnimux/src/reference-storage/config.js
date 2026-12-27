@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
-import { invalidateDescribeCache } from '../settings/describe-cache.js'
+import { describeSettingsCached, invalidateDescribeCache } from '../settings/describe-cache.js'
 
 const CONFIG_KEYS = new Set(['enabled', 'endpoint', 'bucket', 'region', 'publicBaseUrl', 'credentialId'])
 const DEFAULT_CONFIG = Object.freeze({ enabled: false, endpoint: '', bucket: '', region: 'auto', publicBaseUrl: '', credentialId: '' })
@@ -43,9 +43,9 @@ export function credentialRefs(id) {
   const stem = `OMNIMUX_REFERENCE_STORAGE_${id.toUpperCase()}`
   return { accessKeyId: `${stem}_ACCESS`, secretAccessKey: `${stem}_SECRET` }
 }
-function descriptorOf(settings) {
+function descriptorOf(settings, { fresh = false } = {}) {
   if (typeof settings?.describe !== 'function') throw storageConfigError('设置服务暂不可用', 'reference-storage-unavailable')
-  const descriptors = settings.describe()
+  const descriptors = fresh ? settings.describe() : describeSettingsCached(settings)
   const descriptor = Array.isArray(descriptors) ? descriptors.find(row => (row.namespace ?? row.ns ?? row.name) === 'omnimux') : undefined
   if (!descriptor || !Number.isSafeInteger(descriptor.revision)) throw storageConfigError('设置服务暂不可用', 'reference-storage-unavailable')
   return descriptor
@@ -58,7 +58,7 @@ async function currentConfig(settings, readConfig) {
 export async function readReferenceStorage({ settings, credentials, readConfig }) {
   const descriptor = descriptorOf(settings)
   const config = await currentConfig(settings, readConfig)
-  if (descriptorOf(settings).revision !== descriptor.revision) throw storageConfigError('设置已被更新，请刷新后重试', 'SETTINGS_CONFLICT')
+  if (descriptorOf(settings, { fresh: true }).revision !== descriptor.revision) throw storageConfigError('设置已被更新，请刷新后重试', 'SETTINGS_CONFLICT')
   let hasCredentials = false
   let credentialsWritable = typeof credentials?.set === 'function' && typeof credentials?.unset === 'function'
   if (config.credentialId) {
@@ -69,14 +69,14 @@ export async function readReferenceStorage({ settings, credentials, readConfig }
     hasCredentials = access?.configured === true && secret?.configured === true
     credentialsWritable = credentialsWritable && access?.writable === true && secret?.writable === true
   }
-  if (descriptorOf(settings).revision !== descriptor.revision) throw storageConfigError('设置已被更新，请刷新后重试', 'SETTINGS_CONFLICT')
+  if (descriptorOf(settings, { fresh: true }).revision !== descriptor.revision) throw storageConfigError('设置已被更新，请刷新后重试', 'SETTINGS_CONFLICT')
   return { config, revision: descriptor.revision, hasCredentials, credentialsWritable }
 }
 /** Stage a fresh pair before the settings revision commit; never replace a pair used by an in-flight operation. */
 export async function saveReferenceStorage(deps, request) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) throw storageConfigError('保存请求无效')
   for (const key of Object.keys(request)) if (!CONFIG_KEYS.has(key) && !['accessKeyId', 'secretAccessKey', 'expectedRevision'].includes(key)) throw storageConfigError('保存请求包含不支持的字段')
-  const descriptor = descriptorOf(deps.settings)
+  const descriptor = descriptorOf(deps.settings, { fresh: true })
   if (!Number.isSafeInteger(request.expectedRevision) || request.expectedRevision !== descriptor.revision) throw storageConfigError('设置已被更新，请刷新后重试', 'SETTINGS_CONFLICT')
   const previous = await currentConfig(deps.settings, deps.readConfig)
   const candidate = {}

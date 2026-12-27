@@ -1,5 +1,5 @@
 import { useId, useMemo } from 'react'
-import { Button } from 'dsh-ui-kit'
+import { Button } from 'dsh-ui-kit/button'
 import {
   AVATAR_ACCESSORIES,
   AVATAR_EYES,

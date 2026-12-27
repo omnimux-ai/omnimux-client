@@ -486,7 +486,7 @@ export async function reconcileSubscriptionRoutes({ settings, configEditor, cred
   const removed = []
   for (const spec of Object.values(SUBSCRIPTION_PROVIDERS)) {
     if ((activeSubscriptionActivations.get(spec.providerId) ?? 0) > 0) continue
-    const existing = readPiAiProviderProfile(settings, configEditor, spec.providerId, { fresh: true })
+    const existing = readPiAiProviderProfile(settings, configEditor, spec.providerId)
     if (!existing || nonEmptyString(existing.apiKeyEnv)) continue
     const recordState = await querySubscriptionRecordState(credentials, spec.recordKey)
     if (recordState !== 'missing') continue

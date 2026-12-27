@@ -73,12 +73,14 @@ export async function probeSystemProxy(
   const rejected: string[] = []
   const operatingSystem = configuration.catch(() => 'unknown' as const)
   try {
-    try {
-      await resolver.forceReloadProxyConfig()
-    } catch (cause) {
-      notes.push(`could not refresh the system proxy configuration: ${String(cause)}`)
-    }
     for (let attempt = 1; attempt <= SYSTEM_PROXY_PROBE_ATTEMPTS; attempt += 1) {
+      if (attempt === 2) {
+        try {
+          await resolver.forceReloadProxyConfig()
+        } catch (cause) {
+          notes.push(`could not refresh the system proxy configuration: ${String(cause)}`)
+        }
+      }
       // Only the last round describes what was acted on; clearing keeps one SOCKS port from being
       // reported once per attempt.
       rejected.length = 0

@@ -10,7 +10,7 @@ import {
   resolveAttachmentPreviewTarget,
   resolveMediaThumbMode,
 } from './media-detector.ts';
-import { Button } from 'dsh-ui-kit';
+import { Button } from 'dsh-ui-kit/button';
 import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store';
 import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 import type { ConversationAttachment, DraftFileUpload } from './types.ts';
@@ -25,8 +25,10 @@ import { useDragDrop } from './useDragDrop.ts';
 import { useCommentAttachment, removeCommentAttachment } from './useCommentAttachment.ts';
 import { useNativeFilesBridge } from './useNativeFilesBridge.js';
 
-import { VideoLinkPopover } from './VideoLinkPopover.tsx';
+import { makeLazyPickersView } from '../lazy-pickers-loader.js';
 import type { LinkPopoverCloseReason } from './VideoLinkPopover.tsx';
+
+const VideoLinkPopover = makeLazyPickersView('VideoLinkPopover');
 import { DropOverlay } from './DropOverlay.tsx';
 import { getGlobalQuickShortcutStore } from '../composer-quick-shortcuts/store.js';
 import { buildQuickLinkSlots, quickLinkLabels, quickLinkEntryLabels } from '../composer-quick-shortcuts/links.js';

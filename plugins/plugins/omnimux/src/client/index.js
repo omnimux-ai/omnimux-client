@@ -48,7 +48,8 @@ import { readActiveSkill, subscribeSkillChanged } from '@omnimux/client-shared/s
 import { findReplicateAttachment, shouldReleaseReplicateAttachments } from '@omnimux/client-shared/replicate-linkage'
 import { installGlobalReferenceApi } from './reference/index.ts'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
-import { ensureAccentTokens, ensureMotionTokens } from 'dsh-ui-kit'
+import { ensureAccentTokens, ensureMotionTokens } from 'dsh-ui-kit/tokens'
+import { getCachedPickersChunk, loadPickersChunk, makeLazyPickersView } from './lazy-pickers-loader.js'
 
 const OMNIMUX_SOCIAL_TOOLVIEW_KEYS = Object.freeze([
   'omnimux_x_search', 'omnimux_x_posts', 'omnimux_x_tweet',
@@ -108,16 +109,16 @@ const ReferenceStorageSection = makeLazyHubView('./client.settings.js', 'Referen
 const FfmpegSettingsSection = makeLazyHubView('./client.settings.js', 'FfmpegSettingsSection', { fallback: true })
 const ModelsSettingsCard = makeLazyHubView('./client.settings.js', 'ModelsSettingsCard', { fallback: true })
 const NativeRuntimeSetup = makeLazyHubView('./client.settings.js', 'NativeRuntimeSetup', { fallback: true })
-const LazySocialToolView = makeLazyHubView('./client.pickers.js', 'OmnimuxSocialToolView')
+const LazySocialToolView = makeLazyPickersView('OmnimuxSocialToolView')
 
 function LoginGate(props) {
   const gate = useSyncExternalStore(subscribeAuthGate, getAuthGateSnapshot, getAuthGateSnapshot)
-  const [mod, setMod] = useState(() => chunkCache.get('./client.pickers.js') ?? null)
+  const [mod, setMod] = useState(() => getCachedPickersChunk())
   const visible = gate?.phase && gate.phase !== 'closed'
   useEffect(() => {
     if (!visible || mod) return undefined
     let cancelled = false
-    loadHubChunk('./client.pickers.js').then((m) => { if (!cancelled) setMod(m) }).catch(() => {})
+    loadPickersChunk().then((m) => { if (!cancelled) setMod(m) }).catch(() => {})
     return () => { cancelled = true }
   }, [visible, mod])
   if (!visible || !mod?.LoginGate) return null
@@ -126,12 +127,12 @@ function LoginGate(props) {
 
 function QuotaGate(props) {
   const snapshot = useSyncExternalStore(subscribeQuotaGate, getQuotaGateSnapshot, getQuotaGateSnapshot)
-  const [mod, setMod] = useState(() => chunkCache.get('./client.pickers.js') ?? null)
+  const [mod, setMod] = useState(() => getCachedPickersChunk())
   const visible = snapshot?.phase === 'open'
   useEffect(() => {
     if (!visible || mod) return undefined
     let cancelled = false
-    loadHubChunk('./client.pickers.js').then((m) => { if (!cancelled) setMod(m) }).catch(() => {})
+    loadPickersChunk().then((m) => { if (!cancelled) setMod(m) }).catch(() => {})
     return () => { cancelled = true }
   }, [visible, mod])
   if (!visible || !mod?.QuotaGate) return null

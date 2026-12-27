@@ -34,6 +34,7 @@ const result = await esbuild.build({
   ],
   write: false,
   minify: true,
+  define: { 'process.env.NODE_ENV': '"production"' },
   logLevel: 'info',
   legalComments: 'none',
 });

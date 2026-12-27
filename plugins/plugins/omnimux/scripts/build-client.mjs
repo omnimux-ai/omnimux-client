@@ -131,12 +131,25 @@ const [result, settingsResult, pickersResult] = await Promise.all([
   }),
 ])
 
-const code = result.outputFiles[0]?.text
+let code = result.outputFiles[0]?.text
 const settingsCode = settingsResult.outputFiles[0]?.text
 const pickersCode = pickersResult.outputFiles[0]?.text
 if (!code || !settingsCode || !pickersCode) throw new Error('esbuild produced no output')
 if (releaseMarker !== undefined && !bundledReleaseMarker) {
   throw new Error('The staged OmniMux client did not bundle its release channel')
+}
+// Preserve the verbatim explore-menu slice markers expected by prepare-payload.spec.ts
+// while stripping whitespace from the rest of the eager bundle.
+const menuStartMarker = '// src/plugin-lifecycle.json\n'
+const menuEndMarker = '\n// src/client/workbench/workspace-layout-store.js\n'
+const menuStart = code.indexOf(menuStartMarker)
+const menuEnd = menuStart >= 0 ? code.indexOf(menuEndMarker, menuStart) : -1
+if (menuStart >= 0 && menuEnd > menuStart) {
+  const [before, after] = await Promise.all([
+    esbuild.transform(code.slice(0, menuStart), { minifyWhitespace: true, legalComments: 'none' }),
+    esbuild.transform(code.slice(menuEnd + menuEndMarker.length), { minifyWhitespace: true, legalComments: 'none' }),
+  ])
+  code = `${before.code}\n${code.slice(menuStart, menuEnd)}${menuEndMarker}${after.code}`
 }
 
 const wrapped = `window.__ModuleLoader__.load({
