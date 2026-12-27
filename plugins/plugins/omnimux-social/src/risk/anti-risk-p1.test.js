@@ -487,5 +487,82 @@ describe('Anti-Risk P1 features and P0 follow-ups', () => {
     })
     assert.equal(denyNonStrUrl?.kind, 'deny')
     assert.equal(denyNonStrUrl?.info?.code, 'unsafe-url')
+
+    for (const badUrlsVal of [{ bad: 1 }, 123, true, '']) {
+      const denyBadUrls = await guard.evaluatePreExecute({
+        name: 'mcp__omnimux-social-browser__fury_farm_plan',
+        arguments: { profile_ids: ['p_ok'], spec: { urls: badUrlsVal } },
+      })
+      assert.equal(denyBadUrls?.kind, 'deny')
+      assert.equal(denyBadUrls?.info?.code, 'unsafe-url')
+    }
+  })
+
+  it('re-checks cold_start_farm_lock inside confirmPublish when a farm starts after preflight or listFarms throws', async () => {
+    const dir = await makeDir()
+    const profiles = [{ id: 'p_conf', name: 'Confirm', persona_id: 'mac-m2', proxy_id: 'px_1', timezone: 'America/Los_Angeles', languages: ['en-US', 'en'] }]
+    const proxies = [{ id: 'px_1', name: 'US', kind: 'http', host: '93.184.216.34', port: 8080, last_ip: '93.184.216.34', last_country: 'US', last_timezone: 'America/Los_Angeles' }]
+    const { paths, driver, farmState } = makeMockDriver(dir, { profiles, proxies, farms: [] })
+    const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile })
+    const riskController = createRiskController({ paths })
+    const recordsStore = createPublishRecordsStore({ paths })
+    await accountsStore.create({ id: 'a_conf', platform: 'x', handle: '@confirm', profileId: 'p_conf', proxyId: 'px_1', agent_usable: true })
+
+    let submitCalled = false
+    const fakeAdapter = {
+      platform: 'x',
+      studioUrl: 'https://x.com/compose/post',
+      inspectSession: async () => ({ ok: true, status: 'preflight', studioUrl: 'https://x.com/compose/post', message: 'ok' }),
+      submitDraft: async () => {
+        submitCalled = true
+        return { ok: true, status: 'published', publishedUrl: 'https://x.com/post/1' }
+      },
+    }
+    const orchestrator = createPublishOrchestrator({
+      accountsStore,
+      driver,
+      mediaStore: { resolveMediaItems: async () => [] },
+      recordsStore,
+      riskController,
+      adapters: { get: () => fakeAdapter },
+    })
+
+    const draft = await orchestrator.createDraft({ platform: 'x', accountIds: ['a_conf'], caption: 'window race' }, { caller: 'ui' })
+    const pre = await orchestrator.runPreflight({ recordId: draft.id, caller: 'ui' })
+    assert.equal(pre.tasks[0].status, 'preflight')
+    await recordsStore.updateTask(draft.id, pre.tasks[0].id, { status: 'awaiting_confirm' })
+
+    // Start farm AFTER preflight passed
+    farmState.push({ id: 'farm_late', name: 'Late Warmup', paused: false, targets: [{ id: 'p_conf' }] })
+    const blocked = await orchestrator.confirmPublish({ recordId: draft.id, confirm: true, caller: 'ui' })
+    assert.equal(blocked.tasks[0].status, 'failed')
+    assert.equal(blocked.tasks[0].reasonCode, 'cold_start_farm_lock')
+    assert.equal(submitCalled, false)
+
+    // listFarms() throwing during confirmPublish also fails closed
+    const brokenOrch = createPublishOrchestrator({
+      accountsStore,
+      driver: { ...driver, listFarms: async () => { throw new Error('farm read boom') } },
+      mediaStore: { resolveMediaItems: async () => [] },
+      recordsStore,
+      riskController,
+      adapters: { get: () => fakeAdapter },
+    })
+    const draftErr = await brokenOrch.createDraft({ platform: 'x', accountIds: ['a_conf'], caption: 'boom' }, { caller: 'ui' })
+    await recordsStore.updateTask(draftErr.id, draftErr.tasks[0].id, { status: 'awaiting_confirm' })
+    const blockedErr = await brokenOrch.confirmPublish({ recordId: draftErr.id, confirm: true, caller: 'ui' })
+    assert.equal(blockedErr.tasks[0].status, 'failed')
+    assert.equal(blockedErr.tasks[0].reasonCode, 'cold_start_farm_lock')
+    assert.equal(submitCalled, false)
+
+    // Explicit UI overrideColdStartLock bypasses the lock
+    const overrideDraft = await orchestrator.createDraft(
+      { platform: 'x', accountIds: ['a_conf'], caption: 'override ok', overrideColdStartLock: true },
+      { caller: 'ui' },
+    )
+    await recordsStore.updateTask(overrideDraft.id, overrideDraft.tasks[0].id, { status: 'awaiting_confirm' })
+    const allowed = await orchestrator.confirmPublish({ recordId: overrideDraft.id, confirm: true, caller: 'ui' })
+    assert.equal(allowed.tasks[0].status, 'published')
+    assert.equal(submitCalled, true)
   })
 })
