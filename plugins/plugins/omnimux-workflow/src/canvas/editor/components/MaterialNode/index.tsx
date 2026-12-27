@@ -134,12 +134,17 @@ import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
 import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
 import { VideoCropOverlay } from '../VideoTools/VideoCropOverlay';
 import { VideoCropBar } from '../VideoTools/VideoCropBar';
+import { VideoSubtitleRemoveOverlay } from '../VideoTools/VideoSubtitleRemoveOverlay';
+import { VideoSubtitleRemoveBar } from '../VideoTools/VideoSubtitleRemoveBar';
 import { VideoNodeInlineToolHost, type ActiveVideoInlineTool } from '../VideoTools/VideoNodeInlineToolHost';
 import { renderVideoToolIcon, useVideoNodeTools } from '../../hooks/useVideoNodeTools';
 import { useVideoTrimAction } from '../../hooks/useVideoTrimAction';
 import { useVideoCropAction } from '../../hooks/useVideoCropAction';
+import { useVideoCleanRegionAction } from '../../hooks/useVideoCleanRegionAction';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
 import { VIDEO_CROP_ORIGIN, type CropNormalizedRect } from '../../utils/planVideoCropDownstream.ts';
+import { VIDEO_REMOVE_SUBTITLE_ORIGIN } from '../../utils/planVideoCleanRegionDownstream.ts';
+import type { CleanRegionBox, SubtitleRemoveMode } from '../../../../workflow/videoCleanRegion/schema.ts';
 
 const DEFAULT_GEN_TOOLS: Record<MaterialType, MaterialTool> = {
   text: 'text-to-text',
@@ -1568,6 +1573,44 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     setActiveVideoInlineTool({ kind: 'crop' });
   }, [activeVideoInlineTool?.kind, videoCropAction]);
 
+  const videoCleanAction = useVideoCleanRegionAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    sourceDurationSeconds:
+      typeof (nodeData as Record<string, unknown>).duration === 'number'
+        ? ((nodeData as Record<string, unknown>).duration as number)
+        : undefined,
+    savedMode: (nodeData as Record<string, unknown>).subtitleRemoveMode as SubtitleRemoveMode | undefined,
+    savedRegions: (nodeData as Record<string, unknown>).subtitleRemoveRegions as CleanRegionBox[] | undefined,
+    savedKeepAudio: (nodeData as Record<string, unknown>).subtitleRemoveKeepAudio as boolean | undefined,
+    sourceVideoNodeId: (nodeData as Record<string, unknown>).sourceVideoNodeId as string | undefined,
+    sourceVideoPath: (nodeData as Record<string, unknown>).sourceVideoPath as string | undefined,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    videoRef: videoElRef,
+    getWorkspaceId: () => resolvedWorkspaceIdRef.current,
+    isTargetActive,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
+
+  const handleOpenRemoveSubtitle = useCallback((mode: SubtitleRemoveMode) => {
+    const nextKind = mode === 'auto' ? 'subtitle-auto' : 'subtitle-box';
+    if (activeVideoInlineTool?.kind === nextKind) {
+      setActiveVideoInlineTool(null);
+      return;
+    }
+    videoCleanAction.syncLiveDims();
+    videoCleanAction.resetDraft();
+    setActiveVideoInlineTool({ kind: nextKind });
+  }, [activeVideoInlineTool?.kind, videoCleanAction]);
+
   const {
     pinnedTools: pinnedVideoTools,
     savePinned: savePinnedVideoTools,
@@ -1582,6 +1625,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onCaptureFrame: (mode) => { void handleCaptureFrame(mode); },
     onClipTrim: handleOpenClipTrim,
     onVideoCrop: handleOpenVideoCrop,
+    onRemoveSubtitle: handleOpenRemoveSubtitle,
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -2122,6 +2166,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [VIDEO_FRAME_CAPTURE_ORIGIN]: 'captureFrame.toast.interrupted',
       [VIDEO_TRIM_ORIGIN]: 'clipTrim.toast.interrupted',
       [VIDEO_CROP_ORIGIN]: 'videoCrop.toast.interrupted',
+      [VIDEO_REMOVE_SUBTITLE_ORIGIN]: 'removeSubtitle.toast.interrupted',
     };
     const interruptedKey = interruptedKeyMap[staleOrigin];
     if (!interruptedKey) return;
@@ -2132,7 +2177,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       executionProgressMessage: undefined,
       status: 'failed',
       ...(staleOrigin === AUDIO_EXTRACT_ORIGIN ? { audioExtractActive: true } : {}),
-      ...(staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || staleOrigin === VIDEO_CROP_ORIGIN
+      ...(staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || staleOrigin === VIDEO_CROP_ORIGIN || staleOrigin === VIDEO_REMOVE_SUBTITLE_ORIGIN
         ? { realPath: undefined, mediaUrl: undefined, previewUrl: undefined, mediaAssets: undefined }
         : {}),
     });
@@ -2334,6 +2379,16 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         },
       };
     }
+    if (nodeData.origin === VIDEO_REMOVE_SUBTITLE_ORIGIN) {
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.regenerate'),
+          onClick: () => { void videoCleanAction.retryClean(); },
+          disabled: isDerivedTaskActive(VIDEO_REMOVE_SUBTITLE_ORIGIN, id),
+        },
+      };
+    }
     return undefined;
   }, [
     effectiveOffline,
@@ -2344,6 +2399,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     id,
     nodeData.origin,
     t,
+    videoCleanAction,
     videoCropAction,
     videoTrimAction,
   ]);
@@ -2369,13 +2425,17 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       void videoCropAction.retryCrop();
       return;
     }
+    if (materialType === 'video' && nodeData.origin === VIDEO_REMOVE_SUBTITLE_ORIGIN) {
+      void videoCleanAction.retryClean();
+      return;
+    }
     const isAudioExtract = materialType === 'audio' && (nodeData.origin === AUDIO_EXTRACT_ORIGIN || nodeData.audioExtractActive === true);
     if (isAudioExtract) {
       void handleRetryAudioExtract();
       return;
     }
     handleGenerate();
-  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCropAction, videoTrimAction]);
+  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCleanAction, videoCropAction, videoTrimAction]);
 
   const attachedStyleRefs = useMemo(() => normalizeNodeStyleRefs(nodeData.styleRefs), [nodeData.styleRefs]);
 
@@ -2657,6 +2717,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                   onChange={videoCropAction.setDraftCrop}
                   onAspectFree={() => videoCropAction.setPreset('free')}
                 />
+              ) : activeVideoInlineTool?.kind === 'subtitle-box' ? (
+                <VideoSubtitleRemoveOverlay
+                  regions={videoCleanAction.regions}
+                  sourceWidth={videoCleanAction.resolvedSourceWidth}
+                  sourceHeight={videoCleanAction.resolvedSourceHeight}
+                  onCommitRegions={videoCleanAction.commitRegions}
+                />
               ) : undefined
             }
           />
@@ -2698,6 +2765,26 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                   const snapshotAudio = videoCropAction.keepAudio;
                   setActiveVideoInlineTool(null);
                   void videoCropAction.runCrop(snapshotCrop, snapshotAudio);
+                }}
+              />
+            ) : activeVideoInlineTool?.kind === 'subtitle-auto' || activeVideoInlineTool?.kind === 'subtitle-box' ? (
+              <VideoSubtitleRemoveBar
+                mode={activeVideoInlineTool.kind === 'subtitle-auto' ? 'auto' : 'box'}
+                boxCount={videoCleanAction.regions.length}
+                canUndo={videoCleanAction.canUndo}
+                canRedo={videoCleanAction.canRedo}
+                keepAudio={videoCleanAction.keepAudio}
+                onUndo={videoCleanAction.undo}
+                onRedo={videoCleanAction.redo}
+                onClear={videoCleanAction.clearRegions}
+                onToggleKeepAudio={() => videoCleanAction.setKeepAudio((v) => !v)}
+                onCancel={() => setActiveVideoInlineTool(null)}
+                onConfirm={() => {
+                  const mode: SubtitleRemoveMode = activeVideoInlineTool.kind === 'subtitle-auto' ? 'auto' : 'box';
+                  const snapRegions = [...videoCleanAction.regions];
+                  const snapAudio = videoCleanAction.keepAudio;
+                  setActiveVideoInlineTool(null);
+                  void videoCleanAction.runClean(mode, snapRegions, snapAudio);
                 }}
               />
             ) : undefined

@@ -30,6 +30,7 @@ export const ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES: Readonly<Partial<Record<VideoL
   video_frame_capture: 'image',
   video_trim: 'video',
   video_crop: 'video',
+  video_remove_subtitle: 'video',
 };
 
 /** Returns true when `origin` identifies a local video-derived import node. */

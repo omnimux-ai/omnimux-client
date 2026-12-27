@@ -111,6 +111,17 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
     category: 'edit',
     pinnable: true,
   },
+  {
+    id: 'remove-subtitle',
+    labelKey: 'pill.removeSubtitle',
+    iconKey: 'Eraser',
+    category: 'edit',
+    pinnable: true,
+    subItems: [
+      { id: 'remove-subtitle-auto', labelKey: 'removeSubtitle.autoTitle', iconKey: 'Eraser' },
+      { id: 'remove-subtitle-box', labelKey: 'removeSubtitle.boxTitle', iconKey: 'Eraser' },
+    ],
+  },
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(

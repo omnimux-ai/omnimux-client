@@ -739,3 +739,114 @@
   color: var(--dsw-alias-label-primary);
   font-weight: 600;
 }
+
+/* 去字幕叠加层与控制条 */
+.wf-video-sub-overlay {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  user-select: none;
+  touch-action: none;
+}
+
+.wf-video-sub-overlay__stage {
+  position: absolute;
+  cursor: crosshair;
+  background: var(--dsw-alias-bg-mask-photo);
+  overflow: visible;
+}
+
+.wf-video-sub-overlay__hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  text-align: center;
+  color: var(--dsw-alias-label-on-color);
+  font-size: 12px;
+  line-height: 16px;
+  pointer-events: none;
+}
+
+.wf-video-sub-overlay__box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px dashed var(--dsw-alias-label-on-color);
+  background: var(--omnimux-accent-container, var(--dsw-alias-interactive-bg-active));
+  cursor: move;
+  touch-action: none;
+}
+
+.wf-video-sub-overlay__box--draft {
+  pointer-events: none;
+}
+
+.wf-video-sub-overlay__remove {
+  position: absolute;
+  top: -9px;
+  right: -9px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, Canvas));
+  color: var(--dsw-alias-label-primary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.wf-video-sub-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, Canvas));
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-sub-bar__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wf-video-sub-bar__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  white-space: nowrap;
+}
+
+.wf-video-sub-bar__count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--omnimux-accent-container, var(--dsw-alias-interactive-bg-active));
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wf-video-sub-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.wf-video-sub-bar__confirm {
+  height: 30px;
+  padding: 0 10px;
+}
