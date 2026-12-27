@@ -63,7 +63,7 @@ export interface MacReleaseOptions {
   readonly releaseArch: 'universal' | 'arm64' | 'x64'
   /** Validate and prepare the architecture-specific runtime trees matching releaseArch. */
   readonly prepareRuntime: () => void
-  /** Assert the build checkout is exactly origin/main with no tracked changes. */
+  /** Assert the build checkout is clean and matches origin/main or a version-matched origin/release/v<semver>. */
   readonly verifySource?: () => void
   /** Skip the shared source/AA/market/check preflight when the caller already ran it once. */
   readonly commonPrepDone?: boolean
@@ -152,7 +152,7 @@ export function releaseMac(options: MacReleaseOptions = defaultReleaseOptions())
     DSH_RELEASE_BUILD: '1',
   }
   if (options.commonPrepDone !== true) {
-    ;(options.verifySource ?? (() => assertReleaseSource(resolve(options.desktopRoot, '..'))))()
+    ;(options.verifySource ?? (() => assertReleaseSource(resolve(options.desktopRoot, '..', '..'), options.env)))()
     const result = assertMacReleaseReady({
       env: releaseEnvironment,
       platform: options.platform,

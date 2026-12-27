@@ -70,7 +70,10 @@ export function resolveAllowedReleaseTarget(options: ReleaseTargetOptions): Allo
   if (releaseVersion === null) {
     throw new Error(`release source check: branch ${branch} is missing a SemVer version`)
   }
-  if (options.expectedVersion !== undefined && releaseVersion !== options.expectedVersion) {
+  if (!options.expectedVersion) {
+    throw new Error(`release source check: branch ${branch} requires a readable package version to verify against`)
+  }
+  if (releaseVersion !== options.expectedVersion) {
     throw new Error(`release source check: branch ${branch} does not match package version ${options.expectedVersion}`)
   }
   return { branch, remoteRef: `origin/${branch}`, fetchRef: branch, releaseVersion }

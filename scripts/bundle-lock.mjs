@@ -91,9 +91,19 @@ function contentHash(repoRoot, directory) {
  * @param {{ specs?: Array<[string, string]>, allowRootLock?: boolean }} [options]
  * @returns {Array<{ name: string, version: string, path: string, spec: string }>}
  */
+function hasRootLockEntry(rootLockPath) {
+  try {
+    lstatSync(rootLockPath)
+    return true
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return false
+    throw error
+  }
+}
+
 export function verifyDesktopPluginLinks(repoRoot = DEFAULT_REPO_ROOT, options = {}) {
   const rootLockPath = join(repoRoot, 'bundle.lock.json')
-  if (options.allowRootLock !== true && existsSync(rootLockPath)) {
+  if (options.allowRootLock !== true && hasRootLockEntry(rootLockPath)) {
     throw new Error('bundle.lock.json is retired and must not exist at repository root; delete it')
   }
   const specs = options.specs ?? desktopPluginSpecs(readJson(join(repoRoot, 'app', 'dsh-desktop-next', 'package.json')).dependencies)

@@ -192,6 +192,11 @@ jobs:
               echo "::error::release branch version '${branch_ver}' does not match requested version '${version}'"
               exit 1
             fi
+            pkg_ver="$(node -p "require('./dsh-desktop-next/package.json').version")"
+            if [ "$branch_ver" != "$pkg_ver" ]; then
+              echo "::error::release branch version '${branch_ver}' does not match dsh-desktop-next/package.json version '${pkg_ver}'"
+              exit 1
+            fi
           fi
           if [ -n "${INPUT_MIN_SUPPORTED_VERSION}" ]; then
             min_ver="${INPUT_MIN_SUPPORTED_VERSION#v}"

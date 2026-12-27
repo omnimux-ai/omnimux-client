@@ -60,9 +60,16 @@ test('live bundle-lock --check passes on this repository without root bundle.loc
   assert.match(out, /bundle-lock: OK — \d+ desktop plugins verified live/)
 })
 
-test('verifyDesktopPluginLinks rejects a reintroduced root bundle.lock.json', (t) => {
+test('verifyDesktopPluginLinks rejects a reintroduced root bundle.lock.json or dangling symlink', (t) => {
   const fixture = makeFixture(t)
-  writeFileSync(join(fixture.root, 'bundle.lock.json'), '{}\n')
+  const lockPath = join(fixture.root, 'bundle.lock.json')
+  writeFileSync(lockPath, '{}\n')
+  assert.throws(
+    () => verifyDesktopPluginLinks(fixture.root, { specs: fixture.specs }),
+    /retired/,
+  )
+  rmSync(lockPath)
+  symlinkSync(join(fixture.root, 'does-not-exist.json'), lockPath)
   assert.throws(
     () => verifyDesktopPluginLinks(fixture.root, { specs: fixture.specs }),
     /retired/,

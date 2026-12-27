@@ -63,3 +63,13 @@
   - 原断言：`--fix-lock` 在 `workspace-check` 失败时重新调用 `scripts/bundle-lock.mjs` 生成根 `bundle.lock.json`。
   - 变更理由：根 `bundle.lock.json` 已退役且 `scripts/bundle-lock.mjs` 拒绝重新写回根文件，`--fix-lock` 改为清理已退役根 `bundle.lock.json` 或刷新过期 `dsh-version.json`。
   - 新期望证据：用例更名为 `runPrepushChecks --fix-lock refreshes stale dsh-version.json and re-checks` 并验证刷新 `dsh-version.json` 后重检通过（同时在 `scripts/bundle-lock.test.mjs` 新增 6 条双向证伪测试覆盖根清单回流阻断与实时打包校验）。
+
+## 回归验证
+
+### releaseMac 单架构发布入口遗漏版本核对
+
+- 输入范围：`releaseMac()` 在 `release/v9.9.8` 与 `app/dsh-desktop-next/package.json` 版本 `9.9.9` 不匹配时的默认来源校验路径。
+- 性质：单架构 macOS 发布入口必须传入仓库根目录并在任意构建命令执行前拒绝版本号不匹配的发布分支。
+- 属性用例：`app/dsh-desktop-next/tests/shared/release-mac.spec.ts`
+- 撤回后失败：仅撤回 `release-mac.ts` 路径修复（改为传 `resolve(options.desktopRoot, '..')`）运行定向用例，实际报错 `release source check: branch release/v9.9.8 requires a readable package version to verify against`，未命中版本不匹配预期 `/does not match package version 9\.9\.9/`（退出码 1）。
+- 恢复后通过：恢复 `resolve(options.desktopRoot, '..', '..')` 后运行同一用例全部通过（1 passed），退出码 0。
