@@ -83,6 +83,7 @@ export interface UseVideoNodeToolsInput {
   onClipReshoot?: () => void;
   onSmartExtend?: () => void;
   onElementReplace?: () => void;
+  onCreativeIntro?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -129,6 +130,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onClipReshoot,
     onSmartExtend,
     onElementReplace,
+    onCreativeIntro,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -180,6 +182,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'element-replace':
           onElementReplace?.();
           break;
+        case 'creative-intro':
+          onCreativeIntro?.();
+          break;
         default:
           break;
       }
@@ -199,6 +204,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onClipReshoot,
       onSmartExtend,
       onElementReplace,
+      onCreativeIntro,
     ],
   );
 

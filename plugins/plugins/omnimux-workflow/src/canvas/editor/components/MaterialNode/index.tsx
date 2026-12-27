@@ -138,6 +138,7 @@ import {
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
 import { VideoBreakdownModal } from '../VideoTools/VideoBreakdownModal';
 import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal';
+import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
 import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
 import { VideoReshootBar } from '../VideoTools/VideoReshootBar';
@@ -157,6 +158,7 @@ import { useVideoBreakdownAction } from '../../hooks/useVideoBreakdownAction';
 import { useVideoReshootAction } from '../../hooks/useVideoReshootAction';
 import { useVideoSmartExtendAction } from '../../hooks/useVideoSmartExtendAction';
 import { useVideoElementReplaceAction } from '../../hooks/useVideoElementReplaceAction';
+import { useVideoCreativeIntroAction } from '../../hooks/useVideoCreativeIntroAction';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
 import { VIDEO_CROP_ORIGIN, type CropNormalizedRect } from '../../utils/planVideoCropDownstream.ts';
 import { VIDEO_REMOVE_SUBTITLE_ORIGIN } from '../../utils/planVideoCleanRegionDownstream.ts';
@@ -252,6 +254,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
   const [videoBreakdownOpen, setVideoBreakdownOpen] = useState(false);
   const [videoElementReplaceOpen, setVideoElementReplaceOpen] = useState(false);
+  const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
   const [videoPreviewOpen, setVideoPreviewOpen] = useState(false);
   const [activeVideoInlineTool, setActiveVideoInlineTool] = useState<ActiveVideoInlineTool>(null);
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
@@ -1748,6 +1751,22 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
     t,
   });
+
+  const videoCreativeIntroAction = useVideoCreativeIntroAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    catalog: resolvedCatalog,
+    getLiveWorkspaceId,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    onSuccessClose: () => setVideoCreativeIntroOpen(false),
+    t,
+  });
   const handleOpenRemoveSubtitle = useCallback((mode: SubtitleRemoveMode) => {
     const nextKind = mode === 'auto' ? 'subtitle-auto' : 'subtitle-box';
     if (activeVideoInlineTool?.kind === nextKind) {
@@ -1780,6 +1799,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onClipReshoot: handleOpenClipReshoot,
     onSmartExtend: handleOpenSmartExtend,
     onElementReplace: () => setVideoElementReplaceOpen(true),
+    onCreativeIntro: () => setVideoCreativeIntroOpen(true),
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -3169,6 +3189,19 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
               }
             }}
             onClose={() => setVideoElementReplaceOpen(false)}
+          />
+          <VideoCreativeIntroModal
+            open={videoCreativeIntroOpen}
+            durationSeconds={
+              typeof (nodeData as Record<string, unknown>).duration === 'number'
+                ? ((nodeData as Record<string, unknown>).duration as number)
+                : 10
+            }
+            videoUrl={previewUrl || mediaUrl}
+            imageModel={videoCreativeIntroAction.imageModel}
+            videoModel={videoCreativeIntroAction.videoModel}
+            onConfirm={videoCreativeIntroAction.runCreativeIntro}
+            onClose={() => setVideoCreativeIntroOpen(false)}
           />
         </>
       )}

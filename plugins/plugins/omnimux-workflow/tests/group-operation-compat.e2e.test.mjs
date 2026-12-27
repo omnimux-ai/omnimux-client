@@ -137,7 +137,7 @@ async function compileMaterialNodeBundle() {
       const icon = (name) => ({ size, ...rest }) => React.createElement('span', { 'data-icon': name, ...rest });
       ${[
         'AlertCircle', 'AlertTriangle', 'ArrowLeftRight', 'ArrowUp', 'ArrowUpRight', 'AudioLines',
-        'ArrowDown', 'BookMarked', 'Check', 'CheckCircle2', 'ChevronDown', 'Clapperboard', 'Clock', 'Copy',
+        'ArrowDown', 'BookMarked', 'Check', 'CheckCircle2', 'ChevronDown', 'ChevronLeft', 'Clapperboard', 'Clock', 'Copy',
         'Crosshair', 'Download', 'Ellipsis', 'ExternalLink', 'Eye', 'FileEdit', 'FileJson',
         'FileSpreadsheet', 'FileText', 'Film', 'Focus', 'FolderOpen', 'GripVertical', 'Hash', 'Image', 'ImagePlus',
         'Info', 'Layers', 'ListPlus', 'Loader2', 'LoaderCircle', 'Maximize2',

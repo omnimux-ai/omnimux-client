@@ -169,6 +169,13 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
     category: 'creative',
     pinnable: true,
   },
+  {
+    id: 'creative-intro',
+    labelKey: 'pill.creativeIntro',
+    iconKey: 'Sparkles',
+    category: 'creative',
+    pinnable: true,
+  },
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(
