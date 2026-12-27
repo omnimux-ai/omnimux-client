@@ -1,4 +1,3 @@
-import { executeOmnimuxMedia } from './execute.js'
 import { parseMediaConfig, resolveMediaRoute } from './route.js'
 
 /**
@@ -12,6 +11,7 @@ export function readOmnimuxImageConfig(env = process.env) {
 /**
  * @param {Parameters<typeof executeOmnimuxMedia>[1]} input
  */
-export function executeOmnimuxImage(input) {
+export async function executeOmnimuxImage(input) {
+  const { executeOmnimuxMedia } = await import('./execute.js')
   return executeOmnimuxMedia('image', input)
 }

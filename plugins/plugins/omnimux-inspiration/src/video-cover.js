@@ -120,6 +120,12 @@ function finalizeVideoCover(item, store, ctx) {
   return { ...item, ...patch }
 }
 
+/** @param {Record<string, any>} item @param {Record<string, any>} store @param {Record<string, any>} paths */
+export function needsVideoCoverExtract(item, store, paths) {
+  const ctx = prepareVideoCoverContext(item, store, paths)
+  return Boolean(ctx?.needsExtract)
+}
+
 /**
  * Ensure a local video item has an extracted cover thumbnail stored cleanly inside `coversDir`.
  * @param {Record<string, any>} item

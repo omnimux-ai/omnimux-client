@@ -1,4 +1,5 @@
 import { normalizeConfiguredPath } from './resolver.js'
+import { invalidateDescribeCache } from '../settings/describe-cache.js'
 
 const SAVE_KEYS = new Set(['ffmpegPath', 'expectedRevision'])
 const DETECT_KEYS = new Set(['ffmpegPath'])
@@ -113,6 +114,7 @@ export async function saveFfmpegSettings(deps, request) {
   }
 
   await deps.settings.update('omnimux', { ffmpegPath: parsed.value }, request.expectedRevision)
+  invalidateDescribeCache(deps.settings)
   deps.ffmpegResolver?.invalidate?.()
   return readFfmpegSettings(deps)
 }

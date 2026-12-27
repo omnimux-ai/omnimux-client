@@ -1,4 +1,3 @@
-import { executeOmnimuxMedia } from './execute.js'
 import { pollOpenAiMediaTask } from './protocols/openai-media.js'
 import { parseMediaConfig, resolveMediaRoute } from './route.js'
 
@@ -33,6 +32,7 @@ export function readOmnimuxAudioConfig(env = process.env) {
  * Speech operations return bytes synchronously; existing task IDs still poll.
  * @param {Parameters<typeof executeOmnimuxMedia>[1]} input
  */
-export function executeOmnimuxAudio(input) {
+export async function executeOmnimuxAudio(input) {
+  const { executeOmnimuxMedia } = await import('./execute.js')
   return executeOmnimuxMedia('audio', input)
 }

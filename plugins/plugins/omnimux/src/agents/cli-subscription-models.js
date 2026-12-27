@@ -77,6 +77,7 @@ export async function probeClaudeCliModels({ bin, env }, spawnProcess = spawn) {
         env: { ...process.env, ...env },
         stdio: ['pipe', 'pipe', 'ignore'],
         windowsHide: true,
+        detached: process.platform !== 'win32',
       })
     } catch {
       resolve([])
@@ -89,13 +90,26 @@ export async function probeClaudeCliModels({ bin, env }, spawnProcess = spawn) {
     let killTimer
     const deadline = setTimeout(() => stop([]), PROBE_TIMEOUT_MS)
 
+    function signalChild(sig) {
+      if (process.platform !== 'win32' && typeof child.pid === 'number' && child.pid > 0) {
+        try {
+          process.kill(-child.pid, sig)
+          return
+        } catch {
+          // Process group may already be gone; fall back to direct child signal.
+        }
+      }
+      try { child.kill(sig) } catch {}
+    }
+
     function stop(models) {
       if (result) return
       result = models
       clearTimeout(deadline)
       child.stdin.end()
-      child.kill('SIGTERM')
-      killTimer = setTimeout(() => child.kill('SIGKILL'), 250)
+      signalChild('SIGTERM')
+      killTimer = setTimeout(() => signalChild('SIGKILL'), 250)
+      killTimer.unref?.()
     }
 
     child.once('error', () => stop([]))

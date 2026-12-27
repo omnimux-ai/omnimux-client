@@ -176,6 +176,10 @@ async function scanWinGetBinsAsync(env, homeDir, readdirFn = readdir) {
   return out
 }
 
+const FFMPEG_CACHE_TTL_MS = 30_000
+/** @type {Map<string, { value: string, expiresAt: number }>} */
+const ffmpegAsyncCache = new Map()
+
 /**
  * Resolve the FFmpeg executable asynchronously, preferring Hub `ffmpegResolver` seam
  * and falling back across unified env vars and Windows/macOS/Linux standard directories.
@@ -194,6 +198,17 @@ export async function resolveFfmpegBinaryAsync(opts = {}) {
   const platform = opts.platform ?? process.platform
   const env = opts.env ?? process.env
   const homeDir = opts.homeDir ?? (normalizeConfiguredPath(env?.HOME || env?.USERPROFILE) || homedir())
+  const cacheable = !opts.ffmpegResolver && !opts.statFn && !opts.readdirFn && !opts.existsFn
+  const envKey = cacheable ? FFMPEG_ENV_KEYS.map((k) => env?.[k] ?? '').join('\0') : ''
+  const cacheKey = cacheable ? `${platform}\0${homeDir}\0${envKey}` : ''
+  if (cacheable) {
+    const hit = ffmpegAsyncCache.get(cacheKey)
+    if (hit && hit.expiresAt > Date.now()) return hit.value
+  }
+  const cacheReturn = (value) => {
+    if (cacheable) ffmpegAsyncCache.set(cacheKey, { value, expiresAt: Date.now() + FFMPEG_CACHE_TTL_MS })
+    return value
+  }
   if (opts.ffmpegResolver && typeof opts.ffmpegResolver.resolveAsync === 'function') {
     const resolved = await opts.ffmpegResolver.resolveAsync({ requireFfprobe: false, platform })
     if (resolved && !resolved.missing && resolved.ffmpeg) return resolved.ffmpeg
@@ -205,7 +220,7 @@ export async function resolveFfmpegBinaryAsync(opts = {}) {
   const existsFn = opts.existsFn ?? existsSync
   const envInspected = inspectEnvOverride(env)
   if (envInspected.present) {
-    if (!envInspected.ok) return ''
+    if (!envInspected.ok) return cacheReturn('')
     const envOverride = envInspected.value
     const statFn = opts.statFn ?? stat
     let isDir = false
@@ -218,26 +233,26 @@ export async function resolveFfmpegBinaryAsync(opts = {}) {
       isDir = false
     }
     const candidates = expandConfiguredFfmpeg(envOverride, isDir, platform)
-    return candidates.find((candidate) => existsFn(candidate)) ?? ''
+    return cacheReturn(candidates.find((candidate) => existsFn(candidate)) ?? '')
   }
   const dirs = staticFallbackDirs(platform, env, homeDir)
   const [managedDir, ...platformDirs] = dirs
   if (managedDir) {
     const managedBin = api.join(managedDir, `ffmpeg${ext}`)
-    if (existsFn(managedBin)) return managedBin
+    if (existsFn(managedBin)) return cacheReturn(managedBin)
   }
   if (platform === 'win32') {
     const wingetDirs = await scanWinGetBinsAsync(env, homeDir, opts.readdirFn ?? readdir)
     for (const d of wingetDirs) {
       const candidate = api.join(d, `ffmpeg${ext}`)
-      if (existsFn(candidate)) return candidate
+      if (existsFn(candidate)) return cacheReturn(candidate)
     }
   }
   for (const d of platformDirs) {
     const candidate = api.join(d, `ffmpeg${ext}`)
-    if (existsFn(candidate)) return candidate
+    if (existsFn(candidate)) return cacheReturn(candidate)
   }
-  return `ffmpeg${ext}`
+  return cacheReturn(`ffmpeg${ext}`)
 }
 
 /**

@@ -1,3 +1,4 @@
 lib/client.js
 lib/client.*.js
 lib/client.metafile.json
+lib/contract-specs-cache.json

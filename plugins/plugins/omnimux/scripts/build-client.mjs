@@ -1,8 +1,10 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import * as esbuild from 'esbuild'
+import { parse as parseYaml } from 'yaml'
 import { writePluginGenerationCoreBundle } from '../../../packages/generation-capabilities/scripts/bundle.mjs'
 import {
   writeClientSharedBundle,
@@ -91,7 +93,7 @@ const [result, settingsResult, pickersResult] = await Promise.all([
     platform: 'browser',
     jsx: 'automatic',
     write: false,
-    minifyWhitespace: true,
+    minifyWhitespace: false,
     minifySyntax: true,
     legalComments: 'none',
     logLevel: 'info',
@@ -184,6 +186,29 @@ if (releaseMarker !== undefined) {
   writeFileSync(join(destination, 'src', 'release-channel.json'), releaseMarker)
 } else if (result.metafile) {
   writeFileSync(join(root, 'lib', 'client.metafile.json'), JSON.stringify(result.metafile))
+}
+const specsDir = join(root, 'src', 'catalog', 'contract', 'specs')
+if (existsSync(specsDir)) {
+  const files = {}
+  const names = readdirSync(specsDir)
+    .filter((name) => name.endsWith('.yaml') || name.endsWith('.yml'))
+    .sort((a, b) => a.localeCompare(b))
+  for (const name of names) {
+    const content = readFileSync(join(specsDir, name), 'utf8')
+    try {
+      const doc = parseYaml(content, { maxAliasCount: 100 })
+      if (doc && typeof doc === 'object' && !Array.isArray(doc)) {
+        files[name] = {
+          sha256: createHash('sha256').update(content).digest('hex'),
+          doc,
+        }
+      }
+    } catch {
+      // Leave invalid YAML uncached so runtime loadAll surfaces the exact parse error.
+    }
+  }
+  const cacheOut = join(destination, 'lib', 'contract-specs-cache.json')
+  writeFileSync(cacheOut, JSON.stringify({ version: 1, files }))
 }
 const wrappedBytes = Buffer.byteLength(wrapped, 'utf8')
 console.log(`wrote ${outFile} (${wrappedBytes} bytes)`)

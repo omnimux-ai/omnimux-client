@@ -1,3 +1,5 @@
+import { describeSettingsCached } from './describe-cache.js'
+
 /** @typedef {'official' | 'agent' | 'key'} RuntimeMode */
 
 export const RUNTIME_MODES = Object.freeze(['official', 'agent', 'key'])
@@ -45,7 +47,7 @@ export function hasAnyChannelChoice(settings, user) {
  * @returns {Record<string, unknown>}
  */
 export function readScenarioSettings(settings) {
-  const descriptors = typeof settings?.describe === 'function' ? settings.describe() : []
+  const descriptors = typeof settings?.describe === 'function' ? describeSettingsCached(settings) : []
   const descriptor = Array.isArray(descriptors) ? descriptors.find((item) => item?.ns === 'omnimux') : undefined
   if (descriptor?.value && typeof descriptor.value === 'object') {
     const raw = record(descriptor.user)

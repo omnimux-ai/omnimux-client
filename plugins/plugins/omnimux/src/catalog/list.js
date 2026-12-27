@@ -465,8 +465,8 @@ function appendCatalogRowByKinds(lists, model, kindEnabled = () => true) {
         ...(model.brandName ? { brandName: model.brandName } : {}),
         ...(model.brandIconPath ? { brandIconPath: model.brandIconPath } : {}),
         operations,
-        ...(model.executionProfile ? { executionProfile: structuredClone(model.executionProfile) } : {}),
-        ...(model.inputCapability ? { inputCapability: structuredClone(model.inputCapability) } : {}),
+        ...(model.executionProfile ? { executionProfile: model.executionProfile } : {}),
+        ...(model.inputCapability ? { inputCapability: model.inputCapability } : {}),
         ...(model.gateway ? { gateway: model.gateway } : {}),
         ...(model.channelGroups ? { channelGroups: model.channelGroups } : {}),
       })
@@ -490,8 +490,8 @@ function appendCatalogRowByKinds(lists, model, kindEnabled = () => true) {
       ...(model.sourceLabel ? { sourceLabel: model.sourceLabel } : {}),
       ...(model.channelGroups ? { channelGroups: model.channelGroups } : {}),
       ...(model.gateway ? { gateway: model.gateway } : {}),
-      ...(model.inputCapability ? { inputCapability: structuredClone(model.inputCapability) } : {}),
-      ...(model.executionProfile ? { executionProfile: structuredClone(model.executionProfile) } : {}),
+      ...(model.inputCapability ? { inputCapability: model.inputCapability } : {}),
+      ...(model.executionProfile ? { executionProfile: model.executionProfile } : {}),
       operations,
       ...(model.parameters ? { parameters: model.parameters } : {}),
     })

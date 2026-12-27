@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import { invalidateDescribeCache } from '../settings/describe-cache.js'
 import { SUBSCRIPTION_PROVIDERS, subscriptionSpecFor } from './cli-credential-import.js'
 import {
   extractPiAiProfileFromDescriptor,
@@ -290,7 +291,7 @@ export async function activateSubscriptionRoute({
   const stored = cliGrant || await hasStoredSubscriptionRecord(credentials, spec.recordKey)
   if (!stored) return { ok: false, error: 'credential-missing', providerId: spec.providerId }
 
-  const existing = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+  const existing = readPiAiProviderProfile(settings, configEditor, spec.providerId, { fresh: true })
   if (existing && nonEmptyString(existing.apiKeyEnv)) {
     return { ok: false, error: 'api-key-route-exists', providerId: spec.providerId }
   }
@@ -309,7 +310,7 @@ export async function activateSubscriptionRoute({
   const route = { settings, configEditor, routeId: spec.providerId, protectApiKey: true }
   function assertCliRoute() {
     if (!cliModels) return
-    const current = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+    const current = readPiAiProviderProfile(settings, configEditor, spec.providerId, { fresh: true })
     if (nonEmptyString(current?.apiKeyEnv)) {
       throw Object.assign(new Error('api-key-route-exists'), { status: 409 })
     }
@@ -349,6 +350,7 @@ export async function activateSubscriptionRoute({
         await prepareBinding()
         return cliGrant
       })
+      invalidateDescribeCache(settings)
       try {
         assertCliRoute()
       } catch (error) {
@@ -358,6 +360,7 @@ export async function activateSubscriptionRoute({
         } else {
           await credentials.modifyRecord(spec.recordKey, async (current) =>
             isDeepStrictEqual(current, cliGrant) ? previousGrant : undefined)
+          invalidateDescribeCache(settings)
         }
         throw error
       }
@@ -441,14 +444,14 @@ export async function deactivateSubscriptionRoute({
   const spec = subscriptionSpecFor(agentId)
   if (!spec) return { ok: false, error: 'unsupported-agent' }
 
-  const existingBefore = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+  const existingBefore = readPiAiProviderProfile(settings, configEditor, spec.providerId, { fresh: true })
   const hadKeylessRoute = Boolean(existingBefore && !nonEmptyString(existingBefore.apiKeyEnv))
 
   if (deleteCredential && credentials && typeof credentials.deleteRecord === 'function') {
     await credentials.deleteRecord(spec.recordKey)
   }
 
-  const existing = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+  const existing = readPiAiProviderProfile(settings, configEditor, spec.providerId, { fresh: true })
   if (!existing) {
     return { ok: true, providerId: spec.providerId, routeRemoved: hadKeylessRoute }
   }
@@ -483,7 +486,7 @@ export async function reconcileSubscriptionRoutes({ settings, configEditor, cred
   const removed = []
   for (const spec of Object.values(SUBSCRIPTION_PROVIDERS)) {
     if ((activeSubscriptionActivations.get(spec.providerId) ?? 0) > 0) continue
-    const existing = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+    const existing = readPiAiProviderProfile(settings, configEditor, spec.providerId, { fresh: true })
     if (!existing || nonEmptyString(existing.apiKeyEnv)) continue
     const recordState = await querySubscriptionRecordState(credentials, spec.recordKey)
     if (recordState !== 'missing') continue

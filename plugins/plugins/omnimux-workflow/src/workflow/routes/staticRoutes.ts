@@ -1,6 +1,7 @@
 /** Island bundles, capability catalog and manifest. */
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { SECRET_PATTERN } from '../../http/helpers.ts';
 import { fileIdentity, SharedFileWork, statIfPresent, withRegularFile } from '../../projects/asyncFiles.ts';
 import { LEGACY_WORKFLOW_ROUTE_PREFIX, WORKFLOW_ROUTE_PREFIX } from '../../shared/api.ts';
 import type { GenerationGateway } from '../seam/gateway';
@@ -93,9 +94,28 @@ export function createStaticRoutes({ pluginRoot, gateway }: { pluginRoot: string
     return artifact?.version === requested ? artifact : null;
   }
 
+  let capabilitiesCache: { ref: object; fingerprint: unknown; buf: Buffer; etag: string } | null = null;
+
   const tryCapabilities: RouteTry = async (method, path) => {
     if (method === 'GET' && path === capabilitiesPath) {
-      return { status: 200, body: await gateway.capabilities() };
+      const body = await gateway.capabilities();
+      if (body && typeof body === 'object') {
+        const fingerprint = (body as { fingerprint?: unknown }).fingerprint;
+        const cacheable = Object.isFrozen(body);
+        if (cacheable && capabilitiesCache && capabilitiesCache.ref === body && capabilitiesCache.fingerprint === fingerprint) {
+          return { status: 200, body, rawJson: capabilitiesCache.buf, etag: capabilitiesCache.etag, cacheControl: 'private, no-store' };
+        }
+        const json = JSON.stringify(body);
+        if (!SECRET_PATTERN.test(json)) {
+          const buf = Buffer.from(json, 'utf8');
+          const etag = `"${createHash('sha256').update(buf).digest('hex').slice(0, 16)}"`;
+          if (cacheable) {
+            capabilitiesCache = { ref: body, fingerprint, buf, etag };
+          }
+          return { status: 200, body, rawJson: buf, etag, cacheControl: 'private, no-store' };
+        }
+      }
+      return { status: 200, body };
     }
     return null;
   };

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
+import { invalidateDescribeCache } from '../settings/describe-cache.js'
 
 const CONFIG_KEYS = new Set(['enabled', 'endpoint', 'bucket', 'region', 'publicBaseUrl', 'credentialId'])
 const DEFAULT_CONFIG = Object.freeze({ enabled: false, endpoint: '', bucket: '', region: 'auto', publicBaseUrl: '', credentialId: '' })
@@ -103,6 +104,7 @@ export async function saveReferenceStorage(deps, request) {
       if (!(await deps.credentials.describe(refs.accessKeyId))?.configured || !(await deps.credentials.describe(refs.secretAccessKey))?.configured) throw storageConfigError('请配置完整访问凭据')
     }
     await deps.settings.update('omnimux', { referenceStorage: config }, request.expectedRevision)
+    invalidateDescribeCache(deps.settings)
   } catch (error) {
     if (stagedRefs) {
       // An acknowledgement may be lost after commit. Only remove staged values once non-activation is observed.

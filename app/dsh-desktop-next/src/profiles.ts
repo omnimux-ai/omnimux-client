@@ -743,10 +743,38 @@ export function loadNextProfile(
   if (existingLink && (linkTarget === undefined || resolve(modules, readlinkSync(link)) !== linkTarget)) unlinkSync(link)
   if (linkTarget !== undefined && !lstatSync(link, { throwIfNoEntry: false })) symlinkSync(linkTarget, link, 'junction')
   const profile = loadProfileDirectory('dsh-desktop-next', projectDir, installAnchor)
+  filterRetiredProfileLayers(profile, projectDir, installAnchor)
   applyProfileLocalBundleOverrides(profile, projectDir, installAnchor, releaseChannel)
   appendNextBundleLayer(profile, target)
   syncAgentsAnywhereOverlay(profile, home, installAnchor)
   return profile
+}
+
+function filterRetiredProfileLayers(profile: Profile, projectDir: string, installAnchor: string): void {
+  const installationDeps = readInstallationDependencies(installAnchor)
+  let profileDeps: Record<string, unknown> = {}
+  try {
+    const raw = readPrivateFile(join(projectDir, 'package.json'))
+    if (raw) {
+      const parsed = JSON.parse(raw) as { dependencies?: unknown }
+      if (isRecord(parsed.dependencies)) profileDeps = parsed.dependencies
+    }
+  } catch {
+    profileDeps = {}
+  }
+  const retired = new Set(OMNIMUX_RETIRED_BUNDLES.filter(bundle => {
+    if (installationDeps?.has(bundle)) return false
+    const depSpec = profileDeps[bundle]
+    if (typeof depSpec === 'string') {
+      const managed = depSpec.startsWith('file:.materialize-snapshots/')
+        || depSpec === `file:./node_modules/${bundle}`
+        || (bundle === 'dsh-better-sidebar' && depSpec.startsWith('file:../vendor/better-sidebar/'))
+      return managed
+    }
+    return !Object.hasOwn(profileDeps, bundle)
+  }))
+  if (retired.size === 0) return
+  profile.layers = profile.layers.filter(layer => !retired.has(layer.packageName))
 }
 
 function appendNextBundleLayer(profile: Profile, packageDir: string): void {
@@ -797,6 +825,7 @@ export function readNextProfilePatches(
   releaseChannel?: string,
 ) {
   const profile = loadProfileDirectory('dsh-desktop-next', projectDir, NEXT_PACKAGE, { userLayer: false })
+  filterRetiredProfileLayers(profile, projectDir, NEXT_PACKAGE)
   applyProfileLocalBundleOverrides(profile, projectDir, NEXT_PACKAGE, releaseChannel)
   appendNextBundleLayer(profile, dirname(NEXT_PACKAGE))
   profile.patches = profilePatches === undefined
