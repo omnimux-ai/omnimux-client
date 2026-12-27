@@ -1,7 +1,9 @@
 import React from 'react';
 import type { CropRect } from '../../../../shared/imageTools/cropMath.ts';
+import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
 import type { ImageToolId, ImageToolMode } from '../../../../shared/imageTools/types.ts';
 import { CustomizeToolbarModal } from './CustomizeToolbarModal';
+import { ImageAnnotateOverlay } from './ImageAnnotateOverlay';
 import { ImageCropOverlay } from './ImageCropOverlay';
 import { ImageLightboxModal } from './ImageLightboxModal';
 
@@ -12,6 +14,7 @@ export interface ImageToolsOverlayHostProps {
   label?: string;
   onSavePins: (nextIds: ImageToolId[]) => void;
   onApplyCrop?: (rect: CropRect) => void;
+  onSaveAnnotate?: (items: AnnotationItem[]) => void;
   onClose: () => void;
 }
 
@@ -22,6 +25,7 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   label,
   onSavePins,
   onApplyCrop,
+  onSaveAnnotate,
   onClose,
 }) => {
   if (mode === 'customize') {
@@ -51,6 +55,17 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         imageUrl={previewUrl}
         label={label}
         onConfirm={onApplyCrop}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'annotate' && onSaveAnnotate) {
+    return (
+      <ImageAnnotateOverlay
+        open
+        imageUrl={previewUrl}
+        label={label}
+        onSave={onSaveAnnotate}
         onClose={onClose}
       />
     );

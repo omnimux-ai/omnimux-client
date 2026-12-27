@@ -1,6 +1,12 @@
+import {
+  ANNOTATE_FONT_FAMILY,
+  sanitizeAnnotationItem,
+  type AnnotationItem,
+} from '../../../../shared/imageTools/annotateModel.ts';
+
 /**
  * Pure browser Canvas 2D helpers for lightweight local image operations.
- * Subsequent PRs add grid slice, crop, annotate, mask, element guide, and outpaint composites here.
+ * Subsequent PRs add crop, mask, element guide, and outpaint composites here.
  */
 
 export interface LoadedImageResult {
@@ -83,10 +89,6 @@ export interface GridSliceBlobItem {
   blob: Blob;
 }
 
-/**
- * Decode the image once and sequentially slice into lossless PNG blobs using
- * cumulative rounded rects so total pixel coverage matches the original image.
- */
 export async function sliceImageToGridBlobs(
   url: string,
   computeRects: (width: number, height: number) => Array<{
@@ -121,13 +123,7 @@ export async function sliceImageToGridBlobs(
         rect.height,
       );
       const blob = await canvasToPngBlob(canvas);
-      slices.push({
-        row: rect.row,
-        col: rect.col,
-        width: rect.width,
-        height: rect.height,
-        blob,
-      });
+      slices.push({ row: rect.row, col: rect.col, width: rect.width, height: rect.height, blob });
     }
     return { width: loaded.width, height: loaded.height, slices };
   } finally {
@@ -157,6 +153,59 @@ export async function cropImageToBlob(
     ctx.drawImage(loaded.img, px.x, px.y, px.width, px.height, 0, 0, px.width, px.height);
     const blob = await canvasToPngBlob(canvas);
     return { blob, width: px.width, height: px.height };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+    loaded.release();
+  }
+}
+
+export async function compositeAnnotationsToBlob(
+  url: string,
+  items: readonly AnnotationItem[],
+): Promise<{ blob: Blob; width: number; height: number }> {
+  const loaded = await loadImageElement(url);
+  const canvas = document.createElement('canvas');
+  try {
+    canvas.width = loaded.width;
+    canvas.height = loaded.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
+    ctx.drawImage(loaded.img, 0, 0, loaded.width, loaded.height);
+    const scale = Math.max(1, Math.max(loaded.width, loaded.height) / 600);
+    for (const rawItem of items) {
+      const item = sanitizeAnnotationItem(rawItem);
+      if (!item) continue;
+      ctx.strokeStyle = item.color;
+      ctx.fillStyle = item.color;
+      ctx.lineWidth = item.strokeWidth * scale;
+      ctx.lineCap = 'round';
+      if (item.type === 'brush' && item.points.length >= 2) {
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        item.points.forEach((p, idx) => {
+          const px = p.x * loaded.width;
+          const py = p.y * loaded.height;
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.stroke();
+      } else if (item.type === 'rect') {
+        ctx.lineJoin = 'miter';
+        ctx.strokeRect(
+          item.x * loaded.width,
+          item.y * loaded.height,
+          item.width * loaded.width,
+          item.height * loaded.height,
+        );
+      } else if (item.type === 'text') {
+        ctx.textBaseline = 'top';
+        ctx.font = `600 ${Math.round(Math.max(16, item.strokeWidth * 4.5 * scale))}px ${ANNOTATE_FONT_FAMILY}`;
+        ctx.fillText(item.text, item.x * loaded.width, item.y * loaded.height);
+      }
+    }
+    const blob = await canvasToPngBlob(canvas);
+    return { blob, width: loaded.width, height: loaded.height };
   } finally {
     canvas.width = 0;
     canvas.height = 0;
