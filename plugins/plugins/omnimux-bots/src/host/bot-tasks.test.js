@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -8,7 +8,7 @@ import { createApprovalsService } from './approvals.js'
 import { createBotTasksService } from './bot-tasks.js'
 import { createHandoffsService } from './handoffs.js'
 import { createScheduler } from './scheduler.js'
-import { indexSessions } from './state.js'
+import { BotError, indexSessions } from './state.js'
 
 function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeModel, beforeCommit, withStateLock, onSideChatFailureAlert } = {}) {
   const dshHome = join(root, 'dsh')
@@ -452,6 +452,46 @@ test('moving a foreground conversation only binds a verified replacement directo
       assert.deepEqual(oldSession.events, oldEvents)
     })
   }
+})
+
+test('moving a foreground conversation preserves the replacement after an unknown durable write', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-fg-unknown-save-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const stateFile = join(root, 'bot-state.json')
+  const cause = Object.assign(new Error('Storage acknowledgement was lost'), { code: 'unknown-state' })
+  const h = createTasksFixture(root, {
+    forkErrorCode: 'session/fork-unavailable',
+    beforeCommit(next) {
+      writeFileSync(stateFile, JSON.stringify(next))
+      throw new BotError('unavailable', 'Bot storage could not commit this change.', { cause })
+    },
+  })
+  t.after(() => h.cleanup())
+  const cancelled = []
+  const archived = []
+  h.ctx.agents.turnBoundaryOf = () => ({ lastTurn: 0, openTurnStartSeq: null })
+  h.ctx.sessionController.cancel = ({ sessionId }) => { cancelled.push(sessionId) }
+  h.ctx.workspaceRegistry.archiveSession = async sessionId => {
+    archived.push(sessionId)
+    h.sessions.delete(sessionId)
+  }
+
+  const original = h.sessions.get('sess-fg')
+  await assert.rejects(h.botTasks.moveForegroundToBackground({
+    botId: 'bot-1', expectedSessionId: 'sess-fg', operationId: 'move-fg',
+  }), { code: 'unavailable', cause })
+
+  const durable = JSON.parse(readFileSync(stateFile, 'utf8'))
+  const persistedReceipt = durable.completedMoveOps['move-fg']
+  assert.equal(durable.bots['bot-1'].sessionId, persistedReceipt.sessionId)
+  assert.equal(durable.bots['bot-1'].tasks[0].sessionId, 'sess-fg')
+  assert.equal(h.getState().bots['bot-1'].sessionId, 'sess-fg')
+  assert.strictEqual(h.sessions.get('sess-fg'), original)
+  assert.ok(h.sessions.has(persistedReceipt.sessionId))
+  assert.deepEqual(cancelled, [])
+  assert.deepEqual(archived, [])
+  assert.deepEqual(h.modelCalls, [])
+  assert.deepEqual(h.permissionCalls, [])
 })
 
 test('concurrent task completions on the same Bot serialize cleanly and failed auto fg-handoff does not drop inbox messages', { timeout: 3000 }, async t => {

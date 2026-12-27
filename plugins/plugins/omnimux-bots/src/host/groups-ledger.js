@@ -430,6 +430,8 @@ export function createGroupLedger({
         const rejection = checkWorkspaceBinding()
         if (rejection) await rejection
         recordSession(room, draft)
+        // A failed checkpoint can still leave this session registered on disk.
+        abandon = undefined
         return true
       }, { sessionId })
       if (!bound) throw new BotError('stale', 'The group was removed during session preparation.')

@@ -483,6 +483,8 @@ export function createBotTaskHandoff({
         const nextCompletedOps = { ...(latestState.completedMoveOps ?? {}) }
         if (opKey) nextCompletedOps[opKey] = receipt
 
+        // A failed commit can leave a durable ownership record for the replacement.
+        abandonFreshSession = undefined
         await commitState({
           ...latestState,
           bots: { ...latestState.bots, [latestBot.id]: updatedBot },

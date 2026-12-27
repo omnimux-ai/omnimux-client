@@ -139,8 +139,9 @@ function makeHarness(t, opts = {}) {
             get: () => spec.global.schema.parse(savedState ?? spec.global.initial),
             async set(next) {
               if (rejectCheckpoint && Object.values(next.rooms).some(room => room.id === rejectCheckpoint.roomId && room.seq === rejectCheckpoint.seq)) {
-                const error = rejectCheckpoint.error
+                const { error, afterWrite } = rejectCheckpoint
                 rejectCheckpoint = undefined
+                if (afterWrite) savedState = spec.global.schema.parse(structuredClone(next))
                 throw error
               }
               savedState = spec.global.schema.parse(structuredClone(next))
@@ -228,6 +229,10 @@ function makeHarness(t, opts = {}) {
     emit,
     setResponder(fn) { scriptedResponder = fn },
     rejectRoomCheckpoint(roomId, seq, error = new Error('Room checkpoint not saved')) { rejectCheckpoint = { roomId, seq, error } },
+    loseRoomCheckpointAcknowledgment(roomId, seq) {
+      const error = Object.assign(new Error('Room checkpoint may have saved'), { code: 'unknown-state' })
+      rejectCheckpoint = { roomId, seq, error, afterWrite: true }
+    },
     getSavedState: () => savedState,
   }
 }
@@ -1842,6 +1847,58 @@ test('group relay rotation leaves no registration after a directory conflict', t
   checkGroupDirectoryConflict(t, 'relay', true))
 test('group relay keeps its current session when a pending directory becomes private', t =>
   checkPendingGroupDirectory(t, 'relay'))
+
+async function checkUnknownGroupSessionWrite(t, kind) {
+  const h = makeHarness(t)
+  const nextDir = join(h.rootDir, 'next')
+  mkdirSync(nextDir)
+  const archived = []
+  const cancelled = []
+  const create = h.ctx.sessionController.create
+  h.ctx.sessionController.create = async input => {
+    const result = await create(input)
+    h.ctx.sessions.get(result.sessionId).id = result.sessionId
+    return result
+  }
+  h.ctx.workspaceRegistry.archiveSession = async sessionId => { archived.push(sessionId) }
+  h.ctx.sessionController.cancel = async ({ sessionId }) => { cancelled.push(sessionId) }
+  h.ctx.agents.turnBoundaryOf = () => ({ lastTurn: 0, openTurnStartSeq: null })
+
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+  const createBot = name => runtime.run({ requestId: name, action: 'createBot', name, role: name, workspaceId: 'ws-1' })
+  const alpha = await createBot('Alpha')
+  const beta = await createBot('Beta')
+  const room = await runtime.groups.createGroup({ name: 'Project group', members: [alpha.botId, beta.botId] })
+  const roomState = () => groupEntry(h.getSavedState().rooms, room.id)
+  const member = groupEntry(h.getSavedState().bots, alpha.botId)
+  const registered = stored => kind === 'member' ? groupEntry(stored.sessions, alpha.botId) : stored.sessionId
+  const prepare = (active, previous) => kind === 'member'
+    ? active.groups.ensureMemberSession(roomState(), member, { forceRotateFrom: previous })
+    : active.groups.ensureRoomSession(room.id).then(result => result.sessionId)
+
+  const original = await prepare(runtime)
+  h.ctx.workspaceRegistry.environments.setMainDirectory('env-ws-1', nextDir)
+  h.loseRoomCheckpointAcknowledgment(room.id, room.seq)
+  await assert.rejects(prepare(runtime, original), { code: 'unavailable' })
+  assert.throws(runtime.snapshot, { code: 'unavailable' })
+  const candidate = registered(roomState())
+  assert.ok(candidate && candidate !== original, 'the uncertain checkpoint reached storage')
+  assert.deepEqual(cancelled, [], 'a session that may have acquired an owner must not be cancelled')
+  assert.deepEqual(archived, [], 'a session that may have acquired an owner must not be archived')
+
+  await runtime.close()
+  const restarted = await createBotRuntime(h.ctx)
+  t.after(() => restarted.close())
+  assert.equal(await prepare(restarted), candidate)
+  assert.equal(h.ctx.sessions.get(original).header.cwd, h.wsDir)
+  assert.equal(h.ctx.sessions.get(candidate).header.cwd, nextDir)
+}
+
+test('group member keeps a session whose registration may have reached storage', t =>
+  checkUnknownGroupSessionWrite(t, 'member'))
+test('group relay keeps a session whose registration may have reached storage', t =>
+  checkUnknownGroupSessionWrite(t, 'relay'))
 
 test('ensureRoomSession falls back to local/default model cleanly when only local models exist', async t => {
   const h = makeHarness(t)
