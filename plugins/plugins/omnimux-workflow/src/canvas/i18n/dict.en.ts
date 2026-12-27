@@ -1426,6 +1426,23 @@ const en: Record<DictKey, string> = {
   'videoSmartExtend.noWorkspace': 'No active workspace found for smart extend',
   'videoSmartExtend.noVideo': 'Source video address is missing',
   'videoSmartExtend.createFailed': 'Failed to create extend node, please try again',
+  'pill.elementReplace': 'Element Replace',
+  'videoElRep.modeLabel': 'Mode',
+  'videoElRep.tabReplace': 'Element Replace',
+  'videoElRep.tabMotion': 'Motion Transfer',
+  'videoElRep.noModelShort': 'No model',
+  'videoElRep.pickRefs': 'Select canvas reference images',
+  'videoElRep.emptyCanvasImages': 'No canvas image nodes available yet. Import or generate a reference image first.',
+  'videoElRep.promptPlaceholder': 'Describe the subject, product, or motion details to transfer',
+  'videoElRep.promptLabel': 'Replace or motion instructions',
+  'videoElRep.unavailableMotionModel': 'No live catalog video model supports multi-reference motion transfer yet. Configure a channel first.',
+  'videoElRep.unavailableReplaceModel': 'No live catalog video model supports video edit or multi-reference with images yet. Configure a channel first.',
+  'videoElRep.confirm': 'Create Generation Node',
+  'videoElRep.noWorkspace': 'No active workspace found for this action',
+  'videoElRep.createFailed': 'Failed to create element replace node, please try again',
+  'videoElRep.motionSuffix': 'Motion Transfer',
+  'videoElRep.replaceSuffix': 'Element Replace',
+  'videoElRep.needRefImage': 'Select at least one valid canvas reference image',
 };
 
 export default en;
