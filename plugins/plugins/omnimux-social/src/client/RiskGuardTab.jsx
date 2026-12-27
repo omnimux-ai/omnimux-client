@@ -32,6 +32,14 @@ function riskStageBadge(stage, t) {
   }
 }
 
+export function parseStrictInt(raw, min, max) {
+  const str = String(raw ?? '').trim()
+  if (!/^\d+$/.test(str)) return null
+  const n = Number(str)
+  if (!Number.isInteger(n) || n < min || n > max) return null
+  return n
+}
+
 function parseEpochMs(raw) {
   if (raw === null || raw === undefined || raw === '') return null
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null
@@ -292,14 +300,6 @@ export function RiskGuardTab({
   }
 
   const parseWarmUrls = () => warmUrlsText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
-
-  const parseStrictInt = (raw, min, max) => {
-    const str = String(raw ?? '').trim()
-    if (!/^\d+$/.test(str)) return null
-    const n = Number(str)
-    if (!Number.isInteger(n) || n < min || n > max) return null
-    return n
-  }
 
   const openWarmupModal = async () => {
     setWarmProfileIds(profiles.slice(0, 1).map((p) => p.id).filter(Boolean))
