@@ -2,7 +2,7 @@
  * VideoElementReplaceModal — opaque L2 modal for `元素替换` / `动作迁移`.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeftRight, Check, X } from 'lucide-react';
 import type { ResolvedCloudVideoModel } from '../../../../shared/videoTools/cloudVideoToolCatalog.ts';
@@ -51,6 +51,11 @@ export const VideoElementReplaceModal: React.FC<VideoElementReplaceModalProps> =
 
   const activeModel = models[mode];
   const maxRefs = activeModel?.maxImageRefs ?? null;
+  const candidateIdSet = useMemo(() => new Set(candidates.map((c) => c.id)), [candidates]);
+  const liveSelectedIds = useMemo(() => {
+    const kept = selectedIds.filter((id) => candidateIdSet.has(id));
+    return maxRefs !== null ? kept.slice(0, maxRefs) : kept;
+  }, [candidateIdSet, maxRefs, selectedIds]);
 
   useEffect(() => {
     const wasOpen = wasOpenRef.current;
@@ -77,10 +82,10 @@ export const VideoElementReplaceModal: React.FC<VideoElementReplaceModalProps> =
   }, []);
 
   useEffect(() => {
-    if (maxRefs !== null && selectedIds.length > maxRefs) {
-      setSelectedIds((prev) => prev.slice(0, maxRefs));
+    if (liveSelectedIds.length !== selectedIds.length) {
+      setSelectedIds(liveSelectedIds);
     }
-  }, [maxRefs, selectedIds.length]);
+  }, [liveSelectedIds, selectedIds.length]);
 
   useCanvasDismissLayer({
     open,
@@ -90,15 +95,28 @@ export const VideoElementReplaceModal: React.FC<VideoElementReplaceModalProps> =
     onDismiss: onClose,
   });
 
+  const handleSelectMode = useCallback(
+    (tab: ElementReplaceMode) => {
+      setMode(tab);
+      const nextMax = models[tab]?.maxImageRefs ?? null;
+      setSelectedIds((prev) => {
+        const kept = prev.filter((id) => candidateIdSet.has(id));
+        return nextMax !== null ? kept.slice(0, nextMax) : kept;
+      });
+    },
+    [candidateIdSet, models],
+  );
+
   const toggleImage = useCallback(
     (imgId: string) => {
       setSelectedIds((prev) => {
-        if (prev.includes(imgId)) return prev.filter((id) => id !== imgId);
-        if (maxRefs !== null && prev.length >= maxRefs) return prev;
-        return [...prev, imgId];
+        const kept = prev.filter((id) => candidateIdSet.has(id));
+        if (kept.includes(imgId)) return kept.filter((id) => id !== imgId);
+        if (maxRefs !== null && kept.length >= maxRefs) return kept;
+        return [...kept, imgId];
       });
     },
-    [maxRefs],
+    [candidateIdSet, maxRefs],
   );
 
   if (!open || typeof document === 'undefined') return null;
@@ -107,12 +125,15 @@ export const VideoElementReplaceModal: React.FC<VideoElementReplaceModalProps> =
   if (typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) && durationSeconds > 0) {
     metaParts.push(`${durationSeconds.toFixed(1)}s`);
   }
-  if (typeof width === 'number' && typeof height === 'number' && width > 0 && height > 0) {
-    metaParts.push(`${width}×${height}`);
+  if (
+    typeof width === 'number' && Number.isFinite(width) && width > 0
+    && typeof height === 'number' && Number.isFinite(height) && height > 0
+  ) {
+    metaParts.push(`${Math.round(width)}×${Math.round(height)}`);
   }
   const templates = ELEMENT_REPLACE_QUICK_TEMPLATES[mode];
-  const atCap = maxRefs !== null && selectedIds.length >= maxRefs;
-  const canConfirm = Boolean(activeModel) && selectedIds.length > 0;
+  const atCap = maxRefs !== null && liveSelectedIds.length >= maxRefs;
+  const canConfirm = Boolean(activeModel) && liveSelectedIds.length > 0;
 
   return createPortal(
     <div
@@ -121,7 +142,7 @@ export const VideoElementReplaceModal: React.FC<VideoElementReplaceModalProps> =
       onPointerDown={stopToolbarNativeEvent}
       onMouseDown={(e) => {
         stopToolbarNativeEvent(e);
-        if (e.target === e.currentTarget) onClose();
+        if (e.button === 0 && e.target === e.currentTarget) onClose();
       }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -165,7 +186,7 @@ export const VideoElementReplaceModal: React.FC<VideoElementReplaceModalProps> =
                   aria-selected={selected}
                   data-elrep-tab={tab}
                   className={`wf-video-elrep-tab${selected ? ' wf-video-elrep-tab--active' : ''}`}
-                  onClick={() => setMode(tab)}
+                  onClick={() => handleSelectMode(tab)}
                 >
                   {tab === 'element_replace' ? t('videoElRep.tabReplace') : t('videoElRep.tabMotion')}
                 </button>
@@ -191,8 +212,8 @@ export const VideoElementReplaceModal: React.FC<VideoElementReplaceModalProps> =
             <span>{t('videoElRep.pickRefs')}</span>
             <span className="wf-video-elrep-count" data-elrep-count="true">
               {maxRefs !== null
-                ? `${selectedIds.length} / ${maxRefs}`
-                : String(selectedIds.length)}
+                ? `${liveSelectedIds.length} / ${maxRefs}`
+                : String(liveSelectedIds.length)}
             </span>
           </div>
 
@@ -203,7 +224,7 @@ export const VideoElementReplaceModal: React.FC<VideoElementReplaceModalProps> =
           ) : (
             <div className="wf-video-elrep-grid">
               {candidates.map((cand) => {
-                const isSelected = selectedIds.includes(cand.id);
+                const isSelected = liveSelectedIds.includes(cand.id);
                 const disabled = !isSelected && atCap;
                 return (
                   <button
@@ -277,7 +298,7 @@ export const VideoElementReplaceModal: React.FC<VideoElementReplaceModalProps> =
             className="wf-video-tools-btn wf-video-tools-btn--primary"
             data-elrep-confirm="true"
             disabled={!canConfirm}
-            onClick={() => onConfirm({ mode, selectedImageIds: selectedIds, description })}
+            onClick={() => onConfirm({ mode, selectedImageIds: liveSelectedIds, description })}
           >
             {t('videoElRep.confirm')}
           </button>

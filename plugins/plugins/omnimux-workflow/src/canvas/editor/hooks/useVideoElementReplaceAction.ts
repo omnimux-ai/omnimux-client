@@ -9,6 +9,7 @@ import {
   buildElementReplacePrompt,
   listCanvasReferenceImageCandidates,
   resolveElementReplaceModel,
+  selectAttachableReferenceImageIds,
   type ElementReplaceMode,
 } from '../../../shared/videoTools/elementReplaceContract.ts';
 import { getLocale } from '../../i18n';
@@ -17,6 +18,7 @@ import { toast } from '../../ui';
 import { planVideoElementReplaceNode } from '../utils/planVideoElementReplaceDownstream.ts';
 
 export interface UseVideoElementReplaceActionInput {
+  open: boolean;
   nodeId: string;
   label?: string;
   nodeWidth: number;
@@ -31,6 +33,7 @@ export interface UseVideoElementReplaceActionInput {
 
 export function useVideoElementReplaceAction(input: UseVideoElementReplaceActionInput) {
   const {
+    open,
     nodeId,
     label,
     nodeWidth,
@@ -51,10 +54,11 @@ export function useVideoElementReplaceAction(input: UseVideoElementReplaceAction
     [catalog],
   );
 
-  const getCandidates = useCallback(() => {
-    const nodes = useCanvasStore.getState().nodes as any;
-    return listCanvasReferenceImageCandidates(nodes, nodeId);
-  }, [nodeId]);
+  const liveNodes = useCanvasStore((s) => (open ? s.nodes : null));
+  const candidates = useMemo(
+    () => (open && liveNodes ? listCanvasReferenceImageCandidates(liveNodes as any, nodeId) : []),
+    [liveNodes, nodeId, open],
+  );
 
   const runElementReplace = useCallback(
     (payload: { mode: ElementReplaceMode; selectedImageIds: string[]; description: string }) => {
@@ -78,9 +82,19 @@ export function useVideoElementReplaceAction(input: UseVideoElementReplaceAction
         toast.error(t('videoElRep.createFailed'));
         return false;
       }
-      const candidates = listCanvasReferenceImageCandidates(store.nodes as any, nodeId);
-      const labelMap = new Map(candidates.map((c) => [c.id, c.label]));
-      const refLabels = payload.selectedImageIds.map((id) => labelMap.get(id) ?? '').filter(Boolean);
+      const liveCandidates = listCanvasReferenceImageCandidates(store.nodes as any, nodeId);
+      const attachableIds = selectAttachableReferenceImageIds(
+        store.nodes as any,
+        nodeId,
+        payload.selectedImageIds,
+        model.maxImageRefs,
+      );
+      if (attachableIds.length === 0) {
+        toast.error(t('videoElRep.needRefImage'));
+        return false;
+      }
+      const labelMap = new Map(liveCandidates.map((c) => [c.id, c.label]));
+      const refLabels = attachableIds.map((id) => labelMap.get(id) ?? '').filter(Boolean);
       const locale: 'zh' | 'en' = getLocale() === 'en' ? 'en' : 'zh';
       const prompt = buildElementReplacePrompt(payload.mode, payload.description, refLabels, locale);
       const suffix = payload.mode === 'motion_transfer' ? t('videoElRep.motionSuffix') : t('videoElRep.replaceSuffix');
@@ -92,7 +106,7 @@ export function useVideoElementReplaceAction(input: UseVideoElementReplaceAction
         sourcePosition: sourceNode.position ?? { x: 0, y: 0 },
         sourceNodeWidth: nodeWidth,
         parentGroupId: sourceNode.parentId,
-        selectedImageNodeIds: payload.selectedImageIds,
+        selectedImageNodeIds: attachableIds,
         label: nodeLabel,
         prompt,
         model,
@@ -133,5 +147,5 @@ export function useVideoElementReplaceAction(input: UseVideoElementReplaceAction
     ],
   );
 
-  return { models, getCandidates, runElementReplace };
+  return { models, candidates, runElementReplace };
 }

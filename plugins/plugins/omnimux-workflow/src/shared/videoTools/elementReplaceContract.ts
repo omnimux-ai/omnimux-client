@@ -135,6 +135,7 @@ export function listCanvasReferenceImageCandidates(
     if (node.type !== 'material') continue;
     const data = node.data ?? {};
     if (data.materialType !== 'image') continue;
+    if (data.isMissing === true || data.fileMissing === true || data.isOffline === true) continue;
     const previewUrl = typeof data.previewUrl === 'string' ? data.previewUrl.trim() : '';
     const mediaUrl = typeof data.mediaUrl === 'string' ? data.mediaUrl.trim() : '';
     const url = previewUrl || mediaUrl;
@@ -147,6 +148,28 @@ export function listCanvasReferenceImageCandidates(
     });
   }
   return results;
+}
+
+/**
+ * Filter, deduplicate, and cap selected image node IDs against live ready
+ * canvas reference image candidates (enforcing URL presence and offline guards).
+ */
+export function selectAttachableReferenceImageIds(
+  nodes: ReadonlyArray<{ id: string; type?: string; data?: Record<string, unknown> }>,
+  sourceVideoNodeId: string,
+  selectedImageNodeIds: readonly string[],
+  maxImageRefs: number | null,
+): string[] {
+  const liveIds = new Set(listCanvasReferenceImageCandidates(nodes, sourceVideoNodeId).map((c) => c.id));
+  const uniqueIds: string[] = [];
+  for (const rawId of selectedImageNodeIds) {
+    if (!rawId || !liveIds.has(rawId) || uniqueIds.includes(rawId)) continue;
+    uniqueIds.push(rawId);
+  }
+  if (maxImageRefs !== null && Number.isFinite(maxImageRefs) && maxImageRefs >= 0) {
+    return uniqueIds.slice(0, maxImageRefs);
+  }
+  return uniqueIds;
 }
 
 export function buildElementReplacePrompt(

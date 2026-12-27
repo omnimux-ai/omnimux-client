@@ -7,7 +7,10 @@
  */
 
 import type { ResolvedCloudVideoModel } from '../../../shared/videoTools/cloudVideoToolCatalog.ts';
-import type { ElementReplaceMode } from '../../../shared/videoTools/elementReplaceContract.ts';
+import {
+  selectAttachableReferenceImageIds,
+  type ElementReplaceMode,
+} from '../../../shared/videoTools/elementReplaceContract.ts';
 import {
   VIDEO_DOWNSTREAM_NODE_WIDTH,
   buildDerivedGroupPatch,
@@ -56,20 +59,12 @@ export function planVideoElementReplaceNode(
   input: PlanVideoElementReplaceInput,
 ): VideoElementReplacePlan {
   const origin = resolveElementReplaceOrigin(input.mode);
-  const liveImageIds = new Set(
-    input.currentNodes
-      .filter((n) => n.type === 'material' && n.data?.materialType === 'image' && n.id !== input.sourceVideoNodeId)
-      .map((n) => n.id),
+  const cappedIds = selectAttachableReferenceImageIds(
+    input.currentNodes,
+    input.sourceVideoNodeId,
+    input.selectedImageNodeIds,
+    input.model.maxImageRefs,
   );
-  const uniqueIds: string[] = [];
-  for (const rawId of input.selectedImageNodeIds) {
-    if (!rawId || !liveImageIds.has(rawId) || uniqueIds.includes(rawId)) continue;
-    uniqueIds.push(rawId);
-  }
-  const cappedIds =
-    input.model.maxImageRefs !== null && Number.isFinite(input.model.maxImageRefs) && input.model.maxImageRefs >= 0
-      ? uniqueIds.slice(0, input.model.maxImageRefs)
-      : uniqueIds;
 
   const targetNodeId =
     input.createNodeId?.() ?? `node_elrep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;

@@ -1736,6 +1736,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   }, []);
 
   const videoElementReplaceAction = useVideoElementReplaceAction({
+    open: videoElementReplaceOpen,
     nodeId: id,
     label,
     nodeWidth,
@@ -3160,7 +3161,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             }
             width={nodeData.dimensions?.width}
             height={nodeData.dimensions?.height}
-            candidates={videoElementReplaceOpen ? videoElementReplaceAction.getCandidates() : []}
+            candidates={videoElementReplaceAction.candidates}
             models={videoElementReplaceAction.models}
             onConfirm={(payload) => {
               if (videoElementReplaceAction.runElementReplace(payload)) {
