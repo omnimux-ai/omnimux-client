@@ -72,8 +72,14 @@ export function formatWorkerModelLabel(model, effort) {
 
 export function WorkerLiveMeta({ t, item }) {
   if (!item?.model && !item?.liveTool?.name) return null
+  const modelLabel = item.model ? formatWorkerModelLabel(item.model, item.effort) : ''
+  const fullModelTitle = [item.model, item.effort].filter(Boolean).join(' ')
   return <div className="omx-worker-live-meta">
-    {item.model && <Badge size="sm" variant="neutral">{formatWorkerModelLabel(item.model, item.effort)}</Badge>}
+    {item.model && (
+      <span className="omx-worker-model-badge" title={fullModelTitle || modelLabel}>
+        <Badge size="sm" variant="neutral">{modelLabel}</Badge>
+      </span>
+    )}
     {item.liveTool?.name && <span className="omx-worker-live-tool" title={t('workerLiveTool', { tool: item.liveTool.name })}>{t('workerLiveTool', { tool: item.liveTool.name })}</span>}
   </div>
 }
@@ -1127,7 +1133,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
             const draft = draftByTask[task.id] ?? ''
             const askKey = askStateLabelKey(task.askState)
             const canOpenTask = Boolean(task.sessionId && task.sessionId !== sessionId && openSession)
-            const ageText = formatRelativeAge(task.updatedAt ?? task.startedAt ?? task.createdAt, t, ageNow)
+            const ageText = formatRelativeAge(task.turnStartedAt ?? task.updatedAt ?? task.startedAt ?? task.createdAt, t, ageNow)
             const collapseFollowUp = displayedTasks.length > 1
             const followUpOpen = !collapseFollowUp || openSteerTaskId === task.id
             return <div key={task.id} className="omx-task-card omx-worker-row-compact">
@@ -1216,7 +1222,7 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
           {displayedWorks.map(work => {
             const askKey = askStateLabelKey(work.askState)
             const canOpenWork = Boolean(work.sessionId && work.sessionId !== sessionId && openSession)
-            const ageText = formatRelativeAge(work.updatedAt ?? work.startedAt ?? work.createdAt, t, ageNow)
+            const ageText = formatRelativeAge(work.turnStartedAt ?? work.updatedAt ?? work.startedAt ?? work.createdAt, t, ageNow)
             return <div key={work.workId} className="omx-work-card omx-worker-row-compact">
               <div className="omx-task-meta omx-worker-row-top">
                 {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}

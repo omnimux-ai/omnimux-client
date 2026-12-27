@@ -133,6 +133,10 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 - **群聊跨轮隔离、取消压缩与审批清理**：用户邀请群回合按当轮 `exchangeId` 隔离调用父工单（嵌套 `call` 继续保留真实父工单）；新用户群聊消息到来时取消空闲上下文压缩并仅在首次有效认领时续期等待计时器；移除群成员、删群及删 Bot 时同步清理历史分段遗留审批。
 - **本地 CLI 兼容与记忆增量去重**：Antigravity 1.5.30+ 支持统一 Keychain 凭据与 `agy login`，并按会话使用带指纹的独立 MCP 别名与默认拒绝校验；CodeBuddy 启用每进程单目录与单会话隔离；Codex 对 `item/completed` 回放去重、固定 `approvalsReviewer: 'user'` 并在断连后拒绝继续注入或压缩；扫描失败时在可执行文件未变化前提下保留已确认版本；记忆增量更新附带 `epoch` 与 `shownKeys`，与自动召回共享去重键（保留 `/` 分隔且零中点）。详见 [DS Bot v0.4.16-alpha 第一批同步规格](../../../specs/bots-ds-bot-v0.4.16-batch1-sync.spec.md)。
 
+## Orca Wave 5 多语言搜索、预览清洗与协作打磨
+
+`#1277` 选择性吸收 `stablyai/orca`（`3a46e1de0..4bb7a267d`）六组高价值改进（不改变 29 项工具清单与数据库 Schema）：`foldSearchText` 保留印地语/尼泊尔语/泰语语义元音符号并折叠土耳其语 `İ` 与可选附加音标；共享 `src/preview-text.js` 清理表格、围栏代码语言标签、单行三反引号代码、多行 HTML 注释、引用前缀与下划线命名差异，并将宿主侧自由文本截断统一改用 `sliceSafe`；`parseBotText` 保护代码边界内的 `[PASS]` 并剥离正文外尾部 `[PASS]`，系统提示补充共享 `git stash` 提醒、群活跃同伴名单与后台任务完整文件路径要求；`readdGuarded` 按统一时间线让 `tidy-undo`、`restored` 与用户手动添加释放旧删除拦截；`answerWork` 拒收空白答复并引用原问题，`tasksView`/`worksView` 投影 `turnStartedAt`，`omnimux_bot_list` 与 `omnimux_bot_task_list` 区分后台作业运行态；侧栏补齐 Bot/群聊/分组数字待处理徽标（`>=12px`）、未着色分组悬停对比、长模型徽标悬停完整名称、长审批说明有界滚动与 `AttentionInbox` 筛选状态保持。详见 [Wave 5 规格](../../../specs/bots-orca-wave5.spec.md)。
+
 ## 验证
 
 ```sh

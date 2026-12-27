@@ -4,7 +4,7 @@ import { mountBotAgentScopes } from './agent-scopes.js'
 import { createApprovalsService } from './approvals.js'
 import { createBotTasksService } from './bot-tasks.js'
 import { createCrossBoundaryGuard } from './cross-boundary-guard.js'
-import { BOTS_SOURCE_KIND, deliverPrompt, readSessionEvidence } from './delivery.js'
+import { BOTS_SOURCE_KIND, deliverPrompt, readSessionEvidence, sliceSafe } from './delivery.js'
 import { installExtraFolders } from './extra-folders.js'
 import { dshHomeOf, within } from './folders.js'
 import { createGroupGoalsService } from './group-goals.js'
@@ -712,7 +712,7 @@ async function mountRuntime(ctx, domain, options = {}) {
             dedupKey: `goal-outcome:${roomId}:${goalKey}`,
             senderAddress: `group-goal:${roomId}`,
             senderBotId: botId,
-            bodyPreview: text.slice(0, 400),
+            bodyPreview: sliceSafe(text, 400),
             payload: {
               role: 'report',
               roomId,
@@ -829,6 +829,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     ownerOf: sessionId => owned.get(sessionId),
     isMain: botId => roster.isMain(botId),
     extraDirsOfSession: extraFolders.extraDirsOfSession,
+    botOf: botId => state.bots?.[botId],
   })
   const serializedRoster = Object.freeze({
     ...roster,
@@ -863,11 +864,13 @@ async function mountRuntime(ctx, domain, options = {}) {
     getDataRoots,
     botMemoryEntryCount: botId => m4Rt.botMemoryEntryCount?.(botId) ?? 0,
     needInputWorksFor: botId => handoffs?.needInputWorksFor?.(botId) ?? [],
+    runningJobs: sid => services.botTasks?.runningJobs?.(sid) ?? [],
   })
   scopes = mountBotAgentScopes(ctx, sessionId => owned.get(sessionId), actions.run, {
     isMain: botId => roster.isMain(botId),
     useGlobalPrompts: prompts.globalRegistered,
     extraFolders,
+    botOf: botId => state.bots?.[botId],
   })
 
   // D2 Cold Crash Recovery on startup (writer window only).

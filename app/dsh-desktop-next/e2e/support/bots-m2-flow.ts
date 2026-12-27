@@ -295,7 +295,10 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-answer-ask-back-turn1',
-    match: req => req.lastUserText.includes('M2_ASK_BACK_TONE') && countToolsAfterLastUser(req) === 0,
+    match: req =>
+      req.lastUserText.includes('M2_ASK_BACK_TONE')
+      && !req.lastUserText.includes('M2_ANSWER_FORMAL_TONE')
+      && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -308,13 +311,18 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-answer-ask-back-turn2',
-    match: req => req.lastUserText.includes('M2_ASK_BACK_TONE') && countToolsAfterLastUser(req) > 0,
+    match: req =>
+      req.lastUserText.includes('M2_ASK_BACK_TONE')
+      && !req.lastUserText.includes('M2_ANSWER_FORMAL_TONE')
+      && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_ANSWERED_W1_OK'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-w1-resumed-finish',
-    match: req => req.lastUserText.includes('M2_ANSWER_FORMAL_TONE'),
+    match: req =>
+      req.lastUserText.includes('M2_ANSWER_FORMAL_TONE')
+      && req.lastUserText.includes('M2_ASK_BACK_TONE'),
     chunks: ['M2_W1_FINAL_RESULT: Editorial outline in formal tone.'],
     finishReason: 'stop',
   })

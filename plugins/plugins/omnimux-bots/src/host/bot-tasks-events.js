@@ -888,6 +888,13 @@ export function createBotTaskEvents({
         const askState = ACTIVE_TASK_STATUSES.has(task.status) ? signals.askState : undefined
         const model = bot.appliedModel ?? bot.model
         const effort = bot.appliedEffort ?? bot.effort
+        const liveTurn = task.status === 'running' && task.sessionId
+          ? scheduler?.liveTurnEntry?.(task.sessionId)
+          : undefined
+        const turnStartedAt = Number.isFinite(liveTurn?.since) ? liveTurn.since : undefined
+        const jobCount = ACTIVE_TASK_STATUSES.has(task.status) && task.sessionId
+          ? (runningJobs?.(task.sessionId)?.length ?? 0)
+          : 0
         const liveTool = task.status === 'running' && task.sessionId
           ? scheduler?.activeToolOfSession?.(task.sessionId)
           : undefined
@@ -899,6 +906,8 @@ export function createBotTaskEvents({
           status: task.status,
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
+          ...(turnStartedAt !== undefined ? { turnStartedAt } : {}),
+          ...(jobCount > 0 ? { runningJobCount: jobCount } : {}),
           ...(liveTool ? { liveTool } : {}),
           ...(cancelCause ? { cancelCause } : {}),
           ...(askState ? { askState } : {}),
