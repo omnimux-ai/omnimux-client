@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { devLaunchEnv, launchApp } from './dev-launch-env.mjs';
+import { devLaunchEnv, isDesktopMainProcessCommand, launchApp } from './dev-launch-env.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -81,4 +81,48 @@ test('所有 Dev/Prod 拉起入口都经共享 helper，且 open 调用必须携
   assert.match(omnimux, /\.\/app-restart\.mjs/, 'omnimux.mjs restart 必须经 app-restart');
   assertNoBareOpen('scripts/omnimux.mjs', omnimux);
   assert.doesNotMatch(omnimux, /\bpkill\b/, 'omnimux.mjs 不得强杀桌面应用');
+});
+
+test('isDesktopMainProcessCommand 仅放行桌面 GUI 主进程，排除 --type= 与 RunAsNode 后台子进程', () => {
+  const devBundle = '/Applications/OmniMux Dev.app';
+  const devDir = `${devBundle}/Contents/MacOS/`;
+  const devExe = `${devDir}OmniMux`;
+  const prodExe = '/Applications/OmniMux.app/Contents/MacOS/OmniMux';
+
+  const validMains = [
+    devExe,
+    `${devExe} --user-data-dir=/tmp/qa-run`,
+    `${devExe} --user-data-dir=/tmp/profile.js`,
+    `${devExe} --remote-debugging-port=9229`,
+    `${devExe} --inspect=0`,
+  ];
+  for (const cmd of validMains) {
+    assert.equal(isDesktopMainProcessCommand(cmd, devExe), true, `应识别为 GUI 主进程: ${cmd}`);
+    assert.equal(isDesktopMainProcessCommand(cmd, devDir), true, `目录前缀应识别为 GUI 主进程: ${cmd}`);
+  }
+
+  const nonMains = [
+    `${devExe} --expose-internals --max-http-header-size=65536 ${devBundle}/Contents/Resources/app.asar/lib/host.js ${devBundle}/Contents/Resources/app.asar /tmp/profile /tmp/runtime`,
+    `${devExe} ${devBundle}/Contents/Resources/app.asar/lib/host.js`,
+    `${devExe} /tmp/plugin-cli.js plugin list`,
+    `${devExe} /tmp/desktop-cli.mjs --version`,
+    `${devExe} /tmp/pnpm.cjs install`,
+    `${devExe} --require /tmp/hook.js`,
+    `${devExe} --import=file:///tmp/loader.mjs`,
+    `${devExe} --eval "console.log(1)"`,
+    `${devExe} -e "process.exit(0)"`,
+    `${devExe} --print 1`,
+    `${devExe} -p 1`,
+    `${devExe} --type=renderer`,
+    `${devBundle}/Contents/Frameworks/OmniMux Helper.app/Contents/MacOS/OmniMux Helper --type=gpu-process`,
+    `bash -c open ${devExe}`,
+    prodExe,
+    `${devDir}/OmniMux`,
+    '',
+  ];
+  for (const cmd of nonMains) {
+    assert.equal(isDesktopMainProcessCommand(cmd, devExe), false, `不应识别为 GUI 主进程: ${cmd}`);
+    assert.equal(isDesktopMainProcessCommand(cmd, devDir), false, `目录前缀不应识别为 GUI 主进程: ${cmd}`);
+  }
+  assert.equal(isDesktopMainProcessCommand(`${devExe}Helper`, devExe), false, '精确可执行路径应拒绝前缀碰撞 OmniMuxHelper');
 });

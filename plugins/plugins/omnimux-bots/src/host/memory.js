@@ -232,10 +232,152 @@ export function install(rt) {
     return baseBotShot(bot, systemPrompt, effectivePrompt, tag)
   }
 
+  function isPrivacyRestrictedAuxiliary(bot, roomId) {
+    if (bot?.private === true || rt.isPrivate?.(bot?.id) === true) return true
+    if (roomId === undefined) return false
+    const archivedPrivate = Array.isArray(rt.state?.privateArchives) ? rt.state.privateArchives : []
+    const isArchivedId = id => archivedPrivate.some(entry => entry?.id === id)
+    if (typeof roomId !== 'string' || roomId === '') return true
+    const room = rt.roomOf?.(roomId)
+    if (!room) return true
+    if (!Array.isArray(room.members) || room.members.length === 0) return true
+    for (const memberId of room.members) {
+      if (isArchivedId(memberId)) return true
+      const member = rt.botOf?.(memberId)
+      if (!member || member.private === true || rt.isPrivate?.(memberId) === true) return true
+    }
+    const isPrivateOrArchivedId = id => (
+      isArchivedId(id) || rt.isPrivate?.(id) === true || rt.botOf?.(id)?.private === true
+    )
+    if (Object.keys(room.sessions ?? {}).some(isPrivateOrArchivedId)) return true
+    if (Object.keys(room.segments ?? {}).some(isPrivateOrArchivedId)) return true
+    if (Array.isArray(room.log) && room.log.some(line => isPrivateOrArchivedId(line?.botId))) return true
+    return false
+  }
+
+  function auxiliaryModelRoute(bot, { roomId, privacyRestricted = false, deferUnknownOwnProvider = false } = {}) {
+    const route = splitRef(rt.state?.prefs?.auxiliaryModel)
+    if (!route?.model || rt.isLocalAgentRoute?.(route.provider) === true || route.provider.startsWith('local-')) {
+      return undefined
+    }
+    const ownRef = splitRef(bot?.model ?? bot?.appliedModel)
+    const ownProvider = ownRef?.provider
+    if (ownProvider !== undefined && (rt.isLocalAgentRoute?.(ownProvider) === true || ownProvider.startsWith('local-'))) {
+      return undefined
+    }
+    const restricted = privacyRestricted === true || isPrivacyRestrictedAuxiliary(bot, roomId)
+    if (restricted && ownProvider !== route.provider && !(deferUnknownOwnProvider && ownProvider === undefined)) {
+      return undefined
+    }
+    if (ownRef !== undefined && ownRef.provider === route.provider && ownRef.model === route.model) {
+      return undefined
+    }
+    return route
+  }
+
+  async function resolveAuxiliaryRoute(bot, { roomId, forbidCrossProvider = false, privacyRestricted = false } = {}) {
+    const auxRoute = auxiliaryModelRoute(bot, { roomId, privacyRestricted, deferUnknownOwnProvider: true })
+    if (auxRoute === undefined) return undefined
+    const restricted = privacyRestricted === true || isPrivacyRestrictedAuxiliary(bot, roomId)
+    if (bot === undefined) {
+      if (forbidCrossProvider || restricted) return undefined
+      return { route: auxRoute, authorizedProvider: undefined }
+    }
+    const ownInfo = await resolveShotRoute(bot).catch(() => undefined)
+    if (ownInfo === undefined) return undefined
+    const ownResolved = ownInfo.route
+    if (forbidCrossProvider && (ownInfo.authorizedProvider === undefined || ownInfo.authorizedProvider !== auxRoute.provider)) {
+      return undefined
+    }
+    if (restricted && (ownResolved?.provider !== auxRoute.provider || ownInfo.authorizedProvider !== auxRoute.provider)) {
+      return undefined
+    }
+    if (ownResolved !== undefined) {
+      if (rt.isLocalAgentRoute?.(ownResolved.provider) === true || ownResolved.provider.startsWith('local-')) {
+        return undefined
+      }
+      if (ownResolved.provider === auxRoute.provider && ownResolved.model === auxRoute.model) {
+        return undefined
+      }
+    }
+    return { route: auxRoute, authorizedProvider: ownInfo.authorizedProvider }
+  }
+
+  async function auxiliaryShot(bot, systemPrompt, prompt, tag = {}, options = {}) {
+    const {
+      validate,
+      fallbackText,
+      fallbackSystem,
+      fallbackCrossProviderText,
+      onFallback,
+      roomId,
+      privacyRestricted = false,
+      taskLabel = 'memory task',
+      ...shotOpts
+    } = options ?? {}
+    const callBotShot = (...args) => (rt.botShot ?? botShot)(...args)
+    const resolvedAux = await resolveAuxiliaryRoute(bot, {
+      roomId,
+      forbidCrossProvider: shotOpts.forbidCrossProvider === true,
+      privacyRestricted,
+    })
+    const auxRoute = resolvedAux?.route
+    const authorizedProvider = resolvedAux?.authorizedProvider
+    const differentProvider = auxRoute !== undefined
+      && (authorizedProvider === undefined || auxRoute.provider !== authorizedProvider)
+    const resolveFallback = async (afterAuxiliary = false) => {
+      onFallback?.({ afterAuxiliary })
+      const nextText = typeof fallbackText === 'function' ? await fallbackText({ afterAuxiliary }) : (fallbackText ?? prompt)
+      const nextSystem = typeof fallbackSystem === 'function' ? await fallbackSystem({ afterAuxiliary }) : (fallbackSystem ?? systemPrompt)
+      const nextCrossProvider = typeof fallbackCrossProviderText === 'function'
+        ? await fallbackCrossProviderText({ afterAuxiliary })
+        : (fallbackCrossProviderText ?? shotOpts.crossProviderText)
+      return {
+        text: nextText,
+        system: nextSystem,
+        opts: nextCrossProvider === undefined ? shotOpts : { ...shotOpts, crossProviderText: nextCrossProvider },
+      }
+    }
+    if (auxRoute === undefined || (differentProvider && shotOpts.forbidCrossProvider === true)) {
+      const fb = await resolveFallback(false)
+      return callBotShot(bot, fb.system, fb.text, tag, fb.opts)
+    }
+    shotOpts.signal?.throwIfAborted?.()
+    const auxPrompt = differentProvider && shotOpts.crossProviderText !== undefined
+      ? shotOpts.crossProviderText
+      : prompt
+    try {
+      const reply = await completeWithModel(
+        `${auxRoute.provider}/${auxRoute.model}`,
+        systemPrompt,
+        auxPrompt,
+        { ...tag, ...(bot?.id ? { botId: bot.id } : {}) },
+      )
+      shotOpts.signal?.throwIfAborted?.()
+      if (typeof validate === 'function' && !validate(reply)) {
+        rt.warn?.('omnimux-bots: %s on auxiliary model %s/%s returned unparseable reply, falling back to Bot model', taskLabel, auxRoute.provider, auxRoute.model)
+        const fb = await resolveFallback(true)
+        return callBotShot(bot, fb.system, fb.text, tag, fb.opts)
+      }
+      if (differentProvider) shotOpts.onCrossProvider?.()
+      return reply
+    } catch (err) {
+      if (shotOpts.signal?.aborted) throw err
+      rt.warn?.('omnimux-bots: %s on auxiliary model %s/%s failed, falling back to Bot model: %s', taskLabel, auxRoute.provider, auxRoute.model, err?.message ?? err)
+      const fb = await resolveFallback(true)
+      return callBotShot(bot, fb.system, fb.text, tag, fb.opts)
+    }
+  }
+
   function reviewShot(bot, systemPrompt, prompt, tag = {}, options = {}) {
     const route = splitRef(rt.state?.prefs?.memoryReviewModel)
-    const reviewRoute = route?.model && !rt.isLocalAgentRoute?.(route.provider) ? route : undefined
-    return botShot(bot, systemPrompt, prompt, tag, { ...options, reviewRoute })
+    const reviewRoute = route?.model && !rt.isLocalAgentRoute?.(route.provider) && !route.provider.startsWith('local-')
+      ? route
+      : undefined
+    if (reviewRoute !== undefined) {
+      return botShot(bot, systemPrompt, prompt, tag, { ...options, reviewRoute })
+    }
+    return auxiliaryShot(bot, systemPrompt, prompt, tag, { ...options, taskLabel: 'memory review' })
   }
 
   recall = createMemoryRecall(rt, store, rt.contextRuntime, {
@@ -346,6 +488,7 @@ export function install(rt) {
     truncateStep,
     writeText,
     botShot,
+    auxiliaryShot,
     languageNow: currentLanguage,
     allEntries,
     entryProblem,

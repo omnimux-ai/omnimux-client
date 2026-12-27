@@ -522,7 +522,7 @@ test('W3-2 B2 regression: mode interrupt on scheduler-claimed bot-handoff delega
   const delegateDef = state.tools.get('omnimux_bot_delegate')?.def
   assert.ok(delegateDef)
   const delegateReply = await delegateDef.execute(
-    { to: 'Worker', goal: 'Initial task', request_id: 'del-bh-int-1' },
+    { to: 'Worker', goal: 'Initial task', deliver_to: 'me', request_id: 'del-bh-int-1' },
     { agent: leadAgent, callId: 'call-bh-1' },
   )
   assert.match(delegateReply, /Delegated work #W|working/)

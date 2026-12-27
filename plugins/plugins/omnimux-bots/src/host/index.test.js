@@ -1665,7 +1665,7 @@ test('fg-handoff migrates createBot operations, allowSeeded supports cold forked
   const answerDef = state.rootTools.get('omnimux_bot_answer_work').definition
 
   const delOut = await delegateDef.execute(
-    { to: 'WorkerBot', goal: 'Compute report', request_id: 'del-w1' },
+    { to: 'WorkerBot', goal: 'Compute report', deliver_to: 'me', request_id: 'del-w1' },
     { agent: state.controllers.get(mainForkSid), callId: 'c-del-w1' },
   )
   assert.match(delOut, /Delegated work #W/)
@@ -1856,7 +1856,7 @@ test('stopBot and deleteBot do not self-deadlock on serialize when cascade-stopp
     const workerBFgAgent = state.controllers.get(workerB.sessionId)
     workerBFgAgent.status = 'running'
     await delegateDef.execute(
-      { to: 'WorkerB', goal: `Child work ${tag}`, request_id: `req-child-${tag}` },
+      { to: 'WorkerB', goal: `Child work ${tag}`, deliver_to: 'me', request_id: `req-child-${tag}` },
       { agent: parentAgent, callId: `call-del-${tag}` },
     )
     workerBFgAgent.status = 'idle'
@@ -2559,7 +2559,7 @@ test('a task panel revision survives a lost HTTP receipt and a missed tool failu
   state.allowDirectProvision = true
   state.controllers.get(worker.sessionId).status = 'running'
   await state.rootTools.get('omnimux_bot_delegate').definition.execute(
-    { to: 'Reviewer', goal: 'Check this draft' }, { agent: state.controllers.get(caller.sessionId), callId: 'review' },
+    { to: 'Reviewer', goal: 'Check this draft', deliver_to: 'me' }, { agent: state.controllers.get(caller.sessionId), callId: 'review' },
   )
   const task = runtime.snapshot().tasks.find(item => item.origin === 'bot-handoff')
   const { sessionId, botId, id: taskId } = task

@@ -23,6 +23,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
+import { isDesktopMainProcessCommand } from './dev-launch-env.mjs';
 
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -238,7 +239,7 @@ export function verifyHealthProcessLiveness(manifest, opts = {}) {
     return { alive: false, reason: `Dev 进程 ${pid} 未运行（runtime-health.json 可能为残留状态）`, detail: { pid } };
   }
   if (!allowAnyProcess) {
-    if (!command.includes(devBundle) || command.includes(PROD_MAIN_BUNDLE) || command.includes('--type=')) {
+    if (!isDesktopMainProcessCommand(command, devBundle) || command.includes(PROD_MAIN_BUNDLE)) {
       return {
         alive: false,
         reason: `PID ${pid} 不是运行中的 OmniMux Dev 主进程`,

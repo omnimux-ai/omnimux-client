@@ -215,16 +215,56 @@ test('app-restart reports launch-unconfirmed when open succeeds but no pid appea
 test('inspectMainPids filters shell and helper processes that only mention the path', () => {
   const bundle = DESKTOP_APPS.dev.bundle;
   const run = (command, args) => {
-    if (command === 'pgrep') return { status: 0, stdout: '10\n11\n12\n' };
+    if (command === 'pgrep') return { status: 0, stdout: '10\n11\n12\n13\n14\n15\n' };
     if (command === 'ps') {
       if (args[1] === '10') return { status: 0, stdout: `${bundle}/Contents/MacOS/OmniMux\n` };
       if (args[1] === '11') return { status: 0, stdout: `bash -c open ${bundle}/Contents/MacOS/OmniMux\n` };
-      return { status: 0, stdout: `${bundle}/Contents/MacOS/OmniMux --type=renderer\n` };
+      if (args[1] === '12') return { status: 0, stdout: `${bundle}/Contents/MacOS/OmniMux --type=renderer\n` };
+      if (args[1] === '13') return { status: 0, stdout: `${bundle}/Contents/MacOS/OmniMux --expose-internals --max-http-header-size=65536 ${bundle}/Contents/Resources/app.asar/lib/host.js ${bundle}/Contents/Resources/app.asar /tmp/profile\n` };
+      if (args[1] === '14') return { status: 0, stdout: `${bundle}/Contents/MacOS/OmniMux --expose-internals ${bundle}/Contents/Resources/app.asar/lib/plugin-cli.js\n` };
+      return { status: 0, stdout: `${bundle}/Contents/MacOS/OmniMux ${bundle}/Contents/Resources/app.asar/lib/desktop-cli.js\n` };
     }
     return { status: 0, stdout: '' };
   };
   assert.deepEqual(inspectMainPids(run, bundle), { status: 'ok', pids: ['10'] });
   assert.deepEqual(listMainPids(run, bundle), ['10']);
+});
+
+test('app-restart does not report shared-instance when only GUI main and its host.js child exist', () => {
+  const bundle = DESKTOP_APPS.dev.bundle;
+  const calls = [];
+  let alive = true;
+  let launched = false;
+  const run = (command, args) => {
+    calls.push([command, ...args].join(' '));
+    if (command === 'pgrep') {
+      if (launched) return { status: 0, stdout: '500\n' };
+      return alive ? { status: 0, stdout: '100\n101\n' } : { status: 1, stdout: '' };
+    }
+    if (command === 'ps') {
+      if (args[1] === '100') return { status: 0, stdout: `${bundle}/Contents/MacOS/OmniMux\n` };
+      if (args[1] === '101') return { status: 0, stdout: `${bundle}/Contents/MacOS/OmniMux --expose-internals --max-http-header-size=65536 ${bundle}/Contents/Resources/app.asar/lib/host.js\n` };
+      if (args[1] === '500') return { status: 0, stdout: `${bundle}/Contents/MacOS/OmniMux\n` };
+      return { status: 1, stdout: '' };
+    }
+    if (command === 'osascript') {
+      alive = false;
+      return { status: 0, stdout: '' };
+    }
+    return { status: 0, stdout: '' };
+  };
+  const result = restartDesktopApp('dev', {
+    run,
+    sleep: () => {},
+    launch: () => { launched = true; return { status: 0 }; },
+    waitMs: 0,
+    launchWaitMs: 0,
+    devHome: UNLOCKED_DEV_HOME,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 'restarted');
+  assert.equal(result.pid, '500');
+  assert.ok(calls.some((call) => call.startsWith('osascript ')));
 });
 
 test('app-restart blocks dev target during an active upgrade lock without touching osascript or open', () => {

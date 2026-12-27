@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { MEMORY_LIMITS } from '../vendor/memory-entries.js'
 import { createChatIndexService } from './chat-index.js'
-import { createContextRuntime } from './context-runtime.js'
+import { createContextRuntime, splitRef } from './context-runtime.js'
 import { isGuardedDataDir, realBeyond } from './folders.js'
 import { mint } from './index-actions.js'
 import { installLocalAgents } from './local-agents/index.js'
@@ -22,12 +22,33 @@ export function createFormatWarn(ctx) {
 }
 
 /** Validate a partial memory preferences patch before writing state.prefs. */
-export function validateMemoryPrefsPatch(patch = {}) {
+export function validateMemoryPrefsPatch(patch = {}, { isLocalAgentRoute } = {}) {
   if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) {
     throw new BotError('invalid', 'Memory configuration must be an object.')
   }
   if (patch.autoRecall !== undefined && typeof patch.autoRecall !== 'boolean') {
     throw new BotError('invalid', 'autoRecall must be a boolean.')
+  }
+  let auxiliaryModel
+  if (patch.auxiliaryModel !== undefined) {
+    if (patch.auxiliaryModel !== null && typeof patch.auxiliaryModel !== 'string') {
+      throw new BotError('invalid', 'Choose a model API for auxiliary tasks.')
+    }
+    const raw = patch.auxiliaryModel === null ? '' : patch.auxiliaryModel.trim()
+    if (raw === '') {
+      auxiliaryModel = null
+    } else {
+      const parsed = splitRef(raw)
+      if (
+        !parsed?.provider
+        || !parsed?.model
+        || isLocalAgentRoute?.(parsed.provider) === true
+        || parsed.provider.startsWith('local-')
+      ) {
+        throw new BotError('invalid', 'Choose a model API for auxiliary tasks.')
+      }
+      auxiliaryModel = `${parsed.provider}/${parsed.model}`
+    }
   }
   let nextLimits
   if (patch.limits !== undefined) {
@@ -47,7 +68,11 @@ export function validateMemoryPrefsPatch(patch = {}) {
       nextLimits[key] = value
     }
   }
-  return { autoRecall: patch.autoRecall, nextLimits }
+  return {
+    autoRecall: patch.autoRecall,
+    ...(auxiliaryModel !== undefined ? { auxiliaryModel } : {}),
+    nextLimits,
+  }
 }
 
 /** Build the M4/M6 runtime bridge object backed lazily by host runtime state and services. */
@@ -81,14 +106,19 @@ export function createM4RuntimeBridge(ctx, {
       return result
     }),
     updateMemoryPrefs: async (patch = {}) => {
-      const { autoRecall, nextLimits } = validateMemoryPrefsPatch(patch)
+      const { autoRecall, auxiliaryModel, nextLimits } = validateMemoryPrefsPatch(patch, {
+        isLocalAgentRoute: m4Rt.isLocalAgentRoute,
+      })
       return serialize(async () => {
         const draft = structuredClone(getState())
-        draft.prefs = {
+        const nextPrefs = {
           ...(draft.prefs ?? {}),
           ...(autoRecall !== undefined ? { memoryAutoRecall: autoRecall } : {}),
           ...(nextLimits !== undefined ? { memoryLimits: { ...(draft.prefs?.memoryLimits ?? {}), ...nextLimits } } : {}),
         }
+        if (auxiliaryModel === null) delete nextPrefs.auxiliaryModel
+        else if (auxiliaryModel !== undefined) nextPrefs.auxiliaryModel = auxiliaryModel
+        draft.prefs = nextPrefs
         await commitDirect(draft)
       })
     },

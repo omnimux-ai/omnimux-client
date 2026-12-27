@@ -434,6 +434,61 @@ async function writeCheckpoint(input, agent, signal) {
   }
 }
 
+function stewardAllowsCrossProvider(rt, ctx, agent) {
+  const archivedPrivate = Array.isArray(rt.state?.privateArchives) ? rt.state.privateArchives : []
+  const isArchivedPrivateId = id => archivedPrivate.some(entry => entry?.id === id)
+  const isArchivedPrivateSession = sid => archivedPrivate.some(entry => (
+    entry?.id === sid || (Array.isArray(entry?.sessionIds) && entry.sessionIds.includes(sid))
+  ))
+  const isProvenNonPrivateBotId = (id) => {
+    if (typeof id !== 'string' || id === '') return false
+    if (isArchivedPrivateId(id)) return false
+    const bot = rt.botOf?.(id)
+    if (bot === undefined) return false
+    return bot.private !== true && rt.isPrivate?.(id) !== true
+  }
+  const isProvenNonPrivateRoom = (roomId) => {
+    if (typeof roomId !== 'string' || roomId === '') return false
+    const room = rt.roomOf?.(roomId)
+    if (room === undefined) return false
+    if (!Array.isArray(room.members) || room.members.length === 0) return false
+    if (!room.members.every(isProvenNonPrivateBotId)) return false
+    const isPrivateOrArchivedId = id => (
+      isArchivedPrivateId(id) || rt.isPrivate?.(id) === true || rt.botOf?.(id)?.private === true
+    )
+    if (Object.keys(room.sessions ?? {}).some(isPrivateOrArchivedId)) return false
+    if (Object.keys(room.segments ?? {}).some(isPrivateOrArchivedId)) return false
+    if (Array.isArray(room.log) && room.log.some(line => isPrivateOrArchivedId(line?.botId))) return false
+    return true
+  }
+  const seen = new Set()
+  let cur = agent?.id
+  while (typeof cur === 'string' && cur !== '' && !seen.has(cur) && seen.size < 16) {
+    seen.add(cur)
+    if (isArchivedPrivateSession(cur)) return false
+    const ownerInfo = locateSessionOwner(cur)
+    const botId = rt.selfOf?.(cur) ?? rt.taskOwners?.get?.(cur)?.botId ?? rt.pastOwners?.get?.(cur)?.botId ?? ownerInfo?.botId
+    const roomId = rt.groupOwners?.get?.(cur)?.roomId
+      ?? rt.taskOwners?.get?.(cur)?.roomId
+      ?? rt.pastOwners?.get?.(cur)?.roomId
+      ?? (rt.roomOf?.(cur) !== undefined ? cur : undefined)
+      ?? ownerInfo?.roomId
+    if (botId !== undefined) {
+      if (!isProvenNonPrivateBotId(botId)) return false
+      if (roomId !== undefined && !isProvenNonPrivateRoom(roomId)) return false
+      return true
+    }
+    if (roomId !== undefined) {
+      return isProvenNonPrivateRoom(roomId)
+    }
+    const nextParent = cur === agent?.id
+      ? agent?.session?.header?.parentSession
+      : ctx?.sessions?.get?.(cur)?.header?.parentSession
+    cur = typeof nextParent === 'string' && nextParent !== '' ? nextParent : undefined
+  }
+  return false
+}
+
 async function askSteward(agent, { midTurn = false } = {}) {
   const session = agent.session
   const isLocal = isLocalSession(session)
@@ -460,19 +515,38 @@ async function askSteward(agent, { midTurn = false } = {}) {
     return parseDecision(raw)
   }
 
-  const { effort, limit } = await resolveAuxPlan(cfg)
-  const baseMsgs = [{ role: 'user', content: [{ type: 'text', text: prompt }] }]
-  const messages = rt.tagUsage ? rt.tagUsage(baseMsgs, { sessionId: agent.id, kind: 'compaction' }) : baseMsgs
-  const res = await invokeBridgeAux(cfg, {
-    system: STEWARD_SYSTEM,
-    messages,
-    maxTokens: Math.min(STEWARD_TOKENS_CAP, limit),
-    effort,
-    sessionId: session.id,
-    purpose: 'compaction',
-    signal: AbortSignal.timeout(STEWARD_TIMEOUT_MS),
-  })
-  return parseDecision(res.text)
+  const askStewardOn = async (route, timeoutMs = STEWARD_TIMEOUT_MS) => {
+    const { effort, limit } = await resolveAuxPlan(route)
+    const baseMsgs = [{ role: 'user', content: [{ type: 'text', text: prompt }] }]
+    const messages = rt.tagUsage ? rt.tagUsage(baseMsgs, { sessionId: agent.id, kind: 'compaction' }) : baseMsgs
+    const res = await invokeBridgeAux(route, {
+      system: STEWARD_SYSTEM,
+      messages,
+      maxTokens: Math.min(STEWARD_TOKENS_CAP, limit),
+      effort,
+      sessionId: session.id,
+      purpose: 'compaction',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    return parseDecision(res.text)
+  }
+
+  const auxParsed = splitRef(rt.state?.prefs?.auxiliaryModel)
+  const auxAllowed = Boolean(auxParsed?.model)
+    && rt.isLocalAgentRoute?.(auxParsed.provider) !== true
+    && !auxParsed.provider.startsWith('local-')
+    && (auxParsed.provider === cfg.provider || stewardAllowsCrossProvider(rt, ctx, agent))
+  if (auxAllowed && (auxParsed.provider !== cfg.provider || auxParsed.model !== cfg.model)) {
+    const auxTimeoutMs = Math.min(STEWARD_TIMEOUT_MS, Math.max(5_000, Math.floor(STEWARD_TIMEOUT_MS / 2)))
+    try {
+      const decision = await askStewardOn(auxParsed, auxTimeoutMs)
+      if (decision !== undefined) return decision
+      rt.warn?.('omnimux-bots: steward on auxiliary model %s/%s returned unparseable reply, falling back to session model', auxParsed.provider, auxParsed.model)
+    } catch (error) {
+      rt.warn?.('omnimux-bots: steward on auxiliary model %s/%s failed, falling back to session model: %s', auxParsed.provider, auxParsed.model, error?.message ?? error)
+    }
+  }
+  return askStewardOn(cfg)
 }
 
 function detectActiveWork(agent) {
