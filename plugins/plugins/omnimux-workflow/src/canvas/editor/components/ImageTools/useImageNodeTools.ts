@@ -2,10 +2,12 @@ import { createElement, useCallback, useEffect, useMemo, useRef, useState } from
 import {
   Compass,
   Crop,
+  Eraser,
   Grid3x3,
   LayoutGrid,
   Maximize2,
   Orbit,
+  Paintbrush,
   PenLine,
   RefreshCw,
   RotateCw,
@@ -45,6 +47,8 @@ import {
 } from '../../../../shared/imageTools/presetWorkflows.ts';
 import { compositeAnnotationsToBlob, cropImageToBlob, rotateImage90Blob } from './imageCanvasProcessor.ts';
 import { runLocalDerivedImageTool, runLocalGridSplitTool, spawnCloudImageEditNode } from './derivedImageNodeRunner.ts';
+import { runGuidedCloudImageEdit } from './guideImageEditRunner.ts';
+import type { MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
 import {
   IMAGE_ANNOTATE_ORIGIN,
   IMAGE_CROP_ORIGIN,
@@ -108,6 +112,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   const reversingRef = useRef(false);
   const relightingRef = useRef(false);
   const emotioningRef = useRef(false);
+  const maskSubmittingRef = useRef(false);
 
   useEffect(() => {
     if (mode !== 'relight') relightingRef.current = false;
@@ -126,6 +131,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     } else if (mode === 'relight' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     } else if (mode === 'emotion' && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
+    } else if ((mode === 'erase' || mode === 'inpaint') && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     }
   }, [isGenerating, isOffline, mode, previewUrl]);
@@ -385,6 +392,51 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     },
     [canOperateImage, label, nodeId, previewUrl, t],
   );
+
+  const handleSubmitMask = useCallback(
+    (payload: MaskEditorSubmitPayload) => {
+      if (!canOperateImage || !previewUrl || maskSubmittingRef.current) return;
+      if (!workspaceId) {
+        toast.error(t('imgTool.error.noWorkspace'));
+        return;
+      }
+      maskSubmittingRef.current = true;
+      setMode('idle');
+      const isErase = payload.variant === 'erase';
+      const titleKey = isErase ? 'imgTool.mask.eraseTitle' : 'imgTool.mask.inpaintTitle';
+      const suffixKey = isErase ? 'imgTool.mask.eraseSuffix' : 'imgTool.mask.inpaintSuffix';
+      const resultLabel = label ? `${label} ${t(suffixKey)}` : t(titleKey);
+      const guideLabel = label ? `${label} ${t('imgTool.mask.guideSuffix')}` : t('imgTool.mask.guideSuffix');
+      void runGuidedCloudImageEdit({
+        sourceNodeId: nodeId,
+        workspaceId,
+        guideOrigin: isErase ? 'image_erase_guide' : 'image_inpaint_guide',
+        guideLabel,
+        guideFilename: `${payload.variant}_mask_${Date.now()}.png`,
+        guideBlob: payload.guideBlob,
+        guideWidth: payload.guideWidth,
+        guideHeight: payload.guideHeight,
+        resultOrigin: isErase ? 'image_erase' : 'image_inpaint',
+        resultLabel,
+        prompt: payload.prompt,
+        model: payload.model,
+        useDualRef: payload.useDualRef,
+        aspectRatio: payload.aspectRatio,
+        resolution: payload.resolution,
+        autoRun: true,
+        getCurrentWorkspaceId,
+        onError: (msg) => toast.error(msg || t('imgTool.mask.failed')),
+      }).finally(() => {
+        maskSubmittingRef.current = false;
+      });
+    },
+    [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId],
+  );
+
+  const handleMaskError = useCallback(
+    (message: string) => toast.error(message || t('imgTool.mask.failed')),
+    [t],
+  );
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {
       if (isGenerating) return null;
@@ -414,6 +466,32 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           onClick: (event) => {
             event.stopPropagation();
             setMode('relight');
+          },
+        };
+      }
+      if (id === 'erase') {
+        return {
+          key: 'image-erase',
+          label: t('imgTool.mask.eraseTitle'),
+          icon: Eraser,
+          section: 'primary',
+          title: t('imgTool.mask.eraseTitle'),
+          onClick: (event) => {
+            event.stopPropagation();
+            setMode('erase');
+          },
+        };
+      }
+      if (id === 'inpaint') {
+        return {
+          key: 'image-inpaint',
+          label: t('imgTool.mask.inpaintTitle'),
+          icon: Paintbrush,
+          section: 'primary',
+          title: t('imgTool.mask.inpaintTitle'),
+          onClick: (event) => {
+            event.stopPropagation();
+            setMode('inpaint');
           },
         };
       }
@@ -531,6 +609,22 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           label: t('imgTool.relight.title'),
           icon: Sun,
           onClick: () => setMode('relight'),
+        });
+      }
+      if (meta.id === 'erase') {
+        moreItems.push({
+          key: 'image-erase',
+          label: t('imgTool.mask.eraseTitle'),
+          icon: Eraser,
+          onClick: () => setMode('erase'),
+        });
+      }
+      if (meta.id === 'inpaint') {
+        moreItems.push({
+          key: 'image-inpaint',
+          label: t('imgTool.mask.inpaintTitle'),
+          icon: Paintbrush,
+          onClick: () => setMode('inpaint'),
         });
       }
       if (meta.id === 'grid_split') {
@@ -687,8 +781,10 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     onSubmitMultiAngle: handleSubmitMultiAngle,
     onSubmitRelight: handleSubmitRelight,
     onSubmitEmotion: handleSubmitEmotion,
+    onSubmitMask: handleSubmitMask,
+    onMaskError: handleMaskError,
     onClose: closeMode,
-  }), [closeMode, handleApplyCrop, handleSaveAnnotate, handleSubmitEmotion, handleSubmitMultiAngle, handleSubmitRelight, label, mode, pinnedIds, previewUrl, savePins]);
+  }), [closeMode, handleApplyCrop, handleMaskError, handleSaveAnnotate, handleSubmitEmotion, handleSubmitMask, handleSubmitMultiAngle, handleSubmitRelight, label, mode, pinnedIds, previewUrl, savePins]);
 
   return {
     mode,

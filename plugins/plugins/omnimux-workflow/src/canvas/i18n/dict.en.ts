@@ -1346,6 +1346,23 @@ const en: Record<DictKey, string> = {
   'imgTool.emotion.reset': 'Reset emotion',
   'imgTool.emotion.submit': 'Generate Emotion',
   'imgTool.emotion.failed': 'Failed to start emotion adjustment',
+  'imgTool.mask.eraseTitle': 'Erase',
+  'imgTool.mask.eraseSuffix': 'Erased',
+  'imgTool.mask.eraseSubmit': 'Erase Area',
+  'imgTool.mask.inpaintTitle': 'Inpaint',
+  'imgTool.mask.inpaintSuffix': 'Inpainted',
+  'imgTool.mask.inpaintSubmit': 'Generate Inpaint',
+  'imgTool.mask.guideSuffix': 'Mask Guide',
+  'imgTool.mask.brush': 'Brush',
+  'imgTool.mask.box': 'Box',
+  'imgTool.mask.eraser': 'Eraser',
+  'imgTool.mask.brushSize': 'Brush size',
+  'imgTool.mask.undo': 'Undo stroke',
+  'imgTool.mask.redo': 'Redo stroke',
+  'imgTool.mask.promptPlaceholder': 'Describe what to repaint inside the mask',
+  'imgTool.mask.aspectRatio': 'Aspect ratio',
+  'imgTool.mask.resolution': 'Resolution',
+  'imgTool.mask.failed': 'Failed to start mask edit',
 };
 
 export default en;

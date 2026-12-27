@@ -987,3 +987,39 @@
   height: 14px;
   background: var(--dsw-alias-state-done-primary, var(--wb-brand-indigo));
 }
+
+.wf-imgtool-mask-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.wf-imgtool-mask-canvas {
+  opacity: 0.52;
+}
+
+.wf-imgtool-mask-foot {
+  box-sizing: border-box;
+  max-width: min(760px, 100%);
+  justify-content: center;
+}
+
+.wf-imgtool-mask-prompt {
+  box-sizing: border-box;
+  flex: 1 1 220px;
+  min-width: 160px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
+  background: var(--dsw-alias-bg-module-platform, var(--wb-surface-raised));
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  font-size: 12px;
+  outline: none;
+}
+
+.wf-imgtool-mask-prompt:focus {
+  border-color: var(--dsw-alias-state-done-primary, var(--wb-brand-indigo));
+}

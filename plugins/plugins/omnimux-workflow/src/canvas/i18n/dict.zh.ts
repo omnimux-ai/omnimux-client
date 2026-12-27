@@ -1371,6 +1371,23 @@ const zh = {
   'imgTool.emotion.reset': '重置情绪',
   'imgTool.emotion.submit': '生成情绪效果',
   'imgTool.emotion.failed': '情绪调节启动失败，请重试',
+  'imgTool.mask.eraseTitle': '擦除',
+  'imgTool.mask.eraseSuffix': '擦除',
+  'imgTool.mask.eraseSubmit': '执行擦除',
+  'imgTool.mask.inpaintTitle': '重绘',
+  'imgTool.mask.inpaintSuffix': '重绘',
+  'imgTool.mask.inpaintSubmit': '生成重绘',
+  'imgTool.mask.guideSuffix': '蒙版引导',
+  'imgTool.mask.brush': '画笔',
+  'imgTool.mask.box': '框选',
+  'imgTool.mask.eraser': '橡皮擦',
+  'imgTool.mask.brushSize': '笔刷大小',
+  'imgTool.mask.undo': '撤销笔画',
+  'imgTool.mask.redo': '重做笔画',
+  'imgTool.mask.promptPlaceholder': '输入想在选区内重绘的内容',
+  'imgTool.mask.aspectRatio': '画面比例',
+  'imgTool.mask.resolution': '清晰度',
+  'imgTool.mask.failed': '蒙版编辑启动失败，请重试',
 } as const;
 
 export type DictKey = keyof typeof zh;
