@@ -564,6 +564,7 @@ export function createBotTasksService(ctx, {
     pendingNativeStop,
     stopTask,
     readTaskReportContent,
+    runningJobs,
   })
 
   function close() {

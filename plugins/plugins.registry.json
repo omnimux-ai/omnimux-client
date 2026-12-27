@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-25T12:46:33.185Z",
+  "updatedAt": "2026-12-27T09:38:13.374Z",
   "topology": {
     "tiers": [
       {
@@ -2539,7 +2539,8 @@
       },
       "skills": [
         "skills/workflow-video-deconstruct/SKILL.md",
-        "skills/workflow-director-analyze/SKILL.md"
+        "skills/workflow-director-analyze/SKILL.md",
+        "skills/workflow-image-reverse-prompt/SKILL.md"
       ],
       "dependencies": {
         "requiredPlugins": [
@@ -2554,6 +2555,11 @@
           "owner": "omnimux-workflow"
         },
         "workflow-director-analyze": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-workflow"
+        },
+        "workflow-image-reverse-prompt": {
           "origin": "first-party",
           "license": "SEE LICENSE IN LICENSE",
           "owner": "omnimux-workflow"

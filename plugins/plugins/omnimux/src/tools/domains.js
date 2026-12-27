@@ -334,6 +334,7 @@ const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
   'video-reverse-prompt': Object.freeze(['media_gen', 'inspiration']),
   'viral-slideshow-replicate': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'media_gen', 'publish_accounts']),
   'workflow-director-analyze': Object.freeze(['workflow', 'media_gen', 'assets']),
+  'workflow-image-reverse-prompt': Object.freeze(['workflow', 'media_gen', 'assets']),
   'workflow-video-deconstruct': Object.freeze(['workflow', 'media_gen', 'inspiration']),
 })
 
