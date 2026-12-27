@@ -251,3 +251,54 @@ test('continuation references expire, evict oldest inactive windows, and can be 
   cache.clear()
   assert.throws(() => cache.read(active, peer, 'marker', 'exclude'), { code: 'stale' })
 })
+
+test('search discards only unattributed inherited events, including shorter cuts and later rewinds', async () => {
+  const counts = new Map([['fork', 6], ['secondFork', 14], ['rewind', 12], ['shorter', 2], ['ordinaryRewind', 8]])
+  const ids = [...counts.keys()]
+  const parents = new Map([['rewind', 'fork'], ['shorter', 'rewind'], ['ordinaryRewind', 'project']])
+  const firstById = new Map([['fork', 6], ['secondFork', 14], ['rewind', 6]])
+  const released = []
+  const provider = services(ids, {
+    async searchSession({ sessionId, seq }) {
+      const first = firstById.get(sessionId)
+      assert.deepEqual(seq, { from: first })
+      return { sessionId, hasMore: false, items: [
+        hit(sessionId, { seq: first - 1, snippet: 'copy' }).match,
+        hit(sessionId, { seq: first, snippet: 'new' }).match,
+      ] }
+    },
+  })
+  provider.sessionQuery.listSessions = async () => [
+    record('project'),
+    ...ids.map(id => ({ header: { id, cwd: '/project', isSeeded: true,
+      ...(parents.get(id) ? { origin: 'rewind', parentSession: parents.get(id) } : {}) } })),
+  ]
+  provider.sessionQuery.observeSession = async (id, options) => {
+    assert.equal(options.signal, signal)
+    assert.equal(options.projectionMode, 'none')
+    const observation = new DisposableStack()
+    observation.defer(() => released.push(id))
+    return Object.assign(observation, { header: { id }, inheritedEventCount: counts.get(id) })
+  }
+  const { items } = await search(provider)
+  assert.deepEqual(items, [
+    { sessionId: 'fork', snippet: 'new' },
+    { sessionId: 'secondFork', snippet: 'new' },
+    { sessionId: 'rewind', snippet: 'new' },
+    result('shorter'), result('ordinaryRewind'),
+  ])
+  assert.deepEqual(released.sort(), ['fork', 'rewind', 'secondFork', 'shorter'])
+})
+
+test('does not expose fork history if the inherited cut cannot be verified', async () => {
+  const provider = services(['fork'])
+  provider.sessionQuery.listSessions = async () => [{ header: { ...record('fork').header, isSeeded: true } }]
+  let released = 0
+  provider.sessionQuery.observeSession = async id => {
+    const observation = new DisposableStack()
+    observation.defer(() => { released++ })
+    return Object.assign(observation, { header: { id }, inheritedEventCount: -1 })
+  }
+  await assert.rejects(search(provider), { code: 'unavailable' })
+  assert.equal(released, 1)
+})

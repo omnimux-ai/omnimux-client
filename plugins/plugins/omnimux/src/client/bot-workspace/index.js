@@ -64,7 +64,10 @@ function createWorkspaceRegion(NativeWorkspaceBrowser, readProjectsTitle, readSp
     const owned = useProjectOwnership(value => value)
     // An empty list can mean Bots is still loading. Only the Host can decide
     // which excerpts are visible. Rebinding cancels the previous search.
-    const search = useMemo(createProjectSearch, [owned, searchSessions])
+    // WorkspaceBrowser keeps previous pages on rebind. Keep their short
+    // references for the lifetime of this browser, never across mounts.
+    const searchProjects = useMemo(createProjectSearch, [])
+    const search = useMemo(() => searchProjects.bind(null), [owned, searchSessions, searchProjects])
     const renderBrowserSlot = useCallback((name, owner, options) => {
       const alias = ALIAS_BY_NAME.get(name)
       if (alias === undefined) throw new Error(`omnimux: unsupported workspace browser child ${name}`)

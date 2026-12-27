@@ -219,7 +219,7 @@ Gitleaks 8.30.1 对实际 Alpha.2 会话和模型补丁均未报告误报。换�
 
 - 输入范围：普通项目、已归档来源、回溯、私密助手、多级派生、历史分支、子代理、旁支、缺失或循环的父会话及查询期间改变的归属。
 - 依据：官方 [项目搜索入口](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/api/session-controller/src/list.ts#L170-L179) 只搜索普通会话和回溯会话。[会话头](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/core/session/src/types.ts#L114-L135) 记录回溯来源和部分历史分支的父会话。
-- 性质：排名和分页前排除助手及其派生内容。返回摘要前复核归属。保留来源可核实的普通项目回溯，不改动会话、索引或权限。
+- 性质：排名和分页前排除助手及其能追溯来源的派生会话。返回摘要前复核归属。保留来源可核实的普通项目回溯，不改动会话、索引或权限。
 - 属性用例：`plugins/plugins/omnimux/src/host/bot-http.test.js`
 - 相关验证：`plugins/plugins/omnimux/src/host/bot-project-search.test.js`
 - 撤回后失败：旧查询未传官方来源条件，25 个子会话占满首屏并返回摘要。排名时原会话转为助手所有，回溯摘要仍可返回。三项断言失败。
@@ -232,3 +232,21 @@ Gitleaks 8.30.1 对实际 Alpha.2 会话和模型补丁均未报告误报。换�
 - 属性用例：`plugins/plugins/omnimux/src/client/bot-workspace/index.test.js`
 - 撤回后失败：列表挂载前返回了助手摘要。只改查询入口时，空列表从错误恢复到就绪没有触发重新查询。
 - 恢复后通过：已启用助手时一律通过宿主核对正文，服务不可用时不回退，归属变化或服务恢复时重新查询。卸载助手后保留原生浏览器。侧栏、路由和项目搜索共 33 项通过。
+
+### 翻页期间恢复助手服务
+
+- 输入范围：桌面浏览器已加载 720 个结果，助手列表从不可用恢复到空列表，随后会话归属改变。另核对正文服务暂不可用和明确禁止访问的响应。
+- 性质：同一浏览器重新查询时保留当前页的短引用，引用只用于排除已显示的结果。每次查询仍由宿主检查归属。服务暂不可用时使用原生仅搜索标题等信息的状态，访问被拒时不重试。
+- 属性用例：`plugins/plugins/omnimux/src/client/bot-workspace/index.test.js`
+- 相关验证：`plugins/plugins/omnimux/src/host/bot-http.test.js`
+- 撤回后失败：重新绑定时丢失当前页引用，请求重新携带超过 32 KiB 的会话编号。服务暂不可用时抛错，未返回原生不可用状态。两项断言失败。
+- 恢复后通过：挂载后的组件连续请求 11 次，每次小于 256 字节。恢复前后延续同一页引用，区分服务暂不可用和拒绝访问。宿主端上限不变。
+
+### 普通分支复制的历史消息
+
+- 依据：官方[普通分支命令](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/api/session-controller/src/commands.ts#L235-L259)复制历史后省略来源。[会话观察](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/session-query/session-query/src/observation.ts#L18-L23)给出复制的事件数。
+- 输入范围：助手和普通项目的无来源分支、再次分支、可核实的回溯、提前截断的回溯、复制和新消息同时命中、无法核实的复制范围。
+- 性质：按授权仅排除来源无法核实的复制消息。官方索引对会话排序后，按每个候选的复制范围核对消息。用同一会话中新写的匹配消息替代旧摘要，不让被排除的摘要占据结果名额。明确的回溯只继承实际复制到的排除范围。查询结束释放观察记录，不改动会话或索引。
+- 属性用例：`plugins/plugins/omnimux/src/host/bot-project-search.test.js`
+- 撤回后失败：返回复制消息，且无法核实范围时仍返回结果。官方分支命令、JSONL、SQLite 和 HTTP 联测复现助手正文出现在分支、再次分支和从分支回溯的三条摘要中。
+- 恢复后通过：相同查询中助手旧消息零命中。普通项目在原会话和明确回溯中可搜到旧消息，在未记录来源的分支中搜不到旧消息。两类分支的新消息均可查。复制范围无效时拒绝结果。

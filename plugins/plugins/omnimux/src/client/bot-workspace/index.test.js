@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createElement } from 'react'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { JSDOM } from 'jsdom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { BOT_TREE_SLOT, registerBotWorkspace } from './index.js'
 import { loadSlotLedgerFixture } from '../../../tests/fixtures/slot-ledger.mjs'
@@ -321,10 +323,76 @@ test('checks Project excerpts through the owner route even before Bot ownership 
   removeTree()
   render()
   transport.mock.mockImplementationOnce(async () => new Response(null, { status: 503 }))
+  assert.deepEqual(await Array.fromAsync(browserProps.searchSessions(searchRequest, controller.signal)), [
+    { ...complete, available: false },
+  ])
+  transport.mock.mockImplementationOnce(async () => new Response(null, { status: 403 }))
   await assert.rejects(checkExcerpts(), /Project content search failed/)
   await checkExcerpts()
   dispose()
   assert.equal(managedEntry(slots).inject().searchSessions, nativeSearch)
+})
+
+test('a mounted Projects search retains its page reference across Bot service recovery and ownership changes', async t => {
+  const dom = new JSDOM('<div id="root"></div>')
+  assert.equal('window' in globalThis || 'document' in globalThis || 'IS_REACT_ACT_ENVIRONMENT' in globalThis, false)
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+  const root = createRoot(document.getElementById('root'))
+  const { ctx, slots, bots, renderShell, nativeStore } = fixture()
+  renderShell()
+  let search
+  slots.register({
+    name: SLOT, module: '@deepseek-ai/dsh-client-ui-workspace', children: NATIVE_CHILDREN,
+    store: nativeStore, locale: 'workspace', inject: () => ({}),
+  }, props => { search = props.searchSessions; return null })
+  const dispose = registerBotWorkspace(ctx)
+  t.after(async () => {
+    await act(async () => root.unmount())
+    dispose()
+    dom.window.close()
+    delete globalThis.window
+    delete globalThis.document
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT
+  })
+  const entry = managedEntry(slots)
+  const { projectOwnership } = entry.inject().hooks
+  const render = () => act(async () => root.render(createElement(entry.component, {
+    wide: false, renderSlot: () => null, t: key => key,
+    useBotTreeAvailable: selector => selector(false),
+    useProjectOwnership: selector => selector(projectOwnership.getSnapshot()),
+  })))
+  const seen = Array.from({ length: 720 }, (_, i) => `session-00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
+  const request = { query: 'marker', expanded: true, continuation: true, seen }
+  assert.ok(Buffer.byteLength(JSON.stringify(request)) > 32768)
+  const signal = new AbortController().signal
+  let offset = 0
+  const transport = t.mock.method(globalThis, 'fetch', async (_, options) => {
+    assert.ok(Buffer.byteLength(options.body) < 256)
+    const { request } = JSON.parse(options.body)
+    if (offset > 0) assert.equal(request.cursor, String(offset))
+    const items = seen.slice(offset, offset + (offset ? 100 : 20)).map(sessionId => ({ sessionId }))
+    offset += items.length
+    return Response.json({ ok: true, result: {
+      items, available: true, complete: true, hasMore: items.length > 0, cursor: String(offset),
+    } })
+  })
+  await render()
+  await Array.fromAsync(search({ query: request.query }, signal))
+  while (offset < seen.length) {
+    await Array.fromAsync(search({ ...request, seen: seen.slice(0, offset) }, signal))
+  }
+  for (const snapshot of [
+    { phase: 'error', ownedSessionIds: [] },
+    { phase: 'ready', ownedSessionIds: [] },
+    { phase: 'ready', ownedSessionIds: ['bot-new'] },
+  ]) {
+    const before = search
+    bots.set(snapshot)
+    await render()
+    assert.notEqual(search, before)
+    await Array.fromAsync(search(request, signal))
+  }
+  assert.equal(transport.mock.callCount(), 11)
 })
 
 test('unknown pin and unsupported child topology leave the native browser elected', async () => {

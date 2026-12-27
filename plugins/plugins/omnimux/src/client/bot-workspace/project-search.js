@@ -22,6 +22,11 @@ export function createProjectSearch() {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'searchProjects', request: transport }),
     })
+    signal.throwIfAborted()
+    if (response.status === 503) {
+      yield { type: 'done', hasMore: false, available: false, complete: true }
+      return
+    }
     if (!response.ok) throw new Error('Project content search failed.')
     const { ok, result } = await response.json()
     signal.throwIfAborted()

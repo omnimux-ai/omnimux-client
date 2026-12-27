@@ -103,19 +103,58 @@ async function isCurrent(sessionQuery, sessionId, match, signal, budget) {
   }
 }
 
-async function currentMatch(hit, { sessionQuery, sessionSearch, query, limit, signal, budget }) {
+// Only called for lineages admitted by projectVisibility. An ordinary fork
+// records the size of its copied prefix but not its source. A rewind can
+// shorten that prefix, never extend it to cover the fork's own messages.
+function projectMessageStart(headers, sessionQuery, signal, budget) {
+  const starts = new Map()
+  return async id => {
+    const path = []
+    let current = id
+    while (!starts.has(current)) {
+      const header = headers.get(current)
+      path.push(header)
+      if (header.parentSession === undefined) break
+      current = header.parentSession
+    }
+    let start = starts.get(current) ?? 0
+    for (const header of path.reverse()) {
+      if (start > 0 || (header.parentSession === undefined && header.isSeeded)) {
+        charge(budget, signal)
+        const observation = await sessionQuery.observeSession(header.id, { signal, projectionMode: 'none' })
+        try {
+          signal.throwIfAborted()
+          const count = observation.inheritedEventCount
+          if (observation.header.id !== header.id || !Number.isSafeInteger(count) || count < 0) {
+            throw searchError('unavailable', 'Cannot verify the inherited Project message range.')
+          }
+          start = header.parentSession === undefined ? count : Math.min(start, count)
+        } finally {
+          observation[Symbol.dispose]()
+        }
+      }
+      starts.set(header.id, start)
+    }
+    return start
+  }
+}
+
+async function currentMatch(hit, { sessionQuery, sessionSearch, query, limit, signal, budget, messageStart }) {
   const { sessionId, match } = hit
-  if (await isCurrent(sessionQuery, sessionId, match, signal, budget)) return match
+  const from = await messageStart(sessionId)
+  if (match.seq >= from && await isCurrent(sessionQuery, sessionId, match, signal, budget)) return match
   // The strongest indexed event may no longer be on the current surface.
   // A different matching event in the same session can still be eligible.
   charge(budget, signal)
-  const result = await sessionSearch.searchSession({ sessionId, query, fields: FIELDS, limit }, { signal })
+  const result = await sessionSearch.searchSession({
+    sessionId, query, fields: FIELDS, limit, ...(from > 0 ? { seq: { from } } : {}),
+  }, { signal })
   signal.throwIfAborted()
   if (result.sessionId !== sessionId || result.items.length > limit) {
     throw new Error('DSH returned an invalid Project event search result.')
   }
   for (const item of result.items) {
-    if (item.seq === match.seq && item.field === match.field) continue
+    if (item.seq < from || (item.seq === match.seq && item.field === match.field)) continue
     if (await isCurrent(sessionQuery, sessionId, item, signal, budget)) return item
   }
   if (result.hasMore) throw searchError('unavailable', 'Could not verify every matching Project event within the search limit.')
@@ -229,8 +268,10 @@ export async function searchProjectSessions(request, { getSearchServices, readOw
     .map(({ header }) => header.id)
 
   const windowSize = expanded ? EXPANDED_RESULT_LIMIT : RESULT_LIMIT
+  const budget = { remaining: QUERY_WORK_LIMIT }
   const result = await collectMatches(projects, windowSize, continuation, {
-    sessionQuery, sessionSearch, query, limit: capabilities.maxLimit, signal, budget: { remaining: QUERY_WORK_LIMIT },
+    sessionQuery, sessionSearch, query, limit: capabilities.maxLimit, signal, budget,
+    messageStart: projectMessageStart(headers, sessionQuery, signal, budget),
   })
   signal.throwIfAborted()
   const stillVisible = projectVisibility(headers, readOwnedSessionIds())
