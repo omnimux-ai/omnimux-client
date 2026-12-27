@@ -2,7 +2,7 @@ name: Quality Gate & Auto QA
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'release/v*']
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   # 不再监听 push main：Merge Queue 合入的正是 merge_group 已校验的同一棵树，
   # 重跑只会抢 runner、被后续合并 cancel（Issue #3845）。

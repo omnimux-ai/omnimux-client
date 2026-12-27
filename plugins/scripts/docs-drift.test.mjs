@@ -105,7 +105,7 @@ test('drift verification feeds the required job from PR and merge-group comparis
   const workflow = parse(readRepoFile(`${REPO_ROOT}/..`, '.github/workflows/quality-gate.yml'))
   const job = workflow.jobs.gates
   assert.deepEqual(workflow.on.merge_group.types, ['checks_requested'])
-  assert.deepEqual(workflow.on.pull_request.branches, ['main'])
+  assert.deepEqual(workflow.on.pull_request.branches, ['main', 'release/v*'])
   assert.match(job.env.QA_BASE, /github\.event\.pull_request\.base\.sha \|\| github\.event\.merge_group\.base_sha/)
   assert.equal(job.env.QA_HEAD, '${{ github.sha }}')
   const driftStep = job.steps.find(step => step.name === 'Documentation drift and review gates')
