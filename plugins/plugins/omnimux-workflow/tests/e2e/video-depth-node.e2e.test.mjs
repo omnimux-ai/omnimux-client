@@ -24,6 +24,8 @@ const pluginRoot = join(here, '../..');
 const read = (rel) => readFileSync(join(pluginRoot, rel), 'utf8');
 
 const materialNodeSrc = read('src/canvas/editor/components/MaterialNode/index.tsx');
+const videoToolsRegistrySrc = read('src/shared/videoTools/registry.ts');
+const videoToolsHookSrc = read('src/canvas/editor/hooks/useVideoNodeTools.tsx');
 const apiClientSrc = read('src/canvas/bridge/apiClient.ts');
 const sharedApiSrc = read('src/shared/api.ts');
 const routeSrc = read('src/workflow/routes/videoDepthRoutes.ts');
@@ -33,8 +35,10 @@ const zhDict = read('src/canvas/i18n/dict.zh.ts');
 const enDict = read('src/canvas/i18n/dict.en.ts');
 
 test('E2E 接线：视频节点胶囊 → 深度视频请求 → 路由 → video_depth 能力', () => {
-  assert.match(materialNodeSrc, /key: 'depth-video'/, '视频节点动作栏必须挂载 depth-video 胶囊');
-  assert.match(materialNodeSrc, /t\('pill\.depthVideo'\)/, '胶囊文案必须走 i18n pill.depthVideo');
+  assert.match(videoToolsRegistrySrc, /id: 'depth-video'/, '视频工具注册表必须声明 depth-video 胶囊');
+  assert.match(videoToolsRegistrySrc, /labelKey: 'pill\.depthVideo'/, '胶囊文案必须走 i18n pill.depthVideo');
+  assert.match(materialNodeSrc, /useVideoNodeTools\(/, 'MaterialNode 必须通过 useVideoNodeTools 挂载视频胶囊');
+  assert.match(videoToolsHookSrc, /case 'depth-video':[\s\S]{0,80}onDepthVideo/, 'useVideoNodeTools 必须把 depth-video 派发到 onDepthVideo');
   assert.match(materialNodeSrc, /handleDepthVideo/, '必须存在点击处理函数');
   assert.match(materialNodeSrc, /planVideoDepthProvisioning/, '点击必须先预建下游节点');
   assert.match(materialNodeSrc, /convertVideoToDepth/, '必须调用深度视频 API');

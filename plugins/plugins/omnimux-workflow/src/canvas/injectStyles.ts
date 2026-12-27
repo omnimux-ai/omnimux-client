@@ -13,6 +13,7 @@ import componentsCss from './theme/components.css';
 import tableNodeCss from './theme/table-node.css';
 import directorCss from './theme/director.css';
 import comfyPageCss from './theme/comfyPage.css';
+import videoToolsCss from './theme/videoTools.css';
 import textStageCss from './components/text-stage/text-stage.css';
 import promptTokenEditorCss from './editor/components/PromptTokenEditor/promptTokenEditor.css';
 import imageToolsCss from './theme/image-tools.css';
@@ -24,6 +25,7 @@ const STYLESHEETS: Array<{ id: string; css: string }> = [
   { id: 'omnimux-workflow-table-node', css: tableNodeCss },
   { id: 'omnimux-workflow-director-node', css: directorCss },
   { id: 'omnimux-workflow-comfy-page-node', css: comfyPageCss },
+  { id: 'omnimux-workflow-video-tools', css: videoToolsCss },
   { id: 'omnimux-workflow-text-stage', css: textStageCss },
   { id: 'omnimux-workflow-prompt-token-editor', css: promptTokenEditorCss },
   { id: 'omnimux-workflow-image-tools', css: imageToolsCss },

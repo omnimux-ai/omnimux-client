@@ -1144,6 +1144,22 @@ const zh = {
   'imgTool.rotate.title': '旋转 90°',
   'imgTool.rotate.suffix': '旋转',
   'imgTool.rotate.failed': '图片旋转失败，请重试',
+  // 视频节点工具栏通用（videoTools.*）
+  'videoTools.common.close': '关闭',
+  'videoTools.common.cancel': '取消',
+  'videoTools.preview.title': '视频预览',
+  'videoTools.customize.entry': '自定义工具栏',
+  'videoTools.customize.title': '自定义视频工具栏',
+  'videoTools.customize.desc': '最多选择 5 个高频工具固定在顶部操作栏，其余自动收纳至更多菜单',
+  'videoTools.customize.pinnedLabel': '已固定工具',
+  'videoTools.customize.availableLabel': '可添加工具',
+  'videoTools.customize.emptySlot': '空槽位',
+  'videoTools.customize.allPinned': '当前全部工具已固定在顶部栏',
+  'videoTools.customize.moveUp': '上移',
+  'videoTools.customize.moveDown': '下移',
+  'videoTools.customize.remove': '移除',
+  'videoTools.customize.reset': '恢复默认',
+  'videoTools.customize.save': '保存',
 } as const;
 
 export type DictKey = keyof typeof zh;

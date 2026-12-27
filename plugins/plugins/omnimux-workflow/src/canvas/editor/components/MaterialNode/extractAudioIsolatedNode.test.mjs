@@ -43,13 +43,20 @@ test('MaterialNode 提取音频先建节点契约：调用 planAudioExtractProvi
 });
 
 test('MaterialNode 工具栏提取音频按钮纯触发契约：不禁用、不切换进行中提示', () => {
-  const extractAudioAction = sliceActionBlock(nodeSrc, 'extract-audio');
-  assert.match(extractAudioAction, /section:\s*'primary'/);
-  assert.match(extractAudioAction, /icon:\s*Music/);
-  assert.match(extractAudioAction, /label:\s*t\('pill\.extractAudio'\)/);
-  assert.match(extractAudioAction, /title:\s*t\('pill\.extractAudio'\)/);
-  assert.doesNotMatch(extractAudioAction, /disabled:/);
-  assert.doesNotMatch(extractAudioAction, /isExtractingAudio/);
+  const registrySrc = readFileSync(join(here, '../../../../shared/videoTools/registry.ts'), 'utf8');
+  const hookSrc = readFileSync(join(here, '../../hooks/useVideoNodeTools.tsx'), 'utf8');
+  const extractAudioEntry = registrySrc.slice(
+    registrySrc.indexOf("id: 'extract-audio'"),
+    registrySrc.indexOf('},', registrySrc.indexOf("id: 'extract-audio'")) + 2,
+  );
+  assert.match(extractAudioEntry, /labelKey:\s*'pill\.extractAudio'/);
+  assert.match(extractAudioEntry, /iconKey:\s*'Music'/);
+  assert.match(nodeSrc, /useVideoNodeTools\(/);
+  assert.match(hookSrc, /section:\s*'primary'/);
+  assert.match(hookSrc, /label:\s*t\(def\.labelKey\)/);
+  assert.match(hookSrc, /title:\s*t\(def\.labelKey\)/);
+  assert.doesNotMatch(hookSrc, /\bdisabled\s*:/);
+  assert.doesNotMatch(hookSrc, /isExtractingAudio/);
 });
 
 test('MaterialNode 音频节点独立重试闭环契约：在音频节点内部触发 handleRetryAudioExtract', () => {
