@@ -96,6 +96,14 @@ export const TOOLBAR_DERIVED_ACTION_REGISTRY: readonly ToolbarDerivedActionSpec[
     buttonShowsTaskStatus: false,
     sourceNodeMutation: 'none',
   },
+  {
+    id: 'remove-subtitle',
+    origin: 'video_remove_subtitle',
+    executionMode: 'immediate',
+    spawnPolicy: 'always-create',
+    buttonShowsTaskStatus: false,
+    sourceNodeMutation: 'none',
+  },
 ] as const;
 
 export interface DerivedSlotGraphNode {
