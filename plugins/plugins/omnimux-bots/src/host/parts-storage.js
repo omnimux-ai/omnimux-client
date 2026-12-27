@@ -170,7 +170,7 @@ async function* partLines(sessionId, signal, { group = false, pages, read, throu
   for await (const ev of rt.eventsBackwards(sessionId, signal, pages, scanState)) {
     if (maxSeq !== undefined && Number.isInteger(ev?.seq) && ev.seq > maxSeq) continue
     // The next older input owns the buffered answers. Inspect it before any answer can leave the scan.
-    if (ev.type === 'user/message') onSource?.(ev.data?.source)
+    if (ev.type === 'user/message' && ev.data?.source?.kind !== 'runtime-context') onSource?.(ev.data?.source)
     const entry = historyEntry(ev, group)
     if (!entry) continue
     if (entry.answer) {

@@ -463,12 +463,18 @@ function stewardAllowsCrossProvider(rt, ctx, agent, sources) {
       }
       for (const source of sources) {
         if (source?.kind !== BOTS_SOURCE_KIND) return false
+        // Notes preserve only the recipient, and a batch exposes only its last sender.
+        if (!['request', 'task', 'room', 'reply', 'answer', 'ask_back'].includes(source.role)) return false
+        if (source.coordDeliveredSeqs !== undefined
+          && (!Array.isArray(source.coordDeliveredSeqs) || source.coordDeliveredSeqs.length !== 1)) return false
         const work = publicWork(source.coordWorkId)
         if (!work || work.sessionId !== agent.id || work.botId !== owner.botId
           || (work.roomId ?? undefined) !== owner.roomId) return false
         if (source.senderSessionId !== undefined && !isProvenNonPrivateBotId(source.senderSessionId)) return false
-        if (source.role === 'reply' && !publicWork(source.replyTo)) return false
-        if (source.role === 'ask_back' && !publicWork(source.askWork)) return false
+        if (source.role === 'reply' || source.role === 'ask_back') {
+          const child = publicWork(source.role === 'reply' ? source.replyTo : source.askWork)
+          if (child?.parentWorkId !== work.workId) return false
+        }
       }
     } catch (error) {
       rt.warn?.('omnimux-bots: could not verify delegation history for auxiliary model selection', error)

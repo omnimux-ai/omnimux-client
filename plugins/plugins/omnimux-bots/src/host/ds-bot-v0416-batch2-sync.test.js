@@ -505,7 +505,9 @@ async function probeStewardHistory(t, {
     rooms.set('test-room', { id: 'test-room', members, sessions: { recipient: sid }, segments: {}, log: [] })
   }
 
-  if (history !== 'user' && history !== 'missing-work' && history !== 'unknown-origin') {
+  if (history === 'note') {
+    workDb.ensureForegroundWork({ workId, botId: recipient.id, sessionId: sid })
+  } else if (history !== 'user' && history !== 'missing-work' && history !== 'unknown-origin') {
     const privateWork = history === 'private-delegation' || history === 'private-upstream-delegation'
     workDb.createWork({
       workId,
@@ -532,17 +534,25 @@ async function probeStewardHistory(t, {
   const config = { provider: 'session-test', model: 'original' }
   const requestText = 'Synthetic request for a report'
   const replyText = 'Synthetic reply with the report'
-  const userSource = history === 'user' ? { kind: 'user' } : {
+  const userSource = history === 'user' ? { kind: 'user' } : history === 'note' ? {
+    kind: BOTS_SOURCE_KIND, form: 'relay', role: 'note', silent: true, coordWorkId: workId, coordNoteSeq: 1,
+    senderSessionId: sender.id,
+  } : {
     kind: BOTS_SOURCE_KIND,
     form: 'relay',
     role: room === undefined ? 'request' : 'room',
     exchangeId: 'recorded-exchange',
     ...(room === undefined ? { senderSessionId: sender.id } : { roomId: 'test-room', botId: recipient.id }),
     ...(history === 'unknown-origin' ? {} : { coordWorkId: workId }),
+    ...(history === 'batch' ? { coordDeliveredSeqs: [1, 2] } : {}),
   }
   session.append('turn/start', { turn: 1 })
   session.append('user/message', {
     id: 'recorded-input', role: 'user', source: userSource, content: [{ type: 'text', text: requestText }],
+  }, { surfaceOp: 'append' })
+  session.append('user/message', {
+    id: 'working-context', role: 'user', source: { kind: 'runtime-context' },
+    content: [{ type: 'text', text: 'Synthetic working directory' }],
   }, { surfaceOp: 'append' })
   session.append('step/start', { turn: 1, step: 1 })
   session.append('request/header', { reason: 'initial', header: { config } })
@@ -598,6 +608,7 @@ async function probeStewardHistory(t, {
     assert.equal(sessionId, sid)
     const prompt = messages.map(message => textOf(message.content)).join('\n')
     assert.ok(prompt.includes(requestText) && prompt.includes(replyText), 'Both closed-turn messages reach the selected model')
+    assert.equal(prompt.includes('Synthetic working directory'), false)
     return `${provider}/${model}`
   })
   return { calls, decision }
@@ -608,6 +619,14 @@ test('steward stays on the session model after a private delegation ends in a re
     calls: ['session-test/original'], decision: 'switch',
   })
 })
+
+for (const history of ['note', 'batch']) {
+  test(`a recipient work cannot prove the origin of a relay ${history}`, async t => {
+    assert.deepEqual(await probeStewardHistory(t, { history }), {
+      calls: ['session-test/original'], decision: 'switch',
+    }, history)
+  })
+}
 
 test('steward stays on the session model when a regular sender passes on privacy-scoped work', async t => {
   assert.deepEqual(await probeStewardHistory(t, { history: 'private-upstream-delegation' }), {
