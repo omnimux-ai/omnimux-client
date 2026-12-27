@@ -57,6 +57,19 @@ export function RuntimeEnvTab({
   const [bulkProxyError, setBulkProxyError] = useState('')
   const [proxyFieldErrors, setProxyFieldErrors] = useState({})
   const [proxyResults, setProxyResults] = useState({})
+  const [allowLocalSniff, setAllowLocalSniff] = useState(false)
+  const [sniffHint, setSniffHint] = useState('')
+  const [sniffIsError, setSniffIsError] = useState(false)
+  const [configProfileTarget, setConfigProfileTarget] = useState(null)
+  const [personas, setPersonas] = useState([])
+  const [cfgPersonaId, setCfgPersonaId] = useState('')
+  const [cfgMemoryGb, setCfgMemoryGb] = useState('')
+  const [cfgCores, setCfgCores] = useState('')
+  const [cfgCanvas, setCfgCanvas] = useState('')
+  const [cfgScreenMode, setCfgScreenMode] = useState('real')
+  const [cfgUiLocale, setCfgUiLocale] = useState('')
+  const [previewResult, setPreviewResult] = useState(null)
+  const [previewError, setPreviewError] = useState('')
   const [teamUrl, setTeamUrl] = useState(overview?.team?.configuredServerUrl || '')
   const [teamEmail, setTeamEmail] = useState('')
   const [teamPassword, setTeamPassword] = useState('')
@@ -73,6 +86,7 @@ export function RuntimeEnvTab({
       setAddProfileOpen(false)
       setProxyModalOpen(false)
       setBulkProxyOpen(false)
+      setConfigProfileTarget(null)
       setEditingProxy(null)
       setClearCacheOpen(false)
       setDeleteProxyTarget(null)
@@ -231,6 +245,9 @@ export function RuntimeEnvTab({
     setProxySmartInput('')
     setProxySmartError('')
     setProxyFieldErrors({})
+    setAllowLocalSniff(false)
+    setSniffHint('')
+    setSniffIsError(false)
     setProxyModalOpen(true)
   }
 
@@ -327,7 +344,133 @@ export function RuntimeEnvTab({
     setProxyUser(String(px?.username || ''))
     setProxyPass('')
     setProxyFieldErrors({})
+    setAllowLocalSniff(false)
+    setSniffHint('')
+    setSniffIsError(false)
     setProxyModalOpen(true)
+  }
+
+  const normalizedProxyHost = proxyHost.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  const isLoopbackProxyHost =
+    normalizedProxyHost === '127.0.0.1' ||
+    normalizedProxyHost === 'localhost' ||
+    normalizedProxyHost === '::1'
+
+  const handleSniffProxy = async () => {
+    const trimmedHost = proxyHost.trim()
+    const portNum = Number(proxyPort.trim())
+    if (!trimmedHost || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      setSniffHint(t('proxyPortInvalid'))
+      setSniffIsError(true)
+      return
+    }
+    if (isLoopbackProxyHost && !allowLocalSniff) {
+      setSniffHint(t('proxySniffLoopbackBlocked'))
+      setSniffIsError(true)
+      return
+    }
+    setBusyKey('sniff_proxy')
+    setSniffHint('')
+    setSniffIsError(false)
+    try {
+      const res = await api.sniffProxy({
+        host: trimmedHost,
+        port: portNum,
+        ...(isLoopbackProxyHost && allowLocalSniff ? { allowLocalLoopback: true } : {}),
+      })
+      if (res?.kind === 'http' || res?.kind === 'socks5') {
+        setProxyKind(res.kind)
+        setSniffHint('')
+        setSniffIsError(false)
+      } else {
+        setSniffHint(t('proxySniffUnknown'))
+        setSniffIsError(true)
+      }
+    } catch (err) {
+      setSniffHint(err instanceof Error ? err.message : t('errorOperation'))
+      setSniffIsError(true)
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const buildOverridesPayload = () => {
+    const next = {}
+    if (cfgMemoryGb) next.memory_gb = Number(cfgMemoryGb)
+    if (cfgCores) next.cores = Number(cfgCores)
+    if (cfgCanvas === 'real' || cfgCanvas === 'noise') next.canvas = cfgCanvas
+    if (cfgScreenMode === '1920x1080') next.screen = { width: 1920, height: 1080, device_pixel_ratio: 2 }
+    if (cfgUiLocale.trim()) next.ui_locale = cfgUiLocale.trim()
+    return next
+  }
+
+  const openProfileConfigModal = async (prof) => {
+    const target = prof || { id: '', name: '' }
+    setConfigProfileTarget(target)
+    setCfgPersonaId(target.persona_id || target.persona || '')
+    const ov = target.overrides && typeof target.overrides === 'object' ? target.overrides : {}
+    setCfgMemoryGb(ov.memory_gb ? String(ov.memory_gb) : '')
+    setCfgCores(ov.cores ? String(ov.cores) : '')
+    setCfgCanvas(ov.canvas === 'real' || ov.canvas === 'noise' ? ov.canvas : '')
+    setCfgScreenMode(ov.screen ? '1920x1080' : 'real')
+    setCfgUiLocale(typeof ov.ui_locale === 'string' ? ov.ui_locale : '')
+    setPreviewResult(null)
+    setPreviewError('')
+    try {
+      const res = await api.listPersonas()
+      const list = Array.isArray(res?.personas) ? res.personas : []
+      setPersonas(list)
+      if (!target.persona_id && !target.persona && list[0]?.id) {
+        setCfgPersonaId(list[0].id)
+      }
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : t('errorOperation'))
+    }
+  }
+
+  const handleSuggestPersona = async () => {
+    setBusyKey('suggest_persona')
+    setPreviewError('')
+    try {
+      const res = await api.suggestPersona()
+      const suggestedId = res?.suggestion?.personaId
+      if (suggestedId) setCfgPersonaId(suggestedId)
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : t('errorOperation'))
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleRunPreview = async () => {
+    setBusyKey('preview_profile')
+    setPreviewError('')
+    try {
+      const res = await api.previewProfile({
+        ...(configProfileTarget?.id ? { profileId: configProfileTarget.id } : {}),
+        ...(cfgPersonaId ? { persona_id: cfgPersonaId } : {}),
+        overrides: buildOverridesPayload(),
+        isNew: !configProfileTarget?.id,
+      })
+      setPreviewResult(res)
+    } catch (err) {
+      setPreviewResult(null)
+      setPreviewError(err instanceof Error ? err.message : t('errorOperation'))
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleSaveProfileConfig = async () => {
+    if (!configProfileTarget?.id) return
+    const ok = await runAction('save_profile_cfg', () =>
+      api.upsertProfile({
+        id: configProfileTarget.id,
+        ...(cfgPersonaId ? { persona_id: cfgPersonaId } : {}),
+        overrides: buildOverridesPayload(),
+      }),
+    )
+    if (ok) setConfigProfileTarget(null)
   }
 
   const handleSaveProxy = async () => {
@@ -387,6 +530,7 @@ export function RuntimeEnvTab({
     if (ok) {
       setProxyModalOpen(false)
       setBulkProxyOpen(false)
+      setConfigProfileTarget(null)
       setEditingProxy(null)
     }
   }
@@ -402,10 +546,11 @@ export function RuntimeEnvTab({
       const ip = result.ip || result.exit_ip || raw?.ip || raw?.exitIp || null
       const ipPurity = raw?.ipPurity || result.ipPurity || null
       const exitIpUsage = raw?.exitIpUsage || null
+      const suggestedKind = raw?.suggestedKind || result.suggested_kind || null
       const reason = ok ? null : String(result.error || result.message || raw?.error || raw?.message || t('errorOperation'))
       setProxyResults((prev) => ({
         ...prev,
-        [px.id]: { ok, ms, ip, ipPurity, exitIpUsage, reason },
+        [px.id]: { ok, ms, ip, ipPurity, exitIpUsage, suggestedKind, reason },
       }))
       if (!ok) {
         notify(t('proxyProbeFail').replace('{reason}', reason), true)
@@ -705,6 +850,11 @@ export function RuntimeEnvTab({
                           </Badge>
                         )
                       )}
+                      {probe?.suggestedKind && probe.suggestedKind !== String(px.kind || 'http').toLowerCase() && (
+                        <Badge variant="warning" data-proxy-suggested-kind={px.id}>
+                          {t('proxySuggestedKindBadge').replace('{kind}', String(probe.suggestedKind).toUpperCase())}
+                        </Badge>
+                      )}
                     </div>
                     <div className="omnimux-social-subline omnimux-social-mono">
                       {`${px.kind || 'http'}://${px.host}:${px.port}${px.last_country ? ` (${px.last_country} ${px.last_ip || ''})` : ''}`}
@@ -751,18 +901,28 @@ export function RuntimeEnvTab({
                     <span className="omnimux-social-muted-tag omnimux-social-mono">{prof.id}</span>
                   )}
                 </div>
-                <Button
-                  variant={prof.running ? 'outline' : 'secondary'}
-                  size="xs"
-                  loading={busyKey === `prof_${prof.id}`}
-                  onClick={() =>
-                    runAction(`prof_${prof.id}`, () =>
-                      prof.running ? api.stopProfile(prof.id) : api.launchProfile(prof.id),
-                    )
-                  }
-                >
-                  {prof.running ? t('stopBrowser') : t('openBrowser')}
-                </Button>
+                <div className="omnimux-social-row">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    data-profile-configure-btn={prof.id}
+                    onClick={() => void openProfileConfigModal(prof)}
+                  >
+                    {t('profileConfigureBtn')}
+                  </Button>
+                  <Button
+                    variant={prof.running ? 'outline' : 'secondary'}
+                    size="xs"
+                    loading={busyKey === `prof_${prof.id}`}
+                    onClick={() =>
+                      runAction(`prof_${prof.id}`, () =>
+                        prof.running ? api.stopProfile(prof.id) : api.launchProfile(prof.id),
+                      )
+                    }
+                  >
+                    {prof.running ? t('stopBrowser') : t('openBrowser')}
+                  </Button>
+                </div>
               </div>
             ))}
           </div>
@@ -1074,6 +1234,249 @@ export function RuntimeEnvTab({
             onChange={(e) => setProxyPass(e.target.value)}
             aria-label={t('proxyPassLabel')}
           />
+          {isLoopbackProxyHost && (
+            <label className="omnimux-social-check-inline" data-proxy-loopback-optin="true">
+              <input
+                type="checkbox"
+                checked={allowLocalSniff}
+                onChange={(e) => {
+                  setAllowLocalSniff(e.target.checked)
+                  if (sniffHint) setSniffHint('')
+                }}
+              />
+              <span>{t('proxySniffLoopbackLabel')}</span>
+            </label>
+          )}
+          <div className="omnimux-social-row">
+            <Button
+              variant="secondary"
+              size="sm"
+              data-proxy-sniff-btn="true"
+              disabled={!sidecar.running}
+              loading={busyKey === 'sniff_proxy'}
+              onClick={() => void handleSniffProxy()}
+            >
+              {t('proxySniffBtn')}
+            </Button>
+            {sniffHint && (
+              <span className={sniffIsError ? 'omnimux-social-field-error' : 'omnimux-social-subline'} role={sniffIsError ? 'alert' : undefined}>
+                {sniffHint}
+              </span>
+            )}
+          </div>
+        </div>
+      </ModalDialog>
+
+      <ModalDialog
+        open={Boolean(configProfileTarget)}
+        onClose={() => {
+          if (busyKey !== 'save_profile_cfg' && busyKey !== 'preview_profile') {
+            setConfigProfileTarget(null)
+          }
+        }}
+        title={t('profileConfigTitle')}
+        footer={
+          <div className="omnimux-social-row">
+            <Button
+              variant="secondary"
+              disabled={busyKey === 'save_profile_cfg'}
+              onClick={() => setConfigProfileTarget(null)}
+            >
+              {t('cancel')}
+            </Button>
+            {configProfileTarget?.id && (
+              <Button
+                variant="primary"
+                disabled={!sidecar.running}
+                loading={busyKey === 'save_profile_cfg'}
+                onClick={() => void handleSaveProfileConfig()}
+              >
+                {t('profileSaveConfigBtn')}
+              </Button>
+            )}
+          </div>
+        }
+      >
+        <div className="omnimux-social-preview-grid" data-profile-preview-modal="true">
+          <div className="omnimux-social-kv-list">
+            <div className="omnimux-social-field-group">
+              <div className="omnimux-social-field-head">
+                <label className="omnimux-social-field-label" htmlFor={`${baseId}-cfg-persona`}>
+                  {t('profilePersonaLabel')}
+                </label>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  data-profile-suggest-btn="true"
+                  loading={busyKey === 'suggest_persona'}
+                  onClick={() => void handleSuggestPersona()}
+                >
+                  {t('profileSuggestPersonaBtn')}
+                </Button>
+              </div>
+              <DropdownSelect
+                id={`${baseId}-cfg-persona`}
+                value={cfgPersonaId}
+                options={personas.map((p) => ({
+                  value: p.id,
+                  label: `${p.id}${p.os ? ` (${p.os})` : ''}`,
+                }))}
+                onChange={setCfgPersonaId}
+                aria-label={t('profilePersonaLabel')}
+              />
+            </div>
+            <div className="omnimux-social-field-group">
+              <label className="omnimux-social-field-label" htmlFor={`${baseId}-cfg-mem`}>
+                {t('profileOverrideMemoryLabel')}
+              </label>
+              <DropdownSelect
+                id={`${baseId}-cfg-mem`}
+                value={cfgMemoryGb}
+                options={[
+                  { value: '', label: t('profileOverrideDefault') },
+                  { value: '4', label: '4 GB' },
+                  { value: '8', label: '8 GB' },
+                  { value: '16', label: '16 GB' },
+                ]}
+                onChange={setCfgMemoryGb}
+                aria-label={t('profileOverrideMemoryLabel')}
+              />
+            </div>
+            <div className="omnimux-social-field-group">
+              <label className="omnimux-social-field-label" htmlFor={`${baseId}-cfg-cores`}>
+                {t('profileOverrideCoresLabel')}
+              </label>
+              <DropdownSelect
+                id={`${baseId}-cfg-cores`}
+                value={cfgCores}
+                options={[
+                  { value: '', label: t('profileOverrideDefault') },
+                  { value: '4', label: '4' },
+                  { value: '8', label: '8' },
+                  { value: '12', label: '12' },
+                ]}
+                onChange={setCfgCores}
+                aria-label={t('profileOverrideCoresLabel')}
+              />
+            </div>
+            <div className="omnimux-social-field-group">
+              <label className="omnimux-social-field-label" htmlFor={`${baseId}-cfg-canvas`}>
+                {t('profileOverrideCanvasLabel')}
+              </label>
+              <DropdownSelect
+                id={`${baseId}-cfg-canvas`}
+                value={cfgCanvas}
+                options={[
+                  { value: '', label: t('profileOverrideDefault') },
+                  { value: 'real', label: t('profileOverrideCanvasReal') },
+                  { value: 'noise', label: t('profileOverrideCanvasNoise') },
+                ]}
+                onChange={setCfgCanvas}
+                aria-label={t('profileOverrideCanvasLabel')}
+              />
+            </div>
+            <div className="omnimux-social-field-group">
+              <label className="omnimux-social-field-label" htmlFor={`${baseId}-cfg-screen`}>
+                {t('profileOverrideScreenLabel')}
+              </label>
+              <DropdownSelect
+                id={`${baseId}-cfg-screen`}
+                value={cfgScreenMode}
+                options={[
+                  { value: 'real', label: t('profileOverrideScreenReal') },
+                  { value: '1920x1080', label: t('profileOverrideScreen1080') },
+                ]}
+                onChange={setCfgScreenMode}
+                aria-label={t('profileOverrideScreenLabel')}
+              />
+            </div>
+            <InputField
+              id={`${baseId}-cfg-locale`}
+              label={t('profileOverrideLocaleLabel')}
+              value={cfgUiLocale}
+              placeholder={t('profileOverrideLocalePlaceholder')}
+              onChange={(e) => setCfgUiLocale(e.target.value)}
+              aria-label={t('profileOverrideLocaleLabel')}
+            />
+            <div className="omnimux-social-row">
+              <Button
+                variant="primary"
+                size="sm"
+                data-profile-preview-run-btn="true"
+                disabled={!sidecar.running}
+                loading={busyKey === 'preview_profile'}
+                onClick={() => void handleRunPreview()}
+              >
+                {t('profilePreviewRunBtn')}
+              </Button>
+              <span className="omnimux-social-subline">{t('profilePreviewHint')}</span>
+            </div>
+            {previewError && (
+              <div className="omnimux-social-field-error" role="alert">{previewError}</div>
+            )}
+          </div>
+
+          <div className="omnimux-social-preview-panel">
+            {previewResult ? (
+              <>
+                <div className="omnimux-social-row">
+                  {Array.isArray(previewResult.warnings) && previewResult.warnings.length > 0 ? (
+                    previewResult.warnings.map((w) => (
+                      <Badge
+                        key={w.id}
+                        variant={w.level === 'high' ? 'error' : w.level === 'warn' ? 'warning' : 'info'}
+                      >
+                        {w.message}
+                      </Badge>
+                    ))
+                  ) : (
+                    <Badge variant="success">{t('profilePreviewSafe')}</Badge>
+                  )}
+                </div>
+                {Array.isArray(previewResult.preview?.problems) && previewResult.preview.problems.length > 0 && (
+                  <div className="omnimux-social-field-error" role="alert">
+                    {previewResult.preview.problems.join('; ')}
+                  </div>
+                )}
+                <div className="omnimux-social-kv-list">
+                  <div className="omnimux-social-kv">
+                    <span className="omnimux-social-kv-k">{t('profilePreviewPlatform')}</span>
+                    <span className="omnimux-social-kv-v omnimux-social-mono">{previewResult.preview?.platform || '—'}</span>
+                  </div>
+                  <div className="omnimux-social-kv">
+                    <span className="omnimux-social-kv-k">{t('profilePreviewGpu')}</span>
+                    <span className="omnimux-social-kv-v omnimux-social-mono">{previewResult.preview?.gpu_renderer || '—'}</span>
+                  </div>
+                  <div className="omnimux-social-kv">
+                    <span className="omnimux-social-kv-k">{t('profilePreviewScreen')}</span>
+                    <span className="omnimux-social-kv-v omnimux-social-mono">{previewResult.preview?.screen || t('profileOverrideScreenReal')}</span>
+                  </div>
+                  <div className="omnimux-social-kv">
+                    <span className="omnimux-social-kv-k">{t('profilePreviewHw')}</span>
+                    <span className="omnimux-social-kv-v omnimux-social-mono">
+                      {`${previewResult.preview?.device_memory ?? '—'} GB / ${previewResult.preview?.hardware_concurrency ?? '—'}`}
+                    </span>
+                  </div>
+                  <div className="omnimux-social-kv">
+                    <span className="omnimux-social-kv-k">{t('profilePreviewTimezone')}</span>
+                    <span className="omnimux-social-kv-v omnimux-social-mono">{previewResult.preview?.timezone || '—'}</span>
+                  </div>
+                  <div className="omnimux-social-kv">
+                    <span className="omnimux-social-kv-k">{t('profilePreviewLanguages')}</span>
+                    <span className="omnimux-social-kv-v omnimux-social-mono">
+                      {Array.isArray(previewResult.preview?.languages) ? previewResult.preview.languages.join(', ') : '—'}
+                    </span>
+                  </div>
+                  <div className="omnimux-social-kv">
+                    <span className="omnimux-social-kv-k">{t('profilePreviewWebrtc')}</span>
+                    <span className="omnimux-social-kv-v omnimux-social-mono">{previewResult.preview?.webrtc || '—'}</span>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="omnimux-social-subline">{t('profilePreviewEmpty')}</div>
+            )}
+          </div>
         </div>
       </ModalDialog>
 

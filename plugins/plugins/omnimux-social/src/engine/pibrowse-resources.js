@@ -2,7 +2,7 @@ import { SocialError } from '../errors.js'
 import { validateUserPath } from '../paths.js'
 import { redactAny, redactProfile, redactProxy } from '../redact.js'
 import { asArray, normalizeProfilePayload, normalizeProxyPayload } from './pibrowse-payloads.js'
-import { assertSafeProxyActionUrlResolved } from './proxy-url-guard.js'
+import { assertSafeProxyActionUrlResolved, assertSafeProxySniffTarget } from './proxy-url-guard.js'
 
 /**
  * Create proxy, blocklist, extension, and mirror resource methods
@@ -130,6 +130,17 @@ export function createPiBrowseResources({
       return { ok: true, action, proxyId, result: redactAny(res) }
     }
     throw new SocialError('invalid-input', `Unknown proxy check action "${action}"`)
+  }
+
+  async function sniffProxy({ host, port, allowLocalLoopback = false } = {}) {
+    const target = await assertSafeProxySniffTarget({ host, port, allowLocalLoopback, lookup })
+    const res = await callIpc(
+      'proxies.sniff',
+      { host: target.host, port: target.port },
+      { timeoutMs: 10_000 },
+    )
+    const kind = res?.kind === 'http' || res?.kind === 'socks5' ? res.kind : null
+    return { ok: true, host: target.host, port: target.port, kind, localLoopback: target.localLoopback }
   }
 
   async function listBlocklists() {
@@ -302,6 +313,7 @@ export function createPiBrowseResources({
     importProxies,
     deleteProxy,
     checkProxy,
+    sniffProxy,
     listBlocklists,
     getBlocklist,
     saveBlocklist,

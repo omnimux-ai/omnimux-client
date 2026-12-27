@@ -5638,6 +5638,47 @@ button.omnimux-social-evidence-thumb-btn {
 .omnimux-social-risk-alert-card[data-has-high="true"] {
   border-color: var(--dsw-alias-state-error-primary, var(--dsw-alias-border-l1));
 }
+.omnimux-social-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.omnimux-social-preview-panel {
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.omnimux-social-field-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.omnimux-social-check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+.omnimux-social-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+@media (max-width: 720px) {
+  .omnimux-social-preview-grid {
+    grid-template-columns: 1fr;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .omnimux-social-stage *,
   .omnimux-social-stage *::before,

@@ -136,6 +136,20 @@ export function createPreflightInjectStage({
       return { passed: false, record: res.record, account, profile, exitKey }
     }
 
+    const activeFarm = ctxData.activeFarmByProfileId?.get(profile.id) || null
+    const coldStartOverridden = caller === 'ui' && record?.overrideColdStartLock === true
+    if (activeFarm && !coldStartOverridden) {
+      const farmLabel = activeFarm.name || activeFarm.farmId || 'warmup'
+      const res = await recordsStore.updateTask(recordId, task.id, {
+        status: 'failed',
+        reasonCode: 'cold_start_farm_lock',
+        exitKey,
+        message: `Profile is locked by active warmup farm "${farmLabel}"; pause the farm or explicitly override from the UI.`,
+      })
+      runtime.emitProgress({ record: res.record, task, status: 'failed', phase: 'preflight', detail: res.task?.message || '' })
+      return { passed: false, record: res.record, account, profile, exitKey }
+    }
+
     const riskGate = await riskController.checkPreflight({ account, exitKey })
     if (!riskGate.allowed) {
       const res = await recordsStore.updateTask(recordId, task.id, {
