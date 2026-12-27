@@ -41,7 +41,7 @@ const DEFAULT_TABLE_NODE_HEIGHT = 280;
 /**
  * 视频工具栏派生表格节点的 origin（内容拆解 / 分镜表）。
  *
- * 这两类节点由视频节点工具栏点击后立即预建并隔离执行：生成中/失败态落在
+ * 这三类节点由视频节点工具栏点击后立即预建并隔离执行：生成中/失败态落在
  * 本节点，源视频节点保持可用。普通表格节点没有 origin，不进入状态机。
  */
 const DERIVED_TABLE_ORIGINS = new Set(['video_deconstruct', 'video_storyboard', VIDEO_FRAME_BREAKDOWN_ORIGIN]);

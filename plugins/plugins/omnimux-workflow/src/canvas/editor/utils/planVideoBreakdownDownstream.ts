@@ -100,7 +100,12 @@ export function planVideoBreakdownProvisioning(
         return { mode: 'noop', targetNodeId: existingNode.id, addNodes: [], addEdges: [], nodePatches: [] };
       }
       const sourceExists = Boolean(input.videoNodeId)
-        && input.currentNodes.some((node) => node.id === input.videoNodeId);
+        && input.videoNodeId !== existingNode.id
+        && input.currentNodes.some((node) => node.id === input.videoNodeId && node.type !== 'table');
+      const safeSourceVideoNodeId =
+        input.videoNodeId && input.videoNodeId !== existingNode.id
+          ? input.videoNodeId
+          : undefined;
       return {
         mode: 'update',
         targetNodeId: existingNode.id,
@@ -122,7 +127,7 @@ export function planVideoBreakdownProvisioning(
               executionProgress: undefined,
               executionProgressMessage: runningMessage,
               origin: VIDEO_FRAME_BREAKDOWN_ORIGIN,
-              sourceVideoNodeId: input.videoNodeId,
+              ...(safeSourceVideoNodeId ? { sourceVideoNodeId: safeSourceVideoNodeId } : {}),
               breakdownDimensions: dims,
               ...(input.sourceVideoPath ? { sourceVideoPath: input.sourceVideoPath } : {}),
             },

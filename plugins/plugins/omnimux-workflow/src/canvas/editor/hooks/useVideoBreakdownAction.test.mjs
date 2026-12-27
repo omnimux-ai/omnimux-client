@@ -9,7 +9,10 @@ import {
   VIDEO_FRAME_BREAKDOWN_ORIGIN,
   planVideoBreakdownProvisioning,
 } from '../utils/planVideoBreakdownDownstream.ts';
-import { executeVideoBreakdownTask } from '../utils/videoBreakdownRunner.ts';
+import {
+  executeVideoBreakdownTask,
+  resolveBreakdownRetryContext,
+} from '../utils/videoBreakdownRunner.ts';
 
 test('executeVideoBreakdownTask settles cleanly when source video node is deleted mid-flight', async () => {
   clearDerivedTaskActivity();
@@ -131,4 +134,33 @@ test('executeVideoBreakdownTask aborts on workspace switch and rejects cleanly o
     onError: (msg) => errors.push(msg),
   }), false);
   assert.deepEqual(errors, ['拉片失败']);
+});
+
+test('resolveBreakdownRetryContext fails closed on null live workspace and prevents self-loop sourceVideoNodeId', () => {
+  assert.equal(
+    resolveBreakdownRetryContext({
+      nodeId: 'tbl_1',
+      nodeData: { __workspaceId: 'ws_stale', sourceVideoNodeId: 'v1' },
+      edges: [],
+      fallbackWorkspaceId: 'ws_fallback',
+      getCanvasWorkspaceId: () => null,
+    }),
+    null,
+  );
+
+  const selfRef = resolveBreakdownRetryContext({
+    nodeId: 'tbl_1',
+    nodeData: { sourceVideoNodeId: 'tbl_1' },
+    edges: [{ source: 'tbl_1', target: 'tbl_1' }],
+    getCanvasWorkspaceId: () => 'ws_live',
+  });
+  assert.deepEqual(selfRef, { workspaceId: 'ws_live', sourceVideoNodeId: '' });
+
+  const recovered = resolveBreakdownRetryContext({
+    nodeId: 'tbl_1',
+    nodeData: {},
+    edges: [{ source: 'vid_src', target: 'tbl_1' }],
+    getCanvasWorkspaceId: () => 'ws_live',
+  });
+  assert.deepEqual(recovered, { workspaceId: 'ws_live', sourceVideoNodeId: 'vid_src' });
 });

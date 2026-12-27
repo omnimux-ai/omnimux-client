@@ -94,4 +94,17 @@ test('planVideoBreakdownProvisioning retry guards deleted source, respects noop,
 
   const fail = planVideoBreakdownSettlement({ targetNodeId: 'tbl_1', error: '失败' });
   assert.equal(fail.nodePatches[0].data.status, 'failed');
+
+  const selfRetry = planVideoBreakdownProvisioning({
+    videoNodeId: 'tbl_1',
+    videoPosition: { x: 0, y: 0 },
+    videoNodeWidth: 350,
+    dimensions: ['shots'],
+    existingNodeId: 'tbl_1',
+    currentNodes: [old],
+    currentEdges: [],
+    isNodeActive: () => false,
+  });
+  assert.equal(selfRetry.addEdges.length, 0);
+  assert.equal(selfRetry.nodePatches[0].data.sourceVideoNodeId, undefined);
 });

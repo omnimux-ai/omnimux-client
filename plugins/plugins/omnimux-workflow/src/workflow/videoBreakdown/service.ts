@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, stat, unlink } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { mkdir, rm, rmdir, stat, unlink } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
 import type { PersistProjectMediaFn } from '../ingest/persistProjectMedia.ts';
 import { localFileMediaUrl } from '../../shared/localMedia.ts';
@@ -13,7 +13,7 @@ import {
   newColumnId,
   newRowId,
 } from '../../shared/types/htable.ts';
-import { resolveTableAbsPath, resolveTableRelativePath } from '../storage/tablePath.ts';
+import { TablePathError, resolveTableAbsPath, resolveTableRelativePath } from '../storage/tablePath.ts';
 import { TableStorageService } from '../storage/TableStorageService.ts';
 import { mutateWorkspaceGraph } from '../graph/GraphMutator.ts';
 import { createWorkflowLogger } from '../execution/logger.ts';
@@ -32,6 +32,7 @@ import type { HeadlessSkillSeam } from '../videoAnalysisSchema.ts';
 import { parseTimeRangeSeconds } from '../videoStoryboard/service.ts';
 import {
   computeAsyncVideoFingerprint,
+  isPublicRemoteVideoUrl,
   resolveContainedVideoRef,
 } from '../videoReversePrompt/service.ts';
 import {
@@ -180,7 +181,7 @@ export function createVideoBreakdownService(deps: VideoBreakdownServiceDeps) {
       if (!resolved) {
         throw new VideoBreakdownError('video-not-found', '未找到指定视频文件', 404);
       }
-      if (/^https?:\/\//i.test(resolved) && isSingleLabelHost(resolved)) {
+      if (/^https?:\/\//i.test(resolved) && (!isPublicRemoteVideoUrl(resolved) || isSingleLabelHost(resolved))) {
         throw new VideoBreakdownError('path-denied', '不支持内网或回环地址视频链接', 400);
       }
       absVideoPath = resolved;
@@ -223,17 +224,28 @@ export function createVideoBreakdownService(deps: VideoBreakdownServiceDeps) {
       ? existingTableId.trim()
       : (targetNodeId || `tbl_${randomUUID().slice(0, 8)}`);
 
-    const tablePath = resolveTableRelativePath(tableId);
-    const tableAbsPath = resolveTableAbsPath(deps.store, workspaceId, tableId);
+    let tablePath: string;
+    let tableAbsPath: string;
+    try {
+      tablePath = resolveTableRelativePath(tableId);
+      tableAbsPath = resolveTableAbsPath(deps.store, workspaceId, tableId);
+    } catch (err) {
+      if (err instanceof TablePathError && err.code === 'invalid-id') {
+        throw new VideoBreakdownError('invalid-request', '目标表格标识无效', 400);
+      }
+      throw err;
+    }
     const title = input.title || '逐帧拉片';
 
-    const framesDir = deps.mediaDir
+    const runId = randomUUID().slice(0, 8);
+    const tableFramesDir = deps.mediaDir
       ? join(deps.mediaDir, 'breakdown', tableId)
       : join(deps.store.workspacesDir, workspaceId, '.omnimux', 'media', 'breakdown', tableId);
-    const getMediaUrl = (filename: string) =>
+    const framesDir = join(tableFramesDir, runId);
+    const getMediaUrl = (relPath: string) =>
       deps.mediaDir
-        ? `/omnimux-workflow/media/breakdown/${tableId}/${filename}`
-        : localFileMediaUrl(join(framesDir, filename));
+        ? `/omnimux-workflow/media/breakdown/${tableId}/${runId}/${relPath}`
+        : localFileMediaUrl(join(framesDir, relPath));
 
     let createdStagingDir = false;
     let savedTable = false;
@@ -269,16 +281,19 @@ export function createVideoBreakdownService(deps: VideoBreakdownServiceDeps) {
               if (!f || typeof f.path !== 'string') continue;
               let safePath: string;
               try {
-                safePath = await resolveSafeProjectPath(f.path, framesDir, signal);
+                safePath = await resolveSafeProjectPath(f.path, framesDir, signal, { rejectSymlinks: true });
               } catch {
                 continue;
               }
+              const relFromFrames = relative(framesDir, safePath).split(sep).join('/');
+              if (!relFromFrames || relFromFrames.startsWith('..') || relFromFrames.includes('/../')) {
+                continue;
+              }
               if ((await fileSizeIfExists(safePath)) > 500) {
-                const fname = basename(safePath);
                 detectedFrames.push({
                   path: safePath,
-                  filename: fname,
-                  url: getMediaUrl(fname),
+                  filename: relFromFrames,
+                  url: getMediaUrl(relFromFrames),
                   timeSeconds: typeof f.meta?.timeSeconds === 'number' ? f.meta.timeSeconds : 0,
                 });
               }
@@ -390,6 +405,7 @@ export function createVideoBreakdownService(deps: VideoBreakdownServiceDeps) {
         throw new VideoBreakdownError(failure.code, failure.message, 502);
       }
 
+      signal?.throwIfAborted();
       if (!(await verifyFingerprint())) {
         throw new VideoBreakdownError('stale-input', '视频内容在拉片过程中发生变化，请重试', 409);
       }
@@ -502,15 +518,15 @@ export function createVideoBreakdownService(deps: VideoBreakdownServiceDeps) {
         sourceVideoNodeId: input.nodeId,
       };
 
+      signal?.throwIfAborted();
       try {
         await TableStorageService.saveTable(tableAbsPath, doc);
         savedTable = true;
       } catch (saveErr) {
-        throw new VideoBreakdownError(
-          'table-save-failed',
-          `拉片表格保存失败: ${saveErr instanceof Error ? saveErr.message : String(saveErr)}`,
-          500,
-        );
+        logger.error('breakdown table save failed', {
+          error: saveErr instanceof Error ? saveErr.message : String(saveErr),
+        });
+        throw new VideoBreakdownError('table-save-failed', '拉片表格保存失败，请稍后重试', 500);
       }
 
       const previewRows = shots.slice(0, 3).map((shot) => {
@@ -518,18 +534,46 @@ export function createVideoBreakdownService(deps: VideoBreakdownServiceDeps) {
         return summary ? `镜头 ${shot.shotNo}：${summary}` : `镜头 ${shot.shotNo}`;
       });
 
+      signal?.throwIfAborted();
       let workspaceSnapshot: CanvasWorkspaceSnapshot | undefined;
       try {
         const latestSnapshot = deps.store.get(workspaceId);
         const latestNodes = (latestSnapshot.nodes || []) as CanvasNode[];
         const latestEdges = (latestSnapshot.edges || []) as SerializedCanvasEdge[];
-        const videoNode = latestNodes.find((n) => n.id === input.nodeId);
-        const canConnectEdge = Boolean(videoNode);
         const targetMatch = latestNodes.find((node) => {
           if (node.type !== 'table') return false;
           const d = node.data as Record<string, unknown> | undefined;
           return node.id === tableId || d?.tableId === tableId || (targetNodeId ? node.id === targetNodeId : false);
         });
+
+        // Never resurrect a client-supplied targetNodeId that was deleted mid-flight.
+        if (!targetMatch && targetNodeId) {
+          return {
+            tableId,
+            tablePath,
+            title,
+            columnCount: doc.columns.length,
+            rowCount: doc.rows.length,
+            previewRows,
+            shotCount: shots.length,
+            dimensions: input.dimensions,
+            ...(audioSummary?.hasAudio !== undefined ? { hasAudio: audioSummary.hasAudio } : {}),
+            model: usedModel,
+          };
+        }
+
+        const targetId = targetMatch?.id ?? tableId;
+        const videoNode = latestNodes.find(
+          (n) => n.id === input.nodeId && n.type !== 'table' && n.id !== targetId,
+        );
+        const canConnectEdge = Boolean(videoNode && videoNode.id !== targetId);
+        const existingSourceId =
+          typeof (targetMatch?.data as Record<string, unknown> | undefined)?.sourceVideoNodeId === 'string'
+            ? String((targetMatch?.data as Record<string, unknown>).sourceVideoNodeId).trim()
+            : '';
+        const safeSourceId = canConnectEdge
+          ? input.nodeId
+          : (existingSourceId && existingSourceId !== targetId ? existingSourceId : undefined);
 
         const nodeData: Record<string, unknown> = {
           label: title,
@@ -540,7 +584,7 @@ export function createVideoBreakdownService(deps: VideoBreakdownServiceDeps) {
           rowCount: doc.rows.length,
           previewRows,
           origin: BREAKDOWN_ORIGIN,
-          sourceVideoNodeId: input.nodeId,
+          ...(safeSourceId ? { sourceVideoNodeId: safeSourceId } : {}),
           breakdownDimensions: input.dimensions,
           status: 'ready',
           executionStatus: 'completed',
@@ -608,6 +652,7 @@ export function createVideoBreakdownService(deps: VideoBreakdownServiceDeps) {
       }
       if (createdStagingDir && (persistedAnyFrame || !savedTable)) {
         await rm(framesDir, { recursive: true, force: true }).catch(() => undefined);
+        await rmdir(tableFramesDir).catch(() => undefined);
       }
     }
   };

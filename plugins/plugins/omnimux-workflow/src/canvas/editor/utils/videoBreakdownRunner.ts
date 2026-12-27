@@ -21,6 +21,39 @@ export interface BreakdownApiResponse {
   } | null;
 }
 
+function firstTrimmedRunner(...values: unknown[]): string {
+  for (const val of values) {
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return '';
+}
+
+export interface BreakdownRetryContextInput {
+  nodeId: string;
+  nodeData: Record<string, unknown>;
+  edges: ReadonlyArray<{ source?: string; target?: string }>;
+  fallbackWorkspaceId?: string | null;
+  getCanvasWorkspaceId?: () => string | null;
+}
+
+export function resolveBreakdownRetryContext(input: BreakdownRetryContextInput): {
+  workspaceId: string;
+  sourceVideoNodeId: string;
+} | null {
+  const workspaceId = input.getCanvasWorkspaceId
+    ? firstTrimmedRunner(input.getCanvasWorkspaceId())
+    : firstTrimmedRunner(input.fallbackWorkspaceId, input.nodeData.__workspaceId, input.nodeData.workspaceId);
+  if (!workspaceId) return null;
+  const edgeSourceId = input.edges.find(
+    (e) => e.target === input.nodeId && e.source && e.source !== input.nodeId,
+  )?.source;
+  const rawSourceVideoNodeId = firstTrimmedRunner(input.nodeData.sourceVideoNodeId, edgeSourceId);
+  const sourceVideoNodeId = rawSourceVideoNodeId && rawSourceVideoNodeId !== input.nodeId
+    ? rawSourceVideoNodeId
+    : '';
+  return { workspaceId, sourceVideoNodeId };
+}
+
 export interface ExecuteVideoBreakdownTaskInput {
   workspaceId: string;
   sourceNodeId: string;

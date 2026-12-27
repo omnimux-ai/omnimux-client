@@ -72,6 +72,13 @@ export const VideoBreakdownModal: React.FC<VideoBreakdownModalProps> = ({
     }
   }, [open]);
 
+  useEffect(() => () => {
+    if (wasOpenRef.current && prevFocusRef.current?.isConnected) {
+      prevFocusRef.current.focus();
+      prevFocusRef.current = null;
+    }
+  }, []);
+
   useCanvasDismissLayer({
     open,
     containsTarget: () => true,

@@ -19,7 +19,10 @@ import {
   buildBreakdownNodeLabel,
   planVideoBreakdownProvisioning,
 } from '../utils/planVideoBreakdownDownstream.ts';
-import { executeVideoBreakdownTask } from '../utils/videoBreakdownRunner.ts';
+import {
+  executeVideoBreakdownTask,
+  resolveBreakdownRetryContext,
+} from '../utils/videoBreakdownRunner.ts';
 
 function firstTrimmed(...candidates: unknown[]): string {
   for (const item of candidates) {
@@ -46,6 +49,8 @@ export interface UseVideoBreakdownActionInput {
   t: (key: string) => string;
 }
 
+export { resolveBreakdownRetryContext };
+
 export function retryVideoBreakdownTableNode(
   nodeId: string,
   t: (key: string) => string,
@@ -57,17 +62,18 @@ export function retryVideoBreakdownTableNode(
   const node = store.nodes.find((n: any) => n.id === nodeId);
   if (!node) return;
   const data = (node.data ?? {}) as Record<string, unknown>;
-  const workspaceId = firstTrimmed(
-    getCanvasWorkspaceId?.(),
+  const ctx = resolveBreakdownRetryContext({
+    nodeId,
+    nodeData: data,
+    edges: store.edges as any,
     fallbackWorkspaceId,
-    data.__workspaceId,
-    data.workspaceId,
-  );
-  if (!workspaceId) {
+    getCanvasWorkspaceId,
+  });
+  if (!ctx) {
     toast.error(t('breakdownVideo.noWorkspace'));
     return;
   }
-  const sourceVideoNodeId = firstTrimmed(data.sourceVideoNodeId);
+  const { workspaceId, sourceVideoNodeId } = ctx;
   const sourceNode = sourceVideoNodeId ? store.nodes.find((n: any) => n.id === sourceVideoNodeId) : undefined;
   const sourceData = sourceNode?.data as Record<string, unknown> | undefined;
   const videoPath = firstTrimmed(
