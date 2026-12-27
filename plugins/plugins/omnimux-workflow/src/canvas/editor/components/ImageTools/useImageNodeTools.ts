@@ -10,6 +10,7 @@ import {
   RefreshCw,
   RotateCw,
   SlidersHorizontal,
+  Smile,
   Sparkles,
   Sun,
 } from 'lucide-react';
@@ -106,9 +107,11 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   }, []);
   const reversingRef = useRef(false);
   const relightingRef = useRef(false);
+  const emotioningRef = useRef(false);
 
   useEffect(() => {
     if (mode !== 'relight') relightingRef.current = false;
+    if (mode !== 'emotion') emotioningRef.current = false;
   }, [mode]);
 
   useEffect(() => {
@@ -121,6 +124,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     } else if (mode === 'multi_angle' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     } else if (mode === 'relight' && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
+    } else if (mode === 'emotion' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     }
   }, [isGenerating, isOffline, mode, previewUrl]);
@@ -260,11 +265,19 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   );
 
   const portraitSubItems = useMemo<FloatingPillMenuItem[]>(
-    () => listPresetWorkflowsByGroup('portrait').map((preset) => ({
-      key: `preset-${preset.id}`,
-      label: t(preset.labelKey as 'imgTool.preset.portraitAdjust'),
-      onClick: () => handleLaunchPreset(preset),
-    })),
+    () => [
+      ...listPresetWorkflowsByGroup('portrait').map((preset) => ({
+        key: `preset-${preset.id}`,
+        label: t(preset.labelKey as 'imgTool.preset.portraitAdjust'),
+        onClick: () => handleLaunchPreset(preset),
+      })),
+      {
+        key: 'portrait-emotion-adjust',
+        label: t('imgTool.emotion.title'),
+        icon: Smile,
+        onClick: () => setMode('emotion'),
+      },
+    ],
     [handleLaunchPreset, t],
   );
 
@@ -347,6 +360,27 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
         origin: 'image_relight',
         autoRun: true,
         onError: (msg) => toast.error(msg || t('imgTool.relight.failed')),
+      });
+    },
+    [canOperateImage, label, nodeId, previewUrl, t],
+  );
+
+  const handleSubmitEmotion = useCallback(
+    ({ prompt, model }: { prompt: string; model: ResolvedImageEditModel }) => {
+      if (!canOperateImage || !previewUrl || emotioningRef.current) return;
+      emotioningRef.current = true;
+      setMode('idle');
+      const nextLabel = label
+        ? `${label} ${t('imgTool.emotion.suffix')}`
+        : t('imgTool.emotion.title');
+      spawnCloudImageEditNode({
+        sourceNodeId: nodeId,
+        model,
+        prompt,
+        label: nextLabel,
+        origin: 'image_emotion_adjust',
+        autoRun: true,
+        onError: (msg) => toast.error(msg || t('imgTool.emotion.failed')),
       });
     },
     [canOperateImage, label, nodeId, previewUrl, t],
@@ -652,8 +686,9 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     onSaveAnnotate: handleSaveAnnotate,
     onSubmitMultiAngle: handleSubmitMultiAngle,
     onSubmitRelight: handleSubmitRelight,
+    onSubmitEmotion: handleSubmitEmotion,
     onClose: closeMode,
-  }), [closeMode, handleApplyCrop, handleSaveAnnotate, handleSubmitMultiAngle, handleSubmitRelight, label, mode, pinnedIds, previewUrl, savePins]);
+  }), [closeMode, handleApplyCrop, handleSaveAnnotate, handleSubmitEmotion, handleSubmitMultiAngle, handleSubmitRelight, label, mode, pinnedIds, previewUrl, savePins]);
 
   return {
     mode,
