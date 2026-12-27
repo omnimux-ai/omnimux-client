@@ -49,7 +49,7 @@
 ## 旧标准变更
 
 - `plugins/plugins/omnimux-workflow/src/canvas/editor/utils/toolbarDerivedTaskContract.test.mjs` :: `TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 7 个工具栏派生操作并满足统一契约`
-  - 理由：本批将 4 类图片工具（`image_rotate`、`image_crop`、`image_grid_split`、`image_annotate`）纳入统一派生任务规范，注册表数量由 10 更新为 14 并保持与 `DERIVED_TASK_ORIGINS` 严格同步。
+  - 理由：本批将 4 类图片工具（`image_rotate`、`image_crop`、`image_grid_split`、`image_annotate`）纳入统一派生任务规范，注册表数量由 12 更新为 16 并保持与 `DERIVED_TASK_ORIGINS` 严格同步。
 - `plugins/plugins/omnimux-workflow/src/canvas/editor/components/ImageTools/imageToolbarFoundation.test.mjs` :: `useImageNodeTools guards rotate double-clicks with a ref and resets lightbox when previewUrl clears`
   - 理由：对齐统一规范后移除源节点工具栏互斥锁（`rotatingRef` / `croppingRef` / `splittingRef`），改为允许并发派生下游独立任务卡片，保留模式安全重置断言。
 - `plugins/plugins/omnimux-workflow/src/canvas/editor/components/ImageTools/imageToolbarFoundation.test.mjs` :: `compositeAnnotationsToBlob cleans up resources and useImageNodeTools guards annotate`

@@ -2,6 +2,21 @@
 
 本文件仅用于 OmniMux 桌面端工作台执行层，与宿主无关的纯方法论内核（`01` 至 `04`）保持分离，供阶段 1 至 4 在桌面端落地时对照调用。
 
+## 开工前双通道决策门（AI 生成 vs 代码动效 vs 混合接力）
+
+在进入阶段 3 锁定 `productionTier` 或阶段 4 生成首帧与代码前，先按以下五判据与三节点完成路由（完整细则见 `create-selling-video` 随附的 `channel-decision-gate.md`）：
+
+- **五条顺序判据（判据 3 具一票否决权）**：
+  1. **画面主角**：真人/环境/情绪氛围走 AI 生成（`workflow_*`）；界面/数据/精确排版走代码动效（`clip_motion_clip`）；人+屏并重走混合接力；
+  2. **像素与文字精度**：要求真实界面与数字逐字精准走代码动效，重氛围允许波动走 AI 生成；
+  3. **真实素材与运行时核验（一票否决）**：必须已有真实可截图/录屏的界面或核验数据，且通过 `clip_motion_clip`（`action: "render", validateOnly: true`）确认本机 Chromium 与 FFmpeg 就绪；产品尚无真实界面或环境缺失时代码动效不成立，须诚实退回 AI 生成或静态实拍叠加；
+  4. **逐帧卡点与高频改版**：帧级入场与多语数字参数热替换优先代码动效，自然呼吸感优先 AI 生成；
+  5. **时长与场景**：15 至 90 秒产品发布、功能演示与信息流卡片优先代码动效或混合接力；超 3 分钟长片以 AI 生成为主。
+- **三个触发节点与三不打扰**：节点 A 立项给一句话倾向；节点 B 素材核验后正式锁门并讲清代价；节点 C 用户反馈「字乱码/界面不准/换真人/降成本」立即重判。用户已指定通道、天然单通道题材、或已过节点 B 且无异议时不打扰。
+- **映射到三档 `productionTier`**：
+  - `faceless`：纯真实录屏或 `clip_motion_clip` 代码动效通道（轻字幕与标题走 `clip_templates`）；
+  - `light-pov` / `talking`：典型**混合接力**，真人、手部与环境氛围走 `workflow_*` AI 生成，高密度软件界面与数据镜头走真实录屏或 `clip_motion_clip`。**先锁定 AI 生成段的视觉基调与主色，再把同源品牌色、字重与 `clip_analyze`（`mode: "beats"`）真实节拍点写入 `window.__OMNIMUX_MOTION__.params`**，防止两套皮肤硬拼。
+
 ## 阶段 1：App 真源与素材盘点
 
 1. **商品与定位信息**：优先使用 `products_list`、`products_search`、`products_get` 与 `products_read_media` 读取已有 App 条目；尚未建档时使用 `products_create` 或 `products_update` 记录名称、品牌、类目、核心功能与禁用宣称。

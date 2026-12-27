@@ -394,6 +394,17 @@ export function removeVideoSubtitle(
   );
 }
 
+/** 视频节点：音视频分离或提取人声/伴奏分轨 */
+export function separateVideoAv(
+  workspaceId: string,
+  payload: import('../../workflow/videoSeparateAv/schema.ts').VideoSeparateAvRequest,
+): Promise<ApiResult<import('../../workflow/videoSeparateAv/schema.ts').VideoSeparateAvResponse>> {
+  return request<import('../../workflow/videoSeparateAv/schema.ts').VideoSeparateAvResponse>(
+    WORKFLOW_API_ROUTES.separateVideoAv(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload },
+  );
+}
+
 export interface ProjectPageDto {
   id: string;
   title: string;

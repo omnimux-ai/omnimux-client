@@ -25,6 +25,8 @@ export const DERIVED_TASK_ORIGINS = [
   'video_trim',
   'video_crop',
   'video_remove_subtitle',
+  'video_separate_video',
+  'video_separate_audio',
   IMAGE_ROTATE_ORIGIN,
   IMAGE_CROP_ORIGIN,
   IMAGE_GRID_SPLIT_ORIGIN,

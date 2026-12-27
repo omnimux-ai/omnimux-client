@@ -8,6 +8,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AudioLines,
   Clapperboard,
   Crop,
   Ellipsis,
@@ -15,6 +16,7 @@ import {
   Eye,
   FileSpreadsheet,
   Focus,
+  Mic,
   Music,
   Scan,
   Scissors,
@@ -36,8 +38,10 @@ import {
 import type { VideoFrameCaptureMode } from '../utils/planVideoFrameCaptureDownstream.ts';
 
 export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
+  AudioLines,
   FileSpreadsheet,
   Clapperboard,
+  Mic,
   Music,
   Scan,
   Scissors,
@@ -63,6 +67,7 @@ export interface UseVideoNodeToolsInput {
   onClipTrim?: () => void;
   onVideoCrop?: () => void;
   onRemoveSubtitle?: (mode: 'auto' | 'box') => void;
+  onSeparateAv?: (mode: 'av' | 'vocals' | 'music') => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -103,6 +108,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onClipTrim,
     onVideoCrop,
     onRemoveSubtitle,
+    onSeparateAv,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -136,6 +142,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'remove-subtitle':
           onRemoveSubtitle?.('auto');
           break;
+        case 'separate-av':
+          onSeparateAv?.('av');
+          break;
         default:
           break;
       }
@@ -149,6 +158,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onStoryboardVideo,
       onVideoCrop,
       onRemoveSubtitle,
+      onSeparateAv,
     ],
   );
 
@@ -182,6 +192,21 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
             onClick: () => onRemoveSubtitle?.(mode),
           };
         }
+        if (def.id === 'separate-av') {
+          const mode: 'av' | 'vocals' | 'music' =
+            sub.id === 'separate-av-vocals'
+              ? 'vocals'
+              : sub.id === 'separate-av-music'
+                ? 'music'
+                : 'av';
+          return {
+            key: sub.id,
+            label: t(sub.labelKey),
+            icon,
+            dividerBefore: sub.dividerBefore,
+            onClick: () => onSeparateAv?.(mode),
+          };
+        }
         return {
           key: sub.id,
           label: t(sub.labelKey),
@@ -190,7 +215,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         };
       });
     },
-    [onCaptureFrame, onRemoveSubtitle, t],
+    [onCaptureFrame, onRemoveSubtitle, onSeparateAv, t],
   );
 
   const videoPillActions = useMemo<FloatingPillAction[]>(() => {

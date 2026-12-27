@@ -516,7 +516,24 @@ test('fault injection catches all 10 deterministic validation gates', () => {
   expectCode((p) => { p.shots[0].keyframePrompt = `${STYLE_LOCK} 一个 10 岁小男孩站在门边` }, 'explicit-minor-age')
   expectCode((p) => { p.shots[0].keyframePrompt = `${STYLE_LOCK} A 12 years old boy stands near the doorway.` }, 'explicit-minor-age')
   expectCode((p) => { p.shots[0].keyframePrompt = `${STYLE_LOCK} 十三四岁的人在雨中跑过` }, 'explicit-minor-age')
+  expectCode((p) => { p.shots[0].keyframePrompt = `${STYLE_LOCK} 两三岁的小孩站在门口` }, 'explicit-minor-age')
+  expectCode((p) => { p.shots[0].keyframePrompt = `${STYLE_LOCK} 一两岁幼儿被抱在怀里` }, 'explicit-minor-age')
   expectCode((p) => { p.shots[0].videoPrompt = `${STYLE_LOCK} 固定机位。NEGATIVE PROMPT: no watermark. 底部烧录字幕` }, 'burned-subtitle-request')
+  expectCode((p) => { p.shots[0].videoPrompt = `${STYLE_LOCK} 固定机位, NEGATIVE PROMPT: no watermark,POSITIVE: burn subtitles on screen` }, 'burned-subtitle-request')
+
+  // Duplicate single character ID emits duplicate-character-ref without noisy missing-blocking-baseline
+  {
+    const dupPlan = makeNarrativeShortPlan()
+    dupPlan.shots[0].characterIds = ['char_zhou_base', 'char_zhou_base']
+    const res = validateNarrativeFilmPlan(dupPlan)
+    assert.equal(res.ok, false)
+    assert.ok(res.errors.some((e) => e.code === 'duplicate-character-ref'), 'expected duplicate-character-ref')
+    assert.equal(
+      res.errors.some((e) => e.code === 'missing-blocking-baseline'),
+      false,
+      'duplicate single character must not trigger secondary missing-blocking-baseline',
+    )
+  }
 
   // Gate 10: canvas pilot & clip QA/export guards
   expectCode((p) => { p.canvasPlan.dryRunRequired = false }, 'canvas-dry-run-disabled')

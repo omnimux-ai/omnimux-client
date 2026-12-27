@@ -87,6 +87,7 @@ export function findNextDownstreamSlot(input: {
   sourceNodeWidth: number;
   parentGroupId?: string;
   slotHeight: number;
+  preferredYOffset?: number;
   currentNodes: readonly DownstreamGraphNode[];
   occupiedExtra?: ReadonlyArray<{ x: number; y: number }>;
   gapX?: number;
@@ -101,6 +102,7 @@ export function findNextDownstreamSlot(input: {
     sourcePosition: input.sourcePosition,
     sourceNodeWidth: input.sourceNodeWidth,
     estimatedHeight: input.slotHeight,
+    preferredYOffset: input.preferredYOffset,
     parentGroupId: input.parentGroupId,
     currentNodes: [...input.currentNodes, ...extraNodes],
     horizontalGap: input.gapX ?? VIDEO_DOWNSTREAM_GAP_X,
