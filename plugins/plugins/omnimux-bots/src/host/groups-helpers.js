@@ -99,7 +99,7 @@ export function assertWritable(isReadOnly) {
 }
 
 const PASS_LINE_RE = /^[ \t]*(?:\*{1,3}|_{1,3})?\[PASS\](?:\*{1,3}|_{1,3})?[.!]?[ \t]*$/
-const PASS_FENCE_OPEN_RE = /^([ \t]{0,3}|[ \t]*(?:(?:>[ \t]?)+|[-*+]|\d+[.)])[ \t]*)(`{3,}|~{3,})(.*)$/
+const PASS_FENCE_OPEN_RE = /^([ \t]{0,3}|[ \t]*(?:(?:>[ \t]?)+|[-*+]|\d+[.)])[ \t]*)(\x60{3,}|~{3,})(.*)$/
 const PASS_BLANK_RE = /^[ \t]*$/
 const PASS_LIST_PREFIX_RE = /^([ \t]*(?:[-*+]|\d{1,9}[.)]))[ \t]+/
 const PASS_BLOCKQUOTE_RE = /^[ \t]*(?:>[ \t]?)+/
