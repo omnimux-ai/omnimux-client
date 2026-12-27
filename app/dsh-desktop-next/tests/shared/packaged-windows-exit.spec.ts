@@ -51,6 +51,51 @@ it('accepts a helper that exits naturally between inventory and cleanup', async 
   expect(result.survivingProcessNames).toEqual([])
 })
 
+const inventoryTimeout = () => { throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }) }
+
+it('repeats only a timed-out initial inventory before sending Quit exactly once', async () => {
+  const { child, killed } = fixture([[main, helper], []], true)
+  const tracked = new Map<number, string>()
+  const evaluate = vi.fn(async () => {
+    Object.assign(child, { exitCode: 0 })
+  })
+  const page = { isClosed: () => false, evaluate } as unknown as Parameters<typeof stopOwnedWindowsApp>[4]
+  run.mockImplementationOnce(inventoryTimeout)
+  const result = await stopOwnedWindowsApp(child, app, tracked, undefined, page)
+  expect(run).toHaveBeenCalledTimes(3)
+  expect(tracked.get(helper.pid)).toBe(helper.creationTime)
+  expect(evaluate).toHaveBeenCalledTimes(1)
+  expect(evaluate.mock.invocationCallOrder[0]).toBeGreaterThan(run.mock.invocationCallOrder[1]!)
+  expect(evaluate.mock.invocationCallOrder[0]).toBeLessThan(run.mock.invocationCallOrder[2]!)
+  expect(killed).toEqual([])
+  expect(result.forced).toBe(false)
+})
+
+it('fails and records cleanup if the fresh initial inventory times out too', async () => {
+  const { child, killed } = fixture([[main], []], true)
+  run.mockImplementationOnce(inventoryTimeout).mockImplementationOnce(inventoryTimeout)
+  await expect(stopOwnedWindowsApp(child, app, new Map())).rejects.toMatchObject({
+    detail: { category: 'process-inventory', forcedProcessNames: ['omnimux'], exitCode: 1 },
+  })
+  expect(killed).toEqual([main.pid])
+  expect(run).toHaveBeenCalledTimes(3)
+})
+
+it('does not retry denied initial inventory or timed-out post-exit inventory', async () => {
+  const { child, killed } = fixture([[], []], true)
+  run.mockImplementationOnce(() => { throw Object.assign(new Error('denied'), { code: 'EACCES' }) })
+  await expect(stopOwnedWindowsApp(child, app, new Map())).rejects.toMatchObject({
+    detail: { category: 'process-inventory', forcedProcessNames: ['omnimux'] },
+  })
+  expect(killed).toEqual([main.pid])
+  expect(run).toHaveBeenCalledTimes(2)
+  run.mockReturnValueOnce(JSON.stringify([main])).mockImplementationOnce(inventoryTimeout)
+  await expect(stopOwnedWindowsApp(child, app, new Map())).rejects.toMatchObject({
+    detail: { category: 'process-inventory', forcedProcessNames: [] },
+  })
+  expect(run).toHaveBeenCalledTimes(4)
+})
+
 it('retains a helper termination attempt after the final inventory clears', async () => {
   const { child, killed } = fixture([[main, helper], [helper], [helper], [helper], []])
   const result = await stopOwnedWindowsApp(child, app, new Map())

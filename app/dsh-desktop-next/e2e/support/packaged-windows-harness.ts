@@ -110,13 +110,16 @@ function windowsTool(path: string): string {
   return join(root, 'System32', path)
 }
 
+class ProcessQueryTimeout extends Error {}
+
 function listWindowsProcesses(): WindowsProcess[] {
   let output: string
   try {
     output = execFileSync(windowsTool('WindowsPowerShell/v1.0/powershell.exe'), [
       '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', PROCESS_QUERY,
     ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000, windowsHide: true })
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ETIMEDOUT') throw new ProcessQueryTimeout('Windows process query timed out')
     throw new Error('Unable to inventory owned Windows smoke processes')
   }
   return JSON.parse(output.replace(/^\uFEFF/u, '')) as WindowsProcess[]
@@ -172,8 +175,13 @@ export async function stopOwnedWindowsApp(
   const startedAt = Date.now()
   let quitElapsedMs: number | undefined
   const targets: string[] = []
-  function inventory() {
+  function inventory(initial = false): WindowsProcess[] {
     try { return ownedWindowsProcesses(appPath, tracked) } catch (error) {
+      // Before Quit no lifecycle command has run and a timed-out query has not populated tracked.
+      if (initial && error instanceof ProcessQueryTimeout) {
+        console.warn('Initial Windows process query timed out before Quit. Repeating the full query once.')
+        return inventory()
+      }
       throw new PackagedSmokeFailureError('process-inventory', {}, error)
     }
   }
@@ -182,7 +190,7 @@ export async function stopOwnedWindowsApp(
     killOwnedWindowsTree(pid)
   }
   try {
-    inventory()
+    inventory(true)
     const quitStartedAt = Date.now()
 
     if (!hasExited(child) && page && !page.isClosed()) {
