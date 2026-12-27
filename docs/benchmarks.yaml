@@ -1,5 +1,5 @@
 version: 1
-updated_at: "2026-12-18"
+updated_at: "2026-12-27"
 schema_notes: >-
   领域对标种子索引：只记录公开可访问的产品页、开源仓库或本仓基准入口；
   开源仓库条目须绑定固定 commit SHA 或明确版本号，严禁写入私有地址、内网端点或本机路径。
@@ -136,6 +136,34 @@ domains:
           - 动作后的界面等待能否在稳定时直接复用观察帧，并在切页或高风险按钮前显式截断并交由人工确认？
           - 提速改造是否仍满足本仓 WDA 生态、社媒拟人操作节奏与设备租约及 agent_usable 权限红线？
         boundary_notes: Apache-2.0 许可，仅吸收架构与低延迟工程思路，严禁复制第三方代码或资产；本仓面向桌面端多设备社媒矩阵，不照搬端侧语音抢跑（startsWhileSpeaking）与机械等间隔高频连点，且短期保持现有 WDA 生态（/wda/import-media 与 MJPEG 投屏），不直接替换为强依赖私有 XCTest API 的 iCTRL Runner。
+
+  - id: social-ops-browser-automation
+    scope: 社媒运营插件（omnimux-social）浏览器自动化、防风控拟人交互、多格式代理治理、定时错峰排期与终态留证告警工程实践
+    decision_types:
+      - architecture
+      - contract
+      - workflow
+      - ux-paradigm
+    benchmarks:
+      - name: yushui2022/Moltskin-Browser
+        kind: oss-repo
+        status: active
+        pinned_ref: "98842a74ec2faca34d5ad3ea0d0c157c02f491d8"
+        urls:
+          - https://github.com/yushui2022/Moltskin-Browser/blob/98842a74ec2faca34d5ad3ea0d0c157c02f491d8/docs/ARCHITECTURE.md
+          - https://github.com/yushui2022/Moltskin-Browser/blob/98842a74ec2faca34d5ad3ea0d0c157c02f491d8/moltskin/services/core/humanize.py
+          - https://github.com/yushui2022/Moltskin-Browser/blob/98842a74ec2faca34d5ad3ea0d0c157c02f491d8/moltskin/services/core/cdp_ops/input_ops.py
+          - https://github.com/yushui2022/Moltskin-Browser/blob/98842a74ec2faca34d5ad3ea0d0c157c02f491d8/moltskin/services/core/proxy_parser.py
+          - https://github.com/yushui2022/Moltskin-Browser/blob/98842a74ec2faca34d5ad3ea0d0c157c02f491d8/moltskin/services/core/social_ops/calendar.py
+          - https://github.com/yushui2022/Moltskin-Browser/blob/98842a74ec2faca34d5ad3ea0d0c157c02f491d8/moltskin/services/core/social_ops/notifications.py
+          - https://github.com/yushui2022/Moltskin-Browser/blob/98842a74ec2faca34d5ad3ea0d0c157c02f491d8/moltskin/services/core/social_publishers.py
+          - https://github.com/yushui2022/Moltskin-Browser/blob/98842a74ec2faca34d5ad3ea0d0c157c02f491d8/moltskin/services/core/webhooks.py
+        focus: 社媒运营插件（omnimux-social）重点关注的优先参考工程标杆：无 Runtime.enable 隐匿原则下的 CDP 拟人交互（二维高斯落点、费茨定律与贝塞尔弧线、分段键入）、多格式代理与 curl 解析、定时错峰排期日历与同账号鉴权熔断、终态自动截屏留证、多渠道 Webhook 告警以及多平台发布器分层与验证体系。
+        acceptance_questions:
+          - 拟人化与防风控交互改动是否严格禁用 Runtime.enable，并在默认快速模式与拟人模式间保持向后兼容？
+          - 代理导入、定时错峰、失败留证与告警链路是否具备敏感信息脱敏、串行写入保护、SSRF 与 DNS 钉扎及重启安全恢复？
+          - 吸收其社媒工程实践时，是否守住本仓 AGPL-3.0 进程外隔离、agent_usable 仅限 UI 修改与破坏性操作 confirm 确认闸门？
+        boundary_notes: MIT 许可，仅吸收架构与工程实践思路，严禁复制第三方代码、文案、图标或视觉资产；不照搬上游全量 Python 进程内执行及维护定制 Chromium 源码补丁的开销，坚持本仓 Node 与 React 原创实现、dsh-ui-kit 视觉规范与 src/engine/driver.js 驱动抽象（跨平台内核接入留待后续评估）。
 
   - id: product-problem-baseline
     scope: 本仓任务基线、必要性判定与共享组件约束
