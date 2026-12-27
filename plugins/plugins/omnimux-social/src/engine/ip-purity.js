@@ -1,37 +1,37 @@
-const DATACENTER_KEYWORDS = [
-  'amazon', 'aws', 'ec2', 'google cloud', 'gcp', 'microsoft', 'azure',
-  'digitalocean', 'vultr', 'choopa', 'linode', 'akamai connected', 'hetzner',
-  'ovh', 'scaleway', 'online sas', 'alibaba', 'aliyun', 'tencent cloud',
-  'huawei cloud', 'oracle cloud', 'cloudflare', 'fastly', 'leaseweb',
-  'contabo', 'ionos', '1&1', 'hostinger', 'kamatera', 'upcloud', 'rackspace',
-  'datacamp', 'm247', 'cogent', 'serverius', 'psychz', 'quadranet',
-  'zenlayer', 'packet', 'equinix metal', 'colocrossing', 'frantech', 'buyvm',
-  'dedipath', 'softlayer', 'ibm cloud', 'hosting', 'datacenter', 'data center',
-  'vps', 'server provider', 'colocation', 'cloud',
+const DATACENTER_PATTERNS = [
+  /\bamazon\b/, /\baws\b/, /\bec2\b/, /\bgoogle cloud\b/, /\bgcp\b/, /\bmicrosoft\b/, /\bazure\b/,
+  /\bdigitalocean\b/, /\bvultr\b/, /\bchoopa\b/, /\blinode\b/, /\bakamai connected\b/, /\bhetzner\b/,
+  /\bovh\b/, /\bscaleway\b/, /\bonline sas\b/, /\balibaba\b/, /\baliyun\b/, /\btencent cloud\b/,
+  /\bhuawei cloud\b/, /\boracle cloud\b/, /\bcloudflare\b/, /\bfastly\b/, /\bleaseweb\b/,
+  /\bcontabo\b/, /\bionos\b/, /\bhostinger\b/, /\bkamatera\b/, /\bupcloud\b/, /\brackspace\b/,
+  /\bdatacamp\b/, /\bm247\b/, /\bcogent\b/, /\bserverius\b/, /\bpsychz\b/, /\bquadranet\b/,
+  /\bzenlayer\b/, /\bequinix metal\b/, /\bcolocrossing\b/, /\bfrantech\b/, /\bbuyvm\b/,
+  /\bdedipath\b/, /\bsoftlayer\b/, /\bibm cloud\b/, /\bhosting\b/, /\bdatacenter\b/, /\bdata center\b/,
+  /\bvps\b/, /\bserver provider\b/, /\bcolocation\b/, /\bcloud\b/, /1&1/,
 ]
 
-const MOBILE_KEYWORDS = [
-  'mobile', 'wireless', 'cellular', 'telecom mobile', 't-mobile', 'verizon wireless',
-  'at&t mobility', 'vodafone', 'softbank', 'docomo', 'kddi', 'china mobile',
-  'china unicom', 'chinamobile', '4g', '5g', 'lte', 'carrier',
+const MOBILE_PATTERNS = [
+  /\bmobile\b/, /\bwireless\b/, /\bcellular\b/, /\bt-mobile\b/, /\bverizon wireless\b/,
+  /\bat&t mobility\b/, /\bvodafone\b/, /\bsoftbank\b/, /\bdocomo\b/, /\bkddi\b/,
+  /\bchina mobile\b/, /\bchina unicom\b/, /\bchinamobile\b/, /\b4g\b/, /\b5g\b/, /\blte\b/, /\bcarrier\b/,
 ]
 
-const RESIDENTIAL_ISP_KEYWORDS = [
-  'comcast', 'xfinity', 'charter', 'spectrum', 'cox communications', 'verizon fios',
-  'at&t internet', 'centurylink', 'frontier', 'bt broadband', 'british telecom',
-  'virgin media', 'sky broadband', 'deutsche telekom', 'orange s.a', 'free sas',
-  'telefonica', 'ntt communications', 'ocn', 'jcom', 'kt corp', 'sk broadband',
-  'lg uplus', 'singtel', 'starhub', 'rogers', 'bell canada', 'telus', 'telstra',
-  'optus', 'china telecom', 'residential', 'broadband', 'fiber', 'cable',
+const RESIDENTIAL_ISP_PATTERNS = [
+  /\bcomcast\b/, /\bxfinity\b/, /\bcharter\b/, /\bspectrum\b/, /\bcox communications\b/,
+  /\bverizon fios\b/, /\bat&t internet\b/, /\bcenturylink\b/, /\bfrontier\b/, /\bbt broadband\b/,
+  /\bbritish telecom\b/, /\bvirgin media\b/, /\bsky broadband\b/, /\bdeutsche telekom\b/,
+  /\borange s\.?a\b/, /\bfree sas\b/, /\btelefonica\b/, /\bntt communications\b/, /\bocn\b/,
+  /\bjcom\b/, /\bkt corp\b/, /\bsk broadband\b/, /\blg uplus\b/, /\bsingtel\b/, /\bstarhub\b/,
+  /\brogers\b/, /\bbell canada\b/, /\btelus\b/, /\btelstra\b/, /\boptus\b/, /\bchina telecom\b/,
+  /\bresidential\b/, /\bbroadband\b/, /\bfiber\b/, /\bcable\b/,
 ]
 
-function matchesAny(haystack, keywords) {
-  return keywords.some((kw) => haystack.includes(kw))
+function matchesAny(haystack, patterns) {
+  return patterns.some((re) => re.test(haystack))
 }
 
 /**
  * Zero-network ASN/ISP exit purity classification from proxy probe metadata.
- * @param {{ org?: string|null, isp?: string|null, asn?: string|null, suggestedKind?: string|null, notes?: string[]|string|null }} input
  */
 export function classifyIpPurity({ org = null, isp = null, asn = null, suggestedKind = null, notes = null } = {}) {
   const noteList = Array.isArray(notes) ? notes.map((n) => String(n || '').toLowerCase()) : notes ? [String(notes).toLowerCase()] : []
@@ -46,6 +46,14 @@ export function classifyIpPurity({ org = null, isp = null, asn = null, suggested
       reason: org || isp || asn || 'datacenter_exit',
     }
   }
+  if (hay && matchesAny(hay, DATACENTER_PATTERNS)) {
+    return {
+      kind: 'datacenter',
+      score: 34,
+      isDatacenter: true,
+      reason: org || isp || asn,
+    }
+  }
   if (hint === 'mobile') {
     return { kind: 'mobile', score: 94, isDatacenter: false, reason: org || isp || 'mobile' }
   }
@@ -55,18 +63,10 @@ export function classifyIpPurity({ org = null, isp = null, asn = null, suggested
   if (!hay) {
     return { kind: 'unknown', score: 62, isDatacenter: false, reason: null }
   }
-  if (matchesAny(hay, DATACENTER_KEYWORDS)) {
-    return {
-      kind: 'datacenter',
-      score: 34,
-      isDatacenter: true,
-      reason: org || isp || asn,
-    }
-  }
-  if (matchesAny(hay, MOBILE_KEYWORDS)) {
+  if (matchesAny(hay, MOBILE_PATTERNS)) {
     return { kind: 'mobile', score: 94, isDatacenter: false, reason: org || isp || asn }
   }
-  if (matchesAny(hay, RESIDENTIAL_ISP_KEYWORDS)) {
+  if (matchesAny(hay, RESIDENTIAL_ISP_PATTERNS)) {
     return { kind: 'residential_isp', score: 84, isDatacenter: false, reason: org || isp || asn }
   }
   return { kind: 'unknown', score: 62, isDatacenter: false, reason: org || isp || asn }

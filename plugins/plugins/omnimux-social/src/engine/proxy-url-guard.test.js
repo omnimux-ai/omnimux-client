@@ -20,6 +20,7 @@ describe('proxy-url-guard SSRF protections', () => {
       'https://rotate.example.com:8443/hook',
       'https://internal/hook',
       'https://rotate.example.com/hook\r\nX-Inject: 1',
+      'https://ipinfo.io/json|/etc/passwd',
     ]
     for (const url of blocked) {
       assert.throws(

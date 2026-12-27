@@ -94,6 +94,9 @@ export function createPiBrowseResources({
         found.url ||
         `${found.kind || found.scheme || found.protocol || 'http'}://${found.username ? `${encodeURIComponent(found.username)}:${encodeURIComponent(found.password || '')}@` : ''}${found.host}:${found.port}`
       const effChecker = checkerUrl || found.checker_url || undefined
+      if (effChecker && effChecker.includes('://')) {
+        await assertSafeProxyActionUrlResolved(effChecker, { label: 'checker_url', lookup })
+      }
       const res = await callIpc(
         'proxies.check',
         { id: proxyId, url: proxyUrl, ...(effChecker ? { checker_url: effChecker } : {}) },
@@ -102,6 +105,13 @@ export function createPiBrowseResources({
       return { ok: true, action, proxyId, result: redactAny(res) }
     }
     if (action === 'diagnose') {
+      if (!checkerUrl) {
+        const list = await callIpc('proxies.list', {})
+        const found = asArray(list, 'proxies').find((p) => p && p.id === proxyId)
+        if (found?.checker_url && String(found.checker_url).includes('://')) {
+          await assertSafeProxyActionUrlResolved(found.checker_url, { label: 'checker_url', lookup })
+        }
+      }
       const res = await callIpc(
         'proxies.diagnose',
         { id: proxyId, ...(checkerUrl ? { checker_url: checkerUrl } : {}) },

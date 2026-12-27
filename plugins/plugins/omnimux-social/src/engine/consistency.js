@@ -472,7 +472,7 @@ export function evaluateAccountConsistency({
       })
     }
 
-    const effectiveIp = exitIp || boundExitIp
+    const myIps = new Set([exitIp, boundExitIp].filter(Boolean))
     const sharedPeers = accounts.filter((other) => {
       if (!other || other.id === account.id) return false
       if (other.status === 'archived') return false
@@ -484,7 +484,8 @@ export function evaluateAccountConsistency({
       const otherBoundIp = typeof other.boundExitIp === 'string' && other.boundExitIp.trim() ? other.boundExitIp.trim() : null
       const otherLiveIp = typeof otherProxy?.last_ip === 'string' && otherProxy.last_ip.trim() ? otherProxy.last_ip.trim() : null
       if (proxyId && otherProxyId && otherProxyId === proxyId) return true
-      if (effectiveIp && (otherLiveIp === effectiveIp || otherBoundIp === effectiveIp)) return true
+      if (otherLiveIp && myIps.has(otherLiveIp)) return true
+      if (otherBoundIp && myIps.has(otherBoundIp)) return true
       return false
     })
 
@@ -516,7 +517,7 @@ export function evaluateAccountConsistency({
     level,
     score: Math.max(0, Math.min(100, score)),
     profileId: profile?.id || null,
-    proxyId: proxy?.id || null,
+    proxyId: proxyId || null,
     exitIp,
     exitCountry: exitCountry || null,
     ipPurity,
@@ -537,20 +538,24 @@ export function evaluateMatrixConsistency({ accounts = [], profiles = [], proxie
   for (const res of results) {
     const acc = accounts.find((a) => a && a.id === res.accountId)
     if (!acc || acc.status === 'archived' || acc.runtimeKind === 'device') continue
-    const sharedKey = res.exitIp || res.boundExitIp || res.proxyId
-    if (!sharedKey) continue
-    const clusterId = `${res.platform}::${sharedKey}`
-    let cluster = clusterMap.get(clusterId)
-    if (!cluster) {
-      cluster = {
-        id: clusterId,
-        platform: res.platform,
-        exitKey: res.exitIp || res.boundExitIp || `proxy:${res.proxyId}`,
-        accounts: [],
+    const keys = new Set([res.exitIp, res.boundExitIp].filter(Boolean))
+    if (keys.size === 0 && res.proxyId) keys.add(`proxy:${res.proxyId}`)
+    for (const sharedKey of keys) {
+      const clusterId = `${res.platform}::${sharedKey}`
+      let cluster = clusterMap.get(clusterId)
+      if (!cluster) {
+        cluster = {
+          id: clusterId,
+          platform: res.platform,
+          exitKey: sharedKey,
+          accounts: [],
+        }
+        clusterMap.set(clusterId, cluster)
       }
-      clusterMap.set(clusterId, cluster)
+      if (!cluster.accounts.some((item) => item.accountId === res.accountId)) {
+        cluster.accounts.push({ accountId: res.accountId, handle: res.handle })
+      }
     }
-    cluster.accounts.push({ accountId: res.accountId, handle: res.handle })
   }
   const collisionClusters = [...clusterMap.values()].filter((c) => c.accounts.length >= 2)
 

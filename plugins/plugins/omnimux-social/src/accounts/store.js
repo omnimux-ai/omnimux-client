@@ -1,6 +1,7 @@
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { isIP } from 'node:net'
 import { atomicWriteJson } from '../../lib/host-kit.js'
 import { ACCOUNT_STATUSES, DEVICE_OS_LIST, DEVICE_PROVIDERS, LOGIN_STATES, RUNTIME_KINDS, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
@@ -74,7 +75,11 @@ function cleanOptionalIso(value) {
 function cleanOptionalIp(value) {
   if (value === null || value === undefined || value === '') return null
   const s = typeof value === 'string' ? value.trim() : ''
-  return s || null
+  if (!s) return null
+  if (isIP(s) === 0) {
+    throw new SocialError('invalid-input', `Invalid IP address "${s}"`)
+  }
+  return s
 }
 
 function cleanOptionalAvatarUrl(value) {
@@ -251,17 +256,14 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
       if (patch.deviceOs !== undefined) {
         next.deviceOs = patch.deviceOs ? cleanDeviceOs(patch.deviceOs) : null
       }
-      if ((next.runtimeKind || 'browser') === 'device') {
-        next.deviceProvider = next.deviceProvider || 'local'
-        next.deviceOs = next.deviceOs || 'ios'
-        next.profileId = null
-        next.proxyId = null
-        next.strictExitIpLock = false
-        next.boundExitIp = null
-        next.boundExitIpAt = null
-      }
       if (caller === 'agent' && cur.strictExitIpLock === true) {
-        if (patch.strictExitIpLock === false) {
+        if ((next.runtimeKind || 'browser') === 'device') {
+          throw new SocialError(
+            'account-permission-owner-only',
+            'Switching a locked browser account to device runtime is restricted to direct owner UI actions only',
+          )
+        }
+        if (patch.strictExitIpLock !== undefined && patch.strictExitIpLock !== true) {
           throw new SocialError(
             'account-permission-owner-only',
             'Unlocking strictExitIpLock is restricted to direct owner UI actions only',
@@ -273,6 +275,21 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
             'Rebinding an existing locked boundExitIp is restricted to direct owner UI actions only',
           )
         }
+        if (patch.boundExitIpAt !== undefined && cleanOptionalIso(patch.boundExitIpAt) !== cleanOptionalIso(cur.boundExitIpAt)) {
+          throw new SocialError(
+            'account-permission-owner-only',
+            'Modifying boundExitIpAt on a locked account is restricted to direct owner UI actions only',
+          )
+        }
+      }
+      if ((next.runtimeKind || 'browser') === 'device') {
+        next.deviceProvider = next.deviceProvider || 'local'
+        next.deviceOs = next.deviceOs || 'ios'
+        next.profileId = null
+        next.proxyId = null
+        next.strictExitIpLock = false
+        next.boundExitIp = null
+        next.boundExitIpAt = null
       }
       if ((next.runtimeKind || 'browser') === 'browser') {
         if (patch.strictExitIpLock !== undefined) next.strictExitIpLock = Boolean(patch.strictExitIpLock)

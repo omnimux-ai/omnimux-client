@@ -600,13 +600,19 @@ export function createSocialDispatcher(deps) {
         const profile = acc.profileId ? driverCtx.profiles.find((p) => p.id === acc.profileId) || null : null
         const effectiveProxyId = acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null
         const proxy = effectiveProxyId ? driverCtx.proxies.find((p) => p.id === effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
-        const targetIp = (typeof params.exitIp === 'string' && params.exitIp.trim())
-          || (typeof proxy?.last_ip === 'string' && proxy.last_ip.trim())
-          || null
+        const verifiedProxyIp = typeof proxy?.last_ip === 'string' && proxy.last_ip.trim() ? proxy.last_ip.trim() : null
+        const requestedIp = typeof params.exitIp === 'string' && params.exitIp.trim() ? params.exitIp.trim() : null
+        if (caller === 'agent' && requestedIp && requestedIp !== verifiedProxyIp) {
+          throw new SocialError(
+            'invalid-input',
+            'Agent callers can only lock the verified proxy exit IP (proxy.last_ip)',
+          )
+        }
+        const targetIp = requestedIp || verifiedProxyIp
         if (!targetIp) {
           throw new SocialError('invalid-input', 'No verified proxy exit IP available; probe the proxy first before locking')
         }
-        const isRebind = Boolean(acc.strictExitIpLock && acc.boundExitIp && acc.boundExitIp !== targetIp)
+        const isRebind = Boolean(acc.strictExitIpLock && acc.boundExitIp !== targetIp)
         if (isRebind) {
           if (caller !== 'ui') {
             throw new SocialError(

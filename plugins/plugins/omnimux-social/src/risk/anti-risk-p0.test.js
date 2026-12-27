@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 import { createAccountActions } from '../accounts/account-actions.js'
 import { createAccountsStore } from '../accounts/store.js'
+import { createMcpBrowserPermissionGuard } from '../accounts/permission.js'
 import { createSocialDispatcher } from '../dispatcher.js'
 import { SocialError } from '../errors.js'
 import { createPreflightInjectStage } from '../publish/preflight-inject.js'
@@ -293,5 +294,141 @@ describe('Anti-Risk P0 regressions and Iron Gate', () => {
     assert.ok(sent.some((m) => m.method === 'Input.dispatchKeyEvent' && m.params?.type === 'keyDown' && m.params?.key === 'Enter' && m.params?.windowsVirtualKeyCode === 13))
     assert.ok(sent.some((m) => m.method === 'Input.insertText' && m.params?.text?.includes('First')))
     assert.ok(sent.some((m) => m.method === 'Input.insertText' && m.params?.text?.includes('Second')))
+  })
+
+  it('closes review findings: non-boolean lock bypass, runtimeKind flip, MCP element/draft bypass, type prose, launch_profile gate, and checker_url validation', async () => {
+    const dir = await makeDir()
+    const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+    const riskController = createRiskController({ paths: { riskStateFile: join(dir, 'risk.json') } })
+    const acc = await accountsStore.create({
+      id: 'lock_1',
+      platform: 'tiktok',
+      handle: '@lock1',
+      profileId: 'p_lock',
+      proxyId: 'px_1',
+      agent_usable: true,
+      strictExitIpLock: true,
+      boundExitIp: '203.0.113.10',
+    }, { caller: 'ui' })
+    await accountsStore.create({
+      id: 'peer_1',
+      platform: 'tiktok',
+      handle: '@peer1',
+      profileId: 'p_peer',
+      proxyId: 'px_2',
+      agent_usable: true,
+    }, { caller: 'ui' })
+
+    // Invalid IP string rejected
+    await assert.rejects(
+      () => accountsStore.update(acc.id, { boundExitIp: 'not-an-ip' }, { caller: 'ui' }),
+      (err) => err instanceof SocialError && err.code === 'invalid-input',
+    )
+    // Non-boolean falsy strictExitIpLock bypass rejected
+    for (const badVal of [null, 0, '', false, 'false']) {
+      await assert.rejects(
+        () => accountsStore.update(acc.id, { strictExitIpLock: badVal }, { caller: 'agent' }),
+        (err) => err instanceof SocialError && err.code === 'account-permission-owner-only',
+      )
+    }
+    // runtimeKind flip to device cannot wipe lock
+    await assert.rejects(
+      () => accountsStore.update(acc.id, { runtimeKind: 'device' }, { caller: 'agent' }),
+      (err) => err instanceof SocialError && err.code === 'account-permission-owner-only',
+    )
+    // boundExitIpAt modification blocked while locked
+    await assert.rejects(
+      () => accountsStore.update(acc.id, { boundExitIpAt: '2026-12-27T00:00:00.000Z' }, { caller: 'agent' }),
+      (err) => err instanceof SocialError && err.code === 'account-permission-owner-only',
+    )
+
+    // MCP guard catches element attr, rejects cross-field draft bypass, allows normal fury_type prose, rejects credentials/bad port
+    const guard = createMcpBrowserPermissionGuard({
+      accountsStore,
+      driver: { listProfiles: async () => ({ profiles: [{ id: 'p_lock', name: 'Lock' }] }) },
+    })
+    assert.equal(
+      (await guard.evaluatePreExecute({ name: 'mcp__omnimux-social-browser__fury_click', arguments: { profile: 'p_lock', element: 'button.publish' } }))?.info?.code,
+      'publish-confirmation-required',
+    )
+    assert.equal(
+      (await guard.evaluatePreExecute({ name: 'mcp__omnimux-social-browser__fury_click', arguments: { profile: 'p_lock', text: '立即发布', label: 'preview' } }))?.info?.code,
+      'publish-confirmation-required',
+    )
+    assert.equal(
+      (await guard.evaluatePreExecute({ name: 'mcp__omnimux-social-browser__fury_click', arguments: { profile: 'p_lock', text: '删除账号', selector: '.cancel-btn' } }))?.info?.code,
+      'publish-confirmation-required',
+    )
+    assert.equal(
+      await guard.evaluatePreExecute({ name: 'mcp__omnimux-social-browser__fury_type', arguments: { profile: 'p_lock', text: 'How to publish a book' } }),
+      null,
+    )
+    assert.equal(
+      (await guard.evaluatePreExecute({ name: 'mcp__omnimux-social-browser__fury_type', arguments: { profile: 'p_lock', text: 'preview video', pressEnter: true } }))?.info?.code,
+      'publish-confirmation-required',
+    )
+    assert.equal(
+      (await guard.evaluatePreExecute({ name: 'mcp__omnimux-social-browser__fury_open_url', arguments: { profile: 'p_lock', url: 'https://user:pass@example.com/' } }))?.info?.code,
+      'unsafe-url',
+    )
+    assert.equal(
+      (await guard.evaluatePreExecute({ name: 'mcp__omnimux-social-browser__fury_open_url', arguments: { profile: 'p_lock', url: 'https://example.com:22/' } }))?.info?.code,
+      'unsafe-url',
+    )
+
+    // launch_profile iron gate blocks shared exit IP just like launch_browser
+    const profiles = [
+      { id: 'p_lock', name: 'Lock', proxy_id: 'px_1', timezone: null, languages: null },
+      { id: 'p_peer', name: 'Peer', proxy_id: 'px_2', timezone: null, languages: null },
+    ]
+    const proxies = [
+      { id: 'px_1', last_ip: '203.0.113.10', last_country: 'US' },
+      { id: 'px_2', last_ip: '203.0.113.10', last_country: 'US' },
+    ]
+    const dispatcher = createSocialDispatcher({
+      driver: {
+        isSidecarRunning: () => true,
+        listProfiles: async () => ({ profiles }),
+        listProxies: async () => ({ proxies }),
+        launchProfile: async () => ({ ok: true }),
+      },
+      accountsStore,
+      teamClient: { getStatus: async () => ({}) },
+      riskController,
+      logger: { warn: () => {} },
+    })
+    await assert.rejects(
+      () => dispatcher.manageRuntime({ action: 'launch_profile', profileId: 'p_lock' }, { caller: 'agent' }),
+      (err) => err instanceof SocialError && err.code === 'consistency-high-risk',
+    )
+    // Agent cannot lock unverified arbitrary exit IP
+    await assert.rejects(
+      () => dispatcher.manageRisk({ action: 'set_exit_ip_lock', accountId: 'peer_1', enabled: true, exitIp: '198.51.100.250' }, { caller: 'agent' }),
+      (err) => err instanceof SocialError && err.code === 'invalid-input',
+    )
+
+    // proxies.check re-validates stored HTTP checker_url before IPC
+    const ipcCalls = []
+    const resources = createPiBrowseResources({
+      configStore: { load: async () => ({ geoipPath: null }), update: async () => ({}) },
+      ipcClient: { call: async () => ({}) },
+      sidecar: { getStatus: () => ({ running: true, generation: 1 }) },
+      logger: { warn: () => {} },
+      callIpc: async (method) => {
+        ipcCalls.push(method)
+        if (method === 'proxies.list') {
+          return { proxies: [{ id: 'px_bad', kind: 'http', host: 'p.example.com', port: 8080, checker_url: 'https://bad.example.com/check' }] }
+        }
+        return { ok: true }
+      },
+      markOfflineIfError: () => false,
+      findLocalProfile: async () => null,
+      lookup: async () => [{ address: '127.0.0.1', family: 4 }],
+    })
+    await assert.rejects(
+      () => resources.checkProxy({ proxyId: 'px_bad', action: 'check' }),
+      (err) => err instanceof SocialError && err.code === 'insecure-endpoint',
+    )
+    assert.equal(ipcCalls.includes('proxies.check'), false)
   })
 })

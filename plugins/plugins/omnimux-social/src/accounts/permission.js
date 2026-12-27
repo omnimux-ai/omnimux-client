@@ -1,4 +1,4 @@
-import { isAlternativeNumericIpv4, isBlockedIp, isPrivateHostname, normalizeHostname } from '../../lib/host-kit.js'
+import { isAllowedPublicPort, isAlternativeNumericIpv4, isPrivateHostname, normalizeHostname } from '../../lib/host-kit.js'
 import { MCP_TOOL_PREFIX } from '../constants.js'
 import { SocialError } from '../errors.js'
 
@@ -26,6 +26,9 @@ function checkMcpOpenUrlSafety(args) {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return makePolicyDenyDecision('unsafe-url', `MCP browser navigation blocked: scheme "${parsed.protocol}" is not allowed`)
     }
+    if (parsed.username || parsed.password) {
+      return makePolicyDenyDecision('unsafe-url', 'MCP browser navigation blocked: embedded URL credentials are forbidden')
+    }
     const hostname = normalizeHostname(parsed.hostname)
     const isSingleLabelHost = !hostname.includes('.') && !hostname.includes(':')
     if (
@@ -35,6 +38,10 @@ function checkMcpOpenUrlSafety(args) {
       isPrivateHostname(hostname, { allowPublicIpv6Literal: true })
     ) {
       return makePolicyDenyDecision('unsafe-url', `MCP browser navigation blocked: loopback or private host "${hostname || raw}" is forbidden`)
+    }
+    const port = parsed.port ? Number.parseInt(parsed.port, 10) : (parsed.protocol === 'https:' ? 443 : 80)
+    if (!isAllowedPublicPort(parsed.protocol, port)) {
+      return makePolicyDenyDecision('unsafe-url', `MCP browser navigation blocked: non-standard port ${port} is forbidden`)
     }
   }
   return null
@@ -48,23 +55,37 @@ function checkMcpPublishSemantics(upstreamToolName, args) {
       `MCP ${upstreamToolName} blocked: high-risk publish/submit actions must go through social_publish_manage with confirm: true`,
     )
   }
-  const fields = [args.text, args.label, args.name, args.selector, args.target, args.ariaLabel]
-    .filter((v) => typeof v === 'string' && v.trim())
-    .map((v) => v.trim())
-  if (fields.some((f) => DRAFT_SAFE_HINT_RE.test(f))) {
-    return null
-  }
   const keyName = typeof args.key === 'string' ? args.key.trim().toLowerCase() : ''
   const isEnterSubmit = upstreamToolName === 'fury_type' && (
     args.pressEnter === true ||
     args.enter === true ||
     (keyName === 'enter' && args.purpose !== 'search')
   )
-  const hitText = fields.find((f) => PUBLISH_OR_RISK_ACTION_RE.test(f) || EXACT_RISKY_LABEL_RE.test(f))
-  if (hitText || isEnterSubmit) {
+  if (isEnterSubmit) {
     return makePolicyDenyDecision(
       'publish-confirmation-required',
-      `MCP ${upstreamToolName} blocked: detected high-risk publish/delete/payment action (${hitText || 'Enter submit'}); use social_publish_manage with confirm: true`,
+      `MCP ${upstreamToolName} blocked: Enter submission requires social_publish_manage with confirm: true`,
+    )
+  }
+  // For fury_type, do not scan body text (`args.text`) so composing normal prose never false-positives.
+  const targetKeys = upstreamToolName === 'fury_type'
+    ? ['label', 'name', 'selector', 'target', 'ariaLabel', 'element']
+    : ['text', 'label', 'name', 'selector', 'target', 'ariaLabel', 'element']
+  const fields = targetKeys
+    .map((k) => args[k])
+    .filter((v) => typeof v === 'string' && v.trim())
+    .map((v) => v.trim())
+
+  const hitText = fields.find((f) => {
+    const isRisky = PUBLISH_OR_RISK_ACTION_RE.test(f) || EXACT_RISKY_LABEL_RE.test(f)
+    if (!isRisky) return false
+    // Only exempt if the exact matched text itself indicates a safe draft-only action
+    return !(DRAFT_SAFE_HINT_RE.test(f) && !/(立即发布|确认发布|删除账号|永久删除|立即付款|确认支付)/.test(f))
+  })
+  if (hitText) {
+    return makePolicyDenyDecision(
+      'publish-confirmation-required',
+      `MCP ${upstreamToolName} blocked: detected high-risk publish/delete/payment action (${hitText}); use social_publish_manage with confirm: true`,
     )
   }
   return null

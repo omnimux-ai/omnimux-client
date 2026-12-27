@@ -19,8 +19,8 @@ export function assertSafeProxyActionUrlSyntax(rawUrl, { label = 'rotate_url' } 
   if (!value) {
     throw new SocialError('insecure-endpoint', `${label} must not be empty`)
   }
-  if (CONTROL_CHAR_RE.test(value)) {
-    throw new SocialError('insecure-endpoint', `${label} must not contain whitespace or control characters`)
+  if (CONTROL_CHAR_RE.test(value) || value.includes('|')) {
+    throw new SocialError('insecure-endpoint', `${label} must not contain whitespace, pipe delimiters, or control characters`)
   }
   let parsed
   try {

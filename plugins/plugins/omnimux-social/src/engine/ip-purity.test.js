@@ -12,6 +12,8 @@ describe('ip-purity classification and exit IP usage', () => {
     assert.equal(classifyIpPurity({ org: 'T-Mobile USA Inc.' }).kind, 'mobile')
     assert.equal(classifyIpPurity({ org: 'Comcast Cable Communications' }).kind, 'residential_isp')
     assert.equal(classifyIpPurity({ suggestedKind: 'residential', org: 'Example ISP' }).kind, 'residential')
+    assert.equal(classifyIpPurity({ suggestedKind: 'residential', org: 'AS24940 Hetzner Online GmbH' }).isDatacenter, true)
+    assert.equal(classifyIpPurity({ org: 'Beltelecom ISP' }).kind, 'unknown')
     assert.equal(classifyIpPurity({}).kind, 'unknown')
   })
 

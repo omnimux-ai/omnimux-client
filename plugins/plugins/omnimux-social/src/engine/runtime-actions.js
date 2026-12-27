@@ -1,4 +1,5 @@
 import { resolveAccountProfileUrl, validateNavigationUrl } from '../accounts/profile-url.js'
+import { evaluateAccountConsistency } from './consistency.js'
 import { SocialError } from '../errors.js'
 import { redactAny, redactProxy } from '../redact.js'
 import { requireConfirm } from '../../lib/host-kit.js'
@@ -129,10 +130,36 @@ export function createRuntimeActions({
         const profileId = params.profileId || params.id
         await ctx.assertProfileIdsUsableForCaller([profileId], caller)
         const cdp = params.cdp !== false
+        const allAccounts = await accountsStore.list().catch(() => [])
+        const nonArchived = allAccounts.filter((a) => a && a.profileId === profileId && a.status !== 'archived')
+        const canBypassRiskGate = caller === 'ui' && params.ignoreRiskGate === true && params.confirm === true
+        if (nonArchived.length > 0 && !canBypassRiskGate) {
+          const [{ profiles, proxies }, devices] = await Promise.all([
+            ctx.safeLoadDriverContext(),
+            ctx.safeLoadDevices(),
+          ])
+          for (const bound of nonArchived) {
+            const consistency = evaluateAccountConsistency({
+              account: bound,
+              accounts: allAccounts,
+              profiles,
+              proxies,
+              devices,
+            })
+            if (consistency.level === 'high') {
+              const highMessages = consistency.checks
+                .filter((c) => c?.level === 'high' && c.message)
+                .map((c) => c.message)
+              throw new SocialError(
+                'consistency-high-risk',
+                highMessages.join('; ') || 'High anti-association consistency risk blocked profile launch.',
+                { accountId: bound.id, profileId, checks: consistency.checks },
+              )
+            }
+          }
+        }
         let targetUrl = validateNavigationUrl(params.url)
         if (!targetUrl && profileId) {
-          const nonArchived = (await accountsStore.list().catch(() => []))
-            .filter((a) => a && a.profileId === profileId && a.status !== 'archived')
           const boundAccount = nonArchived.find((a) => a.status === 'active') || nonArchived[0] || null
           if (boundAccount) {
             const listed = typeof driver.listProfiles === 'function'
