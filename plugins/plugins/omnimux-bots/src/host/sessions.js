@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { isAbsolute } from 'node:path'
 import { serviceOf } from './delivery.js'
 import { checkDirectoryOverlap, isFolder } from './folders.js'
-import { BotError, hash } from './state.js'
+import { BotError, hash, indexSessions } from './state.js'
 
 const NATIVE_DELIVERY_TIMEOUT_MS = 15_000
 
@@ -140,10 +140,11 @@ export class WorkspaceProvisionInvalidated extends BotError {
   }
 }
 
-async function abandonNewWorkspaceSession(ctx, registry, session) {
+async function abandonNewWorkspaceSession(ctx, registry, session, getOwners) {
   const agents = serviceOf(ctx, 'agents')
   const sessions = serviceOf(ctx, 'sessions')
   const isUnclaimed = () => {
+    if (getOwners && indexSessions(getOwners()).has(session.id)) return false
     const agent = agents?.get(session.id)
     if (sessions?.get(session.id) !== session || agent?.session !== session || agent.status !== 'idle') return false
     const boundary = agents.turnBoundaryOf?.(session)
@@ -168,7 +169,7 @@ export async function verifySessionDirectory({ bots, privateArchives }, dir, pri
 
 export async function provisionSession(ctx, {
   sessionId, getState, privateBotId, workspaceId, expectedWorkspaceDirectory, reservation,
-  cwd: explicitCwd, title, agentPreset, allowSeeded = false,
+  cwd: explicitCwd, title, agentPreset, allowSeeded = false, onNewSession,
 }, signal) {
   if (!nonEmptySessionId(sessionId)) {
     throw new BotError('unavailable', 'The native Bot session identity could not be verified.')
@@ -258,11 +259,16 @@ export async function provisionSession(ctx, {
   if (session.header.cwd !== targetPath) {
     throw new BotError('conflict', 'The Bot session directory could not be verified.')
   }
+  // Handoff and group candidates have no reservation. They can acquire an
+  // owner while waiting for the state lock or during native cancellation.
+  let cleanup
+  const abandon = () => cleanup ??= abandonNewWorkspaceSession(ctx, registry, session, onNewSession && getState)
+  if (!existing) onNewSession?.(abandon)
   async function rejectChangedWorkspace() {
     // A resumed reservation can already have a different owner. Only clean
     // up a freshly created, still unclaimed native Session.
     try {
-      if (!existing) await abandonNewWorkspaceSession(ctx, registry, session)
+      if (!existing) await abandon()
     } catch (cause) {
       throw new WorkspaceProvisionInvalidated({ cause })
     }

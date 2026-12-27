@@ -1710,6 +1710,125 @@ test('ensureRoomSession provisions relay session with vision model priority, C16
   assert.ok(storedRoom.parts.some(p => p.sessionId === firstSid))
 })
 
+for (const kind of ['member', 'relay']) {
+  for (const rotate of [false, true]) {
+    test(`group ${kind} ${rotate ? 'rotation' : 'creation'} leaves no registration after a directory conflict`, async t => {
+      const h = makeHarness(t)
+      const privateDir = join(h.rootDir, 'private')
+      const independentDir = join(h.rootDir, 'independent')
+      for (const dir of [privateDir, independentDir]) mkdirSync(dir)
+
+      const roots = new Map()
+      const get = h.ctx.get
+      h.ctx.get = name => name === 'sandboxPolicy' ? {
+        registerWritableRoot(session, dir) {
+          roots.set(session.header.id, dir)
+          return () => roots.delete(session.header.id)
+        },
+      } : get(name)
+
+      const runtime = await createBotRuntime(h.ctx)
+      t.after(() => runtime.close())
+      const createBot = (name, opts = {}) => runtime.run({
+        requestId: name, action: 'createBot', name, role: name, instructions: name, ...opts,
+      })
+      const alpha = await createBot('Alpha', { workspaceId: 'ws-1' })
+      const beta = await createBot('Beta', { workspaceId: 'ws-1' })
+      await createBot('Private', { private: true, workDir: privateDir })
+      const createRoom = () => runtime.groups.createGroup({
+        name: 'Project group',
+        members: [alpha.botId, beta.botId],
+        extra_dirs: [h.extraDir],
+      })
+      const moveProject = dir => h.ctx.workspaceRegistry.environments.setMainDirectory('env-ws-1', dir)
+      const getRoom = id => h.getSavedState().rooms[id]
+      const prepare = (room, previous) => kind === 'member'
+        ? runtime.groups.ensureMemberSession(room, h.getSavedState().bots[alpha.botId], { forceRotateFrom: previous })
+        : runtime.groups.ensureRoomSession(room.id).then(result => result.sessionId)
+      const registered = room => kind === 'member' ? room.sessions[alpha.botId] : room.sessionId
+      const history = room => (kind === 'member' ? room.segments[alpha.botId] : room.parts) ?? []
+
+      const deferredRelay = kind === 'relay' && !rotate
+      if (deferredRelay) moveProject(privateDir)
+      const room = await createRoom()
+      const previous = rotate ? await prepare(room) : undefined
+      assert.equal(registered(getRoom(room.id)), previous)
+      if (rotate && kind === 'member') assert.equal(roots.get(previous), realpathSync(h.extraDir))
+
+      moveProject(privateDir)
+      await assert.rejects(prepare(getRoom(room.id), previous), error => error?.code === 'conflict')
+      const after = getRoom(room.id)
+      assert.equal(registered(after), previous, 'a refused session must not replace the current registration')
+      assert.deepEqual(history(after), [], 'the old session must remain current')
+      if (previous) assert.equal(h.ctx.sessions.get(previous).header.cwd, h.wsDir)
+      if (rotate && kind === 'member') assert.equal(roots.get(previous), realpathSync(h.extraDir))
+
+      const independent = await createBot('Independent', { private: true, workDir: independentDir })
+      assert.equal(h.ctx.sessions.get(independent.sessionId).header.cwd, realpathSync(independentDir))
+
+      moveProject(h.wsDir)
+      const results = await Promise.all([prepare(after, previous), prepare(after, previous)])
+      assert.equal(results[0], results[1], 'concurrent preparations must use one current session')
+      assert.equal(registered(getRoom(room.id)), results[0])
+      assert.equal(h.ctx.sessions.get(results[0]).header.cwd, h.wsDir)
+    })
+  }
+
+  test(`group ${kind} keeps its current session when a pending directory becomes private`, async t => {
+    const h = makeHarness(t)
+    const pendingDir = join(h.rootDir, 'pending')
+    mkdirSync(pendingDir)
+    let pendingId
+    const release = Promise.withResolvers()
+    const flush = h.ctx.sessions.flush
+    h.ctx.sessions.flush = async session => {
+      if (session.header.id.startsWith('bot-room-') && session.header.cwd === pendingDir) {
+        session.id = session.header.id
+        pendingId = session.header.id
+        await release.promise
+      }
+      return flush(session)
+    }
+    const archived = []
+    h.ctx.workspaceRegistry.archiveSession = async sessionId => { archived.push(sessionId) }
+    h.ctx.agents.turnBoundaryOf = () => ({ lastTurn: 0, openTurnStartSeq: null })
+
+    const runtime = await createBotRuntime(h.ctx)
+    t.after(() => runtime.close())
+    const createBot = (name, opts = {}) => runtime.run({
+      requestId: name, action: 'createBot', name, role: name, instructions: name, ...opts,
+    })
+    const alpha = await createBot('Alpha', { workspaceId: 'ws-1' })
+    const beta = await createBot('Beta', { workspaceId: 'ws-1' })
+    const room = await runtime.groups.createGroup({ name: 'Project group', members: [alpha.botId, beta.botId] })
+    const getRoom = () => h.getSavedState().rooms[room.id]
+    const registered = room => kind === 'member' ? room.sessions[alpha.botId] : room.sessionId
+    const prepare = previous => kind === 'member'
+      ? runtime.groups.ensureMemberSession(getRoom(), h.getSavedState().bots[alpha.botId], { forceRotateFrom: previous })
+      : runtime.groups.ensureRoomSession(room.id).then(result => result.sessionId)
+    const moveProject = dir => h.ctx.workspaceRegistry.environments.setMainDirectory('env-ws-1', dir)
+
+    const original = await prepare()
+    moveProject(pendingDir)
+    const preparing = prepare(original)
+    const refused = assert.rejects(preparing, error => error?.code === 'workspace-not-found' || error?.code === 'conflict')
+    try {
+      await waitForGroup(() => pendingId)
+      const duringPreparation = registered(getRoom())
+      moveProject(h.wsDir)
+      assert.equal(duringPreparation, original, 'a pending native write must not publish the candidate')
+      const result = await createBot('Private', { private: true, workDir: pendingDir })
+      assert.equal(h.ctx.sessions.get(result.sessionId).header.cwd, realpathSync(pendingDir))
+    } finally {
+      release.resolve()
+      await refused
+    }
+    assert.equal(registered(getRoom()), original)
+    assert.equal(h.ctx.sessions.get(original).header.cwd, h.wsDir)
+    assert.deepEqual(archived, [pendingId], 'cleanup must archive only the unused candidate')
+  })
+}
+
 test('ensureRoomSession falls back to local/default model cleanly when only local models exist', async t => {
   const h = makeHarness(t)
   const localOnlySelections = []

@@ -13,7 +13,7 @@ import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import fc from 'fast-check'
 import { createBotRuntime } from './index.js'
-import { deliver } from './sessions.js'
+import { deliver, provisionSession } from './sessions.js'
 import { hash, parseInput } from './state.js'
 import { apply } from '../index.js'
 
@@ -499,6 +499,38 @@ test('a directory change during reservation invalidates the operation before any
   assert.deepEqual(state.calls, [])
   const fresh = await runtime.run({ ...newBot, requestId: 'fresh-directory' })
   assert.equal(state.live.get(fresh.sessionId).header.cwd, replacement)
+})
+
+test('only an unregistered empty candidate from this allocation can be abandoned', async t => {
+  const { ctx, state } = await makeRuntime(t)
+  const owners = { bots: {}, rooms: {}, operations: {} }
+  const cancelled = []
+  const archived = []
+  state.allowDirectProvision = true
+  ctx.agents.turnBoundaryOf = () => ({ lastTurn: 0, openTurnStartSeq: null })
+  ctx.workspaceRegistry.archiveSession = async id => archived.push(id)
+  const claim = id => { owners.rooms[id] = { id, sessionId: id } }
+  ctx.sessionController.cancel = ({ sessionId }) => {
+    cancelled.push(sessionId)
+    if (sessionId === 'during-cancel') claim(sessionId)
+  }
+  const prepare = async sessionId => {
+    let abandon
+    await provisionSession(ctx, {
+      sessionId, cwd: state.directory, title: 'Candidate', getState: () => owners,
+      onNewSession: cleanup => { abandon = cleanup },
+    })
+    return abandon
+  }
+  for (const id of ['claimed', 'during-cancel', 'unclaimed']) {
+    const abandon = await prepare(id)
+    if (id === 'claimed') claim(id)
+    await abandon?.()
+    await abandon?.()
+  }
+  assert.equal(await prepare('claimed'), undefined)
+  assert.deepEqual(cancelled, ['during-cancel', 'unclaimed'])
+  assert.deepEqual(archived, ['unclaimed'])
 })
 
 test('workspace changes during native creation or flush leave no usable Bot binding', async t => {

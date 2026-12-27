@@ -1,5 +1,5 @@
 import { ACTIVE_TASK_STATUSES, foregroundAddress, pushThreadPart, taskAddress } from '../vendor/threads.js'
-import { BOTS_SOURCE_KIND, headOf } from './delivery.js'
+import { BOTS_SOURCE_KIND, headOf, serviceOf } from './delivery.js'
 import { assertSession, flushNativeSession, observe, provisionSession, verifySessionDirectory, workspaceDirectoryOf } from './sessions.js'
 import { BotError, findBot } from './state.js'
 import {
@@ -319,6 +319,17 @@ export function createBotTaskHandoff({
       const freshSid = mintId('session-bot')
       let actualNewSid = freshSid
       let forked = false
+      let checkWorkspaceBinding
+      let abandonFreshSession
+
+      async function rejectReplacement(error) {
+        try {
+          await abandonFreshSession?.()
+        } catch (cause) {
+          warn('omnimux-bots: failed to archive an unclaimed foreground session', { code: cause?.code })
+        }
+        throw error
+      }
 
       // Capture live claim/turn & peer work BEFORE awaiting fork()/provisionSession()
       // so Turn 1 yielding/ending during fork() never drops activePeerWork linkage.
@@ -331,28 +342,50 @@ export function createBotTaskHandoff({
         typeof preLive?.coordWorkId === 'string' ? preLive.coordWorkId : undefined,
       )
 
-      if (typeof ctx.sessionController?.fork === 'function') {
-        try {
-          const res = await ctx.sessionController.fork({ sessionId: oldSid })
-          if (res?.sessionId) {
-            actualNewSid = res.sessionId
-            forked = true
-            await ctx.sessionController?.rename?.({ sessionId: actualNewSid, title: bot.name }).catch(() => {})
+      const controller = serviceOf(ctx, 'sessionController')
+      const sessions = serviceOf(ctx, 'sessions')
+      const privateBotId = bot.private === true ? bot.id : undefined
+      if (typeof controller?.fork === 'function') {
+        const liveSource = sessions?.get(oldSid)
+        const observed = liveSource ? undefined : await observe(ctx, oldSid)
+        const header = liveSource?.header ?? observed?.header
+        observed?.[Symbol.dispose]()
+        if (header) {
+          // A fork inherits the source directory and history.
+          assertSession(header, oldSid, { allowSeeded: true })
+          await verifySessionDirectory(getState(), header.cwd, privateBotId)
+          try {
+            const res = await controller.fork({ sessionId: oldSid })
+            if (res?.sessionId) {
+              actualNewSid = res.sessionId
+              forked = true
+            }
+          } catch (error) {
+            if (error?.code !== 'session/fork-unavailable' && error?.code !== 'session/not-found') {
+              warn('omnimux-bots: foreground session fork failed', { code: error?.code })
+            }
           }
-        } catch {}
+        }
       }
-      if (!forked) {
-        const effectiveCwd = bot.workDir ?? (bot.workspaceId ? workspaceDirectoryOf(ctx, bot.workspaceId) : undefined) ?? getTeamDir?.()
-        const useExplicitCwd = bot.workDir !== undefined
-        await provisionSession(ctx, {
+      if (forked) {
+        if (actualNewSid === oldSid || ownerOf?.(actualNewSid)) {
+          throw new BotError('conflict', 'The new foreground session already has an owner.')
+        }
+        await controller.rename?.({ sessionId: actualNewSid, title: bot.name }).catch(error => {
+          warn('omnimux-bots: foreground session rename failed', { code: error?.code })
+        })
+      } else {
+        const cwd = bot.workDir ?? (bot.workspaceId === undefined && !bot.private ? getTeamDir?.() : undefined)
+        checkWorkspaceBinding = await provisionSession(ctx, {
           getState,
-          privateBotId: bot.private === true ? bot.id : undefined,
+          privateBotId,
           sessionId: actualNewSid,
-          workspaceId: useExplicitCwd ? undefined : bot.workspaceId,
-          cwd: useExplicitCwd ? effectiveCwd : undefined,
+          workspaceId: cwd === undefined ? bot.workspaceId : undefined,
+          cwd,
           title: bot.name,
           agentPreset: bot.agentPreset,
-        })
+          onNewSession: cleanup => { abandonFreshSession = cleanup },
+        }).catch(rejectReplacement)
       }
 
       const now = Date.now()
@@ -406,6 +439,19 @@ export function createBotTaskHandoff({
         if (latestBot.sessionId !== oldSid) {
           throw new BotError('stale', 'This conversation has already moved on.')
         }
+        const replacement = sessions?.get(actualNewSid)
+        assertSession(replacement?.header, actualNewSid, { allowSeeded: forked })
+        const directory = replacement.header.cwd
+        await verifySessionDirectory(latestState, directory, latestBot.private === true ? latestBot.id : undefined)
+        if (sessions?.get(actualNewSid) !== replacement || replacement.header.cwd !== directory) {
+          throw new BotError('stale', 'The new foreground session directory changed.')
+        }
+        if (actualNewSid === oldSid || ownerOf?.(actualNewSid)) {
+          throw new BotError('conflict', 'The new foreground session already has an owner.')
+        }
+        const rejection = checkWorkspaceBinding?.()
+        if (rejection) await rejection
+
         const updatedBot = structuredClone(latestBot)
         if (!pushThreadPart(updatedBot, oldSid, actualNewSid, { sessionId: oldSid, endedAt: now })) {
           // Ensure foreground switches cleanly even if segments array was empty.
@@ -444,7 +490,7 @@ export function createBotTaskHandoff({
           completedMoveOps: nextCompletedOps,
         }, { sessionId: actualNewSid })
         return updatedBot
-      })
+      }).catch(rejectReplacement)
 
       if (writableCoordDb()) {
         const db = coordDb()

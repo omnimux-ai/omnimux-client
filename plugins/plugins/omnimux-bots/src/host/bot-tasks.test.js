@@ -346,6 +346,114 @@ test('start_task falls back cleanly when context > 60% or different workdir, and
   assert.equal(h.getState().bots['bot-1'].sessionId, moved.sessionId)
 })
 
+test('moving a foreground conversation only binds a verified replacement directory', async t => {
+  const cases = [
+    { name: 'already protected fork source', fork: true, protectBefore: true, code: 'conflict' },
+    { name: 'fork directory becomes protected before registration', fork: true, protectAfter: true, code: 'conflict' },
+    { name: 'native fork does not report its directory', fork: true, missingDirectory: true, code: 'unavailable' },
+    { name: 'fresh session directory becomes protected before registration', protectAfter: true, code: 'conflict', archive: true },
+    { name: 'fresh session is claimed before registration', protectAfter: true, claimed: true, code: 'conflict' },
+    { name: 'project changes directory before fresh session registration', changeDirectory: true, code: 'workspace-not-found', archive: true },
+    { name: 'renaming a fresh session fails', renameFails: true, code: 'native-rename-failed', archive: true },
+    { name: 'flushing a fresh session fails', flushFails: true, code: 'unavailable', archive: true },
+    { name: 'project has a different safe directory' },
+    { name: 'ordinary Bot without a project uses the team directory', noWorkspace: true },
+    { name: 'missing assigned project cannot substitute the team directory', missingWorkspace: true, code: 'workspace-not-found' },
+  ]
+  for (const scenario of cases) {
+    await t.test(scenario.name, async t => {
+      const root = mkdtempSync(join(tmpdir(), 'omx-fg-directory-'))
+      t.after(() => rmSync(root, { recursive: true, force: true }))
+      let beforeRegistration
+      const h = createTasksFixture(root, {
+        forkErrorCode: scenario.fork ? undefined : 'session/fork-unavailable',
+        withStateLock: async fn => {
+          beforeRegistration?.()
+          return fn()
+        },
+      })
+      t.after(() => h.cleanup())
+
+      const controller = h.ctx.sessionController
+      const registry = h.ctx.workspaceRegistry
+      const move = () => h.botTasks.moveForegroundToBackground({
+        botId: 'bot-1', expectedSessionId: 'sess-fg', operationId: 'move-fg',
+      })
+      const archived = []
+      const cancelled = []
+      const oldSession = h.sessions.get('sess-fg')
+      const oldEvents = structuredClone(oldSession.events)
+      const proposedDir = scenario.fork || scenario.noWorkspace ? h.teamDir : h.altDir
+      let newSessionId
+      let forkCalls = 0
+
+      h.updateState(state => {
+        const bot = state.bots['bot-1']
+        delete bot.workDir
+        if (scenario.noWorkspace) delete bot.workspaceId
+        if (scenario.missingWorkspace) bot.workspaceId = 'missing-project'
+      })
+      registry.environments.setMainDirectory('env-ws-team', h.altDir)
+      h.ctx.agents.turnBoundaryOf = session => ({ lastTurn: session.events.length ? 1 : 0, openTurnStartSeq: null })
+      registry.archiveSession = async sessionId => {
+        archived.push(sessionId)
+        h.sessions.delete(sessionId)
+        h.agents.delete(sessionId)
+      }
+      controller.cancel = ({ sessionId }) => { cancelled.push(sessionId) }
+      if (scenario.renameFails) {
+        controller.rename = async () => { throw Object.assign(new Error('rename failed'), { code: 'native-rename-failed' }) }
+      }
+      if (scenario.flushFails) h.ctx.sessions.flush = async () => false
+      const fork = controller.fork
+      controller.fork = async input => {
+        forkCalls += 1
+        const result = await fork(input)
+        newSessionId = result.sessionId
+        if (scenario.missingDirectory) delete h.sessions.get(newSessionId).header.cwd
+        return result
+      }
+      const create = controller.create
+      controller.create = async input => {
+        const result = await create(input)
+        newSessionId = result.sessionId
+        return result
+      }
+      const protectDirectory = () => h.updateState(state => {
+        state.privateArchives = [{ workDir: proposedDir, name: 'Archived' }]
+        if (scenario.claimed) state.bots['bot-priv'].sessionId = newSessionId
+      })
+      if (scenario.protectBefore) protectDirectory()
+      beforeRegistration = () => {
+        if (scenario.protectAfter) protectDirectory()
+        if (scenario.changeDirectory) registry.environments.setMainDirectory('env-ws-team', h.privDir)
+      }
+
+      if (scenario.code) {
+        await assert.rejects(move(), { code: scenario.code })
+        assert.equal(h.getState().bots['bot-1'].sessionId, 'sess-fg')
+        assert.deepEqual(h.getState().bots['bot-1'].tasks, [])
+        assert.deepEqual(h.getState().completedMoveOps, {})
+        assert.deepEqual(h.permissionCalls, [])
+        assert.deepEqual(h.modelCalls, [])
+        const cleanup = scenario.archive ? [newSessionId] : []
+        assert.deepEqual(cancelled, cleanup)
+        assert.deepEqual(archived, cleanup)
+        if (scenario.protectBefore) assert.equal(forkCalls, 0)
+        if (newSessionId && !scenario.archive) assert.ok(h.sessions.has(newSessionId))
+      } else {
+        const moved = await move()
+        assert.equal(moved.sessionId, newSessionId)
+        assert.equal(h.sessions.get(newSessionId).header.cwd, proposedDir)
+        assert.equal(h.getState().bots['bot-1'].tasks[0].sessionId, 'sess-fg')
+        assert.deepEqual(await move(), moved)
+      }
+      assert.strictEqual(h.sessions.get('sess-fg'), oldSession)
+      assert.deepEqual(oldSession.events, oldEvents)
+    })
+  }
+})
+
 test('concurrent task completions on the same Bot serialize cleanly and failed auto fg-handoff does not drop inbox messages', { timeout: 3000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'omx-tasks-race-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -505,7 +613,7 @@ test('concurrent task completions on the same Bot serialize cleanly and failed a
   assert.equal(state.bots['bot-1'].sessionId, 'sess-fg')
 })
 
-test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() across next-step, next-turn, claimed-before-prestep, and blocked settlement', async t => {
+test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() across next-step, next-turn, claimed-before-prestep, and blocked settlement', { timeout: 3000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'omx-tasks-claim-race-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
 
@@ -679,8 +787,12 @@ test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() a
     fn(sessions.get(oldSidA), { type: 'turn/start', data: { turn: 1 } })
   }
 
-  let releaseForkA
-  pendingForkGate = () => new Promise((resolve) => { releaseForkA = resolve })
+  const forkReadyA = Promise.withResolvers()
+  const forkReleaseA = Promise.withResolvers()
+  pendingForkGate = () => {
+    forkReadyA.resolve()
+    return forkReleaseA.promise
+  }
 
   const steerMsg = { id: 'msg-steer-1', role: 'user', content: [{ type: 'text', text: 'User interrupt A' }], source: { kind: 'user', rpcId: 'rpc-steer-1' } }
   agentA.inbox.nextStep.push(steerMsg)
@@ -694,8 +806,8 @@ test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() a
     () => ({ kind: 'enter', messages: [...claimedA] }),
   )
 
-  await new Promise(resolve => setTimeout(resolve, 15))
-  releaseForkA()
+  await forkReadyA.promise
+  forkReleaseA.resolve()
   const decisionA = await preStepPromiseA
   await new Promise(resolve => setTimeout(resolve, 25))
 
@@ -734,8 +846,12 @@ test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() a
   scheduler.activeClaims.set(oldSidB, { workId: 'w-peer-b', claimToken: 'clm-b', claimedRevision: 0, claimedInboxSeq: 0, throughSeq: 0, deliveredSeqs: [], forceSettle: true })
   scheduler.dispatchNote('w-peer-b', 'Silent unread context note')
 
-  let releaseForkB
-  pendingForkGate = () => new Promise((resolve) => { releaseForkB = resolve })
+  const forkReadyB = Promise.withResolvers()
+  const forkReleaseB = Promise.withResolvers()
+  pendingForkGate = () => {
+    forkReadyB.resolve()
+    return forkReleaseB.promise
+  }
 
   const queueMsg = { id: 'msg-turn-1', role: 'user', content: [{ type: 'text', text: 'User queued B' }], source: { kind: 'user', rpcId: 'rpc-turn-1' } }
   agentB.inbox.nextTurn.push(queueMsg)
@@ -748,8 +864,8 @@ test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() a
     () => ({ kind: 'enter', messages: [...claimedB, runtimeContextMsg] }),
   )
 
-  await new Promise(resolve => setTimeout(resolve, 15))
-  releaseForkB()
+  await forkReadyB.promise
+  forkReleaseB.resolve()
   const decisionB = await preStepPromiseB
   await new Promise(resolve => setTimeout(resolve, 25))
 
@@ -785,16 +901,21 @@ test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() a
   })
   scheduler.activeClaims.set(oldSidC, { workId: 'w-peer-c', claimToken: 'clm-c', claimedRevision: 0, claimedInboxSeq: 0, throughSeq: 0, deliveredSeqs: [], forceSettle: true })
 
-  let releaseForkC
-  pendingForkGate = () => new Promise((resolve) => { releaseForkC = resolve })
+  const forkReadyC = Promise.withResolvers()
+  const forkReleaseC = Promise.withResolvers()
+  pendingForkGate = () => {
+    forkReadyC.resolve()
+    return forkReleaseC.promise
+  }
 
   const gapMsg = { id: 'msg-gap-1', role: 'user', content: [{ type: 'text', text: 'User gap C' }], source: { kind: 'user', rpcId: 'rpc-gap-1' } }
   agentC.inbox.nextTurn.push(gapMsg)
   for (const fn of handlers.get('agent/inbox/inserted') ?? []) fn({ agent: agentC, message: gapMsg })
 
   // DSH claims synchronously and emits agent/inbox/claimed, then awaits tools.resolve() while fork() finishes
+  await forkReadyC.promise
   const claimedC = agentC.inbox.claim('next-turn', 3, agentC, { emitClaimed: true })
-  releaseForkC()
+  forkReleaseC.resolve()
   await new Promise(resolve => setTimeout(resolve, 25))
 
   const newFgSidC = state.bots['bot-1'].sessionId
