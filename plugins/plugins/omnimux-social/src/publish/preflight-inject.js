@@ -136,6 +136,30 @@ export function createPreflightInjectStage({
       return { passed: false, record: res.record, account, profile, exitKey }
     }
 
+    const activeFarm = ctxData.activeFarmByProfileId?.get(profile.id) || null
+    const coldStartOverridden = caller === 'ui' && record?.overrideColdStartLock === true
+    if (ctxData.farmsLoadError && !coldStartOverridden) {
+      const res = await recordsStore.updateTask(recordId, task.id, {
+        status: 'failed',
+        reasonCode: 'cold_start_farm_lock',
+        exitKey,
+        message: `Unable to verify warmup farm cold-start lock (fail-closed): ${ctxData.farmsLoadError}`,
+      })
+      runtime.emitProgress({ record: res.record, task, status: 'failed', phase: 'preflight', detail: res.task?.message || '' })
+      return { passed: false, record: res.record, account, profile, exitKey }
+    }
+    if (activeFarm && !coldStartOverridden) {
+      const farmLabel = activeFarm.name || activeFarm.farmId || 'warmup'
+      const res = await recordsStore.updateTask(recordId, task.id, {
+        status: 'failed',
+        reasonCode: 'cold_start_farm_lock',
+        exitKey,
+        message: `Profile is locked by active warmup farm "${farmLabel}"; pause the farm or explicitly override from the UI.`,
+      })
+      runtime.emitProgress({ record: res.record, task, status: 'failed', phase: 'preflight', detail: res.task?.message || '' })
+      return { passed: false, record: res.record, account, profile, exitKey }
+    }
+
     const riskGate = await riskController.checkPreflight({ account, exitKey })
     if (!riskGate.allowed) {
       const res = await recordsStore.updateTask(recordId, task.id, {
@@ -308,6 +332,32 @@ export function createPreflightInjectStage({
       }
       const profile = resolvedProfile || (account.profileId ? { id: account.profileId } : null)
       if (!profile) throw new SocialError('invalid-input', `Account "${account.handle}" has no bound browser profile`)
+
+      const coldStartOverridden = caller === 'ui' && record?.overrideColdStartLock === true
+      if (ctxData.farmsLoadError && !coldStartOverridden) {
+        const errMsg = `Unable to verify warmup farm cold-start lock (fail-closed): ${ctxData.farmsLoadError}`
+        const res = await recordsStore.updateTask(recordId, task.id, {
+          status: 'failed',
+          reasonCode: 'cold_start_farm_lock',
+          message: errMsg,
+        })
+        runtime.emitProgress({ record: res.record, task, status: 'failed', phase: 'inject', detail: errMsg })
+        latestRecord = res.record
+        continue
+      }
+      const activeFarm = ctxData.activeFarmByProfileId?.get(profile.id) || null
+      if (activeFarm && !coldStartOverridden) {
+        const farmLabel = activeFarm.name || activeFarm.farmId || 'warmup'
+        const errMsg = `Profile is locked by active warmup farm "${farmLabel}"; pause the farm or explicitly override from the UI.`
+        const res = await recordsStore.updateTask(recordId, task.id, {
+          status: 'failed',
+          reasonCode: 'cold_start_farm_lock',
+          message: errMsg,
+        })
+        runtime.emitProgress({ record: res.record, task, status: 'failed', phase: 'inject', detail: errMsg })
+        latestRecord = res.record
+        continue
+      }
 
       const controller = new AbortController()
       runtime.registerTaskController(task.id, controller)

@@ -178,6 +178,7 @@ export function createPublishRecordsStore(opts) {
       coverMode: effectiveMode === 'video' ? coverModeRaw : 'default',
       cover: effectiveMode === 'video' && input.cover ? input.cover : null,
       scheduleMeta: input.scheduleMeta && typeof input.scheduleMeta === 'object' ? { ...input.scheduleMeta } : null,
+      overrideColdStartLock: input.overrideColdStartLock === true,
       status: 'draft',
       tasks,
       createdAt: ts,

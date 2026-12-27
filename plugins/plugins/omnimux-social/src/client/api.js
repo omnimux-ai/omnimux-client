@@ -73,6 +73,8 @@ export const api = {
 
   listProfiles: (query) => request(`/profiles${buildQuery(query)}`),
   listPersonas: () => request('/personas'),
+  suggestPersona: (query) => request(`/profiles/suggest-persona${buildQuery(query)}`),
+  previewProfile: (body) => request('/profiles/preview', { method: 'POST', body }),
   upsertProfile: (body) => request('/profiles', { method: 'POST', body }),
   manageProfiles: (body) => request('/profiles/manage', { method: 'POST', body }),
   launchProfile: (id, body = {}) => request(`/profiles/${encodeURIComponent(id)}/launch`, { method: 'POST', body }),
@@ -83,7 +85,20 @@ export const api = {
   parseProxies: (body) => request('/proxies/parse', { method: 'POST', body }),
   importProxies: (body) => request('/proxies/import', { method: 'POST', body }),
   checkProxy: (body) => request('/proxies/check', { method: 'POST', body }),
+  sniffProxy: (body) => request('/proxies/sniff', { method: 'POST', body }),
   deleteProxy: (body) => request('/proxies/delete', { method: 'POST', body }),
+
+  getWarmDefaults: () => request('/warmup/defaults'),
+  getWarmStatus: () => request('/warmup/status'),
+  startWarmup: (body) => request('/warmup/start', { method: 'POST', body }),
+  stopWarmup: (body) => request('/warmup/stop', { method: 'POST', body }),
+  clearWarmup: () => request('/warmup/clear', { method: 'POST', body: {} }),
+  listFarms: () => request('/farms'),
+  createFarm: (body) => request('/farms', { method: 'POST', body }),
+  pauseFarm: (farmId, paused = true) =>
+    request(`/farms/${encodeURIComponent(farmId)}/pause`, { method: 'POST', body: { paused } }),
+  deleteFarm: (farmId, confirm = true) =>
+    request(`/farms/${encodeURIComponent(farmId)}`, { method: 'DELETE', body: { confirm } }),
 
   listBlocklists: () => request('/blocklists'),
   manageBlocklists: (body) => request('/blocklists', { method: 'POST', body }),
