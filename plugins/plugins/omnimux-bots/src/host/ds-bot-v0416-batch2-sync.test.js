@@ -17,6 +17,7 @@ import { install as installMemory } from './memory.js'
 import { validateMemoryConfigPatch } from './memory-helpers.js'
 import { createPartsCompaction } from './parts-compaction.js'
 import { createPartsStorage } from './parts-storage.js'
+import { invitationId, registerInvitations, roomPostKey } from './room-posts.js'
 import {
   collapseRepeatedLines,
   compactPrettyJson,
@@ -494,9 +495,10 @@ async function probeStewardHistory(t, {
   await native.plugin(SessionStore)
 
   const sid = 'recipient-session'
-  const workId = 'settled-work'
   const recipient = { id: 'recipient', private: false }
   const sender = { id: 'sender', private: history === 'private-delegation' }
+  const postKey = roomPostKey('test-room', { requestId: 'post', fromBotId: sender.id, fromSessionId: 'sender-session' })
+  const workId = history === 'invitation' ? invitationId(postKey, recipient.id) : 'settled-work'
   const privateMember = { id: 'private-member', private: true }
   const bots = new Map([[recipient.id, recipient], [sender.id, sender], [privateMember.id, privateMember]])
   const rooms = new Map()
@@ -505,7 +507,19 @@ async function probeStewardHistory(t, {
     rooms.set('test-room', { id: 'test-room', members, sessions: { recipient: sid }, segments: {}, log: [] })
   }
 
-  if (history === 'note') {
+  if (history === 'invitation') {
+    registerInvitations(workDb, rooms.get('test-room'), {
+      openingPost: true, postKey, seq: 1, intent: 'request', from: sender.id, route: { to: [recipient.id] },
+    })
+    workDb.settleWork({ workId, outcome: 'done', force: true })
+    workDb.close()
+    workDb = openCoordinationDb({ path: workPath })
+    const stored = workDb.getWork(workId)
+    assert.equal(stored.status, 'done')
+    assert.equal(stored.sessionId, sid)
+    assert.equal(stored.privacyScoped, false)
+    assert.equal(stored.meta.postKey, postKey)
+  } else if (history === 'note') {
     workDb.ensureForegroundWork({ workId, botId: recipient.id, sessionId: sid })
   } else if (history !== 'user' && history !== 'missing-work' && history !== 'unknown-origin') {
     const privateWork = history === 'private-delegation' || history === 'private-upstream-delegation'
@@ -545,6 +559,8 @@ async function probeStewardHistory(t, {
     ...(room === undefined ? { senderSessionId: sender.id } : { roomId: 'test-room', botId: recipient.id }),
     ...(history === 'unknown-origin' ? {} : { coordWorkId: workId }),
     ...(history === 'batch' ? { coordDeliveredSeqs: [1, 2] } : {}),
+    ...(history === 'answer' ? { role: 'answer', work: workId, coordDeliveredSeqs: [2] } : {}),
+    ...(history === 'invitation' ? { userOriginated: true } : {}),
   }
   session.append('turn/start', { turn: 1 })
   session.append('user/message', {
@@ -632,6 +648,12 @@ test('a recipient work cannot prove the origin of a relay batch', async t => {
   })
 })
 
+test('an answer to an ordinary work does not identify the work that supplied it', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { history: 'answer' }), {
+    calls: ['session-test/original'], decision: 'switch',
+  })
+})
+
 test('steward stays on the session model when a regular sender passes on privacy-scoped work', async t => {
   assert.deepEqual(await probeStewardHistory(t, { history: 'private-upstream-delegation' }), {
     calls: ['session-test/original'], decision: 'switch',
@@ -661,8 +683,16 @@ test('steward uses the configured auxiliary model for ordinary input and verifie
   assert.deepEqual(await probeStewardHistory(t), { calls: ['aux-test/helper'], decision: 'compact' })
 })
 
-test('steward uses the auxiliary model for verified ordinary groups and stays on the session model for groups with a private member', async t => {
-  assert.deepEqual(await probeStewardHistory(t, { room: 'ordinary' }), { calls: ['aux-test/helper'], decision: 'compact' })
+test('a group invitation and its attached transcript cannot prove each sender work', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { room: 'ordinary', history: 'invitation' }), {
+    calls: ['session-test/original'], decision: 'switch',
+  })
+  assert.deepEqual(await probeStewardHistory(t, { room: 'ordinary' }), { calls: ['session-test/original'], decision: 'switch' })
+})
+
+test('steward uses the auxiliary model for verified user input in ordinary groups only', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { room: 'ordinary', history: 'user' }), { calls: ['aux-test/helper'], decision: 'compact' })
+  assert.deepEqual(await probeStewardHistory(t, { room: 'private', history: 'user' }), { calls: ['session-test/original'], decision: 'switch' })
   assert.deepEqual(await probeStewardHistory(t, { room: 'private' }), { calls: ['session-test/original'], decision: 'switch' })
 })
 

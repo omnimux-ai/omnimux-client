@@ -463,8 +463,9 @@ function stewardAllowsCrossProvider(rt, ctx, agent, sources) {
       }
       for (const source of sources) {
         if (source?.kind !== BOTS_SOURCE_KIND) return false
-        // Notes preserve only the recipient, and a batch exposes only its last sender.
-        if (!['request', 'task', 'room', 'reply', 'answer', 'ask_back'].includes(source.role)) return false
+        // Notes and answers only identify the receiving work. Room transcripts and batches
+        // can combine messages from several origins without recording each sending work.
+        if (!['request', 'task', 'reply', 'ask_back'].includes(source.role)) return false
         if (source.coordDeliveredSeqs !== undefined
           && (!Array.isArray(source.coordDeliveredSeqs) || source.coordDeliveredSeqs.length !== 1)) return false
         const work = publicWork(source.coordWorkId)
