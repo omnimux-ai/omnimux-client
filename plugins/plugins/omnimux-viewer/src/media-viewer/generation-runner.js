@@ -82,22 +82,39 @@ async function postGenerate(body, fetchImpl) {
 }
 
 export function resultUrl(data) {
-  const value = data?.url || data?.dest || '';
-  if (!value) return '';
-  if (/^file:\/\//i.test(value)) {
-    try {
-      const path = decodeURIComponent(new URL(value).pathname).replace(/^\/(?=[a-z]:\/)/i, '');
-      return `/omnimux-workflow/api/local-file?path=${encodeURIComponent(path)}`;
-    } catch {
-      return '';
+  const toPlayable = (raw) => {
+    if (!raw || typeof raw !== 'string') return '';
+    const value = raw.trim();
+    if (!value) return '';
+    if (/^file:\/\//i.test(value)) {
+      try {
+        const path = decodeURIComponent(new URL(value).pathname).replace(/^\/(?=[a-z]:\/)/i, '');
+        return `/omnimux-workflow/api/local-file?path=${encodeURIComponent(path)}`;
+      } catch {
+        return '';
+      }
     }
-  }
-  // 已有公共 HTTP 引用保持原样；缓存绝对路径统一经过现有文件流。
-  if (value.startsWith('/omnimux') || /^(?:https?:|blob:|data:)/i.test(value)) return value;
-  if (value.startsWith('/') || /^[a-z]:[\\/]/i.test(value)) {
-    return `/omnimux-workflow/api/local-file?path=${encodeURIComponent(value)}`;
-  }
-  return '';
+    // 已有公共 HTTP 引用保持原样；缓存绝对路径统一经过现有文件流。
+    if (value.startsWith('/omnimux') || /^(?:https?:|blob:|data:)/i.test(value)) return value;
+    if (value.startsWith('/') || /^[a-z]:[\\/]/i.test(value)) {
+      return `/omnimux-workflow/api/local-file?path=${encodeURIComponent(value)}`;
+    }
+    return '';
+  };
+  // Prefer durable local stream URLs (`localUrl`, then `dest`) over remote CDN `url`
+  // so completed history stays readable after upstream signed links expire.
+  return toPlayable(data?.localUrl) || toPlayable(data?.dest) || toPlayable(data?.url) || '';
+}
+
+function completionMetaPatch(data, resolvedUrl) {
+  const remoteUrl = typeof data?.url === 'string' && /^https?:\/\//i.test(data.url) && data.url !== resolvedUrl
+    ? data.url
+    : undefined;
+  const localPath = typeof data?.dest === 'string' && data.dest.trim() ? data.dest.trim() : undefined;
+  return {
+    ...(remoteUrl ? { remoteUrl } : {}),
+    ...(localPath ? { localPath } : {}),
+  };
 }
 
 /** 上游终态只消费中枢明确声明，不从网络/HTTP 状态推断。 */
@@ -184,9 +201,11 @@ async function runGenerationTaskOnce(mediaId, { store, fetchImpl = fetch, sleep 
       // 提交被接受：回到生成中并写回 taskRef 与本次 requestKey，取回与刷新续传都按新任务走
       store.updateMedia(mediaId, { status: 'generating', resuming: false, failure: null, recoverable: undefined, requestKey: retryKey, taskRef: res.json?.taskRef || null });
       if (res.json?.mode !== 'submitted' && resultUrl(res.json)) {
+        const finalUrl = resultUrl(res.json);
         store.updateMedia(mediaId, {
           status: 'completed',
-          url: resultUrl(res.json),
+          url: finalUrl,
+          ...completionMetaPatch(res.json, finalUrl),
           timestamp: Date.now(),
           resuming: false,
           failure: null,
@@ -208,9 +227,11 @@ async function runGenerationTaskOnce(mediaId, { store, fetchImpl = fetch, sleep 
       const data = res.json;
       store.updateMedia(mediaId, { taskRef: data?.taskRef || null });
       if (data?.mode !== 'submitted' && resultUrl(data)) {
+        const finalUrl = resultUrl(data);
         store.updateMedia(mediaId, {
           status: 'completed',
-          url: resultUrl(data),
+          url: finalUrl,
+          ...completionMetaPatch(data, finalUrl),
           timestamp: Date.now(),
           resuming: false,
           failure: null,
@@ -242,9 +263,11 @@ async function runGenerationTaskOnce(mediaId, { store, fetchImpl = fetch, sleep 
       }
       const data = res.json;
       if (data?.mode === 'live' && resultUrl(data)) {
+        const finalUrl = resultUrl(data);
         store.updateMedia(mediaId, {
           status: 'completed',
-          url: resultUrl(data),
+          url: finalUrl,
+          ...completionMetaPatch(data, finalUrl),
           timestamp: Date.now(),
           resuming: false,
           failure: null,

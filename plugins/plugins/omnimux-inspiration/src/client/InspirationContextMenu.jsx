@@ -11,6 +11,7 @@ import {
   Maximize2,
   MessageSquarePlus,
   PanelRightOpen,
+  RotateCcw,
   Share2,
   Sparkles,
   Star,
@@ -49,6 +50,8 @@ function iconForKey(iconKey) {
       return <FolderMinus size={16} aria-hidden="true" />
     case 'trash':
       return <Trash2 size={16} aria-hidden="true" />
+    case 'rotate-ccw':
+      return <RotateCcw size={16} aria-hidden="true" />
     default:
       return undefined
   }

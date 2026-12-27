@@ -2832,6 +2832,37 @@ body:not([data-ds-dark-theme]) .omnimux-inspiration-stage {
   gap: 8px;
   margin-top: 4px;
 }
+.omx-card-analyzing-wrap {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 4;
+  pointer-events: none;
+}
+.omx-card-analyzing,
+.omnimux-inspiration-card-analyzing {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-brand-primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.omnimux-inspiration-card-analyzing {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 4;
+  pointer-events: none;
+}
+.omnimux-inspiration-share-cancel-btn {
+  margin-top: 8px;
+}
 `
 
 /**

@@ -22,7 +22,7 @@ import {
   resolveContainedMediaFile,
 } from './video-cover.js'
 export { maybeEnsureVideoCover, resolveContainedMediaFile } from './video-cover.js'
-import { cloudShareJobs } from './share-handlers.js'
+import { cloudShareJobs, sweepStaleShares } from './share-handlers.js'
 export { activeShares, cloudShareJobs, handleShare, shareMetaOf, sharePromptOf } from './share-handlers.js'
 import { sweepStaleImports } from './import-handlers.js'
 export { activeJobs, handleFetchMedia, handleImportUrl, importLocks, sweepStaleImports } from './import-handlers.js'
@@ -33,6 +33,7 @@ function fail(status, error) {
 
 export async function handleList({ url, store, ffmpegResolver }) {
   sweepStaleImports(store)
+  sweepStaleShares(store)
   const resolver = typeof ffmpegResolver === 'function' ? ffmpegResolver() : ffmpegResolver
   const ffmpegBin = await resolveFfmpegBinaryAsync({ ffmpegResolver: resolver })
   const q = url.searchParams.get('q') || undefined
@@ -263,7 +264,8 @@ export function handleGetItem({ id, store, headlessSkill }) {
   // nothing. A changed row is read again with its authoritative collection view.
   const snapshot = store.snapshotForRead ? store.snapshotForRead() : null
   const failed = sweepStaleImports(store)
-  if (snapshot && !failed) store.cacheReadSnapshot?.(snapshot)
+  const failedShares = sweepStaleShares(store)
+  if (snapshot && !failed && !failedShares) store.cacheReadSnapshot?.(snapshot)
   const rawItem = store.get(id, snapshot ?? undefined)
   const resolvedHeadless = typeof headlessSkill === 'function' ? headlessSkill() : headlessSkill
   const recovered = rawItem ? recoverInterruptedAnalyses(store, rawItem, resolvedHeadless) : rawItem

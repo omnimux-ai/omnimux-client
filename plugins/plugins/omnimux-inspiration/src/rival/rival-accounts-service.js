@@ -11,6 +11,11 @@
  * is how the "exactly two cloud calls" rule stays auditable.
  */
 
+import { existsSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { downloadMedia } from '../downloader.js'
+import { isReviewedSocialMediaCdnHost } from '../url-policy.js'
+import { RIVAL_MEDIA_DIR_NAME } from './constants.js'
 import { detectInputKind, parseRivalIdentity, rivalIdentityValue } from './rival-identity.js'
 import { advanceMetrics, averageRecentViews, buildAccountProfile, computeAnalysis, computeMonitor } from './rival-analyze.js'
 import { markPotential } from './rival-potential.js'
@@ -91,14 +96,53 @@ function normalizeRequestedIds(value) {
  *   remote: any,
  *   paths?: any,
  *   now?: () => number,
+ *   fetcher?: typeof fetch,
+ *   resolver?: Function,
+ *   downloadMediaImpl?: typeof downloadMedia,
  *   importUrl?: (payload: { url: string, tags?: string[], auto_analyze?: boolean }) => Promise<any>,
  * }} deps
  */
 export function createRivalAccountsService(deps) {
   const store = deps.store
   const remote = deps.remote
+  const paths = deps.paths
+  const fetcher = deps.fetcher
+  const resolver = deps.resolver
+  const downloadMediaImpl = typeof deps.downloadMediaImpl === 'function' ? deps.downloadMediaImpl : downloadMedia
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now()
   const importUrl = typeof deps.importUrl === 'function' ? deps.importUrl : null
+
+  function isExternalHttpUrl(value) {
+    return typeof value === 'string' && /^https?:\/\//i.test(value.trim())
+  }
+
+  function existingLocalMediaUrl(accountId, candidateUrl) {
+    if (typeof candidateUrl !== 'string' || !paths?.mediaDir) return null
+    const prefix = `/omnimux/inspiration/local/media/${RIVAL_MEDIA_DIR_NAME}/${accountId}/`
+    if (!candidateUrl.startsWith(prefix)) return null
+    const fileName = candidateUrl.slice(prefix.length).split('?')[0]
+    if (!fileName || fileName.includes('/') || fileName.includes('..')) return null
+    return existsSync(join(paths.mediaDir, RIVAL_MEDIA_DIR_NAME, accountId, fileName)) ? candidateUrl : null
+  }
+
+  async function localizeMediaUrl(accountId, remoteUrl, prefix) {
+    if (!paths?.mediaDir || !isExternalHttpUrl(remoteUrl)) return remoteUrl
+    try {
+      const targetDir = join(paths.mediaDir, RIVAL_MEDIA_DIR_NAME, accountId)
+      const downloaded = await downloadMediaImpl(remoteUrl, targetDir, {
+        prefix,
+        fetcher,
+        resolver,
+        allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
+      })
+      if (downloaded) {
+        return `/omnimux/inspiration/local/media/${RIVAL_MEDIA_DIR_NAME}/${accountId}/${basename(downloaded)}`
+      }
+    } catch (err) {
+      console.warn(`[rival-accounts-service] localize ${prefix} failed, keeping remote URL:`, err?.message || err)
+    }
+    return remoteUrl
+  }
 
   function canCollectPlatform(platform) {
     return typeof remote?.supportsPlatform === 'function'
@@ -182,7 +226,44 @@ export function createRivalAccountsService(deps) {
       throw new RivalRemoteError(RIVAL_ERROR_CODES.CLOUD_ERROR, '云端作品数据格式无法识别，请稍后重试', { callsUsed: cycle.calls() })
     }
     const rows = (posts.rows || []).slice(0, POSTS_PER_REFRESH)
-    const marked = markPotential(rows, { now: new Date(now()).toISOString() })
+    const mediaCfg = typeof store.getConfig === 'function' ? (store.getConfig()?.media_download || {}) : {}
+    const shouldLocalizeCover = mediaCfg.cover !== false && Boolean(paths?.mediaDir)
+    const shouldLocalizeAvatar = mediaCfg.avatar !== false && Boolean(paths?.mediaDir)
+    const existingPostsByExternal = new Map()
+    if (shouldLocalizeCover && typeof store.listPosts === 'function') {
+      try {
+        const currentPosts = store.listPosts(account.id)
+        for (const p of Array.isArray(currentPosts) ? currentPosts : (currentPosts?.items || [])) {
+          const k = String(p?.external_id || p?.post_id || p?.source_url || '')
+          if (k) existingPostsByExternal.set(k, p)
+        }
+      } catch (err) {
+        console.debug?.('[rival-accounts-service] listPosts cache lookup skipped:', err?.message || err)
+      }
+    }
+
+    const localizedRows = rows.map((row) => (row && typeof row === 'object' ? { ...row } : row))
+    if (shouldLocalizeCover && localizedRows.length > 0) {
+      let cursor = 0
+      const localizeWorker = async () => {
+        while (cursor < localizedRows.length) {
+          const idx = cursor
+          cursor += 1
+          const row = localizedRows[idx]
+          if (!row || !isExternalHttpUrl(row.cover_url)) continue
+          const key = String(row.external_id || row.post_id || row.source_url || '')
+          const cachedLocal = key ? existingLocalMediaUrl(account.id, existingPostsByExternal.get(key)?.cover_url) : null
+          if (cachedLocal) {
+            row.cover_url = cachedLocal
+            continue
+          }
+          row.cover_url = await localizeMediaUrl(account.id, row.cover_url, 'cover_')
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(4, localizedRows.length) }, () => localizeWorker()))
+    }
+
+    const marked = markPotential(localizedRows, { now: new Date(now()).toISOString() })
     const written = store.writePosts(account.id, marked, {
       platform: account.platform,
       externalId: value,
@@ -190,6 +271,11 @@ export function createRivalAccountsService(deps) {
     })
     const analysis = computeAnalysis(written.items, { now: new Date(now()).toISOString() })
     const profile = user.profile || {}
+    let nextAvatarUrl = profile.avatar_url || account.avatar_url
+    if (shouldLocalizeAvatar && isExternalHttpUrl(nextAvatarUrl)) {
+      const cachedAvatar = existingLocalMediaUrl(account.id, account.avatar_url)
+      nextAvatarUrl = cachedAvatar || await localizeMediaUrl(account.id, nextAvatarUrl, 'avatar_')
+    }
     const nextIdentityKind = account.external_id_kind === 'handle-unverified'
       ? (IDENTITY_KINDS.includes('handle-verified') ? 'handle-verified' : account.external_id_kind)
       : account.external_id_kind
@@ -198,7 +284,7 @@ export function createRivalAccountsService(deps) {
       calls_used: cycle.calls(),
       accountPatch: {
         nickname: profile.nickname || account.nickname,
-        avatar_url: profile.avatar_url || account.avatar_url,
+        avatar_url: nextAvatarUrl,
         bio: profile.bio || account.bio,
         followers: profile.followers ?? account.followers,
         posts_count: profile.posts_count ?? account.posts_count,

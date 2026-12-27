@@ -30,6 +30,7 @@ const FULL_API_STUB = `
   export async function prepareCreationReferences() { return { ok: false, body: {} } }
   export async function ensureLocalInspiration(row) { return row }
   export async function createShareLink() { return { ok: false, body: {} } }
+  export async function cancelShareLink() { return { ok: false, body: {} } }
   export function shareRequestPayload() { return {} }
   export async function batchDeleteLocalInspirations() { return { ok: true } }
   export function getInspirationCache() { return null }
