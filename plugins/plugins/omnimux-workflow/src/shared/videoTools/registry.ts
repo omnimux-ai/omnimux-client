@@ -134,6 +134,13 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
       { id: 'separate-av-music', labelKey: 'separateAv.music', iconKey: 'Music' },
     ],
   },
+  {
+    id: 'reverse-prompt',
+    labelKey: 'pill.reversePrompt',
+    iconKey: 'Sparkles',
+    category: 'analysis',
+    pinnable: true,
+  },
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(

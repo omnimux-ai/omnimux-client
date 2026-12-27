@@ -179,6 +179,14 @@ const en: Record<DictKey, string> = {
   'separateAv.toast.interrupted': 'The previous separation was interrupted. Please retry',
   'separateAv.noWorkspace': 'Workspace not ready',
   'separateAv.noVideo': 'No video file found',
+  'pill.reversePrompt': 'Reverse Prompt',
+  // Video reverse prompt (reversePromptVideo.*)
+  'reversePromptVideo.nodeLabel': 'Reversed Prompt',
+  'reversePromptVideo.running': 'Reverse-prompting video…',
+  'reversePromptVideo.toast.failed': 'Video reverse prompt failed. Please try again',
+  'reversePromptVideo.toast.interrupted': 'Previous video reverse prompt was interrupted. Please retry',
+  'reversePromptVideo.noWorkspace': 'Workspace not ready',
+  'reversePromptVideo.noVideo': 'No video file found',
   // Video frame capture (captureFrame.*)
   'captureFrame.currentFrame': 'Current Frame',
   'captureFrame.firstFrame': 'First Frame',

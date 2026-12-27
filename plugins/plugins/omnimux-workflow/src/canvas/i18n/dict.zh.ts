@@ -185,6 +185,14 @@ const zh = {
   'separateAv.toast.interrupted': '上次音视频分离被中断，请重试',
   'separateAv.noWorkspace': '工作区未就绪',
   'separateAv.noVideo': '未找到可用视频文件',
+  'pill.reversePrompt': '提示词反推',
+  // 视频提示词反推（reversePromptVideo.*）
+  'reversePromptVideo.nodeLabel': '反推提示词',
+  'reversePromptVideo.running': '正在反推视频提示词…',
+  'reversePromptVideo.toast.failed': '视频提示词反推失败，请重试',
+  'reversePromptVideo.toast.interrupted': '上次视频提示词反推被中断，请重试',
+  'reversePromptVideo.noWorkspace': '工作区未就绪',
+  'reversePromptVideo.noVideo': '未找到可用视频文件',
   // 视频片段截图（captureFrame.*）
   'captureFrame.currentFrame': '截取当前帧',
   'captureFrame.firstFrame': '截取首帧',

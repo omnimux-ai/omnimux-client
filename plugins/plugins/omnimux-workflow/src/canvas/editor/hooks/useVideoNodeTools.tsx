@@ -21,6 +21,7 @@ import {
   Scan,
   Scissors,
   SlidersHorizontal,
+  Sparkles,
 } from 'lucide-react';
 import type { FloatingPillAction, FloatingPillMenuItem } from '../components/FloatingTopPill';
 import {
@@ -49,6 +50,7 @@ export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: numbe
   Eraser,
   Focus,
   SlidersHorizontal,
+  Sparkles,
 };
 
 export function renderVideoToolIcon(iconKey: string): React.ReactNode {
@@ -68,6 +70,7 @@ export interface UseVideoNodeToolsInput {
   onVideoCrop?: () => void;
   onRemoveSubtitle?: (mode: 'auto' | 'box') => void;
   onSeparateAv?: (mode: 'av' | 'vocals' | 'music') => void;
+  onReversePrompt?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -109,6 +112,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onVideoCrop,
     onRemoveSubtitle,
     onSeparateAv,
+    onReversePrompt,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -145,6 +149,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'separate-av':
           onSeparateAv?.('av');
           break;
+        case 'reverse-prompt':
+          onReversePrompt?.();
+          break;
         default:
           break;
       }
@@ -159,6 +166,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onVideoCrop,
       onRemoveSubtitle,
       onSeparateAv,
+      onReversePrompt,
     ],
   );
 
