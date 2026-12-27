@@ -144,6 +144,8 @@ export const api = {
   setRiskStage: (body) => request('/risk/stage', { method: 'POST', body }),
   runRiskProbe: (body) => request('/risk/probe', { method: 'POST', body }),
   clearRiskLock: (body) => request('/risk/clear-lock', { method: 'POST', body }),
+  setExitIpLock: (body) => request('/risk/exit-ip-lock', { method: 'POST', body }),
+  alignRiskLocale: (body) => request('/risk/align-locale', { method: 'POST', body }),
   manualRiskOverride: (body) => request('/risk/override', { method: 'POST', body }),
 
   getAnalyticsDashboard: (query) => request(`/analytics/dashboard${buildQuery(query)}`),

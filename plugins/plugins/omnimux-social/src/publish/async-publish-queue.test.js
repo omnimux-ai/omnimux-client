@@ -96,9 +96,11 @@ async function makeFixture({ driverOverrides = {}, onPublishedAccount } = {}) {
 
   const mockProfiles = [
     { id: 'prof_1', name: 'Profile 1', timezone: 'America/Los_Angeles', languages: ['en-US'], proxy_id: 'px_1' },
+    { id: 'prof_2', name: 'Profile 2', timezone: 'America/Los_Angeles', languages: ['en-US'], proxy_id: 'px_2' },
   ]
   const mockProxies = [
     { id: 'px_1', name: 'US Proxy', host: '198.51.100.10', port: 1080, last_country: 'US', last_ip: '198.51.100.10' },
+    { id: 'px_2', name: 'US Proxy 2', host: '198.51.100.11', port: 1080, last_country: 'US', last_ip: '198.51.100.11' },
   ]
 
   const driver = {
@@ -518,7 +520,7 @@ describe('Async Publish Queue, 202 HTTP Dispatch, and Auth Focus Recovery', () =
     })
 
     const acc1 = await fx.accountsStore.create({ platform: 'tiktok', handle: '@atomic_1', profileId: 'prof_1' })
-    const acc2 = await fx.accountsStore.create({ platform: 'tiktok', handle: '@atomic_2', profileId: 'prof_1' })
+    const acc2 = await fx.accountsStore.create({ platform: 'tiktok', handle: '@atomic_2', profileId: 'prof_2' })
 
     // 1. Keep queued across preflight -> openCdpPage window & block runPreflight/injectDraft while queued
     const rec = await fx.orchestrator.publishNow({

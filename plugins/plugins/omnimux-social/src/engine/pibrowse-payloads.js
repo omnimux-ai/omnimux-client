@@ -1,4 +1,5 @@
 import { SocialError } from '../errors.js'
+import { assertSafeProxyActionUrlSyntax } from './proxy-url-guard.js'
 
 export function cleanOptionalId(val) {
   if (typeof val !== 'string') return null
@@ -65,6 +66,7 @@ export function normalizeProfilePayload(body = {}, existing = null, opts = {}) {
     }
   }
 
+  const alignToProxy = body.alignToProxy === true || body.align_to_proxy === true
   const defaultTimezone = !existing && !proxyId ? resolveDefaultHostTimezone() : null
   const defaultLanguages = !existing && !proxyId ? resolveDefaultHostLanguages() : null
 
@@ -125,12 +127,14 @@ export function normalizeProfilePayload(body = {}, existing = null, opts = {}) {
     allow_no_proxy: allowNoProxy,
     proxy: null,
     proxy_id: proxyId,
-    timezone:
-      body.timezone !== undefined
+    timezone: alignToProxy
+      ? null
+      : body.timezone !== undefined
         ? (body.timezone ? String(body.timezone) : null)
         : (existing ? (existing.timezone ?? null) : defaultTimezone),
-    languages:
-      body.languages !== undefined
+    languages: alignToProxy
+      ? null
+      : body.languages !== undefined
         ? Array.isArray(body.languages)
           ? body.languages.map(String)
           : null
@@ -159,6 +163,20 @@ export function normalizeProxyPayload(body = {}, existing = null) {
     .trim()
     .toLowerCase()
   const name = String(body.name ?? existing?.name ?? `${host}:${port}`).trim() || `${host}:${port}`
+  const rawRotateUrl =
+    body.rotate_url !== undefined || body.rotateUrl !== undefined
+      ? (body.rotate_url || body.rotateUrl ? String(body.rotate_url || body.rotateUrl).trim() : null)
+      : (existing?.rotate_url ?? null)
+  if (rawRotateUrl) {
+    assertSafeProxyActionUrlSyntax(rawRotateUrl, { label: 'rotate_url' })
+  }
+  const rawCheckerUrl =
+    body.checker_url !== undefined || body.checkerUrl !== undefined
+      ? (body.checker_url || body.checkerUrl ? String(body.checker_url || body.checkerUrl).trim() : null)
+      : (existing?.checker_url ?? null)
+  if (rawCheckerUrl && rawCheckerUrl.includes('://')) {
+    assertSafeProxyActionUrlSyntax(rawCheckerUrl, { label: 'checker_url' })
+  }
   return {
     id,
     name,
@@ -171,13 +189,7 @@ export function normalizeProxyPayload(body = {}, existing = null) {
     last_ip: existing?.last_ip ?? null,
     last_timezone: existing?.last_timezone ?? null,
     last_location: existing?.last_location ?? null,
-    rotate_url:
-      body.rotate_url !== undefined || body.rotateUrl !== undefined
-        ? (body.rotate_url || body.rotateUrl ? String(body.rotate_url || body.rotateUrl) : null)
-        : (existing?.rotate_url ?? null),
-    checker_url:
-      body.checker_url !== undefined || body.checkerUrl !== undefined
-        ? (body.checker_url || body.checkerUrl ? String(body.checker_url || body.checkerUrl) : null)
-        : (existing?.checker_url ?? null),
+    rotate_url: rawRotateUrl,
+    checker_url: rawCheckerUrl,
   }
 }

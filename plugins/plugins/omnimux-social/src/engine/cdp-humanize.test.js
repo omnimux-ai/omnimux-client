@@ -128,4 +128,24 @@ describe('cdp-humanize behavioral biomechanics', () => {
       assert.ok(Number.isFinite(w.deltaX) && Number.isFinite(w.deltaY) && Number.isFinite(w.delayMs))
     }
   })
+
+  it('emits US punctuation key codes, physical enter on newlines, and grapheme-safe chunks', () => {
+    const rng = createSeededRng(77)
+    const punct = generateTypingPlan('Hi! @a?', { rng })
+    assert.equal(punct.mode, 'keystrokes')
+    const bang = punct.steps.find((s) => s.text === '!')
+    assert.equal(bang.code, 'Digit1')
+    assert.equal(bang.windowsVirtualKeyCode, 49)
+    assert.equal(bang.modifiers, 8)
+    const at = punct.steps.find((s) => s.text === '@')
+    assert.equal(at.code, 'Digit2')
+    assert.equal(at.modifiers, 8)
+
+    const multiline = generateTypingPlan('Line 1\nLine 2 👨‍👩‍👧‍👦🎉', { rng })
+    assert.equal(multiline.mode, 'chunked_insert')
+    assert.ok(multiline.steps.some((s) => s.kind === 'enter'))
+    assert.equal(multiline.steps.map((s) => s.text).join(''), 'Line 1\nLine 2 👨‍👩‍👧‍👦🎉')
+    // Ensure ZWJ family emoji stays intact inside a single insert step
+    assert.ok(multiline.steps.some((s) => s.kind === 'insert' && s.text.includes('👨‍👩‍👧‍👦')))
+  })
 })

@@ -1,39 +1,115 @@
+import { classifyIpPurity } from './ip-purity.js'
+
 const COUNTRY_TIMEZONES = Object.freeze({
-  US: ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'America/Phoenix', 'US/'],
+  US: ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'America/Phoenix', 'America/Anchorage', 'Pacific/Honolulu', 'US/'],
   GB: ['Europe/London'],
   UK: ['Europe/London'],
+  CA: ['America/Toronto', 'America/Vancouver', 'America/Edmonton', 'America/Winnipeg', 'America/Halifax', 'America/Montreal'],
+  AU: ['Australia/Sydney', 'Australia/Melbourne', 'Australia/Perth', 'Australia/Brisbane', 'Australia/Adelaide'],
+  NZ: ['Pacific/Auckland'],
   DE: ['Europe/Berlin'],
   FR: ['Europe/Paris'],
+  ES: ['Europe/Madrid', 'Atlantic/Canary'],
+  IT: ['Europe/Rome'],
+  NL: ['Europe/Amsterdam'],
+  BE: ['Europe/Brussels'],
+  CH: ['Europe/Zurich'],
+  AT: ['Europe/Vienna'],
+  SE: ['Europe/Stockholm'],
+  NO: ['Europe/Oslo'],
+  DK: ['Europe/Copenhagen'],
+  FI: ['Europe/Helsinki'],
+  PL: ['Europe/Warsaw'],
+  PT: ['Europe/Lisbon', 'Atlantic/Madeira'],
+  IE: ['Europe/Dublin'],
+  CZ: ['Europe/Prague'],
+  GR: ['Europe/Athens'],
+  RO: ['Europe/Bucharest'],
+  HU: ['Europe/Budapest'],
   JP: ['Asia/Tokyo'],
   KR: ['Asia/Seoul'],
   SG: ['Asia/Singapore'],
-  CA: ['America/Toronto', 'America/Vancouver', 'America/Edmonton'],
-  AU: ['Australia/Sydney', 'Australia/Melbourne', 'Australia/Perth'],
-  BR: ['America/Sao_Paulo'],
-  ID: ['Asia/Jakarta'],
+  HK: ['Asia/Hong_Kong'],
+  TW: ['Asia/Taipei'],
+  MO: ['Asia/Macau'],
+  CN: ['Asia/Shanghai', 'Asia/Chongqing', 'Asia/Urumqi'],
+  ID: ['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura'],
   TH: ['Asia/Bangkok'],
   VN: ['Asia/Ho_Chi_Minh', 'Asia/Saigon'],
-  MY: ['Asia/Kuala_Lumpur'],
+  MY: ['Asia/Kuala_Lumpur', 'Asia/Kuching'],
   PH: ['Asia/Manila'],
+  IN: ['Asia/Kolkata', 'Asia/Calcutta'],
+  AE: ['Asia/Dubai'],
+  SA: ['Asia/Riyadh'],
+  TR: ['Europe/Istanbul'],
+  IL: ['Asia/Jerusalem'],
+  BR: ['America/Sao_Paulo', 'America/Fortaleza', 'America/Manaus', 'America/Recife'],
+  MX: ['America/Mexico_City', 'America/Tijuana', 'America/Monterrey', 'America/Cancun'],
+  AR: ['America/Argentina/Buenos_Aires', 'America/Buenos_Aires'],
+  CL: ['America/Santiago'],
+  CO: ['America/Bogota'],
+  PE: ['America/Lima'],
+  ZA: ['Africa/Johannesburg'],
+  NG: ['Africa/Lagos'],
+  EG: ['Africa/Cairo'],
+  UA: ['Europe/Kyiv', 'Europe/Kiev'],
+  RU: ['Europe/Moscow', 'Asia/Yekaterinburg', 'Asia/Novosibirsk', 'Asia/Vladivostok'],
 })
 
 const COUNTRY_LANGUAGES = Object.freeze({
   US: ['en', 'en-us', 'es-us'],
   GB: ['en', 'en-gb'],
   UK: ['en', 'en-gb'],
+  CA: ['en', 'en-ca', 'fr-ca', 'fr'],
+  AU: ['en', 'en-au'],
+  NZ: ['en', 'en-nz', 'mi'],
   DE: ['de', 'de-de'],
   FR: ['fr', 'fr-fr'],
+  ES: ['es', 'es-es'],
+  IT: ['it', 'it-it'],
+  NL: ['nl', 'nl-nl'],
+  BE: ['nl', 'fr', 'nl-be', 'fr-be', 'de-be'],
+  CH: ['de', 'fr', 'it', 'de-ch', 'fr-ch', 'it-ch'],
+  AT: ['de', 'de-at'],
+  SE: ['sv', 'sv-se'],
+  NO: ['nb', 'nn', 'no', 'nb-no'],
+  DK: ['da', 'da-dk'],
+  FI: ['fi', 'sv', 'fi-fi'],
+  PL: ['pl', 'pl-pl'],
+  PT: ['pt', 'pt-pt'],
+  IE: ['en', 'en-ie', 'ga'],
+  CZ: ['cs', 'cs-cz'],
+  GR: ['el', 'el-gr'],
+  RO: ['ro', 'ro-ro'],
+  HU: ['hu', 'hu-hu'],
   JP: ['ja', 'ja-jp'],
   KR: ['ko', 'ko-kr'],
-  SG: ['en', 'en-sg', 'zh-sg'],
-  CA: ['en', 'en-ca', 'fr-ca'],
-  AU: ['en', 'en-au'],
-  BR: ['pt', 'pt-br'],
+  SG: ['en', 'en-sg', 'zh-sg', 'ms-sg', 'ta-sg'],
+  HK: ['zh', 'zh-hk', 'zh-hant', 'en-hk', 'en'],
+  TW: ['zh', 'zh-tw', 'zh-hant'],
+  MO: ['zh', 'zh-mo', 'zh-hant', 'pt-mo'],
+  CN: ['zh', 'zh-cn', 'zh-hans'],
   ID: ['id', 'id-id'],
   TH: ['th', 'th-th'],
   VN: ['vi', 'vi-vn'],
-  MY: ['ms', 'en-my', 'zh-my'],
-  PH: ['en', 'en-ph', 'fil'],
+  MY: ['ms', 'en-my', 'zh-my', 'en', 'ms-my'],
+  PH: ['en', 'en-ph', 'fil', 'tl'],
+  IN: ['en', 'en-in', 'hi', 'hi-in'],
+  AE: ['ar', 'ar-ae', 'en', 'en-ae'],
+  SA: ['ar', 'ar-sa'],
+  TR: ['tr', 'tr-tr'],
+  IL: ['he', 'he-il', 'en-il', 'ar-il'],
+  BR: ['pt', 'pt-br'],
+  MX: ['es', 'es-mx'],
+  AR: ['es', 'es-ar'],
+  CL: ['es', 'es-cl'],
+  CO: ['es', 'es-co'],
+  PE: ['es', 'es-pe'],
+  ZA: ['en', 'en-za', 'af'],
+  NG: ['en', 'en-ng'],
+  EG: ['ar', 'ar-eg'],
+  UA: ['uk', 'uk-ua'],
+  RU: ['ru', 'ru-ru'],
 })
 
 function normalizeCountry(raw) {
@@ -60,11 +136,52 @@ function matchesLanguage(country, language) {
   return { status: ok ? 'pass' : 'mismatch', expected: allowed, actual: primary }
 }
 
+function resolveProfileLanguage(profile) {
+  if (Array.isArray(profile?.languages)) {
+    const first = profile.languages.find((item) => typeof item === 'string' && item.trim())
+    if (first) return first.trim()
+  }
+  const fallback = profile?.language || profile?.locale || profile?.fp?.language || null
+  return typeof fallback === 'string' && fallback.trim() ? fallback.trim() : null
+}
+
+function checkPersonaHostOs(personaId, hostPlatform) {
+  const pid = typeof personaId === 'string' ? personaId.trim().toLowerCase() : ''
+  if (!pid) return null
+  const isWinPersona = /(^|[-_])(windows|win10|win11|win)([-_]|$)/.test(pid)
+  const isMacPersona = /(^|[-_])(macos|mac|osx|darwin)([-_]|$)/.test(pid)
+  if (hostPlatform === 'darwin' && isWinPersona) {
+    return {
+      id: 'persona_host_os',
+      level: 'warn',
+      message: `跨系统画像预警：当前宿主为 macOS，环境画像 ${personaId} 为 Windows，易触发字体与渲染特征冲突`,
+      remediation: '建议在当前系统下新建或切换为 macOS 同系统画像',
+    }
+  }
+  if (hostPlatform === 'win32' && isMacPersona) {
+    return {
+      id: 'persona_host_os',
+      level: 'warn',
+      message: `跨系统画像预警：当前宿主为 Windows，环境画像 ${personaId} 为 macOS，易触发字体与渲染特征冲突`,
+      remediation: '建议在当前系统下新建或切换为 Windows 同系统画像',
+    }
+  }
+  return null
+}
+
 /**
- * Pure static ConsistencyGuard checking account <-> profile/device <-> proxy/exit coherence
+ * Pure static ConsistencyGuard checking account <-> profile/device <-> proxy/exit coherence,
+ * IP purity, optional per-account exit-IP drift lock, host-OS persona alignment,
  * and same-platform shared exit IP or device collisions.
  */
-export function evaluateAccountConsistency({ account, accounts = [], profiles = [], proxies = [], devices = [] }) {
+export function evaluateAccountConsistency({
+  account,
+  accounts = [],
+  profiles = [],
+  proxies = [],
+  devices = [],
+  hostPlatform = process.platform,
+}) {
   if (account?.runtimeKind === 'device') {
     const device = account.deviceId
       ? devices.find((d) => d?.id === account.deviceId) || null
@@ -160,6 +277,12 @@ export function evaluateAccountConsistency({ account, accounts = [], profiles = 
       deviceId: device?.id || null,
       profileId: null,
       proxyId: null,
+      exitIp: null,
+      exitCountry: null,
+      ipPurity: null,
+      alignable: false,
+      strictExitIpLock: false,
+      boundExitIp: null,
       checks,
       remediation,
     }
@@ -172,10 +295,18 @@ export function evaluateAccountConsistency({ account, accounts = [], profiles = 
   const proxy = proxyId
     ? proxies.find((px) => px?.id === proxyId) || profile?.proxy || null
     : profile?.proxy || null
+  const strictLock = Boolean(account?.strictExitIpLock)
+  const boundExitIp = typeof account?.boundExitIp === 'string' && account.boundExitIp.trim()
+    ? account.boundExitIp.trim()
+    : null
 
   const checks = []
   const remediation = []
   let score = 100
+  let alignable = false
+  let ipPurity = null
+  let exitIp = null
+  let exitCountry = ''
 
   if (!profile) {
     checks.push({
@@ -191,70 +322,170 @@ export function evaluateAccountConsistency({ account, accounts = [], profiles = 
       level: 'pass',
       message: `已绑定独立浏览器环境 ${profile.name || profile.id}`,
     })
+    const hostOsWarning = checkPersonaHostOs(profile.persona_id || profile.persona, hostPlatform)
+    if (hostOsWarning) {
+      checks.push({
+        id: hostOsWarning.id,
+        level: hostOsWarning.level,
+        message: hostOsWarning.message,
+      })
+      remediation.push(hostOsWarning.remediation)
+      score -= 15
+    }
   }
 
   if (!proxy) {
-    checks.push({
-      id: 'proxy_bound',
-      level: 'warn',
-      message: '未配置独立出口代理',
-    })
-    remediation.push('为账号或其浏览器环境分配独立代理节点并测活')
-    score -= 20
+    if (strictLock) {
+      checks.push({
+        id: 'proxy_bound',
+        level: 'high',
+        message: '严格出口 IP 锁已开启，未配置代理禁止启动或发布',
+      })
+      remediation.push('为账号配置独立代理并测活，或先在防风控页人工确认解锁出口 IP')
+      score -= 50
+    } else {
+      checks.push({
+        id: 'proxy_bound',
+        level: 'warn',
+        message: '未配置独立出口代理',
+      })
+      remediation.push('为账号或其浏览器环境分配独立代理节点并测活')
+      score -= 20
+    }
   } else {
-    const exitIp = proxy.last_ip || null
-    const exitCountry = normalizeCountry(proxy.last_country)
+    exitIp = typeof proxy.last_ip === 'string' && proxy.last_ip.trim() ? proxy.last_ip.trim() : null
+    exitCountry = normalizeCountry(proxy.last_country)
     checks.push({
       id: 'proxy_bound',
       level: 'pass',
       message: `出口节点 ${proxy.name || proxy.host}${exitCountry ? ` (${exitCountry})` : ''}`,
     })
 
+    if (strictLock) {
+      if (!boundExitIp) {
+        checks.push({
+          id: 'exit_ip_drift_lock',
+          level: 'warn',
+          message: '已开启出口 IP 锁但尚未绑定基准 IP',
+        })
+        remediation.push('先测活代理并将当前出口 IP 设为锁定基准')
+        score -= 15
+      } else if (!exitIp) {
+        checks.push({
+          id: 'exit_ip_drift_lock',
+          level: 'high',
+          message: '严格出口 IP 锁已开启，需先完成代理测活核对当前出口 IP',
+        })
+        remediation.push('在运行环境或账号列表执行测活以核对基准出口 IP')
+        score -= 40
+      } else if (exitIp !== boundExitIp) {
+        checks.push({
+          id: 'exit_ip_drift_lock',
+          level: 'high',
+          message: `出口 IP 漂移：当前 ${exitIp} 与锁定基准 ${boundExitIp} 不一致`,
+        })
+        remediation.push('请恢复原出口节点，或在防风控页人工确认更新或解锁基准 IP')
+        score -= 45
+      } else {
+        checks.push({
+          id: 'exit_ip_drift_lock',
+          level: 'pass',
+          message: `出口 IP 与锁定基准一致 (${boundExitIp})`,
+        })
+      }
+    }
+
     const tzValue = profile?.timezone || profile?.fp?.timezone || null
-    const tzCheck = matchesTimezone(exitCountry, tzValue)
-    if (tzCheck.status === 'mismatch') {
-      checks.push({
-        id: 'timezone_country',
-        level: 'warn',
-        message: `时区不一致：出口国家 ${exitCountry} 与环境时区 ${tzCheck.actual} 不匹配`,
-      })
-      remediation.push(`将浏览器环境时区对齐至 ${tzCheck.expected[0]}`)
-      score -= 20
-    } else if (tzCheck.status === 'pass') {
+    if (profile && tzValue === null) {
       checks.push({
         id: 'timezone_country',
         level: 'pass',
-        message: `时区与代理出口一致 (${tzValue})`,
+        message: '时区已设为自动跟随出口 IP',
       })
+    } else {
+      const tzCheck = matchesTimezone(exitCountry, tzValue)
+      if (tzCheck.status === 'mismatch') {
+        checks.push({
+          id: 'timezone_country',
+          level: 'warn',
+          message: `时区不一致：出口国家 ${exitCountry} 与环境时区 ${tzCheck.actual} 不匹配`,
+        })
+        remediation.push(`将浏览器环境时区重置为跟随出口（预期 ${tzCheck.expected[0]}）`)
+        score -= 20
+        if (profile) alignable = true
+      } else if (tzCheck.status === 'pass') {
+        checks.push({
+          id: 'timezone_country',
+          level: 'pass',
+          message: `时区与代理出口一致 (${tzValue})`,
+        })
+      }
     }
 
-    const langValue = profile?.language || profile?.locale || profile?.fp?.language || null
-    const langCheck = matchesLanguage(exitCountry, langValue)
-    if (langCheck.status === 'mismatch') {
+    const langValue = resolveProfileLanguage(profile)
+    if (profile && langValue === null) {
       checks.push({
         id: 'language_country',
-        level: 'warn',
-        message: `语言区域偏差：出口国家 ${exitCountry} 与语言 ${langCheck.actual} 不匹配`,
+        level: 'pass',
+        message: '语言已设为自动跟随出口 IP',
       })
-      remediation.push(`调整浏览器环境 Accept-Language 至 ${langCheck.expected[0]}`)
+    } else {
+      const langCheck = matchesLanguage(exitCountry, langValue)
+      if (langCheck.status === 'mismatch') {
+        checks.push({
+          id: 'language_country',
+          level: 'warn',
+          message: `语言区域偏差：出口国家 ${exitCountry} 与语言 ${langCheck.actual} 不匹配`,
+        })
+        remediation.push(`将浏览器环境语言重置为跟随出口（预期 ${langCheck.expected[0]}）`)
+        score -= 15
+        if (profile) alignable = true
+      } else if (langCheck.status === 'pass') {
+        checks.push({
+          id: 'language_country',
+          level: 'pass',
+          message: `语言配置与出口匹配 (${langValue})`,
+        })
+      }
+    }
+
+    ipPurity = classifyIpPurity({
+      org: proxy.last_org || proxy.org || null,
+      isp: proxy.last_isp || proxy.isp || null,
+      asn: proxy.last_asn || proxy.asn || null,
+      suggestedKind: proxy.suggested_kind || proxy.suggestedKind || null,
+      notes: proxy.diagnose_notes || proxy.notes_list || null,
+    })
+    if (ipPurity.isDatacenter) {
+      checks.push({
+        id: 'ip_purity',
+        level: 'warn',
+        message: `检测到机房出口（${ipPurity.reason || 'datacenter'}），纯净度较低`,
+      })
+      remediation.push('建议切换至住宅或移动代理以降低平台风控风险')
       score -= 15
-    } else if (langCheck.status === 'pass') {
+    } else if (ipPurity.kind === 'mobile' || ipPurity.kind === 'residential' || ipPurity.kind === 'residential_isp') {
       checks.push({
-        id: 'language_country',
+        id: 'ip_purity',
         level: 'pass',
-        message: `语言配置与出口匹配 (${langValue})`,
+        message: `出口纯净度良好 (${ipPurity.score})`,
       })
     }
 
+    const myIps = new Set([exitIp, boundExitIp].filter(Boolean))
     const sharedPeers = accounts.filter((other) => {
       if (!other || other.id === account.id) return false
       if (other.status === 'archived') return false
+      if (other.runtimeKind === 'device') return false
       if (other.platform !== account.platform) return false
       const otherProfile = other.profileId ? profiles.find((p) => p?.id === other.profileId) : null
       const otherProxyId = other.proxyId || otherProfile?.proxy_id || otherProfile?.proxy?.id || null
       const otherProxy = otherProxyId ? proxies.find((px) => px?.id === otherProxyId) : otherProfile?.proxy
+      const otherBoundIp = typeof other.boundExitIp === 'string' && other.boundExitIp.trim() ? other.boundExitIp.trim() : null
+      const otherLiveIp = typeof otherProxy?.last_ip === 'string' && otherProxy.last_ip.trim() ? otherProxy.last_ip.trim() : null
       if (proxyId && otherProxyId && otherProxyId === proxyId) return true
-      if (exitIp && otherProxy?.last_ip && otherProxy.last_ip === exitIp) return true
+      if (otherLiveIp && myIps.has(otherLiveIp)) return true
+      if (otherBoundIp && myIps.has(otherBoundIp)) return true
       return false
     })
 
@@ -286,21 +517,57 @@ export function evaluateAccountConsistency({ account, accounts = [], profiles = 
     level,
     score: Math.max(0, Math.min(100, score)),
     profileId: profile?.id || null,
-    proxyId: proxy?.id || null,
+    proxyId: proxyId || null,
+    exitIp,
+    exitCountry: exitCountry || null,
+    ipPurity,
+    alignable,
+    strictExitIpLock: strictLock,
+    boundExitIp,
     checks,
     remediation,
   }
 }
 
-export function evaluateMatrixConsistency({ accounts = [], profiles = [], proxies = [], devices = [] }) {
+export function evaluateMatrixConsistency({ accounts = [], profiles = [], proxies = [], devices = [], hostPlatform = process.platform }) {
   const results = accounts.map((account) =>
-    evaluateAccountConsistency({ account, accounts, profiles, proxies, devices }),
+    evaluateAccountConsistency({ account, accounts, profiles, proxies, devices, hostPlatform }),
   )
+
+  const clusterMap = new Map()
+  for (const res of results) {
+    const acc = accounts.find((a) => a && a.id === res.accountId)
+    if (!acc || acc.status === 'archived' || acc.runtimeKind === 'device') continue
+    const keys = new Set([res.exitIp, res.boundExitIp].filter(Boolean))
+    if (keys.size === 0 && res.proxyId) keys.add(`proxy:${res.proxyId}`)
+    for (const sharedKey of keys) {
+      const clusterId = `${res.platform}::${sharedKey}`
+      let cluster = clusterMap.get(clusterId)
+      if (!cluster) {
+        cluster = {
+          id: clusterId,
+          platform: res.platform,
+          exitKey: sharedKey,
+          accounts: [],
+        }
+        clusterMap.set(clusterId, cluster)
+      }
+      if (!cluster.accounts.some((item) => item.accountId === res.accountId)) {
+        cluster.accounts.push({ accountId: res.accountId, handle: res.handle })
+      }
+    }
+  }
+  const collisionClusters = [...clusterMap.values()].filter((c) => c.accounts.length >= 2)
+
   const summary = {
     total: results.length,
     pass: results.filter((r) => r.level === 'pass').length,
     warn: results.filter((r) => r.level === 'warn').length,
     high: results.filter((r) => r.level === 'high').length,
+    datacenterCount: results.filter((r) => r.ipPurity?.isDatacenter).length,
+    lockedCount: results.filter((r) => r.strictExitIpLock).length,
+    driftCount: results.filter((r) => r.checks.some((c) => c.id === 'exit_ip_drift_lock' && c.level === 'high')).length,
+    alignableCount: results.filter((r) => r.alignable).length,
   }
-  return { summary, results }
+  return { summary, results, collisionClusters }
 }

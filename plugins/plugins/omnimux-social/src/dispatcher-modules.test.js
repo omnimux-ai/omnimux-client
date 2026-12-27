@@ -83,11 +83,29 @@ describe('dispatcher-helpers', () => {
   it('extractNetworkProbeInfo normalizes wrapped and direct probe payloads', () => {
     assert.deepEqual(
       extractNetworkProbeInfo({ result: { ok: true, ip: '1.2.3.4', country: 'US', latency_ms: 42.6 } }),
-      { ok: true, exitIp: '1.2.3.4', exitCountry: 'US', latencyMs: 43, error: null },
+      {
+        ok: true,
+        exitIp: '1.2.3.4',
+        exitCountry: 'US',
+        exitOrg: null,
+        exitTimezone: null,
+        ipPurity: { kind: 'unknown', score: 62, isDatacenter: false, reason: null },
+        latencyMs: 43,
+        error: null,
+      },
     )
     assert.deepEqual(
       extractNetworkProbeInfo({ ok: false, error: 'timeout', exit_ip: '5.6.7.8', country_code: 'JP', latencyMs: 120 }),
-      { ok: false, exitIp: '5.6.7.8', exitCountry: 'JP', latencyMs: 120, error: 'timeout' },
+      {
+        ok: false,
+        exitIp: '5.6.7.8',
+        exitCountry: 'JP',
+        exitOrg: null,
+        exitTimezone: null,
+        ipPurity: null,
+        latencyMs: 120,
+        error: 'timeout',
+      },
     )
   })
 

@@ -908,18 +908,20 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_risk_manage',
-    description: 'Inspect cross-account risk overview, exit-IP breakers and audit logs, switch risk presets (conservative/balanced/high_volume), adjust non-restricted/non-cooling maturity stage, run read-only 0/3->3/3 recovery probes, or clear stale IP write locks (confirm: true). manualOverride is strictly UI-Only.',
+    description: 'Inspect cross-account risk overview, exit-IP purity, collision clusters, breakers and audit logs; switch risk presets (conservative/balanced/high_volume); adjust non-restricted/non-cooling maturity stage; run read-only 0/3->3/3 recovery probes; clear stale IP write locks (confirm: true); enable per-account exit-IP drift lock; or reset profile timezone/languages to follow proxy exit. Unlocking/rebinding an existing exit-IP lock and manualOverride are strictly UI-Only.',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
-        enum: ['overview', 'apply_preset', 'set_stage', 'run_probe', 'clear_lock'],
-        description: 'Risk controller action (manualOverride is excluded and UI-Only)',
+        enum: ['overview', 'apply_preset', 'set_stage', 'run_probe', 'clear_lock', 'set_exit_ip_lock', 'align_locale'],
+        description: 'Risk controller action (manualOverride and exit-IP unlock/rebind are UI-Only)',
       },
       preset: { type: 'string', enum: [...RISK_PRESET_IDS], description: 'Target risk quota preset for action=apply_preset' },
       accountId: { type: 'string', description: 'Target account ID' },
       stage: { type: 'string', enum: ['new', 'warming', 'active', 'cooling', 'restricted'], description: 'Target maturity stage for set_stage' },
       exitKey: { type: 'string', description: 'Exit IP or proxy key for clear_lock' },
+      enabled: { type: 'boolean', description: 'Enable/disable flag for set_exit_ip_lock (disable is UI-Only)' },
+      exitIp: { type: 'string', description: 'Optional verified IP to lock for set_exit_ip_lock' },
       confirm: { type: 'boolean', description: 'Required true when action=clear_lock' },
     }),
     output: jsonOut,

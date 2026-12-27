@@ -123,7 +123,7 @@ export function createRawCdpClient(wsUrl, { WebSocketImpl = globalThis.WebSocket
   const client = createLoopbackCdpClient(wsUrl, {
     WebSocketImpl,
     defaultTimeoutMs: 20_000,
-    forbiddenMethods: ['Runtime.enable'],
+    forbiddenMethods: ['Runtime.enable', 'Debugger.enable', 'Console.enable'],
     onWarning: (stage, err) => {
       if (stage === 'close') {
         logger?.warn?.('omnimux-social: CDP WebSocket close warning', {
@@ -135,7 +135,7 @@ export function createRawCdpClient(wsUrl, { WebSocketImpl = globalThis.WebSocket
       if (kind === 'invalid-input') return new SocialError('invalid-input', message)
       if (kind === 'insecure-endpoint') return new SocialError('insecure-endpoint', message)
       if (kind === 'forbidden-method') {
-        return new SocialError('permission-denied', 'Runtime.enable is intentionally forbidden for stealth safety')
+        return new SocialError('permission-denied', `${detail?.method || 'CDP method'} is intentionally forbidden for stealth safety`)
       }
       if (kind === 'open-timeout') {
         return new SocialError('ipc-timeout', 'Timed out connecting to loopback CDP WebSocket')
@@ -378,31 +378,44 @@ export async function createCdpPageSession({
       return { mode: 'fast', steps: 1 }
     }
     const plan = generateTypingPlan(value, { maxKeystrokeChars, rng })
-    if (plan.mode === 'keystrokes') {
-      for (const step of plan.steps) {
+    for (const step of plan.steps) {
+      if (step.kind === 'char') {
         if (step.flightMs > 0) await humanSleep(step.flightMs)
-        const isAlnum = /^[A-Za-z0-9]$/.test(step.text)
         const keyDown = { type: 'keyDown', key: step.text, text: step.text }
         const keyUp = { type: 'keyUp', key: step.text }
-        if (isAlnum) {
+        if (step.code) {
+          keyDown.code = step.code
+          keyUp.code = step.code
+        }
+        if (Number.isInteger(step.windowsVirtualKeyCode)) {
+          keyDown.windowsVirtualKeyCode = step.windowsVirtualKeyCode
+          keyUp.windowsVirtualKeyCode = step.windowsVirtualKeyCode
+        } else if (/^[A-Za-z0-9]$/.test(step.text)) {
           const vk = step.text.toUpperCase().charCodeAt(0)
           keyDown.windowsVirtualKeyCode = vk
           keyUp.windowsVirtualKeyCode = vk
         }
+        if (step.modifiers) {
+          keyDown.modifiers = step.modifiers
+          keyUp.modifiers = step.modifiers
+        }
         await client.call('Input.dispatchKeyEvent', keyDown, sessionId)
         if (step.dwellMs > 0) await humanSleep(step.dwellMs)
         await client.call('Input.dispatchKeyEvent', keyUp, sessionId)
+      } else if (step.kind === 'enter') {
+        if (step.delayMs > 0) await humanSleep(step.delayMs)
+        await client.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' }, sessionId)
+        if (step.dwellMs > 0) await humanSleep(step.dwellMs)
+        await client.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId)
+      } else {
+        if (step.delayMs > 0) await humanSleep(step.delayMs)
+        await client.call('Input.insertText', { text: step.text }, sessionId)
       }
-      return { mode: plan.mode, steps: plan.steps.length }
-    }
-    for (const step of plan.steps) {
-      if (step.delayMs > 0) await humanSleep(step.delayMs)
-      await client.call('Input.insertText', { text: step.text }, sessionId)
     }
     return { mode: plan.mode, steps: plan.steps.length }
   }
 
-  async function clickShadowButton(hostTagName, labelRe = /./) {
+  async function clickShadowButton(hostTagName, labelRe = /./, opts = {}) {
     const doc = await client.call('DOM.getDocument', { depth: -1, pierce: true }, sessionId)
     const button = findShadowButtonInDomTree(doc?.root, hostTagName, labelRe)
     if (!button?.backendNodeId) return false
@@ -410,9 +423,20 @@ export async function createCdpPageSession({
     const box = await client.call('DOM.getBoxModel', { backendNodeId: button.backendNodeId }, sessionId)
     const quad = box?.model?.border || box?.model?.content || []
     if (quad.length < 8) return false
+    if (opts?.mode === 'human') {
+      const xs = [quad[0], quad[2], quad[4], quad[6]]
+      const ys = [quad[1], quad[3], quad[5], quad[7]]
+      const left = Math.min(...xs)
+      const top = Math.min(...ys)
+      await clickBox(
+        { left, top, width: Math.max(0, Math.max(...xs) - left), height: Math.max(0, Math.max(...ys) - top) },
+        { mode: 'human', tag: 'button' },
+      )
+      return true
+    }
     const cx = (quad[0] + quad[2] + quad[4] + quad[6]) / 4
     const cy = (quad[1] + quad[3] + quad[5] + quad[7]) / 4
-    await clickPoint(cx, cy)
+    await clickPoint(cx, cy, { mode: opts?.mode || 'fast' })
     return true
   }
 
@@ -621,15 +645,12 @@ export async function createCdpPageSession({
     return api
   }
 
-  async function scrollWindow({ steps = 3, deltaY = 680, delayMs = 650 } = {}) {
+  async function scrollWindow({ steps = 3, deltaY = 680, delayMs = 650, mode = 'human' } = {}) {
     const count = Math.max(1, Math.min(15, Number(steps) || 1))
+    const dy = Number(deltaY) || 680
     for (let i = 0; i < count; i += 1) {
-      await client.call(
-        'Input.dispatchMouseEvent',
-        { type: 'mouseWheel', x: 640, y: 400, deltaX: 0, deltaY },
-        sessionId,
-      ).catch(async () => {
-        await evalMain(`window.scrollBy(0, ${Number(deltaY) || 680})`).catch(() => {})
+      await scrollHuman(0, dy, { mode }).catch(async () => {
+        await evalMain(`window.scrollBy(0, ${dy})`).catch(() => {})
       })
       if (delayMs > 0 && i + 1 < count) {
         await new Promise((r) => setTimeout(r, delayMs))

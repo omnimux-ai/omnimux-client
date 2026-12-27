@@ -8,6 +8,7 @@ import {
   RISK_STAGE_QUOTAS,
   STEPPED_BACKOFF_MS,
 } from '../constants.js'
+import { evaluateMatrixConsistency } from '../engine/consistency.js'
 import { SocialError } from '../errors.js'
 import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
 
@@ -606,7 +607,22 @@ export function createRiskController(opts) {
     }
   }
 
-  async function getOverview({ accounts = [], proxies = [], profiles = [], devices = [] } = {}) {
+  async function recordAuditEvent({ type, caller = 'ui', accountId = null, exitKey = null, stage = null, reason = '', detail = null } = {}) {
+    const state = await loadState()
+    appendAudit(state, {
+      type: type || 'audit_event',
+      caller,
+      accountId,
+      exitKey,
+      stage,
+      reason: String(reason || ''),
+      ...(detail ? { detail } : {}),
+    })
+    await saveState(state)
+    return { ok: true }
+  }
+
+  async function getOverview({ accounts = [], proxies = [], profiles = [], devices = [], hostPlatform = process.platform } = {}) {
     const state = await loadState()
     const nowMs = now()
     pruneExpiredState(state, nowMs)
@@ -615,6 +631,8 @@ export function createRiskController(opts) {
     const proxyById = new Map(proxies.map((p) => [p.id, p]))
     const profileById = new Map(profiles.map((pr) => [pr.id, pr]))
     const deviceById = new Map(devices.map((d) => [d.id, d]))
+    const matrix = evaluateMatrixConsistency({ accounts, profiles, proxies, devices, hostPlatform })
+    const consistencyById = new Map(matrix.results.map((r) => [r.accountId, r]))
 
     const accountRisks = accounts.map((acc) => {
       const profile = acc.profileId ? profileById.get(acc.profileId) || null : null
@@ -627,11 +645,22 @@ export function createRiskController(opts) {
       const writesLastHour = entry.writesTimestamps.filter((ts) => nowMs - ts < HOUR_MS).length
       const writesLastDay = entry.writesTimestamps.length
       const breaker = state.exitIpBreakers[exitKey] || null
+      const consistency = consistencyById.get(acc.id) || null
       return {
         accountId: acc.id,
         handle: acc.handle,
         platform: acc.platform,
+        profileId: acc.profileId || null,
+        proxyId: effectiveProxyId,
         exitKey,
+        exitIp: consistency?.exitIp || proxy?.last_ip || null,
+        exitCountry: consistency?.exitCountry || proxy?.last_country || null,
+        ipPurity: consistency?.ipPurity || null,
+        alignable: Boolean(consistency?.alignable),
+        strictExitIpLock: Boolean(acc.strictExitIpLock),
+        boundExitIp: acc.boundExitIp || null,
+        boundExitIpAt: acc.boundExitIpAt || null,
+        consistency,
         stage: entry.stage,
         quota: {
           maxWritesPerHour: quota.maxWritesPerHour,
@@ -682,6 +711,8 @@ export function createRiskController(opts) {
       accounts: accountRisks,
       activeBreakers,
       activeLocks: locks,
+      collisionClusters: matrix.collisionClusters,
+      consistencySummary: matrix.summary,
       auditLog: state.auditLog.slice(0, 50),
       summary: {
         active: accountRisks.filter((a) => a.stage === 'active').length,
@@ -704,6 +735,7 @@ export function createRiskController(opts) {
     applyPreset,
     manualOverride,
     clearExitLock,
+    recordAuditEvent,
     getOverview,
   }
 }
