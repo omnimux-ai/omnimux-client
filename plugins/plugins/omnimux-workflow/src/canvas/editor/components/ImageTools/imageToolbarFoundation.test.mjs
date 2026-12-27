@@ -1,0 +1,47 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const floatingPillSrc = readFileSync(join(here, '../FloatingTopPill.tsx'), 'utf8');
+const processorSrc = readFileSync(join(here, 'imageCanvasProcessor.ts'), 'utf8');
+const runnerSrc = readFileSync(join(here, 'derivedImageNodeRunner.ts'), 'utf8');
+const lightboxSrc = readFileSync(join(here, 'ImageLightboxModal.tsx'), 'utf8');
+const toolsHookSrc = readFileSync(join(here, 'useImageNodeTools.ts'), 'utf8');
+
+test('FloatingTopPill declares handleOpenSubmenu once above early return and portals inside canvas root', () => {
+  const declMatches = floatingPillSrc.match(/const handleOpenSubmenu = useCallback/g) ?? [];
+  assert.equal(declMatches.length, 1, 'handleOpenSubmenu must be declared exactly once');
+  const declIndex = floatingPillSrc.indexOf('const handleOpenSubmenu = useCallback');
+  const earlyReturnIndex = floatingPillSrc.indexOf('if (!visible) return null;');
+  assert.ok(declIndex > 0 && earlyReturnIndex > declIndex, 'handleOpenSubmenu must precede early return');
+  const overflowIdx = floatingPillSrc.indexOf('overflowActions.map');
+  assert.ok(overflowIdx > earlyReturnIndex, 'overflowActions.map must appear after early return');
+  assert.ok(!floatingPillSrc.slice(overflowIdx).includes('useCallback('), 'no hooks inside overflowActions.map');
+  const portalTargets = floatingPillSrc.match(/portalContainer \?\? document\.body/g) ?? [];
+  assert.equal(portalTargets.length, 3, 'actionMenu, submenu, and moreMenu must share portalContainer');
+});
+
+test('imageCanvasProcessor releases object URL only after PNG export completes', () => {
+  assert.match(processorSrc, /release:\s*\(\) => void/);
+  const blobIdx = processorSrc.indexOf('await canvasToPngBlob(canvas)');
+  const releaseIdx = processorSrc.indexOf('loaded.release()');
+  assert.ok(blobIdx > 0 && releaseIdx > blobIdx, 'object URL must be revoked after canvasToPngBlob');
+  assert.match(processorSrc, /canvas\.width = 0;\s*canvas\.height = 0;/);
+});
+
+test('derivedImageNodeRunner catches startNodeExecution rejections', () => {
+  assert.match(runnerSrc, /Promise\.resolve\(start\(targetNodeId\)\)[\s\S]*?\.catch\(/);
+});
+
+test('ImageLightboxModal binds non-passive wheel listener and blocks zoom key propagation', () => {
+  assert.match(lightboxSrc, /addEventListener\('wheel', onWheel, \{ passive: false \}\)/);
+  assert.match(lightboxSrc, /event\.key === '\+'[\s\S]*?event\.preventDefault\(\);\s*event\.stopPropagation\(\);/);
+});
+
+test('useImageNodeTools guards rotate double-clicks with a ref and resets lightbox when previewUrl clears', () => {
+  assert.match(toolsHookSrc, /const rotatingRef = useRef\(false\);/);
+  assert.match(toolsHookSrc, /if \(mode === 'lightbox' && !previewUrl\)/);
+});

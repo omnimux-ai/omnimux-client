@@ -1123,6 +1123,27 @@ const zh = {
   'drop.emptyFile': '拖入的文件内容为空，已跳过',
   'drop.noWorkspace': '工作区尚未就绪，暂无法保存拖入的文件',
   'drop.uploadFailed': '拖入文件保存失败，请重试',
+  // 图片节点工具栏与通用弹窗（imgTool.*）
+  'imgTool.common.close': '关闭',
+  'imgTool.common.cancel': '取消',
+  'imgTool.common.save': '保存',
+  'imgTool.error.noWorkspace': '工作区尚未就绪，暂无法执行图片处理',
+  'imgTool.customize.entry': '自定义工具栏',
+  'imgTool.customize.title': '自定义工具栏',
+  'imgTool.customize.desc': '选择希望固定在工具栏上的工具（最多 5 个），调整显示顺序',
+  'imgTool.customize.add': '添加',
+  'imgTool.customize.moveLeft': '左移',
+  'imgTool.customize.moveRight': '右移',
+  'imgTool.customize.remove': '移除',
+  'imgTool.customize.reset': '恢复默认',
+  'imgTool.customize.allPinned': '所有可用工具均已固定',
+  'imgTool.preview.title': '预览图片',
+  'imgTool.preview.zoomIn': '放大',
+  'imgTool.preview.zoomOut': '缩小',
+  'imgTool.preview.fit': '重置缩放',
+  'imgTool.rotate.title': '旋转 90°',
+  'imgTool.rotate.suffix': '旋转',
+  'imgTool.rotate.failed': '图片旋转失败，请重试',
 } as const;
 
 export type DictKey = keyof typeof zh;
