@@ -1,11 +1,12 @@
 import React from 'react';
 import type { CropRect } from '../../../../shared/imageTools/cropMath.ts';
 import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
-import type { ImageToolId, ImageToolMode } from '../../../../shared/imageTools/types.ts';
+import type { ImageToolId, ImageToolMode, ResolvedImageEditModel } from '../../../../shared/imageTools/types.ts';
 import { CustomizeToolbarModal } from './CustomizeToolbarModal';
 import { ImageAnnotateOverlay } from './ImageAnnotateOverlay';
 import { ImageCropOverlay } from './ImageCropOverlay';
 import { ImageLightboxModal } from './ImageLightboxModal';
+import { MultiAnglePanel } from './MultiAnglePanel';
 
 export interface ImageToolsOverlayHostProps {
   mode: ImageToolMode;
@@ -15,6 +16,7 @@ export interface ImageToolsOverlayHostProps {
   onSavePins: (nextIds: ImageToolId[]) => void;
   onApplyCrop?: (rect: CropRect) => void;
   onSaveAnnotate?: (items: AnnotationItem[]) => void;
+  onSubmitMultiAngle?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
   onClose: () => void;
 }
 
@@ -26,6 +28,7 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   onSavePins,
   onApplyCrop,
   onSaveAnnotate,
+  onSubmitMultiAngle,
   onClose,
 }) => {
   if (mode === 'customize') {
@@ -66,6 +69,16 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         imageUrl={previewUrl}
         label={label}
         onSave={onSaveAnnotate}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'multi_angle' && onSubmitMultiAngle) {
+    return (
+      <MultiAnglePanel
+        open
+        imageUrl={previewUrl}
+        onSubmit={onSubmitMultiAngle}
         onClose={onClose}
       />
     );

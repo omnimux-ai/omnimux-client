@@ -266,7 +266,12 @@ export function apply(ctx) {
     ), 'omnimux-bots: composer blocks')
   })
   ctx.inject(['uiConversation', 'sessions', 'sidebarRight'], scope => {
-    scope.effect(() => bindBotConversationPresentation(client, scope), 'omnimux-bots: native conversation presentation')
+    scope.effect(() => bindBotConversationPresentation(client, {
+      uiConversation: scope.uiConversation,
+      sessions: scope.sessions,
+      sidebarRight: scope.sidebarRight,
+      uiSession: scope.get?.('uiSession') ?? ctx.get?.('uiSession'),
+    }), 'omnimux-bots: native conversation presentation')
   })
   ctx.inject(['sidebarRight', 'sidebarRightTabs'], scope => {
     const sidebar = scope.sidebarRight

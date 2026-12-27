@@ -25,6 +25,7 @@ import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
 import { createScheduler } from './scheduler.js'
 import { createSideChatFailureAlerter, pruneTimestampMap } from './side-chat-failure-alert.js'
+import { installToolResultNormalizer } from './tool-result-normalize.js'
 import { deliver, provisionSession, workspaceDirectoryOf } from './sessions.js'
 import { BotError, botDomain, indexSessions, migrateStateV1ToV2 } from './state.js'
 import { mountBotTeamTools } from './tools.js'
@@ -815,6 +816,9 @@ async function mountRuntime(ctx, domain, options = {}) {
     services,
   })
 
+  const losslessEnabled = options.losslessTokenCompaction !== false
+  const offToolResultNorm = losslessEnabled ? installToolResultNormalizer(m4Rt) : () => {}
+
   const offWorkSettled = scheduler.addWorkSettledListener((settled) => {
     void privacy.onWorkSettled?.(settled)?.catch?.(err => ctx.logger?.warn?.('omnimux-bots: privacy.onWorkSettled failed', err))
     const roomId = settled?.roomId ?? settled?.work?.roomId
@@ -929,6 +933,7 @@ async function mountRuntime(ctx, domain, options = {}) {
       disposal = chain.then(async () => {
         listeners.clear()
         offWorkSettled()
+        offToolResultNorm?.()
         scopes.close()
         teamTools.close()
         memory.close()

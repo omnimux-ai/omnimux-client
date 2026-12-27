@@ -139,6 +139,13 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 `#1277` 选择性吸收 `stablyai/orca`（`3a46e1de0..4bb7a267d`）六组高价值改进（不改变 29 项工具清单与数据库 Schema）：`foldSearchText` 保留印地语/尼泊尔语/泰语语义元音符号并折叠土耳其语 `İ` 与可选附加音标；共享 `src/preview-text.js` 清理表格、围栏代码语言标签、单行三反引号代码、多行 HTML 注释、引用前缀与下划线命名差异，并将宿主侧自由文本截断统一改用 `sliceSafe`；`parseBotText` 保护代码边界内的 `[PASS]` 并剥离正文外尾部 `[PASS]`，系统提示补充共享 `git stash` 提醒、群活跃同伴名单与后台任务完整文件路径要求；`readdGuarded` 按统一时间线让 `tidy-undo`、`restored` 与用户手动添加释放旧删除拦截；`answerWork` 拒收空白答复并引用原问题，`tasksView`/`worksView` 投影 `turnStartedAt`，`omnimux_bot_list` 与 `omnimux_bot_task_list` 区分后台作业运行态；侧栏补齐 Bot/群聊/分组数字待处理徽标（`>=12px`）、未着色分组悬停对比、长模型徽标悬停完整名称、长审批说明有界滚动与 `AttentionInbox` 筛选状态保持。详见 [Wave 5 规格](../../../specs/bots-orca-wave5.spec.md)。
 
+## DS Bot v0.4.16-alpha 第二批降本与体验同步
+
+- **独立辅助模型路由与记忆设置**：新增 `auxiliaryModel` 配置（仅允许云端模型 API，拒绝本地 CLI），用于后台 `memory-review`、`memory-tidy` 与 `parts-compaction` 压缩管家评估；输出不可解析或失败时记录告警并自动回退至 Bot 或会话模型，私密 Bot、混杂私密成员群、归档私密成员群与未知归属会话不会使用其他供应商。判断是否需要压缩会话历史时，如果历史中包含私密委派，或者无法核实委派记录与会话的归属，仍使用当前会话模型。已结束的委派也适用。`context-runtime` 补齐 `outputCap` 上限联动；`MemoryPanel` 的设置页签提供可搜索的「辅助任务模型」下拉选择并保持 `TeamSettingsDialog` 既有 3 页签不变。
+- **无损省 token 与提示词去重**：新增 `tools/post-execute` 无损工具结果归一化（清理 ANSI、单调进度帧、重复日志行与缩进 JSON 多余空白，跳过精确文本白名单与非 shell 错误），并精简重复的系统提示词参数说明。外发 `llm/stream` 工具 Schema 精简与稳定性分桶排序受 DSH `0.3.0-rc.5` 只读冻结请求与 `toolHistory` 契约限制，本批暂缓接入，待官方提供前置扩展点后跟进。
+- **私聊委派必填 `deliver_to`**：Bot 私聊调用 `omnimux_bot_delegate` 必须显式传入 `deliver_to`（`"me"` 返回当前对话并跟踪 `#W...`，`"user"` 由目标 Bot 直接回复用户）；群聊继续省略该参数并固定回传群内（保持 29 项工具总数不变）。
+- **空白新段输入框解锁**：`conversation-presentation.js` 为自定义目录与群聊空白新段接入 `sessions.retainInfo` 迟绑定、`cold -> loading -> open` 沉降监听与 `uiSession.adapter.current` 订阅，并在 `client/index.js` 显式传递 Cordis 注入服务（避免 `{ ...scope }` 丢失 Proxy 非可枚举属性），卸载时完整释放监听。详见 [DS Bot v0.4.16-alpha 第二批同步规格](../../../specs/bots-ds-bot-v0.4.16-batch2-sync.spec.md)。
+
 ## 验证
 
 ```sh

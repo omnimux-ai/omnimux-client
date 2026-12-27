@@ -653,7 +653,11 @@ export function installReview(rt, memory) {
         }
         const reqPrompt = reviewRequest({ ...baseRequestArgs, instructions, agentsMd })
         const crossProviderRequest = instructions === undefined && agentsMd === undefined ? undefined : reviewRequest(baseRequestArgs)
-        const shotOptions = crossProviderRequest === undefined ? undefined : { crossProviderText: crossProviderRequest }
+        const shotOptions = {
+          ...(group ? { roomId: home.roomId ?? '' } : {}),
+          ...(crossProviderRequest === undefined ? {} : { crossProviderText: crossProviderRequest }),
+          validate: raw => parseReview(raw) !== undefined,
+        }
 
         const reply = await runReviewShot(keeper, sysPrompt, reqPrompt, tag, shotOptions)
         if (!alive()) return

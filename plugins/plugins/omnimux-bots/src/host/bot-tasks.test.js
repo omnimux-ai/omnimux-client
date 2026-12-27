@@ -1198,7 +1198,7 @@ test('auto fg-handoff preserves peer workId across Turn 1 ask_back ending during
 
   // === Scenario (a) 1B_BUG: Turn 1 yields (ask_back) & ends while fork() is pending, then Turn 2 stripped empty turn/end ===
   const oldSid1 = state.bots['bot-worker'].sessionId
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Compute W1', request_id: 'req-1b-bug' }, { agent: agents.get('sess-caller'), callId: 'c-del-1' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Compute W1', deliver_to: 'me', request_id: 'req-1b-bug' }, { agent: agents.get('sess-caller'), callId: 'c-del-1' })
   const w1 = scheduler.coordDb.listWorks({ botId: 'bot-worker' }).find(w => w.kind === 'task')
   assert.ok(w1)
 
@@ -1274,7 +1274,7 @@ test('auto fg-handoff preserves peer workId across Turn 1 ask_back ending during
   let releaseFork2
   pendingForkGate = () => new Promise((resolve) => { releaseFork2 = resolve })
 
-  const del2Promise = delegateTool.execute({ to: 'WorkerA', goal: 'Compute W2', request_id: 'req-1b-adv' }, { agent: agents.get('sess-caller'), callId: 'c-del-2' })
+  const del2Promise = delegateTool.execute({ to: 'WorkerA', goal: 'Compute W2', deliver_to: 'me', request_id: 'req-1b-adv' }, { agent: agents.get('sess-caller'), callId: 'c-del-2' })
   await new Promise(resolve => setTimeout(resolve, 15))
   const w2 = scheduler.coordDb.listWorks({ botId: 'bot-worker' }).find(w => w.workId !== w1.workId && w.kind === 'task')
   assert.ok(w2)
@@ -1550,7 +1550,7 @@ test('cancelling parked waiting work reconciles fg-handoff movedTask, bot-handof
 
   // --- (i) 1G: fg-handoff movedTask parked in 'waiting_work' cancelled via omnimux_bot_cancel_work ---
   const oldFgA = state.bots['bot-a'].sessionId
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1G', request_id: 'req-1g' }, { agent: agents.get('sess-caller'), callId: 'c-1g-del' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1G', deliver_to: 'me', request_id: 'req-1g' }, { agent: agents.get('sess-caller'), callId: 'c-1g-del' })
   const w1 = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.kind === 'task')
   assert.ok(w1)
 
@@ -1591,7 +1591,7 @@ test('cancelling parked waiting work reconciles fg-handoff movedTask, bot-handof
   // --- (ii) 1I: bot-handoff task parked in 'waiting_work' (ask_back) cancelled via cancelWorkByUser ---
   const fgA2 = agents.get(state.bots['bot-a'].sessionId)
   fgA2.status = 'running'
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1I ask_back', request_id: 'req-1i-ask' }, { agent: agents.get('sess-caller'), callId: 'c-1i-del' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1I ask_back', deliver_to: 'me', request_id: 'req-1i-ask' }, { agent: agents.get('sess-caller'), callId: 'c-1i-del' })
   const w2 = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.workId !== w1.workId && w.kind === 'task')
   assert.ok(w2)
   const botHandoffTaskA = state.bots['bot-a'].tasks.find(tk => tk.workId === w2.workId && tk.origin === 'bot-handoff')
@@ -1618,7 +1618,7 @@ test('cancelling parked waiting work reconciles fg-handoff movedTask, bot-handof
 
   // --- (iii) Cascade cancellation of parent bot-handoff + parked child bot-handoff task ---
   fgA2.status = 'running'
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1I cascade parent', request_id: 'req-1i-parent' }, { agent: agents.get('sess-caller'), callId: 'c-1i-pdel' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1I cascade parent', deliver_to: 'me', request_id: 'req-1i-parent' }, { agent: agents.get('sess-caller'), callId: 'c-1i-pdel' })
   const w2b = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.workId !== w1.workId && w.workId !== w2.workId && w.kind === 'task')
   assert.ok(w2b)
   const botHandoffTaskA2 = state.bots['bot-a'].tasks.find(tk => tk.workId === w2b.workId && tk.origin === 'bot-handoff')
@@ -1633,7 +1633,7 @@ test('cancelling parked waiting work reconciles fg-handoff movedTask, bot-handof
 
   const fgB = agents.get(state.bots['bot-b'].sessionId)
   fgB.status = 'running'
-  await delegateTool.execute({ to: 'WorkerB', goal: 'Task 1I child', request_id: 'req-1i-child' }, { agent: taskAgentA2, callId: 'c-1i-child-del' })
+  await delegateTool.execute({ to: 'WorkerB', goal: 'Task 1I child', deliver_to: 'me', request_id: 'req-1i-child' }, { agent: taskAgentA2, callId: 'c-1i-child-del' })
   const w3 = scheduler.coordDb.listWorks({ botId: 'bot-b' }).find(w => w.kind === 'task')
   assert.ok(w3)
   const botHandoffTaskB = state.bots['bot-b'].tasks.find(tk => tk.workId === w3.workId && tk.origin === 'bot-handoff')
@@ -1898,12 +1898,12 @@ test('findPeerWorkOnSession prefers non-terminal queued work #W2 over terminal h
   assert.equal(scheduler.coordDb.getWork(w1.workId).status, 'running')
 
   // 2. Acquire workspace-write lock on teamDir via WorkerB so #W2 stays 'queued' on oldSid
-  await delegateTool.execute({ to: 'WorkerB', goal: 'Hold write lock', request_id: 'req-1j-lock' }, { agent: agents.get('sess-caller'), callId: 'c-lock' })
+  await delegateTool.execute({ to: 'WorkerB', goal: 'Hold write lock', deliver_to: 'me', request_id: 'req-1j-lock' }, { agent: agents.get('sess-caller'), callId: 'c-lock' })
   const wLock = scheduler.coordDb.listWorks({ botId: 'bot-b' }).find(w => w.kind === 'task')
   assert.equal(scheduler.coordDb.getWork(wLock.workId).status, 'running')
 
   // 3. Queue #W2 (when: 'queue') on WorkerA -> deferred in 'queued' on oldSid due to workspace-write lock
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Queued W2', when: 'queue', request_id: 'req-1j-w2' }, { agent: agents.get('sess-caller'), callId: 'c-w2' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Queued W2', deliver_to: 'me', when: 'queue', request_id: 'req-1j-w2' }, { agent: agents.get('sess-caller'), callId: 'c-w2' })
   const w2 = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.workId !== w1.workId && w.kind === 'task')
   assert.ok(w2)
   assert.equal(scheduler.coordDb.getWork(w2.workId).status, 'queued')
@@ -2168,7 +2168,7 @@ test('ADV_cancel_during_handleTaskTurnEnd_waiting_work_race settles task to stop
   // Keep WorkerA foreground running so delegation spawns a bot-handoff task
   agents.get('sess-worker-a').status = 'running'
   await delegateTool.execute(
-    { to: 'WorkerA', goal: 'Race cancel during waiting_work commit', request_id: 'req-adv-race' },
+    { to: 'WorkerA', goal: 'Race cancel during waiting_work commit', deliver_to: 'me', request_id: 'req-adv-race' },
     { agent: agents.get('sess-caller'), callId: 'c-adv-race-del' },
   )
   agents.get('sess-worker-a').status = 'idle'
@@ -2421,7 +2421,7 @@ test('ADV_w2_bound_to_movedTask_completes_while_w3_queued_on_oldSid rebinds W3 o
   const oldSess = sessions.get(oldSid)
 
   // 1. Start #W2 running on oldSid
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Run W2', request_id: 'req-w2-run' }, { agent: agents.get('sess-caller'), callId: 'c-w2-run' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Run W2', deliver_to: 'me', request_id: 'req-w2-run' }, { agent: agents.get('sess-caller'), callId: 'c-w2-run' })
   const w2 = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.kind === 'task')
   assert.ok(w2)
   const w2Claim = oldAgent.inbox.claim('next-turn', 1)
@@ -2430,7 +2430,7 @@ test('ADV_w2_bound_to_movedTask_completes_while_w3_queued_on_oldSid rebinds W3 o
   assert.equal(scheduler.coordDb.getWork(w2.workId).status, 'running')
 
   // 2. Queue #W3 (when: 'queue') on WorkerA while #W2 holds teamDir write lock -> #W3 is 'queued' on oldSid
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Queued W3', when: 'queue', request_id: 'req-w3-q' }, { agent: agents.get('sess-caller'), callId: 'c-w3-q' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Queued W3', deliver_to: 'me', when: 'queue', request_id: 'req-w3-q' }, { agent: agents.get('sess-caller'), callId: 'c-w3-q' })
   const w3 = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.kind === 'task' && w.workId !== w2.workId)
   assert.ok(w3)
   assert.equal(scheduler.coordDb.getWork(w3.workId).status, 'queued')
@@ -2573,7 +2573,7 @@ function startBackgroundDelegation(t, fixture, goal) {
   })
   t.after(() => handoffs.close())
   const submission = fixture.tools.get('omnimux_bot_delegate').def.execute(
-    { to: target.id, goal },
+    { to: target.id, goal, deliver_to: 'me' },
     { agent, callId: 'background-delegation' },
   )
   submission.catch(() => {})

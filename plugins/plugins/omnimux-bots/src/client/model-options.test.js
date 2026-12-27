@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { zh, en } from './locales.js'
-import { buildModelOptions } from './model-options.js'
+import { buildAuxiliaryModelOptions, buildModelOptions } from './model-options.js'
 
 const makeT = dict => (key, vars) => {
   let str = dict[key] ?? key
@@ -180,4 +180,65 @@ test('buildModelOptions marks unavailable cloud models and uncatalogued cloud re
   const enOpts = buildModelOptions(models, 'openai/gpt-legacy', makeT(en))
   assert.match(enOpts.find(o => o.value === 'deepseek/deepseek-reasoner')?.meta ?? '', /Unavailable/)
   assert.equal(enOpts.find(o => o.value === 'openai/gpt-legacy')?.meta, 'Unavailable')
+})
+
+test('buildAuxiliaryModelOptions excludes local CLIs, retains stale non-local refs, and avoids middle dots', () => {
+  const models = [
+    {
+      ref: 'deepseek/deepseek-chat',
+      id: 'deepseek-chat',
+      provider: 'deepseek',
+      providerName: 'DeepSeek',
+      name: 'DeepSeek Chat',
+      isLocalCli: false,
+      selectable: true,
+    },
+    {
+      ref: 'openai/gpt-4.1-mini',
+      id: 'gpt-4.1-mini',
+      provider: 'openai',
+      providerName: 'OpenAI',
+      name: 'GPT-4.1 mini',
+      isLocalCli: false,
+      selectable: false,
+      needsKey: true,
+    },
+    {
+      ref: 'local-claude-code/sonnet',
+      id: 'sonnet',
+      provider: 'local-claude-code',
+      providerName: 'Claude Code',
+      name: 'Sonnet',
+      isLocalCli: true,
+      localInstalled: true,
+      selectable: true,
+    },
+    {
+      ref: 'custom/local-flag',
+      id: 'local-flag',
+      provider: 'custom',
+      providerName: 'Custom',
+      name: 'Flagged Local',
+      isLocal: true,
+      selectable: true,
+    },
+  ]
+
+  const zhOpts = buildAuxiliaryModelOptions(models, 'openai/gpt-old-api', makeT(zh))
+  assert.equal(zhOpts[0].value, '')
+  assert.equal(zhOpts[0].label, zh.memAuxModelUseBot)
+  assert.equal(zhOpts.some(o => o.value.startsWith('local-')), false)
+  assert.equal(zhOpts.some(o => o.value === 'custom/local-flag'), false)
+  assert.equal(zhOpts.find(o => o.value === 'openai/gpt-4.1-mini')?.disabled, true)
+  assert.equal(zhOpts.find(o => o.value === 'openai/gpt-old-api')?.meta, zh.presetBroken)
+  for (const opt of zhOpts) {
+    assert.equal(`${opt.label} ${opt.meta ?? ''} ${opt.group ?? ''}`.includes('·'), false)
+  }
+
+  // Stale local ref must NOT be retained as an auxiliary model option
+  const enWithStaleLocal = buildAuxiliaryModelOptions(models, 'local-codex-cli/default', makeT(en))
+  assert.equal(enWithStaleLocal.some(o => o.value === 'local-codex-cli/default'), false)
+  for (const opt of enWithStaleLocal) {
+    assert.equal(`${opt.label} ${opt.meta ?? ''} ${opt.group ?? ''}`.includes('·'), false)
+  }
 })

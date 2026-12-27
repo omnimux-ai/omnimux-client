@@ -1,4 +1,4 @@
-import { buildCheckpointPack } from '../vendor/context-pack.js'
+import { REPLY_KIND, buildCheckpointPack } from '../vendor/context-pack.js'
 import {
   CHECKPOINT_PROMPT,
   STEWARD_SYSTEM,
@@ -11,7 +11,7 @@ import {
   stewardRequest,
 } from '../vendor/steward.js'
 import { requestWindowRoute, splitRef } from './context-runtime.js'
-import { textOf } from './delivery.js'
+import { BOTS_SOURCE_KIND, textOf } from './delivery.js'
 import {
   SCAN_PAGES_LIMIT,
   TRAIL_TIMEOUT_MS,
@@ -433,6 +433,90 @@ async function writeCheckpoint(input, agent, signal) {
   }
 }
 
+function stewardAllowsCrossProvider(rt, ctx, agent, sources) {
+  const archivedPrivate = Array.isArray(rt.state?.privateArchives) ? rt.state.privateArchives : []
+  const isArchivedPrivateId = id => archivedPrivate.some(entry => entry?.id === id)
+  const isArchivedPrivateSession = sid => archivedPrivate.some(entry => (
+    entry?.id === sid || (Array.isArray(entry?.sessionIds) && entry.sessionIds.includes(sid))
+  ))
+  const isProvenNonPrivateBotId = (id) => {
+    if (typeof id !== 'string' || id === '') return false
+    if (isArchivedPrivateId(id)) return false
+    const bot = rt.botOf?.(id)
+    if (bot === undefined) return false
+    return bot.private !== true && rt.isPrivate?.(id) !== true
+  }
+  // A regular foreground session can retain an approved private delegation after its work has ended.
+  if (sources.length) {
+    const owner = locateSessionOwner(agent.id)
+    if (!owner?.botId) return false
+    try {
+      const db = rt.existingCoordDb?.() ?? rt.coordDb
+      if (!db || db.isClosed?.()) return false
+      const checked = new Map()
+      const publicWork = id => {
+        if (typeof id !== 'string' || !id) return undefined
+        if (!checked.has(id)) checked.set(id, db.getWork(id))
+        const work = checked.get(id)
+        return work?.privacyScoped === false && (work.visibility === 'direct' || work.visibility === 'room')
+          && isProvenNonPrivateBotId(work.botId) ? work : undefined
+      }
+      for (const source of sources) {
+        if (source?.kind !== BOTS_SOURCE_KIND) return false
+        const work = publicWork(source.coordWorkId)
+        if (!work || work.sessionId !== agent.id || work.botId !== owner.botId
+          || (work.roomId ?? undefined) !== owner.roomId) return false
+        if (source.senderSessionId !== undefined && !isProvenNonPrivateBotId(source.senderSessionId)) return false
+        if (source.role === 'reply' && !publicWork(source.replyTo)) return false
+        if (source.role === 'ask_back' && !publicWork(source.askWork)) return false
+      }
+    } catch (error) {
+      rt.warn?.('omnimux-bots: could not verify delegation history for auxiliary model selection', error)
+      return false
+    }
+  }
+  const isProvenNonPrivateRoom = (roomId) => {
+    if (typeof roomId !== 'string' || roomId === '') return false
+    const room = rt.roomOf?.(roomId)
+    if (room === undefined) return false
+    if (!Array.isArray(room.members) || room.members.length === 0) return false
+    if (!room.members.every(isProvenNonPrivateBotId)) return false
+    const isPrivateOrArchivedId = id => (
+      isArchivedPrivateId(id) || rt.isPrivate?.(id) === true || rt.botOf?.(id)?.private === true
+    )
+    if (Object.keys(room.sessions ?? {}).some(isPrivateOrArchivedId)) return false
+    if (Object.keys(room.segments ?? {}).some(isPrivateOrArchivedId)) return false
+    if (Array.isArray(room.log) && room.log.some(line => isPrivateOrArchivedId(line?.botId))) return false
+    return true
+  }
+  const seen = new Set()
+  let cur = agent?.id
+  while (typeof cur === 'string' && cur !== '' && !seen.has(cur) && seen.size < 16) {
+    seen.add(cur)
+    if (isArchivedPrivateSession(cur)) return false
+    const ownerInfo = locateSessionOwner(cur)
+    const botId = rt.selfOf?.(cur) ?? rt.taskOwners?.get?.(cur)?.botId ?? rt.pastOwners?.get?.(cur)?.botId ?? ownerInfo?.botId
+    const roomId = rt.groupOwners?.get?.(cur)?.roomId
+      ?? rt.taskOwners?.get?.(cur)?.roomId
+      ?? rt.pastOwners?.get?.(cur)?.roomId
+      ?? (rt.roomOf?.(cur) !== undefined ? cur : undefined)
+      ?? ownerInfo?.roomId
+    if (botId !== undefined) {
+      if (!isProvenNonPrivateBotId(botId)) return false
+      if (roomId !== undefined && !isProvenNonPrivateRoom(roomId)) return false
+      return true
+    }
+    if (roomId !== undefined) {
+      return isProvenNonPrivateRoom(roomId)
+    }
+    const nextParent = cur === agent?.id
+      ? agent?.session?.header?.parentSession
+      : ctx?.sessions?.get?.(cur)?.header?.parentSession
+    cur = typeof nextParent === 'string' && nextParent !== '' ? nextParent : undefined
+  }
+  return false
+}
+
 async function askSteward(agent, { midTurn = false } = {}) {
   const session = agent.session
   const isLocal = isLocalSession(session)
@@ -440,7 +524,11 @@ async function askSteward(agent, { midTurn = false } = {}) {
   if (!cfg?.provider || !cfg?.model) return undefined
   const isGroup = locateSessionOwner(agent.id)?.roomId !== undefined
   const lines = []
-  for await (const l of partLines(agent.id, AbortSignal.timeout(TRAIL_TIMEOUT_MS), { group: isGroup, pages: SCAN_PAGES_LIMIT })) {
+  const sources = []
+  const onSource = source => {
+    if (source?.kind !== 'user' && source?.kind !== REPLY_KIND && source?.kind !== 'schedule') sources.push(source)
+  }
+  for await (const l of partLines(agent.id, AbortSignal.timeout(TRAIL_TIMEOUT_MS), { group: isGroup, pages: SCAN_PAGES_LIMIT, onSource })) {
     lines.push({
       who: l.who,
       text: (l.who === 'you' || l.who === 'user') ? l.text.replace(/^(?:You|User): /, '') : l.text,
@@ -459,19 +547,38 @@ async function askSteward(agent, { midTurn = false } = {}) {
     return parseDecision(raw)
   }
 
-  const { effort, limit } = await resolveAuxPlan(cfg)
-  const baseMsgs = [{ role: 'user', content: [{ type: 'text', text: prompt }] }]
-  const messages = rt.tagUsage ? rt.tagUsage(baseMsgs, { sessionId: agent.id, kind: 'compaction' }) : baseMsgs
-  const res = await invokeBridgeAux(cfg, {
-    system: STEWARD_SYSTEM,
-    messages,
-    maxTokens: Math.min(STEWARD_TOKENS_CAP, limit),
-    effort,
-    sessionId: session.id,
-    purpose: 'compaction',
-    signal: AbortSignal.timeout(STEWARD_TIMEOUT_MS),
-  })
-  return parseDecision(res.text)
+  const askStewardOn = async (route, timeoutMs = STEWARD_TIMEOUT_MS) => {
+    const { effort, limit } = await resolveAuxPlan(route)
+    const baseMsgs = [{ role: 'user', content: [{ type: 'text', text: prompt }] }]
+    const messages = rt.tagUsage ? rt.tagUsage(baseMsgs, { sessionId: agent.id, kind: 'compaction' }) : baseMsgs
+    const res = await invokeBridgeAux(route, {
+      system: STEWARD_SYSTEM,
+      messages,
+      maxTokens: Math.min(STEWARD_TOKENS_CAP, limit),
+      effort,
+      sessionId: session.id,
+      purpose: 'compaction',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    return parseDecision(res.text)
+  }
+
+  const auxParsed = splitRef(rt.state?.prefs?.auxiliaryModel)
+  const auxAllowed = Boolean(auxParsed?.model)
+    && rt.isLocalAgentRoute?.(auxParsed.provider) !== true
+    && !auxParsed.provider.startsWith('local-')
+    && (auxParsed.provider === cfg.provider || stewardAllowsCrossProvider(rt, ctx, agent, sources))
+  if (auxAllowed && (auxParsed.provider !== cfg.provider || auxParsed.model !== cfg.model)) {
+    const auxTimeoutMs = Math.min(STEWARD_TIMEOUT_MS, Math.max(5_000, Math.floor(STEWARD_TIMEOUT_MS / 2)))
+    try {
+      const decision = await askStewardOn(auxParsed, auxTimeoutMs)
+      if (decision !== undefined) return decision
+      rt.warn?.('omnimux-bots: steward on auxiliary model %s/%s returned unparseable reply, falling back to session model', auxParsed.provider, auxParsed.model)
+    } catch (error) {
+      rt.warn?.('omnimux-bots: steward on auxiliary model %s/%s failed, falling back to session model: %s', auxParsed.provider, auxParsed.model, error?.message ?? error)
+    }
+  }
+  return askStewardOn(cfg)
 }
 
 function detectActiveWork(agent) {
