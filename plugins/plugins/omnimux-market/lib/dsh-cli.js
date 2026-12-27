@@ -190,6 +190,9 @@ export async function runDshPlugin(profile, pluginArgs, deps = {}) {
         if (controller.signal.aborted) {
             progress.error = '命令已取消';
         }
+        else if (progress.error === null) {
+            progress.error = err instanceof Error ? err.message : String(err);
+        }
         throw err;
     }
     finally {
@@ -328,6 +331,7 @@ function killChild(child, detached = false) {
 function beginProgress(target) {
     progress.active = true;
     progress.target = target;
+    progress.lastCompletedTarget = '';
     progress.startedAt = Date.now();
     progress.lastLine = '';
     progress.phase = null;

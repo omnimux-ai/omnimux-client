@@ -127,6 +127,7 @@ export function createPairingController({
             const { port, tabId, originTabId } = active
             const token = typeof body.token === 'string' ? body.token.trim() : ''
             stopPairing()
+            const approvedGen = attemptGen
             if (token === '') {
               return
             }
@@ -134,8 +135,10 @@ export function createPairingController({
             await persistSettings({ bridgeUrl: approvedBridgeUrl, token }).catch((err) => {
               console.warn('[omnimux-browser] persistSettings failed after pairing approval:', err)
             })
+            if (attemptGen !== approvedGen) return
             resetEvictedBridge()
             await startBridge()
+            if (attemptGen !== approvedGen) return
             broadcastStatus({ bridgeUrl: approvedBridgeUrl, token })
             if (originTabId !== null) {
               await chrome.tabs.update(originTabId, { active: true }).catch((err) => {
@@ -179,6 +182,7 @@ export function createPairingController({
     const zh = getUiLocale() === 'zh'
     const port = currentHostPort()
     stopPairing()
+    const startGen = attemptGen
 
     let requestId = ''
     let approveUrl = ''
@@ -218,6 +222,9 @@ export function createPairingController({
       return { ok: false, message: zh ? '无法打开授权页' : 'The approval page could not be opened' }
     }
 
+    if (attemptGen !== startGen) {
+      return { ok: false, message: zh ? '配对已取消' : 'Pairing cancelled' }
+    }
     const meta: StoredPairingAttempt = {
       requestId,
       port,
@@ -226,6 +233,9 @@ export function createPairingController({
       deadline: Date.now() + 120_000,
     }
     await writeStoredAttempt(meta)
+    if (attemptGen !== startGen) {
+      return { ok: false, message: zh ? '配对已取消' : 'Pairing cancelled' }
+    }
     attachPollTimer(meta)
     return { ok: true, approveUrl, code }
   }

@@ -13,11 +13,16 @@ import { resolveContainedFilePath } from './paths.js'
 const MAX_JSON_BODY = 1024 * 1024
 
 function decodePathSegment(raw) {
+  let decoded
   try {
-    return decodeURIComponent(raw)
+    decoded = decodeURIComponent(raw)
   } catch {
     throw new InfluencerError('invalid-input', 'Malformed URL encoding', 400)
   }
+  if (decoded.includes('\0')) {
+    throw new InfluencerError('invalid-input', 'Invalid path segment', 400)
+  }
+  return decoded
 }
 
 const SECRET_PATTERNS = [

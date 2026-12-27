@@ -89,6 +89,45 @@ test('dsh-cli cancelPluginInstall aborts active run and publicInstallStatus expo
   })
   assert.equal(publicInstallStatus().lastCompletedTarget, 'github:org/done#abcdef0')
 
+  // Reinstalling the previously succeeded target and cancelling or failing must clear lastCompletedTarget
+  // and surface the cancellation/failure error instead of reusing stale completion state.
+  let markReinstallStarted!: () => void
+  const reinstallStarted = new Promise<void>((resolve) => { markReinstallStarted = resolve })
+  const reinstallPending = runDshPlugin('web', ['add', 'github:org/done#abcdef0'], {
+    runCommand: async (_file, _args, opts) => {
+      markReinstallStarted()
+      await new Promise<void>((_, reject) => {
+        opts.signal?.addEventListener('abort', () => reject(new Error('命令已取消')), { once: true })
+      })
+      return 'unreachable'
+    },
+    dshArgv: () => ({ file: 'dsh', args: [], cwd: '/tmp', viaShell: false }),
+    profileDir: '/tmp/no-workspace',
+  })
+  await reinstallStarted
+  assert.equal(publicInstallStatus().lastCompletedTarget, '')
+  assert.equal(cancelPluginInstall(), true)
+  await assert.rejects(() => reinstallPending, /命令已取消/)
+  assert.equal(publicInstallStatus().lastCompletedTarget, '')
+  assert.equal(publicInstallStatus().error, '命令已取消')
+
+  await runDshPlugin('web', ['add', 'github:org/done#abcdef0'], {
+    runCommand: async () => 'ok',
+    dshArgv: () => ({ file: 'dsh', args: [], cwd: '/tmp', viaShell: false }),
+    profileDir: '/tmp/no-workspace',
+  })
+  assert.equal(publicInstallStatus().lastCompletedTarget, 'github:org/done#abcdef0')
+  await assert.rejects(
+    () => runDshPlugin('web', ['add', 'github:org/done#abcdef0'], {
+      runCommand: async () => { throw new Error('network down') },
+      dshArgv: () => ({ file: 'dsh', args: [], cwd: '/tmp', viaShell: false }),
+      profileDir: '/tmp/no-workspace',
+    }),
+    /network down/,
+  )
+  assert.equal(publicInstallStatus().lastCompletedTarget, '')
+  assert.equal(publicInstallStatus().error, 'network down')
+
   assert.equal(MUTATING_METHODS.has('pluginInstallCancel'), true)
   const cfg = withDefaults({})
 

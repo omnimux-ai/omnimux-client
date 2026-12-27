@@ -24,6 +24,8 @@ export function ReferenceStorageSection({ t }) {
   const saving = useRef(false)
   const loadingRef = useRef(false)
   const mountedRef = useRef(true)
+  const tRef = useRef(t)
+  tRef.current = t
   useEffect(() => {
     mountedRef.current = true
     return () => { mountedRef.current = false }
@@ -43,11 +45,11 @@ export function ReferenceStorageSection({ t }) {
       const value = await readStorageSettings()
       if (mountedRef.current) apply(value)
     } catch {
-      if (mountedRef.current) setError(t('referenceStorage.readError'))
+      if (mountedRef.current) setError(tRef.current('referenceStorage.readError'))
     } finally {
       loadingRef.current = false
     }
-  }, [t])
+  }, [])
   useEffect(() => {
     void loadSettings()
   }, [loadSettings])

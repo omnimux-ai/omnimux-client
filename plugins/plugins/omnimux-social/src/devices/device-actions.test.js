@@ -109,4 +109,77 @@ describe('Device batch single-flight deduplication and cancellation', () => {
     assert.equal(doneTask?.status, 'cancelled')
     assert.ok(healthCalls <= 2, `expected <= 2 in-flight health calls before cancel took effect, got ${healthCalls}`)
   })
+
+  it('runs concurrent batches for disjoint device subsets independently without silently skipping devices', async () => {
+    const inspected = []
+    let releaseDev1
+    const dev1Gate = new Promise((resolve) => { releaseDev1 = resolve })
+    let dev1StartedResolve
+    const dev1Started = new Promise((resolve) => { dev1StartedResolve = resolve })
+
+    const fx = await makeFixture({
+      onHealth: async (deviceId) => {
+        inspected.push(deviceId)
+        if (inspected.length === 1) {
+          dev1StartedResolve()
+          await dev1Gate
+        }
+        return { ok: true, wdaReady: true, device: { id: deviceId, status: 'ready' } }
+      },
+    })
+
+    const dev1 = await fx.devicesStore.upsert({
+      provider: 'local',
+      os: 'ios',
+      transport: 'usb',
+      udid: '00008110-SUBSET-01',
+      name: 'Subset Phone 1',
+    })
+    const dev2 = await fx.devicesStore.upsert({
+      provider: 'local',
+      os: 'ios',
+      transport: 'usb',
+      udid: '00008110-SUBSET-02',
+      name: 'Subset Phone 2',
+    })
+
+    const r1 = await fx.http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/devices/batch',
+      body: { operation: 'health', deviceIds: [dev1.id], async: true },
+    })
+    assert.equal(r1.status, 202)
+    await dev1Started
+
+    // Same subset still deduplicates while dev1 batch is in flight.
+    const r1Dup = await fx.http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/devices/batch',
+      body: { operation: 'health', deviceIds: [dev1.id], async: true },
+    })
+    assert.equal(r1Dup.status, 202)
+    assert.equal(r1Dup.body.deduplicated, true)
+    assert.equal(r1Dup.body.taskId, r1.body.taskId)
+
+    // Disjoint subset must NOT deduplicate into r1.
+    const r2 = await fx.http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/devices/batch',
+      body: { operation: 'health', deviceIds: [dev2.id], async: true },
+    })
+    assert.equal(r2.status, 202)
+    assert.ok(!r2.body.deduplicated)
+    assert.notEqual(r2.body.taskId, r1.body.taskId)
+
+    releaseDev1()
+    for (let i = 0; i < 30; i += 1) {
+      const list = fx.progressHub.list()
+      const t1 = list.find((t) => t.id === r1.body.taskId)
+      const t2 = list.find((t) => t.id === r2.body.taskId)
+      if (t1?.status === 'done' && t2?.status === 'done') break
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    assert.equal(inspected.includes(dev1.id), true)
+    assert.equal(inspected.includes(dev2.id), true)
+  })
 })

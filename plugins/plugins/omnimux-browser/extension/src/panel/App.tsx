@@ -4709,6 +4709,7 @@ export function App(): React.JSX.Element {
           <MediaSnifferBar
             items={detectedMedia.filter((item) => !attachedMediaIds.has(item.id))}
             locale={locale}
+            activeItems={activeMediaItems}
             onActiveChange={setActiveMediaItems}
             onSaveToInspiration={handleSaveToInspiration}
             attachedIds={attachedMediaIds}

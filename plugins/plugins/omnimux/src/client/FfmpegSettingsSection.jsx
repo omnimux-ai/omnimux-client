@@ -95,10 +95,13 @@ export function FfmpegSettingsSection({ t }) {
         const value = await readFfmpegSettings()
         if (!mountedRef.current) return
         applyServerState(value)
-        if (value?.detected?.missing && targetPath) {
-          setError(value.detected.error || t('ffmpeg.invalidPath'))
+        if (!targetPath) {
+          if (value?.detected?.missing) {
+            setError(value.detected.error || t('ffmpeg.invalidPath'))
+          }
+          return
         }
-        return
+        setDraftPath(targetPath)
       }
       const value = await detectFfmpegPath(targetPath)
       if (!mountedRef.current) return

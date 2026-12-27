@@ -259,6 +259,8 @@ export async function runDshPlugin(
   } catch (err) {
     if (controller.signal.aborted) {
       progress.error = '命令已取消'
+    } else if (progress.error === null) {
+      progress.error = err instanceof Error ? err.message : String(err)
     }
     throw err
   } finally {
@@ -409,6 +411,7 @@ function killChild(child: ChildProcess, detached: boolean = false): void {
 function beginProgress(target: string): ReturnType<typeof createProgressTracker> {
   progress.active = true
   progress.target = target
+  progress.lastCompletedTarget = ''
   progress.startedAt = Date.now()
   progress.lastLine = ''
   progress.phase = null

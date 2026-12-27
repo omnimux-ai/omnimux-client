@@ -196,10 +196,12 @@
             setLiveStatus(d);
             return;
           }
-          const hydrated = (typeof d.lastCompletedTarget === "string" && d.lastCompletedTarget)
-            ? d.lastCompletedTarget
-            : readStoredPendingRestart(d.boot || bootIdRef.current);
-          if (hydrated) setPendingRestart(hydrated);
+          if (!d.error) {
+            const hydrated = (typeof d.lastCompletedTarget === "string" && d.lastCompletedTarget)
+              ? d.lastCompletedTarget
+              : readStoredPendingRestart(d.boot || bootIdRef.current);
+            if (hydrated) setPendingRestart(hydrated);
+          }
         }).catch((err) => {
           console.warn("[omnimux-market] pluginInstallStatus hydrate failed:", err);
         });
@@ -258,11 +260,11 @@
               setSending("");
               setCancelling(false);
               cancellingRef.current = false;
-              if (d.lastCompletedTarget && d.lastCompletedTarget === sending) {
+              if (d.error) {
+                setFeedback(String(d.error));
+              } else if (d.lastCompletedTarget && d.lastCompletedTarget === sending) {
                 setPendingRestart(d.lastCompletedTarget);
                 writeStoredPendingRestart(d.boot || bootIdRef.current, d.lastCompletedTarget);
-              } else if (d.error) {
-                setFeedback(String(d.error));
               }
             }
           }).catch((err) => {

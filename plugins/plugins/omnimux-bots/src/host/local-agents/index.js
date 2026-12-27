@@ -295,7 +295,10 @@ export function installLocalAgents(rt, opts = {}) {
     if (await isGuardedDataDir(realPath, { dataRoots, teamDir: rt.teamDir })) {
       throw new BotError('forbidden', 'Attachment path resides inside a guarded data directory.')
     }
-    if (st.size <= 0 || st.size > MAX_ATTACHMENT_BYTES) {
+    if (st.size <= 0) {
+      throw new BotError('limit', 'Attachment file is empty.')
+    }
+    if (st.size > MAX_ATTACHMENT_BYTES) {
       throw new BotError('limit', `Attachment exceeds ${MAX_ATTACHMENT_BYTES} bytes limit.`)
     }
     const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)
@@ -303,7 +306,13 @@ export function installLocalAgents(rt, opts = {}) {
     let bytes
     try {
       const fst = await handle.stat()
-      if (!fst.isFile() || fst.size <= 0 || fst.size > MAX_ATTACHMENT_BYTES) {
+      if (!fst.isFile()) {
+        throw new BotError('forbidden', 'Attachment path must be a regular non-symlink file.')
+      }
+      if (fst.size <= 0) {
+        throw new BotError('limit', 'Attachment file is empty.')
+      }
+      if (fst.size > MAX_ATTACHMENT_BYTES) {
         throw new BotError('limit', `Attachment exceeds ${MAX_ATTACHMENT_BYTES} bytes limit.`)
       }
       const chunks = []

@@ -16,6 +16,7 @@ export const MediaSnifferBar = memo(function MediaSnifferBar({
   locale = 'zh',
   onActiveChange,
   onSaveToInspiration,
+  activeItems,
   attachedIds,
   pendingIds,
   saveDisabled = false,
@@ -25,6 +26,7 @@ export const MediaSnifferBar = memo(function MediaSnifferBar({
   locale?: 'zh' | 'en'
   onActiveChange?: (activeItems: SniffedMediaItem[]) => void
   onSaveToInspiration?: (item: SniffedMediaItem) => void
+  activeItems?: readonly SniffedMediaItem[]
   attachedIds?: ReadonlySet<string>
   pendingIds?: ReadonlySet<string>
   saveDisabled?: boolean
@@ -47,6 +49,12 @@ export const MediaSnifferBar = memo(function MediaSnifferBar({
   useEffect(() => {
     return () => clearHoverTimer()
   }, [])
+
+  useEffect(() => {
+    if (activeItems && activeItems.length === 0) {
+      setActiveIds((prev) => (prev.size === 0 ? prev : new Set()))
+    }
+  }, [activeItems])
 
   if (!items || items.length === 0) return null
 

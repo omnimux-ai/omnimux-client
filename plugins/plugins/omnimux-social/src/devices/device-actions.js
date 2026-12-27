@@ -49,8 +49,8 @@ export function createDeviceActions({
     if (!entry.controller.signal.aborted) {
       entry.controller.abort()
     }
-    if (activeBatchByOp.get(entry.operation) === entry.taskId) {
-      activeBatchByOp.delete(entry.operation)
+    if (activeBatchByOp.get(entry.batchKey) === entry.taskId) {
+      activeBatchByOp.delete(entry.batchKey)
     }
     if (progressHub) {
       progressHub.upsert({
@@ -567,7 +567,8 @@ export function createDeviceActions({
             : DEFAULT_BATCH_DEVICE_TIMEOUT_MS
         const publishBlockedOps = new Set(['wake', 'home', 'set_maintenance', 'disconnect', 'remove'])
 
-        const existingTaskId = activeBatchByOp.get(operation)
+        const batchKey = `${operation}|${[...targetIds].sort().join(',')}`
+        const existingTaskId = activeBatchByOp.get(batchKey)
         const existingBatch = existingTaskId ? activeBatches.get(existingTaskId) : null
         if (existingBatch && !existingBatch.controller.signal.aborted) {
           if (params.async === true) {
@@ -769,19 +770,20 @@ export function createDeviceActions({
           if (activeBatches.get(taskId)?.promise === batchPromise) {
             activeBatches.delete(taskId)
           }
-          if (activeBatchByOp.get(operation) === taskId) {
-            activeBatchByOp.delete(operation)
+          if (activeBatchByOp.get(batchKey) === taskId) {
+            activeBatchByOp.delete(batchKey)
           }
         })
         activeBatches.set(taskId, {
           taskId,
+          batchKey,
           operation,
           label: batchLabel,
           total: targetIds.length,
           controller,
           promise: batchPromise,
         })
-        activeBatchByOp.set(operation, taskId)
+        activeBatchByOp.set(batchKey, taskId)
 
         if (trackProgress) {
           progressHub.upsert({
