@@ -1420,6 +1420,17 @@ const zh = {
   'imgTool.elEdit.remove': '删除标记',
   'imgTool.elEdit.submit': '执行编辑',
   'imgTool.elEdit.failed': '元素编辑启动失败，请重试',
+  'pill.clipReshoot': '片段重拍',
+  'videoReshoot.nodeSuffix': '重拍',
+  'videoReshoot.promptLabel': '重拍修改指令',
+  'videoReshoot.promptPlaceholder': '留空则按原样重拍，也可描述需要修改的内容',
+  'videoReshoot.confirm': '确认重拍',
+  'videoReshoot.trimming': '截取中…',
+  'videoReshoot.noModelShort': '无可用模型',
+  'videoReshoot.unavailableModel': '当前模型目录暂无支持视频编辑或多参考的视频模型，请先配置可用渠道',
+  'videoReshoot.noWorkspace': '未找到当前工作区，无法创建重拍节点',
+  'videoReshoot.noVideo': '未找到可重拍的源视频地址',
+  'videoReshoot.createFailed': '创建重拍节点失败，请重试',
 } as const;
 
 export type DictKey = keyof typeof zh;

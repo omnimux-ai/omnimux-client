@@ -148,6 +148,13 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
     category: 'analysis',
     pinnable: true,
   },
+  {
+    id: 'clip-reshoot',
+    labelKey: 'pill.clipReshoot',
+    iconKey: 'RefreshCw',
+    category: 'creative',
+    pinnable: true,
+  },
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(

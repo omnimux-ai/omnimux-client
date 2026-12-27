@@ -19,6 +19,7 @@ import {
   Focus,
   Mic,
   Music,
+  RefreshCw,
   Scan,
   Scissors,
   SlidersHorizontal,
@@ -46,6 +47,7 @@ export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: numbe
   Clapperboard,
   Mic,
   Music,
+  RefreshCw,
   Scan,
   Scissors,
   Crop,
@@ -74,6 +76,7 @@ export interface UseVideoNodeToolsInput {
   onSeparateAv?: (mode: 'av' | 'vocals' | 'music') => void;
   onReversePrompt?: () => void;
   onFrameBreakdown?: () => void;
+  onClipReshoot?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -117,6 +120,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onSeparateAv,
     onReversePrompt,
     onFrameBreakdown,
+    onClipReshoot,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -159,6 +163,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'frame-breakdown':
           onFrameBreakdown?.();
           break;
+        case 'clip-reshoot':
+          onClipReshoot?.();
+          break;
         default:
           break;
       }
@@ -175,6 +182,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onSeparateAv,
       onReversePrompt,
       onFrameBreakdown,
+      onClipReshoot,
     ],
   );
 

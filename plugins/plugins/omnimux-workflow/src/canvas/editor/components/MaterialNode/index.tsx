@@ -139,6 +139,7 @@ import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeM
 import { VideoBreakdownModal } from '../VideoTools/VideoBreakdownModal';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
 import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
+import { VideoReshootBar } from '../VideoTools/VideoReshootBar';
 import { VideoCropOverlay } from '../VideoTools/VideoCropOverlay';
 import { VideoCropBar } from '../VideoTools/VideoCropBar';
 import { VideoSubtitleRemoveOverlay } from '../VideoTools/VideoSubtitleRemoveOverlay';
@@ -151,6 +152,7 @@ import { useVideoCleanRegionAction } from '../../hooks/useVideoCleanRegionAction
 import { useVideoSeparateAvAction } from '../../hooks/useVideoSeparateAvAction';
 import { useVideoReversePromptAction } from '../../hooks/useVideoReversePromptAction';
 import { useVideoBreakdownAction } from '../../hooks/useVideoBreakdownAction';
+import { useVideoReshootAction } from '../../hooks/useVideoReshootAction';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
 import { VIDEO_CROP_ORIGIN, type CropNormalizedRect } from '../../utils/planVideoCropDownstream.ts';
 import { VIDEO_REMOVE_SUBTITLE_ORIGIN } from '../../utils/planVideoCleanRegionDownstream.ts';
@@ -1676,6 +1678,31 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     t,
   });
 
+  const videoReshootAction = useVideoReshootAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    durationSeconds:
+      typeof (nodeData as Record<string, unknown>).duration === 'number'
+        ? ((nodeData as Record<string, unknown>).duration as number)
+        : 10,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    catalog: resolvedCatalog,
+    getLiveWorkspaceId,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    onDone: () => setActiveVideoInlineTool(null),
+    t,
+  });
+
+  const handleOpenClipReshoot = useCallback(() => {
+    setActiveVideoInlineTool((prev) => (prev?.kind === 'reshoot' ? null : { kind: 'reshoot' }));
+  }, []);
   const handleOpenRemoveSubtitle = useCallback((mode: SubtitleRemoveMode) => {
     const nextKind = mode === 'auto' ? 'subtitle-auto' : 'subtitle-box';
     if (activeVideoInlineTool?.kind === nextKind) {
@@ -1705,6 +1732,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSeparateAv: (mode) => { void videoSeparateAction.runSeparate(mode); },
     onReversePrompt: () => { void videoReversePromptAction.runReversePrompt(); },
     onFrameBreakdown: () => setVideoBreakdownOpen(true),
+    onClipReshoot: handleOpenClipReshoot,
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -2972,6 +3000,20 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                   setActiveVideoInlineTool(null);
                   void videoCleanAction.runClean(mode, snapRegions, snapAudio);
                 }}
+              />
+            ) : activeVideoInlineTool?.kind === 'reshoot' ? (
+              <VideoReshootBar
+                duration={
+                  typeof (nodeData as Record<string, unknown>).duration === 'number'
+                    ? ((nodeData as Record<string, unknown>).duration as number)
+                    : 10
+                }
+                videoRef={videoElRef}
+                resolvedModel={videoReshootAction.resolvedModel}
+                submitting={videoReshootAction.submitting}
+                onSeekPreview={handleSeekVideoPreview}
+                onCancel={() => setActiveVideoInlineTool(null)}
+                onConfirm={(params) => { void videoReshootAction.runReshoot(params); }}
               />
             ) : undefined
           }
