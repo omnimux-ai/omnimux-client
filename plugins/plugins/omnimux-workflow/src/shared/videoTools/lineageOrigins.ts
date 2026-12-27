@@ -13,6 +13,8 @@ export const VIDEO_LINEAGE_ORIGINS = [
   'video_crop',
   'video_remove_subtitle',
   'video_separate_av',
+  'video_separate_video',
+  'video_separate_audio',
   'video_depth',
   'video_reverse_prompt',
 ] as const;
@@ -31,6 +33,8 @@ export const ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES: Readonly<Partial<Record<VideoL
   video_trim: 'video',
   video_crop: 'video',
   video_remove_subtitle: 'video',
+  video_separate_video: 'video',
+  video_separate_audio: 'audio',
 };
 
 /** Returns true when `origin` identifies a local video-derived import node. */

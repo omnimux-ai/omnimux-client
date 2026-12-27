@@ -23,13 +23,14 @@ import { planVideoFrameCaptureProvisioning } from './planVideoFrameCaptureDownst
 import { planVideoTrimProvisioning } from './planVideoTrimDownstream.ts';
 import { planVideoCropProvisioning } from './planVideoCropDownstream.ts';
 import { planVideoCleanRegionProvisioning } from './planVideoCleanRegionDownstream.ts';
+import { planVideoSeparateAvProvisioning } from './planVideoSeparateAvDownstream.ts';
 
 test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 7 个工具栏派生操作并满足统一契约', () => {
-  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 10);
+  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 12);
   const origins = TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.origin);
   assert.deepEqual(origins, [...DERIVED_TASK_ORIGINS]);
   const ids = new Set(TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.id));
-  assert.equal(ids.size, 10);
+  assert.equal(ids.size, 12);
 
   for (const spec of TOOLBAR_DERIVED_ACTION_REGISTRY) {
     assert.equal(spec.spawnPolicy, 'always-create');
@@ -233,6 +234,20 @@ test('全部 7 个下游规划器连续调用两次均新建独立非重叠节�
           regions: [{ x: 0.1, y: 0.8, w: 0.8, h: 0.14 }],
           keepAudio: true,
           label: '框选去字幕',
+          currentNodes: nodes,
+          currentEdges: edges,
+          createNodeId: () => id,
+        }),
+    },
+    {
+      name: 'separate-av-audio',
+      run: (nodes, edges, id) =>
+        planVideoSeparateAvProvisioning({
+          videoNodeId: source.id,
+          videoPosition: source.position,
+          videoNodeWidth: 350,
+          mode: 'vocals',
+          audioLabel: '提取人声',
           currentNodes: nodes,
           currentEdges: edges,
           createNodeId: () => id,

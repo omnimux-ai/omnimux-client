@@ -142,7 +142,7 @@ async function compileMaterialNodeBundle() {
         'FileSpreadsheet', 'FileText', 'Film', 'Focus', 'FolderOpen', 'GripVertical', 'Hash', 'Image', 'ImagePlus',
         'Info', 'Layers', 'ListPlus', 'Loader2', 'LoaderCircle', 'Maximize2',
         'MessageSquarePlus', 'Minimize2', 'Music', 'Pause', 'PenLine', 'Play',
-        'Plus', 'Redo2', 'RefreshCw', 'RotateCcw', 'Scan', 'Scissors', 'Crop', 'Eraser', 'Search', 'SlidersHorizontal', 'Sparkles', 'Table', 'Trash2', 'Undo2',
+        'Mic', 'Plus', 'Redo2', 'RefreshCw', 'RotateCcw', 'Scan', 'Scissors', 'Crop', 'Eraser', 'Search', 'SlidersHorizontal', 'Sparkles', 'Table', 'Trash2', 'Undo2',
         'Unlink', 'Upload', 'UploadCloud', 'Video', 'Volume2', 'VolumeX',
         'Wand2', 'X',
       ].map((n) => `export const ${n} = icon(${JSON.stringify(n)});`).join('\n')}
