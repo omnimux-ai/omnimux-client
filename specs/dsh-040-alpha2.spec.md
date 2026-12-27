@@ -61,6 +61,8 @@ Stop if an older workspace loses its identity, a scheduled destination becomes a
 
 ## 旧标准变更
 
+- 商品图片持久化验收遵循[商品媒体的单次选择规则](../plugins/plugins/omnimux-products/src/batch2-p1-regressions.test.js)。桌面测试在隔离窗口拖入生成的 PNG，经[桌面文件选择](../app/dsh-desktop-next/src/preload-app.ts)和商品暂存后保存，重启核对图片。禁止为测试放宽外部路径检查，原生系统文件对话框不在这项验收范围。
+
 - `plugins/plugins/omnimux-bots/src/host/index.test.js` :: `the Host entry rejects a same-version DSH build with a different Session append implementation`
 - `plugins/plugins/omnimux-bots/src/host/privacy.test.js` :: `DSH 0.3.0-rc.5 non-never approval policy guard rejects never presets and forces ask on real ApprovalService`
 
@@ -337,3 +339,11 @@ Gitleaks 8.30.1 对实际 Alpha.2 会话和模型补丁均未报告误报。换�
 - 撤回后失败：重开协调数据库后，原请求与显式传入旧默认值的请求都被误判为不同任务。旧版在请求摘要中包含群内返回方式和执行时机，新版群聊省略这两项。
 - 恢复后通过：相同请求取得原回执，改变接收人、正文、执行时机、追问引用或传入无效选项均不能取回。换调用助手、群或编号按独立新请求处理。另用旧入口创建立即与排队两种委派，关闭数据库再用新入口各并发重试五次，原账本不变，各只有一次投递和一次收件人执行。
 - 覆盖边界：使用实际群聊派发和 SQLite，收件人的模型响应使用合成内容。未调用外部服务。
+
+### 商品图片选择和重启
+
+- 输入范围：在隔离桌面生成一张 8×8 的 PNG，分别保存为资产和商品图片。用外部路径直接新建商品作为拒绝对照。
+- 性质：商品入口仅接受已选择的本地文件或受管副本。拖入文件后使用商品暂存接口，再保存商品。重启后的两份预览都必须能解码，尺寸与输入相同。
+- 测试文件：[桌面预览与持久化](../app/dsh-desktop-next/e2e/golden/core-preview-stages.spec.ts) 和 [商品文件选择](../plugins/plugins/omnimux-products/src/batch2-p1-regressions.test.js)。
+- 撤回后失败：主线更新商品文件选择要求后，旧测试连续两次在未选择图片的情况下创建商品，均收到 403。
+- 恢复后通过：隔离桌面拖入图片、暂存、保存和重启验证连续三次通过。商品插件五项测试通过，包括未经选择、重复使用和暂存失败后的拒绝。桌面测试不重试被拒绝的选择。
