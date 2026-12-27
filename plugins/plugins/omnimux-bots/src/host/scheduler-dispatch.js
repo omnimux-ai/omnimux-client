@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { foregroundAddress } from '../vendor/threads.js'
+import { isSqliteBusyError } from '../vendor/coordination-db.js'
 import { BotError } from './state.js'
 import {
   BOTS_SOURCE_KIND,
@@ -83,6 +84,80 @@ export function createSchedulerDispatch({
   recoverRunningWithNewInput,
 }) {
   let pumping = null
+  let retryTimer = null
+  let retryAttempt = 0
+  const BUSY_RETRY_INITIAL_MS = 50
+  const BUSY_RETRY_MAX_MS = 2_000
+  const LOGGED_SCHEDULER_ERROR = Symbol('omnimuxBotsLoggedSchedulerError')
+
+  const markLoggedSchedulerError = (error) => {
+    if (error && typeof error === 'object' && Object.isExtensible(error)) {
+      error[LOGGED_SCHEDULER_ERROR] = true
+    }
+    return error
+  }
+
+  function clearRetryTimer() {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer)
+      retryTimer = null
+    }
+  }
+
+  function resetRetryBackoff() {
+    retryAttempt = 0
+    clearRetryTimer()
+  }
+
+  function scheduleBusyRetry({ madeProgress = false, forceRetry = false } = {}) {
+    if (isStopped()) {
+      clearRetryTimer()
+      return
+    }
+    if (madeProgress) retryAttempt = 0
+    let hasReady = forceRetry
+    if (!hasReady) {
+      try {
+        hasReady = coordDb.peekReady({ limit: 1 }).length > 0
+      } catch (error) {
+        if (isSqliteBusyError(error)) {
+          warn('omnimux-bots: peeking ready coordination work hit SQLite lock contention', error)
+          hasReady = true
+        } else {
+          hasReady = false
+        }
+      }
+    }
+    if (!hasReady) {
+      resetRetryBackoff()
+      return
+    }
+    if (retryTimer !== null) return
+    const delayMs = Math.min(BUSY_RETRY_MAX_MS, BUSY_RETRY_INITIAL_MS * (2 ** retryAttempt))
+    retryAttempt += 1
+    retryTimer = setTimeout(() => {
+      retryTimer = null
+      if (!isStopped()) kickSchedulerSafe()
+    }, delayMs)
+    retryTimer.unref?.()
+  }
+
+  function kickSchedulerSafe(options) {
+    try {
+      const promise = kickScheduler(options)
+      if (promise && typeof promise.catch === 'function') {
+        void promise.catch((error) => {
+          if (!isStopped() && !isSqliteBusyError(error) && error?.[LOGGED_SCHEDULER_ERROR] !== true) {
+            warn('omnimux-bots: pumping coordination scheduler failed', error)
+          }
+        })
+      }
+    } catch (error) {
+      if (!isStopped() && !isSqliteBusyError(error) && error?.[LOGGED_SCHEDULER_ERROR] !== true) {
+        warn('omnimux-bots: kicking coordination scheduler failed', error)
+      }
+    }
+  }
 
   function formatInboxBatch(work, unreadMessages) {
     const parts = []
@@ -445,8 +520,11 @@ export function createSchedulerDispatch({
     if (pumping === null) {
       // Store the pump promise before SQLite can fail synchronously in its first pass.
       pumping = Promise.resolve().then(async () => {
+        let madeProgress = false
+        let sawSqliteBusy = false
+        let busyError
         try {
-          while (!isStopped() && (runtime.pendingPumpAll || pendingWorkIds.size > 0 || pendingBotIds.size > 0)) {
+          while (!isStopped() && !sawSqliteBusy && (runtime.pendingPumpAll || pendingWorkIds.size > 0 || pendingBotIds.size > 0)) {
             const runAll = runtime.pendingPumpAll
             const runWorkIds = [...pendingWorkIds]
             const runBotIds = [...pendingBotIds]
@@ -523,47 +601,85 @@ export function createSchedulerDispatch({
                   : await dispatchClaimedWork(claim)
                 if (outcome === 'stopped') return false
                 if (outcome === 'deferred' || outcome === 'reconciled') deferredWorkIds.add(claim.work.workId)
+                else madeProgress = true
                 dispatched += 1
                 return true
               } catch (error) {
                 if (runtime.disposed || error?.code === 'coordination/closed') return false
+                if (isSqliteBusyError(error)) {
+                  sawSqliteBusy = true
+                  busyError = error
+                  warn('omnimux-bots: coordination scheduler hit transient SQLite lock contention', error)
+                  return false
+                }
                 throw error
               }
             }
 
             for (const [index, targetWorkId] of runWorkIds.entries()) {
-              if (dispatched >= maxBatch) {
+              if (dispatched >= maxBatch || sawSqliteBusy) {
                 for (const workId of runWorkIds.slice(index)) pendingWorkIds.add(workId)
                 break
               }
               await claimAndDispatch({ workId: targetWorkId })
             }
-            if (!runAll) {
-              for (const targetBotId of runBotIds) {
-                while (dispatched < maxBatch) {
-                  const more = await claimAndDispatch({ botId: targetBotId })
+            if (!sawSqliteBusy) {
+              if (!runAll) {
+                for (const targetBotId of runBotIds) {
+                  while (dispatched < maxBatch && !sawSqliteBusy) {
+                    const more = await claimAndDispatch({ botId: targetBotId })
+                    if (!more) break
+                  }
+                  if (sawSqliteBusy) break
+                }
+              } else {
+                while (dispatched < maxBatch && !sawSqliteBusy) {
+                  const more = await claimAndDispatch({})
                   if (!more) break
                 }
               }
-            } else {
-              while (dispatched < maxBatch) {
-                const more = await claimAndDispatch({})
-                if (!more) break
-              }
             }
+          }
+        } catch (error) {
+          if (isSqliteBusyError(error)) {
+            sawSqliteBusy = true
+            busyError = error
+            warn('omnimux-bots: coordination scheduler pump deferred on SQLite lock contention', error)
+          } else {
+            warn('omnimux-bots: coordination scheduler pump failed', error)
+            throw markLoggedSchedulerError(error)
           }
         } finally {
           pumping = null
+          if (sawSqliteBusy) {
+            if (typeof workId === 'string' && workId !== '') pendingWorkIds.add(workId)
+            else if (typeof botId === 'string' && botId !== '') pendingBotIds.add(botId)
+            else runtime.pendingPumpAll = true
+          }
+          scheduleBusyRetry({ madeProgress, forceRetry: sawSqliteBusy })
         }
+        if (sawSqliteBusy && busyError !== undefined) {
+          return { busyError }
+        }
+        return undefined
       })
     }
 
-    if (!listenerEntry) return pumping
+    if (!listenerEntry) {
+      return pumping.then((res) => {
+        if (throwOnError && res?.busyError !== undefined) {
+          throw markLoggedSchedulerError(res.busyError)
+        }
+      })
+    }
     return pumping.finally(() => {
       const set = dispatchListeners.get(workId)
       set?.delete(listenerEntry)
       if (set?.size === 0) dispatchListeners.delete(workId)
-    }).then(() => {
+    }).then((res) => {
+      if (throwOnError && res?.busyError !== undefined) {
+        throw markLoggedSchedulerError(res.busyError)
+      }
       if (throwOnError && receipt.error !== undefined) throw receipt.error
       if (reportDelivery) return receipt
     })
@@ -666,6 +782,8 @@ export function createSchedulerDispatch({
     hasCanonicalWorkspaceConflict,
     dispatchClaimedWork,
     kickScheduler,
+    kickSchedulerSafe,
+    clearRetryTimer,
     yieldToolTurn,
     dispatchNote,
     recordDirectDeliveryAttempt,

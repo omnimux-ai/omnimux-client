@@ -58,6 +58,7 @@ export function createSchedulerRecovery({
   hasCanonicalWorkspaceConflict,
   dispatchClaimedWork,
   kickScheduler,
+  kickSchedulerSafe = kickScheduler,
   runningJobsCount,
   reconcileReceipt,
 }) {
@@ -239,7 +240,7 @@ export function createSchedulerRecovery({
       if (result) applyDeliveryEffects(result)
       if (result?.settled) emitWorkSettled({ outcome: result.work.status, ...result })
       if (result && work.status === 'needs_verification') {
-        queueMicrotask(() => { void kickScheduler() })
+        queueMicrotask(() => { kickSchedulerSafe() })
       }
       return
     }
@@ -292,7 +293,7 @@ export function createSchedulerRecovery({
         return reconcileReceipt({ workId, deliveryStatus: proof, autoSettle: true, resumePending: true })
       })
       if (result.settled) emitWorkSettled({ outcome: result.work.status, ...result })
-      void kickScheduler()
+      kickSchedulerSafe()
       if (result.action === 'needs_verification') {
         return { resumed: false, resumedWorkIds: [], queuedWorkIds: [], work: result.work }
       }
@@ -856,7 +857,7 @@ export function createSchedulerRecovery({
       await abortWorkExecution(childId, { reason, by, cascadeChildren: false }).catch(() => {})
     }
 
-    queueMicrotask(() => { void kickScheduler() })
+    queueMicrotask(() => { kickSchedulerSafe() })
     return { stopped: Boolean(settledResult?.settled || sessionId), work: settledResult?.work }
   }
 

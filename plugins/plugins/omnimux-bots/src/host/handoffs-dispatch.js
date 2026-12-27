@@ -86,12 +86,14 @@ export function createHandoffsDispatch({
   }) {
     const groups = roomId && !toUser ? getGroups?.() : undefined
     if (groups?.callInGroup) {
+      const callerExchangeId = scheduler?.liveTurnInfo?.(fromSessionId)?.exchangeId
       const res = await groups.callInGroup({
         roomId,
         callerBot: sender,
         targetBot: target,
         text,
         parentWorkId,
+        callerExchangeId,
         follows,
       })
       return typeof res === 'string' ? res : JSON.stringify(res)

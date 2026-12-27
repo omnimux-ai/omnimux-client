@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { analyzePersonaDiversity, matchesHostOs, pickDiversePersona } from './persona-picker.js'
+import { analyzePersonaDiversity, matchesHostOs, normalizePersonaOsFamily, pickDiversePersona } from './persona-picker.js'
 
 const SAMPLE_PERSONAS = [
   { id: 'mac-m1-1440', os: 'macOS', gpu: 'Apple M1', screen: [1440, 900], weight: 0.4 },
@@ -14,6 +14,20 @@ describe('persona-picker diversity and host OS matching', () => {
     assert.equal(matchesHostOs(SAMPLE_PERSONAS[0], 'darwin'), true)
     assert.equal(matchesHostOs(SAMPLE_PERSONAS[3], 'darwin'), false)
     assert.equal(matchesHostOs(SAMPLE_PERSONAS[3], 'win32'), true)
+    assert.equal(matchesHostOs({ id: 'win11' }, 'win32'), true)
+    assert.equal(matchesHostOs({ id: 'mac14' }, 'darwin'), true)
+    assert.equal(matchesHostOs({ id: 'twin-linux' }, 'win32'), false)
+    assert.equal(matchesHostOs({ id: 'twin-linux' }, 'linux'), true)
+    assert.equal(matchesHostOs({ id: 'macaroni' }, 'darwin'), false)
+
+    for (const macId of ['osx', 'osx14', 'OS X 10.15', 'macos15']) {
+      assert.equal(normalizePersonaOsFamily('', macId), 'macos', macId)
+      assert.equal(matchesHostOs({ id: macId }, 'darwin'), true, macId)
+    }
+    for (const nonMacId of ['chaos x', 'boss x', 'os xtreme', 'posxd']) {
+      assert.equal(normalizePersonaOsFamily('', nonMacId), 'unknown', nonMacId)
+      assert.equal(matchesHostOs({ id: nonMacId }, 'darwin'), false, nonMacId)
+    }
 
     const fallback = pickDiversePersona({
       personas: [SAMPLE_PERSONAS[3]],

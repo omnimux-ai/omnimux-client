@@ -18,6 +18,13 @@
 //   `scopedTargetSessionId` ack isolation and scoped-note watermark capping (`capConsumedWatermark`),
 //   `kind` / `targetSessionId` / `forSessionId` filters in `listInbox`, and `secretWaitTargetOf` + orphan secret wait sweep in `reconcileOrphanWaits` / `importLegacyState` (restricted to explicit-ID waits with sibling settled at or after wait creation).
 //
+// Apache-2.0 §4(b) modification notice (2026-12-27):
+// - Synced transient SQLite lock contention handling from DS Bot PR #4578: exported `isSqliteBusyError`,
+//   added budget-aware synchronous `execWithBusyRetry` around `BEGIN IMMEDIATE`/`COMMIT`/`ROLLBACK` and
+//   journal-mode PRAGMAs, added `rollbackTransaction` with wedged-handle invalidation, and accepted optional
+//   `busyRetries`, `busyRetryBaseMs`, `busyRetryBudgetMs`, `onBusyRetry`, and `openDatabase` options,
+//   and logged backup cleanup and handle close errors via `warnFn`.
+//
 // SQLite coordination ledger for OmniMux Bots (adapted from DS Bot): works, calls, inbox, waits, and ready.
 //
 // Owns scheduling truth without duplicating full chat logs or tool output bodies.
@@ -87,6 +94,39 @@ export const EXECUTION_KINDS = Object.freeze(['dsh', 'local_cli'])
 
 const DEFAULT_STAGNATION_THRESHOLD = 3
 const ACTIVE_LEGACY_TASK_STATUSES = new Set(['running', 'waiting_work', 'waiting_approval'])
+
+const BUSY_SLEEP_BUFFER = typeof SharedArrayBuffer === 'function' ? new Int32Array(new SharedArrayBuffer(4)) : null
+const DEFAULT_BUSY_TIMEOUT_MS = 5000
+const DEFAULT_BUSY_RETRIES = 3
+const DEFAULT_BUSY_RETRY_BASE_MS = 15
+const MAX_BUSY_RETRY_WAIT_MS = 100
+const SYNC_RETRY_EXTRA_BUDGET_MS = 250
+const BUSY_WARN_MIN_INTERVAL_MS = 5000
+const SQLITE_BUSY_PRIMARY_CODES = new Set([5, 6])
+const SQLITE_BUSY_MESSAGE_RE = /\b(?:SQLITE_BUSY|SQLITE_LOCKED)\b|database (?:is|table is) locked/i
+const LEASE_LOSS_CODES = new Set(['ELOCKLOST', 'coordination/readonly', 'coordination/closed'])
+
+function sleepSyncMs(ms) {
+  const delay = Math.max(0, Math.trunc(ms))
+  if (delay <= 0 || BUSY_SLEEP_BUFFER === null) return
+  Atomics.wait(BUSY_SLEEP_BUFFER, 0, 0, delay)
+}
+
+export function isSqliteBusyError(error) {
+  let current = error
+  for (let depth = 0; current && typeof current === 'object' && depth < 4; depth += 1) {
+    if (LEASE_LOSS_CODES.has(current.code)) return false
+    if (current.code === 'SQLITE_BUSY' || current.code === 'SQLITE_LOCKED') return true
+    if (current.code === 'ERR_SQLITE_ERROR') {
+      if (typeof current.errcode === 'number' && Number.isFinite(current.errcode)) {
+        return SQLITE_BUSY_PRIMARY_CODES.has(current.errcode & 0xff)
+      }
+      return SQLITE_BUSY_MESSAGE_RE.test(String(current.errstr ?? current.message ?? ''))
+    }
+    current = current.cause ?? (current.code === 'coordination/open_failed' ? current.details?.cause : undefined)
+  }
+  return false
+}
 
 // Structured transient failure codes from the pinned DSH LLM contract.
 const TRANSIENT_DELIVERY_FAILURES = new Set([
@@ -465,15 +505,123 @@ export function openCoordinationDb({
   path: explicitPath,
   home,
   readonly = false,
-  busyTimeoutMs = 5000,
+  busyTimeoutMs = DEFAULT_BUSY_TIMEOUT_MS,
+  busyRetries = DEFAULT_BUSY_RETRIES,
+  busyRetryBaseMs = DEFAULT_BUSY_RETRY_BASE_MS,
+  busyRetryBudgetMs,
   journalMode,
   now = Date.now,
   idGenerator = randomUUID,
   onWarn,
+  logger,
+  onBusyRetry,
+  openDatabase = (p, opts) => (opts ? new DatabaseSync(p, opts) : new DatabaseSync(p)),
 } = {}) {
+  const warnFn = onWarn ?? logger
   const dbPath = explicitPath ?? (home ? join(home, 'coordination.sqlite') : undefined)
   if (!dbPath) {
     throw new CoordinationError('coordination/invalid_argument', 'openCoordinationDb requires path or home')
+  }
+  const effectiveBusyTimeoutMs = Math.max(0, Math.trunc(Number.isFinite(busyTimeoutMs) ? busyTimeoutMs : DEFAULT_BUSY_TIMEOUT_MS))
+  const maxBusyRetries = Math.max(0, Math.trunc(Number.isFinite(busyRetries) ? busyRetries : DEFAULT_BUSY_RETRIES))
+  const retryBaseMs = Math.max(1, Math.trunc(Number.isFinite(busyRetryBaseMs) ? busyRetryBaseMs : DEFAULT_BUSY_RETRY_BASE_MS))
+  // Cap synchronous retry budget so a prolonged external lock cannot multiply the
+  // busy_timeout into a multi-second event-loop freeze; longer holds hand off to
+  // asynchronous scheduler backoff instead.
+  const syncBusyBudgetMs = Number.isFinite(busyRetryBudgetMs) && busyRetryBudgetMs >= 0
+    ? Math.trunc(busyRetryBudgetMs)
+    : (effectiveBusyTimeoutMs <= 250
+        ? Math.max(effectiveBusyTimeoutMs * 4, 250)
+        : effectiveBusyTimeoutMs + SYNC_RETRY_EXTRA_BUDGET_MS)
+  let lastBusyWarnAt = 0
+  let lastBusyWarnKey = ''
+  const warnBusyLock = (label, attempts, error) => {
+    if (typeof warnFn !== 'function') return
+    const ts = Date.now()
+    const key = `${label}:${error?.errcode ?? error?.code ?? ''}:${error?.message ?? error}`
+    if (key === lastBusyWarnKey && ts - lastBusyWarnAt < BUSY_WARN_MIN_INTERVAL_MS) return
+    lastBusyWarnKey = key
+    lastBusyWarnAt = ts
+    warnFn(
+      'omnimux-bots: coordination database lock contention on %s after %d attempt(s) (%s)',
+      label,
+      attempts,
+      error?.message ?? error,
+    )
+  }
+
+  const execWithBusyRetry = (
+    conn,
+    execFn,
+    { label = 'sqlite operation', beforeRetry, checkOpen, isClosed = () => false } = {},
+  ) => {
+    const startedAt = performance.now()
+    let attempt = 0
+    let timeoutOverridden = false
+    try {
+      for (;;) {
+        try {
+          return execFn()
+        } catch (error) {
+          if (!isSqliteBusyError(error) || maxBusyRetries === 0) throw error
+          attempt += 1
+          const remainingBeforeSleep = syncBusyBudgetMs - (performance.now() - startedAt)
+          if (attempt > maxBusyRetries || remainingBeforeSleep <= 0) {
+            warnBusyLock(label, attempt, error)
+            throw error
+          }
+          const rawWaitMs = Math.min(retryBaseMs * (2 ** (attempt - 1)), MAX_BUSY_RETRY_WAIT_MS)
+          if (effectiveBusyTimeoutMs > 0 && rawWaitMs >= remainingBeforeSleep) {
+            warnBusyLock(label, attempt, error)
+            throw error
+          }
+          const waitMs = Math.min(rawWaitMs, remainingBeforeSleep)
+          onBusyRetry?.({ label, attempt, waitMs, error })
+          sleepSyncMs(waitMs)
+          checkOpen?.()
+          if (typeof beforeRetry === 'function' && beforeRetry() === false) {
+            warnBusyLock(label, attempt, error)
+            throw error
+          }
+          const remainingAfterSleep = Math.max(1, Math.floor(syncBusyBudgetMs - (performance.now() - startedAt)))
+          if (effectiveBusyTimeoutMs > 0 && remainingAfterSleep < effectiveBusyTimeoutMs) {
+            try {
+              conn.exec(`PRAGMA busy_timeout = ${remainingAfterSleep}`)
+              timeoutOverridden = true
+            } catch { /* fall back to existing busy_timeout */ }
+          }
+        }
+      }
+    } finally {
+      if (timeoutOverridden && !isClosed()) {
+        try { conn.exec(`PRAGMA busy_timeout = ${effectiveBusyTimeoutMs}`) } catch { /* ignore restore error on closed handle */ }
+      }
+    }
+  }
+
+  const rollbackTransaction = (conn, { label = 'ROLLBACK', isClosed = () => false, onUnresolved } = {}) => {
+    if (isClosed()) return false
+    if (conn.isTransaction === false) return true
+    try {
+      execWithBusyRetry(conn, () => {
+        if (conn.isTransaction === false) return
+        conn.exec('ROLLBACK')
+      }, {
+        label,
+        checkOpen: () => {
+          if (isClosed()) throw new CoordinationError('coordination/closed', 'Coordination database is closed')
+        },
+        isClosed,
+      })
+    } catch (rollbackError) {
+      if (!isClosed() && conn.isTransaction === false) return true
+      if (!isClosed()) onUnresolved?.(rollbackError)
+      return false
+    }
+    if (isClosed()) return false
+    if (conn.isTransaction === false) return true
+    onUnresolved?.(new Error(`SQLite transaction remained active after ${label}`))
+    return false
   }
   const targetJournalMode = journalMode === 'DELETE'
     ? 'DELETE'
@@ -499,7 +647,11 @@ export function openCoordinationDb({
 
   const cleanupCreatedBackups = (backupCtx) => {
     for (const file of backupCtx.created) {
-      try { unlinkSync(file) } catch { /* best-effort cleanup of partial backup created in this attempt */ }
+      try {
+        unlinkSync(file)
+      } catch (cleanupError) {
+        warnFn?.('omnimux-bots: failed to remove partial backup %s (%s)', file, cleanupError?.message ?? cleanupError)
+      }
     }
   }
 
@@ -516,7 +668,11 @@ export function openCoordinationDb({
       copyFileSync(src, dst, fsConstants.COPYFILE_EXCL)
     } catch (error) {
       if (!existedBefore && error?.code !== 'EEXIST' && error?.code !== 'EISDIR' && existsSync(dst)) {
-        try { unlinkSync(dst) } catch { /* ignore cleanup failure on partial copy */ }
+        try {
+          unlinkSync(dst)
+        } catch (cleanupError) {
+          warnFn?.('omnimux-bots: failed to remove partial backup copy %s (%s)', dst, cleanupError?.message ?? cleanupError)
+        }
       }
       throw error
     }
@@ -617,7 +773,7 @@ export function openCoordinationDb({
     }
 
     if (backupCtx.preserved.length > 0) {
-      onWarn?.(
+      warnFn?.(
         'omnimux-bots: coordination database %s was corrupt (%s); preserved backup (%s) and initialized a fresh ledger',
         dbPath,
         corruptCause?.message ?? corruptCause,
@@ -630,8 +786,8 @@ export function openCoordinationDb({
     let conn
     try {
       conn = readonly
-        ? new DatabaseSync(dbPath, { readOnly: true })
-        : new DatabaseSync(dbPath)
+        ? openDatabase(dbPath, { readOnly: true })
+        : openDatabase(dbPath)
     } catch (error) {
       if (allowCorruptReset && !readonly && !inMemory && isCorruptSqliteError(error)) {
         backupAndClearCorruptFiles(error)
@@ -641,7 +797,7 @@ export function openCoordinationDb({
     }
 
     try {
-      conn.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.trunc(busyTimeoutMs))}`)
+      conn.exec(`PRAGMA busy_timeout = ${effectiveBusyTimeoutMs}`)
       conn.exec('PRAGMA foreign_keys = ON')
       if (readonly) {
         conn.exec('PRAGMA query_only = ON')
@@ -663,7 +819,7 @@ export function openCoordinationDb({
       } else {
         if (!inMemory) {
           if (targetJournalMode === 'WAL') {
-            conn.exec('PRAGMA journal_mode = WAL')
+            execWithBusyRetry(conn, () => conn.exec('PRAGMA journal_mode = WAL'), { label: 'PRAGMA journal_mode = WAL' })
           }
           conn.exec('PRAGMA synchronous = FULL')
         }
@@ -676,7 +832,7 @@ export function openCoordinationDb({
           )
         }
         if (version < SCHEMA_VERSION) {
-          conn.exec('BEGIN IMMEDIATE')
+          execWithBusyRetry(conn, () => conn.exec('BEGIN IMMEDIATE'), { label: 'schema BEGIN IMMEDIATE' })
           try {
             if (version === 2) {
               // Clean single-track upgrade from prior sidecar coordination tables (`user_version = 2`).
@@ -684,9 +840,26 @@ export function openCoordinationDb({
             }
             conn.exec(SCHEMA_SQL)
             conn.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
-            conn.exec('COMMIT')
+            execWithBusyRetry(conn, () => conn.exec('COMMIT'), {
+              label: 'schema COMMIT',
+              beforeRetry: () => conn.isTransaction !== false,
+            })
           } catch (error) {
-            try { conn.exec('ROLLBACK') } catch {}
+            rollbackTransaction(conn, {
+              label: 'schema ROLLBACK',
+              isClosed: () => false,
+              onUnresolved: (rollbackError) => {
+                warnFn?.(
+                  'omnimux-bots: coordination database schema ROLLBACK failed (%s); closing handle',
+                  rollbackError?.message ?? rollbackError,
+                )
+                try {
+                  conn.close()
+                } catch (closeError) {
+                  warnFn?.('omnimux-bots: failed to close wedged schema handle (%s)', closeError?.message ?? closeError)
+                }
+              },
+            })
             throw error
           }
         }
@@ -695,7 +868,7 @@ export function openCoordinationDb({
           // while preserving full atomic crash-safe transactions. Switch only after
           // schema init/migration succeeds so a corrupt WAL-mode DB keeps its `-wal`
           // sidecar intact for pre-close backup before any reset.
-          conn.exec('PRAGMA journal_mode = DELETE')
+          execWithBusyRetry(conn, () => conn.exec('PRAGMA journal_mode = DELETE'), { label: 'PRAGMA journal_mode = DELETE' })
         }
       }
       return conn
@@ -710,7 +883,11 @@ export function openCoordinationDb({
           preSaveError = backupError
         }
       }
-      try { conn.close() } catch {}
+      try {
+        conn.close()
+      } catch (closeError) {
+        warnFn?.('omnimux-bots: failed to close coordination handle during cleanup (%s)', closeError?.message ?? closeError)
+      }
       if (preSaveError !== undefined) {
         throw preSaveError
       }
@@ -944,18 +1121,49 @@ export function openCoordinationDb({
     ),
   }
 
+  const invalidateWedgedHandle = (rollbackError) => {
+    if (closed) return
+    closed = true
+    warnFn?.(
+      'omnimux-bots: coordination database ROLLBACK failed (%s); closed handle to prevent wedged transaction state',
+      rollbackError?.message ?? rollbackError,
+    )
+    try {
+      db.close()
+    } catch (closeError) {
+      warnFn?.('omnimux-bots: failed to close wedged coordination handle (%s)', closeError?.message ?? closeError)
+    }
+  }
+
   function transaction(fn) {
     ensureWritable()
     if (txDepth === 0) {
-      db.exec('BEGIN IMMEDIATE')
+      execWithBusyRetry(db, () => db.exec('BEGIN IMMEDIATE'), {
+        label: 'BEGIN IMMEDIATE',
+        checkOpen: ensureOpen,
+        isClosed: () => closed,
+      })
       txDepth = 1
       try {
         const result = fn()
-        db.exec('COMMIT')
+        ensureOpen()
+        execWithBusyRetry(db, () => db.exec('COMMIT'), {
+          label: 'COMMIT',
+          checkOpen: ensureOpen,
+          isClosed: () => closed,
+          beforeRetry: () => db.isTransaction !== false,
+        })
         txDepth = 0
         return result
       } catch (error) {
-        try { db.exec('ROLLBACK') } finally { txDepth = 0 }
+        if (!closed) {
+          const rolledBack = rollbackTransaction(db, {
+            label: 'ROLLBACK',
+            isClosed: () => closed,
+            onUnresolved: invalidateWedgedHandle,
+          })
+          if (rolledBack) txDepth = 0
+        }
         throw error
       }
     }

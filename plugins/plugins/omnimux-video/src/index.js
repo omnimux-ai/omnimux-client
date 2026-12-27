@@ -15,7 +15,7 @@ export const inject = ['tools']
 export { Config }
 
 const PROCESS_DESCRIPTION =
-  'Local ffmpeg/audio processing (21 capabilities; input holds fields; dest is file or dir). ' +
+  'Local ffmpeg/audio processing (22 capabilities; input holds fields; dest is file or dir). ' +
   'Inputs: abs paths or http(s) URLs. Forensics/survey/clean/drive/audio/stems/cuts/compare/retime/export/depth.'
 
 const DEPTH_DESCRIPTION =
@@ -254,7 +254,7 @@ export function apply(ctx, config = {}) {
         required: true,
         additionalProperties: true,
         description:
-          'media_metadata:{mediaUrl,mediaKind?}. video_trim:{videoUrl,startSeconds?,durationSeconds?|endSeconds?,keepAudio?,precise?}. ' +
+          'media_metadata:{mediaUrl,mediaKind?}. video_trim:{videoUrl,startSeconds?,durationSeconds?|endSeconds?,keepAudio?,precise?}. video_crop:{videoUrl,x,y,width,height,normalized?,keepAudio?}. ' +
           'video_merge:{videoUrls[],keepAudio?}. video_split:{videoUrl,segments[]}. ' +
           'audio_extract:{videoUrl,outputFormat?,startSeconds?,durationSeconds?}. audio_prepare:{audioUrl,outputFormat?,sampleRate?,channels?}. ' +
           'audio_analyze:{mediaUrl,cuts?,sampleRate?,maxSeconds?,aigcDeclared?,platformMusicTag?}. audio_stems:{mediaUrl,modelPath?,threads?}. ' +

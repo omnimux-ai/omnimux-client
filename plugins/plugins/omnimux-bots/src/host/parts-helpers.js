@@ -2,6 +2,12 @@ import { isContextOnlySource } from '../vendor/context-messages.js'
 import { REPLY_KIND, toolArgSummary } from '../vendor/context-pack.js'
 import { redactSecretsForLog } from '../vendor/secret-mask.js'
 import { BOTS_SOURCE_KIND, textOf } from './delivery.js'
+import {
+  collectErrorMessages,
+  hasRateOrOutputConfigRejection,
+  isCombinedOverflowMessage,
+  isTokenContextOverflow,
+} from './overload.js'
 
 export const SCAN_PAGES_LIMIT = 10
 export const TRAIL_TIMEOUT_MS = 60_000
@@ -109,8 +115,14 @@ export function inspectActiveWorkSignals({ agent, baseSignals, coordDb, locateSe
 }
 
 export function isOverflowFailure(err) {
+  if (hasRateOrOutputConfigRejection(err)) return false
   if (err?.code === 'CONTEXT_WINDOW_EXCEEDED' || err?.failure?.code === 'CONTEXT_WINDOW_EXCEEDED') return true
-  return /\b413 status code\b|payload too large|request (?:body|entity) too large|length limit exceeded/i.test(String(err?.message ?? ''))
+  if (isTokenContextOverflow(err)) return true
+  const messages = collectErrorMessages(err)
+  return messages.some(msg => (
+    isCombinedOverflowMessage(msg)
+    || /\b413 status code\b|payload too large|request (?:body|entity) too large|length limit exceeded/i.test(msg)
+  ))
 }
 
 export function estimateTokensSimple(value) {

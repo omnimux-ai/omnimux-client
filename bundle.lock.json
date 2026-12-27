@@ -31,7 +31,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-bots",
       "spec": "link:../../plugins/plugins/omnimux-bots",
-      "contentHash": "sha256:4c3fea665f9ea2a611e5395e3d5478cad95326a8d61b6c775c3c7fd3aa255939"
+      "contentHash": "sha256:e042e1a42cc00c6c97e4c9350c98374f244add9342b99b2295a93e2ef3d6ce91"
     },
     {
       "name": "omnimux-browser",
@@ -80,7 +80,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-social",
       "spec": "link:../../plugins/plugins/omnimux-social",
-      "contentHash": "sha256:a9f752e782a04aa36386395f1c66208744ece8e94f96f49c0c2849ab91eb0b80"
+      "contentHash": "sha256:efaa3b688b045d5c82f26b400945e391e89070190bf9683ceb357a40652992da"
     },
     {
       "name": "omnimux-tiktok-selection",
@@ -94,7 +94,7 @@
       "version": "0.1.6",
       "path": "plugins/plugins/omnimux-video",
       "spec": "link:../../plugins/plugins/omnimux-video",
-      "contentHash": "sha256:f955adf446fabccd419de8c16f45984d616372a3707913043679d9990eb5e984"
+      "contentHash": "sha256:9d367817f36f6c528bbe09f4fab14b49303fce0a52dd8d6fdf269aa877986a44"
     },
     {
       "name": "omnimux-viewer",
@@ -108,7 +108,7 @@
       "version": "1.0.0-rc.8",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:24034df528078e6a6dce240bd0e2970d6100514fdb532bb5335bc3aa1762a18e"
+      "contentHash": "sha256:81f5867c159f3b394e7a2e1a9aebc76ebc8e25ed83cdb8e4600e13119557f45e"
     }
   ]
 }

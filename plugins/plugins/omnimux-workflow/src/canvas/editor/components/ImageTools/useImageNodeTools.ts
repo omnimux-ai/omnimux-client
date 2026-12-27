@@ -3,6 +3,7 @@ import {
   Crop,
   Grid3x3,
   Maximize2,
+  PenLine,
   RefreshCw,
   RotateCw,
   SlidersHorizontal,
@@ -27,7 +28,8 @@ import {
   GRID_SPLIT_PRESETS,
 } from '../../../../shared/imageTools/gridSplitPlanner.ts';
 import { normalizedCropToPixels, type CropRect } from '../../../../shared/imageTools/cropMath.ts';
-import { cropImageToBlob, rotateImage90Blob } from './imageCanvasProcessor.ts';
+import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
+import { compositeAnnotationsToBlob, cropImageToBlob, rotateImage90Blob } from './imageCanvasProcessor.ts';
 import { runLocalDerivedImageTool, runLocalGridSplitTool } from './derivedImageNodeRunner.ts';
 import { GridSplitPicker } from './GridSplitMenu.tsx';
 import type { ImageToolsOverlayHostProps } from './ImageToolsOverlayHost';
@@ -76,6 +78,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   const [rotating, setRotating] = useState(false);
   const rotatingRef = useRef(false);
   const splittingRef = useRef(false);
+  const annotatingRef = useRef(false);
 
   const croppingRef = useRef(false);
 
@@ -83,6 +86,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     if (mode === 'lightbox' && !previewUrl) {
       setMode('idle');
     } else if (mode === 'crop' && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
+    } else if (mode === 'annotate' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     }
   }, [isGenerating, isOffline, mode, previewUrl]);
@@ -151,6 +156,32 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     } finally {
       splittingRef.current = false;
     }
+  }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
+
+  const handleSaveAnnotate = useCallback((items: AnnotationItem[]) => {
+    if (!canOperateImage || !previewUrl || items.length === 0) return;
+    if (annotatingRef.current) {
+      setMode('idle');
+      return;
+    }
+    if (!workspaceId) {
+      toast.error(t('imgTool.error.noWorkspace'));
+      return;
+    }
+    annotatingRef.current = true;
+    setMode('idle');
+    const nextLabel = label ? `${label} ${t('imgTool.annotate.suffix')}` : t('imgTool.annotate.title');
+    void runLocalDerivedImageTool({
+      sourceNodeId: nodeId,
+      workspaceId,
+      origin: 'image_annotate',
+      label: nextLabel,
+      filename: `annotated_${Date.now()}.png`,
+      produce: () => compositeAnnotationsToBlob(previewUrl, items),
+      onError: (msg) => toast.error(msg || t('imgTool.annotate.failed')),
+    }).finally(() => {
+      annotatingRef.current = false;
+    });
   }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
 
   const gridSplitMenuItems = useMemo<FloatingPillMenuItem[]>(() => [
@@ -300,6 +331,18 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       menuItems: moreItems,
     };
 
+    const annotateAction: FloatingPillAction = {
+      key: 'image-annotate',
+      icon: PenLine,
+      section: 'secondary',
+      disabled: !canOperateImage,
+      title: t('imgTool.annotate.title'),
+      onClick: (event) => {
+        event.stopPropagation();
+        setMode('annotate');
+      },
+    };
+
     const rotateAction: FloatingPillAction = {
       key: 'image-rotate',
       icon: RotateCw,
@@ -326,6 +369,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     return [
       ...primaryActions,
       moreAction,
+      annotateAction,
       rotateAction,
       previewAction,
       saveFileAction,
@@ -356,8 +400,9 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     label,
     onSavePins: savePins,
     onApplyCrop: handleApplyCrop,
+    onSaveAnnotate: handleSaveAnnotate,
     onClose: closeMode,
-  }), [closeMode, handleApplyCrop, label, mode, pinnedIds, previewUrl, savePins]);
+  }), [closeMode, handleApplyCrop, handleSaveAnnotate, label, mode, pinnedIds, previewUrl, savePins]);
 
   return {
     mode,

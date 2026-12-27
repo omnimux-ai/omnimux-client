@@ -182,16 +182,30 @@ export const ENGINES = Object.freeze({
     args: ['acp'],
     modelsArgs: ['models'],
     cwdPerProcess: true,
+    sessionPerProcess: true,
+    fingerprintedMcpAlias: true,
     modes: {
       'read-only': ['default'],
       'workspace-write': ['accept-edits'],
       'danger-full-access': ['auto'],
     },
-    signIn: 'agy acp --login',
+    signIn: 'agy login',
     signedIn: {
       type: 'macKeychain',
-      services: ['gemini', 'antigravity'],
-      fallback: { type: 'file', parts: ['.gemini', 'antigravity-acp', 'acp_token.json'], jsonKeys: ['refresh_token'] },
+      entries: [
+        { service: 'gemini', account: 'antigravity-unified' },
+        { service: 'gemini', account: 'antigravity' },
+      ],
+      fallback: {
+        type: 'file',
+        parts: ['.gemini', 'antigravity-cli', 'antigravity-oauth-token'],
+        jsonKeys: ['refresh_token', 'token'],
+        fallback: {
+          type: 'file',
+          parts: ['.gemini', 'antigravity-acp', 'acp_token.json'],
+          jsonKeys: ['refresh_token', 'token'],
+        },
+      },
     },
   },
   'local-opencode': {
@@ -260,6 +274,10 @@ export const ENGINES = Object.freeze({
     cmd: 'codebuddy',
     cmds: ['codebuddy', 'codebuddy-code'],
     args: ['--acp'],
+    // CodeBuddy ACP binds a single project directory per process and drops responses
+    // on prior sessions once the same process handles a second session/new.
+    cwdPerProcess: true,
+    sessionPerProcess: true,
     signIn: 'codebuddy login',
     signedIn: {
       fallback: {
@@ -585,15 +603,95 @@ const executableCommand = (path, platform = process.platform) => {
   return platform === 'win32' ? name.toLowerCase() : name
 }
 
-export function signedInFor(spec, path, { platform = process.platform } = {}) {
-  return spec?.signedInBy?.[executableCommand(path, platform)] ?? spec?.signedIn
+export const MIN_ANTIGRAVITY_UNIFIED_VERSION = '1.5.30'
+const CLI_SEMVER_RE = /(?:^|[^\dA-Za-z.])v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?(?=$|[^\dA-Za-z+.-])/u
+
+export function parseCliSemver(version) {
+  if (typeof version !== 'string' || version.trim() === '') return null
+  const m = CLI_SEMVER_RE.exec(version)
+  if (m === null) return null
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    prerelease: m[4] ? m[4].split('.') : [],
+  }
+}
+
+export function compareCliSemver(a, b) {
+  const pa = typeof a === 'string' ? parseCliSemver(a) : a
+  const pb = typeof b === 'string' ? parseCliSemver(b) : b
+  if (!pa || !pb) return null
+  if (pa.major !== pb.major) return pa.major < pb.major ? -1 : 1
+  if (pa.minor !== pb.minor) return pa.minor < pb.minor ? -1 : 1
+  if (pa.patch !== pb.patch) return pa.patch < pb.patch ? -1 : 1
+  const aPre = pa.prerelease
+  const bPre = pb.prerelease
+  if (aPre.length === 0 && bPre.length === 0) return 0
+  if (aPre.length === 0) return 1
+  if (bPre.length === 0) return -1
+  const len = Math.max(aPre.length, bPre.length)
+  for (let i = 0; i < len; i += 1) {
+    if (i >= aPre.length) return -1
+    if (i >= bPre.length) return 1
+    const ai = aPre[i]
+    const bi = bPre[i]
+    if (ai === bi) continue
+    const aNum = /^\d+$/.test(ai)
+    const bNum = /^\d+$/.test(bi)
+    if (aNum && bNum) return Number(ai) < Number(bi) ? -1 : 1
+    if (aNum) return -1
+    if (bNum) return 1
+    return ai < bi ? -1 : 1
+  }
+  return 0
+}
+
+export function antigravityUnifiedLoginAvailable(version) {
+  const parsed = parseCliSemver(version)
+  if (parsed === null) return false
+  return compareCliSemver(parsed, MIN_ANTIGRAVITY_UNIFIED_VERSION) >= 0
+}
+
+export function antigravitySignInCommand(version, fallback) {
+  const parsed = parseCliSemver(version)
+  if (parsed === null) return fallback
+  return compareCliSemver(parsed, MIN_ANTIGRAVITY_UNIFIED_VERSION) >= 0 ? 'agy login' : 'agy acp --login'
+}
+
+function legacyAntigravityVersion(version) {
+  const parsed = parseCliSemver(version)
+  return parsed !== null && compareCliSemver(parsed, MIN_ANTIGRAVITY_UNIFIED_VERSION) < 0
+}
+
+function withoutUnifiedAntigravityCredentials(check) {
+  if (!check || typeof check !== 'object') return check
+  const next = { ...check }
+  if (Array.isArray(check.entries)) {
+    next.entries = check.entries.filter(e => e?.account !== 'antigravity-unified')
+  }
+  if (check.fallback) {
+    next.fallback = withoutUnifiedAntigravityCredentials(check.fallback)
+  }
+  return next
+}
+
+export function signedInFor(spec, path, { platform = process.platform, version } = {}) {
+  const check = spec?.signedInBy?.[executableCommand(path, platform)] ?? spec?.signedIn
+  if (spec?.id === 'local-antigravity' && legacyAntigravityVersion(version)) {
+    return withoutUnifiedAntigravityCredentials(check)
+  }
+  return check
 }
 
 export function signInFor(spec, pathOrOpts, opts = {}) {
   const path = typeof pathOrOpts === 'string' ? pathOrOpts : (pathOrOpts?.executable ?? pathOrOpts?.path)
   const resolvedOpts = typeof pathOrOpts === 'object' && pathOrOpts !== null ? pathOrOpts : opts
-  const { configDir, profileEnv, platform = process.platform } = resolvedOpts
-  const baseCmd = spec?.signInBy?.[executableCommand(path, platform)] ?? spec?.signIn ?? spec?.cmd ?? ''
+  const { configDir, profileEnv, platform = process.platform, version } = resolvedOpts
+  let baseCmd = spec?.signInBy?.[executableCommand(path, platform)] ?? spec?.signIn ?? spec?.cmd ?? ''
+  if (spec?.id === 'local-antigravity') {
+    baseCmd = antigravitySignInCommand(version, baseCmd)
+  }
   if (!configDir || !profileEnv) return baseCmd
   if (platform === 'win32') {
     const escaped = String(configDir).replace(/'/gu, "''")

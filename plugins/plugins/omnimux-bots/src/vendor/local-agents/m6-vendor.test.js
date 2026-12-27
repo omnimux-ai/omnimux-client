@@ -347,3 +347,51 @@ test('LoopbackMcp enforces bodyTimeoutMs (408), detach/rebind bindingEpoch, and 
   assert.match(freshBody, /rebound:omnimux_bot_list/)
   assert.equal(called.length, 1)
 })
+
+test('PR #4652: LoopbackMcp.exposedToolNames() returns a frozen read-only Set cached and invalidated across lifecycle transitions', async () => {
+  let tools = [
+    { name: 'omnimux_bot_list', description: 'List bots', parameters: { type: 'object', properties: {} } },
+  ]
+  const mcp = new LoopbackMcp(() => tools, async () => ({ text: 'ok', isError: false }))
+  openServers.push(mcp)
+  const url = await mcp.listen()
+
+  const first = mcp.exposedToolNames()
+  assert.deepEqual([...first], ['omnimux_bot_list'])
+  assert.throws(() => first.add('evil'), TypeError)
+  assert.throws(() => first.delete('omnimux_bot_list'), TypeError)
+  assert.throws(() => first.clear(), TypeError)
+  assert.equal(Object.isFrozen(first), true)
+  // Same signature reuses cached Set instance
+  assert.strictEqual(mcp.exposedToolNames(), first)
+
+  // Updating tools refreshes exposedToolNames
+  tools = [
+    { name: 'omnimux_bot_list', description: 'List bots', parameters: { type: 'object', properties: {} } },
+    { name: 'omnimux_bot_recall', description: 'Recall memory', parameters: { type: 'object', properties: {} } },
+  ]
+  const updated = mcp.exposedToolNames()
+  assert.deepEqual([...updated].sort(), ['omnimux_bot_list', 'omnimux_bot_recall'])
+
+  // tools/list updates cache when bindingEpoch matches
+  const listRes = await fetch(url, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${mcp.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  })
+  assert.equal(listRes.status, 200)
+  assert.deepEqual([...mcp.exposedToolNames()].sort(), ['omnimux_bot_list', 'omnimux_bot_recall'])
+
+  // notifyToolsChanged invalidates cache; rebind refreshes with new tools
+  mcp.notifyToolsChanged()
+  assert.equal(mcp.exposedToolsCache, undefined)
+  mcp.detach()
+  assert.equal(mcp.exposedToolsCache, undefined)
+  mcp.rebind(() => [{ name: 'omnimux_bot_task_list', description: 'Tasks', parameters: { type: 'object', properties: {} } }], async () => ({ text: 'ok' }))
+  assert.deepEqual([...mcp.exposedToolNames()], ['omnimux_bot_task_list'])
+
+  // close returns empty read-only set
+  mcp.close()
+  assert.equal(mcp.exposedToolNames().size, 0)
+  assert.throws(() => mcp.exposedToolNames().add('x'), TypeError)
+})

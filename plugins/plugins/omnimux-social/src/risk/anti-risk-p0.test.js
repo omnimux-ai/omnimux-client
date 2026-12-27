@@ -110,6 +110,26 @@ describe('Anti-Risk P0 regressions and Iron Gate', () => {
     assert.ok(autoFollow.checks.some((c) => c.id === 'persona_host_os' && c.level === 'warn'))
   })
 
+  it('reuses normalizePersonaOsFamily in ConsistencyGuard for compact OS IDs and rejects false substrings', () => {
+    const evalWith = (personaId, hostPlatform) => evaluateAccountConsistency({
+      account: { id: 'a1', platform: 'tiktok', handle: '@os1', profileId: 'p1', proxyId: 'px1', status: 'active' },
+      accounts: [{ id: 'a1', platform: 'tiktok', handle: '@os1', profileId: 'p1', proxyId: 'px1', status: 'active' }],
+      profiles: [{ id: 'p1', name: 'OS-1', persona_id: personaId, proxy_id: 'px1', timezone: null, languages: null }],
+      proxies: [{ id: 'px1', name: 'US-Res', host: '6.6.6.6', last_country: 'US', last_ip: '203.0.113.66', last_org: 'Comcast Cable' }],
+      hostPlatform,
+    })
+
+    for (const macId of ['mac14', 'macos15', 'osx14']) {
+      assert.ok(evalWith(macId, 'win32').checks.some((c) => c.id === 'persona_host_os' && c.level === 'warn'), macId)
+    }
+    assert.ok(evalWith('win11', 'darwin').checks.some((c) => c.id === 'persona_host_os' && c.level === 'warn'))
+
+    for (const benignId of ['macaroni', 'chaos x']) {
+      assert.equal(evalWith(benignId, 'win32').checks.some((c) => c.id === 'persona_host_os'), false, benignId)
+    }
+    assert.equal(evalWith('twin-linux', 'darwin').checks.some((c) => c.id === 'persona_host_os'), false)
+  })
+
   it('Bug #3 & rotate_url SSRF: sends bare geoipPath without ipinfo prefix and blocks private rotate DNS', async () => {
     const calls = []
     const resources = createPiBrowseResources({

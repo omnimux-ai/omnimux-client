@@ -9,6 +9,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Clapperboard,
+  Crop,
   Ellipsis,
   Eye,
   FileSpreadsheet,
@@ -39,6 +40,7 @@ export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: numbe
   Music,
   Scan,
   Scissors,
+  Crop,
   Focus,
   SlidersHorizontal,
 };
@@ -57,6 +59,7 @@ export interface UseVideoNodeToolsInput {
   onDepthVideo: () => void;
   onCaptureFrame: (mode: VideoFrameCaptureMode) => void;
   onClipTrim?: () => void;
+  onVideoCrop?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -95,6 +98,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onDepthVideo,
     onCaptureFrame,
     onClipTrim,
+    onVideoCrop,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -122,6 +126,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'clip-trim':
           onClipTrim?.();
           break;
+        case 'video-crop':
+          onVideoCrop?.();
+          break;
         default:
           break;
       }
@@ -133,6 +140,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onDepthVideo,
       onExtractAudio,
       onStoryboardVideo,
+      onVideoCrop,
     ],
   );
 

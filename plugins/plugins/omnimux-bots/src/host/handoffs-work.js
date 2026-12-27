@@ -240,6 +240,20 @@ export function createHandoffsWork({
       const taskWork = db.getWork(`task:${owner.task.id}`) ?? db.getWorkBySessionId(sessionId)
       if (taskWork !== undefined && !TERMINAL_STATUSES.has(taskWork.status)) return taskWork
     }
+    // A user-invited room turn can share its session and logical address
+    // with several unfinished callers. Only the current exchange owns it.
+    if (owner?.room && owner?.bot && liveInfo?.role === 'room' && liveInfo.askedBy === undefined && liveInfo.exchangeId) {
+      const matched = db.listWorks({
+        botId: owner.bot.id,
+        kind: 'room_work',
+        roomId: owner.room.id,
+        activeOnly: true,
+        limit: 20,
+      }).find(w => w.activeDeliveryKey === liveInfo.exchangeId
+        || w.meta?.exchangeId === liveInfo.exchangeId
+        || w.meta?.callerExchangeId === liveInfo.exchangeId)
+      return matched && !TERMINAL_STATUSES.has(matched.status) ? matched : undefined
+    }
     const bySession = db.getWorkBySessionId(sessionId)
     if (bySession !== undefined && !TERMINAL_STATUSES.has(bySession.status)) return bySession
     if (owner?.room && owner?.bot) {

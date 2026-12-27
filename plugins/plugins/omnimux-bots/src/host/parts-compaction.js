@@ -57,6 +57,30 @@ export function createPartsCompaction({
   const activeSwitchRanges = new Map()
   const unmeasuredCondensed = new Set()
   const midTurnCondensedSet = new Set()
+  const idleCompactions = new Map()
+
+  function registerIdleCompaction(sessionId, ac) {
+    let set = idleCompactions.get(sessionId)
+    if (set === undefined) {
+      set = new Set()
+      idleCompactions.set(sessionId, set)
+    }
+    set.add(ac)
+    return () => {
+      const cur = idleCompactions.get(sessionId)
+      if (cur === undefined) return
+      cur.delete(ac)
+      if (cur.size === 0) idleCompactions.delete(sessionId)
+    }
+  }
+
+  function cancelIdleCompaction(sessionId) {
+    const set = idleCompactions.get(sessionId)
+    if (set === undefined) return false
+    idleCompactions.delete(sessionId)
+    for (const ac of set) ac.abort(new Error('idle compaction cancelled by incoming input'))
+    return set.size > 0
+  }
 
   const rejectCompaction = () => Promise.reject(new Error('A Bot conversation makes room on its own, and omnimux_bot_read_own_chat searches all of it.'))
 
@@ -191,7 +215,7 @@ async function summaryThrough(session, route, { head, tail, prompt, maxTokens, s
     }
   }
 
-  async function runAttempt(targetRoute, { routeMax, shorter = false, trimmed = false } = {}) {
+  async function runAttempt(targetRoute, { routeMax, shorter = false, trimmed = false, trackMax } = {}) {
     const plan = await resolveAuxPlan(targetRoute)
     const instruction = `${shorter ? `${prompt}\n\n${CHECKPOINT_SHORTER_PROMPT}` : prompt}\n\nOutput only the summary as plain text, without calling any tools.`
     const history = [...head, ...tail]
@@ -199,10 +223,12 @@ async function summaryThrough(session, route, { head, tail, prompt, maxTokens, s
       ? buildTrimmedExcerptMessages(history, instruction)
       : [...serializeMessagesForAux(history), { role: 'user', content: [{ type: 'text', text: instruction }] }]
     const windowQuarter = Number.isInteger(plan.window) && plan.window > 0 ? Math.max(512, Math.floor(plan.window * 0.25)) : NOTE_RETRY_TOKENS
+    const effectiveMaxTokens = shorter ? Math.min(NOTE_RETRY_TOKENS, plan.limit, windowQuarter) : (routeMax ?? plan.limit)
+    if (trackMax) trackMax.value = Number.isInteger(effectiveMaxTokens) && effectiveMaxTokens > 0 ? effectiveMaxTokens : undefined
     const res = await invokeBridgeAux(targetRoute, {
       system: 'You are writing a concise internal checkpoint summary for this conversation.',
       messages,
-      maxTokens: shorter ? Math.min(NOTE_RETRY_TOKENS, plan.limit, windowQuarter) : (routeMax ?? plan.limit),
+      maxTokens: effectiveMaxTokens,
       effort: shorter ? plan.effort : undefined,
       sessionId: session.id,
       purpose: 'compaction',
@@ -211,10 +237,34 @@ async function summaryThrough(session, route, { head, tail, prompt, maxTokens, s
     return { summary: res.text, rawOutput: res.rawOutput, finish: res.finish, usage: res.usage }
   }
 
+  async function learnOverflowForAttempt(targetRoute, err, sentMaxTokens, { learnCurrentLines = true } = {}) {
+    if (!targetRoute?.provider || !targetRoute?.model || !isOverflowFailure(err)) return
+    const learnRoute = sentMaxTokens !== undefined && sentMaxTokens !== targetRoute.maxTokens
+      ? { ...targetRoute, maxTokens: sentMaxTokens }
+      : targetRoute
+    const currentLines = learnCurrentLines
+      ? await contextRuntime.linesForSession?.(session, {
+          route: learnRoute,
+          checkRatio: config.checkRatio,
+          checkTokens: config.checkTokens,
+        }).catch(() => undefined)
+      : undefined
+    contextRuntime.learnWindowCeiling?.(learnRoute, {
+      error: err,
+      code: err?.code ?? err?.failure?.code,
+      status: err?.status ?? err?.statusCode ?? err?.failure?.status ?? err?.failure?.statusCode,
+      message: err?.message ?? err?.failure?.message,
+      lastInputTokens: tokensOf(session),
+      currentHard: currentLines?.hard,
+      currentWindowSource: currentLines?.source,
+    })
+  }
+
   let lastErr
   for (let idx = 0; idx < candidates.length; idx += 1) {
     const candidate = candidates[idx]
     const routeMax = idx === 0 ? maxTokens : undefined
+    const sentMax = { value: undefined }
     let bestPartial
     const trackPartial = (res) => {
       if (res?.finish === 'max-tokens' && res.summary.length >= SUMMARY_PARTIAL_FLOOR) {
@@ -222,10 +272,10 @@ async function summaryThrough(session, route, { head, tail, prompt, maxTokens, s
       }
     }
     try {
-      let res = await runAttempt(candidate, { routeMax })
+      let res = await runAttempt(candidate, { routeMax, trackMax: sentMax })
       if (res.finish === 'max-tokens' || res.summary === '') {
         trackPartial(res)
-        res = await runAttempt(candidate, { routeMax, shorter: true })
+        res = await runAttempt(candidate, { routeMax, shorter: true, trackMax: sentMax })
         trackPartial(res)
       }
       if (res.finish !== 'max-tokens' && res.summary !== '') {
@@ -238,14 +288,18 @@ async function summaryThrough(session, route, { head, tail, prompt, maxTokens, s
     } catch (err) {
       let finalErr = err
       if (!signal?.aborted && isOverflowFailure(finalErr)) {
+        await learnOverflowForAttempt(candidate, finalErr, sentMax.value, { learnCurrentLines: true })
         try {
-          const res = await runAttempt(candidate, { routeMax, shorter: true, trimmed: true })
+          const res = await runAttempt(candidate, { routeMax, shorter: true, trimmed: true, trackMax: sentMax })
           trackPartial(res)
           if (res.finish !== 'max-tokens' && res.summary !== '') {
             return { ...res, provider: candidate.provider, model: candidate.model }
           }
         } catch (retryErr) {
           finalErr = retryErr
+          if (!signal?.aborted && isOverflowFailure(finalErr)) {
+            await learnOverflowForAttempt(candidate, finalErr, sentMax.value, { learnCurrentLines: false })
+          }
         }
       }
       if (!signal?.aborted && bestPartial) {
@@ -589,21 +643,29 @@ async function pruneToolResults(agent, { inTurn = false, target } = {}) {
 }
 
 async function condense(agent, lines, { inTurn = false, signal, outcome } = {}) {
+  const idleController = !inTurn ? new AbortController() : undefined
+  const releaseIdle = idleController !== undefined ? registerIdleCompaction(agent.id, idleController) : undefined
+  const effectiveIdleSignal = idleController !== undefined
+    ? AbortSignal.any(signal ? [idleController.signal, signal, AbortSignal.timeout(NOTE_TIMEOUT_MS)] : [idleController.signal, AbortSignal.timeout(NOTE_TIMEOUT_MS)])
+    : undefined
+
   if (isLocalSession(agent.session) && typeof rt.localAgentCompact === 'function') {
     const before = workingSizeOf(agent.session)
     const prevEpoch = contextRuntime.epochOf(agent.id)
     try {
+      const compactSig = effectiveIdleSignal ?? signal ?? AbortSignal.timeout(NOTE_TIMEOUT_MS)
       const res = typeof agent.runMaintenance === 'function'
-        ? await agent.runMaintenance(held => rt.localAgentCompact(agent.id, AbortSignal.any([held, signal ?? AbortSignal.timeout(NOTE_TIMEOUT_MS)])))
-        : await rt.localAgentCompact(agent.id, signal ?? AbortSignal.timeout(NOTE_TIMEOUT_MS))
+        ? await agent.runMaintenance(held => rt.localAgentCompact(agent.id, AbortSignal.any([held, compactSig])))
+        : await rt.localAgentCompact(agent.id, compactSig)
       if (res === 'unsupported') {
         contextRuntime.setPartBase(agent.id, before ?? 0)
         return undefined
       }
     } catch (err) {
-      if (['LOCAL_AGENT_BUSY', 'busy', 'cancelled'].includes(err?.code)) return undefined
+      if (idleController?.signal.aborted || ['LOCAL_AGENT_BUSY', 'busy', 'cancelled'].includes(err?.code)) return undefined
       return false
     } finally {
+      releaseIdle?.()
       contextRuntime.setCliCompactions(agent.id, rt.localAgentContext?.(agent.id)?.compactions ?? 0)
     }
     if (contextRuntime.epochOf(agent.id) === prevEpoch) contextRuntime.bumpEpoch(agent.id, 'cli-compact')
@@ -615,7 +677,10 @@ async function condense(agent, lines, { inTurn = false, signal, outcome } = {}) 
   }
 
   const engine = findCompactionEngine(agent)
-  if (!engine) return false
+  if (!engine) {
+    releaseIdle?.()
+    return false
+  }
   const before = tokensOf(agent.session)
   const sid = agent.session.id
   const target = inTurn ? lines.hard : lines.check
@@ -623,7 +688,7 @@ async function condense(agent, lines, { inTurn = false, signal, outcome } = {}) 
   try {
     let condensed = null
     if (!inTurn) {
-      condensed = await engine.compactNow(agent, AbortSignal.timeout(NOTE_TIMEOUT_MS))
+      condensed = await engine.compactNow(agent, effectiveIdleSignal)
     } else {
       const keepTokens = Math.min(Math.floor(lines.usable * 0.16), Math.floor(lines.check * 0.35))
       const span = typeof engine.compactRegion === 'function'
@@ -652,11 +717,12 @@ async function condense(agent, lines, { inTurn = false, signal, outcome } = {}) 
     }
     if (condensed === null) return false
   } catch (err) {
-    if (!inTurn && (err?.code === 'busy' || err?.code === 'cancelled')) return undefined
+    if (idleController?.signal.aborted || (!inTurn && (err?.code === 'busy' || err?.code === 'cancelled'))) return undefined
     if (outcome && isOverflowFailure(err)) outcome.overflow = true
     rt.warn('omnimux-bots: condensing %s failed: %s', agent.id, err)
     return false
   } finally {
+    releaseIdle?.()
     activeCondensing.delete(sid)
   }
   contextRuntime.bumpEpoch(sid, 'dsh-checkpoint')
@@ -669,6 +735,7 @@ async function condense(agent, lines, { inTurn = false, signal, outcome } = {}) 
 }
 
 function restoreCompaction() {
+  for (const sid of [...idleCompactions.keys()]) cancelIdleCompaction(sid)
   for (const engine of wrappedEngines) {
     for (const [key, method] of Object.entries(engine[COMPACTION_MARK] ?? {})) {
       delete engine[key]
@@ -684,6 +751,7 @@ function restoreCompaction() {
   }
 
   function forgetCompactionSession(sessionId) {
+    cancelIdleCompaction(sessionId)
     unmeasuredCondensed.delete(sessionId)
     midTurnCondensedSet.delete(sessionId)
   }
@@ -701,6 +769,7 @@ function restoreCompaction() {
     decide,
     pruneToolResults,
     condense,
+    cancelIdleCompaction,
     restoreCompaction,
     clearMidTurnCondensed,
     forgetCompactionSession,
