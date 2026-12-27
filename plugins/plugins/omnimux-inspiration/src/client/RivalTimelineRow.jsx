@@ -42,11 +42,12 @@ const ICON_PLAY = (
  *   onMarkDone?: (card: Record<string, any>) => void,
  *   onUnmarkDone?: (card: Record<string, any>) => void,
  *   busy?: boolean,
+ *   deconstructBusy?: boolean,
  *   donePending?: boolean,
  * }} props
  */
 export function RivalTimelineRow(props) {
-  const { card, t, onDetail, onReplicate, onDeconstruct, onMarkDone, onUnmarkDone, busy, donePending = false } = props
+  const { card, t, onDetail, onReplicate, onDeconstruct, onMarkDone, onUnmarkDone, busy, deconstructBusy = false, donePending = false } = props
   const [avatarFailed, setAvatarFailed] = useState(false)
   const [mediaFailed, setMediaFailed] = useState(false)
   const [videoFailed, setVideoFailed] = useState(false)
@@ -346,7 +347,9 @@ export function RivalTimelineRow(props) {
                 size="xs"
                 className="omnimux-rival-timeline-act"
                 data-act="deconstruct"
-                onClick={(event) => { stop(event); onDeconstruct(card) }}
+                loading={deconstructBusy === true}
+                disabled={deconstructBusy === true}
+                onClick={(event) => { stop(event); if (!deconstructBusy) onDeconstruct(card) }}
               >
                 {t('rivalFeed.card.deconstruct')}
               </Button>

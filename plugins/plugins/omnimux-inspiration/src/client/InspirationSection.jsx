@@ -11,7 +11,8 @@ import { InspirationContextMenu } from './InspirationContextMenu.jsx'
 import { InspirationDetailSidebar } from './InspirationDetailSidebar.jsx'
 import { InspirationListView } from './InspirationListView.jsx'
 import { buildCardMenuEntries, copyCardLink } from './card-actions.js'
-import { patchLocalInspiration } from './api.js'
+import { importLocalInspiration, patchLocalInspiration } from './api.js'
+import { isFailedRow } from './import-status.js'
 import { addCardToSession } from './card-to-chat.js'
 import { awaitingAnalysis, canSaveRecipe } from './save-recipe.js'
 import { addCollectionToSession } from './collection-to-chat.js'
@@ -164,6 +165,7 @@ export function InspirationSection({ t, active }) {
     selectedCount,
     selecting,
     handleReplicate,
+    handleRetryImport,
     handleSaveRecipe,
     toggleSelect,
     selectAllLocal,
@@ -601,6 +603,22 @@ export function InspirationSection({ t, active }) {
     remove: removeLibraryCollectionItem,
   } = libraryCollections
 
+  const handleRetryCardImport = useCallback(async (row) => {
+    const sourceUrl = String(row?.source_url || '').trim()
+    if (!sourceUrl) return
+    try {
+      const response = await importLocalInspiration({ url: sourceUrl, background: true })
+      const next = response?.body?.data
+      if (!response?.ok || !next) {
+        showToast(response?.body?.error || t('add.status.failed'))
+        return
+      }
+      handleImportSuccess(next)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('add.status.failed'))
+    }
+  }, [handleImportSuccess, showToast, t])
+
   const buildMenuForDescriptor = useCallback((descriptor) => {
     const row = descriptor?.source_row || descriptor
     const isLocal = Boolean(row?.is_local)
@@ -611,10 +629,12 @@ export function InspirationSection({ t, active }) {
       sourceUrl: row?.source_url,
       isFavorite: Boolean(row?.is_favorite),
       importing: row?.import_status === 'importing',
+      failed: isFailedRow(row),
       replicateBusy: Boolean(replicateBusy),
       itemId: row?.id == null ? '' : String(row.id),
       collections: libraryCollectionList,
       onToggleFavorite: isLocal ? () => handleToggleFavorite(row) : undefined,
+      onRetryImport: isLocal && isFailedRow(row) && row?.source_url ? () => { void handleRetryCardImport(row) } : undefined,
       onShare: () => {
         setSelectedItem(row)
         setDetailLaunch((prev) => ({ shareOpen: true, tab: '', nonce: prev.nonce + 1 }))
@@ -659,6 +679,7 @@ export function InspirationSection({ t, active }) {
     handleOpenOriginal,
     handleCopyCardLink,
     handleReplicate,
+    handleRetryCardImport,
     handleSaveRecipe,
     setSelectedItem,
     setPendingRemove,
@@ -1167,6 +1188,7 @@ export function InspirationSection({ t, active }) {
                               onToggleSelect={toggleSelect}
                               onToggleFavorite={tab === 'local' ? handleToggleFavorite : undefined}
                               onReplicate={handleReplicate}
+                              onRetryImport={handleRetryCardImport}
                               onOpenContextMenu={handleOpenCardContextMenu}
                             />
                           )

@@ -25,12 +25,12 @@ import { planVideoCropProvisioning } from './planVideoCropDownstream.ts';
 import { planVideoCleanRegionProvisioning } from './planVideoCleanRegionDownstream.ts';
 import { planVideoSeparateAvProvisioning } from './planVideoSeparateAvDownstream.ts';
 
-test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 7 个工具栏派生操作并满足统一契约', () => {
-  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 12);
+test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 16 个工具栏派生操作并满足统一契约', () => {
+  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 16);
   const origins = TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.origin);
   assert.deepEqual(origins, [...DERIVED_TASK_ORIGINS]);
   const ids = new Set(TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.id));
-  assert.equal(ids.size, 12);
+  assert.equal(ids.size, 16);
 
   for (const spec of TOOLBAR_DERIVED_ACTION_REGISTRY) {
     assert.equal(spec.spawnPolicy, 'always-create');

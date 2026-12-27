@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { EmptyState, IconButton } from 'dsh-ui-kit';
+import { Button, EmptyState, IconButton } from 'dsh-ui-kit';
+import { canRetryGeneration } from './generation-runner.js';
 
 function tr(t, key, fallback) {
   const val = typeof t === 'function' ? t(key) : '';
@@ -34,10 +35,12 @@ export function SessionHighlightsGallery({
   activeId = null,
   filter = 'all',
   lineageById = {},
+  retryingIds,
   onSelectItem,
   onSelectOpenCanvas,
   onOpenLineage,
   onLocateInChat,
+  onRetryFailure,
   t,
 }) {
   const [brokenItemKeys, setBrokenItemKeys] = useState(() => new Set());
@@ -110,9 +113,31 @@ export function SessionHighlightsGallery({
                       {tr(t, 'mediaViewer.history.generating', '生成中')}
                     </span>
                   ) : item.status === 'failed' ? (
-                    <span className="omx-mv-gallery-card__status">
-                      {tr(t, 'mediaViewer.history.failed', '生成失败')}
-                    </span>
+                    <div className="omx-mv-gallery-card__failed" data-omx-gallery-failed="true">
+                      <span className="omx-mv-gallery-card__status is-failed">
+                        {tr(t, 'mediaViewer.history.failed', '生成失败')}
+                      </span>
+                      {item.failure?.reason ? (
+                        <span className="omx-mv-gallery-card__error-reason" title={item.failure.reason}>
+                          {item.failure.reason}
+                        </span>
+                      ) : null}
+                      {canRetryGeneration(item) && typeof onRetryFailure === 'function' ? (
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          loading={Boolean(retryingIds?.has?.(item.id))}
+                          disabled={Boolean(retryingIds?.has?.(item.id))}
+                          data-omx-card-action="retry-generation"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRetryFailure(item);
+                          }}
+                        >
+                          {tr(t, 'mediaViewer.action.retry', '重试')}
+                        </Button>
+                      ) : null}
+                    </div>
                   ) : isBroken || !item.url ? (
                     <CardBrokenPlaceholder label={previewUnavailableLabel} />
                   ) : item.type === 'video' ? (

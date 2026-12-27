@@ -90,6 +90,10 @@ import {
   type VideoFrameCaptureMode,
 } from '../../utils/planVideoFrameCaptureDownstream.ts';
 import {
+  IMAGE_ANNOTATE_ORIGIN,
+  IMAGE_CROP_ORIGIN,
+  IMAGE_GRID_SPLIT_ORIGIN,
+  IMAGE_ROTATE_ORIGIN,
   isDerivedTargetStillActive,
   isDerivedTaskActive,
   registerDerivedTask,
@@ -122,6 +126,7 @@ import type { SlotPickRequest } from './ConfigPanel/SlotWells/types.ts';
 import { submitNodeImmediate } from './submitNode.ts';
 import { MediaCardBody } from './CardBody/MediaCardBody';
 import { ImageToolsOverlayHost, useImageNodeTools } from '../ImageTools';
+import { retryLocalDerivedImageNode } from '../ImageTools/derivedImageNodeRunner.ts';
 import { NodeCornerMarkers } from './StatusMask/NodeCornerMarkers';
 import { MaterialNodeHandles } from './NodeHandles/MaterialNodeHandles';
 import {
@@ -2202,9 +2207,18 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [VIDEO_REMOVE_SUBTITLE_ORIGIN]: 'removeSubtitle.toast.interrupted',
       [VIDEO_SEPARATE_VIDEO_ORIGIN]: 'separateAv.toast.interrupted',
       [VIDEO_SEPARATE_AUDIO_ORIGIN]: 'separateAv.toast.interrupted',
+      [IMAGE_ROTATE_ORIGIN]: 'imgTool.rotate.interrupted',
+      [IMAGE_CROP_ORIGIN]: 'imgTool.crop.interrupted',
+      [IMAGE_GRID_SPLIT_ORIGIN]: 'imgTool.gridSplit.interrupted',
+      [IMAGE_ANNOTATE_ORIGIN]: 'imgTool.annotate.interrupted',
     };
     const interruptedKey = interruptedKeyMap[staleOrigin];
     if (!interruptedKey) return;
+    const isDerivedImageOrigin =
+      staleOrigin === IMAGE_ROTATE_ORIGIN
+      || staleOrigin === IMAGE_CROP_ORIGIN
+      || staleOrigin === IMAGE_GRID_SPLIT_ORIGIN
+      || staleOrigin === IMAGE_ANNOTATE_ORIGIN;
     updateNodeData({
       executionStatus: 'error',
       executionError: t(interruptedKey),
@@ -2226,11 +2240,28 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             sizeBytes: undefined,
             mimeType: undefined,
           }
-        : staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || staleOrigin === VIDEO_CROP_ORIGIN || staleOrigin === VIDEO_REMOVE_SUBTITLE_ORIGIN
+        : staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || staleOrigin === VIDEO_CROP_ORIGIN || staleOrigin === VIDEO_REMOVE_SUBTITLE_ORIGIN || isDerivedImageOrigin
           ? { realPath: undefined, mediaUrl: undefined, previewUrl: undefined, mediaAssets: undefined }
           : {}),
     });
   }, [id, nodeData, t, updateNodeData]);
+
+  const handleRetryDerivedImage = useCallback(async () => {
+    const workspaceId = resolvedWorkspaceIdRef.current ?? '';
+    if (!workspaceId) {
+      toast.error(t('imgTool.error.noWorkspace'));
+      return;
+    }
+    await retryLocalDerivedImageNode({
+      targetNodeId: id,
+      workspaceId,
+      nodeData: nodeData as unknown as Record<string, unknown>,
+      label,
+      sourceUnavailableMessage: t('imgTool.error.sourceUnavailable'),
+      getCurrentWorkspaceId: () => resolvedWorkspaceIdRef.current,
+      onError: (msg) => toast.error(msg),
+    });
+  }, [id, label, nodeData, t]);
 
   // 提取素材下游卡片内就地重试 / 离线重新提取（绝不新建重复节点，也不修改源文本节点）
   const handleRetryVideoExtraction = useCallback(async () => {
@@ -2449,11 +2480,28 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         },
       };
     }
+    if (
+      nodeData.origin === IMAGE_ROTATE_ORIGIN
+      || nodeData.origin === IMAGE_CROP_ORIGIN
+      || nodeData.origin === IMAGE_GRID_SPLIT_ORIGIN
+      || nodeData.origin === IMAGE_ANNOTATE_ORIGIN
+    ) {
+      const origin = nodeData.origin;
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.regenerate'),
+          onClick: () => { void handleRetryDerivedImage(); },
+          disabled: isDerivedTaskActive(origin, id),
+        },
+      };
+    }
     return undefined;
   }, [
     effectiveOffline,
     handleRetryAudioExtract,
     handleRetryDepthVideo,
+    handleRetryDerivedImage,
     handleRetryFrameCapture,
     handleRetryVideoExtraction,
     id,
@@ -2472,6 +2520,18 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     }
     if (materialType === 'image' && nodeData.origin === VIDEO_FRAME_CAPTURE_ORIGIN) {
       void handleRetryFrameCapture();
+      return;
+    }
+    if (
+      materialType === 'image'
+      && (
+        nodeData.origin === IMAGE_ROTATE_ORIGIN
+        || nodeData.origin === IMAGE_CROP_ORIGIN
+        || nodeData.origin === IMAGE_GRID_SPLIT_ORIGIN
+        || nodeData.origin === IMAGE_ANNOTATE_ORIGIN
+      )
+    ) {
+      void handleRetryDerivedImage();
       return;
     }
     if (materialType === 'video' && nodeData.origin === VIDEO_DEPTH_ORIGIN) {
@@ -2503,7 +2563,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       return;
     }
     handleGenerate();
-  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCleanAction, videoCropAction, videoSeparateAction, videoTrimAction]);
+  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryDerivedImage, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCleanAction, videoCropAction, videoSeparateAction, videoTrimAction]);
 
   const attachedStyleRefs = useMemo(() => normalizeNodeStyleRefs(nodeData.styleRefs), [nodeData.styleRefs]);
 

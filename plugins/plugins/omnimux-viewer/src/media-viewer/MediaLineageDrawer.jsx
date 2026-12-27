@@ -8,6 +8,7 @@ import {
   IconRightUpOutline14,
 } from 'dsh-ui-kit';
 import { extractMediaBasename } from './session-lineage.js';
+import { canRetryGeneration } from './generation-runner.js';
 
 function tr(t, key, fallback) {
   const val = typeof t === 'function' ? t(key) : '';
@@ -18,11 +19,13 @@ export function MediaLineageDrawer({
   open = false,
   item = null,
   lineage = null,
+  retryingIds,
   onClose,
   onReusePrompt,
   onLocateInChat,
   onOpenCanvas,
   onDownload,
+  onRetryFailure,
   t,
 }) {
   const [brokenRefKeys, setBrokenRefKeys] = useState(() => new Set());
@@ -68,8 +71,9 @@ export function MediaLineageDrawer({
     typeof info.sound === 'boolean' ? (info.sound ? '有声' : '无声') : '',
   ].filter(Boolean);
 
+  const canRetryFailed = item.status === 'failed' && canRetryGeneration(item) && typeof onRetryFailure === 'function';
   const hasGenerationInfo = paramChips.length > 0 || Boolean(promptText) || refs.length > 0;
-  const hasActions = Boolean(promptText) || hasLocateTarget || Boolean(onOpenCanvas && canOpenAsset);
+  const hasActions = canRetryFailed || Boolean(promptText) || hasLocateTarget || Boolean(onOpenCanvas && canOpenAsset);
 
   const titleText = tr(t, 'mediaViewer.lineage.title', '素材详情');
   const closeText = tr(t, 'action.close', '关闭');
@@ -137,9 +141,16 @@ export function MediaLineageDrawer({
               {tr(t, 'mediaViewer.history.generating', '生成中')}
             </span>
           ) : item.status === 'failed' ? (
-            <span className="omx-mv-gallery-card__status">
-              {tr(t, 'mediaViewer.history.failed', '生成失败')}
-            </span>
+            <div className="omx-mv-lineage-preview__failed" role="alert" data-omx-lineage-failed="true">
+              <span className="omx-mv-gallery-card__status is-failed">
+                {tr(t, 'mediaViewer.history.failed', '生成失败')}
+              </span>
+              {item.failure?.reason ? (
+                <span className="omx-mv-gallery-card__error-reason" title={item.failure.reason}>
+                  {item.failure.reason}
+                </span>
+              ) : null}
+            </div>
           ) : isPreviewBroken || !item.url ? (
             <div className="omx-mv-lineage-preview__broken" data-omx-lineage-preview-broken="true">
               <svg
@@ -193,6 +204,18 @@ export function MediaLineageDrawer({
 
         {hasActions ? (
           <div className="omx-mv-lineage-actions">
+            {canRetryFailed ? (
+              <Button
+                variant="primary"
+                size="sm"
+                loading={Boolean(retryingIds?.has?.(item.id))}
+                disabled={Boolean(retryingIds?.has?.(item.id))}
+                onClick={() => onRetryFailure(item)}
+                data-omx-action="retry-generation"
+              >
+                {tr(t, 'mediaViewer.action.retry', '重试')}
+              </Button>
+            ) : null}
             {promptText ? (
               <Button
                 variant="primary"

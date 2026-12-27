@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, CopyButton, IconButton } from 'dsh-ui-kit'
 import { Maximize2, Share, X } from 'lucide-react'
 import { InspirationPostDetail } from './InspirationPostDetail.jsx'
-import { createShareLink, getLocalInspiration, shareRequestPayload } from './api.js'
+import { cancelShareLink, createShareLink, getLocalInspiration, shareRequestPayload } from './api.js'
 import { getInspirationPreviewData } from './inspiration-preview-data.js'
 import { importErrorText, importSettledNotice, importStageLabel, isFailedRow, isImportingRow } from './import-status.js'
 import { createImportPoller } from './import-poller.js'
@@ -37,6 +37,7 @@ export function InspirationDetailSidebar({
   const [item, setItem] = useState(row)
   const [showSharePopover, setShowSharePopover] = useState(Boolean(initialShareOpen))
   const [sharing, setSharing] = useState(false)
+  const [cancellingShare, setCancellingShare] = useState(false)
   const [shareError, setShareError] = useState(null)
   const sidebarRef = useRef(null)
   const shareTriggerRef = useRef(null)
@@ -67,6 +68,7 @@ export function InspirationDetailSidebar({
     setShowSharePopover(Boolean(initialShareOpen))
     setShareError(null)
     setSharing(false)
+    setCancellingShare(false)
   }, [itemKey, initialShareOpen])
 
   // Close share popover on Esc / outside click.
@@ -150,6 +152,48 @@ export function InspirationDetailSidebar({
   useEffect(() => {
     if (item?.id && isShareRunning(item)) sharePoller.track(String(item.id))
   }, [item?.id, item?.share_status, sharePoller])
+
+  const importPoller = useMemo(() => createImportPoller({
+    deps: {
+      fetchItem: (id) => getLocalInspiration(id),
+      onItem: (next) => applyItemRef.current(next),
+      onSettled: (next) => applyItemRef.current(next),
+      onFailed: (next) => applyItemRef.current(next),
+    },
+  }), [itemKey])
+
+  useEffect(() => {
+    importPoller.start()
+    return () => importPoller.dispose()
+  }, [importPoller])
+
+  useEffect(() => {
+    if (item?.id && item?.is_local !== false && isImportingRow(item)) {
+      importPoller.track(String(item.id))
+    }
+  }, [item?.id, item?.is_local, item?.import_status, importPoller])
+
+  const handleCancelShare = async () => {
+    if (cancellingShare || !data.safeItem.id) return
+    const requestItemId = String(data.safeItem.id)
+    setCancellingShare(true)
+    setShareError(null)
+    try {
+      const response = await cancelShareLink(data.safeItem.id)
+      if (currentItemRef.current.id !== requestItemId) return
+      const next = response.body?.data
+      if (!response.ok) {
+        setShareError(response.body?.error || t('modal.share.failed') || '取消失败')
+        return
+      }
+      if (next) applyItemRef.current(next)
+    } catch (error) {
+      if (currentItemRef.current.id !== requestItemId) return
+      setShareError(String(error?.message || error))
+    } finally {
+      if (currentItemRef.current.id === requestItemId) setCancellingShare(false)
+    }
+  }
 
   const data = useMemo(() => getInspirationPreviewData(item), [item])
   const variant = useMemo(() => detectPostVariant(item), [item])
@@ -290,6 +334,19 @@ export function InspirationDetailSidebar({
                         </li>
                       ))}
                     </ol>
+                    <Button
+                      className="omnimux-inspiration-share-cancel-btn"
+                      variant="ghost"
+                      size="sm"
+                      data-share-cancel="true"
+                      loading={cancellingShare}
+                      disabled={cancellingShare}
+                      onClick={handleCancelShare}
+                    >
+                      {cancellingShare
+                        ? (t('modal.share.cancelling') || '取消中…')
+                        : (t('modal.share.cancel') || '取消发布')}
+                    </Button>
                   </div>
                 ) : (
                   <div className="omnimux-inspiration-share-form">

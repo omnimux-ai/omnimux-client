@@ -9,6 +9,11 @@
  * - 就地重试时用 isDerivedTaskActive(origin, nodeId) 防重复并发提交。
  */
 
+export const IMAGE_ROTATE_ORIGIN = 'image_rotate';
+export const IMAGE_CROP_ORIGIN = 'image_crop';
+export const IMAGE_GRID_SPLIT_ORIGIN = 'image_grid_split';
+export const IMAGE_ANNOTATE_ORIGIN = 'image_annotate';
+
 export const DERIVED_TASK_ORIGINS = [
   'video_extraction',
   'speech_to_text',
@@ -22,6 +27,10 @@ export const DERIVED_TASK_ORIGINS = [
   'video_remove_subtitle',
   'video_separate_video',
   'video_separate_audio',
+  IMAGE_ROTATE_ORIGIN,
+  IMAGE_CROP_ORIGIN,
+  IMAGE_GRID_SPLIT_ORIGIN,
+  IMAGE_ANNOTATE_ORIGIN,
 ] as const;
 
 export type DerivedTaskOrigin = (typeof DERIVED_TASK_ORIGINS)[number];

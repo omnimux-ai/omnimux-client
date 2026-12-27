@@ -3,6 +3,7 @@ import { Button, IconButton } from 'dsh-ui-kit'
 import { isUsableCoverSize, pickCoverSrc, pickVideoSrc } from './api.js'
 import { formatPlatformName } from './feed-helpers.js'
 import { importErrorText, importPillLabel, importSettledNotice, isFailedRow, isImportingRow } from './import-status.js'
+import { hasRunningAnalysis } from './post-detail.js'
 import { OrganicShimmerOverlay } from './OrganicShimmer.jsx'
 import { RivalPostCard } from './RivalPostCard.jsx'
 import { toInspirationCardRow } from './inspiration-card.js'
@@ -38,7 +39,7 @@ function isolateInnerCardKey(e) {
 }
 
 export function InspirationCoverCard({ card, descriptor, style, column, actionsNode }) {
-  const { row, t, onSelect, onReplicate, selected, active, onToggleSelect, selecting, replicateBusy, revealed } = card
+  const { row, t, onSelect, onReplicate, onRetryImport, selected, active, onToggleSelect, selecting, replicateBusy, revealed } = card
   const title = String(row.title || row.source_url || row.id)
   const contentCard = descriptor || toInspirationCardRow(row, t)
   const cover = contentCard.cover_key || pickCoverSrc(row)
@@ -96,6 +97,7 @@ export function InspirationCoverCard({ card, descriptor, style, column, actionsN
   const isShowCover = isRevealed && (usesVideoFrame ? frameReady : !broken && loaded)
   const importing = isImportingRow(row)
   const failed = isFailedRow(row)
+  const analyzing = !importing && hasRunningAnalysis(row)
   // Empty for a settled row on purpose: `ready` is the state of every item that
   // existed before imports had a status, so a success pill would decorate the
   // whole library. Only work in progress and failures are worth announcing.
@@ -192,6 +194,12 @@ export function InspirationCoverCard({ card, descriptor, style, column, actionsN
         <span className="omnimux-inspiration-card-progress" role="status">{statusPill}</span>
       ) : null}
 
+      {analyzing ? (
+        <span className="omnimux-inspiration-card-analyzing" role="status" data-analyzing="true">
+          {t('card.status.analyzing')}
+        </span>
+      ) : null}
+
       {/* 失败收敛图标（Issue 3502）：常显一个小图标，悬停/读屏取完整原因。 */}
       {failureReason ? (
         <span
@@ -239,6 +247,30 @@ export function InspirationCoverCard({ card, descriptor, style, column, actionsN
       >
         <span className="omnimux-inspiration-overlay-cta-label">{t('card.cta.detail')}</span>
       </Button>
+      {failed && isLocal && row?.source_url && typeof onRetryImport === 'function' ? (
+        <Button
+          type="button"
+          variant="primary"
+          className="omnimux-inspiration-overlay-cta-btn primary"
+          data-card-action="retry-import"
+          aria-label={t('card.cta.retryImport')}
+          onClick={(e) => {
+            stopCardEvent(e)
+            onRetryImport(row)
+          }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            isolateInnerCardKey(e)
+            if (e.key === 'Enter' || e.key === ' ') {
+              stopCardEvent(e)
+              onRetryImport(row)
+            }
+          }}
+        >
+          <span className="omnimux-inspiration-overlay-cta-label">{t('card.cta.retryImport')}</span>
+        </Button>
+      ) : (
       <Button
         type="button"
         variant="primary"
@@ -257,6 +289,7 @@ export function InspirationCoverCard({ card, descriptor, style, column, actionsN
       >
         <span className="omnimux-inspiration-overlay-cta-label">{t('card.cta.try')}</span>
       </Button>
+      )}
     </div>
   )
 

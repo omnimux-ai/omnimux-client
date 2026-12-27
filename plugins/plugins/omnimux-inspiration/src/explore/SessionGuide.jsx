@@ -326,13 +326,47 @@ function BlankSessionGuide({
 
   applyDraftRef.current = applyDraftToComposer
 
-  function handleSubmitDraft(prompt) {
+  function handleSubmitDraft(prompt, options = {}) {
+    const attachments = Array.isArray(options?.attachments) ? options.attachments : []
+    if (attachments.length > 0 && typeof window !== 'undefined') {
+      const attStore = window.__omnimuxAttachments
+      const activeSessionId = attStore?.getActiveSessionId?.() || sessionId
+      for (const att of attachments) {
+        if (!att?.url) continue
+        const mime = String(att.mimeType || '')
+        const kind = mime.startsWith('video/') ? 'video' : 'image'
+        const payload = {
+          id: att.id || `exp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          entityId: att.id || att.url,
+          kind,
+          type: kind,
+          sourcePlugin: 'omnimux-inspiration',
+          title: att.name || '参考素材',
+          name: att.name || '参考素材',
+          filename: att.name || '参考素材',
+          previewUrl: att.url,
+          url: att.url,
+          localPath: att.path,
+          mimeType: mime || undefined,
+          sizeBytes: typeof att.size === 'number' ? att.size : undefined,
+        }
+        if (attStore && typeof attStore.addAttachment === 'function') {
+          attStore.addAttachment(activeSessionId, payload)
+        } else {
+          window.dispatchEvent?.(new CustomEvent('omnimux:add-to-conversation', { detail: payload }))
+        }
+      }
+      window.dispatchEvent?.(new CustomEvent('omnimux:attachments:reveal', { detail: { sessionId: activeSessionId } }))
+    }
     setIsInsightModalOpen(false)
     setIsUrlToVideoOpen(false)
     setIsRecreateModalOpen(false)
     setIsBulkCreateAdsOpen(false)
     setIsCreativePresetsOpen(false)
-    applyDraftToComposer(prompt, { toastKey: 'guide.insight.copied', copy: true })
+    applyDraftToComposer(prompt, {
+      toastKey: attachments.length > 0 ? null : 'guide.insight.copied',
+      copy: attachments.length === 0,
+    })
   }
 
   /**
