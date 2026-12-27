@@ -42,6 +42,12 @@ export interface VideoDepthResult {
   depthPath: string;
   mediaUrl: string;
   previewUrl: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
+  sizeBytes?: number;
+  mimeType?: string;
   title: string;
 }
 

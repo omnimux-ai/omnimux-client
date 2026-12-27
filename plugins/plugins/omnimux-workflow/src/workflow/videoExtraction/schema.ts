@@ -10,6 +10,11 @@ export interface ExtractedImageItem {
   mediaUrl: string;
   previewUrl: string;
   mimeType?: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
+  sizeBytes?: number;
   index: number;
 }
 
@@ -21,6 +26,11 @@ export interface ExtractedAudioItem {
   duration?: number;
   format?: string;
   mimeType?: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
+  sizeBytes?: number;
 }
 
 export interface ExtractVideoResult {
@@ -28,9 +38,18 @@ export interface ExtractVideoResult {
   videoPath: string;
   mediaUrl: string;
   previewUrl: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
+  sizeBytes?: number;
+  mimeType?: string;
   title?: string;
   duration?: number;
   coverUrl?: string;
+  coverRelativePath?: string;
+  coverSha256?: string;
+  coverAssetId?: string;
   platform?: string;
   images?: ExtractedImageItem[];
   audio?: ExtractedAudioItem;
@@ -45,9 +64,18 @@ export interface ExtractVideoResponse {
   videoPath: string;
   mediaUrl: string;
   previewUrl: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
+  sizeBytes?: number;
+  mimeType?: string;
   title?: string;
   duration?: number;
   coverUrl?: string;
+  coverRelativePath?: string;
+  coverSha256?: string;
+  coverAssetId?: string;
   images?: ExtractedImageItem[];
   audio?: ExtractedAudioItem;
 }

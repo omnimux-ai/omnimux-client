@@ -16,8 +16,8 @@ export interface AudioBytesResponse {
 }
 
 export const MEDIA_BYTES_SAVE_LIMITS = {
-  bytes: 100 * 1024 * 1024,
-  timeoutMs: 60_000,
+  bytes: 500 * 1024 * 1024,
+  timeoutMs: 300_000,
   maxConcurrent: 4,
 } as const;
 

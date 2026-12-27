@@ -958,3 +958,71 @@ export function applyWorkspaceMediaRelink<T extends { id?: unknown; data?: Recor
     };
   });
 }
+
+const LEGACY_WORKFLOW_MEDIA_URL_RE = /^\/(?:omnimux-workflow|dsh-workflow)\/media\/.+/;
+
+export interface LegacyWorkflowMediaTarget {
+  nodeId: string;
+  url: string;
+}
+
+/**
+ * Collect media nodes whose effective preview/media URL still points at the legacy
+ * global `/omnimux-workflow/media/` cache without a durable project `relativePath`.
+ */
+export function collectLegacyWorkflowMediaUrls(
+  nodes: Array<{ id?: unknown; type?: unknown; data?: Record<string, unknown> }>,
+): LegacyWorkflowMediaTarget[] {
+  const targets: LegacyWorkflowMediaTarget[] = [];
+  for (const node of nodes) {
+    if (!node || typeof node.id !== 'string' || !node.id) continue;
+    if (typeof node.type === 'string' && node.type !== 'material') continue;
+    const data = node.data && typeof node.data === 'object' ? node.data : undefined;
+    if (!data) continue;
+    if (data.status === 'generating' || data.executionStatus === 'pending' || data.executionStatus === 'running') {
+      continue;
+    }
+    const rawType = data.materialType;
+    if (rawType === 'text' || rawType === 'table') continue;
+    if (hasSafeRelativeIdentity(data)) continue;
+
+    const assets = Array.isArray(data.mediaAssets) ? data.mediaAssets : [];
+    const primaryAsset = assets.find((asset) => asset && typeof asset === 'object' && !Array.isArray(asset)) as Record<string, unknown> | undefined;
+    const candidate = [primaryAsset?.url, data.mediaUrl, data.previewUrl]
+      .find((value): value is string => typeof value === 'string' && LEGACY_WORKFLOW_MEDIA_URL_RE.test(value.trim()));
+    if (!candidate) continue;
+    targets.push({ nodeId: node.id, url: candidate.trim() });
+  }
+  return targets;
+}
+
+/**
+ * Mark nodes whose legacy `/omnimux-workflow/media/` URL returned 404 as offline.
+ * Leaves already-offline or unaffected nodes untouched for idempotent boot probes.
+ */
+export function applyLegacyWorkflowMediaProbe<T extends { id?: unknown; data?: Record<string, unknown> }>(
+  nodes: T[],
+  missingUrls: ReadonlySet<string>,
+): T[] {
+  if (missingUrls.size === 0) return nodes;
+  const missingNodeIds = new Set(
+    collectLegacyWorkflowMediaUrls(nodes)
+      .filter((entry) => missingUrls.has(entry.url))
+      .map((entry) => entry.nodeId),
+  );
+  if (missingNodeIds.size === 0) return nodes;
+  return nodes.map((node) => {
+    if (!node || typeof node.id !== 'string' || !missingNodeIds.has(node.id)) return node;
+    const rawData = node.data && typeof node.data === 'object' ? node.data : undefined;
+    if (!rawData) return node;
+    if (rawData.status === 'offline' && rawData.isMissing === true) return node;
+    return {
+      ...node,
+      data: {
+        ...rawData,
+        status: 'offline',
+        isMissing: true,
+      },
+    };
+  });
+}

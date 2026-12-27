@@ -81,7 +81,8 @@ export function createMediaBytesRoutes(store: ProjectAssetsStore, getConnection:
       timer = setTimeout(abort, MEDIA_BYTES_SAVE_LIMITS.timeoutMs);
 
       const originalName = decodeOriginalNameHeader(header(req, 'x-media-name'));
-      const result = await store.ingestMediaBytes(match[1], req, controller.signal, { originalName });
+      const declaredLength = length ? Number(length) : undefined;
+      const result = await store.ingestMediaBytes(match[1], req, controller.signal, { originalName, declaredLength });
       if (!controller.signal.aborted) {
         sendJson(res, 201, result);
       }

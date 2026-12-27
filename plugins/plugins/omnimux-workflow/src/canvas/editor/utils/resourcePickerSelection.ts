@@ -28,7 +28,7 @@ import {
   nodeData,
   toCanvasResourceItem,
   type CanvasResourceItem,
-  type LocalFileDraft,
+  type ImportFileDraft,
   type PickerSelections,
 } from './resourcePickerShared.ts';
 import { createPickerImportNode, usableMediaFiles } from './resourcePickerImport.ts';
@@ -51,7 +51,7 @@ export function listCanvasResources(
   targetNodeId: string,
   context: CanvasMutationRuntimeContext = {},
   selectionTarget?: { targetSlot?: string; role?: string; replaceEdgeId?: string; replaceSlot?: string;
-    referenceSlots?: string[]; selections?: PickerSelections; localFiles?: LocalFileDraft[];
+    referenceSlots?: string[]; selections?: PickerSelections; localFiles?: ImportFileDraft[];
     named?: { state: NamedPickerState | undefined; intent: SlotIntent } },
 ): CanvasResourceItem[] {
   const graph = { nodes, edges };
@@ -156,7 +156,7 @@ function planLegacyReferencePickerMutation(current: CanvasInputMutationState,
 
 /** Stage local files as upstream nodes and run the same strict selection as canvas assets. */
 export function planPickerSelectionMutation(current: CanvasInputMutationState, request: CanvasInputSelectionRequest,
-  context: CanvasMutationRuntimeContext, local?: { files: LocalFileDraft[]; targetSlot?: string; referenceSlots?: string[] }): {
+  context: CanvasMutationRuntimeContext, local?: { files: ImportFileDraft[]; targetSlot?: string; referenceSlots?: string[] }): {
   status: 'allowed' | 'rejected' | 'configuration_error'; reasonCode?: string;
   mutation?: CanvasInputMutation; verdict?: CanvasInputSelectionVerdict;
 } {

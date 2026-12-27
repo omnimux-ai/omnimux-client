@@ -7,6 +7,11 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { sanitizeEdges, sanitizeNodes, signatureOf } from './persistSanitize.ts';
+import {
+  applyLegacyWorkflowMediaProbe,
+  collectLegacyWorkflowMediaUrls,
+  projectFileMediaUrl,
+} from '../../shared/localMedia.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -297,6 +302,63 @@ test('源码契约：persistence 用 persistSanitize，不再本地展开 {...no
     false,
     '禁止展开 node 把 measured 带回签名',
   );
+});
+
+test('sanitizeNodes syncs previewUrl to projectFileMediaUrl when relativePath and workspaceId exist', () => {
+  const sha = 'e'.repeat(64);
+  const expectedUrl = projectFileMediaUrl('ws_sync', 'assets/imported/hero.png', sha);
+  const [out] = sanitizeNodes([{
+    id: 'n1',
+    type: 'material',
+    position: { x: 0, y: 0 },
+    data: {
+      materialType: 'image',
+      relativePath: 'assets/imported/hero.png',
+      sha256: sha,
+      mediaUrl: '/omnimux-workflow/media/stale.png',
+      previewUrl: '/omnimux-workflow/media/stale.png',
+    },
+  }], { workspaceId: 'ws_sync' });
+  assert.equal(out.data.mediaUrl, expectedUrl);
+  assert.equal(out.data.previewUrl, expectedUrl);
+});
+
+test('legacy /omnimux-workflow/media/ probe collects only non-persisted nodes and marks missing URLs offline', () => {
+  const nodes = [
+    {
+      id: 'legacy_missing',
+      type: 'material',
+      data: { materialType: 'video', status: 'ready', mediaUrl: '/omnimux-workflow/media/videos/gone.mp4' },
+    },
+    {
+      id: 'legacy_ok',
+      type: 'material',
+      data: { materialType: 'image', status: 'ready', previewUrl: '/omnimux-workflow/media/images/ok.png' },
+    },
+    {
+      id: 'project_bound',
+      type: 'material',
+      data: {
+        materialType: 'video',
+        status: 'ready',
+        relativePath: 'assets/imported/safe.mp4',
+        previewUrl: '/omnimux-workflow/media/videos/gone.mp4',
+      },
+    },
+  ];
+  const collected = collectLegacyWorkflowMediaUrls(nodes);
+  assert.deepEqual(
+    collected.map((entry) => [entry.nodeId, entry.url]),
+    [
+      ['legacy_missing', '/omnimux-workflow/media/videos/gone.mp4'],
+      ['legacy_ok', '/omnimux-workflow/media/images/ok.png'],
+    ],
+  );
+  const patched = applyLegacyWorkflowMediaProbe(nodes, new Set(['/omnimux-workflow/media/videos/gone.mp4']));
+  assert.equal(patched[0].data.status, 'offline');
+  assert.equal(patched[0].data.isMissing, true);
+  assert.equal(patched[1], nodes[1]);
+  assert.equal(patched[2], nodes[2]);
 });
 
 test('源码契约：WorkspaceStore 落盘 zod cleaned，不是原始 next', () => {

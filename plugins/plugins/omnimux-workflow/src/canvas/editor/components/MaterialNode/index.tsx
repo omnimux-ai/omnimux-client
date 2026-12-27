@@ -65,14 +65,16 @@ import {
 } from '../../utils/nodeFileActions.ts';
 import { extractSocialVideoUrl } from '../../../../shared/socialMediaVideoUrl.ts';
 import { applyPreviewMediaDuration } from '../../utils/directorConfirmedMediaDuration.ts';
-import { planVideoExtractionDownstream } from '../../utils/planVideoExtractionDownstream.ts';
+import { planVideoExtractionDownstream, VIDEO_EXTRACTION_ORIGIN } from '../../utils/planVideoExtractionDownstream.ts';
 import {
+  AUDIO_EXTRACT_ORIGIN,
   planAudioExtractProvisioning,
   planAudioExtractSettlement,
 } from '../../utils/planAudioExtractDownstream.ts';
 import {
   planVideoDepthProvisioning,
   planVideoDepthSettlement,
+  VIDEO_DEPTH_ORIGIN,
 } from '../../utils/planVideoDepthDownstream.ts';
 import {
   isDepthConversionActive,
@@ -102,10 +104,12 @@ import { useTextStageStore } from '../../../store/textStageStore';
 import { useT } from '../../../i18n';
 import { toast } from '../../../ui';
 import type { ApiUpstream, CapabilityCatalog, NodeExecutionApiStatus } from '../../../../shared/api';
-import { draftFromRealPath, nativePathOf } from '../../utils/localFileDraft.ts';
-import { CANVAS_CLIPBOARD_MIME } from '../../utils/canvasPastePolicy.ts';
+import { uploadFileToProjectDraft } from '../../utils/ingestProjectDrafts.ts';
+import { CANVAS_CLIPBOARD_MIME, MAX_PASTED_TEXT_BYTES, stemOfFilename } from '../../utils/canvasPastePolicy.ts';
 import { isExternalFileDrag } from '../../utils/canvasDropPolicy.ts';
-import { planImportNodeFill } from '../../utils/resourcePickerPolicy.ts';
+import { planImportNodeFill, type ImportFileDraft } from '../../utils/resourcePickerPolicy.ts';
+import { MEDIA_BYTES_SAVE_LIMITS } from '../../../../shared/projectAssets.ts';
+import { extensionOf, materialTypeFromFilename } from '../../../../shared/localMedia.ts';
 import { useDocumentHydration } from '../../hooks/useDocumentHydration.ts';
 import { resolveModelInputCapability } from '../../../../shared/validation/modelCompatibilityEvaluator.ts';
 import { evaluateGroupOperationCompat } from '../../../../shared/validation/groupOperationCompat.ts';
@@ -140,17 +144,6 @@ function selectTargetNode(
 
 function patchNodeData(nodes: any[], targetId: string, updates: Partial<MaterialNodeData>) {
   return nodes.map((n) => (n.id === targetId ? { ...n, data: { ...n.data, ...updates } } : n));
-}
-
-function extractDraftsFromFiles(files: File[]) {
-  const drafts = [];
-  for (const file of files) {
-    const path = nativePathOf(file);
-    if (!path) continue;
-    const draft = draftFromRealPath(path, { name: file.name, mime: file.type, size: file.size });
-    if (draft) drafts.push(draft);
-  }
-  return drafts;
 }
 
 function attachVideoSourceToNodes(items: any[], videoPath: string, workspaceId: string) {
@@ -204,10 +197,19 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [isSavingFile, setIsSavingFile] = useState(false);
   const [submitPending, setSubmitPending] = useState(false);
   const [styleModalOpen, setStyleModalOpen] = useState(false);
+  const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const submitPendingRef = useRef(false);
   const extractingMediaRef = useRef(false);
   const savingFileRef = useRef(false);
+  const activeDropUploadsRef = useRef<Set<AbortController>>(new Set());
+
+  useEffect(() => () => {
+    for (const controller of activeDropUploadsRef.current) {
+      controller.abort();
+    }
+    activeDropUploadsRef.current.clear();
+  }, [resolvedWorkspaceId]);
 
   const { setNodes } = useReactFlow();
 
@@ -337,6 +339,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const effectiveTextContent = readCurrentText(data as Record<string, unknown>);
   const isOffline = status === 'offline' || nodeData.isMissing === true;
   const previewUrl = resolveMediaPreviewUrl(materialType, mediaAssets, mediaUrl);
+  useEffect(() => {
+    setFailedPreviewUrl(null);
+  }, [previewUrl]);
   const audioWorkspaceId = resolvedWorkspaceId ?? undefined;
   const handleSaveAudio = useSaveRemoteAudio(id, audioWorkspaceId, previewUrl);
   // SRT 字幕文本节点（Issue 744）：不展开配置底栏，双击仍可进 TextStage 浏览编辑
@@ -348,9 +353,20 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     materialType === 'text'
       ? Boolean(effectiveTextContent.trim())
       : Boolean(previewUrl);
-  const generationStatus = isOffline
+  const preliminaryGenerationStatus = isOffline
     ? null
     : mapNodeToGenerationStatus(executionStatus, status, hasResult);
+  const preliminaryIsGenerating =
+    preliminaryGenerationStatus === 'generating' ||
+    preliminaryGenerationStatus === 'pending' ||
+    executionStatus === 'running' ||
+    executionStatus === 'pending' ||
+    status === 'generating';
+  const effectiveOffline =
+    isOffline || (Boolean(previewUrl) && failedPreviewUrl === previewUrl && !preliminaryIsGenerating);
+  const generationStatus = effectiveOffline
+    ? null
+    : preliminaryGenerationStatus;
   const isGenerating =
     generationStatus === 'generating' ||
     generationStatus === 'pending' ||
@@ -398,28 +414,144 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     [id, materialType, setNodes],
   );
 
-  // 本地文件导入：只接受带绝对路径的 File（Electron）或 native picker。
-  const handleImportFile = useCallback(
-    (file: File) => {
-      const path = nativePathOf(file);
-      if (!path) {
-        toast.warning(t('picker.needPath'));
+  // 本地文件导入：所有拖入媒体统一拷贝进当前项目 assets/imported/；.json 作为内联文档文本导入。
+  const handleImportFiles = useCallback(
+    async (incoming: File[]) => {
+      if (incoming.length === 0) return;
+      const workspaceId = resolvedWorkspaceIdRef.current ?? '';
+      const mediaFiles: Array<{ file: File; kind: 'image' | 'video' | 'audio' }> = [];
+      let jsonFile: File | null = null;
+      let tooLargeCount = 0;
+      let unsupportedCount = 0;
+      for (const file of incoming) {
+        const mime = (file.type || '').toLowerCase().split(';')[0]?.trim() ?? '';
+        const ext = extensionOf(file.name || '');
+        if (mime === 'image/svg+xml' || ext === 'svg') {
+          unsupportedCount += 1;
+          continue;
+        }
+        if (ext === 'json' || mime === 'application/json') {
+          if (file.size > MAX_PASTED_TEXT_BYTES) {
+            tooLargeCount += 1;
+            continue;
+          }
+          if (!jsonFile) jsonFile = file;
+          continue;
+        }
+        const detected = materialTypeFromFilename(file.name || '', mime);
+        if (detected !== 'image' && detected !== 'video' && detected !== 'audio') {
+          unsupportedCount += 1;
+          continue;
+        }
+        if (file.size > MEDIA_BYTES_SAVE_LIMITS.bytes) {
+          tooLargeCount += 1;
+          continue;
+        }
+        mediaFiles.push({ file, kind: detected });
+      }
+
+      if (mediaFiles.length === 0 && jsonFile) {
+        const documentText = await jsonFile.text().catch(() => null);
+        if (resolvedWorkspaceIdRef.current !== (resolvedWorkspaceId ?? null)) return;
+        if (documentText === null) {
+          toast.error(t('picker.commitFailed'));
+          return;
+        }
+        if (documentText.length > MAX_PASTED_TEXT_BYTES) {
+          toast.warning(t('drop.textTooLarge'));
+          return;
+        }
+        const state = useCanvasStore.getState();
+        const removeEdgeIds = state.edges.filter((edge) => edge.target === id).map((edge) => edge.id);
+        const applied = applyCanvasInputMutation({
+          nodePatches: [{
+            nodeId: id,
+            data: {
+              realPath: undefined,
+              real_path: undefined,
+              relativePath: undefined,
+              relPath: undefined,
+              sha256: undefined,
+              assetId: undefined,
+              filePath: undefined,
+              mediaUrl: undefined,
+              previewUrl: undefined,
+              mediaAssets: undefined,
+              fileMissing: undefined,
+              fileCorrupted: undefined,
+              isOffline: undefined,
+              probeStatus: undefined,
+              isMissing: false,
+              materialType: 'document',
+              nodeKind: 'import',
+              selectedTool: 'import',
+              status: 'ready',
+              originalName: jsonFile.name,
+              content: jsonFile.name,
+              label: stemOfFilename(jsonFile.name) || jsonFile.name,
+              mimeType: 'application/json',
+              sizeBytes: jsonFile.size,
+              documentText,
+            },
+          }],
+          ...(removeEdgeIds.length > 0 ? { removeEdgeIds } : {}),
+        });
+        if (applied.status !== 'allowed') {
+          toast.error(t('picker.commitFailed'));
+        }
         return;
       }
-      const draft = draftFromRealPath(path, {
-        name: file.name,
-        mime: file.type,
-        size: file.size,
-      });
-      if (!draft) {
-        toast.warning(t('picker.unsupported'));
+
+      if (mediaFiles.length === 0) {
+        if (tooLargeCount > 0) toast.warning(t('drop.mediaTooLarge'));
+        else if (unsupportedCount > 0) toast.warning(t('picker.unsupported'));
+        return;
+      }
+      if (!workspaceId) {
+        toast.warning(t('drop.noWorkspace'));
+        return;
+      }
+
+      const controller = new AbortController();
+      activeDropUploadsRef.current.add(controller);
+      const drafts: ImportFileDraft[] = [];
+      let uploadFailedCount = 0;
+      try {
+        for (const item of mediaFiles) {
+          if (controller.signal.aborted || resolvedWorkspaceIdRef.current !== workspaceId) return;
+          try {
+            const draft = await uploadFileToProjectDraft(workspaceId, item.file, {
+              signal: controller.signal,
+              materialType: item.kind,
+            });
+            drafts.push(draft);
+          } catch (error) {
+            if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
+            const code = (error as { code?: string })?.code ?? '';
+            if (code === 'media-save-budget' || code === 'disk-space-insufficient') {
+              tooLargeCount += 1;
+            } else if (code === 'unsupported-media') {
+              unsupportedCount += 1;
+            } else {
+              uploadFailedCount += 1;
+            }
+          }
+        }
+      } finally {
+        activeDropUploadsRef.current.delete(controller);
+      }
+      if (controller.signal.aborted || resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (drafts.length === 0) {
+        if (tooLargeCount > 0) toast.warning(t('drop.mediaTooLarge'));
+        else if (uploadFailedCount > 0) toast.error(t('drop.uploadFailed'));
+        else toast.warning(t('picker.unsupported'));
         return;
       }
       const state = useCanvasStore.getState();
       const plan = planImportNodeFill({
         nodes: state.nodes,
         targetNodeId: id,
-        files: [draft],
+        files: drafts,
         edges: state.edges,
       });
       if (!plan.hasWork) {
@@ -433,9 +565,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       });
       if (applied.status !== 'allowed') {
         toast.error(t('picker.commitFailed'));
+      } else if (tooLargeCount > 0) {
+        toast.warning(t('drop.mediaTooLarge'));
+      } else if (unsupportedCount > 0) {
+        toast.warning(t('picker.unsupported'));
       }
     },
-    [applyCanvasInputMutation, id, t],
+    [applyCanvasInputMutation, id, resolvedWorkspaceId, t],
   );
 
   // 拖拽文件进入：导入素材节点与空状态生图节点均接受本地文件（兼容多模态媒体空态）
@@ -467,36 +603,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       e.stopPropagation();
       setIsDraggingOver(false);
       const files = Array.from(e.dataTransfer.files ?? []);
-      if (files.length === 1 && files[0]) {
-        handleImportFile(files[0]);
-        return;
-      }
-      const drafts = extractDraftsFromFiles(files);
-      if (drafts.length === 0) {
-        if (files.length > 0) toast.warning(t('picker.needPath'));
-        return;
-      }
-      const state = useCanvasStore.getState();
-      const plan = planImportNodeFill({
-        nodes: state.nodes,
-        targetNodeId: id,
-        files: drafts,
-        edges: state.edges,
-      });
-      if (!plan.hasWork) {
-        toast.warning(t('picker.unsupported'));
-        return;
-      }
-      const applied = applyCanvasInputMutation({
-        addNodes: plan.addNodes,
-        nodePatches: plan.nodePatches,
-        removeEdgeIds: plan.removeEdgeIds,
-      });
-      if (applied.status !== 'allowed') {
-        toast.error(t('picker.commitFailed'));
-      }
+      void handleImportFiles(files);
     },
-    [applyCanvasInputMutation, canAcceptDrop, handleImportFile, id, t],
+    [canAcceptDrop, handleImportFiles],
   );
 
   // 文本快捷操作与全屏 Stage 打开
@@ -568,7 +677,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     content: content as string | undefined,
     generatedContent: generatedContent as string | undefined,
     previewUrl,
-    isOffline,
+    isOffline: effectiveOffline,
   });
   const canExtractVideo = useMemo(
     () =>
@@ -576,10 +685,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         materialType,
         content: content as string | undefined,
         generatedContent: generatedContent as string | undefined,
-        isOffline,
+        isOffline: effectiveOffline,
         executionStatus,
       }),
-    [content, executionStatus, generatedContent, isOffline, materialType],
+    [content, effectiveOffline, executionStatus, generatedContent, materialType],
   );
 
   const showFloatingPill = shouldShowNodeToolbar({
@@ -634,6 +743,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           videoPath: extracted.videoPath,
           mediaUrl: extracted.mediaUrl,
           previewUrl: extracted.previewUrl,
+          relativePath: extracted.relativePath,
+          relPath: extracted.relPath,
+          sha256: extracted.sha256,
+          assetId: extracted.assetId,
+          sizeBytes: extracted.sizeBytes,
+          mimeType: extracted.mimeType,
           title: extracted.title,
           duration: extracted.duration,
           coverUrl: extracted.coverUrl,
@@ -768,25 +883,33 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         toast.warning(message);
         return;
       }
-      updateNodeData({
-        executionStatus: 'completed',
-        executionError: undefined,
-        audioExtractActive: undefined,
-        status: 'ready',
-        realPath: result.body.data.audioPath,
-        mediaUrl: result.body.data.mediaUrl,
-        previewUrl: result.body.data.previewUrl,
-        duration: result.body.data.duration,
-        format: result.body.data.format,
-        title: result.body.data.title,
+      const settlement = planAudioExtractSettlement({
+        targetNodeId: id,
+        label: result.body.data.title || label || t('extractAudio.nodeLabel'),
+        extractResult: {
+          audioPath: result.body.data.audioPath,
+          mediaUrl: result.body.data.mediaUrl,
+          previewUrl: result.body.data.previewUrl,
+          relativePath: result.body.data.relativePath,
+          relPath: result.body.data.relPath,
+          sha256: result.body.data.sha256,
+          assetId: result.body.data.assetId,
+          sizeBytes: result.body.data.sizeBytes,
+          mimeType: result.body.data.mimeType,
+          duration: result.body.data.duration,
+          format: result.body.data.format,
+          title: result.body.data.title,
+        },
       });
+      setFailedPreviewUrl(null);
+      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
       toast.success(t('extractAudio.toast.success'));
     } catch (err) {
       const message = err instanceof Error && err.message ? err.message : t('extractAudio.toast.failed');
       updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed', audioExtractActive: true });
       toast.error(message);
     }
-  }, [id, label, nodeData, t, updateNodeData]);
+  }, [applyCanvasInputMutation, id, label, nodeData, t, updateNodeData]);
 
   // 视频提取音频：激活后立即在右侧创建下游音频节点（Running 态），在音频节点中执行与收敛，源视频节点零侵入
   const handleExtractAudio = useCallback(async () => {
@@ -882,6 +1005,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           audioPath: result.body.data.audioPath,
           mediaUrl: result.body.data.mediaUrl,
           previewUrl: result.body.data.previewUrl,
+          relativePath: result.body.data.relativePath,
+          relPath: result.body.data.relPath,
+          sha256: result.body.data.sha256,
+          assetId: result.body.data.assetId,
+          sizeBytes: result.body.data.sizeBytes,
+          mimeType: result.body.data.mimeType,
           duration: result.body.data.duration,
           format: result.body.data.format,
           title: result.body.data.title,
@@ -985,6 +1114,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           depthPath: result.body.data.depthPath,
           mediaUrl: result.body.data.mediaUrl,
           previewUrl: result.body.data.previewUrl,
+          relativePath: result.body.data.relativePath,
+          relPath: result.body.data.relPath,
+          sha256: result.body.data.sha256,
+          assetId: result.body.data.assetId,
+          sizeBytes: result.body.data.sizeBytes,
+          mimeType: result.body.data.mimeType,
           title: result.body.data.title || depthLabel,
         },
       });
@@ -1105,6 +1240,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           imagePath: d.imagePath,
           mediaUrl: d.mediaUrl,
           previewUrl: d.previewUrl,
+          relativePath: d.relativePath,
+          relPath: d.relPath,
+          sha256: d.sha256,
+          assetId: d.assetId,
           mimeType: d.mimeType,
           sizeBytes: d.sizeBytes,
           width: d.width,
@@ -1320,7 +1459,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       const allowSpeechToText = canRunSpeechToText({
         materialType,
         executionStatus,
-        isOffline,
+        isOffline: effectiveOffline,
         realPath: nodeData.realPath,
         relativePath: nodeData.relativePath,
         mediaUrl,
@@ -1352,7 +1491,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       const allowVideoTools = canRunVideoDeconstruct({
         materialType,
         executionStatus,
-        isOffline,
+        isOffline: effectiveOffline,
         realPath: nodeData.realPath,
         relativePath: nodeData.relativePath,
         mediaUrl,
@@ -1481,7 +1620,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     isEmptyImageNode,
     isEmptyMediaNode,
     isGenerating,
-    isOffline,
+    effectiveOffline,
     isSavingFile,
     isExtractingAudio,
     isExtractingMedia,
@@ -1502,7 +1641,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const showReplaceButton =
     !isGenerating &&
     materialType !== 'text' &&
-    !isOffline &&
+    !effectiveOffline &&
     Boolean(previewUrl) &&
     (isHovered || selected) &&
     !isMultiSelected;
@@ -1715,15 +1854,24 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         toast.error(message);
         return;
       }
-      updateNodeData({
-        executionStatus: 'completed',
-        executionError: undefined,
-        status: 'ready',
-        realPath: result.body.data.depthPath,
-        mediaUrl: result.body.data.mediaUrl,
-        previewUrl: result.body.data.previewUrl,
-        title: result.body.data.title || title,
+      const settlement = planVideoDepthSettlement({
+        targetNodeId: id,
+        label: result.body.data.title || title,
+        depthResult: {
+          depthPath: result.body.data.depthPath,
+          mediaUrl: result.body.data.mediaUrl,
+          previewUrl: result.body.data.previewUrl,
+          relativePath: result.body.data.relativePath,
+          relPath: result.body.data.relPath,
+          sha256: result.body.data.sha256,
+          assetId: result.body.data.assetId,
+          sizeBytes: result.body.data.sizeBytes,
+          mimeType: result.body.data.mimeType,
+          title: result.body.data.title || title,
+        },
       });
+      setFailedPreviewUrl(null);
+      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
       toast.success(t('depthVideo.toast.success'));
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : t('depthVideo.toast.failed');
@@ -1733,7 +1881,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       releaseDepthConversion(id);
       setIsConvertingDepth(false);
     }
-  }, [id, isConvertingDepth, label, nodeData, resolvedWorkspaceId, t, updateNodeData]);
+  }, [applyCanvasInputMutation, id, isConvertingDepth, label, nodeData, resolvedWorkspaceId, t, updateNodeData]);
 
   // 页面重载/宿主重启后，没有活跃请求的 running 深度节点收敛为可重试错误（Issue #3586）
   useEffect(() => {
@@ -1829,6 +1977,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           imagePath: d.imagePath,
           mediaUrl: d.mediaUrl,
           previewUrl: d.previewUrl,
+          relativePath: d.relativePath,
+          relPath: d.relPath,
+          sha256: d.sha256,
+          assetId: d.assetId,
           mimeType: d.mimeType,
           sizeBytes: d.sizeBytes,
           width: d.width,
@@ -1838,6 +1990,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           title: d.title || title,
         },
       });
+      setFailedPreviewUrl(null);
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : t('captureFrame.toast.failed');
@@ -1868,6 +2021,162 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       mediaAssets: undefined,
     });
   }, [id, nodeData, t, updateNodeData]);
+
+  const handleReextractFromUpstream = useCallback(async () => {
+    if (extractingMediaRef.current) return;
+    const workspaceId = resolvedWorkspaceIdRef.current ?? '';
+    if (!workspaceId) {
+      toast.error(t('extractVideo.noWorkspace'));
+      return;
+    }
+    const store = useCanvasStore.getState();
+    const rawSourceId = (nodeData as Record<string, unknown>).sourceTextNodeId;
+    const sourceTextNodeId =
+      typeof rawSourceId === 'string' && rawSourceId
+        ? rawSourceId
+        : store.edges.find((edge) => edge.target === id)?.source ?? '';
+    const textNode = sourceTextNodeId ? store.nodes.find((n) => n.id === sourceTextNodeId) : undefined;
+    const sourceText = textNode?.data ? readCurrentText(textNode.data as Record<string, unknown>) : '';
+    const detected = extractSocialVideoUrl(sourceText);
+    if (!textNode || !detected?.url) {
+      toast.error(t('extractVideo.noUrl'));
+      return;
+    }
+    extractingMediaRef.current = true;
+    setIsExtractingMedia(true);
+    try {
+      const result = await extractVideoFromUrl(workspaceId, {
+        nodeId: textNode.id,
+        url: detected.url,
+      });
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      const extracted = result.body?.data;
+      const hasCarouselImages = Array.isArray(extracted?.images) && extracted.images.length > 0;
+      if (!result.ok || !extracted || (!extracted.mediaUrl && !hasCarouselImages)) {
+        const message = result.body?.message || result.body?.error || t('extractVideo.toast.failed');
+        toast.error(message);
+        return;
+      }
+      const live = useCanvasStore.getState();
+      const normalizedNodes = live.nodes.map((node) => (
+        node.id === id
+          ? {
+              ...node,
+              data: {
+                ...(node.data as Record<string, unknown>),
+                origin: VIDEO_EXTRACTION_ORIGIN,
+                sourceTextNodeId: textNode.id,
+              },
+            }
+          : node
+      ));
+      const plan = planVideoExtractionDownstream({
+        textNodeId: textNode.id,
+        textPosition: textNode.position ?? { x: 0, y: 0 },
+        textNodeWidth: Number((textNode.data as Record<string, unknown> | undefined)?.nodeWidth) || 350,
+        parentGroupId: textNode.parentId,
+        videoResult: {
+          mediaKind: extracted.mediaKind,
+          videoPath: extracted.videoPath,
+          mediaUrl: extracted.mediaUrl,
+          previewUrl: extracted.previewUrl,
+          relativePath: extracted.relativePath,
+          relPath: extracted.relPath,
+          sha256: extracted.sha256,
+          assetId: extracted.assetId,
+          sizeBytes: extracted.sizeBytes,
+          mimeType: extracted.mimeType,
+          title: extracted.title,
+          duration: extracted.duration,
+          coverUrl: extracted.coverUrl,
+          images: extracted.images,
+          audio: extracted.audio,
+        },
+        label: extracted.title || t('extractVideo.nodeLabel'),
+        imageLabelPrefix: t('extractVideo.imageLabel'),
+        audioLabel: t('extractVideo.audioLabel'),
+        groupLabel: t('extractVideo.groupLabel'),
+        currentNodes: normalizedNodes,
+        currentEdges: live.edges,
+      });
+      if (!plan) {
+        toast.error(t('extractVideo.toast.failed'));
+        return;
+      }
+      setFailedPreviewUrl(null);
+      applyCanvasInputMutation({
+        ...(plan.removeNodeIds?.length ? { removeNodeIds: plan.removeNodeIds } : {}),
+        ...(plan.removeEdgeIds?.length ? { removeEdgeIds: plan.removeEdgeIds } : {}),
+        addNodes: plan.addNodes as any,
+        addEdges: plan.addEdges,
+        nodePatches: plan.nodePatches as any,
+      });
+    } catch (error) {
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      const message = error instanceof Error && error.message ? error.message : t('extractVideo.toast.failed');
+      toast.error(message);
+    } finally {
+      extractingMediaRef.current = false;
+      setIsExtractingMedia(false);
+    }
+  }, [applyCanvasInputMutation, id, nodeData, t]);
+
+  const offlineRecovery = useMemo(() => {
+    if (!effectiveOffline) return undefined;
+    if (nodeData.origin === VIDEO_EXTRACTION_ORIGIN) {
+      return {
+        hint: t('node.offlineExtractHint'),
+        action: {
+          label: t('node.reextract'),
+          onClick: () => { void handleReextractFromUpstream(); },
+          disabled: isExtractingMedia,
+        },
+      };
+    }
+    if (nodeData.origin === VIDEO_FRAME_CAPTURE_ORIGIN) {
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.recapture'),
+          onClick: () => { void handleRetryFrameCapture(); },
+          disabled: isFrameCaptureActive(id),
+        },
+      };
+    }
+    if (nodeData.origin === AUDIO_EXTRACT_ORIGIN) {
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.regenerate'),
+          onClick: () => { void handleRetryAudioExtract(); },
+          disabled: isExtractingAudio,
+        },
+      };
+    }
+    if (nodeData.origin === VIDEO_DEPTH_ORIGIN) {
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.regenerate'),
+          onClick: () => { void handleRetryDepthVideo(); },
+          disabled: isConvertingDepth,
+        },
+      };
+    }
+    return undefined;
+  }, [
+    effectiveOffline,
+    handleReextractFromUpstream,
+    handleRetryAudioExtract,
+    handleRetryDepthVideo,
+    handleRetryFrameCapture,
+    id,
+    isConvertingDepth,
+    isExtractingAudio,
+    isExtractingMedia,
+    nodeData.origin,
+    t,
+  ]);
 
   const handleMediaRetry = useCallback(() => {
     if (materialType === 'image' && nodeData.origin === VIDEO_FRAME_CAPTURE_ORIGIN) {
@@ -1956,7 +2265,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   }, [isCatalogGen, resolvedCatalog, compatOutputType, nodeData.params]);
   const persistedCompat = nodeData.compat;
   const isCompatError = Boolean(
-    isCatalogGen && !isOffline && (
+    isCatalogGen && !effectiveOffline && (
       liveGroupCompat
         ? liveGroupCompat.unsupportedByGroup || liveGroupCompat.reasonCode === 'line_selection_required'
         : persistedCompat?.status === 'configuration_error'
@@ -2028,7 +2337,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         trailing={
           <StatusBadge
             executionStatus={executionStatus}
-            status={status}
+            status={effectiveOffline ? 'offline' : status}
             isDegraded={isDegraded}
             degradedWarning={degradedWarning}
             compatError={isCompatError}
@@ -2107,7 +2416,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           <MediaCardBody
             materialType={materialType}
             nodeData={nodeData}
-            isOffline={isOffline}
+            isOffline={effectiveOffline}
             generationStatus={generationStatus}
             loadingAspectRatio={loadingAspectRatio}
             executionError={executionError}
@@ -2119,7 +2428,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             mediaAssets={mediaAssets}
             mediaUrl={mediaUrl}
             label={label}
-            status={status}
+            status={effectiveOffline ? 'offline' : status}
             audioWorkspaceId={audioWorkspaceId}
             selected={Boolean(selected)}
             isMultiSelected={isMultiSelected}
@@ -2133,6 +2442,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             onReplaceAudio={!isMultiSelected && !isGenerating ? () => { void resourcePicker.fillImportNode(); } : undefined}
             onImport={kind === 'import' ? () => { void resourcePicker.fillImportNode(); } : undefined}
             onRelink={(mType) => void resourcePicker.relinkLocalFile(mType)}
+            onMediaError={() => { if (previewUrl) setFailedPreviewUrl(previewUrl); }}
+            offlineHint={offlineRecovery?.hint}
+            offlineRecoveryAction={offlineRecovery?.action}
             videoRef={materialType === 'video' ? videoElRef : undefined}
           />
         )}
@@ -2166,6 +2478,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         key={JSON.stringify([resolvedWorkspaceId, id, resourcePicker.sessionId])}
         open={resourcePicker.open}
         nodeId={id}
+        workspaceId={resolvedWorkspaceId}
         initialTab={resourcePicker.initialTab}
         slotTarget={resourcePicker.slotTarget}
         mode={resourcePicker.mode}

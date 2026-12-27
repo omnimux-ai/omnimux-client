@@ -43,6 +43,7 @@ export interface MediaPreviewProps {
   onDurationChange?: (durationSec: number) => void;
   onSaveAudio?: () => Promise<void>;
   onReplaceAudio?: () => void;
+  onMediaError?: () => void;
   /**
    * 是否处于生成中（来自节点 executionStatus → GenerationStatus 映射）。
    * 为 true 时本组件只渲染中间帧相，不渲染最终产物。
@@ -73,6 +74,7 @@ const MediaPreview: React.FC<MediaPreviewProps> = ({
   onDurationChange,
   onSaveAudio,
   onReplaceAudio,
+  onMediaError,
   isGenerating = false,
   intermediateFrameUrl,
   progress,
@@ -166,6 +168,7 @@ const MediaPreview: React.FC<MediaPreviewProps> = ({
           decoding="async"
           className="wf-media-preview__media wf-media-preview__media--image"
           onLoad={handleImageLoad}
+          onError={() => onMediaError?.()}
         />
       );
     case 'video':
@@ -184,6 +187,7 @@ const MediaPreview: React.FC<MediaPreviewProps> = ({
             className="wf-media-preview__media wf-media-preview__media--video"
             onLoadedMetadata={handleVideoMetadata}
             onPlay={() => setVideoActivated(true)}
+            onError={() => onMediaError?.()}
           />
           {!showNativeControls && (
             <button

@@ -77,6 +77,9 @@ function sanitizeImportedMedia(data: Record<string, unknown>, workspaceId?: stri
       data.mediaUrl = effectiveSha256
         ? projectFileMediaUrl(workspaceId, rel, effectiveSha256)
         : preservedUrl!;
+      if (typeof data.previewUrl === 'string') {
+        data.previewUrl = data.mediaUrl;
+      }
     } else if (isBlobUrl(data.mediaUrl) || isLocalFileUrl(data.mediaUrl)) {
       delete data.mediaUrl;
     }

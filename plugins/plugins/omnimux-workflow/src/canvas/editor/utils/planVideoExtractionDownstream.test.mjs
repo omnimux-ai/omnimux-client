@@ -318,3 +318,53 @@ test('planVideoExtractionDownstream: 单张图片且无音频时不包 GroupNode
   assert.deepEqual(secondPlan.removeEdgeIds, ['edge_node_text_1_single_1']);
   assert.equal(secondPlan.addNodes.length, 3);
 });
+
+test('planVideoExtractionDownstream: 持久化字段写入并清空旧 realPath 与离线标记', () => {
+  const sha = 'a'.repeat(64);
+  const plan = planVideoExtractionDownstream({
+    textNodeId: 'node_text_1',
+    textPosition,
+    textNodeWidth: textWidth,
+    videoResult: {
+      ...videoResult,
+      mediaUrl: `/omnimux-workflow/api/workspaces/ws_1/file?rel=assets%2Fimported%2Fv.mp4&rev=sha256%3A${sha}`,
+      previewUrl: `/omnimux-workflow/api/workspaces/ws_1/file?rel=assets%2Fimported%2Fv.mp4&rev=sha256%3A${sha}`,
+      relativePath: 'assets/imported/v.mp4',
+      relPath: 'assets/imported/v.mp4',
+      sha256: sha,
+      assetId: 'ast_vid_1',
+      sizeBytes: 1234,
+      mimeType: 'video/mp4',
+    },
+    currentNodes: [
+      { id: 'node_text_1', type: 'material', position: textPosition, data: { materialType: 'text' } },
+      {
+        id: 'node_video_existing',
+        type: 'material',
+        position: { x: 570, y: 200 },
+        data: {
+          materialType: 'video',
+          origin: VIDEO_EXTRACTION_ORIGIN,
+          sourceTextNodeId: 'node_text_1',
+          realPath: '/old/missing.mp4',
+          isMissing: true,
+          isOffline: true,
+          status: 'offline',
+        },
+      },
+    ],
+    currentEdges: [],
+  });
+  assert.ok(plan);
+  const patch = plan.nodePatches[0].data;
+  assert.equal(patch.relativePath, 'assets/imported/v.mp4');
+  assert.equal(patch.relPath, 'assets/imported/v.mp4');
+  assert.equal(patch.sha256, sha);
+  assert.equal(patch.assetId, 'ast_vid_1');
+  assert.equal(patch.sizeBytes, 1234);
+  assert.equal(patch.mimeType, 'video/mp4');
+  assert.equal(patch.realPath, undefined);
+  assert.equal(patch.isMissing, false);
+  assert.equal(patch.isOffline, undefined);
+  assert.equal(patch.mediaAssets[0].relativePath, 'assets/imported/v.mp4');
+});

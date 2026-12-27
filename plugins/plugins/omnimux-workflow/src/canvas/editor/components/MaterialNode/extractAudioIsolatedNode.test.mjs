@@ -64,7 +64,7 @@ test('MaterialNode 音频节点独立重试闭环契约：在音频节点内部�
   // handleRetryAudioExtract 自身能找到 sourceVideoNodeId 或 sourceVideoPath
   const retryIdx = nodeSrc.indexOf('const handleRetryAudioExtract = useCallback');
   assert.ok(retryIdx > 0);
-  const retryEnd = nodeSrc.indexOf('}, [id, label, nodeData, t, updateNodeData]', retryIdx);
+  const retryEnd = nodeSrc.indexOf('}, [applyCanvasInputMutation, id, label, nodeData, t, updateNodeData]', retryIdx);
   assert.ok(retryEnd > retryIdx);
   const retryCode = nodeSrc.slice(retryIdx, retryEnd);
 

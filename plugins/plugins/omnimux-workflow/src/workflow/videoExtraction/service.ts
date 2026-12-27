@@ -27,6 +27,8 @@ import {
   type VideoUrlLookup,
 } from './urlGuard.ts';
 
+import type { PersistProjectMediaFn } from '../ingest/persistProjectMedia.ts';
+
 export interface VideoExtractionServiceDeps {
   store: Pick<WorkspaceStore, 'get'>;
   mediaDir: string;
@@ -44,6 +46,8 @@ export interface VideoExtractionServiceDeps {
   maxAudioBytes?: number;
   /** Maximum allowed carousel images per extraction. */
   maxCarouselImages?: number;
+  /** Optional project-local persister; moves downloaded staging files into `<ProjectRoot>/assets/imported/`. */
+  persistProjectMedia?: PersistProjectMediaFn;
 }
 
 const MAX_FALLBACK_JSON_BYTES = 1024 * 1024;
@@ -996,7 +1000,40 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
       let lastImageError: unknown;
       for (const settled of settledImages) {
         if (settled.status === 'fulfilled') {
-          downloadedImages.push(settled.value);
+          let imageItem = settled.value;
+          if (deps.persistProjectMedia) {
+            const persisted = await deps.persistProjectMedia({
+              workspaceId,
+              sourcePath: imageItem.imagePath,
+              mode: 'move',
+              bucket: 'imported',
+              materialType: 'image',
+              filename: `${title || 'carousel'}_${imageItem.index + 1}`,
+              mimeType: imageItem.mimeType,
+              lineage: {
+                kind: 'video_extraction_carousel_image',
+                sourceUrl: targetUrl,
+                platform,
+                nodeId: input.nodeId,
+                index: imageItem.index,
+              },
+            });
+            if (persisted) {
+              imageItem = {
+                imagePath: persisted.destAbs,
+                mediaUrl: persisted.url,
+                previewUrl: persisted.url,
+                mimeType: persisted.mimeType,
+                relativePath: persisted.relativePath,
+                relPath: persisted.relPath,
+                sha256: persisted.sha256,
+                assetId: persisted.assetId,
+                sizeBytes: persisted.sizeBytes,
+                index: imageItem.index,
+              };
+            }
+          }
+          downloadedImages.push(imageItem);
         } else {
           lastImageError = settled.reason;
         }
@@ -1024,6 +1061,38 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
             title: audioTitle,
             duration: audioDuration,
           });
+          if (deps.persistProjectMedia) {
+            const persistedAudio = await deps.persistProjectMedia({
+              workspaceId,
+              sourcePath: downloadedAudio.audioPath,
+              mode: 'move',
+              bucket: 'imported',
+              materialType: 'audio',
+              filename: audioTitle || 'carousel_bgm',
+              mimeType: downloadedAudio.mimeType,
+              durationSec: downloadedAudio.duration,
+              lineage: {
+                kind: 'video_extraction_carousel_audio',
+                sourceUrl: targetUrl,
+                platform,
+                nodeId: input.nodeId,
+              },
+            });
+            if (persistedAudio) {
+              downloadedAudio = {
+                ...downloadedAudio,
+                audioPath: persistedAudio.destAbs,
+                mediaUrl: persistedAudio.url,
+                previewUrl: persistedAudio.url,
+                mimeType: persistedAudio.mimeType,
+                relativePath: persistedAudio.relativePath,
+                relPath: persistedAudio.relPath,
+                sha256: persistedAudio.sha256,
+                assetId: persistedAudio.assetId,
+                sizeBytes: persistedAudio.sizeBytes,
+              };
+            }
+          }
         } catch (err) {
           console.warn('[videoExtraction] Carousel audio download skipped:', err instanceof Error ? err.message : String(err));
         }
@@ -1035,6 +1104,9 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
         videoPath: '',
         mediaUrl: firstImage.mediaUrl,
         previewUrl: firstImage.previewUrl,
+        ...(firstImage.relativePath ? { relativePath: firstImage.relativePath, relPath: firstImage.relPath } : {}),
+        ...(firstImage.sha256 ? { sha256: firstImage.sha256 } : {}),
+        ...(firstImage.assetId ? { assetId: firstImage.assetId } : {}),
         title: title || (detected?.platformName ? `${detected.platformName} 图文` : '提取素材'),
         coverUrl: firstImage.mediaUrl,
         platform,
@@ -1046,7 +1118,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
     // 5. 无法提取出任何有效视频或图文素材时阻断
     if (!extractedVideoUrl) throw noMediaFound();
 
-    // 6. 下载视频至工作区媒体目录（全链路 SSRF、重定向与体积校验）
+    // 6. 下载视频至工作区媒体目录（全链路 SSRF、重定向与体积校验），并在项目绑定时移入项目目录
     const videosDir = join(deps.mediaDir, 'videos');
     const savedFilename = await downloadVideoToDisk(extractedVideoUrl, videosDir, {
       fetcher,
@@ -1058,13 +1130,104 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
     const targetVideoPath = join(videosDir, savedFilename);
     const relativeMediaUrl = `${WORKFLOW_ROUTE_PREFIX}/media/videos/${savedFilename}`;
     const safeCoverUrl = isSafeHttpUrlLexical(coverUrl) && !isHeicUrl(coverUrl) ? coverUrl.trim() : undefined;
+    const resolvedTitle = title || (detected?.platformName ? `${detected.platformName} 视频` : '提取素材');
+
+    if (deps.persistProjectMedia) {
+      let persistedVideo;
+      try {
+        persistedVideo = await deps.persistProjectMedia({
+          workspaceId,
+          sourcePath: targetVideoPath,
+          mode: 'move',
+          bucket: 'imported',
+          materialType: 'video',
+          filename: title || savedFilename,
+          durationSec: duration,
+          lineage: {
+            kind: 'video_extraction',
+            sourceUrl: targetUrl,
+            platform: directVideo ? undefined : platform,
+            nodeId: input.nodeId,
+          },
+        });
+      } catch (err) {
+        safeUnlink(targetVideoPath);
+        throw err;
+      }
+
+      if (persistedVideo) {
+        let localCoverUrl: string | undefined;
+        let coverRelativePath: string | undefined;
+        let coverSha256: string | undefined;
+        let coverAssetId: string | undefined;
+
+        if (safeCoverUrl) {
+          let coverTempPath = '';
+          try {
+            const imagesDir = join(deps.mediaDir, 'images');
+            const downloadedCover = await downloadImageToDisk(safeCoverUrl, imagesDir, 0, {
+              fetcher,
+              requestImpl: deps.requestImpl,
+              lookup: deps.lookup,
+              skipDns,
+              maxImageBytes,
+            });
+            coverTempPath = downloadedCover.imagePath;
+            const persistedCover = await deps.persistProjectMedia({
+              workspaceId,
+              sourcePath: downloadedCover.imagePath,
+              mode: 'move',
+              bucket: 'imported',
+              materialType: 'image',
+              filename: `${title || 'video'}_cover`,
+              mimeType: downloadedCover.mimeType,
+              lineage: {
+                kind: 'video_extraction_cover',
+                sourceUrl: targetUrl,
+                platform: directVideo ? undefined : platform,
+                nodeId: input.nodeId,
+              },
+            });
+            if (persistedCover) {
+              localCoverUrl = persistedCover.url;
+              coverRelativePath = persistedCover.relativePath;
+              coverSha256 = persistedCover.sha256;
+              coverAssetId = persistedCover.assetId;
+            }
+          } catch (err) {
+            if (coverTempPath) safeUnlink(coverTempPath);
+            console.debug?.('[videoExtraction] Cover localization skipped:', err instanceof Error ? err.message : String(err));
+          }
+        }
+
+        return {
+          mediaKind: 'video',
+          videoPath: persistedVideo.destAbs,
+          mediaUrl: persistedVideo.url,
+          previewUrl: persistedVideo.url,
+          relativePath: persistedVideo.relativePath,
+          relPath: persistedVideo.relPath,
+          sha256: persistedVideo.sha256,
+          assetId: persistedVideo.assetId,
+          sizeBytes: persistedVideo.sizeBytes,
+          mimeType: persistedVideo.mimeType,
+          title: resolvedTitle,
+          duration,
+          ...(localCoverUrl ? { coverUrl: localCoverUrl } : {}),
+          ...(coverRelativePath ? { coverRelativePath } : {}),
+          ...(coverSha256 ? { coverSha256 } : {}),
+          ...(coverAssetId ? { coverAssetId } : {}),
+          platform: directVideo ? undefined : platform,
+        };
+      }
+    }
 
     return {
       mediaKind: 'video',
       videoPath: targetVideoPath,
       mediaUrl: relativeMediaUrl,
       previewUrl: relativeMediaUrl,
-      title: title || (detected?.platformName ? `${detected.platformName} 视频` : '提取素材'),
+      title: resolvedTitle,
       duration,
       coverUrl: safeCoverUrl,
       platform: directVideo ? undefined : platform,

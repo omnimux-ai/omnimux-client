@@ -11,7 +11,7 @@ import type { GenerationStatus } from '../../../utils/nodeVisualMath';
 import GenerationStateContainer from '../../GenerationStateContainer';
 import MediaPreview, { type MediaAssetLike } from '../MediaPreview';
 import NodeEmptyState from '../NodeEmptyState';
-import { OfflineCardBody } from './OfflineCardBody';
+import { OfflineCardBody, type OfflineRecoveryAction } from './OfflineCardBody';
 import { readNodeExecutionProgress } from '../../intermediateFrame.ts';
 import { useT } from '../../../../i18n';
 
@@ -46,6 +46,9 @@ export interface MediaCardBodyProps {
   onReplaceAudio?: () => void;
   onImport?: () => void;
   onRelink: (materialType: MaterialType) => void;
+  onMediaError?: () => void;
+  offlineHint?: string;
+  offlineRecoveryAction?: OfflineRecoveryAction;
   videoRef?: React.RefObject<HTMLVideoElement | null>;
 }
 
@@ -78,6 +81,9 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = memo(({
   onReplaceAudio,
   onImport,
   onRelink,
+  onMediaError,
+  offlineHint,
+  offlineRecoveryAction,
   videoRef,
 }) => {
   const t = useT();
@@ -88,7 +94,14 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = memo(({
     (typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : undefined);
 
   if (isOffline) {
-    return <OfflineCardBody materialType={materialType} onRelink={onRelink} />;
+    return (
+      <OfflineCardBody
+        materialType={materialType}
+        hint={offlineHint}
+        recoveryAction={offlineRecoveryAction}
+        onRelink={onRelink}
+      />
+    );
   }
 
   if (materialType === 'document') {
@@ -150,6 +163,7 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = memo(({
             onDurationChange={onDurationChange}
             onSaveAudio={audioWorkspaceId ? onSaveAudio : undefined}
             onReplaceAudio={onReplaceAudio}
+            onMediaError={onMediaError}
             isGenerating={isGenerating}
             intermediateFrameUrl={liveProgress.previewUrl}
             progress={liveProgress.progress}

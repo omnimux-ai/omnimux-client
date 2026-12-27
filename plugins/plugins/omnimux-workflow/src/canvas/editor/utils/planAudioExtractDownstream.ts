@@ -37,6 +37,12 @@ export interface AudioExtractOutputData {
   audioPath?: string;
   mediaUrl?: string;
   previewUrl?: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
+  sizeBytes?: number;
+  mimeType?: string;
   duration?: number;
   format?: 'mp3' | 'm4a';
   title?: string;
@@ -302,6 +308,7 @@ export function planAudioExtractSettlement(
   }
 
   const res = input.extractResult;
+  const rel = res.relativePath || res.relPath;
   return {
     targetNodeId: input.targetNodeId,
     nodePatches: [
@@ -317,9 +324,40 @@ export function planAudioExtractSettlement(
           executionStatus: 'completed',
           executionError: undefined,
           audioExtractActive: undefined,
-          realPath: res.audioPath,
+          isMissing: false,
+          fileMissing: undefined,
+          isOffline: undefined,
+          probeStatus: undefined,
+          ...(rel
+            ? {
+                realPath: undefined,
+                real_path: undefined,
+                relativePath: rel,
+                relPath: rel,
+                ...(res.sha256 ? { sha256: res.sha256 } : { sha256: undefined }),
+                ...(res.assetId ? { assetId: res.assetId } : { assetId: undefined }),
+                ...(res.sizeBytes !== undefined ? { sizeBytes: res.sizeBytes } : {}),
+                ...(res.mimeType ? { mimeType: res.mimeType } : {}),
+              }
+            : { realPath: res.audioPath }),
           mediaUrl: res.mediaUrl,
-          previewUrl: res.previewUrl,
+          previewUrl: res.previewUrl || res.mediaUrl,
+          ...(res.mediaUrl
+            ? {
+                mediaAssets: [
+                  {
+                    type: 'audio',
+                    url: res.mediaUrl,
+                    ...(rel ? { relativePath: rel, relPath: rel } : { path: res.audioPath }),
+                    ...(res.sha256 ? { sha256: res.sha256 } : {}),
+                    ...(res.assetId ? { assetId: res.assetId } : {}),
+                    ...(res.mimeType ? { mimeType: res.mimeType } : {}),
+                    ...(res.sizeBytes !== undefined ? { sizeBytes: res.sizeBytes } : {}),
+                    ...(typeof res.duration === 'number' ? { durationSec: res.duration } : {}),
+                  },
+                ],
+              }
+            : {}),
           duration: res.duration,
           format: res.format,
         },

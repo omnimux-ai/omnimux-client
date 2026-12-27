@@ -23,6 +23,8 @@ export const HTableAttachmentSchema = z.object({
   mimeType: z.string().optional(),
   size: z.number().optional(),
   path: z.string().optional(),
+  relativePath: z.string().optional(),
+  sha256: z.string().optional(),
   url: z.string().optional(),
 });
 export type HTableAttachment = z.infer<typeof HTableAttachmentSchema>;

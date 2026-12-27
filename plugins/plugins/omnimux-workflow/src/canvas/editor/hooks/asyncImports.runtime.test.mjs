@@ -56,6 +56,8 @@ const bundle = await build({
       : `export const pickLocalFiles = options => window.fixture.pick(options);
         export const probeLocalFiles = (paths, contentMime) => window.fixture.probe(paths, contentMime);
         export const getWorkspaceAssets = (...args) => window.fixture.get(...args);
+        export const ingestWorkspaceAssets = (id, payload) => window.fixture.ingest(id, payload);
+        export const importMediaBytes = (id, file, opts) => window.fixture.uploadMedia(id, file, opts);
         export const indexWorkspaceAssets = (...args) => window.fixture.mutate('index', ...args);
         export const instantiateWorkspaceAssets = (...args) => window.fixture.mutate('instantiate', ...args);
         export const mkdirWorkspaceAsset = (...args) => window.fixture.mutate('mkdir', ...args);
@@ -92,6 +94,42 @@ function setup(t) {
     probe: () => { throw new Error('Unexpected local file probe in the async import fixture'); },
     libraryPick: () => { const pending = deferred(); picks.push(pending); return pending.promise; },
     get: (id, signal) => { reads.push({ id, signal }); return Promise.resolve(assetsResponse(1, id)); },
+    ingest: (id, payload) => {
+      const items = (payload.paths ?? []).map((p, idx) => {
+        const name = String(p).split(/[/\\]/).pop() || `asset-${idx}.png`;
+        const isAudio = /\.(mp3|wav|m4a|flac|aac|ogg|opus)$/i.test(name);
+        const isVideo = /\.(mp4|mov|webm|mkv|avi)$/i.test(name);
+        return {
+          id: `ing_${idx}_${name}`,
+          name,
+          type: isAudio ? 'audio' : isVideo ? 'video' : 'image',
+          relative_path: `assets/imported/${name}`,
+          parentId: null,
+          size: 42,
+          mimeType: isAudio ? (name.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav') : isVideo ? 'video/mp4' : 'image/png',
+          updatedAt: 1,
+        };
+      });
+      return Promise.resolve({ ok: true, status: 200, body: { assets: { schemaVersion: 1, rev: 2, folders: [], items }, ingested: items } });
+    },
+    uploadMedia: (_id, file, opts) => {
+      const name = file.name || 'upload.bin';
+      const isAudio = opts?.materialType === 'audio' || /\.(mp3|wav|m4a|flac|aac|ogg|opus)$/i.test(name);
+      const isVideo = opts?.materialType === 'video' || /\.(mp4|mov|webm|mkv|avi)$/i.test(name);
+      return Promise.resolve({
+        rev: 2,
+        item: {
+          id: `up_${name}`,
+          name,
+          type: isAudio ? 'audio' : isVideo ? 'video' : 'image',
+          relative_path: `assets/imported/${name}`,
+          parentId: null,
+          size: file.size || 42,
+          mimeType: isAudio ? 'audio/flac' : isVideo ? 'video/mp4' : 'image/png',
+          updatedAt: 1,
+        },
+      });
+    },
     mutate: (method, id, payload) => { const pending = deferred(); mutations.push({ method, id, payload, ...pending }); return pending.promise; },
   };
   win.eval(bundle.outputFiles[0].text);
@@ -120,13 +158,14 @@ for (const method of ['fillImportNode', 'importLocalFiles', 'relinkLocalFile']) 
   });
 }
 
-test('native fill uses current gateway and native path; cancellation and network error stay distinct', async t => {
+test('native fill uses current gateway and copies picked path into project; cancellation and network error stay distinct', async t => {
   const f = setup(t); await f.hooks('B');
   let pending = f.win.currentPicker.fillImportNode();
   await f.flush(() => f.picks[0].resolve(picked('/B.png')));
   assert.equal(await pending, true); assert.equal(f.writes.length, 1);
   assert.equal(f.writes[0].nodePatches[0].nodeId, 'target');
-  assert.equal(f.writes[0].nodePatches[0].data.realPath, '/B.png');
+  assert.equal(f.writes[0].nodePatches[0].data.realPath, undefined);
+  assert.equal(f.writes[0].nodePatches[0].data.relativePath, 'assets/imported/B.png');
   f.toasts.length = 0;
   pending = f.win.currentPicker.fillImportNode();
   await f.flush(() => f.picks[1].resolve(picked(null)));
@@ -177,7 +216,8 @@ test('node import and replacement write only one file to the existing node', asy
     assert.equal(write.nodePatches.length, 1);
     const patch = write.nodePatches[0];
     assert.equal(patch.nodeId, 'target');
-    assert.equal(patch.data.realPath, path);
+    assert.equal(patch.data.realPath, undefined);
+    assert.equal(patch.data.relativePath, `assets/imported/${path.slice(1)}`);
     assert.equal(patch.data.materialType, 'image');
     assert.equal(patch.data.nodeKind, 'import');
     Object.assign(f.win.fixture.state.nodes[0].data, patch.data);
@@ -252,7 +292,7 @@ test('reconnecting a missing JSON resource reads the replacement and clears the 
   assert.equal(f.win.documentFixture.data.documentError, undefined);
 });
 
-test('native canvas import keeps a Windows network path for the node and media URL', async t => {
+test('native canvas import copies a Windows network path into project assets', async t => {
   const f = setup(t);
   await f.hooks('A');
   const path = '\\\\nas.example\\项目 素材\\网络 图像.png';
@@ -260,9 +300,10 @@ test('native canvas import keeps a Windows network path for the node and media U
   await f.flush(() => f.picks[0].resolve(picked(path)));
   assert.equal(await pending, true);
   const imported = f.writes[0].nodePatches[0].data;
-  assert.equal(imported.realPath, path);
+  assert.equal(imported.realPath, undefined);
+  assert.equal(imported.relativePath, 'assets/imported/网络 图像.png');
   assert.equal(imported.originalName, '网络 图像.png');
-  assert.equal(new URL(imported.mediaUrl, 'http://localhost').searchParams.get('path'), path);
+  assert.equal(new URL(imported.mediaUrl, 'http://localhost').searchParams.get('rel'), 'assets/imported/网络 图像.png');
 });
 
 test('close and reopen retires pending native selection and retained canvas commit callback', async t => {
@@ -373,9 +414,9 @@ test('manual refresh ignores a late success or failure after A → B → A', asy
   assert.equal(await pending, false); assert.equal(f.toasts.length, 0);
 });
 
-test('local pane ignores selection after closing, while a new selection still adds native paths', async t => {
+test('local pane ignores selection after closing, while a new selection still ingests into project', async t => {
   const f = setup(t); const added = [];
-  const props = { files: [], onAddFiles: files => added.push(...files), onRemove() {} };
+  const props = { workspaceId: 'A', files: [], onAddFiles: files => { for (const file of files) added.push(file); }, onRemove() {} };
   await f.render(f.api.LocalUploadPane, { ...props, active: true });
   const openPicker = () => f.win.document.querySelector('.wf-picker-dropzone').click();
   await f.flush(openPicker);
@@ -386,14 +427,15 @@ test('local pane ignores selection after closing, while a new selection still ad
   assert.equal(f.toasts.length, 0);
   await f.flush(openPicker);
   await f.flush(() => f.picks[1].resolve(picked('/new.png')));
-  assert.equal(added[0].realPath, '/new.png');
+  assert.equal(added[0].relativePath, 'assets/imported/new.png');
 });
 
-test('named slot opens the desktop file input with its extensions and available count', async t => {
+test('named slot opens the desktop file input with its extensions and uploads selected file to project', async t => {
   const f = setup(t);
   f.win.__DSH_HOST_PATHS__ = { pathFor: () => '' };
   const namedSlot = { extensions: ['mp3', 'wav'], remaining: 1, readDuration: false, accepts: () => true };
-  const props = { files: [], active: true, onAddFiles() {}, onRemove() {} };
+  const added = [];
+  const props = { workspaceId: 'A', files: [], active: true, onAddFiles: files => { for (const file of files) added.push(file); }, onRemove() {} };
   await f.render(f.api.LocalUploadPane, { ...props, namedSlot });
   const input = f.win.document.querySelector('input[type="file"]');
   let opened = 0;
@@ -410,23 +452,18 @@ test('named slot opens the desktop file input with its extensions and available 
     input.dispatchEvent(new f.win.Event('change', { bubbles: true }));
   });
   assert.equal(f.picks.length, 0);
-  assert.equal(f.toasts[0].message, 'picker.needPath');
+  assert.equal(added[0]?.relativePath, 'assets/imported/track.mp3');
 });
 
-test('named slot uses the shared picker with its extensions, count and metadata probe', async t => {
+test('named slot uses the shared picker with its extensions, count and project ingest metadata', async t => {
   const f = setup(t);
-  const added = [], probed = [];
+  const added = [];
   f.win.dshDesktop = { filePicker: { version: 1, open() {} } };
   f.win.__DSH_HOST_PATHS__ = { pathFor: () => '' };
-  f.win.fixture.probe = async (paths, contentMime) => {
-    probed.push({ paths: Array.from(paths), contentMime });
-    return { ok: true, body: { items: paths.map(path => ({ path, exists: true,
-      mime: path.endsWith('/renamed.wav') ? 'audio/flac' : 'audio/mpeg', size: 42 })) } };
-  };
   const filter = { slot: 'reference_audios', materialType: 'audio', allowedMimes: ['audio/mpeg', 'audio/wav'] };
   const namedSlot = { filter, extensions: ['mp3', 'wav'], remaining: 1, readDuration: false, accepts: file => file.mime === 'audio/mpeg' };
   const props = {
-    files: [], active: true, onRemove() {},
+    workspaceId: 'A', files: [], active: true, onRemove() {},
     onAddFiles(files) {
       for (const file of files) added.push(file);
     },
@@ -441,15 +478,13 @@ test('named slot uses the shared picker with its extensions, count and metadata 
   assert.equal(f.picks[0].options.slotFilter, filter);
   assert.equal(f.picks[0].options.multiple, false);
   await f.flush(() => f.picks[0].resolve(picked('/音频 文件.mp3')));
-  assert.deepEqual(probed, [{ paths: ['/音频 文件.mp3'], contentMime: true }]);
-  assert.equal(added[0].realPath, '/音频 文件.mp3');
+  assert.equal(added[0].relativePath, 'assets/imported/音频 文件.mp3');
   assert.equal(added[0].size, 42);
   const renamed = new f.win.File(['fLaC'], 'renamed.wav', { type: 'audio/wav' });
   renamed.path = '/fixtures/renamed.wav';
   const drop = new f.win.Event('drop', { bubbles: true, cancelable: true });
   drop.dataTransfer = { files: [renamed] };
   await f.flush(() => f.win.document.querySelector('.wf-picker-dropzone').dispatchEvent(drop));
-  assert.deepEqual(probed.at(-1), { paths: ['/fixtures/renamed.wav'], contentMime: true });
   assert.equal(added.length, 1);
   assert.equal(f.toasts.length, 0);
   await f.render(f.api.LocalUploadPane, { ...props, namedSlot: { ...namedSlot, remaining: 2 } });
@@ -497,6 +532,9 @@ test('drawer native canvas import drops A response and inserts only B selection'
   assert.equal(inserted.length, 0); assert.equal(f.toasts.length, 0);
   await f.flush(choose);
   await f.flush(() => f.picks[1].resolve(picked('/B.png')));
-  assert.equal(inserted.length, 1); assert.equal(inserted[0].real_path, '/B.png');
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].real_path, undefined);
+  assert.equal(inserted[0].relative_path, 'assets/imported/B.png');
+  assert.equal(inserted[0].workspaceId, 'B');
   assert.equal(f.toasts.length, 0);
 });

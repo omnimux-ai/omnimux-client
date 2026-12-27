@@ -363,3 +363,20 @@ test('canvasRoutes wires handleMediaBytesRequest before readJsonBody', () => {
   assert.ok(src.indexOf('await dispatcher.handleMediaBytesRequest(req, res, peer)') > 0);
   assert.ok(src.indexOf('await dispatcher.handleMediaBytesRequest(req, res, peer)') < src.indexOf('body = await readJsonBody(req)'));
 });
+
+test('MEDIA_BYTES_SAVE_LIMITS is 500 MB / 300s and declaredLength drives disk space precheck', async (t) => {
+  assert.equal(MEDIA_BYTES_SAVE_LIMITS.bytes, 500 * 1024 * 1024);
+  assert.equal(MEDIA_BYTES_SAVE_LIMITS.timeoutMs, 300_000);
+  const { project } = makeFixture(t);
+  await assert.rejects(
+    ingestMediaBytes({
+      projectRoot: project,
+      source: Readable.from([PNG_BYTES]),
+      signal: signal(),
+      declaredLength: 200 * 1024 * 1024,
+      statfs: () => ({ bavail: 100, bsize: 1024 }),
+      register: () => {},
+    }),
+    { code: 'disk-space-insufficient' },
+  );
+});

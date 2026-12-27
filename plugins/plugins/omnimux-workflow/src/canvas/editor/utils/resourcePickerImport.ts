@@ -25,7 +25,6 @@ import {
   UPSTREAM_GAP_X,
   UPSTREAM_STACK_Y,
   type ImportFileDraft,
-  type LocalFileDraft,
   type ResourcePickerCommitPlan,
   type ResourcePickerRejection,
 } from './resourcePickerShared.ts';
@@ -53,6 +52,7 @@ function mediaPatch(file: ImportFileDraft): Record<string, unknown> {
         ...(sha256 ? { sha256 } : {}),
         assetId: file.assetId,
       }],
+      ...(file.documentText !== undefined ? { documentText: file.documentText } : {}),
     };
   }
   return {
@@ -158,7 +158,7 @@ export function planStandaloneImportNodes(input: {
 export function planImportNodeFill(input: {
   nodes: CanvasNode[];
   targetNodeId: string;
-  files: LocalFileDraft[];
+  files: ImportFileDraft[];
   edges?: Edge[];
 }): ResourcePickerCommitPlan {
   const rejected: ResourcePickerRejection[] = [];
