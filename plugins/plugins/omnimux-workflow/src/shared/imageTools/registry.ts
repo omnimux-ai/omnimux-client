@@ -25,6 +25,15 @@ export const IMAGE_TOOL_REGISTRY: readonly ImageToolMeta[] = Object.freeze([
     order: 60,
   },
   {
+    id: 'reverse_prompt',
+    labelKey: 'imgTool.reversePrompt.title',
+    titleKey: 'imgTool.reversePrompt.title',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    order: 80,
+  },
+  {
     id: 'replace',
     labelKey: 'pill.replace',
     titleKey: 'pill.replace',

@@ -306,6 +306,17 @@ export function deconstructVideo(
   );
 }
 
+/** 图片节点：反推提示词（经 Hub headlessSkill 多模态分析） */
+export function reversePromptImage(
+  workspaceId: string,
+  payload: import('../../workflow/imageReversePrompt/schema.ts').ReversePromptImageRequest,
+): Promise<ApiResult<import('../../workflow/imageReversePrompt/schema.ts').ReversePromptImageResponse>> {
+  return request<import('../../workflow/imageReversePrompt/schema.ts').ReversePromptImageResponse>(
+    WORKFLOW_API_ROUTES.reversePromptImage(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload },
+  );
+}
+
 /** 视频节点：生成视频逐镜头分镜表表格节点 (.htable，含分镜图附件) */
 export function storyboardVideo(
   workspaceId: string,
