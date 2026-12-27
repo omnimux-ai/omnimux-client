@@ -1,4 +1,4 @@
-const MACOS_OS_RE = /(?:^|[^a-z])(?:macos|mac|darwin)(?=\d|[^a-z]|$)|os\s*x/i
+const MACOS_OS_RE = /(?:^|[^a-z])(?:macos|mac|darwin|osx|os\s*x)(?=\d|[^a-z]|$)/i
 const WINDOWS_OS_RE = /(?:^|[^a-z])win(?:dows)?(?=\d|[^a-z]|$)/i
 const ANDROID_OS_RE = /(?:^|[^a-z])android(?=\d|[^a-z]|$)/i
 const IOS_OS_RE = /(?:^|[^a-z])(?:ios|iphone|ipad)(?=\d|[^a-z]|$)/i
