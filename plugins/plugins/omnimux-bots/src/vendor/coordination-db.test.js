@@ -17,6 +17,7 @@ import {
   CoordinationError,
   SCHEMA_VERSION,
   computeProgressSignature,
+  isSqliteBusyError,
   openCoordinationDb,
   secretWaitTargetOf,
 } from './coordination-db.js'
@@ -1029,4 +1030,89 @@ test('recordDirectDeliveryAttempt excludes notes from batch key backfill and sec
   db.reconcileOrphanWaits()
   assert.equal(db.getWork(expNew.workId).status, 'waiting')
   assert.deepEqual(db.listWaits({ kind: 'secret', status: 'open', targetId: 'secret:exp-reuse' }).map(wt => wt.waitId), ['wt_exp_new'])
+})
+
+test('PR #4578: isSqliteBusyError classification, bounded transaction busy retry, logger fallback, and wedged rollback invalidation', () => {
+  assert.equal(isSqliteBusyError({ code: 'SQLITE_BUSY' }), true)
+  assert.equal(isSqliteBusyError({ code: 'SQLITE_LOCKED' }), true)
+  assert.equal(isSqliteBusyError({ code: 'ERR_SQLITE_ERROR', errcode: 5 }), true)
+  assert.equal(isSqliteBusyError({ code: 'ERR_SQLITE_ERROR', errcode: 6 }), true)
+  assert.equal(isSqliteBusyError({ code: 'ERR_SQLITE_ERROR', message: 'database is locked' }), true)
+  assert.equal(isSqliteBusyError({ code: 'ELOCKLOST', cause: { code: 'SQLITE_BUSY' } }), false)
+  assert.equal(isSqliteBusyError(new Error('database is locked')), false)
+  assert.equal(isSqliteBusyError(new Error('database schema is corrupt')), false)
+  assert.equal(isSqliteBusyError(new Error('near syntax error')), false)
+
+  const dir = tempDir('omnimux-coord-busy-')
+  const warnings = []
+  const retries = []
+  let execInterceptor = null
+  class InterceptedDatabaseSync extends DatabaseSync {
+    exec(sql) {
+      if (execInterceptor) return execInterceptor(sql, nextSql => super.exec(nextSql))
+      return super.exec(sql)
+    }
+  }
+  const db = openCoordinationDb({
+    path: join(dir, 'coordination.sqlite'),
+    busyTimeoutMs: 5,
+    busyRetries: 3,
+    busyRetryBaseMs: 1,
+    busyRetryBudgetMs: 200,
+    logger: (...args) => warnings.push(args.join(' ')),
+    onBusyRetry: info => retries.push(info),
+    openDatabase: (p, opts) => (opts ? new InterceptedDatabaseSync(p, opts) : new InterceptedDatabaseSync(p)),
+  })
+  let busyHits = 0
+  execInterceptor = (sql, origExec) => {
+    if (sql === 'BEGIN IMMEDIATE' && busyHits < 2) {
+      busyHits += 1
+      throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' })
+    }
+    return origExec(sql)
+  }
+  const value = db.transaction(() => {
+    return db.createWork({ botId: 'busy-bot', kind: 'task' }).work.workId
+  })
+  assert.ok(value)
+  assert.equal(busyHits, 2)
+  assert.ok(retries.length >= 2)
+  assert.ok(warnings.length === 0 || warnings.some(line => /retrying|busy|SQLITE_BUSY/i.test(line)))
+
+  // Non-busy errors must not retry
+  let nonBusyHits = 0
+  execInterceptor = (sql, origExec) => {
+    if (sql === 'BEGIN IMMEDIATE') {
+      nonBusyHits += 1
+      throw new Error('corrupt disk image')
+    }
+    return origExec(sql)
+  }
+  assert.throws(() => db.transaction(() => 1), /corrupt disk image/)
+  assert.equal(nonBusyHits, 1)
+
+  // Budget exhaustion rethrows the busy error and logs via logger fallback
+  let exhaustedHits = 0
+  execInterceptor = (sql, origExec) => {
+    if (sql === 'BEGIN IMMEDIATE') {
+      exhaustedHits += 1
+      throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' })
+    }
+    return origExec(sql)
+  }
+  assert.throws(() => db.transaction(() => 1), /database is locked/)
+  assert.ok(exhaustedHits >= 1 && exhaustedHits <= 4)
+  assert.ok(warnings.some(line => /contention|busy|SQLITE_BUSY/i.test(line)))
+
+  // Wedged handle rollback failure closes and invalidates the handle
+  execInterceptor = (sql, origExec) => {
+    if (sql === 'ROLLBACK') {
+      throw new Error('rollback wedged')
+    }
+    return origExec(sql)
+  }
+  assert.throws(() => db.transaction(() => {
+    throw new Error('boom inside tx')
+  }), /boom inside tx/)
+  assert.equal(db.isClosed(), true)
 })

@@ -9,11 +9,19 @@ import { workspaceRegistryFixture } from '../../../tests/fixtures/workspaces.mjs
 import { fileURLToPath } from 'node:url'
 import { createLocalAgentAdapter } from './adapter.js'
 import { createContextRuntime } from '../context-runtime.js'
-import { AcpEngine, extractStdioBridgePath } from './acp.js'
+import { AcpEngine, extractStdioBridgePath, hasExplicitExternalServer, ownToolCall } from './acp.js'
 import { cleanEnv, codexConfigSkipsOpenAiAuth, findExecutable, probeEnv, probeSignIn, refreshSearchDirs, scanBuiltInEngines } from './discover.js'
 import { ClaudeEngine } from './claude.js'
 import { CodexEngine } from './codex.js'
-import { ENGINES, signInFor, signedInFor } from './engines.js'
+import {
+  ENGINES,
+  antigravitySignInCommand,
+  antigravityUnifiedLoginAvailable,
+  compareCliSemver,
+  parseCliSemver,
+  signInFor,
+  signedInFor,
+} from './engines.js'
 import { installLocalAgents } from './index.js'
 import { LoopbackMcp } from '../../vendor/local-agents/mcp.js'
 import { install as installParts } from '../parts.js'
@@ -1305,4 +1313,167 @@ test('local-agents hardening: catalog retry delays, cancel keepalive withholding
   adapter.recordApprovalDecision('s-1', 'c-2', 'allow')
   assert.equal(adapter.approvalEvidence('s-1', 'c-2'), 'allow')
   assert.equal(adapter.hasWarmSession('s-1'), false)
+})
+
+test('Batch 1 CLI compatibility: Antigravity unified Keychain/alias/fail-closed ownToolCall, CodeBuddy sessionPerProcess, Codex replay/reviewer/dead-peer, and scan version cache', async (t) => {
+  // 1. Engine catalog flags (#4428, #4482, #4652)
+  assert.equal(ENGINES['local-codebuddy'].cwdPerProcess, true)
+  assert.equal(ENGINES['local-codebuddy'].sessionPerProcess, true)
+  assert.equal(ENGINES['local-antigravity'].sessionPerProcess, true)
+  assert.equal(ENGINES['local-antigravity'].fingerprintedMcpAlias, true)
+  assert.equal(ENGINES['local-antigravity'].signIn, 'agy login')
+
+  // 2. Antigravity semver parsing, prerelease ordering, login command & credential chain (#4428)
+  assert.deepEqual(parseCliSemver('agy 1.5.30'), { major: 1, minor: 5, patch: 30, prerelease: [] })
+  assert.equal(compareCliSemver('1.5.30-rc.1', '1.5.30'), -1)
+  assert.equal(compareCliSemver('1.5.30+build.2', '1.5.30'), 0)
+  assert.equal(antigravityUnifiedLoginAvailable('1.5.29'), false)
+  assert.equal(antigravityUnifiedLoginAvailable('1.5.30-rc.1'), false)
+  assert.equal(antigravityUnifiedLoginAvailable('1.5.30'), true)
+  assert.equal(antigravityUnifiedLoginAvailable('agy 1.6.1'), true)
+  assert.equal(antigravitySignInCommand('1.5.29', 'agy login'), 'agy acp --login')
+  assert.equal(antigravitySignInCommand('1.5.30', 'agy acp --login'), 'agy login')
+  assert.equal(signInFor(ENGINES['local-antigravity'], '/usr/local/bin/agy', { version: '1.5.20' }), 'agy acp --login')
+  assert.equal(signInFor(ENGINES['local-antigravity'], '/usr/local/bin/agy', { version: '1.5.30' }), 'agy login')
+
+  const legacyCheck = signedInFor(ENGINES['local-antigravity'], '/usr/local/bin/agy', { version: '1.5.20' })
+  assert.equal(legacyCheck.entries.some(e => e.account === 'antigravity-unified'), false)
+  assert.equal(legacyCheck.entries.some(e => e.account === 'antigravity'), true)
+  const modernCheck = signedInFor(ENGINES['local-antigravity'], '/usr/local/bin/agy', { version: '1.5.30' })
+  assert.equal(modernCheck.entries[0].account, 'antigravity-unified')
+
+  // macKeychain.entries checks -s and -a and isolated mode skips global Keychain
+  const seenKeychainCalls = []
+  const kcOk = await probeSignIn('/usr/local/bin/agy', modernCheck, {
+    platform: 'darwin',
+    isolated: false,
+    runCommand: async (file, args) => {
+      seenKeychainCalls.push([file, ...args])
+      return { ok: args.includes('antigravity-unified'), code: 0, stdout: '', stderr: '' }
+    },
+  })
+  assert.equal(kcOk, true)
+  assert.deepEqual(seenKeychainCalls[0], ['/usr/bin/security', 'find-generic-password', '-s', 'gemini', '-a', 'antigravity-unified'])
+  const isolatedCalls = []
+  const isoHome = mkdtempSync(join(tmpdir(), 'omx-agy-iso-'))
+  t.after(() => rmSync(isoHome, { recursive: true, force: true }))
+  const kcIsolated = await probeSignIn('/usr/local/bin/agy', modernCheck, {
+    platform: 'darwin',
+    isolated: true,
+    home: isoHome,
+    runCommand: async (_file, args) => {
+      isolatedCalls.push(args)
+      return { ok: true, code: 0, stdout: '', stderr: '' }
+    },
+  })
+  assert.equal(kcIsolated, null)
+  assert.equal(isolatedCalls.length, 0)
+
+  // 3. Fail-closed fingerprinted MCP alias validation (#4652)
+  const boundAlias = 'omnimux_bots_a1b2c3d4e5f6'
+  const ownOpts = {
+    rejectLiteralServer: true,
+    expectedAliases: new Set([boundAlias]),
+    allowedTools: new Set(['omnimux_bot_list']),
+  }
+  assert.equal(ownToolCall({ name: `mcp__${boundAlias}__omnimux_bot_list`, kind: 'read' }, ownOpts), true)
+  assert.equal(ownToolCall({ name: 'mcp__omnimux_bots__omnimux_bot_list', kind: 'read' }, ownOpts), false)
+  assert.equal(ownToolCall({ name: 'mcp__omnimux_bots_deadbeef0000__omnimux_bot_list', kind: 'read' }, ownOpts), false)
+  assert.equal(ownToolCall({ name: `mcp__${boundAlias}__omnimux_bot_delete`, kind: 'read' }, ownOpts), false)
+  assert.equal(ownToolCall({ name: `mcp__${boundAlias}__omnimux_bot_list`, kind: 'execute' }, ownOpts), false)
+  assert.equal(hasExplicitExternalServer({ name: 'mcp__omnimux_bots__omnimux_bot_list', kind: 'read' }, ownOpts), true)
+  assert.equal(hasExplicitExternalServer({ name: 'mcp__omnimux_bots_deadbeef0000__omnimux_bot_list', kind: 'read' }, ownOpts), true)
+
+  // 4. AcpEngine sessionPerProcess spawns distinct workers and disposes on close (#4482)
+  const { workDir, binDir, homeDir, dshHome } = makeFakeWorkspace(t)
+  const acpBin = writeExecutableWrapper(binDir, 'codebuddy', 'fake-acp.mjs')
+  const cbEngine = new AcpEngine(ENGINES['local-codebuddy'], acpBin)
+  t.after(() => cbEngine.dispose())
+  const s1 = await cbEngine.open({ cwd: workDir })
+  const s2 = await cbEngine.open({ cwd: workDir })
+  assert.equal(cbEngine.dedicatedWorkers.size, 2)
+  await s1.close()
+  assert.equal(cbEngine.dedicatedWorkers.size, 1)
+  await s2.close()
+  assert.equal(cbEngine.dedicatedWorkers.size, 0)
+
+  // 5. CodexEngine: replay dedup, approvalsReviewer: 'user', and dead-peer steer/send/compact rejection (#4625, #4426, #4696)
+  const codexBin = writeExecutableWrapper(binDir, 'codex', 'fake-codex.mjs')
+  const sentParams = []
+  const cxEngine = new CodexEngine(ENGINES['local-codex-cli'], codexBin)
+  t.after(() => cxEngine.dispose())
+  const thread = await cxEngine.open({ cwd: workDir, mode: 'workspace-write' })
+  // Simulate replay of item/completed with same turnId + item.id
+  const texts = []
+  thread.turnId = 'turn-1'
+  cxEngine.onNotice('item/started', { threadId: thread.id, turnId: 'turn-1', item: { id: 'm1', type: 'agentMessage', text: 'partial' } })
+  cxEngine.onNotice('item/completed', { threadId: thread.id, turnId: 'turn-1', item: { id: 'm1', type: 'agentMessage', text: 'final' } })
+  cxEngine.onNotice('item/completed', { threadId: thread.id, turnId: 'turn-1', item: { id: 'm1', type: 'agentMessage', text: 'final' } })
+  const ev1 = await thread.queue.next()
+  texts.push(ev1.text)
+  assert.deepEqual(texts, ['final'])
+  assert.equal(thread.queue.items?.length ?? 0, 0)
+  // Verify approvalsReviewer: 'user' is passed on thread/start and thread/resume
+  const fakePeer = {
+    request: async (method, params) => {
+      sentParams.push({ method, params })
+      if (method === 'thread/start' || method === 'thread/resume') return { thread: { id: 'th-review' } }
+      return {}
+    },
+    notify: () => {},
+    close: () => {},
+  }
+  const mockCx = new CodexEngine(ENGINES['local-codex-cli'], '/bin/true')
+  mockCx.ensurePeer = async () => { mockCx.peer = fakePeer; return fakePeer }
+  const tStart = await mockCx.open({ cwd: workDir, mode: 'workspace-write' })
+  await mockCx.open({ cwd: workDir, mode: 'workspace-write', resumeId: 'th-prev' })
+  assert.equal(sentParams.find(c => c.method === 'thread/start')?.params?.approvalsReviewer, 'user')
+  assert.equal(sentParams.find(c => c.method === 'thread/resume')?.params?.approvalsReviewer, 'user')
+  tStart.turnId = 'live-turn'
+  assert.equal(tStart.canSteer(), true)
+  tStart.close()
+  assert.equal(tStart.canSteer(), false)
+  assert.equal(mockCx.isThreadDetached(tStart), true)
+  await assert.rejects(() => tStart.steer([{ type: 'text', text: 'late' }]), { code: 'LOCAL_AGENT_EXIT' })
+  await assert.rejects(() => tStart.send([{ type: 'text', text: 'late' }]), { code: 'LOCAL_AGENT_EXIT' })
+  await assert.rejects(() => tStart.compact(), { code: 'LOCAL_AGENT_EXIT' })
+
+  // 6. scan({ probe: true }) preserves confirmed version on transient failure & invalidates on binary change (#4693)
+  const agyPath = join(binDir, 'agy')
+  writeFileSync(agyPath, '#!/bin/sh\necho "agy 1.5.35"\n', { mode: 0o755 })
+  const realAgyPath = realpathSync(agyPath)
+  let agyFail = false
+  const localSvc = installLocalAgents({
+    ctx: new Context(),
+    home: dshHome,
+    state: structuredClone(INITIAL_STATE),
+    warn: () => {},
+  }, {
+    homeDir,
+    searchDirs: [binDir],
+    platform: 'darwin',
+    runCommand: async (file, args) => {
+      if ((file === agyPath || file === realAgyPath) && args.includes('--version')) {
+        return agyFail
+          ? { ok: false, code: 1, stdout: '', stderr: 'transient timeout' }
+          : { ok: true, code: 0, stdout: 'agy 1.5.35\n', stderr: '' }
+      }
+      return { ok: false, code: 1, stdout: '', stderr: '' }
+    },
+  })
+  t.after(() => localSvc.dispose())
+  const firstScan = await localSvc.scan({ probe: true })
+  const agy1 = firstScan.builtIn.find(e => e.id === 'local-antigravity')
+  assert.equal(agy1.version?.short, '1.5.35')
+  assert.equal(agy1.signIn, 'agy login')
+  // Transient failure with unchanged binary preserves confirmed version
+  agyFail = true
+  const secondScan = await localSvc.scan({ probe: true })
+  const agy2 = secondScan.builtIn.find(e => e.id === 'local-antigravity')
+  assert.equal(agy2.version?.short, '1.5.35')
+  // Changing binary content/size invalidates stale cached version
+  writeFileSync(agyPath, '#!/bin/sh\n# upgraded binary payload\necho "agy 1.6.0"\n', { mode: 0o755 })
+  const thirdScan = await localSvc.scan({ probe: true })
+  const agy3 = thirdScan.builtIn.find(e => e.id === 'local-antigravity')
+  assert.equal(agy3.version, undefined)
 })

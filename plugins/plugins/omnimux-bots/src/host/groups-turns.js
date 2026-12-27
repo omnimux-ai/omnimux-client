@@ -147,9 +147,22 @@ export function createGroupTurns({
   const offTurnEvents = registerTurnListener()
   const offClaim = ctx.on?.('agent/inbox/claimed', ({ agent, message, turn } = {}) => {
     const waiter = sessionWaiters.get(agent?.id)
-    if (waiter && !waiter.recheck && (message?.source?.idempotencyKey === waiter.key || message?.source?.rpcId === waiter.key)) {
+    const src = message?.source
+    if (waiter && !waiter.recheck && (src?.idempotencyKey === waiter.key || src?.rpcId === waiter.key)) {
       waiter.claimedTurn = turn
       waiter.claimedId = message.id
+      if (
+        src?.form === 'relay'
+        && src?.role === 'room'
+        && src.silent !== true
+        && src.handoff !== true
+        && src.resume !== true
+        && src.resumed !== true
+        && src.retried !== true
+        && Number.isInteger(turn)
+      ) {
+        waiter.touchOnClaim?.()
+      }
     }
   })
   // A rejected or failed preceding turn can leave the driver idle with our
@@ -357,6 +370,7 @@ export function createGroupTurns({
     }
     if (!isCurrent()) return { status: 'stopped', text: '' }
 
+    let deliveryKey = recovery?.activeDeliveryKey ?? `room-turn-${roomId}-${botId}-${randomUUID()}`
     let workId = providedWorkId
     if (!workId && writableCoordDb()) {
       const created = coordDb().createWork({
@@ -370,12 +384,17 @@ export function createGroupTurns({
         sessionId: activeMemberSessionId,
         workspaceDir: room.workDir || undefined,
         title: `${room.name}: ${bot.name}`,
-        meta: { callId, askedBy, routeKind },
+        meta: {
+          callId,
+          askedBy,
+          routeKind,
+          exchangeId: deliveryKey,
+          ...(routeKind === 'invite' && !askedBy ? { callerExchangeId: deliveryKey } : {}),
+        },
       })
       workId = created.work.workId
     }
 
-    let deliveryKey = recovery?.activeDeliveryKey ?? `room-turn-${roomId}-${botId}-${randomUUID()}`
     const latestRoomSnap = findRoom(getState(), roomId) ?? room
     const { text: promptText, latestSeq } = recovery ? {} : buildMemberPrompt(latestRoomSnap, bot, {
       triggerText,
@@ -425,6 +444,7 @@ export function createGroupTurns({
       callId,
       askedBy,
       startedAt: Date.now(),
+      claimedAt: undefined,
       abortController,
       settled: false,
       mediaFallbackTried: false,
@@ -779,6 +799,7 @@ export function createGroupTurns({
     }
 
     const registerWaiter = (targetSessionId) => {
+      let claimTouched = false
       sessionWaiters.set(targetSessionId, {
         roomId,
         botId,
@@ -791,6 +812,15 @@ export function createGroupTurns({
         chunks: [],
         isMoving: () => wakePending,
         wake: recovery ? () => roomProbes(roomId, wake) : wake,
+        touchOnClaim() {
+          if (turnState.settled || claimTouched) return false
+          claimTouched = true
+          turnState.claimedAt = Date.now()
+          if (typeof jobDeadline === 'number' && jobLimits?.jobTimeoutMs) {
+            waitForJob(turnState.claimedAt + jobLimits.jobTimeoutMs)
+          }
+          return true
+        },
         hold: holdTurn,
         settle: finalizeTurn,
       })
@@ -811,6 +841,10 @@ export function createGroupTurns({
           mode: 'wait',
           source: {
             kind: BOTS_SOURCE_KIND,
+            form: 'relay',
+            role: 'room',
+            exchangeId: deliveryKey,
+            userOriginated: routeKind === 'invite' && !askedBy,
             botId,
             roomId,
             ...(callId ? { callId } : {}),

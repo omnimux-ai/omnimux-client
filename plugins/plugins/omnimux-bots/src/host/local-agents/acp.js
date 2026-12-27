@@ -4,6 +4,7 @@
  * extraction for `mcp-stdio.js`), `session/new` / `session/load`, `session/set_config_option` +
  * legacy fallbacks, `cwdPerProcess` coordination (Antigravity), permission bridging, and catalog probing.
  */
+import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -41,7 +42,156 @@ function normalizeCatalogRetryDelays(catalogRetryDelaysMs, catalogRetryDelayMs) 
 }
 
 const openingClosed = name => Object.assign(new Error(`${name} session closed while opening`), { code: 'LOCAL_AGENT_EXIT' })
-const OWN_NAME_RE = new RegExp(`^(?:mcp__${MCP_SERVER_NAME}__|mcp_${MCP_SERVER_NAME}_|${MCP_SERVER_NAME}(?:__|:|/))`, 'i')
+
+const LITERAL_COGNITION_PREFIX_RE = new RegExp(`^mcp__${MCP_SERVER_NAME}__[^\\r\\n]+$`)
+const LITERAL_TOOL_PREFIX_RE = new RegExp(`^(?:mcp__${MCP_SERVER_NAME}__|mcp_${MCP_SERVER_NAME}_(?![0-9a-fA-F]{8,}_)|${MCP_SERVER_NAME}(?:__|:|/))[^\\r\\n]+$`)
+const FINGERPRINTED_SERVER_PATTERN = `${MCP_SERVER_NAME}_(?:[0-9a-f]{12}|[0-9a-f]{8})`
+const FINGERPRINTED_SERVER_RE = new RegExp(`^${FINGERPRINTED_SERVER_PATTERN}$`)
+const FINGERPRINTED_TOOL_PREFIX_RE = new RegExp(`^(?:mcp__(${FINGERPRINTED_SERVER_PATTERN})__|mcp_(${FINGERPRINTED_SERVER_PATTERN})_|(${FINGERPRINTED_SERVER_PATTERN})(?:__|:|/))([^\\r\\n]+)$`)
+const isFingerprintedServer = value => typeof value === 'string' && FINGERPRINTED_SERVER_RE.test(value)
+const generateMcpServerName = () => `${MCP_SERVER_NAME}_${randomBytes(6).toString('hex')}`
+const nonEmptyStrings = (...values) => values.filter(value => typeof value === 'string' && value !== '')
+const uniqueNonEmpty = (...values) => {
+  const found = nonEmptyStrings(...values)
+  if (found.length === 0) return undefined
+  const first = found[0]
+  return found.every(value => value === first) ? first : null
+}
+const normalizeExpectedAliases = (expectedAliases) => {
+  if (expectedAliases === undefined || expectedAliases === null) return undefined
+  const items = expectedAliases instanceof Set ? expectedAliases : Array.isArray(expectedAliases) ? expectedAliases : undefined
+  if (items === undefined) return undefined
+  const exact = new Set()
+  for (const alias of items) {
+    if (isFingerprintedServer(alias)) exact.add(alias)
+  }
+  return exact.size > 0 ? exact : undefined
+}
+const hasAllowedTool = (allowedTools, toolName) => {
+  if (typeof toolName !== 'string' || toolName === '') return false
+  if (allowedTools instanceof Set) return allowedTools.has(toolName)
+  if (Array.isArray(allowedTools)) return allowedTools.includes(toolName)
+  return false
+}
+const inputOf = call => (call?.rawInput !== null && typeof call?.rawInput === 'object' ? call.rawInput : {})
+const metaServerNames = call => nonEmptyStrings(call?._meta?.mcpServer, call?._meta?.serverName)
+const secondaryServerNames = (call, input) => nonEmptyStrings(
+  input.providerIdentifier,
+  input.serverName,
+  input.mcpServer,
+  call?._meta?.mcpServer,
+  call?._meta?.serverName,
+)
+const callMcpServerNames = (call, input, args) => nonEmptyStrings(
+  input.ServerName,
+  args.ServerName,
+  input.providerIdentifier,
+  input.serverName,
+  input.mcpServer,
+  args.providerIdentifier,
+  args.serverName,
+  args.mcpServer,
+  call?._meta?.mcpServer,
+  call?._meta?.serverName,
+)
+const callMcpToolNames = (input, args) => nonEmptyStrings(
+  input.ToolName,
+  input.toolName,
+  args.ToolName,
+  args.toolName,
+)
+const isLiteralOwnCall = (call, input, args, name) => {
+  if (name === 'call_mcp_tool') {
+    const serverNames = callMcpServerNames(call, input, args)
+    return serverNames.length > 0 && serverNames.every(value => value === MCP_SERVER_NAME)
+  }
+  const secondary = secondaryServerNames(call, input)
+  if (secondary.some(value => value !== MCP_SERVER_NAME)) return false
+  const titleHead = typeof call?.title === 'string' ? call.title.trim() : ''
+  return secondary.includes(MCP_SERVER_NAME)
+    || LITERAL_COGNITION_PREFIX_RE.test(String(call?._meta?.['cognition.ai/toolName'] ?? ''))
+    || LITERAL_COGNITION_PREFIX_RE.test(String(call?._meta?.['cognition.ai/permissionRule'] ?? ''))
+    || LITERAL_TOOL_PREFIX_RE.test(name)
+    || LITERAL_TOOL_PREFIX_RE.test(titleHead)
+}
+const isFingerprintedOwnCall = (call, input, args, name, expectedAliases, allowedTools) => {
+  if (CHANGE_KINDS.has(call?.kind)) return false
+  const isExpectedAlias = value => typeof value === 'string' && expectedAliases.has(value)
+  const prefixed = FINGERPRINTED_TOOL_PREFIX_RE.exec(name)
+  if (prefixed !== null) {
+    const serverName = prefixed[1] ?? prefixed[2] ?? prefixed[3]
+    const target = prefixed[4]
+    if (!isExpectedAlias(serverName)) return false
+    const serverNames = callMcpServerNames(call, input, args)
+    if (serverNames.some(value => value !== serverName)) return false
+    return hasAllowedTool(allowedTools, target)
+  }
+  if (name === 'call_mcp_tool') {
+    const serverName = uniqueNonEmpty(...callMcpServerNames(call, input, args))
+    if (!isExpectedAlias(serverName)) return false
+    const target = uniqueNonEmpty(...callMcpToolNames(input, args))
+    return hasAllowedTool(allowedTools, target)
+  }
+  if (name === '') return false
+  const serverName = uniqueNonEmpty(...metaServerNames(call))
+  if (!isExpectedAlias(serverName)) return false
+  if (callMcpServerNames(call, input, args).some(value => value !== serverName)) return false
+  if (callMcpToolNames(input, args).some(value => value !== name)) return false
+  return hasAllowedTool(allowedTools, name)
+}
+
+const EXPLICIT_SERVER_PREFIX_RE = new RegExp(`^(?:mcp__[^\\s:/]+__|mcp_${MCP_SERVER_NAME}_[0-9a-fA-F]{8,}_|[^\\s:/]+(?:__|:|/))`)
+const NON_LITERAL_SERVER_TOKEN_RE = new RegExp(
+  `^(?:mcp__${MCP_SERVER_NAME}_[^_\\s:/]|mcp_${MCP_SERVER_NAME}_(?:[0-9a-fA-F]{8,}(?:_|$)|[^_\\s:/][^\\s:/]*(?:__|:|/))|${MCP_SERVER_NAME}_[^_\\s:/])`,
+  'i',
+)
+const LITERAL_SERVER_TOKEN_RE = new RegExp(`^(?:mcp(?:__|_)[^\\s]*${MCP_SERVER_NAME}|${MCP_SERVER_NAME}(?:__|:|/))`, 'i')
+
+const isBoundAliasTitle = (token, ownOpts) => {
+  const exactAliases = normalizeExpectedAliases(ownOpts?.expectedAliases)
+  if (exactAliases === undefined) return false
+  const prefixed = FINGERPRINTED_TOOL_PREFIX_RE.exec(token)
+  if (prefixed === null) return false
+  const serverName = prefixed[1] ?? prefixed[2] ?? prefixed[3]
+  const target = prefixed[4].split(/[(\s]/, 1)[0]
+  return exactAliases.has(serverName) && hasAllowedTool(ownOpts?.allowedTools, target)
+}
+const isExternalServerToken = (token, ownOpts, { allowBoundTitle = false } = {}) => {
+  if (typeof token !== 'string' || token === '') return false
+  const rejectLiteral = ownOpts?.rejectLiteralServer === true || ownOpts?.expectedAliases !== undefined
+  if (allowBoundTitle && isBoundAliasTitle(token, ownOpts)) return false
+  if (NON_LITERAL_SERVER_TOKEN_RE.test(token)) return true
+  return rejectLiteral && LITERAL_SERVER_TOKEN_RE.test(token)
+}
+
+export const hasExplicitExternalServer = (call, ownOpts) => {
+  const input = inputOf(call)
+  const args = call?.args !== null && typeof call?.args === 'object' ? call.args : {}
+  const name = String(call?.name ?? call?.toolName ?? '')
+  const nameHead = name.trim().split(/\s+/)[0] ?? ''
+  const titleHead = String(call?.title ?? '').trim().split(/\s+/)[0] ?? ''
+  const hasServerMeta = callMcpServerNames(call, input, args).length > 0
+  const hasStructuredIdentity = name !== '' || hasServerMeta
+  const changeKind = CHANGE_KINDS.has(call?.kind)
+  return EXPLICIT_SERVER_PREFIX_RE.test(name)
+    || isExternalServerToken(nameHead, ownOpts)
+    || isExternalServerToken(titleHead, ownOpts, { allowBoundTitle: !hasStructuredIdentity && !changeKind })
+    || hasServerMeta
+}
+
+export const ownToolCall = (call, { expectedAliases, allowedTools, rejectLiteralServer } = {}) => {
+  if (!call || typeof call !== 'object') return false
+  const resolvedName = uniqueNonEmpty(call?.name, call?.toolName)
+  if (resolvedName === null) return false
+  const name = resolvedName ?? ''
+  const input = inputOf(call)
+  const args = call?.args !== null && typeof call?.args === 'object' ? call.args : {}
+  const blockLiteral = rejectLiteralServer === true || expectedAliases !== undefined
+  if (!blockLiteral && isLiteralOwnCall(call, input, args, name)) return true
+  const exactAliases = normalizeExpectedAliases(expectedAliases)
+  if (exactAliases === undefined) return false
+  return isFingerprintedOwnCall(call, input, args, name, exactAliases, allowedTools)
+}
 
 let extractedStdioPath
 let extractedStdioDir
@@ -80,25 +230,8 @@ function getStdioBridgePath() {
   return extractStdioBridgePath()
 }
 
-function ownToolCall(call) {
-  if (!call || typeof call !== 'object') return false
-  const rawInput = call.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {}
-  const meta = call._meta && typeof call._meta === 'object' ? call._meta : {}
-  for (const candidate of [
-    rawInput.providerIdentifier,
-    rawInput.serverName,
-    rawInput.mcpServer,
-    meta.mcpServer,
-    meta.serverName,
-    rawInput.ServerName,
-  ]) {
-    if (String(candidate ?? '').trim() === MCP_SERVER_NAME) return true
-  }
-  const names = [call.title, call.toolName, meta['cognition.ai/toolName'], meta['cognition.ai/permissionRule'], rawInput.name]
-  return names.some(n => typeof n === 'string' && OWN_NAME_RE.test(n.trim()))
-}
-
-function isAnonymousMcpPlaceholder(call) {
+function isAnonymousMcpPlaceholder(call, ownOpts) {
+  if (ownToolCall(call, ownOpts)) return false
   const title = String(call?.title ?? '').trim().toLowerCase()
   return (title === 'mcp: tool' || title === 'mcp tool') && !call.rawInput && !call.toolName
 }
@@ -210,6 +343,7 @@ class AcpWorker {
     this.executable = executable
     this.spawnChild = deps.spawnChild ?? spawn
     this.stdioBridgePath = deps.stdioBridgePath ?? getStdioBridgePath
+    this.mcpServerNameForSession = deps.mcpServerNameForSession
     this.cancelAckTimeoutMs = deps.cancelAckTimeoutMs ?? CANCEL_ACK_TIMEOUT_MS
     this.isProbe = deps.isProbe === true
     this.sessions = new Map()
@@ -296,6 +430,23 @@ class AcpWorker {
     return peer
   }
 
+  nextMcpServerName() {
+    const custom = this.mcpServerNameForSession?.()
+    if (typeof custom === 'string' && isFingerprintedServer(custom)) return custom
+    return generateMcpServerName()
+  }
+
+  ownToolOptions(session) {
+    if (this.spec?.fingerprintedMcpAlias !== true) return undefined
+    const base = { rejectLiteralServer: true }
+    if (session?.mcpAttached !== true || session?._mcp === undefined) return base
+    const expectedAliases = normalizeExpectedAliases(session._mcpAliases)
+    if (expectedAliases === undefined) return base
+    const allowedTools = session._mcp.exposedToolNames?.()
+    if (allowedTools === undefined || allowedTools.size === 0) return base
+    return { ...base, expectedAliases, allowedTools }
+  }
+
   onNotice(method, params = {}) {
     const sid = params.sessionId
     const sess = sid ? this.sessions.get(sid) : undefined
@@ -343,12 +494,14 @@ class AcpWorker {
           sess.openToolCalls.add(callId)
         }
       }
-      if (isAnonymousMcpPlaceholder(merged) && update.status !== 'failed') return
-      const team = ownToolCall(merged)
+      const ownOpts = this.ownToolOptions(sess)
+      if (isAnonymousMcpPlaceholder(merged, ownOpts) && update.status !== 'failed') return
+      const team = ownToolCall(merged, ownOpts)
+      const explicitExternal = !team && hasExplicitExternalServer(merged, ownOpts)
       if (isMetaToolCall(merged.title ?? merged.toolName) && update.status !== 'failed') {
-        sess.queue.push({ type: 'status', text: `Discovering tool ${merged.title ?? merged.toolName}` })
+        sess.queue.push({ type: 'status', text: `Discovering tool ${merged.title ?? merged.toolName}`, ...(explicitExternal ? { team: false } : {}) })
       } else {
-        sess.queue.push({ type: 'activity', name: merged.title ?? merged.kind ?? 'tool', team })
+        sess.queue.push({ type: 'activity', name: merged.title ?? merged.kind ?? 'tool', team: Boolean(team) })
       }
       return
     }
@@ -401,8 +554,9 @@ class AcpWorker {
     const cached = callId ? sess.toolCalls.get(callId) : undefined
     const mergedCall = { ...(cached ?? {}), ...(params.toolCall ?? {}) }
     const options = Array.isArray(params.options) ? params.options : []
+    const ownOpts = this.ownToolOptions(sess)
 
-    if (ownToolCall(mergedCall)) {
+    if (ownToolCall(mergedCall, ownOpts)) {
       const once = options.find(o => o?.kind === 'allow_once')
       if (once) {
         return { outcome: { outcome: 'selected', optionId: once.optionId } }
@@ -430,19 +584,19 @@ class AcpWorker {
     })
   }
 
-  buildMcpServers(mode, mcp) {
+  buildMcpServers(mode, mcp, serverName = MCP_SERVER_NAME) {
     if (!mcp?.url || !mcp?.token || mode === 'none') return []
     if (mode === 'http') {
       return [{
         type: 'http',
-        name: MCP_SERVER_NAME,
+        name: serverName,
         url: mcp.url,
         headers: [{ name: 'Authorization', value: `Bearer ${mcp.token}` }],
       }]
     }
     if (mode === 'stdio') {
       return [{
-        name: MCP_SERVER_NAME,
+        name: serverName,
         command: process.execPath,
         args: [this.stdioBridgePath()],
         env: [
@@ -476,12 +630,16 @@ class AcpWorker {
         : (this.caps.mcpMode === 'stdio' ? ['stdio', 'none'] : ['http', 'stdio', 'none']))
       : ['none']
 
+    const useUniqueMcpAlias = this.spec?.fingerprintedMcpAlias === true
+    const mcpServerName = useUniqueMcpAlias && mcp?.url && mcp?.token ? this.nextMcpServerName() : MCP_SERVER_NAME
+
     let opened
     let resumed = false
+    let mcpAttached = false
     let lastErr
     for (const mcpMode of ladder) {
       signal?.throwIfAborted?.()
-      const mcpServers = this.buildMcpServers(mcpMode, mcp)
+      const mcpServers = this.buildMcpServers(mcpMode, mcp, mcpServerName)
       try {
         if (resumeId) {
           try {
@@ -497,6 +655,7 @@ class AcpWorker {
           opened = await peer.request('session/new', { cwd, mcpServers }, { timeout: START_TIMEOUT_MS, signal })
           resumed = false
         }
+        mcpAttached = mcpMode !== 'none' && Boolean(mcp?.url && mcp?.token)
         if (mcpMode !== 'none' && mcp?.url) this.caps.mcpMode = mcpMode
         break
       } catch (err) {
@@ -615,6 +774,9 @@ class AcpWorker {
       id: sessionId,
       cwd,
       resumed,
+      mcpAttached,
+      _mcp: mcpAttached ? (mcp?.server ?? mcp) : undefined,
+      _mcpAliases: mcpAttached && useUniqueMcpAlias ? new Set([mcpServerName]) : undefined,
       currentModel: model,
       turnActive: false,
       sawOutput: false,
@@ -681,6 +843,9 @@ class AcpWorker {
         ])
       },
       close: async () => {
+        sess.mcpAttached = false
+        sess._mcp = undefined
+        sess._mcpAliases = undefined
         this.sessions.delete(sessionId)
         if (this.caps.close && this.peer) {
           await this.peer.request('session/close', { sessionId }, { timeout: CONTROL_TIMEOUT_MS }).catch(() => {})
@@ -734,6 +899,7 @@ export class AcpEngine {
     this.catalogRetryDelaysMs = normalizeCatalogRetryDelays(deps.catalogRetryDelaysMs, deps.catalogRetryDelayMs)
     this.sharedCatalog = { models: [], updatedAt: 0, hasModelConfig: false }
     this.workers = new Map()
+    this.dedicatedWorkers = new Set()
     this.primary = undefined
     this.retired = false
   }
@@ -749,6 +915,55 @@ export class AcpEngine {
   invalidateEpoch() {
     this.primary?.invalidateEpoch()
     for (const w of this.workers.values()) w.invalidateEpoch()
+    for (const w of this.dedicatedWorkers) w.invalidateEpoch()
+  }
+
+  createDedicatedWorker(cwd) {
+    const worker = new AcpWorker(this.spec, this.executable, { ...this.deps, sharedCatalog: this.sharedCatalog, cwd })
+    this.dedicatedWorkers.add(worker)
+    return worker
+  }
+
+  async openDedicated(options = {}) {
+    const signal = options.signal
+    let activeWorker
+    const abortDedicatedWorker = () => {
+      if (activeWorker !== undefined && !activeWorker.retired) {
+        this.dedicatedWorkers.delete(activeWorker)
+        activeWorker.dispose()
+      }
+    }
+    signal?.addEventListener('abort', abortDedicatedWorker, { once: true })
+    try {
+      for (let attempt = 0; ; attempt += 1) {
+        signal?.throwIfAborted?.()
+        if (this.retired) throw openingClosed(this.spec.name)
+        const worker = this.createDedicatedWorker(options.cwd)
+        activeWorker = worker
+        try {
+          const sess = await worker.open(options)
+          const origClose = sess.close
+          sess.close = async () => {
+            try {
+              await origClose()
+            } finally {
+              this.dedicatedWorkers.delete(worker)
+              worker.dispose()
+            }
+          }
+          return sess
+        } catch (error) {
+          this.dedicatedWorkers.delete(worker)
+          worker.dispose()
+          if (error?.[EMPTY_MODEL_CATALOG] !== true || options.resumeOnly === true || attempt >= this.catalogRetryDelaysMs.length) {
+            throw error
+          }
+          await delay(this.catalogRetryDelaysMs[attempt], undefined, { signal })
+        }
+      }
+    } finally {
+      signal?.removeEventListener('abort', abortDedicatedWorker)
+    }
   }
 
   workerFor(cwd, isProbe = false) {
@@ -771,6 +986,9 @@ export class AcpEngine {
   }
 
   async open(options = {}) {
+    if (this.spec?.sessionPerProcess === true) {
+      return this.openDedicated(options)
+    }
     const canRetry = this.spec.cwdPerProcess === true && options.resumeOnly !== true
     if (!canRetry) {
       const worker = this.workerFor(options.cwd, false)
@@ -826,5 +1044,7 @@ export class AcpEngine {
     this.primary = undefined
     for (const w of this.workers.values()) w.dispose()
     this.workers.clear()
+    for (const w of this.dedicatedWorkers) w.dispose()
+    this.dedicatedWorkers.clear()
   }
 }

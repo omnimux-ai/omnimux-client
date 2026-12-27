@@ -75,9 +75,12 @@ export class CodexEngine {
     child.once('close', (code) => {
       const err = Object.assign(new Error(stderrBuf.trim() || `Codex exited (${code ?? 'signal'})`), { code: 'LOCAL_AGENT_EXIT' })
       for (const th of this.threads.values()) {
+        th.dead = true
+        th.peer = undefined
         if (th.turnId || th.pendingStart) {
           th.queue.push({ type: 'error', message: err.message, code: 'LOCAL_AGENT_EXIT' })
         }
+        th.turnId = undefined
         th.queue.push({ type: 'closed' })
       }
       this.threads.clear()
@@ -136,9 +139,16 @@ export class CodexEngine {
         return
       }
       if (kind === 'agentMessage' || kind === 'agent_message') {
-        if (method === 'item/completed' && typeof item.text === 'string' && item.text !== '') {
-          th.queue.push({ type: 'text', text: item.text })
+        if (method !== 'item/completed' || typeof item.text !== 'string' || item.text === '') return
+        const owner = turnId ?? th.turnId
+        if (owner !== undefined && typeof item.id === 'string' && item.id !== '') {
+          const key = JSON.stringify([owner, item.id])
+          const seen = th.completedMessages
+          if (seen.has(key)) return
+          seen.add(key)
+          if (seen.size > 256) seen.delete(seen.values().next().value)
         }
+        th.queue.push({ type: 'text', text: item.text })
         return
       }
       if (kind === 'reasoning') {
@@ -294,6 +304,7 @@ export class CodexEngine {
       : undefined
     const shared = {
       cwd,
+      approvalsReviewer: 'user',
       ...(model && model !== 'default' ? { model } : {}),
       sandbox,
       approvalPolicy,
@@ -328,6 +339,9 @@ export class CodexEngine {
       id,
       cwd,
       resumed,
+      peer,
+      dead: false,
+      completedMessages: new Set(),
       turnId: undefined,
       pendingStart: false,
       pendingStartAborted: false,
@@ -338,9 +352,15 @@ export class CodexEngine {
       lastTotal: undefined,
       queue,
       send: async (input, { effort, onBeforeSend } = {}) => {
+        if (this.isThreadDetached(th)) {
+          throw Object.assign(new Error(`${this.spec.name} session closed`), { code: 'LOCAL_AGENT_EXIT' })
+        }
         th.pendingStart = true
         th.pendingStartAborted = false
         try {
+          if (this.isThreadDetached(th)) {
+            throw Object.assign(new Error(`${this.spec.name} session closed`), { code: 'LOCAL_AGENT_EXIT' })
+          }
           onBeforeSend?.()
           const started = await peer.request('turn/start', {
             threadId: id,
@@ -360,10 +380,17 @@ export class CodexEngine {
           throw err
         }
       },
-      canSteer: () => th.turnId !== undefined,
+      canSteer: () => th.turnId !== undefined && !this.isThreadDetached(th) && this.peer !== undefined,
       steer: async (input) => {
+        if (this.peer === undefined || this.isThreadDetached(th)) {
+          throw Object.assign(new Error(`${this.spec.name} exited`), { code: 'LOCAL_AGENT_EXIT' })
+        }
         if (!th.turnId) throw new Error('Codex turn is not active')
-        return peer.request('turn/steer', { threadId: id, expectedTurnId: th.turnId, input }, { timeout: CONTROL_TIMEOUT_MS })
+        const activePeer = this.peer
+        if (activePeer === undefined || this.isThreadDetached(th)) {
+          throw Object.assign(new Error(`${this.spec.name} exited`), { code: 'LOCAL_AGENT_EXIT' })
+        }
+        return activePeer.request('turn/steer', { threadId: id, expectedTurnId: th.turnId, input }, { timeout: CONTROL_TIMEOUT_MS })
       },
       injectDeveloper: async (text) => {
         try {
@@ -378,6 +405,9 @@ export class CodexEngine {
         }
       },
       compact: async () => {
+        if (this.peer === undefined || this.isThreadDetached(th)) {
+          throw Object.assign(new Error(`${this.spec.name} exited`), { code: 'LOCAL_AGENT_EXIT' })
+        }
         await peer.request('thread/compact/start', { threadId: id }, { timeout: INIT_TIMEOUT_MS })
       },
       cancel: async () => {
@@ -398,6 +428,9 @@ export class CodexEngine {
         }
       },
       close: () => {
+        th.dead = true
+        th.turnId = undefined
+        th.peer = undefined
         th.pendingInterrupt = undefined
         th.compactionCancel = undefined
         this.threads.delete(id)
@@ -406,6 +439,13 @@ export class CodexEngine {
     }
     this.threads.set(id, th)
     return th
+  }
+
+  isThreadDetached(thread) {
+    return !thread
+      || thread.dead === true
+      || this.peer === undefined
+      || (thread.peer !== undefined && this.peer !== thread.peer)
   }
 
   hasPendingCancel(thread) {
@@ -440,6 +480,11 @@ export class CodexEngine {
   }
 
   dispose() {
+    for (const th of this.threads.values()) {
+      th.dead = true
+      th.turnId = undefined
+      th.peer = undefined
+    }
     if (this.child) {
       terminateChild(this.child)
       this.child = undefined

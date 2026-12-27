@@ -52,6 +52,7 @@
     "!src/host/ds-bot-sync-delivery.test.js",
     "!src/host/ds-bot-sync-groups.test.js",
     "!src/host/ds-bot-sync-parts-roster.test.js",
+    "!src/host/ds-bot-v0416-sync.test.js",
     "!src/host/extra-folders.test.js",
     "!src/host/folders.test.js",
     "!src/host/groups.test.js",

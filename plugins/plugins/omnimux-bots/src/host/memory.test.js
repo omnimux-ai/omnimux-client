@@ -7,7 +7,7 @@ import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import fc from 'fast-check'
 import { createBotLlmBridge } from '../../../omnimux/src/host/bot-llm-bridge.js'
 import { createBotRuntime } from './index.js'
-import { MEMORY_RECALL_SOURCE, OWN_MEMORY_SOURCE } from '../vendor/context-messages.js'
+import { MEMORY_RECALL_SOURCE, MEMORY_UPDATE_SOURCE, OWN_MEMORY_SOURCE } from '../vendor/context-messages.js'
 import { installReview } from './memory-review.js'
 import { installTidy } from './memory-tidy.js'
 import { install as installMemory } from './memory.js'
@@ -1190,4 +1190,110 @@ test('M4 memory review omits AGENTS.md on cross-provider fallback, tidy drops te
   )
   assert.ok(typeof reply === 'string')
   assert.ok(seenPrompts.some(p => p.prompt === 'Sanitized cross-provider prompt'))
+})
+
+test('PR #4525 dedup: MEMORY_UPDATE_SOURCE shownKeys suppress duplicate auto-recall in same epoch and re-recall on edit or epoch bump', async (t) => {
+  const h = createFakeMemoryRuntime(t)
+  const runtime = await createBotRuntime(h.ctx, { memoryReview: false, memoryTidy: false, memoryPruneSnapshots: false })
+  t.after(() => runtime.close())
+
+  const created = await runtime.run({
+    requestId: 'req-dedup-bot',
+    action: 'createBot',
+    name: 'Alpha',
+    main: true,
+    workspaceId: 'ws-1',
+    role: 'Lead',
+    instructions: 'Lead',
+  })
+  const agent = h.agentsMap.get(created.sessionId)
+  const history = []
+  agent.session.deriveMessages = () => history
+
+  // Seed own snapshot + baseline seen cursor on Turn 1
+  const turn1 = await h.emitPreStep(agent, [
+    { id: 'u-1', role: 'user', content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } },
+  ])
+  const ownSnap = turn1.messages.find(m => m.source?.kind === OWN_MEMORY_SOURCE)
+  assert.ok(ownSnap, 'own snapshot must be injected on turn 1')
+  history.push(ownSnap)
+
+  // Write a memory entry from the panel (external to this session) so delta update surfaces it
+  await runtime.memory.memoryAdd({
+    botId: created.botId,
+    scope: 'own',
+    text: 'Deployment freeze window is Friday evenings',
+  })
+
+  // Turn 2: delta update emits shownKeys + epoch; auto-recall must NOT duplicate the same entry
+  const turn2 = await h.emitPreStep(agent, [
+    { id: 'u-2', role: 'user', content: [{ type: 'text', text: 'What is the deployment freeze window?' }], source: { kind: 'user' } },
+  ])
+  const deltaMsg = turn2.messages.find(m => m.source?.kind === MEMORY_UPDATE_SOURCE)
+  assert.ok(deltaMsg, 'delta update message must be injected')
+  assert.equal(deltaMsg.source.epoch, 0)
+  assert.ok(Array.isArray(deltaMsg.source.shownKeys) && deltaMsg.source.shownKeys.length === 1)
+  assert.equal(
+    turn2.messages.some(m => m.source?.kind === MEMORY_RECALL_SOURCE && m.content[0].text.includes('Deployment freeze window')),
+    false,
+    'auto-recall must skip entry already shown in MEMORY_UPDATE_SOURCE in the same epoch',
+  )
+  history.push(deltaMsg)
+
+  // Editing the entry changes its content fingerprint -> auto-recall surfaces the updated entry
+  await runtime.memory.memoryEdit({
+    botId: created.botId,
+    scope: 'own',
+    text: 'Deployment freeze window is Friday evenings',
+    next: 'Deployment freeze window moved to Thursday nights',
+  })
+  // Reset history to contain only ownSnap + old deltaMsg (without advancing deltaMsg to Thursday)
+  const priorHistory = [ownSnap, deltaMsg]
+  agent.session.deriveMessages = () => priorHistory
+  const turn3 = await h.emitPreStep(agent, [
+    { id: 'u-3', role: 'user', content: [{ type: 'text', text: 'When is the deployment freeze window now?' }], source: { kind: 'user' } },
+  ])
+  const deltaEdit = turn3.messages.find(m => m.source?.kind === MEMORY_UPDATE_SOURCE)
+  assert.ok(deltaEdit, 'edited entry delta must be emitted')
+  assert.ok(Array.isArray(deltaEdit.source.shownKeys) && deltaEdit.source.shownKeys.length === 1)
+  assert.equal(
+    turn3.messages.some(m => m.source?.kind === MEMORY_RECALL_SOURCE && m.content[0].text.includes('Thursday nights')),
+    false,
+    'auto-recall must skip edited entry already shown in the same turn delta update',
+  )
+
+  // Verify auto-recall surfaces the entry when no delta update covers it, and legacy ' / ' suppresses it
+  const idMatch = deltaEdit.source.shownKeys[0].split('|')[1]
+  const legacyLine = `- (your memory / MEMORY.md) Deployment freeze window moved to Thursday nights [${idMatch}]`
+  assert.equal(legacyLine.includes('·'), false)
+  agent.session.deriveMessages = () => [ownSnap, {
+    role: 'user',
+    content: [{ type: 'text', text: legacyLine }],
+    source: { kind: MEMORY_RECALL_SOURCE, form: 'snapshot', epoch: 0, ids: [idMatch] },
+  }]
+  const turn4 = await h.emitPreStep(agent, [
+    { id: 'u-4', role: 'user', content: [{ type: 'text', text: 'deployment freeze window Thursday?' }], source: { kind: 'user' } },
+  ])
+  assert.equal(
+    turn4.messages.some(m => m.source?.kind === MEMORY_RECALL_SOURCE && m.content[0].text.includes('Thursday nights')),
+    false,
+    'legacy recall message with / separator must suppress matching entry',
+  )
+
+  // Bumping epoch makes the entry eligible for auto-recall again (with shownKeys from epoch 0)
+  runtime.contextRuntime.bumpEpoch(created.sessionId, 'compact')
+  agent.session.deriveMessages = () => [{
+    role: 'user',
+    content: [{ type: 'text', text: legacyLine }],
+    source: { kind: MEMORY_RECALL_SOURCE, form: 'snapshot', epoch: 0, ids: [idMatch], shownKeys: deltaEdit.source.shownKeys },
+  }]
+  const turn5 = await h.emitPreStep(agent, [
+    { id: 'u-5', role: 'user', content: [{ type: 'text', text: 'deployment freeze window Thursday?' }], source: { kind: 'user' } },
+  ])
+  const recalledAfterEpoch = turn5.messages.find(m => m.source?.kind === MEMORY_RECALL_SOURCE && m.content[0].text.includes('Thursday nights'))
+  // Note: ownSnap itself may be re-injected after epoch bump; check either recalled or ownSnap carries Thursday nights
+  assert.ok(
+    recalledAfterEpoch || turn5.messages.some(m => m.source?.kind === OWN_MEMORY_SOURCE && m.content[0].text.includes('Thursday nights')),
+    'epoch bump must allow re-surfacing entry from prior epoch',
+  )
 })
