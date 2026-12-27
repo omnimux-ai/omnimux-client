@@ -137,6 +137,7 @@ import {
 } from './nodeMediaOperations';
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
 import { VideoBreakdownModal } from '../VideoTools/VideoBreakdownModal';
+import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
 import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
 import { VideoReshootBar } from '../VideoTools/VideoReshootBar';
@@ -155,6 +156,7 @@ import { useVideoReversePromptAction } from '../../hooks/useVideoReversePromptAc
 import { useVideoBreakdownAction } from '../../hooks/useVideoBreakdownAction';
 import { useVideoReshootAction } from '../../hooks/useVideoReshootAction';
 import { useVideoSmartExtendAction } from '../../hooks/useVideoSmartExtendAction';
+import { useVideoElementReplaceAction } from '../../hooks/useVideoElementReplaceAction';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
 import { VIDEO_CROP_ORIGIN, type CropNormalizedRect } from '../../utils/planVideoCropDownstream.ts';
 import { VIDEO_REMOVE_SUBTITLE_ORIGIN } from '../../utils/planVideoCleanRegionDownstream.ts';
@@ -249,6 +251,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
   const [videoBreakdownOpen, setVideoBreakdownOpen] = useState(false);
+  const [videoElementReplaceOpen, setVideoElementReplaceOpen] = useState(false);
   const [videoPreviewOpen, setVideoPreviewOpen] = useState(false);
   const [activeVideoInlineTool, setActiveVideoInlineTool] = useState<ActiveVideoInlineTool>(null);
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
@@ -1731,6 +1734,19 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const handleOpenSmartExtend = useCallback(() => {
     setActiveVideoInlineTool((prev) => (prev?.kind === 'smart-extend' ? null : { kind: 'smart-extend' }));
   }, []);
+
+  const videoElementReplaceAction = useVideoElementReplaceAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    catalog: resolvedCatalog,
+    getLiveWorkspaceId,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
   const handleOpenRemoveSubtitle = useCallback((mode: SubtitleRemoveMode) => {
     const nextKind = mode === 'auto' ? 'subtitle-auto' : 'subtitle-box';
     if (activeVideoInlineTool?.kind === nextKind) {
@@ -1762,6 +1778,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onFrameBreakdown: () => setVideoBreakdownOpen(true),
     onClipReshoot: handleOpenClipReshoot,
     onSmartExtend: handleOpenSmartExtend,
+    onElementReplace: () => setVideoElementReplaceOpen(true),
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -3133,6 +3150,24 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             height={nodeData.dimensions?.height}
             onConfirm={(dims) => { void videoBreakdownAction.runBreakdown(dims); }}
             onClose={() => setVideoBreakdownOpen(false)}
+          />
+          <VideoElementReplaceModal
+            open={videoElementReplaceOpen}
+            durationSeconds={
+              typeof (nodeData as Record<string, unknown>).duration === 'number'
+                ? ((nodeData as Record<string, unknown>).duration as number)
+                : undefined
+            }
+            width={nodeData.dimensions?.width}
+            height={nodeData.dimensions?.height}
+            candidates={videoElementReplaceOpen ? videoElementReplaceAction.getCandidates() : []}
+            models={videoElementReplaceAction.models}
+            onConfirm={(payload) => {
+              if (videoElementReplaceAction.runElementReplace(payload)) {
+                setVideoElementReplaceOpen(false);
+              }
+            }}
+            onClose={() => setVideoElementReplaceOpen(false)}
           />
         </>
       )}

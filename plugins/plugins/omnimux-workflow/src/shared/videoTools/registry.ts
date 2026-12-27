@@ -162,6 +162,13 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
     category: 'creative',
     pinnable: true,
   },
+  {
+    id: 'element-replace',
+    labelKey: 'pill.elementReplace',
+    iconKey: 'ArrowLeftRight',
+    category: 'creative',
+    pinnable: true,
+  },
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(

@@ -1451,6 +1451,23 @@ const zh = {
   'videoSmartExtend.noWorkspace': '未找到当前工作区，无法创建续写节点',
   'videoSmartExtend.noVideo': '未找到可续写的源视频地址',
   'videoSmartExtend.createFailed': '创建续写节点失败，请重试',
+  'pill.elementReplace': '元素替换',
+  'videoElRep.modeLabel': '模式切换',
+  'videoElRep.tabReplace': '元素替换',
+  'videoElRep.tabMotion': '动作迁移',
+  'videoElRep.noModelShort': '无可用模型',
+  'videoElRep.pickRefs': '选择画布参考图',
+  'videoElRep.emptyCanvasImages': '当前画布暂无可选图片节点，请先导入或生成参考图',
+  'videoElRep.promptPlaceholder': '描述要替换的主体、产品或需迁移的动作细节',
+  'videoElRep.promptLabel': '替换或迁移描述',
+  'videoElRep.unavailableMotionModel': '当前模型目录暂无支持视频多参考动作迁移的可用模型，请先配置可用渠道',
+  'videoElRep.unavailableReplaceModel': '当前模型目录暂无支持带参考图视频编辑或多参考的可用模型，请先配置可用渠道',
+  'videoElRep.confirm': '创建生成节点',
+  'videoElRep.noWorkspace': '未找到当前工作区，无法创建节点',
+  'videoElRep.createFailed': '创建元素替换节点失败，请重试',
+  'videoElRep.motionSuffix': '动作迁移',
+  'videoElRep.replaceSuffix': '元素替换',
+  'videoElRep.needRefImage': '请至少选择一张有效的画布参考图',
 } as const;
 
 export type DictKey = keyof typeof zh;

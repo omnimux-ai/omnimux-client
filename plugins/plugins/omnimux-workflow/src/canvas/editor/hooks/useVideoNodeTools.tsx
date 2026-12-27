@@ -8,6 +8,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
   AudioLines,
   Clapperboard,
   Clock,
@@ -42,6 +43,7 @@ import {
 import type { VideoFrameCaptureMode } from '../utils/planVideoFrameCaptureDownstream.ts';
 
 export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
+  ArrowLeftRight,
   AudioLines,
   FileSpreadsheet,
   Film,
@@ -80,6 +82,7 @@ export interface UseVideoNodeToolsInput {
   onFrameBreakdown?: () => void;
   onClipReshoot?: () => void;
   onSmartExtend?: () => void;
+  onElementReplace?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -125,6 +128,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onFrameBreakdown,
     onClipReshoot,
     onSmartExtend,
+    onElementReplace,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -173,6 +177,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'smart-extend':
           onSmartExtend?.();
           break;
+        case 'element-replace':
+          onElementReplace?.();
+          break;
         default:
           break;
       }
@@ -191,6 +198,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onFrameBreakdown,
       onClipReshoot,
       onSmartExtend,
+      onElementReplace,
     ],
   );
 
