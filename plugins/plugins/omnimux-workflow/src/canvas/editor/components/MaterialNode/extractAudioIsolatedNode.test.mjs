@@ -25,49 +25,44 @@ function sliceActionBlock(src, key) {
 }
 
 test('MaterialNode 提取音频先建节点契约：调用 planAudioExtractProvisioning 且源视频节点绝不写 running/error', () => {
-  // 必须引入 planAudioExtractProvisioning 与 planAudioExtractSettlement
   assert.match(nodeSrc, /planAudioExtractProvisioning/);
   assert.match(nodeSrc, /planAudioExtractSettlement/);
 
-  // handleExtractAudio 内部在调用后端前先进行 provision
   const handleExtractAudioIdx = nodeSrc.indexOf('const handleExtractAudio = useCallback');
   assert.ok(handleExtractAudioIdx > 0);
-  const handleExtractAudioEnd = nodeSrc.indexOf('}, [applyCanvasInputMutation, id, isExtractingAudio', handleExtractAudioIdx);
+  const handleExtractAudioEnd = nodeSrc.indexOf('const handleDepthVideo = useCallback', handleExtractAudioIdx);
   assert.ok(handleExtractAudioEnd > handleExtractAudioIdx);
   const handleExtractAudioCode = nodeSrc.slice(handleExtractAudioIdx, handleExtractAudioEnd);
 
-  // 必须调用 planAudioExtractProvisioning
   assert.match(handleExtractAudioCode, /planAudioExtractProvisioning\(\{/);
-  // 必须使用 applyCanvasInputMutation 预先上屏
-  assert.match(handleExtractAudioCode, /applyCanvasInputMutation\(\{/);
-  // 绝不能对当前视频节点调用 updateNodeData({ executionStatus: ... })
+  assert.match(handleExtractAudioCode, /registerDerivedTask\(AUDIO_EXTRACT_ORIGIN,\s*targetNodeId\)/);
+  assert.match(handleExtractAudioCode, /releaseDerivedTask\(AUDIO_EXTRACT_ORIGIN,\s*targetNodeId\)/);
+  assert.match(handleExtractAudioCode, /applyCanvasInputMutation\(/);
   assert.doesNotMatch(handleExtractAudioCode, /updateNodeData\(\{\s*executionStatus/);
-
-  // 结算必须走 planAudioExtractSettlement 仅针对 targetNodeId 进行 patch
   assert.match(handleExtractAudioCode, /planAudioExtractSettlement\(\{/);
 });
 
-test('MaterialNode 工具栏提取音频按钮防抖与禁用契约', () => {
+test('MaterialNode 工具栏提取音频按钮纯触发契约：不禁用、不切换进行中提示', () => {
   const extractAudioAction = sliceActionBlock(nodeSrc, 'extract-audio');
   assert.match(extractAudioAction, /section:\s*'primary'/);
   assert.match(extractAudioAction, /icon:\s*Music/);
   assert.match(extractAudioAction, /label:\s*t\('pill\.extractAudio'\)/);
-  assert.match(extractAudioAction, /disabled:\s*isExtractingAudio/);
-  assert.match(extractAudioAction, /if\s*\(isExtractingAudio\)\s*return/);
+  assert.match(extractAudioAction, /title:\s*t\('pill\.extractAudio'\)/);
+  assert.doesNotMatch(extractAudioAction, /disabled:/);
+  assert.doesNotMatch(extractAudioAction, /isExtractingAudio/);
 });
 
 test('MaterialNode 音频节点独立重试闭环契约：在音频节点内部触发 handleRetryAudioExtract', () => {
-  // 音频节点在 GSC onRetry 中支持重试提取
-  assert.match(nodeSrc, /materialType === 'audio' && \(nodeData\.origin === 'audio_extract' \|\| nodeData\.audioExtractActive === true\)/);
+  assert.match(nodeSrc, /materialType === 'audio' && \(nodeData\.origin === AUDIO_EXTRACT_ORIGIN \|\| nodeData\.audioExtractActive === true\)/);
   assert.match(nodeSrc, /handleRetryAudioExtract\(\)/);
 
-  // handleRetryAudioExtract 自身能找到 sourceVideoNodeId 或 sourceVideoPath
   const retryIdx = nodeSrc.indexOf('const handleRetryAudioExtract = useCallback');
   assert.ok(retryIdx > 0);
-  const retryEnd = nodeSrc.indexOf('}, [applyCanvasInputMutation, id, label, nodeData, t, updateNodeData]', retryIdx);
+  const retryEnd = nodeSrc.indexOf('const handleExtractAudio = useCallback', retryIdx);
   assert.ok(retryEnd > retryIdx);
   const retryCode = nodeSrc.slice(retryIdx, retryEnd);
 
   assert.match(retryCode, /extractAudioFromVideo/);
   assert.match(retryCode, /sourceVideoPath/);
+  assert.match(retryCode, /isDerivedTaskActive\(AUDIO_EXTRACT_ORIGIN,\s*id\)/);
 });

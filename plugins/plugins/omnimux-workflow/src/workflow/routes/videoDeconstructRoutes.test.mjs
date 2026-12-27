@@ -657,7 +657,7 @@ test('videoDeconstruct: targetNodeId 被异类型/其它视频下游节点占用
   assertSourceVideoUntouched(h);
 });
 
-test('videoDeconstruct: 已有同源下游 tableId 优先于 targetNodeId，避免产生第二个节点', async (t) => {
+test('videoDeconstruct: 显式传入不同 targetNodeId 时隔离创建第二张拆解表，不覆写首张表', async (t) => {
   const h = harness(t);
   const first = await h.invoke({ nodeId: 'node_video_1', videoPath: h.dummyVideo, title: '首版拆解' });
   assert.equal(first.status, 200);
@@ -671,12 +671,13 @@ test('videoDeconstruct: 已有同源下游 tableId 优先于 targetNodeId，避�
   });
 
   assert.equal(second.status, 200);
-  assert.equal(second.body.tableId, firstTableId, '已存在的同源下游 tableId 优先级最高');
+  assert.equal(second.body.tableId, 'node_table_client_priority', '显式 targetNodeId 必须写入对应独立表节点');
+  assert.notEqual(second.body.tableId, firstTableId);
 
   const snapshot = h.store.get(h.workspace.id);
-  assert.equal(snapshot.nodes.filter((n) => n.type === 'table').length, 1, '不得新增第二个表格节点');
-  assert.equal(snapshot.nodes.find((n) => n.id === 'node_table_client_priority'), undefined);
-  assert.equal(snapshot.nodes.find((n) => n.id === firstTableId).data.title, '二版拆解');
+  assert.equal(snapshot.nodes.filter((n) => n.type === 'table').length, 2, '多表并发必须保留两张独立表格节点');
+  assert.equal(snapshot.nodes.find((n) => n.id === firstTableId).data.title, '首版拆解');
+  assert.equal(snapshot.nodes.find((n) => n.id === 'node_table_client_priority').data.title, '二版拆解');
 });
 
 test('videoDeconstruct: targetNodeId 为空串/纯空白时视为未提供（不报错也不参与复用）', async (t) => {

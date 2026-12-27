@@ -180,11 +180,11 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
       existingNode = currentNodes.find((node) => {
         if (node.type !== 'table') return false;
         const d = node.data as Record<string, unknown> | undefined;
-        if (d?.origin === 'video_storyboard' && d?.sourceVideoNodeId === input.nodeId) {
-          return true;
+        // 显式传 targetNodeId 时只匹配目标节点本身，避免并发多次生成分镜表互相覆盖旧表
+        if (targetNodeId) {
+          return node.id === targetNodeId || d?.tableId === targetNodeId;
         }
-        // 客户端预建的 targetNodeId 下游节点（node.id 或 data.tableId 对齐即视为同一节点）
-        if (targetNodeId && (node.id === targetNodeId || d?.tableId === targetNodeId)) {
+        if (d?.origin === 'video_storyboard' && d?.sourceVideoNodeId === input.nodeId) {
           return true;
         }
         return false;
@@ -194,7 +194,7 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
     }
 
     const existingTableId = (existingNode?.data as Record<string, unknown> | undefined)?.tableId;
-    // tableId 优先级：服务端已有同源下游 tableId > 客户端预建 targetNodeId > 已有节点 id > 随机 id
+    // 显式传 targetNodeId 时锁定该目标节点；未传时保留旧版同源下游复用逻辑
     const tableId = typeof existingTableId === 'string' && existingTableId.trim()
       ? existingTableId.trim()
       : (targetNodeId || existingNode?.id || `tbl_${randomUUID().slice(0, 8)}`);
@@ -570,6 +570,9 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
       const existingNode = currentNodes.find((node) => {
         if (node.type !== 'table') return false;
         const d = node.data as Record<string, unknown> | undefined;
+        if (targetNodeId) {
+          return node.id === targetNodeId || d?.tableId === targetNodeId || node.id === tableId || d?.tableId === tableId;
+        }
         if (d?.origin === 'video_storyboard' && d?.sourceVideoNodeId === input.nodeId) {
           return true;
         }

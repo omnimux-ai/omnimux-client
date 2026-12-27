@@ -77,8 +77,8 @@ function makeRouteFixture(t) {
 test('E2E 接线：MaterialNode 重试入口使用 sanitizeCaptureFrameLabel 清洗标题', () => {
   const retryStart = materialNodeSrc.indexOf('const handleRetryFrameCapture = useCallback');
   assert.ok(retryStart >= 0, 'missing handleRetryFrameCapture');
-  const retryEnd = materialNodeSrc.indexOf('shouldSelfHealFrameCaptureNode', retryStart);
-  assert.ok(retryEnd > retryStart, 'missing shouldSelfHealFrameCaptureNode after handleRetryFrameCapture');
+  const retryEnd = materialNodeSrc.indexOf('shouldSelfHealDerivedTaskNode', retryStart);
+  assert.ok(retryEnd > retryStart, 'missing shouldSelfHealDerivedTaskNode after handleRetryFrameCapture');
   assert.match(
     materialNodeSrc.slice(retryStart, retryEnd),
     /const title = sanitizeCaptureFrameLabel\(label\) \|\| t\('pill\.captureFrame'\)/,
@@ -179,12 +179,15 @@ test('E2E 接线：片段截图原子连线、处理态文案、自适应骨架�
   assert.doesNotMatch(animatedEdgeSrc, /status === 'generating'/);
 
   const retryStart = materialNodeSrc.indexOf('const handleRetryFrameCapture = useCallback');
-  const selfHealStart = materialNodeSrc.indexOf('shouldSelfHealFrameCaptureNode', retryStart);
+  const selfHealStart = materialNodeSrc.indexOf('shouldSelfHealDerivedTaskNode', retryStart);
   assert.ok(retryStart >= 0 && selfHealStart > retryStart, 'missing retry/self-heal handlers');
   const retryBody = materialNodeSrc.slice(retryStart, selfHealStart);
   assert.match(retryBody, /executionProgress:\s*undefined,\s*executionProgressMessage:\s*t\('captureFrame\.running'\)/);
-  const retryClears = retryBody.match(/executionProgress:\s*undefined,\s*executionProgressMessage:\s*undefined/g) ?? [];
-  assert.equal(retryClears.length, 2, 'retry error and catch branches must both clear executionProgress fields');
+  const retrySettlementCalls = retryBody.match(/planVideoFrameCaptureSettlement\(\{\s*targetNodeId:\s*id,\s*error:\s*message\s*\}\)/g) ?? [];
+  assert.equal(retrySettlementCalls.length, 2, 'retry error and catch branches must both delegate to planVideoFrameCaptureSettlement');
+  const errSettlement = planVideoFrameCaptureSettlement({ targetNodeId: 'cap_err', error: 'boom' });
+  assert.equal(errSettlement.nodePatches[0].data.executionProgress, undefined);
+  assert.equal(errSettlement.nodePatches[0].data.executionProgressMessage, undefined);
 
   const selfHealEnd = materialNodeSrc.indexOf('const handleMediaRetry = useCallback', selfHealStart);
   assert.ok(selfHealEnd > selfHealStart, 'missing handleMediaRetry after self-heal effect');

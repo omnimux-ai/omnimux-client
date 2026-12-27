@@ -1,14 +1,18 @@
 /**
- * 语音识别下游 SRT 字幕节点规划（Issue 744 T02）。
+ * 语音识别下游 SRT 字幕节点规划（统一工具栏派生规范）。
  *
- * 纯函数、无 React 依赖（对齐 planClipExportDownstream 先例）：
- * - 画布中已存在与本音频节点关联的 `origin === 'speech_to_text'` 文本节点
- *   → 仅就地补丁 content（重做识别不产生重复节点），缺连线时补线；
- * - 否则在音频节点右侧（横向偏移 nodeWidth + 120、纵向对齐）创建
- *   import 文本节点并创建 out→in 连线。
- *
- * Handle id 必须沿用 CanvasNodeHandle 的 `in` / `out`，否则 React Flow 画不出边。
+ * - 阶段一 `planSpeechToTextProvisioning`：
+ *   - 工具栏点击（未传 existingNodeId）：始终新建独立字幕文本节点（running + generating + out->in 连线），
+ *     在源音频右侧查找无重叠槽位并支持父分组继承/扩张；源音频节点零侵入；
+ *   - 卡片内重试（传入 existingNodeId）：就地将该字幕节点置回 running，运行中防抖返回 noop。
+ * - 阶段二 `planSpeechToTextSettlement`：
+ *   - 成功回填 content + ready/completed 并清空进度字段；
+ *   - 失败置为 failed/error + executionError 并清空进度字段。
+ * - 保留 `planSpeechToTextDownstream` 兼容直接传入结果的一步式调用。
  */
+
+import { buildParentGroupExpansionPatch } from './planVideoExtractionDownstream.ts';
+import { findDerivedDownstreamPosition } from './toolbarDerivedTaskContract.ts';
 
 export const STT_NODE_ORIGIN = 'speech_to_text';
 export const STT_CONTENT_FORMAT = 'srt';
@@ -19,6 +23,10 @@ export const STT_DOWNSTREAM_GAP = 120;
 export interface SpeechToTextGraphNode {
   id: string;
   type?: string;
+  parentId?: string;
+  width?: number;
+  height?: number;
+  style?: object;
   data?: Record<string, unknown>;
   position?: { x: number; y: number };
   selected?: boolean;
@@ -30,6 +38,41 @@ export interface SpeechToTextGraphEdge {
   target: string;
   sourceHandle?: string | null;
   targetHandle?: string | null;
+}
+
+export interface PlanSpeechToTextProvisioningInput {
+  audioNodeId: string;
+  audioPosition: { x: number; y: number };
+  audioNodeWidth: number;
+  parentGroupId?: string;
+  sourceAudioPath?: string;
+  label?: string;
+  runningMessage?: string;
+  existingNodeId?: string;
+  currentNodes: SpeechToTextGraphNode[];
+  currentEdges: SpeechToTextGraphEdge[];
+  createNodeId?: () => string;
+  isNodeActive?: (nodeId: string) => boolean;
+}
+
+export interface SpeechToTextProvisionPlan {
+  mode: 'create' | 'update' | 'noop';
+  targetNodeId: string;
+  addNodes: SpeechToTextCreatedNode[];
+  addEdges: SpeechToTextGraphEdge[];
+  nodePatches: SpeechToTextNodePatch[];
+}
+
+export interface PlanSpeechToTextSettlementInput {
+  targetNodeId: string;
+  srtText?: string;
+  error?: string;
+  label?: string;
+}
+
+export interface SpeechToTextSettlementPlan {
+  targetNodeId: string;
+  nodePatches: SpeechToTextNodePatch[];
 }
 
 export interface PlanSpeechToTextDownstreamInput {
@@ -47,6 +90,7 @@ export interface PlanSpeechToTextDownstreamInput {
 export interface SpeechToTextNodePatch {
   nodeId: string;
   data: Record<string, unknown>;
+  node?: Record<string, unknown>;
 }
 
 /** create 模式产出的新节点：字段齐备，结构上兼容 CanvasNode（React Flow Node）。 */
@@ -55,6 +99,8 @@ export interface SpeechToTextCreatedNode {
   type: 'material';
   position: { x: number; y: number };
   selected: boolean;
+  parentId?: string;
+  extent?: 'parent';
   data: Record<string, unknown>;
 }
 
@@ -71,7 +117,6 @@ function isSpeechToTextSubtitleNode(node: SpeechToTextGraphNode, audioNodeId: st
   if (!data) return false;
   if (data.origin !== STT_NODE_ORIGIN) return false;
   if (data.materialType !== undefined && data.materialType !== 'text') return false;
-  // 关联判定：显式记录的来源音频节点，或当前已与该音频节点连线（调用方传入 edges 判定）。
   return data.sourceAudioNodeId === audioNodeId;
 }
 
@@ -96,6 +141,149 @@ function hasDrawableEdge(
     && (edge.sourceHandle === undefined || edge.sourceHandle === null || edge.sourceHandle === STT_SOURCE_HANDLE)
     && (edge.targetHandle === undefined || edge.targetHandle === null || edge.targetHandle === STT_TARGET_HANDLE)
   ));
+}
+
+export function planSpeechToTextProvisioning(
+  input: PlanSpeechToTextProvisioningInput,
+): SpeechToTextProvisionPlan {
+  const nodeLabel = input.label || '字幕';
+  const runningMessage = input.runningMessage || undefined;
+
+  if (input.existingNodeId) {
+    const existing = input.currentNodes.find((node) => node.id === input.existingNodeId);
+    if (existing) {
+      const isRunning = existing.data?.executionStatus === 'running' || existing.data?.status === 'generating';
+      const stillActive = input.isNodeActive ? input.isNodeActive(existing.id) : true;
+      if (isRunning && stillActive) {
+        return {
+          mode: 'noop',
+          targetNodeId: existing.id,
+          addNodes: [],
+          addEdges: [],
+          nodePatches: [],
+        };
+      }
+      return {
+        mode: 'update',
+        targetNodeId: existing.id,
+        addNodes: [],
+        addEdges: input.audioNodeId && !hasDrawableEdge(input.currentEdges, input.audioNodeId, existing.id)
+          ? [edgeBetween(input.audioNodeId, existing.id)]
+          : [],
+        nodePatches: [
+          {
+            nodeId: existing.id,
+            data: {
+              label: nodeLabel,
+              status: 'generating',
+              executionStatus: 'running',
+              executionError: undefined,
+              executionProgress: undefined,
+              executionProgressMessage: runningMessage,
+              contentFormat: STT_CONTENT_FORMAT,
+              origin: STT_NODE_ORIGIN,
+              sourceAudioNodeId: input.audioNodeId,
+              ...(input.sourceAudioPath ? { sourceAudioPath: input.sourceAudioPath } : {}),
+            },
+          },
+        ],
+      };
+    }
+  }
+
+  const newNodeId = input.createNodeId?.()
+    ?? `node_stt_srt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const position = findDerivedDownstreamPosition({
+    sourceNodeId: input.audioNodeId,
+    sourcePosition: input.audioPosition,
+    sourceNodeWidth: input.audioNodeWidth,
+    parentGroupId: input.parentGroupId,
+    currentNodes: input.currentNodes,
+    horizontalGap: STT_DOWNSTREAM_GAP,
+  });
+
+  const newNode: SpeechToTextCreatedNode = {
+    id: newNodeId,
+    type: 'material',
+    position,
+    selected: true,
+    ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
+    data: {
+      materialType: 'text',
+      selectedTool: 'text-editor',
+      nodeKind: 'import',
+      contentFormat: STT_CONTENT_FORMAT,
+      origin: STT_NODE_ORIGIN,
+      sourceAudioNodeId: input.audioNodeId,
+      ...(input.sourceAudioPath ? { sourceAudioPath: input.sourceAudioPath } : {}),
+      label: nodeLabel,
+      status: 'generating',
+      executionStatus: 'running',
+      executionError: undefined,
+      executionProgress: undefined,
+      ...(runningMessage ? { executionProgressMessage: runningMessage } : {}),
+      content: '',
+      params: {},
+    },
+  };
+
+  const parentGroupPatch = buildParentGroupExpansionPatch(
+    input.currentNodes,
+    input.parentGroupId,
+    [newNode as any],
+    [],
+  );
+
+  return {
+    mode: 'create',
+    targetNodeId: newNodeId,
+    addNodes: [newNode],
+    addEdges: [edgeBetween(input.audioNodeId, newNodeId)],
+    nodePatches: parentGroupPatch ? [parentGroupPatch as SpeechToTextNodePatch] : [],
+  };
+}
+
+export function planSpeechToTextSettlement(
+  input: PlanSpeechToTextSettlementInput,
+): SpeechToTextSettlementPlan {
+  const srtText = typeof input.srtText === 'string' ? input.srtText : '';
+  if (input.error || !srtText.trim()) {
+    return {
+      targetNodeId: input.targetNodeId,
+      nodePatches: [
+        {
+          nodeId: input.targetNodeId,
+          data: {
+            status: 'failed',
+            executionStatus: 'error',
+            executionError: input.error || '语音识别失败',
+            executionProgress: undefined,
+            executionProgressMessage: undefined,
+          },
+        },
+      ],
+    };
+  }
+
+  return {
+    targetNodeId: input.targetNodeId,
+    nodePatches: [
+      {
+        nodeId: input.targetNodeId,
+        data: {
+          ...(input.label ? { label: input.label } : {}),
+          content: srtText,
+          status: 'ready',
+          executionStatus: 'completed',
+          executionError: undefined,
+          executionProgress: undefined,
+          executionProgressMessage: undefined,
+          contentFormat: STT_CONTENT_FORMAT,
+          origin: STT_NODE_ORIGIN,
+        },
+      },
+    ],
+  };
 }
 
 export function planSpeechToTextDownstream(
@@ -133,6 +321,7 @@ export function planSpeechToTextDownstream(
           data: {
             content: srtText,
             status: 'ready',
+            executionStatus: 'completed',
             contentFormat: STT_CONTENT_FORMAT,
             origin: STT_NODE_ORIGIN,
             sourceAudioNodeId: input.audioNodeId,
@@ -164,6 +353,7 @@ export function planSpeechToTextDownstream(
       sourceAudioNodeId: input.audioNodeId,
       label: input.label || '字幕',
       status: 'ready',
+      executionStatus: 'completed',
       content: srtText,
       params: {},
     },

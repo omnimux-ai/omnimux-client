@@ -1,14 +1,17 @@
 /**
  * 视频节点「深度视频」下游视频节点规划纯函数。
  *
- * 契约（与提取音频一致，先建节点、隔离执行、就地收敛）：
- * 1. 阶段一 planVideoDepthProvisioning：点击胶囊后立即在源视频右侧创建/激活
- *    `origin === 'video_depth'` 的下游视频节点（Running 态）并建立连线；
- *    源视频节点零侵入（不写 running / error）。
- * 2. 阶段二 planVideoDepthSettlement：成功回填深度视频路径与媒体信息；
- *    失败只把下游节点置为 error 并保留可读错误。
- * 3. 重复点击复用同一节点；下游仍在 running 时返回 noop 防抖。
+ * 契约（统一工具栏派生规范）：
+ * 1. 阶段一 planVideoDepthProvisioning：
+ *    - 工具栏点击（未传 existingNodeId）：始终新建独立下游深度视频节点（running + generating + out->in 连线）；
+ *    - 卡片内重试（传 existingNodeId）：就地置回 running；仍在活跃执行则返回 noop 防抖。
+ * 2. 阶段二 planVideoDepthSettlement：
+ *    - 成功回填持久化深度视频字段并清空进度文案；
+ *    - 失败置为 error + failed 并清空进度文案。
  */
+
+import { buildParentGroupExpansionPatch } from './planVideoExtractionDownstream.ts';
+import { findDerivedDownstreamPosition } from './toolbarDerivedTaskContract.ts';
 
 export const VIDEO_DEPTH_ORIGIN = 'video_depth';
 export const VIDEO_DEPTH_SOURCE_HANDLE = 'out';
@@ -18,6 +21,10 @@ export const VIDEO_DEPTH_DOWNSTREAM_GAP = 120;
 export interface VideoDepthGraphNode {
   id: string;
   type?: string;
+  parentId?: string;
+  width?: number;
+  height?: number;
+  style?: object;
   data?: Record<string, unknown>;
   position?: { x: number; y: number };
   selected?: boolean;
@@ -47,6 +54,7 @@ export interface VideoDepthOutputData {
 export interface VideoDepthNodePatch {
   nodeId: string;
   data: Record<string, unknown>;
+  node?: Record<string, unknown>;
 }
 
 export interface VideoDepthCreatedNode {
@@ -54,6 +62,8 @@ export interface VideoDepthCreatedNode {
   type: 'material';
   position: { x: number; y: number };
   selected: boolean;
+  parentId?: string;
+  extent?: 'parent';
   data: Record<string, unknown>;
 }
 
@@ -69,15 +79,13 @@ export interface PlanVideoDepthProvisioningInput {
   videoNodeId: string;
   videoPosition: { x: number; y: number };
   videoNodeWidth: number;
+  parentGroupId?: string;
   label?: string;
+  runningMessage?: string;
+  existingNodeId?: string;
   currentNodes: VideoDepthGraphNode[];
   currentEdges: VideoDepthGraphEdge[];
   createNodeId?: () => string;
-  /**
-   * 该下游节点是否仍有本渲染器的活跃请求（Issue #3586）。缺省视为活跃，
-   * 保持「running 时 noop 防抖」的旧行为；宿主重启/页面重载后由调用方传入
-   * 真实活跃判定，让失联的 running 节点可以真正重跑。
-   */
   isNodeActive?: (nodeId: string) => boolean;
 }
 
@@ -135,90 +143,76 @@ function hasDrawableEdge(
 export function planVideoDepthProvisioning(
   input: PlanVideoDepthProvisioningInput,
 ): VideoDepthProvisionPlan {
-  const connectedTargetIds = new Set(
-    input.currentEdges
-      .filter((edge) => edge.source === input.videoNodeId)
-      .map((edge) => edge.target),
-  );
-
-  const existingNode = input.currentNodes.find(
-    (node) =>
-      isVideoDepthDownstreamNode(node, input.videoNodeId) ||
-      (connectedTargetIds.has(node.id) &&
-        node.data?.origin === VIDEO_DEPTH_ORIGIN &&
-        (node.data?.materialType === undefined || node.data?.materialType === 'video')),
-  );
-
   const nodeLabel = input.label || '深度视频';
+  const runningMessage = input.runningMessage || undefined;
 
-  if (existingNode) {
-    const stillActive = input.isNodeActive ? input.isNodeActive(existingNode.id) : true;
-    if (existingNode.data?.executionStatus === 'running' && stillActive) {
+  if (input.existingNodeId) {
+    const existingNode = input.currentNodes.find((node) => node.id === input.existingNodeId);
+    if (existingNode) {
+      const stillActive = input.isNodeActive ? input.isNodeActive(existingNode.id) : true;
+      if (
+        (existingNode.data?.executionStatus === 'running' || existingNode.data?.status === 'generating')
+        && stillActive
+      ) {
+        return {
+          mode: 'noop',
+          targetNodeId: existingNode.id,
+          addNodes: [],
+          addEdges: [],
+          nodePatches: [],
+        };
+      }
       return {
-        mode: 'noop',
+        mode: 'update',
         targetNodeId: existingNode.id,
         addNodes: [],
-        addEdges: [],
-        nodePatches: [],
+        addEdges: input.videoNodeId && !hasDrawableEdge(input.currentEdges, input.videoNodeId, existingNode.id)
+          ? [edgeBetween(input.videoNodeId, existingNode.id)]
+          : [],
+        nodePatches: [
+          {
+            nodeId: existingNode.id,
+            data: {
+              label: nodeLabel,
+              materialType: 'video',
+              nodeKind: 'import',
+              tool: 'import',
+              selectedTool: 'import',
+              status: 'generating',
+              executionStatus: 'running',
+              executionError: undefined,
+              executionProgress: undefined,
+              executionProgressMessage: runningMessage,
+              realPath: undefined,
+              mediaUrl: undefined,
+              previewUrl: undefined,
+              origin: VIDEO_DEPTH_ORIGIN,
+              sourceVideoNodeId: input.videoNodeId,
+            },
+          },
+        ],
       };
     }
-    return {
-      mode: 'update',
-      targetNodeId: existingNode.id,
-      addNodes: [],
-      addEdges: hasDrawableEdge(input.currentEdges, input.videoNodeId, existingNode.id)
-        ? []
-        : [edgeBetween(input.videoNodeId, existingNode.id)],
-      nodePatches: [
-        {
-          nodeId: existingNode.id,
-          data: {
-            label: nodeLabel,
-            materialType: 'video',
-            nodeKind: 'import',
-            tool: 'import',
-            selectedTool: 'import',
-            status: 'generating',
-            executionStatus: 'running',
-            executionError: undefined,
-            realPath: undefined,
-            mediaUrl: undefined,
-            previewUrl: undefined,
-            origin: VIDEO_DEPTH_ORIGIN,
-            sourceVideoNodeId: input.videoNodeId,
-          },
-        },
-      ],
-    };
   }
 
   const newNodeId =
     input.createNodeId?.() ??
     `node_depth_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const width =
-    Number.isFinite(input.videoNodeWidth) && input.videoNodeWidth > 0
-      ? input.videoNodeWidth
-      : 350;
-
-  // 目标空槽：源视频右侧。与任意已有节点（不只下游）在 y 带内重叠时向下错开，
-  // 避免压住上游/无关节点。
-  const targetX = input.videoPosition.x + width + VIDEO_DEPTH_DOWNSTREAM_GAP;
-  const overlapsAnyNode = (y: number) =>
-    input.currentNodes.some((node) => {
-      if (!node.position) return false;
-      if (node.id === input.videoNodeId) return false;
-      return Math.abs(node.position.y - y) < 260 && Math.abs(node.position.x - targetX) < 420;
-    });
-  let targetY = input.videoPosition.y;
-  for (let step = 0; step < 5 && overlapsAnyNode(targetY); step += 1) {
-    targetY += 360;
-  }
+  const position = findDerivedDownstreamPosition({
+    sourceNodeId: input.videoNodeId,
+    sourcePosition: input.videoPosition,
+    sourceNodeWidth: input.videoNodeWidth,
+    parentGroupId: input.parentGroupId,
+    currentNodes: input.currentNodes,
+    horizontalGap: VIDEO_DEPTH_DOWNSTREAM_GAP,
+  });
 
   const newNode: VideoDepthCreatedNode = {
     id: newNodeId,
     type: 'material',
-    position: { x: targetX, y: targetY },
+    position,
     selected: true,
+    ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
     data: {
       label: nodeLabel,
       materialType: 'video',
@@ -228,18 +222,27 @@ export function planVideoDepthProvisioning(
       status: 'generating',
       executionStatus: 'running',
       executionError: undefined,
+      executionProgress: undefined,
+      ...(runningMessage ? { executionProgressMessage: runningMessage } : {}),
       origin: VIDEO_DEPTH_ORIGIN,
       sourceVideoNodeId: input.videoNodeId,
       params: {},
     },
   };
 
+  const parentGroupPatch = buildParentGroupExpansionPatch(
+    input.currentNodes,
+    input.parentGroupId,
+    [newNode as any],
+    [],
+  );
+
   return {
     mode: 'create',
     targetNodeId: newNodeId,
     addNodes: [newNode],
     addEdges: [edgeBetween(input.videoNodeId, newNodeId)],
-    nodePatches: [],
+    nodePatches: parentGroupPatch ? [parentGroupPatch as VideoDepthNodePatch] : [],
   };
 }
 
@@ -255,6 +258,8 @@ export function planVideoDepthSettlement(
           data: {
             executionStatus: 'error',
             executionError: input.error || '深度视频生成失败',
+            executionProgress: undefined,
+            executionProgressMessage: undefined,
             realPath: undefined,
             mediaUrl: undefined,
             previewUrl: undefined,
@@ -281,6 +286,8 @@ export function planVideoDepthSettlement(
           status: 'ready',
           executionStatus: 'completed',
           executionError: undefined,
+          executionProgress: undefined,
+          executionProgressMessage: undefined,
           isMissing: false,
           fileMissing: undefined,
           isOffline: undefined,

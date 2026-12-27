@@ -13,6 +13,7 @@ import MediaPreview, { type MediaAssetLike } from '../MediaPreview';
 import NodeEmptyState from '../NodeEmptyState';
 import { OfflineCardBody, type OfflineRecoveryAction } from './OfflineCardBody';
 import { readNodeExecutionProgress } from '../../intermediateFrame.ts';
+import { AUDIO_EXTRACT_ORIGIN } from '../../../utils/planAudioExtractDownstream.ts';
 import { useT } from '../../../../i18n';
 
 export interface MediaCardBodyProps {
@@ -144,7 +145,13 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = memo(({
         errorDetail={errorDetail}
         onSwitchGroup={onSwitchGroup}
         taskId={nodeData.taskId}
-        onRetry={materialType === 'audio' ? undefined : onRetry}
+        onRetry={
+          materialType === 'audio'
+          && nodeData.origin !== AUDIO_EXTRACT_ORIGIN
+          && nodeData.audioExtractActive !== true
+            ? undefined
+            : onRetry
+        }
         progress={liveProgress.progress}
         progressMessage={liveProgress.progressMessage}
         intermediateFrameUrl={liveProgress.previewUrl}

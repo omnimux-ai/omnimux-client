@@ -65,7 +65,11 @@ import {
 } from '../../utils/nodeFileActions.ts';
 import { extractSocialVideoUrl } from '../../../../shared/socialMediaVideoUrl.ts';
 import { applyPreviewMediaDuration } from '../../utils/directorConfirmedMediaDuration.ts';
-import { planVideoExtractionDownstream, VIDEO_EXTRACTION_ORIGIN } from '../../utils/planVideoExtractionDownstream.ts';
+import {
+  planVideoExtractionProvisioning,
+  planVideoExtractionSettlement,
+  VIDEO_EXTRACTION_ORIGIN,
+} from '../../utils/planVideoExtractionDownstream.ts';
 import {
   AUDIO_EXTRACT_ORIGIN,
   planAudioExtractProvisioning,
@@ -77,12 +81,6 @@ import {
   VIDEO_DEPTH_ORIGIN,
 } from '../../utils/planVideoDepthDownstream.ts';
 import {
-  isDepthConversionActive,
-  registerDepthConversion,
-  releaseDepthConversion,
-  shouldSelfHealDepthNode,
-} from '../../utils/depthConversionActivity.ts';
-import {
   buildCaptureFrameNodeLabel,
   planVideoFrameCaptureProvisioning,
   planVideoFrameCaptureSettlement,
@@ -91,11 +89,13 @@ import {
   type VideoFrameCaptureMode,
 } from '../../utils/planVideoFrameCaptureDownstream.ts';
 import {
-  isFrameCaptureActive,
-  registerFrameCapture,
-  releaseFrameCapture,
-  shouldSelfHealFrameCaptureNode,
-} from '../../utils/frameCaptureActivity.ts';
+  isDerivedTaskActive,
+  registerDerivedTask,
+  releaseDerivedTask,
+  shouldSelfHealDerivedTaskNode,
+} from '../../utils/derivedTaskActivity.ts';
+import { STT_NODE_ORIGIN } from '../../utils/planSpeechToTextDownstream.ts';
+import { readNodeExecutionProgress } from '../intermediateFrame.ts';
 import { captureVideoFrame, convertVideoToDepth, extractAudioFromVideo, extractVideoFromUrl } from '../../../bridge/apiClient.ts';
 import { planSelectAndPatchNode } from '../../utils/planSelectAndPatchNode';
 import { useExecutionStore } from '../../../store/executionStore';
@@ -124,6 +124,7 @@ import { MaterialNodeHandles } from './NodeHandles/MaterialNodeHandles';
 import {
   deriveVideoTable,
   executeSpeechToText,
+  retrySpeechToTextNode,
 } from './nodeMediaOperations';
 
 const DEFAULT_GEN_TOOLS: Record<MaterialType, MaterialTool> = {
@@ -190,9 +191,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [textEditing, setTextEditing] = useState(false);
   const [mediaAspectHeight, setMediaAspectHeight] = useState<number | null>(null);
-  const [isExtractingAudio, setIsExtractingAudio] = useState(false);
-  const [isExtractingMedia, setIsExtractingMedia] = useState(false);
-  const [isConvertingDepth, setIsConvertingDepth] = useState(false);
   const [pillMenuOpen, setPillMenuOpen] = useState(false);
   const [isSavingFile, setIsSavingFile] = useState(false);
   const [submitPending, setSubmitPending] = useState(false);
@@ -200,7 +198,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const submitPendingRef = useRef(false);
-  const extractingMediaRef = useRef(false);
   const savingFileRef = useRef(false);
   const activeDropUploadsRef = useRef<Set<AbortController>>(new Set());
 
@@ -701,10 +698,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
 
   const { addToConversation } = useAddToConversation();
 
-  // 文本节点提取素材：支持社媒视频及图文轮播（图片与独立背景音频）提取至下游节点
+  // 文本节点提取素材：每次点击立即在右侧新建独立占位视频节点并执行，按钮纯触发、源文本节点零侵入
   const handleExtractVideo = useCallback(async () => {
-    if (extractingMediaRef.current) return;
-    const workspaceId = resolvedWorkspaceId ?? '';
+    const workspaceId = resolvedWorkspaceIdRef.current ?? '';
     if (!workspaceId) {
       toast.error(t('extractVideo.noWorkspace'));
       return;
@@ -714,30 +710,70 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       toast.error(t('extractVideo.noUrl'));
       return;
     }
-    if (nodeData.videoExtractActive || nodeData.executionStatus === 'error') {
-      updateNodeData({ executionStatus: undefined, executionError: undefined, videoExtractActive: undefined });
-    }
-    extractingMediaRef.current = true;
-    setIsExtractingMedia(true);
+
+    const store = useCanvasStore.getState();
+    const textNode = store.nodes.find((n) => n.id === id);
+    const provision = planVideoExtractionProvisioning({
+      textNodeId: id,
+      textPosition: textNode?.position ?? { x: 0, y: 0 },
+      textNodeWidth: nodeWidth,
+      parentGroupId: textNode?.parentId,
+      sourceUrl: detected.url,
+      label: t('extractVideo.nodeLabel'),
+      runningMessage: t('extractVideo.running'),
+      currentNodes: store.nodes,
+      currentEdges: store.edges,
+    });
+    if (provision.mode === 'noop') return;
+
+    const targetNodeId = provision.targetNodeId;
+    const placeholderPosition = provision.addNodes[0]?.position;
+    registerDerivedTask(VIDEO_EXTRACTION_ORIGIN, targetNodeId);
     try {
+      const nodesToAdd = provision.addNodes.map((n) => ({
+        ...n,
+        data: { ...n.data, __workspaceId: workspaceId },
+      }));
+      applyCanvasInputMutation(
+        {
+          addNodes: nodesToAdd as any,
+          addEdges: provision.addEdges,
+          nodePatches: provision.nodePatches as any,
+        },
+        { undoStep: true },
+      );
+      selectTargetNode(targetNodeId, setNodes);
+
       const result = await extractVideoFromUrl(workspaceId, {
         nodeId: id,
         url: detected.url,
       });
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+
       const extracted = result.body?.data;
       const hasCarouselImages = Array.isArray(extracted?.images) && extracted.images.length > 0;
       if (!result.ok || !extracted || (!extracted.mediaUrl && !hasCarouselImages)) {
         const message = result.body?.message || result.body?.error || t('extractVideo.toast.failed');
+        const settlement = planVideoExtractionSettlement({
+          targetNodeId,
+          textNodeId: id,
+          sourceUrl: detected.url,
+          error: message,
+        });
+        applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
         toast.error(message);
         return;
       }
-      const store = useCanvasStore.getState();
-      const textNode = store.nodes.find((n) => n.id === id);
-      const plan = planVideoExtractionDownstream({
+
+      const live = useCanvasStore.getState();
+      const settlement = planVideoExtractionSettlement({
+        targetNodeId,
         textNodeId: id,
         textPosition: textNode?.position ?? { x: 0, y: 0 },
         textNodeWidth: nodeWidth,
+        placeholderPosition,
         parentGroupId: textNode?.parentId,
+        sourceUrl: detected.url,
         videoResult: {
           mediaKind: extracted.mediaKind,
           videoPath: extracted.videoPath,
@@ -759,32 +795,40 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         imageLabelPrefix: t('extractVideo.imageLabel'),
         audioLabel: t('extractVideo.audioLabel'),
         groupLabel: t('extractVideo.groupLabel'),
-        currentNodes: store.nodes,
-        currentEdges: store.edges,
+        currentNodes: live.nodes,
+        currentEdges: live.edges,
       });
-      if (!plan) {
-        toast.error(t('extractVideo.toast.failed'));
-        return;
-      }
+      const settledAddNodes = settlement.addNodes.map((n) => ({
+        ...n,
+        data: { ...n.data, __workspaceId: workspaceId },
+      }));
       applyCanvasInputMutation({
-        ...(plan.removeNodeIds?.length ? { removeNodeIds: plan.removeNodeIds } : {}),
-        ...(plan.removeEdgeIds?.length ? { removeEdgeIds: plan.removeEdgeIds } : {}),
-        addNodes: plan.addNodes as any,
-        addEdges: plan.addEdges,
-        nodePatches: plan.nodePatches as any,
+        ...(settlement.removeNodeIds?.length ? { removeNodeIds: settlement.removeNodeIds } : {}),
+        ...(settlement.removeEdgeIds?.length ? { removeEdgeIds: settlement.removeEdgeIds } : {}),
+        ...(settledAddNodes.length ? { addNodes: settledAddNodes as any } : {}),
+        ...(settlement.addEdges.length ? { addEdges: settlement.addEdges } : {}),
+        ...(settlement.nodePatches.length ? { nodePatches: settlement.nodePatches as any } : {}),
       });
-      setNodes((nodes) => nodes.map((n) => ({ ...n, selected: n.id === plan.targetNodeId })));
-      useCanvasStore.getState().setSelectedElement('node', plan.targetNodeId);
+      if (settlement.targetNodeId !== targetNodeId) {
+        selectTargetNode(settlement.targetNodeId, setNodes);
+      }
     } catch (error) {
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       const message = error instanceof Error && error.message ? error.message : t('extractVideo.toast.failed');
+      const settlement = planVideoExtractionSettlement({
+        targetNodeId,
+        textNodeId: id,
+        sourceUrl: detected.url,
+        error: message,
+      });
+      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
       toast.error(message);
     } finally {
-      extractingMediaRef.current = false;
-      setIsExtractingMedia(false);
+      releaseDerivedTask(VIDEO_EXTRACTION_ORIGIN, targetNodeId);
     }
-  }, [applyCanvasInputMutation, effectiveTextContent, id, nodeData.executionStatus, nodeData.videoExtractActive, nodeWidth, resolvedWorkspaceId, setNodes, t, updateNodeData]);
+  }, [applyCanvasInputMutation, effectiveTextContent, id, nodeWidth, setNodes, t]);
 
-  // 语音识别（Issue 744 T04 / Issue 1176）：音频节点转写并派生下游 SRT 字幕节点。
+  // 语音识别：立即在右侧新建独立字幕文本节点（running），源音频节点零侵入。
   const handleSpeechToText = useCallback(() => {
     const wsId =
       (typeof resolvedWorkspaceId === 'string' && resolvedWorkspaceId.trim()) ||
@@ -799,14 +843,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       previewUrl,
       nodeWidth,
       t,
-      updateNodeData,
       applyCanvasInputMutation,
       setNodes,
+      getCurrentWorkspaceId: () => resolvedWorkspaceIdRef.current,
     });
-  }, [applyCanvasInputMutation, id, mediaUrl, nodeData, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t, updateNodeData]);
+  }, [applyCanvasInputMutation, id, mediaUrl, nodeData, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
 
-  // 视频内容拆解：点击瞬间先建下游表格节点（生成中），任务在新节点中执行并收敛；
-  // 源视频节点绝不写 running / error，可继续并发发起其它工具栏操作。
+  // 视频内容拆解：点击瞬间新建独立下游表格节点（生成中），源视频节点零侵入。
   const handleDeconstructVideo = useCallback(() => {
     void deriveVideoTable({
       kind: 'deconstruct',
@@ -818,10 +861,11 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       nodeWidth,
       t,
       setNodes,
+      getCurrentWorkspaceId: () => resolvedWorkspaceIdRef.current,
     });
   }, [id, label, mediaUrl, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
 
-  // 视频做分镜表：同一规则——先建下游分镜表节点并隔离执行，源视频零侵入。
+  // 视频做分镜表：点击瞬间新建独立下游分镜表节点（生成中），源视频节点零侵入。
   const handleStoryboardVideo = useCallback(() => {
     void deriveVideoTable({
       kind: 'storyboard',
@@ -833,11 +877,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       nodeWidth,
       t,
       setNodes,
+      getCurrentWorkspaceId: () => resolvedWorkspaceIdRef.current,
     });
   }, [id, label, mediaUrl, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
 
   // 音频节点自身重试提取音频（就地在下游音频节点执行，源视频完全零侵入）
   const handleRetryAudioExtract = useCallback(async () => {
+    if (isDerivedTaskActive(AUDIO_EXTRACT_ORIGIN, id)) return;
     const workspaceId = resolvedWorkspaceIdRef.current ?? '';
     if (!workspaceId) {
       toast.error(t('extractAudio.noWorkspace'));
@@ -868,7 +914,15 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       toast.error(t('extractAudio.noVideo'));
       return;
     }
-    updateNodeData({ executionStatus: 'running', executionError: undefined, status: 'generating' });
+    registerDerivedTask(AUDIO_EXTRACT_ORIGIN, id);
+    updateNodeData({
+      executionStatus: 'running',
+      executionError: undefined,
+      executionProgress: undefined,
+      executionProgressMessage: t('extractAudio.running'),
+      status: 'generating',
+      audioExtractActive: true,
+    });
     try {
       const result = await extractAudioFromVideo(workspaceId, {
         nodeId: id,
@@ -878,13 +932,15 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('extractAudio.toast.failed');
-        updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed', audioExtractActive: true });
+        const settlement = planAudioExtractSettlement({ targetNodeId: id, error: message });
+        applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
         toast.error(message);
         return;
       }
       if (result.body.data.noAudioStream) {
         const message = t('extractAudio.toast.noAudioStream');
-        updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed', audioExtractActive: true });
+        const settlement = planAudioExtractSettlement({ targetNodeId: id, noAudioStream: true, error: message });
+        applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
         toast.warning(message);
         return;
       }
@@ -908,19 +964,20 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       });
       setFailedPreviewUrl(null);
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
-      toast.success(t('extractAudio.toast.success'));
     } catch (err) {
       if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       const message = err instanceof Error && err.message ? err.message : t('extractAudio.toast.failed');
-      updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed', audioExtractActive: true });
+      const settlement = planAudioExtractSettlement({ targetNodeId: id, error: message });
+      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
       toast.error(message);
+    } finally {
+      releaseDerivedTask(AUDIO_EXTRACT_ORIGIN, id);
     }
   }, [applyCanvasInputMutation, id, label, nodeData, t, updateNodeData]);
 
-  // 视频提取音频：激活后立即在右侧创建下游音频节点（Running 态），在音频节点中执行与收敛，源视频节点零侵入
+  // 视频提取音频：每次点击立即在右侧新建独立下游音频节点（running），按钮纯触发、源视频节点零侵入
   const handleExtractAudio = useCallback(async () => {
-    if (isExtractingAudio) return;
-    const workspaceId = resolvedWorkspaceId ?? '';
+    const workspaceId = resolvedWorkspaceIdRef.current ?? '';
     if (!workspaceId) {
       toast.error(t('extractAudio.noWorkspace'));
       return;
@@ -940,7 +997,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       return;
     }
 
-    // 1. 乐观预建/激活下游音频节点（置为 running 态），源视频节点绝不写 running / error！
     const store = useCanvasStore.getState();
     const videoNode = store.nodes.find((n) => n.id === id);
     const audioLabel = label ? `${label} 原声` : t('extractAudio.nodeLabel');
@@ -948,9 +1004,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       videoNodeId: id,
       videoPosition: videoNode?.position ?? { x: 0, y: 0 },
       videoNodeWidth: nodeWidth,
+      parentGroupId: videoNode?.parentId,
       label: audioLabel,
+      runningMessage: t('extractAudio.running'),
       currentNodes: store.nodes as any,
       currentEdges: store.edges as any,
+      isNodeActive: (nodeId) => isDerivedTaskActive(AUDIO_EXTRACT_ORIGIN, nodeId),
     });
 
     if (provision.mode === 'noop') {
@@ -958,24 +1017,26 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     }
 
     const targetNodeId = provision.targetNodeId;
-    const nodesToAdd = attachVideoSourceToNodes(provision.addNodes, videoPath, workspaceId);
-    const patchesToApply = attachVideoSourceToNodes(provision.nodePatches, videoPath, workspaceId);
-
-    applyCanvasInputMutation({
-      addNodes: nodesToAdd as any,
-      addEdges: provision.addEdges as any,
-      nodePatches: patchesToApply as any,
-    });
-
-    selectTargetNode(targetNodeId, setNodes);
-
-    setIsExtractingAudio(true);
+    registerDerivedTask(AUDIO_EXTRACT_ORIGIN, targetNodeId);
     try {
+      const nodesToAdd = attachVideoSourceToNodes(provision.addNodes, videoPath, workspaceId);
+      applyCanvasInputMutation(
+        {
+          addNodes: nodesToAdd as any,
+          addEdges: provision.addEdges as any,
+          nodePatches: provision.nodePatches as any,
+        },
+        { undoStep: true },
+      );
+
+      selectTargetNode(targetNodeId, setNodes);
+
       const result = await extractAudioFromVideo(workspaceId, {
         nodeId: id,
         videoPath,
         title: audioLabel,
       });
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
 
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('extractAudio.toast.failed');
@@ -1026,9 +1087,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       applyCanvasInputMutation({
         nodePatches: settlement.nodePatches as any,
       });
-
-      toast.success(t('extractAudio.toast.success'));
     } catch (error) {
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       const message = error instanceof Error && error.message ? error.message : t('extractAudio.toast.failed');
       const settlement = planAudioExtractSettlement({
         targetNodeId,
@@ -1039,14 +1099,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       });
       toast.error(message);
     } finally {
-      setIsExtractingAudio(false);
+      releaseDerivedTask(AUDIO_EXTRACT_ORIGIN, targetNodeId);
     }
-  }, [applyCanvasInputMutation, id, isExtractingAudio, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
+  }, [applyCanvasInputMutation, id, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
 
-  // 视频深度视频：派生下游深度图视频节点（Running 态），源视频节点零侵入
+  // 视频深度视频：每次点击新建独立下游深度图视频节点（running），按钮纯触发、源视频节点零侵入
   const handleDepthVideo = useCallback(async () => {
-    if (isConvertingDepth) return;
-    const workspaceId = resolvedWorkspaceId ?? '';
+    const workspaceId = resolvedWorkspaceIdRef.current ?? '';
     if (!workspaceId) {
       toast.error(t('depthVideo.noWorkspace'));
       return;
@@ -1073,10 +1132,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       videoNodeId: id,
       videoPosition: videoNode?.position ?? { x: 0, y: 0 },
       videoNodeWidth: nodeWidth,
+      parentGroupId: videoNode?.parentId,
       label: depthLabel,
+      runningMessage: t('depthVideo.running'),
       currentNodes: store.nodes as any,
       currentEdges: store.edges as any,
-      isNodeActive: isDepthConversionActive,
+      isNodeActive: (nodeId) => isDerivedTaskActive(VIDEO_DEPTH_ORIGIN, nodeId),
     });
 
     if (provision.mode === 'noop') {
@@ -1084,18 +1145,17 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     }
 
     const targetNodeId = provision.targetNodeId;
-    // 先登记活跃，再写 running：避免挂载自愈把刚刚开始的转换误判为失联。
-    registerDepthConversion(targetNodeId);
-    setIsConvertingDepth(true);
+    registerDerivedTask(VIDEO_DEPTH_ORIGIN, targetNodeId);
     try {
       const nodesToAdd = attachVideoSourceToNodes(provision.addNodes, videoPath, workspaceId);
-      const patchesToApply = attachVideoSourceToNodes(provision.nodePatches, videoPath, workspaceId);
-
-      applyCanvasInputMutation({
-        addNodes: nodesToAdd as any,
-        addEdges: provision.addEdges as any,
-        nodePatches: patchesToApply as any,
-      });
+      applyCanvasInputMutation(
+        {
+          addNodes: nodesToAdd as any,
+          addEdges: provision.addEdges as any,
+          nodePatches: provision.nodePatches as any,
+        },
+        { undoStep: true },
+      );
 
       selectTargetNode(targetNodeId, setNodes);
 
@@ -1104,6 +1164,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         videoPath,
         title: depthLabel,
       });
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
 
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('depthVideo.toast.failed');
@@ -1130,21 +1191,20 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         },
       });
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
-      toast.success(t('depthVideo.toast.success'));
     } catch (error) {
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       const message = error instanceof Error && error.message ? error.message : t('depthVideo.toast.failed');
       const settlement = planVideoDepthSettlement({ targetNodeId, error: message });
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
       toast.error(message);
     } finally {
-      releaseDepthConversion(targetNodeId);
-      setIsConvertingDepth(false);
+      releaseDerivedTask(VIDEO_DEPTH_ORIGIN, targetNodeId);
     }
-  }, [applyCanvasInputMutation, id, isConvertingDepth, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
+  }, [applyCanvasInputMutation, id, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
 
   // 视频片段截图：每次点击在右侧新建独立导入图片节点（建立非执行溯源连线），源视频节点零侵入
   const handleCaptureFrame = useCallback(async (mode: VideoFrameCaptureMode) => {
-    const workspaceId = resolvedWorkspaceId ?? '';
+    const workspaceId = resolvedWorkspaceIdRef.current ?? '';
     if (!workspaceId) {
       toast.error(t('captureFrame.noWorkspace'));
       return;
@@ -1205,12 +1265,15 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     });
 
     const targetNodeId = provision.targetNodeId;
-    // Register active request before marking running so mount self-heal never flips it prematurely.
-    registerFrameCapture(targetNodeId);
+    registerDerivedTask(VIDEO_FRAME_CAPTURE_ORIGIN, targetNodeId);
     try {
+      const nodesToAdd = provision.addNodes.map((n) => ({
+        ...n,
+        data: { ...n.data, __workspaceId: workspaceId },
+      }));
       const applied = applyCanvasInputMutation(
         {
-          addNodes: provision.addNodes as any,
+          addNodes: nodesToAdd as any,
           addEdges: provision.addEdges as any,
           nodePatches: provision.nodePatches as any,
         },
@@ -1229,6 +1292,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         ...(timeSeconds !== undefined ? { timeSeconds } : {}),
         title: frameLabel,
       });
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
 
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('captureFrame.toast.failed');
@@ -1261,14 +1325,15 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       });
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
     } catch (error) {
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       const message = error instanceof Error && error.message ? error.message : t('captureFrame.toast.failed');
       const settlement = planVideoFrameCaptureSettlement({ targetNodeId, error: message });
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
       toast.error(message);
     } finally {
-      releaseFrameCapture(targetNodeId);
+      releaseDerivedTask(VIDEO_FRAME_CAPTURE_ORIGIN, targetNodeId);
     }
-  }, [applyCanvasInputMutation, id, label, mediaUrl, nodeData.dimensions?.height, nodeData.dimensions?.width, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
+  }, [applyCanvasInputMutation, id, label, mediaUrl, nodeData.dimensions?.height, nodeData.dimensions?.width, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
 
   const handleAddToConversation = useCallback(() => {
     const payload = buildConversationPayloadFromMaterialNodeData(
@@ -1405,10 +1470,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       return [
         {
           key: 'extract-video',
-          label: isExtractingMedia ? t('pill.extractingMedia') : t('pill.extractVideo'),
+          label: t('pill.extractVideo'),
           icon: Layers,
           section: 'primary',
-          disabled: isExtractingMedia,
           title: t('pill.extractVideo'),
           onClick: (event) => {
             event.stopPropagation();
@@ -1531,11 +1595,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           label: t('pill.extractAudio'),
           icon: Music,
           section: 'primary',
-          disabled: isExtractingAudio,
-          title: isExtractingAudio ? '正在提取音频...' : t('pill.extractAudio'),
+          title: t('pill.extractAudio'),
           onClick: (event) => {
             event.stopPropagation();
-            if (isExtractingAudio) return;
             void handleExtractAudio();
           },
         });
@@ -1544,11 +1606,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           label: t('pill.depthVideo'),
           icon: Scan,
           section: 'primary',
-          disabled: isConvertingDepth,
-          title: isConvertingDepth ? t('depthVideo.running') : t('pill.depthVideo'),
+          title: t('pill.depthVideo'),
           onClick: (event) => {
             event.stopPropagation();
-            if (isConvertingDepth) return;
             void handleDepthVideo();
           },
         });
@@ -1628,9 +1688,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     isGenerating,
     effectiveOffline,
     isSavingFile,
-    isExtractingAudio,
-    isExtractingMedia,
-    isConvertingDepth,
     kind,
     materialType,
     mediaAssets,
@@ -1804,8 +1861,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
 
   // 深度视频节点失败后重试：就地重跑深度转换，绝不落到普通视频生成
   const handleRetryDepthVideo = useCallback(async () => {
-    if (isConvertingDepth) return;
-    const workspaceId = resolvedWorkspaceId ?? '';
+    if (isDerivedTaskActive(VIDEO_DEPTH_ORIGIN, id)) return;
+    const workspaceId = resolvedWorkspaceIdRef.current ?? '';
     if (!workspaceId) {
       toast.error(t('depthVideo.noWorkspace'));
       return;
@@ -1838,16 +1895,17 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     }
 
     const title = label || t('depthVideo.nodeLabel');
-    registerDepthConversion(id);
+    registerDerivedTask(VIDEO_DEPTH_ORIGIN, id);
     updateNodeData({
       executionStatus: 'running',
       executionError: undefined,
+      executionProgress: undefined,
+      executionProgressMessage: t('depthVideo.running'),
       status: 'generating',
       realPath: undefined,
       mediaUrl: undefined,
       previewUrl: undefined,
     });
-    setIsConvertingDepth(true);
     try {
       const result = await convertVideoToDepth(workspaceId, {
         nodeId: sourceNodeId || id,
@@ -1857,7 +1915,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('depthVideo.toast.failed');
-        updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed' });
+        const settlement = planVideoDepthSettlement({ targetNodeId: id, error: message });
+        applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
         toast.error(message);
         return;
       }
@@ -1879,35 +1938,21 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       });
       setFailedPreviewUrl(null);
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
-      toast.success(t('depthVideo.toast.success'));
     } catch (error) {
       if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       const message = error instanceof Error && error.message ? error.message : t('depthVideo.toast.failed');
-      updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed' });
+      const settlement = planVideoDepthSettlement({ targetNodeId: id, error: message });
+      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
       toast.error(message);
     } finally {
-      releaseDepthConversion(id);
-      setIsConvertingDepth(false);
+      releaseDerivedTask(VIDEO_DEPTH_ORIGIN, id);
     }
-  }, [applyCanvasInputMutation, id, isConvertingDepth, label, nodeData, resolvedWorkspaceId, t, updateNodeData]);
-
-  // 页面重载/宿主重启后，没有活跃请求的 running 深度节点收敛为可重试错误（Issue #3586）
-  useEffect(() => {
-    if (!shouldSelfHealDepthNode(nodeData as unknown as Record<string, unknown>, id)) return;
-    updateNodeData({
-      executionStatus: 'error',
-      executionError: t('depthVideo.toast.interrupted'),
-      status: 'failed',
-      realPath: undefined,
-      mediaUrl: undefined,
-      previewUrl: undefined,
-    });
-  }, [id, nodeData, t, updateNodeData]);
+  }, [applyCanvasInputMutation, id, label, nodeData, t, updateNodeData]);
 
   // 片段截图节点失败重试：就地重新截取原模式/时间点，不落普通生图
   const handleRetryFrameCapture = useCallback(async () => {
-    if (isFrameCaptureActive(id)) return;
-    const workspaceId = resolvedWorkspaceId ?? '';
+    if (isDerivedTaskActive(VIDEO_FRAME_CAPTURE_ORIGIN, id)) return;
+    const workspaceId = resolvedWorkspaceIdRef.current ?? '';
     if (!workspaceId) {
       toast.error(t('captureFrame.noWorkspace'));
       return;
@@ -1946,7 +1991,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         ? nodeData.captureTimeSeconds
         : (mode === 'current' ? 0 : undefined);
     const title = sanitizeCaptureFrameLabel(label) || t('pill.captureFrame');
-    registerFrameCapture(id);
+    registerDerivedTask(VIDEO_FRAME_CAPTURE_ORIGIN, id);
     updateNodeData({
       executionStatus: 'running',
       executionError: undefined,
@@ -1968,13 +2013,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('captureFrame.toast.failed');
-        updateNodeData({
-          executionStatus: 'error',
-          executionError: message,
-          executionProgress: undefined,
-          executionProgressMessage: undefined,
-          status: 'failed',
-        });
+        const settlement = planVideoFrameCaptureSettlement({ targetNodeId: id, error: message });
+        applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
         toast.error(message);
         return;
       }
@@ -2004,36 +2044,43 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     } catch (error) {
       if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       const message = error instanceof Error && error.message ? error.message : t('captureFrame.toast.failed');
-      updateNodeData({
-        executionStatus: 'error',
-        executionError: message,
-        executionProgress: undefined,
-        executionProgressMessage: undefined,
-        status: 'failed',
-      });
+      const settlement = planVideoFrameCaptureSettlement({ targetNodeId: id, error: message });
+      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
       toast.error(message);
     } finally {
-      releaseFrameCapture(id);
+      releaseDerivedTask(VIDEO_FRAME_CAPTURE_ORIGIN, id);
     }
-  }, [applyCanvasInputMutation, id, label, nodeData.captureMode, nodeData.captureTimeSeconds, nodeData.sourceVideoNodeId, nodeData.sourceVideoPath, resolvedWorkspaceId, t, updateNodeData]);
+  }, [applyCanvasInputMutation, id, label, nodeData.captureMode, nodeData.captureTimeSeconds, nodeData.sourceVideoNodeId, nodeData.sourceVideoPath, t, updateNodeData]);
 
-  // 页面重载/宿主重启后，无活跃请求的 running 片段截图节点收敛为可重试错误
+  // 页面重载/宿主重启后，统一将失联的派生任务节点收敛为可重试错误态
   useEffect(() => {
-    if (!shouldSelfHealFrameCaptureNode(nodeData as unknown as Record<string, unknown>, id)) return;
+    const staleOrigin = shouldSelfHealDerivedTaskNode(nodeData as unknown as Record<string, unknown>, id);
+    if (!staleOrigin) return;
+    const interruptedKeyMap: Record<string, string> = {
+      [VIDEO_EXTRACTION_ORIGIN]: 'extractVideo.toast.interrupted',
+      [STT_NODE_ORIGIN]: 'stt.toast.interrupted',
+      [AUDIO_EXTRACT_ORIGIN]: 'extractAudio.toast.interrupted',
+      [VIDEO_DEPTH_ORIGIN]: 'depthVideo.toast.interrupted',
+      [VIDEO_FRAME_CAPTURE_ORIGIN]: 'captureFrame.toast.interrupted',
+    };
+    const interruptedKey = interruptedKeyMap[staleOrigin];
+    if (!interruptedKey) return;
     updateNodeData({
       executionStatus: 'error',
-      executionError: t('captureFrame.toast.interrupted'),
+      executionError: t(interruptedKey),
       executionProgress: undefined,
       executionProgressMessage: undefined,
       status: 'failed',
-      mediaUrl: undefined,
-      previewUrl: undefined,
-      mediaAssets: undefined,
+      ...(staleOrigin === AUDIO_EXTRACT_ORIGIN ? { audioExtractActive: true } : {}),
+      ...(staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN
+        ? { realPath: undefined, mediaUrl: undefined, previewUrl: undefined, mediaAssets: undefined }
+        : {}),
     });
   }, [id, nodeData, t, updateNodeData]);
 
-  const handleReextractFromUpstream = useCallback(async () => {
-    if (extractingMediaRef.current) return;
+  // 提取素材下游卡片内就地重试 / 离线重新提取（绝不新建重复节点，也不修改源文本节点）
+  const handleRetryVideoExtraction = useCallback(async () => {
+    if (isDerivedTaskActive(VIDEO_EXTRACTION_ORIGIN, id)) return;
     const workspaceId = resolvedWorkspaceIdRef.current ?? '';
     if (!workspaceId) {
       toast.error(t('extractVideo.noWorkspace'));
@@ -2047,44 +2094,70 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         : store.edges.find((edge) => edge.target === id)?.source ?? '';
     const textNode = sourceTextNodeId ? store.nodes.find((n) => n.id === sourceTextNodeId) : undefined;
     const sourceText = textNode?.data ? readCurrentText(textNode.data as Record<string, unknown>) : '';
-    const detected = extractSocialVideoUrl(sourceText);
-    if (!textNode || !detected?.url) {
+    const fallbackUrl = typeof (nodeData as Record<string, unknown>).sourceUrl === 'string'
+      ? ((nodeData as Record<string, unknown>).sourceUrl as string)
+      : '';
+    const detected = extractSocialVideoUrl(sourceText) ?? extractSocialVideoUrl(fallbackUrl);
+    if (!detected?.url) {
       toast.error(t('extractVideo.noUrl'));
       return;
     }
-    extractingMediaRef.current = true;
-    setIsExtractingMedia(true);
+
+    const effectiveTextNodeId = textNode?.id ?? sourceTextNodeId;
+    const provision = planVideoExtractionProvisioning({
+      textNodeId: effectiveTextNodeId,
+      textPosition: textNode?.position ?? { x: 0, y: 0 },
+      textNodeWidth: Number((textNode?.data as Record<string, unknown> | undefined)?.nodeWidth) || 350,
+      sourceUrl: detected.url,
+      label: label || t('extractVideo.nodeLabel'),
+      runningMessage: t('extractVideo.running'),
+      existingNodeId: id,
+      currentNodes: store.nodes,
+      currentEdges: store.edges,
+      isNodeActive: (nodeId) => isDerivedTaskActive(VIDEO_EXTRACTION_ORIGIN, nodeId),
+    });
+    if (provision.mode === 'noop') return;
+
+    const currentPlaceholder = store.nodes.find((n) => n.id === id);
+    registerDerivedTask(VIDEO_EXTRACTION_ORIGIN, id);
+    setFailedPreviewUrl(null);
     try {
+      applyCanvasInputMutation({
+        addNodes: provision.addNodes as any,
+        addEdges: provision.addEdges,
+        nodePatches: provision.nodePatches as any,
+      });
+
       const result = await extractVideoFromUrl(workspaceId, {
-        nodeId: textNode.id,
+        nodeId: effectiveTextNodeId || id,
         url: detected.url,
       });
       if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+
       const extracted = result.body?.data;
       const hasCarouselImages = Array.isArray(extracted?.images) && extracted.images.length > 0;
       if (!result.ok || !extracted || (!extracted.mediaUrl && !hasCarouselImages)) {
         const message = result.body?.message || result.body?.error || t('extractVideo.toast.failed');
+        const settlement = planVideoExtractionSettlement({
+          targetNodeId: id,
+          textNodeId: effectiveTextNodeId,
+          sourceUrl: detected.url,
+          error: message,
+        });
+        applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
         toast.error(message);
         return;
       }
+
       const live = useCanvasStore.getState();
-      const normalizedNodes = live.nodes.map((node) => (
-        node.id === id
-          ? {
-              ...node,
-              data: {
-                ...(node.data as Record<string, unknown>),
-                origin: VIDEO_EXTRACTION_ORIGIN,
-                sourceTextNodeId: textNode.id,
-              },
-            }
-          : node
-      ));
-      const plan = planVideoExtractionDownstream({
-        textNodeId: textNode.id,
-        textPosition: textNode.position ?? { x: 0, y: 0 },
-        textNodeWidth: Number((textNode.data as Record<string, unknown> | undefined)?.nodeWidth) || 350,
-        parentGroupId: textNode.parentId,
+      const settlement = planVideoExtractionSettlement({
+        targetNodeId: id,
+        textNodeId: effectiveTextNodeId,
+        textPosition: textNode?.position ?? { x: 0, y: 0 },
+        textNodeWidth: Number((textNode?.data as Record<string, unknown> | undefined)?.nodeWidth) || 350,
+        placeholderPosition: currentPlaceholder?.position,
+        parentGroupId: currentPlaceholder?.parentId ?? textNode?.parentId,
+        sourceUrl: detected.url,
         videoResult: {
           mediaKind: extracted.mediaKind,
           videoPath: extracted.videoPath,
@@ -2106,30 +2179,38 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         imageLabelPrefix: t('extractVideo.imageLabel'),
         audioLabel: t('extractVideo.audioLabel'),
         groupLabel: t('extractVideo.groupLabel'),
-        currentNodes: normalizedNodes,
+        currentNodes: live.nodes,
         currentEdges: live.edges,
       });
-      if (!plan) {
-        toast.error(t('extractVideo.toast.failed'));
-        return;
-      }
-      setFailedPreviewUrl(null);
+      const settledAddNodes = settlement.addNodes.map((n) => ({
+        ...n,
+        data: { ...n.data, __workspaceId: workspaceId },
+      }));
       applyCanvasInputMutation({
-        ...(plan.removeNodeIds?.length ? { removeNodeIds: plan.removeNodeIds } : {}),
-        ...(plan.removeEdgeIds?.length ? { removeEdgeIds: plan.removeEdgeIds } : {}),
-        addNodes: plan.addNodes as any,
-        addEdges: plan.addEdges,
-        nodePatches: plan.nodePatches as any,
+        ...(settlement.removeNodeIds?.length ? { removeNodeIds: settlement.removeNodeIds } : {}),
+        ...(settlement.removeEdgeIds?.length ? { removeEdgeIds: settlement.removeEdgeIds } : {}),
+        ...(settledAddNodes.length ? { addNodes: settledAddNodes as any } : {}),
+        ...(settlement.addEdges.length ? { addEdges: settlement.addEdges } : {}),
+        ...(settlement.nodePatches.length ? { nodePatches: settlement.nodePatches as any } : {}),
       });
+      if (settlement.targetNodeId !== id) {
+        selectTargetNode(settlement.targetNodeId, setNodes);
+      }
     } catch (error) {
       if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       const message = error instanceof Error && error.message ? error.message : t('extractVideo.toast.failed');
+      const settlement = planVideoExtractionSettlement({
+        targetNodeId: id,
+        textNodeId: effectiveTextNodeId,
+        sourceUrl: detected.url,
+        error: message,
+      });
+      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
       toast.error(message);
     } finally {
-      extractingMediaRef.current = false;
-      setIsExtractingMedia(false);
+      releaseDerivedTask(VIDEO_EXTRACTION_ORIGIN, id);
     }
-  }, [applyCanvasInputMutation, id, nodeData, t]);
+  }, [applyCanvasInputMutation, id, label, nodeData, setNodes, t]);
 
   const offlineRecovery = useMemo(() => {
     if (!effectiveOffline) return undefined;
@@ -2138,8 +2219,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         hint: t('node.offlineExtractHint'),
         action: {
           label: t('node.reextract'),
-          onClick: () => { void handleReextractFromUpstream(); },
-          disabled: isExtractingMedia,
+          onClick: () => { void handleRetryVideoExtraction(); },
+          disabled: isDerivedTaskActive(VIDEO_EXTRACTION_ORIGIN, id),
         },
       };
     }
@@ -2149,7 +2230,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         action: {
           label: t('node.recapture'),
           onClick: () => { void handleRetryFrameCapture(); },
-          disabled: isFrameCaptureActive(id),
+          disabled: isDerivedTaskActive(VIDEO_FRAME_CAPTURE_ORIGIN, id),
         },
       };
     }
@@ -2159,7 +2240,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         action: {
           label: t('node.regenerate'),
           onClick: () => { void handleRetryAudioExtract(); },
-          disabled: isExtractingAudio,
+          disabled: isDerivedTaskActive(AUDIO_EXTRACT_ORIGIN, id),
         },
       };
     }
@@ -2169,53 +2250,42 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         action: {
           label: t('node.regenerate'),
           onClick: () => { void handleRetryDepthVideo(); },
-          disabled: isConvertingDepth,
+          disabled: isDerivedTaskActive(VIDEO_DEPTH_ORIGIN, id),
         },
       };
     }
     return undefined;
   }, [
     effectiveOffline,
-    handleReextractFromUpstream,
     handleRetryAudioExtract,
     handleRetryDepthVideo,
     handleRetryFrameCapture,
+    handleRetryVideoExtraction,
     id,
-    isConvertingDepth,
-    isExtractingAudio,
-    isExtractingMedia,
     nodeData.origin,
     t,
   ]);
 
   const handleMediaRetry = useCallback(() => {
+    if (nodeData.origin === VIDEO_EXTRACTION_ORIGIN) {
+      void handleRetryVideoExtraction();
+      return;
+    }
     if (materialType === 'image' && nodeData.origin === VIDEO_FRAME_CAPTURE_ORIGIN) {
       void handleRetryFrameCapture();
       return;
     }
-    if (materialType === 'video' && nodeData.origin === 'video_depth') {
+    if (materialType === 'video' && nodeData.origin === VIDEO_DEPTH_ORIGIN) {
       void handleRetryDepthVideo();
       return;
     }
-    const isAudioExtract = materialType === 'audio' && (nodeData.origin === 'audio_extract' || nodeData.audioExtractActive === true);
+    const isAudioExtract = materialType === 'audio' && (nodeData.origin === AUDIO_EXTRACT_ORIGIN || nodeData.audioExtractActive === true);
     if (isAudioExtract) {
       void handleRetryAudioExtract();
       return;
     }
-    if (materialType === 'audio' && nodeData.sttActive === true) {
-      handleSpeechToText();
-      return;
-    }
-    if (materialType === 'video' && nodeData.videoDeconstructActive === true) {
-      handleDeconstructVideo();
-      return;
-    }
-    if (materialType === 'video' && nodeData.videoStoryboardActive === true) {
-      handleStoryboardVideo();
-      return;
-    }
     handleGenerate();
-  }, [handleDeconstructVideo, handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryFrameCapture, handleSpeechToText, handleStoryboardVideo, materialType, nodeData]);
+  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData]);
 
   const attachedStyleRefs = useMemo(() => normalizeNodeStyleRefs(nodeData.styleRefs), [nodeData.styleRefs]);
 
@@ -2404,17 +2474,31 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             onPaste={handleTextPaste}
           >
             {generationStatus ? (
-              <GenerationStateContainer
-                status={generationStatus}
-                loadingAspectRatio="auto"
-                errorMessage={executionError ?? errorMessage}
-                errorDetail={executionErrorDetail}
-                onSwitchGroup={handleSwitchErrorGroup}
-                taskId={nodeData.taskId}
-                onRetry={() => handleGenerate()}
-              >
-                {textBody}
-              </GenerationStateContainer>
+              (() => {
+                const liveTextProgress = readNodeExecutionProgress(nodeData as unknown as Record<string, unknown>);
+                return (
+                  <GenerationStateContainer
+                    status={generationStatus}
+                    loadingAspectRatio="auto"
+                    errorMessage={executionError ?? errorMessage}
+                    errorUpstream={executionUpstream}
+                    errorDetail={executionErrorDetail}
+                    onSwitchGroup={handleSwitchErrorGroup}
+                    taskId={nodeData.taskId}
+                    progress={liveTextProgress.progress}
+                    progressMessage={liveTextProgress.progressMessage}
+                    onRetry={() => {
+                      if (nodeData.origin === STT_NODE_ORIGIN) {
+                        retrySpeechToTextNode(id, t, resolvedWorkspaceId, () => resolvedWorkspaceIdRef.current);
+                        return;
+                      }
+                      handleGenerate();
+                    }}
+                  >
+                    {textBody}
+                  </GenerationStateContainer>
+                );
+              })()
             ) : (
               textBody
             )}

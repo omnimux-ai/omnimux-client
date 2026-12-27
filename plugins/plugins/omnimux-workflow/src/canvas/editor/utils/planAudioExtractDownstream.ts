@@ -1,16 +1,19 @@
 /**
  * 视频节点「提取音频」下游音频素材节点规划纯函数。
  *
- * 契约规范（先建新节点，隔离执行收敛）：
+ * 契约规范（统一工具栏派生规范）：
  * 1. 阶段一：乐观预建（planAudioExtractProvisioning）
- *    - 点击「提取音频」后，立即在视频右侧安全槽位规划并创建/激活下游音频节点（Running 态），
- *      建立从源视频到音频节点的连线；源视频节点零侵入（不设 running、不设 error）；
+ *    - 工具栏点击（未传 existingNodeId）：始终新建独立下游音频节点（running + generating + out->in 连线），
+ *      在视频右侧无重叠空槽放置，支持父分组继承与扩张；源视频节点零侵入；
+ *    - 卡片内重试（传 existingNodeId）：就地将该节点置回 running；若该节点仍在活跃执行则返回 noop 防抖。
  * 2. 阶段二：结果结算（planAudioExtractSettlement）
- *    - 提取成功：就地将下游音频节点补丁为 completed 态，回填音频路径、时长与播放器；
- *    - 提取失败/无音轨：就地将下游音频节点置为 error 态，展示报错卡片与重试按钮；源视频不受影响；
- * 3. 向后兼容（planAudioExtractDownstream）
- *    - 组合预建与结算两步，满足传统一次性全量规划场景。
+ *    - 提取成功：就地将下游音频节点补丁为 completed 态，清空进度文案，回填音频路径、时长与播放器；
+ *    - 提取失败/无音轨：就地将下游音频节点置为 error 态，清空进度文案，展示报错卡片与重试按钮；源视频不受影响；
+ * 3. 向后兼容（planAudioExtractDownstream）。
  */
+
+import { buildParentGroupExpansionPatch } from './planVideoExtractionDownstream.ts';
+import { findDerivedDownstreamPosition } from './toolbarDerivedTaskContract.ts';
 
 export const AUDIO_EXTRACT_ORIGIN = 'audio_extract';
 export const AUDIO_EXTRACT_SOURCE_HANDLE = 'out';
@@ -20,6 +23,10 @@ export const AUDIO_EXTRACT_DOWNSTREAM_GAP = 120;
 export interface AudioExtractGraphNode {
   id: string;
   type?: string;
+  parentId?: string;
+  width?: number;
+  height?: number;
+  style?: object;
   data?: Record<string, unknown>;
   position?: { x: number; y: number };
   selected?: boolean;
@@ -51,6 +58,7 @@ export interface AudioExtractOutputData {
 export interface AudioExtractNodePatch {
   nodeId: string;
   data: Record<string, unknown>;
+  node?: Record<string, unknown>;
 }
 
 export interface AudioExtractCreatedNode {
@@ -58,6 +66,8 @@ export interface AudioExtractCreatedNode {
   type: 'material';
   position: { x: number; y: number };
   selected: boolean;
+  parentId?: string;
+  extent?: 'parent';
   data: Record<string, unknown>;
 }
 
@@ -73,10 +83,14 @@ export interface PlanAudioExtractProvisioningInput {
   videoNodeId: string;
   videoPosition: { x: number; y: number };
   videoNodeWidth: number;
+  parentGroupId?: string;
   label?: string;
+  runningMessage?: string;
+  existingNodeId?: string;
   currentNodes: AudioExtractGraphNode[];
   currentEdges: AudioExtractGraphEdge[];
   createNodeId?: () => string;
+  isNodeActive?: (nodeId: string) => boolean;
 }
 
 export interface PlanAudioExtractSettlementInput {
@@ -152,96 +166,84 @@ function hasDrawableEdge(
 }
 
 /**
- * 阶段一：乐观预建占位规划（点击提取音频立即调用）
- * 在源视频右侧创建或激活下游音频节点（Running 态），源视频本身不做任何状态修改。
+ * 阶段一：乐观预建占位规划。
+ * 未传 existingNodeId 时始终新建独立音频节点；传入 existingNodeId 时就地重试。
  */
 export function planAudioExtractProvisioning(
   input: PlanAudioExtractProvisioningInput,
 ): AudioExtractProvisionPlan {
-  const connectedAudioNodeIds = new Set(
-    input.currentEdges
-      .filter((edge) => edge.source === input.videoNodeId)
-      .map((edge) => edge.target),
-  );
-
-  const existingNode = input.currentNodes.find((node) => {
-    if (node.data?.materialType !== 'audio') return false;
-    if (isAudioExtractDownstreamNode(node, input.videoNodeId)) return true;
-    return !node.data?.origin && connectedAudioNodeIds.has(node.id);
-  });
-
   const nodeLabel = input.label || '视频原声';
+  const runningMessage = input.runningMessage || undefined;
 
-  if (existingNode) {
-    // 若已有下游音频节点正处于 running 态，返回 noop 防抖
-    if (existingNode.data?.executionStatus === 'running') {
+  if (input.existingNodeId) {
+    const existingNode = input.currentNodes.find((node) => node.id === input.existingNodeId);
+    if (existingNode) {
+      const stillActive = input.isNodeActive ? input.isNodeActive(existingNode.id) : true;
+      if (
+        (existingNode.data?.executionStatus === 'running' || existingNode.data?.status === 'generating')
+        && stillActive
+      ) {
+        return {
+          mode: 'noop',
+          targetNodeId: existingNode.id,
+          addNodes: [],
+          addEdges: [],
+          nodePatches: [],
+        };
+      }
+
       return {
-        mode: 'noop',
+        mode: 'update',
         targetNodeId: existingNode.id,
         addNodes: [],
-        addEdges: [],
-        nodePatches: [],
+        addEdges: input.videoNodeId && !hasDrawableEdge(input.currentEdges, input.videoNodeId, existingNode.id)
+          ? [edgeBetween(input.videoNodeId, existingNode.id)]
+          : [],
+        nodePatches: [
+          {
+            nodeId: existingNode.id,
+            data: {
+              label: nodeLabel,
+              materialType: 'audio',
+              nodeKind: 'import',
+              tool: 'import',
+              selectedTool: 'import',
+              status: 'generating',
+              executionStatus: 'running',
+              executionError: undefined,
+              executionProgress: undefined,
+              executionProgressMessage: runningMessage,
+              audioExtractActive: true,
+              origin: AUDIO_EXTRACT_ORIGIN,
+              sourceVideoNodeId: input.videoNodeId,
+            },
+          },
+        ],
       };
     }
-
-    return {
-      mode: 'update',
-      targetNodeId: existingNode.id,
-      addNodes: [],
-      addEdges: hasDrawableEdge(input.currentEdges, input.videoNodeId, existingNode.id)
-        ? []
-        : [edgeBetween(input.videoNodeId, existingNode.id)],
-      nodePatches: [
-        {
-          nodeId: existingNode.id,
-          data: {
-            label: nodeLabel,
-            materialType: 'audio',
-            nodeKind: 'import',
-            tool: 'import',
-            selectedTool: 'import',
-            status: 'generating',
-            executionStatus: 'running',
-            executionError: undefined,
-            audioExtractActive: true,
-            origin: AUDIO_EXTRACT_ORIGIN,
-            sourceVideoNodeId: input.videoNodeId,
-          },
-        },
-      ],
-    };
   }
 
   const newNodeId =
     input.createNodeId?.() ??
     `node_audio_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const width =
-    Number.isFinite(input.videoNodeWidth) && input.videoNodeWidth > 0
-      ? input.videoNodeWidth
-      : 350;
-
-  const targetX = input.videoPosition.x + width + AUDIO_EXTRACT_DOWNSTREAM_GAP;
-  const isOccupiedAtY = input.currentNodes.some((node) => {
-    if (!node.position) return false;
-    const isDownstream =
-      node.data?.sourceVideoNodeId === input.videoNodeId ||
-      connectedAudioNodeIds.has(node.id);
-    if (!isDownstream) return false;
-    return Math.abs(node.position.y - input.videoPosition.y) < 60;
+  const position = findDerivedDownstreamPosition({
+    sourceNodeId: input.videoNodeId,
+    sourcePosition: input.videoPosition,
+    sourceNodeWidth: input.videoNodeWidth,
+    estimatedHeight: 160,
+    rowStep: 220,
+    overlapY: 160,
+    parentGroupId: input.parentGroupId,
+    currentNodes: input.currentNodes,
+    horizontalGap: AUDIO_EXTRACT_DOWNSTREAM_GAP,
   });
-
-  const targetY = isOccupiedAtY
-    ? input.videoPosition.y + 360
-    : input.videoPosition.y;
 
   const newNode: AudioExtractCreatedNode = {
     id: newNodeId,
     type: 'material',
-    position: {
-      x: targetX,
-      y: targetY,
-    },
+    position,
     selected: true,
+    ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
     data: {
       label: nodeLabel,
       materialType: 'audio',
@@ -251,18 +253,27 @@ export function planAudioExtractProvisioning(
       status: 'generating',
       executionStatus: 'running',
       executionError: undefined,
+      executionProgress: undefined,
+      ...(runningMessage ? { executionProgressMessage: runningMessage } : {}),
       audioExtractActive: true,
       origin: AUDIO_EXTRACT_ORIGIN,
       sourceVideoNodeId: input.videoNodeId,
     },
   };
 
+  const parentGroupPatch = buildParentGroupExpansionPatch(
+    input.currentNodes,
+    input.parentGroupId,
+    [newNode as any],
+    [],
+  );
+
   return {
     mode: 'create',
     targetNodeId: newNodeId,
     addNodes: [newNode],
     addEdges: [edgeBetween(input.videoNodeId, newNodeId)],
-    nodePatches: [],
+    nodePatches: parentGroupPatch ? [parentGroupPatch as AudioExtractNodePatch] : [],
   };
 }
 
@@ -282,6 +293,8 @@ export function planAudioExtractSettlement(
           data: {
             executionStatus: 'error',
             executionError: input.error || '视频未检测到有效音频轨',
+            executionProgress: undefined,
+            executionProgressMessage: undefined,
             audioExtractActive: true,
             status: 'failed',
           },
@@ -299,6 +312,8 @@ export function planAudioExtractSettlement(
           data: {
             executionStatus: 'error',
             executionError: input.error || '音频提取失败',
+            executionProgress: undefined,
+            executionProgressMessage: undefined,
             audioExtractActive: true,
             status: 'failed',
           },
@@ -323,6 +338,8 @@ export function planAudioExtractSettlement(
           status: 'ready',
           executionStatus: 'completed',
           executionError: undefined,
+          executionProgress: undefined,
+          executionProgressMessage: undefined,
           audioExtractActive: undefined,
           isMissing: false,
           fileMissing: undefined,
