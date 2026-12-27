@@ -14,6 +14,21 @@ import { MCP_SERVER_NAME, bareToolName, signInFor } from './engines.js'
 
 const DEFAULT_CONTEXT_WINDOW = 200_000
 const APPROVAL_TOOL_NAME = 'omnimux_bot_approve_cli_action'
+const LOCAL_BRIDGE_RULES = [
+  '',
+  '## Working inside OmniMux Bots',
+  `- The tools of the user's team reach you through the MCP server named "${MCP_SERVER_NAME}". If they are not listed up front, discover and activate them with your tool-search facilities before assuming they are missing.`,
+].join('\n')
+const ALIASED_BRIDGE_RULES = [
+  '',
+  '## Working inside OmniMux Bots',
+  `- The tools of the user's team reach you through this session's OmniMux Bots MCP server (named "${MCP_SERVER_NAME}_<id>"). If they are not listed up front, discover and activate them with your tool-search facilities before assuming they are missing.`,
+].join('\n')
+const withBridgeRules = (text, spec) => (
+  typeof text !== 'string' || text === ''
+    ? text
+    : `${text}${spec?.fingerprintedMcpAlias === true ? ALIASED_BRIDGE_RULES : LOCAL_BRIDGE_RULES}`
+)
 const IDLE_CLOSE_MS = 10 * 60_000
 const IDLE_SESSION_CLOSE_MS = 45 * 60_000
 const QUOTA_RE = /usage limit|rate limit|quota exceeded|too many requests|credit balance|billing|insufficient quota|\b429\b/i
@@ -230,6 +245,7 @@ export function createLocalAgentAdapter(deps = {}) {
     savePersistedCliSession,
     toolsForSession,
     readAttachmentBytes,
+    resolveVersionForBase,
     onCatalogModelsChanged,
     engineDeps = {},
     spawnChild,
@@ -672,7 +688,10 @@ export function createLocalAgentAdapter(deps = {}) {
         live.turnInFlight = false
         settlePendingWaitersFailClosed(live, ev.message ?? 'Local CLI error')
         rollbackIfPreAnswer()
-        const signInHint = signInFor(live.spec, live.executable, { platform })
+        const signInHint = signInFor(live.spec, live.executable, {
+          platform,
+          version: resolveVersionForBase?.(live.baseRoute ?? live.route),
+        })
         const failure = ev.resumeMissing
           ? { code: 'LOCAL_AGENT_SESSION_LOST', message: ev.message || 'Local CLI session could not resume.' }
           : normalizeFailure(ev, signInHint)
@@ -836,7 +855,10 @@ export function createLocalAgentAdapter(deps = {}) {
 
     async *stream(options) {
       const meta = resolveRouteMeta?.(options?.provider)
-      const signInCmd = signInFor(meta?.spec, meta?.executable, { platform })
+      const signInCmd = signInFor(meta?.spec, meta?.executable, {
+        platform,
+        version: resolveVersionForBase?.(meta?.baseRoute ?? options?.provider),
+      })
       if (!meta || !meta.executable) {
         const name = meta?.spec?.name ?? options?.provider ?? 'Local CLI'
         yield {
@@ -956,7 +978,8 @@ export function createLocalAgentAdapter(deps = {}) {
 
       try {
         if (!live.turnInFlight || !live.handle || !settledAnyTool) {
-          const systemText = extractSystemPrompt(options)
+          const rawSystemText = extractSystemPrompt(options)
+          const systemText = live.kind === 'acp' ? withBridgeRules(rawSystemText, live.spec) : rawSystemText
           const nextHash = sha256(systemText)
           const prevSentCount = live.sentCount
           const prevPromptHash = live.promptHash
@@ -1004,7 +1027,7 @@ export function createLocalAgentAdapter(deps = {}) {
             live.engine = engine
             if (meta.spec.kind === 'codex') live.codexEngine = engine
 
-            const mcpCreds = live.mcp ? { url: live.mcp.url, token: live.mcp.token } : undefined
+            const mcpCreds = live.mcp ? { url: live.mcp.url, token: live.mcp.token, server: live.mcp } : undefined
             if (meta.spec.kind === 'claude') {
               live.handle = await engine.open({
                 cwd: live.cwd,

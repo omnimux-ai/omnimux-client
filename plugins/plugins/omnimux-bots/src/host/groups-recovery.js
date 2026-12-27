@@ -262,6 +262,13 @@ export function createGroupRecovery({
   async function onBotDeleted(deletedBotId, touchedRoomIds = []) {
     for (const roomId of touchedRoomIds) {
       cleanRoomViewCache.delete(roomId)
+      const room = findRoom(getState(), roomId)
+      const currentSid = room?.sessions?.[deletedBotId]
+      if (currentSid) approvals?.cancelApprovalsForSession?.(currentSid)
+      for (const seg of room?.segments?.[deletedBotId] ?? []) {
+        const segId = seg?.sessionId
+        if (segId && segId !== currentSid) approvals?.cancelApprovalsForSession?.(segId)
+      }
       const key = `${roomId}:${deletedBotId}`
       const active = activeSpeakers.get(key)
       if (active) {

@@ -89,6 +89,14 @@ export const TOOLBAR_DERIVED_ACTION_REGISTRY: readonly ToolbarDerivedActionSpec[
     sourceNodeMutation: 'none',
   },
   {
+    id: 'video-crop',
+    origin: 'video_crop',
+    executionMode: 'immediate',
+    spawnPolicy: 'always-create',
+    buttonShowsTaskStatus: false,
+    sourceNodeMutation: 'none',
+  },
+  {
     id: 'image-rotate',
     origin: 'image_rotate',
     executionMode: 'immediate',

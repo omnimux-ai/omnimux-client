@@ -82,7 +82,7 @@ test('parts.js preserves exact 8 exports, install(rt) 29-key API contract, and c
     assert.equal(api.isSwitchingPart('missing-session'), false)
     assert.equal(disposedCount, 0)
     api.close()
-    assert.equal(disposedCount, 6)
+    assert.equal(disposedCount, 8)
   } finally {
     rmSync(home, { recursive: true, force: true })
   }

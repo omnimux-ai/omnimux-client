@@ -137,10 +137,14 @@ import {
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
 import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
+import { VideoCropOverlay } from '../VideoTools/VideoCropOverlay';
+import { VideoCropBar } from '../VideoTools/VideoCropBar';
 import { VideoNodeInlineToolHost, type ActiveVideoInlineTool } from '../VideoTools/VideoNodeInlineToolHost';
 import { renderVideoToolIcon, useVideoNodeTools } from '../../hooks/useVideoNodeTools';
 import { useVideoTrimAction } from '../../hooks/useVideoTrimAction';
+import { useVideoCropAction } from '../../hooks/useVideoCropAction';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
+import { VIDEO_CROP_ORIGIN, type CropNormalizedRect } from '../../utils/planVideoCropDownstream.ts';
 
 const DEFAULT_GEN_TOOLS: Record<MaterialType, MaterialTool> = {
   text: 'text-to-text',
@@ -1533,6 +1537,42 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     t,
   });
 
+  const videoCropAction = useVideoCropAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    sourceDurationSeconds:
+      typeof (nodeData as Record<string, unknown>).duration === 'number'
+        ? ((nodeData as Record<string, unknown>).duration as number)
+        : undefined,
+    cropRect: (nodeData as Record<string, unknown>).cropRect as CropNormalizedRect | undefined,
+    cropKeepAudio: (nodeData as Record<string, unknown>).cropKeepAudio as boolean | undefined,
+    sourceVideoNodeId: (nodeData as Record<string, unknown>).sourceVideoNodeId as string | undefined,
+    sourceVideoPath: (nodeData as Record<string, unknown>).sourceVideoPath as string | undefined,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    videoRef: videoElRef,
+    getWorkspaceId: () => resolvedWorkspaceIdRef.current,
+    isTargetActive,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
+
+  const handleOpenVideoCrop = useCallback(() => {
+    if (activeVideoInlineTool?.kind === 'crop') {
+      setActiveVideoInlineTool(null);
+      return;
+    }
+    videoCropAction.syncLiveDims();
+    videoCropAction.resetDraft();
+    setActiveVideoInlineTool({ kind: 'crop' });
+  }, [activeVideoInlineTool?.kind, videoCropAction]);
+
   const {
     pinnedTools: pinnedVideoTools,
     savePinned: savePinnedVideoTools,
@@ -1546,6 +1586,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onDepthVideo: () => { void handleDepthVideo(); },
     onCaptureFrame: (mode) => { void handleCaptureFrame(mode); },
     onClipTrim: handleOpenClipTrim,
+    onVideoCrop: handleOpenVideoCrop,
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -2085,6 +2126,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [VIDEO_DEPTH_ORIGIN]: 'depthVideo.toast.interrupted',
       [VIDEO_FRAME_CAPTURE_ORIGIN]: 'captureFrame.toast.interrupted',
       [VIDEO_TRIM_ORIGIN]: 'clipTrim.toast.interrupted',
+      [VIDEO_CROP_ORIGIN]: 'videoCrop.toast.interrupted',
       [IMAGE_ROTATE_ORIGIN]: 'imgTool.rotate.interrupted',
       [IMAGE_CROP_ORIGIN]: 'imgTool.crop.interrupted',
       [IMAGE_GRID_SPLIT_ORIGIN]: 'imgTool.gridSplit.interrupted',
@@ -2104,7 +2146,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       executionProgressMessage: undefined,
       status: 'failed',
       ...(staleOrigin === AUDIO_EXTRACT_ORIGIN ? { audioExtractActive: true } : {}),
-      ...(staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || isDerivedImageOrigin
+      ...(staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || staleOrigin === VIDEO_CROP_ORIGIN || isDerivedImageOrigin
         ? { realPath: undefined, mediaUrl: undefined, previewUrl: undefined, mediaAssets: undefined }
         : {}),
     });
@@ -2313,6 +2355,16 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         },
       };
     }
+    if (nodeData.origin === VIDEO_CROP_ORIGIN) {
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.regenerate'),
+          onClick: () => { void videoCropAction.retryCrop(); },
+          disabled: isDerivedTaskActive(VIDEO_CROP_ORIGIN, id),
+        },
+      };
+    }
     if (
       nodeData.origin === IMAGE_ROTATE_ORIGIN
       || nodeData.origin === IMAGE_CROP_ORIGIN
@@ -2340,6 +2392,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     id,
     nodeData.origin,
     t,
+    videoCropAction,
     videoTrimAction,
   ]);
 
@@ -2372,13 +2425,17 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       void videoTrimAction.retryTrim();
       return;
     }
+    if (materialType === 'video' && nodeData.origin === VIDEO_CROP_ORIGIN) {
+      void videoCropAction.retryCrop();
+      return;
+    }
     const isAudioExtract = materialType === 'audio' && (nodeData.origin === AUDIO_EXTRACT_ORIGIN || nodeData.audioExtractActive === true);
     if (isAudioExtract) {
       void handleRetryAudioExtract();
       return;
     }
     handleGenerate();
-  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryDerivedImage, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoTrimAction]);
+  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryDerivedImage, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCropAction, videoTrimAction]);
 
   const attachedStyleRefs = useMemo(() => normalizeNodeStyleRefs(nodeData.styleRefs), [nodeData.styleRefs]);
 
@@ -2648,7 +2705,21 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         )}
 
         {materialType === 'video' && (
-          <VideoNodeInlineToolHost activeTool={activeVideoInlineTool} slot="overlay" />
+          <VideoNodeInlineToolHost
+            activeTool={activeVideoInlineTool}
+            slot="overlay"
+            overlayContent={
+              activeVideoInlineTool?.kind === 'crop' ? (
+                <VideoCropOverlay
+                  crop={videoCropAction.draftCrop}
+                  sourceWidth={videoCropAction.resolvedSourceWidth}
+                  sourceHeight={videoCropAction.resolvedSourceHeight}
+                  onChange={videoCropAction.setDraftCrop}
+                  onAspectFree={() => videoCropAction.setPreset('free')}
+                />
+              ) : undefined
+            }
+          />
         )}
       </div>
 
@@ -2670,6 +2741,23 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                 onConfirm={(params) => {
                   setActiveVideoInlineTool(null);
                   void videoTrimAction.runTrim(params);
+                }}
+              />
+            ) : activeVideoInlineTool?.kind === 'crop' ? (
+              <VideoCropBar
+                crop={videoCropAction.draftCrop}
+                preset={videoCropAction.preset}
+                keepAudio={videoCropAction.keepAudio}
+                sourceWidth={videoCropAction.resolvedSourceWidth}
+                sourceHeight={videoCropAction.resolvedSourceHeight}
+                onSelectPreset={videoCropAction.selectPreset}
+                onToggleKeepAudio={() => videoCropAction.setKeepAudio((v) => !v)}
+                onCancel={() => setActiveVideoInlineTool(null)}
+                onConfirm={() => {
+                  const snapshotCrop = videoCropAction.draftCrop;
+                  const snapshotAudio = videoCropAction.keepAudio;
+                  setActiveVideoInlineTool(null);
+                  void videoCropAction.runCrop(snapshotCrop, snapshotAudio);
                 }}
               />
             ) : undefined

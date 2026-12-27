@@ -1,5 +1,6 @@
 import * as probe from './probe.js'
 import * as trim from './trim.js'
+import * as crop from './crop.js'
 import * as merge from './merge.js'
 import * as split from './split.js'
 import * as audio from './audio.js'
@@ -26,6 +27,7 @@ import * as depth from './depth.js'
 export const CAPABILITIES = {
   media_metadata: probe,
   video_trim: trim,
+  video_crop: crop,
   video_merge: merge,
   video_split: split,
   audio_extract: audio.extract,

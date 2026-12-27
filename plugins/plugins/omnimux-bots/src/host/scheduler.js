@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { openCoordinationDb } from '../vendor/coordination-db.js'
+import { isSqliteBusyError, openCoordinationDb } from '../vendor/coordination-db.js'
 import {
   acquireHostLock,
   enforceSecureDbPermissions,
@@ -181,6 +181,8 @@ export function createScheduler(ctx, {
     hasCanonicalWorkspaceConflict,
     dispatchClaimedWork,
     kickScheduler,
+    kickSchedulerSafe,
+    clearRetryTimer,
     yieldToolTurn,
     dispatchNote,
     recordDirectDeliveryAttempt,
@@ -242,8 +244,10 @@ export function createScheduler(ctx, {
     emitWorkSettled,
     applyDeliveryEffects,
     kickScheduler,
+    kickSchedulerSafe,
     runningJobsCount,
     onToolActivityChanged,
+    warn,
   })
 
   const {
@@ -299,6 +303,7 @@ export function createScheduler(ctx, {
     hasCanonicalWorkspaceConflict,
     dispatchClaimedWork,
     kickScheduler,
+    kickSchedulerSafe,
     runningJobsCount,
     reconcileReceipt,
   })
@@ -328,6 +333,7 @@ export function createScheduler(ctx, {
     for (const controller of recoveryControllers) controller.abort()
     for (const timer of recoveryRetries.values()) clearTimeout(timer)
     recoveryRetries.clear()
+    clearRetryTimer()
     offPreStep()
     offSessionEvent()
     offAgentStatus()
