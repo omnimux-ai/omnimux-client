@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DirectorOperationRequestDto as DirectorOperationRequest } from '../../../shared/directorOperationTypes';
-import type { DirectorAdapters, DirectorMountHandle, DirectorScene, DirectorSceneProps, DirectorImageResource } from '../../../director/contract';
+import type { DirectorAdapters, DirectorAsset, DirectorMountHandle, DirectorScene, DirectorSceneProps, DirectorImageResource, DirectorTaskOrigin } from '../../../director/contract';
+import {
+  DIRECTOR_RETRY_EVENT,
+  buildDirectorTaskCompletePatch,
+  buildDirectorTaskFailPatch,
+  buildDirectorTaskNodeAndEdge,
+  isDirectorTaskActive,
+  isDirectorTaskOrigin,
+  registerDirectorTask,
+  releaseDirectorTask,
+  selfHealDirectorTaskNodes,
+} from './directorTaskActivity';
 import { DIRECTOR_OPEN_EVENT } from '../../nodes/definitions/director';
 import { planDirectorOutput, rollbackDirectorOutput } from '../../bridge/directorOutputPlan';
 import { planDirectorReferenceImage } from '../../bridge/directorReferencePlan';
@@ -23,6 +34,63 @@ function emptyScene(title: string): DirectorScene {
     shots: [{ id: shotId, name: '镜头 1', cameraId, duration: 5, fps: 30, shotSize: 'medium', cameraMove: 'static', prompt: '' }], activeShotId: shotId, createdAt: now, updatedAt: now, aspectRatio: 'adaptive' };
 }
 
+export interface WorkspaceAssetLedgerItemLike {
+  id: string;
+  name: string;
+  type?: string;
+  relative_path: string;
+  mimeType?: string | null;
+  sizeBytes?: number | null;
+  size?: number | null;
+}
+
+export function mapDirectorLedgerAssets(items: readonly WorkspaceAssetLedgerItemLike[]): DirectorAsset[] {
+  const out: DirectorAsset[] = [];
+  for (const item of items) {
+    const isModel = item.type === 'model'
+      || item.type === '3d'
+      || /\.(glb|gltf)$/i.test(item.relative_path || item.name || '')
+      || /gltf|glb|model\//i.test(item.mimeType || '');
+    const kind: DirectorAsset['kind'] | null = isModel
+      ? 'model'
+      : item.type === 'image'
+        ? 'image'
+        : item.type === 'video'
+          ? 'video'
+          : null;
+    if (!kind) continue;
+    out.push({
+      id: item.id,
+      kind,
+      title: item.name,
+      tags: isModel ? ['3D模型'] : [],
+      data: {
+        storageKey: item.relative_path,
+        url: item.relative_path,
+        dataUrl: item.relative_path,
+        mimeType: item.mimeType ?? undefined,
+        bytes: item.sizeBytes ?? item.size ?? undefined,
+        ...(isModel ? { fileName: item.name } : {}),
+      },
+    });
+  }
+  return out;
+}
+
+function mapCanvasImageNodes(nodes: ReturnType<typeof useCanvasStore.getState>['nodes']) {
+  return nodes
+    .filter(node => node.type === 'material' && node.data.materialType === 'image' && typeof node.data.relativePath === 'string')
+    .map(node => ({
+      id: node.id,
+      title: String(node.data.label || '画布图片'),
+      metadata: {
+        content: String(node.data.relativePath),
+        storageKey: String(node.data.relativePath),
+        mimeType: String(node.data.mimeType || 'image/png'),
+      },
+    }));
+}
+
 export function DirectorPanel({ workspaceId, saveGraph }: { workspaceId: string | null; saveGraph: () => Promise<number> }) {
   const [nodeId, setNodeId] = useState<string | null>(null);
   const [status, setStatus] = useState('');
@@ -41,6 +109,66 @@ export function DirectorPanel({ workspaceId, saveGraph }: { workspaceId: string 
     window.addEventListener(DIRECTOR_OPEN_EVENT, listener);
     return () => window.removeEventListener(DIRECTOR_OPEN_EVENT, listener);
   }, []);
+  // Self-heal orphaned director_* task nodes on canvas mount/workspace load.
+  useEffect(() => {
+    if (!workspaceId) return;
+    const current = useCanvasStore.getState().nodes;
+    const healed = selfHealDirectorTaskNodes(current as unknown as Array<{ id: string; type?: string; data?: Record<string, unknown> }>);
+    if (healed.healedIds.length > 0) {
+      useCanvasStore.getState().setNodes(healed.nodes as unknown as typeof current);
+    }
+  }, [workspaceId]);
+  // In-card retry handler for failed Director task nodes.
+  useEffect(() => {
+    if (!workspaceId) return;
+    const onRetry = (event: Event) => {
+      const detail = (event as CustomEvent<{ nodeId?: unknown; origin?: unknown }>).detail;
+      const targetNodeId = typeof detail?.nodeId === 'string' ? detail.nodeId : '';
+      const origin = detail?.origin;
+      if (!targetNodeId || !isDirectorTaskOrigin(origin) || isDirectorTaskActive(origin, targetNodeId)) return;
+      const targetNode = useCanvasStore.getState().nodes.find(n => n.id === targetNodeId);
+      if (!targetNode) return;
+      const sourceNodeId = typeof targetNode.data.directorSourceNodeId === 'string' ? targetNode.data.directorSourceNodeId : '';
+      const meta = (targetNode.data.directorTaskMeta && typeof targetNode.data.directorTaskMeta === 'object')
+        ? targetNode.data.directorTaskMeta as Record<string, unknown>
+        : {};
+      if ((origin === 'director_clay_video' || origin === 'director_screenshot') && sourceNodeId) {
+        window.dispatchEvent(new CustomEvent(DIRECTOR_OPEN_EVENT, { detail: { nodeId: sourceNodeId } }));
+        return;
+      }
+      if (!sourceNodeId) return;
+      const apiPath = directorScenePath(workspaceId, sourceNodeId);
+      registerDirectorTask(origin, targetNodeId);
+      useCanvasStore.getState().setNodes(nodes => nodes.map(n => n.id === targetNodeId ? { ...n, data: { ...n.data, status: 'generating', executionStatus: 'running', errorMessage: undefined } } : n));
+      void (async () => {
+        try {
+          if (origin === 'director_panorama' && typeof meta.requestId === 'string' && meta.requestId) {
+            const recovered = await request<{ status: string; media?: DirectorImageResource; mode?: string }>(`${apiPath}/panorama/recover`, { method: 'POST', body: { requestId: meta.requestId } });
+            if (!recovered.ok || recovered.body.status !== 'ready' || !recovered.body.media) {
+              throw new Error(!recovered.ok ? (recovered.body.error || '全景任务恢复失败') : '全景任务尚未完成，请稍后重试');
+            }
+            const media = recovered.body.media;
+            useCanvasStore.getState().setNodes(nodes => nodes.map(n => n.id === targetNodeId ? { ...n, data: { ...n.data, ...buildDirectorTaskCompletePatch({ relativePath: media.storageKey, storageKey: media.storageKey, url: managedDirectorUrl(workspaceId, media.storageKey), assetId: media.assetId, mimeType: media.mimeType, naturalWidth: media.width, naturalHeight: media.height }) } } : n));
+            return;
+          }
+          if (origin === 'director_scene_layout' && typeof meta.imageRef === 'string' && meta.imageRef) {
+            const analyzed = await request<{ elements: Array<{ name: string; type: 'person' | 'object'; x: number; depth: number }> }>(`${apiPath}/analyze`, { method: 'POST', body: { imageRef: meta.imageRef } });
+            if (!analyzed.ok) throw new Error(analyzed.body.error || '站位识别失败');
+            useCanvasStore.getState().setNodes(nodes => nodes.map(n => n.id === targetNodeId ? { ...n, data: { ...n.data, ...buildDirectorTaskCompletePatch({ label: `场景站位（${analyzed.body.elements?.length ?? 0} 项）` }) } } : n));
+            return;
+          }
+          window.dispatchEvent(new CustomEvent(DIRECTOR_OPEN_EVENT, { detail: { nodeId: sourceNodeId } }));
+          useCanvasStore.getState().setNodes(nodes => nodes.map(n => n.id === targetNodeId ? { ...n, data: { ...n.data, ...buildDirectorTaskFailPatch('请在导演台中重试该任务') } } : n));
+        } catch (err) {
+          useCanvasStore.getState().setNodes(nodes => nodes.map(n => n.id === targetNodeId ? { ...n, data: { ...n.data, ...buildDirectorTaskFailPatch(err instanceof Error ? err.message : '重试失败') } } : n));
+        } finally {
+          releaseDirectorTask(origin, targetNodeId);
+        }
+      })();
+    };
+    window.addEventListener(DIRECTOR_RETRY_EVENT, onRetry);
+    return () => window.removeEventListener(DIRECTOR_RETRY_EVENT, onRetry);
+  }, [workspaceId]);
   useEffect(() => {
     if (!workspaceId) return;
     let stopped = false;
@@ -110,7 +238,61 @@ export function DirectorPanel({ workspaceId, saveGraph }: { workspaceId: string 
         if (!result.ok) throw new Error(result.body.error || '导演智能辅助任务未完成');
         return result.body;
       };
+      let props: DirectorSceneProps;
+      const refreshPropsAssetsAndImageNodes = async () => {
+        const freshLedger = await getWorkspaceAssets(workspaceId, controller.signal); check();
+        if (!freshLedger.ok || !props) return;
+        const nextAssets = mapDirectorLedgerAssets(freshLedger.body.assets.items);
+        const nextImageNodes = mapCanvasImageNodes(useCanvasStore.getState().nodes);
+        props = { ...props, revision, assets: nextAssets, imageNodes: nextImageNodes };
+        mount.current?.update(props);
+      };
+      const provisionTaskNode = (origin: DirectorTaskOrigin, meta: { label: string; materialType: 'image' | 'video'; payload?: Record<string, unknown> }): string => {
+        const taskNodeId = `director-task-${origin}-${crypto.randomUUID()}`;
+        const nodes = useCanvasStore.getState().nodes;
+        const source = nodes.find(node => node.id === nodeId);
+        const baseX = source ? source.position.x + 420 : 420;
+        const baseY = source ? source.position.y : 0;
+        const occupied = new Set(nodes.filter(node => node.data.directorSourceNodeId === nodeId).map(node => `${Math.round(node.position.x)}:${Math.round(node.position.y)}`));
+        let position = { x: baseX, y: baseY };
+        for (let index = 0; index < 200 && occupied.has(`${Math.round(position.x)}:${Math.round(position.y)}`); index += 1) {
+          position = { x: baseX, y: baseY + (index + 1) * 370 };
+        }
+        const { node, edge } = buildDirectorTaskNodeAndEdge<typeof nodes[number], ReturnType<typeof useCanvasStore.getState>['edges'][number]>({
+          taskNodeId,
+          sourceNodeId: nodeId,
+          origin,
+          label: meta.label,
+          materialType: meta.materialType,
+          position,
+          payload: meta.payload,
+        });
+        registerDirectorTask(origin, taskNodeId);
+        useCanvasStore.getState().applyCanvasInputMutation({ addNodes: [node], addEdges: [edge] }, { undoStep: true });
+        return taskNodeId;
+      };
       const adapters: DirectorAdapters = {
+        directorTask: {
+          start: provisionTaskNode,
+          updateMeta: (taskNodeId, patch) => {
+            useCanvasStore.getState().setNodes(nodes => nodes.map(node => node.id === taskNodeId
+              ? { ...node, data: { ...node.data, directorTaskMeta: { ...(node.data.directorTaskMeta && typeof node.data.directorTaskMeta === 'object' ? node.data.directorTaskMeta as Record<string, unknown> : {}), ...patch } } }
+              : node));
+          },
+          complete: (taskNodeId, _origin, patch) => {
+            useCanvasStore.getState().setNodes(nodes => nodes.map(node => node.id === taskNodeId
+              ? { ...node, data: { ...node.data, ...buildDirectorTaskCompletePatch(patch) } }
+              : node));
+          },
+          fail: (taskNodeId, _origin, error) => {
+            useCanvasStore.getState().setNodes(nodes => nodes.map(node => node.id === taskNodeId
+              ? { ...node, data: { ...node.data, ...buildDirectorTaskFailPatch(error) } }
+              : node));
+          },
+          release: (taskNodeId, origin) => {
+            releaseDirectorTask(origin, taskNodeId);
+          },
+        },
         resolveResource: async ref => projectUrl(ref), resolveBuiltInResource: ref => projectUrl(ref),
         resolveModelDependencies: async reference => {
           const result = await postAssistant<{ mainPath: string; dependencies: Array<{ uri: string; storageKey: string }>; embeddedUris: string[] }>('model-manifest', { reference }, controller.signal);
@@ -149,6 +331,7 @@ export function DirectorPanel({ workspaceId, saveGraph }: { workspaceId: string 
               const rollbackPlan = { nodes: plan.nodes, outputNodeIds: {}, changes: [{ nodeId: plan.nodeId, previousFingerprint: null, fingerprint: directorFingerprint(added) }] };
               useCanvasStore.getState().setNodes(current => rollbackDirectorOutput(current, previous, rollbackPlan).nodes); throw error;
             }
+            void refreshPropsAssetsAndImageNodes().catch(err => console.warn('导演台资产刷新失败', err));
           }
           return { assetId: item.id, persisted: true };
         },
@@ -166,11 +349,13 @@ export function DirectorPanel({ workspaceId, saveGraph }: { workspaceId: string 
           if (asset.kind === 'model') {
             const verified = await postAssistant<{ resource: { assetId: string; confirmed: true } }>('model-manifest', { reference: resource }, controller.signal);
             if (!verified.resource.confirmed) throw new Error('模型尚未收到主机清单确认');
+            void refreshPropsAssetsAndImageNodes().catch(err => console.warn('导演台资产刷新失败', err));
             return { assetId: verified.resource.assetId, created: false, confirmed: true };
           }
           const ledger = await getWorkspaceAssets(workspaceId);
           check(); const item = ledger.body.assets?.items.find(item => item.relative_path === resource);
           if (!ledger.ok || !item) throw new Error('素材尚未收到项目账本确认');
+          void refreshPropsAssetsAndImageNodes().catch(err => console.warn('导演台资产刷新失败', err));
           return { assetId: item.id, created: false, confirmed: true };
         },
         exportOutput: async (output, context) => {
@@ -193,6 +378,7 @@ export function DirectorPanel({ workspaceId, saveGraph }: { workspaceId: string 
             throw error;
           }
           const resource = video || image;
+          void refreshPropsAssetsAndImageNodes().catch(err => console.warn('导演台资产刷新失败', err));
           return { confirmed: true, resource: { ...resource, assetId: resource.assetId!, outputNodeId: (video ? plan.outputNodeIds.video : plan.outputNodeIds.image)! } };
         },
         exportScreenshot: async (input, context) => {
@@ -227,6 +413,20 @@ export function DirectorPanel({ workspaceId, saveGraph }: { workspaceId: string 
           const nodes = useCanvasStore.getState().nodes;
           const source = nodes.find(node => node.id === nodeId);
           if (!source) throw new Error('导演台所属节点已变化');
+          if (input.taskNodeId && nodes.some(node => node.id === input.taskNodeId)) {
+            const targetId = input.taskNodeId;
+            const prevNode = nodes.find(node => node.id === targetId)!;
+            useCanvasStore.getState().setNodes(current => current.map(node => node.id === targetId
+              ? { ...node, data: { ...node.data, ...buildDirectorTaskCompletePatch({ label: input.title, relativePath: input.image.storageKey, storageKey: input.image.storageKey, url: projectUrl(input.image.storageKey), assetId: item.id, mimeType: item.mimeType || input.image.mimeType, naturalWidth: input.image.width, naturalHeight: input.image.height, directorSourceNodeId: nodeId, directorSceneId: input.scene.id, directorShotId: input.shotId, directorSourceRevision: context.revision }) } }
+              : node));
+            try { await saveRef.current(); check(); context.signal.throwIfAborted(); }
+            catch (error) {
+              useCanvasStore.getState().setNodes(current => current.map(node => node.id === targetId ? prevNode : node));
+              throw error;
+            }
+            void refreshPropsAssetsAndImageNodes().catch(err => console.warn('导演台资产刷新失败', err));
+            return { confirmed: true as const, nodeId: targetId };
+          }
           // 每次截图独立成节点：向右排布，已占用的位置继续向下错开。
           const occupied = new Set(nodes.filter(node => node.data.directorSourceNodeId === nodeId).map(node => `${Math.round(node.position.x)}:${Math.round(node.position.y)}`));
           let position = { x: source.position.x + 420, y: source.position.y };
@@ -251,6 +451,7 @@ export function DirectorPanel({ workspaceId, saveGraph }: { workspaceId: string 
               ? (error instanceof Error ? error.message : '画布保存失败')
               : `画布图片节点已保留（保存失败：${error instanceof Error ? error.message : '未知错误'}）`);
           }
+          void refreshPropsAssetsAndImageNodes().catch(err => console.warn('导演台资产刷新失败', err));
           return { confirmed: true as const, nodeId: outputNodeId };
         },
         analyzeImage: async (input, context) => {
@@ -260,16 +461,19 @@ export function DirectorPanel({ workspaceId, saveGraph }: { workspaceId: string 
         },
         generatePanorama: async (input, context) => {
           const image = await upload(input.file, 'image');
-          const requestId = crypto.randomUUID();
+          const requestId = input.requestId || crypto.randomUUID();
           await postAssistant('panorama', { requestId, prompt: input.prompt, imageRef: image.storageKey, expectedRevision: revision }, context.signal);
+          if (input.taskNodeId) adapters.directorTask?.updateMeta?.(input.taskNodeId, { requestId, sceneId: input.sceneId });
           input.onTaskUpdate?.({ id: requestId, status: 'running' });
           const result = await postAssistant<{ status: string; media?: DirectorImageResource; mode?: string }>('panorama/recover', { requestId }, context.signal);
           if (result.status !== 'ready' || !result.media || result.mode !== 'live') throw new Error(result.status === 'simulated' ? '测试图片任务不能作为真实全景成果' : '全景任务仍可恢复，请从历史记录重新收取');
           input.onTaskUpdate?.({ id: requestId, status: 'succeeded' });
           const created = { ...result.media, id: result.media.assetId || requestId, name: `全景图 - ${input.file.name}` };
-          const asset = { id: created.id, kind: 'image' as const, title: created.name, tags: ['全景图'], data: { storageKey: created.storageKey, url: created.url, dataUrl: created.url, width: created.width, height: created.height, bytes: created.bytes, mimeType: created.mimeType } };
-          props.assets = [...props.assets.filter(item => item.id !== asset.id), asset];
+          const asset: DirectorAsset = { id: created.id, kind: 'image', title: created.name, tags: ['全景图'], data: { storageKey: created.storageKey, url: created.url, dataUrl: created.url, width: created.width, height: created.height, bytes: created.bytes, mimeType: created.mimeType } };
+          const nextAssets = [...props.assets.filter(item => item.id !== asset.id), asset];
+          props = { ...props, revision, assets: nextAssets, imageNodes: mapCanvasImageNodes(useCanvasStore.getState().nodes) };
           mount.current?.update(props);
+          void refreshPropsAssetsAndImageNodes().catch(err => console.warn('导演台资产刷新失败', err));
           return created;
         },
         recoverPanoramaTasks: async context => {
@@ -286,15 +490,18 @@ export function DirectorPanel({ workspaceId, saveGraph }: { workspaceId: string 
               toast.warning(error instanceof Error ? error.message : '某条全景任务未能恢复，其他任务仍可继续');
             }
           }
+          if (recovered > 0) {
+            void refreshPropsAssetsAndImageNodes().catch(err => console.warn('导演台资产刷新失败', err));
+          }
           return recovered;
         },
         preferences: { getItem: async key => { const value = localStorage.getItem(key); return value ? JSON.parse(value) : null; }, setItem: async (key, value) => { localStorage.setItem(key, JSON.stringify(value)); } },
         notify: (kind, message) => { if (kind === 'error') toast.error(message); else if (kind === 'warning') toast.warning(message); else toast.success(message); },
       };
       const ledger = await getWorkspaceAssets(workspaceId); check();
-      const imageNodes = useCanvasStore.getState().nodes.filter(node => node.type === 'material' && node.data.materialType === 'image' && typeof node.data.relativePath === 'string').map(node => ({ id: node.id, title: String(node.data.label || '画布图片'), metadata: { content: String(node.data.relativePath), storageKey: String(node.data.relativePath), mimeType: String(node.data.mimeType || 'image/png') } }));
-      const assets = ledger.ok ? ledger.body.assets.items.filter(item => item.type === 'image' || item.type === 'video').map(item => ({ id: item.id, kind: item.type as 'image' | 'video', title: item.name, tags: [], data: { storageKey: item.relative_path, url: item.relative_path, dataUrl: item.relative_path, mimeType: item.mimeType ?? undefined, bytes: item.sizeBytes ?? item.size ?? undefined } })) : [];
-      const props: DirectorSceneProps = { identity: { userId: session.body.operatorScope, projectId: workspaceId, nodeId, sceneId: latest.id, epoch: session.body.epoch * 1000 + operationEpoch },
+      const imageNodes = mapCanvasImageNodes(useCanvasStore.getState().nodes);
+      const assets = ledger.ok ? mapDirectorLedgerAssets(ledger.body.assets.items) : [];
+      props = { identity: { userId: session.body.operatorScope, projectId: workspaceId, nodeId, sceneId: latest.id, epoch: session.body.epoch * 1000 + operationEpoch },
         scene: latest, revision, assets, imageNodes, adapters, capabilities: { analyzeImage: capability.ok && capability.body.analyzeImage.available, panoramaGeneration: capability.ok && capability.body.panorama.available },
         onChange: scene => { check(); latest = scene; }, onClose: () => { check(); setNodeId(null); } };
       const runtime = await loadDirectorRuntime(); check();

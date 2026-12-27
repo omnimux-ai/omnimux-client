@@ -10,7 +10,7 @@
       "version": "0.1.15",
       "path": "plugins/plugins/omnimux",
       "spec": "link:../../plugins/plugins/omnimux",
-      "contentHash": "sha256:4490c81ccc6b161d1c436ac5aa23fbf820ae53e809b082ab38bdeb4cf62b9dd7"
+      "contentHash": "sha256:0009bfaecf53c52dd52b6255adb9d7fa5264ec692846bdd7d61fd0818ea2f215"
     },
     {
       "name": "omnimux-analytics",
@@ -24,7 +24,7 @@
       "version": "0.2.7",
       "path": "plugins/plugins/omnimux-assets",
       "spec": "link:../../plugins/plugins/omnimux-assets",
-      "contentHash": "sha256:5cc4fa3c1e443eba28ba26997aae964c5966e7b3c2f6ccbed40e649657c6896e"
+      "contentHash": "sha256:75793e5d7decb052f839f212bb7b53a609db4b5f2d61aa3ab916d301de1d4abb"
     },
     {
       "name": "omnimux-bots",
@@ -45,7 +45,7 @@
       "version": "0.1.7",
       "path": "plugins/plugins/omnimux-clip",
       "spec": "link:../../plugins/plugins/omnimux-clip",
-      "contentHash": "sha256:6fddecd3cdfc00f30cf49fd1239ab5f119f8b70a3c59fb38d9ee7903f4e27d1a"
+      "contentHash": "sha256:b0553a33c7c1305b90d72c90eea12dbda83c12664a2e380b9b3e76354e9d34d1"
     },
     {
       "name": "omnimux-influencer",
@@ -73,7 +73,7 @@
       "version": "0.1.7",
       "path": "plugins/plugins/omnimux-products",
       "spec": "link:../../plugins/plugins/omnimux-products",
-      "contentHash": "sha256:b82f1a98174200b26969d5943306b4bf69045b33bca45b9a9d19b61d2ec4c04a"
+      "contentHash": "sha256:2dda870a4e6a7d1d3dd3cbeab39442e739115c8e6fb7930902703fe429a4a9fc"
     },
     {
       "name": "omnimux-social",
@@ -87,7 +87,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-tiktok-selection",
       "spec": "link:../../plugins/plugins/omnimux-tiktok-selection",
-      "contentHash": "sha256:818f57d18e905a8172676bd84ee5bf7b327f750d997b5a268a00ac3eedf5cd99"
+      "contentHash": "sha256:79cb6fdd7709b53d058d29d5c815df6729b1ee34680a4da06cb39048a510a646"
     },
     {
       "name": "omnimux-video",
@@ -108,7 +108,7 @@
       "version": "1.0.0-rc.8",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:e2bc485bfe39271d0bea03d4cb573fdc54962913a2b3b534a71258c68c3de6c2"
+      "contentHash": "sha256:ae217464ec03ee54c12c9db9e425d4b72f33dfc42dcdec275ed47e52a971c8d6"
     }
   ]
 }

@@ -15,6 +15,8 @@ export function AssetHubToolbar({
   onFilterChange,
   onSearchChange,
   onActionClick,
+  actionLoading = false,
+  actionDisabled = false,
   isEn = false,
 }) {
   // 上下文操作按钮严格按白名单仅在 assets 与 products 下展示
@@ -58,9 +60,15 @@ export function AssetHubToolbar({
         <button /* exempt-ui01: asset hub context primary action */
           type="button"
           className="omx-hub-toolbar__action"
+          disabled={Boolean(actionDisabled || actionLoading)}
+          aria-busy={actionLoading ? 'true' : undefined}
           onClick={onActionClick}
         >
-          {activeTab === 'products' ? <PlusIcon /> : <UploadIcon />}
+          {actionLoading ? (
+            <span className="omx-hub-action-spinner" aria-hidden="true" />
+          ) : (
+            activeTab === 'products' ? <PlusIcon /> : <UploadIcon />
+          )}
           <span>{actionLabel}</span>
         </button>
       )}

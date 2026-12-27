@@ -4,12 +4,10 @@ import {
   Button,
 } from "@openreel/ui";
 import { useNumericDraft } from "../inspector/shell/useNumericDraft";
-import React, { useState, useCallback } from "react";
-
-
-
-
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import { Sparkles, Play, Check, Loader2 } from "@/icons/lucide-compat";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import { useProjectStore } from "../../../stores/project-store";
 import { useTimelineStore } from "../../../stores/timeline-store";
 import { applyHighlightRanges } from "../../../services/highlight-apply";
@@ -34,6 +32,13 @@ export const HighlightExtractorPanel: React.FC<HighlightExtractorPanelProps> = (
   const [progress, setProgress] = useState(0);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const project = useProjectStore((s) => s.project);
   const getMediaItem = useProjectStore((s) => s.getMediaItem);
@@ -60,38 +65,68 @@ export const HighlightExtractorPanel: React.FC<HighlightExtractorPanelProps> = (
       return;
     }
 
+    const guard = createProjectTaskGuard();
     setIsProcessing(true);
     setError(null);
     setHighlights([]);
 
     try {
-      setPhase("Decoding audio...");
-      setProgress(10);
+      const results = await backgroundTasks.track(
+        {
+          id: `highlights:${guard.projectId}:${clipId}`,
+          kind: "analysis",
+          source: "highlights",
+          title: t("Find Highlights"),
+        },
+        async (ctx) => {
+          ctx.progress(0.1, "Decoding audio...");
+          if (mountedRef.current && guard.isSameProject()) {
+            setPhase("Decoding audio...");
+            setProgress(10);
+          }
 
-      const arrayBuffer = await mediaItem.blob.arrayBuffer();
-      const audioContext = new OfflineAudioContext(1, 44100, 44100);
-      const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+          const arrayBuffer = await mediaItem.blob!.arrayBuffer();
+          guard.assertSameProject();
+          if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+          const audioContext = new OfflineAudioContext(1, 44100, 44100);
+          const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+          guard.assertSameProject();
+          if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 
-      const results = await extractHighlights(
-        audioBuffer,
-        [],
-        preferences,
-        (phaseName, prog) => {
-          setPhase(phaseName);
-          setProgress(Math.round(prog));
+          const extracted = await extractHighlights(
+            audioBuffer,
+            [],
+            preferences,
+            (phaseName, prog) => {
+              if (!mountedRef.current || !guard.isSameProject() || ctx.signal.aborted) return;
+              setPhase(phaseName);
+              setProgress(Math.round(prog));
+              ctx.progress(prog / 100, phaseName);
+            },
+          );
+          guard.assertSameProject();
+          return extracted;
         },
       );
 
-      setHighlights(results);
-      setSelected(new Set(results.map((_, i) => i)));
+      if (mountedRef.current && guard.isSameProject()) {
+        setHighlights(results);
+        setSelected(new Set(results.map((_, i) => i)));
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Analysis failed");
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (mountedRef.current && guard.isSameProject()) {
+        setError(err instanceof Error ? err.message : "Analysis failed");
+      }
     } finally {
-      setIsProcessing(false);
-      setPhase("");
-      setProgress(0);
+      guard.dispose();
+      if (mountedRef.current) {
+        setIsProcessing(false);
+        setPhase("");
+        setProgress(0);
+      }
     }
-  }, [clipId, project, getMediaItem, preferences]);
+  }, [clipId, project, getMediaItem, preferences, t]);
 
   const handlePreview = useCallback(
     (highlight: HighlightResult) => {

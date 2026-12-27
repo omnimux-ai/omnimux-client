@@ -11,11 +11,13 @@ import {
   getState,
   injectProductsStyles,
   pickPath,
+  retryImportJob,
   updateProduct,
 } from 'omnimux-products/ui'
 import { useFormFilePicker } from './use-form-file-picker.js'
 
 const POLL_MS = 5000
+const IMPORT_POLL_MS = 1500
 
 /** 列表视图：默认视图，也是表单保存 / 返回后的落点。 */
 const LIST_VIEW = Object.freeze({ name: 'list' })
@@ -104,15 +106,20 @@ export function ProductTab(props) {
     }
   }, [t])
 
+  const hasImporting = useMemo(
+    () => products.some((p) => p?.status === 'importing'),
+    [products],
+  )
+
   useEffect(() => {
     if (!visible) return undefined
     const poll = () => {
       if (!activeRefresh.current) void refreshState()
     }
     void refreshState()
-    const timer = setInterval(poll, POLL_MS)
+    const timer = setInterval(poll, hasImporting ? IMPORT_POLL_MS : POLL_MS)
     return () => { clearInterval(timer) }
-  }, [visible, refreshState])
+  }, [visible, refreshState, hasImporting])
 
   const handleCreate = useCallback((kind) => {
     editRequest.current += 1
@@ -270,9 +277,48 @@ export function ProductTab(props) {
       : null)
   }, [view, formError, formBusy, onViewChange, handleSubmitForm, leaveForm, handlePick])
 
+  const handleRetryImport = useCallback(async (product) => {
+    if (!product?.id) return
+    setError('')
+    try {
+      const result = await retryImportJob(product.id)
+      if (!result.ok) {
+        setError(messageOf(result, t))
+        return
+      }
+      await refreshState()
+    } catch (caught) {
+      setError(errText(caught))
+    }
+  }, [refreshState, t])
+
+  const handleDeleteSingle = useCallback(async (product) => {
+    if (!product?.id) return
+    setError('')
+    try {
+      const result = await deleteProduct(product.id)
+      if (!result.ok) {
+        setError(messageOf(result, t))
+        return
+      }
+      setSelectedIds((prev) => {
+        if (!prev.has(product.id)) return prev
+        const next = new Set(prev)
+        next.delete(product.id)
+        return next
+      })
+      await refreshState()
+    } catch (caught) {
+      setError(errText(caught))
+    }
+  }, [refreshState, t])
+
   const onOpen = view.name === 'form'
     ? null
-    : (product) => { void handleOpenProduct(product) }
+    : (product) => {
+        if (product?.status === 'importing' || product?.status === 'import_failed') return
+        void handleOpenProduct(product)
+      }
 
   return (
     <div className="omnimux-products-list-view omnimux-assets-product-tab">
@@ -288,6 +334,8 @@ export function ProductTab(props) {
         emptyAction={<CreateProductMenu t={t} onSelect={handleCreate} />}
         onOpen={onOpen}
         onAddToChat={(product) => deliverProductReference(product)}
+        onRetryImport={handleRetryImport}
+        onDeleteProduct={handleDeleteSingle}
         selectedIds={selectedIds}
         onToggleSelect={toggleSelect}
       />

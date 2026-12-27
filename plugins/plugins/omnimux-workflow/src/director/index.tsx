@@ -34,7 +34,7 @@ export function mount(container: HTMLElement, initial: DirectorSceneProps): Dire
   const portal = document.createElement('div'); portal.className = 'wf-director-portals';
   shell.append(style, content, portal); container.append(shell);
   const root = createRoot(content);
-  let props = initial;
+  let props = { ...initial };
   let controller = new AbortController();
   let disposed = false;
   let draft = structuredClone(initial.scene);

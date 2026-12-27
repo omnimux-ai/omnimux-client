@@ -47,7 +47,9 @@ import { LoudnessPanel } from "./LoudnessPanel";
 import { BusStrip } from "./BusStrip";
 import { commitRoutingPlan } from "./routing-ui";
 import { AudioOutputSelect } from "../editor/settings/AudioOutputSelect";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
 import { exportStemsAsDownloads } from "../../services/audio-stems";
+import { createProjectTaskGuard } from "../../services/project-task-guard";
 import { toast } from "../../stores/notification-store";
 import { createMixerChannelSelector } from "../../services/audio-mixer-channels";
 import { clipNow } from "../../../../i18n/index.js";
@@ -169,6 +171,13 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
   );
   const buses = useProjectStore((state) => state.project.timeline.audioBuses) ?? NO_BUSES;
   const [exportingStems, setExportingStems] = useState<number | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Use the same graph as playback so mixer volume affects preview/playback
   const audioGraphRef = useRef<ReturnType<typeof getRealtimeAudioGraph> | null>(
@@ -434,14 +443,51 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
     void commitRoutingPlan(planStemsPreset(useProjectStore.getState().project.timeline));
   }, []);
   const exportStems = useCallback(async () => {
+    const guard = createProjectTaskGuard();
     setExportingStems(0);
     try {
-      const stems = await exportStemsAsDownloads({ onProgress: (fraction) => setExportingStems(fraction) });
-      toast.success(clipNow()("Exported {0} stem{1}: {2}", [stems.length, stems.length === 1 ? "" : "s", stems.map((s) => s.fileName).join(", ")]));
+      const stems = await backgroundTasks.track(
+        {
+          id: `stems:${guard.projectId}:${Date.now()}`,
+          kind: "export",
+          source: "stems",
+          title: clipNow()("Export stems"),
+        },
+        async (ctx) => {
+          const onAbort = () => guard.dispose();
+          const onGuardAbort = () => { /* signal already linked below */ };
+          const combined = AbortSignal.any([guard.signal, ctx.signal]);
+          ctx.signal.addEventListener("abort", onAbort, { once: true });
+          guard.signal.addEventListener("abort", onGuardAbort, { once: true });
+          try {
+            const rendered = await exportStemsAsDownloads({
+              signal: combined,
+              onProgress: (fraction) => {
+                ctx.progress(fraction);
+                if (mountedRef.current && guard.isSameProject() && !combined.aborted) {
+                  setExportingStems(fraction);
+                }
+              },
+            });
+            guard.assertSameProject();
+            return rendered;
+          } finally {
+            ctx.signal.removeEventListener("abort", onAbort);
+            guard.signal.removeEventListener("abort", onGuardAbort);
+          }
+        },
+      );
+      if (mountedRef.current && guard.isSameProject()) {
+        toast.success(clipNow()("Exported {0} stem{1}: {2}", [stems.length, stems.length === 1 ? "" : "s", stems.map((s) => s.fileName).join(", ")]));
+      }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : clipNow()("Stem export failed."));
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (mountedRef.current && guard.isSameProject()) {
+        toast.error(error instanceof Error ? error.message : clipNow()("Stem export failed."));
+      }
     } finally {
-      setExportingStems(null);
+      guard.dispose();
+      if (mountedRef.current) setExportingStems(null);
     }
   }, []);
   const anyBusSolo = buses.some((b) => b.solo);

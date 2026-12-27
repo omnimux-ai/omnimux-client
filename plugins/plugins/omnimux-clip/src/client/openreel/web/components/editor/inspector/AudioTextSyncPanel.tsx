@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState, useMemo } from "react";
+import React, { useCallback, useEffect, useState, useMemo, useRef } from "react";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import {
   Music,
   Loader2,
@@ -42,6 +43,13 @@ export const AudioTextSyncPanel: React.FC<BeatSyncPanelProps> = ({ clipId }) => 
   const [showSettings, setShowSettings] = useState(false);
 
   const bridge = useMemo(() => getBeatSyncBridge(), []);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const unsubscribe = bridge.subscribe(setState);
@@ -56,7 +64,8 @@ export const AudioTextSyncPanel: React.FC<BeatSyncPanelProps> = ({ clipId }) => 
   const availableTracks = bridge.getAvailableTracks();
 
   const handleAnalyzeBeats = useCallback(() => {
-    bridge.analyzeBeats();
+    const guard = createProjectTaskGuard({ onProjectSwitch: () => bridge.cancel() });
+    void bridge.analyzeBeats().finally(() => guard.dispose());
   }, [bridge]);
 
   const handleToggleTrack = useCallback(
@@ -67,7 +76,14 @@ export const AudioTextSyncPanel: React.FC<BeatSyncPanelProps> = ({ clipId }) => 
   );
 
   const handleApply = useCallback(async () => {
-    await bridge.applySync();
+    const guard = createProjectTaskGuard();
+    try {
+      guard.assertSameProject();
+      if (!mountedRef.current) return;
+      await bridge.applySync();
+    } finally {
+      guard.dispose();
+    }
   }, [bridge]);
 
   const handleUpdateConfig = useCallback(

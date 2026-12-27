@@ -12,6 +12,7 @@ export interface BackgroundRemovalSettings {
   mode: BackgroundMode;
   blurAmount: number;
   backgroundColor: string;
+  backgroundImageMediaId?: string;
   backgroundImageUrl?: string;
   backgroundVideoUrl?: string;
   edgeBlur: number;
@@ -28,6 +29,29 @@ export const DEFAULT_BACKGROUND_SETTINGS: BackgroundRemovalSettings = {
 };
 
 type ProgressCallback = (progress: number, message: string) => void;
+type BackgroundImageLoader = (clipId: string, url: string, mediaId?: string) => Promise<Blob | null>;
+
+const DISALLOWED_BG_SCHEME_RE = /^(?:javascript|data|file|blob|https?|ftp):/i;
+const CANONICAL_BG_MEDIA_URL_RE = /^\/omnimux-clip\/api\/projects\/([^/]+)\/media\/([^/]+)\/bytes$/u;
+
+export function sanitizeClipBackgroundImageUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value || value.length > 1024) return undefined;
+  const trimmed = value.trim();
+  if (DISALLOWED_BG_SCHEME_RE.test(trimmed)) return undefined;
+  if (!trimmed.startsWith("/omnimux-clip/api/projects/") || /[\\?#\x00-\x20\x7f]/u.test(trimmed)) return undefined;
+  const match = CANONICAL_BG_MEDIA_URL_RE.exec(trimmed);
+  if (!match) return undefined;
+  try {
+    const projectId = decodeURIComponent(match[1]);
+    const mediaId = decodeURIComponent(match[2]);
+    if (!projectId || !mediaId || projectId === "." || projectId === ".." || mediaId === "." || mediaId === "..") {
+      return undefined;
+    }
+    return `/omnimux-clip/api/projects/${encodeURIComponent(projectId)}/media/${encodeURIComponent(mediaId)}/bytes`;
+  } catch {
+    return undefined;
+  }
+}
 
 class BackgroundRemovalEngine {
   private canvas: OffscreenCanvas | null = null;
@@ -38,7 +62,10 @@ class BackgroundRemovalEngine {
   private sourceMaskCtx: OffscreenCanvasRenderingContext2D | null = null;
   private outputCanvas: OffscreenCanvas | null = null;
   private outputCtx: OffscreenCanvasRenderingContext2D | null = null;
-  private backgroundImage: ImageBitmap | null = null;
+  private backgroundImages: Map<string, { url: string; bitmap: ImageBitmap }> = new Map();
+  private loadingBackgrounds: Map<string, Promise<void>> = new Map();
+  private imageGeneration: Map<string, number> = new Map();
+  private backgroundImageLoader: BackgroundImageLoader | null = null;
   private settings: Map<string, BackgroundRemovalSettings> = new Map();
   private initialized = false;
   private useAI = false;
@@ -64,8 +91,10 @@ class BackgroundRemovalEngine {
     try {
       await segEngine.initialize();
       this.useAI = true;
-    } catch {
+    } catch (error) {
       this.useAI = false;
+      this.initialized = false;
+      throw error instanceof Error ? error : new Error("Failed to load background removal model.");
     }
 
     onProgress?.(100, "Background removal ready");
@@ -76,6 +105,10 @@ class BackgroundRemovalEngine {
     return this.initialized;
   }
 
+  setBackgroundImageLoader(loader: BackgroundImageLoader | null): void {
+    this.backgroundImageLoader = loader;
+  }
+
   setSettings(
     clipId: string,
     settings: Partial<BackgroundRemovalSettings>,
@@ -83,17 +116,139 @@ class BackgroundRemovalEngine {
     const current = this.settings.get(clipId) || {
       ...DEFAULT_BACKGROUND_SETTINGS,
     };
-    this.settings.set(clipId, { ...current, ...settings });
+    const nextUrl = settings.backgroundImageUrl !== undefined
+      ? sanitizeClipBackgroundImageUrl(settings.backgroundImageUrl)
+      : current.backgroundImageUrl;
+    const merged: BackgroundRemovalSettings = {
+      ...current,
+      ...settings,
+      ...(nextUrl !== undefined ? { backgroundImageUrl: nextUrl } : { backgroundImageUrl: undefined }),
+    };
+    if (settings.backgroundImageUrl !== undefined && !nextUrl) {
+      this.clearClipBackground(clipId);
+    }
+    this.settings.set(clipId, merged);
   }
 
   getSettings(clipId: string): BackgroundRemovalSettings {
     return this.settings.get(clipId) || { ...DEFAULT_BACKGROUND_SETTINGS };
   }
 
-  async setBackgroundImage(url: string): Promise<void> {
-    const response = await fetch(url);
-    const blob = await response.blob();
-    this.backgroundImage = await createImageBitmap(blob);
+  private bumpGeneration(clipId: string): number {
+    const next = (this.imageGeneration.get(clipId) ?? 0) + 1;
+    this.imageGeneration.set(clipId, next);
+    return next;
+  }
+
+  clearClipBackground(clipId: string): void {
+    this.bumpGeneration(clipId);
+    const existing = this.backgroundImages.get(clipId);
+    if (existing) {
+      existing.bitmap.close();
+      this.backgroundImages.delete(clipId);
+    }
+    this.loadingBackgrounds.delete(clipId);
+  }
+
+  clearAll(): void {
+    for (const entry of this.backgroundImages.values()) {
+      entry.bitmap.close();
+    }
+    this.backgroundImages.clear();
+    this.loadingBackgrounds.clear();
+    this.imageGeneration.clear();
+    this.settings.clear();
+  }
+
+  hydrateFromClips(
+    clips: ReadonlyArray<{ id: string; metadata?: { backgroundRemoval?: Partial<BackgroundRemovalSettings> } }>,
+  ): void {
+    const activeIds = new Set<string>();
+    for (const clip of clips) {
+      const saved = clip.metadata?.backgroundRemoval;
+      if (!saved || typeof saved !== "object") continue;
+      activeIds.add(clip.id);
+      const safeUrl = sanitizeClipBackgroundImageUrl(saved.backgroundImageUrl);
+      const currentBg = this.backgroundImages.get(clip.id);
+      if (currentBg && currentBg.url !== safeUrl) {
+        this.clearClipBackground(clip.id);
+      }
+      this.settings.set(clip.id, {
+        ...DEFAULT_BACKGROUND_SETTINGS,
+        ...saved,
+        ...(safeUrl !== undefined ? { backgroundImageUrl: safeUrl } : { backgroundImageUrl: undefined }),
+      });
+    }
+    for (const clipId of new Set([...this.settings.keys(), ...this.backgroundImages.keys()])) {
+      if (!activeIds.has(clipId)) {
+        this.settings.delete(clipId);
+        this.clearClipBackground(clipId);
+      }
+    }
+  }
+
+  async setBackgroundImageBlob(clipId: string, url: string, blob: Blob): Promise<void> {
+    const safeUrl = sanitizeClipBackgroundImageUrl(url);
+    if (!safeUrl) {
+      throw new Error("Background image URL must be a canonical same-origin clip media path.");
+    }
+    const gen = this.bumpGeneration(clipId);
+    const bitmap = await createImageBitmap(blob);
+    if (this.imageGeneration.get(clipId) !== gen) {
+      bitmap.close();
+      return;
+    }
+    const previous = this.backgroundImages.get(clipId);
+    this.backgroundImages.set(clipId, { url: safeUrl, bitmap });
+    previous?.bitmap.close();
+  }
+
+  async setBackgroundImage(clipId: string, url: string, mediaId?: string): Promise<void> {
+    const safeUrl = sanitizeClipBackgroundImageUrl(url);
+    if (!safeUrl) {
+      throw new Error("Background image URL must be a canonical same-origin clip media path.");
+    }
+    if (this.backgroundImages.get(clipId)?.url === safeUrl) return;
+    const inflightKey = `${clipId}:${safeUrl}`;
+    const existingPromise = this.loadingBackgrounds.get(inflightKey);
+    if (existingPromise) return existingPromise;
+    const task = (async () => {
+      let blob: Blob | null = null;
+      if (this.backgroundImageLoader) {
+        blob = await this.backgroundImageLoader(clipId, safeUrl, mediaId);
+      } else {
+        const response = await fetch(safeUrl, { credentials: "same-origin", redirect: "error" });
+        if (!response.ok) throw new Error(`Failed to load background image (HTTP ${response.status}).`);
+        blob = await response.blob();
+      }
+      if (!blob) throw new Error("Background image is unavailable.");
+      await this.setBackgroundImageBlob(clipId, safeUrl, blob);
+    })();
+    this.loadingBackgrounds.set(inflightKey, task);
+    try {
+      await task;
+    } finally {
+      if (this.loadingBackgrounds.get(inflightKey) === task) {
+        this.loadingBackgrounds.delete(inflightKey);
+      }
+    }
+  }
+
+  private getClipBackgroundBitmap(clipId: string, settings: BackgroundRemovalSettings): ImageBitmap | null {
+    const entry = this.backgroundImages.get(clipId);
+    if (entry && (!settings.backgroundImageUrl || entry.url === settings.backgroundImageUrl)) {
+      return entry.bitmap;
+    }
+    if (settings.mode === "image" && settings.backgroundImageUrl) {
+      const url = settings.backgroundImageUrl;
+      const inflightKey = `${clipId}:${url}`;
+      if (!this.loadingBackgrounds.has(inflightKey)) {
+        void this.setBackgroundImage(clipId, url, settings.backgroundImageMediaId).catch((error) => {
+          console.warn("[BackgroundRemoval] Could not lazy-load background image:", error instanceof Error ? error.message : String(error));
+        });
+      }
+    }
+    return null;
   }
 
   async processFrame(
@@ -160,7 +315,7 @@ class BackgroundRemovalEngine {
         );
         break;
       case "image":
-        this.renderImageBackground(frame, mask, width, height);
+        this.renderImageBackground(clipId, settings, frame, mask, width, height);
         break;
       case "transparent":
         this.renderTransparentBackground(frame, mask, width, height);
@@ -221,14 +376,16 @@ class BackgroundRemovalEngine {
         this.outputCtx!.fillStyle = settings.backgroundColor;
         this.outputCtx!.fillRect(0, 0, width, height);
         break;
-      case "image":
-        if (this.backgroundImage) {
-          this.outputCtx!.drawImage(this.backgroundImage, 0, 0, width, height);
+      case "image": {
+        const bgBitmap = this.getClipBackgroundBitmap(clipId, settings);
+        if (bgBitmap) {
+          this.outputCtx!.drawImage(bgBitmap, 0, 0, width, height);
         } else {
           this.outputCtx!.fillStyle = "#000000";
           this.outputCtx!.fillRect(0, 0, width, height);
         }
         break;
+      }
       case "transparent":
         break;
       default:
@@ -440,17 +597,20 @@ class BackgroundRemovalEngine {
   }
 
   private renderImageBackground(
+    clipId: string,
+    settings: BackgroundRemovalSettings,
     frame: ImageBitmap,
     mask: ImageData,
     width: number,
     height: number,
   ): void {
-    if (!this.outputCtx || !this.backgroundImage) {
+    const bgBitmap = this.getClipBackgroundBitmap(clipId, settings);
+    if (!this.outputCtx || !bgBitmap) {
       this.renderColorBackground(frame, mask, width, height, "#000000");
       return;
     }
 
-    this.outputCtx.drawImage(this.backgroundImage, 0, 0, width, height);
+    this.outputCtx.drawImage(bgBitmap, 0, 0, width, height);
 
     this.ctx!.drawImage(frame, 0, 0, width, height);
     const originalData = this.ctx!.getImageData(0, 0, width, height);
@@ -497,9 +657,8 @@ class BackgroundRemovalEngine {
     this.sourceMaskCtx = null;
     this.outputCanvas = null;
     this.outputCtx = null;
-    this.backgroundImage?.close();
-    this.backgroundImage = null;
-    this.settings.clear();
+    this.clearAll();
+    this.backgroundImageLoader = null;
     this.initialized = false;
   }
 }

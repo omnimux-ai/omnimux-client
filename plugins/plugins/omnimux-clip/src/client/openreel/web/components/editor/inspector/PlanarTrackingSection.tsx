@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle, Button, Card, Label, Progress, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, ToggleGroup, ToggleGroupItem } from "@openreel/ui";
 import { AlertTriangle, Check, Target, X } from "@/icons/lucide-compat";
 import { planarCornersAt, type PlanarTrackData, type TrackingData } from "@openreel/core";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import { useProjectStore } from "../../../stores/project-store";
 import { useTimelineStore } from "../../../stores/timeline-store";
 import { useUIStore } from "../../../stores/ui-store";
@@ -85,10 +87,34 @@ function PlanarTrackingControls({ clipId }: { clipId: string }) {
 
   const run = async (direction: PlanarTrackRange, merge: boolean) => {
     if (disabled || state.isTracking) return;
+    const guard = createProjectTaskGuard({ onProjectSwitch: () => bridge.cancel() });
     setError(null); owned.current = true;
-    try { await bridge.track({ clipId, corners, anchorFrame: frame, range: direction, confidenceThreshold: THRESHOLD, merge }); }
-    catch (failure) { if (alive.current && !(failure instanceof Error && /cancelled/.test(failure.message))) setError(failure instanceof Error ? failure.message : "Tracking failed"); }
-    finally { owned.current = false; }
+    try {
+      await backgroundTasks.track(
+        {
+          id: `planar-track:${guard.projectId}:${clipId}`,
+          kind: "tracking",
+          source: "planar-tracking",
+          title: t("Planar Tracking"),
+        },
+        async (ctx) => {
+          const onAbort = () => bridge.cancel();
+          ctx.signal.addEventListener("abort", onAbort, { once: true });
+          const unsubscribe = bridge.subscribe((snap) => {
+            if (snap.clipId === clipId && snap.isTracking) ctx.progress(snap.progress / 100);
+          });
+          try {
+            await bridge.track({ clipId, corners, anchorFrame: frame, range: direction, confidenceThreshold: THRESHOLD, merge });
+            guard.assertSameProject();
+          } finally {
+            unsubscribe();
+            ctx.signal.removeEventListener("abort", onAbort);
+          }
+        },
+      );
+    }
+    catch (failure) { if (alive.current && guard.isSameProject() && !(failure instanceof Error && /cancelled/.test(failure.message)) && !(failure instanceof DOMException && failure.name === "AbortError")) setError(failure instanceof Error ? failure.message : "Tracking failed"); }
+    finally { owned.current = false; guard.dispose(); }
   };
   const guarded = async (action: () => Promise<unknown>, fallback: string) => {
     if (disabled) return;

@@ -261,6 +261,7 @@ function CloudCategoryNav(props) {
  */
 export function CloudAssetsView(props) {
   const { t, open = true, onPreview, savedIds = NO_IDS, savingIds = NO_IDS, onSave } = props
+  const { saveProgressByKey = null, onCancelSave } = props
   const query = props.query ?? ''
   const sentinelRef = useRef(/** @type {HTMLDivElement | null} */ (null))
   // 网格列数由容器宽度决定并封顶 5 列，写在容器的 data-columns 上（见 grid-columns.js）。
@@ -365,7 +366,9 @@ export function CloudAssetsView(props) {
             shuffleSeed={feed.shuffleSeed}
             savedIds={savedIds}
             savingIds={savingIds}
+            saveProgressByKey={saveProgressByKey}
             onSave={onSave}
+            onCancelSave={onCancelSave}
           />
         ))}
       </div>
@@ -413,7 +416,9 @@ export function CloudAssetsView(props) {
               onPreview={handleOpenPreview}
               saved={isCloudAssetSaved(savedIds, asset)}
               saving={savingIds.has(cloudSaveKey(asset))}
+              saveProgress={saveProgressByKey?.[cloudSaveKey(asset)] ?? null}
               onSave={onSave}
+              onCancelSave={onCancelSave}
             />
           )}
         />

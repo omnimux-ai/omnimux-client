@@ -26,6 +26,15 @@ import { assertInsideClipRoot } from '../paths.js'
 
 const BLOCK_BYTES = 256 * 1024
 const INTEGRITY_CACHE_CAPACITY = 128
+export const MAX_IMAGE_UPLOAD_BYTES = 25 * 1024 * 1024
+export const RASTER_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/bmp',
+])
 
 const MIME_BY_EXT = Object.freeze({
   '.mp4': 'video/mp4',
@@ -229,8 +238,11 @@ async function* streamVerifiedBlocks(realPath, integrity, start, end, signal) {
 /**
  * Inspect a staged regular file inside `paths.tmpDir`, returning its verified
  * SHA-256 digest, size, sanitized filename, and validated non-SVG media MIME.
+ * Image uploads (`purpose === 'background-image'` or claimed `image/*`) enforce
+ * strict magic-byte raster image MIME sniffing with no extension/claim fallback
+ * and a 25 MiB cap.
  */
-export async function inspectStagedMedia({ paths, tempPath, fileName, claimedMimeType, signal }) {
+export async function inspectStagedMedia({ paths, tempPath, fileName, claimedMimeType, purpose, signal }) {
   const tmpRoot = resolve(paths.tmpDir)
   if (typeof tempPath !== 'string' || !isAbsolute(tempPath) || dirname(resolve(tempPath)) !== tmpRoot) {
     throw ClipDomainError.pathDenied('Media upload must be staged inside the Clip temp directory.')
@@ -240,9 +252,34 @@ export async function inspectStagedMedia({ paths, tempPath, fileName, claimedMim
   if (!lstat?.isFile() || lstat.isSymbolicLink()) {
     throw ClipDomainError.pathDenied('Staged upload is not a regular file.')
   }
+  const isImageUpload = purpose === 'background-image'
+    || (typeof claimedMimeType === 'string' && /^image\//i.test(claimedMimeType.trim()))
+  if (isImageUpload && lstat.size > MAX_IMAGE_UPLOAD_BYTES) {
+    throw new ClipDomainError('schema-too-large', 'Image upload exceeds the 25 MiB size limit.')
+  }
   const integrity = await readFileIntegrity(staged, signal)
   if (integrity.size <= 0) {
     throw new ClipDomainError('unsupported-media', 'Media file cannot be empty.')
+  }
+  if (isImageUpload) {
+    if (integrity.size > MAX_IMAGE_UPLOAD_BYTES) {
+      throw new ClipDomainError('schema-too-large', 'Image upload exceeds the 25 MiB size limit.')
+    }
+    if (looksLikeSvgOrHtml(integrity.head) || (typeof fileName === 'string' && /\.svgz?$/iu.test(fileName))) {
+      throw new ClipDomainError('unsupported-media', 'Only PNG, JPEG, WebP, GIF, AVIF, or BMP raster images are supported.')
+    }
+    const sniffed = sniffMime(integrity.head)
+    if (!sniffed || !RASTER_IMAGE_MIMES.has(sniffed)) {
+      throw new ClipDomainError('unsupported-media', 'Only PNG, JPEG, WebP, GIF, AVIF, or BMP raster images are supported.')
+    }
+    const safeName = sanitizeUploadFileName(fileName, sniffed)
+    return {
+      stagedPath: staged,
+      sha256: integrity.digest,
+      size: integrity.size,
+      mimeType: sniffed,
+      fileName: safeName,
+    }
   }
   const mimeType = resolveMimeType(integrity.head, fileName, claimedMimeType)
   if (!mimeType) {

@@ -20,6 +20,8 @@ import {
   TabsTrigger,
 } from "@openreel/ui";
 import type { Effect } from "@openreel/core";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import {
   DEFAULT_NOISE_REDUCTION,
   type NoiseReductionConfig,
@@ -269,14 +271,34 @@ function NoiseReductionControls({ scope }: { scope: NoiseReductionScope }) {
     }
     const owner = begin();
     if (!owner) return;
+    const guard = createProjectTaskGuard({ onProjectSwitch: () => owner.controller.abort() });
     setState(presetId ? "applying" : "learning");
     setProgress({ progress: 0.02, message: "Preparing clip analysis" });
     try {
-      const result = await analyzeNoiseSource(
-        useProjectStore.getState().project,
-        scope.clipId,
-        owner.controller.signal,
-        (value) => updateProgress(owner, value),
+      const result = await backgroundTasks.track(
+        {
+          id: `noise-reduction:${guard.projectId}:${scope.clipId}`,
+          kind: "analysis",
+          source: "noise-reduction",
+          title: t("Noise Reduction"),
+        },
+        async (ctx) => {
+          const onCancel = () => owner.controller.abort();
+          ctx.signal.addEventListener("abort", onCancel, { once: true });
+          try {
+            return await analyzeNoiseSource(
+              useProjectStore.getState().project,
+              scope.clipId,
+              owner.controller.signal,
+              (value) => {
+                ctx.progress(value.progress, value.message);
+                updateProgress(owner, value);
+              },
+            );
+          } finally {
+            ctx.signal.removeEventListener("abort", onCancel);
+          }
+        },
       );
       if (job.current !== owner || !ownsAnalysis(owner)) return;
       job.current = null;
@@ -340,6 +362,8 @@ function NoiseReductionControls({ scope }: { scope: NoiseReductionScope }) {
         }
         timer.current = null;
       }, 3000);
+    } finally {
+      guard.dispose();
     }
   };
   const change = (key: keyof NoiseReductionConfig, value: number) => {

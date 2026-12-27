@@ -66,6 +66,82 @@ export function importProductFromLink(url, kind) {
 }
 
 /**
+ * Enqueue a non-blocking URL import job (HTTP 202 immediate placeholder product).
+ * @param {string} url
+ * @param {'physical' | 'digital' | 'all' | string} [preferredKind]
+ * @param {{ fetchImpl?: typeof fetch }} [opts]
+ */
+export async function createProductImportJob(url, preferredKind, opts = {}) {
+  const normalized = normalizeHttpUrl(url);
+  if (!isHttpUrl(normalized)) {
+    return { ok: false, stage: 'validate', message: '请输入合法的网页链接' };
+  }
+  const kind = preferredKind === 'digital' || preferredKind === 'physical' ? preferredKind : undefined;
+  const body = kind ? { url: normalized, kind } : { url: normalized };
+  const fetchFn = opts.fetchImpl || fetch;
+  const response = await fetchFn('/omnimux/products/import-jobs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  let json = {};
+  try {
+    json = await response.json();
+  } catch {
+    json = { error: `HTTP ${String(response.status)}`, message: `HTTP ${String(response.status)}` };
+  }
+  if (!response.ok || !json?.product) {
+    return {
+      ok: false,
+      stage: 'import',
+      status: response.status,
+      message: messageFromProductsResult({ ok: response.ok, status: response.status, body: json }, '创建导入任务失败，请重试'),
+    };
+  }
+  return { ok: true, status: response.status, product: json.product, jobId: json.jobId || json.product.id };
+}
+
+/**
+ * Retry a failed URL import placeholder product.
+ * @param {string} productId
+ * @param {{ fetchImpl?: typeof fetch }} [opts]
+ */
+export async function retryProductImportJob(productId, opts = {}) {
+  const fetchFn = opts.fetchImpl || fetch;
+  const response = await fetchFn(`/omnimux/products/${encodeURIComponent(productId)}/retry-import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  let json = {};
+  try {
+    json = await response.json();
+  } catch {
+    json = { error: `HTTP ${String(response.status)}`, message: `HTTP ${String(response.status)}` };
+  }
+  return { ok: response.ok, status: response.status, body: json };
+}
+
+/**
+ * Delete a product record by id.
+ * @param {string} productId
+ * @param {{ fetchImpl?: typeof fetch }} [opts]
+ */
+export async function deleteProductRecord(productId, opts = {}) {
+  const fetchFn = opts.fetchImpl || fetch;
+  const response = await fetchFn(`/omnimux/products/${encodeURIComponent(productId)}`, {
+    method: 'DELETE',
+  });
+  let json = {};
+  try {
+    json = await response.json();
+  } catch {
+    json = { error: `HTTP ${String(response.status)}`, message: `HTTP ${String(response.status)}` };
+  }
+  return { ok: response.ok, status: response.status, body: json };
+}
+
+/**
  * 持久化产品。
  * @param {Record<string, unknown>} body
  */

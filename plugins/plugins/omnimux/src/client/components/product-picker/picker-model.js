@@ -140,6 +140,10 @@ export const DEFAULT_STRINGS = Object.freeze({
   'productPicker.create.invalidUrl': '请输入有效的网页链接',
   'productPicker.create.failed': '创建失败，请检查链接后重试',
   'productPicker.create.empty': '未能提取到有效商品信息，请检查链接后重试',
+  'productPicker.import.importing': '正在导入…',
+  'productPicker.import.failed': '导入失败',
+  'productPicker.import.retry': '重试',
+  'productPicker.import.delete': '删除',
 });
 
 export const DEFAULT_STRINGS_EN = Object.freeze({
@@ -173,6 +177,10 @@ export const DEFAULT_STRINGS_EN = Object.freeze({
   'productPicker.create.invalidUrl': 'Enter a valid web URL',
   'productPicker.create.failed': 'Creation failed. Check the link and try again.',
   'productPicker.create.empty': 'Could not extract product details. Check the link and try again.',
+  'productPicker.import.importing': 'Importing…',
+  'productPicker.import.failed': 'Import failed',
+  'productPicker.import.retry': 'Retry',
+  'productPicker.import.delete': 'Delete',
 });
 
 function isEnglishLocale() {

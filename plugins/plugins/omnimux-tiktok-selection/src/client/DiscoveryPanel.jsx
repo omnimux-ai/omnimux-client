@@ -119,7 +119,7 @@ function fmtPct(v) {
   return `${n.toFixed(1)}%`
 }
 
-export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnapshotsChanged }) {
+export function DiscoveryPanel({ active = true, overview, t, onNotify, onLibraryChanged, onSnapshotsChanged }) {
   const [mode, setMode] = useState('rank')
   const [region, setRegion] = useState('US')
   const [category, setCategory] = useState('')
@@ -172,7 +172,9 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
   const [importName, setImportName] = useState('')
   const [importContent, setImportContent] = useState('')
   const [importing, setImporting] = useState(false)
-  const [ingestingId, setIngestingId] = useState('')
+  const [bulkIngesting, setBulkIngesting] = useState(false)
+  const [ingestingIds, setIngestingIds] = useState(() => new Set())
+  const [ingestAlert, setIngestAlert] = useState(null)
 
   const isEn = t('allOption') === 'All'
   const colLabels = useMemo(() => getColLabels(t), [t])
@@ -206,6 +208,11 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
 
   const items = result?.items || []
   const selectableItems = items.filter((i) => !i.inLibrary)
+
+  // Close column menu when panel becomes inactive (tab switch / stage hide)
+  useEffect(() => {
+    if (!active) setColMenuOpen(false)
+  }, [active])
 
   // Close column settings menu on outside click or Escape
   useEffect(() => {
@@ -406,10 +413,21 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
     }
   }
 
-  async function ingestProductsList(chosen, { silentOnCleanSuccess = false } = {}) {
+  async function ingestProductsList(chosen, { isBulk = false } = {}) {
     if (!chosen || chosen.length === 0) return
-    const isSingle = chosen.length === 1
-    if (isSingle) setIngestingId(chosen[0].productId)
+    const targetIds = chosen.map((c) => c.productId)
+    if (isBulk) {
+      if (bulkIngesting) return
+      setBulkIngesting(true)
+    } else if (targetIds.some((id) => ingestingIds.has(id)) || bulkIngesting) {
+      return
+    }
+    setIngestingIds((prev) => {
+      const next = new Set(prev)
+      for (const id of targetIds) next.add(id)
+      return next
+    })
+    setIngestAlert(null)
     try {
       const res = await api.ingestProducts({
         products: chosen,
@@ -428,15 +446,27 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
       onLibraryChanged?.()
 
       if (res.blockedCount > 0) {
-        onNotify(
-          `${t('blockedPrefix')}${res.blockedCount}${t('addedMid')}${res.addedCount}${t('itemsUnitSuffix')}`,
-          res.addedCount === 0
-        )
+        setIngestAlert({
+          blocked: Array.isArray(res.blocked) ? res.blocked : [],
+          addedCount: Number(res.addedCount || 0),
+          message: `${t('blockedPrefix')}${res.blockedCount}${t('addedMid')}${res.addedCount}${t('itemsUnitSuffix')}`,
+          retryProducts: null,
+        })
       }
     } catch (err) {
-      onNotify(err?.message || t('ingestErrorDefault'), true)
+      setIngestAlert({
+        blocked: [],
+        addedCount: 0,
+        message: err?.message || t('ingestErrorDefault'),
+        retryProducts: chosen,
+      })
     } finally {
-      if (isSingle) setIngestingId('')
+      if (isBulk) setBulkIngesting(false)
+      setIngestingIds((prev) => {
+        const next = new Set(prev)
+        for (const id of targetIds) next.delete(id)
+        return next
+      })
     }
   }
 
@@ -843,17 +873,58 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
         </div>
       )}
 
+      {ingestAlert && (
+        <div className="omnimux-ttsel-error-banner omnimux-ttsel-alert-stack" role="alert">
+          <div className="omnimux-ttsel-alert-head">
+            <span>{ingestAlert.message}</span>
+            <div className="omnimux-ttsel-row">
+              {ingestAlert.retryProducts?.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={bulkIngesting}
+                  disabled={bulkIngesting}
+                  onClick={() => ingestProductsList(ingestAlert.retryProducts, { isBulk: ingestAlert.retryProducts.length > 1 })}
+                >
+                  {t('retryAction')}
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => setIngestAlert(null)}>
+                {t('dismiss')}
+              </Button>
+            </div>
+          </div>
+          {ingestAlert.blocked.length > 0 && (
+            <ul className="omnimux-ttsel-alert-list">
+              {ingestAlert.blocked.map((entry) => {
+                const terms = Array.isArray(entry.hits)
+                  ? entry.hits.map((h) => h.term).filter(Boolean).join(', ')
+                  : ''
+                return (
+                  <li key={entry.productId || entry.title}>
+                    {entry.title}
+                    {terms ? ` (${t('blockedTermsLabel')}${terms})` : ''}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+
       {selectedIds.size > 0 && (
         <div className="omnimux-ttsel-bulk-bar">
           <span>{t('selectedPrefix')}{selectedIds.size}{t('selectedSuffix')}</span>
           <div className="omnimux-ttsel-row">
-            <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
+            <Button size="sm" variant="ghost" disabled={bulkIngesting} onClick={() => setSelectedIds(new Set())}>
               {t('clearSelection')}
             </Button>
             <Button
               size="sm"
               variant="primary"
-              onClick={() => ingestProductsList(items.filter((i) => selectedIds.has(i.productId) && !i.inLibrary))}
+              loading={bulkIngesting}
+              disabled={bulkIngesting}
+              onClick={() => ingestProductsList(items.filter((i) => selectedIds.has(i.productId) && !i.inLibrary), { isBulk: true })}
             >
               {t('addToLibrary')} ({selectedIds.size})
             </Button>
@@ -892,6 +963,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                   <input
                     type="checkbox"
                     aria-label={t('selectPageAllAria')}
+                    disabled={bulkIngesting}
                     checked={selectableItems.length > 0 && selectedIds.size === selectableItems.length}
                     onChange={toggleAll}
                   />
@@ -922,7 +994,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                     <input
                       type="checkbox"
                       aria-label={`${t('selectItemAriaPrefix')}${item.productId}`}
-                      disabled={Boolean(item.inLibrary)}
+                      disabled={Boolean(item.inLibrary) || bulkIngesting || ingestingIds.has(item.productId)}
                       checked={selectedIds.has(item.productId)}
                       onChange={() => toggleRow(item.productId)}
                     />
@@ -994,8 +1066,9 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
                       <Button
                         size="sm"
                         variant="secondary"
-                        loading={ingestingId === item.productId}
-                        onClick={() => ingestProductsList([item], { silentOnCleanSuccess: true })}
+                        loading={ingestingIds.has(item.productId)}
+                        disabled={bulkIngesting || ingestingIds.has(item.productId)}
+                        onClick={() => ingestProductsList([item], { isBulk: false })}
                       >
                         {t('quickAddBtn')}
                       </Button>
@@ -1041,7 +1114,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
       )}
 
       <Drawer
-        open={detailOpen}
+        open={Boolean(active && detailOpen)}
         onClose={closeDrawer}
         title={t('productDetailTitle')}
         width={600}
@@ -1058,9 +1131,9 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
               )}
               <Button
                 variant={activeProduct.inLibrary ? 'secondary' : 'primary'}
-                disabled={Boolean(activeProduct.inLibrary)}
-                loading={ingestingId === activeProduct.productId}
-                onClick={() => ingestProductsList([activeProduct], { silentOnCleanSuccess: true })}
+                disabled={Boolean(activeProduct.inLibrary) || bulkIngesting || ingestingIds.has(activeProduct.productId)}
+                loading={ingestingIds.has(activeProduct.productId)}
+                onClick={() => ingestProductsList([activeProduct], { isBulk: false })}
               >
                 {activeProduct.inLibrary ? t('inLibrary') : t('addToLibrary')}
               </Button>
@@ -1335,7 +1408,7 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
       </Drawer>
 
       <ModalDialog
-        open={importOpen}
+        open={Boolean(active && importOpen)}
         onClose={() => setImportOpen(false)}
         title={t('importSnapshotModalTitle')}
         size="lg"

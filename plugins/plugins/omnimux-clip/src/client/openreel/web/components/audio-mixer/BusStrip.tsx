@@ -13,7 +13,9 @@ import { X } from "@/icons/lucide-compat";
 import { useProjectStore } from "../../stores/project-store";
 import { toast } from "../../stores/notification-store";
 import type { StereoSignalLevels } from "../../services/audio-mixer-meter";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
 import { analyzeBusLoudnessNow } from "../../services/audio-stems";
+import { createProjectTaskGuard } from "../../services/project-task-guard";
 import { AudioRackSection } from "./AudioRackSection";
 import { Fader, PanKnob } from "./ChannelStrip";
 import { MixerLevelMeters } from "./MixerLevelMeters";
@@ -57,6 +59,13 @@ export const BusStrip = memo(function BusStrip({ bus, buses, levels, anySolo }: 
   // A measurement describes the mix it was taken from; drop it once the bus or any track changes.
   const tracks = useProjectStore((state) => state.project.timeline.tracks);
   const measureEpoch = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   useEffect(() => {
     measureEpoch.current += 1;
     setLoudness(null);
@@ -69,15 +78,36 @@ export const BusStrip = memo(function BusStrip({ bus, buses, levels, anySolo }: 
 
   const measure = async () => {
     const epoch = measureEpoch.current;
+    const guard = createProjectTaskGuard();
     setMeasuring(true);
     try {
-      const analysis = await analyzeBusLoudnessNow(bus.id);
+      const analysis = await backgroundTasks.track(
+        {
+          id: `bus-loudness:${guard.projectId}:${bus.id}`,
+          kind: "analysis",
+          source: "loudness",
+          title: clipNow()("Measure bus loudness"),
+          detail: bus.name,
+        },
+        async (ctx) => {
+          const combined = AbortSignal.any([guard.signal, ctx.signal]);
+          const result = await analyzeBusLoudnessNow(bus.id, { signal: combined });
+          guard.assertSameProject();
+          return result;
+        },
+      );
       // The mix changed while this ran: the result describes a mix that no longer exists.
-      if (epoch === measureEpoch.current) setLoudness({ lufs: analysis.integrated, peak: analysis.truePeak });
+      if (mountedRef.current && guard.isSameProject() && epoch === measureEpoch.current) {
+        setLoudness({ lufs: analysis.integrated, peak: analysis.truePeak });
+      }
     } catch (error) {
-      if (epoch === measureEpoch.current) toast.error(error instanceof Error ? error.message : clipNow()("Could not measure this bus."));
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (mountedRef.current && guard.isSameProject() && epoch === measureEpoch.current) {
+        toast.error(error instanceof Error ? error.message : clipNow()("Could not measure this bus."));
+      }
     } finally {
-      if (epoch === measureEpoch.current) setMeasuring(false);
+      guard.dispose();
+      if (mountedRef.current && epoch === measureEpoch.current) setMeasuring(false);
     }
   };
 
