@@ -22,13 +22,14 @@ import { planVideoStoryboardProvisioning } from './planVideoStoryboardDownstream
 import { planVideoFrameCaptureProvisioning } from './planVideoFrameCaptureDownstream.ts';
 import { planVideoTrimProvisioning } from './planVideoTrimDownstream.ts';
 import { planVideoCropProvisioning } from './planVideoCropDownstream.ts';
+import { planVideoCleanRegionProvisioning } from './planVideoCleanRegionDownstream.ts';
 
 test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 7 个工具栏派生操作并满足统一契约', () => {
-  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 9);
+  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 10);
   const origins = TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.origin);
   assert.deepEqual(origins, [...DERIVED_TASK_ORIGINS]);
   const ids = new Set(TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.id));
-  assert.equal(ids.size, 9);
+  assert.equal(ids.size, 10);
 
   for (const spec of TOOLBAR_DERIVED_ACTION_REGISTRY) {
     assert.equal(spec.spawnPolicy, 'always-create');
@@ -216,6 +217,22 @@ test('全部 7 个下游规划器连续调用两次均新建独立非重叠节�
           crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
           keepAudio: true,
           label: '裁切视频',
+          currentNodes: nodes,
+          currentEdges: edges,
+          createNodeId: () => id,
+        }),
+    },
+    {
+      name: 'remove-subtitle',
+      run: (nodes, edges, id) =>
+        planVideoCleanRegionProvisioning({
+          videoNodeId: source.id,
+          videoPosition: source.position,
+          videoNodeWidth: 350,
+          mode: 'box',
+          regions: [{ x: 0.1, y: 0.8, w: 0.8, h: 0.14 }],
+          keepAudio: true,
+          label: '框选去字幕',
           currentNodes: nodes,
           currentEdges: edges,
           createNodeId: () => id,

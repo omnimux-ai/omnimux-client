@@ -11,6 +11,7 @@ import {
   Clapperboard,
   Crop,
   Ellipsis,
+  Eraser,
   Eye,
   FileSpreadsheet,
   Focus,
@@ -41,6 +42,7 @@ export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: numbe
   Scan,
   Scissors,
   Crop,
+  Eraser,
   Focus,
   SlidersHorizontal,
 };
@@ -60,6 +62,7 @@ export interface UseVideoNodeToolsInput {
   onCaptureFrame: (mode: VideoFrameCaptureMode) => void;
   onClipTrim?: () => void;
   onVideoCrop?: () => void;
+  onRemoveSubtitle?: (mode: 'auto' | 'box') => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -99,6 +102,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onCaptureFrame,
     onClipTrim,
     onVideoCrop,
+    onRemoveSubtitle,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -129,6 +133,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'video-crop':
           onVideoCrop?.();
           break;
+        case 'remove-subtitle':
+          onRemoveSubtitle?.('auto');
+          break;
         default:
           break;
       }
@@ -141,6 +148,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onExtractAudio,
       onStoryboardVideo,
       onVideoCrop,
+      onRemoveSubtitle,
     ],
   );
 
@@ -164,6 +172,16 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
             onClick: () => onCaptureFrame(mode),
           };
         }
+        if (def.id === 'remove-subtitle') {
+          const mode: 'auto' | 'box' = sub.id === 'remove-subtitle-box' ? 'box' : 'auto';
+          return {
+            key: sub.id,
+            label: t(sub.labelKey),
+            icon,
+            dividerBefore: sub.dividerBefore,
+            onClick: () => onRemoveSubtitle?.(mode),
+          };
+        }
         return {
           key: sub.id,
           label: t(sub.labelKey),
@@ -172,7 +190,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         };
       });
     },
-    [onCaptureFrame, t],
+    [onCaptureFrame, onRemoveSubtitle, t],
   );
 
   const videoPillActions = useMemo<FloatingPillAction[]>(() => {

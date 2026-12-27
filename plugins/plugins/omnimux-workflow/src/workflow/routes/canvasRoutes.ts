@@ -92,6 +92,7 @@ import { createVideoFrameCaptureRoutes } from './videoFrameCaptureRoutes';
 import { createVideoTrimRoutes } from './videoTrimRoutes';
 import { createVideoCropRoutes } from './videoCropRoutes';
 import { createImageReversePromptRoutes } from './imageReversePromptRoutes.ts';
+import { createVideoCleanRegionRoutes } from './videoCleanRegionRoutes';
 import { createComfyBackendRoutes } from '../comfyBackend/routes.ts';
 import { resolveVideoAbsolutePath } from '../videoDeconstruct/service';
 import { createDirectorRoutes } from './directorRoutes.ts';
@@ -295,6 +296,13 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     getSeam: deps.getSeam,
     resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
   });
+  const videoCleanRegionRoutes = createVideoCleanRegionRoutes({
+    store,
+    mediaDir,
+    getSeam: deps.getSeam,
+    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
+    persistProjectMedia,
+  });
 
   /**
    * Legacy M1 prefix compatibility: /dsh-workflow/* is rewritten (in-memory,
@@ -352,6 +360,9 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
 
       const fromImageReversePrompt = await imageReversePromptRoutes.tryHandle(method, path, req);
       if (fromImageReversePrompt) return fromImageReversePrompt;
+
+      const fromVideoCleanRegion = await videoCleanRegionRoutes.tryHandle(method, path, req);
+      if (fromVideoCleanRegion) return fromVideoCleanRegion;
 
       if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
         try {
