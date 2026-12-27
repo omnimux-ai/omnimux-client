@@ -132,7 +132,7 @@ export function DirectorPanel({ workspaceId, saveGraph }: { workspaceId: string 
       const meta = (targetNode.data.directorTaskMeta && typeof targetNode.data.directorTaskMeta === 'object')
         ? targetNode.data.directorTaskMeta as Record<string, unknown>
         : {};
-      if ((origin === 'director_clay_video' || origin === 'director_screenshot') && sourceNodeId) {
+      if ((origin === 'director_clay_video' || origin === 'director_screenshot' || origin === 'director_scene_layout') && sourceNodeId) {
         window.dispatchEvent(new CustomEvent(DIRECTOR_OPEN_EVENT, { detail: { nodeId: sourceNodeId } }));
         return;
       }
@@ -149,12 +149,6 @@ export function DirectorPanel({ workspaceId, saveGraph }: { workspaceId: string 
             }
             const media = recovered.body.media;
             useCanvasStore.getState().setNodes(nodes => nodes.map(n => n.id === targetNodeId ? { ...n, data: { ...n.data, ...buildDirectorTaskCompletePatch({ relativePath: media.storageKey, storageKey: media.storageKey, url: managedDirectorUrl(workspaceId, media.storageKey), assetId: media.assetId, mimeType: media.mimeType, naturalWidth: media.width, naturalHeight: media.height }) } } : n));
-            return;
-          }
-          if (origin === 'director_scene_layout' && typeof meta.imageRef === 'string' && meta.imageRef) {
-            const analyzed = await request<{ elements: Array<{ name: string; type: 'person' | 'object'; x: number; depth: number }> }>(`${apiPath}/analyze`, { method: 'POST', body: { imageRef: meta.imageRef } });
-            if (!analyzed.ok) throw new Error(analyzed.body.error || '站位识别失败');
-            useCanvasStore.getState().setNodes(nodes => nodes.map(n => n.id === targetNodeId ? { ...n, data: { ...n.data, ...buildDirectorTaskCompletePatch({ label: `场景站位（${analyzed.body.elements?.length ?? 0} 项）` }) } } : n));
             return;
           }
           window.dispatchEvent(new CustomEvent(DIRECTOR_OPEN_EVENT, { detail: { nodeId: sourceNodeId } }));

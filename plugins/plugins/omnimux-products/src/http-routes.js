@@ -6,12 +6,13 @@
  */
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { lstat } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { lstat, realpath } from 'node:fs/promises'
+import { isAbsolute, resolve } from 'node:path'
 import { createDraftMediaRegistry } from './draft-media.js'
 import { LinkImportError, importProductFromUrl } from './link-importer.js'
 import { PRODUCT_KINDS, listViewOf, ProductsError } from './library.js'
-import { cleanupRemovedManagedMedia, copyProductMediaList, ingestLocalMediaFile } from './local-media-ingest.js'
+import { cleanupRemovedManagedMedia, copyProductMediaList, ingestLocalMediaFile, isManagedMediaPath } from './local-media-ingest.js'
+import { normalizeImportUrl } from './page-source-fetcher.js'
 import { mediaDirOf } from './paths.js'
 import {
   hostRequestRejection,
@@ -68,6 +69,7 @@ export function sendPreview(res, status, stream) {
   res.writeHead(status, {
     'Content-Type': stream.mime,
     'X-Content-Type-Options': 'nosniff',
+    'Cross-Origin-Resource-Policy': 'same-origin',
     ...(stream.mime.split(';')[0].trim().toLowerCase() === 'image/svg+xml'
       ? {
           'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
@@ -358,19 +360,6 @@ function isPickerCode(error) {
 const SELECTION_TTL_MS = 10 * 60 * 1000
 const MAX_SELECTIONS = 256
 
-function normalizeImportUrl(raw) {
-  const text = typeof raw === 'string' ? raw.trim() : ''
-  if (!text) return ''
-  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`
-  try {
-    const parsed = new URL(candidate)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
-    return parsed.href
-  } catch {
-    return ''
-  }
-}
-
 function placeholderNameFromUrl(urlStr) {
   try {
     const host = new URL(urlStr).hostname.replace(/^www\./i, '')
@@ -496,7 +485,12 @@ export function createProductsDispatcher(deps) {
         }
         if (Array.isArray(data?.media) && data.media.length > 0) {
           patch.media = await copyProductMediaList(data.media, { mediaDir, trustedRoot })
-          if (typeof data?.cover_media_id === 'string' && data.cover_media_id) {
+          const origCoverIdx = typeof data?.cover_media_id === 'string' && data.cover_media_id
+            ? data.media.findIndex((m) => m?.id === data.cover_media_id)
+            : -1
+          if (origCoverIdx >= 0 && patch.media[origCoverIdx]?.id) {
+            patch.cover_media_id = patch.media[origCoverIdx].id
+          } else if (typeof data?.cover_media_id === 'string' && data.cover_media_id) {
             patch.cover_media_id = data.cover_media_id
           }
         }
@@ -555,6 +549,71 @@ export function createProductsDispatcher(deps) {
         unchanged: false,
         products: library.list().map(listViewOf),
       },
+    }
+  }
+
+  async function prepareApprovedWriteMedia(rawMedia, req, existingProduct) {
+    if (rawMedia === undefined || rawMedia === null || !mediaDir || !Array.isArray(rawMedia)) {
+      return { media: rawMedia, consumedGrants: [], newlyCopied: [] }
+    }
+    const canonicalMediaDir = await realpath(mediaDir).catch(() => resolve(mediaDir))
+    const existingPaths = new Set(
+      (Array.isArray(existingProduct?.media) ? existingProduct.media : [])
+        .map((m) => (typeof m?.real_path === 'string' ? resolve(m.real_path) : ''))
+        .filter(Boolean),
+    )
+    const beforeManaged = new Set()
+    const approved = new Map()
+    const missing = []
+    const externalPaths = []
+    for (const item of rawMedia) {
+      const rawPath = typeof item === 'string'
+        ? item.trim()
+        : (typeof item?.real_path === 'string'
+            ? item.real_path.trim()
+            : (typeof item?.path === 'string' ? item.path.trim() : ''))
+      if (!rawPath || !isAbsolute(rawPath) || rawPath.includes('\0')) {
+        throw new ProductsError('media-path-invalid', 'media path must be absolute and contain no null bytes')
+      }
+      const resolvedPath = resolve(rawPath)
+      if (isManagedMediaPath(resolvedPath, mediaDir) || isManagedMediaPath(resolvedPath, canonicalMediaDir)) {
+        beforeManaged.add(resolvedPath)
+        continue
+      }
+      if (existingPaths.has(resolvedPath)) continue
+      externalPaths.push({ rawPath, resolvedPath })
+      const grant = selectionFor(resolvedPath, req)
+      if (grant) approved.set(resolvedPath, grant)
+      else missing.push(resolvedPath)
+    }
+    if (missing.length > 0 && typeof req.takeSelectedFiles === 'function') {
+      const rows = await req.takeSelectedFiles(missing)
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (row?.path) approved.set(resolve(row.path), row)
+      }
+    }
+    for (const { resolvedPath } of externalPaths) {
+      if (!approved.has(resolvedPath)) {
+        throw new ProductsError('path-denied', 'select the local files again before saving product media')
+      }
+    }
+    const expectedIdentities = new Map()
+    for (const { rawPath, resolvedPath } of externalPaths) {
+      const grant = approved.get(resolvedPath)
+      if (grant && grant.dev != null && grant.ino != null) {
+        const identity = { dev: grant.dev, ino: grant.ino }
+        expectedIdentities.set(rawPath, identity)
+        expectedIdentities.set(resolvedPath, identity)
+      }
+    }
+    const copied = await copyProductMediaList(rawMedia, { mediaDir, trustedRoot, expectedIdentities })
+    const newlyCopied = Array.isArray(copied)
+      ? copied.filter((entry) => entry?.real_path && !beforeManaged.has(resolve(entry.real_path)))
+      : []
+    return {
+      media: copied,
+      consumedGrants: [...approved.values()],
+      newlyCopied,
     }
   }
 
@@ -628,17 +687,24 @@ export function createProductsDispatcher(deps) {
           }
         }
         const staged = []
-        for (const raw of rawPaths) {
-          const resolvedPath = resolve(raw)
-          const grant = approved.get(resolvedPath)
-          const item = await ingestLocalMediaFile(resolvedPath, {
-            mediaDir,
-            trustedRoot,
-            expectedIdentity: grant && grant.dev != null && grant.ino != null
-              ? { dev: grant.dev, ino: grant.ino }
-              : undefined,
-          })
-          staged.push(item)
+        try {
+          for (const raw of rawPaths) {
+            const resolvedPath = resolve(raw)
+            const grant = approved.get(resolvedPath)
+            const item = await ingestLocalMediaFile(resolvedPath, {
+              mediaDir,
+              trustedRoot,
+              expectedIdentity: grant && grant.dev != null && grant.ino != null
+                ? { dev: grant.dev, ino: grant.ino }
+                : undefined,
+            })
+            staged.push(item)
+          }
+        } catch (err) {
+          if (staged.length > 0) {
+            await cleanupRemovedManagedMedia(staged, { mediaDir, trustedRoot })
+          }
+          throw err
         }
         // Consume one-shot remembered grants after all files succeed.
         for (const grant of approved.values()) selected.delete(grant)
@@ -778,10 +844,21 @@ export function createProductsDispatcher(deps) {
         const problem = jsonBodyProblem(req)
         if (problem) return problem
         const body = /** @type {Record<string, unknown>} */ (req.body)
-        const nextBody = body.media !== undefined && mediaDir
-          ? { ...body, media: await copyProductMediaList(body.media, { mediaDir, trustedRoot }) }
-          : body
-        const product = library.add(nextBody)
+        const prepared = body.media !== undefined && mediaDir
+          ? await prepareApprovedWriteMedia(body.media, req, null)
+          : null
+        let product
+        try {
+          product = library.add(prepared ? { ...body, media: prepared.media } : body)
+        } catch (err) {
+          if (prepared?.newlyCopied.length) {
+            await cleanupRemovedManagedMedia(prepared.newlyCopied, { mediaDir, trustedRoot })
+          }
+          throw err
+        }
+        if (prepared) {
+          for (const grant of prepared.consumedGrants) selected.delete(grant)
+        }
         return { status: 200, body: { product, revision: library.revision() } }
       }
 
@@ -824,11 +901,24 @@ export function createProductsDispatcher(deps) {
       if (method === 'PUT' && parsed.kind === 'item') {
         const problem = jsonBodyProblem(req)
         if (problem) return problem
+        const existingProduct = library.get(parsed.id)
+        if (!existingProduct) throw new ProductsError('product-not-found', 'product not found')
         const body = /** @type {Record<string, unknown>} */ (req.body)
-        const nextBody = body.media !== undefined && mediaDir
-          ? { ...body, media: await copyProductMediaList(body.media, { mediaDir, trustedRoot }) }
-          : body
-        const product = library.update(parsed.id, nextBody)
+        const prepared = body.media !== undefined && mediaDir
+          ? await prepareApprovedWriteMedia(body.media, req, existingProduct)
+          : null
+        let product
+        try {
+          product = library.update(parsed.id, prepared ? { ...body, media: prepared.media } : body)
+        } catch (err) {
+          if (prepared?.newlyCopied.length) {
+            await cleanupRemovedManagedMedia(prepared.newlyCopied, { mediaDir, trustedRoot })
+          }
+          throw err
+        }
+        if (prepared) {
+          for (const grant of prepared.consumedGrants) selected.delete(grant)
+        }
         return { status: 200, body: { product, revision: library.revision() } }
       }
 

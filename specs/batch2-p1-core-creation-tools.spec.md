@@ -108,6 +108,12 @@
   - 理由：`ProductTab.jsx` 接入链接导入失败重试导出 `retryImportJob`，同步补充内存桩方法。
 - `plugins/plugins/omnimux-products/src/tools.test.js` :: `beforeEach` `hero.png` 测试夹具
   - 理由：外部本地文件入库新增光栅魔数校验（伪造扩展名拒绝并返回 `415`），夹具由占位字符串 `'png'` 改为合法 PNG 文件头字节。
+- `plugins/plugins/omnimux-products/src/http-routes.test.js` :: `creates, conflicts 409, 404s missing, and deletes via REST verbs`
+  - 理由：HTTP `POST`/`PUT` 商品写接口对外部本地文件路径改为强制要求宿主文件选择器授权证明，测试请求补齐 `takeSelectedFiles` 授权桩。
+- `plugins/plugins/omnimux-products/src/http-routes.test.js` :: `returns 400 for invalid or unavailable media without creating or changing products`
+  - 理由：相对路径仍直接拒绝并返回 `400 media-path-invalid`，不存在的外部路径用例补齐 `takeSelectedFiles` 授权桩以继续验证 `400 media-path-unavailable`。
+- `plugins/plugins/omnimux-products/tests/e2e/secondary-page-flow.spec.js` :: `a save that the library refuses leaves the stored record untouched`
+  - 理由：HTTP `PUT` 对外部不存在路径同样先执行宿主文件选择器授权校验，补齐 `takeSelectedFiles` 授权桩以继续验证 `400 media-path-unavailable` 且不修改既有商品。
 
 ## 回归验证
 

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
-import { createProductsDispatcher } from './http-routes.js'
+import { createProductsDispatcher, sendPreview } from './http-routes.js'
 import { createLibraryStore } from './library.js'
 import { isManagedMediaPath, MAX_PRODUCT_MEDIA_BYTES, sniffProductMediaType } from './local-media-ingest.js'
 
@@ -115,6 +116,7 @@ describe('batch2-p1 omnimux-products regressions', () => {
       method: 'POST',
       url: '/omnimux/products',
       body: { name: 'Sym Prod', media: [{ real_path: linkPath }] },
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
     })
     assert.equal(symResp.status, 400)
     assert.equal(symResp.body.error, 'media-path-invalid')
@@ -126,6 +128,7 @@ describe('batch2-p1 omnimux-products regressions', () => {
       method: 'POST',
       url: '/omnimux/products',
       body: { name: 'Svg Prod', media: [{ real_path: svgPath }] },
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
     })
     assert.equal(svgResp.status, 415)
     assert.equal(svgResp.body.error, 'unsupported-media-type')
@@ -137,6 +140,7 @@ describe('batch2-p1 omnimux-products regressions', () => {
       method: 'POST',
       url: '/omnimux/products',
       body: { name: 'Huge Prod', media: [{ real_path: hugePath }] },
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
     })
     assert.equal(hugeResp.status, 413)
     assert.equal(hugeResp.body.error, 'media-too-large')
@@ -225,5 +229,138 @@ describe('batch2-p1 omnimux-products regressions', () => {
     writeFileSync(persistedPath, JSON.stringify(raw))
     const reloaded = createLibraryStore({ paths: env.paths })
     assert.equal(reloaded.getView('prd_dead0001').status, 'import_failed')
+  })
+
+  it('rejects SSRF, private, credentialed, and non-standard-port URLs synchronously on import-jobs and retry-import with 400 invalid-url', async () => {
+    let importCalls = 0
+    const env = makeEnv({
+      importFromUrl: async () => {
+        importCalls += 1
+        return { name: 'Should Not Run' }
+      },
+    })
+    for (const badUrl of [
+      'http://127.0.0.1:8080/a',
+      'http://169.254.169.254/latest/meta-data',
+      'https://user:pass@example.com:9999/p',
+    ]) {
+      const resp = await env.dispatcher.dispatch({
+        method: 'POST',
+        url: '/omnimux/products/import-jobs',
+        body: { url: badUrl, kind: 'physical' },
+      })
+      assert.equal(resp.status, 400, `expected 400 for ${badUrl}`)
+      assert.equal(resp.body.error, 'invalid-url', `expected invalid-url for ${badUrl}`)
+    }
+    assert.equal(env.library.list().length, 0)
+    assert.equal(importCalls, 0)
+
+    const existing = env.library.add({
+      name: 'Bad Link Product',
+      status: 'import_failed',
+      link: 'http://127.0.0.1:8080/x',
+    })
+    const retryResp = await env.dispatcher.dispatch({
+      method: 'POST',
+      url: `/omnimux/products/${existing.id}/retry-import`,
+      body: {},
+    })
+    assert.equal(retryResp.status, 400)
+    assert.equal(retryResp.body.error, 'invalid-url')
+    assert.equal(env.library.getView(existing.id).status, 'import_failed')
+    assert.equal(importCalls, 0)
+  })
+
+  it('enforces path attestation (403 path-denied) on HTTP POST/PUT external paths and rolls back partial /media/stage failures', async () => {
+    let pickedPaths = []
+    const env = makeEnv({
+      picker: async () => ({ paths: pickedPaths }),
+    })
+    const validPath = join(env.sourceDir, 'attested.png')
+    const svgPath = join(env.sourceDir, 'bad.svg')
+    writeFileSync(validPath, VALID_PNG)
+    writeFileSync(svgPath, '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+
+    // Unattested POST must fail 403 without writing files or records.
+    const unattestedPost = await env.dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/products',
+      body: { name: 'Blocked Post', media: [{ real_path: validPath }] },
+    })
+    assert.equal(unattestedPost.status, 403)
+    assert.equal(unattestedPost.body.error, 'path-denied')
+    assert.equal(env.library.list().length, 0)
+    assert.deepEqual(readdirSync(env.mediaDir), [])
+
+    // Create a clean product, then confirm unattested PUT fails 403 without mutation.
+    const clean = env.library.add({ name: 'Existing Prod' })
+    const unattestedPut = await env.dispatcher.dispatch({
+      method: 'PUT',
+      url: `/omnimux/products/${clean.id}`,
+      body: { media: [{ real_path: validPath }] },
+    })
+    assert.equal(unattestedPut.status, 403)
+    assert.equal(unattestedPut.body.error, 'path-denied')
+    assert.deepEqual(env.library.get(clean.id).media, [])
+    assert.deepEqual(readdirSync(env.mediaDir), [])
+
+    // Pick then POST succeeds (200) and consumes the one-shot grant.
+    pickedPaths = [validPath]
+    const picked = await env.dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/products/pick',
+      body: { kind: 'file' },
+    })
+    assert.equal(picked.status, 200)
+    const attestedPost = await env.dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/products',
+      body: { name: 'Allowed Post', media: [{ real_path: validPath }] },
+    })
+    assert.equal(attestedPost.status, 200)
+    assert.equal(attestedPost.body.product.media.length, 1)
+    const managedCopy = attestedPost.body.product.media[0].real_path
+    assert.equal(isManagedMediaPath(managedCopy, realpathSync(env.mediaDir)), true)
+
+    // Replaying the same external path without re-picking must fail 403.
+    const replayPost = await env.dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/products',
+      body: { name: 'Replay Post', media: [{ real_path: validPath }] },
+    })
+    assert.equal(replayPost.status, 403)
+    assert.equal(replayPost.body.error, 'path-denied')
+
+    // Partial /media/stage failure ([validPng, badSvg]) must roll back the staged PNG copy.
+    const stageEnv = makeEnv({
+      picker: async () => ({ paths: [validPath, svgPath] }),
+    })
+    await stageEnv.dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/products/pick',
+      body: { kind: 'file' },
+    })
+    const partialStage = await stageEnv.dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/products/media/stage',
+      body: { paths: [validPath, svgPath] },
+    })
+    assert.equal(partialStage.status, 415)
+    assert.deepEqual(readdirSync(stageEnv.mediaDir), [])
+
+    // sendPreview must set Cross-Origin-Resource-Policy: same-origin.
+    const server = createServer((_req, res) => {
+      sendPreview(res, 200, { absolutePath: validPath, mime: 'image/png', size: VALID_PNG.byteLength })
+    })
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    try {
+      const addr = server.address()
+      const resp = await fetch(`http://127.0.0.1:${addr.port}/preview`)
+      assert.equal(resp.status, 200)
+      assert.equal(resp.headers.get('cross-origin-resource-policy'), 'same-origin')
+      await resp.arrayBuffer()
+    } finally {
+      server.close()
+    }
   })
 })

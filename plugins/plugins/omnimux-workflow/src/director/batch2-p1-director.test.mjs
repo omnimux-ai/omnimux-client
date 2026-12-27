@@ -144,3 +144,20 @@ test('directorTaskActivity provisions task nodes, settles in-place, and self-hea
   releaseDirectorTask('director_panorama', 'task_active');
   assert.equal(isDirectorTaskActive('director_panorama', 'task_active'), false);
 });
+
+test('director_scene_layout stores storageKey (never dataUrl) and retries through DIRECTOR_OPEN_EVENT', () => {
+  const workbenchSrc = readFileSync(join(here, 'vendor/components/canvas-director-workbench.tsx'), 'utf8');
+  const panelSrc = readFileSync(join(here, '../canvas/components/director-panel/DirectorPanel.tsx'), 'utf8');
+
+  const startCall = workbenchSrc.match(/taskTracker\?\.start\("director_scene_layout"[\s\S]{0,260}\)/)?.[0] ?? '';
+  assert.ok(startCall, 'expected director_scene_layout taskTracker.start call');
+  assert.match(startCall, /sceneReferenceImage\.storageKey/);
+  assert.doesNotMatch(startCall, /imageRef:\s*dataUrl/);
+
+  const retryBlock = panelSrc.slice(
+    panelSrc.indexOf('const onRetry ='),
+    panelSrc.indexOf('window.addEventListener(DIRECTOR_RETRY_EVENT'),
+  );
+  assert.match(retryBlock, /origin === 'director_clay_video' \|\| origin === 'director_screenshot' \|\| origin === 'director_scene_layout'/);
+  assert.doesNotMatch(retryBlock, /\/analyze/);
+});
