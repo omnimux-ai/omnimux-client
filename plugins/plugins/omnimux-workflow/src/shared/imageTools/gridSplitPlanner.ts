@@ -97,6 +97,7 @@ export function planGridSplitDownstream(input: {
   currentNodes: readonly ImageToolGraphNode[];
   createNodeId?: (row: number, col: number) => string;
 }): {
+  tileWidth: number;
   tiles: GridSplitTilePlan[];
   addNodes: ImageToolGraphNode[];
   addEdges: ImageToolGraphEdge[];
@@ -127,8 +128,12 @@ export function planGridSplitDownstream(input: {
       if (!node.position || node.id === input.sourceNodeId) return false;
       if (input.parentGroupId && node.parentId !== input.parentGroupId) return false;
       if (!input.parentGroupId && node.parentId) return false;
-      const nw = Number((node.data as Record<string, unknown> | undefined)?.nodeWidth) || IMAGE_TOOL_DEFAULT_WIDTH;
-      const nh = Number((node.data as Record<string, unknown> | undefined)?.nodeHeight) || 260;
+      const nw = Number((node.data as Record<string, unknown> | undefined)?.nodeWidth)
+        || Number(node.width)
+        || IMAGE_TOOL_DEFAULT_WIDTH;
+      const nh = Number((node.data as Record<string, unknown> | undefined)?.nodeHeight)
+        || Number(node.height)
+        || 260;
       const nx = node.position.x;
       const ny = node.position.y;
       return nx < baseX + totalWidth + 20 && nx + nw + 20 > baseX
@@ -178,5 +183,5 @@ export function planGridSplitDownstream(input: {
     addEdges.push(createImageProvenanceEdge(input.sourceNodeId, nodeId));
   }
 
-  return { tiles, addNodes, addEdges };
+  return { tileWidth, tiles, addNodes, addEdges };
 }

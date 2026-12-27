@@ -155,7 +155,10 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       key: 'grid-split-custom',
       label: t('imgTool.gridSplit.custom'),
       dividerBefore: true,
-      customSubContent: createElement(GridSplitPicker, { onSelect: (r, c) => { void handleGridSplit(r, c); } }),
+      customSubContent: ({ closeMenus }) => createElement(GridSplitPicker, {
+        onSelect: (r, c) => { void handleGridSplit(r, c); },
+        onClose: closeMenus,
+      }),
     },
   ], [handleGridSplit, t]);
 
@@ -211,11 +214,11 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           key: 'grid-split',
           label: t('imgTool.gridSplit.title'),
           icon: Grid3x3,
-          subItems: GRID_SPLIT_PRESETS.map((preset) => ({
-            key: `grid-split-${preset.rows}x${preset.cols}`,
-            label: t(preset.labelKey as 'imgTool.gridSplit.preset2x2'),
-            onClick: () => { void handleGridSplit(preset.rows, preset.cols); },
-          })),
+          customSubContent: ({ closeMenus }) => createElement(GridSplitPicker, {
+            showPresets: true,
+            onSelect: (r, c) => { void handleGridSplit(r, c); },
+            onClose: closeMenus,
+          }),
         });
       }
       if (meta.id === 'replace') {

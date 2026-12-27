@@ -6,11 +6,20 @@ import {
   planGridSplitDownstream,
 } from './gridSplitPlanner.ts';
 
-test('normalizeGridDimensions rejects 1x1 and clamps to 1..5', () => {
+test('normalizeGridDimensions rejects 1x1 and non-finite inputs, accepts 1x2/2x1, and clamps to 1..5', () => {
   assert.equal(normalizeGridDimensions(1, 1), null);
   assert.equal(normalizeGridDimensions(0, 1), null);
+  assert.equal(normalizeGridDimensions(Number.NaN, 2), null);
+  assert.equal(normalizeGridDimensions(2, Number.POSITIVE_INFINITY), null);
+  assert.deepEqual(normalizeGridDimensions(1, 2), { rows: 1, cols: 2 });
+  assert.deepEqual(normalizeGridDimensions(2, 1), { rows: 2, cols: 1 });
   assert.deepEqual(normalizeGridDimensions(2, 3), { rows: 2, cols: 3 });
   assert.deepEqual(normalizeGridDimensions(9, 7), { rows: 5, cols: 5 });
+});
+
+test('computeGridSliceRects rejects images smaller than requested grid', () => {
+  assert.throws(() => computeGridSliceRects(2, 100, 2, 3), /too small/);
+  assert.throws(() => computeGridSliceRects(100, 1, 2, 2), /too small/);
 });
 
 test('computeGridSliceRects covers odd dimensions losslessly with zero gaps or overlap', () => {
@@ -59,13 +68,40 @@ test('planGridSplitDownstream arranges non-overlapping matrix and avoids existin
   assert.equal(plan.addNodes.length, 6);
   assert.equal(plan.addEdges.length, 6);
   assert.ok(plan.addNodes.every((n) => n.position.y > 240), 'matrix shifts below occupied sibling');
+  assert.equal(plan.tileWidth, 250);
   for (let i = 0; i < plan.addNodes.length; i += 1) {
     for (let j = i + 1; j < plan.addNodes.length; j += 1) {
       const a = plan.addNodes[i];
       const b = plan.addNodes[j];
-      const dx = Math.abs(a.position.x - b.position.x);
-      const dy = Math.abs(a.position.y - b.position.y);
-      assert.ok(dx > 0 || dy > 0);
+      const aw = Number(a.data.nodeWidth);
+      const ah = Number(a.data.nodeHeight);
+      const bw = Number(b.data.nodeWidth);
+      const bh = Number(b.data.nodeHeight);
+      const separatedX = a.position.x + aw <= b.position.x || b.position.x + bw <= a.position.x;
+      const separatedY = a.position.y + ah <= b.position.y || b.position.y + bh <= a.position.y;
+      assert.ok(separatedX || separatedY, `tiles ${a.id} and ${b.id} overlap`);
     }
   }
+});
+
+test('planGridSplitDownstream scopes collisions to parentGroupId and reads node.width/height fallback', () => {
+  const plan = planGridSplitDownstream({
+    sourceNodeId: 'src',
+    sourcePosition: { x: 0, y: 0 },
+    sourceNodeWidth: 350,
+    parentGroupId: 'grp_1',
+    baseLabel: 'GroupTile',
+    imageWidth: 800,
+    imageHeight: 800,
+    rows: 2,
+    cols: 2,
+    currentNodes: [
+      { id: 'src', parentId: 'grp_1', position: { x: 0, y: 0 }, data: { nodeWidth: 350 } },
+      { id: 'other_group_node', parentId: 'grp_2', position: { x: 470, y: 0 }, width: 300, height: 300 },
+    ],
+    createNodeId: (r, c) => `g_${r}_${c}`,
+  });
+  assert.equal(plan.tileWidth, 280);
+  assert.equal(plan.addNodes[0].position.y, 0, 'unrelated group node must not shift placement');
+  assert.ok(plan.addNodes.every((n) => n.parentId === 'grp_1'));
 });

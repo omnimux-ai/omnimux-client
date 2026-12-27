@@ -248,27 +248,33 @@ export async function runLocalGridSplitTool(input: {
     return [];
   }
 
-  const sourceWidth = Number((source.data as Record<string, unknown> | undefined)?.nodeWidth) || IMAGE_TOOL_DEFAULT_WIDTH;
+  // Re-read fresh canvas snapshot after async image decode/slice so concurrent
+  // node moves, deletions, or sibling additions are never overwritten.
+  const latestStore = useCanvasStore.getState();
+  const latestSource = latestStore.nodes.find((n) => n.id === input.sourceNodeId) as ImageToolGraphNode | undefined;
+  if (!latestSource) return [];
+
+  const sourceWidth = Number((latestSource.data as Record<string, unknown> | undefined)?.nodeWidth) || IMAGE_TOOL_DEFAULT_WIDTH;
   const plan = planGridSplitDownstream({
     sourceNodeId: input.sourceNodeId,
-    sourcePosition: source.position ?? { x: 0, y: 0 },
+    sourcePosition: latestSource.position ?? { x: 0, y: 0 },
     sourceNodeWidth: sourceWidth,
-    parentGroupId: source.parentId,
+    parentGroupId: latestSource.parentId,
     baseLabel: input.baseLabel,
     imageWidth: sliced.width,
     imageHeight: sliced.height,
     rows: input.rows,
     cols: input.cols,
-    currentNodes: store.nodes as unknown as ImageToolGraphNode[],
+    currentNodes: latestStore.nodes as unknown as ImageToolGraphNode[],
   });
 
-  store.applyCanvasInputMutation(
+  latestStore.applyCanvasInputMutation(
     {
       addNodes: plan.addNodes as never[],
       addEdges: plan.addEdges as never[],
       nodePatches: computeGroupExpansionPatches(
-        store.nodes,
-        source.parentId,
+        latestStore.nodes,
+        latestSource.parentId,
         plan.addNodes,
       ) as never[],
     },
@@ -297,6 +303,7 @@ export async function runLocalGridSplitTool(input: {
         const patches = planDerivedImageSettlement({
           targetNodeId: tile.nodeId,
           label: tile.label,
+          nodeWidth: plan.tileWidth,
           result: {
             mediaUrl,
             relativePath: relPath,

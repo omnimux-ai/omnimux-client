@@ -141,6 +141,7 @@ export function planDerivedImageSettlement(input: {
   targetNodeId: string;
   label?: string;
   error?: string;
+  nodeWidth?: number;
   result?: {
     mediaUrl: string;
     relativePath?: string;
@@ -169,8 +170,11 @@ export function planDerivedImageSettlement(input: {
   }
   const r = input.result;
   const hasDims = Number.isFinite(r.width) && Number.isFinite(r.height) && (r.width as number) > 0 && (r.height as number) > 0;
+  const targetWidth = Number.isFinite(input.nodeWidth) && (input.nodeWidth as number) > 0
+    ? (input.nodeWidth as number)
+    : IMAGE_TOOL_DEFAULT_WIDTH;
   const nodeHeight = hasDims
-    ? estimateImageNodeHeight(IMAGE_TOOL_DEFAULT_WIDTH, r.width, r.height)
+    ? estimateImageNodeHeight(targetWidth, r.width, r.height)
     : undefined;
   return [
     {

@@ -348,11 +348,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+.wf-imgtool-grid-picker__presets {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .wf-imgtool-grid-picker__matrix {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: center;
+}
+
+.wf-imgtool-grid-picker__row {
   display: grid;
   grid-template-columns: repeat(5, 22px);
   gap: 5px;
-  justify-content: center;
 }
 
 .wf-imgtool-grid-picker__cell {
@@ -366,8 +378,8 @@
 }
 
 .wf-imgtool-grid-picker__cell--on {
-  border-color: var(--wb-brand-indigo);
-  background: color-mix(in srgb, var(--wb-brand-indigo) 22%, transparent);
+  border-color: var(--dsw-alias-state-done-primary, var(--wb-brand-indigo));
+  background: color-mix(in srgb, var(--dsw-alias-state-done-primary, var(--wb-brand-indigo)) 22%, transparent);
 }
 
 .wf-imgtool-grid-picker__tip {
