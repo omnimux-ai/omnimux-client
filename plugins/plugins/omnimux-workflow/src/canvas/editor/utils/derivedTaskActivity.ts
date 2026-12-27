@@ -31,6 +31,7 @@ export const DERIVED_TASK_ORIGINS = [
   IMAGE_CROP_ORIGIN,
   IMAGE_GRID_SPLIT_ORIGIN,
   IMAGE_ANNOTATE_ORIGIN,
+  'video_reverse_prompt',
 ] as const;
 
 export type DerivedTaskOrigin = (typeof DERIVED_TASK_ORIGINS)[number];

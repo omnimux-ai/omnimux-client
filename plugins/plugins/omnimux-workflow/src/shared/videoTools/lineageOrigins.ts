@@ -35,6 +35,7 @@ export const ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES: Readonly<Partial<Record<VideoL
   video_remove_subtitle: 'video',
   video_separate_video: 'video',
   video_separate_audio: 'audio',
+  video_reverse_prompt: 'text',
 };
 
 /** Returns true when `origin` identifies a local video-derived import node. */

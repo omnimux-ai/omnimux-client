@@ -147,6 +147,7 @@ import { useVideoTrimAction } from '../../hooks/useVideoTrimAction';
 import { useVideoCropAction } from '../../hooks/useVideoCropAction';
 import { useVideoCleanRegionAction } from '../../hooks/useVideoCleanRegionAction';
 import { useVideoSeparateAvAction } from '../../hooks/useVideoSeparateAvAction';
+import { useVideoReversePromptAction } from '../../hooks/useVideoReversePromptAction';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
 import { VIDEO_CROP_ORIGIN, type CropNormalizedRect } from '../../utils/planVideoCropDownstream.ts';
 import { VIDEO_REMOVE_SUBTITLE_ORIGIN } from '../../utils/planVideoCleanRegionDownstream.ts';
@@ -154,6 +155,7 @@ import {
   VIDEO_SEPARATE_AUDIO_ORIGIN,
   VIDEO_SEPARATE_VIDEO_ORIGIN,
 } from '../../utils/planVideoSeparateAvDownstream.ts';
+import { VIDEO_REVERSE_PROMPT_ORIGIN } from '../../utils/planVideoReversePromptDownstream.ts';
 import type { CleanRegionBox, SubtitleRemoveMode } from '../../../../workflow/videoCleanRegion/schema.ts';
 import type { SeparateAvAudioFormat, SeparateAvMode } from '../../../../workflow/videoSeparateAv/schema.ts';
 
@@ -1637,6 +1639,23 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     t,
   });
 
+  const videoReversePromptAction = useVideoReversePromptAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    sourceVideoNodeId: (nodeData as Record<string, unknown>).sourceVideoNodeId as string | undefined,
+    sourceVideoPath: (nodeData as Record<string, unknown>).sourceVideoPath as string | undefined,
+    getWorkspaceId: () => resolvedWorkspaceIdRef.current,
+    isTargetActive,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
+
   const handleOpenRemoveSubtitle = useCallback((mode: SubtitleRemoveMode) => {
     const nextKind = mode === 'auto' ? 'subtitle-auto' : 'subtitle-box';
     if (activeVideoInlineTool?.kind === nextKind) {
@@ -1664,6 +1683,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onVideoCrop: handleOpenVideoCrop,
     onRemoveSubtitle: handleOpenRemoveSubtitle,
     onSeparateAv: (mode) => { void videoSeparateAction.runSeparate(mode); },
+    onReversePrompt: () => { void videoReversePromptAction.runReversePrompt(); },
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -2211,6 +2231,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [IMAGE_CROP_ORIGIN]: 'imgTool.crop.interrupted',
       [IMAGE_GRID_SPLIT_ORIGIN]: 'imgTool.gridSplit.interrupted',
       [IMAGE_ANNOTATE_ORIGIN]: 'imgTool.annotate.interrupted',
+      [VIDEO_REVERSE_PROMPT_ORIGIN]: 'reversePromptVideo.toast.interrupted',
     };
     const interruptedKey = interruptedKeyMap[staleOrigin];
     if (!interruptedKey) return;
@@ -2226,7 +2247,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       executionProgressMessage: undefined,
       status: 'failed',
       ...(staleOrigin === AUDIO_EXTRACT_ORIGIN ? { audioExtractActive: true } : {}),
-      ...(staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN
+      ...(staleOrigin === VIDEO_REVERSE_PROMPT_ORIGIN
+        ? { content: '', reversePromptModel: undefined }
+        : staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN
         ? {
             realPath: undefined,
             real_path: undefined,
@@ -2772,6 +2795,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                     onRetry={() => {
                       if (nodeData.origin === STT_NODE_ORIGIN) {
                         retrySpeechToTextNode(id, t, resolvedWorkspaceId, () => resolvedWorkspaceIdRef.current);
+                        return;
+                      }
+                      if (nodeData.origin === VIDEO_REVERSE_PROMPT_ORIGIN) {
+                        void videoReversePromptAction.retryReversePrompt();
                         return;
                       }
                       handleGenerate();
