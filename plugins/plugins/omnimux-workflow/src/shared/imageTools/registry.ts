@@ -85,6 +85,16 @@ export const IMAGE_TOOL_REGISTRY: readonly ImageToolMeta[] = Object.freeze([
     order: 65,
   },
   {
+    id: 'outpaint',
+    labelKey: 'imgTool.outpaint.title',
+    titleKey: 'imgTool.outpaint.title',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    requiresImageEditModel: true,
+    order: 42,
+  },
+  {
     id: 'relight',
     labelKey: 'imgTool.relight.title',
     titleKey: 'imgTool.relight.title',

@@ -3,6 +3,7 @@ import {
   Compass,
   Crop,
   Eraser,
+  Expand,
   Grid3x3,
   LayoutGrid,
   Maximize2,
@@ -51,6 +52,7 @@ import { runLocalDerivedImageTool, runLocalGridSplitTool, spawnCloudImageEditNod
 import { runGuidedCloudImageEdit } from './guideImageEditRunner.ts';
 import type { MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
 import type { ElementEditSubmitPayload } from './ElementEditOverlay';
+import type { OutpaintSubmitPayload } from './OutpaintOverlay';
 import {
   IMAGE_ANNOTATE_ORIGIN,
   IMAGE_CROP_ORIGIN,
@@ -116,6 +118,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   const emotioningRef = useRef(false);
   const maskSubmittingRef = useRef(false);
   const elementSubmittingRef = useRef(false);
+  const outpaintingRef = useRef(false);
 
   useEffect(() => {
     if (mode !== 'relight') relightingRef.current = false;
@@ -138,6 +141,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     } else if ((mode === 'erase' || mode === 'inpaint') && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     } else if (mode === 'element_edit' && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
+    } else if (mode === 'outpaint' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     }
   }, [isGenerating, isOffline, mode, previewUrl]);
@@ -482,6 +487,47 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     (message: string) => toast.error(message || t('imgTool.elEdit.failed')),
     [t],
   );
+
+  const handleSubmitOutpaint = useCallback(
+    (payload: OutpaintSubmitPayload) => {
+      if (!canOperateImage || !previewUrl || outpaintingRef.current) return;
+      if (!workspaceId) {
+        toast.error(t('imgTool.error.noWorkspace'));
+        return;
+      }
+      outpaintingRef.current = true;
+      setMode('idle');
+      const resultLabel = label ? `${label} ${t('imgTool.outpaint.suffix')}` : t('imgTool.outpaint.title');
+      const guideLabel = label ? `${label} ${t('imgTool.outpaint.guideSuffix')}` : t('imgTool.outpaint.guideSuffix');
+      void runGuidedCloudImageEdit({
+        sourceNodeId: nodeId,
+        workspaceId,
+        guideOrigin: 'image_outpaint_guide',
+        guideLabel,
+        guideFilename: `outpaint_guide_${Date.now()}.png`,
+        guideBlob: payload.guideBlob,
+        guideWidth: payload.guideWidth,
+        guideHeight: payload.guideHeight,
+        resultOrigin: 'image_outpaint',
+        resultLabel,
+        prompt: payload.prompt,
+        model: payload.model,
+        useDualRef: false,
+        aspectRatio: payload.aspectRatio,
+        autoRun: true,
+        getCurrentWorkspaceId,
+        onError: (msg) => toast.error(msg || t('imgTool.outpaint.failed')),
+      }).finally(() => {
+        outpaintingRef.current = false;
+      });
+    },
+    [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId],
+  );
+
+  const handleOutpaintError = useCallback(
+    (message: string) => toast.error(message || t('imgTool.outpaint.failed')),
+    [t],
+  );
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {
       if (isGenerating) return null;
@@ -511,6 +557,19 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           onClick: (event) => {
             event.stopPropagation();
             setMode('multi_angle');
+          },
+        };
+      }
+      if (id === 'outpaint') {
+        return {
+          key: 'image-outpaint',
+          label: t('imgTool.outpaint.title'),
+          icon: Expand,
+          section: 'primary',
+          title: t('imgTool.outpaint.title'),
+          onClick: (event) => {
+            event.stopPropagation();
+            setMode('outpaint');
           },
         };
       }
@@ -667,6 +726,14 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           label: t('imgTool.multiAngle.title'),
           icon: Orbit,
           onClick: () => setMode('multi_angle'),
+        });
+      }
+      if (meta.id === 'outpaint') {
+        moreItems.push({
+          key: 'image-outpaint',
+          label: t('imgTool.outpaint.title'),
+          icon: Expand,
+          onClick: () => setMode('outpaint'),
         });
       }
       if (meta.id === 'relight') {
@@ -851,8 +918,10 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     onMaskError: handleMaskError,
     onSubmitElementEdit: handleSubmitElementEdit,
     onElementEditError: handleElementEditError,
+    onSubmitOutpaint: handleSubmitOutpaint,
+    onOutpaintError: handleOutpaintError,
     onClose: closeMode,
-  }), [closeMode, handleApplyCrop, handleElementEditError, handleMaskError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitMask, handleSubmitMultiAngle, handleSubmitRelight, label, mode, pinnedIds, previewUrl, savePins]);
+  }), [closeMode, handleApplyCrop, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, label, mode, pinnedIds, previewUrl, savePins]);
 
   return {
     mode,

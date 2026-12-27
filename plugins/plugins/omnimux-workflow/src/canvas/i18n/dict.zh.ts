@@ -1431,6 +1431,14 @@ const zh = {
   'videoReshoot.noWorkspace': '未找到当前工作区，无法创建重拍节点',
   'videoReshoot.noVideo': '未找到可重拍的源视频地址',
   'videoReshoot.createFailed': '创建重拍节点失败，请重试',
+  'imgTool.outpaint.title': '扩图',
+  'imgTool.outpaint.suffix': '扩图',
+  'imgTool.outpaint.guideSuffix': '扩图画布',
+  'imgTool.outpaint.original': '原比例',
+  'imgTool.outpaint.ratios': '扩图比例',
+  'imgTool.outpaint.promptPlaceholder': '补充画面延展描述（可选）',
+  'imgTool.outpaint.submit': '生成扩图',
+  'imgTool.outpaint.failed': '扩图启动失败，请重试',
 } as const;
 
 export type DictKey = keyof typeof zh;
