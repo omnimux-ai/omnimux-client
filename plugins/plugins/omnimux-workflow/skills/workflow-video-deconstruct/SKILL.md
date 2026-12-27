@@ -1,6 +1,6 @@
 ---
 name: workflow-video-deconstruct
-description: 对画布视频素材进行结构化五维内容拆解或逐镜头分镜脚本提取，严格依据实际画面与音频输出符合 JSON Schema 的结果。
+description: 对画布视频素材进行结构化五维内容拆解、逐镜头分镜脚本提取或视频提示词反推，严格依据实际画面与音频输出符合 JSON Schema 的结果。
 disable-model-invocation: true
 ---
 
@@ -29,7 +29,7 @@ disable-model-invocation: true
      - `subject`：画面核心主体及关键外观/动作特征。
      - `camera_motion`：景别、机位角度与真实运镜节奏（如推拉摇移、固定镜头、手持跟随）。
      - `lighting`：光源方向、对比度、色彩基调与整体氛围。
-     - `style_tags`：3 至 10 个简短风格或媒介标签字符串。
+     - `style_tags`：3 至 12 个简短风格或媒介标签字符串。
      - `negative_hints`：建议避免的画面伪影或偏移（无明显项时返回空字符串 `""`）。
 3. **中文简练表达**：使用简体中文，结论先行，客观准确，不输出空话与多余修饰（调用方显式要求英文输出时以调用方语言要求为准）。
 4. **严格结构化输出**：输出必须严格符合调用方提供的 JSON Schema 契约，不得附加 Markdown 表格、解释前言或 Schema 之外的多余字段。

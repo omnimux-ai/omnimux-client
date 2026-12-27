@@ -211,7 +211,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const executionErrorDetail = nodeData.executionErrorDetail as GenerationErrorDetail | undefined;
   const simulated = nodeData.simulated === true;
   const mediaAssets = nodeData.mediaAssets as MediaAssetLike[] | undefined;
-  const { catalog: runtimeCatalog, workspaceId: runtimeWorkspaceId } = useCanvasRuntime();
+  const { catalog: runtimeCatalog, workspaceId: runtimeWorkspaceId, getLiveWorkspaceId } = useCanvasRuntime();
   const catalog = runtimeCatalog ?? (data as { __catalog?: CapabilityCatalog }).__catalog ?? null;
   const resolvedWorkspaceId =
     runtimeWorkspaceId ?? (typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : null);
@@ -1650,6 +1650,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     sourceVideoNodeId: (nodeData as Record<string, unknown>).sourceVideoNodeId as string | undefined,
     sourceVideoPath: (nodeData as Record<string, unknown>).sourceVideoPath as string | undefined,
     getWorkspaceId: () => resolvedWorkspaceIdRef.current,
+    getCanvasWorkspaceId: getLiveWorkspaceId,
     isTargetActive,
     applyCanvasInputMutation,
     onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),

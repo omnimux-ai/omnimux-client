@@ -11,12 +11,12 @@
 
 1. **复用既有技能名 `workflow-video-deconstruct`**：在现有 `SKILL.md` 中增量补充 Mode 3（含反提示注入与严格 JSON Schema 约束），不新增技能目录名，避免扩散修改跨仓技能治理清单。
 2. **严格契约与无硬编码模型**：分析模型通过 `resolveVideoAnalyzeModel` 从实时目录获取；失败时显式返回可操作错误（`502 analyze-model-unavailable`），禁止写死模型 ID 或静默降级。
-3. **全程异步与指纹校验**：使用异步 `resolveSafeVideoSource` 与异步 `node:fs/promises` `stat` 指纹（零同步 `fs` I/O），配合 `verifyFingerprint` 防止分析期间源文件被替换。
+3. **严格路径范围与全程异步校验**：本地视频路径统一限制在项目根、工作区目录与媒体目录内（`resolveSafeProjectPath` 拦截越界与软链接），仅当外部导入节点与工作区已存节点记录完全匹配且非软链接时放行；远端 URL 复用 `@omnimux/host-kit` 的 `isPrivateHostname` 拦截内网、回环、元数据与保留 IP 段；指纹校验使用异步 `node:fs/promises` `stat`（零同步 `fs` I/O），配合 `verifyFingerprint` 防止分析期间源文件被替换。
 4. **统一派生任务契约**：在 `lineageOrigins` 中激活 `video_reverse_prompt: 'text'`，在 `derivedTaskActivity` 与 `toolbarDerivedTaskContract` 中登记；文本卡片支持失联自愈与就地重试。
 
 ## 证伪方式
 
-1. 跨来源请求未返回 403、非法工作区未返回 400、找不到视频未返回 404、`blob:` 地址未返回 400。
+1. 跨来源请求未返回 403、非法工作区未返回 400、找不到视频未返回 404、`blob:`/`file:` 地址、工作区外本地路径、软链接逃逸或内网/元数据 URL 未返回 400。
 2. 未配置 `headlessSkill` 或实时目录无可用视频理解模型时仍返回 200 或伪造结果。
 3. `headlessSkill` 返回空 `prompt` 或非对象时未返回 `502 analyze-empty`，或调用前后视频文件指纹变化未返回 `409 stale-input`。
 4. 点击「提示词反推」修改了源视频节点，或连续两次点击生成的文本节点坐标重叠，或重试时未清空旧 `content`/`executionError`。
@@ -29,9 +29,9 @@
 
 ### 对标 1：仓内图片提示词反推 `imageReversePrompt`（PR #1285）
 
-- 来源：`plugins/plugins/omnimux-workflow/src/workflow/imageReversePrompt/`
+- 来源：`plugins/plugins/omnimux-workflow/src/shared/imageTools/reversePromptContract.ts`、`plugins/plugins/omnimux-workflow/src/workflow/routes/imageReversePromptRoutes.ts`、`plugins/plugins/omnimux-workflow/src/workflow/imageReversePrompt/`
 - 固定版本：`310d6c550`
-- 证据引用：`reversePromptContract.ts:1-125`、`imageReversePromptRoutes.ts:15-67`、`errors.ts:1-45`
+- 证据引用：`src/shared/imageTools/reversePromptContract.ts:1-125`、`src/workflow/routes/imageReversePromptRoutes.ts:15-67`、`src/workflow/imageReversePrompt/service.ts:111-283`
 - 证据等级：source-read
 - 许可证核验：仓内自有代码，直接复用。
 - 借鉴点：沿用纯共享契约（Schema + 输入构造 + 规范化 + 文本格式化）、结构化响应体、明确错误码映射与反提示注入规则。

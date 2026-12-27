@@ -1,26 +1,26 @@
 /**
- * useVideoReversePromptAction — runs video reverse-prompt via Host route
- * backed by Hub `headlessSkill`, managing text node provisioning, settlement,
- * self-heal guards, and in-place retry.
+ * useVideoReversePromptAction — React hook binding the video reverse-prompt
+ * pure runner to the canvas store, runtime workspace ref, and i18n.
  */
 
 import { useCallback, useMemo } from 'react';
 import { reversePromptVideo } from '../../bridge/apiClient.ts';
 import { getLocale } from '../../i18n';
-import { formatVideoReversePromptNodeText } from '../../../shared/videoTools/reversePromptContract.ts';
 import { useCanvasStore } from '../../store/canvasStore';
 import { toast } from '../../ui';
 import {
+  isDerivedTargetStillActive,
   isDerivedTaskActive,
-  registerDerivedTask,
-  releaseDerivedTask,
 } from '../utils/derivedTaskActivity.ts';
 import {
   VIDEO_REVERSE_PROMPT_ORIGIN,
   buildReversePromptNodeLabel,
   planVideoReversePromptProvisioning,
-  planVideoReversePromptSettlement,
 } from '../utils/planVideoReversePromptDownstream.ts';
+import {
+  executeVideoReversePromptTask,
+  firstTrimmedString,
+} from '../utils/videoReversePromptRunner.ts';
 
 export interface UseVideoReversePromptActionInput {
   nodeId: string;
@@ -33,7 +33,8 @@ export interface UseVideoReversePromptActionInput {
   sourceVideoNodeId?: string;
   sourceVideoPath?: string;
   getWorkspaceId: () => string | null;
-  isTargetActive: (workspaceId: string, nodeId: string) => boolean;
+  getCanvasWorkspaceId?: () => string | null;
+  isTargetActive?: (workspaceId: string, nodeId: string) => boolean;
   applyCanvasInputMutation: ReturnType<typeof useCanvasStore.getState>['applyCanvasInputMutation'];
   onSelectTarget: (targetNodeId: string) => void;
   t: (key: string) => string;
@@ -51,19 +52,33 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
     sourceVideoNodeId,
     sourceVideoPath,
     getWorkspaceId,
-    isTargetActive,
+    getCanvasWorkspaceId,
     applyCanvasInputMutation,
     onSelectTarget,
     t,
   } = input;
 
+  // Bind settlement checks to the canvas-level workspace lifetime rather than
+  // the source video node mount ref, so deleting the source mid-flight does
+  // not strand the derived text node in `running`.
+  const isDerivedNodeActive = useCallback(
+    (wsId: string, targetId: string) =>
+      isDerivedTargetStillActive({
+        workspaceId: wsId,
+        targetNodeId: targetId,
+        currentWorkspaceId: getCanvasWorkspaceId ? getCanvasWorkspaceId() : getWorkspaceId(),
+        currentNodes: useCanvasStore.getState().nodes as any,
+      }),
+    [getCanvasWorkspaceId, getWorkspaceId],
+  );
+
   const runReversePrompt = useCallback(async () => {
-    const workspaceId = getWorkspaceId() ?? '';
+    const workspaceId = firstTrimmedString(getCanvasWorkspaceId?.(), getWorkspaceId());
     if (!workspaceId) {
       toast.error(t('reversePromptVideo.noWorkspace'));
       return;
     }
-    const videoPath = realPath || relativePath || mediaUrl || previewUrl || '';
+    const videoPath = firstTrimmedString(realPath, relativePath, mediaUrl, previewUrl);
     if (!videoPath) {
       toast.error(t('reversePromptVideo.noVideo'));
       return;
@@ -85,75 +100,28 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
       currentEdges: store.edges as any,
     });
 
-    const targetNodeId = provision.targetNodeId;
-    registerDerivedTask(VIDEO_REVERSE_PROMPT_ORIGIN, targetNodeId);
-    try {
-      const nodesToAdd = provision.addNodes.map((n) => ({
-        ...n,
-        data: { ...n.data, __workspaceId: workspaceId },
-      }));
-      const applied = applyCanvasInputMutation(
-        {
-          addNodes: nodesToAdd as any,
-          addEdges: provision.addEdges as any,
-          nodePatches: provision.nodePatches as any,
-        },
-        { undoStep: true },
-      );
-      if (applied.status !== 'allowed') {
-        toast.error(t('reversePromptVideo.toast.failed'));
-        return;
-      }
-      onSelectTarget(targetNodeId);
-
-      const res = await reversePromptVideo(workspaceId, {
-        nodeId,
-        videoPath,
-        title: label,
-        locale,
-      });
-      if (!isTargetActive(workspaceId, targetNodeId)) return;
-
-      const data = res.body?.data;
-      if (!res.ok || !data?.prompt?.trim()) {
-        const message = res.body?.message || res.body?.error || t('reversePromptVideo.toast.failed');
-        const settlement = planVideoReversePromptSettlement({ targetNodeId, error: message });
-        applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
-        toast.error(message);
-        return;
-      }
-
-      const content = formatVideoReversePromptNodeText(
-        {
-          prompt: data.prompt,
-          subject: data.subject,
-          cameraMotion: data.cameraMotion,
-          lighting: data.lighting,
-          styleTags: data.styleTags,
-          negativeHints: data.negativeHints,
-        },
-        locale,
-      );
-      const settlement = planVideoReversePromptSettlement({
-        targetNodeId,
-        label: nodeLabel,
-        content,
-        model: data.model,
-      });
-      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
-    } catch (error) {
-      if (!isTargetActive(workspaceId, targetNodeId)) return;
-      const message = error instanceof Error && error.message ? error.message : t('reversePromptVideo.toast.failed');
-      const settlement = planVideoReversePromptSettlement({ targetNodeId, error: message });
-      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
-      toast.error(message);
-    } finally {
-      releaseDerivedTask(VIDEO_REVERSE_PROMPT_ORIGIN, targetNodeId);
-    }
+    await executeVideoReversePromptTask({
+      workspaceId,
+      sourceNodeId: nodeId,
+      videoPath,
+      title: label,
+      nodeLabel,
+      locale,
+      provision,
+      fallbackError: t('reversePromptVideo.toast.failed'),
+      applyCanvasInputMutation: applyCanvasInputMutation as any,
+      onSelectTarget,
+      isTargetActive: isDerivedNodeActive,
+      subscribeNodes: (listener) => useCanvasStore.subscribe(listener),
+      requestReversePrompt: (wsId, payload, opts) => reversePromptVideo(wsId, payload, opts),
+      onError: (msg) => toast.error(msg),
+      undoStep: true,
+    });
   }, [
     applyCanvasInputMutation,
+    getCanvasWorkspaceId,
     getWorkspaceId,
-    isTargetActive,
+    isDerivedNodeActive,
     label,
     mediaUrl,
     nodeId,
@@ -167,7 +135,7 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
 
   const retryReversePrompt = useCallback(async () => {
     if (isDerivedTaskActive(VIDEO_REVERSE_PROMPT_ORIGIN, nodeId)) return;
-    const workspaceId = getWorkspaceId() ?? '';
+    const workspaceId = firstTrimmedString(getCanvasWorkspaceId?.(), getWorkspaceId());
     if (!workspaceId) {
       toast.error(t('reversePromptVideo.noWorkspace'));
       return;
@@ -177,13 +145,13 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
       sourceVideoNodeId || store.edges.find((e) => e.target === nodeId)?.source || '';
     const sourceNode = resolvedSourceId ? store.nodes.find((n) => n.id === resolvedSourceId) : undefined;
     const sourceData = sourceNode?.data as Record<string, unknown> | undefined;
-    const resolvedVideoPath =
-      (typeof sourceData?.realPath === 'string' ? sourceData.realPath : '')
-      || (typeof sourceData?.relativePath === 'string' ? sourceData.relativePath : '')
-      || (typeof sourceData?.mediaUrl === 'string' ? sourceData.mediaUrl : '')
-      || (typeof sourceData?.previewUrl === 'string' ? sourceData.previewUrl : '')
-      || sourceVideoPath
-      || '';
+    const resolvedVideoPath = firstTrimmedString(
+      sourceData?.realPath,
+      sourceData?.relativePath,
+      sourceData?.mediaUrl,
+      sourceData?.previewUrl,
+      sourceVideoPath,
+    );
     if (!resolvedVideoPath) {
       toast.error(t('reversePromptVideo.noVideo'));
       return;
@@ -191,10 +159,11 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
 
     const locale: 'zh' | 'en' = getLocale() === 'en' ? 'en' : 'zh';
     const nodeLabel = label || t('reversePromptVideo.nodeLabel');
+    const sourceWidth = Number(sourceData?.nodeWidth) || nodeWidth;
     const provision = planVideoReversePromptProvisioning({
       videoNodeId: resolvedSourceId,
       videoPosition: sourceNode?.position ?? { x: 0, y: 0 },
-      videoNodeWidth: nodeWidth,
+      videoNodeWidth: sourceWidth,
       label: nodeLabel,
       runningMessage: t('reversePromptVideo.running'),
       sourceVideoPath: resolvedVideoPath,
@@ -203,67 +172,27 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
       currentEdges: store.edges as any,
       isNodeActive: (id) => isDerivedTaskActive(VIDEO_REVERSE_PROMPT_ORIGIN, id),
     });
-    if (provision.mode === 'noop') return;
 
-    registerDerivedTask(VIDEO_REVERSE_PROMPT_ORIGIN, nodeId);
-    try {
-      const applied = applyCanvasInputMutation({
-        ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
-        nodePatches: provision.nodePatches as any,
-      });
-      if (applied.status !== 'allowed') {
-        toast.error(t('reversePromptVideo.toast.failed'));
-        return;
-      }
-
-      const res = await reversePromptVideo(workspaceId, {
-        nodeId: resolvedSourceId || nodeId,
-        videoPath: resolvedVideoPath,
-        title: typeof sourceData?.label === 'string' ? sourceData.label : label,
-        locale,
-      });
-      if (!isTargetActive(workspaceId, nodeId)) return;
-
-      const data = res.body?.data;
-      if (!res.ok || !data?.prompt?.trim()) {
-        const message = res.body?.message || res.body?.error || t('reversePromptVideo.toast.failed');
-        const settlement = planVideoReversePromptSettlement({ targetNodeId: nodeId, error: message });
-        applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
-        toast.error(message);
-        return;
-      }
-
-      const content = formatVideoReversePromptNodeText(
-        {
-          prompt: data.prompt,
-          subject: data.subject,
-          cameraMotion: data.cameraMotion,
-          lighting: data.lighting,
-          styleTags: data.styleTags,
-          negativeHints: data.negativeHints,
-        },
-        locale,
-      );
-      const settlement = planVideoReversePromptSettlement({
-        targetNodeId: nodeId,
-        label: nodeLabel,
-        content,
-        model: data.model,
-      });
-      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
-    } catch (error) {
-      if (!isTargetActive(workspaceId, nodeId)) return;
-      const message = error instanceof Error && error.message ? error.message : t('reversePromptVideo.toast.failed');
-      const settlement = planVideoReversePromptSettlement({ targetNodeId: nodeId, error: message });
-      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
-      toast.error(message);
-    } finally {
-      releaseDerivedTask(VIDEO_REVERSE_PROMPT_ORIGIN, nodeId);
-    }
+    await executeVideoReversePromptTask({
+      workspaceId,
+      sourceNodeId: resolvedSourceId || nodeId,
+      videoPath: resolvedVideoPath,
+      title: typeof sourceData?.label === 'string' ? sourceData.label : label,
+      nodeLabel,
+      locale,
+      provision,
+      fallbackError: t('reversePromptVideo.toast.failed'),
+      applyCanvasInputMutation: applyCanvasInputMutation as any,
+      isTargetActive: isDerivedNodeActive,
+      subscribeNodes: (listener) => useCanvasStore.subscribe(listener),
+      requestReversePrompt: (wsId, payload, opts) => reversePromptVideo(wsId, payload, opts),
+      onError: (msg) => toast.error(msg),
+    });
   }, [
     applyCanvasInputMutation,
+    getCanvasWorkspaceId,
     getWorkspaceId,
-    isTargetActive,
+    isDerivedNodeActive,
     label,
     nodeId,
     nodeWidth,

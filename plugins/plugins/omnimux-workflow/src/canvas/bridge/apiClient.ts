@@ -321,10 +321,11 @@ export function reversePromptImage(
 export function reversePromptVideo(
   workspaceId: string,
   payload: import('../../workflow/videoReversePrompt/schema.ts').ReversePromptVideoRequest,
+  opts?: { signal?: AbortSignal },
 ): Promise<ApiResult<import('../../workflow/videoReversePrompt/schema.ts').ReversePromptVideoResponse>> {
   return request<import('../../workflow/videoReversePrompt/schema.ts').ReversePromptVideoResponse>(
     WORKFLOW_API_ROUTES.reversePromptVideo(encodeURIComponent(workspaceId)),
-    { method: 'POST', body: payload },
+    { method: 'POST', body: payload, ...(opts?.signal ? { signal: opts.signal } : {}) },
   );
 }
 

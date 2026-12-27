@@ -80,12 +80,14 @@ export function planVideoReversePromptProvisioning(
       ) {
         return { mode: 'noop', targetNodeId: existingNode.id, addNodes: [], addEdges: [], nodePatches: [] };
       }
+      const sourceExists = Boolean(input.videoNodeId)
+        && input.currentNodes.some((node) => node.id === input.videoNodeId);
       return {
         mode: 'update',
         targetNodeId: existingNode.id,
         addNodes: [],
         addEdges:
-          input.videoNodeId && !hasDrawableEdge(input.currentEdges, input.videoNodeId, existingNode.id)
+          sourceExists && !hasDrawableEdge(input.currentEdges, input.videoNodeId, existingNode.id)
             ? [buildLineageEdge(input.videoNodeId, existingNode.id)]
             : [],
         nodePatches: [

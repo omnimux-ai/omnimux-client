@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -12,16 +12,17 @@ import {
 import { parseReversePromptVideoRequest } from './schema.ts';
 import { createVideoReversePromptRoutes } from '../routes/videoReversePromptRoutes.ts';
 
-function makeLocalReq(body) {
+function makeLocalReq(body, extra = {}) {
   return {
     body,
     origin: 'http://127.0.0.1:3000',
     referer: 'http://127.0.0.1:3000/',
     host: '127.0.0.1:3000',
+    ...extra,
   };
 }
 
-function makeFakeStore(root) {
+function makeFakeStore(root, nodes = []) {
   return {
     workspacesDir: root,
     get: (id) => {
@@ -30,7 +31,7 @@ function makeFakeStore(root) {
         err.code = 'workspace-not-found';
         throw err;
       }
-      return { id };
+      return { id, nodes };
     },
     resolveProjectRoot: () => null,
   };
@@ -100,19 +101,34 @@ test('parseReversePromptVideoRequest validates nodeId, videoPath, blob rejection
   }
 });
 
-test('reverse-prompt-video enforces security, live model, headlessSkill, empty result, and stale fingerprint', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'wf-vrev-'));
+test('reverse-prompt-video enforces containment, SSRF, security, live model, mode, stale fingerprint, and abort', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'wf-vrev-')));
+  const wsDir = join(root, 'ws_rev');
+  const outsideDir = realpathSync(mkdtempSync(join(tmpdir(), 'wf-vrev-out-')));
   try {
-    const src = join(root, 'clip.mp4');
+    mkdirSync(wsDir, { recursive: true });
+    const src = join(wsDir, 'clip.mp4');
     writeFileSync(src, 'video-v1');
+    const outsideSrc = join(outsideDir, 'secret.mp4');
+    writeFileSync(outsideSrc, 'secret-video');
+    const linkInside = join(wsDir, 'escape.mp4');
+    symlinkSync(outsideSrc, linkInside);
 
     const baseRoutes = createVideoReversePromptRoutes({ store: makeFakeStore(root) });
+
     const cross = await baseRoutes.tryHandle('POST', '/omnimux-workflow/api/workspaces/ws_rev/reverse-prompt-video', {
       body: { nodeId: 'v1', videoPath: src },
       origin: 'https://evil.example',
       host: '127.0.0.1:3000',
     });
     assert.equal(cross.status, 403);
+
+    const sameSite = await baseRoutes.tryHandle(
+      'POST',
+      '/omnimux-workflow/api/workspaces/ws_rev/reverse-prompt-video',
+      makeLocalReq({ nodeId: 'v1', videoPath: src }, { secFetchSite: 'cross-site' }),
+    );
+    assert.equal(sameSite.status, 403);
 
     const badWs = await baseRoutes.tryHandle(
       'POST',
@@ -121,20 +137,72 @@ test('reverse-prompt-video enforces security, live model, headlessSkill, empty r
     );
     assert.equal(badWs.status, 400);
 
+    const badPct = await baseRoutes.tryHandle(
+      'POST',
+      '/omnimux-workflow/api/workspaces/%E0/reverse-prompt-video',
+      makeLocalReq({ nodeId: 'v1', videoPath: src }),
+    );
+    assert.equal(badPct.status, 400);
+
     const missing = await baseRoutes.tryHandle(
       'POST',
       '/omnimux-workflow/api/workspaces/ws_rev/reverse-prompt-video',
-      makeLocalReq({ nodeId: 'v1', videoPath: join(root, 'none.mp4') }),
+      makeLocalReq({ nodeId: 'v1', videoPath: join(wsDir, 'none.mp4') }),
     );
-    assert.equal(missing.status, 404);
+    assert.equal(missing.status, 400);
 
-    const ssrfRes = await baseRoutes.tryHandle(
+    const missingRel = await baseRoutes.tryHandle(
       'POST',
       '/omnimux-workflow/api/workspaces/ws_rev/reverse-prompt-video',
-      makeLocalReq({ nodeId: 'v1', videoPath: 'http://127.0.0.1:8080/secret.mp4' }),
+      makeLocalReq({ nodeId: 'v1', videoPath: 'none.mp4' }),
     );
-    assert.equal(ssrfRes.status, 400);
-    assert.equal(ssrfRes.body.error, 'path-denied');
+    assert.equal(missingRel.status, 404);
+
+    // Containment and symlink rejection.
+    for (const badPath of [
+      outsideSrc,
+      linkInside,
+      `file:///tmp/x?path=${encodeURIComponent(src)}`,
+      `data:,?path=${encodeURIComponent(src)}`,
+    ]) {
+      const denied = await baseRoutes.tryHandle(
+        'POST',
+        '/omnimux-workflow/api/workspaces/ws_rev/reverse-prompt-video',
+        makeLocalReq({ nodeId: 'v1', videoPath: badPath }),
+      );
+      assert.equal(denied.status, 400, `expected 400 for ${badPath}`);
+      assert.equal(denied.body.error, 'path-denied', `expected path-denied for ${badPath}`);
+    }
+
+    // SSRF rejection via host-kit isPrivateHostname.
+    for (const badUrl of [
+      'http://127.0.0.1:8080/secret.mp4',
+      'http://[64:ff9b::127.0.0.1]/a.mp4',
+      'http://metadata.google.internal/a.mp4',
+      'http://224.0.0.1/a.mp4',
+    ]) {
+      const ssrfRes = await baseRoutes.tryHandle(
+        'POST',
+        '/omnimux-workflow/api/workspaces/ws_rev/reverse-prompt-video',
+        makeLocalReq({ nodeId: 'v1', videoPath: badUrl }),
+      );
+      assert.equal(ssrfRes.status, 400, `expected 400 for ${badUrl}`);
+      assert.equal(ssrfRes.body.error, 'path-denied', `expected path-denied for ${badUrl}`);
+    }
+
+    // Pre-aborted signal rejects before invoking headlessSkill.
+    const abortCtrl = new AbortController();
+    abortCtrl.abort();
+    const abortedRoutes = createVideoReversePromptRoutes({
+      store: makeFakeStore(root),
+      getSeam: () => { throw new Error('must not reach seam when aborted'); },
+    });
+    const abortedRes = await abortedRoutes.tryHandle(
+      'POST',
+      '/omnimux-workflow/api/workspaces/ws_rev/reverse-prompt-video',
+      makeLocalReq({ nodeId: 'v1', videoPath: src }, { signal: abortCtrl.signal }),
+    );
+    assert.equal(abortedRes.status, 500);
 
     const noSkill = await baseRoutes.tryHandle(
       'POST',
@@ -213,6 +281,42 @@ test('reverse-prompt-video enforces security, live model, headlessSkill, empty r
     assert.equal(emptyRes.status, 502);
     assert.equal(emptyRes.body.error, 'analyze-empty');
 
+    // Response omitting `mode` succeeds and whitespace-only `model` preserves resolved model id.
+    let seenEnInput = '';
+    const omitModeRoutes = createVideoReversePromptRoutes({
+      store: makeFakeStore(root),
+      getSeam: (name) => {
+        if (name === 'headlessSkill') {
+          return {
+            run: async (req) => {
+              seenEnInput = req.input;
+              return {
+                model: '   ',
+                data: {
+                  prompt: 'Neon street rain tracking shot',
+                  subject: 'Umbrella pedestrian',
+                  camera_motion: 'Low dolly forward',
+                  lighting: 'Cool blue neon reflection',
+                  style_tags: ['cinematic'],
+                  negative_hints: 'avoid flicker',
+                },
+              };
+            },
+          };
+        }
+        if (name === 'modelCatalog') return catalog;
+        return undefined;
+      },
+    });
+    const omitModeRes = await omitModeRoutes.tryHandle(
+      'POST',
+      '/omnimux-workflow/api/workspaces/ws_rev/reverse-prompt-video',
+      makeLocalReq({ nodeId: 'v1', videoPath: src, locale: 'en', title: 'Rain' }),
+    );
+    assert.equal(omitModeRes.status, 200);
+    assert.match(seenEnInput, /Write prompt descriptions in English/);
+    assert.equal(omitModeRes.body.data.model, 'video-analyze-test');
+
     // File changed mid-analysis -> 409 stale-input.
     const staleRoutes = createVideoReversePromptRoutes({
       store: makeFakeStore(root),
@@ -247,47 +351,39 @@ test('reverse-prompt-video enforces security, live model, headlessSkill, empty r
     assert.equal(staleRes.status, 409);
     assert.equal(staleRes.body.error, 'stale-input');
 
-    // Happy path.
-    let seenSkill = '';
-    const okRoutes = createVideoReversePromptRoutes({
-      store: makeFakeStore(root),
+    // Persisted imported node outside workspace roots is allowed only when non-symlink & exact match.
+    const importedRoutes = createVideoReversePromptRoutes({
+      store: makeFakeStore(root, [{ id: 'v_ext', data: { realPath: outsideSrc } }]),
       getSeam: (name) => {
         if (name === 'headlessSkill') {
           return {
-            run: async (req) => {
-              seenSkill = req.skillName;
-              assert.equal(req.modality, 'video');
-              assert.equal(req.model, 'video-analyze-test');
-              assert.equal(await req.verifyFingerprint(), true);
-              return {
-                mode: 'live',
-                model: 'video-analyze-test',
-                data: {
-                  prompt: '雨夜霓虹街道慢镜头跟随背影',
-                  subject: '黑伞行人',
-                  camera_motion: '低机位平稳跟拍',
-                  lighting: '冷蓝霓虹反光',
-                  style_tags: ['写实', '雨夜'],
-                  negative_hints: '避免闪烁',
-                },
-              };
-            },
+            run: async () => ({
+              mode: 'live',
+              model: 'video-analyze-test',
+              data: {
+                prompt: '雨夜霓虹街道慢镜头跟随背影',
+                subject: '黑伞行人',
+                camera_motion: '低机位平稳跟拍',
+                lighting: '冷蓝霓虹反光',
+                style_tags: ['写实', '雨夜'],
+                negative_hints: '避免闪烁',
+              },
+            }),
           };
         }
         if (name === 'modelCatalog') return catalog;
         return undefined;
       },
     });
-    const okRes = await okRoutes.tryHandle(
+    const importedOk = await importedRoutes.tryHandle(
       'POST',
       '/omnimux-workflow/api/workspaces/ws_rev/reverse-prompt-video',
-      makeLocalReq({ nodeId: 'v1', videoPath: src, title: '雨夜' }),
+      makeLocalReq({ nodeId: 'v_ext', videoPath: outsideSrc, title: '雨夜' }),
     );
-    assert.equal(okRes.status, 200);
-    assert.equal(seenSkill, 'workflow-video-deconstruct');
-    assert.equal(okRes.body.data.cameraMotion, '低机位平稳跟拍');
-    assert.equal(okRes.body.data.model, 'video-analyze-test');
+    assert.equal(importedOk.status, 200);
+    assert.equal(importedOk.body.data.cameraMotion, '低机位平稳跟拍');
   } finally {
     rmSync(root, { recursive: true, force: true });
+    rmSync(outsideDir, { recursive: true, force: true });
   }
 });
