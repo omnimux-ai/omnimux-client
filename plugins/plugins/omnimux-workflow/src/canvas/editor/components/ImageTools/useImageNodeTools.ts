@@ -1,7 +1,9 @@
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Compass,
   Crop,
   Grid3x3,
+  LayoutGrid,
   Maximize2,
   Orbit,
   PenLine,
@@ -11,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { getLocale, useT } from '../../../i18n';
+import { useCanvasStore } from '../../../store/canvasStore';
 import { toast } from '../../../ui';
 import type { FloatingPillAction, FloatingPillMenuItem } from '../FloatingTopPill';
 import {
@@ -32,6 +35,12 @@ import {
 } from '../../../../shared/imageTools/gridSplitPlanner.ts';
 import { normalizedCropToPixels, type CropRect } from '../../../../shared/imageTools/cropMath.ts';
 import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
+import { resolveImageEditModel } from '../../../../shared/imageTools/catalogResolver.ts';
+import {
+  listPresetWorkflowsByGroup,
+  resolvePresetLaunchConfig,
+  type PresetWorkflowSpec,
+} from '../../../../shared/imageTools/presetWorkflows.ts';
 import { compositeAnnotationsToBlob, cropImageToBlob, rotateImage90Blob } from './imageCanvasProcessor.ts';
 import { runLocalDerivedImageTool, runLocalGridSplitTool, spawnCloudImageEditNode } from './derivedImageNodeRunner.ts';
 import { runImageReversePromptTool } from './reversePromptNodeRunner.ts';
@@ -217,6 +226,49 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     }
   }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
 
+  const handleLaunchPreset = useCallback((preset: PresetWorkflowSpec) => {
+    if (!canOperateImage || !previewUrl) return;
+    const model = resolveImageEditModel(useCanvasStore.getState().catalogRuntime);
+    if (!model) {
+      toast.error(t('imgTool.preset.noModel'));
+      return;
+    }
+    const cfg = resolvePresetLaunchConfig(preset, model);
+    const presetLabel = t(preset.labelKey as 'imgTool.preset.multiCamera9');
+    spawnCloudImageEditNode({
+      sourceNodeId: nodeId,
+      model,
+      prompt: cfg.prompt,
+      label: label ? `${label} ${presetLabel}` : presetLabel,
+      aspectRatio: cfg.aspectRatio,
+      origin: cfg.origin,
+      autoRun: false,
+    });
+  }, [canOperateImage, label, nodeId, previewUrl, t]);
+
+  const nineGridSubItems = useMemo<FloatingPillMenuItem[]>(
+    () => listPresetWorkflowsByGroup('nine_grid').map((preset) => ({
+      key: `preset-${preset.id}`,
+      label: t(preset.labelKey as 'imgTool.preset.multiCamera9'),
+      onClick: () => handleLaunchPreset(preset),
+    })),
+    [handleLaunchPreset, t],
+  );
+
+  const portraitSubItems = useMemo<FloatingPillMenuItem[]>(
+    () => listPresetWorkflowsByGroup('portrait').map((preset) => ({
+      key: `preset-${preset.id}`,
+      label: t(preset.labelKey as 'imgTool.preset.portraitAdjust'),
+      onClick: () => handleLaunchPreset(preset),
+    })),
+    [handleLaunchPreset, t],
+  );
+
+  const panoramaPreset = useMemo(
+    () => listPresetWorkflowsByGroup('panorama')[0],
+    [],
+  );
+
   const gridSplitMenuItems = useMemo<FloatingPillMenuItem[]>(() => [
     ...GRID_SPLIT_PRESETS.map((preset) => ({
       key: `grid-split-${preset.rows}x${preset.cols}`,
@@ -334,6 +386,39 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           },
         };
       }
+      if (id === 'nine_grid') {
+        return {
+          key: 'image-nine-grid',
+          label: t('imgTool.preset.groupNineGrid'),
+          icon: LayoutGrid,
+          section: 'primary',
+          title: t('imgTool.preset.groupNineGrid'),
+          menuItems: nineGridSubItems,
+        };
+      }
+      if (id === 'portrait_adjust') {
+        return {
+          key: 'image-portrait-adjust',
+          label: t('imgTool.preset.groupPortrait'),
+          icon: Sparkles,
+          section: 'primary',
+          title: t('imgTool.preset.groupPortrait'),
+          menuItems: portraitSubItems,
+        };
+      }
+      if (id === 'panorama_720' && panoramaPreset) {
+        return {
+          key: 'image-panorama-720',
+          label: t('imgTool.preset.panorama720'),
+          icon: Compass,
+          section: 'primary',
+          title: t('imgTool.preset.panorama720'),
+          onClick: (event) => {
+            event.stopPropagation();
+            handleLaunchPreset(panoramaPreset);
+          },
+        };
+      }
       if (id === 'replace') {
         return {
           key: 'replace-media',
@@ -349,7 +434,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       }
       return null;
     },
-    [gridSplitMenuItems, handleReversePrompt, isGenerating, kind, onReplace, t],
+    [gridSplitMenuItems, handleLaunchPreset, handleReversePrompt, isGenerating, kind, nineGridSubItems, onReplace, panoramaPreset, portraitSubItems, t],
   );
 
   const pillActions = useMemo<FloatingPillAction[]>(() => {
@@ -399,6 +484,30 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           label: t('imgTool.reversePrompt.title'),
           icon: Sparkles,
           onClick: () => { void handleReversePrompt(); },
+        });
+      }
+      if (meta.id === 'nine_grid') {
+        moreItems.push({
+          key: 'image-nine-grid',
+          label: t('imgTool.preset.groupNineGrid'),
+          icon: LayoutGrid,
+          subItems: nineGridSubItems,
+        });
+      }
+      if (meta.id === 'portrait_adjust') {
+        moreItems.push({
+          key: 'image-portrait-adjust',
+          label: t('imgTool.preset.groupPortrait'),
+          icon: Sparkles,
+          subItems: portraitSubItems,
+        });
+      }
+      if (meta.id === 'panorama_720' && panoramaPreset) {
+        moreItems.push({
+          key: 'image-panorama-720',
+          label: t('imgTool.preset.panorama720'),
+          icon: Compass,
+          onClick: () => handleLaunchPreset(panoramaPreset),
         });
       }
       if (meta.id === 'replace') {
@@ -475,14 +584,18 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     canOperateImage,
     chatAction,
     handleGridSplit,
+    handleLaunchPreset,
     handleReversePrompt,
     handleRotate,
     isGenerating,
     isOffline,
     kind,
     materialType,
+    nineGridSubItems,
     onReplace,
+    panoramaPreset,
     pinnedIds,
+    portraitSubItems,
     previewUrl,
     rotating,
     saveFileAction,

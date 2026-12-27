@@ -1284,6 +1284,22 @@ const zh = {
   'imgTool.multiAngle.reset': '重置参数',
   'imgTool.multiAngle.submit': '生成新视角',
   'imgTool.multiAngle.failed': '多角度生成启动失败，请重试',
+  'imgTool.preset.groupNineGrid': '九宫格',
+  'imgTool.preset.groupPortrait': '人像质感调节',
+  'imgTool.preset.multiCamera9': '多机位九宫格',
+  'imgTool.preset.char3view': '角色三视图',
+  'imgTool.preset.charSheet': '角色设定图',
+  'imgTool.preset.charFace3view': '角色脸部三视图',
+  'imgTool.preset.story4grid': '剧情推演四宫格',
+  'imgTool.preset.sceneSheet': '场景设定图',
+  'imgTool.preset.productSheet': '产品设定图',
+  'imgTool.preset.cinemaLight': '电影级光影校正',
+  'imgTool.preset.storyboard25': '25宫格连贯分镜',
+  'imgTool.preset.predictPlus3s': '画面推演-3秒后',
+  'imgTool.preset.predictMinus5s': '画面推演-5秒前',
+  'imgTool.preset.portraitAdjust': '人像调节',
+  'imgTool.preset.panorama720': '720度全景图',
+  'imgTool.preset.noModel': '暂无可用图生图模型，请在模型设置中同步目录',
 } as const;
 
 export type DictKey = keyof typeof zh;
