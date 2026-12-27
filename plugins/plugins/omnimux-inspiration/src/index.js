@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdir, realpath, rename, unlink } from 'node:fs/promises'
+import { lstat, mkdir, realpath, rename, unlink } from 'node:fs/promises'
 import { basename, extname, join, relative, resolve, sep } from 'node:path'
 import { toSocialPlatformId } from 'dsh-ui-kit/social-platforms'
 import { resolveDshHome, resolveInspirationPaths } from './paths.js'
@@ -82,7 +82,64 @@ const EXPLORE_UPLOAD_MIME_TO_EXT = Object.freeze({
   'video/webm': 'webm',
   'video/quicktime': 'mov',
 })
-const EXPLORE_UPLOAD_ALLOWED_EXT = new Set(Object.values(EXPLORE_UPLOAD_MIME_TO_EXT))
+const EXPLORE_EXT_TO_MIME = Object.freeze({
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+})
+
+/**
+ * Sniff an allowed raster image or video container strictly from leading magic bytes.
+ * Never trusts client-supplied `Content-Type` or filename extension.
+ * @param {Buffer} bytes
+ * @returns {'png' | 'jpg' | 'webp' | 'gif' | 'mp4' | 'webm' | 'mov' | ''}
+ */
+function sniffExploreUploadExt(bytes) {
+  if (!bytes || bytes.length < 4) return ''
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    return 'png'
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'jpg'
+  }
+  if (bytes.length >= 12
+    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+    return 'webp'
+  }
+  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+    && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) {
+    return 'gif'
+  }
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    return 'webm'
+  }
+  if (bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    const brand = bytes.subarray(8, 12).toString('ascii').toLowerCase()
+    if (brand === 'qt  ') return 'mov'
+    return 'mp4'
+  }
+  return ''
+}
+
+function waitForDrainOrClose(ws) {
+  return new Promise((resolveDone) => {
+    const done = () => {
+      ws.off?.('drain', done)
+      ws.off?.('close', done)
+      ws.off?.('error', done)
+      resolveDone()
+    }
+    ws.once('drain', done)
+    ws.once('close', done)
+    ws.once('error', done)
+  })
+}
 
 async function handleExploreAttachmentUpload(req, res, paths, signal, responseCors) {
   const rawMime = String(req.headers?.['content-type'] || '').split(';')[0].trim().toLowerCase()
@@ -95,13 +152,8 @@ async function handleExploreAttachmentUpload(req, res, paths, signal, responseCo
       decodedName = 'upload.bin'
     }
   }
-  const declaredExt = extname(decodedName).slice(1).toLowerCase()
-  const ext = EXPLORE_UPLOAD_MIME_TO_EXT[rawMime]
-    || (EXPLORE_UPLOAD_ALLOWED_EXT.has(declaredExt === 'jpeg' ? 'jpg' : declaredExt)
-      ? (declaredExt === 'jpeg' ? 'jpg' : declaredExt)
-      : '')
-  if (!ext || (rawMime && rawMime !== 'application/octet-stream' && !EXPLORE_UPLOAD_MIME_TO_EXT[rawMime])) {
-    sendJson(res, 400, { error: '不支持的文件格式，仅允许 PNG/JPG/WebP/GIF 图片或 MP4/WebM/MOV 视频' }, responseCors)
+  if (rawMime && rawMime !== 'application/octet-stream' && !EXPLORE_UPLOAD_MIME_TO_EXT[rawMime]) {
+    sendJson(res, 415, { error: '不支持的文件格式，仅允许 PNG/JPG/WebP/GIF 图片或 MP4/WebM/MOV 视频' }, responseCors)
     return
   }
 
@@ -111,8 +163,26 @@ async function handleExploreAttachmentUpload(req, res, paths, signal, responseCo
     return
   }
 
+  await mkdir(paths.mediaDir, { recursive: true })
   const uploadDir = join(paths.mediaDir, EXPLORE_UPLOAD_DIR_NAME)
-  await mkdir(uploadDir, { recursive: true })
+  try {
+    const preStat = await lstat(uploadDir)
+    if (preStat.isSymbolicLink() || !preStat.isDirectory()) {
+      sendJson(res, 403, { error: 'forbidden upload directory' }, responseCors)
+      return
+    }
+  } catch (preErr) {
+    if (preErr?.code !== 'ENOENT') {
+      sendJson(res, 403, { error: 'forbidden upload directory' }, responseCors)
+      return
+    }
+    await mkdir(uploadDir, { recursive: true })
+  }
+  const postStat = await lstat(uploadDir)
+  if (postStat.isSymbolicLink() || !postStat.isDirectory()) {
+    sendJson(res, 403, { error: 'forbidden upload directory' }, responseCors)
+    return
+  }
   const mediaRootReal = await realpath(paths.mediaDir)
   const uploadDirReal = await realpath(uploadDir)
   const relDir = relative(resolve(mediaRootReal), resolve(uploadDirReal))
@@ -122,11 +192,11 @@ async function handleExploreAttachmentUpload(req, res, paths, signal, responseCo
   }
 
   const fileId = `exp_${randomUUID().replace(/-/g, '')}`
-  const storedName = `${fileId}.${ext}`
-  const finalPath = join(uploadDirReal, storedName)
-  const tempPath = join(uploadDirReal, `.tmp_${storedName}`)
+  const tempPath = join(uploadDirReal, `.tmp_${fileId}`)
 
   let totalBytes = 0
+  const headerChunks = []
+  let headerBytes = 0
   const ws = createWriteStream(tempPath, { flags: 'wx' })
   const cleanupTemp = async () => {
     await unlink(tempPath).catch((err) => {
@@ -164,6 +234,11 @@ async function handleExploreAttachmentUpload(req, res, paths, signal, responseCo
           for await (const chunk of req) {
             if (settled) break
             const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+            if (headerBytes < 64) {
+              const slice = buf.subarray(0, 64 - headerBytes)
+              headerChunks.push(slice)
+              headerBytes += slice.length
+            }
             totalBytes += buf.length
             if (totalBytes > MAX_EXPLORE_UPLOAD_BYTES) {
               const err = new Error('文件超过 50MB 上限')
@@ -172,7 +247,7 @@ async function handleExploreAttachmentUpload(req, res, paths, signal, responseCo
               return
             }
             if (!ws.write(buf)) {
-              await new Promise((r) => ws.once('drain', r))
+              await waitForDrainOrClose(ws)
             }
           }
           if (!settled) ws.end()
@@ -186,7 +261,26 @@ async function handleExploreAttachmentUpload(req, res, paths, signal, responseCo
       sendJson(res, 400, { error: '上传文件为空' }, responseCors)
       return
     }
+    const sniffedExt = sniffExploreUploadExt(Buffer.concat(headerChunks))
+    const declaredExt = EXPLORE_UPLOAD_MIME_TO_EXT[rawMime] || ''
+    if (!sniffedExt || (declaredExt && declaredExt !== sniffedExt)) {
+      await cleanupTemp()
+      sendJson(res, 415, { error: '不支持的文件内容或格式与声明不一致，仅允许 PNG/JPG/WebP/GIF 图片或 MP4/WebM/MOV 视频' }, responseCors)
+      return
+    }
+    const storedName = `${fileId}.${sniffedExt}`
+    const finalPath = join(uploadDirReal, storedName)
     await rename(tempPath, finalPath)
+    sendJson(res, 201, {
+      data: {
+        id: fileId,
+        name: decodedName,
+        mimeType: EXPLORE_EXT_TO_MIME[sniffedExt],
+        size: totalBytes,
+        path: finalPath,
+        url: `${LOCAL_PREFIX}/media/${EXPLORE_UPLOAD_DIR_NAME}/${storedName}`,
+      },
+    }, responseCors)
   } catch (err) {
     await cleanupTemp()
     if (err?.status === 413) {
@@ -199,22 +293,7 @@ async function handleExploreAttachmentUpload(req, res, paths, signal, responseCo
     }
     console.warn('[omnimux-inspiration] explore upload failed:', err?.message || err)
     sendJson(res, 500, { error: '上传保存失败，请重试' }, responseCors)
-    return
   }
-
-  const effectiveMime = EXPLORE_UPLOAD_MIME_TO_EXT[rawMime]
-    ? rawMime
-    : (['mp4', 'webm', 'mov'].includes(ext) ? `video/${ext === 'mov' ? 'quicktime' : ext}` : `image/${ext === 'jpg' ? 'jpeg' : ext}`)
-  sendJson(res, 201, {
-    data: {
-      id: fileId,
-      name: decodedName,
-      mimeType: effectiveMime,
-      size: totalBytes,
-      path: finalPath,
-      url: `${LOCAL_PREFIX}/media/${EXPLORE_UPLOAD_DIR_NAME}/${storedName}`,
-    },
-  }, responseCors)
 }
 
 /**

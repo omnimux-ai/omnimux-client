@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -306,10 +306,14 @@ test('POST /explore-attachments enforces auth and MIME allowlist and streams upl
     const unauth = await callRoute(localRoute, makePost(Buffer.from('png'), 'image/png', 'a.png'));
     assert.equal(unauth.status, 401);
 
-    // 2. Disallowed MIME (SVG) must be rejected
+    // 2. Disallowed MIME (SVG) and spoofed Content-Type: image/png with SVG bytes must both return 415
     allowAuth = true;
     const svg = await callRoute(localRoute, makePost(Buffer.from('<svg/>'), 'image/svg+xml', 'evil.svg'));
-    assert.equal(svg.status, 400);
+    assert.equal(svg.status, 415);
+    const spoof = await callRoute(localRoute, makePost(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'), 'image/png', 'evil.png'));
+    assert.equal(spoof.status, 415);
+    const spoofOctet = await callRoute(localRoute, makePost(Buffer.from('<html><script>alert(1)</script></html>'), 'application/octet-stream', 'fake.png'));
+    assert.equal(spoofOctet.status, 415);
 
     // 3. Valid PNG persists and streams back with nosniff
     const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
@@ -330,6 +334,16 @@ test('POST /explore-attachments enforces auth and MIME allowlist and streams upl
     assert.equal(streamRes.headers['X-Content-Type-Options'], 'nosniff');
     assert.equal(streamRes.headers['Content-Type'], 'image/png');
     assert.deepEqual(streamRes.body, pngBytes);
+
+    // 4. Symlinked explore-uploads directory pointing inside mediaDir must be rejected with 403
+    const uploadDir = dirname(uploaded.path);
+    const mediaDir = dirname(uploadDir);
+    const altDir = join(mediaDir, 'alt-target');
+    rmSync(uploadDir, { recursive: true, force: true });
+    mkdirSync(altDir, { recursive: true });
+    symlinkSync(altDir, uploadDir);
+    const symUpload = await callRoute(localRoute, makePost(pngBytes, 'image/png', 'sym.png'));
+    assert.equal(symUpload.status, 403);
   } finally {
     for (const fn of cleanups) {
       try { fn(); } catch (err) { console.debug?.('[batch1-test] cleanup skipped:', err?.message || err); }

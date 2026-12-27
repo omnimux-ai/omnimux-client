@@ -732,13 +732,30 @@ describe('Direct Media Generate · requestKey/taskRef 账本契约（Issue #3011
       assert.ok(refRoute, 'references route must register')
       assert.ok(fileRoute, 'file route must register')
 
-      // Reject SVG MIME
+      // Reject SVG MIME (415) and spoofed image/png carrying SVG bytes (415)
       const svgRes = response()
       await refRoute.handler(post({
         dataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
       }, DIRECT_MEDIA_REFERENCES_ROUTE), svgRes)
-      assert.equal(svgRes.status, 400)
+      assert.equal(svgRes.status, 415)
       assert.equal(svgRes.json().error, 'unsupported-image-mime')
+
+      const spoofRes = response()
+      await refRoute.handler(post({
+        dataUrl: `data:image/png;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString('base64')}`,
+      }, DIRECT_MEDIA_REFERENCES_ROUTE), spoofRes)
+      assert.equal(spoofRes.status, 415)
+      assert.equal(spoofRes.json().error, 'unsupported-image-mime')
+
+      // Auth fail-closed checks (401/503) on both new routes
+      const unauthRefs = fixture({ outputDir: root, getConnection: () => ({ requestRejection: () => 401 }) })
+      const unauthRefRes = response()
+      await unauthRefs.routes.get(DIRECT_MEDIA_REFERENCES_ROUTE).handler(post({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }, DIRECT_MEDIA_REFERENCES_ROUTE), unauthRefRes)
+      assert.equal(unauthRefRes.status, 401)
+      const noConnRefs = fixture({ outputDir: root, getConnection: () => undefined })
+      const noConnFileRes = response()
+      await noConnRefs.routes.get(DIRECT_MEDIA_FILE_ROUTE).handler({ method: 'GET', url: `${DIRECT_MEDIA_FILE_ROUTE}?name=refs%2Fmissing.png`, headers: {} }, noConnFileRes)
+      assert.equal(noConnFileRes.status, 503)
 
       // Persist PNG and deduplicate by SHA-256
       const pngDataUrl = 'data:image/png;base64,iVBORw0KGgo='
@@ -769,6 +786,19 @@ describe('Direct Media Generate · requestKey/taskRef 账本契约（Issue #3011
       const symRes = response()
       await fileRoute.handler({ method: 'GET', url: `${DIRECT_MEDIA_FILE_ROUTE}?name=escape.png`, headers: {} }, symRes)
       assert.equal(symRes.status, 403)
+
+      // Reject symlinked refs/ directory pointing inside managed root
+      const symRoot = mkdtempSync(join(tmpdir(), 'omx-direct-symrefs-'))
+      try {
+        mkdirSync(join(symRoot, 'real-sub'), { recursive: true })
+        symlinkSync(join(symRoot, 'real-sub'), join(symRoot, 'refs'))
+        const symRefsFixture = fixture({ outputDir: symRoot })
+        const symRefsRes = response()
+        await symRefsFixture.routes.get(DIRECT_MEDIA_REFERENCES_ROUTE).handler(post({ dataUrl: pngDataUrl }, DIRECT_MEDIA_REFERENCES_ROUTE), symRefsRes)
+        assert.equal(symRefsRes.status, 403)
+      } finally {
+        rmSync(symRoot, { recursive: true, force: true })
+      }
     } finally {
       rmSync(root, { recursive: true, force: true })
       rmSync(outside, { recursive: true, force: true })

@@ -69,6 +69,7 @@ export function InspirationPreviewModal({ row, t, onClose, onItemUpdated, onRepl
   useEffect(() => {
     setShowSharePopover(Boolean(initialShareOpen))
     setShareError(null)
+    setCancellingShare(false)
   }, [itemKey, initialShareOpen])
 
   const applyItemRef = useRef(() => {})
@@ -128,7 +129,7 @@ export function InspirationPreviewModal({ row, t, onClose, onItemUpdated, onRepl
       onSettled: (row) => applyItemRef.current(row),
       onFailed: (row) => applyItemRef.current(row),
     },
-  }), [])
+  }), [itemKey])
 
   useEffect(() => {
     importPoller.start()
@@ -143,10 +144,12 @@ export function InspirationPreviewModal({ row, t, onClose, onItemUpdated, onRepl
 
   const handleCancelShare = async () => {
     if (cancellingShare || !data.safeItem.id) return
+    const requestItemId = String(data.safeItem.id)
     setCancellingShare(true)
     setShareError(null)
     try {
       const response = await cancelShareLink(data.safeItem.id)
+      if (currentItemRef.current.id !== requestItemId) return
       const next = response.body?.data
       if (!response.ok) {
         setShareError(response.body?.error || t('modal.share.failed') || '取消失败')
@@ -154,9 +157,10 @@ export function InspirationPreviewModal({ row, t, onClose, onItemUpdated, onRepl
       }
       if (next) applyItemRef.current(next)
     } catch (error) {
+      if (currentItemRef.current.id !== requestItemId) return
       setShareError(String(error?.message || error))
     } finally {
-      setCancellingShare(false)
+      if (currentItemRef.current.id === requestItemId) setCancellingShare(false)
     }
   }
 

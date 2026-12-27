@@ -234,9 +234,9 @@ async function startLocalShare(ctx, item) {
     meta: shareMetaOf(item, { title, prompt, mediaType }),
   })
     .finally(() => {
-      activeShares.delete(key)
       if (activeShareControllers.get(key) === controller) {
         activeShareControllers.delete(key)
+        activeShares.delete(key)
       }
     })
 
