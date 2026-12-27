@@ -190,3 +190,106 @@ test('executeVideoReshootTask aborts cleanly when workspace switches during sub-
   assert.equal(errorCalled, false);
   assert.equal(edges.length, 1, 'must not spawn reshoot node after workspace switch');
 });
+
+test('executeVideoReshootTask settles trimNode independently when reshoot mutation is blocked', async () => {
+  const nodes = [
+    { id: 'vid_1', type: 'material', position: { x: 0, y: 0 }, width: 350, data: { label: '源片' } },
+  ];
+  const edges = [];
+  const errors = [];
+
+  const result = await executeVideoReshootTask({
+    workspaceId: 'ws_1',
+    sourceVideoNodeId: 'vid_1',
+    sourceVideoPath: 'assets/a.mp4',
+    sourceNodeWidth: 350,
+    durationSeconds: 12,
+    startSeconds: 1,
+    endSeconds: 5,
+    prompt: '微调光线',
+    model: MOCK_MODEL,
+    reshootSuffix: '重拍',
+    trimSuffix: '截取',
+    trimRunningMessage: '正在截取',
+    trimFailedMessage: '截取失败',
+    reshootFailedMessage: '创建重拍节点失败',
+    getNodes: () => nodes,
+    getEdges: () => edges,
+    getLiveWorkspaceId: () => 'ws_1',
+    applyMutation: (m) => {
+      if (m.addNodes && m.addNodes.some((n) => n.data?.origin === 'video_reshoot')) {
+        return { status: 'rejected' };
+      }
+      if (m.addNodes) nodes.push(...m.addNodes);
+      if (m.addEdges) edges.push(...m.addEdges);
+      if (m.nodePatches) {
+        for (const p of m.nodePatches) {
+          const target = nodes.find((n) => n.id === p.nodeId);
+          if (target) target.data = { ...target.data, ...p.data };
+        }
+      }
+      return { status: 'allowed' };
+    },
+    onSelectTarget: () => {},
+    registerTrimTask: () => {},
+    releaseTrimTask: () => {},
+    trimVideo: async () => ({
+      ok: true,
+      body: { data: { videoPath: 'assets/t.mp4', mediaUrl: '/file?rel=assets/t.mp4', previewUrl: '/file?rel=assets/t.mp4', durationSeconds: 4 } },
+    }),
+    onError: (msg) => errors.push(msg),
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'mutation-blocked');
+  assert.deepEqual(errors, ['创建重拍节点失败']);
+  const trimNode = nodes.find((n) => n.id === result.trimNodeId);
+  assert.equal(trimNode.data.executionStatus, 'completed');
+});
+
+test('executeVideoReshootTask skips patch and error toast when trimNode is deleted before rejection', async () => {
+  const nodes = [
+    { id: 'vid_1', type: 'material', position: { x: 0, y: 0 }, width: 350, data: { label: '源片' } },
+  ];
+  const edges = [];
+  let patchCalls = 0;
+  let errorCalled = false;
+
+  const result = await executeVideoReshootTask({
+    workspaceId: 'ws_1',
+    sourceVideoNodeId: 'vid_1',
+    sourceVideoPath: 'assets/a.mp4',
+    sourceNodeWidth: 350,
+    durationSeconds: 10,
+    startSeconds: 1,
+    endSeconds: 4,
+    prompt: '',
+    model: MOCK_MODEL,
+    reshootSuffix: '重拍',
+    trimSuffix: '截取',
+    trimRunningMessage: '正在截取',
+    trimFailedMessage: '截取失败',
+    getNodes: () => nodes,
+    getEdges: () => edges,
+    getLiveWorkspaceId: () => 'ws_1',
+    applyMutation: (m) => {
+      if (m.nodePatches?.length) patchCalls += 1;
+      if (m.addNodes) nodes.push(...m.addNodes);
+      if (m.addEdges) edges.push(...m.addEdges);
+      return { status: 'allowed' };
+    },
+    onSelectTarget: () => {},
+    registerTrimTask: () => {},
+    releaseTrimTask: () => {},
+    trimVideo: async () => {
+      nodes.length = 1; // simulate deleting trimNode mid-flight
+      throw new Error('network down');
+    },
+    onError: () => { errorCalled = true; },
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'trim-node-deleted');
+  assert.equal(patchCalls, 0);
+  assert.equal(errorCalled, false);
+});

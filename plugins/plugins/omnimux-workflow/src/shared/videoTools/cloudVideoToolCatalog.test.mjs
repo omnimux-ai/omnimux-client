@@ -161,7 +161,10 @@ test('listCloudVideoModelsForOperation enforces legacy constraints.operations an
             id: 'video_edit',
             listed: true,
             output: { type: 'video' },
-            inputs: [{ slot: 'images', type: 'image', role: 'ref', source: 'upstream_edge', min: 0, max: 6 }],
+            inputs: [
+              { slot: 'video', type: 'video', role: 'video', source: 'upstream_edge', min: 1, max: 1 },
+              { slot: 'images', type: 'image', role: 'ref', source: 'upstream_edge', min: 0, max: 6 },
+            ],
             parameters: {},
           },
           {
@@ -244,14 +247,20 @@ test('resolveCloudVideoToolModel picks widest image ref variant when a group dec
                 id: 'video_multi_ref',
                 listed: true,
                 output: { type: 'video' },
-                inputs: [{ slot: 'images', type: 'image', role: 'ref', source: 'upstream_edge', min: 0, max: 2 }],
+                inputs: [
+                  { slot: 'video', type: 'video', role: 'video', source: 'upstream_edge', min: 1, max: 1 },
+                  { slot: 'images', type: 'image', role: 'ref', source: 'upstream_edge', min: 0, max: 2 },
+                ],
                 parameters: {},
               },
               {
                 id: 'video_multi_ref',
                 listed: true,
                 output: { type: 'video' },
-                inputs: [{ slot: 'images', type: 'image', role: 'ref', source: 'upstream_edge', min: 0, max: 6 }],
+                inputs: [
+                  { slot: 'video', type: 'video', role: 'video', source: 'upstream_edge', min: 1, max: 1 },
+                  { slot: 'images', type: 'image', role: 'ref', source: 'upstream_edge', min: 0, max: 6 },
+                ],
                 parameters: {},
               },
             ],
@@ -265,4 +274,111 @@ test('resolveCloudVideoToolModel picks widest image ref variant when a group dec
   assert.ok(resolved);
   assert.equal(resolved.maxImageRefs, 6);
   assert.deepEqual(resolved.routing, { mode: 'gateway', groupId: 'line-multi-variant' });
+});
+
+test('resolveCloudVideoToolModel filters unavailable/video-incapable lines and honors preferredModelId across ops', () => {
+  const catalog = {
+    source: 'omnimux',
+    defaults: { video: 'model-multi-only' },
+    text: [],
+    image: [],
+    video: [],
+    audio: [],
+    models: [
+      {
+        id: 'model-edit-unavail',
+        label: 'Edit Unavail',
+        effectiveVideoVersion: 'v2',
+        visible: true,
+        selectable: true,
+        channelGroups: [
+          {
+            id: 'line-down',
+            label: 'Down',
+            enabled: true,
+            isAvailable: false,
+            effectiveVersion: 'v2',
+            effectiveOperations: [
+              { id: 'video_edit', listed: true, output: { type: 'video' }, inputs: [{ slot: 'v', type: 'video', role: 'video', source: 'upstream_edge', min: 1, max: 1 }], parameters: {} },
+            ],
+          },
+          {
+            id: 'line-no-video',
+            label: 'Image Only',
+            enabled: true,
+            default: true,
+            effectiveVersion: 'v2',
+            effectiveOperations: [
+              { id: 'video_edit', listed: true, output: { type: 'video' }, inputs: [{ slot: 'i', type: 'image', role: 'ref', source: 'upstream_edge', min: 0, max: 8 }], parameters: {} },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'model-edit-ok',
+        label: 'Edit OK',
+        effectiveVideoVersion: 'v2',
+        visible: true,
+        selectable: true,
+        channelGroups: [
+          {
+            id: 'line-up',
+            label: 'Up',
+            enabled: true,
+            effectiveVersion: 'v2',
+            effectiveOperations: [
+              { id: 'video_edit', listed: true, output: { type: 'video' }, inputs: [{ slot: 'i', type: 'image', role: 'ref', source: 'upstream_edge', min: 0, max: 9 }], parameters: {} },
+              { id: 'video_edit', listed: true, output: { type: 'video' }, inputs: [{ slot: 'v', type: 'video', role: 'video', source: 'upstream_edge', min: 1, max: 1 }, { slot: 'i', type: 'image', role: 'ref', source: 'upstream_edge', min: 0, max: 2 }], parameters: {} },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'model-multi-only',
+        label: 'Multi Only',
+        visible: true,
+        selectable: true,
+        operations: [
+          { id: 'video_multi_ref', listed: true, output: { type: 'video' }, inputs: [{ slot: 'v', type: 'video', role: 'video', source: 'upstream_edge', min: 1, max: 1 }], parameters: {} },
+        ],
+        channelGroups: [
+          { id: 'legacy-no-vid', label: 'NoVid Default', enabled: true, default: true, constraints: { inputs: { video: { max: 0 } } } },
+          { id: 'legacy-vid-ok', label: 'Vid OK', enabled: true, constraints: { inputs: { video: { max: 1 } } } },
+        ],
+      },
+      {
+        id: 'model-invisible',
+        label: 'Invisible',
+        visible: false,
+        selectable: true,
+        operations: [
+          { id: 'video_extend', listed: true, output: { type: 'video' }, inputs: [{ slot: 'v', type: 'video', role: 'video', source: 'upstream_edge', min: 1, max: 1 }], parameters: {} },
+        ],
+      },
+    ],
+  };
+
+  // model-edit-unavail is rejected (isAvailable:false + videoMax:0);
+  // Automatic resolution prioritizes video_edit (model-edit-ok) over defaults.video on lower-priority video_multi_ref.
+  const autoEdit = resolveCloudVideoToolModel(catalog, ['video_edit', 'video_multi_ref']);
+  assert.ok(autoEdit);
+  assert.equal(autoEdit.modelId, 'model-edit-ok');
+  assert.equal(autoEdit.operationId, 'video_edit');
+  assert.equal(autoEdit.maxVideoRefs, 1);
+  assert.equal(autoEdit.maxImageRefs, 2);
+
+  // Explicit preferredModelId overrides to model-multi-only on video_multi_ref (skipping default video.max===0 line).
+  const preferredMulti = resolveCloudVideoToolModel(catalog, ['video_edit', 'video_multi_ref'], 'model-multi-only');
+  assert.ok(preferredMulti);
+  assert.equal(preferredMulti.modelId, 'model-multi-only');
+  assert.equal(preferredMulti.operationId, 'video_multi_ref');
+  assert.deepEqual(preferredMulti.routing, { mode: 'gateway', groupId: 'legacy-vid-ok' });
+
+  // When only video_multi_ref is requested, defaults.video ('model-multi-only') wins.
+  const defaultMulti = resolveCloudVideoToolModel(catalog, ['video_multi_ref']);
+  assert.ok(defaultMulti);
+  assert.equal(defaultMulti.modelId, 'model-multi-only');
+  assert.deepEqual(defaultMulti.routing, { mode: 'gateway', groupId: 'legacy-vid-ok' });
+
+  assert.equal(resolveCloudVideoToolModel(catalog, ['video_extend']), null);
 });

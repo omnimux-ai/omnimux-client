@@ -1430,6 +1430,7 @@ const zh = {
   'videoReshoot.unavailableModel': '当前模型目录暂无支持视频编辑或多参考的视频模型，请先配置可用渠道',
   'videoReshoot.noWorkspace': '未找到当前工作区，无法创建重拍节点',
   'videoReshoot.noVideo': '未找到可重拍的源视频地址',
+  'videoReshoot.createFailed': '创建重拍节点失败，请重试',
 } as const;
 
 export type DictKey = keyof typeof zh;

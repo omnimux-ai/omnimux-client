@@ -110,6 +110,10 @@ function isSelectableVideoModel(model: CatalogModelDto): boolean {
   return true;
 }
 
+function requiresVideoInput(opId: CloudVideoToolOperationId): boolean {
+  return opId === 'video_edit' || opId === 'video_extend' || opId === 'video_multi_ref';
+}
+
 function buildResolvedModel(
   model: CatalogModelDto,
   op: OperationContractDto,
@@ -119,7 +123,8 @@ function buildResolvedModel(
   const opParams = op.parameters && typeof op.parameters === 'object'
     ? (op.parameters as Record<string, unknown>)
     : undefined;
-  const modelParams = model.parameters && typeof model.parameters === 'object'
+  const allowModelParamsFallback = model.effectiveVideoVersion === undefined;
+  const modelParams = allowModelParamsFallback && model.parameters && typeof model.parameters === 'object'
     ? (model.parameters as Record<string, unknown>)
     : undefined;
 
@@ -149,32 +154,55 @@ function buildResolvedModel(
   };
 }
 
+function toRankValue(cap: number | null): number {
+  return cap === null ? Number.POSITIVE_INFINITY : cap;
+}
+
+function pickBestEffectiveVariant(
+  variants: readonly OperationContractDto[],
+  group: CatalogChannelGroupDto,
+): OperationContractDto {
+  let best = variants[0]!;
+  let bestVideo = toRankValue(readInputMax(best, group, 'video'));
+  let bestImage = toRankValue(readInputMax(best, group, 'image'));
+  for (let i = 1; i < variants.length; i += 1) {
+    const candidate = variants[i]!;
+    const candVideo = toRankValue(readInputMax(candidate, group, 'video'));
+    const candImage = toRankValue(readInputMax(candidate, group, 'image'));
+    if (candVideo > bestVideo || (candVideo === bestVideo && candImage > bestImage)) {
+      best = candidate;
+      bestVideo = candVideo;
+      bestImage = candImage;
+    }
+  }
+  return best;
+}
+
 function resolveForEffectiveGroupModel(
   model: CatalogModelDto,
   opId: CloudVideoToolOperationId,
 ): ResolvedCloudVideoModel | null {
   const version = model.effectiveVideoVersion;
   if (version === undefined) return null;
-  const eligibleGroups = (model.channelGroups ?? []).filter(
-    (group) =>
-      groupMatchesEffectiveVideoVersion(group, version)
-      && !isByokGroup(group)
-      && effectiveVideoOperations(group).some((op) => matchesOperation(op, opId)),
-  );
+  const needVideo = requiresVideoInput(opId);
+  const eligibleGroups = (model.channelGroups ?? []).filter((group) => {
+    if (!groupMatchesEffectiveVideoVersion(group, version)) return false;
+    if (!isChannelGroupAvailable(group) || isByokGroup(group)) return false;
+    return effectiveVideoOperations(group).some((op) => {
+      if (!matchesOperation(op, opId)) return false;
+      if (needVideo && readInputMax(op, group, 'video') === 0) return false;
+      return true;
+    });
+  });
   if (eligibleGroups.length === 0) return null;
   const chosenGroup = findDefaultChannelGroup(eligibleGroups) ?? eligibleGroups[0]!;
-  const variants = effectiveVideoOperations(chosenGroup).filter((op) => matchesOperation(op, opId));
+  const variants = effectiveVideoOperations(chosenGroup).filter((op) => {
+    if (!matchesOperation(op, opId)) return false;
+    if (needVideo && readInputMax(op, chosenGroup, 'video') === 0) return false;
+    return true;
+  });
   if (variants.length === 0) return null;
-  let matchedOp = variants[0]!;
-  let bestMax = readInputMax(matchedOp, chosenGroup, 'image') ?? Infinity;
-  for (let i = 1; i < variants.length; i += 1) {
-    const candidate = variants[i]!;
-    const candidateMax = readInputMax(candidate, chosenGroup, 'image') ?? Infinity;
-    if (candidateMax > bestMax) {
-      matchedOp = candidate;
-      bestMax = candidateMax;
-    }
-  }
+  const matchedOp = pickBestEffectiveVariant(variants, chosenGroup);
   return buildResolvedModel(model, matchedOp, opId, chosenGroup);
 }
 
@@ -183,11 +211,13 @@ function resolveForLegacyModel(
   opId: CloudVideoToolOperationId,
 ): ResolvedCloudVideoModel | null {
   const ops = Array.isArray(model.operations) ? model.operations : [];
+  const needVideo = requiresVideoInput(opId);
   const matchedOp = ops.find((op) => matchesOperation(op, opId));
   if (!matchedOp) return null;
 
   const groups = Array.isArray(model.channelGroups) ? model.channelGroups : [];
   if (groups.length === 0) {
+    if (needVideo && readInputMax(matchedOp, undefined, 'video') === 0) return null;
     return buildResolvedModel(model, matchedOp, opId);
   }
 
@@ -200,18 +230,22 @@ function resolveForLegacyModel(
 
   const compatibleGroups = availableGroups.filter((group) => {
     const allowed = group.constraints?.operations;
-    if (!Array.isArray(allowed)) return true;
-    return allowed.includes(opId) || (Array.isArray(matchedOp.aliases) && matchedOp.aliases.some((alias) => allowed.includes(alias)));
+    if (Array.isArray(allowed)) {
+      const okOp = allowed.includes(opId)
+        || allowed.includes(matchedOp.id)
+        || (Array.isArray(matchedOp.aliases) && matchedOp.aliases.some((alias) => allowed.includes(alias)));
+      if (!okOp) return false;
+    }
+    if (needVideo && readInputMax(matchedOp, group, 'video') === 0) {
+      return false;
+    }
+    return true;
   });
   if (compatibleGroups.length === 0) {
     return null;
   }
 
   const chosenGroup = findDefaultChannelGroup(compatibleGroups) ?? compatibleGroups[0]!;
-  const lineVideoMax = chosenGroup.constraints?.inputs?.video?.max;
-  if (lineVideoMax === 0 && (opId === 'video_edit' || opId === 'video_extend' || opId === 'video_multi_ref')) {
-    return null;
-  }
   return buildResolvedModel(model, matchedOp, opId, chosenGroup);
 }
 
@@ -240,10 +274,13 @@ export function listCloudVideoModelsForOperation(
 }
 
 /**
- * Resolve one live video model across `operationPriority`, honoring an optional
- * `preferredModelId` first, then `catalog.defaults.video`, then the first
- * matching model for each operation in priority order. Returns `null` when no
- * live model supports any requested operation.
+ * Resolve one live video model across `operationPriority`:
+ * 1. If an explicit `preferredModelId` is provided, return the first match
+ *    across `operationPriority` in order.
+ * 2. Otherwise iterate `operationPriority` in order; on the first operation
+ *    with eligible models, honor `catalog.defaults.video` if present in that
+ *    bucket, else return its first eligible model.
+ * Returns `null` when no live model supports any requested operation.
  */
 export function resolveCloudVideoToolModel(
   catalog: CapabilityCatalog | null | undefined,
@@ -254,14 +291,16 @@ export function resolveCloudVideoToolModel(
   const preferred = typeof preferredModelId === 'string' && preferredModelId.trim()
     ? preferredModelId.trim()
     : null;
+  const buckets = operationPriority.map((opId) => listCloudVideoModelsForOperation(catalog, opId));
 
-  for (const opId of operationPriority) {
-    const candidates = listCloudVideoModelsForOperation(catalog, opId);
-    if (candidates.length === 0) continue;
-    if (preferred) {
+  if (preferred) {
+    for (const candidates of buckets) {
       const exact = candidates.find((item) => item.modelId === preferred);
       if (exact) return exact;
     }
+  }
+  for (const candidates of buckets) {
+    if (candidates.length === 0) continue;
     if (catalogDefault) {
       const def = candidates.find((item) => item.modelId === catalogDefault);
       if (def) return def;

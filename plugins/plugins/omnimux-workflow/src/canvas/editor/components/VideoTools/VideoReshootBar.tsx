@@ -7,7 +7,7 @@
  * auto-submits paid generation.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
 import type { ResolvedCloudVideoModel } from '../../../../shared/videoTools/cloudVideoToolCatalog.ts';
 import { useT } from '../../../i18n';
@@ -18,6 +18,7 @@ import { VideoRangeScrubber } from './VideoRangeScrubber';
 export interface VideoReshootParams {
   startSeconds: number;
   endSeconds: number;
+  durationSeconds: number;
   prompt: string;
 }
 
@@ -73,21 +74,28 @@ export const VideoReshootBar: React.FC<VideoReshootBarProps> = ({
   const [start, setStart] = useState(0);
   const [end, setEnd] = useState(safeDuration);
   const [prompt, setPrompt] = useState('');
+  const touchedRef = useRef(false);
 
   useEffect(() => {
+    if (!touchedRef.current) {
+      setStart(0);
+      setEnd(safeDuration);
+      return;
+    }
     setStart((prev) => Math.max(0, Math.min(prev, safeDuration - MIN_SPAN)));
-    setEnd((prev) => (prev <= 0 || prev > safeDuration ? safeDuration : Math.max(MIN_SPAN, prev)));
+    setEnd((prev) => Math.max(MIN_SPAN, Math.min(prev || safeDuration, safeDuration)));
   }, [safeDuration]);
 
   useCanvasDismissLayer({
     open: true,
     containsTarget: () => true,
     dismissOnOutsidePointerDown: false,
-    dismissOnEscape: true,
+    dismissOnEscape: !submitting,
     onDismiss: onCancel,
   });
 
   const handleRangeChange = useCallback((nextStart: number, nextEnd: number) => {
+    touchedRef.current = true;
     setStart(nextStart);
     setEnd(nextEnd);
   }, []);
@@ -128,9 +136,9 @@ export const VideoReshootBar: React.FC<VideoReshootBarProps> = ({
           className="wf-video-tools-btn wf-video-tools-btn--primary wf-video-trim-bar__confirm wf-video-reshoot-bar__confirm"
           data-reshoot-confirm="true"
           disabled={!canConfirm}
-          onClick={() => onConfirm({ startSeconds: start, endSeconds: end, prompt })}
+          onClick={() => onConfirm({ startSeconds: start, endSeconds: end, durationSeconds: safeDuration, prompt })}
         >
-          {submitting ? <Loader2 size={13} className="wf-spin" aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}
+          {submitting ? <Loader2 size={13} className="wf-slot-well__spin" aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}
           <span>{submitting ? t('videoReshoot.trimming') : t('videoReshoot.confirm')}</span>
         </button>
       </div>
@@ -157,7 +165,7 @@ export const VideoReshootBar: React.FC<VideoReshootBarProps> = ({
         onChange={(e) => setPrompt(e.target.value)}
         onKeyDown={(e) => {
           e.stopPropagation();
-          if (e.key === 'Escape') {
+          if (e.key === 'Escape' && !submitting && !e.nativeEvent.isComposing && e.keyCode !== 229) {
             e.preventDefault();
             onCancel();
           }

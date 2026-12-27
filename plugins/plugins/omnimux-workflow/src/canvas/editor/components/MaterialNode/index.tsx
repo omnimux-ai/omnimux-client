@@ -1690,12 +1690,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     mediaUrl,
     realPath: nodeData.realPath,
     relativePath: nodeData.relativePath,
-    aspectWidth: typeof (nodeData as Record<string, unknown>).width === 'number'
-      ? ((nodeData as Record<string, unknown>).width as number)
-      : undefined,
-    aspectHeight: typeof (nodeData as Record<string, unknown>).height === 'number'
-      ? ((nodeData as Record<string, unknown>).height as number)
-      : undefined,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
     catalog: resolvedCatalog,
     getLiveWorkspaceId,
     applyCanvasInputMutation,

@@ -57,6 +57,7 @@ export function useVideoReshootAction(input: UseVideoReshootActionInput) {
   } = input;
 
   const [submitting, setSubmitting] = useState(false);
+  const runningRef = useRef(false);
   const isMountedRef = useRef(true);
 
   useEffect(() => {
@@ -73,6 +74,7 @@ export function useVideoReshootAction(input: UseVideoReshootActionInput) {
 
   const runReshoot = useCallback(
     async (params: VideoReshootParams) => {
+      if (runningRef.current) return;
       if (!resolvedModel) {
         toast.error(t('videoReshoot.unavailableModel'));
         return;
@@ -88,6 +90,7 @@ export function useVideoReshootAction(input: UseVideoReshootActionInput) {
         return;
       }
 
+      runningRef.current = true;
       const controller = new AbortController();
       const unsub = useCanvasStore.subscribe(() => {
         if (getLiveWorkspaceId() !== workspaceId) {
@@ -97,6 +100,10 @@ export function useVideoReshootAction(input: UseVideoReshootActionInput) {
 
       setSubmitting(true);
       try {
+        const effectiveDuration =
+          Number.isFinite(params.durationSeconds) && params.durationSeconds > 0
+            ? params.durationSeconds
+            : durationSeconds;
         const result = await executeVideoReshootTask({
           workspaceId,
           sourceVideoNodeId: nodeId,
@@ -105,7 +112,7 @@ export function useVideoReshootAction(input: UseVideoReshootActionInput) {
           sourceNodeWidth: nodeWidth,
           sourceAspectWidth: aspectWidth,
           sourceAspectHeight: aspectHeight,
-          durationSeconds,
+          durationSeconds: effectiveDuration,
           startSeconds: params.startSeconds,
           endSeconds: params.endSeconds,
           prompt: params.prompt,
@@ -114,6 +121,7 @@ export function useVideoReshootAction(input: UseVideoReshootActionInput) {
           trimSuffix: t('clipTrim.nodeLabel'),
           trimRunningMessage: t('clipTrim.running'),
           trimFailedMessage: t('clipTrim.toast.failed'),
+          reshootFailedMessage: t('videoReshoot.createFailed'),
           getNodes: () => useCanvasStore.getState().nodes as any,
           getEdges: () => useCanvasStore.getState().edges as any,
           getLiveWorkspaceId,
@@ -130,6 +138,7 @@ export function useVideoReshootAction(input: UseVideoReshootActionInput) {
         }
       } finally {
         unsub();
+        runningRef.current = false;
         if (isMountedRef.current) {
           setSubmitting(false);
         }

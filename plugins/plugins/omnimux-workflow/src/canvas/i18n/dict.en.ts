@@ -1405,6 +1405,7 @@ const en: Record<DictKey, string> = {
   'videoReshoot.unavailableModel': 'No live catalog video model supports video edit or multi-reference yet. Configure a channel first.',
   'videoReshoot.noWorkspace': 'No active workspace found for reshoot',
   'videoReshoot.noVideo': 'Source video address is missing',
+  'videoReshoot.createFailed': 'Failed to create reshoot node, please try again',
 };
 
 export default en;

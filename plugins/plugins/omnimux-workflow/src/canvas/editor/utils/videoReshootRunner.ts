@@ -36,6 +36,7 @@ export interface ExecuteVideoReshootInput {
   trimSuffix: string;
   trimRunningMessage: string;
   trimFailedMessage: string;
+  reshootFailedMessage?: string;
   getNodes: () => readonly DownstreamGraphNode[];
   getEdges: () => readonly DownstreamEdge[];
   getLiveWorkspaceId: () => string | null;
@@ -117,7 +118,7 @@ export async function executeVideoReshootTask(
       { undoStep: true },
     );
     if (applied.status !== 'allowed') {
-      input.onError(input.trimFailedMessage);
+      input.onError(input.reshootFailedMessage || input.trimFailedMessage);
       return { ok: false, error: 'mutation-blocked' };
     }
     input.onSelectTarget(plan.targetNodeId);
@@ -199,6 +200,10 @@ export async function executeVideoReshootTask(
       label: trimLabel,
       trimResult: res.body.data as any,
     });
+    // Settle the completed trim node independently first so a blocked reshoot
+    // mutation never strands the trim placeholder in `running`.
+    input.applyMutation({ nodePatches: trimSettlement.nodePatches }, { undoStep: false });
+
     const reshootPlan = planVideoReshootNode({
       sourceVideoNodeId: trimNodeId,
       sourcePosition: trimNode.position ?? { x: 0, y: 0 },
@@ -220,12 +225,12 @@ export async function executeVideoReshootTask(
       {
         addNodes: reshootNodesWithWs,
         addEdges: reshootPlan.addEdges,
-        nodePatches: [...trimSettlement.nodePatches, ...reshootPlan.nodePatches],
+        nodePatches: reshootPlan.nodePatches,
       },
       { undoStep: true },
     );
     if (appliedReshoot.status !== 'allowed') {
-      input.onError(input.trimFailedMessage);
+      input.onError(input.reshootFailedMessage || input.trimFailedMessage);
       return { ok: false, trimNodeId, error: 'mutation-blocked' };
     }
     input.onSelectTarget(reshootPlan.targetNodeId);
@@ -233,6 +238,9 @@ export async function executeVideoReshootTask(
   } catch (error) {
     if (input.signal?.aborted || input.getLiveWorkspaceId() !== input.workspaceId) {
       return { ok: false, trimNodeId, error: 'aborted' };
+    }
+    if (!input.getNodes().some((n) => n.id === trimNodeId)) {
+      return { ok: false, trimNodeId, error: 'trim-node-deleted' };
     }
     const msg = error instanceof Error && error.message ? error.message : input.trimFailedMessage;
     const settlement = planVideoTrimSettlement({ targetNodeId: trimNodeId, error: msg });
