@@ -209,6 +209,24 @@
       ]
     },
     {
+      "id": "sk-omx-narrative-film-director",
+      "slug": "narrative-film-director",
+      "skill": "narrative-film-director",
+      "name": "剧情影视导演",
+      "title": "剧情影视导演",
+      "titleZh": "剧情影视导演",
+      "titleEn": "Narrative Film Director",
+      "category": "创作视频",
+      "description": "原创剧情影视，联动画布剪辑成片",
+      "summary": "原创剧情影视，联动画布剪辑成片",
+      "aliases": [
+        "影视导演",
+        "剧情短片",
+        "AI导演",
+        "电影分镜"
+      ]
+    },
+    {
       "id": "sk-omx-clip-craft",
       "slug": "clip-craft",
       "skill": "clip-craft",

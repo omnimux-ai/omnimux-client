@@ -1,0 +1,24 @@
+display-name-zh: 剧情影视导演
+version: 1.0.0
+tag-en: "Video Creation / Narrative Film Director"
+tag-cn: "视频创作 / 剧情影视导演"
+complete-tags-en:
+  - "Video Creation"
+  - "Narrative Film"
+  - "Short Drama"
+  - "AIGC Creation"
+complete-tags-cn:
+  - "视频创作"
+  - "剧情影视"
+  - "短剧漫剧"
+  - "AIGC 创作"
+summary-en: "End-to-end director workflow for original narrative films, series episodes, hybrid animation, and documentaries on OmniMux."
+summary-cn: "原创剧情影视总控导演，联动画布、导演台与剪辑成片"
+desc-en: "First-party OmniMux end-to-end directing workflow for original non-commerce films across four forms: narrative shorts, series episodes, animation or hybrid media, and observational documentaries. Unifies five-element script diagnostics, director mechanism declarations with conflict guards, paired immutable assets, 3D Director Stage blocking via workflow_director, layered acting and emotion prompt compilation, zero-dependency pre-generation validation, four-column workflow canvas DAG orchestration with dry-run quoting and pilot runs, and Clip four-track sound assembly, unified look grading, objective QA, and dual-version confirmed export."
+desc-cn: "面向纯原创剧情影视创作的一方内置总控导演工作流，覆盖剧情短片、剧集与漫剧单集、纯动画与混合媒介以及观察式纪录片四类形态。串联五要素剧本诊断与情绪曲线、带反例冲突护栏的导演机制声明与视听圣经、不可变状态成对资产库、3D 导演台站位建模与构图导出、表演与情绪前置提示词编译、零依赖十项生前预检脚本、无限画布四列 DAG 编排与黄金三镜试生，以及剪辑工坊四轨电影声音设计、统一调色、三项客观质检与双版本确认导出。"
+cover: ""
+author-en: "OmniMux Team"
+author-cn: "OmniMux 团队"
+origin: first-party
+license: MIT
+owner: omnimux-market
