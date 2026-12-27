@@ -8,6 +8,7 @@ import { ImageCropOverlay } from './ImageCropOverlay';
 import { ImageLightboxModal } from './ImageLightboxModal';
 import { MultiAnglePanel } from './MultiAnglePanel';
 import { RelightPanel } from './RelightPanel';
+import { EmotionAdjustOverlay } from './EmotionAdjustOverlay';
 
 export interface ImageToolsOverlayHostProps {
   mode: ImageToolMode;
@@ -19,6 +20,7 @@ export interface ImageToolsOverlayHostProps {
   onSaveAnnotate?: (items: AnnotationItem[]) => void;
   onSubmitMultiAngle?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
   onSubmitRelight?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
+  onSubmitEmotion?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
   onClose: () => void;
 }
 
@@ -32,6 +34,7 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   onSaveAnnotate,
   onSubmitMultiAngle,
   onSubmitRelight,
+  onSubmitEmotion,
   onClose,
 }) => {
   if (mode === 'customize') {
@@ -92,6 +95,16 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         open
         imageUrl={previewUrl}
         onSubmit={onSubmitRelight}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'emotion' && onSubmitEmotion) {
+    return (
+      <EmotionAdjustOverlay
+        open
+        imageUrl={previewUrl}
+        onSubmit={onSubmitEmotion}
         onClose={onClose}
       />
     );

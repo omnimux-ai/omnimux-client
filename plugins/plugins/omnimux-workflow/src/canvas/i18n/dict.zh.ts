@@ -1348,6 +1348,21 @@ const zh = {
   'imgTool.relight.reset': '重置参数',
   'imgTool.relight.submit': '生成打光效果',
   'imgTool.relight.failed': '打光生成启动失败，请重试',
+  'imgTool.emotion.title': '情绪调节',
+  'imgTool.emotion.suffix': '情绪调节',
+  'imgTool.emotion.selectHint': '拖拽框选目标人物面部，或跳过后调整整张画面',
+  'imgTool.emotion.targetedHint': '已锁定目标区域，点选或使用方向键切换情绪',
+  'imgTool.emotion.fullImageHint': '当前按整张画面调节情绪，点选或使用方向键切换',
+  'imgTool.emotion.skipFaceSelect': '跳过框选',
+  'imgTool.emotion.reselectFace': '重新框选',
+  'imgTool.emotion.matrixLabel': '情绪二维矩阵',
+  'imgTool.emotion.axisAroused': '激动',
+  'imgTool.emotion.axisCalm': '平静',
+  'imgTool.emotion.axisDistant': '疏离',
+  'imgTool.emotion.axisWarm': '亲近',
+  'imgTool.emotion.reset': '重置情绪',
+  'imgTool.emotion.submit': '生成情绪效果',
+  'imgTool.emotion.failed': '情绪调节启动失败，请重试',
 } as const;
 
 export type DictKey = keyof typeof zh;

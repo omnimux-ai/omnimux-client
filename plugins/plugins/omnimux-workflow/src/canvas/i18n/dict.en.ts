@@ -1323,6 +1323,21 @@ const en: Record<DictKey, string> = {
   'imgTool.relight.reset': 'Reset',
   'imgTool.relight.submit': 'Generate Relight',
   'imgTool.relight.failed': 'Failed to start relight generation',
+  'imgTool.emotion.title': 'Emotion Adjust',
+  'imgTool.emotion.suffix': 'Emotion',
+  'imgTool.emotion.selectHint': 'Drag to select a face, or skip to adjust the full image',
+  'imgTool.emotion.targetedHint': 'Target face locked; click or use arrow keys to pick emotion',
+  'imgTool.emotion.fullImageHint': 'Adjusting full image; click or use arrow keys to pick emotion',
+  'imgTool.emotion.skipFaceSelect': 'Skip selection',
+  'imgTool.emotion.reselectFace': 'Reselect face',
+  'imgTool.emotion.matrixLabel': 'Emotion 5x5 matrix',
+  'imgTool.emotion.axisAroused': 'Aroused',
+  'imgTool.emotion.axisCalm': 'Calm',
+  'imgTool.emotion.axisDistant': 'Distant',
+  'imgTool.emotion.axisWarm': 'Warm',
+  'imgTool.emotion.reset': 'Reset emotion',
+  'imgTool.emotion.submit': 'Generate Emotion',
+  'imgTool.emotion.failed': 'Failed to start emotion adjustment',
 };
 
 export default en;
