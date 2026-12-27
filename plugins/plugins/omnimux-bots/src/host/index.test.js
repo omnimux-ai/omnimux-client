@@ -509,7 +509,7 @@ test('only an unregistered empty candidate from this allocation can be abandoned
   state.allowDirectProvision = true
   ctx.agents.turnBoundaryOf = () => ({ lastTurn: 0, openTurnStartSeq: null })
   ctx.workspaceRegistry.archiveSession = async id => archived.push(id)
-  const claim = id => { owners.rooms[id] = { id, sessionId: id } }
+  const claim = id => { owners.rooms = Object.fromEntries([[id, { id, sessionId: id }]]) }
   ctx.sessionController.cancel = ({ sessionId }) => {
     cancelled.push(sessionId)
     if (sessionId === 'during-cancel') claim(sessionId)
