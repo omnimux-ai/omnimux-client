@@ -1264,6 +1264,22 @@ const en: Record<DictKey, string> = {
   'imgTool.multiAngle.reset': 'Reset',
   'imgTool.multiAngle.submit': 'Generate View',
   'imgTool.multiAngle.failed': 'Failed to start multi-angle generation',
+  'imgTool.preset.groupNineGrid': 'Nine-Grid',
+  'imgTool.preset.groupPortrait': 'Portrait Quality',
+  'imgTool.preset.multiCamera9': 'Multi-Camera 9-Grid',
+  'imgTool.preset.char3view': 'Character 3-View',
+  'imgTool.preset.charSheet': 'Character Sheet',
+  'imgTool.preset.charFace3view': 'Face 3-View',
+  'imgTool.preset.story4grid': 'Story 4-Grid',
+  'imgTool.preset.sceneSheet': 'Scene Sheet',
+  'imgTool.preset.productSheet': 'Product Sheet',
+  'imgTool.preset.cinemaLight': 'Cinema Lighting Fix',
+  'imgTool.preset.storyboard25': '25-Panel Storyboard',
+  'imgTool.preset.predictPlus3s': 'Predict +3s',
+  'imgTool.preset.predictMinus5s': 'Predict -5s',
+  'imgTool.preset.portraitAdjust': 'Portrait Adjust',
+  'imgTool.preset.panorama720': '720° Panorama',
+  'imgTool.preset.noModel': 'No image editing model available in catalog',
 };
 
 export default en;
