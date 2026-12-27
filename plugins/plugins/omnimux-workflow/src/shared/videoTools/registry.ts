@@ -141,6 +141,13 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
     category: 'analysis',
     pinnable: true,
   },
+  {
+    id: 'frame-breakdown',
+    labelKey: 'pill.frameBreakdown',
+    iconKey: 'Film',
+    category: 'analysis',
+    pinnable: true,
+  },
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(

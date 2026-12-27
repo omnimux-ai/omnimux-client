@@ -19,6 +19,8 @@ import GenerationStateContainer from '../../editor/components/GenerationStateCon
 import { readNodeExecutionProgress } from '../../editor/components/intermediateFrame.ts';
 import { shouldSelfHealDerivedTaskNode } from '../../editor/utils/derivedTaskActivity.ts';
 import { retryDerivedTableNode } from '../../editor/components/MaterialNode/nodeMediaOperations.ts';
+import { retryVideoBreakdownTableNode } from '../../editor/hooks/useVideoBreakdownAction.ts';
+import { VIDEO_FRAME_BREAKDOWN_ORIGIN } from '../../editor/utils/planVideoBreakdownDownstream.ts';
 import { useCanvasRuntime } from '../../editor/CanvasRuntimeContext.tsx';
 import type { GenerationStatus } from '../../editor/utils/nodeVisualMath.ts';
 import type { NodeExecutionApiStatus, ApiUpstream } from '../../../shared/api.ts';
@@ -42,7 +44,7 @@ const DEFAULT_TABLE_NODE_HEIGHT = 280;
  * 这两类节点由视频节点工具栏点击后立即预建并隔离执行：生成中/失败态落在
  * 本节点，源视频节点保持可用。普通表格节点没有 origin，不进入状态机。
  */
-const DERIVED_TABLE_ORIGINS = new Set(['video_deconstruct', 'video_storyboard']);
+const DERIVED_TABLE_ORIGINS = new Set(['video_deconstruct', 'video_storyboard', VIDEO_FRAME_BREAKDOWN_ORIGIN]);
 
 export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
   const effectiveTableId = (data as any)?.tableId || id;
@@ -51,7 +53,7 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
   const l1RowCount = typeof (data as any)?.rowCount === 'number' ? (data as any)?.rowCount : 0;
   const l1PreviewRows = (data as any)?.previewRows as string[] | undefined;
 
-  const { workspaceId: runtimeWorkspaceId } = useCanvasRuntime();
+  const { workspaceId: runtimeWorkspaceId, getLiveWorkspaceId } = useCanvasRuntime();
   const workspaceId =
     runtimeWorkspaceId ||
     (typeof (data as any)?.__workspaceId === 'string' && (data as any).__workspaceId) ||
@@ -114,7 +116,7 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
 
   useEffect(() => {
     const staleOrigin = shouldSelfHealDerivedTaskNode(data as Record<string, unknown>, id);
-    if (staleOrigin !== 'video_deconstruct' && staleOrigin !== 'video_storyboard') return;
+    if (staleOrigin !== 'video_deconstruct' && staleOrigin !== 'video_storyboard' && staleOrigin !== VIDEO_FRAME_BREAKDOWN_ORIGIN) return;
     applyCanvasInputMutation({
       nodePatches: [
         {
@@ -122,9 +124,11 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
           data: {
             executionStatus: 'error',
             executionError: t(
-              staleOrigin === 'video_storyboard'
-                ? 'storyboardVideo.toast.interrupted'
-                : 'deconstructVideo.toast.interrupted',
+              staleOrigin === VIDEO_FRAME_BREAKDOWN_ORIGIN
+                ? 'breakdownVideo.toast.interrupted'
+                : staleOrigin === 'video_storyboard'
+                  ? 'storyboardVideo.toast.interrupted'
+                  : 'deconstructVideo.toast.interrupted',
             ),
             executionProgress: undefined,
             executionProgressMessage: undefined,
@@ -160,9 +164,13 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
   const handleRetryDerived = useCallback(
     (e?: React.MouseEvent) => {
       e?.stopPropagation();
+      if ((data as any)?.origin === VIDEO_FRAME_BREAKDOWN_ORIGIN) {
+        retryVideoBreakdownTableNode(id, t, workspaceId, getLiveWorkspaceId);
+        return;
+      }
       retryDerivedTableNode(id, t, workspaceId, () => workspaceIdRef.current);
     },
-    [id, t, workspaceId],
+    [data, getLiveWorkspaceId, id, t, workspaceId],
   );
 
   const handleAddToConversation = useCallback((e: React.MouseEvent) => {

@@ -73,6 +73,7 @@ describe('bundled workflow skills and structured video/director schemas (#214)',
     const videoDeconstructSkill = skills.find((s) => s.name === WORKFLOW_VIDEO_DECONSTRUCT_SKILL);
     assert.ok(videoDeconstructSkill, 'workflow-video-deconstruct skill must exist');
     assert.match(videoDeconstructSkill.content, /视频提示词反推模式/, 'video deconstruct skill must include Mode 3');
+    assert.match(videoDeconstructSkill.content, /逐帧拉片模式/, 'video deconstruct skill must include Mode 4');
     assert.match(videoDeconstructSkill.content, /防注入约束/, 'Mode 3 must keep prompt-injection guard');
     assert.match(videoDeconstructSkill.content, /调用方显式要求英文输出时/, 'video deconstruct skill must permit caller language override');
   });
