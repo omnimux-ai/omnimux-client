@@ -41,6 +41,33 @@ test('planVideoSeparateAvProvisioning creates 2 non-overlapping nodes in av mode
   assert.equal(videoNode.position.x, audioNode.position.x);
   assert.notEqual(videoNode.position.y, audioNode.position.y);
   assert.equal(JSON.stringify(source), snap);
+
+  // Verify zero vertical overlap across 16:9, 1:1, and 9:16 portrait videos.
+  for (const [aspectWidth, aspectHeight, estVideoHeight] of [
+    [1920, 1080, 197],
+    [1080, 1080, 350],
+    [1080, 1920, 622],
+  ]) {
+    let localSeq = 0;
+    const aspectPlan = planVideoSeparateAvProvisioning({
+      videoNodeId: 'v1',
+      videoPosition: source.position,
+      videoNodeWidth: 350,
+      mode: 'av',
+      aspectWidth,
+      aspectHeight,
+      currentNodes: [source],
+      currentEdges: [],
+      createNodeId: (kind) => `${kind}_${aspectWidth}x${aspectHeight}_${++localSeq}`,
+    });
+    const vNode = aspectPlan.addNodes.find((n) => n.data.origin === VIDEO_SEPARATE_VIDEO_ORIGIN);
+    const aNode = aspectPlan.addNodes.find((n) => n.data.origin === VIDEO_SEPARATE_AUDIO_ORIGIN);
+    assert.ok(vNode && aNode);
+    assert.ok(
+      aNode.position.y >= vNode.position.y + estVideoHeight,
+      `${aspectWidth}x${aspectHeight} overlap: videoY=${vNode.position.y} estH=${estVideoHeight} audioY=${aNode.position.y}`,
+    );
+  }
 });
 
 test('planVideoSeparateAvProvisioning creates 1 audio node for vocals/music and supports retry + stale clear', () => {

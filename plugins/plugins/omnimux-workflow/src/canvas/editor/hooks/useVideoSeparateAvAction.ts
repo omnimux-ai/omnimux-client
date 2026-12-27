@@ -140,13 +140,16 @@ export function useVideoSeparateAvAction(input: UseVideoSeparateAvActionInput) {
         const focusId = videoTargetId || audioTargetId;
         if (focusId) onSelectTarget(focusId);
 
+        const validDuration =
+          typeof sourceDurationSeconds === 'number'
+          && Number.isFinite(sourceDurationSeconds)
+          && sourceDurationSeconds >= 0.01
+          && sourceDurationSeconds <= 86400;
         const result = await separateVideoAv(workspaceId, {
           nodeId,
           videoPath,
           mode,
-          ...(sourceDurationSeconds !== undefined && sourceDurationSeconds >= 0.01
-            ? { durationSeconds: sourceDurationSeconds }
-            : {}),
+          ...(validDuration ? { durationSeconds: sourceDurationSeconds } : {}),
           title: mode === 'av' ? videoLabel : audioLabel,
         });
 
@@ -288,15 +291,18 @@ export function useVideoSeparateAvAction(input: UseVideoSeparateAvActionInput) {
         nodePatches: provision.nodePatches as any,
       });
 
+      const validDuration =
+        typeof sourceDurationSeconds === 'number'
+        && Number.isFinite(sourceDurationSeconds)
+        && sourceDurationSeconds >= 0.01
+        && sourceDurationSeconds <= 86400;
       const result = await separateVideoAv(workspaceId, {
         nodeId: resolvedSourceId || nodeId,
         videoPath: resolvedVideoPath,
         mode,
         ...(mode === 'av' ? { only: isVideo ? 'video' : 'audio' } : {}),
         ...(savedFormat ? { outputFormat: savedFormat } : {}),
-        ...(sourceDurationSeconds !== undefined && sourceDurationSeconds >= 0.01
-          ? { durationSeconds: sourceDurationSeconds }
-          : {}),
+        ...(validDuration ? { durationSeconds: sourceDurationSeconds } : {}),
         title: nodeLabel,
       });
       if (!isTargetActive(workspaceId, nodeId)) return;

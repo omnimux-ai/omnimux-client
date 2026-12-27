@@ -242,9 +242,14 @@ export function createVideoSeparateAvService(deps: VideoSeparateAvServiceDeps) {
       let audioSize = 0;
       let videoSize = 0;
 
-      const cleanupBoth = async () => {
-        if (audioDest) await safeUnlink(audioDest, 'staging separated audio');
-        if (videoDest) await safeUnlink(videoDest, 'staging separated video');
+      let audioPersisted = false;
+      let videoPersisted = false;
+      let audioAsset: SeparatedMediaAsset | undefined;
+      let videoAsset: SeparatedMediaAsset | undefined;
+
+      const cleanupUnpersisted = async () => {
+        if (audioDest && !audioPersisted) await safeUnlink(audioDest, 'staging separated audio');
+        if (videoDest && !videoPersisted) await safeUnlink(videoDest, 'staging separated video');
       };
 
       try {
@@ -284,25 +289,7 @@ export function createVideoSeparateAvService(deps: VideoSeparateAvServiceDeps) {
           videoSize = await ensureRegularNonEmptyFile(videoDest, '视频');
         }
 
-        let audioAsset: SeparatedMediaAsset | undefined;
-        let videoAsset: SeparatedMediaAsset | undefined;
-        if (wantAudio) {
-          audioAsset = await finalizeOutputAsset(deps, {
-            workspaceId,
-            filePath: audioDest,
-            filename: audioFilename,
-            materialType: 'audio',
-            mimeType: audioExt === 'm4a' ? 'audio/mp4' : 'audio/mpeg',
-            sizeBytes: audioSize,
-            duration: audioDuration,
-            format: audioExt,
-            lineageKind: 'video_separate_audio',
-            sourceNodeId: input.nodeId,
-            getMediaUrl,
-            isManagedMediaDir,
-            signal,
-          });
-        }
+        // Persist the larger video file first so a failure on video never strands an already-registered audio asset.
         if (wantVideo) {
           videoAsset = await finalizeOutputAsset(deps, {
             workspaceId,
@@ -319,6 +306,25 @@ export function createVideoSeparateAvService(deps: VideoSeparateAvServiceDeps) {
             isManagedMediaDir,
             signal,
           });
+          videoPersisted = Boolean(videoAsset.relativePath || videoAsset.relPath);
+        }
+        if (wantAudio) {
+          audioAsset = await finalizeOutputAsset(deps, {
+            workspaceId,
+            filePath: audioDest,
+            filename: audioFilename,
+            materialType: 'audio',
+            mimeType: audioExt === 'm4a' ? 'audio/mp4' : 'audio/mpeg',
+            sizeBytes: audioSize,
+            duration: audioDuration,
+            format: audioExt,
+            lineageKind: 'video_separate_audio',
+            sourceNodeId: input.nodeId,
+            getMediaUrl,
+            isManagedMediaDir,
+            signal,
+          });
+          audioPersisted = Boolean(audioAsset.relativePath || audioAsset.relPath);
         }
 
         return {
@@ -328,7 +334,19 @@ export function createVideoSeparateAvService(deps: VideoSeparateAvServiceDeps) {
           title: input.title,
         };
       } catch (err) {
-        await cleanupBoth();
+        if (videoPersisted && videoAsset?.assetId) {
+          logger.error('separated video remained registered after audio persistence failed', {
+            code: 'orphaned-video-asset',
+            assetId: videoAsset.assetId,
+          });
+        }
+        if (audioPersisted && audioAsset?.assetId) {
+          logger.error('separated audio remained registered after persistence failed', {
+            code: 'orphaned-audio-asset',
+            assetId: audioAsset.assetId,
+          });
+        }
+        await cleanupUnpersisted();
         throw err;
       }
     }
@@ -340,52 +358,52 @@ export function createVideoSeparateAvService(deps: VideoSeparateAvServiceDeps) {
     const destAudioPath = await resolveSafeDest(outFilename);
     let stemDuration = input.durationSeconds;
 
+    let destPersisted = false;
     try {
-      await mkdir(safeStemsDir, { recursive: true });
-      let stemRes;
       try {
-        stemRes = await videoProcess.execute({
-          capability: 'audio_stems',
-          input: { videoUrl: absVideoPath },
-          dest: safeStemsDir,
-          ...(signal ? { signal } : {}),
+        await mkdir(safeStemsDir, { recursive: true });
+        let stemRes;
+        try {
+          stemRes = await videoProcess.execute({
+            capability: 'audio_stems',
+            input: { videoUrl: absVideoPath },
+            dest: safeStemsDir,
+            ...(signal ? { signal } : {}),
+          });
+        } catch (error) {
+          throw mapVideoSeparateAvExecutionError(error);
+        }
+
+        if (stemRes?.result?.no_audio_stream === true) {
+          throw new VideoSeparateAvError('no-audio-stream', '该视频未检测到音轨，无法提取分轨', 422);
+        }
+        if (typeof stemRes?.result?.durationSeconds === 'number' && Number.isFinite(stemRes.result.durationSeconds)) {
+          stemDuration = stemRes.result.durationSeconds;
+        }
+
+        const stemFilename = input.mode === 'vocals' ? 'vocals.wav' : 'music.wav';
+        let pickedStemPath: string;
+        try {
+          pickedStemPath = await resolveSafeProjectPath(
+            join(safeStemsDir, stemFilename),
+            safeStemsDir,
+            signal,
+            { rejectSymlinks: true },
+          );
+        } catch {
+          throw new VideoSeparateAvError('separate-failed', '分轨输出路径不安全', 500, { code: 'unsafe-dest' });
+        }
+        await ensureRegularNonEmptyFile(pickedStemPath, '分轨音频');
+        await moveFileAcrossOrSameFs(pickedStemPath, destAudioPath);
+      } finally {
+        await rm(safeStemsDir, { recursive: true, force: true }).catch((rmErr) => {
+          logger.debug('failed to remove stem staging directory', {
+            code: rmErr instanceof Error ? rmErr.name : 'unknown',
+          });
         });
-      } catch (error) {
-        throw mapVideoSeparateAvExecutionError(error);
       }
 
-      if (stemRes?.result?.no_audio_stream === true) {
-        throw new VideoSeparateAvError('no-audio-stream', '该视频未检测到音轨，无法提取分轨', 422);
-      }
-      if (typeof stemRes?.result?.durationSeconds === 'number' && Number.isFinite(stemRes.result.durationSeconds)) {
-        stemDuration = stemRes.result.durationSeconds;
-      }
-
-      const stemFilename = input.mode === 'vocals' ? 'vocals.wav' : 'music.wav';
-      let pickedStemPath: string;
-      try {
-        pickedStemPath = await resolveSafeProjectPath(
-          join(safeStemsDir, stemFilename),
-          safeStemsDir,
-          signal,
-          { rejectSymlinks: true },
-        );
-      } catch {
-        throw new VideoSeparateAvError('separate-failed', '分轨输出路径不安全', 500, { code: 'unsafe-dest' });
-      }
-      await ensureRegularNonEmptyFile(pickedStemPath, '分轨音频');
-      await moveFileAcrossOrSameFs(pickedStemPath, destAudioPath);
-    } finally {
-      await rm(safeStemsDir, { recursive: true, force: true }).catch((rmErr) => {
-        logger.debug('failed to remove stem staging directory', {
-          code: rmErr instanceof Error ? rmErr.name : 'unknown',
-        });
-      });
-    }
-
-    let sizeBytes = 0;
-    try {
-      sizeBytes = await ensureRegularNonEmptyFile(destAudioPath, '分轨音频');
+      const sizeBytes = await ensureRegularNonEmptyFile(destAudioPath, '分轨音频');
       const audioAsset = await finalizeOutputAsset(deps, {
         workspaceId,
         filePath: destAudioPath,
@@ -401,13 +419,16 @@ export function createVideoSeparateAvService(deps: VideoSeparateAvServiceDeps) {
         isManagedMediaDir,
         signal,
       });
+      destPersisted = Boolean(audioAsset.relativePath || audioAsset.relPath);
       return {
         mode: input.mode,
         audio: audioAsset,
         title: input.title,
       };
     } catch (err) {
-      await safeUnlink(destAudioPath, 'staging stem output');
+      if (!destPersisted) {
+        await safeUnlink(destAudioPath, 'staging stem output');
+      }
       throw err;
     }
   };

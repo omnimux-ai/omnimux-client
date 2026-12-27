@@ -29,30 +29,44 @@
 
 ## 开源对标与方案决策
 
-- 决策级别：L2-Light
-- 决策类型：feature
-- 决策边界：仅在 `omnimux-workflow` 新增 `separate-av` 路由、规划器、`useVideoSeparateAvAction` 与注册项；不修改 `omnimux-video`，不影响既有 `extract-audio`。
+- 决策级别：L2-Heavy
+- 决策类型：contract
+- 决策边界：仅在 `omnimux-workflow` 新增 `POST /api/workspaces/:workspaceId/separate-av` 接口、双节点规划器、`useVideoSeparateAvAction` 与工具栏三级菜单项；不修改 `omnimux-video` 能力列表与既有 `extract-audio` 路径。
 
-### 对标 1：仓内 `omnimux-video` `audio_extract` / `video_trim` / `audio_stems` 与 `omnimux-workflow` `videoCleanRegion`
+### 对标 1：仓内 `omnimux-video` `audio_extract` / `video_trim` / `audio_stems`
 
-- 来源：`plugins/plugins/omnimux-video/src/engine/capabilities/{audio,trim,audio-stems}.js` 与 `plugins/plugins/omnimux-workflow/src/workflow/videoCleanRegion/`
+- 来源：`plugins/plugins/omnimux-video/src/engine/capabilities/`
 - 固定版本：`5d9d06aee`
+- 证据引用：`audio.js:68-86`、`trim.js:40-84`、`audio-stems.js:119-260`
 - 证据等级：source-read
 - 许可证核验：仓内自有代码，直接复用。
-- 借鉴点：复用既有 `-c copy -an` 无损剥离与 `audio_stems` 契约，并沿用 `videoCleanRegion` 的全部路径安全与元数据清理不变量。
+- 借鉴点：复用既有 `video_trim` 无损 `-c copy -an` 音轨剥离与 `audio_stems` 零音轨短路逻辑。
+- 不采用及原因：不直接在画布前端编排三次独立请求，避免部分成功时留下孤立文件或重复探测。
+- 反面样本或已知限制：`audio_stems` 依赖宿主 Python `numpy`/`onnxruntime` 或 `uv`，缺失时须显式返回可操作 503。
+
+### 对标 2：仓内 `omnimux-workflow` `videoCleanRegion`
+
+- 来源：`plugins/plugins/omnimux-workflow/src/workflow/videoCleanRegion/`
+- 固定版本：`5d9d06aee`
+- 证据引用：`service.ts:60-239`、`schema.ts:1-172`
+- 证据等级：source-read
+- 许可证核验：仓内自有代码，直接复用。
+- 借鉴点：沿用异步路径校验、符号链接拒绝、安全文件名生成、受管目录虚拟 URL 与重试/错误清空旧元数据契约。
+- 不采用及原因：不套用单下游节点规划器，因 `av` 模式须一次原子规划静音视频与音频两个纵向无重叠节点。
+- 反面样本或已知限制：单节点 `occupiedExtra` 若未传递真实估算高度，在 1:1 与 9:16 比例下会导致两张卡片纵向重叠。
 
 ### 备选方案与权衡
 
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
-| 方案 A（先跑 `video_trim` 再跑 `audio_extract`） | 并行度高 | 无音轨视频会白跑一次视频拷贝 | 静音素材浪费 I/O 并需多删一个文件 | 放弃 |
-| 方案 B（先跑 `audio_extract` 探针，有音轨再跑 `video_trim`） | 快速识别静音视频，零多余拷贝 | 仅在正常有音轨时多几毫秒探针耗时 | 若 `only: 'video'` 则直接跳过音频提取 | 采用 |
+| 方案 A（基于现状最小改动：先跑 `video_trim` 再跑 `audio_extract`） | 并行触发两项任务 | 无音轨视频会白跑一次视频拷贝 | 静音素材浪费 I/O 且需额外清理输出视频 | 放弃 |
+| 方案 B（先跑 `audio_extract` 探针，有音轨再跑 `video_trim`，`stems` 隔离暂存目录） | 静音视频快速失败零多余拷贝，分轨目录始终清理 | 正常有音轨视频多一次轻量探针调用 | `only: 'video'` 单卡重试时跳过音频提取 | 采用 |
 
 ### 证伪条件与最小验证
 
-- 推翻条件：真实 FFmpeg 执行 `mode: 'av'` 后 `ffprobe` 在输出视频检测到音轨，或 `stems_*` 暂存目录残留未使用分轨。
-- 最小实验：单测覆盖无音轨 422、`stems-deps-missing` 503、暂存目录清理、软链拒绝、双节点非重叠堆叠及失败元数据清空；真实 FFmpeg E2E 校验 `av` 分离结果与静音 422。
-- 原创与许可证声明：全部为仓内原创实现。
+- 推翻条件：真实 FFmpeg 执行 `mode: 'av'` 后 `ffprobe` 在输出视频检测到音轨、1:1/9:16 双节点出现纵向重叠，或 `stems_*` 暂存目录残留未使用分轨。
+- 最小实验：单测覆盖无音轨 422、`stems-deps-missing` 503、暂存目录清理、软链拒绝、16:9/1:1/9:16 双节点零重叠及失败元数据清空；真实 FFmpeg E2E 校验 `av` 分离结果与静音 422。
+- 原创与许可证声明：全部为仓内原创实现，未复制第三方代码或视觉资产。
 
 ## 旧标准变更
 

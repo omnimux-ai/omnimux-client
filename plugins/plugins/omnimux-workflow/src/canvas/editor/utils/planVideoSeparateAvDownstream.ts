@@ -165,6 +165,7 @@ export function planVideoSeparateAvProvisioning(
   const occupiedExtra: Array<{ x: number; y: number }> = [];
   let videoNodeId: string | undefined;
   let audioNodeId: string | undefined;
+  let audioPreferredYOffset = 0;
 
   if (input.mode === 'av') {
     videoNodeId = input.createNodeId?.('video') ?? `node_sep_v_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -183,6 +184,7 @@ export function planVideoSeparateAvProvisioning(
       currentNodes: input.currentNodes,
     });
     occupiedExtra.push(videoPos);
+    audioPreferredYOffset = (videoPos.y - input.videoPosition.y) + videoHeight + 48;
     addNodes.push({
       id: videoNodeId,
       type: 'material',
@@ -218,6 +220,7 @@ export function planVideoSeparateAvProvisioning(
     sourceNodeWidth: input.videoNodeWidth,
     parentGroupId: input.parentGroupId,
     slotHeight: 160,
+    preferredYOffset: audioPreferredYOffset,
     currentNodes: input.currentNodes,
     occupiedExtra,
   });

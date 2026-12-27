@@ -2212,9 +2212,23 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       executionProgressMessage: undefined,
       status: 'failed',
       ...(staleOrigin === AUDIO_EXTRACT_ORIGIN ? { audioExtractActive: true } : {}),
-      ...(staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || staleOrigin === VIDEO_CROP_ORIGIN || staleOrigin === VIDEO_REMOVE_SUBTITLE_ORIGIN || staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN
-        ? { realPath: undefined, mediaUrl: undefined, previewUrl: undefined, mediaAssets: undefined }
-        : {}),
+      ...(staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN
+        ? {
+            realPath: undefined,
+            real_path: undefined,
+            mediaUrl: undefined,
+            previewUrl: undefined,
+            mediaAssets: undefined,
+            relativePath: undefined,
+            relPath: undefined,
+            sha256: undefined,
+            assetId: undefined,
+            sizeBytes: undefined,
+            mimeType: undefined,
+          }
+        : staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || staleOrigin === VIDEO_CROP_ORIGIN || staleOrigin === VIDEO_REMOVE_SUBTITLE_ORIGIN
+          ? { realPath: undefined, mediaUrl: undefined, previewUrl: undefined, mediaAssets: undefined }
+          : {}),
     });
   }, [id, nodeData, t, updateNodeData]);
 
