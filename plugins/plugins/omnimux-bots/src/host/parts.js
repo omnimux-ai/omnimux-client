@@ -3,7 +3,7 @@
  * checkpoint compaction overrides (`ctx.compaction`), externalized segment notes,
  * and zero-LLM handoff acknowledgement via Hub `omnimuxBotLlmBridge`.
  */
-import { createContextRuntime } from './context-runtime.js'
+import { createContextRuntime, requestWindowRoute } from './context-runtime.js'
 import { BOTS_SOURCE_KIND, HANDOFF_ACK } from './delivery.js'
 import {
   createClock,
@@ -258,13 +258,14 @@ export function install(rt) {
     })
     if (typeof offInboxInserted === 'function') disposers.push(offInboxInserted)
 
-    const offRequestFinish = ctx.on('agent/request-finish', async ({ agent, reason, config: route }, next) => {
+    const offRequestFinish = ctx.on('agent/request-finish', async ({ agent, reason, config: attempted }, next) => {
       if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
       if (!agent?.id || isReadOnly() || !rt.isBotSession?.(agent.id)) return next()
 
       // The session header may already describe another attempt with a different output reserve.
       const { failure } = reason
-      if (route?.provider && route.model && isOverflowFailure(failure) && !contextRuntime.isLocal(agent.session, route)) {
+      if (attempted?.provider && attempted.model && isOverflowFailure(failure) && !contextRuntime.isLocal(agent.session, attempted)) {
+        const route = requestWindowRoute(agent.session, attempted)
         const currentLines = await resolveLinesForSession(agent.session, route).catch(err => {
           rt.warn?.('omnimux-bots: context window lookup failed: %s', err)
         })

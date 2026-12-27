@@ -10,7 +10,7 @@ import {
   selectRetainedRange,
   stewardRequest,
 } from '../vendor/steward.js'
-import { splitRef } from './context-runtime.js'
+import { requestWindowRoute, splitRef } from './context-runtime.js'
 import { textOf } from './delivery.js'
 import {
   SCAN_PAGES_LIMIT,
@@ -313,7 +313,7 @@ async function summaryThrough(session, route, { head, tail, prompt, maxTokens, s
   return undefined
 }
 
-async function resolveLinesForSession(session, cfg = session?.requestHeader?.()?.config) {
+async function resolveLinesForSession(session, cfg = requestWindowRoute(session)) {
   if (!cfg?.provider || !cfg?.model) return undefined
   return contextRuntime.linesForSession(session, {
     route: cfg,
