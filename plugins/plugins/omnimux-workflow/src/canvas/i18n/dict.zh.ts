@@ -1160,6 +1160,17 @@ const zh = {
   'videoTools.customize.remove': '移除',
   'videoTools.customize.reset': '恢复默认',
   'videoTools.customize.save': '保存',
+  'imgTool.gridSplit.title': '宫格切分',
+  'imgTool.gridSplit.preset2x2': '4 宫格 (2×2)',
+  'imgTool.gridSplit.preset3x3': '9 宫格 (3×3)',
+  'imgTool.gridSplit.preset4x4': '16 宫格 (4×4)',
+  'imgTool.gridSplit.preset5x5': '25 宫格 (5×5)',
+  'imgTool.gridSplit.custom': '自定义',
+  'imgTool.gridSplit.pickSize': '选择行列',
+  'imgTool.gridSplit.tileCount': '共 {count} 张独立切片',
+  'imgTool.gridSplit.minTiles': '至少切为 2 张',
+  'imgTool.gridSplit.tileBase': '切片',
+  'imgTool.gridSplit.failed': '宫格切分失败，请重试',
 } as const;
 
 export type DictKey = keyof typeof zh;

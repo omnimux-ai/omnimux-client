@@ -397,11 +397,11 @@
   flex-direction: column;
   gap: 2px;
   padding: 4px;
-  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, Canvas));
-  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-elevated, var(--wb-surface-elevated)));
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border));
   border-radius: 10px;
-  box-shadow: 0 20px 40px -4px var(--dsw-alias-bg-mask-1);
-  color: var(--dsw-alias-label-primary);
+  box-shadow: var(--wb-shadow-pop);
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
   transform-origin: top center;
   animation: wf-popover-in var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }

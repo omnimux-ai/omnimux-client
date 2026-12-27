@@ -6,6 +6,16 @@ import type { ImageToolId, ImageToolMeta } from './types.ts';
  */
 export const IMAGE_TOOL_REGISTRY: readonly ImageToolMeta[] = Object.freeze([
   {
+    id: 'grid_split',
+    labelKey: 'imgTool.gridSplit.title',
+    titleKey: 'imgTool.gridSplit.title',
+    category: 'primary',
+    placement: 'pinnable',
+    defaultPinned: true,
+    hasMenu: true,
+    order: 30,
+  },
+  {
     id: 'replace',
     labelKey: 'pill.replace',
     titleKey: 'pill.replace',
@@ -13,7 +23,7 @@ export const IMAGE_TOOL_REGISTRY: readonly ImageToolMeta[] = Object.freeze([
     placement: 'pinnable',
     defaultPinned: true,
     importOnly: true,
-    order: 10,
+    order: 100,
   },
 ]);
 

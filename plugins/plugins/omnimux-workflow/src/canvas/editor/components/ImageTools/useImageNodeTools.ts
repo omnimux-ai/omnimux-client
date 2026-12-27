@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Grid3x3,
   Maximize2,
   RefreshCw,
   RotateCw,
@@ -21,8 +22,12 @@ import {
   type ImageToolId,
   type ImageToolMode,
 } from '../../../../shared/imageTools/types.ts';
+import {
+  GRID_SPLIT_PRESETS,
+} from '../../../../shared/imageTools/gridSplitPlanner.ts';
 import { rotateImage90Blob } from './imageCanvasProcessor.ts';
-import { runLocalDerivedImageTool } from './derivedImageNodeRunner.ts';
+import { runLocalDerivedImageTool, runLocalGridSplitTool } from './derivedImageNodeRunner.ts';
+import { GridSplitPicker } from './GridSplitMenu.tsx';
 
 export interface UseImageNodeToolsInput {
   nodeId: string;
@@ -66,6 +71,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   const [pinnedIds, setPinnedIds] = useState<ImageToolId[]>(() => loadPinnedToolIds());
   const [rotating, setRotating] = useState(false);
   const rotatingRef = useRef(false);
+  const splittingRef = useRef(false);
 
   useEffect(() => {
     if (mode === 'lightbox' && !previewUrl) {
@@ -117,12 +123,58 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     }
   }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
 
+  const handleGridSplit = useCallback(async (rows: number, cols: number) => {
+    if (!canOperateImage || !previewUrl || splittingRef.current) return;
+    if (!workspaceId) {
+      toast.error(t('imgTool.error.noWorkspace'));
+      return;
+    }
+    splittingRef.current = true;
+    try {
+      await runLocalGridSplitTool({
+        sourceNodeId: nodeId,
+        workspaceId,
+        imageUrl: previewUrl,
+        baseLabel: label || t('imgTool.gridSplit.tileBase'),
+        rows,
+        cols,
+        onError: (msg) => toast.error(msg || t('imgTool.gridSplit.failed')),
+      });
+    } finally {
+      splittingRef.current = false;
+    }
+  }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
+
+  const gridSplitMenuItems = useMemo<FloatingPillMenuItem[]>(() => [
+    ...GRID_SPLIT_PRESETS.map((preset) => ({
+      key: `grid-split-${preset.rows}x${preset.cols}`,
+      label: t(preset.labelKey as 'imgTool.gridSplit.preset2x2'),
+      onClick: () => { void handleGridSplit(preset.rows, preset.cols); },
+    })),
+    {
+      key: 'grid-split-custom',
+      label: t('imgTool.gridSplit.custom'),
+      dividerBefore: true,
+      customSubContent: createElement(GridSplitPicker, { onSelect: (r, c) => { void handleGridSplit(r, c); } }),
+    },
+  ], [handleGridSplit, t]);
+
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {
       if (isGenerating) return null;
       const meta = getImageToolMeta(id);
       if (!meta) return null;
       if (meta.importOnly && kind !== 'import') return null;
+      if (id === 'grid_split') {
+        return {
+          key: 'grid-split',
+          label: t('imgTool.gridSplit.title'),
+          icon: Grid3x3,
+          section: 'primary',
+          title: t('imgTool.gridSplit.title'),
+          menuItems: gridSplitMenuItems,
+        };
+      }
       if (id === 'replace') {
         return {
           key: 'replace-media',
@@ -138,7 +190,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       }
       return null;
     },
-    [isGenerating, kind, onReplace, t],
+    [gridSplitMenuItems, isGenerating, kind, onReplace, t],
   );
 
   const pillActions = useMemo<FloatingPillAction[]>(() => {
@@ -154,6 +206,18 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     const moreItems: FloatingPillMenuItem[] = [];
     for (const meta of listMoreMenuImageTools(pinnedIds)) {
       if (meta.importOnly && kind !== 'import') continue;
+      if (meta.id === 'grid_split') {
+        moreItems.push({
+          key: 'grid-split',
+          label: t('imgTool.gridSplit.title'),
+          icon: Grid3x3,
+          subItems: GRID_SPLIT_PRESETS.map((preset) => ({
+            key: `grid-split-${preset.rows}x${preset.cols}`,
+            label: t(preset.labelKey as 'imgTool.gridSplit.preset2x2'),
+            onClick: () => { void handleGridSplit(preset.rows, preset.cols); },
+          })),
+        });
+      }
       if (meta.id === 'replace') {
         moreItems.push({
           key: 'replace-media',
@@ -214,6 +278,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     buildPrimaryAction,
     canOperateImage,
     chatAction,
+    handleGridSplit,
     handleRotate,
     isGenerating,
     isOffline,
