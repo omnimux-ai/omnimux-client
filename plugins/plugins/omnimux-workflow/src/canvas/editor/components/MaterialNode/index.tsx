@@ -142,10 +142,16 @@ import { renderVideoToolIcon, useVideoNodeTools } from '../../hooks/useVideoNode
 import { useVideoTrimAction } from '../../hooks/useVideoTrimAction';
 import { useVideoCropAction } from '../../hooks/useVideoCropAction';
 import { useVideoCleanRegionAction } from '../../hooks/useVideoCleanRegionAction';
+import { useVideoSeparateAvAction } from '../../hooks/useVideoSeparateAvAction';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
 import { VIDEO_CROP_ORIGIN, type CropNormalizedRect } from '../../utils/planVideoCropDownstream.ts';
 import { VIDEO_REMOVE_SUBTITLE_ORIGIN } from '../../utils/planVideoCleanRegionDownstream.ts';
+import {
+  VIDEO_SEPARATE_AUDIO_ORIGIN,
+  VIDEO_SEPARATE_VIDEO_ORIGIN,
+} from '../../utils/planVideoSeparateAvDownstream.ts';
 import type { CleanRegionBox, SubtitleRemoveMode } from '../../../../workflow/videoCleanRegion/schema.ts';
+import type { SeparateAvAudioFormat, SeparateAvMode } from '../../../../workflow/videoSeparateAv/schema.ts';
 
 const DEFAULT_GEN_TOOLS: Record<MaterialType, MaterialTool> = {
   text: 'text-to-text',
@@ -1601,6 +1607,32 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     t,
   });
 
+  const videoSeparateAction = useVideoSeparateAvAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    sourceDurationSeconds:
+      typeof (nodeData as Record<string, unknown>).duration === 'number'
+        ? ((nodeData as Record<string, unknown>).duration as number)
+        : undefined,
+    savedMode: (nodeData as Record<string, unknown>).separateAvMode as SeparateAvMode | undefined,
+    savedFormat: (nodeData as Record<string, unknown>).separateAvFormat as SeparateAvAudioFormat | undefined,
+    sourceVideoNodeId: (nodeData as Record<string, unknown>).sourceVideoNodeId as string | undefined,
+    sourceVideoPath: (nodeData as Record<string, unknown>).sourceVideoPath as string | undefined,
+    origin: nodeData.origin as string | undefined,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    getWorkspaceId: () => resolvedWorkspaceIdRef.current,
+    isTargetActive,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
+
   const handleOpenRemoveSubtitle = useCallback((mode: SubtitleRemoveMode) => {
     const nextKind = mode === 'auto' ? 'subtitle-auto' : 'subtitle-box';
     if (activeVideoInlineTool?.kind === nextKind) {
@@ -1627,6 +1659,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onClipTrim: handleOpenClipTrim,
     onVideoCrop: handleOpenVideoCrop,
     onRemoveSubtitle: handleOpenRemoveSubtitle,
+    onSeparateAv: (mode) => { void videoSeparateAction.runSeparate(mode); },
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -2168,6 +2201,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [VIDEO_TRIM_ORIGIN]: 'clipTrim.toast.interrupted',
       [VIDEO_CROP_ORIGIN]: 'videoCrop.toast.interrupted',
       [VIDEO_REMOVE_SUBTITLE_ORIGIN]: 'removeSubtitle.toast.interrupted',
+      [VIDEO_SEPARATE_VIDEO_ORIGIN]: 'separateAv.toast.interrupted',
+      [VIDEO_SEPARATE_AUDIO_ORIGIN]: 'separateAv.toast.interrupted',
     };
     const interruptedKey = interruptedKeyMap[staleOrigin];
     if (!interruptedKey) return;
@@ -2178,9 +2213,23 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       executionProgressMessage: undefined,
       status: 'failed',
       ...(staleOrigin === AUDIO_EXTRACT_ORIGIN ? { audioExtractActive: true } : {}),
-      ...(staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || staleOrigin === VIDEO_CROP_ORIGIN || staleOrigin === VIDEO_REMOVE_SUBTITLE_ORIGIN
-        ? { realPath: undefined, mediaUrl: undefined, previewUrl: undefined, mediaAssets: undefined }
-        : {}),
+      ...(staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN
+        ? {
+            realPath: undefined,
+            real_path: undefined,
+            mediaUrl: undefined,
+            previewUrl: undefined,
+            mediaAssets: undefined,
+            relativePath: undefined,
+            relPath: undefined,
+            sha256: undefined,
+            assetId: undefined,
+            sizeBytes: undefined,
+            mimeType: undefined,
+          }
+        : staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || staleOrigin === VIDEO_CROP_ORIGIN || staleOrigin === VIDEO_REMOVE_SUBTITLE_ORIGIN
+          ? { realPath: undefined, mediaUrl: undefined, previewUrl: undefined, mediaAssets: undefined }
+          : {}),
     });
   }, [id, nodeData, t, updateNodeData]);
 
@@ -2394,6 +2443,17 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         },
       };
     }
+    if (nodeData.origin === VIDEO_SEPARATE_VIDEO_ORIGIN || nodeData.origin === VIDEO_SEPARATE_AUDIO_ORIGIN) {
+      const sepOrigin = nodeData.origin;
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.regenerate'),
+          onClick: () => { void videoSeparateAction.retrySeparate(); },
+          disabled: isDerivedTaskActive(sepOrigin, id),
+        },
+      };
+    }
     return undefined;
   }, [
     effectiveOffline,
@@ -2406,6 +2466,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     t,
     videoCleanAction,
     videoCropAction,
+    videoSeparateAction,
     videoTrimAction,
   ]);
 
@@ -2438,13 +2499,20 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       void videoCleanAction.retryClean();
       return;
     }
+    if (
+      (materialType === 'video' && nodeData.origin === VIDEO_SEPARATE_VIDEO_ORIGIN)
+      || (materialType === 'audio' && nodeData.origin === VIDEO_SEPARATE_AUDIO_ORIGIN)
+    ) {
+      void videoSeparateAction.retrySeparate();
+      return;
+    }
     const isAudioExtract = materialType === 'audio' && (nodeData.origin === AUDIO_EXTRACT_ORIGIN || nodeData.audioExtractActive === true);
     if (isAudioExtract) {
       void handleRetryAudioExtract();
       return;
     }
     handleGenerate();
-  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCleanAction, videoCropAction, videoTrimAction]);
+  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCleanAction, videoCropAction, videoSeparateAction, videoTrimAction]);
 
   const attachedStyleRefs = useMemo(() => normalizeNodeStyleRefs(nodeData.styleRefs), [nodeData.styleRefs]);
 

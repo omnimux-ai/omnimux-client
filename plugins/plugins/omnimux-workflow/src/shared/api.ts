@@ -131,6 +131,9 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: remove burned-in subtitles or overlays (auto or box mode). */
   removeVideoSubtitle: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/remove-subtitle`,
+  /** POST: separate video & audio tracks, or extract vocal/music stems. */
+  separateVideoAv: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/separate-av`,
   /** GET: list templates. POST: create template. */
   templates: `${WORKFLOW_ROUTE_PREFIX}/api/templates`,
   /** GET/DELETE one template. */
