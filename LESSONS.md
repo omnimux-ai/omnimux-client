@@ -78,6 +78,6 @@
 | 公开文档 DSH 运行时版本声明一致性 | [verify-docs-dsh-version.mjs](scripts/verify-docs-dsh-version.mjs) · [workspace-check.mjs](scripts/workspace-check.mjs)（PR #256） |
 | 网关、目录与宿主运行时契约单一真源（`seen 3`） | [AGENTS.md · 硬约束](AGENTS.md#硬约束) · [verify-dsw-tokens.mjs](plugins/scripts/verify-dsw-tokens.mjs)（#264 / PR #266） |
 | 入队前留下绑定最终 head 的公开独立评审记录（`seen 3`） | [AGENTS.md 合并与复核](AGENTS.md#合并与复核)（#271→#274 / #317 / #319 / #371–#396 批次；正例 #398） |
-| 插件改动推前重算与合并禁止沿用自动合并 `bundle.lock.json`（`seen 3`） | [AGENTS.md 工作区元数据](AGENTS.md#验证按改动边界选最小集)（#273 / #277 / #334 / #385 / #387 / #392） |
+| 根 `bundle.lock.json` 已退役改为实时解析校验（避免跨插件并行冲突） | [AGENTS.md 工作区元数据](AGENTS.md#验证按改动边界选最小集) · [bundle-lock.mjs](scripts/bundle-lock.mjs) |
 | 插件入口与运行时回归挂接真实宿主包与代理（`seen 3`） | [AGENTS.md / 硬约束](AGENTS.md#硬约束) / [cli-reasoning-compat.test.mjs](app/scripts/cli-reasoning-compat.test.mjs)（#239 / #253 / #259 / #316 / #764 / #867 / #868） |
 | 异步交接带作用域与代际取消、重启恢复及主线程无同步 I/O（`seen 3`） | [AGENTS.md / 硬约束](AGENTS.md#硬约束)（#129 / #144 / #162 / #177 / #182 / #863–#936 / #996） |

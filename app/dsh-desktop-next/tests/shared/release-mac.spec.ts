@@ -221,6 +221,38 @@ describe('release source guard', () => {
     expect(() => assertReleaseSource(work)).not.toThrow()
   })
 
+  it('accepts a clean version-matched origin/release/v<semver> checkout', () => {
+    const { work } = makeRepo()
+    mkdirSync(join(work, 'app', 'dsh-desktop-next'), { recursive: true })
+    writeFileSync(join(work, 'app', 'dsh-desktop-next', 'package.json'), JSON.stringify({ name: 'dsh-desktop-next', version: '9.9.9' }))
+    execFileSync('git', ['checkout', '-q', '-b', 'release/v9.9.9'], { cwd: work })
+    execFileSync('git', ['add', '.'], { cwd: work })
+    execFileSync('git', ['commit', '-q', '-m', 'release 9.9.9'], { cwd: work })
+    execFileSync('git', ['push', '-q', '-u', 'origin', 'release/v9.9.9'], { cwd: work })
+    expect(() => assertReleaseSource(work)).not.toThrow()
+  })
+
+  it('rejects mismatched release branch version, unpushed release commit, and feature branches', () => {
+    const { work } = makeRepo()
+    mkdirSync(join(work, 'app', 'dsh-desktop-next'), { recursive: true })
+    writeFileSync(join(work, 'app', 'dsh-desktop-next', 'package.json'), JSON.stringify({ name: 'dsh-desktop-next', version: '9.9.9' }))
+    execFileSync('git', ['checkout', '-q', '-b', 'release/v9.9.8'], { cwd: work })
+    execFileSync('git', ['add', '.'], { cwd: work })
+    execFileSync('git', ['commit', '-q', '-m', 'mismatch'], { cwd: work })
+    execFileSync('git', ['push', '-q', '-u', 'origin', 'release/v9.9.8'], { cwd: work })
+    expect(() => assertReleaseSource(work)).toThrow(/does not match package version 9\.9\.9/)
+
+    execFileSync('git', ['checkout', '-q', '-b', 'release/v9.9.9'], { cwd: work })
+    execFileSync('git', ['push', '-q', '-u', 'origin', 'release/v9.9.9'], { cwd: work })
+    writeFileSync(join(work, 'unpushed.txt'), 'local\n')
+    execFileSync('git', ['add', 'unpushed.txt'], { cwd: work })
+    execFileSync('git', ['commit', '-q', '-m', 'local'], { cwd: work })
+    expect(() => assertReleaseSource(work)).toThrow(/not origin\/release\/v9\.9\.9/)
+
+    execFileSync('git', ['checkout', '-q', '-b', 'feat/unreleased'], { cwd: work })
+    expect(() => assertReleaseSource(work)).toThrow(/not allowed/)
+  })
+
   it('rejects a dirty tree before any build command runs', () => {
     const { work, appDir } = makeRepo()
     mkdirSync(join(appDir, 'dsh-desktop-next'), { recursive: true })
@@ -248,5 +280,21 @@ describe('release source guard', () => {
     }
     expect(() => releaseMac(options)).not.toThrow()
     expect(calls).toHaveLength(5)
+  })
+
+  it('rejects releaseMac() on a release/v* branch whose version does not match app/dsh-desktop-next/package.json', () => {
+    const { work, appDir } = makeRepo()
+    const desktopRoot = join(appDir, 'dsh-desktop-next')
+    mkdirSync(desktopRoot, { recursive: true })
+    writeFileSync(join(desktopRoot, 'package.json'), JSON.stringify({ name: 'dsh-desktop-next', version: '9.9.9' }))
+    execFileSync('git', ['checkout', '-q', '-b', 'release/v9.9.8'], { cwd: work })
+    execFileSync('git', ['add', '.'], { cwd: work })
+    execFileSync('git', ['commit', '-q', '-m', 'mismatch 9.9.8'], { cwd: work })
+    execFileSync('git', ['push', '-q', '-u', 'origin', 'release/v9.9.8'], { cwd: work })
+    const calls: CommandCall[] = []
+    const { verifySource, ...base } = baseOptions({ APPLE_KEYCHAIN_PROFILE: 'dsh-notary' }, calls)
+    void verifySource
+    expect(() => releaseMac({ ...base, desktopRoot })).toThrow(/does not match package version 9\.9\.9/)
+    expect(calls).toEqual([])
   })
 })
