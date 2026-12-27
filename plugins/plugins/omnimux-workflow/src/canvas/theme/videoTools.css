@@ -942,17 +942,20 @@
   color: var(--dsw-alias-state-error-primary, var(--dsw-alias-label-secondary));
 }
 
+.wf-video-inline-host-overlay[data-video-inline-overlay="smart-extend"] {
+  pointer-events: none;
+}
+
 .wf-video-extend-cue {
   position: absolute;
-  top: 8px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 10px;
+  left: 10px;
   z-index: 2;
   pointer-events: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  max-width: calc(100% - 16px);
+  max-width: calc(100% - 88px);
   padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid var(--dsw-alias-border-l2);

@@ -93,3 +93,45 @@ test('executeVideoSmartExtendTask guards workspace switch and deleted trimNode o
   assert.equal(deleted.error, 'trim-node-deleted');
   assert.equal(errCount, 0);
 });
+
+test('executeVideoSmartExtendTask rejects missing videoPath and blocked trim settlement', async () => {
+  const nodes = [{ id: 'vid_1', type: 'material', position: { x: 0, y: 0 }, width: 350, data: { label: '源片' } }];
+  const edges = [];
+  const errors = [];
+  const missingPath = await executeVideoSmartExtendTask({
+    workspaceId: 'ws_1', sourceVideoNodeId: 'vid_1', sourceVideoPath: 'a.mp4', sourceNodeWidth: 350,
+    durationSeconds: 10, startSeconds: 1, endSeconds: 5, prompt: '', model: EXT_MODEL,
+    extendSuffix: '续写', trimSuffix: '截取', trimRunningMessage: '截取中', trimFailedMessage: '截取失败', extendFailedMessage: '续写失败',
+    getNodes: () => nodes, getEdges: () => edges, getLiveWorkspaceId: () => 'ws_1',
+    applyMutation: (m) => {
+      if (m.addNodes) nodes.push(...m.addNodes);
+      if (m.addEdges) edges.push(...m.addEdges);
+      if (m.nodePatches) for (const p of m.nodePatches) { const t = nodes.find((n) => n.id === p.nodeId); if (t) t.data = { ...t.data, ...p.data }; }
+      return { status: 'allowed' };
+    },
+    onSelectTarget: () => {}, registerTrimTask: () => {}, releaseTrimTask: () => {},
+    trimVideo: async () => ({ ok: true, body: { data: { videoPath: '', mediaUrl: '', previewUrl: '' } } }),
+    onError: (msg) => errors.push(msg),
+  });
+  assert.equal(missingPath.ok, false);
+  assert.equal(nodes.some((n) => n.data?.origin === 'video_smart_extend'), false);
+  assert.deepEqual(errors, ['截取失败']);
+
+  const nodes2 = [{ id: 'vid_1', type: 'material', position: { x: 0, y: 0 }, width: 350, data: { label: '源片' } }];
+  const blockedSettle = await executeVideoSmartExtendTask({
+    workspaceId: 'ws_1', sourceVideoNodeId: 'vid_1', sourceVideoPath: 'a.mp4', sourceNodeWidth: 350,
+    durationSeconds: 10, startSeconds: 1, endSeconds: 5, prompt: '', model: EXT_MODEL,
+    extendSuffix: '续写', trimSuffix: '截取', trimRunningMessage: '截取中', trimFailedMessage: '截取失败', extendFailedMessage: '续写失败',
+    getNodes: () => nodes2, getEdges: () => [], getLiveWorkspaceId: () => 'ws_1',
+    applyMutation: (m) => {
+      if (m.nodePatches?.length) return { status: 'rejected' };
+      if (m.addNodes) nodes2.push(...m.addNodes);
+      return { status: 'allowed' };
+    },
+    onSelectTarget: () => {}, registerTrimTask: () => {}, releaseTrimTask: () => {},
+    trimVideo: async () => ({ ok: true, body: { data: { videoPath: 'p.mp4', mediaUrl: '/p.mp4', previewUrl: '/p.mp4' } } }),
+    onError: () => {},
+  });
+  assert.equal(blockedSettle.error, 'settlement-blocked');
+  assert.equal(nodes2.some((n) => n.data?.origin === 'video_smart_extend'), false);
+});

@@ -185,10 +185,10 @@ export async function executeVideoSmartExtendTask(
       return { ok: false, trimNodeId, error: 'trim-node-deleted' };
     }
 
-    if (!res.ok || !res.body?.data) {
+    if (!res.ok || !res.body?.data?.videoPath) {
       const msg = res.body?.message || res.body?.error || input.trimFailedMessage;
       const settlement = planVideoTrimSettlement({ targetNodeId: trimNodeId, error: msg });
-      input.applyMutation({ nodePatches: settlement.nodePatches });
+      input.applyMutation({ nodePatches: settlement.nodePatches }, { undoStep: false });
       input.onError(msg);
       return { ok: false, trimNodeId, error: msg };
     }
@@ -198,7 +198,11 @@ export async function executeVideoSmartExtendTask(
       label: trimLabel,
       trimResult: res.body.data as any,
     });
-    input.applyMutation({ nodePatches: trimSettlement.nodePatches }, { undoStep: false });
+    const settledTrim = input.applyMutation({ nodePatches: trimSettlement.nodePatches }, { undoStep: false });
+    if (settledTrim.status !== 'allowed') {
+      input.onError(input.trimFailedMessage);
+      return { ok: false, trimNodeId, error: 'settlement-blocked' };
+    }
 
     const extendPlan = planVideoSmartExtendNode({
       sourceVideoNodeId: trimNodeId,
@@ -240,7 +244,7 @@ export async function executeVideoSmartExtendTask(
     }
     const msg = error instanceof Error && error.message ? error.message : input.trimFailedMessage;
     const settlement = planVideoTrimSettlement({ targetNodeId: trimNodeId, error: msg });
-    input.applyMutation({ nodePatches: settlement.nodePatches });
+    input.applyMutation({ nodePatches: settlement.nodePatches }, { undoStep: false });
     input.onError(msg);
     return { ok: false, trimNodeId, error: msg };
   } finally {
