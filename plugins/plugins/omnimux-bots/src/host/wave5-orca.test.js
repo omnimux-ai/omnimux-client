@@ -381,6 +381,7 @@ test('W5-4: real undoTidy truncates retired.jsonl yet still releases an earlier 
 
   // Legacy retiredBefore non-prefix mismatch must fail with conflict rather than over-releasing.
   const legacyBatch = 'tidy-legacy'
+  writeFileSync(join(botDir, 'MEMORY.md'), '# Memory\n', 'utf8')
   writeFileSync(join(botDir, 'retired.jsonl'), `${JSON.stringify({ batch: 'other', time: ts(-5_000), why: 'retired', line: '- Keep guard [id: h888]' })}\n`, 'utf8')
   writeFileSync(join(botDir, 'tidied.json'), JSON.stringify({
     batch: legacyBatch,
