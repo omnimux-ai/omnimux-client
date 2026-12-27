@@ -14,6 +14,11 @@ describe('persona-picker diversity and host OS matching', () => {
     assert.equal(matchesHostOs(SAMPLE_PERSONAS[0], 'darwin'), true)
     assert.equal(matchesHostOs(SAMPLE_PERSONAS[3], 'darwin'), false)
     assert.equal(matchesHostOs(SAMPLE_PERSONAS[3], 'win32'), true)
+    assert.equal(matchesHostOs({ id: 'win11' }, 'win32'), true)
+    assert.equal(matchesHostOs({ id: 'mac14' }, 'darwin'), true)
+    assert.equal(matchesHostOs({ id: 'twin-linux' }, 'win32'), false)
+    assert.equal(matchesHostOs({ id: 'twin-linux' }, 'linux'), true)
+    assert.equal(matchesHostOs({ id: 'macaroni' }, 'darwin'), false)
 
     const fallback = pickDiversePersona({
       personas: [SAMPLE_PERSONAS[3]],

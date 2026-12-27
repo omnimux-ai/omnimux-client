@@ -191,6 +191,8 @@ export function RiskGuardTab({
   const [farmAtOnce, setFarmAtOnce] = useState('2')
   const [farmSitesMin, setFarmSitesMin] = useState('3')
   const [farmSitesMax, setFarmSitesMax] = useState('6')
+  const [warmFormError, setWarmFormError] = useState('')
+  const [farmFormError, setFarmFormError] = useState('')
   const [snapshotAt, setSnapshotAt] = useState(() => Date.now())
   const [nowMs, setNowMs] = useState(() => Date.now())
 
@@ -291,8 +293,17 @@ export function RiskGuardTab({
 
   const parseWarmUrls = () => warmUrlsText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
 
+  const parseStrictInt = (raw, min, max) => {
+    const str = String(raw ?? '').trim()
+    if (!/^\d+$/.test(str)) return null
+    const n = Number(str)
+    if (!Number.isInteger(n) || n < min || n > max) return null
+    return n
+  }
+
   const openWarmupModal = async () => {
     setWarmProfileIds(profiles.slice(0, 1).map((p) => p.id).filter(Boolean))
+    setWarmFormError('')
     setWarmupOpen(true)
     if (!warmUrlsText.trim()) {
       try {
@@ -308,6 +319,7 @@ export function RiskGuardTab({
 
   const openFarmModal = async () => {
     setWarmProfileIds(profiles.slice(0, 1).map((p) => p.id).filter(Boolean))
+    setFarmFormError('')
     setFarmOpen(true)
     if (!warmUrlsText.trim()) {
       try {
@@ -1012,12 +1024,19 @@ export function RiskGuardTab({
               loading={busyKey === 'warm_start'}
               disabled={warmProfileIds.length === 0 || warmProfileIds.length > 6}
               onClick={() => {
+                const dwellMin = parseStrictInt(warmDwellMin, 3, 120)
+                const dwellMax = parseStrictInt(warmDwellMax, 3, 120)
+                if (dwellMin === null || dwellMax === null || dwellMin > dwellMax) {
+                  setWarmFormError(t('riskWarmupDwellInvalid'))
+                  return
+                }
+                setWarmFormError('')
                 void runOp('warm_start', async () => {
                   const urls = parseWarmUrls()
                   const res = await api.startWarmup({
                     profileIds: warmProfileIds,
                     ...(urls.length > 0 ? { urls } : {}),
-                    dwellSeconds: [Number(warmDwellMin) || 8, Number(warmDwellMax) || 25],
+                    dwellSeconds: [dwellMin, dwellMax],
                     confirm: true,
                   })
                   setWarmupOpen(false)
@@ -1059,14 +1078,25 @@ export function RiskGuardTab({
             <InputField
               label={t('riskWarmupDwellMinLabel')}
               value={warmDwellMin}
-              onChange={(e) => setWarmDwellMin(e.target.value)}
+              onChange={(e) => {
+                setWarmDwellMin(e.target.value)
+                if (warmFormError) setWarmFormError('')
+              }}
             />
             <InputField
               label={t('riskWarmupDwellMaxLabel')}
               value={warmDwellMax}
-              onChange={(e) => setWarmDwellMax(e.target.value)}
+              onChange={(e) => {
+                setWarmDwellMax(e.target.value)
+                if (warmFormError) setWarmFormError('')
+              }}
             />
           </div>
+          {warmFormError && (
+            <div className="omnimux-social-field-error" role="alert" data-warmup-form-error="true">
+              {warmFormError}
+            </div>
+          )}
         </div>
       </ModalDialog>
 
@@ -1084,15 +1114,32 @@ export function RiskGuardTab({
               loading={busyKey === 'farm_create'}
               disabled={warmProfileIds.length === 0}
               onClick={() => {
+                const days = parseStrictInt(farmDays, 1, 90)
+                if (days === null) {
+                  setFarmFormError(t('riskFarmDaysInvalid'))
+                  return
+                }
+                const atOnce = parseStrictInt(farmAtOnce, 1, 6)
+                if (atOnce === null) {
+                  setFarmFormError(t('riskFarmAtOnceInvalid'))
+                  return
+                }
+                const sitesMin = parseStrictInt(farmSitesMin, 1, 50)
+                const sitesMax = parseStrictInt(farmSitesMax, 1, 50)
+                if (sitesMin === null || sitesMax === null || sitesMin > sitesMax) {
+                  setFarmFormError(t('riskFarmSitesInvalid'))
+                  return
+                }
+                setFarmFormError('')
                 void runOp('farm_create', async () => {
                   const urls = parseWarmUrls()
                   const res = await api.createFarm({
                     name: farmName.trim() || undefined,
                     profileIds: warmProfileIds,
                     ...(urls.length > 0 ? { urls } : {}),
-                    days: Number(farmDays) || 7,
-                    atOnce: Number(farmAtOnce) || 2,
-                    sitesPerDay: [Number(farmSitesMin) || 3, Number(farmSitesMax) || 6],
+                    days,
+                    atOnce,
+                    sitesPerDay: [sitesMin, sitesMax],
                     confirm: true,
                   })
                   setFarmOpen(false)
@@ -1136,11 +1183,44 @@ export function RiskGuardTab({
             />
           </div>
           <div className="omnimux-social-preview-grid">
-            <InputField label={t('riskFarmDaysLabel')} value={farmDays} onChange={(e) => setFarmDays(e.target.value)} />
-            <InputField label={t('riskFarmAtOnceLabel')} value={farmAtOnce} onChange={(e) => setFarmAtOnce(e.target.value)} />
-            <InputField label={t('riskFarmSitesMinLabel')} value={farmSitesMin} onChange={(e) => setFarmSitesMin(e.target.value)} />
-            <InputField label={t('riskFarmSitesMaxLabel')} value={farmSitesMax} onChange={(e) => setFarmSitesMax(e.target.value)} />
+            <InputField
+              label={t('riskFarmDaysLabel')}
+              value={farmDays}
+              onChange={(e) => {
+                setFarmDays(e.target.value)
+                if (farmFormError) setFarmFormError('')
+              }}
+            />
+            <InputField
+              label={t('riskFarmAtOnceLabel')}
+              value={farmAtOnce}
+              onChange={(e) => {
+                setFarmAtOnce(e.target.value)
+                if (farmFormError) setFarmFormError('')
+              }}
+            />
+            <InputField
+              label={t('riskFarmSitesMinLabel')}
+              value={farmSitesMin}
+              onChange={(e) => {
+                setFarmSitesMin(e.target.value)
+                if (farmFormError) setFarmFormError('')
+              }}
+            />
+            <InputField
+              label={t('riskFarmSitesMaxLabel')}
+              value={farmSitesMax}
+              onChange={(e) => {
+                setFarmSitesMax(e.target.value)
+                if (farmFormError) setFarmFormError('')
+              }}
+            />
           </div>
+          {farmFormError && (
+            <div className="omnimux-social-field-error" role="alert" data-farm-form-error="true">
+              {farmFormError}
+            </div>
+          )}
         </div>
       </ModalDialog>
 

@@ -36,6 +36,8 @@ describe('Anti-Risk P0 UI wiring and locale hygiene', () => {
     assert.ok(riskCode.includes('data-risk-diversity-alert'))
     assert.ok(riskCode.includes('data-risk-warmup-card'))
     assert.ok(riskCode.includes('data-cold-start-lock-badge'))
+    assert.ok(riskCode.includes('data-warmup-form-error'))
+    assert.ok(riskCode.includes('data-farm-form-error'))
 
     const runtimeCode = await bundleComponent(resolve(__dirname, 'RuntimeEnvTab.jsx'))
     assert.ok(runtimeCode.includes('data-proxy-purity'))

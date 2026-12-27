@@ -1,5 +1,5 @@
 import { SocialError } from '../errors.js'
-import { resolveHostOsFamily } from './persona-picker.js'
+import { normalizePersonaOsFamily, resolveHostOsFamily } from './persona-picker.js'
 
 export const ALLOWED_OVERRIDE_KEYS = Object.freeze([
   'ui_locale',
@@ -23,13 +23,7 @@ const WINDOWS_DPRS = Object.freeze([1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3])
 const DEFAULT_DPRS = Object.freeze([1, 2])
 
 function personaOsFamily(persona) {
-  const raw = `${String(persona?.os || '')} ${String(persona?.id || '')}`.toLowerCase()
-  if (/\b(?:mac|macos|darwin)\b|os\s*x/.test(raw)) return 'macos'
-  if (/\bwin(?:dows|32|64)?\b/.test(raw)) return 'windows'
-  if (/\bandroid\b/.test(raw)) return 'android'
-  if (/\b(?:ios|iphone|ipad)\b/.test(raw)) return 'ios'
-  if (/\b(?:linux|ubuntu|debian|fedora)\b/.test(raw)) return 'linux'
-  return 'unknown'
+  return normalizePersonaOsFamily(persona?.os, persona?.id)
 }
 
 function parseStrictFiniteNumber(val) {
