@@ -64,17 +64,45 @@
 
 ## 回归验证
 
-| 缺陷组 | 输入范围与始终成立性质 | 回归测试文件与用例 | 撤回修复实测（业务断言失败） | 恢复修复实测（通过） |
-| --- | --- | --- | --- | --- |
-| W5-1 搜索音标折叠 | 输入含印地语/泰语语义元音、天城文鼻音符、拉丁重音、希腊尾 `ς` 及土耳其 `İ`；性质：语义元音不折叠，仅可选附加音标/鼻音符与尾 sigma 折叠且结果归一 NFC | `plugins/plugins/omnimux-bots/src/client/wave5-ui.e2e.test.js`（`W5-1: foldSearchText ...`） | 将 `OPTIONAL_MARKS` 退回 `/\p{M}/gu` 后运行 `node --test --test-name-pattern=W5-1: plugins/plugins/omnimux-bots/src/client/wave5-ui.e2e.test.js` → exit `1`（`AssertionError: actual: true, expected: false`） | 恢复后重跑同命令 → exit `0`（`pass 1`） |
-| W5-2 预览清洗与截断安全 | 输入含 GFM 表格、围栏代码、单行三反引号、>120 字符多行 HTML 注释、加粗 `__Word__`、小写 dunder `__init__`/`__init__.py`/`__proto__`、引用列表与边界 Emoji；性质：清洗结构噪声、保留代码/dunder 且不劈断代理对 | `plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js`（`W5-2: markdownPreviewText ...` 与 `W5-2: host truncation helpers ...`） | 停用 `<!--` 注释过滤分支后运行 `node --test --test-name-pattern="W5-2: markdownPreviewText" plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js` → exit `1`（`AssertionError: actual: '<!-- internal ...'`） | 恢复后重跑同命令 → exit `0`（`pass 1`） |
-| W5-3 `[PASS]` 代码边界保护 | 输入含围栏代码、引用内波浪线围栏、缩进代码、行内反引号与前文未闭合强调符；性质：仅剥离代码外独立尾部 `[PASS]` | `plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js`（`W5-3: parseBotText ...`） | 移除 `!inCode[end]` 判断后运行 `node --test --test-name-pattern="W5-3: parseBotText" plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js` → exit `1`（`AssertionError: actual text: '说明：'`，缩进代码内 `[PASS]` 被误删） | 恢复后重跑同命令 → exit `0`（`pass 1`） |
-| W5-4 `tidy-undo` 释放防回添 | 输入经两批 `tidy` 淘汰同一事实后执行真实 `undoTidy` 截断 `retired.jsonl`；性质：即使 `retired.jsonl` 仅剩较早批次记录，写入日志的 `restoredLines` 仍释放旧批次拦截；未撤销删除与新近二次删除仍保持拦截 | `plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js`（`W5-4: real undoTidy ...` 与 `W5-4: readdGuarded releases ...`） | 停用 `tidy-undo` 读取 `restoredLines` 分支后运行 `node --test --test-name-pattern="W5-4: real undoTidy" plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js` → exit `1`（`AssertionError: actual: 'Ships small PRs', expected: undefined`） | 恢复后重跑同命令 → exit `0`（`pass 1`） |
-| W5-5 空白答复拒绝与原问题引用 | 输入空白/仅换行答复及正常答复；性质：空白答复返回 `empty_answer` 且不关闭 `ask` 等待，正常答复附带安全引用的原问题 | `plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js`（`W5-5: answerWork ...`） | 移除 `!text` 守卫后运行 `node --test --test-name-pattern="W5-5: answerWork" plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js` → exit `1`（`AssertionError: actual: undefined`，未返回 `empty_answer`） | 恢复后重跑同命令 → exit `0`（`pass 1`） |
-| W5-6 共享暂停任务分组徽标去重 | 输入同分组两个 Bot 共享一条 `pausedWork` 且 `botActivity` 均计 `pendingApprovalCount: 1`；性质：分组徽标按唯一事项去重显示 `1` 不重复计数 | `plugins/plugins/omnimux-bots/src/client/wave5-ui.e2e.test.js`（`W5-6: BotTree ...`） | 移除 `!botMatchedItem` 守卫后运行 `node --test --test-name-pattern="W5-6: BotTree" plugins/plugins/omnimux-bots/src/client/wave5-ui.e2e.test.js` → exit `1`（`AssertionError: actual: '3'`） | 恢复后重跑同命令 → exit `0`（`pass 1`） |
-| W5-4 旧版 `retiredBefore` 非前缀冲突 | 输入旧版快照 `retiredBefore` 与当前 `retired.jsonl` 前缀不匹配；性质：抛 `conflict` 且不误放现有拦截记录 | `plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js`（`W5-4: real undoTidy ...`） | 将非前缀分支退回 `currentRetired` 后运行 `node --test --test-name-pattern="W5-4: real undoTidy" plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js` → exit `1`（`AssertionError: Missing expected rejection`） | 恢复后重跑同命令 → exit `0`（`pass 1`） |
-| W5-3 不对称强调符保护 | 输入 `hello *open\n*[PASS]**` 与嵌套引用未闭合围栏 `> > ```\n[PASS]`；性质：尾标属于前文未闭合强调或嵌套围栏代码块时不剥离 | `plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js`（`W5-3: parseBotText ...`） | 停用 `closeDressing.length > openDressing.length` 判断后运行 `node --test --test-name-pattern="W5-3: parseBotText" plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js` → exit `1`（`AssertionError: Expected values to be strictly deep-equal`） | 恢复后重跑同命令 → exit `0`（`pass 1`） |
+### W5-1 搜索音标折叠
+- 输入范围：含印地语/泰语语义元音、天城文鼻音符、拉丁重音、希腊尾 `ς` 及土耳其 `İ` 的搜索字符串
+- 性质：语义元音不折叠，仅可选附加音标/鼻音符与尾 sigma 折叠且结果归一 NFC
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/wave5-ui.e2e.test.js`
+- 撤回后失败：将 `OPTIONAL_MARKS` 退回 `/\p{M}/gu` 后运行 `node --test --test-name-pattern=W5-1: plugins/plugins/omnimux-bots/src/client/wave5-ui.e2e.test.js` → exit `1`（`AssertionError: actual: true, expected: false`）
+- 恢复后通过：恢复后重跑同命令 → exit `0`（`pass 1`）
 
-覆盖边界与兄弟路径：
-- `W5-2` 同步核查并替换宿主侧 `side-chat-failure-alert.js`、`group-tasks.js`、`bot-tasks-helpers.js`、`room-reports.js`、`scheduler-dispatch.js`、`index.js`、`tools.js`、`memory-panel.js`、`memory-store.js` 的同类截断路径，统一复用 `sliceSafe`；`W5-5` 同步覆盖 `worksView`、`tasksView`、`omnimux_bot_list` 与 `omnimux_bot_task_list` 的运行态展示。
-- `W5-6` 的亮/暗双主题、`1440x900` 与 `390x844` 渲染结果已在 `ui-demo/bots-orca-wave5-demo.html` 实测核查，真实 Electron 宿主视觉验收仍待桌面 Dev 同步后确认。
+### W5-2 预览清洗与截断安全
+- 输入范围：含 GFM 表格、围栏代码、单行三反引号、>120 字符多行 HTML 注释、加粗 `__Word__`、小写 dunder `__init__`/`__init__.py`/`__proto__`、引用列表与边界 Emoji 的文本
+- 性质：清洗结构噪声、保留代码与 dunder 且不劈断 UTF-16 代理对；宿主侧 `side-chat-failure-alert.js`、`group-tasks.js`、`bot-tasks-helpers.js`、`room-reports.js`、`scheduler-dispatch.js`、`index.js`、`tools.js`、`memory-panel.js`、`memory-store.js` 同类截断路径同步改用 `sliceSafe`
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js`
+- 撤回后失败：停用 `<!--` 注释过滤分支后运行 `node --test --test-name-pattern="W5-2: markdownPreviewText" plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js` → exit `1`（`AssertionError: actual: '<!-- internal ...'`）
+- 恢复后通过：恢复后重跑同命令 → exit `0`（`pass 1`）
+
+### W5-3 `[PASS]` 代码边界保护与不对称强调符保护
+- 输入范围：含围栏代码、引用内波浪线围栏、嵌套引用未闭合围栏 `> > ```\n[PASS]`、缩进代码、行内反引号及前文未闭合强调符 `hello *open\n*[PASS]**` 的回复文本
+- 性质：仅剥离代码与未闭合强调Span之外的独立尾部 `[PASS]`
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js`
+- 撤回后失败：移除 `!inCode[end]` 判断后运行 `node --test --test-name-pattern="W5-3: parseBotText" plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js` → exit `1`（`AssertionError: actual text: '说明：'`）；停用 `closeDressing.length > openDressing.length` 判断后同命令 → exit `1`（`AssertionError: Expected values to be strictly deep-equal`）
+- 恢复后通过：恢复后重跑同命令 → exit `0`（`pass 1`）
+
+### W5-4 `tidy-undo` 释放防回添与旧版 `retiredBefore` 冲突守卫
+- 输入范围：经两批 `tidy` 淘汰同一事实后执行真实 `undoTidy` 截断 `retired.jsonl` 的场景，以及旧版快照 `retiredBefore` 与当前 `retired.jsonl` 前缀不匹配的场景
+- 性质：截断后写入日志的 `restoredLines` 仍释放旧批次拦截；未撤销删除与新近二次删除仍保持拦截；旧版非前缀不匹配必须抛 `conflict` 且不误放现有拦截记录
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js`
+- 撤回后失败：停用 `tidy-undo` 读取 `restoredLines` 分支后运行 `node --test --test-name-pattern="W5-4: real undoTidy" plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js` → exit `1`（`AssertionError: actual: 'Ships small PRs', expected: undefined`）；将 `retiredBefore` 非前缀分支退回 `currentRetired` 后同命令 → exit `1`（`AssertionError: Missing expected rejection`）
+- 恢复后通过：恢复后重跑同命令 → exit `0`（`pass 1`）
+
+### W5-5 空白答复拒绝与原问题引用
+- 输入范围：空白/仅换行答复及正常答复
+- 性质：空白答复返回 `empty_answer` 且不关闭 `ask` 等待，正常答复附带安全引用的原问题；同步在 `worksView`、`tasksView`、`omnimux_bot_list` 与 `omnimux_bot_task_list` 区分后台作业运行态
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js`
+- 撤回后失败：移除 `!text` 守卫后运行 `node --test --test-name-pattern="W5-5: answerWork" plugins/plugins/omnimux-bots/src/host/wave5-orca.test.js` → exit `1`（`AssertionError: actual: undefined`，未返回 `empty_answer`）
+- 恢复后通过：恢复后重跑同命令 → exit `0`（`pass 1`）
+
+### W5-6 共享暂停任务分组徽标去重
+- 输入范围：同分组两个 Bot 共享一条 `pausedWork` 且 `botActivity` 均含 `pendingApprovalCount: 1` 的侧栏快照
+- 性质：分组徽标按唯一事项去重显示 `1`，不重复计数；亮/暗双主题、`1440x900` 与 `390x844` 渲染结果已在 `ui-demo/bots-orca-wave5-demo.html` 实测核查
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/wave5-ui.e2e.test.js`
+- 撤回后失败：移除 `!botMatchedItem` 守卫后运行 `node --test --test-name-pattern="W5-6: BotTree" plugins/plugins/omnimux-bots/src/client/wave5-ui.e2e.test.js` → exit `1`（`AssertionError: actual: '3'`）
+- 恢复后通过：恢复后重跑同命令 → exit `0`（`pass 1`）
+- 覆盖边界：真实 Electron 宿主视觉验收仍待桌面 Dev 同步后确认。
