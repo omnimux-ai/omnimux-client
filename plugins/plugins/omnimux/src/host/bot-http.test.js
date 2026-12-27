@@ -163,9 +163,51 @@ test('Project search excludes Host Bot ownership before the pinned 20-result cap
   assert.deepEqual(calls, [{
     query: 'marker', limit: 21,
     includeSessionIds: ['shadowed', 'tool', 'project-b', 'project-a'],
-    fields: ['prompt', 'response'], requireCwd: true,
+    fields: ['prompt', 'response'], requireCwd: true, origins: [null, 'rewind'],
   }])
   assert.deepEqual(qa.requests, [])
+})
+
+test('Project results omit Bot descendants and side sessions before ranking and returning excerpts', async () => {
+  const child = (id, parentSession, origin) => {
+    const hit = searchHit(id, 'private excerpt')
+    Object.assign(hit.header, { parentSession, origin })
+    return hit
+  }
+  const publicHits = [searchHit('project', 'current'), searchHit('replay', 'ordinary rewind')]
+  Object.assign(publicHits[1].header, { origin: 'rewind', parentSession: 'project' })
+  const hits = [
+    ...Array.from({ length: 25 }, (_, i) => child(`sub-${i}`, 'private', 'subagent')),
+    child('side', 'project', 'side'),
+    child('private-replay', 'private', 'rewind'),
+    child('nested', 'private-replay', 'rewind'),
+    child('old-fork', 'nested', undefined),
+    child('sub-replay', 'sub-0', 'rewind'),
+    child('hidden-parent', 'missing', 'rewind'),
+    child('unverified', undefined, 'rewind'),
+    child('loop-a', 'loop-b', 'rewind'),
+    child('loop-b', 'loop-a', 'rewind'),
+    searchHit('private', 'private excerpt'),
+    ...publicHits,
+  ]
+  const calls = []
+  const qa = setup({
+    ownedSessionIds: ['private'],
+    getProjectSearchServices: () => projectSearchServices(hits, {
+      stream(input) {
+        calls.push(input)
+        return streamProjectHits(hits, input)
+      },
+    }),
+  })
+  const response = await qa.search('marker')
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.body.result, {
+    items: [{ sessionId: 'project', snippet: 'current' }, { sessionId: 'replay', snippet: 'ordinary rewind' }],
+    hasMore: false,
+  })
+  assert.deepEqual(calls.map(call => call.includeSessionIds), [['project', 'replay']])
+  assert.deepEqual(calls[0].origins, [null, 'rewind'])
 })
 
 test('the sidebar pages past 720 IDs without lifting the HTTP byte threshold', async t => {

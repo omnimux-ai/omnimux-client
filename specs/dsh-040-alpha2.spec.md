@@ -78,7 +78,7 @@ The Host guard now requires Alpha.2 at `22f5e5b` instead of RC.5 at `42235f1`. A
 
 The default index streams ranked matches and accepts a session allowlist. Tests exercise a large allowlist, group ownership and ownership changes during a live stream. A smaller result window now advances by excluding already processed sessions. This replaces the old provider cursor generation test. An interrupted stream cannot publish its partial result. The work budget now includes per-event verification and searches within a session as well as calls for another ranked window.
 
-The Alpha.2 browser reads a stream. When Bots manages Projects, the owner-only route searches the default SessionSearch index for eligible sessions. It verifies each match against the current event surface through SessionQuery without enabling the retired full-text index. The provider ranks candidates. Both the number of candidates checked and the size of a result page are bounded. The browser uses the native stream when there are no Bot-owned sessions. Paging uses short-lived references scoped to the same peer, search text and archive filter. They only remember which results to omit. The 32 KiB request limit stays in place. Recompute session visibility for each page and check ownership again before returning excerpts.
+The Alpha.2 browser reads a stream. When Bots manages Projects, the owner-only route searches the default SessionSearch index for eligible sessions. It verifies each match against the current event surface through SessionQuery without enabling the retired full-text index. The provider ranks candidates. Both the number of candidates checked and the size of a result page are bounded. The managed browser always checks excerpts through the Host, even when the Bot list is empty or unavailable. A change in ownership or service phase restarts search. Without the Bots client, DSH keeps its native browser. Paging uses short-lived references scoped to the same peer, search text and archive filter. They only remember which results to omit. The 32 KiB request limit stays in place. Recompute session visibility for each page and check ownership again before returning excerpts.
 
 - `scripts/verify-docs-dsh-version.test.mjs` :: `fails when any active public document drifts to a stale DSH version`
 - `scripts/verify-docs-dsh-version.test.mjs` :: `passes against the current repository active public documentation`
@@ -214,3 +214,21 @@ Gitleaks 8.30.1 对实际 Alpha.2 会话和模型补丁均未报告误报。换�
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/index.test.js`
 - 撤回后失败：缺少目录摘要校验时，助手、任务、续部均在新目录创建，缺少依据的旧请求也成功创建。四项拒绝断言全部失败。
 - 恢复后通过：四种情况均拒绝且没有原生创建。另验证原目录重试、旧版和新版部分创建的恢复、保存期间切换目录，共 8/8。
+
+### 项目搜索中的会话来源
+
+- 输入范围：普通项目、已归档来源、回溯、私密助手、多级派生、历史分支、子代理、旁支、缺失或循环的父会话及查询期间改变的归属。
+- 依据：官方 [项目搜索入口](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/api/session-controller/src/list.ts#L170-L179) 只搜索普通会话和回溯会话。[会话头](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/core/session/src/types.ts#L114-L135) 记录回溯来源和部分历史分支的父会话。
+- 性质：排名和分页前排除助手及其派生内容。返回摘要前复核归属。保留来源可核实的普通项目回溯，不改动会话、索引或权限。
+- 属性用例：`plugins/plugins/omnimux/src/host/bot-http.test.js`
+- 相关验证：`plugins/plugins/omnimux/src/host/bot-project-search.test.js`
+- 撤回后失败：旧查询未传官方来源条件，25 个子会话占满首屏并返回摘要。排名时原会话转为助手所有，回溯摘要仍可返回。三项断言失败。
+- 恢复后通过：原始响应仅含普通项目与其回溯，归属变化时拒绝过期结果。路由和项目搜索 27 项全部通过。另用真实 JSONL 存储和 SQLite 搜索，通过 HTTP 读取返回值。首屏与下一页共 23 个普通项目和可验证的回溯会话，搜索仅私密内容含有的文字无命中。归档范围和旧版请求的返回结果符合相同约束。
+
+### 项目正文搜索与助手列表加载
+
+- 输入范围：助手列表尚未挂载、加载中、加载失败、空列表、移除后与服务恢复。
+- 性质：列表展示和正文查询分别处理，挂载状态不改变摘要检查，服务恢复后重新查询。
+- 属性用例：`plugins/plugins/omnimux/src/client/bot-workspace/index.test.js`
+- 撤回后失败：列表挂载前返回了助手摘要。只改查询入口时，空列表从错误恢复到就绪没有触发重新查询。
+- 恢复后通过：已启用助手时一律通过宿主核对正文，服务不可用时不回退，归属变化或服务恢复时重新查询。卸载助手后保留原生浏览器。侧栏、路由和项目搜索共 33 项通过。

@@ -66,25 +66,33 @@ function projectSource(source, ownership, project) {
   }
 }
 
-/** Build entry-local observable sources. The renderer binds them to its standard selector API. */
-export function workspaceBrowserSources(bots, workspaces, sessions) {
+function ownershipSource(bots) {
   let ids
+  let phase
   let owned = new Set()
-  const ownership = {
+  return {
     getSnapshot() {
-      const next = bots.getSnapshot().ownedSessionIds
-      if (next !== ids) {
+      const { ownedSessionIds: next, phase: nextPhase } = bots.getSnapshot()
+      // A recovered service must restart search even with an empty roster.
+      if (next !== ids || nextPhase !== phase) {
         const nextOwned = new Set(next)
-        if (nextOwned.size !== owned.size || [...nextOwned].some(id => !owned.has(id))) owned = nextOwned
+        if (nextPhase !== phase || nextOwned.size !== owned.size || [...nextOwned].some(id => !owned.has(id))) owned = nextOwned
         ids = next
+        phase = nextPhase
       }
       return owned
     },
     subscribe: listener => bots.subscribe(listener),
   }
+}
+
+// Only row visibility follows the Bot tree. Ownership changes must still
+// invalidate in-flight searches while the tree is missing.
+export function workspaceBrowserSources(bots, visibleBots, workspaces, sessions) {
+  const visible = ownershipSource(visibleBots)
   return {
-    workspaces: projectSource(workspaces, ownership, projectWorkspaces),
-    sessions: projectSource(sessions, ownership, projectSessions),
-    projectOwnership: ownership,
+    workspaces: projectSource(workspaces, visible, projectWorkspaces),
+    sessions: projectSource(sessions, visible, projectSessions),
+    projectOwnership: ownershipSource(bots),
   }
 }

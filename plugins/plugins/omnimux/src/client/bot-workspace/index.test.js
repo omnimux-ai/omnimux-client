@@ -259,7 +259,7 @@ test('passes native scroll and action bindings through in both sidebar widths', 
   dispose()
 })
 
-test('uses the owner route only for the managed Projects search and passes through native search with no Bots', async t => {
+test('checks Project excerpts through the owner route even before Bot ownership or the tree is available', async t => {
   const { ctx, slots, bots, renderShell, nativeStore } = fixture()
   renderShell()
   const nativeFrame = { type: 'matches', items: [{ sessionId: 'bot-old', snippet: 'marker' }] }
@@ -273,7 +273,6 @@ test('uses the owner route only for the managed Projects search and passes throu
   }, props => { browserProps = props; return null })
   const native = managedEntry(slots)
   const dispose = registerBotWorkspace(ctx)
-  t.after(dispose)
   const entry = managedEntry(slots)
   const bindings = entry.inject()
   function render() {
@@ -290,15 +289,20 @@ test('uses the owner route only for the managed Projects search and passes throu
   const searchRequest = { query: 'marker', archived: 'only', seen: ['elsewhere'], expanded: true, continuation: true }
 
   render()
-  assert.equal(browserProps.searchSessions, nativeSearch)
-  assert.deepEqual(await Array.fromAsync(browserProps.searchSessions(searchRequest, controller.signal)), [nativeFrame, complete])
+  async function checkExcerpts() {
+    assert.deepEqual(await Array.fromAsync(browserProps.searchSessions(searchRequest, controller.signal)), [
+      { type: 'matches', items }, complete,
+    ])
+  }
+  await checkExcerpts()
+  const previous = bindings.hooks.projectOwnership.getSnapshot()
+  bots.set({ ownedSessionIds: ['bot-old'] })
+  assert.notEqual(bindings.hooks.projectOwnership.getSnapshot(), previous)
   const removeTree = renderBotTree(slots)
   render()
   assert.equal(browserProps.searchResultLimit, 20)
-  assert.deepEqual(await Array.fromAsync(browserProps.searchSessions(searchRequest, controller.signal)), [
-    { type: 'matches', items }, complete,
-  ])
-  assert.equal(transport.mock.callCount(), 1)
+  await checkExcerpts()
+  assert.equal(transport.mock.callCount(), 2)
   const [path, request] = transport.mock.calls[0].arguments
   assert.equal(path, '/omnimux/bots')
   assert.equal(request.signal, controller.signal)
@@ -306,10 +310,21 @@ test('uses the owner route only for the managed Projects search and passes throu
   assert.equal(ctx.sessions.searchStream, nativeSearch)
   assert.equal(native.inject().searchSessions, nativeSearch)
 
-  bots.set({ ownedSessionIds: [] })
-  render()
-  assert.equal(browserProps.searchSessions, nativeSearch)
+  const empty = []
+  for (const phase of ['loading', 'error', 'ready']) {
+    const before = bindings.hooks.projectOwnership.getSnapshot()
+    bots.set({ phase, ownedSessionIds: empty })
+    render()
+    assert.notEqual(bindings.hooks.projectOwnership.getSnapshot(), before)
+    await checkExcerpts()
+  }
   removeTree()
+  render()
+  transport.mock.mockImplementationOnce(async () => new Response(null, { status: 503 }))
+  await assert.rejects(checkExcerpts(), /Project content search failed/)
+  await checkExcerpts()
+  dispose()
+  assert.equal(managedEntry(slots).inject().searchSessions, nativeSearch)
 })
 
 test('unknown pin and unsupported child topology leave the native browser elected', async () => {

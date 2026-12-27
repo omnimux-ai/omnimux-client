@@ -62,10 +62,9 @@ function createWorkspaceRegion(NativeWorkspaceBrowser, readProjectsTitle, readSp
   }) {
     const botTreeAvailable = useBotTreeAvailable(value => value)
     const owned = useProjectOwnership(value => value)
-    // WorkspaceBrowser restarts (and aborts) its active search when this
-    // binding changes. The observable keeps equal ownership sets stable.
-    const search = useMemo(() => owned.size === 0 ? searchSessions : createProjectSearch(),
-      [owned, searchSessions])
+    // An empty list can mean Bots is still loading. Only the Host can decide
+    // which excerpts are visible. Rebinding cancels the previous search.
+    const search = useMemo(createProjectSearch, [owned, searchSessions])
     const renderBrowserSlot = useCallback((name, owner, options) => {
       const alias = ALIAS_BY_NAME.get(name)
       if (alias === undefined) throw new Error(`omnimux: unsupported workspace browser child ${name}`)
@@ -228,7 +227,7 @@ export function registerBotWorkspace(ctx) {
       }
     },
   }
-  const sources = { ...workspaceBrowserSources(visibleOwnership, ctx.workspaces.list, ctx.sessions.list), botTreeAvailable }
+  const sources = { ...workspaceBrowserSources(omnimuxBotsClient, visibleOwnership, ctx.workspaces.list, ctx.sessions.list), botTreeAvailable }
   return slots.inject(
     WORKSPACE_SLOT,
     () => followNativeRegion(

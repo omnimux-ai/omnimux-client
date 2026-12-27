@@ -7,6 +7,7 @@ const QUERY_LIMIT = 500
 const SNIPPET_LIMIT = 240
 const QUERY_WORK_LIMIT = 1_000
 const FIELDS = ['prompt', 'response']
+const PROJECT_ORIGINS = [null, 'rewind']
 const EVENT_BY_FIELD = new Map([['prompt', 'user/message'], ['response', 'assistant/message']])
 const ARCHIVE_CHOICES = new Set(['exclude', 'include', 'only'])
 const CURSOR_LIFETIME_MS = 15 * 60 * 1000
@@ -128,7 +129,7 @@ async function collectMatches(projectIds, windowSize, continuation, deps) {
   while (remaining.size > 0) {
     charge(budget, signal)
     const frames = sessionSearch.stream({
-      query, includeSessionIds: [...remaining], requireCwd: true, fields: FIELDS,
+      query, includeSessionIds: [...remaining], origins: PROJECT_ORIGINS, requireCwd: true, fields: FIELDS,
       limit: Math.min(windowSize + 1, limit),
     }, { signal, continuation, preferContentExcerpt: true })
     let status
@@ -166,6 +167,37 @@ async function collectMatches(projectIds, windowSize, continuation, deps) {
   return { items: [], hasMore: false, available: true, complete: true }
 }
 
+// Rewinds point to archived sources. Older ordinary forks can also name a
+// parent. Resolve ownership before applying archive, directory and page filters.
+function projectVisibility(headers, ownedIds) {
+  const allowed = new Map()
+  for (const id of ownedIds) allowed.set(id, false)
+  return id => {
+    if (allowed.has(id)) return allowed.get(id)
+    const path = []
+    let current = id
+    let visible = false
+    while (!allowed.has(current)) {
+      const header = headers.get(current)
+      if (!header || !PROJECT_ORIGINS.includes(header.origin ?? null)) break
+      // Mark the path unavailable until it reaches a verified root. A cycle
+      // or a missing ancestor must never admit an excerpt.
+      allowed.set(current, false)
+      path.push(current)
+      if (header.parentSession === undefined) {
+        visible = header.origin !== 'rewind'
+        break
+      }
+      current = header.parentSession
+    }
+    if (visible || allowed.get(current)) {
+      for (const part of path) allowed.set(part, true)
+      return true
+    }
+    return false
+  }
+}
+
 /** Search current Project messages with Host ownership applied before ranking and again before returning excerpts. */
 export async function searchProjectSessions(request, { getSearchServices, readOwnedSessionIds, signal, pagination }) {
   const { query, archived, seen: explicitSeen, expanded, continuation } = parseRequest(request)
@@ -187,10 +219,12 @@ export async function searchProjectSessions(request, { getSearchServices, readOw
   if (!capabilities?.enabled) return { items: [], hasMore: false, available: false, complete: true }
   const visible = await sessionQuery.listSessions(signal)
   signal.throwIfAborted()
-  const excluded = new Set([...readOwnedSessionIds(), ...seen])
+  const headers = new Map(visible.map(({ header }) => [header.id, header]))
+  const canSearch = projectVisibility(headers, readOwnedSessionIds())
+  const excluded = new Set(seen)
   const archiveIds = new Set(workspaceRegistry?.archivedSessionIds)
   const projects = visible
-    .filter(({ header }) => header.cwd !== undefined && !excluded.has(header.id)
+    .filter(({ header }) => header.cwd !== undefined && !excluded.has(header.id) && canSearch(header.id)
       && (archived === 'include' || archiveIds.has(header.id) === (archived === 'only')))
     .map(({ header }) => header.id)
 
@@ -199,8 +233,8 @@ export async function searchProjectSessions(request, { getSearchServices, readOw
     sessionQuery, sessionSearch, query, limit: capabilities.maxLimit, signal, budget: { remaining: QUERY_WORK_LIMIT },
   })
   signal.throwIfAborted()
-  const currentOwned = new Set(readOwnedSessionIds())
-  if (result.items.some(({ sessionId }) => currentOwned.has(sessionId))) {
+  const stillVisible = projectVisibility(headers, readOwnedSessionIds())
+  if (result.items.some(({ sessionId }) => !stillVisible(sessionId))) {
     throw searchError('stale', 'Bot session ownership changed during search.')
   }
   const cursor = result.hasMore && pagination

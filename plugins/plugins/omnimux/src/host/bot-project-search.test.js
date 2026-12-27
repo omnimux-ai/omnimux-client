@@ -123,6 +123,26 @@ test('does not return a snippet from a session that became Bot-owned during sear
   }), () => owners), { code: 'stale' })
 })
 
+test('a rewind is rechecked when its archived source becomes Bot-owned during ranking', async () => {
+  const owners = []
+  const provider = services([], {
+    archivedSessionIds: ['source'],
+    async *stream({ includeSessionIds }) {
+      assert.deepEqual(includeSessionIds, ['rewind'])
+      owners.push('source')
+      yield { type: 'matches', items: [hit('rewind')] }
+      yield { type: 'done', complete: true, hasMore: false }
+    },
+  })
+  provider.sessionQuery.listSessions = async () => [
+    { header: { id: 'rewind', cwd: '/project', origin: 'rewind', parentSession: 'source' } },
+    record('source'),
+  ]
+  await assert.rejects(searchProjectSessions({ query: 'marker', archived: 'exclude' }, {
+    getSearchServices: () => provider, readOwnedSessionIds: () => owners, signal,
+  }), { code: 'stale' })
+})
+
 test('excludes group member sessions (room.sessions & room.segments) listed in ownedSessionIds from project search', async () => {
   const ids = ['bot-room-m1', 'bot-room-seg-1', 'project-visible']
   const response = await search(services(ids, {
