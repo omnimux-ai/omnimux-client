@@ -7,8 +7,9 @@ import {
   RefreshCw,
   RotateCw,
   SlidersHorizontal,
+  Sparkles,
 } from 'lucide-react';
-import { useT } from '../../../i18n';
+import { getLocale, useT } from '../../../i18n';
 import { toast } from '../../../ui';
 import type { FloatingPillAction, FloatingPillMenuItem } from '../FloatingTopPill';
 import {
@@ -31,6 +32,7 @@ import { normalizedCropToPixels, type CropRect } from '../../../../shared/imageT
 import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
 import { compositeAnnotationsToBlob, cropImageToBlob, rotateImage90Blob } from './imageCanvasProcessor.ts';
 import { runLocalDerivedImageTool, runLocalGridSplitTool } from './derivedImageNodeRunner.ts';
+import { runImageReversePromptTool } from './reversePromptNodeRunner.ts';
 import { GridSplitPicker } from './GridSplitMenu.tsx';
 import type { ImageToolsOverlayHostProps } from './ImageToolsOverlayHost';
 
@@ -79,8 +81,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   const rotatingRef = useRef(false);
   const splittingRef = useRef(false);
   const annotatingRef = useRef(false);
-
   const croppingRef = useRef(false);
+  const reversingRef = useRef(false);
 
   useEffect(() => {
     if (mode === 'lightbox' && !previewUrl) {
@@ -184,6 +186,33 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     });
   }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
 
+  const handleReversePrompt = useCallback(async () => {
+    if (!canOperateImage || !previewUrl || reversingRef.current) return;
+    if (!workspaceId) {
+      toast.error(t('imgTool.error.noWorkspace'));
+      return;
+    }
+    reversingRef.current = true;
+    try {
+      const nodeLabel = label
+        ? `${label} ${t('imgTool.reversePrompt.suffix')}`
+        : t('imgTool.reversePrompt.title');
+      await runImageReversePromptTool({
+        sourceNodeId: nodeId,
+        workspaceId,
+        imagePath: previewUrl,
+        sourceLabel: label,
+        nodeLabel,
+        runningMessage: t('imgTool.reversePrompt.running'),
+        locale: getLocale() === 'en' ? 'en' : 'zh',
+        fallbackError: t('imgTool.reversePrompt.failed'),
+        onError: (msg) => toast.error(msg || t('imgTool.reversePrompt.failed')),
+      });
+    } finally {
+      reversingRef.current = false;
+    }
+  }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
+
   const gridSplitMenuItems = useMemo<FloatingPillMenuItem[]>(() => [
     ...GRID_SPLIT_PRESETS.map((preset) => ({
       key: `grid-split-${preset.rows}x${preset.cols}`,
@@ -255,6 +284,19 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           },
         };
       }
+      if (id === 'reverse_prompt') {
+        return {
+          key: 'image-reverse-prompt',
+          label: t('imgTool.reversePrompt.title'),
+          icon: Sparkles,
+          section: 'primary',
+          title: t('imgTool.reversePrompt.title'),
+          onClick: (event) => {
+            event.stopPropagation();
+            void handleReversePrompt();
+          },
+        };
+      }
       if (id === 'replace') {
         return {
           key: 'replace-media',
@@ -270,7 +312,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       }
       return null;
     },
-    [gridSplitMenuItems, isGenerating, kind, onReplace, t],
+    [gridSplitMenuItems, handleReversePrompt, isGenerating, kind, onReplace, t],
   );
 
   const pillActions = useMemo<FloatingPillAction[]>(() => {
@@ -304,6 +346,14 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           label: t('imgTool.crop.title'),
           icon: Crop,
           onClick: () => setMode('crop'),
+        });
+      }
+      if (meta.id === 'reverse_prompt') {
+        moreItems.push({
+          key: 'image-reverse-prompt',
+          label: t('imgTool.reversePrompt.title'),
+          icon: Sparkles,
+          onClick: () => { void handleReversePrompt(); },
         });
       }
       if (meta.id === 'replace') {
@@ -380,6 +430,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     canOperateImage,
     chatAction,
     handleGridSplit,
+    handleReversePrompt,
     handleRotate,
     isGenerating,
     isOffline,
