@@ -802,6 +802,8 @@ export function planVideoExtractionSettlement(
           executionError: undefined,
           executionProgress: undefined,
           executionProgressMessage: undefined,
+          extractedRole: undefined,
+          carouselIndex: undefined,
           mediaUrl: videoResult.mediaUrl,
           previewUrl: videoResult.previewUrl,
           duration: videoResult.duration,

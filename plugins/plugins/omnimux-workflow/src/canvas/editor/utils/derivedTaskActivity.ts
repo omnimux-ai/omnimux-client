@@ -79,3 +79,28 @@ export function shouldSelfHealDerivedTaskNode(
   if (isDerivedTaskActive(typedOrigin, nodeId)) return null;
   return typedOrigin;
 }
+
+export interface DerivedTargetActiveInput {
+  workspaceId: string;
+  targetNodeId: string;
+  currentWorkspaceId?: string | null;
+  currentNodes: Array<{ id: string; data?: Record<string, unknown> }>;
+}
+
+/**
+ * 判断异步派生任务结算前，原工作区与目标下游节点是否仍有效。
+ * 任一条件不满足即 fail-closed：组件已卸载 / currentWorkspaceId === null、已切换工作区、
+ * 目标节点已被删除、或目标节点归属工作区不匹配。
+ */
+export function isDerivedTargetStillActive(input: DerivedTargetActiveInput): boolean {
+  if (!input.workspaceId || !input.targetNodeId) return false;
+  if (input.currentWorkspaceId !== undefined && input.currentWorkspaceId !== input.workspaceId) {
+    return false;
+  }
+  const target = input.currentNodes.find((node) => node.id === input.targetNodeId);
+  if (!target) return false;
+  const rawWs = target.data?.__workspaceId;
+  const targetWs = typeof rawWs === 'string' ? rawWs.trim() : '';
+  if (targetWs && targetWs !== input.workspaceId) return false;
+  return true;
+}

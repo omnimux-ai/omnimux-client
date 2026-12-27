@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { buildSync } from 'esbuild';
+import { shouldSelfHealDerivedTaskNode } from '../../canvas/editor/utils/derivedTaskActivity.ts';
 
 const buildDir = mkdtempSync(join(tmpdir(), 'video-storyboard-route-build-'));
 const bundle = join(buildDir, 'runtime.mjs');
@@ -750,4 +751,43 @@ test('videoStoryboard: missing or failed videoProcess never starts a local comma
     assert.equal(doc.rows.length, 2);
     for (const row of doc.rows) assert.deepEqual(Object.entries(row.cells).find(([id]) => id === images.id)?.[1], []);
   }
+});
+
+test('videoStoryboard: 回写已自动保存的运行中占位表时必须同步落 completed 并清空进度，避免刷新误判失败', async (t) => {
+  const h = harness(t);
+  const current = h.store.get(h.workspace.id);
+  reseed(h, [
+    ...current.nodes,
+    {
+      id: 'node_table_autosaved_sb',
+      type: 'table',
+      position: { x: 520, y: 520 },
+      data: {
+        label: '分镜中',
+        title: '分镜中',
+        materialType: 'table',
+        origin: 'video_storyboard',
+        sourceVideoNodeId: 'node_video_1',
+        status: 'generating',
+        executionStatus: 'running',
+        executionProgressMessage: '正在生成分镜表…',
+        executionError: '旧错误',
+      },
+    },
+  ], current.edges);
+
+  const res = await invoke(h, {
+    nodeId: 'node_video_1',
+    videoPath: h.dummyVideo,
+    title: '完成分镜',
+    targetNodeId: 'node_table_autosaved_sb',
+  });
+  assert.equal(res.status, 200);
+  const persisted = h.store.get(h.workspace.id).nodes.find((n) => n.id === 'node_table_autosaved_sb');
+  assert.ok(persisted);
+  assert.equal(persisted.data.status, 'ready');
+  assert.equal(persisted.data.executionStatus, 'completed');
+  assert.equal(persisted.data.executionProgressMessage, undefined);
+  assert.equal(persisted.data.executionError, undefined);
+  assert.equal(shouldSelfHealDerivedTaskNode(persisted.data, persisted.id), null);
 });

@@ -58,6 +58,11 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
     (typeof (data as any)?.workspaceId === 'string' && (data as any).workspaceId) ||
     (useCanvasStore.getState().nodes.find((n) => n.id === id)?.data as any)?.__workspaceId ||
     '';
+  const workspaceIdRef = useRef<string | null>(workspaceId || null);
+  workspaceIdRef.current = workspaceId || null;
+  useEffect(() => () => {
+    workspaceIdRef.current = null;
+  }, []);
 
   const { openStage } = useTableStore();
   const session = useTableSession(effectiveTableId, {
@@ -155,7 +160,7 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
   const handleRetryDerived = useCallback(
     (e?: React.MouseEvent) => {
       e?.stopPropagation();
-      retryDerivedTableNode(id, t, workspaceId);
+      retryDerivedTableNode(id, t, workspaceId, () => workspaceIdRef.current);
     },
     [id, t, workspaceId],
   );

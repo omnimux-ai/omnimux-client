@@ -464,6 +464,11 @@ export function createVideoDeconstructService(deps: VideoDeconstructServiceDeps)
         origin: 'video_deconstruct',
         sourceVideoNodeId: input.nodeId,
         status: 'ready',
+        executionStatus: 'completed',
+        executionError: undefined,
+        executionUpstream: undefined,
+        executionProgress: undefined,
+        executionProgressMessage: undefined,
       };
 
       let mutation: CanvasInputMutation;

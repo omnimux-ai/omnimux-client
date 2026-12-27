@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { buildSync } from 'esbuild';
+import { shouldSelfHealDerivedTaskNode } from '../../canvas/editor/utils/derivedTaskActivity.ts';
 
 const buildDir = mkdtempSync(join(tmpdir(), 'video-deconstruct-route-build-'));
 const bundle = join(buildDir, 'runtime.mjs');
@@ -757,4 +758,43 @@ test('videoDeconstruct: 不再在插件侧调用重复 video_inline_analysis_pre
   assert.deepEqual(h.toolCalls[0].references, [
     { type: 'video', pathOrUrl: 'https://cdn.example.com/videos/large-remote.mp4' },
   ]);
+});
+
+test('videoDeconstruct: 回写已自动保存的运行中占位表时必须同步落 completed 并清空进度，避免刷新误判失败', async (t) => {
+  const h = harness(t);
+  const current = h.store.get(h.workspace.id);
+  reseed(h, [
+    ...current.nodes,
+    {
+      id: 'node_table_autosaved_dc',
+      type: 'table',
+      position: { x: 520, y: 200 },
+      data: {
+        label: '拆解中',
+        title: '拆解中',
+        materialType: 'table',
+        origin: 'video_deconstruct',
+        sourceVideoNodeId: 'node_video_1',
+        status: 'generating',
+        executionStatus: 'running',
+        executionProgressMessage: '正在拆解视频内容…',
+        executionError: '旧错误',
+      },
+    },
+  ], current.edges);
+
+  const res = await h.invoke({
+    nodeId: 'node_video_1',
+    videoPath: h.dummyVideo,
+    title: '完成拆解',
+    targetNodeId: 'node_table_autosaved_dc',
+  });
+  assert.equal(res.status, 200);
+  const persisted = h.store.get(h.workspace.id).nodes.find((n) => n.id === 'node_table_autosaved_dc');
+  assert.ok(persisted);
+  assert.equal(persisted.data.status, 'ready');
+  assert.equal(persisted.data.executionStatus, 'completed');
+  assert.equal(persisted.data.executionProgressMessage, undefined);
+  assert.equal(persisted.data.executionError, undefined);
+  assert.equal(shouldSelfHealDerivedTaskNode(persisted.data, persisted.id), null);
 });

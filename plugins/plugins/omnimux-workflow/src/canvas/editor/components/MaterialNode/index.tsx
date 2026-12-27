@@ -89,6 +89,7 @@ import {
   type VideoFrameCaptureMode,
 } from '../../utils/planVideoFrameCaptureDownstream.ts';
 import {
+  isDerivedTargetStillActive,
   isDerivedTaskActive,
   registerDerivedTask,
   releaseDerivedTask,
@@ -185,6 +186,19 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     runtimeWorkspaceId ?? (typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : null);
   const resolvedWorkspaceIdRef = useRef(resolvedWorkspaceId);
   resolvedWorkspaceIdRef.current = resolvedWorkspaceId;
+  useEffect(() => () => {
+    resolvedWorkspaceIdRef.current = null;
+  }, []);
+  const isTargetActive = useCallback(
+    (wsId: string, nodeId: string) =>
+      isDerivedTargetStillActive({
+        workspaceId: wsId,
+        targetNodeId: nodeId,
+        currentWorkspaceId: resolvedWorkspaceIdRef.current,
+        currentNodes: useCanvasStore.getState().nodes as any,
+      }),
+    [],
+  );
   const resolvedCatalog = catalog ?? getCachedCatalog();
 
   const [isHovered, setIsHovered] = useState(false);
@@ -748,7 +762,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         nodeId: id,
         url: detected.url,
       });
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, targetNodeId)) return;
 
       const extracted = result.body?.data;
       const hasCarouselImages = Array.isArray(extracted?.images) && extracted.images.length > 0;
@@ -802,18 +816,18 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         ...n,
         data: { ...n.data, __workspaceId: workspaceId },
       }));
-      applyCanvasInputMutation({
+      const settled = applyCanvasInputMutation({
         ...(settlement.removeNodeIds?.length ? { removeNodeIds: settlement.removeNodeIds } : {}),
         ...(settlement.removeEdgeIds?.length ? { removeEdgeIds: settlement.removeEdgeIds } : {}),
         ...(settledAddNodes.length ? { addNodes: settledAddNodes as any } : {}),
         ...(settlement.addEdges.length ? { addEdges: settlement.addEdges } : {}),
         ...(settlement.nodePatches.length ? { nodePatches: settlement.nodePatches as any } : {}),
       });
-      if (settlement.targetNodeId !== targetNodeId) {
+      if (settled.status === 'allowed' && settlement.targetNodeId !== targetNodeId) {
         selectTargetNode(settlement.targetNodeId, setNodes);
       }
     } catch (error) {
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, targetNodeId)) return;
       const message = error instanceof Error && error.message ? error.message : t('extractVideo.toast.failed');
       const settlement = planVideoExtractionSettlement({
         targetNodeId,
@@ -826,7 +840,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     } finally {
       releaseDerivedTask(VIDEO_EXTRACTION_ORIGIN, targetNodeId);
     }
-  }, [applyCanvasInputMutation, effectiveTextContent, id, nodeWidth, setNodes, t]);
+  }, [applyCanvasInputMutation, effectiveTextContent, id, isTargetActive, nodeWidth, setNodes, t]);
 
   // 语音识别：立即在右侧新建独立字幕文本节点（running），源音频节点零侵入。
   const handleSpeechToText = useCallback(() => {
@@ -929,7 +943,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         videoPath,
         title: label || t('extractAudio.nodeLabel'),
       });
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, id)) return;
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('extractAudio.toast.failed');
         const settlement = planAudioExtractSettlement({ targetNodeId: id, error: message });
@@ -965,7 +979,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       setFailedPreviewUrl(null);
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
     } catch (err) {
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, id)) return;
       const message = err instanceof Error && err.message ? err.message : t('extractAudio.toast.failed');
       const settlement = planAudioExtractSettlement({ targetNodeId: id, error: message });
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
@@ -973,7 +987,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     } finally {
       releaseDerivedTask(AUDIO_EXTRACT_ORIGIN, id);
     }
-  }, [applyCanvasInputMutation, id, label, nodeData, t, updateNodeData]);
+  }, [applyCanvasInputMutation, id, isTargetActive, label, nodeData, t, updateNodeData]);
 
   // 视频提取音频：每次点击立即在右侧新建独立下游音频节点（running），按钮纯触发、源视频节点零侵入
   const handleExtractAudio = useCallback(async () => {
@@ -1036,7 +1050,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         videoPath,
         title: audioLabel,
       });
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, targetNodeId)) return;
 
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('extractAudio.toast.failed');
@@ -1088,7 +1102,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         nodePatches: settlement.nodePatches as any,
       });
     } catch (error) {
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, targetNodeId)) return;
       const message = error instanceof Error && error.message ? error.message : t('extractAudio.toast.failed');
       const settlement = planAudioExtractSettlement({
         targetNodeId,
@@ -1101,7 +1115,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     } finally {
       releaseDerivedTask(AUDIO_EXTRACT_ORIGIN, targetNodeId);
     }
-  }, [applyCanvasInputMutation, id, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
+  }, [applyCanvasInputMutation, id, isTargetActive, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
 
   // 视频深度视频：每次点击新建独立下游深度图视频节点（running），按钮纯触发、源视频节点零侵入
   const handleDepthVideo = useCallback(async () => {
@@ -1164,7 +1178,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         videoPath,
         title: depthLabel,
       });
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, targetNodeId)) return;
 
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('depthVideo.toast.failed');
@@ -1192,7 +1206,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       });
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
     } catch (error) {
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, targetNodeId)) return;
       const message = error instanceof Error && error.message ? error.message : t('depthVideo.toast.failed');
       const settlement = planVideoDepthSettlement({ targetNodeId, error: message });
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
@@ -1200,7 +1214,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     } finally {
       releaseDerivedTask(VIDEO_DEPTH_ORIGIN, targetNodeId);
     }
-  }, [applyCanvasInputMutation, id, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
+  }, [applyCanvasInputMutation, id, isTargetActive, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
 
   // 视频片段截图：每次点击在右侧新建独立导入图片节点（建立非执行溯源连线），源视频节点零侵入
   const handleCaptureFrame = useCallback(async (mode: VideoFrameCaptureMode) => {
@@ -1292,7 +1306,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         ...(timeSeconds !== undefined ? { timeSeconds } : {}),
         title: frameLabel,
       });
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, targetNodeId)) return;
 
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('captureFrame.toast.failed');
@@ -1325,7 +1339,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       });
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
     } catch (error) {
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, targetNodeId)) return;
       const message = error instanceof Error && error.message ? error.message : t('captureFrame.toast.failed');
       const settlement = planVideoFrameCaptureSettlement({ targetNodeId, error: message });
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
@@ -1333,7 +1347,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     } finally {
       releaseDerivedTask(VIDEO_FRAME_CAPTURE_ORIGIN, targetNodeId);
     }
-  }, [applyCanvasInputMutation, id, label, mediaUrl, nodeData.dimensions?.height, nodeData.dimensions?.width, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
+  }, [applyCanvasInputMutation, id, isTargetActive, label, mediaUrl, nodeData.dimensions?.height, nodeData.dimensions?.width, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
 
   const handleAddToConversation = useCallback(() => {
     const payload = buildConversationPayloadFromMaterialNodeData(
@@ -1912,7 +1926,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         videoPath,
         title,
       });
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, id)) return;
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('depthVideo.toast.failed');
         const settlement = planVideoDepthSettlement({ targetNodeId: id, error: message });
@@ -1939,7 +1953,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       setFailedPreviewUrl(null);
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
     } catch (error) {
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, id)) return;
       const message = error instanceof Error && error.message ? error.message : t('depthVideo.toast.failed');
       const settlement = planVideoDepthSettlement({ targetNodeId: id, error: message });
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
@@ -1947,7 +1961,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     } finally {
       releaseDerivedTask(VIDEO_DEPTH_ORIGIN, id);
     }
-  }, [applyCanvasInputMutation, id, label, nodeData, t, updateNodeData]);
+  }, [applyCanvasInputMutation, id, isTargetActive, label, nodeData, t, updateNodeData]);
 
   // 片段截图节点失败重试：就地重新截取原模式/时间点，不落普通生图
   const handleRetryFrameCapture = useCallback(async () => {
@@ -2010,7 +2024,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         ...(timeSeconds !== undefined ? { timeSeconds } : {}),
         title,
       });
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, id)) return;
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('captureFrame.toast.failed');
         const settlement = planVideoFrameCaptureSettlement({ targetNodeId: id, error: message });
@@ -2042,7 +2056,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       setFailedPreviewUrl(null);
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
     } catch (error) {
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, id)) return;
       const message = error instanceof Error && error.message ? error.message : t('captureFrame.toast.failed');
       const settlement = planVideoFrameCaptureSettlement({ targetNodeId: id, error: message });
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
@@ -2050,7 +2064,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     } finally {
       releaseDerivedTask(VIDEO_FRAME_CAPTURE_ORIGIN, id);
     }
-  }, [applyCanvasInputMutation, id, label, nodeData.captureMode, nodeData.captureTimeSeconds, nodeData.sourceVideoNodeId, nodeData.sourceVideoPath, t, updateNodeData]);
+  }, [applyCanvasInputMutation, id, isTargetActive, label, nodeData.captureMode, nodeData.captureTimeSeconds, nodeData.sourceVideoNodeId, nodeData.sourceVideoPath, t, updateNodeData]);
 
   // 页面重载/宿主重启后，统一将失联的派生任务节点收敛为可重试错误态
   useEffect(() => {
@@ -2132,7 +2146,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         nodeId: effectiveTextNodeId || id,
         url: detected.url,
       });
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, id)) return;
 
       const extracted = result.body?.data;
       const hasCarouselImages = Array.isArray(extracted?.images) && extracted.images.length > 0;
@@ -2186,18 +2200,18 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         ...n,
         data: { ...n.data, __workspaceId: workspaceId },
       }));
-      applyCanvasInputMutation({
+      const settled = applyCanvasInputMutation({
         ...(settlement.removeNodeIds?.length ? { removeNodeIds: settlement.removeNodeIds } : {}),
         ...(settlement.removeEdgeIds?.length ? { removeEdgeIds: settlement.removeEdgeIds } : {}),
         ...(settledAddNodes.length ? { addNodes: settledAddNodes as any } : {}),
         ...(settlement.addEdges.length ? { addEdges: settlement.addEdges } : {}),
         ...(settlement.nodePatches.length ? { nodePatches: settlement.nodePatches as any } : {}),
       });
-      if (settlement.targetNodeId !== id) {
+      if (settled.status === 'allowed' && settlement.targetNodeId !== id) {
         selectTargetNode(settlement.targetNodeId, setNodes);
       }
     } catch (error) {
-      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
+      if (!isTargetActive(workspaceId, id)) return;
       const message = error instanceof Error && error.message ? error.message : t('extractVideo.toast.failed');
       const settlement = planVideoExtractionSettlement({
         targetNodeId: id,
@@ -2210,7 +2224,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     } finally {
       releaseDerivedTask(VIDEO_EXTRACTION_ORIGIN, id);
     }
-  }, [applyCanvasInputMutation, id, label, nodeData, setNodes, t]);
+  }, [applyCanvasInputMutation, id, isTargetActive, label, nodeData, setNodes, t]);
 
   const offlineRecovery = useMemo(() => {
     if (!effectiveOffline) return undefined;

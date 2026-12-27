@@ -58,7 +58,7 @@ test('MaterialNode 提取素材先建下游占位卡并隔离执行，源文本�
   assert.match(fnSrc, /registerDerivedTask\(VIDEO_EXTRACTION_ORIGIN,\s*targetNodeId\)/);
   assert.match(fnSrc, /releaseDerivedTask\(VIDEO_EXTRACTION_ORIGIN,\s*targetNodeId\)/);
   assert.doesNotMatch(fnSrc, /updateNodeData\(/);
-  assert.match(fnSrc, /resolvedWorkspaceIdRef\.current !== workspaceId/);
+  assert.match(fnSrc, /!isTargetActive\(workspaceId,\s*targetNodeId\)/);
   assert.match(fnSrc, /images:\s*extracted\.images/);
   assert.match(fnSrc, /audio:\s*extracted\.audio/);
 });

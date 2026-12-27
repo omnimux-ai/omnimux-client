@@ -593,6 +593,11 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
         origin: 'video_storyboard',
         sourceVideoNodeId: input.nodeId,
         status: 'ready',
+        executionStatus: 'completed',
+        executionError: undefined,
+        executionUpstream: undefined,
+        executionProgress: undefined,
+        executionProgressMessage: undefined,
       };
 
       let mutation: CanvasInputMutation;

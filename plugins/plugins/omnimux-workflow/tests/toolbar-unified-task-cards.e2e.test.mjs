@@ -131,3 +131,14 @@ test('E2E: 中英双语字典包含全部新增 running 与 interrupted 文案�
     assert.match(enDict, new RegExp(`'${key}':`), `en dict missing ${key}`);
   }
 });
+
+test('E2E: MaterialNode / TableNode 卸载清理工作区 ref，全部异步结算均经 fail-closed 目标有效性守卫', () => {
+  assert.match(materialNodeSrc, /resolvedWorkspaceIdRef\.current = null;/);
+  assert.match(materialNodeSrc, /isDerivedTargetStillActive\(/);
+  assert.match(materialNodeSrc, /settled\.status === 'allowed' && settlement\.targetNodeId !== targetNodeId/);
+  assert.match(materialNodeSrc, /settled\.status === 'allowed' && settlement\.targetNodeId !== id/);
+  assert.doesNotMatch(materialNodeSrc, /if \(resolvedWorkspaceIdRef\.current !== workspaceId\) return;/);
+  assert.match(tableNodeSrc, /workspaceIdRef\.current = null;/);
+  assert.match(tableNodeSrc, /retryDerivedTableNode\(id, t, workspaceId, \(\) => workspaceIdRef\.current\)/);
+  assert.match(operationsSrc, /isDerivedTargetStillActive\(/);
+});

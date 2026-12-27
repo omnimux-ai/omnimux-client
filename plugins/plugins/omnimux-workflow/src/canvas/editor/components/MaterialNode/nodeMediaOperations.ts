@@ -15,6 +15,7 @@ import { useCanvasStore } from '../../../store/canvasStore';
 import { tableDocumentCache } from '../../../store/tableDocumentCache.ts';
 import { deconstructVideo, storyboardVideo, transcribeAudio } from '../../../bridge/apiClient.ts';
 import {
+  isDerivedTargetStillActive,
   isDerivedTaskActive,
   registerDerivedTask,
   releaseDerivedTask,
@@ -104,15 +105,12 @@ function asTrimmedString(value: unknown): string | undefined {
 }
 
 function isWorkspaceStillActive(workspaceId: string, targetNodeId: string, getCurrentWorkspaceId?: () => string | null): boolean {
-  if (getCurrentWorkspaceId) {
-    const liveWs = getCurrentWorkspaceId();
-    if (liveWs !== null && liveWs !== workspaceId) return false;
-  }
-  const target = useCanvasStore.getState().nodes.find((n: any) => n.id === targetNodeId);
-  if (!target) return false;
-  const targetWs = asTrimmedString((target.data as Record<string, unknown> | undefined)?.__workspaceId);
-  if (targetWs && targetWs !== workspaceId) return false;
-  return true;
+  return isDerivedTargetStillActive({
+    workspaceId,
+    targetNodeId,
+    currentWorkspaceId: getCurrentWorkspaceId ? getCurrentWorkspaceId() : undefined,
+    currentNodes: useCanvasStore.getState().nodes as any,
+  });
 }
 
 function attachWorkspaceToNodes(items: any[] | undefined, workspaceId: string): any[] {
@@ -568,6 +566,7 @@ export function retryDerivedTableNode(
   nodeId: string,
   t: (key: string) => string,
   fallbackWorkspaceId?: string | null,
+  getCurrentWorkspaceId?: () => string | null,
 ): void {
   const store = useCanvasStore.getState();
   const node = store.nodes.find((n: any) => n.id === nodeId);
@@ -599,5 +598,6 @@ export function retryDerivedTableNode(
     label: sourceLabel,
     t,
     setNodes: store.setNodes,
+    getCurrentWorkspaceId,
   });
 }

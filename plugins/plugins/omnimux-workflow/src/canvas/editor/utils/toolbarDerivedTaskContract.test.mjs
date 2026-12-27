@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   DERIVED_TASK_ORIGINS,
   clearDerivedTaskActivity,
+  isDerivedTargetStillActive,
   isDerivedTaskActive,
   registerDerivedTask,
   releaseDerivedTask,
@@ -204,4 +205,37 @@ test('全部 7 个下游规划器连续调用两次均新建独立非重叠节�
     assert.notEqual(second.addNodes[0].position.y, first.addNodes[0].position.y);
     assert.equal(JSON.stringify(source), sourceSnapshot, `${item.name} must leave source node untouched`);
   }
+});
+
+test('isDerivedTargetStillActive: 卸载、切工作区、删占位卡或归属不匹配均 fail-closed', () => {
+  const nodes = [
+    { id: 'target_1', data: { __workspaceId: 'ws_a' } },
+    { id: 'target_no_ws', data: {} },
+  ];
+  assert.equal(
+    isDerivedTargetStillActive({ workspaceId: 'ws_a', targetNodeId: 'target_1', currentWorkspaceId: 'ws_a', currentNodes: nodes }),
+    true,
+  );
+  assert.equal(
+    isDerivedTargetStillActive({ workspaceId: 'ws_a', targetNodeId: 'target_no_ws', currentWorkspaceId: 'ws_a', currentNodes: nodes }),
+    true,
+  );
+  assert.equal(
+    isDerivedTargetStillActive({ workspaceId: 'ws_a', targetNodeId: 'target_1', currentWorkspaceId: null, currentNodes: nodes }),
+    false,
+    '组件卸载或 live workspace 为 null 时必须 fail-closed',
+  );
+  assert.equal(
+    isDerivedTargetStillActive({ workspaceId: 'ws_a', targetNodeId: 'target_1', currentWorkspaceId: 'ws_b', currentNodes: nodes }),
+    false,
+  );
+  assert.equal(
+    isDerivedTargetStillActive({ workspaceId: 'ws_a', targetNodeId: 'deleted_placeholder', currentWorkspaceId: 'ws_a', currentNodes: nodes }),
+    false,
+    '占位卡被删除后结算不得复活节点',
+  );
+  assert.equal(
+    isDerivedTargetStillActive({ workspaceId: 'ws_b', targetNodeId: 'target_1', currentWorkspaceId: 'ws_b', currentNodes: nodes }),
+    false,
+  );
 });

@@ -136,6 +136,24 @@
 - `plugins/plugins/omnimux-workflow/tests/video-toolbar-isolated-nodes.e2e.test.mjs` :: `E2E A3/A5: 已有下游节点复用且执行中重复点击只防抖`
   - 改为覆盖工具栏重复点击新建第二个独立表节点，以及显式传 `existingNodeId` 重试时复用并防抖。
 
+## 回归验证
+
+### 派生表格后端落盘运行态残留
+
+- 输入范围：工作区已自动保存 `status: 'generating'`、`executionStatus: 'running'`、带 `executionProgressMessage` 与旧 `executionError` 的视频内容拆解或分镜表占位节点，后端完成写回。
+- 性质：写回后持久化节点必须同步变为 `status: 'ready'`、`executionStatus: 'completed'`，清空进度与错误字段，且 `shouldSelfHealDerivedTaskNode` 返回 `null`（刷新后不会误判为中断失败）。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/routes/videoDeconstructRoutes.test.mjs`
+- 撤回后失败：撤回 `videoDeconstruct/service.ts` 中的 `executionStatus: 'completed'` 与字段清空后运行 `node --import ./test-setup.mjs --test src/workflow/routes/videoDeconstructRoutes.test.mjs`，退出码为 1，业务断言报错 `actual: 'running', expected: 'completed'`。
+- 恢复后通过：恢复修复后同命令与 `videoStoryboardRoutes.test.mjs` 对应回归用例全部通过，退出码为 0。
+
+### 卸载、切换工作区及删占位卡后的结算守卫
+
+- 输入范围：异步派生任务返回时，`currentWorkspaceId` 为匹配工作区、`null`（组件已卸载）或其他工作区 ID，或目标节点已从 `currentNodes` 删除、或 `__workspaceId` 不匹配。
+- 性质：仅当原工作区匹配、目标节点仍存在且归属工作区一致时允许结算、提示与选中；其余场景一律返回 `false`（fail-closed）。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/utils/toolbarDerivedTaskContract.test.mjs`
+- 撤回后失败：将 `isDerivedTargetStillActive` 改回 `liveWs !== null` 放行后运行 `node --import ./test-setup.mjs --test src/canvas/editor/utils/toolbarDerivedTaskContract.test.mjs`，退出码为 1，断言报错 `组件卸载或 live workspace 为 null 时必须 fail-closed`（`true !== false`）。
+- 恢复后通过：恢复修复后同命令全部通过（连同路由回归共 29 条用例，退出码为 0）。
+
 ## 回归验证记录
 
 1. 构建与类型检查：`corepack pnpm --dir plugins run build:all` 全量构建 15 个插件通过（耗时约 4.10s）；`omnimux-workflow` `npm run typecheck` 通过（0 错误）。
@@ -148,3 +166,6 @@
    - 音频提取失败卡重试按钮缺失：`toolbar-unified-task-cards.e2e.test.mjs` 与 `remove-audio-retry.e2e.test.mjs` 验证仅普通生成音频隐藏 `onRetry`，`audio_extract` 派生失败卡保留重试入口。
    - 7 类工具栏派生纯触发与统一自愈：`toolbarDerivedTaskContract.test.mjs` 与 `toolbar-unified-task-cards.e2e.test.mjs` 验证全部 7 个工具连续点击均新建独立非重叠节点、源节点零写入、按钮无禁用/进行中文案、刷新失联可收敛至错误态且具备工作区切换守卫。
 5. 真实浏览器演示核查：使用隔离浏览器任务空间核查高保真交互演示，覆盖暗色 1280px（文本提取素材连续点击新建 #3/#4 且按钮保持可用）、视频多工具并行与模拟刷新自愈（3 张派生卡全部收敛并显示重试按钮）、亮色 1280px（带参数工具先建待配置卡再提交执行）以及真实 390px 窄屏（单列布局，无横向溢出，`scrollWidth === innerWidth === 390`），四张截图已逐张人工检查且任务空间已关闭。
+6. 独立代码评审修复闭环：
+   - 后端表格落盘自愈竞态：`videoDeconstruct/service.ts` 与 `videoStoryboard/service.ts` 写回时显式写入 `executionStatus: 'completed'` 并清空 `executionError` / `executionUpstream` / `executionProgress` / `executionProgressMessage`，由两份路由测试新增自动保存占位表回归用例锁定。
+   - 跨工作区卸载与删占位卡守卫：新增共享 `isDerivedTargetStillActive`（`null`/切工作区/节点已删/工作区不匹配均 fail-closed），`MaterialNode` 与 `TableNode` 卸载清理工作区 ref 并在轮播结算选中前检查 `settled.status === 'allowed'`；`planVideoExtractionSettlement` 单视频收敛时清空遗留的 `extractedRole` / `carouselIndex`。由 `toolbarDerivedTaskContract.test.mjs` 与 `toolbar-unified-task-cards.e2e.test.mjs` 新增回归断言锁定。
