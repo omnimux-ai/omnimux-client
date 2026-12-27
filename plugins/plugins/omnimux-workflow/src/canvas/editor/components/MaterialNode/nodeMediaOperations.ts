@@ -1,9 +1,11 @@
 /**
  * nodeMediaOperations — 多模态下游派生操作执行中枢（语音转写、视频内容拆解、视频分镜表生成）
  *
- * 视频工具栏的「内容拆解 / 分镜表」遵循统一规则：凡需要生成新节点的操作，
- * 点击后立即预建下游表格节点（running + generating），任务在新节点中执行并收敛；
- * 源视频节点绝不写入 running / error，保持原样，可继续并发发起其它工具栏操作。
+ * 统一工具栏派生规范：
+ * - 工具栏点击后立即在源节点右侧新建独立下游节点（running + generating + out->in 连线 + 任务进度文案）；
+ * - 源节点全程不写入 running / error，保持原样且按钮不被禁用；
+ * - 失败或中断后从下游卡片内重试，就地重跑目标节点（传入 existingNodeId），绝不重复建卡；
+ * - 结算前核对目标节点与当前工作区，避免切换工作区时串写。
  */
 
 import type { MaterialNodeData } from '../../../types/materialNode';
@@ -12,7 +14,17 @@ import { toast } from '../../../ui';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { tableDocumentCache } from '../../../store/tableDocumentCache.ts';
 import { deconstructVideo, storyboardVideo, transcribeAudio } from '../../../bridge/apiClient.ts';
-import { planSpeechToTextDownstream } from '../../utils/planSpeechToTextDownstream.ts';
+import {
+  isDerivedTargetStillActive,
+  isDerivedTaskActive,
+  registerDerivedTask,
+  releaseDerivedTask,
+} from '../../utils/derivedTaskActivity.ts';
+import {
+  planSpeechToTextProvisioning,
+  planSpeechToTextSettlement,
+  STT_NODE_ORIGIN,
+} from '../../utils/planSpeechToTextDownstream.ts';
 import {
   planVideoDeconstructProvisioning,
   planVideoDeconstructSettlement,
@@ -66,12 +78,6 @@ function getApiErrorMessage(body: ApiMessageBody | undefined, fallback: string):
   return fallback;
 }
 
-/**
- * 上游归因取值：只有响应体真带非空 code 时才算数。
- *
- * 与 errorMessage 分开传递——错误文案的二次翻译层会整段丢弃传入串，
- * 归因拼进同一个字符串会被吞掉。
- */
 function getApiUpstream(body: ApiMessageBody | undefined): ApiUpstream | undefined {
   const raw = body?.upstream;
   if (!raw || typeof raw.code !== 'string') return undefined;
@@ -80,7 +86,6 @@ function getApiUpstream(body: ApiMessageBody | undefined): ApiUpstream | undefin
   return { code, detail: typeof raw.detail === 'string' ? raw.detail.trim() : '' };
 }
 
-/** 归因对象 → 表格节点 executionUpstream 字符串（code + 技术原文）。 */
 function upstreamText(upstream: ApiUpstream | undefined): string | undefined {
   if (!upstream) return undefined;
   return upstream.detail ? `${upstream.code}: ${upstream.detail}` : upstream.code;
@@ -90,6 +95,37 @@ function refreshTableCache(workspaceId: string, tableId?: string): void {
   if (!tableId) return;
   tableDocumentCache.ensure(workspaceId, tableId, { forceReload: true }).catch((err: unknown) => {
     console.warn('[MaterialNode] failed to force reload tableDocumentCache:', err);
+  });
+}
+
+function asTrimmedString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function isWorkspaceStillActive(workspaceId: string, targetNodeId: string, getCurrentWorkspaceId?: () => string | null): boolean {
+  return isDerivedTargetStillActive({
+    workspaceId,
+    targetNodeId,
+    currentWorkspaceId: getCurrentWorkspaceId ? getCurrentWorkspaceId() : undefined,
+    currentNodes: useCanvasStore.getState().nodes as any,
+  });
+}
+
+function attachWorkspaceToNodes(items: any[] | undefined, workspaceId: string): any[] {
+  if (!items?.length) return [];
+  return items.map((item) => {
+    if (item.nodeId) {
+      return item;
+    }
+    return {
+      ...item,
+      data: {
+        ...item.data,
+        __workspaceId: workspaceId,
+      },
+    };
   });
 }
 
@@ -108,191 +144,7 @@ function getVideoStoryboardPath(query: MediaPathQuery): string | null {
   return resolveVideoStoryboardPath(query, { baseUrl });
 }
 
-/* -------------------------------------------------------------------------- */
-/* 语音转写（音频节点 → 下游 SRT 字幕节点）                                      */
-/* -------------------------------------------------------------------------- */
-
-function applySpeechToTextPlan(
-  audioNodeId: string,
-  nodeWidth: number,
-  srtText: string,
-  label: string,
-  applyCanvasInputMutation: (mutation: any) => any,
-  setNodes: SetNodes,
-): boolean {
-  const store = useCanvasStore.getState();
-  const audioNode = store.nodes.find((n: any) => n.id === audioNodeId);
-  let audioPosition = { x: 0, y: 0 };
-  if (audioNode && audioNode.position) {
-    audioPosition = audioNode.position;
-  }
-
-  const plan = planSpeechToTextDownstream({
-    audioNodeId,
-    audioPosition,
-    audioNodeWidth: nodeWidth,
-    srtText,
-    label,
-    currentNodes: store.nodes,
-    currentEdges: store.edges,
-  });
-  if (!plan) return false;
-
-  applyCanvasInputMutation({
-    addNodes: plan.addNodes,
-    addEdges: plan.addEdges,
-    nodePatches: plan.nodePatches,
-  });
-  selectTargetNode(plan.targetNodeId, setNodes);
-  return true;
-}
-
-export interface SpeechToTextParams {
-  workspaceId: string;
-  id: string;
-  nodeData: MaterialNodeData;
-  mediaUrl?: string;
-  previewUrl?: string;
-  nodeWidth: number;
-  t: (key: string) => string;
-  updateNodeData: (updates: Partial<MaterialNodeData>) => void;
-  applyCanvasInputMutation: (mutation: any) => any;
-  setNodes: SetNodes;
-}
-
-async function runSpeechToText(
-  workspaceId: string,
-  id: string,
-  audioPath: string,
-  nodeWidth: number,
-  t: (key: string) => string,
-  applyCanvasInputMutation: (mutation: any) => any,
-  setNodes: SetNodes,
-): Promise<{ ok: boolean; message?: string }> {
-  const result = await transcribeAudio(workspaceId, {
-    nodeId: id,
-    audioPath,
-    // 不指定模型：缺省由请求 schema 决定（中枢当前唯一上架的转写模型）。
-    responseFormat: 'srt',
-  });
-  const text = result.body?.text;
-  if (!result.ok || !text || !text.trim()) {
-    return { ok: false, message: getApiErrorMessage(result.body, t('stt.toast.failed')) };
-  }
-
-  const applied = applySpeechToTextPlan(id, nodeWidth, text, t('stt.nodeLabel'), applyCanvasInputMutation, setNodes);
-  if (!applied) {
-    return { ok: false, message: t('stt.toast.failed') };
-  }
-  return { ok: true };
-}
-
-export async function executeSpeechToText(params: SpeechToTextParams): Promise<void> {
-  const { workspaceId, id, nodeData, mediaUrl, previewUrl, nodeWidth, t, updateNodeData, applyCanvasInputMutation, setNodes } = params;
-  if (!workspaceId) {
-    toast.error(t('stt.noWorkspace'));
-    return;
-  }
-  const audioPath = getAudioPath({
-    realPath: nodeData.realPath,
-    relativePath: nodeData.relativePath,
-    mediaUrl,
-    previewUrl,
-    workspaceId,
-  });
-  if (!audioPath) {
-    toast.error(t('stt.noAudio'));
-    return;
-  }
-
-  updateNodeData({ executionStatus: 'running', executionError: undefined, sttActive: true });
-  try {
-    const outcome = await runSpeechToText(workspaceId, id, audioPath, nodeWidth, t, applyCanvasInputMutation, setNodes);
-    if (!outcome.ok) {
-      updateNodeData({ executionStatus: 'error', executionError: outcome.message });
-      toast.error(outcome.message || t('stt.toast.failed'));
-      return;
-    }
-    updateNodeData({ executionStatus: 'completed', executionError: undefined, sttActive: undefined });
-    toast.success(t('stt.toast.success'));
-  } catch (error) {
-    const message = resolveErrorMessage(error, t('stt.toast.failed'));
-    updateNodeData({ executionStatus: 'error', executionError: message });
-    toast.error(message);
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/* 视频工具栏派生表格（内容拆解 / 分镜表）：先建下游节点、隔离执行                  */
-/* -------------------------------------------------------------------------- */
-
-export type DerivedTableKind = 'deconstruct' | 'storyboard';
-
-interface DerivedTableKindConfig {
-  origin: string;
-  noWorkspaceKey: string;
-  noVideoKey: string;
-  nodeLabelKey: string;
-  failToastKey: string;
-  successToastKey: string;
-  titleSuffix: string;
-}
-
-const DERIVED_TABLE_KIND_CONFIG: Record<DerivedTableKind, DerivedTableKindConfig> = {
-  deconstruct: {
-    origin: VIDEO_DECONSTRUCT_ORIGIN,
-    noWorkspaceKey: 'deconstructVideo.noWorkspace',
-    noVideoKey: 'deconstructVideo.noVideo',
-    nodeLabelKey: 'deconstructVideo.nodeLabel',
-    failToastKey: 'deconstructVideo.toast.failed',
-    successToastKey: 'deconstructVideo.toast.success',
-    titleSuffix: '内容拆解表',
-  },
-  storyboard: {
-    origin: VIDEO_STORYBOARD_ORIGIN,
-    noWorkspaceKey: 'storyboardVideo.noWorkspace',
-    noVideoKey: 'storyboardVideo.noVideo',
-    nodeLabelKey: 'storyboardVideo.nodeLabel',
-    failToastKey: 'storyboardVideo.toast.failed',
-    successToastKey: 'storyboardVideo.toast.success',
-    titleSuffix: '分镜表',
-  },
-};
-
-export interface DeriveVideoTableParams {
-  kind: DerivedTableKind;
-  workspaceId: string;
-  /** 源视频节点 id（任务归属 + 后端请求的 nodeId）。 */
-  sourceVideoNodeId: string;
-  /** 源视频节点标题；用于派生节点默认标题，缺省走 i18n 文案。 */
-  label?: string;
-  /** 组件侧解析后的媒体地址（可选覆盖节点 data 内的字段）。 */
-  mediaUrl?: string;
-  previewUrl?: string;
-  nodeWidth?: number;
-  t: (key: string) => string;
-  setNodes: SetNodes;
-}
-
-interface DerivedTableOutputData {
-  tableId: string;
-  tablePath: string;
-  title: string;
-  rowCount: number;
-  columnCount: number;
-  previewRows: string[];
-}
-
-function asTrimmedString(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed ? trimmed : undefined;
-}
-
-/**
- * 媒体素材节点可能只把地址存在 mediaAssets（生视频/生图节点的产物），
- * 表格节点重试路径没有组件侧解析后的 URL 可传，需从节点数据兜底取第一个可用地址。
- */
+/** 媒体素材节点可能只把地址存在 mediaAssets，重试路径从这里兜底取第一个可用地址。 */
 function firstMediaAssetUrl(data: Record<string, unknown>): string | undefined {
   const assets = data.mediaAssets;
   if (!Array.isArray(assets)) return undefined;
@@ -302,6 +154,214 @@ function firstMediaAssetUrl(data: Record<string, unknown>): string | undefined {
     if (url) return url;
   }
   return undefined;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 语音转写（音频节点 → 立即新建独立下游 SRT 字幕节点）                          */
+/* -------------------------------------------------------------------------- */
+
+export interface SpeechToTextParams {
+  workspaceId: string;
+  id: string;
+  nodeData: MaterialNodeData;
+  mediaUrl?: string;
+  previewUrl?: string;
+  nodeWidth: number;
+  t: (key: string) => string;
+  applyCanvasInputMutation: (mutation: any, options?: { undoStep?: boolean }) => any;
+  setNodes: SetNodes;
+  retryTargetNodeId?: string;
+  getCurrentWorkspaceId?: () => string | null;
+}
+
+export async function executeSpeechToText(params: SpeechToTextParams): Promise<void> {
+  const { workspaceId, id, nodeData, mediaUrl, previewUrl, nodeWidth, t, applyCanvasInputMutation, setNodes } = params;
+  if (!workspaceId) {
+    toast.error(t('stt.noWorkspace'));
+    return;
+  }
+  const sourceAssetUrl = firstMediaAssetUrl(nodeData as unknown as Record<string, unknown>);
+  const audioPath = getAudioPath({
+    realPath: asTrimmedString(nodeData.realPath),
+    relativePath: asTrimmedString(nodeData.relativePath),
+    mediaUrl: mediaUrl ?? asTrimmedString(nodeData.mediaUrl) ?? sourceAssetUrl,
+    previewUrl: previewUrl ?? asTrimmedString(nodeData.previewUrl) ?? sourceAssetUrl,
+    workspaceId,
+  }) || (params.retryTargetNodeId
+    ? asTrimmedString((useCanvasStore.getState().nodes.find((n: any) => n.id === params.retryTargetNodeId)?.data as Record<string, unknown> | undefined)?.sourceAudioPath) ?? null
+    : null);
+  if (!audioPath) {
+    toast.error(t('stt.noAudio'));
+    return;
+  }
+
+  const store = useCanvasStore.getState();
+  const audioNode = store.nodes.find((n: any) => n.id === id);
+  const audioPosition =
+    audioNode?.position && typeof audioNode.position.x === 'number' && typeof audioNode.position.y === 'number'
+      ? { x: audioNode.position.x, y: audioNode.position.y }
+      : { x: 0, y: 0 };
+
+  const provision = planSpeechToTextProvisioning({
+    audioNodeId: id,
+    audioPosition,
+    audioNodeWidth: nodeWidth,
+    parentGroupId: audioNode?.parentId,
+    sourceAudioPath: audioPath,
+    label: t('stt.nodeLabel'),
+    runningMessage: t('stt.running'),
+    ...(params.retryTargetNodeId ? { existingNodeId: params.retryTargetNodeId } : {}),
+    currentNodes: store.nodes as any,
+    currentEdges: store.edges as any,
+    isNodeActive: (nodeId) => isDerivedTaskActive(STT_NODE_ORIGIN, nodeId),
+  });
+
+  if (provision.mode === 'noop') return;
+
+  const targetNodeId = provision.targetNodeId;
+  registerDerivedTask(STT_NODE_ORIGIN, targetNodeId);
+  try {
+    applyCanvasInputMutation(
+      {
+        addNodes: attachWorkspaceToNodes(provision.addNodes, workspaceId),
+        addEdges: provision.addEdges,
+        nodePatches: provision.nodePatches,
+      },
+      { undoStep: provision.mode === 'create' },
+    );
+    selectTargetNode(targetNodeId, setNodes);
+
+    const result = await transcribeAudio(workspaceId, {
+      nodeId: id,
+      audioPath,
+      responseFormat: 'srt',
+    });
+    if (!isWorkspaceStillActive(workspaceId, targetNodeId, params.getCurrentWorkspaceId)) return;
+
+    const text = result.body?.text;
+    if (!result.ok || !text || !text.trim()) {
+      const message = getApiErrorMessage(result.body, t('stt.toast.failed'));
+      const settlement = planSpeechToTextSettlement({ targetNodeId, error: message });
+      useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
+      toast.error(message);
+      return;
+    }
+
+    const settlement = planSpeechToTextSettlement({
+      targetNodeId,
+      srtText: text,
+      label: t('stt.nodeLabel'),
+    });
+    useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
+  } catch (error) {
+    if (!isWorkspaceStillActive(workspaceId, targetNodeId, params.getCurrentWorkspaceId)) return;
+    const message = resolveErrorMessage(error, t('stt.toast.failed'));
+    const settlement = planSpeechToTextSettlement({ targetNodeId, error: message });
+    useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
+    toast.error(message);
+  } finally {
+    releaseDerivedTask(STT_NODE_ORIGIN, targetNodeId);
+  }
+}
+
+export function retrySpeechToTextNode(
+  nodeId: string,
+  t: (key: string) => string,
+  fallbackWorkspaceId?: string | null,
+  getCurrentWorkspaceId?: () => string | null,
+): void {
+  const store = useCanvasStore.getState();
+  const node = store.nodes.find((n: any) => n.id === nodeId);
+  if (!node) return;
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  const sourceAudioNodeId = asTrimmedString(data.sourceAudioNodeId) ?? nodeId;
+  const workspaceId =
+    asTrimmedString(fallbackWorkspaceId) ??
+    asTrimmedString(data.__workspaceId) ??
+    asTrimmedString(data.workspaceId);
+  if (!workspaceId) {
+    toast.error(t('stt.noWorkspace'));
+    return;
+  }
+  const sourceNode = store.nodes.find((n: any) => n.id === sourceAudioNodeId);
+  const sourceData = (sourceNode?.data ?? {}) as MaterialNodeData;
+  const rawWidth = typeof sourceData.nodeWidth === 'number' ? sourceData.nodeWidth : 350;
+
+  void executeSpeechToText({
+    workspaceId,
+    id: sourceAudioNodeId,
+    nodeData: sourceData,
+    nodeWidth: rawWidth > 0 ? rawWidth : 350,
+    t,
+    applyCanvasInputMutation: store.applyCanvasInputMutation,
+    setNodes: store.setNodes,
+    retryTargetNodeId: nodeId,
+    getCurrentWorkspaceId,
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* 视频工具栏派生表格（内容拆解 / 分镜表）：每次新建下游节点、隔离执行              */
+/* -------------------------------------------------------------------------- */
+
+export type DerivedTableKind = 'deconstruct' | 'storyboard';
+
+interface DerivedTableKindConfig {
+  origin: 'video_deconstruct' | 'video_storyboard';
+  noWorkspaceKey: string;
+  noVideoKey: string;
+  nodeLabelKey: string;
+  runningKey: string;
+  failToastKey: string;
+  titleSuffix: string;
+}
+
+const DERIVED_TABLE_KIND_CONFIG: Record<DerivedTableKind, DerivedTableKindConfig> = {
+  deconstruct: {
+    origin: VIDEO_DECONSTRUCT_ORIGIN,
+    noWorkspaceKey: 'deconstructVideo.noWorkspace',
+    noVideoKey: 'deconstructVideo.noVideo',
+    nodeLabelKey: 'deconstructVideo.nodeLabel',
+    runningKey: 'deconstructVideo.running',
+    failToastKey: 'deconstructVideo.toast.failed',
+    titleSuffix: '内容拆解表',
+  },
+  storyboard: {
+    origin: VIDEO_STORYBOARD_ORIGIN,
+    noWorkspaceKey: 'storyboardVideo.noWorkspace',
+    noVideoKey: 'storyboardVideo.noVideo',
+    nodeLabelKey: 'storyboardVideo.nodeLabel',
+    runningKey: 'storyboardVideo.running',
+    failToastKey: 'storyboardVideo.toast.failed',
+    titleSuffix: '分镜表',
+  },
+};
+
+export interface DeriveVideoTableParams {
+  kind: DerivedTableKind;
+  workspaceId: string;
+  /** 源视频节点 id（任务归属 + 后端请求的 nodeId）。 */
+  sourceVideoNodeId: string;
+  /** 显式传入时就地重试该下游表格节点；省略时新建独立表格节点。 */
+  retryTargetNodeId?: string;
+  /** 源视频节点标题；用于派生节点默认标题，缺省走 i18n 文案。 */
+  label?: string;
+  /** 组件侧解析后的媒体地址（可选覆盖节点 data 内的字段）。 */
+  mediaUrl?: string;
+  previewUrl?: string;
+  nodeWidth?: number;
+  t: (key: string) => string;
+  setNodes: SetNodes;
+  getCurrentWorkspaceId?: () => string | null;
+}
+
+interface DerivedTableOutputData {
+  tableId: string;
+  tablePath: string;
+  title: string;
+  rowCount: number;
+  columnCount: number;
+  previewRows: string[];
 }
 
 function buildDerivedTableResult(returnedTableId: string, resultBody: any, defaultLabel: string): DerivedTableOutputData {
@@ -329,7 +389,6 @@ interface SettlementInput {
   upstream?: string;
 }
 
-/** 把结算计划落到画布：只 patch 目标表格节点，源视频节点不参与。 */
 function applyDerivedTableSettlement(kind: DerivedTableKind, input: SettlementInput): void {
   const settlement =
     kind === 'deconstruct'
@@ -372,14 +431,12 @@ async function requestDerivedTable(
 /**
  * 视频工具栏「内容拆解 / 分镜表」统一执行入口。
  *
- * 1. 点击瞬间用规划器预建/激活下游表格节点（running + generating）并上屏；
- * 2. 立刻发起请求，把客户端节点 id 作为 targetNodeId 透传后端，避免服务端另建节点；
- * 3. 返回后在同一个下游节点就地收敛（成功回填表格产物 / 失败落错误态）。
- *
+ * 工具栏点击不传 retryTargetNodeId（每次新建独立表格节点）；
+ * 表格节点失败态重试传 retryTargetNodeId（就地重跑）。
  * 源视频节点全程不写入 executionStatus / executionError。
  */
 export async function deriveVideoTable(params: DeriveVideoTableParams): Promise<void> {
-  const { kind, workspaceId, sourceVideoNodeId, label, t, setNodes } = params;
+  const { kind, workspaceId, sourceVideoNodeId, retryTargetNodeId, label, t, setNodes } = params;
   const config = DERIVED_TABLE_KIND_CONFIG[kind];
   if (!workspaceId) {
     toast.error(t(config.noWorkspaceKey));
@@ -389,7 +446,6 @@ export async function deriveVideoTable(params: DeriveVideoTableParams): Promise<
   const store = useCanvasStore.getState();
   const sourceNode = store.nodes.find((n: any) => n.id === sourceVideoNodeId);
   const sourceData = (sourceNode?.data ?? {}) as Record<string, unknown>;
-  // 重试路径没有组件侧解析后的媒体 URL：从 mediaAssets 兜底，保证生成型视频节点也能重试。
   const assetUrl = firstMediaAssetUrl(sourceData);
   const videoPath = (kind === 'deconstruct' ? getVideoDeconstructPath : getVideoStoryboardPath)({
     realPath: asTrimmedString(sourceData.realPath),
@@ -404,6 +460,7 @@ export async function deriveVideoTable(params: DeriveVideoTableParams): Promise<
   }
 
   const title = label ? `${label} ${config.titleSuffix}` : t(config.nodeLabelKey);
+  const runningMessage = t(config.runningKey);
   const videoPosition =
     sourceNode?.position && typeof sourceNode.position.x === 'number' && typeof sourceNode.position.y === 'number'
       ? { x: sourceNode.position.x, y: sourceNode.position.y }
@@ -422,37 +479,49 @@ export async function deriveVideoTable(params: DeriveVideoTableParams): Promise<
           videoNodeId: sourceVideoNodeId,
           videoPosition,
           videoNodeWidth,
+          parentGroupId: sourceNode?.parentId,
           label: title,
+          runningMessage,
+          ...(retryTargetNodeId ? { existingNodeId: retryTargetNodeId } : {}),
           currentNodes: store.nodes as any,
           currentEdges: store.edges as any,
+          isNodeActive: (nodeId) => isDerivedTaskActive(config.origin, nodeId),
         })
       : planVideoStoryboardProvisioning({
           videoNodeId: sourceVideoNodeId,
           videoPosition,
           videoNodeWidth,
+          parentGroupId: sourceNode?.parentId,
           label: title,
+          runningMessage,
+          ...(retryTargetNodeId ? { existingNodeId: retryTargetNodeId } : {}),
           currentNodes: store.nodes as any,
           currentEdges: store.edges as any,
+          isNodeActive: (nodeId) => isDerivedTaskActive(config.origin, nodeId),
         });
 
-  // 下游节点已在执行中：只防抖，不重复创建/重置。
   if (provisioning.mode === 'noop') return;
 
-  store.applyCanvasInputMutation({
-    addNodes: provisioning.addNodes as any,
-    addEdges: provisioning.addEdges as any,
-    nodePatches: provisioning.nodePatches as any,
-  });
   const targetNodeId = provisioning.targetNodeId;
-  selectTargetNode(targetNodeId, setNodes);
-
+  registerDerivedTask(config.origin, targetNodeId);
   try {
+    store.applyCanvasInputMutation(
+      {
+        addNodes: attachWorkspaceToNodes(provisioning.addNodes as any, workspaceId),
+        addEdges: provisioning.addEdges as any,
+        nodePatches: provisioning.nodePatches as any,
+      },
+      { undoStep: provisioning.mode === 'create' },
+    );
+    selectTargetNode(targetNodeId, setNodes);
+
     const { ok, body } = await requestDerivedTable(kind, workspaceId, {
       nodeId: sourceVideoNodeId,
       videoPath,
       title,
       targetNodeId,
     });
+    if (!isWorkspaceStillActive(workspaceId, targetNodeId, params.getCurrentWorkspaceId)) return;
 
     if (!ok || typeof body?.tableId !== 'string' || !body.tableId) {
       const message = getApiErrorMessage(body, t(config.failToastKey));
@@ -470,9 +539,7 @@ export async function deriveVideoTable(params: DeriveVideoTableParams): Promise<
     const tableResult = buildDerivedTableResult(body.tableId, body, title);
     refreshTableCache(workspaceId, tableResult.tableId);
 
-    // 成功路径只结算目标节点，不 hydrate 服务端整图：客户端已持有预建节点与连线，
-    // 服务端按 targetNodeId 原地补齐同一节点；整图灌回会让 React Flow 用内部旧快照
-    // 发出 replace 变更，把下游节点重新写回 running（真实浏览器实测复现）。
+    // 成功路径只结算目标节点，避免整图 hydrate 把节点刷回旧快照。
     applyDerivedTableSettlement(kind, {
       targetNodeId,
       origin: config.origin,
@@ -480,9 +547,8 @@ export async function deriveVideoTable(params: DeriveVideoTableParams): Promise<
       label: tableResult.title,
       tableResult,
     });
-
-    toast.success(t(config.successToastKey));
   } catch (error) {
+    if (!isWorkspaceStillActive(workspaceId, targetNodeId, params.getCurrentWorkspaceId)) return;
     const message = resolveErrorMessage(error, t(config.failToastKey));
     applyDerivedTableSettlement(kind, {
       targetNodeId,
@@ -491,19 +557,16 @@ export async function deriveVideoTable(params: DeriveVideoTableParams): Promise<
       error: message,
     });
     toast.error(message);
+  } finally {
+    releaseDerivedTask(config.origin, targetNodeId);
   }
 }
 
-/**
- * 下游表格节点自身的重试入口：表节点失败态点击「重新生成」时调用。
- *
- * 复用 deriveVideoTable 的 provisioning 分支：已有同源下游节点会被就地置回 running，
- * 不会新增节点；源视频节点不参与任何状态写入。
- */
 export function retryDerivedTableNode(
   nodeId: string,
   t: (key: string) => string,
   fallbackWorkspaceId?: string | null,
+  getCurrentWorkspaceId?: () => string | null,
 ): void {
   const store = useCanvasStore.getState();
   const node = store.nodes.find((n: any) => n.id === nodeId);
@@ -531,8 +594,10 @@ export function retryDerivedTableNode(
     kind,
     workspaceId,
     sourceVideoNodeId,
+    retryTargetNodeId: nodeId,
     label: sourceLabel,
     t,
     setNodes: store.setNodes,
+    getCurrentWorkspaceId,
   });
 }

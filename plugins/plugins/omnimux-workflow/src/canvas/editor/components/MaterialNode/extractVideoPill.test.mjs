@@ -28,52 +28,50 @@ function sliceActionBlock(src, key) {
 }
 
 test('MaterialNode 文本节点社媒链接检测与工具栏可见性契约', () => {
-  // 引入 canExtractVideoFromTextNode 与 extractSocialVideoUrl
   assert.match(nodeSrc, /canExtractVideoFromTextNode/);
   assert.match(nodeSrc, /extractSocialVideoUrl/);
-
-  // allowEmpty 支持空状态文本节点在输入/包含社媒链接时显示工具栏
   assert.match(nodeSrc, /allowEmpty:\s*isEmptyImageNode\s*\|\|\s*canExtractVideo/);
 });
 
-test('MaterialNode 提取视频胶囊契约：主区 primary + Film 图标 + i18n 文案', () => {
+test('MaterialNode 提取素材胶囊契约：按钮纯触发、不切换进行中文字且不禁用', () => {
   const extractAction = sliceActionBlock(nodeSrc, 'extract-video');
   assert.match(extractAction, /section:\s*'primary'/);
   assert.match(extractAction, /icon:\s*Layers/);
-  assert.match(extractAction, /t\('pill\.extractVideo'\)/);
-  assert.match(extractAction, /t\('pill\.extractingMedia'\)/);
-  assert.match(extractAction, /disabled:\s*isExtractingMedia/);
+  assert.match(extractAction, /label:\s*t\('pill\.extractVideo'\)/);
+  assert.doesNotMatch(extractAction, /extractingMedia/);
+  assert.doesNotMatch(extractAction, /disabled:/);
   assert.match(extractAction, /title:\s*t\('pill\.extractVideo'\)/);
   assert.match(extractAction, /handleExtractVideo/);
   assert.equal(zh['pill.extractVideo'], '提取素材');
   assert.equal(en['pill.extractVideo'], 'Extract Media');
-  assert.equal(zh['pill.extractingMedia'], '提取中…');
-  assert.equal(en['pill.extractingMedia'], 'Extracting…');
+  assert.equal(zh['extractVideo.running'], '正在提取素材…');
+  assert.equal(en['extractVideo.running'], 'Extracting media…');
 });
 
-test('MaterialNode 提取素材不污染源文本节点错误遮罩并支持替换/分组清理', () => {
+test('MaterialNode 提取素材先建下游占位卡并隔离执行，源文本节点零污染', () => {
   const start = nodeSrc.indexOf('const handleExtractVideo = useCallback');
   const end = nodeSrc.indexOf('const handleSpeechToText = useCallback', start);
   assert.ok(start >= 0 && end > start, 'handleExtractVideo block present');
   const fnSrc = nodeSrc.slice(start, end);
-  assert.doesNotMatch(fnSrc, /executionStatus:\s*['"](?:running|error)['"]/);
-  assert.match(fnSrc, /removeNodeIds/);
-  assert.match(fnSrc, /removeEdgeIds/);
+  assert.match(fnSrc, /planVideoExtractionProvisioning\(\{/);
+  assert.match(fnSrc, /planVideoExtractionSettlement\(\{/);
+  assert.match(fnSrc, /registerDerivedTask\(VIDEO_EXTRACTION_ORIGIN,\s*targetNodeId\)/);
+  assert.match(fnSrc, /releaseDerivedTask\(VIDEO_EXTRACTION_ORIGIN,\s*targetNodeId\)/);
+  assert.doesNotMatch(fnSrc, /updateNodeData\(/);
+  assert.match(fnSrc, /!isTargetActive\(workspaceId,\s*targetNodeId\)/);
   assert.match(fnSrc, /images:\s*extracted\.images/);
   assert.match(fnSrc, /audio:\s*extracted\.audio/);
 });
 
-test('MaterialNode 提取视频触发逻辑：执行中枢请求 + planVideoExtractionDownstream + 自动选中', () => {
-  assert.match(nodeSrc, /extractVideoFromUrl\(workspaceId,\s*\{\s*nodeId:\s*id,\s*url:\s*detected\.url/);
-  assert.match(nodeSrc, /planVideoExtractionDownstream\(\{/);
-  assert.match(nodeSrc, /applyCanvasInputMutation\(\{/);
-  assert.match(nodeSrc, /setSelectedElement\('node',\s*plan\.targetNodeId\)/);
+test('MaterialNode 提取素材卡片内就地重试入口契约', () => {
+  assert.match(nodeSrc, /const handleRetryVideoExtraction = useCallback/);
+  assert.match(nodeSrc, /existingNodeId:\s*id/);
+  assert.match(nodeSrc, /nodeData\.origin === VIDEO_EXTRACTION_ORIGIN/);
+  assert.match(nodeSrc, /void handleRetryVideoExtraction\(\)/);
 });
 
 test('MaterialNode 空态快捷编辑与直接粘贴 URL 契约', () => {
-  // 空态按钮点击直接进入卡片内文本编辑态
   assert.match(nodeSrc, /onStartEdit=\{\(\)\s*=>\s*setTextEditing\(true\)\}/);
-  // 卡片 shell 支持直接 paste 文本与 URL
   assert.match(nodeSrc, /onPaste=\{/);
   assert.match(nodeSrc, /e\.clipboardData\?\.getData\('text'\)/);
 });

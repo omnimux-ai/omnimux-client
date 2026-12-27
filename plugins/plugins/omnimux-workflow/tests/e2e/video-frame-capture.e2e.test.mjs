@@ -61,7 +61,7 @@ test('E2E 接线：片段截图胶囊、Portal 菜单保活、隐藏测量副本
   assert.match(materialNodeSrc, /hovered: isHovered \|\| pillMenuOpen/);
   assert.match(materialNodeSrc, /videoRef=\{materialType === 'video' \? videoElRef : undefined\}/);
   assert.match(materialNodeSrc, /captureVideoFrame/);
-  assert.match(materialNodeSrc, /shouldSelfHealFrameCaptureNode/);
+  assert.match(materialNodeSrc, /shouldSelfHealDerivedTaskNode/);
   assert.match(materialNodeSrc, /handleRetryFrameCapture/);
 
   assert.doesNotMatch(

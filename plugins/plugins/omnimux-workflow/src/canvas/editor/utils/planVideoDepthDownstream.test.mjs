@@ -49,41 +49,54 @@ test('provisioning: 点击深度视频立即创建 Running 态下游视频节点
   assert.equal(edge.targetHandle, VIDEO_DEPTH_TARGET_HANDLE);
 });
 
-test('provisioning: 已有下游节点时复用并补线，不重复建节点', () => {
-  const plan = planVideoDepthProvisioning({
+test('provisioning: 传入 existingNodeId 时就地复用并补线；未传时新建独立节点', () => {
+  const existingDepth = {
+    id: 'depth_existing',
+    type: 'material',
+    data: {
+      materialType: 'video',
+      executionStatus: 'completed',
+      origin: VIDEO_DEPTH_ORIGIN,
+      sourceVideoNodeId: 'video_1',
+    },
+    position: { x: 600, y: 200 },
+  };
+  const retryPlan = planVideoDepthProvisioning({
     videoNodeId: 'video_1',
     videoPosition: { x: 100, y: 200 },
     videoNodeWidth: 360,
     label: '深度视频',
-    currentNodes: [
-      sourceVideo,
-      {
-        id: 'depth_existing',
-        type: 'material',
-        data: {
-          materialType: 'video',
-          executionStatus: 'completed',
-          origin: VIDEO_DEPTH_ORIGIN,
-          sourceVideoNodeId: 'video_1',
-        },
-        position: { x: 600, y: 200 },
-      },
-    ],
+    existingNodeId: 'depth_existing',
+    currentNodes: [sourceVideo, existingDepth],
     currentEdges: [],
   });
 
-  assert.equal(plan.mode, 'update');
-  assert.equal(plan.targetNodeId, 'depth_existing');
-  assert.equal(plan.addNodes.length, 0);
-  assert.equal(plan.addEdges.length, 1);
-  assert.equal(plan.nodePatches[0].data.executionStatus, 'running');
+  assert.equal(retryPlan.mode, 'update');
+  assert.equal(retryPlan.targetNodeId, 'depth_existing');
+  assert.equal(retryPlan.addNodes.length, 0);
+  assert.equal(retryPlan.addEdges.length, 1);
+  assert.equal(retryPlan.nodePatches[0].data.executionStatus, 'running');
+
+  const createPlan = planVideoDepthProvisioning({
+    videoNodeId: 'video_1',
+    videoPosition: { x: 100, y: 200 },
+    videoNodeWidth: 360,
+    label: '深度视频',
+    currentNodes: [sourceVideo, existingDepth],
+    currentEdges: [{ source: 'video_1', target: 'depth_existing' }],
+    createNodeId: () => 'depth_second',
+  });
+  assert.equal(createPlan.mode, 'create');
+  assert.equal(createPlan.targetNodeId, 'depth_second');
+  assert.equal(createPlan.addNodes[0].position.y, 200 + 360);
 });
 
-test('provisioning: 下游仍在运行时不重复触发 (noop)', () => {
+test('provisioning: 传入 existingNodeId 且仍在运行时不重复触发 (noop)', () => {
   const plan = planVideoDepthProvisioning({
     videoNodeId: 'video_1',
     videoPosition: { x: 100, y: 200 },
     videoNodeWidth: 360,
+    existingNodeId: 'depth_running',
     currentNodes: [
       sourceVideo,
       {
@@ -107,7 +120,7 @@ test('provisioning: 下游仍在运行时不重复触发 (noop)', () => {
   assert.equal(plan.nodePatches.length, 0);
 });
 
-test('provisioning: running 但无活跃请求时重跑，不 noop（Issue #3586）', () => {
+test('provisioning: running 但无活跃请求时传入 existingNodeId 重跑，不 noop（Issue #3586）', () => {
   const runningNode = {
     id: 'depth_running',
     type: 'material',
@@ -126,6 +139,7 @@ test('provisioning: running 但无活跃请求时重跑，不 noop（Issue #3586
     videoPosition: { x: 100, y: 200 },
     videoNodeWidth: 360,
     label: '深度视频',
+    existingNodeId: 'depth_running',
     currentNodes: [sourceVideo, runningNode],
     currentEdges: [{ source: 'video_1', target: 'depth_running' }],
   };

@@ -52,11 +52,12 @@ test('E2E 自愈：失联 running 节点可重试，真实进行中不误判', (
   assert.equal(shouldSelfHealDepthNode({ origin: VIDEO_DEPTH_ORIGIN, executionStatus: 'completed' }, 'depth_1'), false);
 });
 
-test('E2E 重跑：running 且失联 → update（清旧媒体），running 且活跃 → noop', () => {
+test('E2E 重跑：传入 existingNodeId 时 running 且失联 → update（清旧媒体），running 且活跃 → noop', () => {
   const active = planVideoDepthProvisioning({
     videoNodeId: 'video_1',
     videoPosition: { x: 100, y: 200 },
     videoNodeWidth: 360,
+    existingNodeId: 'depth_1',
     label: '深度视频',
     currentNodes: [sourceVideo, runningDepth],
     currentEdges: [{ source: 'video_1', target: 'depth_1' }],
@@ -68,6 +69,7 @@ test('E2E 重跑：running 且失联 → update（清旧媒体），running 且�
     videoNodeId: 'video_1',
     videoPosition: { x: 100, y: 200 },
     videoNodeWidth: 360,
+    existingNodeId: 'depth_1',
     label: '深度视频',
     currentNodes: [sourceVideo, runningDepth],
     currentEdges: [{ source: 'video_1', target: 'depth_1' }],
@@ -79,10 +81,10 @@ test('E2E 重跑：running 且失联 → update（清旧媒体），running 且�
   assert.equal(stale.nodePatches[0].data.realPath, undefined);
 });
 
-test('E2E 接线：组件挂载自愈、请求登记/释放、文案齐备', () => {
-  assert.match(materialNodeSrc, /shouldSelfHealDepthNode/, '节点必须挂载自愈判定');
-  assert.match(materialNodeSrc, /registerDepthConversion/, '请求开始必须登记活跃');
-  assert.match(materialNodeSrc, /releaseDepthConversion/, '请求结束必须释放活跃');
-  assert.match(materialNodeSrc, /isNodeActive: isDepthConversionActive/, '预建必须传入真实活跃判定');
+test('E2E 接线：组件挂载统一自愈、请求登记/释放、文案齐备', () => {
+  assert.match(materialNodeSrc, /shouldSelfHealDerivedTaskNode/, '节点必须挂载统一自愈判定');
+  assert.match(materialNodeSrc, /registerDerivedTask/, '请求开始必须登记活跃');
+  assert.match(materialNodeSrc, /releaseDerivedTask/, '请求结束必须释放活跃');
+  assert.match(materialNodeSrc, /isDerivedTaskActive/, '预建与重试必须传入真实活跃判定');
   assert.match(zhDict, /'depthVideo\.toast\.interrupted': '上次深度视频转换被中断，请重试'/);
 });
