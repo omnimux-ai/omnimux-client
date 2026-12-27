@@ -1388,6 +1388,23 @@ const zh = {
   'imgTool.mask.aspectRatio': '画面比例',
   'imgTool.mask.resolution': '清晰度',
   'imgTool.mask.failed': '蒙版编辑启动失败，请重试',
+  'imgTool.elEdit.title': '元素编辑',
+  'imgTool.elEdit.suffix': '元素编辑',
+  'imgTool.elEdit.guideSuffix': '元素标记',
+  'imgTool.elEdit.point': '点选',
+  'imgTool.elEdit.box': '框选',
+  'imgTool.elEdit.brush': '画笔',
+  'imgTool.elEdit.undo': '撤销标记',
+  'imgTool.elEdit.emptyHint': '在画面上点选、框选或涂抹要修改的元素',
+  'imgTool.elEdit.modify': '修改',
+  'imgTool.elEdit.modifyPlaceholder': '描述要修改的内容',
+  'imgTool.elEdit.move': '移动',
+  'imgTool.elEdit.moveClickHint': '请在画面上点击目标位置',
+  'imgTool.elEdit.moveTargetReady': '已设置移动目标位置',
+  'imgTool.elEdit.moveUnset': '尚未设置移动目标',
+  'imgTool.elEdit.remove': '删除标记',
+  'imgTool.elEdit.submit': '执行编辑',
+  'imgTool.elEdit.failed': '元素编辑启动失败，请重试',
 } as const;
 
 export type DictKey = keyof typeof zh;

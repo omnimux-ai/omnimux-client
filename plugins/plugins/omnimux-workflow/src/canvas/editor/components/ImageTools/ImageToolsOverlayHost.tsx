@@ -10,6 +10,7 @@ import { MultiAnglePanel } from './MultiAnglePanel';
 import { RelightPanel } from './RelightPanel';
 import { EmotionAdjustOverlay } from './EmotionAdjustOverlay';
 import { ImageMaskEditorOverlay, type MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
+import { ElementEditOverlay, type ElementEditSubmitPayload } from './ElementEditOverlay';
 
 export interface ImageToolsOverlayHostProps {
   mode: ImageToolMode;
@@ -24,6 +25,8 @@ export interface ImageToolsOverlayHostProps {
   onSubmitEmotion?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
   onSubmitMask?: (payload: MaskEditorSubmitPayload) => void;
   onMaskError?: (message: string) => void;
+  onSubmitElementEdit?: (payload: ElementEditSubmitPayload) => void;
+  onElementEditError?: (message: string) => void;
   onClose: () => void;
 }
 
@@ -40,6 +43,8 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   onSubmitEmotion,
   onSubmitMask,
   onMaskError,
+  onSubmitElementEdit,
+  onElementEditError,
   onClose,
 }) => {
   if (mode === 'customize') {
@@ -122,6 +127,17 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         imageUrl={previewUrl}
         onSubmit={onSubmitMask}
         onError={onMaskError}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'element_edit' && onSubmitElementEdit && onElementEditError) {
+    return (
+      <ElementEditOverlay
+        open
+        imageUrl={previewUrl}
+        onSubmit={onSubmitElementEdit}
+        onError={onElementEditError}
         onClose={onClose}
       />
     );

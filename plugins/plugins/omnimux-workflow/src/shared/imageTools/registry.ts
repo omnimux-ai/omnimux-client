@@ -6,6 +6,16 @@ import type { ImageToolId, ImageToolMeta } from './types.ts';
  */
 export const IMAGE_TOOL_REGISTRY: readonly ImageToolMeta[] = Object.freeze([
   {
+    id: 'element_edit',
+    labelKey: 'imgTool.elEdit.title',
+    titleKey: 'imgTool.elEdit.title',
+    category: 'primary',
+    placement: 'pinnable',
+    defaultPinned: true,
+    requiresImageEditModel: true,
+    order: 10,
+  },
+  {
     id: 'multi_angle',
     labelKey: 'imgTool.multiAngle.title',
     titleKey: 'imgTool.multiAngle.title',

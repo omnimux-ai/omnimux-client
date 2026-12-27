@@ -6,6 +6,7 @@ import {
   Grid3x3,
   LayoutGrid,
   Maximize2,
+  MousePointerClick,
   Orbit,
   Paintbrush,
   PenLine,
@@ -49,6 +50,7 @@ import { compositeAnnotationsToBlob, cropImageToBlob, rotateImage90Blob } from '
 import { runLocalDerivedImageTool, runLocalGridSplitTool, spawnCloudImageEditNode } from './derivedImageNodeRunner.ts';
 import { runGuidedCloudImageEdit } from './guideImageEditRunner.ts';
 import type { MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
+import type { ElementEditSubmitPayload } from './ElementEditOverlay';
 import {
   IMAGE_ANNOTATE_ORIGIN,
   IMAGE_CROP_ORIGIN,
@@ -113,6 +115,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   const relightingRef = useRef(false);
   const emotioningRef = useRef(false);
   const maskSubmittingRef = useRef(false);
+  const elementSubmittingRef = useRef(false);
 
   useEffect(() => {
     if (mode !== 'relight') relightingRef.current = false;
@@ -133,6 +136,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     } else if (mode === 'emotion' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     } else if ((mode === 'erase' || mode === 'inpaint') && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
+    } else if (mode === 'element_edit' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     }
   }, [isGenerating, isOffline, mode, previewUrl]);
@@ -437,12 +442,65 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     (message: string) => toast.error(message || t('imgTool.mask.failed')),
     [t],
   );
+
+  const handleSubmitElementEdit = useCallback(
+    (payload: ElementEditSubmitPayload) => {
+      if (!canOperateImage || !previewUrl || elementSubmittingRef.current) return;
+      if (!workspaceId) {
+        toast.error(t('imgTool.error.noWorkspace'));
+        return;
+      }
+      elementSubmittingRef.current = true;
+      setMode('idle');
+      const resultLabel = label ? `${label} ${t('imgTool.elEdit.suffix')}` : t('imgTool.elEdit.title');
+      const guideLabel = label ? `${label} ${t('imgTool.elEdit.guideSuffix')}` : t('imgTool.elEdit.guideSuffix');
+      void runGuidedCloudImageEdit({
+        sourceNodeId: nodeId,
+        workspaceId,
+        guideOrigin: 'image_element_edit_guide',
+        guideLabel,
+        guideFilename: `element_guide_${Date.now()}.png`,
+        guideBlob: payload.guideBlob,
+        guideWidth: payload.guideWidth,
+        guideHeight: payload.guideHeight,
+        resultOrigin: 'image_element_edit',
+        resultLabel,
+        prompt: payload.prompt,
+        model: payload.model,
+        useDualRef: payload.useDualRef,
+        autoRun: true,
+        getCurrentWorkspaceId,
+        onError: (msg) => toast.error(msg || t('imgTool.elEdit.failed')),
+      }).finally(() => {
+        elementSubmittingRef.current = false;
+      });
+    },
+    [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId],
+  );
+
+  const handleElementEditError = useCallback(
+    (message: string) => toast.error(message || t('imgTool.elEdit.failed')),
+    [t],
+  );
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {
       if (isGenerating) return null;
       const meta = getImageToolMeta(id);
       if (!meta) return null;
       if (meta.importOnly && kind !== 'import') return null;
+      if (id === 'element_edit') {
+        return {
+          key: 'image-element-edit',
+          label: t('imgTool.elEdit.title'),
+          icon: MousePointerClick,
+          section: 'primary',
+          title: t('imgTool.elEdit.title'),
+          onClick: (event) => {
+            event.stopPropagation();
+            setMode('element_edit');
+          },
+        };
+      }
       if (id === 'multi_angle') {
         return {
           key: 'image-multi-angle',
@@ -595,6 +653,14 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     const moreItems: FloatingPillMenuItem[] = [];
     for (const meta of listMoreMenuImageTools(pinnedIds)) {
       if (meta.importOnly && kind !== 'import') continue;
+      if (meta.id === 'element_edit') {
+        moreItems.push({
+          key: 'image-element-edit',
+          label: t('imgTool.elEdit.title'),
+          icon: MousePointerClick,
+          onClick: () => setMode('element_edit'),
+        });
+      }
       if (meta.id === 'multi_angle') {
         moreItems.push({
           key: 'image-multi-angle',
@@ -783,8 +849,10 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     onSubmitEmotion: handleSubmitEmotion,
     onSubmitMask: handleSubmitMask,
     onMaskError: handleMaskError,
+    onSubmitElementEdit: handleSubmitElementEdit,
+    onElementEditError: handleElementEditError,
     onClose: closeMode,
-  }), [closeMode, handleApplyCrop, handleMaskError, handleSaveAnnotate, handleSubmitEmotion, handleSubmitMask, handleSubmitMultiAngle, handleSubmitRelight, label, mode, pinnedIds, previewUrl, savePins]);
+  }), [closeMode, handleApplyCrop, handleElementEditError, handleMaskError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitMask, handleSubmitMultiAngle, handleSubmitRelight, label, mode, pinnedIds, previewUrl, savePins]);
 
   return {
     mode,

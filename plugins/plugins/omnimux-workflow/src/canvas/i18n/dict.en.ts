@@ -1363,6 +1363,23 @@ const en: Record<DictKey, string> = {
   'imgTool.mask.aspectRatio': 'Aspect ratio',
   'imgTool.mask.resolution': 'Resolution',
   'imgTool.mask.failed': 'Failed to start mask edit',
+  'imgTool.elEdit.title': 'Element Edit',
+  'imgTool.elEdit.suffix': 'Edited',
+  'imgTool.elEdit.guideSuffix': 'Element Marks',
+  'imgTool.elEdit.point': 'Point',
+  'imgTool.elEdit.box': 'Box',
+  'imgTool.elEdit.brush': 'Brush',
+  'imgTool.elEdit.undo': 'Undo mark',
+  'imgTool.elEdit.emptyHint': 'Click, box, or brush elements to edit',
+  'imgTool.elEdit.modify': 'Modify',
+  'imgTool.elEdit.modifyPlaceholder': 'Describe how to modify this element',
+  'imgTool.elEdit.move': 'Move',
+  'imgTool.elEdit.moveClickHint': 'Click a destination on the image',
+  'imgTool.elEdit.moveTargetReady': 'Move destination set',
+  'imgTool.elEdit.moveUnset': 'Move destination not set',
+  'imgTool.elEdit.remove': 'Remove mark',
+  'imgTool.elEdit.submit': 'Apply Edits',
+  'imgTool.elEdit.failed': 'Failed to start element edit',
 };
 
 export default en;
