@@ -1,3 +1,7 @@
+import { randomUUID } from 'node:crypto'
+import { createWriteStream } from 'node:fs'
+import { mkdir, realpath, rename, unlink } from 'node:fs/promises'
+import { basename, extname, join, relative, resolve, sep } from 'node:path'
 import { toSocialPlatformId } from 'dsh-ui-kit/social-platforms'
 import { resolveDshHome, resolveInspirationPaths } from './paths.js'
 import { createLocalStore } from './local-store.js'
@@ -66,6 +70,152 @@ const SUPPORTED_CLOUD_PLATFORMS = new Set([
 ])
 
 const SUPPORTED_PLATFORM_HINT = 'TikTok / Instagram / YouTube / X / 抖音 / 小红书 / 快手 / 哔哩哔哩 / 微信视频号'
+const EXPLORE_UPLOAD_PATH = `${LOCAL_PREFIX}/explore-attachments`
+const EXPLORE_UPLOAD_DIR_NAME = 'explore-uploads'
+const MAX_EXPLORE_UPLOAD_BYTES = 50 * 1024 * 1024
+const EXPLORE_UPLOAD_MIME_TO_EXT = Object.freeze({
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+})
+const EXPLORE_UPLOAD_ALLOWED_EXT = new Set(Object.values(EXPLORE_UPLOAD_MIME_TO_EXT))
+
+async function handleExploreAttachmentUpload(req, res, paths, signal, responseCors) {
+  const rawMime = String(req.headers?.['content-type'] || '').split(';')[0].trim().toLowerCase()
+  let decodedName = 'upload.bin'
+  const rawFilename = req.headers?.['x-filename']
+  if (typeof rawFilename === 'string' && rawFilename.trim()) {
+    try {
+      decodedName = basename(decodeURIComponent(rawFilename.trim())).replace(/[\0<>:"/\\|?*]/g, '_').slice(0, 180) || 'upload.bin'
+    } catch {
+      decodedName = 'upload.bin'
+    }
+  }
+  const declaredExt = extname(decodedName).slice(1).toLowerCase()
+  const ext = EXPLORE_UPLOAD_MIME_TO_EXT[rawMime]
+    || (EXPLORE_UPLOAD_ALLOWED_EXT.has(declaredExt === 'jpeg' ? 'jpg' : declaredExt)
+      ? (declaredExt === 'jpeg' ? 'jpg' : declaredExt)
+      : '')
+  if (!ext || (rawMime && rawMime !== 'application/octet-stream' && !EXPLORE_UPLOAD_MIME_TO_EXT[rawMime])) {
+    sendJson(res, 400, { error: '不支持的文件格式，仅允许 PNG/JPG/WebP/GIF 图片或 MP4/WebM/MOV 视频' }, responseCors)
+    return
+  }
+
+  const contentLength = Number(req.headers?.['content-length'])
+  if (Number.isFinite(contentLength) && contentLength > MAX_EXPLORE_UPLOAD_BYTES) {
+    sendJson(res, 413, { error: '文件超过 50MB 上限' }, responseCors)
+    return
+  }
+
+  const uploadDir = join(paths.mediaDir, EXPLORE_UPLOAD_DIR_NAME)
+  await mkdir(uploadDir, { recursive: true })
+  const mediaRootReal = await realpath(paths.mediaDir)
+  const uploadDirReal = await realpath(uploadDir)
+  const relDir = relative(resolve(mediaRootReal), resolve(uploadDirReal))
+  if (!relDir || relDir === '..' || relDir.startsWith(`..${sep}`)) {
+    sendJson(res, 403, { error: 'forbidden upload directory' }, responseCors)
+    return
+  }
+
+  const fileId = `exp_${randomUUID().replace(/-/g, '')}`
+  const storedName = `${fileId}.${ext}`
+  const finalPath = join(uploadDirReal, storedName)
+  const tempPath = join(uploadDirReal, `.tmp_${storedName}`)
+
+  let totalBytes = 0
+  const ws = createWriteStream(tempPath, { flags: 'wx' })
+  const cleanupTemp = async () => {
+    await unlink(tempPath).catch((err) => {
+      if (err?.code !== 'ENOENT') {
+        console.debug?.('[omnimux-inspiration] explore upload temp cleanup skipped:', err?.message || err)
+      }
+    })
+  }
+
+  try {
+    await new Promise((resolveDone, rejectDone) => {
+      let settled = false
+      const failOnce = (err) => {
+        if (settled) return
+        settled = true
+        ws.destroy()
+        rejectDone(err)
+      }
+      const onAbort = () => failOnce(createAbortError('upload aborted'))
+      if (signal?.aborted) {
+        onAbort()
+        return
+      }
+      signal?.addEventListener?.('abort', onAbort, { once: true })
+      ws.on('error', failOnce)
+      ws.on('finish', () => {
+        signal?.removeEventListener?.('abort', onAbort)
+        if (!settled) {
+          settled = true
+          resolveDone()
+        }
+      })
+      ;(async () => {
+        try {
+          for await (const chunk of req) {
+            if (settled) break
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+            totalBytes += buf.length
+            if (totalBytes > MAX_EXPLORE_UPLOAD_BYTES) {
+              const err = new Error('文件超过 50MB 上限')
+              err.status = 413
+              failOnce(err)
+              return
+            }
+            if (!ws.write(buf)) {
+              await new Promise((r) => ws.once('drain', r))
+            }
+          }
+          if (!settled) ws.end()
+        } catch (streamErr) {
+          failOnce(streamErr)
+        }
+      })()
+    })
+    if (totalBytes === 0) {
+      await cleanupTemp()
+      sendJson(res, 400, { error: '上传文件为空' }, responseCors)
+      return
+    }
+    await rename(tempPath, finalPath)
+  } catch (err) {
+    await cleanupTemp()
+    if (err?.status === 413) {
+      sendJson(res, 413, { error: err.message }, responseCors)
+      return
+    }
+    if (err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
+      sendJson(res, 499, { error: 'aborted' }, responseCors)
+      return
+    }
+    console.warn('[omnimux-inspiration] explore upload failed:', err?.message || err)
+    sendJson(res, 500, { error: '上传保存失败，请重试' }, responseCors)
+    return
+  }
+
+  const effectiveMime = EXPLORE_UPLOAD_MIME_TO_EXT[rawMime]
+    ? rawMime
+    : (['mp4', 'webm', 'mov'].includes(ext) ? `video/${ext === 'mov' ? 'quicktime' : ext}` : `image/${ext === 'jpg' ? 'jpeg' : ext}`)
+  sendJson(res, 201, {
+    data: {
+      id: fileId,
+      name: decodedName,
+      mimeType: effectiveMime,
+      size: totalBytes,
+      path: finalPath,
+      url: `${LOCAL_PREFIX}/media/${EXPLORE_UPLOAD_DIR_NAME}/${storedName}`,
+    },
+  }, responseCors)
+}
 
 /**
  * Human-readable label for a platform slug, falling back to the slug itself.
@@ -314,6 +464,8 @@ export function apply(ctx) {
     remote: rivalRemote,
     scheduler: rivalScheduler,
     paths: rivalPaths,
+    fetcher: typeof ctx.get === 'function' ? ctx.get('fetcher') : undefined,
+    resolver: typeof ctx.get === 'function' ? ctx.get('resolver') : undefined,
     importUrl: (payload) => dispatcher.dispatch({
       method: 'POST',
       url: '/omnimux/inspiration/local/import-url',
@@ -483,6 +635,10 @@ export function apply(ctx) {
         // *existing* stream endpoint serves it (E14) and no second route for
         // files exists to drift out of date.
         await dispatcher.streamLocalMedia(req, res)
+        return
+      }
+      if (method === 'POST' && url.pathname === EXPLORE_UPLOAD_PATH) {
+        await handleExploreAttachmentUpload(req, res, paths, cancellation.signal, responseCors)
         return
       }
       // Read the JSON body only when the request carries one. Redundant for a

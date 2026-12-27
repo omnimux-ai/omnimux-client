@@ -1158,10 +1158,13 @@ const zh = {
   'imgTool.rotate.title': '旋转 90°',
   'imgTool.rotate.suffix': '旋转',
   'imgTool.rotate.failed': '图片旋转失败，请重试',
+  'imgTool.rotate.interrupted': '页面刷新或切换后旋转任务已中断，请重试',
+  'imgTool.error.sourceUnavailable': '源图片已移除或不可读取，无法重新执行',
   'imgTool.crop.title': '裁剪',
   'imgTool.crop.suffix': '裁剪',
   'imgTool.crop.apply': '确认裁剪',
   'imgTool.crop.failed': '图片裁剪失败，请重试',
+  'imgTool.crop.interrupted': '页面刷新或切换后裁剪任务已中断，请重试',
   'imgTool.crop.ratioLabel': '裁剪比例',
   'imgTool.crop.ratioFree': '自由',
   'imgTool.crop.ratioOriginal': '原图',
@@ -1197,6 +1200,7 @@ const zh = {
   'imgTool.gridSplit.minTiles': '至少切为 2 张',
   'imgTool.gridSplit.tileBase': '切片',
   'imgTool.gridSplit.failed': '宫格切分失败，请重试',
+  'imgTool.gridSplit.interrupted': '页面刷新或切换后切分任务已中断，请重试',
   'imgTool.annotate.title': '标注',
   'imgTool.annotate.suffix': '标注',
   'imgTool.annotate.brush': '画笔',
@@ -1216,6 +1220,7 @@ const zh = {
   'imgTool.annotate.save': '保存标注',
   'imgTool.annotate.textPlaceholder': '输入标注文字后回车',
   'imgTool.annotate.failed': '标注合成失败，请重试',
+  'imgTool.annotate.interrupted': '页面刷新或切换后标注任务已中断，请重试',
 } as const;
 
 export type DictKey = keyof typeof zh;

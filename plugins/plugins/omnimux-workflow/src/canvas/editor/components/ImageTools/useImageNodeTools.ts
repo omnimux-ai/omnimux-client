@@ -31,6 +31,11 @@ import { normalizedCropToPixels, type CropRect } from '../../../../shared/imageT
 import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
 import { compositeAnnotationsToBlob, cropImageToBlob, rotateImage90Blob } from './imageCanvasProcessor.ts';
 import { runLocalDerivedImageTool, runLocalGridSplitTool } from './derivedImageNodeRunner.ts';
+import {
+  IMAGE_ANNOTATE_ORIGIN,
+  IMAGE_CROP_ORIGIN,
+  IMAGE_ROTATE_ORIGIN,
+} from '../../utils/derivedTaskActivity.ts';
 import { GridSplitPicker } from './GridSplitMenu.tsx';
 import type { ImageToolsOverlayHostProps } from './ImageToolsOverlayHost';
 
@@ -75,12 +80,16 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   const t = useT();
   const [mode, setMode] = useState<ImageToolMode>('idle');
   const [pinnedIds, setPinnedIds] = useState<ImageToolId[]>(() => loadPinnedToolIds());
-  const [rotating, setRotating] = useState(false);
-  const rotatingRef = useRef(false);
-  const splittingRef = useRef(false);
-  const annotatingRef = useRef(false);
+  const workspaceIdRef = useRef<string | null>(workspaceId);
+  workspaceIdRef.current = workspaceId;
 
-  const croppingRef = useRef(false);
+  const getCurrentWorkspaceId = useCallback(() => workspaceIdRef.current, []);
+
+  useEffect(() => {
+    return () => {
+      workspaceIdRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (mode === 'lightbox' && !previewUrl) {
@@ -111,91 +120,77 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
 
   const canOperateImage = materialType === 'image' && Boolean(previewUrl) && !isOffline && !isGenerating;
 
-  const handleRotate = useCallback(async () => {
-    if (!canOperateImage || !previewUrl || rotatingRef.current) return;
+  const handleRotate = useCallback(() => {
+    if (!canOperateImage || !previewUrl) return;
     if (!workspaceId) {
       toast.error(t('imgTool.error.noWorkspace'));
       return;
     }
-    rotatingRef.current = true;
-    setRotating(true);
-    try {
-      const nextLabel = label ? `${label} ${t('imgTool.rotate.suffix')}` : t('imgTool.rotate.title');
-      await runLocalDerivedImageTool({
-        sourceNodeId: nodeId,
-        workspaceId,
-        origin: 'image_rotate',
-        label: nextLabel,
-        filename: `rotated_${Date.now()}.png`,
-        produce: () => rotateImage90Blob(previewUrl),
-        onError: (msg) => toast.error(msg || t('imgTool.rotate.failed')),
-      });
-    } finally {
-      rotatingRef.current = false;
-      setRotating(false);
-    }
-  }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
+    const nextLabel = label ? `${label} ${t('imgTool.rotate.suffix')}` : t('imgTool.rotate.title');
+    void runLocalDerivedImageTool({
+      sourceNodeId: nodeId,
+      workspaceId,
+      origin: IMAGE_ROTATE_ORIGIN,
+      label: nextLabel,
+      filename: `rotated_${Date.now()}.png`,
+      extraData: { sourceImageUrl: previewUrl },
+      getCurrentWorkspaceId,
+      produce: (signal) => rotateImage90Blob(previewUrl, signal),
+      onError: (msg) => toast.error(msg || t('imgTool.rotate.failed')),
+    });
+  }, [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId]);
 
-  const handleGridSplit = useCallback(async (rows: number, cols: number) => {
-    if (!canOperateImage || !previewUrl || splittingRef.current) return;
+  const handleGridSplit = useCallback((rows: number, cols: number) => {
+    if (!canOperateImage || !previewUrl) return;
     if (!workspaceId) {
       toast.error(t('imgTool.error.noWorkspace'));
       return;
     }
-    splittingRef.current = true;
-    try {
-      await runLocalGridSplitTool({
-        sourceNodeId: nodeId,
-        workspaceId,
-        imageUrl: previewUrl,
-        baseLabel: label || t('imgTool.gridSplit.tileBase'),
-        rows,
-        cols,
-        onError: (msg) => toast.error(msg || t('imgTool.gridSplit.failed')),
-      });
-    } finally {
-      splittingRef.current = false;
-    }
-  }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
+    void runLocalGridSplitTool({
+      sourceNodeId: nodeId,
+      workspaceId,
+      imageUrl: previewUrl,
+      baseLabel: label || t('imgTool.gridSplit.tileBase'),
+      rows,
+      cols,
+      getCurrentWorkspaceId,
+      onError: (msg) => toast.error(msg || t('imgTool.gridSplit.failed')),
+    });
+  }, [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId]);
 
   const handleSaveAnnotate = useCallback((items: AnnotationItem[]) => {
     if (!canOperateImage || !previewUrl || items.length === 0) return;
-    if (annotatingRef.current) {
-      setMode('idle');
-      return;
-    }
     if (!workspaceId) {
       toast.error(t('imgTool.error.noWorkspace'));
       return;
     }
-    annotatingRef.current = true;
     setMode('idle');
     const nextLabel = label ? `${label} ${t('imgTool.annotate.suffix')}` : t('imgTool.annotate.title');
     void runLocalDerivedImageTool({
       sourceNodeId: nodeId,
       workspaceId,
-      origin: 'image_annotate',
+      origin: IMAGE_ANNOTATE_ORIGIN,
       label: nextLabel,
       filename: `annotated_${Date.now()}.png`,
-      produce: () => compositeAnnotationsToBlob(previewUrl, items),
+      extraData: { sourceImageUrl: previewUrl, annotateItems: items },
+      getCurrentWorkspaceId,
+      produce: (signal) => compositeAnnotationsToBlob(previewUrl, items, signal),
       onError: (msg) => toast.error(msg || t('imgTool.annotate.failed')),
-    }).finally(() => {
-      annotatingRef.current = false;
     });
-  }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
+  }, [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId]);
 
   const gridSplitMenuItems = useMemo<FloatingPillMenuItem[]>(() => [
     ...GRID_SPLIT_PRESETS.map((preset) => ({
       key: `grid-split-${preset.rows}x${preset.cols}`,
       label: t(preset.labelKey as 'imgTool.gridSplit.preset2x2'),
-      onClick: () => { void handleGridSplit(preset.rows, preset.cols); },
+      onClick: () => { handleGridSplit(preset.rows, preset.cols); },
     })),
     {
       key: 'grid-split-custom',
       label: t('imgTool.gridSplit.custom'),
       dividerBefore: true,
       customSubContent: ({ closeMenus }) => createElement(GridSplitPicker, {
-        onSelect: (r, c) => { void handleGridSplit(r, c); },
+        onSelect: (r, c) => { handleGridSplit(r, c); },
         onClose: closeMenus,
       }),
     },
@@ -203,29 +198,24 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
 
   const handleApplyCrop = useCallback((rect: CropRect) => {
     if (!canOperateImage || !previewUrl) return;
-    if (croppingRef.current) {
-      setMode('idle');
-      return;
-    }
     if (!workspaceId) {
       toast.error(t('imgTool.error.noWorkspace'));
       return;
     }
-    croppingRef.current = true;
     setMode('idle');
     const nextLabel = label ? `${label} ${t('imgTool.crop.suffix')}` : t('imgTool.crop.title');
     void runLocalDerivedImageTool({
       sourceNodeId: nodeId,
       workspaceId,
-      origin: 'image_crop',
+      origin: IMAGE_CROP_ORIGIN,
       label: nextLabel,
       filename: `cropped_${Date.now()}.png`,
-      produce: () => cropImageToBlob(previewUrl, (w, h) => normalizedCropToPixels(rect, w, h)),
+      extraData: { sourceImageUrl: previewUrl, cropRect: rect },
+      getCurrentWorkspaceId,
+      produce: (signal) => cropImageToBlob(previewUrl, (w, h) => normalizedCropToPixels(rect, w, h), signal),
       onError: (msg) => toast.error(msg || t('imgTool.crop.failed')),
-    }).finally(() => {
-      croppingRef.current = false;
     });
-  }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
+  }, [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId]);
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {
       if (isGenerating) return null;
@@ -347,11 +337,11 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       key: 'image-rotate',
       icon: RotateCw,
       section: 'secondary',
-      disabled: rotating || !canOperateImage,
+      disabled: !canOperateImage,
       title: t('imgTool.rotate.title'),
       onClick: (event) => {
         event.stopPropagation();
-        void handleRotate();
+        handleRotate();
       },
     };
 
@@ -388,7 +378,6 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     onReplace,
     pinnedIds,
     previewUrl,
-    rotating,
     saveFileAction,
     t,
   ]);

@@ -7,6 +7,11 @@ import { Readable } from 'node:stream'
 import { OmnimuxError } from './errors.js'
 import { prepareH3MetadataMedia } from './vendors/autodl-h3-media.js'
 import { detectImageMagic as mediaFromMagic } from './source-loader.js'
+import {
+  DIRECT_MEDIA_FILE_ROUTE,
+  defaultDirectMediaOutputDir,
+  resolveManagedDirectMediaFileAsync,
+} from './direct-http.js'
 
 const EXT_TO_MIME = Object.freeze({
   '.png': 'image/png',
@@ -114,7 +119,12 @@ function parseMediaSource(source) {
   }
   if (/^(?:data:|file:|asset:)/i.test(value)) return { kind: value.slice(0, value.indexOf(':')).toLowerCase(), value }
   if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return { kind: 'invalid', value }
-  if (value.startsWith('/api/local-file?') || value.startsWith('/omnimux-workflow/api/local-file?') || value.startsWith('/omnimux-viewer/asset?')) {
+  if (
+    value.startsWith('/api/local-file?')
+    || value.startsWith('/omnimux-workflow/api/local-file?')
+    || value.startsWith('/omnimux-viewer/asset?')
+    || value.startsWith(`${DIRECT_MEDIA_FILE_ROUTE}?`)
+  ) {
     return { kind: 'local-url', value, url: new URL(value, 'http://localhost') }
   }
   return { kind: 'path', value }
@@ -285,7 +295,16 @@ export async function resolveMediaDescriptor(source, options = {}) {
     }
   } else if (parsedSource.kind === 'local-url') {
     const parsed = parsedSource.url
-    if (parsed.pathname === '/omnimux-viewer/asset' && parsed.searchParams.get('p')) {
+    if (parsed.pathname === DIRECT_MEDIA_FILE_ROUTE && parsed.searchParams.get('name')) {
+      const resolved = await resolveManagedDirectMediaFileAsync(
+        parsed.searchParams.get('name'),
+        options?.directMediaOutputDir || defaultDirectMediaOutputDir(),
+      )
+      if (!resolved.ok) {
+        throw new OmnimuxError('omnimux-invalid-request', '无法读取受管参考素材文件')
+      }
+      targetPath = resolved.filePath
+    } else if (parsed.pathname === '/omnimux-viewer/asset' && parsed.searchParams.get('p')) {
       try {
         targetPath = Buffer.from(parsed.searchParams.get('p'), 'base64url').toString('utf8')
       } catch {

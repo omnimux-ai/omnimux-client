@@ -1133,10 +1133,13 @@ const en: Record<DictKey, string> = {
   'imgTool.rotate.title': 'Rotate 90°',
   'imgTool.rotate.suffix': 'Rotated',
   'imgTool.rotate.failed': 'Failed to rotate image. Please try again',
+  'imgTool.rotate.interrupted': 'Rotate task was interrupted after reload or switch. Please retry',
+  'imgTool.error.sourceUnavailable': 'Source image is unavailable or removed, unable to retry',
   'imgTool.crop.title': 'Crop',
   'imgTool.crop.suffix': 'Cropped',
   'imgTool.crop.apply': 'Apply Crop',
   'imgTool.crop.failed': 'Failed to crop image. Please try again',
+  'imgTool.crop.interrupted': 'Crop task was interrupted after reload or switch. Please retry',
   'imgTool.crop.ratioLabel': 'Crop aspect ratio',
   'imgTool.crop.ratioFree': 'Free',
   'imgTool.crop.ratioOriginal': 'Original',
@@ -1172,6 +1175,7 @@ const en: Record<DictKey, string> = {
   'imgTool.gridSplit.minTiles': 'Select at least 2 tiles',
   'imgTool.gridSplit.tileBase': 'Tile',
   'imgTool.gridSplit.failed': 'Grid split failed. Please try again',
+  'imgTool.gridSplit.interrupted': 'Grid split task was interrupted after reload or switch. Please retry',
   'imgTool.annotate.title': 'Annotate',
   'imgTool.annotate.suffix': 'Annotated',
   'imgTool.annotate.brush': 'Brush',
@@ -1191,6 +1195,7 @@ const en: Record<DictKey, string> = {
   'imgTool.annotate.save': 'Save',
   'imgTool.annotate.textPlaceholder': 'Type note and press Enter',
   'imgTool.annotate.failed': 'Failed to composite annotations. Please try again',
+  'imgTool.annotate.interrupted': 'Annotation task was interrupted after reload or switch. Please retry',
 };
 
 export default en;

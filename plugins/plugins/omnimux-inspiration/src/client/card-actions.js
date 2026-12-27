@@ -63,7 +63,9 @@ export async function copyCardLink(url) {
  *   sourceUrl?: string,
  *   isFavorite?: boolean,
  *   importing?: boolean,
+ *   failed?: boolean,
  *   replicateBusy?: boolean,
+ *   onRetryImport?: () => void,
  *   itemId?: string,
  *   collections?: Array<{ id: string | number, title?: string, item_ids?: Array<string | number> }>,
  *   onToggleFavorite?: () => void,
@@ -129,6 +131,9 @@ export function buildCardMenuEntries(io = {}) {
 
   // Group 2: Open / Side panel / Chat / AI Deconstruct / Replicate
   const group2 = []
+  if (local && io.failed && hasSourceUrl && typeof io.onRetryImport === 'function') {
+    addItem(group2, { id: 'retry-import', label: translate('card.cta.retryImport'), iconKey: 'rotate-ccw' }, io.onRetryImport)
+  }
   addItem(group2, { id: 'open-detail', label: translate('card.menu.openDetail'), iconKey: 'maximize' }, io.onOpenDetail)
   addItem(group2, { id: 'open-sidebar', label: translate('card.menu.openSidebar'), iconKey: 'sidebar' }, io.onOpenSidebar)
   addItem(group2, { id: 'add-to-conversation', label: translate('card.menu.addToConversation'), iconKey: 'chat' }, io.onAddToConversation)

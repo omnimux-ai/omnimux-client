@@ -1,6 +1,8 @@
 import fs from 'node:fs'
-import os from 'node:os'
+import fsp from 'node:fs/promises'
+import crypto from 'node:crypto'
 import path from 'node:path'
+import { hubHomeDir } from '../host/paths.js'
 import { readJsonBody, requestRejection, sendJson } from '../http/server.js'
 import { resolveExecutionPlan } from './execution-plan.js'
 import { assertCapabilityEnabled } from '../gate/guard.js'
@@ -16,6 +18,202 @@ import {
 import { appendMediaTaskLog } from './task-log.js'
 
 export const DIRECT_MEDIA_GENERATE_ROUTE = '/omnimux/api/media/generate'
+export const DIRECT_MEDIA_REFERENCES_ROUTE = '/omnimux/api/media/references'
+export const DIRECT_MEDIA_FILE_ROUTE = '/omnimux/api/media/file'
+
+const MAX_REFERENCE_IMAGE_BYTES = 15 * 1024 * 1024
+const MAX_REFERENCE_BODY_BYTES = 24 * 1024 * 1024
+
+const REFERENCE_MIME_TO_EXT = Object.freeze({
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/bmp': 'bmp',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+  'image/avif': 'avif',
+  'image/tiff': 'tiff',
+})
+
+const DIRECT_MEDIA_CONTENT_TYPES = Object.freeze({
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.avif': 'image/avif',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+})
+
+const DIRECT_MEDIA_FILE_SECURITY_HEADERS = Object.freeze({
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "sandbox; default-src 'none'",
+  'Cross-Origin-Resource-Policy': 'same-origin',
+})
+
+/**
+ * Durable managed root directory for direct-media outputs and persisted reference images.
+ * @param {string} [customHome]
+ * @returns {string}
+ */
+export function defaultDirectMediaOutputDir(customHome) {
+  return path.join(customHome || hubHomeDir(), 'omnimux', 'generations')
+}
+
+/**
+ * Build a relative stream URL for a file residing inside the managed direct-media root.
+ * Returns `null` when the file does not exist or lies outside the managed root.
+ * @param {string | undefined} filePath
+ * @param {string | undefined} baseDir
+ * @returns {string | null}
+ */
+export function buildDirectMediaFileUrl(filePath, baseDir) {
+  if (typeof filePath !== 'string' || !filePath.trim()) return null
+  const rootInput = path.resolve(baseDir || defaultDirectMediaOutputDir())
+  try {
+    if (!fs.existsSync(rootInput) || !fs.existsSync(filePath)) return null
+    const canonicalRoot = fs.realpathSync(rootInput)
+    const canonicalFile = fs.realpathSync(filePath)
+    const rel = path.relative(canonicalRoot, canonicalFile)
+    if (!rel || rel === '.' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      return null
+    }
+    const posixRel = rel.split(path.sep).join('/')
+    return `${DIRECT_MEDIA_FILE_ROUTE}?name=${encodeURIComponent(posixRel)}`
+  } catch (err) {
+    console.debug?.('[direct-http] buildDirectMediaFileUrl skipped:', err?.message || err)
+    return null
+  }
+}
+
+/**
+ * Resolve a managed direct-media relative path strictly inside the canonical output root,
+ * rejecting traversal segments, symlinks along any ancestor/leaf, and non-regular files.
+ * @param {unknown} rawName
+ * @param {string | undefined} baseDir
+ * @returns {{ ok: true, filePath: string, rel: string } | { ok: false, error: 'invalid-name' | 'not-found' | 'forbidden' }}
+ */
+export function resolveManagedDirectMediaFile(rawName, baseDir) {
+  if (typeof rawName !== 'string') return { ok: false, error: 'invalid-name' }
+  const cleaned = rawName.trim()
+  if (!cleaned || cleaned.includes('\0') || cleaned.includes('\\') || cleaned.startsWith('/') || path.isAbsolute(cleaned)) {
+    return { ok: false, error: 'invalid-name' }
+  }
+  const segments = cleaned.split('/')
+  if (segments.some((seg) => !seg || seg === '.' || seg === '..')) {
+    return { ok: false, error: 'invalid-name' }
+  }
+  const rootInput = path.resolve(baseDir || defaultDirectMediaOutputDir())
+  if (!fs.existsSync(rootInput)) return { ok: false, error: 'not-found' }
+  let canonicalRoot
+  try {
+    canonicalRoot = fs.realpathSync(rootInput)
+  } catch (err) {
+    console.debug?.('[direct-http] canonicalRoot realpath failed:', err?.message || err)
+    return { ok: false, error: 'not-found' }
+  }
+  const candidate = path.resolve(canonicalRoot, ...segments)
+  const lexicalRel = path.relative(canonicalRoot, candidate)
+  if (!lexicalRel || lexicalRel === '.' || lexicalRel === '..' || lexicalRel.startsWith(`..${path.sep}`) || path.isAbsolute(lexicalRel)) {
+    return { ok: false, error: 'invalid-name' }
+  }
+  let cursor = canonicalRoot
+  for (const segment of lexicalRel.split(path.sep)) {
+    cursor = path.join(cursor, segment)
+    let stat
+    try {
+      stat = fs.lstatSync(cursor)
+    } catch (err) {
+      if (err?.code === 'ENOENT') return { ok: false, error: 'not-found' }
+      return { ok: false, error: 'forbidden' }
+    }
+    if (stat.isSymbolicLink()) return { ok: false, error: 'forbidden' }
+  }
+  let leafStat
+  let realFile
+  try {
+    leafStat = fs.lstatSync(candidate)
+    if (leafStat.isSymbolicLink()) return { ok: false, error: 'forbidden' }
+    if (!leafStat.isFile()) return { ok: false, error: 'invalid-name' }
+    realFile = fs.realpathSync(candidate)
+  } catch (err) {
+    if (err?.code === 'ENOENT') return { ok: false, error: 'not-found' }
+    return { ok: false, error: 'forbidden' }
+  }
+  const realRel = path.relative(canonicalRoot, realFile)
+  if (!realRel || realRel === '.' || realRel === '..' || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) {
+    return { ok: false, error: 'forbidden' }
+  }
+  return { ok: true, filePath: realFile, rel: realRel.split(path.sep).join('/') }
+}
+
+/**
+ * Async variant of `resolveManagedDirectMediaFile` using `fs/promises` to avoid
+ * blocking the Host main thread on HTTP requests and async upload resolution.
+ * @param {unknown} rawName
+ * @param {string | undefined} baseDir
+ * @returns {Promise<{ ok: true, filePath: string, rel: string } | { ok: false, error: 'invalid-name' | 'not-found' | 'forbidden' }>}
+ */
+export async function resolveManagedDirectMediaFileAsync(rawName, baseDir) {
+  if (typeof rawName !== 'string') return { ok: false, error: 'invalid-name' }
+  const cleaned = rawName.trim()
+  if (!cleaned || cleaned.includes('\0') || cleaned.includes('\\') || cleaned.startsWith('/') || path.isAbsolute(cleaned)) {
+    return { ok: false, error: 'invalid-name' }
+  }
+  const segments = cleaned.split('/')
+  if (segments.some((seg) => !seg || seg === '.' || seg === '..')) {
+    return { ok: false, error: 'invalid-name' }
+  }
+  const rootInput = path.resolve(baseDir || defaultDirectMediaOutputDir())
+  let canonicalRoot
+  try {
+    canonicalRoot = await fsp.realpath(rootInput)
+  } catch (err) {
+    if (err?.code === 'ENOENT') return { ok: false, error: 'not-found' }
+    console.debug?.('[direct-http] canonicalRoot async realpath failed:', err?.message || err)
+    return { ok: false, error: 'forbidden' }
+  }
+  const candidate = path.resolve(canonicalRoot, ...segments)
+  const lexicalRel = path.relative(canonicalRoot, candidate)
+  if (!lexicalRel || lexicalRel === '.' || lexicalRel === '..' || lexicalRel.startsWith(`..${path.sep}`) || path.isAbsolute(lexicalRel)) {
+    return { ok: false, error: 'invalid-name' }
+  }
+  let cursor = canonicalRoot
+  for (const segment of lexicalRel.split(path.sep)) {
+    cursor = path.join(cursor, segment)
+    let stat
+    try {
+      stat = await fsp.lstat(cursor)
+    } catch (err) {
+      if (err?.code === 'ENOENT') return { ok: false, error: 'not-found' }
+      return { ok: false, error: 'forbidden' }
+    }
+    if (stat.isSymbolicLink()) return { ok: false, error: 'forbidden' }
+  }
+  let realFile
+  try {
+    const leafStat = await fsp.lstat(candidate)
+    if (leafStat.isSymbolicLink()) return { ok: false, error: 'forbidden' }
+    if (!leafStat.isFile()) return { ok: false, error: 'invalid-name' }
+    realFile = await fsp.realpath(candidate)
+  } catch (err) {
+    if (err?.code === 'ENOENT') return { ok: false, error: 'not-found' }
+    return { ok: false, error: 'forbidden' }
+  }
+  const realRel = path.relative(canonicalRoot, realFile)
+  if (!realRel || realRel === '.' || realRel === '..' || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) {
+    return { ok: false, error: 'forbidden' }
+  }
+  return { ok: true, filePath: realFile, rel: realRel.split(path.sep).join('/') }
+}
 
 /**
  * Resolve and confine a direct-media output path under the managed output root,
@@ -28,7 +226,7 @@ export const DIRECT_MEDIA_GENERATE_ROUTE = '/omnimux/api/media/generate'
  */
 export function resolveDirectMediaDest(rawDest, baseDir, kind) {
   const ext = kind === 'video' ? 'mp4' : 'png'
-  const rootInput = path.resolve(baseDir || path.join(os.tmpdir(), 'omnimux-generations'))
+  const rootInput = path.resolve(baseDir || defaultDirectMediaOutputDir())
   fs.mkdirSync(rootInput, { recursive: true })
   const canonicalRoot = fs.realpathSync(rootInput)
 
@@ -103,11 +301,84 @@ export function resolveDirectMediaDest(rawDest, baseDir, kind) {
  *   getConnection?: () => { requestRejection: (req: import('node:http').IncomingMessage) => number | undefined } | undefined,
  * }} deps
  */
+function parseReferenceDataUrl(rawDataUrl, fallbackMime) {
+  if (typeof rawDataUrl !== 'string') return { ok: false, error: 'invalid-data-url' }
+  const match = /^data:([^;,]+)?;base64,([A-Za-z0-9+/=\s]+)$/i.exec(rawDataUrl.trim())
+  if (!match) return { ok: false, error: 'invalid-data-url' }
+  let mime = (match[1] || '').trim().toLowerCase()
+  if ((!mime || mime === 'application/octet-stream') && typeof fallbackMime === 'string') {
+    mime = fallbackMime.trim().toLowerCase()
+  }
+  const ext = REFERENCE_MIME_TO_EXT[mime]
+  if (!ext) return { ok: false, error: 'unsupported-image-mime' }
+  const base64Body = match[2].replace(/\s+/g, '')
+  const buffer = Buffer.from(base64Body, 'base64')
+  if (buffer.length === 0) return { ok: false, error: 'empty-image' }
+  if (buffer.length > MAX_REFERENCE_IMAGE_BYTES) return { ok: false, error: 'image-too-large' }
+  return { ok: true, mime, ext, buffer }
+}
+
+async function streamDirectMediaFile(req, res, filePath) {
+  const stat = await fsp.stat(filePath)
+  const fileSize = stat.size
+  const ext = path.extname(filePath).toLowerCase()
+  const contentType = DIRECT_MEDIA_CONTENT_TYPES[ext] || 'application/octet-stream'
+  const mtimeMs = Math.floor(stat.mtimeMs || (stat.mtime ? stat.mtime.getTime() : 0))
+  const etag = `W/"${fileSize.toString(16)}-${mtimeMs.toString(16)}"`
+  const headersBase = {
+    ...DIRECT_MEDIA_FILE_SECURITY_HEADERS,
+    'Content-Type': contentType,
+    'Accept-Ranges': 'bytes',
+    ETag: etag,
+    'Cache-Control': 'private, max-age=31536000, immutable',
+  }
+  const ifNoneMatch = req.headers?.['if-none-match'] || req.headers?.['If-None-Match']
+  if (ifNoneMatch && ifNoneMatch === etag) {
+    res.writeHead(304, headersBase)
+    res.end()
+    return
+  }
+  const method = (req.method || 'GET').toUpperCase()
+  const range = req.headers?.range || req.headers?.Range
+  if (typeof range === 'string') {
+    const match = /^bytes=(\d*)-(\d*)$/i.exec(range.trim())
+    if (!match || fileSize <= 0) {
+      res.writeHead(416, { ...DIRECT_MEDIA_FILE_SECURITY_HEADERS, 'Content-Range': `bytes */${fileSize}` })
+      res.end()
+      return
+    }
+    const start = match[1] ? parseInt(match[1], 10) : Math.max(0, fileSize - parseInt(match[2] || '0', 10))
+    const end = match[2] && match[1] ? Math.min(parseInt(match[2], 10), fileSize - 1) : fileSize - 1
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= fileSize) {
+      res.writeHead(416, { ...DIRECT_MEDIA_FILE_SECURITY_HEADERS, 'Content-Range': `bytes */${fileSize}` })
+      res.end()
+      return
+    }
+    res.writeHead(206, {
+      ...headersBase,
+      'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+      'Content-Length': (end - start) + 1,
+    })
+    if (method === 'HEAD') {
+      res.end()
+      return
+    }
+    fs.createReadStream(filePath, { start, end }).pipe(res)
+    return
+  }
+  res.writeHead(200, { ...headersBase, 'Content-Length': fileSize })
+  if (method === 'HEAD') {
+    res.end()
+    return
+  }
+  fs.createReadStream(filePath).pipe(res)
+}
+
 export function registerDirectMediaRoutes(webServer, deps) {
   if (!webServer || typeof webServer.register !== 'function') return () => {}
   const { executeImage, executeVideo } = deps || {}
 
-  return webServer.register({
+  const disposeGenerate = webServer.register({
     kind: 'exact',
     path: DIRECT_MEDIA_GENERATE_ROUTE,
     auth: 'required',
@@ -203,6 +474,7 @@ export function registerDirectMediaRoutes(webServer, deps) {
         }
         if (ledgerRecord && ledgerRecord.status === 'ready' && ledgerRecord.artifact?.cachePath
           && fs.existsSync(ledgerRecord.artifact.cachePath)) {
+          const localUrl = buildDirectMediaFileUrl(ledgerRecord.artifact.cachePath, deps?.outputDir)
           sendJson(res, 200, {
             ok: true,
             mode: 'live',
@@ -210,6 +482,7 @@ export function registerDirectMediaRoutes(webServer, deps) {
             taskRef: ledgerRecord.taskRef,
             url: ledgerRecord.artifact.cachePath,
             dest: ledgerRecord.artifact.cachePath,
+            ...(localUrl ? { localUrl } : {}),
             kind,
           })
           return
@@ -309,6 +582,7 @@ export function registerDirectMediaRoutes(webServer, deps) {
           const keyed = findMediaTaskByRequestKey(normalizedRequestKey, ledgerOpts)
           if (keyed) responseTaskRef = keyed.taskRef
         }
+        const localUrl = buildDirectMediaFileUrl(dest, deps?.outputDir)
         sendJson(res, 200, {
           ok: true,
           mode: result?.mode || 'live',
@@ -316,6 +590,7 @@ export function registerDirectMediaRoutes(webServer, deps) {
           taskRef: responseTaskRef,
           url: result?.url || null,
           dest,
+          ...(localUrl ? { localUrl } : {}),
           kind,
         })
       } catch (err) {
@@ -406,4 +681,132 @@ export function registerDirectMediaRoutes(webServer, deps) {
       }
     },
   })
+
+  const disposeReferences = webServer.register({
+    kind: 'exact',
+    path: DIRECT_MEDIA_REFERENCES_ROUTE,
+    auth: 'required',
+    async handler(req, res, peer) {
+      const method = (req.method || 'GET').toUpperCase()
+      if (method !== 'POST') {
+        sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+        return
+      }
+      const rejected = requestRejection(req, deps?.getConnection, peer)
+      if (rejected !== undefined) { sendJson(res, rejected, { ok: false, error: 'request-not-authorized' }); return }
+      let body
+      try {
+        body = await readJsonBody(req, MAX_REFERENCE_BODY_BYTES)
+      } catch (err) {
+        if (err?.code === 'request_too_large') {
+          sendJson(res, 413, { ok: false, error: 'image-too-large' })
+          return
+        }
+        sendJson(res, 400, { ok: false, error: 'invalid-json' })
+        return
+      }
+      if (!body || typeof body !== 'object') {
+        sendJson(res, 400, { ok: false, error: 'body-required' })
+        return
+      }
+      const parsed = parseReferenceDataUrl(body.dataUrl, body.mimeType)
+      if (!parsed.ok) {
+        const status = parsed.error === 'image-too-large' ? 413 : 400
+        sendJson(res, status, { ok: false, error: parsed.error })
+        return
+      }
+      try {
+        const rootInput = path.resolve(deps?.outputDir || defaultDirectMediaOutputDir())
+        const refsDir = path.join(rootInput, 'refs')
+        await fsp.mkdir(refsDir, { recursive: true })
+        const canonicalRoot = await fsp.realpath(rootInput)
+        const canonicalRefsDir = await fsp.realpath(refsDir)
+        const relRefs = path.relative(canonicalRoot, canonicalRefsDir)
+        if (!relRefs || relRefs === '..' || relRefs.startsWith(`..${path.sep}`) || path.isAbsolute(relRefs)) {
+          sendJson(res, 403, { ok: false, error: 'forbidden' })
+          return
+        }
+        const hash = crypto.createHash('sha256').update(parsed.buffer).digest('hex')
+        const fileName = `${hash}.${parsed.ext}`
+        const finalPath = path.join(canonicalRefsDir, fileName)
+        let exists = false
+        try {
+          const stat = await fsp.lstat(finalPath)
+          if (stat.isSymbolicLink() || !stat.isFile()) {
+            sendJson(res, 403, { ok: false, error: 'forbidden' })
+            return
+          }
+          exists = true
+        } catch (err) {
+          if (err?.code !== 'ENOENT') throw err
+        }
+        if (!exists) {
+          const tempPath = path.join(canonicalRefsDir, `.tmp_${hash}_${crypto.randomUUID()}`)
+          await fsp.writeFile(tempPath, parsed.buffer)
+          try {
+            await fsp.rename(tempPath, finalPath)
+          } catch (renameErr) {
+            await fsp.unlink(tempPath).catch((unlinkErr) => {
+              console.debug?.('[direct-http] temp reference cleanup skipped:', unlinkErr?.message || unlinkErr)
+            })
+            throw renameErr
+          }
+        }
+        const relName = `refs/${fileName}`
+        sendJson(res, 200, {
+          ok: true,
+          name: relName,
+          path: finalPath,
+          mimeType: parsed.mime,
+          size: parsed.buffer.length,
+          url: `${DIRECT_MEDIA_FILE_ROUTE}?name=${encodeURIComponent(relName)}`,
+        })
+      } catch (err) {
+        console.warn('[direct-http] reference persistence failed:', err?.message || err)
+        sendJson(res, 500, { ok: false, error: 'reference-persist-failed' })
+      }
+    },
+  })
+
+  const disposeFile = webServer.register({
+    kind: 'exact',
+    path: DIRECT_MEDIA_FILE_ROUTE,
+    auth: 'required',
+    async handler(req, res, peer) {
+      const method = (req.method || 'GET').toUpperCase()
+      if (method !== 'GET' && method !== 'HEAD') {
+        sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+        return
+      }
+      const rejected = requestRejection(req, deps?.getConnection, peer)
+      if (rejected !== undefined) { sendJson(res, rejected, { ok: false, error: 'request-not-authorized' }); return }
+      let parsedUrl
+      try {
+        parsedUrl = new URL(req.url || DIRECT_MEDIA_FILE_ROUTE, 'http://127.0.0.1')
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'invalid-url' })
+        return
+      }
+      const resolved = await resolveManagedDirectMediaFileAsync(parsedUrl.searchParams.get('name'), deps?.outputDir)
+      if (!resolved.ok) {
+        const status = resolved.error === 'not-found' ? 404 : (resolved.error === 'forbidden' ? 403 : 400)
+        sendJson(res, status, { ok: false, error: resolved.error })
+        return
+      }
+      try {
+        await streamDirectMediaFile(req, res, resolved.filePath)
+      } catch (err) {
+        console.warn('[direct-http] file stream failed:', err?.message || err)
+        if (!res.headersSent) {
+          sendJson(res, err?.code === 'ENOENT' ? 404 : 500, { ok: false, error: 'file-stream-failed' })
+        }
+      }
+    },
+  })
+
+  return () => {
+    disposeGenerate?.()
+    disposeReferences?.()
+    disposeFile?.()
+  }
 }

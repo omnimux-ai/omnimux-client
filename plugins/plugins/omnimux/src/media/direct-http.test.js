@@ -4,7 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { describe, it, beforeEach, afterEach } from 'node:test'
-import { DIRECT_MEDIA_GENERATE_ROUTE, registerDirectMediaRoutes, resolveDirectMediaDest } from './direct-http.js'
+import {
+  DIRECT_MEDIA_FILE_ROUTE,
+  DIRECT_MEDIA_GENERATE_ROUTE,
+  DIRECT_MEDIA_REFERENCES_ROUTE,
+  defaultDirectMediaOutputDir,
+  registerDirectMediaRoutes,
+  resolveDirectMediaDest,
+} from './direct-http.js'
 import { executeOmnimuxImage } from './image.js'
 import {
   createMediaTaskRecord,
@@ -13,8 +20,13 @@ import {
 } from './task-store.js'
 
 function fixture(overrides = {}) {
-  let route = null
-  const webServer = { register: (definition) => { route = definition; return () => { route = null } } }
+  const routes = new Map()
+  const webServer = {
+    register: (definition) => {
+      routes.set(definition.path, definition)
+      return () => { routes.delete(definition.path) }
+    },
+  }
   const calls = []
   const deps = {
     getConnection: () => ({ requestRejection: () => undefined }),
@@ -28,8 +40,8 @@ function fixture(overrides = {}) {
     },
     ...overrides,
   }
-  registerDirectMediaRoutes(webServer, deps)
-  return { route, deps, calls }
+  const dispose = registerDirectMediaRoutes(webServer, deps)
+  return { route: routes.get(DIRECT_MEDIA_GENERATE_ROUTE), routes, dispose, deps, calls }
 }
 
 function response() {
@@ -700,5 +712,66 @@ describe('Direct Media Generate · requestKey/taskRef 账本契约（Issue #3011
     assert.equal(okLeadingDots.status, 200)
     assert.equal(okLeadingDots.json().dest, join(realRoot, '..leading-dots.png'))
     assert.equal(calls.length, 3)
+  })
+
+  it('defaults direct media outputDir to durable hub home directory instead of tmpdir', () => {
+    const dir = defaultDirectMediaOutputDir('/tmp/fake-dsh-home')
+    assert.equal(dir, join('/tmp/fake-dsh-home', 'omnimux', 'generations'))
+    assert.notEqual(defaultDirectMediaOutputDir(), join(tmpdir(), 'omnimux-generations'))
+  })
+
+  it('persists raster reference images, rejects SVG/traversal/symlinks, and streams managed files', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'omx-direct-refs-'))
+    const outside = mkdtempSync(join(tmpdir(), 'omx-direct-refs-out-'))
+    try {
+      writeFileSync(join(outside, 'secret.png'), Buffer.from('secret'))
+      symlinkSync(join(outside, 'secret.png'), join(root, 'escape.png'))
+      const { routes } = fixture({ outputDir: root })
+      const refRoute = routes.get(DIRECT_MEDIA_REFERENCES_ROUTE)
+      const fileRoute = routes.get(DIRECT_MEDIA_FILE_ROUTE)
+      assert.ok(refRoute, 'references route must register')
+      assert.ok(fileRoute, 'file route must register')
+
+      // Reject SVG MIME
+      const svgRes = response()
+      await refRoute.handler(post({
+        dataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+      }, DIRECT_MEDIA_REFERENCES_ROUTE), svgRes)
+      assert.equal(svgRes.status, 400)
+      assert.equal(svgRes.json().error, 'unsupported-image-mime')
+
+      // Persist PNG and deduplicate by SHA-256
+      const pngDataUrl = 'data:image/png;base64,iVBORw0KGgo='
+      const okRes1 = response()
+      await refRoute.handler(post({ dataUrl: pngDataUrl, filename: 'ref.png' }, DIRECT_MEDIA_REFERENCES_ROUTE), okRes1)
+      assert.equal(okRes1.status, 200)
+      const json1 = okRes1.json()
+      assert.equal(json1.ok, true)
+      assert.ok(json1.url.startsWith(`${DIRECT_MEDIA_FILE_ROUTE}?name=refs%2F`))
+      assert.equal(existsSync(json1.path), true)
+
+      const okRes2 = response()
+      await refRoute.handler(post({ dataUrl: pngDataUrl }, DIRECT_MEDIA_REFERENCES_ROUTE), okRes2)
+      assert.equal(okRes2.json().name, json1.name)
+
+      // Stream file back via HEAD
+      const headRes = response()
+      await fileRoute.handler({ method: 'HEAD', url: json1.url, headers: {} }, headRes)
+      assert.equal(headRes.status, 200)
+      assert.equal(headRes.headers['Content-Type'], 'image/png')
+      assert.equal(headRes.headers['X-Content-Type-Options'], 'nosniff')
+
+      // Reject traversal and symlink escape
+      const travRes = response()
+      await fileRoute.handler({ method: 'GET', url: `${DIRECT_MEDIA_FILE_ROUTE}?name=${encodeURIComponent('../escape.png')}`, headers: {} }, travRes)
+      assert.equal(travRes.status, 400)
+
+      const symRes = response()
+      await fileRoute.handler({ method: 'GET', url: `${DIRECT_MEDIA_FILE_ROUTE}?name=escape.png`, headers: {} }, symRes)
+      assert.equal(symRes.status, 403)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+      rmSync(outside, { recursive: true, force: true })
+    }
   })
 })

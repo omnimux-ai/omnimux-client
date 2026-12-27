@@ -84,6 +84,8 @@ export function planDerivedImageNode(input: {
   label: string;
   aspectWidth?: number;
   aspectHeight?: number;
+  existingNodeId?: string;
+  extraData?: Record<string, unknown>;
   currentNodes: readonly ImageToolGraphNode[];
   createNodeId?: () => string;
 }): {
@@ -92,6 +94,32 @@ export function planDerivedImageNode(input: {
   addEdges: ImageToolGraphEdge[];
   nodePatches: ImageToolNodePatch[];
 } {
+  if (input.existingNodeId) {
+    return {
+      targetNodeId: input.existingNodeId,
+      addNodes: [],
+      addEdges: [],
+      nodePatches: [
+        {
+          nodeId: input.existingNodeId,
+          data: {
+            label: input.label,
+            materialType: 'image',
+            nodeKind: 'import',
+            tool: 'import',
+            selectedTool: 'import',
+            status: 'generating',
+            executionStatus: 'running',
+            executionError: undefined,
+            origin: input.origin,
+            sourceImageNodeId: input.sourceNodeId,
+            ...(input.extraData ? input.extraData : {}),
+          },
+        },
+      ],
+    };
+  }
+
   const targetNodeId = input.createNodeId?.()
     ?? `node_img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const nodeWidth = IMAGE_TOOL_DEFAULT_WIDTH;
@@ -126,6 +154,7 @@ export function planDerivedImageNode(input: {
       nodeWidth,
       nodeHeight,
       params: {},
+      ...(input.extraData ? input.extraData : {}),
     },
   };
 

@@ -13,7 +13,7 @@ import {
   handleTranslate,
 } from './http-handlers.js'
 import { handleFetchMedia, handleImportUrl } from './import-handlers.js'
-import { handleShare } from './share-handlers.js'
+import { handleCancelShare, handleShare } from './share-handlers.js'
 import { handleCollectionRequest } from './collection-handlers.js'
 import { handleCapture } from './capture-handler.js'
 import {
@@ -75,10 +75,12 @@ const CODE_MESSAGES = {
 const MEDIA_TYPES = {
   mp4: 'video/mp4',
   webm: 'video/webm',
+  mov: 'video/quicktime',
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',
+  gif: 'image/gif',
 }
 
 const COLLECTION_ROUTES = { GET: 'list', POST: 'create' }
@@ -99,6 +101,7 @@ const ROUTE_HANDLERS = {
   'creation-reference': handlePrepareCreationReferences,
   'creation-attachments': handleMaterializeCreationReferences,
   share: handleShare,
+  'share-cancel': handleCancelShare,
   'batch-delete': handleBatchDelete,
   'radar-keywords': handleRadarKeywords,
   'radar-match': handleRadarMatch,
@@ -638,6 +641,8 @@ function matchAnalyze(method, path) {
   if (analyzeId) return { name: 'analyze', id: analyzeId }
   const translateId = parseActionId(path, 'translate')
   if (translateId) return { name: 'translate', id: translateId }
+  const cancelShareId = parseActionId(path, 'share/cancel')
+  if (cancelShareId) return { name: 'share-cancel', id: cancelShareId }
   const shareId = parseActionId(path, 'share')
   if (shareId) return { name: 'share', id: shareId }
   return null

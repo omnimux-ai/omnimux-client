@@ -88,6 +88,38 @@ export const TOOLBAR_DERIVED_ACTION_REGISTRY: readonly ToolbarDerivedActionSpec[
     buttonShowsTaskStatus: false,
     sourceNodeMutation: 'none',
   },
+  {
+    id: 'image-rotate',
+    origin: 'image_rotate',
+    executionMode: 'immediate',
+    spawnPolicy: 'always-create',
+    buttonShowsTaskStatus: false,
+    sourceNodeMutation: 'none',
+  },
+  {
+    id: 'image-crop',
+    origin: 'image_crop',
+    executionMode: 'immediate',
+    spawnPolicy: 'always-create',
+    buttonShowsTaskStatus: false,
+    sourceNodeMutation: 'none',
+  },
+  {
+    id: 'image-grid-split',
+    origin: 'image_grid_split',
+    executionMode: 'immediate',
+    spawnPolicy: 'always-create',
+    buttonShowsTaskStatus: false,
+    sourceNodeMutation: 'none',
+  },
+  {
+    id: 'image-annotate',
+    origin: 'image_annotate',
+    executionMode: 'immediate',
+    spawnPolicy: 'always-create',
+    buttonShowsTaskStatus: false,
+    sourceNodeMutation: 'none',
+  },
 ] as const;
 
 export interface DerivedSlotGraphNode {

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Button, IconButton } from 'dsh-ui-kit'
 import { SocialPostCard } from 'dsh-ui-kit/social-card'
-import { AlertTriangle, Check, Eye, Star } from 'lucide-react'
+import { AlertTriangle, Check, Eye, RotateCcw, Star } from 'lucide-react'
 import { isUsableCoverSize, pickVideoSrc } from './api.js'
 import { importErrorText, importPillLabel, importSettledNotice, isFailedRow, isImportingRow } from './import-status.js'
+import { hasRunningAnalysis } from './post-detail.js'
 import { toSocialPostCardItem } from './inspiration-card.js'
 import { InspirationCardMenu } from './InspirationCardMenu.jsx'
 import { OrganicShimmerOverlay } from './OrganicShimmer.jsx'
@@ -44,6 +45,7 @@ export function InspirationCard({
   onToggleSelect,
   onToggleFavorite,
   onReplicate,
+  onRetryImport,
   onOpenContextMenu,
 }) {
   const row = descriptor?.source_row || descriptor
@@ -51,6 +53,7 @@ export function InspirationCard({
   const isLocal = Boolean(row?.is_local)
   const importing = isImportingRow(row)
   const failed = isFailedRow(row)
+  const analyzing = !importing && hasRunningAnalysis(row)
   const isFavorite = Boolean(row?.is_favorite)
   const videoSrc = pickVideoSrc(row)
   const coverUrl = socialItem.coverUrl || ''
@@ -94,6 +97,11 @@ export function InspirationCard({
     stopCardEvent(event)
     if (replicateBusy || importing) return
     onReplicate?.(row)
+  }
+
+  const handleRetryImportClick = (event) => {
+    stopCardEvent(event)
+    onRetryImport?.(row)
   }
 
   let coverNode
@@ -237,7 +245,26 @@ export function InspirationCard({
       >
         <span className="omx-card-act-label">{t('card.cta.detail')}</span>
       </Button>
-      {typeof onReplicate === 'function' ? (
+      {failed && isLocal && row?.source_url && typeof onRetryImport === 'function' ? (
+        <Button
+          type="button"
+          variant="primary"
+          size="sm"
+          className="omx-card-act-btn is-primary"
+          data-card-action="retry-import"
+          aria-label={t('card.cta.retryImport')}
+          leadingIcon={<RotateCcw size={13} aria-hidden="true" />}
+          onClick={handleRetryImportClick}
+          onMouseDown={(event) => event.stopPropagation()}
+          onPointerDown={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            isolateInnerCardKey(event)
+            if (event.key === 'Enter' || event.key === ' ') handleRetryImportClick(event)
+          }}
+        >
+          <span className="omx-card-act-label">{t('card.cta.retryImport')}</span>
+        </Button>
+      ) : typeof onReplicate === 'function' ? (
         <Button
           type="button"
           variant="primary"
@@ -265,6 +292,12 @@ export function InspirationCard({
     <div className="omx-card-importing-overlay" aria-hidden="true">
       <OrganicShimmerOverlay />
       {statusPill ? <span className="omx-card-progress" role="status">{statusPill}</span> : null}
+    </div>
+  ) : analyzing ? (
+    <div className="omx-card-analyzing-wrap">
+      <span className="omx-card-analyzing" role="status" data-analyzing="true">
+        {t('card.status.analyzing')}
+      </span>
     </div>
   ) : null
 
