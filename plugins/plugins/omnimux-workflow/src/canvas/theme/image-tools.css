@@ -433,9 +433,14 @@
   cursor: pointer;
 }
 
-.wf-imgtool-chip:hover {
+.wf-imgtool-chip:not(:disabled):hover {
   background: var(--dsw-alias-interactive-bg-hover, var(--wb-pill-hover));
   color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+}
+
+.wf-imgtool-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .wf-imgtool-chip--on {
@@ -1194,4 +1199,52 @@
   min-width: 120px;
   font-size: 12px;
   color: var(--dsw-alias-label-secondary, var(--wb-text-secondary));
+}
+
+.wf-imgtool-outpaint-stage {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 240px;
+  min-height: 240px;
+  padding: 20px;
+  border-radius: 14px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
+  background: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
+  overflow: hidden;
+}
+
+.wf-imgtool-outpaint-frame {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  border: 2px dashed var(--dsw-alias-state-done-primary, var(--wb-brand-indigo));
+  border-radius: 6px;
+  background-color: var(--dsw-alias-bg-module-platform, var(--wb-surface-raised));
+  background-image:
+    linear-gradient(45deg, color-mix(in srgb, var(--dsw-alias-label-primary, var(--wb-text-primary)) 12%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in srgb, var(--dsw-alias-label-primary, var(--wb-text-primary)) 12%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--dsw-alias-label-primary, var(--wb-text-primary)) 12%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--dsw-alias-label-primary, var(--wb-text-primary)) 12%, transparent) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  touch-action: none;
+  user-select: none;
+}
+
+.wf-imgtool-outpaint-img {
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.wf-imgtool-outpaint-bar {
+  box-sizing: border-box;
+  max-width: min(760px, 100%);
+  justify-content: center;
 }

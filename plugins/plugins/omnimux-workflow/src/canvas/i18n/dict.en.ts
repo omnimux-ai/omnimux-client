@@ -1406,6 +1406,14 @@ const en: Record<DictKey, string> = {
   'videoReshoot.noWorkspace': 'No active workspace found for reshoot',
   'videoReshoot.noVideo': 'Source video address is missing',
   'videoReshoot.createFailed': 'Failed to create reshoot node, please try again',
+  'imgTool.outpaint.title': 'Outpaint',
+  'imgTool.outpaint.suffix': 'Outpainted',
+  'imgTool.outpaint.guideSuffix': 'Outpaint Canvas',
+  'imgTool.outpaint.original': 'Original',
+  'imgTool.outpaint.ratios': 'Outpaint aspect ratio',
+  'imgTool.outpaint.promptPlaceholder': 'Describe extended scenery (optional)',
+  'imgTool.outpaint.submit': 'Generate Outpaint',
+  'imgTool.outpaint.failed': 'Failed to start outpaint',
 };
 
 export default en;

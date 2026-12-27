@@ -11,6 +11,7 @@ import { RelightPanel } from './RelightPanel';
 import { EmotionAdjustOverlay } from './EmotionAdjustOverlay';
 import { ImageMaskEditorOverlay, type MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
 import { ElementEditOverlay, type ElementEditSubmitPayload } from './ElementEditOverlay';
+import { OutpaintOverlay, type OutpaintSubmitPayload } from './OutpaintOverlay';
 
 export interface ImageToolsOverlayHostProps {
   mode: ImageToolMode;
@@ -27,6 +28,8 @@ export interface ImageToolsOverlayHostProps {
   onMaskError?: (message: string) => void;
   onSubmitElementEdit?: (payload: ElementEditSubmitPayload) => void;
   onElementEditError?: (message: string) => void;
+  onSubmitOutpaint?: (payload: OutpaintSubmitPayload) => void;
+  onOutpaintError?: (message: string) => void;
   onClose: () => void;
 }
 
@@ -45,6 +48,8 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   onMaskError,
   onSubmitElementEdit,
   onElementEditError,
+  onSubmitOutpaint,
+  onOutpaintError,
   onClose,
 }) => {
   if (mode === 'customize') {
@@ -138,6 +143,17 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         imageUrl={previewUrl}
         onSubmit={onSubmitElementEdit}
         onError={onElementEditError}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'outpaint' && onSubmitOutpaint && onOutpaintError) {
+    return (
+      <OutpaintOverlay
+        open
+        imageUrl={previewUrl}
+        onSubmit={onSubmitOutpaint}
+        onError={onOutpaintError}
         onClose={onClose}
       />
     );
