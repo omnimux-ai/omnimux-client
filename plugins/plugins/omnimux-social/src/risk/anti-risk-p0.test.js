@@ -292,8 +292,14 @@ describe('Anti-Risk P0 regressions and Iron Gate', () => {
     await session.typeTextHuman('First\nSecond', { mode: 'human' })
     await session.dispose()
     assert.ok(sent.some((m) => m.method === 'Input.dispatchKeyEvent' && m.params?.type === 'keyDown' && m.params?.key === 'Enter' && m.params?.windowsVirtualKeyCode === 13))
-    assert.ok(sent.some((m) => m.method === 'Input.insertText' && m.params?.text?.includes('First')))
-    assert.ok(sent.some((m) => m.method === 'Input.insertText' && m.params?.text?.includes('Second')))
+    const emitted = sent
+      .map((m) => {
+        if (m.method === 'Input.insertText') return m.params?.text || ''
+        if (m.method === 'Input.dispatchKeyEvent' && m.params?.type === 'keyDown' && m.params?.key === 'Enter') return '\n'
+        return ''
+      })
+      .join('')
+    assert.equal(emitted, 'First\nSecond')
   })
 
   it('closes review findings: non-boolean lock bypass, runtimeKind flip, MCP element/draft bypass, type prose, launch_profile gate, and checker_url validation', async () => {
