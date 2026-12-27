@@ -620,13 +620,17 @@ test('steward stays on the session model after a private delegation ends in a re
   })
 })
 
-for (const history of ['note', 'batch']) {
-  test(`a recipient work cannot prove the origin of a relay ${history}`, async t => {
-    assert.deepEqual(await probeStewardHistory(t, { history }), {
-      calls: ['session-test/original'], decision: 'switch',
-    }, history)
+test('a recipient work cannot prove the origin of a relay note', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { history: 'note' }), {
+    calls: ['session-test/original'], decision: 'switch',
   })
-}
+})
+
+test('a recipient work cannot prove the origin of a relay batch', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { history: 'batch' }), {
+    calls: ['session-test/original'], decision: 'switch',
+  })
+})
 
 test('steward stays on the session model when a regular sender passes on privacy-scoped work', async t => {
   assert.deepEqual(await probeStewardHistory(t, { history: 'private-upstream-delegation' }), {
