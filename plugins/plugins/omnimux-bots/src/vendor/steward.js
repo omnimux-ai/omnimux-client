@@ -3,6 +3,8 @@
 // Apache-2.0 §4(b) modification notice (2026-12-03):
 // - Replaced relative import `estimateTokens` from `./text.js` with an inline pure shim from upstream `ds-bot/src/host/text.js` (lines 45-49).
 // - De-branded references in `CHECKPOINT_PROMPT` and `checkpointText` from `'DS Bot'` -> `'omnimux-bots'` and `'read_own_chat'` -> `'omnimux_bot_read_own_chat'`.
+// Apache-2.0 §4(b) modification notice (2026-12-27):
+// - Synced `linesFor` reserve deadzone fix and `inputCeiling` clamping from upstream PR #4656 (`MIN_USABLE_WINDOW = 1_024`).
 //
 // The context steward. Once a Bot's conversation passes its check line, a separate,
 // small model call reads the latest messages and decides one thing: has the work
@@ -26,13 +28,22 @@ export const DEFAULT_CHECK_RATIO = 0.8
 // Context sizes between requests are estimates, so the hard line stays a little
 // below what the model can actually take.
 const HARD_SHARE = 0.95
+const MIN_USABLE_WINDOW = 1_024
 const STEWARD_TOKENS = 6_000
 const STEWARD_LINE_MAX = 1_500
 
-export function linesFor({ window, reserve, checkRatio, checkTokens }) {
+export function linesFor({ window, reserve, checkRatio, checkTokens, inputCeiling }) {
   const declared = Number.isInteger(window) && window > 0 ? window : DEFAULT_WINDOW
   const room = Number.isInteger(reserve) && reserve > 0 ? reserve : 0
-  const usable = Math.max(declared - room, Math.floor(declared / 2))
+  const remaining = declared - room
+  // Subtract the full output reserve whenever it still leaves a usable input
+  // budget (>= MIN_USABLE_WINDOW) so large reserves (> window / 2) do not lift
+  // check/hard above the real input cliff into a 400 deadlock. Only an
+  // out-of-bounds reserve that would consume the whole window falls back to half.
+  let usable = room === 0 || remaining >= MIN_USABLE_WINDOW ? remaining : Math.floor(declared / 2)
+  if (Number.isInteger(inputCeiling) && inputCeiling >= MIN_USABLE_WINDOW && inputCeiling < usable) {
+    usable = inputCeiling
+  }
   const hard = Math.floor(usable * HARD_SHARE)
   const ratio = typeof checkRatio === 'number' && checkRatio > 0 && checkRatio < 1 ? checkRatio : DEFAULT_CHECK_RATIO
   const check = Math.min(Math.floor(usable * ratio), hard)

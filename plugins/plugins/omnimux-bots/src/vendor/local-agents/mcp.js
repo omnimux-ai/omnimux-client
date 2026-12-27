@@ -11,6 +11,9 @@
 //   bounded slab `readBody` (408 timeout / 413 payload limit), and `detach`/`rebind` `bindingEpoch` isolation.
 // - Preserved existing `omnimux-bots` hardening (SHA-256 + `timingSafeEqual` auth, `Origin` rejection,
 //   `isLoopbackHost` validation, 415 Content-Type check, 4 MiB default body cap, and `omnimux-bots` `serverInfo`).
+// Apache-2.0 §4(b) modification notice (2026-12-27):
+// - Synced `exposedToolNames()` read-only cached Set (invalidated on `notifyToolsChanged`, `detach`, `rebind`,
+//   `close`, and refreshed on `tools/list` when `bindingEpoch` matches) from upstream PR #4652.
 //
 // The loopback MCP server: one per CLI session, Streamable HTTP on 127.0.0.1
 // with a random port and a per-session bearer token. It serves only the scoped
@@ -27,6 +30,28 @@ export const DEFAULT_BODY_TIMEOUT_MS = 30_000
 const BODY_SLAB_BYTES = 64 * 1024
 const MAX_TIMEOUT_MS = 0x7fffffff
 const MAX_BODY_LIMIT_BYTES = Math.min(bufferConstants.MAX_STRING_LENGTH, 256 * 1024 * 1024)
+
+const readOnlyToolNameSetError = () => {
+  throw new TypeError('exposedToolNames() returns a read-only Set')
+}
+const freezeToolNameSet = (names) => {
+  Object.defineProperties(names, {
+    add: { value: readOnlyToolNameSetError, enumerable: false, configurable: false, writable: false },
+    delete: { value: readOnlyToolNameSetError, enumerable: false, configurable: false, writable: false },
+    clear: { value: readOnlyToolNameSetError, enumerable: false, configurable: false, writable: false },
+  })
+  return Object.freeze(names)
+}
+const EMPTY_TOOL_NAMES = freezeToolNameSet(new Set())
+const exposedToolsKey = (listed) => {
+  const parts = []
+  for (const tool of listed) {
+    if (typeof tool?.name !== 'string' || tool.name === '') continue
+    const descLen = typeof tool.description === 'string' ? tool.description.length : 0
+    parts.push(`${tool.name.length}:${tool.name}:${descLen}`)
+  }
+  return parts.sort().join('\0')
+}
 
 function sha256Digest(value) {
   return createHash('sha256').update(String(value ?? ''), 'utf8').digest()
@@ -91,6 +116,7 @@ export class LoopbackMcp {
     this.admissionEpoch = 0
     this.admissionClosedReason = undefined
     this.lastAdmissionCloseReason = undefined
+    this.exposedToolsCache = undefined
     this.server = createServer((request, response) => void this.serve(request, response).catch(() => {
       try {
         if (!response.headersSent && !response.destroyed) response.writeHead(500)
@@ -123,6 +149,7 @@ export class LoopbackMcp {
   // Notify connected MCP clients (Streamable HTTP GET SSE streams) that the
   // Bot's scoped team tool list changed so they refresh tools/list without restart.
   notifyToolsChanged() {
+    this.exposedToolsCache = undefined
     const payload = `data: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })}\n\n`
     let notified = 0
     for (const stream of [...this.streams]) {
@@ -166,6 +193,26 @@ export class LoopbackMcp {
     return Array.isArray(listed) ? listed : []
   }
 
+  cacheExposedToolNames(listed, key) {
+    const names = new Set()
+    for (const tool of listed) {
+      if (typeof tool?.name === 'string' && tool.name !== '') names.add(tool.name)
+    }
+    const frozen = names.size === 0 ? EMPTY_TOOL_NAMES : freezeToolNameSet(names)
+    this.exposedToolsCache = { key, names: frozen }
+    return frozen
+  }
+
+  // Tool names currently exposed by this loopback server as a frozen read-only Set.
+  exposedToolNames() {
+    if (this.closed) return EMPTY_TOOL_NAMES
+    const listed = this.liveTools()
+    const key = exposedToolsKey(listed)
+    const cached = this.exposedToolsCache
+    if (cached !== undefined && cached.key === key) return cached.names
+    return this.cacheExposedToolNames(listed, key)
+  }
+
   // Detaches the loopback server from an idle live session while keeping its
   // listener, bearer token, and open SSE streams alive for a shared CLI process.
   detach() {
@@ -181,6 +228,7 @@ export class LoopbackMcp {
     this.admissionClosedReason = undefined
     this.lastAdmissionCloseReason = undefined
     this.detached = true
+    this.exposedToolsCache = undefined
     this.onToolsListed = undefined
     this.onStreamsEmpty = undefined
     this.onCallClosed = undefined
@@ -197,6 +245,7 @@ export class LoopbackMcp {
     this.admissionClosedReason = undefined
     this.lastAdmissionCloseReason = undefined
     this.detached = false
+    this.exposedToolsCache = undefined
     this.tools = tools
     this.onCall = onCall
     this.onToolsListed = onToolsListed
@@ -208,6 +257,7 @@ export class LoopbackMcp {
     if (this.closed) return
     this.closed = true
     this.detached = false
+    this.exposedToolsCache = undefined
     this.bindingEpoch += 1
     this.admissionEpoch += 1
     this.admissionClosedReason = undefined
@@ -352,8 +402,14 @@ export class LoopbackMcp {
       case 'ping':
         return { jsonrpc: '2.0', id, result: {} }
       case 'tools/list': {
+        const epoch = this.bindingEpoch
         const listed = this.liveTools()
         this.onToolsListed?.(listed)
+        if (this.closed || this.bindingEpoch !== epoch) {
+          this.exposedToolsCache = undefined
+        } else {
+          this.cacheExposedToolNames(listed, exposedToolsKey(listed))
+        }
         return { jsonrpc: '2.0', id, result: { tools: listed.map(tool => ({ name: tool.name, description: tool.description ?? '', inputSchema: flattenSchema(tool.parameters ?? { type: 'object', properties: {} }) })) } }
       }
       default:
