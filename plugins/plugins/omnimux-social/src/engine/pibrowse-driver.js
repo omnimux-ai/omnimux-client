@@ -295,11 +295,15 @@ export function createPiBrowseDriver(deps) {
         cleanOptionalId(existing?.persona_id) ??
         fallbackPersonaId
       let nextBody = body
-      if (body.overrides && typeof body.overrides === 'object' && !Array.isArray(body.overrides) && Object.keys(body.overrides).length > 0) {
-        const personasRes = await callIpc('personas.list', {}).catch(() => [])
+      const effectiveOverrides = body.overrides !== undefined ? body.overrides : existing?.overrides
+      const hasNonEmptyOverrides = Boolean(
+        effectiveOverrides && typeof effectiveOverrides === 'object' && !Array.isArray(effectiveOverrides) && Object.keys(effectiveOverrides).length > 0,
+      )
+      if (hasNonEmptyOverrides) {
+        const personasRes = await callIpc('personas.list', {})
         const personas = asArray(personasRes, 'personas')
         const basePersona = personas.find((p) => p && p.id === resolvedPersonaId) || (resolvedPersonaId ? { id: resolvedPersonaId } : null)
-        const validated = validateProfileOverrides(body.overrides, {
+        const validated = validateProfileOverrides(effectiveOverrides, {
           basePersona,
           personas,
           hostPlatform: deps.platform,
@@ -322,6 +326,19 @@ export function createPiBrowseDriver(deps) {
         ...(body.project_id || body.groupId ? { project_id: body.project_id || body.groupId } : {}),
         ...(body.proxy_id || body.proxyId ? { proxy_id: body.proxy_id || body.proxyId } : {}),
         ...(body.start_urls || body.startUrl ? { start_urls: body.start_urls || [body.startUrl] } : {}),
+      }
+      const rawTplOverrides = templateInput.overrides
+      if (rawTplOverrides && typeof rawTplOverrides === 'object' && !Array.isArray(rawTplOverrides) && Object.keys(rawTplOverrides).length > 0) {
+        const personasRes = await callIpc('personas.list', {})
+        const personas = asArray(personasRes, 'personas')
+        const tplPersonaId = cleanOptionalId(templateInput.persona_id) ?? cleanOptionalId(templateInput.persona)
+        const basePersona = tplPersonaId ? (personas.find((p) => p && p.id === tplPersonaId) || { id: tplPersonaId }) : null
+        const validated = validateProfileOverrides(rawTplOverrides, {
+          basePersona,
+          personas,
+          hostPlatform: deps.platform,
+        })
+        templateInput.overrides = validated.overrides
       }
       const template = normalizeProfilePayload(templateInput, null, { allowEmptyPersona: true, allowEmptyName: true })
       const res = await callIpc('profiles.createMany', {
@@ -369,7 +386,19 @@ export function createPiBrowseDriver(deps) {
         const existing = await findLocalProfile(profileId)
         if (!existing) throw new SocialError('not-found', `Profile "${profileId}" not found`)
         if (existing.running) throw new SocialError('conflict', 'Stop the running profile before changing Persona or reseeding')
-        await callIpc('profiles.upsert', normalizeProfilePayload({ persona_id: requestedPersona }, existing))
+        let patch = { persona_id: requestedPersona }
+        if (existing.overrides && typeof existing.overrides === 'object' && !Array.isArray(existing.overrides) && Object.keys(existing.overrides).length > 0) {
+          const personasRes = await callIpc('personas.list', {})
+          const personas = asArray(personasRes, 'personas')
+          const basePersona = personas.find((p) => p && p.id === requestedPersona) || { id: requestedPersona }
+          const validated = validateProfileOverrides(existing.overrides, {
+            basePersona,
+            personas,
+            hostPlatform: deps.platform,
+          })
+          patch = { ...patch, overrides: validated.overrides }
+        }
+        await callIpc('profiles.upsert', normalizeProfilePayload(patch, existing))
       }
       const res = await callIpc('profiles.reseed', { id: profileId })
       return { ok: true, profile: redactAny(res) }
@@ -435,17 +464,20 @@ export function createPiBrowseDriver(deps) {
       }
       const profileId = cleanOptionalId(body.profileId ?? body.id)
       const existing = profileId ? await findLocalProfile(profileId) : null
-      const personasRes = await callIpc('personas.list', {}).catch(() => [])
+      const rawOverrides = body.overrides !== undefined ? body.overrides : (existing?.overrides ?? {})
+      const hasNonEmptyOverrides = Boolean(
+        rawOverrides && typeof rawOverrides === 'object' && !Array.isArray(rawOverrides) && Object.keys(rawOverrides).length > 0,
+      )
+      const personasRes = hasNonEmptyOverrides ? await callIpc('personas.list', {}) : await callIpc('personas.list', {}).catch(() => [])
       const personas = asArray(personasRes, 'personas')
-      const personaId =
+      const resolvedPersonaId =
         cleanOptionalId(body.persona_id ?? body.personaId ?? body.persona) ??
         cleanOptionalId(existing?.persona_id) ??
         pickDefaultPersonaId(personas, deps.platform)
-      if (!personaId) {
+      if (!resolvedPersonaId) {
         throw new SocialError('invalid-input', 'A valid Persona ID is required for profile preview')
       }
-      const basePersona = personas.find((p) => p && p.id === personaId) || { id: personaId }
-      const rawOverrides = body.overrides !== undefined ? body.overrides : (existing?.overrides ?? {})
+      const basePersona = personas.find((p) => p && p.id === resolvedPersonaId) || { id: resolvedPersonaId }
       const { overrides, warnings } = validateProfileOverrides(rawOverrides, {
         basePersona,
         personas,
@@ -469,7 +501,7 @@ export function createPiBrowseDriver(deps) {
           ? existing.timezone.trim()
           : 'UTC'
       const preview = await callIpc('profile.preview', {
-        persona_id: personaId,
+        persona_id: resolvedPersonaId,
         overrides,
         is_new: isNew,
         fp_seed: fpSeed,
@@ -478,7 +510,7 @@ export function createPiBrowseDriver(deps) {
       })
       return {
         ok: true,
-        personaId,
+        personaId: resolvedPersonaId,
         overrides,
         warnings,
         preview: redactAny(preview),

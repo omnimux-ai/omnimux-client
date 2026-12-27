@@ -55,7 +55,10 @@ function checkMcpUrlListSafety(upstreamToolName, args) {
   for (const listCandidate of [args?.urls, args?.plan?.urls, args?.spec?.urls]) {
     if (Array.isArray(listCandidate)) {
       for (const item of listCandidate) {
-        if (typeof item === 'string' && item.trim()) urls.push(item)
+        if (typeof item !== 'string' || !item.trim()) {
+          return makePolicyDenyDecision('unsafe-url', `MCP ${upstreamToolName} blocked: warmup URL entries must be non-empty strings`)
+        }
+        urls.push(item)
       }
     } else if (typeof listCandidate === 'string' && listCandidate.trim()) {
       urls.push(listCandidate)
@@ -106,7 +109,7 @@ function checkMcpPublishSemantics(upstreamToolName, args) {
     const isRisky = PUBLISH_OR_RISK_ACTION_RE.test(f) || EXACT_RISKY_LABEL_RE.test(f)
     if (!isRisky) return false
     // Only exempt if the exact matched text itself indicates a safe draft-only action
-    return !(DRAFT_SAFE_HINT_RE.test(f) && !/(publish\s+now|confirm\s+publish|delete\s+account|permanent(?:ly)?\s+delete|pay\s+now|confirm\s+payment|立即发布|确认发布|删除账号|永久删除|立即付款|确认支付)/i.test(f))
+    return !(DRAFT_SAFE_HINT_RE.test(f) && !/(publish\s+now|confirm\s+publish|post\s+now|submit\s+post|send\s+post|delete\s+(?:account|post)|remove\s+account|permanent(?:ly)?\s+delete|purchase|checkout|pay\s+now|confirm\s+payment|transfer|wire|立即发布|确认发布|删除账号|永久删除|立即付款|确认支付)/i.test(f))
   })
   if (hitText) {
     return makePolicyDenyDecision(
@@ -280,6 +283,15 @@ export function extractMcpProfileRefs(args) {
       if (val.includes(',')) {
         for (const part of val.split(',')) {
           pushProfileRef(seen, refs, part)
+        }
+      }
+    }
+  }
+  if (Array.isArray(args.targets)) {
+    for (const target of args.targets) {
+      if (target && typeof target === 'object') {
+        for (const tk of ['id', 'profileId', 'profile_id']) {
+          if (typeof target[tk] === 'string') pushProfileRef(seen, refs, target[tk])
         }
       }
     }

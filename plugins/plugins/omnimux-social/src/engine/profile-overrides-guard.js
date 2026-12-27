@@ -24,12 +24,21 @@ const DEFAULT_DPRS = Object.freeze([1, 2])
 
 function personaOsFamily(persona) {
   const raw = `${String(persona?.os || '')} ${String(persona?.id || '')}`.toLowerCase()
-  if (/mac|darwin|os\s*x/.test(raw)) return 'macos'
-  if (/win/.test(raw)) return 'windows'
-  if (/android/.test(raw)) return 'android'
-  if (/ios|iphone|ipad/.test(raw)) return 'ios'
-  if (/linux|ubuntu|debian|fedora/.test(raw)) return 'linux'
+  if (/\b(?:mac|macos|darwin)\b|os\s*x/.test(raw)) return 'macos'
+  if (/\bwin(?:dows|32|64)?\b/.test(raw)) return 'windows'
+  if (/\bandroid\b/.test(raw)) return 'android'
+  if (/\b(?:ios|iphone|ipad)\b/.test(raw)) return 'ios'
+  if (/\b(?:linux|ubuntu|debian|fedora)\b/.test(raw)) return 'linux'
   return 'unknown'
+}
+
+function parseStrictFiniteNumber(val) {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : Number.NaN
+  if (typeof val === 'string' && val.trim() !== '') {
+    const num = Number(val.trim())
+    return Number.isFinite(num) ? num : Number.NaN
+  }
+  return Number.NaN
 }
 
 function allowedDprsForOs(osFamily) {
@@ -180,16 +189,18 @@ export function validateProfileOverrides(
       throw new SocialError('invalid-input', 'overrides.gpu must be a non-empty donor persona ID string')
     }
     const donorId = rawOverrides.gpu.trim()
-    if (Array.isArray(personas) && personas.length > 0 && baseOs !== 'unknown') {
-      const donor = personas.find((p) => p && p.id === donorId)
-      if (donor) {
-        const donorOs = personaOsFamily(donor)
-        if (donorOs !== 'unknown' && donorOs !== baseOs) {
-          throw new SocialError(
-            'invalid-input',
-            `Cross-OS GPU override is blocked (${donorOs} donor on ${baseOs} persona)`,
-          )
-        }
+    const hasCatalog = Array.isArray(personas) && personas.length > 0
+    const donor = hasCatalog ? personas.find((p) => p && p.id === donorId) : null
+    if (hasCatalog && !donor) {
+      throw new SocialError('invalid-input', `Unknown GPU donor persona ID "${donorId}"`)
+    }
+    if (baseOs !== 'unknown') {
+      const donorOs = donor ? personaOsFamily(donor) : personaOsFamily({ id: donorId })
+      if (donorOs !== 'unknown' && donorOs !== baseOs) {
+        throw new SocialError(
+          'invalid-input',
+          `Cross-OS GPU override is blocked (${donorOs} donor on ${baseOs} persona)`,
+        )
       }
     }
     out.gpu = donorId
@@ -199,8 +210,8 @@ export function validateProfileOverrides(
     if (!isPlainObject(rawOverrides.geolocation)) {
       throw new SocialError('invalid-input', 'overrides.geolocation must be an object with latitude and longitude')
     }
-    const lat = Number(rawOverrides.geolocation.latitude)
-    const lon = Number(rawOverrides.geolocation.longitude)
+    const lat = parseStrictFiniteNumber(rawOverrides.geolocation.latitude)
+    const lon = parseStrictFiniteNumber(rawOverrides.geolocation.longitude)
     if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
       throw new SocialError('invalid-input', 'overrides.geolocation.latitude must be between -90 and 90')
     }
@@ -234,14 +245,14 @@ export function validateProfileOverrides(
       netinfo.effectiveType = rawOverrides.netinfo.effectiveType
     }
     if (rawOverrides.netinfo.downlink !== undefined) {
-      const dl = Number(rawOverrides.netinfo.downlink)
+      const dl = parseStrictFiniteNumber(rawOverrides.netinfo.downlink)
       if (!Number.isFinite(dl) || dl < 0 || dl > 10 || !assertStepMultiple(dl, 0.05)) {
         throw new SocialError('invalid-input', 'overrides.netinfo.downlink must be 0..10 in steps of 0.05')
       }
       netinfo.downlink = Number(dl.toFixed(2))
     }
     if (rawOverrides.netinfo.rtt !== undefined) {
-      const rtt = Number(rawOverrides.netinfo.rtt)
+      const rtt = parseStrictFiniteNumber(rawOverrides.netinfo.rtt)
       if (!Number.isInteger(rtt) || rtt < 0 || rtt > 3000 || rtt % 50 !== 0) {
         throw new SocialError('invalid-input', 'overrides.netinfo.rtt must be an integer 0..3000 in steps of 50')
       }

@@ -645,7 +645,7 @@ export function createRuntimeActions({
           dwellSeconds: params.dwellSeconds,
           followLink: params.followLink !== false,
           atOnce: params.atOnce,
-          setStage: params.setStage === true,
+          setStage: caller === 'ui' && params.setStage === true,
           targets,
         })
         await riskController?.recordAuditEvent?.({
@@ -656,6 +656,12 @@ export function createRuntimeActions({
         return res
       }
       case 'farm_pause': {
+        if (caller !== 'ui') {
+          throw new SocialError(
+            'account-permission-owner-only',
+            'Pausing or resuming warmup farms (which govern cold_start_farm_lock) is restricted to direct owner UI actions',
+          )
+        }
         if (typeof driver.pauseFarm !== 'function') {
           throw new SocialError('runtime-unavailable', 'Driver does not support farm.pause')
         }
@@ -663,14 +669,6 @@ export function createRuntimeActions({
         const listed = await driver.listFarms()
         const farm = (listed.farms || []).find((f) => f && f.id === farmId)
         if (!farm) throw new SocialError('not-found', `Warmup farm "${farmId}" not found`)
-        const targetIds = Array.isArray(farm.targets)
-          ? farm.targets.map((t) => t?.id).filter(Boolean)
-          : Array.isArray(farm.profiles)
-            ? farm.profiles.map((p) => p?.id || p?.profile_id).filter(Boolean)
-            : []
-        if (targetIds.length > 0) {
-          await ctx.assertProfileIdsUsableForCaller(targetIds, caller)
-        }
         const paused = params.paused !== false
         const res = await driver.pauseFarm({ farmId, paused })
         await riskController?.recordAuditEvent?.({
@@ -681,6 +679,12 @@ export function createRuntimeActions({
         return res
       }
       case 'farm_delete': {
+        if (caller !== 'ui') {
+          throw new SocialError(
+            'account-permission-owner-only',
+            'Deleting warmup farms (which govern cold_start_farm_lock) is restricted to direct owner UI actions',
+          )
+        }
         if (typeof driver.deleteFarm !== 'function') {
           throw new SocialError('runtime-unavailable', 'Driver does not support farm.delete')
         }
@@ -690,14 +694,6 @@ export function createRuntimeActions({
         const listed = await driver.listFarms()
         const farm = (listed.farms || []).find((f) => f && f.id === farmId)
         if (!farm) throw new SocialError('not-found', `Warmup farm "${farmId}" not found`)
-        const targetIds = Array.isArray(farm.targets)
-          ? farm.targets.map((t) => t?.id).filter(Boolean)
-          : Array.isArray(farm.profiles)
-            ? farm.profiles.map((p) => p?.id || p?.profile_id).filter(Boolean)
-            : []
-        if (targetIds.length > 0) {
-          await ctx.assertProfileIdsUsableForCaller(targetIds, caller)
-        }
         const res = await driver.deleteFarm({ farmId })
         await riskController?.recordAuditEvent?.({
           type: 'farm_deleted',

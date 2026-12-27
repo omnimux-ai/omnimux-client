@@ -3,6 +3,7 @@ import { isIP } from 'node:net'
 import {
   isAllowedPublicPort,
   isAlternativeNumericIpv4,
+  isBlockedIp,
   isPrivateHostname,
   normalizeHostname,
   resolvePublicHost,
@@ -84,7 +85,11 @@ export async function assertSafeProxySniffTarget({ host, port, allowLocalLoopbac
   if (!rawHost || CONTROL_CHAR_RE.test(rawHost) || rawHost.includes('|') || rawHost.includes('/')) {
     throw new SocialError('insecure-endpoint', 'Proxy sniff host is missing or contains forbidden characters')
   }
-  const portNum = typeof port === 'number' ? port : Number.parseInt(String(port ?? ''), 10)
+  const rawPortStr = typeof port === 'number' && Number.isInteger(port) ? String(port) : String(port ?? '').trim()
+  if (!/^\d+$/.test(rawPortStr)) {
+    throw new SocialError('invalid-input', 'Proxy sniff port must be an integer between 1 and 65535')
+  }
+  const portNum = Number(rawPortStr)
   if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
     throw new SocialError('invalid-input', 'Proxy sniff port must be an integer between 1 and 65535')
   }
@@ -115,10 +120,10 @@ export async function assertSafeProxySniffTarget({ host, port, allowLocalLoopbac
   }
 
   if (isIP(normalized) === 0) {
-    const resolveFn = typeof lookup === 'function' ? lookup : (hostname) => dnsLookup(hostname, { all: true })
+    const resolveFn = typeof lookup === 'function' ? lookup : (hostname, opts) => dnsLookup(hostname, opts)
     let records
     try {
-      const raw = await resolveFn(normalized, { all: true })
+      const raw = await resolveFn(normalized, { all: true, verbatim: true })
       records = Array.isArray(raw) ? raw : (raw ? [raw] : [])
     } catch (err) {
       throw new SocialError('insecure-endpoint', `Proxy sniff DNS lookup failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -128,7 +133,8 @@ export async function assertSafeProxySniffTarget({ host, port, allowLocalLoopbac
     }
     for (const rec of records) {
       const addr = typeof rec === 'string' ? rec : rec?.address
-      if (!addr || isPrivateHostname(normalizeHostname(addr), { allowPublicIpv6Literal: true })) {
+      const cleanAddr = normalizeHostname(String(addr || ''))
+      if (!cleanAddr || isBlockedIp(cleanAddr)) {
         throw new SocialError('insecure-endpoint', `Proxy sniff host resolved to a blocked address (${addr || 'empty'})`)
       }
     }
@@ -143,6 +149,9 @@ export async function assertSafeProxySniffTarget({ host, port, allowLocalLoopbac
 export async function assertSafeWarmupUrls(urls, { maxUrls = 20, lookup } = {}) {
   if (!Array.isArray(urls) || urls.length === 0) {
     throw new SocialError('invalid-input', 'At least one warmup URL is required')
+  }
+  if (urls.length > maxUrls) {
+    throw new SocialError('invalid-input', `Warmup URL count exceeds maximum of ${maxUrls}`)
   }
   const deduped = []
   const seen = new Set()

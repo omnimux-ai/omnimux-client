@@ -391,6 +391,7 @@ export function createPublishRuntime({
       }
     }
     const activeFarmByProfileId = new Map()
+    let farmsLoadError = null
     if (typeof driver?.listFarms === 'function') {
       try {
         const farmRes = await driver.listFarms()
@@ -413,7 +414,8 @@ export function createPublishRuntime({
           }
         }
       } catch (err) {
-        logger?.warn?.('omnimux-social: listFarms unavailable during publish context', { error: err?.message })
+        farmsLoadError = err instanceof Error ? err.message : String(err)
+        logger?.warn?.('omnimux-social: listFarms unavailable during publish context (fail-closed for browser preflight/inject)', { error: farmsLoadError })
       }
     }
     return {
@@ -426,6 +428,7 @@ export function createPublishRuntime({
       proxies,
       devices,
       activeFarmByProfileId,
+      farmsLoadError,
     }
   }
 

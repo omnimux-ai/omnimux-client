@@ -47,6 +47,7 @@ describe('Anti-Risk P0 UI wiring and locale hygiene', () => {
     assert.ok(runtimeCode.includes('data-profile-preview-modal'))
     assert.ok(runtimeCode.includes('data-profile-suggest-btn'))
     assert.ok(runtimeCode.includes('data-profile-preview-run-btn'))
+    assert.ok(runtimeCode.includes('keep_custom'))
 
     assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
     const sample = renderToStaticMarkup(

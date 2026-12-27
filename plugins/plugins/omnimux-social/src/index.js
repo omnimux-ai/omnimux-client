@@ -644,7 +644,7 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_runtime_manage',
-    description: 'Manage sidecar lifecycle, diagnostics, installs, browser profiles, personas, dry-run preview/overrides, proxies (parse/import/check/sniff/rotate), blocklists, extensions, mirror, and browser quick warmup/multi-day farms (confirm: true for deletes/purge/clear_cache/warm_start/farm_create/farm_delete).',
+    description: 'Manage sidecar lifecycle, diagnostics, installs, browser profiles, personas, dry-run preview/overrides, proxies (parse/import/check/sniff/rotate), blocklists, extensions, mirror, and browser quick warmup/multi-day farms (confirm: true for deletes/purge/clear_cache/warm_start/farm_create; farm_pause and farm_delete are UI-only owner actions).',
     parameters: objectParams({
       action: {
         type: 'string',

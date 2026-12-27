@@ -395,13 +395,26 @@ export function RuntimeEnvTab({
   }
 
   const buildOverridesPayload = () => {
-    const next = {}
-    if (cfgMemoryGb) next.memory_gb = Number(cfgMemoryGb)
-    if (cfgCores) next.cores = Number(cfgCores)
-    if (cfgCanvas === 'real' || cfgCanvas === 'noise') next.canvas = cfgCanvas
-    if (cfgScreenMode === '1920x1080') next.screen = { width: 1920, height: 1080, device_pixel_ratio: 2 }
-    if (cfgUiLocale.trim()) next.ui_locale = cfgUiLocale.trim()
-    return next
+    const base =
+      configProfileTarget?.overrides && typeof configProfileTarget.overrides === 'object' && !Array.isArray(configProfileTarget.overrides)
+        ? { ...configProfileTarget.overrides }
+        : {}
+    if (cfgMemoryGb) base.memory_gb = Number(cfgMemoryGb)
+    else delete base.memory_gb
+    if (cfgCores) base.cores = Number(cfgCores)
+    else delete base.cores
+    if (cfgCanvas === 'real' || cfgCanvas === 'noise') base.canvas = cfgCanvas
+    else delete base.canvas
+    if (cfgScreenMode === '1920x1080') {
+      base.screen = { width: 1920, height: 1080, device_pixel_ratio: 2 }
+    } else if (cfgScreenMode === 'keep_custom' && configProfileTarget?.overrides?.screen) {
+      base.screen = configProfileTarget.overrides.screen
+    } else {
+      delete base.screen
+    }
+    if (cfgUiLocale.trim()) base.ui_locale = cfgUiLocale.trim()
+    else delete base.ui_locale
+    return base
   }
 
   const openProfileConfigModal = async (prof) => {
@@ -412,7 +425,13 @@ export function RuntimeEnvTab({
     setCfgMemoryGb(ov.memory_gb ? String(ov.memory_gb) : '')
     setCfgCores(ov.cores ? String(ov.cores) : '')
     setCfgCanvas(ov.canvas === 'real' || ov.canvas === 'noise' ? ov.canvas : '')
-    setCfgScreenMode(ov.screen ? '1920x1080' : 'real')
+    const isPreset1080 = Boolean(
+      ov.screen &&
+      ov.screen.width === 1920 &&
+      ov.screen.height === 1080 &&
+      ov.screen.device_pixel_ratio === 2,
+    )
+    setCfgScreenMode(isPreset1080 ? '1920x1080' : ov.screen ? 'keep_custom' : 'real')
     setCfgUiLocale(typeof ov.ui_locale === 'string' ? ov.ui_locale : '')
     setPreviewResult(null)
     setPreviewError('')
@@ -1384,6 +1403,17 @@ export function RuntimeEnvTab({
                 value={cfgScreenMode}
                 options={[
                   { value: 'real', label: t('profileOverrideScreenReal') },
+                  ...(configProfileTarget?.overrides?.screen &&
+                  !(
+                    configProfileTarget.overrides.screen.width === 1920 &&
+                    configProfileTarget.overrides.screen.height === 1080 &&
+                    configProfileTarget.overrides.screen.device_pixel_ratio === 2
+                  )
+                    ? [{
+                        value: 'keep_custom',
+                        label: `${configProfileTarget.overrides.screen.width}x${configProfileTarget.overrides.screen.height} @${configProfileTarget.overrides.screen.device_pixel_ratio}x`,
+                      }]
+                    : []),
                   { value: '1920x1080', label: t('profileOverrideScreen1080') },
                 ]}
                 onChange={setCfgScreenMode}
@@ -1470,6 +1500,16 @@ export function RuntimeEnvTab({
                   <div className="omnimux-social-kv">
                     <span className="omnimux-social-kv-k">{t('profilePreviewWebrtc')}</span>
                     <span className="omnimux-social-kv-v omnimux-social-mono">{previewResult.preview?.webrtc || '—'}</span>
+                  </div>
+                  <div className="omnimux-social-kv">
+                    <span className="omnimux-social-kv-k">{t('profilePreviewCanvas')}</span>
+                    <span className="omnimux-social-kv-v omnimux-social-mono">
+                      {previewResult.preview?.noise?.canvas === false || previewResult.overrides?.canvas === 'real'
+                        ? t('profileOverrideCanvasReal')
+                        : previewResult.preview?.noise?.canvas === true || previewResult.overrides?.canvas === 'noise'
+                          ? t('profileOverrideCanvasNoise')
+                          : t('profileOverrideDefault')}
+                    </span>
                   </div>
                 </div>
               </>

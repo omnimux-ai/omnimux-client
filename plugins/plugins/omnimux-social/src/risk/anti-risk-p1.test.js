@@ -375,4 +375,117 @@ describe('Anti-Risk P1 features and P0 follow-ups', () => {
       /ledger unreadable/,
     )
   })
+
+  it('closes Round 1 review blockers: UI-only farm pause/delete, strict GPU/override validation, fail-closed listFarms, inject lock, port/targets/English risk checks', async () => {
+    const dir = await makeDir()
+    const profiles = [
+      { id: 'p_farm', name: 'Warming', persona_id: 'mac-m2', proxy_id: 'px_1', timezone: 'America/Los_Angeles', languages: ['en-US', 'en'], overrides: { gpu: 'mac-m1' } },
+      { id: 'p_ok', name: 'OK', persona_id: 'mac-m2', proxy_id: 'px_2' },
+      { id: 'p_noagent', name: 'NoAgent', persona_id: 'mac-m2', proxy_id: 'px_3' },
+    ]
+    const personas = [
+      { id: 'mac-m2', os: 'macOS', gpu: 'Apple M2', screen: [1440, 900], weight: 0.4 },
+      { id: 'mac-m1', os: 'macOS', gpu: 'Apple M1', screen: [1440, 900], weight: 0.3 },
+      { id: 'win-11', os: 'Windows', gpu: 'RTX 3060', screen: [1920, 1080], weight: 0.5 },
+    ]
+    const proxies = [
+      { id: 'px_1', name: 'US1', kind: 'http', host: '93.184.216.34', port: 8080, last_ip: '93.184.216.34', last_country: 'US', last_timezone: 'America/Los_Angeles' },
+      { id: 'px_2', name: 'US2', kind: 'http', host: '93.184.216.35', port: 8080, last_ip: '93.184.216.35', last_country: 'US', last_timezone: 'America/Los_Angeles' },
+      { id: 'px_3', name: 'US3', kind: 'http', host: '93.184.216.36', port: 8080, last_ip: '93.184.216.36', last_country: 'US', last_timezone: 'America/Los_Angeles' },
+    ]
+    const farms = [{ id: 'farm_guard', name: 'Guard Farm', paused: false, targets: [{ id: 'p_farm' }] }]
+    const { paths, driver } = makeMockDriver(dir, { profiles, proxies, personas, farms })
+    const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile })
+    const riskController = createRiskController({ paths })
+    const recordsStore = createPublishRecordsStore({ paths })
+    await accountsStore.create({ id: 'a_farm', platform: 'x', handle: '@farm', profileId: 'p_farm', proxyId: 'px_1', agent_usable: true })
+    await accountsStore.create({ id: 'a_ok', platform: 'youtube', handle: '@ok', profileId: 'p_ok', proxyId: 'px_2', agent_usable: true })
+    await accountsStore.create({ id: 'a_no', platform: 'instagram', handle: '@no', profileId: 'p_noagent', proxyId: 'px_3', agent_usable: false })
+
+    const dispatcher = createSocialDispatcher({ driver, accountsStore, riskController })
+
+    // Blocker #1: agent cannot pause or delete farms to bypass cold_start_farm_lock
+    await assert.rejects(
+      () => dispatcher.manageRuntime({ action: 'farm_pause', farmId: 'farm_guard', paused: true }, { caller: 'agent' }),
+      (err) => err instanceof SocialError && err.code === 'account-permission-owner-only',
+    )
+    await assert.rejects(
+      () => dispatcher.manageRuntime({ action: 'farm_delete', farmId: 'farm_guard', confirm: true }, { caller: 'agent' }),
+      (err) => err instanceof SocialError && err.code === 'account-permission-owner-only',
+    )
+
+    // Blocker #2: unknown GPU donor rejected, persona switch re-validates existing.overrides, batchCreateProfiles validates template.overrides
+    await assert.rejects(
+      () => driver.upsertProfile({ id: 'p_ok', persona_id: 'mac-m2', overrides: { gpu: 'ghost-gpu' } }),
+      (err) => err instanceof SocialError && err.code === 'invalid-input',
+    )
+    await assert.rejects(
+      () => driver.upsertProfile({ id: 'p_farm', persona_id: 'win-11' }),
+      (err) => err instanceof SocialError && err.code === 'invalid-input',
+    )
+    await assert.rejects(
+      () => driver.batchCreateProfiles({ count: 1, persona_id: 'mac-m2', template: { overrides: { gpu: 'win-11' } } }),
+      (err) => err instanceof SocialError && err.code === 'invalid-input',
+    )
+
+    // Blocker #3: injectDraft enforces cold_start_farm_lock AND listFarms error fails closed
+    const fakeAdapter = {
+      platform: 'x',
+      studioUrl: 'https://x.com/compose/post',
+      inspectSession: async () => ({ ok: true, status: 'preflight', studioUrl: 'https://x.com/compose/post', message: 'ok' }),
+    }
+    const orchestrator = createPublishOrchestrator({
+      accountsStore,
+      driver,
+      mediaStore: { resolveMediaItems: async () => [] },
+      recordsStore,
+      riskController,
+      adapters: { get: () => fakeAdapter },
+    })
+    const draft = await orchestrator.createDraft({ platform: 'x', accountIds: ['a_farm'], caption: 'direct inject' }, { caller: 'ui' })
+    const injBlocked = await orchestrator.injectDraft({ recordId: draft.id, caller: 'ui' })
+    assert.equal(injBlocked.tasks[0].status, 'failed')
+    assert.equal(injBlocked.tasks[0].reasonCode, 'cold_start_farm_lock')
+
+    const brokenFarmDriver = { ...driver, listFarms: async () => { throw new Error('farm store down') } }
+    const brokenOrch = createPublishOrchestrator({
+      accountsStore,
+      driver: brokenFarmDriver,
+      mediaStore: { resolveMediaItems: async () => [] },
+      recordsStore,
+      riskController,
+      adapters: { get: () => fakeAdapter },
+    })
+    const failDraft = await brokenOrch.createDraft({ platform: 'x', accountIds: ['a_farm'], caption: 'fail closed' }, { caller: 'ui' })
+    const failRes = await brokenOrch.runPreflight({ recordId: failDraft.id, caller: 'ui' })
+    assert.equal(failRes.tasks[0].status, 'failed')
+    assert.equal(failRes.tasks[0].reasonCode, 'cold_start_farm_lock')
+
+    // Non-blockers: trailing garbage port rejected, MCP targets checked, English post-now preview blocked
+    await assert.rejects(
+      () => dispatcher.manageRuntime({ action: 'sniff_proxy', host: '93.184.216.34', port: '8080abc' }, { caller: 'ui' }),
+      (err) => err instanceof SocialError && err.code === 'invalid-input',
+    )
+    const guard = createMcpBrowserPermissionGuard({ accountsStore, driver })
+    const denyTarget = await guard.evaluatePreExecute({
+      name: 'mcp__omnimux-social-browser__fury_farm_plan',
+      arguments: { profile_ids: ['p_ok'], targets: [{ id: 'p_noagent' }], spec: { urls: ['https://www.wikipedia.org/'] } },
+    })
+    assert.equal(denyTarget?.kind, 'deny')
+    assert.equal(denyTarget?.info?.code, 'account-not-usable')
+
+    const denyPostNowPreview = await guard.evaluatePreExecute({
+      name: 'mcp__omnimux-social-browser__fury_click',
+      arguments: { profile_id: 'p_ok', text: 'post now preview' },
+    })
+    assert.equal(denyPostNowPreview?.kind, 'deny')
+    assert.equal(denyPostNowPreview?.info?.code, 'publish-confirmation-required')
+
+    const denyNonStrUrl = await guard.evaluatePreExecute({
+      name: 'mcp__omnimux-social-browser__fury_warm_up',
+      arguments: { profile_ids: ['p_ok'], plan: { urls: [{ url: 'file:///etc/passwd' }] } },
+    })
+    assert.equal(denyNonStrUrl?.kind, 'deny')
+    assert.equal(denyNonStrUrl?.info?.code, 'unsafe-url')
+  })
 })

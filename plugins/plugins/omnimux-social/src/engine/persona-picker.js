@@ -1,16 +1,16 @@
 const HOST_OS_MATCHERS = Object.freeze({
-  darwin: /mac/i,
-  win32: /win/i,
-  linux: /linux/i,
+  darwin: /\b(?:mac|macos|darwin)\b|os\s*x/i,
+  win32: /\bwin(?:dows|32|64)?\b/i,
+  linux: /\b(?:linux|ubuntu|debian|fedora)\b/i,
 })
 
 function normalizePersonaOsFamily(rawOs, rawId = '') {
   const text = `${String(rawOs || '')} ${String(rawId || '')}`.toLowerCase()
-  if (/mac|darwin|os\s*x/.test(text)) return 'macos'
-  if (/win/.test(text)) return 'windows'
-  if (/android/.test(text)) return 'android'
-  if (/ios|iphone|ipad/.test(text)) return 'ios'
-  if (/linux|ubuntu|debian|fedora/.test(text)) return 'linux'
+  if (/\b(?:mac|macos|darwin)\b|os\s*x/.test(text)) return 'macos'
+  if (/\bwin(?:dows|32|64)?\b/.test(text)) return 'windows'
+  if (/\bandroid\b/.test(text)) return 'android'
+  if (/\b(?:ios|iphone|ipad)\b/.test(text)) return 'ios'
+  if (/\b(?:linux|ubuntu|debian|fedora)\b/.test(text)) return 'linux'
   return 'unknown'
 }
 
