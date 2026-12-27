@@ -97,6 +97,14 @@ export const TOOLBAR_DERIVED_ACTION_REGISTRY: readonly ToolbarDerivedActionSpec[
     sourceNodeMutation: 'none',
   },
   {
+    id: 'remove-subtitle',
+    origin: 'video_remove_subtitle',
+    executionMode: 'immediate',
+    spawnPolicy: 'always-create',
+    buttonShowsTaskStatus: false,
+    sourceNodeMutation: 'none',
+  },
+  {
     id: 'image-rotate',
     origin: 'image_rotate',
     executionMode: 'immediate',

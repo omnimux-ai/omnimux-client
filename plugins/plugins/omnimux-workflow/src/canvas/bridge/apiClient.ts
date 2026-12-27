@@ -383,6 +383,17 @@ export function cropVideo(
   );
 }
 
+/** 视频节点：智能或框选去字幕并派生独立视频节点 */
+export function removeVideoSubtitle(
+  workspaceId: string,
+  payload: import('../../workflow/videoCleanRegion/schema.ts').VideoCleanRegionRequest,
+): Promise<ApiResult<import('../../workflow/videoCleanRegion/schema.ts').VideoCleanRegionResponse>> {
+  return request<import('../../workflow/videoCleanRegion/schema.ts').VideoCleanRegionResponse>(
+    WORKFLOW_API_ROUTES.removeVideoSubtitle(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload },
+  );
+}
+
 export interface ProjectPageDto {
   id: string;
   title: string;

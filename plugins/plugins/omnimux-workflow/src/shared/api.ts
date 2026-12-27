@@ -128,6 +128,9 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: reverse-prompt an image node via Hub headlessSkill. */
   reversePromptImage: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/reverse-prompt-image`,
+  /** POST: remove burned-in subtitles or overlays (auto or box mode). */
+  removeVideoSubtitle: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/remove-subtitle`,
   /** GET: list templates. POST: create template. */
   templates: `${WORKFLOW_ROUTE_PREFIX}/api/templates`,
   /** GET/DELETE one template. */
