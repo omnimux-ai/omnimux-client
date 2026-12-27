@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, InputField } from 'dsh-ui-kit'
 import { readStorageSettings, saveStorageSettings } from './reference-storage-api.js'
 
@@ -22,6 +22,12 @@ export function ReferenceStorageSection({ t }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const saving = useRef(false)
+  const loadingRef = useRef(false)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
   function apply(value) {
     setConfig(value.config)
     setSavedEnabled(value?.config?.enabled === true)
@@ -29,23 +35,48 @@ export function ReferenceStorageSection({ t }) {
     setHasCredentials(value.hasCredentials === true)
     setCredentialsWritable(value.credentialsWritable === true)
   }
+  const loadSettings = useCallback(async () => {
+    if (loadingRef.current) return
+    loadingRef.current = true
+    setError('')
+    try {
+      const value = await readStorageSettings()
+      if (mountedRef.current) apply(value)
+    } catch {
+      if (mountedRef.current) setError(t('referenceStorage.readError'))
+    } finally {
+      loadingRef.current = false
+    }
+  }, [t])
   useEffect(() => {
-    let active = true
-    readStorageSettings().then(value => { if (active) apply(value) }).catch(() => { if (active) setError(t('referenceStorage.readError')) })
-    return () => { active = false }
-  }, [])
+    void loadSettings()
+  }, [loadSettings])
   async function save() {
     if (saving.current || revision === null) return
     saving.current = true
     setBusy(true); setError(''); setNotice('')
     try {
       const value = await saveStorageSettings(Object.assign({}, config, { accessKeyId, secretAccessKey, expectedRevision: revision }))
+      if (!mountedRef.current) return
       apply(value)
       setAccessKeyId(''); setSecretAccessKey('')
       setNotice(t('referenceStorage.saved'))
     } catch (caught) {
+      if (!mountedRef.current) return
       setError(caught instanceof Error ? caught.message : t('referenceStorage.saveError'))
-    } finally { saving.current = false; setBusy(false) }
+      const isConflict = caught?.status === 409 || /conflict|revision/i.test(String(caught?.code || caught?.message || ''))
+      if (isConflict) {
+        try {
+          const fresh = await readStorageSettings()
+          if (mountedRef.current) apply(fresh)
+        } catch (reloadErr) {
+          console.warn('[omnimux] reference storage reload after 409 failed:', reloadErr instanceof Error ? reloadErr.message : String(reloadErr))
+        }
+      }
+    } finally {
+      saving.current = false
+      if (mountedRef.current) setBusy(false)
+    }
   }
   return <section className="omnimux-models-card" data-section="reference-storage" aria-label={t('referenceStorage.title')}>
     <div className="omnimux-models-card__head">
@@ -68,10 +99,17 @@ export function ReferenceStorageSection({ t }) {
         </>
       ) : null}
       {revision === null && !error ? <p role="status">{t('referenceStorage.loading')}</p> : null}
-      {error ? <p className="omnimux-reference-storage-error" role="alert">{error}</p> : null}
+      {error ? (
+        <div className="omnimux-reference-storage-error-row">
+          <p className="omnimux-reference-storage-error" role="alert">{error}</p>
+          {revision === null ? (
+            <Button type="button" variant="secondary" size="sm" onClick={() => { void loadSettings() }}>{t('auth.gate.retry')}</Button>
+          ) : null}
+        </div>
+      ) : null}
       {notice ? <p role="status">{notice}</p> : null}
       {config.enabled || savedEnabled ? (
-        <Button type="button" variant="primary" disabled={busy || revision === null} onClick={() => { void save() }}>{t(busy ? 'referenceStorage.saving' : 'referenceStorage.save')}</Button>
+        <Button type="button" variant="primary" loading={busy ? true : undefined} disabled={busy || revision === null} onClick={() => { void save() }}>{t(busy ? 'referenceStorage.saving' : 'referenceStorage.save')}</Button>
       ) : null}
     </div>
   </section>

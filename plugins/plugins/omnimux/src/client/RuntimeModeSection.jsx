@@ -53,26 +53,46 @@ export function RuntimeModeSection({ t, scope }) {
   const value = snapshot && typeof snapshot.value === 'object' && snapshot.value ? snapshot.value : {}
 
   const [activeTab, setActiveTab] = useState('cli')
-  const [busy, setBusy] = useState(false)
+  const [scenarioBusy, setScenarioBusy] = useState(false)
+  const [agentBusy, setAgentBusy] = useState(false)
+  const [mediaBusy, setMediaBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  const mountedRef = useRef(true)
+  const signingOutRef = useRef(false)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   // Official Cloud Auth integration via standard useOmnimuxAuth hook
   const auth = useOmnimuxAuth({ t })
   const cloudLogged = auth.state.phase === 'ready'
+  const cloudAuthBusy = auth.state.phase === 'checking' || auth.state.phase === 'starting' || auth.state.phase === 'waiting'
   const cloudUser = auth.state.profile?.display_name || auth.state.profile?.username || ''
 
   const bannerDesc = cloudLogged ? t('runtime.cloudLoggedHint') : t('runtime.cloudHint')
 
   const handleCloudAction = useCallback(() => {
+    if (cloudAuthBusy) return
     if (cloudLogged) {
       setConfirmLogoutOpen(true)
+      return
+    }
+    const gate = typeof window !== 'undefined' ? window.__omnimuxAuth : undefined
+    if (gate && typeof gate.ensureLogin === 'function') {
+      void gate.ensureLogin({
+        reason: t('auth.gate.reason.account'),
+        kind: 'explicit',
+        onSuccess: () => { void auth.recheck({ verify: true }) },
+      })
     } else {
       void auth.beginLogin()
     }
-  }, [cloudLogged, auth])
+  }, [cloudAuthBusy, cloudLogged, auth, t])
 
   const cloudLoggedTitle = t('runtime.cloudLoggedTitle')
   const cloudLoggedWithUser = cloudUser
@@ -97,6 +117,8 @@ export function RuntimeModeSection({ t, scope }) {
           size="sm"
           variant={cloudLogged ? 'tonal' : 'primary'}
           className="omx-banner-btn"
+          disabled={cloudAuthBusy}
+          loading={cloudAuthBusy ? true : undefined}
           onClick={handleCloudAction}
         >
           {cloudLogged ? t('runtime.logout') : t('runtime.loginOrRegister')}
@@ -113,22 +135,25 @@ export function RuntimeModeSection({ t, scope }) {
         confirmVariant="danger"
         confirmLoading={signingOut}
         onConfirm={() => {
-          if (signingOut) return
+          if (signingOutRef.current || signingOut) return
+          signingOutRef.current = true
           setSigningOut(true)
           Promise.resolve(auth.signOut()).finally(() => {
-            setSigningOut(false)
-            setConfirmLogoutOpen(false)
+            signingOutRef.current = false
+            if (mountedRef.current) {
+              setSigningOut(false)
+              setConfirmLogoutOpen(false)
+            }
           })
         }}
       />
 
-      <ScenarioSelection t={t} scope={scope} value={value} busy={busy} setBusy={setBusy} setError={setError} />
+      <ScenarioSelection t={t} scope={scope} value={value} busy={scenarioBusy} setBusy={setScenarioBusy} setError={setError} />
       <div className="omx-segmented-tabs" role="tablist">
         <Button
           variant="ghost"
           role="tab"
           aria-selected={activeTab === 'cli'}
-          disabled={busy}
           className={`omx-tab-btn ${activeTab === 'cli' ? 'active' : ''}`}
           onClick={() => { setActiveTab('cli'); setError(''); setNotice('') }}
         >
@@ -138,7 +163,6 @@ export function RuntimeModeSection({ t, scope }) {
           variant="ghost"
           role="tab"
           aria-selected={activeTab === 'media'}
-          disabled={busy}
           className={`omx-tab-btn ${activeTab === 'media' ? 'active' : ''}`}
           onClick={() => { setActiveTab('media'); setError(''); setNotice('') }}
         >
@@ -151,8 +175,8 @@ export function RuntimeModeSection({ t, scope }) {
           t={t}
           scope={scope}
           value={value}
-          busy={busy}
-          setBusy={setBusy}
+          busy={agentBusy}
+          setBusy={setAgentBusy}
           error={error}
           setError={setError}
           notice={notice}
@@ -166,8 +190,8 @@ export function RuntimeModeSection({ t, scope }) {
           t={t}
           scope={scope}
           value={value}
-          busy={busy}
-          setBusy={setBusy}
+          busy={mediaBusy}
+          setBusy={setMediaBusy}
           error={error}
           setError={setError}
           notice={notice}
@@ -204,10 +228,13 @@ function AgentPanel({
   const [updatingId, setUpdatingId] = useState('')
   const [importingId, setImportingId] = useState('')
   const [disconnectingId, setDisconnectingId] = useState('')
+  const [agentAction, setAgentAction] = useState('')
   const [confirmDisconnectTarget, setConfirmDisconnectTarget] = useState(null)
   const [loadingModelIds, setLoadingModelIds] = useState(() => new Set())
   const lastAutoRefreshRef = useRef(0)
   const aliveRef = useRef(true)
+  const opInFlightRef = useRef(false)
+  const updatingRef = useRef(false)
   const scanSeqRef = useRef(0)
   const agentsCountRef = useRef(0)
   const agentsRef = useRef([])
@@ -341,6 +368,10 @@ function AgentPanel({
         throw new Error(tRef.current('runtime.scanFailed'))
       }
       applyAgents(data.agents)
+      if (Array.isArray(data.updatingIds) && !updatingRef.current) {
+        const activeUpdate = data.updatingIds.find((id) => typeof id === 'string' && id) || ''
+        setUpdatingId(activeUpdate)
+      }
       setScanPhase('ready')
       setScanError('')
       const activeId = selectedAgentRef.current
@@ -380,6 +411,10 @@ function AgentPanel({
       const data = await api(agentUpdatesUrl(options.refresh === true))
       if (aliveRef.current && data && data.updates && typeof data.updates === 'object') {
         setUpdates(data.updates)
+      }
+      if (aliveRef.current && Array.isArray(data?.updatingIds) && !updatingRef.current) {
+        const activeUpdate = data.updatingIds.find((id) => typeof id === 'string' && id) || ''
+        setUpdatingId(activeUpdate)
       }
     } catch {
       // best-effort：版本检查不可用时不得渲染任何版本状态
@@ -456,6 +491,7 @@ function AgentPanel({
     selectedOAuth,
     manualInput,
     setManualInput,
+    startingOAuth,
     submittingManual,
     copiedKind,
     startOAuth,
@@ -522,8 +558,10 @@ function AgentPanel({
   }
 
   const importCliAuth = async (target) => {
-    if (busy || importingId || !target) return
+    if (opInFlightRef.current || busy || importingId || !target) return
+    opInFlightRef.current = true
     setImportingId(target.id)
+    setAgentAction('import')
     setBusy(true)
     setError('')
     setNotice('')
@@ -537,6 +575,7 @@ function AgentPanel({
           ...(isOnboarding && agentModel ? { model: agentModel } : {}),
         }),
       })
+      if (!aliveRef.current) return
       if (!res || res.ok !== true) {
         throw new Error((res && res.error) || t('runtime.cliImportMissing'))
       }
@@ -544,18 +583,22 @@ function AgentPanel({
       if (isOnboarding && typeof res.defaultModel === 'string') setAgentModel(res.defaultModel)
       await settleAuthorized(target.id)
     } catch (err) {
-      showConnectionError(err)
+      if (aliveRef.current) showConnectionError(err)
     } finally {
+      opInFlightRef.current = false
       if (aliveRef.current) {
         setImportingId('')
+        setAgentAction('')
         setBusy(false)
       }
     }
   }
 
   const disconnectAgent = async (target) => {
-    if (busy || disconnectingId || !target) return
+    if (opInFlightRef.current || busy || disconnectingId || !target) return
+    opInFlightRef.current = true
     setDisconnectingId(target.id)
+    setAgentAction('disconnect')
     setBusy(true)
     setError('')
     setNotice('')
@@ -565,6 +608,7 @@ function AgentPanel({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id: target.id }),
       })
+      if (!aliveRef.current) return
       if (!res || res.ok !== true) {
         throw new Error((res && res.error) || t('runtime.error'))
       }
@@ -574,8 +618,10 @@ function AgentPanel({
       console.warn('[omnimux] disconnect failed:', err instanceof Error ? err.message : String(err))
       if (aliveRef.current) setError(formatAgentError(t, err))
     } finally {
+      opInFlightRef.current = false
       if (aliveRef.current) {
         setDisconnectingId('')
+        setAgentAction('')
         setBusy(false)
       }
     }
@@ -584,19 +630,23 @@ function AgentPanel({
   const continueWithAgent = async ({ connectComposer = false, loginOnly = false } = {}) => {
     const agent = agents.find((item) => item && item.id === selectedAgent)
     const hasSubscription = agent?.subscription?.credentialStored === true || agent?.subscription?.connected === true
-    if (busy || !agent || (!agent.installed && !hasAgentChatSetup(agent.subscription))) return
+    if (opInFlightRef.current || busy || !agent || (!agent.installed && !hasAgentChatSetup(agent.subscription))) return
     const requireComposer = isOnboarding || !agent.installed || connectComposer
+    const needsLogin = (!requireComposer || !hasSubscription) && selectedAuth?.state === 'signed-out'
+    const isLoginFlow = (loginOnly || needsLogin) && selectedAuth?.loginSupported === true
+    opInFlightRef.current = true
+    setAgentAction(isLoginFlow ? 'login' : 'connect')
     setBusy(true)
     setError('')
-    setNotice(t('runtime.testingConnection'))
+    setNotice(isLoginFlow ? '' : t('runtime.testingConnection'))
     try {
-      const needsLogin = (!requireComposer || !hasSubscription) && selectedAuth?.state === 'signed-out'
-      if ((loginOnly || needsLogin) && selectedAuth?.loginSupported === true) {
+      if (isLoginFlow) {
         const login = await api('/omnimux/agents/login', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ id: agent.id }),
         })
+        if (!aliveRef.current) return
         if (!login || login.ok !== true || login.launched !== true) {
           if (login?.error === 'unsupported-platform' && login.manualCommand) {
             throw new Error(t('runtime.cliManualLogin', { command: login.manualCommand }))
@@ -606,10 +656,12 @@ function AgentPanel({
         setNotice(t(login.mode === 'background' ? 'runtime.cliLoginStarted' : 'runtime.cliLoginOpened'))
         if (loginOnly) {
           const rows = await refreshAgents({ refresh: true })
-          if (rows?.some((item) => item.id === agent.id && item.auth?.state === 'signed-in')) setNotice('')
+          if (aliveRef.current && rows?.some((item) => item.id === agent.id && item.auth?.state === 'signed-in')) setNotice('')
           return
         }
         if (!(await waitForSignedIn(agent.id))) throw new Error(t('runtime.cliLoginTimeout'))
+        if (!aliveRef.current) return
+        setAgentAction('connect')
         setNotice(t('runtime.testingConnection'))
       }
       if (loginOnly) return
@@ -618,6 +670,7 @@ function AgentPanel({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id: agent.id, checkOnly: true }),
       })
+      if (!aliveRef.current) return
       if (!checked || checked.ok !== true) {
         throw new Error((checked && checked.error) || t('runtime.agentFail'))
       }
@@ -628,6 +681,7 @@ function AgentPanel({
           ? { id: agent.id, requireComposer, composerOnly: true, ...(chatOnlyFooter && chatOnlyModel ? { model: chatOnlyModel } : {}) }
           : { id: agent.id, requireComposer, model: stagedModel, ...(isOnboarding ? { onboarding: true } : {}) }),
       })
+      if (!aliveRef.current) return
       if (!saved || saved.ok !== true) {
         throw new Error((saved && saved.error) || t('runtime.agentFail'))
       }
@@ -638,41 +692,66 @@ function AgentPanel({
         await settleAuthorized(agent.id)
       } else {
         if (scope && typeof scope.adoptRevision === 'function') await scope.adoptRevision()
+        if (!aliveRef.current) return
         setTestedId(agent.id)
         setNotice(t('runtime.agentChecked', { name: agent.name }))
       }
     } catch (err) {
+      if (!aliveRef.current) return
       setTestedId('')
       setNotice('')
       showConnectionError(err)
     } finally {
-      setBusy(false)
+      opInFlightRef.current = false
+      if (aliveRef.current) {
+        setAgentAction('')
+        setBusy(false)
+      }
     }
   }
 
   const updateAgent = async (event, agent) => {
     event.stopPropagation()
-    if (busy || updatingId) return
+    if (updatingRef.current || busy || updatingId || !agent?.id) return
+    updatingRef.current = true
     setUpdatingId(agent.id)
     setError('')
     setNotice('')
+    let keepUpdatingState = false
     try {
       const res = await api('/omnimux/agents/update', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id: agent.id }),
       })
+      if (!aliveRef.current) return
       if (res && res.ok) {
         await refreshAgents({ refresh: true })
         await refreshUpdates({ refresh: true })
-        setNotice(t('runtime.cliUpdateDone'))
+        if (aliveRef.current) setNotice(t('runtime.cliUpdateDone'))
+      } else if (res?.error === 'update-in-progress') {
+        keepUpdatingState = true
+        setUpdatingId(agent.id)
       } else {
         setError(t('runtime.cliUpdateFail'))
       }
-    } catch {
-      setError(t('runtime.cliUpdateFail'))
+    } catch (err) {
+      if (!aliveRef.current) return
+      const inProgress = err?.message === 'update-in-progress'
+        || err?.code === 'update-in-progress'
+        || err?.status === 409
+      if (inProgress) {
+        keepUpdatingState = true
+        setUpdatingId(agent.id)
+      } else {
+        console.warn('[omnimux] agent update failed:', err instanceof Error ? err.message : String(err))
+        setError(t('runtime.cliUpdateFail'))
+      }
     } finally {
-      setUpdatingId('')
+      updatingRef.current = false
+      if (aliveRef.current && !keepUpdatingState) {
+        setUpdatingId('')
+      }
     }
   }
 
@@ -782,7 +861,7 @@ function AgentPanel({
           <Button variant="secondary" loading={scanning} disabled={busy || scanning} onClick={scanNow}>
             {scanning ? t('runtime.scanning') : t('runtime.scan')}
           </Button>
-          {busy ? (
+          {busy && agentAction === 'connect' ? (
             <span className="omx-agent-status busy">{t('runtime.testingConnection')}</span>
           ) : null}
         </div>
@@ -887,7 +966,7 @@ function AgentPanel({
                 </Button>
               ) : null}
               {subAuthorized && subOAuthMethods.length > 0 && !selectedOAuth ? (
-                <Button variant="secondary" disabled={busy} onClick={() => { void startOAuth(selected, subOAuthMethods[0]) }}>
+                <Button variant="secondary" disabled={busy || startingOAuth} loading={startingOAuth ? true : undefined} onClick={() => { void startOAuth(selected, subOAuthMethods[0]) }}>
                   {t('runtime.oauthReauthCta')}
                 </Button>
               ) : null}
@@ -901,7 +980,12 @@ function AgentPanel({
                 </Button>
               ) : null}
               {showSelectedUpdate ? (
-                <Button variant="ghost" disabled={busy || updatingId === selected.id} onClick={(event) => { void updateAgent(event, selected) }}>
+                <Button
+                  variant="ghost"
+                  loading={updatingId === selected.id}
+                  disabled={busy || updatingId === selected.id}
+                  onClick={(event) => { void updateAgent(event, selected) }}
+                >
                   {updatingId === selected.id ? t('runtime.cliUpdating') : (updateVersion ? t('runtime.cliUpdateTo', { version: updateVersion }) : t('runtime.cliUpdate'))}
                 </Button>
               ) : null}
@@ -918,6 +1002,7 @@ function AgentPanel({
         busy={busy}
         scanning={scanning}
         importingId={importingId}
+        startingOAuth={startingOAuth}
         isOnboarding={isOnboarding}
         subAuthorized={subAuthorized}
         chatOnlyFooter={chatOnlyFooter}

@@ -216,6 +216,7 @@ export function createMemoryPanel({
       summary: activeCount > 0 && saved !== undefined ? { text: saved.text, at: saved.at } : null,
       fresh: activeCount === 0 || saved?.hash === hash,
       summarizing: activeSummaries.has(panel.id),
+      tidying: Boolean(tidySvc.isTidying?.(panel.scopes)),
       tidy: tidySvc.tidyView(panel.scopes),
       keys: Object.fromEntries(Object.entries(panel.scopes).map(([tag, scope]) => [tag, scopeKey(scope)])),
       places: [

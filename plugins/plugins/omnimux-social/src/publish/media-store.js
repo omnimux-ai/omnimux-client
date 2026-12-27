@@ -125,7 +125,7 @@ export function createMediaStore(opts) {
     }
   }
 
-  async function stageMedia({ sourcePath, mimeType, kind } = {}) {
+  async function stageMedia({ sourcePath } = {}) {
     const validatedInput = validateUserPath(sourcePath, { label: 'sourcePath', requireAbsolute: true })
     const stat = await statIfExists(validatedInput)
     if (!stat) {
@@ -144,10 +144,17 @@ export function createMediaStore(opts) {
       throw new SocialError('media-invalid', `Unsupported media extension "${ext}"`)
     }
 
-    // Single atomic read -> hash -> temp write -> rename avoids hash-then-copy source-swap TOCTOU.
+    // Single atomic read -> magic-byte sniff -> hash -> temp write -> rename avoids hash-then-copy source-swap TOCTOU.
     const bytes = await readFile(validatedInput)
     if (bytes.length <= 0 || bytes.length > MAX_MEDIA_BYTES) {
       throw new SocialError('media-invalid', `Media file size (${bytes.length} bytes) exceeds allowed bounds`)
+    }
+    const sniffed = sniffSafeMedia(bytes)
+    if (!sniffed) {
+      throw new SocialError(
+        'media-unsupported',
+        'Unsupported or unsafe media content; only JPEG, PNG, WebP, MP4, MOV, and WebM are allowed',
+      )
     }
     const sha256 = createHash('sha256').update(bytes).digest('hex')
     await mkdir(objectsDir, { recursive: true, mode: 0o700 })
@@ -156,7 +163,7 @@ export function createMediaStore(opts) {
       throw new SocialError('invalid-path', 'Media objects directory must not be a symlink')
     }
     const rootReal = await realpath(mediaDir)
-    const targetPath = join(objectsDir, `${sha256}${ext}`)
+    const targetPath = join(objectsDir, `${sha256}${sniffed.ext}`)
 
     const existing = await statIfExists(targetPath)
     if (!existing) {
@@ -182,10 +189,10 @@ export function createMediaStore(opts) {
 
     const record = {
       sha256,
-      ext,
-      kind: kind === 'video' || kind === 'image' ? kind : inferred.kind,
-      mimeType: typeof mimeType === 'string' && mimeType.trim() ? mimeType.trim() : inferred.mimeType,
-      fileName: sanitizeMediaFileName(validatedInput, ext, sha256),
+      ext: sniffed.ext,
+      kind: sniffed.kind,
+      mimeType: sniffed.mimeType,
+      fileName: sanitizeMediaFileName(validatedInput, sniffed.ext, sha256),
       bytes: bytes.length,
       objectPath: targetPath,
       stagedAt: new Date().toISOString(),

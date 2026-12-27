@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { getStatus, logout, pollLogin, rememberLoggedInStatus, startLogin } from './api.js'
 
 /**
@@ -123,6 +123,13 @@ export function decideAuthPhase(result, opts = {}) {
 export function useOmnimuxAuth(opts = {}) {
   const verifyOnMount = opts.verifyOnMount === true
   const [state, setState] = useState({ phase: 'checking' })
+  const mountedRef = useRef(true)
+  const loggingInRef = useRef(false)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -203,9 +210,12 @@ export function useOmnimuxAuth(opts = {}) {
   }, [state.phase, state.flow_id, state.interval])
 
   async function beginLogin() {
+    if (loggingInRef.current) return
+    loggingInRef.current = true
     setState({ phase: 'starting' })
     try {
       const started = await startLogin()
+      if (!mountedRef.current) return
       if (!started.ok || typeof started.body.flow_id !== 'string' || !started.body.flow_id) {
         setState({ phase: 'error', detail: started.body.error || `HTTP ${started.status}` })
         return
@@ -219,13 +229,16 @@ export function useOmnimuxAuth(opts = {}) {
         interval: started.body.interval,
       })
     } catch (error) {
+      if (!mountedRef.current) return
       setState({ phase: 'error', detail: error instanceof Error ? error.message : 'login failed' })
+    } finally {
+      loggingInRef.current = false
     }
   }
 
   function signOut() {
     return logout().then(() => {
-      setState({ phase: 'need-login' })
+      if (mountedRef.current) setState({ phase: 'need-login' })
     })
   }
 
@@ -241,6 +254,7 @@ export function useOmnimuxAuth(opts = {}) {
   const recheck = useCallback((opts = {}) => {
     const verify = opts.verify === true
     return getStatus(verify).then((result) => {
+      if (!mountedRef.current) return result
       if (result.body?.logged_in) {
         setState({ phase: 'ready', profile: result.body })
       } else if (decideAuthPhase(result, { hadReady: false, verify }) === 'need-login') {
@@ -248,7 +262,7 @@ export function useOmnimuxAuth(opts = {}) {
       }
       return result
     }).catch(() => {
-      if (!verify) setState({ phase: 'need-login' })
+      if (mountedRef.current && !verify) setState({ phase: 'need-login' })
       return null
     })
   }, [])

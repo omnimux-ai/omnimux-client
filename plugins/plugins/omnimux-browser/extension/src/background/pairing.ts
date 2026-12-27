@@ -18,6 +18,58 @@ export type PairingStartResult =
   | { ok: true; approveUrl: string; code: string }
   | { ok: false; message: string }
 
+const PAIRING_SESSION_KEY = 'omnimux_pairing_attempt'
+
+interface StoredPairingAttempt {
+  requestId: string
+  port: number
+  tabId: number | null
+  originTabId: number | null
+  deadline: number
+}
+
+function getSessionStorage(): chrome.storage.SessionStorageArea | null {
+  if (typeof chrome === 'undefined') return null
+  return chrome.storage?.session ?? null
+}
+
+async function readStoredAttempt(): Promise<StoredPairingAttempt | null> {
+  const storage = getSessionStorage()
+  if (!storage) return null
+  try {
+    const raw = (await storage.get(PAIRING_SESSION_KEY))?.[PAIRING_SESSION_KEY]
+    if (!raw || typeof raw !== 'object') return null
+    const rec = raw as Record<string, unknown>
+    if (typeof rec.requestId !== 'string' || !rec.requestId) return null
+    if (typeof rec.port !== 'number' || !Number.isFinite(rec.port)) return null
+    if (typeof rec.deadline !== 'number' || !Number.isFinite(rec.deadline)) return null
+    return {
+      requestId: rec.requestId,
+      port: rec.port,
+      tabId: typeof rec.tabId === 'number' ? rec.tabId : null,
+      originTabId: typeof rec.originTabId === 'number' ? rec.originTabId : null,
+      deadline: rec.deadline,
+    }
+  } catch (err) {
+    console.warn('[omnimux-browser] failed to read pairing session state:', err)
+    return null
+  }
+}
+
+async function writeStoredAttempt(attempt: StoredPairingAttempt | null): Promise<void> {
+  const storage = getSessionStorage()
+  if (!storage) return
+  try {
+    if (attempt === null) {
+      await storage.remove(PAIRING_SESSION_KEY)
+    } else {
+      await storage.set({ [PAIRING_SESSION_KEY]: attempt })
+    }
+  } catch (err) {
+    console.warn('[omnimux-browser] failed to persist pairing session state:', err)
+  }
+}
+
 /** Own the in-flight one-click browser pairing request, approval detour tab, and polling timer. */
 export function createPairingController({
   currentHostPort,
@@ -27,12 +79,95 @@ export function createPairingController({
   removeTab,
   broadcastStatus,
 }: PairingControllerDeps) {
-  let pairingAttempt: { requestId: string; tabId: number | null; timer: ReturnType<typeof setInterval> } | null = null
+  let pairingAttempt: (StoredPairingAttempt & { timer: ReturnType<typeof setInterval> }) | null = null
+  let pollInFlight = false
+  let attemptGen = 0
 
   /** Stop waiting for an approval that is no longer live. */
   function stopPairing(): void {
+    attemptGen += 1
+    pollInFlight = false
     if (pairingAttempt !== null) clearInterval(pairingAttempt.timer)
     pairingAttempt = null
+    void writeStoredAttempt(null)
+  }
+
+  function attachPollTimer(meta: StoredPairingAttempt): void {
+    const attempt: StoredPairingAttempt & { timer: ReturnType<typeof setInterval> } = {
+      ...meta,
+      timer: setInterval(() => {
+        void (async () => {
+          const active = pairingAttempt
+          if (active === null || active !== attempt || pollInFlight) return
+          const gen = attemptGen
+          if (Date.now() > active.deadline) {
+            stopPairing()
+            broadcastStatus(undefined, { state: 'expired' })
+            return
+          }
+          pollInFlight = true
+          try {
+            const status = await loopbackFetch(
+              `http://127.0.0.1:${active.port}/ext/pair/status?request=${encodeURIComponent(active.requestId)}`,
+            )
+            const body = await status.json() as { state?: unknown; token?: unknown }
+            if (pairingAttempt !== attempt || attemptGen !== gen) return
+            if (body.state === 'cancelled') {
+              stopPairing()
+              broadcastStatus(undefined, { state: 'cancelled' })
+              return
+            }
+            if (body.state !== 'approved') {
+              if (body.state === 'unknown' || body.state === 'expired') {
+                stopPairing()
+                broadcastStatus(undefined, { state: 'expired' })
+              }
+              return
+            }
+            const { port, tabId, originTabId } = active
+            const token = typeof body.token === 'string' ? body.token.trim() : ''
+            stopPairing()
+            if (token === '') {
+              return
+            }
+            const approvedBridgeUrl = `ws://127.0.0.1:${port}/ext/bridge`
+            await persistSettings({ bridgeUrl: approvedBridgeUrl, token }).catch((err) => {
+              console.warn('[omnimux-browser] persistSettings failed after pairing approval:', err)
+            })
+            resetEvictedBridge()
+            await startBridge()
+            broadcastStatus({ bridgeUrl: approvedBridgeUrl, token })
+            if (originTabId !== null) {
+              await chrome.tabs.update(originTabId, { active: true }).catch((err) => {
+                console.warn('[omnimux-browser] failed to restore origin tab after pairing:', err)
+              })
+            }
+            if (tabId !== null) {
+              await removeTab(tabId).catch((err) => {
+                console.warn('[omnimux-browser] failed to close pairing approval tab:', err)
+              })
+            }
+          } catch {
+            // Keep waiting: the host may still be starting up.
+          } finally {
+            if (attemptGen === gen) pollInFlight = false
+          }
+        })()
+      }, 1_000),
+    }
+    pairingAttempt = attempt
+  }
+
+  /** Resume an unexpired pairing attempt persisted before a service-worker restart. */
+  async function resumePairing(): Promise<void> {
+    const genAtStart = attemptGen
+    const stored = await readStoredAttempt()
+    if (attemptGen !== genAtStart || pairingAttempt !== null || stored === null) return
+    if (Date.now() > stored.deadline) {
+      await writeStoredAttempt(null)
+      return
+    }
+    attachPollTimer(stored)
   }
 
   /**
@@ -83,57 +218,19 @@ export function createPairingController({
       return { ok: false, message: zh ? '无法打开授权页' : 'The approval page could not be opened' }
     }
 
-    const deadline = Date.now() + 120_000
-    pairingAttempt = {
+    const meta: StoredPairingAttempt = {
       requestId,
+      port,
       tabId,
-      timer: setInterval(() => {
-        void (async () => {
-          const attempt = pairingAttempt
-          if (attempt === null) return
-          if (Date.now() > deadline) {
-            broadcastStatus(undefined, { state: 'expired' })
-            stopPairing()
-            return
-          }
-          try {
-            const status = await loopbackFetch(
-              `http://127.0.0.1:${port}/ext/pair/status?request=${encodeURIComponent(attempt.requestId)}`,
-            )
-            const body = await status.json() as { state?: unknown; token?: unknown }
-            if (body.state === 'cancelled') {
-              broadcastStatus(undefined, { state: 'cancelled' })
-              stopPairing()
-              return
-            }
-            if (body.state !== 'approved') {
-              if (body.state === 'unknown' || body.state === 'expired') {
-                broadcastStatus(undefined, { state: 'expired' })
-                stopPairing()
-              }
-              return
-            }
-            const token = typeof body.token === 'string' ? body.token.trim() : ''
-            if (token === '') {
-              stopPairing()
-              return
-            }
-            const approvedBridgeUrl = `ws://127.0.0.1:${port}/ext/bridge`
-            await persistSettings({ bridgeUrl: approvedBridgeUrl, token }).catch(() => {})
-            resetEvictedBridge()
-            await startBridge()
-            broadcastStatus({ bridgeUrl: approvedBridgeUrl, token })
-            if (originTabId !== null) await chrome.tabs.update(originTabId, { active: true }).catch(() => {})
-            if (attempt.tabId !== null) await removeTab(attempt.tabId).catch(() => {})
-            stopPairing()
-          } catch {
-            // Keep waiting: the host may still be starting up.
-          }
-        })()
-      }, 1_000),
+      originTabId,
+      deadline: Date.now() + 120_000,
     }
+    await writeStoredAttempt(meta)
+    attachPollTimer(meta)
     return { ok: true, approveUrl, code }
   }
 
-  return { startPairing, stopPairing }
+  void resumePairing()
+
+  return { startPairing, stopPairing, resumePairing }
 }

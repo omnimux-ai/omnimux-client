@@ -1,4 +1,4 @@
-    import { Button, FilterBar, SearchField, h, useEffect, useState } from "./boot.js";
+    import { Button, FilterBar, SearchField, h, useEffect, useRef, useState } from "./boot.js";
     import { iconSrc } from "./format.js";
     import { API_CACHE_TTL_MS, api, apiCache, apiCacheKey } from "./api.js";
     import { ensureCss } from "./css.js";
@@ -126,6 +126,28 @@
       return null;
     }
 
+    const PENDING_RESTART_KEY_PREFIX = "omnimux-market:pendingRestart:";
+
+    function readStoredPendingRestart(boot) {
+      if (!boot || typeof sessionStorage === "undefined") return "";
+      try {
+        return sessionStorage.getItem(PENDING_RESTART_KEY_PREFIX + boot) || "";
+      } catch (err) {
+        console.warn("[omnimux-market] sessionStorage read failed:", err);
+        return "";
+      }
+    }
+
+    function writeStoredPendingRestart(boot, target) {
+      if (!boot || typeof sessionStorage === "undefined") return;
+      try {
+        if (target) sessionStorage.setItem(PENDING_RESTART_KEY_PREFIX + boot, target);
+        else sessionStorage.removeItem(PENDING_RESTART_KEY_PREFIX + boot);
+      } catch (err) {
+        console.warn("[omnimux-market] sessionStorage write failed:", err);
+      }
+    }
+
     function Marketplace(props) {
       useEffect(() => ensureCss(), []);
       const tr = typeof props.t === "function" ? props.t : lookup;
@@ -149,6 +171,10 @@
       const [liveStatus, setLiveStatus] = useState(null);
       const [pendingRestart, setPendingRestart] = useState("");
       const [restarting, setRestarting] = useState(false);
+      const [cancelling, setCancelling] = useState(false);
+      const installingRef = useRef(false);
+      const cancellingRef = useRef(false);
+      const bootIdRef = useRef("");
       const install = installMarketPlugin;
       useEffect(() => {
         let live = true;
@@ -160,9 +186,23 @@
           })
           .catch(() => {});
         api("pluginInstallStatus", {}).then((d) => {
-          if (!live) return;
-          if (d.boot) setBootId(d.boot);
-        }).catch(() => {});
+          if (!live || !d) return;
+          if (d.boot) {
+            bootIdRef.current = d.boot;
+            setBootId(d.boot);
+          }
+          if (d.active && d.target) {
+            setSending(d.target);
+            setLiveStatus(d);
+            return;
+          }
+          const hydrated = (typeof d.lastCompletedTarget === "string" && d.lastCompletedTarget)
+            ? d.lastCompletedTarget
+            : readStoredPendingRestart(d.boot || bootIdRef.current);
+          if (hydrated) setPendingRestart(hydrated);
+        }).catch((err) => {
+          console.warn("[omnimux-market] pluginInstallStatus hydrate failed:", err);
+        });
         api("config", {}).then((d) => {
           if (!live) return;
           if (typeof d.plazaKeepAlive === "boolean") setPlazaKeepAlive(d.plazaKeepAlive);
@@ -208,10 +248,26 @@
         let live = true;
         const tick = () => {
           api("pluginInstallStatus", {}).then((d) => {
-            if (!live) return;
+            if (!live || !d) return;
             setLiveStatus(d);
-            if (d.boot) setBootId((cur) => cur || d.boot);
-          }).catch(() => {});
+            if (d.boot) {
+              bootIdRef.current = d.boot;
+              setBootId((cur) => cur || d.boot);
+            }
+            if (sending && !restarting && !installingRef.current && !d.active) {
+              setSending("");
+              setCancelling(false);
+              cancellingRef.current = false;
+              if (d.lastCompletedTarget && d.lastCompletedTarget === sending) {
+                setPendingRestart(d.lastCompletedTarget);
+                writeStoredPendingRestart(d.boot || bootIdRef.current, d.lastCompletedTarget);
+              } else if (d.error) {
+                setFeedback(String(d.error));
+              }
+            }
+          }).catch((err) => {
+            console.warn("[omnimux-market] pluginInstallStatus poll failed:", err);
+          });
         };
         tick();
         const timer = setInterval(tick, 800);
@@ -227,6 +283,17 @@
         const repo = String(plugin.repositoryUrl || "").trim();
         if (/^https:\/\/github\.com\//i.test(repo)) return repo;
         return "https://github.com/" + encodeURIComponent(plugin.owner) + "/" + encodeURIComponent(plugin.name);
+      };
+      const cancelInstall = () => {
+        if (cancellingRef.current || !sending) return;
+        cancellingRef.current = true;
+        setCancelling(true);
+        api("pluginInstallCancel", {}).catch((e) => {
+          setFeedback(e && e.message ? String(e.message) : String(e));
+        }).finally(() => {
+          cancellingRef.current = false;
+          setCancelling(false);
+        });
       };
       const pct = sending ? progressPercent(liveStatus) : null;
       const startRestart = () => {
@@ -298,6 +365,13 @@
             h("div", { className: "sh-mkt-progress-row" },
               h("span", { className: "sh-mkt-progress-text" }, progressCopy(liveStatus, tr)),
               pct != null ? h("span", { className: "sh-mkt-progress-pct" }, pct + "%") : null,
+              h(Button, {
+                type: "button",
+                size: "xs",
+                variant: "ghost",
+                disabled: cancelling,
+                onClick: cancelInstall,
+              }, tr("mkt.cancel")),
             ),
             h("div", { className: "sh-mkt-bar" },
               h("div", {
@@ -352,20 +426,30 @@
                     disabled: !verified || busy || restarting || installed,
                     loading: sending === id,
                     onClick: () => {
+                      if (installingRef.current || !verified || busy || restarting || installed) return;
+                      installingRef.current = true;
                       setSending(id);
                       setFeedback("");
                       setPendingRestart("");
+                      writeStoredPendingRestart(bootIdRef.current, "");
                       setLiveStatus(null);
                       install(plugin).then(
                         () => {
+                          const completed = plugin.fullName || id;
                           setItems((cur) => cur.map((it) => {
                             const iid = it.fullName || (it.owner + "/" + it.name);
                             return iid === id ? { ...it, installed: true } : it;
                           }));
-                          setPendingRestart(plugin.fullName || id);
+                          setPendingRestart(completed);
+                          writeStoredPendingRestart(bootIdRef.current, completed);
                         },
                         (e) => setFeedback(e.message || String(e)),
-                      ).finally(() => setSending(""));
+                      ).finally(() => {
+                        installingRef.current = false;
+                        setCancelling(false);
+                        cancellingRef.current = false;
+                        setSending("");
+                      });
                     },
                   }, !verified ? tr("mkt.unsupported") : installed ? tr("mkt.installed") : tr("mkt.install")),
                 ),

@@ -36,6 +36,7 @@ async function compileClientUiBundle() {
         export { BotComposerModelPill, TaskHeaderBar, TaskActionDock } from './TaskHeaderBar.jsx'
         export { BotFormModal, DeleteBotConfirmModal, GroupFormModal, errorKey } from './commands.jsx'
         export { LocalAgentsPanel } from './LocalAgentsPanel.jsx'
+        export { MemoryPanel } from './MemoryPanel.jsx'
         export { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
         export { zh, en } from './locales.js'
         export { default as stylesCss } from './styles.css'
@@ -5671,4 +5672,84 @@ test('S7 DS Bot v0.4.15 UI polish: inline role tag, section tray, BotFormModal h
   assert.equal(h.ui.errorKey('busy', { reason: 'delegated-work-wait' }), 'delegatedWorkWait')
   assert.equal(h.ui.zh.observationAborted.includes('·'), false)
   assert.equal(h.ui.zh.delegatedWorkWait.includes('·'), false)
+})
+
+test('MemoryPanel remounts mid-tidy with tidying: true without locking entry actions and guards double-click tidyNow', async t => {
+  const h = mountHarness(t)
+  const React = h.React
+  const root = h.root
+
+  let tidyCalls = 0
+  let releaseTidy
+  const tidyGate = new Promise(resolve => { releaseTidy = resolve })
+  const listeners = new Set()
+  const baseView = (tidying) => ({
+    botId: 'b1',
+    tidying,
+    entries: [{ scope: 'own', topic: null, text: 'Keep dark theme', id: 'e1', pinned: false }],
+    sizes: { own: 15, team: 0 },
+    limits: { own: 8000, team: 4000, bot: 8000, group: 12000 },
+    summary: null,
+    fresh: true,
+    summarizing: false,
+    tidy: null,
+    keys: { own: 'bot:b1', team: 'team' },
+    places: [],
+  })
+
+  const mockClient = {
+    readMemoryView: async () => baseView(true),
+    subscribeMemoryEvents: (fn) => {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    },
+    tidyMemory: async () => {
+      tidyCalls += 1
+      await tidyGate
+      return baseView(false)
+    },
+    addMemory: async () => baseView(true),
+  }
+  const zhMap = new Map(Object.entries(h.ui.zh))
+  const tFn = (k) => zhMap.get(k) || k
+
+  await h.act(async () => {
+    root.render(React.createElement(h.ui.MemoryPanel, {
+      owner: { botId: 'b1', name: 'Alpha' },
+      botsClient: mockClient,
+      t: tFn,
+    }))
+  })
+  await h.flush()
+
+  // Switch to Entries sub-tab
+  const entriesTab = [...h.container.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes(h.ui.zh.memViewEntries))
+  assert.ok(entriesTab)
+  await h.act(async () => { entriesTab.click() })
+  await h.flush()
+
+  // Mid-flight tidy hydrates as running while entry add input/pin/edit stay enabled
+  const tidyBtn = h.container.querySelector('[data-mem-tidy-now="true"]')
+  assert.ok(tidyBtn)
+  assert.equal(tidyBtn.disabled, true)
+  assert.ok(h.container.querySelector('[data-mem-tidy-status="running"]'))
+  const addInput = h.container.querySelector(`input[aria-label="${h.ui.zh.memAddPlaceholder}"]`)
+  assert.ok(addInput)
+  assert.equal(addInput.disabled, false, 'add entry input must remain unlocked while tidying')
+
+  // Remount with tidying: false and double-click tidyNow synchronously -> fires exactly once
+  mockClient.readMemoryView = async () => baseView(false)
+  await h.act(async () => {
+    for (const fn of listeners) fn({ op: 'tidy-end' })
+  })
+  await h.flush()
+  const readyBtn = h.container.querySelector('[data-mem-tidy-now="true"]')
+  assert.equal(readyBtn.disabled, false)
+  await h.act(async () => {
+    readyBtn.click()
+    readyBtn.click()
+  })
+  assert.equal(tidyCalls, 1, 'synchronous double-click must only trigger one tidyMemory call')
+  releaseTidy()
+  await h.flush()
 })

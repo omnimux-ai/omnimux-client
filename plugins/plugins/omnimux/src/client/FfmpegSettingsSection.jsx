@@ -45,9 +45,16 @@ export function FfmpegSettingsSection({ t }) {
   const [revision, setRevision] = useState(null)
   const [platform, setPlatform] = useState('')
   const [detected, setDetected] = useState(EMPTY_DETECTED)
-  const [busy, setBusy] = useState(false)
+  const [activeAction, setActiveAction] = useState('')
   const [error, setError] = useState('')
   const opInFlight = useRef(false)
+  const mountedRef = useRef(true)
+  const busy = activeAction !== ''
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   function applyServerState(payload) {
     const nextPath = typeof payload?.ffmpegPath === 'string' ? payload.ffmpegPath : ''
@@ -81,10 +88,20 @@ export function FfmpegSettingsSection({ t }) {
   async function runDetect(targetPath = trimmedDraft) {
     if (opInFlight.current) return
     opInFlight.current = true
-    setBusy(true)
+    setActiveAction('detect')
     setError('')
     try {
+      if (revision === null) {
+        const value = await readFfmpegSettings()
+        if (!mountedRef.current) return
+        applyServerState(value)
+        if (value?.detected?.missing && targetPath) {
+          setError(value.detected.error || t('ffmpeg.invalidPath'))
+        }
+        return
+      }
       const value = await detectFfmpegPath(targetPath)
+      if (!mountedRef.current) return
       if (typeof value?.platform === 'string') setPlatform(value.platform)
       const nextDetected = value?.detected ? { ...EMPTY_DETECTED, ...value.detected } : EMPTY_DETECTED
       setDetected(nextDetected)
@@ -92,40 +109,42 @@ export function FfmpegSettingsSection({ t }) {
         setError(nextDetected.error || t('ffmpeg.invalidPath'))
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t('ffmpeg.detectError'))
+      if (mountedRef.current) setError(caught instanceof Error ? caught.message : t('ffmpeg.detectError'))
     } finally {
       opInFlight.current = false
-      setBusy(false)
+      if (mountedRef.current) setActiveAction('')
     }
   }
 
   async function save() {
     if (opInFlight.current || revision === null) return
     opInFlight.current = true
-    setBusy(true)
+    setActiveAction('save')
     setError('')
     try {
       const value = await saveFfmpegSettings({ ffmpegPath: trimmedDraft, expectedRevision: revision })
+      if (!mountedRef.current) return
       applyServerState(value)
       if (value?.detected?.missing && trimmedDraft) {
         setError(value.detected.error || t('ffmpeg.invalidPath'))
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t('ffmpeg.saveError'))
+      if (mountedRef.current) setError(caught instanceof Error ? caught.message : t('ffmpeg.saveError'))
     } finally {
       opInFlight.current = false
-      setBusy(false)
+      if (mountedRef.current) setActiveAction('')
     }
   }
 
   async function pick() {
     if (opInFlight.current || busy) return
     opInFlight.current = true
-    setBusy(true)
+    setActiveAction('pick')
     setError('')
     let pickedPath = null
     try {
       const result = await pickFfmpegFile({ prompt: t('ffmpeg.pickPrompt') })
+      if (!mountedRef.current) return
       if (!result?.ok) {
         setError(result?.body?.message || t('ffmpeg.pickError'))
       } else if (typeof result?.body?.path === 'string' && result.body.path.trim()) {
@@ -133,12 +152,12 @@ export function FfmpegSettingsSection({ t }) {
         setDraftPath(pickedPath)
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t('ffmpeg.pickError'))
+      if (mountedRef.current) setError(caught instanceof Error ? caught.message : t('ffmpeg.pickError'))
     } finally {
       opInFlight.current = false
-      setBusy(false)
+      if (mountedRef.current) setActiveAction('')
     }
-    if (pickedPath) {
+    if (pickedPath && mountedRef.current) {
       await runDetect(pickedPath)
     }
   }
@@ -146,16 +165,17 @@ export function FfmpegSettingsSection({ t }) {
   async function resetToAuto() {
     if (opInFlight.current || revision === null) return
     opInFlight.current = true
-    setBusy(true)
+    setActiveAction('reset')
     setError('')
     try {
       const value = await saveFfmpegSettings({ ffmpegPath: '', expectedRevision: revision })
+      if (!mountedRef.current) return
       applyServerState(value)
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t('ffmpeg.saveError'))
+      if (mountedRef.current) setError(caught instanceof Error ? caught.message : t('ffmpeg.saveError'))
     } finally {
       opInFlight.current = false
-      setBusy(false)
+      if (mountedRef.current) setActiveAction('')
     }
   }
 
@@ -170,7 +190,7 @@ export function FfmpegSettingsSection({ t }) {
 
   const statusText = loading
     ? t('ffmpeg.loading')
-    : busy
+    : activeAction === 'detect'
       ? t('ffmpeg.detecting')
       : ready
         ? (detected.source === 'settings' || detected.source === 'explicit' ? t('ffmpeg.statusCustomReady') : t('ffmpeg.statusReady'))
@@ -234,7 +254,7 @@ export function FfmpegSettingsSection({ t }) {
                 }}
               />
             </div>
-            <Button type="button" variant="outline" disabled={busy || loading} onClick={() => { void pick() }}>
+            <Button type="button" variant="outline" disabled={busy || loading} loading={activeAction === 'pick' ? true : undefined} onClick={() => { void pick() }}>
               {t('ffmpeg.pick')}
             </Button>
           </div>
@@ -260,14 +280,14 @@ export function FfmpegSettingsSection({ t }) {
 
         <div className="omnimux-ffmpeg-actions">
           <div className="omnimux-ffmpeg-actions__secondary">
-            <Button type="button" variant="secondary" disabled={busy || loading} loading={busy ? true : undefined} onClick={() => { void runDetect() }}>
-              {t(busy ? 'ffmpeg.detectingShort' : 'ffmpeg.recheck')}
+            <Button type="button" variant="secondary" disabled={busy || loading} loading={activeAction === 'detect' ? true : undefined} onClick={() => { void runDetect() }}>
+              {t(activeAction === 'detect' ? 'ffmpeg.detectingShort' : 'ffmpeg.recheck')}
             </Button>
-            <Button type="button" variant="outline" disabled={busy || loading || (!trimmedDraft && !trimmedSaved)} onClick={() => { void resetToAuto() }}>
+            <Button type="button" variant="outline" disabled={busy || loading || (!trimmedDraft && !trimmedSaved)} loading={activeAction === 'reset' ? true : undefined} onClick={() => { void resetToAuto() }}>
               {t('ffmpeg.resetAuto')}
             </Button>
           </div>
-          <Button type="button" variant="primary" disabled={busy || loading || !dirty} onClick={() => { void save() }}>
+          <Button type="button" variant="primary" disabled={busy || loading || !dirty} loading={activeAction === 'save' ? true : undefined} onClick={() => { void save() }}>
             {t('ffmpeg.save')}
           </Button>
         </div>

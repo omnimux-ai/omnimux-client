@@ -402,6 +402,16 @@ export function createHttpHandler(dispatcher, logger) {
         if (res?.accepted) return { status: 202, body: res }
         return withConfirmStatus(res)
       }
+      const devBatchCancelMatch = /^\/devices\/batch\/([^/]+)\/cancel$/.exec(pathname)
+      if (method === 'POST' && devBatchCancelMatch) {
+        return {
+          status: 200,
+          body: await dispatcher.manageDevices(
+            { action: 'cancel_batch', taskId: decodeURIComponent(devBatchCancelMatch[1]) },
+            { caller: 'ui' },
+          ),
+        }
+      }
       const devActionMatch = /^\/devices\/([^/]+)\/(connect|disconnect|health|diagnose|events|maintenance|release-lease|action|observe|batch-actions|launch-app|import-media)$/.exec(pathname)
       if (devActionMatch) {
         const deviceId = decodeURIComponent(devActionMatch[1])
@@ -775,7 +785,18 @@ export function createHttpHandler(dispatcher, logger) {
         return { status: 200, body: await dispatcher.getAnalyticsDashboard(query) }
       }
       if (method === 'POST' && pathname === '/analytics/sync') {
-        return { status: 200, body: await dispatcher.syncAnalytics(body, { caller: 'ui' }) }
+        const res = await dispatcher.syncAnalytics(body, { caller: 'ui' })
+        return { status: res?.accepted ? 202 : 200, body: res }
+      }
+      const anaSyncCancelMatch = /^\/analytics\/sync\/([^/]+)\/cancel$/.exec(pathname)
+      if (method === 'POST' && anaSyncCancelMatch) {
+        return {
+          status: 200,
+          body: await dispatcher.manageAnalytics(
+            { action: 'cancel_sync', taskId: decodeURIComponent(anaSyncCancelMatch[1]) },
+            { caller: 'ui' },
+          ),
+        }
       }
       if (method === 'GET' && pathname === '/analytics/works') {
         return { status: 200, body: await dispatcher.listAnalyticsWorks(query) }

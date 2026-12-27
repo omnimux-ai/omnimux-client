@@ -774,6 +774,12 @@ export function createSocialDispatcher(deps) {
         return getAnalyticsDashboard(params)
       case 'sync':
         return syncAnalytics(params, opts)
+      case 'cancel_sync': {
+        if (!analyticsService) {
+          throw new SocialError('runtime-unavailable', 'AnalyticsService is not configured')
+        }
+        return analyticsService.cancelSync(params.taskId)
+      }
       case 'works':
         return listAnalyticsWorks(params)
       case 'work_history':

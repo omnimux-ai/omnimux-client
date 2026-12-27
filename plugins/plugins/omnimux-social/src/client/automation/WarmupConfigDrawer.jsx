@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Badge,
   Button,
@@ -73,6 +73,7 @@ export function WarmupConfigDrawer({
   const [breakerThreshold, setBreakerThreshold] = useState(3)
   const [checking, setChecking] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const submitInFlightRef = useRef(false)
   const [connectingDeviceId, setConnectingDeviceId] = useState(null)
   const [errorMsg, setErrorMsg] = useState('')
   const [preflightState, setPreflightState] = useState(null)
@@ -239,6 +240,7 @@ export function WarmupConfigDrawer({
   }
 
   const handleSubmit = async () => {
+    if (submitInFlightRef.current) return
     if (selectedAccountIds.length === 0) {
       setErrorMsg(t('autoWarmupNeedAccountError'))
       return
@@ -251,6 +253,7 @@ export function WarmupConfigDrawer({
       setErrorMsg(t('autoWarmupNeedPlanNameError'))
       return
     }
+    submitInFlightRef.current = true
     setSubmitting(true)
     setErrorMsg('')
     try {
@@ -286,6 +289,7 @@ export function WarmupConfigDrawer({
       setErrorMsg(msg)
       notify?.(msg, true)
     } finally {
+      submitInFlightRef.current = false
       setSubmitting(false)
     }
   }
