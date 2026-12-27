@@ -24,7 +24,7 @@
 
 - 决策级别：L2-Heavy
 - 决策类型：architecture
-- 决策边界：本次仅改造 `plugins/plugins/omnimux-bots`（新增 `src/preview-text.js`、`src/host/wave5-orca.test.js`、`src/client/wave5-ui.e2e.test.js`，调整相关 `src/host/`、`src/client/`、`package.json` 与 `README.md`）、`specs/bots-orca-wave5.spec.md`、`ui-demo/bots-orca-wave5-demo.html` 及 `bundle.lock.json`；不改动 `app/`、`app/deepseek-harness`、Hub 私有域、SQLite Schema 或 29 项工具清单，不引入新依赖或二进制媒体。
+- 决策边界：本次仅改造 `plugins/plugins/omnimux-bots`（新增 `src/preview-text.js`、`src/host/wave5-orca.test.js`、`src/client/wave5-ui.e2e.test.js`，调整相关 `src/host/`、`src/client/`、`package.json` 与 `README.md`）、`specs/bots-orca-wave5.spec.md`、`ui-demo/bots-orca-wave5-demo.html`、`bundle.lock.json`，以及一处同步适配 W5-5 答复附带原问题语义的 E2E 匹配条件（`app/dsh-desktop-next/e2e/support/bots-m2-flow.ts`）；不改动 `app/` 产品源码、`app/deepseek-harness`、Hub 私有域、SQLite Schema 或 29 项工具清单，不引入新依赖或二进制媒体。
 
 ### 对标 1：stablyai/orca
 
