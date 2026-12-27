@@ -1216,22 +1216,22 @@ export function BotTree({
         const seenPausedIds = new Set()
         let fallbackUrgentBots = 0
         for (const b of secBots) {
-          let botCounted = 0
+          let botMatchedItem = false
           for (const a of approvals) {
-            if (a.botId === b.id && !seenApprovalIds.has(a.id)) {
+            if (a.botId === b.id) {
+              botMatchedItem = true
               seenApprovalIds.add(a.id)
-              botCounted += 1
             }
           }
           for (const p of pausedWorks) {
-            if ((p.from === b.id || p.to === b.id) && !seenPausedIds.has(p.id)) {
+            if (p.from === b.id || p.to === b.id) {
+              botMatchedItem = true
               seenPausedIds.add(p.id)
-              botCounted += 1
             }
           }
           const st = botStatus(statuses?.get?.(b.sessionId))
           const activityPending = botActivity?.[b.id]?.pendingApprovalCount ?? 0
-          if (botCounted === 0 && (st === 'waitingApproval' || activityPending > 0)) {
+          if (!botMatchedItem && (st === 'waitingApproval' || activityPending > 0)) {
             fallbackUrgentBots += activityPending > 0 ? activityPending : 1
           }
         }

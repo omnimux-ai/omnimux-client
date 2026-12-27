@@ -173,10 +173,19 @@ test('W5-3: parseBotText strips trailing [PASS] outside code while preserving [P
     parseBotText('```\ncode\n```\n[PASS]'),
     { text: '```\ncode\n```', passed: false },
   )
-  // Trailing emphasis closer belonging to earlier prose must NOT be stripped
+  // Trailing emphasis closer belonging to earlier prose must NOT be stripped (including asymmetric *[PASS]**)
   assert.deepEqual(
     parseBotText('说明 *开始\n[PASS]*'),
     { text: '说明 *开始\n[PASS]*', passed: false },
+  )
+  assert.deepEqual(
+    parseBotText('hello *open\n*[PASS]**'),
+    { text: 'hello *open\n*[PASS]**', passed: false },
+  )
+  // Unclosed nested blockquote fence still protects trailing bare [PASS]
+  assert.deepEqual(
+    parseBotText('> > ```\n[PASS]'),
+    { text: '> > ```\n[PASS]', passed: false },
   )
 })
 
@@ -369,6 +378,28 @@ test('W5-4: real undoTidy truncates retired.jsonl yet still releases an earlier 
   assert.equal(retiredAfter, line1)
   // Yet the persisted restoredLines in tidy-undo journal row still releases tidy-1.
   assert.equal(store.readdGuarded(scope, 'Ships small PRs'), undefined)
+
+  // Legacy retiredBefore non-prefix mismatch must fail with conflict rather than over-releasing.
+  const legacyBatch = 'tidy-legacy'
+  writeFileSync(join(botDir, 'retired.jsonl'), `${JSON.stringify({ batch: 'other', time: ts(-5_000), why: 'retired', line: '- Keep guard [id: h888]' })}\n`, 'utf8')
+  writeFileSync(join(botDir, 'tidied.json'), JSON.stringify({
+    batch: legacyBatch,
+    batchTime: ts(-1_000),
+    time: ts(-1_000),
+    day: '2026-12-27',
+    merged: 0,
+    moved: 0,
+    retired: 1,
+    items: [],
+  }), 'utf8')
+  writeFileSync(join(tidyDir, `${legacyBatch}.json`), JSON.stringify({
+    batch: legacyBatch,
+    scope: 'bot:b1',
+    files: [{ file: 'MEMORY.md', before: '# Memory\n', after: '# Memory\n' }],
+    retiredBefore: `${JSON.stringify({ batch: 't1', time: ts(-9_000), why: 'retired', line: '- Fact A [id: i999]' })}\n`,
+  }), 'utf8')
+  await assert.rejects(() => tidySvc.undoTidy(scope, legacyBatch), err => err?.code === 'conflict')
+  assert.equal(store.readdGuarded(scope, 'Keep guard'), 'Keep guard')
 })
 
 test('W5-5: answerWork rejects blank answers, quotes original question safely, and views expose turnStartedAt & background jobs', async (t) => {

@@ -710,7 +710,9 @@ export function installTidy(rt, memory) {
           try {
             const rec = JSON.parse(row)
             if (typeof rec?.line === 'string' && rec.line !== '') lines.push(rec.line)
-          } catch {}
+          } catch (err) {
+            rt.warn?.('omnimux-bots: skipped unreadable retired memory row during undo for %s: %s', scopeId, err?.message ?? err)
+          }
         }
         return lines
       }
@@ -727,9 +729,10 @@ export function installTidy(rt, memory) {
         }
       } else if (typeof snap.retiredBefore === 'string') {
         const currentRetired = readFileOrNull(RETIRED_LOG) ?? ''
-        const removedPart = currentRetired.startsWith(snap.retiredBefore)
-          ? currentRetired.slice(snap.retiredBefore.length)
-          : currentRetired
+        if (!currentRetired.startsWith(snap.retiredBefore)) {
+          throw codedError(conflictMsg, 'conflict')
+        }
+        const removedPart = currentRetired.slice(snap.retiredBefore.length)
         restoredLines = extractLinesFromJsonl(removedPart)
         steps.push(snap.retiredBefore === '' ? removeStep(retiredLogPath) : writeStep(retiredLogPath, snap.retiredBefore))
       }

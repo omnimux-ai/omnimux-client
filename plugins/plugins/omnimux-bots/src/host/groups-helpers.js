@@ -99,7 +99,7 @@ export function assertWritable(isReadOnly) {
 }
 
 const PASS_LINE_RE = /^[ \t]*(?:\*{1,3}|_{1,3})?\[PASS\](?:\*{1,3}|_{1,3})?[.!]?[ \t]*$/
-const PASS_FENCE_OPEN_RE = /^([ \t]{0,3}|[ \t]*(?:>|[-*+]|\d+[.)])[ \t]+)(`{3,}|~{3,})(.*)$/
+const PASS_FENCE_OPEN_RE = /^([ \t]{0,3}|[ \t]*(?:(?:>[ \t]?)+|[-*+]|\d+[.)])[ \t]*)(`{3,}|~{3,})(.*)$/
 const PASS_BLANK_RE = /^[ \t]*$/
 const PASS_LIST_PREFIX_RE = /^([ \t]*(?:[-*+]|\d{1,9}[.)]))[ \t]+/
 const PASS_BLOCKQUOTE_RE = /^[ \t]*(?:>[ \t]?)+/
@@ -195,14 +195,12 @@ function stripTrailingPassMarker(raw) {
     }
     if (!inCode[end] && PASS_LINE_RE.test(lines[end])) {
       const line = lines[end].trim()
-      // Never strip a marker that looks like inline code or closes an unmatched emphasis span earlier.
-      if (line.includes('`')) break
+      // Never strip a marker that closes an unmatched emphasis span earlier in the text.
       const earlier = lines.slice(0, end).join('\n')
-      const openDressing = /^(\*{1,3}|_{1,3})\[PASS\]/.exec(line)?.[1] ?? ''
-      if (openDressing.length === 0 && /(\*{1,3}|_{1,3})$/.test(line.replace(/[.!]$/, ''))) {
-        const closerChar = line.replace(/[.!]$/, '').at(-1)
-        if (earlier.includes(closerChar)) break
-      }
+      const strippedPunct = line.replace(/[.!]$/, '')
+      const openDressing = /^(\*{1,3}|_{1,3})\[PASS\]/.exec(strippedPunct)?.[1] ?? ''
+      const closeDressing = /\[PASS\](\*{1,3}|_{1,3})$/.exec(strippedPunct)?.[1] ?? ''
+      if (closeDressing.length > openDressing.length && earlier.includes(closeDressing[0])) break
       strippedAny = true
       end -= 1
       continue

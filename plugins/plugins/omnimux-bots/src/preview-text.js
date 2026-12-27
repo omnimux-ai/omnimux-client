@@ -58,11 +58,7 @@ function matchFenceDelimiter(line) {
   const marker = match[2]
   const rest = match[3] ?? ''
   // Single-line ```x``` (or ````x````) is inline code, not a fence opener.
-  if (marker[0] === '`') {
-    const closeRun = new RegExp(`(?<!\`)${marker}(?!\`)`)
-    if (rest.includes('`') && closeRun.test(rest)) return null
-    if (rest.includes('`')) return null
-  }
+  if (marker[0] === '`' && rest.includes('`')) return null
   return {
     quoteDepth: (prefix.match(/>/g) ?? []).length,
     char: marker[0],

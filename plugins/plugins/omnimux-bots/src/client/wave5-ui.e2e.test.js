@@ -258,6 +258,19 @@ test('W5-6: BotTree shows trailing numeric urgent badges on Bot, Group, and Sect
   })
   const secBadgeCollapsed = dom.window.document.querySelector('[data-section-urgent="sec-1"]')
   assert.equal(secBadgeCollapsed?.textContent?.trim(), '3')
+
+  // Shared pausedWork reflected in botActivity for both bots must NOT double-count.
+  await renderTree({
+    ...baseSnapshot,
+    approvals: [],
+    pausedWorks: [{ id: 'p1', from: 'b1', to: 'b2', reason: 'paused' }],
+    botActivity: {
+      b1: { pendingApprovalCount: 1, runningTaskCount: 0 },
+      b2: { pendingApprovalCount: 1, runningTaskCount: 0 },
+    },
+  })
+  const sharedSecBadge = dom.window.document.querySelector('[data-section-urgent="sec-1"]')
+  assert.equal(sharedSecBadge?.textContent?.trim(), '1')
 })
 
 test('W5-6: AttentionInbox persists chosen filter across unmount/remount and styles.css satisfies hover and scroll bounds', async (t) => {
@@ -298,5 +311,5 @@ test('W5-6: AttentionInbox persists chosen filter across unmount/remount and sty
   assert.match(css, /\.omx-bot-group:hover,\s*\.omx-bot-session:hover,\s*\.omx-bot-section-toggle:hover\s*\{[^}]*background:\s*var\(--dsw-alias-interactive-bg-hover\)/s)
   assert.match(css, /\.omx-bot-urgent-badge\s*\{[^}]*font-size:\s*12px/s)
   assert.match(css, /\.omx-approval-card\s+\.omx-task-desc\s*\{[^}]*max-height:\s*6\.5em;[^}]*overflow-y:\s*auto;/s)
-  assert.match(css, /\.omx-worker-model-badge\s*\{[^}]*text-overflow:\s*ellipsis;/s)
+  assert.match(css, /\.omx-worker-model-badge\s*>\s*\*\s*\{[^}]*text-overflow:\s*ellipsis;/s)
 })

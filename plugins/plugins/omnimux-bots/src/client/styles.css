@@ -755,6 +755,12 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
   max-width: 100%;
   min-width: 0;
   overflow: hidden;
+}
+
+.omx-worker-model-badge > * {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
