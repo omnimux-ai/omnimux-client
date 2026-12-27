@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AudioLines,
   Clapperboard,
+  Clock,
   Crop,
   Ellipsis,
   Eraser,
@@ -45,6 +46,7 @@ export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: numbe
   FileSpreadsheet,
   Film,
   Clapperboard,
+  Clock,
   Mic,
   Music,
   RefreshCw,
@@ -77,6 +79,7 @@ export interface UseVideoNodeToolsInput {
   onReversePrompt?: () => void;
   onFrameBreakdown?: () => void;
   onClipReshoot?: () => void;
+  onSmartExtend?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -121,6 +124,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onReversePrompt,
     onFrameBreakdown,
     onClipReshoot,
+    onSmartExtend,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -166,6 +170,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'clip-reshoot':
           onClipReshoot?.();
           break;
+        case 'smart-extend':
+          onSmartExtend?.();
+          break;
         default:
           break;
       }
@@ -183,6 +190,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onReversePrompt,
       onFrameBreakdown,
       onClipReshoot,
+      onSmartExtend,
     ],
   );
 

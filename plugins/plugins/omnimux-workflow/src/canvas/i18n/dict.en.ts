@@ -1414,6 +1414,18 @@ const en: Record<DictKey, string> = {
   'imgTool.outpaint.promptPlaceholder': 'Describe extended scenery (optional)',
   'imgTool.outpaint.submit': 'Generate Outpaint',
   'imgTool.outpaint.failed': 'Failed to start outpaint',
+  'pill.smartExtend': 'Smart Extend',
+  'videoSmartExtend.topCue': 'Select prefix clip to continue from',
+  'videoSmartExtend.nodeSuffix': 'Extended',
+  'videoSmartExtend.promptLabel': 'Continuation instructions',
+  'videoSmartExtend.promptPlaceholder': 'Leave blank to continue naturally, or describe what happens next',
+  'videoSmartExtend.confirm': 'Confirm Extend',
+  'videoSmartExtend.trimming': 'Trimming…',
+  'videoSmartExtend.noModelShort': 'No model',
+  'videoSmartExtend.unavailableModel': 'No live catalog video model supports video extension yet. Configure a channel first.',
+  'videoSmartExtend.noWorkspace': 'No active workspace found for smart extend',
+  'videoSmartExtend.noVideo': 'Source video address is missing',
+  'videoSmartExtend.createFailed': 'Failed to create extend node, please try again',
 };
 
 export default en;

@@ -1439,6 +1439,18 @@ const zh = {
   'imgTool.outpaint.promptPlaceholder': '补充画面延展描述（可选）',
   'imgTool.outpaint.submit': '生成扩图',
   'imgTool.outpaint.failed': '扩图启动失败，请重试',
+  'pill.smartExtend': '智能续写',
+  'videoSmartExtend.topCue': '请截取续写前置视频',
+  'videoSmartExtend.nodeSuffix': '续写',
+  'videoSmartExtend.promptLabel': '续写描述',
+  'videoSmartExtend.promptPlaceholder': '留空则按原画面自然续写，也可描述后续剧情或镜头运动',
+  'videoSmartExtend.confirm': '确认续写',
+  'videoSmartExtend.trimming': '截取中…',
+  'videoSmartExtend.noModelShort': '无可用模型',
+  'videoSmartExtend.unavailableModel': '当前模型目录暂无支持视频续写的可用模型，请先配置可用渠道',
+  'videoSmartExtend.noWorkspace': '未找到当前工作区，无法创建续写节点',
+  'videoSmartExtend.noVideo': '未找到可续写的源视频地址',
+  'videoSmartExtend.createFailed': '创建续写节点失败，请重试',
 } as const;
 
 export type DictKey = keyof typeof zh;
