@@ -136,3 +136,30 @@ export async function sliceImageToGridBlobs(
     loaded.release();
   }
 }
+
+export async function cropImageToBlob(
+  url: string,
+  toPixels: (naturalWidth: number, naturalHeight: number) => {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  },
+): Promise<{ blob: Blob; width: number; height: number }> {
+  const loaded = await loadImageElement(url);
+  const canvas = document.createElement('canvas');
+  try {
+    const px = toPixels(loaded.width, loaded.height);
+    canvas.width = px.width;
+    canvas.height = px.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
+    ctx.drawImage(loaded.img, px.x, px.y, px.width, px.height, 0, 0, px.width, px.height);
+    const blob = await canvasToPngBlob(canvas);
+    return { blob, width: px.width, height: px.height };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+    loaded.release();
+  }
+}

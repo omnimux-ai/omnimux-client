@@ -2655,16 +2655,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         onClose={() => setStyleModalOpen(false)}
       />
 
-      {materialType === 'image' && (
-        <ImageToolsOverlayHost
-          mode={imageTools.mode}
-          pinnedIds={imageTools.pinnedIds}
-          previewUrl={previewUrl}
-          label={label}
-          onSavePins={imageTools.savePins}
-          onClose={imageTools.closeMode}
-        />
-      )}
+      {materialType === 'image' && <ImageToolsOverlayHost {...imageTools.overlayProps} />}
 
       {materialType === 'video' && (
         <>

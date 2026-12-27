@@ -1,6 +1,8 @@
 import React from 'react';
+import type { CropRect } from '../../../../shared/imageTools/cropMath.ts';
 import type { ImageToolId, ImageToolMode } from '../../../../shared/imageTools/types.ts';
 import { CustomizeToolbarModal } from './CustomizeToolbarModal';
+import { ImageCropOverlay } from './ImageCropOverlay';
 import { ImageLightboxModal } from './ImageLightboxModal';
 
 export interface ImageToolsOverlayHostProps {
@@ -9,6 +11,7 @@ export interface ImageToolsOverlayHostProps {
   previewUrl?: string;
   label?: string;
   onSavePins: (nextIds: ImageToolId[]) => void;
+  onApplyCrop?: (rect: CropRect) => void;
   onClose: () => void;
 }
 
@@ -18,6 +21,7 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   previewUrl,
   label,
   onSavePins,
+  onApplyCrop,
   onClose,
 }) => {
   if (mode === 'customize') {
@@ -36,6 +40,17 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         open
         imageUrl={previewUrl}
         label={label}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'crop' && onApplyCrop) {
+    return (
+      <ImageCropOverlay
+        open
+        imageUrl={previewUrl}
+        label={label}
+        onConfirm={onApplyCrop}
         onClose={onClose}
       />
     );
