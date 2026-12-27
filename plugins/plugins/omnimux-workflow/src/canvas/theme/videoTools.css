@@ -325,6 +325,16 @@
   outline-offset: 2px;
 }
 
+.wf-video-tools-chip--selected {
+  background: var(--omnimux-accent-container, var(--dsw-alias-interactive-bg-active));
+  border-color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-breakdown-dialog {
+  width: min(440px, calc(100vw - 24px));
+}
+
 .wf-video-tools-dialog__footer {
   display: flex;
   align-items: center;

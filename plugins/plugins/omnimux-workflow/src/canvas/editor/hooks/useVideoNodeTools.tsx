@@ -15,6 +15,7 @@ import {
   Eraser,
   Eye,
   FileSpreadsheet,
+  Film,
   Focus,
   Mic,
   Music,
@@ -41,6 +42,7 @@ import type { VideoFrameCaptureMode } from '../utils/planVideoFrameCaptureDownst
 export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
   AudioLines,
   FileSpreadsheet,
+  Film,
   Clapperboard,
   Mic,
   Music,
@@ -71,6 +73,7 @@ export interface UseVideoNodeToolsInput {
   onRemoveSubtitle?: (mode: 'auto' | 'box') => void;
   onSeparateAv?: (mode: 'av' | 'vocals' | 'music') => void;
   onReversePrompt?: () => void;
+  onFrameBreakdown?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -113,6 +116,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onRemoveSubtitle,
     onSeparateAv,
     onReversePrompt,
+    onFrameBreakdown,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -152,6 +156,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'reverse-prompt':
           onReversePrompt?.();
           break;
+        case 'frame-breakdown':
+          onFrameBreakdown?.();
+          break;
         default:
           break;
       }
@@ -167,6 +174,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onRemoveSubtitle,
       onSeparateAv,
       onReversePrompt,
+      onFrameBreakdown,
     ],
   );
 

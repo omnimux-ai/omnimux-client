@@ -32,7 +32,7 @@ export interface VideoReversePromptServiceDeps {
 const WORKSPACE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const logger = createWorkflowLogger('video-reverse-prompt');
 
-function isPublicRemoteVideoUrl(raw: string): boolean {
+export function isPublicRemoteVideoUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
