@@ -3,6 +3,7 @@ import {
   Crop,
   Grid3x3,
   Maximize2,
+  Orbit,
   PenLine,
   RefreshCw,
   RotateCw,
@@ -24,6 +25,7 @@ import {
   IMAGE_TOOLBAR_PREFS_EVENT,
   type ImageToolId,
   type ImageToolMode,
+  type ResolvedImageEditModel,
 } from '../../../../shared/imageTools/types.ts';
 import {
   GRID_SPLIT_PRESETS,
@@ -31,7 +33,7 @@ import {
 import { normalizedCropToPixels, type CropRect } from '../../../../shared/imageTools/cropMath.ts';
 import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
 import { compositeAnnotationsToBlob, cropImageToBlob, rotateImage90Blob } from './imageCanvasProcessor.ts';
-import { runLocalDerivedImageTool, runLocalGridSplitTool } from './derivedImageNodeRunner.ts';
+import { runLocalDerivedImageTool, runLocalGridSplitTool, spawnCloudImageEditNode } from './derivedImageNodeRunner.ts';
 import { runImageReversePromptTool } from './reversePromptNodeRunner.ts';
 import { GridSplitPicker } from './GridSplitMenu.tsx';
 import type { ImageToolsOverlayHostProps } from './ImageToolsOverlayHost';
@@ -90,6 +92,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     } else if (mode === 'crop' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     } else if (mode === 'annotate' && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
+    } else if (mode === 'multi_angle' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     }
   }, [isGenerating, isOffline, mode, previewUrl]);
@@ -255,12 +259,45 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       croppingRef.current = false;
     });
   }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
+
+  const handleSubmitMultiAngle = useCallback(
+    ({ prompt, model }: { prompt: string; model: ResolvedImageEditModel }) => {
+      if (!canOperateImage || !previewUrl) return;
+      setMode('idle');
+      const nextLabel = label
+        ? `${label} ${t('imgTool.multiAngle.suffix')}`
+        : t('imgTool.multiAngle.title');
+      spawnCloudImageEditNode({
+        sourceNodeId: nodeId,
+        model,
+        prompt,
+        label: nextLabel,
+        origin: 'image_multi_angle',
+        autoRun: true,
+        onError: (msg) => toast.error(msg || t('imgTool.multiAngle.failed')),
+      });
+    },
+    [canOperateImage, label, nodeId, previewUrl, t],
+  );
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {
       if (isGenerating) return null;
       const meta = getImageToolMeta(id);
       if (!meta) return null;
       if (meta.importOnly && kind !== 'import') return null;
+      if (id === 'multi_angle') {
+        return {
+          key: 'image-multi-angle',
+          label: t('imgTool.multiAngle.title'),
+          icon: Orbit,
+          section: 'primary',
+          title: t('imgTool.multiAngle.title'),
+          onClick: (event) => {
+            event.stopPropagation();
+            setMode('multi_angle');
+          },
+        };
+      }
       if (id === 'grid_split') {
         return {
           key: 'grid-split',
@@ -328,6 +365,14 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     const moreItems: FloatingPillMenuItem[] = [];
     for (const meta of listMoreMenuImageTools(pinnedIds)) {
       if (meta.importOnly && kind !== 'import') continue;
+      if (meta.id === 'multi_angle') {
+        moreItems.push({
+          key: 'image-multi-angle',
+          label: t('imgTool.multiAngle.title'),
+          icon: Orbit,
+          onClick: () => setMode('multi_angle'),
+        });
+      }
       if (meta.id === 'grid_split') {
         moreItems.push({
           key: 'grid-split',
@@ -452,8 +497,9 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     onSavePins: savePins,
     onApplyCrop: handleApplyCrop,
     onSaveAnnotate: handleSaveAnnotate,
+    onSubmitMultiAngle: handleSubmitMultiAngle,
     onClose: closeMode,
-  }), [closeMode, handleApplyCrop, handleSaveAnnotate, label, mode, pinnedIds, previewUrl, savePins]);
+  }), [closeMode, handleApplyCrop, handleSaveAnnotate, handleSubmitMultiAngle, label, mode, pinnedIds, previewUrl, savePins]);
 
   return {
     mode,
