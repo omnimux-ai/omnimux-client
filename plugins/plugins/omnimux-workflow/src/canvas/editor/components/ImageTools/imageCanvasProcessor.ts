@@ -7,6 +7,8 @@ export interface LoadedImageResult {
   img: HTMLImageElement;
   width: number;
   height: number;
+  /** Release the backing object URL after all drawImage/toBlob calls complete. */
+  release: () => void;
 }
 
 export async function loadImageElement(url: string): Promise<LoadedImageResult> {
@@ -16,6 +18,13 @@ export async function loadImageElement(url: string): Promise<LoadedImageResult> 
   }
   const blob = await response.blob();
   const objectUrl = URL.createObjectURL(blob);
+  let released = false;
+  const release = () => {
+    if (!released) {
+      released = true;
+      URL.revokeObjectURL(objectUrl);
+    }
+  };
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
@@ -28,9 +37,10 @@ export async function loadImageElement(url: string): Promise<LoadedImageResult> 
     if (width <= 0 || height <= 0) {
       throw new Error('Image has invalid dimensions');
     }
-    return { img, width, height };
-  } finally {
-    URL.revokeObjectURL(objectUrl);
+    return { img, width, height, release };
+  } catch (error) {
+    release();
+    throw error;
   }
 }
 
@@ -46,15 +56,21 @@ export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 export async function rotateImage90Blob(
   url: string,
 ): Promise<{ blob: Blob; width: number; height: number }> {
-  const { img, width, height } = await loadImageElement(url);
+  const loaded = await loadImageElement(url);
   const canvas = document.createElement('canvas');
-  canvas.width = height;
-  canvas.height = width;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable');
-  ctx.translate(height, 0);
-  ctx.rotate(Math.PI / 2);
-  ctx.drawImage(img, 0, 0, width, height);
-  const blob = await canvasToPngBlob(canvas);
-  return { blob, width: height, height: width };
+  try {
+    canvas.width = loaded.height;
+    canvas.height = loaded.width;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
+    ctx.translate(loaded.height, 0);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(loaded.img, 0, 0, loaded.width, loaded.height);
+    const blob = await canvasToPngBlob(canvas);
+    return { blob, width: loaded.height, height: loaded.width };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+    loaded.release();
+  }
 }

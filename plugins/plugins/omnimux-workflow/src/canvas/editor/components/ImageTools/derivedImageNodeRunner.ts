@@ -198,11 +198,16 @@ export function spawnCloudImageEditNode(input: {
   if (input.autoRun) {
     const start = useExecutionStore.getState().startNodeExecution;
     if (typeof start === 'function') {
-      void Promise.resolve(start(targetNodeId)).then((res) => {
-        if (res && res.ok === false && res.error) {
-          input.onError?.(res.error);
-        }
-      });
+      void Promise.resolve(start(targetNodeId))
+        .then((res) => {
+          if (res && res.ok === false && res.error) {
+            input.onError?.(res.error);
+          }
+        })
+        .catch((error: unknown) => {
+          const message = error instanceof Error && error.message ? error.message : 'Execution failed';
+          input.onError?.(message);
+        });
     }
   }
   return targetNodeId;

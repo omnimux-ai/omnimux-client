@@ -47,6 +47,12 @@ export const CustomizeToolbarModal: React.FC<CustomizeToolbarModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [open, onClose]);
 
+  useEffect(() => {
+    if (pickerSlotOpen && draft.length >= MAX_PINNED_IMAGE_TOOLS) {
+      setPickerSlotOpen(false);
+    }
+  }, [draft.length, pickerSlotOpen]);
+
   if (!open) return null;
 
   const allPinnable = listPinnableImageTools();
@@ -149,9 +155,6 @@ export const CustomizeToolbarModal: React.FC<CustomizeToolbarModalProps> = ({
                   className="wf-imgtool-add-item"
                   onClick={() => {
                     setDraft((prev) => addPinnedToolId(prev, item.id));
-                    if (draft.length + 1 >= MAX_PINNED_IMAGE_TOOLS || availableToAdd.length <= 1) {
-                      setPickerSlotOpen(false);
-                    }
                   }}
                 >
                   <Plus size={13} />

@@ -58,3 +58,13 @@
 
 - `plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/materialNodeReplaceState.test.mjs` :: `MaterialNode 契约：顶部操作栏（pillActions）在生成状态下不提供 replace-media`
   原因：图片节点顶部工具栏 `pillActions` 构造迁移至 `ImageTools/useImageNodeTools.ts`，原正则断言改为同时校验 `MaterialNode/index.tsx` 传入 `isGenerating` 与 `useImageNodeTools.ts` 在 `isGenerating` 时提前返回并阻断 `replace-media`，门禁约束严格不减弱。
+
+## 回归验证
+
+### 工具栏评审发现防御修复
+
+- 输入范围：图片节点工具栏悬浮胶囊（展开或溢出菜单状态）、Canvas 2D 图片旋转导出、下游云端生图启动Promise、灯箱滚轮与快捷键事件、同帧连击旋转与预览地址清空。
+- 性质：`handleOpenSubmenu` 仅在 `if (!visible) return null;` 之前声明 1 次且 3 个菜单 Portal 共用 `portalContainer`；`blob:` 对象地址仅在 `canvasToPngBlob` 完成后的 `finally` 释放且清空画布尺寸；`startNodeExecution` 拒绝被 `.catch()` 转发给 `onError`；灯箱滚轮使用 `{ passive: false }` 并阻止 `+`/`=`/`-`/`0` 快捷键冒泡；旋转使用 `rotatingRef` 锁防止同帧重入，并在 `previewUrl` 清空时自动退出灯箱。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/components/ImageTools/imageToolbarFoundation.test.mjs`
+- 撤回后失败：核对修复前提交 `2cd5be615`，`FloatingTopPill.tsx` 含 3 处 `const handleOpenSubmenu = useCallback`（预期为 1）、`imageCanvasProcessor.ts` 第 33 行在 `canvasToPngBlob` 前即调用 `URL.revokeObjectURL(objectUrl)`、`derivedImageNodeRunner.ts` 含 0 处 `.catch(`（预期 ≥ 1），业务契约断言不成立。
+- 恢复后通过：运行 `node --test plugins/plugins/omnimux-workflow/src/canvas/editor/components/ImageTools/imageToolbarFoundation.test.mjs`，5/5 用例全部通过，退出码为 0。

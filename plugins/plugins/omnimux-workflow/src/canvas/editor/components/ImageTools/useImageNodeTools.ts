@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Maximize2,
   RefreshCw,
@@ -65,6 +65,13 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   const [mode, setMode] = useState<ImageToolMode>('idle');
   const [pinnedIds, setPinnedIds] = useState<ImageToolId[]>(() => loadPinnedToolIds());
   const [rotating, setRotating] = useState(false);
+  const rotatingRef = useRef(false);
+
+  useEffect(() => {
+    if (mode === 'lightbox' && !previewUrl) {
+      setMode('idle');
+    }
+  }, [mode, previewUrl]);
 
   useEffect(() => {
     const sync = (event: Event) => {
@@ -86,11 +93,12 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   const canOperateImage = materialType === 'image' && Boolean(previewUrl) && !isOffline && !isGenerating;
 
   const handleRotate = useCallback(async () => {
-    if (!canOperateImage || !previewUrl || rotating) return;
+    if (!canOperateImage || !previewUrl || rotatingRef.current) return;
     if (!workspaceId) {
       toast.error(t('imgTool.error.noWorkspace'));
       return;
     }
+    rotatingRef.current = true;
     setRotating(true);
     try {
       const nextLabel = label ? `${label} ${t('imgTool.rotate.suffix')}` : t('imgTool.rotate.title');
@@ -104,9 +112,10 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
         onError: (msg) => toast.error(msg || t('imgTool.rotate.failed')),
       });
     } finally {
+      rotatingRef.current = false;
       setRotating(false);
     }
-  }, [canOperateImage, label, nodeId, previewUrl, rotating, t, workspaceId]);
+  }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
 
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {

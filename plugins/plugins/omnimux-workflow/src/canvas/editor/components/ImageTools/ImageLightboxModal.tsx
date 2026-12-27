@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Maximize2, Minus, Plus, X } from 'lucide-react';
 import { useT } from '../../../i18n';
@@ -24,6 +24,7 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
   const t = useT();
   const [zoom, setZoom] = useState(1);
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -32,16 +33,36 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
   }, [open, imageUrl]);
 
   useEffect(() => {
+    if (!open || !imageUrl) return;
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const delta = event.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP;
+      setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number((z + delta).toFixed(2)))));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [open, imageUrl]);
+
+  useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
         event.stopPropagation();
         onClose();
       } else if (event.key === '+' || event.key === '=') {
+        event.preventDefault();
+        event.stopPropagation();
         setZoom((z) => Math.min(ZOOM_MAX, Number((z + ZOOM_STEP).toFixed(2))));
       } else if (event.key === '-') {
+        event.preventDefault();
+        event.stopPropagation();
         setZoom((z) => Math.max(ZOOM_MIN, Number((z - ZOOM_STEP).toFixed(2))));
       } else if (event.key === '0') {
+        event.preventDefault();
+        event.stopPropagation();
         setZoom(1);
       }
     };
@@ -74,13 +95,9 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
       </button>
 
       <div
+        ref={stageRef}
         className="wf-imgtool-lightbox__stage"
         onClick={(event) => event.stopPropagation()}
-        onWheel={(event) => {
-          event.preventDefault();
-          const delta = event.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP;
-          setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number((z + delta).toFixed(2)))));
-        }}
       >
         <img
           src={imageUrl}

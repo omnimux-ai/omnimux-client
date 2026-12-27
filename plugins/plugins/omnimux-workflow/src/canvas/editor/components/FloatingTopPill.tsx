@@ -432,6 +432,7 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
     };
   }, [visible, zoom, list, topOffset]);
 
+  const portalContainer = rootRef.current?.closest('.wf-canvas-root') ?? (typeof document !== 'undefined' ? document.body : null);
   const handleToggleActionMenu = useCallback(
     (action: FloatingPillAction, event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation();
@@ -472,6 +473,18 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
   }, []);
 
   const activeSubItem = openMenuItems.find((item) => item.key === openSubKey);
+
+  useLayoutEffect(() => {
+    if (!activeSubItem || !submenuRef.current || !subMenuPos) return;
+    const el = submenuRef.current;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const clampedTop = Math.max(MENU_EDGE_GAP, Math.min(subMenuPos.top, vh - el.offsetHeight - MENU_EDGE_GAP));
+    const clampedLeft = Math.max(MENU_EDGE_GAP, Math.min(subMenuPos.left, vw - el.offsetWidth - MENU_EDGE_GAP));
+    if (clampedTop !== subMenuPos.top || clampedLeft !== subMenuPos.left) {
+      setSubMenuPos({ top: clampedTop, left: clampedLeft });
+    }
+  }, [activeSubItem, subMenuPos]);
 
   if (!visible) return null;
   if (!children && list.length === 0) return null;
@@ -621,7 +634,7 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
               })}
               {openAction.menuCustomContent ?? null}
             </div>,
-            document.body,
+            portalContainer ?? document.body,
           )
         : null}
 
@@ -661,7 +674,7 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
                     </button>
                   ))}
             </div>,
-            document.querySelector('.wf-canvas-root') ?? document.body,
+            portalContainer ?? document.body,
           )
         : null}
 
@@ -687,30 +700,7 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
                 if (Array.isArray(action.menuItems) && action.menuItems.length > 0) {
                   const nextAction = overflowActions[index + 1];
                   const nextIsGroup = Boolean(nextAction && Array.isArray(nextAction.menuItems) && nextAction.menuItems.length > 0);
-                  const handleOpenSubmenu = useCallback((item: FloatingPillMenuItem, trigger: HTMLElement) => {
-    const hasSub = Boolean((item.subItems && item.subItems.length > 0) || item.customSubContent);
-    if (!hasSub) {
-      setOpenSubKey(null);
-      setSubMenuPos(null);
-      return;
-    }
-    const rect = trigger.getBoundingClientRect();
-    const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const viewportH = typeof window !== 'undefined' ? window.innerHeight : 720;
-    const approxW = 196;
-    const approxH = 260;
-    const fitsRight = rect.right + MENU_TRIGGER_GAP + approxW <= viewportW - MENU_EDGE_GAP;
-    const left = fitsRight
-      ? rect.right + MENU_TRIGGER_GAP
-      : Math.max(MENU_EDGE_GAP, rect.left - approxW - MENU_TRIGGER_GAP);
-    const top = Math.max(MENU_EDGE_GAP, Math.min(rect.top, viewportH - approxH - MENU_EDGE_GAP));
-    setOpenSubKey(item.key);
-    setSubMenuPos({ top, left });
-  }, []);
-
-  const activeSubItem = openMenuItems.find((item) => item.key === openSubKey);
-
-  return (
+                  return (
                     <React.Fragment key={action.key}>
                       {index > 0 ? <span className="wf-floating-top-pill__more-divider" role="separator" /> : null}
                       {menuLabel ? (
@@ -719,51 +709,31 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
                         </div>
                       ) : null}
                       {action.menuItems.map((item) => (
-                        <button
-                          key={item.key}
-                          type="button"
-                          role="menuitem"
-                          className="wf-floating-top-pill__more-item"
-                          disabled={action.disabled || item.disabled}
-                          title={item.title}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setMoreOpen(false);
-                            item.onClick?.(event);
-                          }}
-                        >
-                          {renderIcon(item.icon)}
-                          <span>{item.label}</span>
-                        </button>
+                        <React.Fragment key={item.key}>
+                          {item.dividerBefore ? <span className="wf-floating-top-pill__more-divider" role="separator" /> : null}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="wf-floating-top-pill__more-item"
+                            disabled={action.disabled || item.disabled}
+                            title={item.title}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setMoreOpen(false);
+                              item.onClick?.(event);
+                            }}
+                          >
+                            {renderIcon(item.icon)}
+                            <span>{item.label}</span>
+                          </button>
+                        </React.Fragment>
                       ))}
+                      {action.menuCustomContent ?? null}
                       {nextAction && !nextIsGroup ? <span className="wf-floating-top-pill__more-divider" role="separator" /> : null}
                     </React.Fragment>
                   );
                 }
-                const handleOpenSubmenu = useCallback((item: FloatingPillMenuItem, trigger: HTMLElement) => {
-    const hasSub = Boolean((item.subItems && item.subItems.length > 0) || item.customSubContent);
-    if (!hasSub) {
-      setOpenSubKey(null);
-      setSubMenuPos(null);
-      return;
-    }
-    const rect = trigger.getBoundingClientRect();
-    const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const viewportH = typeof window !== 'undefined' ? window.innerHeight : 720;
-    const approxW = 196;
-    const approxH = 260;
-    const fitsRight = rect.right + MENU_TRIGGER_GAP + approxW <= viewportW - MENU_EDGE_GAP;
-    const left = fitsRight
-      ? rect.right + MENU_TRIGGER_GAP
-      : Math.max(MENU_EDGE_GAP, rect.left - approxW - MENU_TRIGGER_GAP);
-    const top = Math.max(MENU_EDGE_GAP, Math.min(rect.top, viewportH - approxH - MENU_EDGE_GAP));
-    setOpenSubKey(item.key);
-    setSubMenuPos({ top, left });
-  }, []);
-
-  const activeSubItem = openMenuItems.find((item) => item.key === openSubKey);
-
-  return (
+                return (
                   <button
                     key={action.key}
                     type="button"
@@ -782,7 +752,7 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
                 );
               })}
             </div>,
-            document.body,
+            portalContainer ?? document.body,
           )
         : null}
     </div>

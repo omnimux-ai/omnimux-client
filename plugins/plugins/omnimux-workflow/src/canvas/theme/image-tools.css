@@ -1,11 +1,5 @@
 /* ==================== 图片节点工具子系统 (ImageTools) ==================== */
 
-.wf-floating-top-pill__submenu-wrap {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-}
-
 .wf-floating-top-pill__more-item--has-sub {
   justify-content: space-between;
   width: 100%;
