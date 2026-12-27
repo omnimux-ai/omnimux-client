@@ -17,12 +17,21 @@ export interface LoadedImageResult {
   release: () => void;
 }
 
-export async function loadImageElement(url: string): Promise<LoadedImageResult> {
-  const response = await fetch(url, { credentials: 'same-origin' });
+function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  const err = new Error('Operation aborted');
+  err.name = 'AbortError';
+  throw err;
+}
+
+export async function loadImageElement(url: string, signal?: AbortSignal): Promise<LoadedImageResult> {
+  throwIfAborted(signal);
+  const response = await fetch(url, { credentials: 'same-origin', ...(signal ? { signal } : {}) });
   if (!response.ok) {
     throw new Error(`Failed to fetch image (${response.status})`);
   }
   const blob = await response.blob();
+  throwIfAborted(signal);
   const objectUrl = URL.createObjectURL(blob);
   let released = false;
   const release = () => {
@@ -34,8 +43,21 @@ export async function loadImageElement(url: string): Promise<LoadedImageResult> 
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Image decode failed'));
+      const onAbort = () => {
+        el.src = '';
+        const err = new Error('Operation aborted');
+        err.name = 'AbortError';
+        reject(err);
+      };
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      el.onload = () => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        resolve(el);
+      };
+      el.onerror = () => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        reject(new Error('Image decode failed'));
+      };
       el.src = objectUrl;
     });
     const width = img.naturalWidth || img.width;
@@ -61,10 +83,12 @@ export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 
 export async function rotateImage90Blob(
   url: string,
+  signal?: AbortSignal,
 ): Promise<{ blob: Blob; width: number; height: number }> {
-  const loaded = await loadImageElement(url);
+  const loaded = await loadImageElement(url, signal);
   const canvas = document.createElement('canvas');
   try {
+    throwIfAborted(signal);
     canvas.width = loaded.height;
     canvas.height = loaded.width;
     const ctx = canvas.getContext('2d');
@@ -73,6 +97,7 @@ export async function rotateImage90Blob(
     ctx.rotate(Math.PI / 2);
     ctx.drawImage(loaded.img, 0, 0, loaded.width, loaded.height);
     const blob = await canvasToPngBlob(canvas);
+    throwIfAborted(signal);
     return { blob, width: loaded.height, height: loaded.width };
   } finally {
     canvas.width = 0;
@@ -99,8 +124,9 @@ export async function sliceImageToGridBlobs(
     width: number;
     height: number;
   }>,
+  signal?: AbortSignal,
 ): Promise<{ width: number; height: number; slices: GridSliceBlobItem[] }> {
-  const loaded = await loadImageElement(url);
+  const loaded = await loadImageElement(url, signal);
   const canvas = document.createElement('canvas');
   try {
     const rects = computeRects(loaded.width, loaded.height);
@@ -108,6 +134,7 @@ export async function sliceImageToGridBlobs(
     if (!ctx) throw new Error('Canvas 2D context unavailable');
     const slices: GridSliceBlobItem[] = [];
     for (const rect of rects) {
+      throwIfAborted(signal);
       canvas.width = rect.width;
       canvas.height = rect.height;
       ctx.clearRect(0, 0, rect.width, rect.height);
@@ -123,6 +150,7 @@ export async function sliceImageToGridBlobs(
         rect.height,
       );
       const blob = await canvasToPngBlob(canvas);
+      throwIfAborted(signal);
       slices.push({ row: rect.row, col: rect.col, width: rect.width, height: rect.height, blob });
     }
     return { width: loaded.width, height: loaded.height, slices };
@@ -141,10 +169,12 @@ export async function cropImageToBlob(
     width: number;
     height: number;
   },
+  signal?: AbortSignal,
 ): Promise<{ blob: Blob; width: number; height: number }> {
-  const loaded = await loadImageElement(url);
+  const loaded = await loadImageElement(url, signal);
   const canvas = document.createElement('canvas');
   try {
+    throwIfAborted(signal);
     const px = toPixels(loaded.width, loaded.height);
     canvas.width = px.width;
     canvas.height = px.height;
@@ -152,6 +182,7 @@ export async function cropImageToBlob(
     if (!ctx) throw new Error('Canvas 2D context unavailable');
     ctx.drawImage(loaded.img, px.x, px.y, px.width, px.height, 0, 0, px.width, px.height);
     const blob = await canvasToPngBlob(canvas);
+    throwIfAborted(signal);
     return { blob, width: px.width, height: px.height };
   } finally {
     canvas.width = 0;
@@ -163,10 +194,12 @@ export async function cropImageToBlob(
 export async function compositeAnnotationsToBlob(
   url: string,
   items: readonly AnnotationItem[],
+  signal?: AbortSignal,
 ): Promise<{ blob: Blob; width: number; height: number }> {
-  const loaded = await loadImageElement(url);
+  const loaded = await loadImageElement(url, signal);
   const canvas = document.createElement('canvas');
   try {
+    throwIfAborted(signal);
     canvas.width = loaded.width;
     canvas.height = loaded.height;
     const ctx = canvas.getContext('2d');
@@ -205,6 +238,7 @@ export async function compositeAnnotationsToBlob(
       }
     }
     const blob = await canvasToPngBlob(canvas);
+    throwIfAborted(signal);
     return { blob, width: loaded.width, height: loaded.height };
   } finally {
     canvas.width = 0;

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { SplitModalDialog } from '@omnimux/client-shared/split-modal-dialog'
 import { RECREATE_VIRAL_ADS_EXAMPLES } from './catalog.js'
+import { uploadExploreAttachment } from './explore-upload.js'
 
 function formatFileSize(bytes) {
   if (!bytes || bytes === 0) return '0 B'
@@ -82,7 +83,7 @@ function CompareCardVisual({ example, isEn }) {
  * 复刻爆款视频（重现病毒式广告）全功能模态框
  * 100% 左右分栏架构，支持真实视频文件选择、参考材料多文件选择、模式切换与动态草稿生成
  */
-export function RecreateViralAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
+export function RecreateViralAdsModal({ isOpen, onClose, t, onSubmitDraft, uploadAttachment = uploadExploreAttachment }) {
   const isEn = typeof t === 'function' && (t('locale') === 'en' || t('guide.locale') === 'en' || t('guide.recreate-viral-ads.modal.title') === 'Recreate Viral Ads')
   const [activeSlide, setActiveSlide] = useState(0)
   const [examples, setExamples] = useState(RECREATE_VIRAL_ADS_EXAMPLES)
@@ -93,10 +94,37 @@ export function RecreateViralAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
   const [referenceFiles, setReferenceFiles] = useState([]) // Array<{ id, file, name, size, previewUrl }>
   const [referenceError, setReferenceError] = useState(null)
   const [isDragOver, setIsDragOver] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const [errorNotice, setErrorNotice] = useState(null)
 
   const videoInputRef = useRef(null)
   const refFilesInputRef = useRef(null)
+  const targetVideoRef = useRef(null)
+  const referenceFilesRef = useRef([])
+  targetVideoRef.current = targetVideo
+  referenceFilesRef.current = referenceFiles
+
+  const revokeAllPreviews = () => {
+    if (typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') return
+    if (targetVideoRef.current?.previewUrl) {
+      try { URL.revokeObjectURL(targetVideoRef.current.previewUrl) } catch (err) {
+        console.debug?.('[RecreateViralAdsModal] revoke video URL skipped:', err?.message || err)
+      }
+    }
+    for (const refFile of referenceFilesRef.current) {
+      if (refFile?.previewUrl) {
+        try { URL.revokeObjectURL(refFile.previewUrl) } catch (err) {
+          console.debug?.('[RecreateViralAdsModal] revoke ref URL skipped:', err?.message || err)
+        }
+      }
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      revokeAllPreviews()
+    }
+  }, [])
 
   // 弹窗打开时，动态自灵感社区拉取真实视频样例
   useEffect(() => {
@@ -182,11 +210,18 @@ export function RecreateViralAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
       // ignore
     }
 
-    setTargetVideo({
-      file,
-      name: file.name,
-      size: formatFileSize(file.size),
-      previewUrl,
+    setTargetVideo((prev) => {
+      if (prev?.previewUrl && typeof URL !== 'undefined') {
+        try { URL.revokeObjectURL(prev.previewUrl) } catch (err) {
+          console.debug?.('[RecreateViralAdsModal] revoke previous video URL skipped:', err?.message || err)
+        }
+      }
+      return {
+        file,
+        name: file.name,
+        size: formatFileSize(file.size),
+        previewUrl,
+      }
     })
   }
 
@@ -266,38 +301,57 @@ export function RecreateViralAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
     }
   }
 
-  function handleSubmit() {
+  async function handleSubmit() {
+    if (submitting) return
     if (!targetVideo) {
       setErrorNotice(t('guide.recreate-viral-ads.video-required'))
       return
     }
 
-    const modeLabel = cloneMode === 'replace-elements'
-      ? '替换元素（Swap people or products. Leave the rest unchanged.）'
-      : '重现结构（Keep the shots, pacing, and structure. Create new content.）'
+    setSubmitting(true)
+    setErrorNotice(null)
+    try {
+      const persistedVideo = await uploadAttachment(targetVideo.file)
+      const persistedRefs = await Promise.all(
+        referenceFiles.map((f) => uploadAttachment(f.file)),
+      )
+      const attachments = [persistedVideo, ...persistedRefs]
 
-    let prompt = `请帮我复刻这条爆款视频广告：\n\n`
-    prompt += `【复刻模式】：${modeLabel}\n`
-    prompt += `【目标视频】：${targetVideo.name} (${targetVideo.size})\n`
+      const modeLabel = cloneMode === 'replace-elements'
+        ? '替换元素（Swap people or products. Leave the rest unchanged.）'
+        : '重现结构（Keep the shots, pacing, and structure. Create new content.）'
 
-    if (newVideoPrompt.trim()) {
-      prompt += `【新视频展示内容要求】：\n${newVideoPrompt.trim()}\n`
+      let prompt = `请帮我复刻这条爆款视频广告：\n\n`
+      prompt += `【复刻模式】：${modeLabel}\n`
+      prompt += `【目标视频】：${targetVideo.name} (${targetVideo.size})\n`
+
+      if (newVideoPrompt.trim()) {
+        prompt += `【新视频展示内容要求】：\n${newVideoPrompt.trim()}\n`
+      }
+
+      if (referenceFiles.length > 0) {
+        prompt += `【已附带参考素材】（共 ${referenceFiles.length} 个）：\n`
+        referenceFiles.forEach((f, idx) => {
+          prompt += `${idx + 1}. ${f.name} (${f.size})\n`
+        })
+      }
+
+      prompt += `\n请针对该目标视频进行拆解并输出落地制作方案：\n`
+      prompt += `1. 核心爆款要素与镜头节奏分析（黄金开头 Hook、产品出场时机与情绪转折）\n`
+      prompt += `2. 全新分镜重构脚本（包含景别、运镜方式、画面描述、旁白文案）\n`
+      prompt += `3. 可直接用于 AI 视频生成的镜头 Prompt 提示词与一致性参数推荐`
+
+      onSubmitDraft?.(prompt, { attachments })
+      revokeAllPreviews()
+      setTargetVideo(null)
+      setReferenceFiles([])
+      onClose?.()
+    } catch (err) {
+      const reason = err instanceof Error && err.message ? err.message : t('guide.recreate-viral-ads.upload-failed')
+      setErrorNotice(reason)
+    } finally {
+      setSubmitting(false)
     }
-
-    if (referenceFiles.length > 0) {
-      prompt += `【已附带参考素材】（共 ${referenceFiles.length} 个）：\n`
-      referenceFiles.forEach((f, idx) => {
-        prompt += `${idx + 1}. ${f.name} (${f.size})\n`
-      })
-    }
-
-    prompt += `\n请针对该目标视频进行拆解并输出落地制作方案：\n`
-    prompt += `1. 核心爆款要素与镜头节奏分析（黄金开头 Hook、产品出场时机与情绪转折）\n`
-    prompt += `2. 全新分镜重构脚本（包含景别、运镜方式、画面描述、旁白文案）\n`
-    prompt += `3. 可直接用于 AI 视频生成的镜头 Prompt 提示词与一致性参数推荐`
-
-    onSubmitDraft?.(prompt)
-    onClose?.()
   }
 
   const currentExample = examples[activeSlide] || examples[0]
@@ -347,8 +401,8 @@ export function RecreateViralAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
           {errorNotice}
         </span>
       )}
-      <button type="button" className="omnimux-recreate-submit-btn omnimux-split-modal-submit" onClick={handleSubmit} /* // exempt-ui01: modal submit button */>
-        {t('guide.recreate-viral-ads.submit-btn')}
+      <button type="button" className="omnimux-recreate-submit-btn omnimux-split-modal-submit" disabled={submitting} onClick={() => { void handleSubmit() }} /* // exempt-ui01: modal submit button */>
+        {submitting ? t('guide.recreate-viral-ads.uploading') : t('guide.recreate-viral-ads.submit-btn')}
       </button>
     </div>
   )

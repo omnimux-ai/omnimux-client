@@ -175,6 +175,37 @@ export const HIGHLIGHTS_LINEAGE_CSS = `
   text-align: center;
 }
 
+.omx-mv-gallery-card__status.is-failed {
+  color: var(--dsw-alias-state-error-primary);
+  font-weight: 600;
+}
+
+.omx-mv-gallery-card__failed,
+.omx-mv-lineage-preview__failed {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px;
+  box-sizing: border-box;
+  text-align: center;
+}
+
+.omx-mv-gallery-card__error-reason {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--dsw-alias-label-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 100%;
+  word-break: break-word;
+}
+
 .omx-mv-gallery-card__broken,
 .omx-mv-lineage-preview__broken {
   width: 100%;

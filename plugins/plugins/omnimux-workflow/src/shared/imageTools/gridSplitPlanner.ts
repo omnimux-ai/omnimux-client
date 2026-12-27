@@ -94,6 +94,8 @@ export function planGridSplitDownstream(input: {
   imageHeight: number;
   rows: number;
   cols: number;
+  sourceImageUrl?: string;
+  workspaceId?: string;
   currentNodes: readonly ImageToolGraphNode[];
   createNodeId?: (row: number, col: number) => string;
 }): {
@@ -173,6 +175,12 @@ export function planGridSplitDownstream(input: {
         executionError: undefined,
         origin: GRID_SPLIT_ORIGIN,
         sourceImageNodeId: input.sourceNodeId,
+        ...(input.sourceImageUrl ? { sourceImageUrl: input.sourceImageUrl } : {}),
+        ...(input.workspaceId ? { __workspaceId: input.workspaceId } : {}),
+        gridRows: dims.rows,
+        gridCols: dims.cols,
+        gridRow: rect.row,
+        gridCol: rect.col,
         nodeWidth: tileWidth,
         nodeHeight,
         params: {},
