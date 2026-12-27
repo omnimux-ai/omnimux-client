@@ -1,16 +1,26 @@
+const MACOS_OS_RE = /(?:^|[^a-z])(?:macos|mac|darwin)(?=\d|[^a-z]|$)|os\s*x/i
+const WINDOWS_OS_RE = /(?:^|[^a-z])win(?:dows)?(?=\d|[^a-z]|$)/i
+const ANDROID_OS_RE = /(?:^|[^a-z])android(?=\d|[^a-z]|$)/i
+const IOS_OS_RE = /(?:^|[^a-z])(?:ios|iphone|ipad)(?=\d|[^a-z]|$)/i
+const LINUX_OS_RE = /(?:^|[^a-z])(?:linux|ubuntu|debian|fedora)(?=\d|[^a-z]|$)/i
+
 const HOST_OS_MATCHERS = Object.freeze({
-  darwin: /\b(?:mac|macos|darwin)\b|os\s*x/i,
-  win32: /\bwin(?:dows|32|64)?\b/i,
-  linux: /\b(?:linux|ubuntu|debian|fedora)\b/i,
+  darwin: MACOS_OS_RE,
+  win32: WINDOWS_OS_RE,
+  linux: LINUX_OS_RE,
 })
 
-function normalizePersonaOsFamily(rawOs, rawId = '') {
+/**
+ * Normalize a persona's OS family from `os` and `id`, matching compact forms
+ * like `win11` or `mac14` while rejecting false substring hits like `twin-linux` or `macaroni`.
+ */
+export function normalizePersonaOsFamily(rawOs, rawId = '') {
   const text = `${String(rawOs || '')} ${String(rawId || '')}`.toLowerCase()
-  if (/\b(?:mac|macos|darwin)\b|os\s*x/.test(text)) return 'macos'
-  if (/\bwin(?:dows|32|64)?\b/.test(text)) return 'windows'
-  if (/\bandroid\b/.test(text)) return 'android'
-  if (/\b(?:ios|iphone|ipad)\b/.test(text)) return 'ios'
-  if (/\b(?:linux|ubuntu|debian|fedora)\b/.test(text)) return 'linux'
+  if (MACOS_OS_RE.test(text)) return 'macos'
+  if (WINDOWS_OS_RE.test(text)) return 'windows'
+  if (ANDROID_OS_RE.test(text)) return 'android'
+  if (IOS_OS_RE.test(text)) return 'ios'
+  if (LINUX_OS_RE.test(text)) return 'linux'
   return 'unknown'
 }
 

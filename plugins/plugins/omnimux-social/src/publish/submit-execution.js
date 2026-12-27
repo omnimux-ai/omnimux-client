@@ -4,6 +4,7 @@ import { captureEvidenceBytes } from './adapters/common.js'
 import { confirmDevicePublish, prepareDevicePublish } from './device-runner.js'
 import {
   ACTIVE_PUBLISH_STATUSES,
+  buildActiveFarmMap,
   buildTaskLabel,
   classifySubmitError,
   isAccountLoginConfirmedInvalid,
@@ -227,6 +228,41 @@ export function createSubmitExecutionStage({
       }
     }
     const isPlatformDraft = effectiveRecord.publishAction === 'platform_draft'
+    const coldStartOverridden = caller === 'ui' && effectiveRecord?.overrideColdStartLock === true
+    if (typeof driver?.listFarms === 'function' && !coldStartOverridden) {
+      let farmMap = null
+      let farmErr = null
+      try {
+        const farmRes = await driver.listFarms()
+        farmMap = buildActiveFarmMap(farmRes?.farms)
+      } catch (err) {
+        farmErr = err instanceof Error ? err.message : String(err)
+      }
+      const targetProfileId = profile?.id || effectiveAccount.profileId
+      const activeFarm = farmMap && targetProfileId ? (farmMap.get(targetProfileId) || null) : null
+      if (farmErr || activeFarm) {
+        const message = farmErr
+          ? `Unable to verify warmup farm cold-start lock (fail-closed): ${farmErr}`
+          : `Profile is locked by active warmup farm "${activeFarm.name || activeFarm.farmId || 'warmup'}"; pause the farm or explicitly override from the UI.`
+        const res = await recordsStore.updateTask(recordId, task.id, {
+          status: 'failed',
+          reasonCode: 'cold_start_farm_lock',
+          progress: null,
+          message,
+        })
+        runtime.emitProgress({ record: res.record, task, status: 'failed', phase: 'confirm', detail: message })
+        await recordTerminalHooks({
+          record: res.record,
+          recordId,
+          task,
+          accountId: effectiveAccount.id,
+          status: 'failed',
+          reasonCode: 'cold_start_farm_lock',
+          message,
+        })
+        return res.record
+      }
+    }
     const controller = new AbortController()
     runtime.registerTaskController(task.id, controller)
     const uploadTimeoutMs = await runtime.resolveUploadTimeoutMs()

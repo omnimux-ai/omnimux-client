@@ -53,6 +53,7 @@ function checkMcpUrlListSafety(upstreamToolName, args) {
   if (typeof args?.targetUrl === 'string' && args.targetUrl.trim()) urls.push(args.targetUrl)
   if (typeof args?.href === 'string' && args.href.trim()) urls.push(args.href)
   for (const listCandidate of [args?.urls, args?.plan?.urls, args?.spec?.urls]) {
+    if (listCandidate === undefined || listCandidate === null) continue
     if (Array.isArray(listCandidate)) {
       for (const item of listCandidate) {
         if (typeof item !== 'string' || !item.trim()) {
@@ -60,8 +61,16 @@ function checkMcpUrlListSafety(upstreamToolName, args) {
         }
         urls.push(item)
       }
-    } else if (typeof listCandidate === 'string' && listCandidate.trim()) {
+    } else if (typeof listCandidate === 'string') {
+      if (!listCandidate.trim()) {
+        return makePolicyDenyDecision('unsafe-url', `MCP ${upstreamToolName} blocked: warmup URL must not be empty`)
+      }
       urls.push(listCandidate)
+    } else {
+      return makePolicyDenyDecision(
+        'unsafe-url',
+        `MCP ${upstreamToolName} blocked: urls must be an array of URL strings or a URL string`,
+      )
     }
   }
   for (const raw of urls) {
