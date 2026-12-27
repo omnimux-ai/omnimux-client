@@ -111,8 +111,9 @@ const BARE_EMOTION_SET = new Set([
   'shocked', 'surprised', 'calm', 'cold', 'upset', 'depressed', 'excited', 'emotional',
 ])
 
-const NEGATIVE_PROMPT_CLAUSE_RE = /(?:^|[\r\n.;；。])\s*(?:NEGATIVE\s+PROMPT|DO\s+NOT\s+GENERATE)\s*:/i
-const POSITIVE_RESUME_RE = /(?:^|[\r\n.;；。])\s*(?:POSITIVE(?:\s+PROMPT)?|正向(?:提示词)?|正片)\s*:/i
+const NEGATIVE_PROMPT_CLAUSE_RE = /(?:^|[\r\n.;；。]|\s)(?:NEGATIVE\s+PROMPT|DO\s+NOT\s+GENERATE)\s*[:：]/i
+const POSITIVE_RESUME_RE = /(?:[\r\n.;；。])\s*(?:POSITIVE(?:\s+PROMPT)?|正向(?:提示词)?|正片)\s*[:：]/i
+const NEGATIVE_CLAUSE_END_RE = /(?:[\r\n.。!！；;])/
 
 const BURNED_SUBTITLE_ZH_RE = /(?:生成字幕|添加字幕|烧录字幕|画面上显示字幕|底部字幕条|内嵌字幕|加上字幕)/i
 const BURNED_SUBTITLE_EN_RE = /\b(?:burn(?:ed)?\s+subtitles?|render\s+subtitles?|add\s+captions?|with\s+subtitles?\s+on\s+screen|hardcoded?\s+subtitles?|caption\s+bar)\b/i
@@ -120,8 +121,9 @@ const BURNED_SUBTITLE_EN_RE = /\b(?:burn(?:ed)?\s+subtitles?|render\s+subtitles?
 const PATH_LEAK_RE = /(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\|~\/\.claude|~\/\.codex|~\/\.gemini)/i
 const EXTERNAL_VENDOR_RE = /\b(?:OmniAiLab|omniailabx|omniailab\.cn|WorkBuddy|kling-generation-runtime|salpx|agnes-(?:image|video))\b/i
 const HARDCODED_MODEL_RE = /\b(?:Seedance\s*\d+(?:\.\d+)?|Kling\s*(?:O\d+|v?\d+(?:\.\d+)?)|MiniMax\s*H\d+|Nano\s*Banana(?:\s*Pro)?|Seedream\s*\d+(?:\.\d+)?|Wan\s*\d+(?:\.\d+)?|Vidu\s*Q?\d*|image2\.5|Veo\s*\d+(?:\.\d+)?|Sora\s*\d*)\b/i
-const MINOR_AGE_ZH_RE = /(?:[0-9]{1,2}|[一二三四五六七八九十两]{1,3})\s*岁(?:的)?(?:小?男孩|小?女孩|男童|女童|儿童|小孩|少年|少女|初中生|小学生|高中生|幼童|幼儿)?/g
-const MINOR_AGE_EN_RE = /\b(?:[1-9]|1[0-7])\s*(?:-\s*|\s+)year[\s-]?old\b|\b(?:aged?\s*(?:[1-9]|1[0-7]))\b/gi
+const MINOR_AGE_ZH_RE = /(?<!\d)(?:[0-9]{1,3}|(?:[一二三四五六七八九十两][一二三四五六七八九十几两]{0,3}))\s*岁/g
+const MINOR_AGE_EN_RE = /\b(?:[1-9]|1[0-7])\s*(?:-\s*|\s+)years?[\s-]?old\b|\b(?:aged?\s*(?:[1-9]|1[0-7]))\b/gi
+const ZH_DIGIT_MAP = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
 
 const TOP_LEVEL_KEYS = new Set([
   'schemaVersion',
@@ -240,8 +242,8 @@ function scanPlaceholders(issues, value, path) {
 }
 
 /**
- * Strip explicit NEGATIVE PROMPT clauses while preserving any later POSITIVE section
- * so legitimate negative guidance (e.g. "NEGATIVE PROMPT: no subtitles") never false-positives.
+ * Strip only each single NEGATIVE PROMPT clause (terminated by sentence punctuation or newline,
+ * or explicitly resumed by POSITIVE:) so trailing positive content is never silently skipped.
  */
 export function extractPositivePromptText(rawText) {
   if (typeof rawText !== 'string' || !rawText) return ''
@@ -256,8 +258,14 @@ export function extractPositivePromptText(rawText) {
     output += text.slice(0, negMatch.index)
     const afterNeg = text.slice(negMatch.index + negMatch[0].length)
     const resumeMatch = POSITIVE_RESUME_RE.exec(afterNeg)
-    if (!resumeMatch) break
-    text = afterNeg.slice(resumeMatch.index + resumeMatch[0].length)
+    const endMatch = NEGATIVE_CLAUSE_END_RE.exec(afterNeg)
+    if (resumeMatch && (!endMatch || resumeMatch.index <= endMatch.index)) {
+      text = afterNeg.slice(resumeMatch.index + resumeMatch[0].length)
+    } else if (endMatch) {
+      text = afterNeg.slice(endMatch.index + endMatch[0].length)
+    } else {
+      break
+    }
   }
   return output
 }
@@ -265,15 +273,14 @@ export function extractPositivePromptText(rawText) {
 function isBareEmotion(text) {
   if (!nonEmptyString(text)) return true
   const cleaned = text.trim().toLowerCase().replace(/[。！!.,，；;：:\s]/g, '')
-  if (cleaned.length <= 2 && BARE_EMOTION_SET.has(cleaned)) return true
-  if (BARE_EMOTION_SET.has(cleaned)) return true
-  return false
+  return BARE_EMOTION_SET.has(cleaned)
 }
 
 function countZhChars(text) {
-  const matches = text.match(/[\u4e00-\u9fff\u3400-\u4dbf]/g)
+  const cjk = text.match(/[\u4e00-\u9fff\u3400-\u4dbf]/g)
   const digits = text.match(/[0-9]+/g) || []
-  return (matches ? matches.length : 0) + digits.reduce((sum, d) => sum + d.length, 0)
+  const latinWords = text.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g) || []
+  return (cjk ? cjk.length : 0) + digits.reduce((sum, d) => sum + d.length, 0) + latinWords.length
 }
 
 function countEnWords(text) {
@@ -281,21 +288,28 @@ function countEnWords(text) {
   return matches ? matches.length : 0
 }
 
+function parseZhAgeToken(token) {
+  if (/^\d+$/.test(token)) return Number(token)
+  if (token === '十几') return 14
+  if (/^十[一二三四五六七八九]{2}$/.test(token)) return 10 + ZH_DIGIT_MAP[token[1]]
+  if (/^[一二三四五六七八九]几$/.test(token)) return 10
+  if (/^[一二三四五六七八九]{2}$/.test(token)) return ZH_DIGIT_MAP[token[0]]
+  if (token === '十') return 10
+  if (/^十[一二三四五六七八九]$/.test(token)) return 10 + ZH_DIGIT_MAP[token[1]]
+  if (/^[一二三四五六七八九]十$/.test(token)) return ZH_DIGIT_MAP[token[0]] * 10
+  if (/^[一二三四五六七八九]十[一二三四五六七八九]$/.test(token)) {
+    return ZH_DIGIT_MAP[token[0]] * 10 + ZH_DIGIT_MAP[token[2]]
+  }
+  if (token.length === 1 && Object.hasOwn(ZH_DIGIT_MAP, token)) return ZH_DIGIT_MAP[token]
+  return null
+}
+
 function isMinorAgeMentioned(positiveText) {
   const zhMatches = positiveText.match(MINOR_AGE_ZH_RE) || []
   for (const hit of zhMatches) {
-    const numMatch = hit.match(/[0-9]{1,2}/)
-    if (numMatch) {
-      const age = Number(numMatch[0])
-      if (age < 18) return hit
-      continue
-    }
-    if (/(?:男孩|女孩|男童|女童|儿童|小孩|少年|少女|初中生|小学生|高中生|幼童|幼儿)/.test(hit)) {
-      return hit
-    }
-    if (/^(?:[一二三四五六七八九十两]|十[一二三四五六七])\s*岁/.test(hit)) {
-      return hit
-    }
+    const token = hit.replace(/\s*岁$/, '')
+    const age = parseZhAgeToken(token)
+    if (age !== null && age >= 0 && age < 18) return hit
   }
   const enMatch = positiveText.match(MINOR_AGE_EN_RE)
   return enMatch ? enMatch[0] : null
@@ -365,22 +379,29 @@ export function validateNarrativeFilmPlan(plan) {
       checkAllowedKeys(issues, item, allowedKeys, p)
       if (!nonEmptyString(item.id)) {
         addIssue(issues, 'missing-field', `${p}.id`, '资产缺少 id', '填写唯一资产 id')
-      } else if (map.has(item.id)) {
-        addIssue(issues, 'duplicate-id', `${p}.id`, `重复资产 id: ${item.id}`, '为新状态或新资产分配独立 id')
       } else {
-        map.set(item.id, item)
+        const normalizedId = item.id.trim()
+        if (map.has(normalizedId)) {
+          addIssue(issues, 'duplicate-id', `${p}.id`, `重复资产 id: ${normalizedId}`, '为新状态或新资产分配独立 id')
+        } else {
+          map.set(normalizedId, item)
+        }
       }
       if (!nonEmptyString(item.name)) addIssue(issues, 'missing-field', `${p}.name`, '资产缺少 name', '填写资产名称')
       anchorCheck(item, p)
       if (nonEmptyString(item.baseAssetId)) {
-        const key = `${pathPrefix}:${item.baseAssetId}`
+        const normalizedBase = item.baseAssetId.trim()
+        const key = `${pathPrefix}:${normalizedBase}`
         const seen = stateBuckets.get(key) || []
         if (!nonEmptyString(item.stateTag)) {
-          addIssue(issues, 'asset-state-missing-tag', `${p}.stateTag`, `共享 baseAssetId "${item.baseAssetId}" 的状态资产缺少 stateTag`, '补充唯一 stateTag（如 rain-soaked、night-outage）')
-        } else if (seen.includes(item.stateTag)) {
-          addIssue(issues, 'asset-state-collision', `${p}.stateTag`, `baseAssetId "${item.baseAssetId}" 下存在重复 stateTag "${item.stateTag}"`, '每个新状态必须新建独立 id 与唯一 stateTag，禁止覆写')
+          addIssue(issues, 'asset-state-missing-tag', `${p}.stateTag`, `共享 baseAssetId "${normalizedBase}" 的状态资产缺少 stateTag`, '补充唯一 stateTag（如 rain-soaked、night-outage）')
         } else {
-          seen.push(item.stateTag)
+          const normalizedTag = item.stateTag.trim().toLowerCase()
+          if (seen.includes(normalizedTag)) {
+            addIssue(issues, 'asset-state-collision', `${p}.stateTag`, `baseAssetId "${normalizedBase}" 下存在重复 stateTag "${normalizedTag}"`, '每个新状态必须新建独立 id 与唯一 stateTag，禁止覆写')
+          } else {
+            seen.push(normalizedTag)
+          }
         }
         stateBuckets.set(key, seen)
       }
@@ -466,9 +487,18 @@ export function validateNarrativeFilmPlan(plan) {
     addIssue(issues, 'missing-field', '$.lookBible', '缺少 lookBible', '补齐风格锁定前缀、颜色宪法、机位/布光/声音基准')
   } else {
     checkAllowedKeys(issues, plan.lookBible, LOOK_KEYS, '$.lookBible')
-    for (const f of ['styleLockPrefix', 'colorConstitution', 'cameraBaseline', 'lightingBaseline', 'soundBible']) {
+    const minLookLengths = {
+      styleLockPrefix: 8,
+      colorConstitution: 8,
+      cameraBaseline: 6,
+      lightingBaseline: 6,
+      soundBible: 6,
+    }
+    for (const [f, minLen] of Object.entries(minLookLengths)) {
       if (!nonEmptyString(plan.lookBible[f])) {
         addIssue(issues, 'missing-field', `$.lookBible.${f}`, `缺少 lookBible.${f}`, `填写完整的 ${f}`)
+      } else if (plan.lookBible[f].trim().length < minLen) {
+        addIssue(issues, 'look-field-too-short', `$.lookBible.${f}`, `lookBible.${f} 长度不足 ${minLen} 字符`, `补充可执行的 ${f} 细节`)
       }
     }
     checkLookMeasurable(issues, plan.lookBible.styleLockPrefix, '$.lookBible.styleLockPrefix')
@@ -516,6 +546,15 @@ export function validateNarrativeFilmPlan(plan) {
               }
               if (!nonEmptyString(b.dimension)) {
                 addIssue(issues, 'missing-field', `${bp}.dimension`, '缺少借用维度说明', '说明具体借用的单一维度')
+              }
+              if (b.preset === dv.primaryPreset) {
+                addIssue(
+                  issues,
+                  'director-duplicate-preset',
+                  `${bp}.preset`,
+                  `借用导演 "${b.preset}" 不得与主导演重复`,
+                  '移除与 primaryPreset 相同的借用项',
+                )
               }
               if (conflicts.has(b.preset)) {
                 addIssue(
@@ -644,7 +683,12 @@ export function validateNarrativeFilmPlan(plan) {
       if (!Array.isArray(shot.characterIds)) {
         addIssue(issues, 'missing-field', `${p}.characterIds`, 'characterIds 必须是数组', '无人物时传 []')
       } else {
+        const seenChars = new Set()
         for (const cid of charIds) {
+          if (seenChars.has(cid)) {
+            addIssue(issues, 'duplicate-character-ref', `${p}.characterIds`, `镜头重复引用角色 "${String(cid)}"`, '每个镜头 characterIds 内同一角色 id 仅列一次')
+          }
+          seenChars.add(cid)
           if (!charMap.has(cid)) {
             addIssue(issues, 'unregistered-asset-ref', `${p}.characterIds`, `镜头引用了未登记角色 "${String(cid)}"`, '先在 assets.characters 登记')
           }
@@ -718,15 +762,15 @@ export function validateNarrativeFilmPlan(plan) {
           speakingCharIds.add(shot.speakerId)
         }
       }
+      if (plan.audioRoute === 'silent-score-foley' && shot.hasVisibleLipSync === true) {
+        addIssue(issues, 'silent-route-lip-sync', `${p}.hasVisibleLipSync`, 'silent-score-foley 路线禁止露脸对口型镜头', '改为无口型镜头或切换 audioRoute')
+      }
       if (hasDialogue) {
         if (plan.audioRoute === 'native-av' && !nonEmptyString(shot.speakerId)) {
           addIssue(issues, 'native-av-missing-speaker', `${p}.speakerId`, 'native-av 路线下有台词镜头必须指定 speakerId', '绑定说话角色 id')
         }
         if (plan.audioRoute === 'unified-dub' && !nonEmptyString(shot.speakerId)) {
           addIssue(issues, 'unified-dub-missing-speaker', `${p}.speakerId`, 'unified-dub 路线下有台词镜头必须指定 speakerId', '绑定说话角色 id')
-        }
-        if (plan.audioRoute === 'silent-score-foley' && shot.hasVisibleLipSync === true) {
-          addIssue(issues, 'silent-route-lip-sync', `${p}.hasVisibleLipSync`, 'silent-score-foley 路线禁止露脸对口型台词', '改为无口型画外音或切换 audioRoute')
         }
         if (isFiniteNumber(shot.durationSec) && shot.durationSec > 0) {
           if (plan.language === 'zh') {
@@ -844,6 +888,10 @@ export function validateNarrativeFilmPlan(plan) {
         }
         seenPilot.add(pid)
       })
+      const fulcrumShotId = isPlainObject(plan.scriptAnalysis) ? plan.scriptAnalysis.fulcrumShotId : ''
+      if (shotMap.size >= 3 && nonEmptyString(fulcrumShotId) && shotMap.has(fulcrumShotId) && !seenPilot.has(fulcrumShotId)) {
+        addIssue(issues, 'pilot-missing-fulcrum', '$.canvasPlan.pilotShotIds', `试生镜列表必须包含全片支点镜 "${fulcrumShotId}"`, '将 fulcrumShotId 纳入 pilotShotIds')
+      }
     }
   }
 
@@ -873,6 +921,8 @@ export function validateNarrativeFilmPlan(plan) {
       for (const v of plan.clipPlan.exportVersions) {
         if (!VALID_EXPORT_VERSIONS.has(v)) {
           addIssue(issues, 'invalid-export-versions', '$.clipPlan.exportVersions', `不支持的导出版本 "${String(v)}"`, '仅允许 subtitled-master / clean-mix')
+        } else if (versionSet.has(v)) {
+          addIssue(issues, 'invalid-export-versions', '$.clipPlan.exportVersions', `导出版本 "${String(v)}" 重复`, '移除重复项，仅保留 subtitled-master 与 clean-mix 各一项')
         }
         versionSet.add(v)
       }

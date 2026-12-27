@@ -277,6 +277,7 @@
         "enabled": { "type": "boolean" },
         "sceneIds": {
           "type": "array",
+          "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 }
         },
         "fallbackStrategy": { "type": "string", "minLength": 1 }
@@ -354,11 +355,13 @@
           "narrativeBeat": { "type": "string", "minLength": 1 },
           "characterIds": {
             "type": "array",
+            "uniqueItems": true,
             "items": { "type": "string", "minLength": 1 }
           },
           "locationId": { "type": "string", "minLength": 1 },
           "propIds": {
             "type": "array",
+            "uniqueItems": true,
             "items": { "type": "string", "minLength": 1 }
           },
           "speakerId": { "type": "string", "minLength": 1 },
@@ -387,6 +390,7 @@
           "type": "array",
           "minItems": 1,
           "maxItems": 3,
+          "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 }
         }
       }
@@ -411,6 +415,7 @@
         "exportVersions": {
           "type": "array",
           "minItems": 2,
+          "uniqueItems": true,
           "items": {
             "type": "string",
             "enum": ["subtitled-master", "clean-mix"]

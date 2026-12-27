@@ -10,11 +10,11 @@
 | --- | --- | --- | --- | --- |
 | `kubrick-geometry` | 几何压迫 | 广角单点透视、匀速推进、建筑几何吞没人物 | 制度寓言、心理惊悚、科幻秩序 | `fincher-clinical` |
 | `fincher-clinical` | 临床精密 | 长焦冷峻构图、精密轨道随动、低调均匀冷灰 | 写实犯罪、程序悬疑、冷峻夜戏 | `kubrick-geometry` |
-| `spielberg-reaction` | 反应先行 | 先拍观察者的脸再揭奇观、光束调度明确情感落点 | 冒险成长、温情家庭、高情感戏剧 | `nolan-crosscut` |
+| `spielberg-reaction` | 反应先行 | 先拍观察者的脸再揭奇观、光束调度明确情感落点 | 冒险成长、温情家庭、高情感戏剧 | `nolan-crosscut`, `park-chan-wook-formal` |
 | `hitchcock-suspense` | 信息悬念 | 先让观众知晓危险、利用等待与视角错位拉长张力 | 跟踪潜入、日常威胁、密室对峙 | `scorsese-momentum` |
 | `nolan-crosscut` | 交叉加压 | 跨时间线或跨空间平行剪辑、大画幅尺度与脉冲节奏 | 灾难营救、双线危机、宏大结构 | `spielberg-reaction` |
 | `wong-kar-wai-drift` | 滞留抒情 | 狭小空间前景遮挡、手持原地犹疑、饱和霓虹余晖 | 都市疏离、情感错过、私密记忆 | `scorsese-momentum` |
-| `scorsese-momentum` | 欲望推进 | 稳定器长镜紧贴人物推进、声画情绪高抬后骤然静默 | 群像生态、都市野心、道德滑坡 | `wong-kar-wai-drift`, `hou-hsiao-hsien-static` |
+| `scorsese-momentum` | 欲望推进 | 稳定器长镜紧贴人物推进、声画情绪高抬后骤然静默 | 群像生态、都市野心、道德滑坡 | `hitchcock-suspense`, `wong-kar-wai-drift`, `villeneuve-monolith`, `hou-hsiao-hsien-static` |
 | `kurosawa-epic` | 风雨群像 | 长焦横向压缩队列、天气直接作用于身体、等待长于爆发 | 古装冲突、群体博弈、风雪夜战 | `hou-hsiao-hsien-static` |
 | `villeneuve-monolith` | 巨物静默 | 极简巨构与雾尘遮蔽、微弱尺度锚点、低频空间压迫 | 硬核科幻、末世废土、神秘仪式 | `scorsese-momentum` |
 | `zhang-yimou-color` | 色彩叙事 | 高纯度单色场域主导情绪章节、对称仪式构图与动势丝绸 | 东方史诗、仪式冲突、章节分明剧情 | `hou-hsiao-hsien-static` |

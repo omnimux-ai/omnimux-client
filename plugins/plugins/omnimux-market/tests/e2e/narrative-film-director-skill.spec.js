@@ -366,10 +366,13 @@ test('positive plans pass across all 4 narrative forms and legitimate NEGATIVE P
   assert.equal(docRes.status, 0, docRes.stderr)
   assert.equal(docRes.result.ok, true)
 
-  // 5. NEGATIVE PROMPT with forbidden words must NOT trigger positive-text false positives
+  // 5. NEGATIVE PROMPT (halfwidth/fullwidth colon, inline) and adult ages must NOT trigger false positives
   const negPlan = makeNarrativeShortPlan()
-  negPlan.shots[0].videoPrompt = `${STYLE_LOCK} 固定机位，周临轻拨开关后肩线微僵。NEGATIVE PROMPT: no subtitles, no burned captions, no 12 year old child.`
+  negPlan.shots[0].videoPrompt = `${STYLE_LOCK} 固定机位，108岁老人与二十岁男孩在门口驻足。NEGATIVE PROMPT: no subtitles, no burned captions, no 12 year old child.`
   assert.equal(validateNarrativeFilmPlan(negPlan).ok, true)
+  const fullWidthNegPlan = makeNarrativeShortPlan()
+  fullWidthNegPlan.shots[0].videoPrompt = `${STYLE_LOCK} 固定机位；NEGATIVE PROMPT：no 10 year old boy`
+  assert.equal(validateNarrativeFilmPlan(fullWidthNegPlan).ok, true)
 })
 
 test('fault injection catches all 10 deterministic validation gates', () => {
@@ -416,7 +419,21 @@ test('fault injection catches all 10 deterministic validation gates', () => {
       actingProfile: 'profile',
     })
   }, 'asset-state-collision')
+  expectCode((p) => {
+    p.assets.characters.push({
+      id: 'char_zhou_dup',
+      baseAssetId: 'char_zhou',
+      stateTag: ' DRY ',
+      name: '重复状态（大小写与空格）',
+      identityAnchor: 'anchor',
+      actingProfile: 'profile',
+    })
+  }, 'asset-state-collision')
+  expectCode((p) => {
+    p.lookBible.directorVision.borrowedDimensions = [{ preset: p.lookBible.directorVision.primaryPreset, dimension: '节奏' }]
+  }, 'director-duplicate-preset')
   expectCode((p) => { p.shots[0].locationId = 'loc_unknown' }, 'unregistered-asset-ref')
+  expectCode((p) => { p.shots[0].characterIds = ['char_zhou_base', 'char_zhou_base'] }, 'duplicate-character-ref')
 
   // Gate 5: multi-char missing blocking, cast caps, directorStage missing fallback
   expectCode((p) => { p.blockingBaselines = [] }, 'missing-blocking-baseline')
@@ -442,7 +459,6 @@ test('fault injection catches all 10 deterministic validation gates', () => {
       sh.shotSize = 'medium'
       sh.cameraAngle = 'eye_level'
     }
-    p.blockingBaselines[0].placements.push({ characterId: 'char_zhou_base', position: 'l', facing: 'r', lockedByDefault: true })
   }, 'repetitive-shot-framing')
   expectCode((p) => { p.shots[2].isCombat = true }, 'missing-combat-contract')
 
@@ -475,8 +491,21 @@ test('fault injection catches all 10 deterministic validation gates', () => {
   }, 'unified-dub-missing-voice')
   expectCode((p) => { p.audioRoute = 'silent-score-foley' }, 'silent-route-lip-sync')
   expectCode((p) => {
+    p.audioRoute = 'silent-score-foley'
+    for (const sh of p.shots) {
+      sh.dialogue = ''
+      delete sh.speakerId
+      sh.hasVisibleLipSync = false
+    }
+    p.shots[1].hasVisibleLipSync = true
+  }, 'silent-route-lip-sync')
+  expectCode((p) => {
     p.shots[1].durationSec = 2
     p.shots[1].dialogue = '今天晚上我一定要问清楚三零二房间到底发生过什么事情'
+  }, 'dialogue-too-fast')
+  expectCode((p) => {
+    p.shots[1].durationSec = 1
+    p.shots[1].dialogue = 'alpha beta gamma delta epsilon zeta eta theta'
   }, 'dialogue-too-fast')
 
   // Gate 9: prompt hygiene & safety
@@ -485,11 +514,35 @@ test('fault injection catches all 10 deterministic validation gates', () => {
   expectCode((p) => { p.shots[0].videoPrompt = `${STYLE_LOCK} 在 OmniAiLab 画布运行` }, 'external-vendor-leak')
   expectCode((p) => { p.shots[0].videoPrompt = `${STYLE_LOCK} 使用 Seedance 2.5 生成` }, 'hardcoded-model-id')
   expectCode((p) => { p.shots[0].keyframePrompt = `${STYLE_LOCK} 一个 10 岁小男孩站在门边` }, 'explicit-minor-age')
+  expectCode((p) => { p.shots[0].keyframePrompt = `${STYLE_LOCK} A 12 years old boy stands near the doorway.` }, 'explicit-minor-age')
+  expectCode((p) => { p.shots[0].keyframePrompt = `${STYLE_LOCK} 十三四岁的人在雨中跑过` }, 'explicit-minor-age')
+  expectCode((p) => { p.shots[0].videoPrompt = `${STYLE_LOCK} 固定机位。NEGATIVE PROMPT: no watermark. 底部烧录字幕` }, 'burned-subtitle-request')
 
   // Gate 10: canvas pilot & clip QA/export guards
   expectCode((p) => { p.canvasPlan.dryRunRequired = false }, 'canvas-dry-run-disabled')
   expectCode((p) => { p.canvasPlan.pilotShotIds = ['sh_01'] }, 'invalid-pilot-shots')
+  expectCode((p) => {
+    p.shots.push({
+      id: 'sh_04',
+      sceneId: 'sc_01',
+      act: 'resolution',
+      durationSec: 4,
+      shotSize: 'medium',
+      cameraAngle: 'high_angle',
+      cameraMove: 'static',
+      narrativeBeat: '余波收束',
+      characterIds: ['char_zhou_base'],
+      locationId: 'loc_corridor',
+      hasVisibleLipSync: false,
+      actingBeat: '周临放下钥匙，呼出一口长气转身走向楼梯',
+      emotionBeat: '紧绷之后慢慢沉落，背影略显疲惫却不再慌张',
+      keyframePrompt: `${STYLE_LOCK} 高角度中景，周临居画框中部偏右转身。`,
+      videoPrompt: `${STYLE_LOCK} 固定机位，周临慢步离开走廊光区。`,
+    })
+    p.canvasPlan.pilotShotIds = ['sh_01', 'sh_02', 'sh_04']
+  }, 'pilot-missing-fulcrum')
   expectCode((p) => { p.clipPlan.preserveDramaPauses = false }, 'drama-pause-guard-disabled')
   expectCode((p) => { p.clipPlan.exportConfirmRequired = false }, 'export-confirm-guard-disabled')
   expectCode((p) => { p.clipPlan.exportVersions = ['subtitled-master'] }, 'invalid-export-versions')
+  expectCode((p) => { p.clipPlan.exportVersions = ['subtitled-master', 'clean-mix', 'clean-mix'] }, 'invalid-export-versions')
 })

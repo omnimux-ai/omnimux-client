@@ -66,7 +66,7 @@
       "version": "0.2.13-omni.9",
       "path": "plugins/plugins/omnimux-market",
       "spec": "link:../../plugins/plugins/omnimux-market",
-      "contentHash": "sha256:a6b6659db0be211199af9cdf0bc271e4b14cc44943882e2f16ec804bb4166b7d"
+      "contentHash": "sha256:f7a4e28edd80f0284e72d751dfbe0a8fca7268aede1f28763d07b5390cca2c98"
     },
     {
       "name": "omnimux-products",

@@ -9,7 +9,7 @@
 ## 假设
 
 1. 当前官方货架 45 款与默认预设 38 款视频创作技能主要面向电商带货、App 推广、爆款复刻与前期静态设定，缺少一个面向纯原创剧情影视（剧情短片、剧集与漫剧单集、纯动画与混合媒介、观察式纪录片）的一站式总控导演技能。新增一方内置技能 `narrative-film-director` 可补齐这一空白，并原生复用 OmniMux 已注册的 `assets_*`、`workflow_*`、`workflow_director`、`canvas_*_table_node`、`omnimux_*`、`video_process`、`clip_*` 与 `display_file` 工具面。
-2. 以 100% 原创中文重写方式蒸馏影视全流程制片方法论（不搬运第三方文本、图片或 TSX 代码，不引入外部平台依赖与硬编码模型 ID），配合渐进式披露 6 份参考文档、Draft 2020-12 JSON Schema 与零依赖十项确定性生前预检脚本，可在满足入口体积预算（`<= 140` 行 / `<= 11,000` 字节）的前提下实现可核验、可单镜重跑的制片闭环。
+2. 以独立原创中文重写方式蒸馏影视全流程制片方法论（不搬运第三方文本、图片或 TSX 代码，不引入外部平台依赖与硬编码模型 ID），配合渐进式披露 6 份参考文档、Draft 2020-12 JSON Schema 与零依赖十项确定性生前预检脚本，可在满足入口体积预算（`<= 140` 行 / `<= 11,000` 字节）的前提下实现可核验、可单镜重跑的制片闭环。
 3. 在 `plugins/plugins/omnimux/src/tools/domains.js` 中将 `narrative-film-director` 映射至 `['assets', 'workflow', 'clip', 'media_gen']` 四个工具域，可在触发时精准加载核心制片工具，避免无关电商、社媒或发布工具挤占上下文预算。
 4. 将简短标题「剧情影视导演」与精简描述「原创剧情影视，联动画布剪辑成片」写入 `preset-shelf.json`，可同时上架官方市场与对话默认快捷菜单，且在 `360px/380px` 窄屏真实浏览器中维持零溢出、零省略截断。
 
@@ -31,7 +31,7 @@
 - 固定版本：5b75e76a9cf5ddb450be41153b1ebb09d90108b0
 - 证据引用：https://github.com/tomatoparkdao/omniailab-ai-director/blob/5b75e76a9cf5ddb450be41153b1ebb09d90108b0/SKILL.md ; https://github.com/tomatoparkdao/omniailab-ai-director/blob/5b75e76a9cf5ddb450be41153b1ebb09d90108b0/references/DIRECTOR-VISION%20SKILL.md ; https://github.com/tomatoparkdao/omniailab-ai-director/blob/5b75e76a9cf5ddb450be41153b1ebb09d90108b0/references/PROMPT-DOCTRINE%20SKILL.md ; https://github.com/tomatoparkdao/omniailab-ai-director/blob/5b75e76a9cf5ddb450be41153b1ebb09d90108b0/references/BLOCKING%20SKILL.md ; https://github.com/tomatoparkdao/omniailab-ai-director/blob/5b75e76a9cf5ddb450be41153b1ebb09d90108b0/references/ASSET-SYSTEM%20SKILL.md ; https://github.com/tomatoparkdao/omniailab-ai-director/blob/5b75e76a9cf5ddb450be41153b1ebb09d90108b0/references/SCENE-ENGINE%20SKILL.md
 - 证据等级：source-read
-- 许可证核验：MIT License（仅提炼公开方法论与制片流程，100% 中文原创重写，未复制任何仓库原文、配图、音效或 TSX 源码）。
+- 许可证核验：MIT License（仅提炼公开方法论与制片流程，独立中文原创重写，未复制任何仓库原文、配图、音效或 TSX 源码）。
 - 借鉴点：吸收六项核心影视制片方法：(1) 形态与媒介前置分流及五要素戏剧引擎诊断（主干、支点、情绪波形）；(2) 导演机制声明与相邻反例冲突护栏（将主观形容词翻译为可观察光学、光比与构图参数）；(3) 成对资产与不可变状态版本原则（新状态新建资产、光学与暗曝光前置进静帧）；(4) 多人镜站位基线与轴线锁定（天然映射至 OmniMux 3D 导演台 `workflow_director`）；(5) 写视频词前强制经过表演行为与情绪节拍两层编译，以及打斗物理闭环与十条模型无关铁律；(6) 混合媒介质感分权与单一光线措辞、观察式纪录片自然光与空气感纪律。
 - 不采用及原因：不引入该仓库超过 700 个文件的庞大上下文包（其中大量宣传片方向与代码动效模板与 OmniMux 既有 `app-social-video`、`clip-motion-code`、`create-selling-video` 等技能高度重合）；不绑定其自有平台操作指引、硬编码模型口径表、社区链接与 Remotion 渲染工程，全部改为映射 OmniMux 实时模型目录、无限画布 DAG 与 Clip 原生编辑器。
 - 反面样本或已知限制：上游除代码动效模板外，其余影视主流程均为纯文档与手工平台操作指引，缺乏机器可读 Schema 与自动化生前预检脚本，难以在付费生片前拦截缺失站位基线、冲突导演机制、超速台词或误删剧情停顿等常见错误。
