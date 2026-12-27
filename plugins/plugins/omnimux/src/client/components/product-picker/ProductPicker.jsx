@@ -3,6 +3,7 @@ import { Button, ModalDialog } from 'dsh-ui-kit';
 import { ProductPickerCard, PRODUCT_CARD_CSS } from '@omnimux/client-shared/picker-cards/product-card';
 import { ProductPickerAddCard } from './ProductPickerAddCard.jsx';
 import { ProductCreateLinkModal } from './ProductCreateLinkModal.jsx';
+import { deleteProductRecord, retryProductImportJob } from './product-create-api.js';
 import { collectCategories, filterProducts, createSafeT } from './picker-model.js';
 import {
   PICKER_DIALOG_VARIANT_CLASS,
@@ -138,6 +139,18 @@ const CSS = `
 .omx-product-pick__error {
   color: var(--dsw-alias-state-error-primary); font-size: 12px; margin: 0 24px 8px;
 }
+.omx-product-pick__item-wrap {
+  display: flex; flex-direction: column; gap: 6px; min-width: 0;
+}
+.omx-product-pick__item-status {
+  font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-secondary);
+}
+.omx-product-pick__item-status[data-tone="error"] {
+  color: var(--dsw-alias-state-error-primary);
+}
+.omx-product-pick__item-actions {
+  display: flex; align-items: center; gap: 6px;
+}
 @media (prefers-reduced-motion: reduce) {
   .omx-product-pick__tab,
   .omx-product-pick__pill,
@@ -238,6 +251,30 @@ export function ProductPicker({
     };
   }, [open, fetchProducts, initialProductId]);
 
+  const hasImporting = useMemo(
+    () => products.some((p) => p?.status === 'importing'),
+    [products],
+  );
+
+  useEffect(() => {
+    if (!open || !hasImporting) return undefined;
+    let cancelled = false;
+    const timer = setInterval(() => {
+      fetchProducts()
+        .then((data) => {
+          if (cancelled || !Array.isArray(data)) return;
+          setProducts(data);
+        })
+        .catch((err) => {
+          if (!cancelled) console.warn('[ProductPicker] polling import status failed:', err);
+        });
+    }, 1500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [open, hasImporting, fetchProducts]);
+
   const categories = useMemo(() => collectCategories(products), [products]);
 
   const availableTags = useMemo(() => {
@@ -261,6 +298,7 @@ export function ProductPicker({
   }, [products, activeCategory, searchQuery, activeTag]);
 
   const handleSelect = (product) => {
+    if (product?.status === 'importing' || product?.status === 'import_failed') return;
     if (selectedProduct?.id === product.id) {
       setSelectedProduct(null);
     } else {
@@ -270,13 +308,44 @@ export function ProductPicker({
 
   const handleConfirm = (productToConfirm) => {
     const target = productToConfirm || selectedProduct;
-    if (!target) return;
+    if (!target || target.status === 'importing' || target.status === 'import_failed') return;
     onConfirm(target);
     onClose();
   };
 
   const handleOpenCreate = () => {
     setCreateOpen(true);
+  };
+
+  const handleRetryImport = async (product) => {
+    if (!product?.id) return;
+    setError(null);
+    try {
+      const res = await retryProductImportJob(product.id);
+      if (!res.ok) {
+        setError(res.body?.message || res.body?.error || safeT('productPicker.import.failed'));
+        return;
+      }
+      const next = res.body?.product || { ...product, status: 'importing', import_error: '' };
+      setProducts((prev) => prev.map((row) => (row?.id === product.id ? next : row)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeleteFailed = async (product) => {
+    if (!product?.id) return;
+    setError(null);
+    try {
+      const res = await deleteProductRecord(product.id);
+      if (!res.ok) {
+        setError(res.body?.message || res.body?.error || safeT('productPicker.import.failed'));
+        return;
+      }
+      setProducts((prev) => prev.filter((row) => row?.id !== product.id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleCreated = (product) => {
@@ -293,7 +362,9 @@ export function ProductPicker({
       else list.unshift(product);
       return list;
     });
-    setSelectedProduct(product);
+    if (product.status !== 'importing' && product.status !== 'import_failed') {
+      setSelectedProduct(product);
+    }
     // 不自动触发外层确认；用户仍需点「确认选择」。
   };
 
@@ -458,15 +529,37 @@ export function ProductPicker({
                       ? safeT('productPicker.cat.digital')
                       : safeT('productPicker.cat.physical')
                   );
+                  const isImporting = product.status === 'importing';
+                  const isImportFailed = product.status === 'import_failed';
                   return (
-                    <ProductPickerCard
-                      key={product.id}
-                      product={product}
-                      selected={selectedProduct?.id === product.id}
-                      typeLabel={typeLabel}
-                      onSelect={handleSelect}
-                      onConfirmSelect={handleConfirm}
-                    />
+                    <div key={product.id} className="omx-product-pick__item-wrap" data-status={product.status || 'active'}>
+                      <ProductPickerCard
+                        product={product}
+                        selected={selectedProduct?.id === product.id}
+                        typeLabel={typeLabel}
+                        onSelect={handleSelect}
+                        onConfirmSelect={handleConfirm}
+                      />
+                      {isImporting ? (
+                        <div className="omx-product-pick__item-status" role="status">
+                          {safeT('productPicker.import.importing')}
+                        </div>
+                      ) : isImportFailed ? (
+                        <>
+                          <div className="omx-product-pick__item-status" data-tone="error" role="alert">
+                            {product.import_error || safeT('productPicker.import.failed')}
+                          </div>
+                          <div className="omx-product-pick__item-actions">
+                            <Button variant="secondary" size="xs" onClick={() => { void handleRetryImport(product); }}>
+                              {safeT('productPicker.import.retry')}
+                            </Button>
+                            <Button variant="ghost" size="xs" onClick={() => { void handleDeleteFailed(product); }}>
+                              {safeT('productPicker.import.delete')}
+                            </Button>
+                          </div>
+                        </>
+                      ) : null}
+                    </div>
                   );
                 })
               )}

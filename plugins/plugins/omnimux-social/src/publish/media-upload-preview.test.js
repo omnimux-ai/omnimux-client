@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -282,14 +283,51 @@ describe('Publish media upload & secure preview HTTP routes', () => {
       const traversalRes = await fetch(`${srv.baseUrl}/omnimux/social/publish/media/not-a-sha`)
       assert.equal(traversalRes.status, 404)
 
-      // 7. Legacy non-magic file staged by local path downgrades to attachment
-      const legacyFile = join(srv.dir, 'legacy-fake.mp4')
-      await writeFile(legacyFile, Buffer.from('not-real-mp4-magic-bytes-at-all'))
-      const legacyStage = await srv.dispatcher.managePublish(
-        { action: 'stage_media', sourcePath: legacyFile },
+      // 7. stageMedia rejects spoofed HTML disguised as .mp4 even when caller overrides mimeType/kind,
+      // and returns canonical sniffed metadata instead of trusting caller overrides
+      const spoofedHtmlMp4 = join(srv.dir, 'spoofed.mp4')
+      await writeFile(spoofedHtmlMp4, Buffer.from('<!doctype html><script>alert(1)</script>'))
+      const spoofedStage = await srv.dispatcher.managePublish(
+        { action: 'stage_media', sourcePath: spoofedHtmlMp4, mimeType: 'video/mp4', kind: 'video' },
+        { caller: 'ui' },
+      ).catch((err) => err)
+      assert.ok(spoofedStage instanceof SocialError)
+      assert.equal(spoofedStage.code, 'media-unsupported')
+
+      const pngAsMp4 = join(srv.dir, 'actually-png.mp4')
+      await writeFile(pngAsMp4, REAL_PNG)
+      const canonicalStage = await srv.dispatcher.managePublish(
+        { action: 'stage_media', sourcePath: pngAsMp4, mimeType: 'video/mp4', kind: 'video' },
         { caller: 'ui' },
       )
-      const legacyPreview = await fetch(`${srv.baseUrl}/omnimux/social/publish/media/${legacyStage.media.sha256}`)
+      assert.equal(canonicalStage.media.ext, '.png')
+      assert.equal(canonicalStage.media.kind, 'image')
+      assert.equal(canonicalStage.media.mimeType, 'image/png')
+
+      // 8. Legacy non-magic file already present in objects/ downgrades to attachment on preview
+      const legacyBytes = Buffer.from('not-real-mp4-magic-bytes-at-all')
+      const legacySha = createHash('sha256').update(legacyBytes).digest('hex')
+      const legacyObjectsDir = join(srv.dir, 'dsh', 'omnimux', 'social', 'media', 'objects')
+      const legacyIndexFile = join(srv.dir, 'dsh', 'omnimux', 'social', 'media', 'index.json')
+      await mkdir(legacyObjectsDir, { recursive: true })
+      const legacyObjectPath = join(legacyObjectsDir, `${legacySha}.mp4`)
+      await writeFile(legacyObjectPath, legacyBytes)
+      const currentIdx = JSON.parse(await readFile(legacyIndexFile, 'utf8'))
+      currentIdx.items = Object.fromEntries([
+        ...Object.entries(currentIdx.items ?? {}),
+        [legacySha, {
+          sha256: legacySha,
+          ext: '.mp4',
+          kind: 'video',
+          mimeType: 'video/mp4',
+          fileName: 'legacy-fake.mp4',
+          bytes: legacyBytes.length,
+          objectPath: legacyObjectPath,
+          stagedAt: new Date().toISOString(),
+        }],
+      ])
+      await writeFile(legacyIndexFile, JSON.stringify(currentIdx))
+      const legacyPreview = await fetch(`${srv.baseUrl}/omnimux/social/publish/media/${legacySha}`)
       assert.equal(legacyPreview.status, 200)
       assert.equal(legacyPreview.headers.get('content-type'), 'application/octet-stream')
       assert.equal(legacyPreview.headers.get('content-disposition'), 'attachment')

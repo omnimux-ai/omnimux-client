@@ -111,7 +111,7 @@ describe('PublishOrchestrator, MediaStore, and TikTokAdapter safety gates', () =
   it('stages content-addressed media by SHA-256 and blocks symlinks', async () => {
     const { dir, mediaStore } = await makeFixture()
     const videoFile = join(dir, 'clip.mp4')
-    await writeFile(videoFile, Buffer.from('fake-mp4-header-bytes-1234'))
+    await writeFile(videoFile, Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypmp42'), Buffer.alloc(12)]))
     const staged1 = await mediaStore.stageMedia({ sourcePath: videoFile })
     const staged2 = await mediaStore.stageMedia({ sourcePath: videoFile })
     assert.equal(staged1.sha256, staged2.sha256)

@@ -1,4 +1,6 @@
-import React, { useCallback, useState, useEffect } from "react";
+import React, { useCallback, useState, useEffect, useRef } from "react";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 
 import { Loader2 } from "@/icons/lucide-compat";
 import { InspectorToggle } from "./shell/InspectorControls";
@@ -23,6 +25,15 @@ export const BehindSubjectSection: React.FC<BehindSubjectSectionProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const clipIdRef = useRef(clipId);
+  clipIdRef.current = clipId;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const engine = getTitleEngine();
@@ -45,26 +56,47 @@ export const BehindSubjectSection: React.FC<BehindSubjectSectionProps> = ({
 
       const segEngine = getPersonSegmentationEngine();
       if (!segEngine.isInitialized()) {
+        const guard = createProjectTaskGuard();
+        const expectedClipId = clipId;
         setIsLoading(true);
         try {
-          await segEngine.initialize();
+          await backgroundTasks.track(
+            {
+              id: `behind-subject:${guard.projectId}:${expectedClipId}`,
+              kind: "analysis",
+              source: "behind-subject",
+              title: t("Place Behind Subject"),
+            },
+            async (ctx) => {
+              await segEngine.initialize();
+              guard.assertSameProject();
+              if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+            },
+          );
+          if (!mountedRef.current || !guard.isSameProject() || clipIdRef.current !== expectedClipId) return;
         } catch (modelError) {
+          if (modelError instanceof DOMException && modelError.name === "AbortError") return;
           console.warn(
             "[BehindSubject] Person model initialization failed:",
             modelError,
           );
-          setError("Failed to load AI model. Check your connection.");
-          updateTextBehindSubject(clipId, false);
-          setEnabled(false);
-          setIsLoading(false);
+          if (mountedRef.current && guard.isSameProject() && clipIdRef.current === expectedClipId) {
+            setError("Failed to load AI model. Check your connection.");
+            updateTextBehindSubject(clipId, false);
+            setEnabled(false);
+          }
           return;
+        } finally {
+          guard.dispose();
+          if (mountedRef.current) setIsLoading(false);
         }
-        setIsLoading(false);
       }
 
-      updateTextBehindSubject(clipId, true);
+      if (mountedRef.current && clipIdRef.current === clipId) {
+        updateTextBehindSubject(clipId, true);
+      }
     },
-    [clipId, getTitleEngine, updateTextBehindSubject],
+    [clipId, getTitleEngine, t, updateTextBehindSubject],
   );
 
   return (

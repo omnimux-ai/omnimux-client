@@ -1,4 +1,6 @@
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import { Button } from "@openreel/ui";
 import { Card } from "@openreel/ui";
 import { cn } from "@openreel/ui";
@@ -65,6 +67,13 @@ export const AutoReframeSection: React.FC<AutoReframeSectionProps> = ({
   const [progressMessage, setProgressMessage] = useState("");
   const [selectedPlatform, setSelectedPlatform] =
     useState<PlatformPreset | null>("tiktok");
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const engine = getAutoReframeEngine();
@@ -73,19 +82,20 @@ export const AutoReframeSection: React.FC<AutoReframeSectionProps> = ({
     }
   }, [clipId]);
 
-  const handleInitialize = useCallback(async () => {
-    setIsInitializing(true);
+  const handleInitialize = useCallback(async (onProgress?: (prog: number, msg: string) => void) => {
+    if (mountedRef.current) setIsInitializing(true);
     try {
       const engine = initializeAutoReframeEngine();
       await engine.initialize((prog, msg) => {
-        setProgress(prog);
-        setProgressMessage(msg);
+        if (mountedRef.current) {
+          setProgress(prog);
+          setProgressMessage(msg);
+        }
+        onProgress?.(prog, msg);
       });
-      setIsInitialized(true);
-    } catch (error) {
-      console.error("Failed to initialize auto-reframe:", error);
+      if (mountedRef.current) setIsInitialized(true);
     } finally {
-      setIsInitializing(false);
+      if (mountedRef.current) setIsInitializing(false);
     }
   }, []);
 
@@ -121,60 +131,60 @@ export const AutoReframeSection: React.FC<AutoReframeSectionProps> = ({
   );
 
   const handleAnalyze = useCallback(async () => {
+    const guard = createProjectTaskGuard();
     setIsProcessing(true);
     setProgress(0);
     setProgressMessage("Initializing...");
 
     try {
-      if (!isInitialized) {
-        setProgressMessage("Loading AI engine...");
-        setProgress(10);
-        await handleInitialize();
-      }
+      const result = await backgroundTasks.track(
+        {
+          id: `auto-reframe:${guard.projectId}:${clipId}`,
+          kind: "analysis",
+          source: "auto-reframe",
+          title: clipNow()("Auto Reframe"),
+        },
+        async (ctx) => {
+          if (!isInitialized) {
+            ctx.progress(0.1, "Loading AI engine...");
+            if (mountedRef.current && guard.isSameProject()) {
+              setProgressMessage("Loading AI engine...");
+              setProgress(10);
+            }
+            await handleInitialize((p, msg) => ctx.progress(p / 100, msg));
+          }
+          guard.assertSameProject();
+          if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 
-      const engine = getAutoReframeEngine();
-      if (!engine) {
-        throw new Error("Engine not available");
-      }
+          const engine = getAutoReframeEngine();
+          if (!engine) {
+            throw new Error("Engine not available");
+          }
 
-      setProgressMessage("Configuring reframe settings...");
-      setProgress(30);
+          ctx.progress(0.6, "Updating project settings...");
+          const targetConfig =
+            ASPECT_RATIO_PRESETS[reframeSettings.targetAspectRatio];
 
-      await new Promise((resolve) => setTimeout(resolve, 300));
+          await updateProjectDimensions({
+            width: targetConfig.width,
+            height: targetConfig.height,
+          });
+          guard.assertSameProject();
 
-      setProgressMessage("Applying smart crop configuration...");
-      setProgress(60);
+          return {
+            keyframes: [],
+            outputWidth: targetConfig.width,
+            outputHeight: targetConfig.height,
+            success: true,
+            message: `Configured for ${targetConfig.name} (${targetConfig.width}x${targetConfig.height})`,
+          } satisfies ReframeResult;
+        },
+      );
 
-      const targetConfig =
-        ASPECT_RATIO_PRESETS[reframeSettings.targetAspectRatio];
-
-      await new Promise((resolve) => setTimeout(resolve, 300));
-
-      setProgressMessage("Updating project settings...");
-      setProgress(80);
-
-      await updateProjectDimensions({
-        width: targetConfig.width,
-        height: targetConfig.height,
-      });
-
-      setProgressMessage("Finalizing...");
-      setProgress(90);
-
-      await new Promise((resolve) => setTimeout(resolve, 200));
-
+      if (!mountedRef.current || !guard.isSameProject()) return;
       setProgress(100);
       setProgressMessage("Complete!");
       setIsApplied(true);
-
-      const result: ReframeResult = {
-        keyframes: [],
-        outputWidth: targetConfig.width,
-        outputHeight: targetConfig.height,
-        success: true,
-        message: `Configured for ${targetConfig.name} (${targetConfig.width}x${targetConfig.height})`,
-      };
-
       onReframeComplete?.(result);
 
       const platformName = selectedPlatform
@@ -182,19 +192,24 @@ export const AutoReframeSection: React.FC<AutoReframeSectionProps> = ({
         : reframeSettings.targetAspectRatio;
       toast.success(
         clipNow()("Auto Reframe Applied"),
-        clipNow()("Project resized to {0} ({1}x{2})", [platformName, targetConfig.width, targetConfig.height]),
+        clipNow()("Project resized to {0} ({1}x{2})", [platformName, result.outputWidth, result.outputHeight]),
       );
     } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
       console.error("Auto-reframe failed:", error);
-      toast.error(
-        clipNow()("Auto Reframe Failed"),
-        error instanceof Error ? error.message : clipNow()("Unknown error"),
-      );
-      setIsApplied(false);
+      if (mountedRef.current && guard.isSameProject()) {
+        toast.error(
+          clipNow()("Auto Reframe Failed"),
+          error instanceof Error ? error.message : clipNow()("Unknown error"),
+        );
+        setIsApplied(false);
+      }
     } finally {
-      setIsProcessing(false);
+      guard.dispose();
+      if (mountedRef.current) setIsProcessing(false);
     }
   }, [
+    clipId,
     isInitialized,
     handleInitialize,
     reframeSettings,

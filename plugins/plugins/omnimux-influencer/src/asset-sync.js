@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { access } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { atomicWriteFile } from '../lib/host-kit.js'
 import { InfluencerError } from './errors.js'
@@ -290,7 +292,7 @@ export function createCloudAssetSync({
       const ext = sniffed.ext
       const baseTag = taskId ? sanitizeToken(taskId) : sanitizeToken(input.name || Date.now(), 'artifact')
       const originalName = `${baseTag}-${finalRoleTag}${ext}`
-      const localPath = join(cacheDir, `${baseTag}-${finalRoleTag}-${Date.now()}${ext}`)
+      const localPath = join(cacheDir, `${baseTag}-${finalRoleTag}-${Date.now()}-${randomUUID().slice(0, 8)}${ext}`)
       await atomicWriteFile(localPath, downloaded.buffer)
       pruneCacheDir(cacheDir, { logger })
 
@@ -360,7 +362,7 @@ export function createCloudAssetSync({
         && !saved?.filesAttached
         && !createdAsset?.filesAttached
         && !(Array.isArray(createdAsset?.files) && createdAsset.files.length > 0)
-        && existsSync(localPath)
+        && (await access(localPath).then(() => true, () => false))
       ) {
         const attached = await assetLibrary.attachFiles({
           assetId: createdAsset.id,

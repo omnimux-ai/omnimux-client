@@ -354,6 +354,33 @@ export const ASSET_HUB_CSS = `
   transform: scale(var(--omnimux-motion-press-scale-subtle, 0.985));
 }
 
+.omx-hub-toolbar__action:disabled,
+.omx-hub-state__btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.omx-hub-action-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--dsw-alias-border-l2);
+  border-top-color: var(--dsw-alias-label-primary);
+  border-radius: 50%;
+  animation: omx-hub-spin 0.8s linear infinite;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.omx-asset-card--pending {
+  cursor: default;
+  pointer-events: none;
+  opacity: 0.8;
+}
+
+@keyframes omx-hub-spin {
+  to { transform: rotate(360deg); }
+}
+
 /* 内容卡片区 */
 .omx-hub-content {
   flex: 1 1 auto;

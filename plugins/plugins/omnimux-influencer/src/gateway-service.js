@@ -8,7 +8,6 @@ import { InfluencerError } from './errors.js'
 import {
   assertPublicOrSiteMediaUrl,
   assertSafeLocalMediaPath,
-  pruneCacheDir,
   sniffMediaFormat,
 } from './media-security.js'
 import { ensureInfluencerDirs } from './paths.js'
@@ -267,6 +266,7 @@ export function createInfluencerGatewayService(options = {}) {
 
   return {
     cacheDir: dirs.cacheDir,
+    outputsDir: dirs.outputsDir,
 
     async getConfig() {
       const api = getService('omnimuxInfluencer')
@@ -601,11 +601,13 @@ export function createInfluencerGatewayService(options = {}) {
       if (!sniffed) {
         throw new InfluencerError('unsupported-media-type', 'Downloaded media failed signature inspection', 415)
       }
+      if (sniffed.kind !== kind) {
+        throw new InfluencerError('unsupported-media-type', `Downloaded media kind (${sniffed.kind}) does not match expected kind (${kind})`, 415)
+      }
       const taskPart = input.taskId ? String(input.taskId).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 48) : 'media'
-      const fileName = `handoff-${taskPart}-${Date.now()}${sniffed.ext}`
-      const localPath = join(dirs.cacheDir, fileName)
+      const fileName = `handoff-${taskPart}-${Date.now()}-${randomUUID().slice(0, 8)}${sniffed.ext}`
+      const localPath = join(dirs.outputsDir, fileName)
       await atomicWriteFile(localPath, downloaded.buffer)
-      pruneCacheDir(dirs.cacheDir, { logger })
 
       return {
         ok: true,
@@ -615,7 +617,7 @@ export function createInfluencerGatewayService(options = {}) {
         kind,
         ...(typeof input.title === 'string' && input.title.trim() ? { title: input.title.trim() } : {}),
         ...(input.taskId ? { taskId: String(input.taskId).trim() } : {}),
-        previewUrl: `/omnimux/influencer/cache/${encodeURIComponent(fileName)}`,
+        previewUrl: `/omnimux/influencer/outputs/${encodeURIComponent(fileName)}`,
       }
     },
   }

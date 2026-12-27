@@ -24,9 +24,14 @@ export const FormDraftCard = memo(function FormDraftCard({
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const fillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mountedRef = useRef(true)
+  const copyingRef = useRef(false)
+  const fillingRef = useRef(false)
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
       if (fillTimerRef.current) clearTimeout(fillTimerRef.current)
     }
@@ -74,23 +79,34 @@ export const FormDraftCard = memo(function FormDraftCard({
   const totalChars = currentFields.reduce((sum, f) => sum + (f.value?.length || 0), 0)
 
   const handleCopy = async () => {
-    if (copyStatus !== 'idle') return
+    if (copyingRef.current || copyStatus !== 'idle') return
+    copyingRef.current = true
     const textToCopy = currentFields.map((f) => f.value).join('\n\n')
     try {
       await navigator.clipboard.writeText(textToCopy)
+      if (!mountedRef.current) return
       setCopyStatus('copied')
-      copyTimerRef.current = setTimeout(() => setCopyStatus('idle'), 2000)
     } catch {
+      if (!mountedRef.current) return
       setCopyStatus('error')
-      copyTimerRef.current = setTimeout(() => setCopyStatus('idle'), 2000)
+    } finally {
+      copyingRef.current = false
     }
+    if (!mountedRef.current) return
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null
+      if (mountedRef.current) setCopyStatus('idle')
+    }, 2000)
   }
 
   const handleFill = async () => {
-    if (fillStatus === 'filling' || disabled) return
+    if (fillingRef.current || fillStatus === 'filling' || disabled) return
+    fillingRef.current = true
     setFillStatus('filling')
     try {
       const res = await onFill(currentFields)
+      if (!mountedRef.current) return
       if (res && res.ok) {
         setFillStatus('success')
         setFillMsg(res.message || (isEn ? 'Filled' : '已填写'))
@@ -99,10 +115,18 @@ export const FormDraftCard = memo(function FormDraftCard({
         setFillMsg(res?.message || (isEn ? 'Failed' : '填写失败'))
       }
     } catch (err) {
+      if (!mountedRef.current) return
       setFillStatus('error')
       setFillMsg(err instanceof Error ? err.message : (isEn ? 'Failed' : '填写失败'))
+    } finally {
+      fillingRef.current = false
     }
-    fillTimerRef.current = setTimeout(() => setFillStatus('idle'), 2500)
+    if (!mountedRef.current) return
+    if (fillTimerRef.current) clearTimeout(fillTimerRef.current)
+    fillTimerRef.current = setTimeout(() => {
+      fillTimerRef.current = null
+      if (mountedRef.current) setFillStatus('idle')
+    }, 2500)
   }
 
   const getFillButtonLabel = () => {

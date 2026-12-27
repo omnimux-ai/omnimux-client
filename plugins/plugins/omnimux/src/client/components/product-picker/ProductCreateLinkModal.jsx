@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Button, ModalDialog } from 'dsh-ui-kit';
 import { ModalCloseButton } from '../ModalCloseButton.jsx';
 import {
-  createProductFromLink,
+  createProductImportJob,
   isHttpUrl,
   normalizeHttpUrl,
 } from './product-create-api.js';
@@ -94,7 +94,8 @@ function ensureStyles(doc = (typeof document !== 'undefined' ? document : null))
  *   onClose: () => void,
  *   onCreated: (product: any) => void,
  *   onManualCreate?: () => void,
- *   createFromLink?: typeof createProductFromLink,
+ *   createFromLink?: (args: any) => Promise<any>,
+ *   createImportJob?: typeof createProductImportJob,
  * }} props
  */
 export function ProductCreateLinkModal({
@@ -104,7 +105,8 @@ export function ProductCreateLinkModal({
   onClose,
   onCreated,
   onManualCreate,
-  createFromLink = createProductFromLink,
+  createFromLink,
+  createImportJob = createProductImportJob,
 }) {
   const inputRef = useRef(null);
   const requestToken = useRef(0);
@@ -151,14 +153,16 @@ export function ProductCreateLinkModal({
     setStatus(t('productPicker.create.loading'));
 
     try {
-      const result = await createFromLink({
-        url: value,
-        preferredKind,
-        signalToken: requestToken,
-        requestId,
-      });
+      const result = typeof createFromLink === 'function'
+        ? await createFromLink({
+            url: value,
+            preferredKind,
+            signalToken: requestToken,
+            requestId,
+          })
+        : await createImportJob(value, preferredKind);
 
-      if (result.stage === 'stale') return;
+      if (result.stage === 'stale' || requestToken.current !== requestId) return;
       if (!result.ok) {
         setBusy(false);
         setStatus('');
@@ -169,6 +173,9 @@ export function ProductCreateLinkModal({
       setBusy(false);
       setStatus('');
       onCreated(result.product);
+      if (typeof createFromLink !== 'function') {
+        onClose();
+      }
     } catch (err) {
       if (requestToken.current !== requestId) return;
       setBusy(false);

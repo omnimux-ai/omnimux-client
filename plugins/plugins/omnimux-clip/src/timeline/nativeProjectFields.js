@@ -163,6 +163,31 @@ export function reconnectMediaUrl(value, workspaceId) {
   return undefined
 }
 
+const PROJECT_MEDIA_BYTES_PATH = /^\/omnimux-clip\/api\/projects\/([^/]+)\/media\/([^/]+)\/bytes$/u
+
+/**
+ * Validate persisted `backgroundImageUrl` on `clip.metadata.backgroundRemoval`.
+ * Only canonical same-origin `/omnimux-clip/api/projects/:id/media/:mediaId/bytes`
+ * paths are accepted; `javascript:`, `data:`, `file:`, `blob:`, and external
+ * origins are rejected.
+ */
+export function sanitizeBackgroundImageUrl(value) {
+  if (typeof value !== 'string' || !value || value.length > 1024) return undefined
+  if (/^(?:javascript|data|file|blob|https?|ftp):/i.test(value.trim())) return undefined
+  if (!value.startsWith('/omnimux-clip/api/projects/') || /[\\?#\x00-\x20\x7f]/u.test(value)) return undefined
+  const match = PROJECT_MEDIA_BYTES_PATH.exec(value)
+  if (!match) return undefined
+  try {
+    const projectId = decodeURIComponent(match[1])
+    const mediaId = decodeURIComponent(match[2])
+    if (!isReferenceId(projectId) || !isReferenceId(mediaId)) return undefined
+    if (projectId === '.' || projectId === '..' || mediaId === '.' || mediaId === '..') return undefined
+    return `/omnimux-clip/api/projects/${encodeURIComponent(projectId)}/media/${encodeURIComponent(mediaId)}/bytes`
+  } catch {
+    return undefined
+  }
+}
+
 export function canvasWorkspaceMediaUrl(value, workspaceId) {
   return workspaceId && typeof value === 'string' && WORKSPACE_MEDIA_PATH.test(value.split('?')[0])
     ? reconnectMediaUrl(value, workspaceId) : undefined

@@ -257,7 +257,20 @@ export interface LiveDuckingConfig {
   readonly holdMs: number;
 }
 
+export interface ClipBackgroundRemovalMetadata {
+  readonly enabled: boolean;
+  readonly mode: "blur" | "color" | "image" | "video" | "transparent";
+  readonly blurAmount: number;
+  readonly backgroundColor: string;
+  readonly backgroundImageMediaId?: string;
+  readonly backgroundImageUrl?: string;
+  readonly backgroundVideoUrl?: string;
+  readonly edgeBlur: number;
+  readonly threshold: number;
+}
+
 export interface ClipMetadata {
+  readonly backgroundRemoval?: ClipBackgroundRemovalMetadata;
   readonly essentialSound?: EssentialSoundState;
   readonly liveDucking?: LiveDuckingConfig;
   readonly templateSource?: EditingTemplateApplicationSource;

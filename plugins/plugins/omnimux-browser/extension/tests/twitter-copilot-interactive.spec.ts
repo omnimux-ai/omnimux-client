@@ -71,12 +71,12 @@ describe('Twitter Copilot Interactive Suite', () => {
     it('shows floating preview when hovering over an already active chip and closes on mouse leave', async () => {
       vi.useFakeTimers()
       await act(async () => {
-        root.render(createElement(MediaSnifferBar, { items: sampleItems }))
+        root.render(createElement(MediaSnifferBar, { items: sampleItems, attachedIds: new Set(['m2']) }))
       })
 
-      // Activate m2
+      // Hover over confirmed active image chip m2 -> preview appears
       await act(async () => {
-        container.querySelectorAll('.media-item-chip')[1].dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        container.querySelectorAll('.media-item-chip')[1].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
       })
       expect(container.querySelector('.media-float-preview-card')).not.toBeNull()
 

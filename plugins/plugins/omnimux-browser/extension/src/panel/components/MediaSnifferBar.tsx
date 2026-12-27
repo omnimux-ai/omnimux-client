@@ -16,14 +16,20 @@ export const MediaSnifferBar = memo(function MediaSnifferBar({
   locale = 'zh',
   onActiveChange,
   onSaveToInspiration,
+  activeItems,
   attachedIds,
+  pendingIds,
+  saveDisabled = false,
   onAttachMedia,
 }: {
   items: SniffedMediaItem[]
   locale?: 'zh' | 'en'
   onActiveChange?: (activeItems: SniffedMediaItem[]) => void
   onSaveToInspiration?: (item: SniffedMediaItem) => void
+  activeItems?: readonly SniffedMediaItem[]
   attachedIds?: ReadonlySet<string>
+  pendingIds?: ReadonlySet<string>
+  saveDisabled?: boolean
   onAttachMedia?: (item: SniffedMediaItem) => void
 }) {
   const [activeIds, setActiveIds] = useState<Set<string>>(new Set())
@@ -43,6 +49,12 @@ export const MediaSnifferBar = memo(function MediaSnifferBar({
   useEffect(() => {
     return () => clearHoverTimer()
   }, [])
+
+  useEffect(() => {
+    if (activeItems && activeItems.length === 0) {
+      setActiveIds((prev) => (prev.size === 0 ? prev : new Set()))
+    }
+  }, [activeItems])
 
   if (!items || items.length === 0) return null
 
@@ -74,7 +86,10 @@ export const MediaSnifferBar = memo(function MediaSnifferBar({
         setPreviewItem(null)
       }
     } else {
-      next.add(item.id)
+      // Image chips earn lit state only from confirmed `attachedIds` (plus `pendingIds` while in flight).
+      if (item.type !== 'image') {
+        next.add(item.id)
+      }
       setPreviewItem(item)
       updatePreviewPosition(item.id)
       onAttachMedia?.(item)
@@ -86,7 +101,10 @@ export const MediaSnifferBar = memo(function MediaSnifferBar({
 
   const handleChipHover = (item: SniffedMediaItem) => {
     clearHoverTimer()
-    if (activeIds.has(item.id) || attachedIds?.has(item.id)) {
+    const isLit = item.type === 'image'
+      ? Boolean(attachedIds?.has(item.id) || pendingIds?.has(item.id))
+      : Boolean(activeIds.has(item.id) || attachedIds?.has(item.id) || pendingIds?.has(item.id))
+    if (isLit) {
       setPreviewItem(item)
       updatePreviewPosition(item.id)
     }
@@ -133,6 +151,7 @@ export const MediaSnifferBar = memo(function MediaSnifferBar({
             <button
               type="button"
               className="float-preview-save-btn"
+              disabled={saveDisabled}
               onClick={() => onSaveToInspiration?.(previewItem)}
             >
               <SaveIcon size={13} />
@@ -144,7 +163,10 @@ export const MediaSnifferBar = memo(function MediaSnifferBar({
 
       <div className="media-items-row">
         {items.map((item) => {
-          const isActive = activeIds.has(item.id) || attachedIds?.has(item.id)
+          const isPending = Boolean(pendingIds?.has(item.id))
+          const isActive = item.type === 'image'
+            ? Boolean(attachedIds?.has(item.id))
+            : Boolean(activeIds.has(item.id) || attachedIds?.has(item.id))
           return (
             <div
               key={item.id}
@@ -152,7 +174,8 @@ export const MediaSnifferBar = memo(function MediaSnifferBar({
                 if (el) chipRefs.current.set(item.id, el)
                 else chipRefs.current.delete(item.id)
               }}
-              className={`media-item-chip ${isActive ? 'active' : ''}`}
+              className={`media-item-chip ${isActive ? 'active' : ''}${isPending ? ' pending' : ''}`}
+              aria-busy={isPending || undefined}
               data-tooltip={isActive ? (locale === 'en' ? 'Active' : '已点亮激活') : (locale === 'en' ? 'Activate' : '点亮激活')}
               onClick={() => handleChipClick(item)}
               onMouseEnter={() => handleChipHover(item)}

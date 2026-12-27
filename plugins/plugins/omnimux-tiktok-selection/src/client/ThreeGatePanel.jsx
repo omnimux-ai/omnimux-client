@@ -17,6 +17,24 @@ function isTaskActive(task) {
   return Boolean(task && ACTIVE_TASK_STATUSES.has(task.status))
 }
 
+function countRetryableItems(task) {
+  if (!task) return 0
+  const g3Items = task.gateItems?.g3 || []
+  const g2Items = task.gateItems?.g2 || []
+  const g3ProductIds = new Set(g3Items.map((entry) => entry.productId))
+  const retryable = new Set()
+  for (const entry of g3Items) {
+    if (entry.conclusion === 'incomplete') retryable.add(entry.productId)
+  }
+  for (const entry of g2Items) {
+    if (entry.conclusion === 'pass' && !g3ProductIds.has(entry.productId)) {
+      retryable.add(entry.productId)
+    }
+  }
+  if (retryable.size > 0) return retryable.size
+  return Number(task.metrics?.g3?.incomplete || 0)
+}
+
 function getStatusMeta(status, t) {
   switch (status) {
     case 'queued':
@@ -128,7 +146,7 @@ function formatBrandRiskLabel(brandRisk, t) {
   }
 }
 
-export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
+export function ThreeGatePanel({ active = true, overview, t, onNotify, onLibraryChanged }) {
   const [source, setSource] = useState('rank')
   const [region, setRegion] = useState('US')
   const [category, setCategory] = useState('')
@@ -161,8 +179,10 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
   const [activeGate, setActiveGate] = useState('g3')
   const [conclusionFilter, setConclusionFilter] = useState('all')
   const [evidenceItem, setEvidenceItem] = useState(null)
+  const [controllingTaskId, setControllingTaskId] = useState('')
 
   const wasPollingRef = useRef(false)
+  const wasActiveRef = useRef(active)
   const mountedRef = useRef(true)
   const listSeqRef = useRef(0)
   const detailSeqRef = useRef(0)
@@ -241,6 +261,13 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
     void refreshTasks(null)
   }, [refreshTasks])
 
+  useEffect(() => {
+    if (active && !wasActiveRef.current) {
+      void refreshTasks(activeTaskIdRef.current)
+    }
+    wasActiveRef.current = active
+  }, [active, refreshTasks])
+
   const activeTaskRunning = isTaskActive(activeTask)
   const anyTaskRunning = activeTaskRunning || tasks.some(isTaskActive)
 
@@ -252,13 +279,13 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
   }, [anyTaskRunning, onLibraryChanged])
 
   useEffect(() => {
-    if (!anyTaskRunning) return undefined
+    if (!active || !anyTaskRunning) return undefined
     const targetId = activeTask?.id || null
     const timer = setInterval(() => {
       void refreshTasks(targetId, { fromPoll: true })
     }, 2000)
     return () => clearInterval(timer)
-  }, [anyTaskRunning, activeTask?.id, refreshTasks])
+  }, [active, anyTaskRunning, activeTask?.id, refreshTasks])
 
   function buildCriteria() {
     return {
@@ -339,8 +366,11 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
 
   async function handleTaskControl(taskId, action, extra = {}) {
     const opEpoch = ++detailSeqRef.current
+    setControllingTaskId(taskId)
     try {
-      const payload = action === 'clone_run' ? { action, awaitCompletion: false, ...extra } : { action, ...extra }
+      const payload = action === 'clone_run' || action === 'retry_incomplete'
+        ? { action, awaitCompletion: false, ...extra }
+        : { action, ...extra }
       const res = await api.controlTask(taskId, payload)
       if (!mountedRef.current) return
       if (res.task && opEpoch === detailSeqRef.current) {
@@ -354,6 +384,8 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
       if (mountedRef.current && opEpoch === detailSeqRef.current) {
         onNotify(err?.message || t('opFailed'), true)
       }
+    } finally {
+      if (mountedRef.current) setControllingTaskId((cur) => (cur === taskId ? '' : cur))
     }
   }
 
@@ -454,7 +486,12 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
               <Button size="sm" variant="secondary" onClick={() => refreshTasks(activeTask.id)}>
                 {t('refresh')}
               </Button>
-              <Button size="sm" variant="secondary" onClick={() => handleTaskControl(activeTask.id, 'retry_incomplete')}>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={isTaskActive(activeTask) || controllingTaskId === activeTask.id || countRetryableItems(activeTask) === 0}
+                onClick={() => handleTaskControl(activeTask.id, 'retry_incomplete')}
+              >
                 {t('retryIncomplete')}
               </Button>
               <Button size="sm" variant="secondary" onClick={() => handleTaskControl(activeTask.id, 'clone_run')}>
@@ -703,7 +740,7 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
       </div>
 
       <ModalDialog
-        open={Boolean(dryRunResult)}
+        open={Boolean(active && dryRunResult)}
         onClose={() => setDryRunResult(null)}
         title={t('confirmCreateTaskTitle')}
         size="lg"
@@ -757,7 +794,7 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
       </ModalDialog>
 
       <Drawer
-        open={Boolean(evidenceItem)}
+        open={Boolean(active && evidenceItem)}
         onClose={() => setEvidenceItem(null)}
         title={
           evidenceItem

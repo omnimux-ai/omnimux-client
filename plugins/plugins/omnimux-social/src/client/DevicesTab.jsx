@@ -84,7 +84,18 @@ export function DevicesTab({
   const [batchMaintEnabled, setBatchMaintEnabled] = useState(true)
   const [batchRemoveOpen, setBatchRemoveOpen] = useState(false)
   const [batchRemoveDetach, setBatchRemoveDetach] = useState(false)
-  const [trackedBatchTaskId, setTrackedBatchTaskId] = useState(null)
+  const [localBatchTaskId, setLocalBatchTaskId] = useState(null)
+  const batchInFlightRef = useRef(false)
+  const prevActiveBatchIdRef = useRef(null)
+
+  const activeBatchTask = useMemo(
+    () => (progressTasks || []).find(
+      (item) => item && item.kind === 'device_batch' && String(item.id || '').startsWith('devbatch_') && item.status === 'running',
+    ) || null,
+    [progressTasks],
+  )
+  const trackedBatchTaskId = activeBatchTask?.id || localBatchTaskId
+  const isBatchBusy = batchBusy || Boolean(activeBatchTask)
 
   useEffect(() => {
     if (!focusedDeviceId) return
@@ -116,13 +127,23 @@ export function DevicesTab({
   }, [selectedIds.length])
 
   useEffect(() => {
-    if (!trackedBatchTaskId) return
-    const task = progressTasks.find((item) => item && item.id === trackedBatchTaskId)
-    if (task && task.status !== 'running') {
-      setTrackedBatchTaskId(null)
+    const prevId = prevActiveBatchIdRef.current
+    const nextId = activeBatchTask?.id || null
+    prevActiveBatchIdRef.current = nextId
+    if (prevId && !nextId) {
+      setLocalBatchTaskId(null)
       void onReload?.()
     }
-  }, [progressTasks, trackedBatchTaskId, onReload])
+  }, [activeBatchTask?.id, onReload])
+
+  useEffect(() => {
+    if (!localBatchTaskId) return
+    const task = progressTasks.find((item) => item && item.id === localBatchTaskId)
+    if (task && task.status !== 'running') {
+      setLocalBatchTaskId(null)
+      void onReload?.()
+    }
+  }, [progressTasks, localBatchTaskId, onReload])
 
   useEffect(() => {
     if (selectedIds.length === 0 && !selectMode) return undefined
@@ -279,11 +300,13 @@ export function DevicesTab({
   }
 
   const runBatch = async (payload) => {
+    if (batchInFlightRef.current || activeBatchTask) return null
+    batchInFlightRef.current = true
     setBatchBusy(true)
     try {
       const res = await api.batchDevices(payload)
       if (res?.accepted && res?.taskId) {
-        setTrackedBatchTaskId(res.taskId)
+        setLocalBatchTaskId(res.taskId)
       } else {
         await onReload?.()
       }
@@ -292,6 +315,7 @@ export function DevicesTab({
       onNotify?.(err?.message || String(err), true)
       return null
     } finally {
+      batchInFlightRef.current = false
       setBatchBusy(false)
     }
   }
@@ -469,9 +493,10 @@ export function DevicesTab({
                     ref={batchMenuAnchorRef}
                     variant={selectedIds.length > 0 ? 'secondary' : 'outline'}
                     size="sm"
-                    disabled={batchBusy || selectedIds.length === 0}
+                    disabled={isBatchBusy || selectedIds.length === 0}
                     leadingIcon={<BatchLayersIcon size={14} />}
                     data-batch-trigger="true"
+                    data-batch-task-id={trackedBatchTaskId || undefined}
                     aria-expanded={batchMenuOpen}
                     onClick={() => setBatchMenuOpen((v) => !v)}
                   >
@@ -532,7 +557,7 @@ export function DevicesTab({
             <IconButton
               variant="outline"
               size="sm"
-              disabled={batchBusy}
+              disabled={isBatchBusy}
               data-device-check-all="true"
               aria-label={t('deviceBatchHealthAllBtn')}
               title={t('deviceBatchHealthAllBtn')}

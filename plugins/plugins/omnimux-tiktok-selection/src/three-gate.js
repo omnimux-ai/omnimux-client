@@ -272,11 +272,35 @@ function matchExcludedCategoriesLocally(product, excludedCategories) {
   return [...new Set(hits)]
 }
 
+export const ACTIVE_TASK_STATUSES = Object.freeze(new Set(['queued', 'g1_running', 'g2_running', 'g3_running']))
+
 /**
  * Create the Three-Gate Pipeline Engine.
  */
-export function createThreeGateEngine({ store, dataSource, getService, logger }) {
+export function createThreeGateEngine({ store, dataSource, getService, coverLocalizer, logger }) {
   const abortControllers = new Map()
+
+  function reconcileOrphanTasks(reason = '任务因服务重启或异常中断，请重试或重新运行') {
+    const tasks = store.listTasks()
+    const recovered = []
+    for (const task of tasks) {
+      if (!ACTIVE_TASK_STATUSES.has(task.status) || abortControllers.has(task.id)) continue
+      const finishedAt = new Date().toISOString()
+      store.updateTask(task.id, (t) => ({
+        ...t,
+        status: 'failed',
+        finishedAt,
+      }))
+      store.recomputeTaskGateCounters(task.id)
+      const updated = store.appendTaskLog(task.id, 'RECOVER', reason)
+      emitProgress(updated)
+      recovered.push(task.id)
+    }
+    if (recovered.length > 0) {
+      logger?.warn?.('omnimux-tiktok-selection: reconciled orphaned three-gate tasks', { count: recovered.length, taskIds: recovered })
+    }
+    return recovered
+  }
 
   function emitProgress(task) {
     const hubEvents = getService?.('hubEvents')
@@ -399,6 +423,7 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
 
     // Step 3c: Hub headlessSkill AI risk audit
     const headlessSkill = getService?.('headlessSkill')
+    const coverRef = product.localCoverPath || product.coverUrl || ''
     if (criteria.useAiAudit && headlessSkill && typeof headlessSkill.run === 'function') {
       try {
         const res = await headlessSkill.run({
@@ -407,7 +432,7 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
           ownerPlugin: 'omnimux-tiktok-selection',
           targetId: product.productId,
           inputFingerprint: `${product.productId}:${product.title}:${settings.excludedCategories.join(',')}`,
-          modality: product.coverUrl ? 'image' : 'text',
+          modality: coverRef ? 'image' : 'text',
           input: JSON.stringify({
             productId: product.productId,
             region: product.region,
@@ -417,7 +442,7 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
             price: product.priceDisplay,
             excludedCategories: settings.excludedCategories,
           }),
-          references: product.coverUrl ? [{ type: 'image', pathOrUrl: product.coverUrl }] : [],
+          references: coverRef ? [{ type: 'image', pathOrUrl: coverRef }] : [],
           outputSchema: RISK_AUDIT_OUTPUT_SCHEMA,
           maxRepairAttempts: 1,
           signal,
@@ -517,7 +542,31 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
     }
   }
 
-  async function executeTask(taskId, { retryIncompleteOnly = false } = {}) {
+  function gatherRetryableProducts(task) {
+    const g3Items = task?.gateItems?.g3 || []
+    const g2Items = task?.gateItems?.g2 || []
+    const g3ProductIds = new Set(g3Items.map((entry) => entry.productId))
+    const seen = new Set()
+    const products = []
+    for (const entry of g3Items) {
+      if (entry.conclusion === 'incomplete' && entry.rawProduct && !seen.has(entry.productId)) {
+        seen.add(entry.productId)
+        products.push(entry.rawProduct)
+      }
+    }
+    for (const entry of g2Items) {
+      if (entry.conclusion === 'pass' && !g3ProductIds.has(entry.productId) && entry.rawProduct && !seen.has(entry.productId)) {
+        seen.add(entry.productId)
+        products.push(entry.rawProduct)
+      }
+    }
+    return products
+  }
+
+  async function executeTask(taskId, { retryIncompleteOnly = false, retryProducts = null } = {}) {
+    if (abortControllers.has(taskId)) {
+      throw new SelectionError('conflict', `Task ${taskId} is already running`)
+    }
     const controller = new AbortController()
     abortControllers.set(taskId, controller)
     const settings = store.getSettings()
@@ -575,6 +624,7 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
           if (result.conclusion === 'pass') g1PassedProducts.push(product)
         }
 
+        if (controller.signal.aborted) return markStopped(taskId)
         task = store.updateTask(taskId, (t) => ({
           ...t,
           metrics: { ...t.metrics, matchedTotal, fetchedPages },
@@ -600,6 +650,7 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
         for (const product of g1PassedProducts) {
           if (controller.signal.aborted) return markStopped(taskId)
           const channelRes = await dataSource.enrichChannelMetrics(product)
+          if (controller.signal.aborted) return markStopped(taskId)
           const g2Res = evaluateG2(channelRes, criteria)
           const enrichedProduct = g2Res.channelMetrics ? { ...product, channelMetrics: g2Res.channelMetrics } : product
           store.saveGateItem({
@@ -626,6 +677,7 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
           if (g2Res.conclusion === 'pass') g2PassedProducts.push(enrichedProduct)
         }
 
+        if (controller.signal.aborted) return markStopped(taskId)
         task = store.recomputeTaskGateCounters(taskId)
         store.appendTaskLog(
           taskId,
@@ -634,12 +686,10 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
         )
         emitProgress(task)
       } else {
-        // Retry only incomplete G3 items
-        const curTask = store.getTask(taskId)
-        const incompleteG3 = (curTask?.gateItems?.g3 || []).filter((x) => x.conclusion === 'incomplete')
-        g2PassedProducts = incompleteG3.map((x) => x.rawProduct).filter(Boolean)
+        g2PassedProducts = Array.isArray(retryProducts) ? retryProducts : gatherRetryableProducts(store.getTask(taskId))
       }
 
+      if (controller.signal.aborted) return markStopped(taskId)
       // ---- G3 ----
       task = store.updateTask(taskId, (t) => ({
         ...t,
@@ -654,6 +704,7 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
       for (const product of g2PassedProducts) {
         if (controller.signal.aborted) return markStopped(taskId)
         const g3Res = await runG3ForProduct(product, criteria, settings, controller.signal)
+        if (controller.signal.aborted) return markStopped(taskId)
         store.saveGateItem({
           taskId,
           gate: 'g3',
@@ -681,6 +732,7 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
         }
       }
 
+      if (controller.signal.aborted) return markStopped(taskId)
       let newlyIngested = 0
       if (toIngest.length > 0) {
         const ingestRes = store.ingestProducts(toIngest, {
@@ -691,8 +743,12 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
           checkRiskWords: false, // Already checked in G3 Step 3a
         })
         newlyIngested = ingestRes.addedCount
+        if (ingestRes.added.length > 0 && coverLocalizer) {
+          coverLocalizer.scheduleLocalize(ingestRes.added)
+        }
       }
 
+      if (controller.signal.aborted) return markStopped(taskId)
       task = store.recomputeTaskGateCounters(taskId)
       task = store.updateTask(taskId, (t) => ({
         ...t,
@@ -712,6 +768,9 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
       emitProgress(task)
       return store.getTask(taskId)
     } catch (err) {
+      if (controller.signal.aborted) {
+        return markStopped(taskId)
+      }
       logger?.warn?.('omnimux-tiktok-selection: three-gate task failed', { taskId, error: err?.message })
       const failed = store.updateTask(taskId, (t) => ({
         ...t,
@@ -722,17 +781,21 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
       emitProgress(failed)
       throw err
     } finally {
-      abortControllers.delete(taskId)
+      if (abortControllers.get(taskId) === controller) {
+        abortControllers.delete(taskId)
+      }
     }
   }
 
-  function markStopped(taskId) {
+  function markStopped(taskId, message = '任务已被用户手动停止') {
+    const existing = store.getTask(taskId)
+    if (existing?.status === 'stopped') return existing
     const stopped = store.updateTask(taskId, (t) => ({
       ...t,
       status: 'stopped',
       finishedAt: new Date().toISOString(),
     }))
-    store.appendTaskLog(taskId, 'STOP', '任务已被用户手动停止')
+    store.appendTaskLog(taskId, 'STOP', message)
     emitProgress(stopped)
     return store.getTask(taskId)
   }
@@ -760,10 +823,24 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
     return markStopped(taskId)
   }
 
-  async function retryIncomplete(taskId) {
+  async function retryIncomplete(taskId, { awaitCompletion = true } = {}) {
+    reconcileOrphanTasks()
     const task = store.getTask(taskId)
     if (!task) throw new SelectionError('not-found', `Task ${taskId} not found`)
-    return executeTask(taskId, { retryIncompleteOnly: true })
+    if (abortControllers.has(taskId) || ACTIVE_TASK_STATUSES.has(task.status)) {
+      throw new SelectionError('conflict', `任务 ${taskId} 正在执行中，请稍后重试`)
+    }
+    const retryProducts = gatherRetryableProducts(task)
+    if (retryProducts.length === 0) {
+      throw new SelectionError('invalid-request', `任务 ${taskId} 没有可重试的未完成项`)
+    }
+    if (awaitCompletion === false) {
+      executeTask(taskId, { retryIncompleteOnly: true, retryProducts }).catch((err) => {
+        logger?.warn?.('omnimux-tiktok-selection: background retry error', { taskId, error: err?.message })
+      })
+      return store.getTask(taskId)
+    }
+    return executeTask(taskId, { retryIncompleteOnly: true, retryProducts })
   }
 
   async function cloneAndRun(taskId, opts = {}) {
@@ -773,13 +850,23 @@ export function createThreeGateEngine({ store, dataSource, getService, logger })
   }
 
   function dispose() {
-    for (const ctrl of abortControllers.values()) {
+    const activeIds = [...abortControllers.keys()]
+    for (const [taskId, ctrl] of abortControllers.entries()) {
       ctrl.abort()
+      try {
+        markStopped(taskId, '插件卸载，任务已停止')
+      } catch (err) {
+        logger?.warn?.('omnimux-tiktok-selection: failed persisting stopped task on dispose', { taskId, error: err?.message })
+      }
     }
     abortControllers.clear()
+    return activeIds
   }
 
+  reconcileOrphanTasks()
+
   return {
+    reconcileOrphanTasks,
     dryRunEstimate,
     createAndRunTask,
     stopTask,

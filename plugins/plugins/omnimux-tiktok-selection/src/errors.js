@@ -6,6 +6,8 @@ export const STATUS_BY_CODE = Object.freeze({
   'not-local': 403,
   'not-found': 404,
   'conflict': 409,
+  'payload-too-large': 413,
+  'unsupported-media-type': 415,
   'batch-limit-exceeded': 400,
   'needs-omnimux': 401,
   'needs-provider': 503,

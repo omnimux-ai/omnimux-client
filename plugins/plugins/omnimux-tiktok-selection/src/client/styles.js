@@ -53,6 +53,108 @@ export const STYLES = `
   flex-direction: column;
   gap: 14px;
 }
+.omnimux-ttsel-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.omnimux-ttsel-tab-panel[data-active="false"] {
+  display: none;
+}
+.omnimux-ttsel-jobs-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.omnimux-ttsel-job-card {
+  flex: 1 1 280px;
+  max-width: 420px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.omnimux-ttsel-job-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+.omnimux-ttsel-job-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.omnimux-ttsel-job-fails {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.omnimux-ttsel-job-fail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dsw-alias-state-error-primary);
+}
+.omnimux-ttsel-alert-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.omnimux-ttsel-alert-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.omnimux-ttsel-alert-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.omnimux-ttsel-generating-slot {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: 6px;
+  border: 1px dashed var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  animation: omnimux-ttsel-pulse 1.4s ease-in-out infinite;
+}
+.omnimux-ttsel-generating-video-slot {
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  max-height: 320px;
+  border-radius: 6px;
+  border: 1px dashed var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  animation: omnimux-ttsel-pulse 1.4s ease-in-out infinite;
+}
 .omnimux-ttsel-card {
   background: var(--dsw-alias-bg-layer-1);
   border: 1px solid var(--dsw-alias-border-l2);
@@ -702,7 +804,9 @@ export const STYLES = `
   .omnimux-ttsel-menu,
   .omnimux-ttsel-toast,
   .omnimux-ttsel-error-banner,
-  .omnimux-ttsel-skeleton {
+  .omnimux-ttsel-skeleton,
+  .omnimux-ttsel-generating-slot,
+  .omnimux-ttsel-generating-video-slot {
     animation: none;
   }
   .omnimux-ttsel-table td,

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ProgressEstimator, formatEta } from "@openreel/core";
+import { Button } from "@openreel/ui";
 import { Loader2 } from "@/icons/lucide-compat";
 import { useClipT } from "../../../../i18n/index.js";
 
@@ -10,10 +11,11 @@ interface Props {
   height: number;
   /** Test seam: the estimator's clock (defaults to Date.now). */
   now?: () => number;
+  onCancel?: () => void;
 }
 
 /** Sized to the preview workspace, independently of project aspect ratio/zoom. */
-export function ExportProgressOverlay({ progress, phase, width, height, now }: Props) {
+export function ExportProgressOverlay({ progress, phase, width, height, now, onCancel }: Props) {
   const t = useClipT();
   // Honest ETA: hidden until there is signal, counts down between updates and converges.
   const estimator = useRef<ProgressEstimator | null>(null);
@@ -51,6 +53,20 @@ export function ExportProgressOverlay({ progress, phase, width, height, now }: P
         <div role="progressbar" aria-label={t("Video export")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className={`overflow-hidden rounded-full bg-bg-3 ${minimal ? "absolute inset-x-0 bottom-0 h-0.5" : "mt-3 h-1.5"}`}>
           <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${percent}%` }} />
         </div>
+        {onCancel && !minimal && (
+          <div className="mt-2.5 flex justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 px-2.5 text-xs"
+              data-testid="export-overlay-cancel"
+              onClick={onCancel}
+            >
+              {t("Cancel")}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

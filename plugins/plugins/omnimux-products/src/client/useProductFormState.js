@@ -430,7 +430,8 @@ export function buildPayload(params) {
   return body
 }
 
-export function useMediaAndTags(initial) {
+export function useMediaAndTags(initial, options = {}) {
+  const { stageMedia, onStageError } = options
   const [categories, setCategories] = useState(() => getInitialCategories(initial))
   const [media, setMedia] = useState(() => getInitialMedia(initial))
   const [tagDraft, setTagDraft] = useState('')
@@ -443,10 +444,29 @@ export function useMediaAndTags(initial) {
   const handleRemoveTag = (tag) => {
     setCategories((current) => current.filter((item) => item !== tag))
   }
-  const handleAddPaths = (paths) => {
+  const handleAddPaths = async (paths) => {
     const next = Array.isArray(paths) ? paths.filter((p) => typeof p === 'string' && p !== '') : []
     if (next.length === 0) return
-    setMedia((current) => mergeMediaPaths(current, next))
+    if (typeof stageMedia !== 'function') {
+      setMedia((current) => mergeMediaPaths(current, next))
+      return
+    }
+    try {
+      const res = await stageMedia(next)
+      if (!res?.ok || !Array.isArray(res.body?.media)) {
+        const errMsg = res?.body?.message || res?.body?.error || 'media-stage-failed'
+        onStageError?.(errMsg, res?.body?.error)
+        return
+      }
+      onStageError?.('')
+      const staged = res.body.media.filter((item) => item && typeof item.real_path === 'string')
+      setMedia((current) => mergeImportedMedia(current, staged))
+      if (staged[0]?.id) {
+        setCoverId((prev) => prev || staged[0].id)
+      }
+    } catch (err) {
+      onStageError?.(err instanceof Error ? err.message : String(err))
+    }
   }
   const handleSetCover = (file, index) => {
     setCoverId(file.id || null)
@@ -665,10 +685,10 @@ export function bundleFormReturn(base, mediaState, strategyState, busy) {
  * @param {boolean} busy 保存中
  * @param {'physical' | 'digital'} [kind] 二级页锚定的形态；缺省时按产品自身形态推断
  */
-export function useProductFormState(initial, busy, kind) {
+export function useProductFormState(initial, busy, kind, options = {}) {
   const pinnedKind = kind === 'digital' || kind === 'physical' ? kind : undefined
   const base = useProductBaseFields(initial, pinnedKind)
-  const mediaState = useMediaAndTags(initial)
+  const mediaState = useMediaAndTags(initial, options)
   const strategyState = useStrategyState(initial, pinnedKind)
 
   const baselineKey = `${String(initial?.id ?? 'new')}:${String(initial?.updated_at ?? '')}`

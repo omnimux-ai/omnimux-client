@@ -167,6 +167,13 @@ const InspectorPanelBody = React.memo(function InspectorPanelBody({ selectedItem
     Record<string, Record<string, EditingTemplatePrimitive>>
   >({});
   const srtInputRef = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const selectionScope = JSON.stringify([project.id, selectedClipIds]);
   const navigationOwner = useRef(selectionScope);
 
@@ -516,6 +523,7 @@ const InspectorPanelBody = React.memo(function InspectorPanelBody({ selectedItem
 
   const handleEnhanceAudio = useCallback(async () => {
     if (!selectedClip) return;
+    const expectedProjectId = useProjectStore.getState().project.id;
     setIsEnhancingAudio(true);
     try {
       await applyClipEffectWithPlaybackLock(
@@ -523,6 +531,7 @@ const InspectorPanelBody = React.memo(function InspectorPanelBody({ selectedItem
         "Applying audio cleanup",
         async () => {
           await initializeAudioBridgeEffects();
+          if (!mountedRef.current || useProjectStore.getState().project.id !== expectedProjectId) return;
           const bridge = getAudioBridgeEffects();
           const noiseCleanupConfig = {
             ...DEFAULT_NOISE_REDUCTION,
@@ -539,6 +548,7 @@ const InspectorPanelBody = React.memo(function InspectorPanelBody({ selectedItem
               existingNoiseReduction.id,
               noiseCleanupConfig as unknown as Record<string, unknown>,
             );
+            if (!mountedRef.current || useProjectStore.getState().project.id !== expectedProjectId) return;
             await toggleAudioEffect(
               selectedClip.id,
               existingNoiseReduction.id,
@@ -555,8 +565,11 @@ const InspectorPanelBody = React.memo(function InspectorPanelBody({ selectedItem
             }
           }
 
+          if (!mountedRef.current || useProjectStore.getState().project.id !== expectedProjectId) return;
           setAudioEnhanced(true);
-          setTimeout(() => setAudioEnhanced(false), 2000);
+          setTimeout(() => {
+            if (mountedRef.current) setAudioEnhanced(false);
+          }, 2000);
           toast.success(
             clipNow()("Noise cleanup applied"),
             clipNow()("Fine-tune or switch presets in Background Noise Removal."),
@@ -567,6 +580,7 @@ const InspectorPanelBody = React.memo(function InspectorPanelBody({ selectedItem
         "audio",
       );
     } catch (error) {
+      if (!mountedRef.current || useProjectStore.getState().project.id !== expectedProjectId) return;
       console.error("Failed to enhance audio:", error);
       toast.error(
         clipNow()("Could not clean up audio"),
@@ -575,7 +589,7 @@ const InspectorPanelBody = React.memo(function InspectorPanelBody({ selectedItem
           : clipNow()("Noise cleanup could not be applied to this clip."),
       );
     } finally {
-      setIsEnhancingAudio(false);
+      if (mountedRef.current) setIsEnhancingAudio(false);
     }
   }, [
     applyClipEffectWithPlaybackLock,
@@ -588,16 +602,20 @@ const InspectorPanelBody = React.memo(function InspectorPanelBody({ selectedItem
 
   const handleAutoColor = useCallback(async () => {
     if (!selectedClip) return;
+    const expectedProjectId = useProjectStore.getState().project.id;
     await applyClipEffectWithPlaybackLock(
       selectedClip.id,
       "Applying auto color",
       async () => {
         const satEffect = await addVideoEffect(selectedClip.id, "saturation");
+        if (!mountedRef.current || useProjectStore.getState().project.id !== expectedProjectId) return;
         const contEffect = await addVideoEffect(selectedClip.id, "contrast");
+        if (!mountedRef.current || useProjectStore.getState().project.id !== expectedProjectId) return;
         const brightEffect = await addVideoEffect(
           selectedClip.id,
           "brightness",
         );
+        if (!mountedRef.current || useProjectStore.getState().project.id !== expectedProjectId) return;
         if (satEffect) {
           await updateVideoEffect(selectedClip.id, satEffect.id, {
             value: 1.15,

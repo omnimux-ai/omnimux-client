@@ -98,12 +98,28 @@ export function createRunExecutor({
   devicesStore,
   deviceDriver,
   riskController,
+  progressHub = null,
   logger,
   now = () => Date.now(),
   sleep = abortableSleep,
   rng = Math.random,
   onRunSettled = null,
 } = {}) {
+  function emitAutomationProgress(run, status, detail = '', percent = null) {
+    if (!progressHub || !run?.id) return
+    const normalized = status === 'succeeded'
+      ? 'completed'
+      : (status === 'cancelled' || status === 'needs_human_auth' || status === 'failed' ? status : 'running')
+    progressHub.upsert?.({
+      id: run.id,
+      kind: 'automation',
+      label: `${run.scriptId || 'automation'} (${String(run.id).slice(-6)})`,
+      status: normalized,
+      phase: status,
+      percent: normalized === 'completed' ? 100 : percent,
+      detail,
+    })
+  }
   if (!scriptRegistry || !runLogStore || !accountsStore || !devicesStore || !deviceDriver) {
     throw new SocialError(
       'invalid-input',
@@ -291,6 +307,7 @@ export function createRunExecutor({
       status: 'running',
       startedAt: startTs,
     })
+    emitAutomationProgress({ id: runId, scriptId: script.id }, 'running', task.accountId, null)
 
     let latestStats = task.stats
     let latestSteps = [...(task.stepsCompleted || [])]
@@ -598,6 +615,7 @@ export function createRunExecutor({
 
     const abortController = new AbortController()
     const targetByAccount = new Map(targets.map((t) => [t.accountId, t]))
+    emitAutomationProgress(run, 'queued', `${run.tasks.length} target(s)`, 0)
 
     const runPromise = (async () => {
       try {
@@ -624,6 +642,7 @@ export function createRunExecutor({
         const finalRun = await runLogStore.updateRun(run.id, (cur) => ({
           finishedAt: cur.finishedAt || new Date(now()).toISOString(),
         }))
+        emitAutomationProgress(finalRun, finalRun.status, `${finalRun.tasks?.length || 0} target(s)`)
 
         if (!disposing) {
           for (const listener of settleListeners) {
@@ -695,6 +714,7 @@ export function createRunExecutor({
       ),
       finishedAt: ts,
     }))
+    emitAutomationProgress(updated, 'cancelled', 'Cancelled')
     return { cancelled: true, run: updated }
   }
 

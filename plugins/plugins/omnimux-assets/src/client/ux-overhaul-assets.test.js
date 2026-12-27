@@ -1720,6 +1720,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
           export function createProduct() { return Promise.resolve({ ok: true }) }
           export function updateProduct() { return Promise.resolve({ ok: true }) }
           export function deleteProduct() { return Promise.resolve({ ok: true }) }
+          export function retryImportJob() { return Promise.resolve({ ok: true }) }
           export function getProductForEdit() { return Promise.resolve({ ok: true, body: {} }) }
           export function deliverProductReference() {}
           export function injectProductsStyles() {}

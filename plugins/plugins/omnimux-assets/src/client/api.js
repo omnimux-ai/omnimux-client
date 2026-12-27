@@ -453,9 +453,103 @@ export function cloudMediaUrl(id, which = 'media', ref = {}) {
 
 /**
  * Copy one cloud asset into the local library so it appears under the local tab.
+ * Supports optional AbortSignal and streaming NDJSON progress updates.
  * @param {string} id
  * @param {{ name?: string, type?: string, revision?: string, variant?: string }} [options]
+ * @param {{ signal?: AbortSignal, onProgress?: (progress: { loaded: number, total: number, percent: number | null }) => void }} [requestOpts]
  */
-export function cloudSaveToLocal(id, options = {}) {
-  return assetsRequest('/omnimux/assets/cloud/save', { method: 'POST', body: { id, ...options } })
+export async function cloudSaveToLocal(id, options = {}, requestOpts = {}) {
+  const { signal, onProgress } = requestOpts
+  const wantsProgress = typeof onProgress === 'function'
+  try {
+    const response = await fetch('/omnimux/assets/cloud/save', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(wantsProgress ? { Accept: 'application/x-ndjson, application/json' } : {}),
+      },
+      body: JSON.stringify({ id, ...options }),
+      signal,
+    })
+    const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase()
+    if (contentType.includes('application/x-ndjson') && response.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let finalResult = null
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const lines = buffer.split('\n')
+          buffer = lines.pop() ?? ''
+          for (const rawLine of lines) {
+            const trimmed = rawLine.trim()
+            if (!trimmed) continue
+            const event = JSON.parse(trimmed)
+            if (event?.type === 'progress') {
+              const loaded = Number(event.loaded) || 0
+              const total = Number(event.total) || 0
+              const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null
+              onProgress?.({ loaded, total, percent })
+            } else if (event?.type === 'done') {
+              finalResult = { ok: true, status: 200, body: { asset: event.asset, lrev: event.lrev } }
+            } else if (event?.type === 'error') {
+              finalResult = {
+                ok: false,
+                status: Number(event.status) || 500,
+                aborted: event.error === 'aborted',
+                body: event,
+              }
+            }
+          }
+        }
+        const tail = buffer.trim()
+        if (tail) {
+          const event = JSON.parse(tail)
+          if (event?.type === 'done') {
+            finalResult = { ok: true, status: 200, body: { asset: event.asset, lrev: event.lrev } }
+          } else if (event?.type === 'error') {
+            finalResult = {
+              ok: false,
+              status: Number(event.status) || 500,
+              aborted: event.error === 'aborted',
+              body: event,
+            }
+          }
+        }
+      } finally {
+        reader.releaseLock()
+      }
+      if (finalResult) return finalResult
+      return { ok: false, status: response.status, body: { error: 'stream-ended', message: 'save stream ended unexpectedly' } }
+    }
+    let json = {}
+    try {
+      json = await response.json()
+    } catch (error) {
+      json = { error: `HTTP ${String(response.status)}`, detail: error instanceof Error ? error.message : String(error) }
+    }
+    return { ok: response.ok, status: response.status, aborted: response.status === 499 || json?.error === 'aborted', body: json }
+  } catch (error) {
+    if (error?.name === 'AbortError' || signal?.aborted) {
+      return { ok: false, status: 0, aborted: true, body: { error: 'aborted', message: 'download aborted' } }
+    }
+    throw error
+  }
+}
+
+/**
+ * Materialize one share-authorized cloud catalog row into the Host share cache.
+ * @param {string} id
+ * @param {{ revision?: string, variant?: string }} [options]
+ * @param {{ signal?: AbortSignal }} [requestOpts]
+ */
+export function cloudShareLocal(id, options = {}, requestOpts = {}) {
+  return assetsRequest('/omnimux/assets/cloud/share-local', {
+    method: 'POST',
+    body: { id, ...options },
+    signal: requestOpts.signal,
+  })
 }

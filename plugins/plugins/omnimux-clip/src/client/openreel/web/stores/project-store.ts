@@ -1,5 +1,6 @@
 import { restoreLegacyMediaState } from "../services/legacy-media-state";
-import { clearMotionExpressionCodeApprovals } from "@openreel/core";
+import { clearMotionExpressionCodeApprovals, getBackgroundRemovalEngine, initializeBackgroundRemovalEngine, sanitizeClipBackgroundImageUrl } from "@openreel/core";
+import { fetchHostMediaBlob } from "../../../live/host-media";
 import { lutToJson, lutFromJson, applySequenceSettings, applyTimelineToolEdits, reconcileMulticamAudio, validateTimelineToolEdits, invertTimelineToolEdits, type TimelineToolPlan } from "@openreel/core";
 import { readOnlyReason } from "../services/project-lock";
 import { cloneProjectForEdit } from "./project/clone-project-for-edit";
@@ -101,6 +102,7 @@ import {
 } from "./project/index";
 import {
   saveMediaBlob,
+  loadMediaBlob,
   loadProjectMedia,
 } from "../services/media-storage";
 import { restoreProjectPlaceholders } from "../services/restore-project-placeholders";
@@ -750,6 +752,54 @@ const TITLE_ENGINE_SYNC_ACTIONS = new Set<string>([
   "style/restoreText",
   "style/applyCaption",
 ]);
+
+const CANONICAL_BG_URL_MATCH = /^\/omnimux-clip\/api\/projects\/([^/]+)\/media\/([^/]+)\/bytes$/u;
+
+function configureBackgroundImageLoader(engine: NonNullable<ReturnType<typeof getBackgroundRemovalEngine>>) {
+  engine.setBackgroundImageLoader(async (_clipId, url, mediaId) => {
+    const match = CANONICAL_BG_URL_MATCH.exec(url);
+    if (match) {
+      const targetProjectId = decodeURIComponent(match[1]);
+      const targetMediaId = decodeURIComponent(match[2]);
+      const fetched = await fetchHostMediaBlob(targetProjectId, targetMediaId);
+      if (fetched.ok && fetched.blob) return fetched.blob;
+      const fallback = await loadMediaBlob(mediaId ?? targetMediaId);
+      if (fallback) return fallback;
+    } else if (mediaId) {
+      const fallback = await loadMediaBlob(mediaId);
+      if (fallback) return fallback;
+    }
+    return null;
+  });
+}
+
+function syncBackgroundRemovalFromProject(project: Project, clearOnly = false): void {
+  const clips = project.timeline.tracks.flatMap((track) => track.clips);
+  const hasAny = !clearOnly && clips.some((clip) => Boolean(clip.metadata?.backgroundRemoval));
+  const engine = hasAny ? (getBackgroundRemovalEngine() ?? initializeBackgroundRemovalEngine()) : getBackgroundRemovalEngine();
+  if (!engine) return;
+  if (clearOnly || !hasAny) {
+    engine.clearAll();
+    return;
+  }
+  configureBackgroundImageLoader(engine);
+  const sanitizedClips = clips.map((clip) => {
+    const raw = clip.metadata?.backgroundRemoval;
+    if (!raw) return clip;
+    const safeUrl = sanitizeClipBackgroundImageUrl(raw.backgroundImageUrl);
+    return {
+      ...clip,
+      metadata: {
+        ...clip.metadata,
+        backgroundRemoval: {
+          ...raw,
+          ...(safeUrl !== undefined ? { backgroundImageUrl: safeUrl } : { backgroundImageUrl: undefined }),
+        },
+      },
+    };
+  });
+  engine.hydrateFromClips(sanitizedClips);
+}
 
 /**
  * Re-derives Auto / Continuous Bezier sides after a keyframe edit. The derivation lives in core and is
@@ -1848,6 +1898,7 @@ export const useProjectStore = create<ProjectState>()(
         syncOverlayEnginesFromProject(project);
         syncProjectEffectsBridge(project);
         syncProjectTransitionsBridge(project);
+        syncBackgroundRemovalFromProject(project);
       },
 
       createNewProject: (
@@ -1859,6 +1910,7 @@ export const useProjectStore = create<ProjectState>()(
         const previousProject = get().project;
         const nextProject = createEmptyProject(name, settings, true);
         clearMotionExpressionCodeApprovals();
+        syncBackgroundRemovalFromProject(nextProject, true);
         useTimelineStore.setState({ trackHeights: {} });
 
         useTimelineStore.getState().stop();
@@ -1938,6 +1990,7 @@ export const useProjectStore = create<ProjectState>()(
         syncOverlayEnginesFromProject(fixedProject);
         syncProjectEffectsBridge(fixedProject, previousProject);
         syncProjectTransitionsBridge(fixedProject, previousProject);
+        syncBackgroundRemovalFromProject(fixedProject);
 
         whenEngineModulesLoaded((engines) => engines.registerProjectGeneratedShaders(fixedProject));
 

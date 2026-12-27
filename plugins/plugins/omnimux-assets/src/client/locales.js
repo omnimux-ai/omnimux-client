@@ -196,6 +196,7 @@ export const zh = {
   'cloud.save.noticeFallback': '已收藏「{name}」到本地资产库',
   'cloud.save.view': '查看',
   'cloud.save.closeNotice': '关闭提示',
+  'cloud.save.cancel': '取消保存',
   'stage.title': '资产库',
   'stage.subtitle': '复用角色、场景、风格包和道具',
   'stage.refresh': '刷新',
@@ -408,6 +409,7 @@ export const zh = {
   'recipeBatch.retryFailed': '重试失败项',
   'recipeBatch.cancelRemaining': '取消剩余',
   'recipeBatch.backToSelect': '返回选品',
+  'recipeBatch.viewLatestBatch': '查看最近批次',
 }
 
 export const en = {
@@ -608,6 +610,7 @@ export const en = {
   'cloud.save.noticeFallback': 'Saved "{name}" to local library',
   'cloud.save.view': 'View',
   'cloud.save.closeNotice': 'Dismiss',
+  'cloud.save.cancel': 'Cancel save',
   'stage.title': 'Assets',
   'stage.subtitle': 'Reuse characters, scenes, style packs, and props',
   'stage.refresh': 'Refresh',
@@ -820,6 +823,7 @@ export const en = {
   'recipeBatch.retryFailed': 'Retry failed',
   'recipeBatch.cancelRemaining': 'Cancel remaining',
   'recipeBatch.backToSelect': 'Back to products',
+  'recipeBatch.viewLatestBatch': 'View latest batch',
 }
 
 export const NS = 'omnimux-assets'

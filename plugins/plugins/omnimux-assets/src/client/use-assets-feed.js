@@ -70,13 +70,17 @@ async function executeMutation(options) {
       const msg = messageOf(result, t)
       setError(msg)
       setFormError(msg)
-      return
+      return false
     }
     setFormError('')
     if (after) after(result)
     await refreshState(true)
+    return true
   } catch (caught) {
-    setError(errText(caught))
+    const msg = errText(caught)
+    setError(msg)
+    setFormError(msg)
+    return false
   } finally {
     setBusy(false)
   }
@@ -302,7 +306,7 @@ function useCreateHandler(options) {
 function useSaveDetailHandler(options) {
   const { detail, run, setDetail } = options
   return useCallback((patch) => {
-    if (!detail) return
+    if (!detail) return Promise.resolve(false)
     return run(() => updateAsset(detail.id, patch), (result) => {
       setDetail(result.body?.asset ?? { ...detail, ...patch })
     })

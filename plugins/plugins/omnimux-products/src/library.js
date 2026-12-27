@@ -18,9 +18,12 @@ const DEFAULT_FS = { accessSync, constants, mkdirSync, readFileSync, renameSync,
 export { emptyBrandStrategy, isDigitalProduct, isPlainStrategy, normalizeBrandStrategy }
 export { ProductsError }
 export const PRODUCT_KINDS = Object.freeze(['physical', 'digital'])
+export const PRODUCT_STATUSES = Object.freeze(['active', 'importing', 'import_failed'])
+export const IMPORT_STALE_MS = 10 * 60 * 1000
 export const CITE_PREFIX = '产品'
 
 const KIND_SET = new Set(PRODUCT_KINDS)
+const STATUS_SET = new Set(PRODUCT_STATUSES)
 const NAME_MAX = 40
 const TEXT_MAX = 4000
 const CATEGORIES_MAX = 5
@@ -353,6 +356,8 @@ export function listViewOf(view) {
     categories: view.categories,
     language: view.language,
     status: view.status,
+    import_error: view.import_error || '',
+    import_started_at: view.import_started_at || null,
     link: view.link,
     cover_media_id: view.cover_media_id,
     cover: view.cover,
@@ -397,14 +402,34 @@ export function createLibraryStore(opts = {}) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.products)) {
       throw new ProductsError('library-corrupt', 'library.json is missing products[]')
     }
+    let healedOnLoad = false
     const products = raw.products
       .filter((row) => row && typeof row === 'object' && typeof row.id === 'string' && typeof row.name === 'string')
-      .map(hydrateProduct)
-    return {
+      .map((row) => {
+        const hydrated = hydrateProduct(row)
+        if (hydrated.status === 'importing') {
+          hydrated.status = 'import_failed'
+          hydrated.import_error = hydrated.import_error || '导入中断，请重试'
+          hydrated.import_started_at = null
+          hydrated.updated_at = new Date().toISOString()
+          healedOnLoad = true
+        }
+        return hydrated
+      })
+    const loaded = {
       schema: 1,
-      revision: Number(raw.revision) || 0,
+      revision: (Number(raw.revision) || 0) + (healedOnLoad ? 1 : 0),
       products,
     }
+    if (healedOnLoad) {
+      atomicWriteFileSync(paths.libraryFile, `${JSON.stringify(loaded, null, 2)}\n`, {
+        fs,
+        mode: 0o600,
+        dirMode: 0o700,
+        fsync: false,
+      })
+    }
+    return loaded
   }
 
   /**
@@ -436,7 +461,9 @@ export function createLibraryStore(opts = {}) {
       promotion: str(row.promotion),
       categories: Array.isArray(row.categories) ? row.categories.filter((tag) => typeof tag === 'string') : [],
       language: str(row.language) || 'auto',
-      status: 'active',
+      status: STATUS_SET.has(row.status) ? row.status : 'active',
+      import_error: str(row.import_error),
+      import_started_at: typeof row.import_started_at === 'string' && row.import_started_at ? row.import_started_at : null,
       link: str(row.link),
       media,
       cover_media_id: typeof row.cover_media_id === 'string' ? row.cover_media_id : null,
@@ -548,7 +575,8 @@ export function createLibraryStore(opts = {}) {
     if (state.products.some((product) => product.handle === handle)) {
       throw new ProductsError('name-conflict', 'a product with this name already exists')
     }
-    if (input?.requireContent) assertAgentContent(input)
+    const status = STATUS_SET.has(input?.status) ? input.status : 'active'
+    if (input?.requireContent && status !== 'importing') assertAgentContent(input)
     const kind = normalizeKind(input?.kind)
     const copy = fieldsFrom(input)
     const media = normalizeMedia(input?.media, fs)
@@ -560,7 +588,11 @@ export function createLibraryStore(opts = {}) {
       handle,
       kind,
       ...copy,
-      status: 'active',
+      status,
+      import_error: status === 'import_failed' ? str(input?.import_error) : '',
+      import_started_at: status === 'importing'
+        ? (typeof input?.import_started_at === 'string' && input.import_started_at ? input.import_started_at : now)
+        : null,
       media,
       cover_media_id: coverHint && media.some((row) => row.id === coverHint) ? coverHint : (media[0]?.id ?? null),
       brand_strategy: normalizeBrandStrategy(input?.brand_strategy),
@@ -622,7 +654,20 @@ export function createLibraryStore(opts = {}) {
     if (hasField(patch, 'brand_strategy')) {
       found.brand_strategy = normalizeBrandStrategy(patch.brand_strategy)
     }
-    found.status = 'active'
+    const nextStatus = hasField(patch, 'status') && STATUS_SET.has(patch.status) ? patch.status : 'active'
+    found.status = nextStatus
+    if (nextStatus === 'active') {
+      found.import_error = ''
+      found.import_started_at = null
+    } else if (nextStatus === 'importing') {
+      found.import_error = ''
+      found.import_started_at = hasField(patch, 'import_started_at') && typeof patch.import_started_at === 'string'
+        ? patch.import_started_at
+        : new Date().toISOString()
+    } else {
+      found.import_error = hasField(patch, 'import_error') ? str(patch.import_error) : (found.import_error || '导入失败')
+      found.import_started_at = null
+    }
     found.updated_at = new Date().toISOString()
     state.revision += 1
     persist()
@@ -662,5 +707,29 @@ export function createLibraryStore(opts = {}) {
     return { absolutePath: file.real_path, mime, size: view.size }
   }
 
-  return { list, get, getView, add, update, remove, revision, resolvePreview }
+  /**
+   * Self-heal any product stuck in `importing` when its id is absent from the
+   * Host's activeImports registry (e.g. crashed job or stale reload).
+   * @param {Set<string>} activeIds
+   */
+  function healOrphanImports(activeIds) {
+    let changed = false
+    const nowIso = new Date().toISOString()
+    for (const product of state.products) {
+      if (product.status !== 'importing') continue
+      if (activeIds instanceof Set && activeIds.has(product.id)) continue
+      product.status = 'import_failed'
+      product.import_error = product.import_error || '导入中断，请重试'
+      product.import_started_at = null
+      product.updated_at = nowIso
+      changed = true
+    }
+    if (changed) {
+      state.revision += 1
+      persist()
+    }
+    return changed
+  }
+
+  return { list, get, getView, add, update, remove, revision, resolvePreview, healOrphanImports }
 }

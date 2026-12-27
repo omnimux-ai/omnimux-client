@@ -1297,3 +1297,64 @@ test('PR #4525 dedup: MEMORY_UPDATE_SOURCE shownKeys suppress duplicate auto-rec
     'epoch bump must allow re-surfacing entry from prior epoch',
   )
 })
+
+test('concurrent POST /memory/tidy deduplicates to a single botShot and exposes tidying state on GET /memory', async t => {
+  let shotCount = 0
+  let releaseShot
+  const shotGate = new Promise(resolve => { releaseShot = resolve })
+  let resolveStarted
+  const shotStarted = new Promise(resolve => { resolveStarted = resolve })
+  const emittedOps = []
+
+  const h = createFakeMemoryRuntime(t, {
+    auxiliaryReply: async () => {
+      shotCount += 1
+      resolveStarted()
+      await shotGate
+      return { text: '{"changes":[]}', finish: { kind: 'stop' } }
+    },
+  })
+  const runtime = await createBotRuntime(h.ctx, {
+    memoryReview: false,
+    memoryTidy: true,
+    memoryTidyStartupMs: 60_000,
+    memoryTidyEveryMs: 60_000,
+    memoryPruneSnapshots: false,
+    memoryTidyEntriesMin: 2,
+  })
+  t.after(() => runtime.close())
+
+  const origEmit = runtime.emitMemoryChanged
+  runtime.emitMemoryChanged = (ev) => {
+    emittedOps.push(ev?.op)
+    return origEmit?.(ev)
+  }
+
+  const bot = await runtime.run({
+    requestId: 'tidy-sf-1',
+    action: 'createBot',
+    name: 'SingleFlightBot',
+    main: true,
+    workspaceId: 'ws-1',
+    model: 'p/m',
+  })
+  await runtime.handleHttpRequest({ method: 'POST', subpath: 'memory/add', body: { botId: bot.botId, text: 'Alpha fact' } })
+  await runtime.handleHttpRequest({ method: 'POST', subpath: 'memory/add', body: { botId: bot.botId, text: 'Beta fact' } })
+
+  const p1 = runtime.handleHttpRequest({ method: 'POST', subpath: 'memory/tidy', body: { botId: bot.botId, scope: 'own' } })
+  await shotStarted
+  const p2 = runtime.handleHttpRequest({ method: 'POST', subpath: 'memory/tidy', body: { botId: bot.botId, scope: 'own' } })
+
+  const midView = await runtime.handleHttpRequest({ method: 'GET', subpath: 'memory', query: { botId: bot.botId } })
+  assert.equal(midView.tidying, true)
+  assert.equal(shotCount, 1)
+
+  releaseShot()
+  const [r1, r2] = await Promise.all([p1, p2])
+  assert.equal(shotCount, 1, 'concurrent tidyNow calls must share one in-flight botShot')
+  assert.equal(r1.tidying, false)
+  assert.equal(r2.tidying, false)
+
+  const afterView = await runtime.handleHttpRequest({ method: 'GET', subpath: 'memory', query: { botId: bot.botId } })
+  assert.equal(afterView.tidying, false)
+})

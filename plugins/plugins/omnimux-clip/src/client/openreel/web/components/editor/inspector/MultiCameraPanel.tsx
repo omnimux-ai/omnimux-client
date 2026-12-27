@@ -37,6 +37,8 @@ import { useProjectStore } from "../../../stores/project-store";
 import { useUIStore } from "../../../stores/ui-store";
 import { useTimelineStore } from "../../../stores/timeline-store";
 import { useEngineStore } from "../../../stores/engine-store";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import { toast } from "../../../stores/notification-store";
 import { loadAudioBuffer } from "../../../utils/load-audio-buffer";
 import {
@@ -936,51 +938,69 @@ const MultiCameraSession: React.FC = () => {
       workingEngine.loadGroups(owner.project.multicamGroups ?? []);
       const group = workingEngine.getGroup(groupId);
       if (!group || busyRef.current) return;
+      const guard = createProjectTaskGuard();
       busyRef.current = true;
       setProcessingGroupId(groupId);
       const { ensureCurrent } = owner;
-      const progress = (message: string) => {
-        if (owner.isCurrent()) setStatus(groupId, message);
-      };
       try {
-        const { buffers, sources } = await decodeGroupAudio(group, owner);
-        ensureCurrent();
-        updateGroupSourceLayout(groupId, sources, workingEngine);
-        progress("Synchronizing camera audio…");
-        const { results } = await analyzeMulticamSyncInWorker(
-          buffers,
-          group.angles[0]?.id ?? "",
+        const confidence = await backgroundTasks.track(
+          {
+            id: `multicam-sync:${guard.projectId}:${groupId}`,
+            kind: "analysis",
+            source: "multicam",
+            title: t("Sync Audio"),
+            detail: group.name,
+          },
+          async (ctx) => {
+            const progress = (message: string) => {
+              if (owner.isCurrent() && !ctx.signal.aborted) {
+                setStatus(groupId, message);
+                ctx.progress(null, message);
+              }
+            };
+            const { buffers, sources } = await decodeGroupAudio(group, owner);
+            ensureCurrent();
+            if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+            updateGroupSourceLayout(groupId, sources, workingEngine);
+            progress("Synchronizing camera audio…");
+            const { results } = await analyzeMulticamSyncInWorker(
+              buffers,
+              group.angles[0]?.id ?? "",
+            );
+            ensureCurrent();
+            if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+            const liveGroup = workingEngine.getGroup(groupId);
+            if (!liveGroup) throw new Error("Camera group is no longer available.");
+            updateAlignedSourceOffsets(liveGroup, sources, results);
+            const alignedSources = sources.map((source) => ({
+              ...source,
+              angle:
+                liveGroup.angles.find((angle) => angle.id === source.angle.id) ??
+                source.angle,
+            }));
+            liveGroup.duration = getMulticamAnalysisDuration(
+              alignedSources,
+              buffers,
+            );
+            ensureCurrent();
+            await persistGroups(workingEngine);
+            const confidences = [...results.values()].map(
+              (result) => result.confidence,
+            );
+            return confidences.length
+              ? confidences.reduce((sum, value) => sum + value, 0) /
+                confidences.length
+              : 0;
+          },
         );
-        ensureCurrent();
-        const liveGroup = workingEngine.getGroup(groupId);
-        if (!liveGroup) throw new Error("Camera group is no longer available.");
-        updateAlignedSourceOffsets(liveGroup, sources, results);
-        const alignedSources = sources.map((source) => ({
-          ...source,
-          angle:
-            liveGroup.angles.find((angle) => angle.id === source.angle.id) ??
-            source.angle,
-        }));
-        liveGroup.duration = getMulticamAnalysisDuration(
-          alignedSources,
-          buffers,
-        );
-        ensureCurrent();
-        await persistGroups(workingEngine);
         if (!owner.sameSession()) return;
-        const confidences = [...results.values()].map(
-          (result) => result.confidence,
-        );
-        const confidence = confidences.length
-          ? confidences.reduce((sum, value) => sum + value, 0) /
-            confidences.length
-          : 0;
         setStatus(
           groupId,
           `Audio synchronized · ${Math.round(confidence * 100)}% confidence`,
         );
         toast.success(clipNow()("Camera audio synchronized"), group.name);
       } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
         if (!owner.sameSession()) return;
         multiCamEngine.loadGroups(
           useProjectStore.getState().project.multicamGroups ?? [],
@@ -990,6 +1010,7 @@ const MultiCameraSession: React.FC = () => {
         setStatus(groupId, message);
         toast.error(clipNow()("Audio sync failed"), message);
       } finally {
+        guard.dispose();
         busyRef.current = false;
         if (owner.sameSession()) setProcessingGroupId(null);
       }
@@ -1000,6 +1021,7 @@ const MultiCameraSession: React.FC = () => {
       multiCamEngine,
       persistGroups,
       setStatus,
+      t,
       updateGroupSourceLayout,
     ],
   );

@@ -9,6 +9,7 @@ export type NewAsset = DirectorNewAsset;
 export type CanvasNodeData = import('./contract').DirectorImageNode;
 export interface ReferenceImage { id: string; name: string; type: string; dataUrl: string; url?: string; storageKey?: string; width?: number; height?: number; bytes?: number }
 let active: { props: DirectorSceneProps; portal: HTMLElement; controller: AbortController; sessionController: AbortController } | null = null;
+let lastAssets: DirectorAsset[] | null = null;
 let commandController: AbortController | null = null;
 /** Internal cancellation wiring only; no renderer handles cross the DOM contract. */
 export function setDirectorCommandController(controller: AbortController | null): void {
@@ -21,11 +22,12 @@ export function directorSceneFingerprint(value: unknown): string {
 }
 const assetListeners = new Set<() => void>();
 export function bindDirectorServices(props: DirectorSceneProps, portal: HTMLElement, controller: AbortController): void {
-  const changed = active?.props.assets !== props.assets;
+  const changed = lastAssets !== props.assets;
+  lastAssets = props.assets;
   active = { props, portal, sessionController: controller, controller: commandController ?? controller };
   if (changed) for (const listener of assetListeners) listener();
 }
-export function clearDirectorServices(): void { active = null; commandController = null; }
+export function clearDirectorServices(): void { active = null; lastAssets = null; commandController = null; }
 export function directorServices() { if (!active || active.sessionController.signal.aborted) throw new DOMException('导演台会话已结束', 'AbortError'); return active; }
 export function captureUserScope(): DirectorIdentity { return { ...directorServices().props.identity }; }
 export function userScopeMatches(expected: DirectorIdentity): boolean {

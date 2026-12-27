@@ -9,6 +9,7 @@ import { DeviceScreenModal } from './DeviceScreenModal.jsx'
 import { PublishHubTab } from './PublishHubTab.jsx'
 import { RiskGuardTab } from './RiskGuardTab.jsx'
 import { RuntimeEnvTab } from './RuntimeEnvTab.jsx'
+import { api } from './api.js'
 import { injectSocialStyles } from './styles.js'
 import { useSocialData } from './use-social.js'
 
@@ -193,6 +194,30 @@ export function SocialStage({ t, visible = true }) {
               tasks={progressTasks}
               transport={progressTransport}
               onClearCompleted={clearCompletedProgressTasks}
+              onCancelTask={async (task) => {
+                try {
+                  if (task.kind === 'publish' && task.recordId) {
+                    await api.cancelPublishTask(task.recordId, task.taskId ? { taskId: task.taskId } : {})
+                  } else if (task.kind === 'analytics') {
+                    await api.cancelAnalyticsSync(task.taskId || task.id)
+                  } else if (task.kind === 'device_batch') {
+                    await api.cancelDeviceBatch(task.id)
+                  }
+                  await reloadAll({ silent: true })
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : t('errorOperation'), true)
+                }
+              }}
+              onRetryTask={async (task) => {
+                try {
+                  if (task.kind === 'publish' && task.recordId) {
+                    await api.retryPublishTask(task.recordId, task.taskId ? { taskId: task.taskId } : {})
+                    await reloadAll({ silent: true })
+                  }
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : t('errorOperation'), true)
+                }
+              }}
               visible={visible}
               t={t}
             />
@@ -397,6 +422,7 @@ export function SocialStage({ t, visible = true }) {
             <AutoOpsTab
               accounts={accounts}
               devices={devices}
+              progressTasks={progressTasks}
               onOpenDeviceScreen={setDeviceScreenState}
               onOpenAccounts={() => setActiveTab('accounts')}
               t={t}
@@ -408,6 +434,7 @@ export function SocialStage({ t, visible = true }) {
           {activeTab === 'analytics' && (
             <AnalyticsTab
               accounts={accounts}
+              progressTasks={progressTasks}
               t={t}
               notify={notify}
               reloadAll={reloadAll}

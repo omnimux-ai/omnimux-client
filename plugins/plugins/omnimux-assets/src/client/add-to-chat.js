@@ -352,27 +352,47 @@ function sendPayloadToConversation(payload, io = {}) {
   return { ok: true, payload, addResult }
 }
 
-/** Authorize a public variant before attaching it to the conversation that initiated the share. */
+/** Authorize and locally materialize a public variant before attaching it to the conversation that initiated the share. */
 export async function addCloudAssetToConversation(item, variant, io = {}) {
   const win = io.window || (typeof window !== 'undefined' ? window : undefined)
   if (!win) return { ok: false, error: 'no-window' }
+  if (item?.preview?.purpose === 'official-voice-preview'
+    || item?.sourceAsset?.preview?.purpose === 'official-voice-preview') {
+    return { ok: false, error: 'voice-preview-only' }
+  }
   const activeSession = () => win.__omnimuxWorkbench?.getSnapshot?.()?.sessionId
     || win.__omnimuxAttachments?.getActiveSessionId?.()
     || ''
   const payload = item.cloud ? buildMediaPayload(item) : buildAssetPayload(item)
   if (!payload) return { ok: false, error: 'invalid-payload' }
-  const query = new URLSearchParams({ id: payload.metadata.asset_id })
-  if (item.revision) query.set('revision', item.revision)
-  if (variant) query.set('variant', variant)
+  const body = { id: payload.metadata.asset_id }
+  if (item.revision) body.revision = item.revision
+  if (variant) body.variant = variant
   try {
     const sessionId = activeSession()
-    const response = await (io.fetch ?? fetch)(`/omnimux/assets/cloud/share?${query}`, { cache: 'no-store' })
-    if (!response.ok) return { ok: false, error: 'catalog-share-denied' }
+    const response = await (io.fetch ?? fetch)('/omnimux/assets/cloud/share-local', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) {
+      const errBody = await response.json().catch(() => ({}))
+      return { ok: false, error: errBody?.error || 'catalog-share-denied' }
+    }
     const media = await response.json()
     if (!media?.url) return { ok: false, error: 'catalog-media-unavailable' }
     if (sessionId !== activeSession()) return { ok: false, error: 'conversation-changed' }
     payload.metadata.media_url = media.url
-    if (payload.kind === 'image') payload.previewUrl = media.url
+    payload.previewUrl = media.url
+    payload.metadata.files = [{
+      id: media.key || payload.metadata.asset_id,
+      real_path: media.real_path || '',
+      original_name: media.original_name || payload.title,
+      mime: media.mime || '',
+      size: Number(media.size) || 0,
+      sha256: media.sha256 || '',
+    }]
     return sendPayloadToConversation(payload, { ...io, window: win, sessionId })
   } catch {
     return { ok: false, error: 'catalog-share-failed' }

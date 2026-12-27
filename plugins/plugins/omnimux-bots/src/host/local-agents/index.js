@@ -4,13 +4,14 @@
  * `omnimux_bot_approve_cli_action`, lazy probing, and HTTP/route registration.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, realpathSync } from 'node:fs'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { constants as fsConstants, realpathSync } from 'node:fs'
+import { lstat, open, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { defineTool, projectToolSchema } from '@deepseek-ai/dsh-tools'
 import { registerBotTool } from '../tool-admission.js'
 import { splitRef } from '../context-runtime.js'
+import { isGuardedDataDir } from '../folders.js'
 import { BotError } from '../state.js'
 import { createLocalAgentAdapter } from './adapter.js'
 import { AcpEngine } from './acp.js'
@@ -32,6 +33,26 @@ import {
 const PROBE_CONCURRENCY = 4
 const MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000
 const MAX_CACHED_MODELS = 200
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+function isSafeRasterImage(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 3) return false
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(PNG_MAGIC)) return true
+  if (
+    bytes.length >= 12
+    && bytes.subarray(0, 4).toString('ascii') === 'RIFF'
+    && bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return true
+  }
+  if (bytes.length >= 6) {
+    const gifHeader = bytes.subarray(0, 6).toString('ascii')
+    if (gifHeader === 'GIF87a' || gifHeader === 'GIF89a') return true
+  }
+  return false
+}
 
 async function executableFingerprint(filePath) {
   if (typeof filePath !== 'string' || filePath === '') return null
@@ -254,10 +275,66 @@ export function installLocalAgents(rt, opts = {}) {
     if (typeof svc?.read === 'function') {
       return svc.read(attachment.attachmentId)
     }
-    if (typeof attachment.path === 'string' && existsSync(attachment.path)) {
-      return readFile(attachment.path)
+    if (typeof attachment.path !== 'string' || !attachment.path.trim()) return undefined
+    const rawPath = attachment.path.trim()
+    if (!isAbsolute(rawPath)) {
+      throw new BotError('invalid', 'Attachment path must be absolute.')
     }
-    return undefined
+    let st
+    try {
+      st = await lstat(rawPath)
+    } catch (err) {
+      if (err?.code === 'ENOENT') return undefined
+      throw err
+    }
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new BotError('forbidden', 'Attachment path must be a regular non-symlink file.')
+    }
+    const realPath = await realpath(rawPath)
+    const dataRoots = [rt.home, env?.DSH_HOME].filter(Boolean)
+    if (await isGuardedDataDir(realPath, { dataRoots, teamDir: rt.teamDir })) {
+      throw new BotError('forbidden', 'Attachment path resides inside a guarded data directory.')
+    }
+    if (st.size <= 0) {
+      throw new BotError('limit', 'Attachment file is empty.')
+    }
+    if (st.size > MAX_ATTACHMENT_BYTES) {
+      throw new BotError('limit', `Attachment exceeds ${MAX_ATTACHMENT_BYTES} bytes limit.`)
+    }
+    const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)
+    const handle = await open(realPath, openFlags)
+    let bytes
+    try {
+      const fst = await handle.stat()
+      if (!fst.isFile()) {
+        throw new BotError('forbidden', 'Attachment path must be a regular non-symlink file.')
+      }
+      if (fst.size <= 0) {
+        throw new BotError('limit', 'Attachment file is empty.')
+      }
+      if (fst.size > MAX_ATTACHMENT_BYTES) {
+        throw new BotError('limit', `Attachment exceeds ${MAX_ATTACHMENT_BYTES} bytes limit.`)
+      }
+      const chunks = []
+      let total = 0
+      const buf = Buffer.allocUnsafe(Math.min(64 * 1024, fst.size + 1))
+      while (true) {
+        const { bytesRead } = await handle.read(buf, 0, buf.length, null)
+        if (bytesRead === 0) break
+        total += bytesRead
+        if (total > MAX_ATTACHMENT_BYTES) {
+          throw new BotError('limit', `Attachment exceeds ${MAX_ATTACHMENT_BYTES} bytes limit.`)
+        }
+        chunks.push(Buffer.from(buf.subarray(0, bytesRead)))
+      }
+      bytes = Buffer.concat(chunks)
+    } finally {
+      await handle.close()
+    }
+    if (!isSafeRasterImage(bytes)) {
+      throw new BotError('invalid', 'Attachment is not a supported raster image (PNG, JPEG, WebP, or GIF).')
+    }
+    return bytes
   }
 
   const adapter = createLocalAgentAdapter({
@@ -934,6 +1011,7 @@ export function installLocalAgents(rt, opts = {}) {
       }
     },
     localAgentAsk,
+    readAttachmentBytes,
     localAgentCompact: (sessionId, signal) => adapter.compact(sessionId, signal),
     localAgentNote: (sessionId, prompt, signal) => adapter.note(sessionId, prompt, signal),
     hasWarmLocalAgentSession: sessionId => adapter.hasWarmSession(sessionId),

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { CaptionTranslationProgress } from "@openreel/core";
 import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@openreel/ui";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
+import { createProjectTaskGuard } from "../../services/project-task-guard";
 import { toast } from "../../stores/notification-store";
 import { detectTranslator, languageName, makeTranslator, type TranslatorAvailability } from "../../services/caption-translator";
 import { translateCaptionTrackCommand } from "../../services/transcript-commands";
@@ -33,7 +35,16 @@ export function CaptionTranslateSection({ trackId, trackLanguage, cueCount, onTr
   const [progress, setProgress] = useState<CaptionTranslationProgress | null>(null);
   const [download, setDownload] = useState<number | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
   const running = progress !== null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      controller.current?.abort();
+    };
+  }, []);
 
   useEffect(() => setSource(trackLanguage ?? ""), [trackLanguage, trackId]);
 
@@ -52,19 +63,42 @@ export function CaptionTranslateSection({ trackId, trackLanguage, cueCount, onTr
 
   const start = async () => {
     if (!availability || availability.engine === null) return;
+    const guard = createProjectTaskGuard();
     const abort = new AbortController();
     controller.current = abort;
     setProgress({ done: 0, total: cueCount });
     setDownload(null);
     try {
-      const translator = makeTranslator(setDownload);
-      const outcome = await translateCaptionTrackCommand({
-        sourceTrackId: trackId,
-        targetLanguage: target,
-        translator: { translate: (texts, o) => translator.translate(texts, { ...o, sourceLanguage: o.sourceLanguage ?? (source.trim() || undefined) }) },
-        signal: abort.signal,
-        onProgress: setProgress,
-      });
+      const outcome = await backgroundTasks.track(
+        {
+          id: `caption-translate:${guard.projectId}:${trackId}:${target}`,
+          kind: "transcription",
+          source: "captions",
+          title: t("Caption translation"),
+        },
+        async (ctx) => {
+          const combined = AbortSignal.any([abort.signal, guard.signal, ctx.signal]);
+          const translator = makeTranslator((fraction) => {
+            if (mountedRef.current && guard.isSameProject() && !combined.aborted) {
+              setDownload(fraction);
+              ctx.progress(fraction, "Downloading language pack");
+            }
+          });
+          return translateCaptionTrackCommand({
+            sourceTrackId: trackId,
+            targetLanguage: target,
+            translator: { translate: (texts, o) => translator.translate(texts, { ...o, sourceLanguage: o.sourceLanguage ?? (source.trim() || undefined) }) },
+            signal: combined,
+            onProgress: (p) => {
+              if (mountedRef.current && guard.isSameProject() && !combined.aborted) {
+                setProgress(p);
+                ctx.progress(p.total > 0 ? p.done / p.total : null);
+              }
+            },
+          });
+        },
+      );
+      if (!mountedRef.current || !guard.isSameProject()) return;
       if (outcome.success && outcome.trackId) {
         toast.success(clipNow()("Translated {0} captions to {1}", [outcome.added, languageName(target, localeTag(getHostLocaleSnapshot()))]), clipNow()("The translation is kept out of the picture so languages do not overlap. Use Show this track in the picture to display it. Undo removes the new track."));
         onTranslated(outcome.trackId);
@@ -74,11 +108,17 @@ export function CaptionTranslateSection({ trackId, trackLanguage, cueCount, onTr
         toast.error(clipNow()("Translation failed"), clipNow()(outcome.message));
       }
     } catch (error) {
-      toast.error(clipNow()("Translation failed"), error instanceof Error ? clipNow()(error.message) : undefined);
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (mountedRef.current && guard.isSameProject()) {
+        toast.error(clipNow()("Translation failed"), error instanceof Error ? clipNow()(error.message) : undefined);
+      }
     } finally {
+      guard.dispose();
       controller.current = null;
-      setProgress(null);
-      setDownload(null);
+      if (mountedRef.current) {
+        setProgress(null);
+        setDownload(null);
+      }
     }
   };
 

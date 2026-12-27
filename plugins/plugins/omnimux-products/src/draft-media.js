@@ -11,7 +11,7 @@
  *
  * Spec: `specs/product-secondary-page.spec.md` §2.3（AC-301 / AC-403）。
  */
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { previewMimeOf } from './library.js'
 
@@ -87,9 +87,18 @@ export function createDraftMediaRegistry(opts = {}) {
     if (!row) return null
 
     const base = resolve(mediaDir)
+    const canonicalBase = (() => {
+      try { return realpathSync(base) } catch { return base }
+    })()
     const target = resolve(row.realPath)
-    if (target !== base && !target.startsWith(base + sep)) return null
+    if (
+      target !== base && !target.startsWith(base + sep)
+      && target !== canonicalBase && !target.startsWith(canonicalBase + sep)
+    ) return null
     if (!existsSync(target)) return null
+    let canonicalTarget
+    try { canonicalTarget = realpathSync(target) } catch { return null }
+    if (canonicalTarget !== canonicalBase && !canonicalTarget.startsWith(canonicalBase + sep)) return null
     const mime = previewMimeOf(target)
     if (!mime) return null
 

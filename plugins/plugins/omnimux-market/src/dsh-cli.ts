@@ -38,6 +38,7 @@ export interface RunCommandOptions {
 export interface InstallProgress {
   active: boolean
   target: string
+  lastCompletedTarget: string
   startedAt: number
   lastLine: string
   phase: ProgressPhase
@@ -53,6 +54,7 @@ export interface InstallProgress {
 export const progress: InstallProgress = {
   active: false,
   target: '',
+  lastCompletedTarget: '',
   startedAt: 0,
   lastLine: '',
   phase: null,
@@ -63,6 +65,14 @@ export const progress: InstallProgress = {
   size: null,
   ndjson: false,
   error: null,
+}
+
+let activeInstallController: AbortController | null = null
+
+export function cancelPluginInstall(): boolean {
+  if (!activeInstallController) return false
+  activeInstallController.abort()
+  return true
 }
 
 export const BOOT_ID = `${String(process.pid)}-${String(Date.now())}`
@@ -140,6 +150,7 @@ export function preparePluginArgs(profileDirectory: string, pluginArgs: readonly
 export function publicInstallStatus(): {
   active: boolean
   target: string
+  lastCompletedTarget: string
   seconds: number
   lastLine: string
   phase: ProgressPhase
@@ -155,6 +166,7 @@ export function publicInstallStatus(): {
   return {
     active: progress.active,
     target: progress.target,
+    lastCompletedTarget: progress.lastCompletedTarget,
     seconds: progress.active ? Math.round((Date.now() - progress.startedAt) / 1000) : 0,
     lastLine: progress.lastLine,
     phase: progress.phase,
@@ -225,10 +237,13 @@ export async function runDshPlugin(
   const tracker = beginProgress(target)
   const feed = makeProgressFeeder(tracker)
   const run = deps.runCommand ?? runCommand
+  const controller = new AbortController()
+  activeInstallController = controller
   try {
-    return await run(argv.file, [...argv.args, 'plugin', '--profile', profile, ...prepared], {
+    const out = await run(argv.file, [...argv.args, 'plugin', '--profile', profile, ...prepared], {
       cwd: argv.cwd,
       timeoutMs: INSTALL_TIMEOUT_MS,
+      signal: controller.signal,
       env: { CI: 'true' },
       viaShell: argv.viaShell,
       detached: process.platform !== 'win32',
@@ -237,7 +252,21 @@ export async function runDshPlugin(
         syncProgress(tracker)
       },
     })
+    if (pluginArgs[0] === 'add') {
+      progress.lastCompletedTarget = target
+    }
+    return out
+  } catch (err) {
+    if (controller.signal.aborted) {
+      progress.error = '命令已取消'
+    } else if (progress.error === null) {
+      progress.error = err instanceof Error ? err.message : String(err)
+    }
+    throw err
   } finally {
+    if (activeInstallController === controller) {
+      activeInstallController = null
+    }
     progress.active = false
   }
 }
@@ -382,6 +411,7 @@ function killChild(child: ChildProcess, detached: boolean = false): void {
 function beginProgress(target: string): ReturnType<typeof createProgressTracker> {
   progress.active = true
   progress.target = target
+  progress.lastCompletedTarget = ''
   progress.startedAt = Date.now()
   progress.lastLine = ''
   progress.phase = null

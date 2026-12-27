@@ -8,6 +8,8 @@ import { ImageCropOverlay } from './ImageCropOverlay';
 import { ImageLightboxModal } from './ImageLightboxModal';
 import { MultiAnglePanel } from './MultiAnglePanel';
 import { RelightPanel } from './RelightPanel';
+import { EmotionAdjustOverlay } from './EmotionAdjustOverlay';
+import { ImageMaskEditorOverlay, type MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
 
 export interface ImageToolsOverlayHostProps {
   mode: ImageToolMode;
@@ -19,6 +21,9 @@ export interface ImageToolsOverlayHostProps {
   onSaveAnnotate?: (items: AnnotationItem[]) => void;
   onSubmitMultiAngle?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
   onSubmitRelight?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
+  onSubmitEmotion?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
+  onSubmitMask?: (payload: MaskEditorSubmitPayload) => void;
+  onMaskError?: (message: string) => void;
   onClose: () => void;
 }
 
@@ -32,6 +37,9 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   onSaveAnnotate,
   onSubmitMultiAngle,
   onSubmitRelight,
+  onSubmitEmotion,
+  onSubmitMask,
+  onMaskError,
   onClose,
 }) => {
   if (mode === 'customize') {
@@ -92,6 +100,28 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         open
         imageUrl={previewUrl}
         onSubmit={onSubmitRelight}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'emotion' && onSubmitEmotion) {
+    return (
+      <EmotionAdjustOverlay
+        open
+        imageUrl={previewUrl}
+        onSubmit={onSubmitEmotion}
+        onClose={onClose}
+      />
+    );
+  }
+  if ((mode === 'erase' || mode === 'inpaint') && onSubmitMask && onMaskError) {
+    return (
+      <ImageMaskEditorOverlay
+        open
+        variant={mode}
+        imageUrl={previewUrl}
+        onSubmit={onSubmitMask}
+        onError={onMaskError}
         onClose={onClose}
       />
     );
