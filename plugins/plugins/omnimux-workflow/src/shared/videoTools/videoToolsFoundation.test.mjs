@@ -95,6 +95,7 @@ test('lineageOrigins covers all local video-derived node origins', () => {
   assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_frame_capture', materialType: 'image' }, 'image'), true);
   assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_frame_capture', materialType: 'image' }, 'video'), false);
   assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_depth', materialType: 'video' }, 'video'), false);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_trim', materialType: 'video' }, 'video'), true);
   assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_trim', materialType: 'image' }, 'image'), false);
   assert.equal(isVideoDerivedLineageTarget('table', { origin: 'video_trim', materialType: 'video' }, 'video'), false);
 });

@@ -15,6 +15,7 @@ import {
   Focus,
   Music,
   Scan,
+  Scissors,
   SlidersHorizontal,
 } from 'lucide-react';
 import type { FloatingPillAction, FloatingPillMenuItem } from '../components/FloatingTopPill';
@@ -37,6 +38,7 @@ export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: numbe
   Clapperboard,
   Music,
   Scan,
+  Scissors,
   Focus,
   SlidersHorizontal,
 };
@@ -54,6 +56,7 @@ export interface UseVideoNodeToolsInput {
   onExtractAudio: () => void;
   onDepthVideo: () => void;
   onCaptureFrame: (mode: VideoFrameCaptureMode) => void;
+  onClipTrim?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -91,6 +94,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onExtractAudio,
     onDepthVideo,
     onCaptureFrame,
+    onClipTrim,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -115,12 +119,16 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'capture-frame':
           onCaptureFrame('current');
           break;
+        case 'clip-trim':
+          onClipTrim?.();
+          break;
         default:
           break;
       }
     },
     [
       onCaptureFrame,
+      onClipTrim,
       onDeconstructVideo,
       onDepthVideo,
       onExtractAudio,
