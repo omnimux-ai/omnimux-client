@@ -41,7 +41,6 @@ import { createNativePermissions } from './electron-permissions.ts'
 import { syncLinuxDesktopEntry, syncWindowsShortcuts, windowsShortcutDirectories } from './installed-app-icon.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
 import { desktopLanAddresses } from './lan-addresses.ts'
-import { createLanHttpsCertificate, lanHttpsCertificateDiagnostic } from './lan-https-certificate.ts'
 import { createCommandDispatcher } from './main/commands.ts'
 import { createDataDirectoryFlows } from './main/data-directory-flows.ts'
 import { createMainDialogs } from './main/dialogs.ts'
@@ -244,6 +243,7 @@ if (ownsInstance) {
 // Finder and Dock launches carry no login-shell exports. Reading them takes one login shell's startup
 // and no Electron API, so it overlaps Electron's own startup; the Host still waits for the result.
 const shellEnvironment = ownsInstance ? readShellEnvironment() : undefined
+const systemProxyConfiguration = ownsInstance ? readSystemProxyConfiguration(process.platform) : undefined
 
 const dialogs = createMainDialogs({
   getLanguage: () => windowsLanguage,
@@ -322,6 +322,7 @@ const runtime = new NextDesktopRuntime({
   rendererEvidence: () => rendererEvidence.last(),
   ...(safeModeRequested ? { stateHome: electronData } : {}),
   certificate: async addresses => {
+    const { createLanHttpsCertificate, lanHttpsCertificateDiagnostic } = await import('./lan-https-certificate.ts')
     try {
       return await createLanHttpsCertificate(electronData, addresses, {
         available: () => safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
@@ -713,7 +714,7 @@ function execDshCommand(args: readonly string[]): never {
 
 function prepareHostEnvironment(): Promise<void> {
   return hostEnvironmentReady ??= (async () => {
-    const configuration = readSystemProxyConfiguration(process.platform)
+    const configuration = systemProxyConfiguration ?? readSystemProxyConfiguration(process.platform)
     const [resolvedShell, proxy, proxyConfiguration] = await Promise.all([
       shellEnvironment ?? readShellEnvironment(),
       timed(probeSystemProxy(session.defaultSession, undefined, configuration)),
@@ -862,7 +863,9 @@ async function main(): Promise<void> {
     if (!runtime.safeMode) {
       void updateCoordinator.observeLaunchArguments(process.argv)?.catch(error => runtime.diagnostics.append(String(error), 'warn'))
     }
-    updateCoordinator.start()
+    setImmediate(() => {
+      if (!shutdown.isQuitting()) updateCoordinator.start()
+    })
   }
   Menu.setApplicationMenu(process.platform === 'win32' ? null : Menu.buildFromTemplate(
     roleApplicationMenuTemplate(native.items(), windowsLanguage),

@@ -267,17 +267,21 @@ export async function main(): Promise<void> {
   hostLog({ source: 'host', event: 'process.ready' })
   await send({ type: 'ready', url: hostLaunchUrl(ctx, `http://127.0.0.1:${ctx.webServer.port}`),
     injections: webIndexInjections(ctx) })
-  auditHostPlugins(ctx)
-  // Whatever the logging setting: which enabled plugins failed, never loaded or still wait, now and after each change.
-  const plugins = new PluginSummary(hostLog)
-  plugins.observe(ctx)
-  void plugins.summarize(ctx, 'ready')
-  const account = ctx.get('deepseekAccount') as PlatformLoginAccount | undefined
-  if (account !== undefined && !stopping) {
-    // A broken watcher only loses the automatic browser hand-off; the dialog still offers the link.
-    void watchPlatformLogin(account, (request) => { void send({ type: 'platform-login', ...request }).catch(() => {}) }, accountWatch.signal)
-      .catch((error: unknown) => { if (!accountWatch.signal.aborted) console.error('[dsh-desktop-next] platform login watcher stopped', error) })
-  }
+  const postReadyTimer = setImmediate(() => {
+    if (stopping || accountWatch.signal.aborted) return
+    auditHostPlugins(ctx)
+    // Whatever the logging setting: which enabled plugins failed, never loaded or still wait, now and after each change.
+    const plugins = new PluginSummary(hostLog)
+    plugins.observe(ctx)
+    void plugins.summarize(ctx, 'ready')
+    const account = ctx.get('deepseekAccount') as PlatformLoginAccount | undefined
+    if (account !== undefined && !stopping) {
+      // A broken watcher only loses the automatic browser hand-off; the dialog still offers the link.
+      void watchPlatformLogin(account, (request) => { void send({ type: 'platform-login', ...request }).catch(() => {}) }, accountWatch.signal)
+        .catch((error: unknown) => { if (!accountWatch.signal.aborted) console.error('[dsh-desktop-next] platform login watcher stopped', error) })
+    }
+  })
+  postReadyTimer.unref?.()
 }
 
 function fatal(error: unknown): void {

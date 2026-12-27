@@ -75,9 +75,9 @@ export async function serveWebDocument(request: Request, root: string, waitForHo
   }
   const content = waitForHost && (pathname === '/' || pathname === '/index.html')
     ? body.toString().replace('<head>', '<head>' + LOADING_STYLE + APP_BOOT_SCRIPT) : new Uint8Array(body)
-  return new Response(request.method === 'HEAD' ? null : content, {
-    headers: { 'content-type': MIME[extname(target)] ?? 'application/octet-stream' },
-  })
+  const headers: Record<string, string> = { 'content-type': MIME[extname(target)] ?? 'application/octet-stream' }
+  if (pathname.startsWith('/assets/')) headers['cache-control'] = 'public, max-age=31536000, immutable'
+  return new Response(request.method === 'HEAD' ? null : content, { headers })
 }
 
 /**
@@ -111,9 +111,8 @@ const PLUGIN_BUNDLE_PATH = /^\/plugins\//u
 
 /**
  * Forward local application requests to its authenticated Host, preserving streaming and cancellation.
- * Plugin bundle responses lose their `cache-control` for `no-store`: the Host marks them immutable
- * under a revision that changes every launch, so Chromium's disk cache would only accumulate bundles
- * no later launch can reuse.
+ * Revisioned plugin bundle requests (`rev=` query param) keep their immutable `cache-control` header
+ * so Chromium can retain V8 bytecode cache entries; unrevisioned `/plugins/` responses fall back to `no-store`.
  * @param request - Request from the application origin.
  * @param host - Owned Host URL.
  * @param cookie - Host-issued authentication cookie.
@@ -164,6 +163,8 @@ export async function forwardWebRequest(request: Request, host: string, cookie: 
   const response = await fetch(target, init)
   const outgoing = new Headers(response.headers)
   for (const name of WITHHELD_RESPONSE_HEADERS) outgoing.delete(name)
-  if (PLUGIN_BUNDLE_PATH.test(source.pathname)) outgoing.set('cache-control', 'no-store')
+  if (PLUGIN_BUNDLE_PATH.test(source.pathname) && !source.searchParams.has('rev')) {
+    outgoing.set('cache-control', 'no-store')
+  }
   return new Response(response.body, { status: response.status, headers: outgoing })
 }

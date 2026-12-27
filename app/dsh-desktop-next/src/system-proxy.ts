@@ -83,8 +83,9 @@ export async function probeSystemProxy(
       // reported once per attempt.
       rejected.length = 0
       const answers = new Map<string, string>()
-      for (const url of PROBE_URLS) {
-        const result = parsePacProxyResult(await resolver.resolveProxy(url))
+      const resolved = await Promise.all(PROBE_URLS.map(async url => [url, await resolver.resolveProxy(url)] as const))
+      for (const [url, raw] of resolved) {
+        const result = parsePacProxyResult(raw)
         if (result.kind === 'proxy') answers.set(url, result.url)
         else if (result.kind === 'unsupported') rejected.push(socksProxyDiagnostic(url, result.detail))
       }

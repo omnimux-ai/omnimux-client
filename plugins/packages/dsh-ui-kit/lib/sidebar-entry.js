@@ -135,18 +135,46 @@ function paintLabel(entry, labelText, titleAttr = true) {
 function registerWhenCoordinatorReady(row) {
 	let unregister = () => {};
 	let disposed = false;
-	const attempt = () => {
-		if (disposed) return;
-		const api = (typeof window !== "undefined" ? window : void 0)?.__omnimuxSidebar;
-		if (!api || typeof api.register !== "function") return;
-		unregister = api.register(row);
-		clearInterval(timer);
+	let registered = false;
+	let timer;
+	let delayMs = 100;
+	const startedAt = Date.now();
+	const maxWaitMs = 2e4;
+	const onReady = () => {
+		attempt();
 	};
-	const timer = setInterval(attempt, 500);
+	const schedule = () => {
+		if (disposed || registered || timer !== void 0) return;
+		if (Date.now() - startedAt >= maxWaitMs) return;
+		timer = setTimeout(() => {
+			timer = void 0;
+			attempt();
+		}, delayMs);
+		delayMs = Math.min(delayMs * 2, 1e3);
+	};
+	const cleanupWait = () => {
+		if (timer !== void 0) {
+			clearTimeout(timer);
+			timer = void 0;
+		}
+		if (typeof window !== "undefined" && typeof window.removeEventListener === "function") window.removeEventListener("omnimux:sidebar-ready", onReady);
+	};
+	const attempt = () => {
+		if (disposed || registered) return;
+		const api = (typeof window !== "undefined" ? window : void 0)?.__omnimuxSidebar;
+		if (!api || typeof api.register !== "function") {
+			schedule();
+			return;
+		}
+		registered = true;
+		cleanupWait();
+		unregister = api.register(row);
+	};
+	if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("omnimux:sidebar-ready", onReady);
 	attempt();
 	return () => {
 		disposed = true;
-		clearInterval(timer);
+		cleanupWait();
 		unregister();
 	};
 }

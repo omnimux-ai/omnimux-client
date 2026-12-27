@@ -115,19 +115,49 @@ function registerWhenCoordinatorReady(row: {
 }): () => void {
   let unregister = () => {}
   let disposed = false
+  let registered = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let delayMs = 100
+  const startedAt = Date.now()
+  const maxWaitMs = 20_000
+  const onReady = () => { attempt() }
+  const schedule = () => {
+    if (disposed || registered || timer !== undefined) return
+    if (Date.now() - startedAt >= maxWaitMs) return
+    timer = setTimeout(() => {
+      timer = undefined
+      attempt()
+    }, delayMs)
+    delayMs = Math.min(delayMs * 2, 1000)
+  }
+  const cleanupWait = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('omnimux:sidebar-ready', onReady)
+    }
+  }
   const attempt = () => {
-    if (disposed) return
+    if (disposed || registered) return
     const win = typeof window !== 'undefined' ? (window as unknown as { __omnimuxSidebar?: SidebarCoordinatorApi }) : undefined
     const api = win?.__omnimuxSidebar
-    if (!api || typeof api.register !== 'function') return
+    if (!api || typeof api.register !== 'function') {
+      schedule()
+      return
+    }
+    registered = true
+    cleanupWait()
     unregister = api.register(row)
-    clearInterval(timer)
   }
-  const timer = setInterval(attempt, 500)
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('omnimux:sidebar-ready', onReady)
+  }
   attempt()
   return () => {
     disposed = true
-    clearInterval(timer)
+    cleanupWait()
     unregister()
   }
 }
