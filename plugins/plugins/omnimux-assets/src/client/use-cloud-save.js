@@ -54,11 +54,20 @@ export function useCloudSave(options) {
   const { t, localAssets, localAssetsReady = false, onAssetSaved } = options
   const [savedIds, setSavedIds] = useState(() => new Set())
   const [savingIds, setSavingIds] = useState(() => new Set())
+  const [progressByKey, setProgressByKey] = useState(() => ({}))
   const [toast, setToast] = useState(/** @type {{ id: number, kind: 'success' | 'error', text: string, asset: any | null } | null} */ (null))
   const [toastPaused, setToastPaused] = useState(false)
   const toastSeqRef = useRef(0)
+  const controllersRef = useRef(/** @type {Map<string, AbortController>} */ (new Map()))
   const flightRef = useRef(/** @type {ReturnType<typeof createCloudSaveFlight> | null} */ (null))
   if (flightRef.current === null) flightRef.current = createCloudSaveFlight()
+
+  useEffect(() => () => {
+    for (const controller of controllersRef.current.values()) {
+      controller.abort()
+    }
+    controllersRef.current.clear()
+  }, [])
 
   useEffect(() => {
     if (!localAssetsReady || !Array.isArray(localAssets)) return
@@ -83,6 +92,12 @@ export function useCloudSave(options) {
     setToastPaused(false)
   }, [])
 
+  const cancel = useCallback((asset) => {
+    const key = cloudSaveKey(asset, asset?.variant)
+    const controller = controllersRef.current.get(key)
+    if (controller) controller.abort()
+  }, [])
+
   /**
    * Save one row, reporting whether it landed and why it did not.
    * @param {any} asset
@@ -95,7 +110,10 @@ export function useCloudSave(options) {
     // dropped here: the first has nothing to save, and the other two are visible
     // on the card itself (saving / saved), so the click is explained, not lost.
     if (isCloudAssetSaved(flight.savedIds, asset, asset?.variant) || flight.admit(id) !== 'accept') return false
+    const controller = new AbortController()
+    controllersRef.current.set(id, controller)
     setSavingIds(new Set(flight.savingIds))
+    setProgressByKey((prev) => ({ ...prev, [id]: { loaded: 0, total: 0, percent: null } }))
     setToast(null)
     setToastPaused(false)
     let ok = false
@@ -104,7 +122,16 @@ export function useCloudSave(options) {
       return toastSeqRef.current
     }
     try {
-      const result = await saveCloudAssetToLocal(asset)
+      const result = await saveCloudAssetToLocal(asset, {
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (controller.signal.aborted) return
+          setProgressByKey((prev) => ({ ...prev, [id]: progress }))
+        },
+      })
+      if (result.aborted || controller.signal.aborted) {
+        return false
+      }
       if (!result.ok) {
         // 宿主 message 是诊断信息，只进控制台：通知条上只允许那一句失败文案。
         console.error('[assets] cloud save failed', result.error)
@@ -124,10 +151,22 @@ export function useCloudSave(options) {
       })
       return true
     } catch (caught) {
+      if (caught?.name === 'AbortError' || controller.signal.aborted) {
+        return false
+      }
       console.error(caught)
       setToast({ id: nextToastId(), kind: 'error', text: t('error.saveFailed'), asset: null })
       return false
     } finally {
+      if (controllersRef.current.get(id) === controller) {
+        controllersRef.current.delete(id)
+      }
+      setProgressByKey((prev) => {
+        if (!(id in prev)) return prev
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
       flight.settle(id, ok)
       setSavedIds(new Set(flight.savedIds))
       setSavingIds(new Set(flight.savingIds))
@@ -144,5 +183,5 @@ export function useCloudSave(options) {
   }, [toast, toastPaused])
 
   const notice = toast?.text ?? ''
-  return { savedIds, savingIds, notice, toast, dismissToast, pauseToast, resumeToast, save }
+  return { savedIds, savingIds, progressByKey, notice, toast, dismissToast, pauseToast, resumeToast, save, cancel }
 }

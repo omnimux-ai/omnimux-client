@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Badge,
   Button,
@@ -37,7 +37,16 @@ function formatSourceLabel(source, t) {
   }
 }
 
-export function AutomationRiskPanel({ section = 'automation', overview, t, onNotify, onOverviewChanged }) {
+export function AutomationRiskPanel({
+  active = true,
+  section = 'automation',
+  overview,
+  activeScheduleIds,
+  t,
+  onNotify,
+  onOverviewChanged,
+  onJobsChanged,
+}) {
   const [subTab, setSubTab] = useState(section === 'automation' ? 'schedules' : 'brand')
   const [schedules, setSchedules] = useState([])
   const [runs, setRuns] = useState([])
@@ -52,7 +61,7 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
   const [schPages, setSchPages] = useState('3')
   const [schIngest, setSchIngest] = useState('30')
   const [schAutoAssets, setSchAutoAssets] = useState(false)
-  const [runningScheduleId, setRunningScheduleId] = useState(null)
+  const [pendingScheduleIds, setPendingScheduleIds] = useState(() => new Set())
   const [deleteScheduleTarget, setDeleteScheduleTarget] = useState(null)
 
   const [wordModalOpen, setWordModalOpen] = useState(false)
@@ -69,13 +78,30 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
   const [resetDefaultsOpen, setResetDefaultsOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
+  const settingsDirtyRef = useRef(false)
+  const wasActiveRef = useRef(active)
   const isEn = t('allOption') === 'All'
 
   useEffect(() => {
     setSubTab(section === 'automation' ? 'schedules' : 'brand')
   }, [section])
 
-  const refresh = useCallback(async () => {
+  const effectiveActiveScheduleIds = useMemo(() => {
+    const next = new Set(pendingScheduleIds)
+    if (activeScheduleIds) {
+      for (const id of activeScheduleIds) {
+        if (id) next.add(id)
+      }
+    }
+    for (const run of runs) {
+      if (run?.status === 'running' && run.scheduleId) {
+        next.add(run.scheduleId)
+      }
+    }
+    return next
+  }, [activeScheduleIds, pendingScheduleIds, runs])
+
+  const refresh = useCallback(async ({ forceSettings = false } = {}) => {
     try {
       if (section === 'automation') {
         const [sRes, rRes] = await Promise.all([api.listSchedules(), api.listRuns()])
@@ -87,11 +113,14 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
           api.getSettings(),
         ])
         setWords(wRes.words || [])
-        setConcurrency(String(stRes.settings?.concurrency ?? 3))
-        setDailyAssetCap(String(stRes.settings?.dailyAssetCap ?? 2000))
-        setExcludedText((stRes.settings?.excludedCategories || []).join('、'))
-        setDefaultImagePrompt(stRes.settings?.defaultImagePrompt || '')
-        setDefaultVideoPrompt(stRes.settings?.defaultVideoPrompt || '')
+        if (forceSettings || !settingsDirtyRef.current) {
+          setConcurrency(String(stRes.settings?.concurrency ?? 3))
+          setDailyAssetCap(String(stRes.settings?.dailyAssetCap ?? 2000))
+          setExcludedText((stRes.settings?.excludedCategories || []).join('、'))
+          setDefaultImagePrompt(stRes.settings?.defaultImagePrompt || '')
+          setDefaultVideoPrompt(stRes.settings?.defaultVideoPrompt || '')
+          if (forceSettings) settingsDirtyRef.current = false
+        }
       }
     } catch (err) {
       onNotify(err?.message || t('opFailed'), true)
@@ -101,6 +130,13 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  useEffect(() => {
+    if (active && !wasActiveRef.current) {
+      void refresh()
+    }
+    wasActiveRef.current = active
+  }, [active, refresh])
 
   async function handleCreateSchedule() {
     if (!schName.trim()) return
@@ -130,15 +166,24 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
   }
 
   async function handleRunScheduleNow(id) {
-    setRunningScheduleId(id)
+    setPendingScheduleIds((prev) => {
+      const next = new Set(prev)
+      next.add(id)
+      return next
+    })
     try {
-      await api.manageSchedule({ action: 'run_now', id })
+      await api.manageSchedule({ action: 'run_now', id, awaitCompletion: false })
+      await onJobsChanged?.()
       await refresh()
       onOverviewChanged?.()
     } catch (err) {
       onNotify(err?.message || t('opFailed'), true)
     } finally {
-      setRunningScheduleId(null)
+      setPendingScheduleIds((prev) => {
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
     }
   }
 
@@ -225,7 +270,7 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
             },
       )
       if (reset) setResetDefaultsOpen(false)
-      await refresh()
+      await refresh({ forceSettings: true })
       onOverviewChanged?.()
     } catch (err) {
       onNotify(err?.message || t('opFailed'), true)
@@ -307,8 +352,8 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
                           <Button
                             size="sm"
                             variant="primary"
-                            loading={runningScheduleId === s.id}
-                            disabled={runningScheduleId !== null}
+                            loading={effectiveActiveScheduleIds.has(s.id)}
+                            disabled={effectiveActiveScheduleIds.has(s.id)}
                             onClick={() => handleRunScheduleNow(s.id)}
                           >
                             {t('runNow')}
@@ -356,6 +401,8 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
                         <span className="omnimux-ttsel-status-ok">{t('gateCompleted')}</span>
                       ) : r.status === 'failed' ? (
                         <Badge variant="error">{t('gateFailed')}</Badge>
+                      ) : r.status === 'running' ? (
+                        <Badge variant="info">{t('jobRunning')}</Badge>
                       ) : (
                         <Badge variant="info">{r.status}</Badge>
                       )}
@@ -377,7 +424,7 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
         )}
 
         <ModalDialog
-          open={schModalOpen}
+          open={Boolean(active && schModalOpen)}
           onClose={() => setSchModalOpen(false)}
           title={t('newSchedule')}
           footer={
@@ -436,7 +483,7 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
         </ModalDialog>
 
         <ConfirmModal
-          open={Boolean(deleteScheduleTarget)}
+          open={Boolean(active && deleteScheduleTarget)}
           onClose={() => setDeleteScheduleTarget(null)}
           onConfirm={handleConfirmDeleteSchedule}
           title={t('deleteScheduleTitle')}
@@ -475,9 +522,30 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
       {subTab === 'settings' ? (
         <div className="omnimux-ttsel-card">
           <div className="omnimux-ttsel-grid">
-            <InputField label={t('schConcurrencyLabel')} value={concurrency} onChange={(e) => setConcurrency(e.target.value)} />
-            <InputField label={t('dailyCapLabel')} value={dailyAssetCap} onChange={(e) => setDailyAssetCap(e.target.value)} />
-            <InputField label={t('excludedCatLabel')} value={excludedText} onChange={(e) => setExcludedText(e.target.value)} />
+            <InputField
+              label={t('schConcurrencyLabel')}
+              value={concurrency}
+              onChange={(e) => {
+                settingsDirtyRef.current = true
+                setConcurrency(e.target.value)
+              }}
+            />
+            <InputField
+              label={t('dailyCapLabel')}
+              value={dailyAssetCap}
+              onChange={(e) => {
+                settingsDirtyRef.current = true
+                setDailyAssetCap(e.target.value)
+              }}
+            />
+            <InputField
+              label={t('excludedCatLabel')}
+              value={excludedText}
+              onChange={(e) => {
+                settingsDirtyRef.current = true
+                setExcludedText(e.target.value)
+              }}
+            />
           </div>
           <div className="omnimux-ttsel-field">
             <label className="omnimux-ttsel-label" htmlFor="ttsel-img-prompt">{t('defaultImgPromptLabel')}</label>
@@ -485,7 +553,10 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
               id="ttsel-img-prompt"
               className="omnimux-ttsel-textarea"
               value={defaultImagePrompt}
-              onChange={(e) => setDefaultImagePrompt(e.target.value)}
+              onChange={(e) => {
+                settingsDirtyRef.current = true
+                setDefaultImagePrompt(e.target.value)
+              }}
             />
           </div>
           <div className="omnimux-ttsel-field">
@@ -494,7 +565,10 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
               id="ttsel-vid-prompt"
               className="omnimux-ttsel-textarea"
               value={defaultVideoPrompt}
-              onChange={(e) => setDefaultVideoPrompt(e.target.value)}
+              onChange={(e) => {
+                settingsDirtyRef.current = true
+                setDefaultVideoPrompt(e.target.value)
+              }}
             />
           </div>
           <div className="omnimux-ttsel-row">
@@ -557,7 +631,7 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
       )}
 
       <ModalDialog
-        open={wordModalOpen}
+        open={Boolean(active && wordModalOpen)}
         onClose={() => setWordModalOpen(false)}
         title={subTab === 'brand' ? t('wordModalBrandTitle') : t('wordModalSensitiveTitle')}
         footer={
@@ -579,7 +653,7 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
       </ModalDialog>
 
       <ConfirmModal
-        open={Boolean(deleteWordTarget)}
+        open={Boolean(active && deleteWordTarget)}
         onClose={() => setDeleteWordTarget(null)}
         onConfirm={handleConfirmDeleteWord}
         title={t('deleteWordTitle')}
@@ -591,7 +665,7 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
       />
 
       <ConfirmModal
-        open={resetDefaultsOpen}
+        open={Boolean(active && resetDefaultsOpen)}
         onClose={() => setResetDefaultsOpen(false)}
         onConfirm={() => handleSaveSettings(true)}
         title={t('resetSettingsTitle')}

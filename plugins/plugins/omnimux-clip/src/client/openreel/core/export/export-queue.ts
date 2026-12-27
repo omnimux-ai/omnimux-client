@@ -59,10 +59,29 @@ export interface ExportJobSmartRender {
   readonly reasons?: readonly string[];
 }
 
+export type ExportJobDelivery = "browser" | "disk" | "canvas";
+
+export type ExportJobCanvasStatus =
+  | "reserved"
+  | "uploading"
+  | "committed"
+  | "superseded"
+  | "canvas-failed";
+
+export interface ExportJobCanvasMeta {
+  readonly workspaceId: string;
+  readonly nodeId: string;
+  readonly projectId: string;
+  readonly exportJobId?: number;
+  readonly status?: ExportJobCanvasStatus;
+}
+
 export interface ExportJob {
   readonly id: string;
   /** 'stems' jobs render each selected bus as a WAV and zip them; absent/'video' is the normal export. */
   readonly kind?: "video" | "stems";
+  readonly delivery?: ExportJobDelivery;
+  readonly canvas?: ExportJobCanvasMeta;
   readonly stems?: StemsJobSpec;
   /** Per-stem files of a finished stems job (all inside `output`, the zip). */
   readonly stemOutputs?: readonly ExportStemOutput[];
@@ -107,6 +126,8 @@ export const EMPTY_EXPORT_QUEUE: ExportQueueState = { jobs: [], paused: false };
 export interface NewExportJob {
   readonly id: string;
   readonly kind?: "video" | "stems";
+  readonly delivery?: ExportJobDelivery;
+  readonly canvas?: ExportJobCanvasMeta;
   readonly stems?: StemsJobSpec;
   readonly sequenceName: string;
   readonly presetLabel: string;
@@ -276,12 +297,47 @@ export function cancelExportJob(state: ExportQueueState, id: string, now: number
   );
 }
 
+/** Update the Canvas delivery metadata of a job (never stores upload tokens). */
+export function updateExportJobCanvas(
+  state: ExportQueueState,
+  id: string,
+  canvas: ExportJobCanvasMeta,
+): ExportQueueState {
+  const { workspaceId, nodeId, projectId, exportJobId, status } = canvas;
+  const clean: ExportJobCanvasMeta = {
+    workspaceId,
+    nodeId,
+    projectId,
+    ...(exportJobId !== undefined ? { exportJobId } : {}),
+    ...(status !== undefined ? { status } : {}),
+  };
+  return patch(state, id, (job) => ({ ...job, delivery: "canvas", canvas: clean }));
+}
+
 /** Put a failed, cancelled or interrupted job back at the end of the line. */
-export function retryExportJob(state: ExportQueueState, id: string): ExportQueueState {
+export function retryExportJob(
+  state: ExportQueueState,
+  id: string,
+  nextCanvas?: ExportJobCanvasMeta,
+): ExportQueueState {
   const target = state.jobs.find((job) => job.id === id);
   if (!target || !["failed", "cancelled", "interrupted"].includes(target.status)) return state;
+  const canvas = target.delivery === "canvas"
+    ? nextCanvas
+      ? {
+          workspaceId: nextCanvas.workspaceId,
+          nodeId: nextCanvas.nodeId,
+          projectId: nextCanvas.projectId,
+          ...(nextCanvas.exportJobId !== undefined ? { exportJobId: nextCanvas.exportJobId } : {}),
+          ...(nextCanvas.status !== undefined ? { status: nextCanvas.status } : {}),
+        }
+      : target.canvas
+        ? { workspaceId: target.canvas.workspaceId, nodeId: target.canvas.nodeId, projectId: target.canvas.projectId }
+        : undefined
+    : target.canvas;
   const reset: ExportJob = {
     ...target,
+    ...(canvas ? { canvas } : {}),
     status: "queued",
     progress: 0,
     phase: "Queued",

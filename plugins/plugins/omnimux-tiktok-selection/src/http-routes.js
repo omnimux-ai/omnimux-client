@@ -203,6 +203,13 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'GET' && pathname === '/tasks') {
         return { status: 200, body: await dispatcher.listTasks(query) }
       }
+      if (method === 'GET' && pathname === '/jobs') {
+        return { status: 200, body: await dispatcher.listJobs(query) }
+      }
+      const jobDetailMatch = /^\/jobs\/([^/]+)$/.exec(pathname)
+      if (method === 'GET' && jobDetailMatch) {
+        return { status: 200, body: await dispatcher.getJob({ id: decodeURIComponent(jobDetailMatch[1]) }) }
+      }
       if (method === 'POST' && pathname === '/tasks') {
         return { status: 200, body: await dispatcher.createTask(body) }
       }

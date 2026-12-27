@@ -297,12 +297,13 @@ export function createClipPersistence(window) {
         body: payload,
       })
     },
-    async uploadMediaBytes(id, mediaId, blob, { name, mimeType, binding } = {}) {
+    async uploadMediaBytes(id, mediaId, blob, { name, mimeType, purpose, binding } = {}) {
       if (binding) await window.__omnimuxHubEvents?.pushViewport?.()
       const headers = {
         'Content-Type': 'application/octet-stream',
         ...(name ? { 'x-clip-media-name': encodeURIComponent(name) } : {}),
         ...(mimeType || blob?.type ? { 'x-clip-media-mime': mimeType || blob.type } : {}),
+        ...(purpose ? { 'x-clip-media-purpose': purpose } : {}),
         ...(binding ? { 'x-clip-media-binding': JSON.stringify(binding) } : {}),
       }
       return requestClip(`${projectPath(id)}/media/${encodeURIComponent(mediaId)}/bytes`, {

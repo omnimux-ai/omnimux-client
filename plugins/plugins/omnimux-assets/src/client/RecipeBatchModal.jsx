@@ -8,11 +8,56 @@ import {
   fetchProductsForBatch,
   getRecipeBatchRequest,
   isBatchTerminalStatus,
+  listRecipeBatchesRequest,
   openClipProjectInWorkbench,
   retryRecipeBatchRequest,
 } from './recipe-batch-helpers.js'
 
 const POLL_INTERVAL_MS = 1000
+const DRAFT_KEY_PREFIX = 'omnimux-assets:recipe-batch-draft:'
+
+function readDraft(assetId) {
+  if (!assetId || typeof sessionStorage === 'undefined') return null
+  try {
+    const raw = sessionStorage.getItem(`${DRAFT_KEY_PREFIX}${assetId}`)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return null
+    return {
+      selectedIds: Array.isArray(parsed.selectedIds)
+        ? parsed.selectedIds.filter((id) => typeof id === 'string' && id.trim() !== '').slice(0, BATCH_MAX_PRODUCTS)
+        : [],
+      projectNamePrefix: typeof parsed.projectNamePrefix === 'string' ? parsed.projectNamePrefix.slice(0, 40) : '',
+    }
+  } catch (err) {
+    console.debug('[omnimux-assets] RecipeBatchModal draft read failed:', err)
+    return null
+  }
+}
+
+function writeDraft(assetId, draft) {
+  if (!assetId || typeof sessionStorage === 'undefined') return
+  try {
+    const selectedIds = Array.isArray(draft?.selectedIds) ? draft.selectedIds : []
+    const projectNamePrefix = typeof draft?.projectNamePrefix === 'string' ? draft.projectNamePrefix : ''
+    if (selectedIds.length === 0 && projectNamePrefix === '') {
+      sessionStorage.removeItem(`${DRAFT_KEY_PREFIX}${assetId}`)
+      return
+    }
+    sessionStorage.setItem(`${DRAFT_KEY_PREFIX}${assetId}`, JSON.stringify({ selectedIds, projectNamePrefix }))
+  } catch (err) {
+    console.debug('[omnimux-assets] RecipeBatchModal draft write failed:', err)
+  }
+}
+
+function clearDraft(assetId) {
+  if (!assetId || typeof sessionStorage === 'undefined') return
+  try {
+    sessionStorage.removeItem(`${DRAFT_KEY_PREFIX}${assetId}`)
+  } catch (err) {
+    console.debug('[omnimux-assets] RecipeBatchModal draft clear failed:', err)
+  }
+}
 
 const STATUS_KEY = {
   queued: 'recipeBatch.statusQueued',
@@ -72,9 +117,11 @@ export function RecipeBatchModal({
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [batch, setBatch] = useState(initialBatch)
+  const [recentBatch, setRecentBatch] = useState(null)
   const [queueBusy, setQueueBusy] = useState(false)
   const [queueError, setQueueError] = useState('')
   const [openingId, setOpeningId] = useState('')
+  const draftLoadedForRef = useRef('')
 
   const mountedRef = useRef(true)
   useEffect(() => {
@@ -101,19 +148,39 @@ export function RecipeBatchModal({
 
   useEffect(() => {
     if (!asset?.id) return undefined
+    const savedDraft = initialBatch ? null : readDraft(asset.id)
+    draftLoadedForRef.current = asset.id
     setStep(initialBatch ? 'queue' : 'select')
     setBatch(initialBatch)
-    setSelectedIds([])
+    setRecentBatch(null)
+    setSelectedIds(savedDraft?.selectedIds ?? [])
     setQuery('')
-    setProjectNamePrefix('')
+    setProjectNamePrefix(savedDraft?.projectNamePrefix ?? '')
     setSubmitError('')
     setQueueError('')
     if (initialBatch) return undefined
 
     const controller = new AbortController()
     void loadProducts(controller.signal)
+    void listRecipeBatchesRequest(asset.id, { limit: 1, signal: controller.signal }).then((res) => {
+      if (!mountedRef.current || controller.signal.aborted || res.aborted || !res.ok) return
+      const latest = res.batches[0]
+      if (!latest?.batchId) return
+      if (!isBatchTerminalStatus(latest.status)) {
+        setBatch(latest)
+        setQueueError('')
+        setStep('queue')
+      } else {
+        setRecentBatch(latest)
+      }
+    })
     return () => controller.abort()
   }, [asset?.id, initialBatch, loadProducts])
+
+  useEffect(() => {
+    if (!asset?.id || initialBatch || draftLoadedForRef.current !== asset.id) return
+    writeDraft(asset.id, { selectedIds, projectNamePrefix })
+  }, [asset?.id, initialBatch, selectedIds, projectNamePrefix])
 
   const isTerminal = isBatchTerminalStatus(batch?.status)
 
@@ -212,7 +279,9 @@ export function RecipeBatchModal({
       setSubmitError(res.error || t('recipeBatch.createFailed'))
       return
     }
+    clearDraft(asset.id)
     setBatch(res.batch)
+    setRecentBatch(null)
     setQueueError('')
     setStep('queue')
   }
@@ -331,10 +400,26 @@ export function RecipeBatchModal({
             {asset.name || t('recipeBatch.untitledRecipe')}
           </span>
           {step === 'select' ? (
-            <span className="omnimux-recipe-batch-counter" data-full={selectedIds.length >= BATCH_MAX_PRODUCTS ? 'true' : 'false'}>
-              {t('recipeBatch.selectedCount')
-                .replace('{n}', String(selectedIds.length))
-                .replace('{max}', String(BATCH_MAX_PRODUCTS))}
+            <span className="omnimux-recipe-batch-recipe-meta">
+              {recentBatch?.batchId ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    setBatch(recentBatch)
+                    setQueueError('')
+                    setStep('queue')
+                  }}
+                >
+                  {t('recipeBatch.viewLatestBatch')}
+                </Button>
+              ) : null}
+              <span className="omnimux-recipe-batch-counter" data-full={selectedIds.length >= BATCH_MAX_PRODUCTS ? 'true' : 'false'}>
+                {t('recipeBatch.selectedCount')
+                  .replace('{n}', String(selectedIds.length))
+                  .replace('{max}', String(BATCH_MAX_PRODUCTS))}
+              </span>
             </span>
           ) : (
             <span className="omnimux-recipe-batch-counter">

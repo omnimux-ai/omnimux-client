@@ -753,6 +753,17 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
 .omnimux-products-angle-remove {
   margin-left: auto;
 }
+.omnimux-products-state-importing {
+  opacity: 0.78;
+}
+.omnimux-products-state-import-failed {
+  border-color: var(--dsw-alias-state-error-primary);
+}
+.omnimux-products-import-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 
 @keyframes omnimux-products-fade-in {
   from { opacity: 0; }

@@ -152,10 +152,21 @@ export const SpectralEditor: React.FC<SpectralEditorProps> = ({ clipId }) => {
   const [size, setSize] = useState({ width: 280, height: 190 });
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const mountedRef = useRef(true);
+  const projectIdRef = useRef(useProjectStore.getState().project.id);
+  const projectId = useProjectStore((state) => state.project.id);
+  projectIdRef.current = projectId;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Decode the clip's source once per media file.
   useEffect(() => {
     let live = true;
+    const expectedProjectId = projectId;
     setSource(null);
     setSpectrogram(null);
     setViewKey(null);
@@ -163,15 +174,15 @@ export const SpectralEditor: React.FC<SpectralEditorProps> = ({ clipId }) => {
     setError(null);
     loadSpectralSource(clipId)
       .then((loaded) => {
-        if (!live) return;
+        if (!live || !mountedRef.current || projectIdRef.current !== expectedProjectId) return;
         setSource(loaded);
         setWindow({ startTime: 0, endTime: loaded.duration });
       })
-      .catch((e: unknown) => live && setError(e instanceof Error ? e.message : "Could not open the clip's audio"));
+      .catch((e: unknown) => live && mountedRef.current && projectIdRef.current === expectedProjectId && setError(e instanceof Error ? e.message : "Could not open the clip's audio"));
     return () => {
       live = false;
     };
-  }, [clipId, clip?.mediaId]);
+  }, [clipId, clip?.mediaId, projectId]);
 
   // Track the stage size.
   useEffect(() => {
@@ -274,6 +285,7 @@ export const SpectralEditor: React.FC<SpectralEditorProps> = ({ clipId }) => {
   const commit = useCallback(
     async (mode: "attenuate" | "remove") => {
       if (!selection) return;
+      const expectedProjectId = projectIdRef.current;
       const region: SpectralRegion = {
         id: newSpectralRegionId(),
         mode,
@@ -286,6 +298,7 @@ export const SpectralEditor: React.FC<SpectralEditorProps> = ({ clipId }) => {
       };
       if (region.endTime - region.startTime < 1e-3 || region.highHz <= region.lowHz) return;
       const ok = await commitSpectralRegions(clipId, [...regionsRef.current, region]);
+      if (!mountedRef.current || projectIdRef.current !== expectedProjectId) return;
       if (ok) setSelection(null);
       else setError("Could not apply that edit.");
     },

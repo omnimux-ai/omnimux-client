@@ -3104,6 +3104,30 @@ body[data-ds-dark-theme] .omnimux-assets-modal-audio {
   }
 }
 
+.omnimux-assets-cloud-cancel {
+  position: absolute;
+  top: 44px;
+  right: 8px;
+  z-index: 4;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+.omnimux-assets-cloud-cancel:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.omnimux-recipe-batch-recipe-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 `
 
 export function injectAssetsStyles() {

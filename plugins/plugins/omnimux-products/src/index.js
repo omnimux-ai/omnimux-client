@@ -1,6 +1,7 @@
 import { createProductsDispatcher, registerProductsRoutes } from './http-routes.js'
 import { importProductFromUrl } from './link-importer.js'
 import { createLibraryStore, listViewOf, ProductsError } from './library.js'
+import { cleanupRemovedManagedMedia, copyProductMediaList } from './local-media-ingest.js'
 import { resolveProductsPaths } from './paths.js'
 import { persistProductImages } from './product-images.js'
 import { registerProductsSkills } from './products-skills.js'
@@ -192,7 +193,10 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args) {
-      const product = library.add({ ...args, requireContent: true })
+      const nextArgs = args?.media !== undefined
+        ? { ...args, media: await copyProductMediaList(args.media, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot }) }
+        : args
+      const product = library.add({ ...nextArgs, requireContent: true })
       return { product }
     },
   })
@@ -214,6 +218,9 @@ export function apply(ctx) {
       for (const [key, value] of Object.entries(args ?? {})) {
         if (key === 'id' || value === undefined) continue
         patch[key] = value
+      }
+      if (patch.media !== undefined) {
+        patch.media = await copyProductMediaList(patch.media, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot })
       }
       const product = library.update(id, patch)
       return { product }
@@ -241,6 +248,9 @@ export function apply(ctx) {
       const existing = library.get(id)
       if (!existing) throw new ProductsError('product-not-found', `no product ${id}`)
       library.remove(existing.id)
+      if (existing.media?.length) {
+        await cleanupRemovedManagedMedia(existing.media, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot })
+      }
       return { ok: true, id: existing.id, deleted: true }
     },
   })

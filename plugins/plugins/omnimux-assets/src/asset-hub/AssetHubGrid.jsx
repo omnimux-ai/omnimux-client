@@ -1,6 +1,7 @@
 import React from 'react'
 import { ASSET_HUB_I18N_SPEC } from '@omnimux/client-shared/asset-hub-store'
 import { UnifiedLibraryGrid } from '@omnimux/client-shared/library-flow'
+import { UniversalLibraryCard } from '@omnimux/client-shared/library-flow/card'
 
 function RefreshIcon() {
   return (
@@ -28,6 +29,8 @@ export function AssetHubGrid({
   onRetry,
   onClearSearch,
   onPrimaryAction,
+  actionLoading = false,
+  actionDisabled = false,
 }) {
   const emptyDict = isEn ? (ASSET_HUB_I18N_SPEC.emptyEn || ASSET_HUB_I18N_SPEC.empty) : ASSET_HUB_I18N_SPEC.empty
   const actionsDict = isEn ? (ASSET_HUB_I18N_SPEC.actionsEn || ASSET_HUB_I18N_SPEC.actions) : ASSET_HUB_I18N_SPEC.actions
@@ -102,8 +105,11 @@ export function AssetHubGrid({
           <button /* exempt-ui01: asset hub empty action button */
             type="button"
             className="omx-hub-state__btn"
+            disabled={Boolean(actionDisabled || actionLoading)}
+            aria-busy={actionLoading ? 'true' : undefined}
             onClick={onPrimaryAction}
           >
+            {actionLoading ? <span className="omx-hub-action-spinner" aria-hidden="true" /> : null}
             <span>{actionBtnLabel}</span>
           </button>
         )}
@@ -120,6 +126,35 @@ export function AssetHubGrid({
       options={{ minColWidth: 160, gap: 12, maxCols: 5, minCols: 2 }}
       className="omx-hub-flow-wrap"
       gridClassName="omx-hub-flow-grid"
+      renderItem={(item, isSelected) => {
+        if (item?.pending === true) {
+          return (
+            <div
+              className="omx-asset-card omx-asset-card--pending"
+              data-pending="true"
+              aria-busy="true"
+              aria-label={isEn ? `Uploading ${item.title || ''}` : `正在上传 ${item.title || ''}`}
+            >
+              <div className="omx-asset-card__cover">
+                <span className="omx-hub-action-spinner" aria-hidden="true" />
+              </div>
+              <div className="omx-asset-card__meta">
+                <span className="omx-asset-card__title" title={item.title || item.name || ''}>
+                  {item.title || item.name || (isEn ? 'Uploading' : '上传中')}
+                </span>
+                <span className="omx-asset-card__sub">{isEn ? 'Uploading…' : '上传中…'}</span>
+              </div>
+            </div>
+          )
+        }
+        return (
+          <UniversalLibraryCard
+            card={item}
+            isSelected={isSelected}
+            onAttach={onAttach}
+          />
+        )
+      }}
     />
   )
 }

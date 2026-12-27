@@ -1,6 +1,7 @@
 import { constants as fsConstants, lstatSync, realpathSync } from 'node:fs'
 import { open as openFile } from 'node:fs/promises'
 import { extname, sep } from 'node:path'
+import { createAsyncJobRegistry } from './async-jobs.js'
 import {
   DEFAULT_GATE_CRITERIA,
   OPERATIONAL_LIMITS,
@@ -66,7 +67,38 @@ function confirmSelectionAction(confirm, actionLabel) {
 /**
  * Single-source business dispatcher shared by HTTP routes and Agent tools.
  */
-export function createSelectionDispatcher({ store, dataSource, threeGate, assetsPipeline, scheduler }) {
+export function createSelectionDispatcher({
+  store,
+  dataSource,
+  threeGate,
+  assetsPipeline,
+  scheduler,
+  asyncJobs,
+  coverLocalizer,
+  logger,
+}) {
+  const jobRegistry = asyncJobs || createAsyncJobRegistry({ store, logger })
+
+  function decorateLibraryItem(item) {
+    if (!item) return item
+    const hasLocalCover = Boolean(item.localCoverPath && item.coverStatus === 'ready')
+    return {
+      ...item,
+      hasLocalCover,
+      localCoverUrl: hasLocalCover
+        ? `/omnimux/tiktok-selection/assets/media/${encodeURIComponent(item.id)}/cover`
+        : '',
+    }
+  }
+
+  function runInBackground(jobId, work) {
+    Promise.resolve()
+      .then(work)
+      .catch((err) => {
+        logger?.warn?.('omnimux-tiktok-selection: background job error', { jobId, error: err?.message })
+        jobRegistry.completeJob(jobId, { status: 'failed', error: err?.message || '后台任务执行失败' })
+      })
+  }
   async function getOverview() {
     return {
       stats: store.summaryStats(),
@@ -109,16 +141,31 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
   }
 
   async function listTasks(args = {}) {
+    threeGate.reconcileOrphanTasks?.()
     const tasks = store.listTasks(args)
     return { count: tasks.length, tasks }
   }
 
   async function getTask(args = {}) {
+    threeGate.reconcileOrphanTasks?.()
     const taskId = String(args.taskId || args.id || '').trim()
     if (!taskId) throw new SelectionError('invalid-request', 'taskId is required')
     const task = store.getTask(taskId)
     if (!task) throw new SelectionError('not-found', `Task ${taskId} not found`)
     return { task }
+  }
+
+  async function listJobs(args = {}) {
+    const jobs = jobRegistry.listJobs(args)
+    return { count: jobs.length, jobs }
+  }
+
+  async function getJob(args = {}) {
+    const id = String(args.id || args.jobId || '').trim()
+    if (!id) throw new SelectionError('invalid-request', 'job id is required')
+    const job = jobRegistry.getJob(id)
+    if (!job) throw new SelectionError('not-found', `Job ${id} not found`)
+    return { job }
   }
 
   async function controlTask(args = {}) {
@@ -129,7 +176,7 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
       return { ok: true, task: threeGate.stopTask(taskId) }
     }
     if (action === 'retry_incomplete') {
-      return { ok: true, task: await threeGate.retryIncomplete(taskId) }
+      return { ok: true, task: await threeGate.retryIncomplete(taskId, { awaitCompletion: args.awaitCompletion !== false }) }
     }
     if (action === 'clone_run') {
       return { ok: true, task: await threeGate.cloneAndRun(taskId, { awaitCompletion: args.awaitCompletion !== false }) }
@@ -149,7 +196,7 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
   }
 
   async function listLibrary(args = {}) {
-    const items = store.listLibrary(args)
+    const items = store.listLibrary(args).map(decorateLibraryItem)
     return {
       count: items.length,
       revision: store.revision(),
@@ -159,7 +206,7 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
 
   async function ingestProducts(args = {}) {
     const products = Array.isArray(args.products) ? args.products : args.product ? [args.product] : []
-    return store.ingestProducts(products, {
+    const res = store.ingestProducts(products, {
       region: args.region,
       source: args.source || 'manual',
       rankPeriod: args.rankPeriod || '',
@@ -167,6 +214,10 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
       sourceTaskId: args.sourceTaskId || '',
       checkRiskWords: args.checkRiskWords !== false,
     })
+    if (res.added.length > 0 && coverLocalizer) {
+      coverLocalizer.scheduleLocalize(res.added)
+    }
+    return res
   }
 
   async function updateStatus(args = {}) {
@@ -174,26 +225,49 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
     const ids = Array.isArray(args.ids) ? args.ids : args.id ? [args.id] : []
     if (mode === 'enrich_channel') {
       if (ids.length === 0) throw new SelectionError('invalid-request', 'ids array is required')
-      const results = []
-      for (const id of ids) {
-        const item = store.getLibraryItem(id)
-        if (!item) {
-          results.push({ id, ok: false, error: 'not-found' })
-          continue
+      const awaitCompletion = args.awaitCompletion !== false
+      const job = jobRegistry.createJob({
+        kind: 'enrich_channel',
+        title: `补全渠道占比 (${ids.length})`,
+        targetIds: ids,
+        total: ids.length,
+        status: 'running',
+        items: ids.map((id) => ({ itemId: String(id), status: 'queued' })),
+      })
+      const execute = async () => {
+        const results = []
+        for (const id of ids) {
+          const item = store.getLibraryItem(id)
+          if (!item) {
+            results.push({ id, ok: false, error: 'not-found' })
+            jobRegistry.markItem(job.id, (e) => e.itemId === String(id), { itemId: String(id), status: 'failed', error: 'not-found' })
+            continue
+          }
+          const res = await dataSource.enrichChannelMetrics(item)
+          if (res.ok && res.metrics) {
+            store.updateLibraryItem(item.id, { channelMetrics: res.metrics })
+            results.push({ id: item.id, productId: item.productId, ok: true, metrics: res.metrics })
+            jobRegistry.markItem(job.id, (e) => e.itemId === String(id), { itemId: item.id, productId: item.productId, status: 'completed', error: '' })
+          } else {
+            results.push({ id: item.id, productId: item.productId, ok: false, error: res.code, message: res.message })
+            jobRegistry.markItem(job.id, (e) => e.itemId === String(id), { itemId: item.id, productId: item.productId, status: 'failed', error: res.message || res.code })
+          }
         }
-        const res = await dataSource.enrichChannelMetrics(item)
-        if (res.ok && res.metrics) {
-          store.updateLibraryItem(item.id, { channelMetrics: res.metrics })
-          results.push({ id: item.id, productId: item.productId, ok: true, metrics: res.metrics })
-        } else {
-          results.push({ id: item.id, productId: item.productId, ok: false, error: res.code, message: res.message })
-        }
+        const succeeded = results.filter((r) => r.ok).length
+        const failed = results.length - succeeded
+        const payload = { total: results.length, succeeded, results, jobId: job.id }
+        jobRegistry.completeJob(job.id, {
+          status: failed === 0 ? 'completed' : succeeded > 0 ? 'partial' : 'failed',
+          result: payload,
+          error: failed > 0 && succeeded === 0 ? (results.find((r) => !r.ok)?.message || 'channel-source-unavailable') : '',
+        })
+        return payload
       }
-      return {
-        total: results.length,
-        succeeded: results.filter((r) => r.ok).length,
-        results,
+      if (!awaitCompletion) {
+        runInBackground(job.id, execute)
+        return { accepted: true, job: jobRegistry.getJob(job.id) }
       }
+      return execute()
     }
     return store.batchUpdateStatus(ids, args.selectionStatus, args.reviewNotes)
   }
@@ -207,24 +281,151 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
 
   async function generateAssets(args = {}) {
     const kind = String(args.kind || '').trim()
+    const awaitCompletion = args.awaitCompletion !== false
     const productIds = Array.isArray(args.productIds) ? args.productIds : args.productId ? [args.productId] : []
+
+    if (kind === 'retry_slot') {
+      const plan = assetsPipeline.planRetrySlot({
+        itemId: args.itemId,
+        slotId: args.slotId,
+        kind: args.slotKind || args.mediaKind,
+        prompt: args.prompt || '',
+        model: args.model || '',
+      })
+      const job = jobRegistry.createJob({
+        kind: 'retry_slot',
+        title: `重试${plan.kind === 'video' ? '视频' : '图片'} ${plan.item.productId}`,
+        targetId: plan.item.id,
+        targetIds: [plan.item.id],
+        status: 'running',
+        total: 1,
+        items: [{
+          itemId: plan.item.id,
+          productId: plan.item.productId,
+          slotId: plan.slot.id,
+          kind: plan.kind,
+          status: 'generating',
+        }],
+      })
+      const execute = async () => {
+        const res = await assetsPipeline.runRetrySlot(plan, {
+          onSlotSettled: (item, slot) => {
+            jobRegistry.markItem(
+              job.id,
+              (entry) => entry.slotId === slot.id,
+              { itemId: item.id, productId: item.productId, slotId: slot.id, kind: slot.kind, status: slot.status, error: slot.error || '' },
+            )
+          },
+        })
+        const payload = { ...res, jobId: job.id }
+        jobRegistry.completeJob(job.id, {
+          status: res.ok ? 'completed' : 'failed',
+          result: payload,
+          error: res.ok ? '' : (res.error || '重试失败'),
+        })
+        return payload
+      }
+      if (!awaitCompletion) {
+        runInBackground(job.id, execute)
+        return { accepted: true, job: jobRegistry.getJob(job.id) }
+      }
+      return execute()
+    }
+
     if (kind === 'script') {
+      if (productIds.length === 0) throw new SelectionError('invalid-request', 'productIds array is required')
+      if (!awaitCompletion) {
+        const job = jobRegistry.createJob({
+          kind: 'script',
+          title: `生成视频脚本 (${productIds.length})`,
+          targetIds: productIds,
+          status: 'running',
+          total: productIds.length,
+          items: productIds.map((id) => ({ itemId: String(id), kind: 'script', status: 'queued' })),
+        })
+        runInBackground(job.id, async () => {
+          const res = await assetsPipeline.generateVideoScript({
+            productIds,
+            extraSellingPoints: args.extraSellingPoints || '',
+          })
+          const nextItems = (res.results || []).map((entry) => ({
+            itemId: entry.id || entry.productId,
+            productId: entry.productId,
+            kind: 'script',
+            status: entry.ok ? 'completed' : 'failed',
+            error: entry.ok ? '' : (entry.error || '脚本生成失败'),
+          }))
+          jobRegistry.completeJob(job.id, {
+            status: res.failed === 0 ? 'completed' : res.succeeded > 0 ? 'partial' : 'failed',
+            items: nextItems,
+            progress: { completed: res.succeeded, failed: res.failed, total: res.total },
+            result: res,
+            error: res.failed > 0 && res.succeeded === 0 ? (nextItems.find((x) => x.error)?.error || '脚本生成失败') : '',
+          })
+        })
+        return { accepted: true, job: jobRegistry.getJob(job.id) }
+      }
       return assetsPipeline.generateVideoScript({
         productIds,
         extraSellingPoints: args.extraSellingPoints || '',
       })
     }
+
     if (kind === 'image') {
-      return assetsPipeline.generateImages({
+      const plan = assetsPipeline.planImages({
         productIds,
         countPerProduct: args.countPerProduct,
         skipExisting: args.skipExisting !== false,
         prompt: args.prompt || '',
         model: args.model || '',
       })
+      const jobItems = plan.entries.flatMap((entry) =>
+        entry.slots.map((slot) => ({
+          itemId: entry.item.id,
+          productId: entry.item.productId,
+          slotId: slot.id,
+          kind: 'image',
+          status: 'generating',
+        })),
+      )
+      const job = jobRegistry.createJob({
+        kind: 'image',
+        title: `生成图片 (${plan.planned})`,
+        targetIds: plan.entries.map((entry) => entry.item.id),
+        status: 'running',
+        total: plan.planned,
+        items: jobItems,
+      })
+      const execute = async () => {
+        const res = await assetsPipeline.runImagePlan(plan, {
+          onSlotSettled: (item, slot) => {
+            jobRegistry.markItem(
+              job.id,
+              (entry) => entry.slotId === slot.id,
+              { itemId: item.id, productId: item.productId, slotId: slot.id, kind: 'image', status: slot.status, error: slot.error || '' },
+            )
+          },
+        })
+        const created = (res.results || []).reduce((acc, r) => acc + (r.created || 0), 0)
+        const failed = (res.results || []).reduce((acc, r) => acc + (r.failed || 0), 0)
+        const payload = { ...res, jobId: job.id }
+        jobRegistry.completeJob(job.id, {
+          status: failed === 0 ? 'completed' : created > 0 ? 'partial' : 'failed',
+          result: payload,
+          progress: { completed: created, failed, total: plan.planned },
+          error: failed > 0 && created === 0 ? '生图失败' : '',
+        })
+        return payload
+      }
+      if (!awaitCompletion) {
+        runInBackground(job.id, execute)
+        return { accepted: true, planned: plan.planned, job: jobRegistry.getJob(job.id) }
+      }
+      return execute()
     }
+
     if (kind === 'video') {
-      return assetsPipeline.generateVideos({
+      const plan = assetsPipeline.planVideos({
         productIds,
         countPerProduct: args.countPerProduct,
         skipExisting: args.skipExisting !== false,
@@ -232,8 +433,82 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
         prompt: args.prompt || '',
         model: args.model || '',
       })
+      const jobItems = plan.entries.flatMap((entry) =>
+        entry.slots.map((slot) => ({
+          itemId: entry.item.id,
+          productId: entry.item.productId,
+          slotId: slot.id,
+          kind: 'video',
+          status: 'generating',
+        })),
+      )
+      const job = jobRegistry.createJob({
+        kind: 'video',
+        title: `生成视频 (${plan.planned})`,
+        targetIds: plan.entries.map((entry) => entry.item.id),
+        status: 'running',
+        total: plan.planned,
+        items: jobItems,
+      })
+      const execute = async () => {
+        const res = await assetsPipeline.runVideoPlan(plan, {
+          onSlotSettled: (item, slot) => {
+            jobRegistry.markItem(
+              job.id,
+              (entry) => entry.slotId === slot.id,
+              { itemId: item.id, productId: item.productId, slotId: slot.id, kind: 'video', status: slot.status, error: slot.error || '' },
+            )
+          },
+        })
+        const created = (res.results || []).reduce((acc, r) => acc + (r.created || 0), 0)
+        const failed = (res.results || []).reduce((acc, r) => acc + (r.failed || 0), 0)
+        const payload = { ...res, jobId: job.id }
+        jobRegistry.completeJob(job.id, {
+          status: failed === 0 ? 'completed' : created > 0 ? 'partial' : 'failed',
+          result: payload,
+          progress: { completed: created, failed, total: plan.planned },
+          error: failed > 0 && created === 0 ? '生视频失败' : '',
+        })
+        return payload
+      }
+      if (!awaitCompletion) {
+        runInBackground(job.id, execute)
+        return { accepted: true, planned: plan.planned, job: jobRegistry.getJob(job.id) }
+      }
+      return execute()
     }
+
     if (kind === 'sync_omnimux_products') {
+      if (productIds.length === 0) throw new SelectionError('invalid-request', 'productIds array is required')
+      if (!awaitCompletion) {
+        const job = jobRegistry.createJob({
+          kind: 'sync_omnimux_products',
+          title: `同步商品库 (${productIds.length})`,
+          targetIds: productIds,
+          status: 'running',
+          total: productIds.length,
+          items: productIds.map((id) => ({ itemId: String(id), kind: 'sync', status: 'queued' })),
+        })
+        runInBackground(job.id, async () => {
+          const res = await assetsPipeline.syncToOmnimuxProducts({ productIds })
+          const failed = res.total - res.succeeded
+          const nextItems = (res.results || []).map((entry) => ({
+            itemId: entry.id || entry.productId,
+            productId: entry.productId,
+            kind: 'sync',
+            status: entry.ok ? 'completed' : 'failed',
+            error: entry.ok ? '' : (entry.error || '同步失败'),
+          }))
+          jobRegistry.completeJob(job.id, {
+            status: failed === 0 ? 'completed' : res.succeeded > 0 ? 'partial' : 'failed',
+            items: nextItems,
+            progress: { completed: res.succeeded, failed, total: res.total },
+            result: res,
+            error: failed > 0 && res.succeeded === 0 ? (nextItems.find((x) => x.error)?.error || '同步失败') : '',
+          })
+        })
+        return { accepted: true, job: jobRegistry.getJob(job.id) }
+      }
       return assetsPipeline.syncToOmnimuxProducts({ productIds })
     }
     throw new SelectionError('invalid-request', `Unsupported asset generation kind: ${kind}`)
@@ -256,8 +531,40 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
     if (action === 'run_now') {
       const id = String(args.id || '').trim()
       if (!id) throw new SelectionError('invalid-request', 'schedule id is required')
-      const run = await scheduler.runScheduleNow(id, 'manual')
-      return { ok: true, run }
+      const awaitCompletion = args.awaitCompletion !== false
+      const prepared = typeof scheduler.prepareScheduleRun === 'function'
+        ? scheduler.prepareScheduleRun(id, 'manual')
+        : null
+      if (!prepared) {
+        const run = await scheduler.runScheduleNow(id, 'manual')
+        return { ok: true, run }
+      }
+      const job = jobRegistry.createJob({
+        kind: 'schedule_run',
+        title: `定时选品 ${prepared.schedule.name}`,
+        targetId: prepared.schedule.id,
+        targetIds: [prepared.schedule.id],
+        status: 'running',
+        total: 1,
+        items: [{ itemId: prepared.schedule.id, status: 'running' }],
+      })
+      const execute = async () => {
+        const run = await scheduler.executeScheduleRun(prepared)
+        const ok = run?.status === 'completed'
+        jobRegistry.completeJob(job.id, {
+          status: ok ? 'completed' : 'failed',
+          items: [{ itemId: prepared.schedule.id, status: ok ? 'completed' : 'failed', error: run?.error || '' }],
+          progress: { completed: ok ? 1 : 0, failed: ok ? 0 : 1, total: 1 },
+          result: { run },
+          error: run?.error || '',
+        })
+        return { ok: true, run, jobId: job.id }
+      }
+      if (!awaitCompletion) {
+        runInBackground(job.id, execute)
+        return { ok: true, accepted: true, run: prepared.run, job: jobRegistry.getJob(job.id) }
+      }
+      return execute()
     }
     if (action === 'delete') {
       const denied = confirmSelectionAction(args.confirm, '删除自动选品定时任务')
@@ -342,10 +649,19 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
     if (!item) {
       throw new SelectionError('not-found', `Library item ${cleanItemId} not found`)
     }
-    const slots = [...(item.generatedImages || []), ...(item.generatedVideos || [])]
-    const slot = slots.find((entry) => entry && entry.id === cleanSlotId && entry.status === 'ready' && entry.path)
-    if (!slot) {
-      throw new SelectionError('not-found', `Media slot ${cleanSlotId} not found`)
+    let targetPath = ''
+    if (cleanSlotId === 'cover') {
+      if (!item.localCoverPath || item.coverStatus !== 'ready') {
+        throw new SelectionError('not-found', `Cover for item ${cleanItemId} not found`)
+      }
+      targetPath = item.localCoverPath
+    } else {
+      const slots = [...(item.generatedImages || []), ...(item.generatedVideos || [])]
+      const slot = slots.find((entry) => entry && entry.id === cleanSlotId && entry.status === 'ready' && entry.path)
+      if (!slot) {
+        throw new SelectionError('not-found', `Media slot ${cleanSlotId} not found`)
+      }
+      targetPath = slot.path
     }
     let assetsRootReal
     try {
@@ -355,7 +671,7 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
     }
     let fileReal
     try {
-      fileReal = realpathSync(slot.path)
+      fileReal = realpathSync(targetPath)
     } catch {
       throw new SelectionError('not-found', 'Media file missing')
     }
@@ -417,6 +733,8 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
     createTask,
     listTasks,
     getTask,
+    listJobs,
+    getJob,
     controlTask,
     listLibrary,
     ingestProducts,

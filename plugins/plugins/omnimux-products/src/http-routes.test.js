@@ -132,11 +132,14 @@ describe('ProductsDispatcher state', () => {
 describe('ProductsDispatcher CRUD', () => {
   it('creates, conflicts 409, 404s missing, and deletes via REST verbs', async () => {
     const { dispatcher, library } = makeDispatcher()
-    const created = await dispatcher.dispatch(post('/omnimux/products', {
-      name: '某防晒',
-      selling_points: '清爽不粘腻',
-      media: [{ real_path: realFile }],
-    }))
+    const created = await dispatcher.dispatch({
+      ...post('/omnimux/products', {
+        name: '某防晒',
+        selling_points: '清爽不粘腻',
+        media: [{ real_path: realFile }],
+      }),
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
+    })
     assert.equal(created.status, 200)
     assert.equal(created.body.product.cite, '@产品/某防晒')
     assert.equal(library.list().length, 1)
@@ -172,13 +175,18 @@ describe('ProductsDispatcher CRUD', () => {
 
   it('returns 400 for invalid or unavailable media without creating or changing products', async () => {
     const { dispatcher, library } = makeDispatcher()
-    for (const [path, code] of [
-      ['relative/hero.png', 'media-path-invalid'],
-      [join(root, 'missing.png'), 'media-path-unavailable'],
+    for (const [path, code, attested] of [
+      ['relative/hero.png', 'media-path-invalid', false],
+      [join(root, 'missing.png'), 'media-path-unavailable', true],
     ]) {
-      const rejected = await dispatcher.dispatch(post('/omnimux/products', {
+      const req = post('/omnimux/products', {
         name: '无效商品', media: [{ real_path: path }],
-      }))
+      })
+      const rejected = await dispatcher.dispatch(
+        attested
+          ? { ...req, takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })) }
+          : req,
+      )
       assert.equal(rejected.status, 400)
       assert.equal(rejected.body.error, code)
     }
@@ -187,9 +195,12 @@ describe('ProductsDispatcher CRUD', () => {
 
     const product = library.add({ name: '某防晒', price: '99', media: [{ real_path: realFile }] })
     const before = library.get(product.id)
-    const rejected = await dispatcher.dispatch(put(`/omnimux/products/${product.id}`, {
-      name: '新名称', price: '199', media: [{ real_path: join(root, 'missing.png') }],
-    }))
+    const rejected = await dispatcher.dispatch({
+      ...put(`/omnimux/products/${product.id}`, {
+        name: '新名称', price: '199', media: [{ real_path: join(root, 'missing.png') }],
+      }),
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
+    })
     assert.equal(rejected.status, 400)
     assert.equal(rejected.body.error, 'media-path-unavailable')
     assert.deepEqual(library.get(product.id), before)

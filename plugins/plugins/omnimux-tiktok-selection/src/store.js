@@ -526,6 +526,9 @@ export function createSelectionStore(opts = {}) {
       const record = {
         id: makeId('sel'),
         ...normalized,
+        localCoverPath: '',
+        coverStatus: normalized.coverUrl ? 'pending' : 'none',
+        coverError: '',
         selectionStatus: 'pending_review',
         reviewNotes: '',
         assetStatus: 'none',
@@ -871,11 +874,12 @@ export function createSelectionStore(opts = {}) {
 
   function recordRun(run) {
     const list = readRuns()
+    const status = String(run.status || 'completed')
     const record = {
       id: makeId('run'),
       scheduleId: String(run.scheduleId || ''),
       scheduleName: String(run.scheduleName || ''),
-      status: String(run.status || 'completed'),
+      status,
       trigger: String(run.trigger || 'manual'),
       sourceSummary: String(run.sourceSummary || ''),
       pulledCount: Number(run.pulledCount || 0),
@@ -886,11 +890,81 @@ export function createSelectionStore(opts = {}) {
       taskId: String(run.taskId || ''),
       error: String(run.error || ''),
       startedAt: run.startedAt || nowIso(),
-      finishedAt: run.finishedAt || nowIso(),
+      finishedAt: status === 'running' ? String(run.finishedAt || '') : (run.finishedAt || nowIso()),
     }
     list.unshift(record)
     saveRuns(list.slice(0, 200))
     return record
+  }
+
+  function updateRun(id, patchFnOrObj) {
+    const list = readRuns()
+    const idx = list.findIndex((r) => r.id === id)
+    if (idx === -1) return null
+    const cur = list[idx]
+    const patch = typeof patchFnOrObj === 'function' ? patchFnOrObj(cur) : patchFnOrObj
+    const updated = {
+      ...cur,
+      ...patch,
+      id: cur.id,
+    }
+    list[idx] = updated
+    saveRuns(list)
+    return updated
+  }
+
+  function reconcileOrphanState(reason = '任务因服务重启中断，请重试') {
+    const stamp = nowIso()
+    let slots = 0
+    const lib = readLibrary()
+    let libChanged = false
+    for (let i = 0; i < lib.length; i += 1) {
+      const item = lib[i]
+      let itemChanged = false
+      const fixSlots = (arr) => {
+        if (!Array.isArray(arr)) return arr
+        return arr.map((slot) => {
+          if (slot && (slot.status === 'generating' || slot.status === 'queued')) {
+            slots += 1
+            itemChanged = true
+            return { ...slot, status: 'failed', error: reason }
+          }
+          return slot
+        })
+      }
+      const nextImages = fixSlots(item.generatedImages)
+      const nextVideos = fixSlots(item.generatedVideos)
+      if (itemChanged) {
+        libChanged = true
+        const nextItem = {
+          ...item,
+          generatedImages: nextImages,
+          generatedVideos: nextVideos,
+          updatedAt: stamp,
+        }
+        nextItem.assetStatus = computeAssetStatus(nextItem)
+        lib[i] = nextItem
+      }
+    }
+    if (libChanged) saveLibrary(lib)
+
+    let runs = 0
+    const runList = readRuns()
+    let runsChanged = false
+    for (let i = 0; i < runList.length; i += 1) {
+      if (runList[i]?.status === 'running') {
+        runs += 1
+        runsChanged = true
+        runList[i] = {
+          ...runList[i],
+          status: 'failed',
+          error: reason,
+          finishedAt: stamp,
+        }
+      }
+    }
+    if (runsChanged) saveRuns(runList)
+    return { slots, runs }
   }
 
   function listRuns(filter = {}) {
@@ -965,6 +1039,8 @@ export function createSelectionStore(opts = {}) {
     updateSchedule,
     removeSchedule,
     recordRun,
+    updateRun,
+    reconcileOrphanState,
     listRuns,
     summaryStats,
   }

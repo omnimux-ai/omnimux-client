@@ -11,11 +11,12 @@ import { ASSET_TYPE_KEYS } from './AddAssetDialog.jsx'
  *   t: (key: string) => string,
  *   asset: any,
  *   busy: boolean,
+ *   error?: string,
  *   onClose: () => void,
  *   onSave: (patch: { name: string, type: string, description: string }) => void,
  * }} props
  */
-export function AssetDetail({ open = true, t, asset, busy, onClose, onSave }) {
+export function AssetDetail({ open = true, t, asset, busy, error = '', onClose, onSave }) {
   const [name, setName] = useState(asset?.name || '')
   const [type, setType] = useState(asset?.type || 'character')
   const [description, setDescription] = useState(asset?.description || '')
@@ -62,6 +63,7 @@ export function AssetDetail({ open = true, t, asset, busy, onClose, onSave }) {
       )}
     >
       <div className="omnimux-assets-detail-dialog-body">
+        {error ? <p className="omnimux-assets-error" role="alert">{error}</p> : null}
         <div className="omnimux-assets-detail-field">
           <InputField
             label={t('detail.name')}

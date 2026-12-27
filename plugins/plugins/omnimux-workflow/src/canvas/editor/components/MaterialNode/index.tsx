@@ -10,6 +10,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSaveRemoteAudio } from '../../hooks/useSaveRemoteAudio.ts';
+import { DIRECTOR_RETRY_EVENT, isDirectorTaskActive, isDirectorTaskOrigin } from '../../../components/director-panel/directorTaskActivity';
 import { AudioLines, Check, Clapperboard, Copy, Download, FileEdit, FileJson, FileSpreadsheet, Focus, Layers, MessageSquarePlus, Music, RefreshCw, Scan, Upload } from 'lucide-react';
 import { type NodeProps, useReactFlow } from '@xyflow/react';
 import type { MaterialNodeData, MaterialType, MaterialTool } from '../../../types/materialNode';
@@ -2423,6 +2424,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
 
   const offlineRecovery = useMemo(() => {
     if (!effectiveOffline) return undefined;
+    if (isDirectorTaskOrigin(nodeData.origin)) {
+      const origin = nodeData.origin;
+      return { hint: t('node.offlineDerivedHint'), action: { label: t('node.regenerate'), onClick: () => { window.dispatchEvent(new CustomEvent(DIRECTOR_RETRY_EVENT, { detail: { nodeId: id, origin } })); }, disabled: isDirectorTaskActive(origin, id) } };
+    }
     if (nodeData.origin === VIDEO_EXTRACTION_ORIGIN) {
       return {
         hint: t('node.offlineExtractHint'),
@@ -2538,6 +2543,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   ]);
 
   const handleMediaRetry = useCallback(() => {
+    if (isDirectorTaskOrigin(nodeData.origin)) {
+      window.dispatchEvent(new CustomEvent(DIRECTOR_RETRY_EVENT, { detail: { nodeId: id, origin: nodeData.origin } }));
+      return;
+    }
     if (nodeData.origin === VIDEO_EXTRACTION_ORIGIN) {
       void handleRetryVideoExtraction();
       return;

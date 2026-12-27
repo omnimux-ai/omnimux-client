@@ -6,7 +6,32 @@ import { useUIStore } from "../stores/ui-store";
 import { cancelProxyJob, queueProxies } from "./proxy-ingest";
 import { useDesktopIngestStore } from "./desktop-ingest";
 import { useProjectStore } from "../stores/project-store";
+import { useLoudnessStore } from "../stores/loudness-store";
 import { getBeatSyncBridge } from "../bridges/beat-sync-bridge";
+import { getBeatSyncBridge as getAudioTextBeatSyncBridge } from "../bridges/audio-text-sync-bridge";
+import { analyzeTimelineLoudness } from "./loudness";
+
+export interface DirectExportControls {
+  readonly cancel?: () => void;
+  readonly retry?: () => void;
+}
+
+let directExportControls: DirectExportControls = {};
+
+export function registerDirectExportControls(controls: DirectExportControls): () => void {
+  directExportControls = controls;
+  syncDirectExport();
+  return () => {
+    if (directExportControls === controls) {
+      directExportControls = {};
+      syncDirectExport();
+    }
+  };
+}
+
+export function getDirectExportControls(): DirectExportControls {
+  return directExportControls;
+}
 
 /**
  * Mirrors the existing job systems into the unified task registry. Nothing here runs work: the
@@ -54,9 +79,59 @@ function syncDirectExport(): void {
   backgroundTasks.syncSource(
     "export",
     isExporting
-      ? [{ task: { id: "export:direct", kind: "export", source: "export", title: "Export", detail: phase || undefined, status: "running", progress } }]
+      ? [{
+          task: {
+            id: "export:direct",
+            kind: "export",
+            source: "export",
+            title: "Export",
+            detail: phase || undefined,
+            status: "running",
+            progress,
+          },
+          controls: {
+            cancel: directExportControls.cancel,
+            retry: directExportControls.retry,
+          },
+        }]
       : [],
   );
+}
+
+function syncLoudness(): void {
+  const state = useLoudnessStore.getState();
+  if (state.status === "running") {
+    backgroundTasks.syncSource("loudness", [{
+      task: {
+        id: "analysis:loudness",
+        kind: "analysis",
+        source: "loudness",
+        title: "Loudness analysis",
+        status: "running",
+        progress: state.progress,
+      },
+      controls: {
+        cancel: () => useLoudnessStore.getState().cancel(),
+      },
+    }]);
+  } else if (state.status === "error") {
+    backgroundTasks.syncSource("loudness", [{
+      task: {
+        id: "analysis:loudness",
+        kind: "analysis",
+        source: "loudness",
+        title: "Loudness analysis",
+        status: "failed",
+        progress: 0,
+        error: state.error ?? "Loudness analysis failed.",
+      },
+      controls: {
+        retry: () => { void analyzeTimelineLoudness(); },
+      },
+    }]);
+  } else {
+    backgroundTasks.syncSource("loudness", []);
+  }
 }
 
 type ProxyItem = { task: BackgroundTaskInput; controls: { cancel: () => void; retry: () => void } };
@@ -149,12 +224,28 @@ function syncCopies(): void {
 
 function syncBeats(): void {
   const state = getBeatSyncBridge().getState();
-  backgroundTasks.syncSource(
-    "beat-detection",
-    state.isAnalyzing
-      ? [{ task: { id: "analysis:beats", kind: "analysis", source: "beat-detection", title: "Beat detection", status: "running", progress: state.progress / 100 } }]
-      : [],
-  );
+  const audioSyncState = getAudioTextBeatSyncBridge().getState();
+  const items: Array<{ task: BackgroundTaskInput; controls?: { cancel?: () => void } }> = [];
+  if (state.isAnalyzing) {
+    items.push({
+      task: { id: "analysis:beats", kind: "analysis", source: "beat-detection", title: "Beat detection", status: "running", progress: state.progress / 100 },
+    });
+  }
+  if (audioSyncState.isProcessing) {
+    items.push({
+      task: {
+        id: "analysis:beat-sync",
+        kind: "analysis",
+        source: "beat-detection",
+        title: "Beat sync analysis",
+        detail: audioSyncState.progress?.message,
+        status: "running",
+        progress: audioSyncState.progress ? audioSyncState.progress.percent / 100 : null,
+      },
+      controls: { cancel: () => getAudioTextBeatSyncBridge().cancel() },
+    });
+  }
+  backgroundTasks.syncSource("beat-detection", items);
 }
 
 let started: (() => void) | null = null;
@@ -167,12 +258,23 @@ export function startBackgroundTaskSources(): () => void {
   syncProxies();
   syncBeats();
   syncCopies();
+  syncLoudness();
+  let lastProjectId = useProjectStore.getState().project.id;
   const offs = [
     useExportQueueStore.subscribe((s, p) => { if (s.queue !== p.queue) syncExportQueue(); }),
     useUIStore.subscribe((s, p) => { if (s.exportState !== p.exportState) syncDirectExport(); }),
     previewProxyCache.store.subscribe(syncProxies),
     useDesktopIngestStore.subscribe((s, p) => { if (s.jobs !== p.jobs) syncProxies(); if (s.copying !== p.copying) syncCopies(); }),
     getBeatSyncBridge().subscribe(syncBeats),
+    getAudioTextBeatSyncBridge().subscribe(syncBeats),
+    useLoudnessStore.subscribe(syncLoudness),
+    useProjectStore.subscribe((s) => {
+      if (s.project.id === lastProjectId) return;
+      lastProjectId = s.project.id;
+      const loudness = useLoudnessStore.getState();
+      if (loudness.status === "running") loudness.cancel();
+      if (loudness.projectId && loudness.projectId !== lastProjectId) loudness.clear();
+    }),
   ];
   // Desktop watch folders: loaded on demand so the entry chunk does not carry it.
   let stopWatchTasks: (() => void) | null = null;

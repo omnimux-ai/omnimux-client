@@ -414,6 +414,16 @@ export class BeatSyncBridge {
     return new Blob([arrayBuffer], { type: "audio/wav" });
   }
 
+  cancel(): void {
+    this.analysisVersion++;
+    if (!this.state.isProcessing) return;
+    this.setState({
+      isProcessing: false,
+      progress: null,
+      error: null,
+    });
+  }
+
   reset(): void {
     this.analysisVersion++;
     this.setState({ ...initialState });

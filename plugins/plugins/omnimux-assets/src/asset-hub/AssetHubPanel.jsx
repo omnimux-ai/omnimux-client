@@ -302,6 +302,10 @@ export function AssetHubPanel(props) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [reloadToken, setReloadToken] = useState(0)
+  const [uploading, setUploading] = useState(false)
+  const [pendingUploads, setPendingUploads] = useState([])
+  const uploadingRef = useRef(false)
+  const inFlightPathsRef = useRef(new Set())
 
   // 提示反馈
   const [notice, setNotice] = useState(null)
@@ -354,8 +358,10 @@ export function AssetHubPanel(props) {
 
   // 5. 过滤后的卡片与已选状态映射（覆盖附件型与纯 Prompt 模板/技能卡）
   const displayItems = useMemo(() => {
-    return filterAssetHubItems(data, currentFilter, searchQuery)
-  }, [data, currentFilter, searchQuery])
+    const filtered = filterAssetHubItems(data, currentFilter, searchQuery)
+    if (activeTab !== 'assets' || pendingUploads.length === 0) return filtered
+    return [...pendingUploads, ...filtered]
+  }, [activeTab, data, currentFilter, searchQuery, pendingUploads])
 
   const selectedCardIds = useMemo(() => {
     const ids = new Set(attachedIds)
@@ -423,6 +429,7 @@ export function AssetHubPanel(props) {
   }
 
   const handleAttach = (item) => {
+    if (!item || item.pending === true) return
     const payload = adaptCardToAttachmentPayload(item)
     const prompt = getAssetHubCardPrompt(item)
     const doc = resolvePanelDocument()
@@ -541,11 +548,31 @@ export function AssetHubPanel(props) {
   }
 
   const handlePrimaryAction = async () => {
+    const doc = resolvePanelDocument()
+    const win = doc?.defaultView || (typeof window !== 'undefined' ? window : null)
+    if (activeTab === 'products') {
+      const wb = resolveWorkbenchApi(workbenchProp, doc)
+      const intent = { mode: 'create', kind: 'physical' }
+      if (win) {
+        win.__omnimuxProductsIntent = intent
+      }
+      if (typeof wb?.open === 'function') {
+        wb.open({ tabId: 'omnimux-assets:library', meta: { filterType: 'product' } })
+      }
+      if (win && typeof win.dispatchEvent === 'function' && typeof win.CustomEvent === 'function') {
+        win.dispatchEvent(new win.CustomEvent('omnimux-products:open', { detail: intent }))
+      }
+      return
+    }
+    if (uploadingRef.current) return
     const fetchFn = props.fetchImpl || (typeof window !== 'undefined' ? window.fetch : globalThis.fetch)
     if (typeof fetchFn !== 'function') {
       showNotice(isEn ? 'Upload service is unavailable' : '上传服务未就绪')
       return
     }
+    uploadingRef.current = true
+    let registeredPaths = []
+    let pendingId = ''
     try {
       const picked = await requestFilePicker(
         {
@@ -576,10 +603,26 @@ export function AssetHubPanel(props) {
       const pickedPaths = Array.isArray(picked.body?.paths) && picked.body.paths.length > 0
         ? picked.body.paths.filter((p) => typeof p === 'string' && p !== '')
         : (typeof picked.body?.path === 'string' && picked.body.path ? [picked.body.path] : [])
-      if (pickedPaths.length === 0) return
+      const uniquePaths = [...new Set(pickedPaths)].filter((p) => !inFlightPathsRef.current.has(p))
+      if (uniquePaths.length === 0) return
 
-      const baseName = deriveUploadAssetName(pickedPaths[0])
-      const payloadFiles = pickedPaths.map((realPath) => ({ real_path: realPath }))
+      registeredPaths = uniquePaths
+      for (const path of registeredPaths) inFlightPathsRef.current.add(path)
+      setUploading(true)
+      const baseName = deriveUploadAssetName(uniquePaths[0])
+      pendingId = `pending:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+      const pendingCard = {
+        id: pendingId,
+        lane: 'assets',
+        pending: true,
+        title: baseName,
+        name: baseName,
+        formatText: isEn ? 'UPLOADING' : '上传中',
+        raw: { id: pendingId, name: baseName, pending: true },
+      }
+      setPendingUploads((prev) => [pendingCard, ...prev])
+
+      const payloadFiles = uniquePaths.map((realPath) => ({ real_path: realPath }))
       const postAsset = async (assetName) => {
         const res = await fetchFn('/omnimux/assets/library', {
           method: 'POST',
@@ -607,6 +650,13 @@ export function AssetHubPanel(props) {
       setReloadToken((prev) => prev + 1)
     } catch (err) {
       showNotice(err instanceof Error ? err.message : (isEn ? 'Upload failed' : '上传失败'))
+    } finally {
+      for (const path of registeredPaths) inFlightPathsRef.current.delete(path)
+      if (pendingId) {
+        setPendingUploads((prev) => prev.filter((item) => item.id !== pendingId))
+      }
+      uploadingRef.current = false
+      setUploading(false)
     }
   }
 
@@ -636,6 +686,8 @@ export function AssetHubPanel(props) {
         onFilterChange={(f) => navStore.setSecondaryFilter(activeTab, f)}
         onSearchChange={(q) => navStore.setSearchQuery(q)}
         onActionClick={handlePrimaryAction}
+        actionLoading={activeTab === 'assets' && uploading}
+        actionDisabled={activeTab === 'assets' && uploading}
         isEn={isEn}
       />
 
@@ -653,6 +705,8 @@ export function AssetHubPanel(props) {
           onRetry={() => setReloadToken((prev) => prev + 1)}
           onClearSearch={() => navStore.setSearchQuery('')}
           onPrimaryAction={handlePrimaryAction}
+          actionLoading={activeTab === 'assets' && uploading}
+          actionDisabled={activeTab === 'assets' && uploading}
         />
       </div>
     </div>

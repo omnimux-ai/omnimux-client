@@ -53,6 +53,8 @@ import {
   recentClipRecipeSteps,
   type ClipRecipeStep,
 } from "../../../services/clip-recipes";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import { toast } from "../../../stores/notification-store";
 import { clipNow } from "../../../../../i18n/index.js";
 import { useClipT } from "../../../../../i18n/index.js";
@@ -129,6 +131,13 @@ export function WorkspaceRecipesPanel() {
   const [savingSteps, setSavingSteps] = useState<ClipRecipeStep[] | null>(null);
   const [recipeName, setRecipeName] = useState("");
   const [applying, setApplying] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const history = useProjectStore((state) => state.actionHistory);
   useSyncExternalStore(
     useCallback((listener) => history.subscribe(listener), [history]),
@@ -296,19 +305,38 @@ export function WorkspaceRecipesPanel() {
                               );
                               return;
                             }
+                            const guard = createProjectTaskGuard();
                             setApplying(true);
                             try {
-                              await applyClipRecipe(recipe, selectedClip.id);
-                              toast.success(clipNow()("Recipe applied"), recipe.name);
-                            } catch (error) {
-                              toast.error(
-                                clipNow()("Recipe could not be applied"),
-                                error instanceof Error
-                                  ? error.message
-                                  : clipNow()("Try again."),
+                              await backgroundTasks.track(
+                                {
+                                  id: `recipe:${guard.projectId}:${recipe.id}`,
+                                  kind: "other",
+                                  source: "recipes",
+                                  title: recipe.name,
+                                },
+                                async (ctx) => {
+                                  guard.assertSameProject();
+                                  if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+                                  await applyClipRecipe(recipe, selectedClip.id);
+                                },
                               );
+                              if (mountedRef.current && guard.isSameProject()) {
+                                toast.success(clipNow()("Recipe applied"), recipe.name);
+                              }
+                            } catch (error) {
+                              if (error instanceof DOMException && error.name === "AbortError") return;
+                              if (mountedRef.current && guard.isSameProject()) {
+                                toast.error(
+                                  clipNow()("Recipe could not be applied"),
+                                  error instanceof Error
+                                    ? error.message
+                                    : clipNow()("Try again."),
+                                );
+                              }
                             } finally {
-                              setApplying(false);
+                              guard.dispose();
+                              if (mountedRef.current) setApplying(false);
                             }
                           }}
                         >

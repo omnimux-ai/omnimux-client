@@ -92,7 +92,7 @@ function ProductChatButton({ translate, product, onAddToChat }) {
  *   onToggleSelect?: (product: any) => void,
  * }} props
  */
-export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAction, showEmptyAction = true, onEmptyAction, onOpen, onAddToChat, selectedIds, onToggleSelect }) {
+export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAction, showEmptyAction = true, onEmptyAction, onOpen, onAddToChat, onRetryImport, onDeleteProduct, selectedIds, onToggleSelect }) {
   const translate = typeof t === 'function' ? t : () => ''
   const safeEmptyLabel = emptyLabel || translate('empty.all')
   const safeEmptyActionLabel = emptyActionLabel ?? translate('add.button')
@@ -119,20 +119,27 @@ export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAc
         const { cover } = product
         const src = cover?.kind === 'image' && cover.id ? previewUrl(product.id, cover.id) : ''
         const digital = product.kind === 'digital'
+        const isImporting = product.status === 'importing'
+        const isImportFailed = product.status === 'import_failed'
         const selected = selectedIds?.has(product.id)
-        const subtitle = digital
-          ? product.link || product.brand_strategy?.brand_basic_info?.product?.name || product.description
-          : product.selling_points || product.description
+        const subtitle = isImporting
+          ? (translate('import.statusImporting') || '正在导入…')
+          : isImportFailed
+            ? (product.import_error || translate('import.statusFailed') || '导入失败')
+            : digital
+              ? product.link || product.brand_strategy?.brand_basic_info?.product?.name || product.description
+              : product.selling_points || product.description
         return (
           <MediaCard
             key={product.id}
-            className="omnimux-assets-focusable omnimux-assets-card omnimux-assets-card--tray omnimux-products-card"
+            className={`omnimux-assets-focusable omnimux-assets-card omnimux-assets-card--tray omnimux-products-card${isImporting ? ' omnimux-products-state-importing' : ''}${isImportFailed ? ' omnimux-products-state-import-failed' : ''}`}
+            data-status={product.status || 'active'}
             selected={selected}
-            onClick={onOpen ? () => onOpen(product) : undefined}
+            onClick={onOpen && !isImporting && !isImportFailed ? () => onOpen(product) : undefined}
             coverNode={(
               <div className="omnimux-assets-card-thumb">
                 <ProductCover key={src} src={src} digital={digital} />
-                {onToggleSelect ? (
+                {onToggleSelect && !isImporting ? (
                   <IconButton
                     variant="ghost"
                     size="xs"
@@ -147,7 +154,7 @@ export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAc
                     {selected ? <CheckIcon size={12} /> : <span />}
                   </IconButton>
                 ) : null}
-                {onAddToChat ? (
+                {onAddToChat && !isImporting && !isImportFailed ? (
                   <div className="omnimux-assets-card-corner">
                     <ProductChatButton translate={translate} product={product} onAddToChat={onAddToChat} />
                   </div>
@@ -160,6 +167,20 @@ export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAc
               </div>
             )}
             subtitle={subtitle || undefined}
+            footer={isImportFailed && (onRetryImport || onDeleteProduct) ? (
+              <div className="omnimux-products-import-actions" onClick={(e) => e.stopPropagation()}>
+                {onRetryImport ? (
+                  <Button variant="secondary" size="xs" onClick={() => onRetryImport(product)}>
+                    {translate('import.retry') || '重试'}
+                  </Button>
+                ) : null}
+                {onDeleteProduct ? (
+                  <Button variant="ghost" size="xs" onClick={() => onDeleteProduct(product)}>
+                    {translate('import.delete') || '删除'}
+                  </Button>
+                ) : null}
+              </div>
+            ) : undefined}
           />
         )
       })}
