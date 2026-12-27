@@ -390,6 +390,34 @@ export function createPublishRuntime({
         logger?.warn?.('omnimux-social: devicesStore unavailable during publish context', { error: err?.message })
       }
     }
+    const activeFarmByProfileId = new Map()
+    let farmsLoadError = null
+    if (typeof driver?.listFarms === 'function') {
+      try {
+        const farmRes = await driver.listFarms()
+        const farms = Array.isArray(farmRes?.farms) ? farmRes.farms : []
+        for (const farm of farms) {
+          if (!farm || farm.paused === true || farm.status === 'paused' || farm.status === 'completed' || farm.done === true) continue
+          const targets = Array.isArray(farm.targets)
+            ? farm.targets
+            : Array.isArray(farm.profiles)
+              ? farm.profiles
+              : []
+          for (const t of targets) {
+            const pid = typeof t?.id === 'string' ? t.id : (typeof t?.profile_id === 'string' ? t.profile_id : '')
+            if (pid && !activeFarmByProfileId.has(pid)) {
+              activeFarmByProfileId.set(pid, {
+                farmId: farm.id || null,
+                name: farm.name || farm.spec?.name || farm.id || 'warmup',
+              })
+            }
+          }
+        }
+      } catch (err) {
+        farmsLoadError = err instanceof Error ? err.message : String(err)
+        logger?.warn?.('omnimux-social: listFarms unavailable during publish context (fail-closed for browser preflight/inject)', { error: farmsLoadError })
+      }
+    }
     return {
       accounts,
       accountsById: new Map(accounts.map((a) => [a.id, a])),
@@ -399,6 +427,8 @@ export function createPublishRuntime({
       profiles,
       proxies,
       devices,
+      activeFarmByProfileId,
+      farmsLoadError,
     }
   }
 

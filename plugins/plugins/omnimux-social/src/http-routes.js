@@ -497,6 +497,12 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'GET' && pathname === '/personas') {
         return { status: 200, body: await dispatcher.manageRuntime({ action: 'list_personas' }, { caller: 'ui' }) }
       }
+      if (method === 'GET' && pathname === '/profiles/suggest-persona') {
+        return { status: 200, body: await dispatcher.manageRuntime({ ...query, action: 'suggest_persona' }, { caller: 'ui' }) }
+      }
+      if (method === 'POST' && pathname === '/profiles/preview') {
+        return { status: 200, body: await dispatcher.manageRuntime({ ...body, action: 'preview_profile' }, { caller: 'ui' }) }
+      }
       if (method === 'POST' && pathname === '/profiles') {
         return { status: 200, body: await dispatcher.manageRuntime({ ...body, action: 'upsert_profile' }, { caller: 'ui' }) }
       }
@@ -544,8 +550,53 @@ export function createHttpHandler(dispatcher, logger) {
         const subAction = body.action === 'diagnose' ? 'diagnose_proxy' : body.action === 'rotate' ? 'rotate_proxy' : 'check_proxy'
         return { status: 200, body: await dispatcher.manageRuntime({ ...body, action: subAction }, { caller: 'ui' }) }
       }
+      if (method === 'POST' && pathname === '/proxies/sniff') {
+        return { status: 200, body: await dispatcher.manageRuntime({ ...body, action: 'sniff_proxy' }, { caller: 'ui' }) }
+      }
       if (method === 'POST' && pathname === '/proxies/delete') {
         return withConfirmStatus(await dispatcher.manageRuntime({ ...body, action: 'delete_proxy' }, { caller: 'ui' }))
+      }
+
+      // Browser Quick Warmup & Multi-Day Farms
+      if (method === 'GET' && pathname === '/warmup/defaults') {
+        return { status: 200, body: await dispatcher.manageRuntime({ action: 'warm_defaults' }, { caller: 'ui' }) }
+      }
+      if (method === 'GET' && pathname === '/warmup/status') {
+        return { status: 200, body: await dispatcher.manageRuntime({ action: 'warm_status' }, { caller: 'ui' }) }
+      }
+      if (method === 'POST' && pathname === '/warmup/start') {
+        return withConfirmStatus(await dispatcher.manageRuntime({ ...body, action: 'warm_start' }, { caller: 'ui' }))
+      }
+      if (method === 'POST' && pathname === '/warmup/stop') {
+        return { status: 200, body: await dispatcher.manageRuntime({ ...body, action: 'warm_stop' }, { caller: 'ui' }) }
+      }
+      if (method === 'POST' && pathname === '/warmup/clear') {
+        return { status: 200, body: await dispatcher.manageRuntime({ action: 'warm_clear' }, { caller: 'ui' }) }
+      }
+      if (method === 'GET' && pathname === '/farms') {
+        return { status: 200, body: await dispatcher.manageRuntime({ action: 'farm_list' }, { caller: 'ui' }) }
+      }
+      if (method === 'POST' && pathname === '/farms') {
+        return withConfirmStatus(await dispatcher.manageRuntime({ ...body, action: 'farm_create' }, { caller: 'ui' }))
+      }
+      const farmPauseMatch = /^\/farms\/([^/]+)\/pause$/.exec(pathname)
+      if (method === 'POST' && farmPauseMatch) {
+        return {
+          status: 200,
+          body: await dispatcher.manageRuntime(
+            { ...body, action: 'farm_pause', farmId: decodeURIComponent(farmPauseMatch[1]) },
+            { caller: 'ui' },
+          ),
+        }
+      }
+      const farmDelMatch = /^\/farms\/([^/]+)$/.exec(pathname)
+      if (method === 'DELETE' && farmDelMatch) {
+        return withConfirmStatus(
+          await dispatcher.manageRuntime(
+            { action: 'farm_delete', farmId: decodeURIComponent(farmDelMatch[1]), confirm: body.confirm ?? query.confirm },
+            { caller: 'ui' },
+          ),
+        )
       }
 
       // Blocklists

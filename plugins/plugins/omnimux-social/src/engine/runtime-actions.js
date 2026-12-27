@@ -5,6 +5,7 @@ import { redactAny, redactProxy } from '../redact.js'
 import { requireConfirm } from '../../lib/host-kit.js'
 import { extractNetworkProbeInfo, normalizeExplicitProfileIds } from '../dispatcher-helpers.js'
 import { evaluateExitIpUsage } from './ip-purity.js'
+import { pickDiversePersona } from './persona-picker.js'
 import { parseProxyBatch, redactParsedProxy } from './proxy-parser.js'
 
 /**
@@ -15,6 +16,7 @@ export function createRuntimeActions({
   ctx,
   driver,
   accountsStore,
+  riskController = null,
   teamClient,
   sessionPool,
   getOverview,
@@ -117,6 +119,28 @@ export function createRuntimeActions({
       }
       case 'list_personas':
         return { ok: true, ...(await driver.listPersonas()) }
+      case 'suggest_persona': {
+        const [personasRes, profilesRes] = await Promise.all([
+          driver.listPersonas(),
+          driver.listProfiles({}).catch(() => ({ profiles: [] })),
+        ])
+        const picked = pickDiversePersona({
+          personas: Array.isArray(personasRes?.personas) ? personasRes.personas : [],
+          profiles: Array.isArray(profilesRes?.profiles) ? profilesRes.profiles : [],
+          platform: params.platform,
+        })
+        return { ok: true, suggestion: picked }
+      }
+      case 'preview_profile': {
+        if (typeof driver.previewProfile !== 'function') {
+          throw new SocialError('runtime-unavailable', 'Driver does not support profile.preview')
+        }
+        const targetProfileId = params.profileId || params.id
+        if (targetProfileId) {
+          await ctx.assertProfileIdsUsableForCaller([targetProfileId], caller)
+        }
+        return driver.previewProfile(params.profile || params)
+      }
       case 'upsert_profile': {
         const profileInput = params.profile || params
         if (typeof profileInput?.id === 'string' && profileInput.id.trim()) {
@@ -130,7 +154,7 @@ export function createRuntimeActions({
         const profileId = params.profileId || params.id
         await ctx.assertProfileIdsUsableForCaller([profileId], caller)
         const cdp = params.cdp !== false
-        const allAccounts = await accountsStore.list().catch(() => [])
+        const allAccounts = await accountsStore.list()
         const nonArchived = allAccounts.filter((a) => a && a.profileId === profileId && a.status !== 'archived')
         const canBypassRiskGate = caller === 'ui' && params.ignoreRiskGate === true && params.confirm === true
         if (nonArchived.length > 0 && !canBypassRiskGate) {
@@ -351,11 +375,23 @@ export function createRuntimeActions({
           profiles: driverCtx.profiles,
           proxies: driverCtx.proxies,
         })
+        const suggestedKind = raw?.result?.suggested_kind || raw?.suggested_kind || null
         return {
           ...raw,
           ipPurity: probe.ipPurity,
           exitIpUsage,
+          suggestedKind,
         }
+      }
+      case 'sniff_proxy': {
+        if (typeof driver.sniffProxy !== 'function') {
+          throw new SocialError('runtime-unavailable', 'Driver does not support proxies.sniff')
+        }
+        return driver.sniffProxy({
+          host: params.host,
+          port: params.port,
+          allowLocalLoopback: caller === 'ui' && params.allowLocalLoopback === true,
+        })
       }
       case 'rotate_proxy':
         return driver.checkProxy({ proxyId: params.proxyId, action: 'rotate', geoipPath: params.geoipPath })
@@ -434,6 +470,238 @@ export function createRuntimeActions({
       }
       case 'mirror_stop':
         return { ok: true, mirror: await driver.stopMirror() }
+
+      // Browser Quick Warmup & Multi-Day Farm Scheduling
+      case 'warm_defaults':
+        if (typeof driver.getWarmDefaults !== 'function') {
+          throw new SocialError('runtime-unavailable', 'Driver does not support warm.defaults')
+        }
+        return { ok: true, ...(await driver.getWarmDefaults()) }
+      case 'warm_status':
+        if (typeof driver.getWarmStatus !== 'function') {
+          throw new SocialError('runtime-unavailable', 'Driver does not support warm.status')
+        }
+        return { ok: true, ...(await driver.getWarmStatus()) }
+      case 'warm_start': {
+        if (typeof driver.startWarmup !== 'function') {
+          throw new SocialError('runtime-unavailable', 'Driver does not support warm.start')
+        }
+        const guard = requireConfirm(params.confirm, 'warm_start')
+        if (guard) return guard
+        const targetIds = normalizeExplicitProfileIds([
+          params.profileId,
+          ...(Array.isArray(params.profileIds) ? params.profileIds : []),
+        ])
+        if (targetIds.length === 0) {
+          throw new SocialError('invalid-input', 'At least one profileId is required for warm_start')
+        }
+        await ctx.assertProfileIdsUsableForCaller(targetIds, caller)
+        const allAccounts = await accountsStore.list()
+        const [{ profiles, proxies }, devices] = await Promise.all([
+          ctx.safeLoadDriverContext(),
+          ctx.safeLoadDevices(),
+        ])
+        const canBypassRiskGate = caller === 'ui' && params.ignoreRiskGate === true && params.confirm === true
+        const riskSnap = riskController
+          ? await riskController.getOverview({ accounts: allAccounts, proxies, profiles, devices })
+          : null
+        for (const pid of targetIds) {
+          const bound = allAccounts.filter((a) => a && a.profileId === pid && a.status !== 'archived')
+          if (!canBypassRiskGate) {
+            for (const acc of bound) {
+              const cons = evaluateAccountConsistency({ account: acc, accounts: allAccounts, profiles, proxies, devices })
+              if (cons.level === 'high') {
+                const highMsgs = cons.checks.filter((c) => c?.level === 'high' && c.message).map((c) => c.message)
+                throw new SocialError(
+                  'consistency-high-risk',
+                  highMsgs.join('; ') || 'High anti-association risk blocked browser warmup.',
+                  { accountId: acc.id, profileId: pid, checks: cons.checks },
+                )
+              }
+            }
+          }
+          if (riskSnap && bound.length > 0) {
+            for (const acc of bound) {
+              const entry = riskSnap?.accounts?.find((item) => item.accountId === acc.id)
+              if (entry?.stage === 'restricted') {
+                throw new SocialError('risk-blocked', `Account "${acc.handle}" is restricted and cannot run warmup`)
+              }
+              if (entry?.exitKey && riskSnap?.activeBreakers?.some((b) => b.exitKey === entry.exitKey)) {
+                throw new SocialError('circuit-open', `Exit "${entry.exitKey}" has an active circuit breaker`)
+              }
+            }
+          }
+        }
+        const names = {}
+        for (const pid of targetIds) {
+          const prof = profiles.find((p) => p && p.id === pid)
+          if (prof?.name) names[pid] = prof.name
+        }
+        const res = await driver.startWarmup({
+          profileIds: targetIds,
+          urls: params.urls,
+          dwellSeconds: params.dwellSeconds,
+          followLink: params.followLink !== false,
+          closeAfter: params.closeAfter !== false,
+          names,
+        })
+        await riskController?.recordAuditEvent?.({
+          type: 'warmup_started',
+          caller,
+          reason: `profiles=${targetIds.length}`,
+        })
+        return res
+      }
+      case 'warm_stop': {
+        if (typeof driver.stopWarmup !== 'function') {
+          throw new SocialError('runtime-unavailable', 'Driver does not support warm.stop')
+        }
+        const targetId = params.profileId || params.id
+        await ctx.assertProfileIdsUsableForCaller([targetId], caller)
+        const res = await driver.stopWarmup({ profileId: targetId })
+        await riskController?.recordAuditEvent?.({
+          type: 'warmup_stopped',
+          caller,
+          reason: `profile=${targetId}`,
+        })
+        return res
+      }
+      case 'warm_clear': {
+        if (typeof driver.clearWarmup !== 'function') {
+          throw new SocialError('runtime-unavailable', 'Driver does not support warm.clear')
+        }
+        return driver.clearWarmup()
+      }
+      case 'farm_list':
+        if (typeof driver.listFarms !== 'function') {
+          throw new SocialError('runtime-unavailable', 'Driver does not support farm.list')
+        }
+        return { ok: true, ...(await driver.listFarms()) }
+      case 'farm_create': {
+        if (typeof driver.createFarm !== 'function') {
+          throw new SocialError('runtime-unavailable', 'Driver does not support farm.create')
+        }
+        const guard = requireConfirm(params.confirm, 'farm_create')
+        if (guard) return guard
+        const targetIds = normalizeExplicitProfileIds([
+          params.profileId,
+          ...(Array.isArray(params.profileIds) ? params.profileIds : []),
+          ...(Array.isArray(params.targets) ? params.targets.map((t) => t?.id) : []),
+        ])
+        if (targetIds.length === 0) {
+          throw new SocialError('invalid-input', 'At least one profileId is required for farm_create')
+        }
+        await ctx.assertProfileIdsUsableForCaller(targetIds, caller)
+        const allAccounts = await accountsStore.list()
+        const [{ profiles, proxies }, devices] = await Promise.all([
+          ctx.safeLoadDriverContext(),
+          ctx.safeLoadDevices(),
+        ])
+        const canBypassRiskGate = caller === 'ui' && params.ignoreRiskGate === true && params.confirm === true
+        const hostTz = typeof Intl?.DateTimeFormat === 'function'
+          ? (Intl.DateTimeFormat().resolvedOptions()?.timeZone || 'UTC')
+          : 'UTC'
+        const targets = []
+        const riskSnap = riskController
+          ? await riskController.getOverview({ accounts: allAccounts, proxies, profiles, devices })
+          : null
+        for (const pid of targetIds) {
+          const bound = allAccounts.filter((a) => a && a.profileId === pid && a.status !== 'archived')
+          if (!canBypassRiskGate) {
+            for (const acc of bound) {
+              const cons = evaluateAccountConsistency({ account: acc, accounts: allAccounts, profiles, proxies, devices })
+              if (cons.level === 'high') {
+                const highMsgs = cons.checks.filter((c) => c?.level === 'high' && c.message).map((c) => c.message)
+                throw new SocialError(
+                  'consistency-high-risk',
+                  highMsgs.join('; ') || 'High anti-association risk blocked farm scheduling.',
+                  { accountId: acc.id, profileId: pid, checks: cons.checks },
+                )
+              }
+            }
+          }
+          for (const acc of bound) {
+            const entry = riskSnap?.accounts?.find((item) => item.accountId === acc.id)
+            if (entry?.stage === 'restricted') {
+              throw new SocialError('risk-blocked', `Account "${acc.handle}" is restricted and cannot join a warmup farm`)
+            }
+            if (entry?.exitKey && riskSnap?.activeBreakers?.some((b) => b.exitKey === entry.exitKey)) {
+              throw new SocialError('circuit-open', `Exit "${entry.exitKey}" has an active circuit breaker`)
+            }
+          }
+          const prof = profiles.find((p) => p && p.id === pid) || null
+          const acc = bound[0] || null
+          const effectiveProxyId = acc?.proxyId || prof?.proxy_id || prof?.proxy?.id || null
+          const proxy = effectiveProxyId ? proxies.find((px) => px.id === effectiveProxyId) || prof?.proxy || null : prof?.proxy || null
+          const timezone = proxy?.last_timezone || prof?.timezone || hostTz
+          targets.push({ id: pid, name: prof?.name || pid, timezone })
+        }
+        const res = await driver.createFarm({
+          name: params.name,
+          urls: params.urls,
+          days: params.days,
+          sitesPerDay: params.sitesPerDay,
+          hours: params.hours,
+          dwellSeconds: params.dwellSeconds,
+          followLink: params.followLink !== false,
+          atOnce: params.atOnce,
+          setStage: caller === 'ui' && params.setStage === true,
+          targets,
+        })
+        await riskController?.recordAuditEvent?.({
+          type: 'farm_created',
+          caller,
+          reason: `profiles=${targets.length}, days=${params.days ?? 7}`,
+        })
+        return res
+      }
+      case 'farm_pause': {
+        if (caller !== 'ui') {
+          throw new SocialError(
+            'account-permission-owner-only',
+            'Pausing or resuming warmup farms (which govern cold_start_farm_lock) is restricted to direct owner UI actions',
+          )
+        }
+        if (typeof driver.pauseFarm !== 'function') {
+          throw new SocialError('runtime-unavailable', 'Driver does not support farm.pause')
+        }
+        const farmId = params.farmId || params.id
+        const listed = await driver.listFarms()
+        const farm = (listed.farms || []).find((f) => f && f.id === farmId)
+        if (!farm) throw new SocialError('not-found', `Warmup farm "${farmId}" not found`)
+        const paused = params.paused !== false
+        const res = await driver.pauseFarm({ farmId, paused })
+        await riskController?.recordAuditEvent?.({
+          type: paused ? 'farm_paused' : 'farm_resumed',
+          caller,
+          reason: `farm=${farmId}`,
+        })
+        return res
+      }
+      case 'farm_delete': {
+        if (caller !== 'ui') {
+          throw new SocialError(
+            'account-permission-owner-only',
+            'Deleting warmup farms (which govern cold_start_farm_lock) is restricted to direct owner UI actions',
+          )
+        }
+        if (typeof driver.deleteFarm !== 'function') {
+          throw new SocialError('runtime-unavailable', 'Driver does not support farm.delete')
+        }
+        const guard = requireConfirm(params.confirm, 'farm_delete')
+        if (guard) return guard
+        const farmId = params.farmId || params.id
+        const listed = await driver.listFarms()
+        const farm = (listed.farms || []).find((f) => f && f.id === farmId)
+        if (!farm) throw new SocialError('not-found', `Warmup farm "${farmId}" not found`)
+        const res = await driver.deleteFarm({ farmId })
+        await riskController?.recordAuditEvent?.({
+          type: 'farm_deleted',
+          caller,
+          reason: `farm=${farmId}`,
+        })
+        return res
+      }
 
       default:
         throw new SocialError('invalid-input', `Unknown runtime action "${action}"`)

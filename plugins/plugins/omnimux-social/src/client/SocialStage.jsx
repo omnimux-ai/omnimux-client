@@ -418,6 +418,7 @@ export function SocialStage({ t, visible = true }) {
           {activeTab === 'risk' && (
             <RiskGuardTab
               riskOverview={riskOverview}
+              profiles={profiles}
               stageVisible={visible}
               t={t}
               notify={notify}

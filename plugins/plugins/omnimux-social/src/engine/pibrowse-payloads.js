@@ -1,4 +1,5 @@
 import { SocialError } from '../errors.js'
+import { validateProfileOverrides } from './profile-overrides-guard.js'
 import { assertSafeProxyActionUrlSyntax } from './proxy-url-guard.js'
 
 export function cleanOptionalId(val) {
@@ -140,8 +141,10 @@ export function normalizeProfilePayload(body = {}, existing = null, opts = {}) {
           : null
         : (existing ? (existing.languages ?? null) : defaultLanguages),
     overrides:
-      body.overrides && typeof body.overrides === 'object' && !Array.isArray(body.overrides)
-        ? body.overrides
+      body.overrides !== undefined
+        ? (body.overrides && typeof body.overrides === 'object' && !Array.isArray(body.overrides) && Object.keys(body.overrides).length === 0
+            ? {}
+            : validateProfileOverrides(body.overrides).overrides)
         : existing?.overrides && typeof existing.overrides === 'object' && !Array.isArray(existing.overrides)
           ? existing.overrides
           : {},

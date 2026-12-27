@@ -32,15 +32,40 @@ describe('Anti-Risk P0 UI wiring and locale hygiene', () => {
     assert.ok(riskCode.includes('data-align-locale-btn'))
     assert.ok(riskCode.includes('data-lock-exit-ip-btn'))
     assert.ok(riskCode.includes('data-unlock-exit-ip-btn'))
+    assert.ok(riskCode.includes('data-risk-kpi-diversity'))
+    assert.ok(riskCode.includes('data-risk-diversity-alert'))
+    assert.ok(riskCode.includes('data-risk-warmup-card'))
+    assert.ok(riskCode.includes('data-cold-start-lock-badge'))
 
     const runtimeCode = await bundleComponent(resolve(__dirname, 'RuntimeEnvTab.jsx'))
     assert.ok(runtimeCode.includes('data-proxy-purity'))
     assert.ok(runtimeCode.includes('data-proxy-usage'))
+    assert.ok(runtimeCode.includes('data-proxy-sniff-btn'))
+    assert.ok(runtimeCode.includes('data-proxy-loopback-optin'))
+    assert.ok(runtimeCode.includes('data-proxy-suggested-kind'))
+    assert.ok(runtimeCode.includes('data-profile-configure-btn'))
+    assert.ok(runtimeCode.includes('data-profile-preview-modal'))
+    assert.ok(runtimeCode.includes('data-profile-suggest-btn'))
+    assert.ok(runtimeCode.includes('data-profile-preview-run-btn'))
+    assert.ok(runtimeCode.includes('keep_custom'))
 
     assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
     const sample = renderToStaticMarkup(
-      React.createElement('div', null, zh.riskCollisionCardTitle, zh.riskAlignLocaleBtn, zh.riskLockExitIpBtn, zh.proxyExitSamePlatWarn),
+      React.createElement(
+        'div',
+        null,
+        zh.riskCollisionCardTitle,
+        zh.riskAlignLocaleBtn,
+        zh.riskLockExitIpBtn,
+        zh.proxyExitSamePlatWarn,
+        zh.proxySniffBtn,
+        zh.profileConfigTitle,
+        zh.riskWarmupCardTitle,
+        zh.riskColdStartLockBadge,
+      ),
     )
     assert.equal(sample.includes('·'), false)
+    assert.equal(Object.values(zh).some((v) => typeof v === 'string' && v.includes('·')), false)
+    assert.equal(Object.values(en).some((v) => typeof v === 'string' && v.includes('·')), false)
   })
 })

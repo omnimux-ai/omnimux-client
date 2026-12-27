@@ -9,6 +9,7 @@ import { createDispatcherContext } from './dispatcher-helpers.js'
 import { createAccountActions } from './accounts/account-actions.js'
 import { createAutomationActions } from './automation/automation-actions.js'
 import { createDeviceActions } from './devices/device-actions.js'
+import { analyzePersonaDiversity } from './engine/persona-picker.js'
 import { createRuntimeActions } from './engine/runtime-actions.js'
 
 /**
@@ -168,12 +169,25 @@ export function createSocialDispatcher(deps) {
 
   async function getRiskOverview() {
     if (!riskController) {
-      return { ok: true, accounts: [], activeBreakers: [], activeLocks: [], auditLog: [], summary: {} }
+      return {
+        ok: true,
+        accounts: [],
+        activeBreakers: [],
+        activeLocks: [],
+        auditLog: [],
+        summary: {},
+        personaDiversity: analyzePersonaDiversity({ profiles: [], personas: [], accounts: [] }),
+        warmupJobs: [],
+        farms: [],
+      }
     }
-    const [accounts, driverCtx, devices] = await Promise.all([
+    const [accounts, driverCtx, devices, personasRes, warmRes, farmsRes] = await Promise.all([
       accountsStore.list(),
       ctx.safeLoadDriverContext(),
       ctx.safeLoadDevices(),
+      typeof driver?.listPersonas === 'function' ? driver.listPersonas().catch(() => ({ personas: [] })) : Promise.resolve({ personas: [] }),
+      typeof driver?.getWarmStatus === 'function' ? driver.getWarmStatus().catch(() => ({ jobs: [] })) : Promise.resolve({ jobs: [] }),
+      typeof driver?.listFarms === 'function' ? driver.listFarms().catch(() => ({ farms: [] })) : Promise.resolve({ farms: [] }),
     ])
     const data = await riskController.getOverview({
       accounts,
@@ -181,7 +195,45 @@ export function createSocialDispatcher(deps) {
       profiles: driverCtx.profiles,
       devices,
     })
-    return { ok: true, ...data }
+    const personas = Array.isArray(personasRes?.personas) ? personasRes.personas : []
+    const warmupJobs = Array.isArray(warmRes?.jobs) ? warmRes.jobs : []
+    const farms = Array.isArray(farmsRes?.farms) ? farmsRes.farms : []
+    const activeFarmByProfileId = new Map()
+    for (const farm of farms) {
+      if (!farm || farm.paused === true || farm.status === 'paused' || farm.status === 'completed' || farm.done === true) continue
+      const targets = Array.isArray(farm.targets)
+        ? farm.targets
+        : Array.isArray(farm.profiles)
+          ? farm.profiles
+          : []
+      for (const t of targets) {
+        const pid = typeof t?.id === 'string' ? t.id : (typeof t?.profile_id === 'string' ? t.profile_id : '')
+        if (pid && !activeFarmByProfileId.has(pid)) {
+          activeFarmByProfileId.set(pid, { farmId: farm.id || null, name: farm.name || farm.spec?.name || farm.id || 'warmup' })
+        }
+      }
+    }
+    const enrichedAccounts = (data.accounts || []).map((item) => {
+      const boundAcc = accounts.find((a) => a && a.id === item.accountId)
+      const activeWarmupFarm = boundAcc?.profileId ? (activeFarmByProfileId.get(boundAcc.profileId) || null) : null
+      return {
+        ...item,
+        ...(activeWarmupFarm ? { activeWarmupFarm } : { activeWarmupFarm: null }),
+      }
+    })
+    const personaDiversity = analyzePersonaDiversity({
+      profiles: driverCtx.profiles,
+      personas,
+      accounts,
+    })
+    return {
+      ok: true,
+      ...data,
+      accounts: enrichedAccounts,
+      personaDiversity,
+      warmupJobs,
+      farms,
+    }
   }
 
   async function getDiagnostics() {
@@ -212,6 +264,7 @@ export function createSocialDispatcher(deps) {
     ctx,
     driver,
     accountsStore,
+    riskController,
     teamClient,
     sessionPool,
     getOverview,
@@ -611,6 +664,9 @@ export function createSocialDispatcher(deps) {
         const targetIp = requestedIp || verifiedProxyIp
         if (!targetIp) {
           throw new SocialError('invalid-input', 'No verified proxy exit IP available; probe the proxy first before locking')
+        }
+        if (acc.strictExitIpLock === true && acc.boundExitIp === targetIp) {
+          return { ok: true, account: acc, unchanged: true }
         }
         const isRebind = Boolean(acc.strictExitIpLock && acc.boundExitIp !== targetIp)
         if (isRebind) {

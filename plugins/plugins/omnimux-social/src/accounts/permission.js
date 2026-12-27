@@ -47,6 +47,35 @@ function checkMcpOpenUrlSafety(args) {
   return null
 }
 
+function checkMcpUrlListSafety(upstreamToolName, args) {
+  const urls = []
+  if (typeof args?.url === 'string' && args.url.trim()) urls.push(args.url)
+  if (typeof args?.targetUrl === 'string' && args.targetUrl.trim()) urls.push(args.targetUrl)
+  if (typeof args?.href === 'string' && args.href.trim()) urls.push(args.href)
+  for (const listCandidate of [args?.urls, args?.plan?.urls, args?.spec?.urls]) {
+    if (Array.isArray(listCandidate)) {
+      for (const item of listCandidate) {
+        if (typeof item !== 'string' || !item.trim()) {
+          return makePolicyDenyDecision('unsafe-url', `MCP ${upstreamToolName} blocked: warmup URL entries must be non-empty strings`)
+        }
+        urls.push(item)
+      }
+    } else if (typeof listCandidate === 'string' && listCandidate.trim()) {
+      urls.push(listCandidate)
+    }
+  }
+  for (const raw of urls) {
+    const res = checkMcpOpenUrlSafety({ url: raw })
+    if (res) {
+      return {
+        ...res,
+        reason: res.reason.replace('MCP browser navigation blocked', `MCP ${upstreamToolName} blocked`),
+      }
+    }
+  }
+  return null
+}
+
 function checkMcpPublishSemantics(upstreamToolName, args) {
   if (!args || typeof args !== 'object') return null
   if (args.purpose === 'publish_or_submit' || args.submit === true) {
@@ -80,7 +109,7 @@ function checkMcpPublishSemantics(upstreamToolName, args) {
     const isRisky = PUBLISH_OR_RISK_ACTION_RE.test(f) || EXACT_RISKY_LABEL_RE.test(f)
     if (!isRisky) return false
     // Only exempt if the exact matched text itself indicates a safe draft-only action
-    return !(DRAFT_SAFE_HINT_RE.test(f) && !/(立即发布|确认发布|删除账号|永久删除|立即付款|确认支付)/.test(f))
+    return !(DRAFT_SAFE_HINT_RE.test(f) && !/(publish\s+now|confirm\s+publish|post\s+now|submit\s+post|send\s+post|delete\s+(?:account|post)|remove\s+account|permanent(?:ly)?\s+delete|purchase|checkout|pay\s+now|confirm\s+payment|transfer|wire|立即发布|确认发布|删除账号|永久删除|立即付款|确认支付)/i.test(f))
   })
   if (hitText) {
     return makePolicyDenyDecision(
@@ -258,6 +287,15 @@ export function extractMcpProfileRefs(args) {
       }
     }
   }
+  if (Array.isArray(args.targets)) {
+    for (const target of args.targets) {
+      if (target && typeof target === 'object') {
+        for (const tk of ['id', 'profileId', 'profile_id']) {
+          if (typeof target[tk] === 'string') pushProfileRef(seen, refs, target[tk])
+        }
+      }
+    }
+  }
   return refs
 }
 
@@ -293,6 +331,10 @@ export function createMcpBrowserPermissionGuard({ accountsStore, driver, logger 
     if (upstreamToolName === 'fury_open_url') {
       const unsafeUrl = checkMcpOpenUrlSafety(exec?.arguments)
       if (unsafeUrl) return unsafeUrl
+    }
+    if (upstreamToolName === 'fury_warm_up' || upstreamToolName === 'fury_farm_plan') {
+      const unsafeWarmupUrl = checkMcpUrlListSafety(upstreamToolName, exec?.arguments)
+      if (unsafeWarmupUrl) return unsafeWarmupUrl
     }
     if (upstreamToolName === 'fury_click' || upstreamToolName === 'fury_type') {
       const riskyAction = checkMcpPublishSemantics(upstreamToolName, exec?.arguments)

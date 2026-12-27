@@ -171,6 +171,7 @@ export function createPublishOrchestrator(deps) {
       media,
       coverMode: input.coverMode,
       cover,
+      overrideColdStartLock: caller === 'ui' && input.overrideColdStartLock === true,
       accounts: selectedAccounts,
     })
   }
