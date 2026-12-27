@@ -13,6 +13,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { errorKey } from './commands.jsx'
 import { focusFirstFocusable, isImeComposing, stepMenuFocus } from './a11y-helpers.js'
+import { buildAuxiliaryModelOptions } from './model-options.js'
 
 const SUMMARY_POLL_MS = 1500
 const CONFIRM_RESET_MS = 3000
@@ -220,6 +221,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
 
   const [limitInputs, setLimitInputs] = useState({ bot: '8000', group: '12000', team: '4000' })
   const [limitsDirty, setLimitsDirty] = useState(false)
+  const [availableModels, setAvailableModels] = useState([])
   const [configError, setConfigError] = useState()
   const [configBusy, setConfigBusy] = useState(false)
 
@@ -296,9 +298,29 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
   }, [effectivePrefs])
 
   const autoRecallEnabled = (syncedConfig?.memoryAutoRecall ?? effectivePrefs?.memoryAutoRecall ?? view?.memoryAutoRecall) !== false
+  const resolvedAuxModelRaw = syncedConfig && Object.hasOwn(syncedConfig, 'auxiliaryModel')
+    ? syncedConfig.auxiliaryModel
+    : (effectivePrefs?.auxiliaryModel ?? view?.auxiliaryModel ?? '')
+  const resolvedAuxModel = typeof resolvedAuxModelRaw === 'string' ? resolvedAuxModelRaw : ''
   const resolvedBotLimit = syncedConfig?.memoryLimits?.bot ?? effectivePrefs?.memoryLimits?.bot ?? view?.limits?.bot ?? 8000
   const resolvedGroupLimit = syncedConfig?.memoryLimits?.group ?? effectivePrefs?.memoryLimits?.group ?? view?.limits?.group ?? 12000
   const resolvedTeamLimit = syncedConfig?.memoryLimits?.team ?? effectivePrefs?.memoryLimits?.team ?? view?.limits?.team ?? 4000
+  const auxModelOptions = useMemo(
+    () => buildAuxiliaryModelOptions(availableModels, resolvedAuxModel, t),
+    [availableModels, resolvedAuxModel, t],
+  )
+
+  useEffect(() => {
+    if (subView !== 'settings' || typeof botsClient?.readCatalogs !== 'function') return
+    let cancelled = false
+    Promise.resolve(botsClient.readCatalogs()).then(res => {
+      if (cancelled || !mountedRef.current) return
+      setAvailableModels(Array.isArray(res?.models) ? res.models : [])
+    }).catch(err => {
+      if (!cancelled) console.debug?.('omnimux-bots: auxiliary model catalog load skipped', err?.code ?? err?.message)
+    })
+    return () => { cancelled = true }
+  }, [subView, botsClient])
 
   useEffect(() => {
     if (limitsDirty) return
@@ -762,6 +784,36 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
       setSyncedConfig(prev => ({
         memoryAutoRecall: typeof res?.memoryAutoRecall === 'boolean' ? res.memoryAutoRecall : Boolean(next),
         memoryLimits: res?.memoryLimits && typeof res.memoryLimits === 'object' ? res.memoryLimits : prev?.memoryLimits,
+        ...(res && Object.hasOwn(res, 'auxiliaryModel')
+          ? { auxiliaryModel: res.auxiliaryModel }
+          : (prev && Object.hasOwn(prev, 'auxiliaryModel') ? { auxiliaryModel: prev.auxiliaryModel } : {})),
+      }))
+      await loadView({ summarize: false, quiet: true })
+    } catch (err) {
+      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+        setConfigError(err?.code ?? 'invalid')
+      }
+    } finally {
+      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+        setConfigBusy(false)
+      }
+    }
+  }
+
+  async function handleSelectAuxiliaryModel(nextValue) {
+    if (readOnly || configBusy || !botsClient?.setMemoryConfig) return
+    const nextRef = typeof nextValue === 'string' && nextValue.trim() !== '' ? nextValue.trim() : null
+    const callKey = targetKeyRef.current
+    const callVersion = versionRef.current
+    setConfigBusy(true)
+    setConfigError(undefined)
+    try {
+      const res = await botsClient.setMemoryConfig({ auxiliaryModel: nextRef })
+      if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
+      setSyncedConfig(prev => ({
+        memoryAutoRecall: typeof res?.memoryAutoRecall === 'boolean' ? res.memoryAutoRecall : prev?.memoryAutoRecall,
+        memoryLimits: res?.memoryLimits && typeof res.memoryLimits === 'object' ? res.memoryLimits : prev?.memoryLimits,
+        auxiliaryModel: res && Object.hasOwn(res, 'auxiliaryModel') ? (res.auxiliaryModel ?? null) : nextRef,
       }))
       await loadView({ summarize: false, quiet: true })
     } catch (err) {
@@ -797,6 +849,9 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
       setSyncedConfig(prev => ({
         memoryAutoRecall: typeof res?.memoryAutoRecall === 'boolean' ? res.memoryAutoRecall : prev?.memoryAutoRecall,
         memoryLimits: res?.memoryLimits && typeof res.memoryLimits === 'object' ? res.memoryLimits : limits,
+        ...(res && Object.hasOwn(res, 'auxiliaryModel')
+          ? { auxiliaryModel: res.auxiliaryModel }
+          : (prev && Object.hasOwn(prev, 'auxiliaryModel') ? { auxiliaryModel: prev.auxiliaryModel } : {})),
       }))
       await loadView({ summarize: false, quiet: true })
     } catch (err) {
@@ -1280,6 +1335,24 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
           disabled={readOnly || configBusy}
           onChange={next => void handleToggleAutoRecall(next)}
         />
+      </div>
+
+      <div className="omx-mem-aux-row">
+        <div className="omx-bot-switch-meta">
+          <span className="omx-bot-switch-title">{t('memAuxModelTitle')}</span>
+          <span className="omx-bot-switch-hint">{t('memAuxModelHint')}</span>
+        </div>
+        <div className="omx-mem-aux-picker">
+          <DropdownSelect
+            aria-label={t('memAuxModelTitle')}
+            value={resolvedAuxModel}
+            options={auxModelOptions}
+            searchable
+            searchPlaceholder={t('memAuxModelPlaceholder')}
+            disabled={readOnly || configBusy}
+            onChange={next => void handleSelectAuxiliaryModel(next)}
+          />
+        </div>
       </div>
 
       <form className="omx-mem-config-form" onSubmit={handleSaveLimits}>

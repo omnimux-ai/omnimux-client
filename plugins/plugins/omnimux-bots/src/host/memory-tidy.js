@@ -117,6 +117,7 @@ export function installTidy(rt, memory) {
     truncateStep,
     writeText,
     botShot,
+    auxiliaryShot,
     languageNow,
     allEntries,
     entryProblem,
@@ -579,18 +580,21 @@ export function installTidy(rt, memory) {
         kind: 'memory',
         cacheKey,
       }
-      const shotOptions = crossProviderRequest === undefined && !profileChanged
-        ? undefined
-        : {
-            ...(crossProviderRequest === undefined ? {} : { crossProviderText: crossProviderRequest }),
-            forbidCrossProvider: profileChanged,
-            onCrossProvider: () => { crossProviderUsed = true },
-          }
+      const shotOptions = {
+        ...(job.scope.kind === 'group' ? { roomId: job.scope.roomId } : {}),
+        ...(job.scope.kind === 'bot' ? { privacyRestricted: job.keeper?.private === true } : {}),
+        ...(crossProviderRequest === undefined ? {} : { crossProviderText: crossProviderRequest }),
+        ...(profileChanged ? { forbidCrossProvider: true } : {}),
+        onCrossProvider: () => { crossProviderUsed = true },
+        validate: raw => parseTidy(raw) !== undefined,
+        taskLabel: 'memory tidy',
+      }
 
       usedLlm = true
       let rawReply
+      const runTidyShot = auxiliaryShot ?? botShot
       try {
-        rawReply = await botShot(
+        rawReply = await runTidyShot(
           job.keeper,
           tidySystem({ who: job.who, max: cap, scopeKind: job.scope.kind, profileChanged }),
           request,
