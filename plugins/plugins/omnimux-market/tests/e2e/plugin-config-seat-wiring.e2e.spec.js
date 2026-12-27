@@ -18,9 +18,9 @@ test('E2E wiring: both seats register the market config card under the same key'
   assert.match(bundle, /slots\.inject\("settings\.plugin\.item"/)
   assert.match(bundle, /slots\.inject\("plugins\.bundle\.config"/)
   // Same key on both seats, so 0.1.5 (namespace) and 0.2.x (package name) agree.
-  const keys = bundle.match(/key: "omnimux-market"/g) ?? []
+  const keys = bundle.match(/key:\s*"omnimux-market"/g) ?? []
   assert.ok(keys.length >= 2, `expected both seats to carry key: "omnimux-market", found ${keys.length}`)
-  // Both seats render the same card component (a bare `ConfigCard` argument).
-  const cards = bundle.match(/^\s+ConfigCard\s*$/gm) ?? []
-  assert.ok(cards.length >= 2, `expected both seats to pass ConfigCard, found ${cards.length}`)
+  // Both seats render the same card component (LazyConfigCard wrapping ConfigCard).
+  const cards = bundle.match(/LazyConfigCard/g) ?? []
+  assert.ok(cards.length >= 3, `expected both seats to pass LazyConfigCard, found ${cards.length}`)
 })

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const clientDir = dirname(fileURLToPath(import.meta.url))
 const packageRoot = join(clientDir, '..', '..')
-const bundlePath = join(packageRoot, 'lib', 'client.js')
+const bundlePath = join(packageRoot, 'lib', 'client.studio.js')
 const clipSlicePath = join(clientDir, 'openreel', 'web', 'stores', 'project', 'clip-slice.ts')
 const contextMenuPath = join(clientDir, 'openreel', 'web', 'components', 'editor', 'timeline', 'ClipContextMenu.tsx')
 const separateAudioPath = join(clientDir, 'openreel', 'web', 'services', 'separate-audio.ts')
@@ -54,7 +54,7 @@ test('E2E: built lib/client.js ships mediabunny stream-copy audio separation, do
 
   // Verify the compiled client includes EncodedAudioPacketSource stream-copy and ClipContextMenu disabled binding
   assert.match(bundle, /EncodedAudioPacketSource/)
-  assert.match(bundle, /"data-testid":"clip-separate-audio",disabled:editingDisabled\|\|isSeparatingAudio/)
+  assert.match(bundle, /"data-testid":"clip-separate-audio",disabled:[^,}]+\|\|[^,}]+/)
 
   // Verify source contracts directly for background task registration and non-blocking import
   const clipSliceSource = readFileSync(clipSlicePath, 'utf8')

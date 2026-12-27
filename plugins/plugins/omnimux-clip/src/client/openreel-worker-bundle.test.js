@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 test('Clip bundles worker modules without absolute machine paths', () => {
-  const bundle = readFileSync(new URL('../../lib/client.js', import.meta.url), 'utf8')
+  const bundle = readFileSync(new URL('../../lib/client.studio.js', import.meta.url), 'utf8')
   const workerIds = [...bundle.matchAll(/"(?:clip-worker|worker&url):([^"\r\n]+)"(?=[:(])/g)]
     .map(([, id]) => id)
   assert.ok(workerIds.length > 0, 'Expected inline worker modules in the client bundle')

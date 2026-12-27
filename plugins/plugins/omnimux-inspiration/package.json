@@ -18,6 +18,8 @@
     "src",
     "skills",
     "lib/client.js",
+    "lib/client.stage.js",
+    "lib/client.explore.js",
     "lib/host-kit.js",
     "scripts/build-client.mjs",
     "locale",

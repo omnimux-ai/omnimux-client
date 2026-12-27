@@ -5,6 +5,7 @@ import { restoreLegacyMediaState } from './openreel/web/services/legacy-media-st
 
 const source = new URL('./openreel/', import.meta.url)
 const clientBundle = new URL('../../lib/client.js', import.meta.url)
+const studioBundle = new URL('../../lib/client.studio.js', import.meta.url)
 
 const removedSurfaces = [
   {
@@ -33,6 +34,7 @@ for (const { name, paths, executable } of removedSurfaces) {
       assert.equal(existsSync(new URL(path, source)), false, path)
     }
     assert.doesNotMatch(readFileSync(clientBundle, 'utf8'), executable)
+    assert.doesNotMatch(readFileSync(studioBundle, 'utf8'), executable)
   })
 }
 

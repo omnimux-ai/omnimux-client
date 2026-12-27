@@ -14,6 +14,7 @@ import * as esbuild from 'esbuild';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(root, '../..');
 const outFile = join(root, 'lib', 'client.js');
+const stageOutFile = join(root, 'lib', 'client.stage.js');
 
 // Resolve the in-repo workspace kit (packages/dsh-ui-kit) for bundling.
 let kitDir = null;
@@ -28,18 +29,19 @@ for (const candidate of [
 }
 if (!kitDir) throw new Error('dsh-ui-kit not found; expected packages/dsh-ui-kit or node_modules/dsh-ui-kit')
 
-const result = await esbuild.build({
+const sharedOptions = {
   absWorkingDir: root,
-  entryPoints: ['src/client/index.js'],
   bundle: true,
   format: 'cjs',
   platform: 'browser',
   jsx: 'automatic',
   write: false,
+  legalComments: 'none',
   logLevel: 'info',
   alias: {
     'dsh-ui-kit': kitDir,
     'dsh-ui-kit/native-file-picker': join(dirname(kitDir), '../src/native-file-picker.js'),
+    'dsh-ui-kit/sidebar-entry': join(dirname(kitDir), 'sidebar-entry.js'),
   },
   nodePaths: [
     join(root, 'node_modules'),
@@ -58,6 +60,13 @@ const result = await esbuild.build({
     '@deepseek-ai/dsh-client-ui-renderer',
     '@deepseek-ai/dsh-client-ui-primitives',
   ],
+}
+
+const result = await esbuild.build({
+  ...sharedOptions,
+  entryPoints: ['src/client/index.js'],
+  minifyWhitespace: true,
+  minifySyntax: true,
 })
 
 const code = result.outputFiles[0]?.text
@@ -68,7 +77,32 @@ const wrapped = `window.__ModuleLoader__.load({
   factory: (require) => {
     var module = { exports: {} };
     var exports = module.exports;
+    var __dshLoadChunk = (spec) => {
+      if (typeof require === "function" && typeof require.async === "function") return require.async(spec);
+      return Promise.reject(new Error("Chunk loader unavailable for " + spec));
+    };
 ${code}
+    return module.exports;
+  }
+});
+`
+
+const stageResult = await esbuild.build({
+  ...sharedOptions,
+  entryPoints: ['src/client/stage-chunk.js'],
+  minify: true,
+})
+
+const stageCode = stageResult.outputFiles[0]?.text
+if (!stageCode) throw new Error('esbuild produced no stage output')
+
+const stageWrapped = `window.__ModuleLoader__.load({
+  id: "omnimux-workflow",
+  chunk: "client.stage.js",
+  factory: (require) => {
+    var module = { exports: {} };
+    var exports = module.exports;
+${stageCode}
     return module.exports;
   }
 });
@@ -76,4 +110,6 @@ ${code}
 
 mkdirSync(dirname(outFile), { recursive: true })
 writeFileSync(outFile, wrapped)
-console.log(`wrote ${outFile} (${wrapped.length} bytes)`)
+writeFileSync(stageOutFile, stageWrapped)
+console.log(`wrote ${outFile} (${Buffer.byteLength(wrapped)} bytes)`)
+console.log(`wrote ${stageOutFile} (${Buffer.byteLength(stageWrapped)} bytes)`)

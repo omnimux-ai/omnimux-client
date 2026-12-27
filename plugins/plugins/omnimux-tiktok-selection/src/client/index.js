@@ -1,13 +1,50 @@
-import { createElement } from 'react'
+import { createElement, useEffect, useState } from 'react'
 import { registerNativeWorkbenchTab } from '@omnimux/client-shared/native-workbench-tab'
 import { NS, en, zh } from './locales.js'
 import { EXPLORE_ITEM_ID, mountSidebarEntry, registerMoreMenuEntry, SELECTION_TAB_ID } from './sidebar-entry.js'
-import { TiktokSelectionStage } from './TiktokSelectionStage.jsx'
 
 export const name = 'omnimux-tiktok-selection'
 export const inject = ['slots', 'locale']
 
 export { EXPLORE_ITEM_ID, registerMoreMenuEntry, SELECTION_TAB_ID }
+
+let cachedStagePromise = null
+let cachedStageModule = null
+function loadStageChunk() {
+  if (cachedStageModule) return Promise.resolve(cachedStageModule)
+  if (!cachedStagePromise) {
+    const loader = typeof __dshLoadChunk === 'function' ? __dshLoadChunk : null
+    if (!loader) return Promise.reject(new Error('omnimux-tiktok-selection: lazy chunk loader unavailable'))
+    cachedStagePromise = Promise.resolve()
+      .then(() => loader('./client.stage.js'))
+      .then((mod) => { cachedStageModule = mod; return mod })
+      .catch((err) => { cachedStagePromise = null; throw err })
+  }
+  return cachedStagePromise
+}
+
+function LazySelectionStage(props) {
+  const [state, setState] = useState(() => ({ mod: cachedStageModule, error: null }))
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (state.mod) return undefined
+    let cancelled = false
+    loadStageChunk()
+      .then((mod) => { if (!cancelled) setState({ mod, error: null }) })
+      .catch((error) => { if (!cancelled) setState({ mod: null, error }) })
+    return () => { cancelled = true }
+  }, [state.mod, attempt])
+  if (!state.mod?.TiktokSelectionStage) {
+    return createElement(
+      'div',
+      { role: state.error ? 'alert' : 'status', style: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', height: '100%', color: 'var(--dsw-alias-label-secondary)', background: 'var(--dsw-alias-bg-base)' } },
+      state.error
+        ? [createElement('span', { key: 'm' }, '加载失败'), createElement('button', { key: 'r', type: 'button', onClick: () => { setState({ mod: null, error: null }); setAttempt((n) => n + 1) } }, '重试')]
+        : null,
+    )
+  }
+  return createElement(state.mod.TiktokSelectionStage, props)
+}
 
 function renderSelectionIcon(size = 16) {
   return createElement(
@@ -53,7 +90,7 @@ export function apply(ctx) {
       order: 19,
       hidden: false,
       single: true,
-      component: (props) => createElement(TiktokSelectionStage, { ...props, t }),
+      component: (props) => createElement(LazySelectionStage, { ...props, t }),
     })
   }
 

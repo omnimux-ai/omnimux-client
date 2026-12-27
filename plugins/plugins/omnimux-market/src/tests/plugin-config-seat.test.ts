@@ -9,7 +9,7 @@ const client = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../cl
 test('client bundle registers both plugin configuration seats', () => {
   // 0.1.5 seat: keyed by the settings namespace.
   assert.match(client, /settings\.plugin\.item/)
-  assert.match(client, /key: "omnimux-market"/)
+  assert.match(client, /key:\s*"omnimux-market"/)
   // 0.2.x seat: keyed by the bundle package name on the Plugins page.
   assert.match(client, /plugins\.bundle\.config/)
 })

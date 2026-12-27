@@ -437,6 +437,8 @@ test('actual build-client entry rebuilds changed source deterministically and re
     cpSync(join(hub, 'scripts/build-client.mjs'), join(fixtureHub, 'scripts/build-client.mjs'))
     mkdirSync(join(fixtureHub, 'src/client'), { recursive: true })
     writeFileSync(join(fixtureHub, 'src/client/index.js'), "export { mbToBytes } from '../catalog/contract/units.js'\n")
+    writeFileSync(join(fixtureHub, 'src/client/settings-chunk.js'), "export {}\n")
+    writeFileSync(join(fixtureHub, 'src/client/pickers-chunk.js'), "export {}\n")
     for (const facade of facades) {
       mkdirSync(dirname(join(fixtureHub, facade)), { recursive: true })
       cpSync(join(hub, facade), join(fixtureHub, facade))

@@ -9,7 +9,7 @@ import { build } from 'esbuild'
 const clientDir = dirname(fileURLToPath(import.meta.url))
 const packageRoot = join(clientDir, '..', '..')
 const vendorDir = join(clientDir, 'openreel')
-const bundlePath = join(packageRoot, 'lib', 'client.js')
+const bundlePath = join(packageRoot, 'lib', 'client.studio.js')
 const previewSourcePath = join(vendorDir, 'web', 'components', 'editor', 'Preview.tsx')
 const e2eTmp = mkdtempSync(join(tmpdir(), 'clip-scrub-e2e-'))
 const e2eOutfile = join(e2eTmp, 'scrub-e2e.mjs')

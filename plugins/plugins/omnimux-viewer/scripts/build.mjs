@@ -92,11 +92,29 @@ await build({
   platform: 'browser',
   external: MODULE_TABLE,
   jsx: 'automatic',
+  minifyWhitespace: true,
+  minifySyntax: true,
+  legalComments: 'none',
   // zustand and friends read these; a CJS bundle carries neither, and an
   // unsubstituted reference is a ReferenceError at factory execution.
   define: { 'process.env.NODE_ENV': '"production"' },
-  banner: { js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(id)}, factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;` },
+  banner: { js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(id)}, factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;\nvar __dshLoadChunk = (spec) => (typeof require === "function" && typeof require.async === "function") ? require.async(spec) : Promise.reject(new Error("Chunk loader unavailable for " + spec));` },
   footer: { js: 'return module.exports; } });' },
 })
 
-console.log(`built ${id}: lib/index.js + lib/client.js`)
+await build({
+  ...shared,
+  entryPoints: ['src/client/stage-chunk.js'],
+  outfile: 'lib/client.stage.js',
+  format: 'cjs',
+  platform: 'browser',
+  external: MODULE_TABLE,
+  jsx: 'automatic',
+  minify: true,
+  legalComments: 'none',
+  define: { 'process.env.NODE_ENV': '"production"' },
+  banner: { js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(id)}, chunk: "client.stage.js", factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;` },
+  footer: { js: 'return module.exports; } });' },
+})
+
+console.log(`built ${id}: lib/index.js + lib/client.js + lib/client.stage.js`)

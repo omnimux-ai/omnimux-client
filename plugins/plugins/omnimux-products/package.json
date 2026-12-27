@@ -11,6 +11,7 @@
   "exports": {
     ".": "./src/index.js",
     "./ui": "./src/client/ui.js",
+    "./locales": "./src/client/locales.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },

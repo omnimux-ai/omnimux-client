@@ -1,19 +1,61 @@
 /** Client half: locale dictionaries, sidebar「项目」row,
  *  the project library tab, and the
  *  project-session canvas tab on native ui-sidebar-right. */
-import { createElement } from 'react'
+import { createElement, useEffect, useState } from 'react'
 import { registerNativeWorkbenchTab } from '@omnimux/client-shared/native-workbench-tab'
 import '../shared/validation/installLineConstraintResolver.ts'
 import { NS, en, zh } from './locales.js'
-import { mountSidebarEntry } from './sidebar-entry.js'
-import { ProjectLibraryPage, WORKFLOW_LIBRARY_TAB_ID } from './projects/ProjectLibraryPage.jsx'
-import { CanvasTab } from './projects/CanvasTab.jsx'
-import { AppTab } from './projects/AppTab.jsx'
+import { mountSidebarEntry, WORKFLOW_LIBRARY_TAB_ID } from './sidebar-entry.js'
 import { bindNativeSidebar, CANVAS_TAB_ID, APP_TAB_ID } from './projects/projectCanvas.js'
 import { createClipMediaReturn } from './projects/clipMediaReturn.js'
 import { installWorkflowGlobal } from './projects/workflow-global.js'
 import { createWorkspaceContextStore } from './projects/workspace-context.js'
 import { createCanvasPresence } from './projects/canvas-presence.js'
+
+let cachedStagePromise = null
+let cachedStageModule = null
+function loadStageChunk() {
+  if (cachedStageModule) return Promise.resolve(cachedStageModule)
+  if (!cachedStagePromise) {
+    const loader = typeof __dshLoadChunk === 'function' ? __dshLoadChunk : null
+    if (!loader) return Promise.reject(new Error('omnimux-workflow: lazy chunk loader unavailable'))
+    cachedStagePromise = Promise.resolve()
+      .then(() => loader('./client.stage.js'))
+      .then((mod) => { cachedStageModule = mod; return mod })
+      .catch((err) => { cachedStagePromise = null; throw err })
+  }
+  return cachedStagePromise
+}
+
+function makeLazyView(exportName) {
+  return function LazyWorkflowView(props) {
+    const [state, setState] = useState(() => ({ mod: cachedStageModule, error: null }))
+    const [attempt, setAttempt] = useState(0)
+    useEffect(() => {
+      if (state.mod) return undefined
+      let cancelled = false
+      loadStageChunk()
+        .then((mod) => { if (!cancelled) setState({ mod, error: null }) })
+        .catch((error) => { if (!cancelled) setState({ mod: null, error }) })
+      return () => { cancelled = true }
+    }, [state.mod, attempt])
+    const Comp = state.mod?.[exportName]
+    if (!Comp) {
+      return createElement(
+        'div',
+        { role: state.error ? 'alert' : 'status', style: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', height: '100%', color: 'var(--dsw-alias-label-secondary)', background: 'var(--dsw-alias-bg-base)' } },
+        state.error
+          ? [createElement('span', { key: 'm' }, '加载失败'), createElement('button', { key: 'r', type: 'button', onClick: () => { setState({ mod: null, error: null }); setAttempt((n) => n + 1) } }, '重试')]
+          : null,
+      )
+    }
+    return createElement(Comp, props)
+  }
+}
+
+const LazyProjectLibraryPage = makeLazyView('ProjectLibraryPage')
+const LazyCanvasTab = makeLazyView('CanvasTab')
+const LazyAppTab = makeLazyView('AppTab')
 
 export const name = 'omnimux-workflow'
 export const inject = ['locale', 'sessions', 'workspaces', 'layout']
@@ -141,7 +183,7 @@ export function apply(ctx) {
       order: 14,
       hidden: false,
       single: true,
-      component: (props) => createElement(ProjectLibraryPage, {
+      component: (props) => createElement(LazyProjectLibraryPage, {
         ...props,
         t,
         sessions: ctx.sessions,
@@ -164,7 +206,7 @@ export function apply(ctx) {
       order: 5,
       hidden: false,
       single: true,
-      component: (props) => createElement(CanvasTab, {
+      component: (props) => createElement(LazyCanvasTab, {
         ...props,
         t,
         sessions: ctx.sessions,
@@ -193,7 +235,7 @@ export function apply(ctx) {
         const appId = tab?.meta?.appId
         return typeof appId === 'string' && appId ? `app:${appId}` : undefined
       },
-      component: (props) => createElement(AppTab, {
+      component: (props) => createElement(LazyAppTab, {
         ...props,
         t,
         sessions: ctx.sessions,

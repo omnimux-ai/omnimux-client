@@ -26,9 +26,10 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
-import { ViewerCard, type ViewerCardInjected } from './ViewerCard.tsx'
-import { mountMediaViewerTab } from '../media-viewer/mount.js'
-import { mountFullscreenPreviewHost } from '../media-viewer/fullscreen-host.js'
+import { createElement, useEffect, useState, type ComponentType } from 'react'
+import { mountLazyMediaViewerTab } from '../media-viewer/mount.js'
+import { mountLazyFullscreenPreviewHost } from '../media-viewer/fullscreen-host.js'
+import type { ViewerCardInjected } from './ViewerCard.tsx'
 import { en, zh, type ViewerKey } from './locales.ts'
 import { TOOLVIEW_REGISTRATIONS } from './registration.ts'
 import { installViewerStyles } from './styles.ts'
@@ -37,6 +38,45 @@ export type { CardState } from './card-model.ts'
 export { cardModel, argumentPathOf, contentImageOf } from './card-model.ts'
 export type { ViewerCardInjected } from './ViewerCard.tsx'
 export type { ViewerKey } from './locales.ts'
+
+type StageModule = {
+  ViewerCard?: ComponentType<any>
+  MediaViewerTab?: ComponentType<any>
+  FullscreenImagePreview?: ComponentType<any>
+}
+
+declare const __dshLoadChunk: ((spec: string) => Promise<StageModule>) | undefined
+
+let cachedStagePromise: Promise<StageModule> | null = null
+let cachedStageModule: StageModule | null = null
+function loadStageChunk(): Promise<StageModule> {
+  if (cachedStageModule) return Promise.resolve(cachedStageModule)
+  if (!cachedStagePromise) {
+    const loader = typeof __dshLoadChunk === 'function' ? __dshLoadChunk : null
+    if (!loader) return Promise.reject(new Error('omnimux-viewer: lazy chunk loader unavailable'))
+    cachedStagePromise = Promise.resolve()
+      .then(() => loader('./client.stage.js'))
+      .then((mod) => { cachedStageModule = mod; return mod })
+      .catch((err) => { cachedStagePromise = null; throw err })
+  }
+  return cachedStagePromise
+}
+
+function LazyViewerCard(props: any) {
+  const [state, setState] = useState<{ mod: StageModule | null, error: unknown }>(() => ({ mod: cachedStageModule, error: null }))
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (state.mod) return undefined
+    let cancelled = false
+    loadStageChunk()
+      .then((mod) => { if (!cancelled) setState({ mod, error: null }) })
+      .catch((error) => { if (!cancelled) setState({ mod: null, error }) })
+    return () => { cancelled = true }
+  }, [state.mod, attempt])
+  const Comp = state.mod?.ViewerCard
+  if (!Comp) return null
+  return createElement(Comp, props)
+}
 
 /** Namespace owning this card's copy. */
 export const VIEWER_NS = 'tool.viewer'
@@ -143,8 +183,8 @@ export const name = 'omnimux-viewer'
  * @param ctx - client cordis context.
  */
 export function apply(ctx: ClientContext): void {
-  mountMediaViewerTab(ctx as unknown as Parameters<typeof mountMediaViewerTab>[0])
-  mountFullscreenPreviewHost(ctx as unknown as Parameters<typeof mountFullscreenPreviewHost>[0])
+  mountLazyMediaViewerTab(ctx as unknown as Parameters<typeof mountLazyMediaViewerTab>[0], loadStageChunk, () => cachedStageModule)
+  mountLazyFullscreenPreviewHost(ctx as unknown as Parameters<typeof mountLazyFullscreenPreviewHost>[0], loadStageChunk)
 
   installViewerStyles(ctx)
 
@@ -172,6 +212,6 @@ export function apply(ctx: ClientContext): void {
       locale: VIEWER_NS,
       ...(priority === undefined ? {} : { priority }),
       inject: injected,
-    }, ViewerCard))
+    }, LazyViewerCard))
   }
 }

@@ -1,4 +1,4 @@
-import { createWorkbenchSidebarEntry } from 'dsh-ui-kit'
+import { createWorkbenchSidebarEntry } from 'dsh-ui-kit/sidebar-entry'
 
 export const INFLUENCER_ENTRY_ID = 'omnimux-influencer'
 export const INFLUENCER_TAB_ID = 'omnimux-influencer:workbench'

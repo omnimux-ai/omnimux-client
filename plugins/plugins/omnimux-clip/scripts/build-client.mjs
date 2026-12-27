@@ -11,6 +11,7 @@ import { scopeOpenReelCss } from './scope-openreel-css.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const outFile = join(root, 'lib', 'client.js')
+const studioOutFile = join(root, 'lib', 'client.studio.js')
 const metafileOutput = process.argv.find(arg => arg.startsWith('--metafile='))?.slice('--metafile='.length)
 const openreel = join(root, 'src/client/openreel')
 const tailwindConfig = (await import(pathToFileURL(join(root, 'tailwind.openreel.config.js')).href)).default
@@ -209,9 +210,69 @@ const openreelAliasPlugin = {
   },
 }
 
-const result = await esbuild.build({
+const sharedExternal = [
+  'react',
+  'react/jsx-runtime',
+  'react/jsx-dev-runtime',
+  'react-dom',
+  'react-dom/client',
+  '@deepseek-ai/cordis',
+  '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-locale',
+  '@deepseek-ai/dsh-client-ui-renderer',
+  '@deepseek-ai/dsh-client-ui-primitives',
+  '@ffmpeg/core',
+  '@ffmpeg/core-mt',
+  'posthog-js',
+  'posthog-js/react',
+  'node:fs',
+  'node:path',
+  'node:url',
+]
+
+const shellResult = await esbuild.build({
   absWorkingDir: root,
   entryPoints: ['src/client/index.js'],
+  bundle: true,
+  format: 'cjs',
+  platform: 'browser',
+  target: 'es2022',
+  jsx: 'automatic',
+  write: false,
+  minifyWhitespace: true,
+  minifySyntax: true,
+  legalComments: 'none',
+  logLevel: 'info',
+  sourcemap: false,
+  define,
+  external: sharedExternal,
+  nodePaths: [
+    join(root, 'node_modules'),
+    join(root, '../../node_modules'),
+  ],
+})
+
+const shellCode = shellResult.outputFiles[0]?.text
+if (!shellCode) throw new Error('esbuild produced no shell output')
+
+const wrapped = `window.__ModuleLoader__.load({
+  id: "omnimux-clip",
+  factory: (require) => {
+    var module = { exports: {} };
+    var exports = module.exports;
+    var __dshLoadChunk = (spec) => {
+      if (typeof require === "function" && typeof require.async === "function") return require.async(spec);
+      return Promise.reject(new Error("Chunk loader unavailable for " + spec));
+    };
+${shellCode}
+    return module.exports;
+  }
+});
+`
+
+const result = await esbuild.build({
+  absWorkingDir: root,
+  entryPoints: ['src/client/studio-chunk.js'],
   // OpenReel reports save receipts without upload identity. Capture the request
   // in this bundle's fetch binding and leave the shared window fetch untouched.
   inject: [join(root, 'src/client/export-canvas-mode.js')],
@@ -223,7 +284,8 @@ const result = await esbuild.build({
   write: false,
   metafile: Boolean(metafileOutput),
   minifyWhitespace: true,
-  minifySyntax: true,
+  minifySyntax: false,
+  minifyIdentifiers: false,
   legalComments: 'none',
   logLevel: 'info',
   sourcemap: false,
@@ -244,25 +306,7 @@ const result = await esbuild.build({
     ...assetLoaders,
   },
   define,
-  external: [
-    'react',
-    'react/jsx-runtime',
-    'react/jsx-dev-runtime',
-    'react-dom',
-    'react-dom/client',
-    '@deepseek-ai/cordis',
-    '@deepseek-ai/dsh-client-ui-slots',
-    '@deepseek-ai/dsh-client-locale',
-    '@deepseek-ai/dsh-client-ui-renderer',
-    '@deepseek-ai/dsh-client-ui-primitives',
-    '@ffmpeg/core',
-    '@ffmpeg/core-mt',
-    'posthog-js',
-    'posthog-js/react',
-    'node:fs',
-    'node:path',
-    'node:url',
-  ],
+  external: sharedExternal,
   plugins: [
     openreelAliasPlugin,
     tailwindPlugin,
@@ -275,15 +319,16 @@ const result = await esbuild.build({
   ],
 })
 
-const code = result.outputFiles[0]?.text
-if (!code) throw new Error('esbuild produced no output')
+const studioCode = result.outputFiles[0]?.text
+if (!studioCode) throw new Error('esbuild produced no studio chunk output')
 
-const wrapped = `window.__ModuleLoader__.load({
+const studioWrapped = `window.__ModuleLoader__.load({
   id: "omnimux-clip",
+  chunk: "client.studio.js",
   factory: (require) => {
     var module = { exports: {} };
     var exports = module.exports;
-${code}
+${studioCode}
     return module.exports;
   }
 });
@@ -291,12 +336,14 @@ ${code}
 
 mkdirSync(dirname(outFile), { recursive: true })
 writeFileSync(outFile, wrapped)
+writeFileSync(studioOutFile, studioWrapped)
+console.log(`wrote ${studioOutFile} (${Buffer.byteLength(studioWrapped)} bytes)`)
 if (metafileOutput) {
   const workers = await Promise.all([...workerBundles].map(async ([path, build]) => {
     const { metafile } = await build
     return [relative(root, path).split(sep).join('/'), metafile]
   }))
-  writeFileSync(metafileOutput, `${JSON.stringify({ client: result.metafile, workers: Object.fromEntries(workers.sort()), bytes: Buffer.byteLength(wrapped) }, null, 2)}\n`)
+  writeFileSync(metafileOutput, `${JSON.stringify({ client: result.metafile, shell: shellResult.metafile, workers: Object.fromEntries(workers.sort()), bytes: Buffer.byteLength(wrapped), studioBytes: Buffer.byteLength(studioWrapped) }, null, 2)}\n`)
 }
 const templatesOutFile = join(root, 'lib', 'openreel-templates.js')
 
@@ -308,8 +355,7 @@ const templatesResult = await esbuild.build({
   format: 'esm',
   target: 'es2022',
   write: false,
-  minifyWhitespace: true,
-  minifySyntax: true,
+  minify: true,
   legalComments: 'none',
   logLevel: 'info',
   sourcemap: false,
@@ -337,8 +383,7 @@ const headlessEditResult = await esbuild.build({
   format: 'esm',
   target: 'es2022',
   write: false,
-  minifyWhitespace: true,
-  minifySyntax: true,
+  minify: true,
   legalComments: 'none',
   logLevel: 'info',
   sourcemap: false,

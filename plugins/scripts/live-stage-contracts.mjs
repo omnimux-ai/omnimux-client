@@ -170,7 +170,7 @@ export async function captureStageContract(root, stage) {
   const react = require('react')
   const marketReact = { ...react, useState: (value) => [value, () => {}], useEffect() {}, useLayoutEffect() {} }
   let kitStage = null
-  win.require = (name) => name === 'react' && stage === 'market' ? marketReact : name === 'dsh-ui-kit'
+  win.require = (name) => name === 'react' && stage === 'market' ? marketReact : (name === 'dsh-ui-kit' || name === 'dsh-ui-kit/sidebar-entry')
     ? {
         createSidebarEntry(options) { entries.push(options); return () => {} },
         createWorkbenchStageStore(options) {

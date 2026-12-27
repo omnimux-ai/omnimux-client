@@ -1,4 +1,4 @@
-import { createWorkbenchSidebarEntry } from 'dsh-ui-kit'
+import { createWorkbenchSidebarEntry } from 'dsh-ui-kit/sidebar-entry'
 import { ENTRY_SELECTOR, EXPLORE_ITEM_ID, SOCIAL_ICON_SVG, SOCIAL_TAB_ID } from './nav-constants.js'
 
 export { ENTRY_SELECTOR, EXPLORE_ITEM_ID, SOCIAL_ICON_SVG, SOCIAL_TAB_ID }

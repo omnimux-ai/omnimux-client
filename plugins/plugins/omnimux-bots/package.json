@@ -93,6 +93,7 @@
     "!src/host/local-agents/local-agents.test.js",
     "!src/host/local-agents/fixtures/**",
     "lib/client.js",
+    "lib/client.stage.js",
     "lib/host-kit.js",
     "scripts/build-client.mjs",
     "cordis.patch.yml",

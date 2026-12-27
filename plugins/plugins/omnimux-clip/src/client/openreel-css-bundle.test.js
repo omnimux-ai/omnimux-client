@@ -10,7 +10,7 @@ const ROOT = 'openreel-studio-root'
 const ID_PREFIX = 'omnimux-clip-css:'
 
 function injectedStylesheets() {
-  const code = readFileSync(new URL('../../lib/client.js', import.meta.url), 'utf8')
+  const code = readFileSync(new URL('../../lib/client.studio.js', import.meta.url), 'utf8')
   const stylesheets = new Map()
   // Read the same static literal assigned to style.textContent in the CJS
   // bundle. The compiler can emit either a string or a template literal.

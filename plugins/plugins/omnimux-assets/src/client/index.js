@@ -1,21 +1,61 @@
 /** Client half: locale dictionaries, sidebar entry under 新会话, and the
  *  assets workbench tabs on native ui-sidebar-right. */
-import { createElement } from 'react'
+import { createElement, useEffect, useState } from 'react'
 import { registerNativeWorkbenchTab } from '@omnimux/client-shared/native-workbench-tab'
 import { NS, en, zh } from './locales.js'
-import { NS as PRODUCTS_NS, en as productsEn, zh as productsZh } from 'omnimux-products/ui'
+import { NS as PRODUCTS_NS, en as productsEn, zh as productsZh } from 'omnimux-products/locales'
 import { mountSidebarEntry } from './sidebar-entry.js'
-import { AssetsStage } from './AssetsStage.jsx'
-import { AssetHubPanel } from '../asset-hub/AssetHubPanel.jsx'
+import { ASSET_HUB_TAB_ID } from '@omnimux/client-shared/asset-hub-store'
 
 export const name = 'omnimux-assets'
 export const inject = ['slots', 'locale']
 
-import { ASSET_HUB_TAB_ID } from '@omnimux/client-shared/asset-hub-store'
-
 export { ASSET_HUB_TAB_ID }
 export const ASSETS_TAB_ID = 'omnimux-assets:library'
-// 素材工作台：领域页归属本插件（hub 拆分，Issue 2933）
+
+let cachedStagePromise = null
+let cachedStageModule = null
+function loadStageChunk() {
+  if (cachedStageModule) return Promise.resolve(cachedStageModule)
+  if (!cachedStagePromise) {
+    const loader = typeof __dshLoadChunk === 'function' ? __dshLoadChunk : null
+    if (!loader) return Promise.reject(new Error('omnimux-assets: lazy chunk loader unavailable'))
+    cachedStagePromise = Promise.resolve()
+      .then(() => loader('./client.stage.js'))
+      .then((mod) => { cachedStageModule = mod; return mod })
+      .catch((err) => { cachedStagePromise = null; throw err })
+  }
+  return cachedStagePromise
+}
+
+function makeLazyComponent(exportName) {
+  return function LazyAssetView(props) {
+    const [state, setState] = useState(() => ({ mod: cachedStageModule, error: null }))
+    const [attempt, setAttempt] = useState(0)
+    useEffect(() => {
+      if (state.mod) return undefined
+      let cancelled = false
+      loadStageChunk()
+        .then((mod) => { if (!cancelled) setState({ mod, error: null }) })
+        .catch((error) => { if (!cancelled) setState({ mod: null, error }) })
+      return () => { cancelled = true }
+    }, [state.mod, attempt])
+    const Comp = state.mod?.[exportName]
+    if (!Comp) {
+      return createElement(
+        'div',
+        { role: state.error ? 'alert' : 'status', style: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', height: '100%', color: 'var(--dsw-alias-label-secondary)', background: 'var(--dsw-alias-bg-base)' } },
+        state.error
+          ? [createElement('span', { key: 'm' }, '加载失败'), createElement('button', { key: 'r', type: 'button', onClick: () => { setState({ mod: null, error: null }); setAttempt((n) => n + 1) } }, '重试')]
+          : null,
+      )
+    }
+    return createElement(Comp, props)
+  }
+}
+
+const LazyAssetsStage = makeLazyComponent('AssetsStage')
+const LazyAssetHubPanel = makeLazyComponent('AssetHubPanel')
 
 function renderAssetsIcon(size = 16) {
   return createElement('svg', {
@@ -45,8 +85,6 @@ function renderAssetsIcon(size = 16) {
  */
 export function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'omnimux-assets: dictionaries')
-  // 产品库页面已并入本插件的「产品库」Tab；二级页与卡片的文案仍属产品库命名空间。
-  // 在这里注册它的词典，避免为了几条文案再挂一个客户端插件。
   ctx.effect(
     () => ctx.locale.register(PRODUCTS_NS, { zh: productsZh, en: productsEn }),
     'omnimux-assets: products dictionaries',
@@ -78,7 +116,7 @@ export function apply(ctx) {
       order: 15,
       hidden: false,
       single: true,
-      component: (props) => createElement(AssetsStage, { ...props, t, productT }),
+      component: (props) => createElement(LazyAssetsStage, { ...props, t, productT }),
     })
     const unregisterAssetHub = registerNativeWorkbenchTab(tabCtx, {
       id: ASSET_HUB_TAB_ID,
@@ -92,7 +130,7 @@ export function apply(ctx) {
       order: 6,
       hidden: false,
       single: true,
-      component: (props) => createElement(AssetHubPanel, { ...props, t, sessions: ctx.get?.('sessions') }),
+      component: (props) => createElement(LazyAssetHubPanel, { ...props, t, sessions: ctx.get?.('sessions') }),
     })
     return () => {
       unregisterAssets?.()

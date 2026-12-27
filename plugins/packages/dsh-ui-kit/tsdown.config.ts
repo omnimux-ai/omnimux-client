@@ -140,4 +140,13 @@ export default defineConfig([
     clean: false,
     plugins: [externalizeBaseInPrimitivesPlugin(), cssModulesPlugin()],
   },
+  {
+    ...sharedConfig,
+    name: "dsh-ui-kit-sidebar-entry",
+    entry: {
+      "sidebar-entry": "src/stage/createSidebarEntry.ts",
+    },
+    outDir: "lib",
+    clean: false,
+  },
 ]);

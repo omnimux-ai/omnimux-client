@@ -16,6 +16,8 @@
     "assets",
     "presets",
     "lib/client.js",
+    "lib/client.settings.js",
+    "lib/client.pickers.js",
     "lib/featured-apps-data.js",
     "lib/generation-core.js",
     "lib/host-kit.js",

@@ -15,6 +15,9 @@ const result = await esbuild.build({
   platform: 'browser',
   jsx: 'automatic',
   write: false,
+  minifyWhitespace: true,
+  minifySyntax: true,
+  legalComments: 'none',
   logLevel: 'info',
   loader: {
     '.jsx': 'jsx',

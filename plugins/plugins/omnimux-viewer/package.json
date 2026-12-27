@@ -47,6 +47,7 @@
   "files": [
     "lib/index.js",
     "lib/client.js",
+    "lib/client.stage.js",
     "lib/types/**/*.d.ts",
     "locale",
     "cordis.patch.yml",
