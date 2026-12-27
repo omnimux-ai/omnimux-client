@@ -80,6 +80,14 @@ export const TOOLBAR_DERIVED_ACTION_REGISTRY: readonly ToolbarDerivedActionSpec[
     buttonShowsTaskStatus: false,
     sourceNodeMutation: 'none',
   },
+  {
+    id: 'clip-trim',
+    origin: 'video_trim',
+    executionMode: 'immediate',
+    spawnPolicy: 'always-create',
+    buttonShowsTaskStatus: false,
+    sourceNodeMutation: 'none',
+  },
 ] as const;
 
 export interface DerivedSlotGraphNode {

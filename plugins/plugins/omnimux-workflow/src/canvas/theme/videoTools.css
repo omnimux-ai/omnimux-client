@@ -419,3 +419,140 @@
   z-index: 15;
   margin-top: 8px;
 }
+
+/* 可复用双端时间区间滑块（Clip Trim / Reshoot / Smart Extend） */
+.wf-video-scrubber {
+  flex: 1 1 auto;
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wf-video-scrubber__track {
+  position: relative;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-card-fill));
+  border: 1px solid var(--dsw-alias-border-l2);
+  touch-action: none;
+  user-select: none;
+}
+
+.wf-video-scrubber__selection {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 6px;
+  background: var(--omnimux-accent-container, var(--dsw-alias-interactive-bg-active));
+  border: 2px solid var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
+  cursor: grab;
+  box-sizing: border-box;
+}
+
+.wf-video-scrubber__selection:active {
+  cursor: grabbing;
+}
+
+.wf-video-scrubber__handle {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 12px;
+  padding: 0;
+  transform: translateX(-50%);
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 6px;
+  background: var(--omnimux-accent-solid, var(--dsw-alias-button-primary-fill));
+  cursor: ew-resize;
+  z-index: 2;
+}
+
+.wf-video-scrubber__handle:focus-visible {
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
+  outline-offset: 2px;
+}
+
+.wf-video-scrubber__readout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.wf-video-scrubber__duration {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+
+/* 片段截取内联控制条 */
+.wf-video-trim-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, Canvas));
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-trim-bar__top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wf-video-trim-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.wf-video-trim-bar__confirm {
+  height: 30px;
+  padding: 0 10px;
+}
+
+.wf-video-tools-icon-btn--active {
+  background: var(--dsw-alias-interactive-bg-active);
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-tools-icon-btn--muted {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.wf-video-trim-bar__exact {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.wf-video-trim-bar__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.wf-video-trim-bar__field input {
+  width: 72px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-card-fill);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}

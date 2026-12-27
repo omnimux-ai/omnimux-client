@@ -96,6 +96,14 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
       { id: 'capture-frame-last', labelKey: 'captureFrame.lastFrame', iconKey: 'Focus' },
     ],
   },
+  {
+    id: 'clip-trim',
+    labelKey: 'pill.clipTrim',
+    iconKey: 'Scissors',
+    category: 'edit',
+    pinnable: true,
+    minDurationSeconds: 0.1,
+  },
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(
