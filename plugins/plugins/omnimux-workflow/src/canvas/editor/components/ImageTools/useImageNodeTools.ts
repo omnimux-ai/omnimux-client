@@ -1,5 +1,6 @@
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Crop,
   Grid3x3,
   Maximize2,
   RefreshCw,
@@ -25,9 +26,11 @@ import {
 import {
   GRID_SPLIT_PRESETS,
 } from '../../../../shared/imageTools/gridSplitPlanner.ts';
-import { rotateImage90Blob } from './imageCanvasProcessor.ts';
+import { normalizedCropToPixels, type CropRect } from '../../../../shared/imageTools/cropMath.ts';
+import { cropImageToBlob, rotateImage90Blob } from './imageCanvasProcessor.ts';
 import { runLocalDerivedImageTool, runLocalGridSplitTool } from './derivedImageNodeRunner.ts';
 import { GridSplitPicker } from './GridSplitMenu.tsx';
+import type { ImageToolsOverlayHostProps } from './ImageToolsOverlayHost';
 
 export interface UseImageNodeToolsInput {
   nodeId: string;
@@ -49,6 +52,7 @@ export interface UseImageNodeToolsResult {
   pillActions: FloatingPillAction[];
   savePins: (nextIds: ImageToolId[]) => void;
   closeMode: () => void;
+  overlayProps: ImageToolsOverlayHostProps;
 }
 
 export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeToolsResult {
@@ -73,11 +77,15 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   const rotatingRef = useRef(false);
   const splittingRef = useRef(false);
 
+  const croppingRef = useRef(false);
+
   useEffect(() => {
     if (mode === 'lightbox' && !previewUrl) {
       setMode('idle');
+    } else if (mode === 'crop' && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
     }
-  }, [mode, previewUrl]);
+  }, [isGenerating, isOffline, mode, previewUrl]);
 
   useEffect(() => {
     const sync = (event: Event) => {
@@ -162,6 +170,31 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     },
   ], [handleGridSplit, t]);
 
+  const handleApplyCrop = useCallback((rect: CropRect) => {
+    if (!canOperateImage || !previewUrl) return;
+    if (croppingRef.current) {
+      setMode('idle');
+      return;
+    }
+    if (!workspaceId) {
+      toast.error(t('imgTool.error.noWorkspace'));
+      return;
+    }
+    croppingRef.current = true;
+    setMode('idle');
+    const nextLabel = label ? `${label} ${t('imgTool.crop.suffix')}` : t('imgTool.crop.title');
+    void runLocalDerivedImageTool({
+      sourceNodeId: nodeId,
+      workspaceId,
+      origin: 'image_crop',
+      label: nextLabel,
+      filename: `cropped_${Date.now()}.png`,
+      produce: () => cropImageToBlob(previewUrl, (w, h) => normalizedCropToPixels(rect, w, h)),
+      onError: (msg) => toast.error(msg || t('imgTool.crop.failed')),
+    }).finally(() => {
+      croppingRef.current = false;
+    });
+  }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {
       if (isGenerating) return null;
@@ -176,6 +209,19 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           section: 'primary',
           title: t('imgTool.gridSplit.title'),
           menuItems: gridSplitMenuItems,
+        };
+      }
+      if (id === 'crop') {
+        return {
+          key: 'image-crop',
+          label: t('imgTool.crop.title'),
+          icon: Crop,
+          section: 'primary',
+          title: t('imgTool.crop.title'),
+          onClick: (event) => {
+            event.stopPropagation();
+            setMode('crop');
+          },
         };
       }
       if (id === 'replace') {
@@ -219,6 +265,14 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
             onSelect: (r, c) => { void handleGridSplit(r, c); },
             onClose: closeMenus,
           }),
+        });
+      }
+      if (meta.id === 'crop') {
+        moreItems.push({
+          key: 'image-crop',
+          label: t('imgTool.crop.title'),
+          icon: Crop,
+          onClick: () => setMode('crop'),
         });
       }
       if (meta.id === 'replace') {
@@ -295,11 +349,22 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     t,
   ]);
 
+  const overlayProps = useMemo<ImageToolsOverlayHostProps>(() => ({
+    mode,
+    pinnedIds,
+    previewUrl,
+    label,
+    onSavePins: savePins,
+    onApplyCrop: handleApplyCrop,
+    onClose: closeMode,
+  }), [closeMode, handleApplyCrop, label, mode, pinnedIds, previewUrl, savePins]);
+
   return {
     mode,
     pinnedIds,
     pillActions,
     savePins,
     closeMode,
+    overlayProps,
   };
 }
