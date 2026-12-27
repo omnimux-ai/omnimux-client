@@ -722,6 +722,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                 activeId={activeItem?.id || null}
                 filter={galleryFilter}
                 lineageById={lineageById}
+                retryingIds={retryingIds}
                 onSelectItem={(item) => {
                   if (item?.id) store.setActiveId(item.id);
                 }}
@@ -734,6 +735,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                   setLineageOpen(true);
                 }}
                 onLocateInChat={handleLocateInChat}
+                onRetryFailure={handleRetryFailure}
                 t={t}
               />
             ) : (
@@ -1004,6 +1006,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
             open={lineageOpen}
             item={activeItem || null}
             lineage={activeItem?.id ? lineageById[activeItem.id] : null}
+            retryingIds={retryingIds}
             onClose={() => setLineageOpen(false)}
             onReusePrompt={handleReusePrompt}
             onLocateInChat={handleLocateInChat}
@@ -1012,6 +1015,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
               setViewMode('canvas');
             }) : undefined}
             onDownload={downloadMediaItem}
+            onRetryFailure={handleRetryFailure}
             t={t}
           />
         </div>

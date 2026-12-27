@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { SplitModalDialog } from '@omnimux/client-shared/split-modal-dialog'
 import { BULK_CREATE_RATIOS, BULK_CREATE_ADS_EXAMPLES } from './catalog.js'
+import { uploadExploreAttachment } from './explore-upload.js'
 
 function formatFileSize(bytes) {
   if (!bytes || bytes === 0) return '0 B'
@@ -64,7 +65,7 @@ function CardPoster({ item, isCenter }) {
  * 批量创建广告（Bulk Create Ads）全功能模态框
  * 100% 左右分栏架构，支持 3D 扇形堆叠卡片轮播、创意简报输入、参考素材多选、画幅比例选择、时长滑动条与数量步进器
  */
-export function BulkCreateAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
+export function BulkCreateAdsModal({ isOpen, onClose, t, onSubmitDraft, uploadAttachment = uploadExploreAttachment }) {
   const [activeSlide, setActiveSlide] = useState(0)
   const [examples, setExamples] = useState(BULK_CREATE_ADS_EXAMPLES)
   const [creativeBrief, setCreativeBrief] = useState('')
@@ -73,10 +74,30 @@ export function BulkCreateAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
   const [selectedRatio, setSelectedRatio] = useState('9:16')
   const [duration, setDuration] = useState(15)
   const [videoCount, setVideoCount] = useState(4)
+  const [submitting, setSubmitting] = useState(false)
   const [errorNotice, setErrorNotice] = useState(null)
 
   const briefInputRef = useRef(null)
   const refFilesInputRef = useRef(null)
+  const referenceFilesRef = useRef([])
+  referenceFilesRef.current = referenceFiles
+
+  const revokeAllPreviews = () => {
+    if (typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') return
+    for (const refFile of referenceFilesRef.current) {
+      if (refFile?.previewUrl) {
+        try { URL.revokeObjectURL(refFile.previewUrl) } catch (err) {
+          console.debug?.('[BulkCreateAdsModal] revoke ref URL skipped:', err?.message || err)
+        }
+      }
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      revokeAllPreviews()
+    }
+  }, [])
 
   // 动态从灵感社区获取真实爆款素材
   useEffect(() => {
@@ -175,34 +196,52 @@ export function BulkCreateAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
     setReferenceError(null)
   }
 
-  function handleSubmit() {
+  async function handleSubmit() {
+    if (submitting) return
     if (!creativeBrief.trim()) {
       setErrorNotice(t('guide.bulk-create-ads.brief-required'))
-      try { briefInputRef.current?.focus() } catch { /* ignore jsdom */ }
+      try { briefInputRef.current?.focus() } catch (err) {
+        console.debug?.('[BulkCreateAdsModal] brief focus skipped:', err?.message || err)
+      }
       return
     }
 
-    let prompt = `请帮我批量创建多条不同角度的短视频广告创意脚本方案：\n\n`
-    prompt += `【创意简报要求】：\n${creativeBrief.trim()}\n\n`
-    prompt += `【视频规格参数】：\n`
-    prompt += `- 画幅比例：${selectedRatio}\n`
-    prompt += `- 单条目标时长：${duration} 秒\n`
-    prompt += `- 批量生成数量：${videoCount} 条独立创意变体\n`
+    setSubmitting(true)
+    setErrorNotice(null)
+    try {
+      const attachments = referenceFiles.length > 0
+        ? await Promise.all(referenceFiles.map((f) => uploadAttachment(f.file)))
+        : []
 
-    if (referenceFiles.length > 0) {
-      prompt += `\n【参考素材清单】（共 ${referenceFiles.length} 个）：\n`
-      referenceFiles.forEach((f, idx) => {
-        prompt += `${idx + 1}. ${f.name} (${f.size})\n`
-      })
+      let prompt = `请帮我批量创建多条不同角度的短视频广告创意脚本方案：\n\n`
+      prompt += `【创意简报要求】：\n${creativeBrief.trim()}\n\n`
+      prompt += `【视频规格参数】：\n`
+      prompt += `- 画幅比例：${selectedRatio}\n`
+      prompt += `- 单条目标时长：${duration} 秒\n`
+      prompt += `- 批量生成数量：${videoCount} 条独立创意变体\n`
+
+      if (referenceFiles.length > 0) {
+        prompt += `\n【参考素材清单】（共 ${referenceFiles.length} 个）：\n`
+        referenceFiles.forEach((f, idx) => {
+          prompt += `${idx + 1}. ${f.name} (${f.size})\n`
+        })
+      }
+
+      prompt += `\n请针对以上创意简报，输出 ${videoCount} 个截然不同切入角度（如痛点唤醒、反常识好奇、真人种草测评、戏剧性场景反转等）的高转化视频脚本。每条脚本需包含：\n`
+      prompt += `1. 创意角度定位与受众抓手（Hook）\n`
+      prompt += `2. 逐镜头分镜脚本（景别、运镜镜头、画面描述提示词、口播旁白）\n`
+      prompt += `3. 强力转化行动号召（Call to Action）`
+
+      onSubmitDraft?.(prompt, { attachments })
+      revokeAllPreviews()
+      setReferenceFiles([])
+      onClose?.()
+    } catch (err) {
+      const reason = err instanceof Error && err.message ? err.message : t('guide.bulk-create-ads.upload-failed')
+      setErrorNotice(reason)
+    } finally {
+      setSubmitting(false)
     }
-
-    prompt += `\n请针对以上创意简报，输出 ${videoCount} 个截然不同切入角度（如痛点唤醒、反常识好奇、真人种草测评、戏剧性场景反转等）的高转化视频脚本。每条脚本需包含：\n`
-    prompt += `1. 创意角度定位与受众抓手（Hook）\n`
-    prompt += `2. 逐镜头分镜脚本（景别、运镜镜头、画面描述提示词、口播旁白）\n`
-    prompt += `3. 强力转化行动号召（Call to Action）`
-
-    onSubmitDraft?.(prompt)
-    onClose?.()
   }
 
   // 计算扇形左、中、右索引
@@ -267,8 +306,8 @@ export function BulkCreateAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
           {errorNotice}
         </span>
       )}
-      <button type="button" className="omnimux-bulk-submit-btn omnimux-split-modal-submit" onClick={handleSubmit} /* // exempt-ui01: modal submit button */>
-        {t('guide.bulk-create-ads.submit-btn')}
+      <button type="button" className="omnimux-bulk-submit-btn omnimux-split-modal-submit" disabled={submitting} onClick={() => { void handleSubmit() }} /* // exempt-ui01: modal submit button */>
+        {submitting ? t('guide.bulk-create-ads.uploading') : t('guide.bulk-create-ads.submit-btn')}
       </button>
     </div>
   )

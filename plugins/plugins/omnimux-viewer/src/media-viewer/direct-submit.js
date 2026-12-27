@@ -52,15 +52,47 @@ function blobToDataUrl(blob) {
   });
 }
 
+async function persistReferenceDataUrl(dataUrl, asset, fetchImpl) {
+  const activeFetch = typeof fetchImpl === 'function' ? fetchImpl : (typeof fetch === 'function' ? fetch : null);
+  if (!activeFetch || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
+    return null;
+  }
+  try {
+    const resp = await activeFetch('/omnimux/api/media/references', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        dataUrl,
+        filename: asset?.filename || asset?.name || asset?.title || asset?.file?.name || undefined,
+        mimeType: asset?.mime || asset?.file?.type || undefined,
+      }),
+    });
+    if (!resp?.ok) {
+      console.warn('[direct-submit] persist reference endpoint returned status:', resp?.status);
+      return null;
+    }
+    const json = await resp.json();
+    if (json?.ok && typeof json?.url === 'string' && json.url.startsWith('/omnimux/api/media/file?')) {
+      return { url: json.url, localPath: typeof json.path === 'string' ? json.path : undefined };
+    }
+    return null;
+  } catch (err) {
+    console.warn('[direct-submit] persist reference unavailable, falling back to inline data URL:', err?.message || err);
+    return null;
+  }
+}
+
 /**
  * 本地 File、无 File 对象的预览 blob: URL 与站内同源相对地址统一物化为 Base64 Data URL（≤5MB），
- * 确保经过 serializeReferenceAssets 时不被丢弃，后端可稳定读取参考图像素。
+ * 并在宿主参考图持久化路由可用时落盘换取轻量持久 URL，避免刷新后被剥离导致无法重试或丢缩略图。
  *
  * @param {object} asset
+ * @param {{ fetchImpl?: Function }} [options]
  * @returns {Promise<object>}
  */
-export async function materializeAssetFile(asset) {
+export async function materializeAssetFile(asset, options = {}) {
   if (!asset || typeof asset !== 'object') return asset;
+  const fetchImpl = options?.fetchImpl;
 
   const isBlobOrEmpty = !asset.url
     || (typeof asset.url === 'string' && asset.url.startsWith('blob:'))
@@ -83,6 +115,15 @@ export async function materializeAssetFile(asset) {
           asset.filename || asset.name || asset.title || asset.file?.name,
         );
         if (typeof dataUrl === 'string' && isAllowedReferenceUrl(dataUrl)) {
+          const persisted = await persistReferenceDataUrl(dataUrl, asset, fetchImpl);
+          if (persisted?.url) {
+            return {
+              ...asset,
+              url: persisted.url,
+              path: persisted.url,
+              ...(persisted.localPath ? { localPath: persisted.localPath } : {}),
+            };
+          }
           return {
             ...asset,
             url: dataUrl,
@@ -130,6 +171,15 @@ export async function materializeAssetFile(asset) {
         asset.filename || asset.name || asset.title,
       );
       if (typeof dataUrl === 'string' && isAllowedReferenceUrl(dataUrl)) {
+        const persisted = await persistReferenceDataUrl(dataUrl, asset, fetchImpl);
+        if (persisted?.url) {
+          return {
+            ...asset,
+            url: persisted.url,
+            path: persisted.url,
+            ...(persisted.localPath ? { localPath: persisted.localPath } : {}),
+          };
+        }
         return { ...asset, url: dataUrl, path: dataUrl };
       }
       throw new Error('预览图片格式暂不支持，请转换为 PNG/JPEG/WebP/GIF/BMP 后重试');
@@ -166,6 +216,15 @@ export async function materializeAssetFile(asset) {
           asset.filename || asset.name || asset.title,
         );
         if (typeof dataUrl === 'string' && isAllowedReferenceUrl(dataUrl)) {
+          const persisted = await persistReferenceDataUrl(dataUrl, asset, fetchImpl);
+          if (persisted?.url) {
+            return {
+              ...asset,
+              url: persisted.url,
+              path: persisted.url,
+              ...(persisted.localPath ? { localPath: persisted.localPath } : {}),
+            };
+          }
           return { ...asset, url: dataUrl, path: dataUrl };
         }
       }
@@ -224,7 +283,7 @@ export async function submitDirectMediaGeneration({
 
   try {
     const materializedAssets = Array.isArray(assets)
-      ? await Promise.all(assets.map(materializeImpl))
+      ? await Promise.all(assets.map((asset) => materializeImpl(asset, { fetchImpl })))
       : assets;
     const serializedReferences = serializeReferenceAssets(materializedAssets, activeOperation);
 

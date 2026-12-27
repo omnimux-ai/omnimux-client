@@ -1,6 +1,7 @@
+import path from 'node:path'
 import { registerHubEventStream } from '../events/stream.js'
 import { mountWebSocketHmr } from '../hmr/host.js'
-import { registerDirectMediaRoutes } from '../media/direct-http.js'
+import { registerDirectMediaAssetRoutes, registerDirectMediaRoutes } from '../media/direct-http.js'
 import { executeOmnimuxImage } from '../media/image.js'
 import { executeOmnimuxVideo } from '../media/video.js'
 import { registerSessionModelRoutes } from '../session/http.js'
@@ -8,6 +9,7 @@ import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { registerWorkbenchHttpRoutes } from '../workbench/http-routes.js'
 import { registerBotRoutes } from './bot-http.js'
 import { mountHubHttp } from './http.js'
+import { hubHomeDir } from './paths.js'
 
 export const BOT_EVENT_TYPES = Object.freeze({
   'room-event': { type: 'omnimux:bots-room-event', alwaysIncludePayload: true },
@@ -120,10 +122,15 @@ export function mountHostInjectedRoutes(ctx, deps) {
         runtimeSettings: readRuntimeSettings(),
       }),
       getRuntimeSettings: readRuntimeSettings,
+      outputDir: path.join(hubHomeDir(), 'omnimux', 'generations'),
       media: hub.media,
       getConnection: () => ctx.get?.('connection'),
       gate: hub.gate,
     }), 'omnimux: direct media generate HTTP')
+    httpCtx.effect(() => registerDirectMediaAssetRoutes(server, {
+      outputDir: path.join(hubHomeDir(), 'omnimux', 'generations'),
+      getConnection: () => ctx.get?.('connection'),
+    }), 'omnimux: direct media asset HTTP')
   })
 
   ctx.inject(['webServer', 'omnimuxBots'], (botCtx) => {

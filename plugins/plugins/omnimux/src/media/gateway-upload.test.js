@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it, beforeEach } from 'node:test'
-import { writeFile, unlink, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { writeFile, unlink, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
@@ -9,6 +9,7 @@ import {
   resolveUploadEndpoint,
   determineUploadCategory,
   uploadMediaToGateway,
+  resolveMediaDescriptor,
   hostLocalAssetsIfNeeded,
   clearGatewayUploadCache,
 } from './gateway-upload.js'
@@ -25,6 +26,7 @@ describe('gateway-upload: detection and configuration', () => {
     assert.equal(isLocalMediaSource('data:image/png;base64,iVBORw0KGgo='), true)
     assert.equal(isLocalMediaSource('/api/local-file?path=%2Fhome%2Fdev.png'), true)
     assert.equal(isLocalMediaSource('/omnimux-workflow/api/local-file?path=%2Fhome%2Fdev.png'), true)
+    assert.equal(isLocalMediaSource('/omnimux/api/media/file?name=refs%2Fabc.png'), true)
     assert.equal(isLocalMediaSource('http://127.0.0.1:45120/omnimux-workflow/api/local-file?path=%2Fhome%2Fdev.png'), true)
     assert.equal(isLocalMediaSource('http://localhost:45120/media/sample.mp4'), true)
 
@@ -161,6 +163,44 @@ describe('gateway-upload: upload execution and caching', () => {
 
     assert.equal(fileUrl, 'https://api.omnimux.ai/api/v1/files/download/file_data_uri_456')
     assert.equal(fetchCalls, 2)
+  })
+
+  it('resolves managed /omnimux/api/media/file references and rejects traversal or symlink escape', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'omx-gw-direct-'))
+    const outside = await mkdtemp(join(tmpdir(), 'omx-gw-out-'))
+    try {
+      await mkdir(join(root, 'refs'), { recursive: true })
+      const validFile = join(root, 'refs', 'sample.png')
+      await writeFile(validFile, PNG_BYTES)
+      await writeFile(join(outside, 'secret.png'), PNG_BYTES)
+      await symlink(join(outside, 'secret.png'), join(root, 'refs', 'link.png'))
+
+      const desc = await resolveMediaDescriptor(
+        '/omnimux/api/media/file?name=' + encodeURIComponent('refs/sample.png'),
+        { directMediaOutputDir: root },
+      )
+      assert.equal(desc.kind, 'file')
+      assert.equal(desc.mimeType, 'image/png')
+      assert.equal(desc.size, PNG_BYTES.length)
+
+      await assert.rejects(
+        () => resolveMediaDescriptor(
+          '/omnimux/api/media/file?name=' + encodeURIComponent('../secret.png'),
+          { directMediaOutputDir: root },
+        ),
+        /无法读取受管参考素材文件/,
+      )
+      await assert.rejects(
+        () => resolveMediaDescriptor(
+          '/omnimux/api/media/file?name=' + encodeURIComponent('refs/link.png'),
+          { directMediaOutputDir: root },
+        ),
+        /无法读取受管参考素材文件/,
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(outside, { recursive: true, force: true })
+    }
   })
 
   it('uploads a local-url HTTP asset via fetcher successfully', async () => {
