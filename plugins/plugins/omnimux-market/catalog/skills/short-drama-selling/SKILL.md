@@ -27,8 +27,8 @@ description: 策划并制作冲突反转驱动的短剧带货视频，支持模�
 | --- | --- |
 | `references/01-brief-and-compliance.md` | 阶段 1：四级商品事实真源、证据台账、禁用词与未成年人/肖像合规边界 |
 | `references/02-archetypes-and-pacing.md` | 阶段 2：模式 A/B 题材原型注册表、双时长节奏结构、四轴去广告味审稿与扩写规范 |
-| `references/03-subjects-and-canvas-dag.md` | 阶段 3：四主体库建档、洁净单人参考分离、画布四列 DAG 与 `.htable` 表结构 |
-| `references/04-prompt-craft-and-audio-routing.md` | 阶段 4：模型无关镜头语法、3 条音画路线分流、物理防穿帮与 T/M 雷点对策 |
+| `references/03-subjects-and-canvas-dag.md` | 阶段 3：四主体库建档、多人站位防漂移 12 项继承与可选导演台、画布四列 DAG 与 `.htable` 表结构 |
+| `references/04-prompt-craft-and-audio-routing.md` | 阶段 4：短剧布光机位反查、任务驱动表演与双人对比、3 条音画路线分流、物理防穿帮与 T/M 雷点对策 |
 | `references/05-clip-overlay-qa-and-variants.md` | 阶段 5：Clip 五轨装配、真实商品叠层、三项客观质检、双版本导出与配方沉淀 |
 | `schemas/drama-selling-plan.schema.json` | 编写 `<work_dir>/drama-selling-plan.json` 时的机器可读契约 |
 | `scripts/validate_drama_selling_plan.mjs` | 建画布与发起付费生片前必须执行的零依赖预检门禁脚本 |
@@ -41,7 +41,7 @@ description: 策划并制作冲突反转驱动的短剧带货视频，支持模�
 | --- | --- | --- |
 | 真源与资产复用 | `products_list`, `products_search`, `products_get`, `products_read_media`, `assets_list`, `assets_search`, `assets_get`, `assets_create` | 读取真实商品参数与原图；复用既有角色/场景锚点，新定妆图验收后入库 |
 | 目录与多模态生成 | `omnimux_models_list`, `omnimux_image_submit`, `omnimux_video_submit`, `omnimux_audio_voices`, `omnimux_audio_submit`, `omnimux_speech_to_text` | 按实时目录选择模型与参考槽位；STT 用于成片台词核对 |
-| 无限画布编排 | `workflow_list`, `workflow_create`, `workflow_snapshot`, `workflow_node_add`, `workflow_node_update`, `workflow_connect`, `workflow_disconnect`, `workflow_run`, `workflow_execution_control`, `canvas_write_table_node`, `canvas_get_table_node` | 左侧落盘两张 `.htable` 控制表，右侧编排四列锚点/首帧/视频 DAG，支持 `dry_run` 与单镜重跑 |
+| 无限画布编排 | `workflow_list`, `workflow_create`, `workflow_snapshot`, `workflow_node_add`, `workflow_node_update`, `workflow_connect`, `workflow_disconnect`, `workflow_run`, `workflow_execution_control`, `workflow_director`, `canvas_write_table_node`, `canvas_get_table_node` | 左侧落盘两张 `.htable` 控制表，右侧编排四列锚点/首帧/视频 DAG，按需接入 3D 导演台站位参考，支持 `dry_run` 与单镜重跑 |
 | 抽帧、剪辑与交付 | `video_process`, `clip_list`, `clip_create`, `clip_get`, `clip_templates`, `clip_edit`, `clip_open`, `clip_diagnostics`, `clip_snapshot`, `clip_export`, `clip_recipe_save`, `display_file` | 抽帧核验一致性；在 Clip 叠放真实商品原图与字幕并导出双版本 |
 
 ## 4. 五阶段画布驱动闭环

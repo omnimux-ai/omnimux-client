@@ -39,6 +39,9 @@ Load only the reference needed for the current brief:
 | [references/vocabulary.md](references/vocabulary.md) | Core five-pillar cinema vocabulary, full scaffold, or worked example is needed |
 | [references/ugc-and-realism.md](references/ugc-and-realism.md) | Brief needs front-camera/POV coupling, photographic realism packs, I2V identity lock, or anti-artifact negative sets |
 | [references/rhythm-and-audio.md](references/rhythm-and-audio.md) | Brief needs zero-wait beat timelines, BPM choreography, physical one-take transitions, multi-clip continuity, or silent vs native-dialogue audio rules |
+| [references/director-lighting-lookup.md](references/director-lighting-lookup.md) | Brief needs director mechanism pairing, 16-scheme lighting lookup, 4-way dispatch (genre/scene/role/beat), conflict adjudication, or 7-element result-language lighting |
+| [references/acting-and-emotion.md](references/acting-and-emotion.md) | Brief features human acting, dialogue listening, hand tasks, `+ / -` duo contrast, dual-line emotion arcs, positive-state purification, or performance self-check |
+| [references/multi-subject-blocking.md](references/multi-subject-blocking.md) | Brief involves 2+ subjects, cross-shot continuity, weak-word replacement, first-frame occupancy lock, cut whitelist, or 3-layer anti-bleed staging diagrams |
 
 ## Reference handling
 
@@ -56,8 +59,9 @@ Include only applicable sections:
 - subject, reference lock, and primary/secondary motion;
 - beat timeline (contiguous `0s` to `Ns` windows when multi-beat pacing matters);
 - lens/focus behavior;
-- lighting;
-- spatial zones and intentional voids;
+- lighting (7 observable elements; never fixture brands or bare mood words);
+- acting/emotion task block (when human subjects perform, react, or speak);
+- spatial zones, intentional voids, and multi-subject blocking locks (when 2+ subjects appear);
 - audio mode (silent/ambient default, or duration-budgeted synced dialogue);
 - negative constraints.
 

@@ -32,7 +32,7 @@ description: 面向纯原创剧情短片、剧集单集、动画混合媒介与�
 | [references/03-assets-blocking-and-canvas-dag.md](references/03-assets-blocking-and-canvas-dag.md) | 阶段 3：成对资产不可变版本、3D 导演台站位、四列画布编排、报价与试生门控 |
 | [references/04-acting-emotion-and-prompt-craft.md](references/04-acting-emotion-and-prompt-craft.md) | 阶段 4：表演与情绪前置编译、打斗闭环、提示词铁律、音画分流与单镜重跑 |
 | [references/05-clip-assembly-sound-and-delivery.md](references/05-clip-assembly-sound-and-delivery.md) | 阶段 5：粗排精剪、四轨声音设计、统一调色、三项客观质检与双版本导出 |
-| [references/06-director-presets-and-lighting-index.md](references/06-director-presets-and-lighting-index.md) | 阶段 2 与阶段 4 按需速查：12 组导演原型与反例冲突、8 套布光与戏型反查 |
+| [references/06-director-presets-and-lighting-index.md](references/06-director-presets-and-lighting-index.md) | 阶段 2 与阶段 4 按需速查：12 组导演原型与反例冲突、16 套布光与四路调度反查 |
 | `schemas/narrative-film-plan.schema.json` | 编写 `<workDir>/narrative-film-plan.json` 的机器可读结构契约 |
 | `scripts/validate_narrative_film_plan.mjs` | 建批生片前必跑的零依赖 10 项确定性校验脚本 |
 
