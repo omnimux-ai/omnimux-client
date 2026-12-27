@@ -204,8 +204,13 @@ export async function stopOwnedWindowsApp(
     // Retain descendants which are already reparented after the app exits.
     let remaining = inventory()
     if (hasExited(child) && remaining.length > 0) {
-      await delay(1_000)
+      // Consoles may outlive their client. Share the original Quit deadline, including inventory time.
+      const deadline = quitStartedAt + QUIT_GRACE_MS
+      const firstWait = Math.min(1_000, deadline - Date.now())
+      if (firstWait > 0) await delay(firstWait)
       remaining = inventory()
+      const remainingGrace = deadline - Date.now()
+      if (remaining.length > 0 && remainingGrace > 0) await delay(remainingGrace)
     }
     if (remaining.length === 0 && hasExited(child)) {
       return { forced: false, quitElapsedMs, survivingProcessNames: [] }

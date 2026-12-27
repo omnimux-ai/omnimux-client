@@ -12,10 +12,13 @@ const run = vi.hoisted(() => vi.fn())
 vi.mock('node:child_process', async importOriginal => ({
   ...await importOriginal<typeof import('node:child_process')>(), execFileSync: run,
 }))
+const wait = vi.hoisted(() => vi.fn(async (_ms: number) => {}))
 vi.mock('node:timers/promises', async importOriginal => ({
-  ...await importOriginal<typeof import('node:timers/promises')>(), setTimeout: async () => {},
+  ...await importOriginal<typeof import('node:timers/promises')>(), setTimeout: wait,
 }))
 afterEach(() => {
+  vi.restoreAllMocks()
+  wait.mockReset()
   run.mockReset()
   readPort.mockReset()
   vi.unstubAllEnvs()
@@ -49,6 +52,43 @@ it('accepts a helper that exits naturally between inventory and cleanup', async 
   expect(killed).toEqual([])
   expect(result.forced).toBe(false)
   expect(result.survivingProcessNames).toEqual([])
+})
+
+it('lets a slow console close within the same Quit deadline before the last identity check', async () => {
+  let now = 0
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
+  wait.mockImplementation(async ms => { now += ms })
+  const { child, killed } = fixture([[main, helper], [helper], [helper], [], []], true)
+  const page = {
+    isClosed: () => false,
+    evaluate: async () => {
+      now += 805
+      Object.assign(child, { exitCode: 0 })
+    },
+  } as unknown as Parameters<typeof stopOwnedWindowsApp>[4]
+  const result = await stopOwnedWindowsApp(child, app, new Map(), undefined, page)
+  expect(result).toMatchObject({ forced: false, quitElapsedMs: 805 })
+  expect(killed).toEqual([])
+  expect(now).toBe(18_000)
+  expect(wait.mock.invocationCallOrder.at(-1)).toBeLessThan(run.mock.invocationCallOrder[3]!)
+})
+
+it('does not restart the Quit clock for a console that survives a late main exit', async () => {
+  let now = 0
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
+  wait.mockImplementation(async ms => { now += ms })
+  const { child, killed } = fixture([[main, helper], [helper], [helper], [helper], []], true)
+  const page = {
+    isClosed: () => false,
+    evaluate: async () => {
+      now += 17_650
+      Object.assign(child, { exitCode: 0 })
+    },
+  } as unknown as Parameters<typeof stopOwnedWindowsApp>[4]
+  const result = await stopOwnedWindowsApp(child, app, new Map(), undefined, page)
+  expect(result).toMatchObject({ forced: true, quitElapsedMs: 17_650 })
+  expect(killed).toEqual([helper.pid])
+  expect(now).toBe(18_000)
 })
 
 const inventoryTimeout = () => { throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }) }
