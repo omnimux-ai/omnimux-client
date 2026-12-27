@@ -707,6 +707,12 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/risk/clear-lock') {
         return withConfirmStatus(await dispatcher.manageRisk({ ...body, action: 'clear_lock' }, { caller: 'ui' }))
       }
+      if (method === 'POST' && pathname === '/risk/exit-ip-lock') {
+        return withConfirmStatus(await dispatcher.manageRisk({ ...body, action: 'set_exit_ip_lock' }, { caller: 'ui' }))
+      }
+      if (method === 'POST' && pathname === '/risk/align-locale') {
+        return { status: 200, body: await dispatcher.manageRisk({ ...body, action: 'align_locale' }, { caller: 'ui' }) }
+      }
       if (method === 'POST' && pathname === '/risk/override') {
         return withConfirmStatus(
           await dispatcher.manageRisk({ ...body, action: 'manual_override' }, { caller: 'ui' }),

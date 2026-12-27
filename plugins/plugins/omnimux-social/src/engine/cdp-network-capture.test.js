@@ -141,7 +141,8 @@ describe('CDP passive Network response capture & scrollWindow (zero Runtime.enab
 
     await session.scrollWindow({ steps: 2, deltaY: 500, delayMs: 0 })
     const scrollEvents = instance.sent.filter((m) => m.method === 'Input.dispatchMouseEvent')
-    assert.equal(scrollEvents.length, 2)
+    assert.ok(scrollEvents.length >= 2, 'scrollWindow should emit inertial humanized wheel frames')
+    assert.equal(scrollEvents.reduce((sum, ev) => sum + (ev.params?.deltaY || 0), 0), 1000)
 
     await session.dispose()
   })

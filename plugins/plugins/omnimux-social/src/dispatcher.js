@@ -563,6 +563,101 @@ export function createSocialDispatcher(deps) {
         )
         return { ok: true, risk }
       }
+      case 'set_exit_ip_lock': {
+        const acc = await accountsStore.getById(params.accountId)
+        if (acc.runtimeKind === 'device') {
+          throw new SocialError('invalid-input', 'Local iOS device accounts do not use proxy exit IP lock')
+        }
+        const enabled = params.enabled !== false
+        if (!enabled) {
+          if (caller !== 'ui') {
+            throw new SocialError(
+              'account-permission-owner-only',
+              'Unlocking strictExitIpLock is restricted to direct owner UI actions only',
+            )
+          }
+          const guard = requireConfirm(params.confirm, 'risk_unlock_exit_ip')
+          if (guard) return guard
+          const updated = await accountsStore.update(
+            acc.id,
+            { strictExitIpLock: false, boundExitIp: null, boundExitIpAt: null },
+            { caller: 'ui' },
+          )
+          await riskController.recordAuditEvent?.({
+            type: 'exit_ip_lock_disabled',
+            caller: 'ui',
+            accountId: acc.id,
+            exitKey: acc.boundExitIp ? `ip:${acc.boundExitIp}` : null,
+            reason: acc.boundExitIp ? `unlocked ${acc.boundExitIp}` : 'unlocked',
+          })
+          return { ok: true, account: updated }
+        }
+
+        if (caller === 'agent') {
+          assertAccountAgentUsable(acc, caller)
+        }
+        const driverCtx = await ctx.safeLoadDriverContext()
+        const profile = acc.profileId ? driverCtx.profiles.find((p) => p.id === acc.profileId) || null : null
+        const effectiveProxyId = acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null
+        const proxy = effectiveProxyId ? driverCtx.proxies.find((p) => p.id === effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
+        const verifiedProxyIp = typeof proxy?.last_ip === 'string' && proxy.last_ip.trim() ? proxy.last_ip.trim() : null
+        const requestedIp = typeof params.exitIp === 'string' && params.exitIp.trim() ? params.exitIp.trim() : null
+        if (caller === 'agent' && requestedIp && requestedIp !== verifiedProxyIp) {
+          throw new SocialError(
+            'invalid-input',
+            'Agent callers can only lock the verified proxy exit IP (proxy.last_ip)',
+          )
+        }
+        const targetIp = requestedIp || verifiedProxyIp
+        if (!targetIp) {
+          throw new SocialError('invalid-input', 'No verified proxy exit IP available; probe the proxy first before locking')
+        }
+        const isRebind = Boolean(acc.strictExitIpLock && acc.boundExitIp !== targetIp)
+        if (isRebind) {
+          if (caller !== 'ui') {
+            throw new SocialError(
+              'account-permission-owner-only',
+              'Rebinding an existing locked boundExitIp is restricted to direct owner UI actions only',
+            )
+          }
+          const guard = requireConfirm(params.confirm, 'risk_rebind_exit_ip')
+          if (guard) return guard
+        }
+        const updated = await accountsStore.update(
+          acc.id,
+          { strictExitIpLock: true, boundExitIp: targetIp, boundExitIpAt: new Date().toISOString() },
+          { caller },
+        )
+        await riskController.recordAuditEvent?.({
+          type: isRebind ? 'exit_ip_lock_rebound' : 'exit_ip_lock_enabled',
+          caller,
+          accountId: acc.id,
+          exitKey: `ip:${targetIp}`,
+          reason: isRebind ? `${acc.boundExitIp} -> ${targetIp}` : `locked ${targetIp}`,
+        })
+        return { ok: true, account: updated }
+      }
+      case 'align_locale': {
+        const acc = await accountsStore.getById(params.accountId)
+        assertAccountAgentUsable(acc, caller)
+        if (acc.runtimeKind === 'device') {
+          throw new SocialError('invalid-input', 'Local iOS device accounts do not have a browser profile locale to align')
+        }
+        if (!acc.profileId) {
+          throw new SocialError('invalid-input', 'Account has no bound browser profile to align')
+        }
+        const updated = await driver.upsertProfile({
+          id: acc.profileId,
+          alignToProxy: true,
+        })
+        await riskController.recordAuditEvent?.({
+          type: 'profile_locale_aligned',
+          caller,
+          accountId: acc.id,
+          reason: 'reset timezone and languages to follow proxy exit',
+        })
+        return { ok: true, accountId: acc.id, profileId: acc.profileId, profile: updated?.profile || null }
+      }
       default:
         throw new SocialError('invalid-input', `Unknown risk action "${action}"`)
     }

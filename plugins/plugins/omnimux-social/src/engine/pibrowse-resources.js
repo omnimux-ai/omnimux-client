@@ -2,6 +2,7 @@ import { SocialError } from '../errors.js'
 import { validateUserPath } from '../paths.js'
 import { redactAny, redactProfile, redactProxy } from '../redact.js'
 import { asArray, normalizeProfilePayload, normalizeProxyPayload } from './pibrowse-payloads.js'
+import { assertSafeProxyActionUrlResolved } from './proxy-url-guard.js'
 
 /**
  * Create proxy, blocklist, extension, and mirror resource methods
@@ -15,6 +16,7 @@ export function createPiBrowseResources({
   callIpc,
   markOfflineIfError,
   findLocalProfile,
+  lookup,
 }) {
   async function listProxies() {
     const current = sidecar.getStatus()
@@ -81,7 +83,8 @@ export function createPiBrowseResources({
       effectiveGeoip = validateUserPath(geoipPath, { label: 'geoipPath' })
       await configStore.update({ geoipPath: effectiveGeoip })
     }
-    const checkerUrl = effectiveGeoip ? `https://ipinfo.io/json|${effectiveGeoip}` : undefined
+    // PiBrowse geoip::split_checker expects a bare MMDB file path (no "://" prefix).
+    const checkerUrl = effectiveGeoip || undefined
 
     if (action === 'check') {
       const list = await callIpc('proxies.list', {})
@@ -91,6 +94,9 @@ export function createPiBrowseResources({
         found.url ||
         `${found.kind || found.scheme || found.protocol || 'http'}://${found.username ? `${encodeURIComponent(found.username)}:${encodeURIComponent(found.password || '')}@` : ''}${found.host}:${found.port}`
       const effChecker = checkerUrl || found.checker_url || undefined
+      if (effChecker && effChecker.includes('://')) {
+        await assertSafeProxyActionUrlResolved(effChecker, { label: 'checker_url', lookup })
+      }
       const res = await callIpc(
         'proxies.check',
         { id: proxyId, url: proxyUrl, ...(effChecker ? { checker_url: effChecker } : {}) },
@@ -99,6 +105,13 @@ export function createPiBrowseResources({
       return { ok: true, action, proxyId, result: redactAny(res) }
     }
     if (action === 'diagnose') {
+      if (!checkerUrl) {
+        const list = await callIpc('proxies.list', {})
+        const found = asArray(list, 'proxies').find((p) => p && p.id === proxyId)
+        if (found?.checker_url && String(found.checker_url).includes('://')) {
+          await assertSafeProxyActionUrlResolved(found.checker_url, { label: 'checker_url', lookup })
+        }
+      }
       const res = await callIpc(
         'proxies.diagnose',
         { id: proxyId, ...(checkerUrl ? { checker_url: checkerUrl } : {}) },
@@ -107,6 +120,12 @@ export function createPiBrowseResources({
       return { ok: true, action, proxyId, result: redactAny(res) }
     }
     if (action === 'rotate') {
+      const list = await callIpc('proxies.list', {})
+      const found = asArray(list, 'proxies').find((p) => p && p.id === proxyId)
+      if (!found) throw new SocialError('not-found', `Proxy "${proxyId}" not found`)
+      if (found.rotate_url) {
+        await assertSafeProxyActionUrlResolved(found.rotate_url, { label: 'rotate_url', lookup })
+      }
       const res = await callIpc('proxies.rotate', { id: proxyId }, { timeoutMs: 20_000 })
       return { ok: true, action, proxyId, result: redactAny(res) }
     }

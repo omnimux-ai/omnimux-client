@@ -28,8 +28,14 @@ async function makeFixture({ driverOverrides = {} } = {}) {
   const mediaStore = createMediaStore({ paths })
   const recordsStore = createPublishRecordsStore({ paths })
 
-  const mockProfiles = [{ id: 'prof_tt', name: 'TT US Profile', timezone: 'America/Los_Angeles', languages: ['en-US'], proxy_id: 'px_us' }]
-  const mockProxies = [{ id: 'px_us', name: 'US Residential', host: '198.51.100.8', port: 1080, last_country: 'US', last_ip: '198.51.100.8' }]
+  const mockProfiles = [
+    { id: 'prof_tt', name: 'TT US Profile', timezone: 'America/Los_Angeles', languages: ['en-US'], proxy_id: 'px_us' },
+    { id: 'prof_tt_2', name: 'TT US Profile 2', timezone: 'America/Los_Angeles', languages: ['en-US'], proxy_id: 'px_us_2' },
+  ]
+  const mockProxies = [
+    { id: 'px_us', name: 'US Residential', host: '198.51.100.8', port: 1080, last_country: 'US', last_ip: '198.51.100.8' },
+    { id: 'px_us_2', name: 'US Residential 2', host: '198.51.100.9', port: 1080, last_country: 'US', last_ip: '198.51.100.9' },
+  ]
 
   const driver = {
     listProfiles: async () => ({ profiles: mockProfiles }),
@@ -247,7 +253,7 @@ describe('PublishOrchestrator, MediaStore, and TikTokAdapter safety gates', () =
     // B3 regression: multi-account publish record with one published task + one draft task
     const fx = await makeFixture()
     const aDone = await fx.accountsStore.create({ platform: 'tiktok', handle: '@done_acc', profileId: 'prof_tt', proxyId: 'px_us' })
-    const aPend = await fx.accountsStore.create({ platform: 'tiktok', handle: '@pend_acc', profileId: 'prof_tt', proxyId: 'px_us' })
+    const aPend = await fx.accountsStore.create({ platform: 'tiktok', handle: '@pend_acc', profileId: 'prof_tt_2', proxyId: 'px_us_2' })
     const multi = await fx.orchestrator.createDraft({ platform: 'tiktok', title: 'Multi', accountIds: [aDone.id, aPend.id] }, { caller: 'ui' })
     const tDone = multi.tasks[0]
     const tPend = multi.tasks[1]

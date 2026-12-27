@@ -1,8 +1,10 @@
 import { resolveAccountProfileUrl, validateNavigationUrl } from '../accounts/profile-url.js'
+import { evaluateAccountConsistency } from './consistency.js'
 import { SocialError } from '../errors.js'
 import { redactAny, redactProxy } from '../redact.js'
 import { requireConfirm } from '../../lib/host-kit.js'
-import { normalizeExplicitProfileIds } from '../dispatcher-helpers.js'
+import { extractNetworkProbeInfo, normalizeExplicitProfileIds } from '../dispatcher-helpers.js'
+import { evaluateExitIpUsage } from './ip-purity.js'
 import { parseProxyBatch, redactParsedProxy } from './proxy-parser.js'
 
 /**
@@ -128,10 +130,36 @@ export function createRuntimeActions({
         const profileId = params.profileId || params.id
         await ctx.assertProfileIdsUsableForCaller([profileId], caller)
         const cdp = params.cdp !== false
+        const allAccounts = await accountsStore.list().catch(() => [])
+        const nonArchived = allAccounts.filter((a) => a && a.profileId === profileId && a.status !== 'archived')
+        const canBypassRiskGate = caller === 'ui' && params.ignoreRiskGate === true && params.confirm === true
+        if (nonArchived.length > 0 && !canBypassRiskGate) {
+          const [{ profiles, proxies }, devices] = await Promise.all([
+            ctx.safeLoadDriverContext(),
+            ctx.safeLoadDevices(),
+          ])
+          for (const bound of nonArchived) {
+            const consistency = evaluateAccountConsistency({
+              account: bound,
+              accounts: allAccounts,
+              profiles,
+              proxies,
+              devices,
+            })
+            if (consistency.level === 'high') {
+              const highMessages = consistency.checks
+                .filter((c) => c?.level === 'high' && c.message)
+                .map((c) => c.message)
+              throw new SocialError(
+                'consistency-high-risk',
+                highMessages.join('; ') || 'High anti-association consistency risk blocked profile launch.',
+                { accountId: bound.id, profileId, checks: consistency.checks },
+              )
+            }
+          }
+        }
         let targetUrl = validateNavigationUrl(params.url)
         if (!targetUrl && profileId) {
-          const nonArchived = (await accountsStore.list().catch(() => []))
-            .filter((a) => a && a.profileId === profileId && a.status !== 'archived')
           const boundAccount = nonArchived.find((a) => a.status === 'active') || nonArchived[0] || null
           if (boundAccount) {
             const listed = typeof driver.listProfiles === 'function'
@@ -308,9 +336,27 @@ export function createRuntimeActions({
         }
       }
       case 'check_proxy':
-        return driver.checkProxy({ proxyId: params.proxyId, action: 'check', geoipPath: params.geoipPath })
-      case 'diagnose_proxy':
-        return driver.checkProxy({ proxyId: params.proxyId, action: 'diagnose', geoipPath: params.geoipPath })
+      case 'diagnose_proxy': {
+        const proxyAction = action === 'diagnose_proxy' ? 'diagnose' : 'check'
+        const raw = await driver.checkProxy({ proxyId: params.proxyId, action: proxyAction, geoipPath: params.geoipPath })
+        const probe = extractNetworkProbeInfo(raw)
+        const [allAccounts, driverCtx] = await Promise.all([
+          accountsStore.list().catch(() => []),
+          ctx.safeLoadDriverContext(),
+        ])
+        const exitIpUsage = evaluateExitIpUsage({
+          exitIp: probe.exitIp,
+          proxyId: params.proxyId,
+          accounts: allAccounts,
+          profiles: driverCtx.profiles,
+          proxies: driverCtx.proxies,
+        })
+        return {
+          ...raw,
+          ipPurity: probe.ipPurity,
+          exitIpUsage,
+        }
+      }
       case 'rotate_proxy':
         return driver.checkProxy({ proxyId: params.proxyId, action: 'rotate', geoipPath: params.geoipPath })
       case 'delete_proxy': {

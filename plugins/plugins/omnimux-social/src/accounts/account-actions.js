@@ -1,4 +1,5 @@
 import { evaluateAccountConsistency, evaluateMatrixConsistency } from '../engine/consistency.js'
+import { evaluateExitIpUsage } from '../engine/ip-purity.js'
 import { IOS_PLATFORM_BUNDLE_IDS } from '../constants.js'
 import { assertAccountAgentUsable } from './permission.js'
 import { probeAccountLogin, resetLoginProbeBackoff } from './login-probe.js'
@@ -330,7 +331,11 @@ export function createAccountActions({
           typeof driver.upsertProfile === 'function' &&
           (await ctx.isDriverSidecarRunning())
         ) {
-          await driver.upsertProfile({ id: updated.profileId, proxyId: updated.proxyId }).catch((err) => {
+          await driver.upsertProfile({
+            id: updated.profileId,
+            proxyId: updated.proxyId,
+            ...(updated.proxyId ? { alignToProxy: params.preserveLocale !== true } : {}),
+          }).catch((err) => {
             logger?.warn?.('omnimux-social: sync proxyId to 1:1 profile warning', {
               accountId: updated.id,
               profileId: updated.profileId,
@@ -434,6 +439,31 @@ export function createAccountActions({
         }
         if (!acc.profileId) {
           throw new SocialError('invalid-input', '该账号尚未初始化独立浏览器环境，请先初始化后再启动')
+        }
+        const canBypassRiskGate = caller === 'ui' && params.ignoreRiskGate === true && params.confirm === true
+        if (!canBypassRiskGate) {
+          const [{ profiles, proxies }, allAccounts, devices] = await Promise.all([
+            ctx.safeLoadDriverContext(),
+            accountsStore.list(),
+            ctx.safeLoadDevices(),
+          ])
+          const consistency = evaluateAccountConsistency({
+            account: acc,
+            accounts: allAccounts,
+            profiles,
+            proxies,
+            devices,
+          })
+          if (consistency.level === 'high') {
+            const highMessages = consistency.checks
+              .filter((c) => c?.level === 'high' && c.message)
+              .map((c) => c.message)
+            throw new SocialError(
+              'consistency-high-risk',
+              highMessages.join('; ') || 'High anti-association consistency risk blocked browser launch.',
+              { accountId: acc.id, checks: consistency.checks },
+            )
+          }
         }
         const explicitUrl = validateNavigationUrl(params.url)
         const targetUrl = explicitUrl || resolveAccountProfileUrl(acc)
@@ -685,6 +715,20 @@ export function createAccountActions({
         }
         const raw = await driver.checkProxy({ proxyId, action: 'check', geoipPath: params.geoipPath })
         const probe = extractNetworkProbeInfo(raw)
+        const [allAccounts, driverCtx] = await Promise.all([
+          accountsStore.list().catch(() => []),
+          ctx.safeLoadDriverContext(),
+        ])
+        const exitIpUsage = evaluateExitIpUsage({
+          exitIp: probe.exitIp,
+          proxyId,
+          accounts: allAccounts,
+          profiles: driverCtx.profiles,
+          proxies: driverCtx.proxies,
+          excludeAccountId: acc.id,
+          excludeProfileId: acc.profileId || null,
+          platform: acc.platform,
+        })
         return {
           ok: probe.ok,
           accountId: acc.id,
@@ -692,6 +736,7 @@ export function createAccountActions({
           proxyId,
           status: probe.ok ? 'ok' : 'failed',
           ...probe,
+          exitIpUsage,
         }
       }
       case 'batch': {
@@ -725,7 +770,10 @@ export function createAccountActions({
 
         let results
         if (batchAction === 'check_network') {
-          const { profiles } = await ctx.safeLoadDriverContext()
+          const [{ profiles, proxies: driverProxies }, allAccounts] = await Promise.all([
+            ctx.safeLoadDriverContext(),
+            accountsStore.list().catch(() => []),
+          ])
           const resolved = await Promise.all(
             accountIds.map(async (accountId) => {
               try {
@@ -761,12 +809,23 @@ export function createAccountActions({
               return { accountId: entry.accountId, handle: entry.acc.handle, proxyId: null, status: 'skipped', ok: true, reason: 'direct_connection' }
             }
             const probe = proxyOutcomes.get(entry.proxyId)
+            const exitIpUsage = evaluateExitIpUsage({
+              exitIp: probe.exitIp,
+              proxyId: entry.proxyId,
+              accounts: allAccounts,
+              profiles,
+              proxies: driverProxies,
+              excludeAccountId: entry.acc.id,
+              excludeProfileId: entry.acc.profileId || null,
+              platform: entry.acc.platform,
+            })
             return {
               accountId: entry.accountId,
               handle: entry.acc.handle,
               proxyId: entry.proxyId,
               status: probe.ok ? 'ok' : 'failed',
               ...probe,
+              exitIpUsage,
             }
           })
         } else {
