@@ -131,8 +131,11 @@ import {
 } from './nodeMediaOperations';
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
+import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
 import { VideoNodeInlineToolHost, type ActiveVideoInlineTool } from '../VideoTools/VideoNodeInlineToolHost';
 import { renderVideoToolIcon, useVideoNodeTools } from '../../hooks/useVideoNodeTools';
+import { useVideoTrimAction } from '../../hooks/useVideoTrimAction';
+import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
 
 const DEFAULT_GEN_TOOLS: Record<MaterialType, MaterialTool> = {
   text: 'text-to-text',
@@ -1489,6 +1492,42 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     setVideoCustomizeOpen(true);
   }, []);
 
+  const handleOpenClipTrim = useCallback(() => {
+    setActiveVideoInlineTool((prev) => (prev?.kind === 'trim' ? null : { kind: 'trim' }));
+  }, []);
+
+  const handleSeekVideoPreview = useCallback((seconds: number) => {
+    const el = videoElRef.current;
+    if (!el || !Number.isFinite(seconds)) return;
+    try {
+      el.currentTime = Math.max(0, Math.min(seconds, Number.isFinite(el.duration) && el.duration > 0 ? el.duration : seconds));
+    } catch (error) {
+      console.debug?.('[video-trim] preview seek skipped', error instanceof Error ? error.name : 'unknown');
+    }
+  }, []);
+
+  const videoTrimAction = useVideoTrimAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    trimStartSeconds: (nodeData as Record<string, unknown>).trimStartSeconds as number | undefined,
+    trimEndSeconds: (nodeData as Record<string, unknown>).trimEndSeconds as number | undefined,
+    trimKeepAudio: (nodeData as Record<string, unknown>).trimKeepAudio as boolean | undefined,
+    sourceVideoNodeId: (nodeData as Record<string, unknown>).sourceVideoNodeId as string | undefined,
+    sourceVideoPath: (nodeData as Record<string, unknown>).sourceVideoPath as string | undefined,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    getWorkspaceId: () => resolvedWorkspaceIdRef.current,
+    isTargetActive,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
+
   const {
     pinnedTools: pinnedVideoTools,
     savePinned: savePinnedVideoTools,
@@ -1501,6 +1540,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onExtractAudio: () => { void handleExtractAudio(); },
     onDepthVideo: () => { void handleDepthVideo(); },
     onCaptureFrame: (mode) => { void handleCaptureFrame(mode); },
+    onClipTrim: handleOpenClipTrim,
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -2039,6 +2079,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [AUDIO_EXTRACT_ORIGIN]: 'extractAudio.toast.interrupted',
       [VIDEO_DEPTH_ORIGIN]: 'depthVideo.toast.interrupted',
       [VIDEO_FRAME_CAPTURE_ORIGIN]: 'captureFrame.toast.interrupted',
+      [VIDEO_TRIM_ORIGIN]: 'clipTrim.toast.interrupted',
     };
     const interruptedKey = interruptedKeyMap[staleOrigin];
     if (!interruptedKey) return;
@@ -2049,7 +2090,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       executionProgressMessage: undefined,
       status: 'failed',
       ...(staleOrigin === AUDIO_EXTRACT_ORIGIN ? { audioExtractActive: true } : {}),
-      ...(staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN
+      ...(staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN
         ? { realPath: undefined, mediaUrl: undefined, previewUrl: undefined, mediaAssets: undefined }
         : {}),
     });
@@ -2231,6 +2272,16 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         },
       };
     }
+    if (nodeData.origin === VIDEO_TRIM_ORIGIN) {
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.regenerate'),
+          onClick: () => { void videoTrimAction.retryTrim(); },
+          disabled: isDerivedTaskActive(VIDEO_TRIM_ORIGIN, id),
+        },
+      };
+    }
     return undefined;
   }, [
     effectiveOffline,
@@ -2241,6 +2292,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     id,
     nodeData.origin,
     t,
+    videoTrimAction,
   ]);
 
   const handleMediaRetry = useCallback(() => {
@@ -2256,13 +2308,17 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       void handleRetryDepthVideo();
       return;
     }
+    if (materialType === 'video' && nodeData.origin === VIDEO_TRIM_ORIGIN) {
+      void videoTrimAction.retryTrim();
+      return;
+    }
     const isAudioExtract = materialType === 'audio' && (nodeData.origin === AUDIO_EXTRACT_ORIGIN || nodeData.audioExtractActive === true);
     if (isAudioExtract) {
       void handleRetryAudioExtract();
       return;
     }
     handleGenerate();
-  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData]);
+  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoTrimAction]);
 
   const attachedStyleRefs = useMemo(() => normalizeNodeStyleRefs(nodeData.styleRefs), [nodeData.styleRefs]);
 
@@ -2537,7 +2593,28 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       </div>
 
       {materialType === 'video' && (
-        <VideoNodeInlineToolHost activeTool={activeVideoInlineTool} slot="bar" />
+        <VideoNodeInlineToolHost
+          activeTool={activeVideoInlineTool}
+          slot="bar"
+          barContent={
+            activeVideoInlineTool?.kind === 'trim' ? (
+              <VideoTrimBar
+                duration={
+                  typeof (nodeData as Record<string, unknown>).duration === 'number'
+                    ? ((nodeData as Record<string, unknown>).duration as number)
+                    : 10
+                }
+                videoRef={videoElRef}
+                onSeekPreview={handleSeekVideoPreview}
+                onCancel={() => setActiveVideoInlineTool(null)}
+                onConfirm={(params) => {
+                  setActiveVideoInlineTool(null);
+                  void videoTrimAction.runTrim(params);
+                }}
+              />
+            ) : undefined
+          }
+        />
       )}
 
       {/* 配置面板（SRT 字幕节点防御性不渲染，闸门见 isConfigPanelVisible） */}

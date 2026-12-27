@@ -350,6 +350,17 @@ export function captureVideoFrame(
   );
 }
 
+/** 视频节点：截取指定时间区间并派生独立视频节点 */
+export function trimVideo(
+  workspaceId: string,
+  payload: import('../../workflow/videoTrim/schema.ts').VideoTrimRequest,
+): Promise<ApiResult<import('../../workflow/videoTrim/schema.ts').VideoTrimResponse>> {
+  return request<import('../../workflow/videoTrim/schema.ts').VideoTrimResponse>(
+    WORKFLOW_API_ROUTES.trimVideo(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload },
+  );
+}
+
 export interface ProjectPageDto {
   id: string;
   title: string;

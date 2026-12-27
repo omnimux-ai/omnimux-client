@@ -17,6 +17,7 @@ export const DERIVED_TASK_ORIGINS = [
   'video_deconstruct',
   'video_storyboard',
   'video_frame_capture',
+  'video_trim',
 ] as const;
 
 export type DerivedTaskOrigin = (typeof DERIVED_TASK_ORIGINS)[number];

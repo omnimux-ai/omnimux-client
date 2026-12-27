@@ -119,6 +119,9 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: capture a frame (current/first/last) from a video as a lossless PNG. */
   captureVideoFrame: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/capture-frame`,
+  /** POST: trim a video segment [startSeconds, endSeconds] with optional audio toggle. */
+  trimVideo: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/trim-video`,
   /** GET: list templates. POST: create template. */
   templates: `${WORKFLOW_ROUTE_PREFIX}/api/templates`,
   /** GET/DELETE one template. */
