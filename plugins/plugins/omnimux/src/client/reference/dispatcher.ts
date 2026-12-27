@@ -94,6 +94,8 @@ function toAttachmentPayload(ref: UnifiedReference) {
     ? 'omnimux-products'
     : ref.source === 'inspiration'
     ? 'omnimux-inspiration'
+    : ref.source === 'influencer'
+    ? 'omnimux-influencer'
     : 'omnimux';
 
   const ext = ref.file.extension

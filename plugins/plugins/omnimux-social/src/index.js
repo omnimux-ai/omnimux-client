@@ -289,6 +289,7 @@ export function apply(ctx, config = {}) {
       devicesStore,
       deviceDriver,
       riskController,
+      progressHub,
       logger: ctx.logger,
       maxTimerSliceMs: config.automationMaxTimerSliceMs,
     })

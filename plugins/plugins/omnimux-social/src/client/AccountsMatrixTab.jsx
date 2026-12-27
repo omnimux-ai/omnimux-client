@@ -79,6 +79,7 @@ export function AccountsMatrixTab({
   const [submittingAdd, setSubmittingAdd] = useState(false)
   const [busyCounts, setBusyCounts] = useState({})
   const [auditing, setAuditing] = useState(false)
+  const auditInFlightRef = useRef(false)
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [reloginRequest, setReloginRequest] = useState(null)
   const [selectedIds, setSelectedIds] = useState(() => new Set())
@@ -536,6 +537,8 @@ export function AccountsMatrixTab({
   }
 
   const handleAuditMatrix = async () => {
+    if (auditInFlightRef.current) return
+    auditInFlightRef.current = true
     setAuditing(true)
     try {
       await api.checkMatrixConsistency()
@@ -543,6 +546,7 @@ export function AccountsMatrixTab({
     } catch (err) {
       notify(err instanceof Error ? err.message : t('errorOperation'), true)
     } finally {
+      auditInFlightRef.current = false
       setAuditing(false)
     }
   }

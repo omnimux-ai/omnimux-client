@@ -1,7 +1,7 @@
 // @ts-nocheck — 纯 JS 测试语法（写前测试门禁口径）。
 import assert from 'node:assert/strict'
 import test, { afterEach, beforeEach } from 'node:test'
-import { handleMoveToTop, handleResetOrder, reportHomeOrderWriteFailure } from './plaza/plazaUtils.js'
+import { handleMoveToTop, handleResetOrder, reportHomeOrderWriteFailure, resolveExpertAvatar, resolveIconSrc } from './plaza/plazaUtils.js'
 
 /**
  * Issue #3528：首页自定义排序写失败必须在客户端留痕，不得静默吞掉；
@@ -113,4 +113,17 @@ test('console.warn 被替换为抛错实现时仍不产生 unhandled rejection',
     process.off('unhandledRejection', onUnhandled)
     console.warn = activeWarn
   }
+})
+
+test('resolveIconSrc 和 resolveExpertAvatar 将远程 URL 经 /omnimux-market/icon 代理，保留 data URI', () => {
+  const dataUri = 'data:image/png;base64,AA=='
+  assert.equal(resolveIconSrc(dataUri), dataUri)
+  assert.equal(resolveExpertAvatar({ id: 'exp-1', avatar: dataUri }), dataUri)
+
+  const remote = 'https://cdn.example.net/icon.png'
+  const proxiedIcon = resolveIconSrc(remote)
+  assert.match(proxiedIcon, /\/omnimux-market\/icon\?url=https%3A%2F%2Fcdn\.example\.net%2Ficon\.png$/)
+
+  const proxiedAvatar = resolveExpertAvatar({ id: 'exp-1', avatar: remote })
+  assert.equal(proxiedAvatar, proxiedIcon)
 })

@@ -87,7 +87,8 @@ test('E2E 专家市场卡片头像渲染：10 位 SOP 电商专家均以确定�
   const custom = { id: 'custom', name: '自建专家', avatar: 'https://example.test/broken.png', status: 'custom' }
   const card = renderExpertCard(custom, { tr: () => '', isEn: false })
   const [image, initials] = card.children[0].children
-  assert.equal(image.props.src, custom.avatar)
+  assert.equal(image.props.src, plazaUtils.resolveIconSrc(custom.avatar))
+  assert.match(image.props.src, /\/omnimux-market\/icon\?url=https%3A%2F%2Fexample\.test%2Fbroken\.png$/)
   assert.equal(initials.children[0], '自建专')
   assert.equal(initials.props.style.display, 'none')
   const currentTarget = { src: image.props.src, style: {}, nextElementSibling: { style: initials.props.style } }

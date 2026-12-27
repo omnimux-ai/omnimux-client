@@ -422,3 +422,181 @@ export function buildSubmissionGroups(selectedAccounts = [], batchDraft, account
   }
   return [...groups.values()]
 }
+
+export const PUBLISH_DRAFT_STORAGE_KEY = 'omnimux:social:publishDraft'
+export const PUBLISH_DRAFT_MAX_BYTES = 16 * 1024
+const SHA256_RE = /^[a-f0-9]{64}$/i
+const SECRET_LIKE_RE = /(?:bearer\s+[a-z0-9._-]+|sk-[a-z0-9_-]{12,}|password\s*[:=])/i
+
+function resolveStorage(storageArg) {
+  if (storageArg !== undefined) return storageArg
+  try {
+    return typeof globalThis !== 'undefined' ? globalThis.sessionStorage : null
+  } catch (err) {
+    console.warn('omnimux-social: sessionStorage access denied', err instanceof Error ? err.message : String(err))
+    return null
+  }
+}
+
+function utf8ByteLength(text) {
+  if (typeof TextEncoder === 'function') {
+    return new TextEncoder().encode(text).byteLength
+  }
+  return Buffer.byteLength(text, 'utf8')
+}
+
+export function sanitizeDraftMediaRef(item) {
+  if (!item || typeof item !== 'object') return null
+  const sha256 = typeof item.sha256 === 'string' ? item.sha256.trim().toLowerCase() : ''
+  if (!SHA256_RE.test(sha256)) return null
+  const kind = item.kind === 'video' || item.kind === 'image' ? item.kind : 'image'
+  const fileName = typeof item.fileName === 'string' ? item.fileName.trim().slice(0, 120) : ''
+  const mimeType = typeof item.mimeType === 'string' ? item.mimeType.trim().slice(0, 64) : ''
+  return { sha256, kind, fileName, mimeType }
+}
+
+export function sanitizePublishDraftForStorage({ batchDraft, selectedAccountIds = [] } = {}) {
+  const draft = batchDraft && typeof batchDraft === 'object' ? batchDraft : {}
+  const rawTitle = typeof draft.title === 'string' ? draft.title.slice(0, 400) : ''
+  const rawCaption = typeof draft.caption === 'string' ? draft.caption.slice(0, 4000) : ''
+  const title = SECRET_LIKE_RE.test(rawTitle) ? '' : rawTitle
+  const caption = SECRET_LIKE_RE.test(rawCaption) ? '' : rawCaption
+  const tags = (Array.isArray(draft.tags) ? draft.tags : [])
+    .map((tag) => (typeof tag === 'string' ? tag.trim().slice(0, 64) : ''))
+    .filter((tag) => tag && !SECRET_LIKE_RE.test(tag))
+    .slice(0, 50)
+  const cleanAccountIds = [...new Set(
+    (Array.isArray(selectedAccountIds) ? selectedAccountIds : [])
+      .map((id) => (typeof id === 'string' ? id.trim().slice(0, 128) : ''))
+      .filter(Boolean),
+  )].slice(0, 100)
+  const mediaItems = (Array.isArray(draft.mediaItems) ? draft.mediaItems : [])
+    .map(sanitizeDraftMediaRef)
+    .filter(Boolean)
+    .slice(0, 32)
+  const customCover = sanitizeDraftMediaRef(draft.customCover)
+  const mode = CANONICAL_MODES.includes(draft.mode) ? draft.mode : 'video'
+  const visibility = CANONICAL_VISIBILITIES.includes(draft.visibility) ? draft.visibility : 'public'
+  const publishAction = draft.publishAction === 'platform_draft' ? 'platform_draft' : 'publish'
+  const coverMode = mode === 'video' && draft.coverMode === 'custom' ? 'custom' : 'default'
+  const headless = draft.headless !== false
+
+  const isEmpty = !title.trim()
+    && !caption.trim()
+    && tags.length === 0
+    && mediaItems.length === 0
+    && !customCover
+    && cleanAccountIds.length === 0
+
+  if (isEmpty) return null
+
+  const payload = {
+    v: 1,
+    mode,
+    publishAction,
+    visibility,
+    headless,
+    title,
+    caption,
+    tags,
+    selectedAccountIds: cleanAccountIds,
+    mediaItems,
+    coverMode,
+    customCover,
+  }
+  const serialized = JSON.stringify(payload)
+  if (utf8ByteLength(serialized) > PUBLISH_DRAFT_MAX_BYTES) {
+    return null
+  }
+  return { payload, serialized }
+}
+
+export function savePublishDraftToStorage(state, storageArg) {
+  const storage = resolveStorage(storageArg)
+  if (!storage || typeof storage.setItem !== 'function' || typeof storage.removeItem !== 'function') {
+    return false
+  }
+  try {
+    const clean = sanitizePublishDraftForStorage(state)
+    if (!clean) {
+      storage.removeItem(PUBLISH_DRAFT_STORAGE_KEY)
+      return false
+    }
+    storage.setItem(PUBLISH_DRAFT_STORAGE_KEY, clean.serialized)
+    return true
+  } catch (err) {
+    console.warn('omnimux-social: failed persisting publish draft', err instanceof Error ? err.message : String(err))
+    return false
+  }
+}
+
+export function loadPublishDraftFromStorage(storageArg, { validAccountIds = null, defaultPlatform = 'tiktok' } = {}) {
+  const storage = resolveStorage(storageArg)
+  if (!storage || typeof storage.getItem !== 'function') return null
+  try {
+    const raw = storage.getItem(PUBLISH_DRAFT_STORAGE_KEY)
+    if (!raw || typeof raw !== 'string' || utf8ByteLength(raw) > PUBLISH_DRAFT_MAX_BYTES) {
+      return null
+    }
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || parsed.v !== 1) return null
+    const validSet = validAccountIds ? new Set(validAccountIds) : null
+    const rawIds = Array.isArray(parsed.selectedAccountIds) ? parsed.selectedAccountIds : []
+    const selectedAccountIds = rawIds
+      .filter((id) => typeof id === 'string' && id.trim() !== '')
+      .map((id) => id.trim())
+      .filter((id) => !validSet || validSet.has(id))
+      .slice(0, 100)
+    const mediaItems = (Array.isArray(parsed.mediaItems) ? parsed.mediaItems : [])
+      .map(sanitizeDraftMediaRef)
+      .filter(Boolean)
+      .slice(0, 32)
+    const customCover = sanitizeDraftMediaRef(parsed.customCover)
+    const base = createEmptyBatchDraft(defaultPlatform)
+    const mode = CANONICAL_MODES.includes(parsed.mode) ? parsed.mode : base.mode
+    const visibility = CANONICAL_VISIBILITIES.includes(parsed.visibility) ? parsed.visibility : base.visibility
+    const publishAction = parsed.publishAction === 'platform_draft' ? 'platform_draft' : 'publish'
+    const batchDraft = {
+      ...base,
+      mode,
+      publishAction,
+      visibility,
+      headless: parsed.headless !== false,
+      title: typeof parsed.title === 'string' && !SECRET_LIKE_RE.test(parsed.title) ? parsed.title.slice(0, 400) : '',
+      caption: typeof parsed.caption === 'string' && !SECRET_LIKE_RE.test(parsed.caption) ? parsed.caption.slice(0, 4000) : '',
+      tags: (Array.isArray(parsed.tags) ? parsed.tags : [])
+        .filter((tag) => typeof tag === 'string' && tag.trim() !== '' && !SECRET_LIKE_RE.test(tag))
+        .map((tag) => tag.trim().slice(0, 64))
+        .slice(0, 50),
+      mediaItems,
+      coverMode: mode === 'video' && parsed.coverMode === 'custom' ? 'custom' : 'default',
+      customCover: mode === 'video' ? customCover : null,
+    }
+    if (
+      !batchDraft.title.trim()
+      && !batchDraft.caption.trim()
+      && batchDraft.tags.length === 0
+      && batchDraft.mediaItems.length === 0
+      && !batchDraft.customCover
+      && selectedAccountIds.length === 0
+    ) {
+      return null
+    }
+    return { batchDraft, selectedAccountIds }
+  } catch (err) {
+    console.warn('omnimux-social: failed loading persisted publish draft', err instanceof Error ? err.message : String(err))
+    return null
+  }
+}
+
+export function clearPublishDraftStorage(storageArg) {
+  const storage = resolveStorage(storageArg)
+  if (!storage || typeof storage.removeItem !== 'function') return false
+  try {
+    storage.removeItem(PUBLISH_DRAFT_STORAGE_KEY)
+    return true
+  } catch (err) {
+    console.warn('omnimux-social: failed clearing persisted publish draft', err instanceof Error ? err.message : String(err))
+    return false
+  }
+}

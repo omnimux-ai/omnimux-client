@@ -38,6 +38,33 @@ export function createDeviceActions({
   eventLog = createDeviceEventLog(),
   logger,
 }) {
+  const activeBatches = new Map()
+  const activeBatchByOp = new Map()
+
+  function cancelBatch(taskId) {
+    const rawId = String(taskId || '').trim()
+    if (!rawId) return { ok: true, cancelled: false, reason: 'invalid_task', taskId: rawId }
+    const entry = activeBatches.get(rawId)
+    if (!entry) return { ok: true, cancelled: false, reason: 'not_active', taskId: rawId }
+    if (!entry.controller.signal.aborted) {
+      entry.controller.abort()
+    }
+    if (activeBatchByOp.get(entry.batchKey) === entry.taskId) {
+      activeBatchByOp.delete(entry.batchKey)
+    }
+    if (progressHub) {
+      progressHub.upsert({
+        id: entry.taskId,
+        kind: 'device_batch',
+        label: entry.label,
+        status: 'cancelled',
+        phase: 'cancelled',
+        percent: null,
+        detail: '已取消',
+      })
+    }
+    return { ok: true, cancelled: true, taskId: entry.taskId }
+  }
   async function findExistingMatchingDevice(rawDevice = {}) {
     const targetId = rawDevice.deviceId || rawDevice.id
     const all = await devicesStore.list().catch(() => [])
@@ -540,9 +567,46 @@ export function createDeviceActions({
             : DEFAULT_BATCH_DEVICE_TIMEOUT_MS
         const publishBlockedOps = new Set(['wake', 'home', 'set_maintenance', 'disconnect', 'remove'])
 
-        const runBatch = async ({ taskId = null } = {}) => {
+        const batchKey = `${operation}|${[...targetIds].sort().join(',')}`
+        const existingTaskId = activeBatchByOp.get(batchKey)
+        const existingBatch = existingTaskId ? activeBatches.get(existingTaskId) : null
+        if (existingBatch && !existingBatch.controller.signal.aborted) {
+          if (params.async === true) {
+            return {
+              ok: true,
+              accepted: true,
+              deduplicated: true,
+              taskId: existingBatch.taskId,
+              operation,
+              total: existingBatch.total,
+            }
+          }
+          const summary = await existingBatch.promise
+          return {
+            ok: true,
+            deduplicated: true,
+            operation,
+            ...summary,
+          }
+        }
+
+        const taskId = `devbatch_${randomUUID().slice(0, 8)}`
+        const controller = new AbortController()
+        const batchLabel = `设备批量${operation === 'health' ? '巡检' : '运维'}`
+        const trackProgress = params.async === true && Boolean(progressHub)
+
+        const runBatch = async () => {
           let completed = 0
           const results = await mapWithConcurrency(targetIds, BATCH_MAX_CONCURRENCY, async (deviceId) => {
+            if (controller.signal.aborted) {
+              return {
+                deviceId,
+                ok: false,
+                status: 'cancelled',
+                reasonCode: 'cancelled',
+                error: '批量操作已取消',
+              }
+            }
             let outcome
             try {
               await devicesStore.getById(deviceId)
@@ -660,12 +724,12 @@ export function createDeviceActions({
               }
             }
             completed += 1
-            if (taskId && progressHub) {
+            if (trackProgress && !controller.signal.aborted) {
               const pct = targetIds.length > 0 ? Math.min(99, Math.round((completed / targetIds.length) * 100)) : 99
               progressHub.upsert({
                 id: taskId,
                 kind: 'device_batch',
-                label: `设备批量${operation === 'health' ? '巡检' : '运维'}`,
+                label: batchLabel,
                 status: 'running',
                 phase: operation,
                 percent: pct,
@@ -678,15 +742,18 @@ export function createDeviceActions({
           const succeeded = results.filter((r) => r.status === 'succeeded').length
           const skipped = results.filter((r) => r.status === 'skipped').length
           const failed = results.filter((r) => r.status === 'failed').length
-          if (taskId && progressHub) {
+          const cancelled = controller.signal.aborted
+          if (trackProgress) {
             progressHub.upsert({
               id: taskId,
               kind: 'device_batch',
-              label: `设备批量${operation === 'health' ? '巡检' : '运维'}`,
-              status: failed > 0 && succeeded === 0 ? 'failed' : 'completed',
-              phase: 'done',
-              percent: 100,
-              detail: `完成 ${succeeded}/${targetIds.length}（跳过 ${skipped}，失败 ${failed}）`,
+              label: batchLabel,
+              status: cancelled ? 'cancelled' : (failed > 0 && succeeded === 0 ? 'failed' : 'completed'),
+              phase: cancelled ? 'cancelled' : 'done',
+              percent: cancelled ? null : 100,
+              detail: cancelled
+                ? `已取消（${completed}/${targetIds.length}）`
+                : `完成 ${succeeded}/${targetIds.length}（跳过 ${skipped}，失败 ${failed}）`,
             })
           }
           return {
@@ -694,32 +761,53 @@ export function createDeviceActions({
             succeeded,
             skipped,
             failed,
+            cancelled,
             results,
           }
         }
 
-        if (params.async === true && progressHub) {
-          const taskId = `devbatch_${randomUUID().slice(0, 8)}`
+        const batchPromise = runBatch().finally(() => {
+          if (activeBatches.get(taskId)?.promise === batchPromise) {
+            activeBatches.delete(taskId)
+          }
+          if (activeBatchByOp.get(batchKey) === taskId) {
+            activeBatchByOp.delete(batchKey)
+          }
+        })
+        activeBatches.set(taskId, {
+          taskId,
+          batchKey,
+          operation,
+          label: batchLabel,
+          total: targetIds.length,
+          controller,
+          promise: batchPromise,
+        })
+        activeBatchByOp.set(batchKey, taskId)
+
+        if (trackProgress) {
           progressHub.upsert({
             id: taskId,
             kind: 'device_batch',
-            label: `设备批量${operation === 'health' ? '巡检' : '运维'}`,
+            label: batchLabel,
             status: 'running',
             phase: 'queued',
             percent: 0,
             detail: `0/${targetIds.length}`,
           })
-          void runBatch({ taskId }).catch((err) => {
+          void batchPromise.catch((err) => {
             logger?.warn?.('omnimux-social: async device batch error', { taskId, error: err?.message })
-            progressHub.upsert({
-              id: taskId,
-              kind: 'device_batch',
-              label: `设备批量${operation === 'health' ? '巡检' : '运维'}`,
-              status: 'failed',
-              phase: 'error',
-              percent: 100,
-              detail: err instanceof Error ? err.message : String(err),
-            })
+            if (!controller.signal.aborted) {
+              progressHub.upsert({
+                id: taskId,
+                kind: 'device_batch',
+                label: batchLabel,
+                status: 'failed',
+                phase: 'error',
+                percent: 100,
+                detail: err instanceof Error ? err.message : String(err),
+              })
+            }
           })
           return {
             ok: true,
@@ -730,12 +818,15 @@ export function createDeviceActions({
           }
         }
 
-        const batchSummary = await runBatch({})
+        const batchSummary = await batchPromise
         return {
           ok: true,
           operation,
           ...batchSummary,
         }
+      }
+      case 'cancel_batch': {
+        return cancelBatch(params.taskId)
       }
       case 'remove': {
         const deviceId = params.deviceId || params.id
@@ -768,6 +859,7 @@ export function createDeviceActions({
 
   return {
     manageDevices,
+    cancelBatch,
     getDeviceScreenshot,
     openDeviceMjpegStream,
   }

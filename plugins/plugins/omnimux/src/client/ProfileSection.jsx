@@ -159,11 +159,11 @@ function AccountAnalysisService({ t, onOpen }) {
         </>
       ) : null}
       <div className="omnimux-profile-avatar-actions">
-        <Button variant="outline" disabled={busy} onClick={() => { void load() }}>
+        <Button variant="outline" loading={phase === 'loading' ? true : undefined} disabled={busy} onClick={() => { void load() }}>
           {phase === 'loading' ? t('profile.analysis.loading') : view ? t('profile.analysis.refresh') : t('profile.analysis.read')}
         </Button>
         {view && view.source !== 'explicit' && view.items.some(modelKeyAvailable) ? (
-          <Button variant="primary" disabled={busy || !selected || !modelKeyAvailable(selected)} onClick={() => { void enable() }}>
+          <Button variant="primary" loading={phase === 'saving' ? true : undefined} disabled={busy || !selected || !modelKeyAvailable(selected)} onClick={() => { void enable() }}>
             {phase === 'saving' ? t('profile.analysis.saving') : t('profile.analysis.enable')}
           </Button>
         ) : null}
@@ -192,6 +192,14 @@ function SignedIn({ t, profile, onTopUp, onSignOut, onOpen }) {
   const [editing, setEditing] = useState(false)
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  const mountedRef = useRef(true)
+  const avatarBusyRef = useRef(false)
+  const signingOutRef = useRef(false)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -210,10 +218,12 @@ function SignedIn({ t, profile, onTopUp, onSignOut, onOpen }) {
   }, [t])
 
   async function applyAvatar(patch) {
-    if (busy) return
+    if (avatarBusyRef.current || busy) return
+    avatarBusyRef.current = true
     setBusy(true)
     try {
       const result = await updateAvatar(patch)
+      if (!mountedRef.current) return
       if (result.ok && result.body.uri) {
         setAvatar(result.body)
         setAvatarError('')
@@ -221,9 +231,10 @@ function SignedIn({ t, profile, onTopUp, onSignOut, onOpen }) {
         setAvatarError(result.body.error || t('avatar.error'))
       }
     } catch {
-      setAvatarError(t('avatar.error'))
+      if (mountedRef.current) setAvatarError(t('avatar.error'))
     } finally {
-      setBusy(false)
+      avatarBusyRef.current = false
+      if (mountedRef.current) setBusy(false)
     }
   }
 
@@ -284,11 +295,15 @@ function SignedIn({ t, profile, onTopUp, onSignOut, onOpen }) {
         confirmVariant="danger"
         confirmLoading={signingOut}
         onConfirm={() => {
-          if (signingOut) return
+          if (signingOutRef.current || signingOut) return
+          signingOutRef.current = true
           setSigningOut(true)
           Promise.resolve(onSignOut?.()).finally(() => {
-            setSigningOut(false)
-            setConfirmLogoutOpen(false)
+            signingOutRef.current = false
+            if (mountedRef.current) {
+              setSigningOut(false)
+              setConfirmLogoutOpen(false)
+            }
           })
         }}
       />

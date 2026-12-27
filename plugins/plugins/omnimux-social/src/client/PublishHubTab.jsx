@@ -24,11 +24,14 @@ import { PublishAccountSelectorDrawer } from './PublishAccountSelectorDrawer.jsx
 import { PublishComposer } from './PublishComposer.jsx'
 import {
   buildSubmissionGroups,
+  clearPublishDraftStorage,
   createEmptyBatchDraft,
   isPublishDraftDirty,
+  loadPublishDraftFromStorage,
   reconcileDraftForAccounts,
   resolveAccountEffectiveDraft,
   resolveBatchCapabilities,
+  savePublishDraftToStorage,
   validateAccountDraft,
 } from './publish-draft-state.js'
 import { PaginationBar } from './PaginationBar.jsx'
@@ -88,9 +91,28 @@ export function PublishHubTab({
   const [recordPage, setRecordPage] = useState(1)
   const [recordPageSize, setRecordPageSize] = useState(20)
 
-  const [selectedAccountIds, setSelectedAccountIds] = useState([])
+  const initialPersistedRef = useRef(undefined)
+  if (initialPersistedRef.current === undefined) {
+    const loaded = loadPublishDraftFromStorage(undefined, { defaultPlatform: resolveInitialPlatform(accounts) })
+    initialPersistedRef.current = loaded
+      ? {
+          selectedAccountIds: loaded.selectedAccountIds,
+          batchDraft: {
+            ...loaded.batchDraft,
+            mediaItems: loaded.batchDraft.mediaItems.map((m) => ({
+              ...m,
+              previewUrl: api.publishMediaUrl(m.sha256),
+            })),
+            customCover: loaded.batchDraft.customCover
+              ? { ...loaded.batchDraft.customCover, previewUrl: api.publishMediaUrl(loaded.batchDraft.customCover.sha256) }
+              : null,
+          },
+        }
+      : null
+  }
+  const [selectedAccountIds, setSelectedAccountIds] = useState(() => initialPersistedRef.current?.selectedAccountIds || [])
   const [activeEditorTarget, setActiveEditorTarget] = useState('batch')
-  const [batchDraft, setBatchDraft] = useState(() => createEmptyBatchDraft(resolveInitialPlatform(accounts)))
+  const [batchDraft, setBatchDraft] = useState(() => initialPersistedRef.current?.batchDraft || createEmptyBatchDraft(resolveInitialPlatform(accounts)))
   const [accountOverrides, setAccountOverrides] = useState({})
   const [accountDrawerOpen, setAccountDrawerOpen] = useState(false)
   const [editingRecordId, setEditingRecordId] = useState(null)
@@ -172,6 +194,11 @@ export function PublishHubTab({
   useEffect(() => {
     onDirtyChangeRef.current?.(isComposeDirty)
   }, [isComposeDirty])
+
+  useEffect(() => {
+    if (editingRecordId) return
+    savePublishDraftToStorage({ batchDraft, selectedAccountIds })
+  }, [editingRecordId, batchDraft, selectedAccountIds])
 
   useEffect(() => {
     if (effectiveActive) return
@@ -845,7 +872,6 @@ export function PublishHubTab({
       await api.testNotification()
       const fresh = await api.getNotificationConfig().catch(() => null)
       if (fresh) setNotifyConfig(fresh)
-      notify(t('pubNotifyTestSent'))
     } catch (err) {
       notify(err instanceof Error ? err.message : t('errorOperation'), true)
     } finally {
@@ -1187,6 +1213,7 @@ export function PublishHubTab({
 
   const resetDraftForm = ({ toRecords = true } = {}) => {
     draftEpochRef.current += 1
+    clearPublishDraftStorage()
     setUploadingMedia(false)
     setUploadingCover(false)
     setAssetPickerRequest(null)

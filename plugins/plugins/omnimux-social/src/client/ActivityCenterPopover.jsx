@@ -34,14 +34,39 @@ export function ActivityCenterPopover({
   tasks = [],
   transport = 'idle',
   onClearCompleted,
+  onCancelTask,
+  onRetryTask,
   visible = true,
   t,
 }) {
   const [open, setOpen] = useState(false)
+  const [busyTaskIds, setBusyTaskIds] = useState(() => new Set())
+  const actionInFlightRef = useRef(new Set())
   const anchorRef = useRef(null)
   const list = Array.isArray(tasks) ? tasks : []
   const activeCount = list.filter((item) => ACTIVE_TASK_STATUSES.has(item.status)).length
   const completedCount = list.length - activeCount
+
+  const runTaskAction = async (task, kind, handler) => {
+    const key = `${kind}:${task.id}`
+    if (!handler || actionInFlightRef.current.has(key)) return
+    actionInFlightRef.current.add(key)
+    setBusyTaskIds((prev) => {
+      const next = new Set(prev)
+      next.add(key)
+      return next
+    })
+    try {
+      await handler(task)
+    } finally {
+      actionInFlightRef.current.delete(key)
+      setBusyTaskIds((prev) => {
+        const next = new Set(prev)
+        next.delete(key)
+        return next
+      })
+    }
+  }
 
   useEffect(() => {
     if (!visible) setOpen(false)
@@ -114,6 +139,23 @@ export function ActivityCenterPopover({
             <div className="omnimux-social-activity-list">
               {list.map((task) => {
                 const isRunning = ACTIVE_TASK_STATUSES.has(task.status)
+                const canCancel = Boolean(
+                  onCancelTask
+                  && isRunning
+                  && (
+                    (task.kind === 'publish' && task.recordId)
+                    || task.kind === 'analytics'
+                    || task.kind === 'device_batch'
+                  ),
+                )
+                const canRetry = Boolean(
+                  onRetryTask
+                  && task.kind === 'publish'
+                  && task.recordId
+                  && (task.status === 'failed' || task.status === 'cancelled'),
+                )
+                const cancelBusy = busyTaskIds.has(`cancel:${task.id}`)
+                const retryBusy = busyTaskIds.has(`retry:${task.id}`)
                 const progressRatio = task.status === 'completed'
                   ? 1
                   : typeof task.percent === 'number'
@@ -130,7 +172,33 @@ export function ActivityCenterPopover({
                   >
                     <div className="omnimux-social-activity-item-top">
                       <span className="omnimux-social-activity-item-label">{task.label}</span>
-                      <Badge variant={statusVariant(task.status)}>{formatTaskStatus(task, t)}</Badge>
+                      <div className="omnimux-social-row">
+                        <Badge variant={statusVariant(task.status)}>{formatTaskStatus(task, t)}</Badge>
+                        {canCancel && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            loading={cancelBusy}
+                            disabled={cancelBusy}
+                            data-activity-cancel={task.id}
+                            onClick={() => void runTaskAction(task, 'cancel', onCancelTask)}
+                          >
+                            {t('cancel')}
+                          </Button>
+                        )}
+                        {canRetry && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            loading={retryBusy}
+                            disabled={retryBusy}
+                            data-activity-retry={task.id}
+                            onClick={() => void runTaskAction(task, 'retry', onRetryTask)}
+                          >
+                            {t('retryAction')}
+                          </Button>
+                        )}
+                      </div>
                     </div>
                     {task.detail && (
                       <div className="omnimux-social-subline">{task.detail}</div>

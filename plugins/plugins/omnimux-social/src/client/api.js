@@ -165,6 +165,7 @@ export const api = {
 
   getAnalyticsDashboard: (query) => request(`/analytics/dashboard${buildQuery(query)}`),
   syncAnalytics: (body = {}) => request('/analytics/sync', { method: 'POST', body }),
+  cancelAnalyticsSync: (taskId) => request(`/analytics/sync/${encodeURIComponent(String(taskId || ''))}/cancel`, { method: 'POST', body: {} }),
   listAnalyticsWorks: (query) => request(`/analytics/works${buildQuery(query)}`),
   listDevices: (query) => request(`/devices${buildQuery(query)}`),
   discoverDevices: (body) => (body ? request('/devices/discover', { method: 'POST', body }) : request('/devices/discover')),
@@ -180,6 +181,7 @@ export const api = {
   getDeviceEvents: (id, query) => request(`/devices/${encodeURIComponent(id)}/events${buildQuery(query)}`),
   setDeviceMaintenance: (id, body) => request(`/devices/${encodeURIComponent(id)}/maintenance`, { method: 'POST', body }),
   batchDevices: (body) => request('/devices/batch', { method: 'POST', body }),
+  cancelDeviceBatch: (taskId) => request(`/devices/batch/${encodeURIComponent(String(taskId || ''))}/cancel`, { method: 'POST', body: {} }),
   releaseDeviceLease: (id, body = {}) => request(`/devices/${encodeURIComponent(id)}/release-lease`, { method: 'POST', body }),
   deviceAction: (id, body) => request(`/devices/${encodeURIComponent(id)}/action`, { method: 'POST', body }),
   launchDeviceApp: (id, body) => request(`/devices/${encodeURIComponent(id)}/launch-app`, { method: 'POST', body }),

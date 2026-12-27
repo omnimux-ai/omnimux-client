@@ -823,9 +823,28 @@ export function installTidy(rt, memory) {
   }
 
   const failureMap = new Map()
+  const activeTidies = new Map()
   let roundRobinCursor = 0
   let inFlight = false
   let stopped = false
+
+  function runSingleFlightTidy(job, opts) {
+    const key = scopeKey(job.scope)
+    const existing = activeTidies.get(key)
+    if (existing) return existing
+    rt.emitMemoryChanged?.({ op: 'tidy-start', scope: key })
+    const promise = runScopeTidy(job, opts).finally(() => {
+      if (activeTidies.get(key) === promise) activeTidies.delete(key)
+      rt.emitMemoryChanged?.({ op: 'tidy-end', scope: key })
+    })
+    activeTidies.set(key, promise)
+    return promise
+  }
+
+  function isTidying(scopes) {
+    if (!scopes || typeof scopes !== 'object') return false
+    return Object.values(scopes).some(scope => scope && activeTidies.has(scopeKey(scope)))
+  }
 
   function nextBackoffMs(attempts) {
     if (typeof config.memoryTidyBackoffMs === 'number' && config.memoryTidyBackoffMs >= 0) {
@@ -850,6 +869,7 @@ export function installTidy(rt, memory) {
         const idx = (start + offset) % scopeList.length
         const job = scopeList[idx]
         const key = scopeKey(job.scope)
+        if (activeTidies.has(key)) continue
         const prior = failureMap.get(key)
         if (prior && now < prior.until) continue
         const reason = reasonToTidy(job)
@@ -862,7 +882,7 @@ export function installTidy(rt, memory) {
       roundRobinCursor = (chosen.idx + 1) % scopeList.length
 
       try {
-        await runScopeTidy(chosen.job, { expiredOnly: chosen.reason === 'expired', reason: chosen.reason })
+        await runSingleFlightTidy(chosen.job, { expiredOnly: chosen.reason === 'expired', reason: chosen.reason })
         failureMap.delete(chosen.key)
       } catch (err) {
         const attempts = (failureMap.get(chosen.key)?.count ?? 0) + 1
@@ -916,6 +936,11 @@ export function installTidy(rt, memory) {
 
   async function tidyNow(key) {
     await rt.load()
+    const existing = activeTidies.get(key)
+    if (existing) {
+      await existing
+      return
+    }
     const job = enumerateScopes().find(item => scopeKey(item.scope) === key)
     if (!job) return
     const last = readLastRecord(job.scope)
@@ -925,7 +950,7 @@ export function installTidy(rt, memory) {
       || (last?.profileHash !== undefined && last.profileHash !== profileHashOf(job.keeper))
     )
     if (dirty || last?.day !== today()) {
-      await runScopeTidy(job, { reason: dirty ? 'profile' : 'changed' })
+      await runSingleFlightTidy(job, { reason: dirty ? 'profile' : 'changed' })
       failureMap.delete(key)
     }
   }
@@ -960,6 +985,7 @@ export function installTidy(rt, memory) {
     undoTidy,
     tidyNow,
     tidyTick,
+    isTidying,
     forgetScope,
     close,
   }

@@ -339,6 +339,7 @@
       const [moreMenuOpen, setMoreMenuOpen] = useState(false);
       const [refDirOpen, setRefDirOpen] = useState(false);
       const [contentNonce, setContentNonce] = useState(0);
+      const actionInFlightRef = React.useRef(false);
 
       useEffect(() => {
         setView((cur) => {
@@ -427,6 +428,8 @@
       }, [item.slug, item.token, item.skillKey, item.skill, view.installed, view.origin, contentNonce]);
 
       const handleInstall = async () => {
+        if (actionInFlightRef.current) return;
+        actionInFlightRef.current = true;
         setWorking("install");
         const slug = item.slug || item.token || item.skillKey || item.skill || "";
         const guide = view.installFlow === "session-guide" || item.installFlow === "session-guide";
@@ -459,11 +462,14 @@
         } catch (e) {
           setToast(e.message || String(e));
         } finally {
+          actionInFlightRef.current = false;
           setWorking("");
         }
       };
 
       const handleUninstall = async () => {
+        if (actionInFlightRef.current) return;
+        actionInFlightRef.current = true;
         setWorking("uninstall");
         const slug = item.slug || item.token || item.skillKey || item.skill || "";
         try {
@@ -479,6 +485,7 @@
         } catch (e) {
           setToast(e.message || String(e));
         } finally {
+          actionInFlightRef.current = false;
           setWorking("");
         }
       };
@@ -755,6 +762,7 @@
               leadingIcon: h("svg", { width: "14", height: "14", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "2", "aria-hidden": "true" },
                 h("path", { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }),
               ),
+              disabled: Boolean(working),
               onClick: isInstalled ? handleTry : handleInstall,
               loading: working === "install",
             }, isInstalled ? tr("workshop.try") : tr("action.install")),

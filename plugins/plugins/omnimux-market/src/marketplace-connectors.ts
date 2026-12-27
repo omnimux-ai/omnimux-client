@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
+import { MAX_ICON_BYTES } from './icon-guard.js'
 
 export type MarketplaceConnectorCard = {
   id: string
@@ -107,7 +108,7 @@ export function resolveMarketplaceIconUrl(id: string, root = resolveMarketplaceR
   return url
 }
 
-/** 把 marketplace-icon:<id> 解析成绝对路径；越界或不存在返回 null。 */
+/** 把 marketplace-icon:<id> 解析成绝对路径；越界、符号链接、超限或不存在返回 null。 */
 export function resolveMarketplaceIconFile(
   iconRef: string,
   root = resolveMarketplaceRoot(),
@@ -116,10 +117,32 @@ export function resolveMarketplaceIconFile(
   const safeId = sanitizeMarketplaceIconId(iconRef.slice(MARKETPLACE_ICON_SCHEME.length))
   if (!safeId) return null
   const dir = marketplaceIconsDir(root)
+  let realDir: string
+  try {
+    const dirStat = lstatSync(dir)
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return null
+    realDir = realpathSync(dir)
+  } catch {
+    return null
+  }
   for (const ext of ICON_EXTS) {
-    const path = join(dir, `${safeId}${ext}`)
-    if (!existsSync(path)) continue
-    return { path, contentType: contentTypeForExt(ext) }
+    const candidate = join(realDir, `${safeId}${ext}`)
+    let st
+    try {
+      st = lstatSync(candidate)
+    } catch {
+      continue
+    }
+    if (st.isSymbolicLink() || !st.isFile() || st.size <= 0 || st.size > MAX_ICON_BYTES) continue
+    let realPath: string
+    try {
+      realPath = realpathSync(candidate)
+    } catch {
+      continue
+    }
+    const rel = relative(realDir, realPath)
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue
+    return { path: realPath, contentType: contentTypeForExt(ext) }
   }
   return null
 }

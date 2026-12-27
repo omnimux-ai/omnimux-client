@@ -1473,3 +1473,51 @@ test('Batch 1 CLI compatibility: Antigravity unified Keychain/alias/fail-closed 
   const agy3 = thirdScan.builtIn.find(e => e.id === 'local-antigravity')
   assert.equal(agy3.version, undefined)
 })
+
+test('readAttachmentBytes rejects symlink, guarded data dir, oversized, and non-image payloads while allowing valid raster images', async (t) => {
+  const { root, homeDir, dshHome } = makeFakeWorkspace(t)
+  const localSvc = installLocalAgents({
+    ctx: new Context(),
+    home: dshHome,
+    state: structuredClone(INITIAL_STATE),
+    warn: () => {},
+  }, {
+    homeDir,
+    env: { DSH_HOME: dshHome },
+  })
+  t.after(() => localSvc.dispose())
+
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00])
+  const validPng = join(root, 'ok.png')
+  writeFileSync(validPng, pngBytes)
+  const loaded = await localSvc.readAttachmentBytes({ attachmentId: 'att-ok', path: validPng })
+  assert.equal(loaded.equals(pngBytes), true)
+
+  const linkPng = join(root, 'link.png')
+  symlinkSync(validPng, linkPng)
+  await assert.rejects(
+    () => localSvc.readAttachmentBytes({ attachmentId: 'att-sym', path: linkPng }),
+    { code: 'forbidden' },
+  )
+
+  const guardedPng = join(dshHome, 'secret.png')
+  writeFileSync(guardedPng, pngBytes)
+  await assert.rejects(
+    () => localSvc.readAttachmentBytes({ attachmentId: 'att-guard', path: guardedPng }),
+    { code: 'forbidden' },
+  )
+
+  const bigPng = join(root, 'big.png')
+  writeFileSync(bigPng, Buffer.concat([pngBytes, Buffer.alloc(10 * 1024 * 1024)]))
+  await assert.rejects(
+    () => localSvc.readAttachmentBytes({ attachmentId: 'att-big', path: bigPng }),
+    { code: 'limit' },
+  )
+
+  const spoofSvg = join(root, 'spoof.png')
+  writeFileSync(spoofSvg, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'))
+  await assert.rejects(
+    () => localSvc.readAttachmentBytes({ attachmentId: 'att-svg', path: spoofSvg }),
+    { code: 'invalid' },
+  )
+})

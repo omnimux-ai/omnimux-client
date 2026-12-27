@@ -299,4 +299,172 @@ describe('omnimux-influencer thin stage contracts & desktop WebContentsView host
       dom.window.dshDesktop = prevDshDesktop
     }
   })
+
+  it('validates durable deliverActionToChat fields, prevents double-dispatch, and guards openEmbedded races/loading', async () => {
+    const prevFetch = globalThis.fetch
+    const prevDshDesktop = dom.window.dshDesktop
+    const prevRef = dom.window.__omnimuxReference
+    const prevAtt = dom.window.__omnimuxAttachments
+    const prevWb = dom.window.__omnimuxWorkbench
+    const prevResizeObserver = globalThis.ResizeObserver
+
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+    }
+
+    let actionCb = null
+    let openCalls = 0
+    let releaseConfig = null
+    let configFetchCount = 0
+    let openResult = { ok: false, error: 'initial fail' }
+
+    globalThis.fetch = () => new Promise((resolve) => {
+      configFetchCount += 1
+      releaseConfig = () => resolve(new Response(JSON.stringify({
+        siteBaseUrl: 'https://omnimux.ai',
+        embedUrl: 'https://omnimux.ai/influencer?embed=desktop',
+      }), { status: 200 }))
+    })
+
+    dom.window.dshDesktop = {
+      omnimuxWeb: {
+        open: async () => {
+          openCalls += 1
+          return openResult
+        },
+        setBounds: async () => {},
+        setVisible: async () => {},
+        reload: async () => ({ ok: true }),
+        onAction: (cb) => {
+          actionCb = cb
+          return () => { actionCb = null }
+        },
+      },
+    }
+
+    const deliveredRefs = []
+    const storePayloads = []
+    const fallbackEvents = []
+    const onFallback = (ev) => fallbackEvents.push(ev.detail)
+    dom.window.addEventListener('omnimux:add-to-conversation', onFallback)
+
+    dom.window.__omnimuxReference = {
+      deliver: (ref) => deliveredRefs.push(ref),
+    }
+    dom.window.__omnimuxAttachments = {
+      getActiveSessionId: () => 'sess_1',
+      addAttachment: (sessionId, payload) => {
+        storePayloads.push({ sessionId, payload })
+        return { ok: true }
+      },
+    }
+    dom.window.__omnimuxWorkbench = {
+      setConversationCollapsed: () => {},
+      setFocus: () => {},
+    }
+
+    const host = dom.window.document.createElement('div')
+    dom.window.document.body.appendChild(host)
+    const root = createRoot(host)
+
+    try {
+      await act(async () => {
+        root.render(React.createElement(InfluencerStage, { t: tZh, visible: true }))
+      })
+      // Immediately in loading state before /config resolves
+      assert.ok(host.querySelector('[role="status"][aria-busy="true"]'))
+      assert.equal(configFetchCount, 1)
+
+      await act(async () => {
+        releaseConfig()
+        await new Promise((r) => setTimeout(r, 20))
+      })
+      assert.equal(openCalls, 1)
+      assert.ok(host.querySelector('[role="alert"]'))
+
+      // Retry moves status to loading BEFORE config fetch resolves
+      openResult = { ok: true }
+      const retryBtn = host.querySelector('.omnimux-influencer-btn-primary')
+      await act(async () => { retryBtn.click() })
+      assert.ok(host.querySelector('[role="status"][aria-busy="true"]'))
+      assert.equal(host.querySelector('[role="alert"]'), null)
+      await act(async () => {
+        releaseConfig()
+        await new Promise((r) => setTimeout(r, 20))
+      })
+      assert.equal(openCalls, 2)
+
+      // 1. Rejects empty, blob:, http(s):, data: localPath and blob: previewUrl
+      actionCb({ type: 'send-to-chat', kind: 'image', localPath: '', previewUrl: '/omnimux/influencer/outputs/a.png' })
+      actionCb({ type: 'send-to-chat', kind: 'image', localPath: 'blob:http://127.0.0.1/abc', previewUrl: '/omnimux/influencer/outputs/a.png' })
+      actionCb({ type: 'send-to-chat', kind: 'image', localPath: 'https://cdn.example/a.png', previewUrl: '/omnimux/influencer/outputs/a.png' })
+      actionCb({ type: 'send-to-chat', kind: 'image', localPath: 'data:image/png;base64,AAAA', previewUrl: '/omnimux/influencer/outputs/a.png' })
+      actionCb({ type: 'send-to-chat', kind: 'image', localPath: '/tmp/out/a.png', previewUrl: 'blob:http://127.0.0.1/prev' })
+      assert.equal(deliveredRefs.length, 0)
+
+      // 2. Passes absolutePath and defaults video extension to MP4
+      actionCb({
+        type: 'send-to-chat',
+        kind: 'video',
+        localPath: '/tmp/out/clip',
+        fileName: 'clip',
+        mimeType: 'video/mp4',
+        previewUrl: '/omnimux/influencer/outputs/clip.mp4',
+        taskId: 'vid_1',
+        title: 'Dance Clip',
+      })
+      assert.equal(deliveredRefs.length, 1)
+      assert.equal(deliveredRefs[0].file.absolutePath, '/tmp/out/clip')
+      assert.equal(deliveredRefs[0].file.relativePath, '/tmp/out/clip')
+      assert.equal(deliveredRefs[0].file.extension, 'MP4')
+
+      // 3. Fallback with store.addAttachment present MUST NOT dispatch omnimux:add-to-conversation
+      delete dom.window.__omnimuxReference
+      actionCb({
+        type: 'send-to-chat',
+        kind: 'image',
+        localPath: '/tmp/out/hero.png',
+        fileName: 'hero.png',
+        mimeType: 'image/png',
+        previewUrl: '/omnimux/influencer/outputs/hero.png',
+        taskId: 'img_1',
+        title: 'Hero',
+      })
+      assert.equal(storePayloads.length, 1)
+      assert.equal(storePayloads[0].payload.sourcePlugin, 'omnimux-influencer')
+      assert.equal(storePayloads[0].payload.relativePath, '/tmp/out/hero.png')
+      assert.equal(storePayloads[0].payload.absolutePath, '/tmp/out/hero.png')
+      assert.equal(storePayloads[0].payload.extension, 'PNG')
+      assert.equal(fallbackEvents.length, 0)
+
+      // 4. Fallback without store.addAttachment dispatches omnimux:add-to-conversation once
+      delete dom.window.__omnimuxAttachments
+      actionCb({
+        type: 'send-to-chat',
+        kind: 'image',
+        localPath: '/tmp/out/hero2.png',
+        fileName: 'hero2.png',
+        mimeType: 'image/png',
+        previewUrl: '/omnimux/influencer/outputs/hero2.png',
+        taskId: 'img_2',
+        title: 'Hero 2',
+      })
+      assert.equal(fallbackEvents.length, 1)
+      assert.equal(fallbackEvents[0].sourcePlugin, 'omnimux-influencer')
+      assert.equal(fallbackEvents[0].relativePath, '/tmp/out/hero2.png')
+      assert.equal(fallbackEvents[0].absolutePath, '/tmp/out/hero2.png')
+      assert.equal(fallbackEvents[0].extension, 'PNG')
+    } finally {
+      dom.window.removeEventListener('omnimux:add-to-conversation', onFallback)
+      await act(async () => { root.unmount() })
+      host.remove()
+      globalThis.ResizeObserver = prevResizeObserver
+      globalThis.fetch = prevFetch
+      dom.window.dshDesktop = prevDshDesktop
+      dom.window.__omnimuxReference = prevRef
+      dom.window.__omnimuxAttachments = prevAtt
+      dom.window.__omnimuxWorkbench = prevWb
+    }
+  })
 })
