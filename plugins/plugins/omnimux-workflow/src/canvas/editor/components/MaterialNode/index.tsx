@@ -565,10 +565,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       });
       if (applied.status !== 'allowed') {
         toast.error(t('picker.commitFailed'));
-      } else if (tooLargeCount > 0) {
-        toast.warning(t('drop.mediaTooLarge'));
-      } else if (unsupportedCount > 0) {
-        toast.warning(t('picker.unsupported'));
+      } else {
+        setFailedPreviewUrl(null);
+        if (tooLargeCount > 0) toast.warning(t('drop.mediaTooLarge'));
+        else if (unsupportedCount > 0) toast.warning(t('picker.unsupported'));
       }
     },
     [applyCanvasInputMutation, id, resolvedWorkspaceId, t],
@@ -843,10 +843,11 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       toast.error(t('extractAudio.noWorkspace'));
       return;
     }
-    let videoPath = typeof (nodeData as any).sourceVideoPath === 'string' ? (nodeData as any).sourceVideoPath : '';
-    if (!videoPath && (nodeData as any).sourceVideoNodeId) {
+    let videoPath = '';
+    const sourceNodeId = (nodeData as any).sourceVideoNodeId;
+    if (sourceNodeId) {
       const store = useCanvasStore.getState();
-      const sourceNode = store.nodes.find((n) => n.id === (nodeData as any).sourceVideoNodeId);
+      const sourceNode = store.nodes.find((n) => n.id === sourceNodeId);
       if (sourceNode?.data) {
         videoPath = resolveVideoAudioExtractPath(
           {
@@ -860,6 +861,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         ) || '';
       }
     }
+    if (!videoPath && typeof (nodeData as any).sourceVideoPath === 'string') {
+      videoPath = (nodeData as any).sourceVideoPath;
+    }
     if (!videoPath) {
       toast.error(t('extractAudio.noVideo'));
       return;
@@ -871,6 +875,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         videoPath,
         title: label || t('extractAudio.nodeLabel'),
       });
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('extractAudio.toast.failed');
         updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed', audioExtractActive: true });
@@ -905,6 +910,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
       toast.success(t('extractAudio.toast.success'));
     } catch (err) {
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       const message = err instanceof Error && err.message ? err.message : t('extractAudio.toast.failed');
       updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed', audioExtractActive: true });
       toast.error(message);
@@ -1848,6 +1854,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         videoPath,
         title,
       });
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('depthVideo.toast.failed');
         updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed' });
@@ -1874,6 +1881,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
       toast.success(t('depthVideo.toast.success'));
     } catch (error) {
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       const message = error instanceof Error && error.message ? error.message : t('depthVideo.toast.failed');
       updateNodeData({ executionStatus: 'error', executionError: message, status: 'failed' });
       toast.error(message);
@@ -1957,6 +1965,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         ...(timeSeconds !== undefined ? { timeSeconds } : {}),
         title,
       });
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       if (!result.ok || !result.body?.data) {
         const message = result.body?.message || result.body?.error || t('captureFrame.toast.failed');
         updateNodeData({
@@ -1993,6 +2002,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       setFailedPreviewUrl(null);
       applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
     } catch (error) {
+      if (resolvedWorkspaceIdRef.current !== workspaceId) return;
       const message = error instanceof Error && error.message ? error.message : t('captureFrame.toast.failed');
       updateNodeData({
         executionStatus: 'error',

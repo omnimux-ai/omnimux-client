@@ -81,6 +81,7 @@ export function useCanvasBoot(opts: UseCanvasBootOptions = {}) {
     }
 
     let catalogRequest: { controller?: AbortController } | undefined;
+    const legacyProbeController = typeof AbortController === 'function' ? new AbortController() : undefined;
     async function refreshCatalog(force = false): Promise<void> {
       catalogRequest?.controller?.abort();
       const request = { controller: typeof AbortController === 'function' ? new AbortController() : undefined };
@@ -186,6 +187,7 @@ export function useCanvasBoot(opts: UseCanvasBootOptions = {}) {
                   method: 'HEAD',
                   credentials: 'same-origin',
                   cache: 'no-store',
+                  ...(legacyProbeController ? { signal: legacyProbeController.signal } : {}),
                 });
                 if (res.status === 404) {
                   missingUrls.add(url);
@@ -260,6 +262,7 @@ export function useCanvasBoot(opts: UseCanvasBootOptions = {}) {
     return () => {
       cancelled = true;
       catalogRequest?.controller?.abort();
+      legacyProbeController?.abort();
       if (typeof window !== 'undefined') {
         window.removeEventListener('omnimux:model-catalog-updated', onCatalogUpdated);
       }

@@ -16,6 +16,8 @@ buildSync({
       export { createWorkflowDispatcher } from './canvasRoutes.ts';
       export { createWorkspaceStore } from '../workspace/WorkspaceStore.ts';
       export { createProjectStore } from '../../projects/ProjectStore.ts';
+      export { createVideoExtractionService } from '../videoExtraction/service.ts';
+      export { ingestPickedPathsToProjectDrafts } from '../../canvas/editor/utils/ingestProjectDrafts.ts';
       export { resolveTableAbsPath } from '../storage/tablePath.ts';
     `,
     resolveDir: fileURLToPath(new URL('.', import.meta.url)),
@@ -30,6 +32,8 @@ const {
   createWorkflowDispatcher,
   createWorkspaceStore,
   createProjectStore,
+  createVideoExtractionService,
+  ingestPickedPathsToProjectDrafts,
   resolveTableAbsPath,
 } = await import(pathToFileURL(bundle).href);
 after(() => rmSync(buildDir, { recursive: true, force: true }));
@@ -400,4 +404,80 @@ test('Class A extract-video: single video+cover and carousel images+audio persis
     assert.equal(fileRes.status, 200, `URL must remain readable after mediaDir deletion: ${url}`);
     assert.ok(fileRes.file && existsSync(fileRes.file));
   }
+});
+
+test('carousel audio persist failure unlinks staged audio and never falls back to mediaDir', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'carousel-audio-persist-fail-'));
+  const mediaDir = join(root, 'media');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = createWorkspaceStore({ workspacesDir: join(root, 'workspaces') });
+  const ws = store.create('轮播音频落盘失败');
+  let unlinkedPath = '';
+  const service = createVideoExtractionService({
+    store,
+    mediaDir,
+    getSeam: (name) => (name === 'socialData' ? {
+      async fetch() {
+        return {
+          platform: 'tiktok',
+          capability: 'video',
+          data: {
+            aweme_detail: {
+              desc: '图文',
+              duration: 0,
+              image_post_info: { images: [{ display_image: { url_list: ['https://cdn.example.com/pic.jpg'] } }] },
+              music_info: { title: 'bgm', duration: 10, play: 'https://cdn.example.com/bgm.m4a' },
+            },
+          },
+        };
+      },
+    } : undefined),
+    fetcher: async (url) => (String(url).endsWith('.m4a')
+      ? new Response(M4A_BYTES, { status: 200, headers: { 'Content-Type': 'audio/mp4' } })
+      : new Response(JPEG_BYTES, { status: 200, headers: { 'Content-Type': 'image/jpeg' } })),
+    persistProjectMedia: async (input) => {
+      if (input.materialType === 'audio') {
+        unlinkedPath = input.sourcePath;
+        throw new Error('disk-space-insufficient');
+      }
+      return {
+        relativePath: 'assets/imported/pic.jpg',
+        relPath: 'assets/imported/pic.jpg',
+        sha256: 'a'.repeat(64),
+        assetId: 'ast_pic',
+        url: `/omnimux-workflow/api/workspaces/${ws.id}/file?rel=assets%2Fimported%2Fpic.jpg`,
+        destAbs: join(root, 'pic.jpg'),
+        name: 'pic.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: JPEG_BYTES.length,
+        durationSec: null,
+      };
+    },
+  });
+  const result = await service(ws.id, { url: 'https://www.tiktok.com/@creator/photo/7710889899095821598' });
+  assert.equal(result.mediaKind, 'carousel');
+  assert.equal(result.images.length, 1);
+  assert.equal(result.audio, undefined, 'failed audio persist must not return unpersisted mediaDir audio');
+  assert.ok(unlinkedPath, 'expected audio persist attempt');
+  assert.equal(existsSync(unlinkedPath), false, 'staged carousel audio must be unlinked after persist failure');
+});
+
+test('ingestPickedPathsToProjectDrafts respects explicit empty ingested array without falling back to existing ledger items', async (t) => {
+  const prevFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = prevFetch; });
+  globalThis.fetch = async () => new Response(
+    JSON.stringify({
+      assets: {
+        schemaVersion: 1,
+        rev: 3,
+        folders: [],
+        items: [{ id: 'existing_1', name: 'old.png', type: 'image', parentId: null, relative_path: 'assets/imported/old.png', updatedAt: 1 }],
+      },
+      ingested: [],
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  );
+  const res = await ingestPickedPathsToProjectDrafts('ws_empty', ['/picked/new.png']);
+  assert.deepEqual(res.drafts, []);
+  assert.equal(res.failedCount, 1);
 });

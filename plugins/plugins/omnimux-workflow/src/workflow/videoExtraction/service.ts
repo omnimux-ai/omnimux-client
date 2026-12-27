@@ -1061,7 +1061,11 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
             title: audioTitle,
             duration: audioDuration,
           });
-          if (deps.persistProjectMedia) {
+        } catch (err) {
+          console.warn('[videoExtraction] Carousel audio download skipped:', err instanceof Error ? err.message : String(err));
+        }
+        if (downloadedAudio && deps.persistProjectMedia) {
+          try {
             const persistedAudio = await deps.persistProjectMedia({
               workspaceId,
               sourcePath: downloadedAudio.audioPath,
@@ -1092,9 +1096,17 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
                 sizeBytes: persistedAudio.sizeBytes,
               };
             }
+          } catch (persistErr) {
+            try {
+              unlinkSync(downloadedAudio.audioPath);
+            } catch (unlinkErr) {
+              if ((unlinkErr as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+                console.warn('[videoExtraction] Failed to unlink staged carousel audio:', unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr));
+              }
+            }
+            console.warn('[videoExtraction] Carousel audio persist failed; dropping unpersisted audio:', persistErr instanceof Error ? persistErr.message : String(persistErr));
+            downloadedAudio = undefined;
           }
-        } catch (err) {
-          console.warn('[videoExtraction] Carousel audio download skipped:', err instanceof Error ? err.message : String(err));
         }
       }
 

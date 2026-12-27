@@ -75,7 +75,7 @@ export async function ingestPickedPathsToProjectDrafts(
       errorCode: res.body?.error || `HTTP ${res.status}`,
     };
   }
-  const ingested = Array.isArray(res.body.ingested) && res.body.ingested.length > 0
+  const ingested = Array.isArray(res.body.ingested)
     ? res.body.ingested
     : res.body.assets.items.slice(-paths.length);
   const drafts: ProjectFileDraft[] = [];
