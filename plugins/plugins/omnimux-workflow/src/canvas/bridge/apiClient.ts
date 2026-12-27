@@ -361,6 +361,17 @@ export function trimVideo(
   );
 }
 
+/** 视频节点：裁切画面区域并派生独立视频节点 */
+export function cropVideo(
+  workspaceId: string,
+  payload: import('../../workflow/videoCrop/schema.ts').VideoCropRequest,
+): Promise<ApiResult<import('../../workflow/videoCrop/schema.ts').VideoCropResponse>> {
+  return request<import('../../workflow/videoCrop/schema.ts').VideoCropResponse>(
+    WORKFLOW_API_ROUTES.cropVideo(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload },
+  );
+}
+
 export interface ProjectPageDto {
   id: string;
   title: string;

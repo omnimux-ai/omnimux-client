@@ -122,6 +122,9 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: trim a video segment [startSeconds, endSeconds] with optional audio toggle. */
   trimVideo: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/trim-video`,
+  /** POST: crop a video frame region to even yuv420p dimensions. */
+  cropVideo: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/crop-video`,
   /** GET: list templates. POST: create template. */
   templates: `${WORKFLOW_ROUTE_PREFIX}/api/templates`,
   /** GET/DELETE one template. */

@@ -29,6 +29,7 @@ const VIDEO_LINEAGE_ORIGIN_SET: ReadonlySet<string> = new Set(VIDEO_LINEAGE_ORIG
 export const ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES: Readonly<Partial<Record<VideoLineageOrigin, 'image' | 'video' | 'audio' | 'text'>>> = {
   video_frame_capture: 'image',
   video_trim: 'video',
+  video_crop: 'video',
 };
 
 /** Returns true when `origin` identifies a local video-derived import node. */
