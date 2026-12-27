@@ -298,6 +298,7 @@ const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
   'inspiration-deconstruct': Object.freeze(['inspiration', 'media_gen']),
   'inspiration-translate': Object.freeze(['inspiration']),
   'multi-angle-product-image': Object.freeze(['products', 'assets', 'workflow', 'media_gen']),
+  'narrative-film-director': Object.freeze(['assets', 'workflow', 'clip', 'media_gen']),
   'omnimux-competitor-research': Object.freeze(['products', 'inspiration', 'social_data', 'tiktok_selection']),
   'omnimux-content-repurposing': Object.freeze(['inspiration', 'workflow', 'clip', 'media_gen', 'social_data']),
   'omnimux-creator-teardown': Object.freeze(['products', 'inspiration', 'social_data', 'analytics']),
