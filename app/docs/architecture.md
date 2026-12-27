@@ -55,6 +55,8 @@ Next 产品主页面可通过 `dshDesktop.filePicker.open` 请求选择文件或
 
 桌面把选择结果和可信文件拖放通过内部 IPC 交给当次启动的 Host。资产库导入时，Host 仅为桌面渲染器核对并消费这些选择，随后按文件身份校验和复制。每次选择最多保留 256 个路径，15 分钟后失效。Web 选择由 Host 单独记录，按连接和会话隔离。画布已登记的媒体由 Workflow 核对项目和资产记录。
 
+从桌面拖出会话文件时，必须能核实会话的本机来源。文件地址及解析结果必须使用本机绝对路径，拒绝远程电脑和直接指向网络共享的地址。沿用官方的本机文件定义，系统已经挂载的卷可以使用本机路径，仍须通过会话读取授权。若读取期间文件版本或大小发生变化，本次拖出失败。Host 实际读取文件并核对文件身份。如果图片原名含不适合导出的字符，桌面核对文件版本、大小和摘要后，才会用保留原扩展名的安全名称暂存副本。拒绝后，桌面不会再下载同一文件或把它作为字节副本重试。只有网址、缺少会话文件地址的图片不会被下载并作为文件拖出。主窗口还会阻止图片自带的默认文件拖动，普通链接和内部的非文件拖动保持原样。独立渲染的 Blob 仍可通过桌面文件接口拖出。
+
 纯 Web 入口继续由 Host 处理；旧版 `dsh-plugin-desktop` 壳已退役移除。桌面壳与插件版本需配套验证，缺少原生桥接时，相关路径选择提示更新客户端。
 
 ## Profile 与服务边界
@@ -65,19 +67,27 @@ profile 的名字和绝对目录由 `desktopProfiles.current` 提供，不能从
 
 Launcher 私有的 `desktopRuntime`、`desktopActions`、Electron executable、Node helper 和 ABI 环境不是第三方 API。当前桌面端由 `dsh-desktop-next` 承载，向插件公开 `desktopProfiles`、`desktopPnpm` 与 `desktopPermissions`（`dsh-desktop-next/permissions`）三个服务契约。
 
+### 工作区与定时任务升级
+
+0.4.0-alpha.2 将工作区和定时任务存储升级到版本 3。原有工作区保留编号和会话归属，目录记录移到默认环境。旧任务只在目录唯一对应一个工作区时自动关联。侧栏使用新版默认的全文检索服务。由 Bots 管理项目列表时，项目搜索只匹配仍有效的用户和助手消息，排除已替换消息和私人 Bot 对话。排序前按会话来源排除助手、子代理、旁支会话及其可追溯的派生会话。普通分支可能没有记录来源。核对候选消息时排除这种分支复制的旧消息，保留分支自己的消息和可核实的普通回溯内容。返回摘要前再次核对会话归属。助手列表为空、加载中或显示失败时仍由宿主核对，无法核实时不返回正文摘要。翻页引用在闲置 15 分钟后失效，也可能因缓存清理提前失效。引用失效或归属变化时停止翻页，须重新发起搜索。
+
+首次启动新版本前应在关闭应用后保存完整的旧数据。降级需要同时还原应用和原数据，升级后的新增记录不能由此保留。即使只还原两个存储文件，旧版仍可能无法打开包含环境变化事件的会话。[官方迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.2/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.zh.md)
+
 ## 打包与运行时闭包
 
 发布包使用 Electron Builder 和 `app.asar`，但需要物理 unpack 的依赖（例如 pnpm、node-pty、Windows ACL/native 文件）会放在 `app.asar.unpacked`。Packaged runtime gate 会检查 ASAR 入口和物理运行时入口，profile fallback 不能把符号链接指向无法被 Node 解析的虚拟 ASAR 路径。
 
 Windows 的电脑操作助手使用固定的 DSH 子模块源码，由 .NET 10 SDK 按目标 CPU 编译并锁定 NuGet 依赖。助手的目标运行时为 Windows 的 .NET Framework 4.8。完整发布目录放在 `app.asar.unpacked`，打包校验核对目标 CPU、启动所需程序集和归档内容，并在 Windows 上实际启动助手检查其参数校验。
 
-DSH 从 0.3.0-rc.2 起由 Web 应用提供内置的自动电脑操作。已有 Profile 会在首次启动时迁移原组合包的选中状态，保留显式关闭的配置。上游从 RC.3 起默认开启。OmniMux 在 RC.4 和 RC.5 中通过 [DP-011](../../docs/desktop-patches.md) 保持新 Profile 默认关闭，沿用官方首次使用提示和审批逻辑。预览与系统输入偏好的 YAML 表达式保留至 Loader 求值校验，迁移时仅接受布尔型启用位。旧配置可以使用映射别名或空值。全局仅设置预览选项时，每个 Profile 可以独立保存开关选择。迁移和手动切换均不改写全局文件，显式关闭仍然有效。需要迁移的文件如为符号链接，桌面会中止迁移并保留原选择。「电脑操作」详情页提供命令与权限入口。桌面端没有 GPU 帧接收器，因此在合成全部配置层后，仅禁用内置运行组下的 App Cast。
+DSH 从 0.3.0-rc.2 起由 Web 应用提供内置的自动电脑操作。已有 Profile 会在首次启动时迁移原组合包的选中状态，保留显式关闭的配置。上游从 RC.3 起默认开启。OmniMux 在 Alpha.2 中通过 [DP-011](../../docs/desktop-patches.md) 保持新 Profile 默认关闭，沿用官方首次使用提示和审批逻辑。预览与系统输入偏好的 YAML 表达式保留至 Loader 求值校验，迁移时仅接受布尔型启用位。旧配置可以使用映射别名或空值。全局仅设置预览选项时，每个 Profile 可以独立保存开关选择。迁移和手动切换均不改写全局文件，显式关闭仍然有效。需要迁移的文件如为符号链接，桌面会中止迁移并保留原选择。「电脑操作」详情页提供命令与权限入口。桌面端没有 GPU 帧接收器，因此在合成全部配置层后，仅禁用内置运行组下的 App Cast。
 
-根 workspace 使用 Yarn；固定的 `deepseek-harness/` 子模块保持上游自己的 pnpm workspace。活跃桌面壳 `dsh-desktop-next` 绑定 DSH `0.3.0-rc.5`（由 `dsh-version.json` 与 `upstream.json` 的 `next` 通道锁定）；原旧壳 `dsh-plugin-desktop`（曾冻结在 DSH `0.2.1-rc.3` 的 `stable` 通道）已正式退役并物理移除。
+除非用户明确允许，电脑操作不会申请使用系统键鼠。批准本机脚本只对本次执行有效。脚本调用的工具仍按会话策略逐项审批。远端脚本不能一次申请所有工具的权限。见 [DP-014](../../docs/desktop-patches.md)。
+
+根 workspace 使用 Yarn；固定的 `deepseek-harness/` 子模块保持上游自己的 pnpm workspace。活跃桌面壳 `dsh-desktop-next` 绑定 DSH `0.4.0-alpha.2`（由 `dsh-version.json` 与 `upstream.json` 的 `next` 通道锁定）；原旧壳 `dsh-plugin-desktop`（曾冻结在 DSH `0.2.1-rc.3` 的 `stable` 通道）已正式退役并物理移除。
 
 物理运行时包含 `lib`、`node_modules`、包元数据和产品 preset；CLI 与 Worker 共用这套路径。Unsigned directory build 禁止签名和发布；最终产物校验检查 Electron Fuse，并执行包内 CLI 和诊断 Worker。
 
-DSH 0.3 上游的远程 Office 预览、朗读、自动恢复会话、连接器设置和执行端界面这五个可选包暂不随桌面端分发。打包时从运行时闭包以及桌面端和内置 CLI 的安装清单中移除这五项，插件设置中不会出现无法启用的条目。[运行时文件策略](../dsh-desktop-next/scripts/runtime-file-policy.ts)
+DSH 上游的远程 Office 预览、朗读、自动恢复会话、连接器设置和执行端界面这五个可选包暂不随桌面端分发。打包时从运行时闭包以及桌面端和内置 CLI 的安装清单中移除这五项，插件设置中不会出现无法启用的条目。[运行时文件策略](../dsh-desktop-next/scripts/runtime-file-policy.ts)
 
 上游推荐卡片仍可安装官方连接器。如果安装失败后卡片提示前往「连接器」标签，可在原卡片重试，或从「插件 → Beta 插件 → 更多」进入对应连接器的安装页。
 
@@ -87,7 +97,7 @@ DSH 0.3 上游的远程 Office 预览、朗读、自动恢复会话、连接器�
 
 | 桌面壳 | DSH 基线 | 上游 Office 技能（`@deepseek-ai/dsh-skill-office` 7 项：`office`、`office-docx`、`office-pptx`、`office-xlsx`、`office-export-pdf`、`office-render`、`office-recalculate`） | 原因与配置位置 |
 |---|---|---|---|
-| `app/dsh-desktop-next`（唯一活跃发布壳） | `0.3.0-rc.5` | **不随包分发**（默认禁用） | 出于安装包体积权衡：Office 预览依赖 `@deepseek-ai/libreoffice-kit-*`（双架构原生二进制约 305 MB）。在 [`cordis.patch.yml`](../dsh-desktop-next/cordis.patch.yml) 中显式禁用 `office-kit` 与 `skill-office`，并由 [`runtime-file-policy.ts`](../dsh-desktop-next/scripts/runtime-file-policy.ts) 在打包阶段排除 `@deepseek-ai/dsh-skill-office`、`@deepseek-ai/dsh-office-kit`、`@deepseek-ai/dsh-tool-office` 与 `@deepseek-ai/libreoffice-kit-*`（由 `dsh-desktop-next/tests/payload-exclusions.spec.ts` 锁定配对）。 |
+| `app/dsh-desktop-next`（唯一活跃发布壳） | `0.4.0-alpha.2` | **不随包分发**（默认禁用） | 出于安装包体积权衡：Office 预览依赖 `@deepseek-ai/libreoffice-kit-*`（双架构原生二进制约 305 MB）。在 [`cordis.patch.yml`](../dsh-desktop-next/cordis.patch.yml) 中显式禁用 `office-kit` 与 `skill-office`，并由 [`runtime-file-policy.ts`](../dsh-desktop-next/scripts/runtime-file-policy.ts) 在打包阶段排除 `@deepseek-ai/dsh-skill-office`、`@deepseek-ai/dsh-office-kit`、`@deepseek-ai/dsh-tool-office` 与 `@deepseek-ai/libreoffice-kit-*`（由 `dsh-desktop-next/tests/payload-exclusions.spec.ts` 锁定配对）。 |
 
 所有产品插件严禁自行复制上述 7 个上游 Office 技能 slug（由 `plugins/scripts/verify-skill-hygiene.mjs` 强制拦截）。在 `dsh-desktop-next` 中如需处理 `.docx` / `.xlsx` / `.pptx`，用户可使用内置 Python/Node 依赖或通过 DSH Terminal 按需安装社区/个人技能。
 

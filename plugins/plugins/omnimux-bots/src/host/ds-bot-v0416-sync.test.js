@@ -511,3 +511,107 @@ test('PR #4517, #4579 & c0bf8bdcb: group cross-turn caller isolation, one-shot c
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+function requestFinishProbe(t, contextWindow) {
+  const listeners = new Map()
+  const ctx = {
+    get: name => name === 'omnimuxBotLlmBridge'
+      ? { resolveModelInfo: async () => ({ context: { contextWindow }, defaultMaxTokens: 32_000 }) }
+      : undefined,
+    on(event, listen) {
+      listeners.set(event, listen)
+      return () => listeners.delete(event)
+    },
+  }
+  const contextRuntime = createContextRuntime(ctx)
+  const home = mkdtempSync(join(tmpdir(), 'omx-attempt-'))
+  const parts = installParts({ ctx, contextRuntime, home, isBotSession: id => id === 'bots-session' })
+  t.after(async () => {
+    await parts.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  const onFinish = listeners.get('agent/request-finish')
+  assert.equal(typeof onFinish, 'function')
+  return { contextRuntime, onFinish }
+}
+
+test('request finish learns an overflow for the attempted model and its explicit output reserve', async t => {
+  const { contextRuntime, onFinish } = requestFinishProbe(t, 256_000)
+  const oldRoute = { provider: 'prior-provider', model: 'prior-model' }
+  const config = { provider: 'attempt-provider', model: 'attempt-model', maxTokens: 16_384 }
+  const agent = {
+    id: 'bots-session',
+    session: { id: 'bots-session', requestHeader: () => ({ config: oldRoute }) },
+  }
+  const nextDecision = { kind: 'retry' }
+  const finish = reason => onFinish({ agent, config, reason, signal: new AbortController().signal }, async () => nextDecision)
+  assert.equal(await finish({ kind: 'stop' }), nextDecision)
+  assert.equal(await finish({
+    kind: 'aborted',
+    failure: { code: 'REQUEST_ABORTED', message: 'request aborted' },
+  }), nextDecision)
+  assert.equal((await contextRuntime.resolveWindow(agent.session, { route: config })).source, 'model-declared')
+
+  assert.equal(await finish({
+    kind: 'error',
+    failure: {
+      code: 'CONTEXT_WINDOW_EXCEEDED',
+      status: 400,
+      message: 'input length and max_tokens exceed context limit: 140000 + 65536 > 200000',
+    },
+  }), nextDecision)
+
+  const learned = await contextRuntime.resolveWindow(agent.session, { route: config })
+  assert.equal(learned.source, 'learned')
+  assert.equal(learned.window, 200_000)
+  assert.equal(learned.reserve, 16_384)
+  assert.equal(learned.inputCeiling, 134_464)
+  const defaultRoute = { provider: config.provider, model: config.model }
+  assert.equal((await contextRuntime.resolveWindow(agent.session, { route: defaultRoute })).reserve, 32_000)
+  assert.equal((await contextRuntime.resolveWindow(agent.session)).source, 'model-declared')
+
+  const interrupted = { ...config, model: 'interrupted-model' }
+  assert.equal(await onFinish({
+    agent,
+    config: interrupted,
+    signal: new AbortController().signal,
+    reason: {
+      kind: 'aborted',
+      failure: { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'maximum context length is 128000 tokens' },
+    },
+  }, async () => nextDecision), nextDecision)
+  assert.equal((await contextRuntime.resolveWindow(agent.session, { route: interrupted })).window, 128_000)
+})
+
+test('a DSH adapter default and the same explicit maxTokens keep separate input limits', async t => {
+  const { contextRuntime, onFinish } = requestFinishProbe(t, 200_000)
+  const route = { provider: 'acme', model: 'm1' }
+  const config = Object.freeze({ ...route, maxTokens: 32_000 })
+  const header = { config: { ...config }, adapterDefaults: { maxTokens: true } }
+  const session = { id: 'bots-session', requestHeader: () => header }
+  const agent = { id: session.id, session }
+  const failure = {
+    code: 'CONTEXT_WINDOW_EXCEEDED',
+    status: 400,
+    message: 'input length and max_tokens exceed context limit: 140000 + 65536 > 200000',
+  }
+  const report = attempted => onFinish({ agent, config: attempted, reason: { kind: 'error', failure } }, async () => undefined)
+  const usable = async attempted => (await contextRuntime.linesForSession(session, { route: attempted })).usable
+
+  await report(config)
+  assert.equal(await usable(route), 134_464)
+  assert.equal(await usable(), 134_464)
+  assert.equal(await usable(config), 168_000)
+  assert.equal(header.config.maxTokens, 32_000)
+
+  contextRuntime.clearWindowCache()
+  const otherModel = { ...config, model: 'm2' }
+  await report(otherModel)
+  assert.equal(await usable(otherModel), 134_464)
+  assert.equal(await usable({ ...route, model: 'm2' }), 168_000)
+  const otherReserve = { ...config, maxTokens: 16_384 }
+  await report(otherReserve)
+  assert.equal(await usable(otherReserve), 134_464)
+  assert.equal(await usable(), 168_000)
+})

@@ -26,7 +26,7 @@ import { createRuntimeConfig } from './runtime-config.js'
 import { createScheduler } from './scheduler.js'
 import { createSideChatFailureAlerter, pruneTimestampMap } from './side-chat-failure-alert.js'
 import { installToolResultNormalizer } from './tool-result-normalize.js'
-import { deliver, provisionSession } from './sessions.js'
+import { deliver, provisionSession, workspaceDirectoryOf } from './sessions.js'
 import { BotError, botDomain, indexSessions, migrateStateV1ToV2 } from './state.js'
 import { mountBotTeamTools } from './tools.js'
 
@@ -45,7 +45,7 @@ async function mountRuntime(ctx, domain, options = {}) {
   const rawInitial = domain.global.get()
   const wasV1 = !Array.isArray(rawInitial?.mainBotIds)
   let state = migrateStateV1ToV2(rawInitial, {
-    resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+    resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
   })
   if (wasV1 && Object.keys(state.bots ?? {}).length > 0) {
     await domain.global.set(state).catch(() => {})
@@ -73,15 +73,16 @@ async function mountRuntime(ctx, domain, options = {}) {
     for (const bot of orderedBots) {
       if (bot.private === true) continue
       if (bot.workspaceId) {
-        const ws = ctx.workspaceRegistry?.get?.(bot.workspaceId)
-        if (ws?.path) return ws.path
+        const directory = workspaceDirectoryOf(ctx, bot.workspaceId)
+        if (directory) return directory
       }
       if (bot.workDir) return bot.workDir
     }
     const namedDefault = ctx.workspaceRegistry?.get?.('ws-team')
       ?? ctx.workspaceRegistry?.get?.('ws-1')
       ?? ctx.workspaceRegistry?.get?.('default')
-    if (namedDefault?.path) return namedDefault.path
+    const namedDirectory = workspaceDirectoryOf(ctx, namedDefault?.id)
+    if (namedDirectory) return namedDirectory
     const listed = typeof ctx.workspaceRegistry?.list === 'function'
       ? ctx.workspaceRegistry.list()
       : undefined
@@ -90,12 +91,16 @@ async function mountRuntime(ctx, domain, options = {}) {
         ...Object.values(state.bots ?? {}).filter(b => b?.private === true).flatMap(b => [b.workDir, ...(b.extraDirs ?? [])]),
         ...(state.privateArchives ?? []).flatMap(a => [a?.workDir, a?.archivePath, ...(a?.extraDirs ?? [])]),
       ].filter(Boolean)
-      const safeListed = listed.filter((w) => {
-        if (!w?.path) return false
-        return !protectedDirs.some(pd => within(w.path, pd) || within(pd, w.path))
+      const safeListed = listed.flatMap(workspace => {
+        const directory = workspaceDirectoryOf(ctx, workspace.id)
+        return directory && !protectedDirs.some(pd => within(directory, pd) || within(pd, directory))
+          ? [{ workspace, directory }]
+          : []
       })
-      const preferred = safeListed.find(w => w?.isDefault === true || w?.id === 'ws-team' || w?.id === 'ws-1' || w?.id === 'default')
-      return (preferred ?? safeListed.at(-1))?.path
+      const preferred = safeListed.find(({ workspace }) =>
+        workspace.isDefault === true || ['ws-team', 'ws-1', 'default'].includes(workspace.id),
+      )
+      return (preferred ?? safeListed.at(-1))?.directory
     }
     return undefined
   }
@@ -306,7 +311,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     isMain: botId => Array.isArray(state.mainBotIds) && state.mainBotIds.includes(botId),
     getTeamDir,
     getDataRoots,
-    resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+    resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
     getCoordDb: () => services.scheduler?.coordDb,
     getWorkForSession: (sid) => {
       const db = services.scheduler?.coordDb
@@ -793,7 +798,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     ownerOf: sessionId => owned.get(sessionId),
     getCoordDb: () => scheduler?.coordDb,
     getTeamDir,
-    resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+    resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
     getWorkForSession: sid => handoffs?.resolveWorkForSession?.(sid, { ensureForeground: false }),
     getLiveTurnInfo: sid => scheduler?.liveTurnInfo?.(sid),
     resolveWork: ref => handoffs?.resolveWork?.(ref),

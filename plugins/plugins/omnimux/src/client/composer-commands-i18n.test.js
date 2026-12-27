@@ -584,14 +584,13 @@ test('installMenuAutoSync handles pointerdown on add button and cleans up', () =
 })
 
 /**
- * Minimal stand-in for the host CommandUiRuntime: it keeps registrations in a
- * `live.contributions` map and, exactly like `ui-commands/src/client/service.ts`
- * candidate synthesis, CALLS `contribution.description()`.
+ * Model both registries used by CommandUiRuntime. Since 0.4.0-alpha.2 the
+ * inherited CommandUi service stores contributions directly on the instance.
  */
-function createHostLikeCommandUi() {
+function createHostLikeCommandUi({ directRegistry = false } = {}) {
   const contributions = new Map()
   return {
-    live: { contributions },
+    ...(directRegistry ? { contributions } : { live: { contributions } }),
     register(contribution) {
       contributions.set(contribution.name, contribution)
       return () => {
@@ -688,6 +687,15 @@ test('wrapCommandUi repairs a contribution registered before the wrapper (load-o
   assert.deepEqual(rows.map((row) => row.name), ['上传媒体或文件', '从资产库选择'])
   assert.equal(typeof commandUi.live.contributions.get('fast').description, 'function')
   dispose()
+})
+
+test('Alpha.2 direct registry repairs contributions that loaded before OmniMux', async t => {
+  const commandUi = createHostLikeCommandUi({ directRegistry: true })
+  commandUi.register(legacyFastContribution())
+  t.after(wrapCommandUi(commandUi, fakeZhLocale))
+  const rows = await commandUi.candidates({ sessionId: 's1' }, { query: '' })
+  assert.deepEqual(rows.map(({ rawName }) => rawName), ['add-file', 'add-from-library'])
+  assert.equal(commandUi.contributions.get('fast').description(), '快速模式')
 })
 
 test('wrapCommandUi leaves compliant contributions and non-contract failures alone', async () => {

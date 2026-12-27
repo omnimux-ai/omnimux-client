@@ -3,13 +3,21 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import fc from 'fast-check'
+import { openCoordinationDb } from '../vendor/coordination-db.js'
+import { createChatIndexService } from './chat-index.js'
 import { createContextRuntime } from './context-runtime.js'
+import { BOTS_SOURCE_KIND, textOf } from './delivery.js'
 import { createHandoffTools } from './handoffs-tools.js'
 import { validateMemoryPrefsPatch } from './index-m4-bridge.js'
 import { install as installMemory } from './memory.js'
 import { validateMemoryConfigPatch } from './memory-helpers.js'
 import { createPartsCompaction } from './parts-compaction.js'
+import { createPartsStorage } from './parts-storage.js'
+import { invitationId, registerInvitations, roomPostKey } from './room-posts.js'
 import {
   collapseRepeatedLines,
   compactPrettyJson,
@@ -460,4 +468,239 @@ test('PR #4639: omnimux_bot_delegate requires deliver_to in Bot DMs and omits it
   assert.equal(dispatched.at(-1).roomId, 'room-1')
   assert.equal(Object.hasOwn(recordedRequests.at(-1).payload, 'deliver_to'), false)
   assert.equal(Object.hasOwn(recordedRequests.at(-1).payload, 'when'), false)
+})
+
+async function probeStewardHistory(t, {
+  history = 'ordinary-delegation',
+  room,
+  auxiliaryProvider = 'aux-test',
+  invalidAuxiliaryReply = false,
+} = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'omx-steward-history-'))
+  const native = new Context()
+  const workPath = join(home, 'coordination.sqlite')
+  let workDb = openCoordinationDb({ path: workPath })
+  let data
+  let leave
+  let chatIndex
+  t.after(async () => {
+    await chatIndex?.close()
+    leave?.()
+    await data?.close()
+    await native.fiber.dispose()
+    workDb.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+  await native.plugin(PersistedSessionDataService)
+  await native.plugin(SessionStore)
+
+  const sid = 'recipient-session'
+  const recipient = { id: 'recipient', private: false }
+  const sender = { id: 'sender', private: history === 'private-delegation' }
+  const postKey = roomPostKey('test-room', { requestId: 'post', fromBotId: sender.id, fromSessionId: 'sender-session' })
+  const workId = history === 'invitation' ? invitationId(postKey, recipient.id) : 'settled-work'
+  const privateMember = { id: 'private-member', private: true }
+  const bots = new Map([[recipient.id, recipient], [sender.id, sender], [privateMember.id, privateMember]])
+  const rooms = new Map()
+  if (room !== undefined) {
+    const members = room === 'private' ? [recipient.id, privateMember.id] : [recipient.id, sender.id]
+    rooms.set('test-room', { id: 'test-room', members, sessions: { recipient: sid }, segments: {}, log: [] })
+  }
+
+  if (history === 'invitation') {
+    registerInvitations(workDb, rooms.get('test-room'), {
+      openingPost: true, postKey, seq: 1, intent: 'request', from: sender.id, route: { to: [recipient.id] },
+    })
+    workDb.settleWork({ workId, outcome: 'done', force: true })
+    workDb.close()
+    workDb = openCoordinationDb({ path: workPath })
+    const stored = workDb.getWork(workId)
+    assert.equal(stored.status, 'done')
+    assert.equal(stored.sessionId, sid)
+    assert.equal(stored.privacyScoped, false)
+    assert.equal(stored.meta.postKey, postKey)
+  } else if (history === 'note') {
+    workDb.ensureForegroundWork({ workId, botId: recipient.id, sessionId: sid })
+  } else if (history !== 'user' && history !== 'missing-work' && history !== 'unknown-origin') {
+    const privateWork = history === 'private-delegation' || history === 'private-upstream-delegation'
+    workDb.createWork({
+      workId,
+      botId: recipient.id,
+      ...(room === undefined ? { kind: 'task', originKind: 'bot', logicalAddress: 'foreground:recipient' }
+        : { kind: 'room_work', originKind: 'group', roomId: 'test-room' }),
+      sessionId: history === 'wrong-session' ? 'other-session' : sid,
+      privacyScoped: privateWork,
+      meta: { callerBotId: sender.id, ...(room === undefined ? { deliverTo: 'user' } : {}) },
+    })
+    workDb.settleWork({ workId, outcome: 'done', force: true })
+    workDb.close()
+    workDb = openCoordinationDb({ path: workPath })
+    const stored = workDb.getWork(workId)
+    assert.equal(stored.status, 'done')
+    assert.equal(stored.privacyScoped, privateWork)
+    assert.equal(stored.sessionId, history === 'wrong-session' ? 'other-session' : sid)
+  }
+
+  data = await native.sessionData.create(sid, { cwd: home })
+  const session = native.sessions.prepare(data, { mode: 'create' })
+  leave = native.sessions.enter(session)
+  native.sessions.announce(session)
+  const config = { provider: 'session-test', model: 'original' }
+  const requestText = 'Synthetic request for a report'
+  const replyText = 'Synthetic reply with the report'
+  const userSource = history === 'user' ? { kind: 'user' } : history === 'note' ? {
+    kind: BOTS_SOURCE_KIND, form: 'relay', role: 'note', silent: true, coordWorkId: workId, coordNoteSeq: 1,
+    senderSessionId: sender.id,
+  } : {
+    kind: BOTS_SOURCE_KIND,
+    form: 'relay',
+    role: room === undefined ? 'request' : 'room',
+    exchangeId: 'recorded-exchange',
+    ...(room === undefined ? { senderSessionId: sender.id } : { roomId: 'test-room', botId: recipient.id }),
+    ...(history === 'unknown-origin' ? {} : { coordWorkId: workId }),
+    ...(history === 'batch' ? { coordDeliveredSeqs: [1, 2] } : {}),
+    ...(history === 'answer' ? { role: 'answer', work: workId, coordDeliveredSeqs: [2] } : {}),
+    ...(history === 'invitation' ? { userOriginated: true } : {}),
+  }
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', {
+    id: 'recorded-input', role: 'user', source: userSource, content: [{ type: 'text', text: requestText }],
+  }, { surfaceOp: 'append' })
+  session.append('user/message', {
+    id: 'working-context', role: 'user', source: { kind: 'runtime-context' },
+    content: [{ type: 'text', text: 'Synthetic working directory' }],
+  }, { surfaceOp: 'append' })
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('request/header', { reason: 'initial', header: { config } })
+  session.append('assistant/message', {
+    stream: [], turn: 1, step: 1,
+    message: { id: 'recorded-output', role: 'assistant', source: { kind: 'model', ...config }, content: [{ type: 'text', text: replyText }] },
+  }, { surfaceOp: 'append' })
+  session.append('step/end', { turn: 1, step: 1 })
+  session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  await data.flush()
+
+  const requests = []
+  const bridge = {
+    resolveModelInfo: async () => ({ defaultMaxTokens: 4096 }),
+    async completeAuxiliary(request) {
+      requests.push(request)
+      if (request.model === 'original') return { text: '{"action":"switch"}' }
+      return { text: invalidAuxiliaryReply ? 'unparseable' : '{"action":"compact"}' }
+    },
+  }
+  const ctx = {
+    get: name => name === 'omnimuxBotLlmBridge' ? bridge : undefined,
+    sessionController: {
+      async events({ address, throughSeq, beforeSeq, maxMessages }, signal) {
+        assert.deepEqual(address, { kind: 'session', sessionId: sid })
+        signal.throwIfAborted()
+        const events = session.snapshotEvents().filter(event =>
+          (throughSeq === undefined || event.seq <= throughSeq) && (beforeSeq === undefined || event.seq < beforeSeq))
+        return { records: events.slice(-maxMessages).map(event => ({ event })), hasMore: events.length > maxMessages }
+      },
+    },
+  }
+  chatIndex = createChatIndexService(ctx, { dshHome: home })
+  const rt = {
+    ctx,
+    state: { prefs: { auxiliaryModel: `${auxiliaryProvider}/helper` }, privateArchives: [] },
+    botOf: id => bots.get(id),
+    roomOf: id => rooms.get(id),
+    selfOf: id => id === sid ? recipient.id : undefined,
+    groupOwners: rooms.size === 0 ? new Map() : new Map([[sid, { botId: recipient.id, roomId: 'test-room' }]]),
+    existingCoordDb: () => workDb,
+    eventsBackwards: chatIndex.eventsBackwards,
+  }
+  const contextRuntime = createContextRuntime(ctx)
+  const storage = createPartsStorage({ rt, ctx, home, contextRuntime })
+  const { askSteward } = createPartsCompaction({
+    ...storage, rt, ctx, config: {}, contextRuntime,
+    STEWARD_TOKENS_CAP: 1024, STEWARD_LINES_CAP: 10, STEWARD_TIMEOUT_MS: 10_000,
+  })
+  const decision = await askSteward({ id: sid, session })
+  const calls = requests.map(({ provider, model, purpose, sessionId, messages }) => {
+    assert.equal(purpose, 'compaction')
+    assert.equal(sessionId, sid)
+    const prompt = messages.map(message => textOf(message.content)).join('\n')
+    assert.ok(prompt.includes(requestText) && prompt.includes(replyText), 'Both closed-turn messages reach the selected model')
+    assert.equal(prompt.includes('Synthetic working directory'), false)
+    return `${provider}/${model}`
+  })
+  return { calls, decision }
+}
+
+test('steward stays on the session model after a private delegation ends in a regular Bot chat', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { history: 'private-delegation' }), {
+    calls: ['session-test/original'], decision: 'switch',
+  })
+})
+
+test('a recipient work cannot prove the origin of a relay note', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { history: 'note' }), {
+    calls: ['session-test/original'], decision: 'switch',
+  })
+})
+
+test('a recipient work cannot prove the origin of a relay batch', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { history: 'batch' }), {
+    calls: ['session-test/original'], decision: 'switch',
+  })
+})
+
+test('an answer to an ordinary work does not identify the work that supplied it', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { history: 'answer' }), {
+    calls: ['session-test/original'], decision: 'switch',
+  })
+})
+
+test('steward stays on the session model when a regular sender passes on privacy-scoped work', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { history: 'private-upstream-delegation' }), {
+    calls: ['session-test/original'], decision: 'switch',
+  })
+})
+
+test('steward stays on the session model when a historical delegation work record is missing', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { history: 'missing-work' }), {
+    calls: ['session-test/original'], decision: 'switch',
+  })
+})
+
+test('steward stays on the session model when a historical delegation belongs to another session', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { history: 'wrong-session' }), {
+    calls: ['session-test/original'], decision: 'switch',
+  })
+})
+
+test('steward stays on the session model when a historical delegation has no recorded work identity', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { history: 'unknown-origin' }), {
+    calls: ['session-test/original'], decision: 'switch',
+  })
+})
+
+test('steward uses the configured auxiliary model for ordinary input and verified ordinary delegation', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { history: 'user' }), { calls: ['aux-test/helper'], decision: 'compact' })
+  assert.deepEqual(await probeStewardHistory(t), { calls: ['aux-test/helper'], decision: 'compact' })
+})
+
+test('a group invitation and its attached transcript cannot prove each sender work', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { room: 'ordinary', history: 'invitation' }), {
+    calls: ['session-test/original'], decision: 'switch',
+  })
+  assert.deepEqual(await probeStewardHistory(t, { room: 'ordinary' }), { calls: ['session-test/original'], decision: 'switch' })
+})
+
+test('steward uses the auxiliary model for verified user input in ordinary groups only', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { room: 'ordinary', history: 'user' }), { calls: ['aux-test/helper'], decision: 'compact' })
+  assert.deepEqual(await probeStewardHistory(t, { room: 'private', history: 'user' }), { calls: ['session-test/original'], decision: 'switch' })
+  assert.deepEqual(await probeStewardHistory(t, { room: 'private' }), { calls: ['session-test/original'], decision: 'switch' })
+})
+
+test('steward keeps same-provider auxiliary selection for private history and falls back on invalid auxiliary output for ordinary history', async t => {
+  assert.deepEqual(await probeStewardHistory(t, { history: 'private-delegation', auxiliaryProvider: 'session-test' }), {
+    calls: ['session-test/helper'], decision: 'compact',
+  })
+  assert.deepEqual(await probeStewardHistory(t, { invalidAuxiliaryReply: true }), {
+    calls: ['aux-test/helper', 'session-test/original'], decision: 'switch',
+  })
 })

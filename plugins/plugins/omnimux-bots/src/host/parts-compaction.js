@@ -1,4 +1,4 @@
-import { buildCheckpointPack } from '../vendor/context-pack.js'
+import { REPLY_KIND, buildCheckpointPack } from '../vendor/context-pack.js'
 import {
   CHECKPOINT_PROMPT,
   STEWARD_SYSTEM,
@@ -10,8 +10,8 @@ import {
   selectRetainedRange,
   stewardRequest,
 } from '../vendor/steward.js'
-import { splitRef } from './context-runtime.js'
-import { textOf } from './delivery.js'
+import { requestWindowRoute, splitRef } from './context-runtime.js'
+import { BOTS_SOURCE_KIND, textOf } from './delivery.js'
 import {
   SCAN_PAGES_LIMIT,
   TRAIL_TIMEOUT_MS,
@@ -313,8 +313,7 @@ async function summaryThrough(session, route, { head, tail, prompt, maxTokens, s
   return undefined
 }
 
-async function resolveLinesForSession(session) {
-  const cfg = session?.requestHeader?.()?.config
+async function resolveLinesForSession(session, cfg = requestWindowRoute(session)) {
   if (!cfg?.provider || !cfg?.model) return undefined
   return contextRuntime.linesForSession(session, {
     route: cfg,
@@ -434,7 +433,7 @@ async function writeCheckpoint(input, agent, signal) {
   }
 }
 
-function stewardAllowsCrossProvider(rt, ctx, agent) {
+function stewardAllowsCrossProvider(rt, ctx, agent, sources) {
   const archivedPrivate = Array.isArray(rt.state?.privateArchives) ? rt.state.privateArchives : []
   const isArchivedPrivateId = id => archivedPrivate.some(entry => entry?.id === id)
   const isArchivedPrivateSession = sid => archivedPrivate.some(entry => (
@@ -446,6 +445,42 @@ function stewardAllowsCrossProvider(rt, ctx, agent) {
     const bot = rt.botOf?.(id)
     if (bot === undefined) return false
     return bot.private !== true && rt.isPrivate?.(id) !== true
+  }
+  // A regular foreground session can retain an approved private delegation after its work has ended.
+  if (sources.length) {
+    const owner = locateSessionOwner(agent.id)
+    if (!owner?.botId) return false
+    try {
+      const db = rt.existingCoordDb?.() ?? rt.coordDb
+      if (!db || db.isClosed?.()) return false
+      const checked = new Map()
+      const publicWork = id => {
+        if (typeof id !== 'string' || !id) return undefined
+        if (!checked.has(id)) checked.set(id, db.getWork(id))
+        const work = checked.get(id)
+        return work?.privacyScoped === false && (work.visibility === 'direct' || work.visibility === 'room')
+          && isProvenNonPrivateBotId(work.botId) ? work : undefined
+      }
+      for (const source of sources) {
+        if (source?.kind !== BOTS_SOURCE_KIND) return false
+        // Notes and answers only identify the receiving work. Room transcripts and batches
+        // can combine messages from several origins without recording each sending work.
+        if (!['request', 'task', 'reply', 'ask_back'].includes(source.role)) return false
+        if (source.coordDeliveredSeqs !== undefined
+          && (!Array.isArray(source.coordDeliveredSeqs) || source.coordDeliveredSeqs.length !== 1)) return false
+        const work = publicWork(source.coordWorkId)
+        if (!work || work.sessionId !== agent.id || work.botId !== owner.botId
+          || (work.roomId ?? undefined) !== owner.roomId) return false
+        if (source.senderSessionId !== undefined && !isProvenNonPrivateBotId(source.senderSessionId)) return false
+        if (source.role === 'reply' || source.role === 'ask_back') {
+          const child = publicWork(source.role === 'reply' ? source.replyTo : source.askWork)
+          if (child?.parentWorkId !== work.workId) return false
+        }
+      }
+    } catch (error) {
+      rt.warn?.('omnimux-bots: could not verify delegation history for auxiliary model selection', error)
+      return false
+    }
   }
   const isProvenNonPrivateRoom = (roomId) => {
     if (typeof roomId !== 'string' || roomId === '') return false
@@ -496,7 +531,11 @@ async function askSteward(agent, { midTurn = false } = {}) {
   if (!cfg?.provider || !cfg?.model) return undefined
   const isGroup = locateSessionOwner(agent.id)?.roomId !== undefined
   const lines = []
-  for await (const l of partLines(agent.id, AbortSignal.timeout(TRAIL_TIMEOUT_MS), { group: isGroup, pages: SCAN_PAGES_LIMIT })) {
+  const sources = []
+  const onSource = source => {
+    if (source?.kind !== 'user' && source?.kind !== REPLY_KIND && source?.kind !== 'schedule') sources.push(source)
+  }
+  for await (const l of partLines(agent.id, AbortSignal.timeout(TRAIL_TIMEOUT_MS), { group: isGroup, pages: SCAN_PAGES_LIMIT, onSource })) {
     lines.push({
       who: l.who,
       text: (l.who === 'you' || l.who === 'user') ? l.text.replace(/^(?:You|User): /, '') : l.text,
@@ -535,7 +574,7 @@ async function askSteward(agent, { midTurn = false } = {}) {
   const auxAllowed = Boolean(auxParsed?.model)
     && rt.isLocalAgentRoute?.(auxParsed.provider) !== true
     && !auxParsed.provider.startsWith('local-')
-    && (auxParsed.provider === cfg.provider || stewardAllowsCrossProvider(rt, ctx, agent))
+    && (auxParsed.provider === cfg.provider || stewardAllowsCrossProvider(rt, ctx, agent, sources))
   if (auxAllowed && (auxParsed.provider !== cfg.provider || auxParsed.model !== cfg.model)) {
     const auxTimeoutMs = Math.min(STEWARD_TIMEOUT_MS, Math.max(5_000, Math.floor(STEWARD_TIMEOUT_MS / 2)))
     try {

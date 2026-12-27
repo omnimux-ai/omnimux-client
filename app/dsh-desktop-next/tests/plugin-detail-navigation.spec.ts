@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
+import * as clientStore from '@deepseek-ai/dsh-client-store'
 
 const hooks = vi.hoisted(() => ({ effects: [] as (() => unknown)[], states: [] as unknown[], cursor: 0 }))
 vi.mock('react', async importOriginal => ({
@@ -34,21 +35,29 @@ const nodes = (value: unknown): Node[] => Array.isArray(value) ? value.flatMap(n
     ? [value as Node, ...nodes((value as Node).props.children)] : []
 const component = (tree: Node, name: string): Node | undefined => nodes(tree).find(node => typeof node.type === 'function' && node.type.name === name)
 const render = (node: Node): Node => (node.type as (props: Node['props']) => Node)(node.props)
-/** The switch an EnableSwitch renders; dsh 0.2.2 wraps it with its progress announcement. */
-const switchOf = (enable: Node): Node => nodes(render(enable)).find(node => typeof node.props.onChange === 'function')!
-/** Group ids on the list page; dsh 0.2.1-alpha.2 splits official cards into basic and extensions. */
-const groups = (tree: Node): string[] => nodes(tree).filter(node => node.props['data-plugin-group']).map(node => node.props['data-plugin-group'])
-/** Cards on the list page; the official count badge is gone since 0.2.1-alpha.2. */
-function openPackageCard(card: Node): void {
-  component(render(card), 'CardHead')!.props.onOpen()
+const detailHero = (detail: Node): Node => component(render(detail), 'PluginDetailHero')!
+const switchOf = (detail: Node): Node => render(component(detailHero(detail).props.actions, 'PluginEnableButton')!)
+const workspace = (tree: Node): Node => component(tree, 'MyPluginsWorkspace')!
+function railGroups(tree: Node): Array<{
+  id: string; label: string; keepWhenEmpty?: boolean; headerAction?: { onClick(): void }
+  entries: Array<{
+    id: string; label: string; enabled?: boolean; iconSrc?: string; packageName?: string; itemId?: string
+  }>
+}> {
+  return workspace(tree).props.groups
 }
-
-const cardCount = (tree: Node): number => nodes(tree).filter(node => typeof node.type === 'function' && ['PackageCard', 'ItemCard'].includes(node.type.name)).length
+const entries = (tree: Node) => railGroups(tree).flatMap(group => group.entries)
+const groups = (tree: Node) => railGroups(tree).filter(group => group.keepWhenEmpty || group.entries.length > 0).map(group => group.id)
+const openEntry = (tree: Node, entryId: string): void => {
+  expect(entries(tree).some(entry => entry.id === entryId)).toBe(true)
+  workspace(tree).props.onSelect(entryId)
+}
 
 /** Execute the installed official page, replacing only its external services and React hook scheduler. */
 function fixture() {
   const hookState: unknown[] = []
   let cursor = 0
+  let renderingPage = false
   // Layout effects run after each render, before the next one; the page's scroll memory runs there.
   const layoutEffects: (() => void)[] = []
   let Page: (props: Record<string, unknown>) => Node
@@ -56,37 +65,41 @@ function fixture() {
   let mainChildren: Record<string, unknown> | undefined
   let mainInject: (() => Record<string, unknown>) | undefined
   let apply: (context: unknown) => void
+  const body = { scrollTop: 0 }
   const slotEntries = new Map<string, Array<{ options: Record<string, unknown> }>>()
   const slotVersions = new Map<string, number>()
+  const slotFactories = new Map<string, Node['type']>()
   const source = readFileSync(createRequire(import.meta.url).resolve('@deepseek-ai/dsh-client-ui-plugin-manager/client'), 'utf8')
   const require = (id: string) => {
     if (id === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'fragment' }
     if (id === 'react') return {
       useState(initial: unknown) {
+        if (!renderingPage) return [typeof initial === 'function' ? (initial as () => unknown)() : initial, () => {}]
         const index = cursor++
         if (!(index in hookState)) hookState[index] = typeof initial === 'function' ? (initial as () => unknown)() : initial
-        return [hookState[index], (value: unknown) => { hookState[index] = value }]
+        return [hookState[index], (value: unknown) => {
+          hookState[index] = typeof value === 'function' ? (value as (previous: unknown) => unknown)(hookState[index]) : value
+        }]
       },
-      useCallback: (fn: unknown) => fn, useEffect() {}, useId: () => 'description', useRef: () => ({ current: null }),
+      useCallback: (fn: unknown) => fn, useEffect() {}, useId: () => 'description',
+      useMemo: (memo: () => unknown) => memo(),
+      useRef: (initial: unknown) => {
+        if (!renderingPage) return { current: initial }
+        const index = cursor++
+        return hookState[index] ??= { current: initial }
+      },
       useLayoutEffect(effect: () => void) { layoutEffects.push(effect) },
     }
     if (id === 'react-dom') return {}
     if (id === '@deepseek-ai/dsh-client-ui-primitives/client') return new Proxy({}, { get: (_, name) => (props: Node['props']) => jsx(String(name), props) })
     if (id === '@deepseek-ai/dsh-client-ui-slots/client') return { resolveSlotLabel: (label: unknown) => label }
-    if (id === '@deepseek-ai/dsh-client-store') return {
-      createSnapshotStore: (state: unknown) => {
-        let current = state
-        return { getSnapshot: () => current, set: (next: unknown) => { current = next }, subscribe: () => () => {} }
-      },
-      defineStore: ({ init, actions }: any) => ({ create: () => {
-        const state = init()
-        return { getSnapshot: () => state, actions: Object.fromEntries(Object.entries(actions).map(([name, action]) =>
-          [name, (...args: unknown[]) => (action as any)(state, ...args)])) }
-      } }),
-    }
+    if (id === '@deepseek-ai/dsh-client-store') return clientStore
     throw new Error(`Unexpected browser dependency: ${id}`)
   }
-  runInNewContext(source, { window: { __ModuleLoader__: { load: (entry: { factory: (require: unknown) => { apply: typeof apply } }) => { apply = entry.factory(require).apply } } } })
+  runInNewContext(source, {
+    dshDesktop: {},
+    window: { __ModuleLoader__: { load: (entry: { factory: (require: unknown) => { apply: typeof apply } }) => { apply = entry.factory(require).apply } } },
+  })
   const noop = () => () => {}
   // The optional input-trigger service used for @-mentions is absent in this page fixture.
   apply!({ effect: (effect: () => void) => effect(), on: noop, provide: noop, inject: noop,
@@ -94,10 +107,14 @@ function fixture() {
       getSnapshot: () => ({ revision: 0 }), subscribe: noop }, remote: { $on: noop },
     // The page mounts only while the Peer may list bundles; this fixture always may.
     remoteAccess: { whenAccess: (_method: string, body: () => Iterable<unknown>) => { [...body()] } },
-    layout: { panelInfo: { subscribe: noop }, selectPanel: vi.fn() }, reflect: { provide: noop },
+    layout: { panelInfo: clientStore.createSnapshotStore({ activePanelId: 'plugins' }), selectPanel: vi.fn() }, reflect: { provide: noop },
     modules: { entries: { state: { subscribe: noop, getSnapshot: () => ({ syncing: false, failures: [] }) }, retry: vi.fn(async () => {}) } },
     configForms: { describe: () => ({ getSnapshot: () => ({}), subscribe: noop }), get: () => undefined },
     slots: {
+      registerFactory: ({ name }: { name: string }, view: Node['type']) => {
+        slotFactories.set(name, view)
+        return () => { slotFactories.delete(name) }
+      },
       entries: (name: string) => slotEntries.get(name) ?? [],
       getVersion: (name: string) => slotVersions.get(name) ?? 0,
       subscribe: noop,
@@ -116,14 +133,14 @@ function fixture() {
       },
     },
   })
-  const remote = { name: '@agents-anywhere/dsh-bridge-next', enabled: true, installed: false, optional: true, official: true,
+  const remote = { name: '@agents-anywhere/dsh-bridge-next', enabled: true, installed: false, optional: true, official: true, availability: 'installation',
     version: '0.1.0', description: 'Remote connection', rows: [{ entryId: undefined as string | undefined, rowId: 'bridge', moduleName: 'bridge', enabled: true, phase: 'active' }] }
   const official = { ...remote, name: 'official-team', rows: [] }
-  const state = { status: 'ready', packages: [official, remote] as Array<Record<string, unknown>>, busy: [] as string[], notice: null, highlight: null, confirm: null,
+  const state = { status: 'ready', refreshStatus: 'idle', packages: [official, remote] as Array<Record<string, unknown>>, busy: [] as string[], notice: null, highlight: null, confirm: null,
     install: { open: false }, versions: {}, update: null }
   const item = { id: 'desktop-next-computer-use', label: 'Computer Use (Next)' }
   // dsh 0.2.3 also lists settings sections the Plugins page shows on bundle rows; Desktop adds its bundle groups.
-  const ledger = { items: [item], bundles: new Set([remote.name]), rows: new Set(), sections: [],
+  const ledger = { items: [item], hasOverview: true, bundles: new Set([remote.name]), rows: new Set(), sections: [],
     groups: [] as { id: string; label: string; bundles: string[] }[],
     hiddenBundles: new Set([remote.name]), listedBundles: new Set<string>(), hiddenItems: new Set([item.id]) }
   let overview: { onOpenBundle(name: string): void; onOpenItem(id: string): void }
@@ -136,20 +153,27 @@ function fixture() {
     useStore: (select: (state: unknown) => unknown) => select(navigation.getSnapshot()), actions: navigation.actions,
     t: (key: string) => key, ensure: vi.fn(), resolveText: (text: string) => text,
     useConfigurations: () => [], usePluginManager: () => state, useConfigLedger: () => ledger, usePluginTabs: () => tabs, setEnabled, setRowEnabled,
+    useMediaQuery: () => false, useTheme: () => 'light', useSections: () => [],
     // dsh 0.2.3 reports the page's own plugin synchronization.
     useClientSync: (select: (sync: { syncing: boolean; failures: unknown[] }) => unknown) => select({ syncing: false, failures: [] }), retryClient: vi.fn(),
     useBundleDetails: (select: (details: unknown) => unknown) => select({}), useLocale: (select: (locale: { active: string }) => unknown) => select({ active: 'en' }),
-    createHeaderRef: () => () => {}, useDocumentPortal: () => 'document-portal', ensureVersions: vi.fn(), loadDetail: vi.fn(),
+    createHeaderRef: () => () => {}, useDocumentPortal: () => 'document-portal',
+    ensureVersions: vi.fn(), loadDetail: vi.fn(), retryDetail: vi.fn(), detailImage: () => undefined,
     renderSlot: (name: string, owner: Record<string, unknown>, options?: unknown) => {
       if (name === 'plugins.overview') overview = owner as typeof overview
       if (name === 'plugins.tab') tab = owner as typeof tab
       return jsx('slot', { name, owner, options })
     },
+    renderFactorySlot: (name: string, owner: Record<string, unknown>) => jsx(slotFactories.get(name) ?? 'slot-factory', { name, ...owner }),
   }
-  return { state, remote, item, ledger, tabs, actions: navigation.actions, setEnabled, setRowEnabled, mainChildren, mainInject, slotEntries, slotVersions,
+  return { state, remote, item, ledger, tabs, body, actions: navigation.actions, setEnabled, setRowEnabled, mainChildren, mainInject, slotEntries, slotVersions,
     page: () => {
       cursor = 0
-      const tree = Page!(props)
+      let tree: Node
+      renderingPage = true
+      try { tree = Page!(props) } finally { renderingPage = false }
+      const pageBody = nodes(tree).find(node => node.props['data-plugin-body'] !== undefined)
+      if (pageBody?.props.ref) pageBody.props.ref.current = body
       for (const effect of layoutEffects.splice(0)) effect()
       return tree
     },
@@ -160,24 +184,23 @@ function fixture() {
 it('opens an overview-owned bundle through the official detail with native header actions, switch, settings and component rows', () => {
   const app = fixture()
   const list = app.page()
-  expect(groups(list)).toEqual(['extensions'])
-  expect(cardCount(list)).toBe(1)
+  expect(groups(list)).toEqual(['experimental'])
+  expect(entries(list)).toHaveLength(1)
   app.overview().onOpenBundle(app.remote.name)
   const page = app.page()
-  expect(nodes(page).some(node => node.props['data-plugin-group'])).toBe(false)
+  expect(nodes(page).some(node => node.props.name === 'plugins.overview')).toBe(false)
   const detail = component(page, 'PackageDetail')!
   expect(detail.props.pkg.name).toBe(app.remote.name)
   const body = render(detail)
-  const top = component(body, 'DetailTop')!
-  const header = render(top)
-  expect(nodes(header).some(node => Array.isArray(node.props.children) && node.props.children.includes(top.props.actions))).toBe(true)
-  expect(nodes(top.props.actions).some(node => node.props.name === 'plugins.detail.actions')).toBe(true)
-  const toggle = switchOf(component(top.props.actions, 'EnableSwitch')!)
-  toggle.props.onChange(false)
+  const hero = detailHero(detail)
+  expect(nodes(render(hero)).some(node => node.props.name === 'plugins.detail.actions')).toBe(true)
+  const toggle = switchOf(detail)
+  expect(toggle.props['aria-checked']).toBe(true)
+  toggle.props.onClick()
   expect(app.setEnabled).toHaveBeenCalledWith(app.remote.name, false)
   expect(nodes(body).some(node => node.props.name === 'plugins.bundle.config')).toBe(true)
   expect(component(body, 'RowsSection')?.props.rows).toEqual(app.remote.rows)
-  top.props.onBack()
+  detail.props.onBack()
   expect(nodes(app.page()).some(node => node.props.name === 'plugins.overview')).toBe(true)
 })
 
@@ -185,15 +208,15 @@ it('uses the official item detail without adding Computer Use to the basic group
   const app = fixture()
   app.page()
   app.overview().onOpenItem(app.item.id)
-  const detail = component(app.page(), 'ItemDetail')!
+  const page = app.page()
+  const detail = component(page, 'ItemDetail')!
   const body = render(detail)
-  const top = component(body, 'DetailTop')!
-  const action = nodes(top.props.actions).find(node => node.props.name === 'plugins.detail.actions')!
+  const action = nodes(body).find(node => node.props.name === 'plugins.detail.actions')!
   expect(action.props.owner.subject).toEqual({ kind: 'item', id: app.item.id })
   expect(nodes(body).some(node => node.props.name === 'plugins.item' && node.props.owner.view === 'page')).toBe(true)
-  top.props.onBack()
-  expect(groups(app.page())).toEqual(['extensions'])
-  expect(cardCount(app.page())).toBe(1)
+  component(page, 'DetailTop')!.props.onBack()
+  expect(groups(app.page())).toEqual(['experimental'])
+  expect(entries(app.page())).toHaveLength(1)
   app.overview().onOpenItem('missing')
   expect(component(app.page(), 'ItemDetail')).toBeUndefined()
   app.overview().onOpenBundle('missing')
@@ -204,23 +227,18 @@ it('keeps the built-in Computer Use item and its control in the native Plugins p
   const app = fixture()
   app.ledger.items.push({ id: 'ui-cua', label: 'Computer Use' })
   const page = app.page()
-  const builtInGroup = nodes(page).find(node => node.props['data-plugin-group'] === 'basic')!
-  const item = component(builtInGroup, 'ItemCard')!
-  expect(item.props.item.id).toBe('ui-cua')
-  const card = component(render(item), 'CardHead')!
-  expect(card.props.end.props.name).toBe('plugins.item.control')
-  expect(card.props.end.props.options.entryKey).toBe('ui-cua')
-
-  card.props.onOpen()
+  expect(railGroups(page).find(group => group.id === 'builtin')?.entries).toMatchObject([{ itemId: 'ui-cua' }])
+  openEntry(page, 'item:ui-cua')
   const detail = component(app.page(), 'ItemDetail')!
   expect(detail.props.item.id).toBe('ui-cua')
   const body = render(detail)
+  expect(nodes(body).find(node => node.props.name === 'plugins.item.control')?.props.options.entryKey).toBe('ui-cua')
   const settings = nodes(body).find(node => node.props.name === 'plugins.item' && node.props.owner.view === 'page')!
   expect(settings.props.options.only).toBe('ui-cua')
   expect(app.setEnabled).not.toHaveBeenCalled()
   expect(app.setRowEnabled).not.toHaveBeenCalled()
 
-  component(body, 'DetailTop')!.props.onBack()
+  app.actions.setView({ kind: 'list' })
   app.page()
   app.overview().onOpenItem(app.item.id)
   expect(component(app.page(), 'ItemDetail')!.props.item.id).toBe(app.item.id)
@@ -249,10 +267,9 @@ it('preserves ordinary official cards and their navigation when no overview entr
   app.ledger.hiddenBundles.clear()
   app.ledger.hiddenItems.clear()
   const list = app.page()
-  expect(groups(list)).toEqual(['basic', 'extensions'])
-  expect(cardCount(list)).toBe(3)
-  const card = nodes(list).find(node => typeof node.type === 'function' && node.type.name === 'PackageCard' && node.props.pkg.name === 'official-team')!
-  openPackageCard(card)
+  expect(groups(list)).toEqual(['builtin', 'experimental'])
+  expect(entries(list)).toHaveLength(3)
+  openEntry(list, 'experimental:official-team')
   expect(component(app.page(), 'PackageDetail')?.props.pkg.name).toBe('official-team')
 })
 
@@ -275,28 +292,25 @@ it('keeps an official optional bundle in the extensions group with its artwork, 
   const voiceInput = { ...app.remote, name, enabled: false, meta: { ...meta, icon: '/voice-input/icon.svg' },
     rows: [{ rowId: 'voice-input', moduleName: '@deepseek-ai/dsh-experimental-client-ui-voice-input', entryId: 'include:voice-input', enabled: false, phase: 'disabled' }] }
   app.state.packages.push(voiceInput)
-  const findCard = () => nodes(app.page()).find(node => typeof node.type === 'function' && node.type.name === 'PackageCard' && node.props.pkg.name === name)!
-  const card = findCard()
-  expect(card).toBeDefined()
-  expect(groups(app.page())).toEqual(['extensions'])
-  expect(cardCount(app.page())).toBe(2)
-  const head = component(render(card), 'CardHead')!
-  expect(head.props.title).toBe('语音输入')
-  expect(head.props.description).toBe(meta.description)
-  expect(head.props.icon.props.src).toBe('/voice-input/icon.svg')
-  expect(nodes(head.props.tags).some(node => node.props.children === 'statusBeta')).toBe(true)
-  const toggle = switchOf(component(head.props.end, 'EnableSwitch')!)
-  expect(toggle.props.checked).toBe(false)
-  toggle.props.onChange(true)
+  const list = app.page()
+  expect(groups(list)).toEqual(['experimental'])
+  expect(entries(list)).toHaveLength(2)
+  expect(entries(list).find(entry => entry.packageName === name)).toMatchObject({
+    label: '语音输入', iconSrc: '/voice-input/icon.svg', enabled: false,
+  })
+  openEntry(list, `experimental:${name}`)
+  const detail = () => component(app.page(), 'PackageDetail')!
+  const hero = detailHero(detail())
+  expect(hero.props.description).toBe(meta.description)
+  expect(nodes(hero.props.badges).some(node => node.props.children === 'statusBeta')).toBe(true)
+  const toggle = switchOf(detail())
+  expect(toggle.props['aria-checked']).toBe(false)
+  toggle.props.onClick()
   expect(app.setEnabled).toHaveBeenCalledExactlyOnceWith(name, true)
   voiceInput.enabled = true
-  const activeHead = component(render(findCard()), 'CardHead')!
-  expect(switchOf(component(activeHead.props.end, 'EnableSwitch')!).props.checked).toBe(true)
-  openPackageCard(card)
-  const detail = render(component(app.page(), 'PackageDetail')!)
-  expect(component(detail, 'RowsSection')?.props.rows).toEqual(voiceInput.rows)
-  const top = component(detail, 'DetailTop')!
-  switchOf(component(top.props.actions, 'EnableSwitch')!).props.onChange(false)
+  expect(switchOf(detail()).props['aria-checked']).toBe(true)
+  expect(component(render(detail()), 'RowsSection')?.props.rows).toEqual(voiceInput.rows)
+  switchOf(detail()).props.onClick()
   expect(app.setEnabled).toHaveBeenLastCalledWith(name, false)
 })
 
@@ -306,109 +320,97 @@ it('draws a Desktop bundle group like the official experimental group, with its 
   const onDemand = { ...app.remote, name: 'on-demand-member', enabled: false, installed: false, availability: 'missing', rows: [] }
   app.state.packages.push(shipped, onDemand)
   app.ledger.groups.push({ id: 'beta', label: 'Beta plugins', bundles: [shipped.name, onDemand.name] })
-  const packageCards = (tree: unknown): Node[] => nodes(tree).filter(node => typeof node.type === 'function' && node.type.name === 'PackageCard')
-  const section = (tree: unknown): Node => nodes(tree).find(node => node.props['data-plugin-group'] === 'desktop-beta')!
+  const members = (tree: Node) => nodes(tree).filter(node => node.props['data-plugin-package'] !== undefined)
   // The members leave the official experimental group; the group's section comes first, with its title and More.
   const list = app.page()
-  expect(groups(list)).toEqual(['desktop-beta', 'extensions'])
-  expect(nodes(section(list)).some(node => node.type === 'h3' && node.props.children === 'Beta plugins')).toBe(true)
-  expect(packageCards(section(list))).toEqual([])
-  expect(packageCards(list).map(card => card.props.pkg.name)).toEqual(['official-team'])
-  nodes(section(list)).find(node => typeof node.props.onClick === 'function')!.props.onClick()
+  expect(groups(list)).toEqual(['desktop-beta', 'experimental'])
+  const beta = railGroups(list).find(group => group.id === 'desktop-beta')!
+  expect(beta.label).toBe('Beta plugins')
+  expect(beta.entries).toEqual([])
+  expect(entries(list).map(entry => entry.packageName)).toEqual(['official-team'])
+  beta.headerAction!.onClick()
   // Its More page is the official one, with the group's title, its notice and its members in group order.
   const more = app.page()
-  expect(nodes(more).some(node => node.type === 'h1' && node.props.children === 'Beta plugins')).toBe(true)
+  expect(nodes(more).some(node => node.type === 'h2' && node.props.children === 'Beta plugins')).toBe(true)
   const notice = nodes(more).find(node => node.props.name === 'plugins.group')!
   expect([notice.props.owner, notice.props.options]).toEqual([{ group: 'beta' }, { only: 'beta' }])
-  expect(packageCards(more).map(card => card.props.pkg.name)).toEqual([shipped.name, onDemand.name])
+  expect(members(more).map(row => row.props['data-plugin-package'])).toEqual([shipped.name, onDemand.name])
   // A member's page names the group in its breadcrumb and returns to the group's More page.
-  openPackageCard(packageCards(more)[0]!)
+  members(more)[0]!.props.onClick()
   const detail = component(app.page(), 'PackageDetail')!
-  expect([detail.props.inMore, detail.props.moreLabel]).toEqual([true, 'Beta plugins'])
-  const top = component(render(detail), 'DetailTop')!
-  expect(top.props.crumbText).toBe('Beta plugins')
-  top.props.onBack()
-  expect(packageCards(app.page()).map(card => card.props.pkg.name)).toEqual([shipped.name, onDemand.name])
+  expect([detail.props.returnCrumb, detail.props.returnCrumbText]).toEqual([true, 'Beta plugins'])
+  const back = nodes(render(detail)).find(node => node.props['aria-label'] === 'backToPackage')!
+  expect(nodes(back).some(node => node.props.children === 'Beta plugins')).toBe(true)
+  back.props.onClick()
+  expect(members(app.page()).map(row => row.props['data-plugin-package'])).toEqual([shipped.name, onDemand.name])
   // A member the profile enabled joins the group's section on the main list, as an enabled experimental bundle does.
   shipped.enabled = true
-  nodes(app.page()).find(node => node.props['aria-label'] === 'backToList')!.props.onClick()
-  expect(packageCards(section(app.page())).map(card => card.props.pkg.name)).toEqual([shipped.name])
-  // Without a group the official More page keeps its own title and list.
+  component(app.page(), 'DetailTop')!.props.onBack()
+  expect(railGroups(app.page()).find(group => group.id === 'desktop-beta')?.entries.map(entry => entry.packageName)).toEqual([shipped.name])
+  // Without a Desktop group the official experimental entries remain in the ordinary rail.
   app.ledger.groups.length = 0
-  nodes(app.page()).find(node => typeof node.props.onClick === 'function' && node.props.children?.[0] === 'moreAction')!.props.onClick()
   const official = app.page()
-  expect(nodes(official).some(node => node.type === 'h1' && node.props.children === 'moreTitle')).toBe(true)
+  expect(groups(official)).toEqual(['experimental'])
+  expect(entries(official).some(entry => entry.packageName === shipped.name)).toBe(true)
   expect(nodes(official).some(node => node.props.name === 'plugins.group')).toBe(false)
 })
 
 it('returns from item, plugin and row pages, a More list and a contributed tab to the scroll position each was left at', () => {
   const app = fixture()
-  app.ledger.hiddenBundles.clear()
-  app.ledger.hiddenItems.clear()
-  // One body scrolls every view of the page. The browser moves it when one view's content replaces another's; the
-  // official page leaves that position as it is.
-  const listeners = new Set<() => void>()
-  const body = {
-    scrollTop: 0,
-    addEventListener: (_type: string, listener: () => void) => { listeners.add(listener) },
-    removeEventListener: (_type: string, listener: () => void) => { listeners.delete(listener) },
-  }
-  const scroll = (top: number) => { body.scrollTop = top; for (const listener of listeners) listener() }
-  const card = (tree: Node, name: string): Node => nodes(tree).find(node => typeof node.type === 'function'
-    && node.type.name === 'PackageCard' && node.props.pkg.name === name)!
-  const back = (tree: Node, name: string): void => { component(render(component(tree, name)!), 'DetailTop')!.props.onBack() }
-  nodes(app.page()).find(node => node.props['data-plugin-body'])!.props.ref(body)
-  // A list left at its top, before it was ever scrolled, comes back at its top.
+  const extension = { ...app.remote, name: 'desktop-extension' }
+  app.state.packages.push(extension)
+  app.ledger.groups.push({ id: 'beta', label: 'Beta plugins', bundles: [extension.name] })
+  app.page()
   app.overview().onOpenItem(app.item.id)
   const item = app.page()
-  scroll(700)
-  back(item, 'ItemDetail')
+  app.body.scrollTop = 700
+  component(item, 'DetailTop')!.props.onBack()
   app.page()
-  expect(body.scrollTop).toBe(0)
-  // The main list, a plugin's page opened from it, and back; opening a page leaves the position to the browser.
-  scroll(480)
-  openPackageCard(card(app.page(), 'official-team'))
-  const official = app.page()
-  expect(body.scrollTop).toBe(480)
-  scroll(0)
-  scroll(260)
-  back(official, 'PackageDetail')
+  expect(app.body.scrollTop).toBe(0)
+  app.body.scrollTop = 480
+  app.overview().onOpenBundle(app.remote.name)
+  const opened = component(app.page(), 'PackageDetail')!
+  expect(app.body.scrollTop).toBe(0)
+  app.body.scrollTop = 260
+  opened.props.onBack()
   app.page()
-  expect(body.scrollTop).toBe(480)
-  // The More list, a plugin's page opened from it, and a component row's page opened from that.
-  nodes(app.page()).find(node => typeof node.props.onClick === 'function' && node.props.children?.[0] === 'moreAction')!.props.onClick()
+  expect(app.body.scrollTop).toBe(480)
+  // The installed rail owns its own scroll offset across detail transitions.
+  workspace(app.page()).props.onScrollTopChange(125)
+  railGroups(app.page()).find(group => group.id === 'desktop-beta')!.headerAction!.onClick()
   const more = app.page()
-  scroll(0)
-  scroll(150)
-  openPackageCard(card(more, app.remote.name))
-  const remote = app.page()
-  scroll(0)
-  scroll(90)
-  component(remote, 'PackageDetail')!.props.configure.open(app.remote.rows[0])
+  app.body.scrollTop = 150
+  nodes(more).find(node => node.props['data-plugin-package'] === extension.name)!.props.onClick()
+  const remote = component(app.page(), 'PackageDetail')!
+  app.body.scrollTop = 90
+  remote.props.configure.open(extension.rows[0])
   const row = app.page()
   expect(component(row, 'RowDetail')?.props.row.rowId).toBe('bridge')
-  scroll(0)
-  back(row, 'RowDetail')
-  const remoteAgain = app.page()
-  expect(body.scrollTop).toBe(90)
-  back(remoteAgain, 'PackageDetail')
-  expect(groups(app.page())).toEqual(['more'])
-  expect(body.scrollTop).toBe(150)
-  nodes(app.page()).find(node => node.props['aria-label'] === 'backToList')!.props.onClick()
+  app.body.scrollTop = 0
+  component(render(component(row, 'RowDetail')!), 'DetailTop')!.props.onBack()
+  const remoteAgain = component(app.page(), 'PackageDetail')!
+  expect(app.body.scrollTop).toBe(90)
+  remoteAgain.props.onBack()
+  const group = app.page()
+  expect(nodes(group).some(node => node.props['data-plugin-group'] === 'desktop-beta')).toBe(true)
+  expect(app.body.scrollTop).toBe(150)
+  expect(workspace(group).props.initialScrollTop).toBe(125)
+  component(group, 'DetailTop')!.props.onBack()
+  expect(app.body.scrollTop).toBe(150)
   app.page()
-  expect(body.scrollTop).toBe(480)
-  // A plugin's page opened from a contributed tab returns to the tab, where it was left.
+  expect(app.body.scrollTop).toBe(480)
+  // A plugin's page opened from a contributed tab returns to that tab.
   app.tabs.push({ id: 'discover', label: 'Discover' })
   app.actions.setTab('discover')
   app.page()
-  scroll(333)
+  app.body.scrollTop = 333
   app.tab().openPackage('official-team')
   const fromTab = app.page()
   expect(component(fromTab, 'PackageDetail')?.props.pkg.name).toBe('official-team')
-  scroll(0)
-  back(fromTab, 'PackageDetail')
+  app.body.scrollTop = 0
+  component(fromTab, 'PackageDetail')!.props.onBack()
   expect(nodes(app.page()).some(node => node.props.name === 'plugins.tab' && node.props.options.only === 'discover')).toBe(true)
-  expect(body.scrollTop).toBe(333)
+  expect(app.body.scrollTop).toBe(333)
 })
 
 
@@ -690,12 +692,10 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
     },
   ]
 
-  const packageNames = (tree: Node) => nodes(tree)
-    .filter(node => typeof node.type === 'function' && node.type.name === 'PackageCard')
-    .map(node => node.props.pkg.name)
+  const packageNames = (tree: Node) => entries(tree).map(entry => entry.packageName)
 
   const prodList = app.page()
-  expect(groups(prodList)).toEqual(['bundles'])
+  expect(groups(prodList)).toEqual(['installed'])
   expect(packageNames(prodList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-bots', 'community-demo-plugin'])
 
   // Core hidden bundle (omnimux) stays out of the main list on fresh install (installed=false),
@@ -704,44 +704,29 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   const coreDetail = component(app.page(), 'PackageDetail')!
   expect(coreDetail).toBeDefined()
   expect(coreDetail.props.pkg.name).toBe('omnimux')
-  const coreTop = component(render(coreDetail), 'DetailTop')!
-  expect(nodes(coreTop.props.actions).some(node => node.props?.children === 'uninstall')).toBe(false)
-  expect(switchOf(component(coreTop.props.actions, 'EnableSwitch')!).props.disabled).toBe(true)
-  coreTop.props.onBack()
+  expect(component(detailHero(coreDetail).props.actions, 'PackageMoreMenu')).toBeUndefined()
+  expect(switchOf(coreDetail).props.disabled).toBe(true)
+  app.actions.setView({ kind: 'list' })
   expect(packageNames(app.page())).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-bots', 'community-demo-plugin'])
 
-  const botsCard = nodes(prodList).find(
-    node => typeof node.type === 'function' && node.type.name === 'PackageCard' && node.props.pkg.name === 'omnimux-bots',
-  )!
-  const botsHead = component(render(botsCard), 'CardHead')!
-  const botsSwitch = switchOf(component(botsHead.props.end, 'EnableSwitch')!)
-  expect(botsSwitch.props.checked).toBe(false)
-  botsSwitch.props.onChange(true)
+  openEntry(app.page(), 'package:omnimux-bots')
+  const botsDetail = component(app.page(), 'PackageDetail')!
+  const botsSwitch = switchOf(botsDetail)
+  expect(botsSwitch.props['aria-checked']).toBe(false)
+  botsSwitch.props.onClick()
   expect(app.setEnabled).toHaveBeenCalledWith('omnimux-bots', true)
 
-  // Business plugin card supports toggling even when shipped-only (installed=false), and stays listed when turned off.
-  const workflowCard = nodes(prodList).find(
-    node => typeof node.type === 'function' && node.type.name === 'PackageCard' && node.props.pkg.name === 'omnimux-workflow',
-  )!
-  const workflowHead = component(render(workflowCard), 'CardHead')!
-  const workflowSwitch = switchOf(component(workflowHead.props.end, 'EnableSwitch')!)
-  expect(workflowSwitch.props.checked).toBe(true)
-  workflowSwitch.props.onChange(false)
+  // The official detail toggles a shipped bundle even when it was not downloaded to the Profile.
+  openEntry(app.page(), 'package:omnimux-workflow')
+  const freshDetail = component(app.page(), 'PackageDetail')!
+  const workflowSwitch = switchOf(freshDetail)
+  expect(workflowSwitch.props['aria-checked']).toBe(true)
+  workflowSwitch.props.onClick()
   expect(app.setEnabled).toHaveBeenCalledWith('omnimux-workflow', false)
 
   // Detail page for shipped business bundle renders switch but NO uninstall button (both fresh install and Dev sync installed=true).
-  const hasUninstallButton = (detailNode: Node) => {
-    const detailBody = render(detailNode)
-    const top = component(detailBody, 'DetailTop')!
-    return nodes(top.props.actions).some(node => node.props?.children === 'uninstall')
-  }
-
-  openPackageCard(botsCard)
-  expect(hasUninstallButton(component(app.page(), 'PackageDetail')!)).toBe(false)
-  component(render(component(app.page(), 'PackageDetail')!), 'DetailTop')!.props.onBack()
-
-  openPackageCard(workflowCard)
-  const freshDetail = component(app.page(), 'PackageDetail')!
+  const hasUninstallButton = (detailNode: Node) => component(detailHero(detailNode).props.actions, 'PackageMoreMenu') !== undefined
+  expect(hasUninstallButton(botsDetail)).toBe(false)
   expect(freshDetail.props.pkg.name).toBe('omnimux-workflow')
   expect(hasUninstallButton(freshDetail)).toBe(false)
 
@@ -755,15 +740,12 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   expect(hasUninstallButton(devDetail)).toBe(false)
 
   // Return to list: omnimux core stays hidden despite installed=true; enabled headless beta plugin now shows.
-  component(render(devDetail), 'DetailTop')!.props.onBack()
+  app.actions.setView({ kind: 'list' })
   const devList = app.page()
   expect(packageNames(devList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-bots', 'omnimux-analytics', 'community-demo-plugin'])
 
   // Third-party profile-installed plugin retains its uninstall button.
-  const communityCard = nodes(devList).find(
-    node => typeof node.type === 'function' && node.type.name === 'PackageCard' && node.props.pkg.name === 'community-demo-plugin',
-  )!
-  openPackageCard(communityCard)
+  openEntry(devList, 'package:community-demo-plugin')
   const communityDetail = component(app.page(), 'PackageDetail')!
   expect(hasUninstallButton(communityDetail)).toBe(true)
 })

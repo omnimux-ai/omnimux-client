@@ -9,6 +9,7 @@ import {
   within,
 } from './folders.js'
 import { BotError } from './state.js'
+import { workspaceDirectoryOf } from './sessions.js'
 
 export const ESCALATION = 'escalate sandbox to danger-full-access:'
 const PATH_ARGS = Object.freeze({ write: 'file_path', edit: 'file_path' })
@@ -269,7 +270,6 @@ export function installExtraFolders(ctx, { getState, ownerOf, getTeamDir, getDat
     if (roots.length === 0) return false
 
     const fsSvc = serviceOf(ctx, 'fs')
-    const workspaceRegistry = serviceOf(ctx, 'workspaceRegistry')
     const state = getState?.()
     const dataRoots = getDataRoots?.()
     for (const target of call.targets) {
@@ -297,7 +297,7 @@ export function installExtraFolders(ctx, { getState, ownerOf, getTeamDir, getDat
           bots: state?.bots ?? {},
           privateArchives: state?.privateArchives ?? [],
           excludeBotId: owner.bot.id,
-          resolveWorkspacePath: id => workspaceRegistry?.get?.(id)?.path,
+          resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
         })
       } catch {
         return false

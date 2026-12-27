@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import fc from 'fast-check'
 import { createBotLlmBridge } from '../../../omnimux/src/host/bot-llm-bridge.js'
 import { createBotRuntime } from './index.js'
@@ -103,23 +104,19 @@ function createFakeMemoryRuntime(t, extra = {}) {
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      return {
-        get: id => (id === 'ws-1' ? ws1 : undefined),
-        async archiveSession() {},
-      }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }, {
+      async archiveSession() {},
+    }),
     sessionQuery: {
       observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) },
     },
     sessionController: {
       create: async ({ sessionId, cwd }) => { makeAgent(sessionId, cwd); return { sessionId } },
       resolveAgent: async id => ({ agent: makeAgent(id) }),
-      page: async ({ sessionId, address }) => {
-        const sid = sessionId ?? address?.sessionId
+      events: async ({ address: { sessionId: sid } }, signal) => {
+        assert.ok(signal instanceof AbortSignal)
         const list = extra.pagedEvents?.get(sid) ?? []
-        return { events: list, records: list.map(ev => ({ event: ev })), hasMore: false }
+        return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
       rename: async () => {},
       selectModel: async () => ({}),
@@ -614,20 +611,17 @@ function createRealBridgeHarness(t, { streamResponder, resolveInfo } = {}) {
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      return { get: id => (id === 'ws-1' ? ws1 : undefined), async archiveSession() {} }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }, { async archiveSession() {} }),
     sessionQuery: {
       observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) },
     },
     sessionController: {
       create: async ({ sessionId, cwd }) => { makeAgent(sessionId, cwd); return { sessionId } },
       resolveAgent: async id => ({ agent: makeAgent(id) }),
-      page: async ({ sessionId, address }) => {
-        const sid = sessionId ?? address?.sessionId
+      events: async ({ address: { sessionId: sid } }, signal) => {
+        assert.ok(signal instanceof AbortSignal)
         const list = pagedEvents.get(sid) ?? []
-        return { events: list, records: list.map(ev => ({ event: ev })), hasMore: false }
+        return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
       rename: async () => {},
       selectModel: async () => ({}),

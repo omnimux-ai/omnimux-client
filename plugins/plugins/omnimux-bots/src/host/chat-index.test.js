@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { createChatIndexService } from './chat-index.js'
+import { readSessionHistoryPage } from './delivery.js'
 import { createBotRuntime } from './index.js'
 
 test('M4 chat-index FTS5 trigram, CJK bigram, tool call_id pagination, hidden/throughSeq bounds, and replacement stub skip', async t => {
@@ -54,7 +56,8 @@ test('M4 chat-index FTS5 trigram, CJK bigram, tool call_id pagination, hidden/th
 
   const ctx = {
     sessionController: {
-      async page({ sessionId }) {
+      async events({ address: { sessionId } }, signal) {
+        signal.throwIfAborted()
         const list = sessions.get(sessionId) ?? []
         return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
@@ -103,6 +106,24 @@ test('M4 chat-index FTS5 trigram, CJK bigram, tool call_id pagination, hidden/th
   assert.ok(around.lines.some(l => l.includes('中文分词检索')))
 })
 
+test('M4 native history adds a required read signal and preserves caller cancellation', async () => {
+  const event = { seq: 1, type: 'user/message' }
+  const controller = {
+    async events(_request, signal) {
+      signal.throwIfAborted()
+      return { records: [{ event }], hasMore: false }
+    },
+  }
+
+  await assert.rejects(controller.events({ address: { kind: 'session', sessionId: 's-cur' } }), TypeError)
+  const page = await readSessionHistoryPage(controller, 's-cur', { maxMessages: 1 })
+  assert.deepEqual(page, { events: [event], hasMore: false })
+
+  const cancellation = new Error('History read cancelled')
+  const signal = AbortSignal.abort(cancellation)
+  await assert.rejects(readSessionHistoryPage(controller, 's-cur', { signal, maxMessages: 1 }), cancellation)
+})
+
 test('M4 read_own_chat falls back cleanly when SQLite is unavailable and reads externalized segment-notes', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-roc-fallback-'))
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
@@ -144,10 +165,7 @@ test('M4 read_own_chat falls back cleanly when SQLite is unavailable and reads e
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      return { get: id => (id === 'ws-1' ? ws1 : undefined) }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }),
     sessionQuery: { observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) } },
     sessionController: {
       create: async ({ sessionId }) => { makeAgent(sessionId); return { sessionId } },
@@ -155,7 +173,8 @@ test('M4 read_own_chat falls back cleanly when SQLite is unavailable and reads e
       rename: async () => {},
       cancel: async () => {},
       prompt: async () => ({ accepted: true }),
-      async page({ sessionId }) {
+      async events({ address: { sessionId } }, signal) {
+        signal.throwIfAborted()
         const evs = sessionsMap.get(sessionId)?.events ?? []
         return { records: evs.map(event => ({ event })), hasMore: false }
       },
@@ -228,10 +247,7 @@ test('M4 chat-index enforces hiddenSessions, open turn/start exclusion, SQLite-u
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      return { get: id => (id === 'ws-1' ? ws1 : undefined) }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }),
     sessionQuery: { observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) } },
     sessionController: {
       create: async ({ sessionId }) => { makeAgent(sessionId); return { sessionId } },
@@ -239,10 +255,10 @@ test('M4 chat-index enforces hiddenSessions, open turn/start exclusion, SQLite-u
       rename: async () => {},
       cancel: async () => {},
       prompt: async () => ({ accepted: true, deferred: true }),
-      async page({ sessionId, address }) {
-        const sid = sessionId ?? address?.sessionId
+      async events({ address: { sessionId: sid } }, signal) {
+        signal.throwIfAborted()
         const evs = sessionsMap.get(sid)?.events ?? []
-        return { events: evs, records: evs.map(event => ({ event })), hasMore: false }
+        return { records: evs.map(event => ({ event })), hasMore: false }
       },
     },
   }
@@ -327,9 +343,10 @@ test('M4 chat-index enforces hiddenSessions, open turn/start exclusion, SQLite-u
   ])
   const ci2 = createChatIndexService({
     sessionController: {
-      async page({ sessionId }) {
+      async events({ address: { sessionId } }, signal) {
+        signal.throwIfAborted()
         const evs = hiddenSessionsMap.get(sessionId) ?? []
-        return { events: evs, records: evs.map(event => ({ event })), hasMore: false }
+        return { records: evs.map(event => ({ event })), hasMore: false }
       },
     },
   }, {
@@ -373,9 +390,10 @@ test('M4 chat-index SQLite mode excludes open turn/start until turn/end across r
 
   const chatIndex = createChatIndexService({
     sessionController: {
-      async page({ sessionId }) {
+      async events({ address: { sessionId } }, signal) {
+        signal.throwIfAborted()
         const list = sessionId === 's-cur' ? sCurEvents : []
-        return { events: list, records: list.map(ev => ({ event: ev })), hasMore: false }
+        return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
     },
   }, {
@@ -475,10 +493,7 @@ test('M4 omnimux_bot_read_own_chat hides first-turn-only open turn with SQLite e
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      return { get: id => (id === 'ws-1' ? ws1 : undefined) }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }),
     sessionQuery: { observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) } },
     sessionController: {
       create: async ({ sessionId }) => { makeAgent(sessionId); return { sessionId } },
@@ -486,9 +501,10 @@ test('M4 omnimux_bot_read_own_chat hides first-turn-only open turn with SQLite e
       rename: async () => {},
       cancel: async () => {},
       prompt: async () => ({ accepted: true }),
-      async page({ sessionId }) {
+      async events({ address: { sessionId } }, signal) {
+        signal.throwIfAborted()
         const evs = sessionsMap.get(sessionId)?.events ?? []
-        return { events: evs, records: evs.map(event => ({ event })), hasMore: false }
+        return { records: evs.map(event => ({ event })), hasMore: false }
       },
     },
   }
@@ -602,13 +618,13 @@ test('M4 chat-index SQLite combined hiddenSessions + openTurn, task s-cur isolat
 
   const chatIndex = createChatIndexService({
     sessionController: {
-      // Simulate real DSH backwards pagination: filter seq < beforeSeq, return last `limit` ascending
-      async page({ sessionId, beforeSeq, limit = 200 }) {
+      // Simulate real DSH backwards pagination: filter seq < beforeSeq, return last `maxMessages` ascending
+      async events({ address: { sessionId }, beforeSeq, maxMessages }, signal) {
+        signal.throwIfAborted()
         const all = sessions.get(sessionId) ?? []
         const filtered = beforeSeq !== undefined ? all.filter(ev => ev.seq < beforeSeq) : all
-        const slice = filtered.slice(-limit)
+        const slice = filtered.slice(-maxMessages)
         return {
-          events: slice,
           records: slice.map(ev => ({ event: ev })),
           hasMore: filtered.length > slice.length,
         }
@@ -682,9 +698,10 @@ test('SM2: chat-index ownerOfSession defense-in-depth excludes foreign private B
 
   const chatIndex = createChatIndexService({
     sessionController: {
-      async page({ sessionId }) {
+      async events({ address: { sessionId } }, signal) {
+        signal.throwIfAborted()
         const list = sessions.get(sessionId) ?? []
-        return { events: list, records: list.map(ev => ({ event: ev })), hasMore: false }
+        return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
     },
   }, {

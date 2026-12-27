@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { Context } from '@deepseek-ai/cordis'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
@@ -183,8 +184,7 @@ function makeRuntimeHarness(t, opts = {}) {
     },
   }
 
-  const wsTeam = { id: 'ws-team', path: teamDir, status: async () => 'ok' }
-  const extraWorkspaces = opts.extraWorkspaces ?? new Map()
+  const extraWorkspaceDirectories = opts.extraWorkspaceDirectories ?? {}
   const ctx = {
     get(name) {
       if (name === 'dshHome') return dshHome
@@ -230,10 +230,7 @@ function makeRuntimeHarness(t, opts = {}) {
         }
       },
     },
-    workspaceRegistry: {
-      get: id => (id === 'ws-team' ? wsTeam : extraWorkspaces.get(id)),
-      async archiveSession() {},
-    },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir, ...extraWorkspaceDirectories }, { async archiveSession() {} }),
     sessions: {
       get: id => liveSessions.get(id),
       async flush(session) {
@@ -247,6 +244,14 @@ function makeRuntimeHarness(t, opts = {}) {
       },
     },
     sessionQuery: {
+      async filterSessions(filters) {
+        assert.equal(filters.length, 1)
+        assert.equal(filters[0].kind, 'id')
+        return filters[0].values.flatMap(id => {
+          const session = liveSessions.get(id) ?? persistedSessions.get(id)
+          return session ? [{ header: structuredClone(session.header) }] : []
+        })
+      },
       async observeSession(id) {
         const s = liveSessions.get(id) ?? persistedSessions.get(id)
         if (!s) throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
@@ -266,7 +271,7 @@ function makeRuntimeHarness(t, opts = {}) {
       async prompt() { return { accepted: true } },
     },
     systemPrompt: { section: () => () => {} },
-    clientModules: { graph: () => ({ release: { version: '0.3.0-rc.5', commit: '42235f1263a2e7bd2e07617d27f498dcbb77a261' } }) },
+    clientModules: { graph: () => ({ release: { version: '0.4.0-alpha.2', commit: '22f5e5ba5fe4990824a6d5101e75d752763d9ac0' } }) },
   }
 
   return {
@@ -295,6 +300,47 @@ function makeRuntimeHarness(t, opts = {}) {
     },
   }
 }
+
+test('a private Bot cannot take the directory of a current Bot session after its workspace moves', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+  const team = await runtime.run({
+    action: 'createBot', requestId: 'old-root-team', name: 'Team', workspaceId: 'ws-team',
+  })
+  const replacement = join(h.root, 'replacement')
+  const oldChild = join(h.teamDir, 'child')
+  const independent = join(h.root, 'independent')
+  const unverifiedDir = join(h.root, 'unverified')
+  for (const dir of [replacement, oldChild, independent, unverifiedDir]) mkdirSync(dir)
+  h.ctx.workspaceRegistry.environments.setMainDirectory('env-ws-team', replacement)
+
+  const establishPrivate = (requestId, workDir, extraDirs) => runtime.run({
+    action: 'createBot', requestId, name: requestId, private: true, workDir, extraDirs,
+  })
+  await assert.rejects(() => establishPrivate('old-root-hot', oldChild), { code: 'conflict' })
+
+  h.liveSessions.delete(team.sessionId)
+  h.agents.delete(team.sessionId)
+  const readHeaders = h.ctx.sessionQuery.filterSessions
+  h.ctx.sessionQuery.filterSessions = filters => {
+    assert.deepEqual(filters, [{ kind: 'id', values: [team.sessionId] }])
+    return readHeaders(filters)
+  }
+  await assert.rejects(() => establishPrivate('old-root-cold', h.teamDir), { code: 'conflict' })
+  await assert.rejects(() => establishPrivate('old-root-extra', independent, [oldChild]), { code: 'forbidden' })
+  const vault = await establishPrivate('old-root-disjoint', independent)
+  await assert.rejects(() => runtime.run({
+    action: 'updateBot', requestId: 'old-root-update', botId: vault.botId, workDir: oldChild,
+  }), { code: 'conflict' })
+
+  for (const header of [undefined, { id: 'different-session', cwd: h.teamDir }, { id: team.sessionId, cwd: 'relative' }]) {
+    h.ctx.sessionQuery.filterSessions = async () => header ? [{ header }] : []
+    await assert.rejects(() => establishPrivate('old-root-unverified', unverifiedDir), { code: 'unavailable' })
+  }
+  await runtime.run({ action: 'updateBot', requestId: 'old-root-rename', botId: vault.botId, name: 'Renamed Vault' })
+  assert.equal(runtime.snapshot().bots.find(bot => bot.id === vault.botId)?.workDir, await realBeyond(independent))
+})
 
 test('privacy mounts earliest tools/execute & tools/pre-execute with { prepend: true } before extraFolders and disposes on close', async t => {
   const h = makeRuntimeHarness(t)
@@ -638,7 +684,7 @@ test('callerOf walks parentSession chain with cycle protection for subagent attr
   assert.equal(await runtime.privacy.callerOf({ agent: cycA }), undefined)
 })
 
-test('DSH 0.3.0-rc.5 non-never approval policy guard rejects never presets and forces ask on real ApprovalService', async t => {
+test('DSH 0.4.0-alpha.2 non-never approval policy guard rejects never presets and forces ask on real ApprovalService', async t => {
   const rootDir = makeTempDir('omx-dsh-real-')
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
 
@@ -675,7 +721,7 @@ test('DSH 0.3.0-rc.5 non-never approval policy guard rejects never presets and f
     return { session, agent }
   }
 
-  // Confirm DSH 0.3.0-rc.5 rejects 'always' with TypeError
+  // Confirm DSH 0.4.0-alpha.2 rejects 'always' with TypeError
   const { session: probeSess, agent: probeAgent } = await makeSession('probe-always')
   assert.throws(() => dshRoot.approval.setPolicy(probeAgent, 'always'), TypeError)
 
@@ -897,10 +943,7 @@ test('privateArchives retains workDir files and sessionIds on delete until expli
 test('BUG1A & BUG1B: v1 createBot enforces directory overlap and empty-team ws-team cannot be seized by private Bot', async t => {
   const privDir = makeTempDir('omx-priv-ws-')
   t.after(() => rmSync(privDir, { recursive: true, force: true }))
-  const extraWorkspaces = new Map([
-    ['ws-priv', { id: 'ws-priv', path: privDir, status: async () => 'ok' }],
-  ])
-  const h = makeRuntimeHarness(t, { extraWorkspaces })
+  const h = makeRuntimeHarness(t, { extraWorkspaceDirectories: { 'ws-priv': privDir } })
   const runtime = await createBotRuntime(h.ctx)
   t.after(() => runtime.close())
 
@@ -1090,13 +1133,7 @@ test('BUG2: runtime.run createTask & nextPart and bot-tasks startTask force ask 
         }
       },
     },
-    workspaceRegistry: (() => {
-      const wsTeam = { id: 'ws-team', path: teamDir, status: async () => 'ok' }
-      return {
-        get: id => (id === 'ws-team' ? wsTeam : undefined),
-        async archiveSession() {},
-      }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }, { async archiveSession() {} }),
     sessions: {
       get: id => liveSessions.get(id),
       async flush(session) {
@@ -1132,7 +1169,7 @@ test('BUG2: runtime.run createTask & nextPart and bot-tasks startTask force ask 
       async prompt() { return { accepted: true } },
     },
     systemPrompt: { section: () => () => {} },
-    clientModules: { graph: () => ({ release: { version: '0.3.0-rc.5', commit: '42235f1263a2e7bd2e07617d27f498dcbb77a261' } }) },
+    clientModules: { graph: () => ({ release: { version: '0.4.0-alpha.2', commit: '22f5e5ba5fe4990824a6d5101e75d752763d9ac0' } }) },
   }
 
   const runtime = await createBotRuntime(hostCtx)
@@ -1296,7 +1333,7 @@ test('SM2: crossBoundaryGuard blocks FILE_TOOLS, SEARCH_TOOLS, SHELL_TOOLS, PTC,
     arguments: args,
   }, body)
 
-  // 1. FILE_TOOLS & DSH 0.3.0-rc.5 office_* / lsp / str_replace_editor / apply_patch / present
+  // 1. FILE_TOOLS & DSH 0.4.0-alpha.2 office_* / lsp / str_replace_editor / apply_patch / present
   for (const [name, args] of [
     ['read', { file_path: join(privDir, 'secret.txt') }],
     ['read', { file_path: join(linkToPriv, 'secret.txt') }],
@@ -1760,11 +1797,7 @@ test('SM2: HTTP /private-archives routes, releasePrivateArchive action, and SM1 
   assert.ok(priv3.botId)
   const listedCtx = {
     ...h.ctx,
-    workspaceRegistry: {
-      list: () => [{ id: 'ws-team-alt', path: h.teamDir }, { id: 'ws-priv-last', path: priv3Dir }],
-      get: () => undefined,
-      async archiveSession() {},
-    },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team-alt': h.teamDir, 'ws-priv-last': priv3Dir }, { async archiveSession() {} }),
   }
   const rt2 = await createBotRuntime(listedCtx)
   t.after(() => rt2.close())
@@ -1985,13 +2018,7 @@ test('SM2 remediation: real DSH native tool registry and ApprovalService allow b
         }
       },
     },
-    workspaceRegistry: (() => {
-      const wsTeam = { id: 'ws-team', path: teamDir, status: async () => 'ok' }
-      return {
-        get: id => (id === 'ws-team' ? wsTeam : undefined),
-        async archiveSession() {},
-      }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }, { async archiveSession() {} }),
     sessions: {
       get: id => liveSessions.get(id),
       async flush(session) {
@@ -2027,7 +2054,7 @@ test('SM2 remediation: real DSH native tool registry and ApprovalService allow b
       async prompt() { return { accepted: true } },
     },
     systemPrompt: dshRoot.systemPrompt,
-    clientModules: { graph: () => ({ release: { version: '0.3.0-rc.5', commit: '42235f1263a2e7bd2e07617d27f498dcbb77a261' } }) },
+    clientModules: { graph: () => ({ release: { version: '0.4.0-alpha.2', commit: '22f5e5ba5fe4990824a6d5101e75d752763d9ac0' } }) },
   }
 
   // Register stub bash / terminal_open / terminal_send / terminal_close tools on real ToolsService

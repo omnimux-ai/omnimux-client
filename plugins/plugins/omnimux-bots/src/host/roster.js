@@ -12,6 +12,7 @@ import { nameProblem } from '../vendor/mentions.js'
 import { foregroundAddress, isActiveTask, ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir, realBeyond, unquote } from './folders.js'
 import { BotError, findBot } from './state.js'
+import { workspaceDirectoryOf } from './sessions.js'
 
 const normalizeName = value => String(value ?? '').trim().toLowerCase()
 
@@ -56,7 +57,7 @@ export function createRosterService(ctx, {
 } = {}) {
   const heldNames = new Set()
   const botUpdateHooks = new Set()
-  const resolveWorkspacePath = id => ctx.workspaceRegistry?.get?.(id)?.path
+  const resolveWorkspacePath = id => workspaceDirectoryOf(ctx, id)
 
   function onBotUpdate(fn) {
     if (typeof fn !== 'function') return () => {}
@@ -290,10 +291,12 @@ export function createRosterService(ctx, {
       const sessionCwd = finalWorkDir ?? (!isPrivate && input.workspaceId === undefined ? getTeamDir?.() : undefined)
       // Validate before provisioning so a malformed code can never leave an orphan session behind.
       const avatar = input.avatar ? cleanAvatarInput(input.avatar) : { shape: encodeAvatarShape(avatarFromSeed(botId)) }
-      await provisionSession(ctx, {
+      const checkWorkspaceBinding = await provisionSession(ctx, {
+        getState,
         sessionId,
         ...(isPrivate && cleanedWorkDir ? {} : { workspaceId: input.workspaceId }),
         cwd: sessionCwd,
+        expectedWorkspaceDirectory: sessionCwd === undefined ? workspaceDir : undefined,
         title: cleanName,
         agentPreset: effectivePresetId,
       })
@@ -383,6 +386,14 @@ export function createRosterService(ctx, {
         mainBotIds: nextMainIds,
         operations: nextOperations,
         sessionModelSelections: { ...(state.sessionModelSelections ?? {}), ...pendingSelections },
+      }
+      const rejection = checkWorkspaceBinding()
+      if (rejection) {
+        const selection = pendingSelections[sessionId]
+        if (selection && state.sessionModelSelections?.[sessionId] === selection) {
+          delete state.sessionModelSelections[sessionId]
+        }
+        await rejection
       }
       await commitState(nextState, { sessionId })
 
@@ -556,6 +567,8 @@ export function createRosterService(ctx, {
         rotatedSessionId = mintId('session-bot')
         rotatedForEngine = switchingEngine
         await provisionSession(ctx, {
+          getState,
+          privateBotId: target.private === true ? target.id : undefined,
           sessionId: rotatedSessionId,
           cwd: resolvedWorkDir,
           title: nextName,
@@ -565,6 +578,8 @@ export function createRosterService(ctx, {
         rotatedSessionId = mintId('session-bot')
         rotatedForEngine = true
         await provisionSession(ctx, {
+          getState,
+          privateBotId: target.private === true ? target.id : undefined,
           sessionId: rotatedSessionId,
           ...(nextPrivate ? {} : { workspaceId: target.workspaceId }),
           cwd: resolvedWorkDir ?? wsDir ?? getTeamDir?.(),

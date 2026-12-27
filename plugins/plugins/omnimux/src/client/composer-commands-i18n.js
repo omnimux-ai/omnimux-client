@@ -1292,7 +1292,7 @@ export function normalizeCommandContribution(contribution) {
  * @returns {boolean} whether at least one entry needed and received repair
  */
 export function repairRegisteredCommandContributions(commandUi) {
-  const registry = commandUi?.live?.contributions
+  const registry = commandUi?.contributions ?? commandUi?.live?.contributions
   if (!registry || typeof registry.entries !== 'function' || typeof registry.set !== 'function') return false
   let repaired = false
   for (const [name, contribution] of [...registry.entries()]) {

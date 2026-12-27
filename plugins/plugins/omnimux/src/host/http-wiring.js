@@ -136,7 +136,11 @@ export function mountHostInjectedRoutes(ctx, deps) {
   ctx.inject(['webServer', 'omnimuxBots'], (botCtx) => {
     botCtx.effect(() => registerBotRoutes(botCtx.webServer, botCtx.omnimuxBots, () => {
       console.warn('[omnimux] Bot request failed at the Host')
-    }, () => ctx.get?.('sessionQuery')), 'omnimux: Bot HTTP')
+    }, () => ({
+      sessionQuery: ctx.get?.('sessionQuery'),
+      sessionSearch: ctx.get?.('sessionSearch'),
+      workspaceRegistry: ctx.get?.('workspaceRegistry'),
+    })), 'omnimux: Bot HTTP')
     botCtx.effect(() => botCtx.omnimuxBots.subscribe((event) => {
       hubEvents.emit(mapBotEventToHubEvent(event))
     }), 'omnimux: Bot invalidation')

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import * as partsHelpers from './parts-helpers.js'
 import { createPartsSwitch } from './parts-switch.js'
 import { createRosterService } from './roster.js'
@@ -28,7 +29,7 @@ function makeRosterFixture(t) {
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => ({ id }) },
     workspaceRegistry: {
-      get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined),
+      ...workspaceRegistryFixture({ 'ws-team': teamDir }),
       archiveSession: async (id) => { calls.push(['archiveSession', id]) },
     },
     sessionController: {
@@ -52,6 +53,7 @@ function makeRosterFixture(t) {
         cancel(opts) { calls.push(['agentCancel', req.sessionId, opts]) },
         whenIdle: async () => {},
       })
+      return () => undefined
     },
     deliverMessage: async (msg) => { delivered.push(msg) },
     mintId: prefix => `${prefix}-${++seq}`,

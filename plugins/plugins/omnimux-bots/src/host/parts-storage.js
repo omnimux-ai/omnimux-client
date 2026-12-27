@@ -157,7 +157,7 @@ function partsOfThread(botId, sessionId) {
   return partsOf(bot.id, undefined, thread.segments, rt.chatOf?.(bot.id))
 }
 
-async function* partLines(sessionId, signal, { group = false, pages, read, throughSeq } = {}) {
+async function* partLines(sessionId, signal, { group = false, pages, read, throughSeq, onSource } = {}) {
   const scanState = read ?? {}
   const maxSeq = Number.isInteger(throughSeq) ? throughSeq : undefined
   if (maxSeq !== undefined && maxSeq < 0) {
@@ -169,6 +169,8 @@ async function* partLines(sessionId, signal, { group = false, pages, read, throu
   let botBuf = []
   for await (const ev of rt.eventsBackwards(sessionId, signal, pages, scanState)) {
     if (maxSeq !== undefined && Number.isInteger(ev?.seq) && ev.seq > maxSeq) continue
+    // The next older input owns the buffered answers. Inspect it before any answer can leave the scan.
+    if (ev.type === 'user/message' && ev.data?.source?.kind !== 'runtime-context') onSource?.(ev.data?.source)
     const entry = historyEntry(ev, group)
     if (!entry) continue
     if (entry.answer) {
@@ -198,6 +200,7 @@ async function* partLines(sessionId, signal, { group = false, pages, read, throu
     }
   }
   if (botBuf.length > 0) yield* botBuf
+  if (answerBuf.length > 0) onSource?.(undefined)
   for (const ans of answerBuf) {
     if (ans.text !== `You: ${HANDOFF_ACK}`) yield ans
   }

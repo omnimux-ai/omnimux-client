@@ -2,17 +2,19 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { Locator, Page } from 'playwright'
+import { ensureWorkspaceComposer } from './choose-workspace.ts'
 import { fileURLToPath } from 'node:url'
 import {
   callBotsPost,
   completeByokOpenAiOnboarding,
   enableBundleInProfileManifest,
-  enableSessionContentSearchInProfilePatch,
+  configureFixtureWorkspaceDirectory,
   ensureBotInspectorOpen,
   ensureLeftSidebarVisible,
   fetchBotsSnapshot,
   inspectOverlayAndLayout,
   navigateHome,
+  selectBotsPluginDetail,
   selectDropdownOption,
   sendComposerPrompt,
   waitForResponseText,
@@ -184,13 +186,8 @@ async function navigateToPluginsDetailForBots(page: Page): Promise<Locator> {
     await installedTab.click()
   }
 
-  const botsRow = panel.locator('[data-plugin-package="omnimux-bots"]')
-  await botsRow.waitFor({ state: 'visible', timeout: 15_000 })
-  const openDetailBtn = botsRow.locator('button:not([role="switch"])').first()
-  await openDetailBtn.waitFor({ state: 'visible', timeout: 10_000 })
-  await openDetailBtn.click()
-
-  const slotSection = panel.locator('.omx-local-agents-panel')
+  const detail = await selectBotsPluginDetail(page)
+  const slotSection = detail.locator('.omx-local-agents-panel')
   await slotSection.waitFor({ state: 'visible', timeout: 15_000 })
   return panel
 }
@@ -257,12 +254,13 @@ export async function setupBotsM6TeamForGolden(
     clearGatewayLogs: true,
     beforeRelaunch: sandbox => {
       enableBundleInProfileManifest(sandbox, 'omnimux-bots')
-      enableSessionContentSearchInProfilePatch(sandbox)
+      configureFixtureWorkspaceDirectory(sandbox)
     },
   })
   await session.dismissPreviewNoticeIfPresent()
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
+  await ensureWorkspaceComposer(session.page)
   await session.page.locator('[data-composer-card] [contenteditable="true"]').first().waitFor({ state: 'visible', timeout: 25_000 })
 
   const onboardCard = session.page.locator('.omx-bot-onboard-card')

@@ -4,11 +4,11 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import ComputerUseRegistry from '@deepseek-ai/dsh-computer-use'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
-import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import LlmRuntime, { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -81,30 +81,16 @@ async function createAgentInTest(
   ctx: Context,
   id: string,
   options?: { parentSession?: SessionId },
-): Promise<{ agent: Agent; scope: Scope; steer: ReturnType<typeof vi.fn> }> {
-  const session = await createLiveSession(ctx, { id: SessionId(id),
+): Promise<{ agent: Agent; steer: ReturnType<typeof vi.fn> }> {
+  const steer = vi.fn<Agent['steer']>()
+  const { agent } = await ctx.agents.create({
+    sessionId: SessionId(id),
     ...(options?.parentSession ? { meta: { parentSession: options.parentSession } } : {}),
-  })
-  const steer = vi.fn()
-  let scope!: Scope
-  const agent = {
-    id: session.id,
-    session,
-    steer,
-    get ctx() {
-      return scope.ctx
+    setup(_scope, created) {
+      vi.spyOn(created, 'steer').mockImplementation(steer)
     },
-  } as unknown as Agent
-  await ctx.plugin(
-    Object.assign(
-      (inner: Context) => {
-        scope = createScope(inner, agent)
-      },
-      { inject: ['tools', 'systemPrompt', 'commands', 'sessions', 'agents'] },
-    ),
-  )
-  await ctx.agents.register(agent)
-  return { agent, scope, steer }
+  })
+  return { agent, steer }
 }
 
 describe('installComputerUseCommand', () => {
@@ -138,6 +124,8 @@ describe('installComputerUseCommand', () => {
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await installToolExecution(ctx)
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(AgentLoop)
     await ctx.plugin(CommandRuntime)
     await ctx.plugin(ComputerUseRegistry)
 
@@ -278,30 +266,11 @@ describe('installComputerUseCommand', () => {
 
     // Simulate a fresh session seeded with the prior session's events
     const seedEvents = agentA.session.snapshotEvents()
-    const resumedSession = await createLiveSession(ctx, {
-      id: SessionId('session-resumed-copy'),
+    const seededData = await ctx.sessionData.create(SessionId('session-resumed-copy'), {}, {
       seed: seedEvents,
     })
-    expect(foldSessionComputerUseEnabled(resumedSession)).toBe(true)
-
-    let resumedScope!: Scope
-    const resumedAgent = {
-      id: resumedSession.id,
-      session: resumedSession,
-      steer: vi.fn(),
-      get ctx() {
-        return resumedScope.ctx
-      },
-    } as unknown as Agent
-    await ctx.plugin(
-      Object.assign(
-        (inner: Context) => {
-          resumedScope = createScope(inner, resumedAgent)
-        },
-        { inject: ['tools', 'systemPrompt', 'commands', 'sessions', 'agents'] },
-      ),
-    )
-    await ctx.agents.register(resumedAgent)
+    const { agent: resumedAgent } = await ctx.agents.createFromData(seededData)
+    expect(foldSessionComputerUseEnabled(resumedAgent.session)).toBe(true)
 
     const assemblyResumed = await ctx.systemPrompt.assemble(assembleContextFor(resumedAgent))
     expect(assemblyResumed.tools.map(tool => tool.name)).toContain(

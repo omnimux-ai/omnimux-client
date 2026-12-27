@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { createBotRuntime } from './index.js'
 
 function createCloseGuardFixture(t) {
@@ -10,7 +11,6 @@ function createCloseGuardFixture(t) {
   t.after(() => rmSync(dshHome, { recursive: true, force: true }))
   const projectDir = join(dshHome, 'project')
   mkdirSync(projectDir, { recursive: true })
-  const workspace = { path: projectDir, status: async () => 'ok' }
 
   const state = {
     saved: undefined,
@@ -104,7 +104,7 @@ function createCloseGuardFixture(t) {
         }
       },
     },
-    workspaceRegistry: { get: id => (id === 'ws-1' ? workspace : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': projectDir }),
     sessions: {
       get: id => state.live.get(id),
       async flush(session) {

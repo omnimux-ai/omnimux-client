@@ -7,13 +7,14 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import ComputerUseRegistry from '@deepseek-ai/dsh-computer-use'
 import type * as OfficialCua from '@deepseek-ai/dsh-cua'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { createScope, scopeOf, type Scope, type ScopeKey } from '@deepseek-ai/dsh-scope'
-import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import LlmRuntime, { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { scopeOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -81,28 +82,14 @@ async function createAgentInTest(
   id: string,
   options?: { preset?: string },
 ): Promise<{ agent: Agent; steer: ReturnType<typeof vi.fn> }> {
-  const session = await createLiveSession(ctx, { id: SessionId(id) })
-  const steer = vi.fn()
-  let scope!: Scope
-  const agent = {
-    id: session.id,
-    session,
-    steer,
-    get ctx() {
-      return scope.ctx
+  const steer = vi.fn<Agent['steer']>()
+  const { agent } = await ctx.agents.create({
+    sessionId: SessionId(id),
+    setup(_scope, created) {
+      if (options?.preset !== undefined) presets.set(created, options.preset)
+      vi.spyOn(created, 'steer').mockImplementation(steer)
     },
-  } as unknown as Agent
-  if (options?.preset !== undefined) presets.set(agent, options.preset)
-  // Like the shipped agent loop, the Agent scope declares no `commands` injection.
-  await ctx.plugin(
-    Object.assign(
-      (inner: Context) => {
-        scope = createScope(inner, agent)
-      },
-      { inject: ['tools', 'systemPrompt', 'sessions', 'agents'] },
-    ),
-  )
-  await ctx.agents.register(agent)
+  })
   return { agent, steer }
 }
 
@@ -114,16 +101,19 @@ async function createAgentInTest(
  * @param ctx - test root providing the provider's registry, tool, prompt, Agent and preset services.
  * @returns disposer that unloads the provider.
  */
-async function installOfficialComputerUse(ctx: Context): Promise<() => Promise<void>> {
+async function installOfficialComputerUse(
+  ctx: Context,
+  options: { blockSystemInput?: boolean; getGuidance?: OfficialCua.CuaBackend['getGuidance'] } = {},
+): Promise<() => Promise<void>> {
   const cua = await import(pathToFileURL(createRequire(import.meta.url).resolve('@deepseek-ai/dsh-cua')).href) as typeof OfficialCua
   const fiber = ctx.plugin({
     name: 'official-computer-use',
     inject: ['computerUse', 'tools', 'systemPrompt', 'agents'],
     apply: (inner: Context) => {
-      cua.installCua(inner, cua.CuaConfig({}), {
+      cua.installCua(inner, cua.CuaConfig({ blockSystemInput: options.blockSystemInput }), {
         helperPath: join(tmpdir(), 'dsh-cua-native'),
         createChannel: () => { throw new Error('official Computer Use fixtures start no helper') },
-        getGuidance: () => 'Official Computer Use guidance', capabilities: { platform: 'macos', systemInput: true, methods: [], appLevelAccessibility: true, keyboard: ['app'], browser: false, coordinateSpace: 'screenshot-pixels' },
+        getGuidance: options.getGuidance ?? (() => 'Official Computer Use guidance'), capabilities: { platform: 'macos', systemInput: true, methods: [], appLevelAccessibility: true, keyboard: ['app'], browser: false, coordinateSpace: 'screenshot-pixels' },
         permissionParameters: (_method, permission) => ({ permission }),
       })
     },
@@ -165,6 +155,8 @@ describe('installComputerUseCommand beside the official Computer Use', () => {
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await installToolExecution(ctx)
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(AgentLoop)
     await ctx.plugin(CommandRuntime)
     ctx.tools.register(defineContentToolFixture({
       name: 'ordinary_echo', description: 'Ordinary workspace tool', parameters: {},
@@ -226,6 +218,25 @@ describe('installComputerUseCommand beside the official Computer Use', () => {
     })
     expect(denied.isError).toBe(true)
     expect(native.call).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { blockSystemInput: undefined, available: false },
+    { blockSystemInput: false, available: true },
+  ])('exposes system input only with an explicit opt-in ($available)', async ({ blockSystemInput, available }) => {
+    const getGuidance = vi.fn(() => 'Official Computer Use guidance')
+    const unload = await installOfficialComputerUse(ctx, { blockSystemInput, getGuidance })
+    try {
+      const { agent } = await createAgentInTest(ctx, 'session-system-input', { preset: 'ptc' })
+      await vi.waitFor(() => { expect(ctx.tools.get(OFFICIAL_CUA_TOOL, agent)).toBeDefined() })
+      const parameters = ctx.tools.get(OFFICIAL_CUA_TOOL, agent)?.parameters
+      expect(JSON.stringify(parameters).includes('"useSystemInput"')).toBe(available)
+      expect(getGuidance).toHaveBeenCalledWith('raw', available)
+      expect(getGuidance).toHaveBeenCalledWith('standalone', available)
+      expect(native.call).not.toHaveBeenCalled()
+    } finally {
+      await unload()
+    }
   })
 
   it('follows the official provider arriving, preset switches and the provider leaving', async () => {

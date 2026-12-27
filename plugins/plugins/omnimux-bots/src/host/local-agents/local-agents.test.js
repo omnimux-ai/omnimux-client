@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../../tests/fixtures/workspaces.mjs'
 import { fileURLToPath } from 'node:url'
 import { createLocalAgentAdapter } from './adapter.js'
 import { createContextRuntime } from '../context-runtime.js'
@@ -681,7 +682,7 @@ test('LOCAL_AGENT_SESSION_LOST triggers parts roll-over with retry cap <= 2, and
     assert.equal(res.finish?.reason?.failure?.code, 'LOCAL_AGENT_SESSION_LOST', `Expected SESSION_LOST for ${provider}`)
   }
 
-  // Test parts.js agent/request-error handling with per-bot retry cap <= 2
+  // Test parts.js agent/request-finish handling with per-bot retry cap <= 2
   const handlers = new Map()
   const switchCalls = []
   let forgetCount = 0
@@ -737,12 +738,15 @@ test('LOCAL_AGENT_SESSION_LOST triggers parts roll-over with retry cap <= 2, and
   t.after(() => parts.dispose?.())
 
   // Simulate 3 consecutive LOCAL_AGENT_SESSION_LOST events for the same bot -> first 2 trigger switch, 3rd stops retrying
-  const reqErrHandlers = [...(handlers.get('agent/request-error') ?? [])]
+  const reqErrHandlers = [...(handlers.get('agent/request-finish') ?? [])]
   assert.equal(reqErrHandlers.length, 1)
   const onReqErr = reqErrHandlers[0]
-  await onReqErr({ agent: { id: bot.sessionId, inbox: { nextStep: [], nextTurn: [] } }, failure: { code: 'LOCAL_AGENT_SESSION_LOST' } }, async () => {})
-  await onReqErr({ agent: { id: bot.sessionId, inbox: { nextStep: [], nextTurn: [] } }, failure: { code: 'LOCAL_AGENT_SESSION_LOST' } }, async () => {})
-  await onReqErr({ agent: { id: bot.sessionId, inbox: { nextStep: [], nextTurn: [] } }, failure: { code: 'LOCAL_AGENT_SESSION_LOST' } }, async () => {})
+  const normal = { kind: 'retry' }
+  assert.equal(await onReqErr({ agent: { id: bot.sessionId }, reason: { kind: 'stop' } }, async () => normal), normal)
+  assert.equal(forgetCount, 0)
+  await onReqErr({ agent: { id: bot.sessionId, inbox: { nextStep: [], nextTurn: [] } }, reason: { kind: 'error', failure: { code: 'LOCAL_AGENT_SESSION_LOST' } } }, async () => {})
+  await onReqErr({ agent: { id: bot.sessionId, inbox: { nextStep: [], nextTurn: [] } }, reason: { kind: 'error', failure: { code: 'LOCAL_AGENT_SESSION_LOST' } } }, async () => {})
+  await onReqErr({ agent: { id: bot.sessionId, inbox: { nextStep: [], nextTurn: [] } }, reason: { kind: 'error', failure: { code: 'LOCAL_AGENT_SESSION_LOST' } } }, async () => {})
   assert.equal(forgetCount, 2)
   assert.ok(switchCalls.length <= 2)
 
@@ -771,7 +775,7 @@ test('LOCAL_AGENT_SESSION_LOST triggers parts roll-over with retry cap <= 2, and
   let sSeq = 1
   const rosterCtx = {
     ...fakeCtx,
-    workspaceRegistry: { get: id => (id === 'ws-1' ? { id: 'ws-1', path: workDir } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': workDir }),
   }
   const runtimeConfig = createRuntimeConfig(rosterCtx, {
     getState: () => rosterState,
@@ -1129,9 +1133,9 @@ test('LOCAL_AGENT_SESSION_LOST forwards pending nextStep and nextTurn inbox mess
   const parts = installParts(fakeRt)
   t.after(() => parts.dispose?.())
 
-  const [onReqErr] = [...(handlers.get('agent/request-error') ?? [])]
+  const [onReqErr] = [...(handlers.get('agent/request-finish') ?? [])]
   await onReqErr(
-    { agent: { id: 'sess-lost-orig', inbox: lostInbox }, failure: { code: 'LOCAL_AGENT_SESSION_LOST' } },
+    { agent: { id: 'sess-lost-orig', inbox: lostInbox }, reason: { kind: 'error', failure: { code: 'LOCAL_AGENT_SESSION_LOST' } } },
     async () => {},
   )
 

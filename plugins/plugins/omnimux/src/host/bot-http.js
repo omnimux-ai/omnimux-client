@@ -1,4 +1,4 @@
-import { searchProjectSessions } from './bot-project-search.js'
+import { createProjectSearchContinuations, searchProjectSessions } from './bot-project-search.js'
 import { requestRejection, sendJson } from '../http/server.js'
 
 const BOTS_ROUTE = '/omnimux/bots'
@@ -82,7 +82,8 @@ function parseRequestUrl(req) {
   }
 }
 
-export function registerBotRoutes(webServer, runtime, onError, getSessionQuery) {
+export function registerBotRoutes(webServer, runtime, onError, getProjectSearchServices) {
+  const projectSearchContinuations = createProjectSearchContinuations()
   const createHandler = ({ subroute = false } = {}) => async function handler(req, res, peer) {
     if (!peer) return json(res, 503, { ok: false, code: 'unavailable' })
     if (peer.principal?.kind !== 'owner' || peer.signal?.aborted) {
@@ -118,11 +119,19 @@ export function registerBotRoutes(webServer, runtime, onError, getSessionQuery) 
       try {
         const body = await readBody(req, MAX_BODY_BYTES)
         if (body.status) return json(res, body.status, { ok: false, code: body.code })
-        const result = body.data?.action === 'searchProjects'
-          ? await searchProjectSessions(body.data.query, {
-            getSessionQuery, readOwnedSessionIds: () => runtime.snapshot().ownedSessionIds, signal,
+        if (body.data?.action === 'searchProjects') {
+          const legacy = body.data.request === undefined
+          const request = legacy ? { query: body.data.query, archived: 'include' } : body.data.request
+          const result = await searchProjectSessions(request, {
+            getSearchServices: getProjectSearchServices, readOwnedSessionIds: () => runtime.snapshot().ownedSessionIds, signal,
+            pagination: legacy ? undefined : { cache: projectSearchContinuations, peer },
           })
-          : await runtime.run(body.data, signal)
+          if (!legacy) return json(res, 200, { ok: true, result })
+          if (!result.available) return json(res, 503, { ok: false, code: 'unavailable' })
+          const items = result.items.map(({ sessionId, snippet }) => ({ sessionId, snippet }))
+          return json(res, 200, { ok: true, result: { items, hasMore: result.hasMore } })
+        }
+        const result = await runtime.run(body.data, signal)
         return json(res, 200, { ok: true, result })
       } catch (error) {
         if (signal.aborted && res.destroyed) return
@@ -200,5 +209,6 @@ export function registerBotRoutes(webServer, runtime, onError, getSessionQuery) 
   return () => {
     offExact?.()
     offPrefix?.()
+    projectSearchContinuations.clear()
   }
 }

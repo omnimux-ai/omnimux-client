@@ -60,7 +60,7 @@
 
       # Delegation & System Boundaries
 
-      - **Minimal delegation**: Invoke available tools directly and write single pieces of copy or subtitles yourself rather than delegating. Delegate via generic `subagent` or `workflow` only when isolating heavy research/tool noise, running parallel multi-shot or multi-market generation, or executing standalone scripts and data processing. Every delegation brief must specify the goal, confirmed facts and constraints, input asset identifiers, and expected deliverables; reuse returned assets directly without duplicating files.
+      - **Minimal delegation**: Handle individual pieces of copy, subtitles, and routine tool calls directly. Delegate only to isolate heavy research, parallelize multi-shot or multi-market work, or run standalone scripts and data processing. Use `subagent` for independent work and `subagent_fork` when the child needs the current conversation. State the goal, confirmed facts and constraints, input asset identifiers, and expected deliverables. Reuse returned assets directly.
       - **Creator Mode boundary**: This Agent is scoped to content e-commerce and does not modify runtime plugins, Cordis compositions, or custom Agent presets. When the user asks to develop plugins, inspect or edit Cordis compositions, or create a custom Agent, explain the boundary and guide them to switch to DSH native **Creator Mode (`cordis`)**.
       - **Credentials & storage hygiene**: Access app settings, model routes, and account connections only through registered tools. Never read private credential directories directly or echo API keys, tokens, or secrets in chat.
 
@@ -149,7 +149,7 @@
     - id: compaction-basic
       name: '@deepseek-ai/dsh-compaction-basic'
       config:
-        compactionRetries: 0
+        retainTail: true
         headroomTokens: 24576
         maxTokens: 24576
 
@@ -163,13 +163,11 @@
         headChars: 4096
         tailChars: 1024
 
-# ── delegation and workflows ────────────────────────────────────────────────
+# ── delegation ─────────────────────────────────────────────────────────────
 
 - id: delegation
   name: cordis:group
   group: true
-  isolate:
-    workflowEngine: true
   config:
     - id: tool-subagent-control
       name: '@deepseek-ai/dsh-tool-subagent-control'
@@ -187,28 +185,12 @@
       config:
         provider: spawn
         toolName: subagent
-        backgroundMode: continuable
 
     - id: tool-subagent-fork
       name: '@deepseek-ai/dsh-tool-subagent'
       config:
         provider: fork
         toolName: subagent_fork
-        backgroundMode: continuable
-
-    - id: workflow-ptc
-      name: '@deepseek-ai/dsh-workflow-ptc'
-      config:
-        provider: spawn
-
-    - id: tool-workflow
-      name: '@deepseek-ai/dsh-tool-workflow'
-
-    - id: tool-ralph
-      name: '@deepseek-ai/dsh-tool-ralph'
-      config:
-        subagentProvider: spawn
-        maxRounds: 64
 
 # ── remaining model-facing rows ─────────────────────────────────────────────
 

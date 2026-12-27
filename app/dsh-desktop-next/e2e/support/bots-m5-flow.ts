@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from 'playwright'
+import { ensureWorkspaceComposer } from './choose-workspace.ts'
 import {
   callBotsPost,
   completeByokOpenAiOnboarding,
   configureSecondaryByokModel,
   enableBundleInProfileManifest,
-  enableSessionContentSearchInProfilePatch,
+  configureFixtureWorkspaceDirectory,
   ensureBotInspectorOpen,
   ensureLeftSidebarVisible,
   fetchBotsSnapshot,
@@ -396,12 +397,13 @@ export async function setupBotsM5TeamForGolden(
     clearGatewayLogs: true,
     beforeRelaunch: sandbox => {
       enableBundleInProfileManifest(sandbox, 'omnimux-bots')
-      enableSessionContentSearchInProfilePatch(sandbox)
+      configureFixtureWorkspaceDirectory(sandbox)
     },
   })
   await session.dismissPreviewNoticeIfPresent()
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
+  await ensureWorkspaceComposer(session.page)
   await session.page.locator('[data-composer-card] [contenteditable="true"]').first().waitFor({ state: 'visible', timeout: 25_000 })
 
   // Verify first-Bot privacyFirstBotBlocked disabled switch before creating the default Main Bot.

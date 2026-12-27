@@ -3,12 +3,13 @@ import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { registerBotRoutes } from './bot-http.js'
+import { createProjectSearch } from '../client/bot-workspace/project-search.js'
 
 const HOST = '127.0.0.1:23567'
 const ORIGIN = `http://${HOST}`
 const OWNER = { principal: { kind: 'owner' } }
 
-function setup({ getSessionQuery, ownedSessionIds = [], handleHttpRequest } = {}) {
+function setup({ getProjectSearchServices, ownedSessionIds = [], handleHttpRequest } = {}) {
   const routes = new Map()
   let unavailable = false
   const requests = []
@@ -29,7 +30,7 @@ function setup({ getSessionQuery, ownedSessionIds = [], handleHttpRequest } = {}
       return { sessionId: 'session-new' }
     },
     ...(handleHttpRequest ? { handleHttpRequest } : {}),
-  }, undefined, getSessionQuery)
+  }, undefined, getProjectSearchServices)
   const route = routes.get('exact:/omnimux/bots')
   const prefixRoute = routes.get('prefix:/omnimux/bots')
   async function request({ method = 'GET', url = '/omnimux/bots', targetRoute = route, headers, chunks = [], peer = OWNER, missingPeer = false, onResponse } = {}) {
@@ -92,7 +93,40 @@ test('Bot mutations reject cross origins and enforce byte caps before calling th
 })
 
 function searchHit(sessionId, snippet, { cwd = '/project', type = 'user/message', surface = 'current' } = {}) {
-  return { header: { id: sessionId, cwd }, bestMatch: { sessionId, snippet, type, surface } }
+  const field = type === 'user/message' ? 'prompt' : type === 'assistant/message' ? 'response' : 'tool'
+  return {
+    header: { id: sessionId, ...(cwd === null ? {} : { cwd }) },
+    sessionId, match: { field, seq: 3, time: 10, snippet, highlights: [] }, type, surface,
+  }
+}
+
+async function* streamProjectHits(hits, { includeSessionIds, fields, limit }) {
+  const allowed = new Set(includeSessionIds)
+  const visible = hits.filter(({ sessionId, match }) => allowed.has(sessionId) && fields.includes(match.field))
+  yield { type: 'matches', items: visible.slice(0, limit) }
+  yield { type: 'done', complete: true, hasMore: visible.length > limit }
+}
+
+function projectSearchServices(hits, { listed = hits, stream = input => streamProjectHits(hits, input) } = {}) {
+  const events = new Map(hits.map(hit => [hit.sessionId, hit]))
+  return {
+    sessionQuery: {
+      async listSessions() { return listed },
+      async traceEvent({ sessionId, seq }) {
+        const { type, surface, match } = events.get(sessionId)
+        assert.equal(seq, match.seq)
+        return { target: { sessionId, seq, time: match.time, type, surface } }
+      },
+    },
+    sessionSearch: {
+      capabilities() { return { enabled: true, maxLimit: 100 } },
+      stream,
+      async searchSession({ sessionId }) {
+        return { sessionId, items: [events.get(sessionId).match], hasMore: false, complete: true }
+      },
+    },
+    workspaceRegistry: { archivedSessionIds: [] },
+  }
 }
 
 test('Project search excludes Host Bot ownership before the pinned 20-result cap', async () => {
@@ -109,18 +143,11 @@ test('Project search excludes Host Bot ownership before the pinned 20-result cap
   const calls = []
   const qa = setup({
     ownedSessionIds,
-    getSessionQuery: () => ({
-      async listSessions() {
-        return hits.filter(hit => hit.header.id !== 'unlisted').map(({ header }) => ({
-          header: header.cwd === null ? { id: header.id } : header,
-          live: true, persisted: true,
-        }))
-      },
-      async searchSessions(input) {
+    getProjectSearchServices: () => projectSearchServices(hits, {
+      listed: hits.filter(hit => hit.header.id !== 'unlisted'),
+      stream(input) {
         calls.push(input)
-        const visible = hits.filter(hit => (!input.sessionFilters || input.sessionFilters[0].values.includes(hit.header.id))
-          && input.eventFilters.every(filter => filter.values.includes(hit.bestMatch[filter.kind])))
-        return { items: visible.slice(0, input.limit), ...(visible.length > input.limit ? { nextCursor: 'page2' } : {}) }
+        return streamProjectHits(hits, input)
       },
     }),
   })
@@ -135,15 +162,189 @@ test('Project search excludes Host Bot ownership before the pinned 20-result cap
   })
   assert.deepEqual(calls, [{
     query: 'marker', limit: 21,
-    sessionFilters: [{ kind: 'id', values: ['shadowed', 'tool', 'project-b', 'project-a'] }],
-    eventFilters: [{ kind: 'type', values: ['user/message', 'assistant/message'] }, { kind: 'surface', values: ['current'] }],
+    includeSessionIds: ['shadowed', 'tool', 'project-b', 'project-a'],
+    fields: ['prompt', 'response'], requireCwd: true, origins: [null, 'rewind'],
   }])
   assert.deepEqual(qa.requests, [])
 })
 
+test('Project results omit Bot descendants and side sessions before ranking and returning excerpts', async () => {
+  const child = (id, parentSession, origin) => {
+    const hit = searchHit(id, 'private excerpt')
+    Object.assign(hit.header, { parentSession, origin })
+    return hit
+  }
+  const publicHits = [searchHit('project', 'current'), searchHit('replay', 'ordinary rewind')]
+  Object.assign(publicHits[1].header, { origin: 'rewind', parentSession: 'project' })
+  const hits = [
+    ...Array.from({ length: 25 }, (_, i) => child(`sub-${i}`, 'private', 'subagent')),
+    child('side', 'project', 'side'),
+    child('private-replay', 'private', 'rewind'),
+    child('nested', 'private-replay', 'rewind'),
+    child('old-fork', 'nested', undefined),
+    child('sub-replay', 'sub-0', 'rewind'),
+    child('hidden-parent', 'missing', 'rewind'),
+    child('unverified', undefined, 'rewind'),
+    child('loop-a', 'loop-b', 'rewind'),
+    child('loop-b', 'loop-a', 'rewind'),
+    searchHit('private', 'private excerpt'),
+    ...publicHits,
+  ]
+  const calls = []
+  const qa = setup({
+    ownedSessionIds: ['private'],
+    getProjectSearchServices: () => projectSearchServices(hits, {
+      stream(input) {
+        calls.push(input)
+        return streamProjectHits(hits, input)
+      },
+    }),
+  })
+  const response = await qa.search('marker')
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.body.result, {
+    items: [{ sessionId: 'project', snippet: 'current' }, { sessionId: 'replay', snippet: 'ordinary rewind' }],
+    hasMore: false,
+  })
+  assert.deepEqual(calls.map(call => call.includeSessionIds), [['project', 'replay']])
+  assert.deepEqual(calls[0].origins, [null, 'rewind'])
+})
+
+test('the sidebar pages past 720 IDs without lifting the HTTP byte threshold', async t => {
+  const ids = Array.from({ length: 1_050 }, (_, index) => `51b75ade-4f55-4c19-b750-${String(index).padStart(20, '0')}`)
+  const privateId = ids.at(801)
+  const ownedSessionIds = []
+  const records = ids.map(id => searchHit(id, 'marker'))
+  const qa = setup({
+    ownedSessionIds,
+    getProjectSearchServices: () => projectSearchServices(records),
+  })
+  const rawPayload = { action: 'searchProjects', request: { query: 'marker', seen: ids.slice(0, 720), expanded: true } }
+  assert.ok(Buffer.byteLength(JSON.stringify(rawPayload)) > 32 * 1024)
+  assert.equal((await qa.search(undefined, {}, { request: rawPayload.request })).status, 413)
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/omnimux/bots')
+    assert.equal(options.credentials, 'same-origin')
+    assert.ok(Buffer.byteLength(options.body) < 256)
+    const body = JSON.parse(options.body)
+    if (received.length > 0) {
+      assert.equal(typeof body.request.cursor, 'string')
+      assert.equal(body.request.seen, undefined)
+    }
+    const response = await qa.search(undefined, {}, { request: body.request })
+    return new Response(JSON.stringify(response.body), { status: response.status })
+  })
+  const search = createProjectSearch()
+  const received = []
+  let hasMore
+  do {
+    const request = {
+      query: 'marker',
+      ...(received.length === 0 ? {} : { seen: received, expanded: true, continuation: true }),
+    }
+    const frames = await Array.fromAsync(search(request, new AbortController().signal))
+    const page = frames.find(frame => frame.type === 'matches')
+    for (const { sessionId } of page.items) received.push(sessionId)
+    if (received.length === 720) ownedSessionIds.push(privateId)
+    hasMore = frames.at(-1).hasMore
+  } while (hasMore && received.length <= ids.length)
+  assert.deepEqual(received, ids.filter(id => id !== privateId))
+  assert.equal(new Set(received).size, received.length)
+})
+
+test('a failed provider page publishes neither its partial hits nor a new cursor and can be retried', async () => {
+  const ids = Array.from({ length: 105 }, (_, index) => `project-${index}`)
+  const hits = ids.map(id => searchHit(id, 'marker'))
+  let fail = false
+  const qa = setup({
+    getProjectSearchServices: () => projectSearchServices(hits, {
+      async *stream(input) {
+        if (!fail) {
+          yield* streamProjectHits(hits, input)
+          return
+        }
+        yield { type: 'matches', items: hits.slice(20, 30) }
+        throw new Error('Synthetic provider failure after delivering a partial page')
+      },
+    }),
+  })
+  const first = await qa.search(undefined, {}, { request: { query: 'marker' } })
+  const { cursor } = first.body.result
+  assert.equal(typeof cursor, 'string')
+  const request = { query: 'marker', expanded: true, cursor }
+  fail = true
+  const failure = await qa.search(undefined, {}, { request })
+  assert.equal(failure.status, 500)
+  assert.deepEqual(failure.body, { ok: false, code: 'internal' })
+  fail = false
+  const retry = await qa.search(undefined, {}, { request })
+  assert.deepEqual(retry.body.result.items.map(({ sessionId }) => sessionId), ids.slice(20))
+})
+
+test('Project page references stay within the admitted Peer, query, and archive selection', async () => {
+  let reads = 0
+  const ids = Array.from({ length: 21 }, (_, index) => `project-${index}`)
+  const qa = setup({
+    getProjectSearchServices: () => {
+      reads += 1
+      return projectSearchServices(ids.map(id => searchHit(id, 'marker')))
+    },
+  })
+  function page(request, requestOptions = {}) {
+    return qa.search(undefined, requestOptions, { request })
+  }
+  const first = await page({ query: 'marker' })
+  const request = { query: 'marker', cursor: first.body.result.cursor }
+  assert.equal(reads, 1)
+  for (const denied of [
+    await page(request, { peer: { principal: { kind: 'owner' } } }),
+    await page({ ...request, query: 'different' }),
+    await page({ ...request, archived: 'include' }),
+  ]) {
+    assert.deepEqual({ status: denied.status, body: denied.body }, { status: 409, body: { ok: false, code: 'stale' } })
+  }
+  assert.equal((await page(request, { headers: { origin: 'https://different.example' } })).status, 403)
+  assert.equal((await page(request, { peer: { principal: { kind: 'read-only' } } })).status, 403)
+  assert.equal((await page({ ...request, seen: [] })).status, 400)
+  assert.equal(reads, 1)
+  const second = await page(request)
+  assert.deepEqual(second.body.result.items.map(row => row.sessionId), ids.slice(20))
+})
+
+test('the sidebar reuses the current page reference during an indexing refresh', async t => {
+  const items = ['a', 'b', 'b', 'c']
+  const cursors = ['ref-a', 'ref-ab', 'ref-ab-after-refresh']
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (_path, options) => {
+    const index = requests.length
+    requests.push(JSON.parse(options.body).request)
+    const cursor = cursors.at(index)
+    return new Response(JSON.stringify({
+      ok: true,
+      result: {
+        items: [{ sessionId: items.at(index) }], available: true, hasMore: cursor !== undefined,
+        complete: index !== 1, ...(cursor === undefined ? {} : { cursor }),
+      },
+    }))
+  })
+  const search = createProjectSearch()
+  const signal = new AbortController().signal
+  const initial = { query: 'marker' }
+  const second = { ...initial, seen: ['a'], expanded: true, continuation: true }
+  for (const request of [initial, second, second, { ...second, seen: ['a', 'b'] }]) {
+    await Array.fromAsync(search(request, signal))
+  }
+  assert.deepEqual(requests, [
+    initial,
+    { ...initial, cursor: 'ref-a', expanded: true, continuation: true },
+    { ...initial, cursor: 'ref-a', expanded: true, continuation: true },
+    { ...initial, cursor: 'ref-ab-after-refresh', expanded: true, continuation: true },
+  ])
+})
+
 test('Project search requires a same-origin owner peer and validates the native query bound', async () => {
   let reads = 0
-  const qa = setup({ getSessionQuery: () => { reads += 1 } })
+  const qa = setup({ getProjectSearchServices: () => { reads += 1 } })
   assert.equal((await qa.search('marker', { missingPeer: true })).status, 503)
   assert.equal((await qa.search('marker', { peer: { principal: { kind: 'readonly' } } })).status, 403)
   assert.equal((await qa.search('marker', { headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
@@ -162,14 +363,15 @@ test('Project search forwards HTTP disconnect and owner revocation to the native
     const hit = searchHit('project', 'marker')
     let confirmedAbort = false
     let disconnect
-    const qa = setup({ getSessionQuery: () => ({
-      async listSessions() { return [hit] },
-      searchSessions(_input, { signal }) {
-        return new Promise(resolve => {
-          signal.addEventListener('abort', () => { confirmedAbort = true; resolve({ items: [hit] }) }, { once: true })
+    const qa = setup({ getProjectSearchServices: () => projectSearchServices([hit], {
+      async *stream(_input, { signal }) {
+        await new Promise(resolve => {
+          signal.addEventListener('abort', () => { confirmedAbort = true; resolve() }, { once: true })
           if (abortPeer) owner.abort()
           else disconnect()
         })
+        yield { type: 'matches', items: [hit] }
+        yield { type: 'done', complete: true, hasMore: false }
       },
     }) })
     const response = await qa.search('marker', {

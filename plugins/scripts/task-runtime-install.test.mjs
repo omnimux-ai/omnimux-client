@@ -197,7 +197,7 @@ function supportFixture(t) {
     name: identity.name,
     version: identity.version,
     main: 'index.js',
-    peerDependencies: { '@deepseek-ai/dsh-tools': '^0.3.0-rc.5' },
+    peerDependencies: { '@deepseek-ai/dsh-tools': '^0.4.0-alpha.2' },
   }));
   fs.writeFileSync(join(source, 'index.js'), 'export const supportFixture = true;\n');
   return { source, identity };

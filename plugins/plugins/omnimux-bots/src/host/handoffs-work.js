@@ -7,6 +7,7 @@ import { TERMINAL_STATUSES, TEXT_KEPT } from './handoffs-receipts.js'
 import { canonicalDir } from './scheduler.js'
 import { inferCancelCause, normalizeCancelCause } from '../protocol.js'
 import { BotError } from './state.js'
+import { workspaceDirectoryOf } from './sessions.js'
 
 export function projectWorkCancelCause(work, db) {
   if (!work) return undefined
@@ -132,7 +133,7 @@ export function createHandoffsWork({
   }
 
   function workspaceOf(bot) {
-    return bot?.workDir ?? (bot?.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : teamDirOf?.())
+    return bot?.workDir ?? (bot?.workspaceId ? workspaceDirectoryOf(ctx, bot.workspaceId) : teamDirOf?.())
   }
 
   function ensureForegroundWorkForBot(botId) {

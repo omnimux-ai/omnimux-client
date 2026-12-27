@@ -8,7 +8,7 @@ import { mint } from './index-actions.js'
 import { installLocalAgents } from './local-agents/index.js'
 import { install as installMemory } from './memory.js'
 import { install as installParts } from './parts.js'
-import { provisionSession } from './sessions.js'
+import { provisionSession, workspaceDirectoryOf } from './sessions.js'
 import { BotError } from './state.js'
 
 /** Create printf-style logger warning formatter matching vendor M4/M6 expectations. */
@@ -148,7 +148,7 @@ export function createM4RuntimeBridge(ctx, {
       const bot = state.bots?.[botId]
       if (!bot) return undefined
       if (bot.private === true) return bot.workDir
-      return bot.workDir ?? (bot.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : undefined)
+      return bot.workDir ?? (bot.workspaceId ? workspaceDirectoryOf(ctx, bot.workspaceId) : undefined)
     },
     teamFolder: () => getTeamDir?.(),
     defaultTeamFolder: () => getTeamDir?.(),
@@ -170,6 +170,8 @@ export function createM4RuntimeBridge(ctx, {
         ? dir.trim()
         : (bot?.workDir ?? room?.workDir ?? (bot?.workspaceId ? undefined : getTeamDir?.()))
       await provisionSession(ctx, {
+        getState,
+        privateBotId: bot?.private === true ? bot.id : undefined,
         sessionId,
         ...(explicitDir ? { cwd: explicitDir } : { workspaceId: bot?.workspaceId }),
         title,
