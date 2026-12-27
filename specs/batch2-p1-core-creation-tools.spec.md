@@ -53,13 +53,54 @@
 - **`omnimux-tiktok-selection`**：批量生成/渠道补齐/同步产品库/立即执行返回后工具栏可用且刷新后孤儿任务自动收敛；切页签不丢失筛选与草稿；三道门中止不被误覆写为完成、`retry_incomplete` 拒并发重入；批量添加防双击且展示风控拦截详情；封面图走本地受管路由且拦截 SSRF/非光栅 MIME。
 - **`omnimux-assets` / `omnimux-products` / Director**：`RecipeBatchModal` 重开可恢复进行中批次；`AssetHubPanel` 的 `products` 按钮进入产品创建且上传显示占位卡；`AssetDetail` 保存失败保持打开并展示错误；产品本地文件立即拷贝并出现缩略图、链接导入不阻塞弹窗关闭；导演台 4 类动作立即建点且重开后 `props.assets` 含最新资产与 3D 模型。
 
+## 开源对标与方案决策
+
+- 决策级别：L2-Heavy
+- 决策类型：contract
+- 决策边界：在零破坏既有 18 个剪辑工具、18 个 TikTok 选品工具与产品工具 schema 的前提下，扩展 `omnimux-workflow` 导演台 `DirectorAdapters` 契约并统一剪辑、选品、素材库、产品库与导演台 5 大模块的异步任务卡、取消/重试、切工程/页签保活与受管本地媒体持久化；安全边界严格满足 `plugins/docs/contracts/plugin-security-boundaries.md`。
+
+### 对标 1：glanderness/BeefTV（分层职责与错误处理）
+
+- 来源：glanderness/BeefTV
+- 固定版本：e13263c948fbbada3724442fc2c9ee6aaea6cfa2
+- 证据引用：https://github.com/glanderness/BeefTV/blob/e13263c948fbbada3724442fc2c9ee6aaea6cfa2/AGENTS.md
+- 证据等级：source-read
+- 许可证核验：仅参考公开工程规范中的分层与错误处理原则，未复制任何代码或资产
+- 借鉴点：页面触发层、异步任务登记与持久化 Store 严格分层，新增 `project-task-guard.ts`、`async-jobs.js`、`cover-localizer.js`、`local-media-ingest.js` 与 `directorTaskActivity.ts` 复用既有相邻模块接口
+- 不采用及原因：不另起一套全局跨插件任务中心或数据库迁移，避免引入冗余协议与存量数据迁移风险
+- 反面样本或已知限制：单纯依赖文档约定无法自动阻断失联任务或切工程回写，须配合运行时守卫与重启对账自愈
+
+### 对标 2：glanderness/BeefTV（请求异常与取消分支测试）
+
+- 来源：glanderness/BeefTV
+- 固定版本：ff18f0d0afaa225ea13b25c4f04880f7b7124cdd
+- 证据引用：https://github.com/glanderness/BeefTV/blob/ff18f0d0afaa225ea13b25c4f04880f7b7124cdd/web/test/api-request.test.ts
+- 证据等级：source-read
+- 许可证核验：仅借鉴异步成功/失败/取消/并发分支的测试组织方式，未复制任何代码或资产
+- 借鉴点：为取消竞态、失联自愈、重复点击、跨工程隔离与非法上传（`415`/`413`/软链/SSRF）逐项建立自动化断言与撤回验证
+- 不采用及原因：不在本仓照搬单一前端请求测试框架，沿用仓内既有 `node --test` 与 JSDOM/esbuild 测试夹具
+- 反面样本或已知限制：离线 mock 单测无法替代真实宿主与远端网关链路验收，最终交付仍须明确区分测试层级
+
+### 备选方案与权衡
+
+| 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
+| --- | --- | --- | --- | --- |
+| 方案 A（基于现状最小改动） | 仅补单点 loading 文案与局部 try/catch | 仍存在全屏遮罩阻塞、刷新卡死、`uploadToken` 泄露风险、切页签丢草稿与外链过期 | 宿主重启、切工程、并发双击或 CDN 链接过期时依然失败或串写 | 放弃 |
+| 方案 B（复用既有 Store/Registry 补齐异步契约与受管落盘） | 零破坏公共工具 schema，统一任务卡、取消/重试、自愈与受管本地持久化 | 跨 5 个插件协同改动面较广，需同步补齐安全校验、i18n 与回归测试 | 若 `director/contract.ts` 变更未同步 `DirectorPanel` 与 `services.ts`，重开会丢失资产刷新或产生孤儿节点 | 采用 |
+
+### 证伪条件与最小验证
+
+- 推翻条件：若扩展 `DirectorAdapters` 与各插件异步登记后仍出现旧工具 schema 破坏、导出令牌落盘 IDB、中止竞态覆写 `'stopped'` 或非法文件绕过魔数校验，则需回退对应模块设计并改为独立兼容适配器。
+- 最小实验：按 `omnimux-clip`、`omnimux-tiktok-selection`、`omnimux-assets`/`omnimux-products`/Director 分模块执行构建、类型检查、单测与 3 组撤回→失败→恢复→通过回归证明，全部通过且 `prepush:check --strict-research` 19/19 绿灯。
+- 原创与许可证声明：本批次全部代码均为原创实现，未复制第三方代码、图标或视觉资产。
+
 ## 旧标准变更
 
 - `plugins/plugins/omnimux-assets/src/client/add-to-chat.test.js` :: `delivers a managed selection only when the Host authorizes the pinned variant for sharing`
   - 理由：云端「添加到对话」改为调用 `POST /omnimux/assets/cloud/share-local` 完成本地物化并投递持久本地 `previewUrl` 与 `metadata.files`，不再直接向对话透传会过期的远端签名链接。
 - `plugins/plugins/omnimux-assets/src/client/add-to-chat.test.js` :: `does not deliver a share authorized after the caller has switched drafts`
   - 理由：同步将授权桩响应切换为 `share-local` 本地物化载荷格式，保持草稿切换防串投断言。
-- `plugins/plugins/omnimux-assets/src/client/AssetPreviewModal-media-lifecycle.e2e.test.js` :: `AssetPreviewModal：点击「加入对话」投递一次并调用 onClose 让预览弹窗自动关闭（Issue #4024）`
+- `plugins/plugins/omnimux-assets/src/client/AssetPreviewModal-media-lifecycle.e2e.test.js` :: `AssetPreviewModal：点击「加入对话」投递一次并调用 onClose 自动关闭预览（Issue #4024）`
   - 理由：预览弹窗「加入对话」改走 `POST /omnimux/assets/cloud/share-local`，同步更新请求断言并新增 `metadata.files.length === 1` 本地文件断言。
 - `plugins/plugins/omnimux-assets/src/client/recipe-batch-modal.test.js` :: `renders Step 1 product selection -> submits batch -> polls queue -> opens Clip Studio`
   - 理由：`RecipeBatchModal` 打开时主动查询 `GET /omnimux-clip/api/recipe-batches?recipeAssetId=<id>` 恢复未结束批次，测试桩补充返回 `{ batches: [] }`。

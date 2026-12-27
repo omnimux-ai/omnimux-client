@@ -1370,8 +1370,11 @@ function missingDeclaredFiles(files) {
 function removeDir(dir) {
   try {
     rmSync(dir, { recursive: true, force: true })
-  } catch {
-    // Staging is best-effort; a leftover file is harmless and cleaned next run.
+  } catch (err) {
+    console.warn('[omnimux-assets/cloud-catalog] failed removing staging dir', {
+      dir,
+      error: err instanceof Error ? err.message : String(err),
+    })
   }
 }
 
