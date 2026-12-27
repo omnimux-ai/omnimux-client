@@ -112,7 +112,7 @@ const BARE_EMOTION_SET = new Set([
 ])
 
 const NEGATIVE_PROMPT_CLAUSE_RE = /(?:^|[\r\n.;；。]|\s)(?:NEGATIVE\s+PROMPT|DO\s+NOT\s+GENERATE)\s*[:：]/i
-const POSITIVE_RESUME_RE = /(?:[\r\n.;；。])\s*(?:POSITIVE(?:\s+PROMPT)?|正向(?:提示词)?|正片)\s*[:：]/i
+const POSITIVE_RESUME_RE = /(?:[\r\n.;；。,，])\s*(?:POSITIVE(?:\s+PROMPT)?|正向(?:提示词)?|正片)\s*[:：]/i
 const NEGATIVE_CLAUSE_END_RE = /(?:[\r\n.。!！；;])/
 
 const BURNED_SUBTITLE_ZH_RE = /(?:生成字幕|添加字幕|烧录字幕|画面上显示字幕|底部字幕条|内嵌字幕|加上字幕)/i
@@ -291,9 +291,9 @@ function countEnWords(text) {
 function parseZhAgeToken(token) {
   if (/^\d+$/.test(token)) return Number(token)
   if (token === '十几') return 14
-  if (/^十[一二三四五六七八九]{2}$/.test(token)) return 10 + ZH_DIGIT_MAP[token[1]]
-  if (/^[一二三四五六七八九]几$/.test(token)) return 10
-  if (/^[一二三四五六七八九]{2}$/.test(token)) return ZH_DIGIT_MAP[token[0]]
+  if (/^十[一二三四五六七八九两]{2}$/.test(token)) return 10 + ZH_DIGIT_MAP[token[1]]
+  if (/^[一二三四五六七八九两]几$/.test(token)) return 10
+  if (/^[一二三四五六七八九两]{2}$/.test(token)) return ZH_DIGIT_MAP[token[0]]
   if (token === '十') return 10
   if (/^十[一二三四五六七八九]$/.test(token)) return 10 + ZH_DIGIT_MAP[token[1]]
   if (/^[一二三四五六七八九]十$/.test(token)) return ZH_DIGIT_MAP[token[0]] * 10
@@ -700,7 +700,7 @@ export function validateNarrativeFilmPlan(plan) {
         if ((shot.shotSize === 'close_up' || shot.shotSize === 'extreme_close_up') && charIds.length > MAX_CLOSEUP_CAST) {
           addIssue(issues, 'closeup-cast-overflow', `${p}.characterIds`, `近景/特写单镜角色数 ${charIds.length} 超过上限 ${MAX_CLOSEUP_CAST}`, '改为单人特写或双人反打')
         }
-        if (charIds.length >= 2 && sceneMap.has(shot.sceneId)) {
+        if (seenChars.size >= 2 && sceneMap.has(shot.sceneId)) {
           const baseline = blockingByScene.get(shot.sceneId)
           if (!baseline) {
             addIssue(issues, 'missing-blocking-baseline', `${p}.sceneId`, `多人镜 (${shot.id}) 所属场次 "${shot.sceneId}" 缺少站位基线`, '在 blockingBaselines 中为该场次建立轴线与角色站位')
