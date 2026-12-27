@@ -49,6 +49,7 @@ import {
   EMPTY_AUDIO_PILL_ACTION_ID,
   EMPTY_IMAGE_PILL_ACTION_ID,
   EMPTY_VIDEO_PILL_ACTION_ID,
+  IMAGE_PILL_MAX_WIDTH,
   hasNodeMaterial,
   isEmptyImageGenerateNode,
   isEmptyMediaGenerateNode,
@@ -120,6 +121,7 @@ import type { NodeSlotEngineState } from '../../../../shared/graph/slotContractT
 import type { SlotPickRequest } from './ConfigPanel/SlotWells/types.ts';
 import { submitNodeImmediate } from './submitNode.ts';
 import { MediaCardBody } from './CardBody/MediaCardBody';
+import { ImageToolsOverlayHost, useImageNodeTools } from '../ImageTools';
 import { NodeCornerMarkers } from './StatusMask/NodeCornerMarkers';
 import { MaterialNodeHandles } from './NodeHandles/MaterialNodeHandles';
 import {
@@ -1418,6 +1420,47 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     t,
   ]);
 
+  const saveFilePillAction: FloatingPillAction = useMemo(() => ({
+    key: 'save-file',
+    icon: Download,
+    section: 'secondary',
+    disabled: isSavingFile,
+    title: isSavingFile ? t('pill.saving') : t('pill.save'),
+    onClick: (event) => {
+      event.stopPropagation();
+      void handleSaveFile();
+    },
+  }), [handleSaveFile, isSavingFile, t]);
+
+  const chatPillAction: FloatingPillAction = useMemo(() => ({
+    key: 'add-to-conversation',
+    icon: MessageSquarePlus,
+    section: 'secondary',
+    title: t('pill.addToConversation'),
+    onClick: (event) => {
+      event.stopPropagation();
+      handleAddToConversation();
+    },
+  }), [handleAddToConversation, t]);
+
+  const handleReplaceMedia = useCallback(() => {
+    void resourcePicker.fillImportNode();
+  }, [resourcePicker]);
+
+  const imageTools = useImageNodeTools({
+    nodeId: id,
+    materialType,
+    kind,
+    workspaceId: resolvedWorkspaceId,
+    previewUrl,
+    label,
+    isGenerating,
+    isOffline: effectiveOffline,
+    onReplace: handleReplaceMedia,
+    saveFileAction: saveFilePillAction,
+    chatAction: chatPillAction,
+  });
+
   const pillActions: FloatingPillAction[] = useMemo(() => {
     if (isEmptyImageNode) {
       return [
@@ -1457,28 +1500,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       ];
     }
 
-    const saveFileAction: FloatingPillAction = {
-      key: 'save-file',
-      icon: Download,
-      section: 'secondary',
-      disabled: isSavingFile,
-      title: isSavingFile ? t('pill.saving') : t('pill.save'),
-      onClick: (event) => {
-        event.stopPropagation();
-        void handleSaveFile();
-      },
-    };
-
-    const chat: FloatingPillAction = {
-      key: 'add-to-conversation',
-      icon: MessageSquarePlus,
-      section: 'secondary',
-      title: t('pill.addToConversation'),
-      onClick: (event) => {
-        event.stopPropagation();
-        handleAddToConversation();
-      },
-    };
+    const saveFileAction = saveFilePillAction;
+    const chat = chatPillAction;
 
     if (materialType === 'text' && canExtractVideo) {
       return [
@@ -1661,31 +1684,16 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       return actions;
     }
 
-    const importManagementActions: FloatingPillAction[] = [];
-    if (kind === 'import' && materialType === 'image' && !isGenerating) {
-      importManagementActions.push({
-        key: 'replace-media',
-        label: t('pill.replace'),
-        icon: RefreshCw,
-        section: 'primary',
-        title: t('pill.replace'),
-        onClick: (event) => {
-          event.stopPropagation();
-          void resourcePicker.fillImportNode();
-        },
-      });
-    }
-
-    if (importManagementActions.length > 0) {
-      return [...importManagementActions, saveFileAction, chat];
+    if (materialType === 'image') {
+      return imageTools.pillActions;
     }
 
     return [saveFileAction, chat];
   }, [
     canExtractVideo,
+    chatPillAction,
     copied,
     executionStatus,
-    handleAddToConversation,
     handleCaptureFrame,
     handleCopyText,
     handleDeconstructVideo,
@@ -1693,13 +1701,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     handleExtractAudio,
     handleExtractVideo,
     handleOpenTextStage,
-    handleSaveFile,
     handleSpeechToText,
     handleSplitText,
     handleStoryboardVideo,
+    imageTools.pillActions,
     isEmptyImageNode,
     isEmptyMediaNode,
-    isGenerating,
     effectiveOffline,
     isSavingFile,
     kind,
@@ -1712,6 +1719,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     nodeData.relativePath,
     previewUrl,
     resourcePicker,
+    saveFilePillAction,
     t,
   ]);
 
@@ -2405,7 +2413,11 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           actions={pillActions}
           maxWidth={pillMaxWidthForNode(
             nodeWidth,
-            materialType === 'video' ? VIDEO_PILL_MAX_WIDTH : DEFAULT_PILL_MAX_WIDTH,
+            materialType === 'video'
+              ? VIDEO_PILL_MAX_WIDTH
+              : materialType === 'image'
+                ? IMAGE_PILL_MAX_WIDTH
+                : DEFAULT_PILL_MAX_WIDTH,
           )}
           onMenuOpenChange={setPillMenuOpen}
         />
@@ -2602,6 +2614,17 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         onSelect={handleSelectStyle}
         onClose={() => setStyleModalOpen(false)}
       />
+
+      {materialType === 'image' && (
+        <ImageToolsOverlayHost
+          mode={imageTools.mode}
+          pinnedIds={imageTools.pinnedIds}
+          previewUrl={previewUrl}
+          label={label}
+          onSavePins={imageTools.savePins}
+          onClose={imageTools.closeMode}
+        />
+      )}
     </div>
   );
 };

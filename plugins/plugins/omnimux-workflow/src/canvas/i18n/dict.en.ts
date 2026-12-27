@@ -1098,6 +1098,27 @@ const en: Record<DictKey, string> = {
   'drop.emptyFile': 'Dropped file is empty and was skipped',
   'drop.noWorkspace': 'Workspace is not ready to save dropped files',
   'drop.uploadFailed': 'Failed to save dropped files. Please try again',
+  // Image node toolbar & shared dialogs (imgTool.*)
+  'imgTool.common.close': 'Close',
+  'imgTool.common.cancel': 'Cancel',
+  'imgTool.common.save': 'Save',
+  'imgTool.error.noWorkspace': 'Workspace is not ready to process images',
+  'imgTool.customize.entry': 'Customize Toolbar',
+  'imgTool.customize.title': 'Customize Toolbar',
+  'imgTool.customize.desc': 'Choose up to 5 tools to pin on the image toolbar and adjust their order',
+  'imgTool.customize.add': 'Add',
+  'imgTool.customize.moveLeft': 'Move left',
+  'imgTool.customize.moveRight': 'Move right',
+  'imgTool.customize.remove': 'Remove',
+  'imgTool.customize.reset': 'Reset Defaults',
+  'imgTool.customize.allPinned': 'All available tools are pinned',
+  'imgTool.preview.title': 'Preview Image',
+  'imgTool.preview.zoomIn': 'Zoom in',
+  'imgTool.preview.zoomOut': 'Zoom out',
+  'imgTool.preview.fit': 'Reset zoom',
+  'imgTool.rotate.title': 'Rotate 90°',
+  'imgTool.rotate.suffix': 'Rotated',
+  'imgTool.rotate.failed': 'Failed to rotate image. Please try again',
 };
 
 export default en;

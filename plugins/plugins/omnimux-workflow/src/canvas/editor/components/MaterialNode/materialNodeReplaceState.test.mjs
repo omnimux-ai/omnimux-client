@@ -7,6 +7,7 @@ import { isConfigPanelVisible } from '../../utils/nodeVisualMath.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const materialNodeSrc = readFileSync(join(here, 'index.tsx'), 'utf8');
+const imageNodeToolsSrc = readFileSync(join(here, '../ImageTools/useImageNodeTools.ts'), 'utf8');
 const configPanelSrc =
   readFileSync(join(here, 'ConfigPanel/index.tsx'), 'utf8') +
   readFileSync(join(here, 'ConfigPanel/ImportConfigPanel.tsx'), 'utf8');
@@ -38,10 +39,12 @@ test('MaterialNode 契约：音频节点操作栏的替换按钮在生成状态�
 });
 
 test('MaterialNode 契约：顶部操作栏（pillActions）在生成状态下不提供 replace-media', () => {
-  // 4. pillActions 导入节点在 isGenerating 时不放入 replace-media
-  assert.match(materialNodeSrc, /if \(kind === 'import' && materialType === 'image' && !isGenerating\) \{[\s\S]*?key: 'replace-media'/);
-  // 5. pillActions 的 useMemo 依赖列表中包含 isGenerating
-  assert.match(materialNodeSrc, /isEmptyMediaNode,\s*isGenerating,\s*(?:effectiveOffline|isOffline)/);
+  // 4. MaterialNode 将 isGenerating 传给 useImageNodeTools，且 useImageNodeTools 在生成中提前返回，不放入 replace-media
+  assert.match(materialNodeSrc, /useImageNodeTools\(\{[\s\S]*?isGenerating,/);
+  assert.match(imageNodeToolsSrc, /if \(!previewUrl \|\| isOffline \|\| isGenerating\) return \[saveFileAction, chatAction\];/);
+  assert.match(imageNodeToolsSrc, /if \(isGenerating\) return null;/);
+  // 5. useImageNodeTools 的 pillActions useMemo 依赖列表中包含 isGenerating
+  assert.match(imageNodeToolsSrc, /handleRotate,\s*isGenerating,\s*isOffline,/);
 });
 
 test('ConfigPanel 契约：ImportConfigPanel 在执行/生成中隐藏替换按钮', () => {

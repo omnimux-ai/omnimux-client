@@ -10,7 +10,7 @@
 
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Ellipsis } from 'lucide-react';
+import { ChevronDown, ChevronRight, Ellipsis } from 'lucide-react';
 import { useCanvasZoom } from '../hooks/useCanvasZoom';
 import { useT } from '../../i18n';
 import { inverseScaleForZoom } from '../utils/nodeVisualMath';
@@ -32,6 +32,12 @@ export interface FloatingPillMenuItem {
   disabled?: boolean;
   title?: string;
   onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  /** Optional nested submenu items rendered as a clamped flyout portal. */
+  subItems?: FloatingPillMenuItem[];
+  /** Optional custom content inside the flyout submenu (e.g. 5x5 grid picker). */
+  customSubContent?: React.ReactNode;
+  /** Render a separator line above this menu item. */
+  dividerBefore?: boolean;
 }
 
 export interface FloatingPillAction {
@@ -42,6 +48,8 @@ export interface FloatingPillAction {
   onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   /** 可选下拉子菜单项；提供后点击触发按钮展开菜单而非直接执行。 */
   menuItems?: FloatingPillMenuItem[];
+  /** Optional custom footer content inside the action dropdown portal. */
+  menuCustomContent?: React.ReactNode;
   section?: ToolbarSection;
   variant?: 'default' | 'primary' | 'success';
   disabled?: boolean;
@@ -227,10 +235,13 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
   const actionBtnRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const activeActionBtnRef = useRef<HTMLButtonElement | null>(null);
   const actionMenuRef = useRef<HTMLDivElement | null>(null);
+  const submenuRef = useRef<HTMLDivElement | null>(null);
 
   const [overflowKeys, setOverflowKeys] = useState<string[]>([]);
   const [moreOpen, setMoreOpen] = useState(false);
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
+  const [openSubKey, setOpenSubKey] = useState<string | null>(null);
+  const [subMenuPos, setSubMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number; transformOrigin: string } | null>(null);
   const [actionMenuPos, setActionMenuPos] = useState<{ top: number; left: number; transformOrigin: string } | null>(null);
 
@@ -285,13 +296,16 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     if (measureRef.current && observer) observer.observe(measureRef.current);
-    return () => observer?.disconnect();
+
+  return () => observer?.disconnect();
   }, [children, list, maxWidth]);
 
   useLayoutEffect(() => {
     if (!visible) {
       setMoreOpen(false);
       setOpenMenuKey(null);
+      setOpenSubKey(null);
+      setSubMenuPos(null);
       setMenuPos(null);
       setActionMenuPos(null);
       return;
@@ -304,8 +318,12 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
     }
     if (openMenuKey && !hasValidOpenMenu) {
       setOpenMenuKey(null);
+      setOpenSubKey(null);
+      setSubMenuPos(null);
       setActionMenuPos(null);
     } else if (!openMenuKey) {
+      setOpenSubKey(null);
+      setSubMenuPos(null);
       setActionMenuPos(null);
     }
   }, [visible, moreOpen, openMenuKey, overflowActions.length, hasValidOpenMenu]);
@@ -353,9 +371,14 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
       const triggerEl = openMenuKey ? actionBtnRefs.current.get(openMenuKey) : null;
       if (triggerEl?.contains(target)) return true;
       if (actionMenuRef.current?.contains(target)) return true;
+      if (submenuRef.current?.contains(target)) return true;
       return false;
     },
-    onDismiss: () => setOpenMenuKey(null),
+    onDismiss: () => {
+      setOpenMenuKey(null);
+      setOpenSubKey(null);
+      setSubMenuPos(null);
+    },
     returnFocusRef: activeActionBtnRef,
   });
 
@@ -367,7 +390,8 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
       setOpenMenuKey(null);
     };
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+
+  return () => window.removeEventListener('resize', onResize);
   }, [anyMenuOpen]);
 
   // 视口上沿保护：胶囊不得被 .react-flow 的 overflow 裁掉（Issue #3604）。
@@ -401,12 +425,14 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
       if (boundary) observer.observe(boundary);
     }
     window.addEventListener('resize', measure);
-    return () => {
+
+  return () => {
       observer?.disconnect();
       window.removeEventListener('resize', measure);
     };
   }, [visible, zoom, list, topOffset]);
 
+  const portalContainer = rootRef.current?.closest('.wf-canvas-root') ?? (typeof document !== 'undefined' ? document.body : null);
   const handleToggleActionMenu = useCallback(
     (action: FloatingPillAction, event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation();
@@ -424,6 +450,41 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
     },
     [],
   );
+
+  const handleOpenSubmenu = useCallback((item: FloatingPillMenuItem, trigger: HTMLElement) => {
+    const hasSub = Boolean((item.subItems && item.subItems.length > 0) || item.customSubContent);
+    if (!hasSub) {
+      setOpenSubKey(null);
+      setSubMenuPos(null);
+      return;
+    }
+    const rect = trigger.getBoundingClientRect();
+    const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const viewportH = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const approxW = 196;
+    const approxH = 260;
+    const fitsRight = rect.right + MENU_TRIGGER_GAP + approxW <= viewportW - MENU_EDGE_GAP;
+    const left = fitsRight
+      ? rect.right + MENU_TRIGGER_GAP
+      : Math.max(MENU_EDGE_GAP, rect.left - approxW - MENU_TRIGGER_GAP);
+    const top = Math.max(MENU_EDGE_GAP, Math.min(rect.top, viewportH - approxH - MENU_EDGE_GAP));
+    setOpenSubKey(item.key);
+    setSubMenuPos({ top, left });
+  }, []);
+
+  const activeSubItem = openMenuItems.find((item) => item.key === openSubKey);
+
+  useLayoutEffect(() => {
+    if (!activeSubItem || !submenuRef.current || !subMenuPos) return;
+    const el = submenuRef.current;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const clampedTop = Math.max(MENU_EDGE_GAP, Math.min(subMenuPos.top, vh - el.offsetHeight - MENU_EDGE_GAP));
+    const clampedLeft = Math.max(MENU_EDGE_GAP, Math.min(subMenuPos.left, vw - el.offsetWidth - MENU_EDGE_GAP));
+    if (clampedTop !== subMenuPos.top || clampedLeft !== subMenuPos.left) {
+      setSubMenuPos({ top: clampedTop, left: clampedLeft });
+    }
+  }, [activeSubItem, subMenuPos]);
 
   if (!visible) return null;
   if (!children && list.length === 0) return null;
@@ -535,26 +596,85 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
               onPointerDown={stopToolbarNativeEvent}
               onClick={(e) => e.stopPropagation()}
             >
-              {openMenuItems.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  role="menuitem"
-                  className="wf-floating-top-pill__more-item"
-                  disabled={item.disabled}
-                  title={item.title}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setOpenMenuKey(null);
-                    item.onClick?.(event);
-                  }}
-                >
-                  {renderIcon(item.icon)}
-                  <span>{item.label}</span>
-                </button>
-              ))}
+              {openMenuItems.map((item) => {
+                const hasSub = Boolean((item.subItems && item.subItems.length > 0) || item.customSubContent);
+                return (
+                  <React.Fragment key={item.key}>
+                    {item.dividerBefore ? <span className="wf-floating-top-pill__more-divider" role="separator" /> : null}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      aria-haspopup={hasSub ? 'menu' : undefined}
+                      aria-expanded={hasSub ? openSubKey === item.key : undefined}
+                      className={`wf-floating-top-pill__more-item${hasSub ? ' wf-floating-top-pill__more-item--has-sub' : ''}`}
+                      disabled={item.disabled}
+                      title={item.title}
+                      onMouseEnter={(event) => handleOpenSubmenu(item, event.currentTarget)}
+                      onFocus={(event) => handleOpenSubmenu(item, event.currentTarget)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (hasSub) {
+                          handleOpenSubmenu(item, event.currentTarget);
+                          return;
+                        }
+                        setOpenMenuKey(null);
+                        setOpenSubKey(null);
+                        setSubMenuPos(null);
+                        item.onClick?.(event);
+                      }}
+                    >
+                      <span className="wf-floating-top-pill__more-item-main">
+                        {renderIcon(item.icon)}
+                        <span>{item.label}</span>
+                      </span>
+                      {hasSub ? <ChevronRight size={12} aria-hidden="true" /> : null}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+              {openAction.menuCustomContent ?? null}
             </div>,
-            document.body,
+            portalContainer ?? document.body,
+          )
+        : null}
+
+      {openAction && activeSubItem && subMenuPos && ((activeSubItem.subItems?.length ?? 0) > 0 || activeSubItem.customSubContent)
+        ? createPortal(
+            <div
+              ref={submenuRef}
+              data-pill-submenu={activeSubItem.key}
+              className="wf-floating-top-pill__submenu nodrag nopan"
+              role="menu"
+              style={{ top: subMenuPos.top, left: subMenuPos.left }}
+              onKeyDown={handleMenuKeyDown}
+              onMouseDown={stopToolbarNativeEvent}
+              onPointerDown={stopToolbarNativeEvent}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {activeSubItem.customSubContent
+                ? activeSubItem.customSubContent
+                : activeSubItem.subItems?.map((sub) => (
+                    <button
+                      key={sub.key}
+                      type="button"
+                      role="menuitem"
+                      className="wf-floating-top-pill__more-item"
+                      disabled={sub.disabled}
+                      title={sub.title}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setOpenMenuKey(null);
+                        setOpenSubKey(null);
+                        setSubMenuPos(null);
+                        sub.onClick?.(event);
+                      }}
+                    >
+                      {renderIcon(sub.icon)}
+                      <span>{sub.label}</span>
+                    </button>
+                  ))}
+            </div>,
+            portalContainer ?? document.body,
           )
         : null}
 
@@ -589,23 +709,26 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
                         </div>
                       ) : null}
                       {action.menuItems.map((item) => (
-                        <button
-                          key={item.key}
-                          type="button"
-                          role="menuitem"
-                          className="wf-floating-top-pill__more-item"
-                          disabled={action.disabled || item.disabled}
-                          title={item.title}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setMoreOpen(false);
-                            item.onClick?.(event);
-                          }}
-                        >
-                          {renderIcon(item.icon)}
-                          <span>{item.label}</span>
-                        </button>
+                        <React.Fragment key={item.key}>
+                          {item.dividerBefore ? <span className="wf-floating-top-pill__more-divider" role="separator" /> : null}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="wf-floating-top-pill__more-item"
+                            disabled={action.disabled || item.disabled}
+                            title={item.title}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setMoreOpen(false);
+                              item.onClick?.(event);
+                            }}
+                          >
+                            {renderIcon(item.icon)}
+                            <span>{item.label}</span>
+                          </button>
+                        </React.Fragment>
                       ))}
+                      {action.menuCustomContent ?? null}
                       {nextAction && !nextIsGroup ? <span className="wf-floating-top-pill__more-divider" role="separator" /> : null}
                     </React.Fragment>
                   );
@@ -629,7 +752,7 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
                 );
               })}
             </div>,
-            document.body,
+            portalContainer ?? document.body,
           )
         : null}
     </div>

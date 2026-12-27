@@ -1,0 +1,42 @@
+import type { ImageToolId, ImageToolMeta } from './types.ts';
+
+/**
+ * Central registry of implemented image node tools.
+ * Subsequent PRs append entries here without bloating MaterialNode/index.tsx.
+ */
+export const IMAGE_TOOL_REGISTRY: readonly ImageToolMeta[] = Object.freeze([
+  {
+    id: 'replace',
+    labelKey: 'pill.replace',
+    titleKey: 'pill.replace',
+    category: 'primary',
+    placement: 'pinnable',
+    defaultPinned: true,
+    importOnly: true,
+    order: 10,
+  },
+]);
+
+const TOOL_MAP: ReadonlyMap<ImageToolId, ImageToolMeta> = new Map(
+  IMAGE_TOOL_REGISTRY.map((entry) => [entry.id, entry]),
+);
+
+export const DEFAULT_PINNED_IMAGE_TOOL_IDS: readonly ImageToolId[] = Object.freeze(
+  IMAGE_TOOL_REGISTRY.filter((entry) => entry.defaultPinned).map((entry) => entry.id),
+);
+
+export function getImageToolMeta(id: string): ImageToolMeta | undefined {
+  return TOOL_MAP.get(id as ImageToolId);
+}
+
+export function listPinnableImageTools(): ImageToolMeta[] {
+  return IMAGE_TOOL_REGISTRY
+    .filter((entry) => entry.placement === 'pinnable')
+    .slice()
+    .sort((a, b) => a.order - b.order);
+}
+
+export function listMoreMenuImageTools(pinnedIds: readonly ImageToolId[]): ImageToolMeta[] {
+  const pinnedSet = new Set(pinnedIds);
+  return listPinnableImageTools().filter((entry) => !pinnedSet.has(entry.id));
+}

@@ -252,6 +252,10 @@ async function compileMaterialNodeBundle() {
     `,
     'ResourcePickerModal': `export default function ResourcePickerModal() { return null; }`,
     'FloatingTopPill': `export default function FloatingTopPill() { return null; }`,
+    'ImageTools': `
+      export const useImageNodeTools = () => ({ mode: 'idle', pinnedIds: [], pillActions: [], savePins: () => {}, closeMode: () => {} });
+      export const ImageToolsOverlayHost = () => null;
+    `,
     'MaterialNodeHandles': `export function MaterialNodeHandles() { return null; }`,
     'GenerationStateContainer': `
       const React = require('react');
@@ -319,7 +323,7 @@ async function compileMaterialNodeBundle() {
                 || tail === 'executionStore' || tail === 'textStageStore' || tail === 'generationPreferencesStore'
                 || tail === 'submitNode' || tail === 'useResourcePicker' || tail === 'useAddToConversation'
                 || tail === 'useSaveRemoteAudio' || tail === 'useDocumentHydration' || tail === 'MediaPreview'
-                || tail === 'MediaCardBody' || tail === 'ResourcePickerModal' || tail === 'FloatingTopPill'
+                || tail === 'MediaCardBody' || tail === 'ResourcePickerModal' || tail === 'FloatingTopPill' || tail === 'ImageTools'
                 || tail === 'MaterialNodeHandles' || tail === 'GenerationStateContainer' || tail === 'ModelCascadeMenu'
                 || tail === 'VideoParamPopover' || tail === 'ImageParamPopover' || tail === 'VoicePickerDialog'
                 || tail === 'PromptPresetPopover' || tail === 'SlotHoverPreview' || tail === 'PromptTokenEditor') {
