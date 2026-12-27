@@ -9,6 +9,7 @@ import {
   DIRECT_MEDIA_GENERATE_ROUTE,
   DIRECT_MEDIA_REFERENCES_ROUTE,
   defaultDirectMediaOutputDir,
+  registerDirectMediaAssetRoutes,
   registerDirectMediaRoutes,
   resolveDirectMediaDest,
 } from './direct-http.js'
@@ -40,7 +41,12 @@ function fixture(overrides = {}) {
     },
     ...overrides,
   }
-  const dispose = registerDirectMediaRoutes(webServer, deps)
+  const disposeGen = registerDirectMediaRoutes(webServer, deps)
+  const disposeAssets = registerDirectMediaAssetRoutes(webServer, deps)
+  const dispose = () => {
+    disposeGen?.()
+    disposeAssets?.()
+  }
   return { route: routes.get(DIRECT_MEDIA_GENERATE_ROUTE), routes, dispose, deps, calls }
 }
 

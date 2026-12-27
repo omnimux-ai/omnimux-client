@@ -452,7 +452,7 @@ export function registerDirectMediaRoutes(webServer, deps) {
   if (!webServer || typeof webServer.register !== 'function') return () => {}
   const { executeImage, executeVideo } = deps || {}
 
-  const disposeGenerate = webServer.register({
+  return webServer.register({
     kind: 'exact',
     path: DIRECT_MEDIA_GENERATE_ROUTE,
     auth: 'required',
@@ -755,6 +755,17 @@ export function registerDirectMediaRoutes(webServer, deps) {
       }
     },
   })
+}
+
+/**
+ * Register durable direct-media reference upload (`POST /omnimux/api/media/references`)
+ * and confined Range-capable file streaming (`GET /omnimux/api/media/file`) routes.
+ * Kept separate from `registerDirectMediaRoutes` so single-route callers remain compatible.
+ * @param {{ register: (route: object) => () => void }} webServer
+ * @param {{ outputDir?: string, getConnection?: Function }} deps
+ */
+export function registerDirectMediaAssetRoutes(webServer, deps) {
+  if (!webServer || typeof webServer.register !== 'function') return () => {}
 
   const disposeReferences = webServer.register({
     kind: 'exact',
@@ -896,7 +907,6 @@ export function registerDirectMediaRoutes(webServer, deps) {
   })
 
   return () => {
-    disposeGenerate?.()
     disposeReferences?.()
     disposeFile?.()
   }

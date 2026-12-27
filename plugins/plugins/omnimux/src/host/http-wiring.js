@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { registerHubEventStream } from '../events/stream.js'
 import { mountWebSocketHmr } from '../hmr/host.js'
-import { registerDirectMediaRoutes } from '../media/direct-http.js'
+import { registerDirectMediaAssetRoutes, registerDirectMediaRoutes } from '../media/direct-http.js'
 import { executeOmnimuxImage } from '../media/image.js'
 import { executeOmnimuxVideo } from '../media/video.js'
 import { registerSessionModelRoutes } from '../session/http.js'
@@ -127,6 +127,10 @@ export function mountHostInjectedRoutes(ctx, deps) {
       getConnection: () => ctx.get?.('connection'),
       gate: hub.gate,
     }), 'omnimux: direct media generate HTTP')
+    httpCtx.effect(() => registerDirectMediaAssetRoutes(server, {
+      outputDir: path.join(hubHomeDir(), 'omnimux', 'generations'),
+      getConnection: () => ctx.get?.('connection'),
+    }), 'omnimux: direct media asset HTTP')
   })
 
   ctx.inject(['webServer', 'omnimuxBots'], (botCtx) => {
