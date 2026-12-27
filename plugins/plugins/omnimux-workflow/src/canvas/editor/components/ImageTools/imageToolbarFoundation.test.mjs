@@ -44,4 +44,13 @@ test('ImageLightboxModal binds non-passive wheel listener and blocks zoom key pr
 test('useImageNodeTools guards rotate double-clicks with a ref and resets lightbox when previewUrl clears', () => {
   assert.match(toolsHookSrc, /const rotatingRef = useRef\(false\);/);
   assert.match(toolsHookSrc, /if \(mode === 'lightbox' && !previewUrl\)/);
+  assert.match(toolsHookSrc, /const croppingRef = useRef\(false\);/);
+  assert.match(toolsHookSrc, /mode === 'crop' && \(!previewUrl \|\| isOffline \|\| isGenerating\)/);
+});
+
+test('cropImageToBlob cleans up canvas dimensions and releases object URL in finally', () => {
+  const cropIdx = processorSrc.indexOf('export async function cropImageToBlob');
+  assert.ok(cropIdx > 0, 'cropImageToBlob must be exported');
+  const cropSrc = processorSrc.slice(cropIdx);
+  assert.match(cropSrc, /finally\s*\{\s*canvas\.width = 0;\s*canvas\.height = 0;\s*loaded\.release\(\);/);
 });

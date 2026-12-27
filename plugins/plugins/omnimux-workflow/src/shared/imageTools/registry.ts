@@ -16,6 +16,15 @@ export const IMAGE_TOOL_REGISTRY: readonly ImageToolMeta[] = Object.freeze([
     order: 30,
   },
   {
+    id: 'crop',
+    labelKey: 'imgTool.crop.title',
+    titleKey: 'imgTool.crop.title',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    order: 60,
+  },
+  {
     id: 'replace',
     labelKey: 'pill.replace',
     titleKey: 'pill.replace',

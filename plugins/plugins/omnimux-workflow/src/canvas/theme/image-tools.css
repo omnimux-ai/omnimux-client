@@ -387,3 +387,156 @@
   color: var(--dsw-alias-label-tertiary, var(--wb-text-muted));
   text-align: center;
 }
+
+.wf-imgtool-crop-dialog {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: 94vw;
+  max-height: 92vh;
+}
+
+.wf-imgtool-crop-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
+  background: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
+  box-shadow: var(--wb-shadow-pop);
+}
+
+.wf-imgtool-crop-ratios {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.wf-imgtool-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--wb-text-secondary));
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wf-imgtool-chip:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--wb-pill-hover));
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+}
+
+.wf-imgtool-chip--on {
+  background: var(--dsw-alias-interactive-bg-hover, var(--wb-pill-hover));
+  border-color: var(--dsw-alias-border-l2, var(--wb-border-strong));
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  font-weight: 600;
+}
+
+.wf-imgtool-crop-stage-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
+  background: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
+}
+
+.wf-imgtool-crop-stage {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+  overflow: visible;
+  touch-action: none;
+  user-select: none;
+}
+
+.wf-imgtool-crop-img {
+  display: block;
+  max-width: 82vw;
+  max-height: 70vh;
+  pointer-events: none;
+}
+
+.wf-imgtool-crop-mask-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wf-imgtool-crop-shade {
+  position: absolute;
+  box-shadow: 0 0 0 9999px color-mix(in srgb, var(--wb-bg-canvas) 68%, transparent);
+}
+
+.wf-imgtool-crop-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--dsw-alias-label-primary, var(--wb-text-primary));
+  touch-action: none;
+  cursor: move;
+}
+
+.wf-imgtool-crop-grid-v,
+.wf-imgtool-crop-grid-h {
+  position: absolute;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary, var(--wb-text-primary)) 36%, transparent);
+  pointer-events: none;
+}
+
+.wf-imgtool-crop-grid-v {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.wf-imgtool-crop-grid-h {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.wf-imgtool-crop-handle {
+  position: absolute;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
+  border: 2px solid var(--dsw-alias-label-primary, var(--wb-text-primary));
+  touch-action: none;
+}
+
+.wf-imgtool-crop-handle--nw { left: -6px; top: -6px; cursor: nwse-resize; }
+.wf-imgtool-crop-handle--ne { right: -6px; top: -6px; cursor: nesw-resize; }
+.wf-imgtool-crop-handle--sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
+.wf-imgtool-crop-handle--se { right: -6px; bottom: -6px; cursor: nwse-resize; }
+.wf-imgtool-crop-handle--n { left: calc(50% - 6px); top: -6px; cursor: ns-resize; }
+.wf-imgtool-crop-handle--s { left: calc(50% - 6px); bottom: -6px; cursor: ns-resize; }
+.wf-imgtool-crop-handle--w { left: -6px; top: calc(50% - 6px); cursor: ew-resize; }
+.wf-imgtool-crop-handle--e { right: -6px; top: calc(50% - 6px); cursor: ew-resize; }
+
+.wf-imgtool-crop-dim {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border));
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
