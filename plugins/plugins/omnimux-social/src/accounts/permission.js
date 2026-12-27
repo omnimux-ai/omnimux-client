@@ -1,5 +1,74 @@
+import { isAlternativeNumericIpv4, isBlockedIp, isPrivateHostname, normalizeHostname } from '../../lib/host-kit.js'
 import { MCP_TOOL_PREFIX } from '../constants.js'
 import { SocialError } from '../errors.js'
+
+const DRAFT_SAFE_HINT_RE = /(save\s+draft|draft\s+only|save\s+as\s+draft|存草稿|保存草稿|暂存|预览|preview|cancel|取消)/i
+const PUBLISH_OR_RISK_ACTION_RE = /\b(publish|post\s+now|submit\s+post|send\s+post|delete\s+account|delete\s+post|remove\s+account|purchase|checkout|pay\s+now|transfer|wire|confirm\s+payment)\b|立即发布|确认发布|发布作品|发布笔记|删除账号|永久删除|立即付款|确认支付|提交订单/i
+const EXACT_RISKY_LABEL_RE = /^(?:publish|post|submit|delete|pay|send|发布|发表|提交|删除|支付|发送)$/i
+
+function makePolicyDenyDecision(code, reason) {
+  return {
+    kind: 'deny',
+    reason,
+    info: { name: 'SocialError', code },
+  }
+}
+
+function checkMcpOpenUrlSafety(args) {
+  const candidates = [args?.url, args?.targetUrl, args?.href].filter((v) => typeof v === 'string' && v.trim())
+  for (const raw of candidates) {
+    let parsed
+    try {
+      parsed = new URL(raw.trim())
+    } catch {
+      return makePolicyDenyDecision('unsafe-url', `MCP browser navigation blocked: invalid URL "${raw.trim()}"`)
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return makePolicyDenyDecision('unsafe-url', `MCP browser navigation blocked: scheme "${parsed.protocol}" is not allowed`)
+    }
+    const hostname = normalizeHostname(parsed.hostname)
+    const isSingleLabelHost = !hostname.includes('.') && !hostname.includes(':')
+    if (
+      !hostname ||
+      isSingleLabelHost ||
+      isAlternativeNumericIpv4(hostname) ||
+      isPrivateHostname(hostname, { allowPublicIpv6Literal: true })
+    ) {
+      return makePolicyDenyDecision('unsafe-url', `MCP browser navigation blocked: loopback or private host "${hostname || raw}" is forbidden`)
+    }
+  }
+  return null
+}
+
+function checkMcpPublishSemantics(upstreamToolName, args) {
+  if (!args || typeof args !== 'object') return null
+  if (args.purpose === 'publish_or_submit' || args.submit === true) {
+    return makePolicyDenyDecision(
+      'publish-confirmation-required',
+      `MCP ${upstreamToolName} blocked: high-risk publish/submit actions must go through social_publish_manage with confirm: true`,
+    )
+  }
+  const fields = [args.text, args.label, args.name, args.selector, args.target, args.ariaLabel]
+    .filter((v) => typeof v === 'string' && v.trim())
+    .map((v) => v.trim())
+  if (fields.some((f) => DRAFT_SAFE_HINT_RE.test(f))) {
+    return null
+  }
+  const keyName = typeof args.key === 'string' ? args.key.trim().toLowerCase() : ''
+  const isEnterSubmit = upstreamToolName === 'fury_type' && (
+    args.pressEnter === true ||
+    args.enter === true ||
+    (keyName === 'enter' && args.purpose !== 'search')
+  )
+  const hitText = fields.find((f) => PUBLISH_OR_RISK_ACTION_RE.test(f) || EXACT_RISKY_LABEL_RE.test(f))
+  if (hitText || isEnterSubmit) {
+    return makePolicyDenyDecision(
+      'publish-confirmation-required',
+      `MCP ${upstreamToolName} blocked: detected high-risk publish/delete/payment action (${hitText || 'Enter submit'}); use social_publish_manage with confirm: true`,
+    )
+  }
+  return null
+}
 
 export const MCP_PROFILE_TARGETING_TOOLS = Object.freeze(new Set([
   'fury_update_profile',
@@ -200,6 +269,14 @@ export function createMcpBrowserPermissionGuard({ accountsStore, driver, logger 
     const refs = extractMcpProfileRefs(exec?.arguments)
     if (!isProfileTargeting && refs.length === 0) return null
     if (exec?.signal?.aborted) return { kind: 'cancel' }
+    if (upstreamToolName === 'fury_open_url') {
+      const unsafeUrl = checkMcpOpenUrlSafety(exec?.arguments)
+      if (unsafeUrl) return unsafeUrl
+    }
+    if (upstreamToolName === 'fury_click' || upstreamToolName === 'fury_type') {
+      const riskyAction = checkMcpPublishSemantics(upstreamToolName, exec?.arguments)
+      if (riskyAction) return riskyAction
+    }
 
     let accounts
     try {

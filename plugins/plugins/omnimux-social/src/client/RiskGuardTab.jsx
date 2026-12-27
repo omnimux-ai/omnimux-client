@@ -79,6 +79,33 @@ const AUDIT_EVENT_META = {
   stage_changed: { key: 'riskAuditEvStageChanged', variant: 'info' },
   preset_changed: { key: 'riskAuditEvPresetChanged', variant: 'info' },
   write_success: { key: 'riskAuditEvWriteSuccess', variant: 'success' },
+  exit_ip_lock_enabled: { key: 'riskAuditEvExitIpLockOn', variant: 'info' },
+  exit_ip_lock_disabled: { key: 'riskAuditEvExitIpLockOff', variant: 'warning' },
+  exit_ip_lock_rebound: { key: 'riskAuditEvExitIpLockRebind', variant: 'warning' },
+  profile_locale_aligned: { key: 'riskAuditEvAlignLocale', variant: 'success' },
+}
+
+function renderPurityBadge(purity, t) {
+  if (!purity || !purity.kind) return null
+  const score = String(purity.score ?? 0)
+  switch (purity.kind) {
+    case 'mobile':
+      return <Badge variant="success">{t('riskPurityMobile').replace('{score}', score)}</Badge>
+    case 'residential':
+      return <Badge variant="success">{t('riskPurityResidential').replace('{score}', score)}</Badge>
+    case 'residential_isp':
+      return <Badge variant="success">{t('riskPurityResidentialIsp').replace('{score}', score)}</Badge>
+    case 'datacenter':
+      return <Badge variant="warning">{t('riskPurityDatacenter').replace('{score}', score)}</Badge>
+    default:
+      return <Badge variant="neutral">{t('riskPurityUnknown').replace('{score}', score)}</Badge>
+  }
+}
+
+function renderConsistencyBadge(level, t) {
+  if (level === 'high') return <Badge variant="error">{t('riskConsistencyHigh')}</Badge>
+  if (level === 'warn') return <Badge variant="warning">{t('riskConsistencyWarn')}</Badge>
+  return <Badge variant="success">{t('riskConsistencyPass')}</Badge>
 }
 
 const AUDIT_REASON_MAP = {
@@ -144,12 +171,15 @@ export function RiskGuardTab({
   const [overrideReason, setOverrideReason] = useState('')
   const [overrideClearBreaker, setOverrideClearBreaker] = useState(false)
   const [releaseLockTarget, setReleaseLockTarget] = useState(null)
+  const [unlockExitTarget, setUnlockExitTarget] = useState(null)
   const [snapshotAt, setSnapshotAt] = useState(() => Date.now())
   const [nowMs, setNowMs] = useState(() => Date.now())
 
   const accounts = riskOverview?.accounts || []
   const activeBreakers = riskOverview?.activeBreakers || []
   const activeLocks = riskOverview?.activeLocks || []
+  const collisionClusters = riskOverview?.collisionClusters || []
+  const consistencySummary = riskOverview?.consistencySummary || {}
   const auditLog = riskOverview?.auditLog || []
   const summary = riskOverview?.summary || {}
   const activePreset = riskOverview?.activePreset || 'balanced'
@@ -175,6 +205,7 @@ export function RiskGuardTab({
   useEffect(() => {
     if (!stageVisible) {
       setReleaseLockTarget(null)
+      setUnlockExitTarget(null)
       setOverrideTarget(null)
     }
   }, [stageVisible])
@@ -220,6 +251,13 @@ export function RiskGuardTab({
   const coolingCount = summary.cooling ?? 0
   const restrictedCount = summary.restricted ?? 0
   const openBreakersCount = summary.openBreakers ?? activeBreakers.length
+  const passCount = consistencySummary.pass ?? accounts.filter((a) => (a.consistency?.level || 'pass') === 'pass').length
+  const warnCount = consistencySummary.warn ?? accounts.filter((a) => a.consistency?.level === 'warn').length
+  const highCount = consistencySummary.high ?? accounts.filter((a) => a.consistency?.level === 'high').length
+  const lockedCount = consistencySummary.lockedCount ?? accounts.filter((a) => a.strictExitIpLock).length
+  const datacenterAccounts = accounts.filter((a) => a.ipPurity?.isDatacenter)
+  const driftAccounts = accounts.filter((a) => a.consistency?.checks?.some((c) => c.id === 'exit_ip_drift_lock' && c.level === 'high'))
+  const totalCollisionAlerts = collisionClusters.length + driftAccounts.length + datacenterAccounts.length
 
   const platformFilterOptions = useMemo(() => buildPlatformSelectOptions(t('filterAll')), [t])
 
@@ -282,11 +320,27 @@ export function RiskGuardTab({
 
   return (
     <>
-      {hasRiskAlerts && (
-        <div className="omnimux-social-summary-strip" aria-label={t('tabRisk')}>
+      {(accounts.length > 0 || hasRiskAlerts) && (
+        <div className="omnimux-social-summary-strip" data-risk-kpi-strip="true" aria-label={t('tabRisk')}>
           <span className="omnimux-social-summary-item">
-            <span>{t('riskKpiActive')}</span>
-            <strong>{activeCount}</strong>
+            <span>{t('riskKpiPass')}</span>
+            <strong>{passCount}</strong>
+          </span>
+          <span className="omnimux-social-summary-item" data-tone={warnCount > 0 ? 'warn' : undefined}>
+            <span>{t('riskKpiWarn')}</span>
+            <strong>{warnCount}</strong>
+          </span>
+          <span className="omnimux-social-summary-item" data-tone={highCount > 0 ? 'error' : undefined}>
+            <span>{t('riskKpiHigh')}</span>
+            <strong>{highCount}</strong>
+          </span>
+          <span className="omnimux-social-summary-item">
+            <span>{t('riskKpiLocked')}</span>
+            <strong>{lockedCount}</strong>
+          </span>
+          <span className="omnimux-social-summary-item" data-tone={openBreakersCount > 0 ? 'error' : undefined}>
+            <span>{t('riskKpiBreakers')}</span>
+            <strong>{openBreakersCount}</strong>
           </span>
           {coolingCount > 0 && (
             <span className="omnimux-social-summary-item" data-tone="warn">
@@ -300,12 +354,67 @@ export function RiskGuardTab({
               <strong>{restrictedCount}</strong>
             </span>
           )}
-          {openBreakersCount > 0 && (
-            <span className="omnimux-social-summary-item" data-tone="error">
-              <span>{t('riskKpiBreakers')}</span>
-              <strong>{openBreakersCount}</strong>
+          {activeCount > 0 && hasRiskAlerts && (
+            <span className="omnimux-social-summary-item">
+              <span>{t('riskKpiActive')}</span>
+              <strong>{activeCount}</strong>
             </span>
           )}
+        </div>
+      )}
+
+      {totalCollisionAlerts > 0 && (
+        <div
+          className="omnimux-social-card omnimux-social-risk-alert-card"
+          data-risk-alerts-card="true"
+          data-has-high={collisionClusters.length > 0 || driftAccounts.length > 0 ? 'true' : 'false'}
+        >
+          <div className="omnimux-social-card-head">
+            <span className="omnimux-social-row">
+              <h2 className="omnimux-social-card-title">{t('riskCollisionCardTitle')}</h2>
+              <Badge variant={collisionClusters.length > 0 || driftAccounts.length > 0 ? 'error' : 'warning'}>
+                {totalCollisionAlerts}
+              </Badge>
+            </span>
+            <span className="omnimux-social-subline">{t('riskCollisionHint')}</span>
+          </div>
+          <div className="omnimux-social-item-list">
+            {collisionClusters.map((cluster) => (
+              <div key={cluster.id} className="omnimux-social-list-row">
+                <div className="omnimux-social-row">
+                  <Badge variant="error">{t('riskCollisionTag')}</Badge>
+                  <strong>{resolvePlatformInfo(cluster.platform).label}</strong>
+                  <span className="omnimux-social-mono">{cluster.exitKey}</span>
+                  <span className="omnimux-social-subline">
+                    {cluster.accounts.map((a) => a.handle).join(', ')}
+                  </span>
+                </div>
+                <Badge variant="error">{t('riskCollisionBlocked')}</Badge>
+              </div>
+            ))}
+            {driftAccounts.map((acc) => (
+              <div key={`drift:${acc.accountId}`} className="omnimux-social-list-row">
+                <div className="omnimux-social-row">
+                  <Badge variant="error">{t('riskDriftTag')}</Badge>
+                  <strong>{acc.handle}</strong>
+                  <span className="omnimux-social-mono">
+                    {`${acc.boundExitIp || '—'} -> ${acc.exitIp || '—'}`}
+                  </span>
+                </div>
+                <Badge variant="error">{t('riskDriftLocked')}</Badge>
+              </div>
+            ))}
+            {datacenterAccounts.map((acc) => (
+              <div key={`dc:${acc.accountId}`} className="omnimux-social-list-row">
+                <div className="omnimux-social-row">
+                  <Badge variant="warning">{t('riskDatacenterTag')}</Badge>
+                  <strong>{acc.handle}</strong>
+                  <span className="omnimux-social-mono">{acc.ipPurity?.reason || acc.exitIp || ''}</span>
+                </div>
+                <Badge variant="warning">{t('riskDatacenterHint')}</Badge>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -479,17 +588,35 @@ export function RiskGuardTab({
                           {t('riskCooldownRemaining').replace('{time}', formatCooldownMmSs(remainingMs))}
                         </span>
                       )}
+                      {item.consistency?.level && renderConsistencyBadge(item.consistency.level, t)}
+                      {item.strictExitIpLock && (
+                        <Badge variant="info" data-exit-lock-badge={item.accountId}>
+                          {t('riskExitLockedBadge')}
+                        </Badge>
+                      )}
                       {riskStageBadge(item.stage, t)}
                     </div>
                   </div>
 
                   <div className="omnimux-social-kv-list">
                     <div className="omnimux-social-kv">
-                      <span className="omnimux-social-kv-k">{t('colProxy')}</span>
+                      <span className="omnimux-social-kv-k">{t('riskExitIpLabel')}</span>
                       <span className="omnimux-social-kv-v omnimux-social-mono" title={item.exitKey}>
-                        {item.exitKey}
+                        {item.exitIp ? `${item.exitIp}${item.exitCountry ? ` (${item.exitCountry})` : ''}` : item.exitKey}
                       </span>
                     </div>
+                    {item.strictExitIpLock && item.boundExitIp && (
+                      <div className="omnimux-social-kv">
+                        <span className="omnimux-social-kv-k">{t('riskBoundIpLabel')}</span>
+                        <span className="omnimux-social-kv-v omnimux-social-mono">{item.boundExitIp}</span>
+                      </div>
+                    )}
+                    {item.ipPurity && (
+                      <div className="omnimux-social-kv">
+                        <span className="omnimux-social-kv-k">{t('riskPurityLabel')}</span>
+                        <span className="omnimux-social-kv-v">{renderPurityBadge(item.ipPurity, t)}</span>
+                      </div>
+                    )}
                     <div className="omnimux-social-kv">
                       <span className="omnimux-social-kv-k">{t('riskQuotaLabel')}</span>
                       <span className="omnimux-social-kv-v omnimux-social-table-num">
@@ -508,11 +635,54 @@ export function RiskGuardTab({
                     </div>
                   </div>
 
+                  {item.consistency && item.consistency.level !== 'pass' && (
+                    <div className="omnimux-social-risk-issues">
+                      {item.consistency.checks
+                        .filter((c) => c && (c.level === 'high' || c.level === 'warn'))
+                        .slice(0, 3)
+                        .map((c) => (
+                          <div key={c.id}>{c.message}</div>
+                        ))}
+                    </div>
+                  )}
+
                   {item.lastFailureReason && (
                     <div className="omnimux-social-subline">{item.lastFailureReason}</div>
                   )}
 
                   <div className="omnimux-social-row">
+                    {item.alignable && item.profileId && (
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        data-align-locale-btn={item.accountId}
+                        loading={busyKey === `align:${item.accountId}`}
+                        onClick={() => void runOp(`align:${item.accountId}`, () => api.alignRiskLocale({ accountId: item.accountId }))}
+                      >
+                        {t('riskAlignLocaleBtn')}
+                      </Button>
+                    )}
+                    {item.strictExitIpLock ? (
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        data-unlock-exit-ip-btn={item.accountId}
+                        loading={busyKey === `unlock_exit:${item.accountId}`}
+                        onClick={() => setUnlockExitTarget(item)}
+                      >
+                        {t('riskUnlockExitIpBtn')}
+                      </Button>
+                    ) : item.exitIp ? (
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        data-lock-exit-ip-btn={item.accountId}
+                        loading={busyKey === `lock_exit:${item.accountId}`}
+                        onClick={() => void runOp(`lock_exit:${item.accountId}`, () => api.setExitIpLock({ accountId: item.accountId, enabled: true, exitIp: item.exitIp }))}
+                      >
+                        {t('riskLockExitIpBtn')}
+                      </Button>
+                    ) : null}
                     <Button
                       variant="secondary"
                       size="xs"
@@ -594,6 +764,29 @@ export function RiskGuardTab({
           )}
         </div>
       </details>
+
+      <ConfirmModal
+        open={Boolean(unlockExitTarget)}
+        onClose={() => setUnlockExitTarget(null)}
+        title={t('riskUnlockExitIpTitle')}
+        message={t('riskUnlockExitIpDesc').replace('{handle}', unlockExitTarget?.handle || '')}
+        confirmVariant="danger"
+        confirmLabel={t('riskUnlockExitIpConfirm')}
+        cancelLabel={t('cancel')}
+        confirmLoading={Boolean(unlockExitTarget && busyKey === `unlock_exit:${unlockExitTarget.accountId}`)}
+        onConfirm={() => {
+          const target = unlockExitTarget
+          if (!target) return
+          void runOp(`unlock_exit:${target.accountId}`, async () => {
+            const res = await api.setExitIpLock({ accountId: target.accountId, enabled: false, confirm: true })
+            if (res && res.ok === false) {
+              throw new Error(res.message || res.error || t('errorOperation'))
+            }
+            setUnlockExitTarget(null)
+            return res
+          })
+        }}
+      />
 
       <ConfirmModal
         open={Boolean(releaseLockTarget)}

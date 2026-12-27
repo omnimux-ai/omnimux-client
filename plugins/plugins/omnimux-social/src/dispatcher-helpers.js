@@ -4,6 +4,7 @@ import {
   assertProfilesAgentUsable,
   findBlockingAccountForProfile,
 } from './accounts/permission.js'
+import { classifyIpPurity } from './engine/ip-purity.js'
 import { SocialError } from './errors.js'
 
 export function resolveAccountProxyId(acc, profiles = []) {
@@ -17,10 +18,24 @@ export function extractNetworkProbeInfo(raw) {
   const ok = result.ok !== false && !result.error
   const rawLatency = result.latency_ms ?? result.latencyMs
   const latencyMs = typeof rawLatency === 'number' && Number.isFinite(rawLatency) ? Math.round(rawLatency) : null
+  const exitOrg = result.org || result.isp || result.asn || null
+  const exitTimezone = result.timezone || result.tz || null
+  const ipPurity = ok
+    ? classifyIpPurity({
+        org: result.org || null,
+        isp: result.isp || null,
+        asn: result.asn || null,
+        suggestedKind: result.suggested_kind || result.suggestedKind || null,
+        notes: result.notes || result.diagnose_notes || null,
+      })
+    : null
   return {
     ok,
     exitIp: result.ip || result.exit_ip || null,
     exitCountry: result.country || result.country_code || null,
+    exitOrg,
+    exitTimezone,
+    ipPurity,
     latencyMs,
     error: ok ? null : String(result.error || result.message || 'Network check failed'),
   }

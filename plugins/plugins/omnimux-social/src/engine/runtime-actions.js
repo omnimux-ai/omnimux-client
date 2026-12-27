@@ -2,7 +2,8 @@ import { resolveAccountProfileUrl, validateNavigationUrl } from '../accounts/pro
 import { SocialError } from '../errors.js'
 import { redactAny, redactProxy } from '../redact.js'
 import { requireConfirm } from '../../lib/host-kit.js'
-import { normalizeExplicitProfileIds } from '../dispatcher-helpers.js'
+import { extractNetworkProbeInfo, normalizeExplicitProfileIds } from '../dispatcher-helpers.js'
+import { evaluateExitIpUsage } from './ip-purity.js'
 import { parseProxyBatch, redactParsedProxy } from './proxy-parser.js'
 
 /**
@@ -308,9 +309,27 @@ export function createRuntimeActions({
         }
       }
       case 'check_proxy':
-        return driver.checkProxy({ proxyId: params.proxyId, action: 'check', geoipPath: params.geoipPath })
-      case 'diagnose_proxy':
-        return driver.checkProxy({ proxyId: params.proxyId, action: 'diagnose', geoipPath: params.geoipPath })
+      case 'diagnose_proxy': {
+        const proxyAction = action === 'diagnose_proxy' ? 'diagnose' : 'check'
+        const raw = await driver.checkProxy({ proxyId: params.proxyId, action: proxyAction, geoipPath: params.geoipPath })
+        const probe = extractNetworkProbeInfo(raw)
+        const [allAccounts, driverCtx] = await Promise.all([
+          accountsStore.list().catch(() => []),
+          ctx.safeLoadDriverContext(),
+        ])
+        const exitIpUsage = evaluateExitIpUsage({
+          exitIp: probe.exitIp,
+          proxyId: params.proxyId,
+          accounts: allAccounts,
+          profiles: driverCtx.profiles,
+          proxies: driverCtx.proxies,
+        })
+        return {
+          ...raw,
+          ipPurity: probe.ipPurity,
+          exitIpUsage,
+        }
+      }
       case 'rotate_proxy':
         return driver.checkProxy({ proxyId: params.proxyId, action: 'rotate', geoipPath: params.geoipPath })
       case 'delete_proxy': {

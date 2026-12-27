@@ -117,18 +117,20 @@ export function createPreflightInjectStage({
 
     const consistency = evaluateAccountConsistency({
       account,
-      profile,
-      proxy,
+      accounts: ctxData.accounts,
+      profiles: ctxData.profiles,
+      proxies: ctxData.proxies,
       devices: ctxData.devices || [],
-      allAccounts: ctxData.accounts,
-      allProxies: ctxData.proxies,
     })
     if (consistency.level === 'high') {
+      const highMessages = Array.isArray(consistency.checks)
+        ? consistency.checks.filter((c) => c?.level === 'high' && c.message).map((c) => c.message)
+        : []
       const res = await recordsStore.updateTask(recordId, task.id, {
         status: 'failed',
         reasonCode: 'consistency-high-risk',
         exitKey,
-        message: consistency.warnings.join('; ') || 'High anti-association consistency risk blocked preflight.',
+        message: highMessages.join('; ') || 'High anti-association consistency risk blocked preflight.',
       })
       runtime.emitProgress({ record: res.record, task, status: 'failed', phase: 'preflight', detail: res.task?.message || '' })
       return { passed: false, record: res.record, account, profile, exitKey }

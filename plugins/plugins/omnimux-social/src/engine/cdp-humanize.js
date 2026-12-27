@@ -313,11 +313,129 @@ export function generateWheelSteps(deltaX, deltaY, { speed = 1.0, rng = Math.ran
 
 const ASCII_PRINTABLE_RE = /^[\x20-\x7e]+$/
 
+const US_PUNCT_MAP = Object.freeze({
+  ' ': { code: 'Space', vk: 32, shift: false },
+  '-': { code: 'Minus', vk: 189, shift: false },
+  '_': { code: 'Minus', vk: 189, shift: true },
+  '=': { code: 'Equal', vk: 187, shift: false },
+  '+': { code: 'Equal', vk: 187, shift: true },
+  '[': { code: 'BracketLeft', vk: 219, shift: false },
+  '{': { code: 'BracketLeft', vk: 219, shift: true },
+  ']': { code: 'BracketRight', vk: 221, shift: false },
+  '}': { code: 'BracketRight', vk: 221, shift: true },
+  '\\': { code: 'Backslash', vk: 220, shift: false },
+  '|': { code: 'Backslash', vk: 220, shift: true },
+  ';': { code: 'Semicolon', vk: 186, shift: false },
+  ':': { code: 'Semicolon', vk: 186, shift: true },
+  "'": { code: 'Quote', vk: 222, shift: false },
+  '"': { code: 'Quote', vk: 222, shift: true },
+  ',': { code: 'Comma', vk: 188, shift: false },
+  '<': { code: 'Comma', vk: 188, shift: true },
+  '.': { code: 'Period', vk: 190, shift: false },
+  '>': { code: 'Period', vk: 190, shift: true },
+  '/': { code: 'Slash', vk: 191, shift: false },
+  '?': { code: 'Slash', vk: 191, shift: true },
+  '`': { code: 'Backquote', vk: 192, shift: false },
+  '~': { code: 'Backquote', vk: 192, shift: true },
+  '!': { code: 'Digit1', vk: 49, shift: true },
+  '@': { code: 'Digit2', vk: 50, shift: true },
+  '#': { code: 'Digit3', vk: 51, shift: true },
+  '$': { code: 'Digit4', vk: 52, shift: true },
+  '%': { code: 'Digit5', vk: 53, shift: true },
+  '^': { code: 'Digit6', vk: 54, shift: true },
+  '&': { code: 'Digit7', vk: 55, shift: true },
+  '*': { code: 'Digit8', vk: 56, shift: true },
+  '(': { code: 'Digit9', vk: 57, shift: true },
+  ')': { code: 'Digit0', vk: 48, shift: true },
+})
+
+const FAST_BIGRAMS = new Set([
+  'th', 'he', 'in', 'er', 'an', 're', 'on', 'at', 'en', 'nd',
+  'ti', 'es', 'or', 'te', 'of', 'ed', 'is', 'it', 'al', 'ar',
+  'st', 'to', 'nt', 'ng', 'se', 'ha', 'as', 'ou', 'io', 'le',
+])
+
+const graphemeSegmenter = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  : null
+
+function splitGraphemes(text) {
+  if (graphemeSegmenter) {
+    return Array.from(graphemeSegmenter.segment(text), (seg) => seg.segment)
+  }
+  return Array.from(text)
+}
+
+export function resolveUsKeyMeta(ch) {
+  if (/^[a-z]$/.test(ch)) {
+    const upper = ch.toUpperCase()
+    return { code: `Key${upper}`, vk: upper.charCodeAt(0), shift: false }
+  }
+  if (/^[A-Z]$/.test(ch)) {
+    return { code: `Key${ch}`, vk: ch.charCodeAt(0), shift: true }
+  }
+  if (/^[0-9]$/.test(ch)) {
+    return { code: `Digit${ch}`, vk: ch.charCodeAt(0), shift: false }
+  }
+  return US_PUNCT_MAP[ch] || null
+}
+
+function buildKeystrokeSteps(text, rng) {
+  const steps = []
+  let prev = ''
+  for (const ch of text) {
+    let flightMs = clamp(sampleGaussian(rng, 68, 22), 26, 190)
+    if (prev && FAST_BIGRAMS.has((prev + ch).toLowerCase())) {
+      flightMs *= sampleUniform(rng, 0.68, 0.85)
+    }
+    if (prev === ' ' || prev === ',' || prev === '.') {
+      flightMs += sampleUniform(rng, 35, 110)
+    }
+    const keyMeta = resolveUsKeyMeta(ch)
+    if (keyMeta?.shift) {
+      flightMs += sampleUniform(rng, 18, 52)
+    }
+    const dwellMs = clamp(sampleGaussian(rng, 52, 14), 24, 115)
+    steps.push({
+      kind: 'char',
+      text: ch,
+      flightMs: Math.round(flightMs),
+      dwellMs: Math.round(dwellMs),
+      ...(keyMeta ? { code: keyMeta.code, windowsVirtualKeyCode: keyMeta.vk, modifiers: keyMeta.shift ? 8 : 0 } : {}),
+    })
+    prev = ch
+  }
+  return steps
+}
+
+function appendChunkedLineSteps(line, steps, rng, isFirstGlobal) {
+  const clusters = splitGraphemes(line)
+  let idx = 0
+  while (idx < clusters.length) {
+    const chunkLen = Math.max(1, Math.round(sampleUniform(rng, 4, 10)))
+    let end = Math.min(clusters.length, idx + chunkLen)
+    for (let j = Math.min(clusters.length - 1, end + 2); j > idx + 2; j -= 1) {
+      if (j < end - 2) break
+      if (/[\s,.!?;:，。！？；：]/.test(clusters[j])) {
+        end = j + 1
+        break
+      }
+    }
+    const piece = clusters.slice(idx, end).join('')
+    const isBreak = /[。！？!?]/.test(piece.slice(-1))
+    const delayMs = isFirstGlobal && idx === 0 && steps.length === 0
+      ? 0
+      : Math.round(clamp(sampleGaussian(rng, isBreak ? 145 : 65, isBreak ? 38 : 22), 24, 280))
+    steps.push({ kind: 'insert', text: piece, delayMs })
+    idx = end
+  }
+}
+
 /**
  * Plan humanized typing for CDP:
- * - Short printable ASCII uses per-character dwell/flight pacing.
- * - Longer text or non-ASCII/CJK/newline text uses natural chunked insertion to avoid
- *   IME breakage and overly slow caption submission.
+ * - Short single-line printable ASCII uses per-character dwell/flight pacing with US key codes & fast bigrams.
+ * - Multi-line text splits `\r?\n` into physical `Enter` key events for rich editors.
+ * - Longer or non-ASCII/CJK/emoji text uses grapheme-cluster-safe chunked insertion.
  */
 export function generateTypingPlan(text, { maxKeystrokeChars = 48, rng = Math.random } = {}) {
   const value = String(text ?? '')
@@ -327,49 +445,25 @@ export function generateTypingPlan(text, { maxKeystrokeChars = 48, rng = Math.ra
 
   const maxChars = Math.max(1, Math.trunc(maxKeystrokeChars) || 48)
   if (value.length <= maxChars && ASCII_PRINTABLE_RE.test(value)) {
-    const steps = []
-    let prev = ''
-    for (const ch of value) {
-      let flightMs = clamp(sampleGaussian(rng, 68, 22), 26, 190)
-      if (prev === ' ' || prev === ',' || prev === '.') {
-        flightMs += sampleUniform(rng, 35, 110)
-      }
-      if (ch !== ch.toLowerCase() && ch === ch.toUpperCase()) {
-        flightMs += sampleUniform(rng, 18, 52)
-      }
-      const dwellMs = clamp(sampleGaussian(rng, 52, 14), 24, 115)
-      steps.push({
-        kind: 'char',
-        text: ch,
-        flightMs: Math.round(flightMs),
-        dwellMs: Math.round(dwellMs),
-      })
-      prev = ch
-    }
-    return { mode: 'keystrokes', steps }
+    return { mode: 'keystrokes', steps: buildKeystrokeSteps(value, rng) }
   }
 
+  const normalized = value.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  const lines = normalized.split('\n')
   const steps = []
-  const chars = Array.from(value)
-  let idx = 0
-  while (idx < chars.length) {
-    const chunkLen = Math.max(1, Math.round(sampleUniform(rng, 4, 10)))
-    let end = Math.min(chars.length, idx + chunkLen)
-    // Prefer splitting cleanly at natural punctuation or whitespace when near chunk boundary
-    for (let j = Math.min(chars.length - 1, end + 2); j > idx + 2; j -= 1) {
-      if (j < end - 2) break
-      if (/[\s,.!?;:，。！？；：\n]/.test(chars[j])) {
-        end = j + 1
-        break
-      }
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+    const line = lines[lineIdx]
+    if (line.length > 0) {
+      appendChunkedLineSteps(line, steps, rng, lineIdx === 0)
     }
-    const piece = chars.slice(idx, end).join('')
-    const isBreak = /[\n。！？!?]/.test(piece.slice(-1))
-    const delayMs = idx === 0
-      ? 0
-      : Math.round(clamp(sampleGaussian(rng, isBreak ? 145 : 65, isBreak ? 38 : 22), 24, 280))
-    steps.push({ kind: 'insert', text: piece, delayMs })
-    idx = end
+    if (lineIdx + 1 < lines.length) {
+      steps.push({
+        kind: 'enter',
+        text: '\n',
+        delayMs: Math.round(clamp(sampleGaussian(rng, 110, 30), 40, 220)),
+        dwellMs: Math.round(clamp(sampleGaussian(rng, 48, 12), 22, 95)),
+      })
+    }
   }
   return { mode: 'chunked_insert', steps }
 }

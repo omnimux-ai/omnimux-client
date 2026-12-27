@@ -5622,6 +5622,22 @@ button.omnimux-social-evidence-thumb-btn {
   border-radius: 6px;
   background: var(--dsw-alias-bg-layer-2);
 }
+.omnimux-social-risk-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-social-risk-alert-card {
+  border-color: var(--dsw-alias-border-l1);
+}
+.omnimux-social-risk-alert-card[data-has-high="true"] {
+  border-color: var(--dsw-alias-state-error-primary, var(--dsw-alias-border-l1));
+}
 @media (prefers-reduced-motion: reduce) {
   .omnimux-social-stage *,
   .omnimux-social-stage *::before,

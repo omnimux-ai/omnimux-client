@@ -400,10 +400,12 @@ export function RuntimeEnvTab({
       const rawLat = result.latency_ms ?? result.latencyMs ?? raw?.latency_ms ?? raw?.latencyMs
       const ms = typeof rawLat === 'number' && Number.isFinite(rawLat) ? Math.round(rawLat) : null
       const ip = result.ip || result.exit_ip || raw?.ip || raw?.exitIp || null
+      const ipPurity = raw?.ipPurity || result.ipPurity || null
+      const exitIpUsage = raw?.exitIpUsage || null
       const reason = ok ? null : String(result.error || result.message || raw?.error || raw?.message || t('errorOperation'))
       setProxyResults((prev) => ({
         ...prev,
-        [px.id]: { ok, ms, ip, reason },
+        [px.id]: { ok, ms, ip, ipPurity, exitIpUsage, reason },
       }))
       if (!ok) {
         notify(t('proxyProbeFail').replace('{reason}', reason), true)
@@ -668,6 +670,39 @@ export function RuntimeEnvTab({
                           >
                             {probeText}
                           </span>
+                        )
+                      )}
+                      {probe?.ok && probe.ipPurity?.kind && (
+                        <Badge
+                          variant={probe.ipPurity.isDatacenter ? 'warning' : probe.ipPurity.kind === 'unknown' ? 'neutral' : 'success'}
+                          data-proxy-purity={px.id}
+                        >
+                          {t(
+                            probe.ipPurity.kind === 'mobile'
+                              ? 'riskPurityMobile'
+                              : probe.ipPurity.kind === 'residential'
+                                ? 'riskPurityResidential'
+                                : probe.ipPurity.kind === 'residential_isp'
+                                  ? 'riskPurityResidentialIsp'
+                                  : probe.ipPurity.kind === 'datacenter'
+                                    ? 'riskPurityDatacenter'
+                                    : 'riskPurityUnknown',
+                          ).replace('{score}', String(probe.ipPurity.score ?? 0))}
+                        </Badge>
+                      )}
+                      {probe?.ok && probe.exitIpUsage && (
+                        probe.exitIpUsage.samePlatformConflict ? (
+                          <Badge variant="error" data-proxy-usage={px.id}>
+                            {t('proxyExitSamePlatWarn').replace('{count}', String(probe.exitIpUsage.samePlatformCount ?? probe.exitIpUsage.accountCount))}
+                          </Badge>
+                        ) : probe.exitIpUsage.used ? (
+                          <Badge variant="warning" data-proxy-usage={px.id}>
+                            {t('proxyExitUsedWarn').replace('{count}', String(probe.exitIpUsage.accountCount))}
+                          </Badge>
+                        ) : (
+                          <Badge variant="success" data-proxy-usage={px.id}>
+                            {t('proxyExitUnique')}
+                          </Badge>
                         )
                       )}
                     </div>

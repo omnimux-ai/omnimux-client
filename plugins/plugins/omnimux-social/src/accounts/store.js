@@ -71,6 +71,12 @@ function cleanOptionalIso(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
+function cleanOptionalIp(value) {
+  if (value === null || value === undefined || value === '') return null
+  const s = typeof value === 'string' ? value.trim() : ''
+  return s || null
+}
+
 function cleanOptionalAvatarUrl(value) {
   return sanitizeSafeHttpUrl(value)
 }
@@ -115,6 +121,9 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
             deviceProvider: acc.runtimeKind === 'device' ? (acc.deviceProvider || 'local') : (acc.deviceProvider ?? null),
             deviceOs: acc.runtimeKind === 'device' ? (acc.deviceOs || 'ios') : (acc.deviceOs ?? null),
             avatarUrl: cleanOptionalAvatarUrl(acc.avatarUrl),
+            strictExitIpLock: acc.runtimeKind === 'device' ? false : Boolean(acc.strictExitIpLock),
+            boundExitIp: acc.runtimeKind === 'device' ? null : cleanOptionalIp(acc.boundExitIp),
+            boundExitIpAt: acc.runtimeKind === 'device' ? null : cleanOptionalIso(acc.boundExitIpAt),
           }
         : acc
     ))
@@ -198,6 +207,9 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
               ? input.agentUsable
               : true)
           : true,
+        strictExitIpLock: runtimeKind === 'browser' ? Boolean(input.strictExitIpLock) : false,
+        boundExitIp: runtimeKind === 'browser' ? cleanOptionalIp(input.boundExitIp) : null,
+        boundExitIpAt: runtimeKind === 'browser' ? cleanOptionalIso(input.boundExitIpAt) : null,
         notes: typeof input.notes === 'string' ? input.notes : '',
         lastProbedAt: input.lastProbedAt || null,
         lastUsedAt: input.lastUsedAt || null,
@@ -244,6 +256,28 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
         next.deviceOs = next.deviceOs || 'ios'
         next.profileId = null
         next.proxyId = null
+        next.strictExitIpLock = false
+        next.boundExitIp = null
+        next.boundExitIpAt = null
+      }
+      if (caller === 'agent' && cur.strictExitIpLock === true) {
+        if (patch.strictExitIpLock === false) {
+          throw new SocialError(
+            'account-permission-owner-only',
+            'Unlocking strictExitIpLock is restricted to direct owner UI actions only',
+          )
+        }
+        if (patch.boundExitIp !== undefined && cleanOptionalIp(patch.boundExitIp) !== cleanOptionalIp(cur.boundExitIp)) {
+          throw new SocialError(
+            'account-permission-owner-only',
+            'Rebinding an existing locked boundExitIp is restricted to direct owner UI actions only',
+          )
+        }
+      }
+      if ((next.runtimeKind || 'browser') === 'browser') {
+        if (patch.strictExitIpLock !== undefined) next.strictExitIpLock = Boolean(patch.strictExitIpLock)
+        if (patch.boundExitIp !== undefined) next.boundExitIp = cleanOptionalIp(patch.boundExitIp)
+        if (patch.boundExitIpAt !== undefined) next.boundExitIpAt = cleanOptionalIso(patch.boundExitIpAt)
       }
       if (patch.profileId !== undefined && (next.runtimeKind || 'browser') !== 'device') {
         next.profileId = patch.profileId ? String(patch.profileId).trim() : null

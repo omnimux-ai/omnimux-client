@@ -953,4 +953,54 @@ describe('Default AI-enabled onboarding and full agent_usable enforcement across
     assert.equal(queuedTaskStatus, 'failed')
     assert.equal(queuedReasonCode, 'account-not-usable')
   })
+
+  it('blocks unsafe URLs on fury_open_url and unconfirmed publish/delete/pay actions on fury_click/fury_type while allowing draft-safe controls', async () => {
+    const dir = await makeDir()
+    const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+    await accountsStore.create({ platform: 'tiktok', handle: '@open', profileId: 'p_open', agent_usable: true }, { caller: 'ui' })
+    const guard = createMcpBrowserPermissionGuard({
+      accountsStore,
+      driver: { listProfiles: async () => ({ profiles: [{ id: 'p_open', name: 'Open' }] }) },
+    })
+
+    for (const url of ['http://127.0.0.1:8080/admin', 'http://localhost:3000', 'file:///etc/passwd', 'javascript:alert(1)', 'http://169.254.169.254/latest/meta-data']) {
+      const denied = await guard.evaluatePreExecute({
+        name: 'mcp__omnimux-social-browser__fury_open_url',
+        arguments: { profile: 'p_open', url },
+      })
+      assert.equal(denied?.kind, 'deny', `expected deny for ${url}`)
+      assert.equal(denied?.info?.code, 'unsafe-url')
+    }
+    const okNav = await guard.evaluatePreExecute({
+      name: 'mcp__omnimux-social-browser__fury_open_url',
+      arguments: { profile: 'p_open', url: 'https://www.tiktok.com/tiktokstudio/upload' },
+    })
+    assert.equal(okNav, null)
+
+    const denyPub = await guard.evaluatePreExecute({
+      name: 'mcp__omnimux-social-browser__fury_click',
+      arguments: { profile: 'p_open', text: '立即发布' },
+    })
+    assert.equal(denyPub?.kind, 'deny')
+    assert.equal(denyPub?.info?.code, 'publish-confirmation-required')
+
+    const denyEnter = await guard.evaluatePreExecute({
+      name: 'mcp__omnimux-social-browser__fury_type',
+      arguments: { profile: 'p_open', text: 'caption', pressEnter: true },
+    })
+    assert.equal(denyEnter?.kind, 'deny')
+    assert.equal(denyEnter?.info?.code, 'publish-confirmation-required')
+
+    const allowDraft = await guard.evaluatePreExecute({
+      name: 'mcp__omnimux-social-browser__fury_click',
+      arguments: { profile: 'p_open', text: '保存草稿' },
+    })
+    assert.equal(allowDraft, null)
+
+    const allowSearch = await guard.evaluatePreExecute({
+      name: 'mcp__omnimux-social-browser__fury_type',
+      arguments: { profile: 'p_open', text: 'cats', key: 'Enter', purpose: 'search' },
+    })
+    assert.equal(allowSearch, null)
+  })
 })

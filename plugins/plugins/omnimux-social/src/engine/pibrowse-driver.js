@@ -147,6 +147,7 @@ export function createPiBrowseDriver(deps) {
     callIpc,
     markOfflineIfError,
     findLocalProfile,
+    lookup: deps.lookup,
   })
 
   async function launchProfile({ id, url, cdp = true, background = false, reuseIfRunning = true } = {}) {
