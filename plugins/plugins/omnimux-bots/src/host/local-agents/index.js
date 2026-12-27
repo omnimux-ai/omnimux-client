@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { defineTool, projectToolSchema } from '@deepseek-ai/dsh-tools'
@@ -32,6 +32,19 @@ import {
 const PROBE_CONCURRENCY = 4
 const MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000
 const MAX_CACHED_MODELS = 200
+
+async function executableFingerprint(filePath) {
+  if (typeof filePath !== 'string' || filePath === '') return null
+  try {
+    const real = await realpath(filePath)
+    const st = await stat(real)
+    return `${real}\0${st.size}\0${st.mtimeMs}\0${st.ctimeMs}\0${st.ino ? `${st.dev}:${st.ino}` : 'no-ino'}`
+  } catch {
+    return null
+  }
+}
+
+const versionTextOf = version => (typeof version === 'string' ? version : (version?.raw ?? version?.short))
 
 function sanitizeCachedModels(list) {
   if (!Array.isArray(list)) return []
@@ -289,6 +302,11 @@ export function installLocalAgents(rt, opts = {}) {
     },
     toolsForSession,
     readAttachmentBytes,
+    resolveVersionForBase: (route) => {
+      const base = baseRouteOf(route)
+      const v = probeCache.get(base)?.version
+      return versionTextOf(v)
+    },
     onCatalogModelsChanged: (route) => {
       rt.llmBridge?.()?.notifyModelsUpdated?.(route)
     },
@@ -385,14 +403,30 @@ export function installLocalAgents(rt, opts = {}) {
       const detectedBuiltIn = await mapBounded(builtInEntries, PROBE_CONCURRENCY, async (spec) => {
         const hit = scanRes.found.get(spec.id)
         const prev = probeCache.get(spec.id)
-        const signInSpec = signedInFor(spec, hit?.executable, { platform })
         let version = prev?.version
-        let signedIn = signInSpec !== undefined ? (prev?.signedIn ?? null) : null
+        let versionFingerprint = prev?.versionFingerprint
+        let signedIn = prev?.signedIn ?? null
+        let signInSpec
         if (probe && hit?.executable) {
-          version = await probeVersion(hit.executable, {
+          const startFp = await executableFingerprint(hit.executable)
+          const probed = await probeVersion(hit.executable, {
             signal,
             runCommand: opts.runCommand ?? runProbeCommand,
           })
+          const endFp = await executableFingerprint(hit.executable)
+          if (probed && endFp === startFp) {
+            version = probed
+            versionFingerprint = endFp
+          } else {
+            const binarySwapped = endFp !== startFp
+              || (versionFingerprint !== undefined && endFp !== versionFingerprint)
+            if (binarySwapped) {
+              version = undefined
+              versionFingerprint = undefined
+            }
+          }
+          const versionText = versionTextOf(version)
+          signInSpec = signedInFor(spec, hit.executable, { platform, version: versionText })
           if (signInSpec) {
             signedIn = await probeSignIn(hit.executable, signInSpec, {
               extraEnv: spec.env ?? {},
@@ -405,8 +439,22 @@ export function installLocalAgents(rt, opts = {}) {
           } else {
             signedIn = null
           }
-          probeCache.set(spec.id, { version, signedIn, probedAt: Date.now() })
+          probeCache.set(spec.id, { version, versionFingerprint, signedIn, probedAt: Date.now() })
+        } else {
+          if (hit?.executable && version !== undefined && versionFingerprint !== undefined) {
+            const currentFp = await executableFingerprint(hit.executable)
+            if (currentFp !== versionFingerprint) {
+              version = undefined
+              versionFingerprint = undefined
+              probeCache.set(spec.id, { version, versionFingerprint, signedIn: null, probedAt: prev?.probedAt ?? Date.now() })
+              signedIn = null
+            }
+          }
+          const versionText = versionTextOf(version)
+          signInSpec = signedInFor(spec, hit?.executable, { platform, version: versionText })
+          if (signInSpec === undefined) signedIn = null
         }
+        const versionText = versionTextOf(version)
         return {
           route: spec.id,
           id: spec.id,
@@ -418,7 +466,7 @@ export function installLocalAgents(rt, opts = {}) {
           ...(version ? { version } : {}),
           signedIn,
           signInCheckable: signInSpec !== undefined,
-          signIn: signInFor(spec, hit?.executable, { platform }),
+          signIn: signInFor(spec, hit?.executable, { platform, version: versionText }),
           supportsProfiles: spec.supportsProfiles === true,
         }
       })
@@ -427,12 +475,22 @@ export function installLocalAgents(rt, opts = {}) {
         const hit = scanRes.detectedCustom.get(entry.route)
         const prev = probeCache.get(entry.route)
         let version = prev?.version
+        let versionFingerprint = prev?.versionFingerprint
         if (probe && hit?.executable) {
-          version = await probeVersion(hit.executable, {
+          const startFp = await executableFingerprint(hit.executable)
+          const probed = await probeVersion(hit.executable, {
             signal,
             runCommand: opts.runCommand ?? runProbeCommand,
           })
-          probeCache.set(entry.route, { version, signedIn: null, probedAt: Date.now() })
+          const endFp = await executableFingerprint(hit.executable)
+          if (probed && endFp === startFp) {
+            version = probed
+            versionFingerprint = endFp
+          } else if (endFp !== startFp || (versionFingerprint !== undefined && endFp !== versionFingerprint)) {
+            version = undefined
+            versionFingerprint = undefined
+          }
+          probeCache.set(entry.route, { version, versionFingerprint, signedIn: null, probedAt: Date.now() })
         }
         return {
           ...entry,
@@ -447,7 +505,8 @@ export function installLocalAgents(rt, opts = {}) {
         const baseSpec = ENGINES[prof.baseRoute]
         const hit = scanRes.detectedProfiles.get(prof.route)
         const prev = probeCache.get(prof.route)
-        const baseSignInSpec = baseSpec ? signedInFor(baseSpec, hit?.executable, { platform }) : undefined
+        const baseVersionText = versionTextOf(probeCache.get(prof.baseRoute)?.version)
+        const baseSignInSpec = baseSpec ? signedInFor(baseSpec, hit?.executable, { platform, version: baseVersionText }) : undefined
         let signedIn = baseSignInSpec !== undefined ? (prev?.signedIn ?? null) : null
         if (probe && hit?.executable && baseSignInSpec) {
           const extra = { [prof.profileEnv]: prof.configDir, ...(prof.env ?? {}) }
@@ -469,7 +528,7 @@ export function installLocalAgents(rt, opts = {}) {
           signedIn,
           signInCheckable: baseSignInSpec !== undefined,
           signIn: baseSpec
-            ? signInFor(baseSpec, { executable: hit?.executable, configDir: prof.configDir, profileEnv: prof.profileEnv, platform })
+            ? signInFor(baseSpec, { executable: hit?.executable, configDir: prof.configDir, profileEnv: prof.profileEnv, platform, version: baseVersionText })
             : '',
         }
       })

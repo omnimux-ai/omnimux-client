@@ -42,8 +42,10 @@ export function createSchedulerEvents({
   emitWorkSettled,
   applyDeliveryEffects,
   kickScheduler,
+  kickSchedulerSafe = kickScheduler,
   runningJobsCount,
   onToolActivityChanged,
+  warn,
 }) {
   function buildResultMeta(work, outcome, bodyText, failure) {
     const bot = botOf?.(work.botId)
@@ -284,7 +286,7 @@ export function createSchedulerEvents({
         }
       }
       if (!active) {
-        queueMicrotask(() => { void kickScheduler() })
+        queueMicrotask(() => { kickSchedulerSafe() })
         return
       }
 
@@ -383,7 +385,7 @@ export function createSchedulerEvents({
             releaseOnConflict: true,
           })
         }
-        queueMicrotask(() => { void kickScheduler({ workId: active.workId }) })
+        queueMicrotask(() => { kickSchedulerSafe({ workId: active.workId }) })
         return
       }
 
@@ -418,7 +420,7 @@ export function createSchedulerEvents({
         })
         applyDeliveryEffects(res)
         if (res.settled) emitWorkSettled({ outcome: res.work.status, ...res })
-        queueMicrotask(() => { void kickScheduler() })
+        queueMicrotask(() => { kickSchedulerSafe() })
         return
       }
 
@@ -443,7 +445,7 @@ export function createSchedulerEvents({
         })
         applyDeliveryEffects(res)
         if (res.settled) emitWorkSettled({ outcome: res.work.status, ...res })
-        queueMicrotask(() => { void kickScheduler() })
+        queueMicrotask(() => { kickSchedulerSafe() })
         return
       }
 
@@ -460,10 +462,14 @@ export function createSchedulerEvents({
           })
         } else {
           if (isYielded && work.kind !== 'foreground') {
-            try { coordDb.parkWaiting(active.workId) } catch {}
+            try {
+              coordDb.parkWaiting(active.workId)
+            } catch (parkError) {
+              warn?.('omnimux-bots: failed to park waiting work %s during fallback yield (%s)', active.workId, parkError?.message ?? parkError)
+            }
           }
         }
-        queueMicrotask(() => { void kickScheduler() })
+        queueMicrotask(() => { kickSchedulerSafe() })
         return
       }
 
@@ -476,7 +482,7 @@ export function createSchedulerEvents({
           resultMeta: buildResultMeta(work, 'failed', '', failure),
         })
         if (res.settled) emitWorkSettled({ outcome: 'failed', ...res })
-        queueMicrotask(() => { void kickScheduler() })
+        queueMicrotask(() => { kickSchedulerSafe() })
         return
       }
 
@@ -490,7 +496,7 @@ export function createSchedulerEvents({
           resultMeta: buildResultMeta(work, 'stopped', ''),
         })
         if (res.settled) emitWorkSettled({ outcome: 'stopped', ...res })
-        queueMicrotask(() => { void kickScheduler() })
+        queueMicrotask(() => { kickSchedulerSafe() })
         return
       }
 
@@ -514,7 +520,7 @@ export function createSchedulerEvents({
             ctx?.logger?.warn?.('omnimux-bots: failed to park waiting work', err)
           }
         }
-        queueMicrotask(() => { void kickScheduler() })
+        queueMicrotask(() => { kickSchedulerSafe() })
         return
       }
 
@@ -538,7 +544,7 @@ export function createSchedulerEvents({
         prepareResult: prepareAnswer,
       })
       if (res.settled) emitWorkSettled({ outcome: 'done', ...res })
-      queueMicrotask(() => { void kickScheduler() })
+      queueMicrotask(() => { kickSchedulerSafe() })
     }
   }
 
@@ -670,7 +676,7 @@ export function createSchedulerEvents({
         })
         applyDeliveryEffects(res)
         if (res.settled) emitWorkSettled({ outcome: res.work.status, ...res })
-        void kickScheduler()
+        kickSchedulerSafe()
       })
     })
     : () => {}
@@ -688,7 +694,7 @@ export function createSchedulerEvents({
       if (status !== 'idle' || isStopped()) return
       const sid = agent?.id ?? agent?.session?.id
       if (sid) {
-        queueMicrotask(() => { void kickScheduler() })
+        queueMicrotask(() => { kickSchedulerSafe() })
       }
     })
     : () => {}

@@ -13,6 +13,7 @@ import {
   historyEntry,
   canonicalHeadings,
   normalizeNoteHeadings,
+  isOverflowFailure,
   wakesModel,
 } from './parts-helpers.js'
 import { createPartsStorage } from './parts-storage.js'
@@ -102,6 +103,7 @@ export function install(rt) {
     decide,
     pruneToolResults,
     condense,
+    cancelIdleCompaction,
     restoreCompaction,
     clearMidTurnCondensed,
     forgetCompactionSession,
@@ -141,10 +143,13 @@ export function install(rt) {
     checkContext,
     finishEngineSwitchHandoff,
     isSwitchingPart,
+    hasFreshPart,
+    consumeFreshPart,
     forgetSwitchSession,
   } = createPartsSwitch({
     rt,
     ctx,
+    contextRuntime,
     isReadOnly,
     RECENT_TOKENS_CAP,
     NOTE_RETRY_TOKENS,
@@ -178,6 +183,34 @@ export function install(rt) {
     }
   }
 
+  const isBareHandoffStepMessages = (session, messages) => {
+    const waking = (messages ?? []).filter(m => m?.role === 'user' && wakesModel(m.source))
+    if (waking.length === 0 || !waking.every(m => (
+      (m.source?.kind === BOTS_SOURCE_KIND || m.source?.kind === 'ds-bot')
+      && m.source?.handoff === true
+      && m.source?.resume !== true
+    ))) {
+      return false
+    }
+    let committed = []
+    try { committed = session?.deriveMessages?.() ?? [] } catch { committed = [] }
+    const since = committed.findLastIndex(m => m?.role === 'assistant' || m?.role === 'tool') + 1
+    const priorWaking = committed.slice(since).filter(m => m?.role === 'user' && wakesModel(m.source))
+    return priorWaking.every(m => (
+      (m.source?.kind === BOTS_SOURCE_KIND || m.source?.kind === 'ds-bot')
+      && m.source?.handoff === true
+      && m.source?.resume !== true
+    ))
+  }
+
+  const isFreshUserGroupRelay = (id, message) => {
+    const src = message?.source
+    if (!id || src?.kind !== BOTS_SOURCE_KIND || src?.form !== 'relay' || src?.role !== 'room') return false
+    if (src.userOriginated !== true) return false
+    if (src.silent === true || src.handoff === true || src.resume === true || src.resumed === true || src.retried === true) return false
+    return rt.roomOf?.(id) !== undefined || src.roomId !== undefined
+  }
+
   const sessionLostRetries = new Map()
 
   if (typeof ctx?.on === 'function') {
@@ -197,7 +230,43 @@ export function install(rt) {
     })
     if (typeof offStatus === 'function') disposers.push(offStatus)
 
+    const offPreStep = ctx.on('agent/pre-step', async (payload, next) => {
+      const agent = payload?.agent
+      if (agent?.id && rt.isBotSession?.(agent.id) && hasFreshPart(agent.id)) {
+        if (!isBareHandoffStepMessages(agent.session, payload.messages)) {
+          consumeFreshPart(agent.id, agent.session)
+        }
+      }
+      return next()
+    })
+    if (typeof offPreStep === 'function') disposers.push(offPreStep)
+
+    const offInboxInserted = ctx.on('agent/inbox/inserted', ({ agent, message } = {}) => {
+      const sid = agent?.id
+      if (!sid || !rt.isBotSession?.(sid)) return
+      const kind = message?.source?.kind
+      if (kind === 'user' || kind === 'user-question-reply' || kind === 'schedule' || isFreshUserGroupRelay(sid, message)) {
+        cancelIdleCompaction(sid)
+      }
+    })
+    if (typeof offInboxInserted === 'function') disposers.push(offInboxInserted)
+
     const offReqErr = ctx.on('agent/request-error', async ({ agent, failure }, next) => {
+      if (!isReadOnly() && agent?.id && rt.isBotSession?.(agent.id) && !isLocalSession(agent.session) && isOverflowFailure(failure)) {
+        const route = agent.session?.requestHeader?.()?.config
+        if (route?.provider && route?.model) {
+          const currentLines = await resolveLinesForSession(agent.session).catch(() => undefined)
+          contextRuntime.learnWindowCeiling?.(route, {
+            error: failure,
+            code: failure?.code,
+            status: failure?.status ?? failure?.statusCode,
+            message: failure?.message,
+            lastInputTokens: tokensOf(agent.session),
+            currentHard: currentLines?.hard,
+            currentWindowSource: currentLines?.source,
+          })
+        }
+      }
       if (failure?.code !== 'LOCAL_AGENT_SESSION_LOST' || !agent?.id || isReadOnly()) {
         return next()
       }

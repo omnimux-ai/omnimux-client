@@ -3,7 +3,7 @@
  * memory injection (snapshot + delta + BM25 topic recall + `WINDOW_SHARE = 0.02` cap)
  * for OmniMux Bots.
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { REPLY_KIND } from '../vendor/context-pack.js'
@@ -49,6 +49,8 @@ const UPDATE_MAX_ROWS = 20
 const UPDATE_MAX_CHARS = 4_000
 const SNAPSHOT_PRUNE_INTERVAL_MS = 30 * 60_000
 const OMITTED_ENTRIES_MARKER = 'more entries are saved here; omnimux_bot_recall finds them.'
+const textFingerprint = text => createHash('sha256').update(String(text ?? '').trim()).digest('hex').slice(0, 12)
+const shownKeyOf = (scope, id, text) => `${scope}|${id}|${textFingerprint(text)}`
 
 const GROUP_ROUND_START_RE = /This round so far[^\n]*:\n/g
 const GROUP_ROUND_EMPTY_RE = /(?:^|\n\n)Nothing new in this round since your last message\.(?:\n\n|$)/
@@ -147,7 +149,7 @@ export function createMemoryRecall(rt, store, contextRuntime, { reviewOn, resolv
       usableByBot.delete(bot.id)
       return
     }
-    usableByBot.set(bot.id, linesFor({ window: res.window, reserve: res.reserve }).usable)
+    usableByBot.set(bot.id, linesFor({ window: res.window, reserve: res.reserve, inputCeiling: res.inputCeiling }).usable)
   }
 
   const windowUsable = bot => usableByBot.get(bot.id)
@@ -548,7 +550,8 @@ export function createMemoryRecall(rt, store, contextRuntime, { reviewOn, resolv
       const nextTxt = isExpired(afterMeta, day) ? '' : afterMeta.text
       if (prevTxt === nextTxt) continue
       const opKind = prevTxt === '' ? 'add' : (nextTxt === '' ? 'remove' : 'replace')
-      out.push({ ...row, op: opKind, before: prevTxt, after: nextTxt })
+      const id = nextTxt !== '' ? entryId(afterMeta) : undefined
+      out.push({ ...row, op: opKind, before: prevTxt, after: nextTxt, ...(id ? { entryId: id } : {}) })
     }
     return out
   }
@@ -631,17 +634,22 @@ export function createMemoryRecall(rt, store, contextRuntime, { reviewOn, resolv
     const scopeLabel = r => (r.scope === 'team' ? 'team memory' : (r.scope.startsWith('group:') ? 'group memory' : 'your memory'))
     const actorDesc = r => (r.actor === 'user' ? 'the user' : (r.actor === bot.id ? (r.auto ? 'the memory review' : 'you, elsewhere') : r.actorName))
     const formatted = deltas.map((d) => {
-      if (d.op === 'add') return `- Added to ${scopeLabel(d)} by ${actorDesc(d)}: ${d.after}`
-      if (d.op === 'remove') return `- Removed from ${scopeLabel(d)} by ${actorDesc(d)}: ${d.before}`
-      return `- Changed in ${scopeLabel(d)} by ${actorDesc(d)}: "${d.before}" is now "${d.after}"`
+      const line = d.op === 'add'
+        ? `- Added to ${scopeLabel(d)} by ${actorDesc(d)}: ${d.after}`
+        : d.op === 'remove'
+          ? `- Removed from ${scopeLabel(d)} by ${actorDesc(d)}: ${d.before}`
+          : `- Changed in ${scopeLabel(d)} by ${actorDesc(d)}: "${d.before}" is now "${d.after}"`
+      return { row: d, line }
     })
 
     const kept = []
+    const keptRows = []
     let chars = 0
-    for (const ln of formatted.slice(-UPDATE_MAX_ROWS).reverse()) {
-      if (chars + ln.length > UPDATE_MAX_CHARS) break
-      chars += ln.length
-      kept.unshift(ln)
+    for (const item of formatted.slice(-UPDATE_MAX_ROWS).reverse()) {
+      if (chars + item.line.length > UPDATE_MAX_CHARS) break
+      chars += item.line.length
+      kept.unshift(item.line)
+      keptRows.unshift(item.row)
     }
     const omittedCount = formatted.length - kept.length
     const bodyText = [
@@ -655,9 +663,18 @@ export function createMemoryRecall(rt, store, contextRuntime, { reviewOn, resolv
     if (nextGroup) groupSeenMap.set(sid, nextGroup)
     persistSeen(sid, nextBase.time, nextBase.ids)
 
+    const epoch = contextRuntime.epochOf(sid)
+    const updatedShownKeys = [...new Set(
+      keptRows
+        .filter(change => change.entryId && change.after)
+        .map(change => shownKeyOf(change.scope, change.entryId, change.after)),
+    )]
+
     return buildUserContextMessage(bodyText, {
       kind: MEMORY_UPDATE_SOURCE,
       form: 'snapshot',
+      epoch,
+      ...(updatedShownKeys.length > 0 ? { shownKeys: updatedShownKeys } : {}),
       ownWatermark: { time: nextBase.time, ...(nextBase.ids ? { ids: [...nextBase.ids] } : {}) },
       ...(nextGroup ? { groupWatermark: { time: nextGroup.time, ...(nextGroup.ids ? { ids: [...nextGroup.ids] } : {}) } } : {}),
       sections: [{ name: MEMORY_UPDATE_SOURCE, text: bodyText }],
@@ -667,12 +684,13 @@ export function createMemoryRecall(rt, store, contextRuntime, { reviewOn, resolv
   function findOmittedMainEntries(scope, bot, snapText) {
     if (typeof snapText !== 'string' || !snapText.includes(OMITTED_ENTRIES_MARKER)) return []
     const tag = tagOf(scope, bot.id)
+    const sk = scopeKey(scope)
     return mainEntries(scope)
       .filter((e) => {
         const id = entryId(e)
         return !snapText.includes(`[${id}]`) && !snapText.includes(`[${id} `)
       })
-      .map(e => ({ ...e, tag }))
+      .map(e => ({ ...e, tag, scopeKey: sk }))
   }
 
   function buildAutoRecallMsg(agent, bot, roomId, decision, front, readHistory) {
@@ -683,17 +701,33 @@ export function createMemoryRecall(rt, store, contextRuntime, { reviewOn, resolv
 
     const epoch = contextRuntime.epochOf(agent.id)
     const history = readHistory()
-    const alreadyShownIds = new Set(
-      history
-        .filter(m => m?.source?.kind === MEMORY_RECALL_SOURCE && (epoch === 0 || (m.source?.epoch ?? 0) >= epoch))
-        .flatMap(m => m.source?.ids ?? []),
-    )
+    const shownKeys = new Set()
+    const legacyShown = []
+    for (const m of [...history, ...front, ...decision.messages]) {
+      if (m?.source?.kind !== MEMORY_RECALL_SOURCE && m?.source?.kind !== MEMORY_UPDATE_SOURCE) continue
+      if (epoch !== 0 && (m.source?.epoch ?? 0) < epoch) continue
+      if (Array.isArray(m.source?.shownKeys)) {
+        for (const key of m.source.shownKeys) shownKeys.add(key)
+      } else if (Array.isArray(m.source?.ids) && m.source.ids.length > 0) {
+        const sectionTexts = Array.isArray(m.source?.sections)
+          ? m.source.sections.map(s => (typeof s?.text === 'string' ? s.text : '')).join('\n')
+          : ''
+        const lines = `${textOf(m.content)}\n${sectionTexts}`
+          .split(/\r?\n/)
+          .filter(line => line.startsWith('- ('))
+        legacyShown.push({ ids: new Set(m.source.ids), lines })
+      }
+    }
 
     const own = ownScope(bot.id)
     const scopes = [own, ...(roomId !== undefined ? [groupScope(roomId)] : []), TEAM_SCOPE]
     let candidates
     try {
-      candidates = scopes.flatMap(sc => recallEntries(sc).map(e => ({ ...e, tag: tagOf(sc, bot.id) })))
+      candidates = scopes.flatMap((sc) => {
+        const tag = tagOf(sc, bot.id)
+        const sk = scopeKey(sc)
+        return recallEntries(sc).map(e => ({ ...e, tag, scopeKey: sk }))
+      })
       const ownMsg = [...history, ...front, ...decision.messages].findLast(m => (
         m?.source?.kind === OWN_MEMORY_SOURCE && m.source?.pending !== true && m.source?.failed !== true
       ))
@@ -719,14 +753,28 @@ export function createMemoryRecall(rt, store, contextRuntime, { reviewOn, resolv
     }
 
     const day = today()
-    const openCandidates = candidates.filter(e => !isExpired(e, day) && !alreadyShownIds.has(entryId(e)))
+    const openCandidates = candidates.filter((e) => {
+      if (isExpired(e, day)) return false
+      const id = entryId(e)
+      const prefix = `- (${e.tag} / ${e.file.topic ?? MAIN}) `
+      const matchesLegacyLine = (line) => {
+        if (!line.startsWith(prefix)) return false
+        const body = line.slice(prefix.length)
+        if (body === e.text) return true
+        if (body === `${e.text} [${id}]`) return true
+        return body.startsWith(`${e.text} [${id} `) && body.endsWith(']')
+      }
+      if (legacyShown.some(item => item.ids.has(id) && item.lines.some(matchesLegacyLine))) return false
+      return !shownKeys.has(shownKeyOf(e.scopeKey, id, e.text))
+    })
     const picked = []
     let chars = 0
     for (const { entry } of pickRecalled(rankEntries(openCandidates, query), AUTO_RECALL_MAX_ITEMS, query)) {
       const line = `- (${entry.tag} / ${entry.file.topic ?? MAIN}) ${promptEntry(entry).slice(2)}`
       if (chars + line.length > AUTO_RECALL_MAX_CHARS) break
       chars += line.length
-      picked.push({ line, id: entryId(entry) })
+      const id = entryId(entry)
+      picked.push({ line, id, shownKey: shownKeyOf(entry.scopeKey, id, entry.text) })
     }
     if (picked.length === 0) return undefined
 
@@ -736,6 +784,7 @@ export function createMemoryRecall(rt, store, contextRuntime, { reviewOn, resolv
       form: 'snapshot',
       epoch,
       ids: picked.map(p => p.id),
+      shownKeys: picked.map(p => p.shownKey),
       sections: [{ name: MEMORY_RECALL_SOURCE, text }],
     })
   }

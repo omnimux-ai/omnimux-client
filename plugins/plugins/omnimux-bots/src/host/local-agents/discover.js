@@ -1002,17 +1002,35 @@ export async function probeSignIn(executable, check, {
   }
 
   if (check.type === 'macKeychain') {
-    if (platform !== 'darwin' || isolated || !Array.isArray(check.services)) {
+    const hasEntries = Array.isArray(check.entries) && check.entries.length > 0
+    const hasServices = Array.isArray(check.services) && check.services.length > 0
+    if (platform !== 'darwin' || isolated || (!hasEntries && !hasServices)) {
       return check.fallback ? evalFallback(check.fallback) : null
     }
-    for (const service of check.services) {
-      const res = await runCommand('/usr/bin/security', ['find-generic-password', '-s', service], {
-        env: cleanEnv(),
-        timeoutMs: Math.min(timeoutMs, 2_000),
-        signal,
-        platform,
-      })
-      if (res.ok) return true
+    if (hasEntries) {
+      for (const entry of check.entries) {
+        if (!entry?.service) continue
+        const args = ['find-generic-password', '-s', entry.service]
+        if (entry.account) args.push('-a', entry.account)
+        const res = await runCommand('/usr/bin/security', args, {
+          env: cleanEnv(),
+          timeoutMs: Math.min(timeoutMs, 2_000),
+          signal,
+          platform,
+        })
+        if (res.ok) return true
+      }
+    }
+    if (hasServices) {
+      for (const service of check.services) {
+        const res = await runCommand('/usr/bin/security', ['find-generic-password', '-s', service], {
+          env: cleanEnv(),
+          timeoutMs: Math.min(timeoutMs, 2_000),
+          signal,
+          platform,
+        })
+        if (res.ok) return true
+      }
     }
     return check.fallback ? evalFallback(check.fallback) : null
   }

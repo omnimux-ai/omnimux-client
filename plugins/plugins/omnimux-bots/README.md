@@ -126,6 +126,13 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 `#1217` 第二阶段深化群聊阅读与交互体验（不改变 29 项工具清单与数据库 Schema）：含 `@提及` 的 Bot 消息继续通过原生 `MarkdownText` 渲染（保留表格、代码高亮与复制按钮），并以文本节点后处理标注 `<mark class="omx-room-mention">`（跳过 `CODE`/`PRE`/`A` 等节点并保留 `data-zero-echo="true"`）；空群展示最多 4 位成员的快捷 `@` 开聊按钮；基于 Host `row.route` 确定性信号在未唤醒任何 Bot 的用户消息下展示轻提示；增强底部发言状态条（成员头像、脉冲运行点、`liveTool.name` 与耗时，窄屏自动换行）；补齐 `加载更早` 滚动锚定、`回到最新 (N)` 未读计数、跨天日期分隔、失败 Bot 错误明细、连续 `[PASS]` 事件折叠、加载骨架、公告文案点击展开与 `< 960px` 缩窗自动收起 `GroupDrawer`；`GroupReplyPicker` 与 `MentionInput` 改用 `useLayoutEffect` 实测浮层高度并给 `@` 触发按钮增加 `onMouseDown` 防失焦。详见 [Wave B 规格](../../../specs/bots-ui-wave-b.spec.md)。
 
+## DS Bot v0.4.16-alpha 第一批稳定与兼容同步
+
+- **数据库锁冲突弹性与调度重试**：协调数据库在建库初始化与事务提交回滚阶段补齐有界 `SQLITE_BUSY` / `SQLITE_LOCKED` 退避重试、日志输出与异常回滚句柄失效保护；调度器默认隔离临时锁冲突并安排自动退避重试（显式传入 `throwOnError: true` 时仍向外抛错）。
+- **上下文死区与新交接段防循环**：修正大输出预留场景下的可用窗口计算并接入 `inputCeiling` 上限裁剪；识别输入加输出组合型 `400` 溢出并过滤 `429`、周期配额与独立 `max_tokens` 参数错误，按默认与显式 `maxTokens` 分开学习上限；新交接段在尚无实际工作前校准基线并跳过空转重切，避免重复计入交接体积。
+- **群聊跨轮隔离、取消压缩与审批清理**：用户邀请群回合按当轮 `exchangeId` 隔离调用父工单（嵌套 `call` 继续保留真实父工单）；新用户群聊消息到来时取消空闲上下文压缩并仅在首次有效认领时续期等待计时器；移除群成员、删群及删 Bot 时同步清理历史分段遗留审批。
+- **本地 CLI 兼容与记忆增量去重**：Antigravity 1.5.30+ 支持统一 Keychain 凭据与 `agy login`，并按会话使用带指纹的独立 MCP 别名与默认拒绝校验；CodeBuddy 启用每进程单目录与单会话隔离；Codex 对 `item/completed` 回放去重、固定 `approvalsReviewer: 'user'` 并在断连后拒绝继续注入或压缩；扫描失败时在可执行文件未变化前提下保留已确认版本；记忆增量更新附带 `epoch` 与 `shownKeys`，与自动召回共享去重键（保留 `/` 分隔且零中点）。详见 [DS Bot v0.4.16-alpha 第一批同步规格](../../../specs/bots-ds-bot-v0.4.16-batch1-sync.spec.md)。
+
 ## 验证
 
 ```sh
