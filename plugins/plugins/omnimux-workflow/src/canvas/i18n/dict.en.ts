@@ -1395,6 +1395,16 @@ const en: Record<DictKey, string> = {
   'imgTool.elEdit.remove': 'Remove mark',
   'imgTool.elEdit.submit': 'Apply Edits',
   'imgTool.elEdit.failed': 'Failed to start element edit',
+  'pill.clipReshoot': 'Clip Reshoot',
+  'videoReshoot.nodeSuffix': 'Reshoot',
+  'videoReshoot.promptLabel': 'Reshoot instructions',
+  'videoReshoot.promptPlaceholder': 'Leave blank to reshoot as-is, or describe changes to apply',
+  'videoReshoot.confirm': 'Confirm Reshoot',
+  'videoReshoot.trimming': 'Trimming…',
+  'videoReshoot.noModelShort': 'No model',
+  'videoReshoot.unavailableModel': 'No live catalog video model supports video edit or multi-reference yet. Configure a channel first.',
+  'videoReshoot.noWorkspace': 'No active workspace found for reshoot',
+  'videoReshoot.noVideo': 'Source video address is missing',
 };
 
 export default en;
