@@ -266,6 +266,29 @@
       },
       {
         "aliases": [
+          "影视导演",
+          "剧情短片",
+          "AI导演",
+          "电影分镜"
+        ],
+        "category": "创作视频",
+        "cover": "catalog/covers/skills/skill-card-13.webp",
+        "coverIndex": 13,
+        "description": "原创剧情影视，联动画布剪辑成片",
+        "downloads": 120,
+        "id": "sk-omx-narrative-film-director",
+        "isHot": false,
+        "isNew": false,
+        "name": "剧情影视导演",
+        "skill": "narrative-film-director",
+        "slug": "narrative-film-director",
+        "summary": "原创剧情影视，联动画布剪辑成片",
+        "title": "剧情影视导演",
+        "titleEn": "Narrative Film Director",
+        "titleZh": "剧情影视导演"
+      },
+      {
+        "aliases": [
           "智能剪辑",
           "时间轴剪辑",
           "视频剪辑"
@@ -1743,6 +1766,29 @@
         "title": "短剧带货创作",
         "titleEn": "Short-Drama Selling Video",
         "titleZh": "短剧带货创作"
+      },
+      {
+        "aliases": [
+          "影视导演",
+          "剧情短片",
+          "AI导演",
+          "电影分镜"
+        ],
+        "category": "创作视频",
+        "cover": "catalog/covers/skills/skill-card-13.webp",
+        "coverIndex": 13,
+        "description": "原创剧情影视，联动画布剪辑成片",
+        "downloads": 120,
+        "id": "sk-omx-narrative-film-director",
+        "isHot": false,
+        "isNew": false,
+        "name": "剧情影视导演",
+        "skill": "narrative-film-director",
+        "slug": "narrative-film-director",
+        "summary": "原创剧情影视，联动画布剪辑成片",
+        "title": "剧情影视导演",
+        "titleEn": "Narrative Film Director",
+        "titleZh": "剧情影视导演"
       },
       {
         "aliases": [

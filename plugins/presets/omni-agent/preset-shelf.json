@@ -198,6 +198,22 @@
       }
     },
     {
+      "slug": "narrative-film-director",
+      "category": "创作视频",
+      "aliases": [
+        "影视导演",
+        "剧情短片",
+        "AI导演",
+        "电影分镜"
+      ],
+      "override": {
+        "name": "剧情影视导演",
+        "title": "剧情影视导演",
+        "description": "原创剧情影视，联动画布剪辑成片",
+        "summary": "原创剧情影视，联动画布剪辑成片"
+      }
+    },
+    {
       "slug": "clip-craft",
       "category": "创作视频",
       "aliases": [

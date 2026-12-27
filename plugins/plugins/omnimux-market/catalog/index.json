@@ -2188,6 +2188,53 @@
       "scenario": "scene-visual"
     },
     {
+      "id": "sk-omx-narrative-film-director",
+      "tab": "skills",
+      "kind": "skill",
+      "title": "剧情影视导演",
+      "subtitle": "视频创作",
+      "summary": "原创剧情影视总控导演，联动画布、导演台与剪辑成片",
+      "category": "video-ads",
+      "tags": [
+        "视频创作",
+        "剧情影视",
+        "短剧漫剧",
+        "AIGC 创作"
+      ],
+      "skill": "narrative-film-director",
+      "source": {
+        "type": "bundled",
+        "path": "catalog/skills/narrative-film-director"
+      },
+      "recommended": true,
+      "downloads": 120,
+      "cover": {
+        "asset": "catalog/covers/skills/skill-card-13.webp",
+        "alt": "剧情影视导演"
+      },
+      "titleZh": "剧情影视导演",
+      "titleEn": "Narrative Film Director",
+      "summaryZh": "原创剧情影视总控导演，联动画布、导演台与剪辑成片",
+      "summaryEn": "End-to-end director workflow for original narrative films, series episodes, hybrid animation, and documentaries on OmniMux.",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 13,
+      "coverFile": "skill-card-13.webp",
+      "badge": "",
+      "installFlow": "session-guide",
+      "sessionPrefill": "/narrative-film-director\n请运行 剧情影视导演 (Narrative Film Director) 技能，结合我的剧本或创意完成立项诊断、视听基准、资产与 3D 导演台站位，并在无限画布与剪辑工坊落地成片。",
+      "homeCover": {
+        "asset": "catalog/covers/skills/skill-card-13.webp",
+        "alt": "剧情影视导演"
+      },
+      "author": "OmniMux",
+      "origin": "first-party",
+      "license": "MIT",
+      "owner": "omnimux-market",
+      "installType": "marketplace",
+      "scenario": "scene-video"
+    },
+    {
       "id": "exp-ad-creative-strategist",
       "tab": "experts",
       "kind": "expert",
