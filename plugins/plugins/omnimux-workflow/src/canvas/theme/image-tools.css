@@ -190,6 +190,7 @@
 
 .wf-imgtool-modal__foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -197,6 +198,7 @@
 
 .wf-imgtool-modal__foot-right {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -806,3 +808,21 @@
 .wf-imgtool-sphere-arrow--s { bottom: 0; left: calc(50% - 12px); }
 .wf-imgtool-sphere-arrow--w { left: 0; top: calc(50% - 12px); }
 .wf-imgtool-sphere-arrow--e { right: 0; top: calc(50% - 12px); }
+
+.wf-imgtool-relight-left {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.wf-imgtool-relight-dirs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.wf-imgtool-relight-bulb {
+  stroke: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
+  stroke-width: 2;
+}

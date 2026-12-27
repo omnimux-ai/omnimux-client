@@ -7,6 +7,7 @@ import { ImageAnnotateOverlay } from './ImageAnnotateOverlay';
 import { ImageCropOverlay } from './ImageCropOverlay';
 import { ImageLightboxModal } from './ImageLightboxModal';
 import { MultiAnglePanel } from './MultiAnglePanel';
+import { RelightPanel } from './RelightPanel';
 
 export interface ImageToolsOverlayHostProps {
   mode: ImageToolMode;
@@ -17,6 +18,7 @@ export interface ImageToolsOverlayHostProps {
   onApplyCrop?: (rect: CropRect) => void;
   onSaveAnnotate?: (items: AnnotationItem[]) => void;
   onSubmitMultiAngle?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
+  onSubmitRelight?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
   onClose: () => void;
 }
 
@@ -29,6 +31,7 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   onApplyCrop,
   onSaveAnnotate,
   onSubmitMultiAngle,
+  onSubmitRelight,
   onClose,
 }) => {
   if (mode === 'customize') {
@@ -79,6 +82,16 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         open
         imageUrl={previewUrl}
         onSubmit={onSubmitMultiAngle}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'relight' && onSubmitRelight) {
+    return (
+      <RelightPanel
+        open
+        imageUrl={previewUrl}
+        onSubmit={onSubmitRelight}
         onClose={onClose}
       />
     );
