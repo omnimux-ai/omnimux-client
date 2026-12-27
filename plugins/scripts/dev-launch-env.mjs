@@ -40,3 +40,41 @@ export function devLaunchEnv(env = process.env) {
 export function launchApp(name, { spawn = spawnSync, env = devLaunchEnv(), stdio = 'inherit' } = {}) {
   return spawn('open', ['-a', name], { stdio, env });
 }
+
+const ELECTRON_SUBPROCESS_FLAG_RE = /(?:^|\s)--type=/;
+// Exclude option values like --user-data-dir=/tmp/foo.js while matching JS entry paths
+// (including paths containing spaces such as `OmniMux Dev.app/.../lib/host.js`).
+const NODE_CHILD_SCRIPT_RE = /(?:^|\s)(?!-[a-zA-Z0-9_-]+=)(?:file:\/\/)?\S+\.(?:c|m)?js(?:[?#]\S*)?(?=\s|$)/i;
+const NODE_CHILD_FLAG_RE = /(?:^|\s)(?:--expose-internals(?=\s|$)|--require(?:=|\s)|--import(?:=|\s)|--max-http-header-size=|--eval(?:\s|$)|-e(?:\s|$)|--print(?:\s|$)|-p(?:\s|$))/;
+
+/**
+ * 判断命令行是否属于 Electron 桌面应用主 GUI 进程。
+ * 除 `--type=` 辅助子进程外，同时排除以 `ELECTRON_RUN_AS_NODE=1` 拉起的
+ * `host.js`、`plugin-cli.js`、`desktop-cli.js`、`pnpm` 等 Node 子进程
+ * （口径对齐 `app/dsh-desktop-next/src/desktop-installer-quit.ts`）。
+ * @param {string} command `ps -o command=` 返回的完整命令行
+ * @param {string} executablePrefix 主二进制路径或其 `Contents/MacOS/` 目录前缀
+ * @returns {boolean}
+ */
+export function isDesktopMainProcessCommand(command, executablePrefix) {
+  const line = String(command || '').trim();
+  const prefix = String(executablePrefix || '');
+  if (!line || !prefix || !line.startsWith(prefix)) return false;
+
+  let argsText;
+  if (prefix.endsWith('/')) {
+    const tail = line.slice(prefix.length);
+    if (!tail || tail.startsWith('/')) return false;
+    const firstSpace = tail.search(/\s/);
+    argsText = firstSpace === -1 ? '' : tail.slice(firstSpace);
+  } else {
+    const rest = line.slice(prefix.length);
+    if (rest !== '' && !/^\s/.test(rest)) return false;
+    argsText = rest;
+  }
+
+  if (ELECTRON_SUBPROCESS_FLAG_RE.test(argsText)) return false;
+  if (NODE_CHILD_SCRIPT_RE.test(argsText)) return false;
+  if (NODE_CHILD_FLAG_RE.test(argsText)) return false;
+  return true;
+}
