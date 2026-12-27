@@ -89,7 +89,7 @@ import { applyFocusCanvasNode, findCollapsedAncestorGroupIds } from './utils/foc
 import { createMaterialNode, appendWithSelectionReset } from './utils/nodeFactory';
 import { pickLocalFiles } from '../bridge/apiClient.ts';
 import { useAsyncInstanceGuard } from './hooks/useAsyncInstanceGuard.ts';
-import { draftsFromPickedPaths } from './utils/localFileDraft.ts';
+import { ingestPickedPathsToProjectDrafts } from './utils/ingestProjectDrafts.ts';
 import { reportLocalFilePickerFailure } from './utils/reportLocalFilePickerFailure.ts';
 import { classifyAssetImport } from './utils/assetImportAdapter.ts';
 import { planStandaloneImportNodes } from './utils/resourcePickerPolicy.ts';
@@ -986,7 +986,13 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         }
         const paths = picked.body.paths ?? [];
         if (paths.length === 0) return;
-        const drafts = draftsFromPickedPaths(paths);
+        if (!workspaceId) {
+          toast.warning(t('paste.noWorkspace'));
+          return;
+        }
+        const ingested = await ingestPickedPathsToProjectDrafts(workspaceId, paths).catch(() => null);
+        if (!importGuard.isCurrent(ticket)) return;
+        const drafts = ingested?.drafts ?? [];
         if (drafts.length === 0) {
           toast.warning(t('picker.unsupported'));
           return;
@@ -1053,7 +1059,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       if (applied.status !== 'allowed') return;
       nodeCreateCounter.current += 1;
     },
-    [nodes, setNodes, applyCanvasInputMutation, importGuard, getViewportSpawnPosition, screenToFlowPosition, getCanvasScreenCenter, reactFlowInstance, t],
+    [nodes, setNodes, applyCanvasInputMutation, importGuard, getViewportSpawnPosition, screenToFlowPosition, getCanvasScreenCenter, reactFlowInstance, t, workspaceId],
   );
 
   // 删除键：级联删除（经 mutation gateway，自动清 dangling edges）

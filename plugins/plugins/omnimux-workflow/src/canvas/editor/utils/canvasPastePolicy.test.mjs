@@ -119,9 +119,9 @@ test('extractClipboardSnapshot & classifyClipboardSnapshot: respects priority, s
   });
   assert.equal(dLocal.kind, 'entries');
   assert.equal(dLocal.entries.length, 1);
-  assert.equal(dLocal.entries[0].kind, 'local-media');
-  assert.equal(dLocal.entries[0].draft.materialType, 'video');
-  assert.equal(dLocal.entries[0].draft.realPath, '/fixtures/Movies/demo-reel.mp4');
+  assert.equal(dLocal.entries[0].kind, 'upload-media');
+  assert.equal(dLocal.entries[0].materialType, 'video');
+  assert.equal(dLocal.entries[0].displayLabel, 'demo-reel');
 
   // 3. Screenshot blob without native path -> upload-media with blank displayLabel (NodeHeader fallback)
   const screenshotSnap = extractClipboardSnapshot({

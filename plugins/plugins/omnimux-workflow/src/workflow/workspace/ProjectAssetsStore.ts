@@ -87,12 +87,17 @@ export interface ProjectAssetsStore {
   save(workspaceId: string, payload: SaveProjectAssetsPayload): ProjectAssetsDocument;
   mkdir(workspaceId: string, payload: MkdirProjectAssetsPayload): ProjectAssetsDocument;
   ingest(workspaceId: string, payload: IngestProjectAssetsPayload, verified?: VerifiedIngest): Promise<ProjectAssetsDocument>;
+  ingestDetailed(
+    workspaceId: string,
+    payload: IngestProjectAssetsPayload,
+    verified?: VerifiedIngest,
+  ): Promise<{ assets: ProjectAssetsDocument; ingested: ProjectAssetsItem[] }>;
   ingestAudio(workspaceId: string, source: Readable, signal: AbortSignal): Promise<AudioBytesResponse>;
   ingestMediaBytes(
     workspaceId: string,
     source: Readable,
     signal: AbortSignal,
-    opts?: { originalName?: string },
+    opts?: { originalName?: string; declaredLength?: number },
   ): Promise<MediaBytesResponse>;
   /** Deprecated alias — forwards to ingest (physical copy). */
   index(workspaceId: string, payload: IngestProjectAssetsPayload): Promise<ProjectAssetsDocument>;
@@ -444,7 +449,11 @@ export function createProjectAssetsStore(opts: {
     };
   }
 
-  async function ingest(workspaceId: string, payload: IngestProjectAssetsPayload, verified?: VerifiedIngest): Promise<ProjectAssetsDocument> {
+  async function ingestDetailed(
+    workspaceId: string,
+    payload: IngestProjectAssetsPayload,
+    verified?: VerifiedIngest,
+  ): Promise<{ assets: ProjectAssetsDocument; ingested: ProjectAssetsItem[] }> {
     const { current, filePath, projectRoot } = load(workspaceId);
     assertExpectedRev(current, payload.expectedRev);
     if (!Array.isArray(payload.paths)) {
@@ -492,6 +501,7 @@ export function createProjectAssetsStore(opts: {
         parentId,
         relative_path: copied.relativePath,
         size: copied.size,
+        sizeBytes: copied.size,
         ...(sha256 ? { sha256 } : {}),
         updatedAt: now,
       });
@@ -514,7 +524,16 @@ export function createProjectAssetsStore(opts: {
         mergedItems.push(item);
       }
     }
-    return persist(latest.filePath, latest.current, { folders: latest.current.folders, items: mergedItems });
+    const assets = persist(latest.filePath, latest.current, { folders: latest.current.folders, items: mergedItems });
+    const byRel = new Map(assets.items.map((item) => [item.relative_path, item]));
+    const ingested = stagedItems
+      .map((item) => byRel.get(item.relative_path))
+      .filter((item): item is ProjectAssetsItem => Boolean(item));
+    return { assets, ingested };
+  }
+
+  async function ingest(workspaceId: string, payload: IngestProjectAssetsPayload, verified?: VerifiedIngest): Promise<ProjectAssetsDocument> {
+    return (await ingestDetailed(workspaceId, payload, verified)).assets;
   }
 
   function resolveFile(workspaceId: string, rel: string): string {
@@ -583,6 +602,7 @@ export function createProjectAssetsStore(opts: {
     },
 
     ingest,
+    ingestDetailed,
 
     async ingestAudio(workspaceId: string, source: Readable, signal: AbortSignal): Promise<AudioBytesResponse> {
       const bound = requireBoundProject(workspaceId);
@@ -614,7 +634,7 @@ export function createProjectAssetsStore(opts: {
       workspaceId: string,
       source: Readable,
       signal: AbortSignal,
-      opts: { originalName?: string } = {},
+      opts: { originalName?: string; declaredLength?: number } = {},
     ): Promise<MediaBytesResponse> {
       const bound = requireBoundProject(workspaceId);
       return ingestMediaStream({
@@ -622,6 +642,7 @@ export function createProjectAssetsStore(opts: {
         source,
         signal,
         originalName: opts.originalName,
+        declaredLength: opts.declaredLength,
         register(media) {
           signal.throwIfAborted();
           // The stream crossed awaits: reload, then append and persist synchronously.

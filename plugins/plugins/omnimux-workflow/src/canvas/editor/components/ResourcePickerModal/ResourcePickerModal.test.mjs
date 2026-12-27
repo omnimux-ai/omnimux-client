@@ -43,10 +43,11 @@ test('画布面板使用 CustomSelect，禁止裸 select', () => {
   assert.equal(/<select\b/.test(localPaneSrc), false);
 });
 
-test('本地导入走系统选择器 + 带 path 的拖拽，不写 blob', () => {
+test('本地导入走系统选择器 + 项目拷贝拖拽，不写 blob', () => {
   assert.match(localPaneSrc, /pickLocalFiles/);
   assert.match(localPaneSrc, /onDrop=\{handleDrop\}/);
-  assert.match(localPaneSrc, /nativePathOf/);
+  assert.match(localPaneSrc, /uploadFileToProjectDraft/);
+  assert.match(localPaneSrc, /ingestPickedPathsToProjectDrafts/);
   assert.match(localPaneSrc, /onRemove/);
   assert.equal(/createObjectURL/.test(localPaneSrc), false);
   assert.equal(/objectUrl/.test(localPaneSrc), false);
@@ -123,9 +124,9 @@ test('源码契约：MaterialNode / LocalUploadPane 不得把 createObjectURL �
   assert.equal(/createObjectURL/.test(policySrc), false);
   assert.match(policySrc, /buildImportedMediaData/);
   assert.match(nodeSrc, /planImportNodeFill/);
-  assert.match(nodeSrc, /nativePathOf/);
+  assert.match(nodeSrc, /uploadFileToProjectDraft/);
   const importBlock = nodeSrc.slice(
-    nodeSrc.indexOf('const handleImportFile'),
+    nodeSrc.indexOf('const handleImportFiles'),
     nodeSrc.indexOf('const handleDragOver'),
   );
   assert.match(importBlock, /planImportNodeFill/);

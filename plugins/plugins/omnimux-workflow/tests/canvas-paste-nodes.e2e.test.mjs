@@ -439,18 +439,21 @@ describe('E2E: 画布支持直接粘贴视频/音频/图片/文本节点', () =>
       useCanvasStore.getState().redo();
       assert.equal(useCanvasStore.getState().nodes.length, 5);
 
-      // 6. Local file paste (__DSH_HOST_PATHS__.pathFor) bypasses upload & ignores companion filename text/plain.
+      // 6. Local file paste (__DSH_HOST_PATHS__.pathFor) still copies into project assets/imported/ & ignores companion filename text/plain.
       const uploadsBeforeLocal = srv.getUploadCount();
       globalThis.__DSH_HOST_PATHS__ = { pathFor: (f) => `/local-fixture/${f.name}` };
-      const localImg = new File([PNG_BYTES], 'finder-shot.png', { type: 'image/png' });
+      const localPngBytes = Buffer.concat([PNG_BYTES, Buffer.from('finder-local')]);
+      const localImg = new File([localPngBytes], 'finder-shot.png', { type: 'image/png' });
       dispatchPaste(dom.window, {
         files: [localImg],
         data: { 'text/plain': 'finder-shot.png' },
       });
-      assert.equal(useCanvasStore.getState().nodes.length, 6);
-      assert.equal(srv.getUploadCount(), uploadsBeforeLocal);
+      await waitFor(() => useCanvasStore.getState().nodes.length === 6);
+      assert.equal(srv.getUploadCount(), uploadsBeforeLocal + 1);
       const localNode = useCanvasStore.getState().nodes[5];
-      assert.equal(localNode.data.realPath, '/local-fixture/finder-shot.png');
+      assert.equal(localNode.data.realPath, undefined);
+      assert.match(localNode.data.relativePath, /^assets\/imported\/.+/);
+      assert.match(localNode.data.mediaUrl, /\/api\/workspaces\/ws_paste_e2e\/file\?rel=assets%2Fimported%2F/);
       delete globalThis.__DSH_HOST_PATHS__;
 
       // 7. Right-click collapsed-selection Menu Copy -> Canvas Copy/Paste priority -> External override!
@@ -492,10 +495,10 @@ describe('E2E: 画布支持直接粘贴视频/音频/图片/文本节点', () =>
 
       // 9. Verify persisted files & assets.json on disk.
       const assetsDoc = srv.store.get(srv.wsId);
-      assert.equal(assetsDoc.items.length, 3);
-      assert.deepEqual(assetsDoc.items.map((it) => it.type), ['image', 'audio', 'video']);
+      assert.equal(assetsDoc.items.length, 4);
+      assert.deepEqual(assetsDoc.items.map((it) => it.type), ['image', 'audio', 'video', 'image']);
       const importedFiles = readdirSync(join(srv.projectDir, 'assets', 'imported'));
-      assert.equal(importedFiles.length, 3);
+      assert.equal(importedFiles.length, 4);
 
       // 10. Negative HTTP security checks directly on the live server endpoint.
       const endpointUrl = `${srv.baseUrl}${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${srv.wsId}/assets/media-bytes`;

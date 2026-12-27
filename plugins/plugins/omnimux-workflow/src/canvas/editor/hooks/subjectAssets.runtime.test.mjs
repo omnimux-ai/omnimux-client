@@ -45,6 +45,8 @@ const bundle = await build({
       : `export const pickLocalFiles = () => window.fixture.pick();
         export const probeLocalFiles = () => { throw new Error('Unexpected local file probe in the subject asset fixture'); };
         export const getWorkspaceAssets = (...args) => window.fixture.get(...args);
+        export const ingestWorkspaceAssets = (...args) => window.fixture.mutate('ingest', ...args);
+        export const importMediaBytes = () => { throw new Error('Unexpected upload in subject asset fixture'); };
         export const indexWorkspaceAssets = (...args) => window.fixture.mutate('index', ...args);
         export const instantiateWorkspaceAssets = (...args) => window.fixture.mutate('instantiate', ...args);
         export const mkdirWorkspaceAsset = (...args) => window.fixture.mutate('mkdir', ...args);

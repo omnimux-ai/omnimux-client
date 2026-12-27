@@ -2,6 +2,7 @@ import { toast } from '../../../../ui';
 import { pickLocalFiles } from '../../../../bridge/apiClient';
 import { createAssetsLibraryClient } from '../../../../bridge/assetsLibraryClient';
 import { interpretPickResponse } from '../../../../bridge/assetsLibraryMapper';
+import { ingestPickedPathsToProjectDrafts } from '../../../utils/ingestProjectDrafts.ts';
 import zh from '../../../../i18n/dict.zh';
 import type { AssetItem } from '../types';
 
@@ -54,6 +55,7 @@ export function reportPickFailure(interpretation: { kind: string; message?: stri
 
 export interface CanvasImportOptions {
   guard: { capture: () => any; isCurrent: (ticket: any) => boolean };
+  workspaceId?: string | null;
   onInsertAsset?: (asset: AssetRecord) => void;
 }
 
@@ -75,14 +77,28 @@ export async function executeCanvasImport(options: CanvasImportOptions): Promise
     return;
   }
 
-  for (const filePath of interpretation.paths) {
-    const name = basenameOf(filePath);
+  if (!options.workspaceId) {
+    toast.warning('画布尚未绑定项目，无法导入素材');
+    return;
+  }
+
+  const ingested = await ingestPickedPathsToProjectDrafts(options.workspaceId, interpretation.paths).catch(() => null);
+  if (!options.guard.isCurrent(ticket)) return;
+  if (!ingested || ingested.drafts.length === 0) {
+    toast.error('写入项目资产失败');
+    return;
+  }
+
+  for (const draft of ingested.drafts) {
     options.onInsertAsset?.({
-      id: filePath,
-      name,
-      type: typeFromName(name),
-      real_path: filePath,
-    });
+      id: draft.assetId || draft.id,
+      name: draft.name,
+      type: draft.materialType,
+      relative_path: draft.relativePath,
+      workspaceId: draft.workspaceId,
+      previewUrl: draft.previewUrl,
+      ...(draft.sha256 ? { sha256: draft.sha256 } : {}),
+    } as AssetRecord);
   }
 }
 

@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
+import type { PersistProjectMediaFn } from '../ingest/persistProjectMedia.ts';
 import { localFileMediaUrl } from '../../shared/localMedia.ts';
 import { VideoDepthError } from './errors.ts';
 import { formatFfmpegInstallHint } from '../ffmpegHint.ts';
@@ -13,6 +14,8 @@ export interface VideoDepthServiceDeps {
   getSeam?: (name: string) => unknown;
   /** 源视频解析（与视频拆解/提取音频共用同一套实现，由路由层注入）。 */
   resolveVideoPath: (workspaceId: string, videoPath: string) => string;
+  /** Optional project-local persister; moves generated depth videos into `<ProjectRoot>/artifacts/`. */
+  persistProjectMedia?: PersistProjectMediaFn;
 }
 
 /** Capability codes from omnimux-video → route-level actionable codes. */
@@ -139,6 +142,46 @@ export function createVideoDepthService(deps: VideoDepthServiceDeps) {
         code: 'missing-output',
         detail: 'videoProcess returned without writing dest',
       });
+    }
+
+    if (deps.persistProjectMedia) {
+      let persisted;
+      try {
+        persisted = await deps.persistProjectMedia({
+          workspaceId,
+          sourcePath: destDepthPath,
+          mode: 'move',
+          bucket: 'artifacts',
+          materialType: 'video',
+          filename: input.title || filename,
+          mimeType: 'video/mp4',
+          lineage: {
+            kind: 'video_depth',
+            sourceVideoNodeId: input.nodeId,
+          },
+        });
+      } catch (err) {
+        try {
+          if (existsSync(destDepthPath)) unlinkSync(destDepthPath);
+        } catch (unlinkErr) {
+          console.debug?.('[videoDepth] Failed to remove staging depth video:', unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr));
+        }
+        throw err;
+      }
+      if (persisted) {
+        return {
+          depthPath: persisted.destAbs,
+          mediaUrl: persisted.url,
+          previewUrl: persisted.url,
+          relativePath: persisted.relativePath,
+          relPath: persisted.relPath,
+          sha256: persisted.sha256,
+          assetId: persisted.assetId,
+          sizeBytes: persisted.sizeBytes,
+          mimeType: persisted.mimeType,
+          title: input.title,
+        };
+      }
     }
 
     return {

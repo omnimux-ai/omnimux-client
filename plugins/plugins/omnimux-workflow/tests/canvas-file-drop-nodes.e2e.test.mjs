@@ -397,7 +397,7 @@ describe('E2E: 无限画布拖入全支持格式文件自动创建节点', () =>
       assert.equal(mountedAssets.length, 1);
       assert.deepEqual(mountedAssets[0].pos, { x: 222, y: 333 });
 
-      // 2. 桌面原生路径零拷贝导入（图片 + JSON）
+      // 2. 桌面原生路径同样拷贝进项目 assets/imported/（JSON 走内联文档文本）
       const nativePng = new File([PNG_BYTES], 'local-shot.png', { type: 'image/png' });
       const nativeJson = new File([JSON.stringify({ prompt: '海边日落', duration: 5 })], 'params.json', { type: 'application/json' });
       globalThis.__DSH_HOST_PATHS__ = {
@@ -415,7 +415,10 @@ describe('E2E: 无限画布拖入全支持格式文件自动创建节点', () =>
         });
       });
       await waitFor(() => useCanvasStore.getState().nodes.length === 2);
-      assert.equal(srv.getUploadCount(), 0, 'native paths must not trigger byte upload');
+      assert.equal(srv.getUploadCount(), 1, 'dropped native media must copy into project assets');
+      const droppedNativeNode = useCanvasStore.getState().nodes.find((n) => n.data?.materialType === 'image');
+      assert.equal(droppedNativeNode.data.realPath, undefined);
+      assert.match(droppedNativeNode.data.relativePath, /^assets\/imported\/.+/);
       for (const n of useCanvasStore.getState().nodes) {
         assert.equal(readNodeInputSource(n).availability, 'ready');
       }
@@ -444,7 +447,7 @@ describe('E2E: 无限画布拖入全支持格式文件自动创建节点', () =>
         });
       });
       await waitFor(() => useCanvasStore.getState().nodes.length === 13);
-      assert.equal(srv.getUploadCount(), 5);
+      assert.equal(srv.getUploadCount(), 6);
       assert.equal(srv.getTableSaveCount(), 3);
       assert.equal(useCanvasStore.getState().nodes.some((n) => n.data?.label === 'fake'), false, 'arbitrary JSON renamed to .htable must be rejected');
       const inlineDoc = useCanvasStore.getState().nodes.find((n) => n.data?.label === 'inline-doc');

@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs';
 import { isAbsolute, join, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
+import type { PersistProjectMediaFn } from '../ingest/persistProjectMedia.ts';
 import { localFileMediaUrl } from '../../shared/localMedia.ts';
 import type { ParsedStoryboardVideoRequest, StoryboardVideoResult } from './schema.ts';
 import { VideoStoryboardError } from './errors.ts';
@@ -43,6 +44,8 @@ export interface VideoStoryboardServiceDeps {
   getSeam?: (name: string) => unknown;
   mediaDir?: string;
   resolveProjectFile?: (workspaceId: string, rel: string) => string;
+  /** Optional project-local persister; moves storyboard frames into `<ProjectRoot>/artifacts/storyboard/<tableId>/`. */
+  persistProjectMedia?: PersistProjectMediaFn;
 }
 
 export interface ExtractedShotItem {
@@ -349,6 +352,56 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
 
     // 7. 逐镜头抽取关键帧配图：行由真实分镜脚本驱动，抽帧失败留空（不写占位图）
     const finalShots: ExtractedShotItem[] = [];
+    const safeTableSubdir = /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(tableId) ? tableId : 'storyboard';
+    const consumedStagingPaths = new Set<string>();
+    let persistedAnyFrame = false;
+
+    const persistShotFrame = async (
+      sourcePath: string,
+      shotNo: number,
+      preferredName: string,
+      fallbackUrl: string,
+    ): Promise<HTableAttachment> => {
+      consumedStagingPaths.add(sourcePath);
+      if (deps.persistProjectMedia) {
+        const persisted = await deps.persistProjectMedia({
+          workspaceId,
+          sourcePath,
+          mode: 'move',
+          bucket: 'artifacts',
+          subdir: `storyboard/${safeTableSubdir}`,
+          materialType: 'image',
+          filename: preferredName,
+          mimeType: 'image/jpeg',
+          lineage: {
+            kind: 'video_storyboard',
+            tableId,
+            sourceVideoNodeId: input.nodeId,
+            shotNo,
+          },
+        });
+        if (persisted) {
+          persistedAnyFrame = true;
+          return {
+            assetId: persisted.assetId,
+            name: persisted.name,
+            kind: 'image',
+            relativePath: persisted.relativePath,
+            sha256: persisted.sha256,
+            url: persisted.url,
+            thumbnailUrl: persisted.url,
+          };
+        }
+      }
+      return {
+        assetId: `ast_${randomUUID().slice(0, 8)}`,
+        name: preferredName,
+        kind: 'image',
+        path: sourcePath,
+        url: fallbackUrl,
+        thumbnailUrl: fallbackUrl,
+      };
+    };
 
     for (let i = 0; i < scriptShots.length; i++) {
       const frame = detectedFrames[i];
@@ -375,31 +428,31 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
 
       // 1. 若 scene_detect 抽出的 frame 存在且有效 (> 500 bytes)，优先复用
       if (frame && existsSync(frame.path) && statSync(frame.path).size > 500) {
-        shotItem.imageAttachment = {
-          assetId: `ast_${randomUUID().slice(0, 8)}`,
-          name: frame.filename,
-          kind: 'image',
-          path: frame.path,
-          url: frame.url,
-          thumbnailUrl: frame.url,
-        };
+        shotItem.imageAttachment = await persistShotFrame(frame.path, i + 1, frame.filename, frame.url);
       } else {
         // 2. 按照分镜时间区间计算最佳中心截取秒数并抽取真实视频关键帧
         const captureSec = parseTimeRangeSeconds(effectiveTimeRange, i * 3 + 1);
         const extracted = await extractVideoFrame(absVideoPath, captureSec, fpath, videoProcess);
         if (extracted && existsSync(fpath) && statSync(fpath).size > 500) {
-          shotItem.imageAttachment = {
-            assetId: `ast_${randomUUID().slice(0, 8)}`,
-            name: fname,
-            kind: 'image',
-            path: fpath,
-            url: getMediaUrl(fname),
-            thumbnailUrl: getMediaUrl(fname),
-          };
+          shotItem.imageAttachment = await persistShotFrame(fpath, i + 1, fname, getMediaUrl(fname));
         }
       }
 
       finalShots.push(shotItem);
+    }
+
+    if (persistedAnyFrame) {
+      for (const frame of detectedFrames) {
+        if (!consumedStagingPaths.has(frame.path) && existsSync(frame.path)) {
+          try {
+            unlinkSync(frame.path);
+          } catch (unlinkErr) {
+            logger.debug('failed to remove unused storyboard staging frame', {
+              error: unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr),
+            });
+          }
+        }
+      }
     }
 
     // 9. 构造 HTable 列与行模型

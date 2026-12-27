@@ -8,11 +8,9 @@ import type { CanvasNode } from '../../../shared/graph/canvasInputMutationGatewa
 import { createMaterialNode } from '../../../shared/graph/nodeFactory.ts';
 import {
   extensionOf,
-  looksAbsolutePath,
   materialTypeFromFilename,
 } from '../../../shared/localMedia.ts';
 import { MEDIA_BYTES_SAVE_LIMITS } from '../../../shared/projectAssets.ts';
-import { draftFromRealPath } from './localFileDraft.ts';
 import {
   planViewportSpawnPosition,
   resolveNodeDimensions,
@@ -284,26 +282,12 @@ export function classifyClipboardSnapshot(
       }
 
       if (material && SUPPORTED_MEDIA_TYPES.has(material)) {
-        const nativePath = opts.getNativePath ? opts.getNativePath(file) : '';
-        if (nativePath && looksAbsolutePath(nativePath)) {
-          const draft = draftFromRealPath(nativePath, {
-            name: file.name,
-            mime: file.type,
-            size: file.size,
-          });
-          if (draft && SUPPORTED_MEDIA_TYPES.has(draft.materialType as PasteMediaKind)) {
-            entries.push({ kind: 'local-media', draft });
-          } else {
-            unsupportedCount += 1;
-          }
-          continue;
-        }
-
         if (file.size > MEDIA_BYTES_SAVE_LIMITS.bytes) {
           mediaTooLargeCount += 1;
           continue;
         }
 
+        // Always copy pasted media (including OS files with native paths) into the project folder.
         entries.push({
           kind: 'upload-media',
           file,

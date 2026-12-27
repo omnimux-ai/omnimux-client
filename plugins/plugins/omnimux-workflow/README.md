@@ -85,10 +85,10 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 
 ## 本地存储
 
-项目上传、画布素材导入和旧版索引接口通过 Host 核对本次选中的文件，复制时核对打开文件的身份。选择仅能消费一次，超时或源文件被替换后需要重新选择。粘贴和直接上传媒体字节沿用各自的文件类型与大小限制。转存到资产库时，Workflow 核对项目或独立画布、素材登记与实际媒体格式。画布拖入文件时，具备合法原生路径且在白名单内的媒体走零拷贝 `LocalFileDraft`，浏览器无路径文件以及 `.tif/.tiff/.heif` 走魔数校验上传 `POST /omnimux-workflow/api/workspaces/:id/assets/media-bytes`（≤ 100 MiB，零 `blob:` URL 持久化）；表格文件先经 `PUT /omnimux-workflow/api/workspaces/:id/tables/:tableId` 原子落盘再写入缓存与 `TableNode`（失败不生成孤儿节点）。
+项目上传、画布素材导入和旧版索引接口通过 Host 核对本次选中的文件，复制时核对打开文件的身份。选择仅能消费一次，超时或源文件被替换后需要重新选择。粘贴、拖拽、系统选择器与节点替换导入的所有受支持媒体文件（图片、视频、音频，含桌面端带本机路径的文件）统一拷贝进当前项目目录 `assets/imported/` 并登记到 `.omnimux/assets.json`；流式上传接口 `POST /omnimux-workflow/api/workspaces/:id/assets/media-bytes` 单文件上限为 500 MiB（超时 300s，零 `blob:` URL 持久化）；表格文件先经 `PUT /omnimux-workflow/api/workspaces/:id/tables/:tableId` 原子落盘再写入缓存与 `TableNode`（失败不生成孤儿节点）。
 
-- `$DSH_HOME/omnimux/workflow/` 保存未绑定画布（`free/<canvasId>/canvas.json`）、执行记录、全局媒体与模板。
-- 绑定画布以项目目录内的 `.omnimux/canvases/<canvasId>.json` 为准。项目和资产索引位于 `.omnimux/`，项目文件保存在 `assets/` 和 `artifacts/` 等目录。分镜表可以引用 Host 全局媒体目录中的抽帧图片，单独复制项目目录可能缺少这些图片。默认项目库为系统视频目录下的 `OmniMux/Projects/`，也支持登记外部项目目录。默认库的 `.external-projects.json` 记录外部目录。
+- `$DSH_HOME/omnimux/workflow/` 保存未绑定画布（`free/<canvasId>/canvas.json`）、执行记录、临时中转媒体与模板。
+- 绑定画布以项目目录内的 `.omnimux/canvases/<canvasId>.json` 为准。项目和资产索引位于 `.omnimux/`，外部导入与社媒提取媒体保存在 `assets/imported/`，截图/音频提取/深度视频/分镜抽帧等衍生媒体保存在 `artifacts/`。默认项目库为系统视频目录下的 `OmniMux/Projects/`，也支持登记外部项目目录。默认库的 `.external-projects.json` 记录外部目录。
 
 ## 执行引擎（M3）
 

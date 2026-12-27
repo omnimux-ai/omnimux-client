@@ -562,6 +562,8 @@ describe('UX overhaul regression: omnimux-workflow', () => {
             buildApi.onLoad({ filter: /.*/, namespace: 'stub-bridge' }, () => ({
               contents: [
                 'export const pickLocalFiles = async () => null;',
+                'export const importMediaBytes = async () => { throw new Error("unused"); };',
+                'export const ingestWorkspaceAssets = async () => ({ ok: false, status: 500, body: {} });',
                 'export const createAssetsLibraryClient = () => ({ async pickAssets() { return { interpretation: { kind: "cancel" } }; } });',
                 'export const interpretPickResponse = () => ({ kind: "cancel" });',
               ].join('\n'),

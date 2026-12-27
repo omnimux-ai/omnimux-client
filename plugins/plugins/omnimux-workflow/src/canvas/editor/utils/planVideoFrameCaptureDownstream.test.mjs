@@ -307,3 +307,30 @@ test('frameCaptureActivity self-heals only orphaned running frame nodes', () => 
   assert.equal(isFrameCaptureActive('f1'), false);
   assert.equal(shouldSelfHealFrameCaptureNode({ origin: VIDEO_FRAME_CAPTURE_ORIGIN, executionStatus: 'running' }, 'f1'), true);
 });
+
+test('settlement persists durable project fields and clears stale realPath/offline flags', () => {
+  const sha = 'b'.repeat(64);
+  const settled = planVideoFrameCaptureSettlement({
+    targetNodeId: 'cap_durable_1',
+    captureResult: {
+      mediaUrl: `/omnimux-workflow/api/workspaces/ws_1/file?rel=artifacts%2Fframe.png&rev=sha256%3A${sha}`,
+      previewUrl: `/omnimux-workflow/api/workspaces/ws_1/file?rel=artifacts%2Fframe.png&rev=sha256%3A${sha}`,
+      relativePath: 'artifacts/frame.png',
+      relPath: 'artifacts/frame.png',
+      sha256: sha,
+      assetId: 'ast_frame_1',
+      mimeType: 'image/png',
+      sizeBytes: 2048,
+      width: 640,
+      height: 360,
+    },
+  });
+  const data = settled.nodePatches[0].data;
+  assert.equal(data.relativePath, 'artifacts/frame.png');
+  assert.equal(data.relPath, 'artifacts/frame.png');
+  assert.equal(data.sha256, sha);
+  assert.equal(data.assetId, 'ast_frame_1');
+  assert.equal(data.realPath, undefined);
+  assert.equal(data.isMissing, false);
+  assert.equal(data.isOffline, undefined);
+});

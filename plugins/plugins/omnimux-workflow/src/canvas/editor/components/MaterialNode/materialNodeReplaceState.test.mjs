@@ -41,7 +41,7 @@ test('MaterialNode 契约：顶部操作栏（pillActions）在生成状态下�
   // 4. pillActions 导入节点在 isGenerating 时不放入 replace-media
   assert.match(materialNodeSrc, /if \(kind === 'import' && materialType === 'image' && !isGenerating\) \{[\s\S]*?key: 'replace-media'/);
   // 5. pillActions 的 useMemo 依赖列表中包含 isGenerating
-  assert.match(materialNodeSrc, /isEmptyMediaNode,\s*isGenerating,\s*isOffline/);
+  assert.match(materialNodeSrc, /isEmptyMediaNode,\s*isGenerating,\s*(?:effectiveOffline|isOffline)/);
 });
 
 test('ConfigPanel 契约：ImportConfigPanel 在执行/生成中隐藏替换按钮', () => {

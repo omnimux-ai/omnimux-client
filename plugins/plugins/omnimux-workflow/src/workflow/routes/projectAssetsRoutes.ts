@@ -74,7 +74,13 @@ export function createProjectAssetsRoutes(
       }
       const selected = await req.importSelection?.prepare(body.paths);
       await prepareImport?.(ingestMatch[1] ?? '');
-      const assets = await store.ingest(ingestMatch[1] ?? '', body, selected && { selected, signal: req.signal });
+      const wsId = ingestMatch[1] ?? '';
+      const verified = selected && { selected, signal: req.signal };
+      if (typeof store.ingestDetailed === 'function') {
+        const result = await store.ingestDetailed(wsId, body, verified);
+        return { status: 200, body: { assets: result.assets, ingested: result.ingested } };
+      }
+      const assets = await store.ingest(wsId, body, verified);
       return { status: 200, body: { assets } };
     }
 

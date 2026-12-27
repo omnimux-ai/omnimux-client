@@ -3,9 +3,10 @@ import { X } from 'lucide-react';
 import { CustomModal, toast } from '../../../ui';
 import { useT } from '../../../i18n';
 import { useCanvasStore } from '../../../store/canvasStore';
+import { useCanvasRuntime } from '../../CanvasRuntimeContext';
 import { acceptsPickerFile, checkNamedPickerSelection, listCanvasResources, namedPickerState, planPickerSelectionMutation,
   pickerReasonKey, resourcePickerContextKey, resourcePickerReferenceGroup, resourcePickerSlot, routePickerReferences,
-  updatePickerLocalDrafts, usesQualifiedResourcePicker, type LocalFileDraft, type ResourcePickerTab, type ResourcePickerMode,
+  updatePickerLocalDrafts, usesQualifiedResourcePicker, type ImportFileDraft, type ResourcePickerTab, type ResourcePickerMode,
 } from '../../utils/resourcePickerPolicy.ts';
 import type { ResourcePickerCommitPayload, ResourcePickerSlotTarget } from '../../hooks/useResourcePicker.ts';
 import type { NodeSlotEngineState } from '../../../../shared/graph/slotContractTypes.ts';
@@ -20,6 +21,7 @@ import LocalUploadPane from './LocalUploadPane';
 export interface ResourcePickerModalProps {
   open: boolean;
   nodeId: string;
+  workspaceId?: string | null;
   title?: string;
   initialTab?: ResourcePickerTab;
   slotTarget?: ResourcePickerSlotTarget | null;
@@ -44,10 +46,12 @@ const ModalCloseButton: React.FC<{ onClose: () => void; placement?: string; aria
 );
 
 const ResourcePickerModal: React.FC<ResourcePickerModalProps> = ({
-  open, nodeId, title, initialTab = 'canvas', slotTarget = null, mode = 'add', targetSlotIndex,
+  open, nodeId, workspaceId, title, initialTab = 'canvas', slotTarget = null, mode = 'add', targetSlotIndex,
   slotState, onCancel, onCommit,
 }) => {
   const t = useT();
+  const { workspaceId: runtimeWorkspaceId } = useCanvasRuntime();
+  const effectiveWorkspaceId = workspaceId ?? runtimeWorkspaceId;
   const titleId = useId();
   const reasonId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -67,7 +71,7 @@ const ResourcePickerModal: React.FC<ResourcePickerModalProps> = ({
   const [tab, setTab] = useState<ResourcePickerTab>(initialTab);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedOutputs, setSelectedOutputs] = useState<Record<string, string>>({});
-  const [localFiles, setLocalFiles] = useState<LocalFileDraft[]>([]);
+  const [localFiles, setLocalFiles] = useState<ImportFileDraft[]>([]);
   const intent = slotTarget?.intent;
   const named = useMemo(() => open && intent ? namedPickerState({ nodes, edges }, nodeId, { catalog }) : undefined,
     [open, intent, nodes, edges, nodeId, catalog]);
@@ -306,7 +310,7 @@ const ResourcePickerModal: React.FC<ResourcePickerModalProps> = ({
         {tab === 'canvas' ? <CanvasResourcePane items={canvasItems} selectedIds={selectedIds} mode={mode}
           targetSlotIndex={targetSlotIndex} slotState={slotState} onToggle={handleToggle}
           acceptedTypes={slotTarget?.acceptedTypes} allowConnectedSelection={current || Boolean(slotTarget)} />
-          : <LocalUploadPane active={open && !confirming} files={localFiles} onAddFiles={incoming => {
+          : <LocalUploadPane active={open && !confirming} workspaceId={effectiveWorkspaceId} files={localFiles} onAddFiles={incoming => {
             if (confirmingRef.current || limit <= 0) return;
             const snapshot = filesAtIntake.current;
             if (intent) {

@@ -56,6 +56,11 @@ export interface ExtractedCarouselImageData {
   mediaUrl: string;
   previewUrl: string;
   mimeType?: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
+  sizeBytes?: number;
   index?: number;
 }
 
@@ -67,6 +72,11 @@ export interface ExtractedCarouselAudioData {
   duration?: number;
   format?: string;
   mimeType?: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
+  sizeBytes?: number;
 }
 
 export interface ExtractedVideoOutputData {
@@ -74,6 +84,12 @@ export interface ExtractedVideoOutputData {
   videoPath: string;
   mediaUrl: string;
   previewUrl: string;
+  relativePath?: string;
+  relPath?: string;
+  sha256?: string;
+  assetId?: string;
+  sizeBytes?: number;
+  mimeType?: string;
   title?: string;
   duration?: number;
   coverUrl?: string;
@@ -308,31 +324,47 @@ export function planVideoExtractionDownstream(
           y: startY + row * (imgDim.height + CAROUSEL_GRID_ROW_GAP),
         },
         selected: false,
-        data: {
-          materialType: 'image',
-          nodeKind: 'import',
-          tool: 'import',
-          selectedTool: 'import',
-          origin: VIDEO_EXTRACTION_ORIGIN,
-          extractedRole: 'carousel_image',
-          carouselIndex: i,
-          sourceTextNodeId: input.textNodeId,
-          label: `${imageLabelPrefix} ${i + 1}`,
-          status: 'ready',
-          executionStatus: 'completed',
-          realPath: img.imagePath,
-          mediaUrl: img.mediaUrl,
-          previewUrl: img.previewUrl || img.mediaUrl,
-          mediaAssets: [
-            {
-              type: 'image',
-              url: img.mediaUrl,
-              path: img.imagePath,
-              ...(img.mimeType ? { mimeType: img.mimeType } : {}),
-            },
-          ],
-          params: {},
-        },
+        data: (() => {
+          const rel = img.relativePath || img.relPath;
+          return {
+            materialType: 'image',
+            nodeKind: 'import',
+            tool: 'import',
+            selectedTool: 'import',
+            origin: VIDEO_EXTRACTION_ORIGIN,
+            extractedRole: 'carousel_image',
+            carouselIndex: i,
+            sourceTextNodeId: input.textNodeId,
+            label: `${imageLabelPrefix} ${i + 1}`,
+            status: 'ready',
+            executionStatus: 'completed',
+            isMissing: false,
+            ...(rel
+              ? {
+                  relativePath: rel,
+                  relPath: rel,
+                  ...(img.sha256 ? { sha256: img.sha256 } : {}),
+                  ...(img.assetId ? { assetId: img.assetId } : {}),
+                  ...(img.sizeBytes !== undefined ? { sizeBytes: img.sizeBytes } : {}),
+                  ...(img.mimeType ? { mimeType: img.mimeType } : {}),
+                }
+              : { realPath: img.imagePath }),
+            mediaUrl: img.mediaUrl,
+            previewUrl: img.previewUrl || img.mediaUrl,
+            mediaAssets: [
+              {
+                type: 'image',
+                url: img.mediaUrl,
+                ...(rel ? { relativePath: rel, relPath: rel } : { path: img.imagePath }),
+                ...(img.sha256 ? { sha256: img.sha256 } : {}),
+                ...(img.assetId ? { assetId: img.assetId } : {}),
+                ...(img.mimeType ? { mimeType: img.mimeType } : {}),
+                ...(img.sizeBytes !== undefined ? { sizeBytes: img.sizeBytes } : {}),
+              },
+            ],
+            params: {},
+          };
+        })(),
       };
     });
 
@@ -348,33 +380,49 @@ export function planVideoExtractionDownstream(
         type: 'material',
         position: { x: startX, y: audioY },
         selected: false,
-        data: {
-          materialType: 'audio',
-          nodeKind: 'import',
-          tool: 'import',
-          selectedTool: 'import',
-          origin: VIDEO_EXTRACTION_ORIGIN,
-          extractedRole: 'carousel_audio',
-          sourceTextNodeId: input.textNodeId,
-          label: audio.title || audioLabel,
-          status: 'ready',
-          executionStatus: 'completed',
-          realPath: audio.audioPath,
-          mediaUrl: audio.mediaUrl,
-          previewUrl: audio.previewUrl || audio.mediaUrl,
-          mediaAssets: [
-            {
-              type: 'audio',
-              url: audio.mediaUrl,
-              path: audio.audioPath,
-              ...(audio.mimeType ? { mimeType: audio.mimeType } : {}),
-              ...(typeof audio.duration === 'number' ? { durationSec: audio.duration } : {}),
-            },
-          ],
-          duration: audio.duration,
-          format: audio.format,
-          params: {},
-        },
+        data: (() => {
+          const rel = audio.relativePath || audio.relPath;
+          return {
+            materialType: 'audio',
+            nodeKind: 'import',
+            tool: 'import',
+            selectedTool: 'import',
+            origin: VIDEO_EXTRACTION_ORIGIN,
+            extractedRole: 'carousel_audio',
+            sourceTextNodeId: input.textNodeId,
+            label: audio.title || audioLabel,
+            status: 'ready',
+            executionStatus: 'completed',
+            isMissing: false,
+            ...(rel
+              ? {
+                  relativePath: rel,
+                  relPath: rel,
+                  ...(audio.sha256 ? { sha256: audio.sha256 } : {}),
+                  ...(audio.assetId ? { assetId: audio.assetId } : {}),
+                  ...(audio.sizeBytes !== undefined ? { sizeBytes: audio.sizeBytes } : {}),
+                  ...(audio.mimeType ? { mimeType: audio.mimeType } : {}),
+                }
+              : { realPath: audio.audioPath }),
+            mediaUrl: audio.mediaUrl,
+            previewUrl: audio.previewUrl || audio.mediaUrl,
+            mediaAssets: [
+              {
+                type: 'audio',
+                url: audio.mediaUrl,
+                ...(rel ? { relativePath: rel, relPath: rel } : { path: audio.audioPath }),
+                ...(audio.sha256 ? { sha256: audio.sha256 } : {}),
+                ...(audio.assetId ? { assetId: audio.assetId } : {}),
+                ...(audio.mimeType ? { mimeType: audio.mimeType } : {}),
+                ...(audio.sizeBytes !== undefined ? { sizeBytes: audio.sizeBytes } : {}),
+                ...(typeof audio.duration === 'number' ? { durationSec: audio.duration } : {}),
+              },
+            ],
+            duration: audio.duration,
+            format: audio.format,
+            params: {},
+          };
+        })(),
       });
     }
 
@@ -487,6 +535,36 @@ export function planVideoExtractionDownstream(
     : undefined;
 
   const nodeLabel = videoResult.title || input.label || '提取素材';
+  const videoRel = videoResult.relativePath || videoResult.relPath;
+  const videoAsset: Record<string, unknown> = {
+    type: 'video',
+    url: videoResult.mediaUrl,
+    ...(videoRel ? { relativePath: videoRel, relPath: videoRel } : {}),
+    ...(videoResult.sha256 ? { sha256: videoResult.sha256 } : {}),
+    ...(videoResult.assetId ? { assetId: videoResult.assetId } : {}),
+    ...(videoResult.mimeType ? { mimeType: videoResult.mimeType } : {}),
+    ...(videoResult.sizeBytes !== undefined ? { sizeBytes: videoResult.sizeBytes } : {}),
+    ...(typeof videoResult.duration === 'number' ? { durationSec: videoResult.duration } : {}),
+  };
+  const durableVideoFields: Record<string, unknown> = {
+    isMissing: false,
+    fileMissing: undefined,
+    isOffline: undefined,
+    probeStatus: undefined,
+    realPath: undefined,
+    real_path: undefined,
+    ...(videoRel
+      ? {
+          relativePath: videoRel,
+          relPath: videoRel,
+          ...(videoResult.sha256 ? { sha256: videoResult.sha256 } : { sha256: undefined }),
+          ...(videoResult.assetId ? { assetId: videoResult.assetId } : { assetId: undefined }),
+          ...(videoResult.sizeBytes !== undefined ? { sizeBytes: videoResult.sizeBytes } : {}),
+          ...(videoResult.mimeType ? { mimeType: videoResult.mimeType } : {}),
+        }
+      : {}),
+    mediaAssets: [videoAsset],
+  };
 
   if (existing) {
     const existingPatch: VideoExtractionNodePatch = {
@@ -504,6 +582,7 @@ export function planVideoExtractionDownstream(
         previewUrl: videoResult.previewUrl,
         duration: videoResult.duration,
         coverUrl: videoResult.coverUrl,
+        ...durableVideoFields,
       },
     };
     const parentGroupPatch = buildParentGroupExpansionPatch(
@@ -551,6 +630,7 @@ export function planVideoExtractionDownstream(
       previewUrl: videoResult.previewUrl,
       duration: videoResult.duration,
       coverUrl: videoResult.coverUrl,
+      ...durableVideoFields,
       params: {},
     },
   };

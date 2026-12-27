@@ -4,6 +4,7 @@ import type {
   IndexProjectAssetsPayload,
   MkdirProjectAssetsPayload,
   ProjectAssetsDocument,
+  ProjectAssetsItem,
   SaveProjectAssetsPayload,
 } from './projectAssets.ts';
 
@@ -40,8 +41,8 @@ export function mkdirWorkspaceAsset(
 export function ingestWorkspaceAssets(
   id: string,
   payload: IndexProjectAssetsPayload,
-): Promise<ApiResult<{ assets: ProjectAssetsDocument; current?: number }>> {
-  return request<{ assets: ProjectAssetsDocument; current?: number }>(
+): Promise<ApiResult<{ assets: ProjectAssetsDocument; ingested?: ProjectAssetsItem[]; current?: number; error?: string; message?: string }>> {
+  return request<{ assets: ProjectAssetsDocument; ingested?: ProjectAssetsItem[]; current?: number; error?: string; message?: string }>(
     WORKFLOW_API_ROUTES.workspaceAssetsIngest(encodeURIComponent(id)),
     { method: 'POST', body: payload },
   );
@@ -50,7 +51,7 @@ export function ingestWorkspaceAssets(
 export function indexWorkspaceAssets(
   id: string,
   payload: IndexProjectAssetsPayload,
-): Promise<ApiResult<{ assets: ProjectAssetsDocument; current?: number }>> {
+): Promise<ApiResult<{ assets: ProjectAssetsDocument; ingested?: ProjectAssetsItem[]; current?: number; error?: string; message?: string }>> {
   return ingestWorkspaceAssets(id, payload);
 }
 
