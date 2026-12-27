@@ -72,7 +72,17 @@ export const IMAGE_TOOL_REGISTRY: readonly ImageToolMeta[] = Object.freeze([
     placement: 'pinnable',
     defaultPinned: false,
     requiresImageEditModel: true,
-    order: 60,
+    order: 65,
+  },
+  {
+    id: 'relight',
+    labelKey: 'imgTool.relight.title',
+    titleKey: 'imgTool.relight.title',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    requiresImageEditModel: true,
+    order: 45,
   },
   {
     id: 'replace',
