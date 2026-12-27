@@ -250,7 +250,8 @@ test('ship 对双父合并提交只物化 PR 分支相对第一父的改动', ()
 
 const DEV_BUNDLE = '/Applications/OmniMux Dev.app'
 const PROD_BUNDLE = '/Applications/OmniMux.app'
-const DEV_MAIN_CMD = `${DEV_BUNDLE}/Contents/MacOS/OmniMux --expose-internals`
+const DEV_MAIN_CMD = `${DEV_BUNDLE}/Contents/MacOS/OmniMux`
+const DEV_HOST_CMD = `${DEV_BUNDLE}/Contents/MacOS/OmniMux --expose-internals --max-http-header-size=65536 ${DEV_BUNDLE}/Contents/Resources/app.asar/lib/host.js ${DEV_BUNDLE}/Contents/Resources/app.asar /tmp/profile ${DEV_BUNDLE}/Contents/Resources/runtime/arm64/primary-runtime`
 const DEV_HELPER_CMD = `${DEV_BUNDLE}/Contents/Frameworks/OmniMux Helper.app/Contents/MacOS/OmniMux Helper --type=renderer`
 
 /**
@@ -324,7 +325,7 @@ test('restartDevApp: 检测到并发实例时放弃重启（AC-9）', async () =
   const { run, calls } = probe({
     processes: [
       { pid: '4242', command: DEV_MAIN_CMD },
-      { pid: '5150', command: `${DEV_BUNDLE}/Contents/MacOS/OmniMux --expose-internals --user-data-dir=/tmp/qa-run` },
+      { pid: '5150', command: `${DEV_BUNDLE}/Contents/MacOS/OmniMux --user-data-dir=/tmp/qa-run` },
     ],
     listeners: ['4242'],
   })
@@ -332,6 +333,32 @@ test('restartDevApp: 检测到并发实例时放弃重启（AC-9）', async () =
   assert.equal(result.restarted, false)
   assert.equal(result.reason, 'shared-instance')
   assert.ok(noQuitNoLaunch(calls), '存在并发实例时不得动任何进程')
+})
+
+test('restartDevApp: 单实例主进程与自身 host.js 子进程共存时不误报 shared-instance', async () => {
+  const { run, calls } = probe({
+    processes: [
+      { pid: '4242', command: DEV_MAIN_CMD },
+      { pid: '90548', command: DEV_HOST_CMD },
+    ],
+    listeners: ['4242'],
+  })
+  assert.deepEqual(verifiedDevAppPids(run), ['4242', '90548'], '总进程仍保留主进程与宿主子进程')
+  assert.deepEqual(verifiedDevMainPids(run), ['4242'], 'host.js 子进程不应被算作第二个开发版实例')
+
+  const result = await restartDevApp({
+    run,
+    sleep: async () => {},
+    inspectUpgradeLock: () => ({ busy: false }),
+    readHealthManifest: () => null,
+    probePort: async () => [{ type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:9229/page' }],
+    quitTimeoutMs: 50,
+    readyTimeoutMs: 50,
+    pollMs: 1,
+  })
+  assert.equal(result.restarted, true)
+  assert.equal(result.mode, 'cdp')
+  assert.ok(calls.some((call) => call.startsWith('osascript ')), '单实例含宿主子进程时应正常执行优雅重启')
 })
 
 test('restartDevApp: 退出超时放弃重启且不发送强杀信号（AC-6）', async () => {

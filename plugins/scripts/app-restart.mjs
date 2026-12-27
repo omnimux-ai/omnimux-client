@@ -16,7 +16,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { inspectDevUpgradeLock, waitForDevUpgradeLock } from './dev-upgrade-lock.mjs'
-import { launchApp } from './dev-launch-env.mjs'
+import { isDesktopMainProcessCommand, launchApp } from './dev-launch-env.mjs'
 
 export const DESKTOP_APPS = Object.freeze({
   dev: Object.freeze({ name: 'OmniMux Dev', bundle: '/Applications/OmniMux Dev.app' }),
@@ -74,7 +74,7 @@ export function inspectMainPids(run, bundle) {
       return { status: 'inspect-failed', detail: `ps -p ${pid} 退出码 ${inspected.status}` }
     }
     const command = inspected.stdout.trim()
-    if (!command.startsWith(executable) || command.includes(' --type=')) continue
+    if (!isDesktopMainProcessCommand(command, executable)) continue
     pids.push(pid)
   }
   return { status: 'ok', pids }
