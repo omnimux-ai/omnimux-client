@@ -80,7 +80,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-social",
       "spec": "link:../../plugins/plugins/omnimux-social",
-      "contentHash": "sha256:484defaa8d37f798a3539c48d58b3c38c710f53666e31b1cb3d7cbf44d4503a0"
+      "contentHash": "sha256:39bdef123ed591a95a3b586362bae04c9d124d9cf3db546a8d72fe71a89e6f2b"
     },
     {
       "name": "omnimux-tiktok-selection",
@@ -108,7 +108,7 @@
       "version": "1.0.0-rc.8",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:0f9637fe27d91efe75cdb1a781efe5d1eaf5aa57492d0e0a4288d568463c5bcb"
+      "contentHash": "sha256:5dc07588e4876ede104f0988deae013a6043b44d168ab915031c97f1bec9bd30"
     }
   ]
 }

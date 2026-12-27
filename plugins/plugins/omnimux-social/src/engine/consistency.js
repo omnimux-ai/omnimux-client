@@ -1,4 +1,5 @@
 import { classifyIpPurity } from './ip-purity.js'
+import { normalizePersonaOsFamily } from './persona-picker.js'
 
 const COUNTRY_TIMEZONES = Object.freeze({
   US: ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'America/Phoenix', 'America/Anchorage', 'Pacific/Honolulu', 'US/'],
@@ -146,11 +147,10 @@ function resolveProfileLanguage(profile) {
 }
 
 function checkPersonaHostOs(personaId, hostPlatform) {
-  const pid = typeof personaId === 'string' ? personaId.trim().toLowerCase() : ''
+  const pid = typeof personaId === 'string' ? personaId.trim() : ''
   if (!pid) return null
-  const isWinPersona = /(^|[-_])(windows|win10|win11|win)([-_]|$)/.test(pid)
-  const isMacPersona = /(^|[-_])(macos|mac|osx|darwin)([-_]|$)/.test(pid)
-  if (hostPlatform === 'darwin' && isWinPersona) {
+  const osFamily = normalizePersonaOsFamily('', pid)
+  if (hostPlatform === 'darwin' && osFamily === 'windows') {
     return {
       id: 'persona_host_os',
       level: 'warn',
@@ -158,7 +158,7 @@ function checkPersonaHostOs(personaId, hostPlatform) {
       remediation: '建议在当前系统下新建或切换为 macOS 同系统画像',
     }
   }
-  if (hostPlatform === 'win32' && isMacPersona) {
+  if (hostPlatform === 'win32' && osFamily === 'macos') {
     return {
       id: 'persona_host_os',
       level: 'warn',

@@ -51,6 +51,15 @@ test('useImageNodeTools guards rotate double-clicks with a ref and resets lightb
 test('cropImageToBlob cleans up canvas dimensions and releases object URL in finally', () => {
   const cropIdx = processorSrc.indexOf('export async function cropImageToBlob');
   assert.ok(cropIdx > 0, 'cropImageToBlob must be exported');
-  const cropSrc = processorSrc.slice(cropIdx);
+  const cropSrc = processorSrc.slice(cropIdx, processorSrc.indexOf('export async function compositeAnnotationsToBlob'));
   assert.match(cropSrc, /finally\s*\{\s*canvas\.width = 0;\s*canvas\.height = 0;\s*loaded\.release\(\);/);
+});
+
+test('compositeAnnotationsToBlob cleans up resources and useImageNodeTools guards annotate', () => {
+  const annIdx = processorSrc.indexOf('export async function compositeAnnotationsToBlob');
+  assert.ok(annIdx > 0, 'compositeAnnotationsToBlob must be exported');
+  const annSrc = processorSrc.slice(annIdx);
+  assert.match(annSrc, /finally\s*\{\s*canvas\.width = 0;\s*canvas\.height = 0;\s*loaded\.release\(\);/);
+  assert.match(toolsHookSrc, /const annotatingRef = useRef\(false\);/);
+  assert.match(toolsHookSrc, /mode === 'annotate' && \(!previewUrl \|\| isOffline \|\| isGenerating\)/);
 });

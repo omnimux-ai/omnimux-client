@@ -565,4 +565,76 @@ describe('Anti-Risk P1 features and P0 follow-ups', () => {
     assert.equal(allowed.tasks[0].status, 'published')
     assert.equal(submitCalled, true)
   })
+
+  it('denies malformed/blank urls across all MCP slots, allows omitted defaults, and blocks agent overrideColdStartLock bypass', async () => {
+    const dir = await makeDir()
+    const profiles = [
+      { id: 'p_ok', name: 'OK', persona_id: 'mac-m2', proxy_id: 'px_1', timezone: 'America/Los_Angeles', languages: ['en-US', 'en'] },
+    ]
+    const proxies = [
+      { id: 'px_1', name: 'US', kind: 'http', host: '93.184.216.34', port: 8080, last_ip: '93.184.216.34', last_country: 'US', last_timezone: 'America/Los_Angeles' },
+    ]
+    const farms = [{ id: 'farm_active', name: 'Active Warmup', paused: false, targets: [{ id: 'p_ok' }] }]
+    const { paths, driver } = makeMockDriver(dir, { profiles, proxies, farms })
+    const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile })
+    const riskController = createRiskController({ paths })
+    const recordsStore = createPublishRecordsStore({ paths })
+    await accountsStore.create({ id: 'a_ok', platform: 'x', handle: '@ok', profileId: 'p_ok', proxyId: 'px_1', agent_usable: true })
+
+    const guard = createMcpBrowserPermissionGuard({ accountsStore, driver })
+    for (const badUrlsVal of [{ bad: 1 }, 123, true, false, 0, '', '   ']) {
+      const denyCases = [
+        { name: 'mcp__omnimux-social-browser__fury_warm_up', arguments: { profile_ids: ['p_ok'], urls: badUrlsVal } },
+        { name: 'mcp__omnimux-social-browser__fury_warm_up', arguments: { profile_ids: ['p_ok'], plan: { urls: badUrlsVal } } },
+        { name: 'mcp__omnimux-social-browser__fury_farm_plan', arguments: { profile_ids: ['p_ok'], spec: { urls: badUrlsVal } } },
+      ]
+      for (const req of denyCases) {
+        const denyBadUrls = await guard.evaluatePreExecute(req)
+        assert.equal(denyBadUrls?.kind, 'deny', `${req.name} ${JSON.stringify(badUrlsVal)}`)
+        assert.equal(denyBadUrls?.info?.code, 'unsafe-url', `${req.name} ${JSON.stringify(badUrlsVal)}`)
+      }
+    }
+
+    for (const omitted of [undefined, null]) {
+      const allowWarm = await guard.evaluatePreExecute({
+        name: 'mcp__omnimux-social-browser__fury_warm_up',
+        arguments: { profile_ids: ['p_ok'], urls: omitted },
+      })
+      assert.equal(allowWarm, null)
+      const allowFarm = await guard.evaluatePreExecute({
+        name: 'mcp__omnimux-social-browser__fury_farm_plan',
+        arguments: { profile_ids: ['p_ok'], spec: { urls: omitted } },
+      })
+      assert.equal(allowFarm, null)
+    }
+
+    let submitCalled = false
+    const fakeAdapter = {
+      platform: 'x',
+      studioUrl: 'https://x.com/compose/post',
+      inspectSession: async () => ({ ok: true, status: 'preflight', studioUrl: 'https://x.com/compose/post', message: 'ok' }),
+      submitDraft: async () => {
+        submitCalled = true
+        return { ok: true, status: 'published', publishedUrl: 'https://x.com/post/2' }
+      },
+    }
+    const orchestrator = createPublishOrchestrator({
+      accountsStore,
+      driver,
+      mediaStore: { resolveMediaItems: async () => [] },
+      recordsStore,
+      riskController,
+      adapters: { get: () => fakeAdapter },
+    })
+
+    const overrideDraft = await orchestrator.createDraft(
+      { platform: 'x', accountIds: ['a_ok'], caption: 'agent blocked', overrideColdStartLock: true },
+      { caller: 'ui' },
+    )
+    await recordsStore.updateTask(overrideDraft.id, overrideDraft.tasks[0].id, { status: 'awaiting_confirm' })
+    const agentBlocked = await orchestrator.confirmPublish({ recordId: overrideDraft.id, confirm: true, caller: 'agent' })
+    assert.equal(agentBlocked.tasks[0].status, 'failed')
+    assert.equal(agentBlocked.tasks[0].reasonCode, 'cold_start_farm_lock')
+    assert.equal(submitCalled, false)
+  })
 })
