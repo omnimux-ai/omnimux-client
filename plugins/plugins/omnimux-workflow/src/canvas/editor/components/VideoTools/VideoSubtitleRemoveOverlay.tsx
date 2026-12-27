@@ -10,11 +10,18 @@ import type { CleanRegionBox } from '../../../../workflow/videoCleanRegion/schem
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
 import { computeContainedVideoBox } from './videoCropGeometry';
 
+export interface CleanRegionDraftItem {
+  id: string;
+  box: CleanRegionBox;
+}
+
 export interface VideoSubtitleRemoveOverlayProps {
-  regions: readonly CleanRegionBox[];
+  regions: readonly CleanRegionDraftItem[];
   sourceWidth?: number;
   sourceHeight?: number;
-  onCommitRegions: (next: CleanRegionBox[]) => void;
+  onAddRegion: (box: CleanRegionBox) => void;
+  onMoveRegion: (id: string, box: CleanRegionBox) => void;
+  onRemoveRegion: (id: string) => void;
 }
 
 const MIN_BOX = 0.02;
@@ -28,20 +35,26 @@ function round4(v: number): number {
   return Number(v.toFixed(4));
 }
 
+function boxesEqual(a: CleanRegionBox, b: CleanRegionBox): boolean {
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
 export const VideoSubtitleRemoveOverlay: React.FC<VideoSubtitleRemoveOverlayProps> = ({
   regions,
   sourceWidth,
   sourceHeight,
-  onCommitRegions,
+  onAddRegion,
+  onMoveRegion,
+  onRemoveRegion,
 }) => {
   const t = useT();
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [draftBox, setDraftBox] = useState<CleanRegionBox | null>(null);
-  const [movingBox, setMovingBox] = useState<{ index: number; box: CleanRegionBox } | null>(null);
+  const [movingBox, setMovingBox] = useState<{ id: string; box: CleanRegionBox } | null>(null);
   const draftBoxRef = useRef<CleanRegionBox | null>(null);
-  const movingBoxRef = useRef<{ index: number; box: CleanRegionBox } | null>(null);
+  const movingBoxRef = useRef<{ id: string; box: CleanRegionBox } | null>(null);
 
   const interactionRef = useRef<
     | {
@@ -54,7 +67,7 @@ export const VideoSubtitleRemoveOverlay: React.FC<VideoSubtitleRemoveOverlayProp
     | {
         kind: 'move';
         pointerId: number;
-        index: number;
+        id: string;
         startClientX: number;
         startClientY: number;
         startBox: CleanRegionBox;
@@ -65,8 +78,22 @@ export const VideoSubtitleRemoveOverlay: React.FC<VideoSubtitleRemoveOverlayProp
 
   const regionsRef = useRef(regions);
   regionsRef.current = regions;
-  const onCommitRef = useRef(onCommitRegions);
-  onCommitRef.current = onCommitRegions;
+  const onAddRef = useRef(onAddRegion);
+  onAddRef.current = onAddRegion;
+  const onMoveRef = useRef(onMoveRegion);
+  onMoveRef.current = onMoveRegion;
+  const onRemoveRef = useRef(onRemoveRegion);
+  onRemoveRef.current = onRemoveRegion;
+
+  // Cancel any in-flight move if its target box was removed externally.
+  useEffect(() => {
+    const active = interactionRef.current;
+    if (active && active.kind === 'move' && !regions.some((item) => item.id === active.id)) {
+      interactionRef.current = null;
+      movingBoxRef.current = null;
+      setMovingBox(null);
+    }
+  }, [regions]);
 
   useEffect(() => {
     const el = overlayRef.current;
@@ -100,15 +127,19 @@ export const VideoSubtitleRemoveOverlay: React.FC<VideoSubtitleRemoveOverlayProp
       draftBoxRef.current = null;
       setDraftBox(null);
       if (commit && current && current.w >= MIN_BOX && current.h >= MIN_BOX && regionsRef.current.length < MAX_BOXES) {
-        onCommitRef.current([...regionsRef.current, current]);
+        onAddRef.current(current);
       }
     } else {
       const current = movingBoxRef.current;
       movingBoxRef.current = null;
       setMovingBox(null);
-      if (commit && current) {
-        const next = regionsRef.current.map((item, idx) => (idx === current.index ? current.box : item));
-        onCommitRef.current(next);
+      if (
+        commit
+        && current
+        && !boxesEqual(current.box, active.startBox)
+        && regionsRef.current.some((item) => item.id === active.id)
+      ) {
+        onMoveRef.current(active.id, current.box);
       }
     }
   }, []);
@@ -133,7 +164,7 @@ export const VideoSubtitleRemoveOverlay: React.FC<VideoSubtitleRemoveOverlayProp
         const x = clamp(active.startBox.x + dx, 0, 1 - active.startBox.w);
         const y = clamp(active.startBox.y + dy, 0, 1 - active.startBox.h);
         const nextMoving = {
-          index: active.index,
+          id: active.id,
           box: { ...active.startBox, x: round4(x), y: round4(y) },
         };
         movingBoxRef.current = nextMoving;
@@ -176,23 +207,23 @@ export const VideoSubtitleRemoveOverlay: React.FC<VideoSubtitleRemoveOverlayProp
     }
   }, []);
 
-  const beginMoveBox = useCallback((index: number, event: React.PointerEvent<HTMLDivElement>) => {
+  const beginMoveBox = useCallback((id: string, event: React.PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     const rect = stageRef.current?.getBoundingClientRect();
-    const target = regionsRef.current[index];
+    const target = regionsRef.current.find((item) => item.id === id);
     if (!rect || !target || rect.width <= 0 || rect.height <= 0) return;
     event.stopPropagation();
     event.preventDefault();
     interactionRef.current = {
       kind: 'move',
       pointerId: event.pointerId,
-      index,
+      id,
       startClientX: event.clientX,
       startClientY: event.clientY,
-      startBox: target,
+      startBox: target.box,
       rect,
     };
-    const initialMoving = { index, box: target };
+    const initialMoving = { id, box: target.box };
     movingBoxRef.current = initialMoving;
     setMovingBox(initialMoving);
     try {
@@ -216,8 +247,8 @@ export const VideoSubtitleRemoveOverlay: React.FC<VideoSubtitleRemoveOverlayProp
 
   const stageBox = computeContainedVideoBox(containerSize.width, containerSize.height, sourceWidth, sourceHeight);
 
-  const displayedRegions = regions.map((box, index) =>
-    movingBox && movingBox.index === index ? movingBox.box : box,
+  const displayedRegions = regions.map((item) =>
+    movingBox && movingBox.id === item.id ? { id: item.id, box: movingBox.box } : item,
   );
 
   return (
@@ -245,22 +276,25 @@ export const VideoSubtitleRemoveOverlay: React.FC<VideoSubtitleRemoveOverlayProp
       >
         {displayedRegions.length === 0 && !draftBox ? (
           <div className="wf-video-sub-overlay__hint">
-            {t('removeSubtitle.drawHint')}
+            <span className="wf-video-sub-overlay__hint-pill">
+              {t('removeSubtitle.drawHint')}
+            </span>
           </div>
         ) : null}
 
-        {displayedRegions.map((box, idx) => (
+        {displayedRegions.map((item, idx) => (
           <div
-            key={idx}
+            key={item.id}
             className="wf-video-sub-overlay__box"
             data-sub-box={String(idx)}
+            data-sub-box-id={item.id}
             style={{
-              left: `${box.x * 100}%`,
-              top: `${box.y * 100}%`,
-              width: `${box.w * 100}%`,
-              height: `${box.h * 100}%`,
+              left: `${item.box.x * 100}%`,
+              top: `${item.box.y * 100}%`,
+              width: `${item.box.w * 100}%`,
+              height: `${item.box.h * 100}%`,
             }}
-            onPointerDown={(e) => beginMoveBox(idx, e)}
+            onPointerDown={(e) => beginMoveBox(item.id, e)}
             onPointerUp={releasePointer}
             onLostPointerCapture={(e) => finishInteraction(e.pointerId, true)}
           >
@@ -272,7 +306,7 @@ export const VideoSubtitleRemoveOverlay: React.FC<VideoSubtitleRemoveOverlayProp
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                onCommitRef.current(regionsRef.current.filter((_, i) => i !== idx));
+                onRemoveRef.current(item.id);
               }}
             >
               <X size={10} aria-hidden="true" />

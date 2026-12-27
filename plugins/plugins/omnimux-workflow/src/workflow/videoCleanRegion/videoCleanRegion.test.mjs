@@ -64,6 +64,7 @@ test('parseVideoCleanRegionRequest validates auto/box modes, region bounds, meth
     { nodeId: 'n1', videoPath: '/tmp/a.mp4', mode: 'box', regions: [{ x: 0.1, y: 0.1, w: 0.001, h: 0.2 }] },
     { nodeId: 'n1', videoPath: '/tmp/a.mp4', mode: 'auto', method: 'magic' },
     { nodeId: 'n1', videoPath: '/tmp/a.mp4', mode: 'auto', keepAudio: 'yes' },
+    { nodeId: 'n1', videoPath: '/tmp/a.mp4', mode: 'auto', regions: [{ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }] },
   ]) {
     assert.throws(() => parseVideoCleanRegionRequest(bad));
   }
@@ -193,6 +194,27 @@ test('remove-subtitle rejects symlink dir, returns 422 on 0 auto overlays, uses 
     assert.equal(persistErrRes.status, 500);
     assert.match(seenFilename, /^clean_\d+_[0-9a-f]{8}\.mp4$/);
     assert.equal(existsSync(stagedDest), false);
+
+    // Failed videoProcess.execute defensively unlinks partial destPath.
+    let partialDest = '';
+    const failExecRoutes = createVideoCleanRegionRoutes({
+      store: makeFakeStore(root),
+      mediaDir: cleanMedia,
+      getSeam: () => ({
+        execute: async ({ dest }) => {
+          partialDest = dest;
+          writeFileSync(dest, 'partial-bytes');
+          throw Object.assign(new Error('boom'), { code: 'video-timeout' });
+        },
+      }),
+    });
+    const failExecRes = await failExecRoutes.tryHandle(
+      'POST',
+      '/omnimux-workflow/api/workspaces/ws_clean/remove-subtitle',
+      makeLocalReq({ nodeId: 'n1', videoPath: src, mode: 'auto' }),
+    );
+    assert.equal(failExecRes.status, 504);
+    assert.equal(existsSync(partialDest), false);
 
     // Managed mediaDir returns virtual previewUrl equal to mediaUrl.
     const virtualRoutes = createVideoCleanRegionRoutes({

@@ -753,7 +753,7 @@
 .wf-video-sub-overlay__stage {
   position: absolute;
   cursor: crosshair;
-  background: var(--dsw-alias-bg-mask-photo);
+  background: transparent;
   overflow: visible;
 }
 
@@ -764,16 +764,23 @@
   place-items: center;
   padding: 12px;
   text-align: center;
+  pointer-events: none;
+}
+
+.wf-video-sub-overlay__hint-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-mask-photo);
   color: var(--dsw-alias-label-on-color);
   font-size: 12px;
   line-height: 16px;
-  pointer-events: none;
 }
 
 .wf-video-sub-overlay__box {
   position: absolute;
   box-sizing: border-box;
   border: 2px dashed var(--dsw-alias-label-on-color);
+  box-shadow: 0 0 0 1px var(--dsw-alias-border-l3);
   background: var(--omnimux-accent-container, var(--dsw-alias-interactive-bg-active));
   cursor: move;
   touch-action: none;
@@ -785,8 +792,8 @@
 
 .wf-video-sub-overlay__remove {
   position: absolute;
-  top: -9px;
-  right: -9px;
+  top: 2px;
+  right: 2px;
   width: 18px;
   height: 18px;
   padding: 0;
@@ -797,6 +804,17 @@
   display: grid;
   place-items: center;
   cursor: pointer;
+}
+
+.wf-video-sub-overlay__remove::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.wf-video-sub-overlay__remove:focus-visible {
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
+  outline-offset: 2px;
 }
 
 .wf-video-sub-bar {

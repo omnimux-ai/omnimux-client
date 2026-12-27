@@ -144,6 +144,11 @@ export function createVideoCleanRegionService(deps: VideoCleanRegionServiceDeps)
         degraded = procRes.result.degraded.filter((item): item is string => typeof item === 'string');
       }
     } catch (error) {
+      await unlink(destPath).catch((unlinkErr) => {
+        logger.debug('failed to remove partial cleaned video', {
+          code: unlinkErr instanceof Error ? unlinkErr.name : 'unknown',
+        });
+      });
       throw mapVideoCleanRegionExecutionError(error);
     }
 

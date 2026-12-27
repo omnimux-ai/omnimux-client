@@ -2719,10 +2719,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                 />
               ) : activeVideoInlineTool?.kind === 'subtitle-box' ? (
                 <VideoSubtitleRemoveOverlay
-                  regions={videoCleanAction.regions}
+                  regions={videoCleanAction.regionItems}
                   sourceWidth={videoCleanAction.resolvedSourceWidth}
                   sourceHeight={videoCleanAction.resolvedSourceHeight}
-                  onCommitRegions={videoCleanAction.commitRegions}
+                  onAddRegion={videoCleanAction.addRegion}
+                  onMoveRegion={videoCleanAction.moveRegion}
+                  onRemoveRegion={videoCleanAction.removeRegion}
                 />
               ) : undefined
             }

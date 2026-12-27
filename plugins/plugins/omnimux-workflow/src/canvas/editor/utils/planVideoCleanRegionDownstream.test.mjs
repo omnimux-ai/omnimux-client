@@ -57,6 +57,13 @@ test('planVideoCleanRegionProvisioning supports retry and active debounce', () =
   });
   assert.equal(retry.mode, 'update');
   assert.equal(retry.addEdges.length, 1);
+  assert.equal(retry.nodePatches[0].data.mediaAssets, undefined);
+  assert.equal(retry.nodePatches[0].data.relativePath, undefined);
+  assert.equal(retry.nodePatches[0].data.relPath, undefined);
+  assert.equal(retry.nodePatches[0].data.sha256, undefined);
+  assert.equal(retry.nodePatches[0].data.assetId, undefined);
+  assert.equal('mediaAssets' in retry.nodePatches[0].data, true);
+  assert.equal('relativePath' in retry.nodePatches[0].data, true);
 
   const running = {
     ...failed,
@@ -95,4 +102,10 @@ test('planVideoCleanRegionSettlement handles success and error', () => {
   const fail = planVideoCleanRegionSettlement({ targetNodeId: 'clean_1', error: '未检测到字幕' });
   assert.equal(fail.nodePatches[0].data.status, 'failed');
   assert.equal(fail.nodePatches[0].data.executionError, '未检测到字幕');
+  assert.equal(fail.nodePatches[0].data.mediaAssets, undefined);
+  assert.equal(fail.nodePatches[0].data.relativePath, undefined);
+  assert.equal(fail.nodePatches[0].data.relPath, undefined);
+  assert.equal(fail.nodePatches[0].data.sha256, undefined);
+  assert.equal(fail.nodePatches[0].data.assetId, undefined);
+  assert.equal('mediaAssets' in fail.nodePatches[0].data, true);
 });

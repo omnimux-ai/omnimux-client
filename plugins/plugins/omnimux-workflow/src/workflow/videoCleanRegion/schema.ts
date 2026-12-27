@@ -118,6 +118,8 @@ export function parseVideoCleanRegionRequest(raw: unknown): ParsedVideoCleanRegi
       invalid(`框选模式必须提供 1 到 ${MAX_CLEAN_REGIONS} 个选框`);
     }
     regions = body.regions.map((item, idx) => parseBox(item, idx));
+  } else if (body.regions !== undefined) {
+    invalid('智能模式不应传入 regions 参数');
   }
 
   let durationSeconds: number | undefined;

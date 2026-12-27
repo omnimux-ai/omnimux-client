@@ -3,10 +3,15 @@
  * (undo/redo/reset), live video dimensions sync, API calls, settlement, and retry.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import { removeVideoSubtitle } from '../../bridge/apiClient.ts';
-import type { CleanRegionBox, SubtitleRemoveMode } from '../../../workflow/videoCleanRegion/schema.ts';
+import {
+  MAX_CLEAN_REGIONS,
+  type CleanRegionBox,
+  type SubtitleRemoveMode,
+} from '../../../workflow/videoCleanRegion/schema.ts';
+import type { CleanRegionDraftItem } from '../components/VideoTools/VideoSubtitleRemoveOverlay';
 import { useCanvasStore } from '../../store/canvasStore';
 import { toast } from '../../ui';
 import {
@@ -70,8 +75,11 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
     t,
   } = input;
 
-  const [history, setHistory] = useState<CleanRegionBox[][]>([[]]);
-  const [historyIdx, setHistoryIdx] = useState(0);
+  const boxSeqRef = useRef(0);
+  const [historyState, setHistoryState] = useState<{
+    stack: CleanRegionDraftItem[][];
+    index: number;
+  }>({ stack: [[]], index: 0 });
   const [keepAudio, setKeepAudio] = useState(true);
   const [liveDims, setLiveDims] = useState<{ width: number; height: number } | null>(() => {
     const el = videoRef?.current;
@@ -113,32 +121,61 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
       ? aspectHeight
       : liveDims?.height;
 
-  const regions = history[historyIdx] ?? [];
-  const canUndo = historyIdx > 0;
-  const canRedo = historyIdx < history.length - 1;
+  const regionItems = historyState.stack[historyState.index] ?? [];
+  const regions = useMemo(() => regionItems.map((item) => item.box), [regionItems]);
+  const canUndo = historyState.index > 0;
+  const canRedo = historyState.index < historyState.stack.length - 1;
 
-  const commitRegions = useCallback((next: CleanRegionBox[]) => {
-    const nextIdx = historyIdx + 1;
-    setHistory((prev) => [...prev.slice(0, historyIdx + 1), next]);
-    setHistoryIdx(nextIdx);
-  }, [historyIdx]);
+  const pushHistory = useCallback((transform: (current: CleanRegionDraftItem[]) => CleanRegionDraftItem[] | null) => {
+    setHistoryState((prev) => {
+      const current = prev.stack[prev.index] ?? [];
+      const next = transform(current);
+      if (next === null) return prev;
+      const truncated = prev.stack.slice(0, prev.index + 1);
+      truncated.push(next.slice(0, MAX_CLEAN_REGIONS));
+      return { stack: truncated, index: truncated.length - 1 };
+    });
+  }, []);
+
+  const addRegion = useCallback((box: CleanRegionBox) => {
+    const id = `sub_${++boxSeqRef.current}`;
+    pushHistory((current) => {
+      if (current.length >= MAX_CLEAN_REGIONS) return null;
+      return [...current, { id, box }];
+    });
+  }, [pushHistory]);
+
+  const moveRegion = useCallback((id: string, box: CleanRegionBox) => {
+    pushHistory((current) => {
+      const idx = current.findIndex((item) => item.id === id);
+      if (idx < 0) return null;
+      const prev = current[idx]!.box;
+      if (prev.x === box.x && prev.y === box.y && prev.w === box.w && prev.h === box.h) return null;
+      return current.map((item) => (item.id === id ? { id: item.id, box } : item));
+    });
+  }, [pushHistory]);
+
+  const removeRegion = useCallback((id: string) => {
+    pushHistory((current) => {
+      if (!current.some((item) => item.id === id)) return null;
+      return current.filter((item) => item.id !== id);
+    });
+  }, [pushHistory]);
 
   const undo = useCallback(() => {
-    setHistoryIdx((idx) => (idx > 0 ? idx - 1 : 0));
+    setHistoryState((prev) => (prev.index > 0 ? { ...prev, index: prev.index - 1 } : prev));
   }, []);
 
   const redo = useCallback(() => {
-    setHistoryIdx((idx) => (idx < history.length - 1 ? idx + 1 : idx));
-  }, [history.length]);
+    setHistoryState((prev) => (prev.index < prev.stack.length - 1 ? { ...prev, index: prev.index + 1 } : prev));
+  }, []);
 
   const clearRegions = useCallback(() => {
-    if ((history[historyIdx] ?? []).length === 0) return;
-    commitRegions([]);
-  }, [commitRegions, history, historyIdx]);
+    pushHistory((current) => (current.length === 0 ? null : []));
+  }, [pushHistory]);
 
   const resetDraft = useCallback(() => {
-    setHistory([[]]);
-    setHistoryIdx(0);
+    setHistoryState({ stack: [[]], index: 0 });
     setKeepAudio(true);
   }, []);
 
@@ -206,7 +243,7 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
           ...(mode === 'box' ? { regions: boxList } : {}),
           method: 'auto',
           keepAudio: audioFlag,
-          ...(sourceDurationSeconds !== undefined && sourceDurationSeconds > 0
+          ...(sourceDurationSeconds !== undefined && sourceDurationSeconds >= 0.01
             ? { durationSeconds: sourceDurationSeconds }
             : {}),
           title: nodeLabel,
@@ -279,7 +316,14 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
       toast.error(t('removeSubtitle.noVideo'));
       return;
     }
-    const mode: SubtitleRemoveMode = savedMode === 'box' && Array.isArray(savedRegions) && savedRegions.length > 0 ? 'box' : 'auto';
+    if (savedMode === 'box' && (!Array.isArray(savedRegions) || savedRegions.length === 0)) {
+      const message = t('removeSubtitle.toast.failed');
+      const settlement = planVideoCleanRegionSettlement({ targetNodeId: nodeId, error: message });
+      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
+      toast.error(message);
+      return;
+    }
+    const mode: SubtitleRemoveMode = savedMode === 'box' ? 'box' : 'auto';
     const audioFlag = typeof savedKeepAudio === 'boolean' ? savedKeepAudio : true;
     const nodeLabel = label || (mode === 'auto' ? t('removeSubtitle.autoTitle') : t('removeSubtitle.boxTitle'));
     const provision = planVideoCleanRegionProvisioning({
@@ -313,7 +357,7 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
         ...(mode === 'box' && savedRegions ? { regions: savedRegions } : {}),
         method: 'auto',
         keepAudio: audioFlag,
-        ...(sourceDurationSeconds !== undefined && sourceDurationSeconds > 0
+        ...(sourceDurationSeconds !== undefined && sourceDurationSeconds >= 0.01
           ? { durationSeconds: sourceDurationSeconds }
           : {}),
         title: nodeLabel,
@@ -362,6 +406,7 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
 
   return useMemo(
     () => ({
+      regionItems,
       regions,
       canUndo,
       canRedo,
@@ -370,7 +415,9 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
       resolvedSourceWidth,
       resolvedSourceHeight,
       syncLiveDims,
-      commitRegions,
+      addRegion,
+      moveRegion,
+      removeRegion,
       undo,
       redo,
       clearRegions,
@@ -379,13 +426,16 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
       retryClean,
     }),
     [
+      addRegion,
       canRedo,
       canUndo,
       clearRegions,
-      commitRegions,
       keepAudio,
+      moveRegion,
       redo,
+      regionItems,
       regions,
+      removeRegion,
       resetDraft,
       resolvedSourceHeight,
       resolvedSourceWidth,
