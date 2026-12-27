@@ -63,6 +63,10 @@
   - 原断言：`--fix-lock` 在 `workspace-check` 失败时重新调用 `scripts/bundle-lock.mjs` 生成根 `bundle.lock.json`。
   - 变更理由：根 `bundle.lock.json` 已退役且 `scripts/bundle-lock.mjs` 拒绝重新写回根文件，`--fix-lock` 改为清理已退役根 `bundle.lock.json` 或刷新过期 `dsh-version.json`。
   - 新期望证据：用例更名为 `runPrepushChecks --fix-lock refreshes stale dsh-version.json and re-checks` 并验证刷新 `dsh-version.json` 后重检通过（同时在 `scripts/bundle-lock.test.mjs` 新增 6 条双向证伪测试覆盖根清单回流阻断与实时打包校验）。
+- `plugins/scripts/docs-drift.test.mjs` :: `drift verification feeds the required job from PR and merge-group comparisons`
+  - 原断言：`workflow.on.pull_request.branches` 严格等于 `['main']`。
+  - 变更理由：本 PR 将 `quality-gate.yml` 的 PR 触发分支扩展为 `['main', 'release/v*']`，使受保护发布分支上的修复 PR 同样跑齐完整 `Static L0 QA & Tests` 必需检查。
+  - 新期望证据：更新后的断言验证 `workflow.on.pull_request.branches` 严格等于 `['main', 'release/v*']`，本地 `node --test plugins/scripts/docs-drift.test.mjs` 通过。
 
 ## 回归验证
 
