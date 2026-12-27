@@ -125,6 +125,9 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: crop a video frame region to even yuv420p dimensions. */
   cropVideo: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/crop-video`,
+  /** POST: reverse-prompt an image node via Hub headlessSkill. */
+  reversePromptImage: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/reverse-prompt-image`,
   /** GET: list templates. POST: create template. */
   templates: `${WORKFLOW_ROUTE_PREFIX}/api/templates`,
   /** GET/DELETE one template. */

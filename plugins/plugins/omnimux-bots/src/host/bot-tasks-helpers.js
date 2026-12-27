@@ -2,7 +2,7 @@ import { appendFile, chmod, mkdir, readFile, rename, rm, stat, writeFile } from 
 import { dirname } from 'node:path'
 import { buildFallbackContext } from '../vendor/context-pack.js'
 import { redactSecretsForLog } from '../vendor/secret-mask.js'
-import { BOTS_SOURCE_KIND, HANDOFF_ACK, headOf, textOf } from './delivery.js'
+import { BOTS_SOURCE_KIND, HANDOFF_ACK, headOf, sliceSafe, textOf } from './delivery.js'
 
 export const TITLE_MAX = 80
 export const BRIEF_KEPT = 4000
@@ -20,7 +20,7 @@ export const MAX_REISSUED_RPC_IDS = 128
 export function normalizeBurnedTurnError(raw) {
   if (raw === null || raw === undefined) return undefined
   if (typeof raw === 'string') {
-    const cleaned = redactSecretsForLog(raw.trim()).slice(0, 500).trim()
+    const cleaned = sliceSafe(redactSecretsForLog(raw.trim()), 500).trim()
     return cleaned === '' ? undefined : { message: cleaned }
   }
   if (typeof raw !== 'object') return undefined
@@ -33,7 +33,7 @@ export function normalizeBurnedTurnError(raw) {
   }
   const message = authLike || rawMsg === ''
     ? undefined
-    : redactSecretsForLog(rawMsg).slice(0, 500).trim() || undefined
+    : sliceSafe(redactSecretsForLog(rawMsg), 500).trim() || undefined
   if (code === undefined && message === undefined) return undefined
   return {
     ...(code !== undefined ? { code } : {}),

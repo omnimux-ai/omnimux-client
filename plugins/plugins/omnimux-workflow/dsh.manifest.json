@@ -171,7 +171,8 @@
   },
   "skills": [
     "skills/workflow-video-deconstruct/SKILL.md",
-    "skills/workflow-director-analyze/SKILL.md"
+    "skills/workflow-director-analyze/SKILL.md",
+    "skills/workflow-image-reverse-prompt/SKILL.md"
   ],
   "dependencies": {
     "requiredPlugins": [
@@ -186,6 +187,11 @@
       "owner": "omnimux-workflow"
     },
     "workflow-director-analyze": {
+      "origin": "first-party",
+      "license": "SEE LICENSE IN LICENSE",
+      "owner": "omnimux-workflow"
+    },
+    "workflow-image-reverse-prompt": {
       "origin": "first-party",
       "license": "SEE LICENSE IN LICENSE",
       "owner": "omnimux-workflow"

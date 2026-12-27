@@ -1245,6 +1245,10 @@ const zh = {
   'imgTool.annotate.textPlaceholder': '输入标注文字后回车',
   'imgTool.annotate.failed': '标注合成失败，请重试',
   'imgTool.annotate.interrupted': '页面刷新或切换后标注任务已中断，请重试',
+  'imgTool.reversePrompt.title': '提示词反推',
+  'imgTool.reversePrompt.suffix': '提示词',
+  'imgTool.reversePrompt.running': '正在反推画面提示词',
+  'imgTool.reversePrompt.failed': '提示词反推失败，请重试',
 } as const;
 
 export type DictKey = keyof typeof zh;

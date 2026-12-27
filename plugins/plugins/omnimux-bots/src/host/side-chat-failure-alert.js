@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { BOTS_SOURCE_KIND, isContextOnlySource } from './delivery.js'
+import { BOTS_SOURCE_KIND, isContextOnlySource, sliceSafe } from './delivery.js'
 
 const MAX_PERSISTED_ALERTS = 400
 const MAX_REASON_CHARS = 600
@@ -150,7 +150,7 @@ export function createSideChatFailureAlerter(ctx, {
       const label = String(taskTitle || workRef || taskId || sessionId).trim()
       const refTag = workRef ? `#${workRef}` : (taskId || workId || '')
       const refSuffix = refTag ? ` (${refTag})` : ''
-      const boundedReason = String(reason ?? 'Stopped without recovery').replace(/\s+/g, ' ').trim().slice(0, MAX_REASON_CHARS)
+      const boundedReason = sliceSafe(String(reason ?? 'Stopped without recovery').replace(/\s+/g, ' ').trim(), MAX_REASON_CHARS)
         || 'Stopped without recovery'
       const text = [
         `[Background alert | "${label}"${refSuffix} stopped without recovery (${failureKind || 'failed'})]`,

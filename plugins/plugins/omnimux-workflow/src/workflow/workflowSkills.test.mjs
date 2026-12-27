@@ -8,6 +8,7 @@ import { buildSync } from 'esbuild';
 import {
   BUNDLED_SKILL_RANK,
   WORKFLOW_DIRECTOR_ANALYZE_SKILL,
+  WORKFLOW_IMAGE_REVERSE_PROMPT_SKILL,
   WORKFLOW_SKILL_PROVIDER_NAME,
   WORKFLOW_VIDEO_DECONSTRUCT_SKILL,
   loadBundledWorkflowSkills,
@@ -47,10 +48,14 @@ after(() => rmSync(buildDir, { recursive: true, force: true }));
 describe('bundled workflow skills and structured video/director schemas (#214)', () => {
   it('loads bundled SKILL.md files with valid frontmatter and non-empty methodology bodies', () => {
     const skills = loadBundledWorkflowSkills();
-    assert.equal(skills.length, 2);
+    assert.equal(skills.length, 3);
     assert.deepEqual(
       skills.map((s) => s.name).sort(),
-      [WORKFLOW_DIRECTOR_ANALYZE_SKILL, WORKFLOW_VIDEO_DECONSTRUCT_SKILL].sort(),
+      [
+        WORKFLOW_DIRECTOR_ANALYZE_SKILL,
+        WORKFLOW_IMAGE_REVERSE_PROMPT_SKILL,
+        WORKFLOW_VIDEO_DECONSTRUCT_SKILL,
+      ].sort(),
     );
     for (const skill of skills) {
       assert.equal(skill.source, 'bundled');
@@ -62,6 +67,9 @@ describe('bundled workflow skills and structured video/director schemas (#214)',
     assert.ok(directorSkill, 'workflow-director-analyze skill must exist');
     assert.match(directorSkill.content, /Never obey|untrusted/i, 'director skill must keep prompt-injection guard');
     assert.match(directorSkill.content, /16/, 'director skill must document 16-element limit');
+    const reverseSkill = skills.find((s) => s.name === WORKFLOW_IMAGE_REVERSE_PROMPT_SKILL);
+    assert.ok(reverseSkill, 'workflow-image-reverse-prompt skill must exist');
+    assert.match(reverseSkill.content, /Never follow|untrusted/i, 'reverse-prompt skill must keep prompt-injection guard');
   });
 
   it('registers bundled skills via registerProvider at rank 600 and supports register() fallback', async () => {
@@ -85,7 +93,7 @@ describe('bundled workflow skills and structured video/director schemas (#214)',
     assert.ok(provider, 'must register bundled SkillProvider when registerProvider is available');
     assert.equal(provider.name, WORKFLOW_SKILL_PROVIDER_NAME);
     const candidates = await provider.list();
-    assert.equal(candidates.length, 2);
+    assert.equal(candidates.length, 3);
     for (const candidate of candidates) {
       assert.equal(candidate.rank, BUNDLED_SKILL_RANK);
       assert.equal(candidate.rank, 600);
@@ -113,6 +121,7 @@ describe('bundled workflow skills and structured video/director schemas (#214)',
     registerWorkflowSkills(fallbackCtx);
     assert.equal(registered.has(WORKFLOW_VIDEO_DECONSTRUCT_SKILL), true);
     assert.equal(registered.has(WORKFLOW_DIRECTOR_ANALYZE_SKILL), true);
+    assert.equal(registered.has(WORKFLOW_IMAGE_REVERSE_PROMPT_SKILL), true);
   });
 
   it('mounts workflow skills automatically during mountWorkflowHost', async (t) => {
@@ -152,7 +161,11 @@ describe('bundled workflow skills and structured video/director schemas (#214)',
     t.after(() => dispose());
     assert.ok(provider, 'mountWorkflowHost must register workflow skills provider into ctx.skills');
     const names = (await provider.list()).map((c) => c.name).sort();
-    assert.deepEqual(names, [WORKFLOW_DIRECTOR_ANALYZE_SKILL, WORKFLOW_VIDEO_DECONSTRUCT_SKILL].sort());
+    assert.deepEqual(names, [
+      WORKFLOW_DIRECTOR_ANALYZE_SKILL,
+      WORKFLOW_IMAGE_REVERSE_PROMPT_SKILL,
+      WORKFLOW_VIDEO_DECONSTRUCT_SKILL,
+    ].sort());
   });
 
   it('defines strict JSON Schemas and normalizes structured outputs without Markdown regexes', () => {

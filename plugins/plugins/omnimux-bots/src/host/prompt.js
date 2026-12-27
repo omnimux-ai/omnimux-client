@@ -10,6 +10,7 @@ const TEAM_RULES = [
   '- For long or separate work in your own chat, use omnimux_bot_start_task, omnimux_bot_task_send, omnimux_bot_task_stop, omnimux_bot_task_list, and omnimux_bot_task_read. Background tasks cannot manage other background tasks.',
   '- Promise a later update only when a tracked background task, delegation (#W...), or scheduled task will wake you to send it; otherwise finish now or state what is blocking.',
   '- Never send acknowledgement-only messages ("got it", "thanks", "ok") in reply to results, notes, or cancellations; any waking send to a teammate wakes its session unless sent via omnimux_bot_note.',
+  '- When working in Git worktrees, remember that git stash is shared across all worktrees of a repository: prefer a WIP commit and never run bare git stash pop, drop, or clear.',
   '- When a task or delegation report says it was stopped by the user, do not restart or re-delegate it unless the user asks.',
   '- Only the user may change Bot permissions, agent presets, or privacy settings.',
   '- Reply in the user\'s language and keep messages direct and concise.',
@@ -35,16 +36,22 @@ export function formatExtraFoldersSection(dirs) {
   ].join('\n')
 }
 
-export function renderBotIdentity(owner, { isMain = false } = {}) {
+export function renderBotIdentity(owner, { isMain = false, peerNames } = {}) {
   if (!owner || owner.blocked || !owner.bot) return ''
   const { bot, task, foreground, groupMember, room } = owner
   if (groupMember && room) {
     const isAdmin = room.admin === bot.id
+    const peerLine = Array.isArray(peerNames)
+      ? (peerNames.length > 0
+          ? `Other active members in this group: ${peerNames.join(', ')}.`
+          : 'No other active members are currently in this group.')
+      : ''
     return [
       '# Your identity',
       `You are ${bot.name}, an OmniMux Bot participating in the group chat ${JSON.stringify(room.name)}.`,
       bot.role ? `Your role: ${bot.role}.` : '',
       isAdmin ? 'You are the admin of this group chat.' : '',
+      peerLine,
       bot.instructions ? `\n${bot.instructions}` : '',
       'Speak directly for yourself in this group. Reply [PASS] if you have nothing to add when invited. Never rely on @Name in your reply body to wake another Bot; use omnimux_bot_delegate for tracked teammate work.',
       ...(isMain ? ['', MAIN_RULES] : []),
@@ -57,6 +64,7 @@ export function renderBotIdentity(owner, { isMain = false } = {}) {
       bot.role ? `Your role: ${bot.role}.` : '',
       bot.instructions ? `\n${bot.instructions}` : '',
       'Keep your work and results in this task conversation.',
+      'Name any file you created or modified for the user by its full path so it can be opened from the main chat.',
     ].filter(Boolean).join('\n')
   }
   return [
@@ -68,7 +76,20 @@ export function renderBotIdentity(owner, { isMain = false } = {}) {
   ].filter(Boolean).join('\n')
 }
 
-export function mountBotPrompts(ctx, { ownerOf, isMain, extraDirsOfSession } = {}) {
+export function resolveGroupPeerNames(owner, botOf) {
+  if (!owner?.groupMember || !owner?.room || !owner?.bot || typeof botOf !== 'function') return undefined
+  const { room, bot } = owner
+  const peers = []
+  for (const memberId of room.members ?? []) {
+    if (!memberId || memberId === bot.id) continue
+    const member = botOf(memberId)
+    if (!member?.name) continue
+    peers.push(`${member.name}${memberId === room.admin ? ' [admin]' : ''}`)
+  }
+  return peers
+}
+
+export function mountBotPrompts(ctx, { ownerOf, isMain, extraDirsOfSession, botOf } = {}) {
   const promptSvc = ctx.systemPrompt ?? ctx.get?.('systemPrompt')
   if (typeof promptSvc?.section !== 'function') {
     return { globalRegistered: false, close() {} }
@@ -115,7 +136,10 @@ export function mountBotPrompts(ctx, { ownerOf, isMain, extraDirsOfSession } = {
     text: (context) => {
       const hit = resolveActiveOwner(context)
       if (!hit?.owner?.bot) return ''
-      return renderBotIdentity(hit.owner, { isMain: Boolean(isMain?.(hit.owner.bot.id)) })
+      return renderBotIdentity(hit.owner, {
+        isMain: Boolean(isMain?.(hit.owner.bot.id)),
+        peerNames: resolveGroupPeerNames(hit.owner, botOf),
+      })
     },
   })
 

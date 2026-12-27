@@ -32,6 +32,7 @@ import {
   summaryRequest,
 } from '../vendor/memory-copy.js'
 import { SYSTEM_USER_ACTOR, TEAM_SCOPE, createCodedError, sanitizeFolderId } from './memory-store.js'
+import { sliceSafe } from './delivery.js'
 import {
   ASK_CHANGE_CAP,
   ASK_TEXT_CAP,
@@ -166,7 +167,7 @@ export function createMemoryPanel({
           })
       const text = await botShot(keeper, SUMMARY_SYSTEM, request, panel.tag)
       if (isClosed()) return
-      const record = { hash, text: text.slice(0, SUMMARY_TEXT_CAP), at: Date.now() }
+      const record = { hash, text: sliceSafe(text, SUMMARY_TEXT_CAP), at: Date.now() }
       summaryCache.set(panel.id, record)
       summaryFailures.delete(panel.id)
       if (rt.readOnly() === undefined) {
@@ -230,7 +231,7 @@ export function createMemoryPanel({
     await rt.load()
     const panel = resolvePanelTarget(body)
     if (!panel.keeper) throw createCodedError('No Bot is left in this group chat', 'conflict')
-    const text = String(body.text ?? '').trim().slice(0, ASK_TEXT_CAP)
+    const text = sliceSafe(String(body.text ?? '').trim(), ASK_TEXT_CAP)
     if (text === '') throw createCodedError('Type a question or a change first', 'invalid')
 
     const budget = await estimatePanelCharBudget(panel.keeper)

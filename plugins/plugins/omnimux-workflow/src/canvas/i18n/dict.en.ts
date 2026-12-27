@@ -1220,6 +1220,10 @@ const en: Record<DictKey, string> = {
   'imgTool.annotate.textPlaceholder': 'Type note and press Enter',
   'imgTool.annotate.failed': 'Failed to composite annotations. Please try again',
   'imgTool.annotate.interrupted': 'Annotation task was interrupted after reload or switch. Please retry',
+  'imgTool.reversePrompt.title': 'Reverse Prompt',
+  'imgTool.reversePrompt.suffix': 'Prompt',
+  'imgTool.reversePrompt.running': 'Analyzing image prompt',
+  'imgTool.reversePrompt.failed': 'Reverse prompt failed. Please try again',
 };
 
 export default en;
