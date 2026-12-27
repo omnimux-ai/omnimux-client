@@ -35,24 +35,45 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
   const t = useT();
   const [rect, setRect] = useState<CropRect>(DEFAULT_RECT);
   const [preset, setPreset] = useState<CropAspectPresetId>('free');
-  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number }>({ width: 1000, height: 1000 });
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const presetRef = useRef<CropAspectPresetId>('free');
   const dragRef = useRef<{ handle: CropHandle; startX: number; startY: number; startRect: CropRect } | null>(null);
+
+  useEffect(() => {
+    presetRef.current = preset;
+  }, [preset]);
 
   useEffect(() => {
     if (!open) return;
     setRect(DEFAULT_RECT);
     setPreset('free');
+    presetRef.current = 'free';
+    dragRef.current = null;
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+    } else {
+      setNaturalSize(null);
+    }
   }, [open, imageUrl]);
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+        return;
+      }
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
         onClose();
       } else if (event.key === 'Enter') {
+        const target = event.target;
+        if (target instanceof HTMLElement && target.closest('button, a, input, select, textarea, [role="button"]')) {
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         onConfirm(rect);
@@ -70,21 +91,33 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
       if (!drag || !box || box.width <= 0 || box.height <= 0) return;
       const dx = (event.clientX - drag.startX) / box.width;
       const dy = (event.clientY - drag.startY) / box.height;
-      const aspect = resolveCropAspect(preset, naturalSize.width, naturalSize.height);
-      setRect(resizeCropRect(drag.startRect, drag.handle, dx, dy, aspect, naturalSize.width, naturalSize.height));
+      const natW = naturalSize?.width ?? 0;
+      const natH = naturalSize?.height ?? 0;
+      const aspect = resolveCropAspect(preset, natW, natH);
+      setRect(resizeCropRect(drag.startRect, drag.handle, dx, dy, aspect, natW, natH));
     };
-    const onPointerUp = () => { dragRef.current = null; };
+    const clearDrag = () => { dragRef.current = null; };
     window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointerup', clearDrag);
+    window.addEventListener('pointercancel', clearDrag);
+    window.addEventListener('blur', clearDrag);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointerup', clearDrag);
+      window.removeEventListener('pointercancel', clearDrag);
+      window.removeEventListener('blur', clearDrag);
     };
-  }, [naturalSize.height, naturalSize.width, open, preset]);
+  }, [naturalSize, open, preset]);
 
   if (!open || !imageUrl) return null;
 
-  const px = normalizedCropToPixels(rect, naturalSize.width, naturalSize.height);
+  const px = naturalSize ? normalizedCropToPixels(rect, naturalSize.width, naturalSize.height) : null;
+  const boxStyle: React.CSSProperties = {
+    left: `${rect.x * 100}%`,
+    top: `${rect.y * 100}%`,
+    width: `${rect.width * 100}%`,
+    height: `${rect.height * 100}%`,
+  };
   const startDrag = (handle: CropHandle) => (event: React.PointerEvent) => {
     event.stopPropagation();
     event.preventDefault();
@@ -121,11 +154,15 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
               <button
                 key={item.id}
                 type="button"
+                aria-pressed={preset === item.id}
                 className={`wf-imgtool-chip${preset === item.id ? ' wf-imgtool-chip--on' : ''}`}
                 onClick={() => {
                   setPreset(item.id);
-                  const aspect = resolveCropAspect(item.id, naturalSize.width, naturalSize.height);
-                  setRect((prev) => fitCropRectToAspect(prev, aspect, naturalSize.width, naturalSize.height));
+                  presetRef.current = item.id;
+                  if (naturalSize) {
+                    const aspect = resolveCropAspect(item.id, naturalSize.width, naturalSize.height);
+                    setRect((prev) => fitCropRectToAspect(prev, aspect, naturalSize.width, naturalSize.height));
+                  }
                 }}
               >
                 {t(item.labelKey as 'imgTool.crop.ratioFree')}
@@ -145,6 +182,7 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
         <div className="wf-imgtool-crop-stage-wrap">
           <div ref={stageRef} className="wf-imgtool-crop-stage">
             <img
+              ref={imgRef}
               src={imageUrl}
               alt={label || t('imgTool.crop.title')}
               draggable={false}
@@ -152,18 +190,21 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
               onLoad={(event) => {
                 const img = event.currentTarget;
                 if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                  setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+                  const nextSize = { width: img.naturalWidth, height: img.naturalHeight };
+                  setNaturalSize(nextSize);
+                  if (presetRef.current !== 'free') {
+                    const aspect = resolveCropAspect(presetRef.current, nextSize.width, nextSize.height);
+                    setRect((prev) => fitCropRectToAspect(prev, aspect, nextSize.width, nextSize.height));
+                  }
                 }
               }}
             />
+            <div className="wf-imgtool-crop-mask-layer" aria-hidden="true">
+              <div className="wf-imgtool-crop-shade" style={boxStyle} />
+            </div>
             <div
               className="wf-imgtool-crop-box"
-              style={{
-                left: `${rect.x * 100}%`,
-                top: `${rect.y * 100}%`,
-                width: `${rect.width * 100}%`,
-                height: `${rect.height * 100}%`,
-              }}
+              style={boxStyle}
               onPointerDown={startDrag('move')}
             >
               <span className="wf-imgtool-crop-grid-v" style={{ left: '33.333%' }} />
@@ -173,14 +214,18 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
               {HANDLES.map((h) => (
                 <span
                   key={h}
+                  aria-label={h}
+                  data-handle={h}
                   className={`wf-imgtool-crop-handle wf-imgtool-crop-handle--${h}`}
                   onPointerDown={startDrag(h)}
                 />
               ))}
             </div>
-            <span className="wf-imgtool-crop-dim">
-              {px.width} × {px.height}
-            </span>
+            {px ? (
+              <span className="wf-imgtool-crop-dim">
+                {px.width} × {px.height}
+              </span>
+            ) : null}
           </div>
         </div>
       </div>

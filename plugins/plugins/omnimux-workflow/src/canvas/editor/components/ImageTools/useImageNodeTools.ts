@@ -82,10 +82,10 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   useEffect(() => {
     if (mode === 'lightbox' && !previewUrl) {
       setMode('idle');
-    } else if (mode === 'crop' && !previewUrl) {
+    } else if (mode === 'crop' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     }
-  }, [mode, previewUrl]);
+  }, [isGenerating, isOffline, mode, previewUrl]);
 
   useEffect(() => {
     const sync = (event: Event) => {
@@ -171,7 +171,11 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   ], [handleGridSplit, t]);
 
   const handleApplyCrop = useCallback((rect: CropRect) => {
-    if (!canOperateImage || !previewUrl || croppingRef.current) return;
+    if (!canOperateImage || !previewUrl) return;
+    if (croppingRef.current) {
+      setMode('idle');
+      return;
+    }
     if (!workspaceId) {
       toast.error(t('imgTool.error.noWorkspace'));
       return;

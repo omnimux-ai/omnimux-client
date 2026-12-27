@@ -57,3 +57,55 @@ test('normalizedCropToPixels clamps to at least 1px and never overflows natural 
   assert.ok(px.width >= 1 && px.height >= 1);
   assert.ok(px.x + px.width <= 1000 && px.y + px.height <= 800);
 });
+
+test('non-square corner drags preserve exact 1:1 ratio and opposite anchor at MIN_CROP_SIZE', () => {
+  const start = fitCropRectToAspect({ x: 0.2, y: 0.2, width: 0.5, height: 0.5 }, 1, 1920, 1080);
+  const right = start.x + start.width;
+  const bottom = start.y + start.height;
+
+  const nw = resizeCropRect(start, 'nw', 0.9, 0.9, 1, 1920, 1080);
+  const nwPx = normalizedCropToPixels(nw, 1920, 1080);
+  assert.ok(Math.abs(nwPx.width - nwPx.height) <= 1, `nw 1:1 broke: ${nwPx.width}x${nwPx.height}`);
+  assert.ok(Math.abs((nw.x + nw.width) - right) < 1e-9, 'nw right anchor drifted');
+  assert.ok(Math.abs((nw.y + nw.height) - bottom) < 1e-9, 'nw bottom anchor drifted');
+
+  const ne = resizeCropRect(start, 'ne', -0.9, 0.9, 1, 1920, 1080);
+  assert.ok(Math.abs(ne.x - start.x) < 1e-9, 'ne left anchor drifted');
+  assert.ok(Math.abs((ne.y + ne.height) - bottom) < 1e-9, 'ne bottom anchor drifted');
+
+  const sw = resizeCropRect(start, 'sw', 0.9, -0.9, 1, 1920, 1080);
+  assert.ok(Math.abs((sw.x + sw.width) - right) < 1e-9, 'sw right anchor drifted');
+  assert.ok(Math.abs(sw.y - start.y) < 1e-9, 'sw top anchor drifted');
+
+  const se = resizeCropRect(start, 'se', -0.9, -0.9, 1, 1920, 1080);
+  assert.ok(Math.abs(se.x - start.x) < 1e-9, 'se left anchor drifted');
+  assert.ok(Math.abs(se.y - start.y) < 1e-9, 'se top anchor drifted');
+});
+
+test('edge drags (n, s, w) and NaN deltas preserve anchors and bounds', () => {
+  const start = fitCropRectToAspect({ x: 0.2, y: 0.2, width: 0.5, height: 0.5 }, 1, 1920, 1080);
+  const n = resizeCropRect(start, 'n', 0, -0.5, 1, 1920, 1080);
+  assert.ok(Math.abs((n.y + n.height) - (start.y + start.height)) < 1e-9);
+  const nPx = normalizedCropToPixels(n, 1920, 1080);
+  assert.ok(Math.abs(nPx.width - nPx.height) <= 1);
+
+  const s = resizeCropRect(start, 's', 0, 0.5, 1, 1920, 1080);
+  assert.ok(Math.abs(s.y - start.y) < 1e-9);
+  const sPx = normalizedCropToPixels(s, 1920, 1080);
+  assert.ok(Math.abs(sPx.width - sPx.height) <= 1);
+
+  const w = resizeCropRect(start, 'w', -0.5, 0, 1, 1920, 1080);
+  assert.ok(Math.abs((w.x + w.width) - (start.x + start.width)) < 1e-9);
+  const wPx = normalizedCropToPixels(w, 1920, 1080);
+  assert.ok(Math.abs(wPx.width - wPx.height) <= 1);
+
+  const nanMove = resizeCropRect(start, 'move', Number.NaN, Number.NaN, null, 1920, 1080);
+  assert.deepEqual(nanMove, start);
+});
+
+test('extreme aspect fit preserves exact target ratio without MIN_CROP_SIZE inflation', () => {
+  const fitted = fitCropRectToAspect({ x: 0, y: 0, width: 1, height: 1 }, 9 / 16, 4000, 100);
+  const px = normalizedCropToPixels(fitted, 4000, 100);
+  assert.equal(px.width, 56);
+  assert.equal(px.height, 100);
+});

@@ -444,6 +444,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 10px;
   overflow: hidden;
   border-radius: 14px;
   border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
@@ -454,7 +455,8 @@
   position: relative;
   display: inline-block;
   line-height: 0;
-  overflow: hidden;
+  overflow: visible;
+  touch-action: none;
   user-select: none;
 }
 
@@ -465,10 +467,23 @@
   pointer-events: none;
 }
 
+.wf-imgtool-crop-mask-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wf-imgtool-crop-shade {
+  position: absolute;
+  box-shadow: 0 0 0 9999px color-mix(in srgb, var(--wb-bg-canvas) 68%, transparent);
+}
+
 .wf-imgtool-crop-box {
   position: absolute;
+  box-sizing: border-box;
   border: 2px solid var(--dsw-alias-label-primary, var(--wb-text-primary));
-  box-shadow: 0 0 0 9999px color-mix(in srgb, var(--wb-bg-canvas) 68%, transparent);
+  touch-action: none;
   cursor: move;
 }
 
@@ -493,11 +508,13 @@
 
 .wf-imgtool-crop-handle {
   position: absolute;
+  box-sizing: border-box;
   width: 12px;
   height: 12px;
   border-radius: 3px;
   background: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
   border: 2px solid var(--dsw-alias-label-primary, var(--wb-text-primary));
+  touch-action: none;
 }
 
 .wf-imgtool-crop-handle--nw { left: -6px; top: -6px; cursor: nwse-resize; }

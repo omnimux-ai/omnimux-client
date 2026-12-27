@@ -55,8 +55,21 @@ export function clampCropRect(rect: CropRect): CropRect {
   return { x, y, width, height };
 }
 
+function clampUnit(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+function aspectBounds(pixelAspect: number, naturalWidth: number, naturalHeight: number) {
+  const normRatio = pixelAspect / (naturalWidth / naturalHeight);
+  const maxW = normRatio <= 1 ? normRatio : 1;
+  const maxH = normRatio <= 1 ? 1 : 1 / normRatio;
+  const minScale = Math.min(1, Math.max(MIN_CROP_SIZE / maxW, MIN_CROP_SIZE / maxH));
+  return { maxW, maxH, minScale };
+}
+
 /**
- * Fit the largest centered rect matching target pixel aspect ratio inside [0..1]^2.
+ * Fit the largest centered rect matching target pixel aspect ratio inside the current rect bounds.
  */
 export function fitCropRectToAspect(
   current: CropRect,
@@ -67,37 +80,20 @@ export function fitCropRectToAspect(
   if (!pixelAspect || pixelAspect <= 0 || naturalWidth <= 0 || naturalHeight <= 0) {
     return clampCropRect(current);
   }
-  const sourceAspect = naturalWidth / naturalHeight;
-  const normRatio = pixelAspect / sourceAspect;
-  const cx = current.x + current.width / 2;
-  const cy = current.y + current.height / 2;
-
-  let width = Math.max(MIN_CROP_SIZE, current.width);
-  let height = width / normRatio;
-
-  if (height > 1) {
-    height = 1;
-    width = height * normRatio;
-  }
-  if (width > 1) {
-    width = 1;
-    height = width / normRatio;
-  }
-  if (width < MIN_CROP_SIZE) {
-    width = MIN_CROP_SIZE;
-    height = Math.min(1, width / normRatio);
-  }
-  if (height < MIN_CROP_SIZE) {
-    height = MIN_CROP_SIZE;
-    width = Math.min(1, height * normRatio);
-  }
-
-  return clampCropRect({
-    x: cx - width / 2,
-    y: cy - height / 2,
+  const safeW = clampUnit(current.width, 0, 1);
+  const safeH = clampUnit(current.height, 0, 1);
+  const cx = clampUnit(current.x, 0, 1 - safeW) + safeW / 2;
+  const cy = clampUnit(current.y, 0, 1 - safeH) + safeH / 2;
+  const { maxW, maxH, minScale } = aspectBounds(pixelAspect, naturalWidth, naturalHeight);
+  const s = clampUnit(Math.min(safeW / maxW, safeH / maxH), minScale, 1);
+  const width = s * maxW;
+  const height = s * maxH;
+  return {
+    x: clampUnit(cx - width / 2, 0, 1 - width),
+    y: clampUnit(cy - height / 2, 0, 1 - height),
     width,
     height,
-  });
+  };
 }
 
 export function resizeCropRect(
@@ -109,68 +105,84 @@ export function resizeCropRect(
   naturalWidth: number,
   naturalHeight: number,
 ): CropRect {
+  const safeDx = Number.isFinite(dx) ? dx : 0;
+  const safeDy = Number.isFinite(dy) ? dy : 0;
+
   if (handle === 'move') {
-    return clampCropRect({
-      x: start.x + dx,
-      y: start.y + dy,
-      width: start.width,
-      height: start.height,
-    });
+    const width = Number.isFinite(start.width) ? clampUnit(start.width, 0.0001, 1) : 1;
+    const height = Number.isFinite(start.height) ? clampUnit(start.height, 0.0001, 1) : 1;
+    return {
+      x: clampUnit((Number.isFinite(start.x) ? start.x : 0) + safeDx, 0, 1 - width),
+      y: clampUnit((Number.isFinite(start.y) ? start.y : 0) + safeDy, 0, 1 - height),
+      width,
+      height,
+    };
   }
 
-  let left = start.x;
-  let right = start.x + start.width;
-  let top = start.y;
-  let bottom = start.y + start.height;
-
-  if (handle.includes('w')) left = Math.min(right - MIN_CROP_SIZE, Math.max(0, left + dx));
-  if (handle.includes('e')) right = Math.max(left + MIN_CROP_SIZE, Math.min(1, right + dx));
-  if (handle.includes('n')) top = Math.min(bottom - MIN_CROP_SIZE, Math.max(0, top + dy));
-  if (handle.includes('s')) bottom = Math.max(top + MIN_CROP_SIZE, Math.min(1, bottom + dy));
+  let left = Number.isFinite(start.x) ? clampUnit(start.x, 0, 1) : 0;
+  let top = Number.isFinite(start.y) ? clampUnit(start.y, 0, 1) : 0;
+  let right = clampUnit(left + (Number.isFinite(start.width) ? start.width : 1), left, 1);
+  let bottom = clampUnit(top + (Number.isFinite(start.height) ? start.height : 1), top, 1);
 
   if (!pixelAspect || pixelAspect <= 0 || naturalWidth <= 0 || naturalHeight <= 0) {
+    if (handle.includes('w')) left = Math.min(right - MIN_CROP_SIZE, Math.max(0, left + safeDx));
+    if (handle.includes('e')) right = Math.max(left + MIN_CROP_SIZE, Math.min(1, right + safeDx));
+    if (handle.includes('n')) top = Math.min(bottom - MIN_CROP_SIZE, Math.max(0, top + safeDy));
+    if (handle.includes('s')) bottom = Math.max(top + MIN_CROP_SIZE, Math.min(1, bottom + safeDy));
     return clampCropRect({ x: left, y: top, width: right - left, height: bottom - top });
   }
 
-  const normRatio = pixelAspect / (naturalWidth / naturalHeight);
-  let width = right - left;
-  let height = bottom - top;
-
+  const { maxW, maxH, minScale } = aspectBounds(pixelAspect, naturalWidth, naturalHeight);
   const anchorLeft = handle.includes('w');
   const anchorTop = handle.includes('n');
 
   if (handle === 'n' || handle === 's') {
-    width = Math.min(1, Math.max(MIN_CROP_SIZE, height * normRatio));
-    height = width / normRatio;
-    const cx = start.x + start.width / 2;
-    left = Math.max(0, Math.min(1 - width, cx - width / 2));
-    right = left + width;
-    if (anchorTop) top = bottom - height;
-    else bottom = top + height;
-  } else if (handle === 'e' || handle === 'w') {
-    height = Math.min(1, Math.max(MIN_CROP_SIZE, width / normRatio));
-    width = height * normRatio;
-    const cy = start.y + start.height / 2;
-    top = Math.max(0, Math.min(1 - height, cy - height / 2));
-    bottom = top + height;
-    if (anchorLeft) left = right - width;
-    else right = left + width;
-  } else {
-    if (width / height > normRatio) width = height * normRatio;
-    else height = width / normRatio;
-    if (anchorLeft) left = Math.max(0, right - width);
-    else right = Math.min(1, left + width);
-    if (anchorTop) top = Math.max(0, bottom - height);
-    else bottom = Math.min(1, top + height);
-    width = right - left;
-    height = bottom - top;
-    if (width / height > normRatio) width = height * normRatio;
-    else height = width / normRatio;
-    if (anchorLeft) left = right - width;
-    if (anchorTop) top = bottom - height;
+    const availH = anchorTop ? bottom : 1 - top;
+    const maxRoomScale = Math.min(1, availH / maxH);
+    const effectiveMin = Math.min(minScale, maxRoomScale);
+    const candH = anchorTop ? bottom - (top + safeDy) : (bottom + safeDy) - top;
+    const s = clampUnit(candH / maxH, effectiveMin, maxRoomScale);
+    const width = s * maxW;
+    const height = s * maxH;
+    const cx = (left + right) / 2;
+    const nextLeft = clampUnit(cx - width / 2, 0, 1 - width);
+    const nextTop = anchorTop ? bottom - height : top;
+    return { x: nextLeft, y: clampUnit(nextTop, 0, 1 - height), width, height };
   }
 
-  return clampCropRect({ x: left, y: top, width, height });
+  if (handle === 'e' || handle === 'w') {
+    const availW = anchorLeft ? right : 1 - left;
+    const maxRoomScale = Math.min(1, availW / maxW);
+    const effectiveMin = Math.min(minScale, maxRoomScale);
+    const candW = anchorLeft ? right - (left + safeDx) : (right + safeDx) - left;
+    const s = clampUnit(candW / maxW, effectiveMin, maxRoomScale);
+    const width = s * maxW;
+    const height = s * maxH;
+    const cy = (top + bottom) / 2;
+    const nextTop = clampUnit(cy - height / 2, 0, 1 - height);
+    const nextLeft = anchorLeft ? right - width : left;
+    return { x: clampUnit(nextLeft, 0, 1 - width), y: nextTop, width, height };
+  }
+
+  const anchorX = anchorLeft ? right : left;
+  const anchorY = anchorTop ? bottom : top;
+  const availW = anchorLeft ? anchorX : 1 - anchorX;
+  const availH = anchorTop ? anchorY : 1 - anchorY;
+  const maxRoomScale = Math.min(1, availW / maxW, availH / maxH);
+  const effectiveMin = Math.min(minScale, maxRoomScale);
+  const candW = anchorLeft ? anchorX - (left + safeDx) : (right + safeDx) - anchorX;
+  const candH = anchorTop ? anchorY - (top + safeDy) : (bottom + safeDy) - anchorY;
+  const s = clampUnit(Math.min(candW / maxW, candH / maxH), effectiveMin, maxRoomScale);
+  const width = s * maxW;
+  const height = s * maxH;
+  const nextLeft = anchorLeft ? anchorX - width : anchorX;
+  const nextTop = anchorTop ? anchorY - height : anchorY;
+  return {
+    x: clampUnit(nextLeft, 0, 1 - width),
+    y: clampUnit(nextTop, 0, 1 - height),
+    width,
+    height,
+  };
 }
 
 export function normalizedCropToPixels(
@@ -178,12 +190,15 @@ export function normalizedCropToPixels(
   naturalWidth: number,
   naturalHeight: number,
 ): { x: number; y: number; width: number; height: number } {
-  const safeW = Math.max(1, Math.floor(naturalWidth));
-  const safeH = Math.max(1, Math.floor(naturalHeight));
-  const clamped = clampCropRect(rect);
-  const x = Math.min(safeW - 1, Math.max(0, Math.round(clamped.x * safeW)));
-  const y = Math.min(safeH - 1, Math.max(0, Math.round(clamped.y * safeH)));
-  const width = Math.min(safeW - x, Math.max(1, Math.round(clamped.width * safeW)));
-  const height = Math.min(safeH - y, Math.max(1, Math.round(clamped.height * safeH)));
+  const safeW = Math.max(1, Math.floor(Number.isFinite(naturalWidth) ? naturalWidth : 1));
+  const safeH = Math.max(1, Math.floor(Number.isFinite(naturalHeight) ? naturalHeight : 1));
+  const rawW = Number.isFinite(rect.width) ? clampUnit(rect.width, 0, 1) : 1;
+  const rawH = Number.isFinite(rect.height) ? clampUnit(rect.height, 0, 1) : 1;
+  const rawX = Number.isFinite(rect.x) ? clampUnit(rect.x, 0, 1 - rawW) : 0;
+  const rawY = Number.isFinite(rect.y) ? clampUnit(rect.y, 0, 1 - rawH) : 0;
+  const x = Math.min(safeW - 1, Math.max(0, Math.round(rawX * safeW)));
+  const y = Math.min(safeH - 1, Math.max(0, Math.round(rawY * safeH)));
+  const width = Math.min(safeW - x, Math.max(1, Math.round(rawW * safeW)));
+  const height = Math.min(safeH - y, Math.max(1, Math.round(rawH * safeH)));
   return { x, y, width, height };
 }
