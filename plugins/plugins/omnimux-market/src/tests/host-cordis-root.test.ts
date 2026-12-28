@@ -101,12 +101,17 @@ test('plaza:trial-skill falls back to omnimuxBots.roomSessionForMemberSession fo
   root.baseUrl = hostRootBaseUrl
 
   const sections: Array<{ name: string; order: number; text: string | ((assemble?: unknown) => string) }> = []
+  const contexts: Array<{ name: string; order: number; interpolate?: boolean; text: string | ((assemble?: unknown) => string) }> = []
   const provide = root.provide.bind(root) as (name: string, value: unknown) => void
   provide('tools', { register: () => () => {} })
   provide('skills', { registerProvider: () => () => {} })
   provide('systemPrompt', {
     section(sec: { name: string; order: number; text: string | ((assemble?: unknown) => string) }) {
       sections.push(sec)
+      return () => {}
+    },
+    context(entry: { name: string; order: number; interpolate?: boolean; text: string | ((assemble?: unknown) => string) }) {
+      contexts.push(entry)
       return () => {}
     },
   })
@@ -125,8 +130,9 @@ test('plaza:trial-skill falls back to omnimuxBots.roomSessionForMemberSession fo
     body: 'Follow group editorial checklist strictly.',
   })
 
-  const trialSection = sections.find((s) => s.name === 'plaza:trial-skill')
+  const trialSection = contexts.find((s) => s.name === 'plaza:trial-skill')
   assert.ok(trialSection && typeof trialSection.text === 'function')
+  assert.equal(trialSection.interpolate, false)
   const renderedForMember = trialSection.text({ agent: { session: { id: 'member-alpha-sid' } } })
   const renderedForUnrelated = trialSection.text({ agent: { session: { id: 'unrelated-sid' } } })
 

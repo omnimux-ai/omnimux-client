@@ -23,6 +23,7 @@ function createFakeMemoryRuntime(t, extra = {}) {
 
   const listeners = new Map()
   const promptSections = []
+  const promptContexts = []
   const registeredTools = []
   const llmCalls = []
   const agentsMap = new Map()
@@ -76,6 +77,10 @@ function createFakeMemoryRuntime(t, extra = {}) {
     systemPrompt: {
       section(spec) {
         promptSections.push(spec)
+        return () => {}
+      },
+      context(spec) {
+        promptContexts.push(spec)
         return () => {}
       },
     },
@@ -132,6 +137,7 @@ function createFakeMemoryRuntime(t, extra = {}) {
     ctx,
     listeners,
     promptSections,
+    promptContexts,
     registeredTools,
     llmCalls,
     agentsMap,
@@ -230,8 +236,8 @@ test('M4 memory 3-scope CRUD, overflow to earlier.md, secret & 14-day re-add gua
   const afterRestore = await runtime.handleHttpRequest({ method: 'GET', subpath: 'memory', query: { botId: mainBot.botId } })
   assert.equal(afterRestore.entries.some(e => e.text === 'Second fact B that overflows resident team MEMORY.md cleanly'), false)
 
-  // Static prompt section @ 10320 and pre-step 4-layer snapshot + delta injection
-  const memSection = h.promptSections.find(s => s.name === 'omnimux-bot-memory')
+  // Dynamic context @ 10320 (cache-safe) and pre-step 4-layer snapshot + delta injection
+  const memSection = h.promptContexts.find(s => s.name === 'omnimux-bot-memory')
   assert.equal(memSection?.order, 10320)
   assert.equal(memSection?.interpolate, false)
   assert.equal(memSection.text({ agent: { id: 'unknown-project' } }), '')
@@ -296,7 +302,7 @@ test('M4 1v1 and group memory reviews execute on idle, exclude im:/api:/via:/sys
   const memRoot = join(h.dshHome, 'omnimux', 'bots', 'memory')
 
   // Verify prompt copy uses omnimux_bot_delegate (never delegate_work) and zero middle dots
-  const memSection = h.promptSections.find(s => s.name === 'omnimux-bot-memory')
+  const memSection = h.promptContexts.find(s => s.name === 'omnimux-bot-memory')
   const staticPrompt = memSection.text({ agent: h.agentsMap.get(beta.sessionId) })
   assert.match(staticPrompt, /omnimux_bot_delegate/)
   assert.equal(staticPrompt.includes('omnimux_bot_delegate_work'), false)

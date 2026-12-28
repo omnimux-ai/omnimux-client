@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: bdb53f19b9675f9dca4cd0a76ec8701e62d020dbbb178088b1dca613a0361198
+// Generated from @omnimux/host-kit; source-sha256: 483626912a9f1283c283f03def8160bfc7dc4349ebbc4d22d6adfa861d723112
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -862,7 +862,7 @@ function requireConfirm(confirm, actionLabel, opts = {}) {
 }
 function createDomainGatedPromptText(ctx, domain, text) {
   const render = typeof text === "function" ? text : () => String(text ?? "");
-  return (assemble) => {
+  const provider = (assemble) => {
     const service = typeof ctx?.get === "function" ? ctx.get("omnimuxToolDomains") : void 0;
     if (!service || typeof service.isDomainActive !== "function") {
       return render(assemble);
@@ -873,6 +873,8 @@ function createDomainGatedPromptText(ctx, domain, text) {
     }
     return service.isDomainActive(scope, domain) ? render(assemble) : "";
   };
+  Object.defineProperty(provider, "__omnimuxDomainGated", { value: domain });
+  return provider;
 }
 
 // src/social-cdn.js

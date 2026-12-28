@@ -309,8 +309,9 @@ describe('real Loader composition', () => {
     const tools = ctx.get('tools') as ToolRegistry
     expect(tools.get('browser_snapshot')).toBeUndefined()
     expect(tools.get('browser_click')).toBeUndefined()
-    const disconnectedPrompt = (await ctx.systemPrompt.assemble()).sections
-      .find((section) => section.name === 'tool:bridge-browser')?.text
+    const disconnectedAssembly = await ctx.systemPrompt.assemble()
+    const disconnectedPrompt = (disconnectedAssembly.contexts.find((entry) => entry.name === 'tool:bridge-browser')
+      ?? disconnectedAssembly.sections.find((section) => section.name === 'tool:bridge-browser'))?.text
     expect(disconnectedPrompt ?? '').toBe('')
 
     // Zero-config discovery endpoint answers with the bridge WebSocket URL.
@@ -334,8 +335,9 @@ describe('real Loader composition', () => {
     expect(tools.get('browser_snapshot')).toBeDefined()
     expect(tools.get('browser_click')).toBeDefined()
     expect(tools.get('browser_navigate')).toBeDefined()
-    const browserPrompt = (await ctx.systemPrompt.assemble()).sections
-      .find((section) => section.name === 'tool:bridge-browser')?.text
+    const browserAssembly = await ctx.systemPrompt.assemble()
+    const browserPrompt = (browserAssembly.contexts.find((entry) => entry.name === 'tool:bridge-browser')
+      ?? browserAssembly.sections.find((section) => section.name === 'tool:bridge-browser'))?.text
     expect(browserPrompt).toContain('page content you have not snapshotted')
     expect(browserPrompt).toContain('Reuse that injected snapshot')
     expect(browserPrompt).not.toMatch(/\p{Script=Han}/u)
@@ -381,8 +383,11 @@ describe('real Loader composition', () => {
   it('keeps browser tool visibility and prompt text aligned across disconnect and reconnect', { timeout: 60_000 }, async () => {
     const { ctx, port } = await loadComposition()
     const tools = ctx.get('tools') as ToolRegistry
-    const promptText = async (): Promise<string | undefined> =>
-      (await ctx.systemPrompt.assemble()).sections.find(section => section.name === 'tool:bridge-browser')?.text
+    const promptText = async (): Promise<string | undefined> => {
+      const assembled = await ctx.systemPrompt.assemble()
+      return (assembled.contexts.find(entry => entry.name === 'tool:bridge-browser')
+        ?? assembled.sections.find(section => section.name === 'tool:bridge-browser'))?.text
+    }
 
     expect(tools.get('browser_snapshot')).toBeUndefined()
     expect(await promptText() ?? '').toBe('')

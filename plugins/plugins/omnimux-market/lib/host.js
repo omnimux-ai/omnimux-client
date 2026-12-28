@@ -246,19 +246,22 @@ export function apply(ctx, config) {
     registerConnectorTools(ctx, cfg);
     ctx.inject(['systemPrompt'], (c) => {
         const prompt = c.systemPrompt;
+        const registerDynamic = typeof prompt.context === 'function'
+            ? (entry) => prompt.context({ ...entry, interpolate: false })
+            : (entry) => prompt.section(entry);
         prompt.section({
             name: 'tool:plaza-experts',
             order: 209,
             text: createDomainGatedPromptText(ctx, 'market', PLAZA_PROMPT_LINES.join(' ')),
         });
-        prompt.section({
+        registerDynamic({
             name: 'plaza:attached-expert',
-            order: 8,
+            order: 250,
             text: (assemble) => renderAttachedExpertSection(dshHome(), sessionIdFromExec(assemble)),
         });
-        prompt.section({
+        registerDynamic({
             name: 'plaza:trial-skill',
-            order: 9,
+            order: 255,
             text: (assemble) => {
                 const sid = sessionIdFromExec(assemble);
                 const direct = renderAttachedTrialSection(dshHome(), sid);

@@ -175,6 +175,7 @@ export function measurePrompt(contribution, options = {}) {
     chars: first.text.length,
     coldStartChars,
     dynamic: typeof contribution.text === 'function',
+    domainGated: Boolean(typeof contribution.text === 'function' && contribution.text.__omnimuxDomainGated),
     volatile: !renderError && contribution.kind === 'section' && first.text !== second.text,
     ...(renderError ? { renderError } : {}),
   };
@@ -189,7 +190,7 @@ export function buildBudgetReport({ tools, prompts, plugins = [] }, options = {}
   const toolList = [...tools.values()];
   const perPlugin = {};
   const ensure = (name) => {
-    perPlugin[name] ??= { tools: 0, toolChars: 0, staticTools: 0, promptChars: 0, sections: 0 };
+    perPlugin[name] ??= { tools: 0, toolChars: 0, staticTools: 0, promptChars: 0, sectionChars: 0, contextChars: 0, sections: 0 };
     return perPlugin[name];
   };
   for (const plugin of plugins) ensure(plugin.name).dynamicLoad = plugin.dynamic;
@@ -212,6 +213,8 @@ export function buildBudgetReport({ tools, prompts, plugins = [] }, options = {}
   for (const prompt of promptRows) {
     const row = ensure(prompt.plugin);
     row.promptChars += prompt.chars;
+    if (prompt.kind === 'context') row.contextChars += prompt.chars;
+    else row.sectionChars += prompt.chars;
     row.coldStartPromptChars = (row.coldStartPromptChars || 0) + (prompt.coldStartChars ?? prompt.chars);
     row.sections++;
   }
@@ -222,9 +225,11 @@ export function buildBudgetReport({ tools, prompts, plugins = [] }, options = {}
       toolChars: acc.toolChars + row.toolChars,
       staticTools: acc.staticTools + row.staticTools,
       promptChars: acc.promptChars + row.promptChars,
+      sectionChars: acc.sectionChars + row.sectionChars,
+      contextChars: acc.contextChars + row.contextChars,
       coldStartPromptChars: acc.coldStartPromptChars + (row.coldStartPromptChars ?? row.promptChars),
     }),
-    { tools: 0, toolChars: 0, staticTools: 0, promptChars: 0, coldStartPromptChars: 0 },
+    { tools: 0, toolChars: 0, staticTools: 0, promptChars: 0, sectionChars: 0, contextChars: 0, coldStartPromptChars: 0 },
   );
 
   return {
@@ -235,6 +240,10 @@ export function buildBudgetReport({ tools, prompts, plugins = [] }, options = {}
     prompts: promptRows,
     duplicates: findDuplicatePairs(toolList),
     volatile: promptRows.filter((p) => p.volatile).map((p) => `${p.plugin}:${p.name}`).sort(),
+    nonGatedDynamicSections: promptRows
+      .filter((p) => p.kind === 'section' && p.dynamic && !p.domainGated)
+      .map((p) => `${p.plugin}:${p.name}`)
+      .sort(),
     // 实际纳入度量的插件（工具字符或提示词段 > 0）与提示词段键，用于发现「门禁自己失灵」的静默缩水
     measuredPlugins: Object.entries(perPlugin)
       .filter(([, row]) => row.toolChars > 0 || row.sections > 0)
