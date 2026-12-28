@@ -171,6 +171,9 @@ import type { VideoMattingDraft } from '../../../../shared/videoTools/videoMatti
 import { useVideoRetimeAction } from '../../hooks/useVideoRetimeAction';
 import { VIDEO_RETIME_ORIGIN } from '../../utils/planVideoRetimeDownstream.ts';
 import type { VideoRetimeDraft } from '../../../../shared/videoTools/videoRetimeContract.ts';
+import { useVideoMergeAction } from '../../hooks/useVideoMergeAction';
+import { VIDEO_MERGE_ORIGIN } from '../../utils/planVideoMergeDownstream.ts';
+import type { VideoMergeDraft } from '../../../../shared/videoTools/videoMergeContract.ts';
 import { useVideoDubbingAction } from '../../hooks/useVideoDubbingAction';
 import { VIDEO_DUBBING_ORIGIN, type DubbingSavedParams } from '../../utils/planVideoDubbingDownstream.ts';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
@@ -1851,6 +1854,22 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
     t,
   });
+  const videoMergeAction = useVideoMergeAction({
+    nodeId: id,
+    label,
+    savedDraft: (nodeData as Record<string, unknown>).mergeDraft as Partial<VideoMergeDraft> | undefined,
+    sourceVideoNodeIds: Array.isArray((nodeData as Record<string, unknown>).sourceVideoNodeIds)
+      ? ((nodeData as Record<string, unknown>).sourceVideoNodeIds as string[])
+      : undefined,
+    sourceVideoPaths: Array.isArray((nodeData as Record<string, unknown>).sourceVideoPaths)
+      ? ((nodeData as Record<string, unknown>).sourceVideoPaths as string[])
+      : undefined,
+    getWorkspaceId: () => resolvedWorkspaceIdRef.current ?? null,
+    isTargetActive,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
   const videoDubbingAction = useVideoDubbingAction({
     nodeId: id,
     label,
@@ -2457,6 +2476,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [VIDEO_REMOVE_SUBTITLE_ORIGIN]: 'removeSubtitle.toast.interrupted',
       [VIDEO_MATTING_ORIGIN]: 'videoMatting.toast.interrupted',
       [VIDEO_RETIME_ORIGIN]: 'videoRetime.toast.interrupted',
+      [VIDEO_MERGE_ORIGIN]: 'videoMerge.toast.interrupted',
       [VIDEO_DUBBING_ORIGIN]: 'videoDub.toast.interrupted',
       [VIDEO_SEPARATE_VIDEO_ORIGIN]: 'separateAv.toast.interrupted',
       [VIDEO_SEPARATE_AUDIO_ORIGIN]: 'separateAv.toast.interrupted',
@@ -2484,7 +2504,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       ...(staleOrigin === AUDIO_EXTRACT_ORIGIN ? { audioExtractActive: true } : {}),
       ...(staleOrigin === VIDEO_REVERSE_PROMPT_ORIGIN
         ? { content: '', reversePromptModel: undefined }
-        : staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || staleOrigin === VIDEO_RETIME_ORIGIN || staleOrigin === VIDEO_DUBBING_ORIGIN
+        : staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || staleOrigin === VIDEO_RETIME_ORIGIN || staleOrigin === VIDEO_MERGE_ORIGIN || staleOrigin === VIDEO_DUBBING_ORIGIN
         ? {
             realPath: undefined,
             real_path: undefined,
@@ -2513,7 +2533,15 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                     retimeKeepAudio: undefined,
                     retimeDegraded: undefined,
                   }
-                : staleOrigin === VIDEO_DUBBING_ORIGIN
+                : staleOrigin === VIDEO_MERGE_ORIGIN
+                  ? {
+                      duration: undefined,
+                      dimensions: undefined,
+                      mergeAppliedMode: undefined,
+                      mergeNormalized: undefined,
+                      mergeClipCount: undefined,
+                    }
+                  : staleOrigin === VIDEO_DUBBING_ORIGIN
                 ? {
                     dubbingHasBgm: undefined,
                     dubbingSpeechTempo: undefined,
@@ -2773,6 +2801,16 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         },
       };
     }
+    if (nodeData.origin === VIDEO_MERGE_ORIGIN) {
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.regenerate'),
+          onClick: () => { void videoMergeAction.retryMergeVideos(); },
+          disabled: isDerivedTaskActive(VIDEO_MERGE_ORIGIN, id),
+        },
+      };
+    }
     if (nodeData.origin === VIDEO_DUBBING_ORIGIN) {
       return {
         hint: t('node.offlineDerivedHint'),
@@ -2826,6 +2864,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     videoCropAction,
     videoDubbingAction,
     videoMattingAction,
+    videoMergeAction,
     videoRetimeAction,
     videoSeparateAction,
     videoTrimAction,
@@ -2879,6 +2918,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     }
     if (materialType === 'video' && nodeData.origin === VIDEO_RETIME_ORIGIN) {
       void videoRetimeAction.retryRetime();
+      return;
+    }
+    if (materialType === 'video' && nodeData.origin === VIDEO_MERGE_ORIGIN) {
+      void videoMergeAction.retryMergeVideos();
       return;
     }
     if (materialType === 'video' && nodeData.origin === VIDEO_DUBBING_ORIGIN) {

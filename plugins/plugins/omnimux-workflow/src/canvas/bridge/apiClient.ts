@@ -459,6 +459,18 @@ export function runVideoRetime(
   );
 }
 
+/** 多选视频节点：本地一键拼接 */
+export function runVideoMerge(
+  workspaceId: string,
+  payload: import('../../workflow/videoMerge/schema.ts').VideoMergeRequest,
+  signal?: AbortSignal,
+): Promise<ApiResult<import('../../workflow/videoMerge/schema.ts').VideoMergeResponse>> {
+  return request<import('../../workflow/videoMerge/schema.ts').VideoMergeResponse>(
+    WORKFLOW_API_ROUTES.mergeVideos(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload, ...(signal ? { signal } : {}) },
+  );
+}
+
 /** 图片节点：本地框选去水印/去文字 */
 export function cleanImageRegion(
   workspaceId: string,

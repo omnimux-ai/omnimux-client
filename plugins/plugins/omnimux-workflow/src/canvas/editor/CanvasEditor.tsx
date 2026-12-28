@@ -67,9 +67,14 @@ import {
   planBatchConversationPayloads,
   planMultiSelectFanInMutation,
   planQuickConnectEdges,
+  planQuickMergeVideos,
   planQuickSendToClip,
   type MultiSelectFanInTargetKind,
 } from './utils/planMultiSelectActions.ts';
+import { isDerivedTargetStillActive } from './utils/derivedTaskActivity.ts';
+import type { VideoMergeClipSummary } from '../../shared/videoTools/videoMergeContract.ts';
+import { useVideoMergeAction } from './hooks/useVideoMergeAction';
+import { VideoMergeModal } from './components/VideoTools/VideoMergeModal';
 import { deliverToConversation } from '../hooks/useAddToConversation';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useConnectionMenu } from './hooks/useConnectionMenu';
@@ -232,6 +237,13 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
 }) => {
   const t = useT();
   const importGuard = useAsyncInstanceGuard(workspaceId);
+  const workspaceIdRef = useRef<string | null>(workspaceId ?? null);
+  useEffect(() => {
+    workspaceIdRef.current = workspaceId ?? null;
+  }, [workspaceId]);
+  useEffect(() => () => {
+    workspaceIdRef.current = null;
+  }, []);
   const { screenToFlowPosition, fitView, zoomTo, setCenter } = useReactFlow();
   const reactFlowInstance = useReactFlow();
   const { nodes, edges, onNodesChange, onEdgesChange } = useGraphStore();
@@ -404,6 +416,52 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       ),
     [selectedRegularNodes, nodes],
   );
+
+  const mergeVideosPlan = useMemo(
+    () =>
+      planQuickMergeVideos(
+        selectedRegularNodes as unknown as CanvasNode[],
+        nodes as unknown as CanvasNode[],
+      ),
+    [selectedRegularNodes, nodes],
+  );
+
+  const [mergeModalClips, setMergeModalClips] = useState<VideoMergeClipSummary[] | null>(null);
+
+  const isMergeTargetActive = useCallback(
+    (targetWorkspaceId: string, targetNodeId: string) =>
+      isDerivedTargetStillActive({
+        workspaceId: targetWorkspaceId,
+        targetNodeId,
+        currentWorkspaceId: workspaceIdRef.current,
+        currentNodes: useCanvasStore.getState().nodes as Array<{ id: string; data?: Record<string, unknown> }>,
+      }),
+    [],
+  );
+
+  const videoMergeAction = useVideoMergeAction({
+    getWorkspaceId: () => workspaceIdRef.current,
+    isTargetActive: isMergeTargetActive,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => setSelectedElement('node', targetNodeId),
+    t,
+  });
+
+  const handleOpenMergeVideosModal = useCallback(() => {
+    const liveState = useCanvasStore.getState();
+    const liveSelected = liveState.nodes.filter(
+      (n) => n.selected && n.type !== 'group' && !hiddenNodeIds.has(n.id),
+    );
+    const plan = planQuickMergeVideos(
+      liveSelected as unknown as CanvasNode[],
+      liveState.nodes as unknown as CanvasNode[],
+    );
+    if (!plan.ok) {
+      toast.warning(t('multiSelect.toast.needTwoReadyVideos'));
+      return;
+    }
+    setMergeModalClips(plan.readyClips);
+  }, [hiddenNodeIds, t]);
 
   useCanvasDismissLayer({
     open: Boolean(tabAddMenu),
@@ -1813,12 +1871,15 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
           hiddenNodeIds={hiddenNodeIds}
           canAddToConversation={batchChatPlan.payloads.length > 0}
           canSendToClip={clipPlan.ok}
+          showMergeVideos={mergeVideosPlan.videoCount >= 2}
+          canMergeVideos={mergeVideosPlan.ok}
           onGroup={handleGroupSelected}
           onCreateAsset={handleMultiSelectCreateAsset}
           onLayout={(type) => handleAlignLayout(type)}
           onDuplicate={clipboard.duplicateSelectedNodes}
           onAddToConversation={handleBatchAddToConversation}
           onSendToClip={handleQuickSendToClip}
+          onMergeVideos={handleOpenMergeVideosModal}
           onSelectTarget={handleMultiSelectFanIn}
           onDropOnNode={handleMultiSelectDropOnNode}
           onHoverTargetChange={setMultiDropHoverTarget}
@@ -1992,6 +2053,16 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
             : ''}
         </p>
       </CustomModal>
+
+      <VideoMergeModal
+        open={mergeModalClips !== null}
+        clips={mergeModalClips ?? []}
+        onConfirm={(orderedClips, draft) => {
+          setMergeModalClips(null);
+          void videoMergeAction.runMergeVideos(orderedClips, draft);
+        }}
+        onClose={() => setMergeModalClips(null)}
+      />
     </div>
   );
 };

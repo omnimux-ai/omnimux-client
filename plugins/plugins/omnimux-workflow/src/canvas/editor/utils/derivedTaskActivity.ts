@@ -37,6 +37,7 @@ export const DERIVED_TASK_ORIGINS = [
   'video_matting',
   'video_dubbing',
   'video_retime',
+  'video_merge',
   IMAGE_REMOVE_WATERMARK_ORIGIN,
 ] as const;
 
