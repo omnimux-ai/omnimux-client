@@ -15,30 +15,82 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Fast plugins build/typecheck. The full plugin quality gates (static gates &
-  # regression, plugin-tests matrix, leak-gate, L0 QA verdict) live in
-  # quality-gate.yml to keep this job quick; the two do not overlap.
-  plugins:
-    name: Plugins build and typecheck
+  changes:
+    name: Classify CI scope
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: plugins
+    timeout-minutes: 5
+    outputs:
+      plugins_build: ${{ steps.classify.outputs.plugins_build }}
+      desktop_app: ${{ steps.classify.outputs.desktop_app }}
+      reason: ${{ steps.classify.outputs.reason }}
     steps:
       - name: Checkout
         timeout-minutes: 5
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Set up Node
+        timeout-minutes: 3
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.3
+
+      - name: Classify changed files
+        id: classify
+        timeout-minutes: 2
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-scope.mjs --github-output "$GITHUB_OUTPUT"
+
+  # Fast plugins build/typecheck. The full plugin quality gates (static gates &
+  # regression, plugin-tests matrix, leak-gate, L0 QA verdict) live in
+  # quality-gate.yml to keep this job quick; the two do not overlap.
+  plugins:
+    name: Plugins build and typecheck
+    needs: [changes]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: plugins
+    steps:
+      - name: Require CI scope classification to succeed
+        working-directory: .
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SCOPE_FLAG: ${{ needs.changes.outputs.plugins_build }}
+        run: |
+          test "$CHANGES_RESULT" = success
+          case "$SCOPE_FLAG" in true|false) ;; *) echo "invalid plugins_build scope: $SCOPE_FLAG" >&2; exit 1 ;; esac
+
+      - name: Skip notice (no plugin build changes)
+        if: needs.changes.result == 'success' && needs.changes.outputs.plugins_build != 'true'
+        working-directory: .
+        env:
+          REASON: ${{ needs.changes.outputs.reason }}
+        run: echo "Plugins build and typecheck skipped by scope classifier ($REASON)"
+
+      - name: Checkout
+        if: needs.changes.result == 'success' && needs.changes.outputs.plugins_build == 'true'
+        timeout-minutes: 5
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.sha }}
 
       - name: Set up pnpm
+        if: needs.changes.result == 'success' && needs.changes.outputs.plugins_build == 'true'
         timeout-minutes: 3
         uses: pnpm/action-setup@v4
         with:
           version: 11.7.0
 
       - name: Set up Node
+        if: needs.changes.result == 'success' && needs.changes.outputs.plugins_build == 'true'
         timeout-minutes: 3
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -47,13 +99,16 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Install
+        if: needs.changes.result == 'success' && needs.changes.outputs.plugins_build == 'true'
         timeout-minutes: 8
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck
+        if: needs.changes.result == 'success' && needs.changes.outputs.plugins_build == 'true'
         run: pnpm run typecheck
 
       - name: Build
+        if: needs.changes.result == 'success' && needs.changes.outputs.plugins_build == 'true'
         run: pnpm run build:all
 
   workspace:
@@ -98,13 +153,32 @@ jobs:
 
   app:
     name: Desktop app check
+    needs: [changes]
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
       run:
         working-directory: app
     steps:
+      - name: Require CI scope classification to succeed
+        working-directory: .
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SCOPE_FLAG: ${{ needs.changes.outputs.desktop_app }}
+        run: |
+          test "$CHANGES_RESULT" = success
+          case "$SCOPE_FLAG" in true|false) ;; *) echo "invalid desktop_app scope: $SCOPE_FLAG" >&2; exit 1 ;; esac
+
+      - name: Skip notice (no desktop app impact)
+        if: needs.changes.result == 'success' && needs.changes.outputs.desktop_app != 'true'
+        working-directory: .
+        env:
+          REASON: ${{ needs.changes.outputs.reason }}
+        run: echo "Desktop app check skipped by scope classifier ($REASON)"
+
       - name: Checkout
+        if: needs.changes.result == 'success' && needs.changes.outputs.desktop_app == 'true'
         timeout-minutes: 8
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -112,6 +186,7 @@ jobs:
           submodules: recursive
 
       - name: Set up pnpm
+        if: needs.changes.result == 'success' && needs.changes.outputs.desktop_app == 'true'
         timeout-minutes: 3
         uses: pnpm/action-setup@v4
         with:
@@ -119,6 +194,7 @@ jobs:
           run_install: false
 
       - name: Set up Node
+        if: needs.changes.result == 'success' && needs.changes.outputs.desktop_app == 'true'
         timeout-minutes: 3
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -127,22 +203,26 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Enable package managers
+        if: needs.changes.result == 'success' && needs.changes.outputs.desktop_app == 'true'
         run: corepack enable
 
       # The product bundles are `link:` dependencies: install/build the plugin
       # workspace first so later runtime checks can boot them from plugins/plugins/*
       # and packaging never consumes a missing/stale lib/.
       - name: Install plugin workspace
+        if: needs.changes.result == 'success' && needs.changes.outputs.desktop_app == 'true'
         timeout-minutes: 8
         working-directory: .
         run: pnpm install --frozen-lockfile
 
       - name: Build local plugin bundles
+        if: needs.changes.result == 'success' && needs.changes.outputs.desktop_app == 'true'
         timeout-minutes: 8
         working-directory: .
         run: pnpm --dir plugins run build:all
 
       - name: Cache Yarn 4 archives
+        if: needs.changes.result == 'success' && needs.changes.outputs.desktop_app == 'true'
         timeout-minutes: 3
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -154,17 +234,21 @@ jobs:
             ${{ runner.os }}-yarn4-
 
       - name: Install
+        if: needs.changes.result == 'success' && needs.changes.outputs.desktop_app == 'true'
         timeout-minutes: 8
         run: yarn install --immutable
 
       - name: Verify local plugin resolution
+        if: needs.changes.result == 'success' && needs.changes.outputs.desktop_app == 'true'
         working-directory: .
         run: node scripts/verify-app-local-plugins.mjs
 
       - name: Verify version files
+        if: needs.changes.result == 'success' && needs.changes.outputs.desktop_app == 'true'
         run: node scripts/verify-version.mjs
 
       - name: Check (layout, architecture, workspace checks)
+        if: needs.changes.result == 'success' && needs.changes.outputs.desktop_app == 'true'
         run: yarn check
 
   privacy:

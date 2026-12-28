@@ -2,6 +2,15 @@ name: Desktop Golden E2E
 
 on:
   pull_request:
+    paths:
+      - 'app/**'
+      - '!app/docs/**'
+      - '.github/workflows/desktop-e2e.yml'
+      - 'scripts/prepare-local-plugins.mjs'
+      - 'scripts/verify-plugin-builds.mjs'
+      - 'scripts/desktop-plugin-specs.mjs'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
   schedule:
     # 02:40 Asia/Taipei off-peak Golden E2E sweep replacing redundant push: main runs.
     - cron: '40 18 * * *'

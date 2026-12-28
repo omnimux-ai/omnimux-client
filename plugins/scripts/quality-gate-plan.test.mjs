@@ -13,19 +13,24 @@ test('merge_group and non-PR events always run the full authoritative matrix', (
 })
 
 test('single-plugin PR changes run only their owning shard without script-regressions', () => {
+  const products = classifyQualityGateChanges(['plugins/plugins/omnimux-products/src/index.js'])
+  assert.equal(products.runScriptRegressions, false)
+  assert.deepEqual(products.shards, ['rest'])
+  assert.equal(products.hasShards, true)
+
   const wf = classifyQualityGateChanges(['plugins/plugins/omnimux-workflow/src/canvas/i18n/dict.zh.ts'])
   assert.equal(wf.runScriptRegressions, false)
-  assert.deepEqual(wf.shards, ['workflow'])
+  assert.deepEqual(wf.shards, ['workflow', 'rest'])
   assert.equal(wf.hasShards, true)
 
   const bots = classifyQualityGateChanges(['plugins/plugins/omnimux-bots/src/host/index-http.js'])
   assert.equal(bots.runScriptRegressions, false)
-  assert.deepEqual(bots.shards, ['rest'])
+  assert.deepEqual(bots.shards, ['hub', 'rest'])
   assert.equal(bots.hasShards, true)
 
   const market = classifyQualityGateChanges(['plugins/plugins/omnimux-market/src/index.js'])
   assert.equal(market.runScriptRegressions, false)
-  assert.deepEqual(market.shards, ['market-inspiration'])
+  assert.deepEqual(market.shards, ['hub', 'workflow', 'market-inspiration'])
   assert.equal(market.hasShards, true)
 
   const multi = classifyQualityGateChanges([
@@ -33,7 +38,7 @@ test('single-plugin PR changes run only their owning shard without script-regres
     'plugins/plugins/omnimux-workflow/src/shared/imageTools/registry.ts',
   ])
   assert.equal(multi.runScriptRegressions, false)
-  assert.deepEqual(multi.shards, ['workflow', 'rest'])
+  assert.deepEqual(multi.shards, ['hub', 'workflow', 'rest'])
   assert.equal(multi.hasShards, true)
 })
 
