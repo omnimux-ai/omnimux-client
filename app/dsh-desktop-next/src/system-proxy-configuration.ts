@@ -34,11 +34,17 @@ function escapeRegExp(text: string): string {
 }
 
 function exceptionMatchesHost(pattern: string, hostname: string): boolean {
-  const entry = pattern.trim().toLowerCase()
+  let entry = pattern.trim().toLowerCase()
   if (entry === '') return false
   const host = hostname.toLowerCase()
   if (entry === '*' || entry === host) return true
-  // Skip CIDR or literal IP entries unless they match the probe hostname verbatim above.
+  // Normalize single-colon host:port entries (non-IPv6) before wildcard/domain matching.
+  if (entry.includes(':') && !entry.startsWith('[') && entry.indexOf(':') === entry.lastIndexOf(':')) {
+    const colon = entry.indexOf(':')
+    if (/^\d{1,5}$/u.test(entry.slice(colon + 1))) entry = entry.slice(0, colon)
+    else return false
+  }
+  // Skip CIDR, literal IPv6, or literal IPv4 entries unless they matched verbatim above.
   if (entry.includes('/') || /^[\d.]+$/u.test(entry) || entry.includes(':')) return false
   if (entry.startsWith('*.')) return host.endsWith(entry.slice(1)) || host === entry.slice(2)
   if (entry.startsWith('.')) return host.endsWith(entry) || host === entry.slice(1)
@@ -149,9 +155,17 @@ const defaultRun = (file: string, args: readonly string[]): Promise<string> => n
 export async function readSystemProxySnapshot(
   platform: NodeJS.Platform,
   run: (file: string, args: readonly string[]) => Promise<string> = defaultRun,
+  argv: readonly string[] = process.argv,
 ): Promise<SystemProxySnapshot> {
   if (platform !== 'darwin') return { configuration: 'unknown' }
-  try { return parseScutilProxySnapshot(await run('/usr/sbin/scutil', ['--proxy'])) } catch { return { configuration: 'unknown' } }
+  const hasCliProxyOverride = argv.some(arg =>
+    arg === '--proxy-server' || arg.startsWith('--proxy-server=')
+    || arg === '--proxy-pac-url' || arg.startsWith('--proxy-pac-url='),
+  )
+  try {
+    const snapshot = parseScutilProxySnapshot(await run('/usr/sbin/scutil', ['--proxy']))
+    return hasCliProxyOverride ? { configuration: snapshot.configuration } : snapshot
+  } catch { return { configuration: 'unknown' } }
 }
 
 /**

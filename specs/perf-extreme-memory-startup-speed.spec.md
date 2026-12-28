@@ -42,7 +42,7 @@
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
 | 方案 A（基于现状最小改动） | 仅做局部缓存或压缩，改动面小、回归风险低 | 仍需首屏同步解析约 25.75 MB 插件脚本并启动 22 个外部代理子进程，无法显著压降峰值内存与冷启动时间 | 在冷启动与低内存设备上，启动耗时和渲染进程 RSS 基本停留在基线高位 | 放弃 |
-| 方案 B（四层协同按需加载、缓存复用与启动链路减阻） | 启动必载脚本降至 2.65 MB（解析耗时 -90.7%），消除 22 个启动外部子进程，高频只读 API 达 1 ms 级，全进程峰值内存下降 36.1% | 涉及 `app/` 与多插件构建脚本及 10 条断言产物路径的既有测试调整，须全量复跑门禁与 DSH `0.4.0-alpha.2` 兼容验证 | 若宿主加载器缺失或某插件懒加载分片路径未同步进 `package.json` `files`，首次打开对应视图会加载失败；须由 `release-smoke.mjs --all` 与 `verify:plugin-load` 守住 | 采用 |
+| 方案 B（四层协同按需加载、缓存复用与启动链路减阻） | 启动必载脚本降至 2.66 MB（解析耗时 -89.9%），消除 22 个启动外部子进程，高频只读 API 达 1 ms 级，全进程峰值内存下降 38.5%（DSH `0.4.0-alpha.2` 同口径实测） | 涉及 `app/` 与多插件构建脚本及 11 条断言产物路径/渲染入口的既有测试调整，须全量复跑门禁与 DSH `0.4.0-alpha.2` 兼容验证 | 若宿主加载器缺失或某插件懒加载分片路径未同步进 `package.json` `files`，首次打开对应视图会加载失败；须由 `release-smoke.mjs --all` 与 `verify:plugin-load` 守住 | 采用 |
 
 ### 证伪条件与最小验证
 
@@ -62,9 +62,13 @@
   - 原断言：正则要求源码 `createElement(OpenReelStudioTab, { ... locale: ctx.locale ... })`
   - 原因：`OpenReelStudioTab` 改为从懒加载模块 `mod` 中读取并渲染。
   - 新期望证据：正则兼容 `createElement((?:mod\.)?OpenReelStudioTab, { ... locale: ctx.locale ... })`，仍严格要求 `locale: ctx.locale` 与 `useHostLocale(locale)`。
+- `plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` :: `DSH bindInjectSources strips hooks: TaskHeaderBar, TaskActionDock, and BotInspector execute all M2 HTTP actions via botsClient`
+  - 原断言：`h.React.createElement(inspectorEntry.component, { ... })`
+  - 原因：主入口注册的 `inspectorEntry.component` 改为按需包装器 `LazyBotInspector`，该用例意在直接验证 `BotInspector` 本身的 `hooks` 解构与渲染契约。
+  - 新期望证据：直接挂载 `h.ui.BotInspector` 并保留全部 `hooks` 剥离与交互断言。
 - `plugins/plugins/omnimux-clip/src/client/separate-audio.e2e.test.js` :: `E2E: built lib/client.js ships mediabunny stream-copy audio separation, download timeout guard, reactive lock state, and zh-CN copy`
-  - 原断言：在 `lib/client.js` 中匹配未混淆变量名 `editingDisabled||isSeparatingAudio`
-  - 原因：剪辑器主界面迁入压缩后的懒加载分片 `lib/client.studio.js`，局部变量名经压缩缩短。
+  - 原断言：在 `lib/client.js` 中匹配 `editingDisabled||isSeparatingAudio`
+  - 原因：剪辑器主界面迁入懒加载分片 `lib/client.studio.js`（该分片启用空白压缩并保留 `minifySyntax: false, minifyIdentifiers: false`，但打包作用域下布尔状态表达式仍随 bundler 输出形态调整）。
   - 新期望证据：在 `lib/client.studio.js` 中验证 `EncodedAudioPacketSource` 与 `"data-testid":"clip-separate-audio",disabled:[^,}]+\|\|[^,}]+`，同时保留源码级锁状态与任务注册断言。
 - `plugins/plugins/omnimux-market/src/tests/client-bundle.test.ts` :: `client bundle inlines dsh-ui-kit and externalizes host modules`
   - 原断言：在 `lib/client.js` 中匹配 `@deepseek-ai/dsh-client-ui-primitives`、`SearchField`、`dshUk-Button`

@@ -28,7 +28,7 @@ const catalogPath = join(root, 'catalog', 'index.json')
 const catalogSlimPlugin = {
   name: 'omnimux-market-catalog-slim-shell',
   setup(build) {
-    build.onLoad({ filter: /catalog\/index\.json$/ }, ({ path }) => {
+    build.onLoad({ filter: /catalog[\\/]index\.json$/ }, ({ path }) => {
       if (path !== catalogPath) return null
       const full = JSON.parse(readFileSync(path, 'utf8'))
       const items = (Array.isArray(full?.items) ? full.items : [])

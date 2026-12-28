@@ -65,25 +65,33 @@
     function LazySkillPickerButton(props) {
       const [mod, setMod] = useState(() => cachedStageModule);
       const [pendingOpen, setPendingOpen] = useState(false);
+      const [loadError, setLoadError] = useState(false);
       useEffect(() => {
         if (!pendingOpen || mod) return undefined;
         let cancelled = false;
         loadStageChunk().then((loaded) => {
-          if (!cancelled) setMod(loaded);
-        }).catch(() => {
-          if (!cancelled) setPendingOpen(false);
+          if (!cancelled) {
+            setLoadError(false);
+            setMod(loaded);
+          }
+        }).catch((err) => {
+          console.warn(`[omnimux-market] lazy skill picker load failed: ${err instanceof Error ? err.message : String(err)}`);
+          if (!cancelled) {
+            setLoadError(true);
+            setPendingOpen(false);
+          }
         });
         return () => { cancelled = true; };
       }, [pendingOpen, mod]);
-      if (mod?.SkillPickerButton) return h(mod.SkillPickerButton, props);
+      if (mod?.SkillPickerButton) return h(mod.SkillPickerButton, pendingOpen ? { ...props, defaultOpen: true } : props);
       const label = lookup("picker.title") || "Skill";
       return h("button", {
         type: "button",
         "aria-label": label,
-        title: label,
-        "data-omnimux-market-skill-picker": "lazy",
-        onPointerEnter: () => { void loadStageChunk().then((loaded) => setMod(loaded)).catch(() => {}); },
-        onClick: () => { setPendingOpen(true); },
+        title: loadError ? (lookup("picker.loadFail") || label) : label,
+        "data-omnimux-market-skill-picker": loadError ? "error" : "lazy",
+        onPointerEnter: () => { void loadStageChunk().then((loaded) => { setLoadError(false); setMod(loaded); }).catch(() => {}); },
+        onClick: () => { setLoadError(false); setPendingOpen(true); },
         style: {
           display: "inline-flex",
           alignItems: "center",

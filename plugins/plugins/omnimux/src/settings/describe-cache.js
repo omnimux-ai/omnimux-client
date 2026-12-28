@@ -32,6 +32,15 @@ export function markSettingsEventBacked(settings) {
 }
 
 /**
+ * Remove the event-invalidated marker when the listener coordinator is disposed.
+ * @param {any} settings
+ */
+export function unmarkSettingsEventBacked(settings) {
+  const key = resolveSettingsCacheKey(settings)
+  if (key) eventBackedKeys.delete(key)
+}
+
+/**
  * Whether a settings service has been marked as event-invalidated.
  * @param {any} settings
  * @returns {boolean}

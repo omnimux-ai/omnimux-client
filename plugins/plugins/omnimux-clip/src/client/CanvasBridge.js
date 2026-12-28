@@ -18,10 +18,11 @@ import { findCanvasHost } from './findCanvasHost.js'
  *   stage: { openFromCanvas: (payload: any) => void, set: (open: boolean) => void, getSessionSnapshot: () => any },
  *   target?: EventTarget,
  *   root?: Document,
- *   acceptMediaReturn?: (payload: any) => boolean
+ *   acceptMediaReturn?: (payload: any) => boolean,
+ *   acceptMediaReturnAsync?: (payload: any) => Promise<boolean>
  * }} options
  */
-export function createAndMountCanvasBridge({ stage, target = window, root = globalThis.document, acceptMediaReturn }) {
+export function createAndMountCanvasBridge({ stage, target = window, root = globalThis.document, acceptMediaReturn, acceptMediaReturnAsync }) {
   if (!target || typeof target.addEventListener !== 'function') {
     return () => {}
   }
@@ -31,8 +32,24 @@ export function createAndMountCanvasBridge({ stage, target = window, root = glob
     if (!isOpenClipEditorPayload(detail) || detail.source !== 'canvas') return
     const sid = detail.sessionId ?? (typeof window !== 'undefined' ? window.__omnimuxWorkbench?.getCurrentSessionId?.() : undefined)
     if (detail.queued !== true && !findCanvasHost(root, detail.workspaceId, sid)) return
-    if (detail.mediaReturn && !acceptMediaReturn?.(detail)) return
-    stage.openFromCanvas(sid && sid !== 'default' ? { ...detail, sessionId: sid } : detail)
+    const openPayload = sid && sid !== 'default' ? { ...detail, sessionId: sid } : detail
+    if (detail.mediaReturn) {
+      if (acceptMediaReturn?.(detail)) {
+        stage.openFromCanvas(openPayload)
+        return
+      }
+      if (typeof acceptMediaReturnAsync === 'function') {
+        Promise.resolve(acceptMediaReturnAsync(detail))
+          .then((accepted) => {
+            if (accepted) stage.openFromCanvas(openPayload)
+          })
+          .catch((err) => {
+            console.warn('[omnimux-clip] async mediaReturn failed:', err instanceof Error ? err.message : String(err))
+          })
+      }
+      return
+    }
+    stage.openFromCanvas(openPayload)
   }
 
   const handleClose = (event) => {

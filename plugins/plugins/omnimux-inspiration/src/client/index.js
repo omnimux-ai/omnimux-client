@@ -91,16 +91,26 @@ function registerLazyPreviewService(t, target = window) {
   target.__omnimuxInspirationPreview?.dispose?.('replaced')
   let disposed = false
   let delegateDispose = null
+  let delegateService = null
   const service = {
     open(options) {
       if (disposed) return () => {}
+      if (delegateService) {
+        return delegateService.open?.(options) ?? (() => {})
+      }
       let closed = false
       let closeDelegate = null
       loadStageChunk()
         .then((mod) => {
           if (disposed || closed || typeof mod?.registerPreviewService !== 'function') return
-          if (!delegateDispose) delegateDispose = mod.registerPreviewService(t, target)
-          closeDelegate = target.__omnimuxInspirationPreview?.open?.(options) ?? null
+          if (!delegateDispose) {
+            if (target.__omnimuxInspirationPreview === service) {
+              delete target.__omnimuxInspirationPreview
+            }
+            delegateDispose = mod.registerPreviewService(t, target)
+            delegateService = target.__omnimuxInspirationPreview ?? null
+          }
+          closeDelegate = (delegateService ?? target.__omnimuxInspirationPreview)?.open?.(options) ?? null
         })
         .catch(() => { options?.onClose?.('unavailable') })
       return (reason = 'dismissed') => {
@@ -113,7 +123,12 @@ function registerLazyPreviewService(t, target = window) {
     dispose(reason = 'unavailable') {
       if (disposed) return
       disposed = true
-      if (delegateDispose) { delegateDispose(); delegateDispose = null }
+      if (delegateDispose) {
+        const stop = delegateDispose
+        delegateDispose = null
+        delegateService = null
+        stop()
+      }
       if (target.__omnimuxInspirationPreview === service) delete target.__omnimuxInspirationPreview
       void reason
     },

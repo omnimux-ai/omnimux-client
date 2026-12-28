@@ -20,6 +20,7 @@ import {
   describeSettingsCached,
   invalidateDescribeCache,
   markSettingsEventBacked,
+  unmarkSettingsEventBacked,
 } from '../settings/describe-cache.js'
 import { findDescriptor, PI_AI_NAMESPACE } from '../settings/pi-ai-store.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
@@ -65,6 +66,7 @@ export function createModelSyncCoordinator(ctx, deps) {
   let composerEventTimer = null
   let composerRetryTimer = null
   let composerWriteDepth = 0
+  let pendingExternalPiAiUpdate = false
   let liveLlmRefreshInFlight = null
   let liveLlmRefreshPending = false
   let cloudSyncRetryTimer = null
@@ -90,7 +92,6 @@ export function createModelSyncCoordinator(ctx, deps) {
 
   const readDescriptors = (settingsService) => {
     if (!settingsService || typeof settingsService.describe !== 'function') return undefined
-    ensureEventBackedSettings(settingsService)
     return describeSettingsCached(settingsService)
   }
 
@@ -424,6 +425,11 @@ export function createModelSyncCoordinator(ctx, deps) {
       })
     } finally {
       composerWriteDepth = Math.max(0, composerWriteDepth - 1)
+      if (composerWriteDepth === 0 && pendingExternalPiAiUpdate && !disposed) {
+        pendingExternalPiAiUpdate = false
+        void refreshLiveLlmSnapshot()
+        scheduleComposerSync()
+      }
     }
   })
 
@@ -479,6 +485,10 @@ export function createModelSyncCoordinator(ctx, deps) {
     disposed = true
     reconcilePending = false
     liveLlmRefreshPending = false
+    pendingExternalPiAiUpdate = false
+    const currentSettings = getSettings()
+    unmarkSettingsEventBacked(currentSettings)
+    invalidateDescribeCache(currentSettings)
     if (composerEventTimer) {
       clearImmediate(composerEventTimer)
       composerEventTimer = null
@@ -595,7 +605,10 @@ export function createModelSyncCoordinator(ctx, deps) {
         if (ns === 'omnimux' || ns === PI_AI_NAMESPACE) {
           invalidateCatalogCache()
           if (ns === 'omnimux') onOmnimuxSettingsChanged?.()
-          if (ns === PI_AI_NAMESPACE && composerWriteDepth > 0) return
+          if (ns === PI_AI_NAMESPACE && composerWriteDepth > 0) {
+            pendingExternalPiAiUpdate = true
+            return
+          }
           void refreshLiveLlmSnapshot()
           scheduleComposerSync()
         }

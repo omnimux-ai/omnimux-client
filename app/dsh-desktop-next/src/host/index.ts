@@ -141,11 +141,13 @@ export async function main(): Promise<void> {
   memory.unref()
   let stopping: Promise<void> | undefined
   let postBootGcTimer: ReturnType<typeof setTimeout> | undefined
+  let postReadyTimer: NodeJS.Immediate | undefined
   const accountWatch = new AbortController()
   const disconnected = new AbortController()
   const stop = (): Promise<void> => stopping ??= (async () => {
     const end = hostOperation('host', 'shutdown')
     if (postBootGcTimer !== undefined) { clearTimeout(postBootGcTimer); postBootGcTimer = undefined }
+    if (postReadyTimer !== undefined) { clearImmediate(postReadyTimer); postReadyTimer = undefined }
     clearInterval(memory)
     hostHealth.stop()
     accountWatch.abort()
@@ -274,7 +276,8 @@ export async function main(): Promise<void> {
     if (!stopping && typeof globalThis.gc === 'function') globalThis.gc()
   }, 2500)
   postBootGcTimer.unref?.()
-  const postReadyTimer = setImmediate(() => {
+  postReadyTimer = setImmediate(() => {
+    postReadyTimer = undefined
     if (stopping || accountWatch.signal.aborted) return
     auditHostPlugins(ctx)
     // Whatever the logging setting: which enabled plugins failed, never loaded or still wait, now and after each change.

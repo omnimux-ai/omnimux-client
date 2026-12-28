@@ -261,6 +261,13 @@ export function apply(ctx) {
   const mountCanvasBridge = () => createAndMountCanvasBridge({
     stage,
     acceptMediaReturn: (detail) => Boolean(runtime?.mediaHandoff?.acceptCanvasReturn?.(detail)),
+    acceptMediaReturnAsync: async (detail) => {
+      if (disposed) return false
+      const mod = await loadStudioChunk()
+      if (disposed) return false
+      const rt = ensureRuntime(mod)
+      return Boolean(rt?.mediaHandoff?.acceptCanvasReturn?.(detail))
+    },
   })
   if (typeof ctx.effect === 'function') {
     ctx.effect(mountCanvasBridge, 'omnimux-clip: canvas bridge')

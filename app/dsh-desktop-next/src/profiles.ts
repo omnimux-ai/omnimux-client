@@ -833,6 +833,7 @@ function patchesCacheSignature(projectDir: string, home: string, overlays: reado
     NEXT_PACKAGE,
     releaseChannel ?? '',
     process.env.DSH_TELEMETRY_DISABLED ?? '',
+    fileStatKey(join(dirname(NEXT_PACKAGE), 'cordis.patch.yml')),
     fileStatKey(join(projectDir, 'package.json')),
     fileStatKey(join(projectDir, 'cordis.patch.yml')),
     fileStatKey(join(projectDir, 'desktop-next.cordis.patch.json')),
@@ -862,7 +863,7 @@ export function readNextProfilePatches(
   const sig = profilePatches === undefined ? patchesCacheSignature(projectDir, home, overlays, releaseChannel) : ''
   if (profilePatches === undefined) {
     const hit = profilePatchesCache.get(cacheKey)
-    if (hit && hit.sig === sig && !sig.includes('error')) return hit.patches
+    if (hit && hit.sig === sig && !sig.includes('error')) return [...hit.patches]
   }
   const profile = loadProfileDirectory('dsh-desktop-next', projectDir, NEXT_PACKAGE, { userLayer: false })
   filterRetiredProfileLayers(profile, projectDir, NEXT_PACKAGE)
@@ -888,7 +889,10 @@ export function readNextProfilePatches(
     }
   }
   if (profilePatches === undefined && !sig.includes('error')) {
-    profilePatchesCache.set(cacheKey, { sig: patchesCacheSignature(projectDir, home, overlays, releaseChannel), patches })
+    const nextSig = patchesCacheSignature(projectDir, home, overlays, releaseChannel)
+    if (!nextSig.includes('error')) {
+      profilePatchesCache.set(cacheKey, { sig: nextSig, patches: [...patches] })
+    }
   }
   return patches
 }

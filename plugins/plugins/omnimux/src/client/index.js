@@ -114,28 +114,50 @@ const LazySocialToolView = makeLazyPickersView('OmnimuxSocialToolView')
 function LoginGate(props) {
   const gate = useSyncExternalStore(subscribeAuthGate, getAuthGateSnapshot, getAuthGateSnapshot)
   const [mod, setMod] = useState(() => getCachedPickersChunk())
-  const visible = gate?.phase && gate.phase !== 'closed'
+  const [error, setError] = useState(null)
+  const [attempt, setAttempt] = useState(0)
+  const visible = Boolean(gate?.phase && gate.phase !== 'closed' && gate.phase !== 'checking')
   useEffect(() => {
     if (!visible || mod) return undefined
     let cancelled = false
-    loadPickersChunk().then((m) => { if (!cancelled) setMod(m) }).catch(() => {})
+    loadPickersChunk()
+      .then((m) => { if (!cancelled) { setError(null); setMod(m) } })
+      .catch((err) => { if (!cancelled) setError(err || new Error('load-failed')) })
     return () => { cancelled = true }
-  }, [visible, mod])
-  if (!visible || !mod?.LoginGate) return null
+  }, [visible, mod, attempt])
+  if (!visible) return null
+  if (!mod?.LoginGate) {
+    if (!error) return null
+    return createElement('div', { role: 'alert', style: { position: 'fixed', bottom: 16, right: 16, zIndex: 9999, padding: '10px 14px', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', border: '1px solid var(--dsw-alias-border-l2)', display: 'flex', gap: 10, alignItems: 'center' } },
+      createElement('span', null, '加载失败'),
+      createElement('button', { type: 'button', onClick: () => { setError(null); setAttempt((n) => n + 1) } }, '重试'),
+    )
+  }
   return createElement(mod.LoginGate, props)
 }
 
 function QuotaGate(props) {
   const snapshot = useSyncExternalStore(subscribeQuotaGate, getQuotaGateSnapshot, getQuotaGateSnapshot)
   const [mod, setMod] = useState(() => getCachedPickersChunk())
+  const [error, setError] = useState(null)
+  const [attempt, setAttempt] = useState(0)
   const visible = snapshot?.phase === 'open'
   useEffect(() => {
     if (!visible || mod) return undefined
     let cancelled = false
-    loadPickersChunk().then((m) => { if (!cancelled) setMod(m) }).catch(() => {})
+    loadPickersChunk()
+      .then((m) => { if (!cancelled) { setError(null); setMod(m) } })
+      .catch((err) => { if (!cancelled) setError(err || new Error('load-failed')) })
     return () => { cancelled = true }
-  }, [visible, mod])
-  if (!visible || !mod?.QuotaGate) return null
+  }, [visible, mod, attempt])
+  if (!visible) return null
+  if (!mod?.QuotaGate) {
+    if (!error) return null
+    return createElement('div', { role: 'alert', style: { position: 'fixed', bottom: 16, right: 16, zIndex: 9999, padding: '10px 14px', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', border: '1px solid var(--dsw-alias-border-l2)', display: 'flex', gap: 10, alignItems: 'center' } },
+      createElement('span', null, '加载失败'),
+      createElement('button', { type: 'button', onClick: () => { setError(null); setAttempt((n) => n + 1) } }, '重试'),
+    )
+  }
   return createElement(mod.QuotaGate, props)
 }
 
