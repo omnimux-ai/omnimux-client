@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout candidate and its parents
+        timeout-minutes: 5
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 2
@@ -51,6 +52,7 @@ jobs:
         run: echo 'Desktop Golden E2E skipped for documentation-only changes.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Initialize submodules
+        timeout-minutes: 5
         if: steps.route.outputs.lane != 'skip'
         run: git submodule update --init --recursive
 
