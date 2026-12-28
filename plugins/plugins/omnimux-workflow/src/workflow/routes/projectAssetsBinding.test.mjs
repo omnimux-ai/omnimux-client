@@ -11,7 +11,6 @@ const bundle = await build({ stdin: { contents: [
   "export { createWorkspaceStore } from './src/workflow/workspace/WorkspaceStore.ts';",
   "export { createProjectAssetsStore } from './src/workflow/workspace/ProjectAssetsStore.ts';",
   "export { createProjectStore } from './src/projects/ProjectStore.ts';",
-  "export { bindEnsureProjectBound } from './src/projects/ensureProjectBound.ts';",
 ].join('\n'), resolveDir: new URL('../../..', import.meta.url).pathname }, bundle: true, platform: 'node', format: 'esm', define: { 'import.meta.url': JSON.stringify(new URL('./pluginRoot.ts', import.meta.url).href) }, write: false });
 const host = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 
@@ -25,7 +24,7 @@ function fixture() {
   const assetsStore = host.createProjectAssetsStore({ workspacesDir: store.workspacesDir, resolveProjectRoot,
     fetchLibraryDetail: async () => ({ files: [{ real_path: source, visible: true }] }) });
   const dispatcher = host.createWorkflowDispatcher({ store, projectStore, assetsStore,
-    ensureProjectBound: host.bindEnsureProjectBound(projectStore), libraryRoot: join(root, 'library'),
+    libraryRoot: join(root, 'library'),
     mediaDir: join(root, 'media'), gateway: {}, executionManager: {} });
   return { root, source, store, projectStore, assetsStore, dispatcher };
 }

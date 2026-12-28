@@ -69,21 +69,6 @@ export const WORKFLOW_CSS = `
   display: none !important;
   pointer-events: none;
 }
-.omnimux-workflow-count-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 20px;
-  min-width: 20px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
-}
 .omnimux-workflow-action-row,
 .omnimux-workflow-library-action-row {
   flex: none;
@@ -171,43 +156,6 @@ export const WORKFLOW_CSS = `
     max-width: none;
   }
 }
-.omnimux-workflow-stage-toolbar {
-  flex: none;
-  padding: 0 20px 12px;
-  height: 44px;
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-}
-.omnimux-workflow-tools-cluster {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-.omnimux-workflow-search-wrap {
-  width: min(260px, 100%);
-  max-width: 100%;
-  min-width: 0;
-}
-.omnimux-workflow-chip {
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 20px;
-  padding: 4px 12px;
-  border-radius: 8px;
-  background: var(--dsw-alias-interactive-bg-active);
-  flex-shrink: 0;
-}
-.omnimux-workflow-muted {
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary);
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-.omnimux-workflow-error,
 .omnimux-workflow-library-error {
   display: flex;
   align-items: center;
@@ -217,16 +165,6 @@ export const WORKFLOW_CSS = `
   padding: 8px 20px;
   font-size: 12px;
   color: var(--dsw-alias-state-error-primary);
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
-}
-.omnimux-workflow-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-  overflow: auto;
-  padding: 16px 20px 20px;
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
@@ -306,7 +244,6 @@ export const WORKFLOW_CSS = `
 .omnimux-prompt-input:focus-visible {
   border-color: var(--dsw-alias-brand-primary);
 }
-.omnimux-workflow-empty,
 .omnimux-workflow-library-empty {
   display: flex;
   flex-direction: column;
@@ -325,7 +262,6 @@ export const WORKFLOW_CSS = `
   border: 1px dashed var(--dsw-alias-border-l4);
   border-radius: 12px;
 }
-.omnimux-workflow-empty p,
 .omnimux-workflow-library-empty-title,
 .omnimux-workflow-library-empty-sub { margin: 0; }
 .omnimux-workflow-library-empty-title {
@@ -360,34 +296,6 @@ export const WORKFLOW_CSS = `
 .omnimux-workflow-card:focus-visible {
   outline: 2px solid var(--dsw-alias-label-primary);
   outline-offset: 2px;
-}
-.omnimux-workflow-card-main,
-.omnimux-workflow-card-head {
-  flex: 1;
-  min-width: 0;
-}
-.omnimux-workflow-card-title {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.omnimux-workflow-card-meta {
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-secondary);
-  margin-top: 4px;
-}
-.omnimux-workflow-card-desc {
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-secondary);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 .omnimux-workflow-card-actions {
   display: flex;
@@ -435,7 +343,6 @@ export const WORKFLOW_CSS = `
   .omnimux-workflow-library-page .omnimux-workflow-action-row,
   .omnimux-workflow-library-page .omnimux-workflow-library-action-row,
   .omnimux-workflow-library-page .omnimux-workflow-library-filter,
-  .omnimux-workflow-library-page .omnimux-workflow-body,
   .omnimux-workflow-library-page .omnimux-workflow-library-body {
     padding-left: 12px;
     padding-right: 12px;
@@ -631,13 +538,6 @@ export const WORKFLOW_CSS = `
   font-weight: 500;
   color: var(--dsw-alias-label-secondary);
 }
-.omnimux-new-project-device {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--dsw-alias-label-tertiary);
-}
 .omnimux-new-project-drop {
   appearance: none;
   width: 100%;
@@ -670,25 +570,6 @@ export const WORKFLOW_CSS = `
 .omnimux-new-project-drop:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 2px;
-}
-.omnimux-new-project-drop-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 500;
-}
-.omnimux-new-project-add-pill {
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-primary);
-  font-size: 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 .omnimux-new-project-picked {
   display: flex;
@@ -737,77 +618,6 @@ export const WORKFLOW_CSS = `
 .omnimux-new-project-change-btn:disabled {
   opacity: 0.4;
   cursor: default;
-}
-.omnimux-new-project-browse {
-  display: flex;
-  flex-direction: column;
-  min-height: 220px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 12px;
-  overflow: hidden;
-  background: var(--dsw-alias-bg-layer-1);
-}
-.omnimux-new-project-browse-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 6px 0 4px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-}
-.omnimux-new-project-browse-path {
-  flex: 1;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--dsw-alias-label-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.omnimux-new-project-browse-list {
-  flex: 1;
-  max-height: 220px;
-  overflow: auto;
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.omnimux-new-project-folder-row {
-  width: 100% !important;
-  height: 36px !important;
-  justify-content: flex-start !important;
-  gap: 8px !important;
-  padding: 0 8px !important;
-  border: none !important;
-  background: transparent !important;
-  color: var(--dsw-alias-label-primary) !important;
-  border-radius: 8px !important;
-}
-.omnimux-new-project-folder-row:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover) !important;
-}
-.omnimux-new-project-folder-row:disabled {
-  opacity: 0.4;
-  cursor: default !important;
-}
-.omnimux-new-project-folder-row:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: 1px;
-}
-.omnimux-new-project-browse-empty {
-  margin: 0;
-  padding: 16px 8px;
-  font-size: 12px;
-  color: var(--dsw-alias-label-tertiary);
-  text-align: center;
-}
-.omnimux-new-project-browse-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 8px 10px;
-  border-top: 1px solid var(--dsw-alias-border-l1);
 }
 .omnimux-workflow-canvas-host {
   position: absolute;
@@ -2156,12 +1966,6 @@ export const WORKFLOW_CSS = `
   flex: none;
 }
 
-.omnimux-tab-label-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .omnimux-create-page-btn {
   height: 32px;
   margin-bottom: 6px;
@@ -2231,30 +2035,6 @@ export const WORKFLOW_CSS = `
   position: relative;
 }
 
-.omnimux-page-card-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  border-radius: 10px;
-}
-
-.omnimux-page-cover-placeholder {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, var(--dsw-alias-bg-layer-2) 0%, var(--dsw-alias-bg-layer-1) 100%);
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.omnimux-page-cover-icon {
-  width: 38px;
-  height: 38px;
-  opacity: 0.65;
-}
-
 .omnimux-page-card-info {
   padding: 12px 4px 2px 4px;
   display: flex;
@@ -2286,90 +2066,6 @@ export const WORKFLOW_CSS = `
 .omnimux-page-card-date {
   font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
-}
-
-/* 顶层文件夹卡片 */
-.omnimux-project-folder-card {
-  position: relative;
-  background: var(--dsw-alias-bg-layer-1);
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 12px;
-  overflow: hidden;
-  cursor: pointer;
-  transition: border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), box-shadow var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-  display: flex;
-  flex-direction: column;
-  min-height: 180px;
-}
-
-.omnimux-project-folder-card:hover {
-  border-color: var(--dsw-alias-border-l3);
-  transform: translateY(-2px);
-  box-shadow: 0 6px 18px var(--dsw-alias-bg-mask-1);
-}
-
-.omnimux-project-folder-cover {
-  position: relative;
-  height: 110px;
-  background: var(--dsw-alias-bg-layer-2);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-}
-
-.omnimux-folder-tab-shape {
-  position: absolute;
-  top: 10px;
-  left: 12px;
-  right: 12px;
-  bottom: 0;
-  background: var(--dsw-alias-bg-base);
-  border-top-left-radius: 8px;
-  border-top-right-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-bottom: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-}
-
-.omnimux-folder-waveform-svg {
-  width: 80%;
-  height: 36px;
-  opacity: 0.85;
-}
-
-.omnimux-workflow-card-actions--visible {
-  opacity: 1 !important;
-  pointer-events: auto !important;
-}
-
-.omnimux-project-folder-info {
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  background: var(--dsw-alias-bg-base);
-}
-
-.omnimux-project-folder-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.omnimux-project-folder-meta {
-  font-size: 12px;
-  color: var(--dsw-alias-label-tertiary);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
 }
 
 /* 项目资产浏览器 (必须收敛至 .omnimux-assets-tab 容器下，严禁污染主资产库) */
@@ -2541,12 +2237,6 @@ export const WORKFLOW_CSS = `
 }
 
 /* 应用编辑副本弹窗 */
-.omx-fork-dialog-desc {
-  margin: 0 0 16px 0;
-  font-size: 13px;
-  color: var(--dsw-alias-label-secondary);
-  line-height: 1.5;
-}
 .omx-fork-mode-section {
   margin-bottom: 16px;
 }
@@ -2587,11 +2277,6 @@ export const WORKFLOW_CSS = `
   font-weight: 500;
   color: var(--dsw-alias-label-primary);
 }
-.omx-fork-mode-sub {
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary);
-  margin-top: 2px;
-}
 .omx-fork-error-text {
   margin-top: 12px;
 }
@@ -2603,24 +2288,12 @@ export const WORKFLOW_CSS = `
   flex-direction: column;
   gap: 6px;
 }
-.omx-fork-input-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-secondary);
-}
-.omx-fork-input-hint {
-  font-size: 12px;
-  color: var(--dsw-alias-label-tertiary);
-  line-height: 1.4;
-  margin-top: 4px;
-}
 @media (prefers-reduced-motion: reduce) {
   .omnimux-workflow-card-actions,
   .omnimux-workflow-app-card .omnimux-workflow-app-card-more,
   .omnimux-new-project-name,
   .omnimux-project-crumb-link,
   .omnimux-page-card,
-  .omnimux-project-folder-card,
   .omnimux-assets-tab .omnimux-assets-action-card,
   .omx-apptab-edit-btn,
   .omx-apptab-restore-btn,
@@ -2642,8 +2315,7 @@ export const WORKFLOW_CSS = `
     animation: none;
   }
   .omx-apptab-cta-btn:active:not(:disabled),
-  .omnimux-assets-tab .omnimux-assets-action-card:active,
-  .omnimux-project-folder-card:hover {
+  .omnimux-assets-tab .omnimux-assets-action-card:active {
     transform: none;
   }
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const headerControlsSrc = readFileSync(join(here, 'HeaderControls.tsx'), 'utf8');
 const canvasEditorSrc = readFileSync(join(here, '../CanvasEditor.tsx'), 'utf8');
 const appSrc = readFileSync(join(here, '../../App.tsx'), 'utf8');
-const execBarSrc = readFileSync(join(here, 'ExecutionBar.tsx'), 'utf8');
+const execBarPath = join(here, 'ExecutionBar.tsx');
+const themeCssSrc = readFileSync(join(here, '../../theme/components.css'), 'utf8');
 const controllerSrc = readFileSync(join(here, '../../hooks/useExecutionController.ts'), 'utf8');
 
 test('HeaderControls 不再暴露 onStartExecution 属性', () => {
@@ -28,8 +29,8 @@ test('CanvasEditor 与 App 移除 onStartExecution 全画布触发绑定', () =>
 });
 
 test('ExecutionBar 移除全画布一键运行按钮', () => {
-  assert.equal(execBarSrc.includes("t('exec.runAll')"), false);
-  assert.equal(execBarSrc.includes("t('exec.runAllTitle')"), false);
+  assert.equal(existsSync(execBarPath), false, '已退役 ExecutionBar.tsx 不得残留');
+  assert.equal(themeCssSrc.includes('.wf-exec-bar'), false, 'components.css 不得保留 .wf-exec-bar 死样式');
 });
 
 test('useExecutionController 拦截 mode: full 执行并阻断全画布运行', () => {
