@@ -228,6 +228,9 @@
   "localRequired": [
     "accept-apps-install.sh",
     "agent-live-qa.mjs",
+    "agent-tools-suite/eval-runner.test.mjs",
+    "agent-tools-suite/live-eval.mjs",
+    "agent-tools-suite/live-eval.test.mjs",
     "analyze-lessons-signals.mjs",
     "analyze-lessons-signals.test.mjs",
     "build-agent-presets.mjs",
