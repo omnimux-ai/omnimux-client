@@ -20,13 +20,13 @@ import {
   planVideoDepthProvisioning,
   VIDEO_DEPTH_ORIGIN,
 } from '../../src/canvas/editor/utils/planVideoDepthDownstream.ts';
+import zhDict from '../../src/canvas/i18n/dict.zh.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = join(here, '../..');
 const read = (rel) => readFileSync(join(pluginRoot, rel), 'utf8');
 
 const materialNodeSrc = read('src/canvas/editor/components/MaterialNode/index.tsx');
-const zhDict = read('src/canvas/i18n/dict.zh.ts');
 
 const sourceVideo = { id: 'video_1', type: 'material', data: { materialType: 'video' }, position: { x: 100, y: 200 } };
 const runningDepth = {
@@ -86,5 +86,5 @@ test('E2E 接线：组件挂载统一自愈、请求登记/释放、文案齐备
   assert.match(materialNodeSrc, /registerDerivedTask/, '请求开始必须登记活跃');
   assert.match(materialNodeSrc, /releaseDerivedTask/, '请求结束必须释放活跃');
   assert.match(materialNodeSrc, /isDerivedTaskActive/, '预建与重试必须传入真实活跃判定');
-  assert.match(zhDict, /'depthVideo\.toast\.interrupted': '上次深度视频转换被中断，请重试'/);
+  assert.equal(zhDict['depthVideo.toast.interrupted'], '上次深度视频转换被中断，请重试');
 });

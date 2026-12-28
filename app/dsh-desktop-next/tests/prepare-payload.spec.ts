@@ -259,14 +259,48 @@ it('stops on a missing required dependency and on publish patterns it cannot hon
 
 it('accepts the bundled Bots package files and omits its test sources', () => {
   const bots = fileURLToPath(new URL('../../../plugins/plugins/omnimux-bots/', import.meta.url))
-  const { entries, excluded } = publishedTree(bots)
+  const { entries, excluded, excludedExtensionFilters } = publishedTree(bots)
   expect(entries).toEqual(expect.arrayContaining(['src', 'cordis.patch.yml', 'dsh.manifest.json', 'NOTICE']))
+  expect(excluded).toEqual(['src/host/local-agents/fixtures'])
+  expect(excludedExtensionFilters).toEqual([{ directory: 'src', extensions: ['.test.js'] }])
   const tests = readdirSync(join(bots, 'src'), { encoding: 'utf8', recursive: true }).filter(path => path.endsWith('.test.js'))
-  const expectedExcluded = [
-    ...tests.map(path => `src/${path.replaceAll('\\', '/')}`),
-    'src/host/local-agents/fixtures',
-  ].sort()
-  expect(excluded).toEqual(expectedExcluded)
+  expect(tests.length).toBeGreaterThan(0)
+  for (const rel of tests) {
+    const packagePath = `src/${rel.replaceAll('\\', '/')}`
+    const name = packagePath.slice(packagePath.lastIndexOf('/') + 1)
+    expect(excludedExtensionFilters.some(filter => packagePath.startsWith(`${filter.directory}/`)
+      && filter.extensions.some(ext => name.endsWith(ext)))).toBe(true)
+  }
+})
+
+it('excludes negated nested extension globs and still rejects unsupported negated globs', async () => {
+  const { root, desktop } = workspace()
+  const pkgDir = join(root, 'negated-glob')
+  mkdirSync(join(pkgDir, 'src', 'nested'), { recursive: true })
+  writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({
+    name: 'negated-glob', version: '1.0.0', type: 'module', main: 'src/index.js',
+    files: ['src', '!src/**/*.test.js'],
+  }) + '\n')
+  for (const file of ['src/index.js', 'src/a.test.js', 'src/nested/keep.js', 'src/nested/b.test.js']) {
+    writeFileSync(join(pkgDir, ...file.split('/')), `export const f = ${JSON.stringify(file)}\n`)
+  }
+  const manifest = JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8')) as { dependencies: Record<string, string> }
+  manifest.dependencies['negated-glob'] = '*'
+  writeFileSync(join(desktop, 'package.json'), JSON.stringify(manifest) + '\n')
+  symlinkSync(pkgDir, join(desktop, 'node_modules', 'negated-glob'), 'junction')
+
+  const output = join(root, 'payload')
+  await preparePayload({ desktopRoot: desktop, output, target, electronVersion: '44.0.0' })
+  expect(existsSync(join(output, 'node_modules', 'negated-glob', 'src', 'index.js'))).toBe(true)
+  expect(existsSync(join(output, 'node_modules', 'negated-glob', 'src', 'nested', 'keep.js'))).toBe(true)
+  expect(existsSync(join(output, 'node_modules', 'negated-glob', 'src', 'a.test.js'))).toBe(false)
+  expect(existsSync(join(output, 'node_modules', 'negated-glob', 'src', 'nested', 'b.test.js'))).toBe(false)
+  expect(() => verifyNextPayload(physicalPayload(output))).not.toThrow()
+
+  writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({
+    name: 'negated-glob', version: '1.0.0', files: ['src', '!src/*.test.js'],
+  }) + '\n')
+  expect(() => publishedTree(pkgDir)).toThrow(/unsupported files pattern "!src\/\*\.test\.js" in negated-glob/u)
 })
 
 it('copies only the declared extension from a nested files glob', async () => {

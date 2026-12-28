@@ -236,6 +236,35 @@ function compareKeySets(label, zhKeys, enKeys, errors) {
   }
 }
 
+function collectReferencedLocaleFiles(entryFile, outSet) {
+  const resolved = path.resolve(entryFile)
+  if (outSet.has(resolved)) return
+  outSet.add(resolved)
+  if (path.extname(resolved).toLowerCase() === '.json') return
+
+  let ast
+  try {
+    ast = parseFileAst(resolved)
+  } catch {
+    // Syntax errors are reported by the parity pass so malformed files are not double-counted or fatal here.
+    return
+  }
+
+  for (const stmt of ast.body) {
+    let specifier = null
+    if (stmt.type === 'ImportDeclaration') {
+      specifier = stmt.source?.value ?? null
+    } else if (stmt.type === 'ExportNamedDeclaration' && stmt.source) {
+      specifier = stmt.source.value ?? null
+    } else if (stmt.type === 'ExportAllDeclaration') {
+      specifier = stmt.source?.value ?? null
+    }
+    if (!specifier || !specifier.startsWith('.')) continue
+    const target = resolveFileImport(resolved, specifier)
+    if (target) collectReferencedLocaleFiles(target, outSet)
+  }
+}
+
 export function lintI18n(rootDir = DEFAULT_ROOT_DIR) {
   const pluginsDir = path.join(rootDir, 'plugins')
   const errors = []
@@ -245,7 +274,7 @@ export function lintI18n(rootDir = DEFAULT_ROOT_DIR) {
         .sort((a, b) => a.name.localeCompare(b.name))
     : []
 
-  const forbiddenLocaleFiles = []
+  const forbiddenLocaleFiles = new Set()
   const manifestFiles = []
   let checkedParityPairs = 0
 
@@ -269,7 +298,7 @@ export function lintI18n(rootDir = DEFAULT_ROOT_DIR) {
     ]
     for (const rel of localeRelPaths) {
       const full = path.join(pDir, rel)
-      if (fs.existsSync(full)) forbiddenLocaleFiles.push(full)
+      if (fs.existsSync(full)) collectReferencedLocaleFiles(full, forbiddenLocaleFiles)
     }
 
     const manifest = path.join(pDir, 'dsh.manifest.json')
@@ -409,7 +438,7 @@ export function lintI18n(rootDir = DEFAULT_ROOT_DIR) {
 
   return {
     errors,
-    scannedFiles: forbiddenLocaleFiles.length,
+    scannedFiles: forbiddenLocaleFiles.size,
     scannedManifests: manifestFiles.length,
     checkedParityPairs,
   }

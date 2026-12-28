@@ -9,6 +9,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { resolveModelMenuItemCopy } from './modelPickerCandidates.ts';
+import zhDict from '../../../../i18n/dict.zh.ts';
+import enDict from '../../../../i18n/dict.en.ts';
 
 const here = new URL('.', import.meta.url);
 const cascadeSrc = readFileSync(new URL('./ModelCascadeMenu.tsx', import.meta.url), 'utf8');
@@ -32,11 +34,9 @@ test('#4113 F2 菜单徽标/title 走 i18n（接线到纯函数，无硬编码�
   assert.match(cascadeSrc, /useT\(\)/);
   assert.match(cascadeSrc, /resolveModelMenuItemCopy\(item, t\)/);
   assert.doesNotMatch(cascadeSrc, /'暂不支持'|'未验证'/);
-  const zhDict = readFileSync(new URL('../../../../i18n/dict.zh.ts', import.meta.url), 'utf8');
-  const enDict = readFileSync(new URL('../../../../i18n/dict.en.ts', import.meta.url), 'utf8');
   for (const key of ['unsupportedTitle', 'unverifiedTitle', 'unsupportedBadge', 'unverifiedBadge']) {
-    assert.match(zhDict, new RegExp(`'modelMenu\\.${key}'`), `zh 缺 modelMenu.${key}`);
-    assert.match(enDict, new RegExp(`'modelMenu\\.${key}'`), `en 缺 modelMenu.${key}`);
+    assert.ok(`modelMenu.${key}` in zhDict, `zh 缺 modelMenu.${key}`);
+    assert.ok(`modelMenu.${key}` in enDict, `en 缺 modelMenu.${key}`);
   }
 });
 

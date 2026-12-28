@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
+import zhDict from '../src/canvas/i18n/dict.zh.ts';
+import enDict from '../src/canvas/i18n/dict.en.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = join(here, '..');
@@ -191,15 +193,15 @@ test('components.css recovery tokens avoid raw colors and new i18n strings omit 
   assert.match(block, /--dsw-alias-label-primary-inverted/);
   assert.equal(/#[0-9a-fA-F]{3,8}|rgba?\(/.test(block), false, 'recovery CSS must not contain raw colors');
 
-  const zh = readFileSync(join(pkgRoot, 'src/canvas/i18n/dict.zh.ts'), 'utf8');
-  const en = readFileSync(join(pkgRoot, 'src/canvas/i18n/dict.en.ts'), 'utf8');
+  const zhMap = new Map(Object.entries(zhDict));
+  const enMap = new Map(Object.entries(enDict));
   for (const key of ['node.offlineExtractHint', 'node.offlineDerivedHint', 'node.reextract', 'node.recapture', 'paste.mediaTooLarge', 'drop.mediaTooLarge']) {
-    const zhLine = zh.split('\n').find((line) => line.includes(`'${key}'`)) ?? '';
-    const enLine = en.split('\n').find((line) => line.includes(`'${key}'`)) ?? '';
-    assert.ok(zhLine && enLine, `missing i18n key ${key}`);
-    assert.equal(zhLine.includes('·'), false, `zh ${key} must not contain middot`);
-    assert.equal(enLine.includes('·'), false, `en ${key} must not contain middot`);
+    const zhVal = zhMap.get(key);
+    const enVal = enMap.get(key);
+    assert.ok(zhVal && enVal, `missing i18n key ${key}`);
+    assert.equal(zhVal.includes('·'), false, `zh ${key} must not contain middot`);
+    assert.equal(enVal.includes('·'), false, `en ${key} must not contain middot`);
   }
-  assert.match(zh, /paste\.mediaTooLarge.*500 MB/);
-  assert.match(zh, /drop\.mediaTooLarge.*500 MB/);
+  assert.match(zhDict['paste.mediaTooLarge'], /500 MB/);
+  assert.match(zhDict['drop.mediaTooLarge'], /500 MB/);
 });

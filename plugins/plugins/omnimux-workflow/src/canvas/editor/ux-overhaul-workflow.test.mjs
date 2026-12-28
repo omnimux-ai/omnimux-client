@@ -142,8 +142,6 @@ describe('UX overhaul regression: omnimux-workflow', () => {
   it('MaterialNode omits the output picker, modelVisuals drops Yearly promo, dicts drop stub copy, and middots are eliminated', () => {
     const matNode = read('src/canvas/editor/components/MaterialNode/index.tsx');
     const visuals = read('src/canvas/editor/components/MaterialNode/ConfigPanel/modelVisuals.tsx');
-    const zh = read('src/canvas/i18n/dict.zh.ts');
-    const en = read('src/canvas/i18n/dict.en.ts');
     const css = read('src/canvas/theme/components.css');
     const slotWells = read('src/canvas/editor/components/MaterialNode/ConfigPanel/SlotWells/SlotWells.tsx');
     const pickerPolicy = read('src/canvas/editor/utils/resourcePickerPolicy.ts');
@@ -154,8 +152,8 @@ describe('UX overhaul regression: omnimux-workflow', () => {
 
     assert.doesNotMatch(matNode, /<select\b|<CustomSelect\b|wf-material-node__capability/);
     assert.doesNotMatch(visuals, /Yearly -20%| · /);
-    assert.doesNotMatch(zh, /能力目录为空（stub）/);
-    assert.doesNotMatch(en, /\(stub\)/);
+    assert.equal(Object.values(zh).some((v) => /能力目录为空（stub）/.test(v)), false);
+    assert.equal(Object.values(en).some((v) => /\(stub\)/.test(v)), false);
     assert.doesNotMatch(css, /content:\s*'·'/);
     assert.doesNotMatch(slotWells, /\$\{label\}\s*·\s*\$\{model\.upstream\.label\}/);
     assert.doesNotMatch(pickerPolicy, /parts\.join\(' · '\)/);

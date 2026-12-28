@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { WORKFLOW_CSS } from './styles.js'
+import islandZhDict from '../canvas/i18n/dict.zh.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const bridgeSrc = readFileSync(join(here, 'CanvasBridge.jsx'), 'utf8')
@@ -20,7 +21,6 @@ const canvasTabSrc = readFileSync(join(here, 'projects/CanvasTab.jsx'), 'utf8')
 const islandAppSrc = readFileSync(join(here, '../canvas/App.tsx'), 'utf8')
 const islandThemeCss = readFileSync(join(here, '../canvas/theme/workbench-theme.css'), 'utf8')
 const hostLocalesSrc = readFileSync(join(here, 'locales.js'), 'utf8')
-const islandZhSrc = readFileSync(join(here, '../canvas/i18n/dict.zh.ts'), 'utf8')
 
 /** 取出一条顶层 CSS 规则的完整文本（含选择器）。避免计算属性访问。 */
 function extractRule(css, selector) {
@@ -144,7 +144,7 @@ describe('岛内 boot loading：与宿主同构的单一细弧 + 一行说明', 
   })
 
   it('文案：岛内中文说明与宿主一致', () => {
-    assert.match(islandZhSrc, /'app\.loading': '正在打开创作页'/)
-    assert.doesNotMatch(islandZhSrc, /正在加载工作区/)
+    assert.equal(islandZhDict['app.loading'], '正在打开创作页')
+    assert.equal(Object.values(islandZhDict).some((v) => v.includes('正在加载工作区')), false)
   })
 })

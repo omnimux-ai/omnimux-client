@@ -10,6 +10,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runInThisContext } from 'node:vm'
 import * as esbuild from 'esbuild'
+import { zh, en } from './locales.js'
 import { JSDOM } from 'jsdom'
 import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { parseInput } from '../host/state.js'
@@ -942,7 +943,6 @@ test('Wave 2: styles.css and locales.js invariants (no bare colors, no transitio
   assert.match(tail, /\.omx-engine-confirm-card/)
   assert.match(tail, /\.omx-room-delegations-card/)
 
-  const localesSrc = readFileSync(join(here, 'locales.js'), 'utf8')
   const requiredKeys = [
     'permDescDefault', 'permDescReadOnly', 'permDescAsk', 'permDescWorkspace',
     'permDescReview', 'permDescFullAccess', 'permDangerSection',
@@ -952,8 +952,8 @@ test('Wave 2: styles.css and locales.js invariants (no bare colors, no transitio
     'localProfileOpenForm', 'localCustomOpenForm',
   ]
   for (const key of requiredKeys) {
-    const matches = localesSrc.match(new RegExp(`^\\s*${key}:`, 'gm')) ?? []
-    assert.equal(matches.length, 2, `locale key ${key} must exist in both zh and en`)
+    assert.ok(key in zh, `locale key ${key} must exist in zh`)
+    assert.ok(key in en, `locale key ${key} must exist in en`)
   }
-  assert.equal(localesSrc.includes('\u00b7'), false)
+  assert.equal([...Object.values(zh), ...Object.values(en)].some((v) => String(v).includes('\u00b7')), false)
 })

@@ -1,0 +1,80 @@
+import { NOT_HANDLED, decodePathParam } from './params.js'
+
+export async function handleRosterGet({ cleanSubpath, query, snapshot, services }) {
+  const { runtimeConfig } = services
+  if (cleanSubpath === 'state') return snapshot()
+  if (cleanSubpath === 'models') {
+    return {
+      models: await runtimeConfig.listSelectableModels({
+        fresh: query.fresh === '1' || query.fresh === 'true',
+        includeUnavailable: query.includeUnavailable === '1' || query.includeUnavailable === 'true',
+      }),
+    }
+  }
+  if (cleanSubpath === 'presets') {
+    return {
+      agentPresets: await runtimeConfig.listAgentPresets({
+        fit: query.fit === '1' || query.fit === 'true',
+      }),
+    }
+  }
+  if (cleanSubpath === 'permissions') {
+    return runtimeConfig.listPermissionPresets()
+  }
+  if (cleanSubpath === 'catalogs') {
+    const [models, agentPresets] = await Promise.all([
+      runtimeConfig.listSelectableModels({ fresh: query.fresh === '1' || query.fresh === 'true' }),
+      runtimeConfig.listAgentPresets({ fit: query.fit === '1' || query.fit === 'true' }),
+    ])
+    return {
+      models,
+      agentPresets,
+      permissions: runtimeConfig.listPermissionPresets(),
+    }
+  }
+  return NOT_HANDLED
+}
+
+export async function handleRosterWrite({ method, cleanSubpath, body, requestId, signal, run }) {
+  if (method === 'POST' && cleanSubpath === 'actions') {
+    return run(body, signal)
+  }
+  if (method === 'POST' && cleanSubpath === 'bots') {
+    return run({ ...(body ?? {}), action: 'createBot', requestId }, signal)
+  }
+  const botMatch = /^bots\/([^/]+)$/.exec(cleanSubpath)
+  if (botMatch && method === 'PATCH') {
+    return run({ ...(body ?? {}), action: 'updateBot', botId: decodePathParam(botMatch[1]), requestId }, signal)
+  }
+  if (botMatch && method === 'DELETE') {
+    return run({ action: 'deleteBot', botId: decodePathParam(botMatch[1]), requestId }, signal)
+  }
+  const mainMatch = /^bots\/([^/]+)\/main$/.exec(cleanSubpath)
+  if (mainMatch && method === 'POST') {
+    return run({ ...(body ?? {}), action: 'setMain', botId: decodePathParam(mainMatch[1]), requestId }, signal)
+  }
+  const stopMatch = /^bots\/([^/]+)\/stop$/.exec(cleanSubpath)
+  if (stopMatch && method === 'POST') {
+    return run({
+      action: 'stopBot',
+      botId: decodePathParam(stopMatch[1]),
+      ...(body?.taskId !== undefined ? { taskId: body.taskId } : {}),
+      ...(body?.reason !== undefined ? { reason: body.reason } : {}),
+      requestId,
+    }, signal)
+  }
+  if (method === 'POST' && cleanSubpath === 'sections') {
+    return run({ ...(body ?? {}), action: 'saveSection', requestId }, signal)
+  }
+  if (method === 'POST' && cleanSubpath === 'sections/reorder') {
+    return run({ ...(body ?? {}), action: 'reorderSections', requestId }, signal)
+  }
+  const secMatch = /^sections\/([^/]+)$/.exec(cleanSubpath)
+  if (secMatch && method === 'PATCH') {
+    return run({ ...(body ?? {}), action: 'saveSection', id: decodePathParam(secMatch[1]), requestId }, signal)
+  }
+  if (secMatch && method === 'DELETE') {
+    return run({ action: 'deleteSection', id: decodePathParam(secMatch[1]), requestId }, signal)
+  }
+  return NOT_HANDLED
+}

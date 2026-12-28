@@ -11,6 +11,8 @@ import {
   getVideoToolDef,
   isKnownVideoToolId,
 } from './registry.ts';
+import zhDict from '../../canvas/i18n/dict.zh.ts';
+import enDict from '../../canvas/i18n/dict.en.ts';
 import {
   VIDEO_TOOLBAR_PREFS_STORAGE_KEY,
   addPinnedTool,
@@ -178,8 +180,6 @@ test('FloatingTopPill cascading submenu, videoTools.css tokens, and i18n parity 
   const pillSrc = readFileSync(join(pluginRoot, 'src/canvas/editor/components/FloatingTopPill.tsx'), 'utf8');
   const cssSrc = readFileSync(join(pluginRoot, 'src/canvas/theme/videoTools.css'), 'utf8');
   const injectSrc = readFileSync(join(pluginRoot, 'src/canvas/injectStyles.ts'), 'utf8');
-  const zhSrc = readFileSync(join(pluginRoot, 'src/canvas/i18n/dict.zh.ts'), 'utf8');
-  const enSrc = readFileSync(join(pluginRoot, 'src/canvas/i18n/dict.en.ts'), 'utf8');
 
   assert.match(pillSrc, /subItems\?: FloatingPillMenuItem\[\]/);
   assert.match(pillSrc, /dividerBefore\?: boolean/);
@@ -211,12 +211,12 @@ test('FloatingTopPill cascading submenu, videoTools.css tokens, and i18n parity 
     'videoTools.customize.reset',
     'videoTools.customize.save',
   ];
+  const zhMap = new Map(Object.entries(zhDict));
+  const enMap = new Map(Object.entries(enDict));
   for (const key of keys) {
-    const zhMatch = zhSrc.match(new RegExp(`'${key.replace(/\./g, '\\.')}':\\s*'([^']*)'`));
-    const enMatch = enSrc.match(new RegExp(`'${key.replace(/\./g, '\\.')}':\\s*'([^']*)'`));
-    assert.ok(zhMatch, `missing zh key ${key}`);
-    assert.ok(enMatch, `missing en key ${key}`);
-    assert.equal(zhMatch[1].includes('·'), false, `zh key ${key} contains middot`);
-    assert.equal(enMatch[1].includes('·'), false, `en key ${key} contains middot`);
+    assert.ok(zhMap.has(key), `missing zh key ${key}`);
+    assert.ok(enMap.has(key), `missing en key ${key}`);
+    assert.equal(zhMap.get(key).includes('·'), false, `zh key ${key} contains middot`);
+    assert.equal(enMap.get(key).includes('·'), false, `en key ${key} contains middot`);
   }
 });

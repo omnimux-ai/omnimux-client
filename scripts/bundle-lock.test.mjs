@@ -128,6 +128,36 @@ test('verifyPackagedPlugins validates payload live without root bundle.lock.json
   assert.match(linked.problems.join('\n'), /symbolic link/)
 })
 
+test('verifyPackagedPlugins enforces negated nested extension globs and trailing /** exclusions', (t) => {
+  const fixture = makeFixture(t)
+  const { payloadRoot, packagedPlugin } = copyValidPayload(fixture)
+  writeFileSync(
+    join(fixture.pluginDir, 'package.json'),
+    JSON.stringify({
+      name: 'omnimux-sample',
+      version: '1.2.3',
+      main: 'lib/index.js',
+      files: ['lib', 'src', 'package.json', '!src/**/*.test.js', '!src/host/fixtures/**'],
+    }),
+  )
+  mkdirSync(join(packagedPlugin, 'src', 'nested'), { recursive: true })
+  writeFileSync(join(packagedPlugin, 'src', 'nested', 'runtime.js'), 'export const ok = true\n')
+  const pass = verifyPackagedPlugins({ repoRoot: fixture.root, payloadRoot, specs: fixture.specs })
+  assert.equal(pass.ok, true)
+
+  writeFileSync(join(packagedPlugin, 'src', 'nested', 'leaked.test.js'), 'test\n')
+  const extLeak = verifyPackagedPlugins({ repoRoot: fixture.root, payloadRoot, specs: fixture.specs })
+  assert.equal(extLeak.ok, false)
+  assert.match(extLeak.problems.join('\n'), /excluded pattern src\/\*\*\/\*\.test\.js matched src\/nested\/leaked\.test\.js/)
+
+  rmSync(join(packagedPlugin, 'src', 'nested', 'leaked.test.js'))
+  mkdirSync(join(packagedPlugin, 'src', 'host', 'fixtures'), { recursive: true })
+  writeFileSync(join(packagedPlugin, 'src', 'host', 'fixtures', 'a.json'), '{}\n')
+  const dirLeak = verifyPackagedPlugins({ repoRoot: fixture.root, payloadRoot, specs: fixture.specs })
+  assert.equal(dirLeak.ok, false)
+  assert.match(dirLeak.problems.join('\n'), /excluded path src\/host\/fixtures\/\*\* was packaged/)
+})
+
 test('buildBundleManifest includes live tracked hashes when explicitly requested', () => {
   const manifest = buildBundleManifest(REPO_ROOT)
   assert.equal(manifest.schemaVersion, 1)

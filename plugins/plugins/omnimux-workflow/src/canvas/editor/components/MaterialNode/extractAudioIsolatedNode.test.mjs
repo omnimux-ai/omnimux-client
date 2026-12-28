@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { getVideoToolDef } from '../../../../shared/videoTools/registry.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const nodeSrc = readFileSync(join(here, 'index.tsx'), 'utf8');
@@ -43,14 +44,11 @@ test('MaterialNode 提取音频先建节点契约：调用 planAudioExtractProvi
 });
 
 test('MaterialNode 工具栏提取音频按钮纯触发契约：不禁用、不切换进行中提示', () => {
-  const registrySrc = readFileSync(join(here, '../../../../shared/videoTools/registry.ts'), 'utf8');
   const hookSrc = readFileSync(join(here, '../../hooks/useVideoNodeTools.tsx'), 'utf8');
-  const extractAudioEntry = registrySrc.slice(
-    registrySrc.indexOf("id: 'extract-audio'"),
-    registrySrc.indexOf('},', registrySrc.indexOf("id: 'extract-audio'")) + 2,
-  );
-  assert.match(extractAudioEntry, /labelKey:\s*'pill\.extractAudio'/);
-  assert.match(extractAudioEntry, /iconKey:\s*'Music'/);
+  const extractAudioEntry = getVideoToolDef('extract-audio');
+  assert.ok(extractAudioEntry);
+  assert.equal(extractAudioEntry.labelKey, 'pill.extractAudio');
+  assert.equal(extractAudioEntry.iconKey, 'Music');
   assert.match(nodeSrc, /useVideoNodeTools\(/);
   assert.match(hookSrc, /section:\s*'primary'/);
   assert.match(hookSrc, /label:\s*t\(def\.labelKey\)/);
