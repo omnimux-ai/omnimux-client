@@ -335,8 +335,8 @@ jobs:
           node --test scripts/release-smoke.test.mjs
           node scripts/release-smoke.mjs --all
 
-      # [client-port] Omitted: "Agent tool context budget ratchet" targets a legacy package
-      # not present in this repository.
+      - name: Agent tool context budget ratchet
+        run: node scripts/test-agent-tools.mjs --budget
 
       # verify-plugin-load 在真实 Cordis 内加载每个插件（声明的 inject 由兄弟桩纤维提供），
       # 替代原静态 verify-dsh-contracts。插件单测见 plugin-tests 矩阵。

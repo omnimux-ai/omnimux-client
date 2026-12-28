@@ -1,6 +1,6 @@
 {
   "omnimux-analytics": {
     "stage": "alpha",
-    "toolPrefixes": ["omnimux_analytics_"]
+    "toolPrefixes": ["omnimux_analytics_", "analytics_"]
   }
 }

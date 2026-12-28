@@ -125,10 +125,10 @@ export const OMNIMUX_PLUGINS_CATALOG = Object.freeze([
         categoryId: 'social-marketing',
         iconKey: 'analytics',
         tier: 'beta',
-        titleZh: '表现分析',
+        titleZh: '数据分析',
         titleEn: 'Analytics',
-        descZh: '社媒全域大盘、互动指标监控与投放效果分析看板。',
-        descEn: 'Social analytics dashboard: performance metrics and traffic insights.',
+        descZh: '无界面使用统计与遥测插件；社媒效果分析已合并入社媒运营。',
+        descEn: 'Headless usage telemetry plugin. Social analytics now live in Social Ops.',
         isProtected: false,
     }),
     Object.freeze({
