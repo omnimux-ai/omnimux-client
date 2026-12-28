@@ -28,26 +28,6 @@ export interface PanelCopy {
     labels: Record<string, string>
     overflow: (shown: string[], total: number) => string
   }
-  tabHandoff: {
-    eyebrow: string
-    assistant: string
-    you: string
-    unknownTab: string
-    closedTab: string
-    questionTitle: string
-    questionBody: (controlled: string, active: string) => string
-    keep: string
-    keepAlways: string
-    follow: string
-    backgroundTitle: (controlled: string) => string
-    backgroundBody: (active: string) => string
-    pinnedBody: (active: string) => string
-    askAgain: string
-    followCurrent: string
-    lostTitle: string
-    lostBody: string
-    useCurrent: string
-  }
   question: {
     eyebrow: string
     title: string
@@ -66,8 +46,6 @@ export interface PanelCopy {
     bridgeAddress: string
     bridgeHelp: string
     bridgePlaceholder: string
-    tokenHelp: string
-    tokenPlaceholder: string
     pageSharing: string
     pageSharingHelp: string
     sharingAuto: string
@@ -91,16 +69,12 @@ export interface PanelCopy {
     autoResumeSession: string
     autoResumeSessionHelp: string
     pageFeaturesSection: string
-    fabSection: string
     fabToggle: string
     fabToggleHelp: string
-    mediaHoverSection: string
     mediaHoverToggle: string
     mediaHoverToggleHelp: string
-    velocitySection: string
     velocityToggle: string
     velocityToggleHelp: string
-    posterSection: string
     posterToggle: string
     posterToggleHelp: string
     copilotKeywords: string
@@ -117,7 +91,6 @@ export interface PanelCopy {
     removeOrigin: (origin: string) => string
     save: string
     cancel: string
-    snapshotHint: (maxChars: number) => string
     relaySection: string
     relayHelp: string
     relayName: string
@@ -155,41 +128,6 @@ export interface PanelCopy {
     saveOk: string
     saveFailed: (reason: string) => string
   }
-  update: {
-    eyebrow: string
-    title: string
-    idleTitle: string
-    idleBody: string
-    checking: string
-    checkingBody: string
-    currentTitle: string
-    currentBody: (latestVersion: string) => string
-    availableTitle: (latestVersion: string) => string
-    availableLoadingBody: string
-    availableManagedBody: string
-    availableCheckoutBody: string
-    availableUnknownBody: string
-    reloadReminder: string
-    loadingInstall: string
-    managedInstall: string
-    checkoutInstall: string
-    unknownInstall: string
-    errorTitle: string
-    errorBody: string
-    check: string
-    copyManagedCommand: string
-    copyCheckoutCommand: string
-    copied: string
-    copyError: string
-  }
-  textSize: {
-    open: string
-    title: string
-    smaller: string
-    larger: string
-    reset: string
-    value: (percent: string) => string
-  }
   app: {
     openSettings: string
     settings: string
@@ -198,17 +136,10 @@ export interface PanelCopy {
     newSession: string
     sessionPickerLoading: string
     sessionPickerEmpty: string
-    emptyTitle: string
-    emptyDescription: string
-    overviewPage: string
-    overviewPrompt: string
     assistant: string
     assistantWorking: string
     organizingResults: string
     thinking: string
-    connectedPlaceholder: string
-    disconnectedPlaceholder: string
-    composerHelp: string
     sendMessage: string
     stopTurn: string
     continueGeneration: string
@@ -269,9 +200,6 @@ export interface PanelCopy {
     railNavigation: string
     railTaskN: (index: number) => string
     railJumpTo: (index: number) => string
-    taskDoneTitle: string
-    taskFailedTitle: string
-    taskDoneMessage: (preview: string) => string
     permissionControl: string
     permissionMenu: string
     permissionReadOnly: string
@@ -380,26 +308,6 @@ const EN: PanelCopy = {
     },
     overflow: (shown, total) => `${shown.join(' → ')} → ${total - shown.length} more`,
   },
-  tabHandoff: {
-    eyebrow: 'Page handoff',
-    assistant: 'Assistant',
-    you: 'You',
-    unknownTab: 'Untitled tab',
-    closedTab: 'Closed tab',
-    questionTitle: 'Follow your current page?',
-    questionBody: (controlled, active) => `It is still bound to “${controlled}”, while you moved to “${active}”. Browser actions are paused until you choose.`,
-    keep: 'Stay on original',
-    keepAlways: 'Stay & stop asking',
-    follow: 'Follow current page',
-    backgroundTitle: () => 'Assistant stays on the original page',
-    backgroundBody: (active) => `You are viewing “${active}”. Future browser actions still run on the original page.`,
-    pinnedBody: (active) => `You are viewing “${active}”. Future browser actions still run on the original page, and switching tabs will not ask again.`,
-    askAgain: 'Ask on tab switch',
-    followCurrent: 'Follow current page',
-    lostTitle: 'The controlled tab was closed',
-    lostBody: 'Browser actions are paused to avoid operating the wrong page.',
-    useCurrent: 'Use current page',
-  },
   question: {
     eyebrow: 'Waiting for your answer',
     title: 'The assistant needs your input',
@@ -418,8 +326,6 @@ const EN: PanelCopy = {
     bridgeAddress: 'Service address',
     bridgeHelp: 'Leave blank to detect a local service automatically',
     bridgePlaceholder: 'Auto-detect local service',
-    tokenHelp: 'Pairing token required by every instance, local included',
-    tokenPlaceholder: 'Paste the pairing token',
     pageSharing: 'Page content sharing',
     pageSharingHelp: 'Web page reading permission policy',
     sharingAuto: 'Share automatically (default)',
@@ -443,16 +349,12 @@ const EN: PanelCopy = {
     autoResumeSession: "Resume this page's conversation",
     autoResumeSessionHelp: 'Auto-resume session for matching page URL',
     pageFeaturesSection: 'Page features',
-    fabSection: 'Floating ball',
     fabToggle: 'Floating ball',
     fabToggleHelp: 'Show the OmniMux companion ball in the bottom-right corner of every page',
-    mediaHoverSection: 'Image toolbar',
     mediaHoverToggle: 'Image hover bar',
     mediaHoverToggleHelp: 'Enable the OmniMux capsule toolbar that appears when the pointer hovers over a page image or video',
-    velocitySection: 'X velocity badge',
     velocityToggle: 'X velocity badge',
     velocityToggleHelp: 'Show velocity metrics and comment-window hints on X tweets',
-    posterSection: 'X poster',
     posterToggle: 'Create poster button',
     posterToggleHelp: 'Adds "Create poster" under X posts. It generates a light or dark poster and a personal opinion; long posts are split into multiple pages, then opens the composer with the images attached and the text filled in.',
     copilotKeywords: 'Niche keywords',
@@ -469,7 +371,6 @@ const EN: PanelCopy = {
     removeOrigin: (origin) => `Remove ${origin}`,
     save: 'Save & Connect',
     cancel: 'Cancel',
-    snapshotHint: (maxChars) => `Page snapshots are limited to ${maxChars} characters; longer content is truncated.`,
     relaySection: 'Models & API relay',
     relayHelp: 'Custom model API relay routes',
     relayName: 'Profile name',
@@ -507,41 +408,6 @@ const EN: PanelCopy = {
     saveOk: 'Settings saved; reconnected with the new configuration.',
     saveFailed: (reason) => `Save failed: ${reason}`,
   },
-  update: {
-    eyebrow: 'Release channel',
-    title: 'Updates',
-    idleTitle: 'Ready to check',
-    idleBody: 'Compare this build with the latest release.',
-    checking: 'Checking…',
-    checkingBody: 'Reading the latest extension manifest.',
-    currentTitle: 'No update found',
-    currentBody: (latestVersion) => `Repository version: v${latestVersion}.`,
-    availableTitle: (latestVersion) => `Version ${latestVersion} is available`,
-    availableLoadingBody: 'Confirming how this extension was installed before offering an update command.',
-    availableManagedBody: 'Copy the managed update command and run it in Terminal.',
-    availableCheckoutBody: 'Update the local development source and rerun its installer.',
-    availableUnknownBody: 'This copy predates install-source metadata. Use the same update flow you originally installed with; no command will be copied.',
-    reloadReminder: 'After updating, open chrome://extensions, find “OmniMux Browser Assistant,” click Reload, then restart OmniMux.',
-    loadingInstall: 'Identifying install…',
-    managedInstall: 'Managed install',
-    checkoutInstall: 'Local dev',
-    unknownInstall: 'Install source unknown',
-    errorTitle: 'Could not check for updates',
-    errorBody: 'Check your network connection and try again.',
-    check: 'Check for updates',
-    copyManagedCommand: 'Copy update command',
-    copyCheckoutCommand: 'Copy install command',
-    copied: 'Command copied',
-    copyError: 'Could not copy the command. Run the installer from the original installation source instead.',
-  },
-  textSize: {
-    open: 'Text size',
-    title: 'Text size',
-    smaller: 'Smaller text',
-    larger: 'Larger text',
-    reset: 'Reset',
-    value: (percent) => `Text size ${percent}`,
-  },
   app: {
     openSettings: 'Open settings',
     settings: 'Settings',
@@ -550,17 +416,10 @@ const EN: PanelCopy = {
     newSession: 'New chat',
     sessionPickerLoading: 'Loading…',
     sessionPickerEmpty: 'No past sessions yet',
-    emptyTitle: 'Hand me the current page',
-    emptyDescription: 'I can read the page, find information, and click, fill, or navigate for you.',
-    overviewPage: 'Give me an overview',
-    overviewPrompt: 'First give me an overview of the current page, tell me the most important information, and wait for my next instruction.',
     assistant: 'Assistant',
     assistantWorking: 'Assistant is working',
     organizingResults: 'Organizing results',
     thinking: 'Thinking',
-    connectedPlaceholder: 'Tell me what you want to do on this page…',
-    disconnectedPlaceholder: 'Connect to OmniMux to get started',
-    composerHelp: 'Enter to send, Shift + Enter for a new line',
     sendMessage: 'Send message',
     stopTurn: 'Stop generating',
     continueGeneration: 'Continue generating',
@@ -619,9 +478,6 @@ const EN: PanelCopy = {
     railNavigation: 'Turn navigation',
     railTaskN: (index) => `Task ${index}`,
     railJumpTo: (index) => `Jump to task ${index}`,
-    taskDoneTitle: 'Task completed',
-    taskFailedTitle: 'Task failed',
-    taskDoneMessage: (preview) => preview,
     permissionControl: 'Permission',
     permissionMenu: 'Permission presets',
     permissionReadOnly: 'Read only',
@@ -745,26 +601,6 @@ const ZH: PanelCopy = {
     },
     overflow: (shown, total) => `${shown.join(' → ')} 等 ${total} 个工具`,
   },
-  tabHandoff: {
-    eyebrow: '页面交接',
-    assistant: '助手',
-    you: '你',
-    unknownTab: '未命名标签页',
-    closedTab: '已关闭的标签页',
-    questionTitle: '助手要跟随当前页面吗？',
-    questionBody: (controlled, active) => `助手仍绑定“${controlled}”，你刚切到“${active}”。选择前，浏览器操作会暂停。`,
-    keep: '留在原页面',
-    keepAlways: '留在原页面并不再询问',
-    follow: '跟随当前页面',
-    backgroundTitle: () => '助手仍在原页面',
-    backgroundBody: (active) => `你正在查看“${active}”，后续浏览器操作仍会在原页面执行。`,
-    pinnedBody: (active) => `你正在查看“${active}”，后续浏览器操作仍会在原页面执行；切换标签页时不会再询问。`,
-    askAgain: '切换标签页时重新询问',
-    followCurrent: '改为跟随当前页',
-    lostTitle: '受控标签页已关闭',
-    lostBody: '为避免操作错页，浏览器操作已暂停。',
-    useCurrent: '使用当前页面',
-  },
   question: {
     eyebrow: '等待你的回答',
     title: '助手需要你确认',
@@ -783,8 +619,6 @@ const ZH: PanelCopy = {
     bridgeAddress: '服务地址',
     bridgeHelp: '留空时自动检测本地服务',
     bridgePlaceholder: '留空自动检测本地服务',
-    tokenHelp: '任何实例都需要配对令牌，本机同样需要',
-    tokenPlaceholder: '粘贴配对令牌',
     pageSharing: '页面内容共享',
     pageSharingHelp: '助手读取网页正文策略',
     sharingAuto: '自动共享（默认）',
@@ -808,16 +642,12 @@ const ZH: PanelCopy = {
     autoResumeSession: '续接当前页面会话',
     autoResumeSessionHelp: '重开同网址标签页时自动恢复对应会话',
     pageFeaturesSection: '页面功能',
-    fabSection: '悬浮球',
     fabToggle: '悬浮球',
     fabToggleHelp: '控制网页右下角全局悬浮球是否显示',
-    mediaHoverSection: '图片工具栏',
     mediaHoverToggle: '图片悬浮栏',
     mediaHoverToggleHelp: '鼠标悬停在图片或视频上时显示操作工具栏',
-    velocitySection: 'X 爆速角标',
     velocityToggle: 'X 热度角标',
     velocityToggleHelp: '在 X 推文上展示热度指标与评论机会提示',
-    posterSection: 'X 海报',
     posterToggle: '生成海报入口',
     posterToggleHelp: '在 X 推文下增加「生成海报」：选择黑白主题后生成海报与个人观点；长文自动拆成多页，跳到发帖页自动附图并预填正文，发布仍由你确认。',
     copilotKeywords: '推特赛道关键词',
@@ -834,7 +664,6 @@ const ZH: PanelCopy = {
     removeOrigin: (origin) => `移除 ${origin}`,
     save: '保存并连接',
     cancel: '取消',
-    snapshotHint: (maxChars) => `页面快照上限为 ${maxChars} 字符，超出内容会被截断。可在 OmniMux 插件设置中调整上限。`,
     relaySection: '模型与中转服务',
     relayHelp: '配置自定义模型中转路由，保存即生效',
     relayName: '配置名称',
@@ -872,41 +701,6 @@ const ZH: PanelCopy = {
     saveOk: '设置已保存，已按新的连接配置重新连接。',
     saveFailed: (reason) => `保存失败：${reason}`,
   },
-  update: {
-    eyebrow: '发布通道',
-    title: '软件更新',
-    idleTitle: '可以检查新版本',
-    idleBody: '对比当前版本与官方最新版本。',
-    checking: '正在检查…',
-    checkingBody: '正在获取最新扩展版本信息。',
-    currentTitle: '未发现更新',
-    currentBody: (latestVersion) => `最新版本：v${latestVersion}。`,
-    availableTitle: (latestVersion) => `发现新版本 ${latestVersion}`,
-    availableLoadingBody: '正在确认扩展安装方式，以便提供更新命令。',
-    availableManagedBody: '复制更新命令并在终端运行。',
-    availableCheckoutBody: '请先更新本地开发目录并重新运行安装脚本。',
-    availableUnknownBody: '此副本未记录安装方式，请按原安装途径更新。',
-    reloadReminder: '更新完成后，打开 chrome://extensions，找到“OmniMux 浏览器助手”，点击卡片上的“重新加载”，然后重启 OmniMux。',
-    loadingInstall: '正在识别安装方式…',
-    managedInstall: '托管安装',
-    checkoutInstall: '本地开发安装',
-    unknownInstall: '安装方式未知',
-    errorTitle: '暂时无法检查更新',
-    errorBody: '请检查网络连接，然后重试。',
-    check: '检查更新',
-    copyManagedCommand: '复制更新命令',
-    copyCheckoutCommand: '复制安装命令',
-    copied: '命令已复制',
-    copyError: '无法复制命令，请回到原安装来源重新运行安装脚本。',
-  },
-  textSize: {
-    open: '字号',
-    title: '字号',
-    smaller: '缩小字号',
-    larger: '放大字号',
-    reset: '恢复默认',
-    value: (percent) => `字号 ${percent}`,
-  },
   app: {
     openSettings: '打开设置',
     settings: '设置',
@@ -915,17 +709,10 @@ const ZH: PanelCopy = {
     newSession: '新对话',
     sessionPickerLoading: '加载中…',
     sessionPickerEmpty: '暂无历史会话',
-    emptyTitle: '把当前页面交给我',
-    emptyDescription: '我可以阅读页面、查找信息，也可以替你点击、填写和导航。',
-    overviewPage: '先概览这个页面',
-    overviewPrompt: '请先概览当前页面，告诉我最重要的信息，并等待我的下一步指令。',
     assistant: '助手',
     assistantWorking: '助手正在处理',
     organizingResults: '正在整理结果',
     thinking: '正在思考',
-    connectedPlaceholder: '告诉我想在这个页面做什么…',
-    disconnectedPlaceholder: '连接 OmniMux 后即可开始',
-    composerHelp: 'Enter 发送，Shift + Enter 换行',
     sendMessage: '发送消息',
     stopTurn: '停止生成',
     continueGeneration: '继续生成',
@@ -984,9 +771,6 @@ const ZH: PanelCopy = {
     railNavigation: '轮次导航',
     railTaskN: (index) => `第 ${index} 个任务`,
     railJumpTo: (index) => `跳转到第 ${index} 个任务`,
-    taskDoneTitle: '任务完成',
-    taskFailedTitle: '任务未完成',
-    taskDoneMessage: (preview) => preview,
     permissionControl: '权限模式',
     permissionMenu: '权限预设',
     permissionReadOnly: '仅可查看',
