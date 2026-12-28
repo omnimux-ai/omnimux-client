@@ -57,9 +57,10 @@ describe('products tools', () => {
     assert.equal(promptSections.length, 1)
     assert.equal(promptSections[0].name, 'products:ops')
     assert.equal(promptSections[0].order, 70)
-    assert.match(promptSections[0].text, /\bproducts_delete\b/)
-    assert.match(promptSections[0].text, /confirm=true/)
-    assert.doesNotMatch(promptSections[0].text, /no products_delete tool/i)
+    const promptText = typeof promptSections[0].text === 'function' ? promptSections[0].text() : promptSections[0].text
+    assert.match(promptText, /\bproducts_delete\b/)
+    assert.match(promptText, /confirm=true/)
+    assert.doesNotMatch(promptText, /no products_delete tool/i)
   })
 
   it('create requires content; list/search/get/update/read_media share the store', async () => {

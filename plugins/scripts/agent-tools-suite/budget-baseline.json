@@ -2,9 +2,9 @@
   "version": 1,
   "unit": "chars",
   "updated": "2026-12-28",
-  "reason": "Restore CI agent tool context budget ratchet and converge social_auto schemas (#973)",
+  "reason": "Domain-gate vertical prompts and disambiguate duplicate tool descriptions (#1360)",
   "pluginToolChars": {
-    "omnimux": 37716,
+    "omnimux": 38008,
     "omnimux-analytics": 995,
     "omnimux-assets": 6811,
     "omnimux-clip": 18742,
@@ -12,7 +12,7 @@
     "omnimux-inspiration": 8007,
     "omnimux-market": 7931,
     "omnimux-products": 5669,
-    "omnimux-social": 26227,
+    "omnimux-social": 26279,
     "omnimux-tiktok-selection": 17752,
     "omnimux-video": 8025,
     "omnimux-viewer": 658,
@@ -235,9 +235,6 @@
     "workflow_run",
     "workflow_snapshot"
   ],
-  "duplicates": [
-    "omnimux_image_submit~omnimux_video_submit",
-    "omnimux_tiktok_search~omnimux_youtube_search"
-  ],
+  "duplicates": [],
   "volatile": []
 }

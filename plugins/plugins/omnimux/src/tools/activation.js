@@ -122,6 +122,8 @@ export function mountToolActivationCoordinator(ctx, deps = {}) {
 
   /** @type {Map<object, { activated: Set<string>, appliedKey: string, releaseRestriction: (() => void) | null, releaseAgentEffect: (() => void) | null }>} */
   const agentStates = new Map()
+  /** @type {WeakMap<object, object>} */
+  const agentCtxToAgent = new WeakMap()
   const disposers = []
   let reconciling = false
   let disposed = false
@@ -164,6 +166,9 @@ export function mountToolActivationCoordinator(ctx, deps = {}) {
   }
 
   function ensureState(agent) {
+    if (agent?.ctx && typeof agent.ctx === 'object') {
+      agentCtxToAgent.set(agent.ctx, agent)
+    }
     let state = agentStates.get(agent)
     if (!state) {
       state = {
@@ -369,6 +374,39 @@ export function mountToolActivationCoordinator(ctx, deps = {}) {
     }
 
     reconcileAgent(agent)
+  }
+
+  function resolveAgentRef(scope) {
+    if (!scope || typeof scope !== 'object') return undefined
+    if (agentStates.has(scope)) return scope
+    const fromCtx = agentCtxToAgent.get(scope)
+    if (fromCtx) return fromCtx
+    return scope
+  }
+
+  function isDomainActive(scope, domain) {
+    if (typeof domain !== 'string' || !domain) return true
+    if (!LAZY_DOMAIN_SET.has(domain)) return true
+    const agent = resolveAgentRef(scope)
+    if (!agent || !isManagedOmniAgent(agent)) return true
+    const state = agentStates.get(agent)
+    if (!state) return false
+    return state.activated.has(domain)
+  }
+
+  function getActivatedDomains(scope) {
+    const agent = resolveAgentRef(scope)
+    const state = agent ? agentStates.get(agent) : undefined
+    return state ? [...state.activated].sort() : []
+  }
+
+  if (typeof ctx.provide === 'function') {
+    const offService = ctx.provide('omnimuxToolDomains', {
+      isDomainActive,
+      isManagedOmniAgent: (scope) => isManagedOmniAgent(resolveAgentRef(scope)),
+      getActivatedDomains,
+    })
+    if (typeof offService === 'function') disposers.push(offService)
   }
 
   const tools = readService(ctx, 'tools')

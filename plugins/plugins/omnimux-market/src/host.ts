@@ -33,7 +33,10 @@ import { QueryService, createWorkshopSources } from './workshop-sources.js'
 import type { WorkshopSources, WorkshopDetailRequest } from './workshop-sources.js'
 import { RequestGuard, canonicalWorkshopOrigin, WORKSHOP_READ_METHODS } from './workshop-request-guard.js'
 import type { WorkshopConnection, WorkshopReadAuthorization, WorkshopReadMethod } from './workshop-request-guard.js'
-import { hostRequestRejection as hostKitRequestRejection } from './host-kit.js'
+import {
+  createDomainGatedPromptText,
+  hostRequestRejection as hostKitRequestRejection,
+} from './host-kit.js'
 import { WorkshopReadError } from './workshop-store.js'
 import type { CapabilityResult, WorkshopReadScope, WorkshopState, WorkshopInventoryResult, WorkshopQueryRequest } from './types.js'
 import { cloneJson, renderInstall, renderList, renderSearch } from './host-render.js'
@@ -304,13 +307,13 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(['systemPrompt'], (c) => {
     const prompt = (c as unknown as {
       systemPrompt: {
-        section: (section: { name: string; order: number; text: string | ((assemble?: unknown) => string) }) => void
+        section: (section: { name: string; order: number; text: string | ((assemble?: { agent?: unknown; scope?: unknown }) => string) }) => void
       }
     }).systemPrompt
     prompt.section({
       name: 'tool:plaza-experts',
       order: 209,
-      text: PLAZA_PROMPT_LINES.join(' '),
+      text: createDomainGatedPromptText(ctx as { get?: (name: string) => unknown }, 'market', PLAZA_PROMPT_LINES.join(' ')),
     })
     prompt.section({
       name: 'plaza:attached-expert',
@@ -332,17 +335,17 @@ export function apply(ctx: Context, config: Config): void {
     prompt.section({
       name: 'tool:skillhub',
       order: 210,
-      text: SKILLHUB_PROMPT_LINES.join(' '),
+      text: createDomainGatedPromptText(ctx as { get?: (name: string) => unknown }, 'market', SKILLHUB_PROMPT_LINES.join(' ')),
     })
     prompt.section({
       name: 'tool:plugins',
       order: 211,
-      text: PLUGIN_PROMPT_LINES.join(' '),
+      text: createDomainGatedPromptText(ctx as { get?: (name: string) => unknown }, 'market', PLUGIN_PROMPT_LINES.join(' ')),
     })
     prompt.section({
       name: 'tool:connectors',
       order: 212,
-      text: CONNECTOR_PROMPT_LINES.join(' '),
+      text: createDomainGatedPromptText(ctx as { get?: (name: string) => unknown }, 'market', CONNECTOR_PROMPT_LINES.join(' ')),
     })
   })
 

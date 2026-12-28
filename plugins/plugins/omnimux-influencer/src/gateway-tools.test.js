@@ -196,8 +196,9 @@ describe('omnimux-influencer thin cloud service, 10 tools, and HTTP routes', () 
           if (typeof section?.order !== 'number' || !Number.isFinite(section.order)) {
             throw new TypeError(`prompt section "${section.name}" order must be a finite number`)
           }
-          if (typeof section?.text !== 'string' || section.text.trim().length === 0) {
-            throw new TypeError(`prompt section "${section.name}" text must be a non-empty string`)
+          const resolvedText = typeof section?.text === 'function' ? section.text() : section?.text
+          if (typeof resolvedText !== 'string' || resolvedText.trim().length === 0) {
+            throw new TypeError(`prompt section "${section.name}" text must be a non-empty string or provider`)
           }
           promptSections.push(section)
           return () => {}
@@ -214,7 +215,8 @@ describe('omnimux-influencer thin cloud service, 10 tools, and HTTP routes', () 
     assert.equal(promptSections.length, 1)
     assert.equal(promptSections[0].name, 'influencer:ops')
     assert.equal(promptSections[0].order, 65)
-    assert.match(promptSections[0].text, /omnimux-influencer/)
+    const promptText = typeof promptSections[0].text === 'function' ? promptSections[0].text() : promptSections[0].text
+    assert.match(promptText, /omnimux-influencer/)
 
     // 1. Exact 10 tools
     assert.deepEqual([...tools.keys()], [...INFLUENCER_TOOL_NAMES])

@@ -191,7 +191,7 @@ async function main() {
     for (const p of budgetSurfaces.plugins.filter((item) => item.loadError)) {
       console.log(`  ${colors.yellow}⚠ ${p.name} 未纳入度量：${p.loadError}${colors.reset}`);
     }
-    console.log(`  合计：工具定义 ${report.totals.toolChars} 字符，提示词段 ${report.totals.promptChars} 字符`);
+    console.log(`  合计：工具定义 ${report.totals.toolChars} 字符，提示词段 ${report.totals.promptChars} 字符（omni-agent 冷启动 ${report.totals.coldStartPromptChars} 字符）`);
     for (const pair of report.duplicates) {
       console.log(`  ${colors.yellow}⚠ 疑似重复工具（建议按用户意图合并）: ${pair.key} (${pair.similarity})${colors.reset}`);
     }

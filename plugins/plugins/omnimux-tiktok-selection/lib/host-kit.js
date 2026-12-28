@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: 73f71a205c88396b0fd15e42a757532f648ee159792db8a9aa711571b37765d1
+// Generated from @omnimux/host-kit; source-sha256: bdb53f19b9675f9dca4cd0a76ec8701e62d020dbbb178088b1dca613a0361198
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -860,6 +860,20 @@ function requireConfirm(confirm, actionLabel, opts = {}) {
     message: custom || `Destructive operation "${label}" requires explicit confirm: true`
   };
 }
+function createDomainGatedPromptText(ctx, domain, text) {
+  const render = typeof text === "function" ? text : () => String(text ?? "");
+  return (assemble) => {
+    const service = typeof ctx?.get === "function" ? ctx.get("omnimuxToolDomains") : void 0;
+    if (!service || typeof service.isDomainActive !== "function") {
+      return render(assemble);
+    }
+    const scope = assemble?.agent ?? assemble?.scope;
+    if (scope === void 0) {
+      return render(assemble);
+    }
+    return service.isDomainActive(scope, domain) ? render(assemble) : "";
+  };
+}
 
 // src/social-cdn.js
 import { isIP as isIP2 } from "node:net";
@@ -1620,6 +1634,7 @@ export {
   atomicWriteJsonSync,
   buildHeadlessChromeArgs,
   candidateChromePaths,
+  createDomainGatedPromptText,
   createLoopbackCdpClient,
   createPinnedLookup,
   expandIpv6Words,

@@ -40,6 +40,7 @@ import {
   type AgentToolSpec,
   sanitizeLosslessJson,
 } from './agentToolShared.ts';
+import { createDomainGatedPromptText } from '../../../lib/host-kit.js';
 import type { WorkflowAgentDeps } from './agentToolShared.ts';
 
 export type {
@@ -115,7 +116,7 @@ export function registerWorkflowAgentSeats(
     const dispose = systemPrompt.section({
       name: 'workflow:ops',
       order: 60,
-      text: WORKFLOW_PROMPT,
+      text: createDomainGatedPromptText(ctx as { get?: (name: string) => unknown }, 'workflow', WORKFLOW_PROMPT),
     });
     if (typeof dispose === 'function') disposers.push(dispose as () => void);
   }

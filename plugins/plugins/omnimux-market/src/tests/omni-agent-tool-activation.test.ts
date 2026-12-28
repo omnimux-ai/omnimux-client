@@ -10,6 +10,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { ToolsService, defineTool } from '@deepseek-ai/dsh-tools'
 import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { createDomainGatedPromptText } from '../host-kit.js'
 import * as expertToolScopePlugin from '../expert-tool-scope-plugin.js'
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url))
@@ -242,6 +243,13 @@ test('real Cordis + dsh-tools + dsh-system-prompt: omni-agent hides lazy domains
     parentKey: expertPresetKey,
   })
 
+  // Register a domain-gated section for 'clip' to verify real DSH SystemPrompt gating end-to-end.
+  const disposeClipPrompt = root.systemPrompt.section({
+    name: 'clip:ops-gated-e2e',
+    order: 55,
+    text: createDomainGatedPromptText(root as { get?: (name: string) => unknown }, 'clip', 'CLIP_OPS_GATED_SENTINEL'),
+  })
+
   // Measure real DSH ToolStep + SystemPrompt assembly on Turn 1 vs unmanaged cordis baseline
   const turn1Step = ToolStep.capture(root.tools, agent1 as never)
   const cordisStep = ToolStep.capture(root.tools, cordisAgent as never)
@@ -262,6 +270,10 @@ test('real Cordis + dsh-tools + dsh-system-prompt: omni-agent hides lazy domains
     agent: expertAgent as never,
     toolStep: expertStep,
   } as never)
+
+  // Before 'clip' is activated, omni-agent omits CLIP_OPS_GATED_SENTINEL while cordis keeps it.
+  assert.equal(omniAssembly.sections.find((s) => s.name === 'clip:ops-gated-e2e')?.text ?? '', '')
+  assert.equal(cordisAssembly.sections.find((s) => s.name === 'clip:ops-gated-e2e')?.text, 'CLIP_OPS_GATED_SENTINEL')
 
   const turn1ToolNames = new Set(omniAssembly.tools.map((t) => t.name))
   const cordisToolNames = new Set(cordisAssembly.tools.map((t) => t.name))
@@ -343,6 +355,13 @@ test('real Cordis + dsh-tools + dsh-system-prompt: omni-agent hides lazy domains
 
   const step2Agent1 = ToolStep.capture(root.tools, agent1 as never)
   assert.ok(step2Agent1.declarations.some((d) => d.name === 'clip_edit'), 'Step 2 ToolStep must expose clip_edit')
+  const omniStep2Assembly = await root.systemPrompt.assemble({
+    scope: agent1,
+    agent: agent1 as never,
+    toolStep: step2Agent1,
+  } as never)
+  assert.equal(omniStep2Assembly.sections.find((s) => s.name === 'clip:ops-gated-e2e')?.text, 'CLIP_OPS_GATED_SENTINEL')
+  disposeClipPrompt()
   const clipExec = await root.tools.execute({
     calls: [{ type: 'tool-call', id: 'call_clip_2' as never, name: 'clip_edit', arguments: '{}' }],
     signal: new AbortController().signal,
