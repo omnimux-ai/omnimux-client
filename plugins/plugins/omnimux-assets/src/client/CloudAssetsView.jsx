@@ -405,11 +405,12 @@ export function CloudAssetsView(props) {
           columns={gridColumns}
           items={items}
           className="omnimux-assets-grid omnimux-assets-cloud-grid"
-          renderItem={(asset) => (
+          renderItem={(asset, rowIndex) => (
             <CloudAssetCard
               key={asset.id}
               asset={asset}
               t={t}
+              priority={rowIndex < 2 ? 'high' : 'auto'}
               playing={audition.playingId === asset.id}
               autoplaySuppressed={audition.suppressedIds.has(asset.id)}
               onTogglePlay={onTogglePlay}

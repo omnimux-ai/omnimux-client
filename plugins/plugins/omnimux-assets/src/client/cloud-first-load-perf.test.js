@@ -750,7 +750,9 @@ test('useCloudManifest 预热在首帧与 effect 之间命中缓存时仍正确�
 test('ensureCloudPreconnect 幂等注入 preconnect 与 dns-prefetch', async () => {
   const observerCtrl = createMockObserverController()
   const { window } = installDom(observerCtrl)
-  const { ensureCloudPreconnect, CLOUD_ASSETS_ORIGIN } = await bundleModule('AssetsStage.jsx')
+  const { ensureCloudPreconnect, CLOUD_ASSETS_ORIGIN, CLOUD_FILES_ORIGIN } = await bundleModule('AssetsStage.jsx')
+  ensureCloudPreconnect(null)
+  ensureCloudPreconnect({})
   ensureCloudPreconnect(window.document)
   ensureCloudPreconnect(window.document)
   assert.equal(
@@ -761,4 +763,76 @@ test('ensureCloudPreconnect 幂等注入 preconnect 与 dns-prefetch', async () 
     window.document.head.querySelectorAll(`link[rel="dns-prefetch"][href="${CLOUD_ASSETS_ORIGIN}"]`).length,
     1,
   )
+  assert.equal(
+    window.document.head.querySelectorAll(`link[rel="preconnect"][href="${CLOUD_FILES_ORIGIN}"]`).length,
+    1,
+  )
+  assert.equal(
+    window.document.head.querySelectorAll(`link[rel="dns-prefetch"][href="${CLOUD_FILES_ORIGIN}"]`).length,
+    1,
+  )
+  for (const origin of [CLOUD_ASSETS_ORIGIN, CLOUD_FILES_ORIGIN]) {
+    const preconnect = window.document.head.querySelector(`link[rel="preconnect"][href="${origin}"]`)
+    assert.equal(preconnect.hasAttribute('crossorigin'), false, 'img/video 为非 CORS 请求，preconnect 不应设 crossorigin')
+  }
+})
+
+test('单分类瀑布流仅对每列前两行卡片启用高优先级加载', async () => {
+  const observerCtrl = createMockObserverController()
+  const { window } = installDom(observerCtrl)
+  const React = pluginRequire('react')
+  const { createRoot } = pluginRequire('react-dom/client')
+  const container = window.document.getElementById('root')
+  const manifest = buildManifestFixture()
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(String(url), 'http://test.invalid')
+    if (parsed.pathname.endsWith('/manifest.json')) {
+      return { ok: true, status: 200, json: async () => manifest }
+    }
+    const match = /\/omnimux\/assets\/cloud\/(.+)\/page-(\d+)\.json$/.exec(parsed.pathname)
+    const scope = match ? decodeURIComponent(match[1]) : 'scene'
+    const page = match ? Number(match[2]) : 0
+    const items = buildPageItems(scope, page)
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ scope, page, pageSize: 24, total: items.length, totalPages: 1, items }),
+    }
+  }
+  const { CloudAssetsView } = await bundleModule('CloudAssetsView.jsx')
+  const t = (key) => key
+  const root = createRoot(container)
+  await React.act(async () => {
+    root.render(React.createElement(CloudAssetsView, { t, open: true }))
+  })
+  await React.act(async () => {
+    await new Promise((r) => setTimeout(r, 80))
+  })
+  const sceneTab = [...container.querySelectorAll('.omnimux-assets-cloud-nav-row button')]
+    .find((btn) => btn.textContent.trim() === '场景')
+  assert.ok(sceneTab, '应渲染场景分类按钮')
+  await React.act(async () => {
+    sceneTab.click()
+  })
+  await React.act(async () => {
+    await new Promise((r) => setTimeout(r, 80))
+  })
+  const columns = [...container.querySelectorAll('.omnimux-assets-masonry-col')]
+  assert.ok(columns.length > 0, '单分类视图应渲染瀑布流列')
+  let checkedImgs = 0
+  for (const col of columns) {
+    const imgs = [...col.querySelectorAll('img.omnimux-assets-card-media')]
+    imgs.forEach((img, rowIndex) => {
+      checkedImgs += 1
+      if (rowIndex < 2) {
+        assert.equal(img.getAttribute('loading'), 'eager', `row ${rowIndex} 应为 eager`)
+        assert.equal(img.getAttribute('fetchpriority'), 'high', `row ${rowIndex} 应为 fetchpriority=high`)
+      } else {
+        assert.equal(img.getAttribute('loading'), 'lazy', `row ${rowIndex} 应为 lazy`)
+        assert.equal(img.getAttribute('fetchpriority'), null, `row ${rowIndex} 不应设 fetchpriority`)
+      }
+    })
+  }
+  assert.equal(checkedImgs, 24, '场景单分类视图应校验全部 24 张图片卡片')
+  await React.act(async () => { root.unmount() })
 })
