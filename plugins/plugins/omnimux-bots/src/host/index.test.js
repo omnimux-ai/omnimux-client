@@ -238,8 +238,8 @@ async function mountWorkspaceRegistry(cordis, model) {
 test('the Host entry rejects a same-version DSH build with a different Session append implementation', async t => {
   const { ctx, state } = fixture()
   t.after(() => rmSync(state.dshHome, { recursive: true, force: true }))
-  ctx.clientModules = { graph: () => ({ release: { version: '0.4.0-alpha.2', commit: 'ffe65ce' } }) }
-  await assert.rejects(apply(ctx, { releaseChannel: 'development' }), /requires DSH 0\.4\.0-alpha\.2 \(22f5e5b\)/u)
+  ctx.clientModules = { graph: () => ({ release: { version: '0.4.0-rc.1', commit: 'ffe65ce' } }) }
+  await assert.rejects(apply(ctx, { releaseChannel: 'development' }), /requires DSH 0\.4\.0-rc\.1 \(a27af8b\)/u)
   assert.equal(state.opens, 0)
   assert.equal(state.handlers.has('internal/dispatch'), false)
 })
@@ -252,7 +252,7 @@ test('the Host entry mounts runtime and domain service in production release cha
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup?.()
     rmSync(state.dshHome, { recursive: true, force: true })
   })
-  ctx.clientModules = { graph: () => ({ release: { version: '0.4.0-alpha.2', commit: '22f5e5b' } }) }
+  ctx.clientModules = { graph: () => ({ release: { version: '0.4.0-rc.1', commit: 'a27af8b' } }) }
   ctx.tools.include = () => () => {}
   ctx.systemPrompt = { section: () => () => {} }
   ctx.effect = fn => { cleanups.push(fn?.()) }

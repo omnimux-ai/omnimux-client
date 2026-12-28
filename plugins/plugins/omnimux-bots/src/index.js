@@ -6,8 +6,8 @@ export const inject = [
   'sessionQuery', 'agents', 'systemPrompt', 'tools', 'clientModules',
 ]
 
-const DSH_VERSION = '0.4.0-alpha.2'
-const DSH_COMMIT = '22f5e5ba5fe4990824a6d5101e75d752763d9ac0'
+const DSH_VERSION = '0.4.0-rc.1'
+const DSH_COMMIT = 'a27af8b2726eccfcbdbffc1c79b5100248bb81bc'
 
 export async function apply(ctx) {
   const { release } = ctx.clientModules.graph()

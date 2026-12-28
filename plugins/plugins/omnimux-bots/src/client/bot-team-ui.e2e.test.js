@@ -4657,7 +4657,7 @@ test('Sidebar nests Groups inside Bots, cascades Bots collapse, and hides Groups
   await h.dispose()
 })
 
-test('BotComposerModelPill registers in conversation.input.right, displays local CLI Bot engine labels cleanly, and opens Bot details on click', async t => {
+test('BotComposerModelPill opens local CLI details and replaces the standard model control only for a local CLI Bot', async t => {
   const h = mountHarness(t, {
     initialSnapshot: {
       revision: 1,
@@ -4818,6 +4818,36 @@ test('BotComposerModelPill registers in conversation.input.right, displays local
   assert.equal(cloudMount.div.querySelector('button'), null)
   const mainMount = await mountPill('ordinary-main-session')
   assert.equal(mainMount.div.querySelector('button'), null)
+
+  const toolbar = (kind, pill, wrapsModel) => {
+    const model = '<div data-slot="conversation.input.model"><button>DeepSeek</button></div>'
+    return `<div data-toolbar="${kind}">
+      <div data-slot="conversation.input.right">${pill}</div>
+      ${wrapsModel ? `<div class="model-wrapper">${model}</div>` : model}
+    </div>`
+  }
+  // RC.1 adds a layout-neutral wrapper around the model seat. The slot wrappers are neutral too.
+  const visibility = runStyleDomProbe({
+    name: 'bots-composer-model-with-host-wrapper',
+    styles: `[data-slot], .model-wrapper { display: contents; } ${h.ui.stylesCss}`,
+    html: toolbar('direct', grokBtn.outerHTML, false)
+      + toolbar('wrapped', codexBtn.outerHTML, true)
+      + toolbar('cloud', cloudMount.div.innerHTML, true)
+      + toolbar('ordinary', mainMount.div.innerHTML, true),
+    measure: () => {
+      const isVisible = button => button.getClientRects().length > 0
+      const toolbars = Array.from(document.querySelectorAll('[data-toolbar]'))
+      const controlsBefore = toolbars.map(el => Array.from(el.querySelectorAll('button'))
+        .filter(isVisible).map(button => button.textContent.trim()))
+      const wrapped = document.querySelector('[data-toolbar="wrapped"]')
+      wrapped.querySelector('[data-omx-bot-local-model]').remove()
+      return { controlsBefore, restored: isVisible(wrapped.querySelector('[data-slot="conversation.input.model"] button')) }
+    },
+  })
+  assert.deepEqual(visibility, {
+    controlsBefore: [['Grok Build'], ['Codex CLI / gpt-5-codex'], ['DeepSeek'], ['DeepSeek']],
+    restored: true,
+  })
 
   await h.act(async () => {
     grokMount.root.unmount()

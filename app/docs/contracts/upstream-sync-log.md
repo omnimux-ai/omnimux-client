@@ -4,6 +4,13 @@ This log records upstream synchronization decisions between OmniMux (`app/`) and
 
 ---
 
+## DSH 0.4.0-rc.1 integration
+
+- **Auto-merge**. Pin [DSH RC.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1) at `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`. Sync the official runtime and its dependency versions. The Alpha.2 to RC.1 delta reduces layout work in long conversations. Compaction reuses the previous supported reasoning effort when the summary uses the same model and provider. See the [upstream comparison](https://github.com/deepseek-ai/deepseek-harness/compare/dsh-v0.4.0-alpha.2...dsh-v0.4.0-rc.1).
+- **Template-resolve**. Align the hub, browser, and viewer message source declarations with the [LLM type entry](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.4.0-alpha.3/llm-type-map-declarations/guide.md) and replay the desktop patches. Verify chat width and scroll behavior against the [upstream transcript layout contract](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.4.0-alpha.2/transcript-width-variables/guide.md).
+- **User-confirm**. Move the three scan records to the RC.1 patch names, with the existing fingerprint and exact predicates. The model settings exception still requires the patch path and an exact full match. This integration targets Dev. Back up the app and data before upgrading it.
+- **Retained behavior**. Computer Use and system input remain opt-in. Keep per-tool approval inside programs, verified local file drag, private workspace boundaries and private conversation filtering in project search. See the [acceptance criteria](../../../specs/dsh-040-rc1.spec.md).
+
 ## DSH 0.4.0-alpha.2 integration
 
 - **Auto-merge**. Pin [DSH Alpha.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.2) at `22f5e5ba5fe4990824a6d5101e75d752763d9ac0`. Rebuild the 449 official runtime archives for Desktop Next. The product channel name stays unchanged.
