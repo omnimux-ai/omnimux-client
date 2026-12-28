@@ -314,6 +314,14 @@ describe('readLocalCliOAuthGrantAsync', () => {
       fs.rmSync(path.join(home, '.codex', 'auth.json'))
       assert.deepEqual(await readLocalCliOAuthGrantAsync('codex', { home, env: { HOME: home } }), { ok: false, reason: 'missing' })
       assert.deepEqual(await readLocalCliOAuthGrantAsync('codex', { home, env: { HOME: home }, cliSignedIn: true }), { ok: false, reason: 'keyring-or-external' })
+
+      // Non-missing stat error (e.g. EACCES) without open() maps to malformed, not keyring-or-external.
+      const fakeFs = {
+        realpath: async (p) => p,
+        stat: async () => { throw Object.assign(new Error('permission denied'), { code: 'EACCES' }) },
+        readFile: async () => '{}',
+      }
+      assert.deepEqual(await readLocalCliOAuthGrantAsync('codex', { home, env: { HOME: home }, fsPromisesImpl: fakeFs, cliSignedIn: true }), { ok: false, reason: 'malformed' })
     } finally {
       fs.rmSync(home, { recursive: true, force: true })
       fs.rmSync(outsideDir, { recursive: true, force: true })
@@ -406,6 +414,8 @@ describe('shouldAdoptLocalCliGrant · monotonic freshness and isolation', () => 
       if (!sameAcct) assert.equal(adopted, false)
       if (cliExp > 0 && storedExp > cliExp) assert.equal(adopted, false)
       if (!force && (cliExp === 0 || cliExp <= storedExp)) assert.equal(adopted, false)
+      if (sameAcct && cliExp > 0 && cliExp > storedExp) assert.equal(adopted, true)
+      if (force && cliExp === 0 && storedExp > NOW) assert.equal(adopted, false)
     }
   })
 })

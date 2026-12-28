@@ -21,10 +21,10 @@
 
 ## 修复范围
 
-- `plugins/plugins/omnimux/src/agents/cli-credential-import.js`：抽离共享目标路径与解析函数，新增基于 `fs.promises` 的 `readLocalCliOAuthGrantAsync` 与纯函数 `shouldAdoptLocalCliGrant`。
-- `plugins/plugins/omnimux/src/agents/llm-route-sync.js`：新增 `isCliOwnedSubscriptionRoute`、`syncLocalCliGrant`（在 `credentials.modifyRecord` 锁内二次核验归属、激活状态与新鲜度），并在 `reconcileSubscriptionRoutes` 中为 CLI 接管路由主动同步较新凭据。
-- `plugins/plugins/omnimux/src/agents/connection-service.js`：在 `withAuthAndSubscription` 与 `selectAgent` 判定 `sameCliAccount` 之前同步较新本机 CLI 凭据，覆盖 Codex、Claude 与 Kimi。
-- `plugins/plugins/omnimux/src/host/model-sync-coordinator.js`：接入按品牌单飞的 `runCliGrantSync`，在 `llm/stream` 请求前异步预同步并在 `agent/request-finish` 对首次 `AUTH` 失败（作用域缺失时 fail-closed 放行）执行单次恢复重试。
+- `plugins/plugins/omnimux/src/agents/cli-credential-import.js`：抽离共享目标路径与解析函数，新增基于 `fs.promises` 的 `readLocalCliOAuthGrantAsync`（打开时启用 `O_NOFOLLOW` 与有界读取，保持符号链接根边界、常规文件与 256 KiB 限制）与纯函数 `shouldAdoptLocalCliGrant`。
+- `plugins/plugins/omnimux/src/agents/llm-route-sync.js`：新增 `isCliOwnedSubscriptionRoute`、`syncLocalCliGrant`（在 `credentials.modifyRecord` 锁内二次核验归属、激活状态、最新 CLI 凭据与新鲜度，区分 `stored-fresher` 避免误停用），并在 `reconcileSubscriptionRoutes` 中通过共享同步入口为 CLI 接管路由主动同步较新凭据。
+- `plugins/plugins/omnimux/src/agents/connection-service.js`：在 `withAuthAndSubscription` 与 `selectAgent` 判定 `sameCliAccount` 之前以实时读取闭包同步较新本机 CLI 凭据；当无 `accountId` 的 Claude/Kimi 已存凭据较新或扫描期间发生轮换时保留路由不误停用。
+- `plugins/plugins/omnimux/src/host/model-sync-coordinator.js`：接入按品牌单飞的 `runCliGrantSync`（与调和路径共用单飞），在 `llm/stream` 请求前异步预同步并记录会话派发修订号，在 `agent/request-finish` 对首次 `AUTH` 失败（含并发会话已推进凭据修订号的场景；作用域缺失 fail-closed，途中卸载则委托 `next()`）执行单次恢复重试。
 
 ## 回归验证
 
@@ -58,4 +58,4 @@
 - 性质：请求前通过单飞异步同步更新凭据避免触发过期刷新；`agent/request-finish` 对同一 `(turn, step)` 仅在凭据实际更新时返回 `{ kind: 'retry' }` 一次，重复失败或未更新时放行后续流程；作用域缺失时 fail-closed 不重试。
 - 属性用例：`plugins/plugins/omnimux/src/host/model-sync-coordinator.test.js`
 - 撤回后失败：绕过 `llm/stream` 预同步判断及 `agent/request-finish` 重试返回，运行 `node --test --test-name-pattern "recovers (once per|an expired stored Codex grant)" plugins/plugins/omnimux/src/host/model-sync-coordinator.test.js`，退出码 `1`（0 pass / 2 fail），两条用例均触发 `AssertionError [ERR_ASSERTION]`。
-- 恢复后通过：恢复修复后运行 `node --test plugins/plugins/omnimux/src/host/model-sync-coordinator.test.js` 退出码 `0`（8 pass / 0 fail）。
+- 恢复后通过：恢复修复后运行 `node --test plugins/plugins/omnimux/src/host/model-sync-coordinator.test.js` 退出码 `0`（9 pass / 0 fail）。

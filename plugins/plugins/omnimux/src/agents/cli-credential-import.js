@@ -226,13 +226,56 @@ async function readSafeJsonFileAsync(filePath, allowedRoots, fsPromisesImpl) {
     return { status: 'rejected' }
   }
 
+  if (typeof fsPromisesImpl.open === 'function') {
+    const flags = (fs.constants?.O_RDONLY ?? 0)
+      | (fs.constants?.O_NOFOLLOW ?? 0)
+      | (fs.constants?.O_NONBLOCK ?? 0)
+    let fh = null
+    try {
+      fh = await fsPromisesImpl.open(resolvedFile, flags)
+    } catch (err) {
+      if (isMissingFileError(err)) return { status: 'missing' }
+      if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] cli-import async open failed:', err?.code || 'error')
+      return { status: 'rejected' }
+    }
+    try {
+      const stat = await fh.stat()
+      if (typeof stat?.isFile === 'function' && !stat.isFile()) return { status: 'rejected' }
+      if (typeof stat?.size === 'number' && stat.size > MAX_CREDENTIAL_FILE_BYTES) return { status: 'rejected' }
+
+      const maxRead = MAX_CREDENTIAL_FILE_BYTES + 1
+      const buf = Buffer.allocUnsafe(maxRead)
+      let total = 0
+      while (total < maxRead) {
+        const { bytesRead } = await fh.read(buf, total, maxRead - total, null)
+        if (!bytesRead) break
+        total += bytesRead
+      }
+      if (total > MAX_CREDENTIAL_FILE_BYTES) return { status: 'rejected' }
+      const parsed = JSON.parse(buf.subarray(0, total).toString('utf8'))
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { status: 'malformed' }
+      }
+      return {
+        status: 'ok',
+        data: /** @type {Record<string, unknown>} */ (parsed),
+      }
+    } catch (err) {
+      if (isMissingFileError(err)) return { status: 'missing' }
+      if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] cli-import async fd read failed:', err?.code || err?.name || 'error')
+      return { status: 'malformed' }
+    } finally {
+      await fh.close().catch(() => {})
+    }
+  }
+
   let stat = null
   try {
     stat = typeof fsPromisesImpl.stat === 'function' ? await fsPromisesImpl.stat(resolvedFile) : null
   } catch (err) {
     if (isMissingFileError(err)) return { status: 'missing' }
     if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] cli-import async stat failed:', err?.code || 'error')
-    return { status: 'missing' }
+    return { status: 'rejected' }
   }
   if (stat) {
     if (typeof stat.isFile === 'function' && !stat.isFile()) return { status: 'rejected' }

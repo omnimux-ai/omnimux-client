@@ -519,6 +519,25 @@ export function isCliOwnedSubscriptionRoute(settings, configEditor, agentId) {
   return Boolean(profile && !nonEmptyString(profile.apiKeyEnv))
 }
 
+function isStoredGrantFresher(current, candidate) {
+  if (!current || typeof current !== 'object' || current.kind !== 'grant') return false
+  if (!candidate || typeof candidate !== 'object' || candidate.kind !== 'grant') return false
+  const curPayload = current.payload
+  const candPayload = candidate.payload
+  if (!curPayload || typeof curPayload !== 'object' || curPayload.type !== 'oauth') return false
+  if (!candPayload || typeof candPayload !== 'object' || candPayload.type !== 'oauth') return false
+  const curAcct = nonEmptyString(curPayload.accountId)
+  const candAcct = nonEmptyString(candPayload.accountId)
+  if ((curAcct || candAcct) && curAcct !== candAcct) return false
+  const curExp = typeof curPayload.expires === 'number' && Number.isFinite(curPayload.expires) && curPayload.expires > 0
+    ? curPayload.expires
+    : 0
+  const candExp = typeof candPayload.expires === 'number' && Number.isFinite(candPayload.expires) && candPayload.expires > 0
+    ? candPayload.expires
+    : 0
+  return curExp > 0 && curExp > candExp
+}
+
 /**
  * Atomically sync a fresher local CLI OAuth grant into `ctx.credentials` for a
  * CLI-owned keyless subscription route. Re-checks route ownership, in-flight
@@ -563,22 +582,30 @@ export async function syncLocalCliGrant({
     return { ok: true, updated: false, providerId: spec.providerId, reason: cli?.reason || 'cli-unavailable' }
   }
   if (!shouldAdoptLocalCliGrant(current, cli.grant, { forceOnAuthFailure, now: nowFn() })) {
-    return { ok: true, updated: false, providerId: spec.providerId, reason: 'up-to-date' }
+    const reason = isStoredGrantFresher(current, cli.grant) ? 'stored-fresher' : 'up-to-date'
+    return { ok: true, updated: false, providerId: spec.providerId, reason }
   }
 
   let updated = false
+  let storedFresher = false
   await credentials.modifyRecord(spec.recordKey, async (latestCurrent) => {
     if ((activeSubscriptionActivations.get(spec.providerId) ?? 0) > 0) return undefined
     if (!isCliOwnedSubscriptionRoute(settings, configEditor, spec.agentId)) return undefined
     const latestCli = await readGrant(spec.agentId, { cliSignedIn: true })
     if (!latestCli?.ok || !latestCli.grant) return undefined
     if (!shouldAdoptLocalCliGrant(latestCurrent, latestCli.grant, { forceOnAuthFailure, now: nowFn() })) {
+      storedFresher = isStoredGrantFresher(latestCurrent, latestCli.grant)
       return undefined
     }
     updated = true
     return latestCli.grant
   })
-  return { ok: true, updated, providerId: spec.providerId, reason: updated ? 'synced' : 'unchanged' }
+  return {
+    ok: true,
+    updated,
+    providerId: spec.providerId,
+    reason: updated ? 'synced' : (storedFresher ? 'stored-fresher' : 'unchanged'),
+  }
 }
 
 /**
@@ -588,8 +615,9 @@ export async function syncLocalCliGrant({
  * unauthenticated models, and opportunistically syncs fresher local CLI grants
  * for CLI-owned routes. Never touches routes that specify `apiKeyEnv`.
  */
-export async function reconcileSubscriptionRoutes({ settings, configEditor, credentials, readCliGrant, now }) {
+export async function reconcileSubscriptionRoutes({ settings, configEditor, credentials, readCliGrant, syncCliGrant, now }) {
   if (!credentials) return []
+  const runSync = syncCliGrant ?? syncLocalCliGrant
   const removed = []
   for (const spec of Object.values(SUBSCRIPTION_PROVIDERS)) {
     if ((activeSubscriptionActivations.get(spec.providerId) ?? 0) > 0) continue
@@ -599,7 +627,7 @@ export async function reconcileSubscriptionRoutes({ settings, configEditor, cred
     if (recordState === 'configured') {
       if (isCliOwnedSubscriptionRoute(settings, configEditor, spec.agentId)) {
         try {
-          await syncLocalCliGrant({ settings, configEditor, credentials, agentId: spec.agentId, readCliGrant, now })
+          await runSync({ settings, configEditor, credentials, agentId: spec.agentId, readCliGrant, now })
         } catch (error) {
           console.warn('[omnimux] cli grant reconcile failed:', spec.agentId, error instanceof Error ? error.message : String(error))
         }

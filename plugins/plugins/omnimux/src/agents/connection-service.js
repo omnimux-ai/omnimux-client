@@ -332,20 +332,33 @@ export function createAgentConnectionService(deps = {}) {
           const profile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
           if (profile?.apiKeyEnv) return false
           const cli = readCliGrant(agent.id, { cliSignedIn: auth.state === 'signed-in' })
+          const readLiveCliGrant = typeof deps.readCliGrant === 'function'
+            ? async (id, opts) => deps.readCliGrant(id, { ...opts, cliSignedIn: auth.state === 'signed-in' })
+            : undefined
+          let syncRes = null
           if (cli?.ok && cli.grant) {
-            await syncLocalCliGrant({
+            syncRes = await syncLocalCliGrant({
               settings,
               configEditor,
               credentials,
               agentId: agent.id,
-              readCliGrant: async () => cli,
+              ...(readLiveCliGrant ? { readCliGrant: readLiveCliGrant } : {}),
             })
           }
-          const matchedAccount = cli?.ok && sameCliAccount(await credentials?.readRecord?.(spec.recordKey), cli.grant)
+          const latestCli = syncRes?.updated
+            ? readCliGrant(agent.id, { cliSignedIn: auth.state === 'signed-in' })
+            : cli
+          const stored = await credentials?.readRecord?.(spec.recordKey)
+          const accountIdless = !latestCli?.grant?.payload?.accountId && !stored?.payload?.accountId
+          if (syncRes?.reason === 'stored-fresher' && accountIdless) return false
+          const matchedAccount = latestCli?.ok && sameCliAccount(stored, latestCli.grant)
           if (catalogScan && latestCatalogScans.get(agent.id) !== catalogScan.token) return false
+          if (catalogScan && syncRes?.updated && accountIdless && !sameCliAccount(catalogScan?.grant, latestCli?.grant)) {
+            return false
+          }
           if (!catalogScan && row.installed && matchedAccount) return false
           // Opening Settings can withdraw an invalid link. Only a matching, current rescan publishes new models.
-          const models = row.installed && matchedAccount && sameCliAccount(catalogScan?.grant, cli.grant)
+          const models = row.installed && matchedAccount && sameCliAccount(catalogScan?.grant, latestCli.grant)
             ? (modelEntries ?? (row.models ?? []).map((id) => ({ id })))
             : []
           if (!models.length) {
@@ -808,16 +821,28 @@ export function createAgentConnectionService(deps = {}) {
               && (!ready || cliOwned) && typeof credentials.modifyRecord === 'function') {
               const parsed = readCliGrant(agent.id, { cliSignedIn: installed })
               if (parsed?.ok && parsed.grant) {
+                let syncRes = null
                 if (ready && cliOwned) {
-                  await syncLocalCliGrant({
+                  const readLiveCliGrant = typeof deps.readCliGrant === 'function'
+                    ? async (agentId, opts) => deps.readCliGrant(agentId, { ...opts, cliSignedIn: installed })
+                    : undefined
+                  syncRes = await syncLocalCliGrant({
                     settings,
                     configEditor,
                     credentials,
                     agentId: agent.id,
-                    readCliGrant: async () => parsed,
+                    ...(readLiveCliGrant ? { readCliGrant: readLiveCliGrant } : {}),
                   })
                 }
-                const matches = ready && sameCliAccount(await credentials.readRecord?.(spec.recordKey), parsed.grant)
+                const storedAfterSync = ready ? await credentials.readRecord?.(spec.recordKey) : undefined
+                const latestParsed = syncRes?.updated
+                  ? readCliGrant(agent.id, { cliSignedIn: installed })
+                  : parsed
+                const accountIdless = !latestParsed?.grant?.payload?.accountId && !storedAfterSync?.payload?.accountId
+                const matches = ready && (
+                  sameCliAccount(storedAfterSync, latestParsed?.grant)
+                  || (syncRes?.reason === 'stored-fresher' && accountIdless)
+                )
                 if (!ready || matches) {
                   latestCatalogScans.delete(agent.id)
                   cliModels = await probeModels(agent.id, { refresh: true })

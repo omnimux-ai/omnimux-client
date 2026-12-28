@@ -1861,5 +1861,65 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     await oauthHandlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', model: 'gpt-6.3-astra' }), oauthRes)
     assert.equal(oauthRes.status, 200)
     assert.deepEqual(oauthHarness.credentials.records.get('llm-pi-ai/openai-codex'), staleCodex)
+
+    // 4. Stored-fresher Claude/Kimi route is kept active (never dropped by sameCliAccount token mismatch).
+    const fresherClaude = { kind: 'grant', payload: { type: 'oauth', access: 'claude-newer', refresh: 'claude-rt-newer', expires: now + 1_200_000 } }
+    const olderClaude = { kind: 'grant', payload: { type: 'oauth', access: 'claude-older', refresh: 'claude-rt-older', expires: now + 300_000 } }
+    const fresherHarness = createFusionHarness({
+      initialSettings: { cliCatalogSources: { claude: 'cli' } },
+      initialPiAi: { anthropic: { displayName: 'Claude', models: [{ id: 'claude-sonnet-4-6' }] } },
+      initialCreds: [['llm-pi-ai/anthropic', fresherClaude]],
+    })
+    const fresherHandlers = register({
+      ...fresherHarness,
+      scan: async () => [agentRow({ id: 'claude', name: 'Claude Code', models: ['claude-sonnet-4-6'], modelsSource: 'live' })],
+      authProbe: async () => ({ state: 'signed-in', method: 'command' }),
+      readCliGrant: () => ({ ok: true, grant: olderClaude }),
+    })
+    const fresherRes = fakeRes()
+    await fresherHandlers.get('/omnimux/agents')(withUrl(fakeReq('GET'), '/omnimux/agents?refresh=1'), fresherRes)
+    assert.equal(fresherRes.status, 200)
+    assert.deepEqual(fresherHarness.credentials.records.get('llm-pi-ai/anthropic'), fresherClaude)
+    assert.ok(fresherHarness.settings.piAiUser.anthropic)
+
+    // 5. Mid-scan Claude rotation during ?refresh=1 syncs new tokens without dropping the route.
+    let midScanClaude = freshClaude
+    const midScanHarness = createFusionHarness({
+      initialSettings: { cliCatalogSources: { claude: 'cli' } },
+      initialPiAi: { anthropic: { displayName: 'Claude', models: [{ id: 'claude-sonnet-4-6' }] } },
+      initialCreds: [['llm-pi-ai/anthropic', staleClaude]],
+    })
+    const midScanHandlers = register({
+      ...midScanHarness,
+      scan: async () => {
+        midScanClaude = { kind: 'grant', payload: { type: 'oauth', access: 'claude-mid', refresh: 'claude-rt-mid', expires: now + 1_500_000 } }
+        return [agentRow({ id: 'claude', name: 'Claude Code', models: ['claude-stale-scan'], modelsSource: 'live' })]
+      },
+      authProbe: async () => ({ state: 'signed-in', method: 'command' }),
+      readCliGrant: () => ({ ok: true, grant: midScanClaude }),
+    })
+    const midScanRes = fakeRes()
+    await midScanHandlers.get('/omnimux/agents')(withUrl(fakeReq('GET'), '/omnimux/agents?refresh=1'), midScanRes)
+    assert.equal(midScanRes.status, 200)
+    assert.deepEqual(midScanHarness.credentials.records.get('llm-pi-ai/anthropic'), midScanClaude)
+    assert.ok(midScanHarness.settings.piAiUser.anthropic)
+    assert.deepEqual(midScanHarness.settings.piAiUser.anthropic.models, [{ id: 'claude-sonnet-4-6' }])
+
+    // 6. POST /omnimux/agents/select syncs rotated Claude/Kimi grants cleanly.
+    const claudeSelectHarness = createFusionHarness({
+      initialSettings: { cliCatalogSources: { claude: 'cli' } },
+      initialPiAi: { anthropic: { displayName: 'Claude', models: [{ id: 'claude-sonnet-4-6' }] } },
+      initialCreds: [['llm-pi-ai/anthropic', staleClaude]],
+    })
+    const claudeSelectHandlers = register({
+      ...claudeSelectHarness,
+      probe: installedProbe(),
+      probeModels: async () => [{ id: 'claude-sonnet-4-6' }],
+      readCliGrant: () => ({ ok: true, grant: freshClaude }),
+    })
+    const claudeSelRes = fakeRes()
+    await claudeSelectHandlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'claude', model: 'claude-sonnet-4-6' }), claudeSelRes)
+    assert.equal(claudeSelRes.status, 200)
+    assert.deepEqual(claudeSelectHarness.credentials.records.get('llm-pi-ai/anthropic'), freshClaude)
   })
 })

@@ -531,7 +531,117 @@ describe('host/model-sync-coordinator & http-wiring lifecycle (#875)', () => {
     await onFinish({ ...authPayload(1, 5), agent: undefined }, next)
     assert.equal(syncCalls.length, 2)
     assert.equal(nextCalls, 5)
+
+    // payload.agent without session still enforces once-per-(turn, step).
+    nextResult = { ok: true, updated: true, providerId: 'openai-codex', reason: 'synced' }
+    const agentOnly = { id: 'agent-no-session' }
+    assert.deepEqual(await onFinish({ ...authPayload(2, 1), agent: agentOnly }, next), { kind: 'retry' })
+    assert.deepEqual(await onFinish({ ...authPayload(2, 1), agent: agentOnly }, next), { kind: 'fallthrough' })
+
+    // Pre-aborted signal skips sync and delegates to next().
+    const aborted = new AbortController()
+    aborted.abort()
+    assert.deepEqual(await onFinish({ ...authPayload(2, 2), signal: aborted.signal }, next), { kind: 'fallthrough' })
+    assert.equal(syncCalls.length, 3)
     for (const cleanup of effectCleanups) cleanup()
+  })
+
+  it('retries a concurrent Session B on AUTH when Session A already advanced the CLI grant, and calls next() on mid-await dispose', async () => {
+    const listeners = new Map()
+    const effectCleanups = []
+    let grantUpdated = false
+    let disposeDuringSync = false
+    let syncThrows = false
+    const fakeSettings = {
+      describe: () => [
+        { ns: 'omnimux', revision: 1, value: { cliCatalogSources: { codex: 'cli' } } },
+        { ns: 'llm-pi-ai', revision: 1, value: { providers: { 'openai-codex': { displayName: 'Codex', transport: 'sse' } } } },
+      ],
+    }
+    const fakeCredentials = { describeRecord: async () => ({ configured: true }) }
+    const ctx = {
+      get(key) {
+        if (key === 'settings') return fakeSettings
+        if (key === 'credentials') return fakeCredentials
+        return undefined
+      },
+      effect(factory) {
+        const cleanup = factory()
+        if (typeof cleanup === 'function') effectCleanups.push(cleanup)
+      },
+      on(event, fn) {
+        const list = listeners.get(event) ?? []
+        list.push(fn)
+        listeners.set(event, list)
+      },
+      emit() {},
+    }
+    const coordinator = createModelSyncCoordinator(ctx, {
+      hub: parseHubConfig({}),
+      siteBaseUrl: 'https://omnimux.ai',
+      modelKeys: { async resolve() { return null } },
+      accountCatalog: { resolve: () => resolveReadOnlySnapshot(), diagnosticsView: () => ({}) },
+      hubEvents: { emit() {} },
+      composerSync: { async sync() { return { written: false, reason: 'unchanged' } } },
+      cloudChatSync: { async sync() { return { ok: true } }, async clear() { return { ok: true } }, async syncIfPending() { return { ok: true } } },
+      reconcileSubscriptions: async () => [],
+      syncCliGrant: async () => {
+        if (syncThrows) throw new Error('disk-error')
+        if (disposeDuringSync) {
+          for (const cleanup of effectCleanups.splice(0)) cleanup()
+          return { ok: true, updated: false, providerId: 'openai-codex', reason: 'disposed' }
+        }
+        if (!grantUpdated) {
+          grantUpdated = true
+          return { ok: true, updated: true, providerId: 'openai-codex', reason: 'synced' }
+        }
+        return { ok: true, updated: false, providerId: 'openai-codex', reason: 'up-to-date' }
+      },
+    })
+    coordinator.start()
+    const streamListener = listeners.get('llm/stream')[0]
+    const onFinish = listeners.get('agent/request-finish')[0]
+
+    // Both sessions dispatch at revision 0.
+    const drain = async (iter) => { for await (const _ of iter) {} }
+    await drain(streamListener({ provider: 'openai-codex', sessionId: 'sess-a' }, async function* () { yield { type: 'finish', reason: { kind: 'stop' } } }))
+    // Reset grantUpdated after pre-sync so A's AUTH performs the v1->v2 bump.
+    grantUpdated = false
+    let nextCalls = 0
+    const next = async () => { nextCalls += 1; return { kind: 'fallthrough' } }
+    // Session B records rev=0 before Session A recovers.
+    const sessionB = { id: 'sess-b' }
+    const sessionA = { id: 'sess-a' }
+    // Simulate B having dispatched at rev=1 (after initial pre-sync) and A advancing rev to 2.
+    await drain(streamListener({ provider: 'openai-codex', sessionId: 'sess-b' }, async function* () { yield { type: 'finish', reason: { kind: 'stop' } } }))
+    grantUpdated = false
+    assert.deepEqual(await onFinish({
+      agent: { session: sessionA }, turn: 1, step: 1, config: { provider: 'openai-codex' },
+      reason: { kind: 'error', failure: { code: 'AUTH', message: '401' } }, signal: new AbortController().signal,
+    }, next), { kind: 'retry' })
+    // Session B hits AUTH next; sync returns updated:false, yet rev advanced since B dispatched so B retries once.
+    assert.deepEqual(await onFinish({
+      agent: { session: sessionB }, turn: 1, step: 1, config: { provider: 'openai-codex' },
+      reason: { kind: 'error', failure: { code: 'AUTH', message: '401' } }, signal: new AbortController().signal,
+    }, next), { kind: 'retry' })
+    assert.equal(nextCalls, 0)
+
+    // Throwing syncCliGrant falls through to next().
+    syncThrows = true
+    assert.deepEqual(await onFinish({
+      agent: { session: { id: 'sess-c' } }, turn: 1, step: 1, config: { provider: 'openai-codex' },
+      reason: { kind: 'error', failure: { code: 'AUTH', message: '401' } }, signal: new AbortController().signal,
+    }, next), { kind: 'fallthrough' })
+    assert.equal(nextCalls, 1)
+
+    // Mid-await dispose delegates to next() instead of dropping the waterfall.
+    syncThrows = false
+    disposeDuringSync = true
+    assert.deepEqual(await onFinish({
+      agent: { session: { id: 'sess-d' } }, turn: 1, step: 1, config: { provider: 'openai-codex' },
+      reason: { kind: 'error', failure: { code: 'AUTH', message: '401' } }, signal: new AbortController().signal,
+    }, next), { kind: 'fallthrough' })
+    assert.equal(nextCalls, 2)
   })
 
   it('recovers an expired stored Codex grant from a temp CODEX_HOME/auth.json before dispatch so no 401 refresh fires', async () => {
