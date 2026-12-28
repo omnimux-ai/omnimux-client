@@ -4,6 +4,7 @@ import { mountSessionPrefill } from './session-prefill/mount.js'
 import { NS } from './locales.js'
 import { isSharedModelSettingsDetailSubject } from './model-settings-section.js'
 import { getSnapshot as getAuthGateSnapshot, setRuntimeChoiceReader, subscribe as subscribeAuthGate } from './auth-gate.js'
+import { NativeRuntimeSetup } from './NativeRuntimeSetup.jsx'
 import { installSettingsValueReader } from './settings-value-reader.js'
 import { getSnapshot as getQuotaGateSnapshot, installQuotaGlobal, subscribe as subscribeQuotaGate } from './quota-gate.js'
 import { SidebarUpdateAction } from './SidebarUpdateAction.jsx'
@@ -108,7 +109,6 @@ const DshPluginsSection = makeLazyHubView('./client.settings.js', 'DshPluginsSec
 const ReferenceStorageSection = makeLazyHubView('./client.settings.js', 'ReferenceStorageSection', { fallback: true })
 const FfmpegSettingsSection = makeLazyHubView('./client.settings.js', 'FfmpegSettingsSection', { fallback: true })
 const ModelsSettingsCard = makeLazyHubView('./client.settings.js', 'ModelsSettingsCard', { fallback: true })
-const NativeRuntimeSetup = makeLazyHubView('./client.settings.js', 'NativeRuntimeSetup', { fallback: true })
 const LazySocialToolView = makeLazyPickersView('OmnimuxSocialToolView')
 
 function LoginGate(props) {
