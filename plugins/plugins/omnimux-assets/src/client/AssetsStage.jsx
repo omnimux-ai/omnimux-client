@@ -31,26 +31,31 @@ import { GenerationsCategoryNav, GenerationsView } from './GenerationsView.jsx'
 
 const TAB_ID = 'omnimux-assets:library'
 export const CLOUD_ASSETS_ORIGIN = 'https://assets.omnimux.ai'
+export const CLOUD_FILES_ORIGIN = 'https://files.omnimux.ai'
+const CLOUD_PRECONNECT_ORIGINS = [CLOUD_ASSETS_ORIGIN, CLOUD_FILES_ORIGIN]
 
 /**
  * 幂等注入公网资源 CDN 预连接标签，将 220-580ms 冷 TLS 握手前置到打开资产页时。
- * @param {Document | undefined} [doc]
+ * 图片与视频标签均为非 CORS 请求，因此不设置 crossOrigin 以免预热隔离连接池；
+ * files.omnimux.ai 用于云端目录返回的缩略图直链与模板精选资源。
+ * @param {Document | undefined} [targetDoc]
  */
 export const ensureCloudPreconnect = (targetDoc) => {
   const doc = targetDoc ?? (typeof document !== 'undefined' ? document : undefined)
   if (!doc || !doc.head) return
-  if (!doc.head.querySelector(`link[rel="preconnect"][href="${CLOUD_ASSETS_ORIGIN}"]`)) {
-    const preconnect = doc.createElement('link')
-    preconnect.rel = 'preconnect'
-    preconnect.href = CLOUD_ASSETS_ORIGIN
-    preconnect.crossOrigin = 'anonymous'
-    doc.head.appendChild(preconnect)
-  }
-  if (!doc.head.querySelector(`link[rel="dns-prefetch"][href="${CLOUD_ASSETS_ORIGIN}"]`)) {
-    const dns = doc.createElement('link')
-    dns.rel = 'dns-prefetch'
-    dns.href = CLOUD_ASSETS_ORIGIN
-    doc.head.appendChild(dns)
+  for (const origin of CLOUD_PRECONNECT_ORIGINS) {
+    if (!doc.head.querySelector(`link[rel="preconnect"][href="${origin}"]`)) {
+      const preconnect = doc.createElement('link')
+      preconnect.rel = 'preconnect'
+      preconnect.href = origin
+      doc.head.appendChild(preconnect)
+    }
+    if (!doc.head.querySelector(`link[rel="dns-prefetch"][href="${origin}"]`)) {
+      const dns = doc.createElement('link')
+      dns.rel = 'dns-prefetch'
+      dns.href = origin
+      doc.head.appendChild(dns)
+    }
   }
 }
 
