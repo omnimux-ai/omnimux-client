@@ -44,12 +44,7 @@ const zh = {
   'tab.noProjects': '当前会话暂无工程',
   'tab.loadFailed': '工程列表加载失败',
   'tab.emptyHint': '可切换至「全部」查看历史工程',
-  'tab.saveToNode': '保存草稿至节点',
-  'tab.savedToNode': '已保存至节点',
-  'tab.canvasMode': '画布联动模式',
-  'tab.returnToCanvas': '退出编辑',
   'tab.exitEditor': '退出编辑',
-  'tab.close': '关闭',
 }
 
 const en = {
@@ -85,12 +80,7 @@ const en = {
   'tab.noProjects': 'No projects in this chat yet',
   'tab.loadFailed': 'Could not load projects',
   'tab.emptyHint': 'Switch to All to open older projects',
-  'tab.saveToNode': 'Save draft to node',
-  'tab.savedToNode': 'Saved to node',
-  'tab.canvasMode': 'Canvas sync mode',
-  'tab.returnToCanvas': 'Exit editor',
   'tab.exitEditor': 'Exit editor',
-  'tab.close': 'Close',
 }
 
 function renderClipIcon(size = 16) {

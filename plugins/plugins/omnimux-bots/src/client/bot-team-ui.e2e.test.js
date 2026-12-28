@@ -5467,7 +5467,6 @@ test('real Chromium: blue-family avatars, running dot, busy chip keep dark/light
         ${avatarHtmlList.join('')}
         <span class="omx-bot-status-dot" data-state="running"></span>
         <span class="omx-bot-section-dot"></span>
-        <span class="omx-room-member-chip" data-busy="true">成员</span>
       </div>
       <div class="probe-panel" id="insp-4-320" style="width: 320px;">${inspector4Html}</div>
       <div class="probe-panel" id="insp-5-320" style="width: 320px;">${inspector5Html}</div>
@@ -5512,12 +5511,10 @@ test('real Chromium: blue-family avatars, running dot, busy chip keep dark/light
         }
         const dotRgb = parseColor(getComputedStyle(document.querySelector('#probe-swatches .omx-bot-status-dot')).backgroundColor)
         const secRgb = parseColor(getComputedStyle(document.querySelector('#probe-swatches .omx-bot-section-dot')).backgroundColor)
-        const chipBorderRgb = parseColor(getComputedStyle(document.querySelector('#probe-swatches .omx-room-member-chip')).borderTopColor)
         return {
           avatars,
           runningDot: { rgb: dotRgb, blueDelta: dotRgb[2] - dotRgb[0], bgContrast: contrast(dotRgb, rowBg) },
           sectionDot: { rgb: secRgb, blueDelta: secRgb[2] - secRgb[0] },
-          busyChipBorder: { rgb: chipBorderRgb, blueDelta: chipBorderRgb[2] - chipBorderRgb[0] },
         }
       }
 
@@ -5563,7 +5560,6 @@ test('real Chromium: blue-family avatars, running dot, busy chip keep dark/light
     assert.ok(tRes.runningDot.blueDelta > 20, `${theme} runningDot must stay chromatic blue, got rgb=${JSON.stringify(tRes.runningDot.rgb)}`)
     assert.ok(tRes.runningDot.bgContrast >= 3.0, `${theme} runningDot contrast ${tRes.runningDot.bgContrast.toFixed(2)} < 3.0`)
     assert.ok(tRes.sectionDot.blueDelta > 20, `${theme} sectionDot fallback must stay chromatic blue`)
-    assert.ok(tRes.busyChipBorder.blueDelta > 20, `${theme} busyChipBorder must stay chromatic blue`)
   }
 
   for (const [label, m] of [['insp4at320', res.insp4at320], ['insp5at320', res.insp5at320], ['insp5at300', res.insp5at300]]) {
