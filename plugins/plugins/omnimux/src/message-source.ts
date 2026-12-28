@@ -12,7 +12,8 @@
  * @module
  */
 
-import type { ContextFormed } from '@deepseek-ai/dsh-llm/types'
+// Alpha.2 exports ContextFormed only from the package root. Both hosts share the /types map.
+import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 
 declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {

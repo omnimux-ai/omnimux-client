@@ -60,7 +60,7 @@ Reject a mismatched package, lost workspace association, stale permission choice
 
 ## 交付范围与演示
 
-- 客户端、浏览器和查看器沿用已有的四种消息来源及数据格式。三个插件均使用 RC.1 的类型声明入口。
+- 客户端、浏览器和查看器沿用已有的四种消息来源及数据格式。三个插件均在 `/types` 扩展消息来源。上下文类型从包根导入，兼容仍受支持的 Alpha.2。
 - 输入栏的标准模型入口在 RC.1 多了一层布局容器。演示对照旧版和新版结构，在同一工具栏切换普通会话、云端助手和本地 CLI 助手，覆盖亮色和 390 像素暗色布局。独立群聊消息区保留自己的宽度定义。
 - 电脑操作继续默认关闭，沿用旧选择、逐项审批、系统输入选择和本机文件读取条件。项目搜索继续排除私密助手、子会话摘要和无来源的历史副本，保留分支新消息。
 - 插件管理器、会话和模型设置三条扫描记录更新到新补丁路径。保留原指纹及匹配范围，模型设置的编译标识与新包一致，仍同时核对路径和完整内容。
@@ -82,7 +82,7 @@ Reject a mismatched package, lost workspace association, stale permission choice
 - 性质：宿主消息工厂应接受所有既有来源，拒绝未注册或格式不完整的来源。
 - 属性用例：`plugins/plugins/omnimux/src/session/message-source-types.test.mjs`，由主插件测试套件自动收集，随每次合并检查执行。
 - 撤回后失败：在相同的 RC.1 包下分别换回三个插件的旧声明，三轮均出现 TS2322，宿主拒绝对应来源。
-- 恢复后通过：运行 `node --test plugins/plugins/omnimux/src/session/message-source-types.test.mjs`，全部六种加载顺序通过，两个无效样本仍被拒绝。
+- 恢复后通过：运行 `node --test plugins/plugins/omnimux/src/session/message-source-types.test.mjs`，全部六种加载顺序通过，两个无效样本仍被拒绝。另用 Alpha.2 和 RC.1 的官方运行包分别执行同一用例。将上下文类型改从 `/types` 导入时，Alpha.2 的两个生产方报 TS2305。改回包根后两版各六种顺序均通过。仓内日常检查只使用当前锁定版本。
 - 兄弟路径：纳入会话模型、工作台、浏览器和查看器四个来源，原有会话格式读写测试保留。
 
 ## 旧标准变更
