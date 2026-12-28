@@ -149,7 +149,7 @@ test('execute rejects videoUrl without video stream and bgmUrl without audio str
   )
 })
 
-test('live FFmpeg smoke: mixes overflowing speech + BGM into h264+aac mp4 preserving duration', { skip: !hasFfmpeg() ? '[environment-unavailable] ffmpeg/ffprobe missing' : false }, async () => {
+test('live FFmpeg smoke: mixes overflowing speech + BGM into h264+aac mp4 preserving duration', { skip: !hasFfmpeg() ? 'local ffmpeg/ffprobe unavailable; full mux smoke requires runtime acceptance' : false }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'audio-mix-smoke-'))
   try {
     const srcVideo = join(dir, 'src.mp4')
