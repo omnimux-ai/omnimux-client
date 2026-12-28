@@ -1,3 +1,4 @@
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { mountContractsPrompt } from '../agents/contracts-loader.js'
 import { createAppsStore } from '../apps/store.js'
@@ -14,6 +15,7 @@ import { setCurrentSnapshotResolver } from '../catalog/cloud/current.js'
 import { createGenerationProducts } from '../catalog/generation-products.js'
 import { mountCatalogModelsTool } from '../catalog/models-tool.js'
 import { mountToolActivationCoordinator } from '../tools/activation.js'
+import { evaluateCatalogMediaCost, mountRuntimeSecurityGuard } from '../tools/runtime-guard.js'
 import { parseHubConfig } from '../config.js'
 import { mountDecisions } from '../decisions/mount.js'
 import { createHubEventBus } from '../events/hub-event-bus.js'
@@ -416,6 +418,16 @@ export function apply(ctx, config = {}) {
   }
   mountCatalogModelsTool(ctx, { listCatalog, gate: hub.gate, jsonOut })
   mountToolActivationCoordinator(ctx, { mailbox, jsonOut })
+  mountRuntimeSecurityGuard(ctx, {
+    homeDir: homedir(),
+    dshHomeDir: homeDir,
+    evaluateMediaCost: (exec, capability) => evaluateCatalogMediaCost({
+      catalogView: accountCatalog.resolve(),
+      capability,
+      args: exec?.arguments && typeof exec.arguments === 'object' ? exec.arguments : {},
+      sessionModelId: sessionModelPreference.get(exec?.agent?.session?.id)?.modelId ?? null,
+    }),
+  })
   mountTweetWriter(ctx, {
     hub,
     siteBaseUrl,
