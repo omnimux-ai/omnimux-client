@@ -4,7 +4,7 @@
 
 ## 本插件支持到哪
 
-在 `omnimux-client` 单仓中，本插件面向锁定的 DSH `0.4.0-alpha.2` 基线。当前 `package.json` 的 `peerDependencies` 覆盖 `>=0.1.0-rc.1 <0.1.1-0 || >=0.1.1-rc.0 <0.1.2-0 || >=0.2.1-rc.3 <0.3.0-0 || >=0.2.2-rc.5 <0.3.0-0 || >=0.2.3-alpha.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0 || 0.4.0-alpha.2`（`@deepseek-ai/cordis` 为 `^4.0.2 || ~4.2.0-alpha.1 || ~4.2.0-alpha.4 || 4.2.2-alpha.4`，`@deepseek-ai/schemastery` 为 `^3.18.5 || ^3.20.0-alpha.1 || 3.20.2-alpha.4`）。
+在 `omnimux-client` 单仓中，本插件按 DSH `0.4.0-rc.1` 构建。[插件清单](../package.json)声明了 DSH、Cordis 与 Schemastery 的兼容范围。消息来源声明使用[新类型入口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.4.0-alpha.3/llm-type-map-declarations/guide.zh.md)。
 
 以下保留原上游 `0.1.x` / `0.2.x` 世代兼容演进说明。「完整」是关键词——一条序列只有在本插件需要的每个包都发布到它上面时才算数。
 

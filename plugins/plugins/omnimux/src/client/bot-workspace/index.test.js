@@ -28,7 +28,7 @@ const NATIVE_CHILDREN = {
   'sidebar.session.row.trailing': INLINE,
   'sidebar.session.row.hover': LIST,
 }
-const RELEASE = { version: '0.4.0-alpha.2', commit: '22f5e5b' }
+const RELEASE = { version: '0.4.0-rc.1', commit: 'a27af8b' }
 const settled = () => new Promise(resolve => setImmediate(resolve))
 
 function observable(initial) {

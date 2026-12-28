@@ -410,7 +410,7 @@ superseded_by: null
 | 检索自有、群聊与团队长期记忆或读取指定主题与索引 | 记忆面板 / `GET /omnimux/bots/memory` | `omnimux_bot_recall` | L2 | `Implemented` | 否 |
 | 将本地 CLI 智能体的待审批操作桥接至用户审批弹窗并回传允许或拒绝决议 | 审批卡片 / 本地 CLI MCP 审批桥 | `omnimux_bot_approve_cli_action` | L1 | `Implemented` | 是 (按动作一次性审批) |
 
-工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆与 M6 本地 CLI 审批桥四阶段全量工具（共 29 项，均声明 `output: { schema, render }`）。DSH 0.4.0-alpha.2 通过 `ctx.tools.include` 提供按会话动态筛选的工具源，`get` 与 `getAll` 按当前角色和会话范围判断主对话、群聊与本地 CLI 工具的可见性。缺少作用域时不提供 Bot 工具，执行时再次校验权限，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
+工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆与 M6 本地 CLI 审批桥四阶段全量工具（共 29 项，均声明 `output: { schema, render }`）。DSH 0.4.0-rc.1 通过 `ctx.tools.include` 提供按会话动态筛选的工具源，`get` 与 `getAll` 按当前角色和会话范围判断主对话、群聊与本地 CLI 工具的可见性。缺少作用域时不提供 Bot 工具，执行时再次校验权限，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
 
 - 群聊发送的工具、HTTP 与原生入口共用持久化和成员投递服务。HTTP 发送与工具使用各自的请求标识，同一调用方在同一群内用同一标识重复提交一致的内容时查回原序号。原生入口按群、原会话和消息标识逐条核对拆批投递，已入账的用户消息只补缺失回显。未确认的原批次保留待核验。新标识的引用即使同文也单独核对，已舍弃的引用标识不用于恢复内容。原生失败恢复使用 `POST /omnimux/bots/groups/:id/relay-retry` 和原生发送记录的 `id`。该路由仅恢复当前群内的原始发送或补回显，不能替其他来源创建新消息。
 - `omnimux_bot_group_post` 和 HTTP 新投递遇到正在停止的收件人时返回冲突，不消耗新请求标识。停止完成后可重试。单成员停止保留其他成员的正常投递。停止前发起的旧核验不能重新唤醒该成员。有序群帖停止时解除对旧会话读取、挂载和图片能力查询的等待。若宿主仍在挂载某位已停止成员的会话，新帖中该成员的邀请保留为待核验，其他成员可继续回复。挂载完成后可单独继续该邀请。若挂载由权限设置等其他入口发起，停止后再次准备成员会话时，对冷读取和挂载的等待受群回复宽限期限制，默认 15 秒。

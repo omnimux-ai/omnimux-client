@@ -2626,7 +2626,9 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
   white-space: nowrap;
 }
 
-[data-slot="conversation.input.right"]:has([data-omx-bot-local-model="true"]) ~ [data-slot="conversation.input.model"] > * {
+/* The Host can place the standard model seat inside a layout-neutral wrapper. */
+[data-slot="conversation.input.right"]:has([data-omx-bot-local-model="true"]) ~ [data-slot="conversation.input.model"] > *,
+[data-slot="conversation.input.right"]:has([data-omx-bot-local-model="true"]) ~ div > [data-slot="conversation.input.model"] > * {
   display: none;
 }
 
