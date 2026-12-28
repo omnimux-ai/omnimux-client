@@ -210,6 +210,7 @@ const openreelAliasPlugin = {
   },
 }
 
+import { buildSplitClientBundles, wrapChunkFactory, wrapEntryFactory } from '../../../scripts/shared-chunk-bridge.mjs'
 const sharedExternal = [
   'react',
   'react/jsx-runtime',
@@ -230,109 +231,86 @@ const sharedExternal = [
   'node:url',
 ]
 
-const shellResult = await esbuild.build({
-  absWorkingDir: root,
-  entryPoints: ['src/client/index.js'],
-  bundle: true,
-  format: 'cjs',
-  platform: 'browser',
-  target: 'es2022',
-  jsx: 'automatic',
-  write: false,
-  minifyWhitespace: true,
-  minifySyntax: true,
-  legalComments: 'none',
-  logLevel: 'info',
-  sourcemap: false,
-  define,
-  external: sharedExternal,
-  nodePaths: [
-    join(root, 'node_modules'),
-    join(root, '../../node_modules'),
-  ],
-})
-
-const shellCode = shellResult.outputFiles[0]?.text
-if (!shellCode) throw new Error('esbuild produced no shell output')
-
-const wrapped = `window.__ModuleLoader__.load({
-  id: "omnimux-clip",
-  factory: (require) => {
-    var module = { exports: {} };
-    var exports = module.exports;
-    var __dshLoadChunk = (spec) => {
-      if (typeof require === "function" && typeof require.async === "function") return require.async(spec);
-      return Promise.reject(new Error("Chunk loader unavailable for " + spec));
-    };
-${shellCode}
-    return module.exports;
-  }
-});
-`
-
-const result = await esbuild.build({
-  absWorkingDir: root,
-  entryPoints: ['src/client/studio-chunk.js'],
-  // OpenReel reports save receipts without upload identity. Capture the request
-  // in this bundle's fetch binding and leave the shared window fetch untouched.
-  inject: [join(root, 'src/client/export-canvas-mode.js')],
-  bundle: true,
-  format: 'cjs',
-  platform: 'browser',
-  target: 'es2022',
-  jsx: 'automatic',
-  write: false,
-  metafile: Boolean(metafileOutput),
-  minifyWhitespace: true,
-  minifySyntax: false,
-  minifyIdentifiers: false,
-  legalComments: 'none',
-  logLevel: 'info',
-  sourcemap: false,
-  loader: {
-    '.ts': 'ts',
-    '.tsx': 'tsx',
-    '.js': 'jsx',
-    '.jsx': 'jsx',
-    '.png': 'dataurl',
-    '.jpg': 'dataurl',
-    '.jpeg': 'dataurl',
-    '.gif': 'dataurl',
-    '.svg': 'dataurl',
-    '.webp': 'dataurl',
-    '.woff': 'dataurl',
-    '.woff2': 'dataurl',
-    '.css': 'js',
-    ...assetLoaders,
+const split = await buildSplitClientBundles({
+  esbuild,
+  pluginId: 'omnimux-clip',
+  root,
+  sharedOptions: {
+    format: 'cjs',
+    platform: 'browser',
+    target: 'es2022',
+    jsx: 'automatic',
+    legalComments: 'none',
+    logLevel: 'info',
+    sourcemap: false,
+    define,
+    external: sharedExternal,
+    nodePaths: [
+      join(root, 'node_modules'),
+      join(root, '../../node_modules'),
+    ],
   },
-  define,
-  external: sharedExternal,
-  plugins: [
-    openreelAliasPlugin,
-    tailwindPlugin,
-    browserAssetsPlugin,
-    stubPlugin(/^posthog-js/, 'export default { init() {}, capture() {}, identify() {} }; export const usePostHog = () => ({ capture() {} });'),
-  ],
-  nodePaths: [
-    join(root, 'node_modules'),
-    join(root, '../../node_modules'),
+  entry: {
+    entryPoint: 'src/client/index.js',
+    options: {
+      minifyWhitespace: true,
+      minifySyntax: true,
+    },
+  },
+  chunks: [
+    {
+      name: 'client.studio.js',
+      entryPoint: 'src/client/studio-chunk.js',
+      options: {
+        // OpenReel reports save receipts without upload identity. Capture the request
+        // in this bundle's fetch binding and leave the shared window fetch untouched.
+        inject: [join(root, 'src/client/export-canvas-mode.js')],
+        minifyWhitespace: true,
+        minifySyntax: false,
+        minifyIdentifiers: false,
+        loader: {
+          '.ts': 'ts',
+          '.tsx': 'tsx',
+          '.js': 'jsx',
+          '.jsx': 'jsx',
+          '.png': 'dataurl',
+          '.jpg': 'dataurl',
+          '.jpeg': 'dataurl',
+          '.gif': 'dataurl',
+          '.svg': 'dataurl',
+          '.webp': 'dataurl',
+          '.woff': 'dataurl',
+          '.woff2': 'dataurl',
+          '.css': 'js',
+          ...assetLoaders,
+        },
+        plugins: [
+          openreelAliasPlugin,
+          tailwindPlugin,
+          browserAssetsPlugin,
+          stubPlugin(/^posthog-js/, 'export default { init() {}, capture() {}, identify() {} }; export const usePostHog = () => ({ capture() {} });'),
+        ],
+      },
+    },
   ],
 })
 
-const studioCode = result.outputFiles[0]?.text
+const shellCode = split.entry.code
+const studioCode = split.chunks[0]?.code
+const shellResult = { metafile: split.entry.metafile }
+const result = { metafile: split.chunks[0]?.metafile }
+if (!shellCode) throw new Error('esbuild produced no shell output')
 if (!studioCode) throw new Error('esbuild produced no studio chunk output')
 
-const studioWrapped = `window.__ModuleLoader__.load({
-  id: "omnimux-clip",
-  chunk: "client.studio.js",
-  factory: (require) => {
-    var module = { exports: {} };
-    var exports = module.exports;
-${studioCode}
-    return module.exports;
-  }
-});
-`
+const wrapped = wrapEntryFactory({
+  pluginId: 'omnimux-clip',
+  code: shellCode,
+})
+const studioWrapped = wrapChunkFactory({
+  pluginId: 'omnimux-clip',
+  chunk: 'client.studio.js',
+  code: studioCode,
+})
 
 mkdirSync(dirname(outFile), { recursive: true })
 writeFileSync(outFile, wrapped)

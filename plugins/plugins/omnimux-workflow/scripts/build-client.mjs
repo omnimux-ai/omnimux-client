@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
+import { buildSplitClientBundles, wrapChunkFactory, wrapEntryFactory } from '../../../scripts/shared-chunk-bridge.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(root, '../..');
@@ -62,51 +63,40 @@ const sharedOptions = {
   ],
 }
 
-const result = await esbuild.build({
-  ...sharedOptions,
-  entryPoints: ['src/client/index.js'],
-  minifyWhitespace: true,
-  minifySyntax: true,
-})
-
-const code = result.outputFiles[0]?.text
-if (!code) throw new Error('esbuild produced no output')
-
-const wrapped = `window.__ModuleLoader__.load({
-  id: "omnimux-workflow",
-  factory: (require) => {
-    var module = { exports: {} };
-    var exports = module.exports;
-    var __dshLoadChunk = (spec) => {
-      if (typeof require === "function" && typeof require.async === "function") return require.async(spec);
-      return Promise.reject(new Error("Chunk loader unavailable for " + spec));
-    };
-${code}
-    return module.exports;
-  }
+const split = await buildSplitClientBundles({
+  esbuild,
+  pluginId: 'omnimux-workflow',
+  root,
+  excludeShared: [
+    'lib/generation-core.js',
+    'lib/model-contracts.js',
+  ],
+  sharedOptions,
+  entry: {
+    entryPoint: 'src/client/index.js',
+    options: {
+      minifyWhitespace: true,
+      minifySyntax: true,
+    },
+  },
+  chunks: [
+    {
+      name: 'client.stage.js',
+      entryPoint: 'src/client/stage-chunk.js',
+      options: { minify: true },
+    },
+  ],
 });
-`
 
-const stageResult = await esbuild.build({
-  ...sharedOptions,
-  entryPoints: ['src/client/stage-chunk.js'],
-  minify: true,
-})
-
-const stageCode = stageResult.outputFiles[0]?.text
-if (!stageCode) throw new Error('esbuild produced no stage output')
-
-const stageWrapped = `window.__ModuleLoader__.load({
-  id: "omnimux-workflow",
-  chunk: "client.stage.js",
-  factory: (require) => {
-    var module = { exports: {} };
-    var exports = module.exports;
-${stageCode}
-    return module.exports;
-  }
+const wrapped = wrapEntryFactory({
+  pluginId: 'omnimux-workflow',
+  code: split.entry.code,
 });
-`
+const stageWrapped = wrapChunkFactory({
+  pluginId: 'omnimux-workflow',
+  chunk: 'client.stage.js',
+  code: split.chunks[0].code,
+});
 
 mkdirSync(dirname(outFile), { recursive: true })
 writeFileSync(outFile, wrapped)

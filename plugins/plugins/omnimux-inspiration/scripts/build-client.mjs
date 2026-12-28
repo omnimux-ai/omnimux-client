@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
 import { writePluginHostKitBundle } from '../../../packages/host-kit/scripts/bundle.mjs'
+import { buildSplitClientBundles, wrapChunkFactory, wrapEntryFactory } from '../../../scripts/shared-chunk-bridge.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const outFile = join(root, 'lib', 'client.js')
@@ -22,96 +23,50 @@ const sharedExternal = [
   '@deepseek-ai/dsh-client-ui-primitives',
 ]
 
-const result = await esbuild.build({
-  absWorkingDir: root,
-  entryPoints: ['src/client/index.js'],
-  bundle: true,
-  format: 'cjs',
-  platform: 'browser',
-  jsx: 'automatic',
-  write: false,
-  minifyWhitespace: true,
-  minifySyntax: true,
-  legalComments: 'none',
-  logLevel: 'info',
-  external: sharedExternal,
+const split = await buildSplitClientBundles({
+  esbuild,
+  pluginId: 'omnimux-inspiration',
+  root,
+  sharedOptions: {
+    format: 'cjs',
+    platform: 'browser',
+    jsx: 'automatic',
+    legalComments: 'none',
+    logLevel: 'info',
+    external: sharedExternal,
+  },
+  entry: {
+    entryPoint: 'src/client/index.js',
+    options: { minifyWhitespace: true, minifySyntax: true },
+  },
+  chunks: [
+    {
+      name: 'client.stage.js',
+      entryPoint: 'src/client/stage-chunk.js',
+      options: { minify: true },
+    },
+    {
+      name: 'client.explore.js',
+      entryPoint: 'src/client/explore-chunk.js',
+      options: { minify: true },
+    },
+  ],
 })
 
-const code = result.outputFiles[0]?.text
-if (!code) throw new Error('esbuild produced no output')
-
-const wrapped = `window.__ModuleLoader__.load({
-  id: "omnimux-inspiration",
-  factory: (require) => {
-    var module = { exports: {} };
-    var exports = module.exports;
-    var __dshLoadChunk = (spec) => {
-      if (typeof require === "function" && typeof require.async === "function") return require.async(spec);
-      return Promise.reject(new Error("Chunk loader unavailable for " + spec));
-    };
-${code}
-    return module.exports;
-  }
-});
-`
-
-const stageResult = await esbuild.build({
-  absWorkingDir: root,
-  entryPoints: ['src/client/stage-chunk.js'],
-  bundle: true,
-  format: 'cjs',
-  platform: 'browser',
-  jsx: 'automatic',
-  write: false,
-  minify: true,
-  legalComments: 'none',
-  logLevel: 'info',
-  external: sharedExternal,
+const wrapped = wrapEntryFactory({
+  pluginId: 'omnimux-inspiration',
+  code: split.entry.code,
 })
-
-const stageCode = stageResult.outputFiles[0]?.text
-if (!stageCode) throw new Error('esbuild produced no stage output')
-
-const stageWrapped = `window.__ModuleLoader__.load({
-  id: "omnimux-inspiration",
-  chunk: "client.stage.js",
-  factory: (require) => {
-    var module = { exports: {} };
-    var exports = module.exports;
-${stageCode}
-    return module.exports;
-  }
-});
-`
-
-const exploreResult = await esbuild.build({
-  absWorkingDir: root,
-  entryPoints: ['src/client/explore-chunk.js'],
-  bundle: true,
-  format: 'cjs',
-  platform: 'browser',
-  jsx: 'automatic',
-  write: false,
-  minify: true,
-  legalComments: 'none',
-  logLevel: 'info',
-  external: sharedExternal,
+const stageWrapped = wrapChunkFactory({
+  pluginId: 'omnimux-inspiration',
+  chunk: 'client.stage.js',
+  code: split.chunks[0].code,
 })
-
-const exploreCode = exploreResult.outputFiles[0]?.text
-if (!exploreCode) throw new Error('esbuild produced no explore output')
-
-const exploreWrapped = `window.__ModuleLoader__.load({
-  id: "omnimux-inspiration",
-  chunk: "client.explore.js",
-  factory: (require) => {
-    var module = { exports: {} };
-    var exports = module.exports;
-${exploreCode}
-    return module.exports;
-  }
-});
-`
+const exploreWrapped = wrapChunkFactory({
+  pluginId: 'omnimux-inspiration',
+  chunk: 'client.explore.js',
+  code: split.chunks[1].code,
+})
 
 mkdirSync(dirname(outFile), { recursive: true })
 writeFileSync(outFile, wrapped)

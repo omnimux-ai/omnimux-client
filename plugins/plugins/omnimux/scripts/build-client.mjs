@@ -11,6 +11,7 @@ import {
   writePluginModelContractsBundle,
 } from '../../../packages/client-shared/scripts/bundle-model-contracts.mjs'
 import { writePluginHostKitBundle } from '../../../packages/host-kit/scripts/bundle.mjs'
+import { buildSplitClientBundles, wrapChunkFactory, wrapEntryFactory } from '../../../scripts/shared-chunk-bridge.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const { values } = parseArgs({
@@ -84,56 +85,44 @@ const sharedExternal = [
   '@deepseek-ai/dsh-client-ui-primitives',
 ]
 
-const [result, settingsResult, pickersResult] = await Promise.all([
-  esbuild.build({
-    absWorkingDir: root,
-    entryPoints: ['src/client/index.js'],
-    bundle: true,
+const split = await buildSplitClientBundles({
+  esbuild,
+  pluginId: 'omnimux',
+  root,
+  sharedOptions: {
     format: 'cjs',
     platform: 'browser',
     jsx: 'automatic',
-    write: false,
-    minifyWhitespace: false,
-    minifySyntax: true,
-    legalComments: 'none',
-    logLevel: 'info',
-    metafile: true,
-    plugins: releasePlugin,
-    external: sharedExternal,
-  }),
-  esbuild.build({
-    absWorkingDir: root,
-    entryPoints: ['src/client/settings-chunk.js'],
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    jsx: 'automatic',
-    write: false,
-    minify: true,
     legalComments: 'none',
     logLevel: 'info',
     plugins: releasePlugin,
     external: sharedExternal,
-  }),
-  esbuild.build({
-    absWorkingDir: root,
-    entryPoints: ['src/client/pickers-chunk.js'],
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    jsx: 'automatic',
-    write: false,
-    minify: true,
-    legalComments: 'none',
-    logLevel: 'info',
-    plugins: releasePlugin,
-    external: sharedExternal,
-  }),
-])
+  },
+  entry: {
+    entryPoint: 'src/client/index.js',
+    options: {
+      minifyWhitespace: false,
+      minifySyntax: true,
+    },
+  },
+  chunks: [
+    {
+      name: 'client.settings.js',
+      entryPoint: 'src/client/settings-chunk.js',
+      options: { minify: true },
+    },
+    {
+      name: 'client.pickers.js',
+      entryPoint: 'src/client/pickers-chunk.js',
+      options: { minify: true },
+    },
+  ],
+})
 
-let code = result.outputFiles[0]?.text
-const settingsCode = settingsResult.outputFiles[0]?.text
-const pickersCode = pickersResult.outputFiles[0]?.text
+let code = split.entry.code
+const settingsCode = split.chunks[0]?.code
+const pickersCode = split.chunks[1]?.code
+const result = { metafile: split.entry.metafile }
 if (!code || !settingsCode || !pickersCode) throw new Error('esbuild produced no output')
 if (releaseMarker !== undefined && !bundledReleaseMarker) {
   throw new Error('The staged OmniMux client did not bundle its release channel')
@@ -142,6 +131,8 @@ if (releaseMarker !== undefined && !bundledReleaseMarker) {
 // while stripping whitespace from the rest of the eager bundle.
 const menuStartMarker = '// src/plugin-lifecycle.json\n'
 const menuEndMarker = '\n// src/client/workbench/workspace-layout-store.js\n'
+const hasRealMenuSources = existsSync(join(root, 'src', 'plugin-lifecycle.json'))
+  && existsSync(join(root, 'src', 'client', 'workbench', 'workspace-layout-store.js'))
 const menuStart = code.indexOf(menuStartMarker)
 const menuEnd = menuStart >= 0 ? code.indexOf(menuEndMarker, menuStart) : -1
 if (menuStart >= 0 && menuEnd > menuStart) {
@@ -150,45 +141,25 @@ if (menuStart >= 0 && menuEnd > menuStart) {
     esbuild.transform(code.slice(menuEnd + menuEndMarker.length), { minifyWhitespace: true, legalComments: 'none' }),
   ])
   code = `${before.code}\n${code.slice(menuStart, menuEnd)}${menuEndMarker}${after.code}`
+} else if (hasRealMenuSources) {
+  throw new Error('omnimux build-client: expected explore-menu slice markers not found in entry bundle')
 }
 
-const wrapped = `window.__ModuleLoader__.load({
-  id: "omnimux",
-  factory: (require) => {
-    var module = { exports: {} };
-    var exports = module.exports;
-    if (typeof window !== "undefined") window.__dshClientRequire__ = require;
-    var __dshLoadChunk = (spec) => {
-      if (typeof require === "function" && typeof require.async === "function") return require.async(spec);
-      return Promise.reject(new Error("Chunk loader unavailable for " + spec));
-    };
-${code}
-    return module.exports;
-  }
-});
-`
-const settingsWrapped = `window.__ModuleLoader__.load({
-  id: "omnimux",
-  chunk: "client.settings.js",
-  factory: (require) => {
-    var module = { exports: {} };
-    var exports = module.exports;
-${settingsCode}
-    return module.exports;
-  }
-});
-`
-const pickersWrapped = `window.__ModuleLoader__.load({
-  id: "omnimux",
-  chunk: "client.pickers.js",
-  factory: (require) => {
-    var module = { exports: {} };
-    var exports = module.exports;
-${pickersCode}
-    return module.exports;
-  }
-});
-`
+const wrapped = wrapEntryFactory({
+  pluginId: 'omnimux',
+  prelude: 'if (typeof window !== "undefined") window.__dshClientRequire__ = require;',
+  code,
+})
+const settingsWrapped = wrapChunkFactory({
+  pluginId: 'omnimux',
+  chunk: 'client.settings.js',
+  code: settingsCode,
+})
+const pickersWrapped = wrapChunkFactory({
+  pluginId: 'omnimux',
+  chunk: 'client.pickers.js',
+  code: pickersCode,
+})
 
 mkdirSync(dirname(outFile), { recursive: true })
 writeFileSync(outFile, wrapped)

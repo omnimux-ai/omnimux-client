@@ -8,10 +8,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
+import { buildSplitClientBundles, wrapChunkFactory, wrapEntryFactory } from '../../../scripts/shared-chunk-bridge.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const entryFile = join(root, 'src', 'client', 'apply.js')
-const stageEntryFile = join(root, 'src', 'client', 'stage-chunk.js')
 const outFile = join(root, 'lib', 'client.js')
 const stageOutFile = join(root, 'lib', 'client.stage.js')
 
@@ -39,68 +38,51 @@ const catalogSlimPlugin = {
   },
 }
 
-const result = await esbuild.build({
-  absWorkingDir: root,
-  entryPoints: [entryFile],
-  bundle: true,
-  format: 'cjs',
-  platform: 'browser',
-  charset: 'utf8',
-  write: false,
-  minifyWhitespace: true,
-  minifySyntax: true,
-  legalComments: 'none',
-  logLevel: 'info',
-  plugins: [catalogSlimPlugin],
-  external: sharedExternal,
+const split = await buildSplitClientBundles({
+  esbuild,
+  pluginId: 'omnimux-market',
+  root,
+  excludeShared: [
+    'catalog/index.json',
+    'catalog/preset-skills.json',
+    'catalog/bundled-skills.json',
+    'catalog/skill-recommendations.json',
+    'dsh.manifest.json',
+  ],
+  sharedOptions: {
+    format: 'cjs',
+    platform: 'browser',
+    charset: 'utf8',
+    legalComments: 'none',
+    logLevel: 'info',
+    external: sharedExternal,
+  },
+  entry: {
+    entryPoints: ['src/client/apply.js'],
+    options: {
+      minifyWhitespace: true,
+      minifySyntax: true,
+      plugins: [catalogSlimPlugin],
+    },
+  },
+  chunks: [
+    {
+      name: 'client.stage.js',
+      entryPoint: 'src/client/stage-chunk.js',
+      options: { minify: true },
+    },
+  ],
 })
 
-const code = result.outputFiles[0]?.text
-if (!code) throw new Error('esbuild produced no output')
-
-const wrapped = `window.__ModuleLoader__.load({
-  id: "omnimux-market",
-  factory: (require) => {
-    var module = { exports: {} };
-    var exports = module.exports;
-    var __dshLoadChunk = (spec) => {
-      if (typeof require === "function" && typeof require.async === "function") return require.async(spec);
-      return Promise.reject(new Error("Chunk loader unavailable for " + spec));
-    };
-${code}
-    return module.exports;
-  },
-});
-`
-
-const stageResult = await esbuild.build({
-  absWorkingDir: root,
-  entryPoints: [stageEntryFile],
-  bundle: true,
-  format: 'cjs',
-  platform: 'browser',
-  charset: 'utf8',
-  write: false,
-  minify: true,
-  legalComments: 'none',
-  logLevel: 'info',
-  external: sharedExternal,
+const wrapped = wrapEntryFactory({
+  pluginId: 'omnimux-market',
+  code: split.entry.code,
 })
-
-const stageCode = stageResult.outputFiles[0]?.text
-if (!stageCode) throw new Error('esbuild produced no stage output')
-
-const stageWrapped = `window.__ModuleLoader__.load({
-  id: "omnimux-market",
-  chunk: "client.stage.js",
-  factory: (require) => {
-    var module = { exports: {} };
-    var exports = module.exports;
-${stageCode}
-    return module.exports;
-  },
-});
-`
+const stageWrapped = wrapChunkFactory({
+  pluginId: 'omnimux-market',
+  chunk: 'client.stage.js',
+  code: split.chunks[0].code,
+})
 
 mkdirSync(dirname(outFile), { recursive: true })
 writeFileSync(outFile, wrapped)
