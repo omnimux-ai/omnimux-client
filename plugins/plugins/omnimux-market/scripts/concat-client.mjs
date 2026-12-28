@@ -48,6 +48,8 @@ const split = await buildSplitClientBundles({
     'catalog/bundled-skills.json',
     'catalog/skill-recommendations.json',
     'dsh.manifest.json',
+    'src/client/skill-picker-logic.js',
+    'src/client/plaza/plazaUtils.js',
   ],
   sharedOptions: {
     format: 'cjs',

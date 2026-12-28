@@ -142,10 +142,19 @@ function createSharedChunkPlugin({ pluginId, sharedByAbsPath }) {
   }
 }
 
+function stripComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')
+}
+
 /**
  * Build an entry bundle and one or more lazy chunk bundles while bridging any
  * shared local source module through the entry bundle's non-enumerable
  * `__dshShared` registry.
+ *
+ * Only exclude identical stateless modules via `excludeShared`. If an entry
+ * transform plugin diverges a module from chunks (such as slimming a catalog
+ * JSON), list every transitive shared importer of that module in
+ * `excludeShared` as well so chunks retain their full copy.
  */
 export async function buildSplitClientBundles({
   esbuild,
@@ -198,9 +207,16 @@ export async function buildSplitClientBundles({
     ...chunkOptsList.map((opts) => esbuild.build(opts)),
   ])
 
+  const fsMod = readFileText ? null : await import('node:fs')
+  const readText = readFileText ?? ((p) => fsMod.readFileSync(p, 'utf8'))
+
+  const entrySource = existsSync(entryAbs) ? stripComments(readText(entryAbs)) : ''
   const entryOutputExports = Object.values(pass1Entry.metafile?.outputs ?? {})[0]?.exports ?? []
-  if (entryOutputExports.includes('default')) {
-    throw new Error(`${pluginId}: entry ${entry.entryPoint} has a default export; shared-chunk-bridge only forwards named exports`)
+  if (
+    entryOutputExports.includes('default')
+    || /\bexport\s+(?:default\b|\{[^}]*\bas\s+default\b)/.test(entrySource)
+  ) {
+    throw new Error(`${pluginId}: entry ${resolvedEntryPoint} has a default export; shared-chunk-bridge only forwards named exports`)
   }
 
   const entryInputs = collectLocalInputs(pass1Entry.metafile, rootAbs, rootReal, excludedAbsPaths)
@@ -220,8 +236,6 @@ export async function buildSplitClientBundles({
     }
   }
   if (siblingMap.size > 0) {
-    const fsMod = readFileText ? null : await import('node:fs')
-    const readText = readFileText ?? ((p) => fsMod.readFileSync(p, 'utf8'))
     for (const [abs, chunkNames] of siblingMap.entries()) {
       if (chunkNames.length < 2 || !existsSync(abs)) continue
       if (/\.(?:json|css|svg|png|jpg|jpeg|webp|woff2?)$/i.test(abs)) continue

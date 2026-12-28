@@ -201,4 +201,33 @@ test('built split plugins share critical stateful modules through entry __dshSha
       assert.match(chunkSource, /__dshShared/, `${item.plugin}/${chunkRel} must read __dshShared from entry`)
     }
   }
+
+  // Ensure omnimux-market's stage chunk keeps the full catalog instead of reusing the slimmed entry copy.
+  const marketEntryShared = readSharedKeysFromBundle(join(pluginsDir, 'omnimux-market', 'lib/client.js'))
+  assert.equal(marketEntryShared.has('src/client/skill-picker-logic.js'), false)
+  assert.equal(marketEntryShared.has('src/client/plaza/plazaUtils.js'), false)
+  const marketStage = readFileSync(join(pluginsDir, 'omnimux-market', 'lib/client.stage.js'), 'utf8')
+  assert.match(marketStage, /ad-creative-strategist/, 'omnimux-market stage chunk must retain non-bundled catalog items')
+  assert.match(marketStage, /skillScenarios/, 'omnimux-market stage chunk must retain scenario metadata')
+  assert.ok((marketStage.match(/kind:"skill"/g) ?? []).length >= 100, 'omnimux-market stage chunk must ship the full skill catalog')
+})
+
+test('buildSplitClientBundles rejects default-exporting CJS entries with resolved path', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-shared-bridge-default-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'src'), { recursive: true })
+  writeFileSync(join(dir, 'src/entry.js'), 'export default function main() { return 1 }\n')
+  writeFileSync(join(dir, 'src/chunk.js'), 'export const value = 2\n')
+
+  await assert.rejects(
+    buildSplitClientBundles({
+      esbuild,
+      pluginId: 'demo-plugin',
+      root: dir,
+      sharedOptions: { format: 'cjs', platform: 'browser' },
+      entry: { entryPoints: ['src/entry.js'] },
+      chunks: [{ name: 'client.chunk.js', entryPoint: 'src/chunk.js' }],
+    }),
+    /entry src\/entry\.js has a default export/,
+  )
 })
