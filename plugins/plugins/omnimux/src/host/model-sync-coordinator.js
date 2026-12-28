@@ -271,6 +271,8 @@ export function createModelSyncCoordinator(ctx, deps) {
     if (catalogCache && catalogKeysEqual(catalogCache.key, key)) {
       return catalogCache
     }
+    const rawToolModel = typeof settingsDefaults?.toolModel === 'string' ? settingsDefaults.toolModel.trim() : ''
+    const configuredToolModel = rawToolModel && rawToolModel !== 'auto' ? rawToolModel : ''
     const body = Object.freeze({
       ...buildModelCatalog({
         text: hub.text,
@@ -286,6 +288,7 @@ export function createModelSyncCoordinator(ctx, deps) {
       }),
       // Session-reachable provider:model pairs for the tool-model picker.
       tools: listSessionModels(settingsService, liveLlmModelSnapshot, descriptors === 'err' ? undefined : descriptors),
+      ...(configuredToolModel ? { toolModel: configuredToolModel } : {}),
     })
     catalogCache = { key, body, buf: null, etag: '' }
     return catalogCache
@@ -663,7 +666,11 @@ export function createModelSyncCoordinator(ctx, deps) {
         invalidateDescribeCache(getSettings())
         if (ns === 'omnimux' || ns === PI_AI_NAMESPACE) {
           invalidateCatalogCache()
-          if (ns === 'omnimux') onOmnimuxSettingsChanged?.()
+          if (ns === 'omnimux') {
+            onOmnimuxSettingsChanged?.()
+            hubEvents.emit({ type: 'omnimux:model-catalog-updated' })
+            ctx.emit?.('omnimux/model-catalog-updated')
+          }
           if (ns === PI_AI_NAMESPACE && composerWriteDepth > 0) {
             pendingExternalPiAiUpdate = true
             return
@@ -754,6 +761,14 @@ export function createModelSyncCoordinator(ctx, deps) {
     // Credentials and ConfigEditor may arrive after apply time in Cordis boot order;
     // wait for them before issuing initial credential-backed syncs.
     if (typeof ctx.inject === 'function') {
+      ctx.inject(['settings'], (settingsCtx) => {
+        const s = settingsCtx?.settings ?? settingsCtx?.get?.('settings') ?? null
+        if (!s || disposed) return
+        ensureEventBackedSettings(s)
+        settingsCtx?.effect?.(() => () => {
+          unmarkSettingsEventBacked(s)
+        }, 'omnimux: settings event-backed mark')
+      })
       ctx.inject(['credentials'], (credCtx) => {
         const injected = credCtx?.credentials ?? credCtx?.get?.('credentials') ?? null
         injectedCredentials = injected

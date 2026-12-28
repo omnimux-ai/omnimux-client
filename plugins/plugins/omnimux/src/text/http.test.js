@@ -203,4 +203,76 @@ describe('toolModel fail-loud at the HTTP route', () => {
     assert.equal(accountResolves, 0)
     assert.equal(requests, 0)
   })
+
+  it('fallback direct branch resolves default model lazily from settings instead of hardcoding gemini-3.8-flash', async () => {
+    const server = createMockWebServer()
+    const seen = []
+    let settingsReads = 0
+    registerTextCompleteRoutes(server, {
+      getSettings: () => {
+        settingsReads += 1
+        return {
+          describe: () => [{ ns: 'omnimux', value: { defaultTextModel: 'seed-evolving' }, user: { defaultTextModel: 'seed-evolving' } }],
+        }
+      },
+      getCredentials: () => ({ resolve: async () => ({ value: `sk-${'h'.repeat(48)}` }) }),
+      env: {},
+      fetcher: async (_url, init) => {
+        seen.push(JSON.parse(init.body))
+        return new Response(JSON.stringify({ choices: [{ message: { content: 'lazy-fallback-ok' } }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      },
+    })
+    const handler = server.routes.get('exact:/omnimux/text/complete')
+    const req = Object.assign(createStream(['{"prompt":"hi"}']), { method: 'POST', headers: {} })
+    const res = createMockRes()
+    await handler(req, res)
+    assert.equal(res.statusCode, 200)
+    assert.equal(JSON.parse(res.body).text, 'lazy-fallback-ok')
+    assert.ok(settingsReads >= 1)
+    assert.equal(seen[0].model, 'seed-evolving')
+  })
+
+  it('fallback direct branch refuses toolModel and BYOK defaultTextModel instead of sending them to official endpoint', async () => {
+    const server = createMockWebServer()
+    let requests = 0
+    registerTextCompleteRoutes(server, {
+      getSettings: () => ({
+        describe: () => [{ ns: 'omnimux', value: { toolModel: 'custom:m' }, user: { toolModel: 'custom:m' } }],
+      }),
+      getCredentials: () => ({ resolve: async () => ({ value: `sk-${'i'.repeat(48)}` }) }),
+      env: {},
+      fetcher: async () => { requests += 1; throw new Error('must not hit official endpoint') },
+    })
+    const handler = server.routes.get('exact:/omnimux/text/complete')
+    const res1 = createMockRes()
+    await handler(Object.assign(createStream(['{"prompt":"hi"}']), { method: 'POST', headers: {} }), res1)
+    assert.equal(JSON.parse(res1.body).code, 'omnimux-unconfigured')
+    assert.equal(requests, 0)
+
+    const server2 = createMockWebServer()
+    const byokSettings = {
+      defaultTextModel: 'openai:gpt-custom',
+      byokProviders: [{
+        provider: 'openai',
+        endpoint: 'https://byok.example/v1',
+        capabilities: ['text'],
+        models: { text: 'gpt-custom' },
+      }],
+    }
+    registerTextCompleteRoutes(server2, {
+      getSettings: () => ({
+        describe: () => [{ ns: 'omnimux', value: byokSettings, user: byokSettings }],
+      }),
+      getCredentials: () => ({ resolve: async () => ({ value: `sk-${'j'.repeat(48)}` }) }),
+      env: {},
+      fetcher: async () => { requests += 1; throw new Error('must not hit official endpoint') },
+    })
+    const res2 = createMockRes()
+    await server2.routes.get('exact:/omnimux/text/complete')(Object.assign(createStream(['{"prompt":"hi"}']), { method: 'POST', headers: {} }), res2)
+    assert.equal(JSON.parse(res2.body).code, 'omnimux-unconfigured')
+    assert.equal(requests, 0)
+  })
 })

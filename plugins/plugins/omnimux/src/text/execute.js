@@ -17,7 +17,11 @@ import {
   resolveTextOutputCap,
   runOfficialSubmitGuard,
 } from './official-dispatch.js'
-import { executePinnedTextLane, resolvePinnedTarget } from './pinned-lane.js'
+import {
+  executePinnedTextLane,
+  resolveExplicitToolModel,
+  resolveSessionModel,
+} from './pinned-lane.js'
 import { executeAgentTextLane } from './agent-lane.js'
 
 function safeReadScenarioSettings(settingsService) {
@@ -27,6 +31,25 @@ function safeReadScenarioSettings(settingsService) {
     console.debug('omnimux:text readScenarioSettings failed', cause instanceof Error ? cause.message : String(cause))
     return {}
   }
+}
+
+function catalogRowModalities(row) {
+  if (Array.isArray(row?.inputCapability?.modalities) && row.inputCapability.modalities.length > 0) {
+    return row.inputCapability.modalities
+  }
+  if (Array.isArray(row?.input) && row.input.length > 0) {
+    return row.input
+  }
+  return ['text']
+}
+
+function rowCoversReferences(row, references) {
+  const modalities = catalogRowModalities(row)
+  return references.every((asset) => modalities.includes(asset.type))
+}
+
+function isSelectableCatalogRow(row) {
+  return Boolean(row && row.selectable !== false && row.executionStatus === 'ready')
 }
 
 /**
@@ -101,8 +124,11 @@ export async function executeOmnimuxText(input) {
 
   // Model resolution when the caller did not pin an explicit model or channel:
   //   1. Plugin config `omnimux.toolModel` (or per-call `input.toolModel`) when set;
-  //   2. Otherwise the active session model (`agents.get(sessionId).model.current()`
-  //      → `agents.currentInitiator().model.current()` → `agentDefaultModel.currentSelection()`).
+  //   2. Explicit user-configured `defaultAnalysisModel` (for media refs) or
+  //      `defaultTextModel` (for plain text) when usable in the live catalog;
+  //   3. Otherwise the active session model (`agents.get(sessionId).model.current()`
+  //      → `agents.currentInitiator().model.current()` → `agentDefaultModel.currentSelection()`);
+  //   4. Otherwise the live snapshot-bounded catalog recommendation.
   // No silent fallback or implicit model switching: unsupported modalities,
   // missing providers, or upstream errors fail loudly so the user can switch
   // models or configure `toolModel`.
@@ -124,13 +150,14 @@ export async function executeOmnimuxText(input) {
     || hasExplicitStrategy
     || hasExplicitAllowedGroups,
   )
-  const pinnedTarget = resolvePinnedTarget(input, {
+  const runtimeSettings = safeReadScenarioSettings(input.settings)
+  const explicitToolTarget = resolveExplicitToolModel(input, {
     hasExplicitCallerRoute,
-    readScenarioSettingsSafe: safeReadScenarioSettings,
+    readScenarioSettingsSafe: () => runtimeSettings,
   })
-  if (pinnedTarget !== null) {
+  if (explicitToolTarget !== null) {
     return executePinnedTextLane({
-      pinnedTarget,
+      pinnedTarget: explicitToolTarget,
       prompt,
       references,
       hasComplexMedia,
@@ -142,7 +169,56 @@ export async function executeOmnimuxText(input) {
     })
   }
 
-  const runtimeSettings = safeReadScenarioSettings(input.settings)
+  const effectiveEnv = input.env ?? process.env
+  let cachedCatalog = null
+  const getCatalog = () => {
+    if (!cachedCatalog) {
+      cachedCatalog = buildModelCatalog({ text, gate, env: effectiveEnv, settingsDefaults: runtimeSettings, snapshot })
+    }
+    return cachedCatalog
+  }
+
+  /** @type {{ id: string, row: Record<string, any> } | null} */
+  let explicitUserDefault = null
+  if (!hasExplicitCallerRoute) {
+    const rawExplicitSetting = String(
+      references.length ? (runtimeSettings.defaultAnalysisModel ?? '') : (runtimeSettings.defaultTextModel ?? ''),
+    ).trim()
+    const envOverlay = typeof effectiveEnv?.OMNIMUX_TEXT_DEFAULT_MODEL === 'string'
+      ? effectiveEnv.OMNIMUX_TEXT_DEFAULT_MODEL.trim()
+      : ''
+    const hasExplicitDefault = Boolean(
+      (rawExplicitSetting && rawExplicitSetting !== 'auto')
+      || (envOverlay && envOverlay !== 'auto' && references.length === 0),
+    )
+    if (hasExplicitDefault) {
+      const catalog = getCatalog()
+      const metaKey = references.length ? 'analysis' : 'text'
+      const meta = catalog.defaultsMeta?.[metaKey]
+      const chosenId = (meta?.source === 'user' || meta?.source === 'env') ? catalog.defaults?.[metaKey] : ''
+      const chosenRow = chosenId ? catalog.text.find((row) => row.id === chosenId) : undefined
+      if (isSelectableCatalogRow(chosenRow) && rowCoversReferences(chosenRow, references)) {
+        explicitUserDefault = { id: chosenId, row: chosenRow }
+      }
+    }
+    if (!explicitUserDefault) {
+      const sessionTarget = resolveSessionModel(input)
+      if (sessionTarget !== null) {
+        return executePinnedTextLane({
+          pinnedTarget: sessionTarget,
+          prompt,
+          references,
+          hasComplexMedia,
+          reasoning,
+          text,
+          gate,
+          input,
+          snapshot,
+        })
+      }
+    }
+  }
+
   const runtime = getRuntimeContractIndex({
     ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
     snapshot,
@@ -160,7 +236,29 @@ export async function executeOmnimuxText(input) {
   const explicitOfficial = channelIntent.isOfficialChannel
     || Boolean(inputModelId && (CHAT_MODEL_IDS.includes(inputModelId) || gatewayTextIds.has(inputModelId)) && !targetChannel)
   let scenarioSettings = runtimeSettings
-  if (channelIntent.isByokChannel || isExplicitAgent || explicitOfficial) {
+  let explicitByokModel = ''
+  if (explicitUserDefault) {
+    if (explicitUserDefault.row.source === 'custom' && explicitUserDefault.row.providerId) {
+      scenarioSettings = {
+        ...runtimeSettings,
+        scenarioBindings: {
+          ...runtimeSettings.scenarioBindings,
+          [scenario]: { channel: 'byok', provider: explicitUserDefault.row.providerId },
+        },
+      }
+      const prefix = `${explicitUserDefault.row.providerId}:`
+      explicitByokModel = explicitUserDefault.row.label
+        || (explicitUserDefault.id.startsWith(prefix) ? explicitUserDefault.id.slice(prefix.length) : explicitUserDefault.id)
+    } else {
+      scenarioSettings = {
+        ...runtimeSettings,
+        scenarioBindings: {
+          ...runtimeSettings.scenarioBindings,
+          [scenario]: { channel: 'official' },
+        },
+      }
+    }
+  } else if (channelIntent.isByokChannel || isExplicitAgent || explicitOfficial) {
     const binding = channelIntent.isByokChannel
       ? { channel: 'byok', provider: channelIntent.byokProvider }
       : { channel: isExplicitAgent ? 'agent' : 'official' }
@@ -184,7 +282,7 @@ export async function executeOmnimuxText(input) {
   const useAgent = choice.channel === 'agent'
   if (useAgent && references.length) throw new OmnimuxError('omnimux-invalid-request', '本机助手只承接纯文字，请配置素材理解服务')
   const isOfficialRequest = choice.channel === 'official'
-  if (isOfficialRequest && !input.env) input = { ...input, env: process.env }
+  if (isOfficialRequest && !input.env) input = { ...input, env: effectiveEnv }
 
   // A saved local CLI binding owns text execution. Other agent bindings
   // retain the authenticated route and its model-selection rules.
@@ -212,18 +310,27 @@ export async function executeOmnimuxText(input) {
   // recommendation rather than silently submitting an incompatible call.
   let officialText = text
   if (isOfficialRequest && !input.model) {
-    const catalog = buildModelCatalog({ text, gate, env: input.env || {}, settingsDefaults: runtimeSettings, snapshot })
-    // `defaults.text` is the plain-text pick; `defaults.analysis` is already a
-    // compatibility-filtered multimodal pick (catalog/list.js), so a saved id
-    // that can't take the references degrades to it instead of an invalid call.
-    const candidate = references.length
-      ? catalog.defaults.analysis || catalog.defaults.text
-      : catalog.defaults.text
-    const compatible = catalog.text.find((row) => row.id === candidate)
-    if (compatible && references.every((asset) => (compatible.input ?? ['text']).includes(asset.type))) {
-      officialText = { ...text, defaultModel: candidate }
-    } else if (references.length === 0 && candidate) {
-      officialText = { ...text, defaultModel: candidate }
+    if (explicitUserDefault && explicitUserDefault.row.source !== 'custom') {
+      officialText = { ...text, defaultModel: explicitUserDefault.id }
+    } else {
+      const catalog = getCatalog()
+      // `defaults.text` is the plain-text pick; `defaults.analysis` is already a
+      // compatibility-filtered multimodal pick (catalog/list.js), so a saved id
+      // that can't take the references degrades to it instead of an invalid call.
+      const candidate = references.length
+        ? catalog.defaults.analysis || catalog.defaults.text
+        : catalog.defaults.text
+      const compatible = catalog.text.find((row) => row.id === candidate)
+      if (compatible && rowCoversReferences(compatible, references)) {
+        officialText = { ...text, defaultModel: candidate }
+      } else if (references.length > 0) {
+        const fallbackRow = catalog.text.find((row) => isSelectableCatalogRow(row) && rowCoversReferences(row, references))
+        if (fallbackRow) {
+          officialText = { ...text, defaultModel: fallbackRow.id }
+        }
+      } else if (candidate) {
+        officialText = { ...text, defaultModel: candidate }
+      }
     }
   }
   const route = useByok
@@ -240,7 +347,10 @@ export async function executeOmnimuxText(input) {
   const maxTokens = resolveTextOutputCap(input, route ? route.maxTokens : text.maxTokens, route?.providerId)
   const system = typeof input.system === 'string' ? input.system.trim() : ''
 
-  const { probed, assets } = await probeMediaReferences(references, input, { requireAttachments: true })
+  const wantsChannels = Boolean(route && route.routed && route.candidates.length > 0)
+  const usesAccountKeyResolver = isOfficialRequest && typeof input.resolveOfficialApiKey === 'function'
+  const usesDirectChat = useByok || hasComplexMedia || wantsChannels || usesAccountKeyResolver
+  const { probed, assets } = await probeMediaReferences(references, input, { requireAttachments: !usesDirectChat })
   // BYOK models are user-defined; the official submit/output guard does not
   // know them, so it only runs for the official route.
   const guardPlan = useByok
@@ -273,7 +383,7 @@ export async function executeOmnimuxText(input) {
     }
     // The user's endpoint knows their model, not the official directory's.
     // An explicit caller model wins; otherwise the tested runtimeKeyModel goes.
-    const byokModel = (typeof input.model === 'string' ? input.model.split('@')[0].trim() : '') || choice.model
+    const byokModel = (typeof input.model === 'string' ? input.model.split('@')[0].trim() : '') || explicitByokModel || choice.model
     if (!byokModel) {
       throw new OmnimuxError('omnimux-unconfigured', '自备密钥缺少模型名')
     }
@@ -301,8 +411,6 @@ export async function executeOmnimuxText(input) {
   // model id against the provider's declared list, so `model@group` fails before
   // any request. Routing intent therefore uses the same direct chat path as a
   // video input, which carries the group and its failover candidates.
-  const wantsChannels = route.routed && route.candidates.length > 0
-  const usesAccountKeyResolver = isOfficialRequest && typeof input.resolveOfficialApiKey === 'function'
   const declaredReasoning = resolveDeclaredReasoning(input.settings, route.providerId, route.modelId, reasoning)
   if (hasComplexMedia || wantsChannels || usesAccountKeyResolver) {
     return dispatchOfficialChat({

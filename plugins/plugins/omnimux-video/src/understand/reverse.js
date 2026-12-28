@@ -92,6 +92,7 @@ export function buildReverseUserText(opts) {
  *   model?: string,
  *   maxTokens?: number,
  *   targetId?: string,
+ *   sessionId?: unknown,
  *   signal?: AbortSignal,
  *   headlessSkill?: { run: (request: object) => Promise<any> } | (() => unknown),
  *   inspirationLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
@@ -145,6 +146,9 @@ export async function executeVideoReversePrompt(input) {
       label: `反推提示词：${packed.name}`,
       ownerPlugin: 'omnimux-video',
       ...(typeof input.targetId === 'string' && input.targetId.trim() ? { targetId: input.targetId.trim() } : {}),
+      ...(input.sessionId !== undefined && input.sessionId !== null && String(input.sessionId).trim() !== ''
+        ? { sessionId: input.sessionId }
+        : {}),
       ...(model ? { model } : {}),
       maxTokens,
       signal: input.signal,

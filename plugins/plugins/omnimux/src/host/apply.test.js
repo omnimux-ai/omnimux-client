@@ -852,4 +852,48 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
       rmSync(tempHome, { recursive: true, force: true })
     }
   })
+
+  it('emits omnimux:model-catalog-updated and exposes updated toolModel/defaults on settings/document-updated', () => {
+    const handlers = new Map()
+    const emitted = []
+    const provided = new Map()
+    let currentSettings = { toolModel: '', defaultAnalysisModel: '' }
+    const settingsService = {
+      describe: () => [{ ns: 'omnimux', value: currentSettings, user: currentSettings, revision: 1 }],
+    }
+    apply({
+      tools: { register() {} },
+      provide(name, api) { provided.set(name, api) },
+      get(name) { return name === 'settings' ? settingsService : undefined },
+      on(event, fn) {
+        const list = handlers.get(event) ?? []
+        list.push(fn)
+        handlers.set(event, list)
+      },
+      emit(event) { emitted.push(event) },
+      effect() {},
+    }, { official: { mount: false }, catalog: { remote: false } })
+
+    const hubEvents = provided.get('hubEvents')
+    const busEvents = []
+    const off = hubEvents.subscribe((ev) => busEvents.push(ev.type))
+    try {
+      const before = provided.get('modelCatalog').list()
+      assert.equal(before.toolModel, undefined)
+
+      currentSettings = { toolModel: 'omnimux:gemini-4-argon', defaultAnalysisModel: 'seed-evolving' }
+      for (const listener of handlers.get('settings/document-updated') ?? []) {
+        listener('omnimux', 2)
+      }
+
+      const after = provided.get('modelCatalog').list()
+      assert.equal(after.toolModel, 'omnimux:gemini-4-argon')
+      assert.equal(after.defaults.analysis, 'seed-evolving')
+      assert.equal(after.defaultsMeta.analysis.source, 'user')
+      assert.ok(busEvents.includes('omnimux:model-catalog-updated'))
+      assert.ok(emitted.includes('omnimux/model-catalog-updated'))
+    } finally {
+      off()
+    }
+  })
 })

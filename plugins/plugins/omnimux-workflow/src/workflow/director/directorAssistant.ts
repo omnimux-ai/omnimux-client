@@ -163,12 +163,26 @@ export function createDirectorAssistant({ host, getSeam, assetsStore, gateway, t
     confirm(workspaceId, nodeId, source);
     return { path, metadata };
   }
-  async function select(kind: 'text' | 'image', prompt: string, media?: Awaited<ReturnType<typeof image>>) {
-    const catalog = await catalogSnapshot();
-    const candidates = choices(kind, catalog);
+  async function select(kind: 'text' | 'image', prompt: string, media?: Awaited<ReturnType<typeof image>>, preloadedCatalog?: CapabilityCatalog) {
+    const catalog = preloadedCatalog ?? await catalogSnapshot();
+    const defaults = (catalog?.defaults ?? {}) as Record<string, unknown>;
+    const rawAnalysis = typeof defaults.analysis === 'string' && defaults.analysis.trim() ? defaults.analysis.trim() : '';
+    const rawText = typeof defaults.text === 'string' && defaults.text.trim() ? defaults.text.trim() : '';
+    const preferredRaw = kind === 'text' ? (rawAnalysis || rawText) : defaults.image;
+    const preferredModelId = typeof preferredRaw === 'string' ? preferredRaw.trim() : '';
+    const models = (catalog?.models as Model[] | undefined) ?? [];
+    const modelById = new Map(models.map(model => [model.id, model]));
+    const candidates = [...choices(kind, catalog)].sort((a, b) => {
+      const aPreferred = preferredModelId && a.model === preferredModelId ? 0 : 1;
+      const bPreferred = preferredModelId && b.model === preferredModelId ? 0 : 1;
+      if (aPreferred !== bPreferred) return aPreferred - bPreferred;
+      const aDefaultGroup = modelById.get(a.model)?.channelGroups?.find(row => row.id === a.group)?.default === true ? 0 : 1;
+      const bDefaultGroup = modelById.get(b.model)?.channelGroups?.find(row => row.id === b.group)?.default === true ? 0 : 1;
+      return aDefaultGroup - bDefaultGroup;
+    });
     const fingerprint = buildUpstreamFingerprint({ prompt, assets: media ? [{ sourceNodeId: 'director-reference', type: 'image', mimeType: media.metadata.mime, sizeBytes: media.metadata.sizeBytes }] : [] });
     const candidate = candidates.find(choice => {
-      const raw = (catalog?.models as Model[] | undefined)?.find(model => model.id === choice.model);
+      const raw = modelById.get(choice.model);
       const group = raw?.channelGroups?.find(row => row.id === choice.group && row.enabled === true);
       if (!raw || !group) return false;
       const narrowed = narrowModelByLineConstraints(raw, raw.id, group.constraints);
@@ -430,11 +444,15 @@ export function createDirectorAssistant({ host, getSeam, assetsStore, gateway, t
         width: media.metadata.width,
         height: media.metadata.height,
       });
-      const choice = await select('text', analyzeInput, media);
+      const liveCatalog = await catalogSnapshot();
+      const rawToolModelRaw = (liveCatalog as { toolModel?: unknown } | undefined)?.toolModel;
+      const rawToolModel = typeof rawToolModelRaw === 'string' ? rawToolModelRaw.trim() : '';
+      const configuredToolModel = rawToolModel && rawToolModel !== 'auto' ? rawToolModel : '';
+      const choice = await select('text', analyzeInput, media, liveCatalog);
       signal.throwIfAborted(); confirm(workspaceId, nodeId, source); assertProjectWriteSafe(media.path, source.root);
       const headlessSkill = getSeam('headlessSkill') as HeadlessSkillSeam | undefined;
       if (typeof headlessSkill?.run !== 'function') throw new DirectorHostError('director-capability-unavailable');
-      const modelId = `${choice.model}@${choice.group}`;
+      const modelId = configuredToolModel || `${choice.model}@${choice.group}`;
       const inputFingerprint = computeMediaInputFingerprint({
         operation: 'director-analyze',
         workspaceId,
@@ -469,7 +487,7 @@ export function createDirectorAssistant({ host, getSeam, assetsStore, gateway, t
               return false;
             }
           },
-          model: modelId,
+          ...(configuredToolModel ? {} : { model: modelId }),
           maxTokens: 4096,
           signal,
         });

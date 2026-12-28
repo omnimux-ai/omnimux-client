@@ -353,6 +353,7 @@ export function buildAnalyzeUserInput(opts = {}) {
  *   audioAnalysis?: Record<string, any>,
  *   visualReviewMode?: 'multimodal' | 'no_visual_model',
  *   targetId?: string,
+ *   sessionId?: unknown,
  *   signal?: AbortSignal,
  *   headlessSkill?: { run: (request: object) => Promise<any> } | (() => unknown),
  *   inspirationLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
@@ -394,6 +395,9 @@ export async function executeVideoAnalyze(input) {
       label: `五维拆解：${packed.name}`,
       ownerPlugin: 'omnimux-video',
       ...(typeof input.targetId === 'string' && input.targetId.trim() ? { targetId: input.targetId.trim() } : {}),
+      ...(input.sessionId !== undefined && input.sessionId !== null && String(input.sessionId).trim() !== ''
+        ? { sessionId: input.sessionId }
+        : {}),
       ...(model ? { model } : {}),
       maxTokens,
       signal: input.signal,

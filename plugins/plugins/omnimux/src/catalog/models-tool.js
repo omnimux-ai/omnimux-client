@@ -94,10 +94,23 @@ export function mountCatalogModelsTool(ctx, { listCatalog, gate, jsonOut }) {
         }
       }
 
+      if (!requestedKind || requestedKind === 'text') {
+        const analysisMeta = catalog.defaultsMeta?.analysis
+        defaults.analysis = {
+          modelId: typeof catalog.defaults?.analysis === 'string' ? catalog.defaults.analysis : '',
+          source: typeof analysisMeta?.source === 'string' ? analysisMeta.source : 'none',
+          ...(analysisMeta?.savedUnavailable ? { savedUnavailable: true, savedModelId: analysisMeta.savedModelId || '' } : {}),
+        }
+      }
+
+      const rawToolModel = typeof catalog.toolModel === 'string' ? catalog.toolModel.trim() : ''
+      const activeToolModel = rawToolModel && rawToolModel !== 'auto' ? rawToolModel : ''
+
       return {
         source: typeof catalog.source === 'string' ? catalog.source : 'omnimux',
         gatewaySource: typeof catalog.gateway?.source === 'string' ? catalog.gateway.source : 'none',
         defaults,
+        ...(activeToolModel ? { toolModel: activeToolModel } : {}),
         models,
       }
     },

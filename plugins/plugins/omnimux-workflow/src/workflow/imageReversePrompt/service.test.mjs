@@ -367,4 +367,43 @@ describe('imageReversePrompt service & route', () => {
       console.error = origError;
     }
   });
+
+  it('defers model selection to Hub when catalog exposes a configured toolModel', async (t) => {
+    const fx = makeFixture(t);
+    let capturedReq = null;
+    let liveToolModel = 'custom:img-vision';
+    const service = createImageReversePromptService({
+      store: fx.store,
+      mediaDir: fx.mediaDir,
+      getSeam: (name) => {
+        if (name === 'modelCatalog') return { list: () => ({ ...fx.catalog, toolModel: liveToolModel }) };
+        if (name === 'headlessSkill') {
+          return {
+            async run(req) {
+              capturedReq = req;
+              assert.equal(await req.verifyFingerprint(), true);
+              liveToolModel = 'custom:img-changed';
+              assert.equal(await req.verifyFingerprint(), false);
+              liveToolModel = 'custom:img-vision';
+              return {
+                model: 'custom:img-vision-resolved',
+                data: {
+                  prompt: 'p',
+                  subject: 's',
+                  composition: 'c',
+                  lighting: 'l',
+                  style_tags: ['photo'],
+                  negative_hints: '',
+                },
+              };
+            },
+          };
+        }
+        return undefined;
+      },
+    });
+    const res = await service('ws1', { nodeId: 'n1', imagePath: 'assets/hero.png', title: '主图', locale: 'zh' });
+    assert.equal('model' in capturedReq, false);
+    assert.equal(res.model, 'custom:img-vision-resolved');
+  });
 });

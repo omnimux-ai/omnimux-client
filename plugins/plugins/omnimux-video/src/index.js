@@ -453,7 +453,9 @@ export function apply(ctx, config = {}) {
       },
       model: {
         type: 'string',
-        description: `Whitelist model that accepts video (default ${videoConfig.understand.defaultModel}).`,
+        description: videoConfig.understand.defaultModel
+          ? `Whitelist model that accepts video (default ${videoConfig.understand.defaultModel}).`
+          : 'Whitelist model that accepts video; omit to use plugin model settings or the active session model.',
       },
       max_tokens: {
         type: 'number',
@@ -482,6 +484,7 @@ export function apply(ctx, config = {}) {
         notes: args.notes,
         forensics: args.forensics,
         audioAnalysis: args.audio_analysis,
+        sessionId: exec?.agent?.session?.id,
         signal: exec?.signal,
         headlessSkill: getHeadlessSkill(),
         inspirationLibrary: getInspirationLibrary(),
@@ -531,7 +534,9 @@ export function apply(ctx, config = {}) {
       },
       model: {
         type: 'string',
-        description: `Whitelist model that accepts video (default ${videoConfig.understand.defaultModel}).`,
+        description: videoConfig.understand.defaultModel
+          ? `Whitelist model that accepts video (default ${videoConfig.understand.defaultModel}).`
+          : 'Whitelist model that accepts video; omit to use plugin model settings or the active session model.',
       },
       max_tokens: {
         type: 'number',
@@ -551,6 +556,7 @@ export function apply(ctx, config = {}) {
         productOrPropSwap: args.product_or_prop_swap,
         model: args.model,
         maxTokens: args.max_tokens,
+        sessionId: exec?.agent?.session?.id,
         signal: exec?.signal,
         headlessSkill: getHeadlessSkill(),
         inspirationLibrary: getInspirationLibrary(),

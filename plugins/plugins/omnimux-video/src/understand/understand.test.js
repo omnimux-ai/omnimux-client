@@ -231,6 +231,36 @@ describe('tool registration', () => {
     assert.ok(tools.video_reverse_prompt.parameters.properties.identity_mode.enum.includes('A'))
     assert.equal(tools.video_analyze.parameters.properties.prompt_path, undefined)
     assert.equal(tools.video_reverse_prompt.parameters.properties.prompt_path, undefined)
+    assert.doesNotMatch(tools.video_analyze.parameters.properties.model.description, /\(default\s*\)/)
+    assert.doesNotMatch(tools.video_reverse_prompt.parameters.properties.model.description, /\(default\s*\)/)
+  })
+
+  it('forwards sessionId from tool exec into headlessSkill.run for video_analyze and video_reverse_prompt', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-sid-'))
+    const video = tinyMp4(dir)
+    const calls = []
+    try {
+      const headlessSkill = {
+        async run(request) {
+          calls.push(request)
+          return {
+            mode: 'live',
+            data: request.skillName === 'video-analyze' ? ANALYZE_DATA : REVERSE_DATA,
+          }
+        },
+      }
+      const tools = new Map()
+      apply({
+        tools: { register(tool) { tools.set(tool.name, tool) } },
+        provide() {},
+        get(name) { return name === 'headlessSkill' ? headlessSkill : undefined },
+      })
+      await tools.get('video_analyze').execute({ video }, { agent: { session: { id: 'sess-video-1' } } })
+      await tools.get('video_reverse_prompt').execute({ video }, { agent: { session: { id: 'sess-video-2' } } })
+      assert.deepEqual(calls.map((c) => c.sessionId), ['sess-video-1', 'sess-video-2'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('produces strictly lossless JSON when optional dest/jobId/appendix fields are omitted (#507)', async () => {

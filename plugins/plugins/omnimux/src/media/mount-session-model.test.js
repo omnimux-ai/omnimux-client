@@ -3,11 +3,11 @@ import { describe, it } from 'node:test'
 import { createSessionModelPreference } from '../session/model-preference.js'
 import { mountMedia } from './mount.js'
 
-function harness({ sessionModel } = {}) {
+function harness({ sessionModel, kind = 'video' } = {}) {
   const tools = []
   const calls = []
   mountMedia({ tools: { register(tool) { tools.push(tool) } }, provide() {} }, Object.assign({
-    kind: 'video', execute: async (request) => { calls.push(request); return { mode: 'live' } }, media: {}, jsonOut: {},
+    kind, execute: async (request) => { calls.push(request); return { mode: 'live' } }, media: {}, jsonOut: {},
   }, sessionModel ? { sessionModel } : {}))
   return { tool: tools[0], calls }
 }
@@ -61,5 +61,23 @@ describe('media submit model resolution', () => {
     const { tool, calls } = harness({ sessionModel: pinned('seedance-2-5') })
     await assert.rejects(() => tool.execute({ dest: '/tmp/a.mp4', prompt: 'a cat', group: 'pro' }, exec()), { code: 'unknown-group' })
     assert.equal(calls.length, 0)
+  })
+  it('ignores cross-kind session pins so default image, video, and audio models apply', async () => {
+    const image = harness({ kind: 'image', sessionModel: pinned('seedance-2-5') })
+    await image.tool.execute({ dest: '/tmp/a.png', prompt: 'a cat' }, exec())
+    assert.equal(image.calls[0].model, undefined)
+
+    const audio = harness({ kind: 'audio', sessionModel: pinned('seedance-2-5') })
+    await audio.tool.execute({ dest: '/tmp/a.mp3', prompt: 'rain' }, exec())
+    assert.equal(audio.calls[0].model, undefined)
+
+    const video = harness({ kind: 'video', sessionModel: pinned('gpt-image-2.5') })
+    await video.tool.execute({ dest: '/tmp/a.mp4', prompt: 'a cat' }, exec())
+    assert.equal(video.calls[0].model, undefined)
+
+    // Same-kind pin still takes effect
+    const sameImage = harness({ kind: 'image', sessionModel: pinned('gpt-image-2.5') })
+    await sameImage.tool.execute({ dest: '/tmp/b.png', prompt: 'a cat' }, exec())
+    assert.equal(sameImage.calls[0].model, 'gpt-image-2.5')
   })
 })

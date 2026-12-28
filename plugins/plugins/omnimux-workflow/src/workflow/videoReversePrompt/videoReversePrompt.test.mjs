@@ -382,6 +382,51 @@ test('reverse-prompt-video enforces containment, SSRF, security, live model, mod
     );
     assert.equal(importedOk.status, 200);
     assert.equal(importedOk.body.data.cameraMotion, '低机位平稳跟拍');
+
+    // Configured toolModel defers model pinning to Hub and invalidates verifyFingerprint when changed mid-run.
+    const seenToolModelReqs = [];
+    let liveToolModel = 'custom:vision-pro';
+    const toolCatalog = { list: () => ({ ...catalog.list(), toolModel: liveToolModel }) };
+    const toolRoutes = createVideoReversePromptRoutes({
+      store: makeFakeStore(root),
+      getSeam: (name) => {
+        if (name === 'modelCatalog') return toolCatalog;
+        if (name === 'headlessSkill') {
+          return {
+            run: async (req) => {
+              seenToolModelReqs.push(req);
+              assert.equal(await req.verifyFingerprint(), true);
+              liveToolModel = 'custom:vision-changed';
+              assert.equal(await req.verifyFingerprint(), false);
+              liveToolModel = 'custom:vision-pro';
+              return {
+                mode: 'live',
+                model: 'custom:vision-pro',
+                data: {
+                  prompt: 'p',
+                  subject: 's',
+                  camera_motion: 'm',
+                  lighting: 'l',
+                  style_tags: ['film'],
+                  negative_hints: '',
+                },
+              };
+            },
+          };
+        }
+        return undefined;
+      },
+    });
+    const toolRes = await toolRoutes.tryHandle(
+      'POST',
+      '/omnimux-workflow/api/workspaces/ws_rev/reverse-prompt-video',
+      makeLocalReq({ nodeId: 'v1', videoPath: src }),
+    );
+    assert.equal(toolRes.status, 200);
+    assert.equal('model' in seenToolModelReqs[0], false);
+    assert.equal(typeof seenToolModelReqs[0].inputFingerprint, 'string');
+    assert.equal(seenToolModelReqs[0].inputFingerprint.length, 64);
+    assert.equal(toolRes.body.data.model, 'custom:vision-pro');
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(outsideDir, { recursive: true, force: true });

@@ -654,3 +654,32 @@ test('analyzeImage exposes upstream provider errors explicitly instead of swallo
   f.seams.headlessSkill.run = async () => { throw Object.assign(new Error('provider missing'), { code: 'needs-provider' }); };
   await assert.rejects(f.make().analyzeImage(workspaceId, nodeId, { imageRef, expectedRevision: 1 }), { code: 'needs-provider' });
 });
+
+test('directorAssistant honors catalog.defaults.analysis and catalog.defaults.image over raw candidate order', async t => {
+  const f = fixture(t);
+  const imageRef = managedImage(f);
+  const op = (id, type, seam, inputs) => ({ id, output: { type }, inputs: inputs.map(input => ({ slot: input.type === 'text' ? 'prompt' : 'reference_images', role: input.type === 'text' ? 'prompt' : 'reference', source: input.type === 'text' ? 'node_field' : 'upstream_edge', min: 1, max: 1, ...input })), listed: true, implementation: { status: 'ready', profileId: seam, seam } });
+  const multiCatalog = {
+    defaults: { text: 'chat-only', analysis: 'visual-preferred', image: 'picture-preferred' },
+    models: [
+      { id: 'visual-first', operations: [op('vision_chat', 'text', 'textComplete', [{ type: 'text' }, { type: 'image', min: 0, max: 1 }])], channelGroups: [{ id: 'g1', enabled: true }] },
+      { id: 'visual-preferred', operations: [op('vision_chat', 'text', 'textComplete', [{ type: 'text' }, { type: 'image', min: 0, max: 1 }])], channelGroups: [{ id: 'g-alt', enabled: true }, { id: 'g-def', enabled: true, default: true }] },
+      { id: 'picture-first', operations: [op('text_to_image', 'image', 'imageGenerate', [{ type: 'text' }])], channelGroups: [{ id: 'i1', enabled: true }] },
+      { id: 'picture-preferred', operations: [op('text_to_image', 'image', 'imageGenerate', [{ type: 'text' }])], channelGroups: [{ id: 'i-alt', enabled: true }, { id: 'i-def', enabled: true, default: true }] },
+    ],
+  };
+  f.seams.modelCatalog.list = () => multiCatalog;
+  const seenText = [];
+  const seenImage = [];
+  f.seams.headlessSkill.run = async req => { seenText.push(req); return { mode: 'live', model: req.model, data: { elements: [] } }; };
+  f.seams.imageGenerate.execute = async req => { seenImage.push(req); return { mode: 'submitted', taskRef: 'mtask_pref' }; };
+
+  await f.make().analyzeImage(workspaceId, nodeId, { imageRef, expectedRevision: 1 });
+  await f.make().submitPanorama(workspaceId, nodeId, { requestId: 'pref-panorama', prompt: '海边', expectedRevision: 1 });
+  assert.equal(seenText[0].model, 'visual-preferred@g-def');
+  assert.equal(seenImage[0].model, 'picture-preferred@i-def');
+
+  f.seams.modelCatalog.list = () => ({ ...multiCatalog, toolModel: 'custom:director-vision' });
+  await f.make().analyzeImage(workspaceId, nodeId, { imageRef, expectedRevision: 1 });
+  assert.equal('model' in seenText[1], false);
+});

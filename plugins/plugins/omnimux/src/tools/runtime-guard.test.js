@@ -8,6 +8,7 @@ import {
   mountRuntimeSecurityGuard,
 } from './runtime-guard.js'
 import { USD_TO_POINTS_RATE } from '../catalog/pricing-calculator.js'
+import { readBundledSnapshot } from '../catalog/cloud/bundled.js'
 
 const HOME = '/home/tester'
 const DSH_HOME = '/home/tester/.dsh'
@@ -344,4 +345,23 @@ test('aborted signal returns cancel, ctx.effect mounts/disposes idempotently, an
   const missingApproval = await runServiceAskContract({ guard, exec, approval: null })
   assert.equal(missingApproval.kind, 'deny')
   assert.equal(missingApproval.info?.code, 'APPROVAL_UNAVAILABLE')
+})
+
+test('evaluateCatalogMediaCost ignores cross-kind session pins while keeping same-kind pins', () => {
+  const snapshot = readBundledSnapshot().snapshot
+  const crossKind = evaluateCatalogMediaCost({
+    catalogView: { snapshot },
+    capability: 'image',
+    args: { dest: '/tmp/out.png' },
+    sessionModelId: 'seedance-2-5',
+  })
+  assert.equal(crossKind.pointsNote, 'model-unresolved')
+
+  const sameKind = evaluateCatalogMediaCost({
+    catalogView: { snapshot },
+    capability: 'video',
+    args: { dest: '/tmp/out.mp4' },
+    sessionModelId: 'seedance-2-5',
+  })
+  assert.notEqual(sameKind.pointsNote, 'model-unresolved')
 })
