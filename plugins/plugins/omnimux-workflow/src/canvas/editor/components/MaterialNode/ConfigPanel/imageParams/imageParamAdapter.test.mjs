@@ -15,6 +15,7 @@ import { describe, it } from 'node:test';
 import { createCompatTestCatalog } from '../../../../../../shared/validation/compatTestCatalog.ts';
 import {
   assertImageParamWriteKey,
+  formatImageBackgroundLabel,
   formatImageQualityLabel,
   formatImageSummary,
   resolveEffectiveImageParams,
@@ -244,7 +245,7 @@ describe('formatImageSummary - 摘要格式化', () => {
 
 describe('assertImageParamWriteKey - 写入白名单防御', () => {
   it('白名单 key 不抛错', () => {
-    for (const key of ['operation', 'aspectRatio', 'resolution', 'quality', 'seed']) {
+    for (const key of ['operation', 'aspectRatio', 'resolution', 'quality', 'background', 'outputFormat', 'seed']) {
       assert.doesNotThrow(() => assertImageParamWriteKey(key));
     }
   });
@@ -358,5 +359,196 @@ describe('formatImageQualityLabel & shouldUseQualityChoiceTile', () => {
     assert.equal(shouldUseQualityChoiceTile([{ label: '1K' }, { label: '2K' }, { label: '4K' }]), false);
     assert.equal(shouldUseQualityChoiceTile([{ label: '自动' }, { label: '低' }, { label: '中' }, { label: '高' }, { label: '超高' }]), true);
     assert.equal(shouldUseQualityChoiceTile([{ label: '超精细渲染模式' }, { label: '普通' }]), true);
+  });
+});
+
+describe('imageParamAdapter - background 参数隔离、线路收窄与摘要展示', () => {
+  it('formatImageBackgroundLabel maps opaque/transparent and preserves unknown labels', () => {
+    assert.equal(formatImageBackgroundLabel('opaque', 'opaque'), '不透明');
+    assert.equal(formatImageBackgroundLabel('transparent', 'transparent'), '透明');
+    assert.equal(formatImageBackgroundLabel('custom', '自定义背景'), '自定义背景');
+    assert.equal(formatImageBackgroundLabel('alpha_matte', 'alpha_matte'), 'alpha_matte');
+  });
+
+  it('summary emits 透明背景 only when background === transparent', () => {
+    const schemaWithBg = {
+      ...IMAGE_SCHEMA,
+      background: {
+        options: [{ value: 'opaque', label: 'opaque' }, { value: 'transparent', label: 'transparent' }],
+        defaultValue: 'opaque',
+      },
+    };
+    const opaque = resolveEffectiveImageParams({
+      params: { model: 'img-prompt-only', aspectRatio: '1:1', resolution: '1K', background: 'opaque' },
+      schema: schemaWithBg,
+      modelItem: { id: 'img-prompt-only', label: 'img-prompt-only' },
+      catalog,
+    });
+    assert.equal(opaque.background, 'opaque');
+    assert.equal(formatImageSummary(opaque).backgroundText, null);
+    assert.equal(formatImageSummary(opaque).fullText, '1:1 1K');
+
+    const transparent = resolveEffectiveImageParams({
+      params: { model: 'img-prompt-only', aspectRatio: '1:1', resolution: '1K', background: 'transparent' },
+      schema: schemaWithBg,
+      modelItem: { id: 'img-prompt-only', label: 'img-prompt-only' },
+      catalog,
+    });
+    assert.equal(transparent.background, 'transparent');
+    assert.equal(formatImageSummary(transparent).backgroundText, '透明背景');
+    assert.equal(formatImageSummary(transparent).fullText, '1:1 1K 透明背景');
+  });
+
+  it('isolates operation-level background and honors line constraints', () => {
+    const multiOpCatalog = {
+      source: 'omnimux',
+      text: [],
+      image: [{ id: 'bg-model', label: 'BG Model' }],
+      video: [],
+      audio: [],
+      models: [{
+        id: 'bg-model',
+        label: 'BG Model',
+        visible: true,
+        selectable: true,
+        operations: [
+          {
+            id: 'text_to_image',
+            listed: true,
+            output: { type: 'image' },
+            inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', source: 'node_field', min: 1, max: 1 }],
+            parameters: {
+              background: { options: [{ value: 'opaque' }, { value: 'transparent' }], defaultValue: 'opaque' },
+            },
+          },
+          {
+            id: 'image_to_image',
+            listed: true,
+            output: { type: 'image' },
+            inputs: [{ slot: 'image', type: 'image', role: 'source', source: 'upstream_edge', min: 1, max: 1 }],
+            parameters: {
+              resolution: { options: [{ value: '1K' }], defaultValue: '1K' },
+            },
+          },
+        ],
+        channelGroups: [
+          {
+            id: 'std',
+            label: 'Standard',
+            enabled: true,
+            default: true,
+            constraints: { parameters: { background: { supported: false } } },
+          },
+          {
+            id: 'pro',
+            label: 'Pro',
+            enabled: true,
+          },
+        ],
+      }],
+    };
+    const modelSchema = {
+      background: { options: [{ value: 'opaque' }, { value: 'transparent' }], defaultValue: 'opaque' },
+    };
+
+    const i2i = resolveEffectiveImageParams({
+      params: { model: 'bg-model', operation: 'image_to_image', background: 'transparent', routing: { allowedGroups: ['pro'] } },
+      schema: modelSchema,
+      modelItem: { id: 'bg-model', label: 'BG Model' },
+      catalog: multiOpCatalog,
+      upstreams: [{ type: 'image', url: '/a.png', availability: 'ready' }],
+      prompt: '',
+    });
+    assert.equal(i2i.background, undefined);
+    assert.equal(i2i.schema.background, undefined);
+
+    const stdLine = resolveEffectiveImageParams({
+      params: { model: 'bg-model', operation: 'text_to_image', background: 'transparent', routing: { allowedGroups: ['std'] } },
+      schema: modelSchema,
+      modelItem: { id: 'bg-model', label: 'BG Model' },
+      catalog: multiOpCatalog,
+      upstreams: [],
+      prompt: 'hi',
+    });
+    assert.equal(stdLine.background, undefined);
+    assert.deepEqual(stdLine.schema.background?.options ?? [], []);
+
+    const proLine = resolveEffectiveImageParams({
+      params: { model: 'bg-model', operation: 'text_to_image', background: 'transparent', routing: { allowedGroups: ['pro'] } },
+      schema: modelSchema,
+      modelItem: { id: 'bg-model', label: 'BG Model' },
+      catalog: multiOpCatalog,
+      upstreams: [],
+      prompt: 'hi',
+    });
+    assert.equal(proLine.background, 'transparent');
+  });
+
+  it('strips model-level background on parameterless sibling op and handles supported=false/fixed', () => {
+    const modelCatalog = {
+      source: 'omnimux',
+      text: [],
+      image: [{ id: 'strict-model', label: 'Strict Model' }],
+      video: [],
+      audio: [],
+      models: [{
+        id: 'strict-model',
+        label: 'Strict Model',
+        visible: true,
+        selectable: true,
+        operations: [
+          {
+            id: 'text_to_image',
+            listed: true,
+            output: { type: 'image' },
+            inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', source: 'node_field', min: 1, max: 1 }],
+            parameters: {
+              background: { options: [{ value: 'opaque' }, { value: 'transparent' }], defaultValue: 'opaque' },
+            },
+          },
+          {
+            id: 'image_to_image',
+            listed: true,
+            output: { type: 'image' },
+            inputs: [{ slot: 'image', type: 'image', role: 'source', source: 'upstream_edge', min: 1, max: 1 }],
+          },
+        ],
+      }],
+    };
+    const modelSchema = {
+      background: { options: [{ value: 'opaque' }, { value: 'transparent' }], defaultValue: 'opaque' },
+    };
+    const bareI2i = resolveEffectiveImageParams({
+      params: { model: 'strict-model', operation: 'image_to_image', background: 'transparent' },
+      schema: modelSchema,
+      modelItem: { id: 'strict-model', label: 'Strict Model' },
+      catalog: modelCatalog,
+      upstreams: [{ type: 'image', url: '/a.png', availability: 'ready' }],
+      prompt: '',
+    });
+    assert.equal(bareI2i.background, undefined);
+    assert.equal(bareI2i.schema.background, undefined);
+
+    const unsupported = resolveEffectiveImageParams({
+      params: { model: 'img-prompt-only', background: 'transparent' },
+      schema: {
+        background: { supported: false, options: [{ value: 'opaque' }, { value: 'transparent' }] },
+      },
+      modelItem: { id: 'img-prompt-only', label: 'img-prompt-only' },
+      catalog,
+    });
+    assert.equal(unsupported.background, undefined);
+    assert.deepEqual(unsupported.schema.background?.options ?? [], []);
+
+    const malformedFixed = resolveEffectiveImageParams({
+      params: { model: 'img-prompt-only', background: 'transparent' },
+      schema: {
+        background: { fixed: 'opaque', options: [{ value: 'opaque' }, { value: 'transparent' }] },
+      },
+      modelItem: { id: 'img-prompt-only', label: 'img-prompt-only' },
+      catalog,
+    });
+    assert.equal(malformedFixed.background, 'opaque');
+    assert.deepEqual(malformedFixed.schema.background?.options.map((o) => o.value), ['opaque']);
   });
 });

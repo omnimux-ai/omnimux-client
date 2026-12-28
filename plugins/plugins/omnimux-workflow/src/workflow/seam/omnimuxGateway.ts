@@ -326,7 +326,7 @@ export function createOmnimuxSeamClient(opts: OmniumuxSeamClientOptions): Genera
       ...(deferVisualPrompt && isVisualGeneration(req.capability) ? { deferVisualPrompt: true } : {}) };
     for (const key of [
       'prompt', 'image', 'video', 'references', 'audioTrack', 'duration', 'operation', 'resolution', 'resolutionLimit',
-      'fps', 'bitrateLevel', 'bitrate', 'scene', 'enhanceStyle', 'quality', 'n', 'aspectRatio',
+      'fps', 'bitrateLevel', 'bitrate', 'scene', 'enhanceStyle', 'quality', 'background', 'n', 'aspectRatio',
       'speech', 'audio', 'voice', 'style', 'instrumental', 'speed', 'sound', 'seed', 'watermark',
       'outputFormat', 'referenceTaskType', 'generationType', 'returnLastFrame', 'webSearch',
       'nsfwCheck', 'fileUrl', 'linkUrl', 'model', 'strategy', 'allowedGroups', 'effectiveVideoVersion', 'signal',

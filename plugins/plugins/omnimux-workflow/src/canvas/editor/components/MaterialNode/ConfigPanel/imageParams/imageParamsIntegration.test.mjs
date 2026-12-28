@@ -28,11 +28,12 @@ test('ImageTriggerBar 消费 CfgSummaryBar 与 IMAGE_COLLAPSE_ORDER，槽位契�
   assert.match(triggerSrc, /formatImageSummary/);
   assert.match(triggerSrc, /AspectRatioIcon\s+ratio=\{params\.aspectRatio\}\s+size=\{14\}/);
   assert.match(triggerSrc, /ChevronDown\s+size=\{14\}/);
-  // 图像槽位：ratio → resolution → quality → mode → chevron；无 duration / sound
+  // 图像槽位：ratio → resolution → quality → background → mode → chevron；无 duration / sound
   assert.match(triggerSrc, /push\('mode'/);
   assert.match(triggerSrc, /push\('ratio'/);
   assert.match(triggerSrc, /push\('resolution'/);
   assert.match(triggerSrc, /push\('quality'/);
+  assert.match(triggerSrc, /push\('background'/);
   assert.doesNotMatch(triggerSrc, /push\('duration'/);
   assert.doesNotMatch(triggerSrc, /push\('sound'/);
   assert.match(triggerSrc, /dropPolicy: 'never'/);
@@ -47,6 +48,8 @@ test('ImageParamPopover 消费 cfg 控件族，写路径先 assertImageParamWrit
   assert.match(popoverSrc, /writeParam\('aspectRatio', v\)/);
   assert.match(popoverSrc, /writeParam\('resolution', v\)/);
   assert.match(popoverSrc, /writeParam\('quality', v\)/);
+  assert.match(popoverSrc, /writeParam\('background', v\)/);
+  assert.match(popoverSrc, /backgroundOptions\.length >= 2/);
   // 分区标题（硬编码中文，与视频一致）；生成方式不再出现
   assert.match(popoverSrc, /比例/);
   assert.match(popoverSrc, /清晰度/);

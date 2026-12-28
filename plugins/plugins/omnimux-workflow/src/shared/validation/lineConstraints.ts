@@ -158,6 +158,7 @@ const REQUIRED_PARAM_LABELS: Readonly<Record<string, string>> = {
   webSearch: '联网搜索',
   nsfwCheck: '内容审核',
   quality: '质量',
+  background: '背景',
   voice: '音色',
   instrumental: '纯音乐',
 };

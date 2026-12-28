@@ -16,6 +16,7 @@ import { CfgPopoverShell } from '../cfg/CfgPopoverShell.tsx';
 import { CfgSegment } from '../cfg/CfgSegment.tsx';
 import {
   assertImageParamWriteKey,
+  formatImageBackgroundLabel,
   formatImageQualityLabel,
   shouldUseQualityChoiceTile,
 } from './imageParamAdapter.ts';
@@ -33,13 +34,19 @@ export function ImageParamPopover({
   const ratioOptions = schema.aspectRatio?.options ?? [];
   const resolutionOptions = schema.resolution?.options ?? [];
   const qualityOptions = schema.quality?.options ?? [];
+  const backgroundOptions = schema.background?.options ?? [];
   const outputFormatOptions = schema.outputFormat?.options ?? [];
   const mappedQualityOptions = qualityOptions.map((opt) => ({
     value: opt.value,
     label: formatImageQualityLabel(opt.value, opt.label, 'popover'),
   }));
+  const mappedBackgroundOptions = backgroundOptions.map((opt) => ({
+    value: opt.value,
+    label: formatImageBackgroundLabel(opt.value, opt.label),
+  }));
   const useResolutionTiles = shouldUseQualityChoiceTile(resolutionOptions);
   const useQualityTiles = shouldUseQualityChoiceTile(mappedQualityOptions);
+  const useBackgroundTiles = shouldUseQualityChoiceTile(mappedBackgroundOptions);
   const useOutputFormatTiles = shouldUseQualityChoiceTile(outputFormatOptions);
 
   const writeParam = (key: string, value: unknown): void => {
@@ -103,6 +110,27 @@ export function ImageParamPopover({
                 value={params.quality}
                 onChange={(v) => writeParam('quality', v)}
                 ariaLabel="质量"
+              />
+            )}
+          </section>
+        ) : null}
+
+        {backgroundOptions.length >= 2 ? (
+          <section className="wf-cfg-popover__section" data-testid="wf-image-background-section">
+            <h4 className="wf-cfg-popover__section-title">背景</h4>
+            {useBackgroundTiles ? (
+              <CfgChoiceTile
+                options={mappedBackgroundOptions}
+                value={params.background}
+                onChange={(v) => writeParam('background', v)}
+                ariaLabel="背景"
+              />
+            ) : (
+              <CfgSegment
+                options={mappedBackgroundOptions}
+                value={params.background}
+                onChange={(v) => writeParam('background', v)}
+                ariaLabel="背景"
               />
             )}
           </section>

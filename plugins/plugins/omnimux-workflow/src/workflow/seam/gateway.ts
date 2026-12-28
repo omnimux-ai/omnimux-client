@@ -92,6 +92,8 @@ export interface SubmitRequest {
   enhanceStyle?: string;
   /** Explicit image quality when the selected line exposes it. */
   quality?: string;
+  /** Image background mode when declared (e.g. 'opaque' | 'transparent'). */
+  background?: string;
   /** Image count when declared by the selected line. */
   n?: number;
   /** Aspect ratio hint (e.g. '16:9' | '9:16' | '1:1'). */

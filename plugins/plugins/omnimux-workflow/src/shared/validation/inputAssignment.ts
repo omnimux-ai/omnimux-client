@@ -79,17 +79,21 @@ const CONTROL_PARAM_FIELDS = [
   'aspectRatio', 'duration', 'resolution', 'resolutionLimit', 'fps', 'bitrateLevel',
   'bitrate', 'scene', 'enhanceStyle', 'sound', 'seed', 'watermark',
   'outputFormat', 'referenceTaskType', 'generationType', 'returnLastFrame',
-  'webSearch', 'nsfwCheck', 'quality', 'voice', 'instrumental',
+  'webSearch', 'nsfwCheck', 'quality', 'background', 'voice', 'instrumental',
 ] as const;
 
 function mergeParameterSchema(
   model: ContractModelView,
   operation: ContractOperationView,
 ): Record<string, unknown> {
-  return {
+  const merged: Record<string, unknown> = {
     ...((model.parameters ?? {}) as Record<string, unknown>),
     ...((operation.parameters ?? {}) as Record<string, unknown>),
   };
+  if (operation.parameters && !Object.hasOwn(operation.parameters, 'background')) {
+    delete merged.background;
+  }
+  return merged;
 }
 
 function hasSlot(op: ContractOperationView, slotName: string, role?: string): boolean {
@@ -219,7 +223,9 @@ export function resolveInputAssignment(args: InputAssignmentArgs): InputAssignme
   const best = ranked[0];
   const defaultId = args.outputType ? DEFAULT_OPERATION_BY_OUTPUT[args.outputType] : undefined;
   const zeroMedia = !best?.state.potentialHits && (defaultId ? ranked.find(item => item.operation.id === defaultId && item.state.usable) : undefined);
-  const explicitImageOp = args.outputType === 'image' && preferred === 'image_upscale' && preferred !== auto;
+  const explicitImageOp = args.outputType === 'image'
+    && (preferred === 'image_upscale' || (preferred === 'multi_reference' && args.autoOperationId === null))
+    && preferred !== auto;
   const requested = (args.outputType !== 'image' || explicitImageOp) && preferred && preferred !== auto
     ? pick(preferred)
     : undefined;
