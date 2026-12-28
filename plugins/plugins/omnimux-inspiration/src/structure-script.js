@@ -219,17 +219,6 @@ ANALYSIS MARKDOWN:
 ${markdown || '(empty)'}`
 }
 
-export function buildTranslatePrompt({ lang, source, segmentIds }) {
-  return `Translate the following short-video script into ${lang}.
-Return ONLY JSON: {"text":"...","segments":[{"id":"seg_1","text":"..."}]}
-Keep the same segment ids if provided. Do not add timestamps.
-
-SEGMENT IDS: ${JSON.stringify(segmentIds || [])}
-
-SOURCE:
-${source}`
-}
-
 /**
  * @param {{ execute: (args: object) => Promise<any> } | null | undefined} textComplete
  */

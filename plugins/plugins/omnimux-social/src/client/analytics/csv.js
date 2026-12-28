@@ -67,10 +67,6 @@ function buildTableCsv(rows = [], columns = DEFAULT_POST_COLUMNS) {
   return `\uFEFF${[header, ...lines].join('\n')}\n`
 }
 
-export function buildTopPostsCsv(rows = [], columns = DEFAULT_POST_COLUMNS) {
-  return buildTableCsv(rows, columns)
-}
-
 const WORK_HISTORY_COLUMNS = [
   ['at', 'CollectedAt', (r) => r.at || ''],
   ['date', 'Date', (r) => r.date || ''],

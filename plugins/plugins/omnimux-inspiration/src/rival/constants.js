@@ -36,12 +36,10 @@ export const PLUGIN_REFRESH_PLATFORMS = Object.freeze(['tiktok', 'x', 'xiaohongs
 /** Directory and file naming. Data and media are two separate trees. */
 export const RIVAL_DATA_DIR_NAME = 'rival-accounts'
 export const RIVAL_MEDIA_DIR_NAME = 'rival-accounts'
-export const RIVAL_MEDIA_KINDS = Object.freeze(['covers', 'avatars', 'videos'])
 
 /** Identifier and URL shape of the module's own namespace. */
 export const RIVAL_ID_PREFIX = 'riv_'
 export const RIVAL_MEDIA_URL_PREFIX = '/omnimux/inspiration/local/media/'
-export const RIVAL_IDENTITY_TAG = 'rival:'
 
 /** Refresh cadence. `0` means "manual only". */
 export const REFRESH_INTERVAL_HOURS_DEFAULT = 24
@@ -140,9 +138,6 @@ export const BUDGET_REASONS = Object.freeze({
   PER_CYCLE_CAP: 'per-cycle-cap',
 })
 
-/** Refresh states that will not schedule themselves again until the user acts. */
-export const TERMINAL_REFRESH_STATES = Object.freeze(['error'])
-
 /** Cloud capability names of the social-data tool. */
 export const CLOUD_CAPABILITY_USER = 'user'
 export const CLOUD_CAPABILITY_POSTS = 'posts'
@@ -210,4 +205,3 @@ export const EMPTY_PAYLOAD_KEYS = Object.freeze(['text', 'code', 'message', 'msg
 
 /** Cloud-file extension table used when a media URL carries no usable suffix. */
 export const DEFAULT_COVER_EXT = '.jpg'
-export const DEFAULT_VIDEO_EXT = '.mp4'

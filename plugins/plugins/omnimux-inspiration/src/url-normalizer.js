@@ -77,9 +77,6 @@ export const PLATFORM_PATTERNS = Object.freeze([
   ...PLATFORM_HOST_DOMAINS.threads.map((test) => ({ test, platform: 'threads' })),
 ])
 
-/** Backwards-compatible alias for the shared pattern table. */
-export const KNOWN_PLATFORM_PATTERNS = PLATFORM_PATTERNS
-
 /**
  * Clean tracking query parameters and lowercase domain.
  * @param {string} rawUrl

@@ -256,29 +256,6 @@ export const RIVAL_CSS = `
   50% { opacity: 0.42; }
 }
 
-/* ── 空态与提示 ─────────────────────────────────────────────────────── */
-.omnimux-rival-empty {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 20px;
-  align-items: center;
-  text-align: center;
-}
-.omnimux-rival-empty-title {
-  margin: 0;
-  font-size: 14px;
-  color: var(--dsw-alias-label-primary);
-}
-.omnimux-rival-empty-text {
-  margin: 0;
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary);
-}
-.omnimux-rival-empty-cta {
-  margin-top: 4px;
-}
-
 /* ── #3112 首采进度承诺与分流出口 ──────────────────────────────────── */
 /* 空态动作区：主按钮与分流链接同列，垂直居中。 */
 .omnimux-rival-empty-actions {

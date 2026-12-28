@@ -605,11 +605,4 @@ describe('products client · imported screenshots', () => {
     const styles = read('styles.js')
     assert.match(styles, /\.omnimux-products-filelist-row\.is-cover/)
   })
-
-  it('ships a badge label in both locales', () => {
-    assert.equal(typeof zh['detail.coverBadge'], 'string')
-    assert.equal(typeof en['detail.coverBadge'], 'string')
-    assert.equal(zh['detail.coverBadge'].length > 0, true)
-    assert.equal(en['detail.coverBadge'].length > 0, true)
-  })
 })

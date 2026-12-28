@@ -181,10 +181,6 @@ export const PRODUCTS_CSS = `
   color: var(--dsw-alias-state-error-primary);
   animation: omnimux-products-banner-in var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
-.omnimux-products-body {
-  min-height: 0;
-  padding: 16px;
-}
 .omnimux-products-empty {
   border: 1px dashed var(--dsw-alias-border-l4);
   border-radius: 12px;
@@ -315,13 +311,6 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   padding: 12px 20px;
   border-top: 1px solid var(--dsw-alias-border-l1);
   background: var(--dsw-alias-bg-base);
-}
-.omnimux-products-form-footer-hint {
-  flex: 1;
-  min-width: 0;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--dsw-alias-label-tertiary);
 }
 .omnimux-products-form-actions {
   display: flex;
@@ -477,14 +466,6 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   background: var(--dsw-alias-bg-module-platform);
   border-left-color: var(--dsw-alias-button-primary-fill);
   color: var(--dsw-alias-label-primary);
-}
-.omnimux-products-cover-badge {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 12px;
-  background: var(--dsw-alias-button-primary-fill);
-  color: var(--dsw-alias-label-primary-foreground);
 }
 .omnimux-products-thumb-wrap {
   position: relative;

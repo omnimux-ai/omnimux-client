@@ -2,12 +2,6 @@ import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { SUPPORTED_PLATFORMS } from '../constants.js'
 import { resolveExitKey } from '../risk/controller.js'
 
-export const COLLECTION_OPERATIONS = Object.freeze([
-  'analytics_sync',
-  'target_profile',
-  'target_post',
-])
-
 export const VALID_TRANSPORT_MODES = new Set(['api', 'hybrid', 'browser', 'unavailable'])
 
 const NON_FALLBACK_REASON_CODES = new Set([

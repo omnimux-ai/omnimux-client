@@ -319,13 +319,3 @@ export function resolveAccountId(service, args) {
   }
   throw new RivalServiceError(RIVAL_ERROR_CODES.ACCOUNT_NOT_FOUND, `对标账号不存在 (account not found): ${handle || platform || ''}`, 404)
 }
-
-/**
- * The locale keys the six tools talk about, exported so a test can assert the
- * "no work done" answer carries the same key the UI shows.
- */
-export const RIVAL_TOOL_LOCALE_KEYS = Object.freeze({
-  SKIP_BUDGET: RIVAL_LOCALE_KEYS.SKIP_BUDGET,
-  SKIP_COOLDOWN: RIVAL_LOCALE_KEYS.SKIP_COOLDOWN,
-  SKIP_ACCOUNT_ERROR: RIVAL_LOCALE_KEYS.SKIP_ACCOUNT_ERROR,
-})
