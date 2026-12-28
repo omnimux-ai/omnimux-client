@@ -19,7 +19,8 @@ export type VideoToolId =
   | 'smart-extend'
   | 'element-replace'
   | 'creative-intro'
-  | 'hd-upscale';
+  | 'hd-upscale'
+  | 'smart-matting';
 
 export type VideoToolCategory = 'analysis' | 'edit' | 'audio' | 'creative';
 

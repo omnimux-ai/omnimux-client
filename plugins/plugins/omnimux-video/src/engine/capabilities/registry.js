@@ -19,6 +19,7 @@ import * as drivePrep from './drive-prep.js'
 import * as slideshow from './slideshow.js'
 import * as videoExport from './export.js'
 import * as depth from './depth.js'
+import * as matting from './matting.js'
 
 /**
  * Slug registry: every capability module exposes
@@ -47,6 +48,7 @@ export const CAPABILITIES = {
   slideshow_export: slideshow,
   video_export: videoExport,
   video_depth: depth,
+  video_matting: matting,
 }
 
 export const SLUGS = Object.keys(CAPABILITIES)

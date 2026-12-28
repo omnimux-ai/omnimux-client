@@ -15,8 +15,10 @@ export const inject = ['tools']
 export { Config }
 
 const PROCESS_DESCRIPTION =
-  'Local ffmpeg/audio processing (22 capabilities; input holds fields; dest is file or dir). ' +
-  'Inputs: abs paths or http(s) URLs. Forensics/survey/clean/drive/audio/stems/cuts/compare/retime/export/depth.'
+  'Local ffmpeg/audio processing (23 capabilities; input holds fields; dest is file or dir). ' +
+  'Inputs: abs paths or http(s) URLs. Forensics/survey/clean/drive/audio/stems/cuts/compare/retime/export/depth/matting.'
+
+const MATTING_DESCRIPTION = 'Portrait (MODNet) or chroma-key (FFmpeg) matting; extra opts via video_process.'
 
 const DEPTH_DESCRIPTION =
   'Generate a grayscale monocular depth-map video (Depth Anything V2 Small ONNX). ' +
@@ -357,6 +359,44 @@ export function apply(ctx, config = {}) {
           durationSeconds: args.duration_seconds,
           provider: args.provider,
           fps: args.fps,
+        },
+        dest: args.dest,
+        signal: exec?.signal,
+      }))
+    },
+  })
+
+  ctx.tools.register({
+    name: 'video_matting',
+    description: MATTING_DESCRIPTION,
+    parameters: objectParams({
+      video: { type: 'string', required: true },
+      dest: { type: 'string', required: true },
+      engine: { type: 'string', enum: ['portrait', 'chroma'] },
+      mode: { type: 'string', enum: ['fast', 'quality'] },
+      background: { type: 'string', enum: ['transparent', 'green', 'color', 'blur', 'mask'] },
+      background_color: { type: 'string' },
+      key_color: { type: 'string' },
+      similarity: { type: 'number' },
+      blend: { type: 'number' },
+      edge_blur: { type: 'number' },
+      keep_audio: { type: 'boolean' },
+    }),
+    output: jsonOut,
+    async execute(args, exec) {
+      return sanitizeLosslessJson(await processApi.execute({
+        capability: 'video_matting',
+        input: {
+          videoUrl: args.video,
+          engine: args.engine,
+          mode: args.mode,
+          background: args.background,
+          backgroundColor: args.background_color,
+          edgeBlur: args.edge_blur,
+          keyColor: args.key_color,
+          similarity: args.similarity,
+          blend: args.blend,
+          keepAudio: args.keep_audio,
         },
         dest: args.dest,
         signal: exec?.signal,

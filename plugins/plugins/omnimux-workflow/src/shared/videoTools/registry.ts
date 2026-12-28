@@ -19,6 +19,7 @@ import {
   CLIP_TRIM_VIDEO_TOOL,
   HD_UPSCALE_VIDEO_TOOL,
   REMOVE_SUBTITLE_VIDEO_TOOL,
+  SMART_MATTING_VIDEO_TOOL,
   VIDEO_CROP_VIDEO_TOOL,
 } from './tools/editTools.ts';
 import { CREATIVE_VIDEO_TOOLS } from './tools/creativeTools.ts';
@@ -48,6 +49,7 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
   FRAME_BREAKDOWN_VIDEO_TOOL,
   ...CREATIVE_VIDEO_TOOLS,
   HD_UPSCALE_VIDEO_TOOL,
+  SMART_MATTING_VIDEO_TOOL,
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(

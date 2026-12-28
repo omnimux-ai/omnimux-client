@@ -24,6 +24,7 @@ import {
   Music,
   RefreshCw,
   Scan,
+  ScanFace,
   Scissors,
   SlidersHorizontal,
   Sparkles,
@@ -54,6 +55,7 @@ export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: numbe
   Music,
   RefreshCw,
   Scan,
+  ScanFace,
   Scissors,
   Crop,
   Eraser,
@@ -87,6 +89,7 @@ export interface UseVideoNodeToolsInput {
   onElementReplace?: () => void;
   onCreativeIntro?: () => void;
   onHdUpscale?: () => void;
+  onSmartMatting?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -135,6 +138,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onElementReplace,
     onCreativeIntro,
     onHdUpscale,
+    onSmartMatting,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -192,6 +196,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'hd-upscale':
           onHdUpscale?.();
           break;
+        case 'smart-matting':
+          onSmartMatting?.();
+          break;
         default:
           break;
       }
@@ -213,6 +220,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onElementReplace,
       onCreativeIntro,
       onHdUpscale,
+      onSmartMatting,
     ],
   );
 

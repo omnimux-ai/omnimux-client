@@ -49,3 +49,11 @@ export const HD_UPSCALE_VIDEO_TOOL: VideoToolDef = {
   category: 'edit',
   pinnable: true,
 };
+
+export const SMART_MATTING_VIDEO_TOOL: VideoToolDef = {
+  id: 'smart-matting',
+  labelKey: 'pill.smartMatting',
+  iconKey: 'ScanFace',
+  category: 'edit',
+  pinnable: true,
+};
