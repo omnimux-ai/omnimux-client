@@ -197,7 +197,7 @@ assert.equal(mktRes.subLeft, 20, '副标题必须对齐在 20px')
 assert.equal(mktRes.btnLeft, 20, '按钮必须对齐在 20px')
 
 console.log('==> [3/3] 验证独立覆盖层（product stage）在收起左栏时依然保留 84px 红绿灯避让...')
-const stageHtml = `<!DOCTYPE html><html lang="zh-CN" data-dsh-product-stage="omnimux-apps" data-omnimux-left-collapsed=""><head><meta charset="utf-8">
+const stageHtml = `<!DOCTYPE html><html lang="zh-CN" data-dsh-product-stage="omnimux-assets" data-omnimux-left-collapsed=""><head><meta charset="utf-8">
 <title>pending</title>
 <style>${BASE_PAGE_CSS}</style>
 <style>${PRODUCT_STAGE_CHROME}</style>

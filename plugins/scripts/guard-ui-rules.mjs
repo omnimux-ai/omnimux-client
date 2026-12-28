@@ -142,7 +142,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
   const isSvgFile = filePath.endsWith('.svg')
   const isStageOrPageFile = /Stage\.jsx$|Stage\.tsx$|Page\.jsx$|Page\.tsx$/.test(filePath)
   const consumesKitHeader = isStageOrPageFile
-    && /import\s+[^;]*\b(?:PageHeader|StageHeader)\b[^;]*from\s+['"]dsh-ui-kit['"]/.test(codeContent)
+    && /import\s+[^;]*\bPageHeader\b[^;]*from\s+['"]dsh-ui-kit['"]/.test(codeContent)
 
   lines.forEach((lineText, idx) => {
     const lineNum = idx + 1 + lineOffset
@@ -312,8 +312,8 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
           severity: 'warn',
           lineNum,
           lineText,
-          message: `禁止私建 Stage 页头样式类 [${stageHeaderClassMatch[0]}]，必须消费 dsh-ui-kit 的 PageHeader/StageHeader 统一排版`,
-          fix: "移除私有页头样式类，改用 `dsh-ui-kit` 的 `<PageHeader>` 或 `<StageHeader>`",
+          message: `禁止私建 Stage 页头样式类 [${stageHeaderClassMatch[0]}]，必须消费 dsh-ui-kit 的 PageHeader 统一排版`,
+          fix: "移除私有页头样式类，改用 `dsh-ui-kit` 的 `<PageHeader>`",
           designSection: '[DESIGN.md](DESIGN.md) §8.2 (PageHeader 单一真源)',
         })
       }
@@ -330,8 +330,8 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
           severity: 'warn',
           lineNum,
           lineText,
-          message: `一级 Stage 页面禁止直接手写 <h1> 页头，必须从 'dsh-ui-kit' 导入 PageHeader/StageHeader`,
-          fix: "从 'dsh-ui-kit' 导入 `<PageHeader>` 或 `<StageHeader>` 替代裸 `<h1>`",
+          message: `一级 Stage 页面禁止直接手写 <h1> 页头，必须从 'dsh-ui-kit' 导入 PageHeader`,
+          fix: "从 'dsh-ui-kit' 导入 `<PageHeader>` 替代裸 `<h1>`",
           designSection: '[DESIGN.md](DESIGN.md) §8.2 (PageHeader 单一真源)',
         })
       }

@@ -72,7 +72,7 @@ export function buildThumbArgs(input, out) {
     '-i', String(input.videoUrl),
     '-frames:v', '1',
     '-vf', volume.filter,
-    '-y', String(out),
+    String(out),
   ]
 }
 

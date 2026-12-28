@@ -40,61 +40,9 @@ function pass(desc) {
 }
 
 // -------------------------------------------------------------
-// 1. 验证 plugins/omnimux-apps/catalog/presets/*.workflow.json 物理文件
+// 1. 验证 presetWorkflows.js 内联地图
 // -------------------------------------------------------------
-console.log('👉 [Phase 1] 校验 catalog/presets 目录下的 10 套预设 JSON 物理文件...');
-
-const presetsDir = path.join(rootDir, 'plugins/omnimux-apps/catalog/presets');
-if (fs.existsSync(presetsDir)) {
-  for (const appId of EXPECTED_APP_IDS) {
-    const filePath = path.join(presetsDir, `${appId}.workflow.json`);
-    assert.ok(fs.existsSync(filePath), `预设文件必须存在: ${filePath}`);
-    const content = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-
-    assert.ok(Array.isArray(content.nodes) && content.nodes.length >= 2, `${appId} nodes 必须是非空数组 (>=2)`);
-    assert.ok(Array.isArray(content.edges) && content.edges.length >= 1, `${appId} edges 必须是非空数组 (>=1)`);
-
-    const nodeIds = new Set(content.nodes.map(n => n.id));
-
-    for (const edge of content.edges) {
-      assert.equal(edge.sourceHandle, 'out', `${appId} 连线 ${edge.id} sourceHandle 必须是 'out'`);
-      assert.equal(edge.targetHandle, 'in', `${appId} 连线 ${edge.id} targetHandle 必须是 'in'`);
-      assert.ok(nodeIds.has(edge.source), `${appId} 连线 source [${edge.source}] 必须在 nodes 中存在`);
-      assert.ok(nodeIds.has(edge.target), `${appId} 连线 target [${edge.target}] 必须在 nodes 中存在`);
-
-      if (edge.source.includes('image')) {
-        assert.equal(edge.data?.targetSlot, 'first_frame', `${appId} 图片槽位连线 ${edge.id} 必须指定 targetSlot: 'first_frame'`);
-      } else {
-        assert.notEqual(edge.data?.targetSlot, 'image', `${appId} 连线 ${edge.id} 不得使用非法的 targetSlot: 'image'`);
-        assert.notEqual(edge.data?.targetSlot, 'prompt', `${appId} 连线 ${edge.id} 不得使用非法的 targetSlot: 'prompt'`);
-      }
-    }
-
-    for (const node of content.nodes) {
-      if (node.data?.nodeKind === 'generate') {
-        if (node.data.materialType === 'text') {
-          assert.equal(node.data.selectedTool, 'text-to-text', `${appId} 文本生成 selectedTool 必须是 text-to-text`);
-        } else {
-          assert.equal(node.data.selectedTool, 'omnimux_video_submit', `${appId} 视频生成 selectedTool 必须是 omnimux_video_submit`);
-        }
-      }
-      if (node.data?.isSlot) {
-        assert.equal(node.data.nodeKind, 'import', `${appId} 槽位节点 ${node.id} nodeKind 必须是 'import'`);
-        assert.equal(node.data.selectedTool, 'import', `${appId} 槽位节点 ${node.id} selectedTool 必须是 'import'`);
-        assert.equal(node.data.status, 'completed', `${appId} 槽位节点 ${node.id} status 必须是 'completed'`);
-      }
-    }
-
-    pass(`物理 JSON 合规: ${appId} (节点: ${content.nodes.length}, 连线: ${content.edges.length})`);
-  }
-} else {
-  pass('omnimux-apps 未在本仓导入，跳过物理预设目录校验');
-}
-
-// -------------------------------------------------------------
-// 2. 验证 presetWorkflows.js 内联地图
-// -------------------------------------------------------------
-console.log('\n👉 [Phase 2] 校验 presetWorkflows.js 的 PRESET_WORKFLOW_MAP...');
+console.log('👉 [Phase 1] 校验 presetWorkflows.js 的 PRESET_WORKFLOW_MAP...');
 
 assert.equal(Object.keys(PRESET_WORKFLOW_MAP).length, 10, 'PRESET_WORKFLOW_MAP 必须严格包含 10 套应用预设');
 
@@ -143,32 +91,9 @@ for (const appId of EXPECTED_APP_IDS) {
 }
 
 // -------------------------------------------------------------
-// 3. 验证 builtinCatalogData.ts 源码中的 PRESET_WORKFLOW_SNAPSHOTS
+// 2. 深度验证 normalizeWorkflowTopology 自愈逻辑与边界防御
 // -------------------------------------------------------------
-console.log('\n👉 [Phase 3] 校验 builtinCatalogData.ts 中的内置预设快照...');
-
-const builtinDataPath = path.join(rootDir, 'plugins/omnimux-apps/src/shared/builtinCatalogData.ts');
-const builtinTsContent = fs.existsSync(builtinDataPath) ? fs.readFileSync(builtinDataPath, 'utf8') : '';
-
-if (builtinTsContent) {
-  for (const appId of EXPECTED_APP_IDS) {
-    assert.ok(builtinTsContent.includes(`"${appId}":`), `builtinCatalogData.ts 必须包含预设 key "${appId}"`);
-    pass(`builtinCatalogData.ts 包含预设声明: ${appId}`);
-  }
-
-  const badTargetHandleImage = /"targetHandle":\s*"image"/g;
-  const badTargetHandlePrompt = /"targetHandle":\s*"prompt"/g;
-  assert.ok(!badTargetHandleImage.test(builtinTsContent), 'builtinCatalogData.ts 绝不能包含 "targetHandle": "image"');
-  assert.ok(!badTargetHandlePrompt.test(builtinTsContent), 'builtinCatalogData.ts 绝不能包含 "targetHandle": "prompt"');
-  pass('builtinCatalogData.ts 中 0 处非法 "targetHandle": "image" 或 "targetHandle": "prompt"');
-} else {
-  pass('omnimux-apps 未在本仓导入，跳过 builtinCatalogData.ts 校验');
-}
-
-// -------------------------------------------------------------
-// 4. 深度验证 normalizeWorkflowTopology 自愈逻辑与边界防御
-// -------------------------------------------------------------
-console.log('\n👉 [Phase 4] 验证 normalizeWorkflowTopology 自愈逻辑与边界防御...');
+console.log('\n👉 [Phase 2] 验证 normalizeWorkflowTopology 自愈逻辑与边界防御...');
 
 // 4.1 空与非数组防御
 assert.deepEqual(normalizeWorkflowTopology(null, null), { nodes: [], edges: [] });
@@ -289,22 +214,9 @@ function assertVideoOperationContract(label, nodes, edges) {
 }
 
 for (const appId of EXPECTED_APP_IDS) {
-  const presetFile = path.join(presetsDir, `${appId}.workflow.json`);
-  if (fs.existsSync(presetFile)) {
-    const presetContent = JSON.parse(fs.readFileSync(presetFile, 'utf8'));
-    assertVideoOperationContract(`presets/${appId}`, presetContent.nodes, presetContent.edges);
-  }
   const inlinePreset = PRESET_WORKFLOW_MAP[appId];
   if (inlinePreset) assertVideoOperationContract(`presetWorkflows.js/${appId}`, inlinePreset.nodes, inlinePreset.edges);
   pass(`视频 operation 与卡槽契约一致: ${appId}`);
-}
-
-if (builtinTsContent) {
-  assert.ok(!builtinTsContent.includes('"mode": "first_frame"'),
-    'builtinCatalogData.ts 不得残留已废弃的 "mode": "first_frame"');
-  assert.ok(builtinTsContent.includes('"operation": "first_frame"'),
-    'builtinCatalogData.ts 必须显式声明 "operation": "first_frame"');
-  pass('builtinCatalogData.ts 视频节点显式声明 operation');
 }
 
 console.log('\n================================================================');
