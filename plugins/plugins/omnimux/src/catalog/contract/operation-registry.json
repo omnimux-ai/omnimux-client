@@ -70,6 +70,14 @@
       "promptPolicy": "required"
     },
     {
+      "id": "image_upscale",
+      "label": "高清放大",
+      "labelEn": "Image upscale",
+      "group": "image",
+      "defaultOutputType": "image",
+      "promptPolicy": "none"
+    },
+    {
       "id": "text_to_video",
       "label": "文生视频",
       "labelEn": "Text to video",
@@ -150,6 +158,14 @@
       "group": "video",
       "defaultOutputType": "video",
       "promptPolicy": "optional"
+    },
+    {
+      "id": "video_upscale",
+      "label": "高清放大",
+      "labelEn": "Video upscale",
+      "group": "video",
+      "defaultOutputType": "video",
+      "promptPolicy": "none"
     },
     {
       "id": "text_to_speech",

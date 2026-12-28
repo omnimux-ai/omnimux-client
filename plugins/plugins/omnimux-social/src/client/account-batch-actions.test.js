@@ -486,6 +486,12 @@ describe('Account matrix multi-select, batch environment actions & network check
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
 
+      // Switch to 账号矩阵 space (default entry is now 内容排期)
+      const accountsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+      assert.ok(accountsTab)
+      await act(async () => { accountsTab.click() })
+      await flushUi()
+
       // Batch bar hidden at rest
       assert.equal(host.querySelector('[data-batch-bar="true"]'), null)
 

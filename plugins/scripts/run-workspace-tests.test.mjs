@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
 import { classifyFailure, discoverPackages, formatPackageLine, formatSkipSummary, judge, main, parseTap, parseVitestSummary, selectShard, SHARD_NAMES } from './run-workspace-tests.mjs'
+import { planQualityGate } from './quality-gate-plan.mjs'
 
 const RUNNER = fileURLToPath(new URL('./run-workspace-tests.mjs', import.meta.url))
 
@@ -22,7 +23,8 @@ test('CI shards cover every workspace package exactly once and match the workflo
   }
   assert.deepEqual([...seen.keys()].sort(), packages.map((pkg) => pkg.name).sort())
   const workflow = parse(readFileSync(new URL('../../.github/workflows/quality-gate.yml', import.meta.url), 'utf8'))
-  assert.deepEqual(workflow.jobs['plugin-tests'].strategy.matrix.shard, [...SHARD_NAMES])
+  assert.equal(workflow.jobs['plugin-tests'].strategy.matrix.shard, '${{ fromJSON(needs.plan.outputs.shards) }}')
+  assert.deepEqual(planQualityGate({ eventName: 'merge_group' }).shards, [...SHARD_NAMES])
 })
 
 test('shard selection fails loudly on unknown shards and stale shard tables', () => {

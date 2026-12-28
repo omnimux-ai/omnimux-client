@@ -39,11 +39,12 @@ export type ImageParamWriteKey =
   | 'aspectRatio'
   | 'resolution'
   | 'quality'
+  | 'outputFormat'
   | 'seed';
 
 /** 运行期断言：禁止 generationMode 与未知 key 进入写入路径。 */
 export function assertImageParamWriteKey(key: string): asserts key is ImageParamWriteKey {
-  const allowed: readonly string[] = ['operation', 'aspectRatio', 'resolution', 'quality', 'seed'];
+  const allowed: readonly string[] = ['operation', 'aspectRatio', 'resolution', 'quality', 'outputFormat', 'seed'];
   if (key === 'generationMode') {
     throw new Error('UI must not write params.generationMode');
   }
@@ -110,16 +111,21 @@ export function resolveEffectiveImageParams(
   const lineConstraints = model
     ? resolveLineConstraints(model, params?.routing, directoryChannelGroups(args.catalog, model))
     : undefined;
+  const baseSchema: ModelParameterSchema = operation === 'image_upscale'
+    ? ((operationOption?.parameters as ModelParameterSchema | undefined) ?? {})
+    : (args.schema ?? {});
   const schema: ModelParameterSchema = lineConstraints?.parameters && Object.keys(lineConstraints.parameters).length > 0
-    ? narrowModelByLineConstraints({ id: model, parameters: args.schema ?? {} }, model, lineConstraints).parameters ?? (args.schema ?? {})
-    : args.schema ?? {};
+    ? narrowModelByLineConstraints({ id: model, parameters: baseSchema }, model, lineConstraints).parameters ?? baseSchema
+    : baseSchema;
 
   const ratioOptions = schema.aspectRatio?.options ?? [];
-  const aspectRatio = resolveOptionValue(
-    params?.aspectRatio,
-    ratioOptions,
-    schema.aspectRatio?.defaultValue ?? DEFAULT_IMAGE_ASPECT_RATIO,
-  ) ?? DEFAULT_IMAGE_ASPECT_RATIO;
+  const aspectRatio = operation === 'image_upscale' && ratioOptions.length === 0
+    ? ''
+    : (resolveOptionValue(
+      params?.aspectRatio,
+      ratioOptions,
+      schema.aspectRatio?.defaultValue ?? DEFAULT_IMAGE_ASPECT_RATIO,
+    ) ?? DEFAULT_IMAGE_ASPECT_RATIO);
 
   // resolution: 当存在 resolution.options 时解析
   const resolutionOptions = schema.resolution?.options ?? [];
@@ -131,6 +137,11 @@ export function resolveEffectiveImageParams(
   const qualityOptions = schema.quality?.options ?? [];
   const quality = qualityOptions.length > 0
     ? resolveOptionValue(params?.quality, qualityOptions, schema.quality?.defaultValue)
+    : undefined;
+
+  const outputFormatOptions = schema.outputFormat?.options ?? [];
+  const outputFormat = outputFormatOptions.length > 0
+    ? resolveOptionValue(params?.outputFormat, outputFormatOptions, schema.outputFormat?.defaultValue)
     : undefined;
 
   const result: EffectiveImageParams = {
@@ -146,6 +157,7 @@ export function resolveEffectiveImageParams(
   };
   if (resolution !== undefined) result.resolution = resolution;
   if (quality !== undefined) result.quality = quality;
+  if (outputFormat !== undefined) result.outputFormat = outputFormat;
   if (typeof params?.seed === 'number') result.seed = params.seed;
   return result;
 }
@@ -232,9 +244,12 @@ export function formatImageSummary(
   const modeText = params.showModeUi
     ? resolveOperationLabel({ id: params.operation, label: params.operationLabel }, locale)
     : '';
-  const ratioText = params.aspectRatio === 'auto' || params.aspectRatio === 'adaptive'
-    ? '自适应'
-    : (params.aspectRatio.trim() || DEFAULT_IMAGE_ASPECT_RATIO);
+  const isUpscaleWithoutRatio = params.operation === 'image_upscale' && (params.schema.aspectRatio?.options?.length ?? 0) === 0;
+  const ratioText = isUpscaleWithoutRatio
+    ? ''
+    : (params.aspectRatio === 'auto' || params.aspectRatio === 'adaptive'
+      ? '自适应'
+      : (params.aspectRatio.trim() || DEFAULT_IMAGE_ASPECT_RATIO));
   const resolutionText = params.resolution ? params.resolution.trim().toUpperCase() : null;
 
   let qualityText: string | null = null;
@@ -242,11 +257,13 @@ export function formatImageSummary(
     const option = params.schema.quality?.options?.find((opt) => opt.value === params.quality);
     qualityText = formatImageQualityLabel(params.quality, option?.label, 'summary');
   }
+  const outputFormatText = params.outputFormat ? params.outputFormat.trim().toUpperCase() : null;
 
   const segments: string[] = [];
   if (ratioText) segments.push(ratioText);
   if (resolutionText) segments.push(resolutionText);
   if (qualityText) segments.push(qualityText);
+  if (outputFormatText) segments.push(outputFormatText);
   if (modeText) segments.push(modeText);
 
   return {
@@ -254,6 +271,7 @@ export function formatImageSummary(
     ratioText,
     resolutionText,
     qualityText,
+    ...(outputFormatText ? { outputFormatText } : {}),
     fullText: segments.join(' '),
   };
 }

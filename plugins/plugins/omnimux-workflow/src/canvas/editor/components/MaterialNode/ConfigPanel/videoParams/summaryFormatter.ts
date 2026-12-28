@@ -94,6 +94,25 @@ export function formatVideoSummary(
   locale: OperationLabelLocale = getLocale(),
 ): VideoSummaryFormatResult {
   const modeText = resolveModeText(params, locale);
+  if (params.operation === 'video_upscale') {
+    const resolutionText = normalizeResolution(params.resolution)
+      ?? (typeof params.resolutionLimit === 'number' && Number.isFinite(params.resolutionLimit)
+        ? `${params.resolutionLimit}P`
+        : null);
+    const segments: string[] = [];
+    if (modeText) segments.push(modeText);
+    if (resolutionText) segments.push(resolutionText);
+    if (typeof params.fps === 'number' && Number.isFinite(params.fps)) {
+      segments.push(`${params.fps}fps`);
+    }
+    return {
+      modeText,
+      ratioText: '',
+      resolutionText,
+      durationText: '',
+      fullText: segments.join(' '),
+    };
+  }
   const ratioText = normalizeRatio(params.aspectRatio);
   const resolutionText = normalizeResolution(params.resolution);
   const durationText = normalizeDuration(params.duration);

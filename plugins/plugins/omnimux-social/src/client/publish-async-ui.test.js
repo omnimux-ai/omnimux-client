@@ -212,6 +212,10 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
       await flushUi()
+      const recordsSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabRecords))
+      assert.ok(recordsSubTab)
+      await act(async () => { recordsSubTab.click() })
+      await flushUi()
 
       // 1. Test single-click confirm modal stays open with loading while confirm fetch is pending, then settles cleanly
       const confirmBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubConfirmBtn)
@@ -259,7 +263,8 @@ describe('PublishHubTab Async Non-Blocking UI & 1500ms Polling', () => {
       const composeBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.pubAddDraft)
       await act(async () => { composeBtn.click() })
       await flushUi()
-      assert.ok(host.querySelector('.omnimux-social-pub-accounts-rail [data-rail-account-id="acc_tt"]'))
+      assert.ok(host.querySelector('.omnimux-social-pub-workbench[data-single-account="true"]'))
+      assert.ok(host.querySelector('[data-live-preview-panel="true"]'))
 
       const fileInput = host.querySelector('input[type="file"]')
       const videoFile = new dom.window.File(['mp4'], 'async-clip.mp4', { type: 'video/mp4' })

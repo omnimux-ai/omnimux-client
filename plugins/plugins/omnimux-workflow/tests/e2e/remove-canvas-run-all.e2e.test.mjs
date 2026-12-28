@@ -10,7 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
@@ -21,8 +21,9 @@ const headerControlsSrc = readFileSync(
   join(pluginRoot, 'src/canvas/editor/components/HeaderControls.tsx'),
   'utf8',
 );
-const execBarSrc = readFileSync(
-  join(pluginRoot, 'src/canvas/editor/components/ExecutionBar.tsx'),
+const execBarPath = join(pluginRoot, 'src/canvas/editor/components/ExecutionBar.tsx');
+const themeCssSrc = readFileSync(
+  join(pluginRoot, 'src/canvas/theme/components.css'),
   'utf8',
 );
 const appSrc = readFileSync(join(pluginRoot, 'src/canvas/App.tsx'), 'utf8');
@@ -34,8 +35,8 @@ test('E2E: 顶栏组件源码不包含任何 run-all 或 exec-standalone 执行�
 });
 
 test('E2E: 执行条组件 ExecutionBar 源码已移除 runAll 按钮', () => {
-  assert.equal(execBarSrc.includes("t('exec.runAll')"), false);
-  assert.equal(execBarSrc.includes("t('exec.runAllTitle')"), false);
+  assert.equal(existsSync(execBarPath), false, '已退役 ExecutionBar.tsx 不得残留');
+  assert.equal(themeCssSrc.includes('.wf-exec-bar'), false, 'components.css 不得保留 .wf-exec-bar 死样式');
 });
 
 test('E2E: App.tsx 入口处未再向下传递全画布触发句柄', () => {

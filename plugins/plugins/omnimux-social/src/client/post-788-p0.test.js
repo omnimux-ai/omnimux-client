@@ -375,19 +375,30 @@ describe('omnimux-social Issue #789 post-#788 P0 fixes & property regressions', 
       const stageErr = host.querySelector('[data-stage-runtime-error="true"]')
       assert.ok(stageErr && stageErr.textContent.includes('fury-agent exited unexpectedly (code=1)'))
 
-      // P0-4 on RuntimeEnvTab diagnostics notice
-      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
-      await act(async () => { runtimeTab.click() })
+      // P0-4 on RuntimeEnvTab diagnostics notice inside EnvSettingsDrawer
+      const openEnvBtn = host.querySelector('[data-open-env-settings="true"]')
+      assert.ok(openEnvBtn)
+      await act(async () => { openEnvBtn.click() })
       await flushUi()
-      const runtimeDiag = host.querySelector('[data-runtime-diagnostics="true"]')
+      const runtimeDiag = document.body.querySelector('[data-runtime-diagnostics="true"]')
       assert.ok(runtimeDiag, 'RuntimeEnvTab must render diagnostics notice when sidecar/core errors exist')
       assert.ok(runtimeDiag.textContent.includes('fury-agent exited unexpectedly (code=1)'))
       assert.ok(runtimeDiag.textContent.includes('Chromium core binary quarantined by OS'))
+      const closeEnvBtn = document.body.querySelector('[role="dialog"] button[aria-label="关闭"]')
+      if (closeEnvBtn) {
+        await act(async () => { closeEnvBtn.click() })
+        await flushUi()
+      }
 
-      // P0-3 in PublishComposer: edit XHS image draft, add YouTube, inspect YouTube override panel
+      // P0-3 in PublishComposer: switch to 发布记录, edit XHS image draft, add YouTube, inspect YouTube override panel
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
       await flushUi()
+      const recordsSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabRecords))
+      if (recordsSubTab) {
+        await act(async () => { recordsSubTab.click() })
+        await flushUi()
+      }
       const editBtn = [...host.querySelectorAll('[data-publish-record-id="rec_xhs_img"] button')].find((b) => b.textContent.trim() === zh.pubEditDraftAction)
       await act(async () => { editBtn.click() })
       await flushUi()

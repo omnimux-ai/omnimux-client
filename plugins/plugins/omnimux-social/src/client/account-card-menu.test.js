@@ -291,6 +291,12 @@ describe('AccountCard Plan A compact layout, grouped overflow menu & backend sto
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
 
+      // Switch to 账号矩阵 space (default entry is now 内容排期)
+      const accountsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+      assert.ok(accountsTab)
+      await act(async () => { accountsTab.click() })
+      await flushUi()
+
       assert.equal(zh.openBrowser, '启动')
       assert.equal(en.openBrowser, 'Launch')
       assert.equal(zh.loginLoggedIn, '在线')

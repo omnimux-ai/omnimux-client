@@ -18,16 +18,22 @@ const IMPORT_DIAGNOSTIC_CODES = new Set([
   'EAI_AGAIN',
   'ECONNREFUSED',
   'ECONNRESET',
+  'EHOSTUNREACH',
   'ENETUNREACH',
   'ENOTFOUND',
   'ETIMEDOUT',
   'channel-unavailable',
   'needs-omnimux',
+  'non-public-ip',
+  'official-credential-required',
   'omnimux-invalid-request',
   'omnimux-invalid-response',
   'omnimux-request-failed',
   'omnimux-unconfigured',
+  'proxy-connect-failed',
+  'proxy-fake-ip-blocked',
   'quota-exceeded',
+  'tls-cert-invalid',
 ])
 
 const IMPORT_DIAGNOSTIC_NAMES = new Set([

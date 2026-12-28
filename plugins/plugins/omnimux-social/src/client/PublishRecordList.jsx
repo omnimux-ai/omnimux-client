@@ -881,6 +881,7 @@ export function PublishRecordDrawer({
   onOpenManager,
   onPauseSchedule,
   onResumeSchedule,
+  onRescheduleTaskRequest,
   onDelete,
 }) {
   const [evidenceLightbox, setEvidenceLightbox] = useState(null)
@@ -1121,6 +1122,16 @@ export function PublishRecordDrawer({
                         onClick={() => onOpenManager(record.id, task)}
                       >
                         {t('pubOpenManagerBtn')}
+                      </Button>
+                    )}
+                    {typeof onRescheduleTaskRequest === 'function' && (task.status === 'scheduled' || task.status === 'paused_schedule') && (
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        data-reschedule-task={task.id}
+                        onClick={() => onRescheduleTaskRequest(record.id, task)}
+                      >
+                        {t('calRescheduleBtn')}
                       </Button>
                     )}
                     <TaskStageButtons

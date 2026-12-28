@@ -9,14 +9,17 @@ import {
 } from './gateway-inputs.js'
 
 export const OPENAI_VIDEO_OPERATIONS = new Set([
-  'text_to_video', 'first_frame', 'first_last_frame', 'video_multi_ref', 'digital_human',
+  'text_to_video', 'first_frame', 'first_last_frame', 'video_multi_ref', 'digital_human', 'video_upscale',
 ])
 export const NATIVE_VIDEO_OPERATIONS = new Set([
   'text_to_video', 'first_frame', 'first_last_frame', 'video_multi_ref',
   'end_frame', 'video_edit', 'video_extend',
   'document_to_video', 'webpage_to_video',
 ])
-export const OPENAI_VIDEO_PARAMETERS = new Set(['duration', 'aspectRatio', 'resolution', 'outputFormat'])
+export const OPENAI_VIDEO_PARAMETERS = new Set([
+  'duration', 'aspectRatio', 'resolution', 'outputFormat',
+  'resolutionLimit', 'fps', 'bitrateLevel', 'bitrate', 'scene', 'enhanceStyle',
+])
 export const NATIVE_VIDEO_PARAMETERS = new Set([...OPENAI_VIDEO_PARAMETERS, 'sound'])
 
 const INHERITED_MEDIA_LIMIT_NUMERIC_KEYS = [
@@ -52,7 +55,8 @@ export function transportConsumesSlot(operation, protocol, input) {
     if (input.role === 'reference') {
       return id === 'video_multi_ref' || (protocol === 'video_generations' && id === 'video_edit')
     }
-    return protocol === 'video_generations' && input.role === 'source' && (id === 'video_edit' || id === 'video_extend')
+    return (protocol === 'video_generations' && input.role === 'source' && (id === 'video_edit' || id === 'video_extend'))
+      || (protocol === 'openai_video' && input.role === 'source' && id === 'video_upscale' && input.max === 1)
   }
   if (input.type === 'audio') {
     return input.role === 'reference' && (id === 'video_multi_ref'

@@ -220,9 +220,13 @@ describe('Left-Right Split Publish Page & Slide-Over Account Selector Drawer', (
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
 
-      // Navigate to Publish tab (opens on records because initialRecords.length > 0)
+      // Navigate to Publish tab -> 发布记录 sub-tab
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
+      await flushUi()
+      const recordsSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabRecords))
+      assert.ok(recordsSubTab)
+      await act(async () => { recordsSubTab.click() })
       await flushUi()
       assert.ok(host.textContent.includes('Existing Publish'))
 
@@ -415,6 +419,10 @@ describe('Left-Right Split Publish Page & Slide-Over Account Selector Drawer', (
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
       await flushUi()
+      const composeSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabCompose))
+      assert.ok(composeSubTab)
+      await act(async () => { composeSubTab.click() })
+      await flushUi()
 
       // Pick TikTok only -> set batch visibility to Private
       const drawer1 = document.querySelector('[data-account-drawer="true"]')
@@ -514,6 +522,10 @@ describe('Left-Right Split Publish Page & Slide-Over Account Selector Drawer', (
 
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
+      await flushUi()
+      const composeSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabCompose))
+      assert.ok(composeSubTab)
+      await act(async () => { composeSubTab.click() })
       await flushUi()
 
       // Dismiss initial drawer to inspect 0-account empty state

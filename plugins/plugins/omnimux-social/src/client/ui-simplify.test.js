@@ -281,6 +281,12 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       const headerDot = host.querySelector('header .omnimux-social-status-dot[data-tone="success"]')
       assert.ok(headerDot && headerDot.textContent.includes(zh.statusRunning), 'header must use status dot when running')
 
+      // Switch to 账号矩阵 space (default entry is now 内容排期)
+      const accountsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+      assert.ok(accountsTab)
+      await act(async () => { accountsTab.click() })
+      await flushUi()
+
       // 2. Accounts tab omits summary strip (FilterBar leads directly), hides default-only group dropdown, separates healthy pass vs warn badge
       assert.equal(host.querySelector('.omnimux-social-summary-strip'), null, 'accounts tab must not render summary strip')
       assert.equal(host.querySelector(`[aria-label="${zh.colGroup}"]`), null, 'default-only groups must hide group DropdownSelect')
@@ -327,6 +333,10 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
       await flushUi()
+      const recordsSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabRecords))
+      assert.ok(recordsSubTab)
+      await act(async () => { recordsSubTab.click() })
+      await flushUi()
       assert.equal(host.querySelector('.omnimux-social-summary-strip'), null, 'publish records tab must not render summary strip')
       const recCard = [...host.querySelectorAll('[data-publish-record-id]')].find((c) => c.textContent.includes('Single Task Draft'))
       const preflightButtons = [...recCard.querySelectorAll('button')].filter((b) => b.textContent.trim() === zh.pubRunPreflight)
@@ -362,7 +372,7 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       assert.equal(host.querySelector('.omnimux-social-analytics-wrap'), null)
       await act(async () => analyticsTab.click())
       await flushUi()
-      const platBtn = host.querySelector(`[aria-label="${zh.anaColPlatform}"]`)
+      const platBtn = host.querySelector(`.omnimux-social-analytics-wrap [aria-label="${zh.anaColPlatform}"]`)
       await act(async () => { platBtn.click() })
       await flushUi()
       const ttMenuItem = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === 'TikTok')
@@ -373,27 +383,33 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       assert.ok(host.querySelector('.omnimux-social-card-compact'), 'Day-1 follower evolution without trend must use compact card')
       assert.ok(host.querySelector('details.omnimux-social-disclosure'), 'secondary strategy panels fold into <details>')
 
-      // 5. Risk Guard tab eliminates nested outer card wrapping card-grid & folds audit log into <details>
-      const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabRisk))
+      // 5. Risk Guard sub-tab (under 账号矩阵) eliminates nested outer card wrapping card-grid & folds audit log into <details>
+      const accountsTabForRisk = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+      await act(async () => { accountsTabForRisk.click() })
+      await flushUi()
+      const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.accountsSubRisk))
       await act(async () => { riskTab.click() })
       await flushUi()
       assert.ok(host.querySelector('.omnimux-social-section > .omnimux-social-card-grid'), 'risk card-grid must NOT be wrapped in another outer .omnimux-social-card')
       assert.ok(host.querySelector('.omnimux-social-card .omnimux-social-card-grid') === null)
       assert.ok(host.querySelector('details.omnimux-social-disclosure'))
 
-      // 6. Runtime Env tab opens modals for adding proxy/profile & folds diagnostics and team sync into <details>
-      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
-      await act(async () => { runtimeTab.click() })
+      // 6. EnvSettingsDrawer opens modals for adding proxy/profile & folds diagnostics and team sync into <details>
+      const openEnvBtn = host.querySelector('[data-open-env-settings="true"]')
+      assert.ok(openEnvBtn)
+      await act(async () => { openEnvBtn.click() })
       await flushUi()
-      const runtimeDisclosures = host.querySelectorAll('details.omnimux-social-disclosure')
+      const envDrawer = document.body.querySelector('[data-env-settings-drawer="true"]')
+      assert.ok(envDrawer)
+      const runtimeDisclosures = envDrawer.querySelectorAll('details.omnimux-social-disclosure')
       assert.equal(runtimeDisclosures.length, 2, 'RuntimeEnvTab should fold advanced diagnostics and team sync into 2 disclosures')
-      assert.equal(host.querySelectorAll(`input[placeholder="${zh.proxyHostPlaceholder}"]`).length, 0, 'no permanent inline 5-input proxy row')
+      assert.equal(envDrawer.querySelectorAll(`input[placeholder="${zh.proxyHostPlaceholder}"]`).length, 0, 'no permanent inline 5-input proxy row')
 
       // Trigger Add Proxy modal and verify DropdownSelect + submission
-      const addProxyBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.addProxy)
+      const addProxyBtn = [...envDrawer.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.addProxy)
       await act(async () => { addProxyBtn.click() })
       await flushUi()
-      const dialog = document.querySelector('[role="dialog"]')
+      const dialog = [...document.querySelectorAll('[role="dialog"]')].filter((d) => d.querySelector(`input[placeholder="${zh.proxyHostPlaceholder}"]`)).at(-1)
       assert.ok(dialog)
       setInputVal(dialog.querySelector(`input[placeholder="${zh.proxyHostPlaceholder}"]`), '198.51.100.44')
       setInputVal(dialog.querySelector(`input[placeholder="${zh.proxyPortPlaceholder}"]`), '9090')
@@ -404,11 +420,11 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       assert.equal(createdProxy?.host, '198.51.100.44')
       assert.equal(createdProxy?.port, 9090)
 
-      // Trigger Add Profile modal and submit
-      const addProfileBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.addProfile)
+      // Trigger Add Profile modal inside EnvSettingsDrawer and submit
+      const addProfileBtn = [...envDrawer.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.addProfile)
       await act(async () => { addProfileBtn.click() })
       await flushUi()
-      const profDialog = document.querySelector('[role="dialog"]')
+      const profDialog = [...document.querySelectorAll('[role="dialog"]')].filter((d) => d.querySelector(`input[placeholder="${zh.profileNamePlaceholder}"]`)).at(-1)
       assert.ok(profDialog)
       setInputVal(profDialog.querySelector(`input[placeholder="${zh.profileNamePlaceholder}"]`), 'creator-02')
       await flushUi()
@@ -462,6 +478,11 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
     const root = createRoot(host)
     try {
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      const accountsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+      assert.ok(accountsTab)
+      await act(async () => { accountsTab.click() })
       await flushUi()
 
       const groupBtn = host.querySelector(`[aria-label="${zh.colGroup}"]`)
@@ -525,6 +546,10 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       assert.ok(retryBtn)
       await act(async () => { retryBtn.click() })
       await flushUi()
+      const accountsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+      assert.ok(accountsTab)
+      await act(async () => { accountsTab.click() })
+      await flushUi()
       assert.equal(host.querySelectorAll('[data-account-id]').length, 2)
 
       // 2. Chinese platform search + filtered empty state reset
@@ -565,15 +590,18 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await act(async () => { discardDrawerBtn.click() })
       await flushUi()
 
-      // 4. Runtime proxy port validation rejects invalid port before network
-      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
-      await act(async () => { runtimeTab.click() })
+      // 4. Runtime proxy port validation inside EnvSettingsDrawer rejects invalid port before network
+      const openEnvBtn = host.querySelector('[data-open-env-settings="true"]')
+      assert.ok(openEnvBtn)
+      await act(async () => { openEnvBtn.click() })
       await flushUi()
-      const openAddProxyBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.addProxy)
+      const envDrawer = document.body.querySelector('[data-env-settings-drawer="true"]')
+      assert.ok(envDrawer)
+      const openAddProxyBtn = [...envDrawer.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.addProxy)
       assert.ok(openAddProxyBtn)
       await act(async () => { openAddProxyBtn.click() })
       await flushUi()
-      const proxyDialog = document.querySelector('[role="dialog"]')
+      const proxyDialog = [...document.querySelectorAll('[role="dialog"]')].filter((d) => d.querySelector(`input[placeholder="${zh.proxyHostPlaceholder}"]`)).at(-1)
       const hostInput = proxyDialog?.querySelector(`input[placeholder="${zh.proxyHostPlaceholder}"]`)
       const portInput = proxyDialog?.querySelector(`input[placeholder="${zh.proxyPortPlaceholder}"]`)
       assert.ok(proxyDialog && hostInput && portInput)
@@ -590,10 +618,19 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       const cancelProxyBtn = [...proxyDialog.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.cancel)
       await act(async () => { cancelProxyBtn?.click() })
       await flushUi()
+      const closeEnvBtn = document.body.querySelector(`[role="dialog"] button[aria-label="${zh.close}"]`)
+      if (closeEnvBtn) {
+        await act(async () => { closeEnvBtn.click() })
+        await flushUi()
+      }
 
       // 5. Publish draft Edit -> Compose + dirty Cancel confirmation guard
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
+      await flushUi()
+      const recordsSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabRecords))
+      assert.ok(recordsSubTab)
+      await act(async () => { recordsSubTab.click() })
       await flushUi()
       const editDraftBtn = host.querySelector('[data-pub-edit-record="rec_1"]')
       assert.ok(editDraftBtn)
@@ -616,6 +653,7 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
 
   it('renders Analytics loading skeleton/retry and enforces RiskGuard cooldowns, {ok:false} probe error, unlock confirm & warming override default', async () => {
     const prevFetch = globalThis.fetch
+    let analyticsTabActive = false
     let analyticsAttempt = 0
     let resolvePendingAnalytics
     const pendingFirstAnalytics = new Promise((r) => { resolvePendingAnalytics = r })
@@ -626,6 +664,9 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
     globalThis.fetch = async (rawUrl, init = {}) => {
       const url = String(rawUrl)
       if (url.includes('/analytics/dashboard')) {
+        if (!analyticsTabActive) {
+          return baseFetch(rawUrl, init)
+        }
         analyticsAttempt += 1
         if (analyticsAttempt === 1) {
           await pendingFirstAnalytics
@@ -681,6 +722,7 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await flushUi()
 
       // 1. Analytics loading skeleton -> error retry -> success
+      analyticsTabActive = true
       const anaTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAnalytics))
       await act(async () => { anaTab.click() })
       await flushUi()
@@ -698,8 +740,11 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await flushUi()
       assert.ok(host.textContent.includes(zh.anaKpiViews))
 
-      // 2. Risk Guard FilterBar alignment, cooldown countdown, HTTP-200 {ok:false} probe error, confirmed lock release, safe override
-      const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabRisk))
+      // 2. Risk Guard sub-tab (under 账号矩阵) FilterBar alignment, cooldown countdown, HTTP-200 {ok:false} probe error, confirmed lock release, safe override
+      const accountsTabForRisk = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+      await act(async () => { accountsTabForRisk.click() })
+      await flushUi()
+      const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.accountsSubRisk))
       await act(async () => { riskTab.click() })
       await flushUi()
 
@@ -793,7 +838,11 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
 
-      // 1. Open Inspector Drawer via card click and verify consistency check row renders cleanly with consistencyBadgeVariant
+      // 1. Open Inspector Drawer via card click inside 账号矩阵 and verify consistency check row renders cleanly with consistencyBadgeVariant
+      const accountsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+      assert.ok(accountsTab)
+      await act(async () => { accountsTab.click() })
+      await flushUi()
       const accChkCard = host.querySelector('[data-account-id="acc_chk"]')
       assert.ok(accChkCard)
       await act(async () => { accChkCard.click() })
@@ -807,6 +856,10 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { pubTab.click() })
       await flushUi()
+      const recordsSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabRecords))
+      assert.ok(recordsSubTab)
+      await act(async () => { recordsSubTab.click() })
+      await flushUi()
       const recRow = host.querySelector('[data-publish-record-id="rec_1"]')
       assert.ok(recRow)
       await act(async () => { recRow.click() })
@@ -816,10 +869,13 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await flushUi()
       assert.equal(document.querySelector('[role="dialog"]'), null, 'Publish portaled drawer must close when stageVisible turns false')
 
-      // 3. Re-show stage, open RiskGuardTab unlock ConfirmModal, then hide stage -> must close portaled dialog
+      // 3. Re-show stage, open RiskGuardTab unlock ConfirmModal inside 账号矩阵 -> 风控详情, then hide stage -> must close portaled dialog
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
-      const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabRisk))
+      const accountsTab2 = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+      await act(async () => { accountsTab2.click() })
+      await flushUi()
+      const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.accountsSubRisk))
       await act(async () => { riskTab.click() })
       await flushUi()
       const releaseBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.riskReleaseLock)

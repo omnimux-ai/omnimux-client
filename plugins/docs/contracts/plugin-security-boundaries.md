@@ -5,7 +5,7 @@ type: "contract"
 status: "living"
 authority: "L1"
 date: "2026-11-27"
-updated: "2026-12-24"
+updated: "2026-12-27"
 ---
 
 # 插件与宿主运行时安全边界契约
@@ -26,7 +26,9 @@ updated: "2026-12-24"
   3. 对域名执行带超时上限的 fail-closed DNS 解析，并将**已校验的 IP 直接固定到 Socket 连接**（`http(s).request` 自定义 `lookup` + TLS `servername` SNI，`agent: false`），杜绝先验 DNS 再调用无固定 `fetch` 的 TTL=0 DNS 重绑定（TOCTOU）窗口。
   4. 禁用自动跳转（`redirect: 'manual'`），限制最大跳数（默认 ≤ 5 跳），每跳重新执行语法 + DNS + IP 固定校验；跨源重定向必须剥离 `Cookie` 与 `Authorization` 头。
   5. 同时校验 `Content-Length` 与流式读取字节上限，超限中止流并返回 `413`。
-  6. **透明代理 Fake-IP 受控例外（`allowSyntheticProxy`）**：本机启用透明 TUN / Fake-IP 代理时，仅允许通过共享模块 `plugins/packages/host-kit/src/ssrf.js` 的 `allowSyntheticProxy` 回调，对**源码编译期固化的已审查公网域名**放行解析为规范 IPv4 `198.18.0.0/15`（RFC 2544），并继续执行逐跳 DNS IP 固定与 TLS SNI 校验。严禁放行字面量 `198.18.x.x` URL、动态配置域名（如用户自定义 `OMNIMUX_SITE_URL`）、多租户通配域名（如 `*.workers.dev`、`*.bytednsdoc.com`）、IPv4-mapped IPv6（`::ffff:198.18.*`）以及混有非代理私有地址的 DNS 混合应答。
+  6. **透明代理 Fake-IP 受控例外（`allowSyntheticProxy`）**：本机启用透明 TUN / Fake-IP 代理时，默认仍仅允许通过共享模块 `plugins/packages/host-kit/src/ssrf.js` 的 `allowSyntheticProxy` 回调，对**源码编译期固化的已审查公网域名**放行解析为规范 IPv4 `198.18.0.0/15`（RFC 2544），并继续执行逐跳 DNS IP 固定与 TLS SNI 校验。严禁默认放行字面量 `198.18.x.x` URL、动态配置域名（如用户自定义 `OMNIMUX_SITE_URL`）、多租户通配域名（如 `*.workers.dev`、`*.bytednsdoc.com`）、IPv4-mapped IPv6（`::ffff:198.18.*`）以及混有非代理私有地址的 DNS 混合应答。
+     - **产品库用户主动只读导入受控例外（`omnimux-products`）**：仅限用户主动触发的只读链接导入链路（网页源码抓取、通用实物商品图下载、数字产品双端首屏截图）可显式开启 `allowHttpsSyntheticProxy`，且必须同时满足：① 仅限 `https:`/`wss:` 与标准端口 `443`，强制默认公网 CA TLS 证书校验（`rejectUnauthorized: true`）与 `servername` SNI，明文 `http:` 与 `80` 端口严禁放行 Fake-IP；② 仅限非 IP 的多段公网域名形状，拒绝裸 IP（含 `198.18.x.x`）、单标签主机名及内网后缀（在 `host-kit` 既有后缀基础上追加 `.lan`、`.corp`、`.intranet`、`.localnet`、`.private`、`.home`、`.arpa`）；③ 仅放行规范点分四段 IPv4 `198.18.0.0/15`，继续拒绝 `::ffff:198.18.*`、非规范数字 IPv4 与任何混有非代理私有/环回/链路本地地址的 DNS 应答；④ 禁用自动跳转并逐跳复核（≤ 5 跳），`https:` → `http:` 降级跳转自动失去 Fake-IP 豁免；⑤ 既有解压/响应体字节上限、超时上限与文件魔数校验不变；⑥ TikTok Shop 图床下载继续维持更窄的 `isTikTokShopCdnHost` 白名单，底层 `publicFetch()`、`createEphemeralPublicProxy()`、`isSafeBrowserRequestUrl()` 默认调用保持 fail-closed。
+  7. **用户主动产品导入路径的受控系统 HTTP/HTTPS 代理**：`omnimux-products` 主动链接导入（网页抓取、商品图下载、数字首屏截图临时本地代理）可显式读取宿主已发布的 `https_proxy`/`http_proxy`/`all_proxy`/`no_proxy` 环境变量（仅支持 `http:`/`https:` 代理协议，小写优先，强制环回绕过，拒收 SOCKS 槽位且不跨协议误回退）。路由至代理前必须先对目标 URL 及每一跳重定向完成 SSRF 与公网域名校验（继续拒绝私网、环回、元数据、内网后缀、单标签主机、非标准端口与内嵌凭据 URL）；`Proxy-Authorization` 仅发往代理服务器且不得写入日志或转发给目标源站；HTTPS 目标须通过 `HTTP CONNECT <host>:443` 隧道建立端到端 TLS（`servername` 与默认公网 CA 证书校验）。其他插件、自定义 Webhook 与动态配置 URL 不适用此例外。
 
 ## 3. 本地文件与受管配置路径边界
 

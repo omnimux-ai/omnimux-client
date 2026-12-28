@@ -365,6 +365,12 @@ describe('Multi-platform account icon badges end-to-end across dsh-ui-kit SSOT a
     })
     await flushUi()
 
+    // Switch to 账号矩阵 space (default entry is now 内容排期)
+    const accountsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+    assert.ok(accountsTab)
+    await act(async () => { accountsTab.click() })
+    await flushUi()
+
     // 1. Account cards cover all 10 platforms + unknown fallback without <svg><title> or redundant card header text
     const cards = [...host.querySelectorAll('.omnimux-social-acc-card')]
     assert.equal(cards.length, 11)
@@ -426,6 +432,11 @@ describe('Multi-platform account icon badges end-to-end across dsh-ui-kit SSOT a
     const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
     await act(async () => { pubTab.click() })
     await flushUi()
+    const recordsSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabRecords))
+    if (recordsSubTab) {
+      await act(async () => { recordsSubTab.click() })
+      await flushUi()
+    }
     const recordBadges = [...host.querySelectorAll('[data-platform-badge]')]
       .map((el) => el.getAttribute('data-platform-badge'))
       .filter((id) => ['tiktok', 'douyin', 'xhs', 'wechat-channels'].includes(id))
@@ -454,8 +465,11 @@ describe('Multi-platform account icon badges end-to-end across dsh-ui-kit SSOT a
     const railBadges = [...host.querySelectorAll('.omnimux-social-pub-accounts-rail .omnimux-social-account-plat-badge')]
     assert.equal(railBadges.length, 1)
 
-    // 4. Risk Guard & Analytics tabs
-    const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabRisk))
+    // 4. Risk Guard (inside 账号矩阵 -> 风控详情) & Analytics tabs
+    const accountsTabForRisk = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+    await act(async () => { accountsTabForRisk.click() })
+    await flushUi()
+    const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.accountsSubRisk))
     await act(async () => { riskTab.click() })
     await flushUi()
     const riskBadgeIds = [...host.querySelectorAll('.omnimux-social-risk-wrap .omnimux-social-plat-badge, .omnimux-social-content .omnimux-social-plat-badge')]

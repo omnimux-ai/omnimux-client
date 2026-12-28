@@ -146,12 +146,13 @@ describe('SocialStage runtime auto-start, one-click bootstrap progress & Runtime
       assert.equal(host.textContent.includes(zh.setupOneClick), false)
       assert.equal(host.querySelectorAll('.omnimux-social-toast').length, 0)
 
-      // Open Runtime tab and verify source badges & autoStartSidecar switch
-      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
-      await act(async () => { runtimeTab.click() })
+      // Open EnvSettingsDrawer and verify source badges & autoStartSidecar switch
+      const openEnvBtn = host.querySelector('[data-open-env-settings="true"]')
+      assert.ok(openEnvBtn)
+      await act(async () => { openEnvBtn.click() })
       await flushUi()
-      assert.ok(host.textContent.includes(zh.sourceStandalone))
-      assert.ok(host.textContent.includes(zh.sourceLegacy))
+      assert.ok(document.body.textContent.includes(zh.sourceStandalone))
+      assert.ok(document.body.textContent.includes(zh.sourceLegacy))
     } finally {
       globalThis.fetch = prevFetch
       act(() => { root.unmount() })
@@ -238,10 +239,11 @@ describe('SocialStage runtime auto-start, one-click bootstrap progress & Runtime
       await flushUi()
       assert.ok(runtimeCalls.some((c) => c.action === 'cancel_install'))
 
-      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
-      await act(async () => { runtimeTab.click() })
+      const openEnvBtn = host.querySelector('[data-open-env-settings="true"]')
+      assert.ok(openEnvBtn)
+      await act(async () => { openEnvBtn.click() })
       await flushUi()
-      const autoSwitch = host.querySelector('[role="switch"]')
+      const autoSwitch = document.body.querySelector('[role="switch"]')
       assert.ok(autoSwitch)
       await act(async () => { autoSwitch.click() })
       await flushUi()
@@ -285,10 +287,11 @@ describe('SocialStage runtime auto-start, one-click bootstrap progress & Runtime
 
     try {
       await render(tZh)
-      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
-      await act(async () => { runtimeTab.click() })
+      const openEnvBtn = host.querySelector('[data-open-env-settings="true"]')
+      assert.ok(openEnvBtn)
+      await act(async () => { openEnvBtn.click() })
       await flushUi()
-      const summary = [...host.querySelectorAll('details > summary')].find((el) => el.textContent.includes(zh.envAdvancedTitle))
+      const summary = [...document.body.querySelectorAll('details > summary')].find((el) => el.textContent.includes(zh.envAdvancedTitle))
       assert.ok(summary)
       await act(async () => { summary.click() })
       assert.ok(summary.parentElement.open)
@@ -302,7 +305,15 @@ describe('SocialStage runtime auto-start, one-click bootstrap progress & Runtime
       assert.equal(host.querySelector(`header button[aria-label="${en.close}"]`), null)
       await render(tEn, false)
       await render(tEn, true)
-      assert.deepEqual(readMcp(summary, en), ['MCP 0 / 19', '0 / 19'])
+      const reopenEnvBtn = host.querySelector('[data-open-env-settings="true"]')
+      if (reopenEnvBtn) {
+        await act(async () => { reopenEnvBtn.click() })
+        await flushUi()
+      }
+      const summary2 = [...document.body.querySelectorAll('details > summary')].find((el) => el.textContent.includes(en.envAdvancedTitle))
+      assert.ok(summary2)
+      if (!summary2.parentElement.open) await act(async () => { summary2.click() })
+      assert.deepEqual(readMcp(summary2, en), ['MCP 0 / 19', '0 / 19'])
     } finally {
       globalThis.fetch = prevFetch
       act(() => { root.unmount() })
@@ -357,20 +368,21 @@ describe('SocialStage runtime auto-start, one-click bootstrap progress & Runtime
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
 
-      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
-      await act(async () => { runtimeTab.click() })
+      const openEnvBtn = host.querySelector('[data-open-env-settings="true"]')
+      assert.ok(openEnvBtn)
+      await act(async () => { openEnvBtn.click() })
       await flushUi()
 
-      assert.ok(host.textContent.includes('常驻 2 / 4'))
-      const releaseBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes(zh.releaseSessions))
+      assert.ok(document.body.textContent.includes('常驻 2 / 4'))
+      const releaseBtn = [...document.body.querySelectorAll('button')].find((b) => b.textContent.includes(zh.releaseSessions))
       assert.ok(releaseBtn && !releaseBtn.disabled)
 
       await act(async () => { releaseBtn.click() })
       await flushUi()
       assert.equal(releaseCalls.length, 1)
-      assert.ok(host.textContent.includes('常驻 0 / 4'))
+      assert.ok(document.body.textContent.includes('常驻 0 / 4'))
 
-      const residentSwitch = host.querySelector(`[aria-label="${zh.residentSessionsLabel}"]`)
+      const residentSwitch = document.body.querySelector(`[aria-label="${zh.residentSessionsLabel}"]`)
       assert.ok(residentSwitch)
       await act(async () => { residentSwitch.click() })
       await flushUi()

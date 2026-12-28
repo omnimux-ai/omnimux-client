@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-27T09:38:13.374Z",
+  "updatedAt": "2026-12-28T03:07:04.797Z",
   "topology": {
     "tiers": [
       {
@@ -32,7 +32,7 @@
     {
       "id": "omnimux",
       "name": "omnimux",
-      "version": "0.1.15",
+      "version": "0.1.16",
       "tier": "tier-0-hub",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -509,56 +509,9 @@
       "path": "plugins/omnimux"
     },
     {
-      "id": "omnimux-analytics",
-      "name": "omnimux-analytics",
-      "version": "0.2.5",
-      "tier": "tier-1-app",
-      "entrypoint": "src/index.js",
-      "status": "active",
-      "description": "无界面使用统计与遥测插件；社媒效果分析已合并入社媒运营（omnimux-social）。",
-      "tags": [
-        "analytics",
-        "telemetry",
-        "umami",
-        "tracking",
-        "metrics"
-      ],
-      "capabilities": {
-        "tools": [
-          {
-            "name": "analytics_query_metrics",
-            "summary": "按时间窗口、平台或账号获取上游社媒分析原始载荷",
-            "category": "analytics",
-            "isWriteOperation": false,
-            "requiresAuth": true
-          },
-          {
-            "name": "analytics_get_summary",
-            "summary": "获取含逐源可用性状态的社媒分析汇总原始载荷",
-            "category": "analytics",
-            "isWriteOperation": false,
-            "requiresAuth": true
-          }
-        ],
-        "seamsProvided": [],
-        "seamsConsumed": [
-          "omnimuxAnalytics"
-        ],
-        "slots": [],
-        "storageDomains": []
-      },
-      "dependencies": {
-        "requiredPlugins": [
-          "omnimux"
-        ],
-        "systemBinaries": []
-      },
-      "path": "plugins/omnimux-analytics"
-    },
-    {
       "id": "omnimux-assets",
       "name": "omnimux-assets",
-      "version": "0.2.7",
+      "version": "0.2.8",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1161,7 +1114,7 @@
     {
       "id": "omnimux-clip",
       "name": "omnimux-clip",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1469,7 +1422,7 @@
     {
       "id": "omnimux-inspiration",
       "name": "omnimux-inspiration",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1585,7 +1538,7 @@
     {
       "id": "omnimux-market",
       "name": "omnimux-market",
-      "version": "0.2.13-omni.9",
+      "version": "0.2.13-omni.10",
       "tier": "tier-1-app",
       "entrypoint": "lib/host.js",
       "status": "active",
@@ -1856,7 +1809,7 @@
     {
       "id": "omnimux-products",
       "name": "omnimux-products",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -2369,7 +2322,7 @@
     {
       "id": "omnimux-workflow",
       "name": "omnimux-workflow",
-      "version": "1.0.0-rc.8",
+      "version": "1.0.0-rc.9",
       "tier": "tier-1-app",
       "entrypoint": "dist/index.js",
       "status": "active",
@@ -2568,9 +2521,56 @@
       "path": "plugins/omnimux-workflow"
     },
     {
+      "id": "omnimux-analytics",
+      "name": "omnimux-analytics",
+      "version": "0.2.6",
+      "tier": "tier-2-vertical",
+      "entrypoint": "src/index.js",
+      "status": "active",
+      "description": "无界面使用统计与遥测插件；社媒效果分析已合并入社媒运营（omnimux-social）。",
+      "tags": [
+        "analytics",
+        "telemetry",
+        "umami",
+        "tracking",
+        "metrics"
+      ],
+      "capabilities": {
+        "tools": [
+          {
+            "name": "analytics_query_metrics",
+            "summary": "按时间窗口、平台或账号获取上游社媒分析原始载荷",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "analytics_get_summary",
+            "summary": "获取含逐源可用性状态的社媒分析汇总原始载荷",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          }
+        ],
+        "seamsProvided": [],
+        "seamsConsumed": [
+          "omnimuxAnalytics"
+        ],
+        "slots": [],
+        "storageDomains": []
+      },
+      "dependencies": {
+        "requiredPlugins": [
+          "omnimux"
+        ],
+        "systemBinaries": []
+      },
+      "path": "plugins/omnimux-analytics"
+    },
+    {
       "id": "omnimux-video",
       "name": "omnimux-video",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "tier": "tier-2-vertical",
       "entrypoint": "src/index.js",
       "status": "active",
