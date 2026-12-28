@@ -2868,18 +2868,6 @@ const PageHeader = forwardRef(function PageHeader({ title, subtitle, badge, tabs
 		]
 	});
 });
-// src/stage/StageHeader.tsx
-/**
-* StageHeader forwards to PageHeader for backward compatibility.
-* Standard Layer 1 Header for OmniMux first-level product stages.
-* Typography single source of truth: 20px / 600 / 28px.
-*/
-const StageHeader = forwardRef(function StageHeader(props, ref) {
-	return /* @__PURE__ */ jsx(PageHeader, {
-		...props,
-		ref
-	});
-});
 // \0dsh-ui-kit-css:src/stat/StatBar.module.css.mjs
 injectCss("StatBar.module.css", ".dshUk-StatBar-statBar {\n  display: flex;\n  align-items: stretch;\n  gap: 0;\n  width: 100%;\n  box-sizing: border-box;\n  flex-wrap: wrap;\n  background: var(--dsw-alias-bg-layer-1);\n  border: 1px solid var(--dsw-alias-border-l1);\n  border-radius: 10px;\n}\n\n.dshUk-StatBar-item {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  flex: 1 1 140px;\n  min-width: 140px;\n  padding: 12px 16px;\n  background: transparent;\n  border: none;\n  border-left: 1px solid var(--dsw-alias-border-l1);\n  box-sizing: border-box;\n}\n\n.dshUk-StatBar-item:first-child {\n  border-left: none;\n}\n\n.dshUk-StatBar-label {\n  font-size: 12px;\n  font-weight: 400;\n  line-height: 16px;\n  color: var(--dsw-alias-label-secondary);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.dshUk-StatBar-valueRow {\n  display: flex;\n  align-items: baseline;\n  gap: 8px;\n  flex-wrap: wrap;\n}\n\n.dshUk-StatBar-value {\n  font-size: 20px;\n  font-weight: 600;\n  line-height: 28px;\n  color: var(--dsw-alias-label-primary);\n  letter-spacing: -0.01em;\n  font-variant-numeric: tabular-nums;\n}\n\n.dshUk-StatBar-trend {\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n  font-size: 12px;\n  font-weight: 500;\n  line-height: 16px;\n  font-variant-numeric: tabular-nums;\n  transition: color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));\n}\n\n.dshUk-StatBar-trendUp {\n  color: var(--dsw-alias-state-success-primary);\n}\n\n.dshUk-StatBar-trendDown {\n  color: var(--dsw-alias-state-error-primary);\n}\n\n.dshUk-StatBar-trendNeutral {\n  color: var(--dsw-alias-label-secondary);\n}\n\n.dshUk-StatBar-trendIcon {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 14px;\n  height: 14px;\n  flex: none;\n}\n\n.dshUk-StatBar-extra {\n  font-size: 12px;\n  font-weight: 400;\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary);\n  margin-top: auto;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .dshUk-StatBar-trend {\n    transition: none;\n  }\n}\n");
 var StatBar_module_css_default = {
@@ -2954,42 +2942,6 @@ const StatBar = forwardRef(function StatBar({ items, className, ...rest }, ref) 
 				]
 			}, item.key);
 		})
-	});
-});
-// \0dsh-ui-kit-css:src/action/ActionRow.module.css.mjs
-injectCss("ActionRow.module.css", ".dshUk-ActionRow-actionRow {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex-wrap: nowrap;\n  min-height: 32px;\n  box-sizing: border-box;\n  width: 100%;\n}\n\n.dshUk-ActionRow-leftGroup {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex-shrink: 0;\n  min-width: 0;\n}\n\n.dshUk-ActionRow-rightGroup {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  margin-left: auto;\n  flex-shrink: 0;\n}\n");
-var ActionRow_module_css_default = {
-	"actionRow": "dshUk-ActionRow-actionRow",
-	"leftGroup": "dshUk-ActionRow-leftGroup",
-	"rightGroup": "dshUk-ActionRow-rightGroup"
-};
-// src/action/ActionRow.tsx
-const ACTION_ROW_CLASS = cssClass(ActionRow_module_css_default.actionRow, "actionRow");
-const LEFT_GROUP_CLASS = cssClass(ActionRow_module_css_default.leftGroup, "leftGroup");
-const RIGHT_GROUP_CLASS = cssClass(ActionRow_module_css_default.rightGroup, "rightGroup");
-/**
-* Secondary action row container.
-* Single row (flex-wrap: nowrap) with primary & secondary actions on the left
-* and rightActions pushed to the right.
-*/
-const ActionRow = forwardRef(function ActionRow({ primaryAction, secondaryActions, rightActions, className, children, ...rest }, ref) {
-	const hasLeft = primaryAction != null || secondaryActions != null;
-	const hasRight = rightActions != null;
-	return /* @__PURE__ */ jsxs("div", {
-		...rest,
-		ref,
-		className: cx(ACTION_ROW_CLASS, className),
-		children: [
-			hasLeft && /* @__PURE__ */ jsxs("div", {
-				className: LEFT_GROUP_CLASS,
-				children: [primaryAction, secondaryActions]
-			}),
-			children,
-			hasRight && /* @__PURE__ */ jsx("div", {
-				className: RIGHT_GROUP_CLASS,
-				children: rightActions
-			})
-		]
 	});
 });
 // \0dsh-ui-kit-css:src/gen-wave-card/GenWaveCard.module.css.mjs
@@ -3709,6 +3661,6 @@ function AnimatedNumber({ value, animate = false, durationMs = 180, format = def
 		children: format(display)
 	});
 }
-export { ACCENT_CHANGE_EVENT, ACCENT_DATA_ATTR, ACCENT_PRESETS, ACCENT_PRESET_IDS, ACCENT_STORAGE_KEY, ACCENT_TOKENS_CSS, ActionRow, AnimatedNumber, Badge, Button, CardGrid, ComposerCard, ConfirmModal, CopyButton, DEFAULT_ACCENT_PRESET, DataTable, Divider, Drawer, DrawerPortal, DropdownSelect, EmptyState, FilterBar, GenWaveCard, IconButton, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSendOutline16, IconStopFill16, IconSwap, IconTrashOutline16, InputField, L1_SURFACE_ATTR, L1_SURFACE_VALUE, MATERIAL_TOKENS_CSS, MATERIAL_VARS, MOTION_TOKENS_CSS, MOTION_VARS, MediaCard, ModalDialog, PageHeader, SearchField, SelectableTile, StageContainer, StageHeader, StatBar, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, Toolbar, applyAccentPreset, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, ensureAccentTokens, ensureMaterialTokens, ensureMotionTokens, focusFirstDescendant, getPrefersReducedMotion, initAccentPreference, isAccentPresetId, normalizeAccentPreset, readAccentPreset, resolvePortalContainer, subscribeAccentPreset, trapFocus, usePrefersReducedMotion, usePresence };
+export { ACCENT_CHANGE_EVENT, ACCENT_DATA_ATTR, ACCENT_PRESETS, ACCENT_PRESET_IDS, ACCENT_STORAGE_KEY, ACCENT_TOKENS_CSS, AnimatedNumber, Badge, Button, CardGrid, ComposerCard, ConfirmModal, CopyButton, DEFAULT_ACCENT_PRESET, DataTable, Divider, Drawer, DrawerPortal, DropdownSelect, EmptyState, FilterBar, GenWaveCard, IconButton, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSendOutline16, IconStopFill16, IconSwap, IconTrashOutline16, InputField, L1_SURFACE_ATTR, L1_SURFACE_VALUE, MATERIAL_TOKENS_CSS, MATERIAL_VARS, MOTION_TOKENS_CSS, MOTION_VARS, MediaCard, ModalDialog, PageHeader, SearchField, SelectableTile, StageContainer, StatBar, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, Toolbar, applyAccentPreset, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, ensureAccentTokens, ensureMaterialTokens, ensureMotionTokens, focusFirstDescendant, getPrefersReducedMotion, initAccentPreference, isAccentPresetId, normalizeAccentPreset, readAccentPreset, resolvePortalContainer, subscribeAccentPreset, trapFocus, usePrefersReducedMotion, usePresence };
 
 //# sourceMappingURL=index.js.map

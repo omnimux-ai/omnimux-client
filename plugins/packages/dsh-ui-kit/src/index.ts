@@ -112,9 +112,6 @@ export type { EmptyStateProps } from "./empty/EmptyState.tsx";
 export { StageContainer } from "./stage/StageContainer.tsx";
 export type { StageContainerProps } from "./stage/StageContainer.tsx";
 
-export { StageHeader } from "./stage/StageHeader.tsx";
-export type { StageHeaderProps } from "./stage/StageHeader.tsx";
-
 export { PageHeader } from "./stage/PageHeader.tsx";
 export type { PageHeaderProps, PageHeaderSurface, PageHeaderTabItem } from "./stage/PageHeader.tsx";
 
@@ -123,9 +120,6 @@ export type { TabsProps, TabsVariant } from "./tabs/Tabs.tsx";
 
 export { StatBar } from "./stat/StatBar.tsx";
 export type { StatBarProps, StatItem } from "./stat/StatBar.tsx";
-
-export { ActionRow } from "./action/ActionRow.tsx";
-export type { ActionRowProps } from "./action/ActionRow.tsx";
 
 export { GenWaveCard } from "./gen-wave-card/GenWaveCard.tsx";
 export type { GenWaveCardProps } from "./gen-wave-card/GenWaveCard.tsx";

@@ -108,7 +108,7 @@ describe('07 Bots M4 parity (Golden E2E)', () => {
     })
     let failed = true
     try {
-      const setup = await setupBotsM2TeamForGolden(initialWrapped, gateway)
+      const setup = await setupBotsM2TeamForGolden(initialWrapped, gateway, { seedPlannerTurn: false })
       currentSession = setup.session
 
       const outcome = await runBotsM4ParityFlow(currentSession, gateway)

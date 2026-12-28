@@ -10869,7 +10869,14 @@ var OmnimuxError = class extends Error {
   /**
    * @param {string} code
    * @param {string} message
-   * @param {ErrorOptions & { status?: number, details?: unknown, retryable?: boolean }} [options]
+   * @param {ErrorOptions & {
+   *   status?: number,
+   *   details?: unknown,
+   *   retryable?: boolean,
+   *   remediation?: string,
+   *   nextAction?: string,
+   *   missingPrerequisite?: string,
+   * }} [options]
    */
   constructor(code, message, options = {}) {
     super(message, options);
@@ -10878,6 +10885,15 @@ var OmnimuxError = class extends Error {
     if (typeof options.status === "number") this.status = options.status;
     if (options.details !== void 0) this.details = options.details;
     if (options.retryable !== void 0) this.retryable = options.retryable;
+    if (typeof options.remediation === "string" && options.remediation.trim()) {
+      this.remediation = options.remediation.trim();
+    }
+    if (typeof options.nextAction === "string" && options.nextAction.trim()) {
+      this.nextAction = options.nextAction.trim();
+    }
+    if (typeof options.missingPrerequisite === "string" && options.missingPrerequisite.trim()) {
+      this.missingPrerequisite = options.missingPrerequisite.trim();
+    }
   }
 };
 

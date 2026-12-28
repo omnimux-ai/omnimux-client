@@ -43,9 +43,6 @@ export async function completeTextViaChat(input) {
   let apiKey = (typeof input.apiKey === 'string' && input.apiKey.trim()) || ''
   let baseUrl = (typeof input.baseUrl === 'string' && input.baseUrl.trim()) || ''
 
-  if (!apiKey) {
-    apiKey = String(env.OMNIMUX_API_KEY || env.OMNIMUX_TOKEN || '').trim()
-  }
   if (!baseUrl && env.OMNIMUX_BASE_URL) {
     baseUrl = String(env.OMNIMUX_BASE_URL).trim()
   }

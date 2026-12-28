@@ -495,11 +495,21 @@ export async function inspectOverlayAndLayout(page: Page, expectedDark: boolean,
   )
 }
 
+export interface BotsM1FlowOptions {
+  readonly recorder?: StepEvidenceRecorder
+  readonly fullParity?: boolean
+}
+
 export async function runBotsM1ParityFlow(
   initialSession: BotsFlowSession,
   gateway: ScriptedGateway,
-  recorder?: StepEvidenceRecorder,
+  recorderOrOptions?: StepEvidenceRecorder | BotsM1FlowOptions,
 ): Promise<BotsM1FlowResult> {
+  const options: BotsM1FlowOptions = recorderOrOptions && 'record' in recorderOrOptions
+    ? { recorder: recorderOrOptions }
+    : (recorderOrOptions ?? {})
+  const recorder = options.recorder
+  const fullParity = options.fullParity ?? Boolean(recorder)
   let session = initialSession
   const recordStep = async (
     caseId: string,
@@ -533,7 +543,7 @@ export async function runBotsM1ParityFlow(
   // Phase 1 (AC-4): Fresh profile onboarding + default-off beta Plugin Center opt-in verification
   await session.dismissPreviewNoticeIfPresent()
   await completeByokOpenAiOnboarding(session.page, gateway)
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
 
   const freshManifest = locateActiveProfileManifest(session.sandbox)
   assert.ok(freshManifest.bundles.includes('omnimux'), 'Fresh profile should include Hub omnimux bundle')
@@ -564,7 +574,7 @@ export async function runBotsM1ParityFlow(
       configureFixtureWorkspaceDirectory(sandbox)
     },
   })
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
 
   const upgradedManifest = locateActiveProfileManifest(session.sandbox)
@@ -1016,7 +1026,7 @@ export async function runBotsM1ParityFlow(
   await assertStoredProjectDraft(session.page, projectSessionId, projectDraft, 'before SIGKILL')
   session = await session.killAndRelaunch({ clearGatewayLogs: true })
   await assertStoredProjectDraft(session.page, projectSessionId, projectDraft, 'after cold restart before opening the project')
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
   await session.page.locator('[data-row-key^="session:"]').first().waitFor({ state: 'visible', timeout: 20_000 })
@@ -1049,7 +1059,9 @@ export async function runBotsM1ParityFlow(
   )
 
   // Phase 7 (AC-4): Dual themes, open overlays/dropdowns, Escape dismissal, and 390px narrow layout
-  for (const theme of ['light', 'dark'] as const) {
+  // Golden mode keeps one real-Electron dark 1440 modal/dropdown + 390 narrow drawer smoke; packaged acceptance runs both themes.
+  const themes: ReadonlyArray<'light' | 'dark'> = fullParity ? ['light', 'dark'] : ['dark']
+  for (const theme of themes) {
     const isDark = theme === 'dark'
     await inspectOverlayAndLayout(session.page, isDark, { width: 1440, height: 900 })
 

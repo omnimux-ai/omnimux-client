@@ -13,6 +13,7 @@ import { avatarFromSeed, parseAvatarShape } from '../avatar.js'
 import { createBotRuntime } from '../host/index.js'
 import { runStyleDomProbe } from '../../../../scripts/test-fixtures/style-dom-probe.mjs'
 import { HUB_CSS } from '../../../omnimux/src/client/styles.js'
+import { en as botsEn, zh as botsZh } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../..')
@@ -5775,4 +5776,29 @@ test('MemoryPanel remounts mid-tidy with tidying: true without locking entry act
   assert.equal(tidyCalls, 1, 'synchronous double-click must only trigger one tidyMemory call')
   releaseTidy()
   await h.flush()
+})
+
+test('M2-M6 popover/drawer surfaces keep narrow-viewport containment, layer backgrounds, and zero middle-dot copy', async () => {
+  const css = readFileSync(join(here, 'styles.css'), 'utf8')
+  for (const selector of ['.omx-task-popover', '.omx-mem-move-menu']) {
+    const start = css.indexOf(`${selector} {`)
+    assert.ok(start >= 0, `missing CSS rule for ${selector}`)
+    const block = css.slice(start, css.indexOf('}', start))
+    assert.match(block, /position:\s*fixed/, `${selector} must render fixed for portal positioning`)
+    assert.match(block, /max-width:\s*calc\(100vw\s*-\s*16px\)/, `${selector} must clamp within narrow viewports`)
+    assert.match(block, /background:\s*var\(--dsw-(?:specific-menu|alias-bg-)/, `${selector} must use themed opaque surface token`)
+  }
+  const drawerStart = css.indexOf('.omx-room-drawer-sheet {')
+  assert.ok(drawerStart >= 0, 'missing CSS rule for .omx-room-drawer-sheet')
+  const drawerBlock = css.slice(drawerStart, css.indexOf('}', drawerStart))
+  assert.match(drawerBlock, /background:\s*var\(--dsw-alias-bg-layer-2\)/)
+  assert.match(css, /@media\s*\(max-width:\s*480px\)/, 'expected narrow-viewport media rules for 390px containment')
+
+  for (const [lang, dict] of [['zh', botsZh], ['en', botsEn]]) {
+    for (const [key, value] of Object.entries(dict)) {
+      if (typeof value === 'string') {
+        assert.equal(value.includes('·'), false, `${lang}.${key} must not contain middle-dot separator: ${value}`)
+      }
+    }
+  }
 })

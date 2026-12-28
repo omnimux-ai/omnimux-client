@@ -29,6 +29,7 @@ import type { RecordedChatRequest, ScriptedGateway } from './scripted-gateway.ts
 export interface BotsM6FlowOptions {
   readonly recorder?: StepEvidenceRecorder
   readonly fakeAcpBin: string
+  readonly fullParity?: boolean
 }
 
 export interface BotsM6FlowResult {
@@ -248,7 +249,7 @@ export async function setupBotsM6TeamForGolden(
   let session = initialSession
   await session.dismissPreviewNoticeIfPresent()
   await completeByokOpenAiOnboarding(session.page, gateway)
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
 
   session = await session.restart({
     clearGatewayLogs: true,
@@ -257,7 +258,7 @@ export async function setupBotsM6TeamForGolden(
       configureFixtureWorkspaceDirectory(sandbox)
     },
   })
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
   await ensureWorkspaceComposer(session.page)
@@ -282,6 +283,7 @@ export async function runBotsM6ParityFlow(
 ): Promise<BotsM6FlowResult> {
   let session = initialSession
   const recorder = options.recorder
+  const fullParity = options.fullParity ?? Boolean(recorder)
   const recordStep = async (
     stepId: string,
     action: string,
@@ -452,45 +454,48 @@ export async function runBotsM6ParityFlow(
     'Engine switch rolled segment with fallback=engine, cleared extraDirs/preset, hid effort, and private local Bot showed boundary note',
   )
 
-  // Deep-link from BotInspector Settings -> "配置本地智能体" -> TeamSettingsDialog on Local Agents tab -> check dual themes & 390px narrow layout
-  const configureLocalBtn = inspector.locator('button', { hasText: /^(?:配置本地智能体|Configure Local Agents)$/iu }).first()
-  await configureLocalBtn.click()
-  const deepDialog = pageDialogLocator(session.page)
-  await deepDialog.waitFor({ state: 'visible', timeout: 15_000 })
-  await deepDialog.locator('.omx-local-agents-panel').waitFor({ state: 'visible', timeout: 15_000 })
+  // Deep-link from BotInspector Settings -> "配置本地智能体" -> TeamSettingsDialog on Local Agents tab -> dual themes & 390px
+  // (fullParity only; Golden mode relies on M1 smoke + bot-team-ui.e2e.test.js)
+  if (fullParity) {
+    const configureLocalBtn = inspector.locator('button', { hasText: /^(?:配置本地智能体|Configure Local Agents)$/iu }).first()
+    await configureLocalBtn.click()
+    const deepDialog = pageDialogLocator(session.page)
+    await deepDialog.waitFor({ state: 'visible', timeout: 15_000 })
+    await deepDialog.locator('.omx-local-agents-panel').waitFor({ state: 'visible', timeout: 15_000 })
 
-  for (const theme of ['light', 'dark'] as const) {
-    await inspectOverlayAndLayout(session.page, theme === 'dark', { width: 1440, height: 900 })
-    const desktopRect = await deepDialog.evaluate(el => {
+    for (const theme of ['light', 'dark'] as const) {
+      await inspectOverlayAndLayout(session.page, theme === 'dark', { width: 1440, height: 900 })
+      const desktopRect = await deepDialog.evaluate(el => {
+        const r = el.getBoundingClientRect()
+        return { width: r.width, left: r.left, right: r.right }
+      })
+      assert.ok(desktopRect.width >= 600, `Expected LocalAgents TeamSettingsDialog desktop width >= 600px, got ${JSON.stringify(desktopRect)}`)
+      await assertIconSpriteHealthy(session.page, '[role="dialog"]')
+      await assertNoMiddleDotsInContainers(session.page, '[role="dialog"]')
+      await recordStep(
+        `m6-local-agents-${theme}-1440`,
+        `Inspect TeamSettingsDialog Local Agents tab at 1440x900 (${theme} theme)`,
+        `Local Agents modal (${Math.round(desktopRect.width)}px) rendered cleanly in ${theme} theme with healthy ICON_SYMBOLS and 0 middle dots`,
+      )
+    }
+
+    await inspectOverlayAndLayout(session.page, true, { width: 390, height: 844 })
+    const narrowRect = await deepDialog.evaluate(el => {
       const r = el.getBoundingClientRect()
-      return { width: r.width, left: r.left, right: r.right }
+      return { left: r.left, right: r.right, scrollWidth: document.documentElement.scrollWidth, clientW: el.clientWidth, scrollW: el.scrollWidth }
     })
-    assert.ok(desktopRect.width >= 600, `Expected LocalAgents TeamSettingsDialog desktop width >= 600px, got ${JSON.stringify(desktopRect)}`)
-    await assertIconSpriteHealthy(session.page, '[role="dialog"]')
+    assert.ok(narrowRect.left >= 0 && narrowRect.right <= 390, `LocalAgents TeamSettingsDialog clipped at 390px: ${JSON.stringify(narrowRect)}`)
+    assert.ok(narrowRect.scrollWidth <= 390, `390px page horizontal overflow: ${JSON.stringify(narrowRect)}`)
     await assertNoMiddleDotsInContainers(session.page, '[role="dialog"]')
     await recordStep(
-      `m6-local-agents-${theme}-1440`,
-      `Inspect TeamSettingsDialog Local Agents tab at 1440x900 (${theme} theme)`,
-      `Local Agents modal (${Math.round(desktopRect.width)}px) rendered cleanly in ${theme} theme with healthy ICON_SYMBOLS and 0 middle dots`,
+      'm6-local-agents-narrow-390',
+      'Inspect TeamSettingsDialog Local Agents tab at 390x844 narrow viewport',
+      `Dialog fits cleanly (${narrowRect.left}..${narrowRect.right}), scrollWidth=${narrowRect.scrollWidth} <= 390, 0 middle dots`,
     )
+    await inspectOverlayAndLayout(session.page, false, { width: 1440, height: 900 })
+    await deepDialog.locator('button[aria-label="关闭"], button[aria-label="Close"]').first().click()
+    await deepDialog.waitFor({ state: 'hidden', timeout: 10_000 })
   }
-
-  await inspectOverlayAndLayout(session.page, true, { width: 390, height: 844 })
-  const narrowRect = await deepDialog.evaluate(el => {
-    const r = el.getBoundingClientRect()
-    return { left: r.left, right: r.right, scrollWidth: document.documentElement.scrollWidth, clientW: el.clientWidth, scrollW: el.scrollWidth }
-  })
-  assert.ok(narrowRect.left >= 0 && narrowRect.right <= 390, `LocalAgents TeamSettingsDialog clipped at 390px: ${JSON.stringify(narrowRect)}`)
-  assert.ok(narrowRect.scrollWidth <= 390, `390px page horizontal overflow: ${JSON.stringify(narrowRect)}`)
-  await assertNoMiddleDotsInContainers(session.page, '[role="dialog"]')
-  await recordStep(
-    'm6-local-agents-narrow-390',
-    'Inspect TeamSettingsDialog Local Agents tab at 390x844 narrow viewport',
-    `Dialog fits cleanly (${narrowRect.left}..${narrowRect.right}), scrollWidth=${narrowRect.scrollWidth} <= 390, 0 middle dots`,
-  )
-  await inspectOverlayAndLayout(session.page, false, { width: 1440, height: 900 })
-  await deepDialog.locator('button[aria-label="关闭"], button[aria-label="Close"]').first().click()
-  await deepDialog.waitFor({ state: 'hidden', timeout: 10_000 })
 
   // ── 3. Live local CLI turn: Loopback MCP team tool + omnimux_bot_approve_cli_action user approval + Codex private turn ──
   const gatewayReqsBeforeCliTurns = gateway.getChatRequests().length
@@ -531,7 +536,7 @@ export async function runBotsM6ParityFlow(
 
   // ── 4. Restart persistence & cleanup ──
   session = await session.restart()
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
 

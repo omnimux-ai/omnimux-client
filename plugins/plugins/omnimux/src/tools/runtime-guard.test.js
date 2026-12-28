@@ -134,18 +134,21 @@ test('Rule 1 hard-denies direct, expanded, traversed, obfuscated, and shell cred
   }
 })
 
-test('Rule 2 asks approval for live publish even if caller passes unsupported dry_run: true', async () => {
+test('Rule 2 asks approval for live publish, exempts implemented omnimux_publish_create dry_run, and keeps social_publish_manage unexempted', async () => {
   const guard = createGuard()
-  for (const args of [
-    { provider: 'tiktok_direct', account_ids: ['101', '102'], content: 'hello' },
-    { provider: 'tiktok_direct', account_ids: ['101'], dry_run: true },
-  ]) {
-    const askCreate = await guard.evaluatePreExecute({ name: 'omnimux_publish_create', arguments: args })
-    assert.equal(askCreate?.kind, 'ask')
-    assert.equal(typeof askCreate.displayReason?.en, 'string')
-    assert.equal(typeof askCreate.displayReason?.zh, 'string')
-    assert.match(askCreate.reason, /tiktok_direct/)
-  }
+  const askCreate = await guard.evaluatePreExecute({
+    name: 'omnimux_publish_create',
+    arguments: { provider: 'tiktok_direct', account_ids: ['101', '102'], content: 'hello' },
+  })
+  assert.equal(askCreate?.kind, 'ask')
+  assert.equal(typeof askCreate.displayReason?.en, 'string')
+  assert.equal(typeof askCreate.displayReason?.zh, 'string')
+  assert.match(askCreate.reason, /tiktok_direct/)
+
+  assert.equal(await guard.evaluatePreExecute({
+    name: 'omnimux_publish_create',
+    arguments: { provider: 'tiktok_direct', account_ids: ['101'], dry_run: true },
+  }), null)
 
   for (const action of ['confirm_publish', 'publish_now', 'schedule_publish', 'reschedule']) {
     const askSocial = await guard.evaluatePreExecute({

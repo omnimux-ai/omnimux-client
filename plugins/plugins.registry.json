@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-28T03:12:28.271Z",
+  "updatedAt": "2026-12-28T06:39:23.619Z",
   "topology": {
     "tiers": [
       {
@@ -25,7 +25,7 @@
     "summary": {
       "totalPlugins": 15,
       "totalTools": 236,
-      "totalSeams": 19
+      "totalSeams": 20
     }
   },
   "plugins": [
@@ -484,6 +484,10 @@
           {
             "name": "inspirationCatalog",
             "interfaceDoc": "ctx.get('inspirationCatalog').listItems(query?, opts?) / .getItem(id, opts?) / .fetchMedia(keyOrPath, opts?)"
+          },
+          {
+            "name": "omnimuxToolDomains",
+            "interfaceDoc": "ctx.get('omnimuxToolDomains').isDomainActive(scope, domain) / .isManagedOmniAgent(scope) / .getActivatedDomains(scope)"
           }
         ],
         "seamsConsumed": [],
@@ -1268,8 +1272,13 @@
           }
         ],
         "seamsConsumed": [
-          "mediaSeam",
-          "productsLibrary"
+          "assetLibrary",
+          "attachments",
+          "ffmpegResolver",
+          "hubEvents",
+          "mediaResolver",
+          "productsLibrary",
+          "workflowClip"
         ],
         "slots": [
           {
@@ -2621,8 +2630,10 @@
           }
         ],
         "seamsConsumed": [
+          "assetLibrary",
+          "ffmpegResolver",
           "headlessSkill",
-          "ffmpegResolver"
+          "inspirationLibrary"
         ],
         "storageDomains": [
           "temp/video_output/"

@@ -155,8 +155,13 @@
       }
     ],
     "seamsConsumed": [
-      "mediaSeam",
-      "productsLibrary"
+      "assetLibrary",
+      "attachments",
+      "ffmpegResolver",
+      "hubEvents",
+      "mediaResolver",
+      "productsLibrary",
+      "workflowClip"
     ],
     "slots": [
       {

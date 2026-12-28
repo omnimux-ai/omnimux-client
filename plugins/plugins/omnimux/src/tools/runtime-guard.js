@@ -465,7 +465,8 @@ export function evaluateCatalogMediaCost({ catalogView, capability, args = {}, s
  * Host `tools/pre-execute` guard enforcing three runtime policies:
  * 1. Hard deny private credentials, keys, env files, and secret shell dumps.
  * 2. Approval ask (`{ kind: 'ask' }`) for live external social publish calls
- *    (no `dry_run` exemption until the target tool enforces dry-run server-side).
+ *    (`omnimux_publish_create` exempts `dry_run: true`; `social_publish_manage`
+ *    has no server-side dry-run and stays strictly gated).
  * 3. Approval ask (`{ kind: 'ask' }`) for high-cost, large-batch, non-finite, or
  *    unknown-cost media submits.
  *
@@ -521,8 +522,9 @@ export function createRuntimeSecurityGuard(options = {}) {
       if (violation) return makeSecretDenyDecision(violation)
     }
 
-    // Rule 2: live-only publish tools do not yet implement dry_run, so never exempt on args.dry_run.
-    if (toolName === 'omnimux_publish_create') {
+    // Rule 2: exempt omnimux_publish_create only when dry_run=true (server-side preflight enforced in createPost);
+    // social_publish_manage does not implement dry_run and stays strictly approval-gated.
+    if (toolName === 'omnimux_publish_create' && !isDryRun(args)) {
       const provider = typeof args.provider === 'string' && args.provider.trim() ? args.provider.trim() : 'unknown'
       const accountCount = Array.isArray(args.account_ids) ? args.account_ids.length : 0
       const reason = `Live external publish via ${toolName} (provider: ${provider}, accounts: ${accountCount}) requires explicit user approval.`
