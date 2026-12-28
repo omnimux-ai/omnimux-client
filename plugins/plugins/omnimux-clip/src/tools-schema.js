@@ -82,15 +82,17 @@ export const textFields = {
   startSec: seconds, endSec: seconds, durationSec: positive,
 }
 export const mediaSourceFields = {
-  path: string(4096),
-  sourceUrl: string(4096),
-  libraryAssetId: string(256),
-  fileId: string(256),
-  canvasNodeId: string(256),
-  outputIndex: integer,
-  projectAssetId: string(256),
-  workspaceId: string(131),
-  motionClipId: string(128),
+  path: { ...string(4096), description: 'Workspace-relative/absolute file path, or @inspiration/<id> / @asset/<id> virtual reference.' },
+  sourceUrl: { ...string(4096), description: 'Alias of path for a workspace file or @inspiration/<id> / @asset/<id> virtual reference.' },
+  inspirationId: { ...string(256), description: 'Inspiration item ID (or rival:<accountId>:<postId>) from the inspiration library.' },
+  mediaKey: { ...string(64), description: 'Optional media slot key for inspirationId (defaults to video; e.g. cover, video_1).' },
+  libraryAssetId: { ...string(256), description: 'Asset library ID (ast_...) for managed creative assets.' },
+  fileId: { ...string(256), description: 'Optional file ID inside libraryAssetId.' },
+  canvasNodeId: { ...string(256), description: 'Upstream canvas node ID inside the bound workspace.' },
+  outputIndex: { ...integer, description: 'Optional output index for canvasNodeId (default 0).' },
+  projectAssetId: { ...string(256), description: 'Project asset ID inside the bound canvas workspace.' },
+  workspaceId: { ...string(131), description: 'Canvas workspace ID (ws_...) for canvasNodeId or projectAssetId.' },
+  motionClipId: { ...string(128), description: 'Sandboxed code-motion clip ID stored in clip-vault.' },
 }
 export const mediaShotEntry = objectParams({
   fromSec: required(seconds),
@@ -99,8 +101,8 @@ export const mediaShotEntry = objectParams({
   quality: choices('good', 'ok', 'avoid'),
 })
 export const clipMediaSelectorFields = {
-  projectId: string(128),
-  mediaId: string(256),
+  projectId: { ...string(128), description: 'Clip project ID (use together with mediaId).' },
+  mediaId: { ...string(256), description: 'Project media item ID (use together with projectId).' },
   ...mediaSourceFields,
 }
 export const transformFields = { opacity: { ...seconds, maximum: 1 }, position: point, scale: oneOf(positive, point), rotation: { type: 'number' } }
@@ -368,7 +370,7 @@ export function validateValue(value, schema, field) {
           if (/^(?:approved|trusted|expressions?|sourcecode|script|code|shader|motioncompositions|motioninstances)$/i.test(key.replace(/[_-]/g, ''))) {
             throw new ClipDomainError('motion-expression-denied', 'Motion code and approval fields are unavailable in Clip tools.')
           }
-          throw ClipDomainError.invalidJson(`${field} contains an unsupported field.`)
+          throw ClipDomainError.invalidJson(`${field} contains an unsupported field "${key}".`)
         }
         if (child !== undefined) validateValue(child, schema.properties[key], `${field}.${key}`)
       }
@@ -379,12 +381,39 @@ export function validateValue(value, schema, field) {
       value.forEach((item, index) => validateValue(item, schema.items, `${field}[${index}]`))
       return
     }
+    if (!Array.isArray(value)) throw ClipDomainError.invalidJson(`${field} must be an array.`)
+    throw ClipDomainError.invalidJson(`${field} must be an array of ${schema.minItems} to ${schema.maxItems} items.`)
   } else if (schema.type === 'string') {
     if (typeof value === 'string' && value.length >= (schema.minLength ?? 0) && value.length <= (schema.maxLength ?? Infinity)
       && (!schema.enum || schema.enum.includes(value))) return
+    if (typeof value !== 'string') throw ClipDomainError.invalidJson(`${field} must be a string.`)
+    if (schema.enum && !schema.enum.includes(value)) {
+      throw ClipDomainError.invalidJson(`${field} must be one of: ${schema.enum.join(', ')}.`)
+    }
+    throw ClipDomainError.invalidJson(`${field} must be a string between ${schema.minLength ?? 0} and ${schema.maxLength ?? Infinity} characters.`)
   } else if (schema.type === 'boolean') {
     if (typeof value === 'boolean') return
-  } else if (Number.isFinite(value) && (schema.type !== 'integer' || Number.isSafeInteger(value))
-    && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity) && value > (schema.exclusiveMinimum ?? -Infinity)) return
+    throw ClipDomainError.invalidJson(`${field} must be a boolean.`)
+  } else {
+    const kind = schema.type === 'integer' ? 'an integer' : 'a finite number'
+    const isValidType = Number.isFinite(value) && (schema.type !== 'integer' || Number.isSafeInteger(value))
+    if (isValidType && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity) && value > (schema.exclusiveMinimum ?? -Infinity)) return
+    if (!isValidType) throw ClipDomainError.invalidJson(`${field} must be ${kind}.`)
+    if (schema.minimum !== undefined && schema.maximum !== undefined) {
+      throw ClipDomainError.invalidJson(`${field} must be ${kind} between ${schema.minimum} and ${schema.maximum} (received ${value}).`)
+    }
+    if (schema.exclusiveMinimum !== undefined && schema.maximum !== undefined) {
+      throw ClipDomainError.invalidJson(`${field} must be greater than ${schema.exclusiveMinimum} and at most ${schema.maximum} (received ${value}).`)
+    }
+    if (schema.minimum !== undefined) {
+      throw ClipDomainError.invalidJson(`${field} must be at least ${schema.minimum} (received ${value}).`)
+    }
+    if (schema.exclusiveMinimum !== undefined) {
+      throw ClipDomainError.invalidJson(`${field} must be greater than ${schema.exclusiveMinimum} (received ${value}).`)
+    }
+    if (schema.maximum !== undefined) {
+      throw ClipDomainError.invalidJson(`${field} must be at most ${schema.maximum} (received ${value}).`)
+    }
+  }
   throw ClipDomainError.invalidJson(`${field} has an invalid value.`)
 }

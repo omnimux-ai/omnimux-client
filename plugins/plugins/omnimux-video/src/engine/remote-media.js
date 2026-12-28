@@ -5,7 +5,7 @@ import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { Readable } from 'node:stream'
 import {
   REDIRECT_STATUSES,
@@ -261,13 +261,28 @@ function hasUriScheme(value) {
   return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)
 }
 
+const VIRTUAL_MEDIA_SEATS = [
+  { prefixes: ['@inspiration/'], seatKey: 'inspirationLibrary', label: '@inspiration/...' },
+  { prefixes: ['@asset/', '@assets/'], seatKey: 'assetLibrary', label: '@asset/...' },
+]
+
 /**
- * Turn an input into a local seekable path: http(s) URLs are downloaded into
- * tmpDir after validating public DNS targets, manual redirects, and byte caps;
- * other URI/FFmpeg protocol schemes (concat:, subfile:, tcp://, ftp://, file://,
- * etc.) are rejected; local filesystem paths pass through untouched.
+ * Turn an input into a local seekable path: `@inspiration/...` and `@asset/...`
+ * resolve through their domain-owned Cordis seats; http(s) URLs are downloaded
+ * into tmpDir after validating public DNS targets, manual redirects, and byte
+ * caps; other URI/FFmpeg protocol schemes (concat:, subfile:, tcp://, ftp://,
+ * file://, etc.) are rejected; local filesystem paths pass through untouched.
  * @param {string} input @param {string} tmpDir @param {string} label
- * @param {{ fetcher?: typeof fetch, lookup?: typeof dnsLookup, requestImpl?: typeof httpsRequest, maxBytes?: number, signal?: AbortSignal, timeoutMs?: number }} [opts]
+ * @param {{
+ *   fetcher?: typeof fetch,
+ *   lookup?: typeof dnsLookup,
+ *   requestImpl?: typeof httpsRequest,
+ *   maxBytes?: number,
+ *   signal?: AbortSignal,
+ *   timeoutMs?: number,
+ *   inspirationLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
+ *   assetLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
+ * }} [opts]
  */
 export async function materializeInput(input, tmpDir, label, opts = {}) {
   const s = String(input || '').trim()
@@ -276,6 +291,27 @@ export async function materializeInput(input, tmpDir, label, opts = {}) {
   }
   if (/[\0\r\n]/.test(s)) {
     throw new VideoError('video-invalid-input', 'media input path or URL contains invalid control characters')
+  }
+  if (s.startsWith('@')) {
+    const entry = VIRTUAL_MEDIA_SEATS.find((item) => item.prefixes.some((prefix) => s.startsWith(prefix)))
+    if (!entry) {
+      throw new VideoError(
+        'video-invalid-input',
+        `unsupported virtual reference: ${s}; video tools accept absolute local paths, http(s) URLs, @inspiration/..., or @asset/...`,
+      )
+    }
+    const resolver = opts?.[entry.seatKey]?.resolveLocalVideo
+    if (typeof resolver !== 'function') {
+      throw new VideoError(
+        'video-invalid-input',
+        `virtual reference ${entry.label} requires the ${entry.seatKey} service; pass an absolute local path instead`,
+      )
+    }
+    const resolved = await resolver(s)
+    if (!resolved?.ok || typeof resolved.path !== 'string' || !isAbsolute(resolved.path)) {
+      throw new VideoError('video-invalid-input', resolved?.message || `failed to resolve virtual reference: ${s}`)
+    }
+    return resolved.path
   }
   if (/^https?:\/\//i.test(s)) {
     const maxBytes = typeof opts.maxBytes === 'number' && opts.maxBytes > 0 ? opts.maxBytes : MAX_REMOTE_MEDIA_BYTES

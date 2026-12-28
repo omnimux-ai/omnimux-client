@@ -12,7 +12,7 @@ import { formatAssetUri, isAssetUri, parseAssetUri, resolveAssetUri, toAssetUri 
 import { mountGenerationIngest } from './generation-ingest.js'
 import { createImageIngest } from './image-ingest.js'
 import { createLibraryMediaProvider } from './media-provider.js'
-import { resolveAssetLocalVideo } from './resolve-local-video.js'
+import { resolveAssetLocalVideo, resolveAssetManagedMedia } from './resolve-local-video.js'
 import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams } from '../lib/host-kit.js'
 
 export { formatAssetUri, isAssetUri, parseAssetUri, resolveAssetUri, toAssetUri, createFallbackDefineTool }
@@ -198,6 +198,7 @@ export function apply(ctx, config) {
       getAsset: (id) => library.getView(id),
       listAssets: (filter) => library.list(filter),
       resolveLocalVideo: (ref) => resolveAssetLocalVideo({ library, paths }, ref),
+      resolveManagedMedia: (refOrPath) => resolveAssetManagedMedia({ library, paths }, refOrPath),
       resolveCloudMedia: async (id, which = 'media', variant = '', revision = '') => {
         await cloud.readyGatewayCache()
         return cloud.resolveCloudMedia(id, which, variant, revision)

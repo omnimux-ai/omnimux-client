@@ -123,6 +123,55 @@ describe('tools-schema helpers', () => {
       (err) => err instanceof ClipDomainError && err.code === 'motion-expression-denied',
     )
   })
+
+  it('publishes clip_look_media bounds and selector descriptions and reports actionable range errors', () => {
+    const tools = createClipTools({
+      store: { paths: { rootDir: '/tmp/clip-r' } },
+      mediaNotes: {},
+      mediaIndex: {},
+    })
+    const look = tools.find((t) => t.name === 'clip_look_media')
+    assert.ok(look)
+    const props = look.parameters.properties
+    assert.match(props.count.description, /1-12/)
+    assert.match(props.columns.description, /1-4/)
+    assert.match(props.tileWidth.description, /160-640/)
+    assert.match(props.path.description, /@inspiration/)
+    assert.match(props.path.description, /@asset/)
+    assert.match(props.inspirationId.description, /rival:/)
+    assert.match(props.libraryAssetId.description, /ast_/)
+
+    assert.throws(
+      () => validateValue({ count: 28 }, {
+        type: 'object',
+        additionalProperties: false,
+        properties: { count: { type: 'integer', minimum: 1, maximum: 12 } },
+      }, 'clip_look_media'),
+      (err) => (
+        err instanceof ClipDomainError
+        && err.code === 'invalid-json'
+        && /1/.test(err.message)
+        && /12/.test(err.message)
+        && /28/.test(err.message)
+      ),
+    )
+    assert.throws(
+      () => validateValue({ columns: 5 }, {
+        type: 'object',
+        additionalProperties: false,
+        properties: { columns: { type: 'integer', minimum: 1, maximum: 4 } },
+      }, 'clip_look_media'),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && /1/.test(err.message) && /4/.test(err.message) && /5/.test(err.message),
+    )
+    assert.throws(
+      () => validateValue({ tileWidth: 100 }, {
+        type: 'object',
+        additionalProperties: false,
+        properties: { tileWidth: { type: 'integer', minimum: 160, maximum: 640 } },
+      }, 'clip_look_media'),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && /160/.test(err.message) && /640/.test(err.message) && /100/.test(err.message),
+    )
+  })
 })
 
 describe('tools-receipts validators', () => {

@@ -70,6 +70,7 @@
       "headlessSkill",
       "hubEvents",
       "inspirationCatalog",
+      "mediaResolver",
       "omnimuxSocial"
     ],
     "slots": [

@@ -45,6 +45,7 @@ export function apply(ctx) {
   const getWorkflowClip = () => ctx.get?.('workflowClip')
   const getMediaResolver = () => ctx.get?.('mediaResolver')
   const getAssetLibrary = () => ctx.get?.('assetLibrary')
+  const getInspirationLibrary = () => ctx.get?.('inspirationLibrary')
   const getProductsLibrary = () => ctx.get?.('productsLibrary')
   const getFfmpegResolver = () => ctx.get?.('ffmpegResolver')
   setDefaultFfmpegResolverGetter(getFfmpegResolver)
@@ -68,6 +69,7 @@ export function apply(ctx) {
         getMediaResolver,
         getWorkflowClip,
         getAssetLibrary,
+        getInspirationLibrary,
         getMotionService: () => motionService,
         signal,
       },
@@ -81,6 +83,7 @@ export function apply(ctx) {
     getWorkflowClip,
     getMediaResolver,
     getAssetLibrary,
+    getInspirationLibrary,
     getProductsLibrary,
     recipeBatch,
     motionService,
@@ -96,6 +99,7 @@ export function apply(ctx) {
     getWorkflowClip,
     getMediaResolver,
     getAssetLibrary,
+    getInspirationLibrary,
     getProductsLibrary,
     recipeBatch,
     motionService,

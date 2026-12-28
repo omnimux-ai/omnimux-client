@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 import { createLibraryStore } from './library.js'
 import { createLibraryMediaProvider } from './media-provider.js'
+import { resolveAssetManagedMedia } from './resolve-local-video.js'
 import { resolveAssetsPaths } from './paths.js'
 
 const temps = []
@@ -18,7 +19,7 @@ function makeWorkspace() {
   temps.push(dir)
   const paths = resolveAssetsPaths({ homeDir: dir })
   const library = createLibraryStore({ paths })
-  return { dir, library, provider: createLibraryMediaProvider({ library }) }
+  return { dir, paths, library, provider: createLibraryMediaProvider({ library }) }
 }
 
 async function collectBytes(stream) {
@@ -90,5 +91,41 @@ describe('omnimux-assets library-file media provider', () => {
     const missingHandle = { v: 1, scope: 'library-file', libraryAssetId: 'ast_missing', fileId: 'f_missing' }
     assert.equal((await provider.stat(missingHandle)).status, 'not_found')
     await assert.rejects(() => provider.open(missingHandle), (err) => err.code === 'media-not-found')
+  })
+
+  it('resolves @asset/@assets virtual refs and registered vault paths while rejecting outside, unregistered, and symlink paths', async () => {
+    const { dir, paths, library } = makeWorkspace()
+    const videoSrc = join(dir, 'hero.mp4')
+    writeFileSync(videoSrc, Buffer.from('asset-hero-video-bytes'))
+    const asset = await library.add({
+      name: 'Hero Video Asset',
+      type: 'scene',
+      files: [{ real_path: videoSrc, original_name: 'hero.mp4' }],
+    })
+    const vaultFilePath = asset.files[0].real_path
+    const deps = { library, paths }
+
+    for (const ref of [
+      `@asset/${asset.id}`,
+      `@asset/${asset.id}.mp4`,
+      `@assets/imported/${asset.id}/hero.mp4`,
+      vaultFilePath,
+    ]) {
+      const res = resolveAssetManagedMedia(deps, ref)
+      assert.equal(res.ok, true, ref)
+      assert.equal(res.libraryAssetId, asset.id)
+      assert.equal(res.fileId, asset.files[0].id)
+    }
+
+    const unregisteredPath = join(paths.dir, 'unregistered.mp4')
+    writeFileSync(unregisteredPath, Buffer.from('unregistered'))
+    const symPath = join(paths.dir, 'sym.mp4')
+    symlinkSync(videoSrc, symPath)
+
+    assert.equal(resolveAssetManagedMedia(deps, videoSrc).ok, false)
+    assert.equal(resolveAssetManagedMedia(deps, unregisteredPath).ok, false)
+    assert.equal(resolveAssetManagedMedia(deps, symPath).ok, false)
+    assert.equal(resolveAssetManagedMedia(deps, '@asset/../escape.mp4').ok, false)
+    assert.equal(resolveAssetManagedMedia(deps, '@asset/ast_missing').ok, false)
   })
 })

@@ -34,6 +34,7 @@ import { RIVAL_MEDIA_DIR_NAME } from './rival/constants.js'
 import { registerInspirationSkills } from './inspiration-skills.js'
 import { createTextCompleteAdapter, createVideoAnalyzeAdapter } from './hub-tools.js'
 import { resolveInspirationLocalVideo } from './resolve-local-video.js'
+import { createInspirationMediaProvider, resolveInspirationManagedMedia } from './media-provider.js'
 import { JSON_TOOL_OUTPUT as jsonOut, objectParams, requestRejection, sanitizeLosslessJson } from '../lib/host-kit.js'
 
 export const name = 'omnimux-inspiration'
@@ -493,11 +494,27 @@ export function apply(ctx) {
   void RIVAL_MEDIA_DIR_NAME
   registerInspirationSkills(ctx)
 
+  const rivalPaths = resolveRivalPaths({ paths })
+  const rivalStore = createRivalAccountsStore({ paths: rivalPaths })
+
   if (typeof ctx.provide === 'function') {
     ctx.provide('inspirationLibrary', {
       resolveLocalVideo: (ref) => resolveInspirationLocalVideo({ store, paths }, ref),
+      getInspiration: (id) => store.get(id),
+      resolveManagedMedia: (refOrPath) => resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths }, refOrPath),
     })
   }
+
+  const mountMediaProvider = (mediaCtx) => {
+    const resolver = mediaCtx.mediaResolver ?? mediaCtx.get?.('mediaResolver')
+    if (!resolver || typeof resolver.registerProvider !== 'function') return
+    const provider = createInspirationMediaProvider({ store, paths, rivalStore, rivalPaths })
+    const mount = () => resolver.registerProvider(provider)
+    if (typeof mediaCtx.effect === 'function') mediaCtx.effect(mount, 'omnimux-inspiration: media resolver provider')
+    else mount()
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['mediaResolver'], mountMediaProvider)
+  else mountMediaProvider(ctx)
 
   const resolveSocialData = () => (typeof ctx.get === 'function' ? ctx.get('socialData') : undefined)
   const resolveSocialOps = () => {
@@ -523,8 +540,6 @@ export function apply(ctx) {
   // import link is the plugin's own import endpoint, and the HTTP ownership of
   // the rival prefix is handed to `dispatcher` (see below) rather than being
   // re-implemented in the server handler.
-  const rivalPaths = resolveRivalPaths({ paths })
-  const rivalStore = createRivalAccountsStore({ paths: rivalPaths })
   const rivalRemote = createRivalRemote({ resolveSocialData, resolveSocialOps, logger: ctx.logger })
   let rivalService = null
   const rivalScheduler = createRivalRefreshScheduler({
@@ -979,7 +994,7 @@ export function apply(ctx) {
 
   ctx.tools.register({
     name: 'inspiration_create',
-    description: 'Save a social media video URL or localize a cloud inspiration item (by cloud_id) into the local inspiration library with automatic media download. Use @inspiration/<id> with video_analyze, video_process, or clip_edit for instant breakdown and editing.',
+    description: 'Save a social media video URL or localize a cloud inspiration item (by cloud_id) into the local inspiration library with automatic media download. Use @inspiration/<id> with video_analyze, video_process, clip_look_media, or clip_edit for instant breakdown, inspection, and editing.',
     parameters: objectParams({
       url: {
         type: 'string',

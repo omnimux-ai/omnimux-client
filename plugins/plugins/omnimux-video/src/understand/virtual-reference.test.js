@@ -7,6 +7,7 @@ import { apply } from '../index.js'
 import { parseVideoConfig } from '../config.js'
 import { VideoError } from '../errors.js'
 import { assertLocalVideo } from './pack-video.js'
+import { materializeInput } from '../engine/remote-media.js'
 
 const UNDERSTAND = { ...parseVideoConfig(undefined).understand, defaultModel: 'gemini-3.8-flash' }
 
@@ -194,6 +195,37 @@ describe('virtual reference resolution via domain Cordis seats', () => {
           assert.deepEqual(seen, [[{ type: 'video', pathOrUrl: videoPath }]])
         }
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('resolves @inspiration/... and @asset/... in video_process materializeInput and fails closed on missing seats or unknown prefixes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-proc-vref-'))
+    const videoPath = tinyMp4(dir)
+    try {
+      const inspResolved = await materializeInput('@inspiration/insp_1.mp4', dir, 'src', {
+        inspirationLibrary: { resolveLocalVideo: () => ({ ok: true, path: videoPath }) },
+      })
+      assert.equal(inspResolved, videoPath)
+
+      const assetResolved = await materializeInput('@asset/ast_1', dir, 'src', {
+        assetLibrary: { resolveLocalVideo: () => ({ ok: true, path: videoPath }) },
+      })
+      assert.equal(assetResolved, videoPath)
+
+      await assert.rejects(
+        () => materializeInput('@inspiration/insp_1.mp4', dir, 'src'),
+        (error) => error instanceof VideoError && error.code === 'video-invalid-input' && /inspirationLibrary/.test(error.message),
+      )
+      await assert.rejects(
+        () => materializeInput('@asset/ast_1', dir, 'src'),
+        (error) => error instanceof VideoError && error.code === 'video-invalid-input' && /assetLibrary/.test(error.message),
+      )
+      await assert.rejects(
+        () => materializeInput('@unknown/item.mp4', dir, 'src'),
+        (error) => error instanceof VideoError && error.code === 'video-invalid-input' && /unsupported virtual reference/.test(error.message),
+      )
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

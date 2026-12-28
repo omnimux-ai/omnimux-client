@@ -22,6 +22,14 @@ describe('mediaResolver seam', () => {
       validateMediaHandle({ v: 1, scope: 'canvas-node', workspaceId: 'ws_demo', nodeId: 'node_1' }),
       { v: 1, scope: 'canvas-node', workspaceId: 'ws_demo', nodeId: 'node_1', outputIndex: 0 },
     )
+    assert.deepEqual(
+      validateMediaHandle({ v: 1, scope: 'inspiration-media', inspirationId: 'insp_1' }),
+      { v: 1, scope: 'inspiration-media', inspirationId: 'insp_1', mediaKey: 'video' },
+    )
+    assert.deepEqual(
+      validateMediaHandle({ v: 1, scope: 'inspiration-media', inspirationId: 'rival:acc_1:post_1', mediaKey: 'cover', sha256: VALID_SHA }),
+      { v: 1, scope: 'inspiration-media', inspirationId: 'rival:acc_1:post_1', mediaKey: 'cover', sha256: VALID_SHA },
+    )
 
     for (const bad of [
       null,
@@ -34,6 +42,9 @@ describe('mediaResolver seam', () => {
       { v: 1, scope: 'clip-vault', sha256: VALID_SHA, mimeType: 'image/svg+xml', size: 12 },
       { v: 1, scope: 'clip-vault', sha256: VALID_SHA, mimeType: 'video/mp4', size: 0 },
       { v: 1, scope: 'canvas-node', workspaceId: 'bad_ws', nodeId: 'node_1' },
+      { v: 1, scope: 'inspiration-media', inspirationId: '' },
+      { v: 1, scope: 'inspiration-media', inspirationId: 'https://evil' },
+      { v: 1, scope: 'inspiration-media', inspirationId: 'insp_1', mediaKey: '../video' },
     ]) {
       assert.throws(() => validateMediaHandle(bad), (err) => err instanceof MediaResolverError && err.code === 'invalid-media-handle')
     }

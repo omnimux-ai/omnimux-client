@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync } from 'node:fs'
-import { basename, isAbsolute, join, relative } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 const VIDEO_EXTS = new Set(['.mp4', '.m4v', '.webm', '.mov'])
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
@@ -136,6 +136,139 @@ function verifyAssetVideoFile(file, paths) {
   }
 
   return { ok: true, path: realTarget }
+}
+
+/**
+ * Resolve an `@asset/...`, `@assets/...` virtual reference or a registered absolute
+ * vault file path to a canonical `{ libraryAssetId, fileId, displayName }` handle identity.
+ *
+ * @param {{ library: { getView: Function, list: Function, resolveEntryPath: Function }, paths?: { dir?: string } }} deps
+ * @param {string} rawRefOrPath
+ */
+export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
+  if (typeof rawRefOrPath !== 'string' || !rawRefOrPath.trim() || CONTROL_CHAR_RE.test(rawRefOrPath)) {
+    return { ok: false, reason: 'invalid-ref', message: 'asset media reference is required' }
+  }
+  const raw = rawRefOrPath.trim()
+  const MEDIA_EXT_RE = /\.(?:mp4|m4v|mov|webm|mkv|avi|flv|mp3|m4a|aac|wav|flac|ogg|opus|aiff|png|jpe?g|webp|gif|avif|bmp|heic|tiff)$/i
+  const isMediaFile = (file) => (
+    file
+    && !file.isDirectory
+    && typeof file.real_path === 'string'
+    && (['video', 'audio', 'image'].includes(file.kind) || MEDIA_EXT_RE.test(file.real_path) || MEDIA_EXT_RE.test(file.original_name || ''))
+    && !/\.svg$/i.test(file.real_path)
+    && !/\.svg$/i.test(file.original_name || '')
+  )
+
+  if (raw.startsWith('@')) {
+    const parsed = parseAssetRef(raw)
+    if (!parsed.ok) return parsed
+
+    let asset = library.getView(parsed.idOrHandle)
+    if (!asset && !parsed.requestedName) {
+      const extMatch = MEDIA_EXT_RE.exec(parsed.idOrHandle)
+      if (extMatch) {
+        asset = library.getView(parsed.idOrHandle.slice(0, -extMatch[0].length))
+      }
+    }
+    if (!asset) {
+      return { ok: false, reason: 'not-found', message: `asset not found for virtual reference: ${raw}` }
+    }
+    const files = Array.isArray(asset.files) ? asset.files : []
+    let file = null
+    if (parsed.requestedName) {
+      file = files.find((entry) => (
+        isMediaFile(entry)
+        && (entry.original_name === parsed.requestedName || basename(entry.real_path) === parsed.requestedName)
+      )) || null
+    } else {
+      const cover = asset.cover_file_id ? files.find((entry) => entry?.id === asset.cover_file_id && isMediaFile(entry)) : null
+      file = cover ?? files.find((entry) => isMediaFile(entry) && (entry.kind === 'video' || Boolean(videoExtOf(entry.real_path)))) ?? files.find(isMediaFile) ?? null
+    }
+    if (!file) {
+      return { ok: false, reason: 'no-local-media', assetId: asset.id, message: `asset ${asset.id} has no supported media file` }
+    }
+    try {
+      const resolved = library.resolveEntryPath(asset.id, file.id)
+      if (!resolved || resolved.isDirectory) {
+        return { ok: false, reason: 'no-local-media', assetId: asset.id, message: `asset ${asset.id} entry is not a regular file` }
+      }
+    } catch (error) {
+      return { ok: false, reason: 'path-denied', message: error instanceof Error ? error.message : String(error) }
+    }
+    return {
+      ok: true,
+      libraryAssetId: asset.id,
+      fileId: file.id,
+      displayName: String(asset.name || file.original_name || basename(file.real_path)),
+    }
+  }
+
+  if (!isAbsolute(raw) || typeof paths?.dir !== 'string' || !paths.dir.trim()) {
+    return { ok: false, reason: 'not-managed', message: 'path is not inside the managed asset vault' }
+  }
+  let realVault
+  try {
+    realVault = realpathSync(paths.dir)
+  } catch (error) {
+    return { ok: false, reason: 'not-managed', message: error instanceof Error ? error.message : String(error) }
+  }
+  const configuredRoot = resolve(paths.dir)
+  const normalizedCandidate = resolve(raw)
+  let rel = relative(configuredRoot, normalizedCandidate)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+    rel = relative(realVault, normalizedCandidate)
+  }
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+    return { ok: false, reason: 'not-managed', message: 'path escapes managed asset vault' }
+  }
+  const parts = rel.split(sep).filter(Boolean)
+  let current = realVault
+  let realTarget
+  try {
+    for (let i = 0; i < parts.length; i += 1) {
+      current = join(current, parts[i])
+      const st = lstatSync(current)
+      if (st.isSymbolicLink()) {
+        return { ok: false, reason: 'not-managed', message: 'symlinked asset vault path is not allowed' }
+      }
+      if (i === parts.length - 1 && !st.isFile()) {
+        return { ok: false, reason: 'not-managed', message: 'asset vault path is not a regular file' }
+      }
+    }
+    realTarget = realpathSync(current)
+  } catch (error) {
+    return { ok: false, reason: 'not-managed', message: error instanceof Error ? error.message : String(error) }
+  }
+  if (!isStrictlyInside(realVault, realTarget)) {
+    return { ok: false, reason: 'not-managed', message: 'resolved asset path escapes managed asset vault' }
+  }
+
+  const assets = typeof library.list === 'function' ? library.list() : []
+  for (const asset of Array.isArray(assets) ? assets : []) {
+    const files = Array.isArray(asset?.files) ? asset.files : []
+    for (const file of files) {
+      if (!isMediaFile(file)) continue
+      try {
+        const entry = library.resolveEntryPath(asset.id, file.id)
+        if (!entry || entry.isDirectory) continue
+        if (realpathSync(entry.absolutePath) === realTarget) {
+          return {
+            ok: true,
+            libraryAssetId: asset.id,
+            fileId: file.id,
+            displayName: String(asset.name || file.original_name || basename(realTarget)),
+          }
+        }
+      } catch (error) {
+        if (error?.code === 'asset-not-found' || error?.code === 'path-not-found' || error?.code === 'ENOENT' || error?.code === 'path-denied') {
+          continue
+        }
+        throw error
+      }
+    }
+  }
+  return { ok: false, reason: 'not-managed', message: 'file is not registered in the asset library' }
 }
 
 /**
