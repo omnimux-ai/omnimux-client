@@ -20,7 +20,8 @@ export type VideoToolId =
   | 'element-replace'
   | 'creative-intro'
   | 'hd-upscale'
-  | 'smart-matting';
+  | 'smart-matting'
+  | 'multilingual-dub';
 
 export type VideoToolCategory = 'analysis' | 'edit' | 'audio' | 'creative';
 

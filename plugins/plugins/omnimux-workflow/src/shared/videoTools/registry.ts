@@ -13,7 +13,11 @@ import {
   REVERSE_PROMPT_VIDEO_TOOL,
   STORYBOARD_VIDEO_TOOL,
 } from './tools/analysisTools.ts';
-import { EXTRACT_AUDIO_VIDEO_TOOL, SEPARATE_AV_VIDEO_TOOL } from './tools/audioTools.ts';
+import {
+  EXTRACT_AUDIO_VIDEO_TOOL,
+  MULTILINGUAL_DUB_VIDEO_TOOL,
+  SEPARATE_AV_VIDEO_TOOL,
+} from './tools/audioTools.ts';
 import {
   CAPTURE_FRAME_VIDEO_TOOL,
   CLIP_TRIM_VIDEO_TOOL,
@@ -50,6 +54,7 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
   ...CREATIVE_VIDEO_TOOLS,
   HD_UPSCALE_VIDEO_TOOL,
   SMART_MATTING_VIDEO_TOOL,
+  MULTILINGUAL_DUB_VIDEO_TOOL,
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(

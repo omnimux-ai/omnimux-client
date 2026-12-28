@@ -19,6 +19,7 @@ import {
   FileSpreadsheet,
   Film,
   Focus,
+  Languages,
   Maximize2,
   Mic,
   Music,
@@ -60,6 +61,7 @@ export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: numbe
   Crop,
   Eraser,
   Focus,
+  Languages,
   Maximize2,
   SlidersHorizontal,
   Sparkles,
@@ -90,6 +92,7 @@ export interface UseVideoNodeToolsInput {
   onCreativeIntro?: () => void;
   onHdUpscale?: () => void;
   onSmartMatting?: () => void;
+  onMultilingualDub?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -139,6 +142,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onCreativeIntro,
     onHdUpscale,
     onSmartMatting,
+    onMultilingualDub,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -199,6 +203,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'smart-matting':
           onSmartMatting?.();
           break;
+        case 'multilingual-dub':
+          onMultilingualDub?.();
+          break;
         default:
           break;
       }
@@ -221,6 +228,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onCreativeIntro,
       onHdUpscale,
       onSmartMatting,
+      onMultilingualDub,
     ],
   );
 

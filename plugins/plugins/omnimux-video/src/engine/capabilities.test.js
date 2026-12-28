@@ -956,10 +956,10 @@ test('depth: execute 走 uv 时使用托管运行时并回传运行方式', asyn
 // registry
 // ---------------------------------------------------------------------------
 
-test('registry: exactly 23 slugs', async () => {
+test('registry: exactly 24 slugs', async () => {
   const { SLUGS } = await import('./video.js')
-  assert.equal(SLUGS.length, 23)
-  for (const s of ['media_metadata', 'video_trim', 'video_crop', 'video_merge', 'video_split', 'video_unit_split', 'video_retime', 'video_compare', 'video_forensics', 'video_survey', 'video_clean_region', 'video_drive_prep', 'audio_extract', 'audio_prepare', 'audio_analyze', 'audio_stems', 'video_thumbnail_extract', 'video_inline_analysis_prepare', 'video_scene_detect', 'slideshow_export', 'video_export', 'video_depth', 'video_matting']) {
+  assert.equal(SLUGS.length, 24)
+  for (const s of ['media_metadata', 'video_trim', 'video_crop', 'video_merge', 'video_split', 'video_unit_split', 'video_retime', 'video_compare', 'video_forensics', 'video_survey', 'video_clean_region', 'video_drive_prep', 'audio_extract', 'audio_prepare', 'audio_analyze', 'audio_stems', 'video_thumbnail_extract', 'video_inline_analysis_prepare', 'video_scene_detect', 'slideshow_export', 'video_export', 'video_depth', 'video_matting', 'video_audio_mix']) {
     assert.ok(SLUGS.includes(s), `missing ${s}`)
   }
 })

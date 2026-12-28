@@ -348,6 +348,43 @@ describe('gateway-upload: payload interception (hostLocalAssetsIfNeeded)', () =>
     await unlink(tmpVid).catch(() => {})
   })
 
+  it('hosts local audio_url and references[].audio_url for speech/voice_clone payloads while keeping remote URLs intact', async () => {
+    clearGatewayUploadCache()
+    const tmpAudio = join(tmpdir(), `gw-upload-audio-${Date.now()}.wav`)
+    await writeFile(tmpAudio, Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00', 'binary'))
+    const mockFetcher = async (_url, init) => {
+      const fd = init.body
+      const path = fd.get('upload_path')
+      const resultUrl = `https://api.omnimux.ai/api/v1/files/download/file_${path}_ref1`
+      return new Response(
+        JSON.stringify({ success: true, code: 200, data: { file_url: resultUrl } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    try {
+      const hosted = await hostLocalAssetsIfNeeded(
+        {
+          input: 'Hello world',
+          audio_url: tmpAudio,
+          references: [
+            { audio_url: tmpAudio },
+            { audio_url: 'https://cdn.remote.com/voice.wav' },
+          ],
+        },
+        {
+          baseUrl: 'https://api.omnimux.ai/v1',
+          apiKey: 'sk-test',
+          fetcher: mockFetcher,
+        },
+      )
+      assert.match(hosted.audio_url, /^https:\/\/api\.omnimux\.ai\/api\/v1\/files\/download\/file_/)
+      assert.match(hosted.references[0].audio_url, /^https:\/\/api\.omnimux\.ai\/api\/v1\/files\/download\/file_/)
+      assert.equal(hosted.references[1].audio_url, 'https://cdn.remote.com/voice.wav')
+    } finally {
+      await unlink(tmpAudio).catch(() => {})
+    }
+  })
+
   it('hosts only official H3 metadata slots and reuses existing uploads within the same payload', async () => {
     const audio = 'data:audio/wav;base64,AA=='
     const remote = 'https://existing.example.test/last.png'
