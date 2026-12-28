@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { request as httpRequest } from 'node:http'
+import { createServer as createHttpServer, request as httpRequest } from 'node:http'
 import { connect as netConnect } from 'node:net'
 import { PassThrough } from 'node:stream'
 import {
@@ -335,6 +335,140 @@ describe('omnimux-products CDP Fetch interception & IP-pinned proxy SSRF hardeni
       })
       assert.match(String(connectDeny), /^HTTP\/1\.1 403 Forbidden/)
       assert.equal(connectDialed, 0)
+    } finally {
+      await proxy.close()
+    }
+  })
+
+  it('allows HTTPS/WSS/CONNECT:443 fake-IP only when opted in while keeping HTTP/literal/internal/mixed blocked', async () => {
+    const fakeDns = async (host) => {
+      if (host === 'mixed.example.com') {
+        return [{ address: '198.18.56.154', family: 4 }, { address: '127.0.0.1', family: 4 }]
+      }
+      return [{ address: '198.18.56.154', family: 4 }]
+    }
+
+    // Default remains fail-closed.
+    assert.equal(await isSafeBrowserRequestUrl('https://brand.example.com/', fakeDns), false)
+
+    // Opt-in allows HTTPS/WSS multi-label public domains only.
+    assert.equal(
+      await isSafeBrowserRequestUrl('https://brand.example.com/', fakeDns, { allowHttpsSyntheticProxy: true }),
+      true,
+    )
+    assert.equal(
+      await isSafeBrowserRequestUrl('wss://ws.brand.example.com/live', fakeDns, { allowHttpsSyntheticProxy: true }),
+      true,
+    )
+    for (const denied of [
+      'http://brand.example.com/',
+      'ws://ws.brand.example.com/',
+      'https://198.18.56.154/',
+      'https://nas.local/',
+      'https://intranet.corp/',
+      'https://mixed.example.com/',
+    ]) {
+      assert.equal(
+        await isSafeBrowserRequestUrl(denied, fakeDns, { allowHttpsSyntheticProxy: true }),
+        false,
+        `expected blocked with fake-IP opt-in: ${denied}`,
+      )
+    }
+
+    const dialedTcp = []
+    const proxy = await createEphemeralPublicProxy({
+      resolver: fakeDns,
+      allowHttpsSyntheticProxy: true,
+      connectImpl: (opts) => {
+        dialedTcp.push({ host: opts.host, port: opts.port })
+        const fake = new PassThrough()
+        queueMicrotask(() => { fake.emit('connect'); fake.end('FAKEIP-OK') })
+        return fake
+      },
+      httpRequestImpl: () => assert.fail('plain HTTP must never dial fake IP'),
+    })
+    try {
+      const okConnect = await sendProxyConnect(proxy.port, 'brand.example.com:443')
+      assert.match(okConnect, /^HTTP\/1\.1 200 Connection Established/i)
+      assert.deepEqual(dialedTcp, [{ host: '198.18.56.154', port: 443 }])
+
+      for (const badAuth of ['brand.example.com:80', '198.18.56.154:443', 'nas.local:443', 'mixed.example.com:443']) {
+        const res = await sendProxyConnect(proxy.port, badAuth)
+        assert.match(res, /^HTTP\/1\.1 403 Forbidden/i, `expected CONNECT 403 for ${badAuth}`)
+      }
+      const httpRes = await sendProxyHttp(proxy.port, 'http://brand.example.com/page')
+      assert.equal(httpRes.status, 403)
+    } finally {
+      await proxy.close()
+    }
+  })
+
+  it('forwards public HTTP and CONNECT:443 through upstream proxyEnv while still rejecting private/metadata targets', async () => {
+    const upstreamCalls = []
+    const upstream = createHttpServer((req, res) => {
+      upstreamCalls.push(`HTTP ${req.url} auth=${req.headers['proxy-authorization'] || 'none'}`)
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end('UPSTREAM-HTTP-OK')
+    })
+    upstream.on('connect', (req, sock) => {
+      upstreamCalls.push(`CONNECT ${req.url} auth=${req.headers['proxy-authorization'] || 'none'}`)
+      sock.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+      sock.end('TUNNELED')
+    })
+    await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+    const upstreamPort = upstream.address().port
+    const expectedAuth = `Basic ${Buffer.from('u:p').toString('base64')}`
+
+    const proxy = await createEphemeralPublicProxy({
+      proxyEnv: {
+        http_proxy: `http://u:p@127.0.0.1:${upstreamPort}`,
+        https_proxy: `http://u:p@127.0.0.1:${upstreamPort}`,
+      },
+      resolver: async () => [{ address: '127.0.0.1', family: 4 }],
+    })
+    try {
+      const httpOk = await sendProxyHttp(proxy.port, 'http://public.example.com/x')
+      assert.equal(httpOk.status, 200)
+      assert.equal(httpOk.body, 'UPSTREAM-HTTP-OK')
+
+      const connectOk = await sendProxyConnect(proxy.port, 'public.example.com:443')
+      assert.match(connectOk, /^HTTP\/1\.1 200 Connection Established/i)
+
+      for (const bad of ['http://127.0.0.1/secret', 'http://169.254.169.254/latest/meta-data/', 'http://nas.local/a']) {
+        assert.equal((await sendProxyHttp(proxy.port, bad)).status, 403, bad)
+      }
+      for (const bad of ['127.0.0.1:443', '169.254.169.254:443', 'nas.local:443']) {
+        assert.match(await sendProxyConnect(proxy.port, bad), /^HTTP\/1\.1 403 Forbidden/i, bad)
+      }
+      assert.deepEqual(upstreamCalls, [
+        `HTTP http://public.example.com/x auth=${expectedAuth}`,
+        `CONNECT public.example.com:443 auth=${expectedAuth}`,
+      ])
+    } finally {
+      await proxy.close()
+      upstream.closeAllConnections?.()
+      await new Promise((resolve) => upstream.close(resolve))
+    }
+  })
+
+  it('fails closed on SOCKS or malformed proxyEnv without falling back to direct egress', async () => {
+    const socksEnv = {
+      http_proxy: 'socks5://127.0.0.1:7891',
+      https_proxy: 'socks5://127.0.0.1:7891',
+    }
+    const publicDns = async () => [{ address: '93.184.216.34', family: 4 }]
+    assert.equal(await isSafeBrowserRequestUrl('https://public.example.com/', publicDns, { proxyEnv: socksEnv }), false)
+    assert.equal(await isSafeBrowserRequestUrl('http://public.example.com/', publicDns, { proxyEnv: socksEnv }), false)
+
+    const proxy = await createEphemeralPublicProxy({
+      proxyEnv: socksEnv,
+      resolver: async () => assert.fail('unsupported proxy must not fall back to direct DNS'),
+      httpRequestImpl: () => assert.fail('unsupported proxy must not dial direct HTTP'),
+      connectImpl: () => assert.fail('unsupported proxy must not dial direct TCP'),
+    })
+    try {
+      assert.equal((await sendProxyHttp(proxy.port, 'http://public.example.com/x')).status, 403)
+      assert.match(await sendProxyConnect(proxy.port, 'public.example.com:443'), /^HTTP\/1\.1 403 Forbidden/i)
     } finally {
       await proxy.close()
     }

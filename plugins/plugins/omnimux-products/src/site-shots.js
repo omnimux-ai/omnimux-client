@@ -179,6 +179,8 @@ export async function captureSiteScreenshots(args = {}) {
     try {
       launchPromise = Promise.resolve().then(() => launch(binary, {
         budgetMs: args.launchOptions?.budgetMs,
+        allowHttpsSyntheticProxy: true,
+        proxyEnv: args.env ?? process.env,
         ...(args.resolver ? { resolver: args.resolver } : {}),
         ...(args.launchOptions ?? {}),
         ...(runSignal ? { signal: runSignal } : {}),
@@ -202,6 +204,8 @@ export async function captureSiteScreenshots(args = {}) {
     const deadline = Date.now() + Math.max(0, runDeadline - nowMs())
     try {
       const attachOptions = {
+        allowHttpsSyntheticProxy: true,
+        proxyEnv: args.env ?? process.env,
         ...(args.attachOptions ?? {}),
         ...(args.resolver ? { resolver: args.resolver } : {}),
       }
