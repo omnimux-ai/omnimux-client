@@ -221,7 +221,10 @@ export async function createProductFromLink(args) {
         message: '未能提取到有效商品信息，请检查链接后重试',
       };
     }
-    const reasonMessage = IMPORT_FAILURE_MESSAGES[importResult.body?.reason];
+    const rawReason = importResult.body?.reason;
+    const reasonMessage = typeof rawReason === 'string' && Object.hasOwn(IMPORT_FAILURE_MESSAGES, rawReason)
+      ? IMPORT_FAILURE_MESSAGES[rawReason]
+      : '';
     return {
       ok: false,
       stage: 'import',

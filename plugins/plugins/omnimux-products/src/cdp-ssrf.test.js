@@ -450,4 +450,27 @@ describe('omnimux-products CDP Fetch interception & IP-pinned proxy SSRF hardeni
       await new Promise((resolve) => upstream.close(resolve))
     }
   })
+
+  it('fails closed on SOCKS or malformed proxyEnv without falling back to direct egress', async () => {
+    const socksEnv = {
+      http_proxy: 'socks5://127.0.0.1:7891',
+      https_proxy: 'socks5://127.0.0.1:7891',
+    }
+    const publicDns = async () => [{ address: '93.184.216.34', family: 4 }]
+    assert.equal(await isSafeBrowserRequestUrl('https://public.example.com/', publicDns, { proxyEnv: socksEnv }), false)
+    assert.equal(await isSafeBrowserRequestUrl('http://public.example.com/', publicDns, { proxyEnv: socksEnv }), false)
+
+    const proxy = await createEphemeralPublicProxy({
+      proxyEnv: socksEnv,
+      resolver: async () => assert.fail('unsupported proxy must not fall back to direct DNS'),
+      httpRequestImpl: () => assert.fail('unsupported proxy must not dial direct HTTP'),
+      connectImpl: () => assert.fail('unsupported proxy must not dial direct TCP'),
+    })
+    try {
+      assert.equal((await sendProxyHttp(proxy.port, 'http://public.example.com/x')).status, 403)
+      assert.match(await sendProxyConnect(proxy.port, 'public.example.com:443'), /^HTTP\/1\.1 403 Forbidden/i)
+    } finally {
+      await proxy.close()
+    }
+  })
 })

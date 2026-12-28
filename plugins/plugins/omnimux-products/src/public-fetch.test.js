@@ -515,6 +515,38 @@ test('allowEnvProxy routes HTTP absolute-URI and HTTPS CONNECT through proxy wit
       (err) => err.code === 'proxy-connect-failed',
     )
 
+    // SOCKS / malformed proxy slots fail closed instead of falling back to direct egress.
+    await assert.rejects(
+      publicFetch('https://shop.example.com/socks', {}, {
+        allowEnvProxy: true,
+        proxyEnv: { https_proxy: 'socks5://127.0.0.1:7891' },
+        lookup: async () => assert.fail('unsupported proxy must not fall back to direct DNS lookup'),
+      }),
+      (err) => err.code === 'proxy-connect-failed',
+    )
+    await assert.rejects(
+      publicFetch('https://shop.example.com/bad-creds', {}, {
+        allowEnvProxy: true,
+        proxyEnv: { https_proxy: 'http://u:p%ss@127.0.0.1:7890' },
+        lookup: async () => assert.fail('invalid proxy must not fall back to direct DNS lookup'),
+      }),
+      (err) => err.code === 'proxy-connect-failed',
+    )
+
+    // IP-literal HTTPS targets over proxy omit TLS SNI servername per RFC 6066.
+    await publicFetch('https://93.184.216.34/ip', {}, {
+      allowEnvProxy: true,
+      proxyEnv,
+      tlsConnect: (opts) => {
+        assert.equal(opts.servername, undefined, 'IP literal target must not set SNI servername')
+        assert.equal(opts.rejectUnauthorized, true)
+        return realTlsConnect({ ...opts, ca: cert })
+      },
+    }).catch((err) => {
+      // Hostname mismatch on shop.example.com cert is expected; servername assertion above is what matters.
+      assert.equal(err.code, 'tls-cert-invalid')
+    })
+
     // Private target never touches the proxy.
     const beforeLen = seenPaths.length
     await assert.rejects(publicFetch('http://127.0.0.1/secret', {}, { allowEnvProxy: true, proxyEnv }))
@@ -532,12 +564,13 @@ test('allowEnvProxy routes HTTP absolute-URI and HTTPS CONNECT through proxy wit
     assert.equal(seenPaths.length, beforeLen)
 
     const expectedAuth = `Basic ${Buffer.from('demo:secret').toString('base64')}`
-    assert.deepEqual(seenProxyAuth, [expectedAuth, expectedAuth, expectedAuth, expectedAuth])
+    assert.deepEqual(seenProxyAuth, [expectedAuth, expectedAuth, expectedAuth, expectedAuth, expectedAuth])
     assert.deepEqual(seenPaths, [
       'http://shop.example.com/item?x=1',
       'CONNECT shop.example.com:443',
       'CONNECT shop.example.com:443',
       'CONNECT reject.example.com:443',
+      'CONNECT 93.184.216.34:443',
     ])
   } finally {
     for (const sock of proxySockets) sock.destroy()

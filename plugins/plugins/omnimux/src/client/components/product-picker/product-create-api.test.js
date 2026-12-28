@@ -151,6 +151,18 @@ test('createProductFromLink: 非法链接 / 解析失败 / 空结果 / 保存失
     assert.equal(failedByReason.message.includes('·'), false);
   }
 
+  // Prototype property names must never resolve to inherited functions.
+  const protoReason = await createProductFromLink({
+    url: 'https://shop.example.com/p/1',
+    importFromLink: async () => ({
+      ok: false,
+      status: 502,
+      body: { error: 'link-import-failed', reason: 'toString', message: 'fallback msg' },
+    }),
+  });
+  assert.equal(protoReason.ok, false);
+  assert.equal(protoReason.message, 'fallback msg');
+
   const saveFail = await createProductFromLink({
     url: 'https://shop.example.com/p/1',
     importFromLink: async () => ({

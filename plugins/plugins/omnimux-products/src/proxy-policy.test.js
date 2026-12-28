@@ -8,7 +8,7 @@ import {
   resolveEnvProxyForUrl,
 } from './proxy-policy.js'
 
-describe('proxy-policy · domain eligibility', () => {
+describe('proxy-policy - domain eligibility', () => {
   it('allows multi-label public domains for HTTPS/WSS Fake-IP only', () => {
     for (const host of [
       'www.lorealparisusa.com',
@@ -50,7 +50,7 @@ describe('proxy-policy · domain eligibility', () => {
   })
 })
 
-describe('proxy-policy · environment proxy resolution', () => {
+describe('proxy-policy - environment proxy resolution', () => {
   it('prefers lowercase proxy vars and always bypasses loopback/private hosts', () => {
     const env = {
       https_proxy: 'http://127.0.0.1:7890',
@@ -117,6 +117,19 @@ describe('proxy-policy · environment proxy resolution', () => {
     })
     assert.equal(httpFallback.kind, 'proxy')
     assert.equal(httpFallback.url.href, 'http://127.0.0.1:7890/')
+
+    // Unsupported http_proxy must NOT fall through to all_proxy on https: targets.
+    const socksHttpWithAll = resolveEnvProxyForUrl('https://shop.example.com/p', {
+      http_proxy: 'socks5://127.0.0.1:7891',
+      all_proxy: 'http://127.0.0.1:7890',
+    })
+    assert.deepEqual(socksHttpWithAll, { kind: 'unsupported', reason: 'socks' })
+
+    // Malformed percent-encoding in proxy credentials must return unsupported/invalid instead of throwing URIError.
+    const badCreds = resolveEnvProxyForUrl('https://shop.example.com/p', {
+      https_proxy: 'http://user:p%ss@127.0.0.1:7890',
+    })
+    assert.deepEqual(badCreds, { kind: 'unsupported', reason: 'invalid' })
   })
 
   it('encodes proxy credentials into proxyAuthorization only', () => {

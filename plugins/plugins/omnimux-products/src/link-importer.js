@@ -55,6 +55,7 @@ export {
 import { NAME_MAX, capText, dedupe } from './link-html-parser.js'
 import { CATEGORIES_MAX, IMAGES_MAX, buildProductFields, isUsableImport } from './product-field-builder.js'
 import {
+  CLOUD_UNAVAILABLE_CODES,
   DEFAULT_TIMEOUT_MS,
   LINK_IMPORT_FAILURE_REASONS,
   LinkImportError,
@@ -421,14 +422,7 @@ export async function importProductFromUrl(args) {
       if (errCode === 'link-import-empty') {
         throw new LinkImportError('link-import-empty', error.message || 'no product information was found on the page')
       }
-      const cloudCodes = new Set([
-        'needs-omnimux',
-        'quota-exceeded',
-        'omnimux-unconfigured',
-        'official-credential-required',
-        'channel-unavailable',
-      ])
-      const reason = cloudCodes.has(errCode)
+      const reason = CLOUD_UNAVAILABLE_CODES.has(errCode)
         ? LINK_IMPORT_FAILURE_REASONS.CLOUD_UNAVAILABLE
         : classifyFetchFailure(error)
       throw new LinkImportError(

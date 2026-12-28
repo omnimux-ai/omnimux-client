@@ -15,7 +15,7 @@ export const LINK_IMPORT_FAILURE_REASONS = Object.freeze({
 })
 
 const SITE_BLOCKED_STATUSES = new Set([401, 403, 429, 451, 503])
-const CLOUD_UNAVAILABLE_CODES = new Set([
+export const CLOUD_UNAVAILABLE_CODES = new Set([
   'omnimux-unconfigured',
   'needs-omnimux',
   'official-credential-required',
@@ -87,10 +87,6 @@ export class LinkImportError extends Error {
 export function classifyFetchFailure(error) {
   if (!error || typeof error !== 'object') return null
   const fields = /** @type {{ code?: unknown, name?: unknown, httpStatus?: unknown, status?: unknown, cause?: unknown }} */ (error)
-  const httpStatus = Number(fields.httpStatus ?? fields.status)
-  if (Number.isInteger(httpStatus) && SITE_BLOCKED_STATUSES.has(httpStatus)) {
-    return LINK_IMPORT_FAILURE_REASONS.SITE_BLOCKED
-  }
   const code = typeof fields.code === 'string' ? fields.code : ''
   const causeCode = typeof (/** @type {{ code?: unknown } | null} */ (fields.cause))?.code === 'string'
     ? String((/** @type {{ code?: unknown }} */ (fields.cause)).code)
@@ -102,6 +98,13 @@ export function classifyFetchFailure(error) {
     || causeCode === 'proxy-connect-failed'
   ) {
     return LINK_IMPORT_FAILURE_REASONS.PROXY_BLOCKED
+  }
+  const httpStatus = Number(fields.httpStatus ?? fields.status)
+  if (httpStatus === 407) {
+    return LINK_IMPORT_FAILURE_REASONS.PROXY_BLOCKED
+  }
+  if (Number.isInteger(httpStatus) && SITE_BLOCKED_STATUSES.has(httpStatus)) {
+    return LINK_IMPORT_FAILURE_REASONS.SITE_BLOCKED
   }
   const name = typeof fields.name === 'string' ? fields.name : ''
   if (
@@ -333,7 +336,9 @@ async function fetchPageDocument(input) {
       }
       if (!response.ok) {
         await cancelPageBody(response.body)
-        const reason = SITE_BLOCKED_STATUSES.has(status) ? LINK_IMPORT_FAILURE_REASONS.SITE_BLOCKED : null
+        const reason = status === 407
+          ? LINK_IMPORT_FAILURE_REASONS.PROXY_BLOCKED
+          : (SITE_BLOCKED_STATUSES.has(status) ? LINK_IMPORT_FAILURE_REASONS.SITE_BLOCKED : null)
         throw new LinkImportError('link-import-failed', `the page responded HTTP ${String(status)}`, reason)
       }
       const html = await readCapped(response)

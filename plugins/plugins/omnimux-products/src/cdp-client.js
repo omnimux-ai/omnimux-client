@@ -204,6 +204,10 @@ export async function createEphemeralPublicProxy(opts = {}) {
         return
       }
       const proxyRoute = proxyEnv ? resolveEnvProxyForUrl(parsed, proxyEnv) : { kind: 'direct' }
+      if (proxyRoute.kind === 'unsupported') {
+        deny(403, 'Unsupported proxy configuration')
+        return
+      }
       const headers = {}
       for (const [k, v] of Object.entries(clientReq.headers)) {
         if (v === undefined) continue
@@ -330,6 +334,10 @@ export async function createEphemeralPublicProxy(opts = {}) {
       const authorityHost = isIP(targetHost) === 6 ? `[${targetHost}]` : targetHost
       const targetUrl = new URL(`${scheme}://${authorityHost}:${parsed.port}/`)
       const proxyRoute = proxyEnv ? resolveEnvProxyForUrl(targetUrl, proxyEnv) : { kind: 'direct' }
+      if (proxyRoute.kind === 'unsupported') {
+        deny('403 Forbidden')
+        return
+      }
 
       if (proxyRoute.kind === 'proxy') {
         if (isIP(targetHost) === 0 && !isPublicDomainForProxy(targetHost)) {
@@ -523,6 +531,7 @@ export async function isSafeBrowserRequestUrl(rawUrl, resolver = dnsLookup, opts
   const host = normalizeHostname(parsed.hostname)
   if (!host || isPrivateHost(host)) return false
   const proxyRoute = opts?.proxyEnv ? resolveEnvProxyForUrl(parsed, opts.proxyEnv) : { kind: 'direct' }
+  if (proxyRoute.kind === 'unsupported') return false
   if (proxyRoute.kind === 'proxy') {
     return isIP(host) !== 0 || isPublicDomainForProxy(host)
   }

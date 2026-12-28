@@ -182,12 +182,15 @@ function fetchViaHttpProxy(url, init, deps, proxyRoute) {
   }
 
   const targetHost = normalizeHostname(url.hostname)
+  const targetIsIp = isIP(targetHost) !== 0
+  const targetSni = targetIsIp ? {} : { servername: targetHost }
   const connectAuthority = `${isIP(targetHost) === 6 ? `[${targetHost}]` : targetHost}:443`
   const tlsDial = deps.tlsConnect ?? tlsConnect
   const originReqImpl = deps.request ?? httpsRequest
 
   return new Promise((resolve, reject) => {
     let settled = false
+    let connectReq = null
     let tlsSocket = null
     let originReq = null
     let rawSocket = null
@@ -196,20 +199,25 @@ function fetchViaHttpProxy(url, init, deps, proxyRoute) {
       tunnelAgent?.destroy?.()
       tunnelAgent = null
     }
-    const fail = (error) => {
-      if (settled) return
-      settled = true
-      originReq?.destroy?.()
-      tlsSocket?.destroy?.()
-      rawSocket?.destroy?.()
-      cleanupAgent()
-      reject(error)
-    }
     const onAbort = () => {
       const abortErr = init.signal?.reason instanceof Error
         ? init.signal.reason
         : Object.assign(new Error('request aborted'), { name: 'AbortError', code: 'ABORT_ERR' })
       fail(abortErr)
+    }
+    const cleanupAbort = () => {
+      init.signal?.removeEventListener?.('abort', onAbort)
+    }
+    const fail = (error) => {
+      if (settled) return
+      settled = true
+      cleanupAbort()
+      connectReq?.destroy?.()
+      originReq?.destroy?.()
+      tlsSocket?.destroy?.()
+      rawSocket?.destroy?.()
+      cleanupAgent()
+      reject(error)
     }
     if (init.signal) {
       if (init.signal.aborted) {
@@ -218,15 +226,12 @@ function fetchViaHttpProxy(url, init, deps, proxyRoute) {
       }
       init.signal.addEventListener?.('abort', onAbort, { once: true })
     }
-    const cleanupAbort = () => {
-      init.signal?.removeEventListener?.('abort', onAbort)
-    }
 
     const connectHeaders = {
       host: connectAuthority,
       ...(proxyRoute.proxyAuthorization ? { 'proxy-authorization': proxyRoute.proxyAuthorization } : {}),
     }
-    const connectReq = proxyReqImpl({
+    connectReq = proxyReqImpl({
       host: proxyHost,
       port: proxyPort,
       method: 'CONNECT',
@@ -237,41 +242,35 @@ function fetchViaHttpProxy(url, init, deps, proxyRoute) {
     })
 
     connectReq.on('error', (error) => {
-      cleanupAbort()
       fail(wrapProxyTransportError(error))
     })
 
     connectReq.on('connect', (connectRes, socket, head) => {
       rawSocket = socket
       if (settled || init.signal?.aborted) {
-        cleanupAbort()
         socket?.destroy?.()
         return
       }
       if (connectRes.statusCode !== 200) {
-        cleanupAbort()
         socket?.destroy?.()
         fail(taggedError('proxy-connect-failed', 'upstream proxy rejected CONNECT tunnel', { status: connectRes.statusCode }))
         return
       }
       socket.on('error', (error) => {
-        cleanupAbort()
         fail(wrapProxyTransportError(error))
       })
       if (head && head.length > 0) socket.unshift(head)
       try {
         tlsSocket = tlsDial({
           socket,
-          servername: targetHost,
+          ...targetSni,
           rejectUnauthorized: true,
         })
       } catch (error) {
-        cleanupAbort()
         fail(error)
         return
       }
       tlsSocket.on('error', (error) => {
-        cleanupAbort()
         if (isTlsVerificationError(error)) {
           fail(taggedError('tls-cert-invalid', error.message || 'TLS certificate verification failed', { cause: error }))
           return
@@ -289,7 +288,8 @@ function fetchViaHttpProxy(url, init, deps, proxyRoute) {
         path: `${url.pathname}${url.search}`,
         headers: { ...originHeaders, host: url.host },
         agent: tunnelAgent,
-        servername: targetHost,
+        signal: init.signal,
+        ...targetSni,
         rejectUnauthorized: true,
       }, (incoming) => {
         if (settled) {
@@ -297,13 +297,19 @@ function fetchViaHttpProxy(url, init, deps, proxyRoute) {
           return
         }
         settled = true
-        cleanupAbort()
-        incoming.once('close', cleanupAgent)
+        const cleanupDone = () => {
+          cleanupAbort()
+          cleanupAgent()
+        }
+        incoming.once('close', cleanupDone)
+        originReq.once('close', cleanupDone)
         handleIncomingResponse(incoming, originReq, init, deps, resolve, reject)
       })
-      originReq.once('close', cleanupAgent)
+      originReq.once('close', () => {
+        if (!settled) cleanupAbort()
+        cleanupAgent()
+      })
       originReq.on('error', (error) => {
-        cleanupAbort()
         fail(error)
       })
       originReq.end()
@@ -311,7 +317,6 @@ function fetchViaHttpProxy(url, init, deps, proxyRoute) {
 
     connectReq.on('response', (res) => {
       res.resume()
-      cleanupAbort()
       fail(taggedError('proxy-connect-failed', 'upstream proxy rejected CONNECT tunnel', { status: res.statusCode }))
     })
 
@@ -337,6 +342,11 @@ export function publicFetch(input, init = {}, deps = {}) {
   const proxyRoute = shouldCheckEnvProxy && env
     ? resolveEnvProxyForUrl(url, env)
     : { kind: 'direct' }
+  if (proxyRoute.kind === 'unsupported') {
+    return Promise.reject(
+      taggedError('proxy-connect-failed', `unsupported proxy configuration (${proxyRoute.reason})`),
+    )
+  }
   if (proxyRoute.kind === 'proxy') {
     return fetchViaHttpProxy(url, init, deps, proxyRoute)
   }

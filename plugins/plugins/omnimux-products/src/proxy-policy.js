@@ -162,9 +162,13 @@ function parseProxyCandidate(raw) {
   }
   let proxyAuthorization = null
   if (parsed.username || parsed.password) {
-    const user = decodeURIComponent(parsed.username)
-    const pass = decodeURIComponent(parsed.password)
-    proxyAuthorization = `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`
+    try {
+      const user = decodeURIComponent(parsed.username)
+      const pass = decodeURIComponent(parsed.password)
+      proxyAuthorization = `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`
+    } catch {
+      return { kind: 'unsupported', reason: 'invalid' }
+    }
   }
   return { kind: 'accepted', url: parsed, proxyAuthorization }
 }
@@ -208,8 +212,8 @@ export function resolveEnvProxyForUrl(targetInput, env) {
     if (httpsOwn.kind === 'unsupported') return httpsOwn
     const httpFallback = parseProxyCandidate(readEnvPair(env, 'http_proxy'))
     if (httpFallback.kind === 'accepted') return { kind: 'proxy', url: httpFallback.url, proxyAuthorization: httpFallback.proxyAuthorization }
-    if (allProxy.kind === 'accepted') return { kind: 'proxy', url: allProxy.url, proxyAuthorization: allProxy.proxyAuthorization }
     if (httpFallback.kind === 'unsupported') return httpFallback
+    if (allProxy.kind === 'accepted') return { kind: 'proxy', url: allProxy.url, proxyAuthorization: allProxy.proxyAuthorization }
     if (allProxy.kind === 'unsupported') return allProxy
     return { kind: 'direct' }
   }

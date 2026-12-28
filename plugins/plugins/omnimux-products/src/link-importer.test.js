@@ -1256,6 +1256,18 @@ describe('link importer · ecommerce product images', () => {
         expected: LINK_IMPORT_FAILURE_REASONS.PROXY_BLOCKED,
       },
       {
+        label: 'proxy-connect-failed-403',
+        fetcher: async () => { throw Object.assign(new Error('proxy forbidden'), { code: 'proxy-connect-failed', status: 403 }) },
+        hub: null,
+        expected: LINK_IMPORT_FAILURE_REASONS.PROXY_BLOCKED,
+      },
+      {
+        label: 'http-407-proxy-auth',
+        fetcher: async () => response(407, 'proxy auth required'),
+        hub: null,
+        expected: LINK_IMPORT_FAILURE_REASONS.PROXY_BLOCKED,
+      },
+      {
         label: 'site-blocked-403',
         fetcher: async () => response(403, 'forbidden'),
         hub: { pageFetch: async () => { throw Object.assign(new Error('unconfigured'), { code: 'omnimux-unconfigured' }) } },
