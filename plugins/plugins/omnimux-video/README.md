@@ -1,6 +1,6 @@
 # omnimux-video
 
-自包含的本地 ffmpeg 视频处理插件（OmniMux 插件套件成员）。通过 `video_process` 工具和一个 neutral seam `videoProcess` 暴露 21 项音视频后处理能力：剪辑、合并、拆分、多镜像素回切、重定时/本地静图推拉、并排对比/差值评分/慢放揭秘、叠加层清除、动作驱动分段与严格拼接、音频提取/重编码/纯 JS 取证/可选 ONNX 人声伴奏分离、缩略图、压缩、自适应分镜与 11 类转场检测、确定性画面取证、自适应视觉调研与 `VIDEO.md` 分层拆片包、图文成片、字幕烧录导出、**黑白深度图视频**；另提供 `video_depth`、`video_analyze`（结构化五维拆解）与 `video_reverse_prompt`（参考视频反推提示词）工具，合计注册 4 个 Agent 工具。
+自包含的本地 ffmpeg 视频处理插件（OmniMux 插件套件成员）。通过 `video_process` 工具和一个 neutral seam `videoProcess` 暴露 22 项音视频后处理能力：剪辑、画面裁剪、合并、拆分、多镜像素回切、重定时/本地静图推拉、并排对比/差值评分/慢放揭秘、叠加层清除、动作驱动分段与严格拼接、音频提取/重编码/纯 JS 取证/可选 ONNX 人声伴奏分离、缩略图、压缩、自适应分镜与 11 类转场检测、确定性画面取证、自适应视觉调研与 `VIDEO.md` 分层拆片包、图文成片、字幕烧录导出、**黑白深度图视频**；另提供 `video_depth`、`video_analyze`（结构化五维拆解）与 `video_reverse_prompt`（参考视频反推提示词）工具，合计注册 4 个 Agent 工具。
 
 无 Docker、无 Gxgen 引擎、无云端、无 HTTP 桥接——纯本地 `ffmpeg` / `ffprobe` / ONNX Runtime 子进程，装好即用。
 
@@ -40,12 +40,13 @@ pip install onnxruntime opencv-python
 
 ffmpeg 缺失不会阻止插件加载；工具/seam 调用时会抛 `ffmpeg-missing` 并给出安装指引。
 
-## 21 个能力 slug
+## 22 个能力 slug
 
 | slug | destKind | 默认超时 | 输入要点 |
 |---|---|---|---|
 | `media_metadata` | none | 120s | `mediaUrl` / `videoUrl` / `audioUrl`，`mediaKind?`；含帧率、`nb_frames`、音频轨、`format_tags` 与 `forensic_tags`（平台转码/AIGC/设备标签） |
 | `video_trim` | single | 600s | `videoUrl` + `startSeconds` / `durationSeconds` / `endSeconds` |
+| `video_crop` | single | 600s | `videoUrl` + `x` / `y` / `width` / `height`（支持 `normalized: true` 与 `keepAudio?`） |
 | `video_merge` | single | 900s | `videoUrls[]`（≥2） |
 | `video_split` | multi | 900s | `videoUrl` + `segments[]` |
 | `video_unit_split` | multi | 900s | `videoUrl` + `shots[]` / `shotCount`（像素硬切检测 + DP 归组 + 边缘毛刺裁剪，支持 `fallback`） |
@@ -141,7 +142,7 @@ Config.understand = {
 | 码 | 含义 |
 |---|---|
 | `ffmpeg-missing` | 未找到 ffmpeg / ffprobe（含 brew 指引） |
-| `unknown-capability` | slug 不在 21 项清单内，message 附清单 |
+| `unknown-capability` | slug 不在 22 项清单内，message 附清单 |
 | `video-unit-split-failed` | `video_unit_split` 在 `fallback: "none"` 且切点不足，或解码帧数少于目标镜数 |
 | `video-drive-segment-missing` | `video_drive_prep(join)` 存在缺失、空文件或无有效视频流的驱动段（fail-closed，绝不混入原片） |
 | `video-invalid-input` | 主输入字段缺失 / 非法 |

@@ -116,9 +116,6 @@ html:not([data-dsh-product-stage]) .omnimux-clip-stage[data-clip-mode="canvas"][
 /* exempt-ui08: embedded editor return row, not a first-level page header.
    Keep it outside OpenReel's header: Electron marks that underlying header as
    a native drag region, which can swallow clicks on an overlapping sibling. */
-.omnimux-clip-stage[data-clip-mode="canvas"] .omnimux-clip-stage-heading { /* exempt-ui08: 画布内浮层操作区标题，非页面标题栏 */
-  display: none !important;
-}
 .omnimux-clip-stage[data-clip-mode="canvas"] [data-toolbar-section="left"],
 .omnimux-clip-stage[data-clip-mode="canvas"] .openreel-toolbar-left {
   display: none !important;
@@ -155,19 +152,8 @@ html:not([data-dsh-product-stage]) .omnimux-clip-stage[data-clip-mode="canvas"][
     display: flex !important;
   }
 }
-.omnimux-clip-stage-header, /* exempt-ui08: 画布内浮层操作区，非页面标题栏 */
-.omnimux-clip-stage[data-clip-mode="standalone"] .omnimux-clip-stage-header, /* exempt-ui08: 同上 */
-.omnimux-clip-stage[data-clip-mode="canvas"] .omnimux-clip-stage-header { /* exempt-ui08: 同上 */
-  display: none !important;
-}
-.omnimux-clip-stage-heading, /* exempt-ui08: 画布内浮层操作区标题，非页面标题栏 */
-.omnimux-clip-stage-icon-btn,
 .omnimux-clip-stage-save-btn,
-.omnimux-clip-stage-save-status,
-.omnimux-clip-stage[data-clip-mode="standalone"] .omnimux-clip-stage-heading, /* exempt-ui08: 同上 */
-.omnimux-clip-stage[data-clip-mode="standalone"] .omnimux-clip-stage-icon-btn,
-.omnimux-clip-stage[data-clip-mode="standalone"] .omnimux-clip-stage-save-btn,
-.omnimux-clip-stage[data-clip-mode="standalone"] .omnimux-clip-stage-save-status {
+.omnimux-clip-stage[data-clip-mode="standalone"] .omnimux-clip-stage-save-btn {
   display: none !important;
 }
 .omnimux-clip-stage-body {
@@ -178,15 +164,6 @@ html:not([data-dsh-product-stage]) .omnimux-clip-stage[data-clip-mode="canvas"][
   overflow: hidden;
   display: flex;
   flex-direction: column;
-}
-.omnimux-clip-stage-actions,
-.omnimux-clip-stage[data-clip-mode="standalone"] .omnimux-clip-stage-actions {
-  pointer-events: auto;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
 }
 .omnimux-clip-stage-close-btn {
   white-space: nowrap;

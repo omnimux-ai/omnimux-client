@@ -1157,36 +1157,6 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
   white-space: normal;
 }
 
-.omx-room-strip {
-  box-sizing: border-box;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  min-width: 0;
-}
-
-.omx-room-member-chip {
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  max-width: 100%;
-  min-width: 0;
-  border-radius: var(--dsw-radius-xs, 6px);
-  background: var(--dsw-alias-card-fill);
-  border: 1px solid var(--dsw-alias-border-l1);
-  font-size: 12px;
-  color: var(--dsw-alias-label-primary);
-}
-
-.omx-room-member-chip[data-busy] {
-  border-color: var(--omx-state-running);
-  background: color-mix(in srgb, var(--omx-state-running) 14%, var(--dsw-alias-card-fill));
-}
-
 .omx-room-member-name {
   font-weight: 500;
   overflow-wrap: anywhere;
@@ -2101,11 +2071,6 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
   border-top: 1px solid var(--dsw-alias-border-l1);
 }
 
-.omx-mem-usage-badge {
-  font-variant-numeric: tabular-nums;
-  flex: none;
-}
-
 .omx-mem-topic-group {
   display: grid;
   gap: 4px;
@@ -2533,14 +2498,6 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
   display: none;
 }
 
-.omx-bot-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
 .omx-toolview-card {
   box-sizing: border-box;
   display: grid;
@@ -2664,10 +2621,6 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
   align-items: center;
   gap: 6px;
   min-width: 0;
-}
-
-.omx-attention-filter-btn {
-  gap: 4px;
 }
 
 .omx-attention-list {

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-28T03:07:04.797Z",
+  "updatedAt": "2026-12-28T03:12:28.271Z",
   "topology": {
     "tiers": [
       {
@@ -2587,7 +2587,7 @@
         "tools": [
           {
             "name": "video_process",
-            "summary": "执行本地 FFmpeg 视频剪辑/合并/拆分/转码等 21 项原子能力",
+            "summary": "执行本地 FFmpeg 视频剪辑/合并/拆分/转码等 22 项原子能力",
             "category": "video",
             "isWriteOperation": true,
             "requiresAuth": false
@@ -2621,7 +2621,8 @@
           }
         ],
         "seamsConsumed": [
-          "headlessSkill"
+          "headlessSkill",
+          "ffmpegResolver"
         ],
         "storageDomains": [
           "temp/video_output/"

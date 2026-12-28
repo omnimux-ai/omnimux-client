@@ -195,7 +195,6 @@ export async function execute(input, ctx) {
   const fps = videoStream && fpsRaw ? Math.round(parseFrameRate(fpsRaw) * 1000) / 1000 : 0
   const nbFramesNum = Number(videoStream?.nb_frames)
   const nbFrames = Number.isFinite(nbFramesNum) && nbFramesNum > 0 ? Math.round(nbFramesNum) : 0
-  const audioSampleRateNum = Number(audioStream?.sample_rate)
 
   return {
     files: [],
