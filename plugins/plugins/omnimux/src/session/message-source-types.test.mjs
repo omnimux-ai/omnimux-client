@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 
-const plugins = resolve(import.meta.dirname, '../plugins')
-const modules = join(plugins, 'omnimux-browser', 'node_modules')
+const plugins = resolve(import.meta.dirname, '../../..')
+const modules = join(plugins, 'omnimux', 'node_modules')
 const producers = ['omnimux', 'omnimux-browser', 'omnimux-viewer']
 
 // Each producer must augment the same type map as the public message factory.
