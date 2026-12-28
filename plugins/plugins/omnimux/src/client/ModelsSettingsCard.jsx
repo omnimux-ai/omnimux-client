@@ -81,15 +81,24 @@ function CatalogSyncPanel({ t }) {
   const [state, setState] = useState(null)
   const [busy, setBusy] = useState(false)
   const [syncError, setSyncError] = useState('')
+  const mountedRef = useRef(true)
+  const refreshingRef = useRef(false)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   const load = useCallback(async () => {
     try {
       const response = await fetch('/omnimux/model-catalog?view=diagnostics')
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      setState(await response.json())
+      const data = await response.json()
+      if (!mountedRef.current) return
+      setState(data)
       setSyncError('')
     } catch (caught) {
-      setSyncError(caught instanceof Error ? caught.message : String(caught))
+      if (mountedRef.current) setSyncError(caught instanceof Error ? caught.message : String(caught))
     }
   }, [])
 
@@ -101,7 +110,8 @@ function CatalogSyncPanel({ t }) {
   }, [load])
 
   const refresh = async () => {
-    if (busy) return
+    if (refreshingRef.current || busy) return
+    refreshingRef.current = true
     setBusy(true)
     setSyncError('')
     try {
@@ -114,12 +124,14 @@ function CatalogSyncPanel({ t }) {
       if (!response.ok || body?.status === 'failed') {
         throw new Error(body?.reason || body?.error || `HTTP ${response.status}`)
       }
+      if (!mountedRef.current) return
       window.dispatchEvent?.(new CustomEvent('omnimux:model-catalog-updated'))
       await load()
     } catch (caught) {
-      setSyncError(caught instanceof Error ? caught.message : String(caught))
+      if (mountedRef.current) setSyncError(caught instanceof Error ? caught.message : String(caught))
     } finally {
-      setBusy(false)
+      refreshingRef.current = false
+      if (mountedRef.current) setBusy(false)
     }
   }
 
@@ -190,8 +202,15 @@ export function ModelsSettingsCard({ t, scope }) {
   const catalog = catalogState.data
   const catalogStatus = catalogState.status
   const catalogLoadSeq = useRef(0)
+  const mountedRef = useRef(true)
+  const savingRef = useRef(false)
   const [error, setError] = useState('')
   const [composerError, setComposerError] = useState('')
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -371,12 +390,19 @@ export function ModelsSettingsCard({ t, scope }) {
   }, [draft])
 
   const saveDraft = useCallback(async () => {
-    const saved = await draft.save()
-    if (saved) {
-      setComposerError('')
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('omnimux:model-catalog-updated'))
+    if (savingRef.current || draft.state.saving) return
+    savingRef.current = true
+    try {
+      const saved = await draft.save()
+      if (!mountedRef.current) return
+      if (saved) {
+        setComposerError('')
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('omnimux:model-catalog-updated'))
+        }
       }
+    } finally {
+      savingRef.current = false
     }
   }, [draft])
 

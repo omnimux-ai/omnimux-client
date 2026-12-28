@@ -48,24 +48,16 @@ async function startPiAiHarness(t, providers) {
   ])
 
   const ctx = new Context()
-  const llmFiber = ctx.plugin(LlmRuntime)
-  await llmFiber
-  const piAiFiber = ctx.plugin(piAi, { providers })
-  await piAiFiber
-  t.after(async () => {
-    await piAiFiber.dispose()
-    await llmFiber.dispose()
-  })
+  t.after(() => ctx.fiber.dispose())
+  let selection
+  ctx.provide('agentDefaultModel', { currentSelection: () => selection })
+  await ctx.plugin(LlmRuntime)
+  await ctx.plugin(piAi, { providers })
+  await ctx.plugin(ModelController)
 
-  async function buildCatalog(defaultSelection) {
-    return ModelController.prototype.catalog.call({
-      ctx: {
-        llm: ctx.llm,
-        agentDefaultModel: {
-          currentSelection: () => defaultSelection,
-        },
-      },
-    })
+  function buildCatalog(defaultSelection) {
+    selection = defaultSelection
+    return ctx.modelController.catalog()
   }
 
   return { ctx, piAi, buildCatalog }
@@ -342,24 +334,26 @@ test('dsh-llm-pi-ai + dsh-api-settings-controller preserve reasoning.efforts for
   )
 })
 
-test('dsh-llm-pi-ai omits reasoning without reasoningEfforts and rejects un-sanitized ultra levels', { skip }, async (t) => {
+test('dsh-llm-pi-ai omits reasoning for an unlisted model without explicit efforts and rejects ultra levels', { skip }, async (t) => {
+  const modelId = 'omnimux-fixture-unlisted'
   const { piAi, buildCatalog } = await startPiAiHarness(t, {
     'openai-codex': {
       ...SUBSCRIPTION_PROVIDERS.codex.profile,
-      models: [{ id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra' }],
+      models: [{ id: modelId, name: 'Unlisted fixture model' }],
     },
   })
 
-  const bareCatalog = await buildCatalog({ provider: 'openai-codex', model: 'gpt-6.3-astra' })
+  const bareCatalog = await buildCatalog({ provider: 'openai-codex', model: modelId })
   const bareModel = bareCatalog.groups.find((group) => group.id === 'openai-codex')?.models
-    .find((entry) => entry.id === 'gpt-6.3-astra')
-  assert.equal(bareModel?.reasoning, undefined)
+    .find((entry) => entry.id === modelId)
+  assert.ok(bareModel)
+  assert.equal(bareModel.reasoning, undefined)
 
   assert.throws(() => piAi.Config({
     providers: {
       'openai-codex': {
         ...SUBSCRIPTION_PROVIDERS.codex.profile,
-        models: [{ id: 'gpt-6.3-astra', reasoningEfforts: { high: 'high', ultra: 'ultra' } }],
+        models: [{ id: modelId, reasoningEfforts: { high: 'high', ultra: 'ultra' } }],
       },
     },
   }))

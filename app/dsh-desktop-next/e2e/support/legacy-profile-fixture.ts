@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 export const RETIRED_LEGACY_BUNDLE = 'omnimux-publish'
@@ -70,4 +70,43 @@ export function seedLegacyOmnimuxProfile(
   }, null, 2) + '\n')
   writeFileSync(patchPath, `- id: locale\n  config:\n    preference: ${locale}\n`)
   return { manifestPath, patchPath, selectionPath }
+}
+
+/** A paused RC.5 reminder whose destination was stored as the workspace's directory. */
+export function seedLegacyWorkspaceSchedule(desktopNextHome: string) {
+  const workspaceId = '00000000-0000-4000-8000-000000000042'
+  const workspaceTitle = 'Legacy Project'
+  const scheduleId = 'legacy-project-reminder'
+  const scheduleTitle = 'Legacy Project Reminder'
+  const workspaceDir = join(desktopNextHome, 'legacy-project')
+  const storageDir = join(desktopNextHome, 'storages')
+  mkdirSync(workspaceDir)
+  mkdirSync(storageDir)
+  const projectDirectory = realpathSync(workspaceDir)
+  const createdAt = '2026-01-01T00:00:00.000Z'
+  const workspacePath = join(storageDir, 'workspace.json')
+  const schedulePath = join(storageDir, 'schedule.json')
+  writeFileSync(workspacePath, JSON.stringify({
+    unit: { name: 'workspace', version: 2 },
+    global: { initialized: true, defaultWorkspaceId: workspaceId, workspaceIds: [workspaceId] },
+    tables: { workspaces: {
+      [workspaceId]: { path: projectDirectory, title: workspaceTitle, sessionIds: [], createdAt, updatedAt: createdAt },
+    } },
+  }))
+  writeFileSync(schedulePath, JSON.stringify({
+    unit: { name: 'schedule', version: 2 },
+    global: null,
+    tables: { tasks: {
+      [scheduleId]: {
+        record: {
+          id: scheduleId, kind: 'rrule', title: scheduleTitle, prompt: 'Review the project.',
+          rrule: 'DTSTART:20990101T090000Z\nRRULE:FREQ=DAILY', scheduledAt: '2099-01-01T09:00:00.000Z',
+        },
+        target: { kind: 'new', create: { cwd: projectDirectory } },
+        status: 'paused',
+        createdAt,
+      },
+    } },
+  }))
+  return { projectDirectory, workspaceId, workspaceTitle, workspacePath, scheduleId, scheduleTitle, schedulePath }
 }

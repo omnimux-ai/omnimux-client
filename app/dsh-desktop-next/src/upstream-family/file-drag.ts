@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, statSync, type Stats } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { basename, extname } from 'node:path'
 import { resolveDragFileName, type DesktopFileSource, type FileDragHandle } from '@deepseek-ai/dsh-util-file-drag'
 import type { BrowserWindow, IpcMainInvokeEvent, NativeImage } from 'electron'
 import { DragFiles } from './file-drag-files.ts'
@@ -41,19 +41,22 @@ function sameVersion(before: Stats, after: Stats): boolean {
     && before.mtimeMs === after.mtimeMs && before.ctimeMs === after.ctimeMs && before.size === after.size
 }
 
-async function verifiedVersion(resource: LocalDragResource, signal: AbortSignal): Promise<Stats | undefined> {
+async function verifyContent(resource: LocalDragResource, version: Stats, signal: AbortSignal, copy?: Uint8Array): Promise<boolean> {
   signal.throwIfAborted()
-  const info = await stat(resource.path)
-  if (!info.isFile() || info.size !== resource.size) return undefined
   const hash = createHash('sha256')
   const stream = createReadStream(resource.path, { signal })
   const chunks: AsyncIterable<unknown> = stream
+  let size = 0
   for await (const chunk of chunks) {
     if (!(chunk instanceof Uint8Array)) throw new Error('File stream returned non-binary data')
+    if (chunk.byteLength > resource.size - size) return false
+    copy?.set(chunk, size)
+    size += chunk.byteLength
     hash.update(chunk)
   }
   const after = await stat(resource.path)
-  return sameVersion(info, after) && hash.digest('hex') === resource.sha256 ? after : undefined
+  signal.throwIfAborted()
+  return size === resource.size && sameVersion(version, after) && hash.digest('hex') === resource.sha256
 }
 
 async function cancellable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -82,7 +85,7 @@ export function installDesktopFileDrag(
   const files = new DragFiles(app.getPath('temp'))
   const pending = new Set<Promise<FileDragHandle | undefined>>()
   const icons = new Map<string, NativeImage>()
-  const borrowed = new Map<string, { resource: LocalDragResource; version: Stats }>()
+  const originals = new Map<string, { resource: LocalDragResource; version: Stats }>()
   const authorize = (event: IpcMainInvokeEvent): BrowserWindow => {
     if (disposed) throw new Error('File transfer closed')
     return owner(event)
@@ -95,13 +98,30 @@ export function installDesktopFileDrag(
     else {
       const resource = await cancellable(resolveResource(source.address, signal), signal)
       authorize(event)
-      if (resource === null || basename(resource.path) !== resolveDragFileName(source)
-        || (source.sha256 !== undefined && source.sha256 !== resource.sha256)
+      if (resource === null || (source.sha256 !== undefined && source.sha256 !== resource.sha256)
         || (source.size !== undefined && source.size !== resource.size)) return undefined
-      const version = await verifiedVersion(resource, signal)
-      if (version === undefined) return undefined
-      handle = files.borrow(resource.path)
-      borrowed.set(handle, { resource, version })
+      const originalName = basename(resource.path)
+      const exportName = resolveDragFileName(source)
+      const copy = exportName !== originalName
+      if (copy && (source.name !== originalName || source.outputExtension !== undefined || !source.mediaType.startsWith('image/')
+        || extname(resolveDragFileName({ mediaType: source.mediaType })) === ''
+        || source.sha256 === undefined || source.size === undefined || resource.size === 0
+        || exportName !== resolveDragFileName({ name: originalName, mediaType: '' })
+        || extname(exportName) !== extname(originalName))) return undefined
+      signal.throwIfAborted()
+      const version = await stat(resource.path)
+      if (!version.isFile() || version.size !== resource.size) return undefined
+      if (copy) {
+        handle = await files.prepareCopy(resource.size, source, async () => {
+          const bytes = new Uint8Array(resource.size)
+          if (!await verifyContent(resource, version, signal, bytes)) throw new Error('File drag resource unavailable')
+          return bytes
+        }, signal)
+      } else {
+        if (!await verifyContent(resource, version, signal)) return undefined
+        handle = files.borrow(resource.path)
+      }
+      originals.set(handle, { resource, version })
     }
     try {
       signal.throwIfAborted()
@@ -112,7 +132,7 @@ export function installDesktopFileDrag(
       icons.set(handle, icon)
       return handle
     } catch (error) {
-      borrowed.delete(handle)
+      originals.delete(handle)
       await files.release(handle)
       throw error
     }
@@ -138,24 +158,24 @@ export function installDesktopFileDrag(
     const file = files.take(handle, false)
     if (file === undefined) return false
     try {
-      const original = borrowed.get(handle)
+      const original = originals.get(handle)
       if (original !== undefined && !sameVersion(original.version, statSync(original.resource.path))) throw new Error('File changed before dragging')
       authorize(event)
       window.webContents.startDrag({ file, icon })
       files.take(handle)
       icons.delete(handle)
-      borrowed.delete(handle)
+      originals.delete(handle)
       return true
     } catch (_error) {
       icons.delete(handle)
-      borrowed.delete(handle)
+      originals.delete(handle)
       void files.release(handle).catch((error: unknown) => { console.error(error) })
       return false
     }
   })
   ipcMain.handle(FILE_DRAG_IPC.release, async (event, handle: unknown) => {
     authorize(event)
-    if (typeof handle === 'string') { icons.delete(handle); borrowed.delete(handle) }
+    if (typeof handle === 'string') { icons.delete(handle); originals.delete(handle) }
     await files.release(handle)
   })
   return async () => {
@@ -169,7 +189,7 @@ export function installDesktopFileDrag(
     }
     await Promise.allSettled(pending)
     icons.clear()
-    borrowed.clear()
+    originals.clear()
     await files.dispose()
   }
 }

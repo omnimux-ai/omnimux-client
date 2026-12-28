@@ -5,6 +5,7 @@ import { useProjectStore } from "../../stores/project-store";
 import { useLoudnessStore } from "../../stores/loudness-store";
 import { createLiveLoudnessTap } from "../../services/live-loudness-meter";
 import { analyzeTimelineLoudness } from "../../services/loudness";
+import { createProjectTaskGuard } from "../../services/project-task-guard";
 import { toast } from "../../stores/notification-store";
 import { clipNow } from "../../../../i18n/index.js";
 import { useClipT } from "../../../../i18n/index.js";
@@ -134,11 +135,14 @@ export const LoudnessPanel = memo(function LoudnessPanel({ visible }: { visible:
   }, []);
 
   const analyze = useCallback(async () => {
+    const guard = createProjectTaskGuard();
     try {
-      await analyzeTimelineLoudness();
+      await analyzeTimelineLoudness({ signal: guard.signal });
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
+      if ((err instanceof DOMException && err.name === "AbortError") || !guard.isSameProject()) return;
       toast.error(clipNow()("Loudness analysis failed"), err instanceof Error ? err.message : clipNow()("Try again."));
+    } finally {
+      guard.dispose();
     }
   }, []);
 

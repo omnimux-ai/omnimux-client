@@ -7,6 +7,7 @@ export type ReferenceSource =
   | 'asset'
   | 'workflow'
   | 'inspiration'
+  | 'influencer'
   | 'browser'
   | 'file';
 

@@ -8,7 +8,7 @@ import { BOTS_SOURCE_KIND } from './delivery.js'
 import { createHandoffsService, detectSupersededRevisionWarning } from './handoffs.js'
 import { createScheduler } from './scheduler.js'
 
-function createHandoffsFixture(root, { promptError, flush = async () => true, warn } = {}) {
+function createHandoffsFixture(root, { promptError, flush = async () => true, warn, getGroups } = {}) {
   const dshHome = join(root, 'dsh')
   const teamDir = join(root, 'team')
   mkdirSync(dshHome, { recursive: true })
@@ -116,6 +116,7 @@ function createHandoffsFixture(root, { promptError, flush = async () => true, wa
       resolveBotRef: ref => Object.values(state.bots).find(b => b.id === ref || b.name === ref) ?? (() => { throw Object.assign(new Error('not found'), { code: 'not-found' }) })(),
     },
     scheduler,
+    getGroups,
     resolveLogicalSession: resolveLogical,
     teamDirOf: () => teamDir,
     onStateChanged: () => { stateChanges += 1 },
@@ -308,6 +309,80 @@ test('handoffs enforce request_id idempotency, conflict, echo follow_up_to guard
   assert.equal(followUp.status, 'queued')
   assert.ok(validFollowUp.includes(followUp.workId))
   assert.equal(h.prompts.filter(input => input.sessionId === 'sess-dev').length, 1)
+})
+
+test('group delegation replays only an exact legacy receipt after reopening the coordination database', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-legacy-group-receipt-'))
+  const original = createHandoffsFixture(root)
+  let h
+  t.after(() => {
+    const active = h ?? original
+    active.cleanup()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const caller = 'bot-main'
+  const roomId = 'room-original'
+  const context = `room:${roomId}`
+  const args = { to: 'Dev', goal: 'Review the patch', follow_up_to: '#w1', request_id: 'legacy-group-review' }
+  const oldFields = { to: 'bot-dev', goal: args.goal, deliver_to: 'me', when: 'now', followUp: 'W1' }
+  const receipt = JSON.stringify({ accepted: true, roomId, callId: 'call-original', workId: 'work-original' })
+  const requests = original.handoffs.requests
+  const legacy = requests.requestIdentity({ caller, context, name: args.request_id, payload: oldFields })
+  assert.deepEqual(await requests.admitRequest(legacy, async () => receipt), { status: 'sent', receipt })
+  const queued = requests.requestIdentity({
+    caller, context, name: 'legacy-queued', payload: { ...oldFields, when: 'queue' },
+  })
+  await requests.admitRequest(queued, async () => 'Legacy queued reply')
+  const uncertain = requests.requestIdentity({ caller, context, name: 'legacy-uncertain', payload: oldFields })
+  await assert.rejects(requests.admitRequest(uncertain, async () => { throw new Error('Delivery unsettled') }), /Delivery unsettled/)
+  original.cleanup()
+
+  const dispatched = []
+  h = createHandoffsFixture(root, {
+    getGroups: () => ({
+      async callInGroup(call) {
+        dispatched.push(call)
+        return `New delegation ${dispatched.length}`
+      },
+    }),
+  })
+  const delegate = h.tools.get('omnimux_bot_delegate').def
+  const main = { agent: h.agents.get('sess-main') }
+  const qa = { agent: h.agents.get('sess-qa') }
+  const mainOwner = h.owners.get('sess-main')
+  mainOwner.room = { id: roomId }
+  h.owners.get('sess-qa').room = { id: roomId }
+  const db = h.scheduler.coordDb
+  const rows = () => db.listInbox(`reqlog:${caller}`)
+  const savedEvents = rows()
+
+  assert.equal(await delegate.execute(args, main), receipt)
+  assert.equal(await delegate.execute({ ...args, deliver_to: 'me', when: 'now' }, main), receipt)
+  assert.equal(await delegate.execute({ ...args, request_id: 'legacy-queued', when: 'queue' }, main), 'Legacy queued reply')
+  await assert.rejects(delegate.execute({ ...args, request_id: 'legacy-queued' }, main), { code: 'conflict' })
+  await assert.rejects(delegate.execute({ ...args, request_id: 'legacy-uncertain' }, main), { code: 'conflict' })
+  await assert.rejects(delegate.execute({ ...args, deliver_to: 'user' }, main), { code: 'conflict' })
+  await assert.rejects(delegate.execute({ ...args, deliver_to: 'invalid' }, main), { code: 'INVALID_ARGS' })
+  await assert.rejects(delegate.execute({ ...args, when: 'invalid' }, main), { code: 'INVALID_ARGS' })
+  await assert.rejects(delegate.execute({ ...args, when: 'queue' }, main), { code: 'conflict' })
+  await assert.rejects(delegate.execute({ ...args, to: 'QA' }, main), { code: 'conflict' })
+  await assert.rejects(delegate.execute({ ...args, goal: 'Review other work' }, main), { code: 'conflict' })
+  await assert.rejects(delegate.execute({ ...args, follow_up_to: 'W2' }, main), { code: 'conflict' })
+  assert.deepEqual(rows(), savedEvents)
+  assert.deepEqual(dispatched, [])
+  assert.deepEqual(h.prompts, [])
+
+  assert.equal(await delegate.execute(args, qa), 'New delegation 1')
+  assert.equal(await delegate.execute({ ...args, request_id: 'new-group-review' }, main), 'New delegation 2')
+  mainOwner.room = { id: 'room-other' }
+  assert.equal(await delegate.execute(args, main), 'New delegation 3')
+  assert.equal(await delegate.execute(args, main), 'New delegation 3')
+  assert.deepEqual(dispatched.map(call => [call.callerBot.id, call.roomId]), [
+    ['bot-qa', roomId],
+    [caller, roomId],
+    [caller, 'room-other'],
+  ])
 })
 
 test('delegate reports actual delivery to the target and replays the original receipt', async t => {

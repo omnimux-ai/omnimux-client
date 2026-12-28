@@ -73,27 +73,13 @@ async function startPiAiHarness(t, providers) {
   ])
 
   const ctx = new Context()
-  const llmFiber = ctx.plugin(LlmRuntime)
-  await llmFiber
-  const piAiFiber = ctx.plugin(piAi, { providers })
-  await piAiFiber
-  t.after(async () => {
-    await piAiFiber.dispose()
-    await llmFiber.dispose()
-  })
+  t.after(() => ctx.fiber.dispose())
+  ctx.provide('agentDefaultModel', { currentSelection: () => undefined })
+  await ctx.plugin(LlmRuntime)
+  await ctx.plugin(piAi, { providers })
+  await ctx.plugin(ModelController)
 
-  async function buildCatalog() {
-    return ModelController.prototype.catalog.call({
-      ctx: {
-        llm: ctx.llm,
-        agentDefaultModel: {
-          currentSelection: () => undefined,
-        },
-      },
-    })
-  }
-
-  return { ctx, buildCatalog }
+  return { ctx, buildCatalog: () => ctx.modelController.catalog() }
 }
 
 async function loadDiscoverResultSchemas() {

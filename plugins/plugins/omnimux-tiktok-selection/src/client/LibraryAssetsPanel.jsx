@@ -45,7 +45,17 @@ function getAssetMeta(status, t) {
   }
 }
 
-export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, refreshToken, onLibraryChanged }) {
+export function LibraryAssetsPanel({
+  active = true,
+  assetsOnly = false,
+  overview,
+  t,
+  onNotify,
+  refreshToken,
+  onLibraryChanged,
+  onJobsChanged,
+  onRetrySlot,
+}) {
   const [query, setQuery] = useState('')
   const [region, setRegion] = useState('')
   const [selectionStatus, setSelectionStatus] = useState('all')
@@ -71,8 +81,11 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
 
   const [studioItem, setStudioItem] = useState(null)
   const [studioTab, setStudioTab] = useState('image')
+  const [failedLocalCoverIds, setFailedLocalCoverIds] = useState(() => new Set())
+  const [retryingSlotKeys, setRetryingSlotKeys] = useState(() => new Set())
   const loadSeqRef = useRef(0)
   const mountedRef = useRef(true)
+  const wasActiveRef = useRef(active)
   const filtersRef = useRef({ query, region, selectionStatus, assetStatus, assetsOnly })
   filtersRef.current = { query, region, selectionStatus, assetStatus, assetsOnly }
 
@@ -121,6 +134,13 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
   useEffect(() => {
     void loadItems()
   }, [assetsOnly, refreshToken, selectionStatus, assetStatus])
+
+  useEffect(() => {
+    if (active && !wasActiveRef.current) {
+      void loadItems()
+    }
+    wasActiveRef.current = active
+  }, [active, loadItems])
 
   function toggleRow(id) {
     setSelectedIds((prev) => {
@@ -172,79 +192,128 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
 
   async function handleEnrichChannel() {
     if (chosenIds.length === 0) return
-    setBusy(true)
     try {
-      const res = await api.updateStatus({ action: 'enrich_channel', ids: chosenIds })
+      const res = await api.updateStatus({ action: 'enrich_channel', ids: chosenIds, awaitCompletion: false })
+      await onJobsChanged?.()
       await loadItems()
-      if (res.succeeded === 0) {
+      if (res && res.accepted !== true && res.succeeded === 0) {
         const firstErr = res.results?.find((r) => !r.ok)?.message
         onNotify(firstErr || t('channelUnavailableMsg'), true)
       }
     } catch (err) {
       onNotify(err?.message || t('opFailed'), true)
-    } finally {
-      setBusy(false)
     }
   }
 
   async function handleGenerateScript(ids = chosenIds) {
     if (ids.length === 0) return
-    setBusy(true)
     try {
-      const res = await api.generateAssets({ kind: 'script', productIds: ids, extraSellingPoints })
+      const res = await api.generateAssets({ kind: 'script', productIds: ids, extraSellingPoints, awaitCompletion: false })
       setScriptModalOpen(false)
+      await onJobsChanged?.()
       await loadItems()
       onLibraryChanged?.()
-      if (res.failed > 0) {
+      if (res && res.accepted !== true && res.failed > 0) {
         const firstErr = res.results?.find((r) => !r.ok)?.error
         onNotify(firstErr || t('partialAssetsFailed'), true)
       }
     } catch (err) {
       onNotify(err?.message || t('opFailed'), true)
-    } finally {
-      setBusy(false)
     }
   }
 
-  async function handleGenerateMedia(kind, ids = chosenIds) {
+  async function handleGenerateMedia(kind, ids = chosenIds, overrides = {}) {
     if (ids.length === 0) return
-    setBusy(true)
+    const nextCount = overrides.countPerProduct !== undefined
+      ? overrides.countPerProduct
+      : (Number(genCount) || (kind === 'image' ? 2 : 1))
+    const nextSkipExisting = overrides.skipExisting !== undefined ? overrides.skipExisting : skipExisting
+    const nextPrompt = overrides.prompt !== undefined ? overrides.prompt : genPrompt
     try {
       const res = await api.generateAssets({
         kind,
         productIds: ids,
-        countPerProduct: Number(genCount) || (kind === 'image' ? 2 : 1),
-        skipExisting,
-        prompt: genPrompt,
+        countPerProduct: nextCount,
+        skipExisting: nextSkipExisting,
+        prompt: nextPrompt,
+        awaitCompletion: false,
       })
       setGenModalKind('')
+      await onJobsChanged?.()
       await loadItems()
       onLibraryChanged?.()
-      const hasFailed = (res.results || []).some((r) => r.failed > 0)
-      if (hasFailed) {
+      if (res && res.accepted !== true && (res.results || []).some((r) => r.failed > 0)) {
         onNotify(t('partialAssetsFailed'), true)
       }
     } catch (err) {
       onNotify(err?.message || t('opFailed'), true)
+    }
+  }
+
+  async function handleRetrySlot(itemId, slot) {
+    if (!itemId || !slot?.id) return
+    const key = `${itemId}:${slot.id}`
+    if (typeof onRetrySlot === 'function') {
+      setRetryingSlotKeys((prev) => {
+        const next = new Set(prev)
+        next.add(key)
+        return next
+      })
+      try {
+        await onRetrySlot({ itemId, slotId: slot.id, kind: slot.kind })
+        await loadItems()
+      } finally {
+        if (mountedRef.current) {
+          setRetryingSlotKeys((prev) => {
+            const next = new Set(prev)
+            next.delete(key)
+            return next
+          })
+        }
+      }
+      return
+    }
+    setRetryingSlotKeys((prev) => {
+      const next = new Set(prev)
+      next.add(key)
+      return next
+    })
+    try {
+      await api.generateAssets({
+        kind: 'retry_slot',
+        itemId,
+        slotId: slot.id,
+        ...(slot.kind === 'image' || slot.kind === 'video' ? { slotKind: slot.kind } : {}),
+        awaitCompletion: false,
+      })
+      await onJobsChanged?.()
+      await loadItems()
+      onLibraryChanged?.()
+    } catch (err) {
+      onNotify(err?.message || t('opFailed'), true)
     } finally {
-      setBusy(false)
+      if (mountedRef.current) {
+        setRetryingSlotKeys((prev) => {
+          const next = new Set(prev)
+          next.delete(key)
+          return next
+        })
+      }
     }
   }
 
   async function handleSyncOmnimuxProducts() {
     if (chosenIds.length === 0) return
-    setBusy(true)
     try {
-      const res = await api.generateAssets({ kind: 'sync_omnimux_products', productIds: chosenIds })
+      const res = await api.generateAssets({ kind: 'sync_omnimux_products', productIds: chosenIds, awaitCompletion: false })
+      await onJobsChanged?.()
       await loadItems()
-      if (res.succeeded < res.total) {
+      if (res && res.accepted !== true && res.succeeded < res.total) {
         const firstErr = res.results?.find((r) => !r.ok)?.error
         onNotify(firstErr || t('syncPartialFailed'), true)
       }
     } catch (err) {
       onNotify(err?.message || t('opFailed'), true)
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -313,7 +382,7 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
           <Button
             size="sm"
             variant="secondary"
-            disabled={chosenIds.length === 0 || busy}
+            disabled={chosenIds.length === 0}
             onClick={() => {
               setGenCount('2')
               setGenPrompt(overview?.settings?.defaultImagePrompt || '')
@@ -322,13 +391,13 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
           >
             {t('batchGenImages')}
           </Button>
-          <Button size="sm" variant="secondary" disabled={chosenIds.length === 0 || busy} onClick={() => setScriptModalOpen(true)}>
+          <Button size="sm" variant="secondary" disabled={chosenIds.length === 0} onClick={() => setScriptModalOpen(true)}>
             {t('batchGenScript')}
           </Button>
           <Button
             size="sm"
             variant="secondary"
-            disabled={chosenIds.length === 0 || busy}
+            disabled={chosenIds.length === 0}
             onClick={() => {
               setGenCount('1')
               setGenPrompt(overview?.settings?.defaultVideoPrompt || '')
@@ -339,13 +408,13 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
           </Button>
           {!assetsOnly && (
             <>
-              <Button size="sm" variant="secondary" disabled={chosenIds.length === 0 || busy} onClick={handleEnrichChannel}>
+              <Button size="sm" variant="secondary" disabled={chosenIds.length === 0} onClick={handleEnrichChannel}>
                 {t('batchEnrichChannel')}
               </Button>
               <Button size="sm" variant="secondary" disabled={chosenIds.length === 0 || busy} onClick={() => setStatusModalOpen(true)}>
                 {t('batchChangeStatus')}
               </Button>
-              <Button size="sm" variant="primary" disabled={chosenIds.length === 0 || busy} onClick={handleSyncOmnimuxProducts}>
+              <Button size="sm" variant="primary" disabled={chosenIds.length === 0} onClick={handleSyncOmnimuxProducts}>
                 {t('syncToProducts')}
               </Button>
               <div className="omnimux-ttsel-row-end">
@@ -400,17 +469,40 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
                       </td>
                       <td>
                         <div className="omnimux-ttsel-prod-cell">
-                          {item.coverUrl ? (
-                            <img className="omnimux-ttsel-thumb" src={item.coverUrl} alt="" />
-                          ) : (
-                            <div className="omnimux-ttsel-thumb" aria-hidden="true">
-                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                                <rect x="3" y="4" width="18" height="16" rx="2" />
-                                <circle cx="8.5" cy="9.5" r="1.5" />
-                                <path d="m21 15-4.5-4.5L7 20" />
-                              </svg>
-                            </div>
-                          )}
+                          {(() => {
+                            const useLocal = Boolean(item.hasLocalCover && !failedLocalCoverIds.has(item.id))
+                            const coverSrc = useLocal
+                              ? (item.localCoverUrl || api.coverMediaUrl(item.id))
+                              : item.coverUrl
+                            if (!coverSrc) {
+                              return (
+                                <div className="omnimux-ttsel-thumb" aria-hidden="true">
+                                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                                    <rect x="3" y="4" width="18" height="16" rx="2" />
+                                    <circle cx="8.5" cy="9.5" r="1.5" />
+                                    <path d="m21 15-4.5-4.5L7 20" />
+                                  </svg>
+                                </div>
+                              )
+                            }
+                            return (
+                              <img
+                                className="omnimux-ttsel-thumb"
+                                src={coverSrc}
+                                alt=""
+                                onError={() => {
+                                  if (useLocal) {
+                                    setFailedLocalCoverIds((prev) => {
+                                      if (prev.has(item.id)) return prev
+                                      const next = new Set(prev)
+                                      next.add(item.id)
+                                      return next
+                                    })
+                                  }
+                                }}
+                              />
+                            )
+                          })()}
                           <div>
                             <div className="omnimux-ttsel-title-clamp">{item.title}</div>
                             {item.syncedProductId && <span className="omnimux-ttsel-status-ok">{t('syncedBadge')}</span>}
@@ -474,7 +566,7 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
       </div>
 
       <ModalDialog
-        open={statusModalOpen}
+        open={Boolean(active && statusModalOpen)}
         onClose={() => setStatusModalOpen(false)}
         title={`${t('modalStatusTitle')} (${chosenIds.length})`}
         footer={
@@ -510,7 +602,7 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
       </ModalDialog>
 
       <ModalDialog
-        open={scriptModalOpen}
+        open={Boolean(active && scriptModalOpen)}
         onClose={() => setScriptModalOpen(false)}
         title={`${t('modalScriptTitle')} (${chosenIds.length})`}
         footer={
@@ -518,7 +610,7 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
             <Button variant="secondary" onClick={() => setScriptModalOpen(false)}>
               {t('cancel')}
             </Button>
-            <Button variant="primary" loading={busy} onClick={() => handleGenerateScript(chosenIds)}>
+            <Button variant="primary" onClick={() => handleGenerateScript(chosenIds)}>
               {t('startGenScript')}
             </Button>
           </div>
@@ -539,7 +631,7 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
       </ModalDialog>
 
       <ModalDialog
-        open={Boolean(genModalKind)}
+        open={Boolean(active && genModalKind)}
         onClose={() => setGenModalKind('')}
         title={
           genModalKind === 'image'
@@ -551,7 +643,7 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
             <Button variant="secondary" onClick={() => setGenModalKind('')}>
               {t('cancel')}
             </Button>
-            <Button variant="primary" loading={busy} onClick={() => handleGenerateMedia(genModalKind, chosenIds)}>
+            <Button variant="primary" onClick={() => handleGenerateMedia(genModalKind, chosenIds)}>
               {genModalKind === 'image' ? t('startGenImages') : t('startGenVideos')}
             </Button>
           </div>
@@ -577,7 +669,7 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
       </ModalDialog>
 
       <ModalDialog
-        open={Boolean(studioItem)}
+        open={Boolean(active && studioItem)}
         onClose={() => setStudioItem(null)}
         title={studioItem ? `${t('studioTitlePrefix')}${studioItem.title.slice(0, 42)}` : t('assetStudio')}
         size="lg"
@@ -596,7 +688,11 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
             {studioTab === 'image' ? (
               <div className="omnimux-ttsel-stack-10">
                 <div className="omnimux-ttsel-row">
-                  <Button size="sm" variant="primary" loading={busy} onClick={() => handleGenerateMedia('image', [studioItem.id])}>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => handleGenerateMedia('image', [studioItem.id], { countPerProduct: 2, skipExisting: false })}
+                  >
                     {t('generateTwoImages')}
                   </Button>
                 </div>
@@ -604,35 +700,59 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
                   <EmptyState compact title={t('noImagesYet')} />
                 ) : (
                   <div className="omnimux-ttsel-media-grid">
-                    {(studioItem.generatedImages || []).map((slot) => (
-                      <div key={slot.id} className="omnimux-ttsel-media-card">
-                        {slot.status === 'ready' && slot.path ? (
-                          <img
-                            className="omnimux-ttsel-media-img"
-                            src={api.assetMediaUrl(studioItem.id, slot.id)}
-                            alt={studioItem.title}
-                          />
-                        ) : (
-                          <div className="omnimux-ttsel-label">{slot.error || t('slotFailedLabel')}</div>
-                        )}
-                        {(slot.status !== 'ready' || slot.model) && (
-                          <div className="omnimux-ttsel-row">
-                            {slot.status !== 'ready' && <Badge variant="error">{t('slotFailedLabel')}</Badge>}
-                            {slot.model && <span className="omnimux-ttsel-label">{slot.model}</span>}
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                    {(studioItem.generatedImages || []).map((slot) => {
+                      const isGenerating = slot.status === 'generating' || slot.status === 'queued'
+                      const retryKey = `${studioItem.id}:${slot.id}`
+                      return (
+                        <div key={slot.id} className="omnimux-ttsel-media-card" data-slot-status={slot.status}>
+                          {slot.status === 'ready' && slot.path ? (
+                            <img
+                              className="omnimux-ttsel-media-img"
+                              src={api.assetMediaUrl(studioItem.id, slot.id)}
+                              alt={studioItem.title}
+                            />
+                          ) : isGenerating ? (
+                            <div className="omnimux-ttsel-generating-slot">{t('assetGenerating')}</div>
+                          ) : (
+                            <div className="omnimux-ttsel-label">{slot.error || t('slotFailedLabel')}</div>
+                          )}
+                          {(slot.status !== 'ready' || slot.model) && (
+                            <div className="omnimux-ttsel-row">
+                              {isGenerating ? (
+                                <Badge variant="warning">{t('assetGenerating')}</Badge>
+                              ) : slot.status !== 'ready' ? (
+                                <>
+                                  <Badge variant="error">{t('slotFailedLabel')}</Badge>
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    loading={retryingSlotKeys.has(retryKey)}
+                                    onClick={() => handleRetrySlot(studioItem.id, slot)}
+                                  >
+                                    {t('retrySlot')}
+                                  </Button>
+                                </>
+                              ) : null}
+                              {slot.model && <span className="omnimux-ttsel-label">{slot.model}</span>}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
                   </div>
                 )}
               </div>
             ) : (
               <div className="omnimux-ttsel-stack-10">
                 <div className="omnimux-ttsel-row">
-                  <Button size="sm" variant="secondary" loading={busy} onClick={() => handleGenerateScript([studioItem.id])}>
+                  <Button size="sm" variant="secondary" onClick={() => handleGenerateScript([studioItem.id])}>
                     {t('rewriteScript')}
                   </Button>
-                  <Button size="sm" variant="primary" loading={busy} onClick={() => handleGenerateMedia('video', [studioItem.id])}>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => handleGenerateMedia('video', [studioItem.id], { countPerProduct: 1, skipExisting: false })}
+                  >
                     {t('generateOneVideo')}
                   </Button>
                 </div>
@@ -682,26 +802,46 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
                   <EmptyState compact title={t('noVideosYet')} />
                 ) : (
                   <div className="omnimux-ttsel-media-grid">
-                    {(studioItem.generatedVideos || []).map((slot) => (
-                      <div key={slot.id} className="omnimux-ttsel-media-card">
-                        {slot.status === 'ready' && slot.path ? (
-                          <video
-                            className="omnimux-ttsel-media-video"
-                            controls
-                            preload="metadata"
-                            src={api.assetMediaUrl(studioItem.id, slot.id)}
-                          />
-                        ) : (
-                          <div className="omnimux-ttsel-label">{slot.error || t('slotFailedLabel')}</div>
-                        )}
-                        {(slot.status !== 'ready' || slot.model) && (
-                          <div className="omnimux-ttsel-row">
-                            {slot.status !== 'ready' && <Badge variant="error">{t('slotFailedLabel')}</Badge>}
-                            {slot.model && <span className="omnimux-ttsel-label">{slot.model}</span>}
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                    {(studioItem.generatedVideos || []).map((slot) => {
+                      const isGenerating = slot.status === 'generating' || slot.status === 'queued'
+                      const retryKey = `${studioItem.id}:${slot.id}`
+                      return (
+                        <div key={slot.id} className="omnimux-ttsel-media-card" data-slot-status={slot.status}>
+                          {slot.status === 'ready' && slot.path ? (
+                            <video
+                              className="omnimux-ttsel-media-video"
+                              controls
+                              preload="metadata"
+                              src={api.assetMediaUrl(studioItem.id, slot.id)}
+                            />
+                          ) : isGenerating ? (
+                            <div className="omnimux-ttsel-generating-video-slot">{t('assetGenerating')}</div>
+                          ) : (
+                            <div className="omnimux-ttsel-label">{slot.error || t('slotFailedLabel')}</div>
+                          )}
+                          {(slot.status !== 'ready' || slot.model) && (
+                            <div className="omnimux-ttsel-row">
+                              {isGenerating ? (
+                                <Badge variant="warning">{t('assetGenerating')}</Badge>
+                              ) : slot.status !== 'ready' ? (
+                                <>
+                                  <Badge variant="error">{t('slotFailedLabel')}</Badge>
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    loading={retryingSlotKeys.has(retryKey)}
+                                    onClick={() => handleRetrySlot(studioItem.id, slot)}
+                                  >
+                                    {t('retrySlot')}
+                                  </Button>
+                                </>
+                              ) : null}
+                              {slot.model && <span className="omnimux-ttsel-label">{slot.model}</span>}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
                   </div>
                 )}
               </div>
@@ -711,7 +851,7 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
       </ModalDialog>
 
       <ConfirmModal
-        open={removeConfirmOpen}
+        open={Boolean(active && removeConfirmOpen)}
         onClose={() => setRemoveConfirmOpen(false)}
         onConfirm={handleBatchRemove}
         title={t('confirmRemoveTitle')}

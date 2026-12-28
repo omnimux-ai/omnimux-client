@@ -1,5 +1,5 @@
 /* global IDBValidKey */
-import type { ExportQueueState, Project } from "@openreel/core";
+import type { ExportJob, ExportQueueState, Project } from "@openreel/core";
 import { loadMediaBlob } from "../media-storage";
 
 /**
@@ -74,10 +74,32 @@ function tx<T>(
   );
 }
 
+export function stripTransientQueueFields(state: ExportQueueState): ExportQueueState {
+  return {
+    paused: state.paused,
+    jobs: state.jobs.map((job) => {
+      const sanitized = { ...(job as ExportJob & { uploadToken?: unknown }) };
+      delete sanitized.uploadToken;
+      if (sanitized.canvas && typeof sanitized.canvas === "object") {
+        const { workspaceId, nodeId, projectId, exportJobId, status } = sanitized.canvas;
+        sanitized.canvas = {
+          workspaceId,
+          nodeId,
+          projectId,
+          ...(exportJobId !== undefined ? { exportJobId } : {}),
+          ...(status !== undefined ? { status } : {}),
+        };
+      }
+      return sanitized;
+    }),
+  };
+}
+
 export async function saveQueueState(state: ExportQueueState): Promise<void> {
   try {
+    const clean = JSON.parse(JSON.stringify(stripTransientQueueFields(state)));
     await tx("state", "readwrite", (t) => {
-      t.objectStore("state").put(JSON.parse(JSON.stringify(state)), STATE_KEY);
+      t.objectStore("state").put(clean, STATE_KEY);
     });
   } catch {
     /* queue persistence is best effort */

@@ -43,7 +43,7 @@ export function resolvePlazaPluginUrl(path) {
 
 export function resolveIconSrc(url) {
   if (!url) return '';
-  if (url.startsWith('data:') || url.startsWith('http://') || url.startsWith('https://')) return url;
+  if (url.startsWith('data:')) return url;
   if (typeof globalThis !== 'undefined' && typeof globalThis.iconSrc === 'function') {
     try {
       const res = globalThis.iconSrc(url);
@@ -377,8 +377,9 @@ export function getExpertStageLabel(stage, tr, isEn) {
 export function resolveExpertAvatar(item, size = 96) {
   if (!item) return '';
   if (item.avatar && typeof item.avatar === 'string') {
-    if (item.avatar.startsWith('data:') || item.avatar.startsWith('http://') || item.avatar.startsWith('https://')) {
-      return item.avatar;
+    if (item.avatar.startsWith('data:')) return item.avatar;
+    if (item.avatar.startsWith('http://') || item.avatar.startsWith('https://')) {
+      return resolveIconSrc(item.avatar);
     }
   }
   return generatePixelAvatarDataUrl(item.id || item.name || '', { size });

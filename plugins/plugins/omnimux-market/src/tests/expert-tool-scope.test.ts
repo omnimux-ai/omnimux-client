@@ -446,7 +446,7 @@ test('closes all 59 previously unmanaged bots/influencer/browser/clip tools whil
   assert.deepEqual(escaping, [], `Managed plugin tools escaping resolveManagedToolDomain: ${escaping.join(', ')}`)
 })
 
-test('market expert dynamic preset configures compactionRetries: 0 on compaction-basic', () => {
+test('market experts keep original recent messages and built-in delegation with the installed DSH configuration contract', () => {
   const cases = [
     buildMarketExpertPresetDefinition({
       id: 'default-expert',
@@ -473,8 +473,20 @@ test('market expert dynamic preset configures compactionRetries: 0 on compaction
       .find((row) => row.id === 'compaction-basic')
     assert.ok(basic, `${preset.id} must include compaction-basic`)
     assert.equal(basic.name, '@deepseek-ai/dsh-compaction-basic')
-    assert.equal(basic.config?.compactionRetries, 0, `${preset.id} must set compactionRetries: 0`)
+    assert.equal(Object.hasOwn(basic.config ?? {}, 'compactionRetries'), false, `${preset.id} must omit the retired config key`)
+    assert.equal(basic.config?.retainTail, true, `${preset.id} must retain recent original messages`)
     assert.equal(basic.config?.headroomTokens, 24576, `${preset.id} must set headroomTokens: 24576`)
     assert.equal(basic.config?.maxTokens, 24576, `${preset.id} must set maxTokens: 24576`)
+
+    const delegation = preset.plugins.find((row) => row.id === 'delegation')
+    assert.ok(delegation && Array.isArray(delegation.config))
+    assert.equal(Object.hasOwn(delegation.isolate ?? {}, 'workflowEngine'), false)
+    assert.ok(delegation.config.some(({ name }) => name === '@deepseek-ai/dsh-tool-subagent-control'))
+    const tools = delegation.config.filter(({ name }) => name === '@deepseek-ai/dsh-tool-subagent')
+    assert.deepEqual(tools.map(({ config }) => config), [
+      { provider: 'spawn', toolName: 'subagent' },
+      { provider: 'fork', toolName: 'subagent_fork' },
+    ])
+    assert.ok(!delegation.config.some(({ name }) => /dsh-(?:workflow-ptc|tool-workflow|tool-ralph)$/.test(name)))
   }
 })

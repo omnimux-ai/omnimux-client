@@ -8,19 +8,24 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
   AudioLines,
   Clapperboard,
+  Clock,
   Crop,
   Ellipsis,
   Eraser,
   Eye,
   FileSpreadsheet,
+  Film,
   Focus,
   Mic,
   Music,
+  RefreshCw,
   Scan,
   Scissors,
   SlidersHorizontal,
+  Sparkles,
 } from 'lucide-react';
 import type { FloatingPillAction, FloatingPillMenuItem } from '../components/FloatingTopPill';
 import {
@@ -38,17 +43,22 @@ import {
 import type { VideoFrameCaptureMode } from '../utils/planVideoFrameCaptureDownstream.ts';
 
 export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
+  ArrowLeftRight,
   AudioLines,
   FileSpreadsheet,
+  Film,
   Clapperboard,
+  Clock,
   Mic,
   Music,
+  RefreshCw,
   Scan,
   Scissors,
   Crop,
   Eraser,
   Focus,
   SlidersHorizontal,
+  Sparkles,
 };
 
 export function renderVideoToolIcon(iconKey: string): React.ReactNode {
@@ -68,6 +78,12 @@ export interface UseVideoNodeToolsInput {
   onVideoCrop?: () => void;
   onRemoveSubtitle?: (mode: 'auto' | 'box') => void;
   onSeparateAv?: (mode: 'av' | 'vocals' | 'music') => void;
+  onReversePrompt?: () => void;
+  onFrameBreakdown?: () => void;
+  onClipReshoot?: () => void;
+  onSmartExtend?: () => void;
+  onElementReplace?: () => void;
+  onCreativeIntro?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -109,6 +125,12 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onVideoCrop,
     onRemoveSubtitle,
     onSeparateAv,
+    onReversePrompt,
+    onFrameBreakdown,
+    onClipReshoot,
+    onSmartExtend,
+    onElementReplace,
+    onCreativeIntro,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -145,6 +167,24 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'separate-av':
           onSeparateAv?.('av');
           break;
+        case 'reverse-prompt':
+          onReversePrompt?.();
+          break;
+        case 'frame-breakdown':
+          onFrameBreakdown?.();
+          break;
+        case 'clip-reshoot':
+          onClipReshoot?.();
+          break;
+        case 'smart-extend':
+          onSmartExtend?.();
+          break;
+        case 'element-replace':
+          onElementReplace?.();
+          break;
+        case 'creative-intro':
+          onCreativeIntro?.();
+          break;
         default:
           break;
       }
@@ -159,6 +199,12 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onVideoCrop,
       onRemoveSubtitle,
       onSeparateAv,
+      onReversePrompt,
+      onFrameBreakdown,
+      onClipReshoot,
+      onSmartExtend,
+      onElementReplace,
+      onCreativeIntro,
     ],
   );
 

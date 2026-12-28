@@ -93,6 +93,7 @@ function LocalAgentsPanelContent({
 
   const envFieldId = useId()
   const mountedRef = useRef(true)
+  const inFlightRef = useRef(false)
   const openProfileBtnRef = useRef(null)
   const openCustomBtnRef = useRef(null)
 
@@ -148,7 +149,8 @@ function LocalAgentsPanelContent({
   ]
 
   async function runAction(key, fn) {
-    if (busyKey) return
+    if (inFlightRef.current || busyKey) return
+    inFlightRef.current = true
     setBusyKey(key)
     setErrorCode(undefined)
     setErrorDetail(undefined)
@@ -168,6 +170,7 @@ function LocalAgentsPanelContent({
       }
       return undefined
     } finally {
+      inFlightRef.current = false
       if (mountedRef.current) setBusyKey(undefined)
     }
   }

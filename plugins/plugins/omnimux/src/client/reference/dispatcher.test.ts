@@ -99,4 +99,31 @@ describe('deliverReference dispatcher', () => {
     assert.equal(receipt.ok, false);
     assert.equal(receipt.reason, 'quota-exceeded');
   });
+
+  it('maps influencer source to omnimux-influencer sourcePlugin', async () => {
+    let attachedPayload: any = null;
+    const fakeWin: any = {
+      __omnimuxWorkbench: { getConversationCollapsed: () => false },
+      __omnimuxAttachments: {
+        addAttachment: (_sessionId: string, payload: any) => {
+          attachedPayload = payload;
+          return { ok: true };
+        },
+        getActiveSessionId: () => 'sess-inf',
+      },
+      dispatchEvent: () => true,
+    };
+
+    const ref: UnifiedReference = {
+      id: 'inf_1',
+      source: 'influencer',
+      title: 'Role Card',
+      kind: 'image',
+      file: { relativePath: '/tmp/outputs/hero.png', absolutePath: '/tmp/outputs/hero.png', extension: 'PNG' },
+    };
+
+    const receipt = await deliverReference(ref, { showToast: false }, fakeWin);
+    assert.equal(receipt.ok, true);
+    assert.equal(attachedPayload?.sourcePlugin, 'omnimux-influencer');
+  });
 });

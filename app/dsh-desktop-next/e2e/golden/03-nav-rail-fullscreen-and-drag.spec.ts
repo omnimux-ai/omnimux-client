@@ -131,7 +131,7 @@ async function verifyComputerUseSettings(session: GoldenElectronSession): Promis
 
   const panel = page.locator('[data-plugin-panel]')
   await panel.waitFor({ state: 'visible', timeout: 15_000 })
-  const installed = panel.getByRole('tab', { name: /^(?:已安装|Installed)$/iu })
+  const installed = panel.getByRole('tab', { name: /^(?:我的|My plugins)$/iu })
   if (await installed.isVisible()) await installed.click()
 
   const desktopItem = panel.locator('[data-next-plugin-controls]').getByRole('button', { name: /^(?:电脑操作|Computer Use) — /u })
@@ -140,20 +140,24 @@ async function verifyComputerUseSettings(session: GoldenElectronSession): Promis
   await next.locator('[data-plugin-row="computer-use-command"]').waitFor({ state: 'visible', timeout: 15_000 })
   expect(await next.locator('[data-plugin-row]').count()).toBe(1)
   await next.locator('.dshNextPermissionList').waitFor({ state: 'visible', timeout: 15_000 })
-  await next.getByRole('button', { name: /^(?:返回插件|Back to plugins)$/iu }).click({ timeout: 10_000 })
+  await panel.locator('[data-plugin-page-header="detail"]')
+    .getByRole('button', { name: /^(?:返回插件|Back to plugins)$/iu }).click({ timeout: 10_000 })
+  await desktopItem.waitFor({ state: 'visible', timeout: 15_000 })
 
-  const builtIn = panel.locator('[data-plugin-group="basic"] [data-plugin-item="ui-cua"]')
+  const builtIn = panel.locator('[data-mine-group="builtin"] [data-plugin-item="ui-cua"]')
   if (process.platform !== 'darwin' && process.platform !== 'win32') {
-    await desktopItem.waitFor({ state: 'visible', timeout: 15_000 })
     expect(await builtIn.count()).toBe(0)
     return
   }
 
-  await builtIn.getByRole('button', { name: /^(?:查看 自动电脑操作|View Computer Use)$/iu }).click({ timeout: 15_000 })
+  await builtIn.getByRole('button', { name: /^(?:自动电脑操作|Computer Use)$/iu }).click({ timeout: 15_000 })
   const official = panel.locator('[data-plugin-item-detail="ui-cua"]')
   const toggle = official.getByRole('switch', { name: /^(?:启用自动电脑操作|Enable Computer Use)$/iu })
   await toggle.waitFor({ state: 'visible', timeout: 15_000 })
   expect(await toggle.getAttribute('aria-checked')).toBe('false')
+  expect(await official.getByRole('switch', {
+    name: /^(?:允许请求使用系统鼠标和键盘|Allow requests to use the system mouse and keyboard)$/iu,
+  }).count()).toBe(0)
   expect(await official.locator('[data-plugin-row="computer-use-command"]').count()).toBe(0)
 
   // The shell clips its grid, so document scrollWidth alone cannot detect a clipped switch.

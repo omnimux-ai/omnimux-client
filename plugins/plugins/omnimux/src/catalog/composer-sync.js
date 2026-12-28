@@ -262,8 +262,8 @@ export function createComposerListSync(deps) {
             return { written: false, reason: 'unchanged', modelIds: cachedTarget.map((row) => String(row.id)) };
           }
         }
-      } catch {
-        // Fall through to withPiAiDescriptorRetry so describe errors preserve their reported reason.
+      } catch (err) {
+        console.debug?.('omnimux: cached settings describe skipped, retrying via descriptor helper', err instanceof Error ? err.message : String(err));
       }
     }
 

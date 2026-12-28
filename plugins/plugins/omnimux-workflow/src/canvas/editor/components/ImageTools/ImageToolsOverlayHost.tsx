@@ -8,6 +8,10 @@ import { ImageCropOverlay } from './ImageCropOverlay';
 import { ImageLightboxModal } from './ImageLightboxModal';
 import { MultiAnglePanel } from './MultiAnglePanel';
 import { RelightPanel } from './RelightPanel';
+import { EmotionAdjustOverlay } from './EmotionAdjustOverlay';
+import { ImageMaskEditorOverlay, type MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
+import { ElementEditOverlay, type ElementEditSubmitPayload } from './ElementEditOverlay';
+import { OutpaintOverlay, type OutpaintSubmitPayload } from './OutpaintOverlay';
 
 export interface ImageToolsOverlayHostProps {
   mode: ImageToolMode;
@@ -19,6 +23,13 @@ export interface ImageToolsOverlayHostProps {
   onSaveAnnotate?: (items: AnnotationItem[]) => void;
   onSubmitMultiAngle?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
   onSubmitRelight?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
+  onSubmitEmotion?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
+  onSubmitMask?: (payload: MaskEditorSubmitPayload) => void;
+  onMaskError?: (message: string) => void;
+  onSubmitElementEdit?: (payload: ElementEditSubmitPayload) => void;
+  onElementEditError?: (message: string) => void;
+  onSubmitOutpaint?: (payload: OutpaintSubmitPayload) => void;
+  onOutpaintError?: (message: string) => void;
   onClose: () => void;
 }
 
@@ -32,6 +43,13 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   onSaveAnnotate,
   onSubmitMultiAngle,
   onSubmitRelight,
+  onSubmitEmotion,
+  onSubmitMask,
+  onMaskError,
+  onSubmitElementEdit,
+  onElementEditError,
+  onSubmitOutpaint,
+  onOutpaintError,
   onClose,
 }) => {
   if (mode === 'customize') {
@@ -92,6 +110,50 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         open
         imageUrl={previewUrl}
         onSubmit={onSubmitRelight}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'emotion' && onSubmitEmotion) {
+    return (
+      <EmotionAdjustOverlay
+        open
+        imageUrl={previewUrl}
+        onSubmit={onSubmitEmotion}
+        onClose={onClose}
+      />
+    );
+  }
+  if ((mode === 'erase' || mode === 'inpaint') && onSubmitMask && onMaskError) {
+    return (
+      <ImageMaskEditorOverlay
+        open
+        variant={mode}
+        imageUrl={previewUrl}
+        onSubmit={onSubmitMask}
+        onError={onMaskError}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'element_edit' && onSubmitElementEdit && onElementEditError) {
+    return (
+      <ElementEditOverlay
+        open
+        imageUrl={previewUrl}
+        onSubmit={onSubmitElementEdit}
+        onError={onElementEditError}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'outpaint' && onSubmitOutpaint && onOutpaintError) {
+    return (
+      <OutpaintOverlay
+        open
+        imageUrl={previewUrl}
+        onSubmit={onSubmitOutpaint}
+        onError={onOutpaintError}
         onClose={onClose}
       />
     );

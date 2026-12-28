@@ -841,3 +841,71 @@ test('Wave 3 store helpers send mode, format default permission name, fold >3 te
   assert.equal(formatWaitingDuration(undefined, mockT, now), '')
   assert.equal(formatWaitingDuration(0, mockT, now), '')
 })
+
+test('roomComposers persist draft and unconfirmed failure requestId across reload, prune removed rooms, and handle throwing storage', async t => {
+  const saved = new Map()
+  const storage = {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => { saved.set(key, String(value)) },
+    removeItem: key => { saved.delete(key) },
+  }
+  const roomsSnap = [
+    { id: 'room-keep', name: 'Keep', members: ['bot-parent'], seq: 1 },
+    { id: 'room-gone', name: 'Gone', members: ['bot-parent'], seq: 1 },
+  ]
+  let currentRooms = roomsSnap
+  let failPost = true
+  const mount = () => createBotClient({
+    events,
+    readStorage: () => storage,
+    async fetcher(path, options) {
+      if (String(path).endsWith('/post') && options?.method === 'POST' && failPost) {
+        return Response.json({ ok: false, code: 'network' }, { status: 503 })
+      }
+      return Response.json({ ok: true, snapshot: { ...snapshot, rooms: currentRooms } })
+    },
+  })
+
+  const c1 = mount()
+  await c1.refresh()
+  c1.setRoomDraft('room-keep', 'Retry this note')
+  await c1.sendRoomDraft('room-keep')
+  c1.setRoomDraft('room-keep', 'Draft after failure')
+  c1.setRoomDraft('room-gone', 'Will be pruned')
+  const failedBefore = c1.getRoomComposer('room-keep').failures
+  assert.equal(failedBefore.length, 1)
+  c1.dispose()
+
+  // Simulate reload where room-gone still exists first
+  const c2 = mount()
+  t.after(() => c2.dispose())
+  const hydrated = c2.getRoomComposer('room-keep')
+  assert.equal(hydrated.draft, 'Draft after failure')
+  assert.equal(hydrated.sending, false)
+  assert.deepEqual(hydrated.failures.map(f => f.requestId), [failedBefore[0].requestId])
+  assert.equal(c2.getRoomComposer('room-gone').draft, 'Will be pruned')
+
+  // Removing room-gone during refresh() prunes it from memory and sessionStorage
+  currentRooms = [roomsSnap[0]]
+  await c2.refresh()
+  assert.equal(c2.getRoomComposer('room-gone').draft, '')
+  assert.equal(JSON.parse(storage.getItem('omnimux:bots:roomComposers'))['room-gone'], undefined)
+
+  // Throwing storage fails safely without crashing draft editing
+  const secErr = () => Object.assign(new Error('blocked'), { name: 'SecurityError' })
+  const quotaErr = () => Object.assign(new Error('quota'), { name: 'QuotaExceededError' })
+  const broken = createBotClient({
+    events,
+    readStorage: () => ({
+      getItem: () => { throw secErr() },
+      setItem: () => { throw quotaErr() },
+      removeItem: () => { throw secErr() },
+    }),
+    async fetcher() {
+      return Response.json({ ok: true, snapshot: { ...snapshot, rooms: currentRooms } })
+    },
+  })
+  t.after(() => broken.dispose())
+  broken.setRoomDraft('room-keep', 'safe in memory')
+  assert.equal(broken.getRoomComposer('room-keep').draft, 'safe in memory')
+})

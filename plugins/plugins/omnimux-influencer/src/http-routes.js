@@ -1,4 +1,5 @@
-import { createReadStream, existsSync, statSync } from 'node:fs'
+import { constants } from 'node:fs'
+import { open as openFile } from 'node:fs/promises'
 import {
   HttpBodyError,
   readJsonBody as hostKitReadJsonBody,
@@ -6,17 +7,22 @@ import {
   requestRejection,
 } from '../lib/host-kit.js'
 import { httpStatusForError, InfluencerError } from './errors.js'
-import { sniffFileHeader } from './media-security.js'
-import { resolveCacheFilePath } from './paths.js'
+import { sniffMediaFormat } from './media-security.js'
+import { resolveContainedFilePath } from './paths.js'
 
 const MAX_JSON_BODY = 1024 * 1024
 
 function decodePathSegment(raw) {
+  let decoded
   try {
-    return decodeURIComponent(raw)
+    decoded = decodeURIComponent(raw)
   } catch {
     throw new InfluencerError('invalid-input', 'Malformed URL encoding', 400)
   }
+  if (decoded.includes('\0')) {
+    throw new InfluencerError('invalid-input', 'Invalid path segment', 400)
+  }
+  return decoded
 }
 
 const SECRET_PATTERNS = [
@@ -55,6 +61,63 @@ async function readJsonBody(req) {
       throw new InfluencerError('invalid-json', err.message, 400)
     }
     throw err
+  }
+}
+
+async function serveContainedMediaFile(res, baseDir, rawName, logger = null) {
+  const absPath = resolveContainedFilePath(baseDir, rawName)
+  const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)
+  let fh
+  try {
+    fh = await openFile(absPath, openFlags)
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ELOOP' || err?.code === 'ENOTDIR') {
+      return sendJson(res, 404, { error: 'File not found', code: 'not-found' })
+    }
+    throw err
+  }
+  let handedOff = false
+  try {
+    const stat = await fh.stat()
+    if (!stat.isFile()) {
+      return sendJson(res, 404, { error: 'File not found', code: 'not-found' })
+    }
+    const head = Buffer.alloc(64)
+    const { bytesRead } = await fh.read(head, 0, head.length, 0)
+    const sniffed = sniffMediaFormat(head.subarray(0, bytesRead))
+    const headers = {
+      ...MEDIA_SECURITY_HEADERS,
+      'content-type': sniffed ? sniffed.mime : 'application/octet-stream',
+      'content-length': String(stat.size),
+      'cache-control': 'no-store',
+    }
+    if (!sniffed) {
+      headers['content-disposition'] = 'attachment'
+    }
+    res.writeHead(200, headers)
+    const stream = fh.createReadStream({ start: 0, autoClose: true })
+    handedOff = true
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: 'Failed to read file', code: 'io-error' })
+      } else {
+        res.destroy()
+      }
+    })
+    res.on('close', () => {
+      stream.destroy()
+    })
+    stream.pipe(res)
+  } finally {
+    if (!handedOff) {
+      await fh.close().catch((closeErr) => {
+        if (logger?.warn) {
+          logger.warn('omnimux-influencer: failed to close media file handle', { error: closeErr?.message })
+        } else {
+          console.warn('omnimux-influencer: failed to close media file handle', closeErr?.message)
+        }
+      })
+    }
   }
 }
 
@@ -106,37 +169,14 @@ export function createInfluencerHttpHandler(service, opts = {}) {
         return sendJson(res, 200, await service.prepareChatHandoff(body))
       }
 
+      if (method === 'GET' && pathname.startsWith('/omnimux/influencer/outputs/')) {
+        const rawName = decodePathSegment(pathname.slice('/omnimux/influencer/outputs/'.length))
+        return await serveContainedMediaFile(res, service.outputsDir, rawName, opts.logger)
+      }
+
       if (method === 'GET' && pathname.startsWith('/omnimux/influencer/cache/')) {
         const rawName = decodePathSegment(pathname.slice('/omnimux/influencer/cache/'.length))
-        const absPath = resolveCacheFilePath(service.cacheDir, rawName)
-        if (!existsSync(absPath) || !statSync(absPath).isFile()) {
-          return sendJson(res, 404, { error: 'Cached file not found', code: 'not-found' })
-        }
-        const stat = statSync(absPath)
-        const sniffed = await sniffFileHeader(absPath)
-        const headers = {
-          ...MEDIA_SECURITY_HEADERS,
-          'content-type': sniffed ? sniffed.mime : 'application/octet-stream',
-          'content-length': String(stat.size),
-          'cache-control': 'no-store',
-        }
-        if (!sniffed) {
-          headers['content-disposition'] = 'attachment'
-        }
-        res.writeHead(200, headers)
-        const stream = createReadStream(absPath)
-        stream.on('error', () => {
-          if (!res.headersSent) {
-            sendJson(res, 500, { error: 'Failed to read cached file', code: 'io-error' })
-          } else {
-            res.destroy()
-          }
-        })
-        res.on('close', () => {
-          stream.destroy()
-        })
-        stream.pipe(res)
-        return
+        return await serveContainedMediaFile(res, service.cacheDir, rawName, opts.logger)
       }
 
       return sendJson(res, 404, { error: 'Not found', code: 'not-found' })

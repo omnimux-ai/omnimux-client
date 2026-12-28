@@ -1,11 +1,13 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import { Button, cn } from "@openreel/ui";
 import { Card } from "@openreel/ui";
 
 import { Progress } from "@openreel/ui";
 import { PropertySlider } from "./shell/PropertySlider";
 import { Scissors, Search, Loader2 } from "@/icons/lucide-compat";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
 import { useProjectStore } from "../../../stores/project-store";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import {
   getSilenceCutBridge,
   DEFAULT_SILENCE_SETTINGS,
@@ -73,6 +75,13 @@ export const AutoCutSilenceSection: React.FC<AutoCutSilenceSectionProps> = ({
     useState<SilenceAnalysisResult | null>(null);
   const [progress, setProgress] = useState(0);
   const [progressMessage, setProgressMessage] = useState("");
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const clip = getClip(clipId);
   const mediaItem = clip ? getMediaItem(clip.mediaId) : undefined;
@@ -86,6 +95,7 @@ export const AutoCutSilenceSection: React.FC<AutoCutSilenceSectionProps> = ({
   const handleAnalyze = useCallback(async () => {
     if (!clipId) return;
 
+    const guard = createProjectTaskGuard();
     setIsAnalyzing(true);
     setProgress(0);
     setProgressMessage("Initializing...");
@@ -97,18 +107,34 @@ export const AutoCutSilenceSection: React.FC<AutoCutSilenceSectionProps> = ({
     });
 
     try {
-      const bridge = getSilenceCutBridge();
-      const result = await bridge.analyzeClip(clipId, settings, (prog, msg) => {
-        setProgress(prog);
-        setProgressMessage(msg);
-        onActivity?.({
-          stage: 2,
-          status: "running",
-          progress: prog,
-          message: msg,
-        });
-      });
+      const result = await backgroundTasks.track(
+        {
+          id: `silence-analyze:${guard.projectId}:${clipId}`,
+          kind: "analysis",
+          source: "silence-cut",
+          title: clipNow()("Remove silences"),
+        },
+        async (ctx) => {
+          const bridge = getSilenceCutBridge();
+          const analyzed = await bridge.analyzeClip(clipId, settings, (prog, msg) => {
+            if (!mountedRef.current || !guard.isSameProject() || ctx.signal.aborted) return;
+            setProgress(prog);
+            setProgressMessage(msg);
+            ctx.progress(prog / 100, msg);
+            onActivity?.({
+              stage: 2,
+              status: "running",
+              progress: prog,
+              message: msg,
+            });
+          });
+          guard.assertSameProject();
+          if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+          return analyzed;
+        },
+      );
 
+      if (!mountedRef.current || !guard.isSameProject()) return;
       setAnalysisResult(result);
       onActivity?.({
         stage: 3,
@@ -126,25 +152,30 @@ export const AutoCutSilenceSection: React.FC<AutoCutSilenceSectionProps> = ({
         );
       }
     } catch (error) {
-      onActivity?.({
-        stage: 2,
-        status: "error",
-        progress: 0,
-        message: "Analysis failed",
-      });
-      console.error("Silence analysis failed:", error);
-      toast.error(
-        clipNow()("Analysis Failed"),
-        error instanceof Error ? error.message : clipNow()("Unknown error"),
-      );
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (mountedRef.current && guard.isSameProject()) {
+        onActivity?.({
+          stage: 2,
+          status: "error",
+          progress: 0,
+          message: "Analysis failed",
+        });
+        console.error("Silence analysis failed:", error);
+        toast.error(
+          clipNow()("Analysis Failed"),
+          error instanceof Error ? error.message : clipNow()("Unknown error"),
+        );
+      }
     } finally {
-      setIsAnalyzing(false);
+      guard.dispose();
+      if (mountedRef.current) setIsAnalyzing(false);
     }
   }, [clipId, settings, onActivity]);
 
   const handleCutSilence = useCallback(async () => {
     if (!analysisResult || analysisResult.silentRegions.length === 0) return;
 
+    const guard = createProjectTaskGuard();
     setIsCutting(true);
     setProgress(0);
     setProgressMessage("Preparing...");
@@ -156,22 +187,39 @@ export const AutoCutSilenceSection: React.FC<AutoCutSilenceSectionProps> = ({
     });
 
     try {
-      const bridge = getSilenceCutBridge();
-      const result = await bridge.cutSilence(
-        clipId,
-        analysisResult.silentRegions,
-        (prog, msg) => {
-          setProgress(prog);
-          setProgressMessage(msg);
-          onActivity?.({
-            stage: 4,
-            status: "running",
-            progress: prog,
-            message: msg,
-          });
+      const result = await backgroundTasks.track(
+        {
+          id: `silence-cut:${guard.projectId}:${clipId}`,
+          kind: "analysis",
+          source: "silence-cut",
+          title: clipNow()("Remove silences"),
+        },
+        async (ctx) => {
+          guard.assertSameProject();
+          if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+          const bridge = getSilenceCutBridge();
+          const cutResult = await bridge.cutSilence(
+            clipId,
+            analysisResult.silentRegions,
+            (prog, msg) => {
+              if (!mountedRef.current || !guard.isSameProject() || ctx.signal.aborted) return;
+              setProgress(prog);
+              setProgressMessage(msg);
+              ctx.progress(prog / 100, msg);
+              onActivity?.({
+                stage: 4,
+                status: "running",
+                progress: prog,
+                message: msg,
+              });
+            },
+          );
+          guard.assertSameProject();
+          return cutResult;
         },
       );
 
+      if (!mountedRef.current || !guard.isSameProject()) return;
       if (result.success) {
         onActivity?.({
           stage: 4,
@@ -194,19 +242,23 @@ export const AutoCutSilenceSection: React.FC<AutoCutSilenceSectionProps> = ({
         toast.error(clipNow()("Cut Failed"), result.error ?? clipNow()("Unknown error"));
       }
     } catch (error) {
-      onActivity?.({
-        stage: 4,
-        status: "error",
-        progress: 0,
-        message: "Cut failed",
-      });
-      console.error("Cut silence failed:", error);
-      toast.error(
-        clipNow()("Cut Failed"),
-        error instanceof Error ? error.message : clipNow()("Unknown error"),
-      );
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (mountedRef.current && guard.isSameProject()) {
+        onActivity?.({
+          stage: 4,
+          status: "error",
+          progress: 0,
+          message: "Cut failed",
+        });
+        console.error("Cut silence failed:", error);
+        toast.error(
+          clipNow()("Cut Failed"),
+          error instanceof Error ? error.message : clipNow()("Unknown error"),
+        );
+      }
     } finally {
-      setIsCutting(false);
+      guard.dispose();
+      if (mountedRef.current) setIsCutting(false);
     }
   }, [clipId, analysisResult, onActivity]);
 

@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { isAbsolute } from 'node:path'
 import { serviceOf } from './delivery.js'
-import { isFolder } from './folders.js'
-import { BotError } from './state.js'
+import { checkDirectoryOverlap, isFolder } from './folders.js'
+import { BotError, hash, indexSessions } from './state.js'
 
 const NATIVE_DELIVERY_TIMEOUT_MS = 15_000
 
@@ -52,13 +53,28 @@ export async function hasPendingNativeInput(ctx, sessionId, signal, { allowSeede
   }
 }
 
+function workspaceDirectory(registry, workspace) {
+  return workspace === undefined ? undefined : registry.environments.mainDirectory(workspace.defaultEnvironmentId)
+}
+
+export function workspaceDirectoryOf(ctx, workspaceId) {
+  if (workspaceId === undefined) return undefined
+  const registry = serviceOf(ctx, 'workspaceRegistry')
+  return workspaceDirectory(registry, registry?.get(workspaceId))
+}
+
+function sameWorkspaceDirectory(registry, workspaceId, { workspace, directory }) {
+  return registry.get(workspaceId) === workspace && workspaceDirectory(registry, workspace) === directory
+}
+
 export async function resolveWorkspace(ctx, workspaceId) {
   const registry = serviceOf(ctx, 'workspaceRegistry')
-  const workspace = registry?.get(workspaceId)
-  if (!workspace || await workspace.status() !== 'ok' || registry.get(workspaceId) !== workspace) {
+  const workspace = workspaceId === undefined ? undefined : registry?.get(workspaceId)
+  const directory = workspaceDirectory(registry, workspace)
+  if (directory === undefined || !await isFolder(directory) || !sameWorkspaceDirectory(registry, workspaceId, { workspace, directory })) {
     throw new BotError('workspace-not-found', 'The selected workspace directory is unavailable.')
   }
-  return workspace
+  return { workspace, directory }
 }
 
 /** A false barrier means no persistence listener acknowledged the write. */
@@ -118,17 +134,56 @@ export async function waitForSignal(signal, run, disposeLate) {
   }
 }
 
-export async function provisionSession(ctx, { sessionId, workspaceId, cwd: explicitCwd, title, agentPreset, allowSeeded = false }, signal) {
+export class WorkspaceProvisionInvalidated extends BotError {
+  constructor(options) {
+    super('workspace-not-found', 'The selected workspace directory changed. Select it again.', options)
+  }
+}
+
+async function abandonNewWorkspaceSession(ctx, registry, session, getOwners) {
+  const agents = serviceOf(ctx, 'agents')
+  const sessions = serviceOf(ctx, 'sessions')
+  const isUnclaimed = () => {
+    if (getOwners && indexSessions(getOwners()).has(session.id)) return false
+    const agent = agents?.get(session.id)
+    if (sessions?.get(session.id) !== session || agent?.session !== session || agent.status !== 'idle') return false
+    const boundary = agents.turnBoundaryOf?.(session)
+    return boundary?.lastTurn === 0 && boundary.openTurnStartSeq === null &&
+      !agent.inbox.nextTurn.length && !agent.inbox.nextStep.length &&
+      !registry.pinnedSessionIds?.includes(session.id) &&
+      !registry.list().some(workspace => workspace.sessionIds?.includes(session.id))
+  }
+
+  if (!isUnclaimed()) return
+  await cancelNativeSession(ctx, session.id)
+  if (isUnclaimed()) await registry.archiveSession?.(session.id)
+}
+
+/** Revalidate the actual native directory whenever a pending session acquires an owner. */
+export async function verifySessionDirectory({ bots, privateArchives }, dir, privateBotId) {
+  if (typeof dir !== 'string' || !isAbsolute(dir) || dir.includes('\0')) {
+    throw new BotError('unavailable', 'The native Bot working directory could not be verified.')
+  }
+  await checkDirectoryOverlap({ dir, bots, privateArchives, excludeBotId: privateBotId })
+}
+
+export async function provisionSession(ctx, {
+  sessionId, getState, privateBotId, workspaceId, expectedWorkspaceDirectory, reservation,
+  cwd: explicitCwd, title, agentPreset, allowSeeded = false, onNewSession,
+}, signal) {
   if (!nonEmptySessionId(sessionId)) {
     throw new BotError('unavailable', 'The native Bot session identity could not be verified.')
   }
   // Only reads and attachment are interruptible here. Keep native creation
   // serialized so a retry cannot provision the same reservation twice.
   let targetPath = explicitCwd
-  let workspace
+  let workspaceSelection
   if (workspaceId !== undefined) {
-    workspace = await waitForSignal(signal, () => resolveWorkspace(ctx, workspaceId))
-    targetPath ??= workspace.path
+    workspaceSelection = await waitForSignal(signal, () => resolveWorkspace(ctx, workspaceId))
+    if (expectedWorkspaceDirectory !== undefined && workspaceSelection.directory !== expectedWorkspaceDirectory) {
+      throw new WorkspaceProvisionInvalidated()
+    }
+    targetPath ??= workspaceSelection.directory
   } else if (targetPath !== undefined) {
     if (!(await waitForSignal(signal, () => isFolder(targetPath)))) {
       throw new BotError('workspace-not-found', `The selected working directory (${targetPath}) is unavailable.`)
@@ -136,9 +191,13 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
   } else {
     throw new BotError('workspace-not-found', 'A workspace or working directory is required.')
   }
+  if (reservation?.directoryFingerprint !== undefined && reservation.directoryFingerprint !== hash(targetPath)) {
+    throw new WorkspaceProvisionInvalidated()
+  }
   const controller = serviceOf(ctx, 'sessionController')
   const registry = serviceOf(ctx, 'workspaceRegistry')
   const sessionsSvc = serviceOf(ctx, 'sessions')
+  const workspaceChanged = () => workspaceSelection && !sameWorkspaceDirectory(registry, workspaceId, workspaceSelection)
   let alreadyTitled = false
   // The reservation predates the native write. A cold exact-ID read lets a retry
   // recover a partial create without asking create() to reuse a blank Session.
@@ -146,6 +205,20 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
     () => observe(ctx, sessionId, signal),
     result => result?.[Symbol.dispose]?.(),
   )
+  // Check the effective native directory, including an implicit project or team
+  // directory. Those may have changed since the Bot was registered.
+  try {
+    await verifySessionDirectory(getState(), targetPath, privateBotId)
+  } catch (cause) {
+    existing?.[Symbol.dispose]()
+    throw cause
+  }
+  // Recheck the selected main directory after the cold read. A Workspace
+  // entity keeps its identity when its environment resources change.
+  if (workspaceChanged()) {
+    existing?.[Symbol.dispose]()
+    throw new WorkspaceProvisionInvalidated()
+  }
   if (existing) {
     try {
       signal?.throwIfAborted()
@@ -167,11 +240,11 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
     }
   } else {
     signal?.throwIfAborted()
+    // Pre-upgrade reservations have no directory fingerprint. Only an existing
+    // native header can prove that their original directory still matches.
+    if (reservation && reservation.directoryFingerprint === undefined) throw new WorkspaceProvisionInvalidated()
     // A working directory gives the Agent its project context without enrolling
     // it as a candidate for native Workspace blank-session reuse.
-    if (workspaceId !== undefined && registry?.get(workspaceId) !== workspace) {
-      throw new BotError('workspace-not-found', 'The selected workspace directory is unavailable.')
-    }
     const created = await controller.create({
       sessionId,
       cwd: targetPath,
@@ -186,8 +259,34 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
   if (session.header.cwd !== targetPath) {
     throw new BotError('conflict', 'The Bot session directory could not be verified.')
   }
-  if (!alreadyTitled) await controller.rename({ sessionId, title })
-  await flushNativeSession(ctx, session)
+  // Handoff and group candidates have no reservation. They can acquire an
+  // owner while waiting for the state lock or during native cancellation.
+  let cleanup
+  const abandon = () => cleanup ??= abandonNewWorkspaceSession(ctx, registry, session, onNewSession && getState)
+  if (!existing) onNewSession?.(abandon)
+  async function rejectChangedWorkspace() {
+    // A resumed reservation can already have a different owner. Only clean
+    // up a freshly created, still unclaimed native Session.
+    try {
+      if (!existing) await abandon()
+    } catch (cause) {
+      throw new WorkspaceProvisionInvalidated({ cause })
+    }
+    throw new WorkspaceProvisionInvalidated()
+  }
+
+  // A valid binding is checked synchronously so callers can immediately commit.
+  const checkWorkspaceBinding = () => workspaceChanged() ? rejectChangedWorkspace() : undefined
+  try {
+    if (!workspaceChanged()) {
+      if (!alreadyTitled) await controller.rename({ sessionId, title })
+      if (!workspaceChanged()) await flushNativeSession(ctx, session)
+    }
+  } finally {
+    const rejection = checkWorkspaceBinding()
+    if (rejection) await rejection
+  }
+  return checkWorkspaceBinding
 }
 
 function hasMatchingAdmission(observed, cutoff, requestIds, text, sourceKinds) {

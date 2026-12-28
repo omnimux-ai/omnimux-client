@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { ClipDomainError } from '../errors.js'
-import { canvasWorkspaceMediaUrl, finite, isRecord, isReferenceId, items, MEDIA_TYPES, normalizeMediaHandle, OVERLAY_FIELDS, reconnectMediaUrl, sha256Digest, sourceIdentity, TRACK_TYPES } from '../timeline/nativeProjectFields.js'
+import { canvasWorkspaceMediaUrl, finite, isRecord, isReferenceId, items, MEDIA_TYPES, normalizeMediaHandle, OVERLAY_FIELDS, reconnectMediaUrl, sanitizeBackgroundImageUrl, sha256Digest, sourceIdentity, TRACK_TYPES } from '../timeline/nativeProjectFields.js'
 
 const DEFAULT_SETTINGS = { width: 1920, height: 1080, frameRate: 30, sampleRate: 48000, channels: 2 }
 const RUNTIME_FIELDS = new Set(['blob', 'fileHandle', 'waveformData', 'thumbnailUrl', 'filmstripThumbnails'])
@@ -136,8 +136,30 @@ function normalizeTimeline(timeline) {
           && Number.isFinite(clip.startTime) && Number.isFinite(clip.duration), 'clip')
         requireFields(clip.trackId === undefined || clip.trackId === track.id, 'clip track identity')
         requireFields(['inPoint', 'outPoint', 'volume', 'speed'].every((field) => clip[field] === undefined || Number.isFinite(clip[field])), 'clip timing or audio')
+        let metadata = clip.metadata
+        if (isRecord(clip.metadata) && clip.metadata.backgroundRemoval !== undefined) {
+          requireFields(isRecord(clip.metadata.backgroundRemoval), 'clip backgroundRemoval metadata')
+          const rawBg = clip.metadata.backgroundRemoval
+          const bgMediaId = rawBg.backgroundImageMediaId
+          if (bgMediaId !== undefined) {
+            requireFields(isReferenceId(bgMediaId), 'clip backgroundRemoval.backgroundImageMediaId')
+          }
+          let sanitizedUrl
+          if (rawBg.backgroundImageUrl !== undefined) {
+            sanitizedUrl = sanitizeBackgroundImageUrl(rawBg.backgroundImageUrl)
+            requireFields(sanitizedUrl !== undefined, 'clip backgroundRemoval.backgroundImageUrl')
+          }
+          metadata = {
+            ...clip.metadata,
+            backgroundRemoval: {
+              ...rawBg,
+              ...(sanitizedUrl !== undefined ? { backgroundImageUrl: sanitizedUrl } : {}),
+            },
+          }
+        }
         return {
           inPoint: 0, outPoint: clip.duration, volume: 1, transform: nativeTransform(), ...clip,
+          ...(metadata !== undefined ? { metadata } : {}),
           effects: items(clip.effects), audioEffects: items(clip.audioEffects), keyframes: items(clip.keyframes),
           trackId: track.id,
         }

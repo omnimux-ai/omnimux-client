@@ -126,6 +126,7 @@ export function catalogShelves(row) {
  *   env?: NodeJS.ProcessEnv,
  *   gateway?: string,
  *   cacheFile?: string,
+ *   shareCacheDir?: string,
  *   trustedRoot?: string,
  *   warn?: (message: string, details: object) => void,
  * }} [deps]
@@ -561,10 +562,13 @@ export function createCloudCatalog(deps = {}) {
    * that slice: a save finishing must never delete what another save staged.
    *
    * @param {string} id
-   * @param {{ type?: string, name?: string, variant?: string, revision?: string }} [options]
+   * @param {{ type?: string, name?: string, variant?: string, revision?: string, signal?: AbortSignal, onProgress?: (progress: { loaded: number, total: number }) => void }} [options]
    */
   async function saveToLocal(id, options = {}) {
     if (!library) throw new AssetsError('catalog-unavailable', 'local library is not available')
+    const signal = options.signal
+    const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null
+    if (signal?.aborted) throw abortErrorOf(signal)
     const row = getRow(id)
     if (!row) throw new AssetsError('catalog-not-found', 'cloud asset not found')
 
@@ -630,13 +634,15 @@ export function createCloudCatalog(deps = {}) {
         if (resolvedCover !== null) {
           try {
             const stagedCover = await stageRemote(resolvedCover.url, stagingScope,
-              row.revision ? 'image' : '', resolvedCover.url === mediaPrimary ? digest : undefined)
+              row.revision ? 'image' : '', resolvedCover.url === mediaPrimary ? digest : undefined,
+              { signal, onProgress })
             if (stagedCover && !seenPaths.has(stagedCover)) {
               const ext = row.revision ? extname(stagedCover) : extensionFor(resolvedCover.url, '')
               files.push({ real_path: stagedCover, original_name: `${targetName}-cover${ext}` })
               seenPaths.add(stagedCover)
             }
           } catch (error) {
+            if (isAbortError(error, signal)) throw abortErrorOf(signal, error)
             // 封面失败只记不抛：主媒体仍有机会落地，file-too-large 保持立即失败。
             if (error instanceof AssetsError && error.code === 'file-too-large') throw error
             remoteFailure = error
@@ -654,13 +660,15 @@ export function createCloudCatalog(deps = {}) {
             mediaStagingFailed = new AssetsError('cloud-media-unavailable', 'cloud asset media is not available')
           } else {
             try {
-              const stagedMedia = await stageRemote(resolvedMedia.url, stagingScope, row.revision ? row.media_type : '', digest)
+              const stagedMedia = await stageRemote(resolvedMedia.url, stagingScope, row.revision ? row.media_type : '', digest,
+                { signal, onProgress })
               if (stagedMedia && !seenPaths.has(stagedMedia)) {
                 const ext = row.revision ? extname(stagedMedia) : extensionFor(resolvedMedia.url, '')
                 files.push({ real_path: stagedMedia, original_name: `${targetName}${ext}` })
                 seenPaths.add(stagedMedia)
               }
             } catch (error) {
+              if (isAbortError(error, signal)) throw abortErrorOf(signal, error)
               // 主媒体失败只记不抛：封面可能已经落地，是否成行交给下面那道闸判断。
               if (error instanceof AssetsError && error.code === 'file-too-large') throw error
               remoteFailure = error
@@ -711,6 +719,202 @@ export function createCloudCatalog(deps = {}) {
     return join(deps.cacheFile ? dirname(deps.cacheFile) : catalogDir, '.staging')
   }
 
+  /** Root of the managed share cache; independent from the saved local library. */
+  function shareCacheRoot() {
+    if (deps.shareCacheDir) return resolve(deps.shareCacheDir)
+    if (deps.cacheFile) return join(dirname(deps.cacheFile), '.share-cache')
+    if (library?.paths?.dir) return join(library.paths.dir, '.share-cache')
+    return join(catalogDir, '.share-cache')
+  }
+
+  function assertNotSymlinkSegment(targetPath) {
+    let stat
+    try {
+      stat = lstatSync(targetPath)
+    } catch (error) {
+      if (error?.code === 'ENOENT') return null
+      throw error
+    }
+    if (stat.isSymbolicLink()) {
+      throw new AssetsError('path-denied', 'share cache path must not be a symlink')
+    }
+    return stat
+  }
+
+  function ensureShareCacheDir(root) {
+    const existing = assertNotSymlinkSegment(root)
+    if (existing && !existing.isDirectory()) {
+      throw new AssetsError('path-denied', 'share cache root is not a directory')
+    }
+    if (!existing) mkdirSync(root, { recursive: true, mode: 0o700 })
+  }
+
+  async function readShareCacheEntry(key) {
+    const safeKey = String(key ?? '').trim()
+    if (!/^[0-9a-f]{32}$/.test(safeKey)) {
+      throw new AssetsError('catalog-not-found', 'invalid share cache key')
+    }
+    const root = shareCacheRoot()
+    const rootStat = assertNotSymlinkSegment(root)
+    if (!rootStat || !rootStat.isDirectory()) {
+      throw new AssetsError('catalog-not-found', 'share cache file not found')
+    }
+    const entryDir = join(root, safeKey)
+    const entryStat = assertNotSymlinkSegment(entryDir)
+    if (!entryStat || !entryStat.isDirectory()) {
+      throw new AssetsError('catalog-not-found', 'share cache file not found')
+    }
+    const metaPath = join(entryDir, 'meta.json')
+    const metaStat = assertNotSymlinkSegment(metaPath)
+    if (!metaStat || !metaStat.isFile()) {
+      throw new AssetsError('catalog-not-found', 'share cache file not found')
+    }
+    const meta = readJsonFile(metaPath)
+    const ext = typeof meta?.ext === 'string' ? meta.ext.toLowerCase() : ''
+    if (!/^\.[a-z0-9]{2,5}$/.test(ext)) {
+      throw new AssetsError('catalog-not-found', 'share cache metadata is invalid')
+    }
+    const filePath = join(entryDir, `media${ext}`)
+    const fileStat = assertNotSymlinkSegment(filePath)
+    if (!fileStat || !fileStat.isFile()) {
+      throw new AssetsError('catalog-not-found', 'share cache file not found')
+    }
+    const rootReal = await realpath(root)
+    const fileReal = await realpath(filePath)
+    if (!fileReal.startsWith(rootReal + (rootReal.endsWith('/') ? '' : '/'))) {
+      throw new AssetsError('path-denied', 'share cache path escapes cache root')
+    }
+    return {
+      key: safeKey,
+      absolutePath: fileReal,
+      mime: typeof meta.mime === 'string' && meta.mime ? meta.mime : mimeOf(filePath),
+      size: fileStat.size,
+      sha256: typeof meta.sha256 === 'string' ? meta.sha256 : '',
+      ext,
+      original_name: typeof meta.original_name === 'string' ? meta.original_name : `media${ext}`,
+      name: typeof meta.name === 'string' ? meta.name : '',
+      category: typeof meta.category === 'string' ? meta.category : '',
+      mediaType: typeof meta.mediaType === 'string' ? meta.mediaType : '',
+    }
+  }
+
+  /**
+   * Materialize a share-authorized cloud catalog row into the managed share-cache
+   * directory so Add-to-Chat hands off a persistent local file + URL instead of
+   * an expiring signed remote link. Works even when the row grants `share` without
+   * `save`, while still rejecting `official-voice-preview` rows.
+   * @param {string} id
+   * @param {{ variant?: string, revision?: string, signal?: AbortSignal }} [options]
+   */
+  async function materializeShareMedia(id, options = {}) {
+    const signal = options.signal
+    if (signal?.aborted) throw abortErrorOf(signal)
+    const safeId = String(id ?? '').trim()
+    const row = getRow(safeId)
+    const revision = String(options.revision ?? '')
+    const variant = String(options.variant ?? '')
+    if (row?.meta?.preview?.purpose === 'official-voice-preview') {
+      throw new AssetsError('voice-preview-only', 'official voice previews are listen-only and cannot be shared')
+    }
+    if (gatewayConfigured && !revision) {
+      throw new AssetsError('catalog-purpose-denied', 'a catalog revision is required')
+    }
+    const resolved = await resolveCloudMedia(safeId, 'media', variant, revision, 'share')
+    if (!resolved?.url) throw new AssetsError('cloud-media-unavailable', 'cloud asset media is not available')
+
+    const key = createHash('sha256')
+      .update(`${safeId}\0${revision || row?.revision || ''}\0${variant || row?.default_variant || ''}\0${resolved.url}`)
+      .digest('hex')
+      .slice(0, 32)
+    const root = shareCacheRoot()
+    ensureShareCacheDir(root)
+    const existing = await readShareCacheEntry(key).catch((error) => {
+      if (error instanceof AssetsError && error.code === 'catalog-not-found') return null
+      throw error
+    })
+    if (existing) {
+      return {
+        key: existing.key,
+        url: `/omnimux/assets/cloud/share-local/file?key=${existing.key}`,
+        real_path: existing.absolutePath,
+        original_name: existing.original_name,
+        mime: existing.mime,
+        size: existing.size,
+        sha256: existing.sha256,
+        ext: existing.ext,
+        name: existing.name || resolved.name,
+        category: existing.category || resolved.category,
+        mediaType: existing.mediaType || resolved.mediaType,
+      }
+    }
+
+    const fetchFunc = getFetch()
+    if (typeof fetchFunc !== 'function') {
+      throw new AssetsError('remote-fetch-failed', 'remote asset download failed')
+    }
+    const controller = new AbortController()
+    const onCallerAbort = () => controller.abort(signal.reason)
+    if (signal) signal.addEventListener('abort', onCallerAbort, { once: true })
+    const timer = setTimeout(() => controller.abort(), REMOTE_FETCH_TIMEOUT_MS)
+    try {
+      const response = deps.fetchImpl
+        ? await fetchPublishedMedia(resolved.url, { signal: controller.signal }, deps.fetchImpl)
+        : await fetchPublishedMedia(resolved.url, { signal: controller.signal })
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {})
+        throw new AssetsError('remote-fetch-failed', `remote asset answered HTTP ${response.status}`)
+      }
+      const buffer = await readBodyWithLimit(response, MAX_REMOTE_SAVE_BYTES, { signal: controller.signal })
+      const digest = row?.variants?.find((entry) => entry.key === (variant || row.default_variant))?.sha256
+      const expected = row?.media_type || resolved.mediaType || 'other'
+      const ext = checkPublishedMediaForShare(buffer, expected, digest)
+      const mime = mimeOf(`media${ext}`)
+      const sha256 = createHash('sha256').update(buffer).digest('hex')
+      const entryDir = join(root, key)
+      assertNotSymlinkSegment(entryDir)
+      mkdirSync(entryDir, { recursive: true, mode: 0o700 })
+      const filePath = join(entryDir, `media${ext}`)
+      assertNotSymlinkSegment(filePath)
+      const metaPath = join(entryDir, 'meta.json')
+      assertNotSymlinkSegment(metaPath)
+      const safeName = sanitizePromotedAssetName(resolved.name || row?.name || safeId, safeId)
+      const originalName = `${safeName}${ext}`
+      writeFileAtomic(filePath, buffer)
+      writeFileAtomic(metaPath, Buffer.from(JSON.stringify({
+        key,
+        assetId: safeId,
+        ext,
+        mime,
+        size: buffer.byteLength,
+        sha256,
+        original_name: originalName,
+        name: resolved.name || safeName,
+        category: resolved.category || row?.category || '',
+        mediaType: resolved.mediaType || expected,
+      }), 'utf8'))
+      return {
+        key,
+        url: `/omnimux/assets/cloud/share-local/file?key=${key}`,
+        real_path: filePath,
+        original_name: originalName,
+        mime,
+        size: buffer.byteLength,
+        sha256,
+        ext,
+        name: resolved.name || safeName,
+        category: resolved.category || row?.category || '',
+        mediaType: resolved.mediaType || expected,
+      }
+    } catch (error) {
+      if (isAbortError(error, signal)) throw abortErrorOf(signal, error)
+      if (error instanceof AssetsError) throw error
+      throw new AssetsError('remote-fetch-failed', 'remote asset download failed')
+    } finally {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onCallerAbort)
+    }
+  }
+
   /**
    * A staging slice name for one save. Two saves running at the same time get
    * different slices, so the one that finishes first cannot delete the other's
@@ -721,45 +925,57 @@ export function createCloudCatalog(deps = {}) {
     return `${Date.now().toString(36)}-${stagingSeq.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
   }
 
-  async function stageRemote(url, scope, mediaType, digest) {
+  async function stageRemote(url, scope, mediaType, digest, options = {}) {
+    const { signal, onProgress } = options
     const fetchFunc = getFetch()
     if (typeof fetchFunc !== 'function') {
       throw new AssetsError('remote-fetch-failed', 'remote asset download failed')
     }
+    if (signal?.aborted) throw abortErrorOf(signal)
     const staging = join(stagingRoot(), scope)
     if (mediaType) await checkCatalogFilePath(join(staging, 'asset'), deps.trustedRoot || dirname(deps.cacheFile))
     mkdirSync(staging, { recursive: true, mode: 0o700 })
     const controller = new AbortController()
+    const onCallerAbort = () => controller.abort(signal.reason)
+    if (signal) signal.addEventListener('abort', onCallerAbort, { once: true })
     const timer = setTimeout(() => controller.abort(), REMOTE_FETCH_TIMEOUT_MS)
+    let target = ''
     try {
       const response = mediaType
         ? await fetchPublishedMedia(url, { signal: controller.signal }, deps.fetchImpl)
         : await fetchFunc(url, { signal: controller.signal })
       if (!response.ok) {
+        await response.body?.cancel?.().catch(() => {})
         throw new AssetsError('remote-fetch-failed', `remote asset answered HTTP ${response.status}`)
       }
       const declared = Number(response.headers?.get?.('content-length') ?? 0)
       if (Number.isFinite(declared) && declared > MAX_REMOTE_SAVE_BYTES) {
+        await response.body?.cancel?.().catch(() => {})
         throw new AssetsError('file-too-large', `remote asset exceeds ${MAX_REMOTE_SAVE_BYTES} bytes`)
       }
       const buffer = mediaType
-        ? await readPublishedBody(response, MAX_REMOTE_SAVE_BYTES)
-        : Buffer.from(await response.arrayBuffer())
+        ? await readPublishedBody(response, MAX_REMOTE_SAVE_BYTES, { signal: controller.signal, onProgress })
+        : await readBodyWithLimit(response, MAX_REMOTE_SAVE_BYTES, { signal: controller.signal, onProgress })
       if (buffer.byteLength > MAX_REMOTE_SAVE_BYTES) {
         throw new AssetsError('file-too-large', `remote asset exceeds ${MAX_REMOTE_SAVE_BYTES} bytes`)
       }
       const ext = mediaType
         ? checkPublishedMedia(buffer, mediaType, digest)
         : extensionFor(url, response.headers?.get?.('content-type') ?? '')
-      const target = join(staging, `${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`)
+      target = join(staging, `${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`)
       writeFileAtomic(target, buffer)
       return target
     } catch (error) {
+      if (target) {
+        try { rmSync(target, { force: true }) } catch { /* ignore cleanup error */ }
+      }
+      if (isAbortError(error, signal)) throw abortErrorOf(signal, error)
       if (error instanceof AssetsError) throw error
       // 网络故障、超时与 abort 都是取用失败：可见地失败，不返回半截结果。
       throw new AssetsError('remote-fetch-failed', 'remote asset download failed')
     } finally {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', onCallerAbort)
     }
   }
 
@@ -915,6 +1131,8 @@ export function createCloudCatalog(deps = {}) {
     resolveMedia,
     resolveRowMedia,
     resolveCloudMedia,
+    materializeShareMedia,
+    readShareCacheEntry,
     readStylePrompt,
     saveToLocal,
     clearStaging,
@@ -926,6 +1144,69 @@ export function createCloudCatalog(deps = {}) {
     refreshGateway: () => gateway?.refresh(),
     startGateway: () => gateway?.start(),
     readyGatewayCache: () => gateway?.ready,
+  }
+}
+
+function isAbortError(error, callerSignal) {
+  return Boolean(callerSignal?.aborted || error?.name === 'AbortError' || error?.code === 'aborted')
+}
+
+function abortErrorOf(callerSignal, fallback) {
+  if (fallback?.name === 'AbortError') return fallback
+  const reason = callerSignal?.reason
+  if (reason?.name === 'AbortError') return reason
+  return Object.assign(new Error('download aborted'), { name: 'AbortError' })
+}
+
+async function readBodyWithLimit(response, maxBytes, options = {}) {
+  const { signal, onProgress } = options
+  const declared = Number(response.headers?.get?.('content-length') ?? 0)
+  const total = Number.isFinite(declared) && declared > 0 ? declared : 0
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel?.().catch(() => {})
+    throw new AssetsError('file-too-large', `remote asset exceeds ${maxBytes} bytes`)
+  }
+  if (response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader()
+    const chunks = []
+    let bytes = 0
+    try {
+      for (;;) {
+        if (signal?.aborted) throw abortErrorOf(signal)
+        const { done, value } = await reader.read()
+        if (done) break
+        bytes += value.byteLength
+        if (bytes > maxBytes) {
+          await reader.cancel().catch(() => {})
+          throw new AssetsError('file-too-large', `remote asset exceeds ${maxBytes} bytes`)
+        }
+        chunks.push(value)
+        if (typeof onProgress === 'function') onProgress({ loaded: bytes, total })
+      }
+      return Buffer.concat(chunks, bytes)
+    } catch (error) {
+      if (isAbortError(error, signal)) await reader.cancel().catch(() => {})
+      throw error
+    } finally {
+      reader.releaseLock()
+    }
+  }
+  const buffer = Buffer.from(await response.arrayBuffer())
+  if (buffer.byteLength > maxBytes) {
+    throw new AssetsError('file-too-large', `remote asset exceeds ${maxBytes} bytes`)
+  }
+  if (typeof onProgress === 'function') onProgress({ loaded: buffer.byteLength, total: total || buffer.byteLength })
+  return buffer
+}
+
+function checkPublishedMediaForShare(bytes, expected, digest) {
+  try {
+    return checkPublishedMedia(bytes, expected, digest)
+  } catch (error) {
+    if (error instanceof AssetsError && error.message.includes('not a supported media file')) {
+      throw new AssetsError('unsupported-media-type', 'shared cloud asset is not a supported media type')
+    }
+    throw error
   }
 }
 
@@ -1089,8 +1370,11 @@ function missingDeclaredFiles(files) {
 function removeDir(dir) {
   try {
     rmSync(dir, { recursive: true, force: true })
-  } catch {
-    // Staging is best-effort; a leftover file is harmless and cleaned next run.
+  } catch (err) {
+    console.warn('[omnimux-assets/cloud-catalog] failed removing staging dir', {
+      dir,
+      error: err instanceof Error ? err.message : String(err),
+    })
   }
 }
 

@@ -34,9 +34,15 @@ for (const { name, paths, executable } of removedSurfaces) {
       assert.equal(existsSync(new URL(path, source)), false, path)
     }
     assert.doesNotMatch(readFileSync(clientBundle, 'utf8'), executable)
-    assert.doesNotMatch(readFileSync(studioBundle, 'utf8'), executable)
   })
 }
+
+test('built studio chunk omits removed surfaces', () => {
+  const studioSource = readFileSync(studioBundle, 'utf8')
+  for (const { executable } of removedSurfaces) {
+    assert.doesNotMatch(studioSource, executable)
+  }
+})
 
 test('old service preferences are dropped at hydration and on subsequent saves', async () => {
   const key = 'openreel-settings'

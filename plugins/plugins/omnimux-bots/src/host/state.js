@@ -273,6 +273,7 @@ const privateArchive = z.strictObject({
 })
 const operation = z.strictObject({
   action, fingerprint, botId: id, taskId: id.optional(), logicalAddress, sessionId: id,
+  directoryFingerprint: fingerprint.optional(),
   stage: z.enum(['provisioning', 'invalidated', 'ready', 'dispatching', 'complete']),
   outcome: z.enum(['done', 'failed', 'stopped']).optional(),
   force: z.boolean().optional(),

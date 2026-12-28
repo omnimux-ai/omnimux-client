@@ -57,17 +57,6 @@ body [data-shortcut-modal='settings'] > nav > :last-child {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
-
-/* rc.2 scopes interactive no-drag regions to chrome rows; use the official scrolling behavior. */
-/* The collapsed Plugins head keeps its resting box but paints only its top part, and the content
-   below that part is visible, so only the painted part drags. */
-html[data-platform='darwin'] [data-plugin-bar][data-natural] [data-window-drag]::after {
-  content: '';
-  position: absolute;
-  inset: var(--plugin-header-paint-height) 0 0;
-  pointer-events: none;
-  -webkit-app-region: no-drag;
-}
 `
 
 export function installWindowStyles(): () => void {

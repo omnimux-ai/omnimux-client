@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs'
+import { constants, existsSync, lstatSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs'
 import { open as openFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { basename, dirname, isAbsolute, join, parse as parseFsPath, relative, resolve } from 'node:path'
@@ -201,8 +201,12 @@ export async function assertSafeLocalMediaPath(rawPath, kind = 'image') {
 
   const head = Buffer.alloc(64)
   let bytesRead = 0
-  const fh = await openFile(physicalPath, 'r')
+  const fh = await openFile(physicalPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
   try {
+    const st = await fh.stat()
+    if (!st.isFile()) {
+      throw new InfluencerError('invalid-input', 'Local path must be a regular file', 400)
+    }
     const res = await fh.read(head, 0, head.length, 0)
     bytesRead = res.bytesRead
   } finally {
@@ -257,8 +261,10 @@ export function assertPublicOrSiteMediaUrl(rawUrl, siteOrigin = '') {
 export async function sniffFileHeader(filePath) {
   const head = Buffer.alloc(64)
   let bytesRead = 0
-  const fh = await openFile(filePath, 'r')
+  const fh = await openFile(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
   try {
+    const st = await fh.stat()
+    if (!st.isFile()) return null
     const res = await fh.read(head, 0, head.length, 0)
     bytesRead = res.bytesRead
   } finally {

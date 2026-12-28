@@ -22,6 +22,8 @@ import { ValueField } from "./PrimaryVideoProperties";
 import { InspectorSlider } from "./shell/InspectorSlider";
 import { toast } from "../../../stores/notification-store";
 import { createNoiseReductionEffect } from "../../../bridges/audio-bridge";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import { normalizeClipLoudness, NormalizeLockedTrackError } from "../../../services/loudness";
 import { setQuickAudioDucking } from "../../../services/quick-audio-ducking";
 import { clipNow } from "../../../../../i18n/index.js";
@@ -149,6 +151,13 @@ export function PrimaryAudioProperties({ clipId }: { clipId: string }) {
   const [loudnessTarget, setLoudnessTarget] = useState<string>("-14");
   const [customLufs, setCustomLufs] = useState(-14);
   const [normalizeStatus, setNormalizeStatus] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   if (!clip) return null;
   const audioTarget = resolveAudibleAudioTarget(clip, project.timeline) ?? clip;
   const openEnhancement = (sectionId: string) => {
@@ -172,10 +181,26 @@ export function PrimaryAudioProperties({ clipId }: { clipId: string }) {
   );
   const targetLufs = loudnessTarget === "custom" ? customLufs : Number(loudnessTarget);
   const runNormalize = async () => {
+    const guard = createProjectTaskGuard();
     setEnhancing("loudness");
     setNormalizeStatus("Measuring…");
     try {
-      const result = await normalizeClipLoudness(clipId, targetLufs);
+      const result = await backgroundTasks.track(
+        {
+          id: `normalize-loudness:${guard.projectId}:${clipId}`,
+          kind: "analysis",
+          source: "loudness",
+          title: clipNow()("Normalize loudness"),
+        },
+        async (ctx) => {
+          guard.assertSameProject();
+          if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+          const normalized = await normalizeClipLoudness(clipId, targetLufs);
+          guard.assertSameProject();
+          return normalized;
+        },
+      );
+      if (!mountedRef.current || !guard.isSameProject()) return;
       if (!result.applied) {
         setNormalizeStatus("Silent clip: nothing to normalize");
         return;
@@ -188,15 +213,19 @@ export function PrimaryAudioProperties({ clipId }: { clipId: string }) {
           (plan.resultingTruePeakDb > -1 ? ` · peaks ${plan.resultingTruePeakDb.toFixed(1)} dBTP` : ""),
       );
     } catch (error) {
-      setNormalizeStatus(null);
-      toast.error(
-        error instanceof NormalizeLockedTrackError
-          ? clipNow()("Track is locked")
-          : clipNow()("Loudness could not be measured"),
-        error instanceof Error ? error.message : clipNow()("Try again."),
-      );
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (mountedRef.current && guard.isSameProject()) {
+        setNormalizeStatus(null);
+        toast.error(
+          error instanceof NormalizeLockedTrackError
+            ? clipNow()("Track is locked")
+            : clipNow()("Loudness could not be measured"),
+          error instanceof Error ? error.message : clipNow()("Try again."),
+        );
+      }
     } finally {
-      setEnhancing(null);
+      guard.dispose();
+      if (mountedRef.current) setEnhancing(null);
     }
   };
   const toggleEnhancement = (

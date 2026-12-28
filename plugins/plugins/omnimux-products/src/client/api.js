@@ -88,6 +88,41 @@ export function isHttpUrl(value) {
 }
 
 /**
+ * Copy picked/dropped local files into the Host mediaDir and register them as
+ * draft media so thumbnails render immediately before saving the product.
+ * @param {string[]} paths
+ */
+export function stageProductMedia(paths) {
+  return productsRequest('/omnimux/products/media/stage', {
+    method: 'POST',
+    body: { paths },
+  })
+}
+
+/**
+ * Enqueue a non-blocking URL import job (returns HTTP 202 with placeholder product).
+ * @param {string} url
+ * @param {'physical' | 'digital'} [kind]
+ */
+export function createImportJob(url, kind) {
+  return productsRequest('/omnimux/products/import-jobs', {
+    method: 'POST',
+    body: kind === 'digital' || kind === 'physical' ? { url, kind } : { url },
+  })
+}
+
+/**
+ * Retry a failed URL import placeholder product.
+ * @param {string} productId
+ */
+export function retryImportJob(productId) {
+  return productsRequest(`/omnimux/products/${encodeURIComponent(productId)}/retry-import`, {
+    method: 'POST',
+    body: {},
+  })
+}
+
+/**
  * Read a landing page into a product draft. Writes nothing to the library —
  * the dialog stays the only writer.
  * @param {string} url

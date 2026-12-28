@@ -186,7 +186,33 @@ export function createAssetsPipeline({ store, dataSource, getService, resolveToo
     }
   }
 
-  async function generateImages({ productIds, countPerProduct = 2, skipExisting = true, prompt = '', model = '' }) {
+  const inFlightSlots = new Set()
+
+  function slotKey(itemId, slotId) {
+    return `${itemId}:${slotId}`
+  }
+
+  function replaceSlotInLibrary(itemId, field, slotId, settledSlot) {
+    store.updateLibraryItem(itemId, (cur) => {
+      const existing = Array.isArray(cur[field]) ? cur[field] : []
+      let found = false
+      const next = existing.map((entry) => {
+        if (entry && entry.id === slotId) {
+          found = true
+          return settledSlot
+        }
+        return entry
+      })
+      if (!found) next.push(settledSlot)
+      return { [field]: next }
+    })
+  }
+
+  function coverRefForItem(item) {
+    return item.localCoverPath || item.coverUrl || ''
+  }
+
+  function planImages({ productIds, countPerProduct = 2, skipExisting = true, prompt = '', model = '' }) {
     if (!Array.isArray(productIds) || productIds.length === 0) {
       throw new SelectionError('invalid-request', 'productIds array is required')
     }
@@ -199,9 +225,11 @@ export function createAssetsPipeline({ store, dataSource, getService, resolveToo
     for (const pid of productIds) {
       const item = store.getLibraryItem(pid)
       if (!item) continue
-      const existingReady = (item.generatedImages || []).filter((x) => x.status === 'ready').length
+      const existingList = item.generatedImages || []
+      const existingReady = existingList.filter((x) => x.status === 'ready').length
+      const existingActive = existingList.filter((x) => x.status === 'generating' || x.status === 'queued').length
       if (skipExisting && existingReady > 0) continue
-      const remaining = Math.max(0, OPERATIONAL_LIMITS.maxImagesPerProduct - existingReady)
+      const remaining = Math.max(0, OPERATIONAL_LIMITS.maxImagesPerProduct - existingReady - existingActive)
       const count = Math.min(perProd, remaining)
       if (count > 0) {
         plan.push({ item, count })
@@ -227,64 +255,110 @@ export function createAssetsPipeline({ store, dataSource, getService, resolveToo
     const catalog = getService?.('modelCatalog')?.list?.()
     const resolvedModel = String(model || catalog?.defaults?.image || '').trim() || undefined
 
-    const results = []
+    const entries = []
     for (const entry of plan) {
       const prodDir = resolveWithin(
         store.paths.assetsDir,
         safePathSegment(entry.item.productId, safePathSegment(entry.item.id, 'product'))
       )
       ensureDir(prodDir)
-      const createdSlots = []
+      const now = new Date().toISOString()
+      const placeholders = []
       for (let i = 0; i < entry.count; i += 1) {
         const slotId = makeSlotId('img')
         const dest = join(prodDir, `${slotId}.png`)
+        placeholders.push({
+          id: slotId,
+          kind: 'image',
+          status: 'generating',
+          path: '',
+          dest,
+          prompt: effectivePrompt,
+          model: resolvedModel || '',
+          retries: 0,
+          createdAt: now,
+        })
+      }
+      store.updateLibraryItem(entry.item.id, (cur) => ({
+        generatedImages: [
+          ...(cur.generatedImages || []),
+          ...placeholders.map(({ dest: _dest, ...slot }) => slot),
+        ],
+      }))
+      for (const placeholder of placeholders) {
+        inFlightSlots.add(slotKey(entry.item.id, placeholder.id))
+      }
+      entries.push({ item: entry.item, slots: placeholders, effectivePrompt, resolvedModel })
+    }
+
+    return { planned: totalToGenerate, entries, imageGenerate }
+  }
+
+  async function runImagePlan(plan, { onSlotSettled } = {}) {
+    const results = []
+    for (const entry of plan.entries) {
+      const settledSlots = []
+      const coverRef = coverRefForItem(entry.item)
+      for (const placeholder of entry.slots) {
+        const key = slotKey(entry.item.id, placeholder.id)
         try {
-          const out = await imageGenerate.execute({
-            prompt: `${effectivePrompt}\nProduct: ${entry.item.title}`,
-            dest,
+          const out = await plan.imageGenerate.execute({
+            prompt: `${entry.effectivePrompt}\nProduct: ${entry.item.title}`,
+            dest: placeholder.dest,
             aspectRatio: '3:4',
-            ...(entry.item.coverUrl ? { image: entry.item.coverUrl } : {}),
-            ...(resolvedModel ? { model: resolvedModel } : {}),
+            ...(coverRef ? { image: coverRef } : {}),
+            ...(entry.resolvedModel ? { model: entry.resolvedModel } : {}),
           })
-          createdSlots.push({
-            id: slotId,
+          const settled = {
+            id: placeholder.id,
             kind: 'image',
             status: 'ready',
-            path: out?.dest || dest,
-            prompt: effectivePrompt,
-            model: out?.model || resolvedModel || '',
-            createdAt: new Date().toISOString(),
-          })
+            path: out?.dest || placeholder.dest,
+            prompt: entry.effectivePrompt,
+            model: out?.model || entry.resolvedModel || '',
+            retries: placeholder.retries || 0,
+            createdAt: placeholder.createdAt,
+          }
+          replaceSlotInLibrary(entry.item.id, 'generatedImages', placeholder.id, settled)
+          settledSlots.push(settled)
+          onSlotSettled?.(entry.item, settled)
         } catch (err) {
           logger?.warn?.('omnimux-tiktok-selection: image generation slot failed', { productId: entry.item.productId, error: err?.message })
-          createdSlots.push({
-            id: slotId,
+          const settled = {
+            id: placeholder.id,
             kind: 'image',
             status: 'failed',
             path: '',
-            prompt: effectivePrompt,
+            prompt: entry.effectivePrompt,
             error: err?.message || '生图失败',
-            retries: 0,
-            createdAt: new Date().toISOString(),
-          })
+            retries: placeholder.retries || 0,
+            createdAt: placeholder.createdAt,
+          }
+          replaceSlotInLibrary(entry.item.id, 'generatedImages', placeholder.id, settled)
+          settledSlots.push(settled)
+          onSlotSettled?.(entry.item, settled)
+        } finally {
+          inFlightSlots.delete(key)
         }
       }
-      store.updateLibraryItem(entry.item.id, (cur) => ({
-        generatedImages: [...(cur.generatedImages || []), ...createdSlots].slice(0, OPERATIONAL_LIMITS.maxImagesPerProduct),
-      }))
       results.push({
         productId: entry.item.productId,
         id: entry.item.id,
-        created: createdSlots.filter((s) => s.status === 'ready').length,
-        failed: createdSlots.filter((s) => s.status === 'failed').length,
-        slots: createdSlots,
+        created: settledSlots.filter((s) => s.status === 'ready').length,
+        failed: settledSlots.filter((s) => s.status === 'failed').length,
+        slots: settledSlots,
       })
     }
 
-    return { planned: totalToGenerate, results }
+    return { planned: plan.planned, results }
   }
 
-  async function generateVideos({
+  async function generateImages(args) {
+    const plan = planImages(args)
+    return runImagePlan(plan)
+  }
+
+  function planVideos({
     productIds,
     countPerProduct = 1,
     skipExisting = true,
@@ -303,9 +377,11 @@ export function createAssetsPipeline({ store, dataSource, getService, resolveToo
     for (const pid of productIds) {
       const item = store.getLibraryItem(pid)
       if (!item) continue
-      const existingReady = (item.generatedVideos || []).filter((x) => x.status === 'ready').length
+      const existingList = item.generatedVideos || []
+      const existingReady = existingList.filter((x) => x.status === 'ready').length
+      const existingActive = existingList.filter((x) => x.status === 'generating' || x.status === 'queued').length
       if (skipExisting && existingReady > 0) continue
-      const remaining = Math.max(0, OPERATIONAL_LIMITS.maxVideosPerProduct - existingReady)
+      const remaining = Math.max(0, OPERATIONAL_LIMITS.maxVideosPerProduct - existingReady - existingActive)
       const count = Math.min(perProd, remaining)
       if (count > 0) {
         plan.push({ item, count })
@@ -331,7 +407,7 @@ export function createAssetsPipeline({ store, dataSource, getService, resolveToo
     const catalog = getService?.('modelCatalog')?.list?.()
     const resolvedModel = String(model || catalog?.defaults?.video || '').trim() || undefined
 
-    const results = []
+    const entries = []
     for (const entry of plan) {
       const prodDir = resolveWithin(
         store.paths.assetsDir,
@@ -341,55 +417,260 @@ export function createAssetsPipeline({ store, dataSource, getService, resolveToo
       const effectivePrompt =
         (useExistingScript && entry.item.videoScript?.videoPromptEn) ||
         String(prompt || settings.defaultVideoPrompt).trim()
-      const createdSlots = []
+      const now = new Date().toISOString()
+      const placeholders = []
       for (let i = 0; i < entry.count; i += 1) {
         const slotId = makeSlotId('vid')
         const dest = join(prodDir, `${slotId}.mp4`)
+        placeholders.push({
+          id: slotId,
+          kind: 'video',
+          status: 'generating',
+          path: '',
+          dest,
+          prompt: effectivePrompt,
+          model: resolvedModel || '',
+          retries: 0,
+          createdAt: now,
+        })
+      }
+      store.updateLibraryItem(entry.item.id, (cur) => ({
+        generatedVideos: [
+          ...(cur.generatedVideos || []),
+          ...placeholders.map(({ dest: _dest, ...slot }) => slot),
+        ],
+      }))
+      for (const placeholder of placeholders) {
+        inFlightSlots.add(slotKey(entry.item.id, placeholder.id))
+      }
+      entries.push({ item: entry.item, slots: placeholders, effectivePrompt, resolvedModel })
+    }
+
+    return { planned: totalToGenerate, entries, videoGenerate }
+  }
+
+  async function runVideoPlan(plan, { onSlotSettled } = {}) {
+    const results = []
+    for (const entry of plan.entries) {
+      const settledSlots = []
+      const coverRef = coverRefForItem(entry.item)
+      for (const placeholder of entry.slots) {
+        const key = slotKey(entry.item.id, placeholder.id)
         try {
-          const out = await videoGenerate.execute({
-            prompt: effectivePrompt,
-            dest,
+          const out = await plan.videoGenerate.execute({
+            prompt: entry.effectivePrompt,
+            dest: placeholder.dest,
             duration: 5,
             aspectRatio: '9:16',
-            ...(entry.item.coverUrl ? { image: entry.item.coverUrl } : {}),
-            ...(resolvedModel ? { model: resolvedModel } : {}),
+            ...(coverRef ? { image: coverRef } : {}),
+            ...(entry.resolvedModel ? { model: entry.resolvedModel } : {}),
           })
-          createdSlots.push({
-            id: slotId,
+          const settled = {
+            id: placeholder.id,
             kind: 'video',
             status: 'ready',
-            path: out?.dest || dest,
-            prompt: effectivePrompt,
-            model: out?.model || resolvedModel || '',
-            createdAt: new Date().toISOString(),
-          })
+            path: out?.dest || placeholder.dest,
+            prompt: entry.effectivePrompt,
+            model: out?.model || entry.resolvedModel || '',
+            retries: placeholder.retries || 0,
+            createdAt: placeholder.createdAt,
+          }
+          replaceSlotInLibrary(entry.item.id, 'generatedVideos', placeholder.id, settled)
+          settledSlots.push(settled)
+          onSlotSettled?.(entry.item, settled)
         } catch (err) {
           logger?.warn?.('omnimux-tiktok-selection: video generation slot failed', { productId: entry.item.productId, error: err?.message })
-          createdSlots.push({
-            id: slotId,
+          const settled = {
+            id: placeholder.id,
             kind: 'video',
             status: 'failed',
             path: '',
-            prompt: effectivePrompt,
+            prompt: entry.effectivePrompt,
             error: err?.message || '生视频失败',
-            retries: 0,
-            createdAt: new Date().toISOString(),
-          })
+            retries: placeholder.retries || 0,
+            createdAt: placeholder.createdAt,
+          }
+          replaceSlotInLibrary(entry.item.id, 'generatedVideos', placeholder.id, settled)
+          settledSlots.push(settled)
+          onSlotSettled?.(entry.item, settled)
+        } finally {
+          inFlightSlots.delete(key)
         }
       }
-      store.updateLibraryItem(entry.item.id, (cur) => ({
-        generatedVideos: [...(cur.generatedVideos || []), ...createdSlots].slice(0, OPERATIONAL_LIMITS.maxVideosPerProduct),
-      }))
       results.push({
         productId: entry.item.productId,
         id: entry.item.id,
-        created: createdSlots.filter((s) => s.status === 'ready').length,
-        failed: createdSlots.filter((s) => s.status === 'failed').length,
-        slots: createdSlots,
+        created: settledSlots.filter((s) => s.status === 'ready').length,
+        failed: settledSlots.filter((s) => s.status === 'failed').length,
+        slots: settledSlots,
       })
     }
 
-    return { planned: totalToGenerate, results }
+    return { planned: plan.planned, results }
+  }
+
+  async function generateVideos(args) {
+    const plan = planVideos(args)
+    return runVideoPlan(plan)
+  }
+
+  function planRetrySlot({ itemId, slotId, kind, prompt = '', model = '' }) {
+    const cleanItemId = String(itemId || '').trim()
+    const cleanSlotId = String(slotId || '').trim()
+    if (!cleanItemId || !cleanSlotId) {
+      throw new SelectionError('invalid-request', 'itemId and slotId are required')
+    }
+    const item = store.getLibraryItem(cleanItemId)
+    if (!item) {
+      throw new SelectionError('not-found', `Library item ${cleanItemId} not found`)
+    }
+    const normalizedKind = kind === 'image' || kind === 'video' ? kind : ''
+    let slotKind = normalizedKind
+    let existing = null
+    if (!slotKind || slotKind === 'image') {
+      const hit = (item.generatedImages || []).find((entry) => entry && entry.id === cleanSlotId)
+      if (hit) {
+        existing = hit
+        slotKind = 'image'
+      }
+    }
+    if (!existing && (!slotKind || slotKind === 'video')) {
+      const hit = (item.generatedVideos || []).find((entry) => entry && entry.id === cleanSlotId)
+      if (hit) {
+        existing = hit
+        slotKind = 'video'
+      }
+    }
+    if (!existing) {
+      throw new SelectionError('not-found', `Media slot ${cleanSlotId} not found`)
+    }
+    const key = slotKey(item.id, cleanSlotId)
+    if (inFlightSlots.has(key) || existing.status === 'generating' || existing.status === 'queued') {
+      throw new SelectionError('conflict', `槽位 ${cleanSlotId} 正在生成中，请勿重复提交`)
+    }
+    if (existing.status === 'ready') {
+      throw new SelectionError('conflict', `槽位 ${cleanSlotId} 已生成成功，无需重试`)
+    }
+
+    const serviceName = slotKind === 'video' ? 'videoGenerate' : 'imageGenerate'
+    const provider = getService?.(serviceName)
+    if (!provider || typeof provider.execute !== 'function') {
+      throw new SelectionError(
+        'needs-provider',
+        slotKind === 'video'
+          ? 'Hub videoGenerate 接缝未就绪，请先在 OmniMux 配置视频生成渠道与默认模型。'
+          : 'Hub imageGenerate 接缝未就绪，请先在 OmniMux 配置生图渠道与默认模型。'
+      )
+    }
+
+    const settings = store.getSettings()
+    const catalog = getService?.('modelCatalog')?.list?.()
+    const resolvedModel = String(model || existing.model || catalog?.defaults?.[slotKind] || '').trim() || undefined
+    const effectivePrompt = String(
+      prompt
+      || existing.prompt
+      || (slotKind === 'video' ? settings.defaultVideoPrompt : settings.defaultImagePrompt)
+    ).trim()
+    const prodDir = resolveWithin(
+      store.paths.assetsDir,
+      safePathSegment(item.productId, safePathSegment(item.id, 'product'))
+    )
+    ensureDir(prodDir)
+    const ext = slotKind === 'video' ? '.mp4' : '.png'
+    const dest = join(prodDir, `${cleanSlotId}${ext}`)
+    const field = slotKind === 'video' ? 'generatedVideos' : 'generatedImages'
+    const placeholder = {
+      ...existing,
+      id: cleanSlotId,
+      kind: slotKind,
+      status: 'generating',
+      path: '',
+      error: '',
+      prompt: effectivePrompt,
+      model: resolvedModel || '',
+      retries: Number(existing.retries || 0) + 1,
+    }
+    inFlightSlots.add(key)
+    try {
+      replaceSlotInLibrary(item.id, field, cleanSlotId, placeholder)
+    } catch (err) {
+      inFlightSlots.delete(key)
+      throw err
+    }
+
+    return { item, slot: placeholder, kind: slotKind, field, dest, effectivePrompt, resolvedModel, provider, key }
+  }
+
+  async function runRetrySlot(plan, { onSlotSettled } = {}) {
+    const coverRef = coverRefForItem(plan.item)
+    try {
+      const args = plan.kind === 'video'
+        ? {
+            prompt: plan.effectivePrompt,
+            dest: plan.dest,
+            duration: 5,
+            aspectRatio: '9:16',
+            ...(coverRef ? { image: coverRef } : {}),
+            ...(plan.resolvedModel ? { model: plan.resolvedModel } : {}),
+          }
+        : {
+            prompt: `${plan.effectivePrompt}\nProduct: ${plan.item.title}`,
+            dest: plan.dest,
+            aspectRatio: '3:4',
+            ...(coverRef ? { image: coverRef } : {}),
+            ...(plan.resolvedModel ? { model: plan.resolvedModel } : {}),
+          }
+      const out = await plan.provider.execute(args)
+      const settled = {
+        ...plan.slot,
+        status: 'ready',
+        path: out?.dest || plan.dest,
+        error: '',
+        model: out?.model || plan.resolvedModel || '',
+      }
+      replaceSlotInLibrary(plan.item.id, plan.field, plan.slot.id, settled)
+      onSlotSettled?.(plan.item, settled)
+      return {
+        ok: true,
+        itemId: plan.item.id,
+        productId: plan.item.productId,
+        slotId: plan.slot.id,
+        kind: plan.kind,
+        slot: settled,
+      }
+    } catch (err) {
+      const message = err?.message || (plan.kind === 'video' ? '生视频失败' : '生图失败')
+      logger?.warn?.('omnimux-tiktok-selection: retry slot failed', {
+        itemId: plan.item.id,
+        slotId: plan.slot.id,
+        kind: plan.kind,
+        error: message,
+      })
+      const settled = {
+        ...plan.slot,
+        status: 'failed',
+        path: '',
+        error: message,
+      }
+      replaceSlotInLibrary(plan.item.id, plan.field, plan.slot.id, settled)
+      onSlotSettled?.(plan.item, settled)
+      return {
+        ok: false,
+        itemId: plan.item.id,
+        productId: plan.item.productId,
+        slotId: plan.slot.id,
+        kind: plan.kind,
+        error: message,
+        slot: settled,
+      }
+    } finally {
+      inFlightSlots.delete(plan.key)
+    }
+  }
+
+  async function retryAssetSlot(args) {
+    const plan = planRetrySlot(args)
+    return runRetrySlot(plan)
   }
 
   async function syncToOmnimuxProducts({ productIds }) {
@@ -453,8 +734,15 @@ export function createAssetsPipeline({ store, dataSource, getService, resolveToo
 
   return {
     generateVideoScript,
+    planImages,
+    runImagePlan,
     generateImages,
+    planVideos,
+    runVideoPlan,
     generateVideos,
+    planRetrySlot,
+    runRetrySlot,
+    retryAssetSlot,
     syncToOmnimuxProducts,
   }
 }

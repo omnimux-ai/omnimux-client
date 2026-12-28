@@ -95,11 +95,19 @@ export async function probeClaudeCliModels({ bin, env }, spawnProcess = spawn) {
         try {
           process.kill(-child.pid, sig)
           return
-        } catch {
-          // Process group may already be gone; fall back to direct child signal.
+        } catch (err) {
+          if (err?.code !== 'ESRCH') {
+            console.debug?.('omnimux: process group signal failed', { pid: child.pid, sig, code: err?.code })
+          }
         }
       }
-      try { child.kill(sig) } catch {}
+      try {
+        child.kill(sig)
+      } catch (err) {
+        if (err?.code !== 'ESRCH') {
+          console.debug?.('omnimux: child signal failed', { pid: child.pid, sig, code: err?.code })
+        }
+      }
     }
 
     function stop(models) {

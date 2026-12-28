@@ -15,8 +15,10 @@ import {
 
 import { PropertySlider } from "../inspector/shell/PropertySlider";
 
-import React, { useState, useCallback, useMemo } from "react";
+import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { Music, Zap, Loader2 } from "@/icons/lucide-compat";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 
 
 
@@ -50,6 +52,13 @@ export const AutoEditPanel: React.FC<AutoEditPanelProps> = ({ onClose }) => {
   const [analyzing, setAnalyzing] = useState(false);
   const [preview, setPreview] = useState<AutoEditResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const audioClips = useMemo(() => {
     const clips: Clip[] = [];
@@ -99,63 +108,80 @@ export const AutoEditPanel: React.FC<AutoEditPanelProps> = ({ onClose }) => {
     const audioClip = audioClips.find((c) => c.id === selectedAudioClipId);
     if (!audioClip || videoClips.length === 0) return;
 
+    const guard = createProjectTaskGuard();
     setAnalyzing(true);
     setError(null);
     setPreview(null);
 
     try {
-      const beatEngine = getBeatDetectionEngine();
+      const result = await backgroundTasks.track(
+        {
+          id: `auto-edit:${guard.projectId}:${audioClip.id}`,
+          kind: "analysis",
+          source: "auto-edit",
+          title: "Auto-edit beat analysis",
+        },
+        async (ctx) => {
+          const beatEngine = getBeatDetectionEngine();
+          let beatAnalysis: BeatAnalysisResult;
+          const existing = project.timeline.beatAnalysis;
+          if (existing && existing.sourceClipId === selectedAudioClipId) {
+            beatAnalysis = {
+              bpm: existing.bpm,
+              confidence: existing.confidence,
+              beats: project.timeline.beatMarkers?.map((m, i) => ({
+                time: m.time,
+                strength: m.strength,
+                index: i,
+              })) ?? [],
+              duration: project.timeline.duration,
+              downbeats: project.timeline.beatMarkers
+                ?.filter((m) => m.isDownbeat)
+                .map((m) => m.time) ?? [],
+            };
+          } else {
+            const mediaItem = useProjectStore
+              .getState()
+              .project.mediaLibrary.items.find(
+                (m) => m.id === audioClip.mediaId,
+              );
+            if (!mediaItem?.blob) {
+              throw new Error("Audio file not loaded");
+            }
+            ctx.progress(0.2, "Analyzing beats");
+            beatAnalysis = await beatEngine.analyzeFromBlob(mediaItem.blob);
+          }
+          guard.assertSameProject();
+          if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 
-      let beatAnalysis: BeatAnalysisResult;
-      const existing = project.timeline.beatAnalysis;
-      if (existing && existing.sourceClipId === selectedAudioClipId) {
-        beatAnalysis = {
-          bpm: existing.bpm,
-          confidence: existing.confidence,
-          beats: project.timeline.beatMarkers?.map((m, i) => ({
-            time: m.time,
-            strength: m.strength,
-            index: i,
-          })) ?? [],
-          duration: project.timeline.duration,
-          downbeats: project.timeline.beatMarkers
-            ?.filter((m) => m.isDownbeat)
-            .map((m) => m.time) ?? [],
-        };
-      } else {
-        const mediaItem = useProjectStore
-          .getState()
-          .project.mediaLibrary.items.find(
-            (m) => m.id === audioClip.mediaId,
+          const options: AutoEditOptions = {
+            cutMode,
+            minClipDuration,
+            maxClipDuration: 10,
+            sensitivity,
+          };
+
+          const autoEditService = getAutoEditService();
+          return autoEditService.generateCuts(
+            beatAnalysis,
+            videoClips,
+            options,
           );
-        if (!mediaItem?.blob) {
-          setError("Audio file not loaded");
-          setAnalyzing(false);
-          return;
-        }
-        beatAnalysis = await beatEngine.analyzeFromBlob(mediaItem.blob);
+        },
+      );
+      if (mountedRef.current && guard.isSameProject()) {
+        setPreview(result);
       }
-
-      const options: AutoEditOptions = {
-        cutMode,
-        minClipDuration,
-        maxClipDuration: 10,
-        sensitivity,
-      };
-
-      const autoEditService = getAutoEditService();
-      const result = autoEditService.generateCuts(
-        beatAnalysis,
-        videoClips,
-        options,
-      );
-      setPreview(result);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to analyze audio",
-      );
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (mountedRef.current && guard.isSameProject()) {
+        setError(
+          err instanceof Error ? err.message : "Failed to analyze audio",
+        );
+      }
     } finally {
-      setAnalyzing(false);
+      guard.dispose();
+      if (mountedRef.current) setAnalyzing(false);
     }
   }, [
     audioClips,

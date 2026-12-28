@@ -53,13 +53,13 @@ plugins/    产品插件；仓库根单一 pnpm workspace；含共享包（如 p
 |---|---|
 | 仅开发文档、仓库指令或注释，无运行行为变化 | 跑 `git diff --check`，核对改动链接、命令和指令入口，运行子树已有的适用文档检查。产品端到端记为“不适用”，禁止为此重装依赖或跑构建/打包。 |
 | `plugins/` 业务与 UI | 根目录 `corepack pnpm --dir plugins run build:all` + 受影响插件单测 / `plugins` 门禁（UI 改动加跑对应阶段/视口浏览器验证） |
-| 工作区元数据 | 改动插件源码或构建产物后，推分支前先跑 `corepack pnpm --dir plugins run build:all`、`node scripts/bundle-lock.mjs` 与 `node scripts/workspace-check.mjs --check`。合并或变基后禁止沿用自动合并的锁文件：先 `git checkout origin/main -- bundle.lock.json`，构建后重算再校验。 |
+| 工作区元数据 | 根目录 `bundle.lock.json` 已退役（避免多会话并行冲突），改为实时校验：改动插件或桌面依赖后运行 `corepack pnpm --dir plugins run build:all` 与 `node scripts/workspace-check.mjs --check`（校验本地 `link:` 解析并阻断根 `bundle.lock.json` 回流）。 |
 | `app/` 类型与壳代码 | `cd app && corepack yarn typecheck` + 受影响桌面单测 |
 | `app/` 打包（仅打包/发版边界） | `cd app && corepack yarn workspace dsh-desktop-next dist:mac`（前置需按 [app/AGENTS.md](app/AGENTS.md) staging） |
 
 本地按上表执行最小验证集；CI 负责全量矩阵。
 
-- **推前快速门禁**：推送分支前执行 `corepack pnpm prepush:check`（可按需加 `--strict-research` 或 `--fix-lock`），在本地一次拦截 `bundle.lock.json` 过期、旧测试声明、一坑一测试、静默吞错/媒体增量、文档漂移与静态边界问题，避免首推 CI 失败返工。
+- **推前快速门禁**：推送分支前执行 `corepack pnpm prepush:check`（可按需加 `--strict-research` 或 `--fix-lock`），在本地一次拦截工作区元数据异常（含已退役根 `bundle.lock.json` 回流）、旧测试声明、一坑一测试、静默吞错/媒体增量、文档漂移与静态边界问题，避免首推 CI 失败返工。
 
 - **禁止沿袭同会话前序大任务的验证模板惯性超配**：普通 `plugins/` 或单点 UI 改动只跑对应插件构建/单测/静态门禁、HTML 演示及与改动直接相关的定向浏览器或单条 E2E 验证，不得默认触发本地打包（`dist:mac` / `dist:mac-smoke`）、跨里程碑打包验收套件（如 `run-packaged-bots-acceptance`）或全量无关桌面单测；仅当改动触及打包/发版链路，或工单明确标记「必验桌面交互」且要求 [桌面验收证据](app/docs/desktop-acceptance.md) 回执时，才执行本地打包与打包验收。
 
@@ -95,7 +95,7 @@ plugins/    产品插件；仓库根单一 pnpm workspace；含共享包（如 p
 
 1. **合并前验收。** 对已确认范围的产品改动，在任务的隔离测试环境用待合并版本，从用户实际入口逐项操作到可观察的最终结果，记录版本、步骤和结果。协调 Agent 从 PR 可追溯到研究依据，并用运行结果核对所选方案。UI 改动同时核对实际状态和可见结果，并与演示对照。涉及尺寸、位置或可点击范围的界面，按预期核对相关几何和命中情况。涉及快速连续操作、恢复历史或保存重开时，按受影响的实际顺序连续操作，复核各个关键状态。候选提交或合入基线变化时，重验受影响的路径，或按上文证明构建输入等价。任一必验项失败或缺少结果证据，先解决再合并。
 2. **自动合并。** 验收通过且用户未明确限定“仅本地”“只开 PR”或暂停时，必须直接执行推分支 → 开 PR → 独立评审 → 等待分支保护要求的检查并入队合并 → 合并后 Dev 同步复核 → 清理工作树，禁止停下来向用户二次确认是否开 PR 或合并。发起合并时将请求绑定到已验的 PR 提交；仓库要求排队时，以该提交入队并跟到实际合入。等待检查只盯必需项，优先使用 `node plugins/scripts/pr-wait.mjs --pr <PR> --until checks --required`（会对照分支保护校验全部必需上下文均已上报并转绿）；若直接使用裸 `gh pr checks <PR> --required --watch`，注意其在延迟创建的聚合检查（如 `Static L0 QA & Tests`）出现前可能提前退出，须确认 5 项必需上下文全部齐全并通过。更新 PR 标题或正文尽量在推送最终提交前（或 CI 结束后）完成，避免推送后立刻 `gh pr edit` 触发 `edited` 事件打断同 SHA 在途 `Quality Gate`。提交变化就回到合前验收。纯开发文档按上表核验。
-   - **入队口径**：`BEHIND` 不因追 main 重落基——同一 head SHA 的必需 check 全绿、在 PR Review 或 PR 评论留下绑定该最终 head SHA 的独立评审 PASS 记录（强推或补提交后须重评留痕）、`merge-tree` 与当前 `origin/main` 干净即可入队；上文「工作区元数据」的 `bundle.lock.json` 重算约束仅在 PR 自身改动 `bundle.lock.json` 时触发（远端 `pull_request` / `merge_group` CI 会经 `workspace-check.mjs --check` 校验 `bundle-lock.mjs --check`，未改锁文件的 PR 无需为追 main 重算）。`DIRTY` 是真冲突，必须更新基线后再入队；被 merge queue eject 且失败点不是已知竞态时停下回报，不循环重排。
+   - **入队口径**：`BEHIND` 不因追 main 重落基——同一 head SHA 的必需 check 全绿、在 PR Review 或 PR 评论留下绑定该最终 head SHA 的独立评审 PASS 记录（强推或补提交后须重评留痕）、`merge-tree` 与当前 `origin/main` 干净即可启用 Auto-Merge（`gh pr merge <PR> --auto --squash`）或直接入队；`main` 合并队列已启用并发构建与批量合入，不再手工轮询排队或冻结主干。`DIRTY` 是真冲突，必须更新基线后再入队；被 merge queue eject 且失败点不是已知竞态时停下回报，不循环重排。
 3. **合并后复核。** 确认 PR 已合并并记录合入提交，快进本地 `main`，保留已有的未提交改动。涉及已安装插件时，协调 Agent 在原任务中跟到最新 `origin/main` 的产物完成 Dev 物化和重载，并取得 Dev 运行态的构建指纹与验收记录。[Dev 同步命令](plugins/README.md#本地开发与交付)
    - **多 Agent 共享 Dev 锁排队与幂等跳过**：同步与重启共享 Dev 时默认使用 `corepack yarn omnimux:sync --isolated --wait <插件>` 与 `corepack yarn omnimux:restart dev --wait`。遇活动 `operation.lock` 或 `.materialize.lock` 时须自动等待/定时复查，若目标 Profile 的 `.materialize-snapshots/.materialize-source.json` 已覆盖当前 `origin/main`（祖先 SHA 且物理产物指纹一致）会自动跳过重复物化；**禁止把同步命令丢给用户手动补跑**，仅当等待超时或遇到损坏/软链等不安全锁时才停下上报。
    - 同一任务记录合入提交、本地 `main`、物化源提交、Dev 实际运行版本和验证结果。以适用的运行验证完成为任务完成条件。任一步受阻时记录该步和具体原因，由负责合并的 Agent 持续跟进。
@@ -113,4 +113,4 @@ plugins/    产品插件；仓库根单一 pnpm workspace；含共享包（如 p
 ## 交付、证据分级与发布授权
 
 - **证据分级报告**：汇报必须明确区分并单独写明以下状态——① CI/静态门禁、② 本机构建与单测、③ Worktree 真实浏览器/Dev 运行态验证、④ 真实模型/网关调用、⑤ 人工视觉验收；离线/mock 测试或 HTTP 200 不得冒充真实模型或端到端验收，未跑项显式标明未执行。`⑤ 人工视觉验收` 仅作状态汇报，除非用户明确要求先审再合，否则不阻塞自动合并。
-- **正式发布另行授权**：公开 tag、GitHub Release、npm 发布、R2 分发同步及 `--prod` 均须取得明确发布授权，只基于合入 `main` 的已审查提交构建。日常验收使用测试环境；桌面和插件同步入口见 [桌面规则](app/AGENTS.md) 与 [插件规则](plugins/AGENTS.md)。
+- **正式发布另行授权**：公开 tag、GitHub Release、npm 发布、R2 分发同步及 `--prod` 均须取得明确发布授权，只基于合入 `main` 的已审查提交或受保护的 `release/v<version>` 发布分支构建（发版期间禁止冻结 `main` 或将其他并行 PR 转为草稿）。日常验收使用测试环境；桌面和插件同步入口见 [桌面规则](app/AGENTS.md) 与 [插件规则](plugins/AGENTS.md)。

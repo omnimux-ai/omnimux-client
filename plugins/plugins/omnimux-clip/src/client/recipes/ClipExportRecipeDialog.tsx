@@ -18,6 +18,8 @@ import { useEditorPortalRoot } from '@openreel/ui/lib/portal-root'
 import { useVisibleEditorPane } from '../hooks/useVisibleEditorPane'
 import { useClipT } from '../i18n/index.js'
 import { useClipEditorActions } from '../live/EditorSeat.jsx'
+import { backgroundTasks } from '@openreel/core/tasks/task-registry'
+import { createProjectTaskGuard } from '../openreel/web/services/project-task-guard'
 import { CLIP_API_PREFIX } from '../host/projectApi.js'
 import './clip-export-recipe.css'
 
@@ -103,6 +105,13 @@ export function ClipExportRecipeDialog({
   tRef.current = t
   const flushRef = useRef(flushProject)
   flushRef.current = flushProject
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const [loadingPreview, setLoadingPreview] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -231,44 +240,69 @@ export function ClipExportRecipeDialog({
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!canSubmit) return
+    const guard = createProjectTaskGuard()
     setSaving(true)
     setErrorMsg('')
     try {
-      const syncError = await syncProjectToHost()
-      if (syncError) {
-        setErrorMsg(syncError)
-        return
-      }
-      const payload: Record<string, unknown> = {
-        name: effectiveName,
-        summary: summary.trim() || undefined,
-      }
-      if (mode === 'update' && selectedTarget) {
-        payload.assetId = selectedTarget.assetId
-        payload.expectedEtag = selectedTarget.etag
-      }
-      const res = await fetch(`${CLIP_API_PREFIX}/projects/${encodeURIComponent(projectId)}/export-recipe`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      const json = await readJsonSafe<{ name?: string; code?: string; error?: string; message?: string }>(res, 'export recipe save')
-      if (!res.ok) {
-        if (res.status === 409) {
-          await refreshRecipeList().catch((err) => {
-            console.warn('[omnimux-clip] Failed refreshing recipes after conflict:', err)
+      await backgroundTasks.track(
+        {
+          id: `export-recipe:${guard.projectId}:${Date.now()}`,
+          kind: 'other',
+          source: 'recipes',
+          title: t('Save timeline as recipe'),
+        },
+        async (ctx) => {
+          const combined = AbortSignal.any([guard.signal, ctx.signal])
+          const syncError = await syncProjectToHost()
+          guard.assertSameProject()
+          if (syncError) {
+            if (mountedRef.current && guard.isSameProject()) setErrorMsg(syncError)
+            return
+          }
+          const payload: Record<string, unknown> = {
+            name: effectiveName,
+            summary: summary.trim() || undefined,
+          }
+          if (mode === 'update' && selectedTarget) {
+            payload.assetId = selectedTarget.assetId
+            payload.expectedEtag = selectedTarget.etag
+          }
+          const res = await fetch(`${CLIP_API_PREFIX}/projects/${encodeURIComponent(projectId)}/export-recipe`, {
+            method: 'POST',
+            credentials: 'include',
+            signal: combined,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
           })
-        }
-        setErrorMsg(formatApiError(json, t))
-        return
-      }
-      setSavedName(json.name || effectiveName)
+          guard.assertSameProject()
+          const json = await readJsonSafe<{ name?: string; code?: string; error?: string; message?: string }>(res, 'export recipe save')
+          if (!res.ok) {
+            if (res.status === 409) {
+              await refreshRecipeList(combined).catch((err) => {
+                if (!combined.aborted) {
+                  console.warn('[omnimux-clip] Failed refreshing recipes after conflict:', err)
+                }
+              })
+            }
+            if (mountedRef.current && guard.isSameProject()) {
+              setErrorMsg(formatApiError(json, t))
+            }
+            return
+          }
+          if (mountedRef.current && guard.isSameProject()) {
+            setSavedName(json.name || effectiveName)
+          }
+        },
+      )
     } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
       console.warn('[omnimux-clip] Saving exported recipe failed:', error)
-      setErrorMsg(t('Could not export recipe from timeline.'))
+      if (mountedRef.current && guard.isSameProject()) {
+        setErrorMsg(t('Could not export recipe from timeline.'))
+      }
     } finally {
-      setSaving(false)
+      guard.dispose()
+      if (mountedRef.current) setSaving(false)
     }
   }
 

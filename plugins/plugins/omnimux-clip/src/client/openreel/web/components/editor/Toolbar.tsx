@@ -33,6 +33,7 @@ import {
 import { ExportQueueButton, ExportQueuePanel } from "./ExportQueuePanel";
 import { addDialogExportToQueue, isExportQueueBusy } from "../../stores/export-queue-store";
 import { getUseExportPreviews } from "../../services/export-queue/export-queue-activity";
+import { registerDirectExportControls } from "../../services/background-task-sources";
 import { deriveSourceExportMatch } from "../../services/export-source-match";
 import { useExportRunner, extForFormat, exportFilename, type ExportDeliveryMode } from "../../services/export-runner";
 import { HistoryPanel } from "./inspector/HistoryPanel";
@@ -154,6 +155,15 @@ export const Toolbar: React.FC<{ canvasMode?: boolean }> = ({ canvasMode: isCanv
 
   const renderingExport = exportState.isExporting && !exportState.savingToCanvas;
   useEffect(() => {
+    return registerDirectExportControls({
+      cancel: handleCancelExport,
+      retry: () => {
+        resetError();
+        openExportDialog();
+      },
+    });
+  }, [handleCancelExport, resetError, openExportDialog]);
+  useEffect(() => {
     if (!active || !renderingExport) return;
     const previous = useUIStore.getState().exportState;
     if (previous.isExporting) return;
@@ -194,8 +204,17 @@ export const Toolbar: React.FC<{ canvasMode?: boolean }> = ({ canvasMode: isCanv
       closeModal();
       if (!checkTimelineForExport()) return;
       // The encoder is busy with a queued job: line this export up behind it.
-      if (!isCanvasMode && isExportQueueBusy()) {
-        addDialogExportToQueue(settings, { presetLabel: "Custom", usePreviews: getUseExportPreviews(), sequenceId: exportSequenceId });
+      if (isExportQueueBusy()) {
+        if (isCanvasMode && extForFormat(settings.format, settings.codec) !== "mp4") {
+          toast.error(clipNow()("Export failed"), clipNow()("Choose MP4 to send a video to the canvas."));
+          return;
+        }
+        void addDialogExportToQueue(settings, {
+          presetLabel: "Custom",
+          usePreviews: getUseExportPreviews(),
+          sequenceId: exportSequenceId,
+          delivery: isCanvasMode ? "canvas" : undefined,
+        });
         return;
       }
 
@@ -335,7 +354,7 @@ export const Toolbar: React.FC<{ canvasMode?: boolean }> = ({ canvasMode: isCanv
           <ShadcnButton variant="ghost" size="icon" aria-label={t("Undo")} onClick={() => void useProjectStore.getState().undo()}><EditorHeaderIcon kind="undo" /></ShadcnButton>
           <ShadcnButton variant="ghost" size="icon" aria-label={t("Redo")} onClick={() => void useProjectStore.getState().redo()}><EditorHeaderIcon kind="redo" /></ShadcnButton>
         </div>
-        <span className="contents" data-clip-pro-only="true"><ExportQueueButton className="workspace-queue h-7 w-7 text-fg-2" /></span>
+        {!isCanvasMode && <span className="contents" data-clip-pro-only="true"><ExportQueueButton className="workspace-queue h-7 w-7 text-fg-2" /></span>}
         <ShadcnButton variant="secondary" data-clip-pro-only="true" className="workspace-share" title={t("Back up or package this project")} aria-label={t("Project backup")} onClick={() => setIsShareOpen(true)}>{t("Backup")}</ShadcnButton>
         </div>
         <div data-toolbar-section="right" className="openreel-toolbar-right inline-flex items-center gap-2.5">
@@ -346,6 +365,7 @@ export const Toolbar: React.FC<{ canvasMode?: boolean }> = ({ canvasMode: isCanv
           style={isCanvasMode ? { WebkitAppRegion: "no-drag" } as React.CSSProperties : undefined}
           onOpen={() => setIsExportRecipeOpen(true)}
         />
+        {isCanvasMode && <ExportQueueButton className="workspace-queue h-7 w-7 text-fg-2" />}
         {isDesktop ? <DesktopExportButton /> : <EditorExportControl
           state={exportState} disabled={!hasTimelineContent} onOpen={openExportDialog}
           style={isCanvasMode ? { WebkitAppRegion: "no-drag" } as React.CSSProperties : undefined}
@@ -382,7 +402,17 @@ export const Toolbar: React.FC<{ canvasMode?: boolean }> = ({ canvasMode: isCanv
         onClose={closeModal}
         onExport={handleCustomExport}
         canvasMode={isCanvasMode}
-        onAddToQueue={isCanvasMode ? undefined : (settings, meta) => { addDialogExportToQueue(settings, { ...meta, sequenceId: exportSequenceId }); }}
+        onAddToQueue={(settings, meta) => {
+          if (isCanvasMode && extForFormat(settings.format, settings.codec) !== "mp4") {
+            toast.error(clipNow()("Export failed"), clipNow()("Choose MP4 to send a video to the canvas."));
+            return;
+          }
+          void addDialogExportToQueue(settings, {
+            ...meta,
+            sequenceId: exportSequenceId,
+            delivery: isCanvasMode ? "canvas" : undefined,
+          });
+        }}
         duration={exportProject.timeline?.duration ?? 0}
         projectWidth={exportProject.settings?.width ?? 1920}
         projectHeight={exportProject.settings?.height ?? 1080}

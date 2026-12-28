@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { clamp, fetchSkillCard, parseSlug } from './api.js'
 import { parseCategory } from './categories.js'
 import { assignConfig, dshHome, publicConfig, sanitizePatch, sanitizeSortBy, validateConfigPatchInput, writeOverlay } from './config-store.js'
@@ -18,7 +18,7 @@ import {
   type IconDnsLookup,
   type IconHttpsRequest,
 } from './icon-guard.js'
-import { BOOT_ID, progress, publicInstallStatus } from './dsh-cli.js'
+import { BOOT_ID, cancelPluginInstall, progress, publicInstallStatus } from './dsh-cli.js'
 import { decorateCatalog, invalidateCatalogMemos, loadCatalog } from './expert/catalog.js'
 import {
   findItem,
@@ -122,6 +122,7 @@ export const MUTATING_METHODS = new Set([
   'install',
   'uninstall',
   'pluginInstall',
+  'pluginInstallCancel',
   'pluginUninstall',
   'pluginRestart',
   'catalogInstall',
@@ -543,6 +544,15 @@ function handlePluginInstallStatusRoute(ctx: ApiContext): void {
   })
 }
 
+function handlePluginInstallCancelRoute(ctx: ApiContext): void {
+  const { req, res } = ctx
+  if (!trustedRestartRequest(req)) {
+    return sendJson(res, 403, { ok: false, error: 'pluginInstallCancel is limited to same-origin requests' })
+  }
+  const cancelled = cancelPluginInstall()
+  return sendJson(res, 200, { ok: true, cancelled })
+}
+
 function handlePluginRestartRoute(ctx: ApiContext): void {
   const { req, res } = ctx
   if (!trustedRestartRequest(req)) return sendJson(res, 403, { ok: false, error: 'restart is limited to same-origin requests' })
@@ -955,6 +965,7 @@ const API_ROUTE_TABLE: Record<string, ApiMethodHandler> = {
   plugins: handlePluginsRoute,
   installedPlugins: handleInstalledPluginsRoute,
   pluginInstall: handlePluginInstallRoute,
+  pluginInstallCancel: handlePluginInstallCancelRoute,
   pluginInstallStatus: handlePluginInstallStatusRoute,
   pluginRestart: handlePluginRestartRoute,
   detail: handleSkillDetail,
@@ -1031,15 +1042,64 @@ export function catalogAssetUrl(target: string): string | undefined {
   return `${MARKET_ASSET_CDN}/${rel}`
 }
 
+function isPathContained(rootReal: string, candidateReal: string): boolean {
+  const rel = relative(rootReal, candidateReal)
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+function resolveContainedIconFile(
+  candidate: string,
+  allowedRoot: string,
+  contentType: string,
+): { path: string; contentType: string } | null {
+  let rootReal: string
+  try {
+    const rootStat = lstatSync(allowedRoot)
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return null
+    rootReal = realpathSync(allowedRoot)
+  } catch {
+    return null
+  }
+  let st
+  try {
+    st = lstatSync(candidate)
+  } catch {
+    return null
+  }
+  if (st.isSymbolicLink() || !st.isFile() || st.size <= 0 || st.size > MAX_ICON_BYTES) return null
+  let realPath: string
+  try {
+    realPath = realpathSync(candidate)
+  } catch {
+    return null
+  }
+  if (!isPathContained(rootReal, realPath)) return null
+  return { path: realPath, contentType }
+}
+
+function readContainedIconBytes(filePath: string): Buffer {
+  const st = lstatSync(filePath)
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new HttpError('invalid icon file', 400)
+  }
+  if (st.size > MAX_ICON_BYTES) {
+    throw new HttpError(`icon exceeds ${MAX_ICON_BYTES} byte limit`, 413)
+  }
+  const bytes = readFileSync(filePath)
+  if (bytes.length > MAX_ICON_BYTES) {
+    throw new HttpError(`icon exceeds ${MAX_ICON_BYTES} byte limit`, 413)
+  }
+  return bytes
+}
+
 function resolveLocalCoverOrAvatar(target: string): { path: string; contentType: string } | null {
   // 1. 本地 catalog 封面图与专家头像 catalog/covers/<filename>
   if (target.startsWith('catalog/covers/')) {
     const fileName = target.slice('catalog/covers/'.length)
     if (/^(?:home\/|skills\/)?[a-z0-9][a-z0-9-]*\.(png|jpg|jpeg|webp)$/.test(fileName)) {
-      const coverPath = join(packageRoot(), 'catalog', 'covers', fileName)
-      if (existsSync(coverPath)) {
-        return { path: coverPath, contentType: detectImageContentType(fileName) }
-      }
+      const coversRoot = join(packageRoot(), 'catalog', 'covers')
+      const resolved = resolveContainedIconFile(join(coversRoot, fileName), coversRoot, detectImageContentType(fileName))
+      if (resolved) return resolved
     }
   }
 
@@ -1047,10 +1107,9 @@ function resolveLocalCoverOrAvatar(target: string): { path: string; contentType:
   if (target.startsWith('catalog/avatars/')) {
     const rel = target.slice('catalog/avatars/'.length)
     if (/^[a-zA-Z0-9._/-]+\.(png|jpg|jpeg|webp)$/i.test(rel) && !rel.includes('..')) {
-      const avatarPath = join(packageRoot(), 'catalog', 'avatars', rel)
-      if (existsSync(avatarPath)) {
-        return { path: avatarPath, contentType: detectImageContentType(rel) }
-      }
+      const avatarsRoot = join(packageRoot(), 'catalog', 'avatars')
+      const resolved = resolveContainedIconFile(join(avatarsRoot, rel), avatarsRoot, detectImageContentType(rel))
+      if (resolved) return resolved
     }
   }
 
@@ -1058,40 +1117,62 @@ function resolveLocalCoverOrAvatar(target: string): { path: string; contentType:
   const wbMatch = target.match(/^https:\/\/raw\.githubusercontent\.com\/infometa\/workbuddyskills\/(?:main|master)\/experts\/([a-zA-Z0-9._-]+)\/avatars\/([a-zA-Z0-9._-]+\.(?:png|jpg|jpeg|webp))$/)
   if (wbMatch) {
     const [, expertId, fileName] = wbMatch
-    const candidates = [
-      join(packageRoot(), 'catalog', 'avatars', expertId, fileName),
-      join(packageRoot(), 'catalog', 'experts', expertId, 'avatars', fileName),
-      join(packageRoot(), 'catalog', 'covers', `${expertId}-${fileName}`),
-      join(packageRoot(), 'catalog', 'covers', fileName),
+    const contentType = detectImageContentType(fileName)
+    const candidates: Array<[string, string]> = [
+      [join(packageRoot(), 'catalog', 'avatars', expertId, fileName), join(packageRoot(), 'catalog', 'avatars')],
+      [join(packageRoot(), 'catalog', 'experts', expertId, 'avatars', fileName), join(packageRoot(), 'catalog', 'experts')],
+      [join(packageRoot(), 'catalog', 'covers', `${expertId}-${fileName}`), join(packageRoot(), 'catalog', 'covers')],
+      [join(packageRoot(), 'catalog', 'covers', fileName), join(packageRoot(), 'catalog', 'covers')],
     ]
-    for (const c of candidates) {
-      if (existsSync(c)) {
-        return { path: c, contentType: detectImageContentType(fileName) }
-      }
+    for (const [candidate, root] of candidates) {
+      const resolved = resolveContainedIconFile(candidate, root, contentType)
+      if (resolved) return resolved
     }
     const wbCacheDir = join(homedir(), '.workbuddy', 'plugins', 'cache', 'experts', expertId)
     if (existsSync(wbCacheDir)) {
       try {
         const versions = readdirSync(wbCacheDir)
         for (const v of versions) {
-          const candidate = join(wbCacheDir, v, 'avatars', fileName)
-          if (existsSync(candidate)) {
-            return { path: candidate, contentType: detectImageContentType(fileName) }
-          }
+          const resolved = resolveContainedIconFile(join(wbCacheDir, v, 'avatars', fileName), wbCacheDir, contentType)
+          if (resolved) return resolved
         }
-      } catch {}
+      } catch (err) {
+        console.warn(`[omnimux-market] failed to scan workbuddy avatar cache: ${errorText(err)}`)
+      }
     }
   }
 
   return null
 }
 
-function getAvatarCacheDir(): string {
-  const dir = join(dshHome(), 'cache', 'market-avatars')
+function resolveValidatedAvatarCacheDir(createIfMissing: boolean): string | null {
   try {
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
-  } catch {}
-  return dir
+    const home = dshHome()
+    if (createIfMissing && !existsSync(home)) mkdirSync(home, { recursive: true })
+    const homeReal = realpathSync(home)
+    const cacheParent = join(home, 'cache')
+    const cacheDir = join(cacheParent, 'market-avatars')
+    for (const seg of [cacheParent, cacheDir]) {
+      let exists = false
+      try {
+        const st = lstatSync(seg)
+        if (st.isSymbolicLink() || !st.isDirectory()) return null
+        exists = true
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') return null
+      }
+      if (!exists) {
+        if (!createIfMissing) return null
+        mkdirSync(seg)
+      }
+    }
+    const realCacheDir = realpathSync(cacheDir)
+    if (!isPathContained(homeReal, realCacheDir)) return null
+    return realCacheDir
+  } catch (err) {
+    console.warn(`[omnimux-market] invalid avatar cache directory: ${errorText(err)}`)
+    return null
+  }
 }
 
 function applyIconSecurityHeaders(res: ServerResponse): void {
@@ -1100,52 +1181,86 @@ function applyIconSecurityHeaders(res: ServerResponse): void {
   res.setHeader('cross-origin-resource-policy', ICON_SECURITY_HEADERS['cross-origin-resource-policy'])
 }
 
+function isExistingRegularNonSymlink(filePath: string): boolean | 'missing' {
+  try {
+    const st = lstatSync(filePath)
+    return !st.isSymbolicLink() && st.isFile()
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return 'missing'
+    return false
+  }
+}
+
 function resolveAvatarDiskCache(targetUrl: string): { path: string; contentType: string; bytes: Buffer } | null {
   try {
-    const cacheDir = getAvatarCacheDir()
+    const cacheDir = resolveValidatedAvatarCacheDir(false)
+    if (!cacheDir) return null
     const hash = createHash('sha256').update(targetUrl).digest('hex')
     const filePath = join(cacheDir, `${hash}.bin`)
     const metaPath = join(cacheDir, `${hash}.meta.json`)
-    if (!existsSync(filePath) || !existsSync(metaPath)) return null
-    const binStat = lstatSync(filePath)
+    const resolvedBin = resolveContainedIconFile(filePath, cacheDir, 'application/octet-stream')
+    if (!resolvedBin) return null
     const metaStat = lstatSync(metaPath)
-    if (binStat.isSymbolicLink() || !binStat.isFile() || binStat.size <= 0 || binStat.size > MAX_ICON_BYTES) return null
     if (metaStat.isSymbolicLink() || !metaStat.isFile() || metaStat.size > 16 * 1024) return null
-    const meta = JSON.parse(readFileSync(metaPath, 'utf8')) as { contentType?: unknown }
+    const realMetaPath = realpathSync(metaPath)
+    if (!isPathContained(cacheDir, realMetaPath)) return null
+    const meta = JSON.parse(readFileSync(realMetaPath, 'utf8')) as { contentType?: unknown }
     const safeMetaType = normalizeSafeRasterMime(typeof meta.contentType === 'string' ? meta.contentType : '')
     if (!safeMetaType) return null
-    const bytes = readFileSync(filePath)
+    const bytes = readFileSync(resolvedBin.path)
     if (bytes.length > MAX_ICON_BYTES) return null
     const sniffed = sniffSafeRasterImageMime(bytes)
     if (!sniffed) return null
-    return { path: filePath, contentType: sniffed, bytes }
-  } catch {}
-  return null
+    return { path: resolvedBin.path, contentType: sniffed, bytes }
+  } catch (err) {
+    console.warn(`[omnimux-market] avatar cache read failed: ${errorText(err)}`)
+    return null
+  }
 }
 
-function saveAvatarDiskCache(
+export function saveAvatarDiskCache(
   targetUrl: string,
   body: Buffer,
   contentType: string,
   limits?: { maxEntries?: number; maxBytes?: number },
-): void {
-  if (body.length === 0 || body.length > MAX_ICON_BYTES) return
-  const cacheDir = getAvatarCacheDir()
+): boolean {
+  if (body.length === 0 || body.length > MAX_ICON_BYTES) return false
+  const cacheDir = resolveValidatedAvatarCacheDir(true)
+  if (!cacheDir) {
+    console.warn('[omnimux-market] avatar cache write rejected: unsafe cache directory')
+    return false
+  }
   const hash = createHash('sha256').update(targetUrl).digest('hex')
   const filePath = join(cacheDir, `${hash}.bin`)
   const metaPath = join(cacheDir, `${hash}.meta.json`)
+  const binState = isExistingRegularNonSymlink(filePath)
+  const metaState = isExistingRegularNonSymlink(metaPath)
+  if (binState === false || metaState === false) {
+    console.warn('[omnimux-market] avatar cache write rejected: target is symlink or non-regular file')
+    return false
+  }
   const nonce = `${process.pid}.${Date.now()}.${randomBytes(6).toString('hex')}`
-  const tmpBin = `${filePath}.${nonce}.tmp`
-  const tmpMeta = `${metaPath}.${nonce}.tmp`
+  const tmpBin = join(cacheDir, `${hash}.bin.${nonce}.tmp`)
+  const tmpMeta = join(cacheDir, `${hash}.meta.json.${nonce}.tmp`)
+  if (!isPathContained(cacheDir, resolve(tmpBin)) || !isPathContained(cacheDir, resolve(tmpMeta))) {
+    console.warn('[omnimux-market] avatar cache write rejected: temp path outside cache root')
+    return false
+  }
   try {
-    writeFileSync(tmpBin, body)
+    writeFileSync(tmpBin, body, { flag: 'wx' })
     renameSync(tmpBin, filePath)
-    writeFileSync(tmpMeta, JSON.stringify({ url: targetUrl, contentType, savedAt: Date.now() }))
+    writeFileSync(tmpMeta, JSON.stringify({ url: targetUrl, contentType, savedAt: Date.now() }), { flag: 'wx' })
     renameSync(tmpMeta, metaPath)
     pruneAvatarDiskCache(cacheDir, limits)
-  } catch {
-    try { rmSync(tmpBin, { force: true }) } catch {}
-    try { rmSync(tmpMeta, { force: true }) } catch {}
+    return true
+  } catch (err) {
+    console.warn(`[omnimux-market] avatar cache write failed: ${errorText(err)}`)
+    for (const tmp of [tmpBin, tmpMeta]) {
+      try { rmSync(tmp, { force: true }) } catch (rmErr) {
+        console.warn(`[omnimux-market] failed to clean avatar temp file: ${errorText(rmErr)}`)
+      }
+    }
+    return false
   }
 }
 
@@ -1174,7 +1289,7 @@ export async function handleIcon(
     if (target.startsWith('marketplace-icon:')) {
       const resolved = resolveMarketplaceIconFile(target)
       if (resolved) {
-        const bytes = readFileSync(resolved.path)
+        const bytes = readContainedIconBytes(resolved.path)
         res.statusCode = 200
         applyIconSecurityHeaders(res)
         res.setHeader('content-type', resolved.contentType)
@@ -1187,7 +1302,7 @@ export async function handleIcon(
     // 1. 本地真源（内置 covers、avatars、本地专家库镜像）优先，零网络开销
     const local = resolveLocalCoverOrAvatar(target)
     if (local) {
-      const bytes = readFileSync(local.path)
+      const bytes = readContainedIconBytes(local.path)
       res.statusCode = 200
       applyIconSecurityHeaders(res)
       res.setHeader('content-type', local.contentType)

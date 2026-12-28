@@ -20,6 +20,7 @@ const SEARCH_DEBOUNCE_MS = 280
 
 export function AnalyticsTab({
   accounts = [],
+  progressTasks = [],
   t,
   notify,
   reloadAll,
@@ -37,6 +38,7 @@ export function AnalyticsTab({
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(null)
   const [syncing, setSyncing] = useState(false)
+  const [cancellingSync, setCancellingSync] = useState(false)
   const [syncError, setSyncError] = useState(null)
   const [healthFilter, setHealthFilter] = useState('all')
   const [postPage, setPostPage] = useState(1)
@@ -54,6 +56,9 @@ export function AnalyticsTab({
   const requestSeqRef = useRef(0)
   const compareSeqRef = useRef(0)
   const drawerSeqRef = useRef(0)
+  const syncInFlightRef = useRef(false)
+  const cancelInFlightRef = useRef(false)
+  const prevActiveSyncIdRef = useRef(null)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -214,7 +219,49 @@ export function AnalyticsTab({
       })
   }, [t])
 
+  const activeSyncTask = useMemo(() => {
+    const list = Array.isArray(progressTasks) ? progressTasks : []
+    return (
+      list.find((item) => item?.kind === 'analytics' && item?.status === 'running' && String(item.id || '').startsWith('analytics_'))
+      || list.find((item) => item?.kind === 'analytics' && item?.status === 'running')
+      || null
+    )
+  }, [progressTasks])
+
+  const isSyncActive = syncing || Boolean(activeSyncTask)
+
+  useEffect(() => {
+    const prevId = prevActiveSyncIdRef.current
+    const nextId = activeSyncTask?.id || null
+    prevActiveSyncIdRef.current = nextId
+    if (prevId && !nextId) {
+      void Promise.all([
+        mountedRef.current && currentLoad.current({ silent: true }),
+        reloadAll?.({ silent: true }),
+      ])
+    }
+  }, [activeSyncTask?.id, reloadAll])
+
+  const handleCancelSync = async () => {
+    const targetId = activeSyncTask?.taskId || activeSyncTask?.id
+    if (!targetId || cancelInFlightRef.current) return
+    cancelInFlightRef.current = true
+    setCancellingSync(true)
+    try {
+      await api.cancelAnalyticsSync(targetId)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('errorOperation')
+      setSyncError(msg)
+      notify?.(msg, true)
+    } finally {
+      cancelInFlightRef.current = false
+      if (mountedRef.current) setCancellingSync(false)
+    }
+  }
+
   const handleSyncNow = async () => {
+    if (syncInFlightRef.current || activeSyncTask) return
+    syncInFlightRef.current = true
     setSyncing(true)
     setSyncError(null)
     try {
@@ -223,23 +270,27 @@ export function AnalyticsTab({
         ...(accountId !== 'all' ? { accountId } : {}),
         headless: true,
         autoClose: 'pool',
+        async: true,
       })
-      await Promise.all([
-        mountedRef.current && currentLoad.current({ silent: true }),
-        reloadAll?.({ silent: true }),
-      ])
-      if (res?.failedCount > 0) {
-        const failedMsg = t('anaSyncPartialFail')
-          .replace('{ok}', String(res.syncedCount || 0))
-          .replace('{fail}', String(res.failedCount || 0))
-        setSyncError(failedMsg)
+      if (!res?.accepted) {
+        await Promise.all([
+          mountedRef.current && currentLoad.current({ silent: true }),
+          reloadAll?.({ silent: true }),
+        ])
+        if (res?.failedCount > 0) {
+          const failedMsg = t('anaSyncPartialFail')
+            .replace('{ok}', String(res.syncedCount || 0))
+            .replace('{fail}', String(res.failedCount || 0))
+          setSyncError(failedMsg)
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorOperation')
       setSyncError(msg)
       notify?.(msg, true)
     } finally {
-      setSyncing(false)
+      syncInFlightRef.current = false
+      if (mountedRef.current) setSyncing(false)
     }
   }
 
@@ -307,11 +358,11 @@ export function AnalyticsTab({
             <Button
               variant="primary"
               size="sm"
-              loading={syncing}
-              disabled={!hasAccounts || syncing}
+              loading={isSyncActive}
+              disabled={!hasAccounts || isSyncActive}
               onClick={handleSyncNow}
             >
-              {syncing ? t('anaSyncing') : t('anaSyncNow')}
+              {isSyncActive ? t('anaSyncing') : t('anaSyncNow')}
             </Button>
           </div>
         )}
@@ -325,6 +376,28 @@ export function AnalyticsTab({
           </div>
           <Button variant="primary" size="sm" onClick={() => void loadDashboard()}>
             {t('anaRetry')}
+          </Button>
+        </div>
+      )}
+
+      {activeSyncTask && (
+        <div className="omnimux-social-notice" data-tone="info" role="status" data-analytics-sync-bar="true">
+          <div className="omnimux-social-notice-col">
+            <span>
+              {activeSyncTask.detail
+                ? `${activeSyncTask.label || t('anaSyncing')} ${activeSyncTask.detail}`
+                : (activeSyncTask.label || t('anaSyncing'))}
+            </span>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={cancellingSync}
+            disabled={cancellingSync}
+            data-analytics-sync-cancel="true"
+            onClick={() => void handleCancelSync()}
+          >
+            {t('cancel')}
           </Button>
         </div>
       )}
@@ -394,8 +467,8 @@ export function AnalyticsTab({
             title={t('anaEmptyNoDataTitle')}
             description={t('anaEmptyNoDataDesc')}
             action={(
-              <Button variant="primary" size="sm" loading={syncing} disabled={!hasAccounts || syncing} onClick={handleSyncNow}>
-                {syncing ? t('anaSyncing') : t('anaSyncNow')}
+              <Button variant="primary" size="sm" loading={isSyncActive} disabled={!hasAccounts || isSyncActive} onClick={handleSyncNow}>
+                {isSyncActive ? t('anaSyncing') : t('anaSyncNow')}
               </Button>
             )}
             secondaryAction={reauthHandles.length > 0 && onOpenAccounts ? (

@@ -99,15 +99,25 @@ export function smartRenderDetail(report: ExportJob["smartRender"]): string {
   return `${report.summary} (${reason}${more})`;
 }
 
+const CANVAS_STATUS_LABEL = {
+  reserved: "Canvas reserved",
+  uploading: "Uploading to canvas",
+  committed: "Saved to canvas",
+  superseded: "Superseded",
+  "canvas-failed": "Canvas save failed",
+} as const;
+
 function JobRow({ job, queuedIndex, queuedCount }: { job: ExportJob; queuedIndex: number; queuedCount: number }) {
   const t = useClipT();
   const store = useExportQueueStore.getState();
   const pct = Math.round(job.progress * 100);
+  const canvasLabel = job.delivery === "canvas" && job.canvas?.status ? t(CANVAS_STATUS_LABEL[job.canvas.status]) : null;
   const detail =
     job.status === "running"
       ? `${pct}% · ${job.phase} · ETA ${formatClock(job.etaMs)} · ${formatClock(job.elapsedMs)} elapsed`
       : job.status === "completed"
         ? [
+            canvasLabel ?? "",
             formatBytes(job.output?.bytes ?? 0),
             `${formatClock(job.elapsedMs)} to export`,
             job.framesFromCache ? `${job.framesFromCache}/${job.totalFrames ?? "?"} frames from previews` : "",
@@ -117,12 +127,14 @@ function JobRow({ job, queuedIndex, queuedCount }: { job: ExportJob; queuedIndex
             .filter(Boolean)
             .join(" · ")
         : job.status === "queued"
-          ? "Waiting"
-          : (job.error ?? STATUS_LABEL[job.status]);
+          ? canvasLabel ?? "Waiting"
+          : (job.error ?? canvasLabel ?? STATUS_LABEL[job.status]);
   return (
     <li
       data-testid="export-queue-job"
       data-status={job.status}
+      data-delivery={job.delivery ?? "browser"}
+      data-canvas-status={job.canvas?.status ?? ""}
       data-job-id={job.id}
       className="flex flex-col gap-1 border-b border-border px-3 py-2 last:border-b-0"
     >
@@ -185,11 +197,25 @@ function JobRow({ job, queuedIndex, queuedCount }: { job: ExportJob; queuedIndex
           </IconButton>
         )}
         {(job.status === "failed" || job.status === "cancelled" || job.status === "interrupted") && (
-          <IconButton label={t("Retry {0}", [job.outputName])} onClick={() => store.retry(job.id)}>
-            <RotateCcw size={13} />
-          </IconButton>
+          <>
+            {job.delivery === "canvas" && job.canvas?.status === "canvas-failed" && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="h-6 px-2 text-[10px]"
+                onClick={() => void store.retryCanvasCommit(job.id)}
+              >
+                {t("Retry canvas save")}
+              </Button>
+            )}
+            <IconButton label={t("Retry {0}", [job.outputName])} onClick={() => store.retry(job.id)}>
+              <RotateCcw size={13} />
+            </IconButton>
+          </>
         )}
         {job.status === "completed" &&
+          job.delivery !== "canvas" &&
           (isDesktop() && job.output?.path ? (
             <IconButton label={t("Reveal {0} in folder", [job.outputName])} onClick={() => void store.reveal(job.id)}>
               <FolderOpen size={13} />

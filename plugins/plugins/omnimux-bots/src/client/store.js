@@ -6,6 +6,10 @@ export const EMPTY_ROOM_COMPOSER = Object.freeze({ draft: '', sending: false, fa
 const emptyLocalAgents = Object.freeze({ builtIn: empty, custom: empty, profiles: empty, retiredProfiles: empty, dirs: empty, refreshedAt: null })
 const ACTION_ROUTE_THRESHOLD_BYTES = 24 * 1024
 const ACTIVE_ROOM_STORAGE_KEY = 'omnimux:bots:activeRoomId'
+const ROOM_COMPOSERS_STORAGE_KEY = 'omnimux:bots:roomComposers'
+const MAX_ROOM_COMPOSER_STORAGE_BYTES = 16 * 1024
+const MAX_PERSISTED_ROOMS = 20
+const MAX_PERSISTED_FAILURES_PER_ROOM = 10
 const ACTIVE_TASK_STATUSES = new Set(['running', 'waiting_work', 'waiting_approval'])
 const loading = {
   phase: 'loading',
@@ -50,6 +54,53 @@ function withSessionStorage(readStorage, action) {
   }
 }
 
+function safeComposerStorage(readStorage, action) {
+  try {
+    const storage = readStorage()
+    return storage && action(storage)
+  } catch (error) {
+    console.debug?.('omnimux-bots: roomComposers storage unavailable', error?.name ?? error?.message)
+    return undefined
+  }
+}
+
+function utf8Size(text) {
+  return new TextEncoder().encode(text).byteLength
+}
+
+function sanitizeComposerFailures(list) {
+  if (!Array.isArray(list)) return empty
+  const out = list
+    .filter(item => item && typeof item.text === 'string' && typeof item.requestId === 'string' && item.text.length > 0 && item.requestId.length > 0)
+    .slice(-MAX_PERSISTED_FAILURES_PER_ROOM)
+    .map(item => ({
+      text: item.text,
+      requestId: item.requestId,
+      code: typeof item.code === 'string' && item.code ? item.code : 'internal',
+    }))
+  return out.length > 0 ? out : empty
+}
+
+function loadRoomComposers(readStorage) {
+  const map = new Map()
+  const raw = safeComposerStorage(readStorage, storage => storage.getItem(ROOM_COMPOSERS_STORAGE_KEY))
+  if (typeof raw !== 'string' || !raw || utf8Size(raw) > MAX_ROOM_COMPOSER_STORAGE_BYTES) return map
+  try {
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return map
+    for (const [roomId, entry] of Object.entries(parsed).slice(0, MAX_PERSISTED_ROOMS)) {
+      if (!roomId || !entry || typeof entry !== 'object') continue
+      const draft = typeof entry.draft === 'string' ? entry.draft : ''
+      const failures = sanitizeComposerFailures(entry.failures)
+      if (!draft && failures.length === 0) continue
+      map.set(roomId, { draft, sending: false, failures })
+    }
+  } catch (error) {
+    console.debug?.('omnimux-bots: ignored invalid persisted roomComposers JSON', error?.message)
+  }
+  return map
+}
+
 export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStorage = () => globalThis.sessionStorage }) {
   const listeners = new Set()
   const roomEventListeners = new Set()
@@ -59,9 +110,29 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
   const inFlightCatalogs = new Map()
   const liveSpeakersByRoom = new Map()
   // Room drafts and unsent message bodies stay in this tab's client instance,
-  // including when the group stage is temporarily unmounted.
-  const roomComposers = new Map()
+  // including when the group stage is temporarily unmounted or reloaded.
+  const roomComposers = loadRoomComposers(readStorage)
   const roomComposerListeners = new Set()
+
+  function persistRoomComposers() {
+    const entries = []
+    for (const [roomId, composer] of roomComposers) {
+      const draft = typeof composer?.draft === 'string' ? composer.draft : ''
+      const failures = sanitizeComposerFailures(composer?.failures)
+      if (!draft && failures.length === 0) continue
+      entries.push([roomId, { draft, failures }])
+    }
+    const bounded = entries.slice(-MAX_PERSISTED_ROOMS)
+    while (bounded.length > 0) {
+      const payload = JSON.stringify(Object.fromEntries(bounded))
+      if (utf8Size(payload) <= MAX_ROOM_COMPOSER_STORAGE_BYTES) {
+        safeComposerStorage(readStorage, storage => storage.setItem(ROOM_COMPOSERS_STORAGE_KEY, payload))
+        return
+      }
+      bounded.shift()
+    }
+    safeComposerStorage(readStorage, storage => storage.removeItem(ROOM_COMPOSERS_STORAGE_KEY))
+  }
   const lifetime = new AbortController()
   let activeRoomId = withSessionStorage(readStorage, storage => storage.getItem(ACTIVE_ROOM_STORAGE_KEY)) || undefined
   let snapshot = { ...loading, activeRoomId }
@@ -251,11 +322,13 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     } else {
       roomComposers.set(roomId, composer)
     }
+    persistRoomComposers()
     for (const listener of roomComposerListeners) listener()
   }
 
   function clearRoomComposer(roomId) {
     if (!roomComposers.delete(roomId)) return
+    persistRoomComposers()
     for (const listener of roomComposerListeners) listener()
   }
 

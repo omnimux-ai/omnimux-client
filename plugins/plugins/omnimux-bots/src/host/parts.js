@@ -3,7 +3,7 @@
  * checkpoint compaction overrides (`ctx.compaction`), externalized segment notes,
  * and zero-LLM handoff acknowledgement via Hub `omnimuxBotLlmBridge`.
  */
-import { createContextRuntime } from './context-runtime.js'
+import { createContextRuntime, requestWindowRoute } from './context-runtime.js'
 import { BOTS_SOURCE_KIND, HANDOFF_ACK } from './delivery.js'
 import {
   createClock,
@@ -214,7 +214,14 @@ export function install(rt) {
   const sessionLostRetries = new Map()
 
   if (typeof ctx?.on === 'function') {
-    const offStop = ctx.on('workspace/session-stop', keepSessionLive)
+    const offStop = ctx.on('workspace/session-stop', ({ sessionIds }) => {
+      // The same signal is sent before permanent deletion. Only a session
+      // already archived by the workspace can be restored here.
+      const archived = ctx.workspaceRegistry?.archivedSessionIds
+      for (const sessionId of sessionIds) {
+        if (archived?.includes(sessionId)) keepSessionLive({ sessionId })
+      }
+    })
     if (typeof offStop === 'function') disposers.push(offStop)
 
     const offAct = ctx.on('workspace/session-activity', (req, next) => {
@@ -251,26 +258,28 @@ export function install(rt) {
     })
     if (typeof offInboxInserted === 'function') disposers.push(offInboxInserted)
 
-    const offReqErr = ctx.on('agent/request-error', async ({ agent, failure }, next) => {
-      if (!isReadOnly() && agent?.id && rt.isBotSession?.(agent.id) && !isLocalSession(agent.session) && isOverflowFailure(failure)) {
-        const route = agent.session?.requestHeader?.()?.config
-        if (route?.provider && route?.model) {
-          const currentLines = await resolveLinesForSession(agent.session).catch(() => undefined)
-          contextRuntime.learnWindowCeiling?.(route, {
-            error: failure,
-            code: failure?.code,
-            status: failure?.status ?? failure?.statusCode,
-            message: failure?.message,
-            lastInputTokens: tokensOf(agent.session),
-            currentHard: currentLines?.hard,
-            currentWindowSource: currentLines?.source,
-          })
-        }
+    const offRequestFinish = ctx.on('agent/request-finish', async ({ agent, reason, config: attempted }, next) => {
+      if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
+      if (!agent?.id || isReadOnly() || !rt.isBotSession?.(agent.id)) return next()
+
+      // The session header may already describe another attempt with a different output reserve.
+      const { failure } = reason
+      if (attempted?.provider && attempted.model && isOverflowFailure(failure) && !contextRuntime.isLocal(agent.session, attempted)) {
+        const route = requestWindowRoute(agent.session, attempted)
+        const currentLines = await resolveLinesForSession(agent.session, route).catch(err => {
+          rt.warn?.('omnimux-bots: context window lookup failed: %s', err)
+        })
+        contextRuntime.learnWindowCeiling?.(route, {
+          error: failure,
+          code: failure.code,
+          status: failure.status,
+          message: failure.message,
+          lastInputTokens: tokensOf(agent.session),
+          currentHard: currentLines?.hard,
+          currentWindowSource: currentLines?.source,
+        })
       }
-      if (failure?.code !== 'LOCAL_AGENT_SESSION_LOST' || !agent?.id || isReadOnly()) {
-        return next()
-      }
-      if (!rt.isBotSession?.(agent.id) || rt.roomOf?.(agent.id) !== undefined) {
+      if (reason.kind !== 'error' || failure.code !== 'LOCAL_AGENT_SESSION_LOST' || rt.roomOf?.(agent.id) !== undefined) {
         return next()
       }
       const ownerKey = rt.selfOf?.(agent.id) ?? agent.id
@@ -291,7 +300,7 @@ export function install(rt) {
       }
       return next()
     })
-    if (typeof offReqErr === 'function') disposers.push(offReqErr)
+    if (typeof offRequestFinish === 'function') disposers.push(offRequestFinish)
 
     const offDisposed = ctx.on('agent/disposed', ({ agent }) => {
       const sid = agent?.id

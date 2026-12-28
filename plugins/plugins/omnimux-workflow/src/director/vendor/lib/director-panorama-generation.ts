@@ -1,7 +1,7 @@
 import { assertUserScope, captureUserScope, directorServices, operationContext } from '../../services';
 import type { DirectorTaskUpdate } from '../../contract';
 export const DIRECTOR_PANORAMA_PROMPT = '以参考图中的主体、材质和光影为基础，将环境扩展成完整的 360 度等距柱状全景图。输出 2:1 比例的连续单幅画面，左右边缘自然无缝衔接，保持真实空间尺度；不要拼贴、边框、文字、水印或拍摄设备。';
-export async function generateDirectorPanorama(input: { file: File; sceneId: string; projectId?: string; signal?: AbortSignal; onTaskUpdate?: (task: DirectorTaskUpdate) => void }) {
+export async function generateDirectorPanorama(input: { file: File; sceneId: string; projectId?: string; taskNodeId?: string; requestId?: string; signal?: AbortSignal; onTaskUpdate?: (task: DirectorTaskUpdate) => void }) {
   const expected = captureUserScope();
   const { props } = directorServices();
   if (!props.adapters.generatePanorama) throw new Error('图片生成服务不可用，本地摆场仍可使用');

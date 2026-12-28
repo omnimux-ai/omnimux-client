@@ -418,7 +418,7 @@ export function createAgentConnectionService(deps = {}) {
       const rows = await scan({ refresh, modelsMode: 'cached' })
       const agents = await withAuthAndSubscription(rows, new Map(), { skipPendingAcpAuth: true })
       notifyCliAgents(agents, false)
-      return { status: 200, body: { agents } }
+      return { status: 200, body: { agents, updatingIds: [...updating] } }
     }
     const catalogScans = new Map()
     if (refresh) {
@@ -426,7 +426,7 @@ export function createAgentConnectionService(deps = {}) {
     }
     const agents = await withAuthAndSubscription(await scan({ refresh }), catalogScans)
     notifyCliAgents(agents, refresh)
-    return { status: 200, body: { agents } }
+    return { status: 200, body: { agents, updatingIds: [...updating] } }
   }
 
   async function scanAgentModels({ id, refresh = false, signal } = {}) {
@@ -498,6 +498,7 @@ export function createAgentConnectionService(deps = {}) {
         body: {
           checkedAt: Number.isFinite(result?.checkedAt) ? result.checkedAt : Date.now(),
           updates: result && typeof result.updates === 'object' && result.updates ? result.updates : {},
+          updatingIds: [...updating],
         },
       }
     },

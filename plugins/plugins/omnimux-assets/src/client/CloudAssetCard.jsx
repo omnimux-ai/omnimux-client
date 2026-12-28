@@ -370,7 +370,7 @@ export function CloudTileMedia(props) {
  * }} props
  */
 export function CloudAssetCard(props) {
-  const { asset, t, playing, onTogglePlay, onPreview, aspect, autoplaySuppressed = false, saved = false, saving = false, onSave, priority = 'auto' } = props
+  const { asset, t, playing, onTogglePlay, onPreview, aspect, autoplaySuppressed = false, saved = false, saving = false, saveProgress = null, onSave, onCancelSave, priority = 'auto' } = props
   const [broken, setBroken] = useState(false)
   const [hovering, setHovering] = useState(false)
   const [added, setAdded] = useState(false)
@@ -466,6 +466,11 @@ export function CloudAssetCard(props) {
     if (!canSave) return
     if (saved || saving) return
     onSave?.(asset)
+  }
+
+  const handleCancelSave = (event) => {
+    event.stopPropagation()
+    onCancelSave?.(asset)
   }
 
   // 悬停直接播放试听（音频/角色卡）。
@@ -575,6 +580,17 @@ export function CloudAssetCard(props) {
             {added ? <CheckIcon size={16} /> : <ChatIcon size={16} />}
           </IconButton> : null}
         </div>
+      ) : null}
+      {saving && canSave && typeof onCancelSave === 'function' ? (
+        <button /* exempt-ui01: cancel in-flight cloud save */
+          type="button"
+          className="omnimux-assets-cloud-cancel"
+          aria-label={t('cloud.save.cancel')}
+          onClick={handleCancelSave}
+        >
+          {saveProgress?.percent != null ? `${saveProgress.percent}% ` : ''}
+          {t('cloud.save.cancel')}
+        </button>
       ) : null}
       <div
         className="omnimux-assets-card-body"

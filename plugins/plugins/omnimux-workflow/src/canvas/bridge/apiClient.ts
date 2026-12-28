@@ -317,6 +317,30 @@ export function reversePromptImage(
   );
 }
 
+/** 视频节点：反推提示词（经 Hub headlessSkill 视频理解） */
+export function reversePromptVideo(
+  workspaceId: string,
+  payload: import('../../workflow/videoReversePrompt/schema.ts').ReversePromptVideoRequest,
+  opts?: { signal?: AbortSignal },
+): Promise<ApiResult<import('../../workflow/videoReversePrompt/schema.ts').ReversePromptVideoResponse>> {
+  return request<import('../../workflow/videoReversePrompt/schema.ts').ReversePromptVideoResponse>(
+    WORKFLOW_API_ROUTES.reversePromptVideo(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload, ...(opts?.signal ? { signal: opts.signal } : {}) },
+  );
+}
+
+/** 视频节点：逐帧拉片（分镜/动态/音乐多维表格 .htable） */
+export function breakdownVideo(
+  workspaceId: string,
+  payload: import('../../workflow/videoBreakdown/schema.ts').BreakdownVideoRequest,
+  opts?: { signal?: AbortSignal },
+): Promise<ApiResult<import('../../workflow/videoBreakdown/schema.ts').BreakdownVideoResponse>> {
+  return request<import('../../workflow/videoBreakdown/schema.ts').BreakdownVideoResponse>(
+    WORKFLOW_API_ROUTES.breakdownVideo(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload, ...(opts?.signal ? { signal: opts.signal } : {}) },
+  );
+}
+
 /** 视频节点：生成视频逐镜头分镜表表格节点 (.htable，含分镜图附件) */
 export function storyboardVideo(
   workspaceId: string,

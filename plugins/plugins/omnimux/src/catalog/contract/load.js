@@ -91,8 +91,10 @@ function loadPrecompiledSpecsCache() {
       precompiledSpecsCache = parsed.files;
       return precompiledSpecsCache;
     }
-  } catch {
-    // Missing or malformed optional build cache transparently falls back to YAML parsing.
+  } catch (err) {
+    if (err?.code !== 'ENOENT') {
+      console.warn?.('omnimux: failed to load precompiled contract specs cache, falling back to YAML', err instanceof Error ? err.message : String(err));
+    }
   }
   precompiledSpecsCache = null;
   return null;

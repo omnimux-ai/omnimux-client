@@ -10,6 +10,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSaveRemoteAudio } from '../../hooks/useSaveRemoteAudio.ts';
+import { DIRECTOR_RETRY_EVENT, isDirectorTaskActive, isDirectorTaskOrigin } from '../../../components/director-panel/directorTaskActivity';
 import { AudioLines, Check, Clapperboard, Copy, Download, FileEdit, FileJson, FileSpreadsheet, Focus, Layers, MessageSquarePlus, Music, RefreshCw, Scan, Upload } from 'lucide-react';
 import { type NodeProps, useReactFlow } from '@xyflow/react';
 import type { MaterialNodeData, MaterialType, MaterialTool } from '../../../types/materialNode';
@@ -135,8 +136,13 @@ import {
   retrySpeechToTextNode,
 } from './nodeMediaOperations';
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
+import { VideoBreakdownModal } from '../VideoTools/VideoBreakdownModal';
+import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal';
+import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
 import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
+import { VideoReshootBar } from '../VideoTools/VideoReshootBar';
+import { VideoSmartExtendBar, VideoSmartExtendCue } from '../VideoTools/VideoSmartExtendBar';
 import { VideoCropOverlay } from '../VideoTools/VideoCropOverlay';
 import { VideoCropBar } from '../VideoTools/VideoCropBar';
 import { VideoSubtitleRemoveOverlay } from '../VideoTools/VideoSubtitleRemoveOverlay';
@@ -147,6 +153,12 @@ import { useVideoTrimAction } from '../../hooks/useVideoTrimAction';
 import { useVideoCropAction } from '../../hooks/useVideoCropAction';
 import { useVideoCleanRegionAction } from '../../hooks/useVideoCleanRegionAction';
 import { useVideoSeparateAvAction } from '../../hooks/useVideoSeparateAvAction';
+import { useVideoReversePromptAction } from '../../hooks/useVideoReversePromptAction';
+import { useVideoBreakdownAction } from '../../hooks/useVideoBreakdownAction';
+import { useVideoReshootAction } from '../../hooks/useVideoReshootAction';
+import { useVideoSmartExtendAction } from '../../hooks/useVideoSmartExtendAction';
+import { useVideoElementReplaceAction } from '../../hooks/useVideoElementReplaceAction';
+import { useVideoCreativeIntroAction } from '../../hooks/useVideoCreativeIntroAction';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
 import { VIDEO_CROP_ORIGIN, type CropNormalizedRect } from '../../utils/planVideoCropDownstream.ts';
 import { VIDEO_REMOVE_SUBTITLE_ORIGIN } from '../../utils/planVideoCleanRegionDownstream.ts';
@@ -154,6 +166,7 @@ import {
   VIDEO_SEPARATE_AUDIO_ORIGIN,
   VIDEO_SEPARATE_VIDEO_ORIGIN,
 } from '../../utils/planVideoSeparateAvDownstream.ts';
+import { VIDEO_REVERSE_PROMPT_ORIGIN } from '../../utils/planVideoReversePromptDownstream.ts';
 import type { CleanRegionBox, SubtitleRemoveMode } from '../../../../workflow/videoCleanRegion/schema.ts';
 import type { SeparateAvAudioFormat, SeparateAvMode } from '../../../../workflow/videoSeparateAv/schema.ts';
 
@@ -209,7 +222,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const executionErrorDetail = nodeData.executionErrorDetail as GenerationErrorDetail | undefined;
   const simulated = nodeData.simulated === true;
   const mediaAssets = nodeData.mediaAssets as MediaAssetLike[] | undefined;
-  const { catalog: runtimeCatalog, workspaceId: runtimeWorkspaceId } = useCanvasRuntime();
+  const { catalog: runtimeCatalog, workspaceId: runtimeWorkspaceId, getLiveWorkspaceId } = useCanvasRuntime();
   const catalog = runtimeCatalog ?? (data as { __catalog?: CapabilityCatalog }).__catalog ?? null;
   const resolvedWorkspaceId =
     runtimeWorkspaceId ?? (typeof nodeData.__workspaceId === 'string' ? nodeData.__workspaceId : null);
@@ -239,6 +252,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [submitPending, setSubmitPending] = useState(false);
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
+  const [videoBreakdownOpen, setVideoBreakdownOpen] = useState(false);
+  const [videoElementReplaceOpen, setVideoElementReplaceOpen] = useState(false);
+  const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
   const [videoPreviewOpen, setVideoPreviewOpen] = useState(false);
   const [activeVideoInlineTool, setActiveVideoInlineTool] = useState<ActiveVideoInlineTool>(null);
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
@@ -1637,6 +1653,120 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     t,
   });
 
+  const videoReversePromptAction = useVideoReversePromptAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    sourceVideoNodeId: (nodeData as Record<string, unknown>).sourceVideoNodeId as string | undefined,
+    sourceVideoPath: (nodeData as Record<string, unknown>).sourceVideoPath as string | undefined,
+    getWorkspaceId: () => resolvedWorkspaceIdRef.current,
+    getCanvasWorkspaceId: getLiveWorkspaceId,
+    isTargetActive,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
+
+  const videoBreakdownAction = useVideoBreakdownAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    getWorkspaceId: () => resolvedWorkspaceIdRef.current,
+    getCanvasWorkspaceId: getLiveWorkspaceId,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
+
+  const videoReshootAction = useVideoReshootAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    durationSeconds:
+      typeof (nodeData as Record<string, unknown>).duration === 'number'
+        ? ((nodeData as Record<string, unknown>).duration as number)
+        : 10,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    catalog: resolvedCatalog,
+    getLiveWorkspaceId,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    onDone: () => setActiveVideoInlineTool(null),
+    t,
+  });
+
+  const handleOpenClipReshoot = useCallback(() => {
+    setActiveVideoInlineTool((prev) => (prev?.kind === 'reshoot' ? null : { kind: 'reshoot' }));
+  }, []);
+
+  const videoSmartExtendAction = useVideoSmartExtendAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    durationSeconds:
+      typeof (nodeData as Record<string, unknown>).duration === 'number'
+        ? ((nodeData as Record<string, unknown>).duration as number)
+        : 10,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    catalog: resolvedCatalog,
+    getLiveWorkspaceId,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    onDone: () => setActiveVideoInlineTool(null),
+    t,
+  });
+
+  const handleOpenSmartExtend = useCallback(() => {
+    setActiveVideoInlineTool((prev) => (prev?.kind === 'smart-extend' ? null : { kind: 'smart-extend' }));
+  }, []);
+
+  const videoElementReplaceAction = useVideoElementReplaceAction({
+    open: videoElementReplaceOpen,
+    nodeId: id,
+    label,
+    nodeWidth,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    catalog: resolvedCatalog,
+    getLiveWorkspaceId,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
+
+  const videoCreativeIntroAction = useVideoCreativeIntroAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    catalog: resolvedCatalog,
+    getLiveWorkspaceId,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    onSuccessClose: () => setVideoCreativeIntroOpen(false),
+    t,
+  });
   const handleOpenRemoveSubtitle = useCallback((mode: SubtitleRemoveMode) => {
     const nextKind = mode === 'auto' ? 'subtitle-auto' : 'subtitle-box';
     if (activeVideoInlineTool?.kind === nextKind) {
@@ -1664,6 +1794,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onVideoCrop: handleOpenVideoCrop,
     onRemoveSubtitle: handleOpenRemoveSubtitle,
     onSeparateAv: (mode) => { void videoSeparateAction.runSeparate(mode); },
+    onReversePrompt: () => { void videoReversePromptAction.runReversePrompt(); },
+    onFrameBreakdown: () => setVideoBreakdownOpen(true),
+    onClipReshoot: handleOpenClipReshoot,
+    onSmartExtend: handleOpenSmartExtend,
+    onElementReplace: () => setVideoElementReplaceOpen(true),
+    onCreativeIntro: () => setVideoCreativeIntroOpen(true),
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -2211,6 +2347,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [IMAGE_CROP_ORIGIN]: 'imgTool.crop.interrupted',
       [IMAGE_GRID_SPLIT_ORIGIN]: 'imgTool.gridSplit.interrupted',
       [IMAGE_ANNOTATE_ORIGIN]: 'imgTool.annotate.interrupted',
+      [VIDEO_REVERSE_PROMPT_ORIGIN]: 'reversePromptVideo.toast.interrupted',
     };
     const interruptedKey = interruptedKeyMap[staleOrigin];
     if (!interruptedKey) return;
@@ -2226,7 +2363,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       executionProgressMessage: undefined,
       status: 'failed',
       ...(staleOrigin === AUDIO_EXTRACT_ORIGIN ? { audioExtractActive: true } : {}),
-      ...(staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN
+      ...(staleOrigin === VIDEO_REVERSE_PROMPT_ORIGIN
+        ? { content: '', reversePromptModel: undefined }
+        : staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN
         ? {
             realPath: undefined,
             real_path: undefined,
@@ -2399,6 +2538,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
 
   const offlineRecovery = useMemo(() => {
     if (!effectiveOffline) return undefined;
+    if (isDirectorTaskOrigin(nodeData.origin)) {
+      const origin = nodeData.origin;
+      return { hint: t('node.offlineDerivedHint'), action: { label: t('node.regenerate'), onClick: () => { window.dispatchEvent(new CustomEvent(DIRECTOR_RETRY_EVENT, { detail: { nodeId: id, origin } })); }, disabled: isDirectorTaskActive(origin, id) } };
+    }
     if (nodeData.origin === VIDEO_EXTRACTION_ORIGIN) {
       return {
         hint: t('node.offlineExtractHint'),
@@ -2514,6 +2657,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   ]);
 
   const handleMediaRetry = useCallback(() => {
+    if (isDirectorTaskOrigin(nodeData.origin)) {
+      window.dispatchEvent(new CustomEvent(DIRECTOR_RETRY_EVENT, { detail: { nodeId: id, origin: nodeData.origin } }));
+      return;
+    }
     if (nodeData.origin === VIDEO_EXTRACTION_ORIGIN) {
       void handleRetryVideoExtraction();
       return;
@@ -2774,6 +2921,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                         retrySpeechToTextNode(id, t, resolvedWorkspaceId, () => resolvedWorkspaceIdRef.current);
                         return;
                       }
+                      if (nodeData.origin === VIDEO_REVERSE_PROMPT_ORIGIN) {
+                        void videoReversePromptAction.retryReversePrompt();
+                        return;
+                      }
                       handleGenerate();
                     }}
                   >
@@ -2854,6 +3005,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                   onMoveRegion={videoCleanAction.moveRegion}
                   onRemoveRegion={videoCleanAction.removeRegion}
                 />
+              ) : activeVideoInlineTool?.kind === 'smart-extend' ? (
+                <VideoSmartExtendCue />
               ) : undefined
             }
           />
@@ -2917,6 +3070,34 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                   void videoCleanAction.runClean(mode, snapRegions, snapAudio);
                 }}
               />
+            ) : activeVideoInlineTool?.kind === 'reshoot' ? (
+              <VideoReshootBar
+                duration={
+                  typeof (nodeData as Record<string, unknown>).duration === 'number'
+                    ? ((nodeData as Record<string, unknown>).duration as number)
+                    : 10
+                }
+                videoRef={videoElRef}
+                resolvedModel={videoReshootAction.resolvedModel}
+                submitting={videoReshootAction.submitting}
+                onSeekPreview={handleSeekVideoPreview}
+                onCancel={() => setActiveVideoInlineTool(null)}
+                onConfirm={(params) => { void videoReshootAction.runReshoot(params); }}
+              />
+            ) : activeVideoInlineTool?.kind === 'smart-extend' ? (
+              <VideoSmartExtendBar
+                duration={
+                  typeof (nodeData as Record<string, unknown>).duration === 'number'
+                    ? ((nodeData as Record<string, unknown>).duration as number)
+                    : 10
+                }
+                videoRef={videoElRef}
+                resolvedModel={videoSmartExtendAction.resolvedModel}
+                submitting={videoSmartExtendAction.submitting}
+                onSeekPreview={handleSeekVideoPreview}
+                onCancel={() => setActiveVideoInlineTool(null)}
+                onConfirm={(params) => { void videoSmartExtendAction.runExtend(params); }}
+              />
             ) : undefined
           }
         />
@@ -2978,6 +3159,49 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             width={nodeData.dimensions?.width}
             height={nodeData.dimensions?.height}
             onClose={() => setVideoPreviewOpen(false)}
+          />
+          <VideoBreakdownModal
+            open={videoBreakdownOpen}
+            durationSeconds={
+              typeof (nodeData as Record<string, unknown>).duration === 'number'
+                ? ((nodeData as Record<string, unknown>).duration as number)
+                : undefined
+            }
+            width={nodeData.dimensions?.width}
+            height={nodeData.dimensions?.height}
+            onConfirm={(dims) => { void videoBreakdownAction.runBreakdown(dims); }}
+            onClose={() => setVideoBreakdownOpen(false)}
+          />
+          <VideoElementReplaceModal
+            open={videoElementReplaceOpen}
+            durationSeconds={
+              typeof (nodeData as Record<string, unknown>).duration === 'number'
+                ? ((nodeData as Record<string, unknown>).duration as number)
+                : undefined
+            }
+            width={nodeData.dimensions?.width}
+            height={nodeData.dimensions?.height}
+            candidates={videoElementReplaceAction.candidates}
+            models={videoElementReplaceAction.models}
+            onConfirm={(payload) => {
+              if (videoElementReplaceAction.runElementReplace(payload)) {
+                setVideoElementReplaceOpen(false);
+              }
+            }}
+            onClose={() => setVideoElementReplaceOpen(false)}
+          />
+          <VideoCreativeIntroModal
+            open={videoCreativeIntroOpen}
+            durationSeconds={
+              typeof (nodeData as Record<string, unknown>).duration === 'number'
+                ? ((nodeData as Record<string, unknown>).duration as number)
+                : 10
+            }
+            videoUrl={previewUrl || mediaUrl}
+            imageModel={videoCreativeIntroAction.imageModel}
+            videoModel={videoCreativeIntroAction.videoModel}
+            onConfirm={videoCreativeIntroAction.runCreativeIntro}
+            onClose={() => setVideoCreativeIntroOpen(false)}
           />
         </>
       )}

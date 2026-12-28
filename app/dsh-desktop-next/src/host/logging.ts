@@ -105,10 +105,12 @@ export function installHostLogging(ctx: Context): void {
   // Once per failure that ends a step or turn, with the error itself; `host.health turn.summary` adds the failed requests.
   ctx.on('agent/error', ({ agent, turn, step, error }) => hostLog({ source: 'host.agent', event: 'agent.failed',
     level: 'error', fields: { sessionId: String(agent.id), turn, step }, error }))
-  ctx.on('agent/request-error', async ({ agent, turn, step, provider, failure }, next) => {
+  ctx.on('agent/request-finish', async ({ agent, turn, step, config, reason }, next) => {
+    if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
+    const { failure } = reason
     turns.failure(String(agent.id), turn, failure.code)
     hostLog({ source: 'host.llm', event: 'request.attempt-failed', level: 'warn', fields: {
-      sessionId: String(agent.id), turn, step, provider, failureCode: failure.code }, developer: true })
+      sessionId: String(agent.id), turn, step, provider: config.provider, failureCode: failure.code }, developer: true })
     const action = await next()
     hostLog({ source: 'host.llm', event: 'request.retry-decision', fields: { sessionId: String(agent.id), turn, step,
       retry: action?.kind === 'retry' }, developer: true })

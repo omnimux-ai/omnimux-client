@@ -24,13 +24,15 @@ import { planVideoTrimProvisioning } from './planVideoTrimDownstream.ts';
 import { planVideoCropProvisioning } from './planVideoCropDownstream.ts';
 import { planVideoCleanRegionProvisioning } from './planVideoCleanRegionDownstream.ts';
 import { planVideoSeparateAvProvisioning } from './planVideoSeparateAvDownstream.ts';
+import { planVideoReversePromptProvisioning } from './planVideoReversePromptDownstream.ts';
+import { planVideoBreakdownProvisioning } from './planVideoBreakdownDownstream.ts';
 
 test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 16 个工具栏派生操作并满足统一契约', () => {
-  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 16);
+  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 18);
   const origins = TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.origin);
   assert.deepEqual(origins, [...DERIVED_TASK_ORIGINS]);
   const ids = new Set(TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.id));
-  assert.equal(ids.size, 16);
+  assert.equal(ids.size, 18);
 
   for (const spec of TOOLBAR_DERIVED_ACTION_REGISTRY) {
     assert.equal(spec.spawnPolicy, 'always-create');
@@ -248,6 +250,33 @@ test('全部 7 个下游规划器连续调用两次均新建独立非重叠节�
           videoNodeWidth: 350,
           mode: 'vocals',
           audioLabel: '提取人声',
+          currentNodes: nodes,
+          currentEdges: edges,
+          createNodeId: () => id,
+        }),
+    },
+    {
+      name: 'reverse-prompt',
+      run: (nodes, edges, id) =>
+        planVideoReversePromptProvisioning({
+          videoNodeId: source.id,
+          videoPosition: source.position,
+          videoNodeWidth: 350,
+          label: '反推提示词',
+          currentNodes: nodes,
+          currentEdges: edges,
+          createNodeId: () => id,
+        }),
+    },
+    {
+      name: 'frame-breakdown',
+      run: (nodes, edges, id) =>
+        planVideoBreakdownProvisioning({
+          videoNodeId: source.id,
+          videoPosition: source.position,
+          videoNodeWidth: 350,
+          dimensions: ['shots', 'motion'],
+          label: '逐帧拉片',
           currentNodes: nodes,
           currentEdges: edges,
           createNodeId: () => id,

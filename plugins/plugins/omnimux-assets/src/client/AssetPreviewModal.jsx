@@ -31,11 +31,13 @@ import { isOfficialVoicePreviewAsset, permitsCloudAction, voicePreviewCandidateU
  *   onAddToConversation?: (item: any) => void,
  *   saved?: boolean,
  *   saving?: boolean,
+ *   saveProgress?: { loaded: number, total: number, percent: number | null } | null,
  *   onSaveToLocal?: (item: any) => void,
+ *   onCancelSave?: (item: any) => void,
  *   onVariantChange?: (variant: string) => void,
  * }} props
  */
-export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved = false, saving = false, onSaveToLocal, onVariantChange }) {
+export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved = false, saving = false, saveProgress = null, onSaveToLocal, onCancelSave, onVariantChange }) {
   const [added, setAdded] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [shareFailed, setShareFailed] = useState(false)
@@ -473,6 +475,20 @@ export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved
                 onClick={handleSave}
               >
                 {saved ? t('modal.savedToLocal') : t('modal.saveToLocal')}
+              </Button>
+            ) : null}
+            {saving && typeof onCancelSave === 'function' ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="omnimux-assets-modal-cancel-save"
+                onClick={(event) => {
+                  event?.stopPropagation()
+                  onCancelSave(item)
+                }}
+              >
+                {saveProgress?.percent != null ? `${saveProgress.percent}% ` : ''}
+                {t('cloud.save.cancel')}
               </Button>
             ) : null}
           </div>

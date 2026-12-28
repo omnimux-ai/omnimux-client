@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import { Button } from "@openreel/ui";
 import { Card } from "@openreel/ui";
 
@@ -7,7 +7,9 @@ import { PropertySlider } from "./shell/PropertySlider";
 import { InspectorToggle } from "./shell/InspectorControls";
 import type { Clip } from "@openreel/core";
 import { getVidstabEngine, type VidstabProgress } from "@openreel/core";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
 import { useProjectStore } from "../../../stores/project-store";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import { useClipT } from "../../../../../i18n/index.js";
 
 interface StabilizationSectionProps {
@@ -23,6 +25,13 @@ export const StabilizationSection: React.FC<StabilizationSectionProps> = ({
   const [stage, setStage] = useState<VidstabProgress["stage"] | null>(null);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const stabilization = clip.stabilization ?? {
     enabled: false,
@@ -51,51 +60,78 @@ export const StabilizationSection: React.FC<StabilizationSectionProps> = ({
     const mediaItem = getMediaItem(clip.mediaId);
     if (!mediaItem?.blob) return;
 
+    const guard = createProjectTaskGuard();
     setProcessing(true);
     setProgress(0);
     setError(null);
     setStage("downloading");
 
     try {
-      await vidstabEngine.load((p) => {
-        setStage(p.stage);
-        setProgress(Math.round(p.progress * 100));
-      });
-
-      setStage("detecting");
-      setProgress(0);
-
-      await vidstabEngine.stabilize(
-        clip.id,
-        mediaItem.blob,
+      await backgroundTasks.track(
         {
-          strength: stabilization.strength,
-          cropMode: stabilization.cropMode,
-          analysisInterval: 1,
+          id: `stabilization:${guard.projectId}:${clip.id}`,
+          kind: "analysis",
+          source: "stabilization",
+          title: t("Stabilize"),
         },
-        (p) => {
-          setStage(p.stage);
-          setProgress(Math.round(p.progress * 100));
-        },
-        { inPoint: clip.inPoint, outPoint: clip.outPoint },
-      );
+        async (ctx) => {
+          const update = (p: VidstabProgress) => {
+            if (!mountedRef.current || !guard.isSameProject() || ctx.signal.aborted) return;
+            setStage(p.stage);
+            setProgress(Math.round(p.progress * 100));
+            ctx.progress(p.progress, p.stage);
+          };
+          await vidstabEngine.load(update);
+          guard.assertSameProject();
+          if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 
-      updateStabilization({ enabled: true, analyzed: true });
+          if (mountedRef.current && guard.isSameProject()) {
+            setStage("detecting");
+            setProgress(0);
+          }
+
+          await vidstabEngine.stabilize(
+            clip.id,
+            mediaItem.blob!,
+            {
+              strength: stabilization.strength,
+              cropMode: stabilization.cropMode,
+              analysisInterval: 1,
+            },
+            update,
+            { inPoint: clip.inPoint, outPoint: clip.outPoint },
+          );
+          guard.assertSameProject();
+          if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+        },
+      );
+      if (mountedRef.current && guard.isSameProject()) {
+        updateStabilization({ enabled: true, analyzed: true });
+      }
     } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
       console.error("Stabilization failed:", error);
-      setStage(null);
-      setError(error instanceof Error ? error.message : "Stabilization failed");
+      if (mountedRef.current && guard.isSameProject()) {
+        setStage(null);
+        setError(error instanceof Error ? error.message : "Stabilization failed");
+      }
     } finally {
-      setProcessing(false);
-      setStage(null);
+      guard.dispose();
+      if (mountedRef.current) {
+        setProcessing(false);
+        setStage(null);
+      }
     }
   }, [
     clip.id,
     clip.mediaId,
+    clip.inPoint,
+    clip.outPoint,
     getMediaItem,
     vidstabEngine,
     stabilization.strength,
     stabilization.cropMode,
+    t,
     updateStabilization,
   ]);
 

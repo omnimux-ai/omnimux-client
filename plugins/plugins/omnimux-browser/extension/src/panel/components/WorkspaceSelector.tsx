@@ -91,16 +91,29 @@ export const WorkspaceSelector = memo(function WorkspaceSelector({
   const [customPortInput, setCustomPortInput] = useState('')
   // 竞态护栏：以最后一次打开/刷新的探测结果为准，stale response 直接丢弃。
   const discoverySeq = useRef(0)
+  const mountedRef = useRef(true)
+  const selectingRef = useRef(false)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isOpen) selectingRef.current = false
+  }, [isOpen])
 
   const refreshInstances = async () => {
     const seq = ++discoverySeq.current
     setProbing(true)
     try {
       const found = await discoverInstances([selectedPort])
-      if (seq !== discoverySeq.current) return
+      if (!mountedRef.current || seq !== discoverySeq.current) return
       setInstances(found)
     } finally {
-      if (seq === discoverySeq.current) setProbing(false)
+      if (mountedRef.current && seq === discoverySeq.current) setProbing(false)
     }
   }
 
@@ -112,12 +125,14 @@ export const WorkspaceSelector = memo(function WorkspaceSelector({
 
   const handleToggleOpen = () => {
     const next = !isOpen
+    if (next) selectingRef.current = false
     setIsOpen(next)
     if (next) void refreshInstances()
   }
 
   const handleSelect = (inst: DiscoveredInstance) => {
-    if (inst.status === 'offline') return
+    if (inst.status === 'offline' || selectingRef.current) return
+    selectingRef.current = true
     setSelectedPort(inst.port)
     setIsOpen(false)
     setShowCustomInput(false)
@@ -131,8 +146,10 @@ export const WorkspaceSelector = memo(function WorkspaceSelector({
   }
 
   const handleApplyCustom = () => {
+    if (selectingRef.current) return
     const p = parseInt(customPortInput.trim(), 10)
     if (!isNaN(p) && p > 0 && p <= 65535) {
+      selectingRef.current = true
       setSelectedPort(p)
       setShowCustomInput(false)
       setIsOpen(false)

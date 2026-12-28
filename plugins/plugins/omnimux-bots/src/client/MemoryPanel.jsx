@@ -212,6 +212,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
   const [moveMenu, setMoveMenu] = useState(null)
 
   const [actionBusy, setActionBusy] = useState(false)
+  const [localTidying, setLocalTidying] = useState(false)
   const [actionError, setActionError] = useState()
 
   const [askDraft, setAskDraft] = useState('')
@@ -231,6 +232,10 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
   const viewEpochRef = useRef(0)
   const mutationEpochRef = useRef(0)
   const historyEpochRef = useRef(0)
+  const actionInFlightRef = useRef(false)
+  const tidyInFlightRef = useRef(false)
+  const askInFlightRef = useRef(false)
+  const configInFlightRef = useRef(false)
   const subViewRef = useRef(subView)
   const autoSummarizeAttemptRef = useRef('')
   const historyPageCountRef = useRef(1)
@@ -247,6 +252,10 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
     viewEpochRef.current += 1
     mutationEpochRef.current += 1
     historyEpochRef.current += 1
+    actionInFlightRef.current = false
+    tidyInFlightRef.current = false
+    askInFlightRef.current = false
+    configInFlightRef.current = false
     autoSummarizeAttemptRef.current = ''
     historyPageCountRef.current = 1
   }
@@ -271,6 +280,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
     setConfirmForgetKey(undefined)
     setMoveMenu(null)
     setActionBusy(false)
+    setLocalTidying(false)
     setActionError(undefined)
     setAskDraft('')
     setAskBusy(false)
@@ -562,11 +572,14 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
     return groups
   }
 
+  const tidyBusy = localTidying || view?.tidying === true
+
   async function runMemoryAction(fn, { reloadHistory = false } = {}) {
-    if (actionBusy || readOnly) return undefined
+    if (actionInFlightRef.current || actionBusy || readOnly) return undefined
     const callKey = targetKeyRef.current
     const callVersion = versionRef.current
     const callMutation = ++mutationEpochRef.current
+    actionInFlightRef.current = true
     setActionBusy(true)
     setActionError(undefined)
     try {
@@ -588,6 +601,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
       return undefined
     } finally {
       if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion && mutationEpochRef.current === callMutation) {
+        actionInFlightRef.current = false
         setActionBusy(false)
       }
     }
@@ -713,11 +727,36 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
   }
 
   async function handleTidyNow() {
-    if (!botsClient?.tidyMemory) return
-    await runMemoryAction(() => botsClient.tidyMemory({
-      ...targetParams,
-      scope: effectiveWriteScope,
-    }))
+    if (tidyInFlightRef.current || tidyBusy || readOnly || !botsClient?.tidyMemory) return
+    const callKey = targetKeyRef.current
+    const callVersion = versionRef.current
+    tidyInFlightRef.current = true
+    setLocalTidying(true)
+    setActionError(undefined)
+    try {
+      const nextView = await botsClient.tidyMemory({
+        ...targetParams,
+        scope: effectiveWriteScope,
+      })
+      if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
+      if (nextView && typeof nextView === 'object') {
+        viewEpochRef.current += 1
+        setView(nextView)
+        setLoadingView(false)
+      }
+      if (subViewRef.current === 'history') {
+        void loadHistory({ quiet: true, preservePages: true })
+      }
+    } catch (err) {
+      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+        setActionError(err?.code ?? 'unavailable')
+      }
+    } finally {
+      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+        tidyInFlightRef.current = false
+        setLocalTidying(false)
+      }
+    }
   }
 
   function armConfirmRestore(rowId) {
@@ -741,10 +780,11 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
   async function handleAskSubmit(event) {
     event.preventDefault()
     const text = askDraft.trim()
-    if (!text || askBusy || readOnly || !botsClient?.askMemory) return
+    if (!text || askInFlightRef.current || askBusy || readOnly || !botsClient?.askMemory) return
     const callKey = targetKeyRef.current
     const callVersion = versionRef.current
     const callMutation = ++mutationEpochRef.current
+    askInFlightRef.current = true
     setAskBusy(true)
     setAskError(undefined)
     try {
@@ -767,15 +807,17 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
       }
     } finally {
       if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion && mutationEpochRef.current === callMutation) {
+        askInFlightRef.current = false
         setAskBusy(false)
       }
     }
   }
 
   async function handleToggleAutoRecall(next) {
-    if (readOnly || configBusy || !botsClient?.setMemoryConfig) return
+    if (readOnly || configInFlightRef.current || configBusy || !botsClient?.setMemoryConfig) return
     const callKey = targetKeyRef.current
     const callVersion = versionRef.current
+    configInFlightRef.current = true
     setConfigBusy(true)
     setConfigError(undefined)
     try {
@@ -795,16 +837,18 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
       }
     } finally {
       if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+        configInFlightRef.current = false
         setConfigBusy(false)
       }
     }
   }
 
   async function handleSelectAuxiliaryModel(nextValue) {
-    if (readOnly || configBusy || !botsClient?.setMemoryConfig) return
+    if (readOnly || configInFlightRef.current || configBusy || !botsClient?.setMemoryConfig) return
     const nextRef = typeof nextValue === 'string' && nextValue.trim() !== '' ? nextValue.trim() : null
     const callKey = targetKeyRef.current
     const callVersion = versionRef.current
+    configInFlightRef.current = true
     setConfigBusy(true)
     setConfigError(undefined)
     try {
@@ -822,6 +866,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
       }
     } finally {
       if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+        configInFlightRef.current = false
         setConfigBusy(false)
       }
     }
@@ -829,7 +874,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
 
   async function handleSaveLimits(event) {
     event.preventDefault()
-    if (readOnly || configBusy || !botsClient?.setMemoryConfig) return
+    if (readOnly || configInFlightRef.current || configBusy || !botsClient?.setMemoryConfig) return
     const botLimit = parsePositiveInt(limitInputs.bot)
     const groupLimit = parsePositiveInt(limitInputs.group)
     const teamLimit = parsePositiveInt(limitInputs.team)
@@ -839,6 +884,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
     }
     const callKey = targetKeyRef.current
     const callVersion = versionRef.current
+    configInFlightRef.current = true
     setConfigBusy(true)
     setConfigError(undefined)
     try {
@@ -860,6 +906,7 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
       }
     } finally {
       if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+        configInFlightRef.current = false
         setConfigBusy(false)
       }
     }
@@ -1043,13 +1090,22 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
             size="sm"
             variant="outline"
             leadingIcon={<IconSparkleRegular size={13} />}
-            disabled={readOnly || actionBusy || entries.length === 0}
+            loading={tidyBusy}
+            disabled={readOnly || tidyBusy || entries.length === 0}
+            data-mem-tidy-now="true"
             onClick={() => void handleTidyNow()}
           >
             {t('memTidyNow')}
           </Button>
         </div>
       </div>
+
+      {tidyBusy && (
+        <div className="omx-mem-status" role="status" aria-busy="true" data-mem-tidy-status="running">
+          <IconLoadingOutline16 size={14} />
+          <span>{t('memTidyRunning')}</span>
+        </div>
+      )}
 
       <form className="omx-mem-add-form" onSubmit={handleAddEntry}>
         <InputField

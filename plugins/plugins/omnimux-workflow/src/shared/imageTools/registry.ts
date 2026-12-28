@@ -6,6 +6,16 @@ import type { ImageToolId, ImageToolMeta } from './types.ts';
  */
 export const IMAGE_TOOL_REGISTRY: readonly ImageToolMeta[] = Object.freeze([
   {
+    id: 'element_edit',
+    labelKey: 'imgTool.elEdit.title',
+    titleKey: 'imgTool.elEdit.title',
+    category: 'primary',
+    placement: 'pinnable',
+    defaultPinned: true,
+    requiresImageEditModel: true,
+    order: 10,
+  },
+  {
     id: 'multi_angle',
     labelKey: 'imgTool.multiAngle.title',
     titleKey: 'imgTool.multiAngle.title',
@@ -75,6 +85,16 @@ export const IMAGE_TOOL_REGISTRY: readonly ImageToolMeta[] = Object.freeze([
     order: 65,
   },
   {
+    id: 'outpaint',
+    labelKey: 'imgTool.outpaint.title',
+    titleKey: 'imgTool.outpaint.title',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    requiresImageEditModel: true,
+    order: 42,
+  },
+  {
     id: 'relight',
     labelKey: 'imgTool.relight.title',
     titleKey: 'imgTool.relight.title',
@@ -83,6 +103,26 @@ export const IMAGE_TOOL_REGISTRY: readonly ImageToolMeta[] = Object.freeze([
     defaultPinned: false,
     requiresImageEditModel: true,
     order: 45,
+  },
+  {
+    id: 'erase',
+    labelKey: 'imgTool.mask.eraseTitle',
+    titleKey: 'imgTool.mask.eraseTitle',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    requiresImageEditModel: true,
+    order: 46,
+  },
+  {
+    id: 'inpaint',
+    labelKey: 'imgTool.mask.inpaintTitle',
+    titleKey: 'imgTool.mask.inpaintTitle',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    requiresImageEditModel: true,
+    order: 47,
   },
   {
     id: 'replace',

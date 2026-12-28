@@ -67,6 +67,8 @@ const STATUS_BY_CODE = {
   'file-not-text': 400,
   'file-too-large': 413,
   'payload-too-large': 413,
+  'unsupported-media-type': 415,
+  'aborted': 499,
   'not-local': 403,
   'disk-space-insufficient': 413,
   'invalid-path': 400,
@@ -180,9 +182,12 @@ export function sendPreview(res, status, stream, req = undefined) {
     'Content-Type': stream.mime,
     'X-Content-Type-Options': 'nosniff',
     'Cross-Origin-Resource-Policy': 'same-origin',
-    ...(baseMime === 'image/svg+xml'
-      ? { 'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" } : {}),
+    ...(stream.sandbox === true
+      ? { 'Content-Security-Policy': "sandbox; default-src 'none'" }
+      : baseMime === 'image/svg+xml'
+        ? { 'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" } : {}),
     'Cache-Control': stream.cacheControl || 'private, max-age=30',
+    ...(stream.headers ?? {}),
   }
   const size = Number.isFinite(stream.size) && stream.size >= 0 ? Number(stream.size) : null
   const isHead = String(req?.method || '').toUpperCase() === 'HEAD'
@@ -534,13 +539,23 @@ export function createAssetsDispatcher(deps) {
     let refusedForPurpose = false
     const prevRev = typeof library.revision === 'function' ? library.revision() : null
     try {
-      const asset = await cloud.saveToLocal(String(body.id ?? ''), { name: body.name, type: body.type, variant: body.variant, revision: body.revision })
+      const asset = await cloud.saveToLocal(String(body.id ?? ''), {
+        name: body.name,
+        type: body.type,
+        variant: body.variant,
+        revision: body.revision,
+        signal: req.signal,
+        onProgress: req.onProgress,
+      })
       const nextRev = typeof library.revision === 'function' ? library.revision() : null
       if (asset && onAssetChanged && (prevRev === null || nextRev !== prevRev)) {
         onAssetChanged('create', asset)
       }
       return { status: 200, body: { asset, lrev: nextRev } }
     } catch (error) {
+      if (error?.name === 'AbortError' || req.signal?.aborted) {
+        return { status: 499, body: { error: 'aborted', message: 'download canceled' }, aborted: true }
+      }
       // 用途拒绝发生在任何暂存动作之前：此时再跑一遍清扫毫无意义，而且会把
       // 别的在途保存当成「崩溃残留」扫掉。
       if (error instanceof AssetsError && (error.code === 'voice-preview-only' || error.code === 'catalog-purpose-denied')) refusedForPurpose = true
@@ -804,6 +819,40 @@ export function createAssetsDispatcher(deps) {
         }
         const media = await cloud.resolveCloudMedia(id, 'media', variant, revision, 'share')
         return { status: 200, body: media, headers: { 'Cache-Control': 'no-store' } }
+      }
+
+      if (cloud && method === 'POST' && path === '/omnimux/assets/cloud/share-local') {
+        const problem = jsonBodyProblem(req)
+        if (problem) return problem
+        const body = /** @type {{ id?: string, variant?: string, revision?: string }} */ (req.body)
+        try {
+          const media = await cloud.materializeShareMedia(String(body.id ?? ''), {
+            variant: typeof body.variant === 'string' ? body.variant : '',
+            revision: typeof body.revision === 'string' ? body.revision : '',
+            signal: req.signal,
+          })
+          return { status: 200, body: media, headers: { 'Cache-Control': 'no-store' } }
+        } catch (error) {
+          if (error?.name === 'AbortError' || req.signal?.aborted) {
+            return { status: 499, body: { error: 'aborted', message: 'share download canceled' }, aborted: true }
+          }
+          throw error
+        }
+      }
+
+      if (cloud && (method === 'GET' || method === 'HEAD') && path === '/omnimux/assets/cloud/share-local/file') {
+        const key = url.searchParams.get('key') || ''
+        const file = await cloud.readShareCacheEntry(key)
+        return {
+          status: 200,
+          stream: {
+            absolutePath: file.absolutePath,
+            mime: file.mime,
+            size: file.size,
+            sandbox: true,
+            cacheControl: 'private, max-age=300',
+          },
+        }
       }
 
       if (cloud && method === 'GET' && path === '/omnimux/assets/cloud/media') {
@@ -1231,20 +1280,66 @@ export function registerAssetsRoutes(webServer, dispatcher, deps = {}) {
         }
         const method = (req.method || 'GET').toUpperCase()
         const body = method === 'POST' ? await readJsonBody(req) : undefined
-        const result = await dispatcher.dispatch({
+        const reqUrl = req.url || '/omnimux/assets/state'
+        const pathname = new URL(reqUrl, 'http://127.0.0.1').pathname
+        const wantsProgress = method === 'POST'
+          && pathname === '/omnimux/assets/cloud/save'
+          && String(header(req, 'accept') || '').includes('application/x-ndjson')
+        const abortController = new AbortController()
+        const onAborted = () => {
+          if (!abortController.signal.aborted) abortController.abort()
+        }
+        const onClose = () => {
+          if (!res.writableEnded && !abortController.signal.aborted) abortController.abort()
+        }
+        req.on?.('aborted', onAborted)
+        res.on?.('close', onClose)
+        let ndjsonStarted = false
+        const writeNdjsonLine = (payload) => {
+          if (res.writableEnded || res.destroyed) return
+          const line = JSON.stringify(payload)
+          if (serializedJsonContainsSecret(line)) return
+          if (!ndjsonStarted) {
+            ndjsonStarted = true
+            res.writeHead(200, {
+              'Content-Type': 'application/x-ndjson; charset=utf-8',
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'no-store',
+            })
+          }
+          res.write(`${line}\n`)
+        }
+        const result = await (() => dispatcher.dispatch({
           method,
-          url: req.url || '/omnimux/assets/state',
+          url: reqUrl,
           origin: header(req, 'origin'),
           referer: header(req, 'referer'),
           secFetchSite: header(req, 'sec-fetch-site'),
           host: header(req, 'host'),
           secure: Boolean(req.socket?.encrypted),
           peer,
+          signal: abortController.signal,
+          onProgress: wantsProgress ? ({ loaded, total }) => {
+            writeNdjsonLine({ type: 'progress', loaded, total })
+          } : undefined,
           // The Host can assign several web sessions to the same browser peer.
           selectionScope: method === 'POST' ? createHash('sha256').update(header(req, 'cookie') ?? '').digest('hex') : undefined,
           takeSelectedFiles: paths => webServer.takeSelectedFiles?.(req, paths),
           body,
-        })
+        }).finally(() => {
+          req.off?.('aborted', onAborted)
+          res.off?.('close', onClose)
+        }))()
+        if (result.aborted && (res.destroyed || res.writableEnded)) return
+        if (ndjsonStarted) {
+          if (result.status >= 200 && result.status < 300) {
+            writeNdjsonLine({ type: 'done', ...(result.body && typeof result.body === 'object' ? result.body : {}) })
+          } else {
+            writeNdjsonLine({ type: 'error', status: result.status, ...(result.body && typeof result.body === 'object' ? result.body : {}) })
+          }
+          if (!res.writableEnded && !res.destroyed) res.end()
+          return
+        }
         if (result.redirect) {
           res.writeHead(result.status ?? 302, {
             Location: result.redirect,

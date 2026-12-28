@@ -129,6 +129,36 @@ export async function createRecipeBatchRequest(params) {
 }
 
 /**
+ * List recent recipe batches for one recipe asset so the modal can resume an
+ * active queue or offer quick access to the latest finished batch on reopen.
+ * @param {string} recipeAssetId
+ * @param {{ limit?: number, signal?: AbortSignal, fetchImpl?: typeof fetch }} [opts]
+ */
+export async function listRecipeBatchesRequest(recipeAssetId, opts = {}) {
+  const id = typeof recipeAssetId === 'string' ? recipeAssetId.trim() : ''
+  if (!id) {
+    return { ok: false, aborted: false, status: 0, batches: [], error: 'missing-recipe-asset-id' }
+  }
+  const rawLimit = Number(opts.limit)
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(50, Math.floor(rawLimit)) : 5
+  const params = new URLSearchParams({ recipeAssetId: id, limit: String(limit) })
+  const res = await jsonHttpRequest(`/omnimux-clip/api/recipe-batches?${params}`, {
+    signal: opts.signal,
+    fetchImpl: opts.fetchImpl,
+  })
+  const batches = Array.isArray(res.body?.batches)
+    ? res.body.batches
+    : (Array.isArray(res.body?.items) ? res.body.items : (Array.isArray(res.body) ? res.body : []))
+  return {
+    ok: res.ok,
+    aborted: res.aborted,
+    status: res.status,
+    batches: res.ok ? batches : [],
+    error: res.ok ? '' : errorMessageFrom(res, `HTTP ${String(res.status || 0)}`),
+  }
+}
+
+/**
  * Fetch current batch status and items.
  * @param {string} batchId
  * @param {{ signal?: AbortSignal, fetchImpl?: typeof fetch }} [opts]

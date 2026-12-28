@@ -207,4 +207,57 @@ describe('createCloudAssetSync', () => {
 
     assert.ok(buildNameCandidates('Long'.repeat(20), 't1').every((c) => c.length <= 40))
   })
+
+  it('falls back to attachFiles cleanly without ReferenceError when saveTypedAsset omits filesAttached and files', async (t) => {
+    const cacheDir = mkdtempSync(join(tmpdir(), 'inf-asset-fallback-'))
+    t.after(() => rmSync(cacheDir, { recursive: true, force: true }))
+
+    const attachCalls = []
+    const assets = new Map()
+    const lib = {
+      findBySource: () => null,
+      getAsset: (id) => assets.get(id) || null,
+      async saveTypedAsset(input) {
+        const record = {
+          id: 'asset_fallback_1',
+          type: input.type,
+          name: input.name,
+          description: input.description,
+          tags: input.tags,
+          source: input.source,
+          files: [],
+        }
+        assets.set(record.id, record)
+        return { asset: record }
+      },
+      async attachFiles(payload) {
+        attachCalls.push(payload)
+        const rec = assets.get(payload.assetId)
+        rec.files = payload.files.map((f, i) => ({ id: `f_${i}`, ...f }))
+        return { asset: rec }
+      },
+    }
+    const api = {
+      async downloadArtifact() {
+        return { buffer: PNG_BYTES, contentType: 'image/png', fileName: 'hero.png' }
+      },
+    }
+    const sync = createCloudAssetSync({
+      getService: (name) => (name === 'assetLibrary' ? lib : name === 'omnimuxInfluencer' ? api : null),
+      cacheDir,
+    })
+
+    const res = await sync.syncCloudArtifact({
+      taskId: 'task_fallback_1',
+      kind: 'character',
+      imageUrl: 'https://cdn.example/hero.png',
+      name: 'Fallback Hero',
+    })
+    assert.equal(res.ok, true)
+    assert.equal(res.alreadySaved, false)
+    assert.equal(attachCalls.length, 1)
+    assert.equal(attachCalls[0].assetId, 'asset_fallback_1')
+    assert.match(basename(attachCalls[0].files[0].real_path), /^task_fallback_1-sheet-\d+-[0-9a-f]{8}\.png$/)
+    assert.equal(res.asset.files.length, 1)
+  })
 })

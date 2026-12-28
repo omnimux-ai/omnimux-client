@@ -94,6 +94,8 @@ import { createVideoCropRoutes } from './videoCropRoutes';
 import { createImageReversePromptRoutes } from './imageReversePromptRoutes.ts';
 import { createVideoCleanRegionRoutes } from './videoCleanRegionRoutes';
 import { createVideoSeparateAvRoutes } from './videoSeparateAvRoutes';
+import { createVideoReversePromptRoutes } from './videoReversePromptRoutes';
+import { createVideoBreakdownRoutes } from './videoBreakdownRoutes';
 import { createComfyBackendRoutes } from '../comfyBackend/routes.ts';
 import { resolveVideoAbsolutePath } from '../videoDeconstruct/service';
 import { createDirectorRoutes } from './directorRoutes.ts';
@@ -311,6 +313,19 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
     persistProjectMedia,
   });
+  const videoReversePromptRoutes = createVideoReversePromptRoutes({
+    store,
+    mediaDir,
+    getSeam: deps.getSeam,
+    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
+  });
+  const videoBreakdownRoutes = createVideoBreakdownRoutes({
+    store,
+    mediaDir,
+    getSeam: deps.getSeam,
+    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
+    persistProjectMedia,
+  });
 
   /**
    * Legacy M1 prefix compatibility: /dsh-workflow/* is rewritten (in-memory,
@@ -374,6 +389,12 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
 
       const fromVideoSeparateAv = await videoSeparateAvRoutes.tryHandle(method, path, req);
       if (fromVideoSeparateAv) return fromVideoSeparateAv;
+
+      const fromVideoReversePrompt = await videoReversePromptRoutes.tryHandle(method, path, req);
+      if (fromVideoReversePrompt) return fromVideoReversePrompt;
+
+      const fromVideoBreakdown = await videoBreakdownRoutes.tryHandle(method, path, req);
+      if (fromVideoBreakdown) return fromVideoBreakdown;
 
       if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
         try {

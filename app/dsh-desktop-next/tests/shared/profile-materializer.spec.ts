@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { delimiter } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   formatProfileMaterializationFailure,
   materializeProfile,
@@ -44,6 +44,14 @@ function options(spawn: ProfileMaterializerSpawn): ProfileMaterializerOptions {
 }
 
 describe('profile materializer', () => {
+  beforeEach(() => {
+    // A fake PID can coincide with a live process group on the test machine.
+    const groupKill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('No such process group'), { code: 'ESRCH' })
+    })
+    return () => { groupKill.mockRestore() }
+  })
+
   it('runs the fixed packaged pnpm command with the desktop lifecycle environment', async () => {
     const child = fakeChild()
     let command = ''
@@ -258,8 +266,22 @@ describe('profile materializer', () => {
     const controller = new AbortController()
     const resultPromise = materializeProfile({ ...options(spawn), signal: controller.signal })
     controller.abort()
-    expect(child.kill).toHaveBeenCalled()
     child.emit('close', null, 'SIGTERM')
     await expect(resultPromise).rejects.toThrow('aborted')
+    if (process.platform !== 'win32') expect(process.kill).toHaveBeenCalledWith(-child.pid, 'SIGTERM')
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM')
+  })
+
+  it.skipIf(process.platform === 'win32')('stops the group without a second signal when group termination succeeds', async () => {
+    vi.mocked(process.kill).mockReturnValue(true)
+    const child = fakeChild()
+    const spawn = vi.fn(() => child as unknown as ChildProcess) as unknown as ProfileMaterializerSpawn
+    const controller = new AbortController()
+    const pending = materializeProfile({ ...options(spawn), signal: controller.signal })
+    controller.abort()
+    child.emit('close', null, 'SIGTERM')
+    await expect(pending).rejects.toThrow('aborted')
+    expect(process.kill).toHaveBeenCalledExactlyOnceWith(-child.pid, 'SIGTERM')
+    expect(child.kill).not.toHaveBeenCalled()
   })
 })

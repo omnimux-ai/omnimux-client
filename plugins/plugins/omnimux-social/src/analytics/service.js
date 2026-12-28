@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { assertAccountAgentUsable, isAccountAgentUsable } from '../accounts/permission.js'
 import { SUPPORTED_PLATFORMS } from '../constants.js'
@@ -26,8 +27,64 @@ export function createAnalyticsService({
   logger,
 } = {}) {
   const inflightAccounts = new Set()
+  const activeSyncs = new Map()
+  const activeSyncByKey = new Map()
   void directRegistry
   void configStore
+
+  function buildSyncKey(targetPlatform, wantedIds) {
+    const scopeIds = wantedIds.size > 0 ? [...wantedIds].sort().join(',') : 'all'
+    return `${targetPlatform}|${scopeIds}`
+  }
+
+  function cancelSync(taskId) {
+    const rawId = String(taskId || '').trim()
+    if (!rawId) return { ok: true, cancelled: false, reason: 'invalid_task', taskId: rawId }
+    let entry = activeSyncs.get(rawId) || null
+    if (!entry && rawId.startsWith('analytics:')) {
+      const targetAccountId = rawId.slice('analytics:'.length)
+      for (const candidate of activeSyncs.values()) {
+        if (candidate.accountIds.has(targetAccountId)) {
+          entry = candidate
+          break
+        }
+      }
+    }
+    if (!entry) {
+      return { ok: true, cancelled: false, reason: 'not_active', taskId: rawId }
+    }
+    if (!entry.controller.signal.aborted) {
+      entry.controller.abort()
+    }
+    if (activeSyncByKey.get(entry.key) === entry.taskId) {
+      activeSyncByKey.delete(entry.key)
+    }
+    progressHub?.upsert?.({
+      id: entry.taskId,
+      kind: 'analytics',
+      label: entry.label,
+      status: 'cancelled',
+      phase: 'cancelled',
+      percent: null,
+      detail: 'Cancelled',
+    })
+    for (const accId of entry.accountIds) {
+      if (inflightAccounts.has(accId)) {
+        progressHub?.upsert?.({
+          id: `analytics:${accId}`,
+          kind: 'analytics',
+          label: entry.accountLabels.get(accId) || accId,
+          status: 'cancelled',
+          phase: 'cancelled',
+          percent: null,
+          detail: 'Cancelled',
+          taskId: entry.taskId,
+          accountId: accId,
+        })
+      }
+    }
+    return { ok: true, cancelled: true, taskId: entry.taskId }
+  }
 
   async function loadDriverContext() {
     const [rawProfiles, rawProxies] = await Promise.all([
@@ -74,7 +131,18 @@ export function createAnalyticsService({
     })
   }
 
-  async function syncSingleAccount(acc, { ctxData, headless, autoClose, maxScrolls, caller }) {
+  async function syncSingleAccount(acc, { ctxData, headless, autoClose, maxScrolls, caller, signal = null, taskId = null }) {
+    if (signal?.aborted) {
+      return {
+        accountId: acc.id,
+        platform: acc.platform,
+        handle: acc.handle,
+        ok: false,
+        status: 'cancelled',
+        reasonCode: 'cancelled',
+        message: 'Analytics sync cancelled.',
+      }
+    }
     if (inflightAccounts.has(acc.id)) {
       return {
         accountId: acc.id,
@@ -98,6 +166,7 @@ export function createAnalyticsService({
         detail,
         platform: acc.platform,
         accountId: acc.id,
+        ...(taskId ? { taskId } : {}),
       })
     }
     emitSyncProgress('running', '', null)
@@ -187,7 +256,21 @@ export function createAnalyticsService({
         proxySignature,
         maxScrolls,
         caller,
+        ...(signal ? { signal } : {}),
       })
+
+      if (signal?.aborted) {
+        emitSyncProgress('cancelled', 'Cancelled', null)
+        return {
+          accountId: acc.id,
+          platform: acc.platform,
+          handle: acc.handle,
+          ok: false,
+          status: 'cancelled',
+          reasonCode: 'cancelled',
+          message: 'Analytics sync cancelled.',
+        }
+      }
 
       const stored = await analyticsStore.recordAccountSync({
         account: acc,
@@ -235,6 +318,18 @@ export function createAnalyticsService({
         message: outcome.message || '',
       }
     } catch (err) {
+      if (signal?.aborted) {
+        emitSyncProgress('cancelled', 'Cancelled', null)
+        return {
+          accountId: acc.id,
+          platform: acc.platform,
+          handle: acc.handle,
+          ok: false,
+          status: 'cancelled',
+          reasonCode: 'cancelled',
+          message: 'Analytics sync cancelled.',
+        }
+      }
       const msg = err instanceof Error ? err.message : String(err)
       const code = err instanceof SocialError ? err.code : 'sync-failed'
       emitSyncProgress('failed', msg, null)
@@ -269,6 +364,7 @@ export function createAnalyticsService({
     maxScrolls = 3,
     headless = true,
     autoClose = 'pool',
+    async: runAsync = false,
     caller = 'ui',
   } = {}) {
     let targetPlatform = 'all'
@@ -308,27 +404,161 @@ export function createAnalyticsService({
       throw new SocialError('not-found', 'Requested analytics sync account(s) not found or not permitted')
     }
 
-    const ctxData = await loadDriverContext()
-    const results = []
-    // Run sequentially to avoid saturating browser cores / shared exit proxies
-    for (const acc of candidates) {
-      results.push(
-        await syncSingleAccount(acc, { ctxData, headless, autoClose, maxScrolls, caller }),
-      )
+    const syncKey = buildSyncKey(targetPlatform, wantedIds)
+    const existingTaskId = activeSyncByKey.get(syncKey)
+    const existing = existingTaskId ? activeSyncs.get(existingTaskId) : null
+    if (existing && !existing.controller.signal.aborted) {
+      if (runAsync === true) {
+        return { ok: true, accepted: true, deduplicated: true, taskId: existing.taskId }
+      }
+      return existing.promise
     }
 
-    const dashboard = await getDashboard({
-      platform: targetPlatform,
-      accountId: wantedIds.size === 1 ? [...wantedIds][0] : 'all',
+    const taskId = `analytics_${randomUUID().slice(0, 8)}`
+    const controller = new AbortController()
+    const label = targetPlatform === 'all'
+      ? `Analytics sync (${candidates.length})`
+      : `Analytics sync ${targetPlatform} (${candidates.length})`
+    const accountIdSet = new Set(candidates.map((acc) => acc.id))
+    const accountLabels = new Map(candidates.map((acc) => [acc.id, `${acc.handle || acc.id} (${acc.platform})`]))
+
+    const runSync = async () => {
+      const trackJobTask = runAsync === true && Boolean(progressHub)
+      if (trackJobTask) {
+        progressHub.upsert({
+          id: taskId,
+          kind: 'analytics',
+          label,
+          status: 'running',
+          phase: 'queued',
+          percent: 0,
+          detail: `0/${candidates.length}`,
+          ...(targetPlatform !== 'all' ? { platform: targetPlatform } : {}),
+        })
+      }
+      const ctxData = await loadDriverContext()
+      const results = []
+      let completed = 0
+      // Run sequentially to avoid saturating browser cores / shared exit proxies
+      for (const acc of candidates) {
+        if (controller.signal.aborted) {
+          results.push({
+            accountId: acc.id,
+            platform: acc.platform,
+            handle: acc.handle,
+            ok: false,
+            status: 'cancelled',
+            reasonCode: 'cancelled',
+            message: 'Analytics sync cancelled.',
+          })
+          continue
+        }
+        results.push(
+          await syncSingleAccount(acc, {
+            ctxData,
+            headless,
+            autoClose,
+            maxScrolls,
+            caller,
+            signal: controller.signal,
+            taskId: trackJobTask ? taskId : null,
+          }),
+        )
+        completed += 1
+        if (trackJobTask && !controller.signal.aborted) {
+          const pct = candidates.length > 0 ? Math.min(99, Math.round((completed / candidates.length) * 100)) : 99
+          progressHub.upsert({
+            id: taskId,
+            kind: 'analytics',
+            label,
+            status: 'running',
+            phase: 'collecting',
+            percent: pct,
+            detail: `${completed}/${candidates.length}`,
+            ...(targetPlatform !== 'all' ? { platform: targetPlatform } : {}),
+          })
+        }
+      }
+
+      const cancelled = controller.signal.aborted
+      const syncedCount = results.filter((r) => r.ok).length
+      const failedCount = results.filter((r) => !r.ok && r.status !== 'skipped_inflight' && r.status !== 'cancelled').length
+      if (trackJobTask) {
+        progressHub.upsert({
+          id: taskId,
+          kind: 'analytics',
+          label,
+          status: cancelled ? 'cancelled' : (failedCount > 0 && syncedCount === 0 ? 'failed' : 'completed'),
+          phase: cancelled ? 'cancelled' : 'done',
+          percent: cancelled ? null : 100,
+          detail: cancelled
+            ? `Cancelled (${completed}/${candidates.length})`
+            : `${syncedCount}/${candidates.length}`,
+          ...(targetPlatform !== 'all' ? { platform: targetPlatform } : {}),
+        })
+      }
+
+      const dashboard = await getDashboard({
+        platform: targetPlatform,
+        accountId: wantedIds.size === 1 ? [...wantedIds][0] : 'all',
+      })
+
+      return {
+        ok: !cancelled && results.every((r) => r.ok || r.status === 'skipped_inflight'),
+        cancelled,
+        syncedCount,
+        failedCount,
+        results,
+        dashboard,
+      }
+    }
+
+    const promise = runSync().finally(() => {
+      if (activeSyncs.get(taskId)?.promise === promise) {
+        activeSyncs.delete(taskId)
+      }
+      if (activeSyncByKey.get(syncKey) === taskId) {
+        activeSyncByKey.delete(syncKey)
+      }
     })
+    activeSyncs.set(taskId, {
+      taskId,
+      key: syncKey,
+      controller,
+      promise,
+      label,
+      accountIds: accountIdSet,
+      accountLabels,
+    })
+    activeSyncByKey.set(syncKey, taskId)
 
-    return {
-      ok: results.every((r) => r.ok || r.status === 'skipped_inflight'),
-      syncedCount: results.filter((r) => r.ok).length,
-      failedCount: results.filter((r) => !r.ok && r.status !== 'skipped_inflight').length,
-      results,
-      dashboard,
+    if (runAsync === true) {
+      void promise.catch((err) => {
+        logger?.warn?.('omnimux-social: async analytics sync failed', {
+          taskId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+        if (!controller.signal.aborted) {
+          progressHub?.upsert?.({
+            id: taskId,
+            kind: 'analytics',
+            label,
+            status: 'failed',
+            phase: 'error',
+            percent: 100,
+            detail: err instanceof Error ? err.message : String(err),
+          })
+        }
+      })
+      return {
+        ok: true,
+        accepted: true,
+        taskId,
+        total: candidates.length,
+      }
     }
+
+    return promise
   }
 
   function schedulePostPublishRefresh({ accountId } = {}) {
@@ -377,6 +607,7 @@ export function createAnalyticsService({
   return {
     getDashboard,
     syncAccounts,
+    cancelSync,
     schedulePostPublishRefresh,
     listWorks: (filter) => analyticsStore.listWorks(filter),
     getWorkHistory,

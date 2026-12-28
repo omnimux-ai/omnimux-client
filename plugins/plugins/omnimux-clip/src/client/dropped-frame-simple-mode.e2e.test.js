@@ -37,7 +37,9 @@ function extractInjectedCss(bundleText, stylesheetRelPath) {
   }
   const literal = bundleText.slice(literalStart, end)
   if (quote === '"') return JSON.parse(literal)
-  if (quote === "'") return new Function(`return (${literal})`)()
+  if (quote === "'") {
+    return JSON.parse(`"${literal.slice(1, -1).replace(/\\x([0-9a-fA-F]{2})|\\.|"/g, (m, hex) => (hex ? `\\u00${hex}` : m === '"' ? '\\"' : m === "\\'" ? "'" : m))}"`)
+  }
   return literal.slice(1, -1).replace(/\\([\\`$])/g, '$1')
 }
 

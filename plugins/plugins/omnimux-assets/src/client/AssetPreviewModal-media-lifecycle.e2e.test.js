@@ -264,8 +264,15 @@ test('AssetPreviewModal：点击「加入对话」投递一次并调用 onClose 
   const calls = []
   const originalFetch = globalThis.fetch
   globalThis.fetch = async (url, options) => {
-    calls.push([url, options.cache])
-    return Response.json({ url: 'https://cdn.example.com/styles/style-1.txt' })
+    calls.push([url, options.method, options.cache, JSON.parse(options.body)])
+    return Response.json({
+      key: '11111111111111111111111111111111',
+      url: '/omnimux/assets/cloud/share-local/file?key=11111111111111111111111111111111',
+      real_path: '/vault/.share-cache/11111111111111111111111111111111/media.png',
+      original_name: 'style-1.png',
+      mime: 'image/png',
+      size: 64,
+    })
   }
   tContext.after(() => { globalThis.fetch = originalFetch })
   const container = window.document.getElementById('root')
@@ -291,8 +298,9 @@ test('AssetPreviewModal：点击「加入对话」投递一次并调用 onClose 
   assert.equal(added, 1, '点击「加入对话」必须投递一次')
   assert.equal(addedId, 'cloud:style-1', '投递的是当前预览项')
   assert.equal(closed, 1, '投递后必须调用 onClose 让预览弹窗自动关闭')
-  assert.deepEqual(calls, [['/omnimux/assets/cloud/share?id=style-1&revision=r1&variant=default', 'no-store']])
-  assert.equal(shared[0].context.metadata.media_url, 'https://cdn.example.com/styles/style-1.txt')
+  assert.deepEqual(calls, [['/omnimux/assets/cloud/share-local', 'POST', 'no-store', { id: 'style-1', revision: 'r1', variant: 'default' }]])
+  assert.equal(shared[0].context.metadata.media_url, '/omnimux/assets/cloud/share-local/file?key=11111111111111111111111111111111')
+  assert.equal(shared[0].context.metadata.files.length, 1)
 
   await act(async () => { root.unmount() })
 })

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import fc from 'fast-check'
 import { createBotLlmBridge } from '../../../omnimux/src/host/bot-llm-bridge.js'
 import { createBotRuntime } from './index.js'
@@ -103,23 +104,19 @@ function createFakeMemoryRuntime(t, extra = {}) {
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      return {
-        get: id => (id === 'ws-1' ? ws1 : undefined),
-        async archiveSession() {},
-      }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }, {
+      async archiveSession() {},
+    }),
     sessionQuery: {
       observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) },
     },
     sessionController: {
       create: async ({ sessionId, cwd }) => { makeAgent(sessionId, cwd); return { sessionId } },
       resolveAgent: async id => ({ agent: makeAgent(id) }),
-      page: async ({ sessionId, address }) => {
-        const sid = sessionId ?? address?.sessionId
+      events: async ({ address: { sessionId: sid } }, signal) => {
+        assert.ok(signal instanceof AbortSignal)
         const list = extra.pagedEvents?.get(sid) ?? []
-        return { events: list, records: list.map(ev => ({ event: ev })), hasMore: false }
+        return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
       rename: async () => {},
       selectModel: async () => ({}),
@@ -614,20 +611,17 @@ function createRealBridgeHarness(t, { streamResponder, resolveInfo } = {}) {
         }
       },
     },
-    workspaceRegistry: (() => {
-      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
-      return { get: id => (id === 'ws-1' ? ws1 : undefined), async archiveSession() {} }
-    })(),
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }, { async archiveSession() {} }),
     sessionQuery: {
       observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) },
     },
     sessionController: {
       create: async ({ sessionId, cwd }) => { makeAgent(sessionId, cwd); return { sessionId } },
       resolveAgent: async id => ({ agent: makeAgent(id) }),
-      page: async ({ sessionId, address }) => {
-        const sid = sessionId ?? address?.sessionId
+      events: async ({ address: { sessionId: sid } }, signal) => {
+        assert.ok(signal instanceof AbortSignal)
         const list = pagedEvents.get(sid) ?? []
-        return { events: list, records: list.map(ev => ({ event: ev })), hasMore: false }
+        return { records: list.map(ev => ({ event: ev })), hasMore: false }
       },
       rename: async () => {},
       selectModel: async () => ({}),
@@ -1302,4 +1296,65 @@ test('PR #4525 dedup: MEMORY_UPDATE_SOURCE shownKeys suppress duplicate auto-rec
     recalledAfterEpoch || turn5.messages.some(m => m.source?.kind === OWN_MEMORY_SOURCE && m.content[0].text.includes('Thursday nights')),
     'epoch bump must allow re-surfacing entry from prior epoch',
   )
+})
+
+test('concurrent POST /memory/tidy deduplicates to a single botShot and exposes tidying state on GET /memory', async t => {
+  let shotCount = 0
+  let releaseShot
+  const shotGate = new Promise(resolve => { releaseShot = resolve })
+  let resolveStarted
+  const shotStarted = new Promise(resolve => { resolveStarted = resolve })
+  const emittedOps = []
+
+  const h = createFakeMemoryRuntime(t, {
+    auxiliaryReply: async () => {
+      shotCount += 1
+      resolveStarted()
+      await shotGate
+      return { text: '{"changes":[]}', finish: { kind: 'stop' } }
+    },
+  })
+  const runtime = await createBotRuntime(h.ctx, {
+    memoryReview: false,
+    memoryTidy: true,
+    memoryTidyStartupMs: 60_000,
+    memoryTidyEveryMs: 60_000,
+    memoryPruneSnapshots: false,
+    memoryTidyEntriesMin: 2,
+  })
+  t.after(() => runtime.close())
+
+  const origEmit = runtime.emitMemoryChanged
+  runtime.emitMemoryChanged = (ev) => {
+    emittedOps.push(ev?.op)
+    return origEmit?.(ev)
+  }
+
+  const bot = await runtime.run({
+    requestId: 'tidy-sf-1',
+    action: 'createBot',
+    name: 'SingleFlightBot',
+    main: true,
+    workspaceId: 'ws-1',
+    model: 'p/m',
+  })
+  await runtime.handleHttpRequest({ method: 'POST', subpath: 'memory/add', body: { botId: bot.botId, text: 'Alpha fact' } })
+  await runtime.handleHttpRequest({ method: 'POST', subpath: 'memory/add', body: { botId: bot.botId, text: 'Beta fact' } })
+
+  const p1 = runtime.handleHttpRequest({ method: 'POST', subpath: 'memory/tidy', body: { botId: bot.botId, scope: 'own' } })
+  await shotStarted
+  const p2 = runtime.handleHttpRequest({ method: 'POST', subpath: 'memory/tidy', body: { botId: bot.botId, scope: 'own' } })
+
+  const midView = await runtime.handleHttpRequest({ method: 'GET', subpath: 'memory', query: { botId: bot.botId } })
+  assert.equal(midView.tidying, true)
+  assert.equal(shotCount, 1)
+
+  releaseShot()
+  const [r1, r2] = await Promise.all([p1, p2])
+  assert.equal(shotCount, 1, 'concurrent tidyNow calls must share one in-flight botShot')
+  assert.equal(r1.tidying, false)
+  assert.equal(r2.tidying, false)
+
+  const afterView = await runtime.handleHttpRequest({ method: 'GET', subpath: 'memory', query: { botId: bot.botId } })
+  assert.equal(afterView.tidying, false)
 })

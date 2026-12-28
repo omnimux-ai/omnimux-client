@@ -1,4 +1,5 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef } from "react";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import { Button } from "@openreel/ui";
 import { Card } from "@openreel/ui";
 
@@ -229,17 +230,27 @@ export const ColorGradingSection: React.FC<ColorGradingSectionProps> = ({
   }, [clipId, updateColorGrading]);
 
   const [autoBusy, setAutoBusy] = React.useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const handleAutoTone = useCallback(async () => {
+    const guard = createProjectTaskGuard();
     setAutoBusy(true);
     try {
       const result = await measureAutoTone();
+      if (!mountedRef.current || !guard.isSameProject()) return;
       if (!result) {
         toast.error(clipNow()("Auto Tone unavailable"), clipNow()("Pause playback and make sure the Program monitor shows a frame."));
         return;
       }
       await updateColorGrading(clipId, { tone: result.tone });
     } finally {
-      setAutoBusy(false);
+      guard.dispose();
+      if (mountedRef.current) setAutoBusy(false);
     }
   }, [clipId, updateColorGrading]);
 

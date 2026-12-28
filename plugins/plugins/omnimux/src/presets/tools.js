@@ -114,4 +114,3 @@ export function queryMarketingPresets({
     items: results.slice(0, maxItems),
   }
 }
-

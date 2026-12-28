@@ -184,6 +184,7 @@ export function AgentPanelFooter({
   busy,
   scanning,
   importingId,
+  startingOAuth = false,
   isOnboarding,
   subAuthorized,
   chatOnlyFooter,
@@ -206,7 +207,7 @@ export function AgentPanelFooter({
             <Button
               key={action.method}
               variant="secondary"
-              disabled={busy}
+              disabled={busy || startingOAuth}
               onClick={() => onStartOAuth(selected, action.method)}
             >
               {oauthMethodLabel(t, action.method, footerPlan.primary.kind === 'import' && action.method === 'browser')}
@@ -220,7 +221,7 @@ export function AgentPanelFooter({
           className="omx-agent-footer-primary"
           data-agent-footer-primary="import"
           loading={importingId === selected.id}
-          disabled={busy || importingId === selected.id}
+          disabled={busy || startingOAuth || importingId === selected.id}
           onClick={() => onImportCliAuth(selected)}
         >
           {importingId === selected.id
@@ -234,7 +235,8 @@ export function AgentPanelFooter({
           variant="primary"
           className="omx-agent-footer-primary"
           data-agent-footer-primary="oauth"
-          disabled={busy}
+          loading={startingOAuth}
+          disabled={busy || startingOAuth}
           onClick={() => onStartOAuth(selected, footerPlan.primary.method)}
         >
           {oauthPrimaryLabel(t, footerPlan.primary.method, isOnboarding)}
@@ -244,7 +246,7 @@ export function AgentPanelFooter({
           variant="primary"
           className="omx-agent-footer-primary"
           data-agent-footer-primary="continue"
-          disabled={busy || scanning || !selected || (!selected.installed && !subAuthorized)}
+          disabled={busy || startingOAuth || scanning || !selected || (!selected.installed && !subAuthorized)}
           onClick={() => onContinue({ connectComposer: chatOnlyFooter, loginOnly: needsCliLogin })}
         >
           {t(continueLabel)}

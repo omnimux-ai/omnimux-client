@@ -134,6 +134,12 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: separate video & audio tracks, or extract vocal/music stems. */
   separateVideoAv: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/separate-av`,
+  /** POST: reverse-prompt a video node via Hub headlessSkill. */
+  reversePromptVideo: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/reverse-prompt-video`,
+  /** POST: frame-by-frame video breakdown table (.htable) across selectable dimensions. */
+  breakdownVideo: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/breakdown-video`,
   /** GET: list templates. POST: create template. */
   templates: `${WORKFLOW_ROUTE_PREFIX}/api/templates`,
   /** GET/DELETE one template. */

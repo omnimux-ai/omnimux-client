@@ -14,6 +14,7 @@ export function createSocialAutomationSubsystem({
   devicesStore,
   deviceDriver,
   riskController,
+  progressHub = null,
   logger,
   now = () => Date.now(),
   scriptRegistry: providedRegistry,
@@ -41,6 +42,7 @@ export function createSocialAutomationSubsystem({
     devicesStore,
     deviceDriver,
     riskController,
+    progressHub,
     logger,
     now,
   })

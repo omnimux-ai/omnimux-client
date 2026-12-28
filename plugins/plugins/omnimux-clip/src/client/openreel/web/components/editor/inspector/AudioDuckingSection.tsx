@@ -1,5 +1,7 @@
 import { buildTriggerTrackBuffer } from "../../../services/audio-ducking-buffer";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import {
   Volume2,
   VolumeX,
@@ -168,6 +170,13 @@ export const AudioDuckingSection: React.FC<AudioDuckingSectionProps> = ({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const selectedClip = useMemo(() => findClipById(project, clipId), [project, clipId]);
   const audioTargetClip = useMemo(
@@ -255,42 +264,59 @@ export const AudioDuckingSection: React.FC<AudioDuckingSectionProps> = ({
       return;
     }
 
+    const guard = createProjectTaskGuard();
     setIsApplying(true);
     setErrorMessage(null);
 
     try {
-      const triggerBuffer = await buildTriggerTrackBuffer(
-        project,
-        audioTargetClip,
-        sourceTrack,
-      );
-      const ducker = new AudioDucker();
-      const keyframes = ducker.generateDuckingKeyframes(
-        triggerBuffer,
-        settings,
-        audioTargetClip.volume > 0 ? audioTargetClip.volume : 1,
-      );
+      await backgroundTasks.track(
+        {
+          id: `audio-ducking:${guard.projectId}:${audioTargetClip.id}`,
+          kind: "analysis",
+          source: "audio-ducking",
+          title: t("Audio Ducking"),
+        },
+        async (ctx) => {
+          const triggerBuffer = await buildTriggerTrackBuffer(
+            project,
+            audioTargetClip,
+            sourceTrack,
+          );
+          guard.assertSameProject();
+          if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+          const ducker = new AudioDucker();
+          const keyframes = ducker.generateDuckingKeyframes(
+            triggerBuffer,
+            settings,
+            audioTargetClip.volume > 0 ? audioTargetClip.volume : 1,
+          );
 
-      if (keyframes.length === 0) {
-        throw new Error(
-          "No speech crossed the trigger threshold. Lower the threshold or choose a louder source track.",
+          if (keyframes.length === 0) {
+            throw new Error(
+              "No speech crossed the trigger threshold. Lower the threshold or choose a louder source track.",
+            );
+          }
+
+          const persisted = { ...settings, enabled: true };
+          const applied = setClipAudioDucking(audioTargetClip.id, persisted, keyframes);
+
+          if (!applied) {
+            throw new Error("Failed to persist ducking on this clip.");
+          }
+
+          window.dispatchEvent(new CustomEvent("openreel:preview-invalidate", { detail: { audioOnly: true } }));
+        },
+      );
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (mountedRef.current && guard.isSameProject()) {
+        setErrorMessage(
+          error instanceof Error ? error.message : "Failed to apply ducking.",
         );
       }
-
-      const persisted = { ...settings, enabled: true };
-      const applied = setClipAudioDucking(audioTargetClip.id, persisted, keyframes);
-
-      if (!applied) {
-        throw new Error("Failed to persist ducking on this clip.");
-      }
-
-      window.dispatchEvent(new CustomEvent("openreel:preview-invalidate", { detail: { audioOnly: true } }));
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Failed to apply ducking.",
-      );
     } finally {
-      setIsApplying(false);
+      guard.dispose();
+      if (mountedRef.current) setIsApplying(false);
     }
   }, [audioTargetClip, project, setClipAudioDucking, settings]);
 

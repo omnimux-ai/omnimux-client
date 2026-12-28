@@ -19,6 +19,23 @@ export { COMBINED_IO_TOKENS_TERM, isTokenContextOverflow, parseCombinedOutputRes
 
 const LARGE_PREFIX_SHARE = 0.4
 
+// Alpha.2 fills maxTokens before dispatch. Only the matching request header
+// distinguishes an adapter default from a caller supplying the same number.
+export function requestWindowRoute(session, attempted) {
+  const header = session?.requestHeader?.()
+  const logged = header?.config
+  const route = attempted ?? logged
+  if (!logged || header.adapterDefaults?.maxTokens !== true
+    || route.provider !== logged.provider || route.model !== logged.model
+    || route.maxTokens !== logged.maxTokens) return route
+  return { ...route, adapterDefaults: header.adapterDefaults }
+}
+
+function explicitMaxTokens(route) {
+  if (route?.adapterDefaults?.maxTokens === true) return undefined
+  return Number.isInteger(route?.maxTokens) && route.maxTokens > 0 ? route.maxTokens : undefined
+}
+
 export function splitRef(modelRef) {
   if (typeof modelRef !== 'string') return undefined
   const raw = modelRef.trim()
@@ -169,7 +186,7 @@ export function createContextRuntime(ctx, opts = {}) {
     const declaredMaxTokens = lastDeclaredMaxTokens.get(key)
     const sameGen = learnedCeilings.get(key)
     const existing = sameGen !== undefined && sameGen.generation === routeGeneration ? sameGen : undefined
-    const explicitRouteMaxTokens = Number.isInteger(route?.maxTokens) && route.maxTokens > 0 ? route.maxTokens : undefined
+    const explicitRouteMaxTokens = explicitMaxTokens(route)
     const combinedSignal = parsedReserve !== undefined || isCombinedOverflowError(failureSignal, message)
 
     const nextLimitWindow = parsed !== undefined
@@ -318,7 +335,7 @@ export function createContextRuntime(ctx, opts = {}) {
   function readRouteObject(target, explicitRoute) {
     if (explicitRoute?.provider) return explicitRoute
     if (!target || typeof target !== 'object') return undefined
-    const headerCfg = (target.session ?? target)?.requestHeader?.()?.config
+    const headerCfg = requestWindowRoute(target.session ?? target)
     if (headerCfg?.provider) return headerCfg
     if (target.route?.provider) return target.route
     return undefined
@@ -399,7 +416,7 @@ export function createContextRuntime(ctx, opts = {}) {
     const activeRoute = await resolveRouteFor(target, explicitRoute)
     if (!activeRoute?.provider || !activeRoute?.model) return undefined
     const key = modelRouteKey(activeRoute.provider, activeRoute.model)
-    const explicitRouteMaxTokens = Number.isInteger(activeRoute?.maxTokens) && activeRoute.maxTokens > 0 ? activeRoute.maxTokens : undefined
+    const explicitRouteMaxTokens = explicitMaxTokens(activeRoute)
     const outputCap = Number.isInteger(rawOutputCap) && rawOutputCap > 0 ? rawOutputCap : undefined
 
     const applyLearned = (

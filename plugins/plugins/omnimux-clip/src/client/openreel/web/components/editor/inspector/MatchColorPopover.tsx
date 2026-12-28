@@ -1,4 +1,5 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@openreel/ui";
 import { Palette } from "@/icons/lucide-compat";
 import { PropertySlider } from "./shell/PropertySlider";
@@ -47,6 +48,13 @@ export const MatchColorPopover: React.FC<MatchColorPopoverProps> = ({ clipId }) 
   const [applied, setApplied] = useState(false);
   const measurement = useRef<ColorMatchMeasurement | null>(null);
   const baseline = useRef<Baseline | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const candidates = useMemo(
     () =>
@@ -70,6 +78,7 @@ export const MatchColorPopover: React.FC<MatchColorPopoverProps> = ({ clipId }) 
   const runMatch = async (): Promise<void> => {
     const target = useProjectStore.getState().getClip(clipId);
     if (!selectedReference || !target) return;
+    const guard = createProjectTaskGuard();
     setBusy(true);
     try {
       const playhead = useTimelineStore.getState().playheadPosition;
@@ -77,6 +86,7 @@ export const MatchColorPopover: React.FC<MatchColorPopoverProps> = ({ clipId }) 
         sampleTime(selectedReference, playhead),
         sampleTime(target, playhead),
       );
+      if (!mountedRef.current || !guard.isSameProject()) return;
       if (!measured) {
         toast.error(clipNow()("Could not match color"), clipNow()("Pause playback and make sure both clips have a visible frame."));
         return;
@@ -86,13 +96,16 @@ export const MatchColorPopover: React.FC<MatchColorPopoverProps> = ({ clipId }) 
       baseline.current = { hsl: current.hsl, tone: current.tone };
       // The "before" picture for the comparison view is the frame as it looks right now.
       const before = await grabStill({ label: "Before match" });
+      if (!mountedRef.current || !guard.isSameProject()) return;
       await apply(intensity);
+      if (!mountedRef.current || !guard.isSameProject()) return;
       setApplied(true);
       if (before) {
         useColorMonitorStore.getState().setComparison({ mode: "split-v", reference: "still", stillId: before.id });
       }
     } finally {
-      setBusy(false);
+      guard.dispose();
+      if (mountedRef.current) setBusy(false);
     }
   };
 

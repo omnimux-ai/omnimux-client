@@ -32,6 +32,7 @@ import { explainUndecodableVideo } from "./preview/undecodable-reason";
 import { buildPreviewLabelIndex, previewLabelAt } from "./preview/active-layer-label";
 import { hasShortcutFocus } from "../../services/keyboard-shortcuts";
 import { ExportProgressOverlay } from "./ExportProgressOverlay";
+import { getDirectExportControls } from "../../services/background-task-sources";
 import { useProjectFonts } from "../../hooks/useProjectFonts";
 import { formatFrameTimecode } from "../../utils/frame-timecode";
 import {
@@ -9287,7 +9288,7 @@ export const Preview: React.FC = () => {
               );
             })}
         </div>
-        {exportState.isExporting && <ExportProgressOverlay progress={exportState.progress} phase={exportState.phase} width={videoAreaSize.width} height={videoAreaSize.height} />}
+        {exportState.isExporting && <ExportProgressOverlay progress={exportState.progress} phase={exportState.phase} width={videoAreaSize.width} height={videoAreaSize.height} onCancel={getDirectExportControls().cancel} />}
       </div>
 
       {phone ? <MobilePreviewTransport position={playheadPosition} duration={actualEndTime} playing={isPlaying} lockedReason={playbackLockedReason ?? null} onTogglePlayback={() => { togglePlayback(); }} onFullscreen={handleFullscreen}>{transportControls}{previewHeader}</MobilePreviewTransport> : transportControls}

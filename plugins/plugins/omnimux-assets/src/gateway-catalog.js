@@ -241,9 +241,12 @@ function projectSnapshot(data, origin, bundledManifest) {
   return { manifest, scopes, index, aliases }
 }
 
-export async function readPublishedBody(response, maxBytes) {
+export async function readPublishedBody(response, maxBytes, options = {}) {
+  const { signal, onProgress } = options
   const tooLarge = () => new AssetsError('file-too-large', `public asset response exceeds ${maxBytes} bytes`)
-  if (Number(response.headers.get('content-length')) > maxBytes) {
+  const declared = Number(response.headers.get('content-length'))
+  const total = Number.isFinite(declared) && declared > 0 ? declared : 0
+  if (declared > maxBytes) {
     await response.body?.cancel()
     throw tooLarge()
   }
@@ -253,6 +256,7 @@ export async function readPublishedBody(response, maxBytes) {
   let bytes = 0
   try {
     for (;;) {
+      signal?.throwIfAborted()
       const { done, value } = await reader.read()
       if (done) break
       bytes += value.byteLength
@@ -261,8 +265,16 @@ export async function readPublishedBody(response, maxBytes) {
         throw tooLarge()
       }
       chunks.push(value)
+      if (typeof onProgress === 'function') {
+        onProgress({ loaded: bytes, total })
+      }
     }
     return Buffer.concat(chunks, bytes)
+  } catch (error) {
+    if (signal?.aborted || error?.name === 'AbortError') {
+      await reader.cancel().catch(() => {})
+    }
+    throw error
   } finally {
     reader.releaseLock()
   }

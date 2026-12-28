@@ -15,6 +15,30 @@ export interface InstallDeps {
 }
 
 const defaultDeps: InstallDeps = { fetchBytes }
+const inFlightSkillOps = new Map<string, Promise<unknown>>()
+const inFlightSkillOpKinds = new Map<string, 'install' | 'uninstall'>()
+
+async function runWithSkillLock<T>(key: string, kind: 'install' | 'uninstall', fn: () => Promise<T>): Promise<T> {
+  if (!key) return fn()
+  while (inFlightSkillOps.has(key)) {
+    const existing = inFlightSkillOps.get(key)!
+    if (inFlightSkillOpKinds.get(key) === kind) {
+      return existing as Promise<T>
+    }
+    await existing.catch(() => undefined)
+  }
+  const op = fn()
+  inFlightSkillOps.set(key, op)
+  inFlightSkillOpKinds.set(key, kind)
+  try {
+    return await op
+  } finally {
+    if (inFlightSkillOps.get(key) === op) {
+      inFlightSkillOps.delete(key)
+      inFlightSkillOpKinds.delete(key)
+    }
+  }
+}
 
 export function safeRelPath(raw: string): string {
   const path = String(raw || '').replace(/\\/g, '/')
@@ -52,13 +76,6 @@ export function invalidateInstalledSkillsCache(skillsDir?: string): void {
 }
 
 export async function installSkill(slug: string, cfg: PluginConfig, deps: InstallDeps = defaultDeps, signal?: AbortSignal, version?: string, catalogId?: string): Promise<InstallResult> {
-  const result = await installSkillInner(slug, cfg, deps, signal, version, catalogId)
-  invalidateInstalledSkillsCache(cfg.skillsDir)
-  invalidateCatalogMemos()
-  return result
-}
-
-async function installSkillInner(slug: string, cfg: PluginConfig, deps: InstallDeps = defaultDeps, signal?: AbortSignal, version?: string, catalogId?: string): Promise<InstallResult> {
   const raw = String(slug || '')
   let lookup = raw
   try {
@@ -68,37 +85,57 @@ async function installSkillInner(slug: string, cfg: PluginConfig, deps: InstallD
     lookup = raw.trim().toLowerCase()
   }
   const catalogItem = findCatalogSkill(lookup, catalogId)
-  if (catalogItem) return installFromCatalog(catalogItem, cfg, signal)
+  if (catalogItem) {
+    const lockKey = catalogSkillSlug(catalogItem)
+    return runWithSkillLock(lockKey, 'install', async () => {
+      const result = await installFromCatalog(catalogItem, cfg, signal)
+      invalidateInstalledSkillsCache(cfg.skillsDir)
+      invalidateCatalogMemos()
+      return result
+    })
+  }
   const localBundledDir = resolveLocalBundledSkillDir(lookup, packageRoot())
-  if (localBundledDir) return installFromLocalDir(lookup, localBundledDir, cfg)
+  if (localBundledDir) {
+    const id = parseSlug(lookup)
+    return runWithSkillLock(id, 'install', async () => {
+      const result = await installFromLocalDir(id, localBundledDir, cfg)
+      invalidateInstalledSkillsCache(cfg.skillsDir)
+      invalidateCatalogMemos()
+      return result
+    })
+  }
   const id = parseSlug(slug)
   const requested = parseVersion(version)
-  const files = await downloadSkillFiles(id, cfg, deps, signal, requested)
-  if (!files['SKILL.md']) throw new Error(`技能 ${id} 缺少 SKILL.md`)
-  const target = skillDir(cfg.skillsDir, id)
-  await mkdir(cfg.skillsDir, { recursive: true })
-  const staging = await mkdtemp(join(cfg.skillsDir, `.tmp-${id}-`))
-  try {
-    for (const [path, body] of Object.entries(files)) {
-      const rel = safeRelPath(path)
-      const dest = join(staging, rel)
-      await mkdir(dirname(dest), { recursive: true })
-      await writeFile(dest, body)
+  return runWithSkillLock(id, 'install', async () => {
+    const files = await downloadSkillFiles(id, cfg, deps, signal, requested)
+    if (!files['SKILL.md']) throw new Error(`技能 ${id} 缺少 SKILL.md`)
+    const target = skillDir(cfg.skillsDir, id)
+    await mkdir(cfg.skillsDir, { recursive: true })
+    const staging = await mkdtemp(join(cfg.skillsDir, `.tmp-${id}-`))
+    try {
+      for (const [path, body] of Object.entries(files)) {
+        const rel = safeRelPath(path)
+        const dest = join(staging, rel)
+        await mkdir(dirname(dest), { recursive: true })
+        await writeFile(dest, body)
+      }
+      await rm(target, { recursive: true, force: true })
+      await rename(staging, target)
+    } catch (err) {
+      await rm(staging, { recursive: true, force: true }).catch(() => undefined)
+      throw err
     }
-    await rm(target, { recursive: true, force: true })
-    await rename(staging, target)
-  } catch (err) {
-    await rm(staging, { recursive: true, force: true }).catch(() => undefined)
-    throw err
-  }
-  const meta = parseFrontmatter(files['SKILL.md'].toString('utf8'))
-  return {
-    slug: id,
-    name: meta.name || id,
-    version: meta.version || requested,
-    path: target,
-    files: Object.keys(files).length,
-  }
+    const meta = parseFrontmatter(files['SKILL.md'].toString('utf8'))
+    invalidateInstalledSkillsCache(cfg.skillsDir)
+    invalidateCatalogMemos()
+    return {
+      slug: id,
+      name: meta.name || id,
+      version: meta.version || requested,
+      path: target,
+      files: Object.keys(files).length,
+    }
+  })
 }
 
 async function installFromLocalDir(slug: string, sourceDir: string, cfg: PluginConfig): Promise<InstallResult> {
@@ -289,34 +326,36 @@ export async function peekSkillMarkdown(slug: string, cfg: PluginConfig, deps: I
 
 export async function uninstallSkill(slug: string, skillsDir: string): Promise<{ slug: string; path: string }> {
   const id = parseSlug(slug)
-  const target = skillDir(skillsDir, id)
-  const homeSkillsTarget = process.env.DSH_HOME
-    ? join(dshHome(), 'skills', id)
-    : ''
-  const alsoRemoveHome = Boolean(homeSkillsTarget && resolve(homeSkillsTarget) !== resolve(target))
+  return runWithSkillLock(id, 'uninstall', async () => {
+    const target = skillDir(skillsDir, id)
+    const homeSkillsTarget = process.env.DSH_HOME
+      ? join(dshHome(), 'skills', id)
+      : ''
+    const alsoRemoveHome = Boolean(homeSkillsTarget && resolve(homeSkillsTarget) !== resolve(target))
 
-  let hasTargetSkill = false
-  try {
-    await readFile(join(target, 'SKILL.md'))
-    hasTargetSkill = true
-  } catch {
-    hasTargetSkill = false
-  }
-  let hasHomeSkill = false
-  if (alsoRemoveHome) {
+    let hasTargetSkill = false
     try {
-      await readFile(join(homeSkillsTarget, 'SKILL.md'))
-      hasHomeSkill = true
+      await readFile(join(target, 'SKILL.md'))
+      hasTargetSkill = true
     } catch {
-      hasHomeSkill = false
+      hasTargetSkill = false
     }
-  }
-  if (!hasTargetSkill && !hasHomeSkill) throw new Error(`未安装或不含 SKILL.md: ${id}`)
-  if (hasTargetSkill) await rm(target, { recursive: true, force: true })
-  if (hasHomeSkill) await rm(homeSkillsTarget, { recursive: true, force: true })
-  invalidateInstalledSkillsCache(skillsDir)
-  invalidateCatalogMemos()
-  return { slug: id, path: hasTargetSkill ? target : homeSkillsTarget }
+    let hasHomeSkill = false
+    if (alsoRemoveHome) {
+      try {
+        await readFile(join(homeSkillsTarget, 'SKILL.md'))
+        hasHomeSkill = true
+      } catch {
+        hasHomeSkill = false
+      }
+    }
+    if (!hasTargetSkill && !hasHomeSkill) throw new Error(`未安装或不含 SKILL.md: ${id}`)
+    if (hasTargetSkill) await rm(target, { recursive: true, force: true })
+    if (hasHomeSkill) await rm(homeSkillsTarget, { recursive: true, force: true })
+    invalidateInstalledSkillsCache(skillsDir)
+    invalidateCatalogMemos()
+    return { slug: id, path: hasTargetSkill ? target : homeSkillsTarget }
+  })
 }
 
 export function parseFrontmatter(text: string): { name?: string; description?: string; version?: string } {

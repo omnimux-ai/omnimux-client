@@ -16,6 +16,8 @@ import {
   cn,
 } from "@openreel/ui";
 import { ChevronDown, Plus, Sparkles, X } from "@/icons/lucide-compat";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import { useProjectStore } from "../../../stores/project-store";
 import {
   analyzeClip,
@@ -71,6 +73,13 @@ export const RepairSection: React.FC<RepairSectionProps> = ({ clipId }) => {
   const [processed, setProcessed] = useState<Spectrogram | null>(null);
   const [applied, setApplied] = useState<string | null>(null);
   const runId = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // What the analysis describes: the clip's source audio window. Trimming, retiming or relinking it makes the findings stale.
   const sourceKey = clip
@@ -101,37 +110,75 @@ export const RepairSection: React.FC<RepairSectionProps> = ({ clipId }) => {
 
   const analyze = useCallback(async () => {
     const id = ++runId.current;
+    const guard = createProjectTaskGuard();
     setBusy("analyze");
     setError(null);
     setApplied(null);
     try {
-      const result = await analyzeClip(clipId);
-      if (id !== runId.current) return;
+      const result = await backgroundTasks.track(
+        {
+          id: `audio-repair:${guard.projectId}:${clipId}`,
+          kind: "analysis",
+          source: "audio-repair",
+          title: t("Auto-detect issues"),
+        },
+        async (ctx) => {
+          const analyzed = await analyzeClip(clipId);
+          guard.assertSameProject();
+          if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+          return analyzed;
+        },
+      );
+      if (!mountedRef.current || !guard.isSameProject() || id !== runId.current) return;
       setAnalysis(result);
       setProcessed(null);
       setView("source");
       setPicked(new Set(result.suggestions.map((s) => s.type)));
     } catch (e) {
-      if (id === runId.current) setError(e instanceof Error ? e.message : "Analysis failed");
+      if (e instanceof DOMException && e.name === "AbortError") return;
+      if (mountedRef.current && guard.isSameProject() && id === runId.current) {
+        setError(e instanceof Error ? e.message : "Analysis failed");
+      }
     } finally {
-      if (id === runId.current) setBusy(null);
+      guard.dispose();
+      if (mountedRef.current && id === runId.current) setBusy(null);
     }
-  }, [clipId]);
+  }, [clipId, t]);
 
   const showProcessed = useCallback(async () => {
     setView("processed");
     const id = runId.current;
     const key = effectsKeyRef.current;
+    const guard = createProjectTaskGuard();
     setBusy("spectrogram");
     try {
-      const sp = await spectrogramForClip(clipId, true);
-      if (id === runId.current && key === effectsKeyRef.current) setProcessed(sp);
+      const sp = await backgroundTasks.track(
+        {
+          id: `repair-spectrogram:${guard.projectId}:${clipId}`,
+          kind: "analysis",
+          source: "audio-repair",
+          title: t("Spectrogram"),
+        },
+        async (ctx) => {
+          const rendered = await spectrogramForClip(clipId, true);
+          guard.assertSameProject();
+          if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+          return rendered;
+        },
+      );
+      if (mountedRef.current && guard.isSameProject() && id === runId.current && key === effectsKeyRef.current) {
+        setProcessed(sp);
+      }
     } catch (e) {
-      if (id === runId.current) setError(e instanceof Error ? e.message : "Could not render the processed clip");
+      if (e instanceof DOMException && e.name === "AbortError") return;
+      if (mountedRef.current && guard.isSameProject() && id === runId.current) {
+        setError(e instanceof Error ? e.message : "Could not render the processed clip");
+      }
     } finally {
-      if (id === runId.current) setBusy(null);
+      guard.dispose();
+      if (mountedRef.current && id === runId.current) setBusy(null);
     }
-  }, [clipId]);
+  }, [clipId, t]);
 
   const suggestions = analysis?.suggestions ?? [];
   const chosen = suggestions.filter((s) => picked.has(s.type));
