@@ -6,7 +6,7 @@
 
 1. 媒体中枢（`omnimux`）的目录契约、提交守卫与底层适配器已经完整支持图片 `background`（`opaque` / `transparent`）参数，但工作流插件（`omnimux-workflow`）在共享类型、参数校验投影、接缝客户端、执行器以及画布图片参数面板中均未放开该字段。
 2. 放开 `background` 并在图片参数浮层中仅当当前模型与操作声明 ≥2 个可选值时渲染「背景」（固定单值 `opaque` 如部分只支持不透明背景的线路按界面减法规则隐藏），仅在选中 `transparent` 时在触发条显示「透明背景」，即可在零额外云端成本与零硬编码模型 ID 的前提下打通透明背景生成与编辑。
-3. 在图片节点工具栏「更多」菜单中新增「智能抠图」（`remove_background`），动态筛选实时目录中在 `image_to_image` / `multi_reference` 操作（且官方可用线路未被约束禁用）上支持 `background: 'transparent'` **且**输出契约支持透明通道格式（显式 `outputFormat` 含 `png`/`webp`，或无 `outputFormat` 参数但 `output.allowedMimes` 仅含 `image/png` / `image/webp`）的模型，剥离非透明格式（如 `jpeg`/`jpg`），并按「无损 `png` 优先 > `image_to_image` 优先于 `multi_reference` > 显式 `outputFormat` 优先于隐式 `allowedMimes` > 更高分辨率档位 > 目录原始顺序」稳定排序；确认时创建携带透明背景参数的未提交下游图片生成节点，遵循「先配置后运行」，不会在确认时自动发起付费云端调用。
+3. 在图片节点工具栏「更多」菜单中新增「智能抠图」（`remove_background`），动态筛选实时目录中在 `image_to_image` / `multi_reference` 操作（合并模型级与操作级参数并保持 `background` 操作级隔离，且官方可用线路未被约束禁用或与声明选项无交集）上支持 `background: 'transparent'` **且**输出契约支持透明通道格式（显式 `outputFormat` 含 `png`/`webp`，`fixed` 与 `only` 须与声明选项精确匹配；或无 `outputFormat` 参数但 `output.allowedMimes` 剥离 MIME 参数后仅含 `image/png` / `image/webp`）的模型，剥离非透明格式（如 `jpeg`/`jpg`），在同一模型的官方线路与编辑操作间优先选择支持无损 `png` 的组合，并按「无损 `png` 优先 > `image_to_image` 优先于 `multi_reference` > 显式 `outputFormat` 优先于隐式 `allowedMimes` > 更高分辨率档位（`K` 按 `1024` 换算并兼容 `x`/`×`） > 目录原始顺序」稳定排序；确认时创建携带透明背景参数的未提交下游图片生成节点，遵循「先配置后运行」，不会在确认时自动发起付费云端调用。
 4. 网关侧另一路专用图片高清放大模型的契约重分类不属于客户端仓范围；客户端 `imageUpscaleContract.ts` 已按实时目录动态读取 `image_upscale` 操作，待网关侧修正契约分类后自动生效。
 
 ## 证伪方式
@@ -38,11 +38,11 @@
 
 ### 智能抠图透明格式过滤与模型排序
 
-- 输入范围：声明 `background: transparent` 的 `image_to_image` / `multi_reference` 实时目录模型样本，覆盖无 `outputFormat` 且无 `allowedMimes`、混合 MIME（含 `image/jpeg` / `image/bmp`）、仅 `jpeg`/`jpg`、`png`+`jpeg`、`webp`+`jpeg`、纯 `image/png` 隐式 MIME、以及官方渠道组 `constraints.parameters.outputFormat` 为 `fixed: 'jpeg'` / `supported: false` / `only: ['jpg']` / `only: ['png', 'jpeg']` 和不同分辨率档位组合。
-- 性质：仅列出官方可用线路支持透明背景且输出契约支持透明通道格式（`png` / `webp`）的编辑模型；`outputFormatOptions` 与校验器剔除/拒绝 `jpeg`/`jpg` 等非透明格式；排序固定为无损 `png` 优先、`image_to_image` 优先于 `multi_reference`、显式 `outputFormat` 优先于隐式 `allowedMimes`、最高分辨率档位降序、同分保持目录原始顺序。
+- 输入范围：声明 `background: transparent` 的 `image_to_image` / `multi_reference` 实时目录模型样本，覆盖无 `outputFormat` 且无 `allowedMimes`、混合 MIME（含 `image/jpeg` / `image/bmp`）、带分号参数 MIME、仅 `jpeg`/`jpg`、`png`+`jpeg`、`webp`+`jpeg`、纯 `image/png` 隐式 MIME、模型级参数与操作级 `background` 隔离合并、参数级与渠道组级 `outputFormat` 约束（`fixed`、`only` 精确匹配、大小写不匹配、空数组、非字符串、`supported: false`、与声明选项无交集）、多渠道组与多操作间优先选择无损 `png` 组合，以及不同分辨率档位（含 `x`/`×`）组合。
+- 性质：仅列出官方可用线路支持透明背景且输出契约支持透明通道格式（`png` / `webp`）的编辑模型；`outputFormatOptions` 与校验器剔除/拒绝 `jpeg`/`jpg` 及不满足精确匹配的约束值；同一模型优先保留无损 `png` 的官方线路与编辑操作；排序固定为无损 `png` 优先、`image_to_image` 优先于 `multi_reference`、显式 `outputFormat` 优先于隐式 `allowedMimes`、最高分辨率档位降序、同分保持目录原始顺序。
 - 属性用例：`plugins/plugins/omnimux-workflow/src/shared/imageTools/imageCutoutContract.test.mjs`
-- 撤回后失败：在隔离临时目录仅将 `imageCutoutContract.ts` 恢复为修复前 `HEAD` 版本并运行 `node --test plugins/plugins/omnimux-workflow/src/shared/imageTools/imageCutoutContract.test.mjs`，退出码 1，`pass 2 / fail 5`：保留了 `['jpeg', 'png']`、放行了 `model-no-format-no-mimes` / `model-mixed-mimes-no-format` / `model-jpeg-only`、选中了被限制的 `group-jpeg-only`、返回了未排序列表 `['webp-only', 'png-multiref-explicit', 'png-i2i-implicit', 'png-i2i-explicit-1k', 'png-i2i-explicit-8k-a', 'png-i2i-explicit-8k-b']`，且 `validateImageCutoutSelection` 对 `jpeg` 返回了 `ok: true`。
-- 恢复后通过：恢复修复后的 `imageCutoutContract.ts` 后运行同一命令与同一夹具，`pass 7 / fail 0 / skipped 0`，退出码为 0。
+- 撤回后失败：在隔离临时目录仅将 `imageCutoutContract.ts` 恢复为修复前基准提交 `2d59d2616` 版本并运行 `node --test plugins/plugins/omnimux-workflow/src/shared/imageTools/imageCutoutContract.test.mjs`，退出码 1，`pass 2 / fail 6`：保留了 `['jpeg', 'png']`、放行了 `model-no-format-no-mimes` / `model-mixed-mimes-no-format` / `model-jpeg-only`、选中了被限制的 `group-jpeg-only`、未拒绝无交集/不匹配约束且未合并模型级参数或优先选择无损 `png` 组合、返回了未排序列表 `['webp-only', 'png-multiref-explicit', 'png-i2i-implicit', 'png-i2i-explicit-1k', 'png-i2i-explicit-8k-a', 'png-i2i-explicit-8k-b']`，且 `validateImageCutoutSelection` 对 `jpeg` 返回了 `ok: true`。
+- 恢复后通过：恢复修复后的 `imageCutoutContract.ts` 后运行同一命令与同一夹具，`pass 8 / fail 0 / skipped 0`，退出码为 0。
 
 ## 兄弟路径排查
 

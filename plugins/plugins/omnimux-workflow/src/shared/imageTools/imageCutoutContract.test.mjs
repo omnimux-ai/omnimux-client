@@ -358,6 +358,345 @@ test('listImageCutoutModels skips channel groups restricting outputFormat to non
   assert.deepEqual(listImageCutoutModels(catalog), []);
 });
 
+test('listImageCutoutModels rejects disjoint or mismatched outputFormat constraints, merges model-level params, prefers PNG group/op, and handles MIME/resolution edge cases', () => {
+  const restrictValues = (values) => Object.fromEntries([['only', values]]);
+
+  // 1. Disjoint / case-mismatched / non-string group constraints must not fall back to base options
+  const disjointCatalog = makeCatalog();
+  disjointCatalog.models[0].channelGroups = [
+    { id: 'group-disjoint-webp', label: 'WebP Disjoint', enabled: true, default: true, constraints: { parameters: { outputFormat: restrictValues(['webp']) } } },
+    { id: 'group-case-mismatch', label: 'Case Mismatch', enabled: true, constraints: { parameters: { outputFormat: restrictValues(['PNG']) } } },
+    { id: 'group-fixed-case-mismatch', label: 'Fixed Case Mismatch', enabled: true, constraints: { parameters: { outputFormat: { fixed: 'PNG' } } } },
+    { id: 'group-fixed-nonalpha-upper', label: 'Fixed NonAlpha Upper', enabled: true, constraints: { parameters: { outputFormat: { fixed: 'JPEG' } } } },
+    { id: 'group-fixed-nonstring', label: 'Fixed Non-String', enabled: true, constraints: { parameters: { outputFormat: { fixed: 42 } } } },
+    { id: 'group-empty-arr', label: 'Empty Arr', enabled: true, constraints: { parameters: { outputFormat: restrictValues([]) } } },
+    { id: 'group-nonstring-arr', label: 'Non-String Arr', enabled: true, constraints: { parameters: { outputFormat: restrictValues([123]) } } },
+  ];
+  assert.deepEqual(listImageCutoutModels(disjointCatalog), []);
+
+  // Base fixed: 'png' without options must not bypass conflicting group { only: ['webp'] }
+  const fixedConflictCatalog = {
+    source: 'omnimux',
+    text: [],
+    image: [],
+    video: [],
+    audio: [],
+    models: [{
+      id: 'base-fixed-png-conflict',
+      label: 'Base Fixed PNG Conflict',
+      visible: true,
+      selectable: true,
+      executionStatus: 'ready',
+      operations: [{
+        id: 'image_to_image',
+        listed: true,
+        output: { type: 'image' },
+        inputs: [],
+        parameters: {
+          background: { options: [{ value: 'transparent' }] },
+          outputFormat: { fixed: 'png' },
+        },
+      }],
+      channelGroups: [
+        { id: 'group-webp-conflict', label: 'WebP Conflict', enabled: true, default: true, constraints: { parameters: { outputFormat: restrictValues(['webp']) } } },
+      ],
+    }],
+  };
+  assert.deepEqual(listImageCutoutModels(fixedConflictCatalog), []);
+
+  // 2. Parameter-level fixed case-mismatch / absent-from-options / supported:false rejected; valid fixed accepted
+  const fixedCatalog = {
+    source: 'omnimux',
+    text: [],
+    image: [],
+    video: [],
+    audio: [],
+    models: [
+      {
+        id: 'fixed-case-bad',
+        label: 'Fixed Case Bad',
+        visible: true,
+        selectable: true,
+        executionStatus: 'ready',
+        operations: [{
+          id: 'image_to_image',
+          listed: true,
+          output: { type: 'image' },
+          inputs: [],
+          parameters: {
+            background: { options: [{ value: 'transparent' }] },
+            outputFormat: { options: [{ value: 'png', label: 'PNG' }], fixed: 'PNG' },
+          },
+        }],
+      },
+      {
+        id: 'fixed-absent-bad',
+        label: 'Fixed Absent Bad',
+        visible: true,
+        selectable: true,
+        executionStatus: 'ready',
+        operations: [{
+          id: 'image_to_image',
+          listed: true,
+          output: { type: 'image' },
+          inputs: [],
+          parameters: {
+            background: { options: [{ value: 'transparent' }] },
+            outputFormat: { options: [{ value: 'jpeg' }], fixed: 'png' },
+          },
+        }],
+      },
+      {
+        id: 'param-supported-false',
+        label: 'Supported False',
+        visible: true,
+        selectable: true,
+        executionStatus: 'ready',
+        operations: [{
+          id: 'image_to_image',
+          listed: true,
+          output: { type: 'image', allowedMimes: ['image/png'] },
+          inputs: [],
+          parameters: {
+            background: { options: [{ value: 'transparent' }] },
+            outputFormat: { supported: false },
+          },
+        }],
+      },
+      {
+        id: 'fixed-non-alpha-bad',
+        label: 'Fixed Non-Alpha Bad',
+        visible: true,
+        selectable: true,
+        executionStatus: 'ready',
+        operations: [{
+          id: 'image_to_image',
+          listed: true,
+          output: { type: 'image' },
+          inputs: [],
+          parameters: {
+            background: { options: [{ value: 'transparent' }] },
+            outputFormat: { options: [{ value: 'png' }, { value: 'jpeg' }], fixed: 'jpeg' },
+          },
+        }],
+      },
+      {
+        id: 'fixed-matching-option-ok',
+        label: 'Fixed Matching Option OK',
+        visible: true,
+        selectable: true,
+        executionStatus: 'ready',
+        operations: [{
+          id: 'image_to_image',
+          listed: true,
+          output: { type: 'image' },
+          inputs: [],
+          parameters: {
+            background: { options: [{ value: 'transparent' }] },
+            outputFormat: { options: [{ value: 'png', label: 'PNG Lossless' }, { value: 'jpeg' }], fixed: 'png' },
+          },
+        }],
+      },
+      {
+        id: 'fixed-no-options-ok',
+        label: 'Fixed No Options OK',
+        visible: true,
+        selectable: true,
+        executionStatus: 'ready',
+        operations: [{
+          id: 'image_to_image',
+          listed: true,
+          output: { type: 'image' },
+          inputs: [],
+          parameters: {
+            background: { options: [{ value: 'transparent' }] },
+            outputFormat: { fixed: 'png' },
+          },
+        }],
+      },
+    ],
+  };
+  const fixedResult = listImageCutoutModels(fixedCatalog);
+  assert.deepEqual(fixedResult.map((m) => m.modelId), ['fixed-matching-option-ok', 'fixed-no-options-ok']);
+  assert.deepEqual(fixedResult[0].outputFormatOptions, [{ value: 'png', label: 'PNG Lossless' }]);
+
+  // 3. Model-level resolution/outputFormat merged when op.parameters only defines background
+  const mergedCatalog = {
+    source: 'omnimux',
+    text: [],
+    image: [],
+    video: [],
+    audio: [],
+    models: [{
+      id: 'model-level-fmt',
+      label: 'Model Level Format',
+      visible: true,
+      selectable: true,
+      executionStatus: 'ready',
+      parameters: {
+        resolution: { options: [{ value: '1.5K' }, { value: '2K' }], defaultValue: '2K' },
+        outputFormat: { options: [{ value: 'webp' }, { value: 'png' }, { value: 'jpeg' }], defaultValue: 'webp' },
+      },
+      operations: [{
+        id: 'image_to_image',
+        listed: true,
+        output: { type: 'image' },
+        inputs: [],
+        parameters: {
+          background: { options: [{ value: 'opaque' }, { value: 'transparent' }], defaultValue: 'opaque' },
+        },
+      }],
+    }],
+  };
+  const [merged] = listImageCutoutModels(mergedCatalog);
+  assert.equal(merged.modelId, 'model-level-fmt');
+  assert.deepEqual(merged.resolutionOptions.map((o) => o.value), ['1.5K', '2K']);
+  assert.equal(merged.defaultResolution, '2K');
+  assert.deepEqual(merged.outputFormatOptions.map((o) => o.value), ['webp', 'png']);
+  assert.equal(merged.defaultOutputFormat, 'png');
+
+  // 4. Non-default PNG group preferred over default WebP group; PNG multi_reference preferred over WebP image_to_image
+  const preferPngCatalog = {
+    source: 'omnimux',
+    text: [],
+    image: [],
+    video: [],
+    audio: [],
+    models: [{
+      id: 'prefer-png',
+      label: 'Prefer PNG',
+      visible: true,
+      selectable: true,
+      executionStatus: 'ready',
+      operations: [
+        {
+          id: 'image_to_image',
+          listed: true,
+          output: { type: 'image' },
+          inputs: [],
+          parameters: {
+            background: { options: [{ value: 'transparent' }] },
+            outputFormat: { options: [{ value: 'webp' }], defaultValue: 'webp' },
+          },
+        },
+        {
+          id: 'multi_reference',
+          listed: true,
+          output: { type: 'image' },
+          inputs: [],
+          parameters: {
+            background: { options: [{ value: 'transparent' }] },
+            outputFormat: { options: [{ value: 'png' }, { value: 'webp' }], defaultValue: 'webp' },
+          },
+        },
+      ],
+      channelGroups: [
+        { id: 'grp-default-webp', label: 'Default WebP', enabled: true, default: true, constraints: { parameters: { outputFormat: { fixed: 'webp' } } } },
+        { id: 'grp-png', label: 'Official PNG', enabled: true, constraints: { parameters: { outputFormat: restrictValues(['png']) } } },
+      ],
+    }],
+  };
+  const [pref] = listImageCutoutModels(preferPngCatalog);
+  assert.equal(pref.operationId, 'multi_reference');
+  assert.equal(pref.routing.channelGroupId, 'grp-png');
+  assert.equal(pref.defaultOutputFormat, 'png');
+
+  // 5. allowedMimes edge cases (charset, whitespace, uppercase, empty, non-string) & unicode × resolution
+  const edgeCatalog = {
+    source: 'omnimux',
+    text: [],
+    image: [],
+    video: [],
+    audio: [],
+    models: [
+      {
+        id: 'mime-empty',
+        label: 'Empty',
+        visible: true,
+        selectable: true,
+        operations: [{ id: 'image_to_image', listed: true, output: { type: 'image', allowedMimes: [] }, inputs: [], parameters: { background: { options: [{ value: 'transparent' }] } } }],
+      },
+      {
+        id: 'mime-nonstring',
+        label: 'NonString',
+        visible: true,
+        selectable: true,
+        operations: [{ id: 'image_to_image', listed: true, output: { type: 'image', allowedMimes: [123] }, inputs: [], parameters: { background: { options: [{ value: 'transparent' }] } } }],
+      },
+      {
+        id: 'mime-webp-only',
+        label: 'WebP MIME',
+        visible: true,
+        selectable: true,
+        operations: [{ id: 'image_to_image', listed: true, output: { type: 'image', allowedMimes: ['image/webp'] }, inputs: [], parameters: { background: { options: [{ value: 'transparent' }] } } }],
+      },
+      {
+        id: 'mime-png-charset-1k',
+        label: 'PNG Charset 1K',
+        visible: true,
+        selectable: true,
+        operations: [{ id: 'image_to_image', listed: true, output: { type: 'image', allowedMimes: [' IMAGE/PNG; charset=binary ', 'image/webp'] }, inputs: [], parameters: { background: { options: [{ value: 'transparent' }] }, resolution: { options: [{ value: '1K' }] } } }],
+      },
+      {
+        id: 'mime-png-unicode-2k',
+        label: 'PNG Unicode 2K',
+        visible: true,
+        selectable: true,
+        operations: [{ id: 'image_to_image', listed: true, output: { type: 'image', allowedMimes: ['image/png'] }, inputs: [], parameters: { background: { options: [{ value: 'transparent' }] }, resolution: { options: [{ value: '2048×1536' }, { value: '1080p' }] } } }],
+      },
+    ],
+  };
+  assert.deepEqual(listImageCutoutModels(edgeCatalog).map((m) => m.modelId), [
+    'mime-png-unicode-2k',
+    'mime-png-charset-1k',
+    'mime-webp-only',
+  ]);
+
+  // 6. Resolution tier ranking: empty (0) < 1080p < 1.5K < 2K < 4K, and 1024x1024 ties 1K preserving catalog order
+  const mkRes = (id, res) => ({
+    id,
+    label: id,
+    visible: true,
+    selectable: true,
+    operations: [{
+      id: 'image_to_image',
+      listed: true,
+      output: { type: 'image' },
+      inputs: [],
+      parameters: {
+        background: { options: [{ value: 'transparent' }] },
+        outputFormat: { options: [{ value: 'png' }] },
+        resolution: { options: res.map((value) => ({ value, label: value })) },
+      },
+    }],
+  });
+  const resCatalog = {
+    source: 'omnimux',
+    text: [],
+    image: [],
+    video: [],
+    audio: [],
+    models: [
+      mkRes('res-empty', []),
+      mkRes('res-1024x1024', ['1024x1024']),
+      mkRes('res-1k', ['1K']),
+      mkRes('res-1080p', ['1080p']),
+      mkRes('res-1.5k', ['1.5K']),
+      mkRes('res-2k', ['2K']),
+      mkRes('res-4k', ['4K']),
+    ],
+  };
+  assert.deepEqual(listImageCutoutModels(resCatalog).map((m) => m.modelId), [
+    'res-4k',
+    'res-2k',
+    'res-1.5k',
+    'res-1080p',
+    'res-1024x1024',
+    'res-1k',
+    'res-empty',
+  ]);
+});
+
 test('listImageCutoutModels ranks lossless PNG, image_to_image, explicit format, max resolution, then catalog order', () => {
   const mk = (id, { opId = 'image_to_image', formats, mimes, res, defaultFmt } = {}) => ({
     id,
