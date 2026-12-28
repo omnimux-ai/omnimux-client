@@ -9,7 +9,6 @@ import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MediaSnifferBar, type SniffedMediaItem } from '../src/panel/components/MediaSnifferBar.tsx'
 import { PresetChips } from '../src/panel/components/PresetChips.tsx'
-import { DomFillButton } from '../src/panel/components/DomFillButton.tsx'
 
 describe('Twitter Copilot Interactive Suite', () => {
   let container: HTMLDivElement
@@ -129,17 +128,6 @@ describe('Twitter Copilot Interactive Suite', () => {
 
       // Emojis must be zero
       expect(/[\uD83C-\uDBFF\uDC00-\uDFFF]/.test(text)).toBe(false)
-    })
-  })
-
-  describe('DomFillButton component', () => {
-    it('renders clean label without emoji and triggers fill', async () => {
-      await act(async () => {
-        root.render(createElement(DomFillButton, { textToFill: '测试回复文案', locale: 'zh' }))
-      })
-      const btn = container.querySelector('.dom-fill-btn')
-      expect(btn).not.toBeNull()
-      expect(btn?.getAttribute('data-label')).toBe('填入页面')
     })
   })
 

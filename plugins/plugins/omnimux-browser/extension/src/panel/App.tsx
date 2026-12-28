@@ -410,7 +410,6 @@ function TabAffinityBanner({
   onDecision,
 }: {
   state: TabAffinityState | null
-  copy: PanelCopy
   onDecision: (decision: TabAffinityDecision) => void
 }): React.JSX.Element | null {
   useEffect(() => {
@@ -4453,7 +4452,7 @@ export function App(): React.JSX.Element {
           <span>{toastMessage}</span>
         </div>
       )}
-      <TabAffinityBanner state={tabAffinity} copy={copy} onDecision={decideTabAffinity} />
+      <TabAffinityBanner state={tabAffinity} onDecision={decideTabAffinity} />
       {stickyTopBarVisible && pageScene && (
         <div className="sticky-top-page-bar visible">
           <div

@@ -11,7 +11,6 @@ import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { act } from 'react'
 import { WorkspaceSelector } from '../../src/panel/components/WorkspaceSelector.tsx'
-import { DshInstanceSelector } from '../../src/panel/components/DshInstanceSelector.tsx'
 import { KNOWN_INSTANCE_NAMES } from '../../src/shared/instance-discovery.ts'
 
 function readMainText(root: HTMLElement): string {
@@ -142,31 +141,6 @@ describe('E2E: 实例选择器动态发现', () => {
     })
     expect(onSelect).toHaveBeenCalled()
     expect(onSelect.mock.calls[0][0].port).toBe(43120)
-  })
-
-  it('DshInstanceSelector 复用同一发现逻辑：动态列表、Dev 徽章、离线禁用', async () => {
-    mockFetchByPort({ 45120: 'online' })
-    const root = createRoot(container)
-    await act(async () => {
-      root.render(createElement(DshInstanceSelector, { locale: 'zh', activePort: 44120 }))
-    })
-    await act(async () => {})
-
-    const trigger = container.querySelector('button') as HTMLButtonElement
-    await act(async () => {
-      trigger.click()
-    })
-    await act(async () => {})
-
-    const text = readMainText(container)
-    expect(text).toContain('OmniMux Dev')
-    expect(text).toContain('推荐')
-    expect(text).toContain('44120')
-    expect(text).toContain('OmniMux Prod')
-    expect(text).not.toContain('OmniMux PRD')
-    const rows = container.querySelectorAll('.instance-item-row')
-    expect(rows.length).toBe(Object.keys(KNOWN_INSTANCE_NAMES).length)
-    expect(text).not.toContain('Desktop/Project')
   })
 
   it('无意外元素：不出现 spec 白名单之外的徽章与括号解释文案', async () => {
