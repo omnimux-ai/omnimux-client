@@ -66,3 +66,12 @@ export const VIDEO_RETIME_VIDEO_TOOL: VideoToolDef = {
   pinnable: true,
   minDurationSeconds: 0.1,
 };
+
+export const VIDEO_SCENE_SPLIT_VIDEO_TOOL: VideoToolDef = {
+  id: 'video-scene-split',
+  labelKey: 'pill.videoSceneSplit',
+  iconKey: 'Layers',
+  category: 'edit',
+  pinnable: true,
+  minDurationSeconds: 1,
+};

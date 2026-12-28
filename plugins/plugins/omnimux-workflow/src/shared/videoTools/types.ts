@@ -22,7 +22,8 @@ export type VideoToolId =
   | 'hd-upscale'
   | 'smart-matting'
   | 'multilingual-dub'
-  | 'video-retime';
+  | 'video-retime'
+  | 'video-scene-split';
 
 export type VideoToolCategory = 'analysis' | 'edit' | 'audio' | 'creative';
 

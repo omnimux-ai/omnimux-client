@@ -135,6 +135,12 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: merge multiple local videos via FFmpeg video_merge. */
   mergeVideos: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/merge-videos`,
+  /** POST: detect shot cut points locally via video_scene_detect. */
+  videoSceneSplitDetect: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/split-video/detect`,
+  /** POST: split a local video into selected shot clips via video_split. */
+  videoSceneSplitExecute: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/split-video/execute`,
   /** POST: remove boxed watermarks or text on a local image via video_clean_region. */
   cleanImageRegion: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/clean-image-region`,
