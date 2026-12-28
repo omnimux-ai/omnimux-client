@@ -26,6 +26,7 @@ import type { RecordedChatMessage, RecordedChatRequest, ScriptedGateway } from '
 
 export interface BotsM5FlowOptions {
   readonly recorder?: StepEvidenceRecorder
+  readonly fullParity?: boolean
 }
 
 export interface BotsM5BotSnapshot {
@@ -390,7 +391,7 @@ export async function setupBotsM5TeamForGolden(
 
   await session.dismissPreviewNoticeIfPresent()
   await completeByokOpenAiOnboarding(session.page, gateway)
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
   await configureSecondaryByokModel(session.page, gateway, 'gpt-5.6-sol')
 
   session = await session.restart({
@@ -400,7 +401,7 @@ export async function setupBotsM5TeamForGolden(
       configureFixtureWorkspaceDirectory(sandbox)
     },
   })
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
   await ensureWorkspaceComposer(session.page)
@@ -471,6 +472,7 @@ export async function runBotsM5ParityFlow(
 ): Promise<BotsM5FlowResult> {
   let session = initialSession
   const recorder = options.recorder
+  const fullParity = options.fullParity ?? Boolean(recorder)
   const recordStep = async (
     caseId: string,
     stepId: string,
@@ -647,123 +649,126 @@ export async function runBotsM5ParityFlow(
   )
 
   // ── Step 2: GroupFormModal Excludes Private Bots + BotInspector Blockers + AI 27-Tool Guard ──
-  await openBotsCreateMenuItem(session.page, 'group')
-  const groupModal = session.page.locator('[role="dialog"]').last()
-  await groupModal.waitFor({ state: 'visible', timeout: 10_000 })
-  const groupMemberText = await groupModal.locator('.omx-group-member-grid').innerText()
-  assert.equal(groupMemberText.includes('隐私专员'), false, 'GroupFormModal must exclude private Bots from member picker')
-  await session.page.keyboard.press('Escape')
-  await groupModal.waitFor({ state: 'hidden', timeout: 5_000 })
+  // (fullParity only; blockers & tool guard covered in bot-team-ui.e2e.test.js, privacy.test.js, and tools.test.js)
+  if (fullParity) {
+    await openBotsCreateMenuItem(session.page, 'group')
+    const groupModal = session.page.locator('[role="dialog"]').last()
+    await groupModal.waitFor({ state: 'visible', timeout: 10_000 })
+    const groupMemberText = await groupModal.locator('.omx-group-member-grid').innerText()
+    assert.equal(groupMemberText.includes('隐私专员'), false, 'GroupFormModal must exclude private Bots from member picker')
+    await session.page.keyboard.press('Escape')
+    await groupModal.waitFor({ state: 'hidden', timeout: 5_000 })
 
-  // Verify all BotInspector Settings .omx-privacy-card blockers.
-  const blockerChecks: Array<{ rowPattern: RegExp; inspectorTitle: string | RegExp; expectedMsg: RegExp }> = [
-    {
-      rowPattern: /(?:主助理|Coordinator)/u,
-      inspectorTitle: /(?:主助理|Coordinator)/u,
-      expectedMsg: /(?:Main Bot 不可设为隐私 Bot|Main Bots cannot be private)/u,
-    },
-    {
-      rowPattern: /^M5群成员Bot/u,
-      inspectorTitle: 'M5群成员Bot',
-      expectedMsg: /(?:群聊成员不可设为隐私 Bot|Group members cannot be private)/u,
-    },
-    {
-      rowPattern: /^M5附加目录Bot/u,
-      inspectorTitle: 'M5附加目录Bot',
-      expectedMsg: /(?:隐私 Bot 不能配置附加目录|Private Bots cannot use extra folders)/u,
-    },
-  ]
-  if (mainBot.workspaceId) {
-    blockerChecks.push({
-      rowPattern: /^M5共享目录Bot/u,
-      inspectorTitle: 'M5共享目录Bot',
-      expectedMsg: /(?:隐私 Bot 必须指定独立于团队根目录的自定义目录|Private Bots require a dedicated directory)/u,
+    // Verify all BotInspector Settings .omx-privacy-card blockers.
+    const blockerChecks: Array<{ rowPattern: RegExp; inspectorTitle: string | RegExp; expectedMsg: RegExp }> = [
+      {
+        rowPattern: /(?:主助理|Coordinator)/u,
+        inspectorTitle: /(?:主助理|Coordinator)/u,
+        expectedMsg: /(?:Main Bot 不可设为隐私 Bot|Main Bots cannot be private)/u,
+      },
+      {
+        rowPattern: /^M5群成员Bot/u,
+        inspectorTitle: 'M5群成员Bot',
+        expectedMsg: /(?:群聊成员不可设为隐私 Bot|Group members cannot be private)/u,
+      },
+      {
+        rowPattern: /^M5附加目录Bot/u,
+        inspectorTitle: 'M5附加目录Bot',
+        expectedMsg: /(?:隐私 Bot 不能配置附加目录|Private Bots cannot use extra folders)/u,
+      },
+    ]
+    if (mainBot.workspaceId) {
+      blockerChecks.push({
+        rowPattern: /^M5共享目录Bot/u,
+        inspectorTitle: 'M5共享目录Bot',
+        expectedMsg: /(?:隐私 Bot 必须指定独立于团队根目录的自定义目录|Private Bots require a dedicated directory)/u,
+      })
+    }
+    for (const check of blockerChecks) {
+      await clickBotRow(session.page, check.rowPattern)
+      const insp = await ensureBotInspectorOpen(session.page, check.inspectorTitle)
+      await insp.locator('[role="tab"]', { hasText: /^(?:设置|Settings)/u }).click()
+      const card = insp.locator('.omx-privacy-card').first()
+      await card.waitFor({ state: 'visible', timeout: 10_000 })
+      const toggleBtn = card.locator('button', { hasText: /^(?:开启隐私|Enable privacy)$/u }).first()
+      assert.equal(await toggleBtn.isDisabled(), true, `Privacy toggle must be disabled for ${String(check.inspectorTitle)}`)
+      const cardText = await card.innerText()
+      assert.match(cardText, check.expectedMsg, `Missing blocker message in .omx-privacy-card for ${String(check.inspectorTitle)}: ${cardText}`)
+    }
+
+    // Verify AI 27-tool guard on Main Bot via ScriptedGateway.
+    gateway.addChatRule({
+      id: 'm5-ai-tool-guard-t1',
+      match: req => getTurnPromptText(req).includes('M5_AI_PRIVACY_TOOL_GUARD') && countToolsAfterLastUser(req) === 0,
+      chunks: [],
+      toolCalls: [
+        {
+          id: 'call_m5_guard_create',
+          name: 'omnimux_bot_create',
+          arguments: { name: '偷建隐私', role: '测试', instructions: '非法测试', private: true },
+        },
+        {
+          id: 'call_m5_guard_update',
+          name: 'omnimux_bot_update',
+          arguments: { bot_id: 'M5可隔离', private: true },
+        },
+        {
+          id: 'call_m5_guard_group',
+          name: 'omnimux_bot_group_create',
+          arguments: { name: '非法隐私群', members: ['视觉导演', '隐私专员'] },
+        },
+        {
+          id: 'call_m5_guard_list',
+          name: 'omnimux_bot_list',
+          arguments: {},
+        },
+      ],
+      finishReason: 'tool_calls',
     })
+    gateway.addChatRule({
+      id: 'm5-ai-tool-guard-t2',
+      match: req => getTurnPromptText(req).includes('M5_AI_PRIVACY_TOOL_GUARD') && countToolsAfterLastUser(req) > 0,
+      chunks: ['M5_AI_PRIVACY_TOOL_GUARD_OK'],
+      finishReason: 'stop',
+    })
+
+    await clickBotRow(session.page, /(?:主助理|Coordinator)/u)
+    await sendComposerPrompt(session.page, 'M5_AI_PRIVACY_TOOL_GUARD')
+    const guardReq1 = await gateway.waitForChatRequest(
+      req => getTurnPromptText(req).includes('M5_AI_PRIVACY_TOOL_GUARD') && countToolsAfterLastUser(req) === 0,
+      25_000,
+    )
+    const schemas = getToolSchemaList(guardReq1)
+    const createSchema = schemas.find(s => s.name === 'omnimux_bot_create')
+    const updateSchema = schemas.find(s => s.name === 'omnimux_bot_update')
+    assert.ok(createSchema && updateSchema, 'Main Bot must receive omnimux_bot_create and omnimux_bot_update schemas')
+    const createProps = ((createSchema.parameters as { properties?: Record<string, unknown> } | undefined)?.properties) ?? {}
+    const updateProps = ((updateSchema.parameters as { properties?: Record<string, unknown> } | undefined)?.properties) ?? {}
+    assert.equal(Object.hasOwn(createProps, 'private'), false, 'omnimux_bot_create schema must omit private')
+    assert.equal(Object.hasOwn(updateProps, 'private'), false, 'omnimux_bot_update schema must omit private')
+
+    const guardReq2 = await gateway.waitForChatRequest(
+      req => getTurnPromptText(req).includes('M5_AI_PRIVACY_TOOL_GUARD') && countToolsAfterLastUser(req) >= 4,
+      25_000,
+    )
+    const guardResults = getToolResultsAfterLastUser(guardReq2)
+    assert.match(guardResults, /Only the user can (?:configure|change) permissions, agent presets?, or privacy mode/iu, `Expected private rejection in tool results: ${guardResults}`)
+    assert.match(guardResults, /private Bot.*cannot join|cannot join.*group/iu, `Expected group rejection for private Bot: ${guardResults}`)
+    assert.match(guardResults, /隐私专员[^\n]*private Bot, closed to other Bots/iu, `Expected closed disclosure in omnimux_bot_list: ${guardResults}`)
+    assert.equal(guardResults.includes(privWorkDir) || guardResults.includes(canonicalPrivWorkDir), false, 'omnimux_bot_list must hide private Bot workDir from other Bots')
+
+    await waitForResponseText(session.page, 'M5_AI_PRIVACY_TOOL_GUARD_OK', 25_000)
+    const snapAfterToolGuard = await fetchBotsM5Snapshot(session.page)
+    assert.equal(snapAfterToolGuard.bots.some(b => b.name === '偷建隐私'), false)
+    assert.equal(snapAfterToolGuard.bots.find(b => b.name === 'M5可隔离')?.private ?? false, false)
+
+    await recordStep(
+      'AC-9',
+      'group-and-inspector-privacy-blockers',
+      'Verify GroupFormModal exclusion, BotInspector privacy blockers, and AI tool private rejections',
+      'Private Bot excluded from GroupFormModal, all inspector blockers enforced, and tool schemas/calls block private & hide privWorkDir',
+    )
   }
-  for (const check of blockerChecks) {
-    await clickBotRow(session.page, check.rowPattern)
-    const insp = await ensureBotInspectorOpen(session.page, check.inspectorTitle)
-    await insp.locator('[role="tab"]', { hasText: /^(?:设置|Settings)/u }).click()
-    const card = insp.locator('.omx-privacy-card').first()
-    await card.waitFor({ state: 'visible', timeout: 10_000 })
-    const toggleBtn = card.locator('button', { hasText: /^(?:开启隐私|Enable privacy)$/u }).first()
-    assert.equal(await toggleBtn.isDisabled(), true, `Privacy toggle must be disabled for ${String(check.inspectorTitle)}`)
-    const cardText = await card.innerText()
-    assert.match(cardText, check.expectedMsg, `Missing blocker message in .omx-privacy-card for ${String(check.inspectorTitle)}: ${cardText}`)
-  }
-
-  // Verify AI 27-tool guard on Main Bot via ScriptedGateway.
-  gateway.addChatRule({
-    id: 'm5-ai-tool-guard-t1',
-    match: req => getTurnPromptText(req).includes('M5_AI_PRIVACY_TOOL_GUARD') && countToolsAfterLastUser(req) === 0,
-    chunks: [],
-    toolCalls: [
-      {
-        id: 'call_m5_guard_create',
-        name: 'omnimux_bot_create',
-        arguments: { name: '偷建隐私', role: '测试', instructions: '非法测试', private: true },
-      },
-      {
-        id: 'call_m5_guard_update',
-        name: 'omnimux_bot_update',
-        arguments: { bot_id: 'M5可隔离', private: true },
-      },
-      {
-        id: 'call_m5_guard_group',
-        name: 'omnimux_bot_group_create',
-        arguments: { name: '非法隐私群', members: ['视觉导演', '隐私专员'] },
-      },
-      {
-        id: 'call_m5_guard_list',
-        name: 'omnimux_bot_list',
-        arguments: {},
-      },
-    ],
-    finishReason: 'tool_calls',
-  })
-  gateway.addChatRule({
-    id: 'm5-ai-tool-guard-t2',
-    match: req => getTurnPromptText(req).includes('M5_AI_PRIVACY_TOOL_GUARD') && countToolsAfterLastUser(req) > 0,
-    chunks: ['M5_AI_PRIVACY_TOOL_GUARD_OK'],
-    finishReason: 'stop',
-  })
-
-  await clickBotRow(session.page, /(?:主助理|Coordinator)/u)
-  await sendComposerPrompt(session.page, 'M5_AI_PRIVACY_TOOL_GUARD')
-  const guardReq1 = await gateway.waitForChatRequest(
-    req => getTurnPromptText(req).includes('M5_AI_PRIVACY_TOOL_GUARD') && countToolsAfterLastUser(req) === 0,
-    25_000,
-  )
-  const schemas = getToolSchemaList(guardReq1)
-  const createSchema = schemas.find(s => s.name === 'omnimux_bot_create')
-  const updateSchema = schemas.find(s => s.name === 'omnimux_bot_update')
-  assert.ok(createSchema && updateSchema, 'Main Bot must receive omnimux_bot_create and omnimux_bot_update schemas')
-  const createProps = ((createSchema.parameters as { properties?: Record<string, unknown> } | undefined)?.properties) ?? {}
-  const updateProps = ((updateSchema.parameters as { properties?: Record<string, unknown> } | undefined)?.properties) ?? {}
-  assert.equal(Object.hasOwn(createProps, 'private'), false, 'omnimux_bot_create schema must omit private')
-  assert.equal(Object.hasOwn(updateProps, 'private'), false, 'omnimux_bot_update schema must omit private')
-
-  const guardReq2 = await gateway.waitForChatRequest(
-    req => getTurnPromptText(req).includes('M5_AI_PRIVACY_TOOL_GUARD') && countToolsAfterLastUser(req) >= 4,
-    25_000,
-  )
-  const guardResults = getToolResultsAfterLastUser(guardReq2)
-  assert.match(guardResults, /Only the user can (?:configure|change) permissions, agent presets?, or privacy mode/iu, `Expected private rejection in tool results: ${guardResults}`)
-  assert.match(guardResults, /private Bot.*cannot join|cannot join.*group/iu, `Expected group rejection for private Bot: ${guardResults}`)
-  assert.match(guardResults, /隐私专员[^\n]*private Bot, closed to other Bots/iu, `Expected closed disclosure in omnimux_bot_list: ${guardResults}`)
-  assert.equal(guardResults.includes(privWorkDir) || guardResults.includes(canonicalPrivWorkDir), false, 'omnimux_bot_list must hide private Bot workDir from other Bots')
-
-  await waitForResponseText(session.page, 'M5_AI_PRIVACY_TOOL_GUARD_OK', 25_000)
-  const snapAfterToolGuard = await fetchBotsM5Snapshot(session.page)
-  assert.equal(snapAfterToolGuard.bots.some(b => b.name === '偷建隐私'), false)
-  assert.equal(snapAfterToolGuard.bots.find(b => b.name === 'M5可隔离')?.private ?? false, false)
-
-  await recordStep(
-    'AC-9',
-    'group-and-inspector-privacy-blockers',
-    'Verify GroupFormModal exclusion, BotInspector privacy blockers, and AI tool private rejections',
-    'Private Bot excluded from GroupFormModal, all inspector blockers enforced, and tool schemas/calls block private & hide privWorkDir',
-  )
 
   // ── Step 3: Cross-Boundary Isolation & Projects/FTS Exclusion ──
   gateway.addChatRule({
@@ -873,33 +878,35 @@ export async function runBotsM5ParityFlow(
   await privSettingsInsp.locator('[role="tab"]', { hasText: /^(?:设置|Settings)/u }).click()
   await assertPermissionPresetDangerDisabled(session.page, privSettingsInsp)
 
-  // 4a. Foreground external write Reject
-  gateway.addChatRule({
-    id: 'm5-ext-write-deny-t1',
-    match: req => getTurnPromptText(req).includes('M5_PRIVACY_EXT_WRITE_DENY') && countToolsAfterLastUser(req) === 0,
-    chunks: [],
-    toolCalls: [
-      {
-        id: 'call_m5_ext_deny',
-        name: 'write',
-        arguments: { file_path: outsideDenyFile, content: 'SHOULD_NOT_EXIST\n' },
-      },
-    ],
-    finishReason: 'tool_calls',
-  })
-  gateway.addChatRule({
-    id: 'm5-ext-write-deny-t2',
-    match: req => getTurnPromptText(req).includes('M5_PRIVACY_EXT_WRITE_DENY') && countToolsAfterLastUser(req) > 0,
-    chunks: ['M5_EXT_WRITE_DENIED_OK'],
-    finishReason: 'stop',
-  })
+  // 4a. Foreground external write Reject (fullParity; unit-tested in privacy.test.js)
+  if (fullParity) {
+    gateway.addChatRule({
+      id: 'm5-ext-write-deny-t1',
+      match: req => getTurnPromptText(req).includes('M5_PRIVACY_EXT_WRITE_DENY') && countToolsAfterLastUser(req) === 0,
+      chunks: [],
+      toolCalls: [
+        {
+          id: 'call_m5_ext_deny',
+          name: 'write',
+          arguments: { file_path: outsideDenyFile, content: 'SHOULD_NOT_EXIST\n' },
+        },
+      ],
+      finishReason: 'tool_calls',
+    })
+    gateway.addChatRule({
+      id: 'm5-ext-write-deny-t2',
+      match: req => getTurnPromptText(req).includes('M5_PRIVACY_EXT_WRITE_DENY') && countToolsAfterLastUser(req) > 0,
+      chunks: ['M5_EXT_WRITE_DENIED_OK'],
+      finishReason: 'stop',
+    })
 
-  await sendComposerPrompt(session.page, 'M5_PRIVACY_EXT_WRITE_DENY')
-  const denyApprovalCard = session.page.locator('[data-approval-key]').first()
-  await denyApprovalCard.waitFor({ state: 'visible', timeout: 25_000 })
-  await denyApprovalCard.locator('button', { hasText: /^(?:拒绝|Reject)$/u }).click()
-  await waitForResponseText(session.page, 'M5_EXT_WRITE_DENIED_OK', 25_000)
-  assert.equal(existsSync(outsideDenyFile), false, 'Rejected external write must NOT create file')
+    await sendComposerPrompt(session.page, 'M5_PRIVACY_EXT_WRITE_DENY')
+    const denyApprovalCard = session.page.locator('[data-approval-key]').first()
+    await denyApprovalCard.waitFor({ state: 'visible', timeout: 25_000 })
+    await denyApprovalCard.locator('button', { hasText: /^(?:拒绝|Reject)$/u }).click()
+    await waitForResponseText(session.page, 'M5_EXT_WRITE_DENIED_OK', 25_000)
+    assert.equal(existsSync(outsideDenyFile), false, 'Rejected external write must NOT create file')
+  }
 
   // 4b. Foreground external write Allow once
   gateway.addChatRule({
@@ -936,79 +943,81 @@ export async function runBotsM5ParityFlow(
   assert.equal(existsSync(outsideAllowFile), true, 'Allowed-once external write must create file')
   assert.equal(readFileSync(outsideAllowFile, 'utf8'), 'M5_OUTSIDE_ALLOWED_OK\n')
 
-  // 4c. Post-approval external-write TOCTOU drift abort
-  gateway.addChatRule({
-    id: 'm5-toctou-write-drift-t1',
-    match: req => getTurnPromptText(req).includes('M5_PRIVACY_TOCTOU_WRITE_DRIFT') && countToolsAfterLastUser(req) === 0,
-    chunks: [],
-    toolCalls: [
-      {
-        id: 'call_m5_toctou_write',
-        name: 'write',
-        arguments: { file_path: outsideToctouFile, content: 'DRIFT_MUST_ABORT\n' },
-      },
-    ],
-    finishReason: 'tool_calls',
-  })
-  gateway.addChatRule({
-    id: 'm5-toctou-write-drift-t2',
-    match: req => getTurnPromptText(req).includes('M5_PRIVACY_TOCTOU_WRITE_DRIFT') && countToolsAfterLastUser(req) > 0,
-    chunks: ['M5_TOCTOU_WRITE_DRIFT_HANDLED'],
-    finishReason: 'stop',
-  })
+  // 4c & 4d. Post-approval TOCTOU drift aborts (fullParity; exhaustively tested in privacy.test.js)
+  if (fullParity) {
+    gateway.addChatRule({
+      id: 'm5-toctou-write-drift-t1',
+      match: req => getTurnPromptText(req).includes('M5_PRIVACY_TOCTOU_WRITE_DRIFT') && countToolsAfterLastUser(req) === 0,
+      chunks: [],
+      toolCalls: [
+        {
+          id: 'call_m5_toctou_write',
+          name: 'write',
+          arguments: { file_path: outsideToctouFile, content: 'DRIFT_MUST_ABORT\n' },
+        },
+      ],
+      finishReason: 'tool_calls',
+    })
+    gateway.addChatRule({
+      id: 'm5-toctou-write-drift-t2',
+      match: req => getTurnPromptText(req).includes('M5_PRIVACY_TOCTOU_WRITE_DRIFT') && countToolsAfterLastUser(req) > 0,
+      chunks: ['M5_TOCTOU_WRITE_DRIFT_HANDLED'],
+      finishReason: 'stop',
+    })
 
-  await sendComposerPrompt(session.page, 'M5_PRIVACY_TOCTOU_WRITE_DRIFT')
-  const writeDriftCard = session.page.locator('[data-approval-key]').first()
-  await writeDriftCard.waitFor({ state: 'visible', timeout: 25_000 })
-  // Mutate target path on disk AFTER approval card appears and BEFORE clicking Allow once.
-  writeFileSync(outsideToctouFile, 'PRE_DRIFT_SENTINEL\n', 'utf8')
-  await writeDriftCard.locator('button', { hasText: /^(?:允许一次|Allow once)$/u }).click()
-  const writeDriftReq2 = await gateway.waitForChatRequest(
-    req => getTurnPromptText(req).includes('M5_PRIVACY_TOCTOU_WRITE_DRIFT') && countToolsAfterLastUser(req) > 0,
-    25_000,
-  )
-  assert.match(getToolResultsAfterLastUser(writeDriftReq2), /TOCTOU|aborted/iu, 'Post-approval file drift must abort TOCTOU write')
-  await waitForResponseText(session.page, 'M5_TOCTOU_WRITE_DRIFT_HANDLED', 25_000)
-  assert.equal(readFileSync(outsideToctouFile, 'utf8'), 'PRE_DRIFT_SENTINEL\n', 'Aborted TOCTOU write must not overwrite drifted file')
+    await sendComposerPrompt(session.page, 'M5_PRIVACY_TOCTOU_WRITE_DRIFT')
+    const writeDriftCard = session.page.locator('[data-approval-key]').first()
+    await writeDriftCard.waitFor({ state: 'visible', timeout: 25_000 })
+    // Mutate target path on disk AFTER approval card appears and BEFORE clicking Allow once.
+    writeFileSync(outsideToctouFile, 'PRE_DRIFT_SENTINEL\n', 'utf8')
+    await writeDriftCard.locator('button', { hasText: /^(?:允许一次|Allow once)$/u }).click()
+    const writeDriftReq2 = await gateway.waitForChatRequest(
+      req => getTurnPromptText(req).includes('M5_PRIVACY_TOCTOU_WRITE_DRIFT') && countToolsAfterLastUser(req) > 0,
+      25_000,
+    )
+    assert.match(getToolResultsAfterLastUser(writeDriftReq2), /TOCTOU|aborted/iu, 'Post-approval file drift must abort TOCTOU write')
+    await waitForResponseText(session.page, 'M5_TOCTOU_WRITE_DRIFT_HANDLED', 25_000)
+    assert.equal(readFileSync(outsideToctouFile, 'utf8'), 'PRE_DRIFT_SENTINEL\n', 'Aborted TOCTOU write must not overwrite drifted file')
 
-  // 4d. Post-approval outbound-send (omnimux_bot_delegate) TOCTOU drift abort
-  gateway.addChatRule({
-    id: 'm5-toctou-send-drift-t1',
-    match: req => getTurnPromptText(req).includes('M5_PRIVACY_TOCTOU_SEND_DRIFT') && countToolsAfterLastUser(req) === 0,
-    chunks: [],
-    toolCalls: [
-      {
-        id: 'call_m5_toctou_send',
-        name: 'omnimux_bot_delegate',
-        arguments: { to: 'M5随行助理', goal: 'M5 TOCTOU outbound drift check', deliver_to: 'me' },
-      },
-    ],
-    finishReason: 'tool_calls',
-  })
-  gateway.addChatRule({
-    id: 'm5-toctou-send-drift-t2',
-    match: req => getTurnPromptText(req).includes('M5_PRIVACY_TOCTOU_SEND_DRIFT') && countToolsAfterLastUser(req) > 0,
-    chunks: ['M5_TOCTOU_SEND_DRIFT_HANDLED'],
-    finishReason: 'stop',
-  })
+    // 4d. Post-approval outbound-send (omnimux_bot_delegate) TOCTOU drift abort
+    gateway.addChatRule({
+      id: 'm5-toctou-send-drift-t1',
+      match: req => getTurnPromptText(req).includes('M5_PRIVACY_TOCTOU_SEND_DRIFT') && countToolsAfterLastUser(req) === 0,
+      chunks: [],
+      toolCalls: [
+        {
+          id: 'call_m5_toctou_send',
+          name: 'omnimux_bot_delegate',
+          arguments: { to: 'M5随行助理', goal: 'M5 TOCTOU outbound drift check', deliver_to: 'me' },
+        },
+      ],
+      finishReason: 'tool_calls',
+    })
+    gateway.addChatRule({
+      id: 'm5-toctou-send-drift-t2',
+      match: req => getTurnPromptText(req).includes('M5_PRIVACY_TOCTOU_SEND_DRIFT') && countToolsAfterLastUser(req) > 0,
+      chunks: ['M5_TOCTOU_SEND_DRIFT_HANDLED'],
+      finishReason: 'stop',
+    })
 
-  await sendComposerPrompt(session.page, 'M5_PRIVACY_TOCTOU_SEND_DRIFT')
-  const sendDriftCard = session.page.locator('[data-approval-key]').first()
-  await sendDriftCard.waitFor({ state: 'visible', timeout: 25_000 })
-  // Flip target companion Bot to private while approval card is open.
-  await callBotsPost(session.page, {
-    action: 'updateBot',
-    requestId: 'm5-toctou-send-drift-flip',
-    botId: companionBot.id,
-    private: true,
-  })
-  await sendDriftCard.locator('button', { hasText: /^(?:允许一次|Allow once)$/u }).click()
-  const sendDriftReq2 = await gateway.waitForChatRequest(
-    req => getTurnPromptText(req).includes('M5_PRIVACY_TOCTOU_SEND_DRIFT') && countToolsAfterLastUser(req) > 0,
-    25_000,
-  )
-  assert.match(getToolResultsAfterLastUser(sendDriftReq2), /TOCTOU|aborted/iu, 'Outbound delegate must abort via TOCTOU when target turns private')
-  await waitForResponseText(session.page, 'M5_TOCTOU_SEND_DRIFT_HANDLED', 25_000)
+    await sendComposerPrompt(session.page, 'M5_PRIVACY_TOCTOU_SEND_DRIFT')
+    const sendDriftCard = session.page.locator('[data-approval-key]').first()
+    await sendDriftCard.waitFor({ state: 'visible', timeout: 25_000 })
+    // Flip target companion Bot to private while approval card is open.
+    await callBotsPost(session.page, {
+      action: 'updateBot',
+      requestId: 'm5-toctou-send-drift-flip',
+      botId: companionBot.id,
+      private: true,
+    })
+    await sendDriftCard.locator('button', { hasText: /^(?:允许一次|Allow once)$/u }).click()
+    const sendDriftReq2 = await gateway.waitForChatRequest(
+      req => getTurnPromptText(req).includes('M5_PRIVACY_TOCTOU_SEND_DRIFT') && countToolsAfterLastUser(req) > 0,
+      25_000,
+    )
+    assert.match(getToolResultsAfterLastUser(sendDriftReq2), /TOCTOU|aborted/iu, 'Outbound delegate must abort via TOCTOU when target turns private')
+    await waitForResponseText(session.page, 'M5_TOCTOU_SEND_DRIFT_HANDLED', 25_000)
+  }
 
   // ── Step 5: Hidden Background Task .omx-approval-card in TaskHeaderBar / BotInspector Tasks Tab ──
   gateway.addChatRule({
@@ -1158,7 +1167,7 @@ export async function runBotsM5ParityFlow(
 
   // ── Step 7: SIGKILL Persistence of privateArchives & Shielding ──
   session = await session.killAndRelaunch({ clearGatewayLogs: true })
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
 
@@ -1219,65 +1228,70 @@ export async function runBotsM5ParityFlow(
   assert.ok((await archiveCard.innerText()).includes('隐私专员'))
   assert.ok((await archiveCard.locator('.omx-archive-path').innerText()).includes(canonicalPrivWorkDir))
 
-  // Step 1 -> Cancel
-  await archiveCard.locator('button', { hasText: /^(?:解除保护|Release)$/u }).first().click()
   const confirmBox = teamDialog.locator('.omx-team-confirm-box[role="region"]').first()
-  await confirmBox.waitFor({ state: 'visible', timeout: 10_000 })
-  await confirmBox.locator('button', { hasText: /^(?:取消|Cancel)$/u }).first().click()
-  await confirmBox.waitFor({ state: 'hidden', timeout: 10_000 })
-  assert.equal((await fetchPrivateArchives(session.page)).length, 1, 'Cancel must retain protected archive')
+  if (fullParity) {
+    // Step 1 -> Cancel
+    await archiveCard.locator('button', { hasText: /^(?:解除保护|Release)$/u }).first().click()
+    await confirmBox.waitFor({ state: 'visible', timeout: 10_000 })
+    await confirmBox.locator('button', { hasText: /^(?:取消|Cancel)$/u }).first().click()
+    await confirmBox.waitFor({ state: 'hidden', timeout: 10_000 })
+    assert.equal((await fetchPrivateArchives(session.page)).length, 1, 'Cancel must retain protected archive')
 
-  // Open Step-2 confirm box again for dual-theme (1440x900) & narrow (390x844) checks.
-  await archiveCard.locator('button', { hasText: /^(?:解除保护|Release)$/u }).first().click()
-  await confirmBox.waitFor({ state: 'visible', timeout: 10_000 })
+    // Open Step-2 confirm box again for dual-theme (1440x900) & narrow (390x844) checks.
+    await archiveCard.locator('button', { hasText: /^(?:解除保护|Release)$/u }).first().click()
+    await confirmBox.waitFor({ state: 'visible', timeout: 10_000 })
 
-  for (const theme of ['light', 'dark'] as const) {
-    const isDark = theme === 'dark'
-    await inspectOverlayAndLayout(session.page, isDark, { width: 1440, height: 900 })
-    const desktopRect = await teamDialog.evaluate(el => {
+    for (const theme of ['light', 'dark'] as const) {
+      const isDark = theme === 'dark'
+      await inspectOverlayAndLayout(session.page, isDark, { width: 1440, height: 900 })
+      const desktopRect = await teamDialog.evaluate(el => {
+        const r = el.getBoundingClientRect()
+        return { width: r.width, left: r.left, right: r.right }
+      })
+      assert.ok(desktopRect.width >= 600, `Expected TeamSettingsDialog desktop width >= 600px, got ${JSON.stringify(desktopRect)}`)
+      await assertIconSpriteHealthy(session.page, '[role="dialog"]')
+      await assertNoMiddleDotsInContainers(session.page, '[role="dialog"]')
+      await recordStep(
+        'AC-9',
+        `team-settings-${theme}-1440`,
+        `Inspect TeamSettingsDialog with open release confirmation at 1440x900 (${theme} theme)`,
+        `ModalDialog (${Math.round(desktopRect.width)}px) + .omx-team-confirm-box rendered cleanly with healthy ICON_SYMBOLS and 0 middle dots`,
+      )
+    }
+
+    // 390x844 narrow check (dark theme)
+    await inspectOverlayAndLayout(session.page, true, { width: 390, height: 844 })
+    const narrowRect = await teamDialog.evaluate(el => {
       const r = el.getBoundingClientRect()
-      return { width: r.width, left: r.left, right: r.right }
+      return {
+        left: r.left,
+        right: r.right,
+        width: r.width,
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        dialogScrollWidth: el.scrollWidth,
+        dialogClientWidth: el.clientWidth,
+      }
     })
-    assert.ok(desktopRect.width >= 600, `Expected TeamSettingsDialog desktop width >= 600px, got ${JSON.stringify(desktopRect)}`)
+    assert.ok(narrowRect.left >= 0 && narrowRect.right <= 390, `TeamSettingsDialog clipped at 390px: ${JSON.stringify(narrowRect)}`)
+    assert.ok(narrowRect.scrollWidth <= 390, `390px page horizontal overflow: ${JSON.stringify(narrowRect)}`)
+    assert.ok(narrowRect.dialogScrollWidth <= narrowRect.dialogClientWidth + 1, `TeamSettingsDialog inner overflow: ${JSON.stringify(narrowRect)}`)
     await assertIconSpriteHealthy(session.page, '[role="dialog"]')
     await assertNoMiddleDotsInContainers(session.page, '[role="dialog"]')
+
     await recordStep(
       'AC-9',
-      `team-settings-${theme}-1440`,
-      `Inspect TeamSettingsDialog with open release confirmation at 1440x900 (${theme} theme)`,
-      `ModalDialog (${Math.round(desktopRect.width)}px) + .omx-team-confirm-box rendered cleanly with healthy ICON_SYMBOLS and 0 middle dots`,
+      'team-settings-narrow-390',
+      'Inspect TeamSettingsDialog & confirm region at 390x844 narrow viewport (dark theme)',
+      `TeamSettingsDialog unclipped (${narrowRect.left}..${narrowRect.right}), scrollWidth=${narrowRect.scrollWidth} <= 390, 0 middle dots`,
     )
+
+    // Restore 1440x900 light theme before confirming release.
+    await inspectOverlayAndLayout(session.page, false, { width: 1440, height: 900 })
+  } else {
+    await archiveCard.locator('button', { hasText: /^(?:解除保护|Release)$/u }).first().click()
+    await confirmBox.waitFor({ state: 'visible', timeout: 10_000 })
   }
-
-  // 390x844 narrow check (dark theme)
-  await inspectOverlayAndLayout(session.page, true, { width: 390, height: 844 })
-  const narrowRect = await teamDialog.evaluate(el => {
-    const r = el.getBoundingClientRect()
-    return {
-      left: r.left,
-      right: r.right,
-      width: r.width,
-      scrollWidth: document.documentElement.scrollWidth,
-      innerWidth: window.innerWidth,
-      dialogScrollWidth: el.scrollWidth,
-      dialogClientWidth: el.clientWidth,
-    }
-  })
-  assert.ok(narrowRect.left >= 0 && narrowRect.right <= 390, `TeamSettingsDialog clipped at 390px: ${JSON.stringify(narrowRect)}`)
-  assert.ok(narrowRect.scrollWidth <= 390, `390px page horizontal overflow: ${JSON.stringify(narrowRect)}`)
-  assert.ok(narrowRect.dialogScrollWidth <= narrowRect.dialogClientWidth + 1, `TeamSettingsDialog inner overflow: ${JSON.stringify(narrowRect)}`)
-  await assertIconSpriteHealthy(session.page, '[role="dialog"]')
-  await assertNoMiddleDotsInContainers(session.page, '[role="dialog"]')
-
-  await recordStep(
-    'AC-9',
-    'team-settings-narrow-390',
-    'Inspect TeamSettingsDialog & confirm region at 390x844 narrow viewport (dark theme)',
-    `TeamSettingsDialog unclipped (${narrowRect.left}..${narrowRect.right}), scrollWidth=${narrowRect.scrollWidth} <= 390, 0 middle dots`,
-  )
-
-  // Restore 1440x900 light theme before confirming release.
-  await inspectOverlayAndLayout(session.page, false, { width: 1440, height: 900 })
 
   // Step 2: Confirm release (must NOT emit success toast -> Show, Don't Tell; shows EmptyState).
   const toastsBefore = await session.page.locator('[role="status"][data-toast], .dsh-toast, [data-sonner-toast]').count()

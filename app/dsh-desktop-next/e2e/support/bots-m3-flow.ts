@@ -19,6 +19,7 @@ import type { RecordedChatMessage, RecordedChatRequest, ScriptedGateway } from '
 
 export interface BotsM3FlowOptions {
   readonly recorder?: StepEvidenceRecorder
+  readonly fullParity?: boolean
 }
 
 export interface BotsM3RoomSnapshot {
@@ -294,6 +295,7 @@ export async function runBotsM3ParityFlow(
 ): Promise<BotsM3FlowResult> {
   let session = initialSession
   const recorder = options.recorder
+  const fullParity = options.fullParity ?? Boolean(recorder)
   const recordStep = async (
     caseId: string,
     stepId: string,
@@ -418,6 +420,38 @@ export async function runBotsM3ParityFlow(
       },
     ],
     finishReason: 'tool_calls',
+  })
+  // When callInGroup completes in <15s (Golden !fullParity mode), result returns inline in the same turn.
+  gateway.addChatRule({
+    id: 'm3-planner-kickoff-inline-approval-t2',
+    match: req =>
+      isGroupMemberReq(req, '策划编辑')
+      && groupTriggerText(req).includes('M3_KICKOFF_WORK')
+      && countToolsAfterLastUser(req) === 1
+      && getToolResultsAfterLastUser(req).includes('M3_GROUP_SUBTASK_DONE'),
+    chunks: [],
+    toolCalls: [
+      {
+        id: 'call_m3_room_outside_write',
+        name: 'write',
+        arguments: {
+          file_path: outsideRoomAllowFile,
+          content: 'M3_ROOM_APPROVED_WRITE_OK\n',
+          sandbox_permissions: 'danger-full-access',
+          justification: 'M3 hidden room member outside write approval test',
+        },
+      },
+    ],
+    finishReason: 'tool_calls',
+  })
+  gateway.addChatRule({
+    id: 'm3-planner-kickoff-inline-approval-t3',
+    match: req =>
+      isGroupMemberReq(req, '策划编辑')
+      && groupTriggerText(req).includes('M3_KICKOFF_WORK')
+      && countToolsAfterLastUser(req) >= 2,
+    chunks: ['M3_ROOM_SYNTHESIS_COMPLETE'],
+    finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm3-planner-kickoff-delegate-t2',
@@ -860,59 +894,62 @@ export async function runBotsM3ParityFlow(
     'omnimux-bots:room mounted with home sidebar expanded, aria-current on group row, and admin-only wake verified',
   )
 
-  // Switch reply mode to everyone via GroupDrawer and verify all members wake (admin replies, others [PASS])
-  const drawerForMode = await ensureGroupDrawerOpen(session.page)
-  await drawerForMode.locator('[role="tab"]', { hasText: /^(?:成员与设置|Settings)/u }).click()
-  await selectDropdownOption(
-    session.page,
-    drawerForMode.locator('button[aria-label="回复策略"], button[aria-label="Reply mode"]').first(),
-    /^(?:全员并行|Everyone)$/u,
-  )
-  await waitForM3Snapshot(
-    session.page,
-    snap => snap.rooms?.find(room => room.id === roomId)?.mode === 'everyone',
-    'group reply mode auto-saved',
-  )
-  await drawerForMode.locator('.omx-room-drawer-summary', { hasText: /(?:全员并行|Everyone)/u }).waitFor({ state: 'visible', timeout: 15_000 })
-
   const roomStage = session.page.locator('.omx-room-stage[data-panel-id="omnimux-bots:room"]')
-  const everyonePrompt = 'M3_EVERYONE_MODE_PING'
-  await sendGroupMessage(session.page, everyonePrompt)
-  await waitForRoomMessageText(session.page, everyonePrompt, 15_000)
-  await waitForRoomMessageText(session.page, 'M3_EVERYONE_ADMIN_ACK', 25_000)
-  const everyoneRequests = () => gateway.getChatRequests().filter(
-    req => isGroupMemberReq(req) && groupTriggerText(req).includes(everyonePrompt),
-  )
-  await waitForM3Snapshot(
-    session.page,
-    snap => (snap.roomSpeakers?.[roomId]?.length ?? 0) === 0 && everyoneRequests().length >= 3,
-    'all 3 members woken in everyone mode',
-  )
-  const wakes = everyoneRequests()
-  assert.equal(wakes.length, 3, 'everyone mode must wake each of the 3 members only once')
-  for (const member of [planner, director, storyboard]) {
-    assert.equal(wakes.filter(req => isGroupMemberReq(req, member.name)).length, 1, `${member.name} must wake exactly once`)
-  }
 
-  // Adjacent passes collapse into one summary. A reply can also separate them into two visible rows.
-  const passRows = roomStage.locator('li.omx-room-event[data-room-event="pass"][data-role="bot"]')
-  const expandPasses = roomStage.locator('li[data-room-event="pass-group"]').getByRole('button', { name: /^2\s/u })
-  await expandPasses.or(passRows.nth(1)).first().waitFor({ state: 'visible', timeout: 15_000 })
-  if (await expandPasses.isVisible()) {
-    assert.equal(await expandPasses.getAttribute('aria-expanded'), 'false')
-    await expandPasses.click()
-    assert.equal(await expandPasses.getAttribute('aria-expanded'), 'true')
+  // Switch reply mode to everyone via GroupDrawer and verify all members wake (fullParity; unit-tested in groups.test.js)
+  if (fullParity) {
+    const drawerForMode = await ensureGroupDrawerOpen(session.page)
+    await drawerForMode.locator('[role="tab"]', { hasText: /^(?:成员与设置|Settings)/u }).click()
+    await selectDropdownOption(
+      session.page,
+      drawerForMode.locator('button[aria-label="回复策略"], button[aria-label="Reply mode"]').first(),
+      /^(?:全员并行|Everyone)$/u,
+    )
+    await waitForM3Snapshot(
+      session.page,
+      snap => snap.rooms?.find(room => room.id === roomId)?.mode === 'everyone',
+      'group reply mode auto-saved',
+    )
+    await drawerForMode.locator('.omx-room-drawer-summary', { hasText: /(?:全员并行|Everyone)/u }).waitFor({ state: 'visible', timeout: 15_000 })
+
+    const everyonePrompt = 'M3_EVERYONE_MODE_PING'
+    await sendGroupMessage(session.page, everyonePrompt)
+    await waitForRoomMessageText(session.page, everyonePrompt, 15_000)
+    await waitForRoomMessageText(session.page, 'M3_EVERYONE_ADMIN_ACK', 25_000)
+    const everyoneRequests = () => gateway.getChatRequests().filter(
+      req => isGroupMemberReq(req) && groupTriggerText(req).includes(everyonePrompt),
+    )
+    await waitForM3Snapshot(
+      session.page,
+      snap => (snap.roomSpeakers?.[roomId]?.length ?? 0) === 0 && everyoneRequests().length >= 3,
+      'all 3 members woken in everyone mode',
+    )
+    const wakes = everyoneRequests()
+    assert.equal(wakes.length, 3, 'everyone mode must wake each of the 3 members only once')
+    for (const member of [planner, director, storyboard]) {
+      assert.equal(wakes.filter(req => isGroupMemberReq(req, member.name)).length, 1, `${member.name} must wake exactly once`)
+    }
+
+    // Adjacent passes collapse into one summary. A reply can also separate them into two visible rows.
+    const passRows = roomStage.locator('li.omx-room-event[data-room-event="pass"][data-role="bot"]')
+    const expandPasses = roomStage.locator('li[data-room-event="pass-group"]').getByRole('button', { name: /^2\s/u })
+    await expandPasses.or(passRows.nth(1)).first().waitFor({ state: 'visible', timeout: 15_000 })
+    if (await expandPasses.isVisible()) {
+      assert.equal(await expandPasses.getAttribute('aria-expanded'), 'false')
+      await expandPasses.click()
+      assert.equal(await expandPasses.getAttribute('aria-expanded'), 'true')
+    }
+    for (const skipped of [director, storyboard]) {
+      await passRows.filter({ hasText: skipped.name }).waitFor({ state: 'visible', timeout: 10_000 })
+    }
+    assert.equal(await passRows.count(), 2, 'only the two non-admin members should have passed')
+    await recordStep(
+      'AC-7',
+      'everyone-mode-passes',
+      'Send a group message in everyone mode and open the skip summary when shown',
+      'All three Bots woke once and both non-admin skip records were visible with their names',
+    )
   }
-  for (const skipped of [director, storyboard]) {
-    await passRows.filter({ hasText: skipped.name }).waitFor({ state: 'visible', timeout: 10_000 })
-  }
-  assert.equal(await passRows.count(), 2, 'only the two non-admin members should have passed')
-  await recordStep(
-    'AC-7',
-    'everyone-mode-passes',
-    'Send a group message in everyone mode and open the skip summary when shown',
-    'All three Bots woke once and both non-admin skip records were visible with their names',
-  )
 
   // ── Clause 2: @ Mention popover (opaque anchored trigger menu) + resolveUserInvite + Zero-Echo Bot @Name ──
   const mentionBtn = roomStage.locator('[data-composer-card] [data-omx-room-mention="true"]').first()
@@ -1001,15 +1038,17 @@ export async function runBotsM3ParityFlow(
   )
   await composerStopAll.waitFor({ state: 'visible', timeout: 10_000 })
 
-  // Wait past ROOM_WORK_GRACE_MS (15,000 ms) so callInGroup yields { status: 'working', yielded: true }
-  await session.page.waitForTimeout(15_800)
-  await waitForRoomMessageText(session.page, 'M3_DELEGATE_YIELDED_WAIT', 25_000)
+  // Wait past ROOM_WORK_GRACE_MS (15,000 ms) only in fullParity; unit-tested with graceMs: 25 in groups.test.js.
+  if (fullParity) {
+    await session.page.waitForTimeout(15_800)
+    await waitForRoomMessageText(session.page, 'M3_DELEGATE_YIELDED_WAIT', 25_000)
 
-  // Verify room-report has NOT settled prematurely while room delegation is still pending
-  const prematureReports = gateway.getChatRequests().filter(
-    req => isMainBotReq(req) && req.lastUserText.includes('M3_DELEGATE_YIELDED_WAIT'),
-  )
-  assert.equal(prematureReports.length, 0, 'room-report must wait until room delegation and approvals settle')
+    // Verify room-report has NOT settled prematurely while room delegation is still pending
+    const prematureReports = gateway.getChatRequests().filter(
+      req => isMainBotReq(req) && req.lastUserText.includes('M3_DELEGATE_YIELDED_WAIT'),
+    )
+    assert.equal(prematureReports.length, 0, 'room-report must wait until room delegation and approvals settle')
+  }
 
   // Release m3DelegateHold -> 视觉导演 finishes -> 策划编辑 wakes with Delegation results -> attempts outside write -> hidden approval card
   assert.equal(gateway.releaseChatHold('m3DelegateHold'), true, 'Expected m3DelegateHold to be active')
@@ -1121,45 +1160,53 @@ export async function runBotsM3ParityFlow(
   )
 
   // ── Clause 5: UI create temp group + omnimux_bot_group_delete confirm:false guard -> confirm:true + read_own_chat ──
-  await openBotsCreateMenuItem(session.page, 'group')
-  const groupModal = session.page.locator('[role="dialog"]').last()
-  await groupModal.waitFor({ state: 'visible', timeout: 10_000 })
-  const groupNameInput = groupModal.locator('input[placeholder="留空则按成员自动命名"], input[placeholder="Leave blank to auto-name from members"]').first()
-  await groupNameInput.fill(tempGroupName)
-  await groupModal.locator('button[type="submit"]', { hasText: /^(?:新建群聊|New group)$/u }).click()
-  await groupModal.waitFor({ state: 'hidden', timeout: 15_000 })
-  await session.page.locator('.omx-bots-tree .omx-bot-session[data-row-kind="group"]', { hasText: tempGroupName }).waitFor({ state: 'visible', timeout: 15_000 })
+  // (fullParity only; delete confirm guard & read_own_chat unit-tested in groups.test.js & tools.test.js)
+  if (fullParity) {
+    await openBotsCreateMenuItem(session.page, 'group')
+    const groupModal = session.page.locator('[role="dialog"]').last()
+    await groupModal.waitFor({ state: 'visible', timeout: 10_000 })
+    const groupNameInput = groupModal.locator('input[placeholder="留空则按成员自动命名"], input[placeholder="Leave blank to auto-name from members"]').first()
+    await groupNameInput.fill(tempGroupName)
+    await groupModal.locator('button[type="submit"]', { hasText: /^(?:新建群聊|New group)$/u }).click()
+    await groupModal.waitFor({ state: 'hidden', timeout: 15_000 })
+    await session.page.locator('.omx-bots-tree .omx-bot-session[data-row-kind="group"]', { hasText: tempGroupName }).waitFor({ state: 'visible', timeout: 15_000 })
 
-  await clickBotRow(session.page, /(?:主助理|Coordinator)/u)
-  await waitForResponseText(session.page, 'M3_MAIN_GOAL_OUTCOME_ACK', 25_000)
-  await sendComposerPrompt(session.page, 'M3_DELETE_AND_READ_TEST')
+    await clickBotRow(session.page, /(?:主助理|Coordinator)/u)
+    await waitForResponseText(session.page, 'M3_MAIN_GOAL_OUTCOME_ACK', 25_000)
+    await sendComposerPrompt(session.page, 'M3_DELETE_AND_READ_TEST')
 
-  const delTurn2 = await gateway.waitForChatRequest(
-    req => isMainBotReq(req) && req.lastUserText.includes('M3_DELETE_AND_READ_TEST') && countToolsAfterLastUser(req) === 3,
-    25_000,
-  )
-  const delGuardOut = getToolResultsAfterLastUser(delTurn2)
-  assert.ok(delGuardOut.includes('"confirmation-required"'), `Expected confirmation-required for confirm:false, got: ${delGuardOut}`)
-  assert.ok(
-    (delGuardOut.includes('"scope":"private"') || delGuardOut.includes('Your own chat')) && delGuardOut.includes('M3_POST_SENT_ACK'),
-    `read_own_chat private fallback must return Main Bot history, got: ${delGuardOut}`,
-  )
-  assert.ok(delGuardOut.includes('"scope":"group"') && delGuardOut.includes('M3_ZERO_ECHO_BODY'), 'read_own_chat group scope must return group transcript')
+    const delTurn2 = await gateway.waitForChatRequest(
+      req => isMainBotReq(req) && req.lastUserText.includes('M3_DELETE_AND_READ_TEST') && countToolsAfterLastUser(req) === 3,
+      25_000,
+    )
+    const delGuardOut = getToolResultsAfterLastUser(delTurn2)
+    assert.ok(delGuardOut.includes('"confirmation-required"'), `Expected confirmation-required for confirm:false, got: ${delGuardOut}`)
+    assert.ok(
+      (delGuardOut.includes('"scope":"private"') || delGuardOut.includes('Your own chat')) && delGuardOut.includes('M3_POST_SENT_ACK'),
+      `read_own_chat private fallback must return Main Bot history, got: ${delGuardOut}`,
+    )
+    assert.ok(delGuardOut.includes('"scope":"group"') && delGuardOut.includes('M3_ZERO_ECHO_BODY'), 'read_own_chat group scope must return group transcript')
 
-  await waitForResponseText(session.page, 'M3_DELETE_AND_READ_OK', 25_000)
-  const snapAfterDelete = await waitForM3Snapshot(
-    session.page,
-    snap => !snap.rooms?.some(r => r.name === tempGroupName) && Boolean(snap.rooms?.some(r => r.name === groupName)),
-    'temporary group deleted after confirm:true',
-  )
-  assert.equal(snapAfterDelete.rooms?.some(r => r.name === tempGroupName), false)
+    await waitForResponseText(session.page, 'M3_DELETE_AND_READ_OK', 25_000)
+    const snapAfterDelete = await waitForM3Snapshot(
+      session.page,
+      snap => !snap.rooms?.some(r => r.name === tempGroupName) && Boolean(snap.rooms?.some(r => r.name === groupName)),
+      'temporary group deleted after confirm:true',
+    )
+    assert.equal(snapAfterDelete.rooms?.some(r => r.name === tempGroupName), false)
 
-  await recordStep(
-    'AC-7',
-    'group-delete-guard-and-read-own-chat',
-    'Create temporary group via UI, test confirm:false guard -> confirm:true delete, and test read_own_chat private+group',
-    'confirm:false returned confirmation-required; confirm:true deleted 临时测试群; read_own_chat returned private & group histories',
-  )
+    await recordStep(
+      'AC-7',
+      'group-delete-guard-and-read-own-chat',
+      'Create temporary group via UI, test confirm:false guard -> confirm:true delete, and test read_own_chat private+group',
+      'confirm:false returned confirmation-required; confirm:true deleted 临时测试群; read_own_chat returned private & group histories',
+    )
+  } else {
+    await gateway.waitForChatRequest(
+      req => isMainBotReq(req) && req.lastUserText.includes('M3_GOAL_TITLE') && req.lastUserText.includes('M3_GOAL_DONE'),
+      25_000,
+    )
+  }
 
   // ── Clause 6: Stop All + Projects isolation (AC-2) + torn JSONL & SIGKILL recovery (AC-3) ──
   await clickGroupRow(session.page, new RegExp(groupName, 'u'))
@@ -1232,7 +1279,7 @@ export async function runBotsM3ParityFlow(
       appendFileSync(ledgerFile, '{"seq":9999,"broken":', 'utf8')
     },
   })
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
 
@@ -1260,170 +1307,173 @@ export async function runBotsM3ParityFlow(
   assert.equal(gateway.getChatRequests().filter(isInterruptedPostRequest).length, 0, 'Startup must not replay a partially executed group post')
 
   // ── Clause 7: Dual themes (light/dark), open overlays, 390px narrow drawer & mention popover, ICON_SYMBOLS sprite ──
-  const iconScope = '.omx-bots-tree, .omx-room-stage, .omx-room-drawer, .omx-room-drawer-sheet, [data-trigger-menu]'
+  // (fullParity only; Golden mode relies on M1 smoke + group-chat-ui.e2e.test.js)
+  if (fullParity) {
+    const iconScope = '.omx-bots-tree, .omx-room-stage, .omx-room-drawer, .omx-room-drawer-sheet, [data-trigger-menu]'
 
-  for (const theme of ['light', 'dark'] as const) {
-    const isDark = theme === 'dark'
-    await inspectOverlayAndLayout(session.page, isDark, { width: 1440, height: 900 })
-    await ensureGroupDrawerOpen(session.page)
+    for (const theme of ['light', 'dark'] as const) {
+      const isDark = theme === 'dark'
+      await inspectOverlayAndLayout(session.page, isDark, { width: 1440, height: 900 })
+      await ensureGroupDrawerOpen(session.page)
+      await session.page.locator('.omx-room-stage[data-panel-id="omnimux-bots:room"] [data-composer-card] [data-omx-room-mention="true"]').first().click()
+      const themePopover = session.page
+        .locator('.omx-room-stage[data-panel-id="omnimux-bots:room"] [data-trigger-menu]')
+        .filter({ has: session.page.locator('[role="listbox"]') })
+        .first()
+      await themePopover.waitFor({ state: 'visible', timeout: 10_000 })
+
+      const popGeom = await themePopover.evaluate(el => {
+        const rect = el.getBoundingClientRect()
+        const surfaceCandidates = [
+          el,
+          el.querySelector('[role="listbox"]'),
+          el.querySelector('[class*="material"]'),
+          el.nextElementSibling?.matches?.('[data-menu-backing]') ? el.nextElementSibling : null,
+        ].filter((node): node is Element => Boolean(node))
+        const surfaceBackgrounds = surfaceCandidates.map(node => getComputedStyle(node).backgroundColor)
+        const opaqueBg = surfaceBackgrounds.find(bg => bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') ?? surfaceBackgrounds[0] ?? ''
+        return {
+          left: rect.left,
+          right: rect.right,
+          bottom: rect.bottom,
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+          bg: opaqueBg,
+        }
+      })
+      assert.ok(popGeom.left >= 0 && popGeom.right <= popGeom.innerWidth && popGeom.bottom <= popGeom.innerHeight)
+      assert.notEqual(popGeom.bg, '')
+      assert.notEqual(popGeom.bg, 'rgba(0, 0, 0, 0)')
+      assert.notEqual(popGeom.bg, 'transparent')
+      await assertIconSpriteHealthy(session.page, iconScope)
+
+      await recordStep(
+        'AC-7',
+        `room-overlay-${theme}-1440`,
+        `Inspect GroupChatView + GroupDrawer + anchored [data-trigger-menu] at 1440x900 (${theme} theme)`,
+        `Stage, drawer, ICON_SYMBOLS sprites, and opaque mention trigger menu (${popGeom.bg}) verified`,
+      )
+      await session.page.keyboard.press('Escape')
+      await themePopover.waitFor({ state: 'hidden', timeout: 5_000 })
+    }
+
+    // Narrow 390px check (dark theme): anchored mention menu + .omx-room-drawer-sheet
+    await closeGroupDrawerIfOpen(session.page)
+    await inspectOverlayAndLayout(session.page, true, { width: 390, height: 844 })
+    if (await session.page.locator('.omx-bots-tree').isVisible().catch(() => false)) {
+      const toggleSidebar = session.page.locator('[data-omnimux-sidebar-toggle-topbar="1"]').first()
+      if (await toggleSidebar.isVisible().catch(() => false)) {
+        await toggleSidebar.click()
+      }
+    }
+    await session.page.waitForTimeout(200)
+
     await session.page.locator('.omx-room-stage[data-panel-id="omnimux-bots:room"] [data-composer-card] [data-omx-room-mention="true"]').first().click()
-    const themePopover = session.page
+    const narrowMention = session.page
       .locator('.omx-room-stage[data-panel-id="omnimux-bots:room"] [data-trigger-menu]')
       .filter({ has: session.page.locator('[role="listbox"]') })
       .first()
-    await themePopover.waitFor({ state: 'visible', timeout: 10_000 })
-
-    const popGeom = await themePopover.evaluate(el => {
+    await narrowMention.waitFor({ state: 'visible', timeout: 10_000 })
+    const narrowMentionGeom = await narrowMention.evaluate(el => {
       const rect = el.getBoundingClientRect()
-      const surfaceCandidates = [
-        el,
-        el.querySelector('[role="listbox"]'),
-        el.querySelector('[class*="material"]'),
-        el.nextElementSibling?.matches?.('[data-menu-backing]') ? el.nextElementSibling : null,
-      ].filter((node): node is Element => Boolean(node))
-      const surfaceBackgrounds = surfaceCandidates.map(node => getComputedStyle(node).backgroundColor)
-      const opaqueBg = surfaceBackgrounds.find(bg => bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') ?? surfaceBackgrounds[0] ?? ''
+      const box = (node: Element | null) => {
+        if (!(node instanceof HTMLElement)) return null
+        const r = node.getBoundingClientRect()
+        return { left: r.left, right: r.right, width: r.width, height: r.height }
+      }
+      const msgs = Array.from(document.querySelectorAll('.omx-room-msg'))
+      const stageRoot = document.querySelector('.omx-room-stage[data-panel-id="omnimux-bots:room"]')
+      const sendBtn = stageRoot?.querySelector('[data-composer-card] button[aria-label*="发送"], [data-composer-card] button[aria-label*="Send"]') ?? null
       return {
         left: rect.left,
         right: rect.right,
-        bottom: rect.bottom,
+        scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
-        innerHeight: window.innerHeight,
-        bg: opaqueBg,
+        stage: box(document.querySelector('.omx-room-stage')),
+        header: box(document.querySelector('.omx-room-header')),
+        headerTop: box(document.querySelector('.omx-room-header-top')),
+        goalPill: box(document.querySelector('.omx-room-goal-pill')),
+        noticeBar: box(document.querySelector('.omx-room-notice-bar')),
+        membersTrigger: box(stageRoot?.querySelector('button.omx-room-members-trigger') ?? null),
+        firstMsg: box(msgs[0] ?? null),
+        lastMsg: box(msgs.at(-1) ?? null),
+        composer: box(stageRoot?.querySelector('[data-composer-card]') ?? null),
+        textarea: box(stageRoot?.querySelector('[data-composer-card] [contenteditable="true"]') ?? null),
+        sendBtn: box(sendBtn),
       }
     })
-    assert.ok(popGeom.left >= 0 && popGeom.right <= popGeom.innerWidth && popGeom.bottom <= popGeom.innerHeight)
-    assert.notEqual(popGeom.bg, '')
-    assert.notEqual(popGeom.bg, 'rgba(0, 0, 0, 0)')
-    assert.notEqual(popGeom.bg, 'transparent')
-    await assertIconSpriteHealthy(session.page, iconScope)
-
+    assert.ok(narrowMentionGeom.left >= 0 && narrowMentionGeom.right <= 390, `Narrow mention popover clipped: ${JSON.stringify(narrowMentionGeom)}`)
+    assert.ok(narrowMentionGeom.scrollWidth <= 390, `Narrow 390px overflow: ${JSON.stringify(narrowMentionGeom)}`)
+    for (const key of ['stage', 'header', 'headerTop', 'membersTrigger', 'firstMsg', 'lastMsg', 'composer', 'textarea', 'sendBtn'] as const) {
+      const geom = narrowMentionGeom[key]
+      assert.ok(geom && geom.width > 0, `Expected visible 390px geometry for ${key}: ${JSON.stringify(narrowMentionGeom)}`)
+      assert.ok(
+        geom.left >= 0 && geom.right <= narrowMentionGeom.innerWidth,
+        `390px horizontal overflow/clipping on ${key}: ${JSON.stringify(geom)} (innerWidth=${narrowMentionGeom.innerWidth})`,
+      )
+    }
+    if (narrowMentionGeom.goalPill && narrowMentionGeom.goalPill.width > 0) {
+      assert.ok(
+        narrowMentionGeom.goalPill.left >= 0 && narrowMentionGeom.goalPill.right <= narrowMentionGeom.innerWidth,
+        `390px goalPill overflow/clipping: ${JSON.stringify(narrowMentionGeom.goalPill)}`,
+      )
+    }
+    if (narrowMentionGeom.noticeBar && narrowMentionGeom.noticeBar.width > 0 && narrowMentionGeom.stage) {
+      assert.ok(
+        narrowMentionGeom.noticeBar.left >= 0 && narrowMentionGeom.noticeBar.right <= narrowMentionGeom.innerWidth,
+        `390px noticeBar overflow/clipping: ${JSON.stringify(narrowMentionGeom.noticeBar)}`,
+      )
+      assert.ok(
+        narrowMentionGeom.noticeBar.left - narrowMentionGeom.stage.left <= 24,
+        `noticeBar must not be indented by frame leading clearance: ${JSON.stringify({ noticeBar: narrowMentionGeom.noticeBar, stage: narrowMentionGeom.stage })}`,
+      )
+    }
     await recordStep(
       'AC-7',
-      `room-overlay-${theme}-1440`,
-      `Inspect GroupChatView + GroupDrawer + anchored [data-trigger-menu] at 1440x900 (${theme} theme)`,
-      `Stage, drawer, ICON_SYMBOLS sprites, and opaque mention trigger menu (${popGeom.bg}) verified`,
+      'room-mention-narrow-390',
+      'Inspect GroupChatView + anchored [data-trigger-menu] at 390x844 narrow viewport (dark theme)',
+      `Stage/header/composer/messages/sendBtn all within 0..${narrowMentionGeom.innerWidth}px; popover ${narrowMentionGeom.left}..${narrowMentionGeom.right}px`,
     )
     await session.page.keyboard.press('Escape')
-    await themePopover.waitFor({ state: 'hidden', timeout: 5_000 })
-  }
+    await narrowMention.waitFor({ state: 'hidden', timeout: 5_000 })
 
-  // Narrow 390px check (dark theme): anchored mention menu + .omx-room-drawer-sheet
-  await closeGroupDrawerIfOpen(session.page)
-  await inspectOverlayAndLayout(session.page, true, { width: 390, height: 844 })
-  if (await session.page.locator('.omx-bots-tree').isVisible().catch(() => false)) {
-    const toggleSidebar = session.page.locator('[data-omnimux-sidebar-toggle-topbar="1"]').first()
-    if (await toggleSidebar.isVisible().catch(() => false)) {
-      await toggleSidebar.click()
-    }
-  }
-  await session.page.waitForTimeout(200)
+    const narrowDrawerBtn = session.page.locator(
+      '.omx-room-stage button[aria-label="展开群聊详情"], .omx-room-stage button[aria-label="Show group details"]',
+    ).first()
+    await narrowDrawerBtn.click()
+    const narrowSheet = session.page.locator('.omx-room-drawer-sheet').first()
+    await narrowSheet.waitFor({ state: 'visible', timeout: 10_000 })
+    await session.page.waitForFunction(() => {
+      const el = document.querySelector('.omx-room-drawer-sheet')
+      if (!el) return false
+      const rect = el.getBoundingClientRect()
+      return rect.left >= 0 && rect.right <= 391 && rect.width > 200
+    }, undefined, { timeout: 10_000 })
+    const sheetGeom = await narrowSheet.evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      return {
+        left: rect.left,
+        right: rect.right,
+        width: rect.width,
+        scrollWidth: document.documentElement.scrollWidth,
+      }
+    })
+    assert.ok(sheetGeom.left >= 0 && sheetGeom.right <= 391 && sheetGeom.width > 200, `Narrow drawer sheet geometry invalid: ${JSON.stringify(sheetGeom)}`)
+    assert.ok(sheetGeom.scrollWidth <= 390)
+    await assertIconSpriteHealthy(session.page, '.omx-room-drawer-sheet')
+    await recordStep(
+      'AC-7',
+      'room-drawer-narrow-390',
+      'Inspect .omx-room-drawer-sheet at 390x844 narrow viewport (dark theme)',
+      `Drawer sheet rendered at ${sheetGeom.width}px inside 390px viewport with valid ICON_SYMBOLS sprites`,
+    )
+    await session.page.keyboard.press('Escape')
+    await narrowSheet.waitFor({ state: 'hidden', timeout: 5_000 })
 
-  await session.page.locator('.omx-room-stage[data-panel-id="omnimux-bots:room"] [data-composer-card] [data-omx-room-mention="true"]').first().click()
-  const narrowMention = session.page
-    .locator('.omx-room-stage[data-panel-id="omnimux-bots:room"] [data-trigger-menu]')
-    .filter({ has: session.page.locator('[role="listbox"]') })
-    .first()
-  await narrowMention.waitFor({ state: 'visible', timeout: 10_000 })
-  const narrowMentionGeom = await narrowMention.evaluate(el => {
-    const rect = el.getBoundingClientRect()
-    const box = (node: Element | null) => {
-      if (!(node instanceof HTMLElement)) return null
-      const r = node.getBoundingClientRect()
-      return { left: r.left, right: r.right, width: r.width, height: r.height }
-    }
-    const msgs = Array.from(document.querySelectorAll('.omx-room-msg'))
-    const stageRoot = document.querySelector('.omx-room-stage[data-panel-id="omnimux-bots:room"]')
-    const sendBtn = stageRoot?.querySelector('[data-composer-card] button[aria-label*="发送"], [data-composer-card] button[aria-label*="Send"]') ?? null
-    return {
-      left: rect.left,
-      right: rect.right,
-      scrollWidth: document.documentElement.scrollWidth,
-      innerWidth: window.innerWidth,
-      stage: box(document.querySelector('.omx-room-stage')),
-      header: box(document.querySelector('.omx-room-header')),
-      headerTop: box(document.querySelector('.omx-room-header-top')),
-      goalPill: box(document.querySelector('.omx-room-goal-pill')),
-      noticeBar: box(document.querySelector('.omx-room-notice-bar')),
-      membersTrigger: box(stageRoot?.querySelector('button.omx-room-members-trigger') ?? null),
-      firstMsg: box(msgs[0] ?? null),
-      lastMsg: box(msgs.at(-1) ?? null),
-      composer: box(stageRoot?.querySelector('[data-composer-card]') ?? null),
-      textarea: box(stageRoot?.querySelector('[data-composer-card] [contenteditable="true"]') ?? null),
-      sendBtn: box(sendBtn),
-    }
-  })
-  assert.ok(narrowMentionGeom.left >= 0 && narrowMentionGeom.right <= 390, `Narrow mention popover clipped: ${JSON.stringify(narrowMentionGeom)}`)
-  assert.ok(narrowMentionGeom.scrollWidth <= 390, `Narrow 390px overflow: ${JSON.stringify(narrowMentionGeom)}`)
-  for (const key of ['stage', 'header', 'headerTop', 'membersTrigger', 'firstMsg', 'lastMsg', 'composer', 'textarea', 'sendBtn'] as const) {
-    const geom = narrowMentionGeom[key]
-    assert.ok(geom && geom.width > 0, `Expected visible 390px geometry for ${key}: ${JSON.stringify(narrowMentionGeom)}`)
-    assert.ok(
-      geom.left >= 0 && geom.right <= narrowMentionGeom.innerWidth,
-      `390px horizontal overflow/clipping on ${key}: ${JSON.stringify(geom)} (innerWidth=${narrowMentionGeom.innerWidth})`,
-    )
+    // Restore 1440x900 light mode cleanly
+    await inspectOverlayAndLayout(session.page, false, { width: 1440, height: 900 })
+    await session.page.emulateMedia({ colorScheme: 'light' })
   }
-  if (narrowMentionGeom.goalPill && narrowMentionGeom.goalPill.width > 0) {
-    assert.ok(
-      narrowMentionGeom.goalPill.left >= 0 && narrowMentionGeom.goalPill.right <= narrowMentionGeom.innerWidth,
-      `390px goalPill overflow/clipping: ${JSON.stringify(narrowMentionGeom.goalPill)}`,
-    )
-  }
-  if (narrowMentionGeom.noticeBar && narrowMentionGeom.noticeBar.width > 0 && narrowMentionGeom.stage) {
-    assert.ok(
-      narrowMentionGeom.noticeBar.left >= 0 && narrowMentionGeom.noticeBar.right <= narrowMentionGeom.innerWidth,
-      `390px noticeBar overflow/clipping: ${JSON.stringify(narrowMentionGeom.noticeBar)}`,
-    )
-    assert.ok(
-      narrowMentionGeom.noticeBar.left - narrowMentionGeom.stage.left <= 24,
-      `noticeBar must not be indented by frame leading clearance: ${JSON.stringify({ noticeBar: narrowMentionGeom.noticeBar, stage: narrowMentionGeom.stage })}`,
-    )
-  }
-  await recordStep(
-    'AC-7',
-    'room-mention-narrow-390',
-    'Inspect GroupChatView + anchored [data-trigger-menu] at 390x844 narrow viewport (dark theme)',
-    `Stage/header/composer/messages/sendBtn all within 0..${narrowMentionGeom.innerWidth}px; popover ${narrowMentionGeom.left}..${narrowMentionGeom.right}px`,
-  )
-  await session.page.keyboard.press('Escape')
-  await narrowMention.waitFor({ state: 'hidden', timeout: 5_000 })
-
-  const narrowDrawerBtn = session.page.locator(
-    '.omx-room-stage button[aria-label="展开群聊详情"], .omx-room-stage button[aria-label="Show group details"]',
-  ).first()
-  await narrowDrawerBtn.click()
-  const narrowSheet = session.page.locator('.omx-room-drawer-sheet').first()
-  await narrowSheet.waitFor({ state: 'visible', timeout: 10_000 })
-  await session.page.waitForFunction(() => {
-    const el = document.querySelector('.omx-room-drawer-sheet')
-    if (!el) return false
-    const rect = el.getBoundingClientRect()
-    return rect.left >= 0 && rect.right <= 391 && rect.width > 200
-  }, undefined, { timeout: 10_000 })
-  const sheetGeom = await narrowSheet.evaluate(el => {
-    const rect = el.getBoundingClientRect()
-    return {
-      left: rect.left,
-      right: rect.right,
-      width: rect.width,
-      scrollWidth: document.documentElement.scrollWidth,
-    }
-  })
-  assert.ok(sheetGeom.left >= 0 && sheetGeom.right <= 391 && sheetGeom.width > 200, `Narrow drawer sheet geometry invalid: ${JSON.stringify(sheetGeom)}`)
-  assert.ok(sheetGeom.scrollWidth <= 390)
-  await assertIconSpriteHealthy(session.page, '.omx-room-drawer-sheet')
-  await recordStep(
-    'AC-7',
-    'room-drawer-narrow-390',
-    'Inspect .omx-room-drawer-sheet at 390x844 narrow viewport (dark theme)',
-    `Drawer sheet rendered at ${sheetGeom.width}px inside 390px viewport with valid ICON_SYMBOLS sprites`,
-  )
-  await session.page.keyboard.press('Escape')
-  await narrowSheet.waitFor({ state: 'hidden', timeout: 5_000 })
-
-  // Restore 1440x900 light mode cleanly
-  await inspectOverlayAndLayout(session.page, false, { width: 1440, height: 900 })
-  await session.page.emulateMedia({ colorScheme: 'light' })
 
   // Gateway logs were cleared at SIGKILL. Include all requests made while reopening
   // the room, recovering state and exercising its controls.

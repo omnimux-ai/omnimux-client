@@ -23,6 +23,11 @@ import type { RecordedChatMessage, RecordedChatRequest, ScriptedGateway } from '
 
 export interface BotsM2FlowOptions {
   readonly recorder?: StepEvidenceRecorder
+  readonly fullParity?: boolean
+}
+
+export interface BotsM2SetupOptions {
+  readonly seedPlannerTurn?: boolean
 }
 
 export interface BotsM2FlowResult {
@@ -113,18 +118,22 @@ async function openTaskPopover(page: Page): Promise<Locator> {
 export async function setupBotsM2TeamForGolden(
   initialSession: BotsFlowSession,
   gateway: ScriptedGateway,
+  options: BotsM2SetupOptions = {},
 ): Promise<{ session: BotsFlowSession; mainBotId: string }> {
+  const seedPlannerTurn = options.seedPlannerTurn ?? true
   let session = initialSession
-  gateway.addChatRule({
-    id: 'm2-setup-planner-seed',
-    match: req => req.lastUserText.includes('M2_SEED_PLANNER_TURN'),
-    chunks: ['M2_SEED_PLANNER_OK'],
-    finishReason: 'stop',
-  })
+  if (seedPlannerTurn) {
+    gateway.addChatRule({
+      id: 'm2-setup-planner-seed',
+      match: req => req.lastUserText.includes('M2_SEED_PLANNER_TURN'),
+      chunks: ['M2_SEED_PLANNER_OK'],
+      finishReason: 'stop',
+    })
+  }
 
   await session.dismissPreviewNoticeIfPresent()
   await completeByokOpenAiOnboarding(session.page, gateway)
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
   await configureSecondaryByokModel(session.page, gateway, 'gpt-5.6-sol')
 
   session = await session.restart({
@@ -134,7 +143,7 @@ export async function setupBotsM2TeamForGolden(
       configureFixtureWorkspaceDirectory(sandbox)
     },
   })
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
   await ensureWorkspaceComposer(session.page)
@@ -187,9 +196,11 @@ export async function setupBotsM2TeamForGolden(
   })
 
   // Ensure 策划编辑 has at least one completed turn so shouldForkTask forks when <= 60% context.
-  await clickBotRow(session.page, /^策划编辑/u)
-  await sendComposerPrompt(session.page, 'M2_SEED_PLANNER_TURN')
-  await waitForResponseText(session.page, 'M2_SEED_PLANNER_OK', 25_000)
+  if (seedPlannerTurn) {
+    await clickBotRow(session.page, /^策划编辑/u)
+    await sendComposerPrompt(session.page, 'M2_SEED_PLANNER_TURN')
+    await waitForResponseText(session.page, 'M2_SEED_PLANNER_OK', 25_000)
+  }
 
   const snap = await fetchBotsSnapshot(session.page)
   const mainBotId = snap.mainBotIds[0] ?? ''
@@ -204,6 +215,7 @@ export async function runBotsM2ParityFlow(
 ): Promise<BotsM2FlowResult> {
   let session = initialSession
   const recorder = options.recorder
+  const fullParity = options.fullParity ?? Boolean(recorder)
   const recordStep = async (
     caseId: string,
     stepId: string,
@@ -883,51 +895,56 @@ export async function runBotsM2ParityFlow(
   await mainInspector.locator('[role="tab"]', { hasText: /^(?:任务|Tasks)/u }).click()
   await mainInspector.locator('.omx-task-card', { hasText: 'M2 Workdir Task' }).first().waitFor({ state: 'visible', timeout: 10_000 })
 
-  // Agent tools: task_list, task_read, task_send, task_stop
-  await sendComposerPrompt(session.page, 'M2_START_STOP_TASK')
-  await gateway.waitForChatHold('m2-stop-task-hold', 25_000)
-  await waitForResponseText(session.page, 'M2_STOP_TASK_STARTED', 25_000)
+  // Agent tools: task_list, task_read, task_send, task_stop (full parity; unit-tested in bot-tasks.test.js & tools.test.js)
+  if (fullParity) {
+    await sendComposerPrompt(session.page, 'M2_START_STOP_TASK')
+    await gateway.waitForChatHold('m2-stop-task-hold', 25_000)
+    await waitForResponseText(session.page, 'M2_STOP_TASK_STARTED', 25_000)
 
-  await sendComposerPrompt(session.page, 'M2_TASK_TOOLS_CONTROL')
-  const toolsControlTurn2 = await gateway.waitForChatRequest(
-    req => req.lastUserText.includes('M2_TASK_TOOLS_CONTROL') && countToolsAfterLastUser(req) > 0,
-    25_000,
-  )
-  const toolsOutputText = getToolResultsAfterLastUser(toolsControlTurn2)
-  assert.ok(toolsOutputText.includes('M2 Stoppable Task'), 'task_list must include M2 Stoppable Task')
-  assert.ok(toolsOutputText.includes('M2_WORKDIR_AFTER_STEER_REPORT'), 'task_read must return M2 Workdir Task report')
-  assert.ok(toolsOutputText.includes('Sent follow-up'), 'task_send must acknowledge steer delivery')
-  await waitForResponseText(session.page, 'M2_TASK_TOOLS_SENT_AND_READ', 25_000)
+    await sendComposerPrompt(session.page, 'M2_TASK_TOOLS_CONTROL')
+    const toolsControlTurn2 = await gateway.waitForChatRequest(
+      req => req.lastUserText.includes('M2_TASK_TOOLS_CONTROL') && countToolsAfterLastUser(req) > 0,
+      25_000,
+    )
+    const toolsOutputText = getToolResultsAfterLastUser(toolsControlTurn2)
+    assert.ok(toolsOutputText.includes('M2 Stoppable Task'), 'task_list must include M2 Stoppable Task')
+    assert.ok(toolsOutputText.includes('M2_WORKDIR_AFTER_STEER_REPORT'), 'task_read must return M2 Workdir Task report')
+    assert.ok(toolsOutputText.includes('Sent follow-up'), 'task_send must acknowledge steer delivery')
+    await waitForResponseText(session.page, 'M2_TASK_TOOLS_SENT_AND_READ', 25_000)
 
-  assert.equal(gateway.releaseChatHold('m2-stop-task-hold'), true)
-  await gateway.waitForChatHold('m2-stop-task-hold-2', 25_000)
+    assert.equal(gateway.releaseChatHold('m2-stop-task-hold'), true)
+    await gateway.waitForChatHold('m2-stop-task-hold-2', 25_000)
 
-  await sendComposerPrompt(session.page, 'M2_TASK_TOOL_STOP')
-  await waitForResponseText(session.page, 'M2_TASK_STOPPED_OK', 25_000)
-  await waitForSnapshot(
-    session.page,
-    snap => Boolean(snap.tasks?.some(t => t.title === 'M2 Stoppable Task' && t.status === 'stopped')),
-    'M2 Stoppable Task status === stopped',
-  )
+    await sendComposerPrompt(session.page, 'M2_TASK_TOOL_STOP')
+    await waitForResponseText(session.page, 'M2_TASK_STOPPED_OK', 25_000)
+    await waitForSnapshot(
+      session.page,
+      snap => Boolean(snap.tasks?.some(t => t.title === 'M2 Stoppable Task' && t.status === 'stopped')),
+      'M2 Stoppable Task status === stopped',
+    )
+  }
 
-  // Step 6.4: Hidden background task approval (rejected + allowed-once) on workspace-write 策划编辑
+  // Step 6.4: Hidden background task approval (rejected in fullParity; allowed-once always verified) on workspace-write 策划编辑
   await clickBotRow(session.page, /^策划编辑/u)
-  await sendComposerPrompt(session.page, 'M2_START_HIDDEN_DENY')
-  await waitForResponseText(session.page, 'M2_HIDDEN_DENY_STARTED', 25_000)
-
   const dock = session.page.locator('section.omx-task-dock').first()
-  await dock.waitFor({ state: 'visible', timeout: 25_000 })
-  const denyCard = dock.locator('.omx-approval-card').first()
-  await denyCard.waitFor({ state: 'visible', timeout: 20_000 })
-  await denyCard.locator('button', { hasText: /^(?:驳回|拒绝|Reject)$/u }).click()
-  const rejectEditor = denyCard.locator('.omx-reject-editor').first()
-  await rejectEditor.waitFor({ state: 'visible', timeout: 10_000 })
-  await rejectEditor.locator('button', { hasText: /^(?:确认驳回|Confirm reject)$/u }).click()
-  await waitForResponseText(session.page, 'M2_HIDDEN_DENY_REPORTED', 25_000)
-  assert.equal(existsSync(outsideDenyFile), false, 'Rejected hidden approval must NOT write outside file')
+  if (fullParity) {
+    await sendComposerPrompt(session.page, 'M2_START_HIDDEN_DENY')
+    await waitForResponseText(session.page, 'M2_HIDDEN_DENY_STARTED', 25_000)
+
+    await dock.waitFor({ state: 'visible', timeout: 25_000 })
+    const denyCard = dock.locator('.omx-approval-card').first()
+    await denyCard.waitFor({ state: 'visible', timeout: 20_000 })
+    await denyCard.locator('button', { hasText: /^(?:驳回|拒绝|Reject)$/u }).click()
+    const rejectEditor = denyCard.locator('.omx-reject-editor').first()
+    await rejectEditor.waitFor({ state: 'visible', timeout: 10_000 })
+    await rejectEditor.locator('button', { hasText: /^(?:确认驳回|Confirm reject)$/u }).click()
+    await waitForResponseText(session.page, 'M2_HIDDEN_DENY_REPORTED', 25_000)
+    assert.equal(existsSync(outsideDenyFile), false, 'Rejected hidden approval must NOT write outside file')
+  }
 
   await sendComposerPrompt(session.page, 'M2_START_HIDDEN_ALLOW')
   await waitForResponseText(session.page, 'M2_HIDDEN_ALLOW_STARTED', 25_000)
+  await dock.waitFor({ state: 'visible', timeout: 25_000 })
   const allowCard = dock.locator('.omx-approval-card').first()
   await allowCard.waitFor({ state: 'visible', timeout: 20_000 })
   await recordStep(
@@ -961,7 +978,7 @@ export async function runBotsM2ParityFlow(
   assert.equal(await crashApprCard.isVisible(), true, '#W_CRASH approval card must still be pending before SIGKILL')
 
   session = await session.killAndRelaunch({ clearGatewayLogs: true })
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
 
@@ -1016,80 +1033,83 @@ export async function runBotsM2ParityFlow(
   )
 
   // Step 6.6: Dual-theme, portaled .omx-task-popover & TaskReportModal, and 390px narrow layout matrix
-  for (const theme of ['light', 'dark'] as const) {
-    const isDark = theme === 'dark'
-    await inspectOverlayAndLayout(session.page, isDark, { width: 1440, height: 900 })
-    const themePopover = await openTaskPopover(session.page)
-    const popGeom = await themePopover.evaluate(el => {
-      const rect = el.getBoundingClientRect()
-      const style = getComputedStyle(el)
-      return {
-        parentTag: el.parentElement?.tagName ?? '',
-        width: rect.width,
-        height: rect.height,
-        right: rect.right,
-        bottom: rect.bottom,
-        innerWidth: window.innerWidth,
-        innerHeight: window.innerHeight,
-        bg: style.backgroundColor,
-      }
-    })
-    assert.equal(popGeom.parentTag, 'BODY', '.omx-task-popover must portal to document.body')
-    assert.ok(popGeom.right <= popGeom.innerWidth && popGeom.bottom <= popGeom.innerHeight)
-    assert.notEqual(popGeom.bg, 'rgba(0, 0, 0, 0)')
-    assert.notEqual(popGeom.bg, 'transparent')
-    await recordStep(
-      'AC-6',
-      `task-popover-${theme}-1440`,
-      `Inspect portaled .omx-task-popover at 1440x900 (${theme} theme)`,
-      `Portaled to BODY, opaque bg (${popGeom.bg}), inside viewport`,
-    )
-    if (theme === 'dark') {
-      const darkReportBtn = themePopover.locator('button', { hasText: /^(?:查看报告|View report)$/u }).first()
-      await darkReportBtn.click()
-      const darkReportPre = session.page.locator('[role="dialog"] .omx-report-pre').first()
-      await darkReportPre.waitFor({ state: 'visible', timeout: 10_000 })
+  // (fullParity only; Golden mode relies on M1 smoke + bot-team-ui.e2e.test.js)
+  if (fullParity) {
+    for (const theme of ['light', 'dark'] as const) {
+      const isDark = theme === 'dark'
+      await inspectOverlayAndLayout(session.page, isDark, { width: 1440, height: 900 })
+      const themePopover = await openTaskPopover(session.page)
+      const popGeom = await themePopover.evaluate(el => {
+        const rect = el.getBoundingClientRect()
+        const style = getComputedStyle(el)
+        return {
+          parentTag: el.parentElement?.tagName ?? '',
+          width: rect.width,
+          height: rect.height,
+          right: rect.right,
+          bottom: rect.bottom,
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+          bg: style.backgroundColor,
+        }
+      })
+      assert.equal(popGeom.parentTag, 'BODY', '.omx-task-popover must portal to document.body')
+      assert.ok(popGeom.right <= popGeom.innerWidth && popGeom.bottom <= popGeom.innerHeight)
+      assert.notEqual(popGeom.bg, 'rgba(0, 0, 0, 0)')
+      assert.notEqual(popGeom.bg, 'transparent')
       await recordStep(
         'AC-6',
-        'task-report-dark-1440',
-        'Inspect TaskReportModal at 1440x900 (dark theme)',
-        'TaskReportModal renders with opaque surface and report content in dark theme',
+        `task-popover-${theme}-1440`,
+        `Inspect portaled .omx-task-popover at 1440x900 (${theme} theme)`,
+        `Portaled to BODY, opaque bg (${popGeom.bg}), inside viewport`,
       )
-      await session.page.locator('[role="dialog"]').last().locator('button', { hasText: /^(?:关闭|Close)$/u }).click()
-      await darkReportPre.waitFor({ state: 'hidden', timeout: 10_000 })
-    } else {
+      if (theme === 'dark') {
+        const darkReportBtn = themePopover.locator('button', { hasText: /^(?:查看报告|View report)$/u }).first()
+        await darkReportBtn.click()
+        const darkReportPre = session.page.locator('[role="dialog"] .omx-report-pre').first()
+        await darkReportPre.waitFor({ state: 'visible', timeout: 10_000 })
+        await recordStep(
+          'AC-6',
+          'task-report-dark-1440',
+          'Inspect TaskReportModal at 1440x900 (dark theme)',
+          'TaskReportModal renders with opaque surface and report content in dark theme',
+        )
+        await session.page.locator('[role="dialog"]').last().locator('button', { hasText: /^(?:关闭|Close)$/u }).click()
+        await darkReportPre.waitFor({ state: 'hidden', timeout: 10_000 })
+      } else {
+        await session.page.keyboard.press('Escape')
+        await themePopover.waitFor({ state: 'hidden', timeout: 5_000 })
+      }
+
+      // Narrow 390px viewport check with open portaled .omx-task-popover
+      await inspectOverlayAndLayout(session.page, isDark, { width: 390, height: 844 })
+      const narrowPopover = await openTaskPopover(session.page)
+      const narrowGeom = await narrowPopover.evaluate(el => {
+        const rect = el.getBoundingClientRect()
+        return {
+          left: rect.left,
+          right: rect.right,
+          width: rect.width,
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+        }
+      })
+      assert.ok(narrowGeom.left >= 0 && narrowGeom.right <= 390, `Narrow popover out of bounds: ${JSON.stringify(narrowGeom)}`)
+      assert.ok(narrowGeom.scrollWidth <= 390, `Narrow 390px horizontal overflow: ${JSON.stringify(narrowGeom)}`)
+      await recordStep(
+        'AC-6',
+        `task-popover-${theme}-390`,
+        `Inspect portaled .omx-task-popover at 390x844 narrow viewport (${theme} theme)`,
+        `Popover clamped within 390px (${narrowGeom.left}..${narrowGeom.right}), scrollWidth=${narrowGeom.scrollWidth}`,
+      )
       await session.page.keyboard.press('Escape')
-      await themePopover.waitFor({ state: 'hidden', timeout: 5_000 })
+      await narrowPopover.waitFor({ state: 'hidden', timeout: 5_000 })
+
+      await inspectOverlayAndLayout(session.page, isDark, { width: 1440, height: 900 })
     }
 
-    // Narrow 390px viewport check with open portaled .omx-task-popover
-    await inspectOverlayAndLayout(session.page, isDark, { width: 390, height: 844 })
-    const narrowPopover = await openTaskPopover(session.page)
-    const narrowGeom = await narrowPopover.evaluate(el => {
-      const rect = el.getBoundingClientRect()
-      return {
-        left: rect.left,
-        right: rect.right,
-        width: rect.width,
-        scrollWidth: document.documentElement.scrollWidth,
-        innerWidth: window.innerWidth,
-      }
-    })
-    assert.ok(narrowGeom.left >= 0 && narrowGeom.right <= 390, `Narrow popover out of bounds: ${JSON.stringify(narrowGeom)}`)
-    assert.ok(narrowGeom.scrollWidth <= 390, `Narrow 390px horizontal overflow: ${JSON.stringify(narrowGeom)}`)
-    await recordStep(
-      'AC-6',
-      `task-popover-${theme}-390`,
-      `Inspect portaled .omx-task-popover at 390x844 narrow viewport (${theme} theme)`,
-      `Popover clamped within 390px (${narrowGeom.left}..${narrowGeom.right}), scrollWidth=${narrowGeom.scrollWidth}`,
-    )
-    await session.page.keyboard.press('Escape')
-    await narrowPopover.waitFor({ state: 'hidden', timeout: 5_000 })
-
-    await inspectOverlayAndLayout(session.page, isDark, { width: 1440, height: 900 })
+    await session.page.emulateMedia({ colorScheme: 'light' })
   }
-
-  await session.page.emulateMedia({ colorScheme: 'light' })
 
   return {
     finalSession: session,
