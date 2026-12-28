@@ -91,7 +91,7 @@ function fileIdentity(info) {
   return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}`
 }
 
-function sniffMime(head) {
+export function sniffMime(head) {
   if (!head || head.length < 4) return undefined
   if (head.length >= 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) return 'image/png'
   if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return 'image/jpeg'

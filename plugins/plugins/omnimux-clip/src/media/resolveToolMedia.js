@@ -210,6 +210,7 @@ export async function resolveAuthorizedMediaFile(selector, {
   store,
   paths,
   sessionId,
+  session,
   cwd,
   getMediaResolver,
   getWorkflowClip,
@@ -284,6 +285,7 @@ export async function resolveAuthorizedMediaFile(selector, {
   const resolved = await resolveAuthorizedSelector(selector, {
     command: { binding: commandBinding },
     sessionId,
+    session,
     cwd,
     getMediaResolver,
     getWorkflowClip,
@@ -324,6 +326,7 @@ export async function resolveAuthorizedMediaFile(selector, {
 export async function resolveAuthorizedMediaDigest(selector, {
   store,
   sessionId,
+  session,
   cwd,
   getMediaResolver,
   getWorkflowClip,
@@ -398,6 +401,7 @@ export async function resolveAuthorizedMediaDigest(selector, {
   const resolved = await resolveAuthorizedSelector(selector, {
     command: {},
     sessionId,
+    session,
     cwd,
     getMediaResolver,
     getWorkflowClip,

@@ -465,6 +465,7 @@ export function createClipTools({
         if (canUseHeadless) {
           return headlessEdit.runHeadlessEdit(normalized, {
             sessionId: session?.id,
+            session,
             cwd,
             signal: exec?.signal,
           })
@@ -474,6 +475,7 @@ export function createClipTools({
           prepareArgs: (input, command, sessionId) => authorizeClipEditOperations(input, {
             command,
             sessionId,
+            session,
             cwd,
             getMediaResolver,
             getWorkflowClip,
