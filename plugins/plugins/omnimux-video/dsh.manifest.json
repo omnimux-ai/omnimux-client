@@ -18,7 +18,7 @@
     "tools": [
       {
         "name": "video_process",
-        "summary": "执行本地 FFmpeg 视频剪辑/合并/拆分/转码等 22 项原子能力",
+        "summary": "执行本地 FFmpeg 视频剪辑/合并/拆分/转码等 23 项原子能力",
         "category": "video",
         "isWriteOperation": true,
         "requiresAuth": false
@@ -26,6 +26,13 @@
       {
         "name": "video_depth",
         "summary": "为本地或远程视频生成灰度深度视频（Depth Anything 快捷入口）",
+        "category": "video",
+        "isWriteOperation": true,
+        "requiresAuth": false
+      },
+      {
+        "name": "video_matting",
+        "summary": "本地人像（MODNet ONNX）与绿幕色度（FFmpeg）智能抠像，支持透明 WebM 及绿幕/纯色/虚化/遮罩 MP4 输出",
         "category": "video",
         "isWriteOperation": true,
         "requiresAuth": false

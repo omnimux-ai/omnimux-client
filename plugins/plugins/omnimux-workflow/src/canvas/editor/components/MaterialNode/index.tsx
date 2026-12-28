@@ -140,6 +140,7 @@ import { VideoBreakdownModal } from '../VideoTools/VideoBreakdownModal';
 import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal';
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoUpscaleModal } from '../VideoTools/VideoUpscaleModal';
+import { VideoMattingModal } from '../VideoTools/VideoMattingModal';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
 import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
 import { VideoReshootBar } from '../VideoTools/VideoReshootBar';
@@ -161,6 +162,9 @@ import { useVideoSmartExtendAction } from '../../hooks/useVideoSmartExtendAction
 import { useVideoElementReplaceAction } from '../../hooks/useVideoElementReplaceAction';
 import { useVideoCreativeIntroAction } from '../../hooks/useVideoCreativeIntroAction';
 import { useVideoUpscaleAction } from '../../hooks/useVideoUpscaleAction';
+import { useVideoMattingAction } from '../../hooks/useVideoMattingAction';
+import { VIDEO_MATTING_ORIGIN } from '../../utils/planVideoMattingDownstream.ts';
+import type { VideoMattingDraft } from '../../../../shared/videoTools/videoMattingContract.ts';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
 import { VIDEO_CROP_ORIGIN, type CropNormalizedRect } from '../../utils/planVideoCropDownstream.ts';
 import { VIDEO_REMOVE_SUBTITLE_ORIGIN } from '../../utils/planVideoCleanRegionDownstream.ts';
@@ -258,6 +262,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [videoElementReplaceOpen, setVideoElementReplaceOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
   const [videoUpscaleOpen, setVideoUpscaleOpen] = useState(false);
+  const [videoMattingOpen, setVideoMattingOpen] = useState(false);
   const [videoPreviewOpen, setVideoPreviewOpen] = useState(false);
   const [activeVideoInlineTool, setActiveVideoInlineTool] = useState<ActiveVideoInlineTool>(null);
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
@@ -1782,6 +1787,31 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
     t,
   });
+  const videoMattingAction = useVideoMattingAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    sourceDurationSeconds:
+      typeof (nodeData as Record<string, unknown>).duration === 'number'
+        ? ((nodeData as Record<string, unknown>).duration as number)
+        : undefined,
+    savedDraft: (nodeData as Record<string, unknown>).mattingDraft as Partial<VideoMattingDraft> | undefined,
+    sourceVideoNodeId:
+      typeof nodeData.sourceVideoNodeId === 'string' ? nodeData.sourceVideoNodeId : undefined,
+    sourceVideoPath:
+      typeof nodeData.sourceVideoPath === 'string' ? nodeData.sourceVideoPath : undefined,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    getWorkspaceId: () => resolvedWorkspaceIdRef.current ?? null,
+    isTargetActive,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
   const handleOpenRemoveSubtitle = useCallback((mode: SubtitleRemoveMode) => {
     const nextKind = mode === 'auto' ? 'subtitle-auto' : 'subtitle-box';
     if (activeVideoInlineTool?.kind === nextKind) {
@@ -1816,6 +1846,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onElementReplace: () => setVideoElementReplaceOpen(true),
     onCreativeIntro: () => setVideoCreativeIntroOpen(true),
     onHdUpscale: () => setVideoUpscaleOpen(true),
+    onSmartMatting: () => setVideoMattingOpen(true),
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -2357,6 +2388,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [VIDEO_TRIM_ORIGIN]: 'clipTrim.toast.interrupted',
       [VIDEO_CROP_ORIGIN]: 'videoCrop.toast.interrupted',
       [VIDEO_REMOVE_SUBTITLE_ORIGIN]: 'removeSubtitle.toast.interrupted',
+      [VIDEO_MATTING_ORIGIN]: 'videoMatting.toast.interrupted',
       [VIDEO_SEPARATE_VIDEO_ORIGIN]: 'separateAv.toast.interrupted',
       [VIDEO_SEPARATE_AUDIO_ORIGIN]: 'separateAv.toast.interrupted',
       [IMAGE_ROTATE_ORIGIN]: 'imgTool.rotate.interrupted',
@@ -2395,7 +2427,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             sizeBytes: undefined,
             mimeType: undefined,
           }
-        : staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || staleOrigin === VIDEO_CROP_ORIGIN || staleOrigin === VIDEO_REMOVE_SUBTITLE_ORIGIN || isDerivedImageOrigin
+        : staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || staleOrigin === VIDEO_CROP_ORIGIN || staleOrigin === VIDEO_REMOVE_SUBTITLE_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || isDerivedImageOrigin
           ? { realPath: undefined, mediaUrl: undefined, previewUrl: undefined, mediaAssets: undefined }
           : {}),
     });
@@ -2628,6 +2660,16 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         },
       };
     }
+    if (nodeData.origin === VIDEO_MATTING_ORIGIN) {
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.regenerate'),
+          onClick: () => { void videoMattingAction.retryMatting(); },
+          disabled: isDerivedTaskActive(VIDEO_MATTING_ORIGIN, id),
+        },
+      };
+    }
     if (nodeData.origin === VIDEO_SEPARATE_VIDEO_ORIGIN || nodeData.origin === VIDEO_SEPARATE_AUDIO_ORIGIN) {
       const sepOrigin = nodeData.origin;
       return {
@@ -2668,6 +2710,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     t,
     videoCleanAction,
     videoCropAction,
+    videoMattingAction,
     videoSeparateAction,
     videoTrimAction,
   ]);
@@ -2713,6 +2756,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       void videoCleanAction.retryClean();
       return;
     }
+    if (materialType === 'video' && nodeData.origin === VIDEO_MATTING_ORIGIN) {
+      void videoMattingAction.retryMatting();
+      return;
+    }
     if (
       (materialType === 'video' && nodeData.origin === VIDEO_SEPARATE_VIDEO_ORIGIN)
       || (materialType === 'audio' && nodeData.origin === VIDEO_SEPARATE_AUDIO_ORIGIN)
@@ -2726,7 +2773,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       return;
     }
     handleGenerate();
-  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryDerivedImage, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCleanAction, videoCropAction, videoSeparateAction, videoTrimAction]);
+  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryDerivedImage, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCleanAction, videoCropAction, videoMattingAction, videoSeparateAction, videoTrimAction]);
 
   const attachedStyleRefs = useMemo(() => normalizeNodeStyleRefs(nodeData.styleRefs), [nodeData.styleRefs]);
 
@@ -3236,6 +3283,22 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
               }
             }}
             onClose={() => setVideoUpscaleOpen(false)}
+          />
+          <VideoMattingModal
+            open={videoMattingOpen}
+            label={label}
+            durationSeconds={
+              typeof (nodeData as Record<string, unknown>).duration === 'number'
+                ? ((nodeData as Record<string, unknown>).duration as number)
+                : undefined
+            }
+            width={nodeData.dimensions?.width}
+            height={nodeData.dimensions?.height}
+            onConfirm={(draft) => {
+              setVideoMattingOpen(false);
+              void videoMattingAction.runMatting(draft);
+            }}
+            onClose={() => setVideoMattingOpen(false)}
           />
         </>
       )}

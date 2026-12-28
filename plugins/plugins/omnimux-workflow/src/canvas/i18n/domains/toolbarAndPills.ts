@@ -157,6 +157,7 @@ export const zh = {
   "pill.elementReplace": "元素替换",
   "pill.creativeIntro": "创意片头",
   "pill.hdUpscale": "高清",
+  "pill.smartMatting": "智能抠像",
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
@@ -318,4 +319,5 @@ export const en: Record<keyof typeof zh, string> = {
   "pill.elementReplace": "Element Replace",
   "pill.creativeIntro": "Creative Intro",
   "pill.hdUpscale": "HD",
+  "pill.smartMatting": "Smart Matting",
 };

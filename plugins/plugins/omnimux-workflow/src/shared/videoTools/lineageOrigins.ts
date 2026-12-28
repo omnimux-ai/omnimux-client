@@ -18,6 +18,7 @@ export const VIDEO_LINEAGE_ORIGINS = [
   'video_depth',
   'video_reverse_prompt',
   'video_creative_intro_frame',
+  'video_matting',
 ] as const;
 
 export type VideoLineageOrigin = (typeof VIDEO_LINEAGE_ORIGINS)[number];
@@ -38,6 +39,7 @@ export const ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES: Readonly<Partial<Record<VideoL
   video_separate_audio: 'audio',
   video_reverse_prompt: 'text',
   video_creative_intro_frame: 'image',
+  video_matting: 'video',
 };
 
 /** Returns true when `origin` identifies a local video-derived import node. */

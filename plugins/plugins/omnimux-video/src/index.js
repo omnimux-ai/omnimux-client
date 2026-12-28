@@ -15,8 +15,13 @@ export const inject = ['tools']
 export { Config }
 
 const PROCESS_DESCRIPTION =
-  'Local ffmpeg/audio processing (22 capabilities; input holds fields; dest is file or dir). ' +
-  'Inputs: abs paths or http(s) URLs. Forensics/survey/clean/drive/audio/stems/cuts/compare/retime/export/depth.'
+  'Local ffmpeg/audio processing (23 capabilities; input holds fields; dest is file or dir). ' +
+  'Inputs: abs paths or http(s) URLs. Forensics/survey/clean/drive/audio/stems/cuts/compare/retime/export/depth/matting.'
+
+const MATTING_DESCRIPTION =
+  'Extract a portrait subject (MODNet ONNX, Apache-2.0) or key out a solid screen color (FFmpeg chromakey + despill) locally with zero cloud API cost. ' +
+  'Supports 5 background outputs: transparent (WebM VP9 yuva420p + Opus), green, color, blur, and mask (MP4 H.264 + AAC). ' +
+  'chroma mode uses FFmpeg only; portrait mode lazily resolves local Python/uv + numpy/cv2/onnxruntime and verifies the ONNX SHA-256.'
 
 const DEPTH_DESCRIPTION =
   'Generate a grayscale monocular depth-map video (Depth Anything V2 Small ONNX). ' +
@@ -352,6 +357,113 @@ export function apply(ctx, config = {}) {
           maxEdge: args.max_edge,
           invert: args.invert,
           sideBySide: args.side_by_side,
+          keepAudio: args.keep_audio,
+          startSeconds: args.start_seconds,
+          durationSeconds: args.duration_seconds,
+          provider: args.provider,
+          fps: args.fps,
+        },
+        dest: args.dest,
+        signal: exec?.signal,
+      }))
+    },
+  })
+
+  ctx.tools.register({
+    name: 'video_matting',
+    description: MATTING_DESCRIPTION,
+    parameters: objectParams({
+      video: {
+        type: 'string',
+        required: true,
+        description: 'Local absolute path or http(s) URL of the source video.',
+      },
+      dest: {
+        type: 'string',
+        required: true,
+        description: 'Absolute output path (.webm for transparent background, .mp4 otherwise).',
+      },
+      engine: {
+        type: 'string',
+        enum: ['portrait', 'chroma'],
+        description: 'portrait (default) = MODNet ONNX; chroma = pure FFmpeg chromakey + despill.',
+      },
+      mode: {
+        type: 'string',
+        enum: ['fast', 'quality'],
+        description: 'Portrait precision preset: fast (default, quantized) or quality (fp32).',
+      },
+      background: {
+        type: 'string',
+        enum: ['transparent', 'green', 'color', 'blur', 'mask'],
+        description: 'Output background mode (default transparent).',
+      },
+      background_color: {
+        type: 'string',
+        description: 'Solid background hex color (#RRGGBB) when background=color.',
+      },
+      blur_amount: {
+        type: 'number',
+        description: 'Background Gaussian blur sigma in [1, 40] when background=blur.',
+      },
+      edge_blur: {
+        type: 'number',
+        description: 'Matte edge feather sigma in [0, 12] (default 1).',
+      },
+      key_color: {
+        type: 'string',
+        description: 'Chroma key hex color (#RRGGBB, default #00b140).',
+      },
+      similarity: {
+        type: 'number',
+        description: 'Chroma key color similarity in [0.01, 1.0] (default 0.15).',
+      },
+      blend: {
+        type: 'number',
+        description: 'Chroma key edge blend in [0.0, 1.0] (default 0.08).',
+      },
+      despill: {
+        type: 'boolean',
+        description: 'Suppress green/blue color spill around keyed edges (default true).',
+      },
+      keep_audio: {
+        type: 'boolean',
+        description: 'Keep original audio track when present (default true).',
+      },
+      start_seconds: {
+        type: 'number',
+        description: 'Optional trim start in seconds.',
+      },
+      duration_seconds: {
+        type: 'number',
+        description: 'Optional trim duration in seconds.',
+      },
+      provider: {
+        type: 'string',
+        enum: ['auto', 'coreml', 'cuda', 'cpu'],
+        description: 'ONNX execution provider preference for portrait mode (default auto).',
+      },
+      fps: {
+        type: 'number',
+        description: 'Optional output FPS override for portrait mode.',
+      },
+    }),
+    output: jsonOut,
+    async execute(args, exec) {
+      return sanitizeLosslessJson(await processApi.execute({
+        capability: 'video_matting',
+        input: {
+          videoUrl: args.video,
+          engine: args.engine,
+          mode: args.mode,
+          background: args.background,
+          backgroundColor: args.background_color,
+          blurAmount: args.blur_amount,
+          edgeBlur: args.edge_blur,
+          keyColor: args.key_color,
+          similarity: args.similarity,
+          blend: args.blend,
+          despill: args.despill,
           keepAudio: args.keep_audio,
           startSeconds: args.start_seconds,
           durationSeconds: args.duration_seconds,

@@ -401,6 +401,17 @@ export function removeVideoSubtitle(
   );
 }
 
+/** 视频节点：本地人像或绿幕智能抠像并派生独立视频节点 */
+export function runVideoMatting(
+  workspaceId: string,
+  payload: import('../../workflow/videoMatting/schema.ts').VideoMattingRequest,
+): Promise<ApiResult<import('../../workflow/videoMatting/schema.ts').VideoMattingResponse>> {
+  return request<import('../../workflow/videoMatting/schema.ts').VideoMattingResponse>(
+    WORKFLOW_API_ROUTES.videoMatting(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload },
+  );
+}
+
 /** 视频节点：音视频分离或提取人声/伴奏分轨 */
 export function separateVideoAv(
   workspaceId: string,

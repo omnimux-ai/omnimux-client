@@ -47,9 +47,9 @@ superseded_by: null
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
 | **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
-| **已注册 Agent 工具总数** | 236 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **已注册 Agent 工具总数** | 237 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
 | **中枢与核心域插件** | 5 个 | `omnimux` (57 tools), `omnimux-bots` (29 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (13 tools), `omnimux-clip` (18 tools) |
-| **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (8), `omnimux-products` (7), `omnimux-video` (4), `omnimux-analytics` (2), `omnimux-viewer` (1) |
+| **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (8), `omnimux-products` (7), `omnimux-video` (5), `omnimux-analytics` (2), `omnimux-viewer` (1) |
 
 ---
 
@@ -301,13 +301,14 @@ superseded_by: null
 ---
 
 ### 3.11 `omnimux-video`（视频计算引擎）
-- **功能域**：Headless 纯后端视频解析、深度图预估、AI 逆向提示词拆解。
-- **状态**：双面就绪 (已实装 4 个计算工具)。
+- **功能域**：Headless 纯后端视频解析、深度图预估、本地智能抠像、AI 逆向提示词拆解。
+- **状态**：双面就绪 (已实装 5 个计算工具)。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 执行 FFmpeg 基础转码、切片、画面裁切、多镜像素切分、重定时（含本地静图推拉与运动曲线 DTW）、并排对比/像素差评分/慢放揭秘、自适应切点与 11 类转场检测、确定性画面取证、分层 `VIDEO.md` 视觉调研、叠加层清除、动作驱动分段/严格拼接、纯 JS 音频取证及可选 ONNX 音轨分离（共 22 项子能力） | 内部处理引擎 | `video_process` | L1 | `Implemented` | 否 |
+| 执行 FFmpeg 基础转码、切片、画面裁切、多镜像素切分、重定时（含本地静图推拉与运动曲线 DTW）、并排对比/像素差评分/慢放揭秘、自适应切点与 11 类转场检测、确定性画面取证、分层 `VIDEO.md` 视觉调研、叠加层清除、动作驱动分段/严格拼接、纯 JS 音频取证、可选 ONNX 音轨分离及本地人像/绿幕抠像（共 23 项子能力） | 内部处理引擎 | `video_process` | L1 | `Implemented` | 否 |
 | 提取视频关键帧并生成深度图序列 | 深度预估管线 | `video_depth` | L2 | `Implemented` | 否 |
+| 本地人像（MODNet ONNX）与绿幕色度（FFmpeg）智能抠像，支持透明/绿幕/纯色/虚化/遮罩输出 | 视频节点「智能抠像」 / `/api/workspaces/:id/video-matting` | `video_matting` | L2 | `Implemented` | 否 |
 | 分析视频场景、镜头运镜与色彩，支持可选融合 `video_forensics` 与 `audio_analyze` 确定性取证及反幻觉封顶 | AI 视频分析服务 | `video_analyze` | L2 | `Implemented` | 否 |
 | 逆向拆解视频生成结构化提示词 | 提示词工程管线 | `video_reverse_prompt` | L2 | `Implemented` | 否 |
 
