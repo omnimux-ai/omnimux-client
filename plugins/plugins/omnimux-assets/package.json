@@ -1,6 +1,6 @@
 {
   "name": "omnimux-assets",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/omnimux-ai/omnimux-client.git",
@@ -56,7 +56,7 @@
     "@codemirror/state": "^6.7.1",
     "@codemirror/view": "^6.43.9",
     "@lezer/highlight": "^1.2.3",
-    "dsh-ui-kit": "^0.1.3",
+    "dsh-ui-kit": "^0.1.5",
     "omnimux-products": "^0.1.2"
   },
   "peerDependencies": {
