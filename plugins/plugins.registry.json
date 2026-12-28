@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-28T02:12:17.030Z",
+  "updatedAt": "2026-12-28T03:07:04.797Z",
   "topology": {
     "tiers": [
       {
@@ -507,53 +507,6 @@
         "systemBinaries": []
       },
       "path": "plugins/omnimux"
-    },
-    {
-      "id": "omnimux-analytics",
-      "name": "omnimux-analytics",
-      "version": "0.2.6",
-      "tier": "tier-1-app",
-      "entrypoint": "src/index.js",
-      "status": "active",
-      "description": "无界面使用统计与遥测插件；社媒效果分析已合并入社媒运营（omnimux-social）。",
-      "tags": [
-        "analytics",
-        "telemetry",
-        "umami",
-        "tracking",
-        "metrics"
-      ],
-      "capabilities": {
-        "tools": [
-          {
-            "name": "analytics_query_metrics",
-            "summary": "按时间窗口、平台或账号获取上游社媒分析原始载荷",
-            "category": "analytics",
-            "isWriteOperation": false,
-            "requiresAuth": true
-          },
-          {
-            "name": "analytics_get_summary",
-            "summary": "获取含逐源可用性状态的社媒分析汇总原始载荷",
-            "category": "analytics",
-            "isWriteOperation": false,
-            "requiresAuth": true
-          }
-        ],
-        "seamsProvided": [],
-        "seamsConsumed": [
-          "omnimuxAnalytics"
-        ],
-        "slots": [],
-        "storageDomains": []
-      },
-      "dependencies": {
-        "requiredPlugins": [
-          "omnimux"
-        ],
-        "systemBinaries": []
-      },
-      "path": "plugins/omnimux-analytics"
     },
     {
       "id": "omnimux-assets",
@@ -2566,6 +2519,53 @@
         }
       },
       "path": "plugins/omnimux-workflow"
+    },
+    {
+      "id": "omnimux-analytics",
+      "name": "omnimux-analytics",
+      "version": "0.2.6",
+      "tier": "tier-2-vertical",
+      "entrypoint": "src/index.js",
+      "status": "active",
+      "description": "无界面使用统计与遥测插件；社媒效果分析已合并入社媒运营（omnimux-social）。",
+      "tags": [
+        "analytics",
+        "telemetry",
+        "umami",
+        "tracking",
+        "metrics"
+      ],
+      "capabilities": {
+        "tools": [
+          {
+            "name": "analytics_query_metrics",
+            "summary": "按时间窗口、平台或账号获取上游社媒分析原始载荷",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "analytics_get_summary",
+            "summary": "获取含逐源可用性状态的社媒分析汇总原始载荷",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          }
+        ],
+        "seamsProvided": [],
+        "seamsConsumed": [
+          "omnimuxAnalytics"
+        ],
+        "slots": [],
+        "storageDomains": []
+      },
+      "dependencies": {
+        "requiredPlugins": [
+          "omnimux"
+        ],
+        "systemBinaries": []
+      },
+      "path": "plugins/omnimux-analytics"
     },
     {
       "id": "omnimux-video",

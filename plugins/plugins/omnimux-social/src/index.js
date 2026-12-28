@@ -1101,93 +1101,93 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_auto_plans',
-    description: 'Manage self-built local automation plans (independent of DSH ctx.schedule). Validates account- and device-level agent_usable=true on all bound accounts for Agent calls; delete and non-dry-run run_now require confirm=true.',
+    description: 'Manage local automation plans (outside ctx.schedule). Requires agent_usable=true on bound accounts; confirm=true for delete or live run_now.',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
         enum: ['list', 'get', 'create', 'update', 'pause', 'resume', 'run_now', 'delete', 'detect_conflicts'],
-        description: 'Plan management operation',
+        description: 'Operation',
       },
       planId: {
         type: 'string',
-        description: 'Plan identifier for get/update/pause/resume/run_now/delete',
+        description: 'Plan ID',
       },
       name: {
         type: 'string',
-        description: 'Human-readable plan name for create/update',
+        description: 'Plan name',
       },
       scriptId: {
         type: 'string',
-        description: 'Registered script ID (e.g. tiktok.warmup)',
+        description: 'Script ID',
       },
       targetType: {
         type: 'string',
         enum: ['mobile', 'browser'],
-        description: 'Execution target type (default mobile)',
+        description: 'Target (mobile)',
       },
       accountIds: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Target managed account IDs (all must have agent_usable=true for Agent calls)',
+        description: 'Account IDs (agent_usable=true)',
       },
       params: {
         type: 'object',
-        description: 'Script parameter object validated by the target script',
+        description: 'Script params',
       },
       dictIds: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Optional referenced keyword dictionary IDs',
+        description: 'Dict IDs',
       },
       schedule: {
         type: 'object',
-        description: 'Schedule config: { type: once|daily|weekly|custom_dates, time?: HH:mm, timezone?: IANA, daysOfWeek?: number[], dates?: string[], runAt?: ISO }',
+        description: 'once|daily|weekly|custom_dates, time, timezone, daysOfWeek, dates, runAt',
       },
       stagger: {
         type: 'object',
-        description: 'Batch stagger config: { mode: none|fixed|random, fixedSeconds?, minSeconds?, maxSeconds? }',
+        description: 'mode: none|fixed|random, fixed/min/maxSeconds',
       },
       status: {
         type: 'string',
         enum: ['all', 'enabled', 'paused', 'completed'],
-        description: 'Filter or initial/updated plan status',
+        description: 'Plan status',
       },
       retryPolicy: {
         type: 'object',
-        description: 'Auto-retry config: { maxAutoRetries: 0-3, backoffMs?: number }',
+        description: 'maxAutoRetries 0-3, backoffMs',
       },
       circuitBreakerThreshold: {
         type: 'number',
-        description: 'Consecutive all-failed scheduled batches before auto-pause (default 3)',
+        description: 'Auto-pause fail cap (3)',
       },
       reason: {
         type: 'string',
-        description: 'Optional pause reason',
+        description: 'Pause reason',
       },
       nextRunAt: {
         type: 'string',
-        description: 'Optional ISO candidate timestamp for detect_conflicts',
+        description: 'ISO time for detect_conflicts',
       },
       windowMinutes: {
         type: 'number',
-        description: 'Conflict overlap detection window in minutes (default 30)',
+        description: 'Overlap mins (30)',
       },
       dryRun: {
         type: 'boolean',
-        description: 'Preview preflight checks without running (for run_now)',
+        description: 'Preflight only',
       },
       dry_run: {
         type: 'boolean',
-        description: 'Alias for dryRun',
+        description: 'Alias: dryRun',
       },
       idempotencyKey: {
         type: 'string',
-        description: 'Optional idempotency key for run_now',
+        description: 'Idempotency key',
       },
       confirm: {
         type: 'boolean',
-        description: 'Required true for action=delete and action=run_now (when dry_run is not true)',
+        description: 'true for delete or live run_now',
       },
     }),
     output: jsonOut,
@@ -1196,76 +1196,76 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_auto_runs',
-    description: 'Trigger immediate/staggered automation runs, inspect run records and step logs, cancel active runs, retry failed runs (hard cap 5, error 48000), or resume after human auth. Actual run, cancel, retry, and resume_human_auth require confirm=true; dry_run=true previews safely without side effects.',
+    description: 'Run, inspect, cancel, retry (cap 5, err 48000), or resume automation runs. confirm=true for live run/cancel/retry/resume_human_auth; dry_run=true previews.',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
         enum: ['list', 'get', 'detail', 'logs', 'run', 'cancel', 'retry', 'resume_human_auth'],
-        description: 'Execution run operation',
+        description: 'Operation',
       },
       runId: {
         type: 'string',
-        description: 'Run identifier for get/detail/logs/cancel/retry/resume_human_auth',
+        description: 'Run ID',
       },
       planId: {
         type: 'string',
-        description: 'Optional plan filter or association',
+        description: 'Plan ID',
       },
       scriptId: {
         type: 'string',
-        description: 'Registered script ID (e.g. tiktok.warmup) for action=run or list filter',
+        description: 'Script ID',
       },
       accountIds: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Target managed account IDs for action=run (all must have agent_usable=true)',
+        description: 'Account IDs (agent_usable=true)',
       },
       params: {
         type: 'object',
-        description: 'Script parameters for action=run',
+        description: 'Script params',
       },
       stagger: {
         type: 'object',
-        description: 'Batch stagger settings for action=run',
+        description: 'Batch stagger',
       },
       retryPolicy: {
         type: 'object',
-        description: 'Auto-retry policy (maxAutoRetries 0-3) for action=run',
+        description: 'maxAutoRetries 0-3',
       },
       status: {
         type: 'string',
         enum: ['all', 'queued', 'running', 'succeeded', 'failed', 'cancelled', 'needs_human_auth'],
-        description: 'Status filter for action=list',
+        description: 'Status filter',
       },
       trigger: {
         type: 'string',
         enum: ['manual', 'schedule', 'retry', 'agent'],
-        description: 'Optional trigger source tag',
+        description: 'Trigger source',
       },
       limit: {
         type: 'number',
-        description: 'Page size for action=list (1-200)',
+        description: 'Page size (1-200)',
       },
       offset: {
         type: 'number',
-        description: 'Pagination offset for action=list',
+        description: 'Offset',
       },
       dryRun: {
         type: 'boolean',
-        description: 'Run non-mutating preflight and device-queue conflict check without acquiring leases',
+        description: 'Preflight only',
       },
       dry_run: {
         type: 'boolean',
-        description: 'Alias for dryRun',
+        description: 'Alias: dryRun',
       },
       idempotencyKey: {
         type: 'string',
-        description: 'Optional idempotency key to prevent duplicate execution',
+        description: 'Idempotency key',
       },
       confirm: {
         type: 'boolean',
-        description: 'Required true for action=run (when dry_run is not true), action=cancel, action=retry, and action=resume_human_auth',
+        description: 'true for live run/cancel/retry/resume',
       },
     }),
     output: jsonOut,
