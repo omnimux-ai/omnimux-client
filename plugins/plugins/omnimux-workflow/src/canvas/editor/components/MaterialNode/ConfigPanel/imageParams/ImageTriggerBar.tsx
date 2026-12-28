@@ -59,6 +59,9 @@ export function ImageTriggerBar({
     if (summary.qualityText) {
       push('quality', summary.qualityText, undefined, 'hide');
     }
+    if (summary.backgroundText) {
+      push('background', summary.backgroundText, undefined, 'hide');
+    }
     if (summary.modeText) {
       push('mode', summary.modeText, undefined, 'never');
     }

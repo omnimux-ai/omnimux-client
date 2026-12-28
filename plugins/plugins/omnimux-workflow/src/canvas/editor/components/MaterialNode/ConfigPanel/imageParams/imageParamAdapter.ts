@@ -39,12 +39,13 @@ export type ImageParamWriteKey =
   | 'aspectRatio'
   | 'resolution'
   | 'quality'
+  | 'background'
   | 'outputFormat'
   | 'seed';
 
 /** 运行期断言：禁止 generationMode 与未知 key 进入写入路径。 */
 export function assertImageParamWriteKey(key: string): asserts key is ImageParamWriteKey {
-  const allowed: readonly string[] = ['operation', 'aspectRatio', 'resolution', 'quality', 'outputFormat', 'seed'];
+  const allowed: readonly string[] = ['operation', 'aspectRatio', 'resolution', 'quality', 'background', 'outputFormat', 'seed'];
   if (key === 'generationMode') {
     throw new Error('UI must not write params.generationMode');
   }
@@ -111,12 +112,48 @@ export function resolveEffectiveImageParams(
   const lineConstraints = model
     ? resolveLineConstraints(model, params?.routing, directoryChannelGroups(args.catalog, model))
     : undefined;
-  const baseSchema: ModelParameterSchema = operation === 'image_upscale'
+  const rawBaseSchema: ModelParameterSchema = operation === 'image_upscale'
     ? ((operationOption?.parameters as ModelParameterSchema | undefined) ?? {})
     : (args.schema ?? {});
-  const schema: ModelParameterSchema = lineConstraints?.parameters && Object.keys(lineConstraints.parameters).length > 0
+  const opParams = operationOption?.parameters && typeof operationOption.parameters === 'object'
+    ? (operationOption.parameters as ModelParameterSchema)
+    : undefined;
+  const catalogModelDef = Array.isArray(args.catalog?.models)
+    ? args.catalog.models.find((m) => m.id === model)
+    : undefined;
+  const modelDeclaresAnyOpParams = Boolean(
+    catalogModelDef && Array.isArray(catalogModelDef.operations)
+      && catalogModelDef.operations.some((op) => op?.parameters && typeof op.parameters === 'object'),
+  );
+  let baseSchema: ModelParameterSchema = rawBaseSchema;
+  if (operation !== 'image_upscale' && operationOption) {
+    if (opParams && Object.hasOwn(opParams, 'background')) {
+      baseSchema = { ...rawBaseSchema, background: opParams.background };
+    } else if ((opParams || modelDeclaresAnyOpParams) && Object.hasOwn(rawBaseSchema, 'background')) {
+      const next = { ...rawBaseSchema };
+      delete next.background;
+      baseSchema = next;
+    }
+  }
+  let schema: ModelParameterSchema = lineConstraints?.parameters && Object.keys(lineConstraints.parameters).length > 0
     ? narrowModelByLineConstraints({ id: model, parameters: baseSchema }, model, lineConstraints).parameters ?? baseSchema
     : baseSchema;
+  if (schema.background) {
+    if (schema.background.supported === false) {
+      const next = { ...schema };
+      next.background = { ...schema.background, options: [] };
+      schema = next;
+    } else if (typeof schema.background.fixed === 'string' && schema.background.fixed.trim()) {
+      const fixedVal = schema.background.fixed.trim();
+      const next = { ...schema };
+      next.background = {
+        ...schema.background,
+        options: [{ value: fixedVal, label: fixedVal }],
+        defaultValue: fixedVal,
+      };
+      schema = next;
+    }
+  }
 
   const ratioOptions = schema.aspectRatio?.options ?? [];
   const aspectRatio = operation === 'image_upscale' && ratioOptions.length === 0
@@ -139,6 +176,11 @@ export function resolveEffectiveImageParams(
     ? resolveOptionValue(params?.quality, qualityOptions, schema.quality?.defaultValue)
     : undefined;
 
+  const backgroundOptions = schema.background?.options ?? [];
+  const background = backgroundOptions.length > 0
+    ? resolveOptionValue(params?.background, backgroundOptions, schema.background?.defaultValue)
+    : undefined;
+
   const outputFormatOptions = schema.outputFormat?.options ?? [];
   const outputFormat = outputFormatOptions.length > 0
     ? resolveOptionValue(params?.outputFormat, outputFormatOptions, schema.outputFormat?.defaultValue)
@@ -157,6 +199,7 @@ export function resolveEffectiveImageParams(
   };
   if (resolution !== undefined) result.resolution = resolution;
   if (quality !== undefined) result.quality = quality;
+  if (background !== undefined) result.background = background;
   if (outputFormat !== undefined) result.outputFormat = outputFormat;
   if (typeof params?.seed === 'number') result.seed = params.seed;
   return result;
@@ -223,6 +266,25 @@ export function formatImageQualityLabel(
   return lbl;
 }
 
+const IMAGE_BACKGROUND_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  opaque: '不透明',
+  transparent: '透明',
+});
+
+/**
+ * 将图像 background 枚举映射为简短中文文案；保留未知值或自定义标签。
+ */
+export function formatImageBackgroundLabel(value: string, rawLabel?: string): string {
+  const val = value.trim();
+  const valKey = val.toLowerCase();
+  const lbl = (rawLabel ?? '').trim();
+  const lblKey = lbl.toLowerCase();
+  if (!lbl || lblKey === valKey) {
+    return IMAGE_BACKGROUND_LABELS[valKey] ?? (lbl || val);
+  }
+  return IMAGE_BACKGROUND_LABELS[lblKey] ?? lbl;
+}
+
 /**
  * 决定浮层中的质量 / 清晰度选项是否从分段控件升级为对称多行选择块。
  */
@@ -257,12 +319,14 @@ export function formatImageSummary(
     const option = params.schema.quality?.options?.find((opt) => opt.value === params.quality);
     qualityText = formatImageQualityLabel(params.quality, option?.label, 'summary');
   }
+  const backgroundText = params.background === 'transparent' ? '透明背景' : null;
   const outputFormatText = params.outputFormat ? params.outputFormat.trim().toUpperCase() : null;
 
   const segments: string[] = [];
   if (ratioText) segments.push(ratioText);
   if (resolutionText) segments.push(resolutionText);
   if (qualityText) segments.push(qualityText);
+  if (backgroundText) segments.push(backgroundText);
   if (outputFormatText) segments.push(outputFormatText);
   if (modeText) segments.push(modeText);
 
@@ -271,6 +335,7 @@ export function formatImageSummary(
     ratioText,
     resolutionText,
     qualityText,
+    backgroundText,
     ...(outputFormatText ? { outputFormatText } : {}),
     fullText: segments.join(' '),
   };

@@ -12,7 +12,8 @@ import { assertProjectWriteSafe } from '../../projects/paths.ts';
 import type { ResolveExecutionProjectFile } from './executionMediaSource.ts';
 import { collectMaterialSlotInputs } from './materialSlotInputs.ts';
 import { resolveGenerationPrompt } from '../../shared/graph/generationPrompt.ts';
-import { effectiveVideoAssetFields } from '../../shared/validation/lineConstraints.ts';
+import { effectiveVideoAssetFields, narrowModelByLineConstraints } from '../../shared/validation/lineConstraints.ts';
+import { directoryChannelGroups, resolveLineConstraints } from '../../shared/validation/channelGroups.ts';
 import { parseModelAndGroup, readChannelRouting } from '../../shared/validation/channelRouting.ts';
 import { readVisualLineSelection } from '../../shared/validation/executionReadiness.ts';
 import { readPreparedExecutionInputs } from '../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
@@ -374,6 +375,7 @@ export function createMaterialGatewayExecutor(opts: {
         scene: readString(params, 'scene'),
         enhanceStyle: readString(params, 'enhanceStyle'),
         quality: readString(params, 'quality'),
+        background: readString(params, 'background'),
         n: readNumber(params, 'n'),
         aspectRatio: readString(params, 'aspectRatio'),
         voice: readString(params, 'voice'),
@@ -402,7 +404,7 @@ export function createMaterialGatewayExecutor(opts: {
       if (upstream.variant) {
         for (const key of [
           'duration', 'resolution', 'resolutionLimit', 'fps', 'bitrateLevel', 'bitrate', 'scene', 'enhanceStyle',
-          'quality', 'n', 'aspectRatio', 'voice', 'style', 'instrumental',
+          'quality', 'background', 'n', 'aspectRatio', 'voice', 'style', 'instrumental',
           'speed', 'sound', 'seed', 'watermark', 'outputFormat', 'referenceTaskType', 'generationType',
           'returnLastFrame', 'webSearch', 'nsfwCheck',
         ] as const) {
@@ -413,6 +415,38 @@ export function createMaterialGatewayExecutor(opts: {
           if (!urlInputs.includes(key)) delete request[key];
         }
       }
+      if (capability === 'image' && request.background !== undefined) {
+        const ops = Array.isArray(modelDef?.operations)
+          ? (modelDef.operations as Array<{ id?: string; aliases?: string[]; parameters?: Record<string, unknown> }>)
+          : [];
+        const opDef = upstream.variant ?? ops.find(
+          (op) => op?.id === upstream.operationId
+            || (Array.isArray(op?.aliases) && op.aliases.includes(upstream.operationId ?? '')),
+        );
+        const lineConstraints = modelId
+          ? resolveLineConstraints(modelId, params?.routing, directoryChannelGroups(catalog, modelId))
+          : undefined;
+        const baseOpParams = opDef?.parameters && typeof opDef.parameters === 'object'
+          ? opDef.parameters
+          : undefined;
+        const effectiveOpParams = modelId && baseOpParams && lineConstraints?.parameters && Object.keys(lineConstraints.parameters).length > 0
+          ? ((narrowModelByLineConstraints({ id: modelId, parameters: baseOpParams }, modelId, lineConstraints).parameters as Record<string, unknown> | undefined) ?? baseOpParams)
+          : baseOpParams;
+        const bgDef = effectiveOpParams && Object.hasOwn(effectiveOpParams, 'background')
+          ? (effectiveOpParams.background as { supported?: unknown; fixed?: unknown; options?: unknown } | undefined)
+          : undefined;
+        const lineBgConstraint = lineConstraints?.parameters?.background;
+        const unsupportedByOp = Boolean(opDef) && (!baseOpParams || !Object.hasOwn(baseOpParams, 'background'));
+        const unsupportedByDef = bgDef?.supported === false
+          || (typeof bgDef?.fixed === 'string' && bgDef.fixed.trim() !== '' && bgDef.fixed.trim() !== request.background)
+          || (Array.isArray(bgDef?.options) && bgDef.options.length === 0);
+        const unsupportedByLine = lineBgConstraint?.supported === false
+          || (typeof lineBgConstraint?.fixed === 'string' && lineBgConstraint.fixed.trim() !== '' && lineBgConstraint.fixed.trim() !== request.background)
+          || (Array.isArray(lineBgConstraint?.only) && !lineBgConstraint.only.includes(request.background));
+        if (unsupportedByOp || unsupportedByDef || unsupportedByLine) {
+          delete request.background;
+        }
+      }
       if (upstream.operationId === 'image_upscale' || upstream.operationId === 'video_upscale') {
         const opDef = upstream.variant ?? (Array.isArray(modelDef?.operations)
           ? (modelDef.operations as Array<{ id?: string; parameters?: Record<string, unknown> }>).find((op) => op?.id === upstream.operationId)
@@ -421,6 +455,7 @@ export function createMaterialGatewayExecutor(opts: {
         if (upstream.operationId === 'image_upscale') {
           if (!Object.hasOwn(declaredOpParams, 'aspectRatio')) delete request.aspectRatio;
           if (!Object.hasOwn(declaredOpParams, 'quality')) delete request.quality;
+          if (!Object.hasOwn(declaredOpParams, 'background')) delete request.background;
           if (!Object.hasOwn(declaredOpParams, 'prompt')) request.prompt = '';
         } else {
           if (!Object.hasOwn(declaredOpParams, 'duration')) delete request.duration;

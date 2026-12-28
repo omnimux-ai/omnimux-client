@@ -91,13 +91,14 @@ const FIELD_LABELS: Record<string, string> = {
   webSearch: '联网搜索',
   nsfwCheck: '内容审核',
   quality: '质量',
+  background: '背景',
 };
 
 const CONTROL_FIELDS = new Set<string>([
   'aspectRatio', 'duration', 'resolution', 'resolutionLimit', 'fps',
   'bitrateLevel', 'bitrate', 'scene', 'enhanceStyle', 'sound', 'seed',
   'watermark', 'outputFormat', 'referenceTaskType', 'generationType',
-  'returnLastFrame', 'webSearch', 'nsfwCheck', 'quality', 'voice', 'instrumental',
+  'returnLastFrame', 'webSearch', 'nsfwCheck', 'quality', 'background', 'voice', 'instrumental',
 ]);
 
 function isRecord(value: unknown): value is AnyRecord {

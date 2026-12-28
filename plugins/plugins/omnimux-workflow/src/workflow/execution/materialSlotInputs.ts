@@ -115,10 +115,11 @@ function collectLegacyMaterialSlotInputs(data: Record<string, unknown>, ctx: Exe
     assets: feed,
   });
   if (kind === 'image' && model) {
-    const explicitUpscale = preferredOperationId === 'image_upscale'
-      && model.operations.some((op) => op.listed && op.id === 'image_upscale' && op.output.type === 'image');
-    if (explicitUpscale) {
-      operationId = 'image_upscale';
+    const explicitImageOp = (preferredOperationId === 'image_upscale'
+      || (preferredOperationId === 'multi_reference' && data.autoOperationId === null))
+      && model.operations.some((op) => op.listed && op.id === preferredOperationId && op.output.type === 'image');
+    if (explicitImageOp) {
+      operationId = preferredOperationId;
     } else {
       const imageLayout = deriveImageGenerationLayout(catalog, model.id, params.operation as string | undefined);
       if (!imageLayout) {

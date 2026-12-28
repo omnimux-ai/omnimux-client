@@ -13,6 +13,7 @@ import { ImageMaskEditorOverlay, type MaskEditorSubmitPayload } from './ImageMas
 import { ElementEditOverlay, type ElementEditSubmitPayload } from './ElementEditOverlay';
 import { OutpaintOverlay, type OutpaintSubmitPayload } from './OutpaintOverlay';
 import { ImageUpscaleModal, type ImageUpscaleSubmitPayload } from './ImageUpscaleModal';
+import { ImageCutoutModal, type ImageCutoutSubmitPayload } from './ImageCutoutModal';
 
 export interface ImageToolsOverlayHostProps {
   mode: ImageToolMode;
@@ -32,6 +33,7 @@ export interface ImageToolsOverlayHostProps {
   onSubmitOutpaint?: (payload: OutpaintSubmitPayload) => void;
   onOutpaintError?: (message: string) => void;
   onSubmitHdUpscale?: (payload: ImageUpscaleSubmitPayload) => void;
+  onSubmitRemoveBackground?: (payload: ImageCutoutSubmitPayload) => void;
   onClose: () => void;
 }
 
@@ -53,6 +55,7 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   onSubmitOutpaint,
   onOutpaintError,
   onSubmitHdUpscale,
+  onSubmitRemoveBackground,
   onClose,
 }) => {
   if (mode === 'customize') {
@@ -168,6 +171,17 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         label={label}
         imageUrl={previewUrl}
         onSubmit={onSubmitHdUpscale}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'remove_background' && onSubmitRemoveBackground) {
+    return (
+      <ImageCutoutModal
+        open
+        label={label}
+        imageUrl={previewUrl}
+        onSubmit={onSubmitRemoveBackground}
         onClose={onClose}
       />
     );

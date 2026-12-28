@@ -144,8 +144,21 @@ describe('cfg/summaryCollapse - 视频序（默认，向后兼容）', () => {
 });
 
 describe('cfg/summaryCollapse - 图像序（IMAGE_COLLAPSE_ORDER）', () => {
-  it('图像折叠顺序锁定为 mode → quality → ratio → resolution', () => {
-    assert.deepEqual([...IMAGE_COLLAPSE_ORDER], ['mode', 'quality', 'ratio', 'resolution']);
+  it('图像折叠顺序锁定为 mode → background → quality → ratio → resolution', () => {
+    assert.deepEqual([...IMAGE_COLLAPSE_ORDER], ['mode', 'background', 'quality', 'ratio', 'resolution']);
+  });
+
+  it('存在 background 槽位时先于 quality、ratio 与 resolution 折叠', () => {
+    const withBg = [
+      { id: 'mode', text: '文生图', hasIcon: false, dropPolicy: 'hide', estimatePx: 66 },
+      { id: 'background', text: '透明背景', hasIcon: false, dropPolicy: 'hide', estimatePx: 52 },
+      { id: 'ratio', text: '16:9', hasIcon: true, dropPolicy: 'icon-only', estimatePx: 52 },
+      { id: 'resolution', text: '2K', hasIcon: false, dropPolicy: 'hide', estimatePx: 26 },
+      { id: 'chevron', text: '', hasIcon: true, dropPolicy: 'never', estimatePx: 20 },
+    ];
+    const state = collapseSummary(withBg, 140, IMAGE_COLLAPSE_ORDER);
+    assert.deepEqual([...state.hidden], ['mode', 'background']);
+    assert.equal(state.iconOnly.size, 0);
   });
 
   it('宽度充裕（≥164）→ 全部可见', () => {

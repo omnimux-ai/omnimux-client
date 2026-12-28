@@ -27,6 +27,7 @@ export type CfgSummarySlotId =
   | 'ratio'
   | 'resolution'
   | 'quality'
+  | 'background'
   | 'duration'
   | 'sound'
   | 'voice'

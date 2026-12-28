@@ -237,6 +237,13 @@ export interface ModelParameterSchema {
     options: Array<ModelParameterOption<string>>;
     defaultValue: string;
   };
+  /** 图像背景选项（如 opaque / transparent） */
+  background?: {
+    supported?: boolean;
+    options: Array<ModelParameterOption<string>>;
+    defaultValue?: string;
+    fixed?: string;
+  };
   /** 音效支持 */
   sound?: {
     supported: boolean;

@@ -8,7 +8,7 @@
  *
  * 折叠顺序参数化（order）：
  * - 视频（默认）：mode → sound 文字 → ratio 文字 → resolution；duration 兜底 ellipsis
- * - 图像：mode → ratio 文字 → resolution
+ * - 图像：mode → background → quality → ratio → resolution
  * - 音频：mode → format；duration 兜底 ellipsis
  *
  * 不变量：chevron 的 dropPolicy 必须是 'never'，永不进入 hidden。
@@ -29,9 +29,10 @@ export const DEFAULT_COLLAPSE_ORDER: readonly CfgSummarySlotId[] = [
 /** 向后兼容别名：现网视频单测以 COLLAPSE_ORDER 锁定默认顺序 */
 export const COLLAPSE_ORDER: readonly CfgSummarySlotId[] = DEFAULT_COLLAPSE_ORDER;
 
-/** 图像折叠优先级：mode 整段 → quality 整段 → ratio 文字 → resolution 整段（无 quality 时自动跳过） */
+/** 图像折叠优先级：mode 整段 → background 整段 → quality 整段 → ratio 文字 → resolution 整段（缺省槽位自动跳过） */
 export const IMAGE_COLLAPSE_ORDER: readonly CfgSummarySlotId[] = [
   'mode',
+  'background',
   'quality',
   'ratio',
   'resolution',

@@ -1523,6 +1523,28 @@
   background: var(--omnimux-accent-hover, var(--dsw-alias-button-primary-fill));
 }
 
+.wf-imgtool-cutout-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-card-fill, var(--dsw-alias-bg-module-platform));
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  outline: none;
+  transition: border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.wf-imgtool-cutout-input:focus {
+  border-color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
+}
+
+.wf-imgtool-cutout-input::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
 @media (max-width: 480px) {
   .wf-imgtool-upscale-footer {
     flex-direction: column;

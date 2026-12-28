@@ -13,6 +13,7 @@ import {
   PenLine,
   RefreshCw,
   RotateCw,
+  Scissors,
   SlidersHorizontal,
   Smile,
   Sparkles,
@@ -51,8 +52,10 @@ import { compositeAnnotationsToBlob, cropImageToBlob, rotateImage90Blob } from '
 import { runLocalDerivedImageTool, runLocalGridSplitTool, spawnCloudImageEditNode } from './derivedImageNodeRunner.ts';
 import { runGuidedCloudImageEdit } from './guideImageEditRunner.ts';
 import { planImageUpscaleNode } from '../../../../shared/imageTools/planImageUpscaleDownstream.ts';
+import { planImageCutoutNode } from '../../../../shared/imageTools/planImageCutoutDownstream.ts';
 import { buildParentGroupExpansionPatch } from '../../utils/planVideoExtractionDownstream.ts';
 import type { ImageUpscaleSubmitPayload } from './ImageUpscaleModal';
+import type { ImageCutoutSubmitPayload } from './ImageCutoutModal';
 import type { MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
 import type { ElementEditSubmitPayload } from './ElementEditOverlay';
 import type { OutpaintSubmitPayload } from './OutpaintOverlay';
@@ -148,6 +151,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     } else if (mode === 'outpaint' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     } else if (mode === 'hd_upscale' && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
+    } else if (mode === 'remove_background' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     }
   }, [isGenerating, isOffline, mode, previewUrl]);
@@ -589,6 +594,63 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     },
     [canOperateImage, label, nodeId, previewUrl, t, workspaceId],
   );
+  const handleSubmitRemoveBackground = useCallback(
+    (payload: ImageCutoutSubmitPayload) => {
+      if (!canOperateImage || !previewUrl) return;
+      if (!workspaceId) {
+        toast.error(t('imgTool.error.noWorkspace'));
+        return;
+      }
+      const store = useCanvasStore.getState();
+      const source = store.nodes.find((n) => n.id === nodeId);
+      if (!source) {
+        toast.error(t('imgTool.cutout.createFailed'));
+        return;
+      }
+      const sourceData = (source.data as Record<string, unknown> | undefined) ?? {};
+      const dims = sourceData.dimensions as { width?: number; height?: number } | undefined;
+      const sourceWidth = Number(sourceData.nodeWidth) || 350;
+      const resultLabel = label
+        ? `${label} ${t('imgTool.cutout.suffix')}`
+        : t('imgTool.cutout.title');
+      const plan = planImageCutoutNode({
+        sourceImageNodeId: nodeId,
+        sourcePosition: source.position ?? { x: 0, y: 0 },
+        sourceNodeWidth: sourceWidth,
+        parentGroupId: source.parentId,
+        label: resultLabel,
+        model: payload.model,
+        validatedParams: payload.validatedParams,
+        subjectHint: payload.subjectHint,
+        aspectWidth: dims?.width,
+        aspectHeight: dims?.height,
+        currentNodes: store.nodes as never[],
+      });
+      const nodesWithWs = plan.addNodes.map((n) => ({
+        ...n,
+        data: { ...(n.data ?? {}), __workspaceId: workspaceId },
+      }));
+      const groupPatch = source.parentId
+        ? buildParentGroupExpansionPatch(store.nodes as never[], source.parentId, nodesWithWs as never[], [])
+        : null;
+      const applied = store.applyCanvasInputMutation(
+        {
+          addNodes: nodesWithWs as never[],
+          addEdges: plan.addEdges as never[],
+          nodePatches: groupPatch ? [groupPatch as never] : [],
+        },
+        { undoStep: true },
+      );
+      if (applied.status !== 'allowed') {
+        toast.error(t('imgTool.cutout.createFailed'));
+        return;
+      }
+      store.setNodes((nodes) => nodes.map((n) => ({ ...n, selected: n.id === plan.targetNodeId })));
+      store.setSelectedElement('node', plan.targetNodeId);
+      setMode('idle');
+    },
+    [canOperateImage, label, nodeId, previewUrl, t, workspaceId],
+  );
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {
       if (isGenerating) return null;
@@ -605,6 +667,19 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           onClick: (event) => {
             event.stopPropagation();
             setMode('hd_upscale');
+          },
+        };
+      }
+      if (id === 'remove_background') {
+        return {
+          key: 'image-remove-background',
+          label: t('imgTool.cutout.title'),
+          icon: Scissors,
+          section: 'primary',
+          title: t('imgTool.cutout.title'),
+          onClick: (event) => {
+            event.stopPropagation();
+            setMode('remove_background');
           },
         };
       }
@@ -792,6 +867,14 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           label: t('imgTool.hdUpscale.title'),
           icon: Maximize2,
           onClick: () => setMode('hd_upscale'),
+        });
+      }
+      if (meta.id === 'remove_background') {
+        moreItems.push({
+          key: 'image-remove-background',
+          label: t('imgTool.cutout.title'),
+          icon: Scissors,
+          onClick: () => setMode('remove_background'),
         });
       }
       if (meta.id === 'element_edit') {
@@ -1003,8 +1086,9 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     onSubmitOutpaint: handleSubmitOutpaint,
     onOutpaintError: handleOutpaintError,
     onSubmitHdUpscale: handleSubmitHdUpscale,
+    onSubmitRemoveBackground: handleSubmitRemoveBackground,
     onClose: closeMode,
-  }), [closeMode, handleApplyCrop, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitHdUpscale, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, label, mode, pinnedIds, previewUrl, savePins]);
+  }), [closeMode, handleApplyCrop, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitHdUpscale, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, handleSubmitRemoveBackground, label, mode, pinnedIds, previewUrl, savePins]);
 
   return {
     mode,

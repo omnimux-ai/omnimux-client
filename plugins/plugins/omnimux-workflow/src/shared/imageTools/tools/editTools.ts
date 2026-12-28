@@ -10,6 +10,16 @@ export const HD_UPSCALE_IMAGE_TOOL: ImageToolMeta = Object.freeze({
   order: 15,
 });
 
+export const REMOVE_BACKGROUND_IMAGE_TOOL: ImageToolMeta = Object.freeze({
+  id: 'remove_background',
+  labelKey: 'imgTool.cutout.title',
+  titleKey: 'imgTool.cutout.title',
+  category: 'more',
+  placement: 'pinnable',
+  defaultPinned: false,
+  order: 16,
+});
+
 export const BASIC_EDIT_IMAGE_TOOLS: readonly ImageToolMeta[] = Object.freeze([
   {
     id: 'crop',
