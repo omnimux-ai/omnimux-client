@@ -12,6 +12,7 @@ import type { ModelParameterSchema } from '../../../../../../shared/api.ts';
 import {
   DEFAULT_PARAM_CONTROL_POLICY,
   PARAM_CONTROL_TABLE,
+  VIDEO_UPSCALE_PARAM_CONTROL_POLICY,
   type ParamControlPolicy,
   type ParamLayer,
   type VideoParamWriteKey,
@@ -38,6 +39,7 @@ export interface ProjectedParamControl {
 }
 
 export function resolveParamControlPolicy(operationId?: string | null): ParamControlPolicy {
+  if (operationId === 'video_upscale') return VIDEO_UPSCALE_PARAM_CONTROL_POLICY;
   return (operationId && PARAM_CONTROL_TABLE[operationId]) || DEFAULT_PARAM_CONTROL_POLICY;
 }
 
@@ -65,7 +67,14 @@ export function schemaSupportsParam(schema: ModelParameterSchema | null | undefi
     case 'outputFormat':
     case 'referenceTaskType':
     case 'generationType':
+    case 'bitrateLevel':
+    case 'scene':
+    case 'enhanceStyle':
       return (schema[key]?.options?.length ?? 0) > 0;
+    case 'resolutionLimit':
+    case 'fps':
+    case 'bitrate':
+      return Boolean(schema[key]);
     case 'fileUrl':
     case 'linkUrl':
       // URL 输入由 operation slot 驱动（file_url / link_url），schema 无对应声明。

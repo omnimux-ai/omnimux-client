@@ -45,5 +45,4 @@ export const PARAM_CONTROL_TABLE: Readonly<Record<string, ParamControlPolicy>> =
   first_last_frame: DEFAULT_PARAM_CONTROL_POLICY,
   video_multi_ref: DEFAULT_PARAM_CONTROL_POLICY,
   digital_human: DEFAULT_PARAM_CONTROL_POLICY,
-  video_upscale: VIDEO_UPSCALE_PARAM_CONTROL_POLICY,
 });

@@ -115,33 +115,39 @@ function collectLegacyMaterialSlotInputs(data: Record<string, unknown>, ctx: Exe
     assets: feed,
   });
   if (kind === 'image' && model) {
-    const imageLayout = deriveImageGenerationLayout(catalog, model.id, params.operation as string | undefined);
-    if (!imageLayout) {
-      operationId = undefined;
+    const explicitUpscale = preferredOperationId === 'image_upscale'
+      && model.operations.some((op) => op.listed && op.id === 'image_upscale' && op.output.type === 'image');
+    if (explicitUpscale) {
+      operationId = 'image_upscale';
     } else {
-      const imageDisplay = effectiveInputDisplay(
-        imageLayout,
-        feed,
-        saved,
-        (data.slotConflicts ?? []) as SlotConflict[],
-        [],
-        [...standbyEdgeIds],
-        currentVersion ? 1 : undefined,
-      );
-      const imageFingerprint = effectiveSlotFingerprint(
-        boundFingerprint,
-        imageLayout,
-        imageDisplay.bindings,
-        imageDisplay.conflicts,
-        currentVersion ? 1 : undefined,
-        [...standbyEdgeIds],
-      );
-      operationId = buildImageGenerationCapability({
-        catalog,
-        modelId: model.id,
-        fingerprint: imageFingerprint,
-        ignoredEdgeIds: [...standbyEdgeIds],
-      }).selectedOperationId;
+      const imageLayout = deriveImageGenerationLayout(catalog, model.id, params.operation as string | undefined);
+      if (!imageLayout) {
+        operationId = undefined;
+      } else {
+        const imageDisplay = effectiveInputDisplay(
+          imageLayout,
+          feed,
+          saved,
+          (data.slotConflicts ?? []) as SlotConflict[],
+          [],
+          [...standbyEdgeIds],
+          currentVersion ? 1 : undefined,
+        );
+        const imageFingerprint = effectiveSlotFingerprint(
+          boundFingerprint,
+          imageLayout,
+          imageDisplay.bindings,
+          imageDisplay.conflicts,
+          currentVersion ? 1 : undefined,
+          [...standbyEdgeIds],
+        );
+        operationId = buildImageGenerationCapability({
+          catalog,
+          modelId: model.id,
+          fingerprint: imageFingerprint,
+          ignoredEdgeIds: [...standbyEdgeIds],
+        }).selectedOperationId;
+      }
     }
   } else {
     const hasSavedOperation = model?.operations.some(op => op.listed && op.id === preferredOperationId);

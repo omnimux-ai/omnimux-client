@@ -21,6 +21,12 @@
       "logicalFields": ["prompt", "image", "images", "references", "duration", "aspectRatio", "resolution", "size", "quality", "n", "watermark", "version", "complexity", "background", "outputFormat", "seed"],
       "vendorFields": ["operation", "prompt", "image", "images", "image_urls", "references", "duration", "metadata", "size", "aspect_ratio", "resolution", "quality", "n", "watermark", "version", "complexity", "background", "output_format", "seed"],
       "unknownFieldPolicy": "reject",
+      "operationVendorShapes": {
+        "image_upscale": {
+          "allow": ["operation", "image", "images", "image_urls", "resolution", "output_format"],
+          "require": ["operation"]
+        }
+      },
       "notes": "图生成"
     },
     {

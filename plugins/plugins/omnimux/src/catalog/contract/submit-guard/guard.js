@@ -355,7 +355,8 @@ function validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdm
   operationInferred, diagnostics, managed, suggestionCtx }) {
   const h3LipSync = isH3AutoDlLipSync(modelAdmit.modelId, opAdmit.operationId)
     && (!opAdmit.operation?.gatewayProtocol || opAdmit.operation.gatewayProtocol === 'openai_video')
-  const prompt = h3LipSync ? '' : normalized.prompt
+  const isUpscaleNoPrompt = opAdmit.operationId === 'video_upscale' || opAdmit.operationId === 'image_upscale'
+  const prompt = h3LipSync || isUpscaleNoPrompt ? '' : normalized.prompt
   const deferPrompt = opts.deferVisualPrompt === true
     && ['image', 'video'].includes(opAdmit.operation.output?.type) && !prompt.trim()
   const isDeferredPrompt = failure => deferPrompt && failure.code === GUARD_CODES.PROMPT_REQUIRED
@@ -412,20 +413,23 @@ function validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdm
       diagnostics,
     })
   }
-  if (
-    opAdmit.operationId === 'video_upscale'
-    && parameterResult.values.resolution !== undefined
-    && parameterResult.values.resolution !== ''
-    && parameterResult.values.resolutionLimit !== undefined
-  ) {
-    return reject({
-      code: GUARD_CODES.PARAMETER_UNSUPPORTED,
-      message: 'resolution 与 resolutionLimit 互斥，请仅设置其中一项',
-      modelId: modelAdmit.modelId,
-      operationId: opAdmit.operationId,
-      field: 'resolutionLimit',
-      diagnostics,
-    })
+  const suppliedFields = collectSuppliedFields(request)
+  if (opAdmit.operationId === 'video_upscale') {
+    const hasResolution = suppliedFields.has('resolution')
+    const hasResolutionLimit = suppliedFields.has('resolutionLimit')
+    if (hasResolution && hasResolutionLimit) {
+      return reject({
+        code: GUARD_CODES.PARAMETER_UNSUPPORTED,
+        message: 'resolution 与 resolutionLimit 互斥，请仅设置其中一项',
+        modelId: modelAdmit.modelId,
+        operationId: opAdmit.operationId,
+        field: 'resolutionLimit',
+        diagnostics,
+      })
+    }
+    if (hasResolutionLimit && !hasResolution) {
+      delete parameterResult.values.resolution
+    }
   }
 
   const standardGptImage = modelAdmit.modelId === 'gpt-image-2.5'
@@ -501,7 +505,6 @@ function validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdm
     }
   }
 
-  const suppliedFields = collectSuppliedFields(request)
   const mapped = mapValidatedPlanToVendor({
     operation: opAdmit.operation,
     profile: opAdmit.profile,

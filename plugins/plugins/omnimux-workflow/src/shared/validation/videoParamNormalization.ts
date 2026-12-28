@@ -710,6 +710,19 @@ export function normalizeVideoParamsForSchema(args: NormalizeVideoParamsForSchem
   for (const [field, label, requireInteger] of OPTIONAL_NUMBER_FIELDS) {
     normalizeOptionalNumberField(next, schema, field, label, requireInteger, notices);
   }
+  if (
+    selection.operationId === 'video_upscale'
+    && typeof next.resolution === 'string'
+    && next.resolution.trim().length > 0
+    && typeof next.resolutionLimit === 'number'
+    && Number.isFinite(next.resolutionLimit)
+  ) {
+    blocked.push({
+      field: 'resolutionLimit',
+      message: '清晰度与短边分辨率限制互斥，请仅设置其中一项',
+      required: false,
+    });
+  }
 
   // Drop any control field the effective operation does not declare at all:
   // stale duration/resolution/sound/seed must never reach the request payload.

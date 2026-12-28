@@ -111,8 +111,8 @@ export function resolveEffectiveImageParams(
   const lineConstraints = model
     ? resolveLineConstraints(model, params?.routing, directoryChannelGroups(args.catalog, model))
     : undefined;
-  const baseSchema: ModelParameterSchema = operation === 'image_upscale' && operationOption?.parameters
-    ? (operationOption.parameters as ModelParameterSchema)
+  const baseSchema: ModelParameterSchema = operation === 'image_upscale'
+    ? ((operationOption?.parameters as ModelParameterSchema | undefined) ?? {})
     : (args.schema ?? {});
   const schema: ModelParameterSchema = lineConstraints?.parameters && Object.keys(lineConstraints.parameters).length > 0
     ? narrowModelByLineConstraints({ id: model, parameters: baseSchema }, model, lineConstraints).parameters ?? baseSchema

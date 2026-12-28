@@ -413,8 +413,10 @@ export function mapOmnimuxInput(capability, request) {
   // Profile-validated payload from SubmitGuard — fail-closed shape already enforced.
   if (request.guardPlan?.vendorPayload && typeof request.guardPlan.vendorPayload === 'object') {
     const fromGuard = { ...request.guardPlan.vendorPayload }
+    const effectiveOp = request.guardPlan?.operationId ?? request.operation
+    const suppressPromptInjection = h3LipSync || effectiveOp === 'video_upscale' || effectiveOp === 'image_upscale'
     // Ensure model wire id is not injected here (protocol layer owns model).
-    if (!h3LipSync && fromGuard.prompt === undefined && fromGuard.input === undefined && request.prompt) fromGuard.prompt = request.prompt
+    if (!suppressPromptInjection && fromGuard.prompt === undefined && fromGuard.input === undefined && request.prompt) fromGuard.prompt = request.prompt
     return fromGuard
   }
 

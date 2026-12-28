@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
@@ -11,6 +14,7 @@ import {
   transportConsumesSlot,
 } from '../../gateway-effective-video.js'
 import { hostLocalAssetsIfNeeded } from '../../../media/gateway-upload.js'
+import { mapOmnimuxInput } from '../../../media/vendors/omnimux.js'
 import { prepareReferencePayload } from '../../../reference-storage/prepare.js'
 import { guardSubmit } from './guard.js'
 import { loadAdapterProfiles } from '../schema.js'
@@ -194,6 +198,7 @@ test('submit guard emits strict video_upscale wire payload (singular video_url, 
   }
   const ok = guardSubmit(baseReq, { index, snapshot, requireListed: false, gatewayMembership: false })
   assert.equal(ok.ok, true, JSON.stringify(ok))
+  assert.equal(ok.prompt, '')
   assert.deepEqual(ok.vendorPayload, {
     video_url: 'https://cdn.example.test/clip.mp4',
     resolution: '4k',
@@ -205,6 +210,12 @@ test('submit guard emits strict video_upscale wire payload (singular video_url, 
   assert.equal(Object.hasOwn(ok.vendorPayload, 'operation'), false)
   assert.equal(Object.hasOwn(ok.vendorPayload, 'prompt'), false)
   assert.equal(Object.hasOwn(ok.vendorPayload, 'video_urls'), false)
+  const mappedVideo = mapOmnimuxInput('video', {
+    prompt: 'should never be injected',
+    operation: 'video_upscale',
+    guardPlan: ok,
+  })
+  assert.equal(Object.hasOwn(mappedVideo, 'prompt'), false)
 
   const conflict = guardSubmit(
     { ...baseReq, resolutionLimit: 1080 },
@@ -212,6 +223,37 @@ test('submit guard emits strict video_upscale wire payload (singular video_url, 
   )
   assert.equal(conflict.ok, false)
   assert.equal(conflict.details?.field, 'resolutionLimit')
+
+  const defaultResContract = {
+    ...VIDEO_UPSCALE_CONTRACT,
+    model_id: 'test-video-upscale-default-res',
+    operations: [
+      {
+        ...VIDEO_UPSCALE_CONTRACT.operations[0],
+        parameters: [
+          { name: 'resolution', type: 'enum', enum: ['720p', '1080p'], default: '720p' },
+          { name: 'resolution_limit', type: 'integer', minimum: 128, maximum: 2160 },
+        ],
+      },
+    ],
+  }
+  const limitOnly = guardSubmit(
+    {
+      capability: 'video',
+      seam: 'videoGenerate',
+      model: 'test-video-upscale-default-res',
+      operation: 'video_upscale',
+      video_url: 'https://cdn.example.test/clip.mp4',
+      videoMeta: { mime: 'video/mp4', sizeBytes: 1024, durationSec: 5 },
+      resolutionLimit: 1080,
+    },
+    { index: makeIndex(defaultResContract), snapshot: makeSnapshot([defaultResContract]), requireListed: false, gatewayMembership: false },
+  )
+  assert.equal(limitOnly.ok, true, JSON.stringify(limitOnly))
+  assert.deepEqual(limitOnly.vendorPayload, {
+    video_url: 'https://cdn.example.test/clip.mp4',
+    resolution_limit: 1080,
+  })
 })
 
 test('submit guard emits clean image_upscale wire payload (operation=image_upscale, uppercase resolution, output_format, no prompt/aspect_ratio/quality)', () => {
@@ -233,6 +275,7 @@ test('submit guard emits clean image_upscale wire payload (operation=image_upsca
     { index, snapshot, requireListed: false, gatewayMembership: false },
   )
   assert.equal(ok.ok, true, JSON.stringify(ok))
+  assert.equal(ok.prompt, '')
   assert.deepEqual(ok.vendorPayload, {
     operation: 'image_upscale',
     image: 'https://cdn.example.test/pic.png',
@@ -243,6 +286,12 @@ test('submit guard emits clean image_upscale wire payload (operation=image_upsca
   assert.equal(Object.hasOwn(ok.vendorPayload, 'aspect_ratio'), false)
   assert.equal(Object.hasOwn(ok.vendorPayload, 'size'), false)
   assert.equal(Object.hasOwn(ok.vendorPayload, 'quality'), false)
+  const mappedImage = mapOmnimuxInput('image', {
+    prompt: 'should never be injected',
+    operation: 'image_upscale',
+    guardPlan: ok,
+  })
+  assert.equal(Object.hasOwn(mappedImage, 'prompt'), false)
 })
 
 test('hostLocalAssetsIfNeeded and prepareReferencePayload handle singular video_url', async () => {
@@ -251,6 +300,31 @@ test('hostLocalAssetsIfNeeded and prepareReferencePayload handle singular video_
     { baseUrl: 'https://api.example.test', apiKey: 'test-key', fetcher: async () => { throw new Error('unexpected fetch') } },
   )
   assert.equal(remoteHosted.video_url, 'https://cdn.example.test/already-public.mp4')
+
+  const scratch = mkdtempSync(join(tmpdir(), 'upscale-upload-'))
+  const localVideo = join(scratch, 'clip.mp4')
+  writeFileSync(localVideo, Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]))
+  try {
+    const localHosted = await hostLocalAssetsIfNeeded(
+      { video_url: localVideo },
+      {
+        baseUrl: 'https://api.example.test',
+        apiKey: 'test-key',
+        fetcher: async (url) => {
+          if (String(url).includes('/upload/presign')) {
+            return new Response(JSON.stringify({ msg: 'not supported' }), { status: 404 })
+          }
+          return new Response(
+            JSON.stringify({ data: { file_url: 'https://cdn.example.test/hosted-clip.mp4' } }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        },
+      },
+    )
+    assert.equal(localHosted.video_url, 'https://cdn.example.test/hosted-clip.mp4')
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
 
   const prepared = await prepareReferencePayload(
     { video_url: '/tmp/local-clip.mp4' },

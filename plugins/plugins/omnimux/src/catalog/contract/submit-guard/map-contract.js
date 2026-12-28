@@ -18,6 +18,12 @@ export const DEFAULT_PROFILE_PAYLOADS = Object.freeze({
       'background', 'output_format', 'seed',
     ]),
     unknownFieldPolicy: 'reject',
+    operationVendorShapes: Object.freeze({
+      image_upscale: Object.freeze({
+        allow: Object.freeze(['operation', 'image', 'images', 'image_urls', 'resolution', 'output_format']),
+        require: Object.freeze(['operation']),
+      }),
+    }),
   }),
   videoGenerate: Object.freeze({
     logicalFields: Object.freeze([
