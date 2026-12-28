@@ -32,7 +32,7 @@ async function loadJsxModule(relPath, extraStubs = {}) {
     platform: 'node',
     jsx: 'automatic',
     nodePaths: [resolve(repo, 'plugins/omnimux/node_modules')],
-    external: ['react', 'react-dom', 'dsh-ui-kit', '@deepseek-ai/dsh-client-ui-primitives', ...Object.keys(extraStubs)],
+    external: ['react', 'react-dom', 'dsh-ui-kit', 'dsh-ui-kit/button', 'dsh-ui-kit/controls', 'dsh-ui-kit/tokens', '@deepseek-ai/dsh-client-ui-primitives', ...Object.keys(extraStubs)],
     loader: { '.jsx': 'jsx', '.js': 'jsx', '.ts': 'ts', '.tsx': 'tsx' },
   })
   const dshStub = {
@@ -61,7 +61,7 @@ async function loadJsxModule(relPath, extraStubs = {}) {
   const mod = { exports: {} }
   const customRequire = (id) => {
     if (extraStubs[id]) return extraStubs[id]
-    if (id === 'dsh-ui-kit') return dshStub
+    if (id === 'dsh-ui-kit' || id === 'dsh-ui-kit/button' || id === 'dsh-ui-kit/controls' || id === 'dsh-ui-kit/tokens') return dshStub
     if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitivesStub
     return require(id)
   }
