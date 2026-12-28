@@ -33,29 +33,6 @@ export const TIKTOK_CATEGORIES = Object.freeze([
   'Luggage & Bags',
 ])
 
-export const RANK_GRANULARITIES = Object.freeze(['daily', 'weekly', 'monthly'])
-export const RANK_SORT_FIELDS = Object.freeze([
-  'periodSales',
-  'periodGmv',
-  'sales7d',
-  'gmv7d',
-  'totalSales',
-  'totalGmv',
-  'growthRate',
-  'commissionRate',
-  'accelRatio',
-])
-
-export const PRODUCT_TAGS = Object.freeze([
-  'hot_selling',
-  'new_arrival',
-  'fully_managed',
-  'free_shipping',
-  'local_warehouse',
-])
-
-export const SHOP_TYPES = Object.freeze(['all', 'cross_border', 'local'])
-
 export const SELECTION_STATUSES = Object.freeze([
   'pending_review',
   'approved',
@@ -73,18 +50,6 @@ export const ASSET_STATUSES = Object.freeze([
 ])
 
 export const RISK_WORD_TYPES = Object.freeze(['brand', 'sensitive'])
-
-export const GATE_CONCLUSIONS = Object.freeze(['pass', 'fail', 'incomplete'])
-
-export const TASK_STATUSES = Object.freeze([
-  'queued',
-  'g1_running',
-  'g2_running',
-  'g3_running',
-  'completed',
-  'stopped',
-  'failed',
-])
 
 export const OPERATIONAL_LIMITS = Object.freeze({
   pageSize: 10,

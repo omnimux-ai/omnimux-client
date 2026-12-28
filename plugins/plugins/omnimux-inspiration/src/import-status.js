@@ -114,19 +114,6 @@ export function findStaleImports(items, options = {}) {
 }
 
 /**
- * Whether a row is already dead on read, without waiting for a write-side sweep.
- *
- * `handleGetItem` answers a single row, so it needs the same verdict the list
- * sweep would reach. A live job is never reported stale, however old the row is.
- * @param {unknown} item
- * @param {{ now?: number, activeIds?: Set<string>, staleAfterMs?: number }} [options]
- * @returns {boolean}
- */
-export function isStaleImport(item, options = {}) {
-  return findStaleImports([item], options).length > 0
-}
-
-/**
  * The patch that fails a stale row.
  * @returns {{ import_status: 'failed', import_stage: null, import_error: string }}
  */

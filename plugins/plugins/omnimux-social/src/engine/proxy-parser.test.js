@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   buildMaskedProxyPreview,
-  formatProxyLineForImport,
   parseProxyBatch,
   parseProxyLine,
   redactParsedProxy,
@@ -55,9 +54,6 @@ describe('smart proxy parser and deduplication', () => {
     assert.equal(v6.proxy.port, 1080)
     assert.equal(v6.proxy.username, 'v6user')
     assert.equal(v6.proxy.password, 'v6pass')
-
-    const formatted = formatProxyLineForImport(socks.proxy)
-    assert.equal(formatted, 'socks5://u1:p%40ss@203.0.113.5:1080')
   })
 
   it('detects intra-batch and existing duplicates, parses KV blocks, and masks passwords in previews', () => {

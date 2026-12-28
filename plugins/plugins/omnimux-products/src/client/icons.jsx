@@ -52,17 +52,6 @@ export function CloseIcon(props) {
   )
 }
 
-export function RefreshIcon(props) {
-  return (
-    <Icon {...props}>
-      <path d="M20 11a8 8 0 0 0-14.9-3" />
-      <path d="M4 5v4h4" />
-      <path d="M4 13a8 8 0 0 0 14.9 3" />
-      <path d="M20 19v-4h-4" />
-    </Icon>
-  )
-}
-
 export function ChatIcon(props) {
   return (
     <Icon {...props}>

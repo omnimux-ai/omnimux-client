@@ -18,9 +18,6 @@ import {
   POTENTIAL_VIEWS_MULTIPLIER,
 } from './constants.js'
 
-/** Reason-key suffix of each rule, resolved through `rivalAccounts.potential.*`. */
-export const POTENTIAL_RULES = Object.freeze(['R1', 'R2', 'R3', 'R4'])
-
 /** @param {string} rule */
 export function ruleReasonKey(rule) {
   return `rivalAccounts.potential.${rule.toLowerCase()}`

@@ -23,7 +23,7 @@ OmniMux 产品插件用量埋点（[Beta 内测档位](../../../app/config/plugi
 
 社媒数据看板已迁至 [社媒运营](../omnimux-social/README.md)。其中的「数据分析」和 `social_analytics` 读取本地作品及每日快照。
 
-本插件的客户端注册语言包并上报页面事件，保留历史工作台标识 `omnimux-analytics:library`。Host 工具 `analytics_query_metrics` 和 `analytics_get_summary` 通过枢纽的 `omnimuxAnalytics` 服务查询上游数据。
+本插件的客户端仅上报页面事件（不再注册已退役看板的语言包），保留历史工作台标识 `omnimux-analytics:library`。Host 工具 `analytics_query_metrics` 和 `analytics_get_summary` 通过枢纽的 `omnimuxAnalytics` 服务查询上游数据。
 
 ## 配置
 

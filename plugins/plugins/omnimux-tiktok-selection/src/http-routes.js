@@ -182,7 +182,7 @@ export function createHttpHandler(dispatcher, logger) {
         assertLocalWrite(req)
       }
 
-      if (method === 'GET' && (pathname === '/overview' || pathname === '/state')) {
+      if (method === 'GET' && pathname === '/overview') {
         return { status: 200, body: await dispatcher.getOverview() }
       }
       if (method === 'POST' && pathname === '/discovery/rank') {

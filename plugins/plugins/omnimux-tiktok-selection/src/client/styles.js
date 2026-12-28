@@ -818,14 +818,6 @@ export const STYLES = `
     transform: none;
   }
 }
-.omnimux-ttsel-thumb-empty {
-  width: 100%;
-  height: 100%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--dsw-alias-label-tertiary);
-}
 .omnimux-ttsel-num-surge {
   color: var(--dsw-alias-brand-primary);
   font-weight: 600;
