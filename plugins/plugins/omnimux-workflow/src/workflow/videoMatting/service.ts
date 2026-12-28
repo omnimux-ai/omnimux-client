@@ -42,28 +42,20 @@ const FAILURE_MESSAGES: Record<string, string> = {
   'matting-failed': '智能抠像处理失败，请重试',
 };
 
-function upstreamDetail(error: unknown): string {
-  if (!error || typeof error !== 'object') return '';
-  const hint = typeof (error as { hint?: unknown }).hint === 'string' ? (error as { hint: string }).hint : '';
-  const message = error instanceof Error ? error.message : '';
-  return String(hint || message).slice(0, 400);
-}
-
 export function mapVideoMattingExecutionError(error: unknown): VideoMattingError {
   const code =
     error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string'
       ? (error as { code: string }).code
       : '';
-  const detail = upstreamDetail(error);
+  logger.warn('video matting upstream failure', { code: code || 'unknown' });
   const mapped = UPSTREAM_CODE_MAP[code];
   if (mapped) {
     const [routeCode, status] = mapped;
     const baseMessage = FAILURE_MESSAGES[routeCode] ?? '智能抠像处理失败，请重试';
-    return new VideoMattingError(routeCode, baseMessage, status, { code, detail });
+    return new VideoMattingError(routeCode, baseMessage, status, { code });
   }
   return new VideoMattingError('matting-failed', FAILURE_MESSAGES['matting-failed']!, 502, {
     code: code || 'unknown',
-    detail,
   });
 }
 

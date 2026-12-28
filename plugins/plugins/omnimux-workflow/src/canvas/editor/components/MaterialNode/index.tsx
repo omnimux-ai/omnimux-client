@@ -2413,7 +2413,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       ...(staleOrigin === AUDIO_EXTRACT_ORIGIN ? { audioExtractActive: true } : {}),
       ...(staleOrigin === VIDEO_REVERSE_PROMPT_ORIGIN
         ? { content: '', reversePromptModel: undefined }
-        : staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN
+        : staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN
         ? {
             realPath: undefined,
             real_path: undefined,
@@ -2426,8 +2426,16 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             assetId: undefined,
             sizeBytes: undefined,
             mimeType: undefined,
+            ...(staleOrigin === VIDEO_MATTING_ORIGIN
+              ? {
+                  mattingFormat: undefined,
+                  mattingEngine: undefined,
+                  mattingBackground: undefined,
+                  mattingAudioPreserved: undefined,
+                }
+              : {}),
           }
-        : staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || staleOrigin === VIDEO_CROP_ORIGIN || staleOrigin === VIDEO_REMOVE_SUBTITLE_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || isDerivedImageOrigin
+        : staleOrigin === VIDEO_DEPTH_ORIGIN || staleOrigin === VIDEO_FRAME_CAPTURE_ORIGIN || staleOrigin === VIDEO_TRIM_ORIGIN || staleOrigin === VIDEO_CROP_ORIGIN || staleOrigin === VIDEO_REMOVE_SUBTITLE_ORIGIN || isDerivedImageOrigin
           ? { realPath: undefined, mediaUrl: undefined, previewUrl: undefined, mediaAssets: undefined }
           : {}),
     });

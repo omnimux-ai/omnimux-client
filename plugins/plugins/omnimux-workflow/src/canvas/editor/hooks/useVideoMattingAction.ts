@@ -217,7 +217,7 @@ export function useVideoMattingAction(input: UseVideoMattingActionInput) {
       currentEdges: store.edges as any,
       isNodeActive: (id) => isDerivedTaskActive(VIDEO_MATTING_ORIGIN, id),
     });
-    if (provision.mode === 'noop') return;
+    if (provision.mode !== 'update') return;
 
     registerDerivedTask(VIDEO_MATTING_ORIGIN, nodeId);
     try {

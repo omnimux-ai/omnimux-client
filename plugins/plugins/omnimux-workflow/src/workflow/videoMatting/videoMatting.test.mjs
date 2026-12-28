@@ -27,16 +27,20 @@ test('parseVideoMattingRequest applies defaults and rejects invalid payloads', (
   assert.throws(() => parseVideoMattingRequest({ nodeId: 'n1', videoPath: '/a.mp4', despill: 'true' }), /despill/);
 });
 
-test('mapVideoMattingExecutionError maps upstream codes safely', () => {
-  const deps = mapVideoMattingExecutionError({ code: 'video-matting-deps-missing', message: 'missing onnx' });
+test('mapVideoMattingExecutionError maps upstream codes safely without leaking raw details', () => {
+  const deps = mapVideoMattingExecutionError({ code: 'video-matting-deps-missing', message: '/secret/host/python missing onnx' });
   assert.equal(deps.status, 503);
   assert.equal(deps.code, 'deps-missing');
+  assert.equal(deps.upstream?.code, 'video-matting-deps-missing');
+  assert.equal('detail' in (deps.upstream ?? {}), false);
+  assert.equal(deps.message.includes('/secret/host'), false);
   const canceled = mapVideoMattingExecutionError({ code: 'video-canceled' });
   assert.equal(canceled.status, 502);
   assert.equal(canceled.code, 'canceled');
-  const unknown = mapVideoMattingExecutionError(new Error('boom'));
+  const unknown = mapVideoMattingExecutionError(new Error('/internal/host/boom'));
   assert.equal(unknown.status, 502);
   assert.equal(unknown.code, 'matting-failed');
+  assert.equal(JSON.stringify(unknown.upstream).includes('/internal/host'), false);
 });
 
 test('createVideoMattingRoutes rejects cross-origin writes with 403', async () => {
@@ -132,6 +136,55 @@ test('createVideoMattingService handles webm/mp4 persistence, cleanup, and symli
       (err) => err.status === 500,
     );
     assert.equal(existsSync(join(outside, 'ws1')), false);
+
+    // Cleanup on execute error, empty output, and persist failure + signal propagation
+    let seenSignal;
+    let capturedDest = '';
+    const failExecSvc = createVideoMattingService({
+      store: { get: () => ({ id: 'ws1' }), workspacesDir: root },
+      mediaDir,
+      resolveVideoPath: async () => srcVideo,
+      getSeam: () => ({
+        execute: async (req) => {
+          seenSignal = req.signal;
+          capturedDest = req.dest;
+          writeFileSync(req.dest, 'partial');
+          throw Object.assign(new Error('/secret/ffmpeg crash'), { code: 'video-matting-failed' });
+        },
+      }),
+    });
+    const ac = new AbortController();
+    await assert.rejects(
+      () => failExecSvc('ws1', parseVideoMattingRequest({ nodeId: 'n1', videoPath: srcVideo }), ac.signal),
+      (err) => err.code === 'matting-failed' && !JSON.stringify(err.upstream ?? {}).includes('/secret'),
+    );
+    assert.equal(seenSignal, ac.signal);
+    assert.equal(existsSync(capturedDest), false);
+
+    const emptyOutSvc = createVideoMattingService({
+      store: { get: () => ({ id: 'ws1' }), workspacesDir: root },
+      mediaDir,
+      resolveVideoPath: async () => srcVideo,
+      getSeam: () => ({ execute: async (req) => { capturedDest = req.dest; writeFileSync(req.dest, ''); return {}; } }),
+    });
+    await assert.rejects(
+      () => emptyOutSvc('ws1', parseVideoMattingRequest({ nodeId: 'n1', videoPath: srcVideo })),
+      (err) => err.code === 'matting-failed',
+    );
+    assert.equal(existsSync(capturedDest), false);
+
+    const failPersistSvc = createVideoMattingService({
+      store: { get: () => ({ id: 'ws1' }), workspacesDir: root },
+      mediaDir,
+      resolveVideoPath: async () => srcVideo,
+      getSeam: () => ({ execute: async (req) => { capturedDest = req.dest; writeFileSync(req.dest, 'ok'); return {}; } }),
+      persistProjectMedia: async () => { throw new Error('disk full'); },
+    });
+    await assert.rejects(
+      () => failPersistSvc('ws1', parseVideoMattingRequest({ nodeId: 'n1', videoPath: srcVideo })),
+      /disk full/,
+    );
+    assert.equal(existsSync(capturedDest), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -8,6 +8,7 @@ import {
   buildChromaKeyArgs,
   buildMattingCliArgs,
   buildMattingCompositeArgs,
+  buildPortraitPrepArgs,
   buildUvMattingArgs,
   clearMattingPythonCache,
   execute,
@@ -53,6 +54,12 @@ test('video_matting validate accepts valid portrait/chroma inputs and rejects in
   assert.throws(() => validate({ videoUrl: '/a.mp4', blend: 1.5 }), /blend/)
   assert.throws(() => validate({ videoUrl: '/a.mp4', despill: 'yes' }), /boolean/)
   assert.throws(() => validate({ videoUrl: '/a.mp4', keepAudio: 1 }), /boolean/)
+  // Coercion bypass guards
+  assert.throws(() => validate({ videoUrl: '/a.mp4', maxEdge: '' }), /valid number/)
+  assert.throws(() => validate({ videoUrl: '/a.mp4', maxEdge: false }), /valid number/)
+  assert.throws(() => validate({ videoUrl: '/a.mp4', fps: true }), /valid number/)
+  assert.throws(() => validate({ videoUrl: '/a.mp4', startSeconds: '   ' }), /valid number/)
+  assert.throws(() => validate({ videoUrl: '/a.mp4', durationSeconds: false }), /valid number/)
 })
 
 test('inferDespillType chooses green/blue only when dominant', () => {
@@ -118,8 +125,19 @@ test('buildMattingCompositeArgs builds valid filter graphs for all 5 backgrounds
   })
   assert.ok(color.includes('libx264'))
   assert.ok(color.includes('aac'))
+  assert.ok(color.includes('-f') && color.includes('mp4'))
   assert.match(color[color.indexOf('-filter_complex') + 1], /maskedmerge/)
   assert.match(color[color.indexOf('-filter_complex') + 1], /0x112233@1/)
+
+  const prep = buildPortraitPrepArgs({
+    videoPath: '/in.mp4',
+    dest: '/prep.mp4',
+    input: { startSeconds: 1.5, durationSeconds: 2, fps: 12 },
+  })
+  assert.ok(prep.includes('-ss') && prep.includes('1.5'))
+  assert.ok(prep.includes('-t') && prep.includes('2'))
+  assert.ok(prep.includes('fps=12'))
+  assert.ok(prep.includes('-f') && prep.includes('mp4'))
 })
 
 test('buildMattingCliArgs and buildUvMattingArgs include expected options', () => {
@@ -255,6 +273,46 @@ test('live ffmpeg smoke: chroma-key produces WebM yuva420p and MP4 color/blur/ma
       assert.equal(r.result.format, 'mp4')
       const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,pix_fmt', '-of', 'json', outMp4], { encoding: 'utf8' }))
       assert.equal(probe.streams.find((s) => s.codec_type === 'video')?.pix_fmt, 'yuv420p')
+    }
+
+    // Portrait composite live smoke with synthetic grayscale matte across all 5 backgrounds
+    const matte = join(dir, 'matte.mp4')
+    execFileSync('ffmpeg', [
+      '-y', '-v', 'error',
+      '-f', 'lavfi', '-i', 'color=c=black:s=160x120:r=10:d=0.6',
+      '-vf', 'drawbox=x=50:y=30:w=60:h=60:color=white:t=fill',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+      matte,
+    ])
+    const ptWebm = join(dir, 'pt.webm')
+    execFileSync('ffmpeg', [
+      '-y', '-v', 'error',
+      ...buildMattingCompositeArgs({
+        videoPath: src,
+        mattePath: matte,
+        dest: ptWebm,
+        input: { engine: 'portrait', background: 'transparent', edgeBlur: 1 },
+        hasAudioStream: true,
+      }),
+    ])
+    const ptProbe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name:stream_tags=alpha_mode', '-of', 'json', ptWebm], { encoding: 'utf8' }))
+    assert.equal(ptProbe.streams.find((s) => s.codec_type === 'video')?.codec_name, 'vp9')
+    assert.equal(ptProbe.streams.find((s) => s.codec_type === 'video')?.tags?.alpha_mode, '1')
+    assert.equal(ptProbe.streams.find((s) => s.codec_type === 'audio')?.codec_name, 'opus')
+
+    for (const bg of ['green', 'color', 'blur', 'mask']) {
+      const ptMp4 = join(dir, `pt-${bg}.mp4`)
+      execFileSync('ffmpeg', [
+        '-y', '-v', 'error',
+        ...buildMattingCompositeArgs({
+          videoPath: src,
+          mattePath: matte,
+          dest: ptMp4,
+          input: { engine: 'portrait', background: bg, backgroundColor: '#1d4ed8', blurAmount: 8 },
+          hasAudioStream: true,
+        }),
+      ])
+      assert.equal(existsSync(ptMp4), true)
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })

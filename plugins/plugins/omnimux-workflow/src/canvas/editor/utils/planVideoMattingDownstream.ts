@@ -8,7 +8,7 @@
  *    to reuse that node in-place (debounced while active).
  */
 
-import type { VideoMattingDraft } from '../../shared/videoTools/videoMattingContract.ts';
+import type { VideoMattingDraft } from '../../../shared/videoTools/videoMattingContract.ts';
 import {
   VIDEO_DOWNSTREAM_NODE_WIDTH,
   buildDerivedGroupPatch,
@@ -144,6 +144,10 @@ export function planVideoMattingProvisioning(
               ...(input.sourceVideoPath ? { sourceVideoPath: input.sourceVideoPath } : {}),
               ...(input.sourceDurationSeconds !== undefined ? { duration: input.sourceDurationSeconds } : {}),
               mattingDraft: input.draft,
+              mattingFormat: undefined,
+              mattingEngine: undefined,
+              mattingBackground: undefined,
+              mattingAudioPreserved: undefined,
             },
           },
         ],
@@ -223,6 +227,16 @@ export function planVideoMattingSettlement(
             mediaUrl: undefined,
             previewUrl: undefined,
             mediaAssets: undefined,
+            relativePath: undefined,
+            relPath: undefined,
+            sha256: undefined,
+            assetId: undefined,
+            sizeBytes: undefined,
+            mimeType: undefined,
+            mattingFormat: undefined,
+            mattingEngine: undefined,
+            mattingBackground: undefined,
+            mattingAudioPreserved: undefined,
             status: 'failed',
           },
         },

@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
+import math
 import os
 import sys
 import time
@@ -44,6 +46,7 @@ except ImportError:
 
 
 MAX_MODEL_BYTES = 128 * 1024 * 1024
+MAX_REDIRECT_HOPS = 5
 DOWNLOAD_TIMEOUT_SECONDS = 60
 FOREGROUND_FLOOR = 0.15
 MAX_FRAME_TRANSLATION = 0.18
@@ -93,12 +96,34 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _validate_download_url(url: str) -> None:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https":
+        raise ValueError(f"blocked model URL with unsupported scheme: {parsed.scheme!r}")
+    if parsed.username or parsed.password:
+        raise ValueError("blocked model URL with embedded credentials")
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host or host == "localhost" or host.endswith(".local"):
+        raise ValueError(f"blocked model URL host: {host!r}")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return
+    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+        raise ValueError(f"blocked model redirect to non-public IP: {host!r}")
+
+
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, max_hops: int = MAX_REDIRECT_HOPS):
+        super().__init__()
+        self._max_hops = max_hops
+        self._hops = 0
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        parsed = urllib.parse.urlparse(newurl)
-        allow_http = os.environ.get("OMNIMUX_MATTING_ALLOW_HTTP") == "1"
-        if parsed.scheme != "https" and not (allow_http and parsed.scheme == "http"):
-            raise ValueError(f"blocked model redirect to unsupported scheme: {parsed.scheme!r}")
+        self._hops += 1
+        if self._hops > self._max_hops:
+            raise ValueError(f"too many redirects (max {self._max_hops})")
+        _validate_download_url(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -107,21 +132,27 @@ def ensure_model(model_path: Path, urls: list[str], expected_sha256: str, force:
         return model_path
 
     model_path.parent.mkdir(parents=True, exist_ok=True)
-    allow_http = os.environ.get("OMNIMUX_MATTING_ALLOW_HTTP") == "1"
     last_err = None
     for url in urls:
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme != "https" and not (allow_http and parsed.scheme == "http"):
-            last_err = ValueError(f"unsupported model URL scheme (https required): {parsed.scheme!r}")
-            continue
         tmp_path = model_path.with_name(f"{model_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.part")
         try:
+            _validate_download_url(url)
             print(f"[INFO] Downloading {model_path.name} from {url}", file=sys.stderr)
-            opener = urllib.request.build_opener(_SafeRedirectHandler())
+            opener = urllib.request.build_opener(_SafeRedirectHandler(MAX_REDIRECT_HOPS))
+            deadline = time.monotonic() + DOWNLOAD_TIMEOUT_SECONDS
             with opener.open(url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as resp:
+                content_len = resp.headers.get("Content-Length") if hasattr(resp, "headers") else None
+                if content_len:
+                    try:
+                        if int(content_len) > MAX_MODEL_BYTES:
+                            raise RuntimeError(f"model Content-Length exceeded {MAX_MODEL_BYTES} byte limit")
+                    except ValueError:
+                        pass
                 downloaded = 0
                 with tmp_path.open("wb") as out_fh:
                     while True:
+                        if time.monotonic() > deadline:
+                            raise TimeoutError(f"model download exceeded {DOWNLOAD_TIMEOUT_SECONDS}s deadline")
                         chunk = resp.read(64 * 1024)
                         if not chunk:
                             break
@@ -182,14 +213,16 @@ def preprocess(bgr: np.ndarray, short_edge: int, max_edge: int) -> tuple[np.ndar
 
 def _measure_centroid(mask: np.ndarray) -> tuple[float, float] | None:
     h, w = mask.shape
-    conf = np.maximum(0.0, mask - FOREGROUND_FLOOR)
+    conf = np.maximum(0.0, np.nan_to_num(mask, nan=0.0, posinf=1.0, neginf=0.0) - FOREGROUND_FLOOR)
     total = float(np.sum(conf))
-    if total < float(h * w) * 0.001:
+    if not math.isfinite(total) or total < float(h * w) * 0.001:
         return None
     ys = np.arange(h, dtype=np.float32)[:, None]
     xs = np.arange(w, dtype=np.float32)[None, :]
     cx = float(np.sum(xs * conf)) / total
     cy = float(np.sum(ys * conf)) / total
+    if not (math.isfinite(cx) and math.isfinite(cy)):
+        return None
     return cx, cy
 
 
@@ -198,9 +231,12 @@ def stabilize_mask(
     prev_mask: np.ndarray | None,
     prev_centroid: tuple[float, float] | None,
 ) -> tuple[np.ndarray, tuple[float, float] | None]:
-    cur = np.clip(current.astype(np.float32), 0.0, 1.0)
+    cur = np.clip(np.nan_to_num(current.astype(np.float32), nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
     centroid = _measure_centroid(cur)
     if prev_mask is None or prev_mask.shape != cur.shape:
+        return cur, centroid
+    # Reset temporal history across empty <-> populated subject transitions.
+    if (centroid is None) != (prev_centroid is None):
         return cur, centroid
 
     h, w = cur.shape
@@ -278,11 +314,15 @@ def run(args: argparse.Namespace) -> dict:
     if not cap.isOpened():
         raise RuntimeError(f"cannot open video: {args.input}")
 
-    fps_src = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
-    fps = float(args.fps) if args.fps and args.fps > 0 else fps_src
+    raw_fps_src = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+    fps_src = raw_fps_src if math.isfinite(raw_fps_src) and raw_fps_src > 0 else 30.0
+    fps = float(args.fps) if args.fps and math.isfinite(args.fps) and args.fps > 0 else fps_src
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    if width <= 0 or height <= 0:
+        cap.release()
+        raise RuntimeError(f"invalid video dimensions: {width}x{height}")
 
     start_frame = int(max(0.0, args.start) * fps_src)
     if args.duration > 0:
@@ -312,16 +352,28 @@ def run(args: argparse.Namespace) -> dict:
     prev_centroid: tuple[float, float] | None = None
     use_temporal = not bool(args.no_temporal)
 
+    src_index = -1
+    next_emit_time = 0.0
+    emit_step = 1.0 / fps if fps > 0 else 1.0 / fps_src
+
     try:
         while max_frames == 0 or processed < max_frames:
             ok, frame = cap.read()
             if not ok:
                 break
+            src_index += 1
+            if args.fps and args.fps > 0 and args.fps < fps_src:
+                src_time = src_index / fps_src
+                if src_time + 1e-6 < next_emit_time:
+                    continue
+                next_emit_time += emit_step
             tensor, hw = preprocess(frame, short_edge, max_edge)
             pred = sess.run([output_name], {input_name: tensor})[0]
             matte = np.squeeze(pred)
-            if matte.ndim > 2:
+            while matte.ndim > 2:
                 matte = matte[0]
+            if matte.ndim != 2:
+                raise ValueError(f"unexpected MODNet matte shape: {pred.shape}")
             if use_temporal:
                 matte, prev_centroid = stabilize_mask(matte, prev_mask, prev_centroid)
                 prev_mask = matte

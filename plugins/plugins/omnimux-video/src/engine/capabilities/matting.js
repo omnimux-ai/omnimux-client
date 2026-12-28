@@ -81,13 +81,21 @@ export function inferDespillType(hex) {
   return null
 }
 
-function validateNumberIn(raw, label, min, max) {
-  if (raw === undefined || raw === null) return
-  if (typeof raw === 'boolean' || raw === '') {
-    throw new VideoError('video-invalid-input', `video_matting ${label} must be a number in [${min}, ${max}]`)
+function parseStrictNumber(raw, label) {
+  if (typeof raw === 'boolean' || raw === '' || (typeof raw === 'string' && !raw.trim())) {
+    throw new VideoError('video-invalid-input', `video_matting ${label} must be a valid number`)
   }
   const n = Number(raw)
-  if (!Number.isFinite(n) || n < min || n > max) {
+  if (!Number.isFinite(n)) {
+    throw new VideoError('video-invalid-input', `video_matting ${label} must be a finite number`)
+  }
+  return n
+}
+
+function validateNumberIn(raw, label, min, max) {
+  if (raw === undefined || raw === null) return
+  const n = parseStrictNumber(raw, label)
+  if (n < min || n > max) {
     throw new VideoError('video-invalid-input', `video_matting ${label} must be finite in [${min}, ${max}]`)
   }
 }
@@ -145,26 +153,26 @@ export function validate(input) {
     throw new VideoError('video-invalid-input', 'video_matting keepAudio must be a boolean')
   }
   if (input.maxEdge !== undefined && input.maxEdge !== null) {
-    const me = Number(input.maxEdge)
+    const me = parseStrictNumber(input.maxEdge, 'maxEdge')
     if (!Number.isInteger(me) || me < 0) {
       throw new VideoError('video-invalid-input', 'video_matting maxEdge must be an integer >= 0')
     }
   }
   if (input.fps !== undefined && input.fps !== null) {
-    const fps = Number(input.fps)
-    if (!Number.isFinite(fps) || fps <= 0) {
+    const fps = parseStrictNumber(input.fps, 'fps')
+    if (fps <= 0) {
       throw new VideoError('video-invalid-input', 'video_matting fps must be > 0')
     }
   }
   if (input.startSeconds !== undefined && input.startSeconds !== null) {
-    const ss = Number(input.startSeconds)
-    if (!Number.isFinite(ss) || ss < 0) {
+    const ss = parseStrictNumber(input.startSeconds, 'startSeconds')
+    if (ss < 0) {
       throw new VideoError('video-invalid-input', 'video_matting startSeconds must be >= 0')
     }
   }
   if (input.durationSeconds !== undefined && input.durationSeconds !== null) {
-    const ds = Number(input.durationSeconds)
-    if (!Number.isFinite(ds) || ds <= 0) {
+    const ds = parseStrictNumber(input.durationSeconds, 'durationSeconds')
+    if (ds <= 0) {
       throw new VideoError('video-invalid-input', 'video_matting durationSeconds must be > 0')
     }
   }
@@ -294,8 +302,33 @@ function appendCodecArgs(args, { background, keepAudio, hasAudioStream, dest }) 
   } else {
     args.push('-an')
   }
-  args.push('-movflags', '+faststart', String(dest))
+  args.push('-movflags', '+faststart', '-f', 'mp4', String(dest))
   return preserveAudio
+}
+
+/**
+ * Build FFmpeg args to pre-extract a frame-aligned segment (and optional FPS
+ * resample) so Python portrait inference and final FFmpeg compositing share
+ * the exact same frame sequence and PTS timeline.
+ */
+export function buildPortraitPrepArgs({ videoPath, dest, input = {} }) {
+  const args = []
+  appendTrimInputArgs(args, input)
+  args.push('-i', String(videoPath))
+  if (input.fps !== undefined && input.fps !== null) {
+    args.push('-vf', `fps=${Number(input.fps)}`)
+  }
+  args.push(
+    '-c:v', 'libx264',
+    '-pix_fmt', 'yuv420p',
+    '-preset', 'ultrafast',
+    '-crf', '16',
+    '-c:a', 'aac',
+    '-b:a', '192k',
+    '-f', 'mp4',
+    String(dest),
+  )
+  return args
 }
 
 /**
@@ -421,7 +454,6 @@ export async function execute(input, ctx) {
     process.env.DSH_VIDEO_PYTHON_PATH ||
     ''
   const modelsDir =
-    ctx.videoConfig?.video?.mattingModelsDir ||
     process.env.OMNIMUX_MATTING_MODELS_DIR ||
     process.env.DSH_MATTING_MODELS_DIR ||
     ''
@@ -435,11 +467,27 @@ export async function execute(input, ctx) {
     useUv: ctx.mattingUseUv !== false,
   })
 
+  // When trimming or overriding FPS, materialize a single frame-aligned source
+  // so Python inference and final FFmpeg compositing share identical frames/PTS.
+  const needsPrep =
+    (input.startSeconds !== undefined && input.startSeconds !== null && Number(input.startSeconds) > 0)
+    || (input.durationSeconds !== undefined && input.durationSeconds !== null && Number(input.durationSeconds) > 0)
+    || (input.fps !== undefined && input.fps !== null)
+  let portraitSourcePath = videoPath
+  let compositeInput = input
+  let pythonInput = input
+  if (needsPrep) {
+    portraitSourcePath = join(ctx.tmpDir, 'portrait_src.mp4')
+    await ctx.runFfmpeg(buildPortraitPrepArgs({ videoPath, dest: portraitSourcePath, input }))
+    compositeInput = { ...input, startSeconds: undefined, durationSeconds: undefined, fps: undefined }
+    pythonInput = { ...input, startSeconds: undefined, durationSeconds: undefined, fps: undefined }
+  }
+
   const scriptPath = fileURLToPath(new URL('../../../scripts/matting_engine.py', import.meta.url))
   const tmpMatte = join(ctx.tmpDir, 'matte_raw.mp4')
-  const pyArgs = buildMattingCliArgs(input, {
+  const pyArgs = buildMattingCliArgs(pythonInput, {
     scriptPath,
-    inputPath: videoPath,
+    inputPath: portraitSourcePath,
     outputPath: tmpMatte,
     modelsDir,
     mode: opts.mode,
@@ -448,8 +496,8 @@ export async function execute(input, ctx) {
   if (runtime.kind === 'uv') {
     const uvArgs = buildUvMattingArgs({
       scriptPath,
-      input,
-      inputPath: videoPath,
+      input: pythonInput,
+      inputPath: portraitSourcePath,
       outputPath: tmpMatte,
       modelsDir,
       mode: opts.mode,
@@ -488,10 +536,10 @@ export async function execute(input, ctx) {
   }
   ctx.addFile(out)
   await ctx.runFfmpeg(buildMattingCompositeArgs({
-    videoPath,
+    videoPath: portraitSourcePath,
     mattePath: tmpMatte,
     dest: out,
-    input,
+    input: compositeInput,
     hasAudioStream,
   }))
 

@@ -110,7 +110,7 @@ export interface VideoMattingResponse {
   data: VideoMattingResult | null;
   error?: string;
   message: string;
-  upstream?: { code: string; detail?: string };
+  upstream?: { code: string };
 }
 
 export function parseVideoMattingRequest(raw: unknown): ParsedVideoMattingRequest {

@@ -40,7 +40,7 @@
 
 - 来源：`https://huggingface.co/Xenova/modnet`（镜像 `hf-mirror.com`）
 - 固定版本：2026-12-28 核查 `main/onnx/` 与 `preprocessor_config.json`
-- 证据引用：`onnx/model_quantized.onnx`（6,632,188 B，SHA-256 `92e49898c3e05a6d7a944fc67a8cb87c4aad754ffb6ebd949528c7d1105fee3a`）、`onnx/model.onnx`（25,888,640 B，SHA-256 `07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9`）、`preprocessor_config.json`（`size_divisibility: 32`、`image_mean/std: [0.5, 0.5, 0.5]`）
+- 证据引用：`onnx/model_quantized.onnx`（6,632,188 B，SHA-256 `92e49898c3e05a6d7a944fc67a8cb87c4aad754ffb6ebd949528c7d1105fee3a`）、`onnx/model.onnx`（25,888,640 B，SHA-256 `07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9`）、`preprocessor_config.json`（`size_divisibility: 32`、`image_mean/std: [0.5, 0.5, 0.5]`、`shortest_edge: 512`；本仓预设在此基础上对长边封顶以控内存/耗时：`fast` 为 `short_edge: 384, max_edge: 512`，`quality` 为 `short_edge: 512, max_edge: 768`）
 - 证据等级：official-doc
 - 许可证核验：Apache-2.0，符合本仓无第三方 (A)GPL 与可商用约束
 - 借鉴点：模型体量小（量化版约 6.3 MB），按需惰性下载并强制校验固定 SHA-256 与 HTTPS 重定向，复用 `omnimux-video` 既有 `python-runtime.js` 自动发现链

@@ -4,9 +4,9 @@ import { formatFfmpegInstallHint } from '../ffmpegHint.ts';
 export class VideoMattingError extends Error {
   readonly code: string;
   readonly status: number;
-  readonly upstream?: { code: string; detail?: string };
+  readonly upstream?: { code: string };
 
-  constructor(code: string, message: string, status: number, upstream?: { code: string; detail?: string }) {
+  constructor(code: string, message: string, status: number, upstream?: { code: string }) {
     super(message);
     this.name = 'VideoMattingError';
     this.code = code;
@@ -36,7 +36,7 @@ export function videoMattingFailure(error: unknown) {
   let status = 500;
   let code = 'matting-failed';
   let message = '智能抠像发生内部错误，请稍后重试';
-  let upstream: { code: string; detail?: string } | undefined;
+  let upstream: { code: string } | undefined;
   if (error instanceof VideoMattingError) {
     ({ status, code, message, upstream } = error);
   } else if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
