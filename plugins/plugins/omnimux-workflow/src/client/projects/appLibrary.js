@@ -99,12 +99,6 @@ export function defaultAppStorage() {
   }
 }
 
-/** `appId` → 应用标签页 id。 */
-export function appTabIdFor(appId) {
-  const id = textOf(appId)
-  return id ? `${APP_TAB_ID_PREFIX}${id}` : ''
-}
-
 /** 应用标签页 id → `appId`（非应用标签页返回空串）。 */
 export function appIdFromTabId(tabId) {
   const id = textOf(tabId)

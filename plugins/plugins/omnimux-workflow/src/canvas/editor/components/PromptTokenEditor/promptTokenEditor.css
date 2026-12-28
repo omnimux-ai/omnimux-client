@@ -130,23 +130,6 @@
   user-select: none;
 }
 
-.wf-prompt-token-meta-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  padding: 2px;
-  color: var(--dsw-alias-label-tertiary, var(--wb-text-muted));
-  cursor: pointer;
-  border-radius: 4px;
-  transition: color 150ms ease;
-}
-
-.wf-prompt-token-meta-btn:hover {
-  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
-}
-
 .wf-prompt-token-meta-count {
   font-variant-numeric: tabular-nums;
   font-size: 12px;

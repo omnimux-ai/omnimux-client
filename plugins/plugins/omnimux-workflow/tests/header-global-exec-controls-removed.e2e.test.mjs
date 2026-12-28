@@ -230,7 +230,6 @@ test('E2E: HeaderControls 在所有执行状态下均不渲染全局执行控制
             canRedo: true,
             onUndo: () => { undoCount += 1; },
             onRedo: () => { redoCount += 1; },
-            onLayoutModeChange: () => {},
           }));
         });
 
@@ -277,7 +276,6 @@ test('E2E: HeaderControls 在所有执行状态下均不渲染全局执行控制
         canRedo: true,
         onUndo: () => { undoCount += 1; },
         onRedo: () => { redoCount += 1; },
-        onLayoutModeChange: () => {},
       }));
     });
     await act(async () => {

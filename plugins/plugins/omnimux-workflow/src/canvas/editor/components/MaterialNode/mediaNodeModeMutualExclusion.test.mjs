@@ -16,7 +16,6 @@ import { resolveNodeKind } from '../../../../shared/graph/materialNode.ts';
 import { isConfigPanelVisible } from '../../utils/nodeVisualMath.ts';
 import {
   isEmptyMediaGenerateNode,
-  buildEmptyMediaPillActionSpec,
   EMPTY_IMAGE_PILL_ACTION_ID,
   EMPTY_VIDEO_PILL_ACTION_ID,
   EMPTY_AUDIO_PILL_ACTION_ID,
@@ -88,15 +87,15 @@ test('TC-MEDIA-MUTUAL-02: isConfigPanelVisible 在导入模式下隐藏生成面
 test('TC-MEDIA-MUTUAL-03: 多模态空态胶囊动作与判定规范（图/视/频均支持）', () => {
   // 1. 图片空态
   assert.equal(isEmptyMediaGenerateNode({ materialType: 'image', nodeKind: 'generate' }), true);
-  assert.equal(buildEmptyMediaPillActionSpec('image').id, EMPTY_IMAGE_PILL_ACTION_ID);
+  assert.equal(EMPTY_IMAGE_PILL_ACTION_ID, 'import-image');
 
   // 2. 视频空态
   assert.equal(isEmptyMediaGenerateNode({ materialType: 'video', nodeKind: 'generate' }), true);
-  assert.equal(buildEmptyMediaPillActionSpec('video').id, EMPTY_VIDEO_PILL_ACTION_ID);
+  assert.equal(EMPTY_VIDEO_PILL_ACTION_ID, 'import-video');
 
   // 3. 音频空态
   assert.equal(isEmptyMediaGenerateNode({ materialType: 'audio', nodeKind: 'generate' }), true);
-  assert.equal(buildEmptyMediaPillActionSpec('audio').id, EMPTY_AUDIO_PILL_ACTION_ID);
+  assert.equal(EMPTY_AUDIO_PILL_ACTION_ID, 'import-audio');
 
   // 4. 一旦填入 mediaUrl 或 previewUrl，立刻退出空态胶囊
   assert.equal(

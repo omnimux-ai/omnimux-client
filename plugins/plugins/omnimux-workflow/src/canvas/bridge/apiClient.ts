@@ -217,8 +217,6 @@ export function getExecution(
   );
 }
 
-export type ExecutionAction = 'pause' | 'resume' | 'cancel';
-
 export function probeLocalFiles(
   paths: string[],
   contentMime?: boolean,
@@ -256,21 +254,6 @@ export function relinkWorkspaceMedia(
     body: payload,
     signal,
   });
-}
-
-export function executionAction(
-  workspaceId: string,
-  executionId: string,
-  action: ExecutionAction,
-): Promise<ApiResult<{ ok: boolean }>> {
-  return request<{ ok: boolean }>(
-    WORKFLOW_API_ROUTES.executionAction(
-      encodeURIComponent(workspaceId),
-      encodeURIComponent(executionId),
-      action,
-    ),
-    { method: 'POST', body: {} },
-  );
 }
 
 /** Issue 744 T04: audio node → SRT transcription. */

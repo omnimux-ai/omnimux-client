@@ -13,12 +13,6 @@ export const DEFAULT_PILL_MAX_WIDTH = 424;
 export const VIDEO_PILL_MAX_WIDTH = 700;
 /** 图片节点包含自定义主工具区、更多二级菜单与右侧图标操作。 */
 export const IMAGE_PILL_MAX_WIDTH = 640;
-/**
- * 旧版「胶囊最多与节点同宽再留白」的约束值。当前口径改为按节点宽度 + 两侧
- * PILL_NODE_OVERHANG 计算，本常量仅为兼容既有导出保留，新代码不要使用。
- * @deprecated use pillMaxWidthForNode()
- */
-export const PILL_NODE_GUTTER = 24;
 /** 胶囊浮在节点上方，允许左右各超出节点这么宽，容纳 4 个主胶囊而不被夹断。 */
 export const PILL_NODE_OVERHANG = 40;
 
@@ -256,11 +250,6 @@ export function resolveSpeechToTextAudioPath(
 // 视频节点内容拆解胶囊操作
 // ============================================================================
 
-export const DECONSTRUCT_VIDEO_PILL_ACTION_ID = 'deconstruct-video';
-export const STORYBOARD_VIDEO_PILL_ACTION_ID = 'storyboard-video';
-export const EXTRACT_AUDIO_PILL_ACTION_ID = 'extract-audio';
-export const CAPTURE_FRAME_PILL_ACTION_ID = 'capture-frame';
-
 export interface VideoDeconstructEligibilityInput {
   materialType?: string;
   executionStatus?: string | null;
@@ -298,38 +287,6 @@ export const canExtractAudioFromVideoNode = canRunVideoDeconstruct;
  * 「片段截图」按钮可见性：与「内容拆解」/「深度视频」对称。
  */
 export const canCaptureVideoFrame = canRunVideoDeconstruct;
-
-export function buildDeconstructVideoPillActionSpec(width: number = 88): ToolbarActionSpec {
-  return {
-    id: DECONSTRUCT_VIDEO_PILL_ACTION_ID,
-    section: 'primary',
-    width,
-  };
-}
-
-export function buildStoryboardVideoPillActionSpec(width: number = 88): ToolbarActionSpec {
-  return {
-    id: STORYBOARD_VIDEO_PILL_ACTION_ID,
-    section: 'primary',
-    width,
-  };
-}
-
-export function buildExtractAudioPillActionSpec(width: number = 88): ToolbarActionSpec {
-  return {
-    id: EXTRACT_AUDIO_PILL_ACTION_ID,
-    section: 'primary',
-    width,
-  };
-}
-
-export function buildCaptureFramePillActionSpec(width: number = 98): ToolbarActionSpec {
-  return {
-    id: CAPTURE_FRAME_PILL_ACTION_ID,
-    section: 'primary',
-    width,
-  };
-}
 
 /**
  * 解析分镜表来源视频路径（复用 resolveVideoDeconstructPath）。
@@ -396,8 +353,6 @@ export function resolveVideoDeconstructPath(
 // 文本节点提取视频胶囊操作
 // ============================================================================
 
-export const EXTRACT_VIDEO_PILL_ACTION_ID = 'extract-video';
-
 export interface ExtractVideoEligibilityInput {
   materialType?: string;
   content?: string;
@@ -418,16 +373,6 @@ export function canExtractVideoFromTextNode(input: ExtractVideoEligibilityInput)
   const text = (input.content || input.generatedContent || '').trim();
   return isSupportedSocialVideoUrl(text);
 }
-
-export function buildExtractVideoPillActionSpec(width: number = 88): ToolbarActionSpec {
-  return {
-    id: EXTRACT_VIDEO_PILL_ACTION_ID,
-    section: 'primary',
-    width,
-  };
-}
-
-
 
 export interface EmptyMediaGenerateNodeInput {
   materialType?: string;
@@ -451,26 +396,6 @@ export function isEmptyMediaGenerateNode(input: EmptyMediaGenerateNodeInput): bo
 
 export function isEmptyImageGenerateNode(input: EmptyImageGenerateNodeInput): boolean {
   return input.materialType === 'image' && isEmptyMediaGenerateNode(input);
-}
-
-export function buildEmptyMediaPillActionSpec(
-  materialType: 'image' | 'video' | 'audio' | string,
-  width: number = 88,
-): ToolbarActionSpec {
-  const id = materialType === 'video'
-    ? EMPTY_VIDEO_PILL_ACTION_ID
-    : materialType === 'audio'
-      ? EMPTY_AUDIO_PILL_ACTION_ID
-      : EMPTY_IMAGE_PILL_ACTION_ID;
-  return {
-    id,
-    section: 'primary',
-    width,
-  };
-}
-
-export function buildEmptyImagePillActionSpec(width: number = 88): ToolbarActionSpec {
-  return buildEmptyMediaPillActionSpec('image', width);
 }
 
 export function shouldShowNodeToolbar(input: {
