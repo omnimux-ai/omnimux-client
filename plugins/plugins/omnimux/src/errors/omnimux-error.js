@@ -35,7 +35,14 @@ export class OmnimuxError extends Error {
   /**
    * @param {string} code
    * @param {string} message
-   * @param {ErrorOptions & { status?: number, details?: unknown, retryable?: boolean }} [options]
+   * @param {ErrorOptions & {
+   *   status?: number,
+   *   details?: unknown,
+   *   retryable?: boolean,
+   *   remediation?: string,
+   *   nextAction?: string,
+   *   missingPrerequisite?: string,
+   * }} [options]
    */
   constructor(code, message, options = {}) {
     super(message, options)
@@ -47,7 +54,57 @@ export class OmnimuxError extends Error {
     // change the answer. It never retries anything by itself — the poll loop is
     // the only retry authority.
     if (options.retryable !== undefined) this.retryable = options.retryable
+    if (typeof options.remediation === 'string' && options.remediation.trim()) {
+      this.remediation = options.remediation.trim()
+    }
+    if (typeof options.nextAction === 'string' && options.nextAction.trim()) {
+      this.nextAction = options.nextAction.trim()
+    }
+    if (typeof options.missingPrerequisite === 'string' && options.missingPrerequisite.trim()) {
+      this.missingPrerequisite = options.missingPrerequisite.trim()
+    }
   }
+}
+
+/**
+ * Project any thrown error into a self-healing structured tool error envelope
+ * without discarding existing error codes, messages, or upstream details.
+ *
+ * @param {unknown} error
+ * @returns {{
+ *   ok: false,
+ *   error: {
+ *     code: string,
+ *     message: string,
+ *     retryable: boolean,
+ *     remediation?: string,
+ *     nextAction?: string,
+ *     missingPrerequisite?: string,
+ *     details?: unknown,
+ *   },
+ * }}
+ */
+export function toToolErrorEnvelope(error) {
+  const err = /** @type {Record<string, unknown> | null} */ (error && typeof error === 'object' ? error : null)
+  const code = typeof err?.code === 'string' && err.code.trim() ? err.code.trim() : 'omnimux-error'
+  const message = typeof err?.message === 'string' && err.message.trim()
+    ? err.message.trim()
+    : (typeof error === 'string' && error.trim() ? error.trim() : 'Unknown error')
+  const retryable = typeof err?.retryable === 'boolean' ? err.retryable : false
+  const out = { code, message, retryable }
+  if (typeof err?.remediation === 'string' && err.remediation.trim()) {
+    out.remediation = err.remediation.trim()
+  }
+  if (typeof err?.nextAction === 'string' && err.nextAction.trim()) {
+    out.nextAction = err.nextAction.trim()
+  }
+  if (typeof err?.missingPrerequisite === 'string' && err.missingPrerequisite.trim()) {
+    out.missingPrerequisite = err.missingPrerequisite.trim()
+  }
+  if (err?.details !== undefined) {
+    out.details = err.details
+  }
+  return { ok: false, error: out }
 }
 
 /**
