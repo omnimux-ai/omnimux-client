@@ -28,12 +28,12 @@ import { planVideoReversePromptProvisioning } from './planVideoReversePromptDown
 import { planVideoBreakdownProvisioning } from './planVideoBreakdownDownstream.ts';
 import { planVideoRetimeProvisioning } from './planVideoRetimeDownstream.ts';
 
-test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 21 个工具栏派生操作并满足统一契约', () => {
-  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 21);
+test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 22 个工具栏派生操作并满足统一契约', () => {
+  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 22);
   const origins = TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.origin);
   assert.deepEqual(origins, [...DERIVED_TASK_ORIGINS]);
   const ids = new Set(TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.id));
-  assert.equal(ids.size, 21);
+  assert.equal(ids.size, 22);
 
   for (const spec of TOOLBAR_DERIVED_ACTION_REGISTRY) {
     assert.equal(spec.spawnPolicy, 'always-create');

@@ -132,6 +132,9 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: adjust video playback speed locally via FFmpeg video_retime. */
   retimeVideo: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/retime-video`,
+  /** POST: remove boxed watermarks or text on a local image via video_clean_region. */
+  cleanImageRegion: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/clean-image-region`,
   /** POST: prepare multilingual dubbing (extract/separate audio, transcribe, translate). */
   videoDubPrepare: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/dub-video/prepare`,

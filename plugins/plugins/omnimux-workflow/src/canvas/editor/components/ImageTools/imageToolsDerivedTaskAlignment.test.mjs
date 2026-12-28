@@ -8,6 +8,7 @@ import {
   IMAGE_ANNOTATE_ORIGIN,
   IMAGE_CROP_ORIGIN,
   IMAGE_GRID_SPLIT_ORIGIN,
+  IMAGE_REMOVE_WATERMARK_ORIGIN,
   IMAGE_ROTATE_ORIGIN,
   clearDerivedTaskActivity,
   isDerivedTaskActive,
@@ -122,4 +123,18 @@ test('runLocalGridSplitTool provisions placeholder nodes before sliceImageToGrid
     assert.ok(materialNodeSrc.includes(`[${sym}]:`), `interruptedKeyMap must include ${sym}`);
   }
   assert.match(materialNodeSrc, /handleRetryDerivedImage/);
+});
+
+test('image_remove_watermark origin participates in derived task registration, reload self-heal, and retry', () => {
+  clearDerivedTaskActivity();
+  assert.ok(DERIVED_TASK_ORIGINS.includes(IMAGE_REMOVE_WATERMARK_ORIGIN));
+  const nodeId = 'img_node_remove_watermark';
+  assert.equal(shouldSelfHealDerivedTaskNode({ origin: IMAGE_REMOVE_WATERMARK_ORIGIN, status: 'generating', executionStatus: 'running' }, nodeId), IMAGE_REMOVE_WATERMARK_ORIGIN);
+  registerDerivedTask(IMAGE_REMOVE_WATERMARK_ORIGIN, nodeId);
+  assert.equal(isDerivedTaskActive(IMAGE_REMOVE_WATERMARK_ORIGIN, nodeId), true);
+  assert.equal(shouldSelfHealDerivedTaskNode({ origin: IMAGE_REMOVE_WATERMARK_ORIGIN, status: 'generating', executionStatus: 'running' }, nodeId), null);
+  releaseDerivedTask(IMAGE_REMOVE_WATERMARK_ORIGIN, nodeId);
+  assert.equal(shouldSelfHealDerivedTaskNode({ origin: IMAGE_REMOVE_WATERMARK_ORIGIN, status: 'generating', executionStatus: 'running' }, nodeId), IMAGE_REMOVE_WATERMARK_ORIGIN);
+  assert.ok(materialNodeSrc.includes('[IMAGE_REMOVE_WATERMARK_ORIGIN]:'), 'interruptedKeyMap must include IMAGE_REMOVE_WATERMARK_ORIGIN');
+  assert.match(runnerSrc, /export async function runLocalWatermarkRemoveTool/);
 });

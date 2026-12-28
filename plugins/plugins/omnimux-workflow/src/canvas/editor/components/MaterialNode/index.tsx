@@ -92,6 +92,7 @@ import {
 } from '../../utils/planVideoFrameCaptureDownstream.ts';
 import {
   IMAGE_ANNOTATE_ORIGIN,
+  IMAGE_REMOVE_WATERMARK_ORIGIN,
   IMAGE_CROP_ORIGIN,
   IMAGE_GRID_SPLIT_ORIGIN,
   IMAGE_ROTATE_ORIGIN,
@@ -2463,6 +2464,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [IMAGE_CROP_ORIGIN]: 'imgTool.crop.interrupted',
       [IMAGE_GRID_SPLIT_ORIGIN]: 'imgTool.gridSplit.interrupted',
       [IMAGE_ANNOTATE_ORIGIN]: 'imgTool.annotate.interrupted',
+      [IMAGE_REMOVE_WATERMARK_ORIGIN]: 'imgTool.watermark.interrupted',
       [VIDEO_REVERSE_PROMPT_ORIGIN]: 'reversePromptVideo.toast.interrupted',
     };
     const interruptedKey = interruptedKeyMap[staleOrigin];
@@ -2471,7 +2473,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       staleOrigin === IMAGE_ROTATE_ORIGIN
       || staleOrigin === IMAGE_CROP_ORIGIN
       || staleOrigin === IMAGE_GRID_SPLIT_ORIGIN
-      || staleOrigin === IMAGE_ANNOTATE_ORIGIN;
+      || staleOrigin === IMAGE_ANNOTATE_ORIGIN
+      || staleOrigin === IMAGE_REMOVE_WATERMARK_ORIGIN;
     updateNodeData({
       executionStatus: 'error',
       executionError: t(interruptedKey),
@@ -2796,6 +2799,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       || nodeData.origin === IMAGE_CROP_ORIGIN
       || nodeData.origin === IMAGE_GRID_SPLIT_ORIGIN
       || nodeData.origin === IMAGE_ANNOTATE_ORIGIN
+      || nodeData.origin === IMAGE_REMOVE_WATERMARK_ORIGIN
     ) {
       const origin = nodeData.origin;
       return {
@@ -2847,6 +2851,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         || nodeData.origin === IMAGE_CROP_ORIGIN
         || nodeData.origin === IMAGE_GRID_SPLIT_ORIGIN
         || nodeData.origin === IMAGE_ANNOTATE_ORIGIN
+        || nodeData.origin === IMAGE_REMOVE_WATERMARK_ORIGIN
       )
     ) {
       void handleRetryDerivedImage();

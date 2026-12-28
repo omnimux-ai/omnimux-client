@@ -20,6 +20,16 @@ export const REMOVE_BACKGROUND_IMAGE_TOOL: ImageToolMeta = Object.freeze({
   order: 16,
 });
 
+export const REMOVE_WATERMARK_IMAGE_TOOL: ImageToolMeta = Object.freeze({
+  id: 'remove_watermark',
+  labelKey: 'imgTool.watermark.title',
+  titleKey: 'imgTool.watermark.title',
+  category: 'more',
+  placement: 'pinnable',
+  defaultPinned: false,
+  order: 17,
+});
+
 export const BASIC_EDIT_IMAGE_TOOLS: readonly ImageToolMeta[] = Object.freeze([
   {
     id: 'crop',

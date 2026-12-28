@@ -13,6 +13,7 @@ export const IMAGE_ROTATE_ORIGIN = 'image_rotate';
 export const IMAGE_CROP_ORIGIN = 'image_crop';
 export const IMAGE_GRID_SPLIT_ORIGIN = 'image_grid_split';
 export const IMAGE_ANNOTATE_ORIGIN = 'image_annotate';
+export const IMAGE_REMOVE_WATERMARK_ORIGIN = 'image_remove_watermark';
 
 export const DERIVED_TASK_ORIGINS = [
   'video_extraction',
@@ -36,6 +37,7 @@ export const DERIVED_TASK_ORIGINS = [
   'video_matting',
   'video_dubbing',
   'video_retime',
+  IMAGE_REMOVE_WATERMARK_ORIGIN,
 ] as const;
 
 export type DerivedTaskOrigin = (typeof DERIVED_TASK_ORIGINS)[number];

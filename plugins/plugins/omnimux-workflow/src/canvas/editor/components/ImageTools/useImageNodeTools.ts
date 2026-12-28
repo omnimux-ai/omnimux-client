@@ -49,13 +49,14 @@ import {
   type PresetWorkflowSpec,
 } from '../../../../shared/imageTools/presetWorkflows.ts';
 import { compositeAnnotationsToBlob, cropImageToBlob, rotateImage90Blob } from './imageCanvasProcessor.ts';
-import { runLocalDerivedImageTool, runLocalGridSplitTool, spawnCloudImageEditNode } from './derivedImageNodeRunner.ts';
+import { runLocalDerivedImageTool, runLocalGridSplitTool, runLocalWatermarkRemoveTool, spawnCloudImageEditNode } from './derivedImageNodeRunner.ts';
 import { runGuidedCloudImageEdit } from './guideImageEditRunner.ts';
 import { planImageUpscaleNode } from '../../../../shared/imageTools/planImageUpscaleDownstream.ts';
 import { planImageCutoutNode } from '../../../../shared/imageTools/planImageCutoutDownstream.ts';
 import { buildParentGroupExpansionPatch } from '../../utils/planVideoExtractionDownstream.ts';
 import type { ImageUpscaleSubmitPayload } from './ImageUpscaleModal';
 import type { ImageCutoutSubmitPayload } from './ImageCutoutModal';
+import type { ImageWatermarkSubmitPayload } from './ImageWatermarkRemoveOverlay';
 import type { MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
 import type { ElementEditSubmitPayload } from './ElementEditOverlay';
 import type { OutpaintSubmitPayload } from './OutpaintOverlay';
@@ -153,6 +154,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     } else if (mode === 'hd_upscale' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     } else if (mode === 'remove_background' && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
+    } else if (mode === 'remove_watermark' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     }
   }, [isGenerating, isOffline, mode, previewUrl]);
@@ -651,6 +654,37 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     },
     [canOperateImage, label, nodeId, previewUrl, t, workspaceId],
   );
+  const handleSubmitRemoveWatermark = useCallback(
+    (payload: ImageWatermarkSubmitPayload) => {
+      if (!canOperateImage || !previewUrl) return;
+      if (!workspaceId) {
+        toast.error(t('imgTool.error.noWorkspace'));
+        return;
+      }
+      setMode('idle');
+      const sourceNode = useCanvasStore.getState().nodes.find((n) => n.id === nodeId);
+      const sourceData = (sourceNode?.data as Record<string, unknown> | undefined) ?? {};
+      const resolvedImagePath =
+        (typeof sourceData.relativePath === 'string' && sourceData.relativePath)
+        || (typeof sourceData.mediaUrl === 'string' && sourceData.mediaUrl)
+        || (typeof sourceData.realPath === 'string' && sourceData.realPath)
+        || previewUrl;
+      const resultLabel = label
+        ? `${label} ${t('imgTool.watermark.suffix')}`
+        : t('imgTool.watermark.title');
+      void runLocalWatermarkRemoveTool({
+        sourceNodeId: nodeId,
+        workspaceId,
+        imagePath: resolvedImagePath,
+        label: resultLabel,
+        regions: payload.regions,
+        method: payload.method,
+        getCurrentWorkspaceId,
+        onError: (msg) => toast.error(msg || t('imgTool.watermark.failed')),
+      });
+    },
+    [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId],
+  );
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {
       if (isGenerating) return null;
@@ -680,6 +714,19 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           onClick: (event) => {
             event.stopPropagation();
             setMode('remove_background');
+          },
+        };
+      }
+      if (id === 'remove_watermark') {
+        return {
+          key: 'image-remove-watermark',
+          label: t('imgTool.watermark.title'),
+          icon: Eraser,
+          section: 'primary',
+          title: t('imgTool.watermark.title'),
+          onClick: (event) => {
+            event.stopPropagation();
+            setMode('remove_watermark');
           },
         };
       }
@@ -875,6 +922,14 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           label: t('imgTool.cutout.title'),
           icon: Scissors,
           onClick: () => setMode('remove_background'),
+        });
+      }
+      if (meta.id === 'remove_watermark') {
+        moreItems.push({
+          key: 'image-remove-watermark',
+          label: t('imgTool.watermark.title'),
+          icon: Eraser,
+          onClick: () => setMode('remove_watermark'),
         });
       }
       if (meta.id === 'element_edit') {
@@ -1087,8 +1142,9 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     onOutpaintError: handleOutpaintError,
     onSubmitHdUpscale: handleSubmitHdUpscale,
     onSubmitRemoveBackground: handleSubmitRemoveBackground,
+    onSubmitRemoveWatermark: handleSubmitRemoveWatermark,
     onClose: closeMode,
-  }), [closeMode, handleApplyCrop, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitHdUpscale, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, handleSubmitRemoveBackground, label, mode, pinnedIds, previewUrl, savePins]);
+  }), [closeMode, handleApplyCrop, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitHdUpscale, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, handleSubmitRemoveBackground, handleSubmitRemoveWatermark, label, mode, pinnedIds, previewUrl, savePins]);
 
   return {
     mode,

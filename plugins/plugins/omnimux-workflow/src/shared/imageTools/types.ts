@@ -24,7 +24,8 @@ export type ImageToolId =
   | 'panorama_720'
   | 'nine_grid'
   | 'hd_upscale'
-  | 'remove_background';
+  | 'remove_background'
+  | 'remove_watermark';
 
 export type ImageToolPlacement = 'pinnable' | 'utility';
 
@@ -44,7 +45,8 @@ export type ImageToolMode =
   | 'element_edit'
   | 'outpaint'
   | 'hd_upscale'
-  | 'remove_background';
+  | 'remove_background'
+  | 'remove_watermark';
 
 export interface ImageToolMeta {
   id: ImageToolId;
