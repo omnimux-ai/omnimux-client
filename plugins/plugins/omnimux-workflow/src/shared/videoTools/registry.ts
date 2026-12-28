@@ -26,6 +26,7 @@ import {
   SMART_MATTING_VIDEO_TOOL,
   VIDEO_CROP_VIDEO_TOOL,
   VIDEO_RETIME_VIDEO_TOOL,
+  VIDEO_SCENE_SPLIT_VIDEO_TOOL,
 } from './tools/editTools.ts';
 import { CREATIVE_VIDEO_TOOLS } from './tools/creativeTools.ts';
 
@@ -57,6 +58,7 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
   SMART_MATTING_VIDEO_TOOL,
   MULTILINGUAL_DUB_VIDEO_TOOL,
   VIDEO_RETIME_VIDEO_TOOL,
+  VIDEO_SCENE_SPLIT_VIDEO_TOOL,
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(

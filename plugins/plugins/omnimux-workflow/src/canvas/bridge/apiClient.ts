@@ -471,6 +471,30 @@ export function runVideoMerge(
   );
 }
 
+/** 视频节点：本地自动检测镜头切点 */
+export function detectVideoScenes(
+  workspaceId: string,
+  payload: import('../../workflow/videoSceneSplit/schema.ts').VideoSceneSplitDetectRequest,
+  signal?: AbortSignal,
+): Promise<ApiResult<import('../../workflow/videoSceneSplit/schema.ts').VideoSceneSplitDetectResponse>> {
+  return request<import('../../workflow/videoSceneSplit/schema.ts').VideoSceneSplitDetectResponse>(
+    WORKFLOW_API_ROUTES.videoSceneSplitDetect(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload, ...(signal ? { signal } : {}) },
+  );
+}
+
+/** 视频节点：按镜头片段批量拆分输出 */
+export function executeVideoSceneSplit(
+  workspaceId: string,
+  payload: import('../../workflow/videoSceneSplit/schema.ts').VideoSceneSplitExecuteRequest,
+  signal?: AbortSignal,
+): Promise<ApiResult<import('../../workflow/videoSceneSplit/schema.ts').VideoSceneSplitExecuteResponse>> {
+  return request<import('../../workflow/videoSceneSplit/schema.ts').VideoSceneSplitExecuteResponse>(
+    WORKFLOW_API_ROUTES.videoSceneSplitExecute(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload, ...(signal ? { signal } : {}) },
+  );
+}
+
 /** 图片节点：本地框选去水印/去文字 */
 export function cleanImageRegion(
   workspaceId: string,

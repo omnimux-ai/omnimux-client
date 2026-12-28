@@ -160,6 +160,7 @@ export const zh = {
   "pill.smartMatting": "智能抠像",
   "pill.multilingualDub": "多语种翻配",
   "pill.videoRetime": "变速慢放",
+  "pill.videoSceneSplit": "按镜头拆段",
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
@@ -324,4 +325,5 @@ export const en: Record<keyof typeof zh, string> = {
   "pill.smartMatting": "Smart Matting",
   "pill.multilingualDub": "Multilingual Dub",
   "pill.videoRetime": "Speed",
+  "pill.videoSceneSplit": "Scene Split",
 };

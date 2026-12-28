@@ -21,6 +21,7 @@ import {
   Focus,
   Gauge,
   Languages,
+  Layers,
   Maximize2,
   Mic,
   Music,
@@ -64,6 +65,7 @@ export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: numbe
   Focus,
   Gauge,
   Languages,
+  Layers,
   Maximize2,
   SlidersHorizontal,
   Sparkles,
@@ -96,6 +98,7 @@ export interface UseVideoNodeToolsInput {
   onSmartMatting?: () => void;
   onMultilingualDub?: () => void;
   onVideoRetime?: () => void;
+  onVideoSceneSplit?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -147,6 +150,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onSmartMatting,
     onMultilingualDub,
     onVideoRetime,
+    onVideoSceneSplit,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -213,6 +217,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'video-retime':
           onVideoRetime?.();
           break;
+        case 'video-scene-split':
+          onVideoSceneSplit?.();
+          break;
         default:
           break;
       }
@@ -237,6 +244,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onSmartMatting,
       onMultilingualDub,
       onVideoRetime,
+      onVideoSceneSplit,
     ],
   );
 

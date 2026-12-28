@@ -143,6 +143,7 @@ import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoUpscaleModal } from '../VideoTools/VideoUpscaleModal';
 import { VideoMattingModal } from '../VideoTools/VideoMattingModal';
 import { VideoRetimeModal } from '../VideoTools/VideoRetimeModal';
+import { VideoSceneSplitModal } from '../VideoTools/VideoSceneSplitModal';
 import { VideoDubbingModal } from '../VideoTools/VideoDubbingModal';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
 import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
@@ -174,6 +175,9 @@ import type { VideoRetimeDraft } from '../../../../shared/videoTools/videoRetime
 import { useVideoMergeAction } from '../../hooks/useVideoMergeAction';
 import { VIDEO_MERGE_ORIGIN } from '../../utils/planVideoMergeDownstream.ts';
 import type { VideoMergeDraft } from '../../../../shared/videoTools/videoMergeContract.ts';
+import { useVideoSceneSplitAction } from '../../hooks/useVideoSceneSplitAction';
+import { pickLocalVideoPath } from '../../../../shared/videoTools/videoSceneSplitContract.ts';
+import { VIDEO_SCENE_SPLIT_ORIGIN, type SceneSplitSavedSegment } from '../../utils/planVideoSceneSplitDownstream.ts';
 import { useVideoDubbingAction } from '../../hooks/useVideoDubbingAction';
 import { VIDEO_DUBBING_ORIGIN, type DubbingSavedParams } from '../../utils/planVideoDubbingDownstream.ts';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
@@ -275,6 +279,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [videoUpscaleOpen, setVideoUpscaleOpen] = useState(false);
   const [videoMattingOpen, setVideoMattingOpen] = useState(false);
   const [videoRetimeOpen, setVideoRetimeOpen] = useState(false);
+  const [videoSceneSplitOpen, setVideoSceneSplitOpen] = useState(false);
   const [videoDubbingOpen, setVideoDubbingOpen] = useState(false);
   const [videoPreviewOpen, setVideoPreviewOpen] = useState(false);
   const [activeVideoInlineTool, setActiveVideoInlineTool] = useState<ActiveVideoInlineTool>(null);
@@ -1870,6 +1875,31 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
     t,
   });
+  const videoSceneSplitAction = useVideoSceneSplitAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    sourceDurationSeconds:
+      typeof (nodeData as Record<string, unknown>).duration === 'number'
+        ? ((nodeData as Record<string, unknown>).duration as number)
+        : undefined,
+    sourceVideoNodeId:
+      typeof nodeData.sourceVideoNodeId === 'string' ? nodeData.sourceVideoNodeId : undefined,
+    sourceVideoPath:
+      typeof nodeData.sourceVideoPath === 'string' ? nodeData.sourceVideoPath : undefined,
+    savedSegment: (nodeData as Record<string, unknown>).sceneSplitSegment as Partial<SceneSplitSavedSegment> | undefined,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    getWorkspaceId: () => resolvedWorkspaceIdRef.current ?? null,
+    isTargetActive,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
   const videoDubbingAction = useVideoDubbingAction({
     nodeId: id,
     label,
@@ -1933,6 +1963,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSmartMatting: () => setVideoMattingOpen(true),
     onMultilingualDub: () => setVideoDubbingOpen(true),
     onVideoRetime: () => setVideoRetimeOpen(true),
+    onVideoSceneSplit: () => setVideoSceneSplitOpen(true),
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -2477,6 +2508,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [VIDEO_MATTING_ORIGIN]: 'videoMatting.toast.interrupted',
       [VIDEO_RETIME_ORIGIN]: 'videoRetime.toast.interrupted',
       [VIDEO_MERGE_ORIGIN]: 'videoMerge.toast.interrupted',
+      [VIDEO_SCENE_SPLIT_ORIGIN]: 'videoSceneSplit.toast.interrupted',
       [VIDEO_DUBBING_ORIGIN]: 'videoDub.toast.interrupted',
       [VIDEO_SEPARATE_VIDEO_ORIGIN]: 'separateAv.toast.interrupted',
       [VIDEO_SEPARATE_AUDIO_ORIGIN]: 'separateAv.toast.interrupted',
@@ -2504,7 +2536,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       ...(staleOrigin === AUDIO_EXTRACT_ORIGIN ? { audioExtractActive: true } : {}),
       ...(staleOrigin === VIDEO_REVERSE_PROMPT_ORIGIN
         ? { content: '', reversePromptModel: undefined }
-        : staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || staleOrigin === VIDEO_RETIME_ORIGIN || staleOrigin === VIDEO_MERGE_ORIGIN || staleOrigin === VIDEO_DUBBING_ORIGIN
+        : staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || staleOrigin === VIDEO_RETIME_ORIGIN || staleOrigin === VIDEO_MERGE_ORIGIN || staleOrigin === VIDEO_SCENE_SPLIT_ORIGIN || staleOrigin === VIDEO_DUBBING_ORIGIN
         ? {
             realPath: undefined,
             real_path: undefined,
@@ -2541,7 +2573,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                       mergeNormalized: undefined,
                       mergeClipCount: undefined,
                     }
-                  : staleOrigin === VIDEO_DUBBING_ORIGIN
+                  : staleOrigin === VIDEO_SCENE_SPLIT_ORIGIN
+                    ? {
+                        duration: undefined,
+                        dimensions: undefined,
+                        sceneSplitHasAudio: undefined,
+                      }
+                    : staleOrigin === VIDEO_DUBBING_ORIGIN
                 ? {
                     dubbingHasBgm: undefined,
                     dubbingSpeechTempo: undefined,
@@ -2811,6 +2849,16 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         },
       };
     }
+    if (nodeData.origin === VIDEO_SCENE_SPLIT_ORIGIN) {
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.regenerate'),
+          onClick: () => { void videoSceneSplitAction.retrySceneSplitShot(); },
+          disabled: isDerivedTaskActive(VIDEO_SCENE_SPLIT_ORIGIN, id),
+        },
+      };
+    }
     if (nodeData.origin === VIDEO_DUBBING_ORIGIN) {
       return {
         hint: t('node.offlineDerivedHint'),
@@ -2866,6 +2914,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     videoMattingAction,
     videoMergeAction,
     videoRetimeAction,
+    videoSceneSplitAction,
     videoSeparateAction,
     videoTrimAction,
   ]);
@@ -2924,6 +2973,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       void videoMergeAction.retryMergeVideos();
       return;
     }
+    if (materialType === 'video' && nodeData.origin === VIDEO_SCENE_SPLIT_ORIGIN) {
+      void videoSceneSplitAction.retrySceneSplitShot();
+      return;
+    }
     if (materialType === 'video' && nodeData.origin === VIDEO_DUBBING_ORIGIN) {
       void videoDubbingAction.retryDubbing();
       return;
@@ -2941,7 +2994,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       return;
     }
     handleGenerate();
-  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryDerivedImage, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCleanAction, videoCropAction, videoDubbingAction, videoMattingAction, videoSeparateAction, videoTrimAction]);
+  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryDerivedImage, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCleanAction, videoCropAction, videoDubbingAction, videoMattingAction, videoSceneSplitAction, videoSeparateAction, videoTrimAction]);
 
   const attachedStyleRefs = useMemo(() => normalizeNodeStyleRefs(nodeData.styleRefs), [nodeData.styleRefs]);
 
@@ -3483,6 +3536,30 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
               void videoRetimeAction.runRetime(draft);
             }}
             onClose={() => setVideoRetimeOpen(false)}
+          />
+          <VideoSceneSplitModal
+            open={videoSceneSplitOpen}
+            workspaceId={resolvedWorkspaceId}
+            nodeId={id}
+            videoPath={pickLocalVideoPath({
+              realPath: nodeData.realPath,
+              relativePath: nodeData.relativePath,
+              mediaUrl,
+              previewUrl,
+            })}
+            label={label}
+            durationSeconds={
+              typeof (nodeData as Record<string, unknown>).duration === 'number'
+                ? ((nodeData as Record<string, unknown>).duration as number)
+                : undefined
+            }
+            width={nodeData.dimensions?.width}
+            height={nodeData.dimensions?.height}
+            onConfirm={(segments, keepAudio) => {
+              setVideoSceneSplitOpen(false);
+              void videoSceneSplitAction.runSceneSplit(segments, keepAudio);
+            }}
+            onClose={() => setVideoSceneSplitOpen(false)}
           />
           <VideoDubbingModal
             open={videoDubbingOpen}
