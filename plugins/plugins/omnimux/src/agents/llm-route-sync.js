@@ -1,5 +1,10 @@
 import { isDeepStrictEqual } from 'node:util'
-import { SUBSCRIPTION_PROVIDERS, subscriptionSpecFor } from './cli-credential-import.js'
+import {
+  readLocalCliOAuthGrantAsync,
+  shouldAdoptLocalCliGrant,
+  SUBSCRIPTION_PROVIDERS,
+  subscriptionSpecFor,
+} from './cli-credential-import.js'
 import {
   extractPiAiProfileFromDescriptor,
   findDescriptor,
@@ -472,20 +477,163 @@ export async function deactivateSubscriptionRoute({
   }
 }
 
+function readOmnimuxCliCatalogSource(settings, configEditor, agentId) {
+  if (!agentId) return ''
+  if (settings && typeof settings.describe === 'function') {
+    try {
+      const descriptor = findDescriptor(settings.describe(), 'omnimux')
+      if (descriptor) {
+        const source = descriptor.value?.cliCatalogSources?.[agentId]
+        return typeof source === 'string' ? source : ''
+      }
+    } catch (error) {
+      if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] llm-route-sync omnimux describe failed:', error?.message || 'error')
+    }
+  }
+  if (configEditor && typeof configEditor.entries === 'function') {
+    try {
+      const rows = configEditor.entries()
+      const entry = Array.isArray(rows) ? rows.find((row) => row?.options?.id === 'omnimux') : null
+      const source = entry?.options?.config?.cliCatalogSources?.[agentId]
+      return typeof source === 'string' ? source : ''
+    } catch (error) {
+      if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] llm-route-sync configEditor omnimux read failed:', error?.message || 'error')
+    }
+  }
+  return ''
+}
+
+/**
+ * True only when the subscription route is owned by local CLI import
+ * (`cliCatalogSources[agentId] === 'cli'`) and carries no explicit `apiKeyEnv`.
+ * @param {any} settings
+ * @param {any} configEditor
+ * @param {string} agentId
+ * @returns {boolean}
+ */
+export function isCliOwnedSubscriptionRoute(settings, configEditor, agentId) {
+  const spec = subscriptionSpecFor(agentId)
+  if (!spec) return false
+  if (readOmnimuxCliCatalogSource(settings, configEditor, spec.agentId) !== 'cli') return false
+  const profile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+  return Boolean(profile && !nonEmptyString(profile.apiKeyEnv))
+}
+
+function isStoredGrantFresher(current, candidate) {
+  if (!current || typeof current !== 'object' || current.kind !== 'grant') return false
+  if (!candidate || typeof candidate !== 'object' || candidate.kind !== 'grant') return false
+  const curPayload = current.payload
+  const candPayload = candidate.payload
+  if (!curPayload || typeof curPayload !== 'object' || curPayload.type !== 'oauth') return false
+  if (!candPayload || typeof candPayload !== 'object' || candPayload.type !== 'oauth') return false
+  const curAcct = nonEmptyString(curPayload.accountId)
+  const candAcct = nonEmptyString(candPayload.accountId)
+  if ((curAcct || candAcct) && curAcct !== candAcct) return false
+  const curExp = typeof curPayload.expires === 'number' && Number.isFinite(curPayload.expires) && curPayload.expires > 0
+    ? curPayload.expires
+    : 0
+  const candExp = typeof candPayload.expires === 'number' && Number.isFinite(candPayload.expires) && candPayload.expires > 0
+    ? candPayload.expires
+    : 0
+  return curExp > 0 && curExp > candExp
+}
+
+/**
+ * Atomically sync a fresher local CLI OAuth grant into `ctx.credentials` for a
+ * CLI-owned keyless subscription route. Re-checks route ownership, in-flight
+ * activation state, local CLI file contents, and monotonic freshness inside
+ * `credentials.modifyRecord` so a fresher stored grant is never downgraded.
+ * @param {{
+ *   settings?: any,
+ *   configEditor?: any,
+ *   credentials?: any,
+ *   agentId: string,
+ *   forceOnAuthFailure?: boolean,
+ *   readCliGrant?: Function,
+ *   now?: () => number,
+ * }} input
+ */
+export async function syncLocalCliGrant({
+  settings,
+  configEditor,
+  credentials,
+  agentId,
+  forceOnAuthFailure = false,
+  readCliGrant,
+  now,
+}) {
+  const spec = subscriptionSpecFor(agentId)
+  if (!spec) return { ok: false, updated: false, reason: 'unsupported' }
+  if (!credentials || typeof credentials.readRecord !== 'function' || typeof credentials.modifyRecord !== 'function') {
+    return { ok: false, updated: false, providerId: spec.providerId, reason: 'credentials-unavailable' }
+  }
+  if ((activeSubscriptionActivations.get(spec.providerId) ?? 0) > 0) {
+    return { ok: true, updated: false, providerId: spec.providerId, reason: 'activation-in-flight' }
+  }
+  if (!isCliOwnedSubscriptionRoute(settings, configEditor, spec.agentId)) {
+    return { ok: true, updated: false, providerId: spec.providerId, reason: 'not-cli-owned' }
+  }
+
+  const readGrant = readCliGrant ?? readLocalCliOAuthGrantAsync
+  const nowFn = typeof now === 'function' ? now : Date.now
+  const current = await credentials.readRecord(spec.recordKey)
+  const cli = await readGrant(spec.agentId, { cliSignedIn: true })
+  if (!cli?.ok || !cli.grant) {
+    return { ok: true, updated: false, providerId: spec.providerId, reason: cli?.reason || 'cli-unavailable' }
+  }
+  if (!shouldAdoptLocalCliGrant(current, cli.grant, { forceOnAuthFailure, now: nowFn() })) {
+    const reason = isStoredGrantFresher(current, cli.grant) ? 'stored-fresher' : 'up-to-date'
+    return { ok: true, updated: false, providerId: spec.providerId, reason }
+  }
+
+  let updated = false
+  let storedFresher = false
+  await credentials.modifyRecord(spec.recordKey, async (latestCurrent) => {
+    if ((activeSubscriptionActivations.get(spec.providerId) ?? 0) > 0) return undefined
+    if (!isCliOwnedSubscriptionRoute(settings, configEditor, spec.agentId)) return undefined
+    const latestCli = await readGrant(spec.agentId, { cliSignedIn: true })
+    if (!latestCli?.ok || !latestCli.grant) return undefined
+    if (!shouldAdoptLocalCliGrant(latestCurrent, latestCli.grant, { forceOnAuthFailure, now: nowFn() })) {
+      storedFresher = isStoredGrantFresher(latestCurrent, latestCli.grant)
+      return undefined
+    }
+    updated = true
+    return latestCli.grant
+  })
+  return {
+    ok: true,
+    updated,
+    providerId: spec.providerId,
+    reason: updated ? 'synced' : (storedFresher ? 'stored-fresher' : 'unchanged'),
+  }
+}
+
 /**
  * Reconcile keyless subscription routes against `ctx.credentials`.
  * Removes any OmniMux-managed subscription route whose `llm-pi-ai/<id>` grant
  * was externally deleted so `dsh-llm-pi-ai.listModels()` never advertises
- * unauthenticated models. Never touches routes that specify `apiKeyEnv`.
+ * unauthenticated models, and opportunistically syncs fresher local CLI grants
+ * for CLI-owned routes. Never touches routes that specify `apiKeyEnv`.
  */
-export async function reconcileSubscriptionRoutes({ settings, configEditor, credentials }) {
+export async function reconcileSubscriptionRoutes({ settings, configEditor, credentials, readCliGrant, syncCliGrant, now }) {
   if (!credentials) return []
+  const runSync = syncCliGrant ?? syncLocalCliGrant
   const removed = []
   for (const spec of Object.values(SUBSCRIPTION_PROVIDERS)) {
     if ((activeSubscriptionActivations.get(spec.providerId) ?? 0) > 0) continue
     const existing = readPiAiProviderProfile(settings, configEditor, spec.providerId)
     if (!existing || nonEmptyString(existing.apiKeyEnv)) continue
     const recordState = await querySubscriptionRecordState(credentials, spec.recordKey)
+    if (recordState === 'configured') {
+      if (isCliOwnedSubscriptionRoute(settings, configEditor, spec.agentId)) {
+        try {
+          await runSync({ settings, configEditor, credentials, agentId: spec.agentId, readCliGrant, now })
+        } catch (error) {
+          console.warn('[omnimux] cli grant reconcile failed:', spec.agentId, error instanceof Error ? error.message : String(error))
+        }
+      }
+      continue
+    }
     if (recordState !== 'missing') continue
     if ((activeSubscriptionActivations.get(spec.providerId) ?? 0) > 0) continue
     const res = await mutatePiAiProviderRoute({

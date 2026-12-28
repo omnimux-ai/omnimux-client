@@ -8,6 +8,8 @@ import {
   decodeJwtPayload,
   inspectLocalCliCredential,
   readLocalCliOAuthGrant,
+  readLocalCliOAuthGrantAsync,
+  shouldAdoptLocalCliGrant,
   subscriptionSpecFor,
 } from './cli-credential-import.js'
 
@@ -244,4 +246,176 @@ describe('inspectLocalCliCredential · zero secret leakage', () => {
     assert.equal(serialized.includes('refresh_token'), false)
     assert.equal(decodeJwtPayload('not-a-jwt'), null)
   }))
+})
+
+describe('readLocalCliOAuthGrantAsync', () => {
+  it('reads Codex, Kimi, and Claude grants asynchronously with identical root, symlink, size, and JSON guards', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-cli-import-async-'))
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omnimux-cli-outside-async-'))
+    try {
+      const expSec = 1_900_000_000
+      const codexAccess = makeJwt({
+        exp: expSec,
+        'https://api.openai.com/auth': { chatgpt_account_id: 'acct-async' },
+      })
+      fs.mkdirSync(path.join(home, '.codex'), { recursive: true })
+      fs.writeFileSync(path.join(home, '.codex', 'auth.json'), JSON.stringify({
+        auth_mode: 'chatgpt',
+        tokens: { access_token: codexAccess, refresh_token: 'rt-codex-async' },
+      }))
+      const codexRes = await readLocalCliOAuthGrantAsync('codex', { home, env: { HOME: home } })
+      assert.equal(codexRes.ok, true)
+      assert.deepEqual(codexRes.grant, {
+        kind: 'grant',
+        payload: { type: 'oauth', access: codexAccess, refresh: 'rt-codex-async', expires: expSec * 1000, accountId: 'acct-async' },
+      })
+
+      const kimiDir = path.join(home, '.kimi-code', 'credentials')
+      fs.mkdirSync(kimiDir, { recursive: true })
+      fs.writeFileSync(path.join(kimiDir, 'kimi-code.json'), JSON.stringify({
+        access_token: 'kimi-at',
+        refresh_token: 'kimi-rt',
+        expires_at: 1_910_000_000_000,
+      }))
+      const kimiRes = await readLocalCliOAuthGrantAsync('kimi', { home, env: { HOME: home } })
+      assert.equal(kimiRes.ok, true)
+      assert.equal(kimiRes.grant.payload.access, 'kimi-at')
+
+      const claudeDir = path.join(home, '.claude')
+      fs.mkdirSync(claudeDir, { recursive: true })
+      fs.writeFileSync(path.join(claudeDir, '.credentials.json'), JSON.stringify({
+        claudeAiOauth: { accessToken: 'claude-at', refreshToken: 'claude-rt', expiresAt: 1_920_000_000_000 },
+      }))
+      const claudeRes = await readLocalCliOAuthGrantAsync('claude', { home, env: { HOME: home } })
+      assert.equal(claudeRes.ok, true)
+      assert.equal(claudeRes.grant.payload.access, 'claude-at')
+
+      // Malformed JSON
+      fs.writeFileSync(path.join(home, '.codex', 'auth.json'), '{not-json')
+      assert.deepEqual(await readLocalCliOAuthGrantAsync('codex', { home, env: { HOME: home } }), { ok: false, reason: 'malformed' })
+
+      // Symlink escaping $HOME
+      const outsideFile = path.join(outsideDir, 'outside.json')
+      fs.writeFileSync(outsideFile, JSON.stringify({
+        tokens: { access_token: 'tok', refresh_token: 'ref', account_id: 'acct' },
+      }))
+      fs.rmSync(path.join(home, '.codex', 'auth.json'))
+      fs.symlinkSync(outsideFile, path.join(home, '.codex', 'auth.json'))
+      assert.deepEqual(await readLocalCliOAuthGrantAsync('codex', { home, env: { HOME: home } }), { ok: false, reason: 'malformed' })
+
+      // Oversized file (> 256 KiB)
+      fs.rmSync(path.join(home, '.codex', 'auth.json'))
+      fs.writeFileSync(path.join(home, '.codex', 'auth.json'), JSON.stringify({
+        tokens: { access_token: 'x'.repeat(300 * 1024), refresh_token: 'r', account_id: 'a' },
+      }))
+      assert.deepEqual(await readLocalCliOAuthGrantAsync('codex', { home, env: { HOME: home } }), { ok: false, reason: 'malformed' })
+
+      // Missing file
+      fs.rmSync(path.join(home, '.codex', 'auth.json'))
+      assert.deepEqual(await readLocalCliOAuthGrantAsync('codex', { home, env: { HOME: home } }), { ok: false, reason: 'missing' })
+      assert.deepEqual(await readLocalCliOAuthGrantAsync('codex', { home, env: { HOME: home }, cliSignedIn: true }), { ok: false, reason: 'keyring-or-external' })
+
+      // Non-missing stat error (e.g. EACCES) without open() maps to malformed, not keyring-or-external.
+      const fakeFs = {
+        realpath: async (p) => p,
+        stat: async () => { throw Object.assign(new Error('permission denied'), { code: 'EACCES' }) },
+        readFile: async () => '{}',
+      }
+      assert.deepEqual(await readLocalCliOAuthGrantAsync('codex', { home, env: { HOME: home }, fsPromisesImpl: fakeFs, cliSignedIn: true }), { ok: false, reason: 'malformed' })
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true })
+      fs.rmSync(outsideDir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('shouldAdoptLocalCliGrant · monotonic freshness and isolation', () => {
+  const NOW = 1_800_000_000_000
+  const oauth = (overrides = {}) => ({
+    kind: 'grant',
+    payload: {
+      type: 'oauth',
+      access: 'at-1',
+      refresh: 'rt-1',
+      expires: NOW + 60_000,
+      accountId: 'acct-1',
+      ...overrides,
+    },
+  })
+
+  it('enforces freshness, non-downgrade, account isolation, and complete oauth shape across deterministic cases', () => {
+    const expiredOld = oauth({ access: 'at-old', refresh: 'rt-old', expires: NOW - 300_000 })
+    const expiredNewer = oauth({ access: 'at-mid', refresh: 'rt-mid', expires: NOW - 60_000 })
+    const fresh = oauth({ access: 'at-new', refresh: 'rt-new', expires: NOW + 600_000 })
+    const fresher = oauth({ access: 'at-fresher', refresh: 'rt-fresher', expires: NOW + 900_000 })
+    const sameExpRotated = oauth({ access: 'at-rot', refresh: 'rt-rot', expires: NOW + 600_000 })
+    const noExpRotated = oauth({ access: 'at-noexp', refresh: 'rt-noexp', expires: 0 })
+    const otherAccount = oauth({ access: 'at-other', refresh: 'rt-other', expires: NOW + 999_000, accountId: 'acct-2' })
+
+    // Strictly fresher CLI grant adopted (including both-expired where CLI rotated more recently).
+    assert.equal(shouldAdoptLocalCliGrant(expiredOld, fresh, { now: NOW }), true)
+    assert.equal(shouldAdoptLocalCliGrant(expiredOld, expiredNewer, { now: NOW }), true)
+    assert.equal(shouldAdoptLocalCliGrant(fresh, fresher, { now: NOW }), true)
+
+    // Identical grant ignored.
+    assert.equal(shouldAdoptLocalCliGrant(fresh, structuredClone(fresh), { now: NOW }), false)
+    assert.equal(shouldAdoptLocalCliGrant(fresh, structuredClone(fresh), { forceOnAuthFailure: true, now: NOW }), false)
+
+    // Strictly fresher stored grant is NEVER downgraded even on AUTH recovery.
+    assert.equal(shouldAdoptLocalCliGrant(fresher, fresh, { now: NOW }), false)
+    assert.equal(shouldAdoptLocalCliGrant(fresher, fresh, { forceOnAuthFailure: true, now: NOW }), false)
+
+    // Different accountId rejected in all modes.
+    assert.equal(shouldAdoptLocalCliGrant(fresh, otherAccount, { now: NOW }), false)
+    assert.equal(shouldAdoptLocalCliGrant(fresh, otherAccount, { forceOnAuthFailure: true, now: NOW }), false)
+    assert.equal(shouldAdoptLocalCliGrant(oauth({ accountId: undefined }), otherAccount, { forceOnAuthFailure: true, now: NOW }), false)
+
+    // Equal expiry with rotated tokens: skipped proactively, adopted once on AUTH while unexpired.
+    assert.equal(shouldAdoptLocalCliGrant(fresh, sameExpRotated, { now: NOW }), false)
+    assert.equal(shouldAdoptLocalCliGrant(fresh, sameExpRotated, { forceOnAuthFailure: true, now: NOW }), true)
+    assert.equal(shouldAdoptLocalCliGrant(expiredOld, oauth({ access: 'at-rot', refresh: 'rt-rot', expires: expiredOld.payload.expires }), { forceOnAuthFailure: true, now: NOW }), false)
+
+    // Missing expiry (expires=0) only adopted on AUTH when stored grant is already expired.
+    assert.equal(shouldAdoptLocalCliGrant(expiredOld, noExpRotated, { now: NOW }), false)
+    assert.equal(shouldAdoptLocalCliGrant(expiredOld, noExpRotated, { forceOnAuthFailure: true, now: NOW }), true)
+    assert.equal(shouldAdoptLocalCliGrant(fresh, noExpRotated, { forceOnAuthFailure: true, now: NOW }), false)
+
+    // Claude/Kimi grants without accountId adopt when strictly fresher.
+    const noAcctOld = oauth({ accountId: undefined, access: 'k-old', refresh: 'kr-old', expires: NOW - 10_000 })
+    const noAcctNew = oauth({ accountId: undefined, access: 'k-new', refresh: 'kr-new', expires: NOW + 100_000 })
+    assert.equal(shouldAdoptLocalCliGrant(noAcctOld, noAcctNew, { now: NOW }), true)
+    assert.equal(shouldAdoptLocalCliGrant(noAcctNew, noAcctOld, { forceOnAuthFailure: true, now: NOW }), false)
+
+    // Incomplete legacy/mock grants return false.
+    assert.equal(shouldAdoptLocalCliGrant({ kind: 'grant', payload: { accountId: 'acct-1' } }, fresh, { now: NOW }), false)
+    assert.equal(shouldAdoptLocalCliGrant(fresh, { kind: 'grant', payload: { type: 'oauth', access: 'only-at', expires: NOW + 999_000, accountId: 'acct-1' } }, { now: NOW }), false)
+    assert.equal(shouldAdoptLocalCliGrant(null, fresh, { now: NOW }), false)
+  })
+
+  it('satisfies monotonic non-downgrade across a deterministic 200-sample sweep', () => {
+    let seed = 20261228
+    const nextInt = (max) => {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return seed % max
+    }
+    for (let i = 0; i < 200; i += 1) {
+      const storedExp = nextInt(5) === 0 ? 0 : NOW + (nextInt(2_000_000) - 1_000_000)
+      const cliExp = nextInt(5) === 0 ? 0 : NOW + (nextInt(2_000_000) - 1_000_000)
+      const sameAcct = nextInt(4) !== 0
+      const force = nextInt(2) === 1
+      const current = oauth({ access: `a-${i}`, refresh: `r-${i}`, expires: storedExp, accountId: 'acct-a' })
+      const candidate = oauth({
+        access: `b-${i}`,
+        refresh: `s-${i}`,
+        expires: cliExp,
+        accountId: sameAcct ? 'acct-a' : 'acct-b',
+      })
+      const adopted = shouldAdoptLocalCliGrant(current, candidate, { forceOnAuthFailure: force, now: NOW })
+      if (!sameAcct) assert.equal(adopted, false)
+      if (cliExp > 0 && storedExp > cliExp) assert.equal(adopted, false)
+      if (!force && (cliExp === 0 || cliExp <= storedExp)) assert.equal(adopted, false)
+      if (sameAcct && cliExp > 0 && cliExp > storedExp) assert.equal(adopted, true)
+      if (force && cliExp === 0 && storedExp > NOW) assert.equal(adopted, false)
+    }
+  })
 })
