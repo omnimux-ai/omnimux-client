@@ -6,11 +6,16 @@ export const PARAMETER_NAME_MAP = Object.freeze({
   aspect_ratio: 'aspectRatio',
   generate_audio: 'sound',
   output_format: 'outputFormat',
+  resolution_limit: 'resolutionLimit',
+  bitrate_level: 'bitrateLevel',
+  enhance_style: 'enhanceStyle',
 })
 
-/** Default numeric enum/range parameters to their positive minimum when undeclared (never guess seed). */
+const NO_SYNTHETIC_MIN_DEFAULT_PARAMS = new Set(['seed', 'resolutionLimit', 'fps', 'bitrate'])
+
+/** Default numeric enum/range parameters to their positive minimum when undeclared (never guess seed/upscale bounds). */
 function numericMinDefault(name, values) {
-  if (name === 'seed') return undefined
+  if (NO_SYNTHETIC_MIN_DEFAULT_PARAMS.has(name)) return undefined
   const nums = values.filter((value) => typeof value === 'number' && Number.isFinite(value))
   if (nums.length === 0) return undefined
   const positives = nums.filter((value) => value > 0)
@@ -74,7 +79,7 @@ function toLocalParameter(parameter, effective = false) {
     definition.options = normalizedValues.map((value) => ({ value, label: formatOptionLabel(name, value) }))
     if (parameter.default !== undefined) definition.defaultValue = normalizeEnumValue(parameter.default)
     else if (normalizedValues.length === 1) definition.defaultValue = normalizedValues[0]
-    else if (name !== 'seed' && normalizedValues.every((value) => typeof value === 'number' && Number.isFinite(value))) {
+    else if (!NO_SYNTHETIC_MIN_DEFAULT_PARAMS.has(name) && normalizedValues.every((value) => typeof value === 'number' && Number.isFinite(value))) {
       const minDefault = numericMinDefault(name, normalizedValues)
       if (minDefault !== undefined) definition.defaultValue = minDefault
     }
@@ -93,13 +98,13 @@ function toLocalParameter(parameter, effective = false) {
     if (effective && Array.isArray(parameter.enum) && parameter.enum.length > 0) {
       definition.options = parameter.enum.map((value) => ({ value, label: formatOptionLabel(name, value) }))
       if (parameter.enum.length === 1) definition.defaultValue = parameter.enum[0]
-      else if (name !== 'seed') {
+      else if (!NO_SYNTHETIC_MIN_DEFAULT_PARAMS.has(name)) {
         const minDefault = numericMinDefault(name, parameter.enum)
         if (minDefault !== undefined) definition.defaultValue = minDefault
       }
     } else if (Object.keys(range).length > 0) {
       definition.range = range
-      if (name !== 'seed' && typeof range.min === 'number' && Number.isFinite(range.min)) {
+      if (!NO_SYNTHETIC_MIN_DEFAULT_PARAMS.has(name) && typeof range.min === 'number' && Number.isFinite(range.min)) {
         definition.defaultValue = range.min
       }
     }
@@ -231,7 +236,8 @@ export function modelParameterSchema(operations, contract) {
     for (const [name, definition] of Object.entries(definitions)) {
       if (schema[name] !== undefined) continue
       if (name === 'aspectRatio' || name === 'resolution' || name === 'quality' || name === 'outputFormat'
-        || name === 'size' || name === 'version' || name === 'complexity' || name === 'background') {
+        || name === 'size' || name === 'version' || name === 'complexity' || name === 'background'
+        || name === 'bitrateLevel' || name === 'scene' || name === 'enhanceStyle') {
         const options = schemaOptions(definition)
         if (options.length === 0) continue
         schema[name] = {
@@ -258,8 +264,8 @@ export function modelParameterSchema(operations, contract) {
         }
       } else if (name === 'sound') {
         schema.sound = { supported: true, defaultValue: definition.defaultValue === true }
-      } else if (name === 'seed') {
-        schema.seed = { type: 'integer', ...(definition.range ? { range: definition.range } : {}) }
+      } else if (name === 'seed' || name === 'resolutionLimit' || name === 'fps' || name === 'bitrate') {
+        schema[name] = { type: definition.type, ...(definition.range ? { range: definition.range } : {}) }
       }
     }
   }

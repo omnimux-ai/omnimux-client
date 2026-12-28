@@ -220,7 +220,7 @@ export function normalizeLogicalRequest(request = {}) {
     )
   }
 
-  const video = str(raw.video)
+  const video = str(raw.video || raw.video_url)
   if (video) {
     push(
       assetFromRow(
@@ -252,6 +252,12 @@ export function normalizeLogicalRequest(request = {}) {
     aspectRatio: ['aspectRatio', 'aspect_ratio', 'ratio'],
     size: ['size'],
     resolution: ['resolution'],
+    resolutionLimit: ['resolutionLimit', 'resolution_limit'],
+    fps: ['fps'],
+    bitrateLevel: ['bitrateLevel', 'bitrate_level'],
+    bitrate: ['bitrate'],
+    scene: ['scene'],
+    enhanceStyle: ['enhanceStyle', 'enhance_style'],
     quality: ['quality'],
     version: ['version'],
     complexity: ['complexity'],

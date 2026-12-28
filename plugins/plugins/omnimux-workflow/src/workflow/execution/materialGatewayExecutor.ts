@@ -367,6 +367,12 @@ export function createMaterialGatewayExecutor(opts: {
         operation: upstream.operationId,
         model: upstream.modelId,
         resolution: readString(params, 'resolution'),
+        resolutionLimit: readNumber(params, 'resolutionLimit'),
+        fps: readNumber(params, 'fps'),
+        bitrateLevel: readString(params, 'bitrateLevel'),
+        bitrate: readNumber(params, 'bitrate'),
+        scene: readString(params, 'scene'),
+        enhanceStyle: readString(params, 'enhanceStyle'),
         quality: readString(params, 'quality'),
         n: readNumber(params, 'n'),
         aspectRatio: readString(params, 'aspectRatio'),
@@ -395,7 +401,8 @@ export function createMaterialGatewayExecutor(opts: {
       };
       if (upstream.variant) {
         for (const key of [
-          'duration', 'resolution', 'quality', 'n', 'aspectRatio', 'voice', 'style', 'instrumental',
+          'duration', 'resolution', 'resolutionLimit', 'fps', 'bitrateLevel', 'bitrate', 'scene', 'enhanceStyle',
+          'quality', 'n', 'aspectRatio', 'voice', 'style', 'instrumental',
           'speed', 'sound', 'seed', 'watermark', 'outputFormat', 'referenceTaskType', 'generationType',
           'returnLastFrame', 'webSearch', 'nsfwCheck',
         ] as const) {
@@ -404,6 +411,21 @@ export function createMaterialGatewayExecutor(opts: {
         const urlInputs = effectiveVideoAssetFields(upstream.variant);
         for (const key of ['fileUrl', 'linkUrl'] as const) {
           if (!urlInputs.includes(key)) delete request[key];
+        }
+      }
+      if (upstream.operationId === 'image_upscale' || upstream.operationId === 'video_upscale') {
+        const opDef = upstream.variant ?? (Array.isArray(modelDef?.operations)
+          ? (modelDef.operations as Array<{ id?: string; parameters?: Record<string, unknown> }>).find((op) => op?.id === upstream.operationId)
+          : undefined);
+        const declaredOpParams = opDef?.parameters ?? {};
+        if (upstream.operationId === 'image_upscale') {
+          if (!Object.hasOwn(declaredOpParams, 'aspectRatio')) delete request.aspectRatio;
+          if (!Object.hasOwn(declaredOpParams, 'quality')) delete request.quality;
+          if (!Object.hasOwn(declaredOpParams, 'prompt')) request.prompt = '';
+        } else {
+          if (!Object.hasOwn(declaredOpParams, 'duration')) delete request.duration;
+          if (!Object.hasOwn(declaredOpParams, 'aspectRatio')) delete request.aspectRatio;
+          if (!Object.hasOwn(declaredOpParams, 'prompt')) request.prompt = '';
         }
       }
       // Synchronous speech preserves reference audio when supplied (reference audio clone mode).

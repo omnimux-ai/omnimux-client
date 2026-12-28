@@ -403,6 +403,18 @@ export function resolveEffectiveVideoParams(
   };
 
   if (resolution !== undefined) result.resolution = resolution;
+  if (typeof normalizedParams.resolutionLimit === 'number') result.resolutionLimit = normalizedParams.resolutionLimit;
+  if (typeof normalizedParams.fps === 'number') result.fps = normalizedParams.fps;
+  if (typeof normalizedParams.bitrateLevel === 'string' && normalizedParams.bitrateLevel.trim()) {
+    result.bitrateLevel = normalizedParams.bitrateLevel;
+  }
+  if (typeof normalizedParams.bitrate === 'number') result.bitrate = normalizedParams.bitrate;
+  if (typeof normalizedParams.scene === 'string' && normalizedParams.scene.trim()) {
+    result.scene = normalizedParams.scene;
+  }
+  if (typeof normalizedParams.enhanceStyle === 'string' && normalizedParams.enhanceStyle.trim()) {
+    result.enhanceStyle = normalizedParams.enhanceStyle;
+  }
   if (typeof normalizedParams.seed === 'number') result.seed = normalizedParams.seed;
   for (const [field] of BOOLEAN_FIELDS) {
     if (field === 'sound') continue;
@@ -564,7 +576,8 @@ export function validateVideoParamsForUi(input: {
     operation: params.operation,
   };
   for (const field of [
-    'aspectRatio', 'resolution', 'duration', 'sound', 'seed', 'watermark',
+    'aspectRatio', 'resolution', 'resolutionLimit', 'fps', 'bitrateLevel', 'bitrate',
+    'scene', 'enhanceStyle', 'duration', 'sound', 'seed', 'watermark',
     'outputFormat', 'referenceTaskType', 'generationType', 'returnLastFrame',
     'webSearch', 'nsfwCheck', 'fileUrl', 'linkUrl', 'firstFrameUrl', 'lastFrameUrl',
   ] as const) {

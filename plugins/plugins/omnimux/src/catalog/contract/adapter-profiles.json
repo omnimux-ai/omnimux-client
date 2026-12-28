@@ -16,21 +16,27 @@
       "id": "imageGenerate",
       "seam": "imageGenerate",
       "status": "live",
-      "operations": ["text_to_image", "image_to_image", "multi_reference", "inpaint_outpaint"],
+      "operations": ["text_to_image", "image_to_image", "multi_reference", "inpaint_outpaint", "image_upscale"],
       "outputTypes": ["image"],
       "logicalFields": ["prompt", "image", "images", "references", "duration", "aspectRatio", "resolution", "size", "quality", "n", "watermark", "version", "complexity", "background", "outputFormat", "seed"],
-      "vendorFields": ["prompt", "image", "images", "image_urls", "references", "duration", "metadata", "size", "aspect_ratio", "resolution", "quality", "n", "watermark", "version", "complexity", "background", "output_format", "seed"],
+      "vendorFields": ["operation", "prompt", "image", "images", "image_urls", "references", "duration", "metadata", "size", "aspect_ratio", "resolution", "quality", "n", "watermark", "version", "complexity", "background", "output_format", "seed"],
       "unknownFieldPolicy": "reject",
+      "operationVendorShapes": {
+        "image_upscale": {
+          "allow": ["operation", "image", "images", "image_urls", "resolution", "output_format"],
+          "require": ["operation"]
+        }
+      },
       "notes": "图生成"
     },
     {
       "id": "videoGenerate",
       "seam": "videoGenerate",
       "status": "live",
-      "operations": ["text_to_video", "first_frame", "first_last_frame", "end_frame", "video_multi_ref", "video_edit", "video_extend", "document_to_video", "webpage_to_video", "digital_human"],
+      "operations": ["text_to_video", "first_frame", "first_last_frame", "end_frame", "video_multi_ref", "video_edit", "video_extend", "document_to_video", "webpage_to_video", "digital_human", "video_upscale"],
       "outputTypes": ["video"],
-      "logicalFields": ["prompt", "references", "duration", "aspectRatio", "resolution", "sound", "seed", "watermark", "outputFormat", "referenceTaskType", "generationType", "returnLastFrame", "webSearch", "nsfwCheck", "fileUrl", "linkUrl"],
-      "vendorFields": ["operation", "prompt", "image_with_roles", "image_urls", "video_urls", "audio_urls", "file_url", "link_url", "duration", "size", "aspect_ratio", "resolution", "generate_audio", "audio", "seed", "watermark", "output_format", "omni_reference_task_type", "generation_type", "return_last_frame", "tools", "nsfw_check", "metadata"],
+      "logicalFields": ["prompt", "references", "duration", "aspectRatio", "resolution", "resolutionLimit", "fps", "bitrateLevel", "bitrate", "scene", "enhanceStyle", "sound", "seed", "watermark", "outputFormat", "referenceTaskType", "generationType", "returnLastFrame", "webSearch", "nsfwCheck", "fileUrl", "linkUrl"],
+      "vendorFields": ["operation", "prompt", "image_with_roles", "image_urls", "video_url", "video_urls", "audio_urls", "file_url", "link_url", "duration", "size", "aspect_ratio", "resolution", "resolution_limit", "fps", "bitrate_level", "bitrate", "scene", "enhance_style", "generate_audio", "audio", "seed", "watermark", "output_format", "omni_reference_task_type", "generation_type", "return_last_frame", "tools", "nsfw_check", "metadata"],
       "forbiddenVendorFields": ["images", "references", "audioTrack", "speech", "voice", "style", "image", "image_tail", "reference_images"],
       "unknownFieldPolicy": "reject",
       "operationVendorShapes": {
@@ -71,6 +77,10 @@
         "digital_human": {
           "allow": ["operation", "audio_urls", "metadata", "duration", "size", "aspect_ratio", "resolution", "generate_audio", "audio", "seed", "watermark", "output_format", "tools", "nsfw_check"],
           "require": ["audio_urls"]
+        },
+        "video_upscale": {
+          "allow": ["video_url", "resolution", "resolution_limit", "fps", "bitrate_level", "bitrate", "scene", "enhance_style"],
+          "require": ["video_url"]
         }
       },
       "notes": "视频协议文档字段；帧输入使用 image_with_roles，参考输入按 image/video/audio_urls 分组；文档与网页互斥。digital_human 仅供 minimax-h3-video 托管异步任务泳道：素材槽统一经 metadata 透传，顶层 audio_urls 仅满足 require（网关 RESERVED）。"

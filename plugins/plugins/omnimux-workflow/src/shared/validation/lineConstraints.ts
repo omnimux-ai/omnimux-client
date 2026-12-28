@@ -142,6 +142,12 @@ const REQUIRED_PARAM_LABELS: Readonly<Record<string, string>> = {
   duration: '时长',
   aspectRatio: '比例',
   resolution: '清晰度',
+  resolutionLimit: '短边分辨率限制',
+  fps: '输出帧率',
+  bitrateLevel: '码率档位',
+  bitrate: '目标码率',
+  scene: '场景预设',
+  enhanceStyle: '增强风格',
   sound: '声音',
   seed: '随机种子',
   watermark: '水印',
@@ -160,14 +166,16 @@ export function formatRequiredParameterLabel(field: string): string {
   return REQUIRED_PARAM_LABELS[field] ?? field;
 }
 
-/** Resolve declared default, sole option, or positive minimum numeric default (never guessing seed or string enums). */
+const NO_SYNTHETIC_MIN_DEFAULT_PARAMS = new Set(['seed', 'resolutionLimit', 'fps', 'bitrate']);
+
+/** Resolve declared default, sole option, or positive minimum numeric default (never guessing seed/upscale bounds). */
 export function resolveEffectiveParameterDefault(key: string, definition: AnyRecord | null | undefined): unknown {
   if (!definition || definition.supported === false) return undefined;
   if (hasValue(definition.defaultValue)) return definition.defaultValue;
   const options = Array.isArray(definition.options) ? definition.options : [];
   const range = asRecord(definition.range);
   if (options.length === 1 && !range) return valueOf(options[0]);
-  if (key !== 'seed') {
+  if (!NO_SYNTHETIC_MIN_DEFAULT_PARAMS.has(key)) {
     if (range && typeof range.min === 'number' && Number.isFinite(range.min)) return range.min;
     if (options.length > 0) {
       const values = options.map(valueOf);

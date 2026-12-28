@@ -682,7 +682,10 @@ export async function hostLocalAssetsIfNeeded(payload, options) {
     cloned.image_urls = await Promise.all(cloned.image_urls.map(hostOne))
   }
 
-  // 2. video_urls: string[]
+  // 2. video_url (singular, e.g. video_upscale) and video_urls: string[]
+  if (typeof cloned.video_url === 'string' && isLocalMediaSource(cloned.video_url)) {
+    cloned.video_url = await hostOne(cloned.video_url)
+  }
   if (Array.isArray(cloned.video_urls)) {
     cloned.video_urls = await Promise.all(cloned.video_urls.map(hostOne))
   }

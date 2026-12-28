@@ -1,5 +1,7 @@
 export type VideoParamWriteKey =
-  | 'operation' | 'aspectRatio' | 'resolution' | 'duration' | 'sound'
+  | 'operation' | 'aspectRatio' | 'resolution' | 'resolutionLimit' | 'fps'
+  | 'bitrateLevel' | 'bitrate' | 'scene' | 'enhanceStyle'
+  | 'duration' | 'sound'
   | 'seed' | 'watermark' | 'outputFormat' | 'referenceTaskType' | 'generationType'
   | 'returnLastFrame' | 'webSearch' | 'nsfwCheck' | 'fileUrl' | 'linkUrl';
 export type ParamLayer = 'trigger' | 'popover' | 'advanced' | 'hidden';
@@ -16,11 +18,24 @@ export const DEFAULT_PARAM_CONTROL_POLICY: ParamControlPolicy = Object.freeze({
   trigger: Object.freeze(['operation', 'aspectRatio', 'resolution', 'duration']),
   popover: Object.freeze(['operation', 'aspectRatio', 'resolution', 'duration', 'sound']),
   advanced: Object.freeze(['seed', 'watermark', 'outputFormat', 'referenceTaskType', 'generationType',
-    'returnLastFrame', 'webSearch', 'nsfwCheck', 'fileUrl', 'linkUrl']),
+    'returnLastFrame', 'webSearch', 'nsfwCheck', 'fileUrl', 'linkUrl',
+    'resolutionLimit', 'fps', 'bitrateLevel', 'bitrate', 'scene', 'enhanceStyle']),
   hidden: Object.freeze(['generationMode']),
   writeAllowlist: Object.freeze<VideoParamWriteKey[]>(['operation', 'aspectRatio', 'resolution', 'duration', 'sound',
     'seed', 'watermark', 'outputFormat', 'referenceTaskType', 'generationType',
-    'returnLastFrame', 'webSearch', 'nsfwCheck', 'fileUrl', 'linkUrl']),
+    'returnLastFrame', 'webSearch', 'nsfwCheck', 'fileUrl', 'linkUrl',
+    'resolutionLimit', 'fps', 'bitrateLevel', 'bitrate', 'scene', 'enhanceStyle']),
+});
+
+export const VIDEO_UPSCALE_PARAM_CONTROL_POLICY: ParamControlPolicy = Object.freeze({
+  trigger: Object.freeze(['operation', 'resolution']),
+  popover: Object.freeze(['operation', 'resolution', 'enhanceStyle', 'scene', 'bitrateLevel']),
+  advanced: Object.freeze(['resolutionLimit', 'fps', 'bitrate']),
+  hidden: Object.freeze(['generationMode']),
+  writeAllowlist: Object.freeze<VideoParamWriteKey[]>([
+    'operation', 'resolution', 'enhanceStyle', 'scene', 'bitrateLevel',
+    'resolutionLimit', 'fps', 'bitrate',
+  ]),
 });
 
 /** Open operation ids, not a second model allowlist. */

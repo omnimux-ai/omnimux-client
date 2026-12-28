@@ -74,6 +74,7 @@ export async function prepareReferencePayload(payload, options) {
   }
   const result = Object.assign({}, payload)
   for (const key of ['image', 'image_tail', 'file_url']) if (typeof result[key] === 'string') result[key] = await prepare(result[key], key === 'file_url' ? undefined : 'image')
+  if (typeof result.video_url === 'string') result.video_url = await prepare(result.video_url, 'video')
   for (const key of ['images', 'image_urls', 'video_urls', 'audio_urls']) {
     if (!Array.isArray(result[key])) continue
     const values = []

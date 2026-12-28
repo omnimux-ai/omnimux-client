@@ -33,12 +33,14 @@ export function ImageParamPopover({
   const ratioOptions = schema.aspectRatio?.options ?? [];
   const resolutionOptions = schema.resolution?.options ?? [];
   const qualityOptions = schema.quality?.options ?? [];
+  const outputFormatOptions = schema.outputFormat?.options ?? [];
   const mappedQualityOptions = qualityOptions.map((opt) => ({
     value: opt.value,
     label: formatImageQualityLabel(opt.value, opt.label, 'popover'),
   }));
   const useResolutionTiles = shouldUseQualityChoiceTile(resolutionOptions);
   const useQualityTiles = shouldUseQualityChoiceTile(mappedQualityOptions);
+  const useOutputFormatTiles = shouldUseQualityChoiceTile(outputFormatOptions);
 
   const writeParam = (key: string, value: unknown): void => {
     assertImageParamWriteKey(key);
@@ -101,6 +103,27 @@ export function ImageParamPopover({
                 value={params.quality}
                 onChange={(v) => writeParam('quality', v)}
                 ariaLabel="质量"
+              />
+            )}
+          </section>
+        ) : null}
+
+        {outputFormatOptions.length > 0 ? (
+          <section className="wf-cfg-popover__section" data-testid="wf-image-output-format-section">
+            <h4 className="wf-cfg-popover__section-title">输出格式</h4>
+            {useOutputFormatTiles ? (
+              <CfgChoiceTile
+                options={outputFormatOptions.map((opt) => ({ value: opt.value, label: opt.label.toUpperCase() }))}
+                value={params.outputFormat}
+                onChange={(v) => writeParam('outputFormat', v)}
+                ariaLabel="输出格式"
+              />
+            ) : (
+              <CfgSegment
+                options={outputFormatOptions.map((opt) => ({ value: opt.value, label: opt.label.toUpperCase() }))}
+                value={params.outputFormat}
+                onChange={(v) => writeParam('outputFormat', v)}
+                ariaLabel="输出格式"
               />
             )}
           </section>

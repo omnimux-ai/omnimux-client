@@ -44,6 +44,12 @@ export interface VideoNodeParams {
   operation?: string;
   aspectRatio?: string;
   resolution?: string;
+  resolutionLimit?: number;
+  fps?: number;
+  bitrateLevel?: string;
+  bitrate?: number;
+  scene?: string;
+  enhanceStyle?: string;
   duration?: number | string;
   sound?: boolean;
   seed?: number;
@@ -84,6 +90,12 @@ export interface EffectiveVideoParams {
   blocked: Array<{ field: string; message: string; required: boolean }>;
   aspectRatio: string;
   resolution?: string;
+  resolutionLimit?: number;
+  fps?: number;
+  bitrateLevel?: string;
+  bitrate?: number;
+  scene?: string;
+  enhanceStyle?: string;
   duration: number | string;
   sound: boolean;
   hasSoundSupport: boolean;
@@ -139,6 +151,12 @@ export type VideoParamWriteKey =
   | 'operation'
   | 'aspectRatio'
   | 'resolution'
+  | 'resolutionLimit'
+  | 'fps'
+  | 'bitrateLevel'
+  | 'bitrate'
+  | 'scene'
+  | 'enhanceStyle'
   | 'duration'
   | 'sound'
   | 'seed'
@@ -155,7 +173,8 @@ export type VideoParamWriteKey =
 /** 运行期断言：禁止 generationMode 与未知 key 进入写入路径。 */
 export function assertVideoParamWriteKey(key: string): asserts key is VideoParamWriteKey {
   const allowed: readonly string[] = [
-    'operation', 'aspectRatio', 'resolution', 'duration', 'sound',
+    'operation', 'aspectRatio', 'resolution', 'resolutionLimit', 'fps',
+    'bitrateLevel', 'bitrate', 'scene', 'enhanceStyle', 'duration', 'sound',
     'seed', 'watermark', 'outputFormat', 'referenceTaskType', 'generationType',
     'returnLastFrame', 'webSearch', 'nsfwCheck', 'fileUrl', 'linkUrl',
   ];
