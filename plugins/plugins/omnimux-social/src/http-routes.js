@@ -732,7 +732,7 @@ export function createHttpHandler(dispatcher, logger) {
           )
         }
       }
-      const pubActionMatch = /^\/publish\/records\/([^/]+)\/(preflight|inject|confirm|publish-now|retry|cancel|resolve-uncertain|open-manager)$/.exec(pathname)
+      const pubActionMatch = /^\/publish\/records\/([^/]+)\/(preflight|inject|confirm|publish-now|reschedule|retry|cancel|resolve-uncertain|open-manager)$/.exec(pathname)
       if (method === 'POST' && pubActionMatch) {
         const recordId = decodeURIComponent(pubActionMatch[1])
         const op = pubActionMatch[2]
@@ -741,6 +741,7 @@ export function createHttpHandler(dispatcher, logger) {
           inject: 'inject',
           confirm: 'confirm_publish',
           'publish-now': 'publish_now',
+          reschedule: 'reschedule',
           retry: 'retry_task',
           cancel: 'cancel_task',
           'resolve-uncertain': 'resolve_uncertain',

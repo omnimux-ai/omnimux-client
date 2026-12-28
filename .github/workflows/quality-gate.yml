@@ -3,7 +3,7 @@ name: Quality Gate & Auto QA
 on:
   pull_request:
     branches: [main, 'release/v*']
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened]
   # 不再监听 push main：Merge Queue 合入的正是 merge_group 已校验的同一棵树，
   # 重跑只会抢 runner、被后续合并 cancel（Issue #3845）。
   merge_group:
@@ -20,9 +20,40 @@ defaults:
     working-directory: plugins
 
 jobs:
+  plan:
+    name: Plan Quality Gate coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run_script_regressions: ${{ steps.plan.outputs.run_script_regressions }}
+      shards: ${{ steps.plan.outputs.shards }}
+      has_shards: ${{ steps.plan.outputs.has_shards }}
+    steps:
+      - name: Checkout repository
+        timeout-minutes: 3
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        timeout-minutes: 3
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.3
+
+      - name: Compute affected shards and regressions
+        id: plan
+        env:
+          QA_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/main' }}
+          QA_HEAD: ${{ github.sha }}
+        run: node scripts/quality-gate-plan.mjs
+
   gates:
     name: Static gates & regression
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       QA_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/main' }}
       QA_HEAD: ${{ github.sha }}
@@ -32,7 +63,8 @@ jobs:
       issues: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        timeout-minutes: 5
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
 
@@ -71,9 +103,11 @@ jobs:
       # （packages/dsh-ui-kit），且与锁文件漂移；prepare 脚本产物均已入库，
       # --ignore-scripts 安全且避开 prepare=build 全量重编。
       - name: Install workspace dependencies
+        timeout-minutes: 5
         run: corepack pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Build all plugin bundles
+        timeout-minutes: 5
         run: node scripts/build-all.mjs
 
       - name: Run syntax & contract gates
@@ -86,6 +120,7 @@ jobs:
           node --check scripts/pipeline-state.mjs
           node --check scripts/ci-verdict.mjs
           node --check scripts/impact-matrix.mjs
+          node --check scripts/quality-gate-plan.mjs
           node --check scripts/authorization.mjs
           node --check scripts/qa-label.mjs
           node --check scripts/check-tracked-artifacts.mjs
@@ -257,6 +292,7 @@ jobs:
           node --test ../app/scripts/verify-desktop-acceptance.test.mjs
           node --test ../scripts/prepush-check.test.mjs
           node --test scripts/pr-wait.test.mjs
+          node --test scripts/quality-gate-plan.test.mjs
           node --test scripts/video-param-normalization.test.mjs
           node --test scripts/windows-build-portability.test.mjs
           node --test scripts/input-capability.test.mjs
@@ -299,8 +335,8 @@ jobs:
           node --test scripts/release-smoke.test.mjs
           node scripts/release-smoke.mjs --all
 
-      # [client-port] Omitted: "Agent tool context budget ratchet" targets a legacy package
-      # not present in this repository.
+      - name: Agent tool context budget ratchet
+        run: node scripts/test-agent-tools.mjs --budget
 
       # verify-plugin-load 在真实 Cordis 内加载每个插件（声明的 inject 由兄弟桩纤维提供），
       # 替代原静态 verify-dsh-contracts。插件单测见 plugin-tests 矩阵。
@@ -337,22 +373,28 @@ jobs:
   # 并行拆分重型脚本/sync/worktree 回归（Issue #1172），压低 gates 临界路径耗时。
   script-regressions:
     name: Script & sync regressions
+    needs: [plan]
+    if: ${{ github.event_name == 'merge_group' || needs.plan.outputs.run_script_regressions == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        timeout-minutes: 5
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
 
       - name: Setup pnpm
+        timeout-minutes: 3
         uses: pnpm/action-setup@v4
         with:
           version: 11.7.0
           run_install: false
 
       - name: Setup Node.js
+        timeout-minutes: 3
         uses: actions/setup-node@v4
         with:
           node-version: 24.22.3
@@ -360,14 +402,17 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Setup Python for isolated pnpm helper
+        timeout-minutes: 3
         uses: actions/setup-python@v5
         with:
           python-version: '3.14'
 
       - name: Install workspace dependencies
+        timeout-minutes: 5
         run: corepack pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Build all plugin bundles
+        timeout-minutes: 5
         run: node scripts/build-all.mjs
 
       - name: Test isolated pnpm unit suite
@@ -423,26 +468,32 @@ jobs:
   # run-workspace-tests.test.mjs 断言矩阵与分片表一致、分片不重不漏。
   plugin-tests:
     name: Plugin tests (${{ matrix.shard }})
+    needs: [plan]
+    if: ${{ github.event_name == 'merge_group' || needs.plan.outputs.has_shards == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        shard: [hub, workflow, market-inspiration, rest]
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        timeout-minutes: 5
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Setup pnpm
+        timeout-minutes: 3
         uses: pnpm/action-setup@v4
         with:
           version: 11.7.0
           run_install: false
 
       - name: Setup Node.js
+        timeout-minutes: 3
         uses: actions/setup-node@v4
         with:
           node-version: 24.22.3
@@ -450,14 +501,17 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Setup Python
+        timeout-minutes: 3
         uses: actions/setup-python@v5
         with:
           python-version: '3.14'
 
       - name: Install workspace dependencies
+        timeout-minutes: 5
         run: corepack pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Build all plugin bundles
+        timeout-minutes: 5
         run: node scripts/build-all.mjs
 
       # 同 QA job：build-all 只跑 build-client，director.js 需显式构建，
@@ -508,19 +562,23 @@ jobs:
     name: Full-repo secret & extension outbound scan
     if: ${{ github.event_name == 'merge_group' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        timeout-minutes: 5
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Setup pnpm
+        timeout-minutes: 3
         uses: pnpm/action-setup@v4
         with:
           version: 11.7.0
           run_install: false
 
       - name: Setup Node.js
+        timeout-minutes: 3
         uses: actions/setup-node@v4
         with:
           node-version: 24.22.3
@@ -528,6 +586,7 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Install workspace dependencies
+        timeout-minutes: 5
         run: corepack pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Full-repo secret & extension outbound scan
@@ -541,6 +600,7 @@ jobs:
   leak-gate:
     name: Leak gate (gitleaks + denylist)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: .
@@ -554,7 +614,8 @@ jobs:
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        timeout-minutes: 5
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
 
@@ -567,10 +628,11 @@ jobs:
           echo "range ${BASE_SHA}..${HEAD_SHA}: $(git rev-list --count "${BASE_SHA}..${HEAD_SHA}") commit(s)"
 
       - name: Install gitleaks (pinned, sha256-verified)
+        timeout-minutes: 3
         run: |
           set -euo pipefail
           f="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$f"
+          curl -fsSL --retry 3 --max-time 60 -o "$RUNNER_TEMP/$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$f"
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" version
@@ -633,9 +695,10 @@ jobs:
 
   static-and-tests:
     name: Static L0 QA & Tests
-    needs: [gates, script-regressions, plugin-tests, full-scan, leak-gate]
+    needs: [plan, gates, script-regressions, plugin-tests, full-scan, leak-gate]
     if: ${{ always() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       QA_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/main' }}
     permissions:
@@ -644,18 +707,24 @@ jobs:
       issues: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        timeout-minutes: 5
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
+        timeout-minutes: 3
         uses: actions/setup-node@v4
         with:
           node-version: 24.22.3
 
-      # full-scan 只在 merge_group 运行，其余事件为 skipped；其他 job 必须 success。
+      # full-scan 只在 merge_group 运行，其余事件为 skipped；
+      # script-regressions 与 plugin-tests 仅在非 merge_group 且 plan 明确判定无需执行时允许 skipped。
       - name: Require upstream jobs
         env:
+          PLAN: ${{ needs.plan.result }}
+          RUN_SCRIPT_REGRESSIONS: ${{ needs.plan.outputs.run_script_regressions }}
+          HAS_SHARDS: ${{ needs.plan.outputs.has_shards }}
           GATES: ${{ needs.gates.result }}
           SCRIPT_REGRESSIONS: ${{ needs.script-regressions.result }}
           PLUGIN_TESTS: ${{ needs.plugin-tests.result }}
@@ -663,11 +732,12 @@ jobs:
           LEAK_GATE: ${{ needs.leak-gate.result }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          echo "gates=$GATES script-regressions=$SCRIPT_REGRESSIONS plugin-tests=$PLUGIN_TESTS full-scan=$FULL_SCAN leak-gate=$LEAK_GATE event=$EVENT_NAME"
+          echo "plan=$PLAN run_script_regressions=$RUN_SCRIPT_REGRESSIONS has_shards=$HAS_SHARDS gates=$GATES script-regressions=$SCRIPT_REGRESSIONS plugin-tests=$PLUGIN_TESTS full-scan=$FULL_SCAN leak-gate=$LEAK_GATE event=$EVENT_NAME"
+          test "$PLAN" = success
           test "$GATES" = success
-          test "$SCRIPT_REGRESSIONS" = success
-          test "$PLUGIN_TESTS" = success
           test "$LEAK_GATE" = success
+          test "$SCRIPT_REGRESSIONS" = success || { test "$EVENT_NAME" != merge_group && test "$RUN_SCRIPT_REGRESSIONS" = false && test "$SCRIPT_REGRESSIONS" = skipped; }
+          test "$PLUGIN_TESTS" = success || { test "$EVENT_NAME" != merge_group && test "$HAS_SHARDS" = false && test "$PLUGIN_TESTS" = skipped; }
           test "$FULL_SCAN" = success || { test "$EVENT_NAME" != merge_group && test "$FULL_SCAN" = skipped; }
 
       # 缺失报告时 ci-verdict 读不到输入即判失败，不会放行。

@@ -193,6 +193,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     ])
     assert.deepEqual(alphaToolPrefixes, [
       'omnimux_analytics_',
+      'analytics_',
     ])
   })
 
@@ -243,6 +244,10 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
       cpSync(join(sourceDir, 'src/client'), join(targetDir, 'src/client'), { recursive: true })
       if (existsSync(join(sourceDir, 'src/shared'))) {
         cpSync(join(sourceDir, 'src/shared'), join(targetDir, 'src/shared'), { recursive: true })
+      }
+      if (existsSync(join(sourceDir, 'src/engine/proxy-parser.js'))) {
+        mkdirSync(join(targetDir, 'src/engine'), { recursive: true })
+        copyFileSync(join(sourceDir, 'src/engine/proxy-parser.js'), join(targetDir, 'src/engine/proxy-parser.js'))
       }
       if (existsSync(join(sourceDir, 'locale'))) {
         cpSync(join(sourceDir, 'locale'), join(targetDir, 'locale'), { recursive: true })

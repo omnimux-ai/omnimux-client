@@ -32,6 +32,8 @@ const MAX_MANUAL_RETRIES = 5
 export function AutoOpsTab({
   accounts = [],
   devices = [],
+  profiles = [],
+  riskOverview = null,
   progressTasks = [],
   onOpenDeviceScreen,
   onOpenAccounts,
@@ -190,8 +192,12 @@ export function AutoOpsTab({
   const accountMap = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts])
   const deviceMap = useMemo(() => new Map(devices.map((d) => [d.id, d])), [devices])
 
+  const warmupJobs = Array.isArray(riskOverview?.warmupJobs) ? riskOverview.warmupJobs : []
+  const browserFarms = Array.isArray(riskOverview?.farms) ? riskOverview.farms : []
+
   const subTabItems = [
     { id: 'scripts', label: t('autoSubTabScripts') },
+    { id: 'browser_warmup', label: t('autoSubBrowserWarmup'), badge: (warmupJobs.filter((j) => !j.finished && !j.stopped).length + browserFarms.filter((f) => !f.paused && f.status !== 'paused' && f.status !== 'completed' && f.done !== true).length) || undefined },
     { id: 'plans', label: t('autoSubTabPlans'), badge: plans.filter((p) => p.status === 'enabled').length || undefined },
     { id: 'runs', label: t('autoSubTabRuns') },
   ]
@@ -315,6 +321,105 @@ export function AutoOpsTab({
               </span>
             </div>
           </aside>
+        </div>
+      )}
+
+      {subTab === 'browser_warmup' && (
+        <div className="omnimux-social-card omnimux-social-card-compact" data-auto-browser-warmup="true">
+          <div className="omnimux-social-card-head">
+            <h2 className="omnimux-social-card-title">{t('riskWarmupCardTitle')}</h2>
+            <span className="omnimux-social-muted-tag omnimux-social-table-num">
+              {t('autoUnitCount').replace('{n}', String(profiles.length))}
+            </span>
+          </div>
+          {warmupJobs.length === 0 && browserFarms.length === 0 ? (
+            <EmptyState
+              title={t('riskWarmupEmpty')}
+              action={onOpenAccounts ? (
+                <Button variant="secondary" size="sm" onClick={onOpenAccounts}>
+                  {t('pubGoAccounts')}
+                </Button>
+              ) : undefined}
+              compact
+            />
+          ) : (
+            <div className="omnimux-social-item-list">
+              {warmupJobs.map((job) => {
+                const pid = job.profile_id || job.profileId || ''
+                const isFinished = Boolean(job.finished)
+                const isStopped = Boolean(job.stopped)
+                return (
+                  <div key={`warm:${pid}`} className="omnimux-social-list-row">
+                    <div className="omnimux-social-row">
+                      <strong>{job.name || pid}</strong>
+                      <Badge variant={isStopped ? 'neutral' : isFinished ? 'success' : 'info'}>
+                        {isStopped
+                          ? t('riskWarmupStoppedBadge')
+                          : isFinished
+                            ? t('riskWarmupFinishedBadge')
+                            : t('riskWarmupRunningBadge')
+                                .replace('{done}', String(job.done ?? 0))
+                                .replace('{total}', String(job.total ?? 0))}
+                      </Badge>
+                    </div>
+                    {!isFinished && !isStopped && (
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        loading={busyId === `warm_stop:${pid}`}
+                        onClick={async () => {
+                          setBusyId(`warm_stop:${pid}`)
+                          try {
+                            await api.stopWarmup({ profileId: pid })
+                            await reloadAll?.({ silent: true })
+                          } catch (err) {
+                            notify?.(err instanceof Error ? err.message : t('errorOperation'), true)
+                          } finally {
+                            setBusyId(null)
+                          }
+                        }}
+                      >
+                        {t('riskWarmupStopBtn')}
+                      </Button>
+                    )}
+                  </div>
+                )
+              })}
+              {browserFarms.map((farm) => {
+                const farmId = farm.id || ''
+                const isPaused = farm.paused === true || farm.status === 'paused'
+                const spec = farm.spec || {}
+                return (
+                  <div key={`farm:${farmId}`} className="omnimux-social-list-row">
+                    <div className="omnimux-social-row">
+                      <strong>{farm.name || spec.name || farmId}</strong>
+                      <Badge variant={isPaused ? 'neutral' : 'success'}>
+                        {isPaused ? t('riskFarmPausedBadge') : t('riskFarmActiveBadge')}
+                      </Badge>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      loading={busyId === `farm_pause:${farmId}`}
+                      onClick={async () => {
+                        setBusyId(`farm_pause:${farmId}`)
+                        try {
+                          await api.pauseFarm(farmId, !isPaused)
+                          await reloadAll?.({ silent: true })
+                        } catch (err) {
+                          notify?.(err instanceof Error ? err.message : t('errorOperation'), true)
+                        } finally {
+                          setBusyId(null)
+                        }
+                      }}
+                    >
+                      {isPaused ? t('riskFarmResumeBtn') : t('riskFarmPauseBtn')}
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
 

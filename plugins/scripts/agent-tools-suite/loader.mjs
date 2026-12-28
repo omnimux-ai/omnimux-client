@@ -160,7 +160,7 @@ export async function loadAllPluginSurfaces(rootDir = DEFAULT_PLUGINS_WORKSPACE)
   if (!existsSync(pluginsDir)) return { tools: allTools, prompts, plugins, cleanup };
 
   const pluginFolders = readdirSync(pluginsDir, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
+    .filter((d) => d.isDirectory() && !d.name.startsWith('.') && existsSync(join(pluginsDir, d.name, 'package.json')))
     .map((d) => d.name)
     .sort();
 

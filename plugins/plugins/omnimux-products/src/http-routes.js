@@ -944,7 +944,11 @@ export function createProductsDispatcher(deps) {
       if (error instanceof ProductsError || isPickerCode(error) || error instanceof LinkImportError) {
         return {
           status: STATUS_BY_CODE[error.code] ?? 400,
-          body: { error: error.code, message: error.message },
+          body: {
+            error: error.code,
+            ...(error instanceof LinkImportError && error.reason ? { reason: error.reason } : {}),
+            message: error.message,
+          },
         }
       }
       return { status: 500, body: { error: 'internal', message: messageOf(error) } }

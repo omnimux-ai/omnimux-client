@@ -139,6 +139,8 @@ describe('GateGuard logic', () => {
       omnimux_accounts_list: true,
       omnimux_publish_create: true,
       omnimux_analytics_daily_metrics: true,
+      analytics_query_metrics: true,
+      analytics_get_summary: true,
     }
     const allowedBetaTools = {
       omnimux_bot_list: true,

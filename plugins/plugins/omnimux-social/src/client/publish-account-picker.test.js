@@ -184,8 +184,12 @@ describe('Publish account selector UI, avatar capture & store persistence', () =
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
       await flushUi()
+      const composeSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabCompose))
+      assert.ok(composeSubTab)
+      await act(async () => { composeSubTab.click() })
+      await flushUi()
 
-      // Empty publish records auto-triggers right slide-over account selector drawer in document.body
+      // Entering compose with zero selected accounts opens right slide-over account selector drawer in document.body
       const drawer = document.querySelector('[data-account-drawer="true"]')
       assert.ok(drawer, 'account selector drawer must open before entering compose workspace')
       await act(async () => { drawer.querySelector('[data-drawer-platform="tiktok"]')?.click() })

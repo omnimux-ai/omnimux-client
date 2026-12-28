@@ -237,26 +237,32 @@ describe('Wave 3 UI E2E: SSE ActivityCenterPopover, polling fallback, RuntimeEnv
       assert.equal(mount.querySelector('[data-activity-task-id="pub_done"]'), null)
       assert.ok(mount.querySelector('[data-activity-task-id="pub_live"]'))
 
-      // Switch to Runtime Env tab -> change upload timeout + copy redacted diagnostics
-      const tabs = [...mount.querySelectorAll('[role="tab"]')]
-      const envTabBtn = tabs.find((btn) => btn.textContent.includes(dictZh.tabEnv))
-      await React.act(async () => { envTabBtn.click() })
-      const timeoutTrigger = mount.querySelector(`button[aria-label="${dictZh.envUploadTimeoutLabel}"]`)
+      // Open EnvSettingsDrawer -> change upload timeout + copy redacted diagnostics
+      const doc = dom.window.document
+      const envBtn = mount.querySelector('[data-open-env-settings="true"]')
+      assert.ok(envBtn)
+      await React.act(async () => { envBtn.click() })
+      const timeoutTrigger = doc.querySelector(`button[aria-label="${dictZh.envUploadTimeoutLabel}"]`)
       assert.ok(timeoutTrigger)
       await React.act(async () => { timeoutTrigger.click() })
-      const opt20m = [...mount.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.includes('20'))
+      const opt20m = [...doc.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.includes('20'))
       assert.ok(opt20m)
       await React.act(async () => { opt20m.click() })
       assert.equal(currentTimeoutSec, 1200)
 
-      await React.act(async () => { mount.querySelector('[data-runtime-copy-diag="true"]').click() })
+      await React.act(async () => { doc.querySelector('[data-runtime-copy-diag="true"]').click() })
       assert.equal(diagCalls, 1)
       assert.ok(copiedText.includes('"publishUploadTimeoutSeconds": 1200'))
       assert.equal(copiedText.includes(['', 'Users', ''].join('/')), false)
 
+      const closeDrawerBtn = doc.querySelector('[role="dialog"] button[aria-label="关闭"], [role="dialog"] button[aria-label="Close drawer"]')
+      if (closeDrawerBtn) {
+        await React.act(async () => { closeDrawerBtn.click() })
+      }
+
       // Verify outside mousedown closes popover, then reopen and verify SSE error -> polling -> SSE open transition
       await React.act(async () => {
-        dom.window.document.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }))
+        doc.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }))
       })
       assert.equal(mount.querySelector('[data-activity-popover="true"]'), null)
       await React.act(async () => { mount.querySelector('[data-activity-trigger="true"]').click() })
@@ -267,8 +273,11 @@ describe('Wave 3 UI E2E: SSE ActivityCenterPopover, polling fallback, RuntimeEnv
       assert.ok(mount.querySelector('[data-activity-transport="sse"]'))
       await React.act(async () => { mount.querySelector('[data-activity-trigger="true"]').click() })
 
-      // Switch to Risk Guard tab -> apply high_volume preset
-      const riskTabBtn = tabs.find((btn) => btn.textContent.includes(dictZh.tabRisk))
+      // Switch to 账号矩阵 -> 风控详情 -> apply high_volume preset
+      const tabs = [...mount.querySelectorAll('[role="tab"]')]
+      const accountsTabBtn = tabs.find((btn) => btn.textContent.includes(dictZh.tabAccounts))
+      await React.act(async () => { accountsTabBtn.click() })
+      const riskTabBtn = [...mount.querySelectorAll('[role="tab"]')].find((btn) => btn.textContent.includes(dictZh.accountsSubRisk))
       await React.act(async () => { riskTabBtn.click() })
       assert.ok(mount.querySelector('[data-risk-presets="true"]'))
       assert.ok(mount.querySelector('[data-risk-preset="balanced"][data-active="true"]'))

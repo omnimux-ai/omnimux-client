@@ -262,6 +262,8 @@ describe('Wave 2 UI E2E: PaginationBar, health filter, WorkCompareCard & WorkGro
 
       const pubTabBtn = tabs.find((btn) => btn.textContent.includes(dictZh.tabPublish))
       await React.act(async () => { pubTabBtn.click() })
+      const recordsSubBtn = [...mount.querySelectorAll('[role="tab"]')].find((btn) => btn.textContent.includes(dictZh.pubSubTabRecords))
+      await React.act(async () => { recordsSubBtn.click() })
       await t.waitFor(() => assert.ok(mount.querySelector('[data-pagination-scope="publish-records"]')))
       assert.equal(mount.querySelectorAll('[data-publish-record-id]').length, 20)
       await React.act(async () => { mount.querySelector('[data-pagination-scope="publish-records"] [data-page-action="next"]').click() })

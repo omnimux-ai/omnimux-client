@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { buildProductFields, parseHtmlDocument } from '../link-importer.js'
-import { importFromLink, isHttpUrl } from './api.js'
+import { importErrorKeyOf, importFromLink, isHttpUrl } from './api.js'
 import { en, zh } from './locales.js'
 import {
   bundleFormReturn,
@@ -92,19 +92,40 @@ describe('products client · link import copy', () => {
       'add.urlImport.loading': ['正在解析…', 'Parsing…'],
       'add.urlImport.invalidUrl': ['请输入合法的网页链接', 'Please enter a valid URL'],
       'add.urlImport.failed': ['解析失败，请检查链接或手动输入', 'Failed to parse link, please fill manually'],
+      'add.urlImport.failedProxy': ['代理连接失败或当前不支持非加密链接，请检查代理、改用 https 或手动输入', 'Proxy connection failed or plain HTTP is not supported. Check proxy settings, use https, or fill manually'],
+      'add.urlImport.failedBlocked': ['目标网站限制自动访问，请手动输入产品信息', 'This site blocks automated access. Please fill in the product details manually'],
+      'add.urlImport.failedTimeout': ['读取页面超时，请检查网络或代理后重试，也可手动输入', 'Timed out reading the page. Check your network or proxy and retry, or fill manually'],
+      'add.urlImport.failedNetwork': ['无法连接目标网站，请检查链接、网络或代理设置后重试', 'Unable to reach this site. Check the link, network, or proxy settings and retry'],
+      'add.urlImport.failedCloudUnavailable': ['无法直连该网站且云端解析暂不可用，请检查代理或 OmniMux 登录状态', 'Could not reach this site directly and cloud parsing is unavailable. Check your proxy or OmniMux sign-in'],
       'add.urlImport.empty': ['未能提取到有效产品信息，请手动输入', 'No usable product info found, please fill manually'],
       'add.urlImport.degraded': ['已按页面基础信息填充，可继续补充细节。', 'Filled basic page details. Review and complete any missing fields.'],
     }
     for (const [key, [zhText, enText]] of Object.entries(expected)) {
       assert.equal(zh[key], zhText, `zh ${key}`)
       assert.equal(en[key], enText, `en ${key}`)
+      assert.equal(zhText.includes('·'), false, `zh ${key} must not contain middle dot`)
+      assert.equal(enText.includes('·'), false, `en ${key} must not contain middle dot`)
     }
   })
 
   it('reads the empty-page answer as its own message, not a generic failure', () => {
     assert.equal(zh['add.urlImport.empty'], '未能提取到有效产品信息，请手动输入')
     assert.notEqual(zh['add.urlImport.empty'], zh['add.urlImport.failed'])
-    assert.match(read('ProductFormFields.jsx'), /result\.body\?\.error === 'link-import-empty' \? 'add\.urlImport\.empty' : 'add\.urlImport\.failed'/)
+    assert.equal(importErrorKeyOf({ error: 'link-import-empty' }), 'add.urlImport.empty')
+    assert.match(read('ProductFormFields.jsx'), /setMessage\(t\(importErrorKeyOf\(result\.body\)\)\)/)
+  })
+
+  it('maps each structured failure reason to its actionable bilingual message key', () => {
+    assert.equal(importErrorKeyOf({ error: 'invalid-url' }), 'add.urlImport.invalidUrl')
+    assert.equal(importErrorKeyOf({ error: 'link-import-empty' }), 'add.urlImport.empty')
+    assert.equal(importErrorKeyOf({ error: 'link-import-failed', reason: 'proxy-blocked' }), 'add.urlImport.failedProxy')
+    assert.equal(importErrorKeyOf({ error: 'link-import-failed', reason: 'site-blocked' }), 'add.urlImport.failedBlocked')
+    assert.equal(importErrorKeyOf({ error: 'link-import-failed', reason: 'timeout' }), 'add.urlImport.failedTimeout')
+    assert.equal(importErrorKeyOf({ error: 'link-import-failed', reason: 'network-unreachable' }), 'add.urlImport.failedNetwork')
+    assert.equal(importErrorKeyOf({ error: 'link-import-failed', reason: 'cloud-unavailable' }), 'add.urlImport.failedCloudUnavailable')
+    assert.equal(importErrorKeyOf({ error: 'link-import-failed' }), 'add.urlImport.failed')
+    assert.equal(importErrorKeyOf({ error: 'link-import-failed', reason: 'unknown' }), 'add.urlImport.failed')
+    assert.equal(importErrorKeyOf(null), 'add.urlImport.failed')
   })
 })
 

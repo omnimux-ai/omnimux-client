@@ -228,6 +228,10 @@ describe('Publish records compact list, work thumbnails & detail drawer', () => 
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
       await flushUi()
+      const recordsSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabRecords))
+      assert.ok(recordsSubTab)
+      await act(async () => { recordsSubTab.click() })
+      await flushUi()
 
       const listEl = host.querySelector('.omnimux-social-pub-list')
       assert.ok(listEl, 'compact list container must render')
