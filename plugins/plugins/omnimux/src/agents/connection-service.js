@@ -18,6 +18,7 @@ import {
   listLiveProviderModels,
   pickSubscriptionModel,
   saveSubscriptionDefault,
+  syncLocalCliGrant,
 } from './llm-route-sync.js'
 import { getAgentCliCatalog, isSafeAgentModel, probeLocalAgent, resolveBinPath, scanLocalAgent, scanLocalAgents } from './local.js'
 import { createAgentOAuthManager } from './oauth-session.js'
@@ -328,12 +329,21 @@ export function createAgentConnectionService(deps = {}) {
         const changed = await withConnectionMutation(agent.id, async () => {
           const active = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
           if (!active) return false
+          const profile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+          if (profile?.apiKeyEnv) return false
           const cli = readCliGrant(agent.id, { cliSignedIn: auth.state === 'signed-in' })
+          if (cli?.ok && cli.grant) {
+            await syncLocalCliGrant({
+              settings,
+              configEditor,
+              credentials,
+              agentId: agent.id,
+              readCliGrant: async () => cli,
+            })
+          }
           const matchedAccount = cli?.ok && sameCliAccount(await credentials?.readRecord?.(spec.recordKey), cli.grant)
           if (catalogScan && latestCatalogScans.get(agent.id) !== catalogScan.token) return false
           if (!catalogScan && row.installed && matchedAccount) return false
-          const profile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
-          if (profile?.apiKeyEnv) return false
           // Opening Settings can withdraw an invalid link. Only a matching, current rescan publishes new models.
           const models = row.installed && matchedAccount && sameCliAccount(catalogScan?.grant, cli.grant)
             ? (modelEntries ?? (row.models ?? []).map((id) => ({ id })))
@@ -798,6 +808,15 @@ export function createAgentConnectionService(deps = {}) {
               && (!ready || cliOwned) && typeof credentials.modifyRecord === 'function') {
               const parsed = readCliGrant(agent.id, { cliSignedIn: installed })
               if (parsed?.ok && parsed.grant) {
+                if (ready && cliOwned) {
+                  await syncLocalCliGrant({
+                    settings,
+                    configEditor,
+                    credentials,
+                    agentId: agent.id,
+                    readCliGrant: async () => parsed,
+                  })
+                }
                 const matches = ready && sameCliAccount(await credentials.readRecord?.(spec.recordKey), parsed.grant)
                 if (!ready || matches) {
                   latestCatalogScans.delete(agent.id)

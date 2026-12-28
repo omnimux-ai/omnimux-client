@@ -1,7 +1,12 @@
 import { AcpCliAdapter } from '../agents/acp-cli.js'
 import { probeAgentAuth } from '../agents/auth.js'
 import { ACP_CHAT_AGENTS, hasAcpChatAuthorization, isCliChatEnabled } from '../agents/cli-chat-settings.js'
-import { reconcileSubscriptionRoutes } from '../agents/llm-route-sync.js'
+import { agentIdForSubscriptionProvider } from '../agents/cli-credential-import.js'
+import {
+  isCliOwnedSubscriptionRoute,
+  reconcileSubscriptionRoutes,
+  syncLocalCliGrant,
+} from '../agents/llm-route-sync.js'
 import { getAgentCliCatalog, resolveVerifiedAgentCliCommand } from '../agents/local.js'
 import {
   OMNIMUX_CLOUD_API_KEY_REF,
@@ -35,6 +40,8 @@ const RETRY_DELAYS_MS = [300, 1000, 2500]
  *   composerSync?: { sync: Function },
  *   cloudChatSync?: { sync: Function, syncIfPending: Function, clear: Function },
  *   reconcileSubscriptions?: Function,
+ *   syncCliGrant?: Function,
+ *   readCliGrant?: Function,
  * }} deps
  */
 export function createModelSyncCoordinator(ctx, deps) {
@@ -59,6 +66,8 @@ export function createModelSyncCoordinator(ctx, deps) {
   let cloudSyncRetryTimer = null
   let reconcileInFlight = null
   let reconcilePending = false
+  const inFlightCliGrantSyncs = new Map()
+  const authRecoveryAttempts = new WeakMap()
 
   const getConfigEditor = () => (typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined)
     ?? ctx.get?.('settings')?.ownerContext?.configEditor
@@ -308,6 +317,31 @@ export function createModelSyncCoordinator(ctx, deps) {
   })
 
   const reconcileSubRoutes = deps.reconcileSubscriptions ?? reconcileSubscriptionRoutes
+  const syncCliGrantFn = deps.syncCliGrant ?? syncLocalCliGrant
+  const readCliGrantFn = deps.readCliGrant
+
+  const runCliGrantSync = (agentId, { forceOnAuthFailure = false } = {}) => {
+    if (disposed) return Promise.resolve({ ok: true, updated: false, reason: 'disposed' })
+    const key = `${agentId}:${forceOnAuthFailure ? 'force' : 'normal'}`
+    const existing = inFlightCliGrantSyncs.get(key)
+    if (existing) return existing
+    const task = Promise.resolve().then(() => {
+      if (disposed) return { ok: true, updated: false, reason: 'disposed' }
+      return syncCliGrantFn({
+        settings: getSettings(),
+        configEditor: getConfigEditor(),
+        credentials: getCredentials(),
+        agentId,
+        forceOnAuthFailure,
+        ...(readCliGrantFn ? { readCliGrant: readCliGrantFn } : {}),
+      })
+    }).finally(() => {
+      if (inFlightCliGrantSyncs.get(key) === task) inFlightCliGrantSyncs.delete(key)
+    })
+    inFlightCliGrantSyncs.set(key, task)
+    return task
+  }
+
   const runSubscriptionReconcile = () => {
     if (disposed) return
     const credentials = getCredentials()
@@ -329,6 +363,7 @@ export function createModelSyncCoordinator(ctx, deps) {
           settings: s,
           configEditor: ed,
           credentials: cred,
+          ...(readCliGrantFn ? { readCliGrant: readCliGrantFn } : {}),
         })
       }).then((removed) => {
         if (!disposed && Array.isArray(removed) && removed.length > 0) {
@@ -350,6 +385,7 @@ export function createModelSyncCoordinator(ctx, deps) {
   const dispose = () => {
     disposed = true
     reconcilePending = false
+    inFlightCliGrantSyncs.clear()
     if (adapterRefresh) {
       clearImmediate(adapterRefresh)
       adapterRefresh = null
@@ -456,6 +492,67 @@ export function createModelSyncCoordinator(ctx, deps) {
           void refreshLiveLlmSnapshot()
           void syncComposerList(0)
         }
+      })
+      ctx.on('llm/stream', (options, next) => {
+        if (disposed) return next()
+        const agentId = agentIdForSubscriptionProvider(options?.provider)
+        if (!agentId) return next()
+        const credentials = getCredentials()
+        const settingsService = getSettings()
+        const editor = getConfigEditor()
+        if (!credentials || (!settingsService && !editor)) return next()
+        if (!isCliOwnedSubscriptionRoute(settingsService, editor, agentId)) return next()
+        return (async function* () {
+          if (!options?.signal?.aborted) {
+            try {
+              await runCliGrantSync(agentId, { forceOnAuthFailure: false })
+            } catch (error) {
+              ctx.logger?.warn?.('omnimux: pre-request CLI grant sync failed', {
+                agentId,
+                message: error instanceof Error ? error.message : String(error),
+              })
+            }
+          }
+          yield* next()
+        })()
+      })
+      ctx.on('agent/request-finish', async (payload, next) => {
+        if (disposed || payload?.reason?.kind !== 'error' || payload.reason.failure?.code !== 'AUTH') {
+          return next()
+        }
+        if (payload.signal?.aborted) return next()
+        const agentId = agentIdForSubscriptionProvider(payload.config?.provider)
+        if (!agentId) return next()
+        const credentials = getCredentials()
+        const settingsService = getSettings()
+        const editor = getConfigEditor()
+        if (!credentials || (!settingsService && !editor)) return next()
+        if (!isCliOwnedSubscriptionRoute(settingsService, editor, agentId)) return next()
+
+        const scope = payload.agent?.session ?? payload.agent
+        if (!scope || typeof scope !== 'object') return next()
+        const stepKey = `${payload.turn ?? ''}:${payload.step ?? ''}`
+        let attempted = authRecoveryAttempts.get(scope)
+        if (!attempted) {
+          attempted = new Set()
+          authRecoveryAttempts.set(scope, attempted)
+        }
+        if (attempted.has(stepKey)) return next()
+        attempted.add(stepKey)
+
+        let synced = null
+        try {
+          synced = await runCliGrantSync(agentId, { forceOnAuthFailure: true })
+        } catch (error) {
+          ctx.logger?.warn?.('omnimux: AUTH recovery CLI grant sync failed', {
+            agentId,
+            message: error instanceof Error ? error.message : String(error),
+          })
+          return next()
+        }
+        if (disposed || payload.signal?.aborted) return undefined
+        if (synced?.updated === true) return { kind: 'retry' }
+        return next()
       })
     }
 

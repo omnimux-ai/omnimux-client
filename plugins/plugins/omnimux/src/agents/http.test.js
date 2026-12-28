@@ -1767,4 +1767,99 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     assert.equal(harness.settings.omnimuxValue.runtimeAgentId, 'claude')
     assert.equal(harness.settings.omnimuxValue.runtimeAgentModel, 'claude-sonnet-4-6')
   })
+
+  it('GET /omnimux/agents and POST /omnimux/agents/select sync stale Codex and rotated Claude/Kimi CLI grants without dropping CLI-owned routes', async () => {
+    const now = Date.now()
+    const staleCodex = { kind: 'grant', payload: { type: 'oauth', access: 'codex-old', refresh: 'codex-rt-old', expires: now - 60_000, accountId: 'acct-1' } }
+    const freshCodex = { kind: 'grant', payload: { type: 'oauth', access: 'codex-new', refresh: 'codex-rt-new', expires: now + 600_000, accountId: 'acct-1' } }
+    const otherCodex = { kind: 'grant', payload: { type: 'oauth', access: 'codex-other', refresh: 'codex-rt-other', expires: now + 900_000, accountId: 'acct-2' } }
+    const staleClaude = { kind: 'grant', payload: { type: 'oauth', access: 'claude-old', refresh: 'claude-rt-old', expires: now - 60_000 } }
+    const freshClaude = { kind: 'grant', payload: { type: 'oauth', access: 'claude-new', refresh: 'claude-rt-new', expires: now + 600_000 } }
+    const staleKimi = { kind: 'grant', payload: { type: 'oauth', access: 'kimi-old', refresh: 'kimi-rt-old', expires: now - 60_000 } }
+    const freshKimi = { kind: 'grant', payload: { type: 'oauth', access: 'kimi-new', refresh: 'kimi-rt-new', expires: now + 600_000 } }
+
+    // 1. Default GET /omnimux/agents heals stale Codex + rotated Claude/Kimi grants.
+    const scanHarness = createFusionHarness({
+      initialSettings: { cliCatalogSources: { codex: 'cli', claude: 'cli', kimi: 'cli' } },
+      initialPiAi: {
+        'openai-codex': { displayName: 'Codex', transport: 'sse', models: [{ id: 'gpt-6.3-astra' }] },
+        anthropic: { displayName: 'Claude', models: [{ id: 'claude-sonnet-4-6' }] },
+        'kimi-coding': { displayName: 'Kimi Code', models: [{ id: 'k3' }] },
+      },
+      initialCreds: [
+        ['llm-pi-ai/openai-codex', staleCodex],
+        ['llm-pi-ai/anthropic', staleClaude],
+        ['llm-pi-ai/kimi-coding', staleKimi],
+      ],
+    })
+    const cliByAgent = new Map([['codex', freshCodex], ['claude', freshClaude], ['kimi', freshKimi]])
+    const scanHandlers = register({
+      ...scanHarness,
+      scan: async () => [
+        agentRow({ id: 'codex', models: ['gpt-6.3-astra'], modelsSource: 'live' }),
+        agentRow({ id: 'claude', name: 'Claude Code', models: ['claude-sonnet-4-6'], modelsSource: 'live' }),
+        agentRow({ id: 'kimi', name: 'Kimi CLI', models: ['k3'], modelsSource: 'live' }),
+      ],
+      authProbe: async () => ({ state: 'signed-in', method: 'command' }),
+      readCliGrant: (id) => ({ ok: true, grant: cliByAgent.get(id) }),
+    })
+    const getRes = fakeRes()
+    await scanHandlers.get('/omnimux/agents')(withUrl(fakeReq('GET'), '/omnimux/agents'), getRes)
+    assert.equal(getRes.status, 200)
+    assert.deepEqual(scanHarness.credentials.records.get('llm-pi-ai/openai-codex'), freshCodex)
+    assert.deepEqual(scanHarness.credentials.records.get('llm-pi-ai/anthropic'), freshClaude)
+    assert.deepEqual(scanHarness.credentials.records.get('llm-pi-ai/kimi-coding'), freshKimi)
+    assert.ok(scanHarness.settings.piAiUser['openai-codex'])
+    assert.ok(scanHarness.settings.piAiUser.anthropic)
+    assert.ok(scanHarness.settings.piAiUser['kimi-coding'])
+
+    // 2. ?refresh=1 keeps rotated Claude/Kimi routes active with refreshed grants.
+    const rotatedClaude = { kind: 'grant', payload: { type: 'oauth', access: 'claude-rot', refresh: 'claude-rt-rot', expires: now + 900_000 } }
+    cliByAgent.set('claude', rotatedClaude)
+    const refreshRes = fakeRes()
+    await scanHandlers.get('/omnimux/agents')(withUrl(fakeReq('GET'), '/omnimux/agents?refresh=1'), refreshRes)
+    assert.equal(refreshRes.status, 200)
+    assert.deepEqual(scanHarness.credentials.records.get('llm-pi-ai/anthropic'), rotatedClaude)
+    assert.ok(scanHarness.settings.piAiUser.anthropic)
+
+    // 3. POST /omnimux/agents/select syncs stale Codex grant, ignores cross-account CLI grant, and never touches oauth routes.
+    const selectHarness = createFusionHarness({
+      initialSettings: { cliCatalogSources: { codex: 'cli' } },
+      initialPiAi: { 'openai-codex': { displayName: 'Codex', transport: 'sse', models: [{ id: 'gpt-6.3-astra' }] } },
+      initialCreds: [['llm-pi-ai/openai-codex', staleCodex]],
+    })
+    let selectCli = freshCodex
+    const selectHandlers = register({
+      ...selectHarness,
+      probe: installedProbe(),
+      probeModels: async () => [{ id: 'gpt-6.3-astra' }],
+      readCliGrant: () => ({ ok: true, grant: selectCli }),
+    })
+    const selRes = fakeRes()
+    await selectHandlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', model: 'gpt-6.3-astra' }), selRes)
+    assert.equal(selRes.status, 200)
+    assert.deepEqual(selectHarness.credentials.records.get('llm-pi-ai/openai-codex'), freshCodex)
+
+    selectCli = otherCodex
+    const crossRes = fakeRes()
+    await selectHandlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', model: 'gpt-6.3-astra' }), crossRes)
+    assert.equal(crossRes.status, 200)
+    assert.deepEqual(selectHarness.credentials.records.get('llm-pi-ai/openai-codex'), freshCodex)
+
+    const oauthHarness = createFusionHarness({
+      initialSettings: { cliCatalogSources: { codex: 'oauth' } },
+      initialPiAi: { 'openai-codex': { displayName: 'Codex', transport: 'sse', models: [{ id: 'gpt-6.3-astra' }] } },
+      initialCreds: [['llm-pi-ai/openai-codex', staleCodex]],
+    })
+    const oauthHandlers = register({
+      ...oauthHarness,
+      probe: installedProbe(),
+      probeModels: async () => [{ id: 'gpt-6.3-astra' }],
+      readCliGrant: () => ({ ok: true, grant: freshCodex }),
+    })
+    const oauthRes = fakeRes()
+    await oauthHandlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'codex', model: 'gpt-6.3-astra' }), oauthRes)
+    assert.equal(oauthRes.status, 200)
+    assert.deepEqual(oauthHarness.credentials.records.get('llm-pi-ai/openai-codex'), staleCodex)
+  })
 })
