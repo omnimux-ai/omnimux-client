@@ -339,6 +339,7 @@
     "market-try-skill-chip-qa.mjs",
     "media-param-qa.mjs",
     "media-paste-qa.mjs",
+    "message-source-types.test.mjs",
     "migrate-builtin-assets-to-r2.mjs",
     "mock-sidecar.mjs",
     "mock-sidecar.test.mjs",

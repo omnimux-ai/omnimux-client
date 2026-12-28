@@ -48,6 +48,7 @@ Reject a mismatched package, lost workspace association, stale permission choice
 
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
+| 保留 Alpha.2（基于现状最小改动） | 无需重建桌面依赖 | 无法获得长会话布局和同模型摘要修正 | 含大量历史消息的会话仍走原有布局计算 | 不采用 |
 | 停在 Alpha.3 | 得到长会话改进 | 仍需适配消息来源 | 与当前候选版的共享依赖不同 | 不采用 |
 | 直升 RC.1 | 一次验证同一套包和插件 | 需重放桌面补丁和复查布局 | 缺少同版依赖或丢失保护时停止升级 | 采用 |
 
@@ -83,3 +84,22 @@ Reject a mismatched package, lost workspace association, stale permission choice
 - 撤回后失败：在相同的 RC.1 包下分别换回三个插件的旧声明，三轮均出现 TS2322，宿主拒绝对应来源。
 - 恢复后通过：运行 `node --test plugins/scripts/message-source-types.test.mjs`，全部六种加载顺序通过，两个无效样本仍被拒绝。
 - 兄弟路径：纳入会话模型、工作台、浏览器和查看器四个来源，原有会话格式读写测试保留。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` :: `BotComposerModelPill registers in conversation.input.right, displays local CLI Bot engine labels cleanly, and opens Bot details on click`
+
+保留原插槽注册、模型名与点击详情断言，名称补充单一模型入口的要求。RC.1 新增容器后，旧样式会同时显示本地和云端入口。上面的浏览器用例同时检查两种宿主结构。
+
+- `plugins/plugins/omnimux-bots/src/host/index.test.js` :: `the Host entry rejects a same-version DSH build with a different Session append implementation`
+
+同版本但提交不同的宿主仍须在打开存储或注册派送前拒绝。版本提示由 Alpha.2 的 22f5e5b 改为 RC.1 的 a27af8b，保留错误提交、拒绝、未打开存储和未注册派送断言。
+
+- `plugins/plugins/omnimux-bots/src/host/privacy.test.js` :: `DSH 0.4.0-alpha.2 non-never approval policy guard rejects never presets and forces ask on real ApprovalService`
+
+用例名和宿主版本改为 RC.1，仍在实际审批服务上拒绝免审批设置，验证强制询问。
+
+- `scripts/verify-docs-dsh-version.test.mjs` :: `passes against the current repository active public documentation`
+- `scripts/verify-docs-dsh-version.test.mjs` :: `fails when any active public document drifts to a stale DSH version`
+
+当前声明必须与 RC.1 一致，历史文档继续保留历史版本。逐份替换成过期值时仍要求报告文件、旧值和当前值。有效样本和逐份改旧的失败样本均通过。
