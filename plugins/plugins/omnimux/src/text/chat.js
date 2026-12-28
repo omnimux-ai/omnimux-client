@@ -105,6 +105,7 @@ export async function completeTextViaChat(input) {
   for (const [attempt, candidateModel] of candidates.entries()) {
     const body = {
       model: candidateModel,
+      stream: false,
       max_tokens: input.maxTokens,
       messages,
       // Only the provider-declared wire value ever reaches the request: the
@@ -135,12 +136,7 @@ export async function completeTextViaChat(input) {
       )
     }
 
-    let payload
-    try {
-      payload = await response.json()
-    } catch {
-      payload = {}
-    }
+    const { payload, sseText, sawSseReasoning, sseErrorPayload } = await readChatResponse(response)
     if (!response.ok) {
       const message = safeErrorMessage(pickErrorMessage(payload), apiKey) || `text complete HTTP ${response.status}`
       // 401 pins the credential, not the channel; a group switch cannot fix it.
@@ -162,9 +158,19 @@ export async function completeTextViaChat(input) {
       }
       throw new OmnimuxError('omnimux-failed', message)
     }
-    const text = extractAssistantText(payload)
+    if (sseErrorPayload && !sseText.trim()) {
+      const streamError = safeErrorMessage(pickErrorMessage(sseErrorPayload), apiKey) || 'text complete stream failed'
+      throw new OmnimuxError('omnimux-failed', streamError)
+    }
+    const text = sseText || extractAssistantText(payload)
     if (!text.trim()) {
-      throw new OmnimuxError('omnimux-invalid-response', 'text complete produced no text')
+      const sawReasoning = sawSseReasoning || hasReasoningInPayload(payload)
+      throw new OmnimuxError(
+        'omnimux-invalid-response',
+        sawReasoning
+          ? '模型只返回了思考过程，没有给出正文，请重试或增大输出上限'
+          : 'text complete produced no text',
+      )
     }
     const out = { mode: 'live', model: input.model, text }
     if (candidateModel !== input.model) {
@@ -219,6 +225,183 @@ export function normalizeBaseUrl(value) {
 }
 
 /**
+ * Extract text content from a string or OpenAI-compatible content-parts array.
+ * @param {unknown} content
+ * @returns {string}
+ */
+function extractContentText(content) {
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) {
+    return content
+      .filter((part) => part && typeof part === 'object'
+        && (/** @type {any} */ (part).type === 'text' || /** @type {any} */ (part).type === 'output_text'))
+      .map((part) => String(/** @type {any} */ (part).text || ''))
+      .join('\n')
+  }
+  return ''
+}
+
+/**
+ * Check whether a non-streaming completion payload contains reasoning content
+ * or reasoning token usage without final assistant text.
+ * @param {unknown} payload
+ * @returns {boolean}
+ */
+function hasReasoningInPayload(payload) {
+  const row = payload && typeof payload === 'object' ? /** @type {Record<string, unknown>} */ (payload) : {}
+  const choices = Array.isArray(row.choices) ? row.choices : []
+  const first = choices[0] && typeof choices[0] === 'object'
+    ? /** @type {Record<string, unknown>} */ (choices[0])
+    : undefined
+  const message = first?.message && typeof first.message === 'object'
+    ? /** @type {Record<string, unknown>} */ (first.message)
+    : undefined
+  if (message?.reasoning_content || message?.reasoning) return true
+  const usage = row.usage && typeof row.usage === 'object'
+    ? /** @type {Record<string, unknown>} */ (row.usage)
+    : undefined
+  const details = usage?.completion_tokens_details && typeof usage.completion_tokens_details === 'object'
+    ? /** @type {Record<string, unknown>} */ (usage.completion_tokens_details)
+    : undefined
+  return Number(details?.reasoning_tokens) > 0
+}
+
+/**
+ * Assemble assistant text from an OpenAI-compatible `text/event-stream` response.
+ * Some gateways stream `chat.completion.chunk` deltas even when `stream: false`
+ * is requested; deltas are concatenated verbatim to preserve JSON formatting.
+ * @param {string} rawText
+ * @returns {{ isSse: boolean, text: string, sawReasoning: boolean, errorPayload: Record<string, unknown> | null }}
+ */
+export function extractAssistantTextFromSse(rawText) {
+  let isSse = false
+  let assembled = ''
+  let sawReasoning = false
+  /** @type {Record<string, unknown> | null} */
+  let errorPayload = null
+  /** @type {string[]} */
+  let dataLines = []
+
+  const flush = () => {
+    if (dataLines.length === 0) return
+    const dataStr = dataLines.join('\n').trim()
+    dataLines = []
+    if (!dataStr || dataStr === '[DONE]') return
+    let parsed
+    try {
+      parsed = JSON.parse(dataStr)
+    } catch (cause) {
+      console.debug('omnimux:chat SSE event JSON parse skipped', cause instanceof Error ? cause.message : String(cause))
+      return
+    }
+    if (!parsed || typeof parsed !== 'object') return
+    const row = /** @type {Record<string, unknown>} */ (parsed)
+    if (row.error) {
+      errorPayload = row
+    }
+    const choices = Array.isArray(row.choices) ? row.choices : []
+    const first = choices[0] && typeof choices[0] === 'object'
+      ? /** @type {Record<string, unknown>} */ (choices[0])
+      : undefined
+    if (!first) return
+    const delta = first.delta && typeof first.delta === 'object'
+      ? /** @type {Record<string, unknown>} */ (first.delta)
+      : undefined
+    const message = first.message && typeof first.message === 'object'
+      ? /** @type {Record<string, unknown>} */ (first.message)
+      : undefined
+    if (delta?.reasoning_content || delta?.reasoning || message?.reasoning_content || message?.reasoning) {
+      sawReasoning = true
+    }
+    const deltaText = extractContentText(delta?.content)
+    if (deltaText) {
+      assembled += deltaText
+      return
+    }
+    if (!assembled && message?.content !== undefined) {
+      const msgText = extractContentText(message.content)
+      if (msgText) {
+        assembled += msgText
+        return
+      }
+    }
+    if (typeof first.text === 'string' && first.text) {
+      assembled += first.text
+    }
+  }
+
+  for (const line of String(rawText ?? '').split(/\r?\n/)) {
+    if (!line.trim()) {
+      flush()
+      continue
+    }
+    if (line.startsWith(':')) continue
+    if (line.startsWith('data:')) {
+      isSse = true
+      const value = line.slice(5)
+      dataLines.push(value.startsWith(' ') ? value.slice(1) : value)
+    }
+  }
+  flush()
+
+  return { isSse, text: assembled, sawReasoning, errorPayload }
+}
+
+/**
+ * Read a chat-completion HTTP response supporting both JSON payloads and
+ * `text/event-stream` fallbacks while staying compatible with `{ json() }` mocks.
+ * @param {any} response
+ * @returns {Promise<{ payload: Record<string, unknown>, sseText: string, sawSseReasoning: boolean, sseErrorPayload: Record<string, unknown> | null }>}
+ */
+async function readChatResponse(response) {
+  const empty = { payload: {}, sseText: '', sawSseReasoning: false, sseErrorPayload: null }
+  const contentType = typeof response?.headers?.get === 'function'
+    ? String(response.headers.get('content-type') || '').toLowerCase()
+    : ''
+  if (typeof response?.text === 'function') {
+    const rawText = await response.text()
+    const trimmed = rawText.trim()
+    const looksSse = contentType.includes('text/event-stream') || /(?:^|\r?\n)data:\s*/.test(trimmed)
+    if (!looksSse) {
+      if (!trimmed) return empty
+      try {
+        const parsed = JSON.parse(trimmed)
+        return {
+          payload: parsed && typeof parsed === 'object' ? parsed : {},
+          sseText: '',
+          sawSseReasoning: false,
+          sseErrorPayload: null,
+        }
+      } catch (cause) {
+        console.debug('omnimux:chat JSON parse failed, checking SSE fallback', cause instanceof Error ? cause.message : String(cause))
+      }
+    }
+    const sse = extractAssistantTextFromSse(rawText)
+    if (sse.isSse) {
+      return {
+        payload: sse.errorPayload ?? {},
+        sseText: sse.text,
+        sawSseReasoning: sse.sawReasoning,
+        sseErrorPayload: sse.errorPayload,
+      }
+    }
+    return empty
+  }
+  try {
+    const payload = await response.json()
+    return {
+      payload: payload && typeof payload === 'object' ? payload : {},
+      sseText: '',
+      sawSseReasoning: false,
+      sseErrorPayload: null,
+    }
+  } catch (cause) {
+    console.debug('omnimux:chat response.json() failed', cause instanceof Error ? cause.message : String(cause))
+    return empty
+  }
+}
+
+/**
  * @param {unknown} payload
  */
 export function extractAssistantText(payload) {
@@ -230,15 +413,7 @@ export function extractAssistantText(payload) {
   const message = first?.message && typeof first.message === 'object'
     ? /** @type {Record<string, unknown>} */ (first.message)
     : undefined
-  const content = message?.content ?? first?.text
-  if (typeof content === 'string') return content
-  if (Array.isArray(content)) {
-    return content
-      .filter((part) => part && typeof part === 'object' && /** @type {any} */ (part).type === 'text')
-      .map((part) => String(/** @type {any} */ (part).text || ''))
-      .join('\n')
-  }
-  return ''
+  return extractContentText(message?.content ?? first?.text)
 }
 
 /**

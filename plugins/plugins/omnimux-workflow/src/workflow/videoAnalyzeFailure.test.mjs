@@ -151,4 +151,10 @@ test('videoAnalyzeFailure: Hub headlessSkill 标准错误码映射到可读中�
   const stale = describeVideoAnalyzeFailure(Object.assign(new Error('changed'), { code: 'headless-skill-stale-input' }));
   assert.equal(stale.code, 'analyze-failed');
   assert.match(stale.message, /已变更/);
+
+  const invalidResponse = describeVideoAnalyzeFailure(
+    Object.assign(new Error('text complete produced no text'), { code: 'omnimux-invalid-response' }),
+  );
+  assert.equal(invalidResponse.code, 'analyze-empty');
+  assert.match(invalidResponse.message, /未返回有效/);
 });

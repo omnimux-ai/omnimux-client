@@ -7,7 +7,7 @@ import { apply } from '../index.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { decodeDataUri, mediaFromMagic } from './image.js'
 import { executeOmnimuxText } from './execute.js'
-import { completeTextViaChat } from './chat.js'
+import { completeTextViaChat, extractAssistantTextFromSse } from './chat.js'
 import { loadTextVideo, toVideoImageUrlPart } from './video.js'
 import { readBundledSnapshot } from '../catalog/cloud/bundled.js'
 import { resetCurrentSnapshotResolver, setCurrentSnapshotResolver } from '../catalog/cloud/current.js'
@@ -1369,5 +1369,130 @@ describe('text execution single-call gateway snapshot propagation', () => {
     } finally {
       resetCurrentSnapshotResolver()
     }
+  })
+})
+
+describe('completeTextViaChat SSE fallback and stream:false contract', () => {
+  it('sends stream:false and reassembles fragmented OpenAI SSE JSON across CRLF/LF and headers', async () => {
+    const sampleJson = JSON.stringify({
+      prompt: '浅灰背景商业棚拍人像',
+      subject: '年轻女性',
+      composition: '半身平视',
+      lighting: '柔和漫射光',
+      style_tags: ['写实', '棚拍'],
+      negative_hints: '水印',
+    }, null, 2)
+
+    // Deterministic seeded PRNG for reproducible chunk boundaries
+    let seed = 20261228
+    const nextInt = (max) => {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return seed % max
+    }
+
+    const variants = [
+      { contentType: 'text/event-stream; charset=utf-8', eol: '\n' },
+      { contentType: 'text/event-stream', eol: '\r\n' },
+      { contentType: 'application/json', eol: '\n' },
+      { contentType: '', eol: '\r\n' },
+    ]
+
+    for (const { contentType, eol } of variants) {
+      const chunks = [
+        `: keep-alive${eol}${eol}`,
+        `data: ${JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content: '' } }] })}${eol}${eol}`,
+      ]
+      let cursor = 0
+      while (cursor < sampleJson.length) {
+        const step = 1 + nextInt(17)
+        const piece = sampleJson.slice(cursor, cursor + step)
+        cursor += step
+        chunks.push(`data: ${JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content: piece } }] })}${eol}${eol}`)
+      }
+      chunks.push(`data: [DONE]${eol}${eol}`)
+      const rawSse = chunks.join('')
+
+      let outboundBody = null
+      const result = await completeTextViaChat({
+        model: 'gemini-4-hydrogen',
+        prompt: 'reverse prompt',
+        maxTokens: 4096,
+        apiKey: 'sk-test-sse-key',
+        env: {},
+        fetcher: async (_url, init) => {
+          outboundBody = JSON.parse(init.body)
+          const headers = new Headers()
+          if (contentType) headers.set('content-type', contentType)
+          return new Response(rawSse, { status: 200, headers })
+        },
+      })
+
+      assert.equal(outboundBody.stream, false)
+      assert.equal(result.mode, 'live')
+      assert.equal(result.model, 'gemini-4-hydrogen')
+      assert.deepEqual(JSON.parse(result.text), JSON.parse(sampleJson))
+    }
+
+    const partsSse = [
+      'data: {"choices":[{"delta":{"content":[{"type":"output_text","text":"hello "}]}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":[{"type":"text","text":"world"}]}}]}',
+      '',
+      'data: [DONE]',
+    ].join('\n')
+    assert.deepEqual(extractAssistantTextFromSse(partsSse), {
+      isSse: true,
+      text: 'hello world',
+      sawReasoning: false,
+      errorPayload: null,
+    })
+  })
+
+  it('distinguishes reasoning-only SSE responses and mid-stream SSE error payloads', async () => {
+    const reasoningOnlySse = [
+      'data: {"choices":[{"delta":{"reasoning_content":"analyzing image..."}}]}',
+      '',
+      'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
+      '',
+      'data: [DONE]',
+    ].join('\n')
+    await assert.rejects(
+      () => completeTextViaChat({
+        model: 'gemini-4-hydrogen',
+        prompt: 'analyze',
+        maxTokens: 4096,
+        apiKey: 'sk-test-reasoning-key',
+        env: {},
+        fetcher: async () => new Response(reasoningOnlySse, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        }),
+      }),
+      (err) => err instanceof OmnimuxError
+        && err.code === 'omnimux-invalid-response'
+        && /思考过程/.test(err.message),
+    )
+
+    const errorSse = [
+      'data: {"error":{"message":"upstream failed Bearer sk-secretvalue12345"}}',
+      '',
+      'data: [DONE]',
+    ].join('\n')
+    await assert.rejects(
+      () => completeTextViaChat({
+        model: 'gemini-4-hydrogen',
+        prompt: 'analyze',
+        maxTokens: 4096,
+        apiKey: 'sk-test-error-key',
+        env: {},
+        fetcher: async () => new Response(errorSse, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        }),
+      }),
+      (err) => err instanceof OmnimuxError
+        && err.code === 'omnimux-failed'
+        && !err.message.includes('sk-secretvalue12345'),
+    )
   })
 })

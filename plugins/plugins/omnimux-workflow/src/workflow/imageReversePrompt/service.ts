@@ -10,8 +10,22 @@ import {
   buildImageReversePromptInput,
   normalizeReversePromptResult,
 } from '../../shared/imageTools/reversePromptContract.ts';
+import { createWorkflowLogger } from '../execution/logger.ts';
 import type { HeadlessSkillSeam } from '../videoAnalysisSchema.ts';
 import { ImageReversePromptError } from './errors.ts';
+
+const logger = createWorkflowLogger('image-reverse-prompt');
+
+function sanitizeLogDetail(raw: string): string {
+  return raw
+    .replace(/Bearer\s+\S+/gi, 'Bearer <redacted>')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, 'sk-<redacted>')
+    .replace(/https?:\/\/\S+/gi, '<url>')
+    .replace(/(?:[A-Za-z]:)?[/\\][^\s"']+/g, '<path>')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
 import {
   describeImageAnalyzeModelFailure,
   resolveImageAnalyzeModel,
@@ -380,6 +394,10 @@ export function createImageReversePromptService(deps: ImageReversePromptServiceD
       const code = error && typeof error === 'object' && 'code' in error
         ? String((error as { code?: unknown }).code ?? '')
         : '';
+      logger.error('headlessSkill image reverse-prompt failed', {
+        code: code || 'unknown',
+        error: sanitizeLogDetail(error instanceof Error ? error.message : String(error)),
+      });
       if (code === 'headless-skill-stale-input') {
         throw new ImageReversePromptError(
           'stale-input',
@@ -422,7 +440,11 @@ export function createImageReversePromptService(deps: ImageReversePromptServiceD
           502,
         );
       }
-      if (code === 'headless-skill-schema-invalid' || code === 'headless-skill-empty-response') {
+      if (
+        code === 'headless-skill-schema-invalid'
+        || code === 'headless-skill-empty-response'
+        || code === 'omnimux-invalid-response'
+      ) {
         throw new ImageReversePromptError(
           'analyze-empty',
           '模型未返回有效的提示词反推结果，请重试',
