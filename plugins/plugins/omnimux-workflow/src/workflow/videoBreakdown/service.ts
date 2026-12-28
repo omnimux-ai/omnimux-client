@@ -374,7 +374,7 @@ export function createVideoBreakdownService(deps: VideoBreakdownServiceDeps) {
           targetId: `${workspaceId}:${input.nodeId}:breakdown`,
           inputFingerprint,
           verifyFingerprint,
-          model: analyzeModel.modelId,
+          ...(analyzeModel.deferToHub ? {} : { model: analyzeModel.modelId }),
           ...(signal ? { signal } : {}),
         });
         const candidateModel = typeof res?.model === 'string' ? res.model.trim() : '';

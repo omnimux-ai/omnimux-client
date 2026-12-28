@@ -1,5 +1,8 @@
 import { existsSync } from 'node:fs'
+import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
+import { parseModelAndGroup } from '../catalog/serving/channel-groups.js'
 import { assertCapabilityEnabled, isMediaEnabled, isToolEnabled } from '../gate/guard.js'
+import { findMediaModel } from './catalog.js'
 import { OmnimuxError } from './errors.js'
 import { resolveExecutionPlan } from './execution-plan.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
@@ -18,7 +21,17 @@ import { objectParams, rethrow } from '../tools/schema.js'
  * @param {{ agent?: { session?: { id?: string } } }} [exec]
  * @returns {unknown}
  */
-function resolveRequestedModel(requested, exec, sessionModel) {
+const MEDIA_KINDS = ['image', 'video', 'audio']
+
+function isCrossKindSessionPin(kind, modelId) {
+  const { modelId: baseId } = parseModelAndGroup(modelId)
+  if (!baseId) return false
+  const snapshot = resolveCurrentSnapshot().snapshot
+  if (findMediaModel(kind, baseId, snapshot)) return false
+  return MEDIA_KINDS.some((other) => other !== kind && Boolean(findMediaModel(other, baseId, snapshot)))
+}
+
+function resolveRequestedModel(requested, exec, sessionModel, kind) {
   if (typeof requested === 'string') {
     // A blank string is "the caller sent nothing usable", not a model named "".
     if (requested.trim()) return requested
@@ -28,7 +41,9 @@ function resolveRequestedModel(requested, exec, sessionModel) {
     return requested
   }
   const pinned = sessionModel?.get?.(exec?.agent?.session?.id)
-  return pinned?.modelId || requested
+  if (!pinned?.modelId) return requested
+  if (kind && isCrossKindSessionPin(kind, pinned.modelId)) return requested
+  return pinned.modelId
 }
 
 /**
@@ -230,7 +245,7 @@ export function mountMedia(ctx, opts) {
         return await api.execute({
           prompt: args.prompt,
           dest: args.dest,
-          model: resolveRequestedModel(args.model, exec, sessionModel),
+          model: resolveRequestedModel(args.model, exec, sessionModel, kind),
           operation: args.operation,
           duration: args.duration,
           image: args.image,

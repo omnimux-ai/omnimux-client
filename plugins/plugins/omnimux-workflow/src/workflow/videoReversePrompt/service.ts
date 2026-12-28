@@ -387,7 +387,7 @@ export function createVideoReversePromptService(deps: VideoReversePromptServiceD
         targetId: `${workspaceId}:${input.nodeId}:reverse-prompt`,
         inputFingerprint,
         verifyFingerprint,
-        model: analyzeModel.modelId,
+        ...(analyzeModel.deferToHub ? {} : { model: analyzeModel.modelId }),
         ...(signal ? { signal } : {}),
       });
       const candidateModel = typeof res?.model === 'string' ? res.model.trim() : '';

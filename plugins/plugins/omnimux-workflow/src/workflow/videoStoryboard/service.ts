@@ -317,7 +317,7 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
             mediaPathOrUrl: absVideoPath,
             model: analyzeModel.modelId,
           }) === inputFingerprint,
-        model: analyzeModel.modelId,
+        ...(analyzeModel.deferToHub ? {} : { model: analyzeModel.modelId }),
       });
       if (res?.mode === 'live' && res.data && typeof res.data === 'object' && !Array.isArray(res.data)) {
         structuredData = res.data;

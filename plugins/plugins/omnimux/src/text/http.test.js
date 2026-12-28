@@ -203,4 +203,35 @@ describe('toolModel fail-loud at the HTTP route', () => {
     assert.equal(accountResolves, 0)
     assert.equal(requests, 0)
   })
+
+  it('fallback direct branch resolves default model lazily from settings instead of hardcoding gemini-3.8-flash', async () => {
+    const server = createMockWebServer()
+    const seen = []
+    let settingsReads = 0
+    registerTextCompleteRoutes(server, {
+      getSettings: () => {
+        settingsReads += 1
+        return {
+          describe: () => [{ ns: 'omnimux', value: { defaultTextModel: 'seed-evolving' }, user: { defaultTextModel: 'seed-evolving' } }],
+        }
+      },
+      getCredentials: () => ({ resolve: async () => ({ value: `sk-${'h'.repeat(48)}` }) }),
+      env: {},
+      fetcher: async (_url, init) => {
+        seen.push(JSON.parse(init.body))
+        return new Response(JSON.stringify({ choices: [{ message: { content: 'lazy-fallback-ok' } }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      },
+    })
+    const handler = server.routes.get('exact:/omnimux/text/complete')
+    const req = Object.assign(createStream(['{"prompt":"hi"}']), { method: 'POST', headers: {} })
+    const res = createMockRes()
+    await handler(req, res)
+    assert.equal(res.statusCode, 200)
+    assert.equal(JSON.parse(res.body).text, 'lazy-fallback-ok')
+    assert.ok(settingsReads >= 1)
+    assert.equal(seen[0].model, 'seed-evolving')
+  })
 })

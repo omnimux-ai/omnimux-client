@@ -2,6 +2,7 @@
 import assert, { strictEqual, deepEqual } from 'node:assert/strict'
 import { test } from 'node:test'
 import { OmnimuxError } from '../errors/omnimux-error.js'
+import { readBundledSnapshot } from '../catalog/cloud/bundled.js'
 import { parseGateConfig } from '../gate/config.js'
 import { executeOmnimuxText } from './execute.js'
 import { parseTextConfig } from './catalog.js'
@@ -103,8 +104,8 @@ test('when toolModel is auto or unset, execution follows agentDefaultModel and i
       text: parseTextConfig(undefined),
       settings: settingsWith({
         toolModel,
-        defaultTextModel: 'seed-evolving',
-        defaultAnalysisModel: 'gemini-3.8-flash',
+        defaultTextModel: '',
+        defaultAnalysisModel: 'auto',
         runtimeMode: 'agent',
         runtimeAgentId: 'qwen',
         runtimeAgentVerified: true,
@@ -121,6 +122,153 @@ test('when toolModel is auto or unset, execution follows agentDefaultModel and i
     strictEqual(result.model, 'custom-gw:deepseek-v4-flash')
     strictEqual(agentCalls, 0)
   }
+})
+
+test('explicit defaultAnalysisModel and defaultTextModel override session model and local CLI binding while toolModel still wins', async () => {
+  const requests = []
+  const llmCalls = []
+  let agentCalls = 0
+  const fetcher = async (_url, init) => {
+    requests.push(JSON.parse(init.body))
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) }
+  }
+  const resolveOfficialApiKey = async () => `sk-${'f'.repeat(48)}`
+  const agentDefaultModel = { currentSelection: () => ({ provider: 'other-provider', model: 'other-chat-model' }) }
+
+  // 1. Explicit defaultAnalysisModel uses buildModelCatalog inputCapability.modalities (no .input field)
+  //    and overrides session model for video and image references.
+  for (const media of [{ video: MP4_DATA_URI }, { image: PNG_DATA_URI }]) {
+    const res = await executeOmnimuxText({
+      prompt: '理解素材',
+      ...media,
+      settings: settingsWith({
+        toolModel: 'auto',
+        defaultAnalysisModel: 'seed-evolving',
+        scenarioBindings: { text: { channel: 'agent' }, analysis: { channel: 'official' } },
+      }),
+      agentDefaultModel,
+      resolveOfficialApiKey,
+      fetcher,
+      llm: llmRecorder(llmCalls),
+      agentRun: () => { agentCalls += 1; return 'must not hijack' },
+      env: {},
+    })
+    strictEqual(res.model, 'seed-evolving')
+  }
+  deepEqual(requests.map((r) => r.model), ['seed-evolving', 'seed-evolving'])
+  strictEqual(llmCalls.length, 0)
+  strictEqual(agentCalls, 0)
+
+  // 2. Explicit defaultTextModel overrides session model and local CLI scenarioBindings.text = agent.
+  const textRes = await executeOmnimuxText({
+    prompt: '润色文字',
+    settings: settingsWith({
+      toolModel: '',
+      defaultTextModel: 'seed-evolving',
+      runtimeMode: 'agent',
+      runtimeAgentId: 'codex',
+      runtimeAgentVerified: true,
+      scenarioBindings: { text: { channel: 'agent' } },
+    }),
+    agentDefaultModel,
+    resolveOfficialApiKey,
+    fetcher,
+    llm: llmRecorder(llmCalls),
+    agentRun: () => { agentCalls += 1; return 'must not hijack' },
+    env: {},
+  })
+  strictEqual(textRes.model, 'seed-evolving')
+  strictEqual(requests[2].model, 'seed-evolving')
+  strictEqual(agentCalls, 0)
+
+  // 3. Explicit caller @agent still reaches agentRun even when defaultTextModel is set.
+  const explicitAgent = await executeOmnimuxText({
+    prompt: '走本机助手',
+    model: '@agent',
+    settings: settingsWith({
+      defaultTextModel: 'seed-evolving',
+      runtimeAgentId: 'codex',
+      runtimeAgentVerified: true,
+      scenarioBindings: { text: { channel: 'agent' } },
+    }),
+    agentDefaultModel,
+    agentRun: async () => { agentCalls += 1; return 'agent-explicit' },
+    env: {},
+  })
+  strictEqual(explicitAgent.text, 'agent-explicit')
+  strictEqual(agentCalls, 1)
+
+  // 4. Explicit toolModel overrides both defaultAnalysisModel and defaultTextModel.
+  const toolRes = await executeOmnimuxText({
+    prompt: '覆盖分析模型',
+    video: MP4_DATA_URI,
+    settings: settingsWith({
+      toolModel: 'omnimux:gemini-4-argon',
+      defaultAnalysisModel: 'seed-evolving',
+      defaultTextModel: 'gemini-3.8-flash',
+    }),
+    agentDefaultModel,
+    resolveOfficialApiKey,
+    fetcher,
+    env: {},
+  })
+  strictEqual(toolRes.model, 'omnimux:gemini-4-argon')
+  strictEqual(requests[3].model, 'gemini-4-argon')
+})
+
+test('when gemini-3.8-flash is delisted from the live snapshot, omitted and pinned calls never dispatch it', async () => {
+  const snapshot = structuredClone(readBundledSnapshot().snapshot)
+  snapshot.models = snapshot.models.filter((row) => row.id !== 'gemini-3.8-flash')
+  snapshot.defaults = { ...snapshot.defaults, chat: 'seed-evolving', vision_chat: 'seed-evolving' }
+
+  const requests = []
+  const fetcher = async (_url, init) => {
+    requests.push(JSON.parse(init.body))
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'live-ok' } }] }) }
+  }
+  const resolveOfficialApiKey = async () => `sk-${'g'.repeat(48)}`
+
+  // Omitted model with video reference uses live catalog analysis default (never delisted gemini-3.8-flash).
+  const videoRes = await executeOmnimuxText({
+    prompt: '分析视频',
+    video: MP4_DATA_URI,
+    snapshot,
+    settings: settingsWith({ toolModel: 'auto', defaultAnalysisModel: '' }),
+    resolveOfficialApiKey,
+    fetcher,
+    env: {},
+  })
+  strictEqual(videoRes.model, 'seed-evolving')
+  strictEqual(requests[0].model, 'seed-evolving')
+
+  // Omitted model with plain text uses live catalog text default.
+  const textRes = await executeOmnimuxText({
+    prompt: '写摘要',
+    snapshot,
+    settings: settingsWith({ toolModel: 'auto', defaultTextModel: '' }),
+    resolveOfficialApiKey,
+    fetcher,
+    env: {},
+  })
+  strictEqual(textRes.model, 'seed-evolving')
+  strictEqual(requests[1].model, 'seed-evolving')
+
+  // Pinned delisted official CHAT_MODEL_IDS entry fails loudly with omnimux-model-unavailable.
+  await assert.rejects(
+    () => executeOmnimuxText({
+      prompt: '使用已下架模型',
+      snapshot,
+      settings: settingsWith({ toolModel: 'omnimux:gemini-3.8-flash' }),
+      resolveOfficialApiKey,
+      fetcher,
+      env: {},
+    }),
+    (err) => err instanceof OmnimuxError
+      && err.code === 'omnimux-model-unavailable'
+      && err.details?.savedModel === 'gemini-3.8-flash'
+      && err.details?.suggestedModel !== 'gemini-3.8-flash',
+  )
+  strictEqual(requests.length, 2)
 })
 
 test('session-bound agent.model.current() wins over agentDefaultModel and tracks live model switches', async () => {

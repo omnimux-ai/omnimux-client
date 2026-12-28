@@ -92,5 +92,13 @@ describe('omnimux_models_list read-only catalog tool', () => {
     const fromNull = await tool.execute(null)
     assert.deepEqual(collectUndefinedPaths(fromNull), [])
     assert.ok(fromNull.models.length > 0)
+    assert.equal(all.defaults.analysis.modelId, liveCatalog.defaults.analysis)
+    assert.equal('toolModel' in all, false)
+
+    const textWithTool = registerTool({ listCatalog: () => ({ ...liveCatalog, toolModel: 'omnimux:gemini-4-argon' }) })
+    const textRes = await textWithTool.execute({ kind: 'text' })
+    assert.deepEqual(collectUndefinedPaths(textRes), [])
+    assert.deepEqual(Object.keys(textRes.defaults).sort(), ['analysis', 'text'])
+    assert.equal(textRes.toolModel, 'omnimux:gemini-4-argon')
   })
 })

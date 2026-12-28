@@ -3,8 +3,9 @@ import { OmnimuxError } from '../errors/omnimux-error.js'
 import { resolveModelId } from '../catalog/contract/index.js'
 import { parseModelAndGroup } from '../catalog/serving/channel-groups.js'
 import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
+import { usableSnapshotModels } from '../catalog/cloud/view.js'
 import { getGatewayTextRows, getRuntimeContractIndex } from '../catalog/runtime-index.js'
-import { enabledTextModels, resolveTextRoute } from './catalog.js'
+import { CHAT_MODEL_IDS, enabledTextModels, resolveTextRoute } from './catalog.js'
 import { completeTextViaChat } from './chat.js'
 import {
   buildStreamContent,
@@ -104,13 +105,13 @@ export function resolveSessionModel(input) {
 }
 
 /**
- * Resolve explicit `omnimux.toolModel` or fallback session model when the caller did
- * not supply an explicit model/channel/strategy override.
+ * Resolve explicit `omnimux.toolModel` when the caller did not supply an
+ * explicit model/channel/strategy override.
  * @param {Record<string, any>} input
  * @param {{ hasExplicitCallerRoute: boolean, readScenarioSettingsSafe: (settings: unknown) => Record<string, any> }} options
  * @returns {{ provider: string, model: string } | null}
  */
-export function resolvePinnedTarget(input, { hasExplicitCallerRoute, readScenarioSettingsSafe }) {
+export function resolveExplicitToolModel(input, { hasExplicitCallerRoute, readScenarioSettingsSafe }) {
   const rawToolModel = input.toolModel !== undefined
     ? input.toolModel
     : readScenarioSettingsSafe(input.settings).toolModel
@@ -123,7 +124,20 @@ export function resolvePinnedTarget(input, { hasExplicitCallerRoute, readScenari
     }
     return parsedToolModel
   }
-  if (!hasExplicitCallerRoute) {
+  return null
+}
+
+/**
+ * Resolve explicit `omnimux.toolModel` or fallback session model when the caller did
+ * not supply an explicit model/channel/strategy override.
+ * @param {Record<string, any>} input
+ * @param {{ hasExplicitCallerRoute: boolean, readScenarioSettingsSafe: (settings: unknown) => Record<string, any> }} options
+ * @returns {{ provider: string, model: string } | null}
+ */
+export function resolvePinnedTarget(input, options) {
+  const explicitTool = resolveExplicitToolModel(input, options)
+  if (explicitTool !== null) return explicitTool
+  if (!options.hasExplicitCallerRoute) {
     return resolveSessionModel(input)
   }
   return null
@@ -208,8 +222,26 @@ export async function executePinnedTextLane({
       ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
       snapshot: resolvedSnapshot,
     })
+    const gatewayIds = new Set(usableSnapshotModels(resolvedSnapshot).keys())
+    if (gatewayIds.size > 0 && CHAT_MODEL_IDS.includes(pinnedBaseModel) && !gatewayIds.has(pinnedBaseModel)) {
+      const suggestedModels = gatewayTextRows.filter((row) => gatewayIds.has(row.id)).map((row) => row.id).slice(0, 5)
+      const suggested = suggestedModels[0] || ''
+      throw new OmnimuxError(
+        'omnimux-model-unavailable',
+        `模型「${pinnedBaseModel}」当前不可用或已下架，请切换对话模型或在插件模型设置中重新选择${suggested ? `（当前推荐：${suggested}）` : ''}`,
+        {
+          details: {
+            kind: 'text',
+            savedModel: pinnedBaseModel,
+            ...(suggested ? { suggestedModel: suggested } : {}),
+            suggestedModels,
+          },
+        },
+      )
+    }
     const enabledOfficial = enabledTextModels(text, gate, gatewayTextRows)
     const isWhitelisted = enabledOfficial.some((row) => row.id === pinnedBaseModel)
+      && (gatewayIds.size === 0 || gatewayIds.has(pinnedBaseModel))
 
     if (isWhitelisted) {
       const route = resolveTextRoute({

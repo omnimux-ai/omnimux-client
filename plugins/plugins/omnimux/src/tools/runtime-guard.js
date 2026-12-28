@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { join, posix } from 'node:path'
 import { evaluateMediaCostGuard } from '../media/cost-guard.js'
+import { findMediaModel } from '../media/catalog.js'
 import { splitRoutingCandidate } from '../media/collect.js'
 
 export const DEFAULT_COST_THRESHOLD_POINTS = 50
@@ -404,9 +405,18 @@ export function evaluateCatalogMediaCost({ catalogView, capability, args = {}, s
   const snapshot = catalogView && typeof catalogView === 'object' && 'snapshot' in catalogView
     ? catalogView.snapshot
     : catalogView
-  const rawModel = typeof args.model === 'string' && args.model.trim()
-    ? args.model.trim()
-    : (typeof sessionModelId === 'string' && sessionModelId.trim() ? sessionModelId.trim() : '')
+  const explicitArgModel = typeof args.model === 'string' && args.model.trim() ? args.model.trim() : ''
+  let candidateSessionModel = typeof sessionModelId === 'string' && sessionModelId.trim() ? sessionModelId.trim() : ''
+  if (!explicitArgModel && candidateSessionModel && snapshot) {
+    const pinnedBase = splitRoutingCandidate(candidateSessionModel).modelId
+    if (pinnedBase && !findMediaModel(capability, pinnedBase, snapshot)) {
+      const otherKinds = ['image', 'video', 'audio'].filter((other) => other !== capability)
+      if (otherKinds.some((other) => Boolean(findMediaModel(other, pinnedBase, snapshot)))) {
+        candidateSessionModel = ''
+      }
+    }
+  }
+  const rawModel = explicitArgModel || candidateSessionModel
   const split = splitRoutingCandidate(rawModel)
   const modelId = split.modelId
   const explicitGroup = typeof args.group === 'string' && args.group.trim() ? args.group.trim() : null

@@ -1,5 +1,6 @@
 import { isModelEnabled } from '../gate/guard.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
+import { usableSnapshotModels } from '../catalog/cloud/view.js'
 import { getHealthyContractIndex, projectChatRows } from '../catalog/project.js'
 import {
   parseModelAndGroup,
@@ -90,6 +91,19 @@ export function enabledTextModels(text, gate, extraRows = []) {
   return [...rows.values()].filter((row) => row.enabled !== false && isModelEnabled(gate, row.id))
 }
 
+function rowModalities(row, chat) {
+  if (Array.isArray(row?.inputCapability?.modalities) && row.inputCapability.modalities.length > 0) {
+    return row.inputCapability.modalities
+  }
+  if (Array.isArray(row?.input) && row.input.length > 0) {
+    return row.input
+  }
+  if (Array.isArray(chat?.input) && chat.input.length > 0) {
+    return chat.input
+  }
+  return ['text']
+}
+
 /**
  * Resolve which model a one-shot request runs on. An omitted `model` uses
  * `text.defaultModel` on text-only, image, and video requests; `OMNIMUX_TEXT_
@@ -113,15 +127,18 @@ export function resolveTextRoute(request, text, env = process.env, gate, extraRo
   }
   const requested = typeof request.model === 'string' ? request.model.trim() : ''
   const { modelId: baseModelId, group: inlineGroup } = parseModelAndGroup(requested)
-  const targetBaseModel = baseModelId || resolveDefaultModel(enabled, text.defaultModel, env)
+  const resolvedSnapshot = snapshot ?? request?.snapshot
+  const gatewayIds = resolvedSnapshot ? new Set(usableSnapshotModels(resolvedSnapshot).keys()) : null
+  const defaultPool = gatewayIds && gatewayIds.size > 0
+    ? enabled.filter((item) => gatewayIds.has(item.id))
+    : enabled
+  const targetBaseModel = baseModelId || resolveDefaultModel(enabled, defaultPool, text.defaultModel, env, references, gatewayIds)
   const row = enabled.find((item) => item.id === targetBaseModel)
   if (!row) {
     throw new OmnimuxError('unknown-model', `model '${targetBaseModel}' is not on the enabled text whitelist`)
   }
   const chat = CHAT_BY_ID.get(row.id)
-  const input = Array.isArray(row.input)
-    ? row.input
-    : chat?.input ?? ['text']
+  const input = rowModalities(row, chat)
   for (const type of new Set(references.map((asset) => asset.type))) {
     if (!input.includes(type)) {
       throw new OmnimuxError('omnimux-invalid-request', `model '${row.id}' does not accept ${type} input`)
@@ -136,7 +153,6 @@ export function resolveTextRoute(request, text, env = process.env, gate, extraRo
   // A channel selection cannot ride the streaming path: `llm.stream` resolves a
   // declared session model id, so `model@group` never reaches the gateway.
   // `routed` tells the executor to use the direct chat path instead.
-  const resolvedSnapshot = snapshot ?? request?.snapshot
   const plan = resolveChannelPlan(baseModelId ? requested : row.id, {
     // 只有调用方显式给了策略才算"有意图"；否则不能传 'auto'，
     // 否则会把「没选渠道」的请求当成按 auto 排名自动选组。
@@ -218,21 +234,43 @@ function parseModelRows(value) {
 }
 
 /**
- * @param {Array<{ id: string }>} enabled
+ * @param {Array<{ id: string, input?: string[], inputCapability?: { modalities?: string[] } }>} enabled
+ * @param {Array<{ id: string, input?: string[], inputCapability?: { modalities?: string[] } }>} defaultPool
  * @param {string} configDefault
  * @param {Record<string, string | undefined>} env
+ * @param {Array<{ type: string }>} references
+ * @param {Set<string> | null} gatewayIds
  */
-function resolveDefaultModel(enabled, configDefault, env) {
+function resolveDefaultModel(enabled, defaultPool, configDefault, env, references = [], gatewayIds = null) {
   const overlay = typeof env.OMNIMUX_TEXT_DEFAULT_MODEL === 'string' ? env.OMNIMUX_TEXT_DEFAULT_MODEL.trim() : ''
-  const id = overlay || configDefault || enabled[0]?.id || ''
-  if (!id) {
-    throw new OmnimuxError('needs-provider', 'no enabled text model is available')
+  const explicit = overlay || configDefault
+  if (explicit) {
+    if (!enabled.some((item) => item.id === explicit)) {
+      throw new OmnimuxError(
+        'unknown-model',
+        `default text model '${explicit}' is not on the enabled text whitelist`,
+      )
+    }
+    return explicit
   }
-  if (!enabled.some((item) => item.id === id)) {
+  if (defaultPool.length === 0) {
     throw new OmnimuxError(
-      'unknown-model',
-      `default text model '${id}' is not on the enabled text whitelist`,
+      'needs-provider',
+      gatewayIds && gatewayIds.size > 0
+        ? 'no enabled text model is available in the current gateway catalog'
+        : 'no enabled text model is available',
     )
   }
-  return id
+  if (references.length > 0) {
+    const required = new Set(references.map((asset) => asset.type))
+    const compatible = defaultPool.find((item) => {
+      const mods = rowModalities(item, CHAT_BY_ID.get(item.id))
+      for (const type of required) {
+        if (!mods.includes(type)) return false
+      }
+      return true
+    })
+    if (compatible) return compatible.id
+  }
+  return defaultPool[0].id
 }

@@ -221,5 +221,18 @@ describe('text whitelist', () => {
       resetCurrentSnapshotResolver()
     }
   })
+
+  it('never defaults to a delisted local CHAT_MODEL_IDS row when the live snapshot sells other text models', () => {
+    const snapshot = structuredClone(readBundledSnapshot().snapshot)
+    snapshot.models = snapshot.models.filter((row) => row.id !== 'gemini-3.8-flash')
+    const extraRows = [
+      { id: 'gemini-4-argon', inputCapability: { modalities: ['text', 'image', 'video'] } },
+      { id: 'seed-evolving', inputCapability: { modalities: ['text', 'image', 'video'] } },
+    ]
+    const route = resolveTextRoute({ prompt: 'hi', video: '/tmp/a.mp4' }, parseTextConfig(undefined), {}, undefined, extraRows, snapshot)
+    assert.notEqual(route.modelId, 'gemini-3.8-flash')
+    assert.equal(route.modelId, 'gemini-4-argon')
+    assert.ok(route.input.includes('video'))
+  })
 })
 

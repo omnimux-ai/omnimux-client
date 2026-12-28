@@ -378,7 +378,7 @@ export function createImageReversePromptService(deps: ImageReversePromptServiceD
           });
           return current === inputFingerprint;
         },
-        model: modelRes.modelId,
+        ...(modelRes.deferToHub ? {} : { model: modelRes.modelId }),
         ...(signal ? { signal } : {}),
       });
       if (response && 'mode' in response && response.mode !== undefined && response.mode !== 'live') {

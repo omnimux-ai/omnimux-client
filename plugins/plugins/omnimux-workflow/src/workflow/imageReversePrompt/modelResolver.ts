@@ -8,9 +8,10 @@ interface AnalysisCatalogView {
   text?: unknown;
   models?: unknown;
   defaults?: { analysis?: unknown };
+  toolModel?: unknown;
 }
 
-export type ImageAnalyzeModelSource = 'image-modality' | 'analysis-default';
+export type ImageAnalyzeModelSource = 'image-modality' | 'analysis-default' | 'tool-model';
 export type ImageAnalyzeModelFailure = 'catalog-unavailable' | 'no-image-model';
 
 export interface ImageAnalyzeModelResolution {
@@ -18,6 +19,7 @@ export interface ImageAnalyzeModelResolution {
   modelId: string;
   source: ImageAnalyzeModelSource | '';
   reason: ImageAnalyzeModelFailure | '';
+  deferToHub?: boolean;
 }
 
 const NO_MODEL: ImageAnalyzeModelResolution = { ok: false, modelId: '', source: '', reason: 'no-image-model' };
@@ -58,9 +60,23 @@ function analysisRows(catalog: AnalysisCatalogView): unknown[] {
   });
 }
 
+function validConfiguredToolModel(raw: unknown): string {
+  const trimmed = text(raw);
+  if (!trimmed || trimmed === 'auto') return '';
+  const sep = trimmed.indexOf(':');
+  if (sep <= 0) return '';
+  const provider = trimmed.slice(0, sep).trim();
+  const model = trimmed.slice(sep + 1).trim();
+  return provider && model ? `${provider}:${model}` : '';
+}
+
 export function selectImageAnalyzeModel(catalog: unknown): ImageAnalyzeModelResolution {
   if (!isRecord(catalog)) return NO_CATALOG;
   const view: AnalysisCatalogView = catalog;
+  const toolModel = validConfiguredToolModel(view.toolModel);
+  if (toolModel) {
+    return { ok: true, modelId: toolModel, source: 'tool-model', reason: '', deferToHub: true };
+  }
   const rows = analysisRows(view);
   const executable = rows.filter(isExecutable);
   if (executable.length === 0) return rows.length > 0 ? NO_MODEL : NO_CATALOG;

@@ -129,3 +129,21 @@ test('describeVideoAnalyzeModelFailure names an actionable fix for each reason',
     /同步模型目录/,
   );
 });
+
+test('selectVideoAnalyzeModel defers to Hub when a valid toolModel is configured', () => {
+  const catalog = {
+    toolModel: 'custom-prov:video-model',
+    text: [row('vision', ['text', 'video'])],
+    defaults: { analysis: 'vision' },
+  };
+  assert.deepEqual(selectVideoAnalyzeModel(catalog), {
+    ok: true,
+    modelId: 'custom-prov:video-model',
+    source: 'tool-model',
+    reason: '',
+    deferToHub: true,
+  });
+  // 'auto' or malformed toolModel falls back to normal catalog selection
+  assert.equal(selectVideoAnalyzeModel({ ...catalog, toolModel: 'auto' }).modelId, 'vision');
+  assert.equal(selectVideoAnalyzeModel({ ...catalog, toolModel: 'missing-colon' }).modelId, 'vision');
+});

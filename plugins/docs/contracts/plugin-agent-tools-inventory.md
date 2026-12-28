@@ -100,7 +100,7 @@ superseded_by: null
 | 上传灵感封面/媒体素材 | 灵感上传组件 | `omnimux_inspiration_upload_media` | L2 | `Implemented` | 否 |
 | 查询灵感全量标签分类 | 灵感筛选栏 | `omnimux_inspiration_tags` | L2 | `Implemented` | 否 |
 | 查询灵感社区服务与抓取状态 | 灵感社区状态指示 | `omnimux_inspiration_status` | L2 | `Implemented` | 否 |
-| 查询当前实时目录中的可用模型、默认项与渠道组 | 模型目录 / `GET /omnimux/model-catalog` | `omnimux_models_list` | L2 | `Implemented` | 否 |
+| 查询当前实时目录中的可用模型、默认项（含多模态分析默认项与已配置的 `toolModel`）与渠道组 | 模型目录 / `GET /omnimux/model-catalog` | `omnimux_models_list` | L2 | `Implemented` | 否 |
 | 提交视频生成任务（可选 `dry_run`、`max_points`、`allow_unknown_cost`、`request_key` 做生前报价估算与幂等防重）。参考视频生成传 `operation: "video_multi_ref"` 与 `references: [{ type: "video", role: "reference", pathOrUrl }]`（本地文件先核对模型 `totalMaxDurationSec` 并在超限时用 `video_process` 的 `video_trim` 裁切），官方 H3 对口型接收一张图片和一段驱动音频 | 工作流视频生成节点 | `omnimux_video_submit` | L1 | `Implemented` | 否 |
 | 提交图片生成任务（透传契约声明的 `size`、`quality`、`n`、`version`、`complexity`、`background`、`outputFormat`、`seed` 等参数，支持 `dry_run`、`max_points`、`allow_unknown_cost`、`request_key`） | 工作流生图节点 | `omnimux_image_submit` | L1 | `Implemented` | 否 |
 | 提交音频生成任务，向执行中枢传递 `style` 与 `instrumental`（含显式 `false`），支持 `dry_run`、`max_points`、`allow_unknown_cost`、`request_key`。Suno 灵感模式接收主提示词和纯音乐开关，音频时长由模型决定 | 工作流生音频节点 | `omnimux_audio_submit` | L1 | `Implemented` | 否 |
@@ -309,8 +309,8 @@ superseded_by: null
 | 执行 FFmpeg 基础转码、切片、画面裁切、多镜像素切分、重定时（含本地静图推拉与运动曲线 DTW）、并排对比/像素差评分/慢放揭秘、自适应切点与 11 类转场检测、确定性画面取证、分层 `VIDEO.md` 视觉调研、叠加层清除、动作驱动分段/严格拼接、纯 JS 音频取证、可选 ONNX 音轨分离及本地人像/绿幕抠像（共 23 项子能力） | 内部处理引擎 | `video_process` | L1 | `Implemented` | 否 |
 | 提取视频关键帧并生成深度图序列 | 深度预估管线 | `video_depth` | L2 | `Implemented` | 否 |
 | 本地人像（MODNet ONNX）与绿幕色度（FFmpeg）智能抠像，支持透明/绿幕/纯色/虚化/遮罩输出 | 视频节点「智能抠像」 / `/api/workspaces/:id/video-matting` | `video_matting` | L2 | `Implemented` | 否 |
-| 分析视频场景、镜头运镜与色彩，支持可选融合 `video_forensics` 与 `audio_analyze` 确定性取证及反幻觉封顶 | AI 视频分析服务 | `video_analyze` | L2 | `Implemented` | 否 |
-| 逆向拆解视频生成结构化提示词 | 提示词工程管线 | `video_reverse_prompt` | L2 | `Implemented` | 否 |
+| 分析视频场景、镜头运镜与色彩，支持可选融合 `video_forensics` 与 `audio_analyze` 确定性取证及反幻觉封顶；透传 `sessionId` 供中枢按优先级解析模型 | AI 视频分析服务 | `video_analyze` | L2 | `Implemented` | 否 |
+| 逆向拆解视频生成结构化提示词；透传 `sessionId` 供中枢按优先级解析模型 | 提示词工程管线 | `video_reverse_prompt` | L2 | `Implemented` | 否 |
 
 ---
 

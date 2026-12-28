@@ -165,10 +165,24 @@ export function createDirectorAssistant({ host, getSeam, assetsStore, gateway, t
   }
   async function select(kind: 'text' | 'image', prompt: string, media?: Awaited<ReturnType<typeof image>>) {
     const catalog = await catalogSnapshot();
-    const candidates = choices(kind, catalog);
+    const defaults = (catalog?.defaults ?? {}) as Record<string, unknown>;
+    const preferredRaw = kind === 'text'
+      ? (defaults.analysis ?? defaults.text)
+      : defaults.image;
+    const preferredModelId = typeof preferredRaw === 'string' ? preferredRaw.trim() : '';
+    const models = (catalog?.models as Model[] | undefined) ?? [];
+    const modelById = new Map(models.map(model => [model.id, model]));
+    const candidates = [...choices(kind, catalog)].sort((a, b) => {
+      const aPreferred = preferredModelId && a.model === preferredModelId ? 0 : 1;
+      const bPreferred = preferredModelId && b.model === preferredModelId ? 0 : 1;
+      if (aPreferred !== bPreferred) return aPreferred - bPreferred;
+      const aDefaultGroup = modelById.get(a.model)?.channelGroups?.find(row => row.id === a.group)?.default === true ? 0 : 1;
+      const bDefaultGroup = modelById.get(b.model)?.channelGroups?.find(row => row.id === b.group)?.default === true ? 0 : 1;
+      return aDefaultGroup - bDefaultGroup;
+    });
     const fingerprint = buildUpstreamFingerprint({ prompt, assets: media ? [{ sourceNodeId: 'director-reference', type: 'image', mimeType: media.metadata.mime, sizeBytes: media.metadata.sizeBytes }] : [] });
     const candidate = candidates.find(choice => {
-      const raw = (catalog?.models as Model[] | undefined)?.find(model => model.id === choice.model);
+      const raw = modelById.get(choice.model);
       const group = raw?.channelGroups?.find(row => row.id === choice.group && row.enabled === true);
       if (!raw || !group) return false;
       const narrowed = narrowModelByLineConstraints(raw, raw.id, group.constraints);

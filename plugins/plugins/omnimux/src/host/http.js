@@ -129,8 +129,8 @@ export function mountHubHttp(httpCtx, deps) {
     const stopTextComplete = registerTextCompleteRoutes(webServer, {
       getConnection: deps.getConnection,
       getTextComplete: deps.getTextComplete || (() => httpCtx.get?.('textComplete')),
-      credentials: deps.credentials || httpCtx.get?.('credentials'),
-      settings: deps.settings || httpCtx.get?.('settings'),
+      getCredentials: () => deps.credentials ?? httpCtx.get?.('credentials'),
+      getSettings: () => deps.settings ?? httpCtx.get?.('settings'),
       env: process.env,
     })
     const stopByok = registerByokRoutes(webServer, {

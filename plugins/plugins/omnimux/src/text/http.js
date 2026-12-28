@@ -1,3 +1,5 @@
+import { buildModelCatalog } from '../catalog/list.js'
+import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { readJsonBody, requestRejection, sendJson } from '../http/server.js'
 import { completeTextViaChat } from './chat.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
@@ -13,7 +15,9 @@ const MAX_TEXT_HTTP_BODY_BYTES = 65536
  * @param {{
  *   getTextComplete?: () => { execute: Function } | undefined,
  *   textComplete?: { execute: Function },
+ *   getCredentials?: () => object | undefined,
  *   credentials?: object,
+ *   getSettings?: () => object | undefined,
  *   settings?: object,
  *   env?: Record<string, string | undefined>,
  * }} [deps]
@@ -73,14 +77,24 @@ export function registerTextCompleteRoutes(webServer, deps = {}) {
         }
 
         // 2. 回退通道：通过 completeTextViaChat 直接连接已配置的模型供应商
+        const settings = deps.getSettings?.() ?? deps.settings
+        const credentials = deps.getCredentials?.() ?? deps.credentials
+        const env = deps.env ?? process.env
+        const fallbackModel = model || buildModelCatalog({
+          env,
+          settingsDefaults: readScenarioSettings(settings),
+        }).defaults.text
+        if (!fallbackModel) {
+          throw new OmnimuxError('omnimux-unconfigured', '当前没有可用的默认文本模型，请先在模型设置中同步模型目录')
+        }
         const chatResult = await completeTextViaChat({
-          model: model || 'gemini-3.8-flash',
+          model: fallbackModel,
           prompt,
           system,
           maxTokens: maxTokens ?? HTTP_DEFAULT_MAX_TOKENS,
-          credentials: deps.credentials,
-          settings: deps.settings,
-          env: deps.env ?? process.env,
+          credentials,
+          settings,
+          env,
           fetcher: deps.fetcher,
         })
 

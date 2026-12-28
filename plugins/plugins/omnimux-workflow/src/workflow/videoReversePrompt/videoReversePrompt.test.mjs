@@ -382,6 +382,44 @@ test('reverse-prompt-video enforces containment, SSRF, security, live model, mod
     );
     assert.equal(importedOk.status, 200);
     assert.equal(importedOk.body.data.cameraMotion, '低机位平稳跟拍');
+
+    // Configured toolModel defers model pinning to Hub while remaining part of inputFingerprint.
+    const seenToolModelReqs = [];
+    const toolCatalog = { list: () => ({ ...catalog.list(), toolModel: 'custom:vision-pro' }) };
+    const toolRoutes = createVideoReversePromptRoutes({
+      store: makeFakeStore(root),
+      getSeam: (name) => {
+        if (name === 'modelCatalog') return toolCatalog;
+        if (name === 'headlessSkill') {
+          return {
+            run: async (req) => {
+              seenToolModelReqs.push(req);
+              return {
+                mode: 'live',
+                model: 'custom:vision-pro',
+                data: {
+                  prompt: 'p',
+                  subject: 's',
+                  camera_motion: 'm',
+                  lighting: 'l',
+                  style_tags: ['film'],
+                  negative_hints: '',
+                },
+              };
+            },
+          };
+        }
+        return undefined;
+      },
+    });
+    const toolRes = await toolRoutes.tryHandle(
+      'POST',
+      '/omnimux-workflow/api/workspaces/ws_rev/reverse-prompt-video',
+      makeLocalReq({ nodeId: 'v1', videoPath: src }),
+    );
+    assert.equal(toolRes.status, 200);
+    assert.equal('model' in seenToolModelReqs[0], false);
+    assert.equal(toolRes.body.data.model, 'custom:vision-pro');
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(outsideDir, { recursive: true, force: true });

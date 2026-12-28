@@ -36,10 +36,11 @@ interface AnalysisCatalogView {
   text?: unknown;
   models?: unknown;
   defaults?: { analysis?: unknown };
+  toolModel?: unknown;
 }
 
 /** Where the winning id came from; carried into logs and failure text. */
-export type VideoAnalyzeModelSource = 'video-modality' | 'analysis-default';
+export type VideoAnalyzeModelSource = 'video-modality' | 'analysis-default' | 'tool-model';
 
 /** Why no model could be chosen. */
 export type VideoAnalyzeModelFailure = 'catalog-unavailable' | 'no-video-model';
@@ -49,6 +50,7 @@ export interface VideoAnalyzeModelResolution {
   modelId: string;
   source: VideoAnalyzeModelSource | '';
   reason: VideoAnalyzeModelFailure | '';
+  deferToHub?: boolean;
 }
 
 const NO_MODEL: VideoAnalyzeModelResolution = { ok: false, modelId: '', source: '', reason: 'no-video-model' };
@@ -111,6 +113,16 @@ function analysisRows(catalog: AnalysisCatalogView): unknown[] {
   });
 }
 
+function validConfiguredToolModel(raw: unknown): string {
+  const trimmed = text(raw);
+  if (!trimmed || trimmed === 'auto') return '';
+  const sep = trimmed.indexOf(':');
+  if (sep <= 0) return '';
+  const provider = trimmed.slice(0, sep).trim();
+  const model = trimmed.slice(sep + 1).trim();
+  return provider && model ? `${provider}:${model}` : '';
+}
+
 function analysisDefaultId(catalog: AnalysisCatalogView): string {
   const defaults = catalog.defaults;
   return isRecord(defaults) ? text(defaults.analysis) : '';
@@ -127,6 +139,10 @@ function analysisDefaultId(catalog: AnalysisCatalogView): string {
 export function selectVideoAnalyzeModel(catalog: unknown): VideoAnalyzeModelResolution {
   if (!isRecord(catalog)) return NO_CATALOG;
   const view: AnalysisCatalogView = catalog;
+  const toolModel = validConfiguredToolModel(view.toolModel);
+  if (toolModel) {
+    return { ok: true, modelId: toolModel, source: 'tool-model', reason: '', deferToHub: true };
+  }
   const rows = analysisRows(view);
   const executable = rows.filter(isExecutable);
   if (executable.length === 0) return rows.length > 0 ? NO_MODEL : NO_CATALOG;
