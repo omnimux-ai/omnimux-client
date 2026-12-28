@@ -71,3 +71,20 @@
   - 修改理由：本 PR 新增多选视频派生操作 `video-merge`（`origin: 'video_merge'`），注册表数量按设计从 `22` 增至 `23`。
   - 新期望证据：同名测试更新为 `TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 23 个工具栏派生操作并满足统一契约`，并与 `DERIVED_TASK_ORIGINS` 全量对齐。
 - `VIDEO_LINEAGE_ORIGINS` 与 `ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES` 新增 `'video_merge': 'video'`。
+
+## 回归验证
+
+### 静音直拼输出音频状态探测与静默异常日志修复
+
+- 输入范围：两段无音轨兼容本地 MP4 在 `mode: 'copy'`、`keepAudio: true` 下的最终输出元数据探测，以及输出元数据探测失败分支。
+- 性质：输出探测必须传 `mediaKind: 'auto'` 并读取 `has_audio` 字段，全静音直拼返回 `hasAudio: false`；探测异常必须记录 `logger.warn` 而非空 `catch` 静默吞错。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/videoMerge/videoMerge.test.mjs`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux-workflow/src/workflow/videoMerge/videoMerge.test.mjs`（仅将 `service.ts` 中 `out.has_audio` 撤回为 `out.hasAudio`），用例 `videoMerge copy mode reports hasAudio false for silent outputs via mediaKind auto probe` 失败（退出码 1），报 `AssertionError: Expected values to be strictly equal: true !== false`。
+- 恢复后通过：恢复为 `out.has_audio` 后执行同一命令，7/7 全部通过，退出码为 0。
+
+### 亮色分段控件、工作区切换清理与英文报错回归覆盖
+
+- 输入范围：亮色主题下分段控件轨道/激活项令牌对比、打开拼接弹窗时切换工作区、英文语言下超过 600s 自动兼容总时长告警以及背景拖拽防误关。
+- 性质：轨道与激活态使用不同语义令牌，切换工作区清空弹窗片段且 `onConfirm` 二次校验工作区一致，英文告警不包含中文字符。
+- 原回归：`plugins/plugins/omnimux-workflow/src/shared/videoTools/videoToolsFoundation.test.mjs`
+- 覆盖边界：原回归校验视频工具注册表、血缘来源与安全路径契约基线；新增的拼接交互（排序、删除下限、英文告警、背景防误关、焦点恢复）与亮色令牌对比由 `VideoMergeModal.test.mjs` 验证，静音直拼探针与异常码净化由 `videoMerge.test.mjs` 验证，真实 FFmpeg 同构直拼/异构静音补轨/422 拒收由 `tests/e2e/video-merge.e2e.test.mjs` 验证。完整桌面壳多级分组拖拽及在线云端视频导入不在无头夹具范围内，需在真实宿主复核。

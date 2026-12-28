@@ -207,8 +207,10 @@ export function createVideoMergeService(deps: VideoMergeServiceDeps) {
         if (Number.isFinite(Number(out.height)) && Number(out.height) > 0) height = Math.round(Number(out.height));
         if (Number.isFinite(Number(out.fps)) && Number(out.fps) > 0) fps = Number(out.fps);
         if (typeof out.has_audio === 'boolean') hasAudio = out.has_audio;
-      } catch {
-        // Best-effort metadata refinement; keep verified procRes/sum values.
+      } catch (probeErr) {
+        logger.warn('video merge output metadata probe failed', {
+          code: probeErr instanceof Error ? probeErr.name : 'unknown',
+        });
       }
 
       const appliedMode: 'copy' | 'reencode' = r.appliedMode === 'reencode' ? 'reencode' : 'copy';
