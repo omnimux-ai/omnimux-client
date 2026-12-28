@@ -21,7 +21,8 @@ export type VideoToolId =
   | 'clip-reshoot'
   | 'smart-extend'
   | 'element-replace'
-  | 'creative-intro';
+  | 'creative-intro'
+  | 'hd-upscale';
 
 export type VideoToolCategory = 'analysis' | 'edit' | 'audio' | 'creative';
 
@@ -174,6 +175,13 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
     labelKey: 'pill.creativeIntro',
     iconKey: 'Sparkles',
     category: 'creative',
+    pinnable: true,
+  },
+  {
+    id: 'hd-upscale',
+    labelKey: 'pill.hdUpscale',
+    iconKey: 'Maximize2',
+    category: 'edit',
     pinnable: true,
   },
 ] as const;

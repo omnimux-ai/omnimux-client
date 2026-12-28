@@ -139,6 +139,7 @@ import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeM
 import { VideoBreakdownModal } from '../VideoTools/VideoBreakdownModal';
 import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal';
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
+import { VideoUpscaleModal } from '../VideoTools/VideoUpscaleModal';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
 import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
 import { VideoReshootBar } from '../VideoTools/VideoReshootBar';
@@ -159,6 +160,7 @@ import { useVideoReshootAction } from '../../hooks/useVideoReshootAction';
 import { useVideoSmartExtendAction } from '../../hooks/useVideoSmartExtendAction';
 import { useVideoElementReplaceAction } from '../../hooks/useVideoElementReplaceAction';
 import { useVideoCreativeIntroAction } from '../../hooks/useVideoCreativeIntroAction';
+import { useVideoUpscaleAction } from '../../hooks/useVideoUpscaleAction';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
 import { VIDEO_CROP_ORIGIN, type CropNormalizedRect } from '../../utils/planVideoCropDownstream.ts';
 import { VIDEO_REMOVE_SUBTITLE_ORIGIN } from '../../utils/planVideoCleanRegionDownstream.ts';
@@ -255,6 +257,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [videoBreakdownOpen, setVideoBreakdownOpen] = useState(false);
   const [videoElementReplaceOpen, setVideoElementReplaceOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
+  const [videoUpscaleOpen, setVideoUpscaleOpen] = useState(false);
   const [videoPreviewOpen, setVideoPreviewOpen] = useState(false);
   const [activeVideoInlineTool, setActiveVideoInlineTool] = useState<ActiveVideoInlineTool>(null);
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
@@ -1767,6 +1770,18 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSuccessClose: () => setVideoCreativeIntroOpen(false),
     t,
   });
+  const videoUpscaleAction = useVideoUpscaleAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    catalog: resolvedCatalog,
+    getLiveWorkspaceId,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
   const handleOpenRemoveSubtitle = useCallback((mode: SubtitleRemoveMode) => {
     const nextKind = mode === 'auto' ? 'subtitle-auto' : 'subtitle-box';
     if (activeVideoInlineTool?.kind === nextKind) {
@@ -1800,6 +1815,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSmartExtend: handleOpenSmartExtend,
     onElementReplace: () => setVideoElementReplaceOpen(true),
     onCreativeIntro: () => setVideoCreativeIntroOpen(true),
+    onHdUpscale: () => setVideoUpscaleOpen(true),
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -3202,6 +3218,24 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             videoModel={videoCreativeIntroAction.videoModel}
             onConfirm={videoCreativeIntroAction.runCreativeIntro}
             onClose={() => setVideoCreativeIntroOpen(false)}
+          />
+          <VideoUpscaleModal
+            open={videoUpscaleOpen}
+            label={label}
+            durationSeconds={
+              typeof (nodeData as Record<string, unknown>).duration === 'number'
+                ? ((nodeData as Record<string, unknown>).duration as number)
+                : undefined
+            }
+            width={nodeData.dimensions?.width}
+            height={nodeData.dimensions?.height}
+            models={videoUpscaleAction.models}
+            onConfirm={(payload) => {
+              if (videoUpscaleAction.runUpscale(payload)) {
+                setVideoUpscaleOpen(false);
+              }
+            }}
+            onClose={() => setVideoUpscaleOpen(false)}
           />
         </>
       )}
