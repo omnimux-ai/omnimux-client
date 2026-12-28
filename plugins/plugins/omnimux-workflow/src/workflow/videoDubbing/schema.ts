@@ -172,6 +172,19 @@ export function parseVideoDubPrepareRequest(raw: unknown): ParsedVideoDubPrepare
   return { nodeId, videoPath, targetLangs, preserveBgm };
 }
 
+function optionalTrimmedString(raw: unknown, field: string, maxLen: number): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string') {
+    throw new VideoDubbingError('invalid-request', `字段必须是字符串: ${field}`, 400);
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > maxLen) {
+    throw new VideoDubbingError('invalid-request', `字段长度超出上限: ${field}`, 400);
+  }
+  return trimmed;
+}
+
 export function parseVideoDubRenderRequest(raw: unknown): ParsedVideoDubRenderRequest {
   const body = asRecord(raw);
   const nodeId = requireNonEmptyString(body.nodeId, 'nodeId', 128);
@@ -184,17 +197,13 @@ export function parseVideoDubRenderRequest(raw: unknown): ParsedVideoDubRenderRe
     throw new VideoDubbingError('invalid-request', '音色模式无效', 400);
   }
   const modelId = requireNonEmptyString(body.modelId, 'modelId', 128);
-  const voice = typeof body.voice === 'string' && body.voice.trim()
-    ? body.voice.trim().slice(0, 128)
-    : undefined;
+  const voice = optionalTrimmedString(body.voice, 'voice', 128);
   const requiresReferenceAudio = parseStrictBoolean(
     body.requiresReferenceAudio,
     'requiresReferenceAudio',
     body.voiceMode === 'clone',
   );
-  const routingGroupId = typeof body.routingGroupId === 'string' && body.routingGroupId.trim()
-    ? body.routingGroupId.trim().slice(0, 128)
-    : undefined;
+  const routingGroupId = optionalTrimmedString(body.routingGroupId, 'routingGroupId', 128);
   const preserveBgm = parseStrictBoolean(body.preserveBgm, 'preserveBgm', true);
   const bgmVolume = parseStrictNumberIn(body.bgmVolume, 'bgmVolume', 0, 1, DUBBING_DEFAULT_BGM_VOLUME);
   let stemToken: string | undefined;
@@ -206,9 +215,7 @@ export function parseVideoDubRenderRequest(raw: unknown): ParsedVideoDubRenderRe
   }
   const speechStartSeconds = parseStrictNumberIn(body.speechStartSeconds, 'speechStartSeconds', 0, 360, 0);
   const fitDuration = parseStrictBoolean(body.fitDuration, 'fitDuration', true);
-  const sourceLabel = typeof body.sourceLabel === 'string' && body.sourceLabel.trim()
-    ? body.sourceLabel.trim().slice(0, 64)
-    : undefined;
+  const sourceLabel = optionalTrimmedString(body.sourceLabel, 'sourceLabel', 64);
 
   return {
     nodeId,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseVideoDubPrepareRequest, parseVideoDubRenderRequest } from './schema.ts';
@@ -62,6 +62,12 @@ test('schema validates prepare/render requests strictly and deduplicates targetL
   assert.throws(() => parseVideoDubRenderRequest({
     nodeId: 'n1', videoPath: '/src.mp4', targetLang: 'en', translatedText: 'Hi', voiceMode: 'clone', modelId: 'm', bgmVolume: 1.5,
   }), /越界/);
+  assert.throws(() => parseVideoDubRenderRequest({
+    nodeId: 'n1', videoPath: '/src.mp4', targetLang: 'en', translatedText: 'Hi', voiceMode: 'tts', modelId: 'm', voice: 123,
+  }), /字符串/);
+  assert.throws(() => parseVideoDubRenderRequest({
+    nodeId: 'n1', videoPath: '/src.mp4', targetLang: 'en', translatedText: 'Hi', voiceMode: 'tts', modelId: 'm', sourceLabel: 'a'.repeat(80),
+  }), /长度超出上限/);
 });
 
 test('parseDubTranslationResponse parses fenced JSON strictly and rejects missing languages', () => {
@@ -258,15 +264,112 @@ test('render service supports clone retry without stemToken, tts, cleanup on per
       mediaDir: env.mediaDir,
       getSeam: (n) => seams[n],
     });
-    const blocked = await routes.tryHandle('POST', '/omnimux-workflow/api/workspaces/ws1/dub-video/prepare', {
+    const blockedPrepare = await routes.tryHandle('POST', '/omnimux-workflow/api/workspaces/ws1/dub-video/prepare', {
       method: 'POST',
       url: '/omnimux-workflow/api/workspaces/ws1/dub-video/prepare',
       origin: 'https://evil.example',
       host: '127.0.0.1:8080',
       body: { nodeId: 'n1', videoPath: env.srcVideo, targetLangs: ['en'] },
     });
-    assert.equal(blocked?.status, 403);
-    assert.equal(blocked?.body.error, 'not-local');
+    assert.equal(blockedPrepare?.status, 403);
+    assert.equal(blockedPrepare?.body.error, 'not-local');
+
+    const blockedRender = await routes.tryHandle('POST', '/omnimux-workflow/api/workspaces/ws1/dub-video/render', {
+      method: 'POST',
+      url: '/omnimux-workflow/api/workspaces/ws1/dub-video/render',
+      origin: 'https://evil.example',
+      host: '127.0.0.1:8080',
+      body: { nodeId: 'n1', videoPath: env.srcVideo, targetLang: 'en', translatedText: 'Hi', voiceMode: 'tts', modelId: 'm' },
+    });
+    assert.equal(blockedRender?.status, 403);
+    assert.equal(blockedRender?.body.error, 'not-local');
+  } finally {
+    rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+test('prepare and render enforce duration range, deps-missing 503, AbortSignal forwarding, symlink denial, and cleanup', async () => {
+  const env = makeTempEnv();
+  try {
+    let seenSttSignal = null;
+    let duration = 0.5;
+    let stemsMissing = false;
+    let synthMode = 'submitted';
+    const seams = {
+      videoProcess: {
+        execute: async ({ capability, dest }) => {
+          if (capability === 'media_metadata') return { result: { duration } };
+          if (capability === 'audio_stems' && stemsMissing) {
+            const err = new Error('missing onnx');
+            err.code = 'audio-stems-deps-missing';
+            throw err;
+          }
+          writeFileSync(dest, 'audio-bytes');
+          return { result: {} };
+        },
+      },
+      speechToText: {
+        execute: async (req) => {
+          seenSttSignal = req.signal;
+          return { text: '你好', language: 'zh', segments: [{ start: 0, end: 1, text: '你好' }] };
+        },
+      },
+      textComplete: {
+        execute: async () => { throw new Error('translation boom'); },
+      },
+      audioGenerate: {
+        execute: async () => ({ mode: synthMode }),
+      },
+    };
+    const prepare = createVideoDubPrepareService({ store: env.store, mediaDir: env.mediaDir, getSeam: (n) => seams[n] });
+    const render = createVideoDubRenderService({ store: env.store, mediaDir: env.mediaDir, getSeam: (n) => seams[n] });
+
+    await assert.rejects(
+      prepare('ws1', parseVideoDubPrepareRequest({ nodeId: 'n1', videoPath: env.srcVideo, targetLangs: ['en'], preserveBgm: false })),
+      (err) => err?.code === 'duration-out-of-range' && err?.status === 422,
+    );
+
+    duration = 10;
+    stemsMissing = true;
+    await assert.rejects(
+      prepare('ws1', parseVideoDubPrepareRequest({ nodeId: 'n1', videoPath: env.srcVideo, targetLangs: ['en'], preserveBgm: true })),
+      (err) => err?.code === 'stems-deps-missing' && err?.status === 503,
+    );
+
+    // Prepare failure forwards AbortSignal to speechToText and removes stageDir.
+    stemsMissing = false;
+    const ac = new AbortController();
+    await assert.rejects(
+      prepare('ws1', parseVideoDubPrepareRequest({ nodeId: 'n1', videoPath: env.srcVideo, targetLangs: ['en'], preserveBgm: false }), ac.signal),
+      (err) => err?.code === 'dub-failed',
+    );
+    assert.equal(seenSttSignal, ac.signal);
+    const stemWsDir = join(env.mediaDir, 'dub-stems', 'ws1');
+    const leftover = existsSync(stemWsDir) ? readdirSync(stemWsDir) : [];
+    assert.deepEqual(leftover, []);
+
+    // Non-live audioGenerate response fails explicitly.
+    await assert.rejects(
+      render('ws1', parseVideoDubRenderRequest({
+        nodeId: 'n1', videoPath: env.srcVideo, targetLang: 'en', translatedText: 'Hi', voiceMode: 'tts', modelId: 'm', preserveBgm: false,
+      })),
+      (err) => err?.code === 'dub-failed' && err?.upstream?.code === 'incomplete-audio',
+    );
+
+    // Symlinked output directory is rejected fail-closed.
+    const symlinkDir = join(env.root, 'outside');
+    mkdirSync(symlinkDir, { recursive: true });
+    const linkTarget = join(env.mediaDir, 'dubbed-videos', 'ws-sym');
+    mkdirSync(join(env.mediaDir, 'dubbed-videos'), { recursive: true });
+    symlinkSync(symlinkDir, linkTarget);
+    const symStore = { ...env.store, get: () => ({ id: 'ws-sym' }) };
+    const symRender = createVideoDubRenderService({ store: symStore, mediaDir: env.mediaDir, getSeam: (n) => seams[n] });
+    await assert.rejects(
+      symRender('ws-sym', parseVideoDubRenderRequest({
+        nodeId: 'n1', videoPath: env.srcVideo, targetLang: 'en', translatedText: 'Hi', voiceMode: 'tts', modelId: 'm', preserveBgm: false,
+      })),
+      /symlink|escape|denied|dub-failed/i,
+    );
   } finally {
     rmSync(env.root, { recursive: true, force: true });
   }

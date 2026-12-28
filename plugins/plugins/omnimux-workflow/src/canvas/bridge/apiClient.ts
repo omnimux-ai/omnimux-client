@@ -416,10 +416,11 @@ export function runVideoMatting(
 export function prepareVideoDubbing(
   workspaceId: string,
   payload: import('../../workflow/videoDubbing/schema.ts').VideoDubPrepareRequest,
+  signal?: AbortSignal,
 ): Promise<ApiResult<import('../../workflow/videoDubbing/schema.ts').VideoDubPrepareResponse>> {
   return request<import('../../workflow/videoDubbing/schema.ts').VideoDubPrepareResponse>(
     WORKFLOW_API_ROUTES.videoDubPrepare(encodeURIComponent(workspaceId)),
-    { method: 'POST', body: payload },
+    { method: 'POST', body: payload, ...(signal ? { signal } : {}) },
   );
 }
 
@@ -427,10 +428,11 @@ export function prepareVideoDubbing(
 export function renderVideoDubbing(
   workspaceId: string,
   payload: import('../../workflow/videoDubbing/schema.ts').VideoDubRenderRequest,
+  signal?: AbortSignal,
 ): Promise<ApiResult<import('../../workflow/videoDubbing/schema.ts').VideoDubRenderResponse>> {
   return request<import('../../workflow/videoDubbing/schema.ts').VideoDubRenderResponse>(
     WORKFLOW_API_ROUTES.videoDubRender(encodeURIComponent(workspaceId)),
-    { method: 'POST', body: payload },
+    { method: 'POST', body: payload, ...(signal ? { signal } : {}) },
   );
 }
 

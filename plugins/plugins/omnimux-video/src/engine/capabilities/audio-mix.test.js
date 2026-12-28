@@ -39,7 +39,13 @@ test('video_audio_mix validate accepts valid inputs and rejects coercion/bounds'
   assert.throws(() => validate({ videoUrl: '/v.mp4', audioUrl: '  ' }), /audioUrl/)
   assert.throws(() => validate({ videoUrl: '/v.mp4', audioUrl: '/a.wav', audioVolume: '' }), /valid number/)
   assert.throws(() => validate({ videoUrl: '/v.mp4', audioUrl: '/a.wav', bgmVolume: true }), /valid number/)
+  assert.throws(() => validate({ videoUrl: '/v.mp4', audioUrl: '/a.wav', bgmVolume: false }), /valid number/)
   assert.throws(() => validate({ videoUrl: '/v.mp4', audioUrl: '/a.wav', offsetSec: '   ' }), /valid number/)
+  assert.throws(() => validate({ videoUrl: '/v.mp4', audioUrl: '/a.wav', audioVolume: ' 1.2 ' }), /valid number/)
+  assert.throws(() => validate({ videoUrl: '/v.mp4', audioUrl: '/a.wav', audioVolume: [] }), /valid number/)
+  assert.throws(() => validate({ videoUrl: '/v.mp4', audioUrl: '/a.wav', audioVolume: [1] }), /valid number/)
+  assert.throws(() => validate({ videoUrl: '/v.mp4', audioUrl: '/a.wav', audioVolume: Number.NaN }), /finite number/)
+  assert.throws(() => validate({ videoUrl: '/v.mp4', audioUrl: '/a.wav', offsetSec: Number.POSITIVE_INFINITY }), /finite number/)
   assert.throws(() => validate({ videoUrl: '/v.mp4', audioUrl: '/a.wav', audioVolume: 4 }), /\[0, 3\]/)
   assert.throws(() => validate({ videoUrl: '/v.mp4', audioUrl: '/a.wav', bgmVolume: -0.1 }), /\[0, 2\]/)
   assert.throws(() => validate({ videoUrl: '/v.mp4', audioUrl: '/a.wav', fitDuration: 'yes' }), /boolean/)
@@ -111,7 +117,39 @@ test('execute checks abort signal before touching dest', async () => {
   assert.equal(touched, false)
 })
 
-test('live FFmpeg smoke: mixes overflowing speech + BGM into h264+aac mp4 preserving duration', { skip: !hasFfmpeg() }, async () => {
+test('execute rejects videoUrl without video stream and bgmUrl without audio stream', async () => {
+  await assert.rejects(
+    execute(
+      { videoUrl: '/no-video.mp4', audioUrl: '/a.wav' },
+      {
+        dest: '/out.mp4',
+        addFile: () => {},
+        runFprobe: async () => JSON.stringify({ streams: [{ codec_type: 'audio', duration: '2' }], format: { duration: '2' } }),
+        runFfmpeg: async () => { throw new Error('should not invoke ffmpeg') },
+      },
+    ),
+    /video stream/,
+  )
+  await assert.rejects(
+    execute(
+      { videoUrl: '/v.mp4', audioUrl: '/a.wav', bgmUrl: '/no-audio.mp4' },
+      {
+        dest: '/out.mp4',
+        addFile: () => {},
+        runFprobe: async (args) => {
+          const target = args.at(-1)
+          if (target === '/v.mp4') return JSON.stringify({ streams: [{ codec_type: 'video', duration: '2' }], format: { duration: '2' } })
+          if (target === '/a.wav') return JSON.stringify({ streams: [{ codec_type: 'audio', duration: '2' }], format: { duration: '2' } })
+          return JSON.stringify({ streams: [{ codec_type: 'video', duration: '2' }], format: { duration: '2' } })
+        },
+        runFfmpeg: async () => { throw new Error('should not invoke ffmpeg') },
+      },
+    ),
+    /bgmUrl must contain a valid audio stream/,
+  )
+})
+
+test('live FFmpeg smoke: mixes overflowing speech + BGM into h264+aac mp4 preserving duration', { skip: !hasFfmpeg() ? '[environment-unavailable] ffmpeg/ffprobe missing' : false }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'audio-mix-smoke-'))
   try {
     const srcVideo = join(dir, 'src.mp4')

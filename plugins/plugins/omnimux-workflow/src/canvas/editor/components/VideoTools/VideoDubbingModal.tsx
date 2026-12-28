@@ -67,6 +67,7 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
+  const openGenRef = useRef(0);
 
   const activeModels = voiceMode === 'clone' ? voiceSelection.cloneModels : voiceSelection.ttsModels;
   const activeModel = useMemo(
@@ -79,6 +80,7 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
     const wasOpen = wasOpenRef.current;
     wasOpenRef.current = open;
     if (open && !wasOpen) {
+      openGenRef.current += 1;
       prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const defaultMode = voiceSelection.preferredMode ?? 'clone';
       setStep(1);
@@ -98,12 +100,21 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
       return () => cancelAnimationFrame(raf);
     }
     if (!open && wasOpen) {
+      openGenRef.current += 1;
       prevFocusRef.current?.focus();
     }
   }, [open, voiceSelection.defaultClone, voiceSelection.defaultTts, voiceSelection.preferredMode]);
 
   useEffect(() => {
     if (!open) return;
+    if (activeModels.length === 0 && voiceSelection.preferredMode && voiceMode !== voiceSelection.preferredMode) {
+      const nextMode = voiceSelection.preferredMode;
+      const nextList = nextMode === 'clone' ? voiceSelection.cloneModels : voiceSelection.ttsModels;
+      setVoiceMode(nextMode);
+      setSelectedModelId(nextList[0]?.modelId ?? '');
+      setSelectedVoice(nextList[0]?.voiceOptions[0]?.value ?? '');
+      return;
+    }
     if (activeModels.length > 0 && !activeModels.some((m) => m.modelId === selectedModelId)) {
       setSelectedModelId(activeModels[0]!.modelId);
       setSelectedVoice(activeModels[0]!.voiceOptions[0]?.value ?? '');
@@ -111,7 +122,7 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
       setSelectedModelId('');
       setSelectedVoice('');
     }
-  }, [activeModels, open, selectedModelId]);
+  }, [activeModels, open, selectedModelId, voiceMode, voiceSelection.cloneModels, voiceSelection.preferredMode, voiceSelection.ttsModels]);
 
   useCanvasDismissLayer({
     open,
@@ -143,10 +154,12 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
 
   const handlePrepare = async () => {
     if (!activeModel || selectedLangs.length === 0 || preparing) return;
+    const gen = openGenRef.current;
     setPreparing(true);
     setErrorMsg('');
     try {
       const res = await onPrepare({ targetLangs: selectedLangs, preserveBgm });
+      if (openGenRef.current !== gen) return;
       if (!res.ok) {
         setErrorMsg(res.error);
         return;
@@ -155,7 +168,9 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
       setEditedScripts({ ...res.data.translations });
       setStep(2);
     } finally {
-      setPreparing(false);
+      if (openGenRef.current === gen) {
+        setPreparing(false);
+      }
     }
   };
 
@@ -167,6 +182,7 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
         return;
       }
     }
+    const gen = openGenRef.current;
     setSubmitting(true);
     setErrorMsg('');
     try {
@@ -183,10 +199,15 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
         stemToken: prepared.stemToken,
         speechStartSeconds: prepared.speechStartSeconds,
       };
-      onClose();
-      void onConfirmRender(payload);
+      const ok = await onConfirmRender(payload);
+      if (openGenRef.current !== gen) return;
+      if (ok) {
+        onClose();
+      }
     } finally {
-      setSubmitting(false);
+      if (openGenRef.current === gen) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -350,6 +371,7 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
                     <span className="wf-video-dub-section__hint">{t('videoDub.bgmVolumeLabel')}</span>
                     <input
                       type="range"
+                      aria-label={t('videoDub.bgmVolumeLabel')}
                       min={0}
                       max={100}
                       value={Math.round(bgmVolume * 100)}
@@ -395,6 +417,7 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
                         </span>
                       </div>
                       <textarea
+                        aria-label={`${getDubbingLanguageLabel(code, locale)} (${code.toUpperCase()})`}
                         className="wf-video-dub-textarea"
                         maxLength={DUBBING_MAX_TEXT_LENGTH}
                         value={text}

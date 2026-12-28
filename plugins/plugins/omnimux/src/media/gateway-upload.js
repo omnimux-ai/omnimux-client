@@ -757,12 +757,31 @@ export async function hostLocalAssetsIfNeeded(payload, options) {
     }
   }
 
-  // 9. voice_clone / text_to_speech reference audio (indextts-2 via AutoDL)
+  // 9. voice_clone / text_to_speech reference audio (indextts-2 via AutoDL & generic speech payloads)
   if (typeof cloned.prompt_simple === 'string' && isLocalMediaSource(cloned.prompt_simple)) {
     cloned.prompt_simple = await hostOne(cloned.prompt_simple)
   }
   if (typeof cloned.reference_audio === 'string' && isLocalMediaSource(cloned.reference_audio)) {
     cloned.reference_audio = await hostOne(cloned.reference_audio)
+  }
+  if (typeof cloned.audio_url === 'string' && isLocalMediaSource(cloned.audio_url)) {
+    cloned.audio_url = await hostOne(cloned.audio_url)
+  }
+  if (Array.isArray(cloned.references)) {
+    cloned.references = await Promise.all(
+      cloned.references.map(async (item) => {
+        if (!item || typeof item !== 'object') return item
+        const row = /** @type {Record<string, unknown>} */ (item)
+        let next = row
+        if (typeof row.audio_url === 'string' && isLocalMediaSource(row.audio_url)) {
+          next = { ...next, audio_url: await hostOne(row.audio_url) }
+        }
+        if (typeof row.url === 'string' && isLocalMediaSource(row.url)) {
+          next = { ...next, url: await hostOne(row.url) }
+        }
+        return next
+      }),
+    )
   }
 
   if (hostH3Metadata && cloned.metadata) {

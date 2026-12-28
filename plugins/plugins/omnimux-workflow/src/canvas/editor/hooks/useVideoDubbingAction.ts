@@ -164,8 +164,8 @@ export function useVideoDubbingAction(input: UseVideoDubbingActionInput) {
       if (isTargetActive(workspaceId, targetId)) {
         const settlement = planVideoDubbingSettlement({ targetNodeId: targetId, error: msg });
         applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
+        toast.error(msg);
       }
-      toast.error(msg);
     } finally {
       releaseDerivedTask(VIDEO_DUBBING_ORIGIN, targetId);
     }
@@ -255,7 +255,7 @@ export function useVideoDubbingAction(input: UseVideoDubbingActionInput) {
       }
     };
     const workerCount = Math.min(MAX_PARALLEL_RENDERS, jobs.length);
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    void Promise.all(Array.from({ length: workerCount }, () => worker()));
     return true;
   }, [
     applyCanvasInputMutation,

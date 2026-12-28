@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, rm, stat, unlink } from 'node:fs/promises';
+import { lstat, mkdir, readdir, rm, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -87,9 +87,13 @@ export function mapVideoDubbingUpstreamError(error: unknown): VideoDubbingError 
   return new VideoDubbingError('dub-failed', FAILURE_MESSAGES['dub-failed']!, 502, { code: code || 'unknown' });
 }
 
+function getStagingBaseRoot(deps: VideoDubbingServiceDeps): string {
+  if (deps.mediaDir) return deps.mediaDir;
+  return join(tmpdir(), 'omnimux-dub-stems');
+}
+
 function getStagingRoot(deps: VideoDubbingServiceDeps, workspaceId: string): string {
-  if (deps.mediaDir) return join(deps.mediaDir, 'dub-stems', workspaceId);
-  return join(tmpdir(), 'omnimux-dub-stems', workspaceId);
+  return join(getStagingBaseRoot(deps), ...(deps.mediaDir ? ['dub-stems', workspaceId] : [workspaceId]));
 }
 
 async function safeUnlink(filePath: string): Promise<void> {
@@ -116,8 +120,8 @@ async function pruneExpiredStaging(root: string): Promise<void> {
     if (!isValidStemToken(entry)) return;
     const candidate = join(root, entry);
     try {
-      const info = await stat(candidate);
-      if (info.isDirectory() && now - info.mtimeMs > STAGING_TTL_MS) {
+      const info = await lstat(candidate);
+      if (!info.isSymbolicLink() && info.isDirectory() && now - info.mtimeMs > STAGING_TTL_MS) {
         await safeRmDir(candidate);
       }
     } catch {
@@ -251,10 +255,11 @@ export function createVideoDubPrepareService(deps: VideoDubbingServiceDeps) {
       );
     }
 
-    const stagingRoot = getStagingRoot(deps, workspaceId);
-    void pruneExpiredStaging(stagingRoot);
+    const stagingBaseRoot = getStagingBaseRoot(deps);
+    const stagingRoot = await resolveSafeProjectPath(getStagingRoot(deps, workspaceId), stagingBaseRoot, signal, { rejectSymlinks: true });
+    await pruneExpiredStaging(stagingRoot);
     const stemToken = randomUUID();
-    const stageDir = join(stagingRoot, stemToken);
+    const stageDir = await resolveSafeProjectPath(join(stagingRoot, stemToken), stagingRoot, signal, { rejectSymlinks: true });
 
     try {
       const extracted = await extractStemsOrAudio(videoProcess, absVideoPath, stageDir, input.preserveBgm, signal);
@@ -262,6 +267,7 @@ export function createVideoDubPrepareService(deps: VideoDubbingServiceDeps) {
         model: DEFAULT_SPEECH_TO_TEXT_MODEL,
         audio: extracted.vocalsPath,
         response_format: 'verbose_json',
+        ...(signal ? { signal } : {}),
       });
       if (signal?.aborted) {
         throw new VideoDubbingError('canceled', '多语种配音处理已取消', 502, { code: 'video-canceled' });
@@ -337,27 +343,30 @@ export function createVideoDubRenderService(deps: VideoDubbingServiceDeps) {
     const videoProcess = requireSeam<VideoProcessSeam>(deps, 'videoProcess', 'execute', '视频处理服务未就绪，请检查 omnimux-video 插件');
     const audioGenerate = requireSeam<AudioGenerateSeam>(deps, 'audioGenerate', 'execute', '语音合成服务未注入，请启用中枢 audioGenerate 服务');
 
-    const stagingRoot = getStagingRoot(deps, workspaceId);
-    const tmpWorkDir = join(stagingRoot, `render-${randomUUID()}`);
+    const stagingBaseRoot = getStagingBaseRoot(deps);
+    const stagingRoot = await resolveSafeProjectPath(getStagingRoot(deps, workspaceId), stagingBaseRoot, signal, { rejectSymlinks: true });
+    const tmpWorkDir = await resolveSafeProjectPath(join(stagingRoot, `render-${randomUUID()}`), stagingRoot, signal, { rejectSymlinks: true });
     await mkdir(tmpWorkDir, { recursive: true });
 
+    let containmentRoot: string;
     let outDir: string;
     let getMediaUrl: (filename: string) => string;
     let isManagedMediaDir = false;
     if (deps.mediaDir) {
-      const subDir = join('dubbed-videos', workspaceId);
-      outDir = join(deps.mediaDir, subDir);
+      containmentRoot = deps.mediaDir;
+      const urlSubDir = `dubbed-videos/${encodeURIComponent(workspaceId)}`;
+      outDir = await resolveSafeProjectPath(join(deps.mediaDir, 'dubbed-videos', workspaceId), containmentRoot, signal, { rejectSymlinks: true });
       isManagedMediaDir = true;
-      getMediaUrl = (filename: string) => `/omnimux-workflow/media/${subDir}/${filename}`;
+      getMediaUrl = (filename: string) => `/omnimux-workflow/media/${urlSubDir}/${encodeURIComponent(filename)}`;
     } else {
       const boundRoot = deps.store.resolveProjectRoot(workspaceId);
-      const root = boundRoot?.path || join(deps.store.workspacesDir, workspaceId);
-      outDir = join(root, '.omnimux', 'media', 'dubbed-videos');
+      containmentRoot = boundRoot?.path || join(deps.store.workspacesDir, workspaceId);
+      outDir = await resolveSafeProjectPath(join(containmentRoot, '.omnimux', 'media', 'dubbed-videos'), containmentRoot, signal, { rejectSymlinks: true });
       getMediaUrl = (filename: string) => localFileMediaUrl(join(outDir, filename));
     }
 
     const outName = `dub-${input.targetLang}-${randomUUID().slice(0, 8)}.mp4`;
-    const outPath = join(outDir, outName);
+    const outPath = await resolveSafeProjectPath(join(outDir, outName), outDir, signal, { rejectSymlinks: true });
     let outputWritten = false;
 
     try {
@@ -423,6 +432,7 @@ export function createVideoDubRenderService(deps: VideoDubbingServiceDeps) {
       await ensureNonEmptyRegularFile(dubbedAudioPath, 'dub-failed', '语音合成未生成有效音频文件');
 
       await mkdir(outDir, { recursive: true });
+      outputWritten = true;
       const mixRes = await videoProcess.execute({
         capability: 'video_audio_mix',
         input: {
@@ -435,7 +445,6 @@ export function createVideoDubRenderService(deps: VideoDubbingServiceDeps) {
         dest: outPath,
         signal,
       });
-      outputWritten = true;
       const sizeBytes = await ensureNonEmptyRegularFile(outPath, 'dub-failed', '配音合流未生成有效视频文件');
 
       let finalPath = outPath;

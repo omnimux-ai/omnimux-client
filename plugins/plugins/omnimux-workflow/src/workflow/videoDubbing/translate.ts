@@ -1,4 +1,7 @@
-import { getDubbingLanguageLabel } from '../../shared/videoTools/videoDubbingContract.ts';
+import {
+  DUBBING_MAX_TEXT_LENGTH,
+  getDubbingLanguageLabel,
+} from '../../shared/videoTools/videoDubbingContract.ts';
 import { VideoDubbingError } from './errors.ts';
 
 export function buildDubTranslationMessages(
@@ -78,7 +81,7 @@ export function parseDubTranslationResponse(
         code: 'missing-language',
       });
     }
-    out[code] = value.trim().slice(0, 5000);
+    out[code] = value.trim().slice(0, DUBBING_MAX_TEXT_LENGTH);
   }
   return out;
 }

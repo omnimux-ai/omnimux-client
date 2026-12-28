@@ -70,8 +70,28 @@ test('planVideoDubbingProvisioning creates non-overlapping downstream nodes and 
   });
   assert.equal(retry.mode, 'update');
   assert.equal(retry.nodePatches[0].data.mediaUrl, undefined);
+  assert.equal(retry.nodePatches[0].data.real_path, undefined);
   assert.equal(retry.nodePatches[0].data.dubbingHasBgm, undefined);
   assert.equal(retry.nodePatches[0].data.status, 'generating');
+
+  const sourceSnapshot = { id: 'src-1', position: { x: 0, y: 0 }, data: { status: 'completed', mediaUrl: '/src.mp4' } };
+  const activeNoop = planVideoDubbingProvisioning({
+    videoNodeId: 'src-1',
+    videoPosition: sourceSnapshot.position,
+    videoNodeWidth: 350,
+    existingNodeId: 'dub-en',
+    label: 'Intro EN',
+    params: SAMPLE_PARAMS,
+    currentNodes: [
+      sourceSnapshot,
+      { id: 'dub-en', position: { x: 470, y: 0 }, data: { executionStatus: 'running', status: 'generating' } },
+    ],
+    currentEdges: first.addEdges,
+    isNodeActive: () => true,
+  });
+  assert.equal(activeNoop.mode, 'noop');
+  assert.equal(activeNoop.nodePatches.length, 0);
+  assert.deepEqual(sourceSnapshot.data, { status: 'completed', mediaUrl: '/src.mp4' });
 });
 
 test('planVideoDubbingSettlement clears stale media on error and populates outputs on done', () => {
@@ -80,6 +100,7 @@ test('planVideoDubbingSettlement clears stale media on error and populates outpu
   assert.equal(errPlan.nodePatches[0].data.status, 'failed');
   assert.equal(errPlan.nodePatches[0].data.executionError, 'boom');
   assert.equal(errPlan.nodePatches[0].data.mediaUrl, undefined);
+  assert.equal(errPlan.nodePatches[0].data.real_path, undefined);
   assert.equal(errPlan.nodePatches[0].data.dubbingSpeechTempo, undefined);
 
   const okPlan = planVideoDubbingSettlement({

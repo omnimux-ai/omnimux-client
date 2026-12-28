@@ -12,15 +12,20 @@ const DEFAULT_BGM_VOLUME = 0.35
 const DEFAULT_AUDIO_BITRATE = '192k'
 const BITRATE_RE = /^\d{2,3}k$/i
 
+const STRICT_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/
+
 function parseStrictNumber(raw, label) {
-  if (typeof raw === 'boolean' || raw === '' || (typeof raw === 'string' && !raw.trim())) {
-    throw new VideoError('video-invalid-input', `video_audio_mix ${label} must be a valid number`)
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) {
+      throw new VideoError('video-invalid-input', `video_audio_mix ${label} must be a finite number`)
+    }
+    return raw
   }
-  const n = Number(raw)
-  if (!Number.isFinite(n)) {
-    throw new VideoError('video-invalid-input', `video_audio_mix ${label} must be a finite number`)
+  if (typeof raw === 'string' && STRICT_NUMBER_RE.test(raw)) {
+    const n = Number(raw)
+    if (Number.isFinite(n)) return n
   }
-  return n
+  throw new VideoError('video-invalid-input', `video_audio_mix ${label} must be a valid number`)
 }
 
 function validateNumberIn(raw, label, min, max, fallback) {

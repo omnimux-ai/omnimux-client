@@ -67,3 +67,29 @@
   - 原断言：校验 `TOOLBAR_DERIVED_ACTION_REGISTRY.length === 19` 与 `ids.size === 19`。
   - 必须改的理由：视频节点工具栏新增派生操作 `multilingual-dub`（`origin: 'video_dubbing'`），派生操作总数按真实实现增至 20。
   - 新期望证据：重命名为 `TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 20 个工具栏派生操作并满足统一契约`，断言长度与唯一 ID 数均为 20 且 `origins` 与 `DERIVED_TASK_ORIGINS` 完全一致。
+
+## 回归验证
+
+### 非 `indextts-2` 声音克隆漏传本地参考音 `audio_url` 与 `references[].audio_url`
+
+- 输入范围：包含本地绝对路径 `audio_url` 与 `references: [{ audio_url }]` 以及公网 `https://` 参考音 URL 的语音克隆/合成载荷。
+- 性质：`hostLocalAssetsIfNeeded` 必须将本地 `audio_url` 与 `references[].audio_url` 托管上传为公网下载链接，同时保持已有公网 `https://` URL 原样不变。
+- 属性用例：`plugins/plugins/omnimux/src/media/gateway-upload.test.js`
+- 撤回后失败：在本地隔离运行中临时将 `gateway-upload.js` 的 `cloned.audio_url` 托管分支置为 `if (false)` 后执行 `node --test plugins/plugins/omnimux/src/media/gateway-upload.test.js`，用例 `hosts local audio_url and references[].audio_url for speech/voice_clone payloads while keeping remote URLs intact` 触发 `AssertionError [ERR_ASSERTION]`（未匹配公网下载链接正则），退出码为 1。
+- 恢复后通过：恢复分支后与 `voice-clone.test.js` 联跑 25/25 全部通过，退出码为 0。
+
+### `video_audio_mix` 数值参数允许数组与空白字符串强转
+
+- 输入范围：`video_audio_mix` 的 `audioVolume`、`bgmVolume`、`offsetSec`，覆盖 `""`、`"   "`、`" 1.2 "`、`true`、`false`、`[]`、`[1]`、`NaN`、`Infinity` 及正常数值。
+- 性质：`parseStrictNumber` 必须拒绝数组、布尔值、带前后空白的字符串及非有限数值，抛出 `video-invalid-input`。
+- 属性用例：`plugins/plugins/omnimux-video/src/engine/capabilities/audio-mix.test.js`
+- 撤回后失败：在本地隔离运行中临时移除 `STRICT_NUMBER_RE.test(raw)` 守卫后执行 `node --test plugins/plugins/omnimux-video/src/engine/capabilities/audio-mix.test.js`，用例 `video_audio_mix validate accepts valid inputs and rejects coercion/bounds` 触发 `AssertionError [ERR_ASSERTION]: Missing expected exception.`，退出码为 1。
+- 恢复后通过：恢复守卫后同一命令 6/6 全部通过（含真实 FFmpeg 混音烟雾测试），退出码为 0。
+
+### 配音渲染写入目录缺少符号链接收敛校验
+
+- 输入范围：`mediaDir/dubbed-videos/<workspaceId>` 为指向容器外部目录的符号链接。
+- 性质：`createVideoDubRenderService` 在 `mkdir` 与 `videoProcess.execute` 前必须通过 `resolveSafeProjectPath(..., { rejectSymlinks: true })` 拒绝符号链接输出目录。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/videoDubbing/videoDubbing.test.mjs`
+- 撤回后失败：在本地隔离运行中临时将 `outDir` 退回裸 `join(deps.mediaDir, 'dubbed-videos', workspaceId)` 后执行 `node --test plugins/plugins/omnimux-workflow/src/workflow/videoDubbing/videoDubbing.test.mjs`，用例 `prepare and render enforce duration range, deps-missing 503, AbortSignal forwarding, symlink denial, and cleanup` 触发 `AssertionError [ERR_ASSERTION]`（错误不匹配符号链接拒绝正则），退出码为 1。
+- 恢复后通过：恢复 `resolveSafeProjectPath(..., { rejectSymlinks: true })` 后同一命令 6/6 全部通过，退出码为 0。

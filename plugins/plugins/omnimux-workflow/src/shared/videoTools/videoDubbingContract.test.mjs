@@ -102,4 +102,29 @@ test('listCloudDubVoiceModels discovers live clone and tts models and honors cha
   const selected = resolveDefaultDubVoiceSelection(catalog);
   assert.equal(selected.preferredMode, 'clone');
   assert.equal(selected.defaultTts?.modelId, 'tts-primary');
+
+  const ttsOnly = resolveDefaultDubVoiceSelection({
+    models: [
+      {
+        id: 'hidden-clone',
+        label: 'Hidden',
+        visible: false,
+        operations: [{ id: 'voice_clone', listed: true, output: { type: 'audio' }, inputs: [] }],
+      },
+      {
+        id: 'unselectable-clone',
+        label: 'Unselectable',
+        selectable: false,
+        operations: [{ id: 'voice_clone', listed: true, output: { type: 'audio' }, inputs: [] }],
+      },
+      {
+        id: 'alias-tts',
+        label: 'Alias TTS',
+        operations: [{ id: 'tts_generate', aliases: ['text_to_speech'], listed: true, output: { type: 'audio' }, inputs: [] }],
+      },
+    ],
+  });
+  assert.equal(ttsOnly.preferredMode, 'tts');
+  assert.equal(ttsOnly.cloneModels.length, 0);
+  assert.equal(ttsOnly.defaultTts?.modelId, 'alias-tts');
 });
