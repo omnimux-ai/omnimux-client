@@ -39,11 +39,17 @@
 
 ## 回归验证
 
-- 输入范围：本地视频路径（含工作区、绑定项目、媒体目录、`?rel=`、`?path=`、`/media/`、带前导空格远程链接、`file://`/`concat:` 协议、目录穿越、虚拟媒体 `?path=` 走私与逃逸符号链接）、0.25x 至 4x 倍速档位与 1x 无操作、600s/18000 帧上限、以及链式变速与失败重试。
-- 性质与断言：
-  - `resolveStrictLocalVideoPath` 拒绝全部远程协议、目录穿越、虚拟媒体 `?path=` 走私与逃逸符号链接，放行媒体目录内正常文件；`videoProcess` 缺失返回 503，空输出返回 502。
-  - `VideoRetimeModal` 样式仅消费真实 `--omnimux-accent-container`/`--omnimux-accent-on-container` 与 `--dsw-alias-bg-layer-2` 令牌，禁用态与 Escape 关闭正常。
-  - `MaterialNode` 区分当前节点 `duration`（用于再次变速）与 `sourceVideoDuration`（用于失败重试），避免链式变速误用祖父节点时长；重试与自愈清空旧 `duration`/`dimensions`。
-  - 真实 FFmpeg 端到端测试校验 0.5x（约 4s，含音轨）、2x（约 1s，含音轨）、0.25x（约 8s）与 4x（约 0.5s）。
-- 撤回与恢复实跑结果：初版评审前提交 `b1ffc898f` 存在非真实 accent 令牌、链式时长串用与 `resolveSafeVideoSource` 宽松输入问题；修复提交补齐上述护栏与回归用例后，`omnimux-workflow` 构建及定向测试 36/36 全绿，包含 0.25x/0.5x/2x/4x 真实 FFmpeg 端到端验证。
-- 兄弟路径排查：同步在图片本地去水印分支的 `imageCleanRegion/service.ts` 对齐了 `.trim()` 前置协议校验、虚拟媒体 `?path=` 拦截与临时目录有限重试清理。
+### 变速弹窗强调色令牌与本地路径边界加固
+
+- 输入范围：`videoTools.css` 中 `.wf-video-retime-preset--active` 规则，以及 `resolveStrictLocalVideoPath` 处理前导空格远程链接、`file://`/`concat:` 协议、目录穿越、虚拟媒体 `?path=` 走私与逃逸符号链接。
+- 性质：强调色令牌仅引用宿主真实定义的 `--omnimux-accent-container` 与 `--omnimux-accent-on-container`，且本地输入路径仅放行受控目录内普通文件。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/components/VideoTools/VideoRetimeModal.test.mjs`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux-workflow/src/canvas/editor/components/VideoTools/VideoRetimeModal.test.mjs`（仅将 `.wf-video-retime-preset--active` 中的 `--omnimux-accent-container` 撤回为 `--omnimux-accent-soft`），用例失败（退出码 1），报 `AssertionError: The input did not match the regular expression /--omnimux-accent-container/`。
+- 恢复后通过：恢复修复后执行同一命令，3/3 全部通过，退出码为 0。
+
+### 路径边界与链式时长回归覆盖
+
+- 输入范围：含前导空格的 `https://`、`file://`、`concat:`、`../`、虚拟媒体 `?path=` 参数、逃逸符号链接、缺失 `videoProcess` seam、空输出文件，以及链式二次变速节点。
+- 性质：上述非法路径与异常依赖按约定返回 400/503/502，且二次变速读取当前节点 `duration`，失败重试读取 `sourceVideoDuration`。
+- 原回归：`plugins/plugins/omnimux-workflow/src/workflow/videoRetime/videoRetime.test.mjs`
+- 覆盖边界：原用例在节点与路由层验证了非法路径拒收、503/502 错误码、以及真实 FFmpeg 0.5x/2x/0.25x/4x 端到端时长与音轨输出（`tests/e2e/video-retime.e2e.test.mjs`）；完整桌面壳中多级分组拖拽及在线云端视频导入不在本地无头夹具覆盖范围内，需结合真实宿主复核。
