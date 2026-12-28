@@ -51,5 +51,5 @@
 
 - 输入范围：含前导空格的 `https://`、`file://`、`concat:`、`../`、虚拟媒体 `?path=` 参数、逃逸符号链接、缺失 `videoProcess` seam、空输出文件，以及链式二次变速节点。
 - 性质：上述非法路径与异常依赖按约定返回 400/503/502，且二次变速读取当前节点 `duration`，失败重试读取 `sourceVideoDuration`。
-- 原回归：`plugins/plugins/omnimux-workflow/src/workflow/videoRetime/videoRetime.test.mjs`
-- 覆盖边界：原用例在节点与路由层验证了非法路径拒收、503/502 错误码、以及真实 FFmpeg 0.5x/2x/0.25x/4x 端到端时长与音轨输出（`tests/e2e/video-retime.e2e.test.mjs`）；完整桌面壳中多级分组拖拽及在线云端视频导入不在本地无头夹具覆盖范围内，需结合真实宿主复核。
+- 原回归：`plugins/plugins/omnimux-workflow/src/shared/videoTools/videoToolsFoundation.test.mjs`
+- 覆盖边界：原回归校验视频工具注册表、血缘来源与安全路径契约基线；新增的严格本地路径边界（503/502/符号链接/虚拟路径 `?path=` 拦截）与真实 FFmpeg 0.5x/2x/0.25x/4x 输出时长及音轨由本 PR 新增的 `videoRetime.test.mjs` 与 `tests/e2e/video-retime.e2e.test.mjs` 验证。完整桌面壳多级分组拖拽及在线云端视频导入不在无头夹具范围内，需在真实宿主复核。
