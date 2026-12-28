@@ -21,7 +21,8 @@ export type VideoToolId =
   | 'creative-intro'
   | 'hd-upscale'
   | 'smart-matting'
-  | 'multilingual-dub';
+  | 'multilingual-dub'
+  | 'video-retime';
 
 export type VideoToolCategory = 'analysis' | 'edit' | 'audio' | 'creative';
 

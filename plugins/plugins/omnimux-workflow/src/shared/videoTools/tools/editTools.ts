@@ -57,3 +57,12 @@ export const SMART_MATTING_VIDEO_TOOL: VideoToolDef = {
   category: 'edit',
   pinnable: true,
 };
+
+export const VIDEO_RETIME_VIDEO_TOOL: VideoToolDef = {
+  id: 'video-retime',
+  labelKey: 'pill.videoRetime',
+  iconKey: 'Gauge',
+  category: 'edit',
+  pinnable: true,
+  minDurationSeconds: 0.1,
+};

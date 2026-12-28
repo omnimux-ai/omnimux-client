@@ -129,6 +129,9 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: extract portrait or chroma-key matted video locally. */
   videoMatting: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/video-matting`,
+  /** POST: adjust video playback speed locally via FFmpeg video_retime. */
+  retimeVideo: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/retime-video`,
   /** POST: prepare multilingual dubbing (extract/separate audio, transcribe, translate). */
   videoDubPrepare: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/dub-video/prepare`,

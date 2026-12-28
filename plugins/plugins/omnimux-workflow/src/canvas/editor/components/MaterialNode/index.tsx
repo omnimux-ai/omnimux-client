@@ -141,6 +141,7 @@ import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoUpscaleModal } from '../VideoTools/VideoUpscaleModal';
 import { VideoMattingModal } from '../VideoTools/VideoMattingModal';
+import { VideoRetimeModal } from '../VideoTools/VideoRetimeModal';
 import { VideoDubbingModal } from '../VideoTools/VideoDubbingModal';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
 import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
@@ -166,6 +167,9 @@ import { useVideoUpscaleAction } from '../../hooks/useVideoUpscaleAction';
 import { useVideoMattingAction } from '../../hooks/useVideoMattingAction';
 import { VIDEO_MATTING_ORIGIN } from '../../utils/planVideoMattingDownstream.ts';
 import type { VideoMattingDraft } from '../../../../shared/videoTools/videoMattingContract.ts';
+import { useVideoRetimeAction } from '../../hooks/useVideoRetimeAction';
+import { VIDEO_RETIME_ORIGIN } from '../../utils/planVideoRetimeDownstream.ts';
+import type { VideoRetimeDraft } from '../../../../shared/videoTools/videoRetimeContract.ts';
 import { useVideoDubbingAction } from '../../hooks/useVideoDubbingAction';
 import { VIDEO_DUBBING_ORIGIN, type DubbingSavedParams } from '../../utils/planVideoDubbingDownstream.ts';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
@@ -266,6 +270,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
   const [videoUpscaleOpen, setVideoUpscaleOpen] = useState(false);
   const [videoMattingOpen, setVideoMattingOpen] = useState(false);
+  const [videoRetimeOpen, setVideoRetimeOpen] = useState(false);
   const [videoDubbingOpen, setVideoDubbingOpen] = useState(false);
   const [videoPreviewOpen, setVideoPreviewOpen] = useState(false);
   const [activeVideoInlineTool, setActiveVideoInlineTool] = useState<ActiveVideoInlineTool>(null);
@@ -1816,6 +1821,33 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
     t,
   });
+  const videoRetimeAction = useVideoRetimeAction({
+    nodeId: id,
+    label,
+    nodeWidth,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    sourceDurationSeconds:
+      typeof (nodeData as Record<string, unknown>).sourceVideoDuration === 'number'
+        ? ((nodeData as Record<string, unknown>).sourceVideoDuration as number)
+        : typeof (nodeData as Record<string, unknown>).duration === 'number'
+          ? ((nodeData as Record<string, unknown>).duration as number)
+          : undefined,
+    savedDraft: (nodeData as Record<string, unknown>).retimeDraft as Partial<VideoRetimeDraft> | undefined,
+    sourceVideoNodeId:
+      typeof nodeData.sourceVideoNodeId === 'string' ? nodeData.sourceVideoNodeId : undefined,
+    sourceVideoPath:
+      typeof nodeData.sourceVideoPath === 'string' ? nodeData.sourceVideoPath : undefined,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    getWorkspaceId: () => resolvedWorkspaceIdRef.current ?? null,
+    isTargetActive,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
   const videoDubbingAction = useVideoDubbingAction({
     nodeId: id,
     label,
@@ -1878,6 +1910,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onHdUpscale: () => setVideoUpscaleOpen(true),
     onSmartMatting: () => setVideoMattingOpen(true),
     onMultilingualDub: () => setVideoDubbingOpen(true),
+    onVideoRetime: () => setVideoRetimeOpen(true),
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -2420,6 +2453,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [VIDEO_CROP_ORIGIN]: 'videoCrop.toast.interrupted',
       [VIDEO_REMOVE_SUBTITLE_ORIGIN]: 'removeSubtitle.toast.interrupted',
       [VIDEO_MATTING_ORIGIN]: 'videoMatting.toast.interrupted',
+      [VIDEO_RETIME_ORIGIN]: 'videoRetime.toast.interrupted',
       [VIDEO_DUBBING_ORIGIN]: 'videoDub.toast.interrupted',
       [VIDEO_SEPARATE_VIDEO_ORIGIN]: 'separateAv.toast.interrupted',
       [VIDEO_SEPARATE_AUDIO_ORIGIN]: 'separateAv.toast.interrupted',
@@ -2445,7 +2479,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       ...(staleOrigin === AUDIO_EXTRACT_ORIGIN ? { audioExtractActive: true } : {}),
       ...(staleOrigin === VIDEO_REVERSE_PROMPT_ORIGIN
         ? { content: '', reversePromptModel: undefined }
-        : staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || staleOrigin === VIDEO_DUBBING_ORIGIN
+        : staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || staleOrigin === VIDEO_RETIME_ORIGIN || staleOrigin === VIDEO_DUBBING_ORIGIN
         ? {
             realPath: undefined,
             real_path: undefined,
@@ -2465,7 +2499,14 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                   mattingBackground: undefined,
                   mattingAudioPreserved: undefined,
                 }
-              : staleOrigin === VIDEO_DUBBING_ORIGIN
+              : staleOrigin === VIDEO_RETIME_ORIGIN
+                ? {
+                    retimeAppliedSpeed: undefined,
+                    retimeAppliedMode: undefined,
+                    retimeKeepAudio: undefined,
+                    retimeDegraded: undefined,
+                  }
+                : staleOrigin === VIDEO_DUBBING_ORIGIN
                 ? {
                     dubbingHasBgm: undefined,
                     dubbingSpeechTempo: undefined,
@@ -2715,6 +2756,16 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         },
       };
     }
+    if (nodeData.origin === VIDEO_RETIME_ORIGIN) {
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.regenerate'),
+          onClick: () => { void videoRetimeAction.retryRetime(); },
+          disabled: isDerivedTaskActive(VIDEO_RETIME_ORIGIN, id),
+        },
+      };
+    }
     if (nodeData.origin === VIDEO_DUBBING_ORIGIN) {
       return {
         hint: t('node.offlineDerivedHint'),
@@ -2767,6 +2818,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     videoCropAction,
     videoDubbingAction,
     videoMattingAction,
+    videoRetimeAction,
     videoSeparateAction,
     videoTrimAction,
   ]);
@@ -2814,6 +2866,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     }
     if (materialType === 'video' && nodeData.origin === VIDEO_MATTING_ORIGIN) {
       void videoMattingAction.retryMatting();
+      return;
+    }
+    if (materialType === 'video' && nodeData.origin === VIDEO_RETIME_ORIGIN) {
+      void videoRetimeAction.retryRetime();
       return;
     }
     if (materialType === 'video' && nodeData.origin === VIDEO_DUBBING_ORIGIN) {
@@ -3359,6 +3415,22 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
               void videoMattingAction.runMatting(draft);
             }}
             onClose={() => setVideoMattingOpen(false)}
+          />
+          <VideoRetimeModal
+            open={videoRetimeOpen}
+            label={label}
+            durationSeconds={
+              typeof (nodeData as Record<string, unknown>).duration === 'number'
+                ? ((nodeData as Record<string, unknown>).duration as number)
+                : undefined
+            }
+            width={nodeData.dimensions?.width}
+            height={nodeData.dimensions?.height}
+            onConfirm={(draft) => {
+              setVideoRetimeOpen(false);
+              void videoRetimeAction.runRetime(draft);
+            }}
+            onClose={() => setVideoRetimeOpen(false)}
           />
           <VideoDubbingModal
             open={videoDubbingOpen}
