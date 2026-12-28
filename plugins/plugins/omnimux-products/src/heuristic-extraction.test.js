@@ -239,4 +239,49 @@ describe('heuristic extraction cleanup', () => {
       },
     ), { numRuns: 100 })
   })
+
+  it('handles attrOf data-* siblings, unquoted trailing slash, mixed interactive li, srcset grammar, and linear malformed HTML', () => {
+    const html = `<!doctype html><html><body>
+      <header data-href=https://example.com/><ul><li>Header Nav Item</li></ul></header>
+      <main>
+        <p>Long enough product description inside main to keep semantic scope active.</p>
+        <ul>
+          <li><a href="/a">Learn</a> <button type="button">Buy</button></li>
+          <li data-href=/foo/>Smudge-proof finish all day</li>
+        </ul>
+        <img data-src="data:image/gif;base64,AA==" src="/products/real1.jpg" />
+        <img data-srcset="/icons/a.svg 100w" srcset="/products/real2.jpg 800w" />
+        <img data-width="16" src="/products/real3.jpg" />
+        <img data-role="presentation" src="/products/real4.jpg" />
+        <img data-aria-hidden="true" src="/products/real5.jpg" />
+      </main>
+    </body></html>`
+    const page = parseHtmlDocument(html, PAGE_URL)
+    assert.deepEqual(page.bullets, ['Smudge-proof finish all day'])
+    assert.deepEqual(page.images, [
+      '/products/real1.jpg',
+      '/products/real2.jpg',
+      '/products/real3.jpg',
+      '/products/real4.jpg',
+      '/products/real5.jpg',
+    ])
+
+    assert.equal(pickBestSrcsetUrl('/img/400w,800h/pic.jpg 800w'), '/img/400w,800h/pic.jpg')
+    assert.equal(pickBestSrcsetUrl('default.jpg, small.jpg 400w'), 'small.jpg')
+    assert.equal(isNoiseImageUrl('https://cdn.example.com/products/blank-tshirt.jpg'), false)
+
+    assert.equal(capText('Save $1,200 on this ultra-long product description', 12), 'Save $1,200')
+    assert.equal(capText('https://shop.example.com/product-long-path', 10), 'https://sh')
+    assert.equal(capText('Enriched with Vitamin A complex for glow', 25), 'Enriched with Vitamin A')
+
+    assert.equal(isNavigationText('zh-CN - Home'), true)
+    assert.equal(isNavigationText('en-US - Shop'), true)
+    assert.equal(isNavigationText('---'), true)
+    assert.equal(isNavigationText('IT'), false)
+    assert.equal(isNavigationText('AR'), false)
+
+    const startMs = Date.now()
+    parseHtmlDocument('<header '.repeat(20000) + '<li '.repeat(10000) + '<img '.repeat(10000) + '<li>' + '<a>'.repeat(20000) + '</li>', PAGE_URL)
+    assert.equal(Date.now() - startMs < 1000, true, 'malformed unclosed HTML must parse linearly')
+  })
 })

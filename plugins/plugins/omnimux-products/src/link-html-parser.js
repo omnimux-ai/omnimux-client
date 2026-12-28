@@ -47,14 +47,14 @@ const NAVIGATION_WORDS = [
 const NAVIGATION_SET = new Set(NAVIGATION_WORDS)
 
 const LOCALE_CODES = new Set([
-  'en', 'es', 'fr', 'de', 'it', 'pt', 'nl', 'ja', 'ko', 'zh', 'ar', 'ru',
-  'en-us', 'en-gb', 'zh-cn', 'zh-tw', 'zh-hk', 'fr-fr', 'de-de', 'es-es', 'es-mx', 'ja-jp', 'ko-kr', 'pt-br',
+  'en', 'es', 'fr', 'de', 'pt', 'nl', 'ja', 'ko', 'zh', 'ru',
+  'en-us', 'en-gb', 'zh-cn', 'zh-tw', 'zh-hk', 'fr-fr', 'de-de', 'es-es', 'es-mx', 'it-it', 'ja-jp', 'ko-kr', 'pt-br', 'ar-sa',
 ])
 
 const LOCALE_SWITCHER_RE = /^(?:choose|select|change|switch)\s+(?:your\s+)?(?:language|region|country|currency|locale)(?:\s*[:：\-—–]\s*.*)?$/i
 const LOCALE_SWITCHER_ZH_RE = /^(?:选择|切换)(?:语言|地区|国家|货币)(?:\s*[:：\-—–]\s*.*)?$/
 
-const DANGLING_ENGLISH_WORD_RE = /\s+(?:by|of|for|with|and|or|to|in|on|at|from|as|the|a|an)$/i
+const DANGLING_ENGLISH_WORD_CASE_RE = /(?:\s+(?:[bB][yY]|[oO][fF]|[fF][oO][rR]|[wW][iI][tT][hH]|[aA][nN][dD]|[oO][rR]|[tT][oO]|[iI][nN]|[oO][nN]|[aA][tT]|[fF][rR][oO][mM]|[aA][sS]|[tT][hH][eE]|[aA][nN])|\s+a)$/
 
 /**
  * @typedef {object} ParsedPage
@@ -72,11 +72,165 @@ const DANGLING_ENGLISH_WORD_RE = /\s+(?:by|of|for|with|and|or|to|in|on|at|from|a
  * @param {string} name
  * @returns {string}
  */
+/**
+ * Linear HTML attribute parser avoiding regex `\b` prefix collisions
+ * (`src` never matches `data-src`, `role` never matches `data-role`, etc.).
+ *
+ * @param {string} rawAttrs
+ * @returns {Record<string, string>}
+ */
+function parseAttributes(rawAttrs) {
+  /** @type {Record<string, string>} */
+  const attrs = Object.create(null)
+  const s = String(rawAttrs ?? '')
+  let i = 0
+  const len = s.length
+  while (i < len) {
+    while (i < len && (s.charCodeAt(i) <= 32 || s[i] === '/')) i += 1
+    if (i >= len) break
+    const nameStart = i
+    while (i < len && s.charCodeAt(i) > 32 && s[i] !== '=' && s[i] !== '/' && s[i] !== '>') i += 1
+    const name = s.slice(nameStart, i).toLowerCase()
+    while (i < len && s.charCodeAt(i) <= 32) i += 1
+    let value = ''
+    if (i < len && s[i] === '=') {
+      i += 1
+      while (i < len && s.charCodeAt(i) <= 32) i += 1
+      if (i < len && (s[i] === '"' || s[i] === "'")) {
+        const quote = s[i]
+        i += 1
+        const valStart = i
+        const closeIdx = s.indexOf(quote, i)
+        if (closeIdx === -1) {
+          value = s.slice(valStart)
+          i = len
+        } else {
+          value = s.slice(valStart, closeIdx)
+          i = closeIdx + 1
+        }
+      } else {
+        const valStart = i
+        while (i < len && s.charCodeAt(i) > 32 && s[i] !== '>') i += 1
+        value = s.slice(valStart, i)
+      }
+    }
+    if (name && attrs[name] === undefined) {
+      attrs[name] = decodeEntities(value).trim()
+    }
+  }
+  return attrs
+}
+
+/**
+ * Find the matching `>` of a tag opened at `start`, respecting quoted values.
+ * Returns `-1` when no closing `>` exists (prevents quadratic scanning on malformed HTML).
+ *
+ * @param {string} html
+ * @param {number} start
+ * @returns {number}
+ */
+function findTagEnd(html, start) {
+  const len = html.length
+  let i = start + 1
+  let quote = ''
+  while (i < len) {
+    const ch = html[i]
+    if (quote) {
+      if (ch === quote) quote = ''
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+    } else if (ch === '>') {
+      return i
+    }
+    i += 1
+  }
+  return -1
+}
+
+/**
+ * @param {string} tag
+ * @param {string} name
+ * @returns {string}
+ */
 function attrOf(tag, name) {
-  const pattern = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i')
-  const match = pattern.exec(String(tag ?? ''))
-  if (!match) return ''
-  return decodeEntities(match[1] ?? match[2] ?? match[3] ?? '').trim()
+  const source = String(tag ?? '').trim()
+  const key = String(name ?? '').toLowerCase()
+  if (!source || !key) return ''
+  let inner = source
+  if (inner.startsWith('<')) {
+    let i = 1
+    while (i < inner.length && inner.charCodeAt(i) > 32 && inner[i] !== '>' && inner[i] !== '/') i += 1
+    const end = inner.endsWith('>') ? inner.length - 1 : inner.length
+    inner = inner.slice(i, end)
+  }
+  const attrs = parseAttributes(inner)
+  return attrs[key] ?? ''
+}
+
+/**
+ * Determine whether the final token inside a tag's raw attribute string is a
+ * standalone self-closing `/` (not the trailing slash of an unquoted URL).
+ *
+ * @param {string} rawAttrs
+ * @returns {boolean}
+ */
+function isStandaloneSelfClosingSlash(rawAttrs) {
+  const s = String(rawAttrs ?? '')
+  let end = s.length
+  while (end > 0 && s.charCodeAt(end - 1) <= 32) end -= 1
+  if (end === 0 || s[end - 1] !== '/') return false
+  if (end === 1) return true
+  const prev = s[end - 2]
+  return prev.charCodeAt(0) <= 32 || prev === '"' || prev === "'"
+}
+
+/**
+ * Iterate HTML open/close tags in strict O(n) time using `indexOf('<')`.
+ *
+ * @param {string} html
+ * @param {(tag: { start: number, end: number, isClose: boolean, tagName: string, rawAttrs: string, selfClosing: boolean }) => void} visitor
+ */
+function visitHtmlTags(html, visitor) {
+  const s = String(html ?? '')
+  const len = s.length
+  let pos = 0
+  while (pos < len) {
+    const lt = s.indexOf('<', pos)
+    if (lt === -1) break
+    if (s.startsWith('<!--', lt)) {
+      const commentEnd = s.indexOf('-->', lt + 4)
+      if (commentEnd === -1) break
+      pos = commentEnd + 3
+      continue
+    }
+    if (lt + 1 >= len) break
+    const isClose = s[lt + 1] === '/'
+    let nameStart = isClose ? lt + 2 : lt + 1
+    while (nameStart < len && s.charCodeAt(nameStart) <= 32) nameStart += 1
+    let nameEnd = nameStart
+    while (nameEnd < len) {
+      const code = s.charCodeAt(nameEnd)
+      if (code <= 32 || code === 62 || code === 47) break
+      nameEnd += 1
+    }
+    const tagName = s.slice(nameStart, nameEnd).toLowerCase()
+    if (!tagName || !/^[a-z]/.test(tagName)) {
+      pos = lt + 1
+      continue
+    }
+    const gt = findTagEnd(s, nameEnd - 1)
+    if (gt === -1) break
+    const rawAttrs = s.slice(nameEnd, gt)
+    visitor({
+      start: lt,
+      end: gt + 1,
+      isClose,
+      tagName,
+      rawAttrs,
+      selfClosing: !isClose && isStandaloneSelfClosingSlash(rawAttrs),
+    })
+    pos = gt + 1
+  }
 }
 
 const ENTITIES = {
@@ -147,15 +301,16 @@ export function isNavigationText(raw) {
   const segments = lower
     .replace(/[|/·•>»:：—–]+/g, '/')
     .replace(/\s*\/\s*/g, '/')
+    .replace(/\s+-\s+/g, '/')
     .replace(/^\/+|\/+$/g, '')
     .split('/')
     .map((segment) => segment.replace(/\s+/g, ' ').trim())
     .filter(Boolean)
   if (segments.length === 0) return true
   const isChromeSegment = (segment) => {
-    if (NAVIGATION_SET.has(segment) || LOCALE_CODES.has(segment)) return true
-    const dashed = segment.split(/\s*-\s*/).map((part) => part.trim()).filter(Boolean)
-    return dashed.length > 1 && dashed.every((part) => NAVIGATION_SET.has(part) || LOCALE_CODES.has(part))
+    const cleaned = segment.replace(/^-+|-+$/g, '').trim()
+    if (!cleaned) return true
+    return NAVIGATION_SET.has(cleaned) || LOCALE_CODES.has(cleaned)
   }
   return segments.every(isChromeSegment)
 }
@@ -226,6 +381,7 @@ function stripDecorations(text) {
  */
 export function capText(text, max) {
   const value = String(text ?? '').trim()
+  if (max <= 0) return ''
   if (value.length <= max) return value
   const slice = value.slice(0, max)
   const sentenceFloor = Math.floor(max * 0.45)
@@ -246,7 +402,10 @@ export function capText(text, max) {
   const clauseFloor = Math.floor(max * 0.55)
   for (let i = slice.length - 1; i >= clauseFloor; i -= 1) {
     const ch = slice[i]
-    if (ch === '，' || ch === ',' || ch === '、' || ch === '；' || ch === ';' || ch === '：' || ch === ':' || ch === '—' || ch === '–') {
+    if (ch === '，' || ch === '、' || ch === '；' || ch === '：' || ch === '—' || ch === '–') {
+      return slice.slice(0, i).trim()
+    }
+    if ((ch === ',' || ch === ';' || ch === ':') && (i + 1 === value.length || /\s/.test(value[i + 1]))) {
       return slice.slice(0, i).trim()
     }
   }
@@ -255,8 +414,8 @@ export function capText(text, max) {
   const cutBySpace = breakAt >= spaceFloor
   let out = (cutBySpace ? slice.slice(0, breakAt) : slice).replace(/[,，、:：\-—–]+$/g, '').trim()
   if (cutBySpace) {
-    while (DANGLING_ENGLISH_WORD_RE.test(out)) {
-      const trimmed = out.replace(DANGLING_ENGLISH_WORD_RE, '').replace(/[,，、:：\-—–]+$/g, '').trim()
+    while (DANGLING_ENGLISH_WORD_CASE_RE.test(out)) {
+      const trimmed = out.replace(DANGLING_ENGLISH_WORD_CASE_RE, '').replace(/[,，、:：\-—–]+$/g, '').trim()
       if (trimmed.length < sentenceFloor) break
       out = trimmed
     }
@@ -471,37 +630,33 @@ function walkJson(value, out) {
 }
 
 /**
- * Remove balanced `<tagName>...</tagName>` blocks matching `predicate(attrs)`.
- * Uses strict tag-name boundaries so custom elements such as `<header-logo>` are
- * never matched as `<header>`. Any unclosed tag left at EOF is preserved rather
- * than truncating the rest of the document.
+ * Remove balanced `<tagName>...</tagName>` blocks matching `predicate(attrs)` in O(n) time.
+ * Uses strict tag-name matching so custom elements such as `<header-logo>` are never
+ * matched as `<header>`. Unclosed tags left at EOF are preserved.
  *
  * @param {string} html
  * @param {string} tagName
- * @param {((attrs: string) => boolean) | null} [predicate]
+ * @param {((attrs: Record<string, string>) => boolean) | null} [predicate]
  * @returns {string}
  */
 function stripBalancedTag(html, tagName, predicate = null) {
   const source = String(html ?? '')
-  const pattern = new RegExp(`<(\\/?)${tagName}(?=[\\s>/])([^>]*)>`, 'gi')
+  const target = tagName.toLowerCase()
   /** @type {Array<{ start: number, matched: boolean }>} */
   const stack = []
   /** @type {Array<[number, number]>} */
   const spans = []
-  let match = pattern.exec(source)
-  while (match) {
-    const isClose = match[1] === '/'
-    const attrs = match[2] ?? ''
-    if (!isClose) {
-      if (!/\/\s*$/.test(attrs)) {
-        stack.push({ start: match.index, matched: predicate ? Boolean(predicate(attrs)) : true })
+  visitHtmlTags(source, (tag) => {
+    if (tag.tagName !== target) return
+    if (!tag.isClose) {
+      if (!tag.selfClosing) {
+        stack.push({ start: tag.start, matched: predicate ? Boolean(predicate(parseAttributes(tag.rawAttrs))) : true })
       }
     } else if (stack.length > 0) {
       const open = stack.pop()
-      if (open.matched) spans.push([open.start, match.index + match[0].length])
+      if (open.matched) spans.push([open.start, tag.end])
     }
-    match = pattern.exec(source)
-  }
+  })
   if (spans.length === 0) return source
   spans.sort((a, b) => a[0] - b[0] || b[1] - a[1])
   let out = ''
@@ -516,17 +671,141 @@ function stripBalancedTag(html, tagName, predicate = null) {
 }
 
 /**
- * Remove comments, scripts, styles, `<noscript>`, and `<template>` blocks.
+ * Remove balanced spans matching a set of tag names in one linear pass.
+ *
+ * @param {string} html
+ * @param {Set<string>} tagSet
+ * @returns {string}
+ */
+function stripBalancedTags(html, tagSet) {
+  const source = String(html ?? '')
+  /** @type {Map<string, number[]>} */
+  const stacks = new Map()
+  /** @type {Array<[number, number]>} */
+  const spans = []
+  visitHtmlTags(source, (tag) => {
+    if (!tagSet.has(tag.tagName)) return
+    let stack = stacks.get(tag.tagName)
+    if (!stack) {
+      stack = []
+      stacks.set(tag.tagName, stack)
+    }
+    if (!tag.isClose) {
+      if (!tag.selfClosing) stack.push(tag.start)
+    } else if (stack.length > 0) {
+      spans.push([stack.pop(), tag.end])
+    }
+  })
+  if (spans.length === 0) return source
+  spans.sort((a, b) => a[0] - b[0] || b[1] - a[1])
+  let out = ''
+  let cursor = 0
+  for (const [start, end] of spans) {
+    if (start < cursor) continue
+    out += source.slice(cursor, start) + ' '
+    cursor = end
+  }
+  out += source.slice(cursor)
+  return out
+}
+
+/**
+ * Strip comments and raw-text tags (`<script>`, `<style>`) strictly in O(n) time.
+ *
+ * @param {string} html
+ * @param {string} tagName
+ * @returns {string}
+ */
+function stripRawTextTag(html, tagName) {
+  const source = String(html ?? '')
+  const lower = source.toLowerCase()
+  const openToken = `<${tagName}`
+  const closeToken = `</${tagName}`
+  let out = ''
+  let pos = 0
+  while (pos < source.length) {
+    const start = lower.indexOf(openToken, pos)
+    if (start === -1) {
+      out += source.slice(pos)
+      break
+    }
+    const afterName = start + openToken.length
+    const boundary = afterName < source.length ? source[afterName] : ''
+    if (boundary !== '>' && boundary !== '/' && boundary.charCodeAt(0) > 32) {
+      out += source.slice(pos, afterName)
+      pos = afterName
+      continue
+    }
+    const openEnd = findTagEnd(source, afterName - 1)
+    if (openEnd === -1) {
+      out += source.slice(pos)
+      break
+    }
+    if (isStandaloneSelfClosingSlash(source.slice(afterName, openEnd))) {
+      out += source.slice(pos, start) + ' '
+      pos = openEnd + 1
+      continue
+    }
+    let closeStart = lower.indexOf(closeToken, openEnd + 1)
+    let closeEnd = -1
+    while (closeStart !== -1) {
+      const cAfter = closeStart + closeToken.length
+      const cBoundary = cAfter < source.length ? source[cAfter] : ''
+      if (cBoundary === '>' || cBoundary.charCodeAt(0) <= 32) {
+        const gt = source.indexOf('>', cAfter)
+        if (gt !== -1) closeEnd = gt + 1
+        break
+      }
+      closeStart = lower.indexOf(closeToken, cAfter)
+    }
+    if (closeEnd === -1) {
+      out += source.slice(pos, openEnd + 1)
+      pos = openEnd + 1
+      continue
+    }
+    out += source.slice(pos, start) + ' '
+    pos = closeEnd
+  }
+  return out
+}
+
+/**
+ * Remove HTML comments linearly without regex backtracking.
+ *
+ * @param {string} html
+ * @returns {string}
+ */
+function stripHtmlComments(html) {
+  const source = String(html ?? '')
+  let out = ''
+  let pos = 0
+  while (pos < source.length) {
+    const start = source.indexOf('<!--', pos)
+    if (start === -1) {
+      out += source.slice(pos)
+      break
+    }
+    const end = source.indexOf('-->', start + 4)
+    if (end === -1) {
+      out += source.slice(pos)
+      break
+    }
+    out += source.slice(pos, start) + ' '
+    pos = end + 3
+  }
+  return out
+}
+
+/**
+ * Remove comments, scripts, styles, `<noscript>`, and `<template>` blocks linearly.
  * @param {string} html
  * @returns {string}
  */
 function stripNonContentTags(html) {
-  let out = String(html ?? '')
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<script(?=[\s>])[^>]*>[\s\S]*?<\/script\s*>/gi, ' ')
-    .replace(/<style(?=[\s>])[^>]*>[\s\S]*?<\/style\s*>/gi, ' ')
-  out = stripBalancedTag(out, 'noscript')
-  out = stripBalancedTag(out, 'template')
+  let out = stripHtmlComments(html)
+  out = stripRawTextTag(out, 'script')
+  out = stripRawTextTag(out, 'style')
+  out = stripBalancedTags(out, new Set(['noscript', 'template']))
   return out
 }
 
@@ -536,9 +815,7 @@ function stripNonContentTags(html) {
  * @returns {string}
  */
 function stripChromeTags(html, tags) {
-  let out = html
-  for (const tag of tags) out = stripBalancedTag(out, tag)
-  return out
+  return stripBalancedTags(html, new Set(tags))
 }
 
 /**
@@ -550,9 +827,9 @@ function stripChromeTags(html, tags) {
  */
 function extractContentScopes(source) {
   const cleaned = stripNonContentTags(source)
-  const bodyHtml = /<body(?=[\s>])[^>]*>([\s\S]*?)<\/body\s*>/i.exec(cleaned)?.[1] ?? cleaned
+  const bodyHtml = extractFirstBalancedInner(cleaned, 'body') ?? cleaned
   const chromeStrippedBody = stripChromeTags(bodyHtml, ['header', 'nav', 'footer', 'aside'])
-  const mainInner = /<main(?=[\s>])[^>]*>([\s\S]*?)<\/main\s*>/i.exec(cleaned)?.[1] ?? ''
+  const mainInner = extractFirstBalancedInner(cleaned, 'main') ?? ''
   if (mainInner && cleanText(mainInner).length >= 40) {
     return {
       contentHtml: stripChromeTags(mainInner, ['nav', 'footer', 'aside']),
@@ -566,41 +843,65 @@ function extractContentScopes(source) {
 }
 
 /**
- * @param {string} attrs
+ * @param {string} html
+ * @param {string} tagName
+ * @returns {string | null}
+ */
+function extractFirstBalancedInner(html, tagName) {
+  const target = tagName.toLowerCase()
+  let openInnerStart = -1
+  let depth = 0
+  let result = null
+  visitHtmlTags(html, (tag) => {
+    if (result !== null || tag.tagName !== target) return
+    if (!tag.isClose) {
+      if (tag.selfClosing) return
+      if (depth === 0) openInnerStart = tag.end
+      depth += 1
+    } else if (depth > 0) {
+      depth -= 1
+      if (depth === 0 && openInnerStart !== -1) {
+        result = html.slice(openInnerStart, tag.start)
+      }
+    }
+  })
+  return result
+}
+
+/**
+ * @param {Record<string, string>} attrs
  * @returns {boolean}
  */
 function isHiddenOrNavListAttrs(attrs) {
-  const tag = `<x ${attrs}>`
-  if (attrOf(tag, 'aria-hidden').toLowerCase() === 'true') return true
-  const role = attrOf(tag, 'role').toLowerCase()
+  if ((attrs['aria-hidden'] ?? '').toLowerCase() === 'true') return true
+  const role = (attrs.role ?? '').toLowerCase()
   return role === 'tablist' || role === 'menubar' || role === 'menu' || role === 'navigation'
 }
 
 /**
- * @param {string} attrs
+ * @param {Record<string, string>} attrs
  * @returns {boolean}
  */
 function isHiddenOrNavItemAttrs(attrs) {
-  const tag = `<x ${attrs}>`
-  if (attrOf(tag, 'aria-hidden').toLowerCase() === 'true') return true
-  const role = attrOf(tag, 'role').toLowerCase()
+  if ((attrs['aria-hidden'] ?? '').toLowerCase() === 'true') return true
+  const role = (attrs.role ?? '').toLowerCase()
   return role === 'tab' || role === 'menuitem' || role === 'presentation'
 }
+
+const INTERACTIVE_ITEM_TAGS = new Set(['a', 'button'])
 
 /**
  * @param {string} innerHtml
  * @returns {boolean}
  */
 function isPureLinkOrButtonHtml(innerHtml) {
-  if (/<a(?=[\s>])/i.test(innerHtml)) {
-    const withoutLinks = innerHtml.replace(/<a(?=[\s>])[^>]*>[\s\S]*?<\/a\s*>/gi, ' ')
-    if (!cleanText(withoutLinks)) return true
-  }
-  if (/<button(?=[\s>])/i.test(innerHtml)) {
-    const withoutButtons = innerHtml.replace(/<button(?=[\s>])[^>]*>[\s\S]*?<\/button\s*>/gi, ' ')
-    if (!cleanText(withoutButtons)) return true
-  }
-  return false
+  let sawInteractive = false
+  visitHtmlTags(innerHtml, (tag) => {
+    if (INTERACTIVE_ITEM_TAGS.has(tag.tagName) && !tag.isClose) sawInteractive = true
+  })
+  if (!sawInteractive) return false
+  const stripped = stripBalancedTags(innerHtml, INTERACTIVE_ITEM_TAGS)
+  return !cleanText(stripped)
 }
 
 /**
@@ -608,18 +909,12 @@ function isPureLinkOrButtonHtml(innerHtml) {
  * @returns {string}
  */
 function htmlToText(html) {
-  return cleanText(
-    String(html ?? '')
-      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<!--[\s\S]*?-->/g, ' '),
-  )
+  return cleanText(stripRawTextTag(stripRawTextTag(stripHtmlComments(html), 'script'), 'style'))
 }
 
 /**
  * List rows that read as content. Navigation entries, hidden/tablist lists,
- * locale switchers, and pure-link/pure-button rows are dropped here so nothing
- * downstream can mistake them for selling points.
+ * locale switchers, and pure-link/pure-button rows are dropped linearly.
  *
  * @param {string} contentHtml
  * @returns {string[]}
@@ -627,20 +922,27 @@ function htmlToText(html) {
 function extractListItems(contentHtml) {
   let scoped = stripBalancedTag(contentHtml, 'ul', isHiddenOrNavListAttrs)
   scoped = stripBalancedTag(scoped, 'ol', isHiddenOrNavListAttrs)
-  const itemPattern = /<li(?=[\s>/])([^>]*)>([\s\S]*?)<\/li\s*>/gi
   const out = []
-  let match = itemPattern.exec(scoped)
-  while (match) {
-    const attrs = match[1] ?? ''
-    const inner = match[2] ?? ''
-    match = itemPattern.exec(scoped)
-    if (/\/\s*$/.test(attrs)) continue
-    if (isHiddenOrNavItemAttrs(attrs)) continue
-    if (isPureLinkOrButtonHtml(inner)) continue
+  /** @type {Array<{ innerStart: number, attrs: Record<string, string> }>} */
+  const stack = []
+  visitHtmlTags(scoped, (tag) => {
+    if (tag.tagName !== 'li') return
+    if (!tag.isClose) {
+      if (!tag.selfClosing) {
+        stack.push({ innerStart: tag.end, attrs: parseAttributes(tag.rawAttrs) })
+      }
+      return
+    }
+    if (stack.length === 0) return
+    const open = stack.pop()
+    if (stack.length > 0) return
+    if (isHiddenOrNavItemAttrs(open.attrs)) return
+    const inner = scoped.slice(open.innerStart, tag.start)
+    if (isPureLinkOrButtonHtml(inner)) return
     const text = cleanText(inner)
-    if (!isProductPhrase(text)) continue
+    if (!isProductPhrase(text)) return
     out.push(text)
-  }
+  })
   return out
 }
 
@@ -731,36 +1033,51 @@ export function isNoiseImageUrl(url) {
   if (text.includes('flyout_') || text.includes('cart-icon') || text.includes('loading')) return true
   if (text.includes('/images/g/')) return true
   if (/(?:^|\/)(?:icons?|favicons?|sprites?|badges?|emojis?)(?:\/|$)/.test(pathname)) return true
-  if (/(?:^|[/_-])(?:favicon|apple-touch-icon|quick[_-]?link|mega[_-]?menu|spacer|blank)(?:[._/-]|$)/.test(pathname)) return true
+  if (/(?:^|[/_-])(?:favicon|apple-touch-icon|quick[_-]?link|mega[_-]?menu|spacer)(?:[._/-]|$)/.test(pathname)) return true
+  if (/(?:^|\/)blank(?:[_-]?(?:pixel|img|image|avatar))?\.(?:gif|png|jpe?g|webp)$/.test(pathname)) return true
   if (/(?:^|[/_-])(?:nav|header|footer|menu|social|account|user|search|share|close|arrow|chevron|caret|check|star|heart|wishlist)[_-]?icons?(?:[._/-]|$)/.test(pathname)) return true
   return false
 }
 
 /**
- * Pick the highest-resolution non-noise URL from an HTML `srcset`/`data-srcset`.
- * Preserves commas embedded inside CDN transform segments (for example `c_fill,w_800`).
+ * Pick the highest-resolution non-noise URL from an HTML `srcset`/`data-srcset`
+ * following the HTML image-candidate-string grammar (preserves commas inside URLs
+ * such as `c_fill,w_800` or `/img/400w,800h/pic.jpg`).
  *
  * @param {string} srcset
  * @returns {string}
  */
 export function pickBestSrcsetUrl(srcset) {
-  const raw = String(srcset ?? '').trim()
-  if (!raw) return ''
-  const parts = raw.split(/(?<=\d[wx])\s*,\s*|,\s*(?=(?:https?:\/\/|\/\/|\/|\.\.?\/))/i)
+  const s = String(srcset ?? '')
+  const len = s.length
+  let i = 0
   let bestUrl = ''
   let bestScore = -1
-  for (const part of parts) {
-    const entry = part.trim()
-    if (!entry) continue
-    const parsed = /^(\S+)(?:\s+(\d+(?:\.\d+)?)(w|x))?$/i.exec(entry)
-    if (!parsed) continue
-    const candidate = parsed[1]
-    if (/^data:/i.test(candidate) || isNoiseImageUrl(candidate)) continue
-    const amount = parsed[2] ? Number.parseFloat(parsed[2]) : NaN
-    const unit = parsed[3] ? parsed[3].toLowerCase() : ''
-    const score = Number.isFinite(amount) && amount > 0
-      ? (unit === 'x' ? amount * 1000 : amount)
-      : 1
+  while (i < len) {
+    while (i < len && (s.charCodeAt(i) <= 32 || s[i] === ',')) i += 1
+    if (i >= len) break
+    const urlStart = i
+    while (i < len && s.charCodeAt(i) > 32) i += 1
+    let candidate = s.slice(urlStart, i)
+    let descriptor = ''
+    if (candidate.endsWith(',')) {
+      candidate = candidate.replace(/,+$/, '')
+    } else {
+      while (i < len && s.charCodeAt(i) <= 32) i += 1
+      const descStart = i
+      const comma = s.indexOf(',', i)
+      descriptor = (comma === -1 ? s.slice(descStart) : s.slice(descStart, comma)).trim()
+      i = comma === -1 ? len : comma + 1
+    }
+    if (!candidate || /^data:/i.test(candidate) || isNoiseImageUrl(candidate)) continue
+    let score = 1
+    if (descriptor) {
+      const descMatch = /^(\d+(?:\.\d+)?)(w|x)$/i.exec(descriptor)
+      if (!descMatch) continue
+      const amount = Number.parseFloat(descMatch[1])
+      if (!Number.isFinite(amount) || amount <= 0) continue
+      score = descMatch[2].toLowerCase() === 'x' ? amount * 1000 : amount
+    }
     if (score > bestScore) {
       bestScore = score
       bestUrl = candidate
@@ -776,27 +1093,28 @@ const NOISE_IMG_CLASS_RE = /(?:^|[\s_-])(?:icons?|favicons?|sprites?|emojis?|qui
  * @returns {string[]}
  */
 function scanImgTags(htmlFragment) {
-  const tags = String(htmlFragment ?? '').match(/<img(?=[\s>/])[^>]*>/gi) ?? []
   const out = []
-  for (const tag of tags) {
-    if (attrOf(tag, 'aria-hidden').toLowerCase() === 'true') continue
-    const role = attrOf(tag, 'role').toLowerCase()
-    if (role === 'presentation' || role === 'none') continue
-    const widthVal = Number.parseInt(attrOf(tag, 'width'), 10)
-    const heightVal = Number.parseInt(attrOf(tag, 'height'), 10)
+  visitHtmlTags(htmlFragment, (tag) => {
+    if (tag.isClose || tag.tagName !== 'img') return
+    const attrs = parseAttributes(tag.rawAttrs)
+    if ((attrs['aria-hidden'] ?? '').toLowerCase() === 'true') return
+    const role = (attrs.role ?? '').toLowerCase()
+    if (role === 'presentation' || role === 'none') return
+    const widthVal = Number.parseInt(attrs.width ?? '', 10)
+    const heightVal = Number.parseInt(attrs.height ?? '', 10)
     if ((Number.isInteger(widthVal) && widthVal > 0 && widthVal < 64) || (Number.isInteger(heightVal) && heightVal > 0 && heightVal < 64)) {
-      continue
+      return
     }
-    if (NOISE_IMG_CLASS_RE.test(attrOf(tag, 'class'))) continue
-    const dataSrc = attrOf(tag, 'data-src')
-    const rawSrc = attrOf(tag, 'src')
-    const chosen = attrOf(tag, 'data-old-hires')
-      || pickBestSrcsetUrl(attrOf(tag, 'data-srcset'))
-      || pickBestSrcsetUrl(attrOf(tag, 'srcset'))
+    if (NOISE_IMG_CLASS_RE.test(attrs.class ?? '')) return
+    const dataSrc = attrs['data-src'] ?? ''
+    const rawSrc = attrs.src ?? ''
+    const chosen = attrs['data-old-hires']
+      || pickBestSrcsetUrl(attrs['data-srcset'] ?? '')
+      || pickBestSrcsetUrl(attrs.srcset ?? '')
       || (dataSrc && !/^data:/i.test(dataSrc) ? dataSrc : '')
       || (rawSrc && !/^data:/i.test(rawSrc) ? rawSrc : '')
     if (chosen && !isNoiseImageUrl(chosen)) out.push(chosen)
-  }
+  })
   return out
 }
 

@@ -308,13 +308,67 @@ function makeWebpVp8lWithDims(width, height) {
   return buf
 }
 
+function makeWebpVp8WithDims(width, height, keyframe = true) {
+  const buf = Buffer.alloc(30)
+  buf.write('RIFF', 0, 'latin1')
+  buf.write('WEBP', 8, 'latin1')
+  buf.write('VP8 ', 12, 'latin1')
+  buf[20] = keyframe ? 0x00 : 0x01
+  buf[23] = 0x9d
+  buf[24] = 0x01
+  buf[25] = 0x2a
+  buf.writeUInt16LE(width & 0x3fff, 26)
+  buf.writeUInt16LE(height & 0x3fff, 28)
+  return buf
+}
+
+function makeBox(type, payload, sizeOverride = null) {
+  const header = Buffer.alloc(8)
+  header.writeUInt32BE(sizeOverride === null ? 8 + payload.length : sizeOverride, 0)
+  header.write(type, 4, 'latin1')
+  return Buffer.concat([header, payload])
+}
+
+function makeIspeBox(width, height) {
+  const payload = Buffer.alloc(12)
+  payload[0] = 0
+  payload.writeUInt32BE(width, 4)
+  payload.writeUInt32BE(height, 8)
+  return makeBox('ispe', payload)
+}
+
+function makeAvifWithIspeList(dimsList) {
+  const ftyp = makeBox('ftyp', Buffer.from('avif\x00\x00\x00\x00', 'latin1'))
+  const ispes = dimsList.map((pair) => makeIspeBox(pair[0], pair[1]))
+  const ipco = makeBox('ipco', Buffer.concat(ispes))
+  const iprp = makeBox('iprp', ipco)
+  const meta = makeBox('meta', Buffer.concat([Buffer.alloc(4), iprp]))
+  return Buffer.concat([ftyp, meta])
+}
+
 describe('product image pixel dimension filtering', () => {
-  it('parses PNG, GIF, JPEG, WebP VP8X/VP8L dimensions and returns null on truncated stubs', () => {
+  it('parses PNG, GIF, JPEG, WebP VP8X/VP8L/VP8, AVIF dimensions safely and guards nested/ambiguous AVIF', () => {
     assert.deepEqual(sniffRasterImageDimensions(makePngWithDims(350, 955)), { width: 350, height: 955 })
     assert.deepEqual(sniffRasterImageDimensions(makeGifWithDims(16, 16)), { width: 16, height: 16 })
     assert.deepEqual(sniffRasterImageDimensions(makeJpegWithDims(500, 620)), { width: 500, height: 620 })
     assert.deepEqual(sniffRasterImageDimensions(makeWebpVp8xWithDims(800, 600)), { width: 800, height: 600 })
     assert.deepEqual(sniffRasterImageDimensions(makeWebpVp8lWithDims(140, 142)), { width: 140, height: 142 })
+    assert.deepEqual(sniffRasterImageDimensions(makeWebpVp8WithDims(640, 480, true)), { width: 640, height: 480 })
+    assert.equal(sniffRasterImageDimensions(makeWebpVp8WithDims(640, 480, false)), null)
+    assert.deepEqual(sniffRasterImageDimensions(makeAvifWithIspeList([[1200, 1200]])), { width: 1200, height: 1200 })
+    assert.equal(sniffRasterImageDimensions(makeAvifWithIspeList([[48, 48], [1200, 1200]])), null)
+    assert.deepEqual(sniffRasterImageDimensions(makeAvifWithIspeList([[800, 800], [800, 800]])), { width: 800, height: 800 })
+    const ftyp = makeBox('ftyp', Buffer.from('avif\x00\x00\x00\x00', 'latin1'))
+    const nestedBoxes = []
+    for (let i = 0; i < 12000; i += 1) {
+      const h = Buffer.alloc(8)
+      h.writeUInt32BE((12000 - i) * 8, 0)
+      h.write('iprp', 4, 'latin1')
+      nestedBoxes.push(h)
+    }
+    const craftedAvif = Buffer.concat([ftyp, Buffer.concat(nestedBoxes)])
+    assert.equal(sniffRasterImageDimensions(craftedAvif), null)
+    assert.equal(sniffRasterImageDimensions(Buffer.concat([ftyp, makeBox('meta', Buffer.alloc(8), 1)])), null)
     assert.equal(sniffRasterImageDimensions(PNG), null)
     assert.equal(sniffRasterImageDimensions(WEBP), null)
     assert.equal(sniffRasterImageDimensions(Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x01])), null)

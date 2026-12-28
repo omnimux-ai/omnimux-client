@@ -105,6 +105,8 @@ function validDims(width, height) {
     : null
 }
 
+const MAX_AVIF_BOX_DEPTH = 8
+
 /**
  * @param {Buffer} buffer
  * @returns {{ width: number, height: number } | null}
@@ -117,7 +119,7 @@ function parseJpegDimensions(buffer) {
     if (offset >= buffer.length) return null
     const marker = buffer[offset]
     offset += 1
-    if (marker === 0xd9 || marker === 0xda) return null
+    if (marker === 0x00 || marker === 0xd9 || marker === 0xda) return null
     if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue
     if (offset + 2 > buffer.length) return null
     const len = buffer.readUInt16BE(offset)
@@ -127,7 +129,7 @@ function parseJpegDimensions(buffer) {
       || (marker >= 0xc9 && marker <= 0xcb)
       || (marker >= 0xcd && marker <= 0xcf)
     if (isSof) {
-      if (len < 7 || offset + 7 > buffer.length) return null
+      if (len < 8 || offset + 7 > buffer.length) return null
       return validDims(buffer.readUInt16BE(offset + 5), buffer.readUInt16BE(offset + 3))
     }
     offset += len
@@ -149,46 +151,74 @@ function parseWebpDimensions(buffer) {
     const bits = buffer.readUInt32LE(21)
     return validDims(1 + (bits & 0x3fff), 1 + ((bits >>> 14) & 0x3fff))
   }
-  if (chunk === 'VP8 ' && buffer.length >= 30 && buffer[23] === 0x9d && buffer[24] === 0x01 && buffer[25] === 0x2a) {
+  if (
+    chunk === 'VP8 '
+    && buffer.length >= 30
+    && (buffer[20] & 1) === 0
+    && buffer[23] === 0x9d
+    && buffer[24] === 0x01
+    && buffer[25] === 0x2a
+  ) {
     return validDims(buffer.readUInt16LE(26) & 0x3fff, buffer.readUInt16LE(28) & 0x3fff)
   }
   return null
 }
 
 /**
+ * Collect valid AVIF `ispe` box dimensions within bounded recursion depth.
+ * If multiple `ispe` boxes disagree (for example a thumbnail item before the
+ * primary image item), returns `null` so real photos are never falsely dropped.
+ *
  * @param {Buffer} buffer
  * @param {number} start
  * @param {number} end
- * @returns {{ width: number, height: number } | null}
+ * @param {number} depth
+ * @param {Array<{ width: number, height: number }>} found
  */
-function parseAvifIspeBox(buffer, start, end) {
+function collectAvifIspeBoxes(buffer, start, end, depth, found) {
+  if (depth > MAX_AVIF_BOX_DEPTH) return
   let offset = start
   while (offset + 8 <= end) {
     const rawSize = buffer.readUInt32BE(offset)
     const type = buffer.toString('latin1', offset + 4, offset + 8)
     const boxEnd = rawSize === 0 ? end : offset + rawSize
-    if (rawSize === 1 || boxEnd < offset + 8 || boxEnd > end) return null
+    if (rawSize === 1 || boxEnd < offset + 8 || boxEnd > end) return
     const payload = offset + 8
     if (type === 'ispe') {
-      if (boxEnd - payload < 12 || buffer[payload] !== 0) return null
-      return validDims(buffer.readUInt32BE(payload + 4), buffer.readUInt32BE(payload + 8))
-    }
-    if (type === 'meta') {
-      if (boxEnd - payload < 4) return null
-      const found = parseAvifIspeBox(buffer, payload + 4, boxEnd)
-      if (found) return found
+      if (boxEnd - payload >= 12 && buffer[payload] === 0) {
+        const dims = validDims(buffer.readUInt32BE(payload + 4), buffer.readUInt32BE(payload + 8))
+        if (dims) found.push(dims)
+      }
+    } else if (type === 'meta') {
+      if (boxEnd - payload >= 4 && buffer[payload] === 0) {
+        collectAvifIspeBoxes(buffer, payload + 4, boxEnd, depth + 1, found)
+      }
     } else if (type === 'iprp' || type === 'ipco') {
-      const found = parseAvifIspeBox(buffer, payload, boxEnd)
-      if (found) return found
+      collectAvifIspeBoxes(buffer, payload, boxEnd, depth + 1, found)
     }
     offset = boxEnd
   }
-  return null
+}
+
+/**
+ * @param {Buffer} buffer
+ * @returns {{ width: number, height: number } | null}
+ */
+function parseAvifDimensions(buffer) {
+  /** @type {Array<{ width: number, height: number }>} */
+  const found = []
+  collectAvifIspeBoxes(buffer, 0, buffer.length, 0, found)
+  if (found.length === 0) return null
+  const first = found[0]
+  for (let i = 1; i < found.length; i += 1) {
+    if (found[i].width !== first.width || found[i].height !== first.height) return null
+  }
+  return first
 }
 
 /**
  * Parse raster image pixel dimensions from container headers (PNG, GIF, JPEG, WebP, AVIF).
- * Returns `null` for truncated stubs or unsupported header layouts.
+ * Returns `null` for truncated stubs, ambiguous multi-item AVIF containers, or unsupported layouts.
  *
  * @param {Buffer} buffer
  * @returns {{ width: number, height: number } | null}
@@ -205,7 +235,7 @@ export function sniffRasterImageDimensions(buffer) {
   }
   if (ext === 'jpg') return parseJpegDimensions(buffer)
   if (ext === 'webp') return parseWebpDimensions(buffer)
-  if (ext === 'avif') return parseAvifIspeBox(buffer, 0, buffer.length)
+  if (ext === 'avif') return parseAvifDimensions(buffer)
   return null
 }
 

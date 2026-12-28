@@ -15,16 +15,16 @@
 
 ### 语义主内容提取、导航/纯链接清洗与自然边界截断
 
-- 输入范围：包含 `<header>`（含 `<header-logo>`）、`<nav>`、`<footer>`、`<noscript>`、`role="tablist"`、`aria-hidden="true"`、纯链接/纯按钮 `<li>`、带内联链接的正文 `<li>`、未闭合 `<header>`、语言/地区切换文案、`zh-CN | Home`、含小数点英文句子、中文子句、长结构化 `PropertyValue`（约 175 字符）、`.svg`/`.ico`/UI 图标路径、商品名包含 `iconic`/`silicone` 的正常 URL、`data-srcset`（含带逗号变换段）及 `fast-check` 随机生成的字符串与英文介词边界用例。
-- 性质：外壳与纯链接/隐藏列表项不进入 `bullets`/`selling_points`；自定义元素与未闭合标签不破坏主内容；`capText(text, max)` 输出长度恒不超过 `max`，优先句末/子句断开，空格截断不以悬空英文介词/冠词结尾；结构化属性描述完整保留；`isNoiseImageUrl` 过滤矢量与图标路径而不误伤商品名；`pickBestSrcsetUrl` 选出最高分辨率非噪点候选。
+- 输入范围：包含 `<header>`（含 `<header-logo>`）、`<nav>`、`<footer>`、`<noscript>`、`role="tablist"`、`aria-hidden="true"`、纯链接/纯按钮 `<li>`、带内联链接的正文 `<li>`、混合 `<a>`+`<button>` 项、未闭合 `<header>`、带未加引号尾斜杠属性标签、`data-*` 同前缀属性、语言/地区切换文案、`zh-CN - Home`、`---`、`IT`/`AR`、含小数点/金额逗号/URL 的文本、`Vitamin A`、长结构化 `PropertyValue`（约 175 字符）、`.svg`/`.ico`/UI 图标路径、`iconic`/`silicone`/`blank-tshirt.jpg` 正常 URL、`data-srcset`（含带逗号变换段与无描述符相对路径）、800KB 级未闭合畸形 HTML 及 `fast-check` 随机生成的字符串与英文介词边界用例。
+- 性质：外壳与纯链接/隐藏/混合交互列表项不进入 `bullets`/`selling_points`；自定义元素、未闭合标签与未加引号尾斜杠属性不破坏主内容；线性扫描器在大量未闭合标签下保持线性耗时；`attrOf`/属性解析不发生 `data-*` 前缀误匹配；`capText(text, max)` 输出长度恒不超过 `max`，优先句末/子句断开，保留金额逗号、URL 与大写 `Vitamin A`，空格截断不以悬空英文介词/冠词结尾；结构化属性描述完整保留；`isNoiseImageUrl` 过滤矢量与图标路径而不误伤商品名；`pickBestSrcsetUrl` 按 srcset 语法选出最高分辨率非噪点候选。
 - 属性用例：`plugins/plugins/omnimux-products/src/heuristic-extraction.test.js`
 - 撤回后失败：保留新增导出并暂撤 `link-html-parser.js`（语言切换过滤、纯链接过滤、悬空词清理、SVG/ICO 过滤）与 `product-field-builder.js`（`fromProps` 旧上限 `32`/`60`）后运行 `node --test plugins/plugins/omnimux-products/src/heuristic-extraction.test.js`，退出码 `1`（0 pass / 6 fail），包括 `Choose your language: EN`、`logo--dark.svg?v=2` 以及 `fast-check` 反例 `unexpected dangling word in: mascara mascara mascara mascara mascara by`。
-- 恢复后通过：恢复上述改动并运行同一命令，退出码 `0`（6 pass / 0 fail）。
+- 恢复后通过：恢复上述改动并补齐评审修复回归断言后运行同一命令，退出码 `0`（7 pass / 0 fail）。
 
 ### 光栅商品图容器头像素尺寸解析与小图过滤
 
-- 输入范围：PNG（`IHDR`）、GIF（逻辑屏描述符）、JPEG（`SOF` 段）、WebP（`VP8X`/`VP8L`）字节头，含 `16x16`、`12x14`、`1x300`、`48x48` 噪点小图、`350x955`、`140x140` 真实商品图、截断短夹具（`PNG`/`WEBP` 16 字节与残缺 JPEG）及 `fast-check` 随机 `1..4000` 宽高组合。
-- 性质：`sniffRasterImageDimensions` 对有效容器头准确还原 `{ width, height }`，对截断夹具与畸形 JPEG 安全返回 `null` 不抛错；`isTinyProductImage(null)` 返回 `false` 保持短夹具兼容；`persistProductImages` 跳过任一边 `< 64px` 或最长边 `< 120px` 的光栅小图并保留符合尺寸的商品图。
+- 输入范围：PNG（`IHDR`）、GIF（逻辑屏描述符）、JPEG（`SOF` 段）、WebP（`VP8X`/`VP8L`/`VP8 ` 关键帧与非关键帧）、AVIF（单一 `ispe`、缩略图+主图多 `ispe` 冲突、12,000 层恶意嵌套 `iprp`、`rawSize=1`）字节头，含 `16x16`、`12x14`、`1x300`、`48x48` 噪点小图、`350x955`、`140x140` 真实商品图、截断短夹具（`PNG`/`WEBP` 16 字节与残缺 JPEG）及 `fast-check` 随机 `1..4000` 宽高组合。
+- 性质：`sniffRasterImageDimensions` 对有效容器头准确还原 `{ width, height }`，对多 `ispe` 不一致 AVIF、深层嵌套 AVIF、截断夹具与畸形 JPEG 安全返回 `null` 不抛错或栈溢出；`isTinyProductImage(null)` 返回 `false` 保持短夹具兼容；`persistProductImages` 跳过任一边 `< 64px` 或最长边 `< 120px` 的光栅小图并保留符合尺寸的商品图。
 - 属性用例：`plugins/plugins/omnimux-products/src/product-images.test.js`
 - 撤回后失败：暂撤 `readImageResponse` 中的 `isTinyProductImage(sniffRasterImageDimensions(buffer))` 拦截后运行 `node --test plugins/plugins/omnimux-products/src/product-images.test.js`，退出码 `1`（13 pass / 1 fail），用例 `skips tiny UI raster icons in persistProductImages while keeping real product photos` 触发 `AssertionError [ERR_ASSERTION]`。
 - 恢复后通过：恢复该拦截并运行同一命令，退出码 `0`（14 pass / 0 fail）。
