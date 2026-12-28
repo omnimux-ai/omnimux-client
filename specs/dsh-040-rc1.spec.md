@@ -80,9 +80,9 @@ Reject a mismatched package, lost workspace association, stale permission choice
 
 - 输入范围：主插件、浏览器、查看器的六种加载顺序，四种有效来源、未注册来源和缺少分段的上下文。
 - 性质：宿主消息工厂应接受所有既有来源，拒绝未注册或格式不完整的来源。
-- 属性用例：`plugins/plugins/omnimux/src/session/message-source-types.test.mjs`，由主插件测试套件自动收集，随每次合并检查执行。
+- 属性用例：`plugins/plugins/omnimux/src/session/message-source-types.test.mjs`
 - 撤回后失败：在相同的 RC.1 包下分别换回三个插件的旧声明，三轮均出现 TS2322，宿主拒绝对应来源。
-- 恢复后通过：运行 `node --test plugins/plugins/omnimux/src/session/message-source-types.test.mjs`，全部六种加载顺序通过，两个无效样本仍被拒绝。另用 Alpha.2 和 RC.1 的官方运行包分别执行同一用例。将上下文类型改从 `/types` 导入时，Alpha.2 的两个生产方报 TS2305。改回包根后两版各六种顺序均通过。仓内日常检查只使用当前锁定版本。
+- 恢复后通过：运行 `node --test plugins/plugins/omnimux/src/session/message-source-types.test.mjs`，全部六种加载顺序通过，两个无效样本仍被拒绝。另用 Alpha.2 和 RC.1 的官方运行包分别执行同一用例。将上下文类型改从 `/types` 导入时，Alpha.2 的两个生产方报 TS2305。改回包根后两版各六种顺序均通过。主插件套件自动运行这项测试，日常检查只使用当前锁定版本。
 - 兄弟路径：纳入会话模型、工作台、浏览器和查看器四个来源，原有会话格式读写测试保留。
 
 ### 桌面重启后自动恢复工作区
