@@ -280,8 +280,25 @@ describe('heuristic extraction cleanup', () => {
     assert.equal(isNavigationText('IT'), false)
     assert.equal(isNavigationText('AR'), false)
 
-    const startMs = Date.now()
-    parseHtmlDocument('<header '.repeat(20000) + '<li '.repeat(10000) + '<img '.repeat(10000) + '<li>' + '<a>'.repeat(20000) + '</li>', PAGE_URL)
-    assert.equal(Date.now() - startMs < 1000, true, 'malformed unclosed HTML must parse linearly')
+    for (const payload of [
+      '<header '.repeat(20000),
+      '<!--'.repeat(20000),
+      '<script>'.repeat(20000),
+      '<style>'.repeat(20000),
+      '<header '.repeat(20000) + '<li '.repeat(10000) + '<img '.repeat(10000) + '<li>' + '<a>'.repeat(20000) + '</li>',
+    ]) {
+      const startMs = Date.now()
+      parseHtmlDocument(payload, PAGE_URL)
+      assert.equal(Date.now() - startMs < 1000, true, 'malformed unclosed HTML must parse linearly')
+    }
+
+    const turkishDoc = parseHtmlDocument('<body><p>İstanbul</p><script>alert(1)</script><p>After script content here</p></body>', PAGE_URL)
+    assert.equal(turkishDoc.text, 'İstanbul After script content here')
+
+    const optionalLiDoc = parseHtmlDocument('<body><ul><li>One<li>Two</li><li>Three</li></ul></body>', PAGE_URL)
+    assert.deepEqual(optionalLiDoc.bullets, ['One', 'Two', 'Three'])
+
+    const optionalLiEndDoc = parseHtmlDocument('<body><ul><li>Alpha<li>Beta</ul></body>', PAGE_URL)
+    assert.deepEqual(optionalLiEndDoc.bullets, ['Alpha', 'Beta'])
   })
 })

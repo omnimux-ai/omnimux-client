@@ -273,13 +273,39 @@ export function decodeEntities(value) {
 }
 
 /**
+ * Remove HTML tags in strict O(n) time using `indexOf('<')` / `indexOf('>')`.
+ * Avoids regex backtracking when input contains many unclosed `<` tokens.
+ *
+ * @param {string} input
+ * @returns {string}
+ */
+function stripHtmlTagsLinear(input) {
+  const s = String(input ?? '')
+  let out = ''
+  let pos = 0
+  while (pos < s.length) {
+    const lt = s.indexOf('<', pos)
+    if (lt === -1) {
+      out += s.slice(pos)
+      break
+    }
+    const gt = s.indexOf('>', lt + 1)
+    if (gt === -1) {
+      out += s.slice(pos)
+      break
+    }
+    out += s.slice(pos, lt) + ' '
+    pos = gt + 1
+  }
+  return out
+}
+
+/**
  * @param {unknown} value
  * @returns {string}
  */
 export function cleanText(value) {
-  return decodeEntities(value)
-    .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<[^>]*>/g, ' ')
+  return stripHtmlTagsLinear(decodeEntities(value))
     .replace(/[\u200b\u200e\u200f\ufeff]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -710,7 +736,38 @@ function stripBalancedTags(html, tagSet) {
 }
 
 /**
- * Strip comments and raw-text tags (`<script>`, `<style>`) strictly in O(n) time.
+ * Find an ASCII tag prefix (for example `<script` or `</script`) directly in
+ * `source` without calling `toLowerCase()` (which expands UTF-16 length on
+ * characters such as Turkish dotted `İ` and shifts every subsequent index).
+ *
+ * @param {string} source
+ * @param {string} tokenLower
+ * @param {number} fromIndex
+ * @returns {number}
+ */
+function findAsciiToken(source, tokenLower, fromIndex) {
+  const tLen = tokenLower.length
+  const limit = source.length - tLen
+  let idx = source.indexOf('<', fromIndex)
+  while (idx !== -1 && idx <= limit) {
+    let matched = true
+    for (let j = 0; j < tLen; j += 1) {
+      const t = tokenLower.charCodeAt(j)
+      const c = source.charCodeAt(idx + j)
+      if (t >= 97 && t <= 122 ? (c | 32) !== t : c !== t) {
+        matched = false
+        break
+      }
+    }
+    if (matched) return idx
+    idx = source.indexOf('<', idx + 1)
+  }
+  return -1
+}
+
+/**
+ * Strip raw-text tags (`<script>`, `<style>`) strictly in O(n) time and without
+ * UTF-16 case-folding index shifts.
  *
  * @param {string} html
  * @param {string} tagName
@@ -718,13 +775,12 @@ function stripBalancedTags(html, tagSet) {
  */
 function stripRawTextTag(html, tagName) {
   const source = String(html ?? '')
-  const lower = source.toLowerCase()
   const openToken = `<${tagName}`
   const closeToken = `</${tagName}`
   let out = ''
   let pos = 0
   while (pos < source.length) {
-    const start = lower.indexOf(openToken, pos)
+    const start = findAsciiToken(source, openToken, pos)
     if (start === -1) {
       out += source.slice(pos)
       break
@@ -746,7 +802,7 @@ function stripRawTextTag(html, tagName) {
       pos = openEnd + 1
       continue
     }
-    let closeStart = lower.indexOf(closeToken, openEnd + 1)
+    let closeStart = findAsciiToken(source, closeToken, openEnd + 1)
     let closeEnd = -1
     while (closeStart !== -1) {
       const cAfter = closeStart + closeToken.length
@@ -756,12 +812,11 @@ function stripRawTextTag(html, tagName) {
         if (gt !== -1) closeEnd = gt + 1
         break
       }
-      closeStart = lower.indexOf(closeToken, cAfter)
+      closeStart = findAsciiToken(source, closeToken, cAfter)
     }
     if (closeEnd === -1) {
-      out += source.slice(pos, openEnd + 1)
-      pos = openEnd + 1
-      continue
+      out += source.slice(pos)
+      break
     }
     out += source.slice(pos, start) + ' '
     pos = closeEnd
@@ -923,26 +978,46 @@ function extractListItems(contentHtml) {
   let scoped = stripBalancedTag(contentHtml, 'ul', isHiddenOrNavListAttrs)
   scoped = stripBalancedTag(scoped, 'ol', isHiddenOrNavListAttrs)
   const out = []
-  /** @type {Array<{ innerStart: number, attrs: Record<string, string> }>} */
+  /** @type {Array<{ innerStart: number, attrs: Record<string, string>, listDepth: number }>} */
   const stack = []
-  visitHtmlTags(scoped, (tag) => {
-    if (tag.tagName !== 'li') return
-    if (!tag.isClose) {
-      if (!tag.selfClosing) {
-        stack.push({ innerStart: tag.end, attrs: parseAttributes(tag.rawAttrs) })
-      }
-      return
-    }
-    if (stack.length === 0) return
-    const open = stack.pop()
+  let listDepth = 0
+  const emitItem = (open, endIndex) => {
     if (stack.length > 0) return
     if (isHiddenOrNavItemAttrs(open.attrs)) return
-    const inner = scoped.slice(open.innerStart, tag.start)
+    const inner = scoped.slice(open.innerStart, endIndex)
     if (isPureLinkOrButtonHtml(inner)) return
     const text = cleanText(inner)
     if (!isProductPhrase(text)) return
     out.push(text)
+  }
+  visitHtmlTags(scoped, (tag) => {
+    if (tag.tagName === 'ul' || tag.tagName === 'ol') {
+      if (!tag.isClose) {
+        if (!tag.selfClosing) listDepth += 1
+      } else {
+        while (stack.length > 0 && stack[stack.length - 1].listDepth >= listDepth) {
+          emitItem(stack.pop(), tag.start)
+        }
+        if (listDepth > 0) listDepth -= 1
+      }
+      return
+    }
+    if (tag.tagName !== 'li') return
+    if (!tag.isClose) {
+      if (stack.length > 0 && stack[stack.length - 1].listDepth === listDepth) {
+        emitItem(stack.pop(), tag.start)
+      }
+      if (!tag.selfClosing) {
+        stack.push({ innerStart: tag.end, attrs: parseAttributes(tag.rawAttrs), listDepth })
+      }
+      return
+    }
+    if (stack.length === 0) return
+    emitItem(stack.pop(), tag.start)
   })
+  while (stack.length > 0) {
+    emitItem(stack.pop(), scoped.length)
+  }
   return out
 }
 
