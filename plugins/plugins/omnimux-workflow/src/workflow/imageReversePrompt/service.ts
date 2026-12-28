@@ -13,6 +13,14 @@ import {
 import { createWorkflowLogger } from '../execution/logger.ts';
 import type { HeadlessSkillSeam } from '../videoAnalysisSchema.ts';
 import { ImageReversePromptError } from './errors.ts';
+import {
+  describeImageAnalyzeModelFailure,
+  resolveImageAnalyzeModel,
+} from './modelResolver.ts';
+import type {
+  ParsedReversePromptImageRequest,
+  ReversePromptImageResult,
+} from './schema.ts';
 
 const logger = createWorkflowLogger('image-reverse-prompt');
 
@@ -26,14 +34,6 @@ function sanitizeLogDetail(raw: string): string {
     .trim()
     .slice(0, 200);
 }
-import {
-  describeImageAnalyzeModelFailure,
-  resolveImageAnalyzeModel,
-} from './modelResolver.ts';
-import type {
-  ParsedReversePromptImageRequest,
-  ReversePromptImageResult,
-} from './schema.ts';
 
 export interface ImageReversePromptServiceDeps {
   store: WorkspaceStore;

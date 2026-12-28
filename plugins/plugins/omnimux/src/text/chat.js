@@ -158,7 +158,7 @@ export async function completeTextViaChat(input) {
       }
       throw new OmnimuxError('omnimux-failed', message)
     }
-    if (sseErrorPayload && !sseText.trim()) {
+    if (sseErrorPayload) {
       const streamError = safeErrorMessage(pickErrorMessage(sseErrorPayload), apiKey) || 'text complete stream failed'
       throw new OmnimuxError('omnimux-failed', streamError)
     }
@@ -291,13 +291,22 @@ export function extractAssistantTextFromSse(rawText) {
     try {
       parsed = JSON.parse(dataStr)
     } catch (cause) {
-      console.debug('omnimux:chat SSE event JSON parse skipped', cause instanceof Error ? cause.message : String(cause))
+      console.debug('omnimux:chat SSE event JSON parse skipped', cause instanceof Error ? cause.name : 'ParseError')
       return
     }
     if (!parsed || typeof parsed !== 'object') return
     const row = /** @type {Record<string, unknown>} */ (parsed)
     if (row.error) {
       errorPayload = row
+    }
+    const usage = row.usage && typeof row.usage === 'object'
+      ? /** @type {Record<string, unknown>} */ (row.usage)
+      : undefined
+    const usageDetails = usage?.completion_tokens_details && typeof usage.completion_tokens_details === 'object'
+      ? /** @type {Record<string, unknown>} */ (usage.completion_tokens_details)
+      : undefined
+    if (Number(usageDetails?.reasoning_tokens) > 0) {
+      sawReasoning = true
     }
     const choices = Array.isArray(row.choices) ? row.choices : []
     const first = choices[0] && typeof choices[0] === 'object'
@@ -373,7 +382,7 @@ async function readChatResponse(response) {
           sseErrorPayload: null,
         }
       } catch (cause) {
-        console.debug('omnimux:chat JSON parse failed, checking SSE fallback', cause instanceof Error ? cause.message : String(cause))
+        console.debug('omnimux:chat JSON parse failed, checking SSE fallback', cause instanceof Error ? cause.name : 'ParseError')
       }
     }
     const sse = extractAssistantTextFromSse(rawText)
@@ -383,6 +392,19 @@ async function readChatResponse(response) {
         sseText: sse.text,
         sawSseReasoning: sse.sawReasoning,
         sseErrorPayload: sse.errorPayload,
+      }
+    }
+    if (looksSse && trimmed) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        return {
+          payload: parsed && typeof parsed === 'object' ? parsed : {},
+          sseText: '',
+          sawSseReasoning: false,
+          sseErrorPayload: null,
+        }
+      } catch (cause) {
+        console.debug('omnimux:chat mislabeled SSE JSON parse failed', cause instanceof Error ? cause.name : 'ParseError')
       }
     }
     return empty
@@ -396,7 +418,7 @@ async function readChatResponse(response) {
       sseErrorPayload: null,
     }
   } catch (cause) {
-    console.debug('omnimux:chat response.json() failed', cause instanceof Error ? cause.message : String(cause))
+    console.debug('omnimux:chat response.json() failed', cause instanceof Error ? cause.name : 'ParseError')
     return empty
   }
 }

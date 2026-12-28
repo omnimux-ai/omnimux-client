@@ -1494,5 +1494,78 @@ describe('completeTextViaChat SSE fallback and stream:false contract', () => {
         && err.code === 'omnimux-failed'
         && !err.message.includes('sk-secretvalue12345'),
     )
+
+    const partialThenErrorSse = [
+      'data: {"choices":[{"delta":{"content":"{\\"prompt\\":\\"trunc"}}]}',
+      '',
+      'data: {"error":{"message":"upstream reset"}}',
+      '',
+      'data: [DONE]',
+    ].join('\n')
+    await assert.rejects(
+      () => completeTextViaChat({
+        model: 'gemini-4-hydrogen',
+        prompt: 'analyze',
+        maxTokens: 4096,
+        apiKey: 'sk-test-partial-key',
+        env: {},
+        fetcher: async () => new Response(partialThenErrorSse, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        }),
+      }),
+      (err) => err instanceof OmnimuxError
+        && err.code === 'omnimux-failed'
+        && /upstream reset/.test(err.message),
+    )
+
+    const usageOnlyReasoningSse = [
+      'data: {"choices":[],"usage":{"completion_tokens_details":{"reasoning_tokens":128}}}',
+      '',
+      'data: [DONE]',
+    ].join('\n')
+    assert.equal(extractAssistantTextFromSse(usageOnlyReasoningSse).sawReasoning, true)
+
+    await assert.rejects(
+      () => completeTextViaChat({
+        model: 'gemini-4-hydrogen',
+        prompt: 'analyze',
+        maxTokens: 4096,
+        apiKey: 'sk-test-mislabeled-key',
+        env: {},
+        fetcher: async () => new Response(JSON.stringify({ error: { message: 'bad quota' } }), {
+          status: 429,
+          headers: { 'content-type': 'text/event-stream' },
+        }),
+      }),
+      (err) => err instanceof OmnimuxError
+        && err.code === 'omnimux-failed'
+        && /bad quota/.test(err.message),
+    )
+
+    const debugLogs = []
+    const origDebug = console.debug
+    console.debug = (...args) => debugLogs.push(args.map(String).join(' '))
+    try {
+      assert.equal(extractAssistantTextFromSse('data: Bearer sk-rawsecret999999\n\n').text, '')
+      await assert.rejects(
+        () => completeTextViaChat({
+          model: 'gemini-4-hydrogen',
+          prompt: 'analyze',
+          maxTokens: 4096,
+          apiKey: 'sk-test-debug-key',
+          env: {},
+          fetcher: async () => new Response('sk-rawsecret999999', {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        }),
+        (err) => err instanceof OmnimuxError && err.code === 'omnimux-invalid-response',
+      )
+      assert.ok(debugLogs.length >= 2)
+      assert.equal(debugLogs.some((line) => line.includes('sk-rawsecret999999')), false)
+    } finally {
+      console.debug = origDebug
+    }
   })
 })
