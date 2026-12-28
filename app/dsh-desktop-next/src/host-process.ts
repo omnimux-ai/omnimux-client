@@ -353,6 +353,8 @@ export class DesktopHostProcess {
     const entry = this.hostEntry ?? join(this.runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js')
     const child = spawn(this.node, [
       '--expose-internals',
+      '--max-semi-space-size=16',
+      '--expose-gc',
       `--max-http-header-size=${String(MAX_HEADER_BYTES)}`,
       ...(this.inspectPort === undefined ? [] : [`--inspect=127.0.0.1:${String(this.inspectPort)}`]),
       entry,

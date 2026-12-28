@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Button } from 'dsh-ui-kit'
+import { Button } from 'dsh-ui-kit/button'
 import { IconStopFillRegular, IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { BotAvatar } from './avatar-art.jsx'
 import { activeSpeakersForRoom, roomForComposerSession } from './store.js'

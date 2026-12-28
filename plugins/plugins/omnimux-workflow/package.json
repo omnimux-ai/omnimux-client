@@ -17,6 +17,7 @@
   "files": [
     "dist/index.js",
     "lib/client.js",
+    "lib/client.stage.js",
     "lib/canvas.js",
     "lib/director.js",
     "lib/generation-core.js",

@@ -23,9 +23,9 @@ function onboardingStyles(): Plugin {
         const source = String(asset.source).replace(/:root,\s*:host\s*\{/gu, ':scope {')
         const css = `@scope (:root[${ONBOARDING_STYLE_ATTRIBUTE}]) { ${source} }`
         const install = `const style = document.createElement('style'); style.textContent = ${JSON.stringify(css)}; document.head.appendChild(style);`
-        const anchor = 'var exports = module.exports;'
-        if (!client.code.includes(anchor)) throw new Error('Missing Desktop client factory')
-        client.code = client.code.replace(anchor, () => anchor + install)
+        const match = client.code.match(/factory\s*:\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{/u)
+        if (!match) throw new Error('Missing Desktop client factory')
+        client.code = client.code.replace(match[0], () => match[0] + install)
         delete bundle[file]
       }
     } },
@@ -36,7 +36,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), onboardingStyles()],
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
   build: {
-    outDir: 'lib', emptyOutDir: false, target: 'es2022', minify: false,
+    outDir: 'lib', emptyOutDir: false, target: 'es2022', minify: true,
     lib: { entry: 'src/client/index.ts', formats: ['cjs'], fileName: () => 'client.js' },
     rollupOptions: {
       external: id => /^(react(?:-dom)?(?:\/|$)|@deepseek-ai\/)/u.test(id),

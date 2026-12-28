@@ -1,5 +1,7 @@
-    import { React, h } from "./boot.js";
+    import React from "react";
     import { marketRuntime } from "./runtime-state.js";
+
+    const h = React.createElement;
 
     const ZH = {
       locale: "zh",

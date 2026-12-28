@@ -3,7 +3,7 @@
  * Copyright (C) OmniMux contributors — Licensed under AGPL-3.0-or-later.
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Button, IconCheckOutline16, createPortalSafe } from 'dsh-ui-kit'
+import { Button, IconCheckOutline16, createPortalSafe } from 'dsh-ui-kit/controls'
 import {
   IconChevronDownOutlineRegular,
   IconShieldOutlineRegular,

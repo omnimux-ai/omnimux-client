@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { IconSparkleMedium } from '@deepseek-ai/dsh-client-ui-primitives'
-import { Button } from 'dsh-ui-kit'
+import { Button } from 'dsh-ui-kit/button'
 import { clipMentionRef } from './clipMentionSource.ts'
 import { ensureStylesInjected } from './trayStyles.ts'
 

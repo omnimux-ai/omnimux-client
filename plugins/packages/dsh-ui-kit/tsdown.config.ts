@@ -140,4 +140,24 @@ export default defineConfig([
     clean: false,
     plugins: [externalizeBaseInPrimitivesPlugin(), cssModulesPlugin()],
   },
+  {
+    ...sharedConfig,
+    name: "dsh-ui-kit-sidebar-entry",
+    entry: {
+      "sidebar-entry": "src/stage/createSidebarEntry.ts",
+    },
+    outDir: "lib",
+    clean: false,
+  },
+  {
+    ...sharedConfig,
+    name: "dsh-ui-kit-slim-entries",
+    entry: {
+      tokens: "src/tokens-entry.ts",
+      button: "src/button-entry.ts",
+      controls: "src/controls-entry.ts",
+    },
+    outDir: "lib",
+    clean: false,
+  },
 ]);

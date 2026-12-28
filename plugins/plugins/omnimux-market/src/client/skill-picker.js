@@ -486,7 +486,8 @@
 
     function SkillPickerButton(props) {
       const tr = lookup;
-      const [open, setOpen] = useState(false);
+      const [open, setOpen] = useState(() => Boolean(props && props.defaultOpen));
+      const prevSessionIdRef = useRef(props && props.sessionId);
       const btnRef = useRef(null);
       const inputActions = props && props.inputActions;
       const useInputHook = props && typeof props.useInput === "function" ? props.useInput : null;
@@ -547,7 +548,12 @@
         return undefined;
       }, [sessionId, props]);
 
-      useEffect(() => { setOpen(false); }, [sessionId]);
+      useEffect(() => {
+        if (prevSessionIdRef.current !== sessionId) {
+          prevSessionIdRef.current = sessionId;
+          setOpen(false);
+        }
+      }, [sessionId]);
 
       // 技能激活态是全局通道：别的来源（爆款对标卡片的「复刻」）点亮技能时，
       // 这里必须立刻跟上，否则底部工具栏的技能药丸不会出现。

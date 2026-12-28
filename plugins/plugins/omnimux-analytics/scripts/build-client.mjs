@@ -10,6 +10,7 @@ await buildPluginClientBundle({
   root,
   id: 'omnimux-analytics',
   esbuild,
+  minify: true,
   loader: { '.jsx': 'jsx', '.json': 'json' },
 })
 

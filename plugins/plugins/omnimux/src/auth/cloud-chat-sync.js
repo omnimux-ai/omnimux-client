@@ -1,4 +1,5 @@
 import { isRouteReasoningCompatible } from '../catalog/composer-list.js'
+import { invalidateDescribeCache } from '../settings/describe-cache.js'
 import {
   findPiAiConfigEntry,
   OMNIMUX_PROVIDER,
@@ -70,7 +71,7 @@ export function createCloudChatRouteSync(deps) {
   }
 
   function inspectOmnimuxRoute(settings, configEditor) {
-    const profile = readPiAiProviderProfile(settings, configEditor, OMNIMUX_PROVIDER)
+    const profile = readPiAiProviderProfile(settings, configEditor, OMNIMUX_PROVIDER, { fresh: true })
     if (!isPlainObject(profile)) {
       return { ok: false, reason: 'route-absent', profile: null, currentRef: '' }
     }
@@ -86,7 +87,7 @@ export function createCloudChatRouteSync(deps) {
   }
 
   async function writeOmnimuxApiKeyEnv({ settings, configEditor, targetRef }) {
-    const existing = readPiAiProviderProfile(settings, configEditor, OMNIMUX_PROVIDER)
+    const existing = readPiAiProviderProfile(settings, configEditor, OMNIMUX_PROVIDER, { fresh: true })
     if (!isPlainObject(existing)) {
       return { ok: false, changed: false, reason: 'route-absent' }
     }
@@ -166,6 +167,7 @@ export function createCloudChatRouteSync(deps) {
         })
         if (missingRoute) return { ok: false, changed: false, reason: 'route-absent' }
         if (alreadySame) return { ok: true, changed: false, reason: 'unchanged' }
+        invalidateDescribeCache(settings)
         return { ok: true, changed: true, reason: 'config-editor' }
       } catch (error) {
         console.warn('[omnimux] cloud-chat-sync configEditor.edit failed:', error instanceof Error ? error.message : String(error))
@@ -243,7 +245,7 @@ export function createCloudChatRouteSync(deps) {
 
   async function clearManagedKeyAndRoute({ settings, configEditor, credentials }) {
     let routeChanged = false
-    const existing = readPiAiProviderProfile(settings, configEditor, OMNIMUX_PROVIDER)
+    const existing = readPiAiProviderProfile(settings, configEditor, OMNIMUX_PROVIDER, { fresh: true })
     if (isPlainObject(existing) && nonEmptyString(existing.apiKeyEnv) === OMNIMUX_CLOUD_API_KEY_REF) {
       const restored = await writeOmnimuxApiKeyEnv({
         settings,

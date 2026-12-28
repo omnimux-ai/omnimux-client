@@ -603,6 +603,10 @@ function install() {
     }
   }, 2000)
   Object.defineProperty(window, SIDEBAR_GLOBAL_KEY, { value: api, configurable: true })
+  const EventCtor = typeof window.Event === 'function' ? window.Event : (typeof Event === 'function' ? Event : undefined)
+  if (typeof window.dispatchEvent === 'function' && EventCtor) {
+    window.dispatchEvent(new EventCtor('omnimux:sidebar-ready'))
+  }
   return api
 }
 

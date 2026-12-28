@@ -409,6 +409,27 @@ export function registerWorkflowRoutes(
           createSSEPublisher(res, result.sse.context, { replay: result.sse.eventLog });
           return;
         }
+        if ('rawJson' in result) {
+          const ifNoneMatch = header(req, 'if-none-match');
+          const cacheControl = result.cacheControl ?? 'no-cache';
+          if (result.etag && ifNoneMatch && ifNoneMatch.split(',').some((item) => {
+            const candidate = item.trim();
+            return candidate === '*' || candidate === result.etag;
+          })) {
+            res.writeHead(304, { ETag: result.etag, 'Cache-Control': cacheControl });
+            res.end();
+            return;
+          }
+          res.writeHead(result.status, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Length': String(result.rawJson.byteLength),
+            ...(result.etag ? { ETag: result.etag } : {}),
+            'Cache-Control': cacheControl,
+          });
+          res.write(result.rawJson);
+          res.end();
+          return;
+        }
         sendJson(res, result.status, result.body ?? {});
       } catch (error) {
         if (lifetime.signal.aborted || res.destroyed) return;

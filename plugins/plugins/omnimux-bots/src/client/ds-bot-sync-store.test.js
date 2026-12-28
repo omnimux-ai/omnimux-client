@@ -55,7 +55,7 @@ test('real Host BotError details.reason from delivery.js and parts-switch.js rou
     format: 'cjs',
     platform: 'node',
     jsx: 'automatic',
-    external: ['react', 'react/jsx-runtime', 'dsh-ui-kit', 'dsh-ui-kit/native-file-picker', '@deepseek-ai/dsh-client-ui-primitives'],
+    external: ['react', 'react/jsx-runtime', 'dsh-ui-kit', 'dsh-ui-kit/button', 'dsh-ui-kit/controls', 'dsh-ui-kit/native-file-picker', '@deepseek-ai/dsh-client-ui-primitives'],
     nodePaths: [join(repoRoot, 'node_modules'), join(here, '../../node_modules')],
     logLevel: 'silent',
   })
@@ -66,6 +66,8 @@ test('real Host BotError details.reason from delivery.js and parts-switch.js rou
       id === 'react'
       || id === 'react/jsx-runtime'
       || id === 'dsh-ui-kit'
+      || id === 'dsh-ui-kit/button'
+      || id === 'dsh-ui-kit/controls'
       || id === 'dsh-ui-kit/native-file-picker'
       || id === '@deepseek-ai/dsh-client-ui-primitives'
     ) {

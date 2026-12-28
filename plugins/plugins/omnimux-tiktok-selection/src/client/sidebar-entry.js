@@ -1,4 +1,4 @@
-import { createWorkbenchSidebarEntry } from 'dsh-ui-kit'
+import { createWorkbenchSidebarEntry } from 'dsh-ui-kit/sidebar-entry'
 
 export const SELECTION_TAB_ID = 'omnimux-tiktok-selection:workbench'
 export const EXPLORE_ITEM_ID = 'tiktok-selection'
@@ -42,14 +42,34 @@ export function registerMoreMenuEntry(t, locale) {
     return true
   }
 
+  const onReady = () => {
+    if (tryRegister()) cleanupWait()
+  }
+  const cleanupWait = () => {
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    if (typeof window.removeEventListener === 'function') {
+      window.removeEventListener('omnimux:sidebar-ready', onReady)
+    }
+  }
   if (!tryRegister()) {
     const started = Date.now()
-    timer = setInterval(() => {
+    let delayMs = 100
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('omnimux:sidebar-ready', onReady)
+    }
+    const tick = () => {
+      timer = null
       if (tryRegister() || Date.now() - started > 8000) {
-        clearInterval(timer)
-        timer = null
+        cleanupWait()
+        return
       }
-    }, 50)
+      timer = setTimeout(tick, delayMs)
+      delayMs = Math.min(delayMs * 2, 800)
+    }
+    timer = setTimeout(tick, delayMs)
   }
 
   const unsubscribeLocale = typeof locale?.subscribe === 'function'
@@ -60,10 +80,7 @@ export function registerMoreMenuEntry(t, locale) {
 
   return () => {
     disposed = true
-    if (timer) {
-      clearInterval(timer)
-      timer = null
-    }
+    cleanupWait()
     unsubscribeLocale()
     if (unregister) {
       unregister()

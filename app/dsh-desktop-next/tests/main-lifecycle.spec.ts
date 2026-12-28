@@ -56,7 +56,10 @@ vi.mock('../src/data-directory.ts', async importOriginal => ({
   dataDirectoryLocationRoot: () => fixture.locationRoot,
 }))
 // The macOS answer comes from a subprocess, which would outlive a test and report into the next one.
-vi.mock('../src/system-proxy-configuration.ts', () => ({ readSystemProxyConfiguration: async () => 'unknown' }))
+vi.mock('../src/system-proxy-configuration.ts', () => ({
+  readSystemProxyConfiguration: async () => 'unknown',
+  readSystemProxySnapshot: async () => ({ configuration: 'unknown' }),
+}))
 vi.mock('../src/desktop-runtime.ts', async () => { const { NextProfiles } = await import('../src/profiles.ts'); const { NextRecovery } = await import('../src/recovery.ts'); return { NextDesktopRuntime: class {
   preferences = { ...DEFAULT_PREFERENCES }
   busy = false
@@ -3082,6 +3085,7 @@ it('launches macOS hidden E2E background mode without Dock, tray, or window focu
     await import('../src/main.ts')
     await vi.waitFor(() => expect(fixture.windows).toHaveLength(1))
     expect(vi.mocked(app.commandLine.appendSwitch).mock.calls).toEqual([
+      ['js-flags', '--optimize-for-size'],
       ['disable-background-timer-throttling'],
       ['disable-renderer-backgrounding'],
       ['disable-backgrounding-occluded-windows'],

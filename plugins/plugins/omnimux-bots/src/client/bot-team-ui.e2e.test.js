@@ -1924,7 +1924,7 @@ test('DSH bindInjectSources strips hooks: TaskHeaderBar, TaskActionDock, and Bot
       h.React.createElement(
         'div',
         { 'data-testid': 'slot-inspector-root' },
-        h.React.createElement(inspectorEntry.component, {
+        h.React.createElement(h.ui.BotInspector, {
           ...inspectorProps,
           t: translate,
           useTabInfo,

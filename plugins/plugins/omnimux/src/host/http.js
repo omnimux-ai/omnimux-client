@@ -80,6 +80,7 @@ export function mountHubHttp(httpCtx, deps) {
     const stopAuth = registerAuthRoutes(webServer, dispatcher, { getConnection: deps.getConnection })
     const stopCatalog = registerCatalogRoutes(webServer, {
       list: typeof deps.listCatalog === 'function' ? deps.listCatalog : () => null,
+      listResponse: typeof deps.listCatalogResponse === 'function' ? deps.listCatalogResponse : undefined,
       isAccountScoped: deps.accountCatalogScoped,
       diagnostics: typeof deps.catalogDiagnostics === 'function' ? deps.catalogDiagnostics : () => null,
       refresh: typeof deps.refreshCatalog === 'function' ? deps.refreshCatalog : undefined,
@@ -189,7 +190,7 @@ export function mountHubHttp(httpCtx, deps) {
       getConnection: deps.getConnection,
       refreshLiveLlmSnapshot: deps.refreshLiveLlmSnapshot,
       hubEvents: deps.hubEvents,
-      prewarm: deps.prewarmAgents !== false,
+      prewarm: deps.prewarmAgents === true,
     })
     const stopTemplates = registerTemplatesRoutes(webServer, createTemplatesDispatcher(), { getConnection: deps.getConnection })
     return () => {

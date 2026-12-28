@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
+import { describeSettingsCached, invalidateDescribeCache } from '../settings/describe-cache.js'
 import { findDescriptor, readPiAiProviderProfile } from '../settings/pi-ai-store.js'
 import { resolveScenarioBindings } from '../settings/runtime-mode.js'
 import { probeAgentAuth, launchAgentLogin } from './auth.js'
@@ -119,7 +120,7 @@ export function createAgentConnectionService(deps = {}) {
     signal?.throwIfAborted()
     const spec = subscriptionSpecFor(agentId)
     if (spec) {
-      const profile = readPiAiProviderProfile(getSettings(), getConfigEditor(), providerId)
+      const profile = readPiAiProviderProfile(getSettings(), getConfigEditor(), providerId, { fresh: true })
       if (profile?.apiKeyEnv) return { ok: false, error: 'api-key-route-exists', providerId }
       if (!profile) return { ok: false, error: 'composer-models-unavailable', providerId }
       if (!(await hasStoredSubscriptionRecord(getCredentials(), spec.recordKey))) {
@@ -204,7 +205,9 @@ export function createAgentConnectionService(deps = {}) {
   let prewarmAbort = null
 
   function withConnectionMutation(id, mutate) {
-    const next = (connectionMutations.get(id) ?? Promise.resolve()).then(mutate, mutate)
+    const next = (connectionMutations.get(id) ?? Promise.resolve()).then(mutate, mutate).finally(() => {
+      invalidateDescribeCache(getSettings())
+    })
     connectionMutations.set(id, next)
     return next.finally(() => {
       if (connectionMutations.get(id) === next) connectionMutations.delete(id)
@@ -251,6 +254,7 @@ export function createAgentConnectionService(deps = {}) {
     const credentials = getCredentials()
     const authorization = getAuthorization()
     const llm = getLlm()
+    const omnimuxDescriptorValue = findDescriptor(describeSettingsCached(settings), NAMESPACE)?.value
     let cliComposerCatalog
     const readCliComposerCatalog = () => (cliComposerCatalog ??= Promise.resolve().then(readComposerCatalog))
 
@@ -289,7 +293,7 @@ export function createAgentConnectionService(deps = {}) {
       if (!spec) {
         const cliReady = acp && row.installed && cliModels?.length > 0
         const routeConfigured = acp
-          ? isCliChatEnabled(findDescriptor(settings?.describe?.(), NAMESPACE)?.value, agent.id)
+          ? isCliChatEnabled(omnimuxDescriptorValue, agent.id)
           : false
         const locallyAvailable = acp && row.installed && cliAuthorized
         const { liveModels, isChatDefault } = routeConfigured && locallyAvailable
@@ -322,14 +326,14 @@ export function createAgentConnectionService(deps = {}) {
       }
 
       const credentialStored = await hasStoredSubscriptionRecord(credentials, spec.recordKey)
-      const cliOwned = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
+      const cliOwned = omnimuxDescriptorValue?.cliCatalogSources?.[agent.id] === 'cli'
       const catalogScan = catalogScans.get(agent.id)
       // Pending cached reads carry no live model verdict yet; never deactivate an active route from them.
       if (cliOwned && credentialStored && !cliModelsPending) {
         const changed = await withConnectionMutation(agent.id, async () => {
           const active = findDescriptor(settings?.describe?.(), NAMESPACE)?.value?.cliCatalogSources?.[agent.id] === 'cli'
           if (!active) return false
-          const profile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+          const profile = readPiAiProviderProfile(settings, configEditor, spec.providerId, { fresh: true })
           if (profile?.apiKeyEnv) return false
           const cli = readCliGrant(agent.id, { cliSignedIn: auth.state === 'signed-in' })
           const readLiveCliGrant = typeof deps.readCliGrant === 'function'
@@ -368,7 +372,7 @@ export function createAgentConnectionService(deps = {}) {
             })
             return removed.ok && removed.routeRemoved
           }
-          if (isDeepStrictEqual(readPiAiProviderProfile(settings, configEditor, spec.providerId, { layer: 'stored' })?.models, models)) {
+          if (isDeepStrictEqual(readPiAiProviderProfile(settings, configEditor, spec.providerId, { layer: 'stored', fresh: true })?.models, models)) {
             return false
           }
           const updated = await activateSubscriptionRoute({
@@ -545,7 +549,7 @@ export function createAgentConnectionService(deps = {}) {
         }
         const settings = getSettings()
         const configEditor = getConfigEditor()
-        const existingProfile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+        const existingProfile = readPiAiProviderProfile(settings, configEditor, spec.providerId, { fresh: true })
         if (existingProfile && typeof existingProfile.apiKeyEnv === 'string' && existingProfile.apiKeyEnv.trim()) {
           return { status: 409, body: { ok: false, error: 'api-key-route-exists', providerId: spec.providerId } }
         }
@@ -619,7 +623,7 @@ export function createAgentConnectionService(deps = {}) {
       if (!agent) return { status: 400, body: { ok: false, error: 'unknown-agent' } }
       const spec = subscriptionSpecFor(agent.id)
       if (!spec) return { status: 400, body: { ok: false, error: 'unsupported-agent' } }
-      const existingProfile = readPiAiProviderProfile(getSettings(), getConfigEditor(), spec.providerId)
+      const existingProfile = readPiAiProviderProfile(getSettings(), getConfigEditor(), spec.providerId, { fresh: true })
       if (existingProfile && typeof existingProfile.apiKeyEnv === 'string' && existingProfile.apiKeyEnv.trim()) {
         return { status: 409, body: { ok: false, error: 'api-key-route-exists', providerId: spec.providerId } }
       }
@@ -670,6 +674,7 @@ export function createAgentConnectionService(deps = {}) {
               scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'pending' } },
             } : {}),
           }, descriptor.revision)
+          invalidateDescribeCache(settings)
           deps.notifyLlmModelsUpdated?.(acp.providerId)
           await deps.refreshLiveLlmSnapshot?.()
           deps.hubEvents?.emit?.({ type: 'omnimux:model-catalog-updated' })
@@ -813,7 +818,7 @@ export function createAgentConnectionService(deps = {}) {
           await withConnectionMutation(agent.id, async () => {
             const configEditor = getConfigEditor()
             const ready = await hasStoredSubscriptionRecord(credentials, spec.recordKey)
-            const existingProfile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+            const existingProfile = readPiAiProviderProfile(settings, configEditor, spec.providerId, { fresh: true })
             const cliOwned = descriptor.value?.cliCatalogSources?.[agent.id] === 'cli'
             let cliModels
             let cliGrant
@@ -918,6 +923,7 @@ export function createAgentConnectionService(deps = {}) {
             ...(writeModel ? { runtimeAgentModel: model } : {}),
             scenarioBindings: { ...resolveScenarioBindings(current), text: { channel: 'agent' } },
           }, descriptor.revision)
+          invalidateDescribeCache(settings)
         }
       }
 

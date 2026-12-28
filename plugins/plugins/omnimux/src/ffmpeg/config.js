@@ -1,4 +1,5 @@
 import { normalizeConfiguredPath } from './resolver.js'
+import { describeSettingsCached, invalidateDescribeCache } from '../settings/describe-cache.js'
 
 const SAVE_KEYS = new Set(['ffmpegPath', 'expectedRevision'])
 const DETECT_KEYS = new Set(['ffmpegPath'])
@@ -7,11 +8,11 @@ export function ffmpegConfigError(message, code = 'ffmpeg-config-invalid') {
   return Object.assign(new Error(message), { code })
 }
 
-function descriptorOf(settings) {
+function descriptorOf(settings, { fresh = false } = {}) {
   if (typeof settings?.describe !== 'function') {
     throw ffmpegConfigError('设置服务暂不可用', 'ffmpeg-settings-unavailable')
   }
-  const descriptors = settings.describe()
+  const descriptors = fresh ? settings.describe() : describeSettingsCached(settings)
   const descriptor = Array.isArray(descriptors)
     ? descriptors.find((row) => (row.namespace ?? row.ns ?? row.name) === 'omnimux')
     : undefined
@@ -71,7 +72,7 @@ function sanitizeDetected(result) {
 export async function readFfmpegSettings({ settings, readConfig, ffmpegResolver, platform = process.platform }) {
   const descriptor = descriptorOf(settings)
   const ffmpegPath = await readSavedPath(settings, descriptor, readConfig)
-  if (descriptorOf(settings).revision !== descriptor.revision) {
+  if (descriptorOf(settings, { fresh: true }).revision !== descriptor.revision) {
     throw ffmpegConfigError('设置已被更新，请刷新后重试', 'SETTINGS_CONFLICT')
   }
   const detected = ffmpegResolver
@@ -100,7 +101,7 @@ export async function saveFfmpegSettings(deps, request) {
       throw ffmpegConfigError('保存请求包含不支持的字段')
     }
   }
-  const descriptor = descriptorOf(deps.settings)
+  const descriptor = descriptorOf(deps.settings, { fresh: true })
   if (!Number.isSafeInteger(request.expectedRevision) || request.expectedRevision !== descriptor.revision) {
     throw ffmpegConfigError('设置已被更新，请刷新后重试', 'SETTINGS_CONFLICT')
   }
@@ -113,6 +114,7 @@ export async function saveFfmpegSettings(deps, request) {
   }
 
   await deps.settings.update('omnimux', { ffmpegPath: parsed.value }, request.expectedRevision)
+  invalidateDescribeCache(deps.settings)
   deps.ffmpegResolver?.invalidate?.()
   return readFfmpegSettings(deps)
 }

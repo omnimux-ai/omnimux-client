@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { findDescriptor } from '../settings/pi-ai-store.js'
+import { invalidateDescribeCache } from '../settings/describe-cache.js'
 import { resolveScenarioBindings } from '../settings/runtime-mode.js'
 import { cliChatConnectionPatch, isCliChatEnabled } from './cli-chat-settings.js'
 import { getAcpAgent } from './cli-registry.js'
@@ -81,8 +82,10 @@ export async function restoreAgentTextBinding(settings, previous, applied, agent
     if (!ops.length) return
     try {
       await settings.mutate(AGENT_SETTINGS_NAMESPACE, ops, latest.revision)
+      invalidateDescribeCache(settings)
       return
     } catch (error) {
+      invalidateDescribeCache(settings)
       if (error?.code !== 'SETTINGS_CONFLICT' || attempt > 0) throw error
     }
   }
@@ -137,10 +140,12 @@ export async function bindAgentTextSettings(
     try {
       signal?.throwIfAborted()
       await settings.update(AGENT_SETTINGS_NAMESPACE, patch, descriptor.revision)
+      invalidateDescribeCache(settings)
       return ({ preserveSource = false } = {}) => restoreAgentTextBinding(
         settings, descriptor.user ?? current, patch, agentId, preserveSource ? undefined : source,
       )
     } catch (error) {
+      invalidateDescribeCache(settings)
       if (error?.code === 'SETTINGS_CONFLICT') {
         if (expectedRevision === undefined && attempt === 0) continue
         throw Object.assign(new Error('runtime-settings-conflict'), { status: 409 })

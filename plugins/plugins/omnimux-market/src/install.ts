@@ -64,6 +64,17 @@ export function parseVersion(raw: unknown): string {
   return v
 }
 
+const INSTALLED_CACHE_TTL_MS = 5000
+const installedSkillsCache = new Map<string, { rootMtimeMs: number; expiresAt: number; items: InstalledSkill[] }>()
+
+export function invalidateInstalledSkillsCache(skillsDir?: string): void {
+  if (skillsDir) {
+    installedSkillsCache.delete(resolve(skillsDir))
+  } else {
+    installedSkillsCache.clear()
+  }
+}
+
 export async function installSkill(slug: string, cfg: PluginConfig, deps: InstallDeps = defaultDeps, signal?: AbortSignal, version?: string, catalogId?: string): Promise<InstallResult> {
   const raw = String(slug || '')
   let lookup = raw
@@ -76,41 +87,60 @@ export async function installSkill(slug: string, cfg: PluginConfig, deps: Instal
   const catalogItem = findCatalogSkill(lookup, catalogId)
   if (catalogItem) {
     const lockKey = catalogSkillSlug(catalogItem)
-    return runWithSkillLock(lockKey, 'install', () => installFromCatalog(catalogItem, cfg, signal))
+    return runWithSkillLock(lockKey, 'install', async () => {
+      try {
+        return await installFromCatalog(catalogItem, cfg, signal)
+      } finally {
+        invalidateInstalledSkillsCache(cfg.skillsDir)
+        invalidateCatalogMemos()
+      }
+    })
   }
   const localBundledDir = resolveLocalBundledSkillDir(lookup, packageRoot())
   if (localBundledDir) {
     const id = parseSlug(lookup)
-    return runWithSkillLock(id, 'install', () => installFromLocalDir(id, localBundledDir, cfg))
+    return runWithSkillLock(id, 'install', async () => {
+      try {
+        return await installFromLocalDir(id, localBundledDir, cfg)
+      } finally {
+        invalidateInstalledSkillsCache(cfg.skillsDir)
+        invalidateCatalogMemos()
+      }
+    })
   }
   const id = parseSlug(slug)
   const requested = parseVersion(version)
   return runWithSkillLock(id, 'install', async () => {
-    const files = await downloadSkillFiles(id, cfg, deps, signal, requested)
-    if (!files['SKILL.md']) throw new Error(`技能 ${id} 缺少 SKILL.md`)
-    const target = skillDir(cfg.skillsDir, id)
-    await mkdir(cfg.skillsDir, { recursive: true })
-    const staging = await mkdtemp(join(cfg.skillsDir, `.tmp-${id}-`))
     try {
-      for (const [path, body] of Object.entries(files)) {
-        const rel = safeRelPath(path)
-        const dest = join(staging, rel)
-        await mkdir(dirname(dest), { recursive: true })
-        await writeFile(dest, body)
+      const files = await downloadSkillFiles(id, cfg, deps, signal, requested)
+      if (!files['SKILL.md']) throw new Error(`技能 ${id} 缺少 SKILL.md`)
+      const target = skillDir(cfg.skillsDir, id)
+      await mkdir(cfg.skillsDir, { recursive: true })
+      const staging = await mkdtemp(join(cfg.skillsDir, `.tmp-${id}-`))
+      try {
+        for (const [path, body] of Object.entries(files)) {
+          const rel = safeRelPath(path)
+          const dest = join(staging, rel)
+          await mkdir(dirname(dest), { recursive: true })
+          await writeFile(dest, body)
+        }
+        await rm(target, { recursive: true, force: true })
+        await rename(staging, target)
+      } catch (err) {
+        await rm(staging, { recursive: true, force: true }).catch(() => undefined)
+        throw err
       }
-      await rm(target, { recursive: true, force: true })
-      await rename(staging, target)
-    } catch (err) {
-      await rm(staging, { recursive: true, force: true }).catch(() => undefined)
-      throw err
-    }
-    const meta = parseFrontmatter(files['SKILL.md'].toString('utf8'))
-    return {
-      slug: id,
-      name: meta.name || id,
-      version: meta.version || requested,
-      path: target,
-      files: Object.keys(files).length,
+      const meta = parseFrontmatter(files['SKILL.md'].toString('utf8'))
+      return {
+        slug: id,
+        name: meta.name || id,
+        version: meta.version || requested,
+        path: target,
+        files: Object.keys(files).length,
+      }
+    } finally {
+      invalidateInstalledSkillsCache(cfg.skillsDir)
+      invalidateCatalogMemos()
     }
   })
 }
@@ -243,10 +273,23 @@ export function normalizeZipFiles(files: Record<string, Buffer>): Record<string,
 
 export async function listInstalled(skillsDir: string): Promise<InstalledSkill[]> {
   const root = resolve(skillsDir)
+  let rootStat
+  try {
+    rootStat = await stat(root)
+  } catch {
+    installedSkillsCache.delete(root)
+    return []
+  }
+  const now = Date.now()
+  const hit = installedSkillsCache.get(root)
+  if (hit && hit.rootMtimeMs === rootStat.mtimeMs && now < hit.expiresAt) {
+    return hit.items.map((item) => ({ ...item }))
+  }
   let entries: string[] = []
   try {
     entries = await readdir(root)
   } catch {
+    installedSkillsCache.delete(root)
     return []
   }
   const out: InstalledSkill[] = []
@@ -270,7 +313,8 @@ export async function listInstalled(skillsDir: string): Promise<InstalledSkill[]
       continue
     }
   }
-  return out
+  installedSkillsCache.set(root, { rootMtimeMs: rootStat.mtimeMs, expiresAt: now + INSTALLED_CACHE_TTL_MS, items: out })
+  return out.map((item) => ({ ...item }))
 }
 
 export async function installedSlugs(skillsDir: string): Promise<Set<string>> {
@@ -313,10 +357,14 @@ export async function uninstallSkill(slug: string, skillsDir: string): Promise<{
       }
     }
     if (!hasTargetSkill && !hasHomeSkill) throw new Error(`未安装或不含 SKILL.md: ${id}`)
-    if (hasTargetSkill) await rm(target, { recursive: true, force: true })
-    if (hasHomeSkill) await rm(homeSkillsTarget, { recursive: true, force: true })
-    invalidateCatalogMemos()
-    return { slug: id, path: hasTargetSkill ? target : homeSkillsTarget }
+    try {
+      if (hasTargetSkill) await rm(target, { recursive: true, force: true })
+      if (hasHomeSkill) await rm(homeSkillsTarget, { recursive: true, force: true })
+      return { slug: id, path: hasTargetSkill ? target : homeSkillsTarget }
+    } finally {
+      invalidateInstalledSkillsCache(skillsDir)
+      invalidateCatalogMemos()
+    }
   })
 }
 

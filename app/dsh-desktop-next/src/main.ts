@@ -41,7 +41,6 @@ import { createNativePermissions } from './electron-permissions.ts'
 import { syncLinuxDesktopEntry, syncWindowsShortcuts, windowsShortcutDirectories } from './installed-app-icon.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
 import { desktopLanAddresses } from './lan-addresses.ts'
-import { createLanHttpsCertificate, lanHttpsCertificateDiagnostic } from './lan-https-certificate.ts'
 import { createCommandDispatcher } from './main/commands.ts'
 import { createDataDirectoryFlows } from './main/data-directory-flows.ts'
 import { createMainDialogs } from './main/dialogs.ts'
@@ -80,7 +79,7 @@ import { resolveDesktopShellEnvironment, type DesktopShellEnvironmentResolution 
 import { ensureUtf8Locale } from './shell-locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { probeSystemProxy, type DesktopSystemProxyProbe } from './system-proxy.ts'
-import { readSystemProxyConfiguration } from './system-proxy-configuration.ts'
+import * as systemProxyConfig from './system-proxy-configuration.ts'
 import { deElevateAtStartup, lowIntegrityAtStartup, windowsElevation } from './windows-elevation.ts'
 
 // Below Medium integrity Chromium cannot start its GPU process and ends the launch without a word (#1564).
@@ -145,6 +144,9 @@ const displaylessArguments = displaylessRestartArguments(process.platform, proce
 if (displaylessArguments !== undefined) process.execve!(process.execPath, [process.execPath, ...displaylessArguments], process.env)
 const displayless = displaylessLaunch(process.platform, process.argv)
 if (displayless) app.disableHardwareAcceleration()
+if (!app.commandLine?.hasSwitch?.('js-flags')) {
+  app.commandLine?.appendSwitch('js-flags', '--optimize-for-size')
+}
 const e2eBackgroundMode = resolveE2eBackgroundMode(process.env)
 if (e2eBackgroundMode !== 'off') {
   for (const flag of E2E_BACKGROUND_CHROMIUM_SWITCHES) {
@@ -243,7 +245,15 @@ if (ownsInstance) {
 
 // Finder and Dock launches carry no login-shell exports. Reading them takes one login shell's startup
 // and no Electron API, so it overlaps Electron's own startup; the Host still waits for the result.
+function readProxySnapshot(): Promise<systemProxyConfig.SystemProxySnapshot> {
+  if (typeof systemProxyConfig.readSystemProxySnapshot === 'function') {
+    return systemProxyConfig.readSystemProxySnapshot(process.platform)
+  }
+  return systemProxyConfig.readSystemProxyConfiguration(process.platform).then(configuration => ({ configuration }))
+}
+
 const shellEnvironment = ownsInstance ? readShellEnvironment() : undefined
+const systemProxySnapshot = ownsInstance ? readProxySnapshot() : undefined
 
 const dialogs = createMainDialogs({
   getLanguage: () => windowsLanguage,
@@ -322,6 +332,7 @@ const runtime = new NextDesktopRuntime({
   rendererEvidence: () => rendererEvidence.last(),
   ...(safeModeRequested ? { stateHome: electronData } : {}),
   certificate: async addresses => {
+    const { createLanHttpsCertificate, lanHttpsCertificateDiagnostic } = await import('./lan-https-certificate.ts')
     try {
       return await createLanHttpsCertificate(electronData, addresses, {
         available: () => safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
@@ -713,11 +724,15 @@ function execDshCommand(args: readonly string[]): never {
 
 function prepareHostEnvironment(): Promise<void> {
   return hostEnvironmentReady ??= (async () => {
-    const configuration = readSystemProxyConfiguration(process.platform)
-    const [resolvedShell, proxy, proxyConfiguration] = await Promise.all([
+    const snapshotPromise = systemProxySnapshot ?? readProxySnapshot()
+    const [resolvedShell, proxy, snapshot] = await Promise.all([
       shellEnvironment ?? readShellEnvironment(),
-      timed(probeSystemProxy(session.defaultSession, undefined, configuration)),
-      configuration,
+      timed((async () => {
+        const resolved = await snapshotPromise
+        if (resolved.staticProbe !== undefined) return resolved.staticProbe
+        return probeSystemProxy(session.defaultSession, undefined, Promise.resolve(resolved.configuration))
+      })()),
+      snapshotPromise,
     ])
     for (const [name, value] of Object.entries(resolvedShell.value.updates)) process.env[name] = value
     const fallbackLocale = ensureUtf8Locale(process.env, process.platform, app.getPreferredSystemLanguages())
@@ -734,7 +749,7 @@ function prepareHostEnvironment(): Promise<void> {
         fallbackLocale: fallbackLocale ?? null,
         shellMs: resolvedShell.ms,
         systemProxyMs: proxy.ms,
-        systemProxyConfiguration: proxyConfiguration,
+        systemProxyConfiguration: snapshot.configuration,
       },
     })
   })()
@@ -753,6 +768,7 @@ function timed<T>(operation: Promise<T>): Promise<Timed<T>> {
 async function main(): Promise<void> {
   await app.whenReady()
   if (shutdown.isQuitting()) return
+  const hostPrep = prepareHostEnvironment()
   // The macOS and Linux power-off notification arrives before the terminate request.
   if (process.platform !== 'win32') powerMonitor.on('shutdown', () => { shutdown.setSessionEnding(true) })
   rendererEvidence.start()
@@ -823,7 +839,6 @@ async function main(): Promise<void> {
   runtime.recoveryMode = process.argv.includes(RECOVERY_ARGUMENT)
   runtime.initialize()
   runtime.memory.start()
-  void prepareHostEnvironment()
   if (dataLocation.error && !runtime.safeMode) { runtime.recoveryMode = true; runtime.report(dataLocation.error, 'runtime-bootstrap') }
   if (app.isPackaged) {
     // Packaging sealed the payload with the shell, dsh, platform and architectures it was released for.
@@ -862,7 +877,9 @@ async function main(): Promise<void> {
     if (!runtime.safeMode) {
       void updateCoordinator.observeLaunchArguments(process.argv)?.catch(error => runtime.diagnostics.append(String(error), 'warn'))
     }
-    updateCoordinator.start()
+    setImmediate(() => {
+      if (!shutdown.isQuitting()) updateCoordinator.start()
+    })
   }
   Menu.setApplicationMenu(process.platform === 'win32' ? null : Menu.buildFromTemplate(
     roleApplicationMenuTemplate(native.items(), windowsLanguage),
@@ -876,18 +893,25 @@ async function main(): Promise<void> {
       getDesktopShortcuts: () => desktopShortcuts,
     })
   }
+  app.on('activate', () => windows.openMain())
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin' && !native.available && !windows.isReplacingWindow() && !displayless) app.quit()
+  })
   if (displayless) displaylessLifecycle.start()
   else if (runtime.recoveryMode) windows.openControls('recovery')
   else if (onboarding) windows.openControls('onboarding')
   else {
     void runtime.start().catch(() => {})
+    // Yield briefly (max 25ms) so already-settled static proxy & shell-env promises
+    // spawn the Host child BEFORE synchronous BrowserWindow creation blocks main.
+    await Promise.race([
+      hostPrep.then(() => new Promise<void>(resolve => setImmediate(resolve))),
+      new Promise<void>(resolve => setTimeout(resolve, 25)),
+    ])
+    if (shutdown.isQuitting()) return
     // A background start keeps to the tray; without one, the window is the only way to reach the app.
     if (!process.argv.includes(BACKGROUND_ARGUMENT) || !native.available) windows.openMain()
   }
-  app.on('activate', () => windows.openMain())
-  app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin' && !native.available && !windows.isReplacingWindow() && !displayless) app.quit()
-  })
 }
 
 if (ownsInstance) {

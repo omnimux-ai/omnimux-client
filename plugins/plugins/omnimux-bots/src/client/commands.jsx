@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Badge, Button, ConfirmModal, DropdownSelect, IconButton, IconCloseOutline16, InputField, ModalDialog } from 'dsh-ui-kit'
+import { Badge, Button, ConfirmModal, DropdownSelect, IconButton, IconCloseOutline16, InputField, ModalDialog } from 'dsh-ui-kit/controls'
 import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import {
   IconAgentPresetOutlineRegular, IconChevronDownOutlineRegular,

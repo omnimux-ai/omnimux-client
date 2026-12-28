@@ -1,14 +1,116 @@
+    import React from "react";
+    import { createWorkbenchSidebarEntry } from "dsh-ui-kit/sidebar-entry";
     import { registerNativeWorkbenchTab } from "@omnimux/client-shared/native-workbench-tab";
-    import { SkillShelf, createWorkbenchSidebarEntry, h } from "./boot.js";
-    import { ensureCss } from "./css.js";
+    import * as SkillShelf from "./skill-picker-logic.js";
     import { EN, ZH, lookup } from "./i18n.js";
     import { marketRuntime } from "./runtime-state.js";
-    import { PlazaSearchToolView, SearchToolView } from "./tool-views.js";
-    import { ListToolView } from "./list-view.js";
-    import { ConfigCard } from "./settings.js";
-    import { DEFAULT_MARKET_EXPERTS, buildExpertStartersLookup, renderPlazaIcon } from "./skill-plaza.js";
-    import { SkillPickerButton } from "./skill-picker.js";
-    import { PLAZA_TAB_ID, PlazaView } from "./plaza-shell.js";
+    import { DEFAULT_MARKET_EXPERTS, buildExpertStartersLookup, renderPlazaIcon } from "./plaza/plazaUtils.js";
+
+    const h = React.createElement;
+    const { useEffect, useState } = React;
+    const PLAZA_TAB_ID = "omnimux-market:plaza";
+
+    let cachedStagePromise = null;
+    let cachedStageModule = null;
+    function loadStageChunk() {
+      if (cachedStageModule) return Promise.resolve(cachedStageModule);
+      if (!cachedStagePromise) {
+        const loader = typeof __dshLoadChunk === "function" ? __dshLoadChunk : null;
+        if (!loader) return Promise.reject(new Error("omnimux-market: lazy chunk loader unavailable"));
+        cachedStagePromise = Promise.resolve()
+          .then(() => loader("./client.stage.js"))
+          .then((mod) => {
+            if (typeof mod?.ensureCss === "function") mod.ensureCss();
+            cachedStageModule = mod;
+            return mod;
+          })
+          .catch((err) => { cachedStagePromise = null; throw err; });
+      }
+      return cachedStagePromise;
+    }
+
+    function makeLazyView(exportName, { fallback = null } = {}) {
+      return function LazyMarketView(props) {
+        const [state, setState] = useState(() => ({ mod: cachedStageModule, error: null }));
+        const [attempt, setAttempt] = useState(0);
+        useEffect(() => {
+          if (state.mod) return undefined;
+          let cancelled = false;
+          loadStageChunk()
+            .then((mod) => { if (!cancelled) setState({ mod, error: null }); })
+            .catch((error) => { if (!cancelled) setState({ mod: null, error }); });
+          return () => { cancelled = true; };
+        }, [state.mod, attempt]);
+        const Comp = state.mod?.[exportName];
+        if (!Comp) {
+          if (!fallback) return null;
+          return h(
+            "div",
+            { role: state.error ? "alert" : "status", style: { display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "12px", height: "100%", color: "var(--dsw-alias-label-secondary)", background: "var(--dsw-alias-bg-base)" } },
+            state.error
+              ? [h("span", { key: "m" }, "加载失败"), h("button", { key: "r", type: "button", onClick: () => { setState({ mod: null, error: null }); setAttempt((n) => n + 1); } }, "重试")]
+              : null,
+          );
+        }
+        return h(Comp, props);
+      };
+    }
+
+    const LazyPlazaView = makeLazyView("PlazaView", { fallback: true });
+    const LazyConfigCard = makeLazyView("ConfigCard");
+    const LazySearchToolView = makeLazyView("SearchToolView");
+    const LazyPlazaSearchToolView = makeLazyView("PlazaSearchToolView");
+    const LazyListToolView = makeLazyView("ListToolView");
+
+    function LazySkillPickerButton(props) {
+      const [mod, setMod] = useState(() => cachedStageModule);
+      const [pendingOpen, setPendingOpen] = useState(false);
+      const [loadError, setLoadError] = useState(false);
+      useEffect(() => {
+        if (!pendingOpen || mod) return undefined;
+        let cancelled = false;
+        loadStageChunk().then((loaded) => {
+          if (!cancelled) {
+            setLoadError(false);
+            setMod(loaded);
+          }
+        }).catch((err) => {
+          console.warn(`[omnimux-market] lazy skill picker load failed: ${err instanceof Error ? err.message : String(err)}`);
+          if (!cancelled) {
+            setLoadError(true);
+            setPendingOpen(false);
+          }
+        });
+        return () => { cancelled = true; };
+      }, [pendingOpen, mod]);
+      if (mod?.SkillPickerButton) return h(mod.SkillPickerButton, pendingOpen ? { ...props, defaultOpen: true } : props);
+      const label = lookup("picker.title") || "Skill";
+      const loadFailLabel = lookup("picker.loadFail");
+      return h("button", {
+        type: "button",
+        "aria-label": label,
+        title: loadError ? (loadFailLabel && loadFailLabel !== "picker.loadFail" ? loadFailLabel : label) : label,
+        "data-omnimux-market-skill-picker": loadError ? "error" : "lazy",
+        onPointerEnter: () => { void loadStageChunk().then((loaded) => { setLoadError(false); setMod(loaded); }).catch(() => {}); },
+        onClick: () => { setLoadError(false); setPendingOpen(true); },
+        style: {
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: 28,
+          height: 28,
+          padding: 0,
+          border: "none",
+          borderRadius: 8,
+          background: "transparent",
+          color: "var(--dsw-alias-label-secondary, inherit)",
+          cursor: "pointer",
+        },
+      }, h("svg", {
+        width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", "aria-hidden": "true",
+      }, h("path", { d: "M12 5v16", stroke: "currentColor", strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round" }),
+         h("path", { d: "M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z", stroke: "currentColor", strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round" })));
+    }
 
     const inject = ["slots", "sessions"];
     // rc.6 list slots require `id`; rc.7+ keyed slots require `key`. Pass both.
@@ -125,7 +227,7 @@
           registerLocales();
         }
       });
-      ctx.effect(() => ensureCss(), "omnimux-market-style");
+      // css.js loads lazily with client.stage.js
 
       // 出厂预设技能库的**跨插件只读通道**。
       //
@@ -163,22 +265,22 @@
       slots.inject("tool.call.toolview", () => registerSlot(
         slots,
         { name: "tool.call.toolview", key: "skillhub_search", locale: "omnimux-market" },
-        SearchToolView,
+        LazySearchToolView,
       ));
       slots.inject("tool.call.toolview", () => registerSlot(
         slots,
         { name: "tool.call.toolview", key: "plaza_search", locale: "omnimux-market" },
-        PlazaSearchToolView,
+        LazyPlazaSearchToolView,
       ));
       slots.inject("tool.call.toolview", () => registerSlot(
         slots,
         { name: "tool.call.toolview", key: "skillhub_list", locale: "omnimux-market" },
-        ListToolView,
+        LazyListToolView,
       ));
       slots.inject("settings.plugin.item", () => registerSlot(
         slots,
         { name: "settings.plugin.item", key: "omnimux-market", locale: "omnimux-market" },
-        ConfigCard,
+        LazyConfigCard,
       ));
       // DSH 0.2.x moved a bundle's own configuration from `settings.plugin.item`
       // (keyed by settings namespace) to `plugins.bundle.config` (keyed by the
@@ -187,7 +289,7 @@
       slots.inject("plugins.bundle.config", () => registerSlot(
         slots,
         { name: "plugins.bundle.config", key: "omnimux-market", locale: "omnimux-market" },
-        ConfigCard,
+        LazyConfigCard,
       ));
       slots.inject("conversation.input.left", () => registerSlot(
         slots,
@@ -198,7 +300,7 @@
           label: () => lookup("picker.title") || "Skill",
           locale: "omnimux-market",
         },
-        SkillPickerButton,
+        LazySkillPickerButton,
       ));
 
       const MARKET_ENTRY_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" preserveAspectRatio="xMidYMid meet"><rect x="1.75" y="1.75" width="5.5" height="5.5" rx="1.2" stroke="currentColor" stroke-width="1.4"/><rect x="8.75" y="1.75" width="5.5" height="5.5" rx="1.2" stroke="currentColor" stroke-width="1.4"/><rect x="1.75" y="8.75" width="5.5" height="5.5" rx="1.2" stroke="currentColor" stroke-width="1.4"/><rect x="8.75" y="8.75" width="5.5" height="5.5" rx="1.2" stroke="currentColor" stroke-width="1.4"/></svg>';
@@ -253,7 +355,7 @@
             order: 25,
             hidden: false,
             single: true,
-            component: (props) => h(PlazaView, { ...props }),
+            component: (props) => h(LazyPlazaView, { ...props }),
           });
           const registerEffect = typeof inner.effect === "function" ? inner.effect.bind(inner) : (typeof ctx.effect === "function" ? ctx.effect.bind(ctx) : null);
           if (registerEffect) {

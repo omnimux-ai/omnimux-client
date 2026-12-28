@@ -14,9 +14,27 @@ const { default: React, act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const require = createRequire(import.meta.url);
 const heavy = ['../composer-add/AssetPickerModal.jsx', '../composer-add/ProductPickerModal.jsx', './ProductSlotMenu.tsx'];
-const output = await build({ entryPoints: [fileURLToPath(new URL('./PromptSlotChips.tsx', import.meta.url))], bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react', 'react-dom', 'dsh-ui-kit', ...heavy] });
+const virtualLoaderPlugin = {
+  name: 'virtual-lazy-pickers-loader',
+  setup(b) {
+    b.onResolve({ filter: /^\.\.\/lazy-pickers-loader\.js$/ }, () => ({ path: 'virtual-lazy-pickers-loader', namespace: 'test-stub' }));
+    b.onLoad({ filter: /.*/, namespace: 'test-stub' }, () => ({
+      contents: `
+        import { AssetPickerModal } from '../composer-add/AssetPickerModal.jsx';
+        import { ProductPickerModal } from '../composer-add/ProductPickerModal.jsx';
+        import { ProductUrlPopover } from './ProductUrlPopover.tsx';
+        const map = { AssetPickerModal, ProductPickerModal, ProductUrlPopover };
+        export function makeLazyPickersView(name) { return map[name] || (() => null); }
+      `,
+      resolveDir: fileURLToPath(new URL('.', import.meta.url)),
+      loader: 'js',
+    }));
+  },
+};
+const output = await build({ entryPoints: [fileURLToPath(new URL('./PromptSlotChips.tsx', import.meta.url))], bundle: true, write: false, format: 'cjs', platform: 'node', plugins: [virtualLoaderPlugin], external: ['react', 'react-dom', 'dsh-ui-kit', 'dsh-ui-kit/button', ...heavy] });
 let menuProps;
 const button = (name, onClick) => React.createElement('button', { type: 'button', onClick }, name);
+const buttonStub = { Button: React.forwardRef((props, ref) => React.createElement('button', { ...props, ref })) };
 const stubs = {
   '../composer-add/AssetPickerModal.jsx': { AssetPickerModal: () => null },
   '../composer-add/ProductPickerModal.jsx': { ProductPickerModal: props => React.createElement('section', { 'aria-label': 'Product picker' }, button('Cancel picker', props.onClose), button('Choose product', () => props.onConfirm({ id: 'chosen', name: 'Chosen' }))) },
@@ -31,7 +49,8 @@ const stubs = {
         button('Cancel menu', props.onClose)) : null;
     },
   },
-  'dsh-ui-kit': { Button: React.forwardRef((props, ref) => React.createElement('button', { ...props, ref })) },
+  'dsh-ui-kit': buttonStub,
+  'dsh-ui-kit/button': buttonStub,
 };
 const module = { exports: {} };
 new Function('require', 'module', 'exports', output.outputFiles[0].text)(name => stubs[name] ?? require(name), module, module.exports);

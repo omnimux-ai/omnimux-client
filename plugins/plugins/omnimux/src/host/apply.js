@@ -36,13 +36,13 @@ import { createAccountAvatarStore } from '../official/account-avatar.js'
 import { createAccountMetaStore } from '../official/account-meta.js'
 import { createHubOfficialClient } from '../official/client.js'
 import { mountOfficial } from '../official/mount.js'
-import { mountPresetsTools } from '../presets/tools.js'
+import { mountPresetsTools } from '../presets/register.js'
 import { mountReader } from '../reader/mount.js'
 import { mountSessionModelInjector } from '../session/context-injector.js'
 import { mountCacheTelemetry } from '../session/cache-telemetry.js'
 import { mountTaskAnchor } from '../session/task-anchor.js'
 import { createSessionModelPreference } from '../session/model-preference.js'
-import { mountTemplatesTools } from '../templates/tools.js'
+import { mountTemplatesTools } from '../templates/register.js'
 import { mountTextComplete } from '../text/mount.js'
 import { JSON_TOOL_OUTPUT, objectParams, rethrow } from '../tools/schema.js'
 import { mountTweetWriter } from '../tweet-writer/mount.js'
@@ -274,6 +274,7 @@ export function apply(ctx, config = {}) {
     accountAvatarStore,
     avatarStore,
     listCatalog,
+    listCatalogResponse: modelSync.listCatalogResponse,
     accountCatalogScoped: accountCatalog.isAccountScoped,
     onIdentityChanged: () => { accountCatalog.resolve() },
     onCloudAuthChanged: modelSync.onCloudAuthChanged,

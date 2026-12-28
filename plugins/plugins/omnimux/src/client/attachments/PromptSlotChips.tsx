@@ -1,11 +1,13 @@
 import React, { useCallback, useRef, useState } from 'react';
 import type { PromptSlot } from './promptSlotDetector.ts';
-import { AssetPickerModal } from '../composer-add/AssetPickerModal.jsx';
-import { ProductPickerModal } from '../composer-add/ProductPickerModal.jsx';
 import { ProductSlotMenu, saveRecentProductId } from './ProductSlotMenu.tsx';
-import { ProductUrlPopover } from './ProductUrlPopover.tsx';
+import { makeLazyPickersView } from '../lazy-pickers-loader.js';
 import { focusEditorElement } from '@omnimux/client-shared/focus-editor';
 import type { LinkPopoverCloseReason } from './VideoLinkPopover.tsx';
+
+const AssetPickerModal = makeLazyPickersView('AssetPickerModal');
+const ProductPickerModal = makeLazyPickersView('ProductPickerModal');
+const ProductUrlPopover = makeLazyPickersView('ProductUrlPopover');
 
 export interface PromptSlotChipsProps {
   readonly slots: readonly PromptSlot[];

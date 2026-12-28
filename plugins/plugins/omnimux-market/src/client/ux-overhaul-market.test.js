@@ -475,10 +475,12 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     const useRef = (init) => ({ current: init })
     const MockButton = React.forwardRef((props, ref) => h('button', { ...props, ref, 'data-boot-button': 'true' }))
 
+    const mockReact = { createElement: h, useContext: () => null, createContext: () => ({ Provider: 'Provider' }) }
     const { SkillPlaza } = loadClientModule('./skill-plaza.js', {
       modules: {
+        react: mockReact,
         './boot.js': {
-          React: { useContext: () => null, createContext: () => ({ Provider: 'Provider' }) },
+          React: mockReact,
           Button: MockButton,
           SkillShelf,
           h,

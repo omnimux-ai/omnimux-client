@@ -5,7 +5,7 @@ import {
   IconLoadingOutline16, IconPlusOutline16, IconRefreshOutline14,
   IconRightUpOutline14, IconTrashOutline16, InputField, SearchField,
   Tabs, createPortalSafe,
-} from 'dsh-ui-kit'
+} from 'dsh-ui-kit/controls'
 import {
   IconClockOutlineRegular, IconLayersOutlineRegular,
   IconPaperPlaneOutlineRegular, IconPinFillRegular,

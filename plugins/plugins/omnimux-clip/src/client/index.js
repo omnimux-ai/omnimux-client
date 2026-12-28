@@ -1,10 +1,7 @@
-import { createElement } from 'react'
+import { createElement, useEffect, useState, useSyncExternalStore } from 'react'
 import { registerNativeWorkbenchTab } from '@omnimux/client-shared/native-workbench-tab'
-import { OpenReelStudioTab } from './OpenReelStudioTab.jsx'
 import { createStageStore } from './stage-store.js'
 import { createAndMountCanvasBridge } from './CanvasBridge.js'
-import { ClipStage } from './ClipStage.jsx'
-import { createClipRuntime } from './live/runtime.js'
 
 export const name = 'omnimux-clip'
 export const inject = ['slots', 'locale']
@@ -109,16 +106,109 @@ function renderClipIcon(size = 16) {
   ])
 }
 
+let cachedStudioPromise = null
+let cachedStudioModule = null
+
+function loadStudioChunk() {
+  if (cachedStudioModule) return Promise.resolve(cachedStudioModule)
+  if (!cachedStudioPromise) {
+    const loader = typeof __dshLoadChunk === 'function' ? __dshLoadChunk : null
+    if (!loader) {
+      return Promise.reject(new Error('omnimux-clip: lazy chunk loader unavailable'))
+    }
+    cachedStudioPromise = Promise.resolve()
+      .then(() => loader('./client.studio.js'))
+      .then((mod) => {
+        cachedStudioModule = mod
+        return mod
+      })
+      .catch((error) => {
+        cachedStudioPromise = null
+        throw error
+      })
+  }
+  return cachedStudioPromise
+}
+
+function useStudioBundle(active, ensureRuntime) {
+  const [state, setState] = useState(() => (
+    cachedStudioModule
+      ? { mod: cachedStudioModule, runtime: ensureRuntime(cachedStudioModule), error: null }
+      : { mod: null, runtime: null, error: null }
+  ))
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    if (!active || state.mod) return undefined
+    let cancelled = false
+    loadStudioChunk()
+      .then((mod) => {
+        if (cancelled) return
+        setState({ mod, runtime: ensureRuntime(mod), error: null })
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setState({ mod: null, runtime: null, error })
+      })
+    return () => { cancelled = true }
+  }, [active, state.mod, attempt, ensureRuntime])
+
+  const retry = () => {
+    setState({ mod: null, runtime: null, error: null })
+    setAttempt((n) => n + 1)
+  }
+
+  return { ...state, retry }
+}
+
+function ClipChunkPlaceholder({ t, error, onRetry }) {
+  return createElement(
+    'div',
+    {
+      role: error ? 'alert' : 'status',
+      style: {
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '12px',
+        height: '100%',
+        width: '100%',
+        padding: '24px',
+        boxSizing: 'border-box',
+        color: 'var(--dsw-alias-label-secondary)',
+        background: 'var(--dsw-alias-bg-base)',
+      },
+    },
+    error
+      ? [
+          createElement('div', { key: 'msg' }, t('tab.openFailed')),
+          createElement(
+            'button',
+            {
+              key: 'retry',
+              type: 'button',
+              onClick: onRetry,
+              style: {
+                padding: '6px 14px',
+                borderRadius: '8px',
+                border: '1px solid var(--dsw-alias-border-l2)',
+                background: 'var(--dsw-alias-bg-layer-2)',
+                color: 'var(--dsw-alias-label-primary)',
+                cursor: 'pointer',
+              },
+            },
+            t('tab.retry'),
+          ),
+        ]
+      : createElement('div', null, t('tab.opening')),
+  )
+}
+
 /**
  * OmniMux Clip client entry.
- * Mounts:
- * 1. Locale dictionaries (NS: omnimux.clip)
- * 2. Overlay `ClipStage` kept only for the canvas-node portal
- * 3. Native ui-sidebar-right Tab (`omnimux-clip:studio`) — P1 main seat (open via canvas / Agent)
- * 4. CanvasBridge event listener for omnimux-workflow integration
- *
- * Left sidebar row under 新会话 is intentionally not mounted (hidden from the rail).
- * `sidebar-entry.js` remains for a future re-enable.
+ * Keeps the eager shell lightweight by deferring OpenReel, styles, workers, and
+ * editor runtime to the native package-local chunk `client.studio.js`.
  *
  * @param {{
  *   locale?: { bind?: Function, register?: Function },
@@ -139,25 +229,78 @@ export function apply(ctx) {
     : (key) => zh[key] || key
 
   const stage = createStageStore(() => window.__omnimuxStage)
-  const runtime = typeof window !== 'undefined'
-    ? createClipRuntime(window, stage)
-    : undefined
-  const stageFace = () => ({ t, stage, runtime, locale: ctx.locale })
+  let disposed = false
+  let runtime = null
+  const ensureRuntime = (studioMod) => {
+    if (!runtime && !disposed && typeof window !== 'undefined' && studioMod?.createClipRuntime) {
+      runtime = studioMod.createClipRuntime(window, stage)
+    }
+    return runtime
+  }
 
   if (typeof ctx.effect === 'function') {
     ctx.effect(() => () => {
+      disposed = true
       runtime?.dispose()
+      runtime = null
       stage.dispose?.()
     }, 'omnimux-clip: editor session')
   }
 
-  // Mount Canvas Bridge to connect canvas workflow with stage
-  const mountCanvasBridge = () => createAndMountCanvasBridge({ stage, acceptMediaReturn: runtime?.mediaHandoff.acceptCanvasReturn })
+  // Mount Canvas Bridge immediately so canvas-to-clip events trigger lazy chunk load.
+  const mountCanvasBridge = () => createAndMountCanvasBridge({
+    stage,
+    acceptMediaReturn: (detail) => Boolean(runtime?.mediaHandoff?.acceptCanvasReturn?.(detail)),
+    acceptMediaReturnAsync: async (detail) => {
+      if (disposed) return false
+      const mod = await loadStudioChunk()
+      if (disposed) return false
+      const rt = ensureRuntime(mod)
+      return Boolean(rt?.mediaHandoff?.acceptCanvasReturn?.(detail))
+    },
+  })
   if (typeof ctx.effect === 'function') {
     ctx.effect(mountCanvasBridge, 'omnimux-clip: canvas bridge')
   } else {
     mountCanvasBridge()
   }
+
+  function LazyClipStageOverlay(props) {
+    const currentSessionId = useSyncExternalStore(
+      (cb) => (typeof window !== 'undefined' ? window.__omnimuxWorkbench?.subscribe?.(cb) : undefined) ?? (() => {}),
+      () => (typeof window !== 'undefined' ? window.__omnimuxWorkbench?.getCurrentSessionId?.() : undefined),
+      () => undefined,
+    )
+    const open = useSyncExternalStore(
+      (cb) => stage.subscribe(cb),
+      () => stage.getSnapshot(currentSessionId),
+      () => false,
+    )
+    const activeSession = useSyncExternalStore(
+      (cb) => stage.subscribe(cb),
+      () => stage.getSessionSnapshot(currentSessionId),
+      () => null,
+    )
+    const [everActive, setEverActive] = useState(() => Boolean(open || activeSession))
+    useEffect(() => {
+      if ((open || activeSession) && !everActive) setEverActive(true)
+    }, [open, activeSession, everActive])
+
+    const { mod, runtime: rt } = useStudioBundle(everActive || open || Boolean(activeSession), ensureRuntime)
+    if (!everActive && !open && !activeSession) return null
+    if (!mod?.ClipStage) return null
+    return createElement(mod.ClipStage, { ...props, t: props.t ?? t, stage: props.stage ?? stage, runtime: rt, locale: props.locale ?? ctx.locale })
+  }
+
+  function LazyOpenReelStudioTab(props) {
+    const { mod, runtime: rt, error, retry } = useStudioBundle(true, ensureRuntime)
+    if (!mod?.OpenReelStudioTab) {
+      return createElement(ClipChunkPlaceholder, { t, error, onRetry: retry })
+    }
+    return createElement(mod.OpenReelStudioTab, { ...props, t, runtime: rt, locale: ctx.locale })
+  }
+
+  const stageFace = () => ({ t, stage, locale: ctx.locale })
 
   if (ctx.slots && typeof ctx.slots.inject === 'function') {
     ctx.slots.inject('shell.overlay', () => ctx.slots.register({
@@ -166,7 +309,7 @@ export function apply(ctx) {
       order: 35,
       locale: NS,
       inject: stageFace,
-    }, ClipStage))
+    }, LazyClipStageOverlay))
   }
 
   const registerStudio = (sidebarRightTabs) => {
@@ -194,7 +337,7 @@ export function apply(ctx) {
         if (typeof projectId === 'string' && projectId) return `clip:${projectId}`
         return typeof tab?.id === 'string' && tab.id ? `tab:${tab.id}` : 'clip:new'
       },
-      component: (props) => createElement(OpenReelStudioTab, { ...props, t, runtime, locale: ctx.locale }),
+      component: (props) => createElement(LazyOpenReelStudioTab, props),
     })
   }
 

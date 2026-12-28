@@ -33,6 +33,8 @@ const result = await esbuild.build({
     join(repoRoot, 'node_modules'),
   ],
   write: false,
+  minify: true,
+  define: { 'process.env.NODE_ENV': '"production"' },
   logLevel: 'info',
   legalComments: 'none',
 });

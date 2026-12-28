@@ -19,6 +19,7 @@ export { CAPABILITY, capabilityOf, parseSocialMeta, socialPayloadLayers } from '
 import {
   maybeEnsureVideoCover,
   maybeEnsureVideoCoverAsync,
+  needsVideoCoverExtract,
   resolveContainedMediaFile,
 } from './video-cover.js'
 export { maybeEnsureVideoCover, resolveContainedMediaFile } from './video-cover.js'
@@ -34,8 +35,6 @@ function fail(status, error) {
 export async function handleList({ url, store, ffmpegResolver }) {
   sweepStaleImports(store)
   sweepStaleShares(store)
-  const resolver = typeof ffmpegResolver === 'function' ? ffmpegResolver() : ffmpegResolver
-  const ffmpegBin = await resolveFfmpegBinaryAsync({ ffmpegResolver: resolver })
   const q = url.searchParams.get('q') || undefined
   const platform = url.searchParams.get('platform') || undefined
   const type = url.searchParams.get('type') || undefined
@@ -76,6 +75,11 @@ export async function handleList({ url, store, ffmpegResolver }) {
   })
   const platforms = typeof store.platforms === 'function' ? store.platforms() : []
   const isLean = url.searchParams.get('projection') === 'lean'
+  let ffmpegBin = ''
+  if (result.items.some((row) => needsVideoCoverExtract(row, store, store?.paths))) {
+    const resolver = typeof ffmpegResolver === 'function' ? ffmpegResolver() : ffmpegResolver
+    ffmpegBin = await resolveFfmpegBinaryAsync({ ffmpegResolver: resolver })
+  }
   const resolvedItems = await Promise.all(
     result.items.map((row) => maybeEnsureVideoCoverAsync(row, store, store?.paths, ffmpegBin)),
   )

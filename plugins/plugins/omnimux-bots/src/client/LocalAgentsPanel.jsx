@@ -12,7 +12,7 @@ import {
   IconRefreshOutline14,
   IconTrashOutline16,
   InputField,
-} from 'dsh-ui-kit'
+} from 'dsh-ui-kit/controls'
 import { IconAgentPresetOutlineRegular, IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { isImeComposing } from './a11y-helpers.js'
 import { errorKey } from './commands.jsx'

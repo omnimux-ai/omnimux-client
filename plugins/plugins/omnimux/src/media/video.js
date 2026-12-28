@@ -1,4 +1,3 @@
-import { executeOmnimuxMedia } from './execute.js'
 import { pollOpenAiMediaTask } from './protocols/openai-media.js'
 import { parseMediaConfig, resolveMediaRoute } from './route.js'
 
@@ -32,6 +31,7 @@ export function readOmnimuxConfig(env = process.env) {
 /**
  * @param {Parameters<typeof executeOmnimuxMedia>[1]} input
  */
-export function executeOmnimuxVideo(input) {
+export async function executeOmnimuxVideo(input) {
+  const { executeOmnimuxMedia } = await import('./execute.js')
   return executeOmnimuxMedia('video', input)
 }

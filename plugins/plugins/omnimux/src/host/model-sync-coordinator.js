@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { AcpCliAdapter } from '../agents/acp-cli.js'
 import { probeAgentAuth } from '../agents/auth.js'
 import { ACP_CHAT_AGENTS, hasAcpChatAuthorization, isCliChatEnabled } from '../agents/cli-chat-settings.js'
@@ -19,6 +20,13 @@ import { createCatalogDiagnostics } from '../catalog/cloud/diagnostics.js'
 import { createComposerListSync } from '../catalog/composer-sync.js'
 import { buildModelCatalog } from '../catalog/list.js'
 import { listSessionModels } from '../catalog/session-models.js'
+import { SECRET_PATTERN } from '../http/server.js'
+import {
+  describeSettingsCached,
+  invalidateDescribeCache,
+  markSettingsEventBacked,
+  unmarkSettingsEventBacked,
+} from '../settings/describe-cache.js'
 import { findDescriptor, PI_AI_NAMESPACE } from '../settings/pi-ai-store.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { SettingsConfig } from '../settings/schema.js'
@@ -62,10 +70,17 @@ export function createModelSyncCoordinator(ctx, deps) {
   let injectedConfigEditor = null
   let injectedCredentials = null
   let adapterRefresh = null
+  let composerEventTimer = null
   let composerRetryTimer = null
+  let composerWriteDepth = 0
+  let pendingExternalPiAiUpdate = false
+  let liveLlmRefreshInFlight = null
+  let liveLlmRefreshPending = false
   let cloudSyncRetryTimer = null
   let reconcileInFlight = null
   let reconcilePending = false
+  let catalogRevision = 0
+  let catalogCache = null
   const inFlightCliGrantSyncs = new Map()
   const authRecoveryAttempts = new WeakMap()
   const cliGrantRevisions = new Map()
@@ -82,6 +97,17 @@ export function createModelSyncCoordinator(ctx, deps) {
 
   const getSettings = () => (typeof ctx.get === 'function' ? ctx.get('settings') : undefined)
 
+  const ensureEventBackedSettings = (settingsService) => {
+    if (typeof ctx.on === 'function' && settingsService) {
+      markSettingsEventBacked(settingsService)
+    }
+  }
+
+  const readDescriptors = (settingsService) => {
+    if (!settingsService || typeof settingsService.describe !== 'function') return undefined
+    return describeSettingsCached(settingsService)
+  }
+
   // Exit DSH Hmr.executing explicitly rather than snapshotting an ambient store at
   // module load time, so reloads imported inside an active transaction still escape.
   const runOutsideHmr = (fn) => {
@@ -89,13 +115,16 @@ export function createModelSyncCoordinator(ctx, deps) {
     return typeof hmr?.executing?.exit === 'function' ? hmr.executing.exit(fn) : fn()
   }
 
-  const readOmnimuxSettings = () => {
+  const readOmnimuxSettings = (preloadedDescriptors) => {
     if (registeredScope && typeof registeredScope.get === 'function') return registeredScope.get()
-    const settingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
+    const settingsService = getSettings()
     if (settingsService && typeof settingsService.get === 'function') return settingsService.get('omnimux')
+    if (preloadedDescriptors !== undefined) {
+      return findDescriptor(preloadedDescriptors, 'omnimux')?.value
+    }
     if (settingsService && typeof settingsService.describe === 'function') {
       try {
-        return findDescriptor(settingsService.describe(), 'omnimux')?.value
+        return findDescriptor(readDescriptors(settingsService), 'omnimux')?.value
       } catch (error) {
         ctx.logger?.warn?.('omnimux: settings describe failed', {
           message: error instanceof Error ? error.message : String(error),
@@ -135,42 +164,114 @@ export function createModelSyncCoordinator(ctx, deps) {
     }
   })
 
-  const refreshLiveLlmSnapshot = async () => {
-    if (disposed) return
-    const llm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined
-    if (!llm || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') return
-    const gen = ++liveLlmSnapshotGen
-    try {
-      const providers = llm.listProviders()
-      const groups = await Promise.all((Array.isArray(providers) ? providers : []).map(async (entry) => {
-        if (!entry || typeof entry.id !== 'string' || !entry.id.trim()) return null
-        if (entry.id.startsWith('local-')) return null
-        try {
-          const models = await llm.listModels(entry.id)
-          if (!Array.isArray(models) || models.length === 0) return null
-          return {
-            providerId: entry.id,
-            providerName: typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : entry.id,
-            models,
+  const invalidateCatalogCache = () => {
+    catalogRevision += 1
+    catalogCache = null
+    invalidateDescribeCache(getSettings())
+  }
+
+  const refreshLiveLlmSnapshot = () => {
+    if (disposed) return Promise.resolve()
+    if (liveLlmRefreshInFlight) {
+      liveLlmRefreshPending = true
+      return liveLlmRefreshInFlight
+    }
+    const run = (async () => {
+      try {
+        do {
+          liveLlmRefreshPending = false
+          if (disposed) return
+          const llm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined
+          if (!llm || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') return
+          const gen = ++liveLlmSnapshotGen
+          try {
+            const providers = llm.listProviders()
+            const groups = await Promise.all((Array.isArray(providers) ? providers : []).map(async (entry) => {
+              if (!entry || typeof entry.id !== 'string' || !entry.id.trim()) return null
+              if (entry.id.startsWith('local-')) return null
+              try {
+                const models = await llm.listModels(entry.id)
+                if (!Array.isArray(models) || models.length === 0) return null
+                return {
+                  providerId: entry.id,
+                  providerName: typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : entry.id,
+                  models,
+                }
+              } catch (error) {
+                console.warn('[omnimux] live llm listModels failed:', entry.id, error instanceof Error ? error.message : String(error))
+                return null
+              }
+            }))
+            if (!disposed && gen === liveLlmSnapshotGen) {
+              liveLlmModelSnapshot = groups.filter(Boolean)
+              catalogRevision += 1
+              catalogCache = null
+            }
+          } catch (error) {
+            console.warn('[omnimux] live llm snapshot refresh failed:', error instanceof Error ? error.message : String(error))
           }
-        } catch (error) {
-          console.warn('[omnimux] live llm listModels failed:', entry.id, error instanceof Error ? error.message : String(error))
-          return null
-        }
-      }))
-      if (!disposed && gen === liveLlmSnapshotGen) {
-        liveLlmModelSnapshot = groups.filter(Boolean)
+        } while (!disposed && liveLlmRefreshPending)
+      } finally {
+        liveLlmRefreshInFlight = null
       }
-    } catch (error) {
-      console.warn('[omnimux] live llm snapshot refresh failed:', error instanceof Error ? error.message : String(error))
+    })()
+    liveLlmRefreshInFlight = run
+    return run
+  }
+
+  const buildCatalogCacheKey = (currentCatalogView, descriptors, settingsDefaults) => {
+    const envKey = `${process.env.OMNIMUX_TEXT_DEFAULT_MODEL ?? ''}\0${process.env.OMNIMUX_IMAGE_MODEL ?? ''}\0${process.env.OMNIMUX_VIDEO_MODEL ?? ''}\0${process.env.OMNIMUX_AUDIO_MODEL ?? ''}`
+    let piAiRev = ''
+    if (descriptors === 'err') {
+      piAiRev = 'err'
+    } else if (descriptors !== undefined) {
+      const desc = findDescriptor(descriptors, PI_AI_NAMESPACE)
+      if (desc && desc.revision !== undefined) piAiRev = String(desc.revision)
+    }
+    const settingsKey = JSON.stringify(settingsDefaults ?? null)
+    return {
+      snapshot: currentCatalogView.snapshot,
+      digest: currentCatalogView.digest ?? null,
+      source: currentCatalogView.source ?? '',
+      liveLlmSnapshotGen,
+      catalogRevision,
+      envKey,
+      piAiRev,
+      settingsKey,
     }
   }
 
-  const listCatalog = () => {
+  const catalogKeysEqual = (a, b) => (
+    a.snapshot === b.snapshot
+    && a.digest === b.digest
+    && a.source === b.source
+    && a.liveLlmSnapshotGen === b.liveLlmSnapshotGen
+    && a.catalogRevision === b.catalogRevision
+    && a.envKey === b.envKey
+    && a.piAiRev === b.piAiRev
+    && a.settingsKey === b.settingsKey
+  )
+
+  const getCachedCatalogEntry = () => {
     const currentCatalogView = accountCatalog.resolve()
-    const settingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
-    const settingsDefaults = readOmnimuxSettings()
-    return {
+    const settingsService = getSettings()
+    let descriptors
+    if (settingsService && typeof settingsService.describe === 'function') {
+      try {
+        descriptors = readDescriptors(settingsService)
+      } catch (error) {
+        descriptors = 'err'
+        ctx.logger?.warn?.('omnimux: settings describe failed', {
+          message: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    const settingsDefaults = readOmnimuxSettings(descriptors === 'err' ? undefined : descriptors)
+    const key = buildCatalogCacheKey(currentCatalogView, descriptors, settingsDefaults)
+    if (catalogCache && catalogKeysEqual(catalogCache.key, key)) {
+      return catalogCache
+    }
+    const body = Object.freeze({
       ...buildModelCatalog({
         text: hub.text,
         media: hub.media,
@@ -184,8 +285,25 @@ export function createModelSyncCoordinator(ctx, deps) {
         snapshotDigest: currentCatalogView.digest,
       }),
       // Session-reachable provider:model pairs for the tool-model picker.
-      tools: listSessionModels(settingsService, liveLlmModelSnapshot),
+      tools: listSessionModels(settingsService, liveLlmModelSnapshot, descriptors === 'err' ? undefined : descriptors),
+    })
+    catalogCache = { key, body, buf: null, etag: '' }
+    return catalogCache
+  }
+
+  const listCatalog = () => getCachedCatalogEntry().body
+
+  const listCatalogResponse = () => {
+    const entry = getCachedCatalogEntry()
+    if (!entry.buf) {
+      const json = JSON.stringify(entry.body)
+      if (SECRET_PATTERN.test(json)) {
+        return { body: entry.body, buf: null, etag: '' }
+      }
+      entry.buf = Buffer.from(json, 'utf8')
+      entry.etag = `"${createHash('sha256').update(entry.buf).digest('hex').slice(0, 16)}"`
     }
+    return { body: entry.body, buf: entry.buf, etag: entry.etag }
   }
 
   const catalogDiagnostics = createCatalogDiagnostics({
@@ -294,6 +412,7 @@ export function createModelSyncCoordinator(ctx, deps) {
       })
       return
     }
+    composerWriteDepth += 1
     try {
       const res = await composerSync.sync({ hubText, hiddenIds })
       if (res && res.reason !== 'unchanged') {
@@ -317,8 +436,23 @@ export function createModelSyncCoordinator(ctx, deps) {
       logHubSync('composer-list-write-failed', {
         message: error instanceof Error ? error.message : String(error),
       })
+    } finally {
+      composerWriteDepth = Math.max(0, composerWriteDepth - 1)
+      if (composerWriteDepth === 0 && pendingExternalPiAiUpdate && !disposed) {
+        pendingExternalPiAiUpdate = false
+        void refreshLiveLlmSnapshot()
+        scheduleComposerSync()
+      }
     }
   })
+
+  const scheduleComposerSync = () => {
+    if (disposed || composerEventTimer) return
+    composerEventTimer = runOutsideHmr(() => setImmediate(() => {
+      composerEventTimer = null
+      if (!disposed) void syncComposerList(0)
+    }))
+  }
 
   const reconcileSubRoutes = deps.reconcileSubscriptions ?? reconcileSubscriptionRoutes
   const syncCliGrantFn = deps.syncCliGrant ?? syncLocalCliGrant
@@ -407,8 +541,17 @@ export function createModelSyncCoordinator(ctx, deps) {
   const dispose = () => {
     disposed = true
     reconcilePending = false
+    liveLlmRefreshPending = false
+    pendingExternalPiAiUpdate = false
     inFlightCliGrantSyncs.clear()
     sessionDispatchRevs.clear()
+    const currentSettings = getSettings()
+    unmarkSettingsEventBacked(currentSettings)
+    invalidateDescribeCache(currentSettings)
+    if (composerEventTimer) {
+      clearImmediate(composerEventTimer)
+      composerEventTimer = null
+    }
     if (adapterRefresh) {
       clearImmediate(adapterRefresh)
       adapterRefresh = null
@@ -435,7 +578,8 @@ export function createModelSyncCoordinator(ctx, deps) {
   const start = () => {
     // settings.register 仅在旧版可编程注册宿主上存在；DSH 0.2.2-rc.5 的 SettingsForms
     // 提供 describe/update/mutate，而无 register/get。按需注册命名空间，其余同步逻辑统一在外部执行。
-    const omnimuxSettingsService = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
+    const omnimuxSettingsService = getSettings()
+    ensureEventBackedSettings(omnimuxSettingsService)
     let legacySettings = undefined
     if (omnimuxSettingsService && typeof omnimuxSettingsService.register === 'function') {
       legacySettings = omnimuxSettingsService
@@ -452,9 +596,10 @@ export function createModelSyncCoordinator(ctx, deps) {
     if (registeredScope && typeof registeredScope.watch === 'function') {
       stopScopeWatch = registeredScope.watch(() => {
         if (disposed) return
+        invalidateCatalogCache()
         onOmnimuxSettingsChanged?.()
         ctx.emit?.('omnimux/model-catalog-updated')
-        void syncComposerList(0)
+        scheduleComposerSync()
       })
     }
     if (typeof ctx.effect === 'function') {
@@ -465,6 +610,7 @@ export function createModelSyncCoordinator(ctx, deps) {
     // work across both legacy settings.register hosts and DSH 0.2.2-rc.5 schema-backed hosts.
     if (typeof ctx.on === 'function') {
       ctx.on('llm/adapters-updated', () => {
+        invalidateCatalogCache()
         // Cordis emits once per provider, including while tearing down the app.
         // Read the settled registry once, or cancel the work if the hub also unloads.
         if (disposed || adapterRefresh) return
@@ -479,13 +625,16 @@ export function createModelSyncCoordinator(ctx, deps) {
         }))
       })
       ctx.on('llm/models-updated', () => {
+        invalidateCatalogCache()
         void refreshLiveLlmSnapshot()
       })
       ctx.on('omnimux/model-catalog-updated', () => {
-        void syncComposerList(0)
+        invalidateCatalogCache()
+        scheduleComposerSync()
       })
       ctx.on('credentials/record-updated', () => {
         if (disposed) return
+        invalidateCatalogCache()
         runSubscriptionReconcile()
         void refreshLiveLlmSnapshot().then(() => {
           if (disposed) return
@@ -501,6 +650,7 @@ export function createModelSyncCoordinator(ctx, deps) {
           }
         }
         if (ref === OMNIMUX_CLOUD_API_KEY_REF || ref === OMNIMUX_EXPLICIT_API_KEY_REF || ref === 'OMNIMUX_TOKEN') {
+          invalidateCatalogCache()
           void refreshLiveLlmSnapshot().then(() => {
             if (disposed) return
             hubEvents.emit({ type: 'omnimux:model-catalog-updated' })
@@ -510,10 +660,16 @@ export function createModelSyncCoordinator(ctx, deps) {
       })
       ctx.on('settings/document-updated', (ns) => {
         if (disposed) return
+        invalidateDescribeCache(getSettings())
         if (ns === 'omnimux' || ns === PI_AI_NAMESPACE) {
+          invalidateCatalogCache()
           if (ns === 'omnimux') onOmnimuxSettingsChanged?.()
+          if (ns === PI_AI_NAMESPACE && composerWriteDepth > 0) {
+            pendingExternalPiAiUpdate = true
+            return
+          }
           void refreshLiveLlmSnapshot()
-          void syncComposerList(0)
+          scheduleComposerSync()
         }
       })
       ctx.on('llm/stream', (options, next) => {
@@ -618,7 +774,7 @@ export function createModelSyncCoordinator(ctx, deps) {
         if (disposed) return
         runSubscriptionReconcile()
         void refreshLiveLlmSnapshot()
-        void syncComposerList(0)
+        scheduleComposerSync()
         if (getCredentials()) {
           void runCloudChatSync({ mode: 'pending' })
         }
@@ -630,6 +786,7 @@ export function createModelSyncCoordinator(ctx, deps) {
 
   return {
     listCatalog,
+    listCatalogResponse,
     catalogDiagnostics,
     refreshLiveLlmSnapshot,
     runCloudChatSync,

@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const plazaCardGridSrc = readFileSync(join(here, 'plaza/PlazaCardGrid.jsx'), 'utf8');
 const skillPlazaSrc = readFileSync(join(here, 'skill-plaza.js'), 'utf8');
 const cssSrc = readFileSync(join(here, 'css.js'), 'utf8');
-const clientBundleSrc = readFileSync(join(here, '../../lib/client.js'), 'utf8');
+const clientBundleSrc = readFileSync(join(here, '../../lib/client.stage.js'), 'utf8');
 
 // Compile PlazaCardGrid.jsx to CJS so Node can execute it
 const compiledPlazaCardGrid = esbuild.transformSync(plazaCardGridSrc, {

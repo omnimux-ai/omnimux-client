@@ -73,6 +73,35 @@ test('fetchEvalScore memos by slug within TTL', async () => {
   }
 })
 
+test('fetchEvalScore deduplicates concurrent requests for the same slug', async () => {
+  clearEvalScoreMemo()
+  let calls = 0
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const orig = globalThis.fetch
+  globalThis.fetch = async () => {
+    calls += 1
+    await gate
+    return new Response(JSON.stringify({
+      dimensions: { trust: { items: { a: { score: 4.5 } } } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  try {
+    const cfg = testCfg()
+    const p1 = fetchEvalScore('dedup-slug', cfg)
+    const p2 = fetchEvalScore('dedup-slug', cfg)
+    release()
+    const [a, b] = await Promise.all([p1, p2])
+    assert.equal(a, 4.5)
+    assert.equal(b, 4.5)
+    assert.equal(calls, 1)
+  } finally {
+    release()
+    globalThis.fetch = orig
+    clearEvalScoreMemo()
+  }
+})
+
 test('fetchEvalScore returns null when missing', async () => {
   clearEvalScoreMemo()
   const score = await fetchEvalScore('demo-missing-eval', testCfg(), {

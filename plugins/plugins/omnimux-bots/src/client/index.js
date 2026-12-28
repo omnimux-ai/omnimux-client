@@ -1,15 +1,98 @@
+import { createElement, useEffect, useState } from 'react'
 import { createBotClient, bindComposerBlocks, ownSession } from './store.js'
 import { BotDetailsAction, BotTree } from './tree.jsx'
-import { BotInspector } from './inspector.jsx'
-import { GroupChatView, RoomComposerApprovalDock, RoomConversationHost } from './GroupChatView.jsx'
 import { GroupComposerReplyPicker } from './GroupReplyPicker.jsx'
-import { LocalAgentsPanel } from './LocalAgentsPanel.jsx'
 import { GroupMentionButton, GroupStopButton, ROOM_MEMBER_TRIGGER_NAME, createRoomMemberTriggerSource } from './RoomMentionTrigger.jsx'
 import { BotComposerModelPill, TaskActionDock, TaskHeaderBar } from './TaskHeaderBar.jsx'
 import { NS, zh, en } from './locales.js'
-import { registerBotToolViews } from './BotToolViews.jsx'
 import { bindBotConversationPresentation } from './conversation-presentation.js'
 import styles from './styles.css'
+
+const BOT_TOOLVIEW_KEYS = Object.freeze([
+  'omnimux_bot_create',
+  'omnimux_bot_delegate',
+  'omnimux_bot_start_task',
+  'omnimux_bot_remember',
+  'omnimux_bot_forget',
+  'omnimux_bot_recall',
+  'omnimux_bot_group_create',
+  'omnimux_bot_group_post',
+])
+
+let cachedStagePromise = null
+let cachedStageModule = null
+function loadStageChunk() {
+  if (cachedStageModule) return Promise.resolve(cachedStageModule)
+  if (!cachedStagePromise) {
+    const loader = typeof __dshLoadChunk === 'function' ? __dshLoadChunk : null
+    if (!loader) return Promise.reject(new Error('omnimux-bots: lazy chunk loader unavailable'))
+    cachedStagePromise = Promise.resolve()
+      .then(() => loader('./client.stage.js'))
+      .then((mod) => { cachedStageModule = mod; return mod })
+      .catch((err) => { cachedStagePromise = null; throw err })
+  }
+  return cachedStagePromise
+}
+
+function makeLazyView(exportName, { fallback = false } = {}) {
+  return function LazyBotsView(props) {
+    const [state, setState] = useState(() => ({ mod: cachedStageModule, error: null }))
+    const [attempt, setAttempt] = useState(0)
+    useEffect(() => {
+      if (state.mod) return undefined
+      let cancelled = false
+      loadStageChunk()
+        .then((mod) => { if (!cancelled) setState({ mod, error: null }) })
+        .catch((error) => { if (!cancelled) setState({ mod: null, error }) })
+      return () => { cancelled = true }
+    }, [state.mod, attempt])
+    const Comp = state.mod?.[exportName]
+    if (!Comp) {
+      if (!fallback) return null
+      return createElement(
+        'div',
+        { role: state.error ? 'alert' : 'status', style: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', height: '100%', color: 'var(--dsw-alias-label-secondary)', background: 'var(--dsw-alias-bg-base)' } },
+        state.error
+          ? [createElement('span', { key: 'm' }, '加载失败'), createElement('button', { key: 'r', type: 'button', onClick: () => { setState({ mod: null, error: null }); setAttempt((n) => n + 1) } }, '重试')]
+          : null,
+      )
+    }
+    return createElement(Comp, props)
+  }
+}
+
+const LazyBotInspector = makeLazyView('BotInspector', { fallback: true })
+const LazyGroupChatView = makeLazyView('GroupChatView', { fallback: true })
+const LazyRoomConversationHost = makeLazyView('RoomConversationHost')
+const LazyRoomComposerApprovalDock = makeLazyView('RoomComposerApprovalDock')
+const LazyLocalAgentsPanel = makeLazyView('LocalAgentsPanel', { fallback: true })
+const LazyBotToolView = makeLazyView('BotToolView')
+
+function registerBotToolViews(ctx, { client, openSession, openRoom } = {}) {
+  if (!ctx?.slots || typeof ctx.slots.inject !== 'function' || typeof ctx.slots.register !== 'function') return []
+  const disposers = []
+  for (const key of BOT_TOOLVIEW_KEYS) {
+    const stop = ctx.slots.inject('tool.call.toolview', () =>
+      ctx.slots.register(
+        {
+          name: 'tool.call.toolview',
+          key,
+          id: key,
+          locale: NS,
+          inject: () => ({
+            botsClient: client,
+            hooks: client ? { bots: client } : undefined,
+            openSession,
+            openRoom,
+          }),
+        },
+        LazyBotToolView,
+      ),
+    )
+    if (typeof stop === 'function') disposers.push(stop)
+  }
+  return disposers
+}
 
 export const name = 'omnimux-bots'
 export const inject = ['slots', 'locale', 'uiWorkspace', 'omnimuxHubEventClient']
@@ -162,7 +245,7 @@ export function apply(ctx) {
   }, BotTree)), 'omnimux-bots: sidebar tree')
   ctx.effect(() => ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
     name: 'plugins.detail.section', id: 'omnimux-bots:local-agents', locale: NS, inject: injectData,
-  }, LocalAgentsPanel)), 'omnimux-bots: local agents plugin detail')
+  }, LazyLocalAgentsPanel)), 'omnimux-bots: local agents plugin detail')
   ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
     key: ROOM_PANEL_ID,
@@ -172,13 +255,13 @@ export function apply(ctx) {
       'omnimux-bots.room.conversation': { kind: 'single', scope: 'session' },
     },
     inject: injectData,
-  }, GroupChatView)), 'omnimux-bots: group chat main view')
+  }, LazyGroupChatView)), 'omnimux-bots: group chat main view')
   ctx.effect(() => ctx.slots.inject('omnimux-bots.room.conversation', () => ctx.slots.register({
     name: 'omnimux-bots.room.conversation',
     id: 'omnimux-bots-room-conversation',
     locale: NS,
     inject: () => ({ openWorkspace }),
-  }, RoomConversationHost)), 'omnimux-bots: room native conversation host')
+  }, LazyRoomConversationHost)), 'omnimux-bots: room native conversation host')
   ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
     name: 'conversation.input.left',
     id: 'omnimux-bots-room-mention',
@@ -235,7 +318,7 @@ export function apply(ctx) {
       botsClient: client,
       sessionId,
     }),
-  }, RoomComposerApprovalDock)), 'omnimux-bots: room approval dock')
+  }, LazyRoomComposerApprovalDock)), 'omnimux-bots: room approval dock')
   ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock',
     id: TASK_DOCK_SLOT_ID,
@@ -305,7 +388,7 @@ export function apply(ctx) {
     scope.effect(() => scope.sidebarRightTabs.register({ id: TAB, kind: TAB, title: () => t('details') }), 'omnimux-bots: inspector type')
     scope.effect(() => scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
       name: 'sidebar.right.pane.tab', key: TAB, locale: NS, inject: () => ({ ...injectData(), openSession: navigate }),
-    }, BotInspector)), 'omnimux-bots: inspector body')
+    }, LazyBotInspector)), 'omnimux-bots: inspector body')
     scope.effect(() => scope.slots.inject('conversation.session.header.actions', () => scope.slots.register({
       name: 'conversation.session.header.actions', id: TAB, locale: NS,
       inject: sessionId => ({

@@ -63,6 +63,26 @@
       "types": "./src/masonry-layout.d.ts",
       "default": "./src/masonry-layout.js"
     },
+    "./sidebar-entry": {
+      "types": "./lib/sidebar-entry.d.ts",
+      "import": "./lib/sidebar-entry.js",
+      "default": "./lib/sidebar-entry.js"
+    },
+    "./tokens": {
+      "types": "./lib/tokens.d.ts",
+      "import": "./lib/tokens.js",
+      "default": "./lib/tokens.js"
+    },
+    "./button": {
+      "types": "./lib/button.d.ts",
+      "import": "./lib/button.js",
+      "default": "./lib/button.js"
+    },
+    "./controls": {
+      "types": "./lib/controls.d.ts",
+      "import": "./lib/controls.js",
+      "default": "./lib/controls.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -74,7 +94,10 @@
   "sideEffects": [
     "./lib/index.js",
     "./lib/social-card.js",
-    "./lib/picker-dialog.js"
+    "./lib/picker-dialog.js",
+    "./lib/tokens.js",
+    "./lib/button.js",
+    "./lib/controls.js"
   ],
   "engines": {
     "node": ">=22.19.0"

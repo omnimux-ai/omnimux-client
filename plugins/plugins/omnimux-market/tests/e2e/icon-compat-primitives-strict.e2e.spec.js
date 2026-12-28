@@ -13,7 +13,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-const bundle = readFileSync(new URL('../../lib/client.js', import.meta.url), 'utf8')
+const bundle = readFileSync(new URL('../../lib/client.stage.js', import.meta.url), 'utf8')
+const shellBundle = readFileSync(new URL('../../lib/client.js', import.meta.url), 'utf8')
 
 /** 0.1.5 的旧图标名。 */
 const LEGACY_ICONS = [
@@ -41,12 +42,15 @@ const LEGACY_ICONS = [
 const MODULE_ID = 'require("@deepseek-ai/dsh-client-ui-primitives")'
 
 test('E2E 接线：primitives 解构行里没有旧图标名', () => {
-  const requireLines = bundle.split('\n').filter((line) => line.includes(MODULE_ID))
-  assert.ok(requireLines.length > 0, '产物应有 primitives 解构行（Tooltip / Menu 之类）')
+  const destructures = [
+    ...shellBundle.matchAll(/\{[^}]*\}\s*=\s*require\("@deepseek-ai\/dsh-client-ui-primitives"\)/g),
+    ...bundle.matchAll(/\{[^}]*\}\s*=\s*require\("@deepseek-ai\/dsh-client-ui-primitives"\)/g),
+  ].map((m) => m[0])
+  assert.ok(destructures.length > 0 || bundle.includes(MODULE_ID), '产物应有 primitives 引用（Tooltip / Menu 之类）')
   const offenders = []
-  for (const line of requireLines) {
+  for (const snippet of destructures) {
     for (const name of LEGACY_ICONS) {
-      if (line.includes(name)) offenders.push(name)
+      if (snippet.includes(name)) offenders.push(name)
     }
   }
   assert.deepEqual(offenders, [], `primitives 解构行仍含旧图标名：${offenders.join(', ')}`)

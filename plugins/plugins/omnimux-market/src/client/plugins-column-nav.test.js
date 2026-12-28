@@ -19,6 +19,9 @@ function loadApply(extraContext = {}) {
       ...extraContext,
     },
     modules: {
+      'dsh-ui-kit/sidebar-entry': { createWorkbenchSidebarEntry: () => () => {} },
+      './skill-picker-logic.js': { findPresetSkill: () => null },
+      './plaza/plazaUtils.js': { DEFAULT_MARKET_EXPERTS: [], buildExpertStartersLookup: () => null, renderPlazaIcon: () => null },
       './boot.js': {
         SkillShelf: { findPresetSkill: () => null },
         createWorkbenchSidebarEntry: () => () => {},

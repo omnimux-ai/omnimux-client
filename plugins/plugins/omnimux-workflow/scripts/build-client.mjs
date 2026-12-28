@@ -6,38 +6,100 @@
  * canvas island itself — CanvasBridge only passes a DOM container and
  * plain-data props to window.__omnimuxWorkflowCanvas.
  */
-import { existsSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import * as esbuild from 'esbuild'
-import { buildPluginClientBundle } from '../../../packages/host-kit/scripts/client-bundle.mjs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
+import { buildSplitClientBundles, wrapChunkFactory, wrapEntryFactory } from '../../../scripts/shared-chunk-bridge.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const repoRoot = join(root, '../..')
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = join(root, '../..');
+const outFile = join(root, 'lib', 'client.js');
+const stageOutFile = join(root, 'lib', 'client.stage.js');
 
-let kitDir = null
+// Resolve the in-repo workspace kit (packages/dsh-ui-kit) for bundling.
+let kitDir = null;
 for (const candidate of [
   join(root, '../../packages/dsh-ui-kit/lib/index.js'),
   join(root, 'node_modules/dsh-ui-kit/lib/index.js'),
 ]) {
   if (existsSync(candidate)) {
-    kitDir = candidate
-    break
+    kitDir = candidate;
+    break;
   }
 }
 if (!kitDir) throw new Error('dsh-ui-kit not found; expected packages/dsh-ui-kit or node_modules/dsh-ui-kit')
 
-await buildPluginClientBundle({
-  root,
-  id: 'omnimux-workflow',
-  esbuild,
+const sharedOptions = {
+  absWorkingDir: root,
+  bundle: true,
+  format: 'cjs',
+  platform: 'browser',
+  jsx: 'automatic',
+  write: false,
+  legalComments: 'none',
+  logLevel: 'info',
   alias: {
     'dsh-ui-kit': kitDir,
     'dsh-ui-kit/native-file-picker': join(dirname(kitDir), '../src/native-file-picker.js'),
+    'dsh-ui-kit/sidebar-entry': join(dirname(kitDir), 'sidebar-entry.js'),
   },
   nodePaths: [
     join(root, 'node_modules'),
     join(repoRoot, 'node_modules/.pnpm/node_modules'),
     join(repoRoot, 'node_modules'),
   ],
-})
+  external: [
+    'react',
+    'react/jsx-runtime',
+    'react/jsx-dev-runtime',
+    'react-dom',
+    'react-dom/client',
+    '@deepseek-ai/cordis',
+    '@deepseek-ai/dsh-client-ui-slots',
+    '@deepseek-ai/dsh-client-locale',
+    '@deepseek-ai/dsh-client-ui-renderer',
+    '@deepseek-ai/dsh-client-ui-primitives',
+  ],
+}
+
+const split = await buildSplitClientBundles({
+  esbuild,
+  pluginId: 'omnimux-workflow',
+  root,
+  excludeShared: [
+    'lib/generation-core.js',
+    'lib/model-contracts.js',
+  ],
+  sharedOptions,
+  entry: {
+    entryPoint: 'src/client/index.js',
+    options: {
+      minifyWhitespace: true,
+      minifySyntax: true,
+    },
+  },
+  chunks: [
+    {
+      name: 'client.stage.js',
+      entryPoint: 'src/client/stage-chunk.js',
+      options: { minify: true },
+    },
+  ],
+});
+
+const wrapped = wrapEntryFactory({
+  pluginId: 'omnimux-workflow',
+  code: split.entry.code,
+});
+const stageWrapped = wrapChunkFactory({
+  pluginId: 'omnimux-workflow',
+  chunk: 'client.stage.js',
+  code: split.chunks[0].code,
+});
+
+mkdirSync(dirname(outFile), { recursive: true })
+writeFileSync(outFile, wrapped)
+writeFileSync(stageOutFile, stageWrapped)
+console.log(`wrote ${outFile} (${Buffer.byteLength(wrapped)} bytes)`)
+console.log(`wrote ${stageOutFile} (${Buffer.byteLength(stageWrapped)} bytes)`)

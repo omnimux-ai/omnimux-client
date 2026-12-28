@@ -10,6 +10,7 @@ import { projectCanvasCatalog } from '../../shared/generationPolicy.ts';
 
 type Getter = (name: string) => unknown;
 interface CatalogSeam { list(): Partial<CapabilityCatalog> }
+const catalogTransformCache = new WeakMap<object, { source: string; result: CapabilityCatalog }>();
 
 /**
  * Preserve hub order and routing metadata in every canvas catalog view.
@@ -109,6 +110,11 @@ export function readCanvasCatalog(getSeam: Getter): CapabilityCatalog {
   const seam = getSeam('modelCatalog') as CatalogSeam | undefined;
   if (!seam || typeof seam.list !== 'function') return { source, text: [], image: [], video: [], audio: [] };
   const body = seam.list();
+  const cacheable = Boolean(body && typeof body === 'object' && Object.isFrozen(body));
+  if (cacheable) {
+    const cached = catalogTransformCache.get(body);
+    if (cached && cached.source === source) return cached.result;
+  }
   const models = Array.isArray(body.models) ? body.models.filter((row): row is CatalogModelDto =>
     typeof row === 'object' && row !== null && typeof row.id === 'string').map((row) => {
       const lines = channelGroups(row.channelGroups);
@@ -128,7 +134,7 @@ export function readCanvasCatalog(getSeam: Getter): CapabilityCatalog {
     ? Object.fromEntries(Object.entries(body.defaultsByOperation).filter(([, value]) => typeof value === 'string' && value))
     : undefined;
   const brands = normalizeBrands(body.brands);
-  return projectCanvasCatalog({
+  const result = projectCanvasCatalog({
     source: body.source === 'omnimux' || body.source === 'static-stub' ? body.source : source,
     schemaVersion: typeof body.schemaVersion === 'string' ? body.schemaVersion : undefined,
     fingerprint: typeof body.fingerprint === 'string' ? body.fingerprint : undefined,
@@ -138,4 +144,10 @@ export function readCanvasCatalog(getSeam: Getter): CapabilityCatalog {
     defaults: body.defaults, models, defaultsByOperation, defaultOperations: body.defaultOperations,
     text: rows(body.text), image: rows(body.image), video: rows(body.video), audio: rows(body.audio),
   });
+  if (cacheable) {
+    const frozen = Object.freeze(result);
+    catalogTransformCache.set(body, { source, result: frozen });
+    return frozen;
+  }
+  return result;
 }

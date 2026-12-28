@@ -8,7 +8,15 @@
  * Issue #714: 扩展图拓扑校验，支持同一上游素材绑定到不同槽位 (slotIndex / handle / role)。
  */
 
-import { getOutgoers, type Edge, type Node, type Connection } from '@xyflow/react';
+import type { Edge, Node, Connection } from '@xyflow/react';
+
+function getOutgoers<T extends Node = Node>(node: { id: string }, nodes: T[], edges: Edge[]): T[] {
+  const outgoerIds = new Set<string>();
+  for (const edge of edges) {
+    if (edge.source === node.id) outgoerIds.add(edge.target);
+  }
+  return nodes.filter((n) => outgoerIds.has(n.id));
+}
 // 显式 .ts 扩展名：node --test 的 type-stripping 不做 TS 扩展名解析
 import { isNodeConnectionValid } from './connectionConfig.ts';
 import { readExplicitTargetSlot } from '../validation/compatKernel.ts';

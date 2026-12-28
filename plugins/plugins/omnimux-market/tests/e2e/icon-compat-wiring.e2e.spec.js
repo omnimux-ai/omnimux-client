@@ -13,14 +13,17 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-const bundle = readFileSync(new URL('../../lib/client.js', import.meta.url), 'utf8')
+const shellBundle = readFileSync(new URL('../../lib/client.js', import.meta.url), 'utf8')
+const stageBundle = readFileSync(new URL('../../lib/client.stage.js', import.meta.url), 'utf8')
 
 test('E2E 接线：market 产物不再从 primitives 解构旧图标名', () => {
-  assert.match(bundle, /require\("@deepseek-ai\/dsh-client-ui-primitives"\)/, 'primitives 必须仍是外部 require')
-  assert.doesNotMatch(
-    bundle,
-    /IconCloseOutline16\s*\}\s*=\s*require\("@deepseek-ai\/dsh-client-ui-primitives"\)/,
-    '旧图标名不得再从 primitives 解构',
-  )
-  assert.match(bundle, /IconCloseOutline16/, '兼容层导出的稳定名应出现在产物中')
+  assert.match(stageBundle, /require\("@deepseek-ai\/dsh-client-ui-primitives"\)/, 'primitives 必须仍是外部 require')
+  for (const [name, bundle] of [['client.js', shellBundle], ['client.stage.js', stageBundle]]) {
+    assert.doesNotMatch(
+      bundle,
+      /IconCloseOutline16\s*\}\s*=\s*require\("@deepseek-ai\/dsh-client-ui-primitives"\)/,
+      `${name}: 旧图标名不得再从 primitives 解构`,
+    )
+  }
+  assert.match(stageBundle, /IconCloseOutline16/, '兼容层导出的稳定名应出现在懒加载产物中')
 })

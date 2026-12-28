@@ -515,7 +515,8 @@ test('applyPlugin registers main keyed slot unconditionally and bridges async la
   assert.ok(mainSlot, 'main slot must register unconditionally without blocking on layout')
   assert.equal(mainSlot.entry.key, 'omnimux-bots:room')
   assert.equal(mainSlot.entry.id, 'omnimux-bots:room')
-  assert.equal(mainSlot.component, h.ui.GroupChatView)
+  assert.equal(typeof mainSlot.component, 'function')
+  assert.equal(mainSlot.component.name, 'LazyBotsView')
 
   // Missing layout in unit/E2E test must not throw
   assert.doesNotThrow(() => injectLayoutCb({}))

@@ -10,6 +10,7 @@ export const TRACE_DIMS = [
 const defaultDeps = { fetchJson };
 /** Evaluation score memo: slug → { at, score }. Default TTL 20 min. */
 const evalScoreMemo = new Map();
+const evalScoreInFlight = new Map();
 const EVAL_TTL_MS = 20 * 60 * 1000;
 let evalNow = () => Date.now();
 /** Test hook. */
@@ -21,6 +22,7 @@ export function resetEvalNow() {
 }
 export function clearEvalScoreMemo() {
     evalScoreMemo.clear();
+    evalScoreInFlight.clear();
 }
 export function evalScoreMemoSize() {
     return evalScoreMemo.size;
@@ -45,16 +47,32 @@ export async function fetchEvalScore(slug, cfg, deps = defaultDeps, signal) {
     const hit = evalScoreMemo.get(id);
     if (hit && evalNow() - hit.at < EVAL_TTL_MS)
         return hit.score;
-    try {
-        const raw = await deps.fetchJson(url(cfg, id, 'evaluation'), fetchOpts(cfg), signal);
-        const score = overallScore(raw.dimensions);
-        evalScoreMemo.set(id, { at: evalNow(), score });
-        return score;
+    const canDedupe = deps === defaultDeps && !signal;
+    if (canDedupe) {
+        const pending = evalScoreInFlight.get(id);
+        if (pending)
+            return pending;
     }
-    catch {
-        evalScoreMemo.set(id, { at: evalNow(), score: null });
-        return null;
+    const run = (async () => {
+        try {
+            const raw = await deps.fetchJson(url(cfg, id, 'evaluation'), fetchOpts(cfg), signal);
+            const score = overallScore(raw.dimensions);
+            evalScoreMemo.set(id, { at: evalNow(), score });
+            return score;
+        }
+        catch {
+            evalScoreMemo.set(id, { at: evalNow(), score: null });
+            return null;
+        }
+    })();
+    if (canDedupe) {
+        evalScoreInFlight.set(id, run);
+        void run.finally(() => {
+            if (evalScoreInFlight.get(id) === run)
+                evalScoreInFlight.delete(id);
+        });
     }
+    return run;
 }
 export async function fetchSkillTab(slug, tab, cfg, deps = defaultDeps, signal) {
     const id = parseSlug(slug);

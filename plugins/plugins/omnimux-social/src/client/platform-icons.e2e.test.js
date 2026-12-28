@@ -252,7 +252,7 @@ describe('Multi-platform account icon badges end-to-end across dsh-ui-kit SSOT a
     assert.equal(resolvePlatformBadgeGlyphSize(getPlatformIconSpec('xhs'), 24, 'circle'), 18)
 
     // Verify built client bundle contains the compiled SSOT icon spec & badge selectors
-    const builtClientJs = readFileSync(resolve(here, '../../lib/client.js'), 'utf8')
+    const builtClientJs = readFileSync(resolve(here, '../../lib/client.stage.js'), 'utf8')
     assert.match(builtClientJs, /omnimux-social-plat-badge/)
     assert.match(builtClientJs, /data-platform-surface/)
     assert.match(builtClientJs, /#FA9D3B/)

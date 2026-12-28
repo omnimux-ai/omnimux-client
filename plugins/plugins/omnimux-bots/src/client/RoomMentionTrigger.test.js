@@ -26,7 +26,7 @@ async function compileTriggerModule() {
     format: 'cjs',
     platform: 'browser',
     jsx: 'automatic',
-    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-primitives', 'dsh-ui-kit'],
+    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-primitives', 'dsh-ui-kit', 'dsh-ui-kit/button'],
     nodePaths: [join(repoRoot, 'node_modules'), join(here, '../../node_modules')],
     logLevel: 'silent',
   })
@@ -86,7 +86,7 @@ function setupDom(t) {
     if (id === 'react-dom') return require('react-dom')
     if (id === 'react-dom/client') return ReactDOMClient
     if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitivesStub
-    if (id === 'dsh-ui-kit') return uiKitStub
+    if (id === 'dsh-ui-kit' || id === 'dsh-ui-kit/button') return uiKitStub
     return require(id)
   }, mod)
 

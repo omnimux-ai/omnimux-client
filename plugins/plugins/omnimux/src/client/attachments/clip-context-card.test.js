@@ -22,7 +22,7 @@ async function loadClipContextChip() {
     platform: 'node',
     jsx: 'automatic',
     nodePaths: [resolve(repo, 'plugins/omnimux/node_modules')],
-    external: ['react', 'react-dom', 'dsh-ui-kit', '@deepseek-ai/dsh-client-ui-primitives'],
+    external: ['react', 'react-dom', 'dsh-ui-kit', 'dsh-ui-kit/button', '@deepseek-ai/dsh-client-ui-primitives'],
     loader: { '.jsx': 'jsx', '.js': 'jsx', '.ts': 'ts', '.tsx': 'tsx' },
   })
   const dshStub = {
@@ -35,7 +35,7 @@ async function loadClipContextChip() {
   }
   const mod = { exports: {} }
   const customRequire = (id) => {
-    if (id === 'dsh-ui-kit') return dshStub
+    if (id === 'dsh-ui-kit' || id === 'dsh-ui-kit/button') return dshStub
     if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitivesStub
     return require(id)
   }

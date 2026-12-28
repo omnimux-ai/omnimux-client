@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { findDescriptor } from '../settings/pi-ai-store.js'
+import { invalidateDescribeCache } from '../settings/describe-cache.js'
 import {
   BYOK_PROVIDERS,
   RUNTIME_MODES,
@@ -243,7 +244,9 @@ async function writeConfirmed(settings, patch, revision) {
   }
   try {
     await settings.update(NAMESPACE, patch, revision)
+    invalidateDescribeCache(settings)
   } catch (error) {
+    invalidateDescribeCache(settings)
     // A transport error may follow a committed write: only an exact readback confirms it.
     const snapshot = await readSnapshot(settings)
     if (snapshot.revision > revision && matchesPatch(snapshot.value)) return snapshot

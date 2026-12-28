@@ -38,7 +38,7 @@ const { createRoot } = requireFromWorkflow('react-dom/client');
 const act = React.act;
 
 const HOST_PRIMITIVES = '@deepseek-ai/dsh-client-ui-primitives';
-const EXTERNALS = ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'dsh-ui-kit', 'lucide-react', HOST_PRIMITIVES];
+const EXTERNALS = ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'dsh-ui-kit', 'dsh-ui-kit/button', 'lucide-react', HOST_PRIMITIVES];
 const hostPrimitivesStub = { IconSparkleMedium: () => null };
 
 /** 宿主 UI 套件替身：本链路只用到 `Button`，其余按需返回占位组件。 */
@@ -85,7 +85,7 @@ async function loadSourceModule(rootDir, entry) {
   const shim = { exports: {} };
   new Function('require', 'module', 'exports', code)(
     (name) => {
-      if (name === 'dsh-ui-kit') return uiKitStub;
+      if (name === 'dsh-ui-kit' || name === 'dsh-ui-kit/button') return uiKitStub;
       if (name === HOST_PRIMITIVES) return hostPrimitivesStub;
       return requireFromWorkflow(name);
     },

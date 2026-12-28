@@ -17,7 +17,7 @@ import type { PluginConfig, SkillCard } from './types.js'
 
 async function attachRatings(items: SkillCard[], cfg: PluginConfig): Promise<void> {
   await Promise.all(
-    items.slice(0, 24).map(async (it) => {
+    items.filter((it) => it.channel === 'skillhub').slice(0, 24).map(async (it) => {
       const rating = await fetchEvalScore(it.slug, cfg)
       if (rating != null) it.rating = rating
     }),

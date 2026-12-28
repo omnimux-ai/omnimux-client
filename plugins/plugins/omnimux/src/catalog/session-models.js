@@ -8,6 +8,7 @@
  * stores, so a tool model is reachable by construction.
  */
 
+import { describeSettingsCached } from '../settings/describe-cache.js'
 import { findDescriptor, PI_AI_NAMESPACE } from '../settings/pi-ai-store.js'
 
 function formatModelLabel(modelName, providerName) {
@@ -54,9 +55,10 @@ function providerRows(providerId, profile) {
  *
  * @param {unknown} settingsService - the host `settings` service (describe()).
  * @param {Array<{ providerId: string, providerName?: string, models?: Array<{ id: string, name?: string, inputModalities?: string[], input?: string[] }> }>} [liveGroups]
+ * @param {unknown} [preloadedDescriptors] - optional pre-read `settings.describe()` array to avoid duplicate scans.
  * @returns {Array<{ id: string, label: string }>}
  */
-export function listSessionModels(settingsService, liveGroups = []) {
+export function listSessionModels(settingsService, liveGroups = [], preloadedDescriptors) {
   const rows = []
   const seen = new Set()
   const pushUnique = (list) => {
@@ -67,10 +69,11 @@ export function listSessionModels(settingsService, liveGroups = []) {
     }
   }
 
-  if (settingsService && typeof settingsService.describe === 'function') {
+  if (preloadedDescriptors !== undefined || (settingsService && typeof settingsService.describe === 'function')) {
     let descriptor = null
     try {
-      descriptor = findDescriptor(settingsService.describe(), PI_AI_NAMESPACE)
+      const descriptors = preloadedDescriptors !== undefined ? preloadedDescriptors : describeSettingsCached(settingsService)
+      descriptor = findDescriptor(descriptors, PI_AI_NAMESPACE)
     } catch {
       descriptor = null
     }

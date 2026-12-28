@@ -6,7 +6,7 @@
 
 import { approvedOperationLabel } from './operation-label.js'
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
@@ -33,6 +33,9 @@ import { voicePreviewFingerprint } from '../voices/preview.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_SPECS_DIR = join(__dirname, '..', 'specs');
+const PRECOMPILED_SPECS_CACHE_PATH = join(__dirname, '..', '..', '..', 'lib', 'contract-specs-cache.json');
+const VOICE_INDEX_PATH = join(__dirname, '..', 'voices', 'volcengine-voice-index.json');
+const VOICE_PREVIEW_PATH = join(__dirname, '..', 'voices', 'official-preview-mapping.json');
 
 /**
  * Legacy root `version` values accepted for input-only migration to
@@ -43,12 +46,58 @@ const LEGACY_ROOT_VERSION_OK = new Set(['1.0', '1.0.0', '1']);
 
 /** @type {{ key: string, index: import('./index.js').ContractIndex } | null} */
 let memoCache = null;
+/** @type {{ specsDir: string, sig: string, index: import('./index.js').ContractIndex } | null} */
+let statCache = null;
+/** @type {Record<string, { sha256: string, doc: object }> | null | undefined} */
+let precompiledSpecsCache;
 
 /**
  * @returns {void}
  */
 export function resetContractCache() {
   memoCache = null;
+  statCache = null;
+  precompiledSpecsCache = undefined;
+}
+
+function statSignature(filePath) {
+  const st = statSync(filePath, { bigint: true });
+  return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}`;
+}
+
+function computeSpecsStatSignature(specsDir) {
+  try {
+    const names = readdirSync(specsDir)
+      .filter((n) => n.endsWith('.yaml') || n.endsWith('.yml'))
+      .sort((a, b) => a.localeCompare(b));
+    const parts = names.map((name) => `${name}=${statSignature(join(specsDir, name))}`);
+    parts.push(`voice=${statSignature(VOICE_INDEX_PATH)}`);
+    parts.push(`preview=${statSignature(VOICE_PREVIEW_PATH)}`);
+    return parts.join('|');
+  } catch {
+    return null;
+  }
+}
+
+function loadPrecompiledSpecsCache() {
+  if (precompiledSpecsCache !== undefined) return precompiledSpecsCache;
+  try {
+    if (!existsSync(PRECOMPILED_SPECS_CACHE_PATH)) {
+      precompiledSpecsCache = null;
+      return null;
+    }
+    const parsed = JSON.parse(readFileSync(PRECOMPILED_SPECS_CACHE_PATH, 'utf8'));
+    if (parsed && parsed.version === 1 && parsed.files && typeof parsed.files === 'object') {
+      precompiledSpecsCache = parsed.files;
+      return precompiledSpecsCache;
+    }
+  } catch (err) {
+    if (err?.code !== 'ENOENT') {
+      console.warn?.('omnimux: failed to load precompiled contract specs cache, falling back to YAML', err instanceof Error ? err.message : String(err));
+    }
+  }
+  precompiledSpecsCache = null;
+  return null;
 }
 
 /**
@@ -657,17 +706,24 @@ export function listYamlFiles(specsDir) {
  */
 export function loadAll(specsDir = DEFAULT_SPECS_DIR, opts = {}) {
   const useCache = opts.useCache !== false;
+  const useStatFastPath = useCache && specsDir === DEFAULT_SPECS_DIR;
+  const sig = useStatFastPath ? computeSpecsStatSignature(specsDir) : null;
+  if (useStatFastPath && sig !== null && statCache && statCache.specsDir === specsDir && statCache.sig === sig) {
+    return statCache.index;
+  }
 
   const snapshots = readYamlSnapshots(specsDir);
   const voiceSnapshot = readVoiceIndexSnapshot();
   const cacheKey = buildContentCacheKey(specsDir, [...snapshots, voiceSnapshot, voiceSnapshot.preview]);
 
   if (useCache && memoCache && memoCache.key === cacheKey) {
+    if (sig !== null) statCache = { specsDir, sig, index: memoCache.index };
     return memoCache.index;
   }
 
   const registry = loadOperationRegistry();
   const profiles = loadAdapterProfiles();
+  const precompiled = specsDir === DEFAULT_SPECS_DIR ? loadPrecompiledSpecsCache() : null;
 
   /** @type {object[]} */
   const allIssues = [];
@@ -679,7 +735,16 @@ export function loadAll(specsDir = DEFAULT_SPECS_DIR, opts = {}) {
   for (const snap of snapshots) {
     let parsed;
     try {
-      parsed = parseYamlText(snap.content, snap.path);
+      const cachedEntry = precompiled?.[snap.name];
+      if (cachedEntry && typeof cachedEntry.sha256 === 'string' && cachedEntry.doc && typeof cachedEntry.doc === 'object') {
+        const digest = createHash('sha256').update(snap.content).digest('hex');
+        if (digest === cachedEntry.sha256) {
+          parsed = { doc: structuredClone(cachedEntry.doc), file: snap.path };
+        }
+      }
+      if (!parsed) {
+        parsed = parseYamlText(snap.content, snap.path);
+      }
       parsed.doc = materializeVoiceOptions(parsed.doc, voiceSnapshot);
     } catch (err) {
       parseErrors.push(err?.message ?? String(err));
@@ -814,6 +879,7 @@ export function loadAll(specsDir = DEFAULT_SPECS_DIR, opts = {}) {
 
   if (useCache) {
     memoCache = { key: cacheKey, index };
+    if (sig !== null) statCache = { specsDir, sig, index };
   }
   return index;
 }

@@ -3,7 +3,6 @@ import { isLocalMediaSource } from '../media/gateway-upload.js'
 import { prepareH3MetadataMedia } from '../media/vendors/autodl-h3-media.js'
 import { assertReferenceMediaType } from './media-type.js'
 import { parseReferenceStorageConfig, credentialRefs, storageConfigError } from './config.js'
-import { uploadReferenceMedia } from './upload.js'
 import { requestPublicStorage } from './public-http.js'
 
 const MAX_REMOTE_BYTES = 200 * 1024 * 1024
@@ -67,7 +66,8 @@ export async function prepareReferencePayload(payload, options) {
         if (!access?.value || !secret?.value) throw storageConfigError('参考素材云存储访问凭据不可用')
         pair = { accessKeyId: access.value, secretAccessKey: secret.value }
       }
-      return (options.upload || uploadReferenceMedia)(source, Object.assign({}, pair, { config, signal: options.signal, request: options.request, localFetcher: options.localFetcher, expectedAsset }))
+      const upload = options.upload || (await import('./upload.js')).uploadReferenceMedia
+      return upload(source, Object.assign({}, pair, { config, signal: options.signal, request: options.request, localFetcher: options.localFetcher, expectedAsset }))
     })()
     prepared.set(identity, result)
     return result

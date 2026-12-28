@@ -1,19 +1,12 @@
-import { createElement } from 'react'
+import { createElement, useEffect, useState, useSyncExternalStore } from 'react'
 import { mountSessionPrefill } from './session-prefill/mount.js'
 /** Registers OmniMux profile in Settings and Apps under 新会话. */
 import { NS } from './locales.js'
-import { ProfileSection } from './ProfileSection.jsx'
-import { DshPluginsSection } from './DshPluginsSection.jsx'
-import { ReferenceStorageSection } from './ReferenceStorageSection.jsx'
-import { FfmpegSettingsSection } from './FfmpegSettingsSection.jsx'
-import { ModelsSettingsCard } from './ModelsSettingsCard.jsx'
 import { isSharedModelSettingsDetailSubject } from './model-settings-section.js'
-import { LoginGate } from './LoginGate.jsx'
+import { getSnapshot as getAuthGateSnapshot, setRuntimeChoiceReader, subscribe as subscribeAuthGate } from './auth-gate.js'
 import { NativeRuntimeSetup } from './NativeRuntimeSetup.jsx'
-import { setRuntimeChoiceReader } from './auth-gate.js'
 import { installSettingsValueReader } from './settings-value-reader.js'
-import { QuotaGate } from './QuotaGate.jsx'
-import { installQuotaGlobal } from './quota-gate.js'
+import { getSnapshot as getQuotaGateSnapshot, installQuotaGlobal, subscribe as subscribeQuotaGate } from './quota-gate.js'
 import { SidebarUpdateAction } from './SidebarUpdateAction.jsx'
 import { getStatusCached } from './api.js'
 import { installHubChrome } from './chrome.js'
@@ -23,7 +16,6 @@ import { ensureSidebarGuideScrollChrome, removeSidebarGuideScrollChrome } from '
 import { HeroBrandMark } from './HeroBrandMark.jsx'
 import { installHeroBrandSlot } from './hero-brand.js'
 import { installStatsLineShadow } from './stats-line-shadow.js'
-import { registerSocialToolViews } from './social-toolview/index.js'
 import { AttachmentTray } from './attachments/AttachmentTray.tsx'
 import { createClipComposer } from './attachments/clipComposer.js'
 import { registerClipMentionSource } from './attachments/clipMentionSource.ts'
@@ -57,7 +49,144 @@ import { readActiveSkill, subscribeSkillChanged } from '@omnimux/client-shared/s
 import { findReplicateAttachment, shouldReleaseReplicateAttachments } from '@omnimux/client-shared/replicate-linkage'
 import { installGlobalReferenceApi } from './reference/index.ts'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
-import { ensureAccentTokens, ensureMotionTokens } from 'dsh-ui-kit'
+import { ensureAccentTokens, ensureMotionTokens } from 'dsh-ui-kit/tokens'
+import { getCachedPickersChunk, loadPickersChunk, makeLazyPickersView } from './lazy-pickers-loader.js'
+
+const OMNIMUX_SOCIAL_TOOLVIEW_KEYS = Object.freeze([
+  'omnimux_x_search', 'omnimux_x_posts', 'omnimux_x_tweet',
+  'omnimux_tiktok_search', 'omnimux_tiktok_posts', 'omnimux_tiktok_video',
+  'omnimux_instagram_search', 'omnimux_instagram_posts', 'omnimux_instagram_post',
+  'omnimux_youtube_search', 'omnimux_youtube_posts', 'omnimux_youtube_video',
+  'omnimux_social_data', 'omnimux_inspiration_list', 'omnimux_inspiration_get',
+])
+
+const chunkCache = new Map()
+const chunkPromises = new Map()
+function loadHubChunk(spec) {
+  if (chunkCache.has(spec)) return Promise.resolve(chunkCache.get(spec))
+  let pending = chunkPromises.get(spec)
+  if (!pending) {
+    const loader = typeof __dshLoadChunk === 'function' ? __dshLoadChunk : null
+    if (!loader) return Promise.reject(new Error(`omnimux: lazy chunk loader unavailable for ${spec}`))
+    pending = Promise.resolve()
+      .then(() => loader(spec))
+      .then((mod) => { chunkCache.set(spec, mod); return mod })
+      .catch((err) => { chunkPromises.delete(spec); throw err })
+    chunkPromises.set(spec, pending)
+  }
+  return pending
+}
+
+function makeLazyHubView(spec, exportName, { fallback = false } = {}) {
+  return function LazyHubView(props) {
+    const [state, setState] = useState(() => ({ mod: chunkCache.get(spec) ?? null, error: null }))
+    const [attempt, setAttempt] = useState(0)
+    useEffect(() => {
+      if (state.mod) return undefined
+      let cancelled = false
+      loadHubChunk(spec)
+        .then((mod) => { if (!cancelled) setState({ mod, error: null }) })
+        .catch((error) => { if (!cancelled) setState({ mod: null, error }) })
+      return () => { cancelled = true }
+    }, [state.mod, attempt])
+    const Comp = state.mod?.[exportName]
+    if (!Comp) {
+      if (!fallback) return null
+      return createElement(
+        'div',
+        { role: state.error ? 'alert' : 'status', style: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', padding: '24px', color: 'var(--dsw-alias-label-secondary)' } },
+        state.error
+          ? [createElement('span', { key: 'm' }, '加载失败'), createElement('button', { key: 'r', type: 'button', onClick: () => { setState({ mod: null, error: null }); setAttempt((n) => n + 1) } }, '重试')]
+          : null,
+      )
+    }
+    return createElement(Comp, props)
+  }
+}
+
+const ProfileSection = makeLazyHubView('./client.settings.js', 'ProfileSection', { fallback: true })
+const DshPluginsSection = makeLazyHubView('./client.settings.js', 'DshPluginsSection', { fallback: true })
+const ReferenceStorageSection = makeLazyHubView('./client.settings.js', 'ReferenceStorageSection', { fallback: true })
+const FfmpegSettingsSection = makeLazyHubView('./client.settings.js', 'FfmpegSettingsSection', { fallback: true })
+const ModelsSettingsCard = makeLazyHubView('./client.settings.js', 'ModelsSettingsCard', { fallback: true })
+const LazySocialToolView = makeLazyPickersView('OmnimuxSocialToolView')
+
+function LoginGate(props) {
+  const gate = useSyncExternalStore(subscribeAuthGate, getAuthGateSnapshot, getAuthGateSnapshot)
+  const [mod, setMod] = useState(() => getCachedPickersChunk())
+  const [error, setError] = useState(null)
+  const [attempt, setAttempt] = useState(0)
+  const visible = Boolean(gate?.phase && gate.phase !== 'closed' && gate.phase !== 'checking')
+  useEffect(() => {
+    if (!visible || mod) return undefined
+    let cancelled = false
+    loadPickersChunk()
+      .then((m) => { if (!cancelled) { setError(null); setMod(m) } })
+      .catch((err) => { if (!cancelled) setError(err || new Error('load-failed')) })
+    return () => { cancelled = true }
+  }, [visible, mod, attempt])
+  if (!visible) return null
+  if (!mod?.LoginGate) {
+    if (!error) return null
+    return createElement('div', { role: 'alert', style: { position: 'fixed', bottom: 16, right: 16, zIndex: 9999, padding: '10px 14px', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', border: '1px solid var(--dsw-alias-border-l2)', display: 'flex', gap: 10, alignItems: 'center' } },
+      createElement('span', null, '加载失败'),
+      createElement('button', { type: 'button', onClick: () => { setError(null); setAttempt((n) => n + 1) } }, '重试'),
+    )
+  }
+  return createElement(mod.LoginGate, props)
+}
+
+function QuotaGate(props) {
+  const snapshot = useSyncExternalStore(subscribeQuotaGate, getQuotaGateSnapshot, getQuotaGateSnapshot)
+  const [mod, setMod] = useState(() => getCachedPickersChunk())
+  const [error, setError] = useState(null)
+  const [attempt, setAttempt] = useState(0)
+  const visible = snapshot?.phase === 'open'
+  useEffect(() => {
+    if (!visible || mod) return undefined
+    let cancelled = false
+    loadPickersChunk()
+      .then((m) => { if (!cancelled) { setError(null); setMod(m) } })
+      .catch((err) => { if (!cancelled) setError(err || new Error('load-failed')) })
+    return () => { cancelled = true }
+  }, [visible, mod, attempt])
+  if (!visible) return null
+  if (!mod?.QuotaGate) {
+    if (!error) return null
+    return createElement('div', { role: 'alert', style: { position: 'fixed', bottom: 16, right: 16, zIndex: 9999, padding: '10px 14px', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', border: '1px solid var(--dsw-alias-border-l2)', display: 'flex', gap: 10, alignItems: 'center' } },
+      createElement('span', null, '加载失败'),
+      createElement('button', { type: 'button', onClick: () => { setError(null); setAttempt((n) => n + 1) } }, '重试'),
+    )
+  }
+  return createElement(mod.QuotaGate, props)
+}
+
+function resolveSocialToolViewLocale(props, ctx) {
+  const fromProp = typeof props?.locale === 'string' ? props.locale : undefined
+  const fromGetter = typeof props?.getLocale === 'function' ? props.getLocale() : undefined
+  const runtime = props?.localeRuntime ?? ctx?.locale
+  let fromCtx
+  try { fromCtx = runtime?.getSnapshot?.()?.active } catch { fromCtx = undefined }
+  const fromDom = typeof document !== 'undefined' ? document.documentElement?.lang : undefined
+  const candidate = String(fromProp || fromGetter || fromCtx || fromDom || 'zh').trim().toLowerCase()
+  return candidate.startsWith('en') ? 'en' : 'zh'
+}
+
+function registerSocialToolViews(ctx) {
+  if (!ctx?.slots || typeof ctx.slots.inject !== 'function' || typeof ctx.slots.register !== 'function') return []
+  const disposers = []
+  const getLocale = () => resolveSocialToolViewLocale(undefined, ctx)
+  for (const key of OMNIMUX_SOCIAL_TOOLVIEW_KEYS) {
+    const stop = ctx.slots.inject('tool.call.toolview', () =>
+      ctx.slots.register(
+        { name: 'tool.call.toolview', key, id: key, locale: NS, inject: () => ({ localeRuntime: ctx.locale, getLocale }) },
+        LazySocialToolView,
+      ),
+    )
+    if (typeof stop === 'function') disposers.push(stop)
+  }
+  return disposers
+}
 
 export const name = 'omnimux'
 export const inject = ['slots', 'locale']

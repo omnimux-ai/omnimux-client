@@ -2,7 +2,7 @@
  * 工作流 row under 新会话, placed by the single sidebar coordinator.
  * Consumes standardized createWorkbenchSidebarEntry from dsh-ui-kit with idempotent activation.
  */
-import { createWorkbenchSidebarEntry } from 'dsh-ui-kit'
+import { createWorkbenchSidebarEntry } from 'dsh-ui-kit/sidebar-entry'
 
 export const ENTRY_SELECTOR = '[data-omnimux-workflow-entry]'
 export const WORKFLOW_LIBRARY_TAB_ID = 'omnimux-workflow:library'

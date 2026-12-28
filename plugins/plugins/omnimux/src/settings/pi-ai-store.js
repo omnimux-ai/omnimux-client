@@ -5,6 +5,8 @@
  * `SETTINGS_CONFLICT` single-retry orchestration.
  */
 
+import { describeSettingsCached, invalidateDescribeCache } from './describe-cache.js'
+
 export const PI_AI_NAMESPACE = 'llm-pi-ai'
 export const OMNIMUX_PROVIDER = 'omnimux'
 
@@ -90,15 +92,17 @@ export function extractPiAiProfileFromDescriptor(descriptor, routeId, { layer = 
  * @param {{
  *   layer?: 'effective' | 'stored',
  *   allowGet?: boolean,
+ *   fresh?: boolean,
  *   onError?: (stage: 'describe' | 'get' | 'configEditor', error: unknown) => void,
  * }} [options]
  * @returns {Record<string, unknown> | null}
  */
-export function readPiAiProviderProfile(settings, configEditor, routeId, { layer = 'effective', allowGet = false, onError } = {}) {
+export function readPiAiProviderProfile(settings, configEditor, routeId, { layer = 'effective', allowGet = false, fresh = false, onError } = {}) {
   if (!routeId) return null
   if (settings && typeof settings.describe === 'function') {
     try {
-      const descriptor = findDescriptor(settings.describe(), PI_AI_NAMESPACE)
+      const descriptors = fresh ? settings.describe() : describeSettingsCached(settings)
+      const descriptor = findDescriptor(descriptors, PI_AI_NAMESPACE)
       if (descriptor) {
         return extractPiAiProfileFromDescriptor(descriptor, routeId, { layer })
       }
@@ -154,8 +158,10 @@ export async function withPiAiDescriptorRetry(settings, action, { attempts = 2, 
     }
     try {
       const value = await action(descriptor, attempt)
+      invalidateDescribeCache(settings)
       return { status: 'ok', value }
     } catch (error) {
+      invalidateDescribeCache(settings)
       if (error && typeof error === 'object' && error.code === 'SETTINGS_CONFLICT' && attempt + 1 < attempts) {
         onConflict?.(error, attempt)
         continue

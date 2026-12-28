@@ -1,4 +1,12 @@
-import { readJsonBody, requestRejection, SECRET_PATTERN, sendJson } from '../http/server.js'
+import { readHeader, readJsonBody, requestRejection, SECRET_PATTERN, sendJson } from '../http/server.js'
+
+function matchesIfNoneMatch(headerValue, etag) {
+  if (!headerValue || !etag) return false
+  return String(headerValue)
+    .split(',')
+    .map((part) => part.trim())
+    .some((candidate) => candidate === '*' || candidate === etag)
+}
 
 /**
  * Protected, stateless product directory and preview on the existing Host.
@@ -45,7 +53,7 @@ export function registerGenerationProductRoutes(webServer, deps) {
  * in sync, and the catalog body is byte-for-byte what it was before.
  *
  * @param {{register: (route: {kind: string, path: string, handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => Promise<void>}) => () => void}} webServer
- * @param {{list?: () => object|null, isAccountScoped?: () => boolean, diagnostics?: () => object|null, refresh?: () => Promise<object>, getConnection?: () => {requestRejection: (req: import('node:http').IncomingMessage) => number | undefined} | undefined}} deps
+ * @param {{list?: () => object|null, listResponse?: () => { body?: object|null, buf?: Buffer|null, etag?: string }|null, isAccountScoped?: () => boolean, diagnostics?: () => object|null, refresh?: () => Promise<object>, getConnection?: () => {requestRejection: (req: import('node:http').IncomingMessage) => number | undefined} | undefined}} deps
  */
 export function registerCatalogRoutes(webServer, deps) {
   const stopCatalog = webServer.register({
@@ -64,10 +72,33 @@ export function registerCatalogRoutes(webServer, deps) {
         return
       }
       try {
-        if (deps.isAccountScoped?.()) {
-          res.setHeader('Cache-Control', 'private, no-store')
-        }
+        const cacheControl = deps.isAccountScoped?.() ? 'private, no-store' : 'no-cache'
+        res.setHeader?.('Cache-Control', cacheControl)
         const view = new URL(req.url || '/', 'http://localhost').searchParams.get('view')
+        if (view !== 'diagnostics' && typeof deps.listResponse === 'function') {
+          const cached = deps.listResponse()
+          if (!cached || !cached.body || typeof cached.body !== 'object') {
+            sendJson(res, 503, { error: 'catalog unavailable' })
+            return
+          }
+          if (cached.buf && cached.etag) {
+            if (matchesIfNoneMatch(readHeader(req, 'if-none-match'), cached.etag)) {
+              res.writeHead(304, { ETag: cached.etag, 'Cache-Control': cacheControl })
+              res.end()
+              return
+            }
+            res.writeHead(200, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Content-Length': String(cached.buf.byteLength),
+              ETag: cached.etag,
+              'Cache-Control': cacheControl,
+            })
+            res.end(cached.buf)
+            return
+          }
+          sendJson(res, 200, cached.body)
+          return
+        }
         const read = view === 'diagnostics' ? deps.diagnostics : deps.list
         const body = typeof read === 'function' ? read() : null
         if (!body || typeof body !== 'object') {

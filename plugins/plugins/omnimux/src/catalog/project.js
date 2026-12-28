@@ -63,6 +63,8 @@ export function resolveCatalogAvailability(model, snapshot) {
   return { visible, selectable, executionStatus, ...(availabilityReason ? { availabilityReason } : {}) };
 }
 
+const healthyContractIndexes = new WeakSet();
+
 /**
  * Fail-closed health gate. Parse errors or any admission-strict issue throw;
  * there is no legacy table to fall back to (it was physically deleted).
@@ -70,6 +72,9 @@ export function resolveCatalogAvailability(model, snapshot) {
  * @returns {import('./contract/index.js').ContractIndex}
  */
 export function assertContractHealthy(index) {
+  if (index && typeof index === 'object' && healthyContractIndexes.has(index)) {
+    return index;
+  }
   const parseErrors = Array.isArray(index?.parseErrors) ? index.parseErrors : [];
   if (parseErrors.length > 0) {
     const err = new Error(`model contract parse failure in ${index.specsDir ?? '(unknown specsDir)'}: ${parseErrors[0]}`);
@@ -86,6 +91,7 @@ export function assertContractHealthy(index) {
     /** @type {any} */ (err).code = first.code ?? 'admission_failed';
     throw err;
   }
+  if (index && typeof index === 'object') healthyContractIndexes.add(index);
   return index;
 }
 
@@ -427,9 +433,7 @@ export function projectChannelGroups(modelId, snapshot, model) {
   const supportedGroups = effectiveVersion === undefined ? undefined
     : new Set(Object.keys(operationsByGroup).filter((group) => operationsByGroup[group].length > 0));
   return getModelChannelGroups(modelId, snapshot, supportedGroups).map((group) => {
-    const pricing = group.pricing && typeof group.pricing === 'object'
-      ? structuredClone(group.pricing)
-      : null;
+    const pricing = group.pricing && typeof group.pricing === 'object' ? group.pricing : null;
     return {
       id: group.id,
       label: group.label,
@@ -437,9 +441,9 @@ export function projectChannelGroups(modelId, snapshot, model) {
       wireGroup: group.wireGroup || group.id,
       ...(pricing ? { pricing } : {}),
       ...(group.constraints && typeof group.constraints === 'object'
-        ? { constraints: structuredClone(group.constraints) }
+        ? { constraints: group.constraints }
         : {}),
-      ...(group.sla && typeof group.sla === 'object' ? { sla: structuredClone(group.sla) } : {}),
+      ...(group.sla && typeof group.sla === 'object' ? { sla: group.sla } : {}),
       enabled: group.enabled !== false,
       ...(group.default === true ? { default: true } : {}),
       ...(effectiveVersion !== undefined ? {

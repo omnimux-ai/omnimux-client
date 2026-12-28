@@ -437,6 +437,8 @@ test('actual build-client entry rebuilds changed source deterministically and re
     cpSync(join(hub, 'scripts/build-client.mjs'), join(fixtureHub, 'scripts/build-client.mjs'))
     mkdirSync(join(fixtureHub, 'src/client'), { recursive: true })
     writeFileSync(join(fixtureHub, 'src/client/index.js'), "export { mbToBytes } from '../catalog/contract/units.js'\n")
+    writeFileSync(join(fixtureHub, 'src/client/settings-chunk.js'), "export {}\n")
+    writeFileSync(join(fixtureHub, 'src/client/pickers-chunk.js'), "export {}\n")
     for (const facade of facades) {
       mkdirSync(dirname(join(fixtureHub, facade)), { recursive: true })
       cpSync(join(hub, facade), join(fixtureHub, facade))
@@ -445,6 +447,8 @@ test('actual build-client entry rebuilds changed source deterministically and re
     cpSync(join(root, 'packages/host-kit'), join(dir, 'packages/host-kit'), { recursive: true })
     cpSync(join(root, 'packages/client-shared/src'), join(dir, 'packages/client-shared/src'), { recursive: true })
     cpSync(join(root, 'packages/client-shared/scripts'), join(dir, 'packages/client-shared/scripts'), { recursive: true })
+    mkdirSync(join(dir, 'scripts'), { recursive: true })
+    cpSync(join(root, 'scripts/shared-chunk-bridge.mjs'), join(dir, 'scripts/shared-chunk-bridge.mjs'))
     cpSync(join(hub, 'package.json'), join(fixtureHub, 'package.json'))
     // Resolution through this task's allowed parent dependency links is build-only.
     run(process.execPath, ['scripts/build-client.mjs'], fixtureHub)

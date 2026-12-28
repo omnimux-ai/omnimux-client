@@ -59,7 +59,7 @@ describe('AppTab and AI App Workflow integration', () => {
     assert.match(src, /registerAppTab/)
     assert.match(src, /order:\s*6/)
     assert.match(src, /single:\s*false/)
-    assert.match(src, /component:\s*\(props\)\s*=>\s*createElement\(AppTab/)
+    assert.match(src, /component:\s*\(props\)\s*=>\s*createElement\((?:Lazy)?AppTab/)
   })
 
   it('openAppTab coordinates with native sidebarRight to open APP_TAB_ID', () => {

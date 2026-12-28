@@ -1,6 +1,6 @@
 /** Next-owned profile state. Recovery works without importing any user plugin. */
 import { spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from 'node:fs'
 import { createRequire, registerHooks, type ModuleHooks } from 'node:module'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
@@ -743,10 +743,38 @@ export function loadNextProfile(
   if (existingLink && (linkTarget === undefined || resolve(modules, readlinkSync(link)) !== linkTarget)) unlinkSync(link)
   if (linkTarget !== undefined && !lstatSync(link, { throwIfNoEntry: false })) symlinkSync(linkTarget, link, 'junction')
   const profile = loadProfileDirectory('dsh-desktop-next', projectDir, installAnchor)
+  filterRetiredProfileLayers(profile, projectDir, installAnchor)
   applyProfileLocalBundleOverrides(profile, projectDir, installAnchor, releaseChannel)
   appendNextBundleLayer(profile, target)
   syncAgentsAnywhereOverlay(profile, home, installAnchor)
   return profile
+}
+
+function filterRetiredProfileLayers(profile: Profile, projectDir: string, installAnchor: string): void {
+  const installationDeps = readInstallationDependencies(installAnchor)
+  let profileDeps: Record<string, unknown> = {}
+  try {
+    const raw = readPrivateFile(join(projectDir, 'package.json'))
+    if (raw) {
+      const parsed = JSON.parse(raw) as { dependencies?: unknown }
+      if (isRecord(parsed.dependencies)) profileDeps = parsed.dependencies
+    }
+  } catch {
+    profileDeps = {}
+  }
+  const retired = new Set(OMNIMUX_RETIRED_BUNDLES.filter(bundle => {
+    if (installationDeps?.has(bundle)) return false
+    const depSpec = profileDeps[bundle]
+    if (typeof depSpec === 'string') {
+      const managed = depSpec.startsWith('file:.materialize-snapshots/')
+        || depSpec === `file:./node_modules/${bundle}`
+        || (bundle === 'dsh-better-sidebar' && depSpec.startsWith('file:../vendor/better-sidebar/'))
+      return managed
+    }
+    return !Object.hasOwn(profileDeps, bundle)
+  }))
+  if (retired.size === 0) return
+  profile.layers = profile.layers.filter(layer => !retired.has(layer.packageName))
 }
 
 function appendNextBundleLayer(profile: Profile, packageDir: string): void {
@@ -788,6 +816,41 @@ function archivedAgentsAnywhereConfig(installAnchor: string): { connectorSourceD
   return config
 }
 
+const profilePatchesCache = new Map<string, { sig: string; patches: ReturnType<typeof readProfilePatches> }>()
+
+function fileStatKey(path: string): string {
+  try {
+    const st = statSync(path, { bigint: true })
+    return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'
+    return 'error'
+  }
+}
+
+function patchesCacheSignature(projectDir: string, home: string, overlays: readonly string[], releaseChannel?: string): string {
+  const parts = [
+    NEXT_PACKAGE,
+    releaseChannel ?? '',
+    process.env.DSH_TELEMETRY_DISABLED ?? '',
+    fileStatKey(join(dirname(NEXT_PACKAGE), 'cordis.patch.yml')),
+    fileStatKey(join(projectDir, 'package.json')),
+    fileStatKey(join(projectDir, 'cordis.patch.yml')),
+    fileStatKey(join(projectDir, 'desktop-next.cordis.patch.json')),
+    fileStatKey(join(home, 'cordis.patch.yml')),
+    ...overlays.map(file => `${file}=${fileStatKey(file)}`),
+  ]
+  return parts.join('\0')
+}
+
+function referencesCuaRuntime(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  if (Array.isArray(value)) return value.some(referencesCuaRuntime)
+  const record = value as Record<string, unknown>
+  if (record.id === 'cua-runtime' || record.name === '@deepseek-ai/dsh-cua/runtime-group') return true
+  return Object.values(record).some(referencesCuaRuntime)
+}
+
 /** Recompose Next's own layer before user/global patches on every manager or HMR read. */
 export function readNextProfilePatches(
   projectDir: string,
@@ -796,7 +859,14 @@ export function readNextProfilePatches(
   profilePatches?: readonly Profile['patches'][number][],
   releaseChannel?: string,
 ) {
+  const cacheKey = `${projectDir}\0${home}\0${releaseChannel ?? ''}\0${overlays.join('\0')}`
+  const sig = profilePatches === undefined ? patchesCacheSignature(projectDir, home, overlays, releaseChannel) : ''
+  if (profilePatches === undefined) {
+    const hit = profilePatchesCache.get(cacheKey)
+    if (hit && hit.sig === sig && !sig.includes('error')) return [...hit.patches]
+  }
   const profile = loadProfileDirectory('dsh-desktop-next', projectDir, NEXT_PACKAGE, { userLayer: false })
+  filterRetiredProfileLayers(profile, projectDir, NEXT_PACKAGE)
   applyProfileLocalBundleOverrides(profile, projectDir, NEXT_PACKAGE, releaseChannel)
   appendNextBundleLayer(profile, dirname(NEXT_PACKAGE))
   profile.patches = profilePatches === undefined
@@ -808,13 +878,21 @@ export function readNextProfilePatches(
     ...profileOverlays('dsh-desktop-next', overlays),
     telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED }
   const patches = readProfilePatches('dsh-desktop-next', context, profile)
-  const runtime = composeEntries([patches]).find(row => row.id === 'cua-runtime' && row.name === '@deepseek-ai/dsh-cua/runtime-group')
-  const appCast = { id: 'app-cast', name: '@deepseek-ai/dsh-app-cast', disabled: true }
-  // There is no GPU frame receiver in this desktop. Keep the App Cast
-  // restriction in effect after profile, home and launch overrides.
-  if (runtime?.group && Array.isArray(runtime.config)
-      && runtime.config.some(row => row?.id === appCast.id && row.name === appCast.name)) {
-    patches.push(appCast)
+  if (referencesCuaRuntime(patches)) {
+    const runtime = composeEntries([patches]).find(row => row.id === 'cua-runtime' && row.name === '@deepseek-ai/dsh-cua/runtime-group')
+    const appCast = { id: 'app-cast', name: '@deepseek-ai/dsh-app-cast', disabled: true }
+    // There is no GPU frame receiver in this desktop. Keep the App Cast
+    // restriction in effect after profile, home and launch overrides.
+    if (runtime?.group && Array.isArray(runtime.config)
+        && runtime.config.some(row => row?.id === appCast.id && row.name === appCast.name)) {
+      patches.push(appCast)
+    }
+  }
+  if (profilePatches === undefined && !sig.includes('error')) {
+    const nextSig = patchesCacheSignature(projectDir, home, overlays, releaseChannel)
+    if (!nextSig.includes('error')) {
+      profilePatchesCache.set(cacheKey, { sig: nextSig, patches: [...patches] })
+    }
   }
   return patches
 }

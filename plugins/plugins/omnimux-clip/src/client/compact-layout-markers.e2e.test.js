@@ -9,7 +9,7 @@ import { CLIP_CSS } from './styles.js'
 
 const clientDir = dirname(fileURLToPath(import.meta.url))
 const packageRoot = join(clientDir, '..', '..')
-const bundlePath = join(packageRoot, 'lib', 'client.js')
+const bundlePath = join(packageRoot, 'lib', 'client.studio.js')
 const markerLayoutPath = join(clientDir, 'openreel', 'web', 'components', 'editor', 'timeline', 'marker-layout.ts')
 
 function extractInjectedCss(bundleText, stylesheetRelPath) {
@@ -17,7 +17,7 @@ function extractInjectedCss(bundleText, stylesheetRelPath) {
   const idx = bundleText.indexOf(marker)
   assert.notEqual(idx, -1, `Expected stylesheet marker ${marker} in lib/client.js`)
   const tail = bundleText.slice(idx, idx + 360)
-  const match = /\.textContent\s*=\s*(["`])/.exec(tail)
+  const match = /\.textContent\s*=\s*(["'`])/.exec(tail)
   assert.notEqual(match, null, `Expected textContent assignment after ${marker}`)
   const quote = match[1]
   const literalStart = idx + match.index + match[0].length - 1
@@ -36,6 +36,9 @@ function extractInjectedCss(bundleText, stylesheetRelPath) {
   }
   const literal = bundleText.slice(literalStart, end)
   if (quote === '"') return JSON.parse(literal)
+  if (quote === "'") {
+    return JSON.parse(`"${literal.slice(1, -1).replace(/\\x([0-9a-fA-F]{2})|\\.|"/g, (m, hex) => (hex ? `\\u00${hex}` : m === '"' ? '\\"' : m === "\\'" ? "'" : m))}"`)
+  }
   return literal.slice(1, -1).replace(/\\([\\`$])/g, '$1')
 }
 
