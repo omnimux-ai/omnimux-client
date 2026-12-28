@@ -35,6 +35,7 @@ export const DERIVED_TASK_ORIGINS = [
   'video_frame_breakdown',
   'video_matting',
   'video_dubbing',
+  'video_retime',
 ] as const;
 
 export type DerivedTaskOrigin = (typeof DERIVED_TASK_ORIGINS)[number];

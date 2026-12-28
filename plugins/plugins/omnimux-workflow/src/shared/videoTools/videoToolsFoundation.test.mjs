@@ -112,6 +112,8 @@ test('lineageOrigins covers all local video-derived node origins', () => {
   assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_reverse_prompt', materialType: 'text' }, 'video'), false);
   assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_creative_intro_frame', materialType: 'image' }, 'image'), true);
   assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_creative_intro_frame', materialType: 'image' }, 'video'), false);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_retime', materialType: 'video' }, 'video'), true);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_retime', materialType: 'image' }, 'image'), false);
 });
 
 test('resolveSafeVideoSource checks http(s) before ?path= and validates workspaceId', async () => {

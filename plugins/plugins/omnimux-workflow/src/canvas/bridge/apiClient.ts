@@ -447,6 +447,18 @@ export function separateVideoAv(
   );
 }
 
+/** 视频节点：本地变速慢放（0.25x 至 4x） */
+export function runVideoRetime(
+  workspaceId: string,
+  payload: import('../../workflow/videoRetime/schema.ts').VideoRetimeRequest,
+  signal?: AbortSignal,
+): Promise<ApiResult<import('../../workflow/videoRetime/schema.ts').VideoRetimeResponse>> {
+  return request<import('../../workflow/videoRetime/schema.ts').VideoRetimeResponse>(
+    WORKFLOW_API_ROUTES.retimeVideo(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload, ...(signal ? { signal } : {}) },
+  );
+}
+
 export interface ProjectPageDto {
   id: string;
   title: string;

@@ -20,6 +20,7 @@ export const VIDEO_LINEAGE_ORIGINS = [
   'video_creative_intro_frame',
   'video_matting',
   'video_dubbing',
+  'video_retime',
 ] as const;
 
 export type VideoLineageOrigin = (typeof VIDEO_LINEAGE_ORIGINS)[number];
@@ -42,6 +43,7 @@ export const ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES: Readonly<Partial<Record<VideoL
   video_creative_intro_frame: 'image',
   video_matting: 'video',
   video_dubbing: 'video',
+  video_retime: 'video',
 };
 
 /** Returns true when `origin` identifies a local video-derived import node. */
