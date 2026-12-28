@@ -12,6 +12,8 @@ import { injectInspirationStyles } from './styles.js'
  */
 export function InspirationStage({ t, visible = true }) {
   useEffect(() => { injectInspirationStyles() }, [])
+  // Mounted on first open by the native workbench host and kept alive via display:none (see docs/contracts/stage-guards.md).
+  const everOpened = true
 
   return (
     <div
