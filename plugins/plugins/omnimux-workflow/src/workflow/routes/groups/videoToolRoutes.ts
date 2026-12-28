@@ -30,7 +30,7 @@ export interface VideoToolRouteGroupDeps {
 }
 
 /**
- * Assemble the 15 pre-assertLocalWrite media, video, and image-reverse-prompt
+ * Assemble the 16 pre-assertLocalWrite media, video, and image-reverse-prompt
  * route handlers in their original dispatch order.
  */
 export function createVideoToolRouteGroup(deps: VideoToolRouteGroupDeps) {

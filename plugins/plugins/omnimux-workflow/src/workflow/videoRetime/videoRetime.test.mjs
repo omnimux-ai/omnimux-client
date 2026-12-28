@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, access, mkdir } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseVideoRetimeRequest } from './schema.ts';
-import { createVideoRetimeService } from './service.ts';
+import { createVideoRetimeService, resolveStrictLocalVideoPath } from './service.ts';
 import { createVideoRetimeRoutes } from '../routes/videoRetimeRoutes.ts';
 
 function makeFakeStore(rootDir, workspaceId = 'ws_retime') {
@@ -183,6 +183,68 @@ test('service rejects remote URLs, >600s outputs, and cleans temp dir on engine 
     );
     assert.ok(capturedDest);
     await assert.rejects(() => access(capturedDest));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('resolveStrictLocalVideoPath enforces containment, rejectSymlinks, schemes, and ?path= smuggling', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wf-retime-sec-'));
+  const wsDir = join(dir, 'ws_retime');
+  const mediaDir = join(dir, 'media');
+  const outsideFile = join(dir, 'outside.mp4');
+  const escapeLink = join(wsDir, 'escape.mp4');
+  const validFile = join(mediaDir, 'ok.mp4');
+  try {
+    await mkdir(wsDir, { recursive: true });
+    await mkdir(mediaDir, { recursive: true });
+    await writeFile(outsideFile, Buffer.from('outside'));
+    await writeFile(validFile, Buffer.from('ok'));
+    await symlink(outsideFile, escapeLink);
+
+    const deps = { store: makeFakeStore(dir), mediaDir };
+    await assert.rejects(() => resolveStrictLocalVideoPath(deps, 'ws_retime', ' https://example.com/v.mp4'), (e) => e.code === 'path-denied');
+    await assert.rejects(() => resolveStrictLocalVideoPath(deps, 'ws_retime', 'file:///etc/passwd'), (e) => e.code === 'path-denied');
+    await assert.rejects(() => resolveStrictLocalVideoPath(deps, 'ws_retime', 'concat:/etc/passwd'), (e) => e.code === 'path-denied');
+    await assert.rejects(() => resolveStrictLocalVideoPath(deps, 'ws_retime', '/omnimux-workflow/media/../../outside.mp4'), (e) => e.code === 'path-denied');
+    await assert.rejects(() => resolveStrictLocalVideoPath(deps, 'ws_retime', `/omnimux-workflow/media/ok.mp4?path=${encodeURIComponent(outsideFile)}`), (e) => e.code === 'path-denied');
+    await assert.rejects(() => resolveStrictLocalVideoPath(deps, 'ws_retime', escapeLink), (e) => e.code === 'path-denied');
+
+    const ok = await resolveStrictLocalVideoPath(deps, 'ws_retime', '/omnimux-workflow/media/ok.mp4');
+    assert.ok(ok.endsWith('ok.mp4'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('service returns 503 when videoProcess seam missing and 502 on empty output', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wf-retime-seam-'));
+  const wsDir = join(dir, 'ws_retime');
+  const videoPath = join(wsDir, 'sample.mp4');
+  try {
+    await mkdir(wsDir, { recursive: true });
+    await writeFile(videoPath, Buffer.from('fake'));
+
+    const noSeam = createVideoRetimeService({ store: makeFakeStore(dir) });
+    await assert.rejects(
+      () => noSeam('ws_retime', { nodeId: 'n1', videoPath, speed: 0.5, mode: 'smooth', keepAudio: true, title: 'x' }),
+      (e) => e.status === 503 && e.code === 'service-unavailable',
+    );
+
+    const emptyOut = createVideoRetimeService({
+      store: makeFakeStore(dir),
+      getSeam: () => ({
+        async execute(args) {
+          if (args.capability === 'media_metadata') return { files: [], result: { duration: 2, fps: 24 } };
+          await writeFile(args.dest, Buffer.alloc(0));
+          return { files: [], result: {} };
+        },
+      }),
+    });
+    await assert.rejects(
+      () => emptyOut('ws_retime', { nodeId: 'n1', videoPath, speed: 0.5, mode: 'smooth', keepAudio: true, title: 'x' }),
+      (e) => e.status === 502 && e.code === 'retime-failed',
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

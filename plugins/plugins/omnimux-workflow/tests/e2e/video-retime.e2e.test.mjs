@@ -101,6 +101,11 @@ test(
       slowRes.body.data.videoPath,
     ], { encoding: 'utf8' }).trim());
     assert.ok(slowProbe >= 3.6 && slowProbe <= 4.4, `expected ~4s, got ${slowProbe}`);
+    const slowAudio = execFileSync(ffprobeBin, [
+      '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_type', '-of', 'default=noprint_wrappers=1:nokey=1',
+      slowRes.body.data.videoPath,
+    ], { encoding: 'utf8' }).trim();
+    assert.equal(slowAudio, 'audio');
 
     const fastRes = await routes.tryHandle(
       'POST',
@@ -115,5 +120,35 @@ test(
       fastRes.body.data.videoPath,
     ], { encoding: 'utf8' }).trim());
     assert.ok(fastProbe >= 0.7 && fastProbe <= 1.3, `expected ~1s, got ${fastProbe}`);
+    const fastAudio = execFileSync(ffprobeBin, [
+      '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_type', '-of', 'default=noprint_wrappers=1:nokey=1',
+      fastRes.body.data.videoPath,
+    ], { encoding: 'utf8' }).trim();
+    assert.equal(fastAudio, 'audio');
+
+    // Verify anti-clamp limits work at the 0.25x and 4x boundaries
+    const ultraSlow = await routes.tryHandle(
+      'POST',
+      '/omnimux-workflow/api/workspaces/ws_retime_e2e/retime-video',
+      makeLocalReq({ nodeId: 'v1', videoPath: src, speed: 0.25, mode: 'even', keepAudio: false, title: '慢放 0.25x' }),
+    );
+    assert.equal(ultraSlow?.status, 200);
+    const ultraSlowDur = Number(execFileSync(ffprobeBin, [
+      '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1',
+      ultraSlow.body.data.videoPath,
+    ], { encoding: 'utf8' }).trim());
+    assert.ok(ultraSlowDur >= 7.2 && ultraSlowDur <= 8.8, `expected ~8s for 0.25x, got ${ultraSlowDur}`);
+
+    const ultraFast = await routes.tryHandle(
+      'POST',
+      '/omnimux-workflow/api/workspaces/ws_retime_e2e/retime-video',
+      makeLocalReq({ nodeId: 'v1', videoPath: src, speed: 4, mode: 'even', keepAudio: false, title: '加速 4x' }),
+    );
+    assert.equal(ultraFast?.status, 200);
+    const ultraFastDur = Number(execFileSync(ffprobeBin, [
+      '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1',
+      ultraFast.body.data.videoPath,
+    ], { encoding: 'utf8' }).trim());
+    assert.ok(ultraFastDur >= 0.35 && ultraFastDur <= 0.75, `expected ~0.5s for 4x, got ${ultraFastDur}`);
   },
 );

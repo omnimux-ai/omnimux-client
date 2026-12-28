@@ -1830,11 +1830,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     realPath: nodeData.realPath,
     relativePath: nodeData.relativePath,
     sourceDurationSeconds:
+      typeof (nodeData as Record<string, unknown>).duration === 'number'
+        ? ((nodeData as Record<string, unknown>).duration as number)
+        : undefined,
+    retrySourceDurationSeconds:
       typeof (nodeData as Record<string, unknown>).sourceVideoDuration === 'number'
         ? ((nodeData as Record<string, unknown>).sourceVideoDuration as number)
-        : typeof (nodeData as Record<string, unknown>).duration === 'number'
-          ? ((nodeData as Record<string, unknown>).duration as number)
-          : undefined,
+        : undefined,
     savedDraft: (nodeData as Record<string, unknown>).retimeDraft as Partial<VideoRetimeDraft> | undefined,
     sourceVideoNodeId:
       typeof nodeData.sourceVideoNodeId === 'string' ? nodeData.sourceVideoNodeId : undefined,
@@ -2501,6 +2503,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                 }
               : staleOrigin === VIDEO_RETIME_ORIGIN
                 ? {
+                    duration: undefined,
+                    dimensions: undefined,
                     retimeAppliedSpeed: undefined,
                     retimeAppliedMode: undefined,
                     retimeKeepAudio: undefined,

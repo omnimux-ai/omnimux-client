@@ -180,12 +180,15 @@ describe('VideoRetimeModal', () => {
     assert.equal(closed, 1);
   });
 
-  it('videoTools.css retime section uses opaque border-box styling without bare colors', () => {
+  it('videoTools.css retime section uses opaque border-box styling and real accent tokens', () => {
     const start = cssSrc.indexOf('/* ==================== 视频变速慢放弹窗 (VideoRetimeModal) ==================== */');
     assert.ok(start >= 0, 'missing VideoRetimeModal CSS section');
     const slice = cssSrc.slice(start);
     assert.match(slice, /\.wf-video-retime-num-input[\s\S]*?box-sizing:\s*border-box/);
-    assert.match(slice, /\.wf-video-retime-dialog[\s\S]*?background:\s*var\(--dsw-alias-bg-layer-2\)/);
+    assert.match(slice, /\.wf-video-retime-dialog[\s\S]*?background:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base,\s*Canvas\)\)/);
+    assert.match(slice, /--omnimux-accent-container/);
+    assert.match(slice, /--omnimux-accent-on-container/);
+    assert.doesNotMatch(slice, /--omnimux-accent-soft|--omnimux-accent-text/);
     assert.doesNotMatch(slice, /#[0-9a-fA-F]{3,8}\b/);
     assert.doesNotMatch(slice, /rgba?\(/i);
     assert.doesNotMatch(slice, /backdrop-filter/i);

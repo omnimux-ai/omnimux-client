@@ -33,6 +33,7 @@ export interface UseVideoRetimeActionInput {
   realPath?: string;
   relativePath?: string;
   sourceDurationSeconds?: number;
+  retrySourceDurationSeconds?: number;
   savedDraft?: Partial<VideoRetimeDraft>;
   sourceVideoNodeId?: string;
   sourceVideoPath?: string;
@@ -55,6 +56,7 @@ export function useVideoRetimeAction(input: UseVideoRetimeActionInput) {
     realPath,
     relativePath,
     sourceDurationSeconds,
+    retrySourceDurationSeconds,
     savedDraft,
     sourceVideoNodeId,
     sourceVideoPath,
@@ -193,6 +195,10 @@ export function useVideoRetimeAction(input: UseVideoRetimeActionInput) {
     }
     const draft = normalizeVideoRetimeDraft(savedDraft);
     const nodeLabel = label || t('videoRetime.title');
+    const retryDuration =
+      retrySourceDurationSeconds
+      ?? (typeof sourceData?.duration === 'number' ? sourceData.duration : undefined)
+      ?? sourceDurationSeconds;
     const provision = planVideoRetimeProvisioning({
       videoNodeId: resolvedSourceId,
       videoPosition: sourceNode?.position ?? { x: 0, y: 0 },
@@ -201,7 +207,7 @@ export function useVideoRetimeAction(input: UseVideoRetimeActionInput) {
       label: nodeLabel,
       runningMessage: t('videoRetime.running'),
       sourceVideoPath: resolvedVideoPath,
-      sourceDurationSeconds,
+      sourceDurationSeconds: retryDuration,
       existingNodeId: nodeId,
       currentNodes: store.nodes as any,
       currentEdges: store.edges as any,
@@ -255,6 +261,7 @@ export function useVideoRetimeAction(input: UseVideoRetimeActionInput) {
     label,
     nodeId,
     nodeWidth,
+    retrySourceDurationSeconds,
     savedDraft,
     sourceDurationSeconds,
     sourceVideoNodeId,

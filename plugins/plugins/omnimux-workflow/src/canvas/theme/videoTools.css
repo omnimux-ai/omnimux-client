@@ -2032,7 +2032,7 @@
 .wf-video-retime-dialog {
   width: min(460px, 100%);
   box-sizing: border-box;
-  background: var(--dsw-alias-bg-layer-2);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, Canvas));
 }
 
 .wf-video-retime-body {
@@ -2096,8 +2096,8 @@
 
 .wf-video-retime-preset--active {
   border-color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
-  background: var(--omnimux-accent-soft, var(--dsw-alias-interactive-bg-hover));
-  color: var(--omnimux-accent-text, var(--dsw-alias-brand-primary));
+  background: var(--omnimux-accent-container, var(--dsw-alias-interactive-bg-hover));
+  color: var(--omnimux-accent-on-container, var(--dsw-alias-brand-primary));
   font-weight: 600;
 }
 
@@ -2147,6 +2147,7 @@
 
 .wf-video-retime-seg-btn {
   height: 34px;
+  box-sizing: border-box;
   border: none;
   border-radius: 8px;
   background: transparent;

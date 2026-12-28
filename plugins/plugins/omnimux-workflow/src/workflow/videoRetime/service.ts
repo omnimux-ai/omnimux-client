@@ -1,12 +1,11 @@
-import { lstat, mkdtemp, rm, mkdir, copyFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
 import type { PersistProjectMediaFn } from '../ingest/persistProjectMedia.ts';
 import { localFileMediaUrl } from '../../shared/localMedia.ts';
-import { resolveSafeProjectPath } from '../../projects/paths.ts';
-import { resolveSafeVideoSource } from '../media/resolveSafeVideoSource.ts';
+import { ProjectPathError, resolveProjectRelPath, resolveSafeProjectPath } from '../../projects/paths.ts';
 import { formatFfmpegInstallHint } from '../ffmpegHint.ts';
 import { createWorkflowLogger } from '../execution/logger.ts';
 import {
@@ -27,8 +26,184 @@ export interface VideoRetimeServiceDeps {
 }
 
 const WORKSPACE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
-const REMOTE_OR_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]+:/;
+const ANY_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]+:/;
 const logger = createWorkflowLogger('video-retime');
+
+async function checkContainedRegularFile(
+  candidate: string,
+  root: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const safePath = await resolveSafeProjectPath(candidate, root, signal, { rejectSymlinks: true });
+  try {
+    const info = await stat(safePath);
+    return info.isFile() ? safePath : null;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    throw error;
+  }
+}
+
+export async function resolveStrictLocalVideoPath(
+  deps: VideoRetimeServiceDeps,
+  workspaceId: string,
+  videoPath: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  signal?.throwIfAborted();
+  const trimmed = videoPath.trim();
+  if (!trimmed || trimmed.includes('\0') || ANY_SCHEME_RE.test(trimmed)) {
+    throw new VideoRetimeError('path-denied', '视频变速仅支持当前工作区内的本地视频文件', 400);
+  }
+
+  const boundRoot = deps.store.resolveProjectRoot(workspaceId)?.path;
+  const workspaceDir = resolve(deps.store.workspacesDir, workspaceId);
+  const mediaRoot = deps.mediaDir ? resolve(deps.mediaDir) : undefined;
+
+  let parsedUrl: URL | null = null;
+  if (trimmed.startsWith('/')) {
+    try {
+      parsedUrl = new URL(trimmed, 'http://localhost');
+    } catch {
+      throw new VideoRetimeError('invalid-request', '视频路径格式无效', 400);
+    }
+  }
+
+  if (parsedUrl?.pathname && /^\/(?:omnimux-workflow|dsh-workflow)\/media\//.test(parsedUrl.pathname)) {
+    if (parsedUrl.searchParams.has('path')) {
+      throw new VideoRetimeError('path-denied', '虚拟媒体路径不允许携带 path 参数', 400);
+    }
+  }
+
+  if (parsedUrl?.searchParams.has('rel')) {
+    const rel = parsedUrl.searchParams.get('rel') ?? '';
+    if (!rel || rel.includes('\0') || isAbsolute(rel)) {
+      throw new VideoRetimeError('path-denied', '视频路径必须为项目内相对路径', 400);
+    }
+    if (boundRoot) {
+      try {
+        const candidate = resolveProjectRelPath(boundRoot, rel);
+        const found = await checkContainedRegularFile(candidate, boundRoot, signal);
+        if (found) return found;
+      } catch (error) {
+        if (error instanceof ProjectPathError) {
+          throw new VideoRetimeError('path-denied', '视频路径超出当前项目安全范围', 400);
+        }
+        throw error;
+      }
+      throw new VideoRetimeError('video-not-found', '未找到指定视频文件', 404);
+    }
+    if (deps.resolveProjectFile) {
+      try {
+        const resolved = deps.resolveProjectFile(workspaceId, rel);
+        const found = await checkContainedRegularFile(resolved, workspaceDir, signal);
+        if (found) return found;
+      } catch (error) {
+        if (error instanceof ProjectPathError) {
+          throw new VideoRetimeError('path-denied', '视频路径超出当前项目安全范围', 400);
+        }
+        const errCode = error && typeof error === 'object' && 'code' in error
+          ? String((error as { code?: unknown }).code ?? '')
+          : '';
+        if (errCode === 'not-found' || errCode === 'project-not-found') {
+          throw new VideoRetimeError('video-not-found', '未找到指定视频文件', 404);
+        }
+        throw error;
+      }
+    }
+    throw new VideoRetimeError('video-not-found', '未找到指定视频文件', 404);
+  }
+
+  if (parsedUrl?.searchParams.has('path')) {
+    const decoded = parsedUrl.searchParams.get('path') ?? '';
+    if (!decoded || decoded.includes('\0') || !isAbsolute(decoded)) {
+      throw new VideoRetimeError('path-denied', '本地视频路径非法', 400);
+    }
+    const allowedRoots = [boundRoot, workspaceDir, mediaRoot].filter((v): v is string => Boolean(v));
+    for (const root of allowedRoots) {
+      try {
+        const found = await checkContainedRegularFile(decoded, root, signal);
+        if (found) return found;
+      } catch (error) {
+        if (!(error instanceof ProjectPathError)) throw error;
+      }
+    }
+    throw new VideoRetimeError('path-denied', '视频路径超出当前工作区或媒体目录安全范围', 400);
+  }
+
+  const cleanPath = parsedUrl ? parsedUrl.pathname : (trimmed.split(/[?#]/)[0] ?? trimmed);
+  const mediaPrefixMatch = /^\/(?:omnimux-workflow|dsh-workflow)\/media\/(.+)$/.exec(cleanPath);
+  if (mediaPrefixMatch?.[1] && mediaRoot) {
+    let stripped: string;
+    try {
+      stripped = decodeURIComponent(mediaPrefixMatch[1]);
+    } catch {
+      throw new VideoRetimeError('invalid-request', '媒体路径编码无效', 400);
+    }
+    if (
+      !stripped
+      || stripped.includes('\0')
+      || stripped.includes('\\')
+      || isAbsolute(stripped)
+      || stripped.split('/').includes('..')
+    ) {
+      throw new VideoRetimeError('path-denied', '视频路径超出媒体目录安全范围', 400);
+    }
+    const candidates = [
+      join(mediaRoot, stripped),
+      join(mediaRoot, 'videos', basename(stripped)),
+      join(mediaRoot, basename(stripped)),
+    ];
+    let sawEscape = false;
+    for (const candidate of candidates) {
+      try {
+        const found = await checkContainedRegularFile(candidate, mediaRoot, signal);
+        if (found) return found;
+      } catch (error) {
+        if (error instanceof ProjectPathError) sawEscape = true;
+        else throw error;
+      }
+    }
+    if (sawEscape) {
+      throw new VideoRetimeError('path-denied', '视频路径超出媒体目录安全范围', 400);
+    }
+    throw new VideoRetimeError('video-not-found', '未找到指定视频文件', 404);
+  }
+
+  const rootsAndCandidates: Array<{ root: string; candidate: string }> = [];
+  if (boundRoot) {
+    rootsAndCandidates.push({
+      root: boundRoot,
+      candidate: isAbsolute(cleanPath) ? cleanPath : resolve(boundRoot, cleanPath),
+    });
+  }
+  rootsAndCandidates.push({
+    root: workspaceDir,
+    candidate: isAbsolute(cleanPath) ? cleanPath : resolve(workspaceDir, cleanPath),
+  });
+  if (mediaRoot) {
+    rootsAndCandidates.push({
+      root: mediaRoot,
+      candidate: isAbsolute(cleanPath) ? cleanPath : resolve(mediaRoot, cleanPath),
+    });
+  }
+
+  let sawContainmentError = false;
+  for (const { root, candidate } of rootsAndCandidates) {
+    try {
+      const found = await checkContainedRegularFile(candidate, root, signal);
+      if (found) return found;
+    } catch (error) {
+      if (error instanceof ProjectPathError) sawContainmentError = true;
+      else throw error;
+    }
+  }
+  if (sawContainmentError) {
+    throw new VideoRetimeError('path-denied', '视频路径超出当前工作区或媒体目录安全范围', 400);
+  }
+  throw new VideoRetimeError('video-not-found', '未找到指定视频文件', 404);
+}
 
 const UPSTREAM_CODE_MAP: Record<string, [string, number]> = {
   'ffmpeg-missing': ['ffmpeg-missing', 503],
@@ -81,13 +256,14 @@ export function createVideoRetimeService(deps: VideoRetimeServiceDeps) {
     }
     deps.store.get(workspaceId);
 
-    if (REMOTE_OR_SCHEME_RE.test(input.videoPath)) {
+    const trimmedPath = input.videoPath.trim();
+    if (!trimmedPath || trimmedPath.includes('\0') || ANY_SCHEME_RE.test(trimmedPath)) {
       throw new VideoRetimeError('path-denied', '视频变速仅支持本地工作区视频文件', 400);
     }
 
     const absVideoPath = deps.resolveVideoPath
-      ? await deps.resolveVideoPath(workspaceId, input.videoPath)
-      : await resolveSafeVideoSource(deps, workspaceId, input.videoPath, signal);
+      ? await deps.resolveVideoPath(workspaceId, trimmedPath)
+      : await resolveStrictLocalVideoPath(deps, workspaceId, trimmedPath, signal);
 
     if (!absVideoPath) {
       throw new VideoRetimeError('video-not-found', '未找到指定视频文件', 404);
@@ -113,7 +289,8 @@ export function createVideoRetimeService(deps: VideoRetimeServiceDeps) {
       }
       const probedFps = Number(probeResult.fps);
       if (Number.isFinite(probedFps) && probedFps > 0) {
-        sourceFps = probedFps;
+        // Match omnimux-video retime.js effective fps cap (60fps)
+        sourceFps = Math.min(probedFps, 60);
       }
     } catch (error) {
       if (error instanceof VideoRetimeError) throw error;
@@ -262,7 +439,7 @@ export function createVideoRetimeService(deps: VideoRetimeServiceDeps) {
       if (error instanceof VideoRetimeError) throw error;
       throw mapVideoRetimeExecutionError(error);
     } finally {
-      await rm(tempDir, { recursive: true, force: true }).catch((cleanupErr) => {
+      await rm(tempDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch((cleanupErr) => {
         logger.debug('failed to clean retime temp dir', {
           code: cleanupErr instanceof Error ? cleanupErr.name : 'unknown',
         });
