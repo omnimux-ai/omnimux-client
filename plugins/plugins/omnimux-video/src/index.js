@@ -21,11 +21,8 @@ const PROCESS_DESCRIPTION =
 const MATTING_DESCRIPTION = 'Portrait (MODNet) or chroma-key (FFmpeg) matting; extra opts via video_process.'
 
 const DEPTH_DESCRIPTION =
-  'Generate a grayscale monocular depth-map video (Depth Anything V2 Small ONNX). ' +
-  'mode defaults to fast (int8 quantized model + long-edge 384, ~5x faster); mode=quality uses float32 + 518. ' +
-  'Default convention: near=white, far=black. Optional invert / side-by-side preview. Keeps original audio by default. ' +
-  'Uses local onnxruntime (CoreML/CUDA/CPU); picks an explicit python config, then any local python3.x that can import numpy/cv2/onnxruntime, then a uv-managed python (the desktop app ships uv, so no user-installed Python is required). Explicit config never falls back. Fails fast with `video-depth-deps-missing` plus an install/uv hint when none works. ' +
-  'Not a style-transfer / anime stylize tool.'
+  'Grayscale monocular depth video (Depth Anything V2 Small ONNX). mode=fast (int8, long-edge 384) or quality (fp32, 518); near=white, far=black. ' +
+  'Optional invert/side-by-side; keeps audio. Uses local onnxruntime (explicit python, system python3, or uv-managed python; fails fast with video-depth-deps-missing). Not style-transfer.'
 
 const ANALYZE_DESCRIPTION =
   'Understand a local short video into a structured five-dimension breakdown (goal/hook/impact/narrative/visual/replication plus a shot array). ' +
