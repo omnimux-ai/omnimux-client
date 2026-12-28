@@ -160,7 +160,10 @@ export async function readSystemProxySnapshot(
   if (platform !== 'darwin') return { configuration: 'unknown' }
   const hasCliProxyOverride = argv.some(arg =>
     arg === '--proxy-server' || arg.startsWith('--proxy-server=')
-    || arg === '--proxy-pac-url' || arg.startsWith('--proxy-pac-url='),
+    || arg === '--proxy-pac-url' || arg.startsWith('--proxy-pac-url=')
+    || arg === '--no-proxy-server'
+    || arg === '--proxy-auto-detect'
+    || arg === '--proxy-bypass-list' || arg.startsWith('--proxy-bypass-list='),
   )
   try {
     const snapshot = parseScutilProxySnapshot(await run('/usr/sbin/scutil', ['--proxy']))

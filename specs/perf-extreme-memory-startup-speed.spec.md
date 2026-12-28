@@ -68,7 +68,7 @@
   - 新期望证据：直接挂载 `h.ui.BotInspector` 并保留全部 `hooks` 剥离与交互断言。
 - `plugins/plugins/omnimux-clip/src/client/separate-audio.e2e.test.js` :: `E2E: built lib/client.js ships mediabunny stream-copy audio separation, download timeout guard, reactive lock state, and zh-CN copy`
   - 原断言：在 `lib/client.js` 中匹配 `editingDisabled||isSeparatingAudio`
-  - 原因：剪辑器主界面迁入懒加载分片 `lib/client.studio.js`（该分片启用空白压缩并保留 `minifySyntax: false, minifyIdentifiers: false`，但打包作用域下布尔状态表达式仍随 bundler 输出形态调整）。
+  - 原因：剪辑器主界面迁入懒加载分片 `lib/client.studio.js`（该分片启用空白压缩并保留 `minifySyntax: false, minifyIdentifiers: false`，实际输出仍保留 `disabled:editingDisabled||isSeparatingAudio`）。
   - 新期望证据：在 `lib/client.studio.js` 中验证 `EncodedAudioPacketSource` 与 `"data-testid":"clip-separate-audio",disabled:[^,}]+\|\|[^,}]+`，同时保留源码级锁状态与任务注册断言。
 - `plugins/plugins/omnimux-market/src/tests/client-bundle.test.ts` :: `client bundle inlines dsh-ui-kit and externalizes host modules`
   - 原断言：在 `lib/client.js` 中匹配 `@deepseek-ai/dsh-client-ui-primitives`、`SearchField`、`dshUk-Button`

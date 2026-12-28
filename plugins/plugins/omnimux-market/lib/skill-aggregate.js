@@ -341,7 +341,7 @@ function getCachedCatalogCard(catalog, item, channel, cfg, installed) {
     const cacheKey = `${channel}\0${cfg.webBase}`;
     let cards = byKey.get(cacheKey);
     if (!cards) {
-        cards = new Map();
+        cards = new WeakMap();
         byKey.set(cacheKey, cards);
     }
     let cached = cards.get(item);

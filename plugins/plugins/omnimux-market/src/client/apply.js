@@ -85,10 +85,11 @@
       }, [pendingOpen, mod]);
       if (mod?.SkillPickerButton) return h(mod.SkillPickerButton, pendingOpen ? { ...props, defaultOpen: true } : props);
       const label = lookup("picker.title") || "Skill";
+      const loadFailLabel = lookup("picker.loadFail");
       return h("button", {
         type: "button",
         "aria-label": label,
-        title: loadError ? (lookup("picker.loadFail") || label) : label,
+        title: loadError ? (loadFailLabel && loadFailLabel !== "picker.loadFail" ? loadFailLabel : label) : label,
         "data-omnimux-market-skill-picker": loadError ? "error" : "lazy",
         onPointerEnter: () => { void loadStageChunk().then((loaded) => { setLoadError(false); setMod(loaded); }).catch(() => {}); },
         onClick: () => { setLoadError(false); setPendingOpen(true); },

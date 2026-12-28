@@ -369,7 +369,7 @@ export function catalogItemToCard(
 }
 
 const channelPartitionCache = new WeakMap<CatalogDoc, { custom: CatalogSkillItem[]; workbuddy: CatalogSkillItem[] }>()
-const baseCardCache = new WeakMap<CatalogDoc, Map<string, Map<CatalogSkillItem, { card: SkillCard; pluginPreinstalled: boolean }>>>()
+const baseCardCache = new WeakMap<CatalogDoc, Map<string, WeakMap<CatalogSkillItem, { card: SkillCard; pluginPreinstalled: boolean }>>>()
 
 function getCachedCatalogCard(
   catalog: CatalogDoc,
@@ -386,7 +386,7 @@ function getCachedCatalogCard(
   const cacheKey = `${channel}\0${cfg.webBase}`
   let cards = byKey.get(cacheKey)
   if (!cards) {
-    cards = new Map()
+    cards = new WeakMap()
     byKey.set(cacheKey, cards)
   }
   let cached = cards.get(item)
