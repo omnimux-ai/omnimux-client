@@ -635,5 +635,5 @@ test('quality-gate.yml 真实执行 fix 回归测试门禁与其单测（元门�
   assert.ok(executed.includes('if [ "$GITHUB_EVENT_NAME" = merge_group ]; then'))
   assert.ok(executed.includes('regression_base="${QA_HEAD}^1"'))
   assert.ok(executed.includes('node scripts/verify-fix-regression-test.mjs . "$regression_base" --head "$QA_HEAD"'))
-  assert.match(workflow, /types: \[opened, synchronize, reopened, edited, labeled, unlabeled\]/)
+  assert.match(workflow, /types: \[opened, synchronize, reopened\]/)
 })

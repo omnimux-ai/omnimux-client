@@ -104,6 +104,8 @@
     "public-plugin-apply.test.mjs",
     "qa-label.mjs",
     "qa-label.test.mjs",
+    "quality-gate-plan.mjs",
+    "quality-gate-plan.test.mjs",
     "release-check.mjs",
     "release-check.test.mjs",
     "release-smoke.mjs",

@@ -27,16 +27,19 @@ jobs:
         working-directory: plugins
     steps:
       - name: Checkout
+        timeout-minutes: 5
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ github.sha }}
 
       - name: Set up pnpm
+        timeout-minutes: 3
         uses: pnpm/action-setup@v4
         with:
           version: 11.7.0
 
       - name: Set up Node
+        timeout-minutes: 3
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24.22.3
@@ -44,6 +47,7 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Install
+        timeout-minutes: 8
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck
@@ -55,31 +59,33 @@ jobs:
   workspace:
     name: Workspace metadata and local plugins
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - name: Checkout
+        timeout-minutes: 5
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ github.sha }}
 
       - name: Set up pnpm
+        timeout-minutes: 3
         uses: pnpm/action-setup@v4
         with:
           version: 11.7.0
           run_install: false
 
       - name: Set up Node
+        timeout-minutes: 3
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24.22.3
           cache: 'pnpm'
           cache-dependency-path: pnpm-lock.yaml
 
+      # Plugin builds and desktop Yarn link verification already run in `plugins` and `app`.
       - name: Install plugin workspace
-        run: pnpm install --frozen-lockfile
-
-      - name: Build local plugin bundles
-        run: pnpm --dir plugins run build:all
+        timeout-minutes: 8
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Verify workspace metadata
         run: node scripts/workspace-check.mjs --check
@@ -90,25 +96,6 @@ jobs:
       - name: Test lockfile-registry checks
         run: node --test scripts/verify-lockfile-registry.test.mjs
 
-      - name: Cache Yarn 4 archives
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.yarn/berry/cache
-            app/.yarn/cache
-          key: ${{ runner.os }}-yarn4-${{ hashFiles('app/yarn.lock', 'app/.yarnrc.yml') }}
-          restore-keys: |
-            ${{ runner.os }}-yarn4-
-
-      - name: Install desktop app
-        working-directory: app
-        run: |
-          corepack enable
-          yarn install --immutable
-
-      - name: Verify local plugin resolution
-        run: node scripts/verify-app-local-plugins.mjs
-
   app:
     name: Desktop app check
     runs-on: ubuntu-latest
@@ -118,18 +105,21 @@ jobs:
         working-directory: app
     steps:
       - name: Checkout
+        timeout-minutes: 8
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ github.sha }}
           submodules: recursive
 
       - name: Set up pnpm
+        timeout-minutes: 3
         uses: pnpm/action-setup@v4
         with:
           version: 11.7.0
           run_install: false
 
       - name: Set up Node
+        timeout-minutes: 3
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24.22.3
@@ -143,14 +133,17 @@ jobs:
       # workspace first so later runtime checks can boot them from plugins/plugins/*
       # and packaging never consumes a missing/stale lib/.
       - name: Install plugin workspace
+        timeout-minutes: 8
         working-directory: .
         run: pnpm install --frozen-lockfile
 
       - name: Build local plugin bundles
+        timeout-minutes: 8
         working-directory: .
         run: pnpm --dir plugins run build:all
 
       - name: Cache Yarn 4 archives
+        timeout-minutes: 3
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -161,6 +154,7 @@ jobs:
             ${{ runner.os }}-yarn4-
 
       - name: Install
+        timeout-minutes: 8
         run: yarn install --immutable
 
       - name: Verify local plugin resolution
@@ -182,6 +176,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Checkout
+        timeout-minutes: 5
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ github.sha }}
@@ -199,9 +194,16 @@ jobs:
       # A public repository must never carry a credential, an internal endpoint
       # or an operator home path. The reviewed allowlist lives in .gitleaks.toml.
       - name: Scan for committed secrets
+        timeout-minutes: 5
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
         run: |
-          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
-            | tar -xz gitleaks
+          set -euo pipefail
+          f="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL --retry 3 --max-time 60 -o "$RUNNER_TEMP/$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$f"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$f" gitleaks
           ./gitleaks detect --no-git --source . --config .gitleaks.toml --redact --no-banner \
             --report-format json --report-path leaks.json || {
               echo '::error::committed secret or private value found'
