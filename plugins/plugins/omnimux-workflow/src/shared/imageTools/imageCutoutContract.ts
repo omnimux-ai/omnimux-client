@@ -3,8 +3,11 @@
  *
  * Zero React/DOM/Node imports. Dynamically reads live catalog image models
  * declaring `image_to_image` or `multi_reference` with `output.type === 'image'`
- * whose background parameter admits `'transparent'`, and exposes only declared
- * `resolution` and `outputFormat` options. Never hardcodes model IDs.
+ * whose background parameter admits `'transparent'` and whose output contract
+ * supports an alpha-capable format (`png` / `webp`). Exposes only declared
+ * `resolution` and alpha-capable `outputFormat` options, and ranks lossless
+ * PNG-capable models ahead of WebP-only or implicit-MIME models. Never
+ * hardcodes model IDs.
  */
 
 import type {
@@ -61,11 +64,139 @@ const CUTOUT_OP_PRIORITY: readonly ('image_to_image' | 'multi_reference')[] = [
   'multi_reference',
 ];
 
+const ALPHA_OUTPUT_FORMATS = new Set(['png', 'webp']);
+const ALPHA_OUTPUT_MIMES = new Set(['image/png', 'image/webp']);
+
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g;
 const MAX_SUBJECT_HINT_CHARS = 120;
 
 const BASE_CUTOUT_PROMPT =
   '完整保留主体轮廓、发丝、边缘与原始色彩光照，彻底移除背景并输出干净的透明背景，无白边、无杂色残留、无新增元素。';
+
+function isAlphaOutputFormat(value: string): boolean {
+  return ALPHA_OUTPUT_FORMATS.has(value.trim().toLowerCase());
+}
+
+function isAlphaOutputMime(value: string): boolean {
+  const mime = value.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  return ALPHA_OUTPUT_MIMES.has(mime);
+}
+
+function mergeCutoutBaseParams(
+  opParams: Record<string, unknown> | undefined,
+  modelParams: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!opParams && !modelParams) return undefined;
+  const merged: Record<string, unknown> = {
+    ...(modelParams ?? {}),
+    ...(opParams ?? {}),
+  };
+  if (opParams && !Object.hasOwn(opParams, 'background')) {
+    delete merged.background;
+  }
+  return merged;
+}
+
+function resolveEffectiveParamSource(
+  baseParamSource: Record<string, unknown> | undefined,
+  modelId: string,
+  group: CatalogChannelGroupDto | undefined,
+): Record<string, unknown> | undefined {
+  if (!baseParamSource || !group?.constraints?.parameters) return baseParamSource;
+  return (narrowModelByLineConstraints(
+    { id: modelId, parameters: baseParamSource },
+    modelId,
+    group.constraints,
+  ).parameters as Record<string, unknown> | undefined) ?? baseParamSource;
+}
+
+type AlphaOutputFormatResult =
+  | {
+    ok: true;
+    options: ImageCutoutOption[];
+    defaultOutputFormat?: string;
+    hasPng: boolean;
+    explicit: boolean;
+  }
+  | { ok: false };
+
+function resolveAlphaOutputFormat(
+  paramSource: Record<string, unknown> | undefined,
+  op: OperationContractDto,
+): AlphaOutputFormatResult {
+  const outputFormat = readParamEnum(paramSource, 'outputFormat');
+  if (outputFormat.supported === false) return { ok: false };
+  if (outputFormat.fixed !== undefined) {
+    if (!isAlphaOutputFormat(outputFormat.fixed)) return { ok: false };
+    if (outputFormat.options.length > 0) {
+      const existing = outputFormat.options.find((opt) => opt.value === outputFormat.fixed);
+      if (!existing) return { ok: false };
+      return {
+        ok: true,
+        options: [existing],
+        defaultOutputFormat: existing.value,
+        hasPng: existing.value.toLowerCase() === 'png',
+        explicit: true,
+      };
+    }
+    return {
+      ok: true,
+      options: [{ value: outputFormat.fixed, label: outputFormat.fixed }],
+      defaultOutputFormat: outputFormat.fixed,
+      hasPng: outputFormat.fixed.toLowerCase() === 'png',
+      explicit: true,
+    };
+  }
+  if (outputFormat.options.length > 0) {
+    const alphaOptions = outputFormat.options.filter((opt) => isAlphaOutputFormat(opt.value));
+    if (alphaOptions.length === 0) return { ok: false };
+    const pngOption = alphaOptions.find((opt) => opt.value.toLowerCase() === 'png');
+    const defaultOutputFormat = pngOption?.value
+      ?? (outputFormat.defaultValue && alphaOptions.some((opt) => opt.value === outputFormat.defaultValue)
+        ? outputFormat.defaultValue
+        : alphaOptions[0]?.value);
+    return {
+      ok: true,
+      options: alphaOptions,
+      ...(defaultOutputFormat ? { defaultOutputFormat } : {}),
+      hasPng: Boolean(pngOption),
+      explicit: true,
+    };
+  }
+  const allowedMimes = op.output?.allowedMimes;
+  if (!Array.isArray(allowedMimes) || allowedMimes.length === 0) return { ok: false };
+  if (!allowedMimes.every((mime) => typeof mime === 'string' && isAlphaOutputMime(mime))) {
+    return { ok: false };
+  }
+  return {
+    ok: true,
+    options: [],
+    hasPng: allowedMimes.some((mime) => (mime.split(';', 1)[0]?.trim().toLowerCase() ?? '') === 'image/png'),
+    explicit: false,
+  };
+}
+
+function maxResolutionRank(options: readonly ImageCutoutOption[]): number {
+  let best = 0;
+  for (const opt of options) {
+    const raw = opt.value.trim();
+    const kMatch = /^(\d+(?:\.\d+)?)\s*k$/i.exec(raw);
+    if (kMatch) {
+      best = Math.max(best, Number(kMatch[1]) * 1024);
+      continue;
+    }
+    const pMatch = /^(\d+)\s*p$/i.exec(raw);
+    if (pMatch) {
+      best = Math.max(best, Number(pMatch[1]));
+      continue;
+    }
+    const whMatch = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(raw);
+    if (whMatch) {
+      best = Math.max(best, Math.max(Number(whMatch[1]), Number(whMatch[2])));
+    }
+  }
+  return best;
+}
 
 function readParamEnum(
   params: Record<string, unknown> | undefined,
@@ -132,41 +263,111 @@ function groupSupportsTransparentBackground(group: CatalogChannelGroupDto): bool
   return true;
 }
 
+function groupSupportsAlphaOutputFormat(
+  group: CatalogChannelGroupDto,
+  baseParamSource: Record<string, unknown> | undefined,
+): boolean {
+  const constraint = group.constraints?.parameters?.outputFormat;
+  if (!constraint || typeof constraint !== 'object') return true;
+  if (constraint.supported === false) return false;
+  const declared = readParamEnum(baseParamSource, 'outputFormat');
+  const hasDeclaredOptions = declared.options.length > 0;
+  if (declared.fixed !== undefined) {
+    if (constraint.fixed !== undefined && !Object.is(constraint.fixed, declared.fixed)) return false;
+    if (Array.isArray(constraint.only) && !constraint.only.some((allowed) => Object.is(allowed, declared.fixed))) {
+      return false;
+    }
+  }
+  if (constraint.fixed !== undefined) {
+    if (typeof constraint.fixed !== 'string' || !isAlphaOutputFormat(constraint.fixed)) return false;
+    if (hasDeclaredOptions && !declared.options.some((opt) => Object.is(opt.value, constraint.fixed))) {
+      return false;
+    }
+  }
+  if (Array.isArray(constraint.only)) {
+    const matched = hasDeclaredOptions
+      ? declared.options.filter((opt) => constraint.only!.some((allowed) => Object.is(allowed, opt.value)))
+      : constraint.only.filter((v): v is string => typeof v === 'string').map((value) => ({ value, label: value }));
+    if (!matched.some((opt) => isAlphaOutputFormat(opt.value))) return false;
+  }
+  return true;
+}
+
 function selectOfficialCutoutGroup(
   model: CatalogModelDto,
   op: OperationContractDto,
-): { ok: true; group?: CatalogChannelGroupDto } | { ok: false } {
+  baseParamSource: Record<string, unknown> | undefined,
+): { ok: true; group?: CatalogChannelGroupDto; paramSource: Record<string, unknown> | undefined; alphaFormat: Extract<AlphaOutputFormatResult, { ok: true }> } | { ok: false } {
   const groups = Array.isArray(model.channelGroups) ? model.channelGroups : [];
-  if (groups.length === 0) return { ok: true };
-  const eligible = groups.filter(
-    (group) => isChannelGroupAvailable(group)
-      && !isByokGroup(group)
-      && groupSupportsOp(group, op)
-      && groupSupportsTransparentBackground(group),
-  );
+  if (groups.length === 0) {
+    const alphaFormat = resolveAlphaOutputFormat(baseParamSource, op);
+    return alphaFormat.ok ? { ok: true, paramSource: baseParamSource, alphaFormat } : { ok: false };
+  }
+  const eligible: Array<{
+    group: CatalogChannelGroupDto;
+    paramSource: Record<string, unknown> | undefined;
+    alphaFormat: Extract<AlphaOutputFormatResult, { ok: true }>;
+  }> = [];
+  for (const group of groups) {
+    if (
+      !isChannelGroupAvailable(group)
+      || isByokGroup(group)
+      || !groupSupportsOp(group, op)
+      || !groupSupportsTransparentBackground(group)
+      || !groupSupportsAlphaOutputFormat(group, baseParamSource)
+    ) {
+      continue;
+    }
+    const paramSource = resolveEffectiveParamSource(baseParamSource, model.id, group);
+    const alphaFormat = resolveAlphaOutputFormat(paramSource, op);
+    if (!alphaFormat.ok) continue;
+    eligible.push({ group, paramSource, alphaFormat });
+  }
   if (eligible.length === 0) return { ok: false };
-  const chosen = findDefaultChannelGroup(eligible) ?? eligible[0];
-  return chosen ? { ok: true, group: chosen } : { ok: false };
+  const pngEligible = eligible.filter((item) => item.alphaFormat.hasPng);
+  const pool = pngEligible.length > 0 ? pngEligible : eligible;
+  const preferredGroup = findDefaultChannelGroup(pool.map((item) => item.group));
+  const chosen = pool.find((item) => item.group === preferredGroup) ?? pool[0];
+  return chosen ? { ok: true, ...chosen } : { ok: false };
+}
+
+interface RankedCutoutCandidate {
+  resolved: ResolvedImageCutoutModel;
+  hasPng: boolean;
+  explicitFormat: boolean;
+  maxResolution: number;
+  catalogIndex: number;
+}
+
+function compareCutoutCandidates(a: RankedCutoutCandidate, b: RankedCutoutCandidate): number {
+  return (
+    (Number(b.hasPng) - Number(a.hasPng))
+    || (Number(a.resolved.operationId !== 'image_to_image') - Number(b.resolved.operationId !== 'image_to_image'))
+    || (Number(b.explicitFormat) - Number(a.explicitFormat))
+    || (b.maxResolution - a.maxResolution)
+    || (a.catalogIndex - b.catalogIndex)
+  );
 }
 
 /**
  * List all live catalog image editing models that declare `background: 'transparent'`
- * on a listed `image_to_image` or `multi_reference` operation.
+ * and an alpha-capable output format (`png` / `webp`) on a listed `image_to_image`
+ * or `multi_reference` operation, ranked with lossless PNG models first.
  */
 export function listImageCutoutModels(
   catalog: CapabilityCatalog | null | undefined,
 ): ResolvedImageCutoutModel[] {
   const models = Array.isArray(catalog?.models) ? catalog.models : [];
-  const results: ResolvedImageCutoutModel[] = [];
+  const ranked: RankedCutoutCandidate[] = [];
 
-  for (const model of models) {
+  for (const [catalogIndex, model] of models.entries()) {
     if (!model || !isSelectableCutoutModel(model)) continue;
     const ops = Array.isArray(model.operations) ? model.operations : [];
     const modelParams = model.parameters && typeof model.parameters === 'object'
       ? (model.parameters as Record<string, unknown>)
       : undefined;
 
-    let resolved: ResolvedImageCutoutModel | null = null;
+    let bestForModel: RankedCutoutCandidate | null = null;
     for (const opId of CUTOUT_OP_PRIORITY) {
       const op = ops.find((candidate) => candidate.id === opId && candidate.listed !== false && candidate.output?.type === 'image');
       if (!op) continue;
@@ -175,48 +376,47 @@ export function listImageCutoutModels(
         : undefined;
       if (!supportsTransparentBackground(opParams, modelParams)) continue;
 
-      const groupChoice = selectOfficialCutoutGroup(model, op);
+      const baseParamSource = mergeCutoutBaseParams(opParams, modelParams);
+      const groupChoice = selectOfficialCutoutGroup(model, op, baseParamSource);
       if (!groupChoice.ok) continue;
 
-      const baseParamSource = opParams !== undefined ? opParams : modelParams;
-      const group = groupChoice.group;
-      const paramSource = baseParamSource && group?.constraints?.parameters
-        ? (narrowModelByLineConstraints(
-          { id: model.id, parameters: baseParamSource },
-          model.id,
-          group.constraints,
-        ).parameters ?? baseParamSource)
-        : baseParamSource;
+      const { group, paramSource, alphaFormat } = groupChoice;
       const resolution = readParamEnum(paramSource, 'resolution');
-      const outputFormat = readParamEnum(paramSource, 'outputFormat');
-      const pngOption = outputFormat.options.find((opt) => opt.value.toLowerCase() === 'png');
-      const defaultOutputFormat = pngOption?.value ?? outputFormat.defaultValue;
 
-      resolved = {
-        modelId: model.id,
-        label: model.label || model.id,
-        operationId: opId,
-        ...(group
-          ? {
-            routing: {
-              strategy: 'auto' as const,
-              channelGroupId: group.id,
-              allowedGroups: [group.id],
-              sourceType: 'official' as const,
-            },
-          }
-          : {}),
-        resolutionOptions: resolution.options,
-        ...(resolution.defaultValue ? { defaultResolution: resolution.defaultValue } : {}),
-        outputFormatOptions: outputFormat.options,
-        ...(defaultOutputFormat ? { defaultOutputFormat } : {}),
+      const candidate: RankedCutoutCandidate = {
+        resolved: {
+          modelId: model.id,
+          label: model.label || model.id,
+          operationId: opId,
+          ...(group
+            ? {
+              routing: {
+                strategy: 'auto' as const,
+                channelGroupId: group.id,
+                allowedGroups: [group.id],
+                sourceType: 'official' as const,
+              },
+            }
+            : {}),
+          resolutionOptions: resolution.options,
+          ...(resolution.defaultValue ? { defaultResolution: resolution.defaultValue } : {}),
+          outputFormatOptions: alphaFormat.options,
+          ...(alphaFormat.defaultOutputFormat ? { defaultOutputFormat: alphaFormat.defaultOutputFormat } : {}),
+        },
+        hasPng: alphaFormat.hasPng,
+        explicitFormat: alphaFormat.explicit,
+        maxResolution: maxResolutionRank(resolution.options),
+        catalogIndex,
       };
-      break;
+      if (!bestForModel || compareCutoutCandidates(candidate, bestForModel) < 0) {
+        bestForModel = candidate;
+      }
     }
-
-    if (resolved) results.push(resolved);
+    if (bestForModel) ranked.push(bestForModel);
   }
-  return results;
+
+  ranked.sort(compareCutoutCandidates);
+  return ranked.map((item) => item.resolved);
 }
 
 export function createInitialImageCutoutDraft(
