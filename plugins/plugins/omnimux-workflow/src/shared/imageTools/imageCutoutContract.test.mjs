@@ -177,6 +177,7 @@ test('listImageCutoutModels selects only eligible official transparent-backgroun
     sourceType: 'official',
   });
   assert.equal(models[0].defaultResolution, '1K');
+  assert.deepEqual(models[0].outputFormatOptions.map((o) => o.value), ['png']);
   assert.equal(models[0].defaultOutputFormat, 'png');
 });
 
@@ -201,6 +202,208 @@ test('listImageCutoutModels excludes models where background.supported is false'
   assert.deepEqual(listImageCutoutModels(catalog), []);
 });
 
+test('listImageCutoutModels excludes models without alpha-capable output format and strips jpeg/jpg options', () => {
+  const catalog = {
+    source: 'omnimux',
+    text: [],
+    image: [],
+    video: [],
+    audio: [],
+    models: [
+      {
+        id: 'model-no-format-no-mimes',
+        label: 'No Format No Mimes',
+        visible: true,
+        selectable: true,
+        executionStatus: 'ready',
+        operations: [{
+          id: 'image_to_image',
+          listed: true,
+          output: { type: 'image', sizes: ['1K'] },
+          inputs: [],
+          parameters: {
+            background: { options: [{ value: 'opaque' }, { value: 'transparent' }], defaultValue: 'opaque' },
+          },
+        }],
+      },
+      {
+        id: 'model-mixed-mimes-no-format',
+        label: 'Mixed Mimes No Format',
+        visible: true,
+        selectable: true,
+        executionStatus: 'ready',
+        operations: [{
+          id: 'image_to_image',
+          listed: true,
+          output: { type: 'image', allowedMimes: ['image/jpeg', 'image/png', 'image/bmp'] },
+          inputs: [],
+          parameters: {
+            background: { options: [{ value: 'opaque' }, { value: 'transparent' }], defaultValue: 'opaque' },
+          },
+        }],
+      },
+      {
+        id: 'model-jpeg-only',
+        label: 'JPEG Only',
+        visible: true,
+        selectable: true,
+        executionStatus: 'ready',
+        operations: [{
+          id: 'image_to_image',
+          listed: true,
+          output: { type: 'image', allowedMimes: ['image/jpeg'] },
+          inputs: [],
+          parameters: {
+            background: { options: [{ value: 'opaque' }, { value: 'transparent' }], defaultValue: 'opaque' },
+            outputFormat: { options: [{ value: 'jpeg' }, { value: 'jpg' }], defaultValue: 'jpeg' },
+          },
+        }],
+      },
+      {
+        id: 'model-png-and-jpeg',
+        label: 'PNG And JPEG',
+        visible: true,
+        selectable: true,
+        executionStatus: 'ready',
+        operations: [{
+          id: 'image_to_image',
+          listed: true,
+          output: { type: 'image', allowedMimes: ['image/png', 'image/jpeg'] },
+          inputs: [],
+          parameters: {
+            background: { options: [{ value: 'auto' }, { value: 'opaque' }, { value: 'transparent' }], defaultValue: 'auto' },
+            outputFormat: { options: [{ value: 'jpeg', label: 'jpeg' }, { value: 'png', label: 'png' }, { value: 'jpg', label: 'jpg' }], defaultValue: 'jpeg' },
+          },
+        }],
+      },
+      {
+        id: 'model-implicit-png-mime',
+        label: 'Implicit PNG Mime',
+        visible: true,
+        selectable: true,
+        executionStatus: 'ready',
+        operations: [{
+          id: 'image_to_image',
+          listed: true,
+          output: { type: 'image', allowedMimes: ['image/png'] },
+          inputs: [],
+          parameters: {
+            background: { options: [{ value: 'opaque' }, { value: 'transparent' }], defaultValue: 'opaque' },
+          },
+        }],
+      },
+    ],
+  };
+
+  const models = listImageCutoutModels(catalog);
+  assert.deepEqual(models.map((m) => m.modelId), ['model-png-and-jpeg', 'model-implicit-png-mime']);
+  assert.deepEqual(models[0].outputFormatOptions.map((o) => o.value), ['png']);
+  assert.equal(models[0].defaultOutputFormat, 'png');
+  assert.deepEqual(models[1].outputFormatOptions, []);
+  assert.equal(models[1].defaultOutputFormat, undefined);
+  assert.deepEqual(validateImageCutoutSelection(models[0], { outputFormat: 'jpeg' }), {
+    ok: false,
+    field: 'outputFormat',
+    reason: 'invalid_option',
+  });
+});
+
+test('listImageCutoutModels skips channel groups restricting outputFormat to non-alpha or unsupported', () => {
+  const restrictValues = (values) => Object.fromEntries([['only', values]]);
+  const catalog = makeCatalog();
+  catalog.models[0].channelGroups = [
+    {
+      id: 'group-jpeg-only',
+      label: 'JPEG Only Group',
+      enabled: true,
+      default: true,
+      constraints: { parameters: { outputFormat: { fixed: 'jpeg' } } },
+    },
+    {
+      id: 'group-fmt-unsupported',
+      label: 'No Format Group',
+      enabled: true,
+      constraints: { parameters: { outputFormat: { supported: false } } },
+    },
+    {
+      id: 'group-only-jpg',
+      label: 'Only JPG Group',
+      enabled: true,
+      constraints: { parameters: { outputFormat: restrictValues(['jpg']) } },
+    },
+    {
+      id: 'group-png-ok',
+      label: 'PNG OK Group',
+      enabled: true,
+      constraints: { parameters: { outputFormat: restrictValues(['png', 'jpeg']) } },
+    },
+  ];
+
+  const [model] = listImageCutoutModels(catalog);
+  assert.equal(model.routing.channelGroupId, 'group-png-ok');
+  assert.deepEqual(model.outputFormatOptions.map((o) => o.value), ['png']);
+  assert.equal(model.defaultOutputFormat, 'png');
+
+  catalog.models[0].channelGroups = [
+    {
+      id: 'group-fmt-unsupported',
+      label: 'No Format Group',
+      enabled: true,
+      default: true,
+      constraints: { parameters: { outputFormat: { supported: false } } },
+    },
+  ];
+  catalog.models[0].operations[0].output = { type: 'image', allowedMimes: ['image/png'] };
+  delete catalog.models[0].operations[0].parameters.outputFormat;
+  assert.deepEqual(listImageCutoutModels(catalog), []);
+});
+
+test('listImageCutoutModels ranks lossless PNG, image_to_image, explicit format, max resolution, then catalog order', () => {
+  const mk = (id, { opId = 'image_to_image', formats, mimes, res, defaultFmt } = {}) => ({
+    id,
+    label: id,
+    visible: true,
+    selectable: true,
+    executionStatus: 'ready',
+    operations: [{
+      id: opId,
+      listed: true,
+      output: { type: 'image', ...(mimes ? { allowedMimes: mimes } : {}) },
+      inputs: [],
+      parameters: {
+        background: { options: [{ value: 'opaque' }, { value: 'transparent' }], defaultValue: 'opaque' },
+        ...(formats ? { outputFormat: { options: formats.map((v) => ({ value: v, label: v })), ...(defaultFmt ? { defaultValue: defaultFmt } : {}) } } : {}),
+        ...(res ? { resolution: { options: res.map((v) => ({ value: v, label: v })), defaultValue: res[0] } } : {}),
+      },
+    }],
+  });
+
+  const catalog = {
+    source: 'omnimux',
+    text: [],
+    image: [],
+    video: [],
+    audio: [],
+    models: [
+      mk('webp-only', { formats: ['webp', 'jpeg'], res: ['8K'], defaultFmt: 'webp' }),
+      mk('png-multiref-explicit', { opId: 'multi_reference', formats: ['png'], res: ['8K'] }),
+      mk('png-i2i-implicit', { mimes: ['image/png'], res: ['8K'] }),
+      mk('png-i2i-explicit-1k', { formats: ['png', 'jpeg'], res: ['1K'], defaultFmt: 'jpeg' }),
+      mk('png-i2i-explicit-8k-a', { formats: ['png', 'jpeg'], res: ['1K', '4K', '8K'], defaultFmt: 'png' }),
+      mk('png-i2i-explicit-8k-b', { formats: ['png'], res: ['8K'] }),
+    ],
+  };
+
+  assert.deepEqual(listImageCutoutModels(catalog).map((m) => m.modelId), [
+    'png-i2i-explicit-8k-a',
+    'png-i2i-explicit-8k-b',
+    'png-i2i-explicit-1k',
+    'png-i2i-implicit',
+    'png-multiref-explicit',
+    'webp-only',
+  ]);
+});
+
 test('draft initialization, pruning, validation, and prompt sanitization', () => {
   const [model] = listImageCutoutModels(makeCatalog());
   const draft = createInitialImageCutoutDraft(model);
@@ -212,6 +415,11 @@ test('draft initialization, pruning, validation, and prompt sanitization', () =>
   assert.deepEqual(validateImageCutoutSelection(model, { resolution: '2K', outputFormat: 'png' }), {
     ok: true,
     params: { resolution: '2K', outputFormat: 'png' },
+  });
+  assert.deepEqual(validateImageCutoutSelection(model, { resolution: '2K', outputFormat: 'jpeg' }), {
+    ok: false,
+    field: 'outputFormat',
+    reason: 'invalid_option',
   });
   assert.deepEqual(validateImageCutoutSelection(model, { resolution: '8K' }), {
     ok: false,

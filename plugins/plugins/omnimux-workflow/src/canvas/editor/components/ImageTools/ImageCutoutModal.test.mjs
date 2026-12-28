@@ -170,14 +170,25 @@ test('ImageCutoutModal handles unavailable state, late catalog hydration, model 
   assert.ok(document.querySelector('[data-image-cutout-unavailable="true"]'));
   assert.equal(document.querySelector('[data-image-cutout-confirm="true"]').disabled, true);
 
-  // 2. Late catalog hydration selects defaults automatically
+  // 2. Late catalog hydration ranks lossless PNG model (cutout-b) first, strips jpeg
   await act(async () => {
     useCanvasStore.setState({ catalogRuntime: makeDualCatalog() });
   });
+  const modelButtons = [...document.querySelectorAll('[data-image-cutout-model]')].map((el) => el.getAttribute('data-image-cutout-model'));
+  assert.deepEqual(modelButtons, ['cutout-b', 'cutout-a']);
+  assert.equal(document.querySelector('[data-image-cutout-fmt="jpeg"]'), null);
+  assert.equal(document.querySelector('[data-image-cutout-res="4K"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(document.querySelector('[data-image-cutout-fmt="png"]').getAttribute('aria-pressed'), 'true');
+
+  // 3. Switch to Cutout A (webp-only after jpeg stripped) -> fills Cutout A defaults (1K, webp)
+  await act(async () => {
+    document.querySelector('[data-image-cutout-model="cutout-a"]').click();
+  });
+  assert.equal(document.querySelector('[data-image-cutout-fmt="jpeg"]'), null);
   assert.equal(document.querySelector('[data-image-cutout-res="1K"]').getAttribute('aria-pressed'), 'true');
   assert.equal(document.querySelector('[data-image-cutout-fmt="webp"]').getAttribute('aria-pressed'), 'true');
 
-  // 3. Switch to Cutout B -> fills Cutout B defaults (4K, png preferred)
+  // Switch back to Cutout B and confirm
   await act(async () => {
     document.querySelector('[data-image-cutout-model="cutout-b"]').click();
   });
