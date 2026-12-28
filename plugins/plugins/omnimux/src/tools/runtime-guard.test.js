@@ -1,0 +1,344 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import {
+  SECRET_PATH_DENIED_CODE,
+  createRuntimeSecurityGuard,
+  evaluateCatalogMediaCost,
+  mountRuntimeSecurityGuard,
+} from './runtime-guard.js'
+import { USD_TO_POINTS_RATE } from '../catalog/pricing-calculator.js'
+
+const HOME = '/home/tester'
+const DSH_HOME = '/home/tester/.dsh'
+
+function createGuard(extra = {}) {
+  return createRuntimeSecurityGuard({
+    homeDir: HOME,
+    dshHomeDir: DSH_HOME,
+    costThresholdPoints: 50,
+    batchThreshold: 4,
+    ...extra,
+  })
+}
+
+async function runServiceAskContract({ guard, exec, approval }) {
+  const decision = await guard.evaluatePreExecute(exec)
+  if (!decision) return { kind: 'allow' }
+  if (decision.kind !== 'ask') return decision
+  if (!approval || !exec?.agent) {
+    return {
+      kind: 'deny',
+      reason: decision.reason ?? `tool "${exec.name}" requires approval (unavailable)`,
+      info: { code: 'APPROVAL_UNAVAILABLE' },
+    }
+  }
+  const outcome = await approval.request({
+    agent: exec.agent,
+    toolName: exec.name,
+    callId: exec.callId,
+    reason: decision.reason,
+    displayReason: decision.displayReason,
+    signal: exec.signal,
+  })
+  switch (outcome) {
+    case 'allowed-once': return { kind: 'allow' }
+    case 'rejected': return { kind: 'deny', info: { code: 'APPROVAL_REJECTED' } }
+    case 'cancelled': return { kind: 'deny', info: { code: 'APPROVAL_CANCELLED' } }
+    case 'unavailable': return { kind: 'deny', info: { code: 'APPROVAL_UNAVAILABLE' } }
+    default: return { kind: 'deny', info: { code: 'APPROVAL_UNAVAILABLE' } }
+  }
+}
+
+test('Rule 1 hard-denies direct, expanded, traversed, obfuscated, and shell credential access without prose false positives', async () => {
+  const guard = createGuard()
+  const blockedCases = [
+    { name: 'read', arguments: { path: `${HOME}/.ssh/id_rsa` } },
+    { name: 'read', arguments: { path: `${HOME}/.ssh/id_ed25519_sk` } },
+    { name: 'read', arguments: { path: '~/.aws/credentials' } },
+    { name: 'read', arguments: { path: '$HOME/.gnupg/secring.gpg' } },
+    { name: 'read', arguments: { path: `${DSH_HOME}/tokens.json` } },
+    { name: 'read', arguments: { path: '$DSH_HOME/credentials/prod.json' } },
+    { name: 'read', arguments: { path: '%DSH_HOME%/cookies.json' } },
+    { name: 'read', arguments: { path: '$env:HOME/.ssh/config' } },
+    { name: 'read', arguments: { path: `${HOME}/repo/sub/../../.ssh/config` } },
+    { name: 'read', arguments: { cwd: `${HOME}/repo`, path: '../.env' } },
+    { name: 'write', arguments: { file_path: `${HOME}/app/.env.local` } },
+    { name: 'read', arguments: { path: `${HOME}/keys/AuthKey_ABC123.p8` } },
+    { name: 'read', arguments: { path: `${HOME}/keys/release.keystore` } },
+    { name: 'read', arguments: { path: 'Library/Keychains/login.keychain-db' } },
+    { name: 'glob', arguments: { pattern: '**/*.pem' } },
+    { name: 'glob', arguments: { pattern: '**/*.env' } },
+    { name: 'omnimux_image_submit', arguments: { dest: `${HOME}/.ssh/out.png`, prompt: 'sunset' } },
+    { name: 'omnimux_image_submit', arguments: { dest: '/tmp/ok.png', references: [{ type: 'image', pathOrUrl: `${HOME}/.ssh/id_rsa` }] } },
+    { name: 'omnimux_video_submit', arguments: { dest: '/tmp/ok.mp4', audioTrack: { type: 'audio', pathOrUrl: `${DSH_HOME}/tokens.json` } } },
+    { name: 'social_publish_manage', arguments: { action: 'stage_media', mediaPaths: [`${HOME}/.aws/credentials`] } },
+    { name: 'social_publish_manage', arguments: { action: 'stage_media', coverPath: `${HOME}/app/.env` } },
+    { name: 'bash', arguments: { command: 'cat ~/.ssh/id_ed25519' } },
+    { name: 'bash', arguments: { command: 'printenv' } },
+    { name: 'bash', arguments: { command: 'echo ok\nprintenv' } },
+    { name: 'bash', arguments: { command: '/usr/bin/printenv' } },
+    { name: 'bash', arguments: { command: '/usr/bin/env' } },
+    { name: 'bash', arguments: { command: 'env -0' } },
+    { name: 'bash', arguments: { command: 'env && echo hi' } },
+    { name: 'bash', arguments: { command: 'sh -c "printenv"' } },
+    { name: 'bash', arguments: { command: 'command printenv' } },
+    { name: 'bash', arguments: { command: 'FOO=1 env' } },
+    { name: 'bash', arguments: { command: 'env | grep TOKEN' } },
+    { name: 'bash', arguments: { command: 'op read op://vault/item/key' } },
+    { name: 'bash', arguments: { command: 'op --account work read op://v/i/k' } },
+    { name: 'bash', arguments: { command: 'security find-generic-password -s foo' } },
+    { name: 'bash', arguments: { command: 'security -v find-generic-password -s foo' } },
+    { name: 'bash', arguments: { command: 'cat "$(echo .env)"' } },
+    { name: 'bash', arguments: { command: 'cat .e""nv' } },
+    { name: 'bash', arguments: { command: 'cat .e"n"v' } },
+    { name: 'bash', arguments: { command: "cat ~/.s's'h/config" } },
+    { name: 'bash', arguments: { command: 'sudo printenv' } },
+    { name: 'bash', arguments: { command: 'sudo env' } },
+    { name: 'bash', arguments: { command: 'type C:\\Users\\alice\\.ssh\\id_rsa' } },
+    { name: 'bash', arguments: { command: 'type C:\\Users\\alice\\.env' } },
+    { name: 'read_file', arguments: { Path: '~/.ssh/id_rsa' } },
+    { name: 'write_file', arguments: { Path: '~/.ssh/authorized_keys', Content: 'x' } },
+    { name: 'view_file', arguments: { AbsolutePath: '~/.ssh/id_rsa' } },
+    { name: 'read', arguments: { file: '~/.ssh/id_rsa' } },
+  ]
+
+  for (const exec of blockedCases) {
+    const decision = await guard.evaluatePreExecute(exec)
+    assert.ok(decision, `expected deny for ${JSON.stringify(exec)}`)
+    assert.equal(decision.kind, 'deny', `expected deny kind for ${JSON.stringify(exec)}`)
+    assert.equal(decision.info?.code, SECRET_PATH_DENIED_CODE)
+    assert.equal(decision.info?.retryable, false)
+    assert.ok(typeof decision.info?.remediation === 'string' && decision.info.remediation.length > 0)
+  }
+
+  // Separated homeDir vs dshHomeDir and non-path prose/code must pass cleanly.
+  const allowedCases = [
+    { name: 'read', arguments: { path: `${HOME}/tokens.json` } },
+    { name: 'read', arguments: { path: `${HOME}/secrets/notes.md` } },
+    { name: 'read', arguments: { path: `${HOME}/repo/.env.example` } },
+    { name: 'read', arguments: { path: `${HOME}/repo/src/keychain/types.ts` } },
+    { name: 'read', arguments: { path: `${DSH_HOME}/plugins/omnimux/../omnimux/README.md` } },
+    { name: 'write', arguments: { path: `${HOME}/repo/.gitignore`, content: '.env' } },
+    { name: 'write', arguments: { path: '/tmp/doc.md', content: 'Do not read ~/.ssh/id_rsa' } },
+    { name: 'edit', arguments: { path: '/tmp/a.js', old_string: '.env', new_string: '.env.example' } },
+    { name: 'bash', arguments: { command: 'ls -la src/' } },
+    { name: 'bash', arguments: { command: 'ls src/', toolSummary: 'Check .env templates' } },
+    { name: 'bash', arguments: { command: 'env -i node app.js' } },
+    { name: 'omnimux_image_submit', arguments: { dest: join('/tmp', 'render.png'), prompt: 'explain how .env files work' } },
+  ]
+
+  for (const exec of allowedCases) {
+    const decision = await guard.evaluatePreExecute(exec)
+    assert.equal(decision, null, `expected allow for ${JSON.stringify(exec)}`)
+  }
+})
+
+test('Rule 2 asks approval for live publish even if caller passes unsupported dry_run: true', async () => {
+  const guard = createGuard()
+  for (const args of [
+    { provider: 'tiktok_direct', account_ids: ['101', '102'], content: 'hello' },
+    { provider: 'tiktok_direct', account_ids: ['101'], dry_run: true },
+  ]) {
+    const askCreate = await guard.evaluatePreExecute({ name: 'omnimux_publish_create', arguments: args })
+    assert.equal(askCreate?.kind, 'ask')
+    assert.equal(typeof askCreate.displayReason?.en, 'string')
+    assert.equal(typeof askCreate.displayReason?.zh, 'string')
+    assert.match(askCreate.reason, /tiktok_direct/)
+  }
+
+  for (const action of ['confirm_publish', 'publish_now', 'schedule_publish', 'reschedule']) {
+    const askSocial = await guard.evaluatePreExecute({
+      name: 'social_publish_manage',
+      arguments: { action, platform: 'youtube', accountIds: ['a1'], dry_run: true },
+    })
+    assert.equal(askSocial?.kind, 'ask', `expected ask for social_publish_manage ${action}`)
+    assert.equal(typeof askSocial.displayReason?.en, 'string')
+    assert.equal(typeof askSocial.displayReason?.zh, 'string')
+  }
+
+  for (const action of ['list', 'get', 'create_draft', 'preflight', 'cancel_task']) {
+    assert.equal(await guard.evaluatePreExecute({
+      name: 'social_publish_manage',
+      arguments: { action, platform: 'youtube' },
+    }), null)
+  }
+})
+
+test('Rule 3 asks approval for batch, non-finite, high-cost, and unknown-cost media submits and unwraps catalog views cleanly', async () => {
+  const rawSnapshot = {
+    groups: { ratio: { cheap: 1, expensive: 10 }, auto: ['cheap', 'expensive'] },
+    models: [
+      {
+        id: 'vid',
+        enableGroups: ['cheap', 'expensive'],
+        defaultGroup: 'cheap',
+        billing: { quotaType: 1, modelPrice: 10 / USD_TO_POINTS_RATE },
+      },
+    ],
+  }
+  const catalogView = { snapshot: rawSnapshot, source: 'cloud', stale: false }
+
+  const cheapQuote = evaluateCatalogMediaCost({
+    catalogView,
+    capability: 'video',
+    args: { model: 'vid' },
+  })
+  assert.equal(cheapQuote.priceStatus, 'quoted')
+  assert.equal(cheapQuote.pointsEstimate, 10)
+
+  const expensiveInlineQuote = evaluateCatalogMediaCost({
+    catalogView,
+    capability: 'video',
+    args: { model: 'vid@expensive' },
+  })
+  assert.equal(expensiveInlineQuote.priceStatus, 'quoted')
+  assert.equal(expensiveInlineQuote.pointsEstimate, 100)
+
+  const byokQuote = evaluateCatalogMediaCost({
+    catalogView,
+    capability: 'video',
+    args: { model: 'vid', group: 'byok-fal' },
+  })
+  assert.equal(byokQuote.priceStatus, 'byok')
+
+  // Bare provider names are NOT valid BYOK channel groups and must never skip cost approval
+  const bareOpenAiQuote = evaluateCatalogMediaCost({
+    catalogView: {
+      snapshot: {
+        groups: { ratio: { openai: 10 }, auto: ['openai'] },
+        models: [{ id: 'vid', enableGroups: ['openai'], defaultGroup: 'openai', billing: { quotaType: 1, modelPrice: 10 / USD_TO_POINTS_RATE } }],
+      },
+    },
+    capability: 'video',
+    args: { model: 'vid', group: 'openai' },
+  })
+  assert.equal(bareOpenAiQuote.priceStatus, 'quoted')
+  assert.equal(bareOpenAiQuote.pointsEstimate, 100)
+
+  // Conflicting inline @group vs explicit group fails closed as unknown
+  const conflictQuote = evaluateCatalogMediaCost({
+    catalogView,
+    capability: 'video',
+    args: { model: 'vid@expensive', group: 'cheap' },
+  })
+  assert.equal(conflictQuote.priceStatus, 'unknown')
+  assert.equal(conflictQuote.pointsNote, 'conflicting-routing-groups')
+
+  const missingSnapshotQuote = evaluateCatalogMediaCost({
+    catalogView: { snapshot: null, source: 'empty' },
+    capability: 'video',
+    args: { model: 'vid' },
+  })
+  assert.equal(missingSnapshotQuote.priceStatus, 'unknown')
+
+  const guard = createGuard({
+    evaluateMediaCost: (exec, capability) => evaluateCatalogMediaCost({
+      catalogView,
+      capability,
+      args: exec.arguments,
+    }),
+  })
+
+  // Low-cost default quote passes without ask
+  assert.equal(await guard.evaluatePreExecute({
+    name: 'omnimux_video_submit',
+    arguments: { dest: '/tmp/ok.mp4', model: 'vid' },
+  }), null)
+
+  // Inline @expensive triggers high-cost ask
+  const inlineAsk = await guard.evaluatePreExecute({
+    name: 'omnimux_video_submit',
+    arguments: { dest: '/tmp/out.mp4', model: 'vid@expensive' },
+  })
+  assert.equal(inlineAsk?.kind, 'ask')
+  assert.match(inlineAsk.reason, /100/)
+
+  // BYOK bypasses unknown-cost ask
+  assert.equal(await guard.evaluatePreExecute({
+    name: 'omnimux_video_submit',
+    arguments: { dest: '/tmp/out.mp4', model: 'vid', group: 'byok-fal' },
+  }), null)
+
+  // Non-finite n / max_points trigger ask
+  const infBatch = await guard.evaluatePreExecute({
+    name: 'omnimux_image_submit',
+    arguments: { dest: '/tmp/out.png', model: 'vid', n: Infinity },
+  })
+  assert.equal(infBatch?.kind, 'ask')
+
+  const infPts = await guard.evaluatePreExecute({
+    name: 'omnimux_video_submit',
+    arguments: { dest: '/tmp/out.mp4', model: 'vid', max_points: Infinity },
+  })
+  assert.equal(infPts?.kind, 'ask')
+
+  // Unresolved model fails closed into ask unless allow_unknown_cost or max_points provided
+  const unknownAsk = await guard.evaluatePreExecute({
+    name: 'omnimux_audio_submit',
+    arguments: { dest: '/tmp/out.mp3' },
+  })
+  assert.equal(unknownAsk?.kind, 'ask')
+  assert.match(unknownAsk.reason, /unknown pricing/)
+
+  // Exemptions
+  assert.equal(await guard.evaluatePreExecute({
+    name: 'omnimux_video_submit',
+    arguments: { dest: '/tmp/out.mp4', model: 'vid@expensive', dry_run: true },
+  }), null)
+  assert.equal(await guard.evaluatePreExecute({
+    name: 'omnimux_video_submit',
+    arguments: { dest: '/tmp/out.mp4', model: 'vid@expensive', task_id: 'task-123' },
+  }), null)
+})
+
+test('aborted signal returns cancel, ctx.effect mounts/disposes idempotently, and serviceAsk fails closed', async () => {
+  const listeners = []
+  let effectRegistered = false
+  let disposeCount = 0
+  const ctx = {
+    effect(fn) {
+      effectRegistered = true
+      const cleanup = fn()
+      return () => cleanup?.()
+    },
+    on(event, fn, opts) {
+      assert.equal(event, 'tools/pre-execute')
+      assert.equal(opts?.prepend, true)
+      listeners.push(fn)
+      return () => {
+        disposeCount += 1
+        const idx = listeners.indexOf(fn)
+        if (idx !== -1) listeners.splice(idx, 1)
+      }
+    },
+  }
+  const dispose = mountRuntimeSecurityGuard(ctx, { homeDir: HOME, dshHomeDir: DSH_HOME })
+  assert.equal(effectRegistered, true)
+  assert.equal(listeners.length, 1)
+
+  const controller = new AbortController()
+  controller.abort()
+  const cancelled = await listeners[0]({ name: 'read', arguments: { path: '/tmp/ok.txt' }, signal: controller.signal }, async () => ({ kind: 'allow' }))
+  assert.deepEqual(cancelled, { kind: 'cancel' })
+
+  dispose()
+  dispose()
+  assert.equal(disposeCount, 1)
+  assert.equal(listeners.length, 0)
+
+  const guard = createGuard()
+  const exec = {
+    name: 'omnimux_publish_create',
+    callId: 'call-1',
+    agent: { id: 'agent-1' },
+    arguments: { provider: 'zernio', account_ids: ['a1'] },
+  }
+  for (const outcome of ['allowed-once', 'rejected', 'cancelled', 'unavailable']) {
+    const result = await runServiceAskContract({ guard, exec, approval: { request: async () => outcome } })
+    assert.equal(result.kind, outcome === 'allowed-once' ? 'allow' : 'deny')
+  }
+  const missingApproval = await runServiceAskContract({ guard, exec, approval: null })
+  assert.equal(missingApproval.kind, 'deny')
+  assert.equal(missingApproval.info?.code, 'APPROVAL_UNAVAILABLE')
+})
