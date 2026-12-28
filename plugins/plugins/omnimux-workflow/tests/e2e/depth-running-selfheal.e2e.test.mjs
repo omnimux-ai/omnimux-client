@@ -48,8 +48,8 @@ test('E2E 自愈：失联 running 节点可重试，真实进行中不误判', (
   registerDerivedTask(VIDEO_DEPTH_ORIGIN, 'depth_1');
   assert.equal(shouldSelfHealDerivedTaskNode(runningDepth.data, 'depth_1'), null);
   releaseDerivedTask(VIDEO_DEPTH_ORIGIN, 'depth_1');
-  assert.equal(isDepthConversionActive('depth_1'), false);
-  assert.equal(shouldSelfHealDepthNode({ origin: VIDEO_DEPTH_ORIGIN, executionStatus: 'completed' }, 'depth_1'), false);
+  assert.equal(isDerivedTaskActive(VIDEO_DEPTH_ORIGIN, 'depth_1'), false);
+  assert.equal(shouldSelfHealDerivedTaskNode({ origin: VIDEO_DEPTH_ORIGIN, executionStatus: 'completed' }, 'depth_1'), null);
 });
 
 test('E2E 重跑：传入 existingNodeId 时 running 且失联 → update（清旧媒体），running 且活跃 → noop', () => {
