@@ -838,15 +838,14 @@ export function createAgentConnectionService(deps = {}) {
                 const latestParsed = syncRes?.updated
                   ? readCliGrant(agent.id, { cliSignedIn: installed })
                   : parsed
-                const accountIdless = !latestParsed?.grant?.payload?.accountId && !storedAfterSync?.payload?.accountId
-                const matches = ready && (
-                  sameCliAccount(storedAfterSync, latestParsed?.grant)
-                  || (syncRes?.reason === 'stored-fresher' && accountIdless)
-                )
+                const matches = ready && latestParsed?.ok && sameCliAccount(storedAfterSync, latestParsed.grant)
                 if (!ready || matches) {
                   latestCatalogScans.delete(agent.id)
                   cliModels = await probeModels(agent.id, { refresh: true })
-                  const latestGrant = requireSameCliAccount(parsed, readCliGrant(agent.id, { cliSignedIn: installed }))
+                  const latestGrant = requireSameCliAccount(
+                    latestParsed?.ok ? latestParsed : parsed,
+                    readCliGrant(agent.id, { cliSignedIn: installed }),
+                  )
                   if (ready && !sameCliAccount(await credentials.readRecord?.(spec.recordKey), latestGrant)) {
                     throw Object.assign(new Error('cli-account-changed'), { status: 409 })
                   }

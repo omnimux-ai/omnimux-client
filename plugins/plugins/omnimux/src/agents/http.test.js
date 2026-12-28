@@ -1921,5 +1921,23 @@ describe('agent routes · Route 1 + Route 2 subscription fusion', () => {
     await claudeSelectHandlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'claude', model: 'claude-sonnet-4-6' }), claudeSelRes)
     assert.equal(claudeSelRes.status, 200)
     assert.deepEqual(claudeSelectHarness.credentials.records.get('llm-pi-ai/anthropic'), freshClaude)
+
+    // 7. POST /omnimux/agents/select preserves a stored-fresher Claude grant and route without 409.
+    const claudeFresherSelectHarness = createFusionHarness({
+      initialSettings: { cliCatalogSources: { claude: 'cli' } },
+      initialPiAi: { anthropic: { displayName: 'Claude', models: [{ id: 'claude-sonnet-4-6' }] } },
+      initialCreds: [['llm-pi-ai/anthropic', fresherClaude]],
+    })
+    const claudeFresherSelectHandlers = register({
+      ...claudeFresherSelectHarness,
+      probe: installedProbe(),
+      probeModels: async () => [{ id: 'claude-sonnet-4-6' }],
+      readCliGrant: () => ({ ok: true, grant: olderClaude }),
+    })
+    const claudeFresherSelRes = fakeRes()
+    await claudeFresherSelectHandlers.get('/omnimux/agents/select')(fakeReq('POST', { id: 'claude', model: 'claude-sonnet-4-6' }), claudeFresherSelRes)
+    assert.equal(claudeFresherSelRes.status, 200)
+    assert.deepEqual(claudeFresherSelectHarness.credentials.records.get('llm-pi-ai/anthropic'), fresherClaude)
+    assert.ok(claudeFresherSelectHarness.settings.piAiUser.anthropic)
   })
 })
