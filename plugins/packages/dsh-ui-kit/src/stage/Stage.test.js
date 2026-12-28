@@ -490,7 +490,7 @@ describe('createSidebarEntry contract', () => {
   })
 })
 
-describe('StageContainer & StageHeader/PageHeader components', () => {
+describe('StageContainer & PageHeader components', () => {
   it('exports StageContainer with --stage-* variables and keepalive display:none', () => {
     const src = readFileSync(join(here, 'StageContainer.tsx'), 'utf8')
     assert.match(src, /useSyncExternalStore/)
@@ -535,10 +535,5 @@ describe('StageContainer & StageHeader/PageHeader components', () => {
     assert.match(src, /data-omnimux-surface=\{isGlass \? L1_SURFACE_VALUE : undefined\}/)
     assert.match(css, /\.glass\s*\{[^}]*var\(--omnimux-surface-l1-bg\)/s)
     assert.match(css, /\.glass\s*\{[^}]*var\(--omnimux-surface-l1-backdrop\)/s)
-  })
-
-  it('StageHeader forwards to PageHeader for backward compatibility', () => {
-    const src = readFileSync(join(here, 'StageHeader.tsx'), 'utf8')
-    assert.match(src, /PageHeader/, 'StageHeader must forward to PageHeader')
   })
 })

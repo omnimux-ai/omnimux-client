@@ -52,8 +52,10 @@
       }
     ],
     "seamsConsumed": [
+      "assetLibrary",
+      "ffmpegResolver",
       "headlessSkill",
-      "ffmpegResolver"
+      "inspirationLibrary"
     ],
     "storageDomains": [
       "temp/video_output/"

@@ -23,8 +23,6 @@ export const inject = ['tools', 'systemPrompt']
 export { ClipDomainError } from './errors.js'
 export { resolveClipPaths, ensureClipDirs } from './paths.js'
 export { createClipTools, objectParams } from './tools.js'
-export { applyOperations, CLIP_EDIT_TYPES } from './timeline/ops.js'
-export { diagnoseTimeline } from './timeline/diagnostics.js'
 export { createProjectStore } from './store/projectStore.js'
 
 /**

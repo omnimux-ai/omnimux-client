@@ -1,6 +1,6 @@
 # dsh-ui-kit
 
-DeepSeek Harness 插件共用 UI 包。扩容结构性组件与原子控件：Button / SearchField / InputField / Toolbar / FilterBar / Dialog / EmptyState / StageContainer / StageHeader / PageHeader / Tabs / StatBar / ActionRow，几何对齐 OmniMux 工作台（控件 32px，工具栏 44–48px），颜色 100% 消费官方 `--dsw-alias-*` / `--dsw-specific-*` Token。
+DeepSeek Harness 插件共用 UI 包。扩容结构性组件与原子控件：Button / SearchField / InputField / Toolbar / FilterBar / Dialog / EmptyState / StageContainer / PageHeader / Tabs / StatBar，几何对齐 OmniMux 工作台（控件 32px，工具栏 44–48px），颜色 100% 消费官方 `--dsw-alias-*` / `--dsw-specific-*` Token。
 
 这是 **共享组件库**，不是 Cordis 插件：没有 `dsh.bundle` / `cordis.patch.yml`。消费方（personal / product 插件的 Client bundle）把它打进自己的 `client.js`，并把 `react`、`react-dom`、`@deepseek-ai/dsh-client-ui-primitives` 保持 external。
 
@@ -45,10 +45,9 @@ peer：`react`、`react-dom`、`@deepseek-ai/dsh-client-ui-primitives`（与宿�
 
 ## 组件 API
 
-### 1. PageHeader & StageHeader
+### 1. PageHeader
 
 一级 Stage 顶栏标准页头。标题字号严格采用裁定真源 **`20px / 600 / 28px`**。
-`StageHeader` 保持向后兼容（作为 `PageHeader` 的转发别名）。
 
 ```tsx
 import { PageHeader } from 'dsh-ui-kit'
@@ -152,29 +151,7 @@ import { StatBar } from 'dsh-ui-kit'
 
 ---
 
-### 4. ActionRow
-
-二级操作行容器，保持单行流不换行（`flex-wrap: nowrap`），支持左侧主次操作与右侧辅助操作。
-
-```tsx
-import { ActionRow, Button } from 'dsh-ui-kit'
-
-<ActionRow
-  primaryAction={<Button variant="primary">批量导出</Button>}
-  secondaryActions={<Button variant="secondary">重试失败项</Button>}
-  rightActions={<Button variant="ghost">查看帮助</Button>}
-/>
-```
-
-| Prop | 类型 | 说明 |
-|---|---|---|
-| `primaryAction` | `ReactNode` | 左侧主行动点 |
-| `secondaryActions` | `ReactNode` | 左侧次级操作项 |
-| `rightActions` | `ReactNode` | 右侧操作项（自动应用 `margin-left: auto`） |
-
----
-
-### 5. Button / IconButton
+### 4. Button / IconButton
 
 ```tsx
 import { Button, IconButton } from 'dsh-ui-kit'
@@ -201,7 +178,7 @@ import { IconPlusOutline16, IconRefreshOutline16 } from '@deepseek-ai/dsh-client
 
 ---
 
-### 6. SearchField
+### 5. SearchField
 
 ```tsx
 <SearchField
@@ -216,7 +193,7 @@ import { IconPlusOutline16, IconRefreshOutline16 } from '@deepseek-ai/dsh-client
 
 ---
 
-### 7. InputField / DropdownSelect
+### 6. InputField / DropdownSelect
 
 ```tsx
 <InputField
@@ -243,7 +220,7 @@ import { IconPlusOutline16, IconRefreshOutline16 } from '@deepseek-ai/dsh-client
 
 ---
 
-### 8. Toolbar / FilterBar
+### 7. Toolbar / FilterBar
 
 ```tsx
 <FilterBar
@@ -255,7 +232,7 @@ import { IconPlusOutline16, IconRefreshOutline16 } from '@deepseek-ai/dsh-client
 
 ---
 
-### 9. Dialog / ModalDialog / ConfirmModal
+### 8. Dialog / ModalDialog / ConfirmModal
 
 `ModalDialog` 的 `titleIcon` 可在标题旁放置装饰图标。传入图标时，宿主 Modal 提供遮罩、键盘与焦点管理，读屏使用 `title` 作为弹窗名称。
 
@@ -277,7 +254,7 @@ import { IconPlusOutline16, IconRefreshOutline16 } from '@deepseek-ai/dsh-client
 
 ---
 
-### 10. GenWaveCard
+### 9. GenWaveCard
 
 点阵生成动效卡（canvas 绘制 28×29 点阵 + 尺寸/亮度双波场 + 同层椭圆进度胶囊）。**固定深色既定视觉**：色值封装在 `genWavePalette.ts`（实测色），不消费 `--dsw-alias-*`；深色宿主直接放置即可。
 
@@ -297,7 +274,7 @@ import { GenWaveCard } from 'dsh-ui-kit'
 
 ---
 
-### 11. Workbench 侧栏入口（`createWorkbenchSidebarEntry` / `createWorkbenchStageStore`）
+### 10. Workbench 侧栏入口（`createWorkbenchSidebarEntry` / `createWorkbenchStageStore`）
 
 所有挂载在左侧栏“新会话”下方的 Workbench Tab 一级入口统一复用 `createWorkbenchSidebarEntry`，无需在各插件内复制 `window.__omnimuxWorkbench` 轮询垫片（完整全局接缝清单见 [client-window-seams.md](../../docs/contracts/client-window-seams.md)）。
 
@@ -323,7 +300,7 @@ export function mountSidebarEntry(_stage, t, locale) {
 
 ---
 
-### 12. 社媒 6 原型卡片与自然列流瀑布流（`dsh-ui-kit/social-card`）
+### 11. 社媒 6 原型卡片与自然列流瀑布流（`dsh-ui-kit/social-card`）
 
 按需子路径，未导入时零打包体积开销，供灵感社区画廊与会话搜索工具视图共享：
 
@@ -345,7 +322,7 @@ import {
 
 ---
 
-### 13. 统一素材与媒体选择弹窗（`dsh-ui-kit/picker-dialog` / `picker-primitives` / `picker-dialog-contract`）
+### 12. 统一素材与媒体选择弹窗（`dsh-ui-kit/picker-dialog` / `picker-primitives` / `picker-dialog-contract`）
 
 按需子路径，未导入时零打包体积开销，沉淀 OmniMux 统一 1016px（6 列 156px 微卡 + 16px 间距）选择器规范，供 Hub（资产库/产品库/灵感库）与垂直插件（如 `omnimux-influencer`）共享单一真源：
 
@@ -359,7 +336,7 @@ import { MediaPickerDialog } from 'dsh-ui-kit/picker-dialog'
 
 ---
 
-### 14. 媒体卡片（`MediaCard` / `CardGrid`）
+### 13. 媒体卡片（`MediaCard` / `CardGrid`）
 
 `MediaCard` 默认提供 `variant="boxed"` 框式卡片（兼容现有产品与资源视图），并支持 `variant="tray"` 与 `aspectRatio="16:10"` 无外框托盘样式（同款于资产库 16:10 圆角展台 + 无框标题行与相对时间底栏）：
 
@@ -423,17 +400,16 @@ node --test src/kit-export.test.js
   - `AnimatedNumber`：全量等宽数字（`tabular-nums`），仅在实时增量场景显式 `animate={true}` 补间。
   - `usePrefersReducedMotion()` / `getPrefersReducedMotion()`：SSR/JSDOM 安全的系统减弱动态效果订阅。
 
-## 社媒平台与席位原语（`dsh-ui-kit/social-platforms` / `dsh-ui-kit/social-seat`）
+## 社媒平台原语（`dsh-ui-kit/social-platforms`）
 
 - **`dsh-ui-kit/social-platforms`**：零 DOM 依赖子路径，导出规范平台列表 `CANONICAL_PLATFORMS`（`['tiktok', 'instagram', 'youtube', 'x', 'facebook']`）、全量运营平台列表 `EXTENDED_SOCIAL_PLATFORMS`（追加 `douyin`、`xhs`、`kuaishou`、`wechat-channels`、`bilibili`）、显式方言转换（`normalizePlatformId` / `toSocialPlatformId` 输出运营存储方言 `xhs`/`wechat-channels`、`toContentPlatformId` 输出内容目录方言 `xiaohongshu`/`wechat-channels`、`toWorkflowPlatformId` 输出视频提取方言 `xiaohongshu`/`wechat_channels`、`toAnalyticsPlatformId` 输出分析网关方言 `twitter`）、点边界域名匹配与平台识别（`PLATFORM_HOST_DOMAINS`、`normalizeSocialHostname`、`hostMatchesDomain`、`urlMatchesDomains`、`detectPlatformFromHost`、`detectPlatformFromUrl`）、多平台 URL/ID 提取及标准直链合成（`extractTikTokPost`、`extractTikTokVideoId`、`extractTweetId`、`extractYouTubeVideoId`、`extractYouTubeChannelId`、`extractInstagramPost`、`extractInstagramShortcode`、`extractDouyinVideoId`、`extractXhsNoteId`、`synthesizedPostUrl`），以及平台元数据查询 `getPlatformMeta(id)`（统一展示名、官方品牌色常量与 `var(--dsw-alias-label-secondary)` 未知平台回退），与全平台矢量徽标及单色图形规格 `SOCIAL_PLATFORM_ICONS` / `getPlatformIconSpec(id)`（含 `badge`/`mono` 双变体与 `badgeSurface` 对比度策略）。
-- **`dsh-ui-kit/social-seat`**：零 DOM 依赖子路径，统一导出席位错误码常量 `SOCIAL_SEAT_CODES`、状态判断（`isSocialSeatCode`、`isSocialSeatConflictCode`、`isSeatFrozen`、`seatUnusableReason`）、载荷读取（`pickAccountSeat`、`pickSeatsSummary`、`parseSocialSeatTag`、`extractSocialSeatError`）以及续期展示与计算（`formatSeatDate`、`computeSeatRenewPreview`、`seatGraceDaysRemaining`）。
 - **`dsh-ui-kit/masonry-layout`**：零 DOM 依赖子路径，导出跨插件通用的瀑布流分列算法（`DEFAULT_ASPECT_RATIO`、`CARD_CHROME_RATIO`、`cardRatioOf`、`cardHeightOf`、`distributeColumns`、`columnsForWidth`）。
 
 ## 专家像素头像
 
 `dsh-ui-kit/pixel-avatar` 的 `generatePixelAvatarDataUrl(seed, { size })` 在浏览器和 Node 中按同一种子生成确定性 SVG data URL。输入框和专家市场使用同一实现，市场构建将它打包进 Host 的头像模块，使已安装的旧版 UI kit 仍可使用。
 
-### 15. 浮动输入卡（`ComposerCard`）
+### 14. 浮动输入卡（`ComposerCard`）
 
 对齐宿主对话输入框视觉与交互语义的可复用浮动输入卡容器：默认渲染 `--dsw-radius-panel`（`28px`）圆角卡片与无边框可滚动输入视口，支持 `surface="solid" | "glass"`（`glass` 启用 L1 磨砂玻璃与 `data-omnimux-surface="l1-glass"`），聚焦叠加微弱 `--omnimux-accent-halo`，右侧内置 `32px` 圆形主行动点按钮（支持 `"send"` / `"stop"` / `"sending"` 三态，消费 `--omnimux-accent-solid`），点击卡片空白处自动聚焦输入区。根元素使用 `data-dsh-ui-kit-composer-card` 以避免与单会话压缩器样式勾连。
 
@@ -456,7 +432,7 @@ import { ComposerCard } from 'dsh-ui-kit'
 
 ---
 
-### 16. 开关（`Switch`）
+### 15. 开关（`Switch`）
 
 遵循 Apple macOS 分组表单与 `DESIGN.md` v3.0 契约的胶囊开关原语：基于 `aria-checked` 单一状态源驱动，开启轨道消费 `--omnimux-accent-solid`，滑块使用 `320ms` `--omnimux-motion-ease-spring` 与 `corner-shape: round`，并通过 `::after` 扩展纵向热区至 `>= 40px`；`prefers-reduced-motion: reduce` 下自动折叠过渡动画。
 

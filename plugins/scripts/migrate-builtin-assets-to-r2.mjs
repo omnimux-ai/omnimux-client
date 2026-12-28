@@ -249,17 +249,8 @@ export function replaceProjectAssets(manifest) {
   console.log(`[Phase 3] 开始替换工程文件中的外部外链并预置元数据...`);
 
   const TARGET_FILES = [
-    resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/builtin-apps.json'),
-    resolve(REPO_ROOT, 'plugins/omnimux-apps/src/shared/builtinCatalogData.ts'),
     resolve(REPO_ROOT, 'plugins/omnimux-workflow/src/client/projects/presetWorkflows.js'),
     resolve(REPO_ROOT, 'plugins/omnimux-workflow/src/client/projects/AppTab.jsx'),
-    resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-3d-cute-vfx.workflow.json'),
-    resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-app-demo.workflow.json'),
-    resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-apparel-tryon.workflow.json'),
-    resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-chasing-product.workflow.json'),
-    resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-fall-down-durability.workflow.json'),
-    resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-product-spotlight.workflow.json'),
-    resolve(REPO_ROOT, 'plugins/omnimux-apps/catalog/presets/app-creatify-ugc-selfie.workflow.json'),
   ];
 
   let totalReplacements = 0;

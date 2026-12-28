@@ -355,8 +355,8 @@ test('slot-contracts unit tests pass', () => {
   strictEqual(res.status, 0, `slot-contracts unit tests failed: ${res.stderr}\n${res.stdout}`)
 })
 
-test('asar integrity engine and presets patcher unit tests pass', () => {
-  const res = spawnSync('node', ['--test', resolve(here, 'patch-asar-agent-presets.test.mjs')], {
+test('asar integrity engine unit tests pass', () => {
+  const res = spawnSync('node', ['--test', resolve(here, 'asar-integrity-engine.test.mjs')], {
     cwd: repoRoot,
     encoding: 'utf8',
     env: nestedTestEnv,
