@@ -16,8 +16,8 @@
 
 ### 当前会话真实用户消息显式点名的工作区外本地媒体安全放行
 
-- 输入范围：当前会话真实用户消息（含 `deriveMessages()` 与压缩回退 `readEvents()`）中点名的绝对路径、`@/path`、带空格与转义空格路径、中文标点包裹路径；反向输入包括未点名同目录文件、前缀/后缀伪相似路径、非真实用户消息来源（`tool`、`model`、`runtime-context`、`agent-instructions`、`omnimux-workbench`、缺失 `source.kind`）、非媒体后缀（`.env`、`.txt`、`.svg`）、伪装成 `.png` 的 HTML/SVG 载荷、叶节点软链接以及 HTTP `/media/contact-sheet`、`/media/index`、`/media/notes/resolve` 原始 `path`/`sourceUrl`。
-- 性质：仅在当前会话真实用户消息中以合法词边界显式点名、且通过异步 `lstat` 非软链、`realpath`、媒体后缀校验与 `O_RDONLY | O_NOFOLLOW` 2048 字节主动载荷嗅探的本地常规媒体文件允许读取；其余全部保持 `path-denied`（HTTP 保持 `403`）。
+- 输入范围：当前会话真实用户消息（含 `deriveMessages()` 与压缩回退 `readEvents()`）中点名的绝对路径、`@/path`、带空格与转义空格路径、中文标点包裹路径；反向输入包括未点名同目录文件、前缀/后缀伪相似路径、URL 查询参数 `=`、非真实用户消息来源（`tool`、`model`、`runtime-context`、`agent-instructions`、`omnimux-workbench`、缺失 `source.kind`）、非媒体后缀（`.env`、`.txt`、`.svg`）、伪装成 `.png` 的 HTML/SVG/超过 2048B 注释填充 HTML/`<iframe>` 载荷、叶节点与父目录软链接、`file://` 与 `//host/share` 以及 HTTP `/media/contact-sheet`、`/media/index`、`/media/notes/resolve` 原始 `path`/`sourceUrl`。
+- 性质：仅在当前会话真实用户消息中以合法词边界显式点名、且通过逐级祖先目录非软链 `lstat` 校验（macOS 仅允许 `/var`、`/tmp` 系统根软链）、`realpath`、媒体后缀校验与 `O_RDONLY | O_NOFOLLOW` 复用 `clipVault.sniffMime` 媒体魔数白名单校验的本地常规媒体文件允许读取；其余全部保持 `path-denied`（HTTP 保持 `403`）。
 - 属性用例：`plugins/plugins/omnimux-clip/src/tools.test.js`
 - 撤回后失败：仅撤回 `plugins/plugins/omnimux-clip/src/media/authorizeToolMedia.js` 修改并运行 `node --test --test-name-pattern="#1403" plugins/plugins/omnimux-clip/src/tools.test.js`，`clip_look_media({ path: outsideVideo, count: 2 })` 抛出 `ClipDomainError [path-denied]: Media is outside the workspace or unsupported. Use inspirationId, libraryAssetId, @inspiration/{id}, or @asset/{id}.`（退出码 1）。
 - 恢复后通过：恢复修改后以同一命令复跑，1/1 通过，退出码 0。

@@ -2820,22 +2820,34 @@ test('clip media tools allow local media explicitly referenced in human user mes
   const outsideText = join(outsideDir, 'notes.txt')
   const outsideSvg = join(outsideDir, 'vector.svg')
   const outsideSpoofPng = join(outsideDir, 'spoof.png')
+  const outsidePaddedHtml = join(outsideDir, 'padded.png')
+  const outsideIframeHtml = join(outsideDir, 'iframe.png')
   const outsideSym = join(outsideDir, 'linked.mp4')
-  const videoBytes = Buffer.from('user-referenced-outside-video-bytes')
+  const outsideRealSubdir = join(outsideDir, 'real-sub')
+  const outsideLinkSubdir = join(outsideDir, 'linked-sub')
+  mkdirSync(outsideRealSubdir, { recursive: true })
+  symlinkSync(outsideRealSubdir, outsideLinkSubdir)
+  const outsideRealTarget = join(outsideRealSubdir, 'via-parent.mp4')
+  const outsideViaAncestorSym = join(outsideLinkSubdir, 'via-parent.mp4')
+  const mp4Magic = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00])
+  const videoBytes = Buffer.concat([mp4Magic, Buffer.from('user-referenced-outside-video-bytes')])
   const videoSha = createHash('sha256').update(videoBytes).digest('hex')
-  const spacedBytes = Buffer.from('user-referenced-spaced-video-bytes')
+  const spacedBytes = Buffer.concat([mp4Magic, Buffer.from('user-referenced-spaced-video-bytes')])
   const spacedSha = createHash('sha256').update(spacedBytes).digest('hex')
-  const cjkBytes = Buffer.from('user-referenced-cjk-video-bytes')
+  const cjkBytes = Buffer.concat([mp4Magic, Buffer.from('user-referenced-cjk-video-bytes')])
   const cjkSha = createHash('sha256').update(cjkBytes).digest('hex')
   writeFileSync(outsideVideo, videoBytes)
   writeFileSync(outsideSpaced, spacedBytes)
   writeFileSync(outsideCjk, cjkBytes)
-  writeFileSync(outsideSibling, Buffer.from('do-not-read-sibling'))
-  writeFileSync(outsidePrefixed, Buffer.from('prefixed-video-bytes'))
+  writeFileSync(outsideRealTarget, videoBytes)
+  writeFileSync(outsideSibling, Buffer.concat([mp4Magic, Buffer.from('do-not-read-sibling')]))
+  writeFileSync(outsidePrefixed, Buffer.concat([mp4Magic, Buffer.from('prefixed-video-bytes')]))
   writeFileSync(outsideDotEnv, 'SECRET=1')
   writeFileSync(outsideText, 'private text')
   writeFileSync(outsideSvg, '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
   writeFileSync(outsideSpoofPng, '<!-- comment --><html><script>alert(1)</script></html>')
+  writeFileSync(outsidePaddedHtml, `<!-- ${'a'.repeat(3000)} --><html><script>alert(1)</script></html>`)
+  writeFileSync(outsideIframeHtml, '<iframe src="https://evil.example"></iframe>')
   symlinkSync(outsideVideo, outsideSym)
 
   const h = fixture(t, {
@@ -2861,7 +2873,7 @@ test('clip media tools allow local media explicitly referenced in human user mes
       source: { kind: 'user' },
       content: [{
         type: 'text',
-        text: `@${outsideVideo} /video-deconstruct "${outsideSpaced.replace(/ /g, '\\ ')}" 请分析：${outsideCjk}，提取镜头 ${outsidePrefixed} ${outsideDotEnv} ${outsideText} ${outsideSvg} ${outsideSpoofPng} ${outsideSym}`,
+        text: `@${outsideVideo} /video-deconstruct "${outsideSpaced.replace(/ /g, '\\ ')}" 请分析：${outsideCjk}，提取镜头 ${outsidePrefixed} ${outsideDotEnv} ${outsideText} ${outsideSvg} ${outsideSpoofPng} ${outsidePaddedHtml} ${outsideIframeHtml} ${outsideSym} ${outsideViaAncestorSym}`,
       }],
     }],
   })
@@ -2933,13 +2945,16 @@ test('clip media tools allow local media explicitly referenced in human user mes
     { messages: [{ role: 'user', source: { kind: 'agent-instructions' }, content: [{ type: 'text', text: outsideVideo }] }] },
     { messages: [{ role: 'user', source: { kind: 'omnimux-workbench' }, content: [{ type: 'text', text: outsideVideo }] }] },
     { messages: [{ role: 'user', content: [{ type: 'text', text: outsideVideo }] }] },
+    { messages: [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: `https://example.invalid/?x=${outsideVideo}` }] }] },
+    { messages: [], events: [{ type: 'user/message', data: { source: { kind: 'runtime-context' }, content: [{ type: 'text', text: outsideVideo }] } }] },
+    { messages: [], events: [{ type: 'user/message', data: { content: [{ type: 'text', text: outsideVideo }] } }] },
   ]
   for (const untrusted of untrustedCases) {
     await rejectsCode(h.execute('clip_look_media', { path: outsideVideo }, makeExec(untrusted)), 'path-denied')
   }
 
-  // 6) Non-media extensions, active spoofed payloads, and symlink leaves stay blocked even when mentioned by human user.
-  for (const blockedPath of [outsideDotEnv, outsideText, outsideSvg, outsideSpoofPng, outsideSym]) {
+  // 6) Non-media extensions, non-media-magic spoofed payloads (including >2048B padded HTML & iframe fragments), and leaf/parent symlinks stay blocked.
+  for (const blockedPath of [outsideDotEnv, outsideText, outsideSvg, outsideSpoofPng, outsidePaddedHtml, outsideIframeHtml, outsideSym, outsideViaAncestorSym, `file://${outsideVideo}`, `//host/share/video.mp4`]) {
     await rejectsCode(h.execute('clip_look_media', { path: blockedPath }, humanExec), 'path-denied')
   }
 

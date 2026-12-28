@@ -9,29 +9,56 @@
 import { constants as fsConstants, realpathSync, statSync } from 'node:fs'
 import { lstat as fsLstat, open as fsOpen, realpath as fsRealpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isAbsolute, join, parse as parsePath, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ClipDomainError, safeClipLabel } from '../errors.js'
 import { resolveWorkflowBinding } from '../live/command-broker.js'
 import { getBuiltInEditingTemplate, getBuiltInGraphicTemplate, resolveCustomGraphicTemplate } from '../templates/catalog.js'
+import { sniffMime } from './clipVault.js'
 
 const LOCAL_MEDIA_ROUTE = '/omnimux-workflow/api/local-file'
 const MEDIA_FILE_RE = /\.(?:mp4|m4v|mov|webm|mkv|avi|mp3|m4a|aac|wav|flac|ogg|opus|png|jpe?g|webp|gif|avif|bmp)$/i
 const WORKSPACE_ID_RE = /^ws_[A-Za-z0-9_-]{1,128}$/u
-const LEFT_PATH_DELIM_RE = /^[\s@'"`(\[{<（【「『《,;:，；：。、=]$/u
+const LEFT_PATH_DELIM_RE = /^[\s@'"`(\[{<（【「『《,;:，；：。、]$/u
 const RIGHT_PATH_DELIM_RE = /^[\s'"`)\]}>）】」』》,;:!?，；：。、！？]$/u
 const EXPECTED_MISSING_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'])
 const URL_SCHEME_RE = /^(?:[a-z][a-z\d+.-]*:\/\/|\/\/|(?:blob|data|file|javascript):)/i
+const DARWIN_OS_ROOT_SYMLINKS = new Map([
+  ['/var', '/private/var'],
+  ['/tmp', '/private/tmp'],
+])
 
-function sniffUnsupportedActiveContent(head) {
-  if (!head || head.length === 0) return false
-  const text = head.subarray(0, Math.min(head.length, 2048)).toString('utf8').trimStart().toLowerCase()
-  const withoutComments = text.replace(/^(?:<!--[\s\S]*?-->\s*)+/g, '')
-  return withoutComments.startsWith('<svg')
-    || (withoutComments.startsWith('<?xml') && withoutComments.includes('<svg'))
-    || withoutComments.startsWith('<!doctype html')
-    || withoutComments.startsWith('<html')
-    || withoutComments.includes('<script')
+async function hasNonOsSymlinkInChain(normalizedPath) {
+  const { root } = parsePath(normalizedPath)
+  const rel = normalizedPath.slice(root.length)
+  const parts = rel.split(sep).filter(Boolean)
+  let current = root
+  for (let i = 0; i < parts.length; i += 1) {
+    current = join(current, parts[i])
+    let st
+    try {
+      st = await fsLstat(current)
+    } catch (error) {
+      if (!EXPECTED_MISSING_CODES.has(error?.code)) {
+        console.warn('[omnimux-clip] ancestor lstat failed for user-referenced media:', error?.code ?? error?.message ?? error)
+      }
+      return true
+    }
+    if (st.isSymbolicLink()) {
+      if (process.platform === 'darwin' && i === 0 && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
+        try {
+          if (await fsRealpath(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue
+        } catch (error) {
+          console.warn('[omnimux-clip] macOS root symlink check failed:', error?.code ?? error?.message ?? error)
+          return true
+        }
+      }
+      return true
+    }
+    if (i < parts.length - 1 && !st.isDirectory()) return true
+    if (i === parts.length - 1 && (!st.isFile() || st.size <= 0)) return true
+  }
+  return false
 }
 
 function buildCandidatePathForms(rawInput, normalized, realPath) {
@@ -130,9 +157,8 @@ async function sessionHumanUserMentionedAny(session, forms, signal) {
       const events = await session.readEvents()
       if (Array.isArray(events)) {
         for (const ev of events) {
-          if (ev?.type === 'user/message' && ev?.data?.source?.kind === 'user') {
-            const content = ev.data.content ?? ev.data.message?.content
-            if (matchesAny(content)) return true
+          if (ev?.type === 'user/message' && ev?.data?.source?.kind === 'user' && (ev.data.role === undefined || ev.data.role === 'user')) {
+            if (matchesAny(ev.data.content)) return true
           }
         }
       }
@@ -156,16 +182,7 @@ async function authorizeSessionUserReferencedMedia(rawRef, session, signal) {
   if (!isAbsolute(expanded)) return null
   const normalized = resolve(expanded)
   if (!MEDIA_FILE_RE.test(normalized)) return null
-  let lst
-  try {
-    lst = await fsLstat(normalized)
-  } catch (error) {
-    if (!EXPECTED_MISSING_CODES.has(error?.code)) {
-      console.warn('[omnimux-clip] lstat failed for user-referenced media:', error?.code ?? error?.message ?? error)
-    }
-    return null
-  }
-  if (lst.isSymbolicLink() || !lst.isFile() || lst.size <= 0) return null
+  if (await hasNonOsSymlinkInChain(normalized)) return null
   let realPath
   try {
     realPath = await fsRealpath(normalized)
@@ -183,7 +200,7 @@ async function authorizeSessionUserReferencedMedia(rawRef, session, signal) {
     fh = await fsOpen(realPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
     const st = await fh.stat()
     if (!st.isFile() || st.size <= 0) return null
-    const sampleSize = Math.min(Number(st.size), 2048)
+    const sampleSize = Math.min(Number(st.size), 64)
     const head = Buffer.allocUnsafe(sampleSize)
     let readTotal = 0
     while (readTotal < sampleSize) {
@@ -192,7 +209,8 @@ async function authorizeSessionUserReferencedMedia(rawRef, session, signal) {
       if (!bytesRead) break
       readTotal += bytesRead
     }
-    if (sniffUnsupportedActiveContent(head.subarray(0, readTotal))) return null
+    const sniffed = sniffMime(head.subarray(0, readTotal))
+    if (!sniffed) return null
     return `${LOCAL_MEDIA_ROUTE}?${new URLSearchParams({ path: realPath, rev: `${st.mtimeMs}:${st.size}` })}`
   } catch (error) {
     if (!EXPECTED_MISSING_CODES.has(error?.code)) {
