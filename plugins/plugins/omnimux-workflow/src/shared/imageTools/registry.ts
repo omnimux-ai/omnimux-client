@@ -16,6 +16,15 @@ export const IMAGE_TOOL_REGISTRY: readonly ImageToolMeta[] = Object.freeze([
     order: 10,
   },
   {
+    id: 'hd_upscale',
+    labelKey: 'imgTool.hdUpscale.title',
+    titleKey: 'imgTool.hdUpscale.title',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    order: 15,
+  },
+  {
     id: 'multi_angle',
     labelKey: 'imgTool.multiAngle.title',
     titleKey: 'imgTool.multiAngle.title',
