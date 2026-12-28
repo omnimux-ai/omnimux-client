@@ -853,7 +853,7 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_publish_manage',
-    description: 'Manage publish drafts across 10 platforms, stage media by SHA-256, run publish_now or schedule_publish (confirm: true), pause/resume schedules, open post manager, cancel/retry tasks, or resolve uncertain records.',
+    description: 'Manage publish drafts across 10 platforms, stage media by SHA-256, run publish_now, schedule_publish, or reschedule (confirm: true), pause/resume schedules, open post manager, cancel/retry tasks, or resolve uncertain records.',
     parameters: objectParams({
       action: {
         type: 'string',
@@ -868,6 +868,7 @@ export function apply(ctx, config = {}) {
           'confirm_publish',
           'publish_now',
           'schedule_publish',
+          'reschedule',
           'emergency_pause',
           'resume_paused',
           'open_post_manager',
@@ -910,12 +911,12 @@ export function apply(ctx, config = {}) {
       resolution: { type: 'string', enum: ['confirmed_published', 'confirmed_not_published'] },
       reason: { type: 'string' },
       publishedUrl: { type: 'string' },
-      scheduledAt: { type: 'string', description: 'ISO start datetime for schedule_publish' },
+      scheduledAt: { type: 'string', description: 'ISO start datetime for schedule_publish or reschedule' },
       staggerMinutes: { type: 'number', description: 'Stagger interval in minutes between accounts (0-240)' },
       jitterMinutes: { type: 'number', description: 'Positive deterministic jitter window in minutes (0-60)' },
       missedGraceMinutes: { type: 'number', description: 'Offline missed grace window in minutes (default 60)' },
       rescheduleFrom: { type: 'string', description: 'Optional ISO start time when resuming paused tasks' },
-      confirm: { type: 'boolean', description: 'Required true for confirm_publish, publish_now, schedule_publish, emergency_pause, resolve_uncertain, clear_records, delete' },
+      confirm: { type: 'boolean', description: 'Required true for confirm_publish, publish_now, schedule_publish, reschedule, emergency_pause, resolve_uncertain, clear_records, delete' },
     }),
     output: jsonOut,
     execute: (args) => safeTool((a) => dispatcher.managePublish(a, { caller: 'agent' }), args),

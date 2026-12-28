@@ -238,9 +238,9 @@ describe('Auto Ops UI pure helpers & end-to-end SocialStage flows', () => {
       await new Promise((r) => setTimeout(r, 20))
     })
 
-    const topTabs = [...mount.querySelectorAll('[role="tab"]')]
-    assert.equal(topTabs.length, 7)
-    assert.ok(topTabs.some((el) => el.textContent.includes(dictZh.tabDevices)), 'Devices tab missing')
+    const topTabs = [...mount.querySelectorAll('.omnimux-social-tabs-wrap [role="tab"]')]
+    assert.equal(topTabs.length, 4)
+    assert.ok(topTabs.some((el) => el.textContent.includes(dictZh.tabAccounts)), 'Accounts tab missing')
     const autoTab = topTabs.find((el) => el.textContent.includes(dictZh.tabAutomation))
     assert.ok(autoTab, 'Auto Ops tab missing')
 

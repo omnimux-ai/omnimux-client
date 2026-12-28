@@ -3,7 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
+import { createSocialDispatcher } from '../dispatcher.js'
+import { createHttpHandler } from '../http-routes.js'
 import { createMediaStore } from './media-store.js'
+import { createPublishOrchestrator } from './orchestrator.js'
 import { createPublishRuntime, isRetryableTask } from './orchestrator-runtime.js'
 import { buildTaskSchedules, computeDeterministicJitterMs, createPublishScheduler } from './publish-scheduler.js'
 import { createPublishRecordsStore } from './records-store.js'
@@ -257,5 +260,134 @@ describe('publish-scheduler staggered timing, anti-stampede, and circuit breaker
     assert.ok(savedRec.tasks[0].evidenceImage?.id)
     assert.deepEqual(breakerCalls, [{ accId: 'acc_auth', reason: 'captcha_detected' }])
     assert.equal(notifyCalls[0].status, 'needs_human_auth')
+  })
+
+  it('supports atomic reschedule with confirm, future-time, status, and agent_usable guards across orchestrator and HTTP', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'omx-soc-resched-'))
+    tempDirs.push(dir)
+    const recordsStore = createPublishRecordsStore({ paths: { publishRecordsFile: join(dir, 'publish-records.json') } })
+    const mediaStore = createMediaStore({ paths: { mediaDir: join(dir, 'media') } })
+    const futureA = Date.now() + 2 * 60 * 60_000
+    const futureB = Date.now() + 5 * 60 * 60_000
+    const futureC = Date.now() + 8 * 60 * 60_000
+    const pastTime = Date.now() - 10 * 60_000
+
+    let agentUsable = true
+    const accountsStore = {
+      list: async () => [
+        { id: 'acc_r1', platform: 'tiktok', handle: '@r1', status: 'active', agent_usable: agentUsable },
+        { id: 'acc_r2', platform: 'tiktok', handle: '@r2', status: 'active', agent_usable: true },
+      ],
+      getById: async (id) => ({ id, platform: 'tiktok', handle: `@${id}`, status: 'active', agent_usable: id === 'acc_r1' ? agentUsable : true }),
+    }
+    let nudgeCount = 0
+    const orchestrator = createPublishOrchestrator({
+      accountsStore,
+      driver: { listProfiles: async () => ({ profiles: [] }), listProxies: async () => ({ proxies: [] }) },
+      mediaStore,
+      recordsStore,
+      riskController: { acquireWriteSlot: async () => ({ release() {} }) },
+      getScheduler: () => ({ nudge: () => { nudgeCount += 1 } }),
+    })
+
+    const rec = await recordsStore.create({
+      platform: 'tiktok',
+      title: 'Reschedulable post',
+      accounts: [
+        { id: 'acc_r1', platform: 'tiktok', handle: '@r1' },
+        { id: 'acc_r2', platform: 'tiktok', handle: '@r2' },
+      ],
+    })
+    const [t1, t2] = rec.tasks
+    await recordsStore.updateTask(rec.id, t1.id, {
+      status: 'scheduled',
+      scheduledAt: new Date(futureA).toISOString(),
+      effectiveRunAt: new Date(futureA).toISOString(),
+      jitterMinutes: 5,
+    })
+    await recordsStore.updateTask(rec.id, t2.id, {
+      status: 'paused_schedule',
+      reasonCode: 'auth_circuit_breaker',
+      scheduledAt: new Date(futureA).toISOString(),
+      effectiveRunAt: new Date(futureA).toISOString(),
+      jitterMinutes: 0,
+    })
+
+    // Missing confirm -> rejected
+    await assert.rejects(
+      () => orchestrator.rescheduleTask({ recordId: rec.id, taskId: t1.id, scheduledAt: new Date(futureB).toISOString(), caller: 'ui' }),
+      /confirm: true/,
+    )
+    // Invalid / past timestamps -> rejected
+    await assert.rejects(
+      () => orchestrator.rescheduleTask({ recordId: rec.id, taskId: t1.id, scheduledAt: 'not-a-date', confirm: true, caller: 'ui' }),
+      /Invalid scheduledAt/,
+    )
+    await assert.rejects(
+      () => orchestrator.rescheduleTask({ recordId: rec.id, taskId: t1.id, scheduledAt: new Date(pastTime).toISOString(), confirm: true, caller: 'ui' }),
+      /past/,
+    )
+
+    // Agent caller blocked when agent_usable=false
+    agentUsable = false
+    await assert.rejects(
+      () => orchestrator.rescheduleTask({ recordId: rec.id, taskId: t1.id, scheduledAt: new Date(futureB).toISOString(), confirm: true, caller: 'agent' }),
+      /disabled AI access|agent_usable|owner/i,
+    )
+    agentUsable = true
+
+    // Successful reschedule of scheduled task wakes scheduler
+    const updated1 = await orchestrator.rescheduleTask({
+      recordId: rec.id,
+      taskId: t1.id,
+      scheduledAt: new Date(futureB).toISOString(),
+      confirm: true,
+      caller: 'ui',
+    })
+    const savedT1 = updated1.tasks.find((t) => t.id === t1.id)
+    assert.equal(savedT1.status, 'scheduled')
+    assert.equal(savedT1.missedGraceMinutes, 60)
+    assert.equal(Date.parse(savedT1.scheduledAt), futureB)
+    assert.ok(Date.parse(savedT1.effectiveRunAt) >= futureB)
+    assert.equal(nudgeCount, 1)
+
+    // Rescheduling paused_schedule preserves paused status
+    const dispatcher = createSocialDispatcher({
+      accountsStore,
+      publishOrchestrator: orchestrator,
+      driver: { listProfiles: async () => ({ profiles: [] }), listProxies: async () => ({ proxies: [] }) },
+    })
+    const http = createHttpHandler(dispatcher, { warn: () => {}, info: () => {}, error: () => {} })
+
+    const noConfirmRes = await http.dispatch({
+      method: 'POST',
+      url: `/omnimux/social/publish/records/${rec.id}/reschedule`,
+      body: { taskId: t2.id, scheduledAt: new Date(futureC).toISOString() },
+    })
+    assert.equal(noConfirmRes.status, 400)
+    assert.equal(noConfirmRes.body.error, 'confirmation-required')
+
+    const httpOk = await http.dispatch({
+      method: 'POST',
+      url: `/omnimux/social/publish/records/${rec.id}/reschedule`,
+      body: { taskId: t2.id, scheduledAt: new Date(futureC).toISOString(), confirm: true },
+    })
+    assert.equal(httpOk.status, 200)
+    const savedT2 = httpOk.body.record.tasks.find((t) => t.id === t2.id)
+    assert.equal(savedT2.status, 'paused_schedule')
+    assert.equal(savedT2.reasonCode, 'auth_circuit_breaker')
+    assert.equal(Date.parse(savedT2.scheduledAt), futureC)
+
+    // Disallow published & uncertain tasks
+    await recordsStore.updateTask(rec.id, t1.id, { status: 'uncertain', ambiguousAfterSubmit: true })
+    await assert.rejects(
+      () => orchestrator.rescheduleTask({ recordId: rec.id, taskId: t1.id, scheduledAt: new Date(futureC).toISOString(), confirm: true, caller: 'ui' }),
+      /uncertain/,
+    )
+    await recordsStore.updateTask(rec.id, t1.id, { status: 'published', ambiguousAfterSubmit: false })
+    await assert.rejects(
+      () => orchestrator.rescheduleTask({ recordId: rec.id, taskId: t1.id, scheduledAt: new Date(futureC).toISOString(), confirm: true, caller: 'ui' }),
+      /cannot be rescheduled/,
+    )
   })
 })

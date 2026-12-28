@@ -20,7 +20,11 @@ OmniMux 统一社媒运营插件（[Beta 内测档位](../../../app/config/plugi
 
 ## 发布记录与后台异步队列
 
-`内容发布` 提供全宽 `撰写内容` 与 `发布记录` 子页（左表单右实时 `内容预览` 分栏），按 10 平台适配器真源约束作品类型、可见范围与标题字数，并支持浏览器拖拽或桌面原生文件选择器上传（`POST /omnimux/social/publish/media/upload`）与只读 Byte-Range 媒体预览（`GET /omnimux/social/publish/media/:sha256`）。发布中心和 Agent 通过同一发布记录服务创建草稿；单 Host 进程内，发往同一记录文件的创建、更新和删除按顺序提交，每次提交读取最新记录并原子替换文件。
+默认入口 `内容排期` 工作区采用三子页结构（`内容日历` 默认、`撰写发布`、`发布记录`）：
+
+- **内容排期日历与拖拽改期**：周/月视图与窄屏日程列表呈现定时及已发布任务，支持按平台筛选、空白时段点击一键带入建议时间撰写，以及对 `scheduled` / `paused_schedule` 任务的拖拽或弹窗改期（`POST /omnimux/social/publish/records/:id/reschedule`，工具面 `social_publish_manage` 新增 `reschedule` 动作，强制 `confirm: true` 与未过期时间校验）。最佳发布时段热力层复用真实分析数据，缺样本时诚实回退为参考时段并标注来源。
+- **三栏撰写与 6 平台手机安全区预览**：支持账号分组快捷勾选，单账号场景自动隐藏左侧选号栏与错峰项；右侧提供 TikTok、小红书、YouTube、Instagram、抖音、X 六平台实时手机预览及可开关安全区遮挡参考带。
+- **10 平台校验与媒体预览**：按 10 平台适配器真源约束作品类型、可见范围与标题字数，支持浏览器拖拽或桌面原生文件选择器上传（`POST /omnimux/social/publish/media/upload`）与只读 Byte-Range 媒体预览（`GET /omnimux/social/publish/media/:sha256`）。发布中心和 Agent 通过同一发布记录服务创建草稿；单 Host 进程内，发往同一记录文件的创建、更新和删除按顺序提交，每次提交读取最新记录并原子替换文件。
 
 - **非阻塞后台队列与 202 Accepted**：UI 发起 `POST /omnimux/social/publish/now`、`POST /publish/records/:id/publish-now` 与 `POST /publish/records/:id/confirm`（默认 `async !== false`）立即持久化 `queued` 状态并返回 `202 Accepted`；发布调度器按 `accountId` 串行消费后台任务（`queued -> preflight -> inject -> submitting -> published|saved_to_platform_draft|needs_human_auth|failed|uncertain`），支持运行/排队中通过 `POST /publish/records/:id/cancel` 取消（`AbortSignal`）、进程重启孤儿任务恢复（`reconcileOrphanedTasks`）、分域清理统计（`GET /publish/records/clear-stats` / `POST /publish/records/clear`，Fail-Closed 保留进行中与存疑态记录）及 6 平台创作者草稿箱保存（`publishAction: 'platform_draft'`），前端立即关闭确认弹窗并通过统一任务进度总线（`GET /progress/stream` SSE + `GET /progress/tasks` 降级轮询与工作台右上角 `活动中心` 浮层）实时追踪发布及数据分析采集进度，活动态任务禁止删除；Agent 工具调用保持默认同步返回（可显式传 `async: true`）。
 - **静默后台窗口与异常自动前置**：默认 `headless: true`（对应 PiBrowse `background: true` 焦点模拟窗口而非泄漏指纹的 `--headless=new`）；遇到 `needs_human_auth`（如 Captcha / 二次验证）时自动调用 `bringToFront` / `focusProfile` 将对应浏览器窗口前置并保留开启状态。
@@ -42,7 +46,7 @@ OmniMux 统一社媒运营插件（[Beta 内测档位](../../../app/config/plugi
 
 - **调度与执行内核**：自建分片定时器 `PlanScheduler`（支持 `daily`、`weekly`、`once`、指定日期与 IANA 时区转换；启动对账清理孤儿任务且不补跑历史积压；连续 3 次整批全败自动熔断暂停）与按设备串行队列 `RunExecutor`（自动重试 0 到 3 次，单次运行人工重跑上限 5 次，超限报 `48000`）。首个内置脚本 `tiktok.warmup`（TikTok 自动养号）覆盖推荐流浏览、关键词视频检索、主页检索与概率互动。
 - **租约隔离与合规边界**：`IosDeviceDriver` 新增 `purpose: 'automation'` 租约，禁止抢占 `ui` 投屏与 `publish` 任务，且持有期间拒绝 Agent 批量操作与切入维护模式。命中验证码或登录拦截（错误码 `20115` / `20133`）立即挂起为 `needs_human_auth` 等待人工接管（绝不绕过验证码）；非英文关键词或评论文本报 `20008`。
-- **双面接口与第 7 页签**：工作台顶栏扩展为 7 页签，在 `内容发布` 与 `数据分析` 之间新增 `自动运营`（含 `脚本库`、`定时计划`、`执行记录` 三子视图、词库弹窗、养号配置抽屉与诊断抽屉）。新增 `/omnimux/social/automation/*` REST 路由与 4 个 Agent 工具（`social_auto_scripts`、`social_auto_plans`、`social_auto_runs`、`social_auto_dicts`，插件总工具数 15），强制执行设备与账号级 `agent_usable=false` 拦截以及非 `dry_run` 操作的 `confirm: true` 守卫。
+- **四大工作区与环境设置抽屉**：工作台顶栏收敛为 4 个核心空间：`内容排期`（默认，含 `内容日历` / `撰写发布` / `发布记录`）、`增长复盘`（数据分析与作品趋势）、`账号矩阵`（下设 `全部账号` / `手机真机` / `风控详情`）、`自动养号`（下设 `脚本库` / `定时计划` / `执行记录` / `浏览器养号`），右上角提供 `环境设置` 滑出抽屉承载运行环境与代理配置；当今日排期、待关注账号、风控提醒或爆发作品任一计数大于 0 时，页签下方呈现紧凑 `今日脉搏` 跳转条。新增 `/omnimux/social/automation/*` REST 路由与 4 个 Agent 工具（`social_auto_scripts`、`social_auto_plans`、`social_auto_runs`、`social_auto_dicts`，插件总工具数 15），强制执行设备与账号级 `agent_usable=false` 拦截以及非 `dry_run` 操作的 `confirm: true` 守卫。
 
 ## 本地开发与验证
 

@@ -203,6 +203,10 @@ describe('Publish records batch actions toggle & batch delete workflow', () => {
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
       await flushUi()
+      const recordsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabRecords))
+      assert.ok(recordsTab)
+      await act(async () => { recordsTab.click() })
+      await flushUi()
 
       // 1. Secondary button `批量操作` appears directly to the left of primary button `新建发布`
       const enterBatchBtn = host.querySelector('[data-pub-batch-enter="true"]')
@@ -450,6 +454,10 @@ describe('Publish records batch actions toggle & batch delete workflow', () => {
 
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
+      await flushUi()
+      const recordsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabRecords))
+      assert.ok(recordsTab)
+      await act(async () => { recordsTab.click() })
       await flushUi()
 
       await act(async () => { host.querySelector('[data-pub-batch-enter="true"]').click() })

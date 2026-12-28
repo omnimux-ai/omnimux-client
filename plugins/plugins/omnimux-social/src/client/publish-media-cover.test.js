@@ -1244,6 +1244,7 @@ describe('PublishComposer & PublishHubTab media menu + video cover integration',
 
     const accounts = [
       { id: 'acc_dy', platform: 'douyin', handle: '@dy', status: 'active', loginState: 'logged_in' },
+      { id: 'acc_dy_2', platform: 'douyin', handle: '@dy_backup', status: 'active', loginState: 'logged_in' },
     ]
 
     try {
@@ -1259,10 +1260,18 @@ describe('PublishComposer & PublishHubTab media menu + video cover integration',
       })
       await flushUi()
 
-      // Switch into compose tab and select single Douyin account automatically
+      // Switch into compose tab and select Douyin account in drawer (2 accounts keep rail visible for mid-upload removal test)
       const composeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('撰写内容'))
       if (composeTab && composeTab.getAttribute('aria-selected') !== 'true') {
         await act(async () => { composeTab.click() })
+        await flushUi()
+      }
+      const drawerEl = document.body.querySelector('[data-account-drawer="true"]')
+      if (drawerEl) {
+        const chk = drawerEl.querySelector('[data-account-id="acc_dy"] input[type="checkbox"]')
+        if (chk) await act(async () => { chk.click() })
+        const confirmDrawer = document.body.querySelector('[data-drawer-confirm-accounts="true"]')
+        if (confirmDrawer) await act(async () => { confirmDrawer.click() })
         await flushUi()
       }
 
