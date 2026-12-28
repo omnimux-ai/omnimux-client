@@ -434,6 +434,10 @@ export function mountToolActivationCoordinator(ctx, deps = {}) {
           return {
             ok: false,
             error: 'domains-required',
+            retryable: true,
+            remediation: `Pass one or more valid domain IDs: ${LAZY_OMNI_AGENT_DOMAINS.join(', ')} (or "all").`,
+            nextAction: ACTIVATE_TOOLS_NAME,
+            missingPrerequisite: 'valid-domain-id',
             availableDomains: [...LAZY_OMNI_AGENT_DOMAINS],
           }
         }
@@ -455,10 +459,19 @@ export function mountToolActivationCoordinator(ctx, deps = {}) {
           }
         }
         const result = activateDomainsForAgent(agent, args.domains)
+        const hasUnknown = result.unknownDomains.length > 0
         return {
           ok: true,
           mode: 'activated',
           ...result,
+          ...(hasUnknown
+            ? {
+                retryable: true,
+                remediation: `Unknown domain(s): ${result.unknownDomains.join(', ')}. Valid IDs: ${LAZY_OMNI_AGENT_DOMAINS.join(', ')} (or "all").`,
+                nextAction: ACTIVATE_TOOLS_NAME,
+                missingPrerequisite: 'valid-domain-id',
+              }
+            : {}),
           nextStepReady: true,
         }
       },

@@ -90,7 +90,7 @@ superseded_by: null
 | 查询社媒账号席位汇总与空席状态 | 发布中心账号侧栏 / `GET /omnimux/accounts/seats` | — | UI-Only | `UI-Only` | 豁免（UI 计费状态展示；Agent 经 `omnimux_accounts_list` 读单账号 `seat` 状态） |
 | 手动续费/激活账号席位（+30 天，20 积分） | 发布中心账号侧栏续费确认弹窗 / `POST /omnimux/accounts/:id/renew` | — | UI-Only | `UI-Only` | 豁免（显式人工计费确认，严禁暴露 Agent 自动扣费工具） |
 | 社媒发布媒体文件预签名 | 发布中心上传 | `omnimux_publish_presign` | L2 | `Implemented` | 否 |
-| 向指定社媒平台创建发布任务（支持 TikTok 草稿上传与直发；透传 `tiktok_options`、`title`、`description`、`photo_cover_index`、`is_aigc`） | 发布中心一键发布 / 上传到草稿箱 | `omnimux_publish_create` | L1 | `Implemented` | 否 |
+| 向指定社媒平台创建发布任务（支持 TikTok 草稿上传与直发；透传 `tiktok_options`、`title`、`description`、`photo_cover_index`、`is_aigc`；支持 `dry_run: true` 确定性预检） | 发布中心一键发布 / 上传到草稿箱 | `omnimux_publish_create` | L1 | `Implemented` | 否 |
 | 查询社媒发布任务状态与流水（兼容 `sent_to_inbox` / `SEND_TO_USER_INBOX` 草稿送达态） | 发布中心状态卡片 / 手动同步 | `omnimux_publish_get` | L1 | `Implemented` | 否 |
 | 灵感社区列表多维查询（透传 17 个筛选键与 `sort: views`） | 灵感社区一级页瀑布流 | `omnimux_inspiration_list` | L1 | `Implemented` | 否 |
 | 获取单条灵感详情与 5D 拆解 | 灵感详情弹窗 | `omnimux_inspiration_get` | L1 | `Implemented` | 否 |
@@ -205,7 +205,7 @@ superseded_by: null
 |---|---|---|---|---|---|
 | 项目会话列出当前项目的创作页画布，有项目库和工作目录但未匹配项目时按会话查找，否则列出全部工作区。工具可用 `include_executions` 附带 Host 全局最近 5 条执行概览，不按当前项目过滤 | `GET /omnimux-workflow/api/workspaces` 列出全部工作区，不含执行记录 | `workflow_list` | L1 | `Implemented` | 否 |
 | 执行工作区或指定节点，使用与界面相同的[线路检查](canvas-generation.md#执行和恢复)。已受理任务按原标识恢复。用 `execution_id` 查询或等待已有执行；支持传入 `max_parallel`（1 到 16 整数，默认随工作区默认 4）覆盖单次运行并行度，以及 `dry_run`、`max_points`、`allow_unknown_cost` 做生前子图预算估算与拦截；就绪拒绝、终态失败与 `nodes[]` 摘要携带可选结构化 `errorDetail`（含 `model`/`group`/`operation`/`supportedOperations`/`suggestedGroups`/`pricing`） | 顶部「运行」及节点生成按钮 / `POST /workspaces/:id/executions` | `workflow_run` | L1 | `Implemented` | 否 |
-| 获取画布快照。用 `node_id` 查询指定节点及其分组生成选项 | 画布加载与节点配置 | `workflow_snapshot` | L1 | `Implemented` | 否 |
+| 获取画布快照。用 `node_id` 查询指定节点及其分组生成选项；用 `include_diagnostics: true` 执行零 LLM 确定性图诊断 | 画布加载与节点配置 | `workflow_snapshot` | L1 | `Implemented` | 否 |
 | 创建新工作区与画布；支持可选 `max_parallel`（1 到 16 整数，默认 4）初始化执行并发度 | 新建工作区按钮 | `workflow_create` | L1 | `Implemented` | 否 |
 | 向画布添加物料/AI生成节点（支持通过 `source` 导入本地路径/URL/`assetId`/`fileId` 媒体并校验非文本 `content`） | 左侧物料库拖拽入画布 | `workflow_node_add` | L1 | `Implemented` | 否 |
 | 更新指定节点的参数与配置。线路分组的选择、默认值及参数校验遵循[画布生成契约](canvas-generation.md#选择和素材)。图片节点的生成方式由参考图绑定派生，不在 patch 中单独选择。支持 `patch.set_media`（将空/生成/导入媒体节点原地导入或替换为本地路径/URL/`assetId`/`fileId`）与 `patch.relink`（恢复断链或重链既有媒体节点），同时拒绝非文本节点误传 `patch.content`；可用 `patch.swap_reference_images` 交换有序参考图卡槽的起始图 | 节点右侧属性面板、导入/替换/重新链接与参考图卡槽的起始图设置 | `workflow_node_update` | L1 | `Implemented` | 否 |

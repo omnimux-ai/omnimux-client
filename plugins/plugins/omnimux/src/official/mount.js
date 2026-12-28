@@ -140,7 +140,7 @@ export function mountOfficial(ctx, deps) {
   )
   tool(
     'omnimux_publish_create',
-    'Create a social post via OmniMux. Requires OmniMux sign-in. Not a scheduling calendar.',
+    'Create a social post via OmniMux. Requires OmniMux sign-in. Pass dry_run=true to validate provider, accounts, permissions, and payload without publishing.',
     {
       provider: { type: 'string', enum: ['tiktok_direct', 'zernio'], required: true },
       account_ids: { type: 'array', required: true, items: { type: 'string' } },
@@ -151,6 +151,7 @@ export function mountOfficial(ctx, deps) {
       description: { type: 'string' },
       photo_cover_index: { type: 'integer' },
       is_aigc: { type: 'boolean' },
+      dry_run: { type: 'boolean', description: 'Validate provider, accounts, permissions, and payload without publishing.' },
     },
     (args) => createPost(client, args, deps.accountMetaStore),
   )

@@ -99,6 +99,9 @@ export function assertMediaBudget({ quote, maxPoints, allowUnknownCost = false }
   if (typeof maxPoints !== 'number' || !Number.isFinite(maxPoints) || maxPoints < 0) {
     throw new OmnimuxError('omnimux-invalid-request', 'max_points 必须为非负有限数字', {
       details: { maxPoints },
+      retryable: true,
+      remediation: 'Pass a non-negative finite number for max_points, or omit it to use normal submission quoting.',
+      missingPrerequisite: 'valid-max-points',
     })
   }
   if (quote.priceStatus === 'byok') return
@@ -107,14 +110,26 @@ export function assertMediaBudget({ quote, maxPoints, allowUnknownCost = false }
     throw new OmnimuxError(
       'omnimux-budget-unknown',
       `当前模型/线路无法预估点数（${quote.pointsNote || 'unknown'}），若确认放行请显式设置 allow_unknown_cost=true`,
-      { details: { quote, maxPoints } },
+      {
+        details: { quote, maxPoints },
+        retryable: true,
+        remediation: 'Call omnimux_models_list to pick a quoted model/group, run dry_run=true to verify routing, or pass allow_unknown_cost=true after confirming.',
+        nextAction: 'omnimux_models_list',
+        missingPrerequisite: 'quoted-model-price',
+      },
     )
   }
   if (quote.pointsEstimate !== null && quote.pointsEstimate > maxPoints) {
     throw new OmnimuxError(
       'omnimux-budget-exceeded',
       `预估消耗 ${quote.pointsEstimate} 点超过上限 ${maxPoints} 点，已拦截本次提交`,
-      { details: { quote, maxPoints } },
+      {
+        details: { quote, maxPoints },
+        retryable: true,
+        remediation: 'Raise max_points, switch to a lower-cost model/group from omnimux_models_list, or test parameters with dry_run=true.',
+        nextAction: 'omnimux_models_list',
+        missingPrerequisite: 'sufficient-max-points',
+      },
     )
   }
 }

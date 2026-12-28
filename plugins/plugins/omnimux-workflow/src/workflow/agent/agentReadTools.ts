@@ -6,6 +6,7 @@
 import { buildInitialOutputs } from '../execution/executionInputs.ts';
 import { prepareExecutionAdmission } from '../execution/prepareExecutionAdmission.ts';
 import { estimateSubgraphCost } from './costEstimate.ts';
+import { diagnoseWorkflowWorkspace } from './workflowDiagnostics.ts';
 import type { CapabilityCatalog } from '../../shared/api.ts';
 import { isValidMaxParallel } from '../../shared/canvasTypes.ts';
 import { readCanvasParams } from '../../shared/graph/canvasInputSources.ts';
@@ -404,6 +405,10 @@ export function createWorkflowSnapshotTool(deps: WorkflowAgentDeps): AgentToolSp
         type: 'string',
         description: 'Read the published group choices for this video generation node.',
       },
+      include_diagnostics: {
+        type: 'boolean',
+        description: 'Include deterministic pre-delivery graph diagnostics (cycles, dangling edges, orphan/missing-input generate nodes). Zero LLM calls.',
+      },
     }),
     output: jsonOut,
     async execute(args) {
@@ -445,8 +450,11 @@ export function createWorkflowSnapshotTool(deps: WorkflowAgentDeps): AgentToolSp
             }),
           };
         }
+        const includeDiagnostics = readBoolean(args, 'include_diagnostics');
         if (readBoolean(args, 'include_nodes')) {
-          return { workspace };
+          return includeDiagnostics
+            ? { workspace, diagnostics: diagnoseWorkflowWorkspace(workspace) }
+            : { workspace };
         }
 
         const nodeTypeCounts: Record<string, number> = {};
@@ -470,6 +478,7 @@ export function createWorkflowSnapshotTool(deps: WorkflowAgentDeps): AgentToolSp
             settings: workspace.settings,
             metadata: workspace.metadata,
           },
+          ...(includeDiagnostics ? { diagnostics: diagnoseWorkflowWorkspace(workspace) } : {}),
           hint: 'Pass include_nodes=true for the full node/edge structure.',
         };
       });
