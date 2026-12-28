@@ -223,6 +223,8 @@ export const api = {
     request(`/automation/runs/${encodeURIComponent(id)}/resume-human-auth`, { method: 'POST', body: { confirm } }),
 
   schedulePublish: (body) => request('/publish/schedule', { method: 'POST', body }),
+  reschedulePublishTask: (recordId, body = {}) =>
+    request(`/publish/records/${encodeURIComponent(recordId)}/reschedule`, { method: 'POST', body }),
   emergencyPausePublish: (body) => request('/publish/emergency-pause', { method: 'POST', body }),
   resumePausedPublish: (body) => request('/publish/resume-paused', { method: 'POST', body }),
   openPostManager: (recordId, body = {}) =>

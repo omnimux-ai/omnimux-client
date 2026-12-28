@@ -199,13 +199,18 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
       await flushUi()
+      const composeSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabCompose))
+      assert.ok(composeSubTab)
+      await act(async () => { composeSubTab.click() })
+      await flushUi()
 
-      assert.ok(host.querySelector('.omnimux-social-pub-workbench'), 'must render full-page 2-column split workbench')
+      assert.ok(host.querySelector('.omnimux-social-pub-workbench'), 'must render 3-column split workbench')
       assert.ok(host.querySelector('.omnimux-social-pub-accounts-rail'), 'must render left selected accounts rail')
+      assert.ok(host.querySelector('[data-live-preview-panel="true"]'), 'must render right live mobile preview panel')
       assert.ok(document.querySelector('[data-account-drawer="true"]'), 'must open slide-over account drawer before selecting accounts')
       assert.ok(host.textContent.includes(zh.pubDropTitle))
       assert.equal(host.textContent.includes(zh.pubFieldMediaPath), false, 'raw path field must be replaced by dropzone')
-      assert.equal(host.textContent.includes(zh.pubPreviewTitle), false, 'legacy preview column must be removed')
+      assert.equal(host.textContent.includes(zh.pubPreviewTitle), true, 'live mobile preview panel renders on the right')
     } finally {
       globalThis.fetch = prevFetch
       act(() => { root.unmount() })
@@ -224,6 +229,10 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       await flushUi()
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
+      await flushUi()
+      const composeSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabCompose))
+      assert.ok(composeSubTab)
+      await act(async () => { composeSubTab.click() })
       await flushUi()
 
       // Select Xiaohongshu -> 20-char limit & Image default
@@ -271,6 +280,10 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       await flushUi()
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
+      await flushUi()
+      const composeSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabCompose))
+      assert.ok(composeSubTab)
+      await act(async () => { composeSubTab.click() })
       await flushUi()
 
       // Select XHS in drawer
@@ -425,6 +438,10 @@ describe('omnimux-social Publish Workbench UI alignment', () => {
       await flushUi()
       const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { publishTab.click() })
+      await flushUi()
+      const composeSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabCompose))
+      assert.ok(composeSubTab)
+      await act(async () => { composeSubTab.click() })
       await flushUi()
 
       // Select Bilibili: video mode allows 80-char title & public/private

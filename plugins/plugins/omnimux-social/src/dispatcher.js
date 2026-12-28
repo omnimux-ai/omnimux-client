@@ -435,6 +435,19 @@ export function createSocialDispatcher(deps) {
         })
         return { ok: true, record }
       }
+      case 'reschedule': {
+        const guard = requireConfirm(params.confirm, 'reschedule')
+        if (guard) return guard
+        const record = await publishOrchestrator.rescheduleTask({
+          recordId: params.recordId,
+          taskId: params.taskId,
+          scheduledAt: params.scheduledAt,
+          jitterMinutes: params.jitterMinutes,
+          confirm: params.confirm,
+          caller,
+        })
+        return { ok: true, record }
+      }
       case 'emergency_pause': {
         const guard = requireConfirm(params.confirm, 'emergency_pause')
         if (guard) return guard

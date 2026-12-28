@@ -1,17 +1,28 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, PageHeader, Tabs } from 'dsh-ui-kit'
 import { AccountsMatrixTab } from './AccountsMatrixTab.jsx'
 import { ActivityCenterPopover } from './ActivityCenterPopover.jsx'
 import { AnalyticsTab } from './analytics/AnalyticsTab.jsx'
+import { api } from './api.js'
 import { AutoOpsTab } from './automation/AutoOpsTab.jsx'
+import { toLocalDateKey } from './calendar-utils.js'
 import { DevicesTab } from './DevicesTab.jsx'
 import { DeviceScreenModal } from './DeviceScreenModal.jsx'
+import { EnvSettingsDrawer } from './EnvSettingsDrawer.jsx'
+import { OpsPulseBar } from './OpsPulseBar.jsx'
 import { PublishHubTab } from './PublishHubTab.jsx'
 import { RiskGuardTab } from './RiskGuardTab.jsx'
-import { RuntimeEnvTab } from './RuntimeEnvTab.jsx'
-import { api } from './api.js'
 import { injectSocialStyles } from './styles.js'
 import { useSocialData } from './use-social.js'
+
+function SettingsGearGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="2.2" />
+      <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
+    </svg>
+  )
+}
 
 function resolveInstallerStage(overview, t, bootstrapping) {
   const agentInst = overview?.installer?.agent
@@ -82,9 +93,13 @@ export function SocialStage({ t, visible = true }) {
     injectSocialStyles()
   }, [])
 
-  const [activeTab, setActiveTab] = useState('accounts')
+  const [activeTab, setActiveTab] = useState('publish')
+  const [accountsSubTab, setAccountsSubTab] = useState('all')
+  const [envDrawerOpen, setEnvDrawerOpen] = useState(false)
+  const [publishSubTabRequest, setPublishSubTabRequest] = useState(null)
+  const [surgingCount, setSurgingCount] = useState(0)
   const [everOpened, setEverOpened] = useState(visible)
-  const [publishMounted, setPublishMounted] = useState(false)
+  const [publishMounted, setPublishMounted] = useState(true)
   const [deviceScreenState, setDeviceScreenState] = useState(null)
 
   if (activeTab === 'publish' && !publishMounted) {
@@ -96,7 +111,10 @@ export function SocialStage({ t, visible = true }) {
 
   useEffect(() => {
     if (visible) setEverOpened(true)
-    else setDeviceScreenState(null)
+    else {
+      setDeviceScreenState(null)
+      setEnvDrawerOpen(false)
+    }
   }, [visible])
 
   const {
@@ -132,23 +150,58 @@ export function SocialStage({ t, visible = true }) {
   } = useSocialData({ visible, t })
 
   const riskAlertCount = Number(riskOverview?.summary?.restricted || 0) + Number(riskOverview?.summary?.openBreakers || 0)
+
+  const todayScheduledCount = useMemo(() => {
+    const todayKey = toLocalDateKey(new Date())
+    let count = 0
+    for (const rec of publishRecords || []) {
+      for (const task of rec?.tasks || []) {
+        if (task?.status !== 'scheduled') continue
+        const raw = task.effectiveRunAt || task.scheduledAt
+        if (raw && toLocalDateKey(raw) === todayKey) count += 1
+      }
+    }
+    return count
+  }, [publishRecords])
+
+  const attentionAccountCount = useMemo(() => {
+    const flagged = new Set()
+    for (const acc of accounts || []) {
+      if (acc?.status === 'archived') continue
+      if (acc?.loginState === 'expired' || acc?.loginState === 'needs_login' || acc?.loginState === 'suspended') {
+        flagged.add(acc.id)
+      }
+    }
+    for (const rec of publishRecords || []) {
+      for (const task of rec?.tasks || []) {
+        if (task?.status === 'needs_human_auth' || task?.status === 'uncertain') {
+          flagged.add(task.accountId || task.id)
+        }
+      }
+    }
+    return flagged.size
+  }, [accounts, publishRecords])
+
   const tabItems = [
-    { id: 'accounts', label: t('tabAccounts') },
-    { id: 'devices', label: t('tabDevices') },
     { id: 'publish', label: t('tabPublish') },
-    { id: 'automation', label: t('tabAutomation') },
     { id: 'analytics', label: t('tabAnalytics') },
-    { id: 'risk', label: t('tabRisk'), badge: riskAlertCount || undefined },
-    { id: 'runtime', label: t('tabEnv') },
+    { id: 'accounts', label: t('tabAccounts'), badge: riskAlertCount || undefined },
+    { id: 'automation', label: t('tabAutomation') },
+  ]
+
+  const accountsSubItems = [
+    { id: 'all', label: t('accountsSubAll') },
+    { id: 'devices', label: t('accountsSubDevices') },
+    { id: 'risk', label: t('accountsSubRisk'), badge: riskAlertCount || undefined },
   ]
 
   const missingAgent = Boolean(overview?.agent && !overview.agent.installed)
   const missingCore = Boolean(overview?.core && overview.agent?.installed && !overview.core.installed)
   const instStage = resolveInstallerStage(overview, t, bootstrapping)
   const unsupportedMissing = Boolean(overview && !overview.platform?.prebuiltSupported && overview.agent && !overview.agent.installed)
-  const isDeviceTab = activeTab === 'devices'
-  const isBrowserSetupSuppressed = activeTab === 'runtime' || isDeviceTab || activeTab === 'automation'
-  const setupBannerText = !overview || instStage.active || isDeviceTab
+  const isDeviceView = activeTab === 'accounts' && accountsSubTab === 'devices'
+  const isBrowserSetupSuppressed = envDrawerOpen || isDeviceView || activeTab === 'automation'
+  const setupBannerText = !overview || instStage.active || isDeviceView
     ? null
     : unsupportedMissing
       ? overview.platform.unsupportedGuidance
@@ -165,7 +218,8 @@ export function SocialStage({ t, visible = true }) {
     (typeof overview?.agent?.problem === 'string' && overview.agent.problem.trim()) ||
     null
   const showSidecarStoppedBanner = Boolean(
-    !isDeviceTab &&
+    !isDeviceView &&
+    !envDrawerOpen &&
     !overviewError &&
     !overviewLoading &&
     !instStage.active &&
@@ -190,37 +244,49 @@ export function SocialStage({ t, visible = true }) {
           title={t('title')}
           badge={resolveHeaderBadge(overview, t, bootstrapping)}
           actions={
-            <ActivityCenterPopover
-              tasks={progressTasks}
-              transport={progressTransport}
-              onClearCompleted={clearCompletedProgressTasks}
-              onCancelTask={async (task) => {
-                try {
-                  if (task.kind === 'publish' && task.recordId) {
-                    await api.cancelPublishTask(task.recordId, task.taskId ? { taskId: task.taskId } : {})
-                  } else if (task.kind === 'analytics') {
-                    await api.cancelAnalyticsSync(task.taskId || task.id)
-                  } else if (task.kind === 'device_batch') {
-                    await api.cancelDeviceBatch(task.id)
-                  }
-                  await reloadAll({ silent: true })
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : t('errorOperation'), true)
-                }
-              }}
-              onRetryTask={async (task) => {
-                try {
-                  if (task.kind === 'publish' && task.recordId) {
-                    await api.retryPublishTask(task.recordId, task.taskId ? { taskId: task.taskId } : {})
+            <div className="omnimux-social-header-actions">
+              <ActivityCenterPopover
+                tasks={progressTasks}
+                transport={progressTransport}
+                onClearCompleted={clearCompletedProgressTasks}
+                onCancelTask={async (task) => {
+                  try {
+                    if (task.kind === 'publish' && task.recordId) {
+                      await api.cancelPublishTask(task.recordId, task.taskId ? { taskId: task.taskId } : {})
+                    } else if (task.kind === 'analytics') {
+                      await api.cancelAnalyticsSync(task.taskId || task.id)
+                    } else if (task.kind === 'device_batch') {
+                      await api.cancelDeviceBatch(task.id)
+                    }
                     await reloadAll({ silent: true })
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : t('errorOperation'), true)
                   }
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : t('errorOperation'), true)
-                }
-              }}
-              visible={visible}
-              t={t}
-            />
+                }}
+                onRetryTask={async (task) => {
+                  try {
+                    if (task.kind === 'publish' && task.recordId) {
+                      await api.retryPublishTask(task.recordId, task.taskId ? { taskId: task.taskId } : {})
+                      await reloadAll({ silent: true })
+                    }
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : t('errorOperation'), true)
+                  }
+                }}
+                visible={visible}
+                t={t}
+              />
+              <Button
+                variant="tonal"
+                size="sm"
+                leadingIcon={<SettingsGearGlyph />}
+                data-open-env-settings="true"
+                aria-expanded={envDrawerOpen}
+                onClick={() => setEnvDrawerOpen(true)}
+              >
+                {t('envSettingsBtn')}
+              </Button>
+            </div>
           }
         />
 
@@ -229,6 +295,29 @@ export function SocialStage({ t, visible = true }) {
         </div>
 
         <div className="omnimux-social-content" data-active-tab={activeTab}>
+          <OpsPulseBar
+            todayScheduledCount={todayScheduledCount}
+            attentionAccountCount={attentionAccountCount}
+            riskAlertCount={riskAlertCount}
+            surgingCount={surgingCount}
+            onClickSchedule={() => {
+              setActiveTab('publish')
+              setPublishSubTabRequest({ tab: 'calendar', nonce: Date.now() })
+            }}
+            onClickAttention={() => {
+              setActiveTab('accounts')
+              setAccountsSubTab('all')
+            }}
+            onClickRisk={() => {
+              setActiveTab('accounts')
+              setAccountsSubTab('risk')
+            }}
+            onClickSurging={() => {
+              setActiveTab('analytics')
+            }}
+            t={t}
+          />
+
           {overviewError && (
             <div className="omnimux-social-banner" data-tone="error" role="alert">
               <div className="omnimux-social-banner-copy">
@@ -273,7 +362,7 @@ export function SocialStage({ t, visible = true }) {
             </div>
           )}
 
-          {!overviewError && instStage.active && activeTab !== 'runtime' && activeTab !== 'devices' && (
+          {!overviewError && instStage.active && !envDrawerOpen && !isDeviceView && (
             <div className="omnimux-social-notice" data-tone="info" role="status">
               <div className="omnimux-social-notice-col">
                 <span>
@@ -305,16 +394,14 @@ export function SocialStage({ t, visible = true }) {
                 )}
               </div>
               <div className="omnimux-social-row">
-                {!unsupportedMissing && (missingAgent || missingCore) && overview?.platform?.prebuiltSupported && activeTab !== 'runtime' && (
+                {!unsupportedMissing && (missingAgent || missingCore) && overview?.platform?.prebuiltSupported && (
                   <Button variant="primary" size="sm" loading={bootstrapping} onClick={() => void triggerAutoSetup()}>
                     {t('setupOneClick')}
                   </Button>
                 )}
-                {activeTab !== 'runtime' && (
-                  <Button variant="secondary" size="sm" onClick={() => setActiveTab('runtime')}>
-                    {t('goEnv')}
-                  </Button>
-                )}
+                <Button variant="secondary" size="sm" onClick={() => setEnvDrawerOpen(true)}>
+                  {t('goEnv')}
+                </Button>
               </div>
             </div>
           )}
@@ -334,71 +421,11 @@ export function SocialStage({ t, visible = true }) {
                 <Button variant="primary" size="sm" loading={startingSidecar} onClick={() => void startSidecar()}>
                   {t('startSidecar')}
                 </Button>
-                {activeTab !== 'runtime' && (
-                  <Button variant="secondary" size="sm" onClick={() => setActiveTab('runtime')}>
-                    {t('goEnv')}
-                  </Button>
-                )}
+                <Button variant="secondary" size="sm" onClick={() => setEnvDrawerOpen(true)}>
+                  {t('goEnv')}
+                </Button>
               </div>
             </div>
-          )}
-
-          {activeTab === 'accounts' && (
-            <AccountsMatrixTab
-              overview={overview}
-              accounts={accounts}
-              groups={groups}
-              proxies={proxies}
-              devices={devices}
-              deviceToolchain={deviceToolchain}
-              onOpenDeviceScreen={setDeviceScreenState}
-              focusedAccountId={focusedAccountId}
-              onClearFocusedAccount={() => setFocusedAccountId(null)}
-              pendingAddAccountDevice={pendingAddAccountDevice}
-              onClearPendingAddAccountDevice={() => setPendingAddAccountDevice(null)}
-              onNavigateDevice={(deviceId) => {
-                setFocusedDeviceId(deviceId)
-                setActiveTab('devices')
-              }}
-              overviewLoading={overviewLoading}
-              overviewError={overviewError}
-              pollError={pollError}
-              onRetry={reloadAll}
-              stageVisible={visible}
-              t={t}
-              notify={notify}
-              reloadAll={reloadAll}
-            />
-          )}
-
-          {activeTab === 'devices' && (
-            <DevicesTab
-              devices={devices}
-              deviceGroups={deviceGroups}
-              deviceToolchain={deviceToolchain}
-              accounts={accounts}
-              progressTasks={progressTasks}
-              loading={overviewLoading}
-              overviewError={overviewError}
-              stageVisible={visible}
-              screenOpen={Boolean(deviceScreenState)}
-              focusedDeviceId={focusedDeviceId}
-              onClearFocusedDevice={() => setFocusedDeviceId(null)}
-              onOpenDeviceScreen={(devOrState) =>
-                setDeviceScreenState(devOrState?.device ? devOrState : { device: devOrState })
-              }
-              onNavigateAccount={(accountId) => {
-                setFocusedAccountId(accountId)
-                setActiveTab('accounts')
-              }}
-              onAddAccountForDevice={(deviceId) => {
-                setPendingAddAccountDevice(deviceId)
-                setActiveTab('accounts')
-              }}
-              onReload={reloadAll}
-              onNotify={notify}
-              t={t}
-            />
           )}
 
           {publishMounted && (
@@ -410,25 +437,20 @@ export function SocialStage({ t, visible = true }) {
                 onOpenDeviceScreen={setDeviceScreenState}
                 active={activeTab === 'publish' && visible}
                 stageVisible={visible}
-                onOpenAccounts={() => setActiveTab('accounts')}
+                subTabRequest={publishSubTabRequest}
+                onSubTabRequestHandled={() => setPublishSubTabRequest(null)}
+                onAnalyticsSummaryChange={(summary) => {
+                  if (typeof summary?.surgingCount === 'number') setSurgingCount(summary.surgingCount)
+                }}
+                onOpenAccounts={() => {
+                  setActiveTab('accounts')
+                  setAccountsSubTab('all')
+                }}
                 t={t}
                 notify={notify}
                 reloadAll={reloadAll}
               />
             </div>
-          )}
-
-          {activeTab === 'automation' && (
-            <AutoOpsTab
-              accounts={accounts}
-              devices={devices}
-              progressTasks={progressTasks}
-              onOpenDeviceScreen={setDeviceScreenState}
-              onOpenAccounts={() => setActiveTab('accounts')}
-              t={t}
-              notify={notify}
-              reloadAll={reloadAll}
-            />
           )}
 
           {activeTab === 'analytics' && (
@@ -438,37 +460,109 @@ export function SocialStage({ t, visible = true }) {
               t={t}
               notify={notify}
               reloadAll={reloadAll}
-              onOpenAccounts={() => setActiveTab('accounts')}
+              onOpenAccounts={() => {
+                setActiveTab('accounts')
+                setAccountsSubTab('all')
+              }}
             />
           )}
 
-          {activeTab === 'risk' && (
-            <RiskGuardTab
-              riskOverview={riskOverview}
-              profiles={profiles}
-              stageVisible={visible}
-              t={t}
-              notify={notify}
-              reloadAll={reloadAll}
-            />
+          {activeTab === 'accounts' && (
+            <div className="omnimux-social-accounts-space" data-accounts-space="true" data-accounts-subtab={accountsSubTab}>
+              <div className="omnimux-social-accounts-subnav">
+                <Tabs
+                  variant="pill"
+                  size="sm"
+                  aria-label={t('tabAccounts')}
+                  items={accountsSubItems}
+                  activeId={accountsSubTab}
+                  onChange={setAccountsSubTab}
+                />
+              </div>
+
+              {accountsSubTab === 'all' && (
+                <AccountsMatrixTab
+                  overview={overview}
+                  accounts={accounts}
+                  groups={groups}
+                  proxies={proxies}
+                  devices={devices}
+                  deviceToolchain={deviceToolchain}
+                  onOpenDeviceScreen={setDeviceScreenState}
+                  focusedAccountId={focusedAccountId}
+                  onClearFocusedAccount={() => setFocusedAccountId(null)}
+                  pendingAddAccountDevice={pendingAddAccountDevice}
+                  onClearPendingAddAccountDevice={() => setPendingAddAccountDevice(null)}
+                  onNavigateDevice={(deviceId) => {
+                    setFocusedDeviceId(deviceId)
+                    setAccountsSubTab('devices')
+                  }}
+                  overviewLoading={overviewLoading}
+                  overviewError={overviewError}
+                  pollError={pollError}
+                  onRetry={reloadAll}
+                  stageVisible={visible}
+                  t={t}
+                  notify={notify}
+                  reloadAll={reloadAll}
+                />
+              )}
+
+              {accountsSubTab === 'devices' && (
+                <DevicesTab
+                  devices={devices}
+                  deviceGroups={deviceGroups}
+                  deviceToolchain={deviceToolchain}
+                  accounts={accounts}
+                  progressTasks={progressTasks}
+                  loading={overviewLoading}
+                  overviewError={overviewError}
+                  stageVisible={visible}
+                  screenOpen={Boolean(deviceScreenState)}
+                  focusedDeviceId={focusedDeviceId}
+                  onClearFocusedDevice={() => setFocusedDeviceId(null)}
+                  onOpenDeviceScreen={(devOrState) =>
+                    setDeviceScreenState(devOrState?.device ? devOrState : { device: devOrState })
+                  }
+                  onNavigateAccount={(accountId) => {
+                    setFocusedAccountId(accountId)
+                    setAccountsSubTab('all')
+                  }}
+                  onAddAccountForDevice={(deviceId) => {
+                    setPendingAddAccountDevice(deviceId)
+                    setAccountsSubTab('all')
+                  }}
+                  onReload={reloadAll}
+                  onNotify={notify}
+                  t={t}
+                />
+              )}
+
+              {accountsSubTab === 'risk' && (
+                <RiskGuardTab
+                  riskOverview={riskOverview}
+                  profiles={profiles}
+                  stageVisible={visible}
+                  t={t}
+                  notify={notify}
+                  reloadAll={reloadAll}
+                />
+              )}
+            </div>
           )}
 
-          {activeTab === 'runtime' && (
-            <RuntimeEnvTab
-              overview={overview}
-              overviewLoading={overviewLoading}
-              overviewError={overviewError}
-              pollError={pollError}
-              onRetry={reloadAll}
-              stageVisible={visible}
-              profiles={profiles}
-              proxies={proxies}
-              blocklists={blocklists}
-              extensions={extensions}
+          {activeTab === 'automation' && (
+            <AutoOpsTab
               accounts={accounts}
-              bootstrapping={bootstrapping}
-              onAutoSetup={triggerAutoSetup}
-              onCancelSetup={cancelSetup}
+              devices={devices}
+              profiles={profiles}
+              riskOverview={riskOverview}
+              progressTasks={progressTasks}
+              onOpenDeviceScreen={setDeviceScreenState}
+              onOpenAccounts={() => {
+                setActiveTab('accounts')
+                setAccountsSubTab('all')
+              }}
               t={t}
               notify={notify}
               reloadAll={reloadAll}
@@ -486,6 +580,28 @@ export function SocialStage({ t, visible = true }) {
           {toast.message}
         </div>
       )}
+
+      <EnvSettingsDrawer
+        open={envDrawerOpen}
+        onClose={() => setEnvDrawerOpen(false)}
+        overview={overview}
+        overviewLoading={overviewLoading}
+        overviewError={overviewError}
+        pollError={pollError}
+        onRetry={reloadAll}
+        stageVisible={visible}
+        profiles={profiles}
+        proxies={proxies}
+        blocklists={blocklists}
+        extensions={extensions}
+        accounts={accounts}
+        bootstrapping={bootstrapping}
+        onAutoSetup={triggerAutoSetup}
+        onCancelSetup={cancelSetup}
+        t={t}
+        notify={notify}
+        reloadAll={reloadAll}
+      />
 
       <DeviceScreenModal
         open={Boolean(deviceScreenState)}

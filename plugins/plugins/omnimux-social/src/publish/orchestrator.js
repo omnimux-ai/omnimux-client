@@ -467,6 +467,72 @@ export function createPublishOrchestrator(deps) {
     return latestRecord
   }
 
+  async function rescheduleTask({
+    recordId,
+    taskId,
+    scheduledAt,
+    jitterMinutes,
+    confirm,
+    caller = 'agent',
+  } = {}) {
+    if (confirm !== true) {
+      throw new SocialError('confirmation-required', 'Rescheduling a publish task requires explicit confirm: true')
+    }
+    const baseMs = typeof scheduledAt === 'number' ? scheduledAt : Date.parse(String(scheduledAt || ''))
+    if (!Number.isFinite(baseMs)) {
+      throw new SocialError('invalid-input', 'Invalid scheduledAt timestamp for reschedule')
+    }
+    if (baseMs < Date.now() - 60_000) {
+      throw new SocialError('invalid-input', 'Cannot reschedule a task into the past')
+    }
+    const record = await recordsStore.getById(recordId)
+    if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+    const task = taskId
+      ? (record.tasks || []).find((t) => t.id === taskId)
+      : ((record.tasks || []).length === 1 ? record.tasks[0] : null)
+    if (!task) {
+      throw new SocialError(
+        'not-found',
+        taskId ? `Publish task "${taskId}" not found` : 'taskId is required for multi-task publish records',
+      )
+    }
+    if (task.status === 'uncertain' || task.ambiguousAfterSubmit) {
+      throw new SocialError('uncertain-locked', `Task "${task.id}" is uncertain and locked against rescheduling`)
+    }
+    if (task.status !== 'scheduled' && task.status !== 'paused_schedule') {
+      throw new SocialError('conflict', `Task "${task.id}" in state "${task.status}" cannot be rescheduled`)
+    }
+    await assertAccountsUsableForTasks([task], caller)
+    const [plan] = buildTaskSchedules({
+      tasks: [task],
+      startAt: baseMs,
+      staggerMinutes: 0,
+      jitterMinutes: jitterMinutes ?? task.jitterMinutes ?? 0,
+      missedGraceMinutes: task.missedGraceMinutes,
+    })
+    const res = await recordsStore.updateTask(record.id, task.id, (prev) => {
+      if (prev.status === 'uncertain' || prev.ambiguousAfterSubmit) {
+        throw new SocialError('uncertain-locked', `Task "${prev.id}" is uncertain and locked against rescheduling`)
+      }
+      if (prev.status !== 'scheduled' && prev.status !== 'paused_schedule') {
+        throw new SocialError('conflict', `Task "${prev.id}" changed to "${prev.status}" and can no longer be rescheduled`)
+      }
+      return {
+        status: prev.status,
+        scheduledAt: plan.scheduledAt,
+        effectiveRunAt: plan.effectiveRunAt,
+        jitterMinutes: plan.jitterMinutes,
+        missedGraceMinutes: plan.missedGraceMinutes,
+        reasonCode: null,
+        message: `Rescheduled for ${plan.effectiveRunAt}`,
+        historyDetail: 'rescheduled',
+      }
+    })
+    const sched = typeof getScheduler === 'function' ? getScheduler() : null
+    sched?.nudge?.()
+    return res.record
+  }
+
   async function emergencyPause({ recordId, accountId, reason, confirm, caller = 'agent' } = {}) {
     const sched = typeof getScheduler === 'function' ? getScheduler() : null
     if (!sched) throw new SocialError('runtime-unavailable', 'Publish scheduler is not configured')
@@ -543,6 +609,7 @@ export function createPublishOrchestrator(deps) {
     publishNow: submitStage.publishNow,
     executeClaimedScheduledTask: submitStage.executeClaimedScheduledTask,
     schedulePublish,
+    rescheduleTask,
     emergencyPause,
     resumePaused,
     openPostManager,

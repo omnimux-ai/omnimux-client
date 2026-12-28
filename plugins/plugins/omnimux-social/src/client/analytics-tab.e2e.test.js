@@ -267,10 +267,12 @@ describe('Analytics HTTP routes, social_analytics tool & 5-tab <SocialStage /> i
         root.render(React.createElement(SocialStage, { t: (k) => dictZh[k] || k, visible: true }))
       })
 
-      const tabs = [...mount.querySelectorAll('[role="tab"]')]
-      assert.equal(tabs.length, 7)
-      assert.ok(tabs.some((btn) => btn.textContent.includes(dictZh.tabDevices)), 'Devices tab must be present in SocialStage')
+      const tabs = [...mount.querySelectorAll('.omnimux-social-tabs-wrap [role="tab"]')]
+      assert.equal(tabs.length, 4)
+      assert.ok(tabs.some((btn) => btn.textContent.includes(dictZh.tabPublish)), 'Schedule tab must be present in SocialStage')
+      assert.ok(tabs.some((btn) => btn.textContent.includes(dictZh.tabAccounts)), 'Accounts tab must be present in SocialStage')
       assert.ok(tabs.some((btn) => btn.textContent.includes(dictZh.tabAutomation)), 'Automation tab must be present in SocialStage')
+      assert.ok(mount.querySelector('[data-open-env-settings="true"]'), 'Env settings drawer button must be present in SocialStage')
       const analyticsTabBtn = tabs.find((btn) => btn.textContent.includes(dictZh.tabAnalytics))
       assert.ok(analyticsTabBtn, 'Analytics tab must be present in SocialStage')
 

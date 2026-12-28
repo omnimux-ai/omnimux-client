@@ -355,6 +355,12 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       })
       await flushUi()
 
+      // Switch to 账号矩阵 space (default entry is now 内容排期)
+      const accTabInit = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+      assert.ok(accTabInit)
+      await act(async () => { accTabInit.click() })
+      await flushUi()
+
       // Both account cards render initially
       assert.equal(host.querySelectorAll('[data-account-id]').length, 2)
 
@@ -403,10 +409,14 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       await act(async () => { closeCardDrawerBtn?.click() })
       await flushUi()
 
-      // Switch to Publish tab and verify uncertain record blocks blind retry & shows manual verification
-      const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('内容发布'))
+      // Switch to Publish -> 发布记录 tab and verify uncertain record blocks blind retry & shows manual verification
+      const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       assert.ok(publishTab)
       await act(async () => { publishTab.click() })
+      await flushUi()
+      const recordsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabRecords))
+      assert.ok(recordsTab)
+      await act(async () => { recordsTab.click() })
       await flushUi()
       assert.ok(host.textContent.includes(zh.pubAddDraft))
       assert.ok(host.textContent.includes('Uncertain Sample Campaign'))
@@ -447,8 +457,12 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       await act(async () => { cancelAddBtn?.click() })
       await flushUi()
 
-      // Switch to Risk Guard tab and verify 1/3 probe card, active breaker, audit log, & manualOverride reason requirement
-      const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('风控守卫'))
+      // Switch to 账号矩阵 -> 风控详情 and verify 1/3 probe card, active breaker, audit log, & manualOverride reason requirement
+      const accountsTabRisk = [...host.querySelectorAll('.omnimux-social-tabs-wrap [role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+      assert.ok(accountsTabRisk)
+      await act(async () => { accountsTabRisk.click() })
+      await flushUi()
+      const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.accountsSubRisk))
       assert.ok(riskTab)
       await act(async () => { riskTab.click() })
       await flushUi()
@@ -468,15 +482,15 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       await act(async () => { cancelOverrideBtn?.click() })
       await flushUi()
 
-      // Switch to Runtime tab and verify localized labels without untranslated literals or unassigned binary path
-      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('运行环境'))
-      assert.ok(runtimeTab)
-      await act(async () => { runtimeTab.click() })
+      // Switch to EnvSettingsDrawer and verify localized labels without untranslated literals or unassigned binary path
+      const openEnvBtn = host.querySelector('[data-open-env-settings="true"]')
+      assert.ok(openEnvBtn)
+      await act(async () => { openEnvBtn.click() })
       await flushUi()
-      assert.ok(host.textContent.includes(zh.widevineNotBundled))
-      assert.ok(host.textContent.includes(zh.notInstalled))
-      assert.equal(host.textContent.includes('Not Bundled'), false)
-      assert.equal(host.textContent.includes('Extensions 0'), false)
+      assert.ok(document.body.textContent.includes(zh.widevineNotBundled))
+      assert.ok(document.body.textContent.includes(zh.notInstalled))
+      assert.equal(document.body.textContent.includes('Not Bundled'), false)
+      assert.equal(document.body.textContent.includes('Extensions 0'), false)
     } finally {
       globalThis.fetch = prevFetch
       act(() => { root.unmount() })
@@ -494,18 +508,22 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     )
     assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
     assert.equal(zh.tabAccounts.length, 4)
-    assert.equal(zh.tabAccounts, '账号环境')
-    assert.equal(zh.tabDevices.length, 4)
-    assert.equal(zh.tabDevices, '手机设备')
-    assert.equal(zh.pubGoAccounts, '前往账号环境')
-    assert.equal(zh.anaGoAccounts, '前往账号环境')
-    assert.ok(zh.anaEmptyNoAccountsDesc.includes('账号环境'))
+    assert.equal(zh.tabAccounts, '账号矩阵')
+    assert.equal(zh.accountsSubDevices.length, 4)
+    assert.equal(zh.accountsSubDevices, '手机真机')
+    assert.equal(zh.accountsSubRisk.length, 4)
+    assert.equal(zh.accountsSubRisk, '风控详情')
+    assert.equal(zh.envSettingsBtn.length, 4)
+    assert.equal(zh.envSettingsBtn, '环境设置')
+    assert.equal(zh.pubGoAccounts, '前往账号矩阵')
+    assert.equal(zh.anaGoAccounts, '前往账号矩阵')
+    assert.ok(zh.anaEmptyNoAccountsDesc.includes('账号矩阵'))
     assert.equal(zh.tabPublish.length, 4)
+    assert.equal(zh.tabPublish, '内容排期')
     assert.equal(zh.tabAutomation.length, 4)
-    assert.equal(zh.tabAutomation, '自动运营')
+    assert.equal(zh.tabAutomation, '自动养号')
     assert.equal(zh.tabAnalytics.length, 4)
-    assert.equal(zh.tabRisk.length, 4)
-    assert.equal(zh.tabEnv.length, 4)
+    assert.equal(zh.tabAnalytics, '增长复盘')
     assert.ok(STYLES.includes('.omx-stage-sticky'))
     assert.ok(STYLES.includes('.omx-stage-scroll'))
     assert.ok(STYLES.includes('.omnimux-social-filterbar'))
@@ -515,8 +533,11 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     const clientBundle = await readFile(join(here, '../../lib/client.js'), 'utf8')
     assert.ok(clientBundle.includes('id: "omnimux-social"'))
     assert.ok(clientBundle.includes('omnimux-social:workbench'))
-    assert.ok(clientBundle.includes('账号环境') || clientBundle.includes('\\u8D26\\u53F7\\u73AF\\u5883'))
-    assert.equal(clientBundle.includes('账号矩阵') || clientBundle.includes('\\u8D26\\u53F7\\u77E9\\u9635'), false)
+    assert.ok(clientBundle.includes('账号矩阵') || clientBundle.includes('\\u8D26\\u53F7\\u77E9\\u9635'))
+    assert.ok(clientBundle.includes('内容排期') || clientBundle.includes('\\u5185\\u5BB9\\u6392\\u671F'))
+    assert.ok(clientBundle.includes('增长复盘') || clientBundle.includes('\\u589E\\u957F\\u590D\\u76D8'))
+    assert.ok(clientBundle.includes('自动养号') || clientBundle.includes('\\u81EA\\u52A8\\u517B\\u53F7'))
+    assert.ok(clientBundle.includes('环境设置') || clientBundle.includes('\\u73AF\\u5883\\u8BBE\\u7F6E'))
   })
 
   it('completes 添加素材 -> 资产库 picking, custom video cover persistence round-trip, and draft edit restoration in SocialStage + HTTP', async () => {
@@ -689,8 +710,11 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
 
-      const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('内容发布'))
+      const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { pubTab.click() })
+      await flushUi()
+      const composeSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabCompose))
+      await act(async () => { composeSubTab.click() })
       await flushUi()
 
       // Open 添加素材 -> 资产库 and confirm E2E Video
@@ -786,6 +810,9 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
 
       const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { pubTab.click() })
+      await flushUi()
+      const composeSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabCompose))
+      await act(async () => { composeSubTab.click() })
       await flushUi()
 
       // Dismiss initial drawer -> 0-account empty state with single CTA
@@ -976,8 +1003,11 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
 
-      const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('内容发布'))
+      const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { pubTab.click() })
+      await flushUi()
+      const composeSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabCompose))
+      await act(async () => { composeSubTab.click() })
       await flushUi()
 
       // Open 添加素材 -> 云端资产库 (verify cloud scope activates immediately)
@@ -1204,8 +1234,11 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
 
-      const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('内容发布'))
+      const pubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabPublish))
       await act(async () => { pubTab.click() })
+      await flushUi()
+      const recordsSubTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.pubSubTabRecords))
+      await act(async () => { recordsSubTab.click() })
       await flushUi()
 
       // 1. Saved-to-platform-draft badge and progress bar rendered on records subtab

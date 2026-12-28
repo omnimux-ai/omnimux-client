@@ -13,6 +13,8 @@ import {
   Tabs,
 } from 'dsh-ui-kit'
 import { api } from './api.js'
+import { toLocalDatetimeInput } from './calendar-utils.js'
+import { ContentCalendar } from './ContentCalendar.jsx'
 import { CoverCropModal } from './CoverCropModal.jsx'
 import { buildPlatformSelectOptions, resolvePlatformInfo } from './platforms.js'
 import { PublishAssetLibraryModal } from './PublishAssetLibraryModal.jsx'
@@ -80,11 +82,19 @@ export function PublishHubTab({
   reloadAll,
   active = true,
   stageVisible = true,
+  subTabRequest = null,
+  onSubTabRequestHandled,
+  onAnalyticsSummaryChange,
   onDirtyChange,
   extractVideoFirstFrame = extractFirstFrameFromVideoUrl,
 }) {
   const effectiveActive = Boolean(active && stageVisible)
-  const [subTab, setSubTab] = useState(() => (publishRecords.length > 0 ? 'records' : 'compose'))
+  const [subTab, setSubTab] = useState('calendar')
+  const [analyticsHeatmap, setAnalyticsHeatmap] = useState(null)
+  const [rescheduleTarget, setRescheduleTarget] = useState(null)
+  const [rescheduleInput, setRescheduleInput] = useState('')
+  const [rescheduleError, setRescheduleError] = useState('')
+  const heatmapLoadedRef = useRef(false)
   const [search, setSearch] = useState('')
   const [platformFilter, setPlatformFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -201,8 +211,32 @@ export function PublishHubTab({
   }, [editingRecordId, batchDraft, selectedAccountIds])
 
   useEffect(() => {
+    if (!subTabRequest?.tab) return
+    setSubTab(subTabRequest.tab)
+    onSubTabRequestHandled?.()
+  }, [subTabRequest?.nonce, subTabRequest?.tab, onSubTabRequestHandled])
+
+  useEffect(() => {
+    if (!effectiveActive || heatmapLoadedRef.current) return
+    if (typeof api.getAnalyticsDashboard !== 'function') return
+    heatmapLoadedRef.current = true
+    Promise.resolve(api.getAnalyticsDashboard({ timeRange: '30d' }))
+      .then((res) => {
+        const dash = res?.dashboard ?? res
+        if (dash?.heatmap) setAnalyticsHeatmap(dash.heatmap)
+        const posts = Array.isArray(dash?.topPosts) ? dash.topPosts : []
+        const surgingCount = posts.filter((p) => p?.health === 'surging').length
+        onAnalyticsSummaryChange?.({ surgingCount })
+      })
+      .catch(() => {
+        // Non-blocking: cold-start calendar falls back to honest reference slots.
+      })
+  }, [effectiveActive, onAnalyticsSummaryChange])
+
+  useEffect(() => {
     if (effectiveActive) return
     setAccountDrawerOpen(false)
+    setRescheduleTarget(null)
     setAssetPickerRequest(null)
     setCoverCropTarget(null)
     setFrameCaptureTarget(null)
@@ -1422,10 +1456,59 @@ export function PublishHubTab({
   const handleSubTabChange = (nextTab) => {
     if (nextTab === subTab) return
     if (nextTab === 'compose') {
-      handleOpenComposeEntry()
+      setSubTab('compose')
+      return
+    }
+    if (nextTab === 'calendar') {
+      if (isComposeDirty) {
+        requestGuardedAction({ type: 'switch_records' })
+        return
+      }
+      setSubTab('calendar')
       return
     }
     requestGuardedAction({ type: 'switch_records' })
+  }
+
+  const handleRescheduleTask = async (recordId, task, nextIso) => {
+    if (!recordId || !task?.id || !nextIso) return false
+    const parsedMs = Date.parse(nextIso)
+    if (!Number.isFinite(parsedMs) || parsedMs < Date.now() - 60_000) {
+      notify(t('calDropPastError'), true)
+      return false
+    }
+    let ok = false
+    await runOp(
+      `reschedule:${recordId}:${task.id}`,
+      async () => {
+        await api.reschedulePublishTask(recordId, {
+          taskId: task.id,
+          scheduledAt: new Date(parsedMs).toISOString(),
+          confirm: true,
+        })
+        ok = true
+      },
+      { recordId, taskId: task.id },
+    )
+    return ok
+  }
+
+  const handleQuickScheduleAt = (localDatetimeStr) => {
+    setBatchDraft((prev) => ({
+      ...prev,
+      scheduleEnabled: true,
+      scheduledAt: localDatetimeStr,
+    }))
+    setSubTab('compose')
+  }
+
+  const openRescheduleModal = (recordId, task) => {
+    const raw = task?.effectiveRunAt || task?.scheduledAt
+    const fallback = new Date(Date.now() + 60 * 60_000)
+    const dt = raw && Number.isFinite(Date.parse(raw)) ? new Date(raw) : fallback
+    setRescheduleInput(toLocalDatetimeInput(dt))
+    setRescheduleError('')
+    setRescheduleTarget({ recordId, task })
   }
 
   const overriddenAccountCount = useMemo(
@@ -1492,6 +1575,7 @@ export function PublishHubTab({
           size="default"
           aria-label={t('tabPublish')}
           items={[
+            { id: 'calendar', label: t('pubSubTabCalendar') },
             { id: 'compose', label: t('pubSubTabCompose') },
             { id: 'records', label: t('pubSubTabRecords') },
           ]}
@@ -1500,7 +1584,18 @@ export function PublishHubTab({
         />
       </div>
 
-      {subTab === 'compose' ? (
+      {subTab === 'calendar' ? (
+        <ContentCalendar
+          publishRecords={publishRecords}
+          analyticsHeatmap={analyticsHeatmap}
+          onSelectRecord={(rec) => setSelectedRecordId(rec.id)}
+          onRescheduleTask={handleRescheduleTask}
+          onQuickScheduleAt={handleQuickScheduleAt}
+          onNewCompose={handleOpenComposeEntry}
+          onNotify={notify}
+          t={t}
+        />
+      ) : subTab === 'compose' ? (
         <PublishComposer
           active={effectiveActive}
           selectedAccounts={selectedAccounts}
@@ -1629,6 +1724,20 @@ export function PublishHubTab({
           }}
           canSubmit={canCreate}
           busyKey={busyKey}
+          analyticsHeatmap={analyticsHeatmap}
+          totalActiveAccounts={activeAccounts.length}
+          allActiveAccounts={activeAccounts}
+          onQuickSelectGroup={(groupName) => {
+            if (groupName === 'all') {
+              const allIds = activeAccounts.map((a) => a.id)
+              if (allIds.length > 0) applyAccountSelection(allIds, { notifyAdjustment: false })
+              return
+            }
+            const groupIds = activeAccounts
+              .filter((a) => String(a?.group ?? a?.groupName ?? '').trim() === groupName)
+              .map((a) => a.id)
+            if (groupIds.length > 0) applyAccountSelection(groupIds, { notifyAdjustment: false })
+          }}
           t={t}
         />
       ) : (
@@ -1962,8 +2071,57 @@ export function PublishHubTab({
         onOpenManager={(recId, task) => void runOp(`mgr:${recId}:${task.id}`, () => api.openPostManager(recId, { taskId: task.id }))}
         onPauseSchedule={(recId, task) => void runOp(`pause:${recId}:${task.id}`, () => api.emergencyPausePublish({ recordId: recId, accountId: task.accountId, confirm: true }))}
         onResumeSchedule={(recId, task) => void runOp(`resume:${recId}:${task.id}`, () => api.resumePausedPublish({ recordId: recId, accountId: task.accountId }))}
+        onRescheduleTaskRequest={openRescheduleModal}
         onDelete={(recId) => setDeleteTargetId(recId)}
       />
+
+      <ModalDialog
+        open={Boolean(rescheduleTarget)}
+        onClose={() => setRescheduleTarget(null)}
+        title={t('calRescheduleTitle')}
+        closeLabel={t('close')}
+        footer={(
+          <div className="omnimux-social-row">
+            <Button variant="secondary" size="sm" onClick={() => setRescheduleTarget(null)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              data-reschedule-confirm="true"
+              onClick={async () => {
+                if (!rescheduleTarget) return
+                const parsedMs = Date.parse(rescheduleInput)
+                if (!Number.isFinite(parsedMs) || parsedMs < Date.now() - 60_000) {
+                  setRescheduleError(t('calDropPastError'))
+                  return
+                }
+                const ok = await handleRescheduleTask(
+                  rescheduleTarget.recordId,
+                  rescheduleTarget.task,
+                  new Date(parsedMs).toISOString(),
+                )
+                if (ok) setRescheduleTarget(null)
+              }}
+            >
+              {t('calRescheduleConfirm')}
+            </Button>
+          </div>
+        )}
+      >
+        <div className="omnimux-social-field-group" data-reschedule-modal="true">
+          <InputField
+            label={t('pubScheduleStartLabel')}
+            type="datetime-local"
+            value={rescheduleInput}
+            error={rescheduleError || undefined}
+            onChange={(e) => {
+              setRescheduleInput(e.target.value)
+              if (rescheduleError) setRescheduleError('')
+            }}
+          />
+        </div>
+      </ModalDialog>
 
       <ConfirmModal
         open={emergencyPauseConfirmOpen}

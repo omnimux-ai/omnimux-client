@@ -13,7 +13,9 @@ import {
 } from 'dsh-ui-kit'
 import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { api } from './api.js'
+import { deriveHeatmapModel } from './calendar-utils.js'
 import { resolvePlatformInfo } from './platforms.js'
+import { PublishLivePreview } from './PublishLivePreview.jsx'
 import { formatFileSize, filterMediaForMode, normalizeTagInput, resolvePlatformCapabilitiesForMode, withVideoThumbnailTimeHint } from './publish-capabilities.js'
 import { PublishAccountAvatar, resolveAccountDisplayName, resolveAccountLoginStatus } from './PublishAccountPicker.jsx'
 import {
@@ -267,6 +269,10 @@ export function PublishComposer({
   onSaveDraft,
   onPublishNow,
   onSchedulePublish,
+  analyticsHeatmap = null,
+  totalActiveAccounts = 0,
+  allActiveAccounts = [],
+  onQuickSelectGroup,
   canSubmit = false,
   busyKey = null,
   t,
@@ -282,6 +288,22 @@ export function PublishComposer({
   const [previewVideo, setPreviewVideo] = useState(null)
   const [tagDraft, setTagDraft] = useState('')
   const [railQuery, setRailQuery] = useState('')
+  const [selectedRailGroup, setSelectedRailGroup] = useState('all')
+
+  const isSingleAccountMode = totalActiveAccounts === 1 && selectedAccounts.length <= 1
+  const railGroups = useMemo(() => {
+    const counts = new Map()
+    for (const acc of allActiveAccounts || []) {
+      const g = String(acc?.group ?? acc?.groupName ?? '').trim()
+      if (!g || g === 'default') continue
+      counts.set(g, (counts.get(g) || 0) + 1)
+    }
+    return [...counts.entries()].map(([name, count]) => ({ name, count }))
+  }, [allActiveAccounts])
+  const heatModel = useMemo(
+    () => deriveHeatmapModel(analyticsHeatmap, { english: t('calViewWeek') === 'Week' }),
+    [analyticsHeatmap, t],
+  )
 
   const activeAccount = useMemo(
     () => (activeEditorTarget && activeEditorTarget !== 'batch'
@@ -611,8 +633,9 @@ export function PublishComposer({
   const isPublishingNow = Boolean(busyKey && busyKey.startsWith('publish-now:'))
 
   return (
-    <div className="omnimux-social-pub-workbench">
-      {/* Left Rail: Selected Publish Accounts */}
+    <div className="omnimux-social-pub-workbench" data-single-account={isSingleAccountMode ? 'true' : undefined}>
+      {/* Left Rail: Selected Publish Accounts (hidden in adaptive single-account mode) */}
+      {!isSingleAccountMode && (
       <aside className="omnimux-social-card omnimux-social-pub-accounts-rail" aria-label={t('pubRailTitle')}>
         <div className="omnimux-social-pub-rail-head">
           <div className="omnimux-social-pub-rail-meta">
@@ -651,6 +674,43 @@ export function PublishComposer({
           <LayersGlyph />
           <span>{t('pubBatchSetup')}</span>
         </Button>
+
+        {railGroups.length > 0 && (
+          <div className="omnimux-social-rail-group-chips" role="group" aria-label={t('colGroup')}>
+            <Button
+              variant="ghost"
+              size="xs"
+              staticScale
+              className="omnimux-social-rail-group-chip"
+              data-active={selectedRailGroup === 'all' ? 'true' : 'false'}
+              aria-pressed={selectedRailGroup === 'all'}
+              onClick={() => {
+                setSelectedRailGroup('all')
+                onQuickSelectGroup?.('all')
+              }}
+            >
+              {t('pubRailGroupAll')}
+            </Button>
+            {railGroups.map((g) => (
+              <Button
+                key={g.name}
+                variant="ghost"
+                size="xs"
+                staticScale
+                className="omnimux-social-rail-group-chip"
+                data-active={selectedRailGroup === g.name ? 'true' : 'false'}
+                data-rail-group={g.name}
+                aria-pressed={selectedRailGroup === g.name}
+                onClick={() => {
+                  setSelectedRailGroup(g.name)
+                  onQuickSelectGroup?.(g.name)
+                }}
+              >
+                {`${g.name} ${g.count}`}
+              </Button>
+            ))}
+          </div>
+        )}
 
         <div className="omnimux-social-pub-rail-divider" aria-hidden="true" />
 
@@ -758,8 +818,9 @@ export function PublishComposer({
           )}
         </div>
       </aside>
+      )}
 
-      {/* Right Column: Conditional Auth Alert Banner + Publish Form */}
+      {/* Middle Column: Conditional Auth Alert Banner + Publish Form */}
       <div className="omnimux-social-pub-form-col">
         {authWarnAccounts.length > 0 && (
           <div className="omnimux-social-pub-auth-alert" role="alert">
@@ -1585,6 +1646,29 @@ export function PublishComposer({
 
           {scheduleEnabled && (
             <div className="omnimux-social-sched-panel" data-schedule-panel="true">
+              {heatModel.recommendedSlots.length > 0 && (
+                <div className="omnimux-social-sched-rec" data-recommended-slots="true" data-source={heatModel.source}>
+                  <div className="omnimux-social-field-head">
+                    <span className="omnimux-social-subline">{t('pubRecommendSlotsTitle')}</span>
+                    <span className="omnimux-social-muted-tag">
+                      {heatModel.source === 'measured' ? t('pubRecommendMeasured') : t('pubRecommendReference')}
+                    </span>
+                  </div>
+                  <div className="omnimux-social-sched-rec-chips">
+                    {heatModel.recommendedSlots.map((slot) => (
+                      <Button
+                        key={slot.value}
+                        variant={scheduledAt === slot.value ? 'primary' : 'secondary'}
+                        size="xs"
+                        data-recommended-slot={slot.value}
+                        onClick={() => onUpdateActiveDraft({ scheduledAt: slot.value }, 'batch')}
+                      >
+                        {slot.label}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="omnimux-social-sched-grid">
                 <InputField
                   label={t('pubScheduleStartLabel')}
@@ -1592,22 +1676,26 @@ export function PublishComposer({
                   value={scheduledAt}
                   onChange={(e) => onUpdateActiveDraft({ scheduledAt: e.target.value }, 'batch')}
                 />
-                <InputField
-                  label={t('pubScheduleStaggerLabel')}
-                  type="number"
-                  min={0}
-                  max={240}
-                  value={String(staggerMinutes)}
-                  onChange={(e) => onUpdateActiveDraft({ staggerMinutes: Math.max(0, Math.min(240, Number(e.target.value) || 0)) }, 'batch')}
-                />
-                <InputField
-                  label={t('pubScheduleJitterLabel')}
-                  type="number"
-                  min={0}
-                  max={60}
-                  value={String(jitterMinutes)}
-                  onChange={(e) => onUpdateActiveDraft({ jitterMinutes: Math.max(0, Math.min(60, Number(e.target.value) || 0)) }, 'batch')}
-                />
+                {!isSingleAccountMode && (
+                  <>
+                    <InputField
+                      label={t('pubScheduleStaggerLabel')}
+                      type="number"
+                      min={0}
+                      max={240}
+                      value={String(staggerMinutes)}
+                      onChange={(e) => onUpdateActiveDraft({ staggerMinutes: Math.max(0, Math.min(240, Number(e.target.value) || 0)) }, 'batch')}
+                    />
+                    <InputField
+                      label={t('pubScheduleJitterLabel')}
+                      type="number"
+                      min={0}
+                      max={60}
+                      value={String(jitterMinutes)}
+                      onChange={(e) => onUpdateActiveDraft({ jitterMinutes: Math.max(0, Math.min(60, Number(e.target.value) || 0)) }, 'batch')}
+                    />
+                  </>
+                )}
               </div>
               {schedulePreviewItems.length > 0 && (
                 <div className="omnimux-social-sched-preview" data-schedule-preview="true">
@@ -1654,6 +1742,14 @@ export function PublishComposer({
           </div>
         </div>
       </div>
+
+      {/* Right Column: Live Mobile Preview & Safe-Zone Overlay */}
+      <PublishLivePreview
+        draft={activeDraft}
+        activeAccount={activeAccount}
+        selectedAccounts={selectedAccounts}
+        t={t}
+      />
 
       <ModalDialog
         open={Boolean(active && previewVideo)}
