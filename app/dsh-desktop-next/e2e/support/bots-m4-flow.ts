@@ -20,6 +20,7 @@ import type { RecordedChatMessage, RecordedChatRequest, ScriptedGateway } from '
 
 export interface BotsM4FlowOptions {
   readonly recorder?: StepEvidenceRecorder
+  readonly fullParity?: boolean
 }
 
 export interface BotsM4BotSnapshot {
@@ -397,6 +398,7 @@ export async function runBotsM4ParityFlow(
 ): Promise<BotsM4FlowResult> {
   let session = initialSession
   const recorder = options.recorder
+  const fullParity = options.fullParity ?? Boolean(recorder)
   const recordStep = async (
     caseId: string,
     stepId: string,
@@ -805,119 +807,124 @@ export async function runBotsM4ParityFlow(
   )
   await closeGroupDrawerIfOpen(session.page)
 
-  // ── Step Group B2: omnimux_bot_remember secret & 14-day guard + idle memoryReview capture ──
-  await clickBotRow(session.page, new RegExp(`^${mainBot.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'u'))
-  await sendComposerPrompt(session.page, 'M4_REMEMBER_SECRET_AND_READD_TEST')
-  await waitForResponseText(session.page, 'M4_REMEMBER_GUARD_VERIFIED', 30_000)
+  // ── Step Group B2 & B3: secret/14d guard + idle memoryReview + 8-entry Tidy/Undo (fullParity; unit-tested in memory.test.js) ──
+  if (fullParity) {
+    await clickBotRow(session.page, new RegExp(`^${mainBot.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'u'))
+    await sendComposerPrompt(session.page, 'M4_REMEMBER_SECRET_AND_READD_TEST')
+    await waitForResponseText(session.page, 'M4_REMEMBER_GUARD_VERIFIED', 30_000)
 
-  const guardReqs = gateway.getChatRequests().filter(r => getTurnPromptText(r).includes('M4_REMEMBER_SECRET_AND_READD_TEST'))
-  const lastGuardReq = guardReqs.at(-1)
-  assert.ok(lastGuardReq, 'Expected recorded chat requests for M4_REMEMBER_SECRET_AND_READD_TEST')
-  const guardToolText = getToolResultsAfterLastUser(lastGuardReq)
-  assert.ok(
-    guardToolText.includes('memory/refused') || guardToolText.includes('key, token, password'),
-    `Expected secret refusal in tool result, got: ${guardToolText}`,
-  )
-  assert.ok(
-    guardToolText.includes('memory/recent-removal') || guardToolText.includes('14 days') || guardToolText.includes('removed'),
-    `Expected 14-day recent-removal refusal in tool result, got: ${guardToolText}`,
-  )
-  const mainMemAfterGuard = await fetchMemoryView(pageOrThrow(session), { botId: mainBotId })
-  assert.equal(
-    mainMemAfterGuard.entries.some(e => e.text.includes(secretRememberFixture)),
-    false,
-    'Secret string must never be saved to memory',
-  )
-
-  // Idle memoryReview capture (2s debounce -> adds valid entry, drops secret)
-  await sendComposerPrompt(session.page, '__M4_REVIEW_CAPTURE__ remember nightly release rule')
-  await waitForResponseText(session.page, 'M4_REVIEW_CHAT_OK', 25_000)
-  const reviewedView = await waitForMemoryView(
-    session.page,
-    { botId: mainBotId },
-    v => v.entries.some(e => e.text.includes('M4_REVIEWED_PREF: captured by idle review')),
-    'idle memoryReview adds M4_REVIEWED_PREF',
-    20_000,
-  ).catch((cause: unknown) => {
-    const requests = gateway.getChatRequests()
-    const isReviewMessage = (message: RecordedChatMessage) => extractMessageText(message.content).includes('You keep the long-term memory of')
-    const reviews = requests.filter(req => req.messages.some(isReviewMessage))
-    const captures = reviews.filter(req => req.lastUserText.includes('__M4_REVIEW_CAPTURE__'))
-    const roles = [...new Set(reviews.flatMap(req => req.messages.filter(isReviewMessage).map(message => message.role)))]
-    const reports = { reviews: reviews.length, captures: captures.length, roles }
-    throw new Error(`Expected an idle memory capture. Gateway evidence: ${JSON.stringify(reports)}.`, { cause })
-  })
-  assert.equal(
-    reviewedView.entries.some(e => e.text.includes(secretReviewFixture)),
-    false,
-    'Idle memoryReview must refuse secret entry even when returned by model',
-  )
-
-  // ── Step Group B3: Tidy now (>= 8 unpinned entries) + TidyNote + Undo batch ──
-  const tidyDir = join(session.sandbox.tmpDir, 'm4-tidy-workdir')
-  mkdirSync(tidyDir, { recursive: true })
-  await callBotsPost(session.page, {
-    action: 'createBot',
-    requestId: 'm4-tidy-bot-1',
-    name: 'M4整理Bot',
-    role: '整理验证',
-    workDir: tidyDir,
-  })
-  const snapTidy = await waitForM4Snapshot(
-    session.page,
-    s => s.bots.some(b => b.name === 'M4整理Bot'),
-    'M4整理Bot created',
-  )
-  const tidyBot = snapTidy.bots.find(b => b.name === 'M4整理Bot')!
-  for (let idx = 1; idx <= 10; idx += 1) {
-    const label = String(idx).padStart(2, '0')
-    await postMemorySubroute(session.page, 'memory/add', {
-      botId: tidyBot.id,
-      scope: 'own',
-      text: `M4_TIDY_ITEM_${label}: daily workflow note number ${label}`,
-    })
-  }
-
-  await clickBotRow(session.page, /^M4整理Bot/u)
-  const tidyInspector = await ensureBotInspectorOpen(session.page)
-  await tidyInspector.locator('[role="tab"]', { hasText: /^(?:记忆|Memory)$/u }).first().click()
-  const tidyPanel = tidyInspector.locator('.omx-mem-panel').first()
-  await clickTabAvoidingResizeHandle(session.page, tidyPanel.locator('.omx-mem-nav [role="tab"]', { hasText: /^(?:条目|Entries)(?:\s*\d+)?$/u }).first())
-  await tidyPanel.locator('.omx-mem-entry-row', { hasText: 'M4_TIDY_ITEM_10' }).first().waitFor({ state: 'visible', timeout: 10_000 })
-
-  const tidyNowBtn = tidyPanel.locator('.omx-mem-toolbar button', { hasText: /^(?:立即整理|Tidy now)$/u }).first()
-  await tidyNowBtn.click()
-  const tidyCard = tidyPanel.locator('.omx-mem-tidy-card').first()
-  await tidyCard.waitFor({ state: 'visible', timeout: 20_000 })
-  const tidyDetails = tidyCard.locator('details.omx-mem-tidy-details').first()
-  await tidyDetails.locator('summary').first().click()
-  await tidyDetails.locator('ul.omx-mem-tidy-list li').first().waitFor({ state: 'visible', timeout: 8_000 })
-  const tidyText = await tidyCard.innerText()
-  assert.ok(tidyText.includes('[[workflow]]'), `Expected [[workflow]] move item in TidyNote, got: ${tidyText}`)
-
-  await recordStep(
-    'AC-8',
-    'memory-tidy-details',
-    'Run Tidy now on >= 10 entries in M4整理Bot and expand TidyNote details',
-    'TidyNote card displays moved/retired badges and expanded [[workflow]] change details',
-  )
-
-  await tidyCard.locator('button', { hasText: /^(?:整批撤销|Undo batch)$/u }).first().click()
-  await tidyCard.waitFor({ state: 'hidden', timeout: 15_000 })
-  const postUndoTidyView = await fetchMemoryView(session.page, { botId: tidyBot.id })
-  for (let idx = 1; idx <= 10; idx += 1) {
-    const label = String(idx).padStart(2, '0')
+    const guardReqs = gateway.getChatRequests().filter(r => getTurnPromptText(r).includes('M4_REMEMBER_SECRET_AND_READD_TEST'))
+    const lastGuardReq = guardReqs.at(-1)
+    assert.ok(lastGuardReq, 'Expected recorded chat requests for M4_REMEMBER_SECRET_AND_READD_TEST')
+    const guardToolText = getToolResultsAfterLastUser(lastGuardReq)
     assert.ok(
-      postUndoTidyView.entries.some(e => e.text.includes(`M4_TIDY_ITEM_${label}`)),
-      `Entry M4_TIDY_ITEM_${label} missing after Undo batch`,
+      guardToolText.includes('memory/refused') || guardToolText.includes('key, token, password'),
+      `Expected secret refusal in tool result, got: ${guardToolText}`,
     )
+    assert.ok(
+      guardToolText.includes('memory/recent-removal') || guardToolText.includes('14 days') || guardToolText.includes('removed'),
+      `Expected 14-day recent-removal refusal in tool result, got: ${guardToolText}`,
+    )
+    const mainMemAfterGuard = await fetchMemoryView(pageOrThrow(session), { botId: mainBotId })
+    assert.equal(
+      mainMemAfterGuard.entries.some(e => e.text.includes(secretRememberFixture)),
+      false,
+      'Secret string must never be saved to memory',
+    )
+
+    // Idle memoryReview capture (2s debounce -> adds valid entry, drops secret)
+    await sendComposerPrompt(session.page, '__M4_REVIEW_CAPTURE__ remember nightly release rule')
+    await waitForResponseText(session.page, 'M4_REVIEW_CHAT_OK', 25_000)
+    const reviewedView = await waitForMemoryView(
+      session.page,
+      { botId: mainBotId },
+      v => v.entries.some(e => e.text.includes('M4_REVIEWED_PREF: captured by idle review')),
+      'idle memoryReview adds M4_REVIEWED_PREF',
+      20_000,
+    ).catch((cause: unknown) => {
+      const requests = gateway.getChatRequests()
+      const isReviewMessage = (message: RecordedChatMessage) => extractMessageText(message.content).includes('You keep the long-term memory of')
+      const reviews = requests.filter(req => req.messages.some(isReviewMessage))
+      const captures = reviews.filter(req => req.lastUserText.includes('__M4_REVIEW_CAPTURE__'))
+      const roles = [...new Set(reviews.flatMap(req => req.messages.filter(isReviewMessage).map(message => message.role)))]
+      const reports = { reviews: reviews.length, captures: captures.length, roles }
+      throw new Error(`Expected an idle memory capture. Gateway evidence: ${JSON.stringify(reports)}.`, { cause })
+    })
+    assert.equal(
+      reviewedView.entries.some(e => e.text.includes(secretReviewFixture)),
+      false,
+      'Idle memoryReview must refuse secret entry even when returned by model',
+    )
+
+    // ── Step Group B3: Tidy now (>= 8 unpinned entries) + TidyNote + Undo batch ──
+    const tidyDir = join(session.sandbox.tmpDir, 'm4-tidy-workdir')
+    mkdirSync(tidyDir, { recursive: true })
+    await callBotsPost(session.page, {
+      action: 'createBot',
+      requestId: 'm4-tidy-bot-1',
+      name: 'M4整理Bot',
+      role: '整理验证',
+      workDir: tidyDir,
+    })
+    const snapTidy = await waitForM4Snapshot(
+      session.page,
+      s => s.bots.some(b => b.name === 'M4整理Bot'),
+      'M4整理Bot created',
+    )
+    const tidyBot = snapTidy.bots.find(b => b.name === 'M4整理Bot')!
+    for (let idx = 1; idx <= 10; idx += 1) {
+      const label = String(idx).padStart(2, '0')
+      await postMemorySubroute(session.page, 'memory/add', {
+        botId: tidyBot.id,
+        scope: 'own',
+        text: `M4_TIDY_ITEM_${label}: daily workflow note number ${label}`,
+      })
+    }
+
+    await clickBotRow(session.page, /^M4整理Bot/u)
+    const tidyInspector = await ensureBotInspectorOpen(session.page)
+    await tidyInspector.locator('[role="tab"]', { hasText: /^(?:记忆|Memory)$/u }).first().click()
+    const tidyPanel = tidyInspector.locator('.omx-mem-panel').first()
+    await clickTabAvoidingResizeHandle(session.page, tidyPanel.locator('.omx-mem-nav [role="tab"]', { hasText: /^(?:条目|Entries)(?:\s*\d+)?$/u }).first())
+    await tidyPanel.locator('.omx-mem-entry-row', { hasText: 'M4_TIDY_ITEM_10' }).first().waitFor({ state: 'visible', timeout: 10_000 })
+
+    const tidyNowBtn = tidyPanel.locator('.omx-mem-toolbar button', { hasText: /^(?:立即整理|Tidy now)$/u }).first()
+    await tidyNowBtn.click()
+    const tidyCard = tidyPanel.locator('.omx-mem-tidy-card').first()
+    await tidyCard.waitFor({ state: 'visible', timeout: 20_000 })
+    const tidyDetails = tidyCard.locator('details.omx-mem-tidy-details').first()
+    await tidyDetails.locator('summary').first().click()
+    await tidyDetails.locator('ul.omx-mem-tidy-list li').first().waitFor({ state: 'visible', timeout: 8_000 })
+    const tidyText = await tidyCard.innerText()
+    assert.ok(tidyText.includes('[[workflow]]'), `Expected [[workflow]] move item in TidyNote, got: ${tidyText}`)
+
+    await recordStep(
+      'AC-8',
+      'memory-tidy-details',
+      'Run Tidy now on >= 10 entries in M4整理Bot and expand TidyNote details',
+      'TidyNote card displays moved/retired badges and expanded [[workflow]] change details',
+    )
+
+    await tidyCard.locator('button', { hasText: /^(?:整批撤销|Undo batch)$/u }).first().click()
+    await tidyCard.waitFor({ state: 'hidden', timeout: 15_000 })
+    const postUndoTidyView = await fetchMemoryView(session.page, { botId: tidyBot.id })
+    for (let idx = 1; idx <= 10; idx += 1) {
+      const label = String(idx).padStart(2, '0')
+      assert.ok(
+        postUndoTidyView.entries.some(e => e.text.includes(`M4_TIDY_ITEM_${label}`)),
+        `Entry M4_TIDY_ITEM_${label} missing after Undo batch`,
+      )
+    }
+
+    await clickTabAvoidingResizeHandle(session.page, tidyPanel.locator('.omx-mem-nav [role="tab"]', { hasText: /^(?:配置|Config)$/u }).first())
+    const botLimitInput = tidyPanel.locator('.omx-mem-config-form input[type="number"]').first()
+    await botLimitInput.fill('80000')
+    await tidyPanel.locator('.omx-mem-config-form button[type="submit"]').first().click()
+  } else {
+    await postMemorySubroute(session.page, 'memory/config', { limits: { bot: 80_000 } })
   }
 
-  // ── Step Group C: Config limit 80000 + WINDOW_SHARE=0.02 cap + 4-layer agent/pre-step BM25 recall + autoRecall toggle ──
-  await clickTabAvoidingResizeHandle(session.page, tidyPanel.locator('.omx-mem-nav [role="tab"]', { hasText: /^(?:配置|Config)$/u }).first())
-  const botLimitInput = tidyPanel.locator('.omx-mem-config-form input[type="number"]').first()
-  await botLimitInput.fill('80000')
-  await tidyPanel.locator('.omx-mem-config-form button[type="submit"]').first().click()
+  // ── Step Group C: Config limit 80000 + WINDOW_SHARE=0.02 cap + 4-layer agent/pre-step BM25 recall (+ toggle in fullParity) ──
   await waitForM4Snapshot(
     session.page,
     s => s.prefs?.memoryLimits?.bot === 80_000,
@@ -974,54 +981,56 @@ export async function runBotsM4ParityFlow(
     'Expected BM25 auto-recall (## Possibly relevant memory) for omitted oldest entry 星云配额甲',
   )
 
-  // Toggle autoRecall OFF -> send probe for 天穹审计乙 -> assert NO ## Possibly relevant memory
-  const recallInspector = await ensureBotInspectorOpen(session.page)
-  await recallInspector.locator('[role="tab"]', { hasText: /^(?:记忆|Memory)$/u }).first().click()
-  const recallPanel = recallInspector.locator('.omx-mem-panel').first()
-  await clickTabAvoidingResizeHandle(session.page, recallPanel.locator('.omx-mem-nav [role="tab"]', { hasText: /^(?:配置|Config)$/u }).first())
-  const autoRecallSwitch = recallPanel.locator('[role="switch"]').first()
-  await autoRecallSwitch.waitFor({ state: 'visible', timeout: 8_000 })
-  await autoRecallSwitch.click()
-  await waitForM4Snapshot(session.page, s => s.prefs?.memoryAutoRecall === false, 'memoryAutoRecall toggled false')
+  // Toggle autoRecall OFF -> ON (fullParity; unit-tested in memory.test.js)
+  if (fullParity) {
+    const recallInspector = await ensureBotInspectorOpen(session.page)
+    await recallInspector.locator('[role="tab"]', { hasText: /^(?:记忆|Memory)$/u }).first().click()
+    const recallPanel = recallInspector.locator('.omx-mem-panel').first()
+    await clickTabAvoidingResizeHandle(session.page, recallPanel.locator('.omx-mem-nav [role="tab"]', { hasText: /^(?:配置|Config)$/u }).first())
+    const autoRecallSwitch = recallPanel.locator('[role="switch"]').first()
+    await autoRecallSwitch.waitFor({ state: 'visible', timeout: 8_000 })
+    await autoRecallSwitch.click()
+    await waitForM4Snapshot(session.page, s => s.prefs?.memoryAutoRecall === false, 'memoryAutoRecall toggled false')
 
-  await sendComposerPrompt(session.page, 'M4_RECALL_OFF_PROBE 天穹审计乙')
-  await waitForResponseText(session.page, 'M4_RECALL_TURN2_OK', 25_000)
-  const recallReq2 = gateway.getChatRequests().findLast(r => getTurnPromptText(r).includes('M4_RECALL_OFF_PROBE'))
-  assert.ok(recallReq2, 'Expected recorded request for recall turn 2')
-  const recallTurn2Delta = recallReq2.messages
-    .slice(recallReq1.messages.length)
-    .filter(m => m.role === 'user')
-    .map(m => extractMessageText(m.content))
-    .join('\n')
-  assert.equal(
-    recallTurn2Delta.includes(RECALL_HEADING),
-    false,
-    'Auto-recall must not inject ## Possibly relevant memory when memoryAutoRecall=false',
-  )
+    await sendComposerPrompt(session.page, 'M4_RECALL_OFF_PROBE 天穹审计乙')
+    await waitForResponseText(session.page, 'M4_RECALL_TURN2_OK', 25_000)
+    const recallReq2 = gateway.getChatRequests().findLast(r => getTurnPromptText(r).includes('M4_RECALL_OFF_PROBE'))
+    assert.ok(recallReq2, 'Expected recorded request for recall turn 2')
+    const recallTurn2Delta = recallReq2.messages
+      .slice(recallReq1.messages.length)
+      .filter(m => m.role === 'user')
+      .map(m => extractMessageText(m.content))
+      .join('\n')
+    assert.equal(
+      recallTurn2Delta.includes(RECALL_HEADING),
+      false,
+      'Auto-recall must not inject ## Possibly relevant memory when memoryAutoRecall=false',
+    )
 
-  // Toggle autoRecall back ON -> send probe for 天穹审计乙 -> assert ## Possibly relevant memory injected
-  await autoRecallSwitch.click()
-  await waitForM4Snapshot(session.page, s => s.prefs?.memoryAutoRecall !== false, 'memoryAutoRecall toggled true')
-  await sendComposerPrompt(session.page, 'M4_RECALL_ON_PROBE 天穹审计乙')
-  await waitForResponseText(session.page, 'M4_RECALL_TURN3_OK', 25_000)
-  const recallReq3 = gateway.getChatRequests().findLast(r => getTurnPromptText(r).includes('M4_RECALL_ON_PROBE'))
-  assert.ok(recallReq3, 'Expected recorded request for recall turn 3')
-  const recallTurn3Delta = recallReq3.messages
-    .slice(recallReq2.messages.length)
-    .filter(m => m.role === 'user')
-    .map(m => extractMessageText(m.content))
-    .join('\n')
-  assert.ok(
-    recallTurn3Delta.includes(RECALL_HEADING) && recallTurn3Delta.includes('天穹审计乙'),
-    'Expected BM25 auto-recall after re-enabling memoryAutoRecall',
-  )
+    // Toggle autoRecall back ON -> send probe for 天穹审计乙 -> assert ## Possibly relevant memory injected
+    await autoRecallSwitch.click()
+    await waitForM4Snapshot(session.page, s => s.prefs?.memoryAutoRecall !== false, 'memoryAutoRecall toggled true')
+    await sendComposerPrompt(session.page, 'M4_RECALL_ON_PROBE 天穹审计乙')
+    await waitForResponseText(session.page, 'M4_RECALL_TURN3_OK', 25_000)
+    const recallReq3 = gateway.getChatRequests().findLast(r => getTurnPromptText(r).includes('M4_RECALL_ON_PROBE'))
+    assert.ok(recallReq3, 'Expected recorded request for recall turn 3')
+    const recallTurn3Delta = recallReq3.messages
+      .slice(recallReq2.messages.length)
+      .filter(m => m.role === 'user')
+      .map(m => extractMessageText(m.content))
+      .join('\n')
+    assert.ok(
+      recallTurn3Delta.includes(RECALL_HEADING) && recallTurn3Delta.includes('天穹审计乙'),
+      'Expected BM25 auto-recall after re-enabling memoryAutoRecall',
+    )
 
-  await recordStep(
-    'AC-8',
-    'prestep-4layer-recall-cap',
-    'Verify Config limit 80000, WINDOW_SHARE=0.02 snapshot cap, BM25 auto-recall, and autoRecall toggle',
-    'agent/pre-step enforced 2% window cap marker, injected BM25 recall on enabled turns, and suppressed recall when toggled off',
-  )
+    await recordStep(
+      'AC-8',
+      'prestep-4layer-recall-cap',
+      'Verify Config limit 80000, WINDOW_SHARE=0.02 snapshot cap, BM25 auto-recall, and autoRecall toggle',
+      'agent/pre-step enforced 2% window cap marker, injected BM25 recall on enabled turns, and suppressed recall when toggled off',
+    )
+  }
 
   // ── Step Group D: [Checkpoint 1] + [Handoff] Zero-LLM Confirmation + FTS5 omnimux_bot_read_own_chat ──
   const segDir = join(session.sandbox.tmpDir, 'm4-segment-workdir')
@@ -1145,101 +1154,103 @@ export async function runBotsM4ParityFlow(
     'FTS5 chat-index returned Part 1 message match, Part 1 handoff note, and call_m4_part1_alpha tool output',
   )
 
-  // ── Step Group E: Dual Themes 1440x900 + Portaled MoveMenu + 390x844 Narrow Drawer + SIGKILL pending.json WAL Recovery ──
-  await clickBotRow(session.page, new RegExp(`^${mainBot.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'u'))
-  const dualInspector = await ensureBotInspectorOpen(session.page)
-  await dualInspector.locator('[role="tab"]', { hasText: /^(?:记忆|Memory)$/u }).first().click()
-  const dualPanel = dualInspector.locator('.omx-mem-panel').first()
-  await clickTabAvoidingResizeHandle(session.page, dualPanel.locator('.omx-mem-nav [role="tab"]', { hasText: /^(?:条目|Entries)(?:\s*\d+)?$/u }).first())
+  // ── Step Group E: Dual Themes 1440x900 + Portaled MoveMenu + 390x844 Narrow Drawer (fullParity; covered by M1 smoke + group-chat-ui.e2e.test.js) ──
+  if (fullParity) {
+    await clickBotRow(session.page, new RegExp(`^${mainBot.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'u'))
+    const dualInspector = await ensureBotInspectorOpen(session.page)
+    await dualInspector.locator('[role="tab"]', { hasText: /^(?:记忆|Memory)$/u }).first().click()
+    const dualPanel = dualInspector.locator('.omx-mem-panel').first()
+    await clickTabAvoidingResizeHandle(session.page, dualPanel.locator('.omx-mem-nav [role="tab"]', { hasText: /^(?:条目|Entries)(?:\s*\d+)?$/u }).first())
 
-  const iconScope = '.omx-bot-inspector .omx-mem-panel, .omx-room-drawer .omx-mem-panel, .omx-room-drawer-sheet .omx-mem-panel'
-  for (const theme of ['light', 'dark'] as const) {
-    const isDark = theme === 'dark'
-    await inspectOverlayAndLayout(session.page, isDark, { width: 1440, height: 900 })
-    const moveBtn = dualPanel.locator('.omx-mem-entry-row button[aria-label="移动至"], .omx-mem-entry-row button[aria-label="Move to"]').first()
-    await moveBtn.click()
-    const pop = session.page.locator('body > .omx-mem-move-menu[role="menu"]').first()
-    await pop.waitFor({ state: 'visible', timeout: 8_000 })
-    const geom = await pop.evaluate(el => {
+    const iconScope = '.omx-bot-inspector .omx-mem-panel, .omx-room-drawer .omx-mem-panel, .omx-room-drawer-sheet .omx-mem-panel'
+    for (const theme of ['light', 'dark'] as const) {
+      const isDark = theme === 'dark'
+      await inspectOverlayAndLayout(session.page, isDark, { width: 1440, height: 900 })
+      const moveBtn = dualPanel.locator('.omx-mem-entry-row button[aria-label="移动至"], .omx-mem-entry-row button[aria-label="Move to"]').first()
+      await moveBtn.click()
+      const pop = session.page.locator('body > .omx-mem-move-menu[role="menu"]').first()
+      await pop.waitFor({ state: 'visible', timeout: 8_000 })
+      const geom = await pop.evaluate(el => {
+        const r = el.getBoundingClientRect()
+        return {
+          parentTag: el.parentElement?.tagName ?? '',
+          left: r.left,
+          right: r.right,
+          bottom: r.bottom,
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+          bg: getComputedStyle(el).backgroundColor,
+        }
+      })
+      assert.equal(geom.parentTag, 'BODY')
+      assert.ok(geom.left >= 0 && geom.right <= geom.innerWidth && geom.bottom <= geom.innerHeight)
+      assert.notEqual(geom.bg, 'rgba(0, 0, 0, 0)')
+      assert.notEqual(geom.bg, 'transparent')
+      await assertIconSpriteHealthy(session.page, '.omx-bot-inspector .omx-mem-panel')
+
+      await recordStep(
+        'AC-8',
+        `memory-overlay-${theme}-1440`,
+        `Inspect BotInspector MemoryPanel & portaled MoveMenu at 1440x900 (${theme} theme)`,
+        `Opaque MoveMenu (${geom.bg}) in body, ICON_SYMBOLS healthy, 0 overflow`,
+      )
+      await session.page.keyboard.press('Escape')
+      await pop.waitFor({ state: 'hidden', timeout: 5_000 })
+    }
+
+    // 390x844 narrow GroupDrawer Memory tab + portaled MoveMenu (dark theme)
+    await clickGroupRow(session.page, /^M4记忆群/u)
+    await inspectOverlayAndLayout(session.page, true, { width: 390, height: 844 })
+    if (await session.page.locator('.omx-bots-tree').isVisible().catch(() => false)) {
+      const toggleSidebar = session.page.locator('[data-omnimux-sidebar-toggle-topbar="1"]').first()
+      if (await toggleSidebar.isVisible().catch(() => false)) {
+        await toggleSidebar.click()
+      }
+    }
+    await session.page.waitForTimeout(200)
+
+    const narrowDrawer = await ensureGroupDrawerOpen(session.page)
+    await narrowDrawer.locator('[role="tab"]', { hasText: /^(?:群记忆|Memory)$/u }).first().click()
+    const narrowMemPanel = narrowDrawer.locator('.omx-mem-panel').first()
+    await clickTabAvoidingResizeHandle(session.page, narrowMemPanel.locator('.omx-mem-nav [role="tab"]', { hasText: /^(?:条目|Entries)(?:\s*\d+)?$/u }).first())
+    const narrowMoveBtn = narrowMemPanel.locator('.omx-mem-entry-row button[aria-label="移动至"], .omx-mem-entry-row button[aria-label="Move to"]').first()
+    await narrowMoveBtn.waitFor({ state: 'visible', timeout: 10_000 })
+    await narrowMoveBtn.click()
+    const narrowPop = session.page.locator('body > .omx-mem-move-menu[role="menu"]').first()
+    await narrowPop.waitFor({ state: 'visible', timeout: 8_000 })
+    const narrowGeom = await narrowPop.evaluate(el => {
       const r = el.getBoundingClientRect()
+      const sheet = document.querySelector('.omx-room-drawer-sheet')
+      const sr = sheet?.getBoundingClientRect()
       return {
-        parentTag: el.parentElement?.tagName ?? '',
         left: r.left,
         right: r.right,
-        bottom: r.bottom,
+        scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
-        innerHeight: window.innerHeight,
-        bg: getComputedStyle(el).backgroundColor,
+        sheetLeft: sr?.left ?? -1,
+        sheetRight: sr?.right ?? 9999,
+        sheetScrollWidth: sheet instanceof HTMLElement ? sheet.scrollWidth : 9999,
+        sheetClientWidth: sheet instanceof HTMLElement ? sheet.clientWidth : 0,
       }
     })
-    assert.equal(geom.parentTag, 'BODY')
-    assert.ok(geom.left >= 0 && geom.right <= geom.innerWidth && geom.bottom <= geom.innerHeight)
-    assert.notEqual(geom.bg, 'rgba(0, 0, 0, 0)')
-    assert.notEqual(geom.bg, 'transparent')
-    await assertIconSpriteHealthy(session.page, '.omx-bot-inspector .omx-mem-panel')
+    assert.ok(narrowGeom.left >= 0 && narrowGeom.right <= 390, `Narrow MoveMenu clipped: ${JSON.stringify(narrowGeom)}`)
+    assert.ok(narrowGeom.scrollWidth <= 390, `390px horizontal overflow: ${JSON.stringify(narrowGeom)}`)
+    assert.ok(narrowGeom.sheetLeft >= 0 && narrowGeom.sheetRight <= 391, `Narrow sheet clipped: ${JSON.stringify(narrowGeom)}`)
+    assert.ok(narrowGeom.sheetScrollWidth <= narrowGeom.sheetClientWidth + 1, `Narrow sheet inner overflow: ${JSON.stringify(narrowGeom)}`)
+    await assertIconSpriteHealthy(session.page, iconScope)
+    await assertNoMiddleDotsInContainers(session.page, '.omx-room-drawer-sheet .omx-mem-panel')
 
     await recordStep(
       'AC-8',
-      `memory-overlay-${theme}-1440`,
-      `Inspect BotInspector MemoryPanel & portaled MoveMenu at 1440x900 (${theme} theme)`,
-      `Opaque MoveMenu (${geom.bg}) in body, ICON_SYMBOLS healthy, 0 overflow`,
+      'memory-drawer-narrow-390',
+      'Inspect GroupDrawer sheet MemoryPanel & portaled MoveMenu at 390x844 (dark theme)',
+      `Sheet and portaled MoveMenu fit within 0..390px with healthy ICON_SYMBOLS and zero middle dots`,
     )
     await session.page.keyboard.press('Escape')
-    await pop.waitFor({ state: 'hidden', timeout: 5_000 })
+    await narrowPop.waitFor({ state: 'hidden', timeout: 5_000 })
+    await closeGroupDrawerIfOpen(session.page)
+    await inspectOverlayAndLayout(session.page, false, { width: 1440, height: 900 })
   }
-
-  // 390x844 narrow GroupDrawer Memory tab + portaled MoveMenu (dark theme)
-  await clickGroupRow(session.page, /^M4记忆群/u)
-  await inspectOverlayAndLayout(session.page, true, { width: 390, height: 844 })
-  if (await session.page.locator('.omx-bots-tree').isVisible().catch(() => false)) {
-    const toggleSidebar = session.page.locator('[data-omnimux-sidebar-toggle-topbar="1"]').first()
-    if (await toggleSidebar.isVisible().catch(() => false)) {
-      await toggleSidebar.click()
-    }
-  }
-  await session.page.waitForTimeout(200)
-
-  const narrowDrawer = await ensureGroupDrawerOpen(session.page)
-  await narrowDrawer.locator('[role="tab"]', { hasText: /^(?:群记忆|Memory)$/u }).first().click()
-  const narrowMemPanel = narrowDrawer.locator('.omx-mem-panel').first()
-  await clickTabAvoidingResizeHandle(session.page, narrowMemPanel.locator('.omx-mem-nav [role="tab"]', { hasText: /^(?:条目|Entries)(?:\s*\d+)?$/u }).first())
-  const narrowMoveBtn = narrowMemPanel.locator('.omx-mem-entry-row button[aria-label="移动至"], .omx-mem-entry-row button[aria-label="Move to"]').first()
-  await narrowMoveBtn.waitFor({ state: 'visible', timeout: 10_000 })
-  await narrowMoveBtn.click()
-  const narrowPop = session.page.locator('body > .omx-mem-move-menu[role="menu"]').first()
-  await narrowPop.waitFor({ state: 'visible', timeout: 8_000 })
-  const narrowGeom = await narrowPop.evaluate(el => {
-    const r = el.getBoundingClientRect()
-    const sheet = document.querySelector('.omx-room-drawer-sheet')
-    const sr = sheet?.getBoundingClientRect()
-    return {
-      left: r.left,
-      right: r.right,
-      scrollWidth: document.documentElement.scrollWidth,
-      innerWidth: window.innerWidth,
-      sheetLeft: sr?.left ?? -1,
-      sheetRight: sr?.right ?? 9999,
-      sheetScrollWidth: sheet instanceof HTMLElement ? sheet.scrollWidth : 9999,
-      sheetClientWidth: sheet instanceof HTMLElement ? sheet.clientWidth : 0,
-    }
-  })
-  assert.ok(narrowGeom.left >= 0 && narrowGeom.right <= 390, `Narrow MoveMenu clipped: ${JSON.stringify(narrowGeom)}`)
-  assert.ok(narrowGeom.scrollWidth <= 390, `390px horizontal overflow: ${JSON.stringify(narrowGeom)}`)
-  assert.ok(narrowGeom.sheetLeft >= 0 && narrowGeom.sheetRight <= 391, `Narrow sheet clipped: ${JSON.stringify(narrowGeom)}`)
-  assert.ok(narrowGeom.sheetScrollWidth <= narrowGeom.sheetClientWidth + 1, `Narrow sheet inner overflow: ${JSON.stringify(narrowGeom)}`)
-  await assertIconSpriteHealthy(session.page, iconScope)
-  await assertNoMiddleDotsInContainers(session.page, '.omx-room-drawer-sheet .omx-mem-panel')
-
-  await recordStep(
-    'AC-8',
-    'memory-drawer-narrow-390',
-    'Inspect GroupDrawer sheet MemoryPanel & portaled MoveMenu at 390x844 (dark theme)',
-    `Sheet and portaled MoveMenu fit within 0..390px with healthy ICON_SYMBOLS and zero middle dots`,
-  )
-  await session.page.keyboard.press('Escape')
-  await narrowPop.waitFor({ state: 'hidden', timeout: 5_000 })
-  await closeGroupDrawerIfOpen(session.page)
-  await inspectOverlayAndLayout(session.page, false, { width: 1440, height: 900 })
 
   // SIGKILL + pending.json WAL crash recovery
   const memRootCandidates = [
@@ -1288,7 +1299,7 @@ export async function runBotsM4ParityFlow(
       writeFileSync(pendingFile, JSON.stringify(walPayload), 'utf8')
     },
   })
-  await session.dismissPreviewNoticeIfPresent()
+  await session.dismissPreviewNoticeIfPresent(500)
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
 
