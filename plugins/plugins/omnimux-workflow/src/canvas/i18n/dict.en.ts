@@ -1493,6 +1493,21 @@ const en: Record<DictKey, string> = {
   'videoUpscale.suffix': 'HD Upscale',
   'videoUpscale.footerNote': 'You can adjust parameters after creating the node. Nothing is submitted or billed automatically.',
   'videoUpscale.confirm': 'Create Upscale Node',
+  'imgTool.hdUpscale.title': 'HD Upscale',
+  'imgTool.hdUpscale.close': 'Close',
+  'imgTool.hdUpscale.cancel': 'Cancel',
+  'imgTool.hdUpscale.confirm': 'Create Upscale Node',
+  'imgTool.hdUpscale.sourceFallback': 'Image asset',
+  'imgTool.hdUpscale.keepRatioHint': 'Keep original aspect ratio',
+  'imgTool.hdUpscale.modelLabel': 'Upscale model',
+  'imgTool.hdUpscale.resolutionLabel': 'Target resolution',
+  'imgTool.hdUpscale.formatLabel': 'Output format',
+  'imgTool.hdUpscale.defaultOption': 'Default',
+  'imgTool.hdUpscale.unavailable': 'No live cloud image upscale model is available in the catalog. Check model and channel status in Settings.',
+  'imgTool.hdUpscale.invalidParams': 'Parameters do not satisfy the selected model constraints',
+  'imgTool.hdUpscale.createFailed': 'Failed to create HD upscale node, please try again',
+  'imgTool.hdUpscale.suffix': 'HD Upscale',
+  'imgTool.hdUpscale.footerNote': 'You can adjust parameters after creating the node. Nothing is submitted or billed automatically.',
 };
 
 export default en;

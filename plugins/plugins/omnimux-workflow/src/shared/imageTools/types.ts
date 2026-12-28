@@ -22,7 +22,8 @@ export type ImageToolId =
   | 'portrait_adjust'
   | 'emotion_adjust'
   | 'panorama_720'
-  | 'nine_grid';
+  | 'nine_grid'
+  | 'hd_upscale';
 
 export type ImageToolPlacement = 'pinnable' | 'utility';
 
@@ -40,7 +41,8 @@ export type ImageToolMode =
   | 'erase'
   | 'inpaint'
   | 'element_edit'
-  | 'outpaint';
+  | 'outpaint'
+  | 'hd_upscale';
 
 export interface ImageToolMeta {
   id: ImageToolId;

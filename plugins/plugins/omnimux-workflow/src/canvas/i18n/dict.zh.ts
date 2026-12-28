@@ -1518,6 +1518,21 @@ const zh = {
   'videoUpscale.suffix': '高清放大',
   'videoUpscale.footerNote': '创建后可继续调整参数，不会自动扣费运行',
   'videoUpscale.confirm': '创建高清放大节点',
+  'imgTool.hdUpscale.title': '高清放大',
+  'imgTool.hdUpscale.close': '关闭',
+  'imgTool.hdUpscale.cancel': '取消',
+  'imgTool.hdUpscale.confirm': '创建高清放大节点',
+  'imgTool.hdUpscale.sourceFallback': '图片素材',
+  'imgTool.hdUpscale.keepRatioHint': '保持原图比例',
+  'imgTool.hdUpscale.modelLabel': '超分模型',
+  'imgTool.hdUpscale.resolutionLabel': '目标分辨率',
+  'imgTool.hdUpscale.formatLabel': '输出格式',
+  'imgTool.hdUpscale.defaultOption': '默认',
+  'imgTool.hdUpscale.unavailable': '当前模型目录中没有可用的云端图片高清放大模型，请先在设置中检查模型与渠道状态',
+  'imgTool.hdUpscale.invalidParams': '参数不符合当前模型限制，请检查后再试',
+  'imgTool.hdUpscale.createFailed': '创建高清放大节点失败，请重试',
+  'imgTool.hdUpscale.suffix': '高清放大',
+  'imgTool.hdUpscale.footerNote': '创建后可继续调整参数，不会自动扣费运行',
 } as const;
 
 export type DictKey = keyof typeof zh;
