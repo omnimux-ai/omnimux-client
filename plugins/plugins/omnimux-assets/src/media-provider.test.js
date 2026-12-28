@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
@@ -19,7 +19,7 @@ function makeWorkspace() {
   temps.push(dir)
   const paths = resolveAssetsPaths({ homeDir: dir })
   const library = createLibraryStore({ paths })
-  return { dir, paths, library, provider: createLibraryMediaProvider({ library }) }
+  return { dir, paths, library, provider: createLibraryMediaProvider({ library, paths }) }
 }
 
 async function collectBytes(stream) {
@@ -127,5 +127,30 @@ describe('omnimux-assets library-file media provider', () => {
     assert.equal(resolveAssetManagedMedia(deps, symPath).ok, false)
     assert.equal(resolveAssetManagedMedia(deps, '@asset/../escape.mp4').ok, false)
     assert.equal(resolveAssetManagedMedia(deps, '@asset/ast_missing').ok, false)
+  })
+
+  it('denies symlink escape for an existing registered asset in both resolveAssetManagedMedia and createLibraryMediaProvider', async () => {
+    const { dir, paths, library, provider } = makeWorkspace()
+    const videoSrc = join(dir, 'orig.mp4')
+    const outsideTarget = join(dir, 'outside-secret.mp4')
+    writeFileSync(videoSrc, Buffer.from('original-asset-bytes'))
+    writeFileSync(outsideTarget, Buffer.from('outside-secret-bytes'))
+    const asset = await library.add({
+      name: 'Symlink Target Asset',
+      type: 'scene',
+      files: [{ real_path: videoSrc, original_name: 'orig.mp4' }],
+    })
+    const fileId = asset.files[0].id
+    const vaultFilePath = asset.files[0].real_path
+    unlinkSync(vaultFilePath)
+    symlinkSync(outsideTarget, vaultFilePath)
+
+    const resolved = resolveAssetManagedMedia({ library, paths }, `@asset/${asset.id}`)
+    assert.equal(resolved.ok, false)
+    assert.equal(resolved.reason, 'path-denied')
+
+    const handle = { v: 1, scope: 'library-file', libraryAssetId: asset.id, fileId }
+    assert.equal((await provider.stat(handle)).status, 'access_denied')
+    await assert.rejects(() => provider.open(handle), (err) => err.code === 'access-denied')
   })
 })

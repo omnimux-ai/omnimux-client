@@ -82,17 +82,17 @@ export const textFields = {
   startSec: seconds, endSec: seconds, durationSec: positive,
 }
 export const mediaSourceFields = {
-  path: { ...string(4096), description: 'Workspace-relative/absolute file path, or @inspiration/<id> / @asset/<id> virtual reference.' },
-  sourceUrl: { ...string(4096), description: 'Alias of path for a workspace file or @inspiration/<id> / @asset/<id> virtual reference.' },
-  inspirationId: { ...string(256), description: 'Inspiration item ID (or rival:<accountId>:<postId>) from the inspiration library.' },
-  mediaKey: { ...string(64), description: 'Optional media slot key for inspirationId (defaults to video; e.g. cover, video_1).' },
-  libraryAssetId: { ...string(256), description: 'Asset library ID (ast_...) for managed creative assets.' },
-  fileId: { ...string(256), description: 'Optional file ID inside libraryAssetId.' },
-  canvasNodeId: { ...string(256), description: 'Upstream canvas node ID inside the bound workspace.' },
-  outputIndex: { ...integer, description: 'Optional output index for canvasNodeId (default 0).' },
-  projectAssetId: { ...string(256), description: 'Project asset ID inside the bound canvas workspace.' },
-  workspaceId: { ...string(131), description: 'Canvas workspace ID (ws_...) for canvasNodeId or projectAssetId.' },
-  motionClipId: { ...string(128), description: 'Sandboxed code-motion clip ID stored in clip-vault.' },
+  path: { ...string(4096), description: 'Workspace path, @inspiration/<id>, or @asset/<id>.' },
+  sourceUrl: string(4096),
+  inspirationId: { ...string(256), description: 'Inspiration or rival:<accountId>:<postId> ID.' },
+  mediaKey: { ...string(64), description: 'Slot for inspirationId (default video).' },
+  libraryAssetId: string(256),
+  fileId: string(256),
+  canvasNodeId: string(256),
+  outputIndex: integer,
+  projectAssetId: string(256),
+  workspaceId: string(131),
+  motionClipId: string(128),
 }
 export const mediaShotEntry = objectParams({
   fromSec: required(seconds),
@@ -101,8 +101,8 @@ export const mediaShotEntry = objectParams({
   quality: choices('good', 'ok', 'avoid'),
 })
 export const clipMediaSelectorFields = {
-  projectId: { ...string(128), description: 'Clip project ID (use together with mediaId).' },
-  mediaId: { ...string(256), description: 'Project media item ID (use together with projectId).' },
+  projectId: string(128),
+  mediaId: string(256),
   ...mediaSourceFields,
 }
 export const transformFields = { opacity: { ...seconds, maximum: 1 }, position: point, scale: oneOf(positive, point), rotation: { type: 'number' } }
@@ -388,9 +388,16 @@ export function validateValue(value, schema, field) {
       && (!schema.enum || schema.enum.includes(value))) return
     if (typeof value !== 'string') throw ClipDomainError.invalidJson(`${field} must be a string.`)
     if (schema.enum && !schema.enum.includes(value)) {
-      throw ClipDomainError.invalidJson(`${field} must be one of: ${schema.enum.join(', ')}.`)
+      const sample = schema.enum.length <= 6
+        ? schema.enum.join(', ')
+        : `${schema.enum.slice(0, 5).join(', ')}, ... (${schema.enum.length} options)`
+      throw ClipDomainError.invalidJson(`${field} must be one of: ${sample}.`)
     }
-    throw ClipDomainError.invalidJson(`${field} must be a string between ${schema.minLength ?? 0} and ${schema.maxLength ?? Infinity} characters.`)
+    const minLen = schema.minLength ?? 0
+    if (schema.maxLength !== undefined) {
+      throw ClipDomainError.invalidJson(`${field} must be a string between ${minLen} and ${schema.maxLength} characters.`)
+    }
+    throw ClipDomainError.invalidJson(`${field} must be a string of at least ${minLen} characters.`)
   } else if (schema.type === 'boolean') {
     if (typeof value === 'boolean') return
     throw ClipDomainError.invalidJson(`${field} must be a boolean.`)

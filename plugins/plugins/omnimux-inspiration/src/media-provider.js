@@ -78,11 +78,13 @@ function isStrictlyInside(root, target) {
 
 function sniffUnsupportedActiveContent(head) {
   if (!head || head.length === 0) return false
-  const text = head.subarray(0, Math.min(head.length, 512)).toString('utf8').trimStart().toLowerCase()
-  return text.startsWith('<svg')
-    || (text.startsWith('<?xml') && text.includes('<svg'))
-    || text.startsWith('<!doctype html')
-    || text.startsWith('<html')
+  const text = head.subarray(0, Math.min(head.length, 2048)).toString('utf8').trimStart().toLowerCase()
+  const withoutComments = text.replace(/^(?:<!--[\s\S]*?-->\s*)+/g, '')
+  return withoutComments.startsWith('<svg')
+    || (withoutComments.startsWith('<?xml') && withoutComments.includes('<svg'))
+    || withoutComments.startsWith('<!doctype html')
+    || withoutComments.startsWith('<html')
+    || withoutComments.includes('<script')
 }
 
 function verifyContainedMediaFile(candidate, mediaDir) {
@@ -97,11 +99,8 @@ function verifyContainedMediaFile(candidate, mediaDir) {
   try {
     realRoot = realpathSync(mediaDir)
   } catch (error) {
-    return {
-      ok: false,
-      reason: 'path-denied',
-      message: `inspiration media directory unavailable: ${error instanceof Error ? error.message : String(error)}`,
-    }
+    console.warn('[omnimux-inspiration] media directory unavailable:', error?.code ?? error?.message ?? error)
+    return { ok: false, reason: 'path-denied', message: 'inspiration media directory unavailable' }
   }
 
   const normalizedCandidate = resolve(candidate)
@@ -140,11 +139,8 @@ function verifyContainedMediaFile(candidate, mediaDir) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
       return { ok: false, reason: 'no-local-media', message: 'inspiration media file was not found' }
     }
-    return {
-      ok: false,
-      reason: 'path-denied',
-      message: `inspiration media path verification failed: ${error instanceof Error ? error.message : String(error)}`,
-    }
+    console.warn('[omnimux-inspiration] media path verification failed:', error?.code ?? error?.message ?? error)
+    return { ok: false, reason: 'path-denied', message: 'inspiration media path verification failed' }
   }
 }
 
@@ -234,7 +230,7 @@ function parseRivalInspirationId(inspirationId) {
   if (sepIdx <= 0 || sepIdx === rest.length - 1) return null
   const accountId = rest.slice(0, sepIdx)
   const postId = rest.slice(sepIdx + 1)
-  if (!accountId || !postId || postId.includes(':')) return null
+  if (!/^[A-Za-z0-9_-]+$/.test(accountId) || !/^[A-Za-z0-9._-]+$/.test(postId) || postId.includes('..')) return null
   return { accountId, postId }
 }
 

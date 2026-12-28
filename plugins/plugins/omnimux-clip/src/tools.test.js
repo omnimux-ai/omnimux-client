@@ -2655,6 +2655,12 @@ test('clip media tools accept inspirationId, @inspiration/@asset virtual refs, a
         if (trimmed === '@inspiration/insp_1.mp4' || trimmed === '@inspiration/insp_1' || trimmed === inspFile) {
           return { ok: true, inspirationId: 'insp_1', mediaKey: 'video', path: inspFile, displayName: 'Insp Hero.mp4' }
         }
+        if (trimmed === '@inspiration/rival:acc_1:post_1') {
+          return { ok: true, inspirationId: 'rival:acc_1:post_1', mediaKey: 'video', path: inspFile, displayName: 'Rival Hero.mp4' }
+        }
+        if (trimmed === '@inspiration/bad') {
+          return { ok: false, reason: 'path-denied', message: "ENOENT: open '/host/secret/private.mp4'" }
+        }
         if (trimmed.startsWith('@inspiration/')) {
           return { ok: false, reason: 'not-found', message: `inspiration not found: ${trimmed}` }
         }
@@ -2677,8 +2683,9 @@ test('clip media tools accept inspirationId, @inspiration/@asset virtual refs, a
     getMediaResolver: () => ({
       async stat(handle) {
         seenHandles.push({ op: 'stat', handle })
-        if (handle.scope === 'inspiration-media' && handle.inspirationId === 'insp_1') {
-          return { status: 'ok', exists: true, canonicalHandle: { ...handle, sha256: inspSha }, currentSha256: inspSha, size: inspBytes.length, mimeType: 'video/mp4', displayName: 'Insp Hero.mp4' }
+        if (handle.scope === 'inspiration-media' && (handle.inspirationId === 'insp_1' || handle.inspirationId === 'rival:acc_1:post_1')) {
+          const displayName = handle.inspirationId === 'insp_1' ? 'Insp Hero.mp4' : 'Rival Hero.mp4'
+          return { status: 'ok', exists: true, canonicalHandle: { ...handle, sha256: inspSha }, currentSha256: inspSha, size: inspBytes.length, mimeType: 'video/mp4', displayName }
         }
         if (handle.scope === 'library-file' && handle.libraryAssetId === 'ast_1') {
           return { status: 'ok', exists: true, canonicalHandle: { ...handle, sha256: assetSha }, currentSha256: assetSha, size: assetBytes.length, mimeType: 'video/mp4', displayName: 'Asset Hero.mp4' }
@@ -2690,7 +2697,7 @@ test('clip media tools accept inspirationId, @inspiration/@asset virtual refs, a
         const isInsp = handle.scope === 'inspiration-media'
         const payload = isInsp ? inspBytes : assetBytes
         const digest = isInsp ? inspSha : assetSha
-        const displayName = isInsp ? 'Insp Hero.mp4' : 'Asset Hero.mp4'
+        const displayName = isInsp ? (handle.inspirationId === 'insp_1' ? 'Insp Hero.mp4' : 'Rival Hero.mp4') : 'Asset Hero.mp4'
         return {
           canonicalHandle: { ...handle, sha256: digest },
           sha256: digest,
@@ -2713,9 +2720,11 @@ test('clip media tools accept inspirationId, @inspiration/@asset virtual refs, a
     (err) => /1/.test(err.message) && /12/.test(err.message) && /28/.test(err.message),
   )
 
-  // 2) inspirationId, @inspiration/<id>.mp4, and registered absolute path succeed.
+  // 2) inspirationId, rival ID, @inspiration/<id>.mp4, and registered absolute path succeed.
   for (const args of [
     { inspirationId: 'insp_1', count: 2 },
+    { inspirationId: 'rival:acc_1:post_1', count: 2 },
+    { path: '@inspiration/rival:acc_1:post_1', count: 2 },
     { path: '@inspiration/insp_1.mp4', count: 2 },
     { path: inspFile, count: 2 },
   ]) {
@@ -2740,35 +2749,54 @@ test('clip media tools accept inspirationId, @inspiration/@asset virtual refs, a
   const indexed = await h.execute('clip_analyze', { mode: 'media_index', inspirationId: 'insp_1' }, wsExec)
   assert.equal(indexed.sha256, inspSha)
 
-  // 5) Headless clip_edit import_media supports inspirationId and @inspiration/<id>.
+  // 5) Headless clip_edit import_media and relink_media support inspirationId and @inspiration/<id>.
   const project = createNativeProject('proj-insp-edit', 'Insp Edit')
   h.store.create('proj-insp-edit', project)
   const edited = await h.execute('clip_edit', {
     projectId: 'proj-insp-edit',
     description: 'import inspiration videos',
     operations: [
-      { type: 'import_media', inspirationId: 'insp_1', mediaType: 'video', placeOnTimeline: false, durationSec: 2.5 },
-      { type: 'import_media', path: '@inspiration/insp_1.mp4', mediaType: 'video', placeOnTimeline: false, durationSec: 2.5 },
+      { type: 'import_media', mediaId: 'm_insp_1', inspirationId: 'insp_1', mediaType: 'video', placeOnTimeline: false, durationSec: 2.5 },
+      { type: 'import_media', mediaId: 'm_insp_2', path: '@inspiration/insp_1.mp4', mediaType: 'video', placeOnTimeline: false, durationSec: 2.5 },
+      { type: 'relink_media', mediaId: 'm_insp_1', source: { inspirationId: 'insp_1' } },
+      { type: 'relink_media', mediaId: 'm_insp_1', source: { path: '@inspiration/insp_1.mp4' } },
     ],
   }, wsExec)
-  assert.equal(edited.results.length, 2)
+  assert.equal(edited.results.length, 4)
   assert.equal(edited.results[0].type, 'import_media')
+  assert.equal(edited.results[2].type, 'relink_media')
+  assert.equal(edited.results[3].type, 'relink_media')
   assert.equal(seenHandles.some((entry) => entry.handle.scope === 'inspiration-media'), true)
 
-  // 6) Arbitrary outside files, symlink escapes, and unknown virtual refs fail closed without leaking workspaceDir.
+  // 6) Arbitrary outside files, symlink escapes, unknown virtual refs, and quoted host paths fail closed without leaking paths.
   await rejectsCode(
     h.execute('clip_look_media', { path: outsideFile }, wsExec),
     'path-denied',
     (err) => !err.message.includes(workspaceDir) && /inspirationId/.test(err.message),
   )
+  await rejectsCode(
+    h.execute('clip_look_media', { path: '@inspiration/bad' }, wsExec),
+    'path-denied',
+    (err) => !err.message.includes('/host/secret') && !err.message.includes('private.mp4'),
+  )
   await rejectsCode(h.execute('clip_look_media', { path: symEscape }, wsExec), 'path-denied')
   await rejectsCode(h.execute('clip_look_media', { path: '@unknown/foo.mp4' }, wsExec), 'path-denied')
   await rejectsCode(h.execute('clip_look_media', { path: '@inspiration/missing' }, wsExec), 'media_missing')
 
-  // 7) HTTP contact-sheet accepts managed inspirationId while still rejecting raw path.
+  // 7) HTTP contact-sheet, media/index, and media/notes/resolve accept managed inspirationId while still rejecting raw path/sourceUrl.
   assert.equal((await h.http('POST', '/media/contact-sheet', { path: inspFile })).status, 403)
+  assert.equal((await h.http('POST', '/media/index', { path: inspFile })).status, 403)
+  assert.equal((await h.http('POST', '/media/index', { sourceUrl: inspFile })).status, 403)
+  assert.equal((await h.http('POST', '/media/notes/resolve', { path: inspFile })).status, 403)
+  assert.equal((await h.http('POST', '/media/notes/resolve', { sourceUrl: inspFile })).status, 403)
   const httpInsp = await h.http('POST', '/media/contact-sheet', { inspirationId: 'insp_1', count: 2, columns: 2, tileWidth: 180 })
   assert.equal(httpInsp.status, 200)
   assert.equal(httpInsp.body.sha256, inspSha)
+  const httpIndex = await h.http('POST', '/media/index', { inspirationId: 'insp_1' })
+  assert.equal(httpIndex.status, 200)
+  assert.equal(httpIndex.body.sha256, inspSha)
+  const httpResolve = await h.http('POST', '/media/notes/resolve', { inspirationId: 'insp_1' })
+  assert.equal(httpResolve.status, 200)
+  assert.equal(httpResolve.body.sha256, inspSha)
   assert.deepEqual(readdirSync(h.paths.tmpDir), [])
 })

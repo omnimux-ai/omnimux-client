@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 import { createLocalStore } from './local-store.js'
+import { apply as applyInspiration } from './index.js'
 import { createInspirationMediaProvider, resolveInspirationManagedMedia } from './media-provider.js'
 import { resolveInspirationPaths } from './paths.js'
 import { createRivalAccountsStore } from './rival/rival-accounts-store.js'
@@ -170,5 +171,105 @@ describe('omnimux-inspiration inspiration-media provider and managed media resol
     assert.equal(resolveInspirationManagedMedia(deps, unregisteredPath).ok, false)
     assert.equal(resolveInspirationManagedMedia(deps, '@inspiration/../escape.mp4').ok, false)
     assert.equal(resolveInspirationManagedMedia(deps, '@inspiration/missing_id').ok, false)
+  })
+
+  it('rejects HTML active payloads, ancestor dir symlinks, rival cover/missing/symlink/malformed IDs, and wires DI in apply(ctx)', async () => {
+    const { home, paths, rivalPaths, store, rivalStore, provider } = makeWorkspace()
+
+    // HTML active payload with leading comment saved as .jpg
+    const htmlSpoofPath = join(paths.coversDir, 'spoof.jpg')
+    writeFileSync(htmlSpoofPath, '<!-- harmless comment -->\n<html><script>alert(1)</script></html>')
+    store.add({ id: 'insp_html', title: 'HTML', type: 'image', local_paths: { cover: htmlSpoofPath } })
+    const htmlHandle = { v: 1, scope: 'inspiration-media', inspirationId: 'insp_html', mediaKey: 'cover' }
+    assert.equal((await provider.stat(htmlHandle)).status, 'unsupported')
+    await assert.rejects(() => provider.open(htmlHandle), (err) => err.code === 'unsupported-media')
+
+    // Ancestor directory symlink escaping mediaDir
+    const outsideSubdir = join(home, 'outside-videos')
+    mkdirSync(outsideSubdir, { recursive: true })
+    const escapedFile = join(outsideSubdir, 'escaped.mp4')
+    writeFileSync(escapedFile, Buffer.from('escaped-video'))
+    const symSubdir = join(paths.mediaDir, 'linked_videos')
+    symlinkSync(outsideSubdir, symSubdir)
+    const viaAncestorSym = join(symSubdir, 'escaped.mp4')
+    store.add({ id: 'insp_ancestor', title: 'Ancestor Sym', type: 'video', local_paths: { video: viaAncestorSym } })
+    const ancestorHandle = { v: 1, scope: 'inspiration-media', inspirationId: 'insp_ancestor', mediaKey: 'video' }
+    assert.equal((await provider.stat(ancestorHandle)).status, 'access_denied')
+    await assert.rejects(() => provider.open(ancestorHandle), (err) => err.code === 'access-denied')
+    assert.equal(resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths }, viaAncestorSym).ok, false)
+
+    // Rival cover slot, missing rival post, symlinked rival video, and malformed rival ID
+    const rivalCoverBytes = Buffer.from('\x89PNG\r\n\x1a\nrival-cover')
+    const rivalCoverSha = createHash('sha256').update(rivalCoverBytes).digest('hex')
+    const rivalCoverPath = join(rivalPaths.coversDir, 'rival-cover.png')
+    writeFileSync(rivalCoverPath, rivalCoverBytes)
+    const rivalOutside = join(home, 'rival-outside.mp4')
+    writeFileSync(rivalOutside, Buffer.from('outside'))
+    const rivalSymPath = join(rivalPaths.videosDir, 'rival-sym.mp4')
+    symlinkSync(rivalOutside, rivalSymPath)
+    const account = rivalStore.addAccount({ platform: 'tiktok', external_id: 'demo_rival_2', display_name: 'Demo Rival 2' })
+    rivalStore.writePosts(account.id, [
+      { id: 'post_cover', url: 'https://www.tiktok.com/@demo/video/2', cover_local_path: rivalCoverPath },
+      { id: 'post_sym', url: 'https://www.tiktok.com/@demo/video/3', video_local_path: rivalSymPath },
+    ])
+
+    const rivalCoverStat = await provider.stat({ v: 1, scope: 'inspiration-media', inspirationId: `rival:${account.id}:post_cover`, mediaKey: 'cover' })
+    assert.equal(rivalCoverStat.status, 'ok')
+    assert.equal(rivalCoverStat.currentSha256, rivalCoverSha)
+
+    const rivalMissingStat = await provider.stat({ v: 1, scope: 'inspiration-media', inspirationId: `rival:${account.id}:missing_post`, mediaKey: 'video' })
+    assert.equal(rivalMissingStat.status, 'not_found')
+
+    const rivalSymStat = await provider.stat({ v: 1, scope: 'inspiration-media', inspirationId: `rival:${account.id}:post_sym`, mediaKey: 'video' })
+    assert.equal(rivalSymStat.status, 'access_denied')
+
+    assert.equal(resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths }, 'rival:../bad:post_1').ok, false)
+
+    // Verify apply(ctx) DI wiring for inspirationLibrary and mediaResolver provider
+    const prevDshHome = process.env.DSH_HOME
+    process.env.DSH_HOME = home
+    try {
+      const provided = new Map()
+      const registeredProviders = []
+      const mediaResolverMock = {
+        registerProvider(p) {
+          registeredProviders.push(p)
+          return () => {}
+        },
+      }
+      const mockCtx = {
+        provide(name, value) {
+          provided.set(name, value)
+        },
+        inject(deps, cb) {
+          if (deps.includes('mediaResolver')) {
+            cb({ mediaResolver: mediaResolverMock, get: (n) => (n === 'mediaResolver' ? mediaResolverMock : undefined), effect: (fn) => fn() })
+          }
+        },
+        effect(fn) {
+          return fn()
+        },
+        get() {
+          return undefined
+        },
+        tools: {
+          register() {},
+          get() { return undefined },
+        },
+        http: {
+          register() { return () => {} },
+        },
+      }
+      applyInspiration(mockCtx)
+      const inspLib = provided.get('inspirationLibrary')
+      assert.ok(inspLib)
+      assert.equal(typeof inspLib.getInspiration, 'function')
+      assert.equal(typeof inspLib.resolveManagedMedia, 'function')
+      assert.equal(registeredProviders.length, 1)
+      assert.equal(registeredProviders[0].scope, 'inspiration-media')
+    } finally {
+      if (prevDshHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prevDshHome
+    }
   })
 })

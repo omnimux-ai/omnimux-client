@@ -8,7 +8,7 @@
  */
 import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { ClipDomainError } from '../errors.js'
+import { ClipDomainError, safeClipLabel } from '../errors.js'
 import { resolveWorkflowBinding } from '../live/command-broker.js'
 import { getBuiltInEditingTemplate, getBuiltInGraphicTemplate, resolveCustomGraphicTemplate } from '../templates/catalog.js'
 
@@ -35,7 +35,9 @@ function canonicalSourceIdOf(handle) {
 
 function mapManagedLookupError(res, fallbackMessage) {
   const reason = res?.reason
-  const message = typeof res?.message === 'string' && res.message.trim() ? res.message.trim() : fallbackMessage
+  const rawMessage = typeof res?.message === 'string' && res.message.trim() ? res.message.trim() : fallbackMessage
+  const scrubbed = rawMessage.replace(/(?:[A-Za-z]:\\|(?:^|[\s'"`(])\/)[^\s'"`)]+['"`]?/g, ' [redacted]')
+  const message = safeClipLabel(scrubbed, fallbackMessage)
   if (reason === 'not-found' || reason === 'no-local-media' || reason === 'no-local-video') {
     return ClipDomainError.mediaMissing(message)
   }

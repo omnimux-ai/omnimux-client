@@ -138,6 +138,59 @@ function verifyAssetVideoFile(file, paths) {
   return { ok: true, path: realTarget }
 }
 
+export function verifyContainedVaultFile(candidate, vaultDir) {
+  if (typeof vaultDir !== 'string' || !vaultDir.trim()) {
+    return { ok: false, reason: 'path-denied', message: 'asset vault directory is not configured' }
+  }
+  if (typeof candidate !== 'string' || !candidate.trim() || CONTROL_CHAR_RE.test(candidate) || !isAbsolute(candidate)) {
+    return { ok: false, reason: 'path-denied', message: 'asset media path must be an absolute path' }
+  }
+  let realVault
+  try {
+    realVault = realpathSync(vaultDir)
+  } catch (error) {
+    console.warn('[omnimux-assets] vault directory unavailable:', error?.code ?? error?.message ?? error)
+    return { ok: false, reason: 'path-denied', message: 'asset vault directory unavailable' }
+  }
+  const configuredRoot = resolve(vaultDir)
+  const normalizedCandidate = resolve(candidate)
+  let rel = relative(configuredRoot, normalizedCandidate)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+    rel = relative(realVault, normalizedCandidate)
+  }
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+    return { ok: false, reason: 'path-denied', message: 'asset media path escapes managed asset vault' }
+  }
+  const parts = rel.split(sep).filter(Boolean)
+  if (parts.length === 0) {
+    return { ok: false, reason: 'path-denied', message: 'asset media path must point to a file' }
+  }
+  let current = realVault
+  try {
+    for (let i = 0; i < parts.length; i += 1) {
+      current = join(current, parts[i])
+      const st = lstatSync(current)
+      if (st.isSymbolicLink()) {
+        return { ok: false, reason: 'path-denied', message: 'symlinked asset vault path is not allowed' }
+      }
+      if (i === parts.length - 1 && !st.isFile()) {
+        return { ok: false, reason: 'path-denied', message: 'asset vault path is not a regular file' }
+      }
+    }
+    const realTarget = realpathSync(current)
+    if (!isStrictlyInside(realVault, realTarget)) {
+      return { ok: false, reason: 'path-denied', message: 'resolved asset path escapes managed asset vault' }
+    }
+    return { ok: true, path: realTarget }
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+      return { ok: false, reason: 'no-local-media', message: 'asset media file was not found' }
+    }
+    console.warn('[omnimux-assets] vault path verification failed:', error?.code ?? error?.message ?? error)
+    return { ok: false, reason: 'path-denied', message: 'asset vault path verification failed' }
+  }
+}
+
 /**
  * Resolve an `@asset/...`, `@assets/...` virtual reference or a registered absolute
  * vault file path to a canonical `{ libraryAssetId, fileId, displayName }` handle identity.
@@ -156,8 +209,8 @@ export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
     && !file.isDirectory
     && typeof file.real_path === 'string'
     && (['video', 'audio', 'image'].includes(file.kind) || MEDIA_EXT_RE.test(file.real_path) || MEDIA_EXT_RE.test(file.original_name || ''))
-    && !/\.svg$/i.test(file.real_path)
-    && !/\.svg$/i.test(file.original_name || '')
+    && !/\.(?:svgz?|html?)$/i.test(file.real_path)
+    && !/\.(?:svgz?|html?)$/i.test(file.original_name || '')
   )
 
   if (raw.startsWith('@')) {
@@ -188,13 +241,19 @@ export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
     if (!file) {
       return { ok: false, reason: 'no-local-media', assetId: asset.id, message: `asset ${asset.id} has no supported media file` }
     }
+    let resolved
     try {
-      const resolved = library.resolveEntryPath(asset.id, file.id)
-      if (!resolved || resolved.isDirectory) {
-        return { ok: false, reason: 'no-local-media', assetId: asset.id, message: `asset ${asset.id} entry is not a regular file` }
-      }
+      resolved = library.resolveEntryPath(asset.id, file.id)
     } catch (error) {
-      return { ok: false, reason: 'path-denied', message: error instanceof Error ? error.message : String(error) }
+      console.warn('[omnimux-assets] resolveEntryPath failed:', error?.code ?? error?.message ?? error)
+      return { ok: false, reason: 'path-denied', message: 'asset media file is unavailable or denied' }
+    }
+    if (!resolved || resolved.isDirectory) {
+      return { ok: false, reason: 'no-local-media', assetId: asset.id, message: `asset ${asset.id} entry is not a regular file` }
+    }
+    if (typeof paths?.dir === 'string' && paths.dir.trim()) {
+      const verified = verifyContainedVaultFile(resolved.absolutePath, paths.dir)
+      if (!verified.ok) return verified
     }
     return {
       ok: true,
@@ -204,45 +263,11 @@ export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
     }
   }
 
-  if (!isAbsolute(raw) || typeof paths?.dir !== 'string' || !paths.dir.trim()) {
-    return { ok: false, reason: 'not-managed', message: 'path is not inside the managed asset vault' }
+  const verifiedTarget = verifyContainedVaultFile(raw, paths?.dir)
+  if (!verifiedTarget.ok) {
+    return { ok: false, reason: 'not-managed', message: verifiedTarget.message }
   }
-  let realVault
-  try {
-    realVault = realpathSync(paths.dir)
-  } catch (error) {
-    return { ok: false, reason: 'not-managed', message: error instanceof Error ? error.message : String(error) }
-  }
-  const configuredRoot = resolve(paths.dir)
-  const normalizedCandidate = resolve(raw)
-  let rel = relative(configuredRoot, normalizedCandidate)
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
-    rel = relative(realVault, normalizedCandidate)
-  }
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
-    return { ok: false, reason: 'not-managed', message: 'path escapes managed asset vault' }
-  }
-  const parts = rel.split(sep).filter(Boolean)
-  let current = realVault
-  let realTarget
-  try {
-    for (let i = 0; i < parts.length; i += 1) {
-      current = join(current, parts[i])
-      const st = lstatSync(current)
-      if (st.isSymbolicLink()) {
-        return { ok: false, reason: 'not-managed', message: 'symlinked asset vault path is not allowed' }
-      }
-      if (i === parts.length - 1 && !st.isFile()) {
-        return { ok: false, reason: 'not-managed', message: 'asset vault path is not a regular file' }
-      }
-    }
-    realTarget = realpathSync(current)
-  } catch (error) {
-    return { ok: false, reason: 'not-managed', message: error instanceof Error ? error.message : String(error) }
-  }
-  if (!isStrictlyInside(realVault, realTarget)) {
-    return { ok: false, reason: 'not-managed', message: 'resolved asset path escapes managed asset vault' }
-  }
+  const realTarget = verifiedTarget.path
 
   const assets = typeof library.list === 'function' ? library.list() : []
   for (const asset of Array.isArray(assets) ? assets : []) {
@@ -252,7 +277,8 @@ export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
       try {
         const entry = library.resolveEntryPath(asset.id, file.id)
         if (!entry || entry.isDirectory) continue
-        if (realpathSync(entry.absolutePath) === realTarget) {
+        const verifiedEntry = verifyContainedVaultFile(entry.absolutePath, paths?.dir)
+        if (verifiedEntry.ok && verifiedEntry.path === realTarget) {
           return {
             ok: true,
             libraryAssetId: asset.id,

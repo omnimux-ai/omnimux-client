@@ -124,7 +124,7 @@ describe('tools-schema helpers', () => {
     )
   })
 
-  it('publishes clip_look_media bounds and selector descriptions and reports actionable range errors', () => {
+  it('publishes clip_look_media bounds and selector descriptions and reports actionable range errors', async () => {
     const tools = createClipTools({
       store: { paths: { rootDir: '/tmp/clip-r' } },
       mediaNotes: {},
@@ -132,6 +132,7 @@ describe('tools-schema helpers', () => {
     })
     const look = tools.find((t) => t.name === 'clip_look_media')
     assert.ok(look)
+    assert.match(look.description, /libraryAssetId/)
     const props = look.parameters.properties
     assert.match(props.count.description, /1-12/)
     assert.match(props.columns.description, /1-4/)
@@ -139,14 +140,10 @@ describe('tools-schema helpers', () => {
     assert.match(props.path.description, /@inspiration/)
     assert.match(props.path.description, /@asset/)
     assert.match(props.inspirationId.description, /rival:/)
-    assert.match(props.libraryAssetId.description, /ast_/)
+    assert.match(props.mediaKey.description, /video/)
 
-    assert.throws(
-      () => validateValue({ count: 28 }, {
-        type: 'object',
-        additionalProperties: false,
-        properties: { count: { type: 'integer', minimum: 1, maximum: 12 } },
-      }, 'clip_look_media'),
+    await assert.rejects(
+      () => look.execute({ path: 'local.mp4', count: 28 }),
       (err) => (
         err instanceof ClipDomainError
         && err.code === 'invalid-json'
@@ -155,21 +152,22 @@ describe('tools-schema helpers', () => {
         && /28/.test(err.message)
       ),
     )
-    assert.throws(
-      () => validateValue({ columns: 5 }, {
-        type: 'object',
-        additionalProperties: false,
-        properties: { columns: { type: 'integer', minimum: 1, maximum: 4 } },
-      }, 'clip_look_media'),
+    await assert.rejects(
+      () => look.execute({ path: 'local.mp4', columns: 5 }),
       (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && /1/.test(err.message) && /4/.test(err.message) && /5/.test(err.message),
     )
-    assert.throws(
-      () => validateValue({ tileWidth: 100 }, {
-        type: 'object',
-        additionalProperties: false,
-        properties: { tileWidth: { type: 'integer', minimum: 160, maximum: 640 } },
-      }, 'clip_look_media'),
+    await assert.rejects(
+      () => look.execute({ path: 'local.mp4', tileWidth: 100 }),
       (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && /160/.test(err.message) && /640/.test(err.message) && /100/.test(err.message),
+    )
+
+    assert.throws(
+      () => validateValue('bad', { type: 'string', enum: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] }, 'field'),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && /\.\.\. \(8 options\)/.test(err.message),
+    )
+    assert.throws(
+      () => validateValue('', { type: 'string', minLength: 2 }, 'field'),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && !/Infinity/.test(err.message) && /at least 2/.test(err.message),
     )
   })
 })

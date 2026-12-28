@@ -267,7 +267,7 @@ export function apply(ctx, config) {
   const mountMediaProvider = (mediaCtx) => {
     const resolver = mediaCtx.mediaResolver ?? mediaCtx.get?.('mediaResolver')
     if (!resolver || typeof resolver.registerProvider !== 'function') return
-    const provider = createLibraryMediaProvider({ library })
+    const provider = createLibraryMediaProvider({ library, paths })
     const mount = () => resolver.registerProvider(provider)
     if (typeof mediaCtx.effect === 'function') mediaCtx.effect(mount, 'omnimux-assets: media resolver provider')
     else mount()

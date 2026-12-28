@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -226,6 +226,58 @@ describe('virtual reference resolution via domain Cordis seats', () => {
         () => materializeInput('@unknown/item.mp4', dir, 'src'),
         (error) => error instanceof VideoError && error.code === 'video-invalid-input' && /unsupported virtual reference/.test(error.message),
       )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('forwards inspirationLibrary and assetLibrary seats from apply(ctx) into video_process input resolution', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-proc-di-'))
+    const fakeFfmpeg = join(dir, 'ffmpeg')
+    const fakeFfprobe = join(dir, 'ffprobe')
+    writeFileSync(fakeFfmpeg, '#!/bin/sh\necho "ffmpeg version 6.0"\n')
+    writeFileSync(fakeFfprobe, '#!/bin/sh\necho "ffprobe version 6.0"\n')
+    chmodSync(fakeFfmpeg, 0o755)
+    chmodSync(fakeFfprobe, 0o755)
+    const registered = new Map()
+    const calls = []
+    try {
+      apply(guardedCordisContext({
+        tools: { register(tool) { registered.set(tool.name, tool) } },
+        seats: {
+          ffmpegResolver: {
+            async resolveAsync() {
+              return { ffmpeg: fakeFfmpeg, ffprobe: fakeFfprobe, version: '6.0', missing: false }
+            },
+          },
+          inspirationLibrary: {
+            resolveLocalVideo(ref) {
+              calls.push({ seat: 'inspirationLibrary', ref })
+              return { ok: false, reason: 'no-local-video', message: 'stubbed missing video' }
+            },
+          },
+          assetLibrary: {
+            resolveLocalVideo(ref) {
+              calls.push({ seat: 'assetLibrary', ref })
+              return { ok: false, reason: 'no-local-video', message: 'stubbed missing video' }
+            },
+          },
+        },
+      }))
+      const videoProcess = registered.get('video_process')
+      assert.ok(videoProcess)
+      await assert.rejects(
+        () => videoProcess.execute({ capability: 'media_metadata', input: { mediaUrl: '@inspiration/insp_1.mp4' }, dest: join(dir, 'out') }),
+        (error) => error instanceof VideoError && error.code === 'video-invalid-input' && /stubbed missing video/.test(error.message),
+      )
+      await assert.rejects(
+        () => videoProcess.execute({ capability: 'media_metadata', input: { mediaUrl: '@asset/ast_1' }, dest: join(dir, 'out') }),
+        (error) => error instanceof VideoError && error.code === 'video-invalid-input' && /stubbed missing video/.test(error.message),
+      )
+      assert.deepEqual(calls, [
+        { seat: 'inspirationLibrary', ref: '@inspiration/insp_1.mp4' },
+        { seat: 'assetLibrary', ref: '@asset/ast_1' },
+      ])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
