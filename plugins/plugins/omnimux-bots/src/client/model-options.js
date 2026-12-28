@@ -84,3 +84,51 @@ export function buildModelOptions(models, currentModel, t) {
 
   return opts
 }
+
+/**
+ * Build searchable options for background auxiliary tasks.
+ * Local CLI routes are excluded because background reviews, tidy passes, and
+ * steward checks require a lightweight Model API route.
+ */
+export function buildAuxiliaryModelOptions(models, currentModel, t) {
+  const unsetLabel = t('memAuxModelUseBot')
+  const apiGroup = t('modelGroupCloud')
+  const opts = [{
+    value: '',
+    label: unsetLabel,
+    searchText: `${unsetLabel} default bot`,
+  }]
+  const seen = new Set([''])
+  for (const item of models ?? []) {
+    if (!item?.ref || seen.has(item.ref)) continue
+    const refStr = String(item.ref)
+    const isLocal = Boolean(item.isLocalCli === true || item.isLocal === true || refStr.startsWith('local-'))
+    if (isLocal) continue
+    seen.add(refStr)
+    const baseName = item.name || item.label || item.id || refStr
+    const metaParts = []
+    if (item.providerName && item.providerName !== baseName) metaParts.push(item.providerName)
+    if (item.selectable === false && item.needsKey) metaParts.push(t('modelNeedsKey'))
+    else if (item.selectable === false && (item.unavailable === true || item.reason === 'unavailable')) {
+      metaParts.push(t('presetBroken'))
+    }
+    opts.push({
+      value: refStr,
+      label: baseName,
+      group: apiGroup,
+      ...(metaParts.length > 0 ? { meta: metaParts.join(' / ') } : {}),
+      searchText: [item.label, baseName, item.providerName, item.provider, refStr].filter(Boolean).join(' '),
+      disabled: item.selectable === false,
+    })
+  }
+  if (currentModel && !seen.has(currentModel) && !String(currentModel).startsWith('local-')) {
+    opts.push({
+      value: currentModel,
+      label: currentModel,
+      group: apiGroup,
+      meta: t('presetBroken'),
+      searchText: currentModel,
+    })
+  }
+  return opts
+}

@@ -104,6 +104,78 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
     pinnable: true,
     minDurationSeconds: 0.1,
   },
+  {
+    id: 'video-crop',
+    labelKey: 'pill.videoCrop',
+    iconKey: 'Crop',
+    category: 'edit',
+    pinnable: true,
+  },
+  {
+    id: 'remove-subtitle',
+    labelKey: 'pill.removeSubtitle',
+    iconKey: 'Eraser',
+    category: 'edit',
+    pinnable: true,
+    subItems: [
+      { id: 'remove-subtitle-auto', labelKey: 'removeSubtitle.autoTitle', iconKey: 'Eraser' },
+      { id: 'remove-subtitle-box', labelKey: 'removeSubtitle.boxTitle', iconKey: 'Eraser' },
+    ],
+  },
+  {
+    id: 'separate-av',
+    labelKey: 'pill.separateAv',
+    iconKey: 'AudioLines',
+    category: 'audio',
+    pinnable: true,
+    subItems: [
+      { id: 'separate-av-split', labelKey: 'separateAv.split', iconKey: 'AudioLines' },
+      { id: 'separate-av-vocals', labelKey: 'separateAv.vocals', iconKey: 'Mic' },
+      { id: 'separate-av-music', labelKey: 'separateAv.music', iconKey: 'Music' },
+    ],
+  },
+  {
+    id: 'reverse-prompt',
+    labelKey: 'pill.reversePrompt',
+    iconKey: 'Sparkles',
+    category: 'analysis',
+    pinnable: true,
+  },
+  {
+    id: 'frame-breakdown',
+    labelKey: 'pill.frameBreakdown',
+    iconKey: 'Film',
+    category: 'analysis',
+    pinnable: true,
+  },
+  {
+    id: 'clip-reshoot',
+    labelKey: 'pill.clipReshoot',
+    iconKey: 'RefreshCw',
+    category: 'creative',
+    pinnable: true,
+  },
+  {
+    id: 'smart-extend',
+    labelKey: 'pill.smartExtend',
+    iconKey: 'Clock',
+    category: 'creative',
+    pinnable: true,
+  },
+  {
+    id: 'element-replace',
+    labelKey: 'pill.elementReplace',
+    iconKey: 'ArrowLeftRight',
+    category: 'creative',
+    pinnable: true,
+  },
+  {
+    id: 'creative-intro',
+    labelKey: 'pill.creativeIntro',
+    iconKey: 'Sparkles',
+    category: 'creative',
+    pinnable: true,
+  },
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(

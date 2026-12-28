@@ -41,6 +41,8 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
   const [checked, setChecked] = useState(null)
   const generation = useRef(0)
   const [draftVersion, setDraftVersion] = useState(0)
+  const [activeAction, setActiveAction] = useState('')
+  const actionRef = useRef(false)
   const alive = useRef(true)
   const savedVersion = JSON.stringify([value?.byokProviders || [], value?.scenarioBindings || {}])
   const [hasChecked, setHasChecked] = useState(false)
@@ -153,7 +155,9 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
     return body
   }
   const save = async () => {
-    if (busy || !confirmed) return
+    if (actionRef.current || busy || !confirmed) return
+    actionRef.current = true
+    setActiveAction('save')
     setBusy(true)
     setError('')
     setNotice('')
@@ -193,13 +197,21 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
     } catch (caught) {
       if (!alive.current) return
       setError(caught instanceof Error ? caught.message : t('runtime.error'))
-      try { await reload() } catch (readError) { setError(readError.message) }
-    } finally { setBusy(false) }
+      try { await reload() } catch (readError) { if (alive.current) setError(readError.message) }
+    } finally {
+      actionRef.current = false
+      if (alive.current) {
+        setActiveAction('')
+        setBusy(false)
+      }
+    }
   }
   const check = async () => {
-    if (busy || !confirmed) return
+    if (actionRef.current || busy || !confirmed) return
+    actionRef.current = true
     setHasChecked(true)
     const version = generation.current
+    setActiveAction('check')
     setBusy(true)
     setError('')
     setNotice('')
@@ -224,7 +236,13 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
         setError(caught instanceof Error ? caught.message : t('runtime.error'))
         try { await reload() } catch (readError) { if (alive.current) setError(readError.message) }
       }
-    } finally { setBusy(false) }
+    } finally {
+      actionRef.current = false
+      if (alive.current) {
+        setActiveAction('')
+        setBusy(false)
+      }
+    }
   }
   const saved = confirmed?.providers?.find((item) => item.provider === provider)
   return (
@@ -264,8 +282,8 @@ export function ProviderConfigPanel({ t, value, busy, setBusy, setError, setNoti
         {checked?.version === draftVersion ? t('runtime.configChecked') : hasChecked ? t('runtime.notChecked') : ''}
       </p>
       <div className="omx-provider-form-actions">
-        <Button variant="ghost" disabled={busy || !confirmed} onClick={() => { void check() }}>{t('runtime.checkConfig')}</Button>
-        <Button variant="primary" disabled={busy || !confirmed} onClick={() => { void save() }}>{t('runtime.save')}</Button>
+        <Button variant="ghost" loading={activeAction === 'check' ? true : undefined} disabled={busy || !confirmed} onClick={() => { void check() }}>{t('runtime.checkConfig')}</Button>
+        <Button variant="primary" loading={activeAction === 'save' ? true : undefined} disabled={busy || !confirmed} onClick={() => { void save() }}>{t('runtime.save')}</Button>
       </div>
     </div>
   )

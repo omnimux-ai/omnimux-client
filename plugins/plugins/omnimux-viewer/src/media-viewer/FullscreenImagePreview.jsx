@@ -12,7 +12,7 @@ import {
 } from './annotation-canvas.js';
 import { submitDirectMediaGeneration } from './direct-submit.js';
 import { formatDisplayTitle, getSafeDownloadUrl, getSafeExternalUrl } from './fullscreen-utils.js';
-import { canRetryGeneration, runGenerationTask } from './generation-runner.js';
+import { canRetryGeneration, resumePendingGenerations, runGenerationTask } from './generation-runner.js';
 
 const ZOOM_PRESETS = Object.freeze([
   { id: 'fit', label: '适应窗口', scale: 1 },
@@ -72,10 +72,11 @@ function FullscreenImagePreviewDialog({ t }) {
 
   useEffect(() => {
     mountedRef.current = true;
+    resumePendingGenerations({ store });
     return () => {
       mountedRef.current = false;
     };
-  }, []);
+  }, [store]);
 
   const tr = useCallback((key, fallback) => {
     const val = typeof t === 'function' ? t(key) : '';
@@ -95,9 +96,10 @@ function FullscreenImagePreviewDialog({ t }) {
 
   useEffect(() => {
     if (!fp.open) return;
+    resumePendingGenerations({ store });
     injectMediaViewerStyles();
     injectFullscreenPreviewStyles();
-  }, [fp.open]);
+  }, [fp.open, store]);
 
   // 打开时记录当前焦点并聚焦关闭按钮，关闭时恢复原焦点
   useEffect(() => {

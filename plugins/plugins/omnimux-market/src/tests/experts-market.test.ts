@@ -347,13 +347,22 @@ test('buildMarketExpertPresetDefinition exposes the built-in web_fetch fallback 
 
 test('buildMarketExpertPresetDefinition prunes unresolvable optional rows while keeping persona', () => {
   const exp = DEFAULT_MARKET_EXPERTS[0]
+  const optional = '@deepseek-ai/dsh-tool-subagent-control/list-agents'
+  const resolvesSpecifier = () => true
+  const unfiltered = buildMarketExpertPresetDefinition(exp, { platform: 'darwin', resolvesSpecifier })
+  const unfilteredDelegation = unfiltered.plugins.find((r) => r.id === 'delegation')
+  assert.ok(Array.isArray(unfilteredDelegation?.config))
+  assert.ok(unfilteredDelegation.config.some((r) => r.name === optional))
+
   const def = buildMarketExpertPresetDefinition(exp, {
     platform: 'darwin',
-    isPackageResolvable: (pkg) => pkg !== '@deepseek-ai/dsh-tool-ralph',
+    resolvesSpecifier,
+    isPackageResolvable: (pkg) => pkg !== optional,
   })
   const delegation = def.plugins.find((r) => r.id === 'delegation')
   assert.ok(Array.isArray(delegation?.config))
-  assert.ok(!(delegation?.config as any[]).some((r) => r.name === '@deepseek-ai/dsh-tool-ralph'))
+  assert.ok(!delegation.config.some((r) => r.name === optional))
+  assert.ok(delegation.config.some((r) => r.id === 'tool-subagent'))
   assert.ok(def.plugins.some((r) => r.id === 'persona'))
 })
 

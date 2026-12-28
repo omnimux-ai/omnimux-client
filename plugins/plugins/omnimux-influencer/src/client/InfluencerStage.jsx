@@ -34,41 +34,60 @@ function hasVisibleModalOverlay() {
   return false
 }
 
+const NON_LOCAL_URI_RE = /^(?:blob:|data:|https?:)/i
+
 function deliverActionToChat(action) {
   if (!action || action.type !== 'send-to-chat' || typeof window === 'undefined') return
+  const localPath = typeof action.localPath === 'string' ? action.localPath.trim() : ''
+  if (!localPath || NON_LOCAL_URI_RE.test(localPath)) {
+    console.warn('omnimux-influencer: rejected non-local chat handoff path')
+    return
+  }
+  const rawPreviewUrl = typeof action.previewUrl === 'string' ? action.previewUrl.trim() : ''
+  if (/^blob:/i.test(rawPreviewUrl)) {
+    console.warn('omnimux-influencer: rejected ephemeral blob previewUrl in chat handoff')
+    return
+  }
   const title = action.title || action.fileName || 'Character Studio'
+  const extMatch = /\.([A-Za-z0-9]+)$/.exec(action.fileName || '')
+  const defaultExt = action.kind === 'video' ? 'MP4' : 'PNG'
+  const extension = (extMatch ? extMatch[1] : defaultExt).toUpperCase()
   const attachmentPayload = {
     source: 'influencer',
+    sourcePlugin: 'omnimux-influencer',
     kind: action.kind,
     title,
     fileName: action.fileName,
     name: action.fileName,
     mimeType: action.mimeType,
-    localPath: action.localPath,
-    path: action.localPath,
-    previewUrl: action.previewUrl,
+    extension,
+    localPath,
+    path: localPath,
+    relativePath: localPath,
+    absolutePath: localPath,
+    previewUrl: rawPreviewUrl,
     entityId: action.taskId || action.fileName,
     metadata: {
       task_id: action.taskId,
       kind: action.kind,
       file_name: action.fileName,
-      local_path: action.localPath,
+      local_path: localPath,
     },
   }
 
   const refApi = window.__omnimuxReference
   if (refApi && typeof refApi.deliver === 'function') {
     try {
-      const extMatch = /\.([A-Za-z0-9]+)$/.exec(action.fileName || '')
       refApi.deliver({
         id: String(action.taskId || action.fileName),
         source: 'influencer',
         title,
         kind: action.kind,
         file: {
-          relativePath: action.localPath,
-          previewUrl: action.previewUrl || '',
-          extension: (extMatch ? extMatch[1] : 'PNG').toUpperCase(),
+          relativePath: localPath,
+          absolutePath: localPath,
+          previewUrl: rawPreviewUrl,
+          extension,
         },
         context: {
           scene: 'influencer',
@@ -108,9 +127,7 @@ function deliverActionToChat(action) {
     } catch (err) {
       console.warn('omnimux-influencer: addAttachment failed', err?.message)
     }
-  }
-
-  if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+  } else if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
     window.dispatchEvent(new CustomEvent('omnimux:add-to-conversation', { detail: attachmentPayload }))
   }
 }
@@ -131,6 +148,9 @@ export function InfluencerStage({ t, visible = true }) {
 
   const viewportRef = useRef(null)
   const openedRef = useRef(false)
+  const mountedRef = useRef(true)
+  const openSeqRef = useRef(0)
+  const openingRef = useRef(false)
   const visibleRef = useRef(Boolean(visible))
   visibleRef.current = Boolean(visible)
   const translateRef = useRef(translate)
@@ -142,6 +162,15 @@ export function InfluencerStage({ t, visible = true }) {
     siteBaseUrl: 'https://omnimux.ai',
     embedUrl: 'https://omnimux.ai/influencer?embed=desktop',
   })
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      openSeqRef.current += 1
+      openingRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     if (visible) setEverOpened(true)
@@ -173,43 +202,49 @@ export function InfluencerStage({ t, visible = true }) {
   syncBoundsRef.current = syncBoundsAndVisibility
 
   const openEmbedded = useCallback(async (forceReload = false) => {
+    if (!forceReload && (openingRef.current || openedRef.current)) return
+    const seq = ++openSeqRef.current
+    openingRef.current = true
+    setStatus('loading')
+    setErrorMessage('')
     let nextConfig = {
       siteBaseUrl: 'https://omnimux.ai',
       embedUrl: 'https://omnimux.ai/influencer?embed=desktop',
     }
     try {
-      const res = await fetch('/omnimux/influencer/config', { cache: 'no-store' })
-      if (res.ok) {
-        const json = await res.json()
-        if (json?.siteBaseUrl) {
-          nextConfig = {
-            siteBaseUrl: json.siteBaseUrl,
-            embedUrl: json.embedUrl || `${json.siteBaseUrl}/influencer?embed=desktop`,
+      try {
+        const res = await fetch('/omnimux/influencer/config', { cache: 'no-store' })
+        if (!mountedRef.current || seq !== openSeqRef.current) return
+        if (res.ok) {
+          const json = await res.json()
+          if (!mountedRef.current || seq !== openSeqRef.current) return
+          if (json?.siteBaseUrl) {
+            nextConfig = {
+              siteBaseUrl: json.siteBaseUrl,
+              embedUrl: json.embedUrl || `${json.siteBaseUrl}/influencer?embed=desktop`,
+            }
+            setConfig(nextConfig)
           }
-          setConfig(nextConfig)
         }
+      } catch (err) {
+        console.warn('omnimux-influencer: config fetch failed', err?.message)
       }
-    } catch (err) {
-      console.warn('omnimux-influencer: config fetch failed', err?.message)
-    }
 
-    if (!isElectronEmbed) {
-      setStatus('browser-fallback')
-      return
-    }
+      if (!mountedRef.current || seq !== openSeqRef.current) return
+      if (!isElectronEmbed) {
+        setStatus('browser-fallback')
+        return
+      }
 
-    const rawRect = normalizeBounds(viewportRef.current?.getBoundingClientRect?.())
-    const rect = rawRect && rawRect.width >= 20 && rawRect.height >= 20
-      ? rawRect
-      : {
-          x: 0,
-          y: 0,
-          width: 960,
-          height: 700,
-        }
-    setStatus('loading')
-    setErrorMessage('')
-    try {
+      const rawRect = normalizeBounds(viewportRef.current?.getBoundingClientRect?.())
+      const rect = rawRect && rawRect.width >= 20 && rawRect.height >= 20
+        ? rawRect
+        : {
+            x: 0,
+            y: 0,
+            width: 960,
+            height: 700,
+          }
       const result = forceReload && openedRef.current
         ? (visibleRef.current && rawRect && rawRect.width >= 20 && rawRect.height >= 20
             ? await omnimuxWeb.reload(rawRect)
@@ -218,6 +253,7 @@ export function InfluencerStage({ t, visible = true }) {
             siteBaseUrl: nextConfig.siteBaseUrl,
             visible: visibleRef.current && !hasVisibleModalOverlay(),
           })
+      if (!mountedRef.current || seq !== openSeqRef.current) return
       if (result && result.ok === false) {
         setStatus('error')
         setErrorMessage(result.error || translateRef.current('embedError', '无法加载角色工作台'))
@@ -227,8 +263,13 @@ export function InfluencerStage({ t, visible = true }) {
       setStatus('ready')
       syncBoundsRef.current()
     } catch (err) {
+      if (!mountedRef.current || seq !== openSeqRef.current) return
       setStatus('error')
       setErrorMessage(err instanceof Error ? err.message : translateRef.current('embedError', '无法加载角色工作台'))
+    } finally {
+      if (seq === openSeqRef.current) {
+        openingRef.current = false
+      }
     }
   }, [isElectronEmbed, omnimuxWeb])
 

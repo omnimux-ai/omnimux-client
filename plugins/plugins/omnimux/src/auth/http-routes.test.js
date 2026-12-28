@@ -491,6 +491,8 @@ describe('auth http dispatcher', () => {
       'exact:/omnimux/workbench/rpc/ack',
       'exact:/omnimux/session-model',
       'exact:/omnimux/api/media/generate',
+      'exact:/omnimux/api/media/references',
+      'exact:/omnimux/api/media/file',
     ])
     // #522 regression: drive a composer attachments request and prove the
     // injected sentinel is the sessionQuery the route dispatcher holds.

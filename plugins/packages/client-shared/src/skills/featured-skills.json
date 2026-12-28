@@ -936,6 +936,36 @@
       }
     },
     {
+      "id": "sk-omx-narrative-film-director",
+      "title": "剧情影视导演",
+      "titleZh": "剧情影视导演",
+      "titleEn": "Narrative Film Director",
+      "summary": "原创剧情影视总控导演，联动画布、导演台与剪辑成片",
+      "summaryZh": "原创剧情影视总控导演，联动画布、导演台与剪辑成片",
+      "summaryEn": "End-to-end director workflow for original narrative films, series episodes, hybrid animation, and documentaries on OmniMux.",
+      "category": "video-ads",
+      "scenario": "scene-video",
+      "tags": [
+        "视频创作",
+        "剧情影视",
+        "短剧漫剧",
+        "AIGC 创作"
+      ],
+      "cover": "catalog/covers/skills/skill-card-13.webp",
+      "avatar": "",
+      "badge": "",
+      "skill": "narrative-film-director",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 13,
+      "coverFile": "skill-card-13.webp",
+      "downloads": 120,
+      "sourceRef": {
+        "repo": "",
+        "path": "catalog/skills/narrative-film-director"
+      }
+    },
+    {
       "id": "sk-omx-outlier-post-finder",
       "title": "找账号爆款帖",
       "titleZh": "找账号爆款帖",
@@ -1313,7 +1343,7 @@
     {
       "id": "scene-video",
       "title": "视频创作",
-      "count": 7
+      "count": 8
     },
     {
       "id": "scene-replicate",

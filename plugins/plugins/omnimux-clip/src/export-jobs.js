@@ -511,5 +511,5 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
     return serializeProjectWrite(join(root, job.projectId), () => commitCanvas(job))
   }
 
-  return { begin, authorizeUpload, upload, cancel, get, retryCanvas }
+  return { begin, authorizeUpload, verifyUploadProof: requireUploadProof, upload, cancel, get, retryCanvas }
 }

@@ -1,13 +1,13 @@
 {
   "$schema": "omnimux.cross-repo-skill-governance/v1",
   "summary": {
-    "totalUniqueSkills": 77,
+    "totalUniqueSkills": 79,
     "sharedKernel": 38,
-    "desktopOnly": 22,
-    "headlessOnly": 10,
+    "desktopOnly": 24,
+    "headlessOnly": 11,
     "gatewayOnly": 4,
     "consolidate": 13,
-    "convergedTarget": 64
+    "convergedTarget": 66
   },
   "skills": [
     {
@@ -421,6 +421,14 @@
       "headlessOnly": false
     },
     {
+      "slug": "narrative-film-director",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "narrative-film-director",
+      "presetCategory": "创作视频",
+      "headlessOnly": false
+    },
+    {
       "slug": "omnimux-social-data",
       "quadrant": "desktop-only",
       "ssotRepo": "omnimux-client",
@@ -491,6 +499,14 @@
       "quadrant": "desktop-only",
       "ssotRepo": "omnimux-client",
       "canonicalSlug": "workflow-director-analyze",
+      "presetCategory": null,
+      "headlessOnly": true
+    },
+    {
+      "slug": "workflow-image-reverse-prompt",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "workflow-image-reverse-prompt",
       "presetCategory": null,
       "headlessOnly": true
     },

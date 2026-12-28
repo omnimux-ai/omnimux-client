@@ -93,11 +93,33 @@ export async function fetchBytes(
     await res.body?.cancel?.().catch(() => {})
     throw new HttpError(`response exceeds ${maxBytes} byte limit`, 413)
   }
+  const contentType = res.headers.get('content-type') || 'application/octet-stream'
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader()
+    const chunks: Buffer[] = []
+    let totalBytes = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (!value || value.byteLength === 0) continue
+        totalBytes += value.byteLength
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {})
+          throw new HttpError(`response exceeds ${maxBytes} byte limit`, 413)
+        }
+        chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    return { body: Buffer.concat(chunks, totalBytes), contentType }
+  }
   const buf = Buffer.from(await res.arrayBuffer())
   if (buf.length > maxBytes) {
     throw new HttpError(`response exceeds ${maxBytes} byte limit`, 413)
   }
-  return { body: buf, contentType: res.headers.get('content-type') || 'application/octet-stream' }
+  return { body: buf, contentType }
 }
 
 async function request(url: string, options: FetchOptions, signal?: AbortSignal): Promise<Response> {

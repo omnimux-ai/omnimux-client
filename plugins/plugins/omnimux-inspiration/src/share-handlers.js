@@ -47,6 +47,79 @@ async function safeUpdateShareRow(store, id, patch) {
 export const activeShares = new Set()
 
 /**
+ * Abort controllers for active share jobs, keyed by row id (local or cloud).
+ * Used by `handleCancelShare` to cancel an in-flight publish and avoid writing
+ * stale terminal state after cancellation.
+ * @type {Map<string, AbortController>}
+ */
+export const activeShareControllers = new Map()
+
+export const SHARE_STALE_ERROR = '分享发布因服务重启而中断，请重新创建链接'
+export const SHARE_CANCELLED_ERROR = '已取消发布，可重新创建链接'
+
+/**
+ * Fail orphaned `share_status: "running"` rows whose in-process job disappeared
+ * (for example after a Host restart), matching `sweepStaleImports`.
+ * @param {{ readAll?: () => Array<Record<string, any>>, update: (id: string, patch: Record<string, any>) => unknown }} store
+ * @param {Set<string>} [liveIds]
+ * @returns {Map<string, Record<string, any>> | null}
+ */
+export function sweepStaleShares(store, liveIds = activeShares) {
+  if (!store || typeof store.readAll !== 'function') return null
+  const all = store.readAll()
+  if (!Array.isArray(all) || all.length === 0) return null
+  /** @type {Map<string, Record<string, any>> | null} */
+  let swept = null
+  for (const row of all) {
+    if (!row || row.share_status !== SHARE_STATUS_RUNNING) continue
+    const id = String(row.id)
+    if (liveIds.has(id)) continue
+    const patch = shareFailedPatch(SHARE_STALE_ERROR)
+    try {
+      store.update(id, { ...patch })
+    } catch (err) {
+      console.debug?.('[omnimux-inspiration] stale share update skipped:', err?.message || err)
+      continue
+    }
+    if (!swept) swept = new Map()
+    swept.set(id, { ...row, ...patch })
+  }
+  return swept
+}
+
+/**
+ * Cancel an in-flight share job for a local row or cloud share entry.
+ * @param {Record<string, any>} ctx
+ * @returns {Promise<{ status: number, body: Record<string, any> }>}
+ */
+export async function handleCancelShare(ctx) {
+  const id = String(ctx?.id ?? '')
+  const store = ctx?.store
+  const item = id && store?.get ? store.get(id) : null
+  const cloudJob = !item && id ? cloudShareJobs.get(id) : null
+  if (!item && !cloudJob) return fail(404, 'not found')
+
+  const controller = activeShareControllers.get(id)
+  if (controller) {
+    activeShareControllers.delete(id)
+    controller.abort()
+  }
+  activeShares.delete(id)
+
+  const patch = shareFailedPatch(SHARE_CANCELLED_ERROR)
+  if (item) {
+    const updated = item.share_status === SHARE_STATUS_RUNNING
+      ? (await safeUpdateShareRow(store, id, patch)) ?? { ...item, ...patch }
+      : item
+    return { status: 200, body: { data: updated } }
+  }
+  const updatedCloud = cloudJob.share_status === SHARE_STATUS_RUNNING
+    ? patchCloudShareJob(id, patch) ?? { ...cloudJob, ...patch }
+    : cloudJob
+  return { status: 200, body: { data: { ...updatedCloud } } }
+}
+
+/**
  * Publish jobs for entries that are **not** in the local library, keyed by the
  * cloud id the page asked about.
  *
@@ -145,18 +218,27 @@ async function startLocalShare(ctx, item) {
 
   if (activeShares.has(String(id))) return { status: 202, body: { data: store.get(id) } }
 
-  const claimed = store.update(String(id), shareRunningPatch(SHARE_STAGES.PREPARING))
-  activeShares.add(String(id))
+  const key = String(id)
+  const claimed = store.update(key, shareRunningPatch(SHARE_STAGES.PREPARING))
+  const controller = new AbortController()
+  activeShares.add(key)
+  activeShareControllers.set(key, controller)
   void runShareJob({
     store,
-    id: String(id),
+    id: key,
     capability,
     cover,
     media,
     allowedRoot: mediaDir,
+    signal: controller.signal,
     meta: shareMetaOf(item, { title, prompt, mediaType }),
   })
-    .finally(() => activeShares.delete(String(id)))
+    .finally(() => {
+      if (activeShareControllers.get(key) === controller) {
+        activeShareControllers.delete(key)
+        activeShares.delete(key)
+      }
+    })
 
   return { status: 202, body: { data: claimed } }
 }
@@ -194,10 +276,17 @@ async function startCloudShare(ctx) {
 
   const claimed = { id, is_local: false, ...request.row, ...shareRunningPatch(SHARE_STAGES.PREPARING, { source: SHARE_SOURCES.CLOUD }) }
   cloudShareJobs.set(id, claimed)
+  const controller = new AbortController()
+  activeShareControllers.set(id, controller)
   // The job keeps its row when it finishes: the page re-reads it to render the
   // link, and a second click on the same card therefore re-renders the link it
   // already has instead of publishing a duplicate of it.
-  void runCloudShareJob({ id, capability, request })
+  void runCloudShareJob({ id, capability, request, signal: controller.signal })
+    .finally(() => {
+      if (activeShareControllers.get(id) === controller) {
+        activeShareControllers.delete(id)
+      }
+    })
 
   return { status: 202, body: { data: { ...claimed } } }
 }
@@ -241,13 +330,15 @@ function cloudShareRequest(ctx) {
  * @param {{ id: string, capability: { publishRemote: Function }, request: Record<string, any> }} args
  */
 async function runCloudShareJob(args) {
-  const { id } = args
+  const { id, signal } = args
   try {
     const onStage = (stage) => {
+      if (signal?.aborted) return
       if (CLOUD_SHARE_STAGE_ORDER.includes(stage)) patchCloudShareJob(id, { share_stage: stage })
     }
     onStage(SHARE_STAGES.GENERATING_PROMPT)
     await new Promise((r) => setTimeout(r, 60))
+    if (signal?.aborted) return
 
     onStage(SHARE_STAGES.PUBLISHING)
     const result = await args.capability.publishRemote({
@@ -256,9 +347,12 @@ async function runCloudShareJob(args) {
       mediaUrl: args.request.mediaUrl,
       meta: args.request.meta,
       onStage,
+      signal,
     })
+    if (signal?.aborted) return
     patchCloudShareJob(id, shareDonePatch(result))
   } catch (error) {
+    if (signal?.aborted) return
     console.debug?.('[omnimux-inspiration] cloud share job failed:', error?.message || error)
     patchCloudShareJob(id, shareFailedPatch(error instanceof Error ? error.message : String(error)))
   }
@@ -374,24 +468,30 @@ export function shareMetaOf(item, resolved = {}) {
  * @param {{ store: Record<string, any>, id: string, capability: { publishLocal: Function }, cover: any, media: any, allowedRoot?: string, meta: Record<string, any> }} args
  */
 async function runShareJob(args) {
-  const { store, id } = args
+  const { store, id, signal } = args
   try {
+    if (signal?.aborted) return
     if (SHARE_STAGE_ORDER.includes(SHARE_STAGES.GENERATING_PROMPT)) {
       void safeUpdateShareRow(store, id, { share_stage: SHARE_STAGES.GENERATING_PROMPT })
     }
     await new Promise((r) => setTimeout(r, 60))
+    if (signal?.aborted) return
 
     const result = await args.capability.publishLocal({
       cover: args.cover,
       media: args.media,
       meta: args.meta,
       allowedRoot: args.allowedRoot,
+      signal,
       onStage: (stage) => {
+        if (signal?.aborted) return
         if (SHARE_STAGE_ORDER.includes(stage)) void safeUpdateShareRow(store, id, { share_stage: stage })
       },
     })
+    if (signal?.aborted) return
     await safeUpdateShareRow(store, id, shareDonePatch(result))
   } catch (error) {
+    if (signal?.aborted) return
     console.debug?.('[omnimux-inspiration] local share job failed:', error?.message || error)
     await safeUpdateShareRow(store, id, shareFailedPatch(error instanceof Error ? error.message : String(error)))
   }

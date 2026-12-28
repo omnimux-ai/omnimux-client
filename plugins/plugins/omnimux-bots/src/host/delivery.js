@@ -939,22 +939,17 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
   }
 
   const sessionController = serviceOf(ctx, 'sessionController')
-  if (typeof sessionController?.page === 'function') {
+  if (typeof sessionController?.events === 'function') {
     const pages = []
     let beforeSeq
+    const readSignal = signal ?? AbortSignal.timeout(20_000)
     try {
       for (let i = 0; i < 20; i += 1) {
-        const page = await sessionController.page({
-          sessionId,
-          address: { kind: 'session', sessionId },
-          ...(beforeSeq !== undefined ? { beforeSeq } : {}),
-          limit: 200,
-          maxMessages: 200,
-        }, signal)
-        signal?.throwIfAborted?.()
-        const events = (page.records ?? []).map(r => r.event ?? r).filter(Boolean)
+        const { events, hasMore } = await readSessionHistoryPage(sessionController, sessionId, {
+          signal: readSignal, beforeSeq, maxMessages: 200,
+        })
         if (events.length > 0) pages.push(events)
-        if (!page.hasMore || events.length === 0) break
+        if (!hasMore || events.length === 0) break
         beforeSeq = events[0].seq
       }
     } catch (error) {
@@ -966,6 +961,19 @@ export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home
   }
 
   return handleNotFound(new Error('No sessionQuery available'))
+}
+
+/** Read a passive Alpha history page with the caller's exact sequence bounds. */
+export async function readSessionHistoryPage(controller, sessionId, { signal, throughSeq, beforeSeq, maxMessages }) {
+  const readSignal = signal ?? AbortSignal.timeout(20_000)
+  const page = await controller.events({
+    address: { kind: 'session', sessionId },
+    ...(throughSeq === undefined ? {} : { throughSeq }),
+    ...(beforeSeq === undefined ? {} : { beforeSeq }),
+    maxMessages,
+  }, readSignal)
+  readSignal.throwIfAborted()
+  return { events: page.records.map(record => record.event), hasMore: page.hasMore }
 }
 
 export async function readSessionEvidence(ctx, sessionId, signal) {

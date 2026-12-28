@@ -122,6 +122,24 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: trim a video segment [startSeconds, endSeconds] with optional audio toggle. */
   trimVideo: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/trim-video`,
+  /** POST: crop a video frame region to even yuv420p dimensions. */
+  cropVideo: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/crop-video`,
+  /** POST: reverse-prompt an image node via Hub headlessSkill. */
+  reversePromptImage: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/reverse-prompt-image`,
+  /** POST: remove burned-in subtitles or overlays (auto or box mode). */
+  removeVideoSubtitle: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/remove-subtitle`,
+  /** POST: separate video & audio tracks, or extract vocal/music stems. */
+  separateVideoAv: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/separate-av`,
+  /** POST: reverse-prompt a video node via Hub headlessSkill. */
+  reversePromptVideo: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/reverse-prompt-video`,
+  /** POST: frame-by-frame video breakdown table (.htable) across selectable dimensions. */
+  breakdownVideo: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/breakdown-video`,
   /** GET: list templates. POST: create template. */
   templates: `${WORKFLOW_ROUTE_PREFIX}/api/templates`,
   /** GET/DELETE one template. */

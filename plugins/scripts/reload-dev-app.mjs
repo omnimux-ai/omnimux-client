@@ -27,7 +27,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { inspectDevUpgradeLock, waitForDevUpgradeLockAsync } from './dev-upgrade-lock.mjs';
-import { launchApp } from './dev-launch-env.mjs';
+import { isDesktopMainProcessCommand, launchApp } from './dev-launch-env.mjs';
 
 export { devLaunchEnv } from './dev-launch-env.mjs';
 
@@ -122,14 +122,15 @@ export function verifiedDevAppPids(run = defaultRun) {
 }
 
 /**
- * 开发版实例的**主进程**号：`Contents/MacOS/` 下的可执行文件且不是 Electron 子进程类型。
+ * 开发版实例的**主进程**号：`Contents/MacOS/` 下的可执行文件，且排除 Electron
+ * `--type=` 辅助子进程与 `ELECTRON_RUN_AS_NODE` 拉起的 `host.js` / CLI 等子进程。
  * 一个 App 实例对应一个主进程，因此它才是「实例数」的判据。
  * @param {(command: string, args: string[]) => { status: number, stdout: string }} run
  * @returns {string[]}
  */
 export function verifiedDevMainPids(run = defaultRun) {
   return devAppProcesses(run)
-    .filter((row) => row.command.includes(DEV_APP_MAIN) && !row.command.includes('--type='))
+    .filter((row) => isDesktopMainProcessCommand(row.command, DEV_APP_MAIN))
     .map((row) => row.pid);
 }
 

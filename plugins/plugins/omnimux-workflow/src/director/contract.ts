@@ -50,6 +50,14 @@ export interface DirectorConflictRecoveryContext extends DirectorOperationContex
   /** Host must GET and validate the current document before review; false means no write. */
   confirmReplacement(latest: DirectorConflictVersion): Promise<boolean>;
 }
+export type DirectorTaskOrigin = 'director_clay_video' | 'director_screenshot' | 'director_panorama' | 'director_scene_layout';
+export interface DirectorTaskTracker {
+  start(origin: DirectorTaskOrigin, meta: { label: string; materialType: 'image' | 'video'; payload?: Record<string, unknown> }): string;
+  updateMeta?(taskNodeId: string, patch: Record<string, unknown>): void;
+  complete(taskNodeId: string, origin: DirectorTaskOrigin, patch?: Record<string, unknown>): void;
+  fail(taskNodeId: string, origin: DirectorTaskOrigin, error: string): void;
+  release(taskNodeId: string, origin: DirectorTaskOrigin): void;
+}
 export interface DirectorAdapters {
   /** Resolver may produce temporary runtime URLs but must not mutate scene refs. */
   resolveResource(reference: string): Promise<string>;
@@ -69,12 +77,13 @@ export interface DirectorAdapters {
    * 「截图」出口：每次捕获都新建一个独立图片节点并连到导演台节点。
    * 关闭导演台不再回写当前节点，节点只保留打开导演台所需信息。
    */
-  addScreenshotNode?(input: { scene: DirectorScene; shotId: string; screenshotId: string; title: string; image: DirectorImageResource }, context: DirectorOperationContext & { revision: number }): Promise<{ confirmed: true; nodeId: string }>;
+  addScreenshotNode?(input: { scene: DirectorScene; shotId: string; screenshotId: string; title: string; image: DirectorImageResource; taskNodeId?: string }, context: DirectorOperationContext & { revision: number }): Promise<{ confirmed: true; nodeId: string }>;
   addCanvasImage?(image: DirectorImageResource, title: string, context: DirectorOperationContext): Promise<{ assetId?: string; persisted?: boolean } | void>;
   deleteImageNode?(nodeId: string, context: DirectorOperationContext): void;
   analyzeImage?(input: { imageUrl: string; prompt: string; maxElements: 16 }, context: DirectorOperationContext): Promise<string>;
-  generatePanorama?(input: { file: File; sceneId: string; prompt: string; onTaskUpdate?: (task: DirectorTaskUpdate) => void }, context: DirectorOperationContext): Promise<DirectorImageResource & { id: string; name: string }>;
+  generatePanorama?(input: { file: File; sceneId: string; prompt: string; requestId?: string; taskNodeId?: string; onTaskUpdate?: (task: DirectorTaskUpdate) => void }, context: DirectorOperationContext): Promise<DirectorImageResource & { id: string; name: string }>;
   recoverPanoramaTasks?(context: DirectorOperationContext): Promise<number>;
+  directorTask?: DirectorTaskTracker;
   /** Preferences only, never the authoritative scene. */
   preferences?: { getItem<T>(key: string): Promise<T | null>; setItem(key: string, value: unknown): Promise<void> };
   notify?(kind: 'success' | 'warning' | 'error' | 'info', message: string): void;

@@ -10,18 +10,20 @@ import {
   type ExportEngine,
   type ExportFrameSource,
   type ExportJob,
+  type ExportJobCanvasStatus,
   type ExportJobOutput,
   type ExportJobSmartRender,
   type Project,
   type VideoExportSettings,
 } from "@openreel/core";
+import { uploadClipExport } from "../../../../live/export-transport.js";
 import { ensureProjectFonts } from "../project-fonts";
 import { useProjectStore } from "../../stores/project-store";
 import { useTimelineStore } from "../../stores/timeline-store";
 import { mimeForExt, extForFormat } from "../export-runner";
 import { NativeFFmpegBackend } from "../native-ffmpeg-backend";
 import { renderCacheService } from "../render-cache-service";
-import { createBrowserOutputSink } from "./export-queue-storage";
+import { createBrowserOutputSink, deleteBrowserOutput, readBrowserOutput } from "./export-queue-storage";
 
 export interface RunJobResult {
   readonly output: ExportJobOutput;
@@ -31,6 +33,14 @@ export interface RunJobResult {
   readonly smartRender?: ExportJobSmartRender;
   /** The export report's statement of which media was read (always full resolution). */
   readonly sourceMedia?: string;
+  readonly canvasStatus?: ExportJobCanvasStatus;
+}
+
+export class CanvasCommitFailedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CanvasCommitFailedError";
+  }
 }
 
 /** The engine of the job that is encoding right now, so Cancel can reach it. */
@@ -105,6 +115,9 @@ const yieldToMain = (): Promise<void> => {
 export interface RunJobHooks {
   onProgress(progress01: number, phase: string): void;
   isCancelled(): boolean;
+  signal?: AbortSignal;
+  canvasReservation?: { readonly exportJobId: number; readonly uploadToken: string; readonly projectId: string };
+  onCanvasStatus?: (status: ExportJobCanvasStatus) => void;
 }
 
 /**
@@ -129,10 +142,19 @@ export async function runExportJob(job: ExportJob, project: Project, hooks: RunJ
 async function runExportJobWith(engine: ExportEngine, job: ExportJob, project: Project, hooks: RunJobHooks, encoder: EncoderPreference): Promise<RunJobResult> {
   const settings: VideoExportSettings = { ...job.settings, ...(job.range ? { range: job.range } : {}) };
   const ext = extForFormat(settings.format, settings.codec);
-  const desktop = isDesktop();
+  const isCanvasDelivery = job.delivery === "canvas";
+  const desktop = !isCanvasDelivery && isDesktop();
   const checkCancelled = () => {
-    if (hooks.isCancelled()) throw new ExportJobCancelled();
+    if (hooks.isCancelled() || hooks.signal?.aborted) throw new ExportJobCancelled();
   };
+  if (isCanvasDelivery) {
+    if (ext !== "mp4") {
+      throw new Error("Choose MP4 to send a video to the canvas.");
+    }
+    if (!hooks.canvasReservation) {
+      throw new Error("Canvas export reservation is unavailable. Retry to reserve a new upload.");
+    }
+  }
 
   await engine.initialize();
   checkCancelled();
@@ -200,7 +222,7 @@ async function runExportJobWith(engine: ExportEngine, job: ExportJob, project: P
     let sourceMedia: string | undefined;
     for (;;) {
       const step = await generator.next();
-      if (hooks.isCancelled()) {
+      if (hooks.isCancelled() || hooks.signal?.aborted) {
         engine.cancel();
         throw new ExportJobCancelled();
       }
@@ -230,10 +252,50 @@ async function runExportJobWith(engine: ExportEngine, job: ExportJob, project: P
       await yieldToMain();
     }
     const output = await finish();
+    if (isCanvasDelivery && hooks.canvasReservation) {
+      try {
+        checkCancelled();
+        const blob = await readBrowserOutput(job.id, ext);
+        if (!blob) {
+          throw new Error("The rendered canvas export could not be read from temporary storage.");
+        }
+        hooks.onCanvasStatus?.("uploading");
+        hooks.onProgress(0.95, "Uploading to canvas");
+        const receipt = await uploadClipExport(hooks.canvasReservation, blob, hooks.signal);
+        if (hooks.isCancelled() || hooks.signal?.aborted) {
+          if (receipt?.fileSaved && receipt.status !== "canvas-failed") {
+            const canvasStatus: ExportJobCanvasStatus = receipt.status === "superseded" ? "superseded" : "committed";
+            hooks.onCanvasStatus?.(canvasStatus);
+            return { output, framesFromCache, cacheFramesAvailable: Boolean(frameSource), canvasStatus, ...(smartRender ? { smartRender } : {}), ...(sourceMedia ? { sourceMedia } : {}) };
+          }
+          if (receipt?.status === "canvas-failed") {
+            hooks.onCanvasStatus?.("canvas-failed");
+            throw new CanvasCommitFailedError(receipt.error?.message ?? "Canvas commit failed.");
+          }
+          throw new ExportJobCancelled();
+        }
+        if (!receipt?.fileSaved) {
+          throw new Error(receipt?.error?.message ?? "Canvas export was not persisted to the local library.");
+        }
+        if (receipt.status === "canvas-failed") {
+          hooks.onCanvasStatus?.("canvas-failed");
+          throw new CanvasCommitFailedError(receipt.error?.message ?? "Canvas commit failed. Retry to save to canvas.");
+        }
+        const canvasStatus: ExportJobCanvasStatus = receipt.status === "superseded" ? "superseded" : "committed";
+        if (canvasStatus === "committed" && !receipt.canvasCommitted) {
+          throw new Error(receipt?.error?.message ?? "Canvas export was not committed.");
+        }
+        hooks.onCanvasStatus?.(canvasStatus);
+        return { output, framesFromCache, cacheFramesAvailable: Boolean(frameSource), canvasStatus, ...(smartRender ? { smartRender } : {}), ...(sourceMedia ? { sourceMedia } : {}) };
+      } finally {
+        await deleteBrowserOutput(job.id, ext).catch(() => undefined);
+      }
+    }
     return { output, framesFromCache, cacheFramesAvailable: Boolean(frameSource), ...(smartRender ? { smartRender } : {}), ...(sourceMedia ? { sourceMedia } : {}) };
   } catch (error) {
     await writable.abort().catch(() => undefined);
     await discard();
+    if (isCanvasDelivery) await deleteBrowserOutput(job.id, ext).catch(() => undefined);
     throw error;
   } finally {
     try {

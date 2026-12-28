@@ -21,13 +21,18 @@ import { planVideoDeconstructProvisioning } from './planVideoDeconstructDownstre
 import { planVideoStoryboardProvisioning } from './planVideoStoryboardDownstream.ts';
 import { planVideoFrameCaptureProvisioning } from './planVideoFrameCaptureDownstream.ts';
 import { planVideoTrimProvisioning } from './planVideoTrimDownstream.ts';
+import { planVideoCropProvisioning } from './planVideoCropDownstream.ts';
+import { planVideoCleanRegionProvisioning } from './planVideoCleanRegionDownstream.ts';
+import { planVideoSeparateAvProvisioning } from './planVideoSeparateAvDownstream.ts';
+import { planVideoReversePromptProvisioning } from './planVideoReversePromptDownstream.ts';
+import { planVideoBreakdownProvisioning } from './planVideoBreakdownDownstream.ts';
 
-test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 7 个工具栏派生操作并满足统一契约', () => {
-  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 8);
+test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 16 个工具栏派生操作并满足统一契约', () => {
+  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 18);
   const origins = TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.origin);
   assert.deepEqual(origins, [...DERIVED_TASK_ORIGINS]);
   const ids = new Set(TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.id));
-  assert.equal(ids.size, 8);
+  assert.equal(ids.size, 18);
 
   for (const spec of TOOLBAR_DERIVED_ACTION_REGISTRY) {
     assert.equal(spec.spawnPolicy, 'always-create');
@@ -200,6 +205,78 @@ test('全部 7 个下游规划器连续调用两次均新建独立非重叠节�
           endSeconds: 1.5,
           keepAudio: true,
           label: '截取片段',
+          currentNodes: nodes,
+          currentEdges: edges,
+          createNodeId: () => id,
+        }),
+    },
+    {
+      name: 'video-crop',
+      run: (nodes, edges, id) =>
+        planVideoCropProvisioning({
+          videoNodeId: source.id,
+          videoPosition: source.position,
+          videoNodeWidth: 350,
+          crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+          keepAudio: true,
+          label: '裁切视频',
+          currentNodes: nodes,
+          currentEdges: edges,
+          createNodeId: () => id,
+        }),
+    },
+    {
+      name: 'remove-subtitle',
+      run: (nodes, edges, id) =>
+        planVideoCleanRegionProvisioning({
+          videoNodeId: source.id,
+          videoPosition: source.position,
+          videoNodeWidth: 350,
+          mode: 'box',
+          regions: [{ x: 0.1, y: 0.8, w: 0.8, h: 0.14 }],
+          keepAudio: true,
+          label: '框选去字幕',
+          currentNodes: nodes,
+          currentEdges: edges,
+          createNodeId: () => id,
+        }),
+    },
+    {
+      name: 'separate-av-audio',
+      run: (nodes, edges, id) =>
+        planVideoSeparateAvProvisioning({
+          videoNodeId: source.id,
+          videoPosition: source.position,
+          videoNodeWidth: 350,
+          mode: 'vocals',
+          audioLabel: '提取人声',
+          currentNodes: nodes,
+          currentEdges: edges,
+          createNodeId: () => id,
+        }),
+    },
+    {
+      name: 'reverse-prompt',
+      run: (nodes, edges, id) =>
+        planVideoReversePromptProvisioning({
+          videoNodeId: source.id,
+          videoPosition: source.position,
+          videoNodeWidth: 350,
+          label: '反推提示词',
+          currentNodes: nodes,
+          currentEdges: edges,
+          createNodeId: () => id,
+        }),
+    },
+    {
+      name: 'frame-breakdown',
+      run: (nodes, edges, id) =>
+        planVideoBreakdownProvisioning({
+          videoNodeId: source.id,
+          videoPosition: source.position,
+          videoNodeWidth: 350,
+          dimensions: ['shots', 'motion'],
+          label: '逐帧拉片',
           currentNodes: nodes,
           currentEdges: edges,
           createNodeId: () => id,

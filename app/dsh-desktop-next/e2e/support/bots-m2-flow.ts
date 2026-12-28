@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from 'playwright'
+import { ensureWorkspaceComposer } from './choose-workspace.ts'
 import {
   callBotsPost,
   completeByokOpenAiOnboarding,
   configureSecondaryByokModel,
   enableBundleInProfileManifest,
-  enableSessionContentSearchInProfilePatch,
+  configureFixtureWorkspaceDirectory,
   ensureBotInspectorOpen,
   ensureLeftSidebarVisible,
   fetchBotsSnapshot,
@@ -130,12 +131,13 @@ export async function setupBotsM2TeamForGolden(
     clearGatewayLogs: true,
     beforeRelaunch: sandbox => {
       enableBundleInProfileManifest(sandbox, 'omnimux-bots')
-      enableSessionContentSearchInProfilePatch(sandbox)
+      configureFixtureWorkspaceDirectory(sandbox)
     },
   })
   await session.dismissPreviewNoticeIfPresent()
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
+  await ensureWorkspaceComposer(session.page)
   await session.page.locator('[data-composer-card] [contenteditable="true"]').first().waitFor({ state: 'visible', timeout: 25_000 })
 
   const onboardCard = session.page.locator('.omx-bot-onboard-card')
@@ -252,12 +254,12 @@ export async function runBotsM2ParityFlow(
       {
         id: 'call_m2_delegate_w1',
         name: 'omnimux_bot_delegate',
-        arguments: { to: '策划编辑', goal: '[M2_W1_GOAL] Draft editorial outline', request_id: 'm2-req-w1' },
+        arguments: { to: '策划编辑', goal: '[M2_W1_GOAL] Draft editorial outline', deliver_to: 'me', request_id: 'm2-req-w1' },
       },
       {
         id: 'call_m2_delegate_w2',
         name: 'omnimux_bot_delegate',
-        arguments: { to: '视觉导演', goal: '[M2_W2_GOAL] Design visual palette', request_id: 'm2-req-w2' },
+        arguments: { to: '视觉导演', goal: '[M2_W2_GOAL] Design visual palette', deliver_to: 'me', request_id: 'm2-req-w2' },
       },
       {
         id: 'call_m2_note_d1',
@@ -295,7 +297,10 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-answer-ask-back-turn1',
-    match: req => req.lastUserText.includes('M2_ASK_BACK_TONE') && countToolsAfterLastUser(req) === 0,
+    match: req =>
+      req.lastUserText.includes('M2_ASK_BACK_TONE')
+      && !req.lastUserText.includes('M2_ANSWER_FORMAL_TONE')
+      && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -308,13 +313,18 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-answer-ask-back-turn2',
-    match: req => req.lastUserText.includes('M2_ASK_BACK_TONE') && countToolsAfterLastUser(req) > 0,
+    match: req =>
+      req.lastUserText.includes('M2_ASK_BACK_TONE')
+      && !req.lastUserText.includes('M2_ANSWER_FORMAL_TONE')
+      && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_ANSWERED_W1_OK'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-w1-resumed-finish',
-    match: req => req.lastUserText.includes('M2_ANSWER_FORMAL_TONE'),
+    match: req =>
+      req.lastUserText.includes('M2_ANSWER_FORMAL_TONE')
+      && req.lastUserText.includes('M2_ASK_BACK_TONE'),
     chunks: ['M2_W1_FINAL_RESULT: Editorial outline in formal tone.'],
     finishReason: 'stop',
   })
@@ -347,7 +357,7 @@ export async function runBotsM2ParityFlow(
       {
         id: 'call_m2_bot_handoff_1',
         name: 'omnimux_bot_delegate',
-        arguments: { to: '视觉导演', goal: '[M2_BOT_HANDOFF_WORK] Urgent visual check', when: 'now' },
+        arguments: { to: '视觉导演', goal: '[M2_BOT_HANDOFF_WORK] Urgent visual check', deliver_to: 'me', when: 'now' },
       },
     ],
     finishReason: 'tool_calls',
@@ -639,7 +649,7 @@ export async function runBotsM2ParityFlow(
       {
         id: 'call_m2_delegate_crash',
         name: 'omnimux_bot_delegate',
-        arguments: { to: '策划编辑', goal: '[M2_CRASH_WORK_GOAL] Write crash artifact', request_id: 'm2-req-crash' },
+        arguments: { to: '策划编辑', goal: '[M2_CRASH_WORK_GOAL] Write crash artifact', deliver_to: 'me', request_id: 'm2-req-crash' },
       },
     ],
     finishReason: 'tool_calls',

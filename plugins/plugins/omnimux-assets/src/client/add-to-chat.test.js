@@ -15,7 +15,7 @@ import {
 import { normalizeCloudAsset } from './cloud-feed-helpers.js'
 
 describe('add-to-chat helpers', () => {
-  it('delivers a managed selection only when the Host authorizes the pinned variant for sharing', async () => {
+  it('delivers a managed selection only when the Host authorizes and materializes the pinned variant locally', async () => {
     const delivered = []
     const io = { window: { __omnimuxReference: { deliver: (ref) => delivered.push(ref) } } }
     const item = { cloud: true, sourceAssetId: 'coat', revision: 'r1', kind: 'image', variant: 'back', previewUrl: '/preview/back' }
@@ -26,14 +26,26 @@ describe('add-to-chat helpers', () => {
     assert.equal(delivered.length, 0)
     const result = await addCloudAssetToConversation(item, 'back', {
       ...io,
-      fetch: async (path) => {
-        assert.equal(path, '/omnimux/assets/cloud/share?id=coat&revision=r1&variant=back')
-        return Response.json({ url: 'https://cdn.example.test/back.webp' })
+      fetch: async (path, init) => {
+        assert.equal(path, '/omnimux/assets/cloud/share-local')
+        assert.equal(init.method, 'POST')
+        assert.deepEqual(JSON.parse(init.body), { id: 'coat', revision: 'r1', variant: 'back' })
+        return Response.json({
+          key: '11111111111111111111111111111111',
+          url: '/omnimux/assets/cloud/share-local/file?key=11111111111111111111111111111111',
+          real_path: '/vault/.share-cache/11111111111111111111111111111111/media.webp',
+          original_name: 'coat.webp',
+          mime: 'image/webp',
+          size: 42,
+        })
       },
     })
     assert.equal(result.ok, true)
     assert.equal(delivered[0].context.metadata.variant, 'back')
-    assert.equal(delivered[0].context.metadata.media_url, 'https://cdn.example.test/back.webp')
+    assert.equal(delivered[0].context.metadata.media_url, '/omnimux/assets/cloud/share-local/file?key=11111111111111111111111111111111')
+    assert.equal(delivered[0].file.previewUrl, '/omnimux/assets/cloud/share-local/file?key=11111111111111111111111111111111')
+    assert.equal(delivered[0].context.metadata.files.length, 1)
+    assert.equal(delivered[0].context.metadata.files[0].real_path, '/vault/.share-cache/11111111111111111111111111111111/media.webp')
   })
 
   it('does not deliver a share authorized after the caller has switched drafts', async () => {
@@ -48,14 +60,22 @@ describe('add-to-chat helpers', () => {
     const item = { cloud: true, sourceAssetId: 'coat', revision: 'r1', kind: 'image', variant: 'back' }
     const pending = addCloudAssetToConversation(item, 'back', { window: win, fetch: () => authorization })
     current = 'draft-b'
-    finishAuthorization(Response.json({ url: 'https://cdn.example.test/back.webp' }))
+    finishAuthorization(Response.json({
+      key: '22222222222222222222222222222222',
+      url: '/omnimux/assets/cloud/share-local/file?key=22222222222222222222222222222222',
+      real_path: '/vault/.share-cache/22222222222222222222222222222222/media.webp',
+    }))
     const result = await pending
     assert.deepEqual(received, [], 'no destination should receive the obsolete click')
     assert.equal(result.ok, false)
 
     await addCloudAssetToConversation(item, 'back', {
       window: win,
-      fetch: async () => Response.json({ url: 'https://cdn.example.test/back.webp' }),
+      fetch: async () => Response.json({
+        key: '22222222222222222222222222222222',
+        url: '/omnimux/assets/cloud/share-local/file?key=22222222222222222222222222222222',
+        real_path: '/vault/.share-cache/22222222222222222222222222222222/media.webp',
+      }),
     })
     assert.deepEqual(received, ['draft-b'])
   })

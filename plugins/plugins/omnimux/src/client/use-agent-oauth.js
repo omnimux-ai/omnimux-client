@@ -21,11 +21,14 @@ export function useAgentOAuth({
 }) {
   const [oauthAttempt, setOAuthAttempt] = useState(null)
   const [manualInput, setManualInput] = useState('')
+  const [startingOAuth, setStartingOAuth] = useState(false)
   const [submittingManual, setSubmittingManual] = useState(false)
   const [copiedKind, setCopiedKind] = useState('')
   const oauthPollRef = useRef(null)
   const openedUrlsRef = useRef(new Set())
   const copyTimerRef = useRef(null)
+  const startingOAuthRef = useRef(false)
+  const submittingManualRef = useRef(false)
 
   const stopOAuthPoll = useCallback(() => {
     if (oauthPollRef.current !== null) {
@@ -69,6 +72,7 @@ export function useAgentOAuth({
       return undefined
     }
     let inFlight = false
+    let consecutiveFailures = 0
     const attemptId = oauthAttempt.attemptId
     oauthPollRef.current = setInterval(() => {
       if (inFlight || !aliveRef.current) return
@@ -76,6 +80,7 @@ export function useAgentOAuth({
       api(`/omnimux/agents/oauth/status?attemptId=${encodeURIComponent(attemptId)}`).then((data) => {
         inFlight = false
         if (!aliveRef.current) return
+        consecutiveFailures = 0
         const next = data && data.attempt ? data.attempt : null
         if (!next) {
           stopOAuthPoll()
@@ -110,7 +115,14 @@ export function useAgentOAuth({
         setOAuthAttempt(next)
       }).catch((err) => {
         inFlight = false
+        if (!aliveRef.current) return
+        consecutiveFailures += 1
         console.warn('[omnimux] oauth status poll failed:', err instanceof Error ? err.message : String(err))
+        if (consecutiveFailures >= 5) {
+          stopOAuthPoll()
+          setOAuthAttempt(null)
+          showConnectionError(err || t('runtime.oauthFailed'))
+        }
       })
     }, 1200)
     return () => stopOAuthPoll()
@@ -128,7 +140,9 @@ export function useAgentOAuth({
   ])
 
   const startOAuth = useCallback(async (target, mode) => {
-    if (busy || !target) return
+    if (busy || startingOAuthRef.current || !target) return
+    startingOAuthRef.current = true
+    setStartingOAuth(true)
     setError('')
     setNotice('')
     setManualInput('')
@@ -143,6 +157,7 @@ export function useAgentOAuth({
           ...(isOnboarding && agentModel ? { model: agentModel } : {}),
         }),
       })
+      if (!aliveRef.current) return
       if (!res || res.ok !== true) {
         throw new Error((res && res.error) || t('runtime.oauthFailed'))
       }
@@ -160,14 +175,18 @@ export function useAgentOAuth({
       }
       setOAuthAttempt(res)
     } catch (err) {
-      showConnectionError(err)
+      if (aliveRef.current) showConnectionError(err)
+    } finally {
+      startingOAuthRef.current = false
+      if (aliveRef.current) setStartingOAuth(false)
     }
-  }, [agentModel, busy, isOnboarding, openAttemptUrlOnce, setError, setNotice, settleAuthorized, showConnectionError, t])
+  }, [agentModel, aliveRef, busy, isOnboarding, openAttemptUrlOnce, setError, setNotice, settleAuthorized, showConnectionError, t])
 
   const submitOAuthPrompt = useCallback(async () => {
-    if (!oauthAttempt?.attemptId || !oauthAttempt?.pendingPrompt?.promptId || submittingManual) return
+    if (!oauthAttempt?.attemptId || !oauthAttempt?.pendingPrompt?.promptId || submittingManualRef.current || submittingManual) return
     const trimmed = manualInput.trim()
     if (!trimmed) return
+    submittingManualRef.current = true
     setSubmittingManual(true)
     setError('')
     try {
@@ -180,6 +199,7 @@ export function useAgentOAuth({
           value: trimmed,
         }),
       })
+      if (!aliveRef.current) return
       if (!res || res.ok !== true) {
         throw new Error((res && res.error) || t('runtime.oauthFailed'))
       }
@@ -193,8 +213,9 @@ export function useAgentOAuth({
         setOAuthAttempt(res)
       }
     } catch (err) {
-      showConnectionError(err)
+      if (aliveRef.current) showConnectionError(err)
     } finally {
+      submittingManualRef.current = false
       if (aliveRef.current) setSubmittingManual(false)
     }
   }, [aliveRef, manualInput, oauthAttempt, setError, settleAuthorized, showConnectionError, stopOAuthPoll, submittingManual, t])
@@ -256,6 +277,7 @@ export function useAgentOAuth({
     selectedOAuth,
     manualInput,
     setManualInput,
+    startingOAuth,
     submittingManual,
     copiedKind,
     startOAuth,

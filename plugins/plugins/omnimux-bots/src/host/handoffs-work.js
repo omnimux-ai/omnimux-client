@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { CoordinationError, requiresDeliveryProof } from '../vendor/coordination-db.js'
+import { fenceQuotedText } from '../vendor/quoted-text-fence.js'
 import { foregroundAddress, roomMemberAddress, taskAddress } from '../vendor/threads.js'
 import { detectSupersededRevisionWarning, headOf, listWorkInbox } from './delivery.js'
 import { TERMINAL_STATUSES, TEXT_KEPT } from './handoffs-receipts.js'
 import { canonicalDir } from './scheduler.js'
 import { inferCancelCause, normalizeCancelCause } from '../protocol.js'
 import { BotError } from './state.js'
+import { workspaceDirectoryOf } from './sessions.js'
 
 export function projectWorkCancelCause(work, db) {
   if (!work) return undefined
@@ -131,7 +133,7 @@ export function createHandoffsWork({
   }
 
   function workspaceOf(bot) {
-    return bot?.workDir ?? (bot?.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : teamDirOf?.())
+    return bot?.workDir ?? (bot?.workspaceId ? workspaceDirectoryOf(ctx, bot.workspaceId) : teamDirOf?.())
   }
 
   function ensureForegroundWorkForBot(botId) {
@@ -238,6 +240,20 @@ export function createHandoffsWork({
     if (owner?.task?.id) {
       const taskWork = db.getWork(`task:${owner.task.id}`) ?? db.getWorkBySessionId(sessionId)
       if (taskWork !== undefined && !TERMINAL_STATUSES.has(taskWork.status)) return taskWork
+    }
+    // A user-invited room turn can share its session and logical address
+    // with several unfinished callers. Only the current exchange owns it.
+    if (owner?.room && owner?.bot && liveInfo?.role === 'room' && liveInfo.askedBy === undefined && liveInfo.exchangeId) {
+      const matched = db.listWorks({
+        botId: owner.bot.id,
+        kind: 'room_work',
+        roomId: owner.room.id,
+        activeOnly: true,
+        limit: 20,
+      }).find(w => w.activeDeliveryKey === liveInfo.exchangeId
+        || w.meta?.exchangeId === liveInfo.exchangeId
+        || w.meta?.callerExchangeId === liveInfo.exchangeId)
+      return matched && !TERMINAL_STATUSES.has(matched.status) ? matched : undefined
     }
     const bySession = db.getWorkBySessionId(sessionId)
     if (bySession !== undefined && !TERMINAL_STATUSES.has(bySession.status)) return bySession
@@ -499,8 +515,11 @@ export function createHandoffsWork({
     const askWait = db.listWaits({ workId: work.workId, kind: 'ask', status: 'open', limit: 1 })[0]
     if (askWait === undefined) return { error: `state_${work.status}`, work: mapWorkCompat(work) }
     const text = String(answer ?? '').trim()
+    if (!text) return { error: 'empty_answer', work: mapWorkCompat(work) }
     const callerName = (senderBotId ? nameOf(senderBotId) : undefined) ?? 'the caller'
     const tag = work.workRef ? ` #${work.workRef}` : ''
+    const asked = typeof askWait.meta?.question === 'string' ? askWait.meta.question.trim() : ''
+    const questionBlock = asked ? `The question:\n${fenceQuotedText(asked)}\nThe answer:\n` : ''
     const inboxMessages = listWorkInbox(db, work.workId)
     const supersededWarning = detectSupersededRevisionWarning({
       work,
@@ -526,8 +545,9 @@ export function createHandoffsWork({
           work: work.workId,
           ...(work.workRef ? { workRef: work.workRef } : {}),
           ...(Number.isInteger(askWait.meta?.askedRevision) ? { askedRevision: askWait.meta.askedRevision } : {}),
+          ...(asked ? { answeredQuestion: asked } : {}),
           text,
-          renderedText: `[Work${tag} | ${callerName} answered your question | continue and reply when done]\n${warningLine}${text}`,
+          renderedText: `[Work${tag} | ${callerName} answered your question | continue and reply when done]\n${warningLine}${questionBlock}${text}`,
           source: {
             work: work.workId,
             senderName: callerName,
@@ -904,6 +924,10 @@ export function createHandoffsWork({
       const workerBot = botOf?.(work.botId)
       const model = workerBot?.appliedModel ?? workerBot?.model
       const effort = workerBot?.appliedEffort ?? workerBot?.effort
+      const liveTurn = work.status === 'running' && work.sessionId
+        ? scheduler?.liveTurnEntry?.(work.sessionId)
+        : undefined
+      const turnStartedAt = Number.isFinite(liveTurn?.since) ? liveTurn.since : undefined
       const liveTool = work.status === 'running' && work.sessionId
         ? scheduler?.activeToolOfSession?.(work.sessionId)
         : undefined
@@ -918,6 +942,7 @@ export function createHandoffsWork({
         rootWorkId: work.rootWorkId ?? work.workId,
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
+        ...(turnStartedAt !== undefined ? { turnStartedAt } : {}),
         ...(liveTool ? { liveTool } : {}),
         ...(work.pauseReason ? { pauseReason: work.pauseReason } : {}),
         ...(askState ? { askState } : {}),

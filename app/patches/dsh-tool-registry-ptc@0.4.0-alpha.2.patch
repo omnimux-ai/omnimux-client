@@ -1,0 +1,235 @@
+diff --git a/lib/index.js b/lib/index.js
+index 44c648e..6a20381 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -1,4 +1,4 @@
+-import { HostUnavailableError, RUN_CODE_NAME, TOOL_ABORTED, ToolArgsError, ToolContextUnavailableError, assertSupportedJsonSchema, defineTool, parameterSchemaSpecToJsonSchema, projectToolSchema } from "@deepseek-ai/dsh-tools";
++import { RUN_CODE_NAME, TOOL_ABORTED, ToolArgsError, ToolContextUnavailableError, assertSupportedJsonSchema, defineTool, parameterSchemaSpecToJsonSchema, projectToolSchema } from "@deepseek-ai/dsh-tools";
+ import { ToolEntries, ToolExecutionPipeline } from "@deepseek-ai/dsh-tools/pipeline";
+ import { errorMessage } from "@deepseek-ai/dsh-error";
+ import { AsyncLocalStorage } from "node:async_hooks";
+@@ -8,7 +8,7 @@ import { brandString } from "@deepseek-ai/dsh-brand";
+ import { extractTextContent } from "@deepseek-ai/dsh-llm/message";
+ import { HarnessError, createUserMessage, resolveImageAttachmentAccess } from "@deepseek-ai/dsh-llm";
+ import { PtcImage, PtcInspectableValue } from "@deepseek-ai/dsh-ptc-runtime";
+-import { ESCALATION_SCHEMA_FIELDS, WIDER_MODES, approveEscalation, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";
++import { ESCALATION_SCHEMA_FIELDS, approveEscalation, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";
+ import { deepFreeze, snapshotJsonValue } from "@deepseek-ai/dsh-util-values";
+ import { scopeTarget } from "@deepseek-ai/dsh-scope";
+ import z from "@deepseek-ai/schemastery";
+@@ -468,48 +468,6 @@ function renderBashExample(schemas) {
+ 	return ` When no separate \`bash\` schema is supplied, invoke a declared \`bash\` binding inside \`run_code\`:\n\n\`run_code({ code: "${`inspect(await tools.bash({ ${needsDescription ? "description: 'Show current directory', " : ""}command: 'pwd' }))`}", description: "Show current directory" })\``;
+ }
+ /**
+-* Strip per-call sandbox escalation parameters from an inner PTC tool's object schema
+-* when both `sandbox_permissions` and `justification` match the canonical
+-* `@deepseek-ai/dsh-sandbox` escalation fields, leaving unrelated tool parameters untouched.
+-* @param parameters - Projected tool parameter schema.
+-* @returns Schema copy without the canonical `sandbox_permissions` and `justification` properties.
+-*/
+-function omitSandboxParameters(parameters) {
+-	const raw = parameters;
+-	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return parameters;
+-	const properties = parameters.properties;
+-	if (parameters.type !== "object" || typeof properties !== "object" || properties === null || Array.isArray(properties)) return parameters;
+-	const propRecord = properties;
+-	if (!Object.values(ESCALATION_SCHEMA_FIELDS).some((expected) => isDeepStrictEqual(propRecord.sandbox_permissions, expected.sandbox_permissions) && isDeepStrictEqual(propRecord.justification, expected.justification))) return parameters;
+-	const nextProperties = { ...propRecord };
+-	delete nextProperties.sandbox_permissions;
+-	delete nextProperties.justification;
+-	const nextRequired = Array.isArray(parameters.required) ? parameters.required.filter((name) => name !== "sandbox_permissions" && name !== "justification") : void 0;
+-	const next = {
+-		...parameters,
+-		properties: nextProperties
+-	};
+-	if (nextRequired !== void 0 && nextRequired.length > 0) next.required = nextRequired;
+-	else delete next.required;
+-	return next;
+-}
+-/**
+-* Project one tool definition for PTC SDK rendering or runtime binding dispatch,
+-* omitting canonical per-call escalation parameters when the PTC runtime confines execution.
+-* @param definition - Registered tool definition.
+-* @param detach - Whether to deep-clone projected parameter schemas for runtime dispatch.
+-* @param confine - Whether the active PTC runtime supports sandbox confinement.
+-* @returns Projected schema with canonical escalation fields removed when confined.
+-*/
+-function projectBindingSchema(definition, detach, confine) {
+-	const schema = projectToolSchema(definition, detach);
+-	if (!confine) return schema;
+-	return {
+-		...schema,
+-		parameters: omitSandboxParameters(schema.parameters)
+-	};
+-}
+-/**
+ * Render the full `tools:sdk` prompt section: the fixed usage instructions,
+ * shared runtime declarations, and one per-tool section with its description
+ * and `tools.<name>` signature.
+@@ -615,14 +573,11 @@ function controlParameters(runtime) {
+ 	};
+ }
+ function escalationGuidance(mode) {
+-	return mode === void 0 ? "" : " A sandbox escalation approves this complete program and its nested tool calls for one execution only. Request wider access only after evidence of a denial. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.";
+-}
+-function remoteDenialGuidance() {
+-	return " Remote-host escalation approves only bound tools on that host; this program stays in its local standing sandbox mode, so re-escalating run_code will not widen local access. Use bound remote tools or ask the user to switch the session permission mode instead. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.";
++	return mode === void 0 ? "" : " A sandbox escalation approves a local program for one execution only. Nested tools retain their own policies and approvals. Request wider access only after evidence of a denial. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.";
+ }
+ function denialGuidanceFor(host, mode) {
+ 	if (host === void 0) return escalationGuidance(mode);
+-	return remoteDenialGuidance();
++	return " The local program cannot escalate while it is bound to a remote host. Remote tools can request their own approval from inside the program. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.";
+ }
+ /** Match schema text to the runtime program syntax. */
+ function resolveFlavor(runtime) {
+@@ -736,21 +691,11 @@ function stateResetMessage(agent, name) {
+ 		source: { kind: "ptc-mode" }
+ 	});
+ }
+-/**
+-* Resolve the sandbox policy for a runtime or nested-call token check.
+-* @param ctx - registry context supplying `sandboxPolicy`.
+-* @param exec - current tool execution context.
+-* @param includeParent - when `true`, forwards `exec.parent.token` so nested entries inherit enclosing escalations;
+-* when `false`, resolves the Session's standing policy.
+-* @returns resolved sandbox execution policy.
+-*/
+-function resolveSandboxPolicy(ctx, exec, includeParent) {
++/** Resolve the Session's standing sandbox policy for this program. */
++function resolveSandboxPolicy(ctx, exec) {
+ 	const policy = ctx.get("sandboxPolicy");
+ 	if (policy === void 0) throw new ToolContextUnavailableError("dsh-tools: confined PTC runtime requires sandboxPolicy");
+-	const request = {};
+-	if (exec.agent !== void 0) request.session = exec.agent.session;
+-	if (includeParent && exec.parent !== void 0) request.parent = exec.parent.token;
+-	return policy.resolve(request);
++	return policy.resolve(exec.agent === void 0 ? {} : { session: exec.agent.session });
+ }
+ /**
+ * Build a program transport using the shared nested-call scheduler.
+@@ -865,18 +810,16 @@ function createRunCodeTransport(ctx, executor, config, calls, entry) {
+ 				validateEscalationArgs(args.sandbox_permissions, args.justification);
+ 				if (args.timeoutMs !== void 0 && runtime.timeout === void 0) throw new ToolArgsError(["timeoutMs is not available for this PTC runtime"]);
+ 				if (args.timeoutMs !== void 0 && (!Number.isFinite(args.timeoutMs) || args.timeoutMs <= 0)) throw new ToolArgsError(["invalid timeoutMs: expected a positive finite number"]);
+-				let callPolicy = standingPolicy === void 0 ? void 0 : resolveSandboxPolicy(ctx, exec, true);
++				let runtimePolicy = standingPolicy;
+ 				if (args.sandbox_permissions !== void 0 && args.justification !== void 0) {
+-					const confined = callPolicy;
++					if (exec.host !== void 0) throw new ToolArgsError(["Remote-bound programs cannot request a program-wide sandbox escalation. Request approval on individual tools."]);
++					const confined = standingPolicy;
+ 					const request = {
+ 						requestedMode: args.sandbox_permissions,
+ 						justification: args.justification,
+ 						effectiveMode: confined.mode,
+ 						subject: "program"
+ 					};
+-					const needsApproval = WIDER_MODES[confined.mode]?.includes(args.sandbox_permissions) === true;
+-					const canRequestApproval = ctx.get("approval") !== void 0 && exec.agent !== void 0;
+-					if (exec.host !== void 0 && needsApproval && canRequestApproval) request.host = await resolveEscalationHost(ctx, exec.host, callSignal);
+ 					const approvedMode = await approveEscalation(request, {
+ 						approver: ctx.get("approval"),
+ 						agent: exec.agent,
+@@ -884,7 +827,7 @@ function createRunCodeTransport(ctx, executor, config, calls, entry) {
+ 						toolName,
+ 						signal: callSignal
+ 					});
+-					callPolicy = {
++					runtimePolicy = {
+ 						...confined,
+ 						mode: approvedMode
+ 					};
+@@ -1135,19 +1078,13 @@ function createRunCodeTransport(ctx, executor, config, calls, entry) {
+ 					};
+ 				};
+ 				const functions = Object.create(null);
+-				const confine = runtime.sandboxMode !== void 0;
+-				const schemas = entry.bindings(exec).map((definition) => projectBindingSchema(definition, true, confine));
++				const schemas = entry.bindings(exec).map((definition) => projectToolSchema(definition, true));
+ 				for (const schema of schemas) Object.defineProperty(functions, schema.name, {
+ 					enumerable: true,
+ 					value: binding(deepFreeze(schema))
+ 				});
+-				let sessionPolicy;
+-				if (callPolicy !== void 0) sessionPolicy = resolveSandboxPolicy(ctx, exec, false);
+-				const escalatedMode = callPolicy !== void 0 && callPolicy.mode !== sessionPolicy?.mode ? callPolicy.mode : void 0;
+-				const runtimePolicy = exec.host === void 0 ? callPolicy : sessionPolicy;
+-				const runtimeEscalated = runtimePolicy !== void 0 && runtimePolicy.mode !== sessionPolicy?.mode;
++				const runtimeEscalated = runtimePolicy !== undefined && runtimePolicy.mode !== standingPolicy?.mode;
+ 				let stateOwner;
+-				const releaseExecutionMode = escalatedMode === void 0 ? void 0 : ctx.get("sandboxPolicy")?.registerExecutionMode(exec.token, escalatedMode);
+ 				let result;
+ 				let ephemeralNotice;
+ 				try {
+@@ -1224,12 +1161,8 @@ function createRunCodeTransport(ctx, executor, config, calls, entry) {
+ 						throw new CodeRunFailedError(`code run failed: ${errorMessage(error)}`, "CODE_RUN_FAILED", { cause: error });
+ 					} finally {
+ 						runController.abort(`${toolName} settled`);
+-						try {
+-							await drainDispatches();
+-							if (stateOwner !== void 0 && callSignal.reason instanceof WorkspaceRootChanged) await runtime.release(stateOwner);
+-						} finally {
+-							releaseExecutionMode?.();
+-						}
++						await drainDispatches();
++						if (stateOwner !== void 0 && callSignal.reason instanceof WorkspaceRootChanged) await runtime.release(stateOwner);
+ 					}
+ 					const logs = result.output.flatMap((block) => block.type === "text" ? [block.text] : []);
+ 					const hasImages = result.output.some((block) => block.type === "image");
+@@ -1283,7 +1216,7 @@ function createRunCodeTransport(ctx, executor, config, calls, entry) {
+ 					callSignal.removeEventListener("abort", onOuterAbort);
+ 				}
+ 			};
+-			const policy = () => runtime.sandboxMode === void 0 ? void 0 : resolveSandboxPolicy(ctx, exec, false);
++			const policy = () => runtime.sandboxMode === void 0 ? void 0 : resolveSandboxPolicy(ctx, exec);
+ 			return exec.agent === void 0 || runtime.sandboxMode === void 0 && !runtime.retainsState ? run(exec.signal, policy(), exec.signal) : calls.run(exec.agent.session.id, exec.signal, policy, run);
+ 		},
+ 		projectContent(exec, result) {
+@@ -1348,26 +1281,6 @@ function createRunCodeTransport(ctx, executor, config, calls, entry) {
+ 	});
+ 	return definition;
+ }
+-/**
+-* Resolve the bound exec host's display name and effective directory for the outer
+-* escalation prompt and audit record, failing closed when `execHosts` is absent.
+-* Deliberate local copy matching `tool-fs` and `tool-bash` to avoid cross-package churn in `@deepseek-ai/dsh-sandbox`.
+-* @param ctx - plugin context supplying the optional `execHosts` registry.
+-* @param target - the exec host target bound to the current tool execution.
+-* @param signal - aborts the host capability lookup when the call cancels.
+-* @returns the host name and directory shown in the approval prompt.
+-* @throws HostUnavailableError when no `execHosts` service is loaded.
+-*/
+-async function resolveEscalationHost(ctx, target, signal) {
+-	const execHosts = ctx.get("execHosts");
+-	if (execHosts === void 0) throw new HostUnavailableError(target.id);
+-	const handle = execHosts.handle(target.id);
+-	const directory = target.cwd ?? (await execHosts.capabilities(handle, { signal })).cwd;
+-	return {
+-		name: execHosts.get(handle).displayName,
+-		directory
+-	};
+-}
+ //#endregion
+ //#region lib/types/config.js
+ /** Configuration shared by plugin mounting and direct registry construction. @module */
+@@ -1467,18 +1380,15 @@ var PtcToolRegistry = class {
+ 	}
+ 	/**
+ 	* Render TypeScript declarations for the bindings a step's programs call.
+-	* When the active runtime supports confinement, canonical per-call escalation
+-	* parameters are omitted from inner tool declarations so escalation happens
+-	* once on the outer `run_code` call.
++	* Each binding keeps its per-call escalation parameters and approval scope.
+ 	* @param toolStep - model step that declares this registry's entry.
+ 	* @returns the SDK section text.
+ 	* @throws ToolContextUnavailableError when no TypeScript runtime is available.
+ 	*/
+ 	renderSdk(toolStep) {
+ 		const runtime = this.options.runtime ?? requirePtcRuntime(this.ctx);
+-		const confine = runtime.sandboxMode !== void 0;
+ 		return renderToolsSdk(this.bindings(toolStep.agent, toolStep).map((definition) => ({
+-			...projectBindingSchema(definition, false, confine),
++			...projectToolSchema(definition, false),
+ 			output: definition.output.schema
+ 		})), runtime.programFormat);
+ 	}

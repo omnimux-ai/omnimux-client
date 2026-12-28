@@ -9,6 +9,8 @@ import {
 } from "@openreel/core";
 import { Button, cn } from "@openreel/ui";
 import { ChevronDown, Loader2, Mic, Music, Waves, Zap } from "@/icons/lucide-compat";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
+import { createProjectTaskGuard } from "../../../services/project-task-guard";
 import { useProjectStore } from "../../../stores/project-store";
 import {
   applyEssentialSound,
@@ -130,6 +132,13 @@ export const EssentialSoundSection: React.FC<EssentialSoundSectionProps> = ({ cl
   const [duckFade, setDuckFade] = useState(options.duckFadeMs);
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const leadId = lead?.id ?? null;
   useEffect(() => {
@@ -150,13 +159,34 @@ export const EssentialSoundSection: React.FC<EssentialSoundSectionProps> = ({ cl
   );
 
   const run = useCallback(
-    (work: () => Promise<EssentialSoundResult[] | string[] | void>) => {
+    (work: (report: (p: EssentialProgress) => void) => Promise<EssentialSoundResult[] | string[] | void>) => {
       // One operation at a time: each is a single undo step.
       queue.current = queue.current.then(async () => {
-        setBusy(true);
-        setError(null);
+        const guard = createProjectTaskGuard();
+        if (mountedRef.current) {
+          setBusy(true);
+          setError(null);
+        }
         try {
-          const result = await work();
+          const result = await backgroundTasks.track(
+            {
+              id: `essential-sound:${guard.projectId}:${Date.now()}`,
+              kind: "analysis",
+              source: "essential-sound",
+              title: t("Essential Sound"),
+            },
+            async (ctx) => {
+              const out = await work((prog) => {
+                if (!mountedRef.current || !guard.isSameProject() || ctx.signal.aborted) return;
+                setProgress(prog);
+                ctx.progress(prog.total > 0 ? prog.index / prog.total : null, prog.step);
+              });
+              guard.assertSameProject();
+              if (ctx.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+              return out;
+            },
+          );
+          if (!mountedRef.current || !guard.isSameProject()) return;
           if (Array.isArray(result) && result.length > 0 && typeof result[0] === "object") {
             const results = result as EssentialSoundResult[];
             setNotes([...new Set(results.flatMap((r) => r.notes))]);
@@ -166,19 +196,25 @@ export const EssentialSoundSection: React.FC<EssentialSoundSectionProps> = ({ cl
             setDuckingReason(null);
           }
         } catch (e) {
-          setError(e instanceof Error ? e.message : "Essential Sound could not be applied.");
+          if (e instanceof DOMException && e.name === "AbortError") return;
+          if (mountedRef.current && guard.isSameProject()) {
+            setError(e instanceof Error ? e.message : "Essential Sound could not be applied.");
+          }
         } finally {
-          setProgress(null);
-          setBusy(false);
+          guard.dispose();
+          if (mountedRef.current) {
+            setProgress(null);
+            setBusy(false);
+          }
         }
       });
     },
-    [],
+    [t],
   );
 
   const apply = useCallback(
     (type: AudioType, patch: Partial<EssentialSoundOptions>, rematch?: boolean) =>
-      run(() => applyEssentialSound(clipIds, type, patch, { rematch, onProgress: setProgress })),
+      run((report) => applyEssentialSound(clipIds, type, patch, { rematch, onProgress: report })),
     [clipIds, run],
   );
 

@@ -107,18 +107,17 @@ test('mountHubHttp serves Codex composer models through the installed DSH ModelC
     },
   ]
   const ctx = new Context()
-  const llmFiber = ctx.plugin(LlmRuntime)
-  await llmFiber
-  const piAiFiber = ctx.plugin(piAi, {
+  t.after(() => ctx.fiber.dispose())
+  ctx.provide('agentDefaultModel', {
+    currentSelection: () => ({ provider: 'openai-codex', model: 'gpt-6.3-astra' }),
+  })
+  await ctx.plugin(LlmRuntime)
+  await ctx.plugin(piAi, {
     providers: {
       'openai-codex': { displayName: 'Codex', transport: 'sse', models: codexModels },
     },
   })
-  await piAiFiber
-  t.after(async () => {
-    await piAiFiber.dispose()
-    await llmFiber.dispose()
-  })
+  await ctx.plugin(ModelController)
 
   const tempHome = mkdtempSync(join(tmpdir(), 'omnimux-model-controller-'))
   t.after(() => { rmSync(tempHome, { recursive: true, force: true }) })
@@ -161,18 +160,8 @@ test('mountHubHttp serves Codex composer models through the installed DSH ModelC
       return next
     },
   }
-  const modelController = {
-    catalog: () => ModelController.prototype.catalog.call({
-      ctx: {
-        llm: ctx.llm,
-        agentDefaultModel: {
-          currentSelection: () => ({ provider: 'openai-codex', model: 'gpt-6.3-astra' }),
-        },
-      },
-    }),
-  }
   const services = new Map([
-    ['modelController', modelController],
+    ['modelController', ctx.modelController],
     ['sessionController', {}],
     ['settings', settings],
     ['credentials', credentials],

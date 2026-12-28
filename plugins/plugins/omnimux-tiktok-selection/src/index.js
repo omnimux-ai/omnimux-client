@@ -1,4 +1,6 @@
 import { createAssetsPipeline } from './assets-pipeline.js'
+import { createAsyncJobRegistry } from './async-jobs.js'
+import { createCoverLocalizer } from './cover-localizer.js'
 import { createDataSourceAdapter } from './datasource.js'
 import { createSelectionDispatcher } from './dispatcher.js'
 import { registerSelectionRoutes } from './http-routes.js'
@@ -41,11 +43,17 @@ export function apply(ctx, config = {}) {
   const getService = (serviceName) => ctx.get?.(serviceName)
   const resolveTools = () => ctx.tools ?? ctx.get?.('tools')
 
+  const asyncJobs = createAsyncJobRegistry({ store, logger: ctx.logger })
+  const coverLocalizer = createCoverLocalizer({ store, logger: ctx.logger })
   const dataSource = createDataSourceAdapter({ store, getService, logger: ctx.logger })
-  const threeGate = createThreeGateEngine({ store, dataSource, getService, logger: ctx.logger })
+  const threeGate = createThreeGateEngine({ store, dataSource, getService, coverLocalizer, logger: ctx.logger })
   const assetsPipeline = createAssetsPipeline({ store, dataSource, getService, resolveTools, logger: ctx.logger })
-  const scheduler = createSelectionScheduler({ store, dataSource, threeGate, assetsPipeline, logger: ctx.logger })
-  const dispatcher = createSelectionDispatcher({ store, dataSource, threeGate, assetsPipeline, scheduler })
+  const scheduler = createSelectionScheduler({ store, dataSource, threeGate, assetsPipeline, coverLocalizer, logger: ctx.logger })
+  const dispatcher = createSelectionDispatcher({ store, dataSource, threeGate, assetsPipeline, scheduler, asyncJobs, coverLocalizer, logger: ctx.logger })
+
+  if (config.enableCoverBackfill !== false) {
+    coverLocalizer.backfillMissingCovers()
+  }
 
   if (config.enableScheduler !== false) {
     scheduler.start(config.schedulerIntervalMs || 60_000)

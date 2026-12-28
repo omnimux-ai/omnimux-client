@@ -26,6 +26,7 @@ import { SettingsRequests } from './settings-requests.tsx'
 import type { DesktopSettingsLocaleKey } from './desktop-settings-locales.ts'
 import { installRendererRecovery } from './renderer-recovery.ts'
 import { installClientDiagnostics } from './client-diagnostics.ts'
+import { installNativeImageDragGuard } from './native-image-drag.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -58,6 +59,7 @@ export function apply(ctx: Context): void {
   }
   registerDesktopOnboarding(ctx)
   if (window.desktopNext?.state) {
+    ctx.effect(installNativeImageDragGuard, 'Native image file drag')
     ctx.slots.inject('shell.overlay', () => ctx.slots.register({
       name: 'shell.overlay', id: 'desktop-next-renderer-health', order: 0,
       inject: () => ({ ctx }),

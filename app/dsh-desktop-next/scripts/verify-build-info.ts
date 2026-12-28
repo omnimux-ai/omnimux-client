@@ -1,9 +1,10 @@
-/** Fail-loud verification that a packaged app was built from origin/main and recorded clean provenance. */
+/** Fail-loud verification that a packaged app was built from an allowed release ref and recorded clean provenance. */
 
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { assertAllowedReleaseSource } from './release-source.ts'
 
 /** Repository root above the desktop package. */
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -45,12 +46,14 @@ export interface VerifyBuildInfoOptions {
   readonly repoRoot?: string
   /** Explicit expected commit; defaults to local HEAD. */
   readonly expectedCommit?: string
-  /** Candidate-only check: require a clean tree and matching HEAD, but not HEAD == origin/main. */
+  /** Candidate-only check: require a clean tree and matching HEAD, without matching an allowed remote release branch. */
   readonly allowNonOriginMain?: boolean
+  /** Environment override (`DSH_RELEASE_BRANCH`) for detached build worktrees. */
+  readonly env?: NodeJS.ProcessEnv
 }
 
 /**
- * Verify a packaged app's build-info against origin/main and its package version.
+ * Verify a packaged app's build-info against `origin/main` or a version-matched `origin/release/v<semver>` branch.
  * @param appPath - Path to the packaged `.app` bundle.
  * @param options - Package directory and repository root overrides.
  * @returns Parsed build-info.
@@ -58,17 +61,24 @@ export interface VerifyBuildInfoOptions {
 export function verifyAppBuildInfo(appPath: string, options: VerifyBuildInfoOptions = {}): BuildInfo {
   const root = options.repoRoot ?? repoRoot
   const packageDir = options.packageDir ?? 'dsh-desktop-next'
+  const expectedVersion = (JSON.parse(readFileSync(join(root, packageDir, 'package.json'), 'utf8')) as { version?: unknown }).version
   const expectedCommit = options.expectedCommit ?? git(root, 'rev-parse', 'HEAD')
-  const originMain = git(root, 'rev-parse', 'origin/main')
   if (expectedCommit === null) throw new Error('release build-info check: cannot resolve git HEAD')
-  if (originMain === null) throw new Error('release build-info check: cannot resolve origin/main')
-  if (options.allowNonOriginMain !== true && expectedCommit !== originMain) {
-    throw new Error(`release build-info check: HEAD ${expectedCommit} is not origin/main ${originMain}`)
-  }
-  const status = gitStatus(root)
-  if (status === null) throw new Error('release build-info check: cannot inspect git status')
-  if (status.length > 0) {
-    throw new Error(`release build-info check: tracked worktree is dirty:\n${status}`)
+  if (options.allowNonOriginMain === true) {
+    const status = gitStatus(root)
+    if (status === null) throw new Error('release build-info check: cannot inspect git status')
+    if (status.length > 0) {
+      throw new Error(`release build-info check: tracked worktree is dirty:\n${status}`)
+    }
+  } else {
+    assertAllowedReleaseSource({
+      repoRoot: root,
+      expectedVersion: typeof expectedVersion === 'string' && expectedVersion.length > 0 ? expectedVersion : undefined,
+      expectedCommit,
+      fetchRemote: false,
+      env: options.env ?? process.env,
+      label: 'release build-info check',
+    })
   }
 
   const buildInfoPath = join(appPath, 'Contents', 'Resources', 'build-info.json')
@@ -78,7 +88,6 @@ export function verifyAppBuildInfo(appPath: string, options: VerifyBuildInfoOpti
   } catch (cause) {
     throw new Error(`release build-info check: cannot read ${buildInfoPath}`, { cause })
   }
-  const expectedVersion = (JSON.parse(readFileSync(join(root, packageDir, 'package.json'), 'utf8')) as { version?: unknown }).version
   if (parsed.product !== 'OmniMux') throw new Error(`release build-info check: unexpected product ${String(parsed.product)}`)
   if (parsed.channel !== 'release') throw new Error(`release build-info check: channel must be release, got ${String(parsed.channel)}`)
   if (parsed.version !== expectedVersion) {

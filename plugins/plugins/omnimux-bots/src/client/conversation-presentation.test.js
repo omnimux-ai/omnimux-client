@@ -114,3 +114,88 @@ test('unregisters the Bot view and releases its listeners on unload', () => {
   staleCallback()
   assert.equal(activations.length, 1)
 })
+
+test('unlocks blank group room parts and custom-directory threads on late binding and open settling', () => {
+  const roomOwnership = {
+    bots: [bot],
+    rooms: [{ id: 'room-1', sessionId: 'room-part-1', parts: [{ sessionId: 'room-part-old' }], sessions: { 'bot-1': 'room-mem-1' } }],
+    ownedSessionIds: ['foreground', 'room-part-1', 'room-part-old', 'room-mem-1'],
+  }
+  const client = observable(roomOwnership)
+  const mounted = observable(undefined)
+  const list = observable({ phase: 'ready', ids: [], byId: {}, projectionsBySession: {} })
+  const uiCurrent = observable(undefined)
+  const bindings = new Map()
+  const retainInfos = new Map()
+  const sessionStores = new Map()
+  const activations = []
+  const definitions = new Map([['chat', {}]])
+
+  const getRetain = (id) => {
+    if (!retainInfos.has(id)) retainInfos.set(id, observable(undefined))
+    return retainInfos.get(id)
+  }
+  const bindSession = (sessionId, initialSnap) => {
+    const store = observable(initialSnap)
+    sessionStores.set(sessionId, store)
+    const binding = { sessionId, session: store }
+    bindings.set(sessionId, binding)
+    return binding
+  }
+
+  const dispose = bindBotConversationPresentation(client, {
+    sidebarRight: { mounted },
+    uiSession: { adapter: { current: uiCurrent } },
+    sessions: {
+      list,
+      binding: id => bindings.get(id),
+      retainInfo: id => getRetain(id),
+    },
+    uiConversation: {
+      views: {
+        register(definition) {
+          definitions.set(definition.target, definition)
+          return () => definitions.delete(definition.target)
+        },
+      },
+      binding(binding) {
+        return {
+          activate(target) {
+            activations.push({ sessionId: binding.sessionId, target })
+          },
+        }
+      },
+    },
+  })
+
+  // Late binding: session starts unbound, then retainInfo fires once DSH retains it
+  assert.equal(activations.length, 0)
+  assert.equal(getRetain('room-part-1').listeners.size, 1)
+  bindSession('room-part-1', { blank: true, openState: 'open' })
+  getRetain('room-part-1').set({ retained: true })
+  assert.deepEqual(activations, [{ sessionId: 'room-part-1', target: 'omnimux-bot-conversation' }])
+  assert.equal(getRetain('room-part-1').listeners.size, 0)
+
+  // Settling watch: cold -> loading -> open on a blank custom-dir Bot session activates once open
+  bindSession('foreground', { blank: false, openState: 'cold' })
+  uiCurrent.set('foreground')
+  assert.equal(activations.length, 1)
+  sessionStores.get('foreground').set({ blank: false, openState: 'loading' })
+  assert.equal(activations.length, 1)
+  sessionStores.get('foreground').set({ blank: true, openState: 'open' })
+  assert.deepEqual(activations.map(a => a.sessionId), ['room-part-1', 'foreground'])
+  assert.equal(sessionStores.get('foreground').listeners.size, 0)
+
+  // Non-blank settling does NOT activate an unmounted member session
+  bindSession('room-mem-1', { blank: false, openState: 'cold' })
+  list.set({ ...list.getSnapshot() })
+  sessionStores.get('room-mem-1').set({ blank: false, openState: 'open' })
+  assert.deepEqual(activations.map(a => a.sessionId), ['room-part-1', 'foreground'])
+  assert.equal(sessionStores.get('room-mem-1').listeners.size, 0)
+
+  // Unload clears retainInfo, session, and uiSession listeners
+  dispose()
+  assert.equal(uiCurrent.listeners.size, 0)
+  for (const store of retainInfos.values()) assert.equal(store.listeners.size, 0)
+  for (const store of sessionStores.values()) assert.equal(store.listeners.size, 0)
+})

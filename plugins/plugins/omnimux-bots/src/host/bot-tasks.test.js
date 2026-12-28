@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { createApprovalsService } from './approvals.js'
 import { createBotTasksService } from './bot-tasks.js'
 import { createHandoffsService } from './handoffs.js'
 import { createScheduler } from './scheduler.js'
-import { indexSessions } from './state.js'
+import { BotError, indexSessions } from './state.js'
 
 function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeModel, beforeCommit, withStateLock, onSideChatFailureAlert } = {}) {
   const dshHome = join(root, 'dsh')
@@ -96,7 +97,7 @@ function createTasksFixture(root, { contextRatio = 0.25, forkErrorCode, beforeMo
     },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get(name) {
       if (name === 'jobs') {
         return {
@@ -345,6 +346,154 @@ test('start_task falls back cleanly when context > 60% or different workdir, and
   assert.equal(h.getState().bots['bot-1'].sessionId, moved.sessionId)
 })
 
+test('moving a foreground conversation only binds a verified replacement directory', async t => {
+  const cases = [
+    { name: 'already protected fork source', fork: true, protectBefore: true, code: 'conflict' },
+    { name: 'fork directory becomes protected before registration', fork: true, protectAfter: true, code: 'conflict' },
+    { name: 'native fork does not report its directory', fork: true, missingDirectory: true, code: 'unavailable' },
+    { name: 'fresh session directory becomes protected before registration', protectAfter: true, code: 'conflict', archive: true },
+    { name: 'fresh session is claimed before registration', protectAfter: true, claimed: true, code: 'conflict' },
+    { name: 'project changes directory before fresh session registration', changeDirectory: true, code: 'workspace-not-found', archive: true },
+    { name: 'renaming a fresh session fails', renameFails: true, code: 'native-rename-failed', archive: true },
+    { name: 'flushing a fresh session fails', flushFails: true, code: 'unavailable', archive: true },
+    { name: 'project has a different safe directory' },
+    { name: 'ordinary Bot without a project uses the team directory', noWorkspace: true },
+    { name: 'missing assigned project cannot substitute the team directory', missingWorkspace: true, code: 'workspace-not-found' },
+  ]
+  for (const scenario of cases) {
+    await t.test(scenario.name, async t => {
+      const root = mkdtempSync(join(tmpdir(), 'omx-fg-directory-'))
+      t.after(() => rmSync(root, { recursive: true, force: true }))
+      let beforeRegistration
+      const h = createTasksFixture(root, {
+        forkErrorCode: scenario.fork ? undefined : 'session/fork-unavailable',
+        withStateLock: async fn => {
+          beforeRegistration?.()
+          return fn()
+        },
+      })
+      t.after(() => h.cleanup())
+
+      const controller = h.ctx.sessionController
+      const registry = h.ctx.workspaceRegistry
+      const move = () => h.botTasks.moveForegroundToBackground({
+        botId: 'bot-1', expectedSessionId: 'sess-fg', operationId: 'move-fg',
+      })
+      const archived = []
+      const cancelled = []
+      const oldSession = h.sessions.get('sess-fg')
+      const oldEvents = structuredClone(oldSession.events)
+      const proposedDir = scenario.fork || scenario.noWorkspace ? h.teamDir : h.altDir
+      let newSessionId
+      let forkCalls = 0
+
+      h.updateState(state => {
+        const bot = state.bots['bot-1']
+        delete bot.workDir
+        if (scenario.noWorkspace) delete bot.workspaceId
+        if (scenario.missingWorkspace) bot.workspaceId = 'missing-project'
+      })
+      registry.environments.setMainDirectory('env-ws-team', h.altDir)
+      h.ctx.agents.turnBoundaryOf = session => ({ lastTurn: session.events.length ? 1 : 0, openTurnStartSeq: null })
+      registry.archiveSession = async sessionId => {
+        archived.push(sessionId)
+        h.sessions.delete(sessionId)
+        h.agents.delete(sessionId)
+      }
+      controller.cancel = ({ sessionId }) => { cancelled.push(sessionId) }
+      if (scenario.renameFails) {
+        controller.rename = async () => { throw Object.assign(new Error('rename failed'), { code: 'native-rename-failed' }) }
+      }
+      if (scenario.flushFails) h.ctx.sessions.flush = async () => false
+      const fork = controller.fork
+      controller.fork = async input => {
+        forkCalls += 1
+        const result = await fork(input)
+        newSessionId = result.sessionId
+        if (scenario.missingDirectory) delete h.sessions.get(newSessionId).header.cwd
+        return result
+      }
+      const create = controller.create
+      controller.create = async input => {
+        const result = await create(input)
+        newSessionId = result.sessionId
+        return result
+      }
+      const protectDirectory = () => h.updateState(state => {
+        state.privateArchives = [{ workDir: proposedDir, name: 'Archived' }]
+        if (scenario.claimed) state.bots['bot-priv'].sessionId = newSessionId
+      })
+      if (scenario.protectBefore) protectDirectory()
+      beforeRegistration = () => {
+        if (scenario.protectAfter) protectDirectory()
+        if (scenario.changeDirectory) registry.environments.setMainDirectory('env-ws-team', h.privDir)
+      }
+
+      if (scenario.code) {
+        await assert.rejects(move(), { code: scenario.code })
+        assert.equal(h.getState().bots['bot-1'].sessionId, 'sess-fg')
+        assert.deepEqual(h.getState().bots['bot-1'].tasks, [])
+        assert.deepEqual(h.getState().completedMoveOps, {})
+        assert.deepEqual(h.permissionCalls, [])
+        assert.deepEqual(h.modelCalls, [])
+        const cleanup = scenario.archive ? [newSessionId] : []
+        assert.deepEqual(cancelled, cleanup)
+        assert.deepEqual(archived, cleanup)
+        if (scenario.protectBefore) assert.equal(forkCalls, 0)
+        if (newSessionId && !scenario.archive) assert.ok(h.sessions.has(newSessionId))
+      } else {
+        const moved = await move()
+        assert.equal(moved.sessionId, newSessionId)
+        assert.equal(h.sessions.get(newSessionId).header.cwd, proposedDir)
+        assert.equal(h.getState().bots['bot-1'].tasks[0].sessionId, 'sess-fg')
+        assert.deepEqual(await move(), moved)
+      }
+      assert.strictEqual(h.sessions.get('sess-fg'), oldSession)
+      assert.deepEqual(oldSession.events, oldEvents)
+    })
+  }
+})
+
+test('moving a foreground conversation preserves the replacement after an unknown durable write', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-fg-unknown-save-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const stateFile = join(root, 'bot-state.json')
+  const cause = Object.assign(new Error('Storage acknowledgement was lost'), { code: 'unknown-state' })
+  const h = createTasksFixture(root, {
+    forkErrorCode: 'session/fork-unavailable',
+    beforeCommit(next) {
+      writeFileSync(stateFile, JSON.stringify(next))
+      throw new BotError('unavailable', 'Bot storage could not commit this change.', { cause })
+    },
+  })
+  t.after(() => h.cleanup())
+  const cancelled = []
+  const archived = []
+  h.ctx.agents.turnBoundaryOf = () => ({ lastTurn: 0, openTurnStartSeq: null })
+  h.ctx.sessionController.cancel = ({ sessionId }) => { cancelled.push(sessionId) }
+  h.ctx.workspaceRegistry.archiveSession = async sessionId => {
+    archived.push(sessionId)
+    h.sessions.delete(sessionId)
+  }
+
+  const original = h.sessions.get('sess-fg')
+  await assert.rejects(h.botTasks.moveForegroundToBackground({
+    botId: 'bot-1', expectedSessionId: 'sess-fg', operationId: 'move-fg',
+  }), { code: 'unavailable', cause })
+
+  const durable = JSON.parse(readFileSync(stateFile, 'utf8'))
+  const persistedReceipt = durable.completedMoveOps['move-fg']
+  assert.equal(durable.bots['bot-1'].sessionId, persistedReceipt.sessionId)
+  assert.equal(durable.bots['bot-1'].tasks[0].sessionId, 'sess-fg')
+  assert.equal(h.getState().bots['bot-1'].sessionId, 'sess-fg')
+  assert.strictEqual(h.sessions.get('sess-fg'), original)
+  assert.ok(h.sessions.has(persistedReceipt.sessionId))
+  assert.deepEqual(cancelled, [])
+  assert.deepEqual(archived, [])
+  assert.deepEqual(h.modelCalls, [])
+  assert.deepEqual(h.permissionCalls, [])
+})
+
 test('concurrent task completions on the same Bot serialize cleanly and failed auto fg-handoff does not drop inbox messages', { timeout: 3000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'omx-tasks-race-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -401,7 +550,7 @@ test('concurrent task completions on the same Bot serialize cleanly and failed a
     tools: { register(def, opts) { tools.set(def.name, { def, opts }); return () => tools.delete(def.name) } },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -504,7 +653,7 @@ test('concurrent task completions on the same Bot serialize cleanly and failed a
   assert.equal(state.bots['bot-1'].sessionId, 'sess-fg')
 })
 
-test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() across next-step, next-turn, claimed-before-prestep, and blocked settlement', async t => {
+test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() across next-step, next-turn, claimed-before-prestep, and blocked settlement', { timeout: 3000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'omx-tasks-claim-race-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
 
@@ -594,7 +743,7 @@ test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() a
     tools: { register: () => () => {} },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -678,8 +827,12 @@ test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() a
     fn(sessions.get(oldSidA), { type: 'turn/start', data: { turn: 1 } })
   }
 
-  let releaseForkA
-  pendingForkGate = () => new Promise((resolve) => { releaseForkA = resolve })
+  const forkReadyA = Promise.withResolvers()
+  const forkReleaseA = Promise.withResolvers()
+  pendingForkGate = () => {
+    forkReadyA.resolve()
+    return forkReleaseA.promise
+  }
 
   const steerMsg = { id: 'msg-steer-1', role: 'user', content: [{ type: 'text', text: 'User interrupt A' }], source: { kind: 'user', rpcId: 'rpc-steer-1' } }
   agentA.inbox.nextStep.push(steerMsg)
@@ -693,8 +846,8 @@ test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() a
     () => ({ kind: 'enter', messages: [...claimedA] }),
   )
 
-  await new Promise(resolve => setTimeout(resolve, 15))
-  releaseForkA()
+  await forkReadyA.promise
+  forkReleaseA.resolve()
   const decisionA = await preStepPromiseA
   await new Promise(resolve => setTimeout(resolve, 25))
 
@@ -733,8 +886,12 @@ test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() a
   scheduler.activeClaims.set(oldSidB, { workId: 'w-peer-b', claimToken: 'clm-b', claimedRevision: 0, claimedInboxSeq: 0, throughSeq: 0, deliveredSeqs: [], forceSettle: true })
   scheduler.dispatchNote('w-peer-b', 'Silent unread context note')
 
-  let releaseForkB
-  pendingForkGate = () => new Promise((resolve) => { releaseForkB = resolve })
+  const forkReadyB = Promise.withResolvers()
+  const forkReleaseB = Promise.withResolvers()
+  pendingForkGate = () => {
+    forkReadyB.resolve()
+    return forkReleaseB.promise
+  }
 
   const queueMsg = { id: 'msg-turn-1', role: 'user', content: [{ type: 'text', text: 'User queued B' }], source: { kind: 'user', rpcId: 'rpc-turn-1' } }
   agentB.inbox.nextTurn.push(queueMsg)
@@ -747,8 +904,8 @@ test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() a
     () => ({ kind: 'enter', messages: [...claimedB, runtimeContextMsg] }),
   )
 
-  await new Promise(resolve => setTimeout(resolve, 15))
-  releaseForkB()
+  await forkReadyB.promise
+  forkReleaseB.resolve()
   const decisionB = await preStepPromiseB
   await new Promise(resolve => setTimeout(resolve, 25))
 
@@ -784,16 +941,21 @@ test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() a
   })
   scheduler.activeClaims.set(oldSidC, { workId: 'w-peer-c', claimToken: 'clm-c', claimedRevision: 0, claimedInboxSeq: 0, throughSeq: 0, deliveredSeqs: [], forceSettle: true })
 
-  let releaseForkC
-  pendingForkGate = () => new Promise((resolve) => { releaseForkC = resolve })
+  const forkReadyC = Promise.withResolvers()
+  const forkReleaseC = Promise.withResolvers()
+  pendingForkGate = () => {
+    forkReadyC.resolve()
+    return forkReleaseC.promise
+  }
 
   const gapMsg = { id: 'msg-gap-1', role: 'user', content: [{ type: 'text', text: 'User gap C' }], source: { kind: 'user', rpcId: 'rpc-gap-1' } }
   agentC.inbox.nextTurn.push(gapMsg)
   for (const fn of handlers.get('agent/inbox/inserted') ?? []) fn({ agent: agentC, message: gapMsg })
 
   // DSH claims synchronously and emits agent/inbox/claimed, then awaits tools.resolve() while fork() finishes
+  await forkReadyC.promise
   const claimedC = agentC.inbox.claim('next-turn', 3, agentC, { emitClaimed: true })
-  releaseForkC()
+  forkReleaseC.resolve()
   await new Promise(resolve => setTimeout(resolve, 25))
 
   const newFgSidC = state.bots['bot-1'].sessionId
@@ -928,7 +1090,7 @@ test('auto fg-handoff preserves peer workId across Turn 1 ask_back ending during
     },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -1036,7 +1198,7 @@ test('auto fg-handoff preserves peer workId across Turn 1 ask_back ending during
 
   // === Scenario (a) 1B_BUG: Turn 1 yields (ask_back) & ends while fork() is pending, then Turn 2 stripped empty turn/end ===
   const oldSid1 = state.bots['bot-worker'].sessionId
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Compute W1', request_id: 'req-1b-bug' }, { agent: agents.get('sess-caller'), callId: 'c-del-1' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Compute W1', deliver_to: 'me', request_id: 'req-1b-bug' }, { agent: agents.get('sess-caller'), callId: 'c-del-1' })
   const w1 = scheduler.coordDb.listWorks({ botId: 'bot-worker' }).find(w => w.kind === 'task')
   assert.ok(w1)
 
@@ -1112,7 +1274,7 @@ test('auto fg-handoff preserves peer workId across Turn 1 ask_back ending during
   let releaseFork2
   pendingForkGate = () => new Promise((resolve) => { releaseFork2 = resolve })
 
-  const del2Promise = delegateTool.execute({ to: 'WorkerA', goal: 'Compute W2', request_id: 'req-1b-adv' }, { agent: agents.get('sess-caller'), callId: 'c-del-2' })
+  const del2Promise = delegateTool.execute({ to: 'WorkerA', goal: 'Compute W2', deliver_to: 'me', request_id: 'req-1b-adv' }, { agent: agents.get('sess-caller'), callId: 'c-del-2' })
   await new Promise(resolve => setTimeout(resolve, 15))
   const w2 = scheduler.coordDb.listWorks({ botId: 'bot-worker' }).find(w => w.workId !== w1.workId && w.kind === 'task')
   assert.ok(w2)
@@ -1272,7 +1434,7 @@ test('cancelling parked waiting work reconciles fg-handoff movedTask, bot-handof
     },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -1388,7 +1550,7 @@ test('cancelling parked waiting work reconciles fg-handoff movedTask, bot-handof
 
   // --- (i) 1G: fg-handoff movedTask parked in 'waiting_work' cancelled via omnimux_bot_cancel_work ---
   const oldFgA = state.bots['bot-a'].sessionId
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1G', request_id: 'req-1g' }, { agent: agents.get('sess-caller'), callId: 'c-1g-del' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1G', deliver_to: 'me', request_id: 'req-1g' }, { agent: agents.get('sess-caller'), callId: 'c-1g-del' })
   const w1 = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.kind === 'task')
   assert.ok(w1)
 
@@ -1429,7 +1591,7 @@ test('cancelling parked waiting work reconciles fg-handoff movedTask, bot-handof
   // --- (ii) 1I: bot-handoff task parked in 'waiting_work' (ask_back) cancelled via cancelWorkByUser ---
   const fgA2 = agents.get(state.bots['bot-a'].sessionId)
   fgA2.status = 'running'
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1I ask_back', request_id: 'req-1i-ask' }, { agent: agents.get('sess-caller'), callId: 'c-1i-del' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1I ask_back', deliver_to: 'me', request_id: 'req-1i-ask' }, { agent: agents.get('sess-caller'), callId: 'c-1i-del' })
   const w2 = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.workId !== w1.workId && w.kind === 'task')
   assert.ok(w2)
   const botHandoffTaskA = state.bots['bot-a'].tasks.find(tk => tk.workId === w2.workId && tk.origin === 'bot-handoff')
@@ -1456,7 +1618,7 @@ test('cancelling parked waiting work reconciles fg-handoff movedTask, bot-handof
 
   // --- (iii) Cascade cancellation of parent bot-handoff + parked child bot-handoff task ---
   fgA2.status = 'running'
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1I cascade parent', request_id: 'req-1i-parent' }, { agent: agents.get('sess-caller'), callId: 'c-1i-pdel' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1I cascade parent', deliver_to: 'me', request_id: 'req-1i-parent' }, { agent: agents.get('sess-caller'), callId: 'c-1i-pdel' })
   const w2b = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.workId !== w1.workId && w.workId !== w2.workId && w.kind === 'task')
   assert.ok(w2b)
   const botHandoffTaskA2 = state.bots['bot-a'].tasks.find(tk => tk.workId === w2b.workId && tk.origin === 'bot-handoff')
@@ -1471,7 +1633,7 @@ test('cancelling parked waiting work reconciles fg-handoff movedTask, bot-handof
 
   const fgB = agents.get(state.bots['bot-b'].sessionId)
   fgB.status = 'running'
-  await delegateTool.execute({ to: 'WorkerB', goal: 'Task 1I child', request_id: 'req-1i-child' }, { agent: taskAgentA2, callId: 'c-1i-child-del' })
+  await delegateTool.execute({ to: 'WorkerB', goal: 'Task 1I child', deliver_to: 'me', request_id: 'req-1i-child' }, { agent: taskAgentA2, callId: 'c-1i-child-del' })
   const w3 = scheduler.coordDb.listWorks({ botId: 'bot-b' }).find(w => w.kind === 'task')
   assert.ok(w3)
   const botHandoffTaskB = state.bots['bot-b'].tasks.find(tk => tk.workId === w3.workId && tk.origin === 'bot-handoff')
@@ -1614,7 +1776,7 @@ test('findPeerWorkOnSession prefers non-terminal queued work #W2 over terminal h
     },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -1736,12 +1898,12 @@ test('findPeerWorkOnSession prefers non-terminal queued work #W2 over terminal h
   assert.equal(scheduler.coordDb.getWork(w1.workId).status, 'running')
 
   // 2. Acquire workspace-write lock on teamDir via WorkerB so #W2 stays 'queued' on oldSid
-  await delegateTool.execute({ to: 'WorkerB', goal: 'Hold write lock', request_id: 'req-1j-lock' }, { agent: agents.get('sess-caller'), callId: 'c-lock' })
+  await delegateTool.execute({ to: 'WorkerB', goal: 'Hold write lock', deliver_to: 'me', request_id: 'req-1j-lock' }, { agent: agents.get('sess-caller'), callId: 'c-lock' })
   const wLock = scheduler.coordDb.listWorks({ botId: 'bot-b' }).find(w => w.kind === 'task')
   assert.equal(scheduler.coordDb.getWork(wLock.workId).status, 'running')
 
   // 3. Queue #W2 (when: 'queue') on WorkerA -> deferred in 'queued' on oldSid due to workspace-write lock
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Queued W2', when: 'queue', request_id: 'req-1j-w2' }, { agent: agents.get('sess-caller'), callId: 'c-w2' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Queued W2', deliver_to: 'me', when: 'queue', request_id: 'req-1j-w2' }, { agent: agents.get('sess-caller'), callId: 'c-w2' })
   const w2 = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.workId !== w1.workId && w.kind === 'task')
   assert.ok(w2)
   assert.equal(scheduler.coordDb.getWork(w2.workId).status, 'queued')
@@ -1897,7 +2059,7 @@ test('ADV_cancel_during_handleTaskTurnEnd_waiting_work_race settles task to stop
     },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -2006,7 +2168,7 @@ test('ADV_cancel_during_handleTaskTurnEnd_waiting_work_race settles task to stop
   // Keep WorkerA foreground running so delegation spawns a bot-handoff task
   agents.get('sess-worker-a').status = 'running'
   await delegateTool.execute(
-    { to: 'WorkerA', goal: 'Race cancel during waiting_work commit', request_id: 'req-adv-race' },
+    { to: 'WorkerA', goal: 'Race cancel during waiting_work commit', deliver_to: 'me', request_id: 'req-adv-race' },
     { agent: agents.get('sess-caller'), callId: 'c-adv-race-del' },
   )
   agents.get('sess-worker-a').status = 'idle'
@@ -2156,7 +2318,7 @@ test('ADV_w2_bound_to_movedTask_completes_while_w3_queued_on_oldSid rebinds W3 o
     },
     agents: { get: id => agents.get(id), list: () => [...agents.values()] },
     sessions: { get: id => sessions.get(id), async flush() { return true } },
-    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-team': teamDir }),
     get: () => undefined,
     sessionQuery: {
       async observeSession(id) {
@@ -2259,7 +2421,7 @@ test('ADV_w2_bound_to_movedTask_completes_while_w3_queued_on_oldSid rebinds W3 o
   const oldSess = sessions.get(oldSid)
 
   // 1. Start #W2 running on oldSid
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Run W2', request_id: 'req-w2-run' }, { agent: agents.get('sess-caller'), callId: 'c-w2-run' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Run W2', deliver_to: 'me', request_id: 'req-w2-run' }, { agent: agents.get('sess-caller'), callId: 'c-w2-run' })
   const w2 = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.kind === 'task')
   assert.ok(w2)
   const w2Claim = oldAgent.inbox.claim('next-turn', 1)
@@ -2268,7 +2430,7 @@ test('ADV_w2_bound_to_movedTask_completes_while_w3_queued_on_oldSid rebinds W3 o
   assert.equal(scheduler.coordDb.getWork(w2.workId).status, 'running')
 
   // 2. Queue #W3 (when: 'queue') on WorkerA while #W2 holds teamDir write lock -> #W3 is 'queued' on oldSid
-  await delegateTool.execute({ to: 'WorkerA', goal: 'Queued W3', when: 'queue', request_id: 'req-w3-q' }, { agent: agents.get('sess-caller'), callId: 'c-w3-q' })
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Queued W3', deliver_to: 'me', when: 'queue', request_id: 'req-w3-q' }, { agent: agents.get('sess-caller'), callId: 'c-w3-q' })
   const w3 = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.kind === 'task' && w.workId !== w2.workId)
   assert.ok(w3)
   assert.equal(scheduler.coordDb.getWork(w3.workId).status, 'queued')
@@ -2411,7 +2573,7 @@ function startBackgroundDelegation(t, fixture, goal) {
   })
   t.after(() => handoffs.close())
   const submission = fixture.tools.get('omnimux_bot_delegate').def.execute(
-    { to: target.id, goal },
+    { to: target.id, goal, deliver_to: 'me' },
     { agent, callId: 'background-delegation' },
   )
   submission.catch(() => {})
@@ -3026,8 +3188,7 @@ test('background delegation uses the team directory only for Bots without an ass
     delete target.workDir
     if (mode === 'team') delete target.workspaceId
     if (mode === 'missing') target.workspaceId = 'removed'
-    const workspace = { id: 'ws-team', path: h.altDir, status: async () => 'ok' }
-    h.ctx.workspaceRegistry.get = id => id === workspace.id ? workspace : undefined
+    h.ctx.workspaceRegistry = workspaceRegistryFixture({ 'ws-team': h.altDir })
     const run = startBackgroundDelegation(t, h, 'Use only the assigned working directory')
     const receipt = await run.submission
     if (mode === 'missing') {
@@ -3040,6 +3201,70 @@ test('background delegation uses the team directory only for Bots without an ass
     const cwd = mode === 'team' ? h.teamDir : h.altDir
     assert.equal(h.sessions.get(run.work().sessionId).header.cwd, cwd)
     assert.equal(run.work().workspaceDir, realpathSync(cwd))
+  }
+})
+
+test('background tasks recheck private folders when they acquire the state lock', async t => {
+  let competingBind
+  const h = createBindingFixture(t, {
+    async withStateLock(fn) {
+      if (competingBind) {
+        competingBind()
+        competingBind = undefined
+      }
+      return fn()
+    },
+  })
+  competingBind = () => h.updateState(draft => { draft.bots['bot-priv'].workDir = h.altDir })
+  const tool = h.tools.get('omnimux_bot_start_task').def
+  await assert.rejects(tool.execute(
+    { title: 'Separate folder', brief: 'Check the working folder', workdir: h.altDir },
+    { agent: h.agents.get('sess-fg'), callId: 'competing-binding' },
+  ), { code: 'conflict' })
+  assert.equal(h.getState().bots['bot-priv'].workDir, h.altDir)
+  assert.deepEqual(h.getState().bots['bot-1'].tasks, [])
+  assert.deepEqual(h.prompts, [])
+})
+
+test('pending delegation stays on hold when the original directory has become private', async t => {
+  let ready = false
+  const h = createBindingFixture(t, {
+    beforeModel() { if (!ready) throw new Error('Model selection pending') },
+  })
+  const goal = 'Recover only in a verified workspace'
+  const run = startBackgroundDelegation(t, h, goal)
+  assert.match(await run.submission, /needs verification/i)
+  const original = run.work().meta.pendingSessionId
+  const previous = structuredClone(h.getState().bots['bot-1'].tasks)
+  h.botTasks.close()
+  h.updateState(draft => { draft.privateArchives = [{ archivePath: h.teamDir }] })
+  ready = true
+  const restarted = h.newBotTasksService()
+  t.after(() => restarted.close())
+  await restarted.recoverPendingSessionBind(run.work())
+  assert.equal(run.work().sessionId, null)
+  assert.equal(run.work().meta.pendingSessionId, original)
+  assert.equal(run.work().pauseReason, 'session_bind_unknown')
+  assert.deepEqual(h.getState().bots['bot-1'].tasks, previous)
+  assert.equal(h.prompts.some(p => p.sessionId === original), false)
+})
+
+test('background delegation rejects a project moved onto a private or archived folder before native creation', async t => {
+  for (const archived of [false, true]) {
+    const h = createBindingFixture(t)
+    const state = h.getState()
+    const bot = state.bots['bot-1']
+    delete bot.workDir
+    const protectedDir = archived ? h.altDir : state.bots['bot-priv'].workDir
+    if (archived) state.privateArchives = [{ archivePath: protectedDir }]
+    h.ctx.workspaceRegistry = workspaceRegistryFixture({ 'ws-team': protectedDir })
+    const before = [...h.sessions.keys()]
+    const run = startBackgroundDelegation(t, h, 'Keep the previous sessions untouched')
+    await run.submission
+    assert.equal(run.work().status, 'failed')
+    assert.deepEqual([...h.sessions.keys()], before)
+    assert.deepEqual(h.getState().bots['bot-1'].tasks, [])
+    assert.deepEqual(h.prompts.map(entry => entry.sessionId), [run.sender.sessionId])
   }
 })
 

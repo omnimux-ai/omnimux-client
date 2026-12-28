@@ -6,13 +6,13 @@
 
 [Beta 内测插件](../../../app/config/plugin-tiers.json)随正式桌面安装包打包但全新 Profile 默认关闭，声明 `"private": true`，不上架在线市场索引、不发布 npm。用户可在插件中心找到 `Bots（内测版）` / `Bots (Beta)` 手动开启或关闭；本地研发也可在 `app/` 运行 `corepack yarn omnimux:sync --isolated --wait omnimux omnimux-bots`，再运行 `corepack yarn omnimux:restart dev --wait` 在 Dev 环境启用。
 
-Bot Host 和侧栏组合要求当前捆绑的 DSH `0.3.0-rc.5` 源提交 `42235f1`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
+Bot Host 和侧栏组合要求当前捆绑的 DSH `0.4.0-alpha.2` 源提交 `22f5e5b`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
 
 ## 会话与任务
 
 重启时，如果侧栏加载早于 Bot 服务，服务就绪后会通知已连接的侧栏重新读取列表。群聊消息可能先于 DSH 会话目录恢复。群聊会先尝试连接已有会话。若会话尚未列出，会刷新目录，并在该会话出现后自动接入原生输入框。取得会话引用后，还会检查历史消息流是否打开。目录刷新后仍找不到会话、首次打开失败或连接中断时，保留群聊记录并提供「重试」。切换群聊或关闭视图会释放原会话和等待中的订阅。
 
-[Host 领域服务](src/host/index.js)通过 StorageDomain 持久化 Bot、任务、分段和请求回执。新建 Bot 时选择已登记的目录。Host 按该目录创建独立 Session 并保存实际 Session ID，项目的新建会话仍按工作区成员查找可复用草稿。Hub 根据归属索引投影项目列表，并由有权限的桌面或浏览器窗口通过 [HTTP](../omnimux/src/host/bot-http.js) 读取变更。
+[Host 领域服务](src/host/index.js)通过 StorageDomain 持久化 Bot、任务、分段和请求回执。新建 Bot 时选择已登记的目录。Host 按该目录创建独立 Session 并保存实际 Session ID，工作区有多个目录时，使用所选工作区的主目录作为新建 Bot 会话的目录。该会话独立于工作区，项目的新建会话仍按工作区成员查找可复用草稿。Hub 根据归属索引投影项目列表，并由有权限的桌面或浏览器窗口通过 [HTTP](../omnimux/src/host/bot-http.js) 读取变更。
 
 任务的原生执行、模型选择、提问和审批由 DSH 提供。Bot 主会话的 Agent 可调用 `omnimux_bot_start_task` 委派任务。DSH 工具注册表按 Agent 当前的 Bot、任务或群组归属提供对应工具。项目会话和无 Agent 上下文的调用看不到这些工具。工具和新建任务界面调用同一个状态服务。Bot 身份、提示词和任务说明进入原生交互链路，任务输出留在对应会话中。
 
@@ -48,6 +48,8 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 宿主会在执行首步前出错或保留收件箱取消时，把已经认领的原消息放回队首。插件保留该投递供核验，避免自动重复执行。如果宿主后来处理了这条原消息，可以在原群核对并补回结果。崩溃后，只有宿主重新挂载原会话并实际恢复了待处理的原消息，才能按队列规则继续。
 
 ## 委派答复与结果
+
+更改项目目录不会迁移已有助手会话。新建任务、续部和后台任务使用的目录不能与私密助手或私密归档目录重叠。设置私密目录时，也会核对其他普通助手正在使用的旧目录。重启后仍会核对，无法确定目录时拒绝本次绑定。
 
 目标 Bot 的主对话正忙时，`omnimux_bot_delegate` 默认另建后台任务。Host 先保存任务和会话的预留标识，核对归属、目录和运行配置后才允许领取这笔委派。未单独指定目录或工作区的普通 Bot 使用团队目录。写锁按任务实际目录计算。绑定前不能反问，绑定后只有该任务会话可发起反问。创建期间取消不会打断主对话。创建中断后，重启时只核对预留的会话。无法确认归属时保留待核验，在该项选择「继续」可以再次核对。明确未创建时向调用方返回失败并解除等待。
 
@@ -125,6 +127,24 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 ## Wave B 群聊交互深化与 Orca 对标优化
 
 `#1217` 第二阶段深化群聊阅读与交互体验（不改变 29 项工具清单与数据库 Schema）：含 `@提及` 的 Bot 消息继续通过原生 `MarkdownText` 渲染（保留表格、代码高亮与复制按钮），并以文本节点后处理标注 `<mark class="omx-room-mention">`（跳过 `CODE`/`PRE`/`A` 等节点并保留 `data-zero-echo="true"`）；空群展示最多 4 位成员的快捷 `@` 开聊按钮；基于 Host `row.route` 确定性信号在未唤醒任何 Bot 的用户消息下展示轻提示；增强底部发言状态条（成员头像、脉冲运行点、`liveTool.name` 与耗时，窄屏自动换行）；补齐 `加载更早` 滚动锚定、`回到最新 (N)` 未读计数、跨天日期分隔、失败 Bot 错误明细、连续 `[PASS]` 事件折叠、加载骨架、公告文案点击展开与 `< 960px` 缩窗自动收起 `GroupDrawer`；`GroupReplyPicker` 与 `MentionInput` 改用 `useLayoutEffect` 实测浮层高度并给 `@` 触发按钮增加 `onMouseDown` 防失焦。详见 [Wave B 规格](../../../specs/bots-ui-wave-b.spec.md)。
+
+## DS Bot v0.4.16-alpha 第一批稳定与兼容同步
+
+- **数据库锁冲突弹性与调度重试**：协调数据库在建库初始化与事务提交回滚阶段补齐有界 `SQLITE_BUSY` / `SQLITE_LOCKED` 退避重试、日志输出与异常回滚句柄失效保护；调度器默认隔离临时锁冲突并安排自动退避重试（显式传入 `throwOnError: true` 时仍向外抛错）。
+- **上下文死区与新交接段防循环**：修正大输出预留场景下的可用窗口计算并接入 `inputCeiling` 上限裁剪；识别输入加输出组合型 `400` 溢出并过滤 `429`、周期配额与独立 `max_tokens` 参数错误，按默认与显式 `maxTokens` 分开学习上限；新交接段在尚无实际工作前校准基线并跳过空转重切，避免重复计入交接体积。
+- **群聊跨轮隔离、取消压缩与审批清理**：用户邀请群回合按当轮 `exchangeId` 隔离调用父工单（嵌套 `call` 继续保留真实父工单）；新用户群聊消息到来时取消空闲上下文压缩并仅在首次有效认领时续期等待计时器；移除群成员、删群及删 Bot 时同步清理历史分段遗留审批。
+- **本地 CLI 兼容与记忆增量去重**：Antigravity 1.5.30+ 支持统一 Keychain 凭据与 `agy login`，并按会话使用带指纹的独立 MCP 别名与默认拒绝校验；CodeBuddy 启用每进程单目录与单会话隔离；Codex 对 `item/completed` 回放去重、固定 `approvalsReviewer: 'user'` 并在断连后拒绝继续注入或压缩；扫描失败时在可执行文件未变化前提下保留已确认版本；记忆增量更新附带 `epoch` 与 `shownKeys`，与自动召回共享去重键（保留 `/` 分隔且零中点）。详见 [DS Bot v0.4.16-alpha 第一批同步规格](../../../specs/bots-ds-bot-v0.4.16-batch1-sync.spec.md)。
+
+## Orca Wave 5 多语言搜索、预览清洗与协作打磨
+
+`#1277` 选择性吸收 `stablyai/orca`（`3a46e1de0..4bb7a267d`）六组高价值改进（不改变 29 项工具清单与数据库 Schema）：`foldSearchText` 保留印地语/尼泊尔语/泰语语义元音符号并折叠土耳其语 `İ` 与可选附加音标；共享 `src/preview-text.js` 清理表格、围栏代码语言标签、单行三反引号代码、多行 HTML 注释、引用前缀与下划线命名差异，并将宿主侧自由文本截断统一改用 `sliceSafe`；`parseBotText` 保护代码边界内的 `[PASS]` 并剥离正文外尾部 `[PASS]`，系统提示补充共享 `git stash` 提醒、群活跃同伴名单与后台任务完整文件路径要求；`readdGuarded` 按统一时间线让 `tidy-undo`、`restored` 与用户手动添加释放旧删除拦截；`answerWork` 拒收空白答复并引用原问题，`tasksView`/`worksView` 投影 `turnStartedAt`，`omnimux_bot_list` 与 `omnimux_bot_task_list` 区分后台作业运行态；侧栏补齐 Bot/群聊/分组数字待处理徽标（`>=12px`）、未着色分组悬停对比、长模型徽标悬停完整名称、长审批说明有界滚动与 `AttentionInbox` 筛选状态保持。详见 [Wave 5 规格](../../../specs/bots-orca-wave5.spec.md)。
+
+## DS Bot v0.4.16-alpha 第二批降本与体验同步
+
+- **独立辅助模型路由与记忆设置**：新增 `auxiliaryModel` 配置（仅允许云端模型 API，拒绝本地 CLI），用于后台 `memory-review`、`memory-tidy` 与 `parts-compaction` 压缩管家评估；输出不可解析或失败时记录告警并自动回退至 Bot 或会话模型，私密 Bot、混杂私密成员群、归档私密成员群与未知归属会话不会使用其他供应商。判断是否需要压缩会话历史时，如果历史中包含私密委派，或者无法核实委派记录与会话的归属，仍使用当前会话模型。已结束的委派也适用。`context-runtime` 补齐 `outputCap` 上限联动；`MemoryPanel` 的设置页签提供可搜索的「辅助任务模型」下拉选择并保持 `TeamSettingsDialog` 既有 3 页签不变。
+- **无损省 token 与提示词去重**：新增 `tools/post-execute` 无损工具结果归一化（清理 ANSI、单调进度帧、重复日志行与缩进 JSON 多余空白，跳过精确文本白名单与非 shell 错误），并精简重复的系统提示词参数说明。外发 `llm/stream` 工具 Schema 精简与稳定性分桶排序受 DSH `0.3.0-rc.5` 只读冻结请求与 `toolHistory` 契约限制，本批暂缓接入，待官方提供前置扩展点后跟进。
+- **私聊委派必填 `deliver_to`**：Bot 私聊调用 `omnimux_bot_delegate` 必须显式传入 `deliver_to`（`"me"` 返回当前对话并跟踪 `#W...`，`"user"` 由目标 Bot 直接回复用户）；群聊继续省略该参数并固定回传群内（保持 29 项工具总数不变）。
+- **空白新段输入框解锁**：`conversation-presentation.js` 为自定义目录与群聊空白新段接入 `sessions.retainInfo` 迟绑定、`cold -> loading -> open` 沉降监听与 `uiSession.adapter.current` 订阅，并在 `client/index.js` 显式传递 Cordis 注入服务（避免 `{ ...scope }` 丢失 Proxy 非可枚举属性），卸载时完整释放监听。详见 [DS Bot v0.4.16-alpha 第二批同步规格](../../../specs/bots-ds-bot-v0.4.16-batch2-sync.spec.md)。
 
 ## 验证
 

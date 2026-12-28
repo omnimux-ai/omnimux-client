@@ -306,6 +306,41 @@ export function deconstructVideo(
   );
 }
 
+/** 图片节点：反推提示词（经 Hub headlessSkill 多模态分析） */
+export function reversePromptImage(
+  workspaceId: string,
+  payload: import('../../workflow/imageReversePrompt/schema.ts').ReversePromptImageRequest,
+): Promise<ApiResult<import('../../workflow/imageReversePrompt/schema.ts').ReversePromptImageResponse>> {
+  return request<import('../../workflow/imageReversePrompt/schema.ts').ReversePromptImageResponse>(
+    WORKFLOW_API_ROUTES.reversePromptImage(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload },
+  );
+}
+
+/** 视频节点：反推提示词（经 Hub headlessSkill 视频理解） */
+export function reversePromptVideo(
+  workspaceId: string,
+  payload: import('../../workflow/videoReversePrompt/schema.ts').ReversePromptVideoRequest,
+  opts?: { signal?: AbortSignal },
+): Promise<ApiResult<import('../../workflow/videoReversePrompt/schema.ts').ReversePromptVideoResponse>> {
+  return request<import('../../workflow/videoReversePrompt/schema.ts').ReversePromptVideoResponse>(
+    WORKFLOW_API_ROUTES.reversePromptVideo(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload, ...(opts?.signal ? { signal: opts.signal } : {}) },
+  );
+}
+
+/** 视频节点：逐帧拉片（分镜/动态/音乐多维表格 .htable） */
+export function breakdownVideo(
+  workspaceId: string,
+  payload: import('../../workflow/videoBreakdown/schema.ts').BreakdownVideoRequest,
+  opts?: { signal?: AbortSignal },
+): Promise<ApiResult<import('../../workflow/videoBreakdown/schema.ts').BreakdownVideoResponse>> {
+  return request<import('../../workflow/videoBreakdown/schema.ts').BreakdownVideoResponse>(
+    WORKFLOW_API_ROUTES.breakdownVideo(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload, ...(opts?.signal ? { signal: opts.signal } : {}) },
+  );
+}
+
 /** 视频节点：生成视频逐镜头分镜表表格节点 (.htable，含分镜图附件) */
 export function storyboardVideo(
   workspaceId: string,
@@ -357,6 +392,39 @@ export function trimVideo(
 ): Promise<ApiResult<import('../../workflow/videoTrim/schema.ts').VideoTrimResponse>> {
   return request<import('../../workflow/videoTrim/schema.ts').VideoTrimResponse>(
     WORKFLOW_API_ROUTES.trimVideo(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload },
+  );
+}
+
+/** 视频节点：裁切画面区域并派生独立视频节点 */
+export function cropVideo(
+  workspaceId: string,
+  payload: import('../../workflow/videoCrop/schema.ts').VideoCropRequest,
+): Promise<ApiResult<import('../../workflow/videoCrop/schema.ts').VideoCropResponse>> {
+  return request<import('../../workflow/videoCrop/schema.ts').VideoCropResponse>(
+    WORKFLOW_API_ROUTES.cropVideo(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload },
+  );
+}
+
+/** 视频节点：智能或框选去字幕并派生独立视频节点 */
+export function removeVideoSubtitle(
+  workspaceId: string,
+  payload: import('../../workflow/videoCleanRegion/schema.ts').VideoCleanRegionRequest,
+): Promise<ApiResult<import('../../workflow/videoCleanRegion/schema.ts').VideoCleanRegionResponse>> {
+  return request<import('../../workflow/videoCleanRegion/schema.ts').VideoCleanRegionResponse>(
+    WORKFLOW_API_ROUTES.removeVideoSubtitle(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload },
+  );
+}
+
+/** 视频节点：音视频分离或提取人声/伴奏分轨 */
+export function separateVideoAv(
+  workspaceId: string,
+  payload: import('../../workflow/videoSeparateAv/schema.ts').VideoSeparateAvRequest,
+): Promise<ApiResult<import('../../workflow/videoSeparateAv/schema.ts').VideoSeparateAvResponse>> {
+  return request<import('../../workflow/videoSeparateAv/schema.ts').VideoSeparateAvResponse>(
+    WORKFLOW_API_ROUTES.separateVideoAv(encodeURIComponent(workspaceId)),
     { method: 'POST', body: payload },
   );
 }

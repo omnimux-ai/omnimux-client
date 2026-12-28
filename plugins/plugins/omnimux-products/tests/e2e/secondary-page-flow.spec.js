@@ -197,6 +197,7 @@ describe('e2e · secondary page · AC-203 保存并返回真的落库', () => {
       method: 'PUT',
       url: `/omnimux/products/${product.id}`,
       body: { name: 'Aurora Mug 2', kind: 'physical', media: [{ real_path: missing, original_name: 'gone.png' }], categories: [] },
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
     })
     assert.equal(refused.status, 400)
     assert.equal(env.library.get(product.id).name, 'Aurora Mug')

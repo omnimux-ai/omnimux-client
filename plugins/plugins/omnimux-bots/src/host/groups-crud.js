@@ -40,6 +40,7 @@ export function createGroupCrudActions({
   roster,
   privacy,
   scheduler,
+  approvals,
   extraFolders,
   runtimeConfig,
   ledger,
@@ -287,7 +288,17 @@ export function createGroupCrudActions({
         assertStopped(await stopMembers(existing.id, removedMembers, 'Removed from group'))
         for (const id of removedMembers) {
           const sid = existing.sessions?.[id]
-          if (sid) extraFolders?.clearWritableRoots?.(sid)
+          if (sid) {
+            approvals?.cancelApprovalsForSession?.(sid)
+            extraFolders?.clearWritableRoots?.(sid)
+          }
+          for (const seg of existing.segments?.[id] ?? []) {
+            const segId = seg?.sessionId
+            if (segId && segId !== sid) {
+              approvals?.cancelApprovalsForSession?.(segId)
+              extraFolders?.clearWritableRoots?.(segId)
+            }
+          }
         }
       }
       return saveMembership()
@@ -346,10 +357,31 @@ export function createGroupCrudActions({
       await stopRoomWork(existing.id, { reason: 'Group deleted', quiet: true })
       await roomReports()?.forgetRoomReports?.(existing)
       if (existing.sessionId) {
+        approvals?.cancelApprovalsForSession?.(existing.sessionId)
         await extraFolders?.clearWritableRoots?.(existing.sessionId)
       }
-      for (const sid of Object.values(existing.sessions ?? {})) {
-        if (sid) await extraFolders?.clearWritableRoots?.(sid)
+      for (const [memberId, sid] of Object.entries(existing.sessions ?? {})) {
+        if (sid) {
+          approvals?.cancelApprovalsForSession?.(sid)
+          await extraFolders?.clearWritableRoots?.(sid)
+        }
+        for (const seg of existing.segments?.[memberId] ?? []) {
+          const segId = seg?.sessionId
+          if (segId && segId !== sid) {
+            approvals?.cancelApprovalsForSession?.(segId)
+            await extraFolders?.clearWritableRoots?.(segId)
+          }
+        }
+      }
+      for (const [memberId, segs] of Object.entries(existing.segments ?? {})) {
+        if (existing.sessions?.[memberId]) continue
+        for (const seg of segs ?? []) {
+          const segId = seg?.sessionId
+          if (segId) {
+            approvals?.cancelApprovalsForSession?.(segId)
+            await extraFolders?.clearWritableRoots?.(segId)
+          }
+        }
       }
       ledger?.drop?.(groupBook(existing.id))
       ledger?.drop?.(relayContextBook(existing.id))
@@ -476,6 +508,7 @@ export function createGroupCrudActions({
     targetBot,
     text,
     parentWorkId,
+    callerExchangeId,
     follows,
   }) {
     assertWritable(scheduler?.isReadOnly)
@@ -491,7 +524,37 @@ export function createGroupCrudActions({
     if (callerBot.id === targetBot.id) {
       throw new BotError('invalid', 'Cannot delegate to yourself inside a group.')
     }
-    if (waitsOnMember(coordDb(), room.id, callerBot.id, targetBot.id, { callerWorkId: parentWorkId })) {
+    const dbForLookup = coordDb()
+    const canReadDb = dbForLookup != null && !dbForLookup.isClosed?.()
+    const isCallerWork = w => Boolean(
+      w && w.kind === 'room_work'
+      && (w.meta?.routeKind === 'invite'
+        || w.meta?.kind === 'caller'
+        || (w.parentWorkId == null && w.meta?.routeKind !== 'call')),
+    )
+    const callerMatchesExchange = (w, exchangeId) => isCallerWork(w)
+      && (exchangeId === undefined
+        || w.meta?.callerExchangeId === exchangeId
+        || w.meta?.exchangeId === exchangeId
+        || w.activeDeliveryKey === exchangeId)
+    // Select the caller parent once before cycle checks and reuse it for both
+    // cycle detection and writes; stale invite/caller parents from an earlier
+    // exchange are dropped while nested room calls keep their real parent.
+    let parentWork = canReadDb && parentWorkId ? dbForLookup.getWork(parentWorkId) : undefined
+    if (isCallerWork(parentWork) && !callerMatchesExchange(parentWork, callerExchangeId)) {
+      parentWork = undefined
+    }
+    if (!parentWork && canReadDb && callerExchangeId !== undefined) {
+      parentWork = dbForLookup.listWorks({
+        botId: callerBot.id,
+        kind: 'room_work',
+        roomId: room.id,
+        activeOnly: true,
+        limit: 20,
+      }).find(w => callerMatchesExchange(w, callerExchangeId))
+    }
+    const effectiveParentWorkId = canReadDb ? parentWork?.workId : parentWorkId
+    if (waitsOnMember(dbForLookup, room.id, callerBot.id, targetBot.id, { callerWorkId: effectiveParentWorkId })) {
       throw new BotError(
         'conflict',
         `${targetBot.name} is already waiting on your work in "${room.name}". Use omnimux_bot_ask_back or reply with your result.`,
@@ -508,7 +571,7 @@ export function createGroupCrudActions({
     const targetSessionId = await ensureMemberSession(room, targetBot, { callerBotId: callerBot.id })
     let childWorkId
     const callId = `gcall-${randomUUID()}`
-    const route = roomCall([targetBot.id], { expectsResult: true, follows, callId, parentWorkId })
+    const route = roomCall([targetBot.id], { expectsResult: true, follows, callId, parentWorkId: effectiveParentWorkId })
     const row = await mutateRoom(room.id, target => {
       if (!canCall() || target.sessionId !== room.sessionId || target.sessions?.[targetBot.id] !== targetSessionId ||
           !target.members.includes(callerBot.id) || !target.members.includes(targetBot.id) || target.stoppedAt) {
@@ -529,13 +592,13 @@ export function createGroupCrudActions({
         const { work } = db.createWork({
           botId: targetBot.id, kind: 'room_work', originKind: 'group', roomId: room.id,
           logicalAddress: roomMemberAddress(room.id, targetBot.id),
-          parentWorkId, status: 'idle', sessionId: targetSessionId, workspaceDir: room.workDir || undefined,
+          parentWorkId: effectiveParentWorkId, status: 'idle', sessionId: targetSessionId, workspaceDir: room.workDir || undefined,
           title: `${room.name}: ${callerBot.name} -> ${targetBot.name}`,
           meta: { callId, callerBotId: callerBot.id, routeKind: 'call', follows, callSeq: row.seq, relay: room.sessionId },
         })
-        if (parentWorkId) {
+        if (effectiveParentWorkId) {
           db.createCall({
-            callId, parentWorkId, childWorkId: work.workId, callerBotId: callerBot.id,
+            callId, parentWorkId: effectiveParentWorkId, childWorkId: work.workId, callerBotId: callerBot.id,
             calleeBotId: targetBot.id, visibleScope: 'room', roomId: room.id,
             initialMessage: { text: cleanText }, meta: follows ? { follows } : undefined,
           })
@@ -553,7 +616,7 @@ export function createGroupCrudActions({
       callerName: callerBot.name,
       routeKind: 'call',
       callId,
-      parentWorkId,
+      parentWorkId: effectiveParentWorkId,
       askedBy: callerBot.id,
       workId: childWorkId,
       waitGraceMs: graceMs,
@@ -572,11 +635,11 @@ export function createGroupCrudActions({
       }
     }
 
-    if (parentWorkId && callId && writableCoordDb()) {
-      const msg = coordDb().listInbox(parentWorkId, { unreadOnly: true, includeNotes: false })
+    if (effectiveParentWorkId && callId && writableCoordDb()) {
+      const msg = coordDb().listInbox(effectiveParentWorkId, { unreadOnly: true, includeNotes: false })
         .find(m => m.kind === 'result' && m.callId === callId)
       if (msg) {
-        try { coordDb().ackInboxSeq(parentWorkId, msg.seq) } catch {}
+        try { coordDb().ackInboxSeq(effectiveParentWorkId, msg.seq) } catch {}
       }
     }
 

@@ -1,3 +1,5 @@
+import { markdownPreviewText } from '../preview-text.js'
+
 /**
  * Order entries inside a single unified `Bots` bucket (custom section or ungrouped):
  * Main Bot(s) first, then pinned Bots, then group chats, then remaining Bots, preserving order within each tier.
@@ -57,7 +59,7 @@ export function formatGroupSubtitle({
     }
   }
   const rawLastText = typeof roomRow?.lastRow?.text === 'string'
-    ? roomRow.lastRow.text.replace(/\s+/g, ' ').trim()
+    ? markdownPreviewText(roomRow.lastRow.text, 80)
     : ''
   if (rawLastText) {
     return { subtitle: rawLastText, urgent: false }

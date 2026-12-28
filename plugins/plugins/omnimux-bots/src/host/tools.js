@@ -2,7 +2,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerBotTool } from './tool-admission.js'
 import { AVATAR_ACCESSORIES, AVATAR_EYES, AVATAR_OUTFITS, AVATAR_VARIANTS } from '../avatar.js'
 import { cleanExtraDirs, cleanWorkDir } from './folders.js'
-import { formatPendingQuestionsSection } from './delivery.js'
+import { formatPendingQuestionsSection, sliceSafe } from './delivery.js'
 import { BotError } from './state.js'
 
 function hasForbiddenBotMutation(args) {
@@ -22,6 +22,7 @@ export function mountBotTeamTools(ctx, {
   getDataRoots,
   botMemoryEntryCount,
   needInputWorksFor,
+  runningJobs,
 } = {}) {
   if (typeof ctx.tools?.register !== 'function') {
     return { definitions: [], close() {} }
@@ -49,7 +50,10 @@ export function mountBotTeamTools(ctx, {
     const secName = (state.sections ?? []).find(s => s.id === bot.sectionId)?.name
     const model = bot.appliedModel ?? bot.model
     const live = ctx.agents?.get?.(bot.sessionId)
-    const status = live?.status === 'running' ? 'running' : 'idle'
+    const activeJobCount = runningJobs?.(bot.sessionId)?.length ?? 0
+    const status = live?.status === 'running'
+      ? 'running'
+      : (activeJobCount > 0 ? 'running (background job)' : 'idle')
     const tags = [
       `id: ${bot.id}`,
       bot.role ? `role: ${bot.role}` : '',
@@ -62,7 +66,7 @@ export function mountBotTeamTools(ctx, {
       bot.private === true ? 'private' : '',
       bot.id === selfId ? 'you' : `status: ${status}`,
     ].filter(Boolean).join(', ')
-    const desc = bot.instructions ? ` — ${bot.instructions.split('\n')[0].slice(0, 100)}` : ''
+    const desc = bot.instructions ? ` — ${sliceSafe(bot.instructions.split('\n')[0], 100)}` : ''
     return `- ${bot.name} (${tags})${desc}`
   }
 

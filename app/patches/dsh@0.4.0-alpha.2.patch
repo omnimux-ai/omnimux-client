@@ -1,0 +1,39 @@
+diff --git a/lib/profile-boot-Dpu3FVYA.js b/lib/profile-boot-Dpu3FVYA.js
+index 4eefb69..f4aee5c 100644
+--- a/lib/profile-boot-Dpu3FVYA.js
++++ b/lib/profile-boot-Dpu3FVYA.js
+@@ -273,7 +273,7 @@ async function runProfile(options) {
+ 	let disposal;
+ 	const dispose = () => disposal ??= (async () => {
+ 		const failures = [];
+-		for (const release of [() => app.current?.fiber.dispose(), disposeProxy]) try {
++		for (const release of [() => app.current?.fiber.dispose(), () => disposeProxy(options.cancelPendingHttpOnShutdown)]) try {
+ 			await release();
+ 		} catch (error) {
+ 			failures.push(error);
+@@ -304,6 +304,7 @@ async function runProfile(options) {
+ 			name: options.profile,
+ 			runtimeVersion: getDshRuntimeVersion(),
+ 			...options.packageManager === void 0 ? {} : { packageManager: options.packageManager },
++			...options.resolvedProfile?.readPatches === void 0 ? {} : { readPatches: options.resolvedProfile.readPatches },
+ 			dir: composed.profile.dir,
+ 			patchPath: composed.profile.patchPath,
+ 			installAnchor: options.resolvedProfile?.installAnchor ?? INSTALL_ANCHOR,
+diff --git a/lib/types/profile-boot.d.ts b/lib/types/profile-boot.d.ts
+index b4131a6..e74242c 100644
+--- a/lib/types/profile-boot.d.ts
++++ b/lib/types/profile-boot.d.ts
+@@ -65,9 +65,13 @@ export interface ResolvedProfileRuntime {
+     profile: Profile;
+     /** Absolute package.json path of the application's dsh installation. */
+     installAnchor: string;
++    /** Application-owned composition for subsequent configuration edits and HMR. */
++    readPatches?: ProfileContext['readPatches'];
+ }
+ /** Options for {@link runProfile}. */
+ export interface RunProfileOptions {
++    /** Cancel leftover requests on this run's transport once its application has been disposed. */
++    cancelPendingHttpOnShutdown?: boolean;
+     /** This run's frozen environment snapshot, provided before any entry mounts. */
+     environment: LaunchEnvironmentSnapshot;
+     /** The profile name to boot. */

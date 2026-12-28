@@ -7,10 +7,11 @@ import * as cordis from '@deepseek-ai/cordis'
 import * as store from '@deepseek-ai/dsh-client-store'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { EnvironmentView, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/types'
 import type { ILayout } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { UiWorkspace } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
+import type { EnvironmentId, WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { afterEach, describe, expect, it } from 'vitest'
 
 const requireFromHere = createRequire(import.meta.url)
@@ -103,13 +104,27 @@ function fixture({ createGate, empty = false }: { createGate?: Promise<void>; em
     return id
   }
 
-  const first = { workspaceId: wid('first'), path: '/fixture/first', sessionIds: [sid('cold')], updatedAt: '2026-01-02T00:00:00Z' }
-  const second = { workspaceId: wid('second'), path: '/fixture/second', sessionIds: [sid('later')], updatedAt: '2026-01-01T00:00:00Z' }
+  const first: WorkspaceView = {
+    workspaceId: wid('first'), defaultEnvironmentId: 'first-environment' as EnvironmentId, title: 'First',
+    path: '/fixture/first', sessionIds: [sid('cold')], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z',
+  }
+  const second: WorkspaceView = {
+    workspaceId: wid('second'), defaultEnvironmentId: 'second-environment' as EnvironmentId, title: 'Second',
+    path: '/fixture/second', sessionIds: [sid('later')], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+  }
+  const environmentFor = (workspace: WorkspaceView): EnvironmentView => ({
+    environmentId: workspace.defaultEnvironmentId,
+    resources: [{ kind: 'dir', path: workspace.path }],
+    createdAt: workspace.createdAt,
+    updatedAt: workspace.updatedAt,
+  })
+  const environments = store.createSnapshotStore<EnvironmentView[]>(empty ? [] : [environmentFor(first), environmentFor(second)])
   const workspaceList = store.createSnapshotStore({
     phase: 'ready', items: empty ? [] : [first, second], pinnedSessionIds: [], archivedSessionIds: [],
   })
   const workspaces = {
     list: workspaceList,
+    environments,
     async initializeDefault(signal: AbortSignal) {
       initializationSignals.push(signal)
       initializationStarted.resolve()
@@ -117,6 +132,7 @@ function fixture({ createGate, empty = false }: { createGate?: Promise<void>; em
         if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
         return undefined
       }
+      environments.set([environmentFor(first)])
       workspaceList.set({ ...workspaceList.getSnapshot(), items: [first] })
       return first
     },
@@ -137,7 +153,7 @@ function fixture({ createGate, empty = false }: { createGate?: Promise<void>; em
   }
 }
 
-describe('Workspace navigation on the first RC.2 session list', () => {
+describe('Workspace navigation during the first session catalog refresh', () => {
   it('preserves an explicit session through the real catalog notification', async () => {
     const f = fixture()
     expect(f.sessions.list.getSnapshot().phase).toBe('pending')

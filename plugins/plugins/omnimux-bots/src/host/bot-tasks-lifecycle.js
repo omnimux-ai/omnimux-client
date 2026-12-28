@@ -3,7 +3,7 @@ import { ACTIVE_TASK_STATUSES, foregroundAddress, roomMemberAddress, taskAddress
 import { BOTS_SOURCE_KIND, TASK_FOLLOW_UP_DELIVERY_PREFIX, deliverPrompt, headOf, serviceOf } from './delivery.js'
 import { checkDirectoryOverlap, cleanWorkDir, within } from './folders.js'
 import { canonicalDir } from './scheduler.js'
-import { cancelNativeSession, deliver, provisionSession } from './sessions.js'
+import { cancelNativeSession, deliver, provisionSession, verifySessionDirectory, workspaceDirectoryOf } from './sessions.js'
 import { inferCancelCause, normalizeCancelCause, normalizeTaskSendMode } from '../protocol.js'
 import { BotError, findBot, hash } from './state.js'
 import {
@@ -71,6 +71,7 @@ export function createBotTaskLifecycle({
   async function openTaskSession(bot, fromSessionId, baseTask, { workDir, fork, binding } = {}) {
     let sessionId
     let forked = false
+    let checkWorkspaceBinding
     const controller = serviceOf(ctx, 'sessionController')
 
     if (fork && typeof controller?.fork === 'function') {
@@ -92,7 +93,9 @@ export function createBotTaskLifecycle({
       sessionId = binding?.meta.pendingSessionId ?? mintId('session-bot')
       // Match foreground provisioning. Never substitute the team folder for a missing assigned workspace.
       const cwd = workDir ?? bot.workDir ?? (bot.workspaceId === undefined && !bot.private ? getTeamDir?.() : undefined)
-      await provisionSession(ctx, {
+      checkWorkspaceBinding = await provisionSession(ctx, {
+        getState,
+        privateBotId: bot.private === true ? bot.id : undefined,
         sessionId,
         workspaceId: cwd === undefined ? bot.workspaceId : undefined,
         cwd,
@@ -117,6 +120,12 @@ export function createBotTaskLifecycle({
       if (binding && !currentSessionBind(binding)) {
         throw new BotError('stale', 'The background delegation is no longer awaiting its session.')
       }
+      // Session creation runs outside this lock. Another Bot may have
+      // reserved the directory before this task acquired ownership.
+      const session = serviceOf(ctx, 'sessions')?.get(sessionId)
+      await verifySessionDirectory(state, session?.header.cwd, latestBot.private === true ? latestBot.id : undefined)
+      const rejection = checkWorkspaceBinding?.()
+      if (rejection) await rejection
       const updatedBot = {
         ...latestBot,
         tasks: [...(latestBot.tasks ?? []), nextTask],
@@ -399,7 +408,7 @@ export function createBotTaskLifecycle({
           rooms: state.rooms,
           privateArchives: state.privateArchives,
           excludeBotId: bot.id,
-          resolveWorkspacePath: id => serviceOf(ctx, 'workspaceRegistry')?.get?.(id)?.path,
+          resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
         })
         if (exec !== undefined && typeof extraFolders?.approveFolder === 'function') {
           await extraFolders.approveFolder(exec, {

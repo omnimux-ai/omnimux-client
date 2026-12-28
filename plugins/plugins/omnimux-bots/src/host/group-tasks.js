@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerBotTool } from './tool-admission.js'
 import { BOTS_ROOM_EVENT } from '../protocol.js'
+import { sliceSafe } from './delivery.js'
 import { BotError, findRoom } from './state.js'
 
 const OPEN_STATUSES = Object.freeze(['active', 'review', 'blocked'])
@@ -14,7 +15,7 @@ const REASON_MAX = 500
 export const ROOM_TODO_MAX = 100
 export const ROOM_TODO_TEXT_MAX = 200
 
-const oneLine = (text, max) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
+const oneLine = (text, max) => sliceSafe(String(text ?? '').replace(/\s+/g, ' ').trim(), max)
 const newTaskId = () => `t_${randomBytes(4).toString('hex')}`
 
 export function openTasksOf(room) {

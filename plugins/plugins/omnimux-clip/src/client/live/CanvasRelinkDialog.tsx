@@ -121,14 +121,49 @@ export function CanvasRelinkDialog({
   const [loadState, setLoadState] = useState<LoadState>({ status: "loading" });
   const [lastReport, setLastReport] = useState<ReconcileReport | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const busyKeysRef = useRef<Set<string>>(new Set());
+  const pendingRefreshRef = useRef(false);
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [selectedCandidates, setSelectedCandidates] = useState<Record<string, string>>({});
-  const abortRef = useRef<AbortController | null>(null);
+  const reportAbortRef = useRef<AbortController | null>(null);
+  const opsAbortRef = useRef<AbortController | null>(null);
   const inspectRef = useRef(inspectMediaReconcile);
   inspectRef.current = inspectMediaReconcile;
   const tRef = useRef(t);
   tRef.current = t;
+
+  const acquireBusyKey = useCallback((key: string): boolean => {
+    const busy = busyKeysRef.current;
+    if (key === "__auto__") {
+      if (busy.has("__auto__")) return false;
+      busy.add("__auto__");
+      setBusyKeys(new Set(busy));
+      return true;
+    }
+    if (busy.has("__auto__") || busy.has(key)) return false;
+    busy.add(key);
+    setBusyKeys(new Set(busy));
+    return true;
+  }, []);
+
+  const releaseBusyKey = useCallback((key: string) => {
+    const busy = busyKeysRef.current;
+    if (!busy.delete(key)) return;
+    setBusyKeys(new Set(busy));
+    if (busy.size === 0 && pendingRefreshRef.current) {
+      pendingRefreshRef.current = false;
+      setReloadTick((n) => n + 1);
+    }
+  }, []);
+
+  const requestRefresh = useCallback(() => {
+    if (busyKeysRef.current.size > 0) {
+      pendingRefreshRef.current = true;
+      return;
+    }
+    setReloadTick((n) => n + 1);
+  }, []);
 
   const style = pane?.clipped
     ? {
@@ -147,16 +182,40 @@ export function CanvasRelinkDialog({
   const loadReport = useCallback(async () => {
     const inspect = inspectRef.current;
     if (!open || !inspect || !canRelinkMedia) return;
-    abortRef.current?.abort();
+    reportAbortRef.current?.abort();
     const controller = new AbortController();
-    abortRef.current = controller;
+    reportAbortRef.current = controller;
     setLoadState({ status: "loading" });
-    setRowErrors({});
     try {
       const report = await inspect();
       if (controller.signal.aborted) return;
       setLastReport(report);
       setLoadState({ status: "ready", report });
+      const liveItems = new Map(
+        useProjectStore.getState().project.mediaLibrary.items.map((item) => [item.id, item]),
+      );
+      setRowErrors((prev) => {
+        if (Object.keys(prev).length === 0) return prev;
+        const resolvedIds = new Set(
+          report.items
+            .filter((item) => {
+              const live = liveItems.get(item.mediaId);
+              const clientOffline = live ? Boolean(live.isPlaceholder || !live.blob) : false;
+              return item.reconcileState === "online_exact" && !clientOffline;
+            })
+            .map((item) => item.mediaId),
+        );
+        const presentUpstreams = new Set(
+          report.unimportedUpstreams.map((u) => `import:${candidateKey(u.sourceNodeId, u.outputIndex)}`),
+        );
+        const next: Record<string, string> = {};
+        for (const [key, msg] of Object.entries(prev)) {
+          if (resolvedIds.has(key)) continue;
+          if (key.startsWith("import:") && !presentUpstreams.has(key)) continue;
+          next[key] = msg;
+        }
+        return next;
+      });
       setSelectedCandidates((prev) => {
         const next = { ...prev };
         for (const item of report.items) {
@@ -183,15 +242,31 @@ export function CanvasRelinkDialog({
 
   useEffect(() => {
     if (!open) {
-      abortRef.current?.abort();
-      abortRef.current = null;
-      setBusyKey(null);
+      reportAbortRef.current?.abort();
+      reportAbortRef.current = null;
+      opsAbortRef.current?.abort();
+      opsAbortRef.current = null;
+      busyKeysRef.current.clear();
+      pendingRefreshRef.current = false;
+      setBusyKeys(new Set());
+      setRowErrors({});
       setLastReport(null);
       return;
     }
+    if (!opsAbortRef.current || opsAbortRef.current.signal.aborted) {
+      opsAbortRef.current = new AbortController();
+    }
+    return () => {
+      reportAbortRef.current?.abort();
+      opsAbortRef.current?.abort();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     void loadReport();
     return () => {
-      abortRef.current?.abort();
+      reportAbortRef.current?.abort();
     };
   }, [open, reloadTick, loadReport]);
 
@@ -255,8 +330,9 @@ export function CanvasRelinkDialog({
   const runRecoverItem = useCallback(
     async (item: ReconcileItemReport) => {
       if (!applyMediaReconcile || !report) return;
-      const controller = abortRef.current ?? new AbortController();
-      setBusyKey(item.mediaId);
+      if (!acquireBusyKey(item.mediaId)) return;
+      const controller = opsAbortRef.current ?? new AbortController();
+      opsAbortRef.current = controller;
       setItemError(item.mediaId, null);
       try {
         const applied = item.reconcileState === "legacy_unsigned_exact" || item.reconcileState === "online_exact"
@@ -281,23 +357,31 @@ export function CanvasRelinkDialog({
           setItemError(item.mediaId, hydrated.error || t("Could not restore this media."));
           return;
         }
-        setReloadTick((n) => n + 1);
+        requestRefresh();
       } catch (error) {
+        if (controller.signal.aborted) return;
         setItemError(item.mediaId, error instanceof Error ? error.message : t("Could not restore this media."));
       } finally {
-        setBusyKey(null);
+        releaseBusyKey(item.mediaId);
       }
     },
-    [applyMediaReconcile, report, isCurrentSession, setItemError, t],
+    [applyMediaReconcile, report, acquireBusyKey, releaseBusyKey, requestRefresh, isCurrentSession, setItemError, t],
   );
 
   const runAutoRecoverAll = useCallback(async () => {
     if (!applyMediaReconcile || !report || classified.autoRecoverable.length === 0) return;
-    const controller = abortRef.current ?? new AbortController();
-    setBusyKey("__auto__");
-    setRowErrors({});
+    const targets = classified.autoRecoverable.filter((item) => !busyKeysRef.current.has(item.mediaId));
+    if (targets.length === 0) return;
+    if (!acquireBusyKey("__auto__")) return;
+    const controller = opsAbortRef.current ?? new AbortController();
+    opsAbortRef.current = controller;
     try {
-      const legacyActions = classified.autoRecoverable
+      for (const item of targets) {
+        busyKeysRef.current.add(item.mediaId);
+        setItemError(item.mediaId, null);
+      }
+      setBusyKeys(new Set(busyKeysRef.current));
+      const legacyActions = targets
         .filter(
           (item) =>
             item.reconcileState === "legacy_unsigned_exact" ||
@@ -307,7 +391,7 @@ export function CanvasRelinkDialog({
       const applied = legacyActions.length > 0 ? await applyMediaReconcile(legacyActions) : undefined;
       const byId = new Map((applied?.result.items ?? report.items).map((row) => [row.mediaId, row]));
       const sources = new Map((applied?.result.project?.mediaLibrary?.items ?? []).map((row) => [row.id, row.omnimuxSource?.id]));
-      for (const item of classified.autoRecoverable) {
+      for (const item of targets) {
         if (!isCurrentSession() || controller.signal.aborted) break;
         const resolved = byId.get(item.mediaId) ?? item;
         const live = useProjectStore.getState().project.mediaLibrary.items.find((row) => row.id === item.mediaId);
@@ -327,22 +411,25 @@ export function CanvasRelinkDialog({
           setItemError(item.mediaId, hydrated.error || t("Could not restore this media."));
         }
       }
-      setReloadTick((n) => n + 1);
+      requestRefresh();
     } catch (error) {
+      if (controller.signal.aborted) return;
       setLoadState({
         status: "error",
         message: error instanceof Error ? error.message : t("Could not restore media."),
       });
     } finally {
-      setBusyKey(null);
+      for (const item of targets) busyKeysRef.current.delete(item.mediaId);
+      releaseBusyKey("__auto__");
     }
-  }, [applyMediaReconcile, report, classified.autoRecoverable, isCurrentSession, setItemError, t]);
+  }, [applyMediaReconcile, report, classified.autoRecoverable, acquireBusyKey, releaseBusyKey, requestRefresh, isCurrentSession, setItemError, t]);
 
   const runBindUpstream = useCallback(
     async (item: ReconcileItemReport, intent: "accept_drift" | "rebind_upstream", nodeKey?: string) => {
       if (!applyMediaReconcile || !report) return;
-      const controller = abortRef.current ?? new AbortController();
-      setBusyKey(item.mediaId);
+      if (!acquireBusyKey(item.mediaId)) return;
+      const controller = opsAbortRef.current ?? new AbortController();
+      opsAbortRef.current = controller;
       setItemError(item.mediaId, null);
       try {
         let payload: Record<string, unknown>;
@@ -395,22 +482,24 @@ export function CanvasRelinkDialog({
           setItemError(item.mediaId, hydrated.error || t("Could not bind the selected upstream media."));
           return;
         }
-        setReloadTick((n) => n + 1);
+        requestRefresh();
       } catch (error) {
+        if (controller.signal.aborted) return;
         setItemError(item.mediaId, error instanceof Error ? error.message : t("Could not bind the selected upstream media."));
       } finally {
-        setBusyKey(null);
+        releaseBusyKey(item.mediaId);
       }
     },
-    [applyMediaReconcile, report, selectedCandidates, isCurrentSession, setItemError, t],
+    [applyMediaReconcile, report, selectedCandidates, acquireBusyKey, releaseBusyKey, requestRefresh, isCurrentSession, setItemError, t],
   );
 
   const runImportUpstream = useCallback(
     async (upstream: UnimportedUpstream) => {
       if (!applyMediaReconcile || !report) return;
       const key = `import:${candidateKey(upstream.sourceNodeId, upstream.outputIndex)}`;
-      const controller = abortRef.current ?? new AbortController();
-      setBusyKey(key);
+      if (!acquireBusyKey(key)) return;
+      const controller = opsAbortRef.current ?? new AbortController();
+      opsAbortRef.current = controller;
       setItemError(key, null);
       try {
         const applied = await applyMediaReconcile([
@@ -444,14 +533,15 @@ export function CanvasRelinkDialog({
           setItemError(key, hydrated.error || t("Could not import the upstream media."));
           return;
         }
-        setReloadTick((n) => n + 1);
+        requestRefresh();
       } catch (error) {
+        if (controller.signal.aborted) return;
         setItemError(key, error instanceof Error ? error.message : t("Could not import the upstream media."));
       } finally {
-        setBusyKey(null);
+        releaseBusyKey(key);
       }
     },
-    [applyMediaReconcile, report, isCurrentSession, setItemError, t],
+    [applyMediaReconcile, report, acquireBusyKey, releaseBusyKey, requestRefresh, isCurrentSession, setItemError, t],
   );
 
   const stateBadge = (item: ReconcileItemReport) => {
@@ -522,7 +612,7 @@ export function CanvasRelinkDialog({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={busyKey !== null || isRefreshing}
+                disabled={busyKeys.size > 0 || isRefreshing}
                 leadingIcon={
                   <RefreshCw
                     size={12}
@@ -538,10 +628,10 @@ export function CanvasRelinkDialog({
                 <Button
                   size="xs"
                   variant="primary"
-                  disabled={busyKey !== null || isRefreshing}
+                  disabled={busyKeys.size > 0 || isRefreshing}
                   onClick={() => void runAutoRecoverAll()}
                 >
-                  {busyKey === "__auto__"
+                  {busyKeys.has("__auto__")
                     ? t("Restoring…")
                     : t("Auto-recover ({0})", [classified.autoRecoverable.length])}
                 </Button>
@@ -578,7 +668,8 @@ export function CanvasRelinkDialog({
                   </div>
                   {classified.actionable.map((item) => {
                     const badge = stateBadge(item);
-                    const isBusy = busyKey !== null;
+                    const isRowBusy = busyKeys.has(item.mediaId);
+                    const isBusy = busyKeys.has("__auto__") || isRowBusy;
                     const rowError = rowErrors[item.mediaId];
                     const matchingCandidates = (
                       item.candidates && item.candidates.length > 0
@@ -614,7 +705,7 @@ export function CanvasRelinkDialog({
                               disabled={isBusy}
                               onClick={() => void runRecoverItem(item)}
                             >
-                              {busyKey === item.mediaId ? t("Restoring…") : t("Restore media")}
+                              {isRowBusy ? t("Restoring…") : t("Restore media")}
                             </Button>
                           </div>
                         )}
@@ -627,7 +718,7 @@ export function CanvasRelinkDialog({
                               disabled={isBusy}
                               onClick={() => void runBindUpstream(item, "accept_drift")}
                             >
-                              {busyKey === item.mediaId ? t("Updating…") : t("Use latest canvas version")}
+                              {isRowBusy ? t("Updating…") : t("Use latest canvas version")}
                             </Button>
                             {onRequestAssetLibraryRelink && (
                               <Button
@@ -700,7 +791,7 @@ export function CanvasRelinkDialog({
                                   disabled={isBusy || !chosenKey}
                                   onClick={() => void runBindUpstream(item, "rebind_upstream", chosenKey)}
                                 >
-                                  {busyKey === item.mediaId ? t("Binding…") : t("Bind selected upstream")}
+                                  {isRowBusy ? t("Binding…") : t("Bind selected upstream")}
                                 </Button>
                               )}
                               {onRequestAssetLibraryRelink && (
@@ -762,10 +853,10 @@ export function CanvasRelinkDialog({
                           <Button
                             size="xs"
                             variant="primary"
-                            disabled={busyKey !== null}
+                            disabled={busyKeys.has("__auto__") || busyKeys.has(key)}
                             onClick={() => void runImportUpstream(upstream)}
                           >
-                            {busyKey === key ? t("Importing…") : t("Import to pool")}
+                            {busyKeys.has(key) ? t("Importing…") : t("Import to pool")}
                           </Button>
                         </div>
                         {rowErrors[key] && (
@@ -807,7 +898,7 @@ export function CanvasRelinkDialog({
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={busyKey !== null}
+                disabled={busyKeys.size > 0}
                 leadingIcon={<FolderOpen size={13} />}
                 onClick={() => {
                   onClose();

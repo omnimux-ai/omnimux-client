@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Locator, Page } from 'playwright'
+import { ensureWorkspaceComposer } from './choose-workspace.ts'
 import { findProfilePackageJsons, type GoldenSandbox } from './electron-harness.ts'
 import type { RuntimeOracle, RuntimeOracleOptions } from './runtime-oracle.ts'
 import type { ScriptedGateway } from './scripted-gateway.ts'
@@ -146,28 +147,17 @@ export function enableBundleInProfileManifest(sandbox: GoldenSandbox, bundleName
   writeFileSync(path, `${JSON.stringify(raw, null, 2)}\n`, 'utf8')
 }
 
-export function enableSessionContentSearchInProfilePatch(sandbox: GoldenSandbox): void {
+export function configureFixtureWorkspaceDirectory(sandbox: GoldenSandbox): void {
   const { path } = locateActiveProfileManifest(sandbox)
   const patchPath = join(dirname(path), 'cordis.patch.yml')
   const existing = existsSync(patchPath) ? readFileSync(patchPath, 'utf8').trim() : '[]'
-  const additions: string[] = []
-  if (!existing.includes('id: session-query-sqlite')) {
-    additions.push(
-      '- id: session-query-sqlite',
-      '  config:',
-      "    path: ':memory:'",
-      '    openAt: first-search',
-    )
-  }
-  if (!existing.includes('id: workspace-controller')) {
-    additions.push(
-      '- id: workspace-controller',
-      '  config:',
-      `    documentsDirectory: ${JSON.stringify(join(sandbox.homeDir, 'Documents'))}`,
-    )
-  }
-  if (additions.length === 0) return
-  const entry = `${additions.join('\n')}\n`
+  if (existing.includes('id: workspace-controller')) return
+  const entry = [
+    '- id: workspace-controller',
+    '  config:',
+    `    documentsDirectory: ${JSON.stringify(join(sandbox.homeDir, 'Documents'))}`,
+    '',
+  ].join('\n')
   const next = existing === '' || existing === '[]' ? entry : `${existing}\n${entry}`
   writeFileSync(patchPath, next, 'utf8')
 }
@@ -263,6 +253,15 @@ async function navigateToPluginsPage(page: Page): Promise<void> {
   if ((await installedTab.count()) > 0 && (await installedTab.isVisible())) {
     await installedTab.click()
   }
+}
+
+export async function selectBotsPluginDetail(page: Page): Promise<Locator> {
+  const panel = page.locator('[data-plugin-panel]')
+  await panel.getByRole('searchbox').fill('omnimux-bots', { timeout: 15_000 })
+  await panel.locator('[data-plugin-package="omnimux-bots"]').getByRole('button').click({ timeout: 15_000 })
+  const detail = panel.locator('[data-plugin-detail="omnimux-bots"]')
+  await detail.waitFor({ state: 'visible', timeout: 15_000 })
+  return detail
 }
 
 export async function navigateHome(page: Page): Promise<void> {
@@ -542,10 +541,9 @@ export async function runBotsM1ParityFlow(
   assert.equal(await session.page.locator('.omx-bots-tree').count(), 0, 'Fresh profile must not mount .omx-bots-tree')
 
   await navigateToPluginsPage(session.page)
-  const freshBotsRow = session.page.locator('[data-plugin-package="omnimux-bots"]')
-  await freshBotsRow.waitFor({ state: 'visible', timeout: 15_000 })
-  assert.equal(await freshBotsRow.locator('[role="switch"]').first().getAttribute('aria-checked'), 'false')
-  assert.match(await freshBotsRow.innerText(), /(?:内测版|Beta)/u)
+  const freshBotsDetail = await selectBotsPluginDetail(session.page)
+  assert.equal(await freshBotsDetail.getByRole('switch').first().getAttribute('aria-checked'), 'false')
+  assert.match(await freshBotsDetail.innerText(), /(?:内测版|Beta)/u)
   await recordStep(
     'AC-4',
     'fresh-beta-withheld',
@@ -558,13 +556,12 @@ export async function runBotsM1ParityFlow(
   // Configure secondary BYOK model (custom / gpt-5.6-sol) for C16 isolation testing.
   await configureSecondaryByokModel(session.page, gateway, 'gpt-5.6-sol')
 
-  // Enable omnimux-bots (and opt-in session-query-sqlite content search on the isolated profile)
-  // and restart to verify upgrade/restart persistence.
+  // Enable omnimux-bots, then restart to verify the selection persists.
   session = await session.restart({
     clearGatewayLogs: true,
     beforeRelaunch: sandbox => {
       enableBundleInProfileManifest(sandbox, 'omnimux-bots')
-      enableSessionContentSearchInProfilePatch(sandbox)
+      configureFixtureWorkspaceDirectory(sandbox)
     },
   })
   await session.dismissPreviewNoticeIfPresent()
@@ -573,13 +570,14 @@ export async function runBotsM1ParityFlow(
   const upgradedManifest = locateActiveProfileManifest(session.sandbox)
   assert.ok(upgradedManifest.bundles.includes('omnimux-bots'), 'omnimux-bots must persist in dsh.profile.bundles across restart/upgrade')
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
+  await ensureWorkspaceComposer(session.page)
   await session.page.locator('[data-composer-card] [contenteditable="true"]').first().waitFor({ state: 'visible', timeout: 25_000 })
 
   await navigateToPluginsPage(session.page)
+  const botsPluginDetail = await selectBotsPluginDetail(session.page)
   const botsPluginRow = session.page.locator('[data-plugin-package="omnimux-bots"]')
-  await botsPluginRow.waitFor({ state: 'visible', timeout: 15_000 })
   assert.equal(await botsPluginRow.getAttribute('data-plugin-status'), 'running')
-  const pluginSwitch = botsPluginRow.locator('[role="switch"]').first()
+  const pluginSwitch = botsPluginDetail.getByRole('switch').first()
   assert.equal(await pluginSwitch.getAttribute('aria-checked'), 'true')
   await recordStep(
     'AC-4',
@@ -590,6 +588,7 @@ export async function runBotsM1ParityFlow(
   await navigateHome(session.page)
 
   // Phase 2 (AC-1 + AC-5): Seed normal project session, retain draft, and inspect empty-state dual CTAs
+  await ensureWorkspaceComposer(session.page)
   await sendComposerPrompt(session.page, 'PROJECT_SEED_01')
   const projectSeedReq = await gateway.waitForChatRequest(req => req.lastUserText.includes('PROJECT_SEED_01'), 20_000)
   assert.equal(projectSeedReq.model, 'gpt-6.1-sol')
@@ -792,6 +791,7 @@ export async function runBotsM1ParityFlow(
     return false
   })
   assert.equal(startedNewProjectSession, true, 'Unable to open a new normal project session for C16 check')
+  await ensureWorkspaceComposer(session.page)
   await sendComposerPrompt(session.page, 'C16_DEFAULT_MODEL_CHECK')
   const c16ProjectReq = await gateway.waitForChatRequest(req => req.lastUserText.includes('C16_DEFAULT_MODEL_CHECK'), 20_000)
   assert.equal(c16ProjectReq.model, 'gpt-6.1-sol', 'C16: Bot model switch must NOT pollute global default project model')
@@ -951,20 +951,21 @@ export async function runBotsM1ParityFlow(
   )
   assert.deepEqual(leakedInProjectsTree, [], 'No Bot or Bot task names may appear inside Projects tree')
 
-  const botNameSearch = await callBotsPost<{ items: Array<{ sessionId: string }>; hasMore: boolean }>(session.page, {
-    action: 'searchProjects',
-    query: 'EXTRA_DIR_WRITE_DONE',
-  })
-  assert.deepEqual(botNameSearch.items, [], 'searchProjects must exclude Bot chat sessions')
-
-  const projectSearch = await callBotsPost<{ items: Array<{ sessionId: string }>; hasMore: boolean }>(session.page, {
-    action: 'searchProjects',
-    query: 'PROJECT_SEED_01',
-  })
-  assert.ok(projectSearch.items.length >= 1, 'searchProjects must still find non-Bot project sessions')
+  const searchProjectContent = (query: string) => callBotsPost<{ items: Array<{ sessionId: string }>; hasMore: boolean }>(
+    session.page, { action: 'searchProjects', query },
+  )
+  const searchDeadline = performance.now() + 10_000
+  let projectSearch = await searchProjectContent('PROJECT_SEED_01')
+  while (!projectSearch.items.some(hit => hit.sessionId === projectSessionId) && performance.now() < searchDeadline) {
+    await session.page.waitForTimeout(100)
+    projectSearch = await searchProjectContent('PROJECT_SEED_01')
+  }
+  assert.ok(projectSearch.items.some(hit => hit.sessionId === projectSessionId), 'searchProjects must find the indexed project session')
   for (const hit of projectSearch.items) {
     assert.equal(snapshotBeforeSearch.ownedSessionIds.includes(hit.sessionId), false, 'searchProjects leaked owned Bot sessionId')
   }
+  const botNameSearch = await searchProjectContent('EXTRA_DIR_WRITE_DONE')
+  assert.deepEqual(botNameSearch.items, [], 'searchProjects must exclude Bot chat sessions')
   await recordStep(
     'AC-2',
     'ownership-search-isolation',

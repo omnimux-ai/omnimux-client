@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { realBeyond } from './folders.js'
 import { createBotRuntime } from './index.js'
 
@@ -43,10 +44,7 @@ test('createBotRuntime migrates v1 persisted state on open and serves v2 actions
       async flush() { return true },
     },
     workspaceRegistry: {
-      get: (() => {
-        const ws = { id: 'ws-team', path: teamDir, status: async () => 'ok' }
-        return id => (id === 'ws-team' ? ws : undefined)
-      })(),
+      ...workspaceRegistryFixture({ 'ws-team': teamDir }),
       async archiveSession() {},
     },
     sessionQuery: {
@@ -191,10 +189,7 @@ test('createBotRuntime fixes deleteBot with operations, v2 idempotency, cold-res
       async flush() { return true },
     },
     workspaceRegistry: {
-      get: (() => {
-        const ws = { id: 'ws-team', path: teamDir, status: async () => 'ok' }
-        return id => (id === 'ws-team' ? ws : undefined)
-      })(),
+      ...workspaceRegistryFixture({ 'ws-team': teamDir }),
       async archiveSession() {},
     },
     sessionQuery: {

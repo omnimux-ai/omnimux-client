@@ -13,8 +13,11 @@ export const VIDEO_LINEAGE_ORIGINS = [
   'video_crop',
   'video_remove_subtitle',
   'video_separate_av',
+  'video_separate_video',
+  'video_separate_audio',
   'video_depth',
   'video_reverse_prompt',
+  'video_creative_intro_frame',
 ] as const;
 
 export type VideoLineageOrigin = (typeof VIDEO_LINEAGE_ORIGINS)[number];
@@ -29,6 +32,12 @@ const VIDEO_LINEAGE_ORIGIN_SET: ReadonlySet<string> = new Set(VIDEO_LINEAGE_ORIG
 export const ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES: Readonly<Partial<Record<VideoLineageOrigin, 'image' | 'video' | 'audio' | 'text'>>> = {
   video_frame_capture: 'image',
   video_trim: 'video',
+  video_crop: 'video',
+  video_remove_subtitle: 'video',
+  video_separate_video: 'video',
+  video_separate_audio: 'audio',
+  video_reverse_prompt: 'text',
+  video_creative_intro_frame: 'image',
 };
 
 /** Returns true when `origin` identifies a local video-derived import node. */

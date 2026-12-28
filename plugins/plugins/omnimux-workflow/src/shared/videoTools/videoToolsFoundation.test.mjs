@@ -98,6 +98,18 @@ test('lineageOrigins covers all local video-derived node origins', () => {
   assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_trim', materialType: 'video' }, 'video'), true);
   assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_trim', materialType: 'image' }, 'image'), false);
   assert.equal(isVideoDerivedLineageTarget('table', { origin: 'video_trim', materialType: 'video' }, 'video'), false);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_crop', materialType: 'video' }, 'video'), true);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_crop', materialType: 'image' }, 'image'), false);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_remove_subtitle', materialType: 'video' }, 'video'), true);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_remove_subtitle', materialType: 'image' }, 'image'), false);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_separate_video', materialType: 'video' }, 'video'), true);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_separate_video', materialType: 'audio' }, 'audio'), false);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_separate_audio', materialType: 'audio' }, 'audio'), true);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_separate_audio', materialType: 'video' }, 'video'), false);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_reverse_prompt', materialType: 'text' }, 'text'), true);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_reverse_prompt', materialType: 'text' }, 'video'), false);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_creative_intro_frame', materialType: 'image' }, 'image'), true);
+  assert.equal(isVideoDerivedLineageTarget('material', { origin: 'video_creative_intro_frame', materialType: 'image' }, 'video'), false);
 });
 
 test('resolveSafeVideoSource checks http(s) before ?path= and validates workspaceId', async () => {

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { pushThreadPart, successorOfMovedPart } from '../vendor/threads.js'
-import { BOTS_SOURCE_KIND, deliverPrompt, serviceOf, textOf } from './delivery.js'
+import { isContextOnlyMessage } from '../vendor/context-messages.js'
+import { BOTS_SOURCE_KIND, HANDOFF_ACK, deliverPrompt, serviceOf, textOf } from './delivery.js'
 import { BotError } from './state.js'
 import {
   FOLDER_NOTE_INSTRUCTIONS,
@@ -27,6 +28,7 @@ const HANDOFF_SHORTER_PROMPT = 'Your last handoff note was cut off. Write a tigh
 export function createPartsSwitch({
   rt,
   ctx,
+  contextRuntime,
   isReadOnly,
   RECENT_TOKENS_CAP,
   NOTE_RETRY_TOKENS,
@@ -57,6 +59,64 @@ export function createPartsSwitch({
   const heldFailureStats = new Map()
   let heldRetryTimer
   let heldBackInFlight = null
+
+  const isBareHandoffAckMessage = (message) => {
+    if (message?.role !== 'assistant') return false
+    const content = Array.isArray(message.content) ? message.content : []
+    if (content.some(block => block?.type === 'tool-call' || block?.type === 'tool_use')) return false
+    return textOf(content).trim() === HANDOFF_ACK
+  }
+
+  const workAfterLastHandoff = (messages) => {
+    const lastHandoffIdx = messages.findLastIndex(message => message?.source?.handoff === true)
+    if (lastHandoffIdx === -1) return { lastHandoffIdx: -1, work: [] }
+    const afterHandoff = messages.slice(lastHandoffIdx + 1)
+    const work = afterHandoff.filter(message => message?.role !== 'system'
+      && !isContextOnlyMessage(message)
+      && !isBareHandoffAckMessage(message))
+    return { lastHandoffIdx, work }
+  }
+
+  const isUnworkedHandoffPart = (session) => {
+    let messages
+    try {
+      messages = session?.deriveMessages?.()
+    } catch {
+      return false
+    }
+    if (!Array.isArray(messages) || messages.length === 0) return false
+    const { lastHandoffIdx, work } = workAfterLastHandoff(messages)
+    if (lastHandoffIdx === -1 || work.length > 0) return false
+    const source = messages[lastHandoffIdx]?.source
+    return (source?.kind === BOTS_SOURCE_KIND || source?.kind === 'ds-bot')
+      && source?.handoff === true
+      && source?.resume !== true
+  }
+
+  const hasCommittedHandoff = (session) => {
+    try {
+      return (session?.deriveMessages?.() ?? []).some(message => message?.source?.handoff === true)
+    } catch {
+      return false
+    }
+  }
+
+  const hasFreshPart = id => freshPartSizes.has(id)
+
+  function consumeFreshPart(id, session) {
+    const fresh = freshPartSizes.get(id)
+    if (fresh === undefined) return false
+    freshPartSizes.delete(id)
+    const currentSize = workingSizeOf(session)
+    // When Turn 1 bare HANDOFF_ACK already committed the handoff into session
+    // and a queued message immediately started Turn 2 before idle checkContext ran,
+    // `currentSize` already includes the handoff — do not double-count `+ fresh`.
+    const base = hasCommittedHandoff(session)
+      ? (Number.isFinite(currentSize) && currentSize > 0 ? currentSize : fresh)
+      : (currentSize ?? 0) + fresh
+    contextRuntime?.setPartBase?.(id, base)
+    return true
+  }
 
 async function draftHandoffNote(agent, signal, { folder = false } = {}) {
   const sess = agent.session
@@ -452,8 +512,43 @@ async function heldBack({ keys: rawFilterKeys, retryStalled = false } = {}) {
 }
 
 async function checkContext(agent) {
-  if (!agent || activeSwitches.has(agent.id) || freshPartSizes.has(agent.id) || activeContextChecks.has(agent.id) || isReadOnly()) {
+  if (!agent || activeSwitches.has(agent.id) || activeContextChecks.has(agent.id) || isReadOnly()) {
     return
+  }
+  const freshEstimate = freshPartSizes.get(agent.id)
+  const unworkedHandoff = isUnworkedHandoffPart(agent.session)
+  if (freshEstimate !== undefined || unworkedHandoff) {
+    if (unworkedHandoff) {
+      freshPartSizes.delete(agent.id)
+      const local = isLocalSession(agent.session)
+      const measured = local ? undefined : measureSessionTokens(agent.session)
+      const initialTokens = local ? workingSizeOf(agent.session) : measured?.totalTokens
+      if (Number.isFinite(initialTokens) && initialTokens > 0) {
+        const prevBase = contextRuntime?.partBaseOf?.(agent.id)
+        if (prevBase === undefined || initialTokens > prevBase) {
+          contextRuntime?.setPartBase?.(agent.id, initialTokens)
+        }
+        const lines = await resolveLinesForSession(agent.session).catch(() => undefined)
+        if (lines !== undefined && Number.isFinite(measured?.nodes?.[0]?.tokens)) {
+          contextRuntime?.checkPrefixShare?.(agent.id, { prefixTokens: measured.nodes[0].tokens, usable: lines.usable })
+        }
+        if (lines !== undefined && initialTokens >= lines.check) {
+          rt.warn?.(
+            'omnimux-bots: fresh handoff part %s opened at %d tokens (check line %d, hard line %d) with no new work yet; skipping automatic handoff until real conversation progresses',
+            agent.id,
+            initialTokens,
+            lines.check,
+            lines.hard,
+          )
+        }
+      } else if (freshEstimate !== undefined) {
+        contextRuntime?.setPartBase?.(agent.id, freshEstimate)
+      }
+      clearMidTurnCondensed(agent.id)
+      return
+    }
+    if (!hasCommittedHandoff(agent.session)) return
+    freshPartSizes.delete(agent.id)
   }
   if (isLocalSession(agent.session)) return
   const lines = await resolveLinesForSession(agent.session).catch(() => undefined)
@@ -470,6 +565,10 @@ async function checkContext(agent) {
       if (await condense(agent, lines, { inTurn: false, outcome }) !== false) return
     }
     if (activeSwitches.has(agent.id) || agent.status !== 'idle') return
+    if (isUnworkedHandoffPart(agent.session)) {
+      rt.warn?.('omnimux-bots: skipping idle part switch for unworked handoff part %s', agent.id)
+      return
+    }
     const isHard = (tokensOf(agent.session) ?? tokens) >= lines.hard || outcome.overflow
     if (!isHard && (noteCooldowns.get(agent.id)?.until ?? 0) > Date.now()) return
     const coordDb = typeof rt.existingCoordDb === 'function' ? rt.existingCoordDb() : rt.coordDb
@@ -560,6 +659,9 @@ async function finishEngineSwitchHandoff({
     checkContext,
     finishEngineSwitchHandoff,
     isSwitchingPart,
+    hasFreshPart,
+    consumeFreshPart,
+    isUnworkedHandoffPart,
     forgetSwitchSession,
   }
 }

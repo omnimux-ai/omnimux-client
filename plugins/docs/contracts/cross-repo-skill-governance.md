@@ -18,11 +18,11 @@ updated: "2026-12-24"
 | --- | --- | --- |
 | 共享知识内核层 | 领域方法论 `references/*.md`、输入输出 `schemas/*.schema.json`、零依赖校验脚本（`validate*.mjs`） | 按领域指定唯一真源主仓（`ssotRepo`），通过 `kernel-checksums.json` 记录 SHA-256；各仓 PR CI 运行离线自校验，跨仓双向 `--against` 对账由 `.github/workflows/skill-kernel-sync-audit.yml` 每日定时及手动触发巡检（维护唯一开放 `skill-kernel-drift` 告警 Issue 并在恢复后自动关闭，不阻塞双仓 PR 合并） |
 | 端侧薄运行时外壳 | `SKILL.md` 与端侧工具绑定（桌面端为工作台工具映射 + `domains.js` 自动域激活；网关为 `OMNIMUX.md`） | 各自保持端内闭环与自洽确认门控，禁止在运行时把网关通用方法论与桌面工具手册强行交由模型拼接 |
-| 宿主独占资产 | 桌面 Clip/工作台/元能力与 Headless JSON 抽取契约（22 项）；网关 CLI 中枢与托管接口入口（4 项） | 严禁跨仓混装 |
+| 宿主独占资产 | 桌面 Clip/工作台/元能力与 Headless JSON 抽取契约（23 项）；网关 CLI 中枢与托管接口入口（4 项） | 严禁跨仓混装 |
 
 ## 2. 强制边界
 
-1. **插件内部 Headless 契约隔离**：登记表中 `headlessOnly: true` 的 10 个技能（`video-analyze`、`video-reverse-prompt`、`workflow-director-analyze`、`workflow-video-deconstruct`、`inspiration-deconstruct`、`inspiration-translate`、`products-brand-strategy`、`products-physical-import`、`tiktok-selection-risk-audit`、`tiktok-selection-video-script`）仅用于各插件后端 `headlessSkill` JSON 抽取，禁止进入 `catalog/index.json`、`presets/omni-agent/skills.json`、`catalog/preset-skills.json` 与 `omnimux-gateway`。
+1. **插件内部 Headless 契约隔离**：登记表中 `headlessOnly: true` 的 11 个技能（`video-analyze`、`video-reverse-prompt`、`workflow-director-analyze`、`workflow-image-reverse-prompt`、`workflow-video-deconstruct`、`inspiration-deconstruct`、`inspiration-translate`、`products-brand-strategy`、`products-physical-import`、`tiktok-selection-risk-audit`、`tiktok-selection-video-script`）仅用于各插件后端 `headlessSkill` JSON 抽取，禁止进入 `catalog/index.json`、`presets/omni-agent/skills.json`、`catalog/preset-skills.json` 与 `omnimux-gateway`。
 2. **网关目录治理红线**：`omnimux-gateway/cli/skill/<id>/` 下业务技能必须声明 `codeExecutionCore: false`，禁止包含 `scripts/` 目录；零依赖校验脚本放技能根目录（如 `validate-app-social-plan.mjs`）。
 3. **客户端质量与预设单源红线**：
    - `presets/omni-agent/preset-shelf.json` 是 `omni-agent` 与 `tiktok-agent` 默认预设货架的唯一编辑入口；
@@ -40,6 +40,6 @@ updated: "2026-12-24"
 ## 4. 四象限规模对账
 
 - **象限一（`shared-kernel`）**：38 项（`omnimux-client` 主源 30 项 + `omnimux-gateway` 主源 8 项）
-- **象限二（`desktop-only`）**：22 项（桌面工具与元能力 10 项 + 会话引导 2 项 + Headless 抽取契约 10 项）
+- **象限二（`desktop-only`）**：24 项（桌面工具、编排与元能力 11 项 + 会话引导 2 项 + Headless 抽取契约 11 项）
 - **象限三（`gateway-only`）**：4 项（`omnimux`、`omnimux-research`、`omnimux-influencer`、`omnimux-social`）
-- **象限四（`consolidate`）**：13 项（横跨 G1–G9 共 9 组重叠，去重后净收敛为 64 项正交资产）
+- **象限四（`consolidate`）**：13 项（横跨 G1–G9 共 9 组重叠，去重后净收敛为 66 项正交资产）

@@ -1,6 +1,6 @@
-import { renderBotIdentity } from './prompt.js'
+import { renderBotIdentity, resolveGroupPeerNames } from './prompt.js'
 
-export function mountBotAgentScopes(ctx, ownerOf, _runTool, { isMain, useGlobalPrompts = false, extraFolders } = {}) {
+export function mountBotAgentScopes(ctx, ownerOf, _runTool, { isMain, useGlobalPrompts = false, extraFolders, botOf } = {}) {
   const registrations = new Map()
 
   function detach(agent) {
@@ -33,7 +33,10 @@ export function mountBotAgentScopes(ctx, ownerOf, _runTool, { isMain, useGlobalP
           interpolate: false,
           text: ({ session }) => {
             if (session !== agent.session || ownerOf(agent.id)?.blocked) return ''
-            return renderBotIdentity(owner, { isMain: Boolean(isMain?.(bot.id)) })
+            return renderBotIdentity(owner, {
+              isMain: Boolean(isMain?.(bot.id)),
+              peerNames: resolveGroupPeerNames(owner, botOf),
+            })
           },
         }))
       }

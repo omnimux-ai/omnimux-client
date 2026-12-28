@@ -3,28 +3,34 @@ import { SelectionError } from './errors.js'
 /**
  * Create the auto-selection scheduler & execution runner.
  */
-export function createSelectionScheduler({ store, dataSource, threeGate, assetsPipeline, logger }) {
+export function createSelectionScheduler({ store, dataSource, threeGate, assetsPipeline, coverLocalizer, logger }) {
   let timer = null
   const inFlight = new Set()
 
-  async function runScheduleNow(scheduleId, trigger = 'manual') {
+  function prepareScheduleRun(scheduleId, trigger = 'manual') {
     if (inFlight.has(scheduleId)) {
       throw new SelectionError('conflict', `定时任务 ${scheduleId} 正在执行中，请稍后重试`)
     }
-    inFlight.add(scheduleId)
-    try {
-      return await runScheduleNowInner(scheduleId, trigger)
-    } finally {
-      inFlight.delete(scheduleId)
-    }
-  }
-
-  async function runScheduleNowInner(scheduleId, trigger = 'manual') {
     const schedule = store.getSchedule(scheduleId)
     if (!schedule) throw new SelectionError('not-found', `Schedule ${scheduleId} not found`)
     const startedAt = new Date().toISOString()
     const sourceSummary = `${schedule.region} ${schedule.source === 'rank' ? schedule.granularity : schedule.source} ${schedule.category || schedule.keyword || '全部类目'}`
+    const run = store.recordRun({
+      scheduleId: schedule.id,
+      scheduleName: schedule.name,
+      status: 'running',
+      trigger,
+      sourceSummary,
+      startedAt,
+      finishedAt: '',
+    })
+    inFlight.add(scheduleId)
+    return { schedule, run, trigger, startedAt, sourceSummary }
+  }
 
+  async function executeScheduleRun(prepared) {
+    const { schedule, run: pendingRun, trigger, sourceSummary } = prepared
+    const scheduleId = schedule.id
     try {
       let pulledCount = 0
       let addedCount = 0
@@ -88,6 +94,9 @@ export function createSelectionScheduler({ store, dataSource, threeGate, assetsP
           duplicatedCount = ingest.duplicatedCount
           blockedCount = ingest.blockedCount
           newlyAddedIds = ingest.added.map((x) => x.id)
+          if (ingest.added.length > 0 && coverLocalizer) {
+            coverLocalizer.scheduleLocalize(ingest.added)
+          }
         }
       }
 
@@ -103,11 +112,8 @@ export function createSelectionScheduler({ store, dataSource, threeGate, assetsP
       }
 
       const finishedAt = new Date().toISOString()
-      const run = store.recordRun({
-        scheduleId: schedule.id,
-        scheduleName: schedule.name,
+      const run = store.updateRun(pendingRun.id, {
         status: 'completed',
-        trigger,
         sourceSummary,
         pulledCount,
         addedCount,
@@ -115,37 +121,42 @@ export function createSelectionScheduler({ store, dataSource, threeGate, assetsP
         blockedCount,
         snapshotSaved: schedule.source === 'rank',
         taskId,
-        startedAt,
+        error: '',
         finishedAt,
       })
 
+      const latestSchedule = store.getSchedule(schedule.id) || schedule
       store.updateSchedule(schedule.id, {
         lastRunAt: finishedAt,
         lastRunStatus: 'completed',
-        totalRuns: (schedule.totalRuns || 0) + 1,
-        totalIngested: (schedule.totalIngested || 0) + addedCount,
+        totalRuns: (latestSchedule.totalRuns || 0) + 1,
+        totalIngested: (latestSchedule.totalIngested || 0) + addedCount,
       })
       return run
     } catch (err) {
       const finishedAt = new Date().toISOString()
-      const run = store.recordRun({
-        scheduleId: schedule.id,
-        scheduleName: schedule.name,
+      const run = store.updateRun(pendingRun.id, {
         status: 'failed',
-        trigger,
         sourceSummary,
         error: err?.message || '定时任务执行失败',
-        startedAt,
         finishedAt,
       })
+      const latestSchedule = store.getSchedule(schedule.id) || schedule
       store.updateSchedule(schedule.id, {
         lastRunAt: finishedAt,
         lastRunStatus: 'failed',
-        totalRuns: (schedule.totalRuns || 0) + 1,
+        totalRuns: (latestSchedule.totalRuns || 0) + 1,
       })
       logger?.warn?.('omnimux-tiktok-selection: schedule run failed', { scheduleId, error: err?.message })
       return run
+    } finally {
+      inFlight.delete(scheduleId)
     }
+  }
+
+  async function runScheduleNow(scheduleId, trigger = 'manual') {
+    const prepared = prepareScheduleRun(scheduleId, trigger)
+    return executeScheduleRun(prepared)
   }
 
   function isScheduleDue(schedule, now = new Date()) {
@@ -192,7 +203,10 @@ export function createSelectionScheduler({ store, dataSource, threeGate, assetsP
   }
 
   return {
+    prepareScheduleRun,
+    executeScheduleRun,
     runScheduleNow,
+    getActiveScheduleIds: () => [...inFlight],
     isScheduleDue,
     tick,
     start,

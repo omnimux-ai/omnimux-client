@@ -1,8 +1,8 @@
 /** Build a signed and notarized macOS DMG from validated release credentials. */
 
 import { spawnSync } from 'node:child_process'
-import { readFileSync, rmSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   adaptMacReleaseEnvironment,
@@ -11,6 +11,7 @@ import {
 } from './release-preflight.ts'
 import { prepareInstalledMacUniversalRuntime } from './mac-universal.ts'
 import { probeMacRelease } from './mac-signing-probe.ts'
+import { assertAllowedReleaseSource } from './release-source.ts'
 
 /** Architectures the signed macOS release can package. */
 export type MacReleaseArchitecture = 'universal' | 'arm64' | 'x64'
@@ -62,7 +63,7 @@ export interface MacReleaseOptions {
   readonly releaseArch: 'universal' | 'arm64' | 'x64'
   /** Validate and prepare the architecture-specific runtime trees matching releaseArch. */
   readonly prepareRuntime: () => void
-  /** Assert the build checkout is exactly origin/main with no tracked changes. */
+  /** Assert the build checkout is clean and matches origin/main or a version-matched origin/release/v<semver>. */
   readonly verifySource?: () => void
   /** Skip the shared source/AA/market/check preflight when the caller already ran it once. */
   readonly commonPrepDone?: boolean
@@ -94,44 +95,25 @@ function run(command: string, args: readonly string[], cwd: string, env: NodeJS.
   }
 }
 
-/** Quiet git invocation; returns trimmed stdout or null on failure. */
-function git(cwd: string, ...args: string[]): string | null {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
-  if (result.status !== 0 || result.error) return null
-  const out = result.stdout.trim()
-  return out.length > 0 ? out : null
-}
-
-/** Tracked-file status; empty output is a clean tree, null is an unreadable one. */
-function gitStatus(cwd: string): string | null {
-  const result = spawnSync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd, encoding: 'utf8' })
-  if (result.status !== 0 || result.error) return null
-  return result.stdout.trim()
-}
-
 /**
- * Fail when a release would be built from anything other than a clean origin/main checkout.
+ * Fail when a release would be built from anything other than a clean
+ * `origin/main` or version-matched `origin/release/v<semver>` checkout.
  * @param repoRoot - Repository root above the desktop package.
+ * @param env - Environment controlling optional `DSH_RELEASE_BRANCH` for detached HEAD builds.
  */
-export function assertReleaseSource(repoRoot: string): void {
-  const fetched = spawnSync('git', ['fetch', 'origin', 'main', '--quiet'], { cwd: repoRoot, encoding: 'utf8' })
-  if (fetched.error !== undefined || fetched.status !== 0) {
-    throw new Error('macOS release source check: cannot refresh origin/main; release builds require network access')
-  }
-  const head = git(repoRoot, 'rev-parse', 'HEAD')
-  const originMain = git(repoRoot, 'rev-parse', 'origin/main')
-  const status = gitStatus(repoRoot)
-  if (head === null || originMain === null) {
-    throw new Error('macOS release source check: cannot resolve HEAD or origin/main')
-  }
-  if (head !== originMain) {
-    throw new Error(`macOS release source check: HEAD ${head} is not origin/main ${originMain}`)
-  }
-  if (status === null) throw new Error('macOS release source check: cannot inspect git status')
-  if (status.length > 0) {
-    throw new Error(`macOS release source check: tracked worktree is dirty:\n${status}`)
-  }
-  console.log(`Verified macOS release source: ${head}`)
+export function assertReleaseSource(repoRoot: string, env: NodeJS.ProcessEnv = process.env): void {
+  const pkgPath = join(repoRoot, 'app', 'dsh-desktop-next', 'package.json')
+  const expectedVersion = existsSync(pkgPath)
+    ? String((JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: unknown }).version ?? '')
+    : undefined
+  const verified = assertAllowedReleaseSource({
+    repoRoot,
+    expectedVersion: expectedVersion && expectedVersion.length > 0 ? expectedVersion : undefined,
+    fetchRemote: true,
+    env,
+    label: 'macOS release source check',
+  })
+  console.log(`Verified macOS release source: ${verified.commit} (${verified.remoteRef})`)
 }
 
 function defaultReleaseOptions(): MacReleaseOptions {
@@ -170,7 +152,7 @@ export function releaseMac(options: MacReleaseOptions = defaultReleaseOptions())
     DSH_RELEASE_BUILD: '1',
   }
   if (options.commonPrepDone !== true) {
-    ;(options.verifySource ?? (() => assertReleaseSource(resolve(options.desktopRoot, '..'))))()
+    ;(options.verifySource ?? (() => assertReleaseSource(resolve(options.desktopRoot, '..', '..'), options.env)))()
     const result = assertMacReleaseReady({
       env: releaseEnvironment,
       platform: options.platform,

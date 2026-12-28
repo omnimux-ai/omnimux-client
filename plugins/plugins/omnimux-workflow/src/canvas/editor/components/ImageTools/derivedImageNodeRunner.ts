@@ -3,6 +3,17 @@ import { useCanvasStore } from '../../../store/canvasStore';
 import { useExecutionStore } from '../../../store/executionStore';
 import { buildParentGroupExpansionPatch } from '../../utils/planVideoExtractionDownstream.ts';
 import {
+  IMAGE_ANNOTATE_ORIGIN,
+  IMAGE_CROP_ORIGIN,
+  IMAGE_GRID_SPLIT_ORIGIN,
+  IMAGE_ROTATE_ORIGIN,
+  isDerivedTargetStillActive,
+  isDerivedTaskActive,
+  registerDerivedTask,
+  releaseDerivedTask,
+  type DerivedTaskOrigin,
+} from '../../utils/derivedTaskActivity.ts';
+import {
   createImageProvenanceEdge,
   findNextDownstreamSlot,
   IMAGE_TOOL_DEFAULT_WIDTH,
@@ -13,8 +24,48 @@ import {
   computeGridSliceRects,
   planGridSplitDownstream,
 } from '../../../../shared/imageTools/gridSplitPlanner.ts';
-import { sliceImageToGridBlobs } from './imageCanvasProcessor.ts';
+import { normalizedCropToPixels, type CropRect } from '../../../../shared/imageTools/cropMath.ts';
+import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
+import {
+  compositeAnnotationsToBlob,
+  cropImageToBlob,
+  rotateImage90Blob,
+  sliceImageToGridBlobs,
+} from './imageCanvasProcessor.ts';
 import type { ImageToolGraphNode, ResolvedImageEditModel } from '../../../../shared/imageTools/types.ts';
+
+const activeImageControllers = new Map<string, AbortController>();
+
+function controllerKey(origin: string, nodeId: string): string {
+  return `${origin}:${nodeId}`;
+}
+
+function isAbortError(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && (error as { name?: string }).name === 'AbortError');
+}
+
+export function abortDerivedImageTask(origin: string, nodeId: string): void {
+  const key = controllerKey(origin, nodeId);
+  const controller = activeImageControllers.get(key);
+  if (controller) {
+    activeImageControllers.delete(key);
+    controller.abort();
+  }
+}
+
+function isImageTaskTargetLive(
+  workspaceId: string,
+  targetNodeId: string,
+  getCurrentWorkspaceId?: () => string | null,
+): boolean {
+  const store = useCanvasStore.getState();
+  return isDerivedTargetStillActive({
+    workspaceId,
+    targetNodeId,
+    currentWorkspaceId: getCurrentWorkspaceId ? getCurrentWorkspaceId() : workspaceId,
+    currentNodes: store.nodes as unknown as Array<{ id: string; data?: Record<string, unknown> }>,
+  });
+}
 
 function computeGroupExpansionPatches(
   currentNodes: readonly unknown[],
@@ -45,59 +96,83 @@ function selectNodeById(nodeId: string): void {
 export async function runLocalDerivedImageTool(input: {
   sourceNodeId: string;
   workspaceId: string;
-  origin: string;
+  origin: DerivedTaskOrigin;
   label: string;
   filename: string;
   aspectWidth?: number;
   aspectHeight?: number;
-  produce: () => Promise<{ blob: Blob; width: number; height: number }>;
+  existingNodeId?: string;
+  extraData?: Record<string, unknown>;
+  getCurrentWorkspaceId?: () => string | null;
+  produce: (signal: AbortSignal) => Promise<{ blob: Blob; width: number; height: number }>;
   onError: (message: string) => void;
 }): Promise<string | null> {
+  if (input.existingNodeId && isDerivedTaskActive(input.origin, input.existingNodeId)) {
+    return input.existingNodeId;
+  }
   const store = useCanvasStore.getState();
   const source = store.nodes.find((n) => n.id === input.sourceNodeId) as ImageToolGraphNode | undefined;
-  if (!source) return null;
+  if (!source && !input.existingNodeId) return null;
 
-  const sourceWidth = Number((source.data as Record<string, unknown> | undefined)?.nodeWidth) || IMAGE_TOOL_DEFAULT_WIDTH;
+  const sourceWidth = Number((source?.data as Record<string, unknown> | undefined)?.nodeWidth) || IMAGE_TOOL_DEFAULT_WIDTH;
   const plan = planDerivedImageNode({
     sourceNodeId: input.sourceNodeId,
-    sourcePosition: source.position ?? { x: 0, y: 0 },
+    sourcePosition: source?.position ?? { x: 0, y: 0 },
     sourceNodeWidth: sourceWidth,
-    parentGroupId: source.parentId,
+    parentGroupId: source?.parentId,
     origin: input.origin,
     label: input.label,
     aspectWidth: input.aspectWidth,
     aspectHeight: input.aspectHeight,
+    existingNodeId: input.existingNodeId,
+    extraData: {
+      ...(input.extraData ?? {}),
+      __workspaceId: input.workspaceId,
+    },
     currentNodes: store.nodes as unknown as ImageToolGraphNode[],
   });
 
-  const groupPatches = computeGroupExpansionPatches(
-    store.nodes,
-    source.parentId,
-    plan.addNodes,
-  );
+  const groupPatches = input.existingNodeId
+    ? []
+    : computeGroupExpansionPatches(store.nodes, source?.parentId, plan.addNodes);
   store.applyCanvasInputMutation(
     {
       addNodes: plan.addNodes as never[],
       addEdges: plan.addEdges as never[],
       nodePatches: [...plan.nodePatches, ...groupPatches] as never[],
     },
-    { undoStep: true },
+    { undoStep: !input.existingNodeId },
   );
-  selectNodeById(plan.targetNodeId);
+  if (!input.existingNodeId) {
+    selectNodeById(plan.targetNodeId);
+  }
+
+  const controller = new AbortController();
+  const key = controllerKey(input.origin, plan.targetNodeId);
+  activeImageControllers.set(key, controller);
+  registerDerivedTask(input.origin, plan.targetNodeId);
 
   try {
-    const { blob, width, height } = await input.produce();
-    const controller = new AbortController();
+    const { blob, width, height } = await input.produce(controller.signal);
+    if (controller.signal.aborted || !isImageTaskTargetLive(input.workspaceId, plan.targetNodeId, input.getCurrentWorkspaceId)) {
+      return null;
+    }
     const uploaded = await importMediaBytes(input.workspaceId, blob, {
       signal: controller.signal,
       originalName: input.filename,
     });
+    if (controller.signal.aborted || !isImageTaskTargetLive(input.workspaceId, plan.targetNodeId, input.getCurrentWorkspaceId)) {
+      return null;
+    }
     const relPath = uploaded.item.relative_path;
     const mediaUrl = `/omnimux-workflow/api/workspaces/${encodeURIComponent(input.workspaceId)}/file?rel=${encodeURIComponent(relPath)}`;
 
+    const currentNode = useCanvasStore.getState().nodes.find((n) => n.id === plan.targetNodeId);
+    const existingWidth = Number((currentNode?.data as Record<string, unknown> | undefined)?.nodeWidth);
     const patches = planDerivedImageSettlement({
       targetNodeId: plan.targetNodeId,
       label: input.label,
+      ...(Number.isFinite(existingWidth) && existingWidth > 0 ? { nodeWidth: existingWidth } : {}),
       result: {
         mediaUrl,
         relativePath: relPath,
@@ -112,11 +187,19 @@ export async function runLocalDerivedImageTool(input: {
     useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: patches as never[] });
     return plan.targetNodeId;
   } catch (error) {
+    if (controller.signal.aborted || isAbortError(error) || !isImageTaskTargetLive(input.workspaceId, plan.targetNodeId, input.getCurrentWorkspaceId)) {
+      return null;
+    }
     const message = error instanceof Error && error.message ? error.message : 'Image processing failed';
     const patches = planDerivedImageSettlement({ targetNodeId: plan.targetNodeId, error: message });
     useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: patches as never[] });
     input.onError(message);
     return null;
+  } finally {
+    if (activeImageControllers.get(key) === controller) {
+      activeImageControllers.delete(key);
+    }
+    releaseDerivedTask(input.origin, plan.targetNodeId);
   }
 }
 
@@ -231,55 +314,91 @@ export async function runLocalGridSplitTool(input: {
   baseLabel: string;
   rows: number;
   cols: number;
+  getCurrentWorkspaceId?: () => string | null;
   onError: (message: string) => void;
 }): Promise<string[]> {
   const store = useCanvasStore.getState();
   const source = store.nodes.find((n) => n.id === input.sourceNodeId) as ImageToolGraphNode | undefined;
   if (!source) return [];
 
-  let sliced: Awaited<ReturnType<typeof sliceImageToGridBlobs>>;
-  try {
-    sliced = await sliceImageToGridBlobs(
-      input.imageUrl,
-      (w, h) => computeGridSliceRects(w, h, input.rows, input.cols),
-    );
-  } catch (error) {
-    input.onError(error instanceof Error && error.message ? error.message : 'Grid split failed');
-    return [];
-  }
+  const sourceData = (source.data as Record<string, unknown> | undefined) ?? {};
+  const dims = sourceData.dimensions as { width?: number; height?: number } | undefined;
+  const estimatedWidth = Number(dims?.width) || Number(sourceData.nodeWidth) || 1024;
+  const estimatedHeight = Number(dims?.height) || Number(sourceData.nodeHeight) || 1024;
+  const sourceWidth = Number(sourceData.nodeWidth) || IMAGE_TOOL_DEFAULT_WIDTH;
 
-  // Re-read fresh canvas snapshot after async image decode/slice so concurrent
-  // node moves, deletions, or sibling additions are never overwritten.
-  const latestStore = useCanvasStore.getState();
-  const latestSource = latestStore.nodes.find((n) => n.id === input.sourceNodeId) as ImageToolGraphNode | undefined;
-  if (!latestSource) return [];
-
-  const sourceWidth = Number((latestSource.data as Record<string, unknown> | undefined)?.nodeWidth) || IMAGE_TOOL_DEFAULT_WIDTH;
   const plan = planGridSplitDownstream({
     sourceNodeId: input.sourceNodeId,
-    sourcePosition: latestSource.position ?? { x: 0, y: 0 },
+    sourcePosition: source.position ?? { x: 0, y: 0 },
     sourceNodeWidth: sourceWidth,
-    parentGroupId: latestSource.parentId,
+    parentGroupId: source.parentId,
     baseLabel: input.baseLabel,
-    imageWidth: sliced.width,
-    imageHeight: sliced.height,
+    imageWidth: Math.max(input.cols, Math.round(estimatedWidth)),
+    imageHeight: Math.max(input.rows, Math.round(estimatedHeight)),
     rows: input.rows,
     cols: input.cols,
-    currentNodes: latestStore.nodes as unknown as ImageToolGraphNode[],
+    sourceImageUrl: input.imageUrl,
+    workspaceId: input.workspaceId,
+    currentNodes: store.nodes as unknown as ImageToolGraphNode[],
   });
 
-  latestStore.applyCanvasInputMutation(
+  // Provision placeholder task cards immediately before asynchronous slicing begins.
+  store.applyCanvasInputMutation(
     {
       addNodes: plan.addNodes as never[],
       addEdges: plan.addEdges as never[],
       nodePatches: computeGroupExpansionPatches(
-        latestStore.nodes,
-        latestSource.parentId,
+        store.nodes,
+        source.parentId,
         plan.addNodes,
       ) as never[],
     },
     { undoStep: true },
   );
+
+  const controller = new AbortController();
+  for (const tile of plan.tiles) {
+    activeImageControllers.set(controllerKey(IMAGE_GRID_SPLIT_ORIGIN, tile.nodeId), controller);
+    registerDerivedTask(IMAGE_GRID_SPLIT_ORIGIN, tile.nodeId);
+  }
+
+  const releaseAllTiles = () => {
+    for (const tile of plan.tiles) {
+      const key = controllerKey(IMAGE_GRID_SPLIT_ORIGIN, tile.nodeId);
+      if (activeImageControllers.get(key) === controller) {
+        activeImageControllers.delete(key);
+      }
+      releaseDerivedTask(IMAGE_GRID_SPLIT_ORIGIN, tile.nodeId);
+    }
+  };
+
+  let sliced: Awaited<ReturnType<typeof sliceImageToGridBlobs>>;
+  try {
+    sliced = await sliceImageToGridBlobs(
+      input.imageUrl,
+      (w, h) => computeGridSliceRects(w, h, input.rows, input.cols),
+      controller.signal,
+    );
+  } catch (error) {
+    const isAborted = controller.signal.aborted || isAbortError(error);
+    if (!isAborted) {
+      const msg = error instanceof Error && error.message ? error.message : 'Grid split failed';
+      const errorPatches = plan.tiles
+        .filter((tile) => isImageTaskTargetLive(input.workspaceId, tile.nodeId, input.getCurrentWorkspaceId))
+        .flatMap((tile) => planDerivedImageSettlement({ targetNodeId: tile.nodeId, error: msg }));
+      if (errorPatches.length > 0) {
+        useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: errorPatches as never[] });
+      }
+      input.onError(msg);
+    }
+    releaseAllTiles();
+    return [];
+  }
+
+  if (controller.signal.aborted) {
+    releaseAllTiles();
+    return [];
+  }
 
   const sliceByKey = new Map(sliced.slices.map((s) => [`${s.row}:${s.col}`, s]));
   const succeededIds: string[] = [];
@@ -292,12 +411,17 @@ export async function runLocalGridSplitTool(input: {
       const tile = plan.tiles[idx]!;
       const item = sliceByKey.get(`${tile.row}:${tile.col}`);
       if (!item) continue;
+      if (controller.signal.aborted || !isImageTaskTargetLive(input.workspaceId, tile.nodeId, input.getCurrentWorkspaceId)) {
+        continue;
+      }
       try {
-        const controller = new AbortController();
         const uploaded = await importMediaBytes(input.workspaceId, item.blob, {
           signal: controller.signal,
           originalName: `grid_${input.rows}x${input.cols}_${tile.row + 1}_${tile.col + 1}_${Date.now()}.png`,
         });
+        if (controller.signal.aborted || !isImageTaskTargetLive(input.workspaceId, tile.nodeId, input.getCurrentWorkspaceId)) {
+          continue;
+        }
         const relPath = uploaded.item.relative_path;
         const mediaUrl = `/omnimux-workflow/api/workspaces/${encodeURIComponent(input.workspaceId)}/file?rel=${encodeURIComponent(relPath)}`;
         const patches = planDerivedImageSettlement({
@@ -318,6 +442,9 @@ export async function runLocalGridSplitTool(input: {
         useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: patches as never[] });
         succeededIds.push(tile.nodeId);
       } catch (error) {
+        if (controller.signal.aborted || isAbortError(error) || !isImageTaskTargetLive(input.workspaceId, tile.nodeId, input.getCurrentWorkspaceId)) {
+          continue;
+        }
         const msg = error instanceof Error && error.message ? error.message : 'Tile save failed';
         const patches = planDerivedImageSettlement({ targetNodeId: tile.nodeId, error: msg });
         useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: patches as never[] });
@@ -326,8 +453,135 @@ export async function runLocalGridSplitTool(input: {
     }
   };
 
-  await Promise.all(
-    Array.from({ length: Math.min(GRID_UPLOAD_CONCURRENCY, plan.tiles.length) }, () => worker()),
-  );
-  return succeededIds;
+  try {
+    await Promise.all(
+      Array.from({ length: Math.min(GRID_UPLOAD_CONCURRENCY, plan.tiles.length) }, () => worker()),
+    );
+    return succeededIds;
+  } finally {
+    releaseAllTiles();
+  }
+}
+
+export async function retryLocalDerivedImageNode(input: {
+  targetNodeId: string;
+  workspaceId: string;
+  nodeData: Record<string, unknown>;
+  label?: string;
+  sourceUnavailableMessage: string;
+  getCurrentWorkspaceId?: () => string | null;
+  onError: (message: string) => void;
+}): Promise<string | null> {
+  const origin = typeof input.nodeData.origin === 'string' ? input.nodeData.origin : '';
+  if (
+    origin !== IMAGE_ROTATE_ORIGIN
+    && origin !== IMAGE_CROP_ORIGIN
+    && origin !== IMAGE_GRID_SPLIT_ORIGIN
+    && origin !== IMAGE_ANNOTATE_ORIGIN
+  ) {
+    return null;
+  }
+  const store = useCanvasStore.getState();
+  const rawSourceId = input.nodeData.sourceImageNodeId;
+  const sourceNodeId = typeof rawSourceId === 'string' && rawSourceId
+    ? rawSourceId
+    : store.edges.find((e) => e.target === input.targetNodeId)?.source ?? '';
+  const sourceNode = sourceNodeId ? store.nodes.find((n) => n.id === sourceNodeId) : undefined;
+  const sourceData = (sourceNode?.data as Record<string, unknown> | undefined) ?? {};
+  const sourceUrl = (typeof sourceData.previewUrl === 'string' && sourceData.previewUrl)
+    || (typeof sourceData.mediaUrl === 'string' && sourceData.mediaUrl)
+    || (typeof input.nodeData.sourceImageUrl === 'string' && input.nodeData.sourceImageUrl)
+    || '';
+
+  if (!sourceUrl) {
+    input.onError(input.sourceUnavailableMessage);
+    return null;
+  }
+
+  const label = input.label || (typeof input.nodeData.label === 'string' ? input.nodeData.label : origin);
+  if (origin === IMAGE_ROTATE_ORIGIN) {
+    return runLocalDerivedImageTool({
+      sourceNodeId,
+      existingNodeId: input.targetNodeId,
+      workspaceId: input.workspaceId,
+      origin: IMAGE_ROTATE_ORIGIN,
+      label,
+      filename: `rotated_${Date.now()}.png`,
+      extraData: { sourceImageUrl: sourceUrl },
+      getCurrentWorkspaceId: input.getCurrentWorkspaceId,
+      produce: (signal) => rotateImage90Blob(sourceUrl, signal),
+      onError: input.onError,
+    });
+  }
+  if (origin === IMAGE_CROP_ORIGIN) {
+    const cropRect = input.nodeData.cropRect as CropRect | undefined;
+    if (!cropRect || !Number.isFinite(cropRect.width) || !Number.isFinite(cropRect.height)) {
+      input.onError(input.sourceUnavailableMessage);
+      return null;
+    }
+    return runLocalDerivedImageTool({
+      sourceNodeId,
+      existingNodeId: input.targetNodeId,
+      workspaceId: input.workspaceId,
+      origin: IMAGE_CROP_ORIGIN,
+      label,
+      filename: `cropped_${Date.now()}.png`,
+      extraData: { sourceImageUrl: sourceUrl, cropRect },
+      getCurrentWorkspaceId: input.getCurrentWorkspaceId,
+      produce: (signal) => cropImageToBlob(sourceUrl, (w, h) => normalizedCropToPixels(cropRect, w, h), signal),
+      onError: input.onError,
+    });
+  }
+  if (origin === IMAGE_ANNOTATE_ORIGIN) {
+    const annotateItems = Array.isArray(input.nodeData.annotateItems)
+      ? (input.nodeData.annotateItems as AnnotationItem[])
+      : [];
+    if (annotateItems.length === 0) {
+      input.onError(input.sourceUnavailableMessage);
+      return null;
+    }
+    return runLocalDerivedImageTool({
+      sourceNodeId,
+      existingNodeId: input.targetNodeId,
+      workspaceId: input.workspaceId,
+      origin: IMAGE_ANNOTATE_ORIGIN,
+      label,
+      filename: `annotated_${Date.now()}.png`,
+      extraData: { sourceImageUrl: sourceUrl, annotateItems },
+      getCurrentWorkspaceId: input.getCurrentWorkspaceId,
+      produce: (signal) => compositeAnnotationsToBlob(sourceUrl, annotateItems, signal),
+      onError: input.onError,
+    });
+  }
+  // IMAGE_GRID_SPLIT_ORIGIN: re-slice only this tile in place.
+  const gridRows = Number(input.nodeData.gridRows);
+  const gridCols = Number(input.nodeData.gridCols);
+  const gridRow = Number(input.nodeData.gridRow);
+  const gridCol = Number(input.nodeData.gridCol);
+  if (
+    !Number.isInteger(gridRows) || !Number.isInteger(gridCols)
+    || !Number.isInteger(gridRow) || !Number.isInteger(gridCol)
+  ) {
+    input.onError(input.sourceUnavailableMessage);
+    return null;
+  }
+  return runLocalDerivedImageTool({
+    sourceNodeId,
+    existingNodeId: input.targetNodeId,
+    workspaceId: input.workspaceId,
+    origin: IMAGE_GRID_SPLIT_ORIGIN,
+    label,
+    filename: `grid_${gridRows}x${gridCols}_${gridRow + 1}_${gridCol + 1}_${Date.now()}.png`,
+    extraData: { sourceImageUrl: sourceUrl, gridRows, gridCols, gridRow, gridCol },
+    getCurrentWorkspaceId: input.getCurrentWorkspaceId,
+    produce: (signal) => cropImageToBlob(sourceUrl, (w, h) => {
+      const targetRect = computeGridSliceRects(w, h, gridRows, gridCols)
+        .find((r) => r.row === gridRow && r.col === gridCol);
+      if (!targetRect) {
+        throw new Error('Grid tile bounds not found');
+      }
+      return { x: targetRect.x, y: targetRect.y, width: targetRect.width, height: targetRect.height };
+    }, signal),
+    onError: input.onError,
+  });
 }

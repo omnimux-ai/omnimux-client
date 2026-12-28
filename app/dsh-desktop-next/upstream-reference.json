@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/deepseek-ai/deepseek-harness",
-  "commit": "42235f1263a2e7bd2e07617d27f498dcbb77a261",
-  "version": "0.3.0-rc.5",
+  "commit": "22f5e5ba5fe4990824a6d5101e75d752763d9ac0",
+  "version": "0.4.0-alpha.2",
   "files": [
     {
       "upstream": "apps/desktop/src/host-process.ts",
@@ -45,7 +45,9 @@
     {
       "upstream": "apps/desktop/src/single-instance.ts",
       "local": "src/single-instance.ts",
-      "upstreamSha256": "dc6a6e263a6fdedc3f1cfacb97eb6f60dd5b04ad5d3b02daae4640f2e30a5150"
+      "upstreamSha256": "dc6a6e263a6fdedc3f1cfacb97eb6f60dd5b04ad5d3b02daae4640f2e30a5150",
+      "commit": "42235f1263a2e7bd2e07617d27f498dcbb77a261",
+      "version": "0.3.0-rc.5"
     },
     {
       "upstream": "apps/desktop/tests/host-process.spec.ts",
@@ -74,12 +76,16 @@
     {
       "upstream": "apps/desktop/tests/single-instance.spec.ts",
       "local": "tests/single-instance.spec.ts",
-      "upstreamSha256": "763eb83b7e2c5082ab1ee31c2a21916f636a3921de0d7fad6485de9a849bd97b"
+      "upstreamSha256": "763eb83b7e2c5082ab1ee31c2a21916f636a3921de0d7fad6485de9a849bd97b",
+      "commit": "42235f1263a2e7bd2e07617d27f498dcbb77a261",
+      "version": "0.3.0-rc.5"
     },
     {
       "upstream": "apps/desktop/src/preload-platform.ts",
       "local": "src/preload-platform.ts",
-      "upstreamSha256": "ab7e89b0a65c650a264a611f2abf3cc43346be796e2dbc9d24b0d04f7b96212f"
+      "upstreamSha256": "ab7e89b0a65c650a264a611f2abf3cc43346be796e2dbc9d24b0d04f7b96212f",
+      "commit": "42235f1263a2e7bd2e07617d27f498dcbb77a261",
+      "version": "0.3.0-rc.5"
     },
     {
       "upstream": "apps/desktop/src/preload-theme.ts",
@@ -89,7 +95,9 @@
     {
       "upstream": "apps/desktop/src/preload-windows.ts",
       "local": "src/preload-windows.ts",
-      "upstreamSha256": "776cf6acd3ab4286844913a9f94bf7d3979186d846cda9f53e25a072d2f7e218"
+      "upstreamSha256": "776cf6acd3ab4286844913a9f94bf7d3979186d846cda9f53e25a072d2f7e218",
+      "commit": "42235f1263a2e7bd2e07617d27f498dcbb77a261",
+      "version": "0.3.0-rc.5"
     },
     {
       "upstream": "apps/desktop/src/preload-menu.ts",
@@ -211,7 +219,9 @@
     {
       "upstream": "apps/desktop/src/quit-confirmation.ts",
       "local": "src/quit-confirmation.ts",
-      "upstreamSha256": "5dfd6db2073a0cf43204af8138ccd000d0b8e04bff43ea773406afb4c3c3d5f9"
+      "upstreamSha256": "5dfd6db2073a0cf43204af8138ccd000d0b8e04bff43ea773406afb4c3c3d5f9",
+      "commit": "42235f1263a2e7bd2e07617d27f498dcbb77a261",
+      "version": "0.3.0-rc.5"
     },
     {
       "upstream": "apps/desktop/tests/quit-confirmation.spec.ts",
@@ -221,17 +231,23 @@
     {
       "upstream": "apps/desktop-host/src/quit-inspection.ts",
       "local": "src/host/quit-inspection.ts",
-      "upstreamSha256": "d732d8706a6fe5eb993c4dfd90fdec7203889507b0b13b957cfebebd80cd16e2"
+      "upstreamSha256": "d732d8706a6fe5eb993c4dfd90fdec7203889507b0b13b957cfebebd80cd16e2",
+      "commit": "42235f1263a2e7bd2e07617d27f498dcbb77a261",
+      "version": "0.3.0-rc.5"
     },
     {
       "upstream": "apps/desktop-host/src/update-tasks.ts",
       "local": "src/host/quit-inspection.ts",
-      "upstreamSha256": "ace98160f307323fd04055dc990ab1d52faeb848a0a03ec9cf43c475fad9972b"
+      "upstreamSha256": "ace98160f307323fd04055dc990ab1d52faeb848a0a03ec9cf43c475fad9972b",
+      "commit": "42235f1263a2e7bd2e07617d27f498dcbb77a261",
+      "version": "0.3.0-rc.5"
     },
     {
       "upstream": "apps/desktop-host/tests/quit-inspection.spec.ts",
       "local": "tests/quit-inspection.spec.ts",
-      "upstreamSha256": "148f297350767e8831ab02b13658bebd3237834d4340daeb8053215ef2acd570"
+      "upstreamSha256": "148f297350767e8831ab02b13658bebd3237834d4340daeb8053215ef2acd570",
+      "commit": "42235f1263a2e7bd2e07617d27f498dcbb77a261",
+      "version": "0.3.0-rc.5"
     }
   ]
 }

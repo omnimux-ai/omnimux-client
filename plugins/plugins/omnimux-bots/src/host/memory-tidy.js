@@ -117,6 +117,7 @@ export function installTidy(rt, memory) {
     truncateStep,
     writeText,
     botShot,
+    auxiliaryShot,
     languageNow,
     allEntries,
     entryProblem,
@@ -579,18 +580,21 @@ export function installTidy(rt, memory) {
         kind: 'memory',
         cacheKey,
       }
-      const shotOptions = crossProviderRequest === undefined && !profileChanged
-        ? undefined
-        : {
-            ...(crossProviderRequest === undefined ? {} : { crossProviderText: crossProviderRequest }),
-            forbidCrossProvider: profileChanged,
-            onCrossProvider: () => { crossProviderUsed = true },
-          }
+      const shotOptions = {
+        ...(job.scope.kind === 'group' ? { roomId: job.scope.roomId } : {}),
+        ...(job.scope.kind === 'bot' ? { privacyRestricted: job.keeper?.private === true } : {}),
+        ...(crossProviderRequest === undefined ? {} : { crossProviderText: crossProviderRequest }),
+        ...(profileChanged ? { forbidCrossProvider: true } : {}),
+        onCrossProvider: () => { crossProviderUsed = true },
+        validate: raw => parseTidy(raw) !== undefined,
+        taskLabel: 'memory tidy',
+      }
 
       usedLlm = true
       let rawReply
+      const runTidyShot = auxiliaryShot ?? botShot
       try {
-        rawReply = await botShot(
+        rawReply = await runTidyShot(
           job.keeper,
           tidySystem({ who: job.who, max: cap, scopeKind: job.scope.kind, profileChanged }),
           request,
@@ -703,6 +707,20 @@ export function installTidy(rt, memory) {
       ))
 
       const retiredLogPath = join(folder, RETIRED_LOG)
+      const extractLinesFromJsonl = (rawText) => {
+        const lines = []
+        for (const row of String(rawText ?? '').split('\n')) {
+          if (!row) continue
+          try {
+            const rec = JSON.parse(row)
+            if (typeof rec?.line === 'string' && rec.line !== '') lines.push(rec.line)
+          } catch (err) {
+            rt.warn?.('omnimux-bots: skipped unreadable retired memory row during undo for %s: %s', scopeId, err?.message ?? err)
+          }
+        }
+        return lines
+      }
+      let restoredLines = []
       if (typeof snap.retiredOffset === 'number') {
         const tail = readAppendedTail(retiredLogPath, snap.retiredOffset)
         if (tail === undefined) throw codedError(conflictMsg, 'conflict')
@@ -710,9 +728,16 @@ export function installTidy(rt, memory) {
           if (tail.length !== 0) throw codedError(conflictMsg, 'conflict')
         } else {
           if (digestSha256(tail) !== snap.retiredHash) throw codedError(conflictMsg, 'conflict')
+          restoredLines = extractLinesFromJsonl(tail.toString('utf8'))
           steps.push(snap.retiredOffset === 0 ? removeStep(retiredLogPath) : truncateStep(retiredLogPath, snap.retiredOffset))
         }
       } else if (typeof snap.retiredBefore === 'string') {
+        const currentRetired = readFileOrNull(RETIRED_LOG) ?? ''
+        if (!currentRetired.startsWith(snap.retiredBefore)) {
+          throw codedError(conflictMsg, 'conflict')
+        }
+        const removedPart = currentRetired.slice(snap.retiredBefore.length)
+        restoredLines = extractLinesFromJsonl(removedPart)
         steps.push(snap.retiredBefore === '' ? removeStep(retiredLogPath) : writeStep(retiredLogPath, snap.retiredBefore))
       }
 
@@ -724,7 +749,14 @@ export function installTidy(rt, memory) {
         op: 'tidy-undo',
         scope: scopeId,
         steps,
-        row: { op: 'tidy-undo', scope: scopeId, batch, actor: 'user', actorName: 'user' },
+        row: {
+          op: 'tidy-undo',
+          scope: scopeId,
+          batch,
+          actor: 'user',
+          actorName: 'user',
+          ...(restoredLines.length > 0 ? { restoredLines } : {}),
+        },
       })
     })
   }
@@ -791,9 +823,28 @@ export function installTidy(rt, memory) {
   }
 
   const failureMap = new Map()
+  const activeTidies = new Map()
   let roundRobinCursor = 0
   let inFlight = false
   let stopped = false
+
+  function runSingleFlightTidy(job, opts) {
+    const key = scopeKey(job.scope)
+    const existing = activeTidies.get(key)
+    if (existing) return existing
+    rt.emitMemoryChanged?.({ op: 'tidy-start', scope: key })
+    const promise = runScopeTidy(job, opts).finally(() => {
+      if (activeTidies.get(key) === promise) activeTidies.delete(key)
+      rt.emitMemoryChanged?.({ op: 'tidy-end', scope: key })
+    })
+    activeTidies.set(key, promise)
+    return promise
+  }
+
+  function isTidying(scopes) {
+    if (!scopes || typeof scopes !== 'object') return false
+    return Object.values(scopes).some(scope => scope && activeTidies.has(scopeKey(scope)))
+  }
 
   function nextBackoffMs(attempts) {
     if (typeof config.memoryTidyBackoffMs === 'number' && config.memoryTidyBackoffMs >= 0) {
@@ -818,6 +869,7 @@ export function installTidy(rt, memory) {
         const idx = (start + offset) % scopeList.length
         const job = scopeList[idx]
         const key = scopeKey(job.scope)
+        if (activeTidies.has(key)) continue
         const prior = failureMap.get(key)
         if (prior && now < prior.until) continue
         const reason = reasonToTidy(job)
@@ -830,7 +882,7 @@ export function installTidy(rt, memory) {
       roundRobinCursor = (chosen.idx + 1) % scopeList.length
 
       try {
-        await runScopeTidy(chosen.job, { expiredOnly: chosen.reason === 'expired', reason: chosen.reason })
+        await runSingleFlightTidy(chosen.job, { expiredOnly: chosen.reason === 'expired', reason: chosen.reason })
         failureMap.delete(chosen.key)
       } catch (err) {
         const attempts = (failureMap.get(chosen.key)?.count ?? 0) + 1
@@ -884,6 +936,11 @@ export function installTidy(rt, memory) {
 
   async function tidyNow(key) {
     await rt.load()
+    const existing = activeTidies.get(key)
+    if (existing) {
+      await existing
+      return
+    }
     const job = enumerateScopes().find(item => scopeKey(item.scope) === key)
     if (!job) return
     const last = readLastRecord(job.scope)
@@ -893,7 +950,7 @@ export function installTidy(rt, memory) {
       || (last?.profileHash !== undefined && last.profileHash !== profileHashOf(job.keeper))
     )
     if (dirty || last?.day !== today()) {
-      await runScopeTidy(job, { reason: dirty ? 'profile' : 'changed' })
+      await runSingleFlightTidy(job, { reason: dirty ? 'profile' : 'changed' })
       failureMap.delete(key)
     }
   }
@@ -928,6 +985,7 @@ export function installTidy(rt, memory) {
     undoTidy,
     tidyNow,
     tidyTick,
+    isTidying,
     forgetScope,
     close,
   }

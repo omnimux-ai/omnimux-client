@@ -4,6 +4,13 @@ This log records upstream synchronization decisions between OmniMux (`app/`) and
 
 ---
 
+## DSH 0.4.0-alpha.2 integration
+
+- **Auto-merge**. Pin [DSH Alpha.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.2) at `22f5e5ba5fe4990824a6d5101e75d752763d9ac0`. Rebuild the 449 official runtime archives for Desktop Next. The product channel name stays unchanged.
+- **Template-resolve**. Update the plugin manager for the two-pane layout and adapt the session search, environment selection and completion events to the pinned Host. Keep shutdown acknowledgement and proxy behaviour. Drop the retired Ralph bundle patch. Rebuild the Agents Anywhere bridge from its pinned source.
+- **User-confirm**. Accept the workspace, schedule and session format transition after a complete recovery archive. Reverting requires the earlier application and data together. Records added after the upgrade may be lost. Keep Computer Use and requests for system input opt-in, keep approvals for individual tools inside programs and allow local drag only with a verified local source. Move the three existing scan records to the matching patch names. The model check still requires both the path and the full identifier.
+- **Reject**. Do not infer workspace membership from a shared directory, expose private Bot sessions in project search, or change the release channel for existing installations. See the [acceptance criteria](../../../specs/dsh-040-alpha2.spec.md).
+
 ## DSH 0.3.0-rc.5 integration
 
 - **Auto-merge**. Track [DSH RC.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.5) at `42235f1263a2e7bd2e07617d27f498dcbb77a261`. This updates PowerShell execution when a description is absent and avoids inferring an exit status for commands moved to the background.

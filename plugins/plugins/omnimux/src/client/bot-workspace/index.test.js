@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createElement } from 'react'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { JSDOM } from 'jsdom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { BOT_TREE_SLOT, registerBotWorkspace } from './index.js'
 import { loadSlotLedgerFixture } from '../../../tests/fixtures/slot-ledger.mjs'
@@ -12,6 +14,7 @@ const { SlotCore } = await loadSlotLedgerFixture()
 const SLOT = 'sidebar.workspaces'
 const FLOW = 'sidebar.workspaces.directoryFlow'
 const FLOW_ALIAS = 'omnimux.bots.projects.directoryFlow'
+const HEADER_ALIAS = 'omnimux.bots.projects.header.action'
 const ROW = 'sidebar.workspaces.session.row.action'
 const ROW_ALIAS = 'omnimux.bots.projects.row.action'
 const SINGLE = { kind: 'single', scope: 'root' }
@@ -19,12 +22,13 @@ const LIST = { kind: 'list', scope: 'root' }
 const INLINE = { ...LIST, inline: true }
 const NATIVE_CHILDREN = {
   [FLOW]: SINGLE,
+  'sidebar.workspaces.header.action': LIST,
   [ROW]: LIST,
   'sidebar.session.row.leading': INLINE,
   'sidebar.session.row.trailing': INLINE,
   'sidebar.session.row.hover': LIST,
 }
-const RELEASE = { version: '0.3.0-rc.5', commit: '42235f1' }
+const RELEASE = { version: '0.4.0-alpha.2', commit: '22f5e5b' }
 const settled = () => new Promise(resolve => setImmediate(resolve))
 
 function observable(initial) {
@@ -246,6 +250,8 @@ test('passes native scroll and action bindings through in both sidebar widths', 
   assert.equal(nativeProps.open, open)
   assert.equal(nativeProps.expandSidebar, expandSidebar)
   assert.deepEqual(calls, [{ name: BOT_TREE_SLOT, owner: { wide: true, expandSidebar }, options: undefined }])
+  nativeProps.renderSlot('sidebar.workspaces.header.action', { busy: false })
+  assert.deepEqual(calls.at(-1), { name: HEADER_ALIAS, owner: { busy: false }, options: undefined })
   nativeProps.renderSlot(ROW, { sessionId: 'project' }, { only: 'pin' })
   assert.deepEqual(calls.at(-1), { name: ROW_ALIAS, owner: { sessionId: 'project' }, options: { only: 'pin' } })
   assert.equal(renderToStaticMarkup(createElement(entry.component, { ...props, wide: false })), '<button aria-label="Bots"></button><main>项目section.sessions</main>')
@@ -255,12 +261,13 @@ test('passes native scroll and action bindings through in both sidebar widths', 
   dispose()
 })
 
-test('uses the owner route only for the managed Projects search and passes through native search with no Bots', async t => {
+test('checks Project excerpts through the owner route even before Bot ownership or the tree is available', async t => {
   const { ctx, slots, bots, renderShell, nativeStore } = fixture()
   renderShell()
-  const nativeResult = { items: [{ sessionId: 'bot-old', snippet: 'marker' }], hasMore: true }
-  const nativeSearch = async () => nativeResult
-  ctx.sessions.search = nativeSearch
+  const nativeFrame = { type: 'matches', items: [{ sessionId: 'bot-old', snippet: 'marker' }] }
+  const complete = { type: 'done', hasMore: false, complete: true, available: true }
+  const nativeSearch = async function* () { yield nativeFrame; yield complete }
+  ctx.sessions.searchStream = nativeSearch
   let browserProps
   slots.register({
     name: SLOT, module: '@deepseek-ai/dsh-client-ui-workspace', children: NATIVE_CHILDREN,
@@ -268,7 +275,6 @@ test('uses the owner route only for the managed Projects search and passes throu
   }, props => { browserProps = props; return null })
   const native = managedEntry(slots)
   const dispose = registerBotWorkspace(ctx)
-  t.after(dispose)
   const entry = managedEntry(slots)
   const bindings = entry.inject()
   function render() {
@@ -278,29 +284,115 @@ test('uses the owner route only for the managed Projects search and passes throu
       useProjectOwnership: selector => selector(bindings.hooks.projectOwnership.getSnapshot()),
     }))
   }
-  const scopedResult = { items: [{ sessionId: 'project', snippet: 'marker' }], hasMore: false }
+  const items = [{ sessionId: 'project', field: 'prompt', snippet: 'marker', highlights: [{ start: 0, end: 6 }] }]
+  const scopedResult = { items, available: true, complete: true, hasMore: false }
   const transport = t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ ok: true, result: scopedResult })))
   const controller = new AbortController()
+  const searchRequest = { query: 'marker', archived: 'only', seen: ['elsewhere'], expanded: true, continuation: true }
 
   render()
-  assert.equal(browserProps.searchSessions, nativeSearch)
-  assert.equal(await browserProps.searchSessions('marker', controller.signal), nativeResult)
+  async function checkExcerpts() {
+    assert.deepEqual(await Array.fromAsync(browserProps.searchSessions(searchRequest, controller.signal)), [
+      { type: 'matches', items }, complete,
+    ])
+  }
+  await checkExcerpts()
+  const previous = bindings.hooks.projectOwnership.getSnapshot()
+  bots.set({ ownedSessionIds: ['bot-old'] })
+  assert.notEqual(bindings.hooks.projectOwnership.getSnapshot(), previous)
   const removeTree = renderBotTree(slots)
   render()
   assert.equal(browserProps.searchResultLimit, 20)
-  assert.deepEqual(await browserProps.searchSessions('marker', controller.signal), scopedResult)
-  assert.equal(transport.mock.callCount(), 1)
+  await checkExcerpts()
+  assert.equal(transport.mock.callCount(), 2)
   const [path, request] = transport.mock.calls[0].arguments
   assert.equal(path, '/omnimux/bots')
   assert.equal(request.signal, controller.signal)
-  assert.deepEqual(JSON.parse(request.body), { action: 'searchProjects', query: 'marker' })
-  assert.equal(ctx.sessions.search, nativeSearch)
+  assert.deepEqual(JSON.parse(request.body), { action: 'searchProjects', request: searchRequest })
+  assert.equal(ctx.sessions.searchStream, nativeSearch)
   assert.equal(native.inject().searchSessions, nativeSearch)
 
-  bots.set({ ownedSessionIds: [] })
-  render()
-  assert.equal(browserProps.searchSessions, nativeSearch)
+  const empty = []
+  for (const phase of ['loading', 'error', 'ready']) {
+    const before = bindings.hooks.projectOwnership.getSnapshot()
+    bots.set({ phase, ownedSessionIds: empty })
+    render()
+    assert.notEqual(bindings.hooks.projectOwnership.getSnapshot(), before)
+    await checkExcerpts()
+  }
   removeTree()
+  render()
+  transport.mock.mockImplementationOnce(async () => new Response(null, { status: 503 }))
+  assert.deepEqual(await Array.fromAsync(browserProps.searchSessions(searchRequest, controller.signal)), [
+    { ...complete, available: false },
+  ])
+  transport.mock.mockImplementationOnce(async () => new Response(null, { status: 403 }))
+  await assert.rejects(checkExcerpts(), /Project content search failed/)
+  await checkExcerpts()
+  dispose()
+  assert.equal(managedEntry(slots).inject().searchSessions, nativeSearch)
+})
+
+test('a mounted Projects search retains its page reference across Bot service recovery and ownership changes', async t => {
+  const dom = new JSDOM('<div id="root"></div>')
+  assert.equal('window' in globalThis || 'document' in globalThis || 'IS_REACT_ACT_ENVIRONMENT' in globalThis, false)
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+  const root = createRoot(document.getElementById('root'))
+  const { ctx, slots, bots, renderShell, nativeStore } = fixture()
+  renderShell()
+  let search
+  slots.register({
+    name: SLOT, module: '@deepseek-ai/dsh-client-ui-workspace', children: NATIVE_CHILDREN,
+    store: nativeStore, locale: 'workspace', inject: () => ({}),
+  }, props => { search = props.searchSessions; return null })
+  const dispose = registerBotWorkspace(ctx)
+  t.after(async () => {
+    await act(async () => root.unmount())
+    dispose()
+    dom.window.close()
+    delete globalThis.window
+    delete globalThis.document
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT
+  })
+  const entry = managedEntry(slots)
+  const { projectOwnership } = entry.inject().hooks
+  const render = () => act(async () => root.render(createElement(entry.component, {
+    wide: false, renderSlot: () => null, t: key => key,
+    useBotTreeAvailable: selector => selector(false),
+    useProjectOwnership: selector => selector(projectOwnership.getSnapshot()),
+  })))
+  const seen = Array.from({ length: 720 }, (_, i) => `session-00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
+  const request = { query: 'marker', expanded: true, continuation: true, seen }
+  assert.ok(Buffer.byteLength(JSON.stringify(request)) > 32768)
+  const signal = new AbortController().signal
+  let offset = 0
+  const transport = t.mock.method(globalThis, 'fetch', async (_, options) => {
+    assert.ok(Buffer.byteLength(options.body) < 256)
+    const { request } = JSON.parse(options.body)
+    if (offset > 0) assert.equal(request.cursor, String(offset))
+    const items = seen.slice(offset, offset + (offset ? 100 : 20)).map(sessionId => ({ sessionId }))
+    offset += items.length
+    return Response.json({ ok: true, result: {
+      items, available: true, complete: true, hasMore: items.length > 0, cursor: String(offset),
+    } })
+  })
+  await render()
+  await Array.fromAsync(search({ query: request.query }, signal))
+  while (offset < seen.length) {
+    await Array.fromAsync(search({ ...request, seen: seen.slice(0, offset) }, signal))
+  }
+  for (const snapshot of [
+    { phase: 'error', ownedSessionIds: [] },
+    { phase: 'ready', ownedSessionIds: [] },
+    { phase: 'ready', ownedSessionIds: ['bot-new'] },
+  ]) {
+    const before = search
+    bots.set(snapshot)
+    await render()
+    assert.notEqual(search, before)
+    await Array.fromAsync(search(request, signal))
+  }
+  assert.equal(transport.mock.callCount(), 11)
 })
 
 test('unknown pin and unsupported child topology leave the native browser elected', async () => {

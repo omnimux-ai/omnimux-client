@@ -426,7 +426,9 @@ function AssetsBody(props) {
             query={feed.query}
             savedIds={cloudSave.savedIds}
             savingIds={cloudSave.savingIds}
+            saveProgressByKey={cloudSave.progressByKey}
             onSave={cloudSave.save}
+            onCancelSave={cloudSave.cancel}
           />
         </div>
       </div>
@@ -536,10 +538,11 @@ function AssetsDialogs(props) {
           t={t}
           asset={feed.detail}
           busy={feed.busy}
+          error={feed.formError}
           onClose={onCloseDetailModal}
           onSave={async (patch) => {
-            await feed.handleSaveDetail(patch)
-            onCloseDetailModal?.()
+            const ok = await feed.handleSaveDetail(patch)
+            if (ok) onCloseDetailModal?.()
           }}
         />
       ) : null}
@@ -994,7 +997,10 @@ export function AssetsStage(props) {
         productIntent={productIntent}
         onProductViewChange={setProductView}
         onOpenProductConversation={handleOpenProductConversation}
-        onEditDetail={() => setDetailModalOpen(true)}
+        onEditDetail={() => {
+          feed.setFormError('')
+          setDetailModalOpen(true)
+        }}
         onBatchReplicate={setBatchRecipeAsset}
         highlightedAssetId={highlightedAssetId}
         generationsSource={generationsSource}
@@ -1011,7 +1017,10 @@ export function AssetsStage(props) {
         t={t}
         feed={feed}
         detailModalOpen={detailModalOpen}
-        onCloseDetailModal={() => setDetailModalOpen(false)}
+        onCloseDetailModal={() => {
+          feed.setFormError('')
+          setDetailModalOpen(false)
+        }}
       />
       {previewTarget && (
         isEditableTextPreview(previewTarget) ? (
@@ -1033,8 +1042,10 @@ export function AssetsStage(props) {
             onClose={() => setPreviewTarget(null)}
             saved={Boolean(previewCloudAsset && isCloudAssetSaved(cloudSave.savedIds, previewCloudAsset, previewTarget.variant))}
             saving={Boolean(previewCloudAsset && cloudSave.savingIds.has(cloudSaveKey(previewCloudAsset, previewTarget.variant)))}
+            saveProgress={previewCloudAsset ? (cloudSave.progressByKey?.[cloudSaveKey(previewCloudAsset, previewTarget.variant)] ?? null) : null}
             onVariantChange={previewCloudAsset ? selectPreviewVariant : undefined}
             onSaveToLocal={previewCloudAsset && permitsCloudAction(previewCloudAsset, 'save') ? savePreviewItem : undefined}
+            onCancelSave={previewCloudAsset && permitsCloudAction(previewCloudAsset, 'save') ? () => cloudSave.cancel?.({ ...previewCloudAsset, variant: previewTarget.variant }) : undefined}
           />
         )
       )}

@@ -32,6 +32,7 @@ const MAX_MANUAL_RETRIES = 5
 export function AutoOpsTab({
   accounts = [],
   devices = [],
+  progressTasks = [],
   onOpenDeviceScreen,
   onOpenAccounts,
   t,
@@ -39,6 +40,9 @@ export function AutoOpsTab({
   reloadAll,
 }) {
   const mountedRef = useRef(true)
+  const planActionInFlightRef = useRef(new Set())
+  const runActionInFlightRef = useRef(new Set())
+  const prevAutoProgressSigRef = useRef('')
   const [subTab, setSubTab] = useState('scripts')
   const [scripts, setScripts] = useState([])
   const [telemetry, setTelemetry] = useState(null)
@@ -60,9 +64,11 @@ export function AutoOpsTab({
   const [runStatusFilter, setRunStatusFilter] = useState('all')
   const [runTriggerFilter, setRunTriggerFilter] = useState('all')
 
-  const refreshData = useCallback(async () => {
-    setLoading(true)
-    setLoadError('')
+  const refreshData = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true)
+      setLoadError('')
+    }
     try {
       const [scriptsRes, dictsRes, plansRes, runsRes] = await Promise.all([
         api.listAutoScripts(),
@@ -78,10 +84,12 @@ export function AutoOpsTab({
       setRuns(Array.isArray(runsRes?.runs) ? runsRes.runs : [])
     } catch (err) {
       if (!mountedRef.current) return
-      const msg = err instanceof Error ? err.message : t('autoLoadError')
-      setLoadError(msg)
+      if (!silent) {
+        const msg = err instanceof Error ? err.message : t('autoLoadError')
+        setLoadError(msg)
+      }
     } finally {
-      if (mountedRef.current) setLoading(false)
+      if (!silent && mountedRef.current) setLoading(false)
     }
   }, [t])
 
@@ -92,6 +100,22 @@ export function AutoOpsTab({
       mountedRef.current = false
     }
   }, [refreshData])
+
+  const autoProgressSig = useMemo(() => {
+    const items = (Array.isArray(progressTasks) ? progressTasks : []).filter((task) => task?.kind === 'automation')
+    return items.map((task) => `${task.id}:${task.status}:${task.updatedAt || ''}`).join('|')
+  }, [progressTasks])
+
+  useEffect(() => {
+    if (!prevAutoProgressSigRef.current) {
+      prevAutoProgressSigRef.current = autoProgressSig
+      return
+    }
+    if (prevAutoProgressSigRef.current !== autoProgressSig) {
+      prevAutoProgressSigRef.current = autoProgressSig
+      void refreshData({ silent: true })
+    }
+  }, [autoProgressSig, refreshData])
 
   const filteredRuns = useMemo(() => {
     const q = runSearch.trim().toLowerCase()
@@ -111,6 +135,8 @@ export function AutoOpsTab({
   )
 
   const handlePlanAction = async (plan, op) => {
+    if (!plan?.id || planActionInFlightRef.current.has(plan.id)) return
+    planActionInFlightRef.current.add(plan.id)
     setBusyId(plan.id)
     try {
       if (op === 'pause') await api.pauseAutoPlan(plan.id)
@@ -126,11 +152,14 @@ export function AutoOpsTab({
     } catch (err) {
       notify?.(err instanceof Error ? err.message : t('errorOperation'), true)
     } finally {
+      planActionInFlightRef.current.delete(plan.id)
       setBusyId(null)
     }
   }
 
   const handleRunRowAction = async (run, op) => {
+    if (!run?.id || runActionInFlightRef.current.has(run.id)) return
+    runActionInFlightRef.current.add(run.id)
     setBusyId(run.id)
     try {
       if (op === 'cancel') await api.cancelAutoRun(run.id, true)
@@ -139,6 +168,7 @@ export function AutoOpsTab({
     } catch (err) {
       notify?.(err instanceof Error ? err.message : t('errorOperation'), true)
     } finally {
+      runActionInFlightRef.current.delete(run.id)
       setBusyId(null)
     }
   }

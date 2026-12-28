@@ -776,6 +776,16 @@ export async function createShareLink(id, payload) {
 }
 
 /**
+ * Cancel an in-flight publish job on a local or cloud inspiration row.
+ * @param {string} id
+ */
+export async function cancelShareLink(id) {
+  return inspirationRequest(`/omnimux/inspiration/local/${encodeURIComponent(id)}/share/cancel`, {
+    method: 'POST',
+  })
+}
+
+/**
  * 基于商品生成 10 维结构化关键词雷达
  * @param {object} product
  */

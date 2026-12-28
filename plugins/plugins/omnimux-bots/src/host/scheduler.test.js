@@ -989,13 +989,20 @@ test('scheduler can retry after the initial orphan wait scan throws a temporary 
   const scan = db.reconcileOrphanWaits
   db.reconcileOrphanWaits = () => { throw Object.assign(new Error('Test busy database'), { code: 'SQLITE_BUSY' }) }
   try {
-    await assert.rejects(h.scheduler.kickScheduler({ workId: work.workId }), { code: 'SQLITE_BUSY' })
+    // Explicit throwOnError callers still observe the transient SQLITE_BUSY error
+    await assert.rejects(h.scheduler.kickScheduler({ workId: work.workId, throwOnError: true }), { code: 'SQLITE_BUSY' })
+    // Default callers isolate SQLITE_BUSY without rejecting and queue an automatic retry
+    await assert.doesNotReject(() => h.scheduler.kickScheduler({ workId: work.workId }))
     assert.equal(h.prompts.length, 0)
   } finally {
     db.reconcileOrphanWaits = scan
   }
 
-  await h.scheduler.kickScheduler({ workId: work.workId })
+  // Wait for the scheduled busy backoff retry to deliver the queued work automatically
+  const deadline = Date.now() + 2_000
+  while (h.prompts.length === 0 && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
   assert.equal(h.prompts.length, 1)
   assert.match(h.prompts[0].content[0].text, /First request/)
 })

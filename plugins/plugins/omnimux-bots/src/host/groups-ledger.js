@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { roomVisible } from '../vendor/room-message.js'
+import { serviceOf } from './delivery.js'
 import { searchGroupBook } from './group-search.js'
 import { canonicalDir } from './scheduler.js'
-import { observe, provisionSession } from './sessions.js'
+import { assertSession, observe, provisionSession, verifySessionDirectory, waitForSignal, workspaceDirectoryOf } from './sessions.js'
 import { BotError } from './state.js'
 import {
   postReceipt,
@@ -108,6 +109,7 @@ export function createGroupLedger({
   restoreOpeningPost,
 }) {
   const historyIndexCache = new WeakMap()
+  const memberSessionInflight = new Map()
 
   function getHistoryIndex(rows) {
     const cached = historyIndexCache.get(rows)
@@ -376,7 +378,7 @@ export function createGroupLedger({
       timer.unref?.()
     }
     try {
-      return await prepareMemberSession(room, bot, forceRotateFrom, controller.signal)
+      return await prepareMemberSession(room.id, bot.id, forceRotateFrom, controller.signal)
     } finally {
       clearTimeout(timer)
       releaseTarget()
@@ -384,49 +386,112 @@ export function createGroupLedger({
     }
   }
 
-  async function prepareMemberSession(room, bot, forceRotateFrom, signal) {
-    let sessionId = room.sessions?.[bot.id]
-    let rotatedFrom
-    if (!sessionId || (forceRotateFrom && sessionId === forceRotateFrom)) {
-      const minted = `bot-room-${randomUUID()}`
-      const res = await mutateRoom(room.id, (target) => {
-        if (!target.sessions || typeof target.sessions !== 'object') target.sessions = {}
-        if (!target.segments || typeof target.segments !== 'object') target.segments = {}
-        const current = target.sessions[bot.id]
-        if (forceRotateFrom) {
-          if (current && current !== forceRotateFrom) {
-            return { __skipSave: true, value: { sessionId: current, rotatedFrom: undefined } }
-          }
-          if (current) {
-            if (!Array.isArray(target.segments[bot.id])) target.segments[bot.id] = []
-            target.segments[bot.id].push({ sessionId: current, endedAt: Date.now() })
-          }
-          target.sessions[bot.id] = minted
-          return { sessionId: minted, rotatedFrom: current }
-        }
-        if (!current) {
-          target.sessions[bot.id] = minted
-          return { sessionId: minted, rotatedFrom: undefined }
-        }
-        return { __skipSave: true, value: { sessionId: current, rotatedFrom: undefined } }
-      }, { sessionId: minted })
-      sessionId = res?.sessionId ?? minted
-      rotatedFrom = res?.rotatedFrom
-    }
+  function memberSessionLocation(room, bot) {
+    const cwd = room.workDir || bot.workDir || (bot.workspaceId ? undefined : getTeamDir?.())
+    return cwd ? { cwd } : { workspaceId: bot.workspaceId }
+  }
 
-    if (rotatedFrom) {
-      await extraFolders?.clearWritableRoots?.(rotatedFrom)?.catch?.(() => {})
+  function confirmSessionLocation(before, after) {
+    if (before.cwd !== after.cwd || before.workspaceId !== after.workspaceId) {
+      throw new BotError('stale', 'The group working directory changed during session preparation.')
     }
+  }
 
-    const latestRoom = findRoom(getState(), room.id) ?? room
-    const workDir = latestRoom.workDir || bot.workDir || (bot.workspaceId ? undefined : getTeamDir?.()) || undefined
-    await provisionSession(ctx, {
+  async function clearReplacedRoots(sessionId) {
+    try {
+      await extraFolders?.clearWritableRoots?.(sessionId)
+    } catch (cause) {
+      warn?.('groups: replaced session writable root cleanup failed', { code: cause?.code })
+    }
+  }
+
+  async function bindGroupSession(roomId, spec, signal, recordSession) {
+    const { sessionId } = spec
+    let abandon
+    try {
+      const checkWorkspaceBinding = await provisionSession(ctx, {
+        getState,
+        ...spec,
+        onNewSession: cleanup => { abandon = cleanup },
+      }, signal)
+      // Another Bot may have claimed the directory while the Host was preparing
+      // the session. Recheck under the same state lock used by privacy changes.
+      const bound = await mutateRoom(roomId, async (room, draft) => {
+        const sessions = serviceOf(ctx, 'sessions')
+        const session = sessions?.get(sessionId)
+        assertSession(session?.header, sessionId)
+        const cwd = session.header.cwd
+        await verifySessionDirectory(draft, cwd)
+        if (sessions.get(sessionId) !== session || session.header?.cwd !== cwd) {
+          throw new BotError('unavailable', 'The group session directory could not be verified.')
+        }
+        assertSession(session.header, sessionId)
+        signal?.throwIfAborted()
+        const rejection = checkWorkspaceBinding()
+        if (rejection) await rejection
+        recordSession(room, draft)
+        // A failed checkpoint can still leave this session registered on disk.
+        abandon = undefined
+        return true
+      }, { sessionId })
+      if (!bound) throw new BotError('stale', 'The group was removed during session preparation.')
+    } catch (error) {
+      await abandon?.().catch(cause => warn?.('groups: unused group session cleanup failed', { code: cause?.code }))
+      throw error
+    }
+  }
+
+  async function prepareMemberSession(roomId, botId, forceRotateFrom, signal) {
+    const key = roomId + ':' + botId
+    while (memberSessionInflight.has(key)) {
+      const pending = memberSessionInflight.get(key)
+      await waitForSignal(signal, () => pending)
+    }
+    signal.throwIfAborted()
+    const state = getState()
+    const room = findRoom(state, roomId)
+    const bot = state.bots?.[botId]
+    if (!room?.members?.includes(botId) || !bot || bot.private === true) {
+      throw new BotError('stale', 'The group or member is no longer available.')
+    }
+    const current = room.sessions?.[botId]
+    const replace = !current || current === forceRotateFrom
+    const sessionId = replace ? `bot-room-${randomUUID()}` : current
+    const location = memberSessionLocation(room, bot)
+    const spec = {
+      ...location,
       sessionId,
-      ...(workDir ? { cwd: workDir } : { workspaceId: bot.workspaceId }),
-      title: `${latestRoom.name} (${bot.name})`,
+      title: `${room.name} (${bot.name})`,
       agentPreset: bot.agentPreset,
-    }, signal)
+    }
+    if (replace) {
+      const work = bindGroupSession(roomId, spec, signal, (target, draft) => {
+        const latestBot = draft.bots?.[botId]
+        if (!target.members?.includes(botId) || !latestBot || latestBot.private === true || target.sessions?.[botId] !== current) {
+          throw new BotError('stale', 'The group or member changed during session preparation.')
+        }
+        confirmSessionLocation(location, memberSessionLocation(target, latestBot))
+        if (current) {
+          target.segments ??= {}
+          target.segments[botId] ??= []
+          target.segments[botId].push({ sessionId: current, endedAt: Date.now() })
+        }
+        target.sessions ??= {}
+        target.sessions[botId] = sessionId
+      }).then(async () => {
+        if (current) await clearReplacedRoots(current)
+      })
+      memberSessionInflight.set(key, work.then(() => undefined, () => undefined))
+      try {
+        await work
+      } finally {
+        memberSessionInflight.delete(key)
+      }
+    } else {
+      await provisionSession(ctx, { getState, ...spec }, signal)
+    }
 
+    const latestRoom = findRoom(getState(), roomId) ?? room
     await runtimeConfig?.applyBotModel?.(bot, { sessions: [sessionId] })
     await runtimeConfig?.applyBotAgentPreset?.(bot, sessionId)
     await runtimeConfig?.applyPermission?.(bot, sessionId, latestRoom)
@@ -452,7 +517,7 @@ export function createGroupLedger({
       if (!targetLoc.cwd && !targetLoc.workspaceId) {
         throw new BotError('workspace-not-found', 'A workspace or working directory is required.')
       }
-      const expectedCwd = targetLoc.cwd ?? ctx.workspaceRegistry?.get?.(targetLoc.workspaceId)?.path
+      const expectedCwd = targetLoc.cwd ?? workspaceDirectoryOf(ctx, targetLoc.workspaceId)
 
       let needsRotate = false
       if (room.sessionId) {
@@ -467,46 +532,39 @@ export function createGroupLedger({
         }
       }
 
-      let sessionId = room.sessionId
-      let rotatedFrom
-      let createdNow = false
-      if (!sessionId || needsRotate) {
-        const minted = `bot-room-relay-${randomUUID()}`
-        const res = await mutateRoom(room.id, (target) => {
-          if (!needsRotate && target.sessionId) {
-            return { sessionId: target.sessionId, rotatedFrom: undefined, createdNow: false }
-          }
-          let oldId
-          if (needsRotate && target.sessionId) {
-            oldId = target.sessionId
-            if (!Array.isArray(target.parts)) target.parts = []
-            target.parts.push({ sessionId: oldId, endedAt: Date.now() })
-          }
-          target.sessionId = minted
-          return { sessionId: minted, rotatedFrom: oldId, createdNow: true }
-        }, { sessionId: minted })
-        sessionId = res?.sessionId ?? minted
-        rotatedFrom = res?.rotatedFrom
-        createdNow = Boolean(res?.createdNow)
-      }
-
-      if (rotatedFrom) {
-        await extraFolders?.clearWritableRoots?.(rotatedFrom)?.catch?.(() => {})
-      }
-
-      const latestRoom = findRoom(getState(), room.id) ?? room
-      await provisionSession(ctx, {
+      const current = room.sessionId
+      const replace = !current || needsRotate
+      const sessionId = replace ? `bot-room-relay-${randomUUID()}` : current
+      const spec = {
+        ...targetLoc,
         sessionId,
-        ...(targetLoc.cwd ? { cwd: targetLoc.cwd } : { workspaceId: targetLoc.workspaceId }),
-        title: latestRoom.name,
-      }, signal)
+        expectedWorkspaceDirectory: expectedCwd,
+        title: room.name,
+      }
+      if (replace) {
+        await bindGroupSession(room.id, spec, signal, (target, draft) => {
+          if (target.sessionId !== current) {
+            throw new BotError('stale', 'The group relay changed during session preparation.')
+          }
+          confirmSessionLocation(targetLoc, resolveRoomTargetLocation(target, draft))
+          if (current) {
+            target.parts ??= []
+            target.parts.push({ sessionId: current, endedAt: Date.now() })
+          }
+          target.sessionId = sessionId
+        })
+        if (current) await clearReplacedRoots(current)
+      } else {
+        await provisionSession(ctx, { getState, ...spec }, signal)
+      }
 
       await runtimeConfig?.ensureVisionOrDefaultModel?.(sessionId)?.catch?.(() => {})
 
+      const latestRoom = findRoom(getState(), room.id) ?? room
       const sessionObj = ctx.sessions?.get?.(sessionId) ?? ctx.agents?.get?.(sessionId)?.session ?? sessionId
       await extraFolders?.syncWritableRoots?.(sessionObj, effectiveRoomRoots(latestRoom))
 
-      if (createdNow || rotatedFrom) {
+      if (replace) {
         onStateChanged()
         emitRoomEvent({ type: 'room-updated', roomId: latestRoom.id, room: structuredClone(latestRoom) })
       }

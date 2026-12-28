@@ -41,16 +41,26 @@ test('ImageLightboxModal binds non-passive wheel listener and blocks zoom key pr
   assert.match(lightboxSrc, /event\.key === '\+'[\s\S]*?event\.preventDefault\(\);\s*event\.stopPropagation\(\);/);
 });
 
-test('useImageNodeTools guards rotate double-clicks with a ref and resets lightbox when previewUrl clears', () => {
-  assert.match(toolsHookSrc, /const rotatingRef = useRef\(false\);/);
+test('useImageNodeTools allows concurrent derived image spawns without source toolbar locks and resets lightbox when previewUrl clears', () => {
+  assert.doesNotMatch(toolsHookSrc, /const rotatingRef = useRef\(false\);/);
+  assert.doesNotMatch(toolsHookSrc, /const croppingRef = useRef\(false\);/);
+  assert.doesNotMatch(toolsHookSrc, /const splittingRef = useRef\(false\);/);
   assert.match(toolsHookSrc, /if \(mode === 'lightbox' && !previewUrl\)/);
-  assert.match(toolsHookSrc, /const croppingRef = useRef\(false\);/);
   assert.match(toolsHookSrc, /mode === 'crop' && \(!previewUrl \|\| isOffline \|\| isGenerating\)/);
 });
 
 test('cropImageToBlob cleans up canvas dimensions and releases object URL in finally', () => {
   const cropIdx = processorSrc.indexOf('export async function cropImageToBlob');
   assert.ok(cropIdx > 0, 'cropImageToBlob must be exported');
-  const cropSrc = processorSrc.slice(cropIdx);
+  const cropSrc = processorSrc.slice(cropIdx, processorSrc.indexOf('export async function compositeAnnotationsToBlob'));
   assert.match(cropSrc, /finally\s*\{\s*canvas\.width = 0;\s*canvas\.height = 0;\s*loaded\.release\(\);/);
+});
+
+test('compositeAnnotationsToBlob cleans up resources and useImageNodeTools resets annotate mode safely', () => {
+  const annIdx = processorSrc.indexOf('export async function compositeAnnotationsToBlob');
+  assert.ok(annIdx > 0, 'compositeAnnotationsToBlob must be exported');
+  const annSrc = processorSrc.slice(annIdx);
+  assert.match(annSrc, /finally\s*\{\s*canvas\.width = 0;\s*canvas\.height = 0;\s*loaded\.release\(\);/);
+  assert.doesNotMatch(toolsHookSrc, /const annotatingRef = useRef\(false\);/);
+  assert.match(toolsHookSrc, /mode === 'annotate' && \(!previewUrl \|\| isOffline \|\| isGenerating\)/);
 });

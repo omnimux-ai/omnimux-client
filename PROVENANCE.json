@@ -8,7 +8,7 @@
       "commit": "7032436500d850f6d2c02c047081e0c5184df905",
       "exportedFiles": 1419,
       "submodules": {
-        "app/deepseek-harness": "42235f1263a2e7bd2e07617d27f498dcbb77a261"
+        "app/deepseek-harness": "22f5e5ba5fe4990824a6d5101e75d752763d9ac0"
       },
       "sourceNote": "private development fork, archived read-only; the public source tree is this repository"
     },

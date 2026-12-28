@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
+import { MAX_ICON_BYTES } from './icon-guard.js';
 const TYPE_META = {
     mcp: { id: 'mcp', title: 'MCP' },
     cli: { id: 'cli', title: 'CLI' },
@@ -70,7 +71,7 @@ export function resolveMarketplaceIconUrl(id, root = resolveMarketplaceRoot()) {
     iconUrlMemo.set(key, url);
     return url;
 }
-/** 把 marketplace-icon:<id> 解析成绝对路径；越界或不存在返回 null。 */
+/** 把 marketplace-icon:<id> 解析成绝对路径；越界、符号链接、超限或不存在返回 null。 */
 export function resolveMarketplaceIconFile(iconRef, root = resolveMarketplaceRoot()) {
     if (!iconRef.startsWith(MARKETPLACE_ICON_SCHEME))
         return null;
@@ -78,11 +79,38 @@ export function resolveMarketplaceIconFile(iconRef, root = resolveMarketplaceRoo
     if (!safeId)
         return null;
     const dir = marketplaceIconsDir(root);
+    let realDir;
+    try {
+        const dirStat = lstatSync(dir);
+        if (dirStat.isSymbolicLink() || !dirStat.isDirectory())
+            return null;
+        realDir = realpathSync(dir);
+    }
+    catch {
+        return null;
+    }
     for (const ext of ICON_EXTS) {
-        const path = join(dir, `${safeId}${ext}`);
-        if (!existsSync(path))
+        const candidate = join(realDir, `${safeId}${ext}`);
+        let st;
+        try {
+            st = lstatSync(candidate);
+        }
+        catch {
             continue;
-        return { path, contentType: contentTypeForExt(ext) };
+        }
+        if (st.isSymbolicLink() || !st.isFile() || st.size <= 0 || st.size > MAX_ICON_BYTES)
+            continue;
+        let realPath;
+        try {
+            realPath = realpathSync(candidate);
+        }
+        catch {
+            continue;
+        }
+        const rel = relative(realDir, realPath);
+        if (!rel || rel.startsWith('..') || isAbsolute(rel))
+            continue;
+        return { path: realPath, contentType: contentTypeForExt(ext) };
     }
     return null;
 }

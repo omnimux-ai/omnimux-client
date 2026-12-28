@@ -104,7 +104,9 @@ export function CloudCategoryRow(props) {
     version = '',
     savedIds = NO_IDS,
     savingIds = NO_IDS,
+    saveProgressByKey = null,
     onSave,
+    onCancelSave,
   } = props
 
   const [activated, setActivated] = useState(() => Boolean(eager) || typeof IntersectionObserver !== 'function')
@@ -332,7 +334,9 @@ export function CloudCategoryRow(props) {
                 onPreview={onPreview}
                 saved={isCloudAssetSaved(savedIds, asset)}
                 saving={savingIds.has(cloudSaveKey(asset))}
+                saveProgress={saveProgressByKey?.[cloudSaveKey(asset)] ?? null}
                 onSave={onSave}
+                onCancelSave={onCancelSave}
               />
             ))
           )}

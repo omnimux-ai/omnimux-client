@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { openCoordinationDb } from '../vendor/coordination-db.js'
 import { createHandoffsService } from './handoffs.js'
 import { createBotRuntime } from './index.js'
@@ -13,7 +14,6 @@ function createWave3RuntimeHarness(t, { permissionPresets, approval, sandboxPoli
   t.after(() => rmSync(dshHome, { recursive: true, force: true }))
   const projectDir = join(dshHome, 'project')
   mkdirSync(projectDir, { recursive: true })
-  const workspace = { path: projectDir, status: async () => 'ok' }
 
   const state = {
     saved: undefined,
@@ -157,7 +157,7 @@ function createWave3RuntimeHarness(t, { permissionPresets, approval, sandboxPoli
         }
       },
     },
-    workspaceRegistry: { get: id => (id === 'ws-1' ? workspace : undefined) },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': projectDir }),
     sessions: {
       get: id => state.live.get(id),
       async flush(session) {
@@ -522,7 +522,7 @@ test('W3-2 B2 regression: mode interrupt on scheduler-claimed bot-handoff delega
   const delegateDef = state.tools.get('omnimux_bot_delegate')?.def
   assert.ok(delegateDef)
   const delegateReply = await delegateDef.execute(
-    { to: 'Worker', goal: 'Initial task', request_id: 'del-bh-int-1' },
+    { to: 'Worker', goal: 'Initial task', deliver_to: 'me', request_id: 'del-bh-int-1' },
     { agent: leadAgent, callId: 'call-bh-1' },
   )
   assert.match(delegateReply, /Delegated work #W|working/)

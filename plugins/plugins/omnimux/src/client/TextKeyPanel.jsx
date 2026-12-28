@@ -25,6 +25,8 @@ export function TextKeyPanel({ t, busy, setBusy, setError, setNotice, bindScenar
   const [apiKey, setApiKey] = useState('')
   const [showKey, setShowKey] = useState(false)
   const [revision, setRevision] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   const alive = useRef(true)
 
   useEffect(() => {
@@ -54,7 +56,7 @@ export function TextKeyPanel({ t, busy, setBusy, setError, setNotice, bindScenar
   }
 
   const save = async () => {
-    if (busy || !Number.isSafeInteger(revision)) return
+    if (savingRef.current || busy || !Number.isSafeInteger(revision)) return
     if (!endpoint.trim() || !model.trim()) {
       setError(t('runtime.keyRequired'))
       return
@@ -63,6 +65,8 @@ export function TextKeyPanel({ t, busy, setBusy, setError, setNotice, bindScenar
       setError(t('runtime.apiKeyRequired'))
       return
     }
+    savingRef.current = true
+    setSaving(true)
     setBusy(true)
     setError('')
     setNotice('')
@@ -89,7 +93,11 @@ export function TextKeyPanel({ t, busy, setBusy, setError, setNotice, bindScenar
     } catch (caught) {
       if (alive.current) setError(caught instanceof Error ? caught.message : t('runtime.error'))
     } finally {
-      if (alive.current) setBusy(false)
+      savingRef.current = false
+      if (alive.current) {
+        setSaving(false)
+        setBusy(false)
+      }
     }
   }
 
@@ -157,7 +165,7 @@ export function TextKeyPanel({ t, busy, setBusy, setError, setNotice, bindScenar
         </div>
       </section>
       <div className="omx-key-actions">
-        <Button variant="primary" disabled={busy || !Number.isSafeInteger(revision)} onClick={() => { void save() }}>
+        <Button variant="primary" loading={saving ? true : undefined} disabled={busy || !Number.isSafeInteger(revision)} onClick={() => { void save() }}>
           {t('runtime.continue')}
         </Button>
       </div>

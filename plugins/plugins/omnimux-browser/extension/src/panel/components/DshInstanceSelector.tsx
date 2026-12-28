@@ -36,16 +36,29 @@ export const DshInstanceSelector = memo(function DshInstanceSelector({
   const [instances, setInstances] = useState<DiscoveredInstance[]>([])
   const [probing, setProbing] = useState(false)
   const discoverySeq = useRef(0)
+  const mountedRef = useRef(true)
+  const selectingRef = useRef(false)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isOpen) selectingRef.current = false
+  }, [isOpen])
 
   const refreshInstances = async (ports?: readonly number[]) => {
     const seq = ++discoverySeq.current
     setProbing(true)
     try {
       const found = await discoverInstances(ports ?? [selectedPort])
-      if (seq !== discoverySeq.current) return
+      if (!mountedRef.current || seq !== discoverySeq.current) return
       setInstances(found)
     } finally {
-      if (seq === discoverySeq.current) setProbing(false)
+      if (mountedRef.current && seq === discoverySeq.current) setProbing(false)
     }
   }
 
@@ -69,7 +82,8 @@ export const DshInstanceSelector = memo(function DshInstanceSelector({
   } : undefined)
 
   const handleSelect = (inst: DiscoveredInstance) => {
-    if (inst.status === 'offline') return
+    if (inst.status === 'offline' || selectingRef.current) return
+    selectingRef.current = true
     setSelectedPort(inst.port)
     setShowCustomInput(false)
     setIsOpen(false)
@@ -83,8 +97,10 @@ export const DshInstanceSelector = memo(function DshInstanceSelector({
   }
 
   const handleApplyCustomPort = () => {
+    if (selectingRef.current) return
     const p = parseInt(customPortInput.trim(), 10)
     if (!isNaN(p) && p > 0 && p <= 65535) {
+      selectingRef.current = true
       setSelectedPort(p)
       setShowCustomInput(false)
       setIsOpen(false)
@@ -110,6 +126,7 @@ export const DshInstanceSelector = memo(function DshInstanceSelector({
         className="dsh-instance-pill-btn"
         onClick={() => {
           const next = !isOpen
+          if (next) selectingRef.current = false
           setIsOpen(next)
           if (next) void refreshInstances()
         }}

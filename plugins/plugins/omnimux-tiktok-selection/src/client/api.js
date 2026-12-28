@@ -47,6 +47,8 @@ export const api = {
   createTask: (body) => selectionRequest('/tasks', { method: 'POST', body }),
   listTasks: (params) => selectionRequest('/tasks', { params }),
   getTask: (id) => selectionRequest(`/tasks/${encodeURIComponent(id)}`),
+  listJobs: (params) => selectionRequest('/jobs', { params }),
+  getJob: (id) => selectionRequest(`/jobs/${encodeURIComponent(id)}`),
   controlTask: (id, body) => selectionRequest(`/tasks/${encodeURIComponent(id)}/control`, { method: 'POST', body }),
   listLibrary: (params) => selectionRequest('/library', { params }),
   ingestProducts: (body) => selectionRequest('/library/ingest', { method: 'POST', body }),
@@ -55,6 +57,8 @@ export const api = {
   generateAssets: (body) => selectionRequest('/assets/generate', { method: 'POST', body }),
   assetMediaUrl: (itemId, slotId) =>
     `${PREFIX}/assets/media/${encodeURIComponent(String(itemId || ''))}/${encodeURIComponent(String(slotId || ''))}`,
+  coverMediaUrl: (itemId) =>
+    `${PREFIX}/assets/media/${encodeURIComponent(String(itemId || ''))}/cover`,
   listSchedules: () => selectionRequest('/schedules'),
   manageSchedule: (body) => selectionRequest('/schedules', { method: 'POST', body }),
   listRuns: (params) => selectionRequest('/runs', { params }),

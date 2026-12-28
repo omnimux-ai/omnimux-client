@@ -4,10 +4,15 @@
  * Writes (POST / PUT / DELETE) all run assertLocalWrite. Assets only
  * gated POST — do not copy that shortcut.
  */
+import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
+import { lstat, realpath } from 'node:fs/promises'
+import { isAbsolute, resolve } from 'node:path'
 import { createDraftMediaRegistry } from './draft-media.js'
 import { LinkImportError, importProductFromUrl } from './link-importer.js'
 import { PRODUCT_KINDS, listViewOf, ProductsError } from './library.js'
+import { cleanupRemovedManagedMedia, copyProductMediaList, ingestLocalMediaFile, isManagedMediaPath } from './local-media-ingest.js'
+import { normalizeImportUrl } from './page-source-fetcher.js'
 import { mediaDirOf } from './paths.js'
 import {
   hostRequestRejection,
@@ -32,6 +37,11 @@ const STATUS_BY_CODE = {
   'media-invalid': 400,
   'media-path-invalid': 400,
   'media-path-unavailable': 400,
+  'media-too-large': 413,
+  'disk-space-insufficient': 413,
+  'payload-too-large': 413,
+  'unsupported-media-type': 415,
+  'path-denied': 403,
   'content-required': 400,
   'brand-strategy-invalid': 400,
   'invalid-url': 400,
@@ -59,6 +69,7 @@ export function sendPreview(res, status, stream) {
   res.writeHead(status, {
     'Content-Type': stream.mime,
     'X-Content-Type-Options': 'nosniff',
+    'Cross-Origin-Resource-Policy': 'same-origin',
     ...(stream.mime.split(';')[0].trim().toLowerCase() === 'image/svg+xml'
       ? {
           'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
@@ -290,9 +301,13 @@ function parseProductPath(pathname) {
   if (pathname === PREFIX || pathname === `${PREFIX}/`) return { kind: 'collection' }
   if (pathname === `${PREFIX}/state`) return { kind: 'state' }
   if (pathname === `${PREFIX}/pick`) return { kind: 'pick' }
+  if (pathname === `${PREFIX}/media/stage`) return { kind: 'media-stage' }
   if (pathname === `${PREFIX}/import-from-link`) return { kind: 'import-from-link' }
+  if (pathname === `${PREFIX}/import-jobs`) return { kind: 'import-jobs' }
   if (!pathname.startsWith(`${PREFIX}/`)) return { kind: 'unknown' }
   const rest = pathname.slice(`${PREFIX}/`.length)
+  const retryImport = rest.match(/^([^/]+)\/retry-import$/)
+  if (retryImport) return { kind: 'retry-import', id: decodeURIComponent(retryImport[1]) }
   const draft = rest.match(/^draft-media\/(.+)$/)
   if (draft) return { kind: 'draft-media', id: decodeURIComponent(draft[1]) }
   const mediaItem = rest.match(/^([^/]+)\/media\/([^/]+)$/)
@@ -342,19 +357,165 @@ function isPickerCode(error) {
  *   headlessSkill?: { run: Function, cancel?: Function, getJob?: Function, listJobs?: Function },
  * }} deps
  */
+const SELECTION_TTL_MS = 10 * 60 * 1000
+const MAX_SELECTIONS = 256
+
+function placeholderNameFromUrl(urlStr) {
+  try {
+    const host = new URL(urlStr).hostname.replace(/^www\./i, '')
+    return (host || '导入商品').slice(0, 32)
+  } catch {
+    return '导入商品'
+  }
+}
+
 export function createProductsDispatcher(deps) {
   const { library } = deps
   const picker = deps.picker ?? nativePickerFromSeam(deps.getService)
   const importFromUrl = deps.importFromUrl ?? importProductFromUrl
+  const mediaDir = deps.mediaDir ?? mediaDirOf(deps.paths)
+  const trustedRoot = deps.paths?.trustedRoot
   // 草稿媒体只读通路：导入写盘后登记 id → 路径，创建态就能看截图。
   const drafts = deps.draftMedia ?? createDraftMediaRegistry({
-    mediaDir: deps.mediaDir ?? mediaDirOf(deps.paths),
+    mediaDir,
   })
   // Hub seams are optional: without a hub the importer still answers from its own
   // page read and the heuristics, and reports the degradation in-band.
   const hub = deps.hub ?? createHubSeams(deps.ctx, {
     headlessSkill: deps.headlessSkill,
   })
+
+  /** @type {Set<{ path: string, dev: number | bigint, ino: number | bigint, owner: unknown, scope: unknown, expires: number }>} */
+  const selected = new Set()
+  /** @type {Map<string, AbortController>} */
+  const activeImports = new Map()
+
+  function selectionFor(filePath, req) {
+    const now = performance.now()
+    for (const record of [...selected]) {
+      if (record.expires <= now) {
+        selected.delete(record)
+        continue
+      }
+      if (record.path === filePath && record.owner === req?.peer && record.scope === req?.selectionScope) {
+        return record
+      }
+    }
+    return null
+  }
+
+  async function rememberSelected(files, req) {
+    if (!Array.isArray(files) || files.length > MAX_SELECTIONS) return
+    for (const raw of files) {
+      if (typeof raw !== 'string' || !raw.trim()) continue
+      const key = resolve(raw)
+      const info = await lstat(key).catch(() => null)
+      if (!info || info.isSymbolicLink() || (!info.isFile() && !info.isDirectory())) continue
+      const existing = selectionFor(key, req)
+      if (existing) selected.delete(existing)
+      selected.add({
+        path: key,
+        dev: info.dev,
+        ino: info.ino,
+        owner: req?.peer,
+        scope: req?.selectionScope,
+        expires: performance.now() + SELECTION_TTL_MS,
+      })
+      while (selected.size > MAX_SELECTIONS) {
+        selected.delete(selected.values().next().value)
+      }
+    }
+  }
+
+  function uniquePlaceholderName(baseName) {
+    const clean = String(baseName || '导入商品').replace(/[/\u0000-\u001f]/g, ' ').trim().slice(0, 32) || '导入商品'
+    if (!library.get(clean)) return clean
+    for (let i = 2; i < 1000; i += 1) {
+      const suffix = ` ${i}`
+      const candidate = `${clean.slice(0, 40 - suffix.length)}${suffix}`
+      if (!library.get(candidate)) return candidate
+    }
+    return `导入 ${Date.now().toString(36).slice(-6)}`
+  }
+
+  function uniqueImportedName(rawName, currentId) {
+    const clean = String(rawName || '').replace(/[/\u0000-\u001f]/g, ' ').trim().slice(0, 40)
+    if (!clean) return undefined
+    const existing = library.get(clean)
+    if (!existing || existing.id === currentId) return clean
+    for (let i = 2; i < 1000; i += 1) {
+      const suffix = ` ${i}`
+      const candidate = `${clean.slice(0, 40 - suffix.length)}${suffix}`
+      const hit = library.get(candidate)
+      if (!hit || hit.id === currentId) return candidate
+    }
+    return undefined
+  }
+
+  function runImportJob(productId, { url: targetUrl, kind, model, language }) {
+    const controller = new AbortController()
+    activeImports.set(productId, controller)
+    void (async () => {
+      try {
+        const data = await importFromUrl({
+          url: targetUrl,
+          kind,
+          model,
+          language,
+          hub,
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted) return
+        if (!library.get(productId)) return
+        drafts.register(data?.media)
+        const patch = {
+          status: 'active',
+          import_error: '',
+          import_started_at: null,
+          link: typeof data?.link === 'string' && data.link.trim() ? data.link.trim() : targetUrl,
+        }
+        const safeName = uniqueImportedName(data?.name, productId)
+        if (safeName) patch.name = safeName
+        if (data?.kind === 'digital' || data?.kind === 'physical') patch.kind = data.kind
+        for (const key of ['description', 'selling_points', 'target_audience', 'brand', 'features', 'price', 'sku', 'promotion']) {
+          if (typeof data?.[key] === 'string' && data[key].trim()) patch[key] = data[key].trim()
+        }
+        if (Array.isArray(data?.categories) && data.categories.length > 0) {
+          patch.categories = data.categories.filter((c) => typeof c === 'string' && c.trim())
+        }
+        if (Array.isArray(data?.media) && data.media.length > 0) {
+          patch.media = await copyProductMediaList(data.media, { mediaDir, trustedRoot })
+          const origCoverIdx = typeof data?.cover_media_id === 'string' && data.cover_media_id
+            ? data.media.findIndex((m) => m?.id === data.cover_media_id)
+            : -1
+          if (origCoverIdx >= 0 && patch.media[origCoverIdx]?.id) {
+            patch.cover_media_id = patch.media[origCoverIdx].id
+          } else if (typeof data?.cover_media_id === 'string' && data.cover_media_id) {
+            patch.cover_media_id = data.cover_media_id
+          }
+        }
+        if (data?.brand_strategy && typeof data.brand_strategy === 'object') {
+          patch.brand_strategy = data.brand_strategy
+        }
+        library.update(productId, patch)
+      } catch (err) {
+        if (controller.signal.aborted || !library.get(productId)) return
+        try {
+          library.update(productId, {
+            status: 'import_failed',
+            import_error: messageOf(err) || '导入失败，请重试',
+            import_started_at: null,
+          })
+        } catch (updateErr) {
+          console.warn('[omnimux-products] failed to persist import failure state:', updateErr)
+        }
+      } finally {
+        if (activeImports.get(productId) === controller) {
+          activeImports.delete(productId)
+        }
+      }
+    })()
+  }
 
   /**
    * @param {{ body?: unknown }} req
@@ -374,6 +535,7 @@ export function createProductsDispatcher(deps) {
    * Single revision. Matching prev answers `unchanged: true` with no products.
    */
   function stateRoute(url) {
+    library.healOrphanImports?.(new Set(activeImports.keys()))
     const current = library.revision()
     const prevRaw = url.searchParams.get('prev')
     const prev = prevRaw == null || prevRaw === '' ? NaN : Number(prevRaw)
@@ -387,6 +549,71 @@ export function createProductsDispatcher(deps) {
         unchanged: false,
         products: library.list().map(listViewOf),
       },
+    }
+  }
+
+  async function prepareApprovedWriteMedia(rawMedia, req, existingProduct) {
+    if (rawMedia === undefined || rawMedia === null || !mediaDir || !Array.isArray(rawMedia)) {
+      return { media: rawMedia, consumedGrants: [], newlyCopied: [] }
+    }
+    const canonicalMediaDir = await realpath(mediaDir).catch(() => resolve(mediaDir))
+    const existingPaths = new Set(
+      (Array.isArray(existingProduct?.media) ? existingProduct.media : [])
+        .map((m) => (typeof m?.real_path === 'string' ? resolve(m.real_path) : ''))
+        .filter(Boolean),
+    )
+    const beforeManaged = new Set()
+    const approved = new Map()
+    const missing = []
+    const externalPaths = []
+    for (const item of rawMedia) {
+      const rawPath = typeof item === 'string'
+        ? item.trim()
+        : (typeof item?.real_path === 'string'
+            ? item.real_path.trim()
+            : (typeof item?.path === 'string' ? item.path.trim() : ''))
+      if (!rawPath || !isAbsolute(rawPath) || rawPath.includes('\0')) {
+        throw new ProductsError('media-path-invalid', 'media path must be absolute and contain no null bytes')
+      }
+      const resolvedPath = resolve(rawPath)
+      if (isManagedMediaPath(resolvedPath, mediaDir) || isManagedMediaPath(resolvedPath, canonicalMediaDir)) {
+        beforeManaged.add(resolvedPath)
+        continue
+      }
+      if (existingPaths.has(resolvedPath)) continue
+      externalPaths.push({ rawPath, resolvedPath })
+      const grant = selectionFor(resolvedPath, req)
+      if (grant) approved.set(resolvedPath, grant)
+      else missing.push(resolvedPath)
+    }
+    if (missing.length > 0 && typeof req.takeSelectedFiles === 'function') {
+      const rows = await req.takeSelectedFiles(missing)
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (row?.path) approved.set(resolve(row.path), row)
+      }
+    }
+    for (const { resolvedPath } of externalPaths) {
+      if (!approved.has(resolvedPath)) {
+        throw new ProductsError('path-denied', 'select the local files again before saving product media')
+      }
+    }
+    const expectedIdentities = new Map()
+    for (const { rawPath, resolvedPath } of externalPaths) {
+      const grant = approved.get(resolvedPath)
+      if (grant && grant.dev != null && grant.ino != null) {
+        const identity = { dev: grant.dev, ino: grant.ino }
+        expectedIdentities.set(rawPath, identity)
+        expectedIdentities.set(resolvedPath, identity)
+      }
+    }
+    const copied = await copyProductMediaList(rawMedia, { mediaDir, trustedRoot, expectedIdentities })
+    const newlyCopied = Array.isArray(copied)
+      ? copied.filter((entry) => entry?.real_path && !beforeManaged.has(resolve(entry.real_path)))
+      : []
+    return {
+      media: copied,
+      consumedGrants: [...approved.values()],
+      newlyCopied,
     }
   }
 
@@ -421,7 +648,151 @@ export function createProductsDispatcher(deps) {
         const paths = Array.isArray(result?.paths)
           ? result.paths.filter((row) => typeof row === 'string' && row !== '')
           : (typeof result?.path === 'string' && result.path !== '' ? [result.path] : [])
+        await rememberSelected(paths, req)
         return { status: 200, body: { path: paths[0] ?? result?.path ?? null, paths } }
+      }
+
+      /**
+       * POST /omnimux/products/media/stage
+       * Attest selected local files, copy them into mediaDir with O_NOFOLLOW and
+       * magic-byte verification, mint med_* ids, and register them in drafts so
+       * previews render immediately before save.
+       */
+      if (method === 'POST' && parsed.kind === 'media-stage') {
+        const problem = jsonBodyProblem(req)
+        if (problem) return problem
+        const rawPaths = Array.isArray(req.body?.paths)
+          ? req.body.paths.filter((p) => typeof p === 'string' && p.trim() !== '')
+          : []
+        if (rawPaths.length === 0) {
+          throw new ProductsError('media-invalid', 'paths must be a non-empty array of file paths')
+        }
+        const approved = new Map()
+        const missing = []
+        for (const raw of rawPaths) {
+          const resolvedPath = resolve(raw)
+          const grant = selectionFor(resolvedPath, req)
+          if (grant) approved.set(resolvedPath, grant)
+          else missing.push(resolvedPath)
+        }
+        if (missing.length > 0 && typeof req.takeSelectedFiles === 'function') {
+          const rows = await req.takeSelectedFiles(missing)
+          for (const row of Array.isArray(rows) ? rows : []) {
+            if (row?.path) approved.set(resolve(row.path), row)
+          }
+        }
+        for (const raw of rawPaths) {
+          if (!approved.has(resolve(raw))) {
+            throw new ProductsError('path-denied', 'select the local files again before staging')
+          }
+        }
+        const staged = []
+        try {
+          for (const raw of rawPaths) {
+            const resolvedPath = resolve(raw)
+            const grant = approved.get(resolvedPath)
+            const item = await ingestLocalMediaFile(resolvedPath, {
+              mediaDir,
+              trustedRoot,
+              expectedIdentity: grant && grant.dev != null && grant.ino != null
+                ? { dev: grant.dev, ino: grant.ino }
+                : undefined,
+            })
+            staged.push(item)
+          }
+        } catch (err) {
+          if (staged.length > 0) {
+            await cleanupRemovedManagedMedia(staged, { mediaDir, trustedRoot })
+          }
+          throw err
+        }
+        // Consume one-shot remembered grants after all files succeed.
+        for (const grant of approved.values()) selected.delete(grant)
+        drafts.register(staged)
+        return {
+          status: 200,
+          body: {
+            media: staged.map(({ id, real_path, original_name }) => ({ id, real_path, original_name })),
+          },
+        }
+      }
+
+      /**
+       * POST /omnimux/products/import-jobs
+       * Non-blocking URL import: immediately creates an `importing` placeholder
+       * product, responds HTTP 202, and populates it in the background.
+       */
+      if (method === 'POST' && parsed.kind === 'import-jobs') {
+        const problem = jsonBodyProblem(req)
+        if (problem) return problem
+        const body = /** @type {{ url?: unknown, kind?: unknown, model?: unknown, language?: unknown }} */ (req.body)
+        if (body.kind !== undefined && !PRODUCT_KINDS.includes(/** @type {'physical' | 'digital'} */ (body.kind))) {
+          throw new ProductsError('kind-invalid', `kind must be one of ${PRODUCT_KINDS.join(', ')}`)
+        }
+        const normalizedUrl = normalizeImportUrl(body.url)
+        if (!normalizedUrl) {
+          throw new LinkImportError('invalid-url', 'url must be a valid http or https URL')
+        }
+        const kind = body.kind === 'digital' ? 'digital' : 'physical'
+        const placeholder = library.add({
+          name: uniquePlaceholderName(placeholderNameFromUrl(normalizedUrl)),
+          kind,
+          link: normalizedUrl,
+          status: 'importing',
+          import_error: '',
+          import_started_at: new Date().toISOString(),
+        })
+        runImportJob(placeholder.id, {
+          url: normalizedUrl,
+          kind,
+          model: typeof body.model === 'string' ? body.model : undefined,
+          language: typeof body.language === 'string' ? body.language : undefined,
+        })
+        return {
+          status: 202,
+          body: {
+            product: placeholder,
+            jobId: placeholder.id,
+            revision: library.revision(),
+          },
+        }
+      }
+
+      if (method === 'POST' && parsed.kind === 'retry-import') {
+        const existing = library.get(parsed.id)
+        if (!existing) throw new ProductsError('product-not-found', 'product not found')
+        if (activeImports.has(existing.id)) {
+          return {
+            status: 202,
+            body: {
+              product: library.getView(existing.id),
+              jobId: existing.id,
+              alreadyRunning: true,
+              revision: library.revision(),
+            },
+          }
+        }
+        const normalizedUrl = normalizeImportUrl(existing.link)
+        if (!normalizedUrl) {
+          throw new LinkImportError('invalid-url', 'product has no valid http or https URL to import')
+        }
+        const updated = library.update(existing.id, {
+          status: 'importing',
+          import_error: '',
+          import_started_at: new Date().toISOString(),
+        })
+        runImportJob(existing.id, {
+          url: normalizedUrl,
+          kind: existing.kind === 'digital' ? 'digital' : 'physical',
+        })
+        return {
+          status: 202,
+          body: {
+            product: updated,
+            jobId: existing.id,
+            revision: library.revision(),
+          },
+        }
       }
 
       /**
@@ -458,6 +829,7 @@ export function createProductsDispatcher(deps) {
       }
 
       if (method === 'GET' && parsed.kind === 'collection') {
+        library.healOrphanImports?.(new Set(activeImports.keys()))
         const query = url.searchParams.get('q') || url.searchParams.get('query') || ''
         return {
           status: 200,
@@ -472,7 +844,21 @@ export function createProductsDispatcher(deps) {
         const problem = jsonBodyProblem(req)
         if (problem) return problem
         const body = /** @type {Record<string, unknown>} */ (req.body)
-        const product = library.add(body)
+        const prepared = body.media !== undefined && mediaDir
+          ? await prepareApprovedWriteMedia(body.media, req, null)
+          : null
+        let product
+        try {
+          product = library.add(prepared ? { ...body, media: prepared.media } : body)
+        } catch (err) {
+          if (prepared?.newlyCopied.length) {
+            await cleanupRemovedManagedMedia(prepared.newlyCopied, { mediaDir, trustedRoot })
+          }
+          throw err
+        }
+        if (prepared) {
+          for (const grant of prepared.consumedGrants) selected.delete(grant)
+        }
         return { status: 200, body: { product, revision: library.revision() } }
       }
 
@@ -515,13 +901,38 @@ export function createProductsDispatcher(deps) {
       if (method === 'PUT' && parsed.kind === 'item') {
         const problem = jsonBodyProblem(req)
         if (problem) return problem
+        const existingProduct = library.get(parsed.id)
+        if (!existingProduct) throw new ProductsError('product-not-found', 'product not found')
         const body = /** @type {Record<string, unknown>} */ (req.body)
-        const product = library.update(parsed.id, body)
+        const prepared = body.media !== undefined && mediaDir
+          ? await prepareApprovedWriteMedia(body.media, req, existingProduct)
+          : null
+        let product
+        try {
+          product = library.update(parsed.id, prepared ? { ...body, media: prepared.media } : body)
+        } catch (err) {
+          if (prepared?.newlyCopied.length) {
+            await cleanupRemovedManagedMedia(prepared.newlyCopied, { mediaDir, trustedRoot })
+          }
+          throw err
+        }
+        if (prepared) {
+          for (const grant of prepared.consumedGrants) selected.delete(grant)
+        }
         return { status: 200, body: { product, revision: library.revision() } }
       }
 
       if (method === 'DELETE' && parsed.kind === 'item') {
+        const active = activeImports.get(parsed.id)
+        if (active) {
+          active.abort()
+          activeImports.delete(parsed.id)
+        }
+        const existing = library.get(parsed.id)
         library.remove(parsed.id)
+        if (existing?.media?.length) {
+          await cleanupRemovedManagedMedia(existing.media, { mediaDir, trustedRoot })
+        }
         return { status: 200, body: { revision: library.revision() } }
       }
 
@@ -581,6 +992,11 @@ export function registerProductsRoutes(webServer, dispatcher, deps = {}) {
           secFetchSite: header(req, 'sec-fetch-site'),
           host: header(req, 'host'),
           secure: Boolean(req.socket?.encrypted),
+          peer,
+          selectionScope: method === 'POST' || method === 'PUT'
+            ? createHash('sha256').update(header(req, 'cookie') ?? '').digest('hex')
+            : undefined,
+          takeSelectedFiles: (paths) => webServer.takeSelectedFiles?.(req, paths),
           body,
           signal: abortController.signal,
         })

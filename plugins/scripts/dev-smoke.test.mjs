@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createDevSmoke, finiteNonNegative, readRuntimeHealthManifest, resolveDefaultEvidenceRoot } from './dev-smoke.mjs';
+import { createDevSmoke, finiteNonNegative, readRuntimeHealthManifest, resolveDefaultEvidenceRoot, verifyHealthProcessLiveness } from './dev-smoke.mjs';
 
 function fakeIo(dir) {
   const files = new Map();
@@ -378,4 +378,21 @@ test('readRuntimeHealthManifest：拒绝缺少 processStartEpochSec 的清单', 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('verifyHealthProcessLiveness：拒绝 host.js 后台子进程，仅放行 Dev GUI 主进程', () => {
+  const devExe = '/Applications/OmniMux Dev.app/Contents/MacOS/OmniMux';
+  const hostCmd = `${devExe} --expose-internals --max-http-header-size=65536 /Applications/OmniMux Dev.app/Contents/Resources/app.asar/lib/host.js`;
+  const fakeSpawn = (cmdLine) => (cmd, args) => {
+    if (cmd === 'ps' && args.includes('command=')) return { status: 0, stdout: `${cmdLine}\n` };
+    if (cmd === 'ps' && args.includes('lstart=')) return { status: 0, stdout: 'Sun Dec 27 12:30:13 2026\n' };
+    return { status: 1, stdout: '' };
+  };
+  const manifest = { pid: 87656, processStartEpochSec: Math.floor(Date.parse('Sun Dec 27 12:30:13 2026') / 1000) };
+
+  const hostRes = verifyHealthProcessLiveness(manifest, { spawnSync: fakeSpawn(hostCmd) });
+  assert.equal(hostRes.alive, false);
+
+  const mainRes = verifyHealthProcessLiveness(manifest, { spawnSync: fakeSpawn(devExe) });
+  assert.equal(mainRes.alive, true);
 });

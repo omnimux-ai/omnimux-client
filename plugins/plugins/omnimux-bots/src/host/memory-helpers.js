@@ -9,6 +9,7 @@ import {
   squash,
 } from '../vendor/memory-entries.js'
 import { rankEntries } from '../vendor/memory-search.js'
+import { splitRef } from './context-runtime.js'
 import { createCodedError } from './memory-store.js'
 
 export const HISTORY_PAGE_SIZE = 50
@@ -67,12 +68,29 @@ export function resolvePanelScope(panel, rawScope) {
   return panel.scopes[key]
 }
 
-export function validateMemoryConfigPatch(patch) {
+export function validateMemoryConfigPatch(patch, { isLocalAgentRoute } = {}) {
   if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) {
     throw createCodedError('Memory configuration must be a plain object.', 'invalid')
   }
   if (patch.autoRecall !== undefined && typeof patch.autoRecall !== 'boolean') {
     throw createCodedError('autoRecall must be a boolean.', 'invalid')
+  }
+  if (patch.auxiliaryModel !== undefined) {
+    if (patch.auxiliaryModel !== null && typeof patch.auxiliaryModel !== 'string') {
+      throw createCodedError('Choose a model API for auxiliary tasks.', 'invalid')
+    }
+    const raw = patch.auxiliaryModel === null ? '' : patch.auxiliaryModel.trim()
+    if (raw !== '') {
+      const parsed = splitRef(raw)
+      if (
+        !parsed?.provider
+        || !parsed?.model
+        || isLocalAgentRoute?.(parsed.provider) === true
+        || parsed.provider.startsWith('local-')
+      ) {
+        throw createCodedError('Choose a model API for auxiliary tasks.', 'invalid')
+      }
+    }
   }
   if (patch.limits === undefined) return
   if (patch.limits === null || typeof patch.limits !== 'object' || Array.isArray(patch.limits)) {

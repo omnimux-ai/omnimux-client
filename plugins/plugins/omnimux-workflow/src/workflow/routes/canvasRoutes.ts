@@ -90,6 +90,12 @@ import { createAudioExtractRoutes } from './audioExtractRoutes';
 import { createVideoDepthRoutes } from './videoDepthRoutes';
 import { createVideoFrameCaptureRoutes } from './videoFrameCaptureRoutes';
 import { createVideoTrimRoutes } from './videoTrimRoutes';
+import { createVideoCropRoutes } from './videoCropRoutes';
+import { createImageReversePromptRoutes } from './imageReversePromptRoutes.ts';
+import { createVideoCleanRegionRoutes } from './videoCleanRegionRoutes';
+import { createVideoSeparateAvRoutes } from './videoSeparateAvRoutes';
+import { createVideoReversePromptRoutes } from './videoReversePromptRoutes';
+import { createVideoBreakdownRoutes } from './videoBreakdownRoutes';
 import { createComfyBackendRoutes } from '../comfyBackend/routes.ts';
 import { resolveVideoAbsolutePath } from '../videoDeconstruct/service';
 import { createDirectorRoutes } from './directorRoutes.ts';
@@ -280,6 +286,46 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
     persistProjectMedia,
   });
+  const videoCropRoutes = createVideoCropRoutes({
+    store,
+    mediaDir,
+    getSeam: deps.getSeam,
+    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
+    persistProjectMedia,
+  });
+  const imageReversePromptRoutes = createImageReversePromptRoutes({
+    store,
+    mediaDir,
+    getSeam: deps.getSeam,
+    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
+  });
+  const videoCleanRegionRoutes = createVideoCleanRegionRoutes({
+    store,
+    mediaDir,
+    getSeam: deps.getSeam,
+    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
+    persistProjectMedia,
+  });
+  const videoSeparateAvRoutes = createVideoSeparateAvRoutes({
+    store,
+    mediaDir,
+    getSeam: deps.getSeam,
+    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
+    persistProjectMedia,
+  });
+  const videoReversePromptRoutes = createVideoReversePromptRoutes({
+    store,
+    mediaDir,
+    getSeam: deps.getSeam,
+    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
+  });
+  const videoBreakdownRoutes = createVideoBreakdownRoutes({
+    store,
+    mediaDir,
+    getSeam: deps.getSeam,
+    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
+    persistProjectMedia,
+  });
 
   /**
    * Legacy M1 prefix compatibility: /dsh-workflow/* is rewritten (in-memory,
@@ -331,6 +377,24 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
 
       const fromVideoTrim = await videoTrimRoutes.tryHandle(method, path, req);
       if (fromVideoTrim) return fromVideoTrim;
+
+      const fromVideoCrop = await videoCropRoutes.tryHandle(method, path, req);
+      if (fromVideoCrop) return fromVideoCrop;
+
+      const fromImageReversePrompt = await imageReversePromptRoutes.tryHandle(method, path, req);
+      if (fromImageReversePrompt) return fromImageReversePrompt;
+
+      const fromVideoCleanRegion = await videoCleanRegionRoutes.tryHandle(method, path, req);
+      if (fromVideoCleanRegion) return fromVideoCleanRegion;
+
+      const fromVideoSeparateAv = await videoSeparateAvRoutes.tryHandle(method, path, req);
+      if (fromVideoSeparateAv) return fromVideoSeparateAv;
+
+      const fromVideoReversePrompt = await videoReversePromptRoutes.tryHandle(method, path, req);
+      if (fromVideoReversePrompt) return fromVideoReversePrompt;
+
+      const fromVideoBreakdown = await videoBreakdownRoutes.tryHandle(method, path, req);
+      if (fromVideoBreakdown) return fromVideoBreakdown;
 
       if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
         try {

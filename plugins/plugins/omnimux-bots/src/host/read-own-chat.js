@@ -1,6 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerBotTool } from './tool-admission.js'
-import { readSessionEvidence, textOf } from './delivery.js'
+import { readSessionEvidence, readSessionHistoryPage, textOf } from './delivery.js'
 import { BotError } from './state.js'
 
 const MAX_ITEMS = 40
@@ -29,21 +29,15 @@ function normalizeEvents(events = []) {
   return rows
 }
 
-async function readPagedSessionEvents(ctx, sessionId) {
-  if (typeof ctx.sessionController?.page !== 'function') return []
+async function readPagedSessionEvents(controller, sessionId, signal) {
   const pages = []
   let beforeSeq
   for (let i = 0; i < MAX_PAGES; i += 1) {
-    const page = await ctx.sessionController.page({
-      sessionId,
-      address: { kind: 'session', sessionId },
-      ...(beforeSeq !== undefined ? { beforeSeq } : {}),
-      limit: 200,
-      maxMessages: 200,
+    const { events, hasMore } = await readSessionHistoryPage(controller, sessionId, {
+      signal, beforeSeq, maxMessages: 200,
     })
-    const events = (page?.records ?? []).map(r => r?.event ?? r).filter(Boolean)
     if (events.length > 0) pages.push(events)
-    if (!page?.hasMore || events.length === 0) break
+    if (!hasMore || events.length === 0) break
     beforeSeq = events[0].seq
   }
   return pages.reverse().flat()
@@ -68,7 +62,7 @@ export function createReadOwnChatService(ctx, {
     return { sessionId: id, owner, bot: owner.bot }
   }
 
-  async function readPrivateChat(bot, args = {}) {
+  async function readPrivateChat(bot, args = {}, signal = AbortSignal.timeout(20_000)) {
     const targetSessionId = bot?.sessionId
     if (!targetSessionId) {
       return { ok: true, botId: bot?.id, rows: [], total: 0, source: 'none' }
@@ -76,12 +70,15 @@ export function createReadOwnChatService(ctx, {
 
     let source = 'live'
     let rawEvents = []
-    const evidence = await readSessionEvidence(ctx, targetSessionId)
+    const evidence = await readSessionEvidence(ctx, targetSessionId, signal)
     if (evidence.status === 'ok' && evidence.events.length > 0) {
       rawEvents = evidence.events
-    } else if (typeof ctx.sessionController?.page === 'function') {
+    } else if (typeof ctx.sessionController?.events === 'function') {
       source = 'page'
-      rawEvents = await readPagedSessionEvents(ctx, targetSessionId).catch(() => [])
+      rawEvents = await readPagedSessionEvents(ctx.sessionController, targetSessionId, signal).catch(() => {
+        signal.throwIfAborted()
+        return []
+      })
     }
 
     let rows = normalizeEvents(rawEvents)
@@ -325,7 +322,7 @@ export function createReadOwnChatService(ctx, {
         return JSON.stringify({ ok: true, scope: 'group', ...history })
       }
 
-      const result = await readPrivateChat(bot, args)
+      const result = await readPrivateChat(bot, args, exec?.signal)
       return JSON.stringify({ scope: 'private', ...result })
     },
   })

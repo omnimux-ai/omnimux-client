@@ -6,6 +6,7 @@ import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir } from './folders.j
 import { ROOM_LOG_CACHE_MAX } from './ledger.js'
 import { canonicalDir } from './scheduler.js'
 import { BotError } from './state.js'
+import { workspaceDirectoryOf } from './sessions.js'
 
 const promptHistoryCache = new WeakMap()
 
@@ -98,6 +99,121 @@ export function assertWritable(isReadOnly) {
   }
 }
 
+const PASS_LINE_RE = /^[ \t]*(?:\*{1,3}|_{1,3})?\[PASS\](?:\*{1,3}|_{1,3})?[.!]?[ \t]*$/
+const PASS_FENCE_OPEN_RE = /^([ \t]{0,3}|[ \t]*(?:(?:>[ \t]?)+|[-*+]|\d+[.)])[ \t]*)(\x60{3,}|~{3,})(.*)$/
+const PASS_BLANK_RE = /^[ \t]*$/
+const PASS_LIST_PREFIX_RE = /^([ \t]*(?:[-*+]|\d{1,9}[.)]))[ \t]+/
+const PASS_BLOCKQUOTE_RE = /^[ \t]*(?:>[ \t]?)+/
+
+function passColumnWidth(prefix) {
+  let col = 0
+  for (let i = 0; i < prefix.length; i += 1) {
+    col += prefix.charCodeAt(i) === 9 ? 4 - (col % 4) : 1
+  }
+  return col
+}
+
+function classifyLinesForPass(lines) {
+  const inCode = new Array(lines.length).fill(false)
+  let fence = null
+  let prevBlank = true
+  let prevIndentedCode = false
+  let listItemCol = 0
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i]
+    const strippedQuote = rawLine.replace(PASS_BLOCKQUOTE_RE, '')
+    const isBlank = PASS_BLANK_RE.test(strippedQuote)
+
+    if (fence) {
+      inCode[i] = true
+      const closeRe = new RegExp(`^[ \\t]{0,3}(?:>[ \\t]?){0,${fence.quoteDepth}}\\${fence.char}{${fence.len},}[ \\t]*$`)
+      if (closeRe.test(rawLine)) fence = null
+      prevBlank = false
+      prevIndentedCode = false
+      continue
+    }
+
+    const fenceMatch = PASS_FENCE_OPEN_RE.exec(rawLine)
+    if (fenceMatch) {
+      const marker = fenceMatch[2]
+      const info = fenceMatch[3] ?? ''
+      if (!(marker[0] === '`' && info.includes('`'))) {
+        inCode[i] = true
+        fence = {
+          char: marker[0],
+          len: marker.length,
+          quoteDepth: (fenceMatch[1].match(/>/g) ?? []).length,
+        }
+        prevBlank = false
+        prevIndentedCode = false
+        continue
+      }
+    }
+
+    if (!isBlank) {
+      const listMatch = PASS_LIST_PREFIX_RE.exec(strippedQuote)
+      const indent = passColumnWidth(/^[ \t]*/.exec(strippedQuote)[0])
+      if (listMatch && !prevIndentedCode) {
+        const markerEnd = passColumnWidth(listMatch[1])
+        const fullEnd = passColumnWidth(listMatch[0])
+        listItemCol = fullEnd - markerEnd > 4 ? markerEnd + 1 : fullEnd
+        prevBlank = false
+        prevIndentedCode = false
+        continue
+      }
+      if (indent < listItemCol) listItemCol = 0
+      const codeThreshold = listItemCol + 4
+      if (indent >= codeThreshold && (prevBlank || prevIndentedCode)) {
+        inCode[i] = true
+        prevBlank = false
+        prevIndentedCode = true
+        continue
+      }
+    }
+
+    prevBlank = isBlank
+    prevIndentedCode = false
+  }
+  return inCode
+}
+
+function stripTrailingPassMarker(raw) {
+  const normalized = raw.replace(/\r\n?/g, '\n')
+  const lines = normalized.split('\n')
+  const inCode = classifyLinesForPass(lines)
+
+  let end = lines.length - 1
+  while (end >= 0 && PASS_BLANK_RE.test(lines[end])) end -= 1
+  if (end < 0) return { text: '', passed: true }
+
+  let strippedAny = false
+  while (end >= 0) {
+    if (PASS_BLANK_RE.test(lines[end])) {
+      if (!strippedAny) break
+      end -= 1
+      continue
+    }
+    if (!inCode[end] && PASS_LINE_RE.test(lines[end])) {
+      const line = lines[end].trim()
+      // Never strip a marker that closes an unmatched emphasis span earlier in the text.
+      const earlier = lines.slice(0, end).join('\n')
+      const strippedPunct = line.replace(/[.!]$/, '')
+      const openDressing = /^(\*{1,3}|_{1,3})\[PASS\]/.exec(strippedPunct)?.[1] ?? ''
+      const closeDressing = /\[PASS\](\*{1,3}|_{1,3})$/.exec(strippedPunct)?.[1] ?? ''
+      if (closeDressing.length > openDressing.length && earlier.includes(closeDressing[0])) break
+      strippedAny = true
+      end -= 1
+      continue
+    }
+    break
+  }
+
+  if (!strippedAny) return { text: raw.trim(), passed: false }
+  const remaining = lines.slice(0, end + 1).join('\n').trim()
+  return remaining ? { text: remaining, passed: false } : { text: '', passed: true }
+}
+
 export function parseBotText(text) {
   const raw = typeof text === 'string' ? text : ''
   const trimmed = raw.trim()
@@ -111,7 +227,7 @@ export function parseBotText(text) {
       .join('\n')
     if (joined) return { text: joined, passed: false }
   }
-  return { text: trimmed, passed: false }
+  return stripTrailingPassMarker(trimmed)
 }
 
 export function isUnsupportedMediaError(errOrMsg) {
@@ -309,7 +425,7 @@ export function createGroupValidators({
     if (extraDirs.length > MAX_EXTRA_DIRS) {
       throw new BotError('invalid', `Group can attach at most ${MAX_EXTRA_DIRS} extra directories.`)
     }
-    const resolveWorkspacePath = id => ctx.workspaceRegistry?.get?.(id)?.path
+    const resolveWorkspacePath = id => workspaceDirectoryOf(ctx, id)
     if (workDir) {
       await checkDirectoryOverlap({
         dir: workDir,

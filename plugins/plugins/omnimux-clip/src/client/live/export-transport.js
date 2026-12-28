@@ -49,3 +49,13 @@ export async function cancelClipExport({ exportJobId, uploadToken, projectId }) 
   }
   return receipt
 }
+
+export async function retryCanvasCommit({ exportJobId, uploadToken, projectId }) {
+  const receipt = await requestClip(`/exports/${exportJobId}/retry-canvas?projectId=${encodeURIComponent(projectId)}`, {
+    method: 'POST', headers: { 'x-clip-export-proof': uploadToken },
+  })
+  if (receipt?.exportJobId !== exportJobId || receipt.projectId !== projectId) {
+    throw new LiveClipError('INVALID_RECEIPT', 'The Clip Host could not confirm the canvas commit status.')
+  }
+  return receipt
+}

@@ -7,7 +7,7 @@ import { ClipDomainError, clipErrorStatus, clipErrorValue, isClipRevision, isCli
 import { readCanvasBinding, resolveWorkflowBinding, sameBinding } from '../live/command-broker.js'
 import { MAX_RECEIPT_BYTES } from '../live/snapshot.js'
 import { assertProjectId, ensureClipDirs, exportMp4Path } from '../paths.js'
-import { inspectStagedMedia, persistToClipVault } from '../media/clipVault.js'
+import { MAX_IMAGE_UPLOAD_BYTES, inspectStagedMedia, persistToClipVault } from '../media/clipVault.js'
 import { generateMediaContactSheet, validateContactSheetOptions } from '../media/contactSheet.js'
 import { createMediaIndexStore, indexMediaFile, indexProjectMedia, searchProjectMedia, validateMediaIndexOptions } from '../media/mediaIndex.js'
 import { compactNoteProjection, createMediaNotesStore } from '../media/mediaNotes.js'
@@ -37,12 +37,14 @@ export const EXPORT_UPLOAD_MAX_BYTES = 2 * 1024 * 1024 * 1024
 export const EXPORT_UPLOAD_PROOF_HEADER = 'x-clip-export-proof'
 export const MEDIA_NAME_HEADER = 'x-clip-media-name'
 export const MEDIA_MIME_HEADER = 'x-clip-media-mime'
+export const MEDIA_PURPOSE_HEADER = 'x-clip-media-purpose'
 export const MEDIA_BINDING_HEADER = 'x-clip-media-binding'
 
 const DEFAULT_FS = { createWriteStream, renameSync, rmSync, statSync, writeFileSync }
 const SAVE_EXPORT_PATH = /^\/projects\/[^/]+\/save-export$/
 const EXPORT_UPLOAD_PATH = /^\/exports\/([1-9]\d{0,15})\/upload$/
 const EXPORT_CANCEL_PATH = /^\/exports\/([1-9]\d{0,15})\/cancel$/
+const EXPORT_RETRY_CANVAS_PATH = /^\/exports\/([1-9]\d{0,15})\/retry-canvas$/
 const MEDIA_BYTES_PATH = /^\/projects\/([^/]+)\/media\/([^/]+)\/bytes$/
 const MEDIA_RECONCILE_PATH = /^\/projects\/([^/]+)\/media\/reconcile$/
 const PROJECT_MEDIA_INDEX_ALL_PATH = /^\/projects\/([^/]+)\/media\/index-all$/
@@ -141,7 +143,7 @@ function hasRawExportContent(req) {
   return String(req.headers?.['content-type'] || '').split(';', 1)[0].trim().toLowerCase() === RAW_EXPORT_CONTENT_TYPE
 }
 
-async function writeRawUpload(req, tmpDir, fs) {
+async function writeRawUpload(req, tmpDir, fs, { maxBytes = EXPORT_UPLOAD_MAX_BYTES } = {}) {
   const tempPath = join(tmpDir, `upload-${randomUUID()}.bin`)
   const out = fs.createWriteStream(tempPath, { flags: 'wx', mode: 0o600 })
   const persisted = finished(out, { cleanup: true })
@@ -152,9 +154,14 @@ async function writeRawUpload(req, tmpDir, fs) {
     const input = req.iterator?.({ destroyOnReturn: false }) ?? req
     for await (const chunk of input) {
       size += chunk.length
-      if (size > EXPORT_UPLOAD_MAX_BYTES) {
+      if (size > maxBytes) {
         req.resume?.()
-        throw new ClipDomainError('schema-too-large', 'The MP4 upload exceeds its size limit.')
+        throw new ClipDomainError(
+          'schema-too-large',
+          maxBytes === MAX_IMAGE_UPLOAD_BYTES
+            ? 'Image upload exceeds the 25 MiB size limit.'
+            : 'The MP4 upload exceeds its size limit.',
+        )
       }
       if (out.errored) throw out.errored
       if (!out.write(chunk)) await once(out, 'drain')
@@ -481,6 +488,23 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
         })
         return { status: 200, body }
       }
+      const exportRetryCanvas = path.match(EXPORT_RETRY_CANVAS_PATH)
+      if (exportRetryCanvas && method === 'POST') {
+        if (!exportJobs || !req.exportProof || !searchParams.has('projectId')) {
+          throw ClipDomainError.pathDenied('Export upload authorization is required.')
+        }
+        const projectId = assertProjectId(searchParams.get('projectId'))
+        if (typeof exportJobs.verifyUploadProof !== 'function') {
+          throw ClipDomainError.pathDenied('Export upload authorization is unavailable.')
+        }
+        exportJobs.verifyUploadProof({
+          exportJobId: exportRetryCanvas[1],
+          uploadToken: req.exportProof,
+          projectId,
+        })
+        const body = await exportJobs.retryCanvas(exportRetryCanvas[1])
+        return { status: 200, body }
+      }
       const exportUpload = path.match(EXPORT_UPLOAD_PATH)
       if (exportUpload && method === 'POST') {
         if (!exportJobs || !req.exportUpload || !req.tempPath) throw ClipDomainError.pathDenied('Export upload authorization is required.')
@@ -518,7 +542,8 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           ? (/%(?![0-9A-Fa-f]{2})/.test(rawNameHeader) ? rawNameHeader : decodeURIComponent(rawNameHeader))
           : undefined
         const claimedMimeType = typeof req.headers?.[MEDIA_MIME_HEADER] === 'string' ? req.headers[MEDIA_MIME_HEADER] : undefined
-        const staged = await inspectStagedMedia({ paths, tempPath: req.tempPath, fileName, claimedMimeType, signal: req.signal })
+        const purpose = typeof req.headers?.[MEDIA_PURPOSE_HEADER] === 'string' ? req.headers[MEDIA_PURPOSE_HEADER].trim().toLowerCase() : undefined
+        const staged = await inspectStagedMedia({ paths, tempPath: req.tempPath, fileName, claimedMimeType, purpose, signal: req.signal })
         if (binding && typeof workflow?.ingestClipMedia === 'function') {
           const ingested = await workflow.ingestClipMedia(
             binding,
@@ -556,6 +581,8 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           ETag: `"${stream.sha256}"`,
           'X-Content-SHA256': stream.sha256,
           'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "sandbox; default-src 'none'",
+          'Cross-Origin-Resource-Policy': 'same-origin',
           'Cache-Control': 'private, no-cache',
         }
         if (etagMatches(req.headers?.['if-none-match'], stream.sha256)) {
@@ -1097,8 +1124,12 @@ export function registerClipRoutes(webServer, dispatcher, deps = {}) {
         if (mediaUpload && !hasRawExportContent(req)) {
           return sendJson(res, 415, { error: 'unsupported-media', message: 'Upload media bytes as application/octet-stream.' })
         }
+        const isImageMediaUpload = mediaUpload && (
+          String(req.headers?.[MEDIA_PURPOSE_HEADER] || '').trim().toLowerCase() === 'background-image'
+          || /^image\//i.test(String(req.headers?.[MEDIA_MIME_HEADER] || '').trim())
+        )
         if (versioned || mediaUpload || (method === 'POST' && hasRawExportContent(req) && SAVE_EXPORT_PATH.test(path))) {
-          tempPath = await writeRawUpload(req, paths.tmpDir, fs)
+          tempPath = await writeRawUpload(req, paths.tmpDir, fs, isImageMediaUpload ? { maxBytes: MAX_IMAGE_UPLOAD_BYTES } : undefined)
         }
         const wantsBody = !tempPath && (method === 'POST' || method === 'PUT')
         const bodyMaxBytes = path === '/live/receipt'

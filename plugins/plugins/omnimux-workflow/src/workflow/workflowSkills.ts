@@ -11,6 +11,7 @@ import {
 
 export const WORKFLOW_VIDEO_DECONSTRUCT_SKILL = 'workflow-video-deconstruct';
 export const WORKFLOW_DIRECTOR_ANALYZE_SKILL = 'workflow-director-analyze';
+export const WORKFLOW_IMAGE_REVERSE_PROMPT_SKILL = 'workflow-image-reverse-prompt';
 
 export { BUNDLED_SKILL_RANK };
 export const WORKFLOW_SKILL_PROVIDER_NAME = 'omnimux-workflow';
@@ -18,6 +19,7 @@ export const WORKFLOW_SKILL_PROVIDER_NAME = 'omnimux-workflow';
 const BUNDLED_SKILL_NAMES = [
   WORKFLOW_VIDEO_DECONSTRUCT_SKILL,
   WORKFLOW_DIRECTOR_ANALYZE_SKILL,
+  WORKFLOW_IMAGE_REVERSE_PROMPT_SKILL,
 ] as const;
 
 export type BundledWorkflowSkill = BundledSkillEntry;

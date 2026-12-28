@@ -57,7 +57,15 @@ export function RivalAccountsPanel(props) {
   const [deconstructRow, setDeconstructRow] = useState(null)
   const [notice, setNotice] = useState(null)
   const [busyId, setBusyId] = useState(null)
-  const [deconstructBusyId, setDeconstructBusyId] = useState(null)
+  const [deconstructBusyIds, setDeconstructBusyIds] = useState(() => new Set())
+  const deconstructBusyRef = useRef(new Set())
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const localDoneState = useRivalDoneState({
     cards: feed.doneState ? [] : feed.cards,
     feedRevision: feed.feedRevision,
@@ -127,18 +135,25 @@ export function RivalAccountsPanel(props) {
    */
   const handleDeconstruct = useCallback(async (card) => {
     const ticket = String(card?.id ?? '')
-    if (!ticket || deconstructBusyId) return
-    setDeconstructBusyId(ticket)
+    if (!ticket || deconstructBusyRef.current.has(ticket)) return
+    deconstructBusyRef.current.add(ticket)
+    setDeconstructBusyIds((prev) => {
+      const next = new Set(prev)
+      next.add(ticket)
+      return next
+    })
     try {
       const res = await convertRivalPost(String(card?.account_id || ''), String(card?.post_id || ''), {
         auto_analyze: true,
       })
       const data = res?.body?.data || {}
+      if (!mountedRef.current) return
       if (!res?.ok || !data.inspiration_id) {
         setPanelNotice({ key: 'rivalFeed.toast.deconstructFailed' })
         return
       }
       const item = await getLocalInspiration(String(data.inspiration_id))
+      if (!mountedRef.current) return
       const row = item?.body?.data || null
       if (row) {
         setDeconstructRow(row)
@@ -147,14 +162,21 @@ export function RivalAccountsPanel(props) {
         setPanelNotice({ key: 'rivalFeed.toast.deconstructFailed' })
       }
     } catch {
-      // A transport-level failure (rejected fetch) is the same user-facing
-      // answer as a refused one: without this catch it leaked as an unhandled
-      // rejection and the user saw nothing.
-      setPanelNotice({ key: 'rivalFeed.toast.deconstructFailed' })
+      if (mountedRef.current) {
+        setPanelNotice({ key: 'rivalFeed.toast.deconstructFailed' })
+      }
     } finally {
-      setDeconstructBusyId(null)
+      deconstructBusyRef.current.delete(ticket)
+      if (mountedRef.current) {
+        setDeconstructBusyIds((prev) => {
+          if (!prev.has(ticket)) return prev
+          const next = new Set(prev)
+          next.delete(ticket)
+          return next
+        })
+      }
     }
-  }, [deconstructBusyId, setPanelNotice])
+  }, [setPanelNotice])
 
   /**
    * The deconstruct modal's「立即复刻」is NOT the card's replicate: the modal
@@ -231,6 +253,7 @@ export function RivalAccountsPanel(props) {
           cards={timelineCards}
           t={t}
           busyId={busyId}
+          deconstructBusyIds={deconstructBusyIds}
           pendingDoneIds={pendingDoneIds}
           hasMore={feed.hasMore === true}
           loadingMore={feed.loadingMore === true}

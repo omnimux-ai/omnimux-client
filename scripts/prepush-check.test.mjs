@@ -70,7 +70,7 @@ test('runPrepushChecks collects all failures without short-circuiting and warns 
         }
         calls.push(args.join(' '))
         if (args.includes('scripts/workspace-check.mjs')) {
-          return { status: 1, stdout: '', stderr: 'bundle-lock: bundle.lock.json is stale' }
+          return { status: 1, stdout: '', stderr: 'bundle-lock: bundle.lock.json is retired and must not exist at repository root; delete it' }
         }
         if (args.includes('scripts/doc-lint.mjs')) {
           return { status: 1, stdout: 'broken link', stderr: '' }
@@ -87,10 +87,10 @@ test('runPrepushChecks collects all failures without short-circuiting and warns 
   assert.match(text, /WARN: Working tree has uncommitted changes/)
   assert.match(text, /FAIL workspace-check/)
   assert.match(text, /FAIL doc-lint/)
-  assert.match(text, /node scripts\/bundle-lock\.mjs/)
+  assert.match(text, /remove retired root bundle\.lock\.json/)
 })
 
-test('runPrepushChecks --fix-lock regenerates stale bundle.lock.json and re-checks', () => {
+test('runPrepushChecks --fix-lock refreshes stale dsh-version.json and re-checks', () => {
   let checks = 0
   let regenerated = false
   const summary = runPrepushChecks(
@@ -99,14 +99,14 @@ test('runPrepushChecks --fix-lock regenerates stale bundle.lock.json and re-chec
       root: REPO_ROOT,
       execCommand: (command, args) => {
         if (command === 'git' && args[0] === 'status') return { status: 0, stdout: '', stderr: '' }
-        if (args.includes('scripts/bundle-lock.mjs')) {
+        if (args.includes('scripts/dsh-version.mjs')) {
           regenerated = true
-          return { status: 0, stdout: 'wrote bundle.lock.json', stderr: '' }
+          return { status: 0, stdout: 'wrote dsh-version.json', stderr: '' }
         }
         if (args.includes('scripts/workspace-check.mjs')) {
           checks += 1
           return checks === 1
-            ? { status: 1, stdout: '', stderr: 'bundle-lock: bundle.lock.json is stale' }
+            ? { status: 1, stdout: '', stderr: 'dsh-version: dsh-version.json is stale' }
             : { status: 0, stdout: 'OK', stderr: '' }
         }
         return { status: 0, stdout: 'ok', stderr: '' }

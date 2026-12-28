@@ -8,6 +8,7 @@ import {
   resetOnboardingLeakSampler,
 } from '../support/runtime-oracle.ts'
 import { firstChatPrompt, firstChatRule } from '../support/first-chat.ts'
+import { ensureWorkspaceComposer } from '../support/choose-workspace.ts'
 import { ScriptedGateway } from '../support/scripted-gateway.ts'
 
 describe('02 First BYOK streaming chat and persistence across restart (Golden E2E)', () => {
@@ -103,6 +104,7 @@ describe('02 First BYOK streaming chat and persistence across restart (Golden E2
       await installOnboardingLeakSampler(session1.page)
       await resetOnboardingLeakSampler(session1.page)
 
+      await ensureWorkspaceComposer(session1.page)
       const composerEditor = session1.page.locator('[data-composer-card] [contenteditable="true"]').first()
       await composerEditor.waitFor({ state: 'visible', timeout: 25_000 })
       await composerEditor.click()

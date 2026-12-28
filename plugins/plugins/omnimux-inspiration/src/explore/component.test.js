@@ -417,6 +417,7 @@ test('recreate viral ads modal allows mode selection, handles file selection and
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   const root = createRoot(document.querySelector('#modal'))
   let draft = ''
+  let submittedAttachments = []
   let writes = 0
   let isOpen = true
   const t = key => guideZhMap.get(key) || key
@@ -424,8 +425,17 @@ test('recreate viral ads modal allows mode selection, handles file selection and
     isOpen,
     onClose: () => { isOpen = false },
     t,
-    onSubmitDraft: (prompt) => {
+    uploadAttachment: async (file) => ({
+      id: `exp_${file.name}`,
+      name: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      size: file.size || 10,
+      path: `/managed/explore-uploads/${file.name}`,
+      url: `/omnimux/inspiration/local/media/explore-uploads/${file.name}`,
+    }),
+    onSubmitDraft: (prompt, options) => {
       draft = prompt
+      submittedAttachments = options?.attachments || []
       writes++
       isOpen = false
     },
@@ -504,6 +514,7 @@ test('recreate viral ads modal allows mode selection, handles file selection and
     assert.ok(draft.includes('重现结构'))
     assert.ok(draft.includes('替换为轻奢女装产品展示'))
     assert.ok(draft.includes('dress-ref-1.jpg'))
+    assert.equal(submittedAttachments.length, 2)
     assert.equal(writes, 1)
   } finally {
     await act(async () => root.unmount())
@@ -522,6 +533,7 @@ test('bulk create ads modal allows brief, references, ratio, duration, stepper a
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   const root = createRoot(document.querySelector('#modal'))
   let draft = ''
+  let bulkAttachments = []
   let writes = 0
   let isOpen = true
   const t = key => guideZhMap.get(key) || key
@@ -529,8 +541,17 @@ test('bulk create ads modal allows brief, references, ratio, duration, stepper a
     isOpen,
     onClose: () => { isOpen = false },
     t,
-    onSubmitDraft: (prompt) => {
+    uploadAttachment: async (file) => ({
+      id: `exp_${file.name}`,
+      name: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      size: file.size || 10,
+      path: `/managed/explore-uploads/${file.name}`,
+      url: `/omnimux/inspiration/local/media/explore-uploads/${file.name}`,
+    }),
+    onSubmitDraft: (prompt, options) => {
       draft = prompt
+      bulkAttachments = options?.attachments || []
       writes++
       isOpen = false
     },
@@ -599,6 +620,7 @@ test('bulk create ads modal allows brief, references, ratio, duration, stepper a
     assert.ok(draft.includes('16:9'))
     assert.ok(draft.includes('5 条独立创意变体'))
     assert.ok(draft.includes('cup-spec.png'))
+    assert.equal(bulkAttachments.length, 1)
     assert.equal(writes, 1)
   } finally {
     await act(async () => root.unmount())

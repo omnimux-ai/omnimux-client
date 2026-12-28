@@ -25,6 +25,7 @@ export function resolveSelectionPaths(opts = {}) {
     runsFile: join(rootDir, 'runs.json'),
     snapshotsFile: join(rootDir, 'snapshots.json'),
     settingsFile: join(rootDir, 'settings.json'),
+    jobsFile: join(rootDir, 'jobs.json'),
     assetsDir: join(rootDir, 'assets'),
   }
 }

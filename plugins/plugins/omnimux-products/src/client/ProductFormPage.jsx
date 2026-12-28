@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Divider, IconButton, PageHeader } from 'dsh-ui-kit'
 import { DigitalProductForm } from './DigitalProductForm.jsx'
 import { PhysicalProductForm } from './PhysicalProductForm.jsx'
-import { mediaPreviewUrl } from './api.js'
+import { mediaPreviewUrl, stageProductMedia } from './api.js'
 import { BackIcon } from './icons.jsx'
 import { UnsavedChangesDialog } from './UnsavedChangesDialog.jsx'
 import { useProductFormState } from './useProductFormState.js'
@@ -66,12 +66,27 @@ export function ProductFormPage(props) {
     onLeave,
     onDirtyChange,
     onPick,
+    onStageMedia = stageProductMedia,
   } = props
 
   const formKind = kind === 'digital' ? 'digital' : 'physical'
   const copy = COPY[formKind]
+  const [stageError, setStageError] = useState('')
 
-  const form = useProductFormState(initial, saving, formKind)
+  const handleStageError = useCallback((message, code) => {
+    if (!message) {
+      setStageError('')
+      return
+    }
+    if (code === 'unsupported-media-type') setStageError(t('error.unsupportedMediaType'))
+    else if (code === 'media-too-large') setStageError(t('error.mediaTooLarge'))
+    else setStageError(message || t('error.mediaStageFailed'))
+  }, [t])
+
+  const form = useProductFormState(initial, saving, formKind, {
+    stageMedia: onStageMedia,
+    onStageError: handleStageError,
+  })
   const { state, setters, actions, canSubmit, payload, isDirty } = form
 
   const [pendingLeave, setPendingLeave] = useState(false)
@@ -176,7 +191,7 @@ export function ProductFormPage(props) {
     setters,
     actions,
     busy: saving,
-    error: serverError,
+    error: serverError || stageError,
     onPick,
     previewOf,
     nameRef,

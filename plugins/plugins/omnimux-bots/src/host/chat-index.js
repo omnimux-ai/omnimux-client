@@ -8,7 +8,7 @@ import { mkdir, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isReplacementToolResult } from '../vendor/context-pack.js'
 import { redactSecretsForLog } from '../vendor/secret-mask.js'
-import { isNotFoundSessionError, readSessionEvidence, textOf } from './delivery.js'
+import { isNotFoundSessionError, readSessionEvidence, readSessionHistoryPage, textOf } from './delivery.js'
 import { createClock, historyEntry } from './parts.js'
 
 export const INDEX_VERSION = 6
@@ -325,23 +325,12 @@ export function createChatIndexService(ctx, deps = {}) {
   async function readSessionPage(sessionId, { signal, throughSeq, beforeSeq } = {}) {
     if (throughSeq !== undefined && throughSeq < 0) return { events: [], hasMore: false }
     const controller = ctx?.sessionController
-    if (!controller || typeof controller.page !== 'function') return { events: [], hasMore: false }
-    const page = await controller.page({
-      kind: 'session-history',
-      sessionId,
-      address: { kind: 'session', sessionId },
-      ...(throughSeq !== undefined ? { throughSeq } : {}),
-      ...(beforeSeq !== undefined ? { beforeSeq } : {}),
-      order: 'asc',
-      limit: HISTORY_PAGE,
-      maxMessages: HISTORY_PAGE,
-    }, signal)
-    const events = Array.isArray(page?.events)
-      ? page.events
-      : Array.isArray(page?.records)
-        ? page.records.map(rec => rec?.event ?? rec).filter(Boolean)
-        : []
-    return { events, hasMore: typeof page?.hasMore === 'boolean' ? page.hasMore : undefined }
+    if (!controller || typeof controller.events !== 'function') {
+      throw new Error('The native Session history endpoint is unavailable.')
+    }
+    return readSessionHistoryPage(controller, sessionId, {
+      signal, throughSeq, beforeSeq, maxMessages: HISTORY_PAGE,
+    })
   }
 
   async function readEventsAfter(sessionId, afterSeq, signal) {
@@ -378,13 +367,14 @@ export function createChatIndexService(ctx, deps = {}) {
       if (meta && typeof meta === 'object') meta.complete = true
       return
     }
+    const readSignal = signal ?? AbortSignal.timeout(HISTORY_TIMEOUT_MS)
     let cursor
     let openTurnStart
     for (let pageNo = 0; pageNo < pages; pageNo += 1) {
-      if (signal?.aborted) return
+      if (readSignal.aborted) return
       let page
       try {
-        page = await readSessionPage(sessionId, { signal, throughSeq, beforeSeq: cursor })
+        page = await readSessionPage(sessionId, { signal: readSignal, throughSeq, beforeSeq: cursor })
       } catch (err) {
         if (isNotFoundSessionError(err)) {
           if (meta && typeof meta === 'object') meta.complete = true

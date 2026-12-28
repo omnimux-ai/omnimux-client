@@ -164,6 +164,13 @@ describe('recipe batch modal helpers & locales (#514)', () => {
     const createdBodies = []
 
     globalThis.fetch = async (url, init = {}) => {
+      if (String(url).startsWith('/omnimux-clip/api/recipe-batches?')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() { return { batches: [] } },
+        }
+      }
       if (url === '/omnimux/products/state') {
         return {
           ok: true,

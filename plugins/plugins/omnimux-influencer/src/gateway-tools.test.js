@@ -507,4 +507,95 @@ describe('omnimux-influencer thin cloud service, 10 tools, and HTTP routes', () 
     assert.equal(existsSync(p2), true)
     assert.equal(existsSync(p3), true)
   })
+
+  it('stores chat handoff in durable outputsDir surviving cache prune, serves /outputs/:name with O_NOFOLLOW symlink rejection, and rejects kind mismatch with 415', async (t) => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'inf-outputs-http-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+
+    let downloadBuffer = PNG_BYTES
+    const routes = []
+    const ctx = {
+      get: (name) => (name === 'omnimuxInfluencer'
+        ? {
+            getSiteBaseUrl: () => 'https://omnimux.ai',
+            downloadArtifact: async () => ({ buffer: downloadBuffer, contentType: 'image/png', fileName: 'out.png' }),
+          }
+        : undefined),
+      provide: () => {},
+      inject: (_deps, cb) => cb({
+        webServer: {
+          register(route) {
+            routes.push(route)
+            return () => {}
+          },
+        },
+        get: () => undefined,
+      }),
+      tools: { register: () => () => {} },
+      systemPrompt: { section: () => () => {} },
+      effect: (fn) => (typeof fn === 'function' ? fn() : () => {}),
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    }
+
+    const { service } = applyInfluencer(ctx, { home: join(tmpDir, 'dsh-home'), pollIntervalMs: 5 })
+    const prefixHandler = routes.find((r) => r.kind === 'prefix').handler
+
+    // 1. Handoff writes to outputsDir and survives pruning cacheDir to zero entries
+    const handoffRes = createHttpRes()
+    await prefixHandler(createReq('POST', '/omnimux/influencer/chat-handoff', {
+      kind: 'image',
+      url: 'https://cdn.example/hero.png',
+      taskId: 't_out_1',
+      title: 'Durable Hero',
+    }), handoffRes, { signal: {} })
+    assert.equal(handoffRes.statusCode, 200)
+    const handoff = JSON.parse(Buffer.concat(handoffRes.bodyChunks).toString('utf8'))
+    assert.equal(handoff.ok, true)
+    assert.ok(handoff.localPath.startsWith(service.outputsDir))
+    assert.match(handoff.fileName, /^handoff-t_out_1-\d+-[0-9a-f]{8}\.png$/)
+    assert.equal(handoff.previewUrl, `/omnimux/influencer/outputs/${encodeURIComponent(handoff.fileName)}`)
+
+    writeFileSync(join(service.cacheDir, 'ephemeral.png'), PNG_BYTES)
+    pruneCacheDir(service.cacheDir, { maxEntries: 0 })
+    assert.equal(existsSync(join(service.cacheDir, 'ephemeral.png')), false)
+    assert.equal(existsSync(handoff.localPath), true)
+
+    // 2. GET /outputs/:name serves durable handoff with strict security headers
+    const getOutRes = createHttpRes()
+    await prefixHandler(createReq('GET', handoff.previewUrl), getOutRes, { signal: {} })
+    await new Promise((resolve) => getOutRes.once('finish', resolve))
+    assert.equal(getOutRes.statusCode, 200)
+    assert.equal(getOutRes.headers['content-type'], 'image/png')
+    assert.equal(getOutRes.headers['X-Content-Type-Options'], 'nosniff')
+    assert.equal(getOutRes.headers['Content-Security-Policy'], "sandbox; default-src 'none'")
+    assert.equal(getOutRes.headers['Cross-Origin-Resource-Policy'], 'same-origin')
+    assert.deepEqual(Buffer.concat(getOutRes.bodyChunks), PNG_BYTES)
+
+    // 3. Symlink inside outputsDir (pointing to sibling or outside) rejected as 404 via O_NOFOLLOW
+    const insideLink = join(service.outputsDir, 'sym-inside.png')
+    symlinkSync(handoff.localPath, insideLink)
+    const outsideTarget = join(tmpDir, 'outside.png')
+    writeFileSync(outsideTarget, PNG_BYTES)
+    const outsideLink = join(service.outputsDir, 'sym-outside.png')
+    symlinkSync(outsideTarget, outsideLink)
+
+    const insideLinkRes = createHttpRes()
+    await prefixHandler(createReq('GET', '/omnimux/influencer/outputs/sym-inside.png'), insideLinkRes, { signal: {} })
+    assert.equal(insideLinkRes.statusCode, 404)
+
+    const outsideLinkRes = createHttpRes()
+    await prefixHandler(createReq('GET', '/omnimux/influencer/outputs/sym-outside.png'), outsideLinkRes, { signal: {} })
+    assert.equal(outsideLinkRes.statusCode, 404)
+
+    // 4. Kind mismatch in prepareChatHandoff -> 415
+    downloadBuffer = PNG_BYTES
+    const mismatchRes = createHttpRes()
+    await prefixHandler(createReq('POST', '/omnimux/influencer/chat-handoff', {
+      kind: 'video',
+      url: 'https://cdn.example/not-a-video.mp4',
+      taskId: 't_bad_kind',
+    }), mismatchRes, { signal: {} })
+    assert.equal(mismatchRes.statusCode, 415)
+    assert.equal(JSON.parse(Buffer.concat(mismatchRes.bodyChunks).toString('utf8')).code, 'unsupported-media-type')
+  })
 })

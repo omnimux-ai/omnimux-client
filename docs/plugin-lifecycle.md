@@ -38,19 +38,19 @@
 3. 按可见性二选一完成清单与名称标记：
    - **用户可见 `beta`（默认关闭、可在插件中心手动启用）**：在插件 `package.json` 移除 `"listedByDefault": false`（若暂不开放 npm 分发则保留 `"private": true`），在 `locale/{zh,en}.json#meta.title` 与客户端入口标题统一追加 `（内测版）` / ` (Beta)` 后缀（不得额外叠放状态标签），从 [plugin-lifecycle.json](../plugins/plugins/omnimux/src/plugin-lifecycle.json) 移除对应 `alpha` 条目，并移除插件服务端 `apply()` 的 `isProductionReleaseChannel()` 提前跳过逻辑。
    - **无头受控 `beta`（开启前不在插件中心默认列出）**：保留 `"dsh.bundle.listedByDefault": false` 及相应的运行时渠道门禁。
-4. 运行 `corepack pnpm --dir plugins run build:all`、`node scripts/bundle-lock.mjs`、`node scripts/workspace-check.mjs --check` 与 `cd app && corepack yarn test:release-guards`，并补齐桌面打包与插件中心开关兼容测试（`protected-bundles-compat` / `plugin-detail-navigation`）。
+4. 运行 `corepack pnpm --dir plugins run build:all`、`node scripts/workspace-check.mjs --check` 与 `cd app && corepack yarn test:release-guards`，并补齐桌面打包与插件中心开关兼容测试（`protected-bundles-compat` / `plugin-detail-navigation`）。
 
 ### `beta` 晋级至 `preview`（面向用户预装与市场上架）
 
 1. 若仍带有 `（内测版）` / ` (Beta)` 名称后缀或 `"listedByDefault": false` 标记，移除对应后缀与 `"listedByDefault": false`；从 [plugin-lifecycle.json](../plugins/plugins/omnimux/src/plugin-lifecycle.json) 与插件服务端 `apply()` 移除剩余生产渠道拦截（若存在），并按产品文案与市场规范同步市场卡片元数据（如 `omnimux-market` 目录档位、图标等）。
 2. 将插件从 `plugin-tiers.json` 的 `beta` 移入 `preview`。
-3. 运行 `corepack pnpm --dir plugins run build:all`、`node scripts/bundle-lock.mjs` 与 `node scripts/workspace-check.mjs --check`，并验证 [市场索引生成](../app/scripts/build-plugin-index.mjs) 与 [索引核验](../app/scripts/verify-plugin-index.mjs) 结果，确认 `marketablePlugins()`、桌面侧栏展示以及生产渠道下服务端工具注册均一致可用。
+3. 运行 `corepack pnpm --dir plugins run build:all` 与 `node scripts/workspace-check.mjs --check`，并验证 [市场索引生成](../app/scripts/build-plugin-index.mjs) 与 [索引核验](../app/scripts/verify-plugin-index.mjs) 结果，确认 `marketablePlugins()`、桌面侧栏展示以及生产渠道下服务端工具注册均一致可用。
 
 ### 插件下线至 `retired`
 
 1. 删除 `plugins/plugins/<name>` 目录，并清理 `app/dsh-desktop-next/package.json` 中的依赖条目（若存在）以及 `plugin-lifecycle.json` 与同步脚本名单中的条目（若存在）。
 2. 在 `plugin-tiers.json` 将其移入 `retired`（桌面启动清理逻辑 [profiles.ts](../app/dsh-desktop-next/src/profiles.ts) 与分层门禁 [plugin-tiers.mjs](../app/scripts/plugin-tiers.mjs) 会拦截并移除退役插件，禁止重新加入 `preview` / `beta` / `alpha`）。
-3. 桌面端预期的 `omnimux*` 依赖集合由 [desktop-plugin-specs.mjs](../scripts/desktop-plugin-specs.mjs) 从 [plugin-tiers.json](../app/config/plugin-tiers.json) 动态派生，无需在 [bundle-lock.mjs](../scripts/bundle-lock.mjs)、[verify-app-local-plugins.mjs](../scripts/verify-app-local-plugins.mjs) 与 [verify-plugin-builds.mjs](../scripts/verify-plugin-builds.mjs) 手动修改计数；凡下线改动涉及桌面依赖或任意随包插件文件（包括清理中枢 `omnimux/src/plugin-lifecycle.json` 条目，即使下线的是 `alpha` 插件），均须视改动范围运行 `corepack pnpm --dir plugins run build:all`、重新生成 `bundle.lock.json`（`node scripts/bundle-lock.mjs`）并执行 `node scripts/workspace-check.mjs --check`。
+3. 桌面端预期的 `omnimux*` 依赖集合由 [desktop-plugin-specs.mjs](../scripts/desktop-plugin-specs.mjs) 从 [plugin-tiers.json](../app/config/plugin-tiers.json) 动态派生，无需在 [bundle-lock.mjs](../scripts/bundle-lock.mjs)、[verify-app-local-plugins.mjs](../scripts/verify-app-local-plugins.mjs) 与 [verify-plugin-builds.mjs](../scripts/verify-plugin-builds.mjs) 手动修改计数；根 `bundle.lock.json` 已退役，下线改动涉及桌面依赖或随包插件文件时，运行 `corepack pnpm --dir plugins run build:all` 并执行 `node scripts/workspace-check.mjs --check` 校验实时解析与阻断根清单回流。
 
 ## 验证入口
 

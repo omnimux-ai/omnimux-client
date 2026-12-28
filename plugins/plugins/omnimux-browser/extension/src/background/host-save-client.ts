@@ -40,6 +40,10 @@ export interface HostSaveClientDeps {
   setDiscoveredHostBase: (base: string) => void
 }
 
+function isHttpMediaUrl(raw: unknown): raw is string {
+  return typeof raw === 'string' && /^https?:\/\//i.test(raw.trim())
+}
+
 /** Own local-host discovery, save-target classification/imports, hover-media staging, and image-save tracking. */
 export function createHostSaveClient({
   getSettings,
@@ -99,6 +103,14 @@ export function createHostSaveClient({
   }
 
   async function saveMediaToHostInspiration(payload: HoveredMedia): Promise<boolean> {
+    const safeCoverUrl = isHttpMediaUrl(payload.previewSrc)
+      ? payload.previewSrc.trim()
+      : (isHttpMediaUrl(payload.src) ? payload.src.trim() : '')
+    const safeMediaUrls = isHttpMediaUrl(payload.src) ? [payload.src.trim()] : []
+    if (safeCoverUrl === '' && safeMediaUrls.length === 0) {
+      return false
+    }
+
     const candidatePorts = [...DISCOVERY_PORTS]
     try {
       const saved = (await chrome.storage.local.get('omnimux_target_port'))?.omnimux_target_port
@@ -118,8 +130,8 @@ export function createHostSaveClient({
         ? 'twitter'
         : (payload.pageUrl.includes('tiktok.com') ? 'tiktok' : 'web'),
       source_url: payload.pageUrl,
-      cover_url: payload.previewSrc || payload.src,
-      media_urls: [payload.src],
+      cover_url: safeCoverUrl,
+      media_urls: safeMediaUrls,
       content: (payload.alt || payload.pageTitle || '').trim().slice(0, 2000),
       auto_analyze: false,
       tags: ['网页采集', payload.type === 'video' ? '视频' : '图片'],

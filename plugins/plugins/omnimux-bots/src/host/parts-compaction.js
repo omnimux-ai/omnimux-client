@@ -1,4 +1,4 @@
-import { buildCheckpointPack } from '../vendor/context-pack.js'
+import { REPLY_KIND, buildCheckpointPack } from '../vendor/context-pack.js'
 import {
   CHECKPOINT_PROMPT,
   STEWARD_SYSTEM,
@@ -10,8 +10,8 @@ import {
   selectRetainedRange,
   stewardRequest,
 } from '../vendor/steward.js'
-import { splitRef } from './context-runtime.js'
-import { textOf } from './delivery.js'
+import { requestWindowRoute, splitRef } from './context-runtime.js'
+import { BOTS_SOURCE_KIND, textOf } from './delivery.js'
 import {
   SCAN_PAGES_LIMIT,
   TRAIL_TIMEOUT_MS,
@@ -57,6 +57,30 @@ export function createPartsCompaction({
   const activeSwitchRanges = new Map()
   const unmeasuredCondensed = new Set()
   const midTurnCondensedSet = new Set()
+  const idleCompactions = new Map()
+
+  function registerIdleCompaction(sessionId, ac) {
+    let set = idleCompactions.get(sessionId)
+    if (set === undefined) {
+      set = new Set()
+      idleCompactions.set(sessionId, set)
+    }
+    set.add(ac)
+    return () => {
+      const cur = idleCompactions.get(sessionId)
+      if (cur === undefined) return
+      cur.delete(ac)
+      if (cur.size === 0) idleCompactions.delete(sessionId)
+    }
+  }
+
+  function cancelIdleCompaction(sessionId) {
+    const set = idleCompactions.get(sessionId)
+    if (set === undefined) return false
+    idleCompactions.delete(sessionId)
+    for (const ac of set) ac.abort(new Error('idle compaction cancelled by incoming input'))
+    return set.size > 0
+  }
 
   const rejectCompaction = () => Promise.reject(new Error('A Bot conversation makes room on its own, and omnimux_bot_read_own_chat searches all of it.'))
 
@@ -191,7 +215,7 @@ async function summaryThrough(session, route, { head, tail, prompt, maxTokens, s
     }
   }
 
-  async function runAttempt(targetRoute, { routeMax, shorter = false, trimmed = false } = {}) {
+  async function runAttempt(targetRoute, { routeMax, shorter = false, trimmed = false, trackMax } = {}) {
     const plan = await resolveAuxPlan(targetRoute)
     const instruction = `${shorter ? `${prompt}\n\n${CHECKPOINT_SHORTER_PROMPT}` : prompt}\n\nOutput only the summary as plain text, without calling any tools.`
     const history = [...head, ...tail]
@@ -199,10 +223,12 @@ async function summaryThrough(session, route, { head, tail, prompt, maxTokens, s
       ? buildTrimmedExcerptMessages(history, instruction)
       : [...serializeMessagesForAux(history), { role: 'user', content: [{ type: 'text', text: instruction }] }]
     const windowQuarter = Number.isInteger(plan.window) && plan.window > 0 ? Math.max(512, Math.floor(plan.window * 0.25)) : NOTE_RETRY_TOKENS
+    const effectiveMaxTokens = shorter ? Math.min(NOTE_RETRY_TOKENS, plan.limit, windowQuarter) : (routeMax ?? plan.limit)
+    if (trackMax) trackMax.value = Number.isInteger(effectiveMaxTokens) && effectiveMaxTokens > 0 ? effectiveMaxTokens : undefined
     const res = await invokeBridgeAux(targetRoute, {
       system: 'You are writing a concise internal checkpoint summary for this conversation.',
       messages,
-      maxTokens: shorter ? Math.min(NOTE_RETRY_TOKENS, plan.limit, windowQuarter) : (routeMax ?? plan.limit),
+      maxTokens: effectiveMaxTokens,
       effort: shorter ? plan.effort : undefined,
       sessionId: session.id,
       purpose: 'compaction',
@@ -211,10 +237,34 @@ async function summaryThrough(session, route, { head, tail, prompt, maxTokens, s
     return { summary: res.text, rawOutput: res.rawOutput, finish: res.finish, usage: res.usage }
   }
 
+  async function learnOverflowForAttempt(targetRoute, err, sentMaxTokens, { learnCurrentLines = true } = {}) {
+    if (!targetRoute?.provider || !targetRoute?.model || !isOverflowFailure(err)) return
+    const learnRoute = sentMaxTokens !== undefined && sentMaxTokens !== targetRoute.maxTokens
+      ? { ...targetRoute, maxTokens: sentMaxTokens }
+      : targetRoute
+    const currentLines = learnCurrentLines
+      ? await contextRuntime.linesForSession?.(session, {
+          route: learnRoute,
+          checkRatio: config.checkRatio,
+          checkTokens: config.checkTokens,
+        }).catch(() => undefined)
+      : undefined
+    contextRuntime.learnWindowCeiling?.(learnRoute, {
+      error: err,
+      code: err?.code ?? err?.failure?.code,
+      status: err?.status ?? err?.statusCode ?? err?.failure?.status ?? err?.failure?.statusCode,
+      message: err?.message ?? err?.failure?.message,
+      lastInputTokens: tokensOf(session),
+      currentHard: currentLines?.hard,
+      currentWindowSource: currentLines?.source,
+    })
+  }
+
   let lastErr
   for (let idx = 0; idx < candidates.length; idx += 1) {
     const candidate = candidates[idx]
     const routeMax = idx === 0 ? maxTokens : undefined
+    const sentMax = { value: undefined }
     let bestPartial
     const trackPartial = (res) => {
       if (res?.finish === 'max-tokens' && res.summary.length >= SUMMARY_PARTIAL_FLOOR) {
@@ -222,10 +272,10 @@ async function summaryThrough(session, route, { head, tail, prompt, maxTokens, s
       }
     }
     try {
-      let res = await runAttempt(candidate, { routeMax })
+      let res = await runAttempt(candidate, { routeMax, trackMax: sentMax })
       if (res.finish === 'max-tokens' || res.summary === '') {
         trackPartial(res)
-        res = await runAttempt(candidate, { routeMax, shorter: true })
+        res = await runAttempt(candidate, { routeMax, shorter: true, trackMax: sentMax })
         trackPartial(res)
       }
       if (res.finish !== 'max-tokens' && res.summary !== '') {
@@ -238,14 +288,18 @@ async function summaryThrough(session, route, { head, tail, prompt, maxTokens, s
     } catch (err) {
       let finalErr = err
       if (!signal?.aborted && isOverflowFailure(finalErr)) {
+        await learnOverflowForAttempt(candidate, finalErr, sentMax.value, { learnCurrentLines: true })
         try {
-          const res = await runAttempt(candidate, { routeMax, shorter: true, trimmed: true })
+          const res = await runAttempt(candidate, { routeMax, shorter: true, trimmed: true, trackMax: sentMax })
           trackPartial(res)
           if (res.finish !== 'max-tokens' && res.summary !== '') {
             return { ...res, provider: candidate.provider, model: candidate.model }
           }
         } catch (retryErr) {
           finalErr = retryErr
+          if (!signal?.aborted && isOverflowFailure(finalErr)) {
+            await learnOverflowForAttempt(candidate, finalErr, sentMax.value, { learnCurrentLines: false })
+          }
         }
       }
       if (!signal?.aborted && bestPartial) {
@@ -259,8 +313,7 @@ async function summaryThrough(session, route, { head, tail, prompt, maxTokens, s
   return undefined
 }
 
-async function resolveLinesForSession(session) {
-  const cfg = session?.requestHeader?.()?.config
+async function resolveLinesForSession(session, cfg = requestWindowRoute(session)) {
   if (!cfg?.provider || !cfg?.model) return undefined
   return contextRuntime.linesForSession(session, {
     route: cfg,
@@ -380,6 +433,97 @@ async function writeCheckpoint(input, agent, signal) {
   }
 }
 
+function stewardAllowsCrossProvider(rt, ctx, agent, sources) {
+  const archivedPrivate = Array.isArray(rt.state?.privateArchives) ? rt.state.privateArchives : []
+  const isArchivedPrivateId = id => archivedPrivate.some(entry => entry?.id === id)
+  const isArchivedPrivateSession = sid => archivedPrivate.some(entry => (
+    entry?.id === sid || (Array.isArray(entry?.sessionIds) && entry.sessionIds.includes(sid))
+  ))
+  const isProvenNonPrivateBotId = (id) => {
+    if (typeof id !== 'string' || id === '') return false
+    if (isArchivedPrivateId(id)) return false
+    const bot = rt.botOf?.(id)
+    if (bot === undefined) return false
+    return bot.private !== true && rt.isPrivate?.(id) !== true
+  }
+  // A regular foreground session can retain an approved private delegation after its work has ended.
+  if (sources.length) {
+    const owner = locateSessionOwner(agent.id)
+    if (!owner?.botId) return false
+    try {
+      const db = rt.existingCoordDb?.() ?? rt.coordDb
+      if (!db || db.isClosed?.()) return false
+      const checked = new Map()
+      const publicWork = id => {
+        if (typeof id !== 'string' || !id) return undefined
+        if (!checked.has(id)) checked.set(id, db.getWork(id))
+        const work = checked.get(id)
+        return work?.privacyScoped === false && (work.visibility === 'direct' || work.visibility === 'room')
+          && isProvenNonPrivateBotId(work.botId) ? work : undefined
+      }
+      for (const source of sources) {
+        if (source?.kind !== BOTS_SOURCE_KIND) return false
+        // Notes and answers only identify the receiving work. Room transcripts and batches
+        // can combine messages from several origins without recording each sending work.
+        if (!['request', 'task', 'reply', 'ask_back'].includes(source.role)) return false
+        if (source.coordDeliveredSeqs !== undefined
+          && (!Array.isArray(source.coordDeliveredSeqs) || source.coordDeliveredSeqs.length !== 1)) return false
+        const work = publicWork(source.coordWorkId)
+        if (!work || work.sessionId !== agent.id || work.botId !== owner.botId
+          || (work.roomId ?? undefined) !== owner.roomId) return false
+        if (source.senderSessionId !== undefined && !isProvenNonPrivateBotId(source.senderSessionId)) return false
+        if (source.role === 'reply' || source.role === 'ask_back') {
+          const child = publicWork(source.role === 'reply' ? source.replyTo : source.askWork)
+          if (child?.parentWorkId !== work.workId) return false
+        }
+      }
+    } catch (error) {
+      rt.warn?.('omnimux-bots: could not verify delegation history for auxiliary model selection', error)
+      return false
+    }
+  }
+  const isProvenNonPrivateRoom = (roomId) => {
+    if (typeof roomId !== 'string' || roomId === '') return false
+    const room = rt.roomOf?.(roomId)
+    if (room === undefined) return false
+    if (!Array.isArray(room.members) || room.members.length === 0) return false
+    if (!room.members.every(isProvenNonPrivateBotId)) return false
+    const isPrivateOrArchivedId = id => (
+      isArchivedPrivateId(id) || rt.isPrivate?.(id) === true || rt.botOf?.(id)?.private === true
+    )
+    if (Object.keys(room.sessions ?? {}).some(isPrivateOrArchivedId)) return false
+    if (Object.keys(room.segments ?? {}).some(isPrivateOrArchivedId)) return false
+    if (Array.isArray(room.log) && room.log.some(line => isPrivateOrArchivedId(line?.botId))) return false
+    return true
+  }
+  const seen = new Set()
+  let cur = agent?.id
+  while (typeof cur === 'string' && cur !== '' && !seen.has(cur) && seen.size < 16) {
+    seen.add(cur)
+    if (isArchivedPrivateSession(cur)) return false
+    const ownerInfo = locateSessionOwner(cur)
+    const botId = rt.selfOf?.(cur) ?? rt.taskOwners?.get?.(cur)?.botId ?? rt.pastOwners?.get?.(cur)?.botId ?? ownerInfo?.botId
+    const roomId = rt.groupOwners?.get?.(cur)?.roomId
+      ?? rt.taskOwners?.get?.(cur)?.roomId
+      ?? rt.pastOwners?.get?.(cur)?.roomId
+      ?? (rt.roomOf?.(cur) !== undefined ? cur : undefined)
+      ?? ownerInfo?.roomId
+    if (botId !== undefined) {
+      if (!isProvenNonPrivateBotId(botId)) return false
+      if (roomId !== undefined && !isProvenNonPrivateRoom(roomId)) return false
+      return true
+    }
+    if (roomId !== undefined) {
+      return isProvenNonPrivateRoom(roomId)
+    }
+    const nextParent = cur === agent?.id
+      ? agent?.session?.header?.parentSession
+      : ctx?.sessions?.get?.(cur)?.header?.parentSession
+    cur = typeof nextParent === 'string' && nextParent !== '' ? nextParent : undefined
+  }
+  return false
+}
+
 async function askSteward(agent, { midTurn = false } = {}) {
   const session = agent.session
   const isLocal = isLocalSession(session)
@@ -387,7 +531,11 @@ async function askSteward(agent, { midTurn = false } = {}) {
   if (!cfg?.provider || !cfg?.model) return undefined
   const isGroup = locateSessionOwner(agent.id)?.roomId !== undefined
   const lines = []
-  for await (const l of partLines(agent.id, AbortSignal.timeout(TRAIL_TIMEOUT_MS), { group: isGroup, pages: SCAN_PAGES_LIMIT })) {
+  const sources = []
+  const onSource = source => {
+    if (source?.kind !== 'user' && source?.kind !== REPLY_KIND && source?.kind !== 'schedule') sources.push(source)
+  }
+  for await (const l of partLines(agent.id, AbortSignal.timeout(TRAIL_TIMEOUT_MS), { group: isGroup, pages: SCAN_PAGES_LIMIT, onSource })) {
     lines.push({
       who: l.who,
       text: (l.who === 'you' || l.who === 'user') ? l.text.replace(/^(?:You|User): /, '') : l.text,
@@ -406,19 +554,38 @@ async function askSteward(agent, { midTurn = false } = {}) {
     return parseDecision(raw)
   }
 
-  const { effort, limit } = await resolveAuxPlan(cfg)
-  const baseMsgs = [{ role: 'user', content: [{ type: 'text', text: prompt }] }]
-  const messages = rt.tagUsage ? rt.tagUsage(baseMsgs, { sessionId: agent.id, kind: 'compaction' }) : baseMsgs
-  const res = await invokeBridgeAux(cfg, {
-    system: STEWARD_SYSTEM,
-    messages,
-    maxTokens: Math.min(STEWARD_TOKENS_CAP, limit),
-    effort,
-    sessionId: session.id,
-    purpose: 'compaction',
-    signal: AbortSignal.timeout(STEWARD_TIMEOUT_MS),
-  })
-  return parseDecision(res.text)
+  const askStewardOn = async (route, timeoutMs = STEWARD_TIMEOUT_MS) => {
+    const { effort, limit } = await resolveAuxPlan(route)
+    const baseMsgs = [{ role: 'user', content: [{ type: 'text', text: prompt }] }]
+    const messages = rt.tagUsage ? rt.tagUsage(baseMsgs, { sessionId: agent.id, kind: 'compaction' }) : baseMsgs
+    const res = await invokeBridgeAux(route, {
+      system: STEWARD_SYSTEM,
+      messages,
+      maxTokens: Math.min(STEWARD_TOKENS_CAP, limit),
+      effort,
+      sessionId: session.id,
+      purpose: 'compaction',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    return parseDecision(res.text)
+  }
+
+  const auxParsed = splitRef(rt.state?.prefs?.auxiliaryModel)
+  const auxAllowed = Boolean(auxParsed?.model)
+    && rt.isLocalAgentRoute?.(auxParsed.provider) !== true
+    && !auxParsed.provider.startsWith('local-')
+    && (auxParsed.provider === cfg.provider || stewardAllowsCrossProvider(rt, ctx, agent, sources))
+  if (auxAllowed && (auxParsed.provider !== cfg.provider || auxParsed.model !== cfg.model)) {
+    const auxTimeoutMs = Math.min(STEWARD_TIMEOUT_MS, Math.max(5_000, Math.floor(STEWARD_TIMEOUT_MS / 2)))
+    try {
+      const decision = await askStewardOn(auxParsed, auxTimeoutMs)
+      if (decision !== undefined) return decision
+      rt.warn?.('omnimux-bots: steward on auxiliary model %s/%s returned unparseable reply, falling back to session model', auxParsed.provider, auxParsed.model)
+    } catch (error) {
+      rt.warn?.('omnimux-bots: steward on auxiliary model %s/%s failed, falling back to session model: %s', auxParsed.provider, auxParsed.model, error?.message ?? error)
+    }
+  }
+  return askStewardOn(cfg)
 }
 
 function detectActiveWork(agent) {
@@ -589,21 +756,29 @@ async function pruneToolResults(agent, { inTurn = false, target } = {}) {
 }
 
 async function condense(agent, lines, { inTurn = false, signal, outcome } = {}) {
+  const idleController = !inTurn ? new AbortController() : undefined
+  const releaseIdle = idleController !== undefined ? registerIdleCompaction(agent.id, idleController) : undefined
+  const effectiveIdleSignal = idleController !== undefined
+    ? AbortSignal.any(signal ? [idleController.signal, signal, AbortSignal.timeout(NOTE_TIMEOUT_MS)] : [idleController.signal, AbortSignal.timeout(NOTE_TIMEOUT_MS)])
+    : undefined
+
   if (isLocalSession(agent.session) && typeof rt.localAgentCompact === 'function') {
     const before = workingSizeOf(agent.session)
     const prevEpoch = contextRuntime.epochOf(agent.id)
     try {
+      const compactSig = effectiveIdleSignal ?? signal ?? AbortSignal.timeout(NOTE_TIMEOUT_MS)
       const res = typeof agent.runMaintenance === 'function'
-        ? await agent.runMaintenance(held => rt.localAgentCompact(agent.id, AbortSignal.any([held, signal ?? AbortSignal.timeout(NOTE_TIMEOUT_MS)])))
-        : await rt.localAgentCompact(agent.id, signal ?? AbortSignal.timeout(NOTE_TIMEOUT_MS))
+        ? await agent.runMaintenance(held => rt.localAgentCompact(agent.id, AbortSignal.any([held, compactSig])))
+        : await rt.localAgentCompact(agent.id, compactSig)
       if (res === 'unsupported') {
         contextRuntime.setPartBase(agent.id, before ?? 0)
         return undefined
       }
     } catch (err) {
-      if (['LOCAL_AGENT_BUSY', 'busy', 'cancelled'].includes(err?.code)) return undefined
+      if (idleController?.signal.aborted || ['LOCAL_AGENT_BUSY', 'busy', 'cancelled'].includes(err?.code)) return undefined
       return false
     } finally {
+      releaseIdle?.()
       contextRuntime.setCliCompactions(agent.id, rt.localAgentContext?.(agent.id)?.compactions ?? 0)
     }
     if (contextRuntime.epochOf(agent.id) === prevEpoch) contextRuntime.bumpEpoch(agent.id, 'cli-compact')
@@ -615,7 +790,10 @@ async function condense(agent, lines, { inTurn = false, signal, outcome } = {}) 
   }
 
   const engine = findCompactionEngine(agent)
-  if (!engine) return false
+  if (!engine) {
+    releaseIdle?.()
+    return false
+  }
   const before = tokensOf(agent.session)
   const sid = agent.session.id
   const target = inTurn ? lines.hard : lines.check
@@ -623,7 +801,7 @@ async function condense(agent, lines, { inTurn = false, signal, outcome } = {}) 
   try {
     let condensed = null
     if (!inTurn) {
-      condensed = await engine.compactNow(agent, AbortSignal.timeout(NOTE_TIMEOUT_MS))
+      condensed = await engine.compactNow(agent, effectiveIdleSignal)
     } else {
       const keepTokens = Math.min(Math.floor(lines.usable * 0.16), Math.floor(lines.check * 0.35))
       const span = typeof engine.compactRegion === 'function'
@@ -652,11 +830,12 @@ async function condense(agent, lines, { inTurn = false, signal, outcome } = {}) 
     }
     if (condensed === null) return false
   } catch (err) {
-    if (!inTurn && (err?.code === 'busy' || err?.code === 'cancelled')) return undefined
+    if (idleController?.signal.aborted || (!inTurn && (err?.code === 'busy' || err?.code === 'cancelled'))) return undefined
     if (outcome && isOverflowFailure(err)) outcome.overflow = true
     rt.warn('omnimux-bots: condensing %s failed: %s', agent.id, err)
     return false
   } finally {
+    releaseIdle?.()
     activeCondensing.delete(sid)
   }
   contextRuntime.bumpEpoch(sid, 'dsh-checkpoint')
@@ -669,6 +848,7 @@ async function condense(agent, lines, { inTurn = false, signal, outcome } = {}) 
 }
 
 function restoreCompaction() {
+  for (const sid of [...idleCompactions.keys()]) cancelIdleCompaction(sid)
   for (const engine of wrappedEngines) {
     for (const [key, method] of Object.entries(engine[COMPACTION_MARK] ?? {})) {
       delete engine[key]
@@ -684,6 +864,7 @@ function restoreCompaction() {
   }
 
   function forgetCompactionSession(sessionId) {
+    cancelIdleCompaction(sessionId)
     unmeasuredCondensed.delete(sessionId)
     midTurnCondensedSet.delete(sessionId)
   }
@@ -701,6 +882,7 @@ function restoreCompaction() {
     decide,
     pruneToolResults,
     condense,
+    cancelIdleCompaction,
     restoreCompaction,
     clearMidTurnCondensed,
     forgetCompactionSession,

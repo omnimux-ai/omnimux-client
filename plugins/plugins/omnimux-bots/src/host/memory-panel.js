@@ -32,6 +32,7 @@ import {
   summaryRequest,
 } from '../vendor/memory-copy.js'
 import { SYSTEM_USER_ACTOR, TEAM_SCOPE, createCodedError, sanitizeFolderId } from './memory-store.js'
+import { sliceSafe } from './delivery.js'
 import {
   ASK_CHANGE_CAP,
   ASK_TEXT_CAP,
@@ -166,7 +167,7 @@ export function createMemoryPanel({
           })
       const text = await botShot(keeper, SUMMARY_SYSTEM, request, panel.tag)
       if (isClosed()) return
-      const record = { hash, text: text.slice(0, SUMMARY_TEXT_CAP), at: Date.now() }
+      const record = { hash, text: sliceSafe(text, SUMMARY_TEXT_CAP), at: Date.now() }
       summaryCache.set(panel.id, record)
       summaryFailures.delete(panel.id)
       if (rt.readOnly() === undefined) {
@@ -215,6 +216,7 @@ export function createMemoryPanel({
       summary: activeCount > 0 && saved !== undefined ? { text: saved.text, at: saved.at } : null,
       fresh: activeCount === 0 || saved?.hash === hash,
       summarizing: activeSummaries.has(panel.id),
+      tidying: Boolean(tidySvc.isTidying?.(panel.scopes)),
       tidy: tidySvc.tidyView(panel.scopes),
       keys: Object.fromEntries(Object.entries(panel.scopes).map(([tag, scope]) => [tag, scopeKey(scope)])),
       places: [
@@ -222,6 +224,7 @@ export function createMemoryPanel({
         ...Object.values(rt.state?.rooms ?? {}).map(r => ({ key: scopeKey(groupScope(r.id)), kind: 'group', name: r.name })),
       ],
       memoryAutoRecall: rt.state?.prefs?.memoryAutoRecall !== false,
+      auxiliaryModel: rt.state?.prefs?.auxiliaryModel ?? null,
       error: failed !== undefined && !activeSummaries.has(panel.id) ? failed.message : null,
     }
   }
@@ -230,7 +233,7 @@ export function createMemoryPanel({
     await rt.load()
     const panel = resolvePanelTarget(body)
     if (!panel.keeper) throw createCodedError('No Bot is left in this group chat', 'conflict')
-    const text = String(body.text ?? '').trim().slice(0, ASK_TEXT_CAP)
+    const text = sliceSafe(String(body.text ?? '').trim(), ASK_TEXT_CAP)
     if (text === '') throw createCodedError('Type a question or a change first', 'invalid')
 
     const budget = await estimatePanelCharBudget(panel.keeper)
@@ -728,7 +731,7 @@ export function createMemoryPanel({
 
   async function setMemoryConfig(body = {}) {
     await rt.load()
-    validateMemoryConfigPatch(body)
+    validateMemoryConfigPatch(body, { isLocalAgentRoute: rt.isLocalAgentRoute })
     if (typeof rt.updateMemoryPrefs === 'function') {
       await rt.updateMemoryPrefs(body)
     }
@@ -737,6 +740,7 @@ export function createMemoryPanel({
       ok: true,
       memoryAutoRecall: rt.state?.prefs?.memoryAutoRecall !== false,
       memoryLimits: rt.state?.prefs?.memoryLimits ?? {},
+      auxiliaryModel: rt.state?.prefs?.auxiliaryModel ?? null,
     }
   }
 

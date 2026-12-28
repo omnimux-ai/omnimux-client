@@ -196,6 +196,35 @@ async function assertLocalHostEntries(page: Page): Promise<void> {
   expect(browser).toEqual({ status: 200, connected: false, loopbackBridge: true })
 }
 
+/** Exercise the desktop's one-use file selection in an offscreen Electron window. */
+async function stageProductImage(page: Page, imagePath: string) {
+  const client = await page.context().newCDPSession(page)
+  try {
+    // Let the desktop preload observe the native drop without navigating the open canvas.
+    await page.evaluate(() => {
+      window.addEventListener('dragover', event => event.preventDefault(), { capture: true, once: true })
+      window.addEventListener('drop', event => {
+        event.preventDefault()
+        event.stopPropagation()
+      }, { capture: true, once: true })
+    })
+    for (const type of ['dragEnter', 'dragOver', 'drop'] as const) {
+      await client.send('Input.dispatchDragEvent', {
+        type, x: 10, y: 10, data: { items: [], files: [imagePath], dragOperationsMask: 1 },
+      })
+    }
+  } finally {
+    await client.detach()
+  }
+  const { media } = await hostJson<{ media: Array<{ id: string; real_path: string }> }>(
+    page, '/omnimux/products/media/stage', { paths: [imagePath] },
+  )
+  expect(media).toHaveLength(1)
+  expect(media[0]!.real_path).toEqual(expect.any(String))
+  expect(media[0]!.real_path).not.toBe(imagePath)
+  return media
+}
+
 async function createLocalRecords(page: Page, projectPath: string, workspaceId: string) {
   const imported = await page.evaluate(async workspace => {
     const canvas = document.createElement('canvas')
@@ -222,7 +251,7 @@ async function createLocalRecords(page: Page, projectPath: string, workspaceId: 
   const { product } = await hostJson<{ product: { id: string; media: Array<{ id: string }> } }>(page, '/omnimux/products', {
     name: PRODUCT_NAME,
     kind: 'physical',
-    media: [{ real_path: imagePath }],
+    media: await stageProductImage(page, imagePath),
   })
   expect(product.media).toHaveLength(1)
   const inspirationPath = '/omnimux/inspiration/local'
@@ -235,22 +264,27 @@ async function createLocalRecords(page: Page, projectPath: string, workspaceId: 
   return { asset, product, collection }
 }
 
-async function assertLocalRecordsAfterRestart(page: Page, records: Awaited<ReturnType<typeof createLocalRecords>>): Promise<void> {
-  const asset = await hostJson<{ assets: Array<{ id: string; name: string }> }>(page, '/omnimux/assets/state')
-  expect(asset.assets).toContainEqual(expect.objectContaining({ id: records.asset.id, name: ASSET_NAME }))
-  const file = records.asset.files[0]!
+async function assertImagePreview(page: Page, url: string): Promise<void> {
   const info = await page.evaluate(async preview => {
     const response = await fetch(preview)
     const bitmap = await createImageBitmap(await response.blob())
     try { return { status: response.status, width: bitmap.width, height: bitmap.height } }
     finally { bitmap.close() }
-  }, `/omnimux/assets/library/preview?${new URLSearchParams({ id: records.asset.id, file: file.id })}`)
+  }, url)
   expect(info).toEqual({ status: 200, width: 8, height: 8 })
+}
+
+async function assertLocalRecordsAfterRestart(page: Page, records: Awaited<ReturnType<typeof createLocalRecords>>): Promise<void> {
+  const asset = await hostJson<{ assets: Array<{ id: string; name: string }> }>(page, '/omnimux/assets/state')
+  expect(asset.assets).toContainEqual(expect.objectContaining({ id: records.asset.id, name: ASSET_NAME }))
+  const file = records.asset.files[0]!
+  await assertImagePreview(page, `/omnimux/assets/library/preview?${new URLSearchParams({ id: records.asset.id, file: file.id })}`)
 
   const product = await hostJson<{ product: { id: string; name: string; media: Array<{ id: string }> } }>(
     page, `/omnimux/products/${encodeURIComponent(records.product.id)}/media`,
   )
   expect(product).toMatchObject({ product: { id: records.product.id, name: PRODUCT_NAME }, media: [records.product.media[0]] })
+  await assertImagePreview(page, `/omnimux/products/${encodeURIComponent(records.product.id)}?${new URLSearchParams({ preview: records.product.media[0]!.id })}`)
   const collections = await hostJson<{ data: { collections: Array<{ id: string; title: string }> } }>(
     page, '/omnimux/inspiration/local/collections',
   )

@@ -397,6 +397,7 @@ export function createGroupsService(ctx, {
     roster,
     privacy,
     scheduler,
+    approvals,
     extraFolders,
     runtimeConfig,
     ledger,

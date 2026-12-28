@@ -18,6 +18,7 @@ export { ChatIcon, CheckIcon, PlusIcon } from './icons.jsx'
 export { injectProductsStyles, PRODUCTS_CSS, STYLES_ID } from './styles.js'
 export { NS, zh, en } from './locales.js'
 export {
+  createImportJob,
   createProduct,
   deleteProduct,
   draftPreviewUrl,
@@ -29,5 +30,7 @@ export {
   pickPath,
   previewUrl,
   productsRequest,
+  retryImportJob,
+  stageProductMedia,
   updateProduct,
 } from './api.js'

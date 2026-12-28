@@ -955,6 +955,7 @@ export function App(): React.JSX.Element {
   const requestedCatalogPort = useRef<number | null>(null)
   const [settingsModelCatalog, setSettingsModelCatalog] = useState<SettingsModelCatalog | null>(null)
   const [savingChatModelFor, setSavingChatModelFor] = useState<string | null>(null)
+  const savingChatModelRef = useRef(false)
   const chatModelSaving = catalogConnectionId !== null && savingChatModelFor === catalogConnectionId
   const [composerModel, setComposerModel] = useState<Pick<ChatModelSelection, 'model' | 'provider'>>(() => ({
     model: safeGetStorage(`omnimux_default_model_${targetPort}`) || safeGetStorage('omnimux_default_model') || '',
@@ -962,8 +963,9 @@ export function App(): React.JSX.Element {
   }))
 
   const handleSelectModel = async (model: string, effort?: string, provider?: string): Promise<void> => {
-    if (catalogConnectionId === null || catalogConnectionId !== catalogConnectionRef.current ||
+    if (savingChatModelRef.current || catalogConnectionId === null || catalogConnectionId !== catalogConnectionRef.current ||
       !provider || chatModelSaving) return
+    savingChatModelRef.current = true
     const connectionId = catalogConnectionId
     const sessionId = sessionRef.current
     const selection: ChatModelSelection = { model, provider, ...(effort ? { reasoningEffort: effort } : {}) }
@@ -1018,6 +1020,7 @@ export function App(): React.JSX.Element {
         : (locale === 'en' ? 'Could not save the chat model.' : '对话模型保存失败。')
       setToastMessage(`${message} ${reason}`)
     } finally {
+      savingChatModelRef.current = false
       setSavingChatModelFor((current) => current === connectionId ? null : current)
     }
   }
@@ -1541,9 +1544,12 @@ export function App(): React.JSX.Element {
       // 3. 监听来自 content script 的主动广播
       const runtimeMessageListener = (msg: any) => {
         if (msg?.action === 'PAGE_CONTEXT_UPDATE' && msg.payload) {
-          setPageScene(msg.payload)
-          if (msg.payload.media) {
-            setDetectedMedia(msg.payload.media)
+          const sanitized = sanitizePageScenePayload(msg.payload)
+          if (sanitized !== null) {
+            setPageScene(sanitized)
+            if (sanitized.media) {
+              setDetectedMedia(sanitized.media)
+            }
           }
         }
       }
@@ -1603,6 +1609,20 @@ export function App(): React.JSX.Element {
 
   const [stickyTopBarVisible, setStickyTopBarVisible] = useState(false)
   const [activeMediaItems, setActiveMediaItems] = useState<SniffedMediaItem[]>([])
+  const [pendingMediaIds, setPendingMediaIds] = useState<ReadonlySet<string>>(() => new Set())
+  const pendingMediaIdsRef = useRef<Set<string>>(new Set())
+  const saveInspirationInFlightRef = useRef(false)
+  const saveStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const savingSettingsRef = useRef(false)
+
+  useEffect(() => {
+    return () => {
+      if (saveStatusTimerRef.current !== null) {
+        clearTimeout(saveStatusTimerRef.current)
+        saveStatusTimerRef.current = null
+      }
+    }
+  }, [])
 
   useEffect(() => {
     const el = scrollRef.current
@@ -1616,166 +1636,176 @@ export function App(): React.JSX.Element {
 
   const handleSaveToInspiration = async (mediaItem?: SniffedMediaItem) => {
     const targetUrl = mediaItem?.src || pageScene?.url || ''
-    if (!targetUrl || saveInspirationStatus === 'saving') return
+    if (!targetUrl || saveInspirationInFlightRef.current || saveInspirationStatus === 'saving') return
+    saveInspirationInFlightRef.current = true
+    if (saveStatusTimerRef.current !== null) {
+      clearTimeout(saveStatusTimerRef.current)
+      saveStatusTimerRef.current = null
+    }
     setSaveInspirationStatus('saving')
-    const mediaSrc = mediaItem?.src || detectedMedia[0]?.src || pageScene?.heroImage || ''
-    // A captured post carries its own media, author and counters; the media the
-    // page happened to have sniffed is only the fallback for everything else.
-    const tweet = pageScene?.tweet
-    const tweetMedia = tweet?.mediaUrls ?? []
-    const directItem = {
-      title: (pageScene?.title || (pageScene?.author ? `@${pageScene.author}` : targetUrl)).slice(0, 120),
-      type: (mediaItem?.type === 'video' || detectedMedia[0]?.type === 'video') ? 'video' as const : 'image' as const,
-      source_platform: pageScene?.platform || 'twitter',
-      source_url: tweet?.url || targetUrl,
-      cover_url: tweet?.coverUrl || mediaSrc,
-      media_urls: tweetMedia.length > 0 ? tweetMedia : (mediaSrc ? [mediaSrc] : []),
-      content: tweet?.text || pageScene?.postText || pageScene?.title || '',
-      tags: [pageScene?.platform ? `${pageScene.platform}` : '社交媒体', '灵感采集'],
-      // Saving is not analysing. The host turns its breakdown on unless told
-      // otherwise, so the choice is stated here rather than inherited.
-      auto_analyze: false,
-      ...(tweet === undefined ? {} : {
-        content_shape: tweet.shape,
-        author: tweet.author,
-        stats: tweet.stats,
-        posted_at: tweet.postedAt,
-        ...(tweet.quoted === undefined ? {} : { quoted: tweet.quoted }),
-        ...(tweet.poll === undefined ? {} : { poll: tweet.poll }),
-        ...(tweet.threadItems === undefined ? {} : { thread_items: tweet.threadItems }),
-      }),
-    }
-
-    let saved = false
-    // 后台是保存去向的唯一决策点：account 表示写进了账号监控，其余是灵感库。
-    let savedTarget: SaveTarget = 'inspiration'
-    let savedHandle: string | undefined
-    let savedExisting = false
-    // 页面内采集失败时的回退原因；有值时成功 toast 必须把「已转云端解析」说出来。
-    let savedFallback: string | undefined
-    // 431 means the request header block exceeded the host's 16 KiB budget, not
-    // that the host is absent. The real reason must reach the user, or they will
-    // keep checking a process that is already running.
-    let headerOverflow = false
-
-    // 1. 优先通过 chrome.runtime.sendMessage 委托后台 service worker 保存（彻底免疫 Edge 私有网络 PNA 拦截）
-    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-      try {
-        const bgRes = await new Promise<{
-          ok?: boolean
-          code?: string
-          target?: string
-          handle?: string
-          existing?: boolean
-          fallback?: string
-        }>((resolve) => {
-          chrome.runtime.sendMessage(
-            {
-              type: 'DSH_SAVE_INSPIRATION_PANEL',
-              payload: {
-                targetUrl,
-                ...directItem,
-                targetPort,
-                // 整页保存才允许页面内提取作品直传；用户点的是某个具体媒体时
-                // 保持「保存这一条媒体」的旧语义。
-                capturePage: mediaItem === undefined,
-              },
-            },
-            (response) => {
-              if (chrome.runtime?.lastError || !response) {
-                resolve({ ok: false })
-              } else {
-                resolve(response as {
-                  ok?: boolean
-                  code?: string
-                  target?: string
-                  handle?: string
-                  existing?: boolean
-                  fallback?: string
-                })
-              }
-            },
-          )
-        })
-        if (bgRes?.ok) {
-          saved = true
-          if (bgRes.target === 'account') savedTarget = 'account'
-          if (typeof bgRes.handle === 'string' && bgRes.handle.trim() !== '') savedHandle = bgRes.handle
-          savedExisting = bgRes.existing === true
-          if (savedTarget === 'inspiration' && typeof bgRes.fallback === 'string') savedFallback = bgRes.fallback
-        } else if (bgRes?.code === 'local-header-overflow') {
-          headerOverflow = true
-        }
-      } catch {
-        // Fall back to direct fetch if message fails
+    try {
+      const mediaSrc = mediaItem?.src || detectedMedia[0]?.src || pageScene?.heroImage || ''
+      // A captured post carries its own media, author and counters; the media the
+      // page happened to have sniffed is only the fallback for everything else.
+      const tweet = pageScene?.tweet
+      const tweetMedia = tweet?.mediaUrls ?? []
+      const directItem = {
+        title: (pageScene?.title || (pageScene?.author ? `@${pageScene.author}` : targetUrl)).slice(0, 120),
+        type: (mediaItem?.type === 'video' || detectedMedia[0]?.type === 'video') ? 'video' as const : 'image' as const,
+        source_platform: pageScene?.platform || 'twitter',
+        source_url: tweet?.url || targetUrl,
+        cover_url: tweet?.coverUrl || mediaSrc,
+        media_urls: tweetMedia.length > 0 ? tweetMedia : (mediaSrc ? [mediaSrc] : []),
+        content: tweet?.text || pageScene?.postText || pageScene?.title || '',
+        tags: [pageScene?.platform ? `${pageScene.platform}` : '社交媒体', '灵感采集'],
+        // Saving is not analysing. The host turns its breakdown on unless told
+        // otherwise, so the choice is stated here rather than inherited.
+        auto_analyze: false,
+        ...(tweet === undefined ? {} : {
+          content_shape: tweet.shape,
+          author: tweet.author,
+          stats: tweet.stats,
+          posted_at: tweet.postedAt,
+          ...(tweet.quoted === undefined ? {} : { quoted: tweet.quoted }),
+          ...(tweet.poll === undefined ? {} : { poll: tweet.poll }),
+          ...(tweet.threadItems === undefined ? {} : { thread_items: tweet.threadItems }),
+        }),
       }
-    }
 
-    // 2. 备选：直连本地候选端口（全量 import-url 及 local 直存保底）
-    if (!saved) {
-      const candidatePorts = [targetPort, ...DISCOVERY_PORTS].filter((p, i, arr) => arr.indexOf(p) === i)
-      const directHeaders: Record<string, string> = { 'Content-Type': 'application/json' }
-      if (settings.token.trim() !== '') directHeaders[BRIDGE_TOKEN_HEADER] = settings.token.trim()
-      for (const port of candidatePorts) {
-        const targetBase = `http://127.0.0.1:${port}`
+      let saved = false
+      let bgAnswered = false
+      // 后台是保存去向的唯一决策点：account 表示写进了账号监控，其余是灵感库。
+      let savedTarget: SaveTarget = 'inspiration'
+      let savedHandle: string | undefined
+      let savedExisting = false
+      // 页面内采集失败时的回退原因；有值时成功 toast 必须把「已转云端解析」说出来。
+      let savedFallback: string | undefined
+      // 431 means the request header block exceeded the host's 16 KiB budget, not
+      // that the host is absent. The real reason must reach the user, or they will
+      // keep checking a process that is already running.
+      let headerOverflow = false
+
+      // 1. 优先通过 chrome.runtime.sendMessage 委托后台 service worker 保存（彻底免疫 Edge 私有网络 PNA 拦截）
+      if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
         try {
-          // 优先尝试 import-url 全量社媒抓取
-          let res = await loopbackFetch(`${targetBase}/omnimux/inspiration/local/import-url`, {
-            method: 'POST',
-            headers: directHeaders,
-            // Saving is not analysing; the host would otherwise run its breakdown.
-            body: JSON.stringify({ url: targetUrl, background: true, auto_analyze: false }),
-            signal: AbortSignal.timeout(3500),
-          }).catch(() => null)
+          const bgRes = await new Promise<{
+            ok?: boolean
+            code?: string
+            target?: string
+            handle?: string
+            existing?: boolean
+            fallback?: string
+          } | null>((resolve) => {
+            chrome.runtime.sendMessage(
+              {
+                type: 'DSH_SAVE_INSPIRATION_PANEL',
+                payload: {
+                  targetUrl,
+                  ...directItem,
+                  targetPort,
+                  // 整页保存才允许页面内提取作品直传；用户点的是某个具体媒体时
+                  // 保持「保存这一条媒体」的旧语义。
+                  capturePage: mediaItem === undefined,
+                },
+              },
+              (response) => {
+                if (chrome.runtime?.lastError || !response) {
+                  resolve(null)
+                } else {
+                  resolve(response as {
+                    ok?: boolean
+                    code?: string
+                    target?: string
+                    handle?: string
+                    existing?: boolean
+                    fallback?: string
+                  })
+                }
+              },
+            )
+          })
+          if (bgRes !== null) {
+            bgAnswered = true
+            if (bgRes.ok) {
+              saved = true
+              if (bgRes.target === 'account') savedTarget = 'account'
+              if (typeof bgRes.handle === 'string' && bgRes.handle.trim() !== '') savedHandle = bgRes.handle
+              savedExisting = bgRes.existing === true
+              if (savedTarget === 'inspiration' && typeof bgRes.fallback === 'string') savedFallback = bgRes.fallback
+            } else if (bgRes?.code === 'local-header-overflow') {
+              headerOverflow = true
+            }
+          }
+        } catch (err) {
+          console.warn('[omnimux-browser] background save message failed:', err)
+        }
+      }
 
-          // 如果 import-url 异常（如反爬、502、解析空），采用前台已嗅探的多模态图文数据直存灵感库
-          if (!res || (!res.ok && res.status !== 200 && res.status !== 201 && res.status !== 202)) {
-            res = await loopbackFetch(`${targetBase}/omnimux/inspiration/local`, {
+      // 2. 备选：仅在后台不可达（未应答）时直连本地候选端口（全量 import-url 及 local 直存保底）
+      if (!saved && !bgAnswered) {
+        const candidatePorts = [targetPort, ...DISCOVERY_PORTS].filter((p, i, arr) => arr.indexOf(p) === i)
+        const directHeaders: Record<string, string> = { 'Content-Type': 'application/json' }
+        if (settings.token.trim() !== '') directHeaders[BRIDGE_TOKEN_HEADER] = settings.token.trim()
+        for (const port of candidatePorts) {
+          const targetBase = `http://127.0.0.1:${port}`
+          try {
+            // 优先尝试 import-url 全量社媒抓取
+            let res = await loopbackFetch(`${targetBase}/omnimux/inspiration/local/import-url`, {
               method: 'POST',
               headers: directHeaders,
-              body: JSON.stringify(directItem),
-              signal: AbortSignal.timeout(3000),
+              // Saving is not analysing; the host would otherwise run its breakdown.
+              body: JSON.stringify({ url: targetUrl, background: true, auto_analyze: false }),
+              signal: AbortSignal.timeout(3500),
             }).catch(() => null)
-          }
 
-          if (res?.status === 431) headerOverflow = true
+            // 如果 import-url 异常（如反爬、502、解析空），采用前台已嗅探的多模态图文数据直存灵感库
+            if (!res || (!res.ok && res.status !== 200 && res.status !== 201 && res.status !== 202)) {
+              res = await loopbackFetch(`${targetBase}/omnimux/inspiration/local`, {
+                method: 'POST',
+                headers: directHeaders,
+                body: JSON.stringify(directItem),
+                signal: AbortSignal.timeout(3000),
+              }).catch(() => null)
+            }
 
-          if (res && (res.ok || res.status === 200 || res.status === 201 || res.status === 202)) {
-            saved = true
-            break
+            if (res?.status === 431) headerOverflow = true
+
+            if (res && (res.ok || res.status === 200 || res.status === 201 || res.status === 202)) {
+              saved = true
+              break
+            }
+          } catch {
+            // try next port
           }
-        } catch {
-          // try next port
         }
       }
-    }
 
-    if (saved) {
-      setSavedSaveTarget(savedTarget)
-      setSaveInspirationStatus('saved')
-      // 回退到云端解析时说清原因；否则「已保存」会掩盖页面内采集失败。
-      setToastMessage(savedFallback !== undefined && savedTarget === 'inspiration'
-        ? saveFallbackToast(savedFallback, locale)
-        : saveSuccessToast(
-          {
-            target: savedTarget,
-            handle: savedHandle,
-            existing: savedExisting,
-            platform: classifiedSavePlatform,
-          },
-          locale,
-        ))
-      setTimeout(() => {
+      if (saved) {
+        setSavedSaveTarget(savedTarget)
+        setSaveInspirationStatus('saved')
+        // 回退到云端解析时说清原因；否则「已保存」会掩盖页面内采集失败。
+        setToastMessage(savedFallback !== undefined && savedTarget === 'inspiration'
+          ? saveFallbackToast(savedFallback, locale)
+          : saveSuccessToast(
+            {
+              target: savedTarget,
+              handle: savedHandle,
+              existing: savedExisting,
+              platform: classifiedSavePlatform,
+            },
+            locale,
+          ))
+      } else {
+        setSaveInspirationStatus('failed')
+        setToastMessage(saveFailureToast(headerOverflow ? 'local-header-overflow' : 'save-failed', locale))
+      }
+      saveStatusTimerRef.current = setTimeout(() => {
+        saveStatusTimerRef.current = null
         setSaveInspirationStatus('idle')
         setToastMessage(null)
       }, 3000)
-    } else {
-      setSaveInspirationStatus('failed')
-      setToastMessage(saveFailureToast(headerOverflow ? 'local-header-overflow' : 'save-failed', locale))
-      setTimeout(() => {
-        setSaveInspirationStatus('idle')
-        setToastMessage(null)
-      }, 3000)
+    } finally {
+      saveInspirationInFlightRef.current = false
     }
   }
 
@@ -1951,6 +1981,9 @@ export function App(): React.JSX.Element {
    * through the lit-media line in the message body instead.
    */
   function attachLitMedia(item: SniffedMediaItem): void {
+    if (pendingMediaIdsRef.current.has(item.id) || attachedMediaIds.has(item.id)) return
+    pendingMediaIdsRef.current.add(item.id)
+    setPendingMediaIds(new Set(pendingMediaIdsRef.current))
     void ensureDraftSession()
       .then(() => attachMediaItems([item]))
       .then((landed) => {
@@ -1960,6 +1993,13 @@ export function App(): React.JSX.Element {
           setActiveMediaItems((current) => current.some((it) => it.id === item.id) ? current : [item, ...current])
         }
         focusComposer()
+      })
+      .catch((cause) => {
+        setError(cause instanceof Error ? cause.message : String(cause))
+      })
+      .finally(() => {
+        pendingMediaIdsRef.current.delete(item.id)
+        setPendingMediaIds(new Set(pendingMediaIdsRef.current))
       })
   }
 
@@ -2883,6 +2923,7 @@ export function App(): React.JSX.Element {
     setLiveTurn(0)
     toolCallNamesRef.current.clear()
     updateDraft(() => emptyComposerDraft())
+    setActiveMediaItems([])
     if (!preserveSelection) {
       setSelection(null)
       // An explicit conversation switch abandons whatever attachment is
@@ -3304,6 +3345,7 @@ export function App(): React.JSX.Element {
         ),
         ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
       })
+      setActiveMediaItems([])
       void refreshComposerDirectories(id)
       if (submittedSelection !== null) {
         // Keep the background authoritative while the prompt is in flight.
@@ -3395,7 +3437,8 @@ export function App(): React.JSX.Element {
    * and a success is confirmed before the view closes itself.
    */
   async function saveSettings(): Promise<void> {
-    if (settingsSave.kind === 'saving' || chatModelSaving) return
+    if (savingSettingsRef.current || settingsSave.kind === 'saving' || chatModelSaving) return
+    savingSettingsRef.current = true
     setSettingsSave({ kind: 'saving' })
     try {
       const relayProblem = await saveRelayProfiles()
@@ -3423,6 +3466,8 @@ export function App(): React.JSX.Element {
       }, SETTINGS_SAVED_CLOSE_MS)
     } catch (cause) {
       setSettingsSave({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) })
+    } finally {
+      savingSettingsRef.current = false
     }
   }
 
@@ -4664,9 +4709,12 @@ export function App(): React.JSX.Element {
           <MediaSnifferBar
             items={detectedMedia.filter((item) => !attachedMediaIds.has(item.id))}
             locale={locale}
+            activeItems={activeMediaItems}
             onActiveChange={setActiveMediaItems}
             onSaveToInspiration={handleSaveToInspiration}
             attachedIds={attachedMediaIds}
+            pendingIds={pendingMediaIds}
+            saveDisabled={saveInspirationStatus === 'saving'}
             onAttachMedia={attachLitMedia}
           />
         )}

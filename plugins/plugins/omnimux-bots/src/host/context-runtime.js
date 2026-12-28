@@ -3,8 +3,38 @@
  * and serialized `state.contextParts` metadata persistence for OmniMux Bots.
  */
 import { linesFor } from '../vendor/steward.js'
+import {
+  COMBINED_IO_TOKENS_TERM,
+  MIN_LEARNED_WINDOW,
+  hasRateOrOutputConfigRejection,
+  isCombinedOverflowError,
+  isTokenContextOverflow,
+  parseCombinedOutputReserve,
+  parseCombinedOutputReserveFromError,
+  parseContextWindowLimit,
+  parseContextWindowLimitFromError,
+} from './overload.js'
+
+export { COMBINED_IO_TOKENS_TERM, isTokenContextOverflow, parseCombinedOutputReserve, parseContextWindowLimit }
 
 const LARGE_PREFIX_SHARE = 0.4
+
+// Alpha.2 fills maxTokens before dispatch. Only the matching request header
+// distinguishes an adapter default from a caller supplying the same number.
+export function requestWindowRoute(session, attempted) {
+  const header = session?.requestHeader?.()
+  const logged = header?.config
+  const route = attempted ?? logged
+  if (!logged || header.adapterDefaults?.maxTokens !== true
+    || route.provider !== logged.provider || route.model !== logged.model
+    || route.maxTokens !== logged.maxTokens) return route
+  return { ...route, adapterDefaults: header.adapterDefaults }
+}
+
+function explicitMaxTokens(route) {
+  if (route?.adapterDefaults?.maxTokens === true) return undefined
+  return Number.isInteger(route?.maxTokens) && route.maxTokens > 0 ? route.maxTokens : undefined
+}
 
 export function splitRef(modelRef) {
   if (typeof modelRef !== 'string') return undefined
@@ -72,10 +102,164 @@ export function createContextRuntime(ctx, opts = {}) {
   } = opts
 
   const cachedModelInfo = new Map()
+  const learnedCeilings = new Map()
+  const lastDeclared = new Map()
+  const lastDeclaredMaxTokens = new Map()
+  const reserveWarned = new Set()
   const prefixAlertsSent = new Set()
   const stagedPatches = new Map()
+  let routeGeneration = 0
   let stagedPruneSet = null
   let flushScheduled = false
+
+  const modelRouteKey = (provider, model) => (
+    typeof provider === 'string' && provider.length > 0 && typeof model === 'string' && model.length > 0
+      ? `${provider}/${model}`
+      : undefined
+  )
+
+  function learnedEntryOf(provider, model, { declared, declaredMaxTokens } = {}) {
+    const key = modelRouteKey(provider, model)
+    if (key === undefined) return undefined
+    const entry = learnedCeilings.get(key)
+    if (entry === undefined) return undefined
+    if (declared !== undefined) {
+      if (entry.declared === undefined) {
+        entry.declared = declared
+      } else if (entry.declared !== declared) {
+        learnedCeilings.delete(key)
+        return undefined
+      }
+    }
+    if (declaredMaxTokens !== undefined) {
+      if (entry.declaredMaxTokens === undefined) {
+        entry.declaredMaxTokens = declaredMaxTokens
+      } else if (entry.declaredMaxTokens !== declaredMaxTokens) {
+        learnedCeilings.delete(key)
+        return undefined
+      }
+    }
+    return entry
+  }
+
+  function learnedCeilingOf(provider, model, options = {}) {
+    return learnedEntryOf(provider, model, options)?.window
+  }
+
+  // Learns or tightens a per-`provider/model` runtime ceiling after genuine
+  // token/context-window overflow, keeping total-window limits, unparsed input
+  // estimates, and `route.maxTokens`-scoped combined input ceilings orthogonal.
+  function learnWindowCeiling(route, {
+    error,
+    code,
+    status,
+    message,
+    lastInputTokens,
+    currentHard,
+    currentWindowSource,
+    expectedGeneration,
+  } = {}) {
+    const key = modelRouteKey(route?.provider, route?.model)
+    if (key === undefined) return undefined
+    if (expectedGeneration !== undefined && expectedGeneration !== routeGeneration) return undefined
+    const failureSignal = error !== undefined && error !== null
+      ? { code, status, message, cause: error }
+      : { code, status, message }
+    if (hasRateOrOutputConfigRejection(failureSignal, message)) return undefined
+    const parsed = parseContextWindowLimitFromError(error, message)
+    const parsedReserve = parseCombinedOutputReserveFromError(error, message)
+    if (parsed !== undefined && parsedReserve !== undefined && (parsedReserve >= parsed || parsed - parsedReserve < MIN_LEARNED_WINDOW)) {
+      return undefined
+    }
+    const genuineOverflow = parsed !== undefined || isTokenContextOverflow(failureSignal)
+    if (!genuineOverflow) return undefined
+    const localRoute = isLocalProvider(route.provider)
+    const belowKnownHard = currentWindowSource === 'default'
+      || (Number.isFinite(currentHard) && Number.isFinite(lastInputTokens) && lastInputTokens < currentHard)
+    const estimated = !localRoute && belowKnownHard && Number.isFinite(lastInputTokens) && lastInputTokens > 0
+      ? Math.max(MIN_LEARNED_WINDOW, Math.floor(lastInputTokens * 0.9))
+      : undefined
+    const candidate = parsed ?? estimated
+    if (candidate === undefined) return undefined
+
+    const declared = lastDeclared.get(key)
+    const declaredMaxTokens = lastDeclaredMaxTokens.get(key)
+    const sameGen = learnedCeilings.get(key)
+    const existing = sameGen !== undefined && sameGen.generation === routeGeneration ? sameGen : undefined
+    const explicitRouteMaxTokens = explicitMaxTokens(route)
+    const combinedSignal = parsedReserve !== undefined || isCombinedOverflowError(failureSignal, message)
+
+    const nextLimitWindow = parsed !== undefined
+      ? (existing?.limitWindow !== undefined ? Math.min(existing.limitWindow, parsed) : parsed)
+      : existing?.limitWindow
+    const nextInputEstimate = !combinedSignal && estimated !== undefined
+      ? (existing?.inputEstimate !== undefined ? Math.min(existing.inputEstimate, estimated) : estimated)
+      : existing?.inputEstimate
+    const next = existing !== undefined ? Math.min(existing.window, candidate) : candidate
+
+    let nextDefaultInputCeiling = existing?.defaultInputCeiling
+    let nextDefaultReserve = existing?.defaultReserve
+    let nextDefaultReserveWindow = existing?.defaultReserveWindow
+    if (explicitRouteMaxTokens === undefined && parsed !== undefined && parsedReserve !== undefined
+      && parsedReserve < parsed && parsed - parsedReserve >= MIN_LEARNED_WINDOW) {
+      const provenCeiling = Math.max(MIN_LEARNED_WINDOW, parsed - parsedReserve)
+      nextDefaultInputCeiling = nextDefaultInputCeiling !== undefined
+        ? Math.min(nextDefaultInputCeiling, provenCeiling)
+        : provenCeiling
+      if (nextDefaultReserveWindow === undefined || provenCeiling <= (nextDefaultReserveWindow - nextDefaultReserve)) {
+        nextDefaultReserve = parsedReserve
+        nextDefaultReserveWindow = parsed
+      }
+    }
+
+    let nextExplicitInputCeilings = existing?.explicitInputCeilings instanceof Map
+      ? new Map(existing.explicitInputCeilings)
+      : undefined
+    const inferredCombinedCeiling = combinedSignal && parsedReserve === undefined && !localRoute
+      && belowKnownHard && Number.isFinite(lastInputTokens) && lastInputTokens > 0
+      && (parsed === undefined || lastInputTokens < parsed)
+      ? Math.max(MIN_LEARNED_WINDOW, Math.floor(lastInputTokens * 0.9))
+      : undefined
+    if (inferredCombinedCeiling !== undefined) {
+      if (explicitRouteMaxTokens === undefined) {
+        nextDefaultInputCeiling = nextDefaultInputCeiling !== undefined
+          ? Math.min(nextDefaultInputCeiling, inferredCombinedCeiling)
+          : inferredCombinedCeiling
+      } else {
+        if (nextExplicitInputCeilings === undefined) nextExplicitInputCeilings = new Map()
+        const prevExplicit = nextExplicitInputCeilings.get(explicitRouteMaxTokens)
+        nextExplicitInputCeilings.set(
+          explicitRouteMaxTokens,
+          prevExplicit !== undefined ? Math.min(prevExplicit, inferredCombinedCeiling) : inferredCombinedCeiling,
+        )
+      }
+    } else if (explicitRouteMaxTokens !== undefined && parsed !== undefined && parsedReserve !== undefined
+      && (parsedReserve > explicitRouteMaxTokens || parsed - explicitRouteMaxTokens < MIN_LEARNED_WINDOW)
+      && parsed - parsedReserve >= MIN_LEARNED_WINDOW) {
+      const enforcedCeiling = Math.max(MIN_LEARNED_WINDOW, parsed - parsedReserve)
+      if (nextExplicitInputCeilings === undefined) nextExplicitInputCeilings = new Map()
+      const prevExplicit = nextExplicitInputCeilings.get(explicitRouteMaxTokens)
+      nextExplicitInputCeilings.set(explicitRouteMaxTokens, prevExplicit !== undefined ? Math.min(prevExplicit, enforcedCeiling) : enforcedCeiling)
+    }
+
+    learnedCeilings.set(key, {
+      window: next,
+      ...(nextLimitWindow !== undefined ? { limitWindow: nextLimitWindow } : {}),
+      ...(nextInputEstimate !== undefined ? { inputEstimate: nextInputEstimate } : {}),
+      ...(nextDefaultReserve !== undefined ? { defaultReserve: nextDefaultReserve, defaultReserveWindow: nextDefaultReserveWindow } : {}),
+      ...(nextDefaultInputCeiling !== undefined ? { defaultInputCeiling: nextDefaultInputCeiling } : {}),
+      ...(nextExplicitInputCeilings !== undefined && nextExplicitInputCeilings.size > 0 ? { explicitInputCeilings: nextExplicitInputCeilings } : {}),
+      combinedLimit: Boolean(existing?.combinedLimit || combinedSignal),
+      source: nextLimitWindow !== undefined && (nextInputEstimate === undefined || nextLimitWindow <= nextInputEstimate)
+        ? 'learned-limit'
+        : 'learned-overflow',
+      at: Date.now(),
+      generation: routeGeneration,
+      declared,
+      declaredMaxTokens,
+    })
+    return next
+  }
 
   const readOnlyActive = () => isReadOnly?.() === true
 
@@ -151,7 +335,7 @@ export function createContextRuntime(ctx, opts = {}) {
   function readRouteObject(target, explicitRoute) {
     if (explicitRoute?.provider) return explicitRoute
     if (!target || typeof target !== 'object') return undefined
-    const headerCfg = (target.session ?? target)?.requestHeader?.()?.config
+    const headerCfg = requestWindowRoute(target.session ?? target)
     if (headerCfg?.provider) return headerCfg
     if (target.route?.provider) return target.route
     return undefined
@@ -227,10 +411,113 @@ export function createContextRuntime(ctx, opts = {}) {
     return resolved
   }
 
-  async function resolveWindow(target, { route: explicitRoute, info: explicitInfo, cacheMs = 0 } = {}) {
+  async function resolveWindow(target, { route: explicitRoute, info: explicitInfo, cacheMs = 0, outputCap: rawOutputCap } = {}) {
     const sid = extractSessionId(target)
     const activeRoute = await resolveRouteFor(target, explicitRoute)
     if (!activeRoute?.provider || !activeRoute?.model) return undefined
+    const key = modelRouteKey(activeRoute.provider, activeRoute.model)
+    const explicitRouteMaxTokens = explicitMaxTokens(activeRoute)
+    const outputCap = Number.isInteger(rawOutputCap) && rawOutputCap > 0 ? rawOutputCap : undefined
+
+    const applyLearned = (
+      resolved,
+      observedDeclared,
+      observedDeclaredMaxTokens,
+      effectiveMaxTokens = explicitRouteMaxTokens,
+      fallbackExplicitMaxTokens = undefined,
+    ) => {
+      if (key !== undefined && observedDeclared !== undefined) lastDeclared.set(key, observedDeclared)
+      if (key !== undefined && observedDeclaredMaxTokens !== undefined) lastDeclaredMaxTokens.set(key, observedDeclaredMaxTokens)
+      const entry = learnedEntryOf(activeRoute.provider, activeRoute.model, {
+        declared: observedDeclared,
+        declaredMaxTokens: observedDeclaredMaxTokens,
+      })
+      if (entry === undefined) return resolved
+
+      const currentWindow = resolved.window
+      const currentReserve = resolved.reserve ?? 0
+      const limitWindow = entry.limitWindow
+      const inputEstimate = entry.inputEstimate
+      const tightenByLimit = limitWindow !== undefined && (currentWindow === undefined || limitWindow < currentWindow)
+      const windowAfterLimit = tightenByLimit ? limitWindow : currentWindow
+      const reserveAfterLimit = tightenByLimit && windowAfterLimit !== undefined && windowAfterLimit - currentReserve < MIN_LEARNED_WINDOW
+        ? Math.ceil(windowAfterLimit / 2)
+        : currentReserve
+      const usableAfterLimit = windowAfterLimit === undefined
+        ? undefined
+        : (windowAfterLimit - reserveAfterLimit >= MIN_LEARNED_WINDOW
+            ? windowAfterLimit - reserveAfterLimit
+            : Math.floor(windowAfterLimit / 2))
+
+      const useInputEstimateAsWindow = inputEstimate !== undefined
+        && !tightenByLimit
+        && (usableAfterLimit === undefined || inputEstimate < usableAfterLimit)
+      const tightenWindow = tightenByLimit || useInputEstimateAsWindow
+      const nextWindow = useInputEstimateAsWindow ? inputEstimate : windowAfterLimit
+
+      const tightenReserve = explicitRouteMaxTokens === undefined
+        && !useInputEstimateAsWindow
+        && nextWindow !== undefined
+        && entry.defaultReserve !== undefined
+        && entry.defaultReserveWindow === nextWindow
+        && entry.defaultReserve > reserveAfterLimit
+        && entry.defaultReserve < nextWindow
+        && nextWindow - entry.defaultReserve >= MIN_LEARNED_WINDOW
+
+      const nextReserve = useInputEstimateAsWindow
+        ? 0
+        : (tightenReserve ? entry.defaultReserve : reserveAfterLimit)
+
+      const baseUsable = nextWindow === undefined
+        ? undefined
+        : (nextWindow - nextReserve >= MIN_LEARNED_WINDOW
+            ? nextWindow - nextReserve
+            : Math.floor(nextWindow / 2))
+      const explainedByDeclaredReserve = outputCap !== undefined
+        && explicitRouteMaxTokens === undefined
+        && observedDeclaredMaxTokens !== undefined
+        && observedDeclaredMaxTokens !== null
+        && entry.limitWindow !== undefined
+        && entry.defaultInputCeiling !== undefined
+        && entry.limitWindow > observedDeclaredMaxTokens
+        && (entry.defaultReserve !== undefined
+          ? entry.defaultReserve <= observedDeclaredMaxTokens
+            && entry.defaultInputCeiling >= entry.limitWindow - observedDeclaredMaxTokens
+          : entry.defaultInputCeiling >= Math.floor((entry.limitWindow - observedDeclaredMaxTokens) * 0.9))
+      const defaultScoped = effectiveMaxTokens === undefined
+        || (explicitRouteMaxTokens === undefined
+            && outputCap !== undefined
+            && observedDeclaredMaxTokens !== undefined
+            && observedDeclaredMaxTokens !== null
+            && effectiveMaxTokens < observedDeclaredMaxTokens
+            && !explainedByDeclaredReserve)
+        ? entry.defaultInputCeiling
+        : undefined
+      const explicitKey = effectiveMaxTokens ?? fallbackExplicitMaxTokens
+      const explicitScoped = explicitKey !== undefined ? entry.explicitInputCeilings?.get(explicitKey) : undefined
+      const scopedCeiling = defaultScoped !== undefined && explicitScoped !== undefined
+        ? Math.min(defaultScoped, explicitScoped)
+        : (defaultScoped ?? explicitScoped)
+      const estimateCeiling = !useInputEstimateAsWindow ? inputEstimate : undefined
+      const candidateCeiling = scopedCeiling !== undefined && estimateCeiling !== undefined
+        ? Math.min(scopedCeiling, estimateCeiling)
+        : (scopedCeiling ?? estimateCeiling)
+      const effectiveInputCeiling = candidateCeiling !== undefined
+        && candidateCeiling >= MIN_LEARNED_WINDOW
+        && (baseUsable === undefined || candidateCeiling < baseUsable)
+        ? candidateCeiling
+        : undefined
+      const tightenCeiling = effectiveInputCeiling !== undefined
+
+      if (!tightenWindow && !tightenReserve && !tightenCeiling) return resolved
+      return {
+        ...resolved,
+        window: nextWindow,
+        reserve: nextReserve,
+        source: 'learned',
+        ...(effectiveInputCeiling !== undefined ? { inputCeiling: effectiveInputCeiling } : {}),
+      }
+    }
 
     if (isLocalProvider(activeRoute.provider)) {
       const cliSnapshot = sid ? localAgentContext?.(sid) : undefined
@@ -241,25 +528,51 @@ export function createContextRuntime(ctx, opts = {}) {
       const modelMeta = explicitInfo ?? await fetchModelInfo(activeRoute.provider, activeRoute.model, cacheMs)
       const declaredCtx = modelMeta?.context?.contextWindow
       const hasDeclared = Number.isInteger(declaredCtx) && declaredCtx > 0
-      return {
+      return applyLearned({
         window: hasDeclared ? declaredCtx : undefined,
         reserve: 0,
         source: hasDeclared ? 'model-declared' : 'default',
         reported: false,
         localContext: cliSnapshot,
-      }
+      }, hasDeclared ? declaredCtx : null, null)
     }
 
     const modelMeta = explicitInfo ?? await fetchModelInfo(activeRoute.provider, activeRoute.model, cacheMs)
     const declaredCtx = modelMeta?.context?.contextWindow
     const hasDeclared = Number.isInteger(declaredCtx) && declaredCtx > 0
-    const rawMax = activeRoute.maxTokens ?? modelMeta?.defaultMaxTokens
-    return {
+    const rawDeclaredMax = Number.isInteger(modelMeta?.defaultMaxTokens) && modelMeta.defaultMaxTokens > 0
+      ? modelMeta.defaultMaxTokens
+      : null
+    const uncappedReserve = activeRoute.maxTokens ?? rawDeclaredMax
+    const reserve = outputCap !== undefined
+      ? (Number.isInteger(uncappedReserve) && uncappedReserve > 0
+          ? Math.min(uncappedReserve, outputCap)
+          : (hasDeclared ? outputCap : 0))
+      : uncappedReserve
+    const validReserve = Number.isInteger(reserve) && reserve > 0 ? reserve : 0
+    const baseResolved = {
       window: hasDeclared ? declaredCtx : undefined,
-      reserve: Number.isInteger(rawMax) && rawMax > 0 ? rawMax : 0,
+      reserve: validReserve,
       source: hasDeclared ? 'model-declared' : 'default',
       reported: false,
     }
+    if (outputCap === undefined && baseResolved.source !== 'default' && validReserve > 0 && baseResolved.window - validReserve < MIN_LEARNED_WINDOW) {
+      const warnKey = `${activeRoute.provider}/${activeRoute.model}:${baseResolved.window}:${validReserve}`
+      if (!reserveWarned.has(warnKey)) {
+        reserveWarned.add(warnKey)
+        warn(`omnimux-bots: configured maxTokens (${validReserve}) for ${activeRoute.provider}/${activeRoute.model} leaves insufficient input room in contextWindow (${baseResolved.window})`)
+      }
+    }
+    const sentCappedMaxTokens = outputCap !== undefined
+      ? (validReserve > 0 ? validReserve : outputCap)
+      : undefined
+    const effectiveMaxTokens = outputCap !== undefined
+      ? (explicitRouteMaxTokens !== undefined
+          ? Math.min(explicitRouteMaxTokens, outputCap)
+          : (rawDeclaredMax === null || rawDeclaredMax <= outputCap ? undefined : outputCap))
+      : explicitRouteMaxTokens
+    const fallbackExplicitMaxTokens = effectiveMaxTokens === undefined ? sentCappedMaxTokens : undefined
+    return applyLearned(baseResolved, hasDeclared ? declaredCtx : null, rawDeclaredMax, effectiveMaxTokens, fallbackExplicitMaxTokens)
   }
 
   async function linesForSession(session, { route, info, checkRatio: ratio = checkRatio, checkTokens: tokens = checkTokens, cacheMs = 0 } = {}) {
@@ -271,6 +584,7 @@ export function createContextRuntime(ctx, opts = {}) {
         reserve: win.reserve,
         checkRatio: ratio,
         checkTokens: tokens,
+        inputCeiling: win.inputCeiling,
       }),
       source: win.source,
       reported: win.reported,
@@ -402,7 +716,12 @@ export function createContextRuntime(ctx, opts = {}) {
   }
 
   function clearWindowCache() {
+    routeGeneration += 1
     cachedModelInfo.clear()
+    learnedCeilings.clear()
+    lastDeclared.clear()
+    lastDeclaredMaxTokens.clear()
+    reserveWarned.clear()
   }
 
   return {
@@ -411,6 +730,8 @@ export function createContextRuntime(ctx, opts = {}) {
     isLocal,
     resolveWindow,
     linesForSession,
+    learnWindowCeiling,
+    learnedCeilingOf,
     measure,
     checkPrefixShare,
     epochOf,

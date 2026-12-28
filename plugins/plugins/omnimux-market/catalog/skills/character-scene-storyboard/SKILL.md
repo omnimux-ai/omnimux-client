@@ -34,6 +34,7 @@ If style or aspect ratio is already clear, do not present the preset menu or ask
 |---|---|
 | references/brief-template.md | Recording character, scene, and shot facts |
 | references/style-dictionary.md | The user requests a preset or style remains unresolved |
+| references/lighting-acting-blocking.md | Selecting scene/panel lighting, translating expressions into observable acting cues, or preventing cross-panel blocking drift |
 | references/prompt-template.md | Building a comprehensive design-sheet prompt |
 
 The prompt template is for comprehensive-sheet mode. Do not load or force it for separate assets or prompt-only requests with another requested structure.
@@ -41,13 +42,13 @@ The prompt template is for comprehensive-sheet mode. Do not load or force it for
 ## Workflow
 
 1. Inspect character references and extract only visible or supplied facts: face, hair, body, outfit, props, posture, and demeanor.
-2. Parse scene, time, lighting, actions, relationships, emotional turns, and shot requirements.
+2. Parse scene, time, lighting, actions, relationships, emotional turns, and shot requirements. For multi-panel sequences, lock a single scene blocking and lighting baseline (180-degree axis, camera side, left-right order, light direction, physicalized gaze/posture) before drafting panel prompts.
 3. Write a compact brief that distinguishes facts, inferences, user decisions, and unknowns.
 4. Choose layout from the requested output:
    - one comprehensive sheet when readable;
    - two or more sheets when content density demands it;
    - separate character, scene, or panel images when explicitly requested.
-5. Build prompts with one style system across all modules and explicit character invariants.
+5. Build prompts with one style system across all modules, explicit character invariants, measurable spatial coordinates (avoiding vague proximity fillers), and positive physicalized expression cues instead of bare emotion labels.
 6. If generation is authorized and supported, generate the requested outputs. Otherwise return execution-ready prompts and capability gaps.
 7. Inspect actual outputs for module completeness, character consistency, panel count/aspect, style consistency, text legibility, and layout density.
 8. Correct observed defects within scope; do not add a new approval gate for decisions already authorized.
