@@ -614,9 +614,12 @@
 /* 文本节点：未聚焦时 textarea 本身可拖（不带 nodrag），
    双击聚焦后才加 nodrag 锁编辑。壳上 padding 仍作备用拖边。 */
 .wf-material-node__text-shell {
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
   width: 100%;
-  min-height: 120px;
+  flex: 1;
+  min-height: 0;
   height: 100%;
   padding: 12px;
   cursor: grab;
@@ -632,18 +635,27 @@
   width: 100%;
   height: 100%;
   flex: 1;
-  min-height: 120px;
+  min-height: 0;
 }
 
 .wf-material-node__text-editor {
+  display: block;
+  box-sizing: border-box;
   width: 100%;
   height: 100%;
-  min-height: 100px;
-  padding: 2px;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: 2px 8px 2px 2px;
   border: none;
   outline: none;
   resize: none;
   background: transparent;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2, var(--wb-border-strong));
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2, var(--wb-text-muted));
+  --dsh-scrollbar-width: 6px;
   font-size: var(--wb-fs-body);
   line-height: 1.6;
   color: var(--wb-text-primary);
@@ -651,8 +663,34 @@
   cursor: grab;
 }
 
+@supports not selector(::-webkit-scrollbar) {
+  .wf-material-node__text-editor {
+    scrollbar-width: thin;
+    scrollbar-color: var(--dsh-scrollbar-thumb, var(--dsw-alias-scrollbar-bg-l2, var(--wb-border-strong))) transparent;
+  }
+}
+
+.wf-material-node__text-editor::-webkit-scrollbar {
+  width: var(--dsh-scrollbar-width, 6px);
+}
+
+.wf-material-node__text-editor::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.wf-material-node__text-editor::-webkit-scrollbar-thumb {
+  background: var(--dsh-scrollbar-thumb, var(--dsw-alias-scrollbar-bg-l2, var(--wb-border-strong)));
+  border-radius: 999px;
+}
+
+.wf-material-node__text-editor::-webkit-scrollbar-thumb:hover {
+  background: var(--dsh-scrollbar-thumb-hover, var(--dsw-alias-scrollbar-hover-l2, var(--wb-text-muted)));
+}
+
 .wf-material-node__text-editor.nodrag {
   cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .wf-material-node__text-editor::placeholder {
@@ -1646,6 +1684,13 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-gsc__loading-overlay {
   .wf-gsc__switch-btn {
     transition: none;
   }
+}
+
+.wf-gsc__content {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
 }
 
 /* crossfading 期间内容模糊（Gxgen .generating-image） */
