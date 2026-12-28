@@ -15,7 +15,7 @@ import {
   reconcileNodeSlotState,
   promoteOverflowAsset,
   demoteSlotAsset,
-} from './slotEngine.ts';
+} from '../../../shared/graph/slotEngine.ts';
 import {
   validateConnection,
   validateConnectionDetailed,

@@ -10,12 +10,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  clearDepthConversionActivity,
-  isDepthConversionActive,
-  registerDepthConversion,
-  releaseDepthConversion,
-  shouldSelfHealDepthNode,
-} from '../../src/canvas/editor/utils/depthConversionActivity.ts';
+  clearDerivedTaskActivity,
+  isDerivedTaskActive,
+  registerDerivedTask,
+  releaseDerivedTask,
+  shouldSelfHealDerivedTaskNode,
+} from '../../src/canvas/editor/utils/derivedTaskActivity.ts';
 import {
   planVideoDepthProvisioning,
   VIDEO_DEPTH_ORIGIN,
@@ -43,11 +43,11 @@ const runningDepth = {
 };
 
 test('E2E 自愈：失联 running 节点可重试，真实进行中不误判', () => {
-  clearDepthConversionActivity();
-  assert.equal(shouldSelfHealDepthNode(runningDepth.data, 'depth_1'), true);
-  registerDepthConversion('depth_1');
-  assert.equal(shouldSelfHealDepthNode(runningDepth.data, 'depth_1'), false);
-  releaseDepthConversion('depth_1');
+  clearDerivedTaskActivity(VIDEO_DEPTH_ORIGIN);
+  assert.equal(shouldSelfHealDerivedTaskNode(runningDepth.data, 'depth_1'), VIDEO_DEPTH_ORIGIN);
+  registerDerivedTask(VIDEO_DEPTH_ORIGIN, 'depth_1');
+  assert.equal(shouldSelfHealDerivedTaskNode(runningDepth.data, 'depth_1'), null);
+  releaseDerivedTask(VIDEO_DEPTH_ORIGIN, 'depth_1');
   assert.equal(isDepthConversionActive('depth_1'), false);
   assert.equal(shouldSelfHealDepthNode({ origin: VIDEO_DEPTH_ORIGIN, executionStatus: 'completed' }, 'depth_1'), false);
 });

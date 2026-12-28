@@ -22,7 +22,6 @@ import {
   Plus,
   LayoutGrid,
   Map,
-  SplitSquareVertical,
   Undo2,
   Redo2,
   ListOrdered,
@@ -32,12 +31,9 @@ import {
   Grid,
 } from 'lucide-react';
 import { useT } from '../../i18n';
-import { CustomDropdown, type DropdownMenuItem } from '../../ui';
 import { useCanvasDismissLayer } from '../utils/canvasDismissLayer.ts';
 import { stopToolbarNativeEvent } from './toolbarPointerGuard';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
-
-export type SplitLayoutMode = 'split-left' | 'split-right' | 'canvas-only' | 'chat-only';
 
 export interface HeaderControlsProps {
   isMinimapOpen: boolean;
@@ -47,8 +43,6 @@ export interface HeaderControlsProps {
   onToggleEdgesHidden?: () => void;
   snapToGrid?: boolean;
   onToggleSnapToGrid?: () => void;
-  layoutMode?: SplitLayoutMode;
-  onLayoutModeChange?: (mode: SplitLayoutMode) => void;
   /** 执行队列面板是否展开（Issue 3625）。 */
   isQueueOpen?: boolean;
   onToggleQueue?: () => void;
@@ -69,8 +63,6 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
   onToggleEdgesHidden,
   snapToGrid = false,
   onToggleSnapToGrid,
-  layoutMode = 'split-left',
-  onLayoutModeChange,
   isQueueOpen = false,
   onToggleQueue,
   canUndo = false,
@@ -128,29 +120,6 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
       applyZoomPercent(parsed);
     }
   }, [applyZoomPercent, zoomInput]);
-
-  const layoutMenuItems: DropdownMenuItem[] = [
-    {
-      key: 'split-left',
-      label: t('header.splitLeft'),
-      onClick: () => onLayoutModeChange?.('split-left'),
-    },
-    {
-      key: 'split-right',
-      label: t('header.splitRight'),
-      onClick: () => onLayoutModeChange?.('split-right'),
-    },
-    {
-      key: 'canvas-only',
-      label: t('header.canvasOnly'),
-      onClick: () => onLayoutModeChange?.('canvas-only'),
-    },
-    {
-      key: 'chat-only',
-      label: t('header.chatOnly'),
-      onClick: () => onLayoutModeChange?.('chat-only'),
-    },
-  ];
 
   return (
     <div
@@ -412,21 +381,6 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
         >
           <Map size={15} />
         </button>
-
-        {onLayoutModeChange && (
-          <>
-            <div className="wf-header-capsule__divider" />
-            <CustomDropdown items={layoutMenuItems} selectedKeys={[layoutMode]} placement="bottomRight">
-              <button
-                type="button"
-                className="wf-header-capsule__btn"
-                title={t('header.splitLayout')}
-              >
-                <SplitSquareVertical size={15} />
-              </button>
-            </CustomDropdown>
-          </>
-        )}
       </div>
     </div>
   );

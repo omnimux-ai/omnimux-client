@@ -11,8 +11,6 @@ import {
   PILL_NODE_OVERHANG,
   buildConversationPayloadFromMaterialNodeData,
   buildConversationPayloadFromNode,
-  buildEmptyImagePillActionSpec,
-  buildEmptyMediaPillActionSpec,
   buildFloatingPillSegments,
   formatMediaDuration,
   hasNodeMaterial,
@@ -419,15 +417,7 @@ test('shouldShowNodeToolbar：allowEmpty 支持空状态生图节点在 hover / 
   );
 });
 
-test('buildEmptyImagePillActionSpec：生成符合契约的【导入图片】主区 action spec', () => {
-  const action = buildEmptyImagePillActionSpec();
-  assert.equal(action.id, EMPTY_IMAGE_PILL_ACTION_ID);
-  assert.equal(action.id, 'import-image');
-  assert.equal(action.section, 'primary');
-  assert.equal(action.width, 88);
-});
-
-test('isEmptyMediaGenerateNode / buildEmptyMediaPillActionSpec：图片、视频、音频空态判定与胶囊契约', () => {
+test('isEmptyMediaGenerateNode：图片、视频、音频空态判定契约', () => {
   // 图片、视频、音频空态判定为 true
   assert.equal(isEmptyMediaGenerateNode({ materialType: 'image', nodeKind: 'generate' }), true);
   assert.equal(isEmptyMediaGenerateNode({ materialType: 'video', nodeKind: 'generate' }), true);
@@ -440,18 +430,9 @@ test('isEmptyMediaGenerateNode / buildEmptyMediaPillActionSpec：图片、视频
   assert.equal(isEmptyMediaGenerateNode({ materialType: 'audio', nodeKind: 'generate', mediaUrl: 'http://audio.mp3' }), false);
   assert.equal(isEmptyMediaGenerateNode({ materialType: 'image', nodeKind: 'generate', generationStatus: 'generating' }), false);
 
-  // 胶囊动作 spec
-  const imageAction = buildEmptyMediaPillActionSpec('image');
-  assert.equal(imageAction.id, EMPTY_IMAGE_PILL_ACTION_ID);
-  assert.equal(imageAction.id, 'import-image');
-
-  const videoAction = buildEmptyMediaPillActionSpec('video');
-  assert.equal(videoAction.id, EMPTY_VIDEO_PILL_ACTION_ID);
-  assert.equal(videoAction.id, 'import-video');
-
-  const audioAction = buildEmptyMediaPillActionSpec('audio');
-  assert.equal(audioAction.id, EMPTY_AUDIO_PILL_ACTION_ID);
-  assert.equal(audioAction.id, 'import-audio');
+  assert.equal(EMPTY_IMAGE_PILL_ACTION_ID, 'import-image');
+  assert.equal(EMPTY_VIDEO_PILL_ACTION_ID, 'import-video');
+  assert.equal(EMPTY_AUDIO_PILL_ACTION_ID, 'import-audio');
 });
 
 // ============================================================================
@@ -544,7 +525,7 @@ test('resolveSpeechToTextAudioPath：优先级 realPath > local-file URL > http 
 // ============================================================================
 
 test('canExtractVideoFromTextNode：仅文本 + 包含社媒视频链接 + 非离线 + 非执行中', async () => {
-  const { canExtractVideoFromTextNode, buildExtractVideoPillActionSpec } = await import('./nodeToolbarLogic.ts');
+  const { canExtractVideoFromTextNode } = await import('./nodeToolbarLogic.ts');
 
   // 非文本类型返回 false
   assert.equal(canExtractVideoFromTextNode({ materialType: 'image', content: 'https://v.douyin.com/abc/' }), false);
@@ -571,12 +552,6 @@ test('canExtractVideoFromTextNode：仅文本 + 包含社媒视频链接 + 非�
   // 错误或完成后可重新提取
   assert.equal(canExtractVideoFromTextNode({ materialType: 'text', content: 'https://v.douyin.com/abc/', executionStatus: 'error' }), true);
   assert.equal(canExtractVideoFromTextNode({ materialType: 'text', content: 'https://v.douyin.com/abc/', executionStatus: 'completed' }), true);
-
-  // action spec 生成符合契约
-  const action = buildExtractVideoPillActionSpec();
-  assert.equal(action.id, 'extract-video');
-  assert.equal(action.section, 'primary');
-  assert.equal(action.width, 88);
 });
 
 // ============================================================================
@@ -584,7 +559,7 @@ test('canExtractVideoFromTextNode：仅文本 + 包含社媒视频链接 + 非�
 // ============================================================================
 
 test('canRunVideoDeconstruct：仅视频 + 有来源 + 非执行中', async () => {
-  const { canRunVideoDeconstruct, buildDeconstructVideoPillActionSpec } = await import('./nodeToolbarLogic.ts');
+  const { canRunVideoDeconstruct } = await import('./nodeToolbarLogic.ts');
   // 非视频类型一律 false
   assert.equal(canRunVideoDeconstruct({ materialType: 'text', realPath: '/a.mp4' }), false);
   assert.equal(canRunVideoDeconstruct({ materialType: 'image', realPath: '/a.mp4' }), false);
@@ -607,12 +582,6 @@ test('canRunVideoDeconstruct：仅视频 + 有来源 + 非执行中', async () =
   // 失败 / 完成后可重试
   assert.equal(canRunVideoDeconstruct({ materialType: 'video', realPath: '/a.mp4', executionStatus: 'error' }), true);
   assert.equal(canRunVideoDeconstruct({ materialType: 'video', realPath: '/a.mp4', executionStatus: 'completed' }), true);
-
-  // action spec 生成符合契约
-  const spec = buildDeconstructVideoPillActionSpec();
-  assert.equal(spec.id, 'deconstruct-video');
-  assert.equal(spec.section, 'primary');
-  assert.equal(spec.width, 88);
 });
 
 test('resolveVideoDeconstructPath：优先级 realPath > local-file URL > http URL > previewUrl > relativePath', async () => {
@@ -681,8 +650,8 @@ test('resolveVideoDeconstructPath：优先级 realPath > local-file URL > http U
   assert.equal(resolveVideoDeconstructPath({}), null);
 });
 
-test('canRunVideoStoryboard / buildStoryboardVideoPillActionSpec：分镜表按钮契约', async () => {
-  const { canRunVideoStoryboard, buildStoryboardVideoPillActionSpec, resolveVideoStoryboardPath } =
+test('canRunVideoStoryboard：分镜表按钮契约', async () => {
+  const { canRunVideoStoryboard, resolveVideoStoryboardPath } =
     await import('./nodeToolbarLogic.ts');
 
   assert.equal(canRunVideoStoryboard({ materialType: 'video', realPath: '/test.mp4' }), true);
@@ -690,27 +659,17 @@ test('canRunVideoStoryboard / buildStoryboardVideoPillActionSpec：分镜表按�
   assert.equal(canRunVideoStoryboard({ materialType: 'video', isOffline: true, realPath: '/test.mp4' }), false);
   assert.equal(canRunVideoStoryboard({ materialType: 'video', realPath: '/test.mp4', executionStatus: 'running' }), false);
 
-  const spec = buildStoryboardVideoPillActionSpec();
-  assert.equal(spec.id, 'storyboard-video');
-  assert.equal(spec.section, 'primary');
-  assert.equal(spec.width, 88);
-
   assert.equal(resolveVideoStoryboardPath({ realPath: '/a.mp4' }), '/a.mp4');
 });
 
-test('canExtractAudioFromVideoNode / buildExtractAudioPillActionSpec：提取音频按钮契约', async () => {
-  const { canExtractAudioFromVideoNode, buildExtractAudioPillActionSpec, resolveVideoAudioExtractPath } =
+test('canExtractAudioFromVideoNode：提取音频按钮契约', async () => {
+  const { canExtractAudioFromVideoNode, resolveVideoAudioExtractPath } =
     await import('./nodeToolbarLogic.ts');
 
   assert.equal(canExtractAudioFromVideoNode({ materialType: 'video', realPath: '/test.mp4' }), true);
   assert.equal(canExtractAudioFromVideoNode({ materialType: 'image', realPath: '/test.mp4' }), false);
   assert.equal(canExtractAudioFromVideoNode({ materialType: 'video', isOffline: true, realPath: '/test.mp4' }), false);
   assert.equal(canExtractAudioFromVideoNode({ materialType: 'video', realPath: '/test.mp4', executionStatus: 'running' }), false);
-
-  const spec = buildExtractAudioPillActionSpec();
-  assert.equal(spec.id, 'extract-audio');
-  assert.equal(spec.section, 'primary');
-  assert.equal(spec.width, 88);
 
   assert.equal(resolveVideoAudioExtractPath({ realPath: '/a.mp4' }), '/a.mp4');
 });

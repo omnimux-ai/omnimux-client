@@ -81,8 +81,6 @@ export const WORKFLOW_API_ROUTES = {
   comfyBackendLog: (lines: number) => `${WORKFLOW_ROUTE_PREFIX}/api/comfy-backend/log?lines=${lines}`,
   /** GET/POST: 托管后端设置（安装根、已有模型目录）。 */
   comfyBackendSettings: `${WORKFLOW_ROUTE_PREFIX}/api/comfy-backend/settings`,
-  /** POST: list one layer of local directories for in-dialog browse. */
-  browseDirectory: `${WORKFLOW_ROUTE_PREFIX}/api/browse-directory`,
   /** GET: stream an imported local file by realPath (Range 206). */
   localFile: `${WORKFLOW_ROUTE_PREFIX}/api/local-file`,
   /** POST: batch exists/size probe for imported realPath values. */
@@ -92,9 +90,6 @@ export const WORKFLOW_API_ROUTES = {
   /** GET: one execution status snapshot. */
   execution: (workspaceId: string, executionId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/executions/${executionId}`,
-  /** POST: pause | resume | cancel. */
-  executionAction: (workspaceId: string, executionId: string, action: 'pause' | 'resume' | 'cancel') =>
-    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/executions/${executionId}/${action}`,
   /** GET: execution SSE event stream (text/event-stream). */
   executionEvents: (workspaceId: string, executionId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/executions/${executionId}/events`,

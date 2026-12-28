@@ -24,11 +24,6 @@ export async function fetchCanvasHash() {
  * @typedef {{ id: string, title: string, createdAt: string, updatedAt: string, path?: string, pages: Array<{ id: string, canvasWorkspaceId: string }>, activePageId: string }} Project
  */
 
-/** Host 解析 videos + ensure OmniMux/Projects。 */
-export function fetchProjectLibrary() {
-  return workflowRequest('/omnimux-workflow/api/projects/library')
-}
-
 /**
  * 扫描默认库下一层含合法 project.json 的文件夹。
  * @param {{ covers?: 'none' | 'all', signal?: AbortSignal }} [opts]
@@ -73,17 +68,6 @@ export function createCanvasProjectPage(canvasWorkspaceId, title) {
     method: 'POST',
     body: title ? { title } : {},
   })
-}
-
-/**
- * 按会话解析所属工作区的项目（缺失即登记，Issue #2104）。
- * 返回体 `source`: existing | registered | outside-library | unknown-session。
- * @param {string} sessionId
- */
-export function fetchSessionProjectBinding(sessionId) {
-  const id = typeof sessionId === 'string' ? sessionId.trim() : ''
-  if (!id) return Promise.resolve({ ok: false, status: 400, body: { error: 'session-required' } })
-  return workflowRequest(`/omnimux-workflow/api/projects/session-binding?sessionId=${encodeURIComponent(id)}`)
 }
 
 /**
@@ -192,15 +176,3 @@ export function uploadProjectFiles(projectId, paths = [], subpath = '') {
 }
 
 export { pickLocalDirectory as pickProjectDirectory } from '../shared/projectFilePicker.ts'
-
-/**
- * 弹窗内列出本机一层文件夹。path 为空则落到桌面或用户主目录。
- * @deprecated 改用 pickProjectDirectory 调用系统原生打开窗口
- * @param {string} [path]
- */
-export function browseProjectDirectory(path) {
-  return workflowRequest('/omnimux-workflow/api/browse-directory', {
-    method: 'POST',
-    body: typeof path === 'string' && path.trim() !== '' ? { path } : {},
-  })
-}

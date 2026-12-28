@@ -13,12 +13,12 @@ import {
 } from './planVideoFrameCaptureDownstream.ts';
 import { planCanvasInputMutation } from '../../../shared/graph/canvasInputMutationGateway.ts';
 import {
-  clearFrameCaptureActivity,
-  isFrameCaptureActive,
-  registerFrameCapture,
-  releaseFrameCapture,
-  shouldSelfHealFrameCaptureNode,
-} from './frameCaptureActivity.ts';
+  clearDerivedTaskActivity,
+  isDerivedTaskActive,
+  registerDerivedTask,
+  releaseDerivedTask,
+  shouldSelfHealDerivedTaskNode,
+} from './derivedTaskActivity.ts';
 
 test('formatCaptureTimestamp & buildCaptureFrameNodeLabel omit middots', () => {
   assert.equal(formatCaptureTimestamp(0), '00:00');
@@ -297,15 +297,15 @@ test('group containment inherits parentId and expands group bounds', () => {
 });
 
 test('frameCaptureActivity self-heals only orphaned running frame nodes', () => {
-  clearFrameCaptureActivity();
-  assert.equal(shouldSelfHealFrameCaptureNode({ origin: VIDEO_FRAME_CAPTURE_ORIGIN, executionStatus: 'running' }, 'f1'), true);
-  assert.equal(shouldSelfHealFrameCaptureNode({ origin: 'video_depth', executionStatus: 'running' }, 'f1'), false);
-  registerFrameCapture('f1');
-  assert.equal(isFrameCaptureActive('f1'), true);
-  assert.equal(shouldSelfHealFrameCaptureNode({ origin: VIDEO_FRAME_CAPTURE_ORIGIN, executionStatus: 'running' }, 'f1'), false);
-  releaseFrameCapture('f1');
-  assert.equal(isFrameCaptureActive('f1'), false);
-  assert.equal(shouldSelfHealFrameCaptureNode({ origin: VIDEO_FRAME_CAPTURE_ORIGIN, executionStatus: 'running' }, 'f1'), true);
+  clearDerivedTaskActivity(VIDEO_FRAME_CAPTURE_ORIGIN);
+  assert.equal(shouldSelfHealDerivedTaskNode({ origin: VIDEO_FRAME_CAPTURE_ORIGIN, executionStatus: 'running' }, 'f1') === VIDEO_FRAME_CAPTURE_ORIGIN, true);
+  assert.equal(shouldSelfHealDerivedTaskNode({ origin: 'video_depth', executionStatus: 'running' }, 'f1') === VIDEO_FRAME_CAPTURE_ORIGIN, false);
+  registerDerivedTask(VIDEO_FRAME_CAPTURE_ORIGIN, 'f1');
+  assert.equal(isDerivedTaskActive(VIDEO_FRAME_CAPTURE_ORIGIN, 'f1'), true);
+  assert.equal(shouldSelfHealDerivedTaskNode({ origin: VIDEO_FRAME_CAPTURE_ORIGIN, executionStatus: 'running' }, 'f1') === VIDEO_FRAME_CAPTURE_ORIGIN, false);
+  releaseDerivedTask(VIDEO_FRAME_CAPTURE_ORIGIN, 'f1');
+  assert.equal(isDerivedTaskActive(VIDEO_FRAME_CAPTURE_ORIGIN, 'f1'), false);
+  assert.equal(shouldSelfHealDerivedTaskNode({ origin: VIDEO_FRAME_CAPTURE_ORIGIN, executionStatus: 'running' }, 'f1') === VIDEO_FRAME_CAPTURE_ORIGIN, true);
 });
 
 test('settlement persists durable project fields and clears stale realPath/offline flags', () => {
