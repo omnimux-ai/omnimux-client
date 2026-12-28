@@ -15,6 +15,7 @@ import {
   Copy,
   MessageSquarePlus,
   Film,
+  Layers,
 } from 'lucide-react';
 import { useT } from '../../i18n';
 import { useCanvasDismissLayer } from '../utils/canvasDismissLayer.ts';
@@ -32,6 +33,9 @@ export interface FloatingSelectionToolbarProps {
   canAddToConversation?: boolean;
   onSendToClip?: () => void;
   canSendToClip?: boolean;
+  showMergeVideos?: boolean;
+  canMergeVideos?: boolean;
+  onMergeVideos?: () => void;
 }
 
 export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> = memo(({
@@ -46,6 +50,9 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
   canAddToConversation = false,
   onSendToClip,
   canSendToClip = false,
+  showMergeVideos = false,
+  canMergeVideos = false,
+  onMergeVideos,
 }) => {
   const t = useT();
   const [isLayoutMenuOpen, setIsLayoutMenuOpen] = useState(false);
@@ -100,7 +107,7 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           </button>
         )}
 
-        {(onAddToConversation || onSendToClip) && (
+        {(onAddToConversation || onSendToClip || (showMergeVideos && onMergeVideos)) && (
           <span className="wf-floating-selection-bar__divider" aria-hidden="true" />
         )}
 
@@ -115,6 +122,20 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           >
             <MessageSquarePlus size={15} />
             <span>{t('group.float.addToConversation')}</span>
+          </button>
+        )}
+
+        {showMergeVideos && onMergeVideos && (
+          <button
+            type="button"
+            data-testid="wf-float-merge-videos-btn"
+            className="wf-floating-selection-bar__btn"
+            onClick={onMergeVideos}
+            disabled={!canMergeVideos}
+            title={canMergeVideos ? t('group.float.mergeVideosTitle') : t('group.float.mergeVideosDisabledTitle')}
+          >
+            <Layers size={15} />
+            <span>{t('group.float.mergeVideos')}</span>
           </button>
         )}
 

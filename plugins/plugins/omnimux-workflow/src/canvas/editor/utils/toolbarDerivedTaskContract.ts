@@ -193,6 +193,14 @@ export const TOOLBAR_DERIVED_ACTION_REGISTRY: readonly ToolbarDerivedActionSpec[
     sourceNodeMutation: 'none',
   },
   {
+    id: 'video-merge',
+    origin: 'video_merge',
+    executionMode: 'immediate',
+    spawnPolicy: 'always-create',
+    buttonShowsTaskStatus: false,
+    sourceNodeMutation: 'none',
+  },
+  {
     id: 'image-remove-watermark',
     origin: 'image_remove_watermark',
     executionMode: 'immediate',

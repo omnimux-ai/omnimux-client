@@ -4,6 +4,7 @@ import {
   planBatchConversationPayloads,
   planMultiSelectFanInMutation,
   planQuickConnectEdges,
+  planQuickMergeVideos,
   planQuickSendToClip,
   resolveMultiSelectFanInOptions,
 } from './planMultiSelectActions.ts';
@@ -115,4 +116,32 @@ test('planQuickConnectEdges: supports smart fan-in and left-to-right chain witho
   );
   assert.equal(dup.addEdges.length, 0);
   assert.equal(dup.rejectedCount, 1);
+});
+
+test('planQuickMergeVideos: filters ready local videos, sorts deterministically, and tracks common group', () => {
+  const v1 = materialNode('v1', 'video', 0, 0, { realPath: '/ws/a.mp4', status: 'ready', duration: 2 });
+  const v2 = materialNode('v2', 'video', 0, 300, { relativePath: 'b.mp4', status: 'completed', duration: 3 });
+  const vRemote = materialNode('v3', 'video', 0, 600, { mediaUrl: 'https://cdn.example.com/c.mp4', status: 'ready' });
+  const vGenerating = materialNode('v4', 'video', 0, 900, { realPath: '/ws/d.mp4', status: 'generating' });
+  const vMissing = materialNode('v5', 'video', 0, 1200, { realPath: '/ws/e.mp4', status: 'ready', isMissing: true });
+  const img = materialNode('i1', 'image', 0, 0, { realPath: '/ws/i.png', status: 'ready' });
+
+  const notEnough = planQuickMergeVideos([v1, img]);
+  assert.equal(notEnough.ok, false);
+  assert.equal(notEnough.reason, 'need-two-videos');
+
+  const notReady = planQuickMergeVideos([v1, vRemote, vGenerating, vMissing]);
+  assert.equal(notReady.ok, false);
+  assert.equal(notReady.reason, 'need-two-ready-local-videos');
+  assert.equal(notReady.videoCount, 4);
+  assert.equal(notReady.readyCount, 1);
+
+  const groupedA = { ...v1, parentId: 'grp_1' };
+  const groupedB = { ...v2, parentId: 'grp_1' };
+  const ok = planQuickMergeVideos([groupedB, groupedA, vRemote]);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.videoCount, 3);
+  assert.equal(ok.skippedCount, 1);
+  assert.equal(ok.commonParentGroupId, 'grp_1');
+  assert.deepEqual(ok.readyClips.map((c) => c.nodeId), ['v1', 'v2']);
 });

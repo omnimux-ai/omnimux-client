@@ -21,6 +21,7 @@ import {
   type NodeConversationPayload,
 } from './nodeToolbarLogic.ts';
 import { createDefaultVideoCompositionData } from '../../../shared/clip/videoCompositionStatus.ts';
+import type { VideoMergeClipSummary } from '../../../shared/videoTools/videoMergeContract.ts';
 import { resolveMediaPreviewUrl, type MediaAssetLike } from './mediaUrl.ts';
 import { withAbsolutePositions } from './planMultiSelectDragConnect.ts';
 
@@ -238,6 +239,116 @@ export function planQuickSendToClip(
     newNodeId: clipNode.id,
     wiredCount: compatible.length,
     skippedCount: regular.length - compatible.length,
+  };
+}
+
+export type QuickMergeVideosPlan =
+  | {
+      ok: true;
+      videoCount: number;
+      readyClips: VideoMergeClipSummary[];
+      skippedCount: number;
+      commonParentGroupId?: string;
+    }
+  | {
+      ok: false;
+      reason: 'need-two-videos' | 'need-two-ready-local-videos';
+      videoCount: number;
+      readyCount: number;
+    };
+
+const REMOTE_OR_PROTOCOL_REL_RE = /^(?:[a-zA-Z][a-zA-Z0-9+.-]+:|\/\/)/;
+
+function pickLocalMergeVideoPath(data: Record<string, unknown>): string {
+  for (const key of ['realPath', 'relativePath', 'mediaUrl', 'previewUrl'] as const) {
+    const val = data[key];
+    if (typeof val !== 'string') continue;
+    const trimmed = val.trim();
+    if (!trimmed || REMOTE_OR_PROTOCOL_REL_RE.test(trimmed)) continue;
+    return trimmed;
+  }
+  return '';
+}
+
+export function planQuickMergeVideos(
+  selectedNodes: readonly CanvasNode[],
+  allNodes?: readonly CanvasNode[],
+): QuickMergeVideosPlan {
+  const absSelected = withAbsolutePositions(
+    selectedNodes.filter((n) => n.type === 'material' && (n.data as Record<string, unknown> | undefined)?.materialType === 'video'),
+    allNodes ?? selectedNodes,
+  );
+  const videoNodes = sortNodesDeterministically(absSelected);
+  if (videoNodes.length < 2) {
+    return {
+      ok: false,
+      reason: 'need-two-videos',
+      videoCount: videoNodes.length,
+      readyCount: 0,
+    };
+  }
+
+  const readyClips: VideoMergeClipSummary[] = [];
+  const rawById = new Map(selectedNodes.map((n) => [n.id, n]));
+  let commonParentGroupId: string | undefined;
+  let parentInit = false;
+
+  for (const node of videoNodes) {
+    const data = (node.data ?? {}) as Record<string, unknown>;
+    const status = typeof data.status === 'string' ? data.status : '';
+    const execStatus = typeof data.executionStatus === 'string' ? data.executionStatus : '';
+    if (data.isMissing === true || status === 'offline' || status === 'generating' || status === 'failed') continue;
+    if (execStatus === 'running' || execStatus === 'error') continue;
+    const videoPath = pickLocalMergeVideoPath(data);
+    if (!videoPath) continue;
+    const label =
+      (typeof data.label === 'string' && data.label.trim())
+      || (typeof data.title === 'string' && data.title.trim())
+      || node.id;
+    const dims = data.dimensions && typeof data.dimensions === 'object'
+      ? (data.dimensions as { width?: unknown; height?: unknown })
+      : undefined;
+    const width = typeof dims?.width === 'number' && Number.isFinite(dims.width) && dims.width > 0 ? dims.width : undefined;
+    const height = typeof dims?.height === 'number' && Number.isFinite(dims.height) && dims.height > 0 ? dims.height : undefined;
+    const rawDuration = Number(data.duration ?? data.durationSeconds ?? data.durationSec);
+    const durationSeconds = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : undefined;
+    const previewUrl = typeof data.previewUrl === 'string' && data.previewUrl.trim() ? data.previewUrl.trim() : undefined;
+
+    readyClips.push({
+      nodeId: node.id,
+      label,
+      videoPath,
+      ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {}),
+      ...(previewUrl ? { previewUrl } : {}),
+    });
+
+    const rawParent = rawById.get(node.id)?.parentId;
+    const parentId = typeof rawParent === 'string' && rawParent ? rawParent : undefined;
+    if (!parentInit) {
+      commonParentGroupId = parentId;
+      parentInit = true;
+    } else if (commonParentGroupId !== parentId) {
+      commonParentGroupId = undefined;
+    }
+  }
+
+  if (readyClips.length < 2) {
+    return {
+      ok: false,
+      reason: 'need-two-ready-local-videos',
+      videoCount: videoNodes.length,
+      readyCount: readyClips.length,
+    };
+  }
+
+  return {
+    ok: true,
+    videoCount: videoNodes.length,
+    readyClips,
+    skippedCount: videoNodes.length - readyClips.length,
+    ...(commonParentGroupId ? { commonParentGroupId } : {}),
   };
 }
 
