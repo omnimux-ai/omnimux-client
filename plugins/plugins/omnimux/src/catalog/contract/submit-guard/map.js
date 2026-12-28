@@ -116,7 +116,12 @@ export function mapValidatedPlanToVendor(args) {
   // Issue #3063: indextts-2 voice_clone keeps the script in `prompt_text` —
   // the AutoDL contract has no bare `prompt` field, so skip the generic write.
   // H3 classifies image + audio as lip-sync only when there is no text.
-  const suppressGenericPrompt = h3LipSync || (profileId === 'audioGenerate' && opId === 'voice_clone')
+  const isVideoUpscale = opId === 'video_upscale'
+  const isImageUpscale = opId === 'image_upscale'
+  const suppressGenericPrompt = h3LipSync
+    || (profileId === 'audioGenerate' && opId === 'voice_clone')
+    || isVideoUpscale
+    || isImageUpscale
   if (prompt && profileId !== 'speechToText' && !suppressGenericPrompt) {
     vendor[speech ? 'input' : 'prompt'] = prompt
     logical.prompt = prompt
@@ -135,7 +140,8 @@ export function mapValidatedPlanToVendor(args) {
 
   if (profileId === 'videoGenerate' || profile.seam === 'videoGenerate' && profileId !== 'videoDigitalHuman') {
     // Cloud adapters consume the canonical operation, not upstream providers.
-    vendor.operation = opId
+    // MediaKit video_upscale strictly rejects unknown keys including `operation`.
+    if (!isVideoUpscale) vendor.operation = opId
     logical.operation = opId
     // AutoDL ComfyUI lane (`minimax-h3-video`): the upstream contract collects
     // every media slot from the top-level `metadata` block via
@@ -191,6 +197,9 @@ export function mapValidatedPlanToVendor(args) {
       if (documentUrls[0]) vendor.file_url = documentUrls[0]
     } else if (opId === 'webpage_to_video') {
       if (webpageUrls[0]) vendor.link_url = webpageUrls[0]
+    } else if (isVideoUpscale) {
+      const sourceVideo = sourceVideos[0] || referenceVideos[0] || genericVideo[0]
+      if (sourceVideo) vendor.video_url = sourceVideo
     }
     if ((args.bindings ?? []).length > 0) {
       logical.references = args.bindings.map((binding) => ({
@@ -282,7 +291,18 @@ export function mapValidatedPlanToVendor(args) {
   }
 
   // Extras have passed the effective model + operation parameter contract.
-  if (profileId === 'imageGenerate') {
+  if (profileId === 'imageGenerate' && isImageUpscale) {
+    vendor.operation = 'image_upscale'
+    logical.operation = 'image_upscale'
+    if (typeof extras.resolution === 'string' && extras.resolution) {
+      vendor.resolution = extras.resolution.trim().toUpperCase()
+      logical.resolution = vendor.resolution
+    }
+    if (typeof extras.outputFormat === 'string' && extras.outputFormat) {
+      vendor.output_format = extras.outputFormat
+      logical.outputFormat = extras.outputFormat
+    }
+  } else if (profileId === 'imageGenerate') {
     const supplied = args.suppliedFields instanceof Set ? args.suppliedFields : null
     const isSupplied = (key) => !supplied || supplied.has(key)
     const hasDeclaredParam = (name) => Boolean(args.operation?.parameters?.[name] || args.model?.parameters?.[name])
@@ -415,11 +435,11 @@ export function mapValidatedPlanToVendor(args) {
     }
   }
 
-  if (typeof extras.duration === 'number' && (extras.duration > 0 || extras.duration === -1)) {
+  if (!isVideoUpscale && !isImageUpscale && typeof extras.duration === 'number' && (extras.duration > 0 || extras.duration === -1)) {
     vendor.duration = extras.duration
     logical.duration = extras.duration
   }
-  if (typeof extras.aspectRatio === 'string' && extras.aspectRatio) {
+  if (!isVideoUpscale && !isImageUpscale && typeof extras.aspectRatio === 'string' && extras.aspectRatio) {
     if (profileId === 'videoGenerate' || profileId === 'videoDigitalHuman') {
       const isKling = !args.managed && (args.family === 'kling' || args.model?.family === 'kling' || String(args.modelId ?? '').startsWith('kling'))
       // These families read the ratio as `aspect_ratio`; the generic gateway
@@ -433,14 +453,46 @@ export function mapValidatedPlanToVendor(args) {
     }
     logical.aspectRatio = extras.aspectRatio
   }
-  if (typeof extras.resolution === 'string' && extras.resolution) {
-    if (profileId === 'videoGenerate' || profileId === 'videoDigitalHuman') {
+  if (!isImageUpscale && typeof extras.resolution === 'string' && extras.resolution) {
+    if (isVideoUpscale) {
+      if (extras.resolutionLimit === undefined) {
+        vendor.resolution = extras.resolution.trim().toLowerCase()
+        logical.resolution = vendor.resolution
+      }
+    } else if (profileId === 'videoGenerate' || profileId === 'videoDigitalHuman') {
       const isWan = !args.managed && (args.modelId === 'wan-3.0' || args.family === 'wan' || args.model?.family === 'wan')
       vendor.resolution = isWan ? extras.resolution.toUpperCase() : extras.resolution
+      logical.resolution = extras.resolution
+    } else {
+      logical.resolution = extras.resolution
     }
-    logical.resolution = extras.resolution
   }
-  if (profileId === 'videoGenerate') {
+  if (profileId === 'videoGenerate' && isVideoUpscale) {
+    if (typeof extras.resolutionLimit === 'number' && Number.isInteger(extras.resolutionLimit)) {
+      vendor.resolution_limit = extras.resolutionLimit
+      logical.resolutionLimit = extras.resolutionLimit
+    }
+    if (typeof extras.fps === 'number' && Number.isFinite(extras.fps)) {
+      vendor.fps = extras.fps
+      logical.fps = extras.fps
+    }
+    if (typeof extras.bitrateLevel === 'string' && extras.bitrateLevel) {
+      vendor.bitrate_level = extras.bitrateLevel
+      logical.bitrateLevel = extras.bitrateLevel
+    }
+    if (typeof extras.bitrate === 'number' && Number.isInteger(extras.bitrate)) {
+      vendor.bitrate = extras.bitrate
+      logical.bitrate = extras.bitrate
+    }
+    if (typeof extras.scene === 'string' && extras.scene) {
+      vendor.scene = extras.scene
+      logical.scene = extras.scene
+    }
+    if (typeof extras.enhanceStyle === 'string' && extras.enhanceStyle) {
+      vendor.enhance_style = extras.enhanceStyle
+      logical.enhanceStyle = extras.enhanceStyle
+    }
+  } else if (profileId === 'videoGenerate') {
     if (typeof extras.sound === 'boolean') {
       const isWan = !args.managed && (args.modelId === 'wan-3.0' || args.family === 'wan' || args.model?.family === 'wan')
       vendor[isWan ? 'audio' : 'generate_audio'] = extras.sound
@@ -499,7 +551,7 @@ export function mapValidatedPlanToVendor(args) {
         logical.references = [{ audio_url: audioUrl }]
       }
     }
-  } else if ((profileId === 'audioGenerate' && opId !== 'voice_clone') || profileId === 'imageGenerate') {
+  } else if ((profileId === 'audioGenerate' && opId !== 'voice_clone') || (profileId === 'imageGenerate' && !isImageUpscale)) {
     if (args.modelId === 'suno' || opId === 'text_to_music') {
       for (const key of ['title', 'tags', 'style', 'duration']) {
         if (extras[key] !== undefined && extras[key] !== null && extras[key] !== '') {

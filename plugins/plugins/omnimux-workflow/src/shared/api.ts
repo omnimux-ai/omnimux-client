@@ -198,6 +198,36 @@ export interface ModelParameterSchema {
     /** Provider enum accepts case-insensitive input and emits the documented spelling. */
     caseInsensitive?: boolean;
   };
+  /** 短边分辨率上限（与 resolution 互斥，video_upscale） */
+  resolutionLimit?: {
+    type: 'integer';
+    range?: { min: number; max: number; step?: number };
+  };
+  /** 输出帧率（video_upscale） */
+  fps?: {
+    type: 'number' | 'integer';
+    range?: { min: number; max: number; step?: number };
+  };
+  /** 码率档位（video_upscale） */
+  bitrateLevel?: {
+    options: Array<ModelParameterOption<string>>;
+    defaultValue?: string;
+  };
+  /** 目标码率 kbps（video_upscale） */
+  bitrate?: {
+    type: 'integer';
+    range?: { min: number; max: number; step?: number };
+  };
+  /** 视频增强场景预设（video_upscale） */
+  scene?: {
+    options: Array<ModelParameterOption<string>>;
+    defaultValue?: string;
+  };
+  /** 视频增强风格（video_upscale） */
+  enhanceStyle?: {
+    options: Array<ModelParameterOption<string>>;
+    defaultValue?: string;
+  };
   /** 生成质量/模式选项 */
   quality?: {
     options: Array<ModelParameterOption<string>>;

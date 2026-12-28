@@ -27,7 +27,8 @@ export type CloudVideoToolOperationId =
   | 'video_edit'
   | 'video_multi_ref'
   | 'video_extend'
-  | 'first_frame';
+  | 'first_frame'
+  | 'video_upscale';
 
 export interface CloudVideoToolOption<V extends string | number = string> {
   value: V;
@@ -45,6 +46,8 @@ export interface ResolvedCloudVideoModel {
   durationOptions: CloudVideoToolOption<string | number>[];
   resolutionOptions: CloudVideoToolOption<string>[];
   defaultParams: Record<string, unknown>;
+  /** Full operation-level parameter schema declared by the selected model/group. */
+  operationParameters?: Record<string, unknown>;
 }
 
 function readOptions<V extends string | number>(
@@ -111,7 +114,7 @@ function isSelectableVideoModel(model: CatalogModelDto): boolean {
 }
 
 function requiresVideoInput(opId: CloudVideoToolOperationId): boolean {
-  return opId === 'video_edit' || opId === 'video_extend' || opId === 'video_multi_ref';
+  return opId === 'video_edit' || opId === 'video_extend' || opId === 'video_multi_ref' || opId === 'video_upscale';
 }
 
 function buildResolvedModel(
@@ -151,6 +154,7 @@ function buildResolvedModel(
     durationOptions,
     resolutionOptions,
     defaultParams,
+    ...(opParams ? { operationParameters: opParams } : {}),
   };
 }
 

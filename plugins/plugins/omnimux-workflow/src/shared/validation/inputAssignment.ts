@@ -60,7 +60,9 @@ export interface InputAssignment {
 const MEDIA_MAIN_INPUT: Readonly<Record<string, readonly ('image' | 'video' | 'audio')[]>> = Object.freeze({
   image_to_image: ['image'],
   multi_reference: ['image'],
+  image_upscale: ['image'],
   video_multi_ref: ['image', 'video', 'audio'],
+  video_upscale: ['video'],
   voice_clone: ['audio'],
   emotion_control: ['audio'],
 });
@@ -74,7 +76,8 @@ const DEFAULT_OPERATION_BY_OUTPUT: Readonly<Record<string, string>> = Object.fre
 
 /** Control-level parameter keys that only exist when the target schema declares them. */
 const CONTROL_PARAM_FIELDS = [
-  'aspectRatio', 'duration', 'resolution', 'sound', 'seed', 'watermark',
+  'aspectRatio', 'duration', 'resolution', 'resolutionLimit', 'fps', 'bitrateLevel',
+  'bitrate', 'scene', 'enhanceStyle', 'sound', 'seed', 'watermark',
   'outputFormat', 'referenceTaskType', 'generationType', 'returnLastFrame',
   'webSearch', 'nsfwCheck', 'quality', 'voice', 'instrumental',
 ] as const;
@@ -216,11 +219,17 @@ export function resolveInputAssignment(args: InputAssignmentArgs): InputAssignme
   const best = ranked[0];
   const defaultId = args.outputType ? DEFAULT_OPERATION_BY_OUTPUT[args.outputType] : undefined;
   const zeroMedia = !best?.state.potentialHits && (defaultId ? ranked.find(item => item.operation.id === defaultId && item.state.usable) : undefined);
-  const requested = args.outputType !== 'image' && preferred && preferred !== auto ? pick(preferred) : undefined;
+  const explicitImageOp = args.outputType === 'image' && preferred === 'image_upscale' && preferred !== auto;
+  const requested = (args.outputType !== 'image' || explicitImageOp) && preferred && preferred !== auto
+    ? pick(preferred)
+    : undefined;
   // A request distinct from the recorded automatic mode is a user choice.
   // For older graphs without provenance, keep the saved mode when its inputs support it.
-  const keepRequested = requested && (args.autoOperationId === null || auto !== '' || requested.state.potentialHits > 0
-    || requested.records.some(record => record.occupant.pinned) || (requested.state.usable && !best?.state.potentialHits));
+  const keepRequested = requested && (
+    explicitImageOp
+    || args.autoOperationId === null || auto !== '' || requested.state.potentialHits > 0
+    || requested.records.some(record => record.occupant.pinned) || (requested.state.usable && !best?.state.potentialHits)
+  );
   // Pending or invalid pins still reserve their image slots and block generation.
   const reservedImage = args.outputType === 'image' && zeroMedia
     ? ranked.find(item => item.records.some(({ slot, occupant, state }) =>

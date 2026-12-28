@@ -412,6 +412,21 @@ function validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdm
       diagnostics,
     })
   }
+  if (
+    opAdmit.operationId === 'video_upscale'
+    && parameterResult.values.resolution !== undefined
+    && parameterResult.values.resolution !== ''
+    && parameterResult.values.resolutionLimit !== undefined
+  ) {
+    return reject({
+      code: GUARD_CODES.PARAMETER_UNSUPPORTED,
+      message: 'resolution 与 resolutionLimit 互斥，请仅设置其中一项',
+      modelId: modelAdmit.modelId,
+      operationId: opAdmit.operationId,
+      field: 'resolutionLimit',
+      diagnostics,
+    })
+  }
 
   const standardGptImage = modelAdmit.modelId === 'gpt-image-2.5'
     && (request?.group === 'default' || request?.group === 'standard')
@@ -563,6 +578,12 @@ const REQUIRED_PARAMETER_LABELS = Object.freeze({
   duration: '时长',
   aspectRatio: '比例',
   resolution: '清晰度',
+  resolutionLimit: '短边分辨率限制',
+  fps: '输出帧率',
+  bitrateLevel: '码率档位',
+  bitrate: '目标码率',
+  scene: '场景预设',
+  enhanceStyle: '增强风格',
   size: '尺寸',
   version: '版本',
   complexity: '复杂度',
@@ -585,6 +606,12 @@ const SUPPLIED_FIELD_CANDIDATES = Object.freeze({
   aspectRatio: ['aspectRatio', 'aspect_ratio', 'ratio'],
   size: ['size'],
   resolution: ['resolution'],
+  resolutionLimit: ['resolutionLimit', 'resolution_limit'],
+  fps: ['fps'],
+  bitrateLevel: ['bitrateLevel', 'bitrate_level'],
+  bitrate: ['bitrate'],
+  scene: ['scene'],
+  enhanceStyle: ['enhanceStyle', 'enhance_style'],
   quality: ['quality'],
   version: ['version'],
   complexity: ['complexity'],

@@ -17,6 +17,7 @@ export interface ImageNodeParams {
   aspectRatio?: string;
   resolution?: string;
   quality?: string;
+  outputFormat?: string;
   seed?: number;
   [key: string]: unknown;
 }
@@ -39,6 +40,8 @@ export interface EffectiveImageParams {
   resolution?: string;
   /** 无 schema.quality.options 时为 undefined（独立质量槽支持） */
   quality?: string;
+  /** 输出格式（如 image_upscale 声明的 png/jpeg） */
+  outputFormat?: string;
   seed?: number;
 }
 
@@ -52,6 +55,8 @@ export interface ImageSummaryFormatResult {
   resolutionText: string | null;
   /** 画质文案，如 '高'、'标准'；无画质选项时为 null */
   qualityText: string | null;
+  /** 输出格式文案，如 'PNG'、'JPEG'；无输出格式选项时为 null */
+  outputFormatText?: string | null;
   /** 由空格分隔的紧凑完整文本（a11y 用） */
   fullText: string;
 }

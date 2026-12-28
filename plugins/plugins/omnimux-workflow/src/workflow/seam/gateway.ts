@@ -78,6 +78,18 @@ export interface SubmitRequest {
   operation?: string;
   /** Media resolution hint (e.g. '720P' | '1080P' | '4K'). */
   resolution?: string;
+  /** Short-edge resolution cap for video_upscale (mutually exclusive with resolution). */
+  resolutionLimit?: number;
+  /** Output frame rate for video_upscale. */
+  fps?: number;
+  /** Output bitrate level for video_upscale. */
+  bitrateLevel?: string;
+  /** Target output bitrate in kbps for video_upscale. */
+  bitrate?: number;
+  /** Scene preset for video_upscale. */
+  scene?: string;
+  /** Enhancement style for video_upscale. */
+  enhanceStyle?: string;
   /** Explicit image quality when the selected line exposes it. */
   quality?: string;
   /** Image count when declared by the selected line. */

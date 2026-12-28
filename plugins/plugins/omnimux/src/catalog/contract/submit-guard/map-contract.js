@@ -13,7 +13,7 @@ export const DEFAULT_PROFILE_PAYLOADS = Object.freeze({
       'quality', 'n', 'watermark', 'version', 'complexity', 'background', 'outputFormat', 'seed',
     ]),
     vendorFields: Object.freeze([
-      'prompt', 'image', 'images', 'image_urls', 'references', 'duration', 'metadata', 'size',
+      'operation', 'prompt', 'image', 'images', 'image_urls', 'references', 'duration', 'metadata', 'size',
       'aspect_ratio', 'resolution', 'quality', 'n', 'watermark', 'version', 'complexity',
       'background', 'output_format', 'seed',
     ]),
@@ -21,13 +21,15 @@ export const DEFAULT_PROFILE_PAYLOADS = Object.freeze({
   }),
   videoGenerate: Object.freeze({
     logicalFields: Object.freeze([
-      'prompt', 'references', 'duration', 'aspectRatio', 'resolution', 'sound', 'seed',
+      'prompt', 'references', 'duration', 'aspectRatio', 'resolution', 'resolutionLimit', 'fps',
+      'bitrateLevel', 'bitrate', 'scene', 'enhanceStyle', 'sound', 'seed',
       'watermark', 'outputFormat', 'referenceTaskType', 'generationType', 'returnLastFrame',
       'webSearch', 'nsfwCheck', 'fileUrl', 'linkUrl',
     ]),
     vendorFields: Object.freeze([
-      'operation', 'prompt', 'image_with_roles', 'image_urls', 'video_urls', 'audio_urls',
-      'file_url', 'link_url', 'duration', 'size', 'aspect_ratio', 'resolution', 'generate_audio',
+      'operation', 'prompt', 'image_with_roles', 'image_urls', 'video_url', 'video_urls', 'audio_urls',
+      'file_url', 'link_url', 'duration', 'size', 'aspect_ratio', 'resolution', 'resolution_limit',
+      'fps', 'bitrate_level', 'bitrate', 'scene', 'enhance_style', 'generate_audio',
       'audio', 'seed', 'watermark', 'output_format', 'omni_reference_task_type', 'generation_type',
       'return_last_frame', 'tools', 'nsfw_check', 'metadata',
     ]),
@@ -70,6 +72,10 @@ export const DEFAULT_PROFILE_PAYLOADS = Object.freeze({
       webpage_to_video: Object.freeze({
         allow: Object.freeze(['operation', 'prompt', 'link_url', 'duration', 'size', 'aspect_ratio', 'resolution', 'generate_audio', 'audio', 'seed', 'watermark', 'generation_type', 'nsfw_check']),
         require: Object.freeze(['link_url']),
+      }),
+      video_upscale: Object.freeze({
+        allow: Object.freeze(['video_url', 'resolution', 'resolution_limit', 'fps', 'bitrate_level', 'bitrate', 'scene', 'enhance_style']),
+        require: Object.freeze(['video_url']),
       }),
     }),
   }),

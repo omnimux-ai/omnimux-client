@@ -59,10 +59,28 @@ const ENUM_FIELDS = [
   ['quality', '质量'],
 ] as const;
 
+const OPTIONAL_ENUM_FIELDS = [
+  ['bitrateLevel', '码率档位'],
+  ['scene', '场景预设'],
+  ['enhanceStyle', '增强风格'],
+] as const;
+
+const OPTIONAL_NUMBER_FIELDS = [
+  ['resolutionLimit', '短边分辨率限制', true],
+  ['fps', '输出帧率', false],
+  ['bitrate', '目标码率', true],
+] as const;
+
 const FIELD_LABELS: Record<string, string> = {
   aspectRatio: '画幅',
   duration: '时长',
   resolution: '清晰度',
+  resolutionLimit: '短边分辨率限制',
+  fps: '输出帧率',
+  bitrateLevel: '码率档位',
+  bitrate: '目标码率',
+  scene: '场景预设',
+  enhanceStyle: '增强风格',
   sound: '声音',
   seed: '随机种子',
   watermark: '水印',
@@ -76,7 +94,8 @@ const FIELD_LABELS: Record<string, string> = {
 };
 
 const CONTROL_FIELDS = new Set<string>([
-  'aspectRatio', 'duration', 'resolution', 'sound', 'seed',
+  'aspectRatio', 'duration', 'resolution', 'resolutionLimit', 'fps',
+  'bitrateLevel', 'bitrate', 'scene', 'enhanceStyle', 'sound', 'seed',
   'watermark', 'outputFormat', 'referenceTaskType', 'generationType',
   'returnLastFrame', 'webSearch', 'nsfwCheck', 'quality', 'voice', 'instrumental',
 ]);
@@ -464,6 +483,70 @@ function normalizeEnumField(
   if (raw !== undefined) pushUnique(notices, `${label}已调整为 ${fallback}`);
 }
 
+function normalizeOptionalEnumField(
+  next: AnyRecord,
+  schema: ModelParameterSchema,
+  field: (typeof OPTIONAL_ENUM_FIELDS)[number][0],
+  label: string,
+  notices: string[],
+): void {
+  const definition = schema[field];
+  if (!definition || !Array.isArray(definition.options) || definition.options.length === 0) {
+    delete next[field];
+    return;
+  }
+  const options = definition.options
+    .map((option) => option?.value)
+    .filter((value): value is string => typeof value === 'string');
+  if (options.length === 0) {
+    delete next[field];
+    return;
+  }
+  const raw = typeof next[field] === 'string' && next[field].trim() ? next[field].trim() : undefined;
+  if (raw === undefined) {
+    delete next[field];
+    return;
+  }
+  if (options.includes(raw)) {
+    next[field] = raw;
+    return;
+  }
+  delete next[field];
+  pushUnique(notices, `${label} ${raw} 不受支持，已移除`);
+}
+
+function normalizeOptionalNumberField(
+  next: AnyRecord,
+  schema: ModelParameterSchema,
+  field: (typeof OPTIONAL_NUMBER_FIELDS)[number][0],
+  label: string,
+  requireInteger: boolean,
+  notices: string[],
+): void {
+  const definition = schema[field];
+  if (!definition) {
+    delete next[field];
+    return;
+  }
+  const raw = next[field];
+  if (raw === undefined || raw === null || raw === '') {
+    delete next[field];
+    return;
+  }
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || (requireInteger && !Number.isInteger(raw))) {
+    delete next[field];
+    pushUnique(notices, `${label}格式无效，已移除`);
+    return;
+  }
+  const range = definition.range;
+  if (range && ((typeof range.min === 'number' && raw < range.min) || (typeof range.max === 'number' && raw > range.max))) {
+    delete next[field];
+    pushUnique(notices, `${label}超出范围，已移除`);
+    return;
+  }
+  next[field] = raw;
+}
+
 function normalizeSeed(
   next: AnyRecord,
   schema: ModelParameterSchema,
@@ -604,7 +687,9 @@ export function normalizeVideoParamsForSchema(args: NormalizeVideoParamsForSchem
 
   normalizeAspectRatio(next, schema, notices, blocked);
   normalizeDuration(next, schema, notices, blocked);
-  normalizeResolution(next, schema, notices, blocked);
+  if (!(selection.operationId === 'video_upscale' && typeof next.resolutionLimit === 'number' && Number.isFinite(next.resolutionLimit) && (next.resolution === undefined || next.resolution === null || next.resolution === ''))) {
+    normalizeResolution(next, schema, notices, blocked);
+  }
   normalizeSeed(next, schema, notices);
   normalizeReferenceImages(next, selection.operation, notices);
   normalizeUrlFields(next, selection.operation, notices);
@@ -618,6 +703,12 @@ export function normalizeVideoParamsForSchema(args: NormalizeVideoParamsForSchem
   }
   for (const [field, label] of ENUM_FIELDS) {
     normalizeEnumField(next, schema, field, label, notices, blocked);
+  }
+  for (const [field, label] of OPTIONAL_ENUM_FIELDS) {
+    normalizeOptionalEnumField(next, schema, field, label, notices);
+  }
+  for (const [field, label, requireInteger] of OPTIONAL_NUMBER_FIELDS) {
+    normalizeOptionalNumberField(next, schema, field, label, requireInteger, notices);
   }
 
   // Drop any control field the effective operation does not declare at all:
