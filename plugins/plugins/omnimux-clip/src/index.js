@@ -15,6 +15,7 @@ import { setDefaultFfmpegResolverGetter } from './motion/ffmpegPipe.js'
 import { createClipEditorSeam } from './seam/clipEditor.js'
 import { CLIP_PROMPT, createClipTools, registerClipTools } from './tools.js'
 import { registerClipSkills } from './clip-skills.js'
+import { createDomainGatedPromptText } from '../lib/host-kit.js'
 
 export const name = 'omnimux-clip'
 export const inject = ['tools', 'systemPrompt']
@@ -118,7 +119,7 @@ export function apply(ctx) {
       const registerPrompt = () => c.systemPrompt.section({
         name: 'clip:ops',
         order: 55,
-        text: CLIP_PROMPT,
+        text: createDomainGatedPromptText(c, 'clip', CLIP_PROMPT),
       })
       if (typeof c.effect === 'function') c.effect(registerPrompt, 'omnimux-clip: prompt')
       else registerPrompt()

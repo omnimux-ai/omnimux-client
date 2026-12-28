@@ -124,20 +124,56 @@ function renderUnder(text, { now, seed }) {
   }
 }
 
+// 模拟冷启动 omni-agent（所有惰性领域均未激活）以验证垂直领域提示词门控是否真实生效
+const COLD_START_OMNI_AGENT = Object.freeze({
+  id: 'budget-cold-omni',
+  session: { id: 'budget-cold-omni', header: { id: 'budget-cold-omni', agentPreset: 'omni-agent' } },
+});
+
+function measureColdStartChars(contribution, fullChars) {
+  const { text, _ctx } = contribution;
+  if (typeof text !== 'function' || !_ctx || typeof _ctx.provide !== 'function' || typeof _ctx.get !== 'function') {
+    return fullChars;
+  }
+  const previous = _ctx.get('omnimuxToolDomains');
+  const release = _ctx.provide('omnimuxToolDomains', {
+    isDomainActive: (scope) => {
+      if (scope === COLD_START_OMNI_AGENT) return false;
+      return true;
+    },
+    isManagedOmniAgent: (scope) => scope === COLD_START_OMNI_AGENT,
+    getActivatedDomains: () => [],
+  });
+  try {
+    return String(text({ scope: COLD_START_OMNI_AGENT, agent: COLD_START_OMNI_AGENT }) ?? '').length;
+  } catch {
+    return fullChars;
+  } finally {
+    if (typeof release === 'function') release();
+    if (previous !== undefined) _ctx.provide('omnimuxToolDomains', previous);
+  }
+}
+
 /**
  * 度量一条提示词贡献：字符数与是否易变。
  * 只有 section 会因文本变化而原地替换系统消息；context 是宿主设计的缓存安全通道，不判易变。
  * 求值抛错的段落记 renderError，不中断整个套件，也不判易变（无法判定）。
  */
-export function measurePrompt(contribution) {
+export function measurePrompt(contribution, options = {}) {
   const first = renderUnder(contribution.text, { now: 1_800_000_000_000, seed: 7 });
   const second = renderUnder(contribution.text, { now: 1_800_000_061_000, seed: 1234567 });
   const renderError = first.error || second.error;
+  const coldStartChars = renderError
+    ? 0
+    : (options.coldStartProbe
+      ? options.coldStartProbe(contribution)
+      : measureColdStartChars(contribution, first.text.length));
   return {
     plugin: contribution.plugin,
     kind: contribution.kind,
     name: contribution.name,
     chars: first.text.length,
+    coldStartChars,
     dynamic: typeof contribution.text === 'function',
     volatile: !renderError && contribution.kind === 'section' && first.text !== second.text,
     ...(renderError ? { renderError } : {}),
@@ -147,8 +183,9 @@ export function measurePrompt(contribution) {
 /**
  * 汇总一次装配的上下文预算报告。
  * @param {{ tools: Map<string, object>, prompts: Array<object>, plugins?: Array<{ name: string, dynamic: boolean }> }} surfaces
+ * @param {{ coldStartProbe?: (contribution: object) => number }} [options]
  */
-export function buildBudgetReport({ tools, prompts, plugins = [] }) {
+export function buildBudgetReport({ tools, prompts, plugins = [] }, options = {}) {
   const toolList = [...tools.values()];
   const perPlugin = {};
   const ensure = (name) => {
@@ -171,10 +208,11 @@ export function buildBudgetReport({ tools, prompts, plugins = [] }) {
     toolSizes.push({ plugin: tool._plugin, name: tool.name, chars });
   }
 
-  const promptRows = prompts.map(measurePrompt);
+  const promptRows = prompts.map((p) => measurePrompt(p, options));
   for (const prompt of promptRows) {
     const row = ensure(prompt.plugin);
     row.promptChars += prompt.chars;
+    row.coldStartPromptChars = (row.coldStartPromptChars || 0) + (prompt.coldStartChars ?? prompt.chars);
     row.sections++;
   }
 
@@ -184,8 +222,9 @@ export function buildBudgetReport({ tools, prompts, plugins = [] }) {
       toolChars: acc.toolChars + row.toolChars,
       staticTools: acc.staticTools + row.staticTools,
       promptChars: acc.promptChars + row.promptChars,
+      coldStartPromptChars: acc.coldStartPromptChars + (row.coldStartPromptChars ?? row.promptChars),
     }),
-    { tools: 0, toolChars: 0, staticTools: 0, promptChars: 0 },
+    { tools: 0, toolChars: 0, staticTools: 0, promptChars: 0, coldStartPromptChars: 0 },
   );
 
   return {

@@ -49,7 +49,7 @@ import { createPublishScheduler } from './publish/publish-scheduler.js'
 import { createPublishRecordsStore } from './publish/records-store.js'
 import { redactAny, redactLogLine, toLosslessJson } from './redact.js'
 import { createRiskController } from './risk/controller.js'
-import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
+import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams } from '../lib/host-kit.js'
 
 export const name = PLUGIN_ID
 export const inject = ['tools']
@@ -506,7 +506,7 @@ export function apply(ctx, config = {}) {
       promptService.section({
         name: 'social:ops',
         order: 74,
-        text: SOCIAL_SYSTEM_PROMPT,
+        text: createDomainGatedPromptText(promptCtx, 'social_ops', SOCIAL_SYSTEM_PROMPT),
       })
     if (typeof promptCtx.effect === 'function') promptCtx.effect(register, 'social:ops')
     else register()

@@ -204,3 +204,30 @@ export function requireConfirm(confirm, actionLabel, opts = {}) {
     message: custom || `Destructive operation "${label}" requires explicit confirm: true`,
   }
 }
+
+/**
+ * Gate a plugin's `systemPrompt.section` text provider on the Hub's
+ * `omnimuxToolDomains` service when present and scoped to a managed `omni-agent`.
+ *
+ * Unscoped assemblies (e.g. budget probes), standalone plugin tests without the
+ * Hub service, and non-`omni-agent` presets receive the full prompt unchanged.
+ *
+ * @param {{ get?: (name: string) => unknown }} ctx
+ * @param {string} domain
+ * @param {string | ((assemble?: unknown) => string)} text
+ * @returns {(assemble?: { agent?: unknown, scope?: unknown }) => string}
+ */
+export function createDomainGatedPromptText(ctx, domain, text) {
+  const render = typeof text === 'function' ? text : () => String(text ?? '')
+  return (assemble) => {
+    const service = typeof ctx?.get === 'function' ? ctx.get('omnimuxToolDomains') : undefined
+    if (!service || typeof service.isDomainActive !== 'function') {
+      return render(assemble)
+    }
+    const scope = assemble?.agent ?? assemble?.scope
+    if (scope === undefined) {
+      return render(assemble)
+    }
+    return service.isDomainActive(scope, domain) ? render(assemble) : ''
+  }
+}

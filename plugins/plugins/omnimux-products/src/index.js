@@ -6,7 +6,7 @@ import { resolveProductsPaths } from './paths.js'
 import { persistProductImages } from './product-images.js'
 import { registerProductsSkills } from './products-skills.js'
 import { captureSiteScreenshots } from './site-shots.js'
-import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
+import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams } from '../lib/host-kit.js'
 
 export const name = 'omnimux-products'
 export const inject = ['tools', 'systemPrompt']
@@ -117,7 +117,7 @@ export function apply(ctx) {
     const registerPrompt = () => ctx.systemPrompt.section({
       name: 'products:ops',
       order: 70,
-      text: PRODUCTS_PROMPT,
+      text: createDomainGatedPromptText(ctx, 'products', PRODUCTS_PROMPT),
     })
     if (typeof ctx.effect === 'function') ctx.effect(registerPrompt, 'products.ops')
     else registerPrompt()

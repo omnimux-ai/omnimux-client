@@ -219,9 +219,10 @@ test('agent seats register the thirteen tools + workflow:ops prompt section', ()
     const section = h.promptSections.find((s) => s.name === 'workflow:ops');
     assert.ok(section, 'workflow:ops section registered');
     assert.equal(section.order, 60);
-    assert.match(section.text, /workflow_run/);
-    assert.match(section.text, /ui_context/);
-    assert.match(section.text, /Do NOT call workflow_list merely/);
+    const sectionText = typeof section.text === 'function' ? section.text() : section.text;
+    assert.match(sectionText, /workflow_run/);
+    assert.match(sectionText, /ui_context/);
+    assert.match(sectionText, /Do NOT call workflow_list merely/);
   } finally {
     h.dispose();
     rmSync(h.dir, { recursive: true, force: true });

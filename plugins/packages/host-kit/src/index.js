@@ -52,6 +52,7 @@ export {
 
 export {
   JSON_TOOL_OUTPUT,
+  createDomainGatedPromptText,
   isLosslessJson,
   objectParams,
   requireConfirm,

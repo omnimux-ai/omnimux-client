@@ -103,7 +103,7 @@ export function registerSocialReadTools(tool, fetchSocial) {
 
   tool(
     'omnimux_tiktok_search',
-    'Search TikTok public videos by keyword query.',
+    'Discover short-form TikTok clips and viral creator posts matching a keyword (for TikTok Shop products use omnimux_tiktok_shop_search).',
     {
       query: { type: 'string', required: true, description: 'Search keyword query' },
     },
@@ -313,7 +313,7 @@ export function registerSocialReadTools(tool, fetchSocial) {
 
   tool(
     'omnimux_youtube_search',
-    'Search public YouTube videos by keyword query.',
+    'Find long-form YouTube uploads, Shorts, and channels ranked for a topic query (use omnimux_youtube_video for a single video ID/URL).',
     {
       query: { type: 'string', required: true, description: 'Search keyword query' },
     },

@@ -235,7 +235,7 @@ export async function loadAllPluginSurfaces(rootDir = DEFAULT_PLUGINS_WORKSPACE)
           allTools.set(tool.name, tool);
         }
         for (const contribution of mockCtx.promptContributions) {
-          prompts.push({ ...contribution, plugin: pluginName });
+          prompts.push({ ...contribution, plugin: pluginName, _ctx: mockCtx });
         }
         activeContexts.push(mockCtx);
       } else {

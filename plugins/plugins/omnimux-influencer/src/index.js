@@ -1,4 +1,4 @@
-import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
+import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams } from '../lib/host-kit.js'
 import { createInfluencerGatewayService } from './gateway-service.js'
 import { registerInfluencerRoutes } from './http-routes.js'
 
@@ -262,7 +262,7 @@ export function apply(ctx, config = {}) {
     const registerPrompt = () => systemPrompt.section({
       name: 'influencer:ops',
       order: 65,
-      text: promptBody,
+      text: createDomainGatedPromptText(ctx, 'influencer', promptBody),
     })
     if (typeof ctx.effect === 'function') {
       ctx.effect(registerPrompt, 'omnimux-influencer: prompt')
