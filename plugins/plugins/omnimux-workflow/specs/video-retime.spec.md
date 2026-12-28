@@ -31,5 +31,19 @@
 
 ## 旧标准变更
 
-- `TOOLBAR_DERIVED_ACTION_REGISTRY` 登记数量由 `20` 变更为 `21`，新增视频派生操作 `video-retime`（`origin: 'video_retime'`）。同步更新 `toolbarDerivedTaskContract.ts` 与 `toolbarDerivedTaskContract.test.mjs`。
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/utils/toolbarDerivedTaskContract.test.mjs` :: `TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 20 个工具栏派生操作并满足统一契约`
+  - 原断言：要求 `TOOLBAR_DERIVED_ACTION_REGISTRY` 长度及唯一 id 数为 `20`。
+  - 修改理由：本 PR 新增视频派生操作 `video-retime`（`origin: 'video_retime'`），注册表数量按设计从 `20` 增至 `21`。
+  - 新期望证据：同名测试更新为 `TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 21 个工具栏派生操作并满足统一契约`，并与 `DERIVED_TASK_ORIGINS` 全量对齐（36/36 通过）。
 - `VIDEO_LINEAGE_ORIGINS` 与 `ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES` 新增 `'video_retime': 'video'`。
+
+## 回归验证
+
+- 输入范围：本地视频路径（含工作区、绑定项目、媒体目录、`?rel=`、`?path=`、`/media/`、带前导空格远程链接、`file://`/`concat:` 协议、目录穿越、虚拟媒体 `?path=` 走私与逃逸符号链接）、0.25x 至 4x 倍速档位与 1x 无操作、600s/18000 帧上限、以及链式变速与失败重试。
+- 性质与断言：
+  - `resolveStrictLocalVideoPath` 拒绝全部远程协议、目录穿越、虚拟媒体 `?path=` 走私与逃逸符号链接，放行媒体目录内正常文件；`videoProcess` 缺失返回 503，空输出返回 502。
+  - `VideoRetimeModal` 样式仅消费真实 `--omnimux-accent-container`/`--omnimux-accent-on-container` 与 `--dsw-alias-bg-layer-2` 令牌，禁用态与 Escape 关闭正常。
+  - `MaterialNode` 区分当前节点 `duration`（用于再次变速）与 `sourceVideoDuration`（用于失败重试），避免链式变速误用祖父节点时长；重试与自愈清空旧 `duration`/`dimensions`。
+  - 真实 FFmpeg 端到端测试校验 0.5x（约 4s，含音轨）、2x（约 1s，含音轨）、0.25x（约 8s）与 4x（约 0.5s）。
+- 撤回与恢复实跑结果：初版评审前提交 `b1ffc898f` 存在非真实 accent 令牌、链式时长串用与 `resolveSafeVideoSource` 宽松输入问题；修复提交补齐上述护栏与回归用例后，`omnimux-workflow` 构建及定向测试 36/36 全绿，包含 0.25x/0.5x/2x/4x 真实 FFmpeg 端到端验证。
+- 兄弟路径排查：同步在图片本地去水印分支的 `imageCleanRegion/service.ts` 对齐了 `.trim()` 前置协议校验、虚拟媒体 `?path=` 拦截与临时目录有限重试清理。
