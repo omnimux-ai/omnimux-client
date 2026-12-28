@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { afterEach, describe, it } from 'node:test'
 import { createLibraryStore } from './library.js'
+import { LINK_IMPORT_FAILURE_REASONS } from './page-source-fetcher.js'
 import { resolveProductsPaths } from './paths.js'
 import { SCREENSHOT_REASON, SCREENSHOT_STATUS, outcomeOf, reportOf } from './screenshot-contract.js'
 import {
@@ -1236,5 +1239,78 @@ describe('link importer · ecommerce product images', () => {
     assert.equal(cancelled, true, 'oversized HTML body stream must be cancelled early')
     assert.equal(pulls < 10, true, `expected early stream stop before pulling all 30 chunks, got ${pulls}`)
     assert.equal(draft.name.includes('Capped Demo Product'), true)
+  })
+
+  it('classifies failure reasons accurately across proxy, site-blocked, timeout, network, cloud, and HTTPS->HTTP downgrade', async () => {
+    const cases = [
+      {
+        label: 'proxy-blocked',
+        fetcher: async () => { throw Object.assign(new Error('fake-ip refused'), { code: 'proxy-fake-ip-blocked' }) },
+        hub: null,
+        expected: LINK_IMPORT_FAILURE_REASONS.PROXY_BLOCKED,
+      },
+      {
+        label: 'proxy-connect-failed',
+        fetcher: async () => { throw Object.assign(new Error('proxy down'), { code: 'proxy-connect-failed' }) },
+        hub: null,
+        expected: LINK_IMPORT_FAILURE_REASONS.PROXY_BLOCKED,
+      },
+      {
+        label: 'site-blocked-403',
+        fetcher: async () => response(403, 'forbidden'),
+        hub: { pageFetch: async () => { throw Object.assign(new Error('unconfigured'), { code: 'omnimux-unconfigured' }) } },
+        expected: LINK_IMPORT_FAILURE_REASONS.SITE_BLOCKED,
+      },
+      {
+        label: 'timeout',
+        fetcher: async () => { throw Object.assign(new Error('timed out'), { name: 'TimeoutError' }) },
+        hub: null,
+        expected: LINK_IMPORT_FAILURE_REASONS.TIMEOUT,
+      },
+      {
+        label: 'network-unreachable',
+        fetcher: async () => { throw Object.assign(new Error('dns miss'), { code: 'ENOTFOUND' }) },
+        hub: null,
+        expected: LINK_IMPORT_FAILURE_REASONS.NETWORK_UNREACHABLE,
+      },
+      {
+        label: 'cloud-unavailable',
+        fetcher: async () => { throw Object.assign(new Error('reset'), { code: 'ECONNRESET' }) },
+        hub: { pageFetch: async () => { throw Object.assign(new Error('login needed'), { code: 'needs-omnimux' }) } },
+        expected: LINK_IMPORT_FAILURE_REASONS.CLOUD_UNAVAILABLE,
+      },
+    ]
+
+    for (const tc of cases) {
+      await assert.rejects(
+        importProductFromUrl({ url: 'https://brand.example.com/p', fetcher: tc.fetcher, hub: tc.hub }),
+        (err) => err instanceof LinkImportError && err.code === 'link-import-failed' && err.reason === tc.expected,
+        tc.label,
+      )
+    }
+
+    // HTTPS -> HTTP redirect downgrade under Fake-IP loses exemption and classifies as proxy-blocked.
+    await assert.rejects(
+      importProductFromUrl({
+        url: 'https://brand.example.com/start',
+        publicFetchDeps: {
+          lookup: async () => [{ address: '198.18.56.154', family: 4 }],
+          request: (target, options, done) => {
+            const req = new EventEmitter()
+            req.destroy = () => {}
+            req.end = () => {
+              options.lookup(target.hostname, {}, (err) => {
+                if (err) { req.emit('error', err); return }
+                const incoming = Object.assign(Readable.from([]), { statusCode: 302, headers: { location: 'http://brand.example.com/plain' } })
+                done(incoming)
+              })
+            }
+            return req
+          },
+        },
+        hub: null,
+      }),
+      (err) => err instanceof LinkImportError && err.code === 'link-import-failed' && err.reason === LINK_IMPORT_FAILURE_REASONS.PROXY_BLOCKED,
+    )
   })
 })

@@ -26,6 +26,7 @@ import { spawn } from 'node:child_process'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer as createHttpServer, request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { connect as netConnect, isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -34,7 +35,8 @@ import {
   createLoopbackCdpClient,
   waitForDevToolsActivePort,
 } from '../lib/host-kit.js'
-import { isAllowedConnectPort, isAllowedPublicPort, isPrivateHost, normalizeHostname } from './public-host.js'
+import { isHttpsSyntheticProxyAllowed, isPublicDomainForProxy, resolveEnvProxyForUrl } from './proxy-policy.js'
+import { isAllowedConnectPort, isAllowedPublicPort, isPrivateHost, isSyntheticProxyIpv4, normalizeHostname } from './public-host.js'
 import {
   CAPTURE_BEYOND_VIEWPORT,
   NAV_TIMEOUT_MS,
@@ -62,9 +64,10 @@ const HOP_BY_HOP_HEADERS = new Set([
  *
  * @param {unknown} rawHost
  * @param {typeof dnsLookup} [resolver]
+ * @param {{ allowSyntheticProxy?: boolean }} [opts]
  * @returns {Promise<Array<{ address: string, family: number }> | null>}
  */
-export async function resolvePublicAddresses(rawHost, resolver = dnsLookup) {
+export async function resolvePublicAddresses(rawHost, resolver = dnsLookup, opts = {}) {
   const rawText = String(rawHost ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '')
   if (!rawText || rawText.includes('..') || /[\s\u0000-\u001f]/.test(rawText)) return null
   const host = normalizeHostname(rawText)
@@ -73,14 +76,23 @@ export async function resolvePublicAddresses(rawHost, resolver = dnsLookup) {
   if (literalFamily !== 0) {
     return [{ address: host, family: literalFamily }]
   }
+  const allowSynthetic = opts?.allowSyntheticProxy === true && isPublicDomainForProxy(host)
   try {
     const answers = await resolver(host, { all: true, verbatim: true })
     if (!Array.isArray(answers) || answers.length === 0) return null
     const addresses = []
     for (const entry of answers) {
-      const address = typeof entry === 'string' ? entry : entry?.address
-      const family = typeof address === 'string' ? isIP(address) : 0
-      if (family === 0 || isPrivateHost(address)) return null
+      const rawAddress = typeof entry === 'string' ? entry : entry?.address
+      const address = typeof rawAddress === 'string' ? normalizeHostname(rawAddress) : ''
+      const family = address ? isIP(address) : 0
+      if (family === 0) return null
+      if (isPrivateHost(address)) {
+        const fakeIpAllowed = allowSynthetic
+          && family === 4
+          && typeof rawAddress === 'string'
+          && isSyntheticProxyIpv4(rawAddress)
+        if (!fakeIpAllowed) return null
+      }
       addresses.push({ address, family })
     }
     return addresses
@@ -122,13 +134,19 @@ function parseConnectAuthority(authority) {
  * hosts and DNS answers against `isPrivateHost` and dials ONLY the validated
  * public IP (defeating DNS rebinding, WebSockets, OOPIFs, Workers, and popups).
  *
- * @param {{ resolver?: typeof dnsLookup, connectImpl?: typeof netConnect, httpRequestImpl?: typeof httpRequest }} [opts]
+ * @param {{ resolver?: typeof dnsLookup, connectImpl?: typeof netConnect, httpRequestImpl?: typeof httpRequest, proxyRequestImpl?: typeof httpRequest, allowHttpsSyntheticProxy?: boolean, proxyEnv?: Record<string, string | undefined> | null }} [opts]
  * @returns {Promise<{ port: number, url: string, close: () => Promise<void> }>}
  */
 export async function createEphemeralPublicProxy(opts = {}) {
   const resolver = opts.resolver ?? dnsLookup
   const connectImpl = opts.connectImpl ?? netConnect
   const httpRequestImpl = opts.httpRequestImpl ?? httpRequest
+  const allowHttpsSyntheticProxy = opts.allowHttpsSyntheticProxy === true
+  const proxyEnv = opts.proxyEnv && typeof opts.proxyEnv === 'object' ? opts.proxyEnv : null
+  const upstreamProxyReqFor = (proxyUrl) => (
+    opts.proxyRequestImpl
+    ?? (proxyUrl.protocol === 'https:' ? httpsRequest : httpRequestImpl)
+  )
   let closed = false
   /** @type {Set<import('node:net').Socket>} */
   const activeSockets = new Set()
@@ -181,12 +199,11 @@ export async function createEphemeralPublicProxy(opts = {}) {
 
     void (async () => {
       if (closed || clientReq.destroyed || clientReq.socket?.destroyed || clientRes.destroyed) return
-      const addresses = await resolvePublicAddresses(parsed.hostname, resolver)
-      if (closed || clientReq.destroyed || clientReq.socket?.destroyed || clientRes.destroyed) return
-      if (!addresses || addresses.length === 0) {
+      if (isPrivateHost(parsed.hostname)) {
         deny(403)
         return
       }
+      const proxyRoute = proxyEnv ? resolveEnvProxyForUrl(parsed, proxyEnv) : { kind: 'direct' }
       const headers = {}
       for (const [k, v] of Object.entries(clientReq.headers)) {
         if (v === undefined) continue
@@ -196,32 +213,72 @@ export async function createEphemeralPublicProxy(opts = {}) {
       headers.host = parsed.host
       headers.connection = 'close'
 
-      const upstreamReq = httpRequestImpl({
-        host: addresses[0].address,
-        family: addresses[0].family,
-        port,
-        method: clientReq.method,
-        path: `${parsed.pathname}${parsed.search}`,
-        headers,
-        agent: false,
-      }, (upstreamRes) => {
-        if (closed || clientRes.destroyed) {
-          destroyWithWarn(upstreamRes, 'upstream response')
+      let upstreamReq
+      if (proxyRoute.kind === 'proxy') {
+        const proxyUrl = proxyRoute.url
+        const proxyPort = proxyUrl.port ? Number(proxyUrl.port) : (proxyUrl.protocol === 'https:' ? 443 : 80)
+        const proxyHost = normalizeHostname(proxyUrl.hostname)
+        if (proxyRoute.proxyAuthorization) headers['proxy-authorization'] = proxyRoute.proxyAuthorization
+        upstreamReq = upstreamProxyReqFor(proxyUrl)({
+          host: proxyHost,
+          port: proxyPort,
+          method: clientReq.method,
+          path: parsed.href,
+          headers,
+          agent: false,
+          ...(proxyUrl.protocol === 'https:' && !isIP(proxyHost) ? { servername: proxyHost } : {}),
+        }, (upstreamRes) => {
+          if (closed || clientRes.destroyed) {
+            destroyWithWarn(upstreamRes, 'upstream response')
+            return
+          }
+          trackSocket(upstreamRes.socket)
+          const resHeaders = {}
+          for (const [k, v] of Object.entries(upstreamRes.headers)) {
+            if (v !== undefined && !HOP_BY_HOP_HEADERS.has(k.toLowerCase())) resHeaders[k] = v
+          }
+          if (!clientRes.headersSent) {
+            clientRes.writeHead(upstreamRes.statusCode ?? 502, resHeaders)
+          }
+          upstreamRes.pipe(clientRes)
+          upstreamRes.on('error', () => {
+            try { clientRes.destroy() } catch { /* ignore */ }
+          })
+        })
+      } else {
+        const addresses = await resolvePublicAddresses(parsed.hostname, resolver, { allowSyntheticProxy: false })
+        if (closed || clientReq.destroyed || clientReq.socket?.destroyed || clientRes.destroyed) return
+        if (!addresses || addresses.length === 0) {
+          deny(403)
           return
         }
-        trackSocket(upstreamRes.socket)
-        const resHeaders = {}
-        for (const [k, v] of Object.entries(upstreamRes.headers)) {
-          if (v !== undefined && !HOP_BY_HOP_HEADERS.has(k.toLowerCase())) resHeaders[k] = v
-        }
-        if (!clientRes.headersSent) {
-          clientRes.writeHead(upstreamRes.statusCode ?? 502, resHeaders)
-        }
-        upstreamRes.pipe(clientRes)
-        upstreamRes.on('error', () => {
-          try { clientRes.destroy() } catch { /* ignore */ }
+        upstreamReq = httpRequestImpl({
+          host: addresses[0].address,
+          family: addresses[0].family,
+          port,
+          method: clientReq.method,
+          path: `${parsed.pathname}${parsed.search}`,
+          headers,
+          agent: false,
+        }, (upstreamRes) => {
+          if (closed || clientRes.destroyed) {
+            destroyWithWarn(upstreamRes, 'upstream response')
+            return
+          }
+          trackSocket(upstreamRes.socket)
+          const resHeaders = {}
+          for (const [k, v] of Object.entries(upstreamRes.headers)) {
+            if (v !== undefined && !HOP_BY_HOP_HEADERS.has(k.toLowerCase())) resHeaders[k] = v
+          }
+          if (!clientRes.headersSent) {
+            clientRes.writeHead(upstreamRes.statusCode ?? 502, resHeaders)
+          }
+          upstreamRes.pipe(clientRes)
+          upstreamRes.on('error', () => {
+            try { clientRes.destroy() } catch { /* ignore */ }
+          })
         })
-      })
+      }
 
       activeUpstreamReqs.add(upstreamReq)
       upstreamReq.once('close', () => activeUpstreamReqs.delete(upstreamReq))
@@ -264,7 +321,84 @@ export async function createEphemeralPublicProxy(opts = {}) {
 
     void (async () => {
       if (closed || clientSocket.destroyed) return
-      const addresses = await resolvePublicAddresses(parsed.host, resolver)
+      const targetHost = normalizeHostname(parsed.host)
+      if (!targetHost || isPrivateHost(targetHost)) {
+        deny('403 Forbidden')
+        return
+      }
+      const scheme = parsed.port === 443 ? 'https' : 'http'
+      const authorityHost = isIP(targetHost) === 6 ? `[${targetHost}]` : targetHost
+      const targetUrl = new URL(`${scheme}://${authorityHost}:${parsed.port}/`)
+      const proxyRoute = proxyEnv ? resolveEnvProxyForUrl(targetUrl, proxyEnv) : { kind: 'direct' }
+
+      if (proxyRoute.kind === 'proxy') {
+        if (isIP(targetHost) === 0 && !isPublicDomainForProxy(targetHost)) {
+          deny('403 Forbidden')
+          return
+        }
+        const proxyUrl = proxyRoute.url
+        const proxyPort = proxyUrl.port ? Number(proxyUrl.port) : (proxyUrl.protocol === 'https:' ? 443 : 80)
+        const proxyHost = normalizeHostname(proxyUrl.hostname)
+        const authority = `${authorityHost}:${parsed.port}`
+        const connectReq = upstreamProxyReqFor(proxyUrl)({
+          host: proxyHost,
+          port: proxyPort,
+          method: 'CONNECT',
+          path: authority,
+          headers: {
+            host: authority,
+            ...(proxyRoute.proxyAuthorization ? { 'proxy-authorization': proxyRoute.proxyAuthorization } : {}),
+          },
+          agent: false,
+          ...(proxyUrl.protocol === 'https:' && !isIP(proxyHost) ? { servername: proxyHost } : {}),
+        })
+        activeUpstreamReqs.add(connectReq)
+        connectReq.once('close', () => activeUpstreamReqs.delete(connectReq))
+        let established = false
+        let upstreamSocket = null
+        connectReq.on('connect', (res, socket, upstreamHead) => {
+          upstreamSocket = socket
+          if (closed || clientSocket.destroyed) {
+            destroyWithWarn(socket, 'upstream proxy tunnel')
+            return
+          }
+          if (res.statusCode !== 200) {
+            destroyWithWarn(socket, 'upstream proxy tunnel')
+            deny('502 Bad Gateway')
+            return
+          }
+          established = true
+          trackSocket(socket)
+          clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+          if (upstreamHead && upstreamHead.length > 0) clientSocket.write(upstreamHead)
+          if (head && head.length > 0) socket.write(head)
+          socket.pipe(clientSocket)
+          clientSocket.pipe(socket)
+          socket.on('error', () => destroyWithWarn(clientSocket, 'client socket'))
+          socket.once('close', () => destroyWithWarn(clientSocket, 'client socket'))
+        })
+        connectReq.on('response', (res) => {
+          res.resume()
+          if (!established) deny('502 Bad Gateway')
+        })
+        connectReq.on('error', () => {
+          if (!established) deny('502 Bad Gateway')
+          else destroyWithWarn(clientSocket, 'client socket')
+        })
+        clientSocket.on('error', () => {
+          destroyWithWarn(upstreamSocket, 'upstream proxy tunnel')
+          destroyWithWarn(connectReq, 'upstream connect')
+        })
+        clientSocket.once('close', () => {
+          destroyWithWarn(upstreamSocket, 'upstream proxy tunnel')
+          destroyWithWarn(connectReq, 'upstream connect')
+        })
+        connectReq.end()
+        return
+      }
+
+      const allowSyntheticProxy = allowHttpsSyntheticProxy && parsed.port === 443 && isPublicDomainForProxy(targetHost)
+      const addresses = await resolvePublicAddresses(parsed.host, resolver, { allowSyntheticProxy })
       if (closed || clientSocket.destroyed) return
       if (!addresses || addresses.length === 0) {
         deny('403 Forbidden')
@@ -369,9 +503,10 @@ export async function createEphemeralPublicProxy(opts = {}) {
  *
  * @param {unknown} rawUrl
  * @param {typeof dnsLookup} [resolver]
+ * @param {{ allowHttpsSyntheticProxy?: boolean, proxyEnv?: Record<string, string | undefined> | null }} [opts]
  * @returns {Promise<boolean>}
  */
-export async function isSafeBrowserRequestUrl(rawUrl, resolver = dnsLookup) {
+export async function isSafeBrowserRequestUrl(rawUrl, resolver = dnsLookup, opts = {}) {
   const text = typeof rawUrl === 'string' ? rawUrl.trim() : ''
   if (!text) return false
   if (text === 'about:blank') return true
@@ -385,7 +520,15 @@ export async function isSafeBrowserRequestUrl(rawUrl, resolver = dnsLookup) {
   if (!NETWORK_PROTOCOLS.has(parsed.protocol)) return false
   if (parsed.username || parsed.password) return false
   if (!isAllowedPublicPort(parsed.protocol, parsed.port)) return false
-  const addresses = await resolvePublicAddresses(parsed.hostname, resolver)
+  const host = normalizeHostname(parsed.hostname)
+  if (!host || isPrivateHost(host)) return false
+  const proxyRoute = opts?.proxyEnv ? resolveEnvProxyForUrl(parsed, opts.proxyEnv) : { kind: 'direct' }
+  if (proxyRoute.kind === 'proxy') {
+    return isIP(host) !== 0 || isPublicDomainForProxy(host)
+  }
+  const allowSyntheticProxy = opts?.allowHttpsSyntheticProxy === true
+    && isHttpsSyntheticProxyAllowed(parsed.protocol, parsed.hostname)
+  const addresses = await resolvePublicAddresses(parsed.hostname, resolver, { allowSyntheticProxy })
   return Boolean(addresses && addresses.length > 0)
 }
 
@@ -539,7 +682,11 @@ export async function launchBrowser(binPath, opts = {}) {
       proxyServer = opts.proxyServer.trim()
     } else {
       pendingProxy = Promise.resolve(
-        (opts.createProxy ?? createEphemeralPublicProxy)({ resolver: opts.resolver }),
+        (opts.createProxy ?? createEphemeralPublicProxy)({
+          resolver: opts.resolver,
+          ...(opts.allowHttpsSyntheticProxy === true ? { allowHttpsSyntheticProxy: true } : {}),
+          ...(opts.proxyEnv !== undefined ? { proxyEnv: opts.proxyEnv } : {}),
+        }),
       ).then(async (created) => {
         if (opts.signal?.aborted) {
           if (created && typeof created.close === 'function') {
@@ -768,7 +915,10 @@ export async function attachPage(endpoint, viewport, opts = {}) {
       void (async () => {
         let allowed = false
         try {
-          allowed = await isSafeBrowserRequestUrl(requestUrl, opts.resolver)
+          allowed = await isSafeBrowserRequestUrl(requestUrl, opts.resolver, {
+            allowHttpsSyntheticProxy: opts.allowHttpsSyntheticProxy === true,
+            proxyEnv: opts.proxyEnv ?? null,
+          })
         } catch {
           allowed = false
         }
@@ -878,8 +1028,9 @@ export async function attachPage(endpoint, viewport, opts = {}) {
         offTargetDetached()
         try {
           await send(ws, undefined, 'Target.closeTarget', { targetId })
-        } catch {
+        } catch (error) {
           // The target may already be gone; the socket close below settles it.
+          console.debug('[omnimux-products] Target.closeTarget skipped:', messageOf(error))
         }
         connection.close()
       },

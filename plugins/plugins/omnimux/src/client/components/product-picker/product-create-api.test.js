@@ -129,6 +129,28 @@ test('createProductFromLink: 非法链接 / 解析失败 / 空结果 / 保存失
   assert.equal(importFail.stage, 'import');
   assert.match(importFail.message, /站点不可达/);
 
+  const reasonExpectations = [
+    ['proxy-blocked', '代理连接失败或当前不支持非加密链接，请检查代理、改用 https 或手动输入'],
+    ['site-blocked', '目标网站限制自动访问，请手动输入产品信息'],
+    ['timeout', '读取页面超时，请检查网络或代理后重试，也可手动输入'],
+    ['network-unreachable', '无法连接目标网站，请检查链接、网络或代理设置后重试'],
+    ['cloud-unavailable', '无法直连该网站且云端解析暂不可用，请检查代理或 OmniMux 登录状态'],
+  ];
+  for (const [reason, expectedMessage] of reasonExpectations) {
+    const failedByReason = await createProductFromLink({
+      url: 'https://shop.example.com/p/1',
+      importFromLink: async () => ({
+        ok: false,
+        status: 502,
+        body: { error: 'link-import-failed', reason, message: 'raw english error' },
+      }),
+    });
+    assert.equal(failedByReason.ok, false);
+    assert.equal(failedByReason.stage, 'import');
+    assert.equal(failedByReason.message, expectedMessage);
+    assert.equal(failedByReason.message.includes('·'), false);
+  }
+
   const saveFail = await createProductFromLink({
     url: 'https://shop.example.com/p/1',
     importFromLink: async () => ({

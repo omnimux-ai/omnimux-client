@@ -11,6 +11,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, InputField } from 'dsh-ui-kit'
 import { importFromLink, isHttpUrl } from './api.js'
+import { importErrorKeyOf } from './api.js'
 import { LinkIcon } from './icons.jsx'
 import { TextareaField } from './ProductFormSections.jsx'
 import { CoverDropzone, MediaList } from './ProductMediaSection.jsx'
@@ -204,7 +205,7 @@ export function UrlImportBar(props) {
       const data = result.ok ? result.body?.data : null
       if (!data || typeof data !== 'object') {
         setPhase('error')
-        setMessage(t(result.body?.error === 'link-import-empty' ? 'add.urlImport.empty' : 'add.urlImport.failed'))
+        setMessage(t(importErrorKeyOf(result.body)))
         return
       }
       onImported(data)

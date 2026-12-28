@@ -157,6 +157,14 @@ export function buildCreatePayloadFromDraft(draft, opts = {}) {
   return { ok: true, body };
 }
 
+const IMPORT_FAILURE_MESSAGES = Object.freeze({
+  'proxy-blocked': '代理连接失败或当前不支持非加密链接，请检查代理、改用 https 或手动输入',
+  'site-blocked': '目标网站限制自动访问，请手动输入产品信息',
+  timeout: '读取页面超时，请检查网络或代理后重试，也可手动输入',
+  'network-unreachable': '无法连接目标网站，请检查链接、网络或代理设置后重试',
+  'cloud-unavailable': '无法直连该网站且云端解析暂不可用，请检查代理或 OmniMux 登录状态',
+});
+
 /**
  * 从错误响应提取可读文案。
  * @param {{ body?: any, status?: number } | null | undefined} result
@@ -213,10 +221,11 @@ export async function createProductFromLink(args) {
         message: '未能提取到有效商品信息，请检查链接后重试',
       };
     }
+    const reasonMessage = IMPORT_FAILURE_MESSAGES[importResult.body?.reason];
     return {
       ok: false,
       stage: 'import',
-      message: messageFromProductsResult(importResult, '解析失败，请检查链接后重试'),
+      message: reasonMessage || messageFromProductsResult(importResult, '解析失败，请检查链接后重试'),
     };
   }
 

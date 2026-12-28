@@ -54,7 +54,15 @@ export {
 
 import { NAME_MAX, capText, dedupe } from './link-html-parser.js'
 import { CATEGORIES_MAX, IMAGES_MAX, buildProductFields, isUsableImport } from './product-field-builder.js'
-import { DEFAULT_TIMEOUT_MS, LinkImportError, normalizeImportUrl, readPageSource, throwIfAborted } from './page-source-fetcher.js'
+import {
+  DEFAULT_TIMEOUT_MS,
+  LINK_IMPORT_FAILURE_REASONS,
+  LinkImportError,
+  classifyFetchFailure,
+  normalizeImportUrl,
+  readPageSource,
+  throwIfAborted,
+} from './page-source-fetcher.js'
 import { publicFetch } from './public-fetch.js'
 import {
   fetchTikTokShopProductViaHub,
@@ -179,7 +187,7 @@ export function mergeAnalysisDraft(fields, analysis, input) {
  * An injected seam that throws is swallowed the same way.
  *
  * @param {Function | null | undefined} capture
- * @param {{ url: string, kind: string, requestedKind?: 'physical' | 'digital', signal?: AbortSignal }} input
+ * @param {{ url: string, kind: string, requestedKind?: 'physical' | 'digital', env?: Record<string, string | undefined>, signal?: AbortSignal }} input
  * @returns {Promise<{ outcomes: object[], report: object }>}
  */
 function startScreenshotCapture(capture, input) {
@@ -198,6 +206,7 @@ function startScreenshotCapture(capture, input) {
       url: input.url,
       kind: 'digital',
       budgetMs: SCREENSHOT_BUDGET_MS,
+      ...(input.env !== undefined ? { env: input.env } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
     })
   } catch (error) {
@@ -330,7 +339,15 @@ export async function importProductFromUrl(args) {
   // `physical` switches the browser off; an open question is still answered by
   // the page itself.
   const explicitKind = args?.kind === 'digital' || args?.kind === 'physical' ? requestedKind : null
-  const fetcher = args?.fetcher ?? publicFetch
+  const extraPublicFetchDeps = args?.publicFetchDeps && typeof args.publicFetchDeps === 'object'
+    ? args.publicFetchDeps
+    : {}
+  const fetcher = args?.fetcher ?? ((target, init) => publicFetch(target, init, {
+    ...extraPublicFetchDeps,
+    allowHttpsSyntheticProxy: true,
+    allowEnvProxy: !extraPublicFetchDeps.request,
+    ...(args?.env !== undefined ? { proxyEnv: args.env } : {}),
+  }))
   const timeoutMs = Number.isFinite(args?.timeoutMs) ? Number(args.timeoutMs) : DEFAULT_TIMEOUT_MS
   const hub = normalizeHub(args?.hub)
 
@@ -384,8 +401,10 @@ export async function importProductFromUrl(args) {
       const shopImageFetcher = args?.fetcher
         ? fetcher
         : (target, init) => publicFetch(target, init, {
-            ...(args?.publicFetchDeps && typeof args.publicFetchDeps === 'object' ? args.publicFetchDeps : {}),
+            ...extraPublicFetchDeps,
             allowSyntheticProxyForHostname: isTikTokShopCdnHost,
+            allowEnvProxy: !extraPublicFetchDeps.request,
+            ...(args?.env !== undefined ? { proxyEnv: args.env } : {}),
           })
       const gallery = await assembleProductImageDraft(draft.images, {
         url,
@@ -398,12 +417,24 @@ export async function importProductFromUrl(args) {
     } catch (error) {
       throwIfAborted(signal)
       if (error instanceof LinkImportError) throw error
-      if (/** @type {any} */ (error)?.code === 'link-import-empty') {
+      const errCode = typeof (/** @type {any} */ (error)?.code) === 'string' ? String(/** @type {any} */ (error).code) : ''
+      if (errCode === 'link-import-empty') {
         throw new LinkImportError('link-import-empty', error.message || 'no product information was found on the page')
       }
+      const cloudCodes = new Set([
+        'needs-omnimux',
+        'quota-exceeded',
+        'omnimux-unconfigured',
+        'official-credential-required',
+        'channel-unavailable',
+      ])
+      const reason = cloudCodes.has(errCode)
+        ? LINK_IMPORT_FAILURE_REASONS.CLOUD_UNAVAILABLE
+        : classifyFetchFailure(error)
       throw new LinkImportError(
         'link-import-failed',
         error instanceof Error ? error.message : 'TikTok Shop product import failed',
+        reason,
       )
     }
   }
@@ -424,6 +455,7 @@ export async function importProductFromUrl(args) {
     url,
     kind,
     requestedKind: explicitKind,
+    env: args?.env,
     signal,
   })
 

@@ -88,6 +88,26 @@ export function isHttpUrl(value) {
 }
 
 /**
+ * Map a link-import failure response body to its localized status message key.
+ * @param {{ error?: unknown, reason?: unknown } | null | undefined} body
+ * @returns {string}
+ */
+export function importErrorKeyOf(body) {
+  const code = typeof body?.error === 'string' ? body.error : ''
+  if (code === 'invalid-url') return 'add.urlImport.invalidUrl'
+  if (code === 'link-import-empty') return 'add.urlImport.empty'
+  const reason = typeof body?.reason === 'string' ? body.reason : ''
+  switch (reason) {
+    case 'proxy-blocked': return 'add.urlImport.failedProxy'
+    case 'site-blocked': return 'add.urlImport.failedBlocked'
+    case 'timeout': return 'add.urlImport.failedTimeout'
+    case 'network-unreachable': return 'add.urlImport.failedNetwork'
+    case 'cloud-unavailable': return 'add.urlImport.failedCloudUnavailable'
+    default: return 'add.urlImport.failed'
+  }
+}
+
+/**
  * Read a landing page into a product draft. Writes nothing to the library —
  * the dialog stays the only writer.
  * @param {string} url

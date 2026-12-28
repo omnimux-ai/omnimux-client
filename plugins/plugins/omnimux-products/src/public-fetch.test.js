@@ -1,7 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { createServer as createHttpServer } from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
+import { connect as netConnect } from 'node:net'
 import { Readable } from 'node:stream'
+import { connect as realTlsConnect } from 'node:tls'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
 import { publicFetch, publicLookup } from './public-fetch.js'
 import { isSyntheticProxyIpv4 } from './public-host.js'
@@ -270,4 +275,275 @@ test('publicFetch forwards allowSyntheticProxyForHostname to socket lookup clean
     }),
     /non-public/,
   )
+})
+
+test('allowHttpsSyntheticProxy allows only HTTPS multi-label public domains on canonical 198.18.0.0/15', async () => {
+  const dialed = []
+  const ok = await publicFetch('https://www.lorealparisusa.com/makeup/eye/mascara', {}, {
+    allowHttpsSyntheticProxy: true,
+    lookup: async () => [{ address: '198.18.56.154', family: 4 }],
+    request: (target, options, done) => {
+      const req = new EventEmitter()
+      req.destroy = () => {}
+      req.end = () => options.lookup(target.hostname, {}, (err, address, family) => {
+        if (err) { req.emit('error', err); return }
+        dialed.push({ host: target.hostname, address, family, servername: options.servername, rejectUnauthorized: options.rejectUnauthorized })
+        const incoming = Readable.from([Buffer.from('<html>ok</html>')])
+        incoming.statusCode = 200
+        incoming.headers = { 'content-type': 'text/html' }
+        done(incoming)
+      })
+      return req
+    },
+  })
+  assert.equal(ok.status, 200)
+  assert.equal(await ok.text(), '<html>ok</html>')
+  assert.deepEqual(dialed, [{
+    host: 'www.lorealparisusa.com',
+    address: '198.18.56.154',
+    family: 4,
+    servername: 'www.lorealparisusa.com',
+    rejectUnauthorized: true,
+  }])
+
+  // Plain HTTP fake-IP must stay rejected with proxy-fake-ip-blocked.
+  await assert.rejects(
+    publicFetch('http://www.lorealparisusa.com/makeup', {}, {
+      allowHttpsSyntheticProxy: true,
+      lookup: async () => [{ address: '198.18.56.154', family: 4 }],
+      request: (target, options) => {
+        const req = new EventEmitter()
+        req.destroy = () => {}
+        req.end = () => options.lookup(target.hostname, {}, (err) => {
+          if (err) req.emit('error', err)
+          else assert.fail('plain HTTP dialed fake IP')
+        })
+        return req
+      },
+    }),
+    (err) => err.code === 'proxy-fake-ip-blocked' && /non-public/.test(err.message),
+  )
+
+  // Literal 198.18.x.x, internal suffixes, single-label hosts, mapped IPv6, and mixed private answers stay blocked.
+  for (const url of [
+    'https://198.18.56.154/p',
+    'https://router.local/p',
+    'https://intranet/p',
+    'https://svc.corp/p',
+    'https://gw.lan/p',
+  ]) {
+    await assert.rejects(
+      publicFetch(url, {}, {
+        allowHttpsSyntheticProxy: true,
+        lookup: async () => [{ address: '198.18.56.154', family: 4 }],
+        request: (target, options) => {
+          const req = new EventEmitter()
+          req.destroy = () => {}
+          req.end = () => options.lookup(target.hostname, {}, (err) => {
+            if (err) req.emit('error', err)
+            else assert.fail(`disallowed host dialed fake IP: ${url}`)
+          })
+          return req
+        },
+      }),
+      /remote URL|non-public/,
+    )
+  }
+
+  for (const rows of [
+    [{ address: '::ffff:198.18.56.154', family: 6 }],
+    [{ address: '198.18.56.154', family: 4 }, { address: '127.0.0.1', family: 4 }],
+  ]) {
+    await assert.rejects(
+      publicFetch('https://www.lorealparisusa.com/p', {}, {
+        allowHttpsSyntheticProxy: true,
+        lookup: async () => rows,
+        request: (target, options) => {
+          const req = new EventEmitter()
+          req.destroy = () => {}
+          req.end = () => options.lookup(target.hostname, {}, (err) => {
+            if (err) req.emit('error', err)
+            else assert.fail('mixed/mapped fake IP dialed')
+          })
+          return req
+        },
+      }),
+      (err) => err.code === 'non-public-ip',
+    )
+  }
+})
+
+function createSelfSignedCert(commonName) {
+  const derLen = (n) => {
+    if (n < 0x80) return Buffer.from([n])
+    const bytes = []
+    for (let v = n; v > 0; v >>= 8) bytes.unshift(v & 0xff)
+    return Buffer.from([0x80 | bytes.length, ...bytes])
+  }
+  const tlv = (tag, body) => Buffer.concat([Buffer.from([tag]), derLen(body.length), body])
+  const seq = (...items) => tlv(0x30, Buffer.concat(items))
+  const set = (...items) => tlv(0x31, Buffer.concat(items))
+  const oid = (nums) => {
+    const out = [40 * nums[0] + nums[1]]
+    for (const num of nums.slice(2)) {
+      const part = [num & 0x7f]
+      let rest = Math.floor(num / 128)
+      while (rest > 0) { part.unshift((rest & 0x7f) | 0x80); rest = Math.floor(rest / 128) }
+      for (const b of part) out.push(b)
+    }
+    return tlv(0x06, Buffer.from(out))
+  }
+  const intBuf = (buf) => {
+    const trimmed = buf.length > 1 && buf[0] === 0 && (buf[1] & 0x80) === 0 ? buf.subarray(1) : buf
+    return tlv(0x02, (trimmed[0] & 0x80) ? Buffer.concat([Buffer.from([0]), trimmed]) : trimmed)
+  }
+  const utctime = (date) => {
+    const pad = (n) => String(n).padStart(2, '0')
+    const s = `${pad(date.getUTCFullYear() % 100)}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`
+    return tlv(0x17, Buffer.from(s, 'ascii'))
+  }
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+  const spki = publicKey.export({ type: 'spki', format: 'der' })
+  const sigAlg = seq(oid([1, 2, 840, 10045, 4, 3, 2])) // ecdsa-with-SHA256
+  const name = seq(set(seq(oid([2, 5, 4, 3]), tlv(0x0c, Buffer.from(commonName, 'utf8')))))
+  const now = new Date()
+  const later = new Date(now.getTime() + 24 * 60 * 60 * 1000)
+  const sanExt = seq(oid([2, 5, 29, 17]), tlv(0x04, seq(tlv(0x82, Buffer.from(commonName, 'ascii')))))
+  const tbs = seq(
+    tlv(0xa0, intBuf(Buffer.from([2]))), // v3
+    intBuf(Buffer.from([1])),
+    sigAlg,
+    name,
+    seq(utctime(new Date(now.getTime() - 60_000)), utctime(later)),
+    name,
+    spki,
+    tlv(0xa3, seq(sanExt)),
+  )
+  const sig = cryptoSign('sha256', tbs, privateKey)
+  const certDer = seq(tbs, sigAlg, tlv(0x03, Buffer.concat([Buffer.from([0]), sig])))
+  const b64 = certDer.toString('base64').replace(/(.{64})/g, '$1\n').trim()
+  return {
+    key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    cert: `-----BEGIN CERTIFICATE-----\n${b64}\n-----END CERTIFICATE-----\n`,
+  }
+}
+
+test('allowEnvProxy routes HTTP absolute-URI and HTTPS CONNECT through proxy without leaking Proxy-Authorization', async () => {
+  const { key, cert } = createSelfSignedCert('shop.example.com')
+
+  const seenProxyAuth = []
+  const seenPaths = []
+  let originProxyAuth = 'unset'
+  const echoOrigin = createHttpsServer({ key, cert }, (req, res) => {
+    originProxyAuth = req.headers['proxy-authorization'] ?? null
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end('TUNNEL-ORIGIN-OK')
+  })
+  await new Promise((resolve) => echoOrigin.listen(0, '127.0.0.1', resolve))
+  const originPort = echoOrigin.address().port
+
+  const proxySockets = new Set()
+  const proxyServer = createHttpServer((req, res) => {
+    seenPaths.push(req.url)
+    seenProxyAuth.push(req.headers['proxy-authorization'] ?? null)
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end('HTTP-PROXY-OK')
+  })
+  proxyServer.on('connect', (req, clientSocket) => {
+    proxySockets.add(clientSocket)
+    clientSocket.once('close', () => proxySockets.delete(clientSocket))
+    seenPaths.push(`CONNECT ${req.url}`)
+    seenProxyAuth.push(req.headers['proxy-authorization'] ?? null)
+    if (req.url === 'reject.example.com:443') {
+      clientSocket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n')
+      return
+    }
+    const upstream = netConnect(originPort, '127.0.0.1', () => {
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+      upstream.pipe(clientSocket)
+      clientSocket.pipe(upstream)
+    })
+    proxySockets.add(upstream)
+    upstream.once('close', () => proxySockets.delete(upstream))
+    upstream.on('error', () => clientSocket.destroy())
+    clientSocket.on('error', () => upstream.destroy())
+    clientSocket.once('close', () => upstream.destroy())
+    upstream.once('close', () => clientSocket.destroy())
+  })
+  await new Promise((resolve) => proxyServer.listen(0, '127.0.0.1', resolve))
+  const proxyPort = proxyServer.address().port
+  const proxyEnv = {
+    http_proxy: `http://demo:secret@${'127.0.0.1'}:${proxyPort}`,
+    https_proxy: `http://demo:secret@${'127.0.0.1'}:${proxyPort}`,
+    no_proxy: 'bypass.example.com',
+  }
+
+  try {
+    const httpRes = await publicFetch('http://shop.example.com/item?x=1', {}, {
+      allowEnvProxy: true,
+      proxyEnv,
+    })
+    assert.equal(httpRes.status, 200)
+    assert.equal(await httpRes.text(), 'HTTP-PROXY-OK')
+
+    // Real HTTPS end-to-end TLS over HTTP CONNECT tunnel, trusting only the ephemeral test CA.
+    const httpsRes = await publicFetch('https://shop.example.com/secure?a=1', {}, {
+      allowEnvProxy: true,
+      proxyEnv,
+      tlsConnect: (opts) => {
+        assert.equal(opts.servername, 'shop.example.com')
+        assert.equal(opts.rejectUnauthorized, true)
+        return realTlsConnect({ ...opts, ca: cert })
+      },
+    })
+    assert.equal(httpsRes.status, 200)
+    assert.equal(await httpsRes.text(), 'TUNNEL-ORIGIN-OK')
+    assert.equal(originProxyAuth, null, 'origin server must never receive Proxy-Authorization')
+
+    // Default CA verification rejects the self-signed certificate inside the CONNECT tunnel.
+    await assert.rejects(
+      publicFetch('https://shop.example.com/untrusted', {}, {
+        allowEnvProxy: true,
+        proxyEnv,
+      }),
+      (err) => err.code === 'tls-cert-invalid',
+    )
+
+    // Rejected CONNECT surfaces code proxy-connect-failed.
+    await assert.rejects(
+      publicFetch('https://reject.example.com/x', {}, { allowEnvProxy: true, proxyEnv }),
+      (err) => err.code === 'proxy-connect-failed',
+    )
+
+    // Private target never touches the proxy.
+    const beforeLen = seenPaths.length
+    await assert.rejects(publicFetch('http://127.0.0.1/secret', {}, { allowEnvProxy: true, proxyEnv }))
+    assert.equal(seenPaths.length, beforeLen)
+
+    // no_proxy bypasses the proxy and dials publicLookup directly.
+    await assert.rejects(
+      publicFetch('https://bypass.example.com/x', {}, {
+        allowEnvProxy: true,
+        proxyEnv,
+        lookup: async () => [{ address: '127.0.0.1', family: 4 }],
+      }),
+      (err) => err.code === 'non-public-ip',
+    )
+    assert.equal(seenPaths.length, beforeLen)
+
+    const expectedAuth = `Basic ${Buffer.from('demo:secret').toString('base64')}`
+    assert.deepEqual(seenProxyAuth, [expectedAuth, expectedAuth, expectedAuth, expectedAuth])
+    assert.deepEqual(seenPaths, [
+      'http://shop.example.com/item?x=1',
+      'CONNECT shop.example.com:443',
+      'CONNECT shop.example.com:443',
+      'CONNECT reject.example.com:443',
+    ])
+  } finally {
+    for (const sock of proxySockets) sock.destroy()
+    proxyServer.closeAllConnections?.()
+    echoOrigin.closeAllConnections?.()
+    await new Promise((resolve) => proxyServer.close(resolve))
+    await new Promise((resolve) => echoOrigin.close(resolve))
+  }
 })

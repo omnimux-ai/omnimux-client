@@ -4,6 +4,35 @@ import { cleanText, extractMarkdownImages, isNoiseImageUrl, parseHtmlDocument } 
 
 export const DEFAULT_TIMEOUT_MS = 12000
 
+export const LINK_IMPORT_FAILURE_REASONS = Object.freeze({
+  INVALID_URL: 'invalid-url',
+  EMPTY_CONTENT: 'empty-content',
+  PROXY_BLOCKED: 'proxy-blocked',
+  SITE_BLOCKED: 'site-blocked',
+  TIMEOUT: 'timeout',
+  NETWORK_UNREACHABLE: 'network-unreachable',
+  CLOUD_UNAVAILABLE: 'cloud-unavailable',
+})
+
+const SITE_BLOCKED_STATUSES = new Set([401, 403, 429, 451, 503])
+const CLOUD_UNAVAILABLE_CODES = new Set([
+  'omnimux-unconfigured',
+  'needs-omnimux',
+  'official-credential-required',
+  'quota-exceeded',
+  'channel-unavailable',
+])
+const NETWORK_ERROR_CODES = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'non-public-ip',
+  'tls-cert-invalid',
+])
+
 const USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36 OmniMuxProducts/0.1'
 const ACCEPT_HTML = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
@@ -33,12 +62,73 @@ export class LinkImportError extends Error {
   /**
    * @param {'invalid-url' | 'link-import-failed' | 'link-import-empty' | 'link-import-aborted'} code
    * @param {string} message
+   * @param {string | null} [reason]
    */
-  constructor(code, message) {
+  constructor(code, message, reason = null) {
     super(message)
     this.name = 'LinkImportError'
     this.code = code
+    this.reason = reason ?? (
+      code === 'invalid-url'
+        ? LINK_IMPORT_FAILURE_REASONS.INVALID_URL
+        : code === 'link-import-empty'
+          ? LINK_IMPORT_FAILURE_REASONS.EMPTY_CONTENT
+          : null
+    )
   }
+}
+
+/**
+ * Classify a low-level fetch or HTTP status failure into a stable diagnostic reason.
+ *
+ * @param {unknown} error
+ * @returns {string | null}
+ */
+export function classifyFetchFailure(error) {
+  if (!error || typeof error !== 'object') return null
+  const fields = /** @type {{ code?: unknown, name?: unknown, httpStatus?: unknown, status?: unknown, cause?: unknown }} */ (error)
+  const httpStatus = Number(fields.httpStatus ?? fields.status)
+  if (Number.isInteger(httpStatus) && SITE_BLOCKED_STATUSES.has(httpStatus)) {
+    return LINK_IMPORT_FAILURE_REASONS.SITE_BLOCKED
+  }
+  const code = typeof fields.code === 'string' ? fields.code : ''
+  const causeCode = typeof (/** @type {{ code?: unknown } | null} */ (fields.cause))?.code === 'string'
+    ? String((/** @type {{ code?: unknown }} */ (fields.cause)).code)
+    : ''
+  if (
+    code === 'proxy-fake-ip-blocked'
+    || code === 'proxy-connect-failed'
+    || causeCode === 'proxy-fake-ip-blocked'
+    || causeCode === 'proxy-connect-failed'
+  ) {
+    return LINK_IMPORT_FAILURE_REASONS.PROXY_BLOCKED
+  }
+  const name = typeof fields.name === 'string' ? fields.name : ''
+  if (
+    name === 'TimeoutError'
+    || name === 'AbortError'
+    || code === 'ETIMEDOUT'
+    || code === 'ABORT_ERR'
+    || causeCode === 'ETIMEDOUT'
+  ) {
+    return LINK_IMPORT_FAILURE_REASONS.TIMEOUT
+  }
+  const isTlsCertCode = (val) => (
+    /^CERT_/.test(val)
+    || val === 'DEPTH_ZERO_SELF_SIGNED_CERT'
+    || val === 'ERR_TLS_CERT_ALTNAME_INVALID'
+    || val === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'
+    || val === 'SELF_SIGNED_CERT_IN_CHAIN'
+  )
+  if (
+    NETWORK_ERROR_CODES.has(code)
+    || NETWORK_ERROR_CODES.has(causeCode)
+    || isTlsCertCode(code)
+    || isTlsCertCode(causeCode)
+  ) {
+    return LINK_IMPORT_FAILURE_REASONS.NETWORK_UNREACHABLE
+  }
+  return null
 }
 
 /**
@@ -243,7 +333,8 @@ async function fetchPageDocument(input) {
       }
       if (!response.ok) {
         await cancelPageBody(response.body)
-        throw new LinkImportError('link-import-failed', `the page responded HTTP ${String(status)}`)
+        const reason = SITE_BLOCKED_STATUSES.has(status) ? LINK_IMPORT_FAILURE_REASONS.SITE_BLOCKED : null
+        throw new LinkImportError('link-import-failed', `the page responded HTTP ${String(status)}`, reason)
       }
       const html = await readCapped(response)
       throwIfAborted(input.signal)
@@ -253,7 +344,7 @@ async function fetchPageDocument(input) {
   } catch (error) {
     throwIfAborted(input.signal)
     if (error instanceof LinkImportError) throw error
-    throw new LinkImportError('link-import-failed', 'the page could not be read')
+    throw new LinkImportError('link-import-failed', 'the page could not be read', classifyFetchFailure(error))
   }
   throw new LinkImportError('link-import-failed', 'the page redirected too many times')
 }
@@ -313,25 +404,30 @@ async function raceWithSignal(promise, signal, onAbortValue) {
  * seam or a failed read is not an error here: the caller still has its own GET.
  *
  * @param {{ hub: Record<string, unknown> | null, url: string, signal?: AbortSignal }} input
- * @returns {Promise<{ pageContent: string, title: string } | null>}
+ * @returns {Promise<{ page: { pageContent: string, title: string } | null, errorCode: string | null }>}
  */
 async function readViaHub(input) {
-  if (input.signal?.aborted || !input.hub || typeof input.hub.pageFetch !== 'function') return null
+  if (input.signal?.aborted || !input.hub || typeof input.hub.pageFetch !== 'function') {
+    return { page: null, errorCode: null }
+  }
   try {
     const answer = await raceWithSignal(
       input.signal ? input.hub.pageFetch(input.url, { signal: input.signal }) : input.hub.pageFetch(input.url),
       input.signal,
       null,
     )
-    if (input.signal?.aborted || !answer) return null
+    if (input.signal?.aborted || !answer) return { page: null, errorCode: null }
     const row = answer && typeof answer === 'object' ? /** @type {Record<string, unknown>} */ (answer) : {}
     const pageContent = typeof row.pageContent === 'string' ? row.pageContent.trim() : ''
-    if (!pageContent) return null
-    return { pageContent, title: typeof row.title === 'string' ? row.title.trim() : '' }
+    if (!pageContent) return { page: null, errorCode: null }
+    return {
+      page: { pageContent, title: typeof row.title === 'string' ? row.title.trim() : '' },
+      errorCode: null,
+    }
   } catch (error) {
-    if (input.signal?.aborted) return null
+    if (input.signal?.aborted) return { page: null, errorCode: null }
     console.warn('[omnimux-products] hub.pageFetch failed:', summarizeHubReadError(error))
-    return null
+    return { page: null, errorCode: importDiagnosticCode(error) ?? 'hub-read-error' }
   }
 }
 
@@ -371,6 +467,24 @@ function pageFromMarkdown(hubPage) {
 }
 
 /**
+ * Choose the single most actionable failure reason when both local fetch and
+ * the Hub reader failed to produce page content.
+ *
+ * @param {string | null} fetchReason
+ * @param {string | null} hubErrorCode
+ * @returns {string | null}
+ */
+function chooseCombinedFailureReason(fetchReason, hubErrorCode) {
+  if (fetchReason === LINK_IMPORT_FAILURE_REASONS.SITE_BLOCKED) return fetchReason
+  if (fetchReason === LINK_IMPORT_FAILURE_REASONS.PROXY_BLOCKED) return fetchReason
+  if (fetchReason === LINK_IMPORT_FAILURE_REASONS.TIMEOUT) return fetchReason
+  if (hubErrorCode && CLOUD_UNAVAILABLE_CODES.has(hubErrorCode)) {
+    return LINK_IMPORT_FAILURE_REASONS.CLOUD_UNAVAILABLE
+  }
+  return fetchReason ?? null
+}
+
+/**
  * Read one page both ways at once: the hub returns clean Markdown for the model,
  * the guarded GET keeps structured extraction exact. Either read may fail alone;
  * the draft is assembled from whatever came back.
@@ -387,7 +501,8 @@ export async function readPageSource(input) {
     readPageDocument({ ...input, url }),
   ])
   throwIfAborted(input.signal)
-  const hubPage = hubSettled.status === 'fulfilled' ? hubSettled.value : null
+  const hubResult = hubSettled.status === 'fulfilled' ? hubSettled.value : { page: null, errorCode: null }
+  const hubPage = hubResult.page
   const fetched = fetchSettled.status === 'fulfilled' ? fetchSettled.value : null
 
   if (fetched) {
@@ -403,6 +518,19 @@ export async function readPageSource(input) {
     const page = pageFromMarkdown(hubPage)
     return { page, markdown: hubPage.pageContent, title: hubPage.title || page.title, finalUrl: url }
   }
-  if (fetchSettled.status === 'rejected') throw fetchSettled.reason
-  throw new LinkImportError('link-import-failed', 'the page could not be read')
+  if (fetchSettled.status === 'rejected') {
+    const fetchErr = fetchSettled.reason
+    if (fetchErr instanceof LinkImportError) {
+      const reason = fetchErr.code === 'invalid-url' || fetchErr.code === 'link-import-empty'
+        ? fetchErr.reason
+        : chooseCombinedFailureReason(fetchErr.reason, hubResult.errorCode)
+      throw new LinkImportError(fetchErr.code, fetchErr.message, reason)
+    }
+    throw fetchErr
+  }
+  throw new LinkImportError(
+    'link-import-failed',
+    'the page could not be read',
+    chooseCombinedFailureReason(null, hubResult.errorCode),
+  )
 }
