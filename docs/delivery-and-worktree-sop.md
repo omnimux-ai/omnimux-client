@@ -1,0 +1,44 @@
+# 交付、合并队列、工作树与验收操作手册
+
+本文档承接根目录 [AGENTS.md](../AGENTS.md) 拆出的低频操作细则；根文档保持常驻地图与硬红线。
+
+## 发布链路预演细则
+
+打包或分发变更须在合并前预演：
+
+1. 每条独立工作流从无项目依赖、无发布凭据的干净环境开始，按该工作流的工作目录和顺序从锁文件安装依赖。
+2. 打包改动须在受影响的目标平台运行构建步骤。
+3. 分发预演须运行实际的索引生成步骤，把产物写入本地目录（[打包工作流](../.github/workflows/release.yml) · [分发工作流](../.github/workflows/r2-publish.yml)）。
+4. 逐项核对索引里的包名和版本，检查漏列、多列及版本差异。允许上架范围取自该版本已有市场描述且处于 `preview` 档的插件，版本取自各插件包清单（[插件档位](../app/config/plugin-tiers.json) · [市场描述与索引入口](../app/scripts/build-plugin-index.mjs)）。
+
+## 必验桌面交互与正式包启动细则
+
+- 本地证据格式和检查命令见 [桌面验收证据](../app/docs/desktop-acceptance.md)。
+- 工单标记必验的桌面交互须在合并前于隔离桌面 Dev 逐项通过，记录实测构建指纹及其来源提交（使用最终 PR head 构建，或列出构建输入及指纹证明等价）。
+- 连续编辑须在同一节点上按用户操作顺序完成，保留上一步状态；Agent 核对指纹并按验收编号判定。
+- 从当前 shell 启动 `/Applications` 正式包前先清除继承的 `ELECTRON_RUN_AS_NODE`（避免以 Node 模式立即退出导致无窗口）与指向 Dev 数据目录的 `DSH_HOME`，并使用独立 profile 启动，严禁混用正式版、Dev 与 DS Bot 用户数据。
+
+## 自动合并与入队口径
+
+1. 等待必需检查优先使用 `node plugins/scripts/pr-wait.mjs --pr <PR> --until checks --required`（会对照分支保护校验全部必需上下文均已上报并转绿）。若使用裸 `gh pr checks <PR> --required --watch`，注意其在延迟创建的聚合检查（如 `Static L0 QA & Tests`）出现前可能提前退出，须确认 5 项必需上下文全部齐全并通过。
+2. `Quality Gate` 仅在 `opened`、`synchronize`、`reopened` 与 `merge_group` 触发；PR 阶段按分片执行受影响测试，`merge_group` 始终执行全量矩阵。
+3. `BEHIND` 不因追 `main` 重落基：同一 head SHA 必需检查全绿、PR Review 或评论留有绑定该最终 head SHA 的独立评审 PASS 记录、且 `merge-tree` 与 `origin/main` 干净即可启用 Auto-Merge（`gh pr merge <PR> --auto --squash`）或直接入队。
+4. `DIRTY` 属于真冲突，必须更新基线后再入队；被 merge queue eject 且失败点不是已知竞态时停下回报，不循环重排。
+
+## 共享 Dev 锁排队与主检出脏改动疏通
+
+- **共享 Dev 同步**：默认使用 `corepack yarn omnimux:sync --isolated --wait <插件>` 与 `corepack yarn omnimux:restart dev --wait`。遇活动 `operation.lock` 或 `.materialize.lock` 时自动等待复查；若 `.materialize-snapshots/.materialize-source.json` 已覆盖当前 `origin/main`（祖先 SHA 且物理产物指纹一致）会自动跳过重复物化。禁止将同步命令丢给用户手动补跑，仅超时或遇损坏/软链锁时停下上报。
+- **主检出阻断性脏改动（`rescue-primary`）**：严禁直接丢弃或原地改写主目录。运行 `bash plugins/scripts/worktree.sh rescue-primary` 原子迁出至 `.worktrees/rescue-primary-*`（双校验一致后清理主目录并快进 `main`），再在独立工作树过公开仓红线并按 4 类分流（默认 Fail-Closed）：
+  1. **类型 0（已合入冗余）**：与 `origin/main` 逐字一致或经 `git log` 实证被已合 PR 覆盖且无新增信息 → 附 PR 证据清理 rescue 工作树。
+  2. **类型 1（确定性低风险改动）**：意图清晰、仅限纯文档/规则补漏、笔误或单点确定性修复/补测（不触及锁文件、依赖、CI/发版链、守卫脚本、公共契约或 UI 设计）→ 走标准 PR 与独立评审入队。
+  3. **类型 2（需人工审核）**：高影响边界、产品/UI 变更、意图不明或冲突 → 保留本地工作树不推送，汇报 diff 摘要待确认。
+  4. **类型 3（污染/疑似敏感）**：命中密钥、内部地址、本机路径或未忽略日志缓存 → 严禁推送或开 PR，保留隔离并请求确认丢弃。
+
+## 压缩合并树等价核对与工作树清理
+
+清理前确认任务归属、无待保留改动，先把演示与实测证据保存到工作树以外的获准位置再关闭测试资源，并核对本地分支指向最终 PR head。用 `git rev-parse <提交>^{tree}` 比较本地任务分支与合入提交的树 ID；整树有差异时须同时满足：
+
+1. `git merge-tree --write-tree <合入提交>^1 <最终 PR head>` 的重放树 ID 与实际合入提交树 ID 一致。
+2. 通过 `git merge-base <最终 PR head> <合入提交>^1` 沿目标分支第一父提交链逐项核对合入记录，证明其余差异全部来自已合入并行 PR。
+
+默认用非强制 `git worktree remove` 与 `git branch -d`（禁止 `-D`）。仅当所有嵌套 `.git` 及 `modules/` 均为 `.gitmodules` 已声明子模块、洁净匹配 gitlink、无在途 Git 操作、未锁定且无兄弟 `alternates` 依赖时，`worktree.sh` 可使用单次 `--force` 完成清理；压缩合并后 `-d` 拒绝删分支或 Git 拒绝清理时保留对应资源并记录原因。清理后分别确认工作树目录、Git 工作树登记、本地任务分支和隔离测试资源均已释放。

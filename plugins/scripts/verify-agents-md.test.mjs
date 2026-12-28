@@ -144,8 +144,40 @@ test('canvas generation rules are discoverable without local skills or task hist
 })
 
 const repoRoot = resolve(root, '..')
+const ROOT_MAX_LINES = 100
+const ROOT_MAX_BYTES = 16_000
 const LESSONS_MAX_LINES = 200
 const LESSONS_MAX_BYTES = 16_000
+
+const ROOT_REQUIRED_MARKERS = [
+  '公开仓红线',
+  '工作树隔离',
+  '(LESSONS.md)',
+  'name="release-preflight"',
+  'name="desktop-ac"',
+  '## 从需求到方案',
+  '## 硬约束',
+  '## 验证（按改动边界选最小集）',
+  '## 合并与复核',
+  '### 一坑一测试',
+  '### 发布链路预演',
+  '### 合并前实测必验桌面交互',
+]
+
+test('root AGENTS.md stays within always-on budget, preserves anchors, and its links resolve', () => {
+  const rootAgents = readFileSync(join(repoRoot, 'AGENTS.md'), 'utf8')
+  const lines = rootAgents.split('\n').length
+  const bytes = Buffer.byteLength(rootAgents, 'utf8')
+  assert.ok(lines <= ROOT_MAX_LINES, `root AGENTS.md has ${lines} lines (max ${ROOT_MAX_LINES}); move procedural SOP to docs/delivery-and-worktree-sop.md`)
+  assert.ok(bytes <= ROOT_MAX_BYTES, `root AGENTS.md has ${bytes} bytes (max ${ROOT_MAX_BYTES}); keep root AGENTS.md a compact map`)
+  const missing = ROOT_REQUIRED_MARKERS.filter((marker) => !rootAgents.includes(marker))
+  assert.deepEqual(missing, [], `root AGENTS.md missing required marker(s): ${missing.join(', ')}`)
+  assert.deepEqual(brokenLinks(rootAgents, repoRoot), [])
+
+  const sopPath = join(repoRoot, 'docs/delivery-and-worktree-sop.md')
+  assert.ok(existsSync(sopPath), 'docs/delivery-and-worktree-sop.md must exist')
+  assert.deepEqual(brokenLinks(readFileSync(sopPath, 'utf8'), dirname(sopPath)), [])
+})
 
 test('root AGENTS.md links LESSONS.md and its relative links resolve', () => {
   const rootAgents = readFileSync(join(repoRoot, 'AGENTS.md'), 'utf8')
