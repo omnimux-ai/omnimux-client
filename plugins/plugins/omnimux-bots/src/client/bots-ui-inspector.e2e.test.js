@@ -8,6 +8,7 @@ import { runInThisContext } from 'node:vm'
 import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
+import { zh, en } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../..')
@@ -531,7 +532,6 @@ test('PR 1: PanelStickyHeader skips overflow-y visible wrapper when binding scro
 
 test('PR 1: styles.css container queries and locales stay compliant with DESIGN.md v3.0', () => {
   const css = readFileSync(join(here, 'styles.css'), 'utf8')
-  const localesSrc = readFileSync(join(here, 'locales.js'), 'utf8')
   const primitivesSrc = readFileSync(join(here, 'PanelPrimitives.jsx'), 'utf8')
   assert.match(primitivesSrc, /SPDX-License-Identifier:\s*AGPL-3\.0-only/)
   assert.match(css, /\.omx-bot-inspector\s*\{[^}]*container-type:\s*inline-size;/s)
@@ -542,7 +542,7 @@ test('PR 1: styles.css container queries and locales stay compliant with DESIGN.
   assert.equal(/#[0-9a-fA-F]{3,8}\b|rgba?\(/i.test(css), false)
   assert.equal(/transition\s*:\s*all\b/i.test(css), false)
   assert.equal(/background:\s*var\(--dsw-alias-bg-layer-1\)/.test(css), false)
-  assert.equal(localesSrc.includes('\u00b7'), false)
+  assert.equal([...Object.values(zh), ...Object.values(en)].some((v) => String(v).includes('\u00b7')), false)
 
   const newKeys = [
     'inspectorStatusApprovals', 'inspectorStatusPaused', 'inspectorStatusWaiting',
@@ -553,7 +553,7 @@ test('PR 1: styles.css container queries and locales stay compliant with DESIGN.
     'groupSettingsGroupIdentity', 'groupSettingsGroupPolicy', 'groupSettingsGroupWorkspace',
   ]
   for (const key of newKeys) {
-    const matches = localesSrc.match(new RegExp(`^\\s*${key}:`, 'gm')) ?? []
-    assert.equal(matches.length, 2, `locale key ${key} must exist in both zh and en`)
+    assert.ok(key in zh, `locale key ${key} must exist in zh`)
+    assert.ok(key in en, `locale key ${key} must exist in en`)
   }
 })

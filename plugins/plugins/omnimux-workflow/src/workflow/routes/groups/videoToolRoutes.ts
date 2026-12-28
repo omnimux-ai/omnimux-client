@@ -1,0 +1,162 @@
+import type { DispatchResult, WorkflowDispatcherDeps, WorkflowDispatchRequest } from '../dispatch.ts';
+import type { WorkspaceStore } from '../../workspace/WorkspaceStore.ts';
+import type { ProjectAssetsStore } from '../../workspace/ProjectAssetsStore.ts';
+import type { PersistProjectMediaFn } from '../../ingest/persistProjectMedia.ts';
+import { createVideoExtractionRoutes } from '../videoExtractionRoutes.ts';
+import { createVideoDeconstructRoutes } from '../videoDeconstructRoutes.ts';
+import { createVideoStoryboardRoutes } from '../videoStoryboardRoutes.ts';
+import { createAudioExtractRoutes } from '../audioExtractRoutes.ts';
+import { createVideoDepthRoutes } from '../videoDepthRoutes.ts';
+import { createVideoFrameCaptureRoutes } from '../videoFrameCaptureRoutes.ts';
+import { createVideoTrimRoutes } from '../videoTrimRoutes.ts';
+import { createVideoCropRoutes } from '../videoCropRoutes.ts';
+import { createImageReversePromptRoutes } from '../imageReversePromptRoutes.ts';
+import { createVideoCleanRegionRoutes } from '../videoCleanRegionRoutes.ts';
+import { createVideoSeparateAvRoutes } from '../videoSeparateAvRoutes.ts';
+import { createVideoReversePromptRoutes } from '../videoReversePromptRoutes.ts';
+import { createVideoBreakdownRoutes } from '../videoBreakdownRoutes.ts';
+import { resolveVideoAbsolutePath } from '../../videoDeconstruct/service.ts';
+
+export interface VideoToolRouteGroupDeps {
+  store: WorkspaceStore;
+  mediaDir: string;
+  getSeam?: WorkflowDispatcherDeps['getSeam'];
+  fetcher?: WorkflowDispatcherDeps['fetcher'];
+  assetsStore: ProjectAssetsStore;
+  persistProjectMedia: PersistProjectMediaFn;
+}
+
+/**
+ * Assemble the 13 pre-assertLocalWrite media, video, and image-reverse-prompt
+ * route handlers in their original dispatch order.
+ */
+export function createVideoToolRouteGroup(deps: VideoToolRouteGroupDeps) {
+  const { store, mediaDir, getSeam, fetcher, assetsStore, persistProjectMedia } = deps;
+  const resolveProjectFile = (workspaceId: string, relativePath: string) =>
+    assetsStore.resolveProjectFile(workspaceId, relativePath);
+
+  const videoExtractionRoutes = createVideoExtractionRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    fetcher,
+    persistProjectMedia,
+  });
+  const videoDeconstructRoutes = createVideoDeconstructRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    resolveProjectFile,
+  });
+  const videoStoryboardRoutes = createVideoStoryboardRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    resolveProjectFile,
+    persistProjectMedia,
+  });
+  const audioExtractRoutes = createAudioExtractRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    resolveProjectFile,
+    persistProjectMedia,
+  });
+  const videoDepthRoutes = createVideoDepthRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    persistProjectMedia,
+    resolveVideoPath: (workspaceId, videoPath) =>
+      resolveVideoAbsolutePath(
+        {
+          store,
+          mediaDir,
+          getSeam,
+          resolveProjectFile,
+        },
+        workspaceId,
+        videoPath,
+      ),
+  });
+  const videoFrameCaptureRoutes = createVideoFrameCaptureRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    resolveProjectFile,
+    persistProjectMedia,
+  });
+  const videoTrimRoutes = createVideoTrimRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    resolveProjectFile,
+    persistProjectMedia,
+  });
+  const videoCropRoutes = createVideoCropRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    resolveProjectFile,
+    persistProjectMedia,
+  });
+  const imageReversePromptRoutes = createImageReversePromptRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    resolveProjectFile,
+  });
+  const videoCleanRegionRoutes = createVideoCleanRegionRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    resolveProjectFile,
+    persistProjectMedia,
+  });
+  const videoSeparateAvRoutes = createVideoSeparateAvRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    resolveProjectFile,
+    persistProjectMedia,
+  });
+  const videoReversePromptRoutes = createVideoReversePromptRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    resolveProjectFile,
+  });
+  const videoBreakdownRoutes = createVideoBreakdownRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    resolveProjectFile,
+    persistProjectMedia,
+  });
+
+  const handlers = [
+    videoExtractionRoutes,
+    videoDeconstructRoutes,
+    videoStoryboardRoutes,
+    audioExtractRoutes,
+    videoDepthRoutes,
+    videoFrameCaptureRoutes,
+    videoTrimRoutes,
+    videoCropRoutes,
+    imageReversePromptRoutes,
+    videoCleanRegionRoutes,
+    videoSeparateAvRoutes,
+    videoReversePromptRoutes,
+    videoBreakdownRoutes,
+  ];
+
+  async function tryHandle(method: string, path: string, req: WorkflowDispatchRequest): Promise<DispatchResult | null> {
+    for (const handler of handlers) {
+      const result = await handler.tryHandle(method, path, req);
+      if (result) return result;
+    }
+    return null;
+  }
+
+  return { tryHandle };
+}

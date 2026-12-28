@@ -8,12 +8,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import zhDict from '../../../i18n/dict.zh.ts';
+import enDict from '../../../i18n/dict.en.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const panelSrc = readFileSync(join(here, 'ConfigPanel/index.tsx'), 'utf8');
 const cssSrc = readFileSync(join(here, '../../../theme/components.css'), 'utf8');
-const zhSrc = readFileSync(join(here, '../../../i18n/dict.zh.ts'), 'utf8');
-const enSrc = readFileSync(join(here, '../../../i18n/dict.en.ts'), 'utf8');
 
 test('ConfigPanel 已彻底移除 CustomModal 与 expandedModal 弹窗', () => {
   assert.doesNotMatch(panelSrc, /CustomModal/);
@@ -89,10 +89,10 @@ test('prompt 输入框展开样式与 8pt 内外间距规范', () => {
 });
 
 test('展开 / 收起文案入典', () => {
-  assert.match(zhSrc, /'panel\.expand': '展开'/);
-  assert.match(zhSrc, /'panel\.collapse': '收起'/);
-  assert.match(enSrc, /'panel\.expand': 'Expand'/);
-  assert.match(enSrc, /'panel\.collapse': 'Collapse'/);
+  assert.equal(zhDict['panel.expand'], '展开');
+  assert.equal(zhDict['panel.collapse'], '收起');
+  assert.equal(enDict['panel.expand'], 'Expand');
+  assert.equal(enDict['panel.collapse'], 'Collapse');
 });
 
 test('Feed-Slot 卡槽：SlotWells 驱动 + 卸装填不断边 + 无节点内静态错误条（T03/T05）', () => {

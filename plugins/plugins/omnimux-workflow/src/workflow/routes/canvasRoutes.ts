@@ -4,35 +4,9 @@
  * Prefix: /omnimux-workflow/* (canonical, M2+) with the M1 /dsh-workflow/*
  * prefix kept as a legacy alias — both prefixes dispatch into the same
  * handler, so existing sessions/bookmarks keep working without a redirect.
- *   GET  /omnimux-workflow/canvas.js            island bundle (cache-busted)
- *   GET  /omnimux-workflow/api/manifest         build manifest (canvas.js hash)
- *   GET  /omnimux-workflow/api/workspaces       list summaries
- *   POST /omnimux-workflow/api/workspaces       create (name validated, 400 if >200 chars)
- *   GET  /omnimux-workflow/api/workspaces/:id   snapshot
- *   PUT  /omnimux-workflow/api/workspaces/:id   save (optimistic lock -> 409, body limit 1MB)
- *   DELETE /omnimux-workflow/api/workspaces/:id
- *   GET  /omnimux-workflow/api/capabilities     capability catalog (stub in M1)
- *   GET  /omnimux-workflow/media/*              media files (traversal- + symlink-guarded)
- *   POST /omnimux-workflow/api/pick             native file picker (absolute paths)
- *   GET  /omnimux-workflow/api/local-file       stream imported realPath (Range 206)
- *   POST /omnimux-workflow/api/local-file/probe batch exists/size for realPath[]
- *   GET  /omnimux-workflow/api/workspaces/:id/assets          project assets.json
- *   PUT  /omnimux-workflow/api/workspaces/:id/assets          save (independent rev)
- *   POST /omnimux-workflow/api/workspaces/:id/assets/mkdir    create folder record
- *   POST /omnimux-workflow/api/workspaces/:id/assets/ingest   copy into project assets/imported/
- *   POST /omnimux-workflow/api/workspaces/:id/assets/media-bytes bounded pasted/uploaded media bytes into assets/imported/
- *   POST /omnimux-workflow/api/workspaces/:id/assets/index    deprecated alias of ingest
- *   GET  /omnimux-workflow/api/workspaces/:id/file?rel=       stream project-relative file
- *   GET  /omnimux-workflow/api/project-file?workspace=&rel=   alias of workspace file
- *   GET  /omnimux-workflow/api/templates        list reusable workflow templates
- *   POST /omnimux-workflow/api/templates        create template from a group subgraph
- *   GET  /omnimux-workflow/api/templates/:id    one template
- *   DELETE /omnimux-workflow/api/templates/:id
  *
- *   POST /omnimux-workflow/api/workspaces/:id/speech-to-text audio → text via hub seam
- *
- * Dispatch is composed from per-domain route modules; this file stays the
- * public assembly + HTTP adapter. Named exports keep the original surface.
+ * Route groups live under `./groups/*.ts`; this file keeps the public
+ * assembly, auth/local-write boundary, raw-bytes ordering, and HTTP adapter.
  */
 import { createGenerationPreferencesRoutes } from './generationPreferencesRoutes';
 import { createHash } from 'node:crypto';
@@ -63,16 +37,8 @@ import type {
 } from './dispatch';
 import { resolvePluginRoot } from './pluginRoot';
 import { createStaticRoutes } from './staticRoutes';
-import { createWorkspaceRoutes } from './workspaceRoutes';
-import { createExecutionRoutes } from './executionRoutes';
 import { createAppExecutionRoutes } from './appRoutes.ts';
-import { createMediaRoutes } from './mediaRoutes';
-import { createMediaRelinkService } from '../media/mediaRelinkService.ts';
 import { createProjectMediaPersister } from '../ingest/persistProjectMedia.ts';
-import { createMediaRelinkRoutes } from './mediaRelinkRoutes.ts';
-import { createLocalFileRoutes } from './localFileRoutes';
-import { createProjectAssetsRoutes } from './projectAssetsRoutes';
-import { createNodeFileRevealRoutes } from './nodeFileRevealRoutes.ts';
 import { createAudioBytesRoutes, assertAudioRequestOrigin } from './audioBytesRoutes.ts';
 import { createMediaBytesRoutes } from './mediaBytesRoutes.ts';
 import { createWorkflowImportSelection, type WorkflowImportScope } from '../library/importSelection.ts';
@@ -80,30 +46,14 @@ import { createLibraryServiceClient } from '../library/libraryService';
 import { createProjectAssetsStore } from '../workspace/ProjectAssetsStore';
 import { createProjectStore } from '../../projects/ProjectStore';
 import { ensureLibraryRoot } from '../../projects/library';
-import { createTemplateRoutes } from './templateRoutes';
-import { createTableRoutes } from './tableRoutes';
 import { createSpeechToTextRoutes } from './speechToTextRoutes';
-import { createVideoExtractionRoutes } from './videoExtractionRoutes';
-import { createVideoDeconstructRoutes } from './videoDeconstructRoutes';
-import { createVideoStoryboardRoutes } from './videoStoryboardRoutes';
-import { createAudioExtractRoutes } from './audioExtractRoutes';
-import { createVideoDepthRoutes } from './videoDepthRoutes';
-import { createVideoFrameCaptureRoutes } from './videoFrameCaptureRoutes';
-import { createVideoTrimRoutes } from './videoTrimRoutes';
-import { createVideoCropRoutes } from './videoCropRoutes';
-import { createImageReversePromptRoutes } from './imageReversePromptRoutes.ts';
-import { createVideoCleanRegionRoutes } from './videoCleanRegionRoutes';
-import { createVideoSeparateAvRoutes } from './videoSeparateAvRoutes';
-import { createVideoReversePromptRoutes } from './videoReversePromptRoutes';
-import { createVideoBreakdownRoutes } from './videoBreakdownRoutes';
 import { createComfyBackendRoutes } from '../comfyBackend/routes.ts';
-import { resolveVideoAbsolutePath } from '../videoDeconstruct/service';
-import { createDirectorRoutes } from './directorRoutes.ts';
-import { createDirectorAssistantRoutes } from './directorAssistantRoutes.ts';
-import { createDirectorOperationRoutes } from './directorOperationRoutes.ts';
 import { DirectorHostError } from '../director/directorHost.ts';
 import { createDirectorBytesRoutes } from './directorBytesRoutes.ts';
 import { DIRECTOR_DOCUMENT_LIMIT } from '../../shared/directorSchema.ts';
+import { createVideoToolRouteGroup } from './groups/videoToolRoutes.ts';
+import { createDirectorRouteGroup } from './groups/directorRouteGroup.ts';
+import { createWorkspaceAssetRouteGroup } from './groups/workspaceAssetRoutes.ts';
 
 export {
   MAX_JSON_BODY_BYTES,
@@ -156,9 +106,7 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
   const projectStore = deps.projectStore
     ?? createProjectStore({ libraryRoot: libraryRoot ?? ensureLibraryRoot() });
   const staticRoutes = createStaticRoutes({ pluginRoot: PLUGIN_ROOT, gateway });
-  const workspaceRoutes = createWorkspaceRoutes(store, projectStore);
   const preferenceRoutes = deps.generationPreferences ? createGenerationPreferencesRoutes(deps.generationPreferences, gateway) : null;
-  const directorRoutes = createDirectorRoutes(store);
   const libraryHttp = createLibraryServiceClient(() => deps.getSeam?.('assetLibrary'));
   const resolveAssetsRoot = deps.resolveAssetsRoot ?? ((workspaceId: string) => projectStore.findByCanvasWorkspaceId(workspaceId));
   const assetsStore = deps.assetsStore ?? deps.builtInAssetsStore ?? createProjectAssetsStore({
@@ -182,39 +130,7 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     listMediaRevision: media && createListMediaRevision(mediaDir, media.resolveFile),
     resolveSessionWorkspaceDir: deps.resolveSessionWorkspaceDir,
   });
-  const projectAssetsRoutes = createProjectAssetsRoutes(assetsStore, {}, async (workspaceId) => {
-    const snapshot = store.get(workspaceId);
-    // Legacy fixture compatibility: when no user-level free resolver is wired,
-    // asset writes still need a project root, so seed the owning project once.
-    if (!deps.resolveAssetsRoot && !projectStore.findByCanvasWorkspaceId(workspaceId)) {
-      projectStore.create(snapshot.name, { canvasWorkspaceIds: [workspaceId] });
-    }
-  }, media);
-  const nodeFileRevealRoutes = createNodeFileRevealRoutes(store, assetsStore, { mediaDir });
-  const directorAssistant = createDirectorAssistantRoutes({ store, assetsStore, getSeam: deps.getSeam });
-  const directorOperationRoutes = createDirectorOperationRoutes(deps.directorOperations);
   const appExecutionRoutes = createAppExecutionRoutes({ headlessSeam: deps.headlessSeam });
-  const executionRoutes = createExecutionRoutes({
-    store,
-    mediaDir,
-    resolveProjectFile: (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath),
-    executionManager,
-    resolveAssetsRoot,
-    getCatalog: async () => (await gateway.capabilities()) as import('../../shared/api').CapabilityCatalog,
-  });
-  const mediaRoutes = createMediaRoutes(mediaDir);
-  const mediaRelinkService = createMediaRelinkService({
-    store,
-    assetsStore,
-    resolveAssetsRoot,
-  });
-  const mediaRelinkRoutes = createMediaRelinkRoutes(mediaRelinkService);
-  const localFileRoutes = createLocalFileRoutes({
-    ...(picker ? { picker } : {}),
-    getService: deps.getSeam,
-  });
-  const templateRoutes = createTemplateRoutes(templates);
-  const tableRoutes = createTableRoutes(store);
   const speechToTextRoutes = createSpeechToTextRoutes({
     store,
     mediaDir,
@@ -225,106 +141,44 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
     resolveProjectRoot: resolveAssetsRoot,
     assetsStore,
   });
-  const videoExtractionRoutes = createVideoExtractionRoutes({
+  const videoToolRouteGroup = createVideoToolRouteGroup({
     store,
     mediaDir,
     getSeam: deps.getSeam,
     fetcher: deps.fetcher,
-    persistProjectMedia,
-  });
-  const videoDeconstructRoutes = createVideoDeconstructRoutes({
-    store,
-    mediaDir,
-    getSeam: deps.getSeam,
-    resolveProjectFile: (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath),
-  });
-  const videoStoryboardRoutes = createVideoStoryboardRoutes({
-    store,
-    mediaDir,
-    getSeam: deps.getSeam,
-    resolveProjectFile: (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath),
-    persistProjectMedia,
-  });
-  const audioExtractRoutes = createAudioExtractRoutes({
-    store,
-    mediaDir,
-    getSeam: deps.getSeam,
-    resolveProjectFile: (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath),
+    assetsStore,
     persistProjectMedia,
   });
   const comfyBackendRoutes = deps.comfyBackend
     ? createComfyBackendRoutes(deps.comfyBackend)
     : { tryHandle: async () => null };
-  const videoDepthRoutes = createVideoDepthRoutes({
+  const directorRouteGroup = createDirectorRouteGroup({
     store,
-    mediaDir,
+    assetsStore,
     getSeam: deps.getSeam,
-    persistProjectMedia,
-    resolveVideoPath: (workspaceId, videoPath) =>
-      resolveVideoAbsolutePath(
-        {
-          store,
-          mediaDir,
-          getSeam: deps.getSeam,
-          resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
-        },
-        workspaceId,
-        videoPath,
-      ),
+    directorOperations: deps.directorOperations,
   });
-  const videoFrameCaptureRoutes = createVideoFrameCaptureRoutes({
+  const workspaceAssetRouteGroup = createWorkspaceAssetRouteGroup({
     store,
+    projectStore,
+    assetsStore,
     mediaDir,
+    gateway,
+    executionManager,
+    picker,
+    templates,
     getSeam: deps.getSeam,
-    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
-    persistProjectMedia,
-  });
-  const videoTrimRoutes = createVideoTrimRoutes({
-    store,
-    mediaDir,
-    getSeam: deps.getSeam,
-    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
-    persistProjectMedia,
-  });
-  const videoCropRoutes = createVideoCropRoutes({
-    store,
-    mediaDir,
-    getSeam: deps.getSeam,
-    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
-    persistProjectMedia,
-  });
-  const imageReversePromptRoutes = createImageReversePromptRoutes({
-    store,
-    mediaDir,
-    getSeam: deps.getSeam,
-    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
-  });
-  const videoCleanRegionRoutes = createVideoCleanRegionRoutes({
-    store,
-    mediaDir,
-    getSeam: deps.getSeam,
-    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
-    persistProjectMedia,
-  });
-  const videoSeparateAvRoutes = createVideoSeparateAvRoutes({
-    store,
-    mediaDir,
-    getSeam: deps.getSeam,
-    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
-    persistProjectMedia,
-  });
-  const videoReversePromptRoutes = createVideoReversePromptRoutes({
-    store,
-    mediaDir,
-    getSeam: deps.getSeam,
-    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
-  });
-  const videoBreakdownRoutes = createVideoBreakdownRoutes({
-    store,
-    mediaDir,
-    getSeam: deps.getSeam,
-    resolveProjectFile: (id, rel) => assetsStore.resolveProjectFile(id, rel),
-    persistProjectMedia,
+    resolveAssetsRoot,
+    ensureProjectRoot: async (workspaceId) => {
+      const snapshot = store.get(workspaceId);
+      // Legacy fixture compatibility: when no user-level free resolver is wired,
+      // asset writes still need a project root, so seed the owning project once.
+      if (!deps.resolveAssetsRoot && !projectStore.findByCanvasWorkspaceId(workspaceId)) {
+        projectStore.create(snapshot.name, { canvasWorkspaceIds: [workspaceId] });
+      }
+    },
+    media,
+    tryCapabilities: (method, path, req) => staticRoutes.tryCapabilities(method, path, req),
   });
 
   /**
@@ -357,44 +211,8 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
       const fromSpeechToText = await speechToTextRoutes.tryHandle(method, path, req);
       if (fromSpeechToText) return fromSpeechToText;
 
-      const fromVideoExtraction = await videoExtractionRoutes.tryHandle(method, path, req);
-      if (fromVideoExtraction) return fromVideoExtraction;
-
-      const fromVideoDeconstruct = await videoDeconstructRoutes.tryHandle(method, path, req);
-      if (fromVideoDeconstruct) return fromVideoDeconstruct;
-
-      const fromVideoStoryboard = await videoStoryboardRoutes.tryHandle(method, path, req);
-      if (fromVideoStoryboard) return fromVideoStoryboard;
-
-      const fromAudioExtract = await audioExtractRoutes.tryHandle(method, path, req);
-      if (fromAudioExtract) return fromAudioExtract;
-
-      const fromVideoDepth = await videoDepthRoutes.tryHandle(method, path, req);
-      if (fromVideoDepth) return fromVideoDepth;
-
-      const fromVideoFrameCapture = await videoFrameCaptureRoutes.tryHandle(method, path, req);
-      if (fromVideoFrameCapture) return fromVideoFrameCapture;
-
-      const fromVideoTrim = await videoTrimRoutes.tryHandle(method, path, req);
-      if (fromVideoTrim) return fromVideoTrim;
-
-      const fromVideoCrop = await videoCropRoutes.tryHandle(method, path, req);
-      if (fromVideoCrop) return fromVideoCrop;
-
-      const fromImageReversePrompt = await imageReversePromptRoutes.tryHandle(method, path, req);
-      if (fromImageReversePrompt) return fromImageReversePrompt;
-
-      const fromVideoCleanRegion = await videoCleanRegionRoutes.tryHandle(method, path, req);
-      if (fromVideoCleanRegion) return fromVideoCleanRegion;
-
-      const fromVideoSeparateAv = await videoSeparateAvRoutes.tryHandle(method, path, req);
-      if (fromVideoSeparateAv) return fromVideoSeparateAv;
-
-      const fromVideoReversePrompt = await videoReversePromptRoutes.tryHandle(method, path, req);
-      if (fromVideoReversePrompt) return fromVideoReversePrompt;
-
-      const fromVideoBreakdown = await videoBreakdownRoutes.tryHandle(method, path, req);
-      if (fromVideoBreakdown) return fromVideoBreakdown;
+      const fromVideoTools = await videoToolRouteGroup.tryHandle(method, path, req);
+      if (fromVideoTools) return fromVideoTools;
 
       if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
         try {
@@ -405,7 +223,7 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
       }
 
       // Match order matches the original monolith: bundle/manifest,
-      // workspaces, SSE/control/item/collection, capabilities, media.
+      // comfy backend, preferences, director, workspaces/assets/execution/media.
       const fromBundle = await Promise.resolve(staticRoutes.tryBundle(method, path, req));
       if (fromBundle) return fromBundle;
       // ComfyUI 托管后端（Issue #3690 M2a）：写请求已过上面的本地来源校验。
@@ -413,32 +231,10 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
       if (fromComfyBackend) return fromComfyBackend;
       const fromPreferences = await preferenceRoutes?.tryHandle(method, path, req);
       if (fromPreferences) return fromPreferences;
-      const fromDirectorOperation = await directorOperationRoutes.tryHandle(method, path, req);
-      if (fromDirectorOperation) return fromDirectorOperation;
-      const fromDirectorAssistant = await directorAssistant.tryHandle(method, path, req);
-      if (fromDirectorAssistant) return fromDirectorAssistant;
-      const fromDirector = await Promise.resolve(directorRoutes.tryHandle(method, path, req));
+      const fromDirector = await directorRouteGroup.tryHandle(method, path, req);
       if (fromDirector) return fromDirector;
-      const fromTable = await Promise.resolve(tableRoutes.tryHandle(method, path, req));
-      if (fromTable) return fromTable;
-      const fromMediaRelink = await Promise.resolve(mediaRelinkRoutes.tryHandle(method, path, req));
-      if (fromMediaRelink) return fromMediaRelink;
-      const fromWorkspace = await Promise.resolve(workspaceRoutes.tryHandle(method, path, req));
-      if (fromWorkspace) return fromWorkspace;
-      const fromProjectAssets = await Promise.resolve(projectAssetsRoutes.tryHandle(method, path, req));
-      if (fromProjectAssets) return fromProjectAssets;
-      const fromNodeFileReveal = await Promise.resolve(nodeFileRevealRoutes.tryHandle(method, path, req));
-      if (fromNodeFileReveal) return fromNodeFileReveal;
-      const fromTemplates = await Promise.resolve(templateRoutes.tryHandle(method, path, req));
-      if (fromTemplates) return fromTemplates;
-      const fromExecution = await Promise.resolve(executionRoutes.tryHandle(method, path, req));
-      if (fromExecution) return fromExecution;
-      const fromCapabilities = await Promise.resolve(staticRoutes.tryCapabilities(method, path, req));
-      if (fromCapabilities) return fromCapabilities;
-      const fromLocalFile = await Promise.resolve(localFileRoutes.tryHandle(method, path, req));
-      if (fromLocalFile) return fromLocalFile;
-      const fromMedia = await Promise.resolve(mediaRoutes.tryHandle(method, path, req));
-      if (fromMedia) return fromMedia;
+      const fromWorkspaceAssets = await workspaceAssetRouteGroup.tryHandle(method, path, req);
+      if (fromWorkspaceAssets) return fromWorkspaceAssets;
 
       return { status: 404, body: { error: 'not-found', message: 'unknown route' } };
     } catch (error) {

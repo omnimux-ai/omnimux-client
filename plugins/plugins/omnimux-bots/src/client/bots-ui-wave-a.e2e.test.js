@@ -9,6 +9,7 @@ import { runInThisContext } from 'node:vm'
 import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
+import { zh, en } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../..')
@@ -132,7 +133,6 @@ function mountDom(t) {
 
 test('Wave A: styles.css fixes tonal error, z-index, L2 popover radii, 12px floor, warn contrast, single hairline, and reduced-motion', () => {
   const css = readFileSync(join(here, 'styles.css'), 'utf8')
-  const localesSrc = readFileSync(join(here, 'locales.js'), 'utf8')
 
   assert.match(css, /\.omx-task-error\s*\{[^}]*background:\s*var\(--dsw-alias-interactive-bg-hover-danger\)/s)
   assert.match(css, /\.omx-task-error\s*\{[^}]*color:\s*var\(--dsw-alias-state-error-primary\)/s)
@@ -170,10 +170,10 @@ test('Wave A: styles.css fixes tonal error, z-index, L2 popover radii, 12px floo
   assert.equal(/transition\s*:\s*all\b/i.test(css), false)
   assert.equal(/background:\s*var\(--dsw-alias-bg-layer-1\)/.test(css), false)
 
-  assert.equal(localesSrc.includes('\u00b7'), false)
+  assert.equal([...Object.values(zh), ...Object.values(en)].some((v) => String(v).includes('\u00b7')), false)
   for (const key of ['replyPickerAdminDefaultHint', 'dismiss']) {
-    const matches = localesSrc.match(new RegExp(`^\\s*${key}:`, 'gm')) ?? []
-    assert.equal(matches.length, 2, `locale key ${key} must exist in both zh and en`)
+    assert.ok(key in zh, `locale key ${key} must exist in zh`)
+    assert.ok(key in en, `locale key ${key} must exist in en`)
   }
 })
 

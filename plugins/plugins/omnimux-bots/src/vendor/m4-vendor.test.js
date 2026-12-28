@@ -861,7 +861,7 @@ test('M4 vendor modules maintain zero host coupling, de-branding, and license/SH
   const licenseText = readFileSync(join(PLUGIN_ROOT, 'LICENSE'), 'utf8')
   const pkg = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'package.json'), 'utf8'))
 
-  assert.ok(pkg.files.includes('!src/vendor/m4-vendor.test.js'))
+  assert.ok(pkg.files.includes('!src/**/*.test.js'))
 
   for (const name of m4Files) {
     const relPath = `src/vendor/${name}`

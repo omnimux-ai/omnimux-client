@@ -9,6 +9,7 @@ import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { SECTION_COLORS } from '../protocol.js'
+import { zh, en } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../..')
@@ -944,7 +945,6 @@ test('Wave 1: MemoryPanel move menu supports keyboard roving focus and Escape re
 
 test('Wave 1: styles.css and locales enforce DESIGN.md v3.0 material, corner-shape, hit areas, focus rings, and zero middots', () => {
   const css = readFileSync(join(here, 'styles.css'), 'utf8')
-  const localesRaw = readFileSync(join(here, 'locales.js'), 'utf8')
 
   assert.equal(/background:\s*var\(--dsw-alias-bg-layer-1\)/.test(css), false, 'cards/trays must use --dsw-alias-card-fill')
   const popoverSelectors = [
@@ -968,5 +968,5 @@ test('Wave 1: styles.css and locales enforce DESIGN.md v3.0 material, corner-sha
   assert.equal(/transition:\s*all\b/.test(css), false)
   assert.equal(/transition:\s*opacity\s+(?:100ms|0\.15s)/.test(css), false)
   assert.equal(/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(css), false, 'styles.css must contain zero bare Hex/rgba literals')
-  assert.equal(localesRaw.includes('·'), false, 'locales.js must not use middot separators')
+  assert.equal([...Object.values(zh), ...Object.values(en)].some((v) => String(v).includes('·')), false, 'locales must not use middot separators')
 })

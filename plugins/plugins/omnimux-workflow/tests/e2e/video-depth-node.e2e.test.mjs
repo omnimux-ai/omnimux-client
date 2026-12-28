@@ -18,25 +18,27 @@ import {
   planVideoDepthSettlement,
   VIDEO_DEPTH_ORIGIN,
 } from '../../src/canvas/editor/utils/planVideoDepthDownstream.ts';
+import { getVideoToolDef } from '../../src/shared/videoTools/registry.ts';
+import zhDict from '../../src/canvas/i18n/dict.zh.ts';
+import enDict from '../../src/canvas/i18n/dict.en.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = join(here, '../..');
 const read = (rel) => readFileSync(join(pluginRoot, rel), 'utf8');
 
 const materialNodeSrc = read('src/canvas/editor/components/MaterialNode/index.tsx');
-const videoToolsRegistrySrc = read('src/shared/videoTools/registry.ts');
 const videoToolsHookSrc = read('src/canvas/editor/hooks/useVideoNodeTools.tsx');
 const apiClientSrc = read('src/canvas/bridge/apiClient.ts');
 const sharedApiSrc = read('src/shared/api.ts');
 const routeSrc = read('src/workflow/routes/videoDepthRoutes.ts');
 const serviceSrc = read('src/workflow/videoDepth/service.ts');
 const canvasRoutesSrc = read('src/workflow/routes/canvasRoutes.ts');
-const zhDict = read('src/canvas/i18n/dict.zh.ts');
-const enDict = read('src/canvas/i18n/dict.en.ts');
+const videoToolRouteGroupSrc = read('src/workflow/routes/groups/videoToolRoutes.ts');
 
 test('E2E 接线：视频节点胶囊 → 深度视频请求 → 路由 → video_depth 能力', () => {
-  assert.match(videoToolsRegistrySrc, /id: 'depth-video'/, '视频工具注册表必须声明 depth-video 胶囊');
-  assert.match(videoToolsRegistrySrc, /labelKey: 'pill\.depthVideo'/, '胶囊文案必须走 i18n pill.depthVideo');
+  const depthToolDef = getVideoToolDef('depth-video');
+  assert.ok(depthToolDef, '视频工具注册表必须声明 depth-video 胶囊');
+  assert.equal(depthToolDef.labelKey, 'pill.depthVideo', '胶囊文案必须走 i18n pill.depthVideo');
   assert.match(materialNodeSrc, /useVideoNodeTools\(/, 'MaterialNode 必须通过 useVideoNodeTools 挂载视频胶囊');
   assert.match(videoToolsHookSrc, /case 'depth-video':[\s\S]{0,80}onDepthVideo/, 'useVideoNodeTools 必须把 depth-video 派发到 onDepthVideo');
   assert.match(materialNodeSrc, /handleDepthVideo/, '必须存在点击处理函数');
@@ -49,7 +51,8 @@ test('E2E 接线：视频节点胶囊 → 深度视频请求 → 路由 → vide
   assert.match(routeSrc, /assertLocalWrite/, '写入路由必须拒绝跨来源请求');
   assert.match(serviceSrc, /capability: 'video_depth'/, '服务端必须调用 video_depth 能力');
   assert.match(serviceSrc, /keepAudio: true/, '深度视频必须保留原音轨');
-  assert.match(canvasRoutesSrc, /createVideoDepthRoutes/, '画布 dispatcher 必须注册深度视频路由');
+  assert.match(canvasRoutesSrc, /createVideoToolRouteGroup/, '画布 dispatcher 必须挂载视频工具路由组');
+  assert.match(videoToolRouteGroupSrc, /createVideoDepthRoutes/, '视频工具路由组必须注册深度视频路由');
 });
 
 test('E2E 旅程：预建 running 节点 → 成功结算 ready，源视频节点不被补丁', () => {
@@ -136,8 +139,8 @@ test('E2E 失败路径：缺依赖错误只落下游节点，卡片内传 existi
 test('E2E 文案：中英字典均提供胶囊与错误/成功文案', () => {
   const keys = ['pill.depthVideo', 'depthVideo.nodeLabel', 'depthVideo.toast.success', 'depthVideo.toast.failed', 'depthVideo.noWorkspace', 'depthVideo.noVideo'];
   for (const key of keys) {
-    assert.match(zhDict, new RegExp("'" + key + "':"), '中文字典缺少 ' + key);
-    assert.match(enDict, new RegExp("'" + key + "':"), '英文字典缺少 ' + key);
+    assert.ok(key in zhDict, '中文字典缺少 ' + key);
+    assert.ok(key in enDict, '英文字典缺少 ' + key);
   }
-  assert.match(zhDict, /'pill\.depthVideo': '深度视频'/, '中文胶囊文案必须是 4 字实体名词');
+  assert.equal(zhDict['pill.depthVideo'], '深度视频', '中文胶囊文案必须是 4 字实体名词');
 });

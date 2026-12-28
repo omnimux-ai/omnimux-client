@@ -1,0 +1,75 @@
+import type { ImageToolMeta } from '../types.ts';
+
+export const HD_UPSCALE_IMAGE_TOOL: ImageToolMeta = Object.freeze({
+  id: 'hd_upscale',
+  labelKey: 'imgTool.hdUpscale.title',
+  titleKey: 'imgTool.hdUpscale.title',
+  category: 'more',
+  placement: 'pinnable',
+  defaultPinned: false,
+  order: 15,
+});
+
+export const BASIC_EDIT_IMAGE_TOOLS: readonly ImageToolMeta[] = Object.freeze([
+  {
+    id: 'crop',
+    labelKey: 'imgTool.crop.title',
+    titleKey: 'imgTool.crop.title',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    order: 60,
+  },
+  {
+    id: 'reverse_prompt',
+    labelKey: 'imgTool.reversePrompt.title',
+    titleKey: 'imgTool.reversePrompt.title',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    order: 80,
+  },
+]);
+
+export const MASK_AND_LIGHT_IMAGE_TOOLS: readonly ImageToolMeta[] = Object.freeze([
+  {
+    id: 'outpaint',
+    labelKey: 'imgTool.outpaint.title',
+    titleKey: 'imgTool.outpaint.title',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    requiresImageEditModel: true,
+    order: 42,
+  },
+  {
+    id: 'relight',
+    labelKey: 'imgTool.relight.title',
+    titleKey: 'imgTool.relight.title',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    requiresImageEditModel: true,
+    order: 45,
+  },
+  {
+    id: 'erase',
+    labelKey: 'imgTool.mask.eraseTitle',
+    titleKey: 'imgTool.mask.eraseTitle',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    requiresImageEditModel: true,
+    order: 46,
+  },
+  {
+    id: 'inpaint',
+    labelKey: 'imgTool.mask.inpaintTitle',
+    titleKey: 'imgTool.mask.inpaintTitle',
+    category: 'more',
+    placement: 'pinnable',
+    defaultPinned: false,
+    requiresImageEditModel: true,
+    order: 47,
+  },
+]);

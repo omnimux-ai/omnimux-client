@@ -28,6 +28,9 @@ import {
 } from '../../src/canvas/editor/utils/planVideoFrameCaptureDownstream.ts';
 import { pathToFileURL } from 'node:url';
 import { createVideoFrameCaptureRoutes } from '../../src/workflow/routes/videoFrameCaptureRoutes.ts';
+import { getVideoToolDef } from '../../src/shared/videoTools/registry.ts';
+import zhDict from '../../src/canvas/i18n/dict.zh.ts';
+import enDict from '../../src/canvas/i18n/dict.en.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = join(here, '../..');
@@ -38,13 +41,11 @@ const { PNG } = require('pngjs');
 
 const pillSrc = read('src/canvas/editor/components/FloatingTopPill.tsx');
 const materialNodeSrc = read('src/canvas/editor/components/MaterialNode/index.tsx');
-const videoToolsRegistrySrc = read('src/shared/videoTools/registry.ts');
 const videoToolsHookSrc = read('src/canvas/editor/hooks/useVideoNodeTools.tsx');
 const apiClientSrc = read('src/canvas/bridge/apiClient.ts');
 const sharedApiSrc = read('src/shared/api.ts');
 const canvasRoutesSrc = read('src/workflow/routes/canvasRoutes.ts');
-const zhDict = read('src/canvas/i18n/dict.zh.ts');
-const enDict = read('src/canvas/i18n/dict.en.ts');
+const videoToolRouteGroupSrc = read('src/workflow/routes/groups/videoToolRoutes.ts');
 
 test('E2E 接线：片段截图胶囊、Portal 菜单保活、隐藏测量副本隔离与路由注册', () => {
   assert.match(pillSrc, /menuItems\?: FloatingPillMenuItem\[\]/);
@@ -55,10 +56,12 @@ test('E2E 接线：片段截图胶囊、Portal 菜单保活、隐藏测量副本
   assert.match(pillSrc, /data-pill-action-key=\{measureKey \? undefined : action\.key\}/);
   assert.match(pillSrc, /wf-floating-top-pill__more-group-label/);
 
-  assert.match(videoToolsRegistrySrc, /id: 'capture-frame'/);
-  assert.match(videoToolsRegistrySrc, /id: 'capture-frame-current'/);
-  assert.match(videoToolsRegistrySrc, /id: 'capture-frame-first'/);
-  assert.match(videoToolsRegistrySrc, /id: 'capture-frame-last'/);
+  const captureDef = getVideoToolDef('capture-frame');
+  assert.ok(captureDef);
+  const subItemIds = new Set((captureDef.subItems ?? []).map((item) => item.id));
+  assert.ok(subItemIds.has('capture-frame-current'));
+  assert.ok(subItemIds.has('capture-frame-first'));
+  assert.ok(subItemIds.has('capture-frame-last'));
   assert.match(videoToolsHookSrc, /def\.id === 'capture-frame'/);
   assert.match(materialNodeSrc, /useVideoNodeTools/);
   assert.match(materialNodeSrc, /onMenuOpenChange=\{setPillMenuOpen\}/);
@@ -75,7 +78,8 @@ test('E2E 接线：片段截图胶囊、Portal 菜单保活、隐藏测量副本
 
   assert.match(apiClientSrc, /WORKFLOW_API_ROUTES\.captureVideoFrame/);
   assert.match(sharedApiSrc, /workspaces\/\$\{workspaceId\}\/capture-frame/);
-  assert.match(canvasRoutesSrc, /createVideoFrameCaptureRoutes/);
+  assert.match(canvasRoutesSrc, /createVideoToolRouteGroup/);
+  assert.match(videoToolRouteGroupSrc, /createVideoFrameCaptureRoutes/);
 });
 
 test('E2E 文案：中英词典键齐备且无中点分隔符', () => {
@@ -93,18 +97,18 @@ test('E2E 文案：中英词典键齐备且无中点分隔符', () => {
     'captureFrame.noWorkspace',
     'captureFrame.noVideo',
   ];
+  const zhMap = new Map(Object.entries(zhDict));
+  const enMap = new Map(Object.entries(enDict));
   for (const key of keys) {
-    const zhMatch = zhDict.match(new RegExp(`'${key.replace(/\./g, '\\.')}':\\s*'([^']*)'`));
-    const enMatch = enDict.match(new RegExp(`'${key.replace(/\./g, '\\.')}':\\s*'([^']*)'`));
-    assert.ok(zhMatch, `missing zh key ${key}`);
-    assert.ok(enMatch, `missing en key ${key}`);
-    assert.equal(zhMatch[1].includes('·'), false, `zh key ${key} contains middot`);
-    assert.equal(enMatch[1].includes('·'), false, `en key ${key} contains middot`);
+    assert.ok(zhMap.has(key), `missing zh key ${key}`);
+    assert.ok(enMap.has(key), `missing en key ${key}`);
+    assert.equal(zhMap.get(key).includes('·'), false, `zh key ${key} contains middot`);
+    assert.equal(enMap.get(key).includes('·'), false, `en key ${key} contains middot`);
   }
-  assert.match(zhDict, /'pill\.captureFrame': '片段截图'/);
-  assert.match(zhDict, /'captureFrame\.currentFrame': '截取当前帧'/);
-  assert.match(zhDict, /'captureFrame\.firstFrame': '截取首帧'/);
-  assert.match(zhDict, /'captureFrame\.lastFrame': '截取尾帧'/);
+  assert.equal(zhDict['pill.captureFrame'], '片段截图');
+  assert.equal(zhDict['captureFrame.currentFrame'], '截取当前帧');
+  assert.equal(zhDict['captureFrame.firstFrame'], '截取首帧');
+  assert.equal(zhDict['captureFrame.lastFrame'], '截取尾帧');
 });
 
 test('E2E 宽度预算：350px 视频节点容纳 5 主胶囊 + 保存 + 会话，200px 窄节点折入更多', () => {

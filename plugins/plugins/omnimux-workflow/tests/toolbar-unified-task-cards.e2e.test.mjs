@@ -15,19 +15,19 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DERIVED_TASK_ORIGINS } from '../src/canvas/editor/utils/derivedTaskActivity.ts';
+import { getVideoToolDef } from '../src/shared/videoTools/registry.ts';
+import zhDict from '../src/canvas/i18n/dict.zh.ts';
+import enDict from '../src/canvas/i18n/dict.en.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = join(here, '..');
 const read = (rel) => readFileSync(join(pluginRoot, rel), 'utf8');
 
 const materialNodeSrc = read('src/canvas/editor/components/MaterialNode/index.tsx');
-const videoToolsRegistrySrc = read('src/shared/videoTools/registry.ts');
 const videoToolsHookSrc = read('src/canvas/editor/hooks/useVideoNodeTools.tsx');
 const operationsSrc = read('src/canvas/editor/components/MaterialNode/nodeMediaOperations.ts');
 const mediaCardBodySrc = read('src/canvas/editor/components/MaterialNode/CardBody/MediaCardBody.tsx');
 const tableNodeSrc = read('src/canvas/components/table-node/TableNode.tsx');
-const zhDict = read('src/canvas/i18n/dict.zh.ts');
-const enDict = read('src/canvas/i18n/dict.en.ts');
 
 test('E2E: 全部 7 个工具栏胶囊按钮均为纯触发器，无禁用态和运行中状态文案', () => {
   const inlineKeys = [
@@ -54,7 +54,7 @@ test('E2E: 全部 7 个工具栏胶囊按钮均为纯触发器，无禁用态和
   }
 
   for (const key of videoRegistryKeys) {
-    assert.match(videoToolsRegistrySrc, new RegExp(`id: '${key}'`), `VIDEO_TOOL_REGISTRY 缺少视频工具定义: ${key}`);
+    assert.ok(getVideoToolDef(key), `VIDEO_TOOL_REGISTRY 缺少视频工具定义: ${key}`);
   }
   assert.match(materialNodeSrc, /useVideoNodeTools\(/, 'MaterialNode 必须通过 useVideoNodeTools 构建视频工具栏');
   assert.doesNotMatch(videoToolsHookSrc, /\bdisabled\s*:/, '视频工具栏胶囊不得因任务运行禁用');
@@ -138,8 +138,8 @@ test('E2E: 中英双语字典包含全部新增 running 与 interrupted 文案�
     'extractVideo.toast.interrupted',
   ];
   for (const key of requiredKeys) {
-    assert.match(zhDict, new RegExp(`'${key}':`), `zh dict missing ${key}`);
-    assert.match(enDict, new RegExp(`'${key}':`), `en dict missing ${key}`);
+    assert.ok(key in zhDict, `zh dict missing ${key}`);
+    assert.ok(key in enDict, `en dict missing ${key}`);
   }
 });
 

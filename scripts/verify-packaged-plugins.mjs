@@ -14,7 +14,7 @@
  *   node scripts/verify-packaged-plugins.mjs [--payload <dir>] [--lock <file>] [--repo-root <dir>]
  */
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -25,6 +25,25 @@ const DEFAULT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 function readJson(path) {
   return JSON.parse(readFileSync(path, 'utf8'))
+}
+
+function findExcludedExtensionLeaks(rootDir, directory, extension) {
+  const startDir = join(rootDir, directory)
+  if (!existsSync(startDir)) return []
+  const leaks = []
+  const walk = (absDir, relPrefix) => {
+    for (const entry of readdirSync(absDir, { withFileTypes: true })) {
+      const rel = `${relPrefix}/${entry.name}`
+      const abs = join(absDir, entry.name)
+      if (entry.isDirectory()) {
+        walk(abs, rel)
+      } else if (entry.name.endsWith(extension)) {
+        leaks.push(rel)
+      }
+    }
+  }
+  walk(startDir, directory)
+  return leaks
 }
 
 function digest(path) {
@@ -104,7 +123,16 @@ export function verifyPackagedPlugins(options = {}) {
     for (const pattern of local.files ?? []) {
       if (!pattern.startsWith('!')) continue
       const excluded = pattern.slice(1).replace(/^\.\//u, '')
-      if (existsSync(join(packagedDir, excluded))) problems.push(`${plugin.name}: excluded path ${excluded} was packaged`)
+      const nestedExtension = /^(.+)\/\*\*\/\*(\.[^/]+)$/u.exec(excluded)
+      if (nestedExtension !== null) {
+        const [, dir, ext] = nestedExtension
+        for (const leak of findExcludedExtensionLeaks(packagedDir, dir, ext)) {
+          problems.push(`${plugin.name}: excluded pattern ${excluded} matched ${leak}`)
+        }
+        continue
+      }
+      const stripped = excluded.replace(/\/(?:\*\*(?:\/\*)?)?$/u, '')
+      if (existsSync(join(packagedDir, stripped))) problems.push(`${plugin.name}: excluded path ${excluded} was packaged`)
     }
     verified.push({ name: plugin.name, version: plugin.version, main })
   }

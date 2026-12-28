@@ -8,6 +8,7 @@ import { runInThisContext } from 'node:vm'
 import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
+import { zh, en } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../..')
@@ -559,7 +560,6 @@ test('PR 2: TaskActionDock gesture-hold freeze, >1 steer collapse, relative age,
 
 test('PR 2: popovers, styles.css, SPDX, and paired locales stay compliant with DESIGN.md v3.0', () => {
   const css = readFileSync(join(here, 'styles.css'), 'utf8')
-  const localesSrc = readFileSync(join(here, 'locales.js'), 'utf8')
   const pickerSrc = readFileSync(join(here, 'GroupReplyPicker.jsx'), 'utf8')
   assert.match(pickerSrc, /SPDX-License-Identifier:\s*AGPL-3\.0-only/)
   for (const sel of ['.omx-room-members-popover', '.omx-reply-picker-popover']) {
@@ -570,7 +570,7 @@ test('PR 2: popovers, styles.css, SPDX, and paired locales stay compliant with D
   assert.equal(/backdrop-filter/i.test(css), false)
   assert.equal(/transition\s*:\s*all\b/i.test(css), false)
   assert.equal(/background:\s*var\(--dsw-alias-bg-layer-1\)/.test(css), false)
-  assert.equal(localesSrc.includes('\u00b7'), false)
+  assert.equal([...Object.values(zh), ...Object.values(en)].some((v) => String(v).includes('\u00b7')), false)
   const keys = [
     'replyToLabel', 'replyPickerTitle', 'replyPickerAll', 'replyPickerAllHint',
     'roomMembersTriggerLabel', 'roomMemberIdle', 'roomMemberMentionAction', 'roomOpenSettings',
@@ -579,7 +579,7 @@ test('PR 2: popovers, styles.css, SPDX, and paired locales stay compliant with D
     'workerAgeJustNow', 'workerAgeMinutes', 'workerAgeHours',
   ]
   for (const key of keys) {
-    const matches = localesSrc.match(new RegExp(`^\\s*${key}:`, 'gm')) ?? []
-    assert.equal(matches.length, 2, `locale key ${key} must exist in both zh and en`)
+    assert.ok(key in zh, `locale key ${key} must exist in zh`)
+    assert.ok(key in en, `locale key ${key} must exist in en`)
   }
 })

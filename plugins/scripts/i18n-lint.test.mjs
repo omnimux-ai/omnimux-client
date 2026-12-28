@@ -155,4 +155,44 @@ describe('i18n-lint.mjs', () => {
       assert.ok(result.errors.some((e) => /\[Manifest Middot Issue\].*dsh\.manifest\.json:1/.test(e)))
     })
   })
+
+  it('recursively scans split imported locale sub-files exactly once and preserves parity checks', () => {
+    makeFixturePlugin((rootDir, pDir) => {
+      mkdirSync(join(pDir, 'src/canvas/i18n/domains'), { recursive: true })
+      mkdirSync(join(pDir, 'src/client/locales'), { recursive: true })
+      writeFileSync(
+        join(pDir, 'src/canvas/i18n/domains/core.ts'),
+        [
+          "export const zh = { a: '一键生成', b: '甲 · 乙', onlyZh: '缺失' } as const",
+          "export const en = { a: 'Generate', b: 'A B' } as const",
+        ].join('\n'),
+      )
+      writeFileSync(
+        join(pDir, 'src/canvas/i18n/dict.zh.ts'),
+        "import { zh as coreZh } from './domains/core.ts'\nconst zh = { ...coreZh } as const\nexport default zh\n",
+      )
+      writeFileSync(
+        join(pDir, 'src/canvas/i18n/dict.en.ts'),
+        "import { en as coreEn } from './domains/core.ts'\nconst en = { ...coreEn }\nexport default en\n",
+      )
+      writeFileSync(
+        join(pDir, 'src/client/locales/sub.js'),
+        "export const zh = { c: '我已完成' }\nexport const en = { c: 'Done' }\n",
+      )
+      writeFileSync(
+        join(pDir, 'src/client/locales.js'),
+        [
+          "import { zh as subZh, en as subEn } from './locales/sub.js'",
+          'export const zh = { ...subZh }',
+          'export const en = { ...subEn }',
+        ].join('\n'),
+      )
+      const result = lintI18n(rootDir)
+      assert.equal(result.errors.filter((e) => /\[Forbidden Term\].*domains\/core\.ts:1/.test(e)).length, 1)
+      assert.equal(result.errors.filter((e) => /\[Forbidden Middot\].*domains\/core\.ts:1/.test(e)).length, 1)
+      assert.equal(result.errors.filter((e) => /\[Forbidden Term\].*locales\/sub\.js:1/.test(e)).length, 1)
+      assert.equal(result.errors.filter((e) => /\[Key Parity\].*dict\.\{zh,en\}\.ts.*missing in en \(1\): onlyZh/.test(e)).length, 1)
+      assert.equal(result.errors.length, 4)
+    })
+  })
 })

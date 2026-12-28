@@ -227,7 +227,14 @@ type Keep = (path: string, name: string) => boolean
  * @param destination - Where it lands.
  * @param keep - Decides each entry below `source` by its relative path and base name.
  */
-function copyTree(source: string, destination: string, keep: Keep, extensionFilters: readonly ExtensionFilter[] = [], packagePrefix = ''): void {
+function copyTree(
+  source: string,
+  destination: string,
+  keep: Keep,
+  extensionFilters: readonly ExtensionFilter[] = [],
+  packagePrefix = '',
+  excludedExtensionFilters: readonly ExtensionFilter[] = [],
+): void {
   mkdirSync(dirname(destination), { recursive: true })
   cpSync(source, destination, {
     recursive: true, dereference: true,
@@ -238,6 +245,10 @@ function copyTree(source: string, destination: string, keep: Keep, extensionFilt
       const name = parts.at(-1)!
       if (!keep(parts.join('/'), name)) return false
       const packagePath = packagePrefix === '' ? rel.split(sep).join('/') : `${packagePrefix}/${rel.split(sep).join('/')}`
+      if (excludedExtensionFilters.length > 0 && !statSync(path).isDirectory()
+        && matchesExtensionFilter(excludedExtensionFilters, packagePath, name)) {
+        return false
+      }
       const filters = extensionFilters.filter(filter => packagePath === filter.directory || packagePath.startsWith(`${filter.directory}/`))
       if (filters.length === 0 || statSync(path).isDirectory()) return true
       return filters.some(filter => filter.extensions.some(extension => name.endsWith(extension)))
@@ -249,7 +260,7 @@ function copyTree(source: string, destination: string, keep: Keep, extensionFilt
 export interface ExtensionFilter {
   /** Slash-separated package-relative directory the restriction applies below. */
   readonly directory: string
-  /** Extensions kept below that directory, in declaration order. */
+  /** Extensions kept or excluded below that directory, in declaration order. */
   readonly extensions: readonly string[]
 }
 
@@ -261,12 +272,15 @@ export interface PublishedTree {
   readonly excluded: readonly string[]
   /** Extension restrictions from nested extension-glob file patterns. */
   readonly extensionFilters: readonly ExtensionFilter[]
+  /** Extension exclusions from negated nested extension-glob file patterns. */
+  readonly excludedExtensionFilters: readonly ExtensionFilter[]
 }
 
 /**
  * The tree a workspace package publishes: the manifest, its readme and license files, the main
- * entry and the `files` list, as an installer would receive them. Literal names, `directory/**`
- * forms and npm's `!path` exclusions are supported; other globs stop the build rather than guess.
+ * entry and the `files` list, as an installer would receive them. Literal names, directory subtree
+ * globs, positive or negated nested extension globs, and npm's `!path` exclusions are supported;
+ * other globs stop the build rather than guess.
  * @param packageDir - Workspace package directory.
  * @returns Published entries and the exclusions that apply beneath them.
  */
@@ -275,21 +289,30 @@ export function publishedTree(packageDir: string): PublishedTree {
   const entries = new Set(['package.json'])
   const excluded = new Set<string>()
   const extensionFilters: ExtensionFilter[] = []
+  const excludedExtensionFilters: ExtensionFilter[] = []
   for (const name of readdirSync(packageDir)) if (/^(?:readme|licen[cs]e)(?:\..*)?$/iu.test(name)) entries.add(name)
   if (manifest.main !== undefined && existsSync(join(packageDir, manifest.main))) entries.add(manifest.main.replace(/^\.\//u, ''))
   for (const pattern of manifest.files ?? []) {
     const negated = pattern.startsWith('!')
     const rawEntry = (negated ? pattern.slice(1) : pattern).replace(/^\.\//u, '')
-    // npm treats `dir/**/*.ext` as every matching file below dir, not a literal name.
+    // npm treats `dir/**/*.ext` (and `!dir/**/*.ext`) as every matching file below dir, not a literal name.
     // Only this nested extension form is special; every other unknown glob still fails.
-    const nestedExtension = /^(.+)\/\*\*\/\*\.[^/]+$/u.exec(rawEntry)
-    if (!negated && nestedExtension !== null) {
+    const nestedExtension = /^(.+)\/\*\*\/\*(\.[^/]+)$/u.exec(rawEntry)
+    if (nestedExtension !== null) {
       const directory = nestedExtension[1]!
-      const extension = rawEntry.slice(directory.length + '/**/*'.length)
-      if (directory === '' || !/^\.[0-9A-Za-z.]+$/u.test(extension) || directory.split('/').some(part => part === '.' || part === '..')) {
+      const extension = nestedExtension[2]!
+      if (
+        directory === ''
+        || /[*?[\]{}!]/u.test(directory)
+        || !/^\.[0-9A-Za-z.]+$/u.test(extension)
+        || extension.includes('..')
+        || directory.split('/').some(part => part === '' || part === '.' || part === '..')
+      ) {
         throw new Error(`Next payload: unsupported files pattern ${JSON.stringify(pattern)} in ${manifest.name ?? packageDir}`)
       }
-      if (existsSync(join(packageDir, directory))) {
+      if (negated) {
+        excludedExtensionFilters.push({ directory, extensions: [extension] })
+      } else if (existsSync(join(packageDir, directory))) {
         entries.add(directory)
         extensionFilters.push({ directory, extensions: [extension] })
       }
@@ -307,6 +330,7 @@ export function publishedTree(packageDir: string): PublishedTree {
     entries: sorted.filter(entry => !sorted.some(other => other !== entry && entry.startsWith(`${other}/`))),
     excluded: [...excluded].sort(),
     extensionFilters,
+    excludedExtensionFilters,
   }
 }
 
@@ -347,7 +371,7 @@ function copyPackage(pkg: ClosurePackage, modules: string, target: NextPackaging
   const keep: Keep = (path, name) => baseKeep(path, name)
     && nextRuntimeFileExclusion(`${pkg.destination}/${path}`, target) === undefined
   if (!pkg.workspace) { copyTree(pkg.source, destination, keep); return }
-  const { entries, excluded, extensionFilters } = publishedTree(pkg.source)
+  const { entries, excluded, extensionFilters, excludedExtensionFilters } = publishedTree(pkg.source)
   for (const entry of entries) {
     if (!workspaceKeep(entry, basename(entry))) continue
     copyTree(join(pkg.source, entry), join(destination, entry),
@@ -357,7 +381,7 @@ function copyPackage(pkg: ClosurePackage, modules: string, target: NextPackaging
           && nextRuntimeFileExclusion(`${pkg.destination}/${packagePath}`, target,
             { allowTypeDeclarations: matchesExtensionFilter(extensionFilters, packagePath, name) }) === undefined
       },
-      extensionFilters, entry)
+      extensionFilters, entry, excludedExtensionFilters)
   }
   // uv's npm platform packages ship bin/uv as 0644. Its postinstall normally adds execution
   // bits, but dependency scripts are disabled here. Normalize the copied payload before sealing.

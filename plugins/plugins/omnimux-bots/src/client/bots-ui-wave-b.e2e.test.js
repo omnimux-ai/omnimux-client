@@ -9,6 +9,7 @@ import { runInThisContext } from 'node:vm'
 import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
+import { zh, en } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../..')
@@ -145,7 +146,6 @@ function makeRoomClient({
 
 test('Wave B: styles.css and locales.js invariants', () => {
   const css = readFileSync(join(here, 'styles.css'), 'utf8')
-  const localesSrc = readFileSync(join(here, 'locales.js'), 'utf8')
 
   const requiredKeys = [
     'roomJumpToLatestUnread',
@@ -157,10 +157,10 @@ test('Wave B: styles.css and locales.js invariants', () => {
     'roomLiveTool',
   ]
   for (const key of requiredKeys) {
-    const matches = localesSrc.match(new RegExp(`^\\s*${key}:`, 'gm')) ?? []
-    assert.equal(matches.length, 2, `locale key ${key} must exist in both zh and en`)
+    assert.ok(key in zh, `locale key ${key} must exist in zh`)
+    assert.ok(key in en, `locale key ${key} must exist in en`)
   }
-  assert.equal(localesSrc.includes('\u00b7'), false)
+  assert.equal([...Object.values(zh), ...Object.values(en)].some((v) => String(v).includes('\u00b7')), false)
 
   assert.match(css, /\.omx-room-code\s*\{[^}]*font-family:[^}]*SF Mono[^}]*\}/s)
   assert.match(css, /\.omx-room-code\s*\{[^}]*border-radius:\s*var\(--dsw-radius-xs,\s*4px\)/s)
