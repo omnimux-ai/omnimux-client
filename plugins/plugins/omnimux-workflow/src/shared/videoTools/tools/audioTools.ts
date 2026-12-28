@@ -20,3 +20,11 @@ export const SEPARATE_AV_VIDEO_TOOL: VideoToolDef = {
     { id: 'separate-av-music', labelKey: 'separateAv.music', iconKey: 'Music' },
   ],
 };
+
+export const MULTILINGUAL_DUB_VIDEO_TOOL: VideoToolDef = {
+  id: 'multilingual-dub',
+  labelKey: 'pill.multilingualDub',
+  iconKey: 'Languages',
+  category: 'audio',
+  pinnable: true,
+};

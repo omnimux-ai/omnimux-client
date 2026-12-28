@@ -158,6 +158,7 @@ export const zh = {
   "pill.creativeIntro": "创意片头",
   "pill.hdUpscale": "高清",
   "pill.smartMatting": "智能抠像",
+  "pill.multilingualDub": "多语种翻配",
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
@@ -320,4 +321,5 @@ export const en: Record<keyof typeof zh, string> = {
   "pill.creativeIntro": "Creative Intro",
   "pill.hdUpscale": "HD",
   "pill.smartMatting": "Smart Matting",
+  "pill.multilingualDub": "Multilingual Dub",
 };

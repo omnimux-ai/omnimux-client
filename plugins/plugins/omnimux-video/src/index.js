@@ -15,8 +15,8 @@ export const inject = ['tools']
 export { Config }
 
 const PROCESS_DESCRIPTION =
-  'Local ffmpeg/audio processing (23 capabilities; input holds fields; dest is file or dir). ' +
-  'Inputs: abs paths or http(s) URLs. Forensics/survey/clean/drive/audio/stems/cuts/compare/retime/export/depth/matting.'
+  'Local ffmpeg/audio processing (24 capabilities; input holds fields; dest is file or dir). ' +
+  'Inputs: abs paths or http(s) URLs. Forensics/survey/clean/drive/audio/stems/mix/cuts/compare/retime/export/depth/matting.'
 
 const MATTING_DESCRIPTION = 'Portrait (MODNet) or chroma-key (FFmpeg) matting; extra opts via video_process.'
 
@@ -272,7 +272,8 @@ export function apply(ctx, config = {}) {
           'video_drive_prep:{mode?:prepare|join,videoUrl?,regions?,minSegmentSeconds?,maxSegmentSeconds?,beats?,shotCuts?,segments[]?,shotBoundaries[]?,keepAudio?}. ' +
           'slideshow_export:{imageUrls[],durationPerImage?,aspectRatio?,resolution?,transitionType?,audioUrl?}. ' +
           'video_export:{clips[],resolution?,aspectRatio?,subtitles?,timeline?}. ' +
-          'video_depth:{videoUrl,mode?,maxEdge?,invert?,sideBySide?,keepAudio?,provider?,fps?}.',
+          'video_depth:{videoUrl,mode?,maxEdge?,invert?,sideBySide?,keepAudio?,provider?,fps?}. ' +
+          'video_audio_mix:{videoUrl,audioUrl,bgmUrl?,audioVolume?,bgmVolume?,offsetSec?,fitDuration?}.',
       },
       dest: {
         type: 'string',

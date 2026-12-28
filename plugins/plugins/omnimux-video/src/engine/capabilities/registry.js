@@ -20,6 +20,7 @@ import * as slideshow from './slideshow.js'
 import * as videoExport from './export.js'
 import * as depth from './depth.js'
 import * as matting from './matting.js'
+import * as audioMix from './audio-mix.js'
 
 /**
  * Slug registry: every capability module exposes
@@ -49,6 +50,7 @@ export const CAPABILITIES = {
   video_export: videoExport,
   video_depth: depth,
   video_matting: matting,
+  video_audio_mix: audioMix,
 }
 
 export const SLUGS = Object.keys(CAPABILITIES)

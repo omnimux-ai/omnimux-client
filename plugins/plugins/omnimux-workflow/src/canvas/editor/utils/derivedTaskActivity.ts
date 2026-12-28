@@ -34,6 +34,7 @@ export const DERIVED_TASK_ORIGINS = [
   'video_reverse_prompt',
   'video_frame_breakdown',
   'video_matting',
+  'video_dubbing',
 ] as const;
 
 export type DerivedTaskOrigin = (typeof DERIVED_TASK_ORIGINS)[number];

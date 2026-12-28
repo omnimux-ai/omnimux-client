@@ -412,6 +412,28 @@ export function runVideoMatting(
   );
 }
 
+/** 视频节点：多语种配音准备（音轨分离、转写、翻译） */
+export function prepareVideoDubbing(
+  workspaceId: string,
+  payload: import('../../workflow/videoDubbing/schema.ts').VideoDubPrepareRequest,
+): Promise<ApiResult<import('../../workflow/videoDubbing/schema.ts').VideoDubPrepareResponse>> {
+  return request<import('../../workflow/videoDubbing/schema.ts').VideoDubPrepareResponse>(
+    WORKFLOW_API_ROUTES.videoDubPrepare(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload },
+  );
+}
+
+/** 视频节点：多语种配音合成与混音 */
+export function renderVideoDubbing(
+  workspaceId: string,
+  payload: import('../../workflow/videoDubbing/schema.ts').VideoDubRenderRequest,
+): Promise<ApiResult<import('../../workflow/videoDubbing/schema.ts').VideoDubRenderResponse>> {
+  return request<import('../../workflow/videoDubbing/schema.ts').VideoDubRenderResponse>(
+    WORKFLOW_API_ROUTES.videoDubRender(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload },
+  );
+}
+
 /** 视频节点：音视频分离或提取人声/伴奏分轨 */
 export function separateVideoAv(
   workspaceId: string,
