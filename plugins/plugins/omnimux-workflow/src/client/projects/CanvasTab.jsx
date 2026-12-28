@@ -13,7 +13,7 @@ import { CanvasBridge, CanvasLoadingState } from '../CanvasBridge.jsx'
 import { injectWorkflowStyles } from '../styles.js'
 import { NewLocalProjectDialog } from './NewLocalProjectDialog.jsx'
 import { runNewProject } from './newProject.js'
-import { applyProjectCanvasRatio, CANVAS_TAB_ID } from './projectCanvas.js'
+import { CANVAS_TAB_ID } from './projectCanvas.js'
 import { resolveWorkspaceContextPage, useWorkspaceContext } from './workspace-context.js'
 import { sameClipBinding } from '../../shared/clip/clipEvents.ts'
 import { claimCanvasClipNavigation, readCanvasClipNavigation, visibleClipBinding } from './canvasClipNavigation.js'
@@ -52,7 +52,6 @@ export function CanvasTab({
   ctx,
   t,
   visible,
-  store,
   scope,
   tab,
   sessions: propSessions,
@@ -165,60 +164,6 @@ export function CanvasTab({
       else api.unregisterContextContributor?.(CANVAS_TAB_ID)
     }
   }, [targetWorkspaceId, visible])
-
-  useEffect(() => {
-    if (!visible || !sessionId) return undefined
-    let cancelled = false
-    let timer = 0
-    let attempts = 0
-    const tick = (force = false) => {
-      if (cancelled) return
-      if (typeof document !== 'undefined' && (document.body?.hasAttribute('data-dsh-sidebar-dragging') || document.querySelector?.('[data-dragging]'))) {
-        return
-      }
-      const result = applyProjectCanvasRatio(null, sessionId, store, {}, force)
-      if (result === undefined && attempts < 80) {
-        attempts += 1
-        timer = window.setTimeout(() => tick(force), 50)
-      }
-    }
-    tick()
-
-    let sidebarObserver = null
-    let lastSidebarWidth = null
-    try {
-      const sidebarEl = typeof document !== 'undefined'
-        ? document.querySelector('[data-pane="sidebar"], [class*="sidebarCol"]')
-        : null
-      if (sidebarEl && typeof ResizeObserver === 'function') {
-        sidebarObserver = new ResizeObserver(() => {
-          if (cancelled) return
-          if (typeof document !== 'undefined' && (document.body?.hasAttribute('data-dsh-sidebar-dragging') || document.querySelector?.('[data-dragging]'))) {
-            return
-          }
-          const w = Math.round(sidebarEl.getBoundingClientRect().width)
-          if (lastSidebarWidth !== null && Math.abs(w - lastSidebarWidth) < 2) return
-          lastSidebarWidth = w
-          tick(false)
-        })
-        sidebarObserver.observe(sidebarEl)
-      }
-    } catch {
-      // ignore optional observer failures
-    }
-
-    const onResize = () => {
-      if (!cancelled) tick(false)
-    }
-    if (typeof window !== 'undefined') window.addEventListener('resize', onResize)
-
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-      sidebarObserver?.disconnect?.()
-      if (typeof window !== 'undefined') window.removeEventListener('resize', onResize)
-    }
-  }, [visible, sessionId, store])
 
   const onClose = useCallback(() => {}, [])
 

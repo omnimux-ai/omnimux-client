@@ -51,7 +51,6 @@ import {
   tagWorkbenchPanel,
 } from './split-min-chrome.js'
 import {
-  resetWorkbenchWidthMemory,
   setWorkbenchFocus,
 } from './split-focus-width.js'
 
@@ -60,7 +59,6 @@ export {
   WORKBENCH_SPLIT_MIN_STYLE_ID,
   clampLiveSplitDom,
   ensureSplitMinChrome,
-  resetWorkbenchWidthMemory,
   setWorkbenchFocus,
   syncSplitMaxCssVar,
   tagWorkbenchPanel,

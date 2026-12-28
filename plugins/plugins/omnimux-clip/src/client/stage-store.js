@@ -48,7 +48,7 @@ export function getActiveClipSession(sessionId) {
 
 export function createStageStore(getStage) {
   // Overlay is canvas-portal only. Do not restore a leftover product-stage
-  // claim from localStorage — that chrome hides `[data-dsh-panel-host]`.
+  // claim from localStorage — that chrome hides the right sidebar host.
   let standaloneOpen = false
 
   /** @type {Map<string, { source: 'canvas' | 'sidebar' | 'agent', sessionId?: string, workspaceId?: string, nodeId?: string, nodeTitle?: string, projectId?: string, draftSchema?: unknown, upstreamInputs?: unknown, mediaReturn?: unknown, queued?: boolean }>} */

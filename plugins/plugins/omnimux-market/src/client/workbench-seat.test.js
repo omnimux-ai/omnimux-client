@@ -14,7 +14,7 @@ describe('market workbench seat (sidebar must not claim overlay)', () => {
     assert.doesNotMatch(source, /__omnimuxStage\.claim/)
   })
 
-  it('client apply registers plaza tab on betterSidebar', () => {
+  it('client apply registers plaza tab on native sidebarRightTabs', () => {
     const source = readFileSync(join(here, 'apply.js'), 'utf8')
     assert.match(source, /PLAZA_TAB_ID/)
     assert.match(source, /registerPlazaTab/)

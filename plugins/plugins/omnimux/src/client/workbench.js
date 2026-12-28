@@ -69,7 +69,6 @@ import {
 } from './workbench/event-bus.js'
 import {
   reconcileRightbarFromRatio,
-  resetWorkbenchWidthMemory,
   setWorkbenchFocus,
   installSplitConversationMin,
   uninstallSplitConversationMin,
@@ -140,7 +139,6 @@ export {
   installSplitConversationMin,
   uninstallSplitConversationMin,
   setWorkbenchFocus,
-  resetWorkbenchWidthMemory,
   reconcileRightbarFromRatio,
   settleConversationRatioAfterDrag,
 } from './workbench/split-layout.js'
@@ -262,7 +260,6 @@ export function resetWorkbenchForTests(target = hostWindow()) {
   resetSidebarControllerForTests()
   resetWorkbenchHostAdapter()
   resetWorkbenchListeners()
-  resetWorkbenchWidthMemory()
   resetWorkbenchFocusMemory()
   resetWorkbenchGeometryMemory()
   resetConversationCollapseForTests()

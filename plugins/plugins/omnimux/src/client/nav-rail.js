@@ -382,9 +382,7 @@ html[${NAV_RAIL_ACTIVE_ATTR}="1"][${NAV_RAIL_VIEW_ATTR}="business"]:not([data-om
 /* 对话收起且次级会话栏收起时，右侧未标注模式的旧版面板扣除 52px 固定轨宽度 */
 html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-omnimux-conversation-collapsed][${LEFT_COLLAPSED_HTML_ATTR}] .dshDesktopRightbarSurface [class*="_panel"]:not([data-sidebar-right-panel]):not([class*="bottom"]):not([class*="Hidden"]),
 html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-omnimux-conversation-collapsed][${LEFT_COLLAPSED_HTML_ATTR}] [data-rightbar-col] > [class*="_panel"]:not([data-sidebar-right-panel]):not([class*="bottom"]):not([class*="Hidden"]),
-html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-omnimux-conversation-collapsed][${LEFT_COLLAPSED_HTML_ATTR}] [class*="rightbarCol"] > [class*="_panel"]:not([data-sidebar-right-panel]):not([class*="bottom"]):not([class*="Hidden"]),
-html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-omnimux-conversation-collapsed][${LEFT_COLLAPSED_HTML_ATTR}] [data-rightbar-col] [data-dsh-panel-host] > [class*="_panel"]:not([data-sidebar-right-panel]):not([class*="bottom"]):not([class*="Hidden"]),
-html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-omnimux-conversation-collapsed][${LEFT_COLLAPSED_HTML_ATTR}] [class*="rightbarCol"] [data-dsh-panel-host] > [class*="_panel"]:not([data-sidebar-right-panel]):not([class*="bottom"]):not([class*="Hidden"]) {
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-omnimux-conversation-collapsed][${LEFT_COLLAPSED_HTML_ATTR}] [class*="rightbarCol"] > [class*="_panel"]:not([data-sidebar-right-panel]):not([class*="bottom"]):not([class*="Hidden"]) {
   width: calc(100vw - var(${NAV_RAIL_WIDTH_VAR}, ${NAV_RAIL_WIDTH_PX}px)) !important;
 }
 
