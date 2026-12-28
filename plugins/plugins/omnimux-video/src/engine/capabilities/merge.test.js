@@ -119,3 +119,68 @@ test('merge: normalize mode respects keepAudio false', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('merge: validate rejects non-string mode arrays', () => {
+  assert.throws(
+    () => merge.validate({ videoUrls: ['/a.mp4', '/b.mp4'], mode: ['auto'] }),
+    (e) => e instanceof VideoError && e.code === 'video-invalid-input',
+  )
+})
+
+test('merge: findAutoMergeMismatch flags missing fps, attached_pic ignored, and audio sub-params', () => {
+  const p1 = merge.parseMergeProbe(JSON.stringify({
+    streams: [
+      { codec_type: 'video', codec_name: 'h264', profile: 'High', width: 640, height: 360, pix_fmt: 'yuv420p', time_base: '1/15360', avg_frame_rate: '30/1', disposition: { attached_pic: 1 } },
+      { codec_type: 'video', codec_name: 'h264', profile: 'Main', width: 640, height: 360, pix_fmt: 'yuv420p', time_base: '1/15360', avg_frame_rate: '30/1', duration: 'N/A' },
+      { codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', sample_fmt: 'fltp', channels: 2, channel_layout: 'stereo', duration: '1.8' },
+    ],
+  }))
+  assert.equal(p1.video.profile, 'Main')
+  assert.equal(p1.durationSeconds, 1.8)
+
+  const pMissingFps = { ...p1, video: { ...p1.video, fps: 0 } }
+  assert.equal(merge.findAutoMergeMismatch([p1, pMissingFps], true), 'fps')
+
+  const pDiffLayout = { ...p1, audio: { ...p1.audio, channel_layout: 'mono' } }
+  assert.equal(merge.findAutoMergeMismatch([p1, pDiffLayout], true), 'audio_channel_layout')
+
+  const pDiffProfile = { ...p1, video: { ...p1.video, profile: 'High' } }
+  assert.equal(merge.findAutoMergeMismatch([p1, pDiffProfile], true), 'profile')
+})
+
+test('merge: default mode copy keeps stream-copy behavior and supports special chars & >2 clips', async () => {
+  const dir = await mkdtemp(join(tmpdir(), "omnimux video 'merge'-"))
+  const calls = []
+  const ctx = {
+    dest: join(dir, 'out.mp4'),
+    tmpDir: dir,
+    materialize: async (u) => u,
+    runFprobe: async () => JSON.stringify({
+      streams: [{ codec_name: 'h264', width: 321, height: 241, pix_fmt: 'yuv420p' }],
+    }),
+    runFfmpeg: async (a) => calls.push(a),
+    addFile() {},
+  }
+  try {
+    const out = await merge.execute({ videoUrls: ["/a'1.mp4", '/b 2.mp4', '/c.mp4'] }, ctx)
+    assert.equal(calls.length, 1)
+    assert.equal(out.result.appliedMode, 'copy')
+    assert.equal(out.result.normalized, false)
+    assert.equal(out.result.clipCount, 3)
+
+    const normArgs = merge.buildNormalizeMergeArgs(
+      ["/a'1.mp4", '/b 2.mp4', '/c.mp4'],
+      [
+        { video: { width: 321, height: 241, fps: 30 }, audio: null, durationSeconds: 0.02 },
+        { video: { width: 321, height: 241, fps: 30 }, audio: null, durationSeconds: 1.0 },
+        { video: { width: 321, height: 241, fps: 30 }, audio: null, durationSeconds: 1.0 },
+      ],
+      { width: 322, height: 242, fps: 30, outputAudio: true, dest: join(dir, 'norm.mp4') },
+    )
+    const filter = normArgs[normArgs.indexOf('-filter_complex') + 1]
+    assert.match(filter, /atrim=0:0\.0200/)
+    assert.match(filter, /concat=n=3:v=1:a=1\[vout\]\[aout\]/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

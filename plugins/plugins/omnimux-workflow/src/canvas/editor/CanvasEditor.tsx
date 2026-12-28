@@ -427,6 +427,12 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   );
 
   const [mergeModalClips, setMergeModalClips] = useState<VideoMergeClipSummary[] | null>(null);
+  const mergeModalWorkspaceIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setMergeModalClips(null);
+    mergeModalWorkspaceIdRef.current = null;
+  }, [workspaceId]);
 
   const isMergeTargetActive = useCallback(
     (targetWorkspaceId: string, targetNodeId: string) =>
@@ -460,6 +466,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       toast.warning(t('multiSelect.toast.needTwoReadyVideos'));
       return;
     }
+    mergeModalWorkspaceIdRef.current = workspaceIdRef.current;
     setMergeModalClips(plan.readyClips);
   }, [hiddenNodeIds, t]);
 
@@ -2058,10 +2065,16 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         open={mergeModalClips !== null}
         clips={mergeModalClips ?? []}
         onConfirm={(orderedClips, draft) => {
+          const openedWs = mergeModalWorkspaceIdRef.current;
           setMergeModalClips(null);
+          mergeModalWorkspaceIdRef.current = null;
+          if (!openedWs || openedWs !== workspaceIdRef.current) return;
           void videoMergeAction.runMergeVideos(orderedClips, draft);
         }}
-        onClose={() => setMergeModalClips(null)}
+        onClose={() => {
+          setMergeModalClips(null);
+          mergeModalWorkspaceIdRef.current = null;
+        }}
       />
     </div>
   );

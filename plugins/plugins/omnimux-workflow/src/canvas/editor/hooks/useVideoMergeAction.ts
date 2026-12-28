@@ -8,6 +8,7 @@ import { runVideoMerge } from '../../bridge/apiClient.ts';
 import { useCanvasStore } from '../../store/canvasStore';
 import { toast } from '../../ui';
 import {
+  VIDEO_MERGE_MAX_CLIPS,
   buildVideoMergeNodeLabel,
   normalizeVideoMergeDraft,
   validateVideoMergeRequestDraft,
@@ -97,7 +98,17 @@ export function useVideoMergeAction(input: UseVideoMergeActionInput) {
       : undefined;
     const validated = validateVideoMergeRequestDraft(orderedClips.length, rawDraft, totalDuration);
     if (!validated.ok) {
-      toast.error(validated.message || t('videoMerge.toast.invalidParams'));
+      const errKey =
+        validated.reason === 'too_few_clips'
+          ? 'videoMerge.err.tooFewClips'
+          : validated.reason === 'too_many_clips'
+            ? 'videoMerge.err.tooManyClips'
+            : validated.reason === 'invalid_mode'
+              ? 'videoMerge.err.invalidMode'
+              : rawDraft.mode === 'copy'
+                ? 'videoMerge.err.tooLongCopy'
+                : 'videoMerge.err.tooLongAuto';
+      toast.error(t(errKey));
       return false;
     }
     const workspaceId = getWorkspaceId() ?? '';
@@ -210,13 +221,18 @@ export function useVideoMergeAction(input: UseVideoMergeActionInput) {
       const srcId = ids[i] ?? '';
       const srcNode = srcId ? store.nodes.find((n) => n.id === srcId) : undefined;
       const latestPath = readLocalNodeVideoPath(srcNode?.data as Record<string, unknown> | undefined);
-      const fallbackPath = typeof savedPaths[i] === 'string' ? savedPaths[i]!.trim() : '';
+      const rawFallback = typeof savedPaths[i] === 'string' ? savedPaths[i]!.trim() : '';
+      const fallbackPath = rawFallback && !REMOTE_OR_PROTOCOL_REL_RE.test(rawFallback) ? rawFallback : '';
       const videoPath = latestPath || fallbackPath;
       if (!videoPath) continue;
       clips.push({ nodeId: srcId || `clip_${i + 1}`, videoPath });
     }
     if (clips.length < 2) {
       toast.error(t('videoMerge.toast.needTwoSources'));
+      return;
+    }
+    if (clips.length > VIDEO_MERGE_MAX_CLIPS) {
+      toast.error(t('videoMerge.err.tooManyClips'));
       return;
     }
     const draft = normalizeVideoMergeDraft(savedDraft);

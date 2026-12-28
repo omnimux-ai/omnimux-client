@@ -57,8 +57,9 @@ export const VideoMergeModal: React.FC<VideoMergeModalProps> = ({
   }, [clips, open]);
 
   useEffect(() => () => {
-    if (wasOpenRef.current && prevFocusRef.current?.isConnected) {
-      prevFocusRef.current.focus();
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      if (prevFocusRef.current?.isConnected) prevFocusRef.current.focus();
       prevFocusRef.current = null;
     }
   }, []);
@@ -260,7 +261,19 @@ export const VideoMergeModal: React.FC<VideoMergeModalProps> = ({
           {!validation.ok && (
             <div className="wf-vmerge-alert" role="alert" data-testid="wf-vmerge-alert">
               <AlertCircle size={14} aria-hidden="true" />
-              <span>{validation.message}</span>
+              <span>
+                {t(
+                  validation.reason === 'too_few_clips'
+                    ? 'videoMerge.err.tooFewClips'
+                    : validation.reason === 'too_many_clips'
+                      ? 'videoMerge.err.tooManyClips'
+                      : validation.reason === 'invalid_mode'
+                        ? 'videoMerge.err.invalidMode'
+                        : mode === 'copy'
+                          ? 'videoMerge.err.tooLongCopy'
+                          : 'videoMerge.err.tooLongAuto',
+                )}
+              </span>
             </div>
           )}
         </div>

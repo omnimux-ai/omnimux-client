@@ -297,7 +297,7 @@ export function planQuickMergeVideos(
     const data = (node.data ?? {}) as Record<string, unknown>;
     const status = typeof data.status === 'string' ? data.status : '';
     const execStatus = typeof data.executionStatus === 'string' ? data.executionStatus : '';
-    if (status === 'offline' || status === 'generating' || status === 'failed') continue;
+    if (data.isMissing === true || status === 'offline' || status === 'generating' || status === 'failed') continue;
     if (execStatus === 'running' || execStatus === 'error') continue;
     const videoPath = pickLocalMergeVideoPath(data);
     if (!videoPath) continue;

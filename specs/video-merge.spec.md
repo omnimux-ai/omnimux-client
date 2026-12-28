@@ -17,7 +17,7 @@
 
 ## 证伪方式
 
-- 在 `omnimux-video/src/engine/capabilities.test.js` 中验证默认 `mode='copy'` 行为不变、`mode='auto'` 规格一致走直拼、分辨率/帧率/音轨不一致转入统一转码且静音片段插入 `anullsrc`、`mode='normalize'` 强制重编码、`keepAudio: false` 输出 `-an`。
+- 在 `omnimux-video/src/engine/capabilities/merge.test.js` 中验证默认 `mode='copy'` 行为不变、`mode='auto'` 规格一致走直拼、分辨率/帧率/音轨不一致转入统一转码且静音片段插入 `anullsrc`、`mode='normalize'` 强制重编码、`keepAudio: false` 输出 `-an`。
 - 在 `videoMergeContract.test.mjs` 中验证 2 至 20 段范围校验、自动兼容 600 秒与仅无损直拼 3600 秒时长上限预检。
 - 在 `videoMerge.test.mjs` 中验证跨来源写请求返回 403、远程链接/协议相对路径/目录穿越/虚拟媒体 `?path=` 走私/逃逸符号链接返回 400、超限阻断不触发 `video_merge`、`video-incompatible-streams` 映射为 422、异常错误码安全兜底及临时目录清理。
 - 在 `tests/e2e/video-merge.e2e.test.mjs` 中使用真实 FFmpeg 验证同构直拼、异构（不同分辨率 + 一段静音）自动兼容转码、异构在直拼模式返回 422，以及 `keepAudio: false` 无音轨输出。

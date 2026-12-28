@@ -24,8 +24,8 @@ export function validate(input) {
   if (urls.length < 2) {
     throw new VideoError('video-invalid-input', 'video_merge requires at least 2 videoUrls')
   }
-  if (input?.mode !== undefined && !VALID_MERGE_MODES.has(String(input.mode))) {
-    throw new VideoError('video-invalid-input', `video_merge mode must be one of: copy, auto, normalize`)
+  if (input?.mode !== undefined && (typeof input.mode !== 'string' || !VALID_MERGE_MODES.has(input.mode))) {
+    throw new VideoError('video-invalid-input', 'video_merge mode must be one of: copy, auto, normalize')
   }
 }
 
@@ -79,7 +79,7 @@ export function incompatibilityKey(streams, urls) {
 /** ffprobe args to read full stream and duration metadata for auto/normalize merging. */
 export function buildFullMergeProbeArgs(path) {
   return [
-    '-show_entries', 'stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,avg_frame_rate,sample_rate,channels,duration:format=duration',
+    '-show_entries', 'stream=codec_type,codec_name,profile,width,height,pix_fmt,time_base,r_frame_rate,avg_frame_rate,sample_rate,sample_fmt,channels,channel_layout,duration:stream_disposition=attached_pic:format=duration',
     '-of', 'json',
     String(path),
   ]
@@ -112,6 +112,11 @@ function clampFps(fps) {
   return Number(Math.min(60, Math.max(15, raw)).toFixed(3))
 }
 
+function parsePositiveNumber(raw) {
+  const value = Number(raw)
+  return Number.isFinite(value) && value > 0 ? value : 0
+}
+
 /**
  * Parse ffprobe JSON output into normalized video/audio/duration descriptors.
  * @param {string} stdout
@@ -120,24 +125,25 @@ export function parseMergeProbe(stdout) {
   let info
   try { info = JSON.parse(stdout) } catch { info = {} }
   const streams = Array.isArray(info?.streams) ? info.streams : []
-  const videoStream = streams.find((s) => s?.codec_type === 'video') ?? null
+  const videoStream = streams.find((s) => s?.codec_type === 'video' && s?.disposition?.attached_pic !== 1) ?? null
   const audioStream = streams.find((s) => s?.codec_type === 'audio') ?? null
   const fps = videoStream
     ? (parseRationalFps(videoStream.avg_frame_rate) || parseRationalFps(videoStream.r_frame_rate))
     : 0
-  const formatDuration = Number(info?.format?.duration)
-  const streamDuration = Number(videoStream?.duration ?? audioStream?.duration)
-  const durationSeconds = Number.isFinite(formatDuration) && formatDuration > 0
-    ? formatDuration
-    : (Number.isFinite(streamDuration) && streamDuration > 0 ? streamDuration : 0)
+  const durationSeconds =
+    parsePositiveNumber(info?.format?.duration)
+    || parsePositiveNumber(videoStream?.duration)
+    || parsePositiveNumber(audioStream?.duration)
 
   return {
     video: videoStream
       ? {
           codec_name: String(videoStream.codec_name ?? ''),
+          profile: String(videoStream.profile ?? ''),
           width: Number(videoStream.width) || 0,
           height: Number(videoStream.height) || 0,
           pix_fmt: String(videoStream.pix_fmt ?? ''),
+          time_base: String(videoStream.time_base ?? ''),
           fps,
         }
       : null,
@@ -145,7 +151,9 @@ export function parseMergeProbe(stdout) {
       ? {
           codec_name: String(audioStream.codec_name ?? ''),
           sample_rate: Number(audioStream.sample_rate) || 0,
+          sample_fmt: String(audioStream.sample_fmt ?? ''),
           channels: Number(audioStream.channels) || 0,
+          channel_layout: String(audioStream.channel_layout ?? ''),
         }
       : null,
     durationSeconds,
@@ -165,8 +173,15 @@ export function findAutoMergeMismatch(probes, keepAudio = true) {
       if (String(p.video[key]) !== String(firstVideo[key])) return key
     }
   }
-  const allFiniteFps = probes.every((p) => Number.isFinite(p.video.fps) && p.video.fps > 0)
-  if (allFiniteFps) {
+  for (const key of ['profile', 'time_base']) {
+    if (probes.some((p) => String(p.video[key] || '') !== String(firstVideo[key] || ''))) {
+      return key
+    }
+  }
+  const hasAnyFps = probes.some((p) => Number.isFinite(p.video.fps) && p.video.fps > 0)
+  const hasMissingFps = probes.some((p) => !Number.isFinite(p.video.fps) || p.video.fps <= 0)
+  if (hasAnyFps && hasMissingFps) return 'fps'
+  if (hasAnyFps) {
     for (const p of probes) {
       if (Math.abs(p.video.fps - firstVideo.fps) > 0.05) return 'fps'
     }
@@ -182,6 +197,8 @@ export function findAutoMergeMismatch(probes, keepAudio = true) {
         if (String(p.audio.codec_name) !== String(firstAudio.codec_name)) return 'audio_codec'
         if (Number(p.audio.sample_rate) !== Number(firstAudio.sample_rate)) return 'audio_sample_rate'
         if (Number(p.audio.channels) !== Number(firstAudio.channels)) return 'audio_channels'
+        if (String(p.audio.sample_fmt || '') !== String(firstAudio.sample_fmt || '')) return 'audio_sample_fmt'
+        if (String(p.audio.channel_layout || '') !== String(firstAudio.channel_layout || '')) return 'audio_channel_layout'
       }
     }
   }
@@ -209,7 +226,7 @@ export function buildNormalizeMergeArgs(locals, probes, { width, height, fps, ou
           `[${i}:a]aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[a${i}]`,
         )
       } else {
-        const clipDur = Math.max(0.05, Number(probes[i]?.durationSeconds) || 0.1).toFixed(4)
+        const clipDur = Math.max(0.01, Number(probes[i]?.durationSeconds) || 0.01).toFixed(4)
         filters.push(
           `anullsrc=channel_layout=stereo:sample_rate=48000,atrim=0:${clipDur},asetpts=N/SR/TB[a${i}]`,
         )

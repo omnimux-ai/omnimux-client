@@ -44,12 +44,15 @@ const FAILURE_MESSAGES: Record<string, string> = {
   'merge-failed': '视频拼接处理失败，请重试',
 };
 
+const SAFE_ERROR_CODE_RE = /^[a-z0-9_-]{1,64}$/i;
+
 export function mapVideoMergeExecutionError(error: unknown): VideoMergeError {
-  const code =
+  const rawCode =
     error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string'
       ? (error as { code: string }).code
       : '';
-  logger.warn('video merge upstream failure', { code: code || 'unknown' });
+  const code = SAFE_ERROR_CODE_RE.test(rawCode) ? rawCode : 'unknown';
+  logger.warn('video merge upstream failure', { code });
   const mapped = Object.hasOwn(UPSTREAM_CODE_MAP, code) ? UPSTREAM_CODE_MAP[code] : undefined;
   if (mapped) {
     const [routeCode, status] = mapped;
@@ -59,7 +62,7 @@ export function mapVideoMergeExecutionError(error: unknown): VideoMergeError {
     return new VideoMergeError(routeCode, baseMessage, status, { code });
   }
   return new VideoMergeError('merge-failed', FAILURE_MESSAGES['merge-failed']!, 502, {
-    code: code || 'unknown',
+    code,
   });
 }
 
@@ -194,7 +197,7 @@ export function createVideoMergeService(deps: VideoMergeServiceDeps) {
       try {
         const outProbe = await videoProcess.execute({
           capability: 'media_metadata',
-          input: { mediaUrl: destPath, mediaKind: 'video' },
+          input: { mediaUrl: destPath, mediaKind: 'auto' },
           ...(signal ? { signal } : {}),
         });
         const out = outProbe?.result ?? {};
@@ -203,7 +206,7 @@ export function createVideoMergeService(deps: VideoMergeServiceDeps) {
         if (Number.isFinite(Number(out.width)) && Number(out.width) > 0) width = Math.round(Number(out.width));
         if (Number.isFinite(Number(out.height)) && Number(out.height) > 0) height = Math.round(Number(out.height));
         if (Number.isFinite(Number(out.fps)) && Number(out.fps) > 0) fps = Number(out.fps);
-        if (typeof out.hasAudio === 'boolean') hasAudio = out.hasAudio;
+        if (typeof out.has_audio === 'boolean') hasAudio = out.has_audio;
       } catch {
         // Best-effort metadata refinement; keep verified procRes/sum values.
       }

@@ -381,6 +381,11 @@ export const zh = {
   "videoMerge.toast.needTwoSources": "至少需要 2 段可用的源视频才能重试拼接",
   "videoMerge.toast.failed": "视频拼接失败，请重试",
   "videoMerge.toast.interrupted": "拼接任务已中断，点击重试继续",
+  "videoMerge.err.tooFewClips": "至少需要 2 段视频才能拼接",
+  "videoMerge.err.tooManyClips": "单次最多支持拼接 20 段视频",
+  "videoMerge.err.invalidMode": "不支持的拼接模式",
+  "videoMerge.err.tooLongAuto": "自动兼容模式总时长不能超过 600 秒，请移除部分片段或切换为仅无损直拼",
+  "videoMerge.err.tooLongCopy": "拼接总时长不能超过 3600 秒",
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
@@ -766,4 +771,9 @@ export const en: Record<keyof typeof zh, string> = {
   "videoMerge.toast.needTwoSources": "At least 2 source videos are required to retry merging",
   "videoMerge.toast.failed": "Video merge failed, please retry",
   "videoMerge.toast.interrupted": "Video merge was interrupted, click retry to continue",
+  "videoMerge.err.tooFewClips": "Select at least 2 videos to merge",
+  "videoMerge.err.tooManyClips": "Up to 20 clips can be merged at once",
+  "videoMerge.err.invalidMode": "Unsupported merge mode",
+  "videoMerge.err.tooLongAuto": "Auto compatible mode supports up to 600s total; remove clips or switch to lossless copy only",
+  "videoMerge.err.tooLongCopy": "Total duration cannot exceed 3600s",
 };

@@ -181,13 +181,58 @@ test('videoMerge enforces duration limit before invoking video_merge and maps in
   }
 });
 
-test('videoMerge error helpers use Object.hasOwn and never leak prototype keys', () => {
+test('videoMerge error helpers use Object.hasOwn and sanitize echoed error codes', () => {
   const err = mapVideoMergeExecutionError({ code: 'constructor' });
   assert.equal(err.code, 'merge-failed');
   assert.equal(err.status, 502);
+  const pathLike = mapVideoMergeExecutionError({ code: '/secret/host/path.mp4' });
+  assert.equal(pathLike.upstream?.code, 'unknown');
   const failure = videoMergeFailure({ code: 'toString' });
   assert.equal(failure.status, 500);
   assert.equal(failure.body.error, 'merge-failed');
+});
+
+test('videoMerge copy mode reports hasAudio false for silent outputs via mediaKind auto probe', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wf-merge-silent-copy-'));
+  const wsDir = join(root, 'ws_merge');
+  await mkdir(wsDir, { recursive: true });
+  const a = join(wsDir, 'a.mp4');
+  const b = join(wsDir, 'b.mp4');
+  await writeFile(a, 'a');
+  await writeFile(b, 'b');
+
+  const seenMediaKinds = [];
+  const routes = createVideoMergeRoutes({
+    store: makeStore(root),
+    mediaDir: join(root, 'media'),
+    getSeam: () => ({
+      execute: async (args) => {
+        if (args.capability === 'media_metadata') {
+          seenMediaKinds.push(args.input.mediaKind);
+          return { result: { duration: args.input.mediaUrl === a || args.input.mediaUrl === b ? 2 : 4, width: 320, height: 240, has_audio: false } };
+        }
+        await writeFile(args.dest, Buffer.alloc(64, 1));
+        return { result: { appliedMode: 'copy', normalized: false, clipCount: 2, keepAudio: true } };
+      },
+    }),
+  });
+
+  try {
+    const res = await routes.tryHandle(
+      'POST',
+      '/omnimux-workflow/api/workspaces/ws_merge/merge-videos',
+      makeLocalReq({
+        clips: [{ nodeId: 'a', videoPath: a }, { nodeId: 'b', videoPath: b }],
+        mode: 'copy',
+        keepAudio: true,
+      }),
+    );
+    assert.equal(res?.status, 200);
+    assert.equal(res?.body?.data?.hasAudio, false);
+    assert.equal(seenMediaKinds.at(-1), 'auto');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('videoMerge persists result, probes final metadata, and returns copy/reencode stats', async () => {
@@ -205,7 +250,7 @@ test('videoMerge persists result, probes final metadata, and returns copy/reenco
     getSeam: () => ({
       execute: async (args) => {
         if (args.capability === 'media_metadata') {
-          return { result: { duration: args.input.mediaUrl === a || args.input.mediaUrl === b ? 2 : 4, width: 640, height: 360, fps: 30, hasAudio: true } };
+          return { result: { duration: args.input.mediaUrl === a || args.input.mediaUrl === b ? 2 : 4, width: 640, height: 360, fps: 30, has_audio: true } };
         }
         await writeFile(args.dest, Buffer.alloc(128, 1));
         return {

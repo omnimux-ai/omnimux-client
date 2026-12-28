@@ -48,7 +48,7 @@ function probeJson(filePath) {
 
 test(
   'E2E 真实 FFmpeg 多选视频拼接：同构直拼、异构静音自动兼容转码、直拼报错 422、关闭音频',
-  ffmpegBin && ffprobeBin ? {} : { skip: 'host environment has no ffmpeg/ffprobe on PATH' },
+  ffmpegBin && ffprobeBin ? {} : { skip: '[environment-unavailable] host environment has no ffmpeg/ffprobe on PATH' },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'wf-merge-e2e-'));
     const mediaDir = join(root, 'media');

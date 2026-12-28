@@ -123,16 +123,17 @@ test('planQuickMergeVideos: filters ready local videos, sorts deterministically,
   const v2 = materialNode('v2', 'video', 0, 300, { relativePath: 'b.mp4', status: 'completed', duration: 3 });
   const vRemote = materialNode('v3', 'video', 0, 600, { mediaUrl: 'https://cdn.example.com/c.mp4', status: 'ready' });
   const vGenerating = materialNode('v4', 'video', 0, 900, { realPath: '/ws/d.mp4', status: 'generating' });
+  const vMissing = materialNode('v5', 'video', 0, 1200, { realPath: '/ws/e.mp4', status: 'ready', isMissing: true });
   const img = materialNode('i1', 'image', 0, 0, { realPath: '/ws/i.png', status: 'ready' });
 
   const notEnough = planQuickMergeVideos([v1, img]);
   assert.equal(notEnough.ok, false);
   assert.equal(notEnough.reason, 'need-two-videos');
 
-  const notReady = planQuickMergeVideos([v1, vRemote, vGenerating]);
+  const notReady = planQuickMergeVideos([v1, vRemote, vGenerating, vMissing]);
   assert.equal(notReady.ok, false);
   assert.equal(notReady.reason, 'need-two-ready-local-videos');
-  assert.equal(notReady.videoCount, 3);
+  assert.equal(notReady.videoCount, 4);
   assert.equal(notReady.readyCount, 1);
 
   const groupedA = { ...v1, parentId: 'grp_1' };
