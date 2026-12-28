@@ -87,6 +87,8 @@ export const VideoUpscaleModal: React.FC<VideoUpscaleModalProps> = ({
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
+  const modelsRef = useRef(models);
+  modelsRef.current = models;
 
   const activeModel = useMemo(
     () => models.find((m) => m.modelId === selectedModelId) ?? models[0] ?? null,
@@ -103,7 +105,7 @@ export const VideoUpscaleModal: React.FC<VideoUpscaleModalProps> = ({
     wasOpenRef.current = open;
     if (open && !wasOpen) {
       prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const first = models[0] ?? null;
+      const first = modelsRef.current[0] ?? null;
       setSelectedModelId(first?.modelId ?? '');
       setDraft(createInitialVideoUpscaleDraft(first));
       const frame = requestAnimationFrame(() => closeBtnRef.current?.focus());
@@ -113,7 +115,7 @@ export const VideoUpscaleModal: React.FC<VideoUpscaleModalProps> = ({
       if (prevFocusRef.current?.isConnected) prevFocusRef.current.focus();
       prevFocusRef.current = null;
     }
-  }, [models, open]);
+  }, [open]);
 
   useEffect(() => () => {
     if (wasOpenRef.current && prevFocusRef.current?.isConnected) {
@@ -123,11 +125,24 @@ export const VideoUpscaleModal: React.FC<VideoUpscaleModalProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!open || !activeModel) return;
+    if (!open) return;
+    if (!activeModel) {
+      if (selectedModelId) setSelectedModelId('');
+      setDraft({});
+      return;
+    }
     if (activeModel.modelId !== selectedModelId) {
       setSelectedModelId(activeModel.modelId);
-      setDraft((prev) => pruneVideoUpscaleDraftForModel(prev, activeModel));
     }
+    setDraft((prev) => {
+      const next = pruneVideoUpscaleDraftForModel(prev, activeModel);
+      const prevKeys = Object.keys(prev) as Array<keyof VideoUpscaleDraft>;
+      const nextKeys = Object.keys(next) as Array<keyof VideoUpscaleDraft>;
+      if (prevKeys.length === nextKeys.length && prevKeys.every((k) => prev[k] === next[k])) {
+        return prev;
+      }
+      return next;
+    });
   }, [activeModel, open, selectedModelId]);
 
   useCanvasDismissLayer({

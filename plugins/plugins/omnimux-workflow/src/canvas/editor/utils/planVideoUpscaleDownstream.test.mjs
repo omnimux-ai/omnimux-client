@@ -4,6 +4,8 @@ import {
   planCanvasInputMutation,
   validateCanvasInputSelection,
 } from '../../../shared/graph/canvasInputMutationGateway.ts';
+import { managedVideoLinePricingFingerprint } from '../../../shared/validation/managedVideoExecution.ts';
+import { listVideoUpscaleModels } from '../../../shared/videoTools/videoUpscaleContract.ts';
 import {
   VIDEO_HD_UPSCALE_ORIGIN,
   planVideoUpscaleNode,
@@ -91,7 +93,12 @@ test('planVideoUpscaleNode builds unsubmitted video_upscale node and binds clean
     enhanceStyle: 'hd',
     model: 'upscale-vid-live',
     operation: 'video_upscale',
-    routing: { mode: 'gateway', groupId: 'line-a' },
+    routing: {
+      strategy: 'auto',
+      channelGroupId: 'line-a',
+      allowedGroups: ['line-a'],
+      sourceType: 'official',
+    },
   });
   assert.equal(plan.nodePatches.length, 1);
   assert.equal(plan.nodePatches[0].nodeId, 'grp_1');
@@ -112,6 +119,105 @@ test('planVideoUpscaleNode builds unsubmitted video_upscale node and binds clean
     applied,
     { targetNodeId: 'node_vup_1', chosenOperationId: 'video_upscale' },
     { catalog: CATALOG },
+  );
+  assert.equal(verdict.accepts, true);
+  assert.equal(verdict.ready, true);
+  assert.equal(verdict.operationId, 'video_upscale');
+  assert.equal(verdict.bindings.source_videos?.length, 1);
+});
+
+test('planVideoUpscaleNode emits canonical routing and videoLineQuote for managed effectiveVideoVersion models', () => {
+  const managedGroup = {
+    id: 'line-upscale-pro',
+    label: 'Pro Line',
+    default: true,
+    enabled: true,
+    isAvailable: true,
+    sourceType: 'official',
+    effectiveVersion: 'v1',
+    pricing: { unit: 'second', amount: 0.05 },
+    effectiveOperations: [
+      {
+        id: 'video_upscale',
+        listed: true,
+        output: { type: 'video' },
+        inputs: [{ slot: 'source_videos', type: 'video', role: 'source', min: 1, max: 1 }],
+        parameters: {
+          resolution: { options: [{ value: '1080p', label: '1080P' }, { value: '4k', label: '4K' }] },
+          enhanceStyle: { options: [{ value: 'hd', label: 'HD' }] },
+        },
+      },
+    ],
+  };
+  const managedCatalog = {
+    models: [
+      {
+        id: 'managed-vid-upscale',
+        label: 'Managed Upscale',
+        selectable: true,
+        visible: true,
+        executionStatus: 'live',
+        effectiveVideoVersion: 'v1',
+        channelGroups: [managedGroup],
+      },
+    ],
+  };
+
+  const models = listVideoUpscaleModels(managedCatalog);
+  assert.equal(models.length, 1);
+
+  const srcNodes = [
+    {
+      id: 'vid_src',
+      type: 'material',
+      position: { x: 0, y: 0 },
+      width: 350,
+      data: {
+        materialType: 'video',
+        nodeKind: 'import',
+        status: 'ready',
+        mediaUrl: 'https://cdn.example.test/in.mp4',
+        mimeType: 'video/mp4',
+        sizeBytes: 2048,
+        durationSec: 5,
+      },
+    },
+  ];
+
+  const plan = planVideoUpscaleNode({
+    sourceVideoNodeId: 'vid_src',
+    sourcePosition: { x: 0, y: 0 },
+    sourceNodeWidth: 350,
+    label: '托管超分',
+    model: models[0],
+    catalog: managedCatalog,
+    validatedParams: { resolution: '1080p', enhanceStyle: 'hd' },
+    currentNodes: srcNodes,
+    createNodeId: () => 'node_vup_managed',
+  });
+
+  assert.deepEqual(plan.addNodes[0].data.params.routing, {
+    strategy: 'auto',
+    channelGroupId: 'line-upscale-pro',
+    allowedGroups: ['line-upscale-pro'],
+    sourceType: 'official',
+    videoLineQuote: managedVideoLinePricingFingerprint(managedGroup),
+  });
+
+  const applied = planCanvasInputMutation(
+    { nodes: srcNodes, edges: [] },
+    { addNodes: plan.addNodes, addEdges: plan.addEdges, nodePatches: plan.nodePatches },
+    { catalog: managedCatalog },
+  );
+  assert.equal(applied.status, 'allowed');
+  const persisted = applied.nodes.find((n) => n.id === 'node_vup_managed');
+  assert.notEqual(persisted.data.compat?.status, 'configuration_error');
+  assert.equal(persisted.data.params.operation, 'video_upscale');
+
+  const verdict = validateCanvasInputSelection(
+    applied,
+    { targetNodeId: 'node_vup_managed', chosenOperationId: 'video_upscale' },
+    { catalog: managedCatalog },
   );
   assert.equal(verdict.accepts, true);
   assert.equal(verdict.ready, true);

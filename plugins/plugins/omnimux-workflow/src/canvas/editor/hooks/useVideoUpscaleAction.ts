@@ -75,6 +75,7 @@ export function useVideoUpscaleAction(input: UseVideoUpscaleActionInput) {
         parentGroupId: sourceNode.parentId,
         label: nodeLabel,
         model,
+        catalog,
         validatedParams: checked.params,
         aspectWidth,
         aspectHeight,

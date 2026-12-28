@@ -6,6 +6,8 @@
  * `autoOperationId: null`, `prompt: ''`) wired from the source video node.
  */
 
+import type { CapabilityCatalog } from '../../../shared/api.ts';
+import { managedVideoLinePricingFingerprint } from '../../../shared/validation/managedVideoExecution.ts';
 import type { ResolvedCloudVideoModel } from '../../../shared/videoTools/cloudVideoToolCatalog.ts';
 import {
   VIDEO_DOWNSTREAM_NODE_WIDTH,
@@ -22,6 +24,30 @@ import {
 
 export const VIDEO_HD_UPSCALE_ORIGIN = 'video_hd_upscale';
 
+function buildCanonicalUpscaleRouting(
+  model: ResolvedCloudVideoModel,
+  catalog?: CapabilityCatalog | null,
+): Record<string, unknown> | undefined {
+  const rawGroupId = typeof model.routing?.groupId === 'string' ? model.routing.groupId.trim() : '';
+  if (!rawGroupId || rawGroupId === 'auto') return undefined;
+  const routing: Record<string, unknown> = {
+    strategy: 'auto',
+    channelGroupId: rawGroupId,
+    allowedGroups: [rawGroupId],
+    sourceType: 'official',
+  };
+  const catalogModel = Array.isArray(catalog?.models)
+    ? catalog.models.find((row) => row.id === model.modelId || row.aliases?.includes(model.modelId))
+    : undefined;
+  if (catalogModel && catalogModel.effectiveVideoVersion !== undefined) {
+    const group = (catalogModel.channelGroups ?? []).find((item) => item.id === rawGroupId);
+    if (group) {
+      routing.videoLineQuote = managedVideoLinePricingFingerprint(group);
+    }
+  }
+  return routing;
+}
+
 export interface PlanVideoUpscaleInput {
   sourceVideoNodeId: string;
   sourcePosition: { x: number; y: number };
@@ -29,6 +55,7 @@ export interface PlanVideoUpscaleInput {
   parentGroupId?: string;
   label: string;
   model: ResolvedCloudVideoModel;
+  catalog?: CapabilityCatalog | null;
   validatedParams: Readonly<Record<string, string | number>>;
   aspectWidth?: number;
   aspectHeight?: number;
@@ -62,11 +89,12 @@ export function planVideoUpscaleNode(input: PlanVideoUpscaleInput): VideoUpscale
     currentNodes: input.currentNodes,
   });
 
+  const canonicalRouting = buildCanonicalUpscaleRouting(input.model, input.catalog);
   const params: Record<string, unknown> = {
     ...input.validatedParams,
     model: input.model.modelId,
     operation: 'video_upscale',
-    ...(input.model.routing ? { routing: input.model.routing } : {}),
+    ...(canonicalRouting ? { routing: canonicalRouting } : {}),
   };
 
   const newNode: DownstreamCreatedNode = {
