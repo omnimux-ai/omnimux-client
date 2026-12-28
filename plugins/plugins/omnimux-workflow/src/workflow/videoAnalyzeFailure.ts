@@ -118,6 +118,12 @@ export function describeVideoAnalyzeFailure(error: unknown): VideoAnalyzeFailure
         message: '视频理解结果未通过结构化校验，请重试',
         upstream,
       };
+    case 'omnimux-invalid-response':
+      return {
+        code: 'analyze-empty',
+        message: '模型未返回有效的视频理解结果，请重试',
+        upstream,
+      };
     case 'headless-skill-timeout':
       return {
         code: 'analyze-failed',

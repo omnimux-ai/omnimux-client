@@ -84,22 +84,22 @@ export function applyMultiAnglePreset(
 
 function describeAzimuth(deg: number): string {
   const norm = normalizeAzimuth(deg);
-  if (norm === 0) return '正面平视方向（0°）';
-  if (norm > 0 && norm < 90) return `右前方环绕 ${norm}° 视角`;
-  if (norm === 90) return '右侧面 90° 视角';
-  if (norm > 90 && norm < 180) return `右后方环绕 ${norm}° 视角`;
-  if (norm === 180) return '正背面 180° 视角';
-  if (norm > 180 && norm < 270) return `左后方环绕 ${norm}° 视角`;
-  if (norm === 270) return '左侧面 270° 视角';
-  return `左前方环绕 ${norm}° 视角`;
+  if (norm === 0) return '正前方方位（水平 0°）';
+  if (norm > 0 && norm < 90) return `右前方环绕 ${norm}° 方位`;
+  if (norm === 90) return '右侧面 90° 方位';
+  if (norm > 90 && norm < 180) return `右后方环绕 ${norm}° 方位`;
+  if (norm === 180) return '正背面 180° 方位';
+  if (norm > 180 && norm < 270) return `左后方环绕 ${norm}° 方位`;
+  if (norm === 270) return '左侧面 270° 方位';
+  return `左前方环绕 ${norm}° 方位`;
 }
 
 function describeElevation(deg: number): string {
   const norm = normalizeElevation(deg);
-  if (norm === 90) return '垂直顶视鸟瞰（+90°）';
-  if (norm > 0) return `俯拍机位（+${norm}°）`;
-  if (norm === -90) return '垂直仰视底拍（-90°）';
-  if (norm < 0) return `仰拍机位（${norm}°）`;
+  if (norm === 90) return '垂直顶视鸟瞰机位（+90°，相机位于主体正上方垂直向下俯拍）';
+  if (norm > 0) return `高机位俯拍视角（+${norm}°，相机明显高于主体向下俯视，呈现清晰俯拍透视）`;
+  if (norm === -90) return '垂直仰视底拍机位（-90°，相机位于主体正下方垂直向上仰拍）';
+  if (norm < 0) return `低机位仰拍视角（${norm}°，相机明显低于主体向上仰视，镜头由下往上拍出明显仰角透视与纵深）`;
   return '水平平视机位（0°）';
 }
 
@@ -114,7 +114,7 @@ export function compileMultiAnglePrompt(params: MultiAngleParams): string {
   const el = normalizeElevation(params.elevationDeg);
   const spec = MULTI_ANGLE_PRESETS.find((item) => item.id === params.preset);
   const parts: string[] = [
-    '保持参考图中的主体外观、服装细节、材质与场景风格完全一致，仅调整摄像机拍摄机位与景别：',
+    '保持参考图中的主体外观、服装细节、材质与场景风格完全一致，重新摆放摄像机机位并按目标视角生成清晰的透视变化：',
     `机位方位：${describeAzimuth(az)}，${describeElevation(el)}，${SCALE_LABEL[params.shotScale]}。`,
   ];
   if (spec?.lensNote) parts.push(`镜头语言：${spec.lensNote}。`);
