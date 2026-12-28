@@ -445,9 +445,8 @@ export function createDirectorAssistant({ host, getSeam, assetsStore, gateway, t
         height: media.metadata.height,
       });
       const liveCatalog = await catalogSnapshot();
-      const rawToolModel = typeof (liveCatalog as { toolModel?: unknown } | undefined)?.toolModel === 'string'
-        ? (liveCatalog as { toolModel: string }).toolModel.trim()
-        : '';
+      const rawToolModelRaw = (liveCatalog as { toolModel?: unknown } | undefined)?.toolModel;
+      const rawToolModel = typeof rawToolModelRaw === 'string' ? rawToolModelRaw.trim() : '';
       const configuredToolModel = rawToolModel && rawToolModel !== 'auto' ? rawToolModel : '';
       const choice = await select('text', analyzeInput, media, liveCatalog);
       signal.throwIfAborted(); confirm(workspaceId, nodeId, source); assertProjectWriteSafe(media.path, source.root);
