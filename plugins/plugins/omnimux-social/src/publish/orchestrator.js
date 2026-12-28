@@ -508,7 +508,7 @@ export function createPublishOrchestrator(deps) {
       startAt: baseMs,
       staggerMinutes: 0,
       jitterMinutes: jitterMinutes ?? task.jitterMinutes ?? 0,
-      missedGraceMinutes: task.missedGraceMinutes,
+      missedGraceMinutes: task.missedGraceMinutes ?? undefined,
     })
     const res = await recordsStore.updateTask(record.id, task.id, (prev) => {
       if (prev.status === 'uncertain' || prev.ambiguousAfterSubmit) {
@@ -523,8 +523,10 @@ export function createPublishOrchestrator(deps) {
         effectiveRunAt: plan.effectiveRunAt,
         jitterMinutes: plan.jitterMinutes,
         missedGraceMinutes: plan.missedGraceMinutes,
-        reasonCode: null,
-        message: `Rescheduled for ${plan.effectiveRunAt}`,
+        reasonCode: prev.status === 'paused_schedule' ? prev.reasonCode : null,
+        message: prev.status === 'paused_schedule'
+          ? (prev.message || `Rescheduled (still paused) for ${plan.effectiveRunAt}`)
+          : `Rescheduled for ${plan.effectiveRunAt}`,
         historyDetail: 'rescheduled',
       }
     })

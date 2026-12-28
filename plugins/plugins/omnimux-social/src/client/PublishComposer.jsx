@@ -290,7 +290,7 @@ export function PublishComposer({
   const [railQuery, setRailQuery] = useState('')
   const [selectedRailGroup, setSelectedRailGroup] = useState('all')
 
-  const isSingleAccountMode = totalActiveAccounts === 1 && selectedAccounts.length <= 1
+  const isSingleAccountMode = totalActiveAccounts === 1 && selectedAccounts.length === 1
   const railGroups = useMemo(() => {
     const counts = new Map()
     for (const acc of allActiveAccounts || []) {

@@ -1829,6 +1829,16 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   align-items: center;
   gap: 5px;
 }
+.omnimux-social-pub-preview-panel {
+  position: sticky;
+  top: 65px;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  min-width: 0;
+}
 @container (max-width: 960px) {
   .omnimux-social-pub-workbench {
     grid-template-columns: 224px minmax(0, 1fr);
@@ -3899,7 +3909,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   border-color: var(--dsw-alias-brand-primary);
   background: var(--dsw-alias-interactive-bg-active);
 }
-.omnimux-social-phone-stage {
+.omnimux-social-preview-phone-stage {
   position: relative;
   border-radius: calc(var(--dsw-radius-lg) - 4px);
   background: var(--dsw-alias-interactive-bg-hover);
@@ -5976,12 +5986,6 @@ button.omnimux-social-evidence-thumb-btn {
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-tertiary);
 }
-.omnimux-social-cal-month-cell[data-today="true"] {
-  box-shadow: inset 0 2px 0 var(--dsw-alias-state-business-primary);
-}
-.omnimux-social-cal-month-cell[data-drop-hover="true"] {
-  box-shadow: inset 0 0 0 2px var(--dsw-alias-state-business-primary);
-}
 .omnimux-social-cal-month-num {
   font-size: 12px;
   font-weight: 600;
@@ -6032,6 +6036,9 @@ button.omnimux-social-evidence-thumb-btn {
   font-weight: 600;
   color: var(--dsw-alias-label-primary);
 }
+.omnimux-social-cal-agenda-head[data-today="true"] {
+  color: var(--dsw-alias-state-business-primary);
+}
 .omnimux-social-rail-group-chips {
   display: flex;
   align-items: center;
@@ -6067,16 +6074,6 @@ button.omnimux-social-evidence-thumb-btn {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-}
-.omnimux-social-pub-preview-panel {
-  position: sticky;
-  top: 65px;
-  align-self: start;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  min-width: 0;
 }
 .omnimux-social-preview-plat-strip {
   display: flex;
@@ -6115,7 +6112,7 @@ button.omnimux-social-evidence-thumb-btn {
 .omnimux-social-phone-frame[data-layout="feed"] {
   background: var(--dsw-alias-bg-base);
 }
-.omnimux-social-phone-stage {
+.omnimux-social-preview-phone-stage {
   position: absolute;
   inset: 0;
   display: flex;
@@ -6343,7 +6340,7 @@ button.omnimux-social-evidence-thumb-btn {
   color: var(--dsw-alias-label-on-color);
   white-space: nowrap;
 }
-@media (max-width: 720px) {
+@media (max-width: 920px) {
   .omnimux-social-cal-week-grid,
   .omnimux-social-cal-month-grid {
     display: none;

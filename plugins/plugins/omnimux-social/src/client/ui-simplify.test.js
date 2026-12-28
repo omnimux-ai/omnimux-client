@@ -409,7 +409,6 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       const addProxyBtn = [...envDrawer.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.addProxy)
       await act(async () => { addProxyBtn.click() })
       await flushUi()
-      const dialogs = [...document.querySelectorAll('[role="dialog"]')]
       const dialog = [...document.querySelectorAll('[role="dialog"]')].filter((d) => d.querySelector(`input[placeholder="${zh.proxyHostPlaceholder}"]`)).at(-1)
       assert.ok(dialog)
       setInputVal(dialog.querySelector(`input[placeholder="${zh.proxyHostPlaceholder}"]`), '198.51.100.44')

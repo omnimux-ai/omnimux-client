@@ -183,7 +183,10 @@ describe('P0 calendar-utils & preview-specs pure contracts', () => {
     assert.deepEqual(PREVIEW_PLATFORM_IDS, ['tiktok', 'xhs', 'youtube', 'instagram', 'douyin', 'x'])
     assert.equal(getPreviewSpec('xhs').layout, 'xhs')
     assert.equal(getPreviewSpec('x').layout, 'feed')
+    assert.equal(getPreviewSpec('tiktok').titleMax, null)
     assert.equal(getPreviewSpec('tiktok').safeZones.right, true)
+    assert.equal(getPreviewSpec('instagram').titleMax, null)
+    assert.equal(getPreviewSpec('x').titleMax, null)
     assert.equal(resolvePreviewPlatform({ activeAccount: { platform: 'douyin' }, manualPlatform: null }), 'douyin')
     assert.equal(resolvePreviewPlatform({ activeAccount: { platform: 'douyin' }, manualPlatform: 'xhs' }), 'xhs')
     assert.equal(resolvePreviewPlatform({ activeAccount: { platform: 'unknown-plat' }, selectedAccounts: [] }), 'tiktok')
@@ -198,6 +201,7 @@ describe('P0 calendar-utils & preview-specs pure contracts', () => {
     assert.equal(STYLES.includes('[data-heat="1"]'), false)
     assert.equal(STYLES.includes('[data-drop-target="true"]'), false)
     assert.equal(STYLES.includes('[data-outside="true"]'), false)
+    assert.ok(STYLES.indexOf('.omnimux-social-pub-preview-panel {') < STYLES.indexOf('@container (max-width: 960px)'))
     assert.equal(Object.keys(zh).length, Object.keys(en).length)
   })
 })
@@ -304,6 +308,7 @@ describe('P0 UI components: ContentCalendar, PublishLivePreview, OpsPulseBar, En
 
       await act(async () => { host.querySelector('[data-preview-platform="x"]').click() })
       assert.equal(host.querySelector('.omnimux-social-phone-frame').getAttribute('data-layout'), 'feed')
+      assert.equal(host.querySelector('[data-safe-zone-toggle="true"]'), null)
     } finally {
       await act(async () => { root.unmount() })
       host.remove()
@@ -384,6 +389,17 @@ describe('P0 UI components: ContentCalendar, PublishLivePreview, OpsPulseBar, En
         onQuickSelectGroup: (g) => quickGroups.push(g),
         t: tZh,
       }
+      await act(async () => {
+        root.render(h(PublishComposer, {
+          ...baseProps,
+          selectedAccounts: [],
+          totalActiveAccounts: 1,
+          allActiveAccounts: [soloAcc],
+        }))
+      })
+      assert.equal(host.querySelector('.omnimux-social-pub-workbench').getAttribute('data-single-account'), null)
+      assert.ok(host.querySelector('.omnimux-social-pub-accounts-rail'))
+
       await act(async () => {
         root.render(h(PublishComposer, {
           ...baseProps,

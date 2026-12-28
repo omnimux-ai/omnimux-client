@@ -307,6 +307,7 @@ describe('publish-scheduler staggered timing, anti-stampede, and circuit breaker
     })
     await recordsStore.updateTask(rec.id, t2.id, {
       status: 'paused_schedule',
+      reasonCode: 'auth_circuit_breaker',
       scheduledAt: new Date(futureA).toISOString(),
       effectiveRunAt: new Date(futureA).toISOString(),
       jitterMinutes: 0,
@@ -345,6 +346,7 @@ describe('publish-scheduler staggered timing, anti-stampede, and circuit breaker
     })
     const savedT1 = updated1.tasks.find((t) => t.id === t1.id)
     assert.equal(savedT1.status, 'scheduled')
+    assert.equal(savedT1.missedGraceMinutes, 60)
     assert.equal(Date.parse(savedT1.scheduledAt), futureB)
     assert.ok(Date.parse(savedT1.effectiveRunAt) >= futureB)
     assert.equal(nudgeCount, 1)
@@ -373,6 +375,7 @@ describe('publish-scheduler staggered timing, anti-stampede, and circuit breaker
     assert.equal(httpOk.status, 200)
     const savedT2 = httpOk.body.record.tasks.find((t) => t.id === t2.id)
     assert.equal(savedT2.status, 'paused_schedule')
+    assert.equal(savedT2.reasonCode, 'auth_circuit_breaker')
     assert.equal(Date.parse(savedT2.scheduledAt), futureC)
 
     // Disallow published & uncertain tasks

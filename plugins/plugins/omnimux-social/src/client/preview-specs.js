@@ -1,3 +1,5 @@
+import { getPlatformPublishCapability } from './publish-capabilities.js'
+
 export const PREVIEW_PLATFORM_IDS = Object.freeze([
   'tiktok',
   'xhs',
@@ -11,42 +13,42 @@ const PREVIEW_SPECS = Object.freeze({
   tiktok: Object.freeze({
     id: 'tiktok',
     layout: 'vertical',
-    titleMax: 80,
+    titleMax: getPlatformPublishCapability('tiktok').titleMax,
     showTitle: true,
     safeZones: Object.freeze({ top: true, right: true, bottom: true }),
   }),
   douyin: Object.freeze({
     id: 'douyin',
     layout: 'vertical',
-    titleMax: 30,
+    titleMax: getPlatformPublishCapability('douyin').titleMax,
     showTitle: true,
     safeZones: Object.freeze({ top: true, right: true, bottom: true }),
   }),
   youtube: Object.freeze({
     id: 'youtube',
     layout: 'vertical',
-    titleMax: 100,
+    titleMax: getPlatformPublishCapability('youtube').titleMax,
     showTitle: true,
     safeZones: Object.freeze({ top: true, right: true, bottom: true }),
   }),
   instagram: Object.freeze({
     id: 'instagram',
     layout: 'vertical',
-    titleMax: 100,
+    titleMax: null,
     showTitle: false,
     safeZones: Object.freeze({ top: true, right: true, bottom: true }),
   }),
   xhs: Object.freeze({
     id: 'xhs',
     layout: 'xhs',
-    titleMax: 20,
+    titleMax: getPlatformPublishCapability('xhs').titleMax,
     showTitle: true,
     safeZones: Object.freeze({ top: true, right: false, bottom: true }),
   }),
   x: Object.freeze({
     id: 'x',
     layout: 'feed',
-    titleMax: 280,
+    titleMax: null,
     showTitle: false,
     safeZones: Object.freeze({ top: false, right: false, bottom: false }),
   }),

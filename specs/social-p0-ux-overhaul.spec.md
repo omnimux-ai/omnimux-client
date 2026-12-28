@@ -124,3 +124,21 @@
 - `plugins/plugins/omnimux-social/src/client/ui-simplify.test.js` :: `renders AccountInspectorDrawer consistency check badges without ReferenceError and closes portaled overlays when SocialStage becomes hidden`
 - `plugins/plugins/omnimux-social/src/client/wave2-analytics-ui.e2e.test.js` :: `supports shared PaginationBar across Analytics and PublishHub, health filtering, 2-5 work compare, and single-work history CSV export`
 - `plugins/plugins/omnimux-social/src/client/wave3-progress-ui.e2e.test.js` :: `streams SSE events into ActivityCenterPopover, copies redacted diagnostics, changes upload timeout, and switches risk presets`
+
+## 回归验证
+
+### 改期接口宽限期与暂停原因保护
+
+- 输入范围：处于 `scheduled` 或 `paused_schedule` 状态且 `missedGraceMinutes` 为 `null`（默认）或已指定正整数的任务，以及带 `reasonCode: 'auth_circuit_breaker'` 的暂停任务。
+- 性质：改期后默认宽限期应维持 60 分钟（不得被 `Number(null)` 压缩为 1 分钟），且 `paused_schedule` 任务在改期后应保留原有 `reasonCode` 以便审计溯源。
+- 属性用例：`plugins/plugins/omnimux-social/src/publish/publish-scheduler.test.js`
+- 撤回后失败：仅撤回 `orchestrator.js` 中的 `task.missedGraceMinutes ?? undefined` 与暂停态 `reasonCode` 保留逻辑后运行 `node --test plugins/plugins/omnimux-social/src/publish/publish-scheduler.test.js`，断言 `savedT1.missedGraceMinutes === 60` 失败（实际为 `1 !== 60`）。
+- 恢复后通过：恢复修复后以同一命令重跑，5/5 用例全部通过，退出码为 0。
+
+### 预览标题上限、单账号零选保护与响应式样式顺序
+
+- 输入范围：6 大预览平台（含 `tiktok`、`instagram`、`x`）、仅 1 个活跃账号且未选中任何账号时的撰写页，以及 `max-width: 960px` 以下容器样式规则顺序。
+- 性质：`preview-specs.js` 的 `titleMax` 应以 `publish-capabilities.js` 适配器真源为准（TikTok 为 `null`），`feed` 布局不展示安全区开关，单活跃账号零选中时仍保留左栏账号选择器，预览面板基础吸顶规则不得覆盖窄屏 `position: static`。
+- 属性用例：`plugins/plugins/omnimux-social/src/client/social-p0-calendar-preview.test.js`
+- 撤回后失败：仅将 `preview-specs.js` 中 TikTok `titleMax` 撤回为硬编码 `80` 后运行 `node --test plugins/plugins/omnimux-social/src/client/social-p0-calendar-preview.test.js`，断言 `getPreviewSpec('tiktok').titleMax === null` 失败（实际为 `80 !== null`）。
+- 恢复后通过：恢复修复后以同一命令重跑，8/8 用例全部通过，退出码为 0。

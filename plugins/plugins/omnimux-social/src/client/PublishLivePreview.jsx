@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Button } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { PlatformBadge, resolvePlatformInfo } from './platforms.js'
@@ -49,12 +49,18 @@ export function PublishLivePreview({
 }) {
   const [manualPlatform, setManualPlatform] = useState(null)
   const [safeZoneOn, setSafeZoneOn] = useState(false)
+  const activeAccountId = activeAccount?.id || null
+
+  useEffect(() => {
+    setManualPlatform(null)
+  }, [activeAccountId])
 
   const platformId = useMemo(
     () => resolvePreviewPlatform({ activeAccount, selectedAccounts, manualPlatform }),
     [activeAccount, selectedAccounts, manualPlatform],
   )
   const spec = getPreviewSpec(platformId)
+  const hasSafeZones = Boolean(spec.safeZones.top || spec.safeZones.right || spec.safeZones.bottom)
   const platInfo = resolvePlatformInfo(platformId)
   const handle = activeAccount?.handle || selectedAccounts[0]?.handle || '@account'
 
@@ -103,16 +109,18 @@ export function PublishLivePreview({
     <aside className="omnimux-social-card omnimux-social-pub-preview-panel" aria-label={t('pubPreviewTitle')} data-live-preview-panel="true">
       <div className="omnimux-social-field-head">
         <span className="omnimux-social-field-label">{t('pubPreviewTitle')}</span>
-        <Button
-          variant={safeZoneOn ? 'danger' : 'secondary'}
-          size="xs"
-          data-safe-zone-toggle="true"
-          aria-pressed={safeZoneOn}
-          onClick={() => setSafeZoneOn((v) => !v)}
-        >
-          <ShieldGlyph />
-          <span>{t('pubSafeZoneToggle')}</span>
-        </Button>
+        {hasSafeZones && (
+          <Button
+            variant={safeZoneOn ? 'danger' : 'secondary'}
+            size="xs"
+            data-safe-zone-toggle="true"
+            aria-pressed={safeZoneOn}
+            onClick={() => setSafeZoneOn((v) => !v)}
+          >
+            <ShieldGlyph />
+            <span>{t('pubSafeZoneToggle')}</span>
+          </Button>
+        )}
       </div>
 
       <div className="omnimux-social-preview-plat-strip" role="group" aria-label={t('colPlatform')}>
@@ -186,7 +194,7 @@ export function PublishLivePreview({
           </div>
         ) : (
           <>
-            <div className="omnimux-social-phone-stage">{renderMediaNode()}</div>
+            <div className="omnimux-social-preview-phone-stage">{renderMediaNode()}</div>
             <div className="omnimux-social-phone-right-rail" aria-hidden="true">
               <span className="omnimux-social-phone-rail-icon"><HeartGlyph /></span>
               <span className="omnimux-social-phone-rail-icon"><CommentGlyph /></span>

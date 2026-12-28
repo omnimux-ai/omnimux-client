@@ -1,3 +1,5 @@
+import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+
 export const TIME_BANDS = Object.freeze([
   Object.freeze({ key: 'morning', labelKey: 'calBandMorning', rangeText: '08:00 - 12:00', defaultHour: 9, defaultMinute: 30 }),
   Object.freeze({ key: 'afternoon', labelKey: 'calBandAfternoon', rangeText: '12:00 - 18:00', defaultHour: 14, defaultMinute: 30 }),
@@ -130,7 +132,7 @@ export function deriveHeatmapModel(analyticsHeatmap, { nowMs = Date.now(), engli
     // Reference engagement pattern (honestly marked as reference until local sync has samples)
     for (let d = 0; d < 7; d += 1) {
       map.set(`${d}|afternoon`, 1)
-      map.set(`${d}|evening`, d >= 4 ? 2 : 2)
+      map.set(`${d}|evening`, 2)
     }
   }
 
@@ -202,8 +204,8 @@ export function placePublishTasksOnCalendar(records = [], { platformFilter = 'al
     const tasks = Array.isArray(rec.tasks) ? rec.tasks : []
     for (const task of tasks) {
       if (!task || typeof task !== 'object') continue
-      const taskPlatform = task.platform || rec.platform
-      if (platformFilter !== 'all' && taskPlatform !== platformFilter) continue
+      const taskPlatform = normalizePlatformId(task.platform || rec.platform)
+      if (platformFilter !== 'all' && taskPlatform !== normalizePlatformId(platformFilter)) continue
       const tsRaw = task.effectiveRunAt || task.scheduledAt || task.publishedAt || rec.updatedAt || rec.createdAt
       const parsedMs = tsRaw ? Date.parse(tsRaw) : NaN
       if (!Number.isFinite(parsedMs)) continue

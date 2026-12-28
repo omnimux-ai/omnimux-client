@@ -94,6 +94,7 @@ export function PublishHubTab({
   const [rescheduleTarget, setRescheduleTarget] = useState(null)
   const [rescheduleInput, setRescheduleInput] = useState('')
   const [rescheduleError, setRescheduleError] = useState('')
+  const [rescheduleSaving, setRescheduleSaving] = useState(false)
   const heatmapLoadedRef = useRef(false)
   const [search, setSearch] = useState('')
   const [platformFilter, setPlatformFilter] = useState('all')
@@ -225,11 +226,13 @@ export function PublishHubTab({
         const dash = res?.dashboard ?? res
         if (dash?.heatmap) setAnalyticsHeatmap(dash.heatmap)
         const posts = Array.isArray(dash?.topPosts) ? dash.topPosts : []
-        const surgingCount = posts.filter((p) => p?.health === 'surging').length
+        const surgingCount = typeof dash?.diagnostics?.surgingCount === 'number'
+          ? dash.diagnostics.surgingCount
+          : posts.filter((p) => p?.health === 'surging').length
         onAnalyticsSummaryChange?.({ surgingCount })
       })
       .catch(() => {
-        // Non-blocking: cold-start calendar falls back to honest reference slots.
+        heatmapLoadedRef.current = false
       })
   }, [effectiveActive, onAnalyticsSummaryChange])
 
@@ -1388,6 +1391,9 @@ export function PublishHubTab({
     if (!action) return
     if (action.type === 'cancel') {
       resetDraftForm({ toRecords: true })
+    } else if (action.type === 'switch_calendar') {
+      resetDraftForm({ toRecords: false })
+      setSubTab('calendar')
     } else if (action.type === 'switch_records') {
       resetDraftForm({ toRecords: false })
       setSubTab('records')
@@ -1461,7 +1467,7 @@ export function PublishHubTab({
     }
     if (nextTab === 'calendar') {
       if (isComposeDirty) {
-        requestGuardedAction({ type: 'switch_records' })
+        requestGuardedAction({ type: 'switch_calendar' })
         return
       }
       setSubTab('calendar')
@@ -2082,26 +2088,33 @@ export function PublishHubTab({
         closeLabel={t('close')}
         footer={(
           <div className="omnimux-social-row">
-            <Button variant="secondary" size="sm" onClick={() => setRescheduleTarget(null)}>
+            <Button variant="secondary" size="sm" disabled={rescheduleSaving} onClick={() => setRescheduleTarget(null)}>
               {t('cancel')}
             </Button>
             <Button
               variant="primary"
               size="sm"
+              loading={rescheduleSaving}
+              disabled={rescheduleSaving}
               data-reschedule-confirm="true"
               onClick={async () => {
-                if (!rescheduleTarget) return
+                if (!rescheduleTarget || rescheduleSaving) return
                 const parsedMs = Date.parse(rescheduleInput)
                 if (!Number.isFinite(parsedMs) || parsedMs < Date.now() - 60_000) {
                   setRescheduleError(t('calDropPastError'))
                   return
                 }
-                const ok = await handleRescheduleTask(
-                  rescheduleTarget.recordId,
-                  rescheduleTarget.task,
-                  new Date(parsedMs).toISOString(),
-                )
-                if (ok) setRescheduleTarget(null)
+                setRescheduleSaving(true)
+                try {
+                  const ok = await handleRescheduleTask(
+                    rescheduleTarget.recordId,
+                    rescheduleTarget.task,
+                    new Date(parsedMs).toISOString(),
+                  )
+                  if (ok) setRescheduleTarget(null)
+                } finally {
+                  setRescheduleSaving(false)
+                }
               }}
             >
               {t('calRescheduleConfirm')}

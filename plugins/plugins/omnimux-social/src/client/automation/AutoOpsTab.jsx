@@ -197,7 +197,7 @@ export function AutoOpsTab({
 
   const subTabItems = [
     { id: 'scripts', label: t('autoSubTabScripts') },
-    { id: 'browser_warmup', label: t('autoSubBrowserWarmup'), badge: (warmupJobs.filter((j) => !j.finished && !j.stopped).length + browserFarms.filter((f) => !f.paused && f.status !== 'paused').length) || undefined },
+    { id: 'browser_warmup', label: t('autoSubBrowserWarmup'), badge: (warmupJobs.filter((j) => !j.finished && !j.stopped).length + browserFarms.filter((f) => !f.paused && f.status !== 'paused' && f.status !== 'completed' && f.done !== true).length) || undefined },
     { id: 'plans', label: t('autoSubTabPlans'), badge: plans.filter((p) => p.status === 'enabled').length || undefined },
     { id: 'runs', label: t('autoSubTabRuns') },
   ]
