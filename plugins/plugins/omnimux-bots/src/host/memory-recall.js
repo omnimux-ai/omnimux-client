@@ -790,14 +790,17 @@ export function createMemoryRecall(rt, store, contextRuntime, { reviewOn, resolv
   }
 
   const disposers = []
-  if (typeof ctx?.systemPrompt?.section === 'function') {
-    const offSection = ctx.systemPrompt.section({
+  const registerContext = typeof ctx?.systemPrompt?.context === 'function'
+    ? ctx.systemPrompt.context.bind(ctx.systemPrompt)
+    : (typeof ctx?.systemPrompt?.section === 'function' ? ctx.systemPrompt.section.bind(ctx.systemPrompt) : null)
+  if (registerContext) {
+    const offContext = registerContext({
       name: 'omnimux-bot-memory',
       order: 10320,
       interpolate: false,
       text: context => sectionFor(context?.agent?.id),
     })
-    if (typeof offSection === 'function') disposers.push(offSection)
+    if (typeof offContext === 'function') disposers.push(offContext)
   }
 
   if (typeof ctx?.on === 'function') {

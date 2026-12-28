@@ -219,7 +219,7 @@ export function requireConfirm(confirm, actionLabel, opts = {}) {
  */
 export function createDomainGatedPromptText(ctx, domain, text) {
   const render = typeof text === 'function' ? text : () => String(text ?? '')
-  return (assemble) => {
+  const provider = (assemble) => {
     const service = typeof ctx?.get === 'function' ? ctx.get('omnimuxToolDomains') : undefined
     if (!service || typeof service.isDomainActive !== 'function') {
       return render(assemble)
@@ -230,4 +230,6 @@ export function createDomainGatedPromptText(ctx, domain, text) {
     }
     return service.isDomainActive(scope, domain) ? render(assemble) : ''
   }
+  Object.defineProperty(provider, '__omnimuxDomainGated', { value: domain })
+  return provider
 }

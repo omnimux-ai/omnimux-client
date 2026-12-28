@@ -39,6 +39,8 @@ import { mountOfficial } from '../official/mount.js'
 import { mountPresetsTools } from '../presets/tools.js'
 import { mountReader } from '../reader/mount.js'
 import { mountSessionModelInjector } from '../session/context-injector.js'
+import { mountCacheTelemetry } from '../session/cache-telemetry.js'
+import { mountTaskAnchor } from '../session/task-anchor.js'
 import { createSessionModelPreference } from '../session/model-preference.js'
 import { mountTemplatesTools } from '../templates/tools.js'
 import { mountTextComplete } from '../text/mount.js'
@@ -403,6 +405,8 @@ export function apply(ctx, config = {}) {
   })
   mountWorkbenchContextInjector(ctx, { mailbox, hubEvents })
   mountSessionModelInjector(ctx, { preference: sessionModelPreference })
+  mountTaskAnchor(ctx, { sessionModelPreference })
+  mountCacheTelemetry(ctx)
   if (typeof ctx.on === 'function') mountCommentInjector(ctx)
   mountContractsPrompt(ctx)
   ctx.reflect?.provide?.('omnimuxBotLlmBridge', createBotLlmBridge(ctx, { listCatalog }))

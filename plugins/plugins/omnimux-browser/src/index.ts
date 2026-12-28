@@ -870,11 +870,20 @@ function mountBridge(
   // state; when disconnected it renders empty and the tools above are absent.
   const systemPrompt = ctx.get('systemPrompt')
   if (systemPrompt !== undefined) {
-    ctx.effect(() => systemPrompt.section({
-      name: 'tool:bridge-browser',
-      order: 107,
-      text: () => browserBridgePrompt(server.hasConnection()),
-    }), 'bridge-browser: system prompt section')
+    const registerPrompt = typeof systemPrompt.context === 'function'
+      ? () => systemPrompt.context({
+          name: 'tool:bridge-browser',
+          order: 230,
+          interpolate: false,
+          text: () => browserBridgePrompt(server.hasConnection()),
+        })
+      : () => systemPrompt.section({
+          name: 'tool:bridge-browser',
+          order: 107,
+          interpolate: false,
+          text: () => browserBridgePrompt(server.hasConnection()),
+        })
+    ctx.effect(registerPrompt, 'bridge-browser: system prompt context')
   }
 
   ctx.logger.info(

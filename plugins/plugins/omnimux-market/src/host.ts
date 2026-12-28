@@ -308,22 +308,28 @@ export function apply(ctx: Context, config: Config): void {
     const prompt = (c as unknown as {
       systemPrompt: {
         section: (section: { name: string; order: number; text: string | ((assemble?: { agent?: unknown; scope?: unknown }) => string) }) => void
+        context?: (entry: { name: string; order: number; interpolate?: boolean; text: string | ((assemble?: { agent?: unknown; scope?: unknown }) => string) }) => void
       }
     }).systemPrompt
+    const registerDynamic = typeof prompt.context === 'function'
+      ? (entry: { name: string; order: number; text: (assemble?: { agent?: unknown; scope?: unknown }) => string }) =>
+          prompt.context!({ ...entry, interpolate: false })
+      : (entry: { name: string; order: number; text: (assemble?: { agent?: unknown; scope?: unknown }) => string }) =>
+          prompt.section(entry)
     prompt.section({
       name: 'tool:plaza-experts',
       order: 209,
       text: createDomainGatedPromptText(ctx as { get?: (name: string) => unknown }, 'market', PLAZA_PROMPT_LINES.join(' ')),
     })
-    prompt.section({
+    registerDynamic({
       name: 'plaza:attached-expert',
-      order: 8,
-      text: (assemble?: unknown) => renderAttachedExpertSection(dshHome(), sessionIdFromExec(assemble)),
+      order: 250,
+      text: (assemble?: { agent?: unknown; scope?: unknown }) => renderAttachedExpertSection(dshHome(), sessionIdFromExec(assemble)),
     })
-    prompt.section({
+    registerDynamic({
       name: 'plaza:trial-skill',
-      order: 9,
-      text: (assemble?: unknown) => {
+      order: 255,
+      text: (assemble?: { agent?: unknown; scope?: unknown }) => {
         const sid = sessionIdFromExec(assemble)
         const direct = renderAttachedTrialSection(dshHome(), sid)
         if (direct) return direct
