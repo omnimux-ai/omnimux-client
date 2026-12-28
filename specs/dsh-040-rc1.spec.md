@@ -85,6 +85,15 @@ Reject a mismatched package, lost workspace association, stale permission choice
 - 恢复后通过：运行 `node --test plugins/plugins/omnimux/src/session/message-source-types.test.mjs`，全部六种加载顺序通过，两个无效样本仍被拒绝。另用 Alpha.2 和 RC.1 的官方运行包分别执行同一用例。将上下文类型改从 `/types` 导入时，Alpha.2 的两个生产方报 TS2305。改回包根后两版各六种顺序均通过。仓内日常检查只使用当前锁定版本。
 - 兄弟路径：纳入会话模型、工作台、浏览器和查看器四个来源，原有会话格式读写测试保留。
 
+### 桌面重启后自动恢复工作区
+
+- 输入范围：已有编辑器、手动选择默认工作区、选择按钮或菜单项在点击前被恢复的编辑器替代、选择后没有编辑器。
+- 性质：已有会话不改选工作区。恢复和手动选择都必须出现编辑器，否则测试失败。
+- 属性用例：`app/dsh-desktop-next/tests/choose-workspace.spec.ts`
+- 撤回后失败：Linux 桌面重启后，画面已显示默认工作区和编辑器，原用例仍等待选择按钮。固定替换时序后，旧实现的两个恢复用例都找不到原控件。
+- 恢复后通过：四项测试通过。另在 Chromium 实测已有编辑器、手动选择、两处点击前恢复四种情况，草稿保留，恢复时未改选工作区。
+- 兄弟路径：首次聊天与四组助手桌面用例共用同一工作区选择逻辑，保留 25 秒等待上限和编辑器可见断言。
+
 ## 旧标准变更
 
 - `plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` :: `BotComposerModelPill registers in conversation.input.right, displays local CLI Bot engine labels cleanly, and opens Bot details on click`
