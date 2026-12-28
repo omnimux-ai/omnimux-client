@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  describeSettingsCached,
+  markSettingsEventBacked,
+  unmarkSettingsEventBacked,
+} from '../settings/describe-cache.js'
+import {
   activateSubscriptionRoute,
   byokPiAiApiFor,
   byokPiAiRouteId,
@@ -573,5 +578,92 @@ describe('llm-route-sync · syncLocalCliGrant & reconcile CLI token rotation', (
     })
     assert.equal(flipRes.updated, false)
     assert.deepEqual(flipCreds.store.get('llm-pi-ai/openai-codex'), stale)
+  })
+
+  it('bypasses a warm event-backed describe cache on syncLocalCliGrant lock checks and reconcileSubscriptionRoutes', async () => {
+    const stale = grant({ accountId: 'acct-1', access: 'old-at', refresh: 'old-rt', expires: NOW - 10_000 })
+    const cliFresh = grant({ accountId: 'acct-1', access: 'new-at', refresh: 'new-rt', expires: NOW + 7200_000 })
+
+    // (a) apiKeyEnv added inside credentials.modifyRecord while describe cache is warm (30s event-backed TTL)
+    let apiKeyProviders = { 'openai-codex': { displayName: 'Codex', transport: 'sse' } }
+    const apiKeySettings = {
+      describe: () => [
+        { ns: 'omnimux', revision: 1, value: { cliCatalogSources: { codex: 'cli' } } },
+        { ns: 'llm-pi-ai', revision: 1, value: { providers: structuredClone(apiKeyProviders) } },
+      ],
+    }
+    markSettingsEventBacked(apiKeySettings)
+    try {
+      describeSettingsCached(apiKeySettings)
+      const apiKeyCreds = createMutableCredentials([['llm-pi-ai/openai-codex', stale]], async () => {
+        apiKeyProviders = { 'openai-codex': { displayName: 'Codex', apiKeyEnv: 'OPENAI_API_KEY' } }
+      })
+      const apiKeyRes = await syncLocalCliGrant({
+        settings: apiKeySettings,
+        credentials: apiKeyCreds,
+        agentId: 'codex',
+        readCliGrant: async () => ({ ok: true, grant: cliFresh }),
+        now: () => NOW,
+      })
+      assert.equal(apiKeyRes.updated, false)
+      assert.deepEqual(apiKeyCreds.store.get('llm-pi-ai/openai-codex'), stale)
+    } finally {
+      unmarkSettingsEventBacked(apiKeySettings)
+    }
+
+    // (b) Route removed inside credentials.modifyRecord while describe cache is warm
+    let removableProviders = { 'openai-codex': { displayName: 'Codex', transport: 'sse' } }
+    const removableSettings = {
+      describe: () => [
+        { ns: 'omnimux', revision: 1, value: { cliCatalogSources: { codex: 'cli' } } },
+        { ns: 'llm-pi-ai', revision: 1, value: { providers: structuredClone(removableProviders) } },
+      ],
+    }
+    markSettingsEventBacked(removableSettings)
+    try {
+      describeSettingsCached(removableSettings)
+      const removableCreds = createMutableCredentials([['llm-pi-ai/openai-codex', stale]], async () => {
+        removableProviders = {}
+      })
+      const removableRes = await syncLocalCliGrant({
+        settings: removableSettings,
+        credentials: removableCreds,
+        agentId: 'codex',
+        readCliGrant: async () => ({ ok: true, grant: cliFresh }),
+        now: () => NOW,
+      })
+      assert.equal(removableRes.updated, false)
+      assert.deepEqual(removableCreds.store.get('llm-pi-ai/openai-codex'), stale)
+    } finally {
+      unmarkSettingsEventBacked(removableSettings)
+    }
+
+    // (c) apiKeyEnv added before reconcileSubscriptionRoutes while describe cache is warm -> syncCliGrant not invoked
+    let reconcileProviders = { 'openai-codex': { displayName: 'Codex', transport: 'sse' } }
+    const reconcileSettings = {
+      describe: () => [
+        { ns: 'omnimux', revision: 1, value: { cliCatalogSources: { codex: 'cli' } } },
+        { ns: 'llm-pi-ai', revision: 1, value: { providers: structuredClone(reconcileProviders) } },
+      ],
+    }
+    markSettingsEventBacked(reconcileSettings)
+    try {
+      describeSettingsCached(reconcileSettings)
+      reconcileProviders = { 'openai-codex': { displayName: 'Codex', apiKeyEnv: 'OPENAI_API_KEY' } }
+      const reconcileCreds = createMutableCredentials([['llm-pi-ai/openai-codex', stale]])
+      let syncedCalls = 0
+      await reconcileSubscriptionRoutes({
+        settings: reconcileSettings,
+        credentials: reconcileCreds,
+        syncCliGrant: async () => {
+          syncedCalls += 1
+          return { ok: true, updated: false }
+        },
+        now: () => NOW,
+      })
+      assert.equal(syncedCalls, 0)
+    } finally {
+      unmarkSettingsEventBacked(reconcileSettings)
+    }
   })
 })

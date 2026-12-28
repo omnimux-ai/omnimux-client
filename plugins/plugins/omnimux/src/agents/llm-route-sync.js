@@ -167,6 +167,7 @@ export async function mutatePiAiProviderRoute({ settings, configEditor, routeId,
         else providers[routeId] = value
         return { ...config, providers }
       })
+      invalidateDescribeCache(settings)
       if (blocked) return apiKeyRoute
       return { ok: true, changed: true, reason: value === undefined ? 'unset-config-editor' : 'set-config-editor' }
     } catch (error) {
@@ -518,7 +519,7 @@ export function isCliOwnedSubscriptionRoute(settings, configEditor, agentId) {
   const spec = subscriptionSpecFor(agentId)
   if (!spec) return false
   if (readOmnimuxCliCatalogSource(settings, configEditor, spec.agentId) !== 'cli') return false
-  const profile = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+  const profile = readPiAiProviderProfile(settings, configEditor, spec.providerId, { fresh: true })
   return Boolean(profile && !nonEmptyString(profile.apiKeyEnv))
 }
 
@@ -624,7 +625,7 @@ export async function reconcileSubscriptionRoutes({ settings, configEditor, cred
   const removed = []
   for (const spec of Object.values(SUBSCRIPTION_PROVIDERS)) {
     if ((activeSubscriptionActivations.get(spec.providerId) ?? 0) > 0) continue
-    const existing = readPiAiProviderProfile(settings, configEditor, spec.providerId)
+    const existing = readPiAiProviderProfile(settings, configEditor, spec.providerId, { fresh: true })
     if (!existing || nonEmptyString(existing.apiKeyEnv)) continue
     const recordState = await querySubscriptionRecordState(credentials, spec.recordKey)
     if (recordState === 'configured') {
