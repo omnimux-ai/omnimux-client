@@ -113,6 +113,7 @@ jobs:
           node --check scripts/analyze-lessons-signals.mjs
           node --check scripts/verify-no-cycles.mjs
           node --check packages/host-kit/scripts/bundle.mjs
+          node --check packages/host-kit/scripts/client-bundle.mjs
           node --check scripts/verify-host-kit-bundles.mjs
           node --check scripts/i18n-lint.mjs
           node --check scripts/release-smoke.mjs
@@ -154,7 +155,7 @@ jobs:
           node --test scripts/verify-license-consistency.test.mjs
           node scripts/verify-no-cycles.mjs
           node --test scripts/verify-no-cycles.test.mjs
-          node --test packages/host-kit/test/ssrf.test.mjs packages/host-kit/test/atomic-write.test.mjs packages/host-kit/test/skills.test.mjs packages/host-kit/test/dsh-home.test.mjs packages/host-kit/test/http.test.mjs packages/host-kit/test/tools.test.mjs packages/host-kit/test/social-cdn.test.mjs packages/host-kit/test/chrome.test.mjs packages/host-kit/test/cdp.test.mjs
+          node --test packages/host-kit/test/ssrf.test.mjs packages/host-kit/test/atomic-write.test.mjs packages/host-kit/test/skills.test.mjs packages/host-kit/test/dsh-home.test.mjs packages/host-kit/test/http.test.mjs packages/host-kit/test/tools.test.mjs packages/host-kit/test/social-cdn.test.mjs packages/host-kit/test/chrome.test.mjs packages/host-kit/test/cdp.test.mjs packages/host-kit/scripts/client-bundle.test.mjs
           node --test packages/generation-capabilities/test/core.test.mjs packages/client-shared/test/media-viewer-store.test.mjs packages/client-shared/test/composer-prefill.test.mjs packages/client-shared/test/model-contracts.test.mjs packages/client-shared/test/native-tab-registry.test.mjs packages/dsh-ui-kit/src/masonry-layout.test.js packages/dsh-ui-kit/src/social-url.test.js
           node scripts/verify-host-kit-bundles.mjs
           node --test scripts/verify-host-kit-bundles.test.mjs

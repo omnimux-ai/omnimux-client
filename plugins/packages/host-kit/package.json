@@ -53,7 +53,7 @@
     "scripts"
   ],
   "scripts": {
-    "test": "node --test test/ssrf.test.mjs test/atomic-write.test.mjs test/skills.test.mjs test/dsh-home.test.mjs test/http.test.mjs test/tools.test.mjs test/social-cdn.test.mjs test/chrome.test.mjs test/cdp.test.mjs"
+    "test": "node --test test/ssrf.test.mjs test/atomic-write.test.mjs test/skills.test.mjs test/dsh-home.test.mjs test/http.test.mjs test/tools.test.mjs test/social-cdn.test.mjs test/chrome.test.mjs test/cdp.test.mjs scripts/client-bundle.test.mjs"
   },
   "license": "MIT"
 }
