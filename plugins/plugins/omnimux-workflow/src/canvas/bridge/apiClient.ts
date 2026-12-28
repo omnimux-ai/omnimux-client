@@ -459,6 +459,18 @@ export function runVideoRetime(
   );
 }
 
+/** 图片节点：本地框选去水印/去文字 */
+export function cleanImageRegion(
+  workspaceId: string,
+  payload: import('../../workflow/imageCleanRegion/schema.ts').ImageCleanRegionRequest,
+  signal?: AbortSignal,
+): Promise<ApiResult<import('../../workflow/imageCleanRegion/schema.ts').ImageCleanRegionResponse>> {
+  return request<import('../../workflow/imageCleanRegion/schema.ts').ImageCleanRegionResponse>(
+    WORKFLOW_API_ROUTES.cleanImageRegion(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload, ...(signal ? { signal } : {}) },
+  );
+}
+
 export interface ProjectPageDto {
   id: string;
   title: string;

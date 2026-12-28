@@ -1,4 +1,4 @@
-import { importMediaBytes } from '../../../bridge/apiClient.ts';
+import { cleanImageRegion, importMediaBytes } from '../../../bridge/apiClient.ts';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useExecutionStore } from '../../../store/executionStore';
 import { buildParentGroupExpansionPatch } from '../../utils/planVideoExtractionDownstream.ts';
@@ -6,6 +6,7 @@ import {
   IMAGE_ANNOTATE_ORIGIN,
   IMAGE_CROP_ORIGIN,
   IMAGE_GRID_SPLIT_ORIGIN,
+  IMAGE_REMOVE_WATERMARK_ORIGIN,
   IMAGE_ROTATE_ORIGIN,
   isDerivedTargetStillActive,
   isDerivedTaskActive,
@@ -26,6 +27,7 @@ import {
 } from '../../../../shared/imageTools/gridSplitPlanner.ts';
 import { normalizedCropToPixels, type CropRect } from '../../../../shared/imageTools/cropMath.ts';
 import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
+import type { ImageWatermarkBox, ImageWatermarkMethod } from '../../../../shared/imageTools/imageWatermarkContract.ts';
 import {
   compositeAnnotationsToBlob,
   cropImageToBlob,
@@ -463,6 +465,121 @@ export async function runLocalGridSplitTool(input: {
   }
 }
 
+export async function runLocalWatermarkRemoveTool(input: {
+  sourceNodeId: string;
+  workspaceId: string;
+  imagePath: string;
+  label: string;
+  regions: ImageWatermarkBox[];
+  method: ImageWatermarkMethod;
+  existingNodeId?: string;
+  getCurrentWorkspaceId?: () => string | null;
+  onError: (message: string) => void;
+}): Promise<string | null> {
+  if (input.existingNodeId && isDerivedTaskActive(IMAGE_REMOVE_WATERMARK_ORIGIN, input.existingNodeId)) {
+    return input.existingNodeId;
+  }
+  const store = useCanvasStore.getState();
+  const source = store.nodes.find((n) => n.id === input.sourceNodeId) as ImageToolGraphNode | undefined;
+  if (!source && !input.existingNodeId) return null;
+
+  const sourceWidth = Number((source?.data as Record<string, unknown> | undefined)?.nodeWidth) || IMAGE_TOOL_DEFAULT_WIDTH;
+  const plan = planDerivedImageNode({
+    sourceNodeId: input.sourceNodeId,
+    sourcePosition: source?.position ?? { x: 0, y: 0 },
+    sourceNodeWidth: sourceWidth,
+    parentGroupId: source?.parentId,
+    origin: IMAGE_REMOVE_WATERMARK_ORIGIN,
+    label: input.label,
+    existingNodeId: input.existingNodeId,
+    extraData: {
+      sourceImageUrl: input.imagePath,
+      watermarkRegions: input.regions,
+      watermarkMethod: input.method,
+      __workspaceId: input.workspaceId,
+    },
+    currentNodes: store.nodes as unknown as ImageToolGraphNode[],
+  });
+
+  const groupPatches = input.existingNodeId
+    ? []
+    : computeGroupExpansionPatches(store.nodes, source?.parentId, plan.addNodes);
+  store.applyCanvasInputMutation(
+    {
+      addNodes: plan.addNodes as never[],
+      addEdges: plan.addEdges as never[],
+      nodePatches: [...plan.nodePatches, ...groupPatches] as never[],
+    },
+    { undoStep: !input.existingNodeId },
+  );
+  if (!input.existingNodeId) {
+    selectNodeById(plan.targetNodeId);
+  }
+
+  const controller = new AbortController();
+  const key = controllerKey(IMAGE_REMOVE_WATERMARK_ORIGIN, plan.targetNodeId);
+  activeImageControllers.set(key, controller);
+  registerDerivedTask(IMAGE_REMOVE_WATERMARK_ORIGIN, plan.targetNodeId);
+
+  try {
+    const res = await cleanImageRegion(
+      input.workspaceId,
+      {
+        nodeId: input.sourceNodeId || plan.targetNodeId,
+        imagePath: input.imagePath,
+        regions: input.regions,
+        method: input.method,
+        title: input.label,
+      },
+      controller.signal,
+    );
+    if (controller.signal.aborted || !isImageTaskTargetLive(input.workspaceId, plan.targetNodeId, input.getCurrentWorkspaceId)) {
+      return null;
+    }
+    if (!res.ok || !res.body?.data) {
+      const msg = res.body?.message || res.body?.error || 'Local watermark removal failed';
+      const patches = planDerivedImageSettlement({ targetNodeId: plan.targetNodeId, error: msg });
+      useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: patches as never[] });
+      input.onError(msg);
+      return null;
+    }
+    const out = res.body.data;
+    const currentNode = useCanvasStore.getState().nodes.find((n) => n.id === plan.targetNodeId);
+    const existingWidth = Number((currentNode?.data as Record<string, unknown> | undefined)?.nodeWidth);
+    const patches = planDerivedImageSettlement({
+      targetNodeId: plan.targetNodeId,
+      label: input.label,
+      ...(Number.isFinite(existingWidth) && existingWidth > 0 ? { nodeWidth: existingWidth } : {}),
+      result: {
+        mediaUrl: out.mediaUrl || out.previewUrl,
+        ...(out.relativePath ? { relativePath: out.relativePath } : {}),
+        ...(out.sha256 ? { sha256: out.sha256 } : {}),
+        ...(out.assetId ? { assetId: out.assetId } : {}),
+        mimeType: out.mimeType || 'image/png',
+        sizeBytes: out.sizeBytes,
+        ...(out.width ? { width: out.width } : {}),
+        ...(out.height ? { height: out.height } : {}),
+      },
+    });
+    useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: patches as never[] });
+    return plan.targetNodeId;
+  } catch (error) {
+    if (controller.signal.aborted || isAbortError(error) || !isImageTaskTargetLive(input.workspaceId, plan.targetNodeId, input.getCurrentWorkspaceId)) {
+      return null;
+    }
+    const message = error instanceof Error && error.message ? error.message : 'Local watermark removal failed';
+    const patches = planDerivedImageSettlement({ targetNodeId: plan.targetNodeId, error: message });
+    useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: patches as never[] });
+    input.onError(message);
+    return null;
+  } finally {
+    if (activeImageControllers.get(key) === controller) {
+      activeImageControllers.delete(key);
+    }
+    releaseDerivedTask(IMAGE_REMOVE_WATERMARK_ORIGIN, plan.targetNodeId);
+  }
+}
+
 export async function retryLocalDerivedImageNode(input: {
   targetNodeId: string;
   workspaceId: string;
@@ -478,6 +595,7 @@ export async function retryLocalDerivedImageNode(input: {
     && origin !== IMAGE_CROP_ORIGIN
     && origin !== IMAGE_GRID_SPLIT_ORIGIN
     && origin !== IMAGE_ANNOTATE_ORIGIN
+    && origin !== IMAGE_REMOVE_WATERMARK_ORIGIN
   ) {
     return null;
   }
@@ -550,6 +668,32 @@ export async function retryLocalDerivedImageNode(input: {
       extraData: { sourceImageUrl: sourceUrl, annotateItems },
       getCurrentWorkspaceId: input.getCurrentWorkspaceId,
       produce: (signal) => compositeAnnotationsToBlob(sourceUrl, annotateItems, signal),
+      onError: input.onError,
+    });
+  }
+  if (origin === IMAGE_REMOVE_WATERMARK_ORIGIN) {
+    const regions = Array.isArray(input.nodeData.watermarkRegions)
+      ? (input.nodeData.watermarkRegions as ImageWatermarkBox[])
+      : [];
+    const method = (input.nodeData.watermarkMethod as ImageWatermarkMethod | undefined) ?? 'auto';
+    const localSourcePath =
+      (typeof sourceData.relativePath === 'string' && sourceData.relativePath)
+      || (typeof sourceData.mediaUrl === 'string' && sourceData.mediaUrl)
+      || (typeof sourceData.realPath === 'string' && sourceData.realPath)
+      || sourceUrl;
+    if (regions.length === 0 || !localSourcePath) {
+      input.onError(input.sourceUnavailableMessage);
+      return null;
+    }
+    return runLocalWatermarkRemoveTool({
+      sourceNodeId,
+      existingNodeId: input.targetNodeId,
+      workspaceId: input.workspaceId,
+      imagePath: localSourcePath,
+      label,
+      regions,
+      method,
+      getCurrentWorkspaceId: input.getCurrentWorkspaceId,
       onError: input.onError,
     });
   }

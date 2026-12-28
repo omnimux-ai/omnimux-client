@@ -14,6 +14,7 @@ import { ElementEditOverlay, type ElementEditSubmitPayload } from './ElementEdit
 import { OutpaintOverlay, type OutpaintSubmitPayload } from './OutpaintOverlay';
 import { ImageUpscaleModal, type ImageUpscaleSubmitPayload } from './ImageUpscaleModal';
 import { ImageCutoutModal, type ImageCutoutSubmitPayload } from './ImageCutoutModal';
+import { ImageWatermarkRemoveOverlay, type ImageWatermarkSubmitPayload } from './ImageWatermarkRemoveOverlay';
 
 export interface ImageToolsOverlayHostProps {
   mode: ImageToolMode;
@@ -34,6 +35,7 @@ export interface ImageToolsOverlayHostProps {
   onOutpaintError?: (message: string) => void;
   onSubmitHdUpscale?: (payload: ImageUpscaleSubmitPayload) => void;
   onSubmitRemoveBackground?: (payload: ImageCutoutSubmitPayload) => void;
+  onSubmitRemoveWatermark?: (payload: ImageWatermarkSubmitPayload) => void;
   onClose: () => void;
 }
 
@@ -56,6 +58,7 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   onOutpaintError,
   onSubmitHdUpscale,
   onSubmitRemoveBackground,
+  onSubmitRemoveWatermark,
   onClose,
 }) => {
   if (mode === 'customize') {
@@ -182,6 +185,17 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         label={label}
         imageUrl={previewUrl}
         onSubmit={onSubmitRemoveBackground}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'remove_watermark' && onSubmitRemoveWatermark) {
+    return (
+      <ImageWatermarkRemoveOverlay
+        open
+        label={label}
+        imageUrl={previewUrl}
+        onConfirm={onSubmitRemoveWatermark}
         onClose={onClose}
       />
     );
