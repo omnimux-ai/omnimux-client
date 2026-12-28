@@ -120,6 +120,7 @@ jobs:
           node --check scripts/pipeline-state.mjs
           node --check scripts/ci-verdict.mjs
           node --check scripts/impact-matrix.mjs
+          node --check ../scripts/ci-scope.mjs
           node --check scripts/quality-gate-plan.mjs
           node --check scripts/authorization.mjs
           node --check scripts/qa-label.mjs
@@ -292,6 +293,7 @@ jobs:
           node --test ../app/scripts/verify-desktop-acceptance.test.mjs
           node --test ../scripts/prepush-check.test.mjs
           node --test scripts/pr-wait.test.mjs
+          node --test ../scripts/ci-scope.test.mjs
           node --test scripts/quality-gate-plan.test.mjs
           node --test scripts/video-param-normalization.test.mjs
           node --test scripts/windows-build-portability.test.mjs

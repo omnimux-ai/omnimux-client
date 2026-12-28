@@ -36,6 +36,8 @@
     "check-pr-body.test.mjs",
     "check-tracked-artifacts.mjs",
     "check-tracked-artifacts.test.mjs",
+    "ci-scope.mjs",
+    "ci-scope.test.mjs",
     "ci-verdict.mjs",
     "ci-verdict.test.mjs",
     "clean-tmp.mjs",
