@@ -367,12 +367,12 @@ export function buildProductFields(input) {
 function pickSellingPoints(input) {
   const fromBullets = input.bullets
     .filter(isProductPhrase)
-    .map((row) => capText(row, 32))
+    .map((row) => capText(row, 120))
     .filter(isProductPhrase)
   if (fromBullets.length > 0) return fromBullets.slice(0, 5)
 
   const fromProps = input.structuredProps
-    .map((row) => capText(row.name && row.value ? `${row.name}: ${row.value}` : row.name || row.value, 32))
+    .map((row) => capText(row.name && row.value ? `${row.name}: ${row.value}` : row.name || row.value, 200))
     .filter(isProductPhrase)
   if (fromProps.length > 0) return fromProps.slice(0, 5)
 
@@ -381,7 +381,7 @@ function pickSellingPoints(input) {
   return input.sentences
     .flatMap((row) => splitPhrases(row))
     .filter(isProductPhrase)
-    .map((row) => capText(row, 60))
+    .map((row) => capText(row, 160))
     .filter(isProductPhrase)
     .slice(0, 5)
 }
@@ -394,13 +394,13 @@ function pickFeatures(input) {
   const fromProps = input.structuredProps
     .map((row) => (row.name && row.value ? `${row.name}: ${row.value}` : row.name || row.value))
     .filter(isProductPhrase)
-    .map((row) => capText(row, 60))
+    .map((row) => capText(row, 240))
     .filter(isProductPhrase)
   if (fromProps.length > 0) return fromProps.slice(0, 8)
 
   const fromBullets = input.bullets
     .filter(isProductPhrase)
-    .map((row) => capText(row, 60))
+    .map((row) => capText(row, 160))
     .filter(isProductPhrase)
   if (fromBullets.length > 0) return fromBullets.slice(0, 8)
 

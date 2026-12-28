@@ -10,12 +10,17 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
+import fc from 'fast-check'
 import {
   PRODUCT_IMAGES_MAX,
   PRODUCT_IMAGE_MAX_BYTES,
+  PRODUCT_IMAGE_MIN_LONG_EDGE,
+  PRODUCT_IMAGE_MIN_SIDE,
   buildProductImageName,
+  isTinyProductImage,
   persistProductImages,
   productImageUrls,
+  sniffRasterImageDimensions,
   sniffRasterImageExt,
 } from './product-images.js'
 
@@ -244,5 +249,121 @@ describe('product image remote boundary', () => {
     assert.deepEqual(entries, [])
     assert.equal(cancelled, true)
     assert.equal(pulls, 2)
+  })
+})
+
+function makePngWithDims(width, height) {
+  const buf = Buffer.alloc(24)
+  Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(buf, 0)
+  buf.writeUInt32BE(width, 16)
+  buf.writeUInt32BE(height, 20)
+  return buf
+}
+
+function makeGifWithDims(width, height) {
+  const buf = Buffer.alloc(10)
+  buf.write('GIF89a', 0, 'latin1')
+  buf.writeUInt16LE(width, 6)
+  buf.writeUInt16LE(height, 8)
+  return buf
+}
+
+function makeJpegWithDims(width, height) {
+  const buf = Buffer.alloc(18)
+  buf[0] = 0xff
+  buf[1] = 0xd8
+  buf[2] = 0xff
+  buf[3] = 0xe0
+  buf.writeUInt16BE(4, 4)
+  buf[6] = 0x00
+  buf[7] = 0x00
+  buf[8] = 0xff
+  buf[9] = 0xc0
+  buf.writeUInt16BE(8, 10)
+  buf[12] = 8
+  buf.writeUInt16BE(height, 13)
+  buf.writeUInt16BE(width, 15)
+  buf[17] = 1
+  return buf
+}
+
+function makeWebpVp8xWithDims(width, height) {
+  const buf = Buffer.alloc(30)
+  buf.write('RIFF', 0, 'latin1')
+  buf.write('WEBP', 8, 'latin1')
+  buf.write('VP8X', 12, 'latin1')
+  buf.writeUIntLE(width - 1, 24, 3)
+  buf.writeUIntLE(height - 1, 27, 3)
+  return buf
+}
+
+function makeWebpVp8lWithDims(width, height) {
+  const buf = Buffer.alloc(25)
+  buf.write('RIFF', 0, 'latin1')
+  buf.write('WEBP', 8, 'latin1')
+  buf.write('VP8L', 12, 'latin1')
+  buf[20] = 0x2f
+  const bits = ((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14)
+  buf.writeUInt32LE(bits >>> 0, 21)
+  return buf
+}
+
+describe('product image pixel dimension filtering', () => {
+  it('parses PNG, GIF, JPEG, WebP VP8X/VP8L dimensions and returns null on truncated stubs', () => {
+    assert.deepEqual(sniffRasterImageDimensions(makePngWithDims(350, 955)), { width: 350, height: 955 })
+    assert.deepEqual(sniffRasterImageDimensions(makeGifWithDims(16, 16)), { width: 16, height: 16 })
+    assert.deepEqual(sniffRasterImageDimensions(makeJpegWithDims(500, 620)), { width: 500, height: 620 })
+    assert.deepEqual(sniffRasterImageDimensions(makeWebpVp8xWithDims(800, 600)), { width: 800, height: 600 })
+    assert.deepEqual(sniffRasterImageDimensions(makeWebpVp8lWithDims(140, 142)), { width: 140, height: 142 })
+    assert.equal(sniffRasterImageDimensions(PNG), null)
+    assert.equal(sniffRasterImageDimensions(WEBP), null)
+    assert.equal(sniffRasterImageDimensions(Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x01])), null)
+    assert.equal(isTinyProductImage(null), false)
+  })
+
+  it('skips tiny UI raster icons in persistProductImages while keeping real product photos', async () => {
+    const mediaDir = workDir()
+    const { fetcher } = stubFetcher({
+      'https://cdn.example.com/icon-16.png': { buffer: makePngWithDims(16, 16), mime: 'image/png' },
+      'https://cdn.example.com/pin-12x14.gif': { buffer: makeGifWithDims(12, 14), mime: 'image/gif' },
+      'https://cdn.example.com/bar-1x300.jpg': { buffer: makeJpegWithDims(1, 300), mime: 'image/jpeg' },
+      'https://cdn.example.com/badge-48.png': { buffer: makePngWithDims(48, 48), mime: 'image/png' },
+      'https://cdn.example.com/product.png': { buffer: makePngWithDims(350, 955), mime: 'image/png' },
+      'https://cdn.example.com/swatch.jpg': { buffer: makeJpegWithDims(140, 140), mime: 'image/jpeg' },
+    })
+
+    const rows = await persistProductImages({
+      images: [
+        'https://cdn.example.com/icon-16.png',
+        'https://cdn.example.com/pin-12x14.gif',
+        'https://cdn.example.com/bar-1x300.jpg',
+        'https://cdn.example.com/badge-48.png',
+        'https://cdn.example.com/product.png',
+        'https://cdn.example.com/swatch.jpg',
+      ],
+      url: 'https://shop.example.com/p/mascara',
+      mediaDir,
+      fetcher,
+    })
+
+    assert.equal(rows.length, 2)
+    assert.equal(rows[0].original_name.includes('-05-'), true)
+    assert.equal(rows[1].original_name.includes('-06-'), true)
+  })
+
+  it('property: PNG/GIF dimensions round-trip and tiny threshold matches exact bounds', () => {
+    fc.assert(fc.property(
+      fc.integer({ min: 1, max: 4000 }),
+      fc.integer({ min: 1, max: 4000 }),
+      (width, height) => {
+        const pngDims = sniffRasterImageDimensions(makePngWithDims(width, height))
+        const gifDims = sniffRasterImageDimensions(makeGifWithDims(width, height))
+        assert.deepEqual(pngDims, { width, height })
+        assert.deepEqual(gifDims, { width, height })
+        const expectedTiny = Math.min(width, height) < PRODUCT_IMAGE_MIN_SIDE
+          || Math.max(width, height) < PRODUCT_IMAGE_MIN_LONG_EDGE
+        assert.equal(isTinyProductImage(pngDims), expectedTiny)
+      },
+    ), { numRuns: 100 })
   })
 })

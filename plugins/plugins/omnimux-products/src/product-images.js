@@ -29,6 +29,12 @@ export const PRODUCT_IMAGES_MAX = 6
 /** 单张图的上限。超出的图按「拿不到」处理，不做截断也不写半个文件。 */
 export { PRODUCT_IMAGE_MAX_BYTES }
 
+/** 商品图最小边长阈值（px）：过滤 16×16 菜单图标、12×14 定位针等 UI 小图。 */
+export const PRODUCT_IMAGE_MIN_SIDE = 64
+
+/** 商品图最长边阈值（px）：避免细长分割线或徽章小图进入商品画廊。 */
+export const PRODUCT_IMAGE_MIN_LONG_EDGE = 120
+
 /** 单张图的下载预算。 */
 export const PRODUCT_IMAGE_TIMEOUT_MS = 8000
 
@@ -86,6 +92,131 @@ export function sniffRasterImageExt(buffer) {
     return 'avif'
   }
   return null
+}
+
+/**
+ * @param {number} width
+ * @param {number} height
+ * @returns {{ width: number, height: number } | null}
+ */
+function validDims(width, height) {
+  return Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0
+    ? { width, height }
+    : null
+}
+
+/**
+ * @param {Buffer} buffer
+ * @returns {{ width: number, height: number } | null}
+ */
+function parseJpegDimensions(buffer) {
+  let offset = 2
+  while (offset + 1 < buffer.length) {
+    if (buffer[offset] !== 0xff) return null
+    while (offset < buffer.length && buffer[offset] === 0xff) offset += 1
+    if (offset >= buffer.length) return null
+    const marker = buffer[offset]
+    offset += 1
+    if (marker === 0xd9 || marker === 0xda) return null
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue
+    if (offset + 2 > buffer.length) return null
+    const len = buffer.readUInt16BE(offset)
+    if (len < 2 || offset + len > buffer.length) return null
+    const isSof = (marker >= 0xc0 && marker <= 0xc3)
+      || (marker >= 0xc5 && marker <= 0xc7)
+      || (marker >= 0xc9 && marker <= 0xcb)
+      || (marker >= 0xcd && marker <= 0xcf)
+    if (isSof) {
+      if (len < 7 || offset + 7 > buffer.length) return null
+      return validDims(buffer.readUInt16BE(offset + 5), buffer.readUInt16BE(offset + 3))
+    }
+    offset += len
+  }
+  return null
+}
+
+/**
+ * @param {Buffer} buffer
+ * @returns {{ width: number, height: number } | null}
+ */
+function parseWebpDimensions(buffer) {
+  if (buffer.length < 20) return null
+  const chunk = buffer.toString('latin1', 12, 16)
+  if (chunk === 'VP8X' && buffer.length >= 30) {
+    return validDims(1 + buffer.readUIntLE(24, 3), 1 + buffer.readUIntLE(27, 3))
+  }
+  if (chunk === 'VP8L' && buffer.length >= 25 && buffer[20] === 0x2f) {
+    const bits = buffer.readUInt32LE(21)
+    return validDims(1 + (bits & 0x3fff), 1 + ((bits >>> 14) & 0x3fff))
+  }
+  if (chunk === 'VP8 ' && buffer.length >= 30 && buffer[23] === 0x9d && buffer[24] === 0x01 && buffer[25] === 0x2a) {
+    return validDims(buffer.readUInt16LE(26) & 0x3fff, buffer.readUInt16LE(28) & 0x3fff)
+  }
+  return null
+}
+
+/**
+ * @param {Buffer} buffer
+ * @param {number} start
+ * @param {number} end
+ * @returns {{ width: number, height: number } | null}
+ */
+function parseAvifIspeBox(buffer, start, end) {
+  let offset = start
+  while (offset + 8 <= end) {
+    const rawSize = buffer.readUInt32BE(offset)
+    const type = buffer.toString('latin1', offset + 4, offset + 8)
+    const boxEnd = rawSize === 0 ? end : offset + rawSize
+    if (rawSize === 1 || boxEnd < offset + 8 || boxEnd > end) return null
+    const payload = offset + 8
+    if (type === 'ispe') {
+      if (boxEnd - payload < 12 || buffer[payload] !== 0) return null
+      return validDims(buffer.readUInt32BE(payload + 4), buffer.readUInt32BE(payload + 8))
+    }
+    if (type === 'meta') {
+      if (boxEnd - payload < 4) return null
+      const found = parseAvifIspeBox(buffer, payload + 4, boxEnd)
+      if (found) return found
+    } else if (type === 'iprp' || type === 'ipco') {
+      const found = parseAvifIspeBox(buffer, payload, boxEnd)
+      if (found) return found
+    }
+    offset = boxEnd
+  }
+  return null
+}
+
+/**
+ * Parse raster image pixel dimensions from container headers (PNG, GIF, JPEG, WebP, AVIF).
+ * Returns `null` for truncated stubs or unsupported header layouts.
+ *
+ * @param {Buffer} buffer
+ * @returns {{ width: number, height: number } | null}
+ */
+export function sniffRasterImageDimensions(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 10) return null
+  const ext = sniffRasterImageExt(buffer)
+  if (ext === 'png') {
+    if (buffer.length < 24 || buffer.toString('latin1', 12, 16) !== 'IHDR') return null
+    return validDims(buffer.readUInt32BE(16), buffer.readUInt32BE(20))
+  }
+  if (ext === 'gif') {
+    return validDims(buffer.readUInt16LE(6), buffer.readUInt16LE(8))
+  }
+  if (ext === 'jpg') return parseJpegDimensions(buffer)
+  if (ext === 'webp') return parseWebpDimensions(buffer)
+  if (ext === 'avif') return parseAvifIspeBox(buffer, 0, buffer.length)
+  return null
+}
+
+/**
+ * @param {{ width: number, height: number } | null | undefined} dims
+ * @returns {boolean}
+ */
+export function isTinyProductImage(dims) {
+  if (!dims) return false
+  return Math.min(dims.width, dims.height) < PRODUCT_IMAGE_MIN_SIDE
+    || Math.max(dims.width, dims.height) < PRODUCT_IMAGE_MIN_LONG_EDGE
 }
 
 /**
@@ -187,6 +318,7 @@ async function readImageResponse(response, maxBytes) {
   if (buffer.length === 0 || buffer.length > maxBytes) return null
   const sniffedExt = sniffRasterImageExt(buffer)
   if (!sniffedExt) return null
+  if (isTinyProductImage(sniffRasterImageDimensions(buffer))) return null
   return { buffer, ext: sniffedExt }
 }
 
