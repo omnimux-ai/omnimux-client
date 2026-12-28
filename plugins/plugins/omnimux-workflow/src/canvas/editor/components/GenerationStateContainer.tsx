@@ -453,7 +453,7 @@ const GenerationStateContainer: React.FC<GenerationStateContainerProps> = ({
   // 完成状态（带淡入动画；crossfading 期间模糊，同 Gxgen generating-image）
   const renderCompleted = (blur: boolean) => (
     <div
-      className={`${className} ${blur ? 'wf-gsc__content--blur' : ''}`}
+      className={`wf-gsc__content${className ? ` ${className}` : ''}${blur ? ' wf-gsc__content--blur' : ''}`}
       style={{ ...transitionStyle(), opacity: contentOpacity }}
     >
       {children}
