@@ -61,7 +61,7 @@ function formatNumericHint(spec: VideoUpscaleNumericField): string {
   return '';
 }
 
-function formatOptionLabel(
+function formatUpscaleChipLabel(
   key: 'enhanceStyle' | 'scene' | 'bitrateLevel',
   opt: VideoUpscaleOption,
   t: (k: string) => string,
@@ -359,7 +359,7 @@ export const VideoUpscaleModal: React.FC<VideoUpscaleModalProps> = ({
                           className={`wf-video-tools-chip${active ? ' wf-video-tools-chip--selected' : ''}`}
                           onClick={() => setDraft((prev) => ({ ...prev, enhanceStyle: opt.value }))}
                         >
-                          {formatOptionLabel('enhanceStyle', opt, t)}
+                          {formatUpscaleChipLabel('enhanceStyle', opt, t)}
                         </button>
                       );
                     })}
@@ -389,7 +389,7 @@ export const VideoUpscaleModal: React.FC<VideoUpscaleModalProps> = ({
                           className={`wf-video-tools-chip${active ? ' wf-video-tools-chip--selected' : ''}`}
                           onClick={() => setDraft((prev) => ({ ...prev, scene: opt.value }))}
                         >
-                          {formatOptionLabel('scene', opt, t)}
+                          {formatUpscaleChipLabel('scene', opt, t)}
                         </button>
                       );
                     })}
@@ -419,7 +419,7 @@ export const VideoUpscaleModal: React.FC<VideoUpscaleModalProps> = ({
                           className={`wf-video-tools-chip${active ? ' wf-video-tools-chip--selected' : ''}`}
                           onClick={() => setDraft((prev) => ({ ...prev, bitrateLevel: opt.value }))}
                         >
-                          {formatOptionLabel('bitrateLevel', opt, t)}
+                          {formatUpscaleChipLabel('bitrateLevel', opt, t)}
                         </button>
                       );
                     })}

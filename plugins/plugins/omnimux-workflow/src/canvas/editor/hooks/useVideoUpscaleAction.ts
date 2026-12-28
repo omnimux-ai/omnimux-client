@@ -104,6 +104,7 @@ export function useVideoUpscaleAction(input: UseVideoUpscaleActionInput) {
       applyCanvasInputMutation,
       aspectHeight,
       aspectWidth,
+      catalog,
       getLiveWorkspaceId,
       label,
       models,
