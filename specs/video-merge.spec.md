@@ -33,7 +33,7 @@
 
 - 来源：FFmpeg 官方文档（`ffmpeg-formats` concat demuxer 与 `ffmpeg-filters` concat filter）
 - 固定版本：FFmpeg 6.x / 7.x 通用稳定参数契约（核查日期 2026-12-28）
-- 证据引用：`-f concat -safe 0 -c copy` 与 `-filter_complex "...concat=n=N:v=1:a=1[vout][aout]"`
+- 证据引用：https://ffmpeg.org/ffmpeg-formats.html#concat 与 https://ffmpeg.org/ffmpeg-filters.html#concat（`-f concat -safe 0 -c copy` 与 `-filter_complex "...concat=n=N:v=1:a=1[vout][aout]"`）
 - 证据等级：local-run
 - 许可证核验：系统外部 CLI 调用，不复制或随仓分发任何 FFmpeg 源码
 - 借鉴点：同构流优先走 concat demuxer 零重编码直拼；异构流或混合静音/有声片段统一经 `scale`、`pad`、`setsar=1`、`fps`、`aresample` 与 `anullsrc` 对齐后走单次 `concat` 滤镜图
@@ -44,7 +44,7 @@
 
 - 来源：`plugins/plugins/omnimux-video/src/engine/capabilities/export.js` 与 `plugins/plugins/omnimux-workflow/src/workflow/videoRetime/service.ts`
 - 固定版本：基准提交 `e66b5c665`
-- 证据引用：`buildClipFilter`、`concat=n=...` 与 `resolveStrictLocalVideoPath`（`rejectSymlinks: true`）
+- 证据引用：`plugins/plugins/omnimux-video/src/engine/capabilities/export.js`（`buildClipFilter`）、`plugins/plugins/omnimux-workflow/src/workflow/videoRetime/service.ts`（`resolveStrictLocalVideoPath`）与 Issue #1400
 - 证据等级：source-read
 - 许可证核验：仓内自有代码复用
 - 借鉴点：复用既有安全路径解析器、单次 `filter_complex` 画布对齐策略、`VIDEO_LINEAGE_ORIGINS` 非执行血缘连线与下游原位重试架构
@@ -55,7 +55,7 @@
 
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
-| 方案 A（仅暴露原有 `copy` 模式） | 改动最小，零重编码 | 分辨率/帧率不同或含静音片段时直接失败，用户无法在画布内完成拼接 | 任意两段不同来源或含无声片头的视频必然报错退出 | 放弃 |
+| 方案 A（基于现状最小改动，仅暴露原有 `copy` 模式） | 改动最小，零重编码 | 分辨率/帧率不同或含静音片段时直接失败，用户无法在画布内完成拼接 | 任意两段不同来源或含无声片头的视频必然报错退出 | 放弃 |
 | 方案 B（`copy` 保留默认 + 新增 `auto`/`normalize` 单次滤镜对齐） | 兼容全部既有调用方；同构极速无损、异构与静音片段自动可播，零云端成本 | 异构长视频会占用本机 CPU 重编码（已加 600s 上限守卫） | 超 600s 异构拼接将被明确阻断并提示改用无损直拼 | 采用 |
 
 ### 证伪条件与最小验证
