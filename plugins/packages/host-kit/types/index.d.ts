@@ -375,6 +375,18 @@ export interface LoopbackCdpClient {
   close: (reason?: string) => void
 }
 
+export interface OmniMuxToolDomainsService {
+  isDomainActive: (scope: unknown, domain: string) => boolean
+  isManagedOmniAgent: (scope: unknown) => boolean
+  getActivatedDomains: (scope: unknown) => string[]
+}
+
+export function createDomainGatedPromptText(
+  ctx: { get?: (name: string) => unknown } | null | undefined,
+  domain: string,
+  text: string | ((assemble?: { agent?: unknown; scope?: unknown }) => string),
+): (assemble?: { agent?: unknown; scope?: unknown }) => string
+
 export function assertLoopbackWsUrl(rawUrl: unknown, opts?: AssertLoopbackWsUrlOptions): string
 export function parseDevToolsActivePort(rawText: unknown, opts?: ParseDevToolsActivePortOptions): DevToolsActivePortInfo | null
 export function readDevToolsActivePort(portFile: string, opts?: ReadDevToolsActivePortOptions): Promise<DevToolsActivePortInfo | null>

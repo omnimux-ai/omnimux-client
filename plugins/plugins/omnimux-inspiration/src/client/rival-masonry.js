@@ -723,17 +723,6 @@ export function rivalColumnsForWidth(containerWidth) {
 }
 
 /**
- * 列宽（等分，§9.3）。
- * @param {number} containerWidth
- * @param {number} columns
- * @returns {number}
- */
-export function rivalColumnWidth(containerWidth, columns) {
-  const n = Math.max(RIVAL_MIN_COLS, Math.floor(Number(columns)) || RIVAL_MIN_COLS)
-  return (containerWidth - RIVAL_GAP * (n - 1)) / n
-}
-
-/**
  * 逐张放入放置前底边最高的列（最短列；等高取最左）。
  *
  * 贪心决策调用共享核心，但**决策与 `top` 累加用同一个高度函数**：

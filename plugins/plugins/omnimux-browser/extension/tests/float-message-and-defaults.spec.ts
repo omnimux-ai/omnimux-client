@@ -93,7 +93,6 @@ describe('float-mode postMessage origin/source and payload guard (issue #366)', 
   it('removes all wildcard window.parent.postMessage(..., "*") calls from panel scripts', () => {
     for (const rel of [
       '../src/panel/App.tsx',
-      '../src/panel/components/DomFillButton.tsx',
       '../src/panel/main.tsx',
       '../src/panel/float-dock.ts',
     ]) {

@@ -183,28 +183,177 @@ function readSafeJsonFile(filePath, allowedRoots, fsImpl) {
   }
 }
 
+function isMissingFileError(err) {
+  return err?.code === 'ENOENT' || err?.code === 'ENOTDIR'
+}
+
+async function canonicalPathAsync(target, fsPromisesImpl) {
+  try {
+    return typeof fsPromisesImpl.realpath === 'function'
+      ? await fsPromisesImpl.realpath(target)
+      : path.resolve(target)
+  } catch (err) {
+    if (isMissingFileError(err)) return ''
+    if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] cli-import async realpath failed:', err?.code || 'error')
+    return ''
+  }
+}
+
 /**
- * Parse OpenAI Codex CLI `auth.json` into a DSH `GrantRecord` matching pi-ai's
- * `openai-codex` OAuth credential shape (`{ type: 'oauth', access, refresh, expires, accountId }`).
+ * Async equivalent of {@link readSafeJsonFile} for Host runtime paths where
+ * synchronous filesystem I/O is prohibited.
+ * @param {string} filePath
+ * @param {string[]} allowedRoots
+ * @param {typeof fs.promises} fsPromisesImpl
+ * @returns {Promise<{ status: 'ok', data: Record<string, unknown> } | { status: 'missing' | 'rejected' | 'malformed' }>}
  */
-function readCodexGrant({ home, env, fsImpl, cliSignedIn }) {
-  const codexHomeRaw = nonEmptyString(env?.CODEX_HOME)
-  const codexDir = codexHomeRaw && path.isAbsolute(codexHomeRaw)
-    ? codexHomeRaw
-    : path.join(home, '.codex')
-  const authPath = path.join(codexDir, 'auth.json')
-  const allowedRoots = [home]
-  if (codexHomeRaw && path.isAbsolute(codexHomeRaw)) allowedRoots.push(codexHomeRaw)
-
-  const read = readSafeJsonFile(authPath, allowedRoots, fsImpl)
-  if (read.status === 'missing') {
-    return { ok: false, reason: cliSignedIn ? 'keyring-or-external' : 'missing' }
-  }
-  if (read.status !== 'ok') {
-    return { ok: false, reason: 'malformed' }
+async function readSafeJsonFileAsync(filePath, allowedRoots, fsPromisesImpl) {
+  let resolvedFile = ''
+  try {
+    resolvedFile = typeof fsPromisesImpl.realpath === 'function'
+      ? await fsPromisesImpl.realpath(filePath)
+      : path.resolve(filePath)
+  } catch (err) {
+    if (isMissingFileError(err)) return { status: 'missing' }
+    if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] cli-import async realpath failed:', err?.code || 'error')
+    return { status: 'rejected' }
   }
 
-  const data = read.data
+  const resolvedRoots = (await Promise.all(
+    allowedRoots.map(async (root) => (await canonicalPathAsync(root, fsPromisesImpl)) || path.resolve(root)),
+  )).filter(Boolean)
+  if (!resolvedFile || !resolvedRoots.some((root) => isWithinRoot(resolvedFile, root))) {
+    return { status: 'rejected' }
+  }
+
+  if (typeof fsPromisesImpl.open === 'function') {
+    const flags = (fs.constants?.O_RDONLY ?? 0)
+      | (fs.constants?.O_NOFOLLOW ?? 0)
+      | (fs.constants?.O_NONBLOCK ?? 0)
+    let fh = null
+    try {
+      fh = await fsPromisesImpl.open(resolvedFile, flags)
+    } catch (err) {
+      if (isMissingFileError(err)) return { status: 'missing' }
+      if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] cli-import async open failed:', err?.code || 'error')
+      return { status: 'rejected' }
+    }
+    try {
+      const stat = await fh.stat()
+      if (typeof stat?.isFile === 'function' && !stat.isFile()) return { status: 'rejected' }
+      if (typeof stat?.size === 'number' && stat.size > MAX_CREDENTIAL_FILE_BYTES) return { status: 'rejected' }
+
+      const maxRead = MAX_CREDENTIAL_FILE_BYTES + 1
+      const buf = Buffer.allocUnsafe(maxRead)
+      let total = 0
+      while (total < maxRead) {
+        const { bytesRead } = await fh.read(buf, total, maxRead - total, null)
+        if (!bytesRead) break
+        total += bytesRead
+      }
+      if (total > MAX_CREDENTIAL_FILE_BYTES) return { status: 'rejected' }
+      const parsed = JSON.parse(buf.subarray(0, total).toString('utf8'))
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { status: 'malformed' }
+      }
+      return {
+        status: 'ok',
+        data: /** @type {Record<string, unknown>} */ (parsed),
+      }
+    } catch (err) {
+      if (isMissingFileError(err)) return { status: 'missing' }
+      if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] cli-import async fd read failed:', err?.code || err?.name || 'error')
+      return { status: 'malformed' }
+    } finally {
+      await fh.close().catch(() => {})
+    }
+  }
+
+  let stat = null
+  try {
+    stat = typeof fsPromisesImpl.stat === 'function' ? await fsPromisesImpl.stat(resolvedFile) : null
+  } catch (err) {
+    if (isMissingFileError(err)) return { status: 'missing' }
+    if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] cli-import async stat failed:', err?.code || 'error')
+    return { status: 'rejected' }
+  }
+  if (stat) {
+    if (typeof stat.isFile === 'function' && !stat.isFile()) return { status: 'rejected' }
+    if (typeof stat.size === 'number' && stat.size > MAX_CREDENTIAL_FILE_BYTES) return { status: 'rejected' }
+  }
+
+  try {
+    const raw = await fsPromisesImpl.readFile(resolvedFile, 'utf8')
+    const parsed = JSON.parse(String(raw || ''))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { status: 'malformed' }
+    }
+    return {
+      status: 'ok',
+      data: /** @type {Record<string, unknown>} */ (parsed),
+    }
+  } catch (err) {
+    if (isMissingFileError(err)) return { status: 'missing' }
+    if (process.env.OMNIMUX_DEBUG) console.debug('[omnimux] cli-import async json read failed:', err?.code || err?.name || 'error')
+    return { status: 'malformed' }
+  }
+}
+
+/**
+ * Resolve the single allowlisted credential file and root boundaries for a
+ * subscription CLI agent so sync and async readers stay identical.
+ * @param {string} agentId
+ * @param {{ home: string, env: Record<string, string|undefined> }} options
+ */
+function resolveCliCredentialTarget(agentId, { home, env }) {
+  const spec = subscriptionSpecFor(agentId)
+  if (!spec) return { ok: false, reason: 'unsupported' }
+
+  if (spec.cliImportKind === 'codex-auth-json') {
+    const codexHomeRaw = nonEmptyString(env?.CODEX_HOME)
+    const codexDir = codexHomeRaw && path.isAbsolute(codexHomeRaw)
+      ? codexHomeRaw
+      : path.join(home, '.codex')
+    const allowedRoots = [home]
+    if (codexHomeRaw && path.isAbsolute(codexHomeRaw)) allowedRoots.push(codexHomeRaw)
+    return {
+      ok: true,
+      kind: spec.cliImportKind,
+      filePath: path.join(codexDir, 'auth.json'),
+      allowedRoots,
+    }
+  }
+
+  if (spec.cliImportKind === 'kimi-credentials-dir') {
+    const dataHome = resolveKimiCodeHome(home, env)
+    if (!path.isAbsolute(dataHome)) return { ok: false, reason: 'malformed' }
+    return {
+      ok: true,
+      kind: spec.cliImportKind,
+      filePath: path.join(dataHome, KIMI_CREDENTIAL_FILE),
+      allowedRoots: [dataHome],
+    }
+  }
+
+  if (spec.cliImportKind === 'claude-credentials-json') {
+    const configHome = nonEmptyString(env?.CLAUDE_CONFIG_DIR) || path.join(home, '.claude')
+    if (!path.isAbsolute(configHome)) return { ok: false, reason: 'malformed' }
+    return {
+      ok: true,
+      kind: spec.cliImportKind,
+      filePath: path.join(configHome, '.credentials.json'),
+      allowedRoots: [configHome],
+    }
+  }
+
+  return { ok: false, reason: 'unsupported' }
+}
+
+/**
+ * Parse OpenAI Codex CLI `auth.json` payload into a DSH `GrantRecord` matching
+ * pi-ai's `openai-codex` OAuth credential shape (`{ type: 'oauth', access, refresh, expires, accountId }`).
+ */
+function parseCodexGrantData(data, cliSignedIn) {
   const tokens = data.tokens && typeof data.tokens === 'object' && !Array.isArray(data.tokens)
     ? /** @type {Record<string, unknown>} */ (data.tokens)
     : data
@@ -252,20 +401,13 @@ function readCodexGrant({ home, env, fsImpl, cliSignedIn }) {
 }
 
 /**
- * Read the managed Kimi Code OAuth slot, from the same data root as the CLI.
+ * Parse managed Kimi Code OAuth credential JSON.
  */
-function readKimiGrant({ home, env, fsImpl, cliSignedIn }) {
-  const dataHome = resolveKimiCodeHome(home, env)
-  if (!path.isAbsolute(dataHome)) return { ok: false, reason: 'malformed' }
-  const read = readSafeJsonFile(path.join(dataHome, KIMI_CREDENTIAL_FILE), [dataHome], fsImpl)
-  if (read.status === 'missing') {
-    return { ok: false, reason: cliSignedIn ? 'keyring-or-external' : 'missing' }
-  }
-  if (read.status !== 'ok') return { ok: false, reason: 'malformed' }
-  const access = nonEmptyString(read.data.access_token)
-  const refresh = nonEmptyString(read.data.refresh_token)
+function parseKimiGrantData(data) {
+  const access = nonEmptyString(data.access_token)
+  const refresh = nonEmptyString(data.refresh_token)
   if (!access || !refresh) return { ok: false, reason: 'malformed' }
-  const expires = normalizeExpiresMs(read.data.expires_at ?? read.data.expires)
+  const expires = normalizeExpiresMs(data.expires_at ?? data.expires)
   return {
     ok: true,
     source: 'file',
@@ -276,22 +418,13 @@ function readKimiGrant({ home, env, fsImpl, cliSignedIn }) {
 
 /**
  * Parse Claude Code file-based `~/.claude/.credentials.json` (Linux / file store).
- * Never queries macOS Keychain; when absent on a signed-in machine, reports
- * `keyring-or-external` so callers route cleanly to in-app OAuth (Route 1).
+ * Never queries macOS Keychain; when absent on a signed-in machine, callers
+ * report `keyring-or-external` so UI routes cleanly to in-app OAuth (Route 1).
  */
-function readClaudeGrant({ home, env, fsImpl, cliSignedIn }) {
-  const configHome = nonEmptyString(env?.CLAUDE_CONFIG_DIR) || path.join(home, '.claude')
-  if (!path.isAbsolute(configHome)) return { ok: false, reason: 'malformed' }
-  const read = readSafeJsonFile(path.join(configHome, '.credentials.json'), [configHome], fsImpl)
-  if (read.status === 'missing') {
-    return { ok: false, reason: cliSignedIn ? 'keyring-or-external' : 'missing' }
-  }
-  if (read.status !== 'ok') {
-    return { ok: false, reason: 'malformed' }
-  }
-  const nested = read.data.claudeAiOauth && typeof read.data.claudeAiOauth === 'object' && !Array.isArray(read.data.claudeAiOauth)
-    ? /** @type {Record<string, unknown>} */ (read.data.claudeAiOauth)
-    : read.data
+function parseClaudeGrantData(data, cliSignedIn) {
+  const nested = data.claudeAiOauth && typeof data.claudeAiOauth === 'object' && !Array.isArray(data.claudeAiOauth)
+    ? /** @type {Record<string, unknown>} */ (data.claudeAiOauth)
+    : data
   const access = nonEmptyString(nested.accessToken ?? nested.access_token)
   const refresh = nonEmptyString(nested.refreshToken ?? nested.refresh_token)
   if (!access || !refresh) {
@@ -314,6 +447,19 @@ function readClaudeGrant({ home, env, fsImpl, cliSignedIn }) {
   }
 }
 
+function parseReadResult(kind, read, cliSignedIn) {
+  if (read.status === 'missing') {
+    return { ok: false, reason: cliSignedIn ? 'keyring-or-external' : 'missing' }
+  }
+  if (read.status !== 'ok') {
+    return { ok: false, reason: 'malformed' }
+  }
+  if (kind === 'codex-auth-json') return parseCodexGrantData(read.data, cliSignedIn)
+  if (kind === 'kimi-credentials-dir') return parseKimiGrantData(read.data)
+  if (kind === 'claude-credentials-json') return parseClaudeGrantData(read.data, cliSignedIn)
+  return { ok: false, reason: 'unsupported' }
+}
+
 /**
  * Host-internal read of a local CLI OAuth grant. Callers MUST write the grant
  * directly to `ctx.credentials.modifyRecord` and never return or log its payload.
@@ -322,23 +468,86 @@ function readClaudeGrant({ home, env, fsImpl, cliSignedIn }) {
  * @returns {{ ok: true, grant: { kind: 'grant', payload: Record<string, unknown> }, source: 'file', expiresAt: number } | { ok: false, reason: string }}
  */
 export function readLocalCliOAuthGrant(agentId, options = {}) {
-  const spec = subscriptionSpecFor(agentId)
-  if (!spec) return { ok: false, reason: 'unsupported' }
   const fsImpl = options.fsImpl || fs
   const env = options.env || process.env
   const home = options.home || env.HOME || os.homedir()
   const cliSignedIn = options.cliSignedIn === true
+  const target = resolveCliCredentialTarget(agentId, { home, env })
+  if (!target.ok) return target
+  const read = readSafeJsonFile(target.filePath, target.allowedRoots, fsImpl)
+  return parseReadResult(target.kind, read, cliSignedIn)
+}
 
-  if (spec.cliImportKind === 'codex-auth-json') {
-    return readCodexGrant({ home, env, fsImpl, cliSignedIn })
+/**
+ * Async Host-internal read of a local CLI OAuth grant using `fs.promises` so
+ * runtime request paths never block the Host main thread. Callers MUST write
+ * the grant directly to `ctx.credentials.modifyRecord` and never return or log its payload.
+ * @param {string} agentId
+ * @param {{ home?: string, env?: Record<string, string|undefined>, fsPromisesImpl?: typeof fs.promises, cliSignedIn?: boolean }} [options]
+ * @returns {Promise<{ ok: true, grant: { kind: 'grant', payload: Record<string, unknown> }, source: 'file', expiresAt: number } | { ok: false, reason: string }>}
+ */
+export async function readLocalCliOAuthGrantAsync(agentId, options = {}) {
+  const fsPromisesImpl = options.fsPromisesImpl || fs.promises
+  const env = options.env || process.env
+  const home = options.home || env.HOME || os.homedir()
+  const cliSignedIn = options.cliSignedIn === true
+  const target = resolveCliCredentialTarget(agentId, { home, env })
+  if (!target.ok) return target
+  const read = await readSafeJsonFileAsync(target.filePath, target.allowedRoots, fsPromisesImpl)
+  return parseReadResult(target.kind, read, cliSignedIn)
+}
+
+function grantExpiresMs(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+}
+
+/**
+ * Decide whether a freshly read local CLI OAuth grant should replace the
+ * currently stored grant for a CLI-owned route. Enforces complete OAuth
+ * payload shape, strict account isolation when an accountId is present, and
+ * monotonic freshness so a strictly fresher stored grant is never downgraded.
+ * @param {unknown} current
+ * @param {unknown} candidate
+ * @param {{ forceOnAuthFailure?: boolean, now?: number }} [options]
+ * @returns {boolean}
+ */
+export function shouldAdoptLocalCliGrant(current, candidate, { forceOnAuthFailure = false, now = Date.now() } = {}) {
+  if (!current || typeof current !== 'object' || current.kind !== 'grant') return false
+  if (!candidate || typeof candidate !== 'object' || candidate.kind !== 'grant') return false
+  const currentPayload = current.payload
+  const candidatePayload = candidate.payload
+  if (!currentPayload || typeof currentPayload !== 'object' || currentPayload.type !== 'oauth') return false
+  if (!candidatePayload || typeof candidatePayload !== 'object' || candidatePayload.type !== 'oauth') return false
+
+  const candidateAccess = nonEmptyString(candidatePayload.access)
+  const candidateRefresh = nonEmptyString(candidatePayload.refresh)
+  if (!candidateAccess || !candidateRefresh) return false
+
+  const currentAccess = nonEmptyString(currentPayload.access)
+  const currentRefresh = nonEmptyString(currentPayload.refresh)
+  const currentExpires = grantExpiresMs(currentPayload.expires)
+  const candidateExpires = grantExpiresMs(candidatePayload.expires)
+
+  if (currentAccess === candidateAccess && currentRefresh === candidateRefresh && currentExpires === candidateExpires) {
+    return false
   }
-  if (spec.cliImportKind === 'kimi-credentials-dir') {
-    return readKimiGrant({ home, env, fsImpl, cliSignedIn })
+
+  const currentAccountId = nonEmptyString(currentPayload.accountId)
+  const candidateAccountId = nonEmptyString(candidatePayload.accountId)
+  if (currentAccountId || candidateAccountId) {
+    if (currentAccountId !== candidateAccountId) return false
   }
-  if (spec.cliImportKind === 'claude-credentials-json') {
-    return readClaudeGrant({ home, env, fsImpl, cliSignedIn })
+
+  if (!forceOnAuthFailure) {
+    return candidateExpires > 0 && candidateExpires > currentExpires
   }
-  return { ok: false, reason: 'unsupported' }
+
+  if (currentAccess === candidateAccess && currentRefresh === candidateRefresh) {
+    return false
+  }
+  return candidateExpires > currentExpires
+    || (candidateExpires >= currentExpires && candidateExpires > now)
+    || (candidateExpires === 0 && currentExpires <= now)
 }
 
 /**

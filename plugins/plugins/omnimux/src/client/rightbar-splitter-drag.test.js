@@ -38,7 +38,6 @@ import {
   installSplitConversationMin,
   reconcileRightbarFromRatio,
   resetSplitReconciliationForTests,
-  resetWorkbenchWidthMemory,
   settleConversationRatioAfterDrag,
   uninstallSplitConversationMin,
 } from './workbench/split-layout.js'
@@ -243,7 +242,6 @@ beforeEach(() => {
   resetWorkspaceLayoutStoreForTests()
   resetConversationRatioAuthorityForTests()
   resetWorkbenchHostAdapter()
-  resetWorkbenchWidthMemory()
   resetSplitReconciliationForTests()
   resetWorkbenchFocusMemory()
   resetConversationCollapseForTests()
@@ -262,7 +260,6 @@ afterEach(() => {
   resetWorkspaceLayoutStoreForTests()
   resetConversationRatioAuthorityForTests()
   resetWorkbenchHostAdapter()
-  resetWorkbenchWidthMemory()
   resetSplitReconciliationForTests()
   resetWorkbenchFocusMemory()
   resetConversationCollapseForTests()
@@ -538,7 +535,6 @@ describe('右侧分割线对齐与拖拽修复（Issue #719）', () => {
           resetWorkspaceLayoutStoreForTests()
           resetConversationRatioAuthorityForTests()
           resetWorkbenchHostAdapter()
-          resetWorkbenchWidthMemory()
           resetSplitReconciliationForTests()
 
           const h = createNextSplitHarness({

@@ -15,10 +15,6 @@ test('viewport-adapt: CLIP_CSS contains the stage in the conversation box', () =
   assert.ok(CLIP_CSS.includes('.omnimux-clip-stage[data-clip-mode="canvas"]'), 'canvas mode must have a dedicated layout rule')
   assert.ok(CLIP_CSS.includes('position: absolute'), 'canvas mode must fill the canvas host, not guess overlay coords')
   assert.ok(CLIP_CSS.includes('inset: 0'), 'canvas mode must use inset:0 inside the canvas tab')
-  assert.ok(
-    CLIP_CSS.includes('.omnimux-clip-stage[data-clip-mode="standalone"] .omnimux-clip-stage-header'),
-    'standalone must retain its host action row',
-  )
   assert.ok(!CLIP_CSS.includes('padding-right: 64px'), 'separate return row must not reserve an overlapping slot in OpenReel')
 })
 

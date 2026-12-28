@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   JSON_TOOL_OUTPUT,
+  createDomainGatedPromptText,
   isLosslessJson,
   objectParams,
   requireConfirm,
@@ -131,5 +132,25 @@ describe('@omnimux/host-kit tools', () => {
       error: 'confirmation-required',
       message: '需要 confirm: true',
     })
+  })
+
+  it('gates domain prompt sections via omnimuxToolDomains and fails open when absent or unscoped', () => {
+    const provider = createDomainGatedPromptText(null, 'assets', 'ASSETS_OPS')
+    assert.equal(provider(), 'ASSETS_OPS')
+
+    let active = false
+    const ctx = {
+      get: (name) => name === 'omnimuxToolDomains'
+        ? { isDomainActive: (scope, domain) => scope?.id === 'omni' && domain === 'assets' ? active : true }
+        : undefined,
+    }
+    const gated = createDomainGatedPromptText(ctx, 'assets', 'ASSETS_OPS')
+    assert.equal(gated(undefined), 'ASSETS_OPS')
+    assert.equal(gated({ scope: { id: 'cordis' } }), 'ASSETS_OPS')
+    assert.equal(gated({ scope: { id: 'omni' } }), '')
+    assert.equal(gated({ agent: { id: 'omni' } }), '')
+    active = true
+    assert.equal(gated({ scope: { id: 'omni' } }), 'ASSETS_OPS')
+    assert.equal(gated({ agent: { id: 'omni' } }), 'ASSETS_OPS')
   })
 })

@@ -47,7 +47,7 @@ async function loadModule() {
         builder.onLoad({ filter: /.*/, namespace: 'seam' }, () => ({ contents: SEAM }))
         builder.onResolve({ filter: /\/api\.js$/ }, () => ({ path: 'api', namespace: 'api' }))
         builder.onLoad({ filter: /.*/, namespace: 'api' }, () => ({
-          contents: 'exports.pickProjectDirectory = async () => ({ ok: true, body: { path: "/tmp/omnimux-test", paths: ["/tmp/omnimux-test"] } }); exports.browseProjectDirectory = async () => ({ ok: true, body: { path: "/tmp/omnimux-test", parent: "/tmp", entries: [{ name: "projects", path: "/tmp/omnimux-test/projects" }] } }); exports.preflightProject = async () => ({ ok: true, body: { state: "S0", action: "initialize" } });',
+          contents: 'exports.pickProjectDirectory = async () => ({ ok: true, body: { path: "/tmp/omnimux-test", paths: ["/tmp/omnimux-test"] } }); exports.preflightProject = async () => ({ ok: true, body: { state: "S0", action: "initialize" } });',
         }))
       },
     }],

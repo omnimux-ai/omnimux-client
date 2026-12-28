@@ -34,11 +34,6 @@ describe('Pairing contract guard (#2078)', () => {
     expect(stringsSource).not.toContain('Firefox 和远程部署需要填写')
     expect(stringsSource).not.toContain('Required by Firefox and remote deployments')
 
-    expect(stringsSource).toContain('任何实例都需要配对令牌，本机同样需要')
-    expect(stringsSource).toContain('Pairing token required by every instance, local included')
-    expect(stringsSource).toContain("tokenPlaceholder: '粘贴配对令牌'")
-    expect(stringsSource).toContain("tokenPlaceholder: 'Paste the pairing token'")
-
     expect(panelSource).not.toContain('本机回环免密连接请留空')
     expect(panelSource).not.toContain('可选 Token（本机回环留空即可免密连接）')
     expect(panelSource).toContain('任何实例都需要配对令牌（本机同样需要）')

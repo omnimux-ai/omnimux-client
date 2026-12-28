@@ -181,18 +181,6 @@ export function shareFailedPatch(reason, options = {}) {
   }
 }
 
-/**
- * Ids of the rows a share poll must keep asking about.
- * @param {unknown} items
- * @returns {string[]}
- */
-export function sharingIds(items) {
-  return (Array.isArray(items) ? items : [])
-    .filter((item) => isShareRunning(item))
-    .map((item) => String(/** @type {Record<string, any>} */ (item).id))
-    .filter(Boolean)
-}
-
 /** The cloud refuses a single uploaded file above this size. */
 export const SHARE_UPLOAD_MAX_BYTES = 100 * 1024 * 1024
 

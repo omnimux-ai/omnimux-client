@@ -140,7 +140,7 @@ export function listInspirations(filters = {}) {
   return inspirationRequest(`/omnimux/inspiration${suffix}`)
 }
 
-export const listInspirationsGuarded = quotaGuard(authGuard(listInspirations), { capability: 'inspiration' })
+const listInspirationsGuarded = quotaGuard(authGuard(listInspirations), { capability: 'inspiration' })
 
 /**
  * Local library calls
@@ -401,17 +401,6 @@ export function batchDeleteLocalInspirations(ids) {
 }
 
 /**
- * Delete single local inspiration
- * @param {string} id
- */
-export function deleteLocalInspiration(id) {
-  invalidateInspirationCache()
-  return inspirationRequest(`/omnimux/inspiration/local/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  })
-}
-
-/**
  * Get single local inspiration details
  * @param {string} id
  */
@@ -557,14 +546,6 @@ export function pickImportedMedia(row) {
  */
 export function isUsableCoverSize(width, height) {
   return Number(width) >= 8 && Number(height) >= 8
-}
-
-/**
- * @param {unknown} title
- */
-export function coverGlyph(title) {
-  const text = typeof title === 'string' ? title.trim() : ''
-  return text.slice(0, 1) || '灵'
 }
 
 /**

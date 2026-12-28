@@ -459,15 +459,3 @@ export function createRivalRemote(opts = {}) {
     now,
   }
 }
-
-/**
- * Whether an error means the module must stop refreshing this account until the
- * user acts (the unverified-identity terminal state).
- * @param {unknown} err
- * @returns {boolean}
- */
-export function isIdentityUnverified(err) {
-  if (err instanceof RivalRemoteError) return err.code === RIVAL_ERROR_CODES.IDENTITY_UNVERIFIED
-  const code = err && typeof err === 'object' ? /** @type {any} */ (err).code : undefined
-  return code === RIVAL_ERROR_CODES.IDENTITY_UNVERIFIED
-}

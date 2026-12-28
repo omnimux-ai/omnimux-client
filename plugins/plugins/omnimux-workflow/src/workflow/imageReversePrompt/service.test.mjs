@@ -327,5 +327,44 @@ describe('imageReversePrompt service & route', () => {
       () => needsProvider('ws1', { nodeId: 'n1', imagePath: 'assets/hero.png', title: 't', locale: 'zh' }),
       { code: 'analyze-unavailable', status: 502 },
     );
+
+    const invalidRespCases = [
+      'text complete produced no text',
+      '模型只返回了思考过程，没有给出正文，请重试或增大输出上限',
+      'empty Bearer abc123 sk-secret12345678 https://internal.example/v1 /tmp/secret.png',
+    ];
+    const logged = [];
+    const origError = console.error;
+    console.error = (...args) => logged.push(args.map(String).join(' '));
+    try {
+      for (const msg of invalidRespCases) {
+        const invalidResp = createImageReversePromptService({
+          store: fx.store,
+          mediaDir: fx.mediaDir,
+          getSeam: (name) => {
+            if (name === 'modelCatalog') return { list: () => fx.catalog };
+            return { run: async () => { throw Object.assign(new Error(msg), { code: 'omnimux-invalid-response' }); } };
+          },
+        });
+        await assert.rejects(
+          () => invalidResp('ws1', { nodeId: 'n1', imagePath: 'assets/hero.png', title: 't', locale: 'zh' }),
+          (err) => {
+            assert.equal(err.code, 'analyze-empty');
+            assert.equal(err.status, 502);
+            assert.doesNotMatch(err.message, /渠道配置/);
+            assert.doesNotMatch(err.message, /sk-secret|internal\.example|\/tmp\/secret/);
+            return true;
+          },
+        );
+      }
+      const joined = logged.join('\n');
+      assert.match(joined, /Bearer <redacted>/);
+      assert.match(joined, /sk-<redacted>/);
+      assert.match(joined, /<url>/);
+      assert.match(joined, /<path>/);
+      assert.doesNotMatch(joined, /abc123|sk-secret12345678|internal\.example|\/tmp\/secret/);
+    } finally {
+      console.error = origError;
+    }
   });
 });

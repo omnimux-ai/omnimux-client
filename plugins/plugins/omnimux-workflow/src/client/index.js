@@ -127,7 +127,6 @@ export function apply(ctx) {
     sessions: ctx.sessions,
     workspaces: ctx.workspaces,
     layout: ctx.layout,
-    stage: null,
     getSessionNavigation,
     getSidebarRight,
     prepareClipMediaReturn: clipMediaReturn.prepare,

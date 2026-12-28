@@ -7,6 +7,12 @@ const JUMP_QUIET = 2
 const JUMP_MIN_RETURN = 0.7
 const SHORT_SHOT_S = 0.12
 
+export function parseProbeStdout(probeRes) {
+  if (typeof probeRes === 'string') return probeRes
+  if (probeRes && typeof probeRes === 'object' && typeof probeRes.stdout === 'string') return probeRes.stdout
+  return String(probeRes || '')
+}
+
 /**
  * Parse an ffprobe rational or numeric frame rate string (e.g. "30000/1001", "24/1", "25").
  * @param {unknown} rateStr

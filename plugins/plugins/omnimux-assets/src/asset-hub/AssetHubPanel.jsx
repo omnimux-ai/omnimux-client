@@ -120,7 +120,7 @@ function enterRightSidebarFullscreen(doc, wb) {
     return wb.enterRightSidebarFullscreen(doc)
   }
   if (typeof wb?.setFocus === 'function') {
-    wb.setFocus('gui', undefined, {}, undefined, { persistUserIntent: false })
+    wb.setFocus('gui', {}, undefined, { persistUserIntent: false })
     return true
   }
   return false

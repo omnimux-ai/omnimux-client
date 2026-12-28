@@ -13,7 +13,7 @@ import { mountGenerationIngest } from './generation-ingest.js'
 import { createImageIngest } from './image-ingest.js'
 import { createLibraryMediaProvider } from './media-provider.js'
 import { resolveAssetLocalVideo } from './resolve-local-video.js'
-import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
+import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams } from '../lib/host-kit.js'
 
 export { formatAssetUri, isAssetUri, parseAssetUri, resolveAssetUri, toAssetUri, createFallbackDefineTool }
 
@@ -278,7 +278,7 @@ export function apply(ctx, config) {
     const registerPrompt = () => ctx.systemPrompt.section({
       name: 'assets:ops',
       order: 50,
-      text: ASSETS_PROMPT,
+      text: createDomainGatedPromptText(ctx, 'assets', ASSETS_PROMPT),
     })
     if (typeof ctx.effect === 'function') ctx.effect(registerPrompt, 'assets.ops')
     else registerPrompt()

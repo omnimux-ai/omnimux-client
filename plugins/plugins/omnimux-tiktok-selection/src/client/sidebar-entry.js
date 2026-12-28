@@ -1,6 +1,5 @@
 import { createWorkbenchSidebarEntry } from 'dsh-ui-kit/sidebar-entry'
 
-export const ENTRY_SELECTOR = '[data-omnimux-tiktok-selection-entry]'
 export const SELECTION_TAB_ID = 'omnimux-tiktok-selection:workbench'
 export const EXPLORE_ITEM_ID = 'tiktok-selection'
 

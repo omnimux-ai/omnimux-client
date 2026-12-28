@@ -114,17 +114,11 @@ describe('native-first dual-stack workbench', () => {
     globalThis.window = prevWindow
   })
 
-  it('opens natively registered tabs via sidebarRight without calling betterSidebar', async () => {
+  it('opens natively registered tabs via sidebarRight', async () => {
     const { sidebarRight, sidebarRightTabs, sessions, calls } = makeNativeEnv({
       tabs: ['omnimux-assets:library'],
     })
-    let legacyCalls = 0
-    const betterSidebar = {
-      getTab: () => undefined,
-      openTab: () => { legacyCalls += 1 },
-      getSnapshot: () => ({ sessionId: 's-1', state: {} }),
-    }
-    globalThis.window.__omnimuxWorkbench.bind({ sidebarRight, sidebarRightTabs, sessions, betterSidebar })
+    globalThis.window.__omnimuxWorkbench.bind({ sidebarRight, sidebarRightTabs, sessions })
 
     const ok = await openWorkbench({
       tabId: 'omnimux-assets:library',
@@ -133,7 +127,6 @@ describe('native-first dual-stack workbench', () => {
       preserveLayout: true,
     })
     assert.equal(ok, true)
-    assert.equal(legacyCalls, 0)
     assert.equal(calls.openTab.length, 1)
     assert.equal(calls.openTab[0].kind, 'omnimux-assets:library')
     assert.deepEqual(calls.openTab[0].opts, {
@@ -198,20 +191,20 @@ describe('native-first dual-stack workbench', () => {
     const { sidebarRight, sidebarRightTabs, sessions, calls } = makeNativeEnv()
     globalThis.window.__omnimuxWorkbench.bind({ sidebarRight, sidebarRightTabs, sessions })
 
-    assert.equal(setWorkbenchFocus('gui', null), true)
+    assert.equal(setWorkbenchFocus('gui'), true)
     assert.equal(calls.enterFullscreen, 1)
     assert.equal(sidebarRight.isFullscreen(), true)
 
-    assert.equal(setWorkbenchFocus('split', null), true)
+    assert.equal(setWorkbenchFocus('split'), true)
     assert.equal(calls.exitFullscreen, 1)
     assert.equal(sidebarRight.isFullscreen(), false)
 
-    assert.equal(setWorkbenchFocus('chat', null), true)
+    assert.equal(setWorkbenchFocus('chat'), true)
     assert.equal(sidebarRight.isExpanded(), false)
 
     // With no fullscreen button and no sidebarRight.enterFullscreen, gui must not recurse.
     globalThis.window.__omnimuxWorkbench.bind({ sidebarRight: null, sidebarRightTabs, sessions })
-    assert.equal(setWorkbenchFocus('gui', null), false)
+    assert.equal(setWorkbenchFocus('gui'), false)
   })
 
   it('projects native openTabs and overlay titles into getUiContext()', () => {
@@ -251,17 +244,11 @@ describe('native-first dual-stack workbench', () => {
     assert.equal(sidebarRight.isFullscreen(), true)
   })
 
-  it('prefers native tab when registered asynchronously even while betterSidebar is mounted', async () => {
+  it('prefers native tab when registered asynchronously', async () => {
     const { sidebarRight, sessions, calls } = makeNativeEnv({ tabs: [] })
     const registered = new Map()
     const sidebarRightTabs = { get: (kind) => registered.get(kind) }
-    let legacyCalls = 0
-    const betterSidebar = {
-      getTab: () => undefined,
-      openTab: () => { legacyCalls += 1 },
-      getSnapshot: () => ({ sessionId: 's-1', state: {} }),
-    }
-    globalThis.window.__omnimuxWorkbench.bind({ sidebarRight, sidebarRightTabs, sessions, betterSidebar })
+    globalThis.window.__omnimuxWorkbench.bind({ sidebarRight, sidebarRightTabs, sessions })
 
     const timer = setTimeout(() => {
       registered.set('omnimux-assets:library', { id: 'omnimux-tab:omnimux-assets:library', kind: 'omnimux-assets:library' })
@@ -273,7 +260,6 @@ describe('native-first dual-stack workbench', () => {
         timeoutMs: 500,
       })
       assert.equal(ok, true)
-      assert.equal(legacyCalls, 0)
       assert.equal(calls.openTab.length, 1)
       assert.equal(calls.openTab[0].kind, 'omnimux-assets:library')
     } finally {

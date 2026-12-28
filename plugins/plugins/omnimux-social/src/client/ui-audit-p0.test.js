@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { buildAnalyticsCsv, buildTopPostsCsv } from './analytics/csv.js'
+import { buildAnalyticsCsv } from './analytics/csv.js'
 import { en, zh } from './locales.js'
 import { isMediaCompatibleWithMode, withVideoThumbnailTimeHint } from './publish-capabilities.js'
 import {
@@ -100,12 +100,9 @@ describe('omnimux-social Wave 1 UI Audit P0/P1 pure & contract regressions', () 
     assert.ok(csv.includes('15400'))
     assert.ok(csv.includes("'=SUM(A1)"))
     assert.ok(csv.indexOf('High Reach Clip') < csv.indexOf("'=SUM(A1)"))
-
-    const postsOnlyCsv = buildTopPostsCsv(sortedPosts)
-    assert.ok(postsOnlyCsv.indexOf('15400') < postsOnlyCsv.indexOf('500'))
   })
 
-  it('retains platform fallback, raw percentages, custom columns and standalone post sorting', () => {
+  it('retains platform fallback and raw percentages', () => {
     const platformBreakdown = [
       { label: 'TikTok', accountsCount: 2, followersCount: null, postsCount: 3, views: 0, likes: 1200, er: 0.08125 },
     ]
@@ -114,9 +111,6 @@ describe('omnimux-social Wave 1 UI Audit P0/P1 pure & contract regressions', () 
     const csv = buildAnalyticsCsv(dashboard, { sortedPosts: [] })
     assert.equal(csv, '\uFEFFPlatform,Accounts,Followers,Posts,Views,Likes,Comments,Shares,Collects,ER\nTikTok,2,,3,0,1200,,,,0.08125\n')
     assert.equal(buildAnalyticsCsv({ platformBreakdown }), csv)
-    const asc = buildAnalyticsCsv(dashboard, { sortKey: 'views', sortDir: 'asc' })
-    assert.equal(asc, buildTopPostsCsv([...topPosts].reverse()))
-    assert.equal(buildTopPostsCsv(topPosts, [['title', 'Label']]), '\uFEFFLabel\nB\nA\n')
   })
 
   it('maintains zh/en locale parity, removes banned jargon, and enforces CSS P0 foundation contracts', () => {

@@ -66,14 +66,6 @@ export function importRivalAccount(payload) {
 }
 
 /**
- * Account detail (E4).
- * @param {string} id
- */
-export function fetchRivalAccount(id) {
-  return guarded(() => request(`/${encodeURIComponent(id)}`))()
-}
-
-/**
  * Patch tags and the refresh interval (E5).
  * @param {string} id
  * @param {{ tags?: string[], refresh_interval_hours?: number }} patch
@@ -94,22 +86,6 @@ export function removeRivalAccount(id) {
     () => request(`/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     true,
   )()
-}
-
-/**
- * Post list (E12).
- * @param {string} id
- * @param {{ only_potential?: boolean, limit?: number, sort?: string }} [filter]
- */
-export function fetchRivalPosts(id, filter = {}) {
-  return guarded(async () => {
-    const query = new URLSearchParams()
-    if (filter.only_potential) query.set('only_potential', '1')
-    if (filter.limit) query.set('limit', String(filter.limit))
-    if (filter.sort) query.set('sort', String(filter.sort))
-    const suffix = query.toString() ? `?${query}` : ''
-    return request(`/${encodeURIComponent(id)}/posts${suffix}`)
-  })()
 }
 
 /**
@@ -196,7 +172,7 @@ export function refreshRivalAccount(id, opts = {}) {
  * Manual refresh of one account (E7) — the「已停止」row's「重试」.
  * @param {string} id
  */
-export function retryRivalAccount(id) {
+function retryRivalAccount(id) {
   return refreshRivalAccount(id, { manual: true })
 }
 
@@ -234,9 +210,6 @@ export function refreshAllRivalAccounts() {
     true,
   )()
 }
-
-/** Path of the account list, exported so the client store and tests agree. */
-export const RIVAL_API_PREFIX = PREFIX
 
 /**
  * Mark a rival post as done (Issue #3114).

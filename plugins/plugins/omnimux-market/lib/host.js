@@ -19,7 +19,7 @@ import { ExpertPresetRuntime } from './expert-runtime.js';
 import { InventoryService } from './workshop-inventory.js';
 import { QueryService, createWorkshopSources } from './workshop-sources.js';
 import { RequestGuard, canonicalWorkshopOrigin, WORKSHOP_READ_METHODS } from './workshop-request-guard.js';
-import { hostRequestRejection as hostKitRequestRejection } from './host-kit.js';
+import { createDomainGatedPromptText, hostRequestRejection as hostKitRequestRejection, } from './host-kit.js';
 import { WorkshopReadError } from './workshop-store.js';
 import { cloneJson, renderInstall, renderList, renderSearch } from './host-render.js';
 import { listMarketplaceConnectors } from './marketplace-connectors.js';
@@ -249,7 +249,7 @@ export function apply(ctx, config) {
         prompt.section({
             name: 'tool:plaza-experts',
             order: 209,
-            text: PLAZA_PROMPT_LINES.join(' '),
+            text: createDomainGatedPromptText(ctx, 'market', PLAZA_PROMPT_LINES.join(' ')),
         });
         prompt.section({
             name: 'plaza:attached-expert',
@@ -272,17 +272,17 @@ export function apply(ctx, config) {
         prompt.section({
             name: 'tool:skillhub',
             order: 210,
-            text: SKILLHUB_PROMPT_LINES.join(' '),
+            text: createDomainGatedPromptText(ctx, 'market', SKILLHUB_PROMPT_LINES.join(' ')),
         });
         prompt.section({
             name: 'tool:plugins',
             order: 211,
-            text: PLUGIN_PROMPT_LINES.join(' '),
+            text: createDomainGatedPromptText(ctx, 'market', PLUGIN_PROMPT_LINES.join(' ')),
         });
         prompt.section({
             name: 'tool:connectors',
             order: 212,
-            text: CONNECTOR_PROMPT_LINES.join(' '),
+            text: createDomainGatedPromptText(ctx, 'market', CONNECTOR_PROMPT_LINES.join(' ')),
         });
     });
     ctx.inject(['webServer'], (c) => {

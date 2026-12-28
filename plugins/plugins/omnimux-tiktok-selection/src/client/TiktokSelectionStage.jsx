@@ -52,7 +52,7 @@ function getJobKindLabel(kind, t) {
   }
 }
 
-export function TiktokSelectionStage({ t, stage, visible = true }) {
+export function TiktokSelectionStage({ t, visible = true }) {
   useEffect(() => {
     injectTiktokSelectionStyles()
   }, [])
@@ -220,7 +220,6 @@ export function TiktokSelectionStage({ t, stage, visible = true }) {
   const handleClose = () => {
     const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
     if (wb && typeof wb.closeTab === 'function') wb.closeTab(SELECTION_TAB_ID)
-    else stage?.set?.(false)
   }
 
   const tabItems = [

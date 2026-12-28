@@ -5,12 +5,14 @@ import {
   byokPiAiApiFor,
   byokPiAiRouteId,
   deactivateSubscriptionRoute,
+  isCliOwnedSubscriptionRoute,
   reconcileSubscriptionRoutes,
   removeByokTextRoute,
   syncByokTextRoute,
+  syncLocalCliGrant,
 } from './llm-route-sync.js'
 
-function createFakePiAiSettings(initialUserProviders = {}, { failFirstMutateConflict = false } = {}) {
+function createFakePiAiSettings(initialUserProviders = {}, { failFirstMutateConflict = false, omnimuxValue = {} } = {}) {
   let revision = 1
   let conflictRemaining = failFirstMutateConflict ? 1 : 0
   const baseProviders = {
@@ -30,13 +32,16 @@ function createFakePiAiSettings(initialUserProviders = {}, { failFirstMutateConf
     get revision() { return revision },
     get userProviders() { return structuredClone(userProviders) },
     get baseProviders() { return structuredClone(baseProviders) },
-    describe: () => [{
-      ns: 'llm-pi-ai',
-      revision,
-      base: { providers: structuredClone(baseProviders) },
-      user: { providers: structuredClone(userProviders) },
-      value: { providers: effectiveProviders() },
-    }],
+    describe: () => [
+      { ns: 'omnimux', revision: 1, value: structuredClone(omnimuxValue) },
+      {
+        ns: 'llm-pi-ai',
+        revision,
+        base: { providers: structuredClone(baseProviders) },
+        user: { providers: structuredClone(userProviders) },
+        value: { providers: effectiveProviders() },
+      },
+    ],
     mutate: async (ns, ops, expectedRevision) => {
       assert.equal(ns, 'llm-pi-ai')
       if (conflictRemaining > 0) {
@@ -330,5 +335,243 @@ describe('llm-route-sync · reconcile resilience on transient credential errors'
     releaseModify.resolve()
     const activated = await activationPromise
     assert.equal(activated.ok, true)
+  })
+})
+
+describe('llm-route-sync · syncLocalCliGrant & reconcile CLI token rotation', () => {
+  const NOW = 1_800_000_000_000
+  const grant = (overrides = {}) => ({
+    kind: 'grant',
+    payload: {
+      type: 'oauth',
+      access: 'at-old',
+      refresh: 'rt-old',
+      expires: NOW - 60_000,
+      accountId: 'acct-1',
+      ...overrides,
+    },
+  })
+
+  function createMutableCredentials(entries = [], onModify) {
+    const store = new Map(entries)
+    return {
+      store,
+      describeRecord: async (key) => ({ configured: store.has(key) }),
+      readRecord: async (key) => store.get(key),
+      deleteRecord: async (key) => { store.delete(key) },
+      modifyRecord: async (key, mutate) => {
+        if (onModify) await onModify(key, store)
+        const next = await mutate(store.get(key))
+        if (next !== undefined) store.set(key, next)
+        return store.get(key)
+      },
+    }
+  }
+
+  it('syncs fresher CLI grants for codex, claude, and kimi during reconcile while preserving non-CLI routes', async () => {
+    const staleCodex = grant()
+    const freshCodex = grant({ access: 'codex-new', refresh: 'codex-rt-new', expires: NOW + 600_000 })
+    const staleClaude = grant({ accountId: undefined, access: 'claude-old', refresh: 'claude-rt-old' })
+    const freshClaude = grant({ accountId: undefined, access: 'claude-new', refresh: 'claude-rt-new', expires: NOW + 600_000 })
+    const staleKimi = grant({ accountId: undefined, access: 'kimi-old', refresh: 'kimi-rt-old' })
+    const freshKimi = grant({ accountId: undefined, access: 'kimi-new', refresh: 'kimi-rt-new', expires: NOW + 600_000 })
+
+    const settings = createFakePiAiSettings(
+      {
+        'openai-codex': { displayName: 'Codex', transport: 'sse' },
+        anthropic: { displayName: 'Claude' },
+        'kimi-coding': { displayName: 'Kimi Code' },
+      },
+      { omnimuxValue: { cliCatalogSources: { codex: 'cli', claude: 'cli', kimi: 'cli' } } },
+    )
+    const credentials = createMutableCredentials([
+      ['llm-pi-ai/openai-codex', staleCodex],
+      ['llm-pi-ai/anthropic', staleClaude],
+      ['llm-pi-ai/kimi-coding', staleKimi],
+    ])
+    const byAgent = new Map([['codex', freshCodex], ['claude', freshClaude], ['kimi', freshKimi]])
+
+    const removed = await reconcileSubscriptionRoutes({
+      settings,
+      credentials,
+      readCliGrant: async (id) => ({ ok: true, grant: byAgent.get(id) }),
+      now: () => NOW,
+    })
+
+    assert.deepEqual(removed, [])
+    assert.deepEqual(credentials.store.get('llm-pi-ai/openai-codex'), freshCodex)
+    assert.deepEqual(credentials.store.get('llm-pi-ai/anthropic'), freshClaude)
+    assert.deepEqual(credentials.store.get('llm-pi-ai/kimi-coding'), freshKimi)
+
+    // Non-CLI oauth route and apiKeyEnv route remain untouched in the same reconcile pass.
+    const mixedSettings = createFakePiAiSettings(
+      {
+        'openai-codex': { displayName: 'Codex', transport: 'sse' },
+        anthropic: { displayName: 'Claude', apiKeyEnv: 'ANTHROPIC_API_KEY' },
+        'kimi-coding': { displayName: 'Kimi Code' },
+      },
+      { omnimuxValue: { cliCatalogSources: { codex: 'cli', kimi: 'oauth' } } },
+    )
+    const mixedCreds = createMutableCredentials([
+      ['llm-pi-ai/openai-codex', staleCodex],
+      ['llm-pi-ai/anthropic', staleClaude],
+      ['llm-pi-ai/kimi-coding', staleKimi],
+    ])
+    await reconcileSubscriptionRoutes({
+      settings: mixedSettings,
+      credentials: mixedCreds,
+      readCliGrant: async (id) => ({ ok: true, grant: byAgent.get(id) }),
+      now: () => NOW,
+    })
+    assert.deepEqual(mixedCreds.store.get('llm-pi-ai/openai-codex'), freshCodex)
+    assert.deepEqual(mixedCreds.store.get('llm-pi-ai/anthropic'), staleClaude)
+    assert.deepEqual(mixedCreds.store.get('llm-pi-ai/kimi-coding'), staleKimi)
+  })
+
+  it('skips oauth-owned, unset, apiKeyEnv, cross-account, and in-flight activation routes', async () => {
+    const stale = grant()
+    const fresh = grant({ access: 'at-new', refresh: 'rt-new', expires: NOW + 600_000 })
+    const otherAcct = grant({ accountId: 'acct-other', access: 'at-other', refresh: 'rt-other', expires: NOW + 900_000 })
+
+    const oauthSettings = createFakePiAiSettings(
+      { 'openai-codex': { displayName: 'Codex', transport: 'sse' } },
+      { omnimuxValue: { cliCatalogSources: { codex: 'oauth' } } },
+    )
+    assert.equal(isCliOwnedSubscriptionRoute(oauthSettings, null, 'codex'), false)
+    const oauthCreds = createMutableCredentials([['llm-pi-ai/openai-codex', stale]])
+    const oauthRes = await syncLocalCliGrant({
+      settings: oauthSettings,
+      credentials: oauthCreds,
+      agentId: 'codex',
+      readCliGrant: async () => ({ ok: true, grant: fresh }),
+      now: () => NOW,
+    })
+    assert.equal(oauthRes.updated, false)
+    assert.equal(oauthRes.reason, 'not-cli-owned')
+    assert.deepEqual(oauthCreds.store.get('llm-pi-ai/openai-codex'), stale)
+
+    const unsetSettings = createFakePiAiSettings({ 'openai-codex': { displayName: 'Codex', transport: 'sse' } })
+    assert.equal(isCliOwnedSubscriptionRoute(unsetSettings, null, 'codex'), false)
+
+    const apiKeySettings = createFakePiAiSettings(
+      { 'openai-codex': { displayName: 'Codex', apiKeyEnv: 'CODEX_API_KEY' } },
+      { omnimuxValue: { cliCatalogSources: { codex: 'cli' } } },
+    )
+    assert.equal(isCliOwnedSubscriptionRoute(apiKeySettings, null, 'codex'), false)
+
+    const cliSettings = createFakePiAiSettings(
+      { 'openai-codex': { displayName: 'Codex', transport: 'sse' } },
+      { omnimuxValue: { cliCatalogSources: { codex: 'cli' } } },
+    )
+    const crossCreds = createMutableCredentials([['llm-pi-ai/openai-codex', stale]])
+    const crossRes = await syncLocalCliGrant({
+      settings: cliSettings,
+      credentials: crossCreds,
+      agentId: 'codex',
+      forceOnAuthFailure: true,
+      readCliGrant: async () => ({ ok: true, grant: otherAcct }),
+      now: () => NOW,
+    })
+    assert.equal(crossRes.updated, false)
+    assert.deepEqual(crossCreds.store.get('llm-pi-ai/openai-codex'), stale)
+
+    // Active activation must block syncLocalCliGrant until released.
+    const modifyEntered = Promise.withResolvers()
+    const releaseModify = Promise.withResolvers()
+    const activationCreds = {
+      describeRecord: async () => ({ configured: true }),
+      readRecord: async () => stale,
+      modifyRecord: async (_key, mutate) => {
+        modifyEntered.resolve()
+        await releaseModify.promise
+        return mutate(stale)
+      },
+    }
+    const pendingActivation = activateSubscriptionRoute({
+      settings: cliSettings,
+      credentials: activationCreds,
+      llm: { listModels: async () => [{ id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' }] },
+      agentId: 'codex',
+      cliModels: [{ id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' }],
+      cliGrant: fresh,
+      previousGrant: stale,
+    })
+    await modifyEntered.promise
+    const duringActivation = await syncLocalCliGrant({
+      settings: cliSettings,
+      credentials: activationCreds,
+      agentId: 'codex',
+      readCliGrant: async () => ({ ok: true, grant: fresh }),
+      now: () => NOW,
+    })
+    assert.equal(duringActivation.reason, 'activation-in-flight')
+    releaseModify.resolve()
+    await pendingActivation
+  })
+
+  it('re-checks freshness under credentials.modifyRecord lock and preserves a grant refreshed concurrently by pi-ai', async () => {
+    const stale = grant()
+    const cliFresh = grant({ access: 'cli-mid', refresh: 'cli-rt-mid', expires: NOW + 300_000 })
+    const piAiNewer = grant({ access: 'pi-newer', refresh: 'pi-rt-newer', expires: NOW + 900_000 })
+    const settings = createFakePiAiSettings(
+      { 'openai-codex': { displayName: 'Codex', transport: 'sse' } },
+      { omnimuxValue: { cliCatalogSources: { codex: 'cli' } } },
+    )
+    const credentials = createMutableCredentials([['llm-pi-ai/openai-codex', stale]], async (key, store) => {
+      // Simulate pi-ai completing an OAuth refresh just before syncLocalCliGrant acquires the lock.
+      store.set(key, piAiNewer)
+    })
+
+    const res = await syncLocalCliGrant({
+      settings,
+      credentials,
+      agentId: 'codex',
+      forceOnAuthFailure: true,
+      readCliGrant: async () => ({ ok: true, grant: cliFresh }),
+      now: () => NOW,
+    })
+
+    assert.equal(res.ok, true)
+    assert.equal(res.updated, false)
+    assert.equal(res.reason, 'stored-fresher')
+    assert.deepEqual(credentials.store.get('llm-pi-ai/openai-codex'), piAiNewer)
+
+    // In-lock CLI re-read detects cross-account switch or ownership flip while waiting on the lock.
+    let readCount = 0
+    const switchCreds = createMutableCredentials([['llm-pi-ai/openai-codex', stale]])
+    const switchRes = await syncLocalCliGrant({
+      settings,
+      credentials: switchCreds,
+      agentId: 'codex',
+      readCliGrant: async () => ({
+        ok: true,
+        grant: (++readCount === 1
+          ? cliFresh
+          : grant({ accountId: 'acct-other', access: 'other-at', refresh: 'other-rt', expires: NOW + 999_000 })),
+      }),
+      now: () => NOW,
+    })
+    assert.equal(switchRes.updated, false)
+    assert.deepEqual(switchCreds.store.get('llm-pi-ai/openai-codex'), stale)
+
+    let cliSource = 'cli'
+    const dynamicSettings = {
+      describe: () => [
+        { ns: 'omnimux', revision: 1, value: { cliCatalogSources: { codex: cliSource } } },
+        { ns: 'llm-pi-ai', revision: 1, value: { providers: { 'openai-codex': { displayName: 'Codex', transport: 'sse' } } } },
+      ],
+    }
+    const flipCreds = createMutableCredentials([['llm-pi-ai/openai-codex', stale]], async () => {
+      cliSource = 'oauth'
+    })
+    const flipRes = await syncLocalCliGrant({
+      settings: dynamicSettings,
+      credentials: flipCreds,
+      agentId: 'codex',
+      readCliGrant: async () => ({ ok: true, grant: cliFresh }),
+      now: () => NOW,
+    })
+    assert.equal(flipRes.updated, false)
+    assert.deepEqual(flipCreds.store.get('llm-pi-ai/openai-codex'), stale)
   })
 })

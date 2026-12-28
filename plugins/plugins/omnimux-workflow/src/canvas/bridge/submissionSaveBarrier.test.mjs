@@ -34,8 +34,7 @@ const bundle = await build({
         export const getWorkspaceVersion = () => Promise.resolve({ ok: true, body: { version: env.remote.version } });
         export const createExecution = (...args) => env.create(...args);
         export const listExecutions = () => Promise.resolve({ ok: true, body: { executions: [] } });
-        export const getExecution = () => Promise.resolve({ ok: false });
-        export const executionAction = () => Promise.resolve({ ok: true });`,
+        export const getExecution = () => Promise.resolve({ ok: false });`,
     }));
   } }],
 });

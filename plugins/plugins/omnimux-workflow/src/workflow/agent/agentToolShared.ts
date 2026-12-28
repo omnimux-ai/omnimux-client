@@ -36,7 +36,11 @@ export interface ToolsSeat {
 }
 
 export interface SystemPromptSeat {
-  section: (spec: { name: string; order: number; text: string }) => unknown;
+  section: (spec: {
+    name: string;
+    order: number;
+    text: string | ((assemble?: { agent?: unknown; scope?: unknown }) => string);
+  }) => unknown;
 }
 
 export interface AgentSeatContext {

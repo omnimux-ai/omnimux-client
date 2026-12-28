@@ -12,6 +12,7 @@ import { EmotionAdjustOverlay } from './EmotionAdjustOverlay';
 import { ImageMaskEditorOverlay, type MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
 import { ElementEditOverlay, type ElementEditSubmitPayload } from './ElementEditOverlay';
 import { OutpaintOverlay, type OutpaintSubmitPayload } from './OutpaintOverlay';
+import { ImageUpscaleModal, type ImageUpscaleSubmitPayload } from './ImageUpscaleModal';
 
 export interface ImageToolsOverlayHostProps {
   mode: ImageToolMode;
@@ -30,6 +31,7 @@ export interface ImageToolsOverlayHostProps {
   onElementEditError?: (message: string) => void;
   onSubmitOutpaint?: (payload: OutpaintSubmitPayload) => void;
   onOutpaintError?: (message: string) => void;
+  onSubmitHdUpscale?: (payload: ImageUpscaleSubmitPayload) => void;
   onClose: () => void;
 }
 
@@ -50,6 +52,7 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   onElementEditError,
   onSubmitOutpaint,
   onOutpaintError,
+  onSubmitHdUpscale,
   onClose,
 }) => {
   if (mode === 'customize') {
@@ -154,6 +157,17 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         imageUrl={previewUrl}
         onSubmit={onSubmitOutpaint}
         onError={onOutpaintError}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'hd_upscale' && onSubmitHdUpscale) {
+    return (
+      <ImageUpscaleModal
+        open
+        label={label}
+        imageUrl={previewUrl}
+        onSubmit={onSubmitHdUpscale}
         onClose={onClose}
       />
     );

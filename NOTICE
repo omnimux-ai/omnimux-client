@@ -14,7 +14,7 @@ original licenses and copyright notices. See `app/LICENSE`,
 
 
 The desktop integrates the following upstream components with local changes.
-DeepSeek Harness 0.4.0-alpha.2, DeepSeek AI contributors (MIT)
+DeepSeek Harness 0.4.0-rc.1, DeepSeek AI contributors (MIT)
 https://github.com/deepseek-ai/deepseek-harness
 dshmarket 1.88.0, dsh-market contributors (MIT)
 https://github.com/dsh-market/dsh-market

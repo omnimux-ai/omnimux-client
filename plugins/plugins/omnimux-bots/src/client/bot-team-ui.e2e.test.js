@@ -4657,7 +4657,7 @@ test('Sidebar nests Groups inside Bots, cascades Bots collapse, and hides Groups
   await h.dispose()
 })
 
-test('BotComposerModelPill registers in conversation.input.right, displays local CLI Bot engine labels cleanly, and opens Bot details on click', async t => {
+test('BotComposerModelPill opens local CLI details and replaces the standard model control only for a local CLI Bot', async t => {
   const h = mountHarness(t, {
     initialSnapshot: {
       revision: 1,
@@ -4818,6 +4818,36 @@ test('BotComposerModelPill registers in conversation.input.right, displays local
   assert.equal(cloudMount.div.querySelector('button'), null)
   const mainMount = await mountPill('ordinary-main-session')
   assert.equal(mainMount.div.querySelector('button'), null)
+
+  const toolbar = (kind, pill, wrapsModel) => {
+    const model = '<div data-slot="conversation.input.model"><button>DeepSeek</button></div>'
+    return `<div data-toolbar="${kind}">
+      <div data-slot="conversation.input.right">${pill}</div>
+      ${wrapsModel ? `<div class="model-wrapper">${model}</div>` : model}
+    </div>`
+  }
+  // RC.1 adds a layout-neutral wrapper around the model seat. The slot wrappers are neutral too.
+  const visibility = runStyleDomProbe({
+    name: 'bots-composer-model-with-host-wrapper',
+    styles: `[data-slot], .model-wrapper { display: contents; } ${h.ui.stylesCss}`,
+    html: toolbar('direct', grokBtn.outerHTML, false)
+      + toolbar('wrapped', codexBtn.outerHTML, true)
+      + toolbar('cloud', cloudMount.div.innerHTML, true)
+      + toolbar('ordinary', mainMount.div.innerHTML, true),
+    measure: () => {
+      const isVisible = button => button.getClientRects().length > 0
+      const toolbars = Array.from(document.querySelectorAll('[data-toolbar]'))
+      const controlsBefore = toolbars.map(el => Array.from(el.querySelectorAll('button'))
+        .filter(isVisible).map(button => button.textContent.trim()))
+      const wrapped = document.querySelector('[data-toolbar="wrapped"]')
+      wrapped.querySelector('[data-omx-bot-local-model]').remove()
+      return { controlsBefore, restored: isVisible(wrapped.querySelector('[data-slot="conversation.input.model"] button')) }
+    },
+  })
+  assert.deepEqual(visibility, {
+    controlsBefore: [['Grok Build'], ['Codex CLI / gpt-5-codex'], ['DeepSeek'], ['DeepSeek']],
+    restored: true,
+  })
 
   await h.act(async () => {
     grokMount.root.unmount()
@@ -5467,7 +5497,6 @@ test('real Chromium: blue-family avatars, running dot, busy chip keep dark/light
         ${avatarHtmlList.join('')}
         <span class="omx-bot-status-dot" data-state="running"></span>
         <span class="omx-bot-section-dot"></span>
-        <span class="omx-room-member-chip" data-busy="true">成员</span>
       </div>
       <div class="probe-panel" id="insp-4-320" style="width: 320px;">${inspector4Html}</div>
       <div class="probe-panel" id="insp-5-320" style="width: 320px;">${inspector5Html}</div>
@@ -5512,12 +5541,10 @@ test('real Chromium: blue-family avatars, running dot, busy chip keep dark/light
         }
         const dotRgb = parseColor(getComputedStyle(document.querySelector('#probe-swatches .omx-bot-status-dot')).backgroundColor)
         const secRgb = parseColor(getComputedStyle(document.querySelector('#probe-swatches .omx-bot-section-dot')).backgroundColor)
-        const chipBorderRgb = parseColor(getComputedStyle(document.querySelector('#probe-swatches .omx-room-member-chip')).borderTopColor)
         return {
           avatars,
           runningDot: { rgb: dotRgb, blueDelta: dotRgb[2] - dotRgb[0], bgContrast: contrast(dotRgb, rowBg) },
           sectionDot: { rgb: secRgb, blueDelta: secRgb[2] - secRgb[0] },
-          busyChipBorder: { rgb: chipBorderRgb, blueDelta: chipBorderRgb[2] - chipBorderRgb[0] },
         }
       }
 
@@ -5563,7 +5590,6 @@ test('real Chromium: blue-family avatars, running dot, busy chip keep dark/light
     assert.ok(tRes.runningDot.blueDelta > 20, `${theme} runningDot must stay chromatic blue, got rgb=${JSON.stringify(tRes.runningDot.rgb)}`)
     assert.ok(tRes.runningDot.bgContrast >= 3.0, `${theme} runningDot contrast ${tRes.runningDot.bgContrast.toFixed(2)} < 3.0`)
     assert.ok(tRes.sectionDot.blueDelta > 20, `${theme} sectionDot fallback must stay chromatic blue`)
-    assert.ok(tRes.busyChipBorder.blueDelta > 20, `${theme} busyChipBorder must stay chromatic blue`)
   }
 
   for (const [label, m] of [['insp4at320', res.insp4at320], ['insp5at320', res.insp5at320], ['insp5at300', res.insp5at300]]) {

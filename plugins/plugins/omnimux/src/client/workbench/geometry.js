@@ -554,13 +554,3 @@ export function splitConversationMinApplies(state, env = {}) {
   const record = focusRecordForTab(sessionId, activeNativeTab()?.kind)
   return record.mode !== WORKBENCH_FOCUS.gui
 }
-
-export function clampSplitPanelWidth(width, state, env = {}) {
-  if (typeof width !== 'number' || !Number.isFinite(width)) return width
-  const rounded = Math.round(width)
-  if (!splitConversationMinApplies(state, env)) {
-    return Math.max(WORKBENCH_PANEL_MIN_PX, rounded)
-  }
-  const max = workbenchSplitMaxPanelPx(state, env)
-  return Math.min(max, Math.max(WORKBENCH_PANEL_MIN_PX, rounded))
-}

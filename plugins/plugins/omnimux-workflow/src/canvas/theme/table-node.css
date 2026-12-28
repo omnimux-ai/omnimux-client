@@ -10,151 +10,6 @@
   user-select: none;
 }
 
-.wf-table-node__header {
-  position: absolute;
-  top: -30px;
-  left: 4px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--wb-fs-title, 14px);
-  font-weight: 600;
-  color: var(--wb-text-primary, #1a1d26);
-  pointer-events: none;
-  white-space: nowrap;
-}
-
-.wf-table-node__header-icon {
-  width: 16px;
-  height: 16px;
-  color: var(--wb-text-secondary, #5f6472);
-  stroke-width: 2;
-}
-
-.wf-table-node__actions {
-  position: absolute;
-  top: -46px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--wb-surface, #ffffff);
-  border: 1px solid var(--wb-border, rgba(15, 20, 32, 0.08));
-  border-radius: var(--wb-header-radius, 16px);
-  padding: 4px 8px;
-  box-shadow: var(--wb-shadow-card, 0 8px 24px rgba(15, 20, 32, 0.06));
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 150ms ease;
-  z-index: 20;
-}
-
-.wf-table-node:hover .wf-table-node__actions {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.wf-table-node__action-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--wb-pill-radius, 8px);
-  border: none;
-  background: transparent;
-  color: var(--wb-text-secondary, #5f6472);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.wf-table-node__action-btn:hover {
-  background: var(--wb-pill-bg, #f2f3f5);
-  color: var(--wb-text-primary, #1a1d26);
-}
-
-.wf-table-node__card {
-  width: 520px;
-  min-height: 270px;
-  background: var(--wb-surface, #ffffff);
-  border: 2px solid var(--wb-text-primary, #1a1d26);
-  border-radius: var(--wb-node-radius, 20px);
-  box-shadow: var(--wb-shadow-card, 0 8px 24px rgba(15, 20, 32, 0.06));
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  cursor: default;
-  transition: border-color 150ms ease, box-shadow 150ms ease;
-}
-
-.wf-table-node__card--selected {
-  border-color: var(--wb-node-ring, #000000);
-  box-shadow:
-    inset 0 0 0 2px var(--wb-node-ring, #000000),
-    var(--wb-shadow-card-hover);
-}
-
-.wf-table-node__card-head {
-  background: var(--wb-pill-bg, #f2f3f5);
-  border-bottom: 1px solid var(--wb-border, rgba(15, 20, 32, 0.08));
-  padding: 10px 16px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--wb-fs-body, 13px);
-  font-weight: 500;
-  color: var(--wb-text-primary, #1a1d26);
-}
-
-.wf-table-node__card-body {
-  flex: 1;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-height: 180px;
-}
-
-.wf-table-node__empty-state {
-  text-align: center;
-  color: var(--wb-text-muted, #9aa0ae);
-  font-size: var(--wb-fs-body, 13px);
-}
-
-.wf-table-node__preview-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-}
-
-.wf-table-node__preview-item {
-  padding: 8px 12px;
-  background: var(--wb-bg, #f7f8fa);
-  border: 1px solid var(--wb-border, rgba(15, 20, 32, 0.08));
-  border-radius: var(--wb-pill-radius, 8px);
-  font-size: var(--wb-fs-body, 13px);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--wb-text-primary, #1a1d26);
-}
-
-.wf-table-node__corner-handle {
-  position: absolute;
-  width: 8px;
-  height: 8px;
-  background: var(--wb-surface, #ffffff);
-  border: 1.5px solid var(--wb-node-ring, #000000);
-  pointer-events: none;
-}
-.wf-table-node__corner-handle--nw { top: -4px; left: -4px; }
-.wf-table-node__corner-handle--ne { top: -4px; right: -4px; }
-.wf-table-node__corner-handle--sw { bottom: -4px; left: -4px; }
-.wf-table-node__corner-handle--se { bottom: -4px; right: -4px; }
-
-
 /* ==================== 2. 全屏独立电子表格舞台 (Spreadsheet Stage) ==================== */
 
 .wf-stage-overlay {
@@ -194,34 +49,6 @@
   display: flex;
   align-items: center;
   gap: 12px;
-}
-
-.wf-stage-back-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: var(--wb-pill-radius, 8px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.05);
-  color: #f4f4f5;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-  font-family: inherit;
-  user-select: none;
-}
-
-.wf-stage-back-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.2);
-  color: var(--wb-accent, #4176E6);
-}
-
-.wf-stage-back-btn:active {
-  transform: scale(0.98);
 }
 
 .wf-stage-close-btn:hover {
@@ -511,32 +338,6 @@
 .wf-filter-row .wf-custom-select-trigger:hover {
   background: rgba(255, 255, 255, 0.08);
   border-color: rgba(255, 255, 255, 0.2);
-}
-
-.wf-filter-capsule-input {
-  flex: 1;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.05);
-  font-size: 12px;
-  color: #f4f4f5;
-  outline: none;
-  transition: border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-  min-width: 0;
-  box-sizing: border-box;
-  font-family: inherit;
-}
-
-.wf-filter-capsule-input:focus {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: var(--wb-accent, #4176E6);
-  box-shadow: 0 0 0 2px rgba(65, 118, 230, 0.25);
-}
-
-.wf-filter-capsule-input::placeholder {
-  color: #71717a;
 }
 
 /* 行高面板 */
@@ -949,34 +750,6 @@ body.wf-grid-resizing * {
   background: color-mix(in srgb, var(--wb-node-ring) 14%, transparent);
 }
 
-.wf-grid-attachment-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--wb-text-primary, #f4f4f5);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.wf-grid-attachment-empty {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--wb-text-muted, #71717a);
-  font-size: 12px;
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: 4px;
-  transition: color 120ms ease;
-}
-
-.wf-grid-attachment-empty:hover {
-  color: var(--wb-accent, #4176E6);
-}
-
 /* 附件放大预览悬浮卡片 (对齐参考图一与图二交互) */
 .wf-attachment-preview-card {
   position: fixed;
@@ -1104,29 +877,6 @@ body.wf-grid-resizing * {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-node-ring) 20%, transparent);
 }
 
-.wf-modal-btn-primary {
-  height: 34px;
-  padding: 0 18px;
-  background: var(--wb-accent, #4176E6);
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 500;
-  border-radius: 8px;
-  border: none;
-  cursor: pointer;
-  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-  font-family: inherit;
-}
-
-.wf-modal-btn-primary:hover {
-  background: var(--wb-accent-hover, #679EFE);
-  opacity: 0.95;
-}
-
-.wf-modal-btn-primary:active {
-  transform: scale(var(--omnimux-motion-press-scale-subtle, 0.985));
-}
-
 .wf-modal-btn-cancel {
   height: 34px;
   padding: 0 16px;
@@ -1158,32 +908,24 @@ body.wf-grid-resizing * {
     animation: none;
   }
 
-  .wf-table-node__actions,
-  .wf-table-node__action-btn,
-  .wf-table-node__card,
-  .wf-stage-back-btn,
   .wf-stage-title-input,
   .wf-stage-pill-btn,
   .wf-stage-icon-btn,
   .wf-field-config-item,
   .wf-field-config-subtle-btn,
   .wf-context-menu-item,
-  .wf-filter-capsule-input,
   .wf-row-height-item,
   .wf-grid-th--plus,
   .wf-grid-col-resizer::after,
   .wf-grid-cell-input,
   .wf-grid-attachment-remove-btn,
   .wf-grid-attachment-append-btn,
-  .wf-grid-attachment-empty,
   .wf-grid-row-append-btn,
   .wf-modal-input,
-  .wf-modal-btn-primary,
   .wf-modal-btn-cancel {
     transition: none;
   }
 
-  .wf-modal-btn-primary:active,
   .wf-modal-btn-cancel:active {
     transform: none;
   }

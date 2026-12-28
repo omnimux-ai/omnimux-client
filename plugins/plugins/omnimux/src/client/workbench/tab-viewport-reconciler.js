@@ -154,7 +154,7 @@ export function createTabViewportReconciler(deps = {}) {
     try { getDoc()?.defaultView?.__omnimuxWorkbench?.closePanel?.() } catch {}
   })
   const setFocus = deps.setFocus || ((mode) => {
-    try { getDoc()?.defaultView?.__omnimuxWorkbench?.setFocus?.(mode, undefined, {}, undefined, { persistUserIntent: false }) } catch {}
+    try { getDoc()?.defaultView?.__omnimuxWorkbench?.setFocus?.(mode, {}, undefined, { persistUserIntent: false }) } catch {}
   })
 
   let lastActiveTabId = null

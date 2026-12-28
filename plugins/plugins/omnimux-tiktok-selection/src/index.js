@@ -8,7 +8,7 @@ import { createSelectionScheduler } from './scheduler.js'
 import { createSelectionStore } from './store.js'
 import { createThreeGateEngine } from './three-gate.js'
 import { registerSelectionSkills } from './selection-skills.js'
-import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
+import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams } from '../lib/host-kit.js'
 
 export const name = 'omnimux-tiktok-selection'
 export const inject = ['tools', 'systemPrompt']
@@ -88,7 +88,7 @@ export function apply(ctx, config = {}) {
       promptService.section({
         name: 'tiktok-selection:ops',
         order: 72,
-        text: SELECTION_SYSTEM_PROMPT,
+        text: createDomainGatedPromptText(ctx, 'tiktok_selection', SELECTION_SYSTEM_PROMPT),
       })
     if (typeof ctx.effect === 'function') ctx.effect(regPrompt, 'tiktok-selection.ops')
     else regPrompt()

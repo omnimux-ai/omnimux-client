@@ -51,3 +51,13 @@
 - 推翻条件：若在无可用图生图模型时仍可提交，或球体拖拽在画布内误触发画布平移，则收紧禁用态与事件隔离。
 - 最小实验：运行 `multiAnglePrompt.test.mjs` 与隔离 `canvas-harness` 亮/暗双主题交互验证。
 - 原创与许可证声明：全部源码、测试、样式与文案均为本仓原创实现。
+
+## 回归验证
+
+### 水平 0° 方位词与非零俯仰角冲突
+
+- 输入范围：穷举全部 `24 × 13 × 3 = 936` 组 `(azimuthDeg ∈ 0..345步长15, elevationDeg ∈ -90..90步长15, shotScale ∈ {close, medium, wide})` 坐标组合及 7 个 `MULTI_ANGLE_PRESETS` 预设。
+- 性质：水平方位 `describeAzimuth(0)` 不包含垂直俯仰词「平视」；当 `elevationDeg !== 0` 时编译结果不含「平视」，负仰角仅含仰拍语义且不含「俯拍」，正俯角仅含俯拍语义且不含「仰拍」，仅 `elevationDeg === 0` 输出「水平平视机位（0°）」。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/shared/imageTools/multiAnglePrompt.test.mjs`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux-workflow/src/shared/imageTools/multiAnglePrompt.test.mjs`，将 `describeAzimuth(0)` 撤回为 `'正面平视方向（0°）'` 后触发 `AssertionError [ERR_ASSERTION]: non-zero elevation -90 at az=0 must not contain 平视`，退出码为 1。
+- 恢复后通过：同一命令运行 4/4 全部通过（936 组组合及 7 预设全数满足），退出码为 0。

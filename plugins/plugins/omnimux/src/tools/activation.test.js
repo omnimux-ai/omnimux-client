@@ -943,4 +943,45 @@ describe('OmniMux Tool Activation Coordinator', () => {
     dispose()
     h.disposeAll()
   })
+
+  it('exposes omnimuxToolDomains read-only service to gate vertical prompt sections for omni-agent', () => {
+    const h = createCoordinatorHostHarness({
+      initialTools: ['omnimux_activate_tools', 'assets_list', 'clip_edit', 'display_file'],
+    })
+    const services = new Map()
+    h.ctx.provide = (name, value) => {
+      services.set(name, value)
+      return () => services.delete(name)
+    }
+    const dispose = mountToolActivationCoordinator(h.ctx, { mailbox: h.mailbox })
+    const svc = services.get('omnimuxToolDomains')
+    assert.ok(svc, 'expected omnimuxToolDomains service to be provided')
+
+    const omni = h.createAgent({ sessionId: 'ses_omni_gate', presetId: 'omni-agent' })
+    const other = h.createAgent({ sessionId: 'ses_cordis_gate', presetId: 'cordis' })
+
+    // Lazy domain starts inactive for omni-agent, always active for always-on and non-omni presets.
+    assert.equal(svc.isManagedOmniAgent(omni), true)
+    assert.equal(svc.isManagedOmniAgent(other), false)
+    assert.equal(svc.isDomainActive(omni, 'assets'), false)
+    assert.equal(svc.isDomainActive(omni.ctx, 'assets'), false)
+    assert.equal(svc.isDomainActive(omni, 'viewer'), true)
+    assert.equal(svc.isDomainActive(other, 'assets'), true)
+    assert.equal(svc.isDomainActive(undefined, 'assets'), true)
+    assert.deepEqual(svc.getActivatedDomains(omni), [])
+
+    // Activating via virtual ref unlocks domain queries via both agent and agent.ctx.
+    h.emit('session/event', omni.session, {
+      type: 'user/message',
+      data: { content: [{ type: 'text', text: 'inspect @asset/hero' }] },
+    })
+    assert.equal(svc.isDomainActive(omni, 'assets'), true)
+    assert.equal(svc.isDomainActive(omni.ctx, 'assets'), true)
+    assert.equal(svc.isDomainActive(omni, 'clip'), false)
+    assert.deepEqual(svc.getActivatedDomains(omni), ['assets', 'media_gen'])
+
+    dispose()
+    assert.equal(services.has('omnimuxToolDomains'), false)
+    h.disposeAll()
+  })
 })

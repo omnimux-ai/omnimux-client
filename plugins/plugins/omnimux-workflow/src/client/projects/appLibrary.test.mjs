@@ -14,7 +14,6 @@ import {
   appEntryMatchesQuery,
   appIdFromTabId,
   appIdOfOpenAppTab,
-  appTabIdFor,
   forgetOpenAppTab,
   isAppOwnedByUser,
   listPublishedApps,
@@ -215,12 +214,10 @@ describe('appLibrary: 反查所属项目与编辑目标', () => {
 })
 
 describe('appLibrary: 标签页 id 与卡片文案', () => {
-  it('应用标签页 id 与 appId 双向换算，且与 openAppTab 约定一致', () => {
+  it('应用标签页 id 解析与 openAppTab 约定一致', () => {
     assert.equal(APP_TAB_ID_PREFIX, 'app_')
-    assert.equal(appTabIdFor('app_marketing_v1'), 'app_app_marketing_v1')
     assert.equal(appIdFromTabId('app_app_marketing_v1'), 'app_marketing_v1')
     assert.equal(appIdFromTabId('omnimux-workflow:canvas'), '')
-    assert.equal(appTabIdFor(''), '')
     assert.equal(appIdFromTabId(''), '')
   })
 

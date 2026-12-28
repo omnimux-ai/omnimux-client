@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { VideoError } from '../../errors.js'
 import { runControlled } from '../ffmpeg.js'
+import { parseProbeStdout } from '../frame-analysis.js'
 import {
   PYTHON_CANDIDATES,
   UV_BIN_ENV_KEYS,
@@ -216,12 +217,6 @@ export function buildMuxArgs({ videoPath, audioPath, dest, keepAudio = true }) {
     )
   }
   return args
-}
-
-function parseProbeStdout(probeRes) {
-  if (typeof probeRes === 'string') return probeRes
-  if (probeRes && typeof probeRes === 'object' && typeof probeRes.stdout === 'string') return probeRes.stdout
-  return String(probeRes || '')
 }
 
 /**

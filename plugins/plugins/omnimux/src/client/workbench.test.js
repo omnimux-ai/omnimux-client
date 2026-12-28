@@ -26,12 +26,12 @@ import {
   WORKBENCH_LEFT_RAIL_COLLAPSED_MAX_PX,
   WORKBENCH_LEFT_RAIL_EXPANDED_FALLBACK_PX,
   WORKBENCH_LEFT_RAIL_EXPANDED_MIN_PX,
-  clampSplitPanelWidth,
   collapsedLeftRailFallbackPx,
   findOfficialSidebarColumn,
   findWorkbenchPanelElement,
   isOfficialSidebarCollapsed,
   officialSessionSidebarWidth,
+  splitConversationMinApplies,
   workbenchDefaultWidthPx,
   workbenchGuiWidthPx,
   workbenchSplitMaxPanelPx,
@@ -897,21 +897,21 @@ test('resolveWorkbenchTabTitle prefers opts, then getTab, then human fallback (#
   assert.equal(WORKBENCH_TAB_TITLE_FALLBACKS_EN['omnimux-workflow:library'], 'Projects')
 })
 
-test('clampSplitPanelWidth keeps a visible conversation at 360px including Files', () => {
+test('workbenchSplitMaxPanelPx keeps a visible conversation at 360px including Files', () => {
   setupWindow()
   assert.equal(WORKBENCH_CONVERSATION_MIN_PX, 360)
   const env = { viewportWidth: 1200, officialSidebarWidth: 280 }
   const files = makeState([{ id: 'editor:readme', type: 'editor', title: 'Files' }], 900, true)
   const record = focusRecordForTab('s-files-min', 'editor:readme')
   record.mode = WORKBENCH_FOCUS.split
-  assert.equal(clampSplitPanelWidth(900, files, { ...env, sessionId: 's-files-min' }), 560)
+  assert.equal(splitConversationMinApplies(files, { ...env, sessionId: 's-files-min' }), true)
   assert.equal(workbenchSplitMaxPanelPx(files, env), 560)
 
   const gui = makeState([{ id: 'omnimux-assets:library', type: 'omnimux-assets:library' }], 900, true)
   setConversationCollapsed(true, { persist: false })
   const guiRecord = focusRecordForTab('s-gui-min', 'omnimux-assets:library')
   guiRecord.mode = WORKBENCH_FOCUS.gui
-  assert.equal(clampSplitPanelWidth(920, gui, { ...env, sessionId: 's-gui-min' }), 920)
+  assert.equal(splitConversationMinApplies(gui, { ...env, sessionId: 's-gui-min' }), false)
 })
 
 test('syncSplitMaxCssVar writes the live split ceiling', () => {

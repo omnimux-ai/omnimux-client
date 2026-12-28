@@ -30,9 +30,6 @@ export const EXPORT_KIND = Object.freeze({ video: 'video', audio: 'audio' })
 /** Environment override for the destination folder. */
 export const DOWNLOADS_DIR_ENV = 'OMNIMUX_DOWNLOADS_DIR'
 
-/** Environment override for the ffmpeg executable (primary). */
-export const FFMPEG_PATH_ENV = 'OMNIMUX_FFMPEG_PATH'
-
 /** Unified FFmpeg env precedence shared across OmniMux plugins. */
 export const FFMPEG_ENV_KEYS = Object.freeze([
   'OMNIMUX_FFMPEG_PATH',

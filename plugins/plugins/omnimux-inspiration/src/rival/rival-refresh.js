@@ -626,6 +626,3 @@ export function createRivalRefreshScheduler(deps) {
     },
   }
 }
-
-/** Identity kinds a first refresh may promote. */
-export const PROMOTABLE_IDENTITY_KINDS = IDENTITY_KINDS

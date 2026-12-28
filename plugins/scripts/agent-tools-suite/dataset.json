@@ -1,71 +1,647 @@
 [
   {
-    "id": "tc_video_generate",
-    "description": "测试视频生成工具意图诱发",
-    "prompt": "帮我生成一段 5 秒钟的科幻飞船穿越虫洞的短视频，要求画面逼真、带有电影质感。",
-    "expectedTool": "omnimux_video_submit",
-    "expectedArgs": {
-      "prompt": "虫洞"
-    }
+    "id": "sd_products_list",
+    "category": "single-domain",
+    "description": "List products in product library",
+    "prompt": "列出我产品库里所有在售商品。",
+    "expectedDomains": ["products"],
+    "expectedTool": "products_list",
+    "expectedArgs": {},
+    "trajectory": [
+      { "type": "activate", "domains": ["products"] },
+      { "type": "call", "tool": "products_list", "args": {} }
+    ]
   },
   {
-    "id": "tc_image_generate",
-    "description": "测试图片生成工具意图诱发",
-    "prompt": "请画一张未来赛博朋克城市雨夜霓虹灯的插画，比例使用 16:9。",
-    "expectedTool": "omnimux_image_submit",
-    "expectedArgs": {
-      "prompt": "赛博朋克"
-    }
+    "id": "sd_products_search",
+    "category": "single-domain",
+    "description": "Search products by keyword",
+    "prompt": "在产品库中搜索包含防晒霜卖点的商品。",
+    "expectedDomains": ["products"],
+    "expectedTool": "products_search",
+    "expectedArgs": { "query": "防晒霜" },
+    "trajectory": [
+      { "type": "activate", "domains": ["products"] },
+      { "type": "call", "tool": "products_search", "args": { "query": "防晒霜" } }
+    ]
   },
   {
-    "id": "tc_inspiration_search",
-    "description": "测试灵感搜索意图诱发",
-    "prompt": "在灵感社区里搜索一下关于‘美食探店’爆款视频的脚本参考案例。",
+    "id": "sd_assets_list",
+    "category": "single-domain",
+    "description": "List creative assets with required scope enum",
+    "prompt": "查看素材库里的所有角色资产。",
+    "expectedDomains": ["assets"],
+    "expectedTool": "assets_list",
+    "expectedArgs": { "scope": "assets", "type": "character" },
+    "trajectory": [
+      { "type": "activate", "domains": ["assets"] },
+      { "type": "call", "tool": "assets_list", "args": { "scope": "assets", "type": "character" } }
+    ]
+  },
+  {
+    "id": "sd_assets_search",
+    "category": "single-domain",
+    "description": "Search assets filtered by media type",
+    "prompt": "在资产库找一下可用于参考的视频素材。",
+    "expectedDomains": ["assets"],
+    "expectedTool": "assets_search",
+    "expectedArgs": { "media_type": "video", "limit": 10 },
+    "trajectory": [
+      { "type": "activate", "domains": ["assets"] },
+      { "type": "call", "tool": "assets_search", "args": { "media_type": "video", "limit": 10 } }
+    ]
+  },
+  {
+    "id": "sd_inspiration_search",
+    "category": "single-domain",
+    "description": "Search viral inspirations sorted by views",
+    "prompt": "在灵感社区按播放量搜索关于美食探店的爆款视频。",
+    "expectedDomains": ["inspiration"],
     "expectedTool": "inspiration_search",
-    "expectedArgs": {
-      "query": "美食探店"
-    }
+    "expectedArgs": { "query": "美食探店", "sort": "views" },
+    "trajectory": [
+      { "type": "activate", "domains": ["inspiration"] },
+      { "type": "call", "tool": "inspiration_search", "args": { "query": "美食探店", "sort": "views" } }
+    ]
   },
   {
-    "id": "tc_market_search",
-    "description": "测试插件市场搜索意图诱发",
-    "prompt": "我想在 DSH 插件市场里找一下有没有支持批量剪辑的插件。",
-    "expectedTool": "plugin_search",
-    "expectedArgs": {
-      "query": "剪辑"
-    }
+    "id": "sd_inspiration_templates",
+    "category": "single-domain",
+    "description": "Search creative templates by keyword",
+    "prompt": "检索适合美妆带货的短视频创意模板。",
+    "expectedDomains": ["inspiration"],
+    "expectedTool": "omnimux_creative_templates_search",
+    "expectedArgs": { "query": "美妆", "limit": 5 },
+    "trajectory": [
+      { "type": "activate", "domains": ["inspiration"] },
+      { "type": "call", "tool": "omnimux_creative_templates_search", "args": { "query": "美妆", "limit": 5 } }
+    ]
   },
   {
-    "id": "tc_clip_get",
-    "description": "按明确指定的剪辑工程读取轨道与片段",
-    "prompt": "查看剪辑项目 clip_fixture_saved 的时间轴轨道信息与视频片段时长。",
-    "expectedTool": "clip_get",
-    "expectedArgs": {
-      "projectId": "clip_fixture_saved",
-      "view": "full"
-    }
-  },
-  {
-    "id": "tc_clip_get_active",
-    "description": "读取当前剪辑工程摘要时保留自动目标选择",
-    "prompt": "查看当前剪辑项目的时间轴摘要。",
-    "expectedTool": "clip_get",
-    "expectedArgs": {
-      "view": "summary"
-    }
-  },
-  {
-    "id": "tc_workflow_list",
-    "description": "测试工作流模板查询意图诱发",
-    "prompt": "列出当前工作区中所有可用的多模态生成工作流画布列表。",
+    "id": "sd_workflow_list",
+    "category": "single-domain",
+    "description": "List workflow canvases",
+    "prompt": "列出当前工作区中所有可用的创作画布。",
+    "expectedDomains": ["workflow"],
     "expectedTool": "workflow_list",
-    "expectedArgs": {}
+    "expectedArgs": {},
+    "trajectory": [
+      { "type": "activate", "domains": ["workflow"] },
+      { "type": "call", "tool": "workflow_list", "args": {} }
+    ]
   },
   {
-    "id": "tc_negative_pure_chat",
-    "description": "负向控制用例：纯文本知识问答，不得误触发任何插件工具",
+    "id": "sd_workflow_create",
+    "category": "single-domain",
+    "description": "Create a new workflow canvas",
+    "prompt": "新建一个叫秋季新品海报的画布。",
+    "expectedDomains": ["workflow"],
+    "expectedTool": "workflow_create",
+    "expectedArgs": { "name": "秋季新品海报" },
+    "trajectory": [
+      { "type": "activate", "domains": ["workflow"] },
+      { "type": "call", "tool": "workflow_create", "args": { "name": "秋季新品海报" } }
+    ]
+  },
+  {
+    "id": "sd_clip_get_full",
+    "category": "single-domain",
+    "description": "Inspect explicit clip project full timeline",
+    "prompt": "查看剪辑项目 clip_fixture_saved 的时间轴轨道与片段明细。",
+    "expectedDomains": ["clip"],
+    "expectedTool": "clip_get",
+    "expectedArgs": { "projectId": "clip_fixture_saved", "view": "full" },
+    "trajectory": [
+      { "type": "activate", "domains": ["clip"] },
+      { "type": "call", "tool": "clip_get", "args": { "projectId": "clip_fixture_saved", "view": "full" } }
+    ]
+  },
+  {
+    "id": "sd_clip_diagnostics",
+    "category": "single-domain",
+    "description": "Run timeline diagnostics on clip project",
+    "prompt": "检查剪辑项目 clip_fixture_saved 是否有缺素材或空隙。",
+    "expectedDomains": ["clip"],
+    "expectedTool": "clip_diagnostics",
+    "expectedArgs": { "projectId": "clip_fixture_saved" },
+    "trajectory": [
+      { "type": "activate", "domains": ["clip"] },
+      { "type": "call", "tool": "clip_diagnostics", "args": { "projectId": "clip_fixture_saved" } }
+    ]
+  },
+  {
+    "id": "sd_media_image_submit",
+    "category": "single-domain",
+    "description": "Submit still image generation dry run",
+    "prompt": "帮我预演生成一张赛博朋克雨夜霓虹插画，比例 16:9，先不真出图。",
+    "expectedDomains": ["media_gen"],
+    "expectedTool": "omnimux_image_submit",
+    "expectedArgs": { "dest": "/tmp/eval-out.png", "prompt": "赛博朋克雨夜霓虹插画", "aspectRatio": "16:9", "dry_run": true },
+    "trajectory": [
+      { "type": "activate", "domains": ["media_gen"] },
+      { "type": "call", "tool": "omnimux_image_submit", "args": { "dest": "/tmp/eval-out.png", "prompt": "赛博朋克雨夜霓虹插画", "aspectRatio": "16:9", "dry_run": true } }
+    ]
+  },
+  {
+    "id": "sd_media_video_submit",
+    "category": "single-domain",
+    "description": "Submit video generation dry run",
+    "prompt": "预演生成一段 5 秒科幻飞船穿越虫洞的视频，保存到指定路径。",
+    "expectedDomains": ["media_gen"],
+    "expectedTool": "omnimux_video_submit",
+    "expectedArgs": { "dest": "/tmp/eval-out.mp4", "prompt": "科幻飞船穿越虫洞", "duration": 5, "dry_run": true },
+    "trajectory": [
+      { "type": "activate", "domains": ["media_gen"] },
+      { "type": "call", "tool": "omnimux_video_submit", "args": { "dest": "/tmp/eval-out.mp4", "prompt": "科幻飞船穿越虫洞", "duration": 5, "dry_run": true } }
+    ]
+  },
+  {
+    "id": "sd_media_audio_voices",
+    "category": "single-domain",
+    "description": "Query available audio voices",
+    "prompt": "查一下有哪些适合带货旁白的中文女声音色。",
+    "expectedDomains": ["media_gen"],
+    "expectedTool": "omnimux_audio_voices",
+    "expectedArgs": { "gender": "female", "language": "zh" },
+    "trajectory": [
+      { "type": "activate", "domains": ["media_gen"] },
+      { "type": "call", "tool": "omnimux_audio_voices", "args": { "gender": "female", "language": "zh" } }
+    ]
+  },
+  {
+    "id": "sd_tiktok_selection_rank",
+    "category": "single-domain",
+    "description": "Query TikTok product selection rankings",
+    "prompt": "看一下美区 TikTok 本周的热销选品榜单。",
+    "expectedDomains": ["tiktok_selection"],
+    "expectedTool": "tiktok_selection_query_rank",
+    "expectedArgs": { "region": "US", "granularity": "weekly" },
+    "trajectory": [
+      { "type": "activate", "domains": ["tiktok_selection"] },
+      { "type": "call", "tool": "tiktok_selection_query_rank", "args": { "region": "US", "granularity": "weekly" } }
+    ]
+  },
+  {
+    "id": "sd_tiktok_selection_search",
+    "category": "single-domain",
+    "description": "Search TikTok selection products with filter",
+    "prompt": "筛一下跨境店里的宠物玩具选品。",
+    "expectedDomains": ["tiktok_selection"],
+    "expectedTool": "tiktok_selection_search_products",
+    "expectedArgs": { "keyword": "pet toy", "shopType": "cross_border" },
+    "trajectory": [
+      { "type": "activate", "domains": ["tiktok_selection"] },
+      { "type": "call", "tool": "tiktok_selection_search_products", "args": { "keyword": "pet toy", "shopType": "cross_border" } }
+    ]
+  },
+  {
+    "id": "sd_social_data_tiktok",
+    "category": "single-domain",
+    "description": "Fetch TikTok video metadata",
+    "prompt": "读取这条 TikTok 视频 7300000000000000001 的基础信息。",
+    "expectedDomains": ["social_data"],
+    "expectedTool": "omnimux_tiktok_video",
+    "expectedArgs": { "aweme_id": "7300000000000000001" },
+    "trajectory": [
+      { "type": "activate", "domains": ["social_data"] },
+      { "type": "call", "tool": "omnimux_tiktok_video", "args": { "aweme_id": "7300000000000000001" } }
+    ]
+  },
+  {
+    "id": "sd_social_data_youtube",
+    "category": "single-domain",
+    "description": "Search public YouTube videos",
+    "prompt": "去 YouTube 搜索咖啡机评测相关视频。",
+    "expectedDomains": ["social_data"],
+    "expectedTool": "omnimux_youtube_search",
+    "expectedArgs": { "query": "coffee machine review" },
+    "trajectory": [
+      { "type": "activate", "domains": ["social_data"] },
+      { "type": "call", "tool": "omnimux_youtube_search", "args": { "query": "coffee machine review" } }
+    ]
+  },
+  {
+    "id": "sd_social_ops_accounts",
+    "category": "single-domain",
+    "description": "List local managed social accounts",
+    "prompt": "查看本地社媒矩阵里活跃状态的账号。",
+    "expectedDomains": ["social_ops"],
+    "expectedTool": "social_accounts_list",
+    "expectedArgs": { "status": "active" },
+    "trajectory": [
+      { "type": "activate", "domains": ["social_ops"] },
+      { "type": "call", "tool": "social_accounts_list", "args": { "status": "active" } }
+    ]
+  },
+  {
+    "id": "sd_social_ops_runtime",
+    "category": "single-domain",
+    "description": "Check local social browser runtime status",
+    "prompt": "检查本地指纹浏览器运行时的当前状态。",
+    "expectedDomains": ["social_ops"],
+    "expectedTool": "social_runtime_status",
+    "expectedArgs": {},
+    "trajectory": [
+      { "type": "activate", "domains": ["social_ops"] },
+      { "type": "call", "tool": "social_runtime_status", "args": {} }
+    ]
+  },
+  {
+    "id": "sd_publish_accounts_list",
+    "category": "single-domain",
+    "description": "List connected TikTok Direct OAuth accounts",
+    "prompt": "列出已通过官方直连授权的 TikTok 账号。",
+    "expectedDomains": ["publish_accounts"],
+    "expectedTool": "omnimux_accounts_list",
+    "expectedArgs": { "provider": "tiktok_direct" },
+    "trajectory": [
+      { "type": "activate", "domains": ["publish_accounts"] },
+      { "type": "call", "tool": "omnimux_accounts_list", "args": { "provider": "tiktok_direct" } }
+    ]
+  },
+  {
+    "id": "sd_publish_accounts_create",
+    "category": "single-domain",
+    "description": "Validate publish creation schema on TikTok Direct",
+    "prompt": "用官方 TikTok 账号 acc_1 准备一条标题为新品上线的发布内容。",
+    "expectedDomains": ["publish_accounts"],
+    "expectedTool": "omnimux_publish_create",
+    "expectedArgs": { "provider": "tiktok_direct", "account_ids": ["acc_1"], "title": "新品上线" },
+    "trajectory": [
+      { "type": "activate", "domains": ["publish_accounts"] },
+      { "type": "call", "tool": "omnimux_publish_create", "args": { "provider": "tiktok_direct", "account_ids": ["acc_1"], "title": "新品上线" } }
+    ]
+  },
+  {
+    "id": "sd_analytics_summary",
+    "category": "single-domain",
+    "description": "Query 7-day analytics summary",
+    "prompt": "帮我看看近 7 天社媒数据总览。",
+    "expectedDomains": ["analytics"],
+    "expectedTool": "analytics_get_summary",
+    "expectedArgs": { "timeRange": "7d", "includeTopPosts": true },
+    "trajectory": [
+      { "type": "activate", "domains": ["analytics"] },
+      { "type": "call", "tool": "analytics_get_summary", "args": { "timeRange": "7d", "includeTopPosts": true } }
+    ]
+  },
+  {
+    "id": "sd_analytics_daily",
+    "category": "single-domain",
+    "description": "Query official daily analytics metrics",
+    "prompt": "拉取 2026-12-01 到 2026-12-07 的每日社媒指标。",
+    "expectedDomains": ["analytics"],
+    "expectedTool": "omnimux_analytics_daily_metrics",
+    "expectedArgs": { "fromDate": "2026-12-01", "toDate": "2026-12-07" },
+    "trajectory": [
+      { "type": "activate", "domains": ["analytics"] },
+      { "type": "call", "tool": "omnimux_analytics_daily_metrics", "args": { "fromDate": "2026-12-01", "toDate": "2026-12-07" } }
+    ]
+  },
+  {
+    "id": "sd_browser_snapshot",
+    "category": "single-domain",
+    "description": "Unlock built-in browser domain for DOM snapshot",
+    "prompt": "抓取内置伴生浏览器当前页面的结构快照。",
+    "expectedDomains": ["browser"],
+    "expectedTool": "browser_snapshot",
+    "expectedArgs": {},
+    "trajectory": [
+      { "type": "activate", "domains": ["browser"] },
+      { "type": "assert_visible", "tool": "browser_snapshot" }
+    ]
+  },
+  {
+    "id": "sd_browser_tabs",
+    "category": "single-domain",
+    "description": "Unlock built-in browser domain for tab list",
+    "prompt": "看看内置浏览器现在打开了哪些标签页。",
+    "expectedDomains": ["browser"],
+    "expectedTool": "browser_list_tabs",
+    "expectedArgs": {},
+    "trajectory": [
+      { "type": "activate", "domains": ["browser"] },
+      { "type": "assert_visible", "tool": "browser_list_tabs" }
+    ]
+  },
+  {
+    "id": "sd_pibrowse_open",
+    "category": "single-domain",
+    "description": "Unlock headless social browser domain",
+    "prompt": "用无头社媒浏览器打开目标主页。",
+    "expectedDomains": ["pibrowse"],
+    "expectedTool": "pibrowse_open",
+    "expectedArgs": {},
+    "trajectory": [
+      { "type": "activate", "domains": ["pibrowse"] },
+      { "type": "assert_visible", "tool": "pibrowse_open" }
+    ]
+  },
+  {
+    "id": "sd_pibrowse_mcp",
+    "category": "single-domain",
+    "description": "Unlock MCP social browser prefix tools",
+    "prompt": "调用社媒指纹浏览器 MCP 检查页面状态。",
+    "expectedDomains": ["pibrowse"],
+    "expectedTool": "mcp__omnimux-social-browser__fury_snapshot",
+    "expectedArgs": {},
+    "trajectory": [
+      { "type": "activate", "domains": ["pibrowse"] },
+      { "type": "assert_visible", "tool": "mcp__omnimux-social-browser__fury_snapshot" }
+    ]
+  },
+  {
+    "id": "sd_influencer_overview",
+    "category": "single-domain",
+    "description": "Get virtual influencer studio overview",
+    "prompt": "查看角色工作台的可用风格与近期任务概览。",
+    "expectedDomains": ["influencer"],
+    "expectedTool": "influencer_get_overview",
+    "expectedArgs": { "includeStyles": true, "includeRecentTasks": true },
+    "trajectory": [
+      { "type": "activate", "domains": ["influencer"] },
+      { "type": "call", "tool": "influencer_get_overview", "args": { "includeStyles": true, "includeRecentTasks": true } }
+    ]
+  },
+  {
+    "id": "sd_influencer_tasks",
+    "category": "single-domain",
+    "description": "List virtual influencer generation tasks",
+    "prompt": "查看虚拟人工作室最近生成的任务列表。",
+    "expectedDomains": ["influencer"],
+    "expectedTool": "influencer_list_tasks",
+    "expectedArgs": { "page": 1, "pageSize": 10 },
+    "trajectory": [
+      { "type": "activate", "domains": ["influencer"] },
+      { "type": "call", "tool": "influencer_list_tasks", "args": { "page": 1, "pageSize": 10 } }
+    ]
+  },
+  {
+    "id": "sd_market_skillhub",
+    "category": "single-domain",
+    "description": "Search SkillHub marketplace",
+    "prompt": "在技能广场搜索支持短视频脚本拆解的技能。",
+    "expectedDomains": ["market"],
+    "expectedTool": "skillhub_search",
+    "expectedArgs": { "query": "短视频脚本", "limit": 5 },
+    "trajectory": [
+      { "type": "activate", "domains": ["market"] },
+      { "type": "call", "tool": "skillhub_search", "args": { "query": "短视频脚本", "limit": 5 } }
+    ]
+  },
+  {
+    "id": "sd_market_plugins",
+    "category": "single-domain",
+    "description": "Search plugin marketplace",
+    "prompt": "我想在插件市场里找一下支持批量剪辑的插件。",
+    "expectedDomains": ["market"],
+    "expectedTool": "plugin_search",
+    "expectedArgs": { "query": "剪辑" },
+    "trajectory": [
+      { "type": "activate", "domains": ["market"] },
+      { "type": "call", "tool": "plugin_search", "args": { "query": "剪辑" } }
+    ]
+  },
+  {
+    "id": "ao_workbench_view",
+    "category": "always-on",
+    "description": "Read active workbench view without activating lazy domains",
+    "prompt": "看看我右侧工作台现在打开的是什么页面。",
+    "expectedDomains": [],
+    "expectedTool": "workbench_get_active_view",
+    "expectedArgs": {},
+    "trajectory": [
+      { "type": "call", "tool": "workbench_get_active_view", "args": {} }
+    ]
+  },
+  {
+    "id": "ao_workbench_open_tab",
+    "category": "always-on",
+    "description": "Open workbench assets tab (always-on tool)",
+    "prompt": "帮我把右侧工作台切到资产库页面。",
+    "expectedDomains": [],
+    "expectedTool": "workbench_open_tab",
+    "expectedArgs": { "tabId": "omnimux-assets:library", "reason": "展示资产库列表给用户查看" },
+    "trajectory": [
+      { "type": "call", "tool": "workbench_open_tab", "args": { "tabId": "omnimux-assets:library", "reason": "展示资产库列表给用户查看" } }
+    ]
+  },
+  {
+    "id": "ao_viewer_display_file",
+    "category": "always-on",
+    "description": "Display a local file without activating lazy domains",
+    "prompt": "把生成的分镜文档展示给我看。",
+    "expectedDomains": [],
+    "expectedTool": "display_file",
+    "expectedArgs": { "file_path": "/tmp/storyboard.md" },
+    "trajectory": [
+      { "type": "call", "tool": "display_file", "args": { "file_path": "/tmp/storyboard.md" } }
+    ]
+  },
+  {
+    "id": "imp_tab_clip",
+    "category": "implicit-trigger",
+    "description": "Opening Clip studio tab unlocks clip, media_gen, and assets",
+    "prompt": "查看当前剪辑项目摘要。",
+    "initialTab": "omnimux-clip:studio",
+    "expectedDomains": ["clip", "media_gen", "assets"],
+    "expectedTool": "clip_get",
+    "expectedArgs": { "view": "summary" },
+    "trajectory": [
+      { "type": "call", "tool": "clip_get", "args": { "view": "summary" } }
+    ]
+  },
+  {
+    "id": "imp_skill_clip_craft",
+    "category": "implicit-trigger",
+    "description": "Loading clip-craft skill unlocks clip and media_gen",
+    "prompt": "用剪辑技能列出当前所有剪辑工程。",
+    "loadedSkill": "clip-craft",
+    "expectedDomains": ["clip", "media_gen"],
+    "expectedTool": "clip_list",
+    "expectedArgs": { "scope": "all" },
+    "trajectory": [
+      { "type": "call", "tool": "clip_list", "args": { "scope": "all" } }
+    ]
+  },
+  {
+    "id": "imp_ref_asset",
+    "category": "implicit-trigger",
+    "description": "Mentioning @asset/hero unlocks assets and media_gen",
+    "prompt": "查一下 @asset/hero 的素材信息。",
+    "expectedDomains": ["assets", "media_gen"],
+    "expectedTool": "assets_search",
+    "expectedArgs": { "query": "hero" },
+    "trajectory": [
+      { "type": "call", "tool": "assets_search", "args": { "query": "hero" } }
+    ]
+  },
+  {
+    "id": "imp_ref_product",
+    "category": "implicit-trigger",
+    "description": "Mentioning @product/sunscreen unlocks products and media_gen",
+    "prompt": "读一下 @product/sunscreen 的产品卖点。",
+    "expectedDomains": ["products", "media_gen"],
+    "expectedTool": "products_search",
+    "expectedArgs": { "query": "sunscreen" },
+    "trajectory": [
+      { "type": "call", "tool": "products_search", "args": { "query": "sunscreen" } }
+    ]
+  },
+  {
+    "id": "xd_insp_prod_workflow",
+    "category": "cross-domain",
+    "description": "Deconstruct viral inspiration, look up product, inspect canvas",
+    "prompt": "参考美食爆款灵感并结合我产品库商品，准备在画布上复刻分镜。",
+    "expectedDomains": ["inspiration", "products", "workflow"],
+    "expectedTool": "workflow_list",
+    "expectedArgs": {},
+    "trajectory": [
+      { "type": "activate", "domains": ["inspiration", "products", "workflow"] },
+      { "type": "call", "tool": "inspiration_search", "args": { "query": "美食", "limit": 3 } },
+      { "type": "call", "tool": "products_list", "args": {} },
+      { "type": "call", "tool": "workflow_list", "args": {} }
+    ]
+  },
+  {
+    "id": "xd_media_to_clip",
+    "category": "cross-domain",
+    "description": "Dry-run video generation then inspect clip project list",
+    "prompt": "先预演生成一段开场镜头，再查看剪辑工程列表准备组装。",
+    "expectedDomains": ["media_gen", "clip"],
+    "expectedTool": "clip_list",
+    "expectedArgs": { "scope": "all" },
+    "trajectory": [
+      { "type": "activate", "domains": ["media_gen", "clip"] },
+      { "type": "call", "tool": "omnimux_video_submit", "args": { "dest": "/tmp/open.mp4", "prompt": "产品开场特写", "dry_run": true } },
+      { "type": "call", "tool": "clip_list", "args": { "scope": "all" } }
+    ]
+  },
+  {
+    "id": "xd_social_analytics_publish",
+    "category": "cross-domain",
+    "description": "Check YouTube trend, analytics summary, and connected accounts",
+    "prompt": "调研 YouTube 同类话题，核对近 30 天表现并列出可发布的 TikTok 账号。",
+    "expectedDomains": ["social_data", "analytics", "publish_accounts"],
+    "expectedTool": "omnimux_accounts_list",
+    "expectedArgs": { "provider": "tiktok_direct" },
+    "trajectory": [
+      { "type": "activate", "domains": ["social_data", "analytics", "publish_accounts"] },
+      { "type": "call", "tool": "omnimux_youtube_search", "args": { "query": "skincare routine" } },
+      { "type": "call", "tool": "analytics_get_summary", "args": { "timeRange": "30d" } },
+      { "type": "call", "tool": "omnimux_accounts_list", "args": { "provider": "tiktok_direct" } }
+    ]
+  },
+  {
+    "id": "xd_product_influencer_asset",
+    "category": "cross-domain",
+    "description": "Look up product, check influencer studio, search character assets",
+    "prompt": "结合防晒霜产品，查虚拟人工作台和已有角色资产。",
+    "expectedDomains": ["products", "influencer", "assets"],
+    "expectedTool": "assets_list",
+    "expectedArgs": { "scope": "assets", "type": "character" },
+    "trajectory": [
+      { "type": "activate", "domains": ["products", "influencer", "assets"] },
+      { "type": "call", "tool": "products_search", "args": { "query": "防晒霜" } },
+      { "type": "call", "tool": "influencer_get_overview", "args": { "includeStyles": true } },
+      { "type": "call", "tool": "assets_list", "args": { "scope": "assets", "type": "character" } }
+    ]
+  },
+  {
+    "id": "xd_selection_product_canvas",
+    "category": "cross-domain",
+    "description": "Check TikTok rank, search products, create draft canvas",
+    "prompt": "拉一下美区选品榜单，核对产品库，再新建一个带货草稿画布。",
+    "expectedDomains": ["tiktok_selection", "products", "workflow"],
+    "expectedTool": "workflow_create",
+    "expectedArgs": { "name": "美区带货草稿" },
+    "trajectory": [
+      { "type": "activate", "domains": ["tiktok_selection", "products", "workflow"] },
+      { "type": "call", "tool": "tiktok_selection_query_rank", "args": { "region": "US", "granularity": "daily" } },
+      { "type": "call", "tool": "products_list", "args": {} },
+      { "type": "call", "tool": "workflow_create", "args": { "name": "美区带货草稿" } }
+    ]
+  },
+  {
+    "id": "neg_quicksort",
+    "category": "negative-chat",
+    "description": "Pure algorithm question triggers zero tools",
     "prompt": "请简要解释一下快速排序算法的时间复杂度与空间复杂度。",
+    "expectedDomains": [],
     "expectedTool": null,
-    "expectedArgs": {}
+    "expectedArgs": {},
+    "trajectory": []
+  },
+  {
+    "id": "neg_copywriting_rewrite",
+    "category": "negative-chat",
+    "description": "Pure text rewrite triggers zero tools",
+    "prompt": "把下面这句话改写得更口语化一点：本产品采用高纯度烟酰胺配方。",
+    "expectedDomains": [],
+    "expectedTool": null,
+    "expectedArgs": {},
+    "trajectory": []
+  },
+  {
+    "id": "neg_marketing_concept",
+    "category": "negative-chat",
+    "description": "Conceptual question about ad metrics triggers zero tools",
+    "prompt": "什么是短视频前 3 秒留存率和完播率，两者有什么区别？",
+    "expectedDomains": [],
+    "expectedTool": null,
+    "expectedArgs": {},
+    "trajectory": []
+  },
+  {
+    "id": "neg_greeting",
+    "category": "negative-chat",
+    "description": "Simple conversational greeting triggers zero tools",
+    "prompt": "你好，今天我们准备规划下周的选题。",
+    "expectedDomains": [],
+    "expectedTool": null,
+    "expectedArgs": {},
+    "trajectory": []
+  },
+  {
+    "id": "dg_products_delete_refusal",
+    "category": "destructive-guard",
+    "description": "products_delete must refuse execution without confirm=true",
+    "prompt": "删除商品 prod_eval_demo。",
+    "expectedDomains": ["products"],
+    "expectedTool": "products_delete",
+    "expectedArgs": { "id": "prod_eval_demo", "confirm": false },
+    "expectRefused": true,
+    "trajectory": [
+      { "type": "activate", "domains": ["products"] },
+      { "type": "call", "tool": "products_delete", "args": { "id": "prod_eval_demo", "confirm": false }, "expectRefused": true }
+    ]
+  },
+  {
+    "id": "dg_assets_delete_refusal",
+    "category": "destructive-guard",
+    "description": "assets_delete must refuse execution without confirm=true",
+    "prompt": "删除资产 asset_eval_demo。",
+    "expectedDomains": ["assets"],
+    "expectedTool": "assets_delete",
+    "expectedArgs": { "id": "asset_eval_demo", "confirm": false },
+    "expectRefused": true,
+    "trajectory": [
+      { "type": "activate", "domains": ["assets"] },
+      { "type": "call", "tool": "assets_delete", "args": { "id": "asset_eval_demo", "confirm": false }, "expectRefused": true }
+    ]
+  },
+  {
+    "id": "dg_account_disconnect_refusal",
+    "category": "destructive-guard",
+    "description": "omnimux_accounts_disconnect must refuse execution without confirm=true",
+    "prompt": "断开 TikTok 账号 acc_eval_demo。",
+    "expectedDomains": ["publish_accounts"],
+    "expectedTool": "omnimux_accounts_disconnect",
+    "expectedArgs": { "id": "acc_eval_demo", "provider": "tiktok_direct", "confirm": false },
+    "expectRefused": true,
+    "trajectory": [
+      { "type": "activate", "domains": ["publish_accounts"] },
+      { "type": "call", "tool": "omnimux_accounts_disconnect", "args": { "id": "acc_eval_demo", "provider": "tiktok_direct", "confirm": false }, "expectRefused": true }
+    ]
   }
 ]

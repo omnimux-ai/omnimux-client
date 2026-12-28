@@ -33,7 +33,6 @@ import { normalizeGenerationErrorDetail } from '../../shared/validation/generati
 import type { RunSnapshotProof } from '../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
 import {
   createExecution,
-  executionAction,
   getExecution,
   listExecutions,
 } from '../bridge/apiClient';
@@ -555,24 +554,7 @@ export interface ExecutionController {
     /** Single-node submit: start the create request without waiting for the save barrier. */
     immediate?: boolean;
   }) => Promise<NodeSubmissionResult>;
-  pause: () => Promise<void>;
-  resume: () => Promise<void>;
-  cancel: () => Promise<void>;
-  reset: () => void;
 }
-
-type ControlAction = 'pause' | 'resume' | 'cancel';
-
-/**
- * Which live runs a canvas-level control action applies to. Pause and resume
- * only make sense for the matching backend state (`pause` rejects anything not
- * RUNNING, `resume` anything not PAUSED), cancel takes every live run.
- */
-const CONTROL_TARGET_STATUSES: Record<ControlAction, ReadonlySet<ExecutionUiStatus>> = {
-  pause: new Set<ExecutionUiStatus>(['running']),
-  resume: new Set<ExecutionUiStatus>(['paused']),
-  cancel: new Set<ExecutionUiStatus>(['pending', 'running', 'paused']),
-};
 
 export function useExecutionController(
   workspaceId: string | null,
@@ -817,50 +799,6 @@ export function useExecutionController(
     [subscribe],
   );
 
-  /**
-   * Canvas-level control: the bar's pause / resume / cancel apply to every run
-   * the action is valid for, which is what a single-run canvas did implicitly.
-   */
-  const control = useCallback(
-    async (action: ControlAction) => {
-      const workspace = workspaceIdRef.current;
-      if (!workspace) return;
-      const targets = useExecutionStore
-        .getState()
-        .runs.filter((run) => CONTROL_TARGET_STATUSES[action].has(run.status));
-      await Promise.all(targets.map(async (run) => {
-        try {
-          const result = await executionAction(workspace, run.executionId, action);
-          if (!result.ok && result.body.message) {
-            useExecutionStore.getState().patchRun(run.executionId, { error: result.body.message });
-          }
-        } catch (error) {
-          // `executionAction` rejects on a transport failure rather than
-          // returning `{ ok: false }`. Without this the whole fan-out rejects,
-          // the caller's `void` call becomes an unhandled rejection, and the
-          // other runs' outcomes are lost.
-          useExecutionStore.getState().patchRun(run.executionId, {
-            error: error instanceof Error ? error.message : t('error.executionFailed'),
-          });
-        }
-      }));
-    },
-    [],
-  );
-
-  const pause = useCallback(() => control('pause'), [control]);
-  const resume = useCallback(() => control('resume'), [control]);
-  const cancel = useCallback(() => control('cancel'), [control]);
-
-  const reset = useCallback(() => {
-    closeStream();
-    // A create POST still in flight must not re-register its run afterwards;
-    // bumping the generation also releases the submission slots.
-    generationRef.current += 1;
-    startingRef.current.clear();
-    useExecutionStore.getState().resetExecution();
-  }, [closeStream]);
-
   /** Island reload: restore every execution still live in this workspace. */
   useEffect(() => {
     if (!workspaceId) return;
@@ -922,5 +860,5 @@ export function useExecutionController(
   // Unmount: close every stream (executions keep running host-side).
   useEffect(() => () => closeStream(), [closeStream]);
 
-  return { startExecution, pause, resume, cancel, reset };
+  return { startExecution };
 }

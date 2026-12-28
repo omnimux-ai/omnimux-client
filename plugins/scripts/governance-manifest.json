@@ -36,6 +36,8 @@
     "check-pr-body.test.mjs",
     "check-tracked-artifacts.mjs",
     "check-tracked-artifacts.test.mjs",
+    "ci-scope.mjs",
+    "ci-scope.test.mjs",
     "ci-verdict.mjs",
     "ci-verdict.test.mjs",
     "clean-tmp.mjs",
@@ -228,6 +230,9 @@
   "localRequired": [
     "accept-apps-install.sh",
     "agent-live-qa.mjs",
+    "agent-tools-suite/eval-runner.test.mjs",
+    "agent-tools-suite/live-eval.mjs",
+    "agent-tools-suite/live-eval.test.mjs",
     "analyze-lessons-signals.mjs",
     "analyze-lessons-signals.test.mjs",
     "build-agent-presets.mjs",

@@ -467,19 +467,6 @@ export function redactParsedProxy(proxy) {
 }
 
 /**
- * Format a normalized proxy record into a canonical URI string for upstream bulk importers.
- */
-export function formatProxyLineForImport(proxy) {
-  const kind = normalizeProtocol(proxy.kind || proxy.protocol || proxy.scheme || 'http')
-  const host = formatHostForUri(normalizeHost(proxy.host))
-  const port = normalizePort(proxy.port)
-  const auth = proxy.username
-    ? `${encodeURIComponent(proxy.username)}:${encodeURIComponent(proxy.password || '')}@`
-    : ''
-  return `${kind}://${auth}${host}:${port}`
-}
-
-/**
  * Parse a single proxy line (URI, compact host:port:user:pass, curl snippet, or IPv6).
  */
 export function parseProxyLine(rawLine, { defaultProtocol = 'http', remark = '' } = {}) {

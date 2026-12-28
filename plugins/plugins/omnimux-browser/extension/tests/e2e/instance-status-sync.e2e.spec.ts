@@ -10,7 +10,6 @@ import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { act } from 'react'
 import { WorkspaceSelector } from '../../src/panel/components/WorkspaceSelector.tsx'
-import { DshInstanceSelector } from '../../src/panel/components/DshInstanceSelector.tsx'
 
 function mockFetchUnavailable(port: number) {
   globalThis.fetch = vi.fn(async (input: unknown) => {
@@ -44,36 +43,6 @@ describe('E2E: 实例选择器连接状态实时同步 (Issue #3077)', () => {
     const trigger = container.querySelector('button') as HTMLButtonElement
     expect(trigger).not.toBeNull()
     const triggerDot = trigger.querySelector('.engine-dot')
-    expect(triggerDot?.classList.contains('online')).toBe(true)
-
-    // 打开下拉菜单
-    await act(async () => {
-      trigger.click()
-    })
-    await act(async () => {})
-
-    const devRow = Array.from(container.querySelectorAll('.instance-item-row')).find((el) =>
-      el.textContent?.includes('45120')
-    )!
-    expect(devRow).not.toBeUndefined()
-    const dot = devRow.querySelector('.instance-health-dot')
-    expect(dot?.classList.contains('online')).toBe(true)
-    const statusText = devRow.querySelector('.health-pill')
-    expect(statusText?.textContent).toContain('在线')
-    expect(statusText?.textContent).not.toContain('未开放')
-  })
-
-  it('DshInstanceSelector: bridgeConnected 连通时下拉行同步保持在线', async () => {
-    mockFetchUnavailable(45120)
-    const root = createRoot(container)
-    await act(async () => {
-      root.render(createElement(DshInstanceSelector, { bridgeConnected: true, locale: 'zh', activePort: 45120 }))
-    })
-    await act(async () => {})
-
-    const trigger = container.querySelector('.dsh-instance-pill-btn') as HTMLButtonElement
-    expect(trigger).not.toBeNull()
-    const triggerDot = trigger.querySelector('.instance-health-dot')
     expect(triggerDot?.classList.contains('online')).toBe(true)
 
     // 打开下拉菜单

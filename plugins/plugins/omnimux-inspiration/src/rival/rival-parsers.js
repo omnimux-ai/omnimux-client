@@ -62,15 +62,6 @@ export function asNumber(value) {
 }
 
 /**
- * @param {unknown} value
- * @returns {string[]}
- */
-export function asTextArray(value) {
-  if (!Array.isArray(value)) return []
-  return value.map((entry) => asText(entry)).filter(Boolean)
-}
-
-/**
  * First usable value of `keys` on `source`, with the key that fired.
  * @param {unknown} source
  * @param {readonly string[]} keys
@@ -786,25 +777,4 @@ export function mapRivalPosts(data, ctx) {
     rows.push(normalized)
   }
   return { rows, field_probe: fieldProbe, recognized: source !== null, source_count: source?.source_count || 0 }
-}
-
-/**
- * @param {string} capability
- * @returns {Record<string, readonly string[]>}
- */
-export function candidatesFor(capability) {
-  if (capability === CLOUD_CAPABILITY_USER) return USER_FIELD_CANDIDATES
-  if (capability === CLOUD_CAPABILITY_POSTS) return POST_FIELD_CANDIDATES
-  return {}
-}
-
-/**
- * Probe result shape joining both capabilities, for callers that log the whole
- * cycle's findings at once.
- * @param {Record<string, string | null>} [userProbe]
- * @param {Record<string, string | null>} [postsProbe]
- * @returns {Record<string, string | null>}
- */
-export function mergeFieldProbes(userProbe = {}, postsProbe = {}) {
-  return { ...postsProbe, ...userProbe }
 }

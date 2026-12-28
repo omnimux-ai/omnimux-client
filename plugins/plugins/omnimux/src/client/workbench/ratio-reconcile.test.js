@@ -25,7 +25,6 @@ import {
 } from './host-adapter.js'
 import {
   reconcileRightbarFromRatio,
-  resetWorkbenchWidthMemory,
   resetSplitReconciliationForTests,
 } from './split-layout.js'
 import { installRightbarStateMirror } from './rightbar-state-mirror.js'
@@ -96,7 +95,6 @@ function setupWindow(viewportPx) {
 
 beforeEach(() => {
   resetWorkbenchHostAdapter()
-  resetWorkbenchWidthMemory()
   resetSplitReconciliationForTests()
   resetConversationCollapseForTests()
   resetWorkspaceLayoutStoreForTests()
@@ -104,7 +102,6 @@ beforeEach(() => {
 
 afterEach(() => {
   resetWorkbenchHostAdapter()
-  resetWorkbenchWidthMemory()
   resetSplitReconciliationForTests()
   resetConversationCollapseForTests()
   resetWorkspaceLayoutStoreForTests()
