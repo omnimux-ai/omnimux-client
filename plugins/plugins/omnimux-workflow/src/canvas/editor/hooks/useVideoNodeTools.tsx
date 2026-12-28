@@ -19,6 +19,7 @@ import {
   FileSpreadsheet,
   Film,
   Focus,
+  Maximize2,
   Mic,
   Music,
   RefreshCw,
@@ -57,6 +58,7 @@ export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: numbe
   Crop,
   Eraser,
   Focus,
+  Maximize2,
   SlidersHorizontal,
   Sparkles,
 };
@@ -84,6 +86,7 @@ export interface UseVideoNodeToolsInput {
   onSmartExtend?: () => void;
   onElementReplace?: () => void;
   onCreativeIntro?: () => void;
+  onHdUpscale?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -131,6 +134,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onSmartExtend,
     onElementReplace,
     onCreativeIntro,
+    onHdUpscale,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -185,6 +189,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'creative-intro':
           onCreativeIntro?.();
           break;
+        case 'hd-upscale':
+          onHdUpscale?.();
+          break;
         default:
           break;
       }
@@ -205,6 +212,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onSmartExtend,
       onElementReplace,
       onCreativeIntro,
+      onHdUpscale,
     ],
   );
 
