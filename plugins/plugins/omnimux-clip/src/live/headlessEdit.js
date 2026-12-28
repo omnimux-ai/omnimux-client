@@ -605,7 +605,7 @@ export function createHeadlessEditRunner({
     }
   }
 
-  async function runHeadlessEdit(args, { sessionId, cwd, signal } = {}) {
+  async function runHeadlessEdit(args, { sessionId, session, cwd, signal } = {}) {
     if (signal?.aborted) throw signal.reason
     sweepLedger()
 
@@ -680,6 +680,7 @@ export function createHeadlessEditRunner({
         const authorizedArgs = await authorizeClipEditOperations(rawBatchArgs, {
           command,
           sessionId,
+          session,
           cwd,
           getMediaResolver,
           getWorkflowClip,

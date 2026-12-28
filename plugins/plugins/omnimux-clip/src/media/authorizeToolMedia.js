@@ -6,8 +6,11 @@
  * (`mediaResolver`, `workflowClip`, `assetLibrary`) and mints opaque transfer
  * URLs for handle-based sources without exposing host filesystem paths.
  */
-import { realpathSync, statSync } from 'node:fs'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { constants as fsConstants, realpathSync, statSync } from 'node:fs'
+import { lstat as fsLstat, open as fsOpen, realpath as fsRealpath } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { ClipDomainError, safeClipLabel } from '../errors.js'
 import { resolveWorkflowBinding } from '../live/command-broker.js'
 import { getBuiltInEditingTemplate, getBuiltInGraphicTemplate, resolveCustomGraphicTemplate } from '../templates/catalog.js'
@@ -15,6 +18,195 @@ import { getBuiltInEditingTemplate, getBuiltInGraphicTemplate, resolveCustomGrap
 const LOCAL_MEDIA_ROUTE = '/omnimux-workflow/api/local-file'
 const MEDIA_FILE_RE = /\.(?:mp4|m4v|mov|webm|mkv|avi|mp3|m4a|aac|wav|flac|ogg|opus|png|jpe?g|webp|gif|avif|bmp)$/i
 const WORKSPACE_ID_RE = /^ws_[A-Za-z0-9_-]{1,128}$/u
+const LEFT_PATH_DELIM_RE = /^[\s@'"`(\[{<（【「『《,;:，；：。、=]$/u
+const RIGHT_PATH_DELIM_RE = /^[\s'"`)\]}>）】」』》,;:!?，；：。、！？]$/u
+const EXPECTED_MISSING_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'])
+const URL_SCHEME_RE = /^(?:[a-z][a-z\d+.-]*:\/\/|\/\/|(?:blob|data|file|javascript):)/i
+
+function sniffUnsupportedActiveContent(head) {
+  if (!head || head.length === 0) return false
+  const text = head.subarray(0, Math.min(head.length, 2048)).toString('utf8').trimStart().toLowerCase()
+  const withoutComments = text.replace(/^(?:<!--[\s\S]*?-->\s*)+/g, '')
+  return withoutComments.startsWith('<svg')
+    || (withoutComments.startsWith('<?xml') && withoutComments.includes('<svg'))
+    || withoutComments.startsWith('<!doctype html')
+    || withoutComments.startsWith('<html')
+    || withoutComments.includes('<script')
+}
+
+function buildCandidatePathForms(rawInput, normalized, realPath) {
+  const forms = new Set()
+  const add = (value) => {
+    if (typeof value === 'string' && value.length > 0) {
+      forms.add(value)
+      if (value.includes(' ')) forms.add(value.replace(/ /g, '\\ '))
+    }
+  }
+  const home = homedir()
+  const homePrefix = home ? (home.endsWith(sep) ? home : `${home}${sep}`) : ''
+  for (const candidate of [rawInput.trim(), normalized, realPath]) {
+    add(candidate)
+    if (homePrefix && candidate.startsWith(homePrefix)) {
+      const rel = candidate.slice(homePrefix.length)
+      add(`~/${rel.split(sep).join('/')}`)
+      if (process.platform === 'win32') add(`~\\${rel}`)
+    }
+  }
+  if (realPath.startsWith('/private/var/') || realPath.startsWith('/private/tmp/')) {
+    add(realPath.slice('/private'.length))
+  }
+  for (const candidate of [normalized, realPath]) {
+    const fileUrl = pathToFileURL(candidate).href
+    add(fileUrl)
+    try {
+      const decoded = decodeURI(fileUrl)
+      if (decoded !== fileUrl) add(decoded)
+    } catch (error) {
+      console.warn('[omnimux-clip] failed to decode candidate file URL:', error?.message ?? error)
+    }
+  }
+  return [...forms]
+}
+
+function textMentionsPathAtBoundary(text, candidateForm) {
+  if (typeof text !== 'string' || !text || !candidateForm) return false
+  const haystack = process.platform === 'win32' ? text.toLowerCase() : text
+  const needle = process.platform === 'win32' ? candidateForm.toLowerCase() : candidateForm
+  let start = 0
+  while (start <= haystack.length - needle.length) {
+    const idx = haystack.indexOf(needle, start)
+    if (idx === -1) return false
+    const prev = idx > 0 ? text[idx - 1] : ''
+    const nextIdx = idx + needle.length
+    const next = nextIdx < text.length ? text[nextIdx] : ''
+    if ((prev === '' || LEFT_PATH_DELIM_RE.test(prev)) && (next === '' || RIGHT_PATH_DELIM_RE.test(next))) {
+      return true
+    }
+    start = idx + 1
+  }
+  return false
+}
+
+function extractHumanMessageTexts(content) {
+  if (typeof content === 'string') return [content]
+  if (!Array.isArray(content)) return []
+  const texts = []
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue
+    if (block.type === 'text' && typeof block.text === 'string') {
+      texts.push(block.text)
+    } else if (block.type === 'file') {
+      for (const value of [block.path, block.uri, block.displayPath, block.attachment?.path]) {
+        if (typeof value === 'string' && value.trim()) texts.push(value)
+      }
+    }
+  }
+  return texts
+}
+
+async function sessionHumanUserMentionedAny(session, forms, signal) {
+  if (!session || forms.length === 0) return false
+  const matchesAny = (content) => {
+    const texts = extractHumanMessageTexts(content)
+    return texts.some((text) => forms.some((form) => textMentionsPathAtBoundary(text, form)))
+  }
+  if (typeof session.deriveMessages === 'function') {
+    try {
+      const messages = session.deriveMessages()
+      if (Array.isArray(messages)) {
+        for (const msg of messages) {
+          if (msg?.role === 'user' && msg?.source?.kind === 'user' && matchesAny(msg.content)) {
+            return true
+          }
+        }
+      }
+    } catch (error) {
+      console.warn('[omnimux-clip] session.deriveMessages failed during media authorization:', error?.message ?? error)
+    }
+  }
+  if (typeof session.readEvents === 'function') {
+    if (signal?.aborted) return false
+    try {
+      const events = await session.readEvents()
+      if (Array.isArray(events)) {
+        for (const ev of events) {
+          if (ev?.type === 'user/message' && ev?.data?.source?.kind === 'user') {
+            const content = ev.data.content ?? ev.data.message?.content
+            if (matchesAny(content)) return true
+          }
+        }
+      }
+    } catch (error) {
+      console.warn('[omnimux-clip] session.readEvents failed during media authorization:', error?.message ?? error)
+    }
+  }
+  return false
+}
+
+async function authorizeSessionUserReferencedMedia(rawRef, session, signal) {
+  if (!session || typeof rawRef !== 'string') return null
+  const trimmed = rawRef.trim()
+  if (!trimmed || trimmed.includes('\0') || URL_SCHEME_RE.test(trimmed)) return null
+  let expanded = trimmed
+  if (trimmed.startsWith('~/') || (process.platform === 'win32' && trimmed.startsWith('~\\'))) {
+    const home = homedir()
+    if (!home) return null
+    expanded = join(home, trimmed.slice(2))
+  }
+  if (!isAbsolute(expanded)) return null
+  const normalized = resolve(expanded)
+  if (!MEDIA_FILE_RE.test(normalized)) return null
+  let lst
+  try {
+    lst = await fsLstat(normalized)
+  } catch (error) {
+    if (!EXPECTED_MISSING_CODES.has(error?.code)) {
+      console.warn('[omnimux-clip] lstat failed for user-referenced media:', error?.code ?? error?.message ?? error)
+    }
+    return null
+  }
+  if (lst.isSymbolicLink() || !lst.isFile() || lst.size <= 0) return null
+  let realPath
+  try {
+    realPath = await fsRealpath(normalized)
+  } catch (error) {
+    if (!EXPECTED_MISSING_CODES.has(error?.code)) {
+      console.warn('[omnimux-clip] realpath failed for user-referenced media:', error?.code ?? error?.message ?? error)
+    }
+    return null
+  }
+  if (!MEDIA_FILE_RE.test(realPath)) return null
+  const forms = buildCandidatePathForms(trimmed, normalized, realPath)
+  if (!(await sessionHumanUserMentionedAny(session, forms, signal))) return null
+  let fh
+  try {
+    fh = await fsOpen(realPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
+    const st = await fh.stat()
+    if (!st.isFile() || st.size <= 0) return null
+    const sampleSize = Math.min(Number(st.size), 2048)
+    const head = Buffer.allocUnsafe(sampleSize)
+    let readTotal = 0
+    while (readTotal < sampleSize) {
+      if (signal?.aborted) return null
+      const { bytesRead } = await fh.read(head, readTotal, sampleSize - readTotal, readTotal)
+      if (!bytesRead) break
+      readTotal += bytesRead
+    }
+    if (sniffUnsupportedActiveContent(head.subarray(0, readTotal))) return null
+    return `${LOCAL_MEDIA_ROUTE}?${new URLSearchParams({ path: realPath, rev: `${st.mtimeMs}:${st.size}` })}`
+  } catch (error) {
+    if (!EXPECTED_MISSING_CODES.has(error?.code)) {
+      console.warn('[omnimux-clip] open/sniff failed for user-referenced media:', error?.code ?? error?.message ?? error)
+    }
+    return null
+  } finally {
+    if (fh) {
+      await fh.close().catch((error) => {
+        console.warn('[omnimux-clip] failed to close user-referenced media handle:', error?.code ?? error?.message ?? error)
+      })
+    }
+  }
+}
 
 function canonicalSourceIdOf(handle) {
   if (!handle) return undefined
@@ -165,11 +357,13 @@ async function authorizeHandleSource({
 async function resolveSelectorHandle(selector, {
   command,
   sessionId,
+  session,
   cwd,
   getWorkflowClip,
   getAssetLibrary,
   getInspirationLibrary,
   getMotionService,
+  signal,
   label,
 }) {
   const { path, sourceUrl, inspirationId, mediaKey, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId: requestedWorkspaceId, motionClipId } = selector
@@ -210,6 +404,7 @@ async function resolveSelectorHandle(selector, {
 
   if (hasPath) {
     const rawRef = path ?? sourceUrl
+    let candidatePath = rawRef
     if (typeof rawRef === 'string' && rawRef.trim().startsWith('@')) {
       const trimmed = rawRef.trim()
       if (trimmed.startsWith('@inspiration/')) {
@@ -238,34 +433,43 @@ async function resolveSelectorHandle(selector, {
           fallbackName: res.displayName,
         }
       }
-      throw ClipDomainError.pathDenied('Unsupported virtual reference. Use @inspiration/{id}, @asset/{id}, or a workspace file.')
+      if (/^@(?:\/|~\/|~\\|[A-Za-z]:[\\/])/.test(trimmed)) {
+        candidatePath = trimmed.slice(1)
+      } else {
+        throw ClipDomainError.pathDenied('Unsupported virtual reference. Use @inspiration/{id}, @asset/{id}, or a workspace file.')
+      }
     }
     try {
-      return { kind: 'workspace-url', sourceUrl: workflowMediaUrl(rawRef, cwd) }
+      return { kind: 'workspace-url', sourceUrl: workflowMediaUrl(candidatePath, cwd) }
     } catch (error) {
-      if (error instanceof ClipDomainError && error.code === 'path-denied'
-        && typeof rawRef === 'string' && isAbsolute(rawRef) && !rawRef.includes('\0')) {
-        const inspLib = getInspirationLibrary?.()
-        if (inspLib && typeof inspLib.resolveManagedMedia === 'function') {
-          const inspRes = await inspLib.resolveManagedMedia(rawRef)
-          if (inspRes?.ok) {
-            return {
-              kind: 'handle',
-              handle: { v: 1, scope: 'inspiration-media', inspirationId: inspRes.inspirationId, mediaKey: inspRes.mediaKey ?? 'video' },
-              fallbackName: inspRes.displayName,
+      if (error instanceof ClipDomainError && error.code === 'path-denied') {
+        if (typeof candidatePath === 'string' && isAbsolute(candidatePath) && !candidatePath.includes('\0')) {
+          const inspLib = getInspirationLibrary?.()
+          if (inspLib && typeof inspLib.resolveManagedMedia === 'function') {
+            const inspRes = await inspLib.resolveManagedMedia(candidatePath)
+            if (inspRes?.ok) {
+              return {
+                kind: 'handle',
+                handle: { v: 1, scope: 'inspiration-media', inspirationId: inspRes.inspirationId, mediaKey: inspRes.mediaKey ?? 'video' },
+                fallbackName: inspRes.displayName,
+              }
+            }
+          }
+          const assetLib = getAssetLibrary?.()
+          if (assetLib && typeof assetLib.resolveManagedMedia === 'function') {
+            const assetRes = await assetLib.resolveManagedMedia(candidatePath)
+            if (assetRes?.ok) {
+              return {
+                kind: 'handle',
+                handle: { v: 1, scope: 'library-file', libraryAssetId: assetRes.libraryAssetId, fileId: assetRes.fileId },
+                fallbackName: assetRes.displayName,
+              }
             }
           }
         }
-        const assetLib = getAssetLibrary?.()
-        if (assetLib && typeof assetLib.resolveManagedMedia === 'function') {
-          const assetRes = await assetLib.resolveManagedMedia(rawRef)
-          if (assetRes?.ok) {
-            return {
-              kind: 'handle',
-              handle: { v: 1, scope: 'library-file', libraryAssetId: assetRes.libraryAssetId, fileId: assetRes.fileId },
-              fallbackName: assetRes.displayName,
-            }
-          }
+        const sessionUrl = await authorizeSessionUserReferencedMedia(candidatePath, session, signal)
+        if (sessionUrl) {
+          return { kind: 'workspace-url', sourceUrl: sessionUrl }
         }
       }
       throw error
@@ -355,6 +559,7 @@ async function resolveSelectorHandle(selector, {
 export async function resolveAuthorizedSelector(selector, {
   command = {},
   sessionId,
+  session,
   cwd,
   getMediaResolver,
   getWorkflowClip,
@@ -367,11 +572,13 @@ export async function resolveAuthorizedSelector(selector, {
   const target = await resolveSelectorHandle(selector, {
     command,
     sessionId,
+    session,
     cwd,
     getWorkflowClip,
     getAssetLibrary,
     getInspirationLibrary,
     getMotionService,
+    signal,
     label,
   })
   if (target.kind === 'workspace-url') {
@@ -418,6 +625,7 @@ export async function resolveAuthorizedSelector(selector, {
 async function authorizeSourceSelector(selector, {
   command,
   sessionId,
+  session,
   cwd,
   getMediaResolver,
   getWorkflowClip,
@@ -431,11 +639,13 @@ async function authorizeSourceSelector(selector, {
   const target = await resolveSelectorHandle(selector, {
     command,
     sessionId,
+    session,
     cwd,
     getWorkflowClip,
     getAssetLibrary,
     getInspirationLibrary,
     getMotionService,
+    signal,
     label,
   })
   if (target.kind === 'workspace-url') {
