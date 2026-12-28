@@ -37,6 +37,7 @@ export function createMediaAnalyzeHandlers({
   getMediaResolver,
   getWorkflowClip,
   getAssetLibrary,
+  getInspirationLibrary,
   getMotionService,
   mediaFfmpeg,
   getAttachments,
@@ -81,6 +82,7 @@ export function createMediaAnalyzeHandlers({
       getMediaResolver,
       getWorkflowClip,
       getAssetLibrary,
+      getInspirationLibrary,
       getMotionService,
       signal: exec?.signal,
     })
@@ -115,7 +117,7 @@ export function createMediaAnalyzeHandlers({
   }
 
   async function executeNoteMedia(args, exec) {
-    const hasSelector = ['projectId', 'mediaId', 'path', 'sourceUrl', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId']
+    const hasSelector = ['projectId', 'mediaId', 'path', 'sourceUrl', 'inspirationId', 'mediaKey', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId']
       .some((key) => args[key] !== undefined)
     const action = args.action ?? (args.summary !== undefined ? 'set'
       : (args.query !== undefined || args.tag !== undefined || (args.limit !== undefined && !args.sha256 && !hasSelector)) ? 'list' : 'get')
@@ -142,6 +144,7 @@ export function createMediaAnalyzeHandlers({
         getMediaResolver,
         getWorkflowClip,
         getAssetLibrary,
+        getInspirationLibrary,
         getMotionService,
         signal: exec?.signal,
       })
@@ -165,8 +168,8 @@ export function createMediaAnalyzeHandlers({
   }
 
   async function executeClipAnalyze(args, exec) {
-    const mediaIndexOnlyKeys = ['path', 'sourceUrl', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId', 'sceneThreshold', 'maxSceneCuts', 'force']
-    const singleMediaIndexKeys = ['mediaId', 'path', 'sourceUrl', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId']
+    const mediaIndexOnlyKeys = ['path', 'sourceUrl', 'inspirationId', 'mediaKey', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId', 'sceneThreshold', 'maxSceneCuts', 'force']
+    const singleMediaIndexKeys = ['mediaId', 'path', 'sourceUrl', 'inspirationId', 'mediaKey', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId']
     const plannerOnlyKeys = ['style', 'targetDurationSec', 'aspectRatio', 'beats', 'maxClips', 'targetLufs', 'maxStaticShotSec', 'focus']
 
     if (args.mode === 'media_index') {
@@ -206,6 +209,7 @@ export function createMediaAnalyzeHandlers({
               getMediaResolver,
               getWorkflowClip,
               getAssetLibrary,
+              getInspirationLibrary,
               getMotionService,
               signal: exec?.signal,
             },
@@ -228,6 +232,7 @@ export function createMediaAnalyzeHandlers({
         getMediaResolver,
         getWorkflowClip,
         getAssetLibrary,
+        getInspirationLibrary,
         getMotionService,
         signal: exec?.signal,
       })

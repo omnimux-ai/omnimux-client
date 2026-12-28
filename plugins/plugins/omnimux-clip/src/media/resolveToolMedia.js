@@ -193,6 +193,7 @@ function selectorCounts(selector) {
   const hasExternalSelector = [
     selector.path,
     selector.sourceUrl,
+    selector.inspirationId,
     selector.libraryAssetId,
     selector.canvasNodeId,
     selector.projectAssetId,
@@ -213,6 +214,7 @@ export async function resolveAuthorizedMediaFile(selector, {
   getMediaResolver,
   getWorkflowClip,
   getAssetLibrary,
+  getInspirationLibrary,
   getMotionService,
   signal,
 }) {
@@ -221,7 +223,7 @@ export async function resolveAuthorizedMediaFile(selector, {
     throw ClipDomainError.invalidJson('Specify either projectId + mediaId or a single media selector, not both.')
   }
   if (!hasProjectMedia && !hasExternalSelector) {
-    throw ClipDomainError.invalidJson('Media selector is required: specify projectId + mediaId, libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or workspace path/sourceUrl.')
+    throw ClipDomainError.invalidJson('Media selector is required: specify projectId + mediaId, inspirationId, libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or path/sourceUrl.')
   }
 
   if (hasProjectMedia) {
@@ -286,6 +288,7 @@ export async function resolveAuthorizedMediaFile(selector, {
     getMediaResolver,
     getWorkflowClip,
     getAssetLibrary,
+    getInspirationLibrary,
     getMotionService,
     signal,
     label: 'media',
@@ -325,6 +328,7 @@ export async function resolveAuthorizedMediaDigest(selector, {
   getMediaResolver,
   getWorkflowClip,
   getAssetLibrary,
+  getInspirationLibrary,
   getMotionService,
   signal,
 }) {
@@ -398,6 +402,7 @@ export async function resolveAuthorizedMediaDigest(selector, {
     getMediaResolver,
     getWorkflowClip,
     getAssetLibrary,
+    getInspirationLibrary,
     getMotionService,
     signal,
     label: 'media',

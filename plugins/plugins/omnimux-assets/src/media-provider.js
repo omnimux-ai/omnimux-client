@@ -10,6 +10,7 @@ import { constants as fsConstants } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { extOf } from './scanner.js'
+import { verifyContainedVaultFile } from './resolve-local-video.js'
 
 const BLOCK_BYTES = 256 * 1024
 const INTEGRITY_CACHE_CAPACITY = 128
@@ -148,9 +149,9 @@ function classifyLibraryError(error) {
 
 /**
  * Build the `library-file` provider backed by an `omnimux-assets` library store.
- * @param {{ library: { resolveEntryPath: Function, getView?: Function } }} deps
+ * @param {{ library: { resolveEntryPath: Function, getView?: Function }, paths?: { dir?: string } }} deps
  */
-export function createLibraryMediaProvider({ library }) {
+export function createLibraryMediaProvider({ library, paths }) {
   async function inspectTarget(handle, signal) {
     let resolved
     try {
@@ -163,7 +164,19 @@ export function createLibraryMediaProvider({ library }) {
     if (!resolved || resolved.isDirectory) {
       return { status: 'unsupported', error: mediaError('unsupported-media', 'Library directories cannot be opened as media.') }
     }
-    const realPath = await realpath(resolved.absolutePath)
+    let realPath
+    if (typeof paths?.dir === 'string' && paths.dir.trim()) {
+      const verified = verifyContainedVaultFile(resolved.absolutePath, paths.dir)
+      if (!verified.ok) {
+        if (verified.reason === 'no-local-media') {
+          return { status: 'not_found', error: mediaError('media-not-found', 'Library media file was not found.') }
+        }
+        return { status: 'access_denied', error: mediaError('access-denied', 'Access to the library media file was denied.') }
+      }
+      realPath = verified.path
+    } else {
+      realPath = await realpath(resolved.absolutePath)
+    }
     signal?.throwIfAborted()
     const displayName = basename(realPath)
     const mimeType = ALLOWED_MEDIA_MIME_BY_EXT[extOf(displayName)]

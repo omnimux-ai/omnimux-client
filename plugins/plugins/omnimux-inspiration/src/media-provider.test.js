@@ -1,0 +1,275 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, it } from 'node:test'
+import { createLocalStore } from './local-store.js'
+import { apply as applyInspiration } from './index.js'
+import { createInspirationMediaProvider, resolveInspirationManagedMedia } from './media-provider.js'
+import { resolveInspirationPaths } from './paths.js'
+import { createRivalAccountsStore } from './rival/rival-accounts-store.js'
+import { resolveRivalPaths } from './rival/rival-paths.js'
+
+const temps = []
+afterEach(() => {
+  while (temps.length) rmSync(temps.pop(), { recursive: true, force: true })
+})
+
+function makeWorkspace() {
+  const home = mkdtempSync(join(tmpdir(), 'omnimux-inspiration-media-provider-'))
+  temps.push(home)
+  const paths = resolveInspirationPaths({ homeDir: home })
+  mkdirSync(paths.videosDir, { recursive: true })
+  mkdirSync(paths.coversDir, { recursive: true })
+  mkdirSync(paths.imagesDir, { recursive: true })
+  const rivalPaths = resolveRivalPaths({ paths })
+  mkdirSync(rivalPaths.videosDir, { recursive: true })
+  mkdirSync(rivalPaths.coversDir, { recursive: true })
+  const store = createLocalStore({ paths })
+  const rivalStore = createRivalAccountsStore({ paths: rivalPaths })
+  const provider = createInspirationMediaProvider({ store, paths, rivalStore, rivalPaths })
+  return { home, paths, rivalPaths, store, rivalStore, provider }
+}
+
+async function collectBytes(stream) {
+  const chunks = []
+  for await (const chunk of stream) chunks.push(chunk)
+  return Buffer.concat(chunks)
+}
+
+describe('omnimux-inspiration inspiration-media provider and managed media resolver', () => {
+  it('stats and streams verified video, cover image, and rival post video with range slicing', async () => {
+    const { paths, rivalPaths, store, rivalStore, provider } = makeWorkspace()
+    const videoBytes = Buffer.from('inspiration-video-payload-bytes-for-range-test')
+    const videoSha = createHash('sha256').update(videoBytes).digest('hex')
+    const videoPath = join(paths.videosDir, 'video_insp_1.mp4')
+    writeFileSync(videoPath, videoBytes)
+
+    const coverBytes = Buffer.from('\x89PNG\r\n\x1a\ncover-image-bytes')
+    const coverSha = createHash('sha256').update(coverBytes).digest('hex')
+    const coverPath = join(paths.coversDir, 'cover_insp_1.png')
+    writeFileSync(coverPath, coverBytes)
+
+    store.add({
+      id: 'insp_1',
+      title: 'Demo Inspiration',
+      type: 'video',
+      local_paths: { video: videoPath, cover: coverPath },
+    })
+
+    const videoHandle = { v: 1, scope: 'inspiration-media', inspirationId: 'insp_1', mediaKey: 'video' }
+    const st = await provider.stat(videoHandle)
+    assert.equal(st.status, 'ok')
+    assert.equal(st.exists, true)
+    assert.equal(st.currentSha256, videoSha)
+    assert.equal(st.mimeType, 'video/mp4')
+    assert.deepEqual(st.canonicalHandle, { ...videoHandle, sha256: videoSha })
+
+    const opened = await provider.open({ ...videoHandle, sha256: videoSha })
+    assert.deepEqual(await collectBytes(opened.openRange(4, 15)), videoBytes.subarray(4, 16))
+
+    const coverHandle = { v: 1, scope: 'inspiration-media', inspirationId: 'insp_1', mediaKey: 'cover' }
+    const coverStat = await provider.stat(coverHandle)
+    assert.equal(coverStat.status, 'ok')
+    assert.equal(coverStat.currentSha256, coverSha)
+    assert.equal(coverStat.mimeType, 'image/png')
+
+    const rivalVideoBytes = Buffer.from('rival-video-bytes-012345')
+    const rivalVideoSha = createHash('sha256').update(rivalVideoBytes).digest('hex')
+    const rivalVideoPath = join(rivalPaths.videosDir, 'rival-demo.mp4')
+    writeFileSync(rivalVideoPath, rivalVideoBytes)
+    const account = rivalStore.addAccount({ platform: 'tiktok', external_id: 'demo_rival', display_name: 'Demo Rival' })
+    rivalStore.writePosts(account.id, [{ id: 'post_1', url: 'https://www.tiktok.com/@demo/video/1', video_local_path: rivalVideoPath }])
+
+    const rivalHandle = { v: 1, scope: 'inspiration-media', inspirationId: `rival:${account.id}:post_1`, mediaKey: 'video' }
+    const rivalStat = await provider.stat(rivalHandle)
+    assert.equal(rivalStat.status, 'ok')
+    assert.equal(rivalStat.currentSha256, rivalVideoSha)
+    assert.equal(rivalStat.mimeType, 'video/mp4')
+
+    const resolvedRivalPath = resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths }, rivalVideoPath)
+    assert.deepEqual(resolvedRivalPath.ok, true)
+    assert.equal(resolvedRivalPath.inspirationId, `rival:${account.id}:post_1`)
+    assert.equal(resolvedRivalPath.mediaKey, 'video')
+  })
+
+  it('reports digest_mismatch, rejects missing records, SVG active payloads, and symlink escapes', async () => {
+    const { home, paths, rivalPaths, store, rivalStore, provider } = makeWorkspace()
+    const videoPath = join(paths.videosDir, 'video_mismatch.mp4')
+    writeFileSync(videoPath, Buffer.from('actual-bytes'))
+    store.add({ id: 'insp_m', title: 'Mismatch', type: 'video', local_paths: { video: videoPath } })
+
+    const wrongHandle = { v: 1, scope: 'inspiration-media', inspirationId: 'insp_m', mediaKey: 'video', sha256: '0'.repeat(64) }
+    assert.equal((await provider.stat(wrongHandle)).status, 'digest_mismatch')
+    await assert.rejects(() => provider.open(wrongHandle), (err) => err.code === 'media-version-mismatch')
+
+    const missingHandle = { v: 1, scope: 'inspiration-media', inspirationId: 'insp_absent', mediaKey: 'video' }
+    assert.equal((await provider.stat(missingHandle)).status, 'not_found')
+    await assert.rejects(() => provider.open(missingHandle), (err) => err.code === 'media-not-found')
+
+    const svgSpoofPath = join(paths.coversDir, 'spoof.png')
+    writeFileSync(svgSpoofPath, '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+    store.add({ id: 'insp_svg', title: 'SVG', type: 'image', local_paths: { cover: svgSpoofPath } })
+    const svgHandle = { v: 1, scope: 'inspiration-media', inspirationId: 'insp_svg', mediaKey: 'cover' }
+    assert.equal((await provider.stat(svgHandle)).status, 'unsupported')
+    await assert.rejects(() => provider.open(svgHandle), (err) => err.code === 'unsupported-media')
+
+    const outsidePath = join(home, 'outside.mp4')
+    writeFileSync(outsidePath, Buffer.from('outside-secret'))
+    const symlinkPath = join(paths.videosDir, 'sym.mp4')
+    symlinkSync(outsidePath, symlinkPath)
+    store.add({ id: 'insp_sym', title: 'Symlink', type: 'video', local_paths: { video: symlinkPath } })
+    const symHandle = { v: 1, scope: 'inspiration-media', inspirationId: 'insp_sym', mediaKey: 'video' }
+    assert.equal((await provider.stat(symHandle)).status, 'access_denied')
+    await assert.rejects(() => provider.open(symHandle), (err) => err.code === 'access-denied')
+
+    assert.equal(resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths }, outsidePath).ok, false)
+    assert.equal(resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths }, symlinkPath).ok, false)
+  })
+
+  it('resolves @inspiration virtual refs and rejects unregistered files inside mediaDir', () => {
+    const { paths, rivalPaths, store, rivalStore } = makeWorkspace()
+    const videoPath = join(paths.videosDir, 'video_ref_1.mp4')
+    const coverPath = join(paths.coversDir, 'cover_ref_1.jpg')
+    const unregisteredPath = join(paths.videosDir, 'orphan.mp4')
+    writeFileSync(videoPath, Buffer.from('ref-video'))
+    writeFileSync(coverPath, Buffer.from('ref-cover'))
+    writeFileSync(unregisteredPath, Buffer.from('orphan'))
+
+    store.add({
+      id: 'insp_ref_1',
+      title: 'Ref Item',
+      type: 'video',
+      local_paths: { video: videoPath, cover: coverPath },
+    })
+
+    const deps = { store, paths, rivalStore, rivalPaths }
+    for (const ref of [
+      '@inspiration/insp_ref_1',
+      '@inspiration/insp_ref_1.mp4',
+      '@inspiration/videos/video_ref_1.mp4',
+    ]) {
+      const res = resolveInspirationManagedMedia(deps, ref)
+      assert.equal(res.ok, true, ref)
+      assert.equal(res.inspirationId, 'insp_ref_1')
+      assert.equal(res.mediaKey, 'video')
+    }
+    const coverRes = resolveInspirationManagedMedia(deps, '@inspiration/insp_ref_1/cover')
+    assert.equal(coverRes.ok, true)
+    assert.equal(coverRes.mediaKey, 'cover')
+
+    const byCoverSubdir = resolveInspirationManagedMedia(deps, '@inspiration/covers/cover_ref_1.jpg')
+    assert.equal(byCoverSubdir.ok, true)
+    assert.equal(byCoverSubdir.mediaKey, 'cover')
+
+    const byAbs = resolveInspirationManagedMedia(deps, videoPath)
+    assert.equal(byAbs.ok, true)
+    assert.equal(byAbs.inspirationId, 'insp_ref_1')
+    assert.equal(byAbs.mediaKey, 'video')
+
+    assert.equal(resolveInspirationManagedMedia(deps, unregisteredPath).ok, false)
+    assert.equal(resolveInspirationManagedMedia(deps, '@inspiration/../escape.mp4').ok, false)
+    assert.equal(resolveInspirationManagedMedia(deps, '@inspiration/missing_id').ok, false)
+  })
+
+  it('rejects HTML active payloads, ancestor dir symlinks, rival cover/missing/symlink/malformed IDs, and wires DI in apply(ctx)', async () => {
+    const { home, paths, rivalPaths, store, rivalStore, provider } = makeWorkspace()
+
+    // HTML active payload with leading comment saved as .jpg
+    const htmlSpoofPath = join(paths.coversDir, 'spoof.jpg')
+    writeFileSync(htmlSpoofPath, '<!-- harmless comment -->\n<html><script>alert(1)</script></html>')
+    store.add({ id: 'insp_html', title: 'HTML', type: 'image', local_paths: { cover: htmlSpoofPath } })
+    const htmlHandle = { v: 1, scope: 'inspiration-media', inspirationId: 'insp_html', mediaKey: 'cover' }
+    assert.equal((await provider.stat(htmlHandle)).status, 'unsupported')
+    await assert.rejects(() => provider.open(htmlHandle), (err) => err.code === 'unsupported-media')
+
+    // Ancestor directory symlink escaping mediaDir
+    const outsideSubdir = join(home, 'outside-videos')
+    mkdirSync(outsideSubdir, { recursive: true })
+    const escapedFile = join(outsideSubdir, 'escaped.mp4')
+    writeFileSync(escapedFile, Buffer.from('escaped-video'))
+    const symSubdir = join(paths.mediaDir, 'linked_videos')
+    symlinkSync(outsideSubdir, symSubdir)
+    const viaAncestorSym = join(symSubdir, 'escaped.mp4')
+    store.add({ id: 'insp_ancestor', title: 'Ancestor Sym', type: 'video', local_paths: { video: viaAncestorSym } })
+    const ancestorHandle = { v: 1, scope: 'inspiration-media', inspirationId: 'insp_ancestor', mediaKey: 'video' }
+    assert.equal((await provider.stat(ancestorHandle)).status, 'access_denied')
+    await assert.rejects(() => provider.open(ancestorHandle), (err) => err.code === 'access-denied')
+    assert.equal(resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths }, viaAncestorSym).ok, false)
+
+    // Rival cover slot, missing rival post, symlinked rival video, and malformed rival ID
+    const rivalCoverBytes = Buffer.from('\x89PNG\r\n\x1a\nrival-cover')
+    const rivalCoverSha = createHash('sha256').update(rivalCoverBytes).digest('hex')
+    const rivalCoverPath = join(rivalPaths.coversDir, 'rival-cover.png')
+    writeFileSync(rivalCoverPath, rivalCoverBytes)
+    const rivalOutside = join(home, 'rival-outside.mp4')
+    writeFileSync(rivalOutside, Buffer.from('outside'))
+    const rivalSymPath = join(rivalPaths.videosDir, 'rival-sym.mp4')
+    symlinkSync(rivalOutside, rivalSymPath)
+    const account = rivalStore.addAccount({ platform: 'tiktok', external_id: 'demo_rival_2', display_name: 'Demo Rival 2' })
+    rivalStore.writePosts(account.id, [
+      { id: 'post_cover', url: 'https://www.tiktok.com/@demo/video/2', cover_local_path: rivalCoverPath },
+      { id: 'post_sym', url: 'https://www.tiktok.com/@demo/video/3', video_local_path: rivalSymPath },
+    ])
+
+    const rivalCoverStat = await provider.stat({ v: 1, scope: 'inspiration-media', inspirationId: `rival:${account.id}:post_cover`, mediaKey: 'cover' })
+    assert.equal(rivalCoverStat.status, 'ok')
+    assert.equal(rivalCoverStat.currentSha256, rivalCoverSha)
+
+    const rivalMissingStat = await provider.stat({ v: 1, scope: 'inspiration-media', inspirationId: `rival:${account.id}:missing_post`, mediaKey: 'video' })
+    assert.equal(rivalMissingStat.status, 'not_found')
+
+    const rivalSymStat = await provider.stat({ v: 1, scope: 'inspiration-media', inspirationId: `rival:${account.id}:post_sym`, mediaKey: 'video' })
+    assert.equal(rivalSymStat.status, 'access_denied')
+
+    assert.equal(resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths }, 'rival:../bad:post_1').ok, false)
+
+    // Verify apply(ctx) DI wiring for inspirationLibrary and mediaResolver provider
+    const prevDshHome = process.env.DSH_HOME
+    process.env.DSH_HOME = home
+    try {
+      const provided = new Map()
+      const registeredProviders = []
+      const mediaResolverMock = {
+        registerProvider(p) {
+          registeredProviders.push(p)
+          return () => {}
+        },
+      }
+      const mockCtx = {
+        provide(name, value) {
+          provided.set(name, value)
+        },
+        inject(deps, cb) {
+          if (deps.includes('mediaResolver')) {
+            cb({ mediaResolver: mediaResolverMock, get: (n) => (n === 'mediaResolver' ? mediaResolverMock : undefined), effect: (fn) => fn() })
+          }
+        },
+        effect(fn) {
+          return fn()
+        },
+        get() {
+          return undefined
+        },
+        tools: {
+          register() {},
+          get() { return undefined },
+        },
+        http: {
+          register() { return () => {} },
+        },
+      }
+      applyInspiration(mockCtx)
+      const inspLib = provided.get('inspirationLibrary')
+      assert.ok(inspLib)
+      assert.equal(typeof inspLib.getInspiration, 'function')
+      assert.equal(typeof inspLib.resolveManagedMedia, 'function')
+      assert.equal(registeredProviders.length, 1)
+      assert.equal(registeredProviders[0].scope, 'inspiration-media')
+    } finally {
+      if (prevDshHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prevDshHome
+    }
+  })
+})

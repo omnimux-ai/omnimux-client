@@ -15,6 +15,7 @@ import { createClipDispatcher, registerClipRoutes } from './http/routes.js'
 import { apply, inject as moduleInject } from './index.js'
 import { createClipCommandBroker } from './live/command-broker.js'
 import { createMediaNotesStore } from './media/mediaNotes.js'
+import { createMediaTransferRegistry } from './media/mediaTransfer.js'
 import { ensureClipDirs, resolveClipPaths } from './paths.js'
 import { createNativeProject } from './store/nativeProject.js'
 import { createProjectStore } from './store/projectStore.js'
@@ -30,7 +31,7 @@ const canvasTab = 'omnimux-workflow:canvas'
 const binding = { workspaceId: 'ws_canvas', nodeId: 'composition', projectId: 'clip_node_canvas' }
 const exec = { agent: { session: { id: 'chat-a' } }, session: { id: 'chat-b' } }
 
-function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getMediaResolver, getAttachments, mediaFfmpeg } = {}) {
+function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getInspirationLibrary, getMediaResolver, getAttachments, mediaFfmpeg, mediaTransfers, getFfmpegResolver } = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'omnimux-clip-host-')))
   const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: {} }))
   const store = createProjectStore({ paths })
@@ -58,8 +59,8 @@ function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getMediaR
     },
   })
   const broker = createClipCommandBroker({ getHubEvents, getWorkflowClip, now: () => clock, pollMs: 5 })
-  const dispatcher = createClipDispatcher({ paths, store, broker, getWorkflowClip, getAssetLibrary, getMediaResolver, exportJobs, mediaNotes, mediaFfmpeg })
-  const specs = createClipTools({ store, broker, getWorkflowClip, getAssetLibrary, getMediaResolver, exportJobs, mediaNotes, mediaFfmpeg, getAttachments })
+  const dispatcher = createClipDispatcher({ paths, store, broker, getWorkflowClip, getAssetLibrary, getInspirationLibrary, getMediaResolver, exportJobs, mediaNotes, mediaFfmpeg, mediaTransfers })
+  const specs = createClipTools({ store, broker, getWorkflowClip, getAssetLibrary, getInspirationLibrary, getMediaResolver, exportJobs, mediaNotes, mediaFfmpeg, getAttachments, mediaTransfers, getFfmpegResolver })
   const tools = new Map(specs.map((tool) => [tool.name, tool]))
   let handler
   registerClipRoutes({ register(route) { handler = route.handler; return () => {} } }, dispatcher, {
@@ -2613,4 +2614,189 @@ EYoAAjFxwABDyjgACAXgAAAABUGaIBKl
   assert.deepEqual(liveSnapshot.clips[0].fade, { fadeInSec: 0.2, fadeOutSec: 0.4 })
   assert.deepEqual(liveSnapshot.clips[0].colorGrading, { exposure: 0.2, temperature: 15, saturation: -0.1, vignette: 0.3 })
   assert.equal(liveSnapshot.clips[1].solidColor, '#102030')
+})
+
+test('clip media tools accept inspirationId, @inspiration/@asset virtual refs, and registered managed paths while rejecting outside files and reporting count bounds (#1395)', async (t) => {
+  const mediaFfmpeg = createFakeMediaFfmpeg({ supportsDrawtext: true })
+  const workDir = realpathSync(mkdtempSync(join(tmpdir(), 'clip-managed-media-1395-')))
+  const workspaceDir = join(workDir, 'ws')
+  const inspMediaDir = join(workDir, 'inspirations-media')
+  const assetVaultDir = join(workDir, 'asset-vault')
+  mkdirSync(workspaceDir, { recursive: true })
+  mkdirSync(inspMediaDir, { recursive: true })
+  mkdirSync(assetVaultDir, { recursive: true })
+  t.after(() => rmSync(workDir, { recursive: true, force: true }))
+
+  const wsFile = join(workspaceDir, 'local.mp4')
+  const inspFile = join(inspMediaDir, 'video_insp_1.mp4')
+  const assetFile = join(assetVaultDir, 'hero.mp4')
+  const outsideFile = join(workDir, 'outside.mp4')
+  const symEscape = join(workspaceDir, 'escape.mp4')
+  const inspBytes = Buffer.from('managed-inspiration-video-bytes')
+  const assetBytes = Buffer.from('managed-asset-video-bytes')
+  const inspSha = createHash('sha256').update(inspBytes).digest('hex')
+  const assetSha = createHash('sha256').update(assetBytes).digest('hex')
+  writeFileSync(wsFile, Buffer.from('workspace-video-bytes'))
+  writeFileSync(inspFile, inspBytes)
+  writeFileSync(assetFile, assetBytes)
+  writeFileSync(outsideFile, Buffer.from('outside-video-bytes'))
+  symlinkSync(outsideFile, symEscape)
+
+  const seenHandles = []
+  const mediaTransfers = createMediaTransferRegistry()
+  t.after(() => mediaTransfers.clear())
+  const h = fixture(t, {
+    mediaFfmpeg,
+    mediaTransfers,
+    getFfmpegResolver: () => ({ resolveAsync: async () => ({ ffmpeg: '', ffprobe: '', missing: true }) }),
+    getInspirationLibrary: () => ({
+      resolveManagedMedia(refOrPath) {
+        const trimmed = String(refOrPath || '').trim()
+        if (trimmed === '@inspiration/insp_1.mp4' || trimmed === '@inspiration/insp_1' || trimmed === inspFile) {
+          return { ok: true, inspirationId: 'insp_1', mediaKey: 'video', path: inspFile, displayName: 'Insp Hero.mp4' }
+        }
+        if (trimmed === '@inspiration/rival:acc_1:post_1') {
+          return { ok: true, inspirationId: 'rival:acc_1:post_1', mediaKey: 'video', path: inspFile, displayName: 'Rival Hero.mp4' }
+        }
+        if (trimmed === '@inspiration/bad') {
+          return { ok: false, reason: 'path-denied', message: "ENOENT: open '/host/secret/private.mp4'" }
+        }
+        if (trimmed.startsWith('@inspiration/')) {
+          return { ok: false, reason: 'not-found', message: `inspiration not found: ${trimmed}` }
+        }
+        return { ok: false, reason: 'not-managed', message: 'not in inspiration library' }
+      },
+    }),
+    getAssetLibrary: () => ({
+      getAsset: (id) => (id === 'ast_1' ? { id: 'ast_1', name: 'Asset Hero', files: [{ id: 'f_1', kind: 'video', name: 'hero.mp4' }] } : null),
+      resolveManagedMedia(refOrPath) {
+        const trimmed = String(refOrPath || '').trim()
+        if (trimmed === '@asset/ast_1' || trimmed === assetFile) {
+          return { ok: true, libraryAssetId: 'ast_1', fileId: 'f_1', displayName: 'Asset Hero.mp4' }
+        }
+        if (trimmed.startsWith('@asset/')) {
+          return { ok: false, reason: 'not-found', message: `asset not found: ${trimmed}` }
+        }
+        return { ok: false, reason: 'not-managed', message: 'not in asset library' }
+      },
+    }),
+    getMediaResolver: () => ({
+      async stat(handle) {
+        seenHandles.push({ op: 'stat', handle })
+        if (handle.scope === 'inspiration-media' && (handle.inspirationId === 'insp_1' || handle.inspirationId === 'rival:acc_1:post_1')) {
+          const displayName = handle.inspirationId === 'insp_1' ? 'Insp Hero.mp4' : 'Rival Hero.mp4'
+          return { status: 'ok', exists: true, canonicalHandle: { ...handle, sha256: inspSha }, currentSha256: inspSha, size: inspBytes.length, mimeType: 'video/mp4', displayName }
+        }
+        if (handle.scope === 'library-file' && handle.libraryAssetId === 'ast_1') {
+          return { status: 'ok', exists: true, canonicalHandle: { ...handle, sha256: assetSha }, currentSha256: assetSha, size: assetBytes.length, mimeType: 'video/mp4', displayName: 'Asset Hero.mp4' }
+        }
+        return { status: 'not_found', exists: false }
+      },
+      async open(handle) {
+        seenHandles.push({ op: 'open', handle })
+        const isInsp = handle.scope === 'inspiration-media'
+        const payload = isInsp ? inspBytes : assetBytes
+        const digest = isInsp ? inspSha : assetSha
+        const displayName = isInsp ? (handle.inspirationId === 'insp_1' ? 'Insp Hero.mp4' : 'Rival Hero.mp4') : 'Asset Hero.mp4'
+        return {
+          canonicalHandle: { ...handle, sha256: digest },
+          sha256: digest,
+          size: payload.length,
+          mimeType: 'video/mp4',
+          displayName,
+          async *openRange(start = 0, end = payload.length - 1) {
+            yield payload.subarray(start, end + 1)
+          },
+        }
+      },
+    }),
+  })
+  const wsExec = { agent: { session: { id: 'chat-a', header: { cwd: workspaceDir } } } }
+
+  // 1) Actionable count bounds error while keeping code invalid-json.
+  await rejectsCode(
+    h.execute('clip_look_media', { path: 'local.mp4', count: 28 }, wsExec),
+    'invalid-json',
+    (err) => /1/.test(err.message) && /12/.test(err.message) && /28/.test(err.message),
+  )
+
+  // 2) inspirationId, rival ID, @inspiration/<id>.mp4, and registered absolute path succeed.
+  for (const args of [
+    { inspirationId: 'insp_1', count: 2 },
+    { inspirationId: 'rival:acc_1:post_1', count: 2 },
+    { path: '@inspiration/rival:acc_1:post_1', count: 2 },
+    { path: '@inspiration/insp_1.mp4', count: 2 },
+    { path: inspFile, count: 2 },
+  ]) {
+    const res = await h.execute('clip_look_media', args, wsExec)
+    assert.equal(res.sha256, inspSha)
+    assert.equal(res.contactSheet.frameCount, 2)
+  }
+
+  // 3) @asset/<id> and registered asset vault path succeed.
+  for (const args of [
+    { path: '@asset/ast_1', count: 2 },
+    { path: assetFile, count: 2 },
+  ]) {
+    const res = await h.execute('clip_look_media', args, wsExec)
+    assert.equal(res.sha256, assetSha)
+    assert.equal(res.contactSheet.frameCount, 2)
+  }
+
+  // 4) clip_note_media and clip_analyze(media_index) accept inspirationId.
+  const noted = await h.execute('clip_note_media', { action: 'set', inspirationId: 'insp_1', summary: 'Hook shot' }, wsExec)
+  assert.equal(noted.note.sha256, inspSha)
+  const indexed = await h.execute('clip_analyze', { mode: 'media_index', inspirationId: 'insp_1' }, wsExec)
+  assert.equal(indexed.sha256, inspSha)
+
+  // 5) Headless clip_edit import_media and relink_media support inspirationId and @inspiration/<id>.
+  const project = createNativeProject('proj-insp-edit', 'Insp Edit')
+  h.store.create('proj-insp-edit', project)
+  const edited = await h.execute('clip_edit', {
+    projectId: 'proj-insp-edit',
+    description: 'import inspiration videos',
+    operations: [
+      { type: 'import_media', mediaId: 'm_insp_1', inspirationId: 'insp_1', mediaType: 'video', placeOnTimeline: false, durationSec: 2.5 },
+      { type: 'import_media', mediaId: 'm_insp_2', path: '@inspiration/insp_1.mp4', mediaType: 'video', placeOnTimeline: false, durationSec: 2.5 },
+      { type: 'relink_media', mediaId: 'm_insp_1', source: { inspirationId: 'insp_1' } },
+      { type: 'relink_media', mediaId: 'm_insp_1', source: { path: '@inspiration/insp_1.mp4' } },
+    ],
+  }, wsExec)
+  assert.equal(edited.results.length, 4)
+  assert.equal(edited.results[0].type, 'import_media')
+  assert.equal(edited.results[2].type, 'relink_media')
+  assert.equal(edited.results[3].type, 'relink_media')
+  assert.equal(seenHandles.some((entry) => entry.handle.scope === 'inspiration-media'), true)
+
+  // 6) Arbitrary outside files, symlink escapes, unknown virtual refs, and quoted host paths fail closed without leaking paths.
+  await rejectsCode(
+    h.execute('clip_look_media', { path: outsideFile }, wsExec),
+    'path-denied',
+    (err) => !err.message.includes(workspaceDir) && /inspirationId/.test(err.message),
+  )
+  await rejectsCode(
+    h.execute('clip_look_media', { path: '@inspiration/bad' }, wsExec),
+    'path-denied',
+    (err) => !err.message.includes('/host/secret') && !err.message.includes('private.mp4'),
+  )
+  await rejectsCode(h.execute('clip_look_media', { path: symEscape }, wsExec), 'path-denied')
+  await rejectsCode(h.execute('clip_look_media', { path: '@unknown/foo.mp4' }, wsExec), 'path-denied')
+  await rejectsCode(h.execute('clip_look_media', { path: '@inspiration/missing' }, wsExec), 'media_missing')
+
+  // 7) HTTP contact-sheet, media/index, and media/notes/resolve accept managed inspirationId while still rejecting raw path/sourceUrl.
+  assert.equal((await h.http('POST', '/media/contact-sheet', { path: inspFile })).status, 403)
+  assert.equal((await h.http('POST', '/media/index', { path: inspFile })).status, 403)
+  assert.equal((await h.http('POST', '/media/index', { sourceUrl: inspFile })).status, 403)
+  assert.equal((await h.http('POST', '/media/notes/resolve', { path: inspFile })).status, 403)
+  assert.equal((await h.http('POST', '/media/notes/resolve', { sourceUrl: inspFile })).status, 403)
+  const httpInsp = await h.http('POST', '/media/contact-sheet', { inspirationId: 'insp_1', count: 2, columns: 2, tileWidth: 180 })
+  assert.equal(httpInsp.status, 200)
+  assert.equal(httpInsp.body.sha256, inspSha)
+  const httpIndex = await h.http('POST', '/media/index', { inspirationId: 'insp_1' })
+  assert.equal(httpIndex.status, 200)
+  assert.equal(httpIndex.body.sha256, inspSha)
+  const httpResolve = await h.http('POST', '/media/notes/resolve', { inspirationId: 'insp_1' })
+  assert.equal(httpResolve.status, 200)
+  assert.equal(httpResolve.body.sha256, inspSha)
+  assert.deepEqual(readdirSync(h.paths.tmpDir), [])
 })

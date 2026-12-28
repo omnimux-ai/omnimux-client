@@ -12,6 +12,7 @@ export const MEDIA_HANDLE_SCOPES = Object.freeze([
   'library-file',
   'clip-vault',
   'canvas-node',
+  'inspiration-media',
 ])
 
 const SCOPE_SET = new Set(MEDIA_HANDLE_SCOPES)
@@ -113,6 +114,22 @@ export function validateMediaHandle(raw) {
       sha256,
       mimeType: raw.mimeType.toLowerCase(),
       size: raw.size,
+    }
+  }
+  if (raw.scope === 'inspiration-media') {
+    if (!isRefId(raw.inspirationId)) {
+      throw new MediaResolverError('invalid-media-handle', 'inspiration-media handle requires a valid inspirationId.')
+    }
+    const mediaKey = raw.mediaKey === undefined ? 'video' : raw.mediaKey
+    if (!isRefId(mediaKey)) {
+      throw new MediaResolverError('invalid-media-handle', 'inspiration-media handle requires a valid mediaKey.')
+    }
+    return {
+      v: 1,
+      scope: 'inspiration-media',
+      inspirationId: raw.inspirationId,
+      mediaKey,
+      ...(sha256 ? { sha256 } : {}),
     }
   }
   // canvas-node

@@ -16,7 +16,7 @@ export { Config }
 
 const PROCESS_DESCRIPTION =
   'Local ffmpeg/audio processing (24 capabilities; input holds fields; dest is file or dir). ' +
-  'Inputs: abs paths or http(s) URLs. Forensics/survey/clean/drive/audio/stems/mix/cuts/compare/retime/export/depth/matting.'
+  'Inputs: abs paths, http(s) URLs, or @inspiration/... / @asset/... virtual references. Forensics/survey/clean/drive/audio/stems/mix/cuts/compare/retime/export/depth/matting.'
 
 const MATTING_DESCRIPTION = 'Portrait (MODNet) or chroma-key (FFmpeg) matting; extra opts via video_process.'
 
@@ -39,7 +39,12 @@ const REVERSE_DESCRIPTION =
  * Probe FFmpeg on first execution and share the asynchronous probe among callers.
  * Retry on a later request if the binaries were missing.
  * @param {ReturnType<typeof parseVideoConfig>} videoConfig
- * @param {{ getFfmpegResolver?: () => any, explicitFfmpegPath?: string }} [options]
+ * @param {{
+ *   getFfmpegResolver?: () => any,
+ *   explicitFfmpegPath?: string,
+ *   getInspirationLibrary?: () => any,
+ *   getAssetLibrary?: () => any,
+ * }} [options]
  */
 export function createVideoProcessApi(videoConfig, options = {}) {
   let bin
@@ -50,6 +55,8 @@ export function createVideoProcessApi(videoConfig, options = {}) {
   const procs = new Set()
   const acquire = createSemaphore(videoConfig.video.maxConcurrent)
   const getFfmpegResolver = options.getFfmpegResolver
+  const getInspirationLibrary = options.getInspirationLibrary
+  const getAssetLibrary = options.getAssetLibrary
   const explicitFfmpegPath = typeof options.explicitFfmpegPath === 'string' ? options.explicitFfmpegPath.trim() : ''
 
   const raceWithSignals = (promise, reqSignal) => {
@@ -189,7 +196,16 @@ export function createVideoProcessApi(videoConfig, options = {}) {
         throw new VideoError('video-canceled', disposed ? 'omnimux-video plugin unloaded' : 'video process canceled')
       }
       try {
-        return await executeVideoProcess({ ...req, signal: linked.signal, bin, acquire, procs, videoConfig })
+        return await executeVideoProcess({
+          ...req,
+          signal: linked.signal,
+          bin,
+          acquire,
+          procs,
+          videoConfig,
+          inspirationLibrary: typeof getInspirationLibrary === 'function' ? getInspirationLibrary() : undefined,
+          assetLibrary: typeof getAssetLibrary === 'function' ? getAssetLibrary() : undefined,
+        })
       } catch (error) {
         if (disposed && (!(error instanceof VideoError) || error.code === 'video-canceled')) {
           throw new VideoError('video-canceled', 'omnimux-video plugin unloaded')
@@ -227,9 +243,27 @@ export function apply(ctx, config = {}) {
     ? config.video
     : null
   const explicitFfmpegPath = typeof rawVideo?.ffmpegPath === 'string' ? rawVideo.ffmpegPath.trim() : ''
+  const getInspirationLibrary = () => {
+    const api = readSeat(ctx, 'inspirationLibrary')
+    if (api && typeof api === 'object' && typeof /** @type {any} */ (api).resolveLocalVideo === 'function') {
+      return /** @type {{ resolveLocalVideo: (ref: string) => Promise<any> | any }} */ (api)
+    }
+    return undefined
+  }
+
+  const getAssetLibrary = () => {
+    const api = readSeat(ctx, 'assetLibrary')
+    if (api && typeof api === 'object' && typeof /** @type {any} */ (api).resolveLocalVideo === 'function') {
+      return /** @type {{ resolveLocalVideo: (ref: string) => Promise<any> | any }} */ (api)
+    }
+    return undefined
+  }
+
   const { processApi, dispose } = createVideoProcessApi(videoConfig, {
     getFfmpegResolver: () => (typeof ctx.get === 'function' ? ctx.get('ffmpegResolver') : undefined),
     explicitFfmpegPath,
+    getInspirationLibrary,
+    getAssetLibrary,
   })
   ctx.provide('videoProcess', processApi)
 
@@ -296,7 +330,7 @@ export function apply(ctx, config = {}) {
       video: {
         type: 'string',
         required: true,
-        description: 'Local absolute path or http(s) URL of the source video.',
+        description: 'Local absolute path, http(s) URL, or @inspiration/... / @asset/... virtual reference of the source video.',
       },
       dest: {
         type: 'string',
@@ -416,22 +450,6 @@ export function apply(ctx, config = {}) {
     const api = readSeat(ctx, 'headlessSkill')
     if (api && typeof api === 'object' && typeof /** @type {any} */ (api).run === 'function') {
       return /** @type {{ run: (request: object) => Promise<any> }} */ (api)
-    }
-    return undefined
-  }
-
-  const getInspirationLibrary = () => {
-    const api = readSeat(ctx, 'inspirationLibrary')
-    if (api && typeof api === 'object' && typeof /** @type {any} */ (api).resolveLocalVideo === 'function') {
-      return /** @type {{ resolveLocalVideo: (ref: string) => Promise<any> | any }} */ (api)
-    }
-    return undefined
-  }
-
-  const getAssetLibrary = () => {
-    const api = readSeat(ctx, 'assetLibrary')
-    if (api && typeof api === 'object' && typeof /** @type {any} */ (api).resolveLocalVideo === 'function') {
-      return /** @type {{ resolveLocalVideo: (ref: string) => Promise<any> | any }} */ (api)
     }
     return undefined
   }

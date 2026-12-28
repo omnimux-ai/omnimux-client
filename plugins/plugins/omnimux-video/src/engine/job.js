@@ -47,9 +47,11 @@ export async function prepDest(dest, kind) {
  *   acquire: (fn: () => Promise<unknown>) => Promise<unknown>,
  *   procs: Set<unknown>,
  *   videoConfig: { video: { ffmpegPath: string, maxConcurrent: number } },
+ *   inspirationLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
+ *   assetLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
  * }} req
  */
-export async function executeVideoProcess({ capability, input, dest, signal, bin, acquire, procs, videoConfig }) {
+export async function executeVideoProcess({ capability, input, dest, signal, bin, acquire, procs, videoConfig, inspirationLibrary, assetLibrary }) {
   if (!bin || bin.missing) {
     const hint = formatInstallHint()
     throw new VideoError(
@@ -107,7 +109,7 @@ export async function executeVideoProcess({ capability, input, dest, signal, bin
       return spawnFfprobe({ bin, args, timeoutMs: opts.timeoutMs ?? Math.min(cap.timeoutMs, 120_000), signal, procs })
     },
     materialize(urlOrPath, label) {
-      return materializeInput(urlOrPath, tmpDir, label, { signal })
+      return materializeInput(urlOrPath, tmpDir, label, { signal, inspirationLibrary, assetLibrary })
     },
   }
   try {

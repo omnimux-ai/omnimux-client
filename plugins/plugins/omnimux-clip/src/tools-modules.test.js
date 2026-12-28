@@ -123,6 +123,53 @@ describe('tools-schema helpers', () => {
       (err) => err instanceof ClipDomainError && err.code === 'motion-expression-denied',
     )
   })
+
+  it('publishes clip_look_media bounds and selector descriptions and reports actionable range errors', async () => {
+    const tools = createClipTools({
+      store: { paths: { rootDir: '/tmp/clip-r' } },
+      mediaNotes: {},
+      mediaIndex: {},
+    })
+    const look = tools.find((t) => t.name === 'clip_look_media')
+    assert.ok(look)
+    assert.match(look.description, /libraryAssetId/)
+    const props = look.parameters.properties
+    assert.match(props.count.description, /1-12/)
+    assert.match(props.columns.description, /1-4/)
+    assert.match(props.tileWidth.description, /160-640/)
+    assert.match(props.path.description, /@inspiration/)
+    assert.match(props.path.description, /@asset/)
+    assert.match(props.inspirationId.description, /rival:/)
+    assert.match(props.mediaKey.description, /video/)
+
+    await assert.rejects(
+      () => look.execute({ path: 'local.mp4', count: 28 }),
+      (err) => (
+        err instanceof ClipDomainError
+        && err.code === 'invalid-json'
+        && /1/.test(err.message)
+        && /12/.test(err.message)
+        && /28/.test(err.message)
+      ),
+    )
+    await assert.rejects(
+      () => look.execute({ path: 'local.mp4', columns: 5 }),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && /1/.test(err.message) && /4/.test(err.message) && /5/.test(err.message),
+    )
+    await assert.rejects(
+      () => look.execute({ path: 'local.mp4', tileWidth: 100 }),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && /160/.test(err.message) && /640/.test(err.message) && /100/.test(err.message),
+    )
+
+    assert.throws(
+      () => validateValue('bad', { type: 'string', enum: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] }, 'field'),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && /\.\.\. \(8 options\)/.test(err.message),
+    )
+    assert.throws(
+      () => validateValue('', { type: 'string', minLength: 2 }, 'field'),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && !/Infinity/.test(err.message) && /at least 2/.test(err.message),
+    )
+  })
 })
 
 describe('tools-receipts validators', () => {

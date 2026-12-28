@@ -183,7 +183,7 @@ function objectBody(body) {
   return body
 }
 
-export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers, mediaNotes, mediaIndex, autoIndexer, mediaFfmpeg }) {
+export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getInspirationLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers, mediaNotes, mediaIndex, autoIndexer, mediaFfmpeg }) {
   ensureClipDirs(paths)
   store ??= createProjectStore({ paths, fs })
   const notesStore = mediaNotes ?? createMediaNotesStore({ paths })
@@ -628,7 +628,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
         const body = objectBody(req.body)
         const sessionId = req.window?.getViewport()?.sessionId
         if (body.path !== undefined || body.sourceUrl !== undefined) {
-          throw ClipDomainError.pathDenied('HTTP media index endpoint requires libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or projectId + mediaId.')
+          throw ClipDomainError.pathDenied('HTTP media index endpoint requires inspirationId, libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or projectId + mediaId.')
         }
         validateMediaIndexOptions({
           sceneThreshold: body.sceneThreshold,
@@ -642,6 +642,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           getMediaResolver,
           getWorkflowClip,
           getAssetLibrary,
+          getInspirationLibrary,
           getMotionService: getMotion,
           signal: req.signal,
         })
@@ -680,7 +681,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
         const body = objectBody(req.body)
         const sessionId = req.window?.getViewport()?.sessionId
         if (body.path !== undefined || body.sourceUrl !== undefined) {
-          throw ClipDomainError.pathDenied('HTTP contact-sheet endpoint requires libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or projectId + mediaId.')
+          throw ClipDomainError.pathDenied('HTTP contact-sheet endpoint requires inspirationId, libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or projectId + mediaId.')
         }
         validateContactSheetOptions({
           fromSec: body.fromSec,
@@ -697,6 +698,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           getMediaResolver,
           getWorkflowClip,
           getAssetLibrary,
+          getInspirationLibrary,
           getMotionService: getMotion,
           signal: req.signal,
         })
@@ -758,6 +760,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           getMediaResolver,
           getWorkflowClip,
           getAssetLibrary,
+          getInspirationLibrary,
           getMotionService: getMotion,
           signal: req.signal,
         })
@@ -856,6 +859,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
                 getMediaResolver,
                 getWorkflowClip,
                 getAssetLibrary,
+                getInspirationLibrary,
                 getMotionService: getMotion,
                 signal: req.signal,
               },

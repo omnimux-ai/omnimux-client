@@ -82,8 +82,10 @@ export const textFields = {
   startSec: seconds, endSec: seconds, durationSec: positive,
 }
 export const mediaSourceFields = {
-  path: string(4096),
+  path: { ...string(4096), description: 'Workspace path, @inspiration/<id>, or @asset/<id>.' },
   sourceUrl: string(4096),
+  inspirationId: { ...string(256), description: 'Inspiration or rival:<accountId>:<postId> ID.' },
+  mediaKey: { ...string(64), description: 'Slot for inspirationId (default video).' },
   libraryAssetId: string(256),
   fileId: string(256),
   canvasNodeId: string(256),
@@ -368,7 +370,7 @@ export function validateValue(value, schema, field) {
           if (/^(?:approved|trusted|expressions?|sourcecode|script|code|shader|motioncompositions|motioninstances)$/i.test(key.replace(/[_-]/g, ''))) {
             throw new ClipDomainError('motion-expression-denied', 'Motion code and approval fields are unavailable in Clip tools.')
           }
-          throw ClipDomainError.invalidJson(`${field} contains an unsupported field.`)
+          throw ClipDomainError.invalidJson(`${field} contains an unsupported field "${key}".`)
         }
         if (child !== undefined) validateValue(child, schema.properties[key], `${field}.${key}`)
       }
@@ -379,12 +381,46 @@ export function validateValue(value, schema, field) {
       value.forEach((item, index) => validateValue(item, schema.items, `${field}[${index}]`))
       return
     }
+    if (!Array.isArray(value)) throw ClipDomainError.invalidJson(`${field} must be an array.`)
+    throw ClipDomainError.invalidJson(`${field} must be an array of ${schema.minItems} to ${schema.maxItems} items.`)
   } else if (schema.type === 'string') {
     if (typeof value === 'string' && value.length >= (schema.minLength ?? 0) && value.length <= (schema.maxLength ?? Infinity)
       && (!schema.enum || schema.enum.includes(value))) return
+    if (typeof value !== 'string') throw ClipDomainError.invalidJson(`${field} must be a string.`)
+    if (schema.enum && !schema.enum.includes(value)) {
+      const sample = schema.enum.length <= 6
+        ? schema.enum.join(', ')
+        : `${schema.enum.slice(0, 5).join(', ')}, ... (${schema.enum.length} options)`
+      throw ClipDomainError.invalidJson(`${field} must be one of: ${sample}.`)
+    }
+    const minLen = schema.minLength ?? 0
+    if (schema.maxLength !== undefined) {
+      throw ClipDomainError.invalidJson(`${field} must be a string between ${minLen} and ${schema.maxLength} characters.`)
+    }
+    throw ClipDomainError.invalidJson(`${field} must be a string of at least ${minLen} characters.`)
   } else if (schema.type === 'boolean') {
     if (typeof value === 'boolean') return
-  } else if (Number.isFinite(value) && (schema.type !== 'integer' || Number.isSafeInteger(value))
-    && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity) && value > (schema.exclusiveMinimum ?? -Infinity)) return
+    throw ClipDomainError.invalidJson(`${field} must be a boolean.`)
+  } else {
+    const kind = schema.type === 'integer' ? 'an integer' : 'a finite number'
+    const isValidType = Number.isFinite(value) && (schema.type !== 'integer' || Number.isSafeInteger(value))
+    if (isValidType && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity) && value > (schema.exclusiveMinimum ?? -Infinity)) return
+    if (!isValidType) throw ClipDomainError.invalidJson(`${field} must be ${kind}.`)
+    if (schema.minimum !== undefined && schema.maximum !== undefined) {
+      throw ClipDomainError.invalidJson(`${field} must be ${kind} between ${schema.minimum} and ${schema.maximum} (received ${value}).`)
+    }
+    if (schema.exclusiveMinimum !== undefined && schema.maximum !== undefined) {
+      throw ClipDomainError.invalidJson(`${field} must be greater than ${schema.exclusiveMinimum} and at most ${schema.maximum} (received ${value}).`)
+    }
+    if (schema.minimum !== undefined) {
+      throw ClipDomainError.invalidJson(`${field} must be at least ${schema.minimum} (received ${value}).`)
+    }
+    if (schema.exclusiveMinimum !== undefined) {
+      throw ClipDomainError.invalidJson(`${field} must be greater than ${schema.exclusiveMinimum} (received ${value}).`)
+    }
+    if (schema.maximum !== undefined) {
+      throw ClipDomainError.invalidJson(`${field} must be at most ${schema.maximum} (received ${value}).`)
+    }
+  }
   throw ClipDomainError.invalidJson(`${field} has an invalid value.`)
 }
