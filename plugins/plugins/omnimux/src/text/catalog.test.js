@@ -233,6 +233,19 @@ describe('text whitelist', () => {
     assert.notEqual(route.modelId, 'gemini-3.8-flash')
     assert.equal(route.modelId, 'gemini-4-argon')
     assert.ok(route.input.includes('video'))
+
+    // When no model in defaultPool accepts the requested modality, reject explicitly instead of picking defaultPool[0].
+    const textOnlyRows = [{ id: 'gemini-4-argon', inputCapability: { modalities: ['text'] } }]
+    assert.throws(
+      () => resolveTextRoute({ prompt: 'hi', video: '/tmp/a.mp4' }, parseTextConfig(undefined), {}, undefined, textOnlyRows, snapshot),
+      (err) => err instanceof OmnimuxError && err.code === 'omnimux-invalid-request' && /video/.test(err.message),
+    )
+
+    // Gateway row modalities overlay static local CHAT_BY_ID while preserving local enabled flag.
+    const overlaid = enabledTextModels(parseTextConfig(undefined), undefined, [
+      { id: 'gemini-3.8-flash', inputCapability: { modalities: ['text', 'image'] } },
+    ])
+    assert.deepEqual(overlaid[0].inputCapability.modalities, ['text', 'image'])
   })
 })
 

@@ -383,9 +383,10 @@ test('reverse-prompt-video enforces containment, SSRF, security, live model, mod
     assert.equal(importedOk.status, 200);
     assert.equal(importedOk.body.data.cameraMotion, '低机位平稳跟拍');
 
-    // Configured toolModel defers model pinning to Hub while remaining part of inputFingerprint.
+    // Configured toolModel defers model pinning to Hub and invalidates verifyFingerprint when changed mid-run.
     const seenToolModelReqs = [];
-    const toolCatalog = { list: () => ({ ...catalog.list(), toolModel: 'custom:vision-pro' }) };
+    let liveToolModel = 'custom:vision-pro';
+    const toolCatalog = { list: () => ({ ...catalog.list(), toolModel: liveToolModel }) };
     const toolRoutes = createVideoReversePromptRoutes({
       store: makeFakeStore(root),
       getSeam: (name) => {
@@ -394,6 +395,10 @@ test('reverse-prompt-video enforces containment, SSRF, security, live model, mod
           return {
             run: async (req) => {
               seenToolModelReqs.push(req);
+              assert.equal(await req.verifyFingerprint(), true);
+              liveToolModel = 'custom:vision-changed';
+              assert.equal(await req.verifyFingerprint(), false);
+              liveToolModel = 'custom:vision-pro';
               return {
                 mode: 'live',
                 model: 'custom:vision-pro',
@@ -419,6 +424,8 @@ test('reverse-prompt-video enforces containment, SSRF, security, live model, mod
     );
     assert.equal(toolRes.status, 200);
     assert.equal('model' in seenToolModelReqs[0], false);
+    assert.equal(typeof seenToolModelReqs[0].inputFingerprint, 'string');
+    assert.equal(seenToolModelReqs[0].inputFingerprint.length, 64);
     assert.equal(toolRes.body.data.model, 'custom:vision-pro');
   } finally {
     rmSync(root, { recursive: true, force: true });

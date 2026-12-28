@@ -58,20 +58,36 @@
 - 撤回后失败：暂存产品改动后 `fallback direct branch resolves default model lazily from settings instead of hardcoding gemini-3.8-flash` 失败。
 - 恢复后通过：恢复产品改动后同组 12 个测试文件全部通过（`tests 160 / pass 160 / fail 0`）。
 
-### 媒体工具与成本守卫忽略跨类型会话固定
+### 媒体工具忽略跨类型会话固定
 
-- 输入范围：`image`、`video`、`audio` 三类提交与积分预估，分别搭配跨类型与同类型会话固定模型（`seedance-2-5`、`gpt-image-2.5`）。
-- 性质：跨类型会话固定被忽略以让对应类型默认模型生效（积分预估回到 `model-unresolved`），同类型会话固定保持生效。
+- 输入范围：`image`、`video`、`audio` 三类提交，分别搭配跨类型与同类型会话固定模型（`seedance-2-5`、`gpt-image-2.5`）。
+- 性质：跨类型会话固定被忽略以让对应类型默认模型生效，同类型会话固定保持生效。
 - 属性用例：`plugins/plugins/omnimux/src/media/mount-session-model.test.js`
-- 撤回后失败：暂存产品改动后 `ignores cross-kind session pins so default image, video, and audio models apply` 与 `evaluateCatalogMediaCost ignores cross-kind session pins while keeping same-kind pins`（`actual: undefined, expected: 'model-unresolved'`）均失败。
+- 撤回后失败：暂存产品改动后 `ignores cross-kind session pins so default image, video, and audio models apply` 失败。
 - 恢复后通过：恢复产品改动后同组 12 个测试文件全部通过（`tests 160 / pass 160 / fail 0`）。
 
-### 设置更新即时广播与模型目录查询可见性
+### 成本守卫忽略跨类型会话固定
 
-- 输入范围：`settings/document-updated`（`ns === 'omnimux'`）变更 `toolModel` 与 `defaultAnalysisModel`；`omnimux_models_list` 无筛选、`kind: 'text'` 与 `kind: 'video'` 查询。
-- 性质：设置变更即时失效缓存、更新目录投影并广播 `omnimux:model-catalog-updated` 与 `omnimux/model-catalog-updated`；`omnimux_models_list` 在无筛选或 `kind: 'text'` 时返回 `defaults.analysis` 与非空 `toolModel`，在 `kind: 'video'` 时保持仅返回 `defaults.video` 且工具声明保持精简（`< 700` 字符）。
+- 输入范围：`evaluateCatalogMediaCost` 在 `image` 与 `video` 能力下搭配 `sessionModelId: 'seedance-2-5'`。
+- 性质：跨类型会话固定不参与积分估算（返回 `model-unresolved`），同类型会话固定保持参与估算。
+- 属性用例：`plugins/plugins/omnimux/src/tools/runtime-guard.test.js`
+- 撤回后失败：暂存产品改动后 `evaluateCatalogMediaCost ignores cross-kind session pins while keeping same-kind pins` 失败（`actual: undefined, expected: 'model-unresolved'`）。
+- 恢复后通过：恢复产品改动后同组 12 个测试文件全部通过（`tests 160 / pass 160 / fail 0`）。
+
+### 设置更新即时广播与目录导出 `toolModel`
+
+- 输入范围：`settings/document-updated`（`ns === 'omnimux'`）变更 `toolModel` 与 `defaultAnalysisModel`。
+- 性质：设置变更即时失效缓存、更新目录投影并广播 `omnimux:model-catalog-updated` 与 `omnimux/model-catalog-updated`。
 - 属性用例：`plugins/plugins/omnimux/src/host/apply.test.js`
-- 撤回后失败：暂存产品改动后 `emits omnimux:model-catalog-updated and exposes updated toolModel/defaults on settings/document-updated` 与 `returns live defaults, ready models, operations, and channel groups with zero undefined values` 均失败。
+- 撤回后失败：暂存产品改动后 `emits omnimux:model-catalog-updated and exposes updated toolModel/defaults on settings/document-updated` 失败。
+- 恢复后通过：恢复产品改动后同组 12 个测试文件全部通过（`tests 160 / pass 160 / fail 0`）。
+
+### `omnimux_models_list` 暴露分析默认项与当前工具模型
+
+- 输入范围：`omnimux_models_list` 无筛选、`kind: 'text'` 与 `kind: 'video'` 查询。
+- 性质：无筛选或 `kind: 'text'` 时返回 `defaults.analysis` 与非空 `toolModel`，`kind: 'video'` 时仅返回 `defaults.video`，无 `undefined` 字段且声明体积 `< 700` 字符。
+- 属性用例：`plugins/plugins/omnimux/src/catalog/models-tool.test.js`
+- 撤回后失败：暂存产品改动后 `returns live defaults, ready models, operations, and channel groups with zero undefined values` 失败。
 - 恢复后通过：恢复产品改动后同组 12 个测试文件全部通过（`tests 160 / pass 160 / fail 0`）。
 
 ### 视频插件透传会话标识并修正空默认值说明
@@ -82,10 +98,26 @@
 - 撤回后失败：暂存产品改动后 `registers process + understand + depth tools and drops retired prompt overrides` 与 `forwards sessionId from tool exec into headlessSkill.run for video_analyze and video_reverse_prompt` 均失败。
 - 恢复后通过：恢复产品改动后同组 12 个测试文件全部通过（`tests 160 / pass 160 / fail 0`）。
 
-### 画布分析与导演助手尊重 `toolModel` 与目录默认项
+### 画布分析模型解析尊重 `toolModel`（含畸形值 fail-loud）
 
-- 输入范围：`selectVideoAnalyzeModel`、`videoReversePrompt`、`imageReversePrompt` 收到配置了 `toolModel`（及 `auto`/非法值）的目录；`directorAssistant` 面对多候选目录与 `defaults.analysis`、`defaults.image`。
-- 性质：配置合法 `toolModel` 时分析解析返回 `deferToHub: true`，5 个分析服务省略显式 `model` 让中枢按 `toolModel` 执行；导演助手按 `defaults.analysis`/`defaults.image` 与默认分组排序选择。
+- 输入范围：`selectVideoAnalyzeModel` 面对合法 `toolModel`、`auto` 与畸形 `toolModel`（`'missing-colon'`）。
+- 性质：合法或畸形非空非 `auto` 的 `toolModel` 均返回 `deferToHub: true` 交由中枢统一执行或显式报错；`auto` 走常规目录选择。
 - 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/analyzeModel.test.mjs`
-- 撤回后失败：暂存产品改动后 `selectVideoAnalyzeModel defers to Hub when a valid toolModel is configured`、`reverse-prompt-video` 用例、`imageReversePrompt` 用例及 `directorAssistant honors catalog.defaults.analysis and catalog.defaults.image over raw candidate order` 均失败。
+- 撤回后失败：暂存产品改动后 `selectVideoAnalyzeModel defers to Hub when a valid toolModel is configured` 失败。
 - 恢复后通过：恢复产品改动后同组 12 个测试文件全部通过（`tests 160 / pass 160 / fail 0`）。
+
+### 视频与图片反推在 `toolModel` 变更时失效指纹并回传实际模型
+
+- 输入范围：`videoReversePrompt` 与 `imageReversePrompt` 收到配置了 `toolModel` 的目录，且运行途中变更 `toolModel`。
+- 性质：调用 `headlessSkill.run` 时省略显式 `model`，`verifyFingerprint()` 重读目录并在 `toolModel` 变化后返回 `false`，`imageReversePrompt` 返回实际生效模型 `response.model`。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/videoReversePrompt/videoReversePrompt.test.mjs`
+- 撤回后失败：暂存产品改动后 `reverse-prompt-video` 用例失败；同批 `plugins/plugins/omnimux-workflow/src/workflow/imageReversePrompt/service.test.mjs` 用例亦失败。
+- 恢复后通过：恢复产品改动后定向测试全过（同文件与 `imageReversePrompt/service.test.mjs` 均绿）。
+
+### 导演助手尊重 `defaults.analysis`、`defaults.image` 与 `toolModel`
+
+- 输入范围：多候选目录搭配 `defaults.analysis`、`defaults.image`、`default: true` 分组与 `toolModel`。
+- 性质：未配 `toolModel` 时按默认模型与默认分组选择；配置 `toolModel` 时省略 `headlessSkill.run` 的显式 `model`。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/director/directorAssistant.test.mjs`
+- 撤回后失败：暂存产品改动后 `directorAssistant honors catalog.defaults.analysis and catalog.defaults.image over raw candidate order` 失败。
+- 恢复后通过：恢复产品改动后同组定向测试全部通过。

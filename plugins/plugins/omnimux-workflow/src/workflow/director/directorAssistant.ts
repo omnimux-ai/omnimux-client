@@ -163,12 +163,12 @@ export function createDirectorAssistant({ host, getSeam, assetsStore, gateway, t
     confirm(workspaceId, nodeId, source);
     return { path, metadata };
   }
-  async function select(kind: 'text' | 'image', prompt: string, media?: Awaited<ReturnType<typeof image>>) {
-    const catalog = await catalogSnapshot();
+  async function select(kind: 'text' | 'image', prompt: string, media?: Awaited<ReturnType<typeof image>>, preloadedCatalog?: CapabilityCatalog) {
+    const catalog = preloadedCatalog ?? await catalogSnapshot();
     const defaults = (catalog?.defaults ?? {}) as Record<string, unknown>;
-    const preferredRaw = kind === 'text'
-      ? (defaults.analysis ?? defaults.text)
-      : defaults.image;
+    const rawAnalysis = typeof defaults.analysis === 'string' && defaults.analysis.trim() ? defaults.analysis.trim() : '';
+    const rawText = typeof defaults.text === 'string' && defaults.text.trim() ? defaults.text.trim() : '';
+    const preferredRaw = kind === 'text' ? (rawAnalysis || rawText) : defaults.image;
     const preferredModelId = typeof preferredRaw === 'string' ? preferredRaw.trim() : '';
     const models = (catalog?.models as Model[] | undefined) ?? [];
     const modelById = new Map(models.map(model => [model.id, model]));
@@ -444,11 +444,16 @@ export function createDirectorAssistant({ host, getSeam, assetsStore, gateway, t
         width: media.metadata.width,
         height: media.metadata.height,
       });
-      const choice = await select('text', analyzeInput, media);
+      const liveCatalog = await catalogSnapshot();
+      const rawToolModel = typeof (liveCatalog as { toolModel?: unknown } | undefined)?.toolModel === 'string'
+        ? (liveCatalog as { toolModel: string }).toolModel.trim()
+        : '';
+      const configuredToolModel = rawToolModel && rawToolModel !== 'auto' ? rawToolModel : '';
+      const choice = await select('text', analyzeInput, media, liveCatalog);
       signal.throwIfAborted(); confirm(workspaceId, nodeId, source); assertProjectWriteSafe(media.path, source.root);
       const headlessSkill = getSeam('headlessSkill') as HeadlessSkillSeam | undefined;
       if (typeof headlessSkill?.run !== 'function') throw new DirectorHostError('director-capability-unavailable');
-      const modelId = `${choice.model}@${choice.group}`;
+      const modelId = configuredToolModel || `${choice.model}@${choice.group}`;
       const inputFingerprint = computeMediaInputFingerprint({
         operation: 'director-analyze',
         workspaceId,
@@ -483,7 +488,7 @@ export function createDirectorAssistant({ host, getSeam, assetsStore, gateway, t
               return false;
             }
           },
-          model: modelId,
+          ...(configuredToolModel ? {} : { model: modelId }),
           maxTokens: 4096,
           signal,
         });

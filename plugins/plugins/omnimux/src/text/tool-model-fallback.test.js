@@ -271,6 +271,35 @@ test('when gemini-3.8-flash is delisted from the live snapshot, omitted and pinn
   strictEqual(requests.length, 2)
 })
 
+test('OMNIMUX_TEXT_DEFAULT_MODEL beats session model consistently whether input.env is passed or falls back to process.env', async () => {
+  const prev = process.env.OMNIMUX_TEXT_DEFAULT_MODEL
+  process.env.OMNIMUX_TEXT_DEFAULT_MODEL = 'seed-evolving'
+  try {
+    const seen = []
+    const fetcher = async (_url, init) => {
+      seen.push(JSON.parse(init.body).model)
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'env-ok' } }] }) }
+    }
+    const base = {
+      prompt: 'test env priority',
+      settings: settingsWith({ toolModel: 'auto', defaultTextModel: 'gemini-3.8-flash' }),
+      agentDefaultModel: { currentSelection: () => ({ provider: 'sess-p', model: 'sess-m' }) },
+      resolveOfficialApiKey: async () => `sk-${'k'.repeat(48)}`,
+      fetcher,
+    }
+    // 1. Explicit input.env
+    const r1 = await executeOmnimuxText({ ...base, env: { OMNIMUX_TEXT_DEFAULT_MODEL: 'seed-evolving' } })
+    strictEqual(r1.model, 'seed-evolving')
+    // 2. Omitted input.env (falls back to process.env)
+    const r2 = await executeOmnimuxText(base)
+    strictEqual(r2.model, 'seed-evolving')
+    deepEqual(seen, ['seed-evolving', 'seed-evolving'])
+  } finally {
+    if (prev === undefined) delete process.env.OMNIMUX_TEXT_DEFAULT_MODEL
+    else process.env.OMNIMUX_TEXT_DEFAULT_MODEL = prev
+  }
+})
+
 test('session-bound agent.model.current() wins over agentDefaultModel and tracks live model switches', async () => {
   let defaultSelection = { provider: 'prov-a', model: 'model-a' }
   const calls = []

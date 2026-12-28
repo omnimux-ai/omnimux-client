@@ -86,7 +86,21 @@ export function enabledTextModels(text, gate, extraRows = []) {
   const rows = new Map((text.models ?? []).map((row) => [row.id, row]))
   for (const row of extraRows) {
     if (!row || typeof row.id !== 'string' || !row.id.trim()) continue
-    if (!rows.has(row.id)) rows.set(row.id, { ...row, enabled: true })
+    const existing = rows.get(row.id)
+    if (!existing) {
+      rows.set(row.id, { ...row, enabled: true })
+    } else if (
+      (Array.isArray(row.inputCapability?.modalities) && row.inputCapability.modalities.length > 0)
+      || (Array.isArray(row.input) && row.input.length > 0)
+    ) {
+      rows.set(row.id, {
+        ...existing,
+        ...(Array.isArray(row.input) && row.input.length > 0 ? { input: row.input } : {}),
+        ...(Array.isArray(row.inputCapability?.modalities) && row.inputCapability.modalities.length > 0
+          ? { inputCapability: row.inputCapability }
+          : {}),
+      })
+    }
   }
   return [...rows.values()].filter((row) => row.enabled !== false && isModelEnabled(gate, row.id))
 }
@@ -271,6 +285,11 @@ function resolveDefaultModel(enabled, defaultPool, configDefault, env, reference
       return true
     })
     if (compatible) return compatible.id
+    const missingTypes = [...required].join(' / ')
+    throw new OmnimuxError(
+      'omnimux-invalid-request',
+      `当前可用默认模型均不支持 ${missingTypes} 输入，请在模型设置中选择支持该模态的模型`,
+    )
   }
   return defaultPool[0].id
 }

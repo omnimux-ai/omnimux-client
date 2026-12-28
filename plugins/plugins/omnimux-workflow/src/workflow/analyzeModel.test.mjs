@@ -143,7 +143,13 @@ test('selectVideoAnalyzeModel defers to Hub when a valid toolModel is configured
     reason: '',
     deferToHub: true,
   });
-  // 'auto' or malformed toolModel falls back to normal catalog selection
+  // 'auto' falls back to normal catalog selection; malformed toolModel defers to Hub so it fails loudly
   assert.equal(selectVideoAnalyzeModel({ ...catalog, toolModel: 'auto' }).modelId, 'vision');
-  assert.equal(selectVideoAnalyzeModel({ ...catalog, toolModel: 'missing-colon' }).modelId, 'vision');
+  assert.deepEqual(selectVideoAnalyzeModel({ ...catalog, toolModel: 'missing-colon' }), {
+    ok: true,
+    modelId: 'missing-colon',
+    source: 'tool-model',
+    reason: '',
+    deferToHub: true,
+  });
 });

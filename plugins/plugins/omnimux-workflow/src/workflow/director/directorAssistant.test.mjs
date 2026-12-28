@@ -678,4 +678,8 @@ test('directorAssistant honors catalog.defaults.analysis and catalog.defaults.im
   await f.make().submitPanorama(workspaceId, nodeId, { requestId: 'pref-panorama', prompt: '海边', expectedRevision: 1 });
   assert.equal(seenText[0].model, 'visual-preferred@g-def');
   assert.equal(seenImage[0].model, 'picture-preferred@i-def');
+
+  f.seams.modelCatalog.list = () => ({ ...multiCatalog, toolModel: 'custom:director-vision' });
+  await f.make().analyzeImage(workspaceId, nodeId, { imageRef, expectedRevision: 1 });
+  assert.equal('model' in seenText[1], false);
 });

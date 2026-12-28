@@ -169,10 +169,11 @@ export async function executeOmnimuxText(input) {
     })
   }
 
+  const effectiveEnv = input.env ?? process.env
   let cachedCatalog = null
   const getCatalog = () => {
     if (!cachedCatalog) {
-      cachedCatalog = buildModelCatalog({ text, gate, env: input.env || {}, settingsDefaults: runtimeSettings, snapshot })
+      cachedCatalog = buildModelCatalog({ text, gate, env: effectiveEnv, settingsDefaults: runtimeSettings, snapshot })
     }
     return cachedCatalog
   }
@@ -183,11 +184,18 @@ export async function executeOmnimuxText(input) {
     const rawExplicitSetting = String(
       references.length ? (runtimeSettings.defaultAnalysisModel ?? '') : (runtimeSettings.defaultTextModel ?? ''),
     ).trim()
-    if (rawExplicitSetting && rawExplicitSetting !== 'auto') {
+    const envOverlay = typeof effectiveEnv?.OMNIMUX_TEXT_DEFAULT_MODEL === 'string'
+      ? effectiveEnv.OMNIMUX_TEXT_DEFAULT_MODEL.trim()
+      : ''
+    const hasExplicitDefault = Boolean(
+      (rawExplicitSetting && rawExplicitSetting !== 'auto')
+      || (envOverlay && envOverlay !== 'auto' && references.length === 0),
+    )
+    if (hasExplicitDefault) {
       const catalog = getCatalog()
       const metaKey = references.length ? 'analysis' : 'text'
       const meta = catalog.defaultsMeta?.[metaKey]
-      const chosenId = meta?.source === 'user' ? catalog.defaults?.[metaKey] : ''
+      const chosenId = (meta?.source === 'user' || meta?.source === 'env') ? catalog.defaults?.[metaKey] : ''
       const chosenRow = chosenId ? catalog.text.find((row) => row.id === chosenId) : undefined
       if (isSelectableCatalogRow(chosenRow) && rowCoversReferences(chosenRow, references)) {
         explicitUserDefault = { id: chosenId, row: chosenRow }
@@ -274,7 +282,7 @@ export async function executeOmnimuxText(input) {
   const useAgent = choice.channel === 'agent'
   if (useAgent && references.length) throw new OmnimuxError('omnimux-invalid-request', '本机助手只承接纯文字，请配置素材理解服务')
   const isOfficialRequest = choice.channel === 'official'
-  if (isOfficialRequest && !input.env) input = { ...input, env: process.env }
+  if (isOfficialRequest && !input.env) input = { ...input, env: effectiveEnv }
 
   // A saved local CLI binding owns text execution. Other agent bindings
   // retain the authenticated route and its model-selection rules.

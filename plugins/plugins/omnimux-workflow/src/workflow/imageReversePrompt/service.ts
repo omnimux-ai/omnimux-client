@@ -354,6 +354,7 @@ export function createImageReversePromptService(deps: ImageReversePromptServiceD
     });
 
     let rawData: unknown;
+    let usedModel = modelRes.modelId;
     try {
       const response = await headlessSkill.run({
         skillName: WORKFLOW_IMAGE_REVERSE_PROMPT_SKILL,
@@ -370,11 +371,13 @@ export function createImageReversePromptService(deps: ImageReversePromptServiceD
         targetId: `${workspaceId}:${input.nodeId}:reverse-prompt`,
         inputFingerprint,
         verifyFingerprint: async () => {
+          const latestModel = modelRes.deferToHub ? resolveImageAnalyzeModel(deps.getSeam) : modelRes;
+          if (!latestModel.ok || !latestModel.modelId) return false;
           const current = await computeAsyncImageFingerprint({
             workspaceId,
             nodeId: input.nodeId,
             imageRef,
-            model: modelRes.modelId,
+            model: latestModel.modelId,
           });
           return current === inputFingerprint;
         },
@@ -387,6 +390,9 @@ export function createImageReversePromptService(deps: ImageReversePromptServiceD
           '图像理解服务未处于实时执行模式，请检查执行中枢配置后重试',
           502,
         );
+      }
+      if (typeof response?.model === 'string' && response.model.trim()) {
+        usedModel = response.model.trim();
       }
       rawData = response?.data;
     } catch (error) {
@@ -476,7 +482,7 @@ export function createImageReversePromptService(deps: ImageReversePromptServiceD
 
     return {
       ...normalized,
-      model: modelRes.modelId,
+      model: usedModel,
     };
   };
 }

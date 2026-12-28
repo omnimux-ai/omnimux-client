@@ -224,7 +224,22 @@ export async function executePinnedTextLane({
     })
     const gatewayIds = new Set(usableSnapshotModels(resolvedSnapshot).keys())
     if (gatewayIds.size > 0 && CHAT_MODEL_IDS.includes(pinnedBaseModel) && !gatewayIds.has(pinnedBaseModel)) {
-      const suggestedModels = gatewayTextRows.filter((row) => gatewayIds.has(row.id)).map((row) => row.id).slice(0, 5)
+      const requiredTypes = new Set(references.map((asset) => asset.type))
+      const suggestedModels = gatewayTextRows
+        .filter((row) => {
+          if (!gatewayIds.has(row.id)) return false
+          if (isExplicitlyDisabledOfficialModel(row.id, text, gate)) return false
+          if (requiredTypes.size === 0) return true
+          const mods = Array.isArray(row.inputCapability?.modalities) && row.inputCapability.modalities.length > 0
+            ? row.inputCapability.modalities
+            : (Array.isArray(row.input) && row.input.length > 0 ? row.input : ['text'])
+          for (const type of requiredTypes) {
+            if (!mods.includes(type)) return false
+          }
+          return true
+        })
+        .map((row) => row.id)
+        .slice(0, 5)
       const suggested = suggestedModels[0] || ''
       throw new OmnimuxError(
         'omnimux-model-unavailable',

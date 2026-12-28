@@ -1,4 +1,5 @@
 import { buildModelCatalog } from '../catalog/list.js'
+import { parseToolModel } from './pinned-lane.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { readJsonBody, requestRejection, sendJson } from '../http/server.js'
 import { completeTextViaChat } from './chat.js'
@@ -78,14 +79,33 @@ export function registerTextCompleteRoutes(webServer, deps = {}) {
 
         // 2. 回退通道：通过 completeTextViaChat 直接连接已配置的模型供应商
         const settings = deps.getSettings?.() ?? deps.settings
+        const runtimeSettings = readScenarioSettings(settings)
+        if (!model) {
+          const parsedToolModel = parseToolModel(runtimeSettings?.toolModel)
+          if (parsedToolModel !== null) {
+            throw new OmnimuxError(
+              'omnimux-unconfigured',
+              '工具模型需通过 textComplete 服务执行，请在服务就绪后重试或检查模型设置',
+            )
+          }
+        }
         const credentials = deps.getCredentials?.() ?? deps.credentials
         const env = deps.env ?? process.env
-        const fallbackModel = model || buildModelCatalog({
+        const catalog = buildModelCatalog({
           env,
-          settingsDefaults: readScenarioSettings(settings),
-        }).defaults.text
+          settingsDefaults: runtimeSettings,
+          ...(deps.gate ? { gate: deps.gate } : {}),
+        })
+        const fallbackModel = model || catalog.defaults.text
         if (!fallbackModel) {
           throw new OmnimuxError('omnimux-unconfigured', '当前没有可用的默认文本模型，请先在模型设置中同步模型目录')
+        }
+        const chosenRow = !model ? catalog.text.find((row) => row.id === fallbackModel) : undefined
+        if (chosenRow?.source === 'custom') {
+          throw new OmnimuxError(
+            'omnimux-unconfigured',
+            '自定义供应商默认模型需通过 textComplete 服务执行，请在服务就绪后重试',
+          )
         }
         const chatResult = await completeTextViaChat({
           model: fallbackModel,

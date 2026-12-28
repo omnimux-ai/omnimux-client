@@ -309,14 +309,17 @@ export function createVideoStoryboardService(deps: VideoStoryboardServiceDeps) {
         ownerPlugin: 'omnimux-workflow',
         targetId: `${workspaceId}:${input.nodeId}:storyboard`,
         inputFingerprint,
-        verifyFingerprint: () =>
-          computeMediaInputFingerprint({
+        verifyFingerprint: () => {
+          const latestModel = analyzeModel.deferToHub ? resolveVideoAnalyzeModel(deps.getSeam) : analyzeModel;
+          if (!latestModel.ok || !latestModel.modelId) return false;
+          return computeMediaInputFingerprint({
             operation: 'video-storyboard',
             workspaceId,
             nodeId: input.nodeId,
             mediaPathOrUrl: absVideoPath,
-            model: analyzeModel.modelId,
-          }) === inputFingerprint,
+            model: latestModel.modelId,
+          }) === inputFingerprint;
+        },
         ...(analyzeModel.deferToHub ? {} : { model: analyzeModel.modelId }),
       });
       if (res?.mode === 'live' && res.data && typeof res.data === 'object' && !Array.isArray(res.data)) {

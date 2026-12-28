@@ -60,20 +60,16 @@ function analysisRows(catalog: AnalysisCatalogView): unknown[] {
   });
 }
 
-function validConfiguredToolModel(raw: unknown): string {
+function configuredToolModel(raw: unknown): string {
   const trimmed = text(raw);
   if (!trimmed || trimmed === 'auto') return '';
-  const sep = trimmed.indexOf(':');
-  if (sep <= 0) return '';
-  const provider = trimmed.slice(0, sep).trim();
-  const model = trimmed.slice(sep + 1).trim();
-  return provider && model ? `${provider}:${model}` : '';
+  return trimmed;
 }
 
 export function selectImageAnalyzeModel(catalog: unknown): ImageAnalyzeModelResolution {
   if (!isRecord(catalog)) return NO_CATALOG;
   const view: AnalysisCatalogView = catalog;
-  const toolModel = validConfiguredToolModel(view.toolModel);
+  const toolModel = configuredToolModel(view.toolModel);
   if (toolModel) {
     return { ok: true, modelId: toolModel, source: 'tool-model', reason: '', deferToHub: true };
   }

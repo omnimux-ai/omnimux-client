@@ -365,13 +365,16 @@ export function createVideoReversePromptService(deps: VideoReversePromptServiceD
       model: analyzeModel.modelId,
     });
 
-    const verifyFingerprint = async () =>
-      (await computeAsyncVideoFingerprint({
+    const verifyFingerprint = async () => {
+      const latestModel = analyzeModel.deferToHub ? resolveVideoAnalyzeModel(deps.getSeam) : analyzeModel;
+      if (!latestModel.ok || !latestModel.modelId) return false;
+      return (await computeAsyncVideoFingerprint({
         workspaceId,
         nodeId: input.nodeId,
         mediaPathOrUrl: absVideoPath,
-        model: analyzeModel.modelId,
+        model: latestModel.modelId,
       })) === inputFingerprint;
+    };
 
     let structuredData: unknown;
     let usedModel = analyzeModel.modelId;
