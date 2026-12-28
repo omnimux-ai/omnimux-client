@@ -70,3 +70,21 @@
   - 原断言：校验 `TOOLBAR_DERIVED_ACTION_REGISTRY.length === 18` 与 `ids.size === 18`。
   - 必须改的理由：视频节点工具栏新增派生操作 `smart-matting`（`origin: 'video_matting'`），派生操作总数按真实实现增至 19。
   - 新期望证据：重命名为 `TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 19 个工具栏派生操作并满足统一契约`，断言长度与唯一 ID 数均为 19 且 `origins` 与 `DERIVED_TASK_ORIGINS` 完全一致。
+
+## 回归验证
+
+### 数值参数隐式类型强转绕过
+
+- 输入范围：`video_matting` 的 `maxEdge`、`fps`、`startSeconds`、`durationSeconds` 等数值字段，覆盖布尔值、空字符串、纯空白字符串、非有限值及正常边界值。
+- 性质：非严格数值输入必须被 `parseStrictNumber` 拒绝并抛出 `video-invalid-input`，不得通过 `Number("") === 0` 或 `Number(true) === 1` 静默放行。
+- 属性用例：`plugins/plugins/omnimux-video/src/engine/capabilities/matting.test.js`
+- 撤回后失败：在本地隔离运行中临时将 `matting.js` 的 `parseStrictNumber` 布尔/空串守卫置为 `if (false)` 后执行 `node --test plugins/plugins/omnimux-video/src/engine/capabilities/matting.test.js`，用例 `video_matting validate accepts valid portrait/chroma inputs and rejects invalid bounds` 触发 `AssertionError [ERR_ASSERTION]: Missing expected exception.`，退出码为 1。
+- 恢复后通过：恢复 `parseStrictNumber` 守卫后同一命令 8/8 全部通过，退出码为 0。
+
+### 上游异常原始明细泄露至 HTTP 响应
+
+- 输入范围：`mapVideoMattingExecutionError` 接收含内部路径或主机文本的上游错误对象（如 `video-matting-deps-missing` 与未知错误）。
+- 性质：HTTP 响应 `upstream` 仅允许返回受控 `{ code }`，严禁包含 `detail` 或原始 `error.message` 文本。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/videoMatting/videoMatting.test.mjs`
+- 撤回后失败：在本地隔离运行中临时在 `service.ts` 的 `mapVideoMattingExecutionError` 中将 `detail: error.message` 挂回 `upstream` 后执行 `node --test plugins/plugins/omnimux-workflow/src/workflow/videoMatting/videoMatting.test.mjs`，用例 `mapVideoMattingExecutionError maps upstream codes safely without leaking raw details` 断言 `'detail' in (deps.upstream ?? {})` 为 `false` 失败（实际为 `true`），退出码为 1。
+- 恢复后通过：恢复脱敏映射后同一命令 4/4 全部通过，退出码为 0。

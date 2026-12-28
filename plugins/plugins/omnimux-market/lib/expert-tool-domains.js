@@ -115,6 +115,7 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
         exact: Object.freeze([
             'video_process',
             'video_depth',
+            'video_matting',
             'video_analyze',
             'video_reverse_prompt',
         ]),
