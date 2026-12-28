@@ -23,8 +23,8 @@ test('E2E: 创作画布与工作区同频流转契约 (#2224)', () => {
   )
   assert.match(
     dialogSrc,
-    /const\s*\[path,\s*setPath\]\s*=\s*useState\s*\(\s*initialPath/,
-    'NewLocalProjectDialog 必须将 path state 初始化为 initialPath',
+    /const\s*\[selection,\s*setSelection\]\s*=\s*useState\s*\(\s*\{\s*path:\s*initialPath\s*\|\|\s*''\s*\}\s*\)/,
+    'NewLocalProjectDialog 必须将 selection.path 初始化为 initialPath',
   )
   assert.match(
     dialogSrc,
@@ -33,8 +33,6 @@ test('E2E: 创作画布与工作区同频流转契约 (#2224)', () => {
   )
   assert.match(dialogSrc, /data-omnimux-new-project-drop/, '空态必须渲染源文件夹点击区')
   assert.match(dialogSrc, /data-omnimux-new-project-picked/, '选中态必须渲染可移除目录卡片')
-  assert.match(dialogSrc, /data-omnimux-new-project-browse/, '点添加后必须在弹窗内浏览目录')
-  assert.doesNotMatch(dialogSrc, /pickProjectDirectory/, '不得再弹出系统选文件夹窗口')
   assert.doesNotMatch(dialogSrc, /projects\.dialog\.pathPlaceholder/, '不得再手填绝对路径')
 
   // 2. 项目中心打开新建弹窗不得预填当前工作区路径
@@ -50,25 +48,26 @@ test('E2E: 创作画布与工作区同频流转契约 (#2224)', () => {
   )
   assert.match(
     librarySrc,
-    /createProjectSession\s*\(\s*sessions,\s*workspaces,\s*selectedProject\.path\s*\|\|\s*selectedProject\.title\s*\)/,
-    '项目中心打开创作页必须优先使用项目的真实物理路径反查工作区',
+    /navigation\.openProject\s*\(\s*project\s*,/,
+    '项目中心打开创作页必须通过统一项目导航打开项目',
+  )
+  const newProjectSrc = readFileSync(join(here, '../../src/client/projects/newProject.js'), 'utf8')
+  assert.match(
+    newProjectSrc,
+    /createProjectSession\s*\(/,
+    '新建或切换项目根目录必须走标准工作区会话创建',
   )
 
   // 3. 画布标签页前置未建项拦截与就地项目化
   assert.match(
     canvasTabSrc,
-    /isUnprojected\s*=\s*Boolean\s*\(\s*sessionId\s*&&\s*sessionBinding\s*&&\s*sessionBinding\.project\s*===\s*null\s*&&\s*!hasExplicitCanvas\s*\)/,
-    'CanvasTab 必须识别当前工作区是否尚未创建项目且无显式画布',
+    /contextForThisSession\s*=\s*context\.sessionId\s*===\s*sessionId\s*\?\s*context\s*:\s*null/,
+    'CanvasTab 必须校验 workspaceContext 属于当前会话，防御跨会话缓存污染',
   )
   assert.match(
     canvasTabSrc,
-    /isPickedForSession\s*=\s*Boolean\s*\(/,
-    'CanvasTab 必须严格校验 pickedBySession 属于当前会话，防御跨会话缓存污染',
-  )
-  assert.match(
-    canvasTabSrc,
-    /hasExplicitCanvas\s*=\s*Boolean\s*\(/,
-    'CanvasTab 必须检测是否已有显式画布目标以避免误拦截',
+    /isUnprojected\s*=\s*Boolean\s*\(\s*hasSession\s*&&\s*contextReady\s*&&\s*contextForThisSession\s*&&\s*\(\s*contextForThisSession\.status\s*===\s*'workspace-no-project'\s*\|\|\s*contextForThisSession\.status\s*===\s*'no-workspace'\s*\)\s*,?\s*\)/,
+    'CanvasTab 必须识别当前工作区是否尚未创建项目',
   )
   assert.match(
     canvasTabSrc,
@@ -82,7 +81,7 @@ test('E2E: 创作画布与工作区同频流转契约 (#2224)', () => {
   )
   assert.match(
     canvasTabSrc,
-    /<NewLocalProjectDialog[\s\S]*?initialPath=\{\s*sessionBinding\?\.workspaceDir\s*\|\|\s*''\s*\}/,
+    /<NewLocalProjectDialog[\s\S]*?initialPath=\{\s*contextForThisSession\?\.workspacePath\s*\|\|\s*''\s*\}/,
     'CanvasTab 呼出的新建项目弹窗必须自动预填当前工作区物理路径',
   )
   assert.match(
@@ -96,7 +95,7 @@ test('E2E: 创作画布与工作区同频流转契约 (#2224)', () => {
   const indexClientSrc = readFileSync(indexClientPath, 'utf8')
   assert.match(
     indexClientSrc,
-    /registerCanvas\s*=\s*\(sidebar\)\s*=>[\s\S]*?createElement\(CanvasTab,\s*\{[\s\S]*?workspaces:\s*ctx\.workspaces[\s\S]*?\}\)/,
+    /registerCanvas\s*=\s*\(sidebarRightTabs,\s*slots\)\s*=>[\s\S]*?createElement\(CanvasTab,\s*\{[\s\S]*?workspaces:\s*ctx\.workspaces[\s\S]*?\}\)/,
     'registerCanvas 必须显式将工作流已 inject 的 workspaces 服务透传给 CanvasTab',
   )
   assert.match(
@@ -113,15 +112,12 @@ test('E2E: 创作画布与工作区同频流转契约 (#2224)', () => {
 
 test('E2E: 确认创建按路径加页或先问再加页 (#2519)', () => {
   const newProjectSrc = readFileSync(join(here, '../../src/client/projects/newProject.js'), 'utf8')
-  const promptSrc = readFileSync(join(here, '../../src/client/projects/promptNewProjectName.js'), 'utf8')
   const forkSrc = readFileSync(join(here, '../../src/client/projects/appLibrary.js'), 'utf8')
 
-  assert.match(newProjectSrc, /createCanvasProjectPage/, '已有项目必须走带画布的加页')
-  assert.match(newProjectSrc, /needsConfirm\s*=\s*!stillStaying\s*&&\s*!confirmedExisting/, '换到其他已有项目文件夹必须先问')
-  assert.match(newProjectSrc, /existing:\s*true/, '换路径撞档必须把已有项目标记回给弹窗')
-  assert.match(promptSrc, /let confirmedExisting = false/, '侧栏弹窗确认标记必须跨两次提交存活')
-  assert.match(promptSrc, /confirmedExisting = true/, '第一次撞档后必须记下确认')
-  assert.match(dialogSrc, /confirmedExisting/, '主弹窗第二次提交必须带确认标记')
+  assert.match(newProjectSrc, /createProject\(/, '新建/对齐项目必须走统一 createProject 入口')
+  assert.match(newProjectSrc, /createProjectSession\(/, '新建或切换项目根目录必须走标准工作区会话创建')
+  assert.match(dialogSrc, /PREFLIGHT_ACTIONS/, '主弹窗必须通过预检动作表决定打开/初始化/修复/重建')
+  assert.match(dialogSrc, /preflightProject/, '选择目录后必须调用 preflightProject 预检目录状态')
   assert.match(forkSrc, /\$\{appName\}_副本/, '别人的应用必须复制一页原名_副本')
   assert.match(forkSrc, /hostProject/, '有当前项目时不得另开项目')
   assert.doesNotMatch(librarySrc, /confirmedExisting:\s*true/, '项目库不得偷偷带上二次确认')

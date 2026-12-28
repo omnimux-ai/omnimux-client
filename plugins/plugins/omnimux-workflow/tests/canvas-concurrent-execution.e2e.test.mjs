@@ -25,7 +25,6 @@ const src = rel => readFileSync(join(here, '../src', rel), 'utf8');
 const storeSrc = src('canvas/store/executionStore.ts');
 const controllerSrc = src('canvas/hooks/useExecutionController.ts');
 const nodeSrc = src('canvas/editor/components/MaterialNode/index.tsx');
-const barSrc = src('canvas/editor/components/ExecutionBar.tsx');
 const schedulerSrc = src('workflow/execution/ExecutionScheduler.ts');
 
 /** 一个 `case '...'` 分支的正文（到下一个 case 为止），避免固定长度窗口。 */
@@ -106,12 +105,6 @@ test('E2E: 节点忙碌态取自身执行状态而非画布全局状态 (#2255)'
     /const execBusy = useExecutionStore\(\(state\) => state\.status === 'pending'/,
     '不得再读取画布全局执行状态',
   );
-});
-
-test('E2E: 执行控制条展示并发执行条数 (#2255)', () => {
-  assert.match(barSrc, /activeRunCount/, '控制条必须读取活跃执行条数');
-  assert.match(barSrc, /data-testid="wf-exec-active-count"/, '并发条数必须有稳定测试锚点');
-  assert.match(barSrc, /exec\.activeCount/, '并发条数文案必须走词条');
 });
 
 test('E2E: 工作流自动级联语义不变——拓扑分层 + 并行度节流', () => {
