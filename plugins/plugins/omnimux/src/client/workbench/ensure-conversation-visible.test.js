@@ -273,7 +273,7 @@ test('DSH 原生收起与顺序不变量：forceCloseRightSidebar、newSession �
 
 test('无 legacy store 时 setWorkbenchFocus(chat) 与 closeWorkbenchPanel 通过原生 ctx.sidebarRight 收起右侧栏', () => {
   const { doc, dshState, events } = setupRealDshRightbarFixture()
-  const changed = setWorkbenchFocus('chat', null, { doc })
+  const changed = setWorkbenchFocus('chat', { doc })
   assert.equal(changed, true)
   assert.deepEqual(dshState, { expanded: false, mode: 'push' })
   assert.deepEqual(events, ['mode:push', 'expanded:false'])

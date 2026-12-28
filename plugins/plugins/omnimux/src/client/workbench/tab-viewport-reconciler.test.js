@@ -311,8 +311,8 @@ test('跨会话切到无三栏记忆会话：调和器先退出全屏再调用�
     getTabId: () => 'omnimux-market:plaza',
     isFullscreen: () => state.mode === 'fullscreen' && state.expanded,
     loadSessionThreeColumn: (id) => id === 'sess-a',
-    closePanel: () => setWorkbenchFocus('chat', null, { doc }),
-    setFocus: (mode) => setWorkbenchFocus(mode, null, { doc }),
+    closePanel: () => setWorkbenchFocus('chat', { doc }),
+    setFocus: (mode) => setWorkbenchFocus(mode, { doc }),
   })
 
   reconciler.sync()
@@ -352,8 +352,8 @@ test('E2E 回归（04-bots-m1 / 07-bots-m4）：经收起会话切到新会话�
     getTabId: () => 'omnimux-bots:inspector',
     isFullscreen: () => false,
     loadSessionThreeColumn: () => false,
-    closePanel: () => setWorkbenchFocus('chat', null, { doc }),
-    setFocus: (mode) => setWorkbenchFocus(mode, null, { doc }),
+    closePanel: () => setWorkbenchFocus('chat', { doc }),
+    setFocus: (mode) => setWorkbenchFocus(mode, { doc }),
   })
 
   // 1. 会话 A（主助理）打开 Bot 详情后，reconciler 记录 lastSessionId = bot-main

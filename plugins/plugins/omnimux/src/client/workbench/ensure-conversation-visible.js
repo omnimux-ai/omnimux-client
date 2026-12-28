@@ -58,7 +58,7 @@ export function ensureConversationVisible(doc, api, opts = {}) {
     let rightSidebarCollapsed = false
     if (typeof api?.setFocus === 'function') {
       try {
-        api.setFocus('chat', undefined, { doc }, undefined, focusOpts)
+        api.setFocus('chat', { doc }, undefined, focusOpts)
         collapseCleared = true
       } catch (error) {
         console.debug('[omnimux-ensure-conversation-visible] api.setFocus(chat) failed', error)
@@ -135,7 +135,7 @@ export function ensureConversationVisible(doc, api, opts = {}) {
 
     if (typeof api?.setFocus === 'function') {
       try {
-        api.setFocus('split', undefined, {}, undefined, focusOpts)
+        api.setFocus('split', {}, undefined, focusOpts)
         collapseCleared = true
       } catch {}
     }

@@ -605,7 +605,7 @@ export async function resolveTargetSessionForWorkbench({
 }
 
 /**
- * 等待官方 `sidebarRight.mounted` 变为目标会话（老壳无此读面时直接放行，交由 `waitForSidebarSession` 校验）。
+ * 等待官方 `sidebarRight.mounted` 变为目标会话（老壳无此读面时直接放行）。
  * @param {string} sessionId
  * @param {number} [timeoutMs]
  * @param {{ sidebarRight?: object | null, shouldContinue?: () => boolean }} [options]

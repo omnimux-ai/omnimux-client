@@ -52,7 +52,6 @@ export const RIGHT_SIDEBAR_SELECTORS = Object.freeze([
   '[data-dockkit-strip-chrome="true"]',
   '[class*="stripChrome"]',
   '[data-sidebar-right-panel]',
-  '[data-dsh-panel-host] > [class*="_panel"]',
   '[class*="_panel_"]',
 ])
 

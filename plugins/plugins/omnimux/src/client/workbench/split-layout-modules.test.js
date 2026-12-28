@@ -33,7 +33,6 @@ const EXPECTED_SPLIT_EXPORTS = [
   'installSplitConversationMin',
   'reconcileRightbarFromRatio',
   'resetSplitReconciliationForTests',
-  'resetWorkbenchWidthMemory',
   'setSplitResizeHandler',
   'setWorkbenchFocus',
   'settleConversationRatioAfterDrag',
@@ -96,7 +95,6 @@ describe('workbench/split-layout split modules', () => {
 
   afterEach(() => {
     resetWorkbenchHostAdapter()
-    splitFocusWidth.resetWorkbenchWidthMemory()
     splitLayout.resetSplitReconciliationForTests()
     resetConversationCollapseForTests()
     resetWorkbenchFocusMemory()
@@ -115,7 +113,6 @@ describe('workbench/split-layout split modules', () => {
     assert.equal(splitLayout.syncSplitMaxCssVar, splitMinChrome.syncSplitMaxCssVar)
     assert.equal(splitLayout.clampLiveSplitDom, splitMinChrome.clampLiveSplitDom)
     assert.equal(splitLayout.setWorkbenchFocus, splitFocusWidth.setWorkbenchFocus)
-    assert.equal(splitLayout.resetWorkbenchWidthMemory, splitFocusWidth.resetWorkbenchWidthMemory)
   })
 
   it('split-min-chrome injects styles idempotently, tags native panel cleanly, and clamps DOM widths', () => {

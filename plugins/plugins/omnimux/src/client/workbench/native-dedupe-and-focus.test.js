@@ -206,7 +206,7 @@ describe('native dedupeKey, rebound retry, and focus session fallback', () => {
       openTabs: [{ sessionId: 's-native-1', tabId: 'tab-native-1', kind: 'omnimux-assets:library', contentId: 'page://a' }],
     })
     bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
-    assert.equal(setWorkbenchFocus('gui', null), true)
+    assert.equal(setWorkbenchFocus('gui'), true)
     assert.equal(globalThis.window.document.documentElement.hasAttribute('data-omnimux-conversation-collapsed'), true)
   })
 })

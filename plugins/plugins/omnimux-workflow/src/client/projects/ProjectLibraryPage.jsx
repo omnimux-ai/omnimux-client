@@ -146,7 +146,7 @@ function mergeProjectCoverPayload(project, coverEntry) {
 }
 
 export function ProjectLibraryPage(props) {
-  const { t, stage, visible = true, sessions, workspaces, layout, getSessionNavigation, getSidebarRight, getSidebarRightTabs, presence } = props
+  const { t, visible = true, sessions, workspaces, layout, getSessionNavigation, getSidebarRight, getSidebarRightTabs, presence } = props
   useEffect(() => { injectWorkflowStyles() }, [])
   const navigation = React.useMemo(
     () => createProjectNavigation({ sessions, workspaces, layout, getSessionNavigation, getSidebarRight, getSidebarRightTabs, t, presence }),
@@ -661,7 +661,6 @@ export function ProjectLibraryPage(props) {
         sessions,
         workspaces,
         layout,
-        stage,
         t,
         getSessionNavigation,
         getSidebarRight,

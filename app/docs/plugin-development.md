@@ -378,15 +378,14 @@ export function NotesPanel({ items, onCreate }) {
 ```js
 // src/client/index.js（构建至 lib/client.js 供 "./client" 导出消费）
 import { createElement } from 'react'
+import { registerNativeWorkbenchTab } from '@omnimux/client-shared/native-workbench-tab'
 import { NotesPanel } from './Panel.jsx'
 
 export const name = 'omnimux-notes'
 
 export function apply(ctx) {
-  ctx.inject(['betterSidebar'], (inner) => {
-    const sidebar = inner.betterSidebar ?? inner.get?.('betterSidebar')
-    if (!sidebar || typeof sidebar.registerTab !== 'function') return
-    inner.effect(() => sidebar.registerTab({
+  ctx.inject(['sidebarRightTabs', 'slots'], (inner) => {
+    inner.effect(() => registerNativeWorkbenchTab(inner, {
       id: 'omnimux-notes:main',
       title: () => 'Notes',
       order: 20,

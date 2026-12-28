@@ -120,10 +120,10 @@ export function createChatToggleButton(doc = hostDocument()) {
     const nextCollapsed = !getConversationCollapsed()
     setConversationCollapsed(nextCollapsed)
     if (nextCollapsed) {
-      api.setFocus?.('gui', undefined, {}, undefined, { persistUserIntent: true })
+      api.setFocus?.('gui', {}, undefined, { persistUserIntent: true })
       persistSessionThreeColumn(false)
     } else {
-      api.setFocus?.('split', undefined, {}, undefined, { persistUserIntent: true })
+      api.setFocus?.('split', {}, undefined, { persistUserIntent: true })
       persistSessionThreeColumn(true)
     }
     syncChatToggleState(btn)

@@ -52,58 +52,38 @@ function updateFocusRecord(mode, sessionId, effectiveTabId, persistUserIntent) {
 
 /**
  * Switch focus directly on native DSH `ui-sidebar-right`. Never unmounts conversation.
- * Accepts both `(mode, env, targetTabId, opts)` and legacy placeholder
- * `(mode, undefined|null, env, targetTabId, opts)`.
  * @param {'split' | 'gui' | 'chat'} mode
- * @param {object | null | undefined} [storeOrEnv]
- * @param {object | string | undefined} [maybeEnvOrTabId]
- * @param {string | object | undefined} [maybeTargetTabId]
- * @param {{ persistUserIntent?: boolean, collapseNativeRightbar?: boolean, syncNativeFullscreen?: boolean }} [maybeOpts]
+ * @param {object | null | undefined} [env]
+ * @param {string | undefined} [targetTabId]
+ * @param {{ persistUserIntent?: boolean, collapseNativeRightbar?: boolean, syncNativeFullscreen?: boolean }} [opts]
  * @returns {boolean}
  */
-export function setWorkbenchFocus(mode, storeOrEnv = undefined, maybeEnvOrTabId = undefined, maybeTargetTabId = undefined, maybeOpts = undefined) {
+export function setWorkbenchFocus(mode, env = {}, targetTabId = undefined, opts = {}) {
   if (mode !== WORKBENCH_FOCUS.split && mode !== WORKBENCH_FOCUS.gui && mode !== WORKBENCH_FOCUS.chat) {
     return false
   }
 
-  let env = {}
-  let targetTabId = undefined
-  let opts = {}
-  // Normalize 4-arg native calls vs 5-arg legacy calls carrying a null/undefined store slot.
-  const isFourArgWithEmptyEnv = (storeOrEnv === null || storeOrEnv === undefined) && typeof maybeEnvOrTabId === 'string'
-  const isLegacyFiveArg = !isFourArgWithEmptyEnv && (
-    storeOrEnv === null
-    || storeOrEnv === undefined
-    || typeof storeOrEnv?.getSnapshot === 'function'
-    || typeof storeOrEnv?.reduce === 'function'
-  )
-  if (isLegacyFiveArg) {
-    env = (maybeEnvOrTabId && typeof maybeEnvOrTabId === 'object') ? maybeEnvOrTabId : {}
-    targetTabId = typeof maybeTargetTabId === 'string' ? maybeTargetTabId : undefined
-    opts = (maybeOpts && typeof maybeOpts === 'object') ? maybeOpts : {}
-  } else {
-    env = (storeOrEnv && typeof storeOrEnv === 'object') ? storeOrEnv : {}
-    targetTabId = typeof maybeEnvOrTabId === 'string' ? maybeEnvOrTabId : undefined
-    opts = (maybeTargetTabId && typeof maybeTargetTabId === 'object') ? maybeTargetTabId : {}
-  }
+  const resolvedEnv = (env && typeof env === 'object') ? env : {}
+  const resolvedTargetTabId = typeof targetTabId === 'string' ? targetTabId : undefined
+  const resolvedOpts = (opts && typeof opts === 'object') ? opts : {}
 
-  const persistUserIntent = opts.persistUserIntent !== false
+  const persistUserIntent = resolvedOpts.persistUserIntent !== false
   const nativeSidebarRight = getWorkbenchSidebarRight()
   const sessionId = currentSessionId()
   const activeNative = activeNativeTab(nativeSidebarRight)
-  const effectiveTabId = targetTabId || activeNative?.kind || activeNative?.id
+  const effectiveTabId = resolvedTargetTabId || activeNative?.kind || activeNative?.id
 
   updateFocusRecord(mode, sessionId, effectiveTabId, persistUserIntent)
   syncConversationCollapsedForFocus(mode, sessionId)
 
   let changed = false
-  const doc = env?.doc || hostDocument()
-  if (mode === WORKBENCH_FOCUS.chat && opts.collapseNativeRightbar !== false) {
+  const doc = resolvedEnv?.doc || hostDocument()
+  if (mode === WORKBENCH_FOCUS.chat && resolvedOpts.collapseNativeRightbar !== false) {
     const exited = (isHostRightSidebarFullscreen(doc) || nativeSidebarRight?.isFullscreen?.())
       ? exitHostRightSidebarFullscreen(doc, { allowFallback: false, sidebarRight: nativeSidebarRight })
       : false
     changed = collapseHostRightSidebar(doc, { sidebarRight: nativeSidebarRight }) || exited
-  } else if (mode === WORKBENCH_FOCUS.gui && opts.syncNativeFullscreen !== false) {
+  } else if (mode === WORKBENCH_FOCUS.gui && resolvedOpts.syncNativeFullscreen !== false) {
     changed = enterHostRightSidebarFullscreen(doc, { allowFallback: false, sidebarRight: nativeSidebarRight })
   } else if (mode === WORKBENCH_FOCUS.split) {
     if (isHostRightSidebarFullscreen(doc) || nativeSidebarRight?.isFullscreen?.()) {
@@ -120,15 +100,11 @@ export function setWorkbenchFocus(mode, storeOrEnv = undefined, maybeEnvOrTabId 
       }
     }
     const reconcile = hostWindow()?.__omnimuxWorkbench?.reconcileRightbar
-    if (typeof reconcile === 'function' && reconcile(env) === 'written') {
+    if (typeof reconcile === 'function' && reconcile(resolvedEnv) === 'written') {
       changed = true
     }
   }
   notifyWorkbenchChange()
-  syncSplitMaxCssVar(undefined, env)
+  syncSplitMaxCssVar(undefined, resolvedEnv)
   return changed
-}
-
-export function resetWorkbenchWidthMemory() {
-  // No per-session better-sidebar width cache remains on native ui-sidebar-right.
 }

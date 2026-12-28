@@ -3,28 +3,17 @@ import { PageHeader } from 'dsh-ui-kit'
 import { InspirationSection } from './InspirationSection.jsx'
 import { injectInspirationStyles } from './styles.js'
 
-const TAB_ID = 'omnimux-inspiration:library'
-
 /**
  * Inspiration workbench tab component in native ui-sidebar-right.
  * @param {{
  *   t: (key: string) => string,
- *   stage?: { getSnapshot: () => boolean, subscribe: Function, set: Function },
  *   visible?: boolean,
  * }} props
  */
-export function InspirationStage({ t, stage, visible = true }) {
+export function InspirationStage({ t, visible = true }) {
   useEffect(() => { injectInspirationStyles() }, [])
+  // Mounted on first open by the native workbench host and kept alive via display:none (see docs/contracts/stage-guards.md).
   const everOpened = true
-
-  const handleClose = () => {
-    const api = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
-    if (api && typeof api.closeTab === 'function') {
-      api.closeTab(TAB_ID)
-    } else {
-      stage?.set?.(false)
-    }
-  }
 
   return (
     <div
