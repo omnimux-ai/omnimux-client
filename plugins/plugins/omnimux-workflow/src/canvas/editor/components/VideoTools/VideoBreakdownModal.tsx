@@ -1,6 +1,7 @@
 /**
- * VideoBreakdownModal — lightweight dimension picker for frame-by-frame video breakdown.
- * Opaque L2 modal consuming DESIGN.md v3.0 semantic tokens via `videoTools.css`.
+ * VideoBreakdownModal — canvas-anchored floating L2 config card for frame-by-frame
+ * video breakdown. Anchors beside the source video node on desktop (zero full-screen
+ * dimming veil) and gracefully falls back to centered modal mode when narrow or unanchored.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -13,12 +14,15 @@ import {
 import { useT } from '../../../i18n';
 import { useCanvasDismissLayer } from '../../utils/canvasDismissLayer';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { useAnchorCardPlacement } from './videoAnchorCardPosition';
 
 export interface VideoBreakdownModalProps {
   open: boolean;
   durationSeconds?: number;
   width?: number;
   height?: number;
+  anchorRef?: React.RefObject<HTMLElement | null>;
+  videoUrl?: string;
   onConfirm: (dimensions: VideoBreakdownDimension[]) => void;
   onClose: () => void;
 }
@@ -48,14 +52,27 @@ export const VideoBreakdownModal: React.FC<VideoBreakdownModalProps> = ({
   durationSeconds,
   width,
   height,
+  anchorRef,
+  videoUrl,
   onConfirm,
   onClose,
 }) => {
   const t = useT();
   const [selected, setSelected] = useState<VideoBreakdownDimension[]>([...VIDEO_BREAKDOWN_DIMENSIONS]);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const backdropMouseDownRef = useRef(false);
   const prevFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
+
+  const placement = useAnchorCardPlacement({
+    open,
+    anchorRef,
+    cardRef,
+    estimatedWidth: 360,
+    estimatedHeight: 400,
+  });
+  const isAnchored = placement.mode === 'anchored';
 
   useEffect(() => {
     const wasOpen = wasOpenRef.current;
@@ -63,6 +80,7 @@ export const VideoBreakdownModal: React.FC<VideoBreakdownModalProps> = ({
     if (open && !wasOpen) {
       prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setSelected([...VIDEO_BREAKDOWN_DIMENSIONS]);
+      backdropMouseDownRef.current = false;
       const id = requestAnimationFrame(() => closeBtnRef.current?.focus());
       return () => { cancelAnimationFrame(id); };
     }
@@ -81,8 +99,8 @@ export const VideoBreakdownModal: React.FC<VideoBreakdownModalProps> = ({
 
   useCanvasDismissLayer({
     open,
-    containsTarget: () => true,
-    dismissOnOutsidePointerDown: false,
+    containsTarget: (target) => Boolean(cardRef.current?.contains(target)),
+    dismissOnOutsidePointerDown: isAnchored,
     dismissOnEscape: true,
     onDismiss: onClose,
   });
@@ -101,34 +119,33 @@ export const VideoBreakdownModal: React.FC<VideoBreakdownModalProps> = ({
 
   if (!open || typeof document === 'undefined') return null;
 
-  return createPortal(
+  const cardNode = (
     <div
-      className="wf-video-tools-backdrop"
-      role="presentation"
+      ref={cardRef}
+      className={`wf-video-anchor-card wf-video-breakdown-card nodrag nowheel nopan${isAnchored ? ' wf-video-anchor-card--in-shell' : ''}`}
+      role="dialog"
+      aria-modal={isAnchored ? 'false' : 'true'}
+      aria-labelledby="wf-video-breakdown-title"
+      data-video-breakdown-modal="true"
+      data-anchor-mode={placement.mode}
+      data-anchor-side={placement.side}
       onMouseDown={(event) => {
+        backdropMouseDownRef.current = false;
         stopToolbarNativeEvent(event);
-        if (event.target === event.currentTarget) onClose();
       }}
       onPointerDown={stopToolbarNativeEvent}
+      onClick={(event) => event.stopPropagation()}
     >
-      <div
-        className="wf-video-tools-dialog wf-video-breakdown-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="wf-video-breakdown-title"
-        onMouseDown={stopToolbarNativeEvent}
-        onPointerDown={stopToolbarNativeEvent}
-      >
-        <div className="wf-video-tools-dialog__header">
-          <div>
-            <h2 id="wf-video-breakdown-title" className="wf-video-tools-dialog__title">
-              <Film size={16} aria-hidden="true" />
-              <span>{t('breakdownVideo.modal.title')}</span>
-            </h2>
-            {metaText ? (
-              <p className="wf-video-tools-dialog__desc">{metaText}</p>
-            ) : null}
-          </div>
+
+      <div className="wf-video-anchor-card__header">
+        <h2 id="wf-video-breakdown-title" className="wf-video-anchor-card__title">
+          <Film size={15} aria-hidden="true" />
+          <span>{t('breakdownVideo.modal.title')}</span>
+        </h2>
+        <div className="wf-video-anchor-card__head-right">
+          {metaText ? (
+            <span className="wf-video-anchor-card__meta">{metaText}</span>
+          ) : null}
           <button
             ref={closeBtnRef}
             type="button"
@@ -136,60 +153,106 @@ export const VideoBreakdownModal: React.FC<VideoBreakdownModalProps> = ({
             aria-label={t('videoTools.common.close')}
             onClick={onClose}
           >
-            <X size={16} aria-hidden="true" />
+            <X size={15} aria-hidden="true" />
           </button>
         </div>
+      </div>
 
-        <div className="wf-video-tools-section">
-          <span className="wf-video-tools-section-label">{t('breakdownVideo.modal.dimensionsLabel')}</span>
-          <div className="wf-video-tools-chip-grid" role="group" aria-label={t('breakdownVideo.modal.dimensionsLabel')}>
-            {VIDEO_BREAKDOWN_DIMENSIONS.map((dim) => {
-              const active = selected.includes(dim);
-              return (
-                <button
-                  key={dim}
-                  type="button"
-                  className={`wf-video-tools-chip${active ? ' wf-video-tools-chip--selected' : ''}`}
-                  aria-pressed={active}
-                  data-breakdown-dim={dim}
-                  onClick={() => toggleDimension(dim)}
-                >
-                  {active ? <Check size={13} aria-hidden="true" /> : null}
-                  <span>{t(DIM_LABEL_KEYS[dim])}</span>
-                </button>
-              );
-            })}
-          </div>
-          {!canConfirm ? (
-            <p className="wf-video-tools-empty-hint">{t('breakdownVideo.minDimension')}</p>
-          ) : null}
-        </div>
-
-        <div className="wf-video-tools-dialog__footer">
-          <div className="wf-video-tools-footer-right">
-            <button
-              type="button"
-              className="wf-video-tools-btn wf-video-tools-btn--tonal"
-              onClick={onClose}
-            >
-              {t('videoTools.common.cancel')}
-            </button>
-            <button
-              type="button"
-              className="wf-video-tools-btn wf-video-tools-btn--primary"
-              disabled={!canConfirm}
-              data-breakdown-confirm="true"
-              onClick={() => {
-                if (!canConfirm) return;
-                onConfirm([...selected]);
-                onClose();
-              }}
-            >
-              {t('breakdownVideo.modal.confirm')}
-            </button>
-          </div>
+      <div className="wf-video-anchor-card__preview-tray">
+        <div className="wf-video-anchor-card__preview-frame">
+          {videoUrl ? (
+            <video
+              src={videoUrl}
+              muted
+              playsInline
+              preload="metadata"
+              className="wf-video-anchor-card__video"
+            />
+          ) : (
+            <div className="wf-video-anchor-card__preview-fallback" aria-hidden="true">
+              <Film size={22} />
+            </div>
+          )}
         </div>
       </div>
+
+      <div className="wf-video-anchor-card__section">
+        <span className="wf-video-anchor-card__label">{t('breakdownVideo.modal.dimensionsLabel')}</span>
+        <div className="wf-video-anchor-card__chips" role="group" aria-label={t('breakdownVideo.modal.dimensionsLabel')}>
+          {VIDEO_BREAKDOWN_DIMENSIONS.map((dim) => {
+            const active = selected.includes(dim);
+            return (
+              <button
+                key={dim}
+                type="button"
+                className={`wf-video-anchor-chip${active ? ' wf-video-anchor-chip--selected' : ''}`}
+                aria-pressed={active}
+                data-breakdown-dim={dim}
+                onClick={() => toggleDimension(dim)}
+              >
+                {active ? <Check size={13} aria-hidden="true" /> : null}
+                <span>{t(DIM_LABEL_KEYS[dim])}</span>
+              </button>
+            );
+          })}
+        </div>
+        {!canConfirm ? (
+          <p className="wf-video-tools-empty-hint">{t('breakdownVideo.minDimension')}</p>
+        ) : null}
+      </div>
+
+      <button
+        type="button"
+        className="wf-video-tools-btn wf-video-tools-btn--primary wf-video-anchor-confirm"
+        disabled={!canConfirm}
+        data-breakdown-confirm="true"
+        onClick={() => {
+          if (!canConfirm) return;
+          onConfirm([...selected]);
+          onClose();
+        }}
+      >
+        {t('breakdownVideo.modal.confirm')}
+      </button>
+    </div>
+  );
+
+  if (isAnchored) {
+    return createPortal(
+      <div
+        className="wf-video-anchor-shell nodrag nowheel nopan"
+        style={{ left: placement.left, top: placement.top }}
+      >
+        <span
+          className={`wf-video-anchor-card__connector wf-video-anchor-card__connector--${placement.side}`}
+          style={{ top: placement.connectorOffsetY }}
+          aria-hidden="true"
+        />
+        {cardNode}
+      </div>,
+      document.body,
+    );
+  }
+
+  return createPortal(
+    <div
+      className="wf-video-anchor-backdrop nodrag nowheel nopan"
+      role="presentation"
+      onPointerDown={stopToolbarNativeEvent}
+      onMouseDown={(event) => {
+        stopToolbarNativeEvent(event);
+        backdropMouseDownRef.current = event.button === 0 && event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        const startedOnBackdrop = backdropMouseDownRef.current;
+        backdropMouseDownRef.current = false;
+        if (startedOnBackdrop && event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      {cardNode}
     </div>,
     document.body,
   );
