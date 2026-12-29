@@ -198,9 +198,13 @@ export function resolveSocialDataModel(args) {
   const capability = String(safeArgs.capability || '').trim()
   const model = SOCIAL_DATA_CATALOG[platform]?.[capability]
   if (!model) {
+    const validCaps = Object.keys(SOCIAL_DATA_CATALOG[platform] ?? {})
+    const hint = validCaps.length > 0
+      ? ` Valid capabilities for ${platform}: ${validCaps.join(', ')}.`
+      : ` Valid platforms: ${Object.keys(SOCIAL_DATA_CATALOG).join(', ')}.`
     throw new OmnimuxError(
       'omnimux-invalid-request',
-      `unsupported social data pair ${platform || '?'}/${capability || '?'}`,
+      `unsupported social data pair ${platform || '?'}/${capability || '?'}.${hint}`,
     )
   }
   const field = SOCIAL_DATA_BUSINESS_FIELDS[`${platform}/${capability}`]

@@ -130,7 +130,7 @@ export function apply(ctx, config) {
                 description: `Optional first-level category: ${CATEGORY_KEYS.join(', ')}`,
             },
             sortBy: { type: 'string', description: 'score, downloads, stars, installs, updated_at. Default score.' },
-            limit: { type: 'number', description: 'Cards in this batch. Default from config.' },
+            limit: { type: 'number', description: 'Cards in this batch (1-80). Default from config.' },
             offset: { type: 'number', description: 'Skip this many already-shown cards when the user wants more.' },
             channels: {
                 type: 'array',

@@ -326,5 +326,8 @@ export function resolveAccountId(service, args) {
     const found = service.store.findAccount(platform, handle)
     if (found) return found.id
   }
+  if (!args.account_id && (!platform || !handle)) {
+    throw new RivalServiceError(RIVAL_ERROR_CODES.ACCOUNT_NOT_FOUND, 'account_id or (platform + handle) is required', 400)
+  }
   throw new RivalServiceError(RIVAL_ERROR_CODES.ACCOUNT_NOT_FOUND, `对标账号不存在 (account not found): ${handle || platform || ''}`, 404)
 }

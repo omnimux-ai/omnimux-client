@@ -548,7 +548,8 @@ export function apply(ctx, config = {}) {
     parameters: objectParams({
       platform: {
         type: 'string',
-        description: `Optional platform filter: ${SUPPORTED_PLATFORMS.join(', ')}`,
+        enum: [...SUPPORTED_PLATFORMS],
+        description: 'Optional platform filter',
       },
       group: { type: 'string', description: 'Optional group filter' },
       status: { type: 'string', enum: ['active', 'paused', 'archived'], description: 'Account lifecycle status filter' },
@@ -1038,7 +1039,8 @@ export function apply(ctx, config = {}) {
       },
       platform: {
         type: 'string',
-        description: 'Target social platform (tiktok, x, youtube, instagram, douyin, xhs)',
+        enum: ['tiktok', 'x', 'youtube', 'instagram', 'douyin', 'xhs'],
+        description: 'Target social platform',
       },
       handle: {
         type: 'string',
@@ -1141,12 +1143,12 @@ export function apply(ctx, config = {}) {
       targetType: {
         type: 'string',
         enum: ['mobile', 'browser'],
-        description: 'Target (mobile)',
+        description: 'Target (mobile | browser)',
       },
       accountIds: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Account IDs (agent_usable=true)',
+        description: 'Account IDs (1-100, agent_usable=true)',
       },
       params: {
         type: 'object',
@@ -1163,7 +1165,7 @@ export function apply(ctx, config = {}) {
       },
       stagger: {
         type: 'object',
-        description: 'mode: none|fixed|random, fixed/min/maxSeconds',
+        description: 'mode: none|fixed|random, fixed/min/maxSeconds (0-86400)',
       },
       status: {
         type: 'string',
@@ -1172,7 +1174,7 @@ export function apply(ctx, config = {}) {
       },
       retryPolicy: {
         type: 'object',
-        description: 'maxAutoRetries 0-3, backoffMs',
+        description: 'maxAutoRetries 0-3, backoffMs 0-300000',
       },
       circuitBreakerThreshold: {
         type: 'number',

@@ -524,7 +524,7 @@ export function createSelectionDispatcher({
       }
       return assetsPipeline.syncToOmnimuxProducts({ productIds })
     }
-    throw new SelectionError('invalid-request', `Unsupported asset generation kind: ${kind}`)
+    throw new SelectionError('invalid-request', `Unsupported asset generation kind: ${kind}. Expected one of: script, image, video, sync_omnimux_products`)
   }
 
   async function manageSchedule(args = {}) {
@@ -587,7 +587,7 @@ export function createSelectionDispatcher({
       if (!id) throw new SelectionError('invalid-request', 'schedule id is required')
       return { ok: true, ...store.removeSchedule(id) }
     }
-    throw new SelectionError('invalid-request', `Unsupported schedule action: ${action}`)
+    throw new SelectionError('invalid-request', `Unsupported schedule action: ${action}. Expected one of: list, create, update, run_now, delete`)
   }
 
   async function listRuns(args = {}) {
@@ -632,7 +632,7 @@ export function createSelectionDispatcher({
       if (!id) throw new SelectionError('invalid-request', 'risk word id is required')
       return { ok: true, ...store.removeRiskWord(id) }
     }
-    throw new SelectionError('invalid-request', `Unsupported risk word action: ${action}`)
+    throw new SelectionError('invalid-request', `Unsupported risk word action: ${action}. Expected one of: list, add, batch_add, update, delete`)
   }
 
   async function manageSettings(args = {}) {
@@ -652,7 +652,7 @@ export function createSelectionDispatcher({
         settings: store.updateSettings(patch),
       }
     }
-    throw new SelectionError('invalid-request', `Unsupported settings action: ${action}`)
+    throw new SelectionError('invalid-request', `Unsupported settings action: ${action}. Expected one of: get, update, reset`)
   }
 
   async function getAssetMedia(args = {}) {

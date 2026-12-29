@@ -15,25 +15,39 @@ export const inject = ['tools']
 export { Config }
 
 const PROCESS_DESCRIPTION =
-  'Local ffmpeg/audio processing (24 capabilities; input holds fields; dest is file or dir). ' +
-  'Inputs: abs paths, http(s) URLs, or @inspiration/... / @asset/... virtual references. Forensics/survey/clean/drive/audio/stems/mix/cuts/compare/retime/export/depth/matting.'
+  'Local ffmpeg/audio ops (24 slugs; input holds fields; dest optional if destKind=none). Inputs: abs path, http(s), @inspiration/@asset/@product.'
 
 const MATTING_DESCRIPTION = 'Portrait (MODNet) or chroma-key (FFmpeg) matting; extra opts via video_process.'
 
 const DEPTH_DESCRIPTION =
-  'Grayscale monocular depth video (Depth Anything V2 Small ONNX). mode=fast (int8, long-edge 384) or quality (fp32, 518); near=white, far=black. ' +
-  'Optional invert/side-by-side; keeps audio. Uses local onnxruntime (explicit python, system python3, or uv-managed python; fails fast with video-depth-deps-missing). Not style-transfer.'
+  'Monocular depth MP4 (Depth Anything V2 Small ONNX). Near=white, far=black; keeps audio. Fails fast with video-depth-deps-missing if runtime absent.'
 
 const ANALYZE_DESCRIPTION =
-  'Understand a local short video into a structured five-dimension breakdown (goal/hook/impact/narrative/visual/replication plus a shot array). ' +
-  'Runs the bundled `video-analyze` Skill through hub headlessSkill with a strict JSON Schema, so the result carries machine-readable `data`. ' +
-  'Pass an absolute video path; optional dest also writes the legacy markdown report rendered from the validated JSON. Not a ffmpeg cut/merge tool.'
+  'Structured five-dimension breakdown + shot array via headlessSkill (`video-analyze`). Optional dest writes markdown report.'
 
 const REVERSE_DESCRIPTION =
-  'Reverse a local reference video into an I2V-friendly generation prompt as structured JSON (prompt, appendix, beats, counts, assumptions). ' +
-  'Runs the bundled `video-reverse-prompt` Skill through hub headlessSkill with a strict JSON Schema. ' +
-  'Silent/no-talking hard constraints. identityMode A=lock参考图 / B=匿名 / C=只复刻结构. ' +
-  'Optional dest/appendix_dest keep writing the legacy plain-text prompt and appendix. Does not call videoGenerate.'
+  'Reverse a reference video into an I2V prompt JSON (prompt, appendix, beats) via headlessSkill (`video-reverse-prompt`). Silent/no-talking; optional dest/appendix_dest.'
+
+const VIDEO_SNAKE_CASE_FIELDS = [
+  ['videoUrl', 'video'],
+  ['maxEdge', 'max_edge'],
+  ['backgroundColor', 'background_color'],
+  ['keyColor', 'key_color'],
+  ['edgeBlur', 'edge_blur'],
+  ['keepAudio', 'keep_audio'],
+  ['startSeconds', 'start_seconds'],
+  ['durationSeconds', 'duration_seconds'],
+  ['sideBySide', 'side_by_side'],
+]
+
+function remapVideoParamError(err) {
+  if (!(err instanceof VideoError) || err.code !== 'video-invalid-input') return err
+  let msg = err.message
+  for (const [camel, snake] of VIDEO_SNAKE_CASE_FIELDS) {
+    msg = msg.replace(new RegExp(`\\b${camel}\\b`, 'g'), snake)
+  }
+  return msg === err.message ? err : new VideoError(err.code, msg, err.extra)
+}
 
 /**
  * Probe FFmpeg on first execution and share the asynchronous probe among callers.
@@ -328,12 +342,12 @@ export function apply(ctx, config = {}) {
           'slideshow_export:{imageUrls[],durationPerImage?,aspectRatio?,resolution?,transitionType?,audioUrl?}. ' +
           'video_export:{clips[],resolution?,aspectRatio?,subtitles?,timeline?}. ' +
           'video_depth:{videoUrl,mode?,maxEdge?,invert?,sideBySide?,keepAudio?,provider?,fps?}. ' +
+          'video_matting:{videoUrl,engine?,mode?,background?,backgroundColor?,keyColor?,similarity?,blend?,edgeBlur?,keepAudio?}. ' +
           'video_audio_mix:{videoUrl,audioUrl,bgmUrl?,audioVolume?,bgmVolume?,offsetSec?,fitDuration?}.',
       },
       dest: {
         type: 'string',
-        required: true,
-        description: 'Output file (single) or dir (multi); ignored when destKind=none.',
+        description: 'Output file/dir (omit when destKind=none).',
       },
     }, { additionalProperties: false }),
     output: jsonOut,
@@ -404,23 +418,27 @@ export function apply(ctx, config = {}) {
     output: jsonOut,
     async execute(args, exec) {
       const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
-      return sanitizeLosslessJson(await processApi.execute({
-        capability: 'video_depth',
-        input: {
-          videoUrl: safeArgs.video,
-          mode: safeArgs.mode,
-          maxEdge: safeArgs.max_edge,
-          invert: safeArgs.invert,
-          sideBySide: safeArgs.side_by_side,
-          keepAudio: safeArgs.keep_audio,
-          startSeconds: safeArgs.start_seconds,
-          durationSeconds: safeArgs.duration_seconds,
-          provider: safeArgs.provider,
-          fps: safeArgs.fps,
-        },
-        dest: safeArgs.dest,
-        signal: exec?.signal,
-      }))
+      try {
+        return sanitizeLosslessJson(await processApi.execute({
+          capability: 'video_depth',
+          input: {
+            videoUrl: safeArgs.video,
+            mode: safeArgs.mode,
+            maxEdge: safeArgs.max_edge,
+            invert: safeArgs.invert,
+            sideBySide: safeArgs.side_by_side,
+            keepAudio: safeArgs.keep_audio,
+            startSeconds: safeArgs.start_seconds,
+            durationSeconds: safeArgs.duration_seconds,
+            provider: safeArgs.provider,
+            fps: safeArgs.fps,
+          },
+          dest: safeArgs.dest,
+          signal: exec?.signal,
+        }))
+      } catch (err) {
+        throw remapVideoParamError(err)
+      }
     },
   })
 
@@ -428,38 +446,42 @@ export function apply(ctx, config = {}) {
     name: 'video_matting',
     description: MATTING_DESCRIPTION,
     parameters: objectParams({
-      video: { type: 'string', required: true },
-      dest: { type: 'string', required: true },
-      engine: { type: 'string', enum: ['portrait', 'chroma'] },
-      mode: { type: 'string', enum: ['fast', 'quality'] },
-      background: { type: 'string', enum: ['transparent', 'green', 'color', 'blur', 'mask'] },
-      background_color: { type: 'string' },
-      key_color: { type: 'string' },
-      similarity: { type: 'number' },
-      blend: { type: 'number' },
-      edge_blur: { type: 'number' },
-      keep_audio: { type: 'boolean' },
+      video: { type: 'string', required: true, description: 'Source path, URL, or @ref.' },
+      dest: { type: 'string', required: true, description: 'Output path.' },
+      engine: { type: 'string', enum: ['portrait', 'chroma'], description: 'Default portrait.' },
+      mode: { type: 'string', enum: ['fast', 'quality'], description: 'Default fast.' },
+      background: { type: 'string', enum: ['transparent', 'green', 'color', 'blur', 'mask'], description: 'Output bg.' },
+      background_color: { type: 'string', description: '#RRGGBB (bg=color).' },
+      key_color: { type: 'string', description: '#RRGGBB (chroma).' },
+      similarity: { type: 'number', description: '0.01-1 (chroma).' },
+      blend: { type: 'number', description: '0-1 (chroma).' },
+      edge_blur: { type: 'number', description: '0-12.' },
+      keep_audio: { type: 'boolean', description: 'Default true.' },
     }),
     output: jsonOut,
     async execute(args, exec) {
       const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
-      return sanitizeLosslessJson(await processApi.execute({
-        capability: 'video_matting',
-        input: {
-          videoUrl: safeArgs.video,
-          engine: safeArgs.engine,
-          mode: safeArgs.mode,
-          background: safeArgs.background,
-          backgroundColor: safeArgs.background_color,
-          edgeBlur: safeArgs.edge_blur,
-          keyColor: safeArgs.key_color,
-          similarity: safeArgs.similarity,
-          blend: safeArgs.blend,
-          keepAudio: safeArgs.keep_audio,
-        },
-        dest: safeArgs.dest,
-        signal: exec?.signal,
-      }))
+      try {
+        return sanitizeLosslessJson(await processApi.execute({
+          capability: 'video_matting',
+          input: {
+            videoUrl: safeArgs.video,
+            engine: safeArgs.engine,
+            mode: safeArgs.mode,
+            background: safeArgs.background,
+            backgroundColor: safeArgs.background_color,
+            edgeBlur: safeArgs.edge_blur,
+            keyColor: safeArgs.key_color,
+            similarity: safeArgs.similarity,
+            blend: safeArgs.blend,
+            keepAudio: safeArgs.keep_audio,
+          },
+          dest: safeArgs.dest,
+          signal: exec?.signal,
+        }))
+      } catch (err) {
+        throw remapVideoParamError(err)
+      }
     },
   })
 

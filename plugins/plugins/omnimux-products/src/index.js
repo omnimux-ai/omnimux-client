@@ -26,14 +26,14 @@ const COPY_FIELDS = {
     enum: ['physical', 'digital'],
     description: 'Product kind. Omit on create to default to physical.',
   },
-  description: { type: 'string', description: 'Longer product description' },
-  selling_points: { type: 'string', description: 'How to sell this product' },
-  target_audience: { type: 'string', description: 'Who this is for' },
-  brand: { type: 'string', description: 'Brand name' },
-  features: { type: 'string', description: 'Feature copy' },
-  price: { type: 'string', description: 'Free-text price (no currency enum)' },
-  sku: { type: 'string', description: 'SKU / item code' },
-  promotion: { type: 'string', description: 'Promo copy' },
+  description: { type: 'string', description: 'Longer product description (max 4000 chars)' },
+  selling_points: { type: 'string', description: 'How to sell this product (max 4000 chars)' },
+  target_audience: { type: 'string', description: 'Who this is for (max 4000 chars)' },
+  brand: { type: 'string', description: 'Brand name (max 4000 chars)' },
+  features: { type: 'string', description: 'Feature copy (max 4000 chars)' },
+  price: { type: 'string', description: 'Free-text price (max 4000 chars)' },
+  sku: { type: 'string', description: 'SKU / item code (max 4000 chars)' },
+  promotion: { type: 'string', description: 'Promo copy (max 4000 chars)' },
   categories: {
     type: 'array',
     items: { type: 'string' },
@@ -52,7 +52,7 @@ const COPY_FIELDS = {
       },
       additionalProperties: true,
     },
-    description: 'Local file path refs. Missing paths are skipped. Never copies files.',
+    description: 'Local file paths or virtual refs. External media is copied into managed storage; missing paths throw.',
   },
   cover_media_id: { type: 'string', description: 'Visible media id to use as cover' },
   brand_strategy: {
@@ -232,7 +232,7 @@ export function apply(ctx) {
   ctx.tools.register({
     name: 'products_create',
     description:
-      'Create a product in the same library.json the UI writes. Physical: name plus selling_points or description. Digital (kind=digital): name plus link or brand_strategy or selling_points or description. Do not send SKU/price/promotion for digital goods. source is always stored as manual. Duplicate handle → name-conflict. Does not copy media files.',
+      'Create a product in library.json. Physical: name + selling_points/description. Digital: name + link/brand_strategy/selling_points/description (no SKU/price/promotion). source=manual. Duplicate handle -> name-conflict. Copies external media into managed storage.',
     parameters: objectParams({
       name: { type: 'string', required: true, description: 'Display name, 1–40 characters, no slash' },
       ...COPY_FIELDS,
@@ -251,10 +251,10 @@ export function apply(ctx) {
   ctx.tools.register({
     name: 'products_update',
     description:
-      'Partial-update a product by id or handle. Rename uses the same handle rule (409 on conflict). Does not require selling copy. Never deletes disk files.',
+      'Partial-update a product by id or handle. Rename uses handle rule (409 on conflict). Copies new external media into managed storage.',
     parameters: objectParams({
       id: { type: 'string', required: true, description: 'Product id (prd_…) or handle' },
-      name: { type: 'string', description: 'New display name' },
+      name: { type: 'string', description: 'New display name (1-40 chars, no slash)' },
       ...COPY_FIELDS,
     }),
     output: jsonOut,
@@ -278,7 +278,7 @@ export function apply(ctx) {
   ctx.tools.register({
     name: 'products_delete',
     description:
-      'Delete a product from the library. Does not delete disk media files. Destructive action requiring confirm=true.',
+      'Delete a product from the library and clean up its managed media copies. Destructive action requiring confirm=true.',
     parameters: objectParams({
       id: { type: 'string', required: true, description: 'Product id (prd_…) or handle' },
       confirm: {

@@ -835,20 +835,21 @@ export function apply(ctx) {
       query: { type: 'string', description: 'Search term for title, content, hook or tags' },
       platform: {
         type: 'string',
-        description: 'tiktok | instagram | youtube | x | douyin | xiaohongshu | kuaishou | bilibili | wechat-channels',
+        enum: ['tiktok', 'instagram', 'youtube', 'x', 'douyin', 'xiaohongshu', 'kuaishou', 'bilibili', 'wechat-channels'],
+        description: 'Platform filter',
       },
-      type: { type: 'string', description: 'video | image | link' },
+      type: { type: 'string', enum: ['video', 'image', 'link'], description: 'Item type filter' },
       tag: { type: 'string', description: 'Filter by specific tag' },
       category: { type: 'string', description: 'Optional category filter (e.g. digital)' },
       country: { type: 'string', description: 'Optional country code filter (e.g. US)' },
       sort: { type: 'string', enum: ['hot', 'new', 'views', 'fav'], description: 'Sort mode (default new)' },
-      traffic_type: { type: 'string', description: 'Optional traffic filter (ad | organic)' },
+      traffic_type: { type: 'string', enum: ['ad', 'organic'], description: 'Optional traffic filter' },
       views_min: { type: 'number', description: 'Optional minimum view count filter' },
       duration_max: { type: 'number', description: 'Optional maximum duration in seconds' },
       is_favorite: { type: 'boolean', description: 'Only return favorite items' },
       include_cloud: { type: 'boolean', description: 'Whether to also search the cloud catalog (defaults to true when local results are empty or cloud filters are provided)' },
       page: { type: 'number', description: 'Page number (default 1)' },
-      limit: { type: 'number', description: 'Max items to return per page (default 20)' },
+      limit: { type: 'number', description: 'Max items per page (1-100, default 20)' },
     }),
     output: jsonOut,
     async execute(args, exec) {
@@ -1047,7 +1048,7 @@ export function apply(ctx) {
 
   ctx.tools.register({
     name: 'inspiration_update',
-    description: 'Update inspiration item metadata including title, content, tags, or deconstruction notes.',
+    description: 'Update inspiration item metadata including title, content, tags, or favorite status.',
     parameters: objectParams({
       id: { type: 'string', required: true, description: 'Inspiration item ID' },
       title: { type: 'string', description: 'Updated title' },
@@ -1058,7 +1059,8 @@ export function apply(ctx) {
     output: jsonOut,
     async execute(args) {
       const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
-      const id = String(safeArgs.id ?? '')
+      const id = typeof safeArgs.id === 'string' ? safeArgs.id.trim() : ''
+      if (!id) throw new Error('id is required')
       const patch = {}
       if (typeof safeArgs.title === 'string') patch.title = safeArgs.title
       if (typeof safeArgs.content === 'string') patch.content = safeArgs.content
@@ -1086,7 +1088,8 @@ export function apply(ctx) {
       if (safeArgs.confirm !== true) {
         throw new Error('inspiration_delete is destructive; confirm must be explicitly true')
       }
-      const id = String(safeArgs.id ?? '')
+      const id = typeof safeArgs.id === 'string' ? safeArgs.id.trim() : ''
+      if (!id) throw new Error('id is required')
       const removed = await store.delete(id)
       return sanitizeLosslessJson({ ok: true, id: removed.id, deleted: true }, { undefinedProperty: 'null', nullishFallback: {} })
     },
@@ -1102,7 +1105,8 @@ export function apply(ctx) {
     output: jsonOut,
     async execute(args) {
       const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
-      const id = String(safeArgs.id ?? '')
+      const id = typeof safeArgs.id === 'string' ? safeArgs.id.trim() : ''
+      if (!id) throw new Error('id is required')
       const is_favorite = Boolean(safeArgs.is_favorite)
       const item = store.update(id, { is_favorite })
       return sanitizeLosslessJson({ ok: true, id: item.id, is_favorite: item.is_favorite }, { undefinedProperty: 'null', nullishFallback: {} })

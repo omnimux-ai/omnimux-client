@@ -529,7 +529,7 @@ export function createSocialDispatcher(deps) {
         })
       }
       default:
-        throw new SocialError('invalid-input', `Unknown publish action "${action}"`)
+        throw new SocialError('invalid-input', `Unknown publish action "${action}". Expected one of: create_draft, schedule_publish, publish_now, confirm_publish, reschedule, retry_task, resume_paused, cancel_task, delete_task, list_tasks, get_task, get_metrics`)
     }
   }
 
@@ -732,7 +732,7 @@ export function createSocialDispatcher(deps) {
         return { ok: true, accountId: acc.id, profileId: acc.profileId, profile: updated?.profile || null }
       }
       default:
-        throw new SocialError('invalid-input', `Unknown risk action "${action}"`)
+        throw new SocialError('invalid-input', `Unknown risk action "${action}". Expected one of: status, evaluate, upsert_rule, delete_rule, clear_cooldown, update_policy, list_events`)
     }
   }
 
@@ -806,7 +806,7 @@ export function createSocialDispatcher(deps) {
       case 'snapshots':
         return listAnalyticsSnapshots(params)
       default:
-        throw new SocialError('invalid-input', `Unknown analytics action "${action}"`)
+        throw new SocialError('invalid-input', `Unknown analytics action "${action}". Expected one of: overview, accounts, works, sync`)
     }
   }
 
@@ -845,7 +845,7 @@ export function createSocialDispatcher(deps) {
       case 'transport_matrix':
         return getTransportMatrix()
       default:
-        throw new SocialError('invalid-input', `Unknown data collection action "${action}"`)
+        throw new SocialError('invalid-input', `Unknown data collection action "${action}". Expected one of: capabilities, collect_profile, collect_post, transport_matrix`)
     }
   }
 

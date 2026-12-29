@@ -139,7 +139,7 @@ export function previewMimeOf(name) {
 export function normalizeKind(kind) {
   const raw = str(kind).trim()
   if (raw === '') return 'physical'
-  if (!KIND_SET.has(raw)) throw new ProductsError('kind-invalid', 'unknown product kind')
+  if (!KIND_SET.has(raw)) throw new ProductsError('kind-invalid', `unknown product kind; expected one of: ${PRODUCT_KINDS.join(', ')}`)
   return raw
 }
 

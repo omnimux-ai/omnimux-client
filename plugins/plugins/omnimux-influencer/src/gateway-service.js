@@ -102,7 +102,7 @@ function resolveAssetIdFile(assetLibrary, rawRef) {
 function validateTaskId(value, label = 'task_id') {
   const id = typeof value === 'string' ? value.trim() : ''
   if (!id || !SAFE_ID_RE.test(id)) {
-    throw new InfluencerError('invalid-input', `Invalid ${label}`, 400)
+    throw new InfluencerError('invalid-input', `Invalid ${label}: expected 1-128 characters matching [A-Za-z0-9._:-]`, 400)
   }
   return id
 }

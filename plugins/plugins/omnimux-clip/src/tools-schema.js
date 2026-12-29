@@ -15,26 +15,26 @@ export const oneOf = (...choices) => ({ oneOf: choices })
 export const arrayOf = (items, maxItems, minItems = 0) => ({ type: 'array', items, maxItems, minItems })
 export const required = (schema) => ({ ...schema, required: true })
 export const choices = (...values) => ({ type: 'string', enum: values })
-export const projectIdArg = { ...string(128), description: 'Clip project ID. Omit to use the only visible editor in this conversation.' }
+export const projectIdArg = { ...string(128), description: 'Project ID (1-128); omit for sole visible editor.' }
 export const targetArgs = {
   projectId: projectIdArg,
-  windowInstanceId: { ...string(), description: 'Authenticated window ID from AMBIGUOUS_TARGET when several windows match.' },
-  requestId: { ...string(128), description: 'Reuse this ID with the same arguments to recover the original result after a timeout.' },
+  windowInstanceId: { ...string(), description: 'Window ID on AMBIGUOUS_TARGET (1-160).' },
+  requestId: { ...string(128), description: 'Idempotency ID (1-128).' },
 }
 export const bindingArgs = {
-  workspaceId: { ...string(131), description: 'Canvas workspace ID. Supply both workspaceId and nodeId for an uninitialized canvas project.' },
-  nodeId: string(256),
+  workspaceId: { ...string(131), description: 'Canvas workspace ID (1-131).' },
+  nodeId: { ...string(256), description: 'Canvas node ID (1-256).' },
 }
 export const viewArgs = { view: choices('summary', 'tracks', 'clips', 'full'), trackId: string(256), clipId: string(256),
-  fromSec: seconds, toSec: seconds,
-  draftId: { ...string(128), description: 'Read uncommitted timeline state from an open clip_edit shadow draft.' } }
+  fromSec: { ...seconds, description: '>=0.' }, toSec: { ...seconds, description: '>=fromSec.' },
+  draftId: { ...string(128), description: 'Shadow draft ID (1-128).' } }
 export const draftArgs = objectParams({
   action: required(choices(...SHADOW_DRAFT_ACTIONS)),
   draftId: string(128),
 })
 export const revisionArgs = {
-  baseRevision: { ...integer, description: 'Expected revision from clip_get. Defaults to the active editor lease revision.' },
-  baseRevisionEpoch: { ...integer, description: 'Expected revisionEpoch from a live clip_get for this project and window. For a new epoch, pass it explicitly or read the target editor again.' },
+  baseRevision: { ...integer, description: 'Expected revision (>=0).' },
+  baseRevisionEpoch: { ...integer, description: 'Expected revisionEpoch (>=0).' },
 }
 export const range = { fromSec: required(seconds), toSec: required(seconds) }
 export const clipId = required(string(256))
@@ -312,7 +312,7 @@ export const EDIT_FIELDS = {
     audioStartSec: seconds,
     syncMode: choices('cut-to-beats', 'smart', 'one-per-beat', 'preserve-duration'),
     beatsPerClip: { type: 'integer', minimum: 1, maximum: 8 },
-    subdivision: { type: 'integer', minimum: 1, maximum: 4 },
+    subdivision: { type: 'integer', enum: [1, 2, 4] },
     offsetSec: { type: 'number', minimum: -10, maximum: 10 },
     snapToDownbeats: boolean,
   },
@@ -320,7 +320,7 @@ export const EDIT_FIELDS = {
 export const editUnion = oneOf(...Object.entries(EDIT_FIELDS).map(([type, fields]) => objectParams({ type: required(choices(type)), ...fields })))
 export const clipEditModelOperations = {
   type: 'array',
-  description: '1-100 atomic edit objects; see clip-craft skill or clip_analyze(mode="plan"|"improve") for per-op field contracts.',
+  description: '0-100 atomic edit objects (0 allowed for draft inspect/commit/discard); see clip-craft skill or clip_analyze(mode="plan"|"improve") for op fields.',
   items: {
     type: 'object',
     properties: {
@@ -347,52 +347,80 @@ export function toHarnessParameters(schema) {
   return parameters
 }
 
+function summarizeOneOfBranch(option) {
+  if (!option || typeof option !== 'object') return 'valid value'
+  if (Array.isArray(option.enum)) return option.enum.join('|')
+  if (option.type === 'object' && option.properties) return `object{${Object.keys(option.properties).join(',')}}`
+  if (option.type === 'number' || option.type === 'integer') {
+    if (option.exclusiveMinimum !== undefined) return `${option.type}(>${option.exclusiveMinimum})`
+    if (option.minimum !== undefined && option.maximum !== undefined) return `${option.type}(${option.minimum}-${option.maximum})`
+    if (option.minimum !== undefined) return `${option.type}(>=${option.minimum})`
+  }
+  return option.type ?? 'valid value'
+}
+
 export function validateValue(value, schema, field) {
   if (schema.oneOf) {
     const operationSchemas = schema.oneOf.filter((option) => option.properties?.type?.enum)
     if (operationSchemas.length) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw ClipDomainError.invalidJson(`${field} must be an edit operation object with a supported type.`)
+      }
       const match = operationSchemas.find((option) => option.properties.type.enum.includes(value?.type))
       if (match) return validateValue(value, match, field)
-      throw ClipDomainError.invalidJson(`${field}.type is not a supported edit operation.`)
+      const received = value.type === undefined ? 'missing' : JSON.stringify(value.type)
+      const opNames = operationSchemas.flatMap((option) => option.properties.type.enum)
+      const sample = opNames.length <= 16 ? opNames.join(', ') : `${opNames.slice(0, 12).join(', ')}, ... (${opNames.length} ops)`
+      throw ClipDomainError.invalidJson(`${field}.type (${received}) is not a supported edit operation. Supported: ${sample}.`)
     }
     const matches = schema.oneOf.filter((option) => {
       try { validateValue(value, option, field); return true } catch { return false }
     })
     if (matches.length === 1) return
+    const expected = schema.oneOf.map(summarizeOneOfBranch).join(' or ')
+    throw ClipDomainError.invalidJson(`${field} must match one of: ${expected}.`)
   } else if (schema.type === 'object') {
     if (value && typeof value === 'object' && !Array.isArray(value)) {
-      if (schema.additionalProperties === true && !schema.properties) {
+      const props = schema.properties && typeof schema.properties === 'object' ? schema.properties : null
+      if (!props && schema.additionalProperties === true) {
         return
       }
       for (const key of schema.required ?? []) {
         if (!Object.hasOwn(value, key) || value[key] === undefined) throw ClipDomainError.invalidJson(`${field}.${key} is required.`)
       }
       for (const [key, child] of Object.entries(value)) {
-        if (!Object.hasOwn(schema.properties, key)) {
+        if (!props || !Object.hasOwn(props, key)) {
+          if (schema.additionalProperties === true) continue
           if (/^(?:approved|trusted|expressions?|sourcecode|script|code|shader|motioncompositions|motioninstances)$/i.test(key.replace(/[_-]/g, ''))) {
             throw new ClipDomainError('motion-expression-denied', 'Motion code and approval fields are unavailable in Clip tools.')
           }
           throw ClipDomainError.invalidJson(`${field} contains an unsupported field "${key}".`)
         }
-        if (child !== undefined) validateValue(child, schema.properties[key], `${field}.${key}`)
+        if (child !== undefined) validateValue(child, props[key], `${field}.${key}`)
       }
       return
     }
+    throw ClipDomainError.invalidJson(`${field} must be an object.`)
   } else if (schema.type === 'array') {
-    if (Array.isArray(value) && value.length >= schema.minItems && value.length <= schema.maxItems) {
+    const minItems = schema.minItems ?? 0
+    const maxItems = schema.maxItems ?? Infinity
+    if (Array.isArray(value) && value.length >= minItems && value.length <= maxItems) {
       value.forEach((item, index) => validateValue(item, schema.items, `${field}[${index}]`))
       return
     }
     if (!Array.isArray(value)) throw ClipDomainError.invalidJson(`${field} must be an array.`)
-    throw ClipDomainError.invalidJson(`${field} must be an array of ${schema.minItems} to ${schema.maxItems} items.`)
+    if (Number.isFinite(maxItems)) {
+      throw ClipDomainError.invalidJson(`${field} must be an array of ${minItems} to ${maxItems} items.`)
+    }
+    throw ClipDomainError.invalidJson(`${field} must be an array of at least ${minItems} items.`)
   } else if (schema.type === 'string') {
     if (typeof value === 'string' && value.length >= (schema.minLength ?? 0) && value.length <= (schema.maxLength ?? Infinity)
       && (!schema.enum || schema.enum.includes(value))) return
     if (typeof value !== 'string') throw ClipDomainError.invalidJson(`${field} must be a string.`)
     if (schema.enum && !schema.enum.includes(value)) {
-      const sample = schema.enum.length <= 6
+      const sample = schema.enum.length <= 16
         ? schema.enum.join(', ')
-        : `${schema.enum.slice(0, 5).join(', ')}, ... (${schema.enum.length} options)`
+        : `${schema.enum.slice(0, 12).join(', ')}, ... (${schema.enum.length} options)`
       throw ClipDomainError.invalidJson(`${field} must be one of: ${sample}.`)
     }
     const minLen = schema.minLength ?? 0
@@ -403,11 +431,20 @@ export function validateValue(value, schema, field) {
   } else if (schema.type === 'boolean') {
     if (typeof value === 'boolean') return
     throw ClipDomainError.invalidJson(`${field} must be a boolean.`)
-  } else {
+  } else if (schema.type === 'number' || schema.type === 'integer') {
     const kind = schema.type === 'integer' ? 'an integer' : 'a finite number'
     const isValidType = Number.isFinite(value) && (schema.type !== 'integer' || Number.isSafeInteger(value))
-    if (isValidType && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity) && value > (schema.exclusiveMinimum ?? -Infinity)) return
+    if (
+      isValidType
+      && (!schema.enum || schema.enum.includes(value))
+      && value >= (schema.minimum ?? -Infinity)
+      && value <= (schema.maximum ?? Infinity)
+      && value > (schema.exclusiveMinimum ?? -Infinity)
+    ) return
     if (!isValidType) throw ClipDomainError.invalidJson(`${field} must be ${kind}.`)
+    if (schema.enum && !schema.enum.includes(value)) {
+      throw ClipDomainError.invalidJson(`${field} must be one of: ${schema.enum.join(', ')}.`)
+    }
     if (schema.minimum !== undefined && schema.maximum !== undefined) {
       throw ClipDomainError.invalidJson(`${field} must be ${kind} between ${schema.minimum} and ${schema.maximum} (received ${value}).`)
     }
@@ -423,6 +460,6 @@ export function validateValue(value, schema, field) {
     if (schema.maximum !== undefined) {
       throw ClipDomainError.invalidJson(`${field} must be at most ${schema.maximum} (received ${value}).`)
     }
+    throw ClipDomainError.invalidJson(`${field} has an invalid value.`)
   }
-  throw ClipDomainError.invalidJson(`${field} has an invalid value.`)
 }

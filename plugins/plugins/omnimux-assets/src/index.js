@@ -58,7 +58,9 @@ function createFallbackDefineTool() {
       async execute(args, exec) {
         if (rawParams && typeof rawParams === 'object') {
           const violations = []
-          if (args && typeof args === 'object' && !Array.isArray(args)) {
+          if (args == null || typeof args !== 'object' || Array.isArray(args)) {
+            violations.push('arguments must be an object')
+          } else {
             for (const key of Object.keys(args)) {
               if (!Object.prototype.hasOwnProperty.call(rawParams, key)) {
                 violations.push(`unexpected extra property "${key}"`)
@@ -66,15 +68,24 @@ function createFallbackDefineTool() {
             }
           }
           for (const [key, spec] of Object.entries(rawParams)) {
-            if (spec.required && (args == null || args[key] === undefined)) {
+            if (spec.required && (args == null || typeof args !== 'object' || Array.isArray(args) || args[key] === undefined)) {
               violations.push(`missing required property "${key}"`)
-            } else if (args && args[key] !== undefined && spec.type) {
-              if (spec.type === 'string' && typeof args[key] !== 'string') {
+            } else if (args && typeof args === 'object' && !Array.isArray(args) && args[key] !== undefined) {
+              const val = args[key]
+              if (spec.enum && !spec.enum.includes(val)) {
+                violations.push(`"${key}" must be one of: ${spec.enum.join(', ')}`)
+              } else if (spec.type === 'string' && typeof val !== 'string') {
                 violations.push(`"${key}" must be a string`)
-              } else if (spec.type === 'number' && typeof args[key] !== 'number') {
+              } else if (spec.type === 'number' && (typeof val !== 'number' || !Number.isFinite(val))) {
                 violations.push(`"${key}" must be a number`)
-              } else if (spec.type === 'boolean' && typeof args[key] !== 'boolean') {
+              } else if (spec.type === 'integer' && !Number.isSafeInteger(val)) {
+                violations.push(`"${key}" must be an integer`)
+              } else if (spec.type === 'boolean' && typeof val !== 'boolean') {
                 violations.push(`"${key}" must be a boolean`)
+              } else if (spec.type === 'array' && !Array.isArray(val)) {
+                violations.push(`"${key}" must be an array`)
+              } else if (spec.type === 'object' && (!val || typeof val !== 'object' || Array.isArray(val))) {
+                violations.push(`"${key}" must be an object`)
               }
             }
           }
@@ -360,14 +371,14 @@ export function apply(ctx, config) {
         const type = typeof safeArgs.type === 'string' && safeArgs.type.trim() !== '' ? safeArgs.type.trim() : ''
         return { artifacts: artifacts.list(type ? { type } : {}) }
       }
-      throw new AssetsError('invalid-scope', `unknown scope ${String(scope)}`)
+      throw new AssetsError('invalid-scope', `unknown scope ${String(scope)}; expected one of: assets, mappings, mapping_files, artifacts`)
     },
   })
 
   ctx.tools.register({
     name: 'assets_search',
     description:
-      'Search local and cloud creative assets by keyword, category, sub_category (e.g. hook, green-screen), media_type (video/image/audio), tags, or facets. Supports empty query when browsing cloud categories.',
+      'Search local and cloud creative assets by keyword, category, sub_category (e.g. hook, green-screen), media_type (video/image/audio), tags, or facets. Supports empty query when browsing cloud categories. Pass cloud_assets[].id to assets_cloud_save before calling assets_get.',
     parameters: objectParams({
       query: { type: 'string', description: 'Optional case-insensitive substring (empty string browses the selected category/sub_category)' },
       type: { type: 'string', description: 'Optional category filter (local: character/scene/style/prop/knowledge/custom; cloud also supports material/audio/all)' },
@@ -566,17 +577,17 @@ export function apply(ctx, config) {
       'Update an existing creative asset in the library (name, type, description, tags, or replace files).',
     parameters: objectParams({
       id: { type: 'string', required: true, description: 'Asset id (ast_…) or handle' },
-      name: { type: 'string', description: 'Updated display name' },
+      name: { type: 'string', description: 'Updated display name (1-40 chars, no slashes)' },
       type: {
         type: 'string',
         enum: ['character', 'scene', 'style', 'prop', 'knowledge', 'custom'],
         description: 'Updated category type',
       },
-      description: { type: 'string', description: 'Updated description' },
+      description: { type: 'string', description: 'Updated description (max 4000 chars)' },
       tags: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Updated tags array (replaces existing tags)',
+        description: 'Updated tags array (max 20 tags; replaces existing tags)',
       },
       files: {
         type: 'array',

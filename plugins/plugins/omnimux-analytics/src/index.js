@@ -210,8 +210,16 @@ function readSeat(ctx, name) {
 
 /** @param {unknown} value */
 function normalizeTimeRange(value) {
+  if (value === undefined || value === null || value === '') return '30d'
   const key = typeof value === 'string' ? value.trim() : ''
-  return Object.hasOwn(TIME_RANGE_DAYS, key) ? key : '30d'
+  if (!key) return '30d'
+  if (!Object.hasOwn(TIME_RANGE_DAYS, key)) {
+    throw Object.assign(
+      new Error(`timeRange must be one of: ${Object.keys(TIME_RANGE_DAYS).join(', ')}`),
+      { code: 'analytics-invalid-time-range', status: 400 },
+    )
+  }
+  return key
 }
 
 /**

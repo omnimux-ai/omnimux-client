@@ -249,11 +249,11 @@ export function createGroupGoalsService(ctx, {
     const { room } = await mutateRoom(roomId, async (nextRoom, state) => {
       const admin = (nextRoom.members ?? []).map(id => state.bots?.[id]).filter(Boolean).find(b => isAdminOf?.(nextRoom, b.id))
       if (action === 'show') {
-        if (isUser) {
-          return { noSave: true, text: nextRoom.goal ? ledgerLines(nextRoom.goal).join('\n') : noGoal(nextRoom) }
-        }
-        const member = state.bots?.[actor]
-        return { noSave: true, text: goalLedger(nextRoom, member ?? { id: actor }) }
+        const text = isUser
+          ? (nextRoom.goal ? ledgerLines(nextRoom.goal).join('\n') : noGoal(nextRoom))
+          : goalLedger(nextRoom, state.bots?.[actor] ?? { id: actor })
+        resultRef = text
+        return { noSave: true, text }
       }
       if (!isUser && !isMain?.(actor) && !isAdminOf?.(nextRoom, actor)) {
         throw new BotError(
