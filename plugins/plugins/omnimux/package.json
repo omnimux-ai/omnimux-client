@@ -32,6 +32,7 @@
     "scripts/catalog-diff.mjs",
     "scripts/catalog-snapshot.mjs",
     "scripts/export-voice-previews.mjs",
+    "scripts/tool-errors.mjs",
     "locale",
     "cordis.patch.yml",
     "LICENSE",

@@ -41,6 +41,7 @@ import { mountReader } from '../reader/mount.js'
 import { mountSessionModelInjector } from '../session/context-injector.js'
 import { mountCacheTelemetry } from '../session/cache-telemetry.js'
 import { mountTaskAnchor } from '../session/task-anchor.js'
+import { mountToolErrorLog } from '../session/tool-error-log.js'
 import { createSessionModelPreference } from '../session/model-preference.js'
 import { mountTemplatesTools } from '../templates/register.js'
 import { mountTextComplete } from '../text/mount.js'
@@ -423,6 +424,7 @@ export function apply(ctx, config = {}) {
   mountWorkbenchContextInjector(ctx, { mailbox, hubEvents })
   mountSessionModelInjector(ctx, { preference: sessionModelPreference })
   mountTaskAnchor(ctx, { sessionModelPreference })
+  mountToolErrorLog(ctx)
   mountCacheTelemetry(ctx)
   if (typeof ctx.on === 'function') mountCommentInjector(ctx)
   mountContractsPrompt(ctx)
