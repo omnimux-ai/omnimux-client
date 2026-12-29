@@ -507,4 +507,25 @@ test('Gateway Contract v2 derives vision_chat and document_analyze aliases stric
   const catalog = buildModelCatalog({ env: {}, snapshot: aliasSnapshot })
   assert.equal(catalog.defaults.analysis, 'gw-mm-doc')
   assert.equal(catalog.defaultsByOperation.vision_chat, 'gw-mm-doc')
+
+  // Local model whose gateway Contract v2 chat op strips media inputs must not keep a stale vision_chat alias.
+  const strippedSnapshot = {
+    ...base,
+    models: base.models.map((row) => row.id !== 'gemini-3.8-flash' ? row : {
+      ...row,
+      contract: {
+        ...row.contract,
+        operations: [{
+          id: 'chat',
+          executable: true,
+          inputs: [{ slot: 'prompt', type: 'text', required: true }],
+          output: { type: 'text' },
+        }],
+      },
+    }),
+  }
+  const strippedRt = getRuntimeContractIndex({ snapshot: strippedSnapshot })
+  const strippedAliases = strippedRt.index.get('gemini-3.8-flash')?.operations?.at(0)?.aliases ?? []
+  assert.equal(strippedAliases.includes('vision_chat'), false)
+  assert.equal(strippedAliases.includes('document_analyze'), false)
 })

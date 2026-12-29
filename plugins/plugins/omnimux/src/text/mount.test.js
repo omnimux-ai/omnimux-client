@@ -428,4 +428,100 @@ describe('mountTextComplete live catalog enum sync', () => {
     assert.equal(activeTool, null)
     assert.equal(onCatalogUpdated, null)
   })
+
+  it('fails closed on explicit empty snapshot, promotes enabled vision_chat fallback, contains read/re-entrancy errors, and retries failed [] refresh', (t) => {
+    t.after(() => resetCurrentSnapshotResolver())
+    const text = parseTextConfig(undefined)
+    const gate = parseGateConfig({ models: { textComplete: { 'gemini-4-argon': false } } })
+
+    // Explicit empty snapshot (e.g. access-denied) must not resurrect local YAML models.
+    const emptySnap = makeSnapshot({ models: [], defaults: {} })
+    assert.deepEqual(resolveTextToolModelIds(text, parseGateConfig(undefined), emptySnap), [])
+
+    // When defaults.chat is gate-disabled, promote the enabled defaults.vision_chat model.
+    const fallbackSnap = makeSnapshot({
+      models: ['gemini-4-argon', 'gemini-4-hydrogen', 'gemini-4-carbon'],
+      defaults: { chat: 'gemini-4-argon', vision_chat: 'gemini-4-carbon' },
+    })
+    assert.deepEqual(resolveTextToolModelIds(text, gate, fallbackSnap), ['gemini-4-carbon', 'gemini-4-hydrogen'])
+
+    // Lifecycle resilience: throwing resolver keeps current tool; failed register([]) retries; re-entrancy stays single.
+    let current = makeSnapshot({
+      models: ['gemini-4-hydrogen'],
+      defaults: { chat: 'gemini-4-hydrogen' },
+    })
+    let shouldThrowRead = false
+    setCurrentSnapshotResolver(() => {
+      if (shouldThrowRead) throw new Error('snapshot error')
+      return { snapshot: current, source: 'cache', digest: null }
+    })
+
+    let activeCount = 0
+    let maxActive = 0
+    let failNextRegister = false
+    let triggerReentry = false
+    let registerCalls = 0
+    let onCatalogUpdated = null
+    let warnings = 0
+    const ctx = {
+      logger: { warn() { warnings += 1 } },
+      tools: {
+        register(tool) {
+          registerCalls += 1
+          if (failNextRegister) {
+            failNextRegister = false
+            throw new Error('register boom')
+          }
+          activeCount += 1
+          maxActive = Math.max(maxActive, activeCount)
+          if (triggerReentry) {
+            triggerReentry = false
+            onCatalogUpdated?.()
+          }
+          let removed = false
+          return () => {
+            if (!removed) {
+              removed = true
+              activeCount -= 1
+            }
+          }
+        },
+      },
+      on(event, fn) {
+        if (event === 'omnimux/model-catalog-updated') {
+          onCatalogUpdated = fn
+          return () => { onCatalogUpdated = null }
+        }
+        return () => {}
+      },
+      provide() {},
+    }
+
+    mountTextComplete(ctx, { text, gate: parseGateConfig(undefined) }, {}, () => {})
+    assert.equal(activeCount, 1)
+
+    // Resolver throw during refresh is contained and keeps the live tool registered.
+    shouldThrowRead = true
+    assert.doesNotThrow(() => onCatalogUpdated())
+    assert.equal(activeCount, 1)
+    assert.equal(warnings, 1)
+    shouldThrowRead = false
+
+    // Failed register on [] resets registeredIds to null so a subsequent [] update retries.
+    current = makeSnapshot({ models: [], defaults: {} })
+    failNextRegister = true
+    onCatalogUpdated()
+    assert.equal(activeCount, 0)
+    const callsAfterFail = registerCalls
+    onCatalogUpdated()
+    assert.equal(registerCalls, callsAfterFail + 1)
+    assert.equal(activeCount, 1)
+
+    // Re-entrant event fired synchronously inside register() queues one clean pass without double registration.
+    current = makeSnapshot({ models: ['gemini-4-carbon'], defaults: { chat: 'gemini-4-carbon' } })
+    triggerReentry = true
+    onCatalogUpdated()
+    assert.equal(activeCount, 1)
+    assert.equal(maxActive, 1)
+  })
 })

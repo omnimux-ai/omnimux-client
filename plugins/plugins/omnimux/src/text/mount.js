@@ -20,14 +20,15 @@ import { executeOmnimuxText } from './execute.js'
  */
 export function resolveTextToolModelIds(text, gate, snapshot = resolveCurrentSnapshot().snapshot) {
   const enabled = enabledTextModels(text, gate, getGatewayTextRows({ snapshot }))
+  const hasExplicitCatalog = Boolean(snapshot && Array.isArray(snapshot.models))
   const gatewayIds = snapshot ? new Set(usableSnapshotModels(snapshot).keys()) : null
-  const scoped = gatewayIds && gatewayIds.size > 0
+  const scoped = hasExplicitCatalog
     ? enabled.filter((row) => gatewayIds.has(row.id))
-    : enabled
+    : (gatewayIds && gatewayIds.size > 0 ? enabled.filter((row) => gatewayIds.has(row.id)) : enabled)
   const ids = scoped.map((row) => row.id)
-  const preferred = (typeof snapshot?.defaults?.chat === 'string' && snapshot.defaults.chat.trim())
-    || (typeof snapshot?.defaults?.vision_chat === 'string' && snapshot.defaults.vision_chat.trim())
-    || ''
+  const preferred = [snapshot?.defaults?.chat, snapshot?.defaults?.vision_chat]
+    .map((value) => (typeof value === 'string' ? value.trim() : ''))
+    .find((id) => id && ids.includes(id)) || ''
   if (preferred) {
     const idx = ids.indexOf(preferred)
     if (idx > 0) {
@@ -203,27 +204,60 @@ export function mountTextComplete(ctx, hub, jsonOut, onError, deps = {}) {
   })
 
   let disposed = false
+  let syncing = false
+  let syncPending = false
+  /** @type {string[] | null} */
   let registeredIds = resolveTextToolModelIds(hub.text, gate)
   let disposeTool = registerTextCompleteTool(registeredIds)
 
   const syncRegistration = () => {
     if (disposed) return
-    const nextIds = resolveTextToolModelIds(hub.text, gate)
-    if (nextIds.length === registeredIds.length && nextIds.every((id, index) => id === registeredIds[index])) {
+    if (syncing) {
+      syncPending = true
       return
     }
-    if (typeof disposeTool === 'function') {
-      disposeTool()
-      disposeTool = null
-    }
-    registeredIds = []
+    syncing = true
     try {
-      disposeTool = registerTextCompleteTool(nextIds)
-      registeredIds = nextIds
-    } catch (error) {
-      ctx.logger?.warn?.('omnimux: failed to refresh omnimux_text_complete registration', {
-        message: error instanceof Error ? error.message : String(error),
-      })
+      do {
+        syncPending = false
+        if (disposed) return
+        let nextIds
+        try {
+          nextIds = resolveTextToolModelIds(hub.text, gate)
+        } catch (error) {
+          ctx.logger?.warn?.('omnimux: failed to resolve omnimux_text_complete models during refresh', {
+            message: error instanceof Error ? error.message : String(error),
+          })
+          return
+        }
+        if (
+          Array.isArray(registeredIds)
+          && nextIds.length === registeredIds.length
+          && nextIds.every((id, index) => id === registeredIds[index])
+        ) {
+          continue
+        }
+        if (typeof disposeTool === 'function') {
+          disposeTool()
+          disposeTool = null
+        }
+        registeredIds = null
+        try {
+          const nextDispose = registerTextCompleteTool(nextIds)
+          if (disposed) {
+            if (typeof nextDispose === 'function') nextDispose()
+            return
+          }
+          disposeTool = nextDispose
+          registeredIds = nextIds
+        } catch (error) {
+          ctx.logger?.warn?.('omnimux: failed to refresh omnimux_text_complete registration', {
+            message: error instanceof Error ? error.message : String(error),
+          })
+        }
+      } while (!disposed && syncPending)
+    } finally {
+      syncing = false
     }
   }
 

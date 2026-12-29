@@ -16,6 +16,7 @@ import {
   loadDispositions,
 } from '../dispositions.js'
 import { GUARD_CODES } from './codes.js'
+import { solveAssetAssignment } from '../../../../lib/generation-core.js'
 import { operationAcceptsAssets } from './slots.js'
 
 /**
@@ -409,10 +410,15 @@ export function findReadySameFamilyModels(index, model, opts = {}) {
         seam: opts.seam,
       }).ok) return false
       if (hasMediaAssets) {
-        const candidateAssets = isH3AutoDlLipSync(candidate.id, o.id)
+        const h3LipSync = isH3AutoDlLipSync(candidate.id, o.id)
+          && (!o.gatewayProtocol || o.gatewayProtocol === 'openai_video')
+        const candidateAssets = h3LipSync
           ? resolveH3LipSyncSlotAliases(opts.assets, o.inputs)
           : opts.assets
-        if (!operationAcceptsAssets(o, candidateAssets, { prompt: opts.prompt, requireMins: false }).ok) return false
+        // Reject only hard incompatibilities so unknown metadata (`pending`) does
+        // not hide valid siblings from callers that have not probed size/duration.
+        const solved = solveAssetAssignment(o, candidateAssets, { prompt: opts.prompt }, { strategy: 'legacy', mode: 'accept' })
+        if (solved.status === 'rejected') return false
       }
       return true
     })

@@ -250,5 +250,37 @@ describe('submit-guard same-family alternative model suggestions', () => {
     assert.ok(exactMatch.includes('gemini-4-av'))
     assert.ok(exactMatch.includes('gemini-4-vis-only'))
     assert.equal(exactMatch.includes('gemini-4-text-only'), false)
+
+    // Missing sizeBytes/durationSec (pending METADATA_UNKNOWN) must not drop valid siblings declaring size/duration caps.
+    const cappedSnapshot = {
+      ...liveSnapshot,
+      models: liveSnapshot.models.map((row) => row.id !== 'gemini-4-av' ? row : {
+        ...row,
+        contract: {
+          ...row.contract,
+          operations: [{
+            id: 'chat',
+            executable: true,
+            inputs: [
+              { slot: 'prompt', type: 'text', required: true },
+              { slot: 'audio', type: 'audio', required: false, maxSizeMb: 20, maxDurationSec: 300 },
+            ],
+            output: { type: 'text' },
+          }],
+        },
+      }),
+    }
+    const cappedRt = getRuntimeContractIndex({ snapshot: cappedSnapshot })
+    const rejectedUnknownMeta = guardSubmit(
+      {
+        model: 'gemini-3.8-flash',
+        operation: 'vision_chat',
+        prompt: 'listen',
+        assets: [{ type: 'audio', pathOrUrl: 'https://example.test/a.mp3', mime: 'audio/mpeg' }],
+      },
+      { index: cappedRt.index, snapshot: cappedSnapshot, seam: 'textComplete', capability: 'text', outputType: 'text' },
+    )
+    assert.equal(rejectedUnknownMeta.ok, false)
+    assert.ok(rejectedUnknownMeta.details?.suggestedModels?.includes('gemini-4-av'))
   })
 })
