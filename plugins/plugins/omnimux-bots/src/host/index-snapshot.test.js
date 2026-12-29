@@ -19,6 +19,24 @@ test('extractPreviewFromEvents surfaces Interrupted by user when latest turn/end
   ]
   assert.deepEqual(extractPreviewFromEvents(events), { preview: 'Interrupted by user', at: 150 })
 
+  const objectUserAbort = [
+    ...events.slice(0, 2),
+    { type: 'turn/end', ts: 160, data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } },
+  ]
+  assert.deepEqual(extractPreviewFromEvents(objectUserAbort), { preview: 'Interrupted by user', at: 160 })
+
+  const objectInterrupted = [
+    ...events.slice(0, 2),
+    { type: 'turn/end', ts: 170, data: { reason: { kind: 'interrupted' } } },
+  ]
+  assert.deepEqual(extractPreviewFromEvents(objectInterrupted), { preview: 'Interrupted by user', at: 170 })
+
+  const objectDisposed = [
+    ...events.slice(0, 2),
+    { type: 'turn/end', ts: 180, data: { reason: { kind: 'aborted', reason: { kind: 'disposed' } } } },
+  ]
+  assert.deepEqual(extractPreviewFromEvents(objectDisposed), { preview: 'Starting analysis', at: 180 })
+
   const afterReply = [
     ...events,
     { type: 'assistant/message', ts: 200, data: { content: 'Recovered final answer' } },
@@ -34,7 +52,7 @@ test('cold session preview hydration reads passively via sessionController.event
       { type: 'assistant/message', ts: 5000, data: { content: '你好！你想让我先跟进哪项社媒工作？' } },
     ],
     's-cold-2': [
-      { type: 'turn/end', ts: 6000, data: { reason: 'cancelled' } },
+      { type: 'turn/end', ts: 6000, data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } },
     ],
     's-cold-3': [],
   }
@@ -77,6 +95,8 @@ test('cold session preview hydration reads passively via sessionController.event
   })
 
   try {
+    // Non-preview event on an unhydrated cold session must not poison the cache or suppress hydration.
+    snapApi.recordSessionEvent('s-cold-1', { type: 'turn/start', ts: 4000, data: {} })
     const first = snapApi.snapshot()
     assert.equal(first.botActivity.b1.lastMessagePreview, '')
     await flushAsync(140)
@@ -103,6 +123,56 @@ test('cold session preview hydration reads passively via sessionController.event
     assert.equal(third.botActivity.b1.lastActivityAt, 9000)
     await flushAsync(140)
     assert.equal(hydratedCount, notifyBefore + 1)
+
+    // Stale out-of-order event must not overwrite a newer preview.
+    snapApi.recordSessionEvent('s-cold-1', { type: 'assistant/message', ts: 3000, data: { content: '过期旧回复' } })
+    assert.equal(snapApi.snapshot().botActivity.b1.lastMessagePreview, '实时最新回复')
+  } finally {
+    snapApi.dispose()
+  }
+})
+
+test('live timestamp-less preview survives in-flight cold read', async () => {
+  let resolveCold
+  let calls = 0
+  const ctx = {
+    sessions: new Map(),
+    agents: new Map(),
+    sessionController: {
+      events() {
+        calls += 1
+        return new Promise(resolve => { resolveCold = resolve })
+      },
+    },
+    logger: { warn() {} },
+  }
+  const snapApi = createRuntimeSnapshot(ctx, {
+    getState: () => ({
+      revision: 1,
+      mainBotIds: [],
+      bots: { b1: { id: 'b1', sessionId: 's-race', updatedAt: 1, tasks: [] } },
+      sections: [],
+      rooms: {},
+      privateArchives: [],
+      prefs: {},
+    }),
+    getOwned: () => new Map([['s-race', { blocked: false }]]),
+    isQuarantined: () => false,
+    getRoomRelay: () => ({ view: () => ({}) }),
+    services: {},
+    onActivityHydrated: () => {},
+  })
+  try {
+    snapApi.snapshot()
+    snapApi.recordSessionEvent('s-race', { type: 'assistant/message', data: { content: '无时间戳实时回复' } })
+    resolveCold({
+      cursor: 1,
+      records: [{ event: { type: 'assistant/message', ts: 5000, data: { content: '历史旧回复' } } }],
+      hasMore: false,
+    })
+    await flushAsync(100)
+    assert.equal(calls, 1)
+    assert.equal(snapApi.snapshot().botActivity.b1.lastMessagePreview, '无时间戳实时回复')
   } finally {
     snapApi.dispose()
   }

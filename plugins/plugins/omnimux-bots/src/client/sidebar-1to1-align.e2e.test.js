@@ -296,9 +296,14 @@ test('BotTree 1:1 header, collapsible search, expanded 主聊天 exclusive highl
   assert.equal(doc.querySelector('div[data-row-kind="bot"][data-bot-id="b-lead"] .omx-bot-children').parentElement.hasAttribute('hidden'), true)
   assert.equal(doc.querySelector('div[data-row-kind="bot"][data-bot-id="b-test"] button[data-sub-kind="home"]').getAttribute('aria-current'), 'page')
 
-  // Delayed BotHoverCard opens after 360ms, exposes Main badge/role/full age, zero middot, closes on Escape
+  // Delayed BotHoverCard opens after 360ms, exposes Main badge/role/full age, zero middot, stays open when moving onto end controls, closes on Escape
+  const leadLine = leadParentBtn.closest('.omx-bot-line')
+  const triggerPointer = (el, type, init = {}) => {
+    const Ctor = dom.window.PointerEvent ?? dom.window.MouseEvent
+    el.dispatchEvent(new Ctor(type, { bubbles: true, ...init }))
+  }
   await React.act(async () => {
-    leadParentBtn.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }))
+    triggerPointer(leadLine, 'pointerover')
     await new Promise(resolve => setTimeout(resolve, HOVER_OPEN_DELAY_MS + 40))
   })
   const hoverCard = doc.body.querySelector('.omx-bot-hover-popover')
@@ -308,6 +313,13 @@ test('BotTree 1:1 header, collapsible search, expanded 主聊天 exclusive highl
   assert.match(hoverCard.textContent, /26 天前/)
   assert.equal(hoverCard.textContent.includes('·'), false)
 
+  // Moving from SessionRow to sibling end-controls inside .omx-bot-line keeps card open.
+  const endBtn = leadLine.querySelector('.omx-bot-row-end-controls button')
+  await React.act(async () => {
+    triggerPointer(leadLine, 'pointerout', { relatedTarget: endBtn })
+  })
+  assert.ok(doc.body.querySelector('.omx-bot-hover-popover'))
+
   await React.act(async () => {
     doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   })
@@ -315,7 +327,7 @@ test('BotTree 1:1 header, collapsible search, expanded 主聊天 exclusive highl
 
   // Re-open hover card and verify scroll dismisses it
   await React.act(async () => {
-    leadParentBtn.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }))
+    triggerPointer(leadLine, 'pointerover')
     await new Promise(resolve => setTimeout(resolve, HOVER_OPEN_DELAY_MS + 40))
   })
   assert.ok(doc.body.querySelector('.omx-bot-hover-popover'))
@@ -400,7 +412,7 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
       --dsw-alias-border-l3: rgba(0, 0, 0, 0.12);
       --dsw-alias-label-primary: rgb(15, 17, 21);
       --dsw-alias-label-secondary: rgb(78, 84, 95);
-      --dsw-alias-label-tertiary: rgb(96, 103, 114);
+      --dsw-alias-label-tertiary: rgb(129, 133, 140);
       --dsw-alias-label-on-color: rgb(255, 255, 255);
       --dsw-alias-state-warn-primary: rgb(217, 119, 6);
       --dsw-alias-state-warn-label: rgb(180, 83, 9);
@@ -481,6 +493,8 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
           nameWidths,
           minFont,
           subContrast: contrast(parseRgb(getComputedStyle(subEl).color), parseRgb(getComputedStyle(sidebar).backgroundColor)),
+          timeContrast: contrast(parseRgb(getComputedStyle(leadTime).color), parseRgb(getComputedStyle(sidebar).backgroundColor)),
+          headerContrast: contrast(parseRgb(getComputedStyle(headerLabel).color), parseRgb(getComputedStyle(sidebar).backgroundColor)),
           menuBackdrop: menuStyle.backdropFilter || 'none',
           hoverBackdrop: hoverStyle.backdropFilter || 'none',
           menuAlpha: parseRgb(menuStyle.backgroundColor).a,
@@ -503,6 +517,8 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
     assert.equal(m.leadTimeOpacity, 1, `${label}: expanded active Bot timestamp must stay visible at rest`)
     assert.ok(m.minFont >= 12, `${label}: min font ${m.minFont} < 12px`)
     assert.ok(m.subContrast >= 4.5, `${label}: subtitle contrast ${m.subContrast.toFixed(2)} < 4.5`)
+    assert.ok(m.timeContrast >= 4.5, `${label}: timestamp contrast ${m.timeContrast.toFixed(2)} < 4.5`)
+    assert.ok(m.headerContrast >= 4.5, `${label}: header contrast ${m.headerContrast.toFixed(2)} < 4.5`)
     assert.equal(m.menuBackdrop, 'none', `${label}: menu popover must not use backdrop-filter`)
     assert.equal(m.hoverBackdrop, 'none', `${label}: hover popover must not use backdrop-filter`)
     assert.ok(m.menuAlpha >= 0.94, `${label}: menu alpha ${m.menuAlpha} < 0.94`)

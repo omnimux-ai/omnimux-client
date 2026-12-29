@@ -140,7 +140,8 @@ async function mountRuntime(ctx, domain, options = {}) {
   const offPreviewEvent = typeof ctx.on === 'function'
     ? ctx.on('session/event', (session, event) => {
       const sid = session?.id
-      if (sid && owned.has(sid)) snapshotRuntime.recordSessionEvent(sid, event)
+      const owner = sid ? owned.get(sid) : undefined
+      if (owner && !owner.blocked) snapshotRuntime.recordSessionEvent(sid, event)
     })
     : undefined
 

@@ -79,10 +79,6 @@ export function SessionRow({
     data-pinned={pinned ? 'true' : undefined}
     aria-current={isSelected ? 'page' : undefined}
     onPointerDown={onPointerDownRow}
-    onPointerEnter={onHoverEnter}
-    onPointerLeave={onHoverLeave}
-    onMouseEnter={onHoverEnter}
-    onMouseLeave={onHoverLeave}
     onClick={() => openSession(sessionId)}>
     {leading ?? (Icon ? <Icon size={14} aria-hidden="true" /> : null)}
     {useRowBody ? (
@@ -182,6 +178,8 @@ function GroupRow({ room, roomRow, botsById, snapshot, isCurrentRoom, readOnly =
     onDragStart={readOnly ? undefined : event => { onDismissHover?.(); onDragStartEntry?.(event, { kind: 'group', id: room.id, sectionId: room.sectionId ?? '' }) }}
     onDragEnd={onDragEndEntry}
     onContextMenu={event => { onDismissHover?.(); onContextMenu?.(event, room) }}
+    onPointerEnter={event => onHoverEnter?.(event, { kind: 'group', id: room.id })}
+    onPointerLeave={event => onHoverLeave?.(event)}
   >
     <SessionRow
       sessionId={room.id}
@@ -197,8 +195,6 @@ function GroupRow({ room, roomRow, botsById, snapshot, isCurrentRoom, readOnly =
       rowKind="group"
       roomId={room.id}
       onPointerDownRow={onDismissHover}
-      onHoverEnter={event => onHoverEnter?.(event, { kind: 'group', id: room.id })}
-      onHoverLeave={event => onHoverLeave?.(event)}
       t={t}
     />
   </div>
@@ -402,6 +398,8 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
       onDragStart={readOnly ? undefined : event => { onDismissHover?.(); onDragStartEntry?.(event, { kind: 'bot', id: bot.id, sectionId: bot.sectionId ?? '' }) }}
       onDragEnd={onDragEndEntry}
       onContextMenu={event => { onDismissHover?.(); onContextMenu?.(event, bot, { isMain, isRunning: liveStatus === 'running' }) }}
+      onPointerEnter={event => onHoverEnter?.(event, { kind: 'bot', id: bot.id })}
+      onPointerLeave={event => onHoverLeave?.(event)}
     >
       <SessionRow
         sessionId={bot.sessionId}
@@ -420,8 +418,6 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
         botId={bot.id}
         pinned={bot.pinned === true}
         onPointerDownRow={onDismissHover}
-        onHoverEnter={event => onHoverEnter?.(event, { kind: 'bot', id: bot.id })}
-        onHoverLeave={event => onHoverLeave?.(event)}
         t={t}
       />
       <span className="omx-bot-row-end-controls">
@@ -765,6 +761,9 @@ export function BotTree({
     }
     const active = hoverCardActiveRef.current
     if (!active) return
+    if (event?.relatedTarget && active.anchorEl?.contains?.(event.relatedTarget)) {
+      return
+    }
     if (event?.pointerType === 'touch') {
       dismissHoverCard()
       return
@@ -775,12 +774,18 @@ export function BotTree({
       scheduleHoverClose()
       return
     }
-    const exit = {
-      x: anchorRect.right,
-      y: Number.isFinite(event?.clientY)
-        ? Math.max(anchorRect.top, Math.min(anchorRect.bottom, event.clientY))
-        : (anchorRect.top + anchorRect.bottom) / 2,
-    }
+    const clamp = (val, min, max) => Math.max(min, Math.min(max, val))
+    const exitX = cardRect.left >= anchorRect.right - 2
+      ? anchorRect.right
+      : cardRect.right <= anchorRect.left + 2
+        ? anchorRect.left
+        : clamp(Number.isFinite(event?.clientX) ? event.clientX : (anchorRect.left + anchorRect.right) / 2, anchorRect.left, anchorRect.right)
+    const exitY = cardRect.top >= anchorRect.bottom - 2
+      ? anchorRect.bottom
+      : cardRect.bottom <= anchorRect.top + 2
+        ? anchorRect.top
+        : clamp(Number.isFinite(event?.clientY) ? event.clientY : (anchorRect.top + anchorRect.bottom) / 2, anchorRect.top, anchorRect.bottom)
+    const exit = { x: exitX, y: exitY }
     if (hoverCrossingCleanupRef.current) {
       hoverCrossingCleanupRef.current()
       hoverCrossingCleanupRef.current = null
@@ -966,9 +971,11 @@ export function BotTree({
     // Bind natively so stopPropagation runs before DSH scrollArea's bubble-phase wheel handoff listener.
     scroller.addEventListener('wheel', handleNativeWheel, { passive: true })
     scroller.addEventListener('scroll', handleScroll, { passive: true })
+    window.addEventListener('scroll', handleScroll, { capture: true, passive: true })
     return () => {
       scroller.removeEventListener('wheel', handleNativeWheel)
       scroller.removeEventListener('scroll', handleScroll)
+      window.removeEventListener('scroll', handleScroll, true)
     }
   }, [wide])
 

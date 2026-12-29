@@ -83,6 +83,8 @@ export function BotHoverCard({
   const [pos, setPos] = useState({ top: 56, left: 248, width: HOVER_CARD_WIDTH })
 
   const activeId = kind === 'group' ? room?.id : bot?.id
+  const botPreviewKey = kind === 'bot' ? `${bot?.id ?? ''}:${activity?.lastMessagePreview ?? ''}:${activity?.lastActivityAt ?? 0}:${liveStatus}` : ''
+  const groupPreviewKey = kind === 'group' ? `${room?.id ?? ''}:${memberBots.length}:${roomRow?.lastRow?.ts ?? roomRow?.lastRow?.at ?? 0}:${roomRow?.lastRow?.text ?? ''}:${urgentCount}` : ''
 
   useLayoutEffect(() => {
     if (!open || !anchorEl) return undefined
@@ -94,7 +96,7 @@ export function BotHoverCard({
     measure()
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
-  }, [open, anchorEl, kind, activeId, cardRef, memberBots.length])
+  }, [open, anchorEl, kind, activeId, cardRef, botPreviewKey, groupPreviewKey])
 
   if (!open) return null
   if (kind === 'bot' && !bot) return null
@@ -131,8 +133,6 @@ export function BotHoverCard({
         style={cardStyle}
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
-        onMouseEnter={onPointerEnter}
-        onMouseLeave={onPointerLeave}
         onClick={event => event.stopPropagation()}
       >
         <div className="omx-hover-card-head">
@@ -173,10 +173,10 @@ export function BotHoverCard({
 
         {shownMembers.length > 0 && (
           <div className="omx-hover-card-members">
-            {shownMembers.map(member => {
+            {shownMembers.map((member, idx) => {
               const speaking = speakerIds.has(member.id)
               return (
-                <div key={member.id} className="omx-hover-member-row">
+                <div key={`${member.id}-${idx}`} className="omx-hover-member-row">
                   <span className="omx-hover-member-avatar" data-color={member.color || 'green'}>
                     <BotAvatar bot={member} size={18} />
                   </span>

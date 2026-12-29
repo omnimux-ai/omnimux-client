@@ -42,6 +42,18 @@ function convexHull(points) {
 export function inHoverCardGraceArea(pointer, exit, cardRect, exitPad = EXIT_PAD_DEFAULT) {
   if (!pointer || !exit || !cardRect) return false
   if (
+    !Number.isFinite(pointer.x)
+    || !Number.isFinite(pointer.y)
+    || !Number.isFinite(exit.x)
+    || !Number.isFinite(exit.y)
+    || !Number.isFinite(cardRect.left)
+    || !Number.isFinite(cardRect.right)
+    || !Number.isFinite(cardRect.top)
+    || !Number.isFinite(cardRect.bottom)
+  ) {
+    return false
+  }
+  if (
     pointer.x >= cardRect.left
     && pointer.x <= cardRect.right
     && pointer.y >= cardRect.top
@@ -76,7 +88,7 @@ export function inHoverCardGraceArea(pointer, exit, cardRect, exitPad = EXIT_PAD
 export function computeHoverCardPosition(anchorRect, cardSize, viewport) {
   const vw = Number.isFinite(viewport?.width) && viewport.width > 0 ? viewport.width : 1280
   const vh = Number.isFinite(viewport?.height) && viewport.height > 0 ? viewport.height : 800
-  const width = Math.min(HOVER_CARD_WIDTH, Math.max(240, vw - VIEWPORT_MARGIN * 2))
+  const width = Math.min(HOVER_CARD_WIDTH, Math.max(0, vw - VIEWPORT_MARGIN * 2))
   const measuredH = Number.isFinite(cardSize?.height) && cardSize.height > 0
     ? Math.min(cardSize.height, Math.max(80, vh - VIEWPORT_MARGIN * 2))
     : 120
@@ -141,8 +153,9 @@ function firstInstructionLine(raw) {
     .map(part => part.trim())
     .find(Boolean)
   if (!line) return ''
-  return line.length > INSTRUCTION_FALLBACK_MAX
-    ? `${Array.from(line).slice(0, INSTRUCTION_FALLBACK_MAX).join('')}…`
+  const chars = Array.from(line)
+  return chars.length > INSTRUCTION_FALLBACK_MAX
+    ? `${chars.slice(0, INSTRUCTION_FALLBACK_MAX).join('')}…`
     : line
 }
 
