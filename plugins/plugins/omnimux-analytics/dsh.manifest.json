@@ -1,12 +1,18 @@
 {
   "id": "omnimux-analytics",
   "name": "omnimux-analytics",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "tier": "tier-2-vertical",
   "entrypoint": "src/index.js",
   "status": "active",
   "description": "无界面使用统计与遥测插件；社媒效果分析已合并入社媒运营（omnimux-social）。",
-  "tags": ["analytics", "telemetry", "umami", "tracking", "metrics"],
+  "tags": [
+    "analytics",
+    "telemetry",
+    "umami",
+    "tracking",
+    "metrics"
+  ],
   "capabilities": {
     "tools": [
       {
@@ -25,12 +31,16 @@
       }
     ],
     "seamsProvided": [],
-    "seamsConsumed": ["omnimuxAnalytics"],
+    "seamsConsumed": [
+      "omnimuxAnalytics"
+    ],
     "slots": [],
     "storageDomains": []
   },
   "dependencies": {
-    "requiredPlugins": ["omnimux"],
+    "requiredPlugins": [
+      "omnimux"
+    ],
     "systemBinaries": []
   }
 }
