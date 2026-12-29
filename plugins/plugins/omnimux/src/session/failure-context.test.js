@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  MAX_SAFE_MESSAGE_CHARS,
+  classifyProviderChannel,
+  createSessionFailureTracker,
+  mountSessionFailureTracker,
+  sanitizeFailureRecord,
+} from './failure-context.js'
+import { SESSION_FAILURE_ROUTE, registerSessionFailureRoutes } from './failure-http.js'
+
+describe('classifyProviderChannel', () => {
+  it('separates byok-, official, local-cli, and unknown providers', () => {
+    assert.deepEqual(classifyProviderChannel('byok-anthropic'), {
+      channelType: 'byok',
+      byokProvider: 'anthropic',
+    })
+    assert.deepEqual(classifyProviderChannel('byok-openai'), {
+      channelType: 'byok',
+      byokProvider: 'openai',
+    })
+    assert.deepEqual(classifyProviderChannel('omnimux'), {
+      channelType: 'official',
+      byokProvider: null,
+    })
+    assert.deepEqual(classifyProviderChannel('omnimux-cloud'), {
+      channelType: 'official',
+      byokProvider: null,
+    })
+    assert.deepEqual(classifyProviderChannel('account'), {
+      channelType: 'official',
+      byokProvider: null,
+    })
+    assert.deepEqual(classifyProviderChannel('openai-codex'), {
+      channelType: 'local-cli',
+      byokProvider: null,
+    })
+    assert.deepEqual(classifyProviderChannel('claude-code'), {
+      channelType: 'local-cli',
+      byokProvider: null,
+    })
+    assert.deepEqual(classifyProviderChannel('acp-custom'), {
+      channelType: 'local-cli',
+      byokProvider: null,
+    })
+    assert.deepEqual(classifyProviderChannel('mystery-provider'), {
+      channelType: 'unknown',
+      byokProvider: null,
+    })
+    assert.deepEqual(classifyProviderChannel(''), {
+      channelType: 'unknown',
+      byokProvider: null,
+    })
+  })
+})
+
+describe('sanitizeFailureRecord', () => {
+  it('redacts secrets, strips non-whitelisted fields, and caps message length', () => {
+    const longSecret = `Authorization: Bearer super_secret_token_123 sk-proj-abcdefghijkl ${'x'.repeat(MAX_SAFE_MESSAGE_CHARS + 50)}`
+    const rec = sanitizeFailureRecord({
+      sessionId: 'sess-1',
+      seq: 12,
+      turn: 3,
+      step: 1,
+      code: 'AUTH',
+      message: longSecret,
+      provider: 'byok-anthropic',
+      model: 'claude-sonnet-4-5',
+      status: 401,
+      durationMs: 412.6,
+      rawBody: '{"secret":"must-not-leak"}',
+      headers: { authorization: 'Bearer abc' },
+    })
+
+    assert.equal(rec.channelType, 'byok')
+    assert.equal(rec.byokProvider, 'anthropic')
+    assert.equal(rec.status, 401)
+    assert.equal(rec.durationMs, 413)
+    assert.ok(!('rawBody' in rec))
+    assert.ok(!('headers' in rec))
+    assert.ok(!rec.message.includes('super_secret_token_123'))
+    assert.ok(!rec.message.includes('sk-proj-abcdefghijkl'))
+    assert.ok(rec.message.length <= MAX_SAFE_MESSAGE_CHARS + 1)
+  })
+})
+
+describe('mountSessionFailureTracker', () => {
+  it('merges agent/request-finish metadata into turn/end, preserves next(), enforces LRU, and cleans up on dispose', () => {
+    const handlers = new Map()
+    const effects = []
+    const ctx = {
+      on(event, fn) {
+        handlers.set(event, fn)
+        return () => handlers.delete(event)
+      },
+      effect(factory) {
+        effects.push(factory())
+      },
+    }
+
+    const tracker = mountSessionFailureTracker(ctx, { maxSessions: 2, now: () => '2026-12-29T10:00:00.000Z' })
+    let nextCalled = false
+    const nextResult = handlers.get('agent/request-finish')({
+      agent: { session: { id: 's-1' } },
+      turn: 2,
+      step: 1,
+      config: { provider: 'byok-anthropic', model: 'claude-sonnet-4-5' },
+      reason: { kind: 'error', failure: { code: 'AUTH', message: 'Invalid key sk-1234567890', status: 401 } },
+      durationMs: 620,
+    }, () => {
+      nextCalled = true
+      return 'continued'
+    })
+    assert.equal(nextCalled, true)
+    assert.equal(nextResult, 'continued')
+
+    handlers.get('session/event')({ id: 's-1' }, {
+      type: 'turn/end',
+      seq: 20,
+      data: { turn: 2, reason: { kind: 'error', error: { code: 'AUTH', message: 'Auth failed' } } },
+    })
+
+    const saved = tracker.getFailure('s-1', { seq: 20 })
+    assert.equal(saved.channelType, 'byok')
+    assert.equal(saved.byokProvider, 'anthropic')
+    assert.equal(saved.provider, 'byok-anthropic')
+    assert.equal(saved.model, 'claude-sonnet-4-5')
+    assert.equal(saved.status, 401)
+    assert.equal(saved.durationMs, 620)
+    assert.equal(saved.code, 'AUTH')
+
+    // LRU cap of 2 sessions
+    tracker.recordTurnEndError({ sessionId: 's-2', seq: 1, turn: 1, code: 'RATE_LIMIT' })
+    tracker.recordTurnEndError({ sessionId: 's-3', seq: 2, turn: 1, code: 'TIMEOUT' })
+    assert.equal(tracker.sessionCount(), 2)
+    assert.equal(tracker.getFailure('s-1'), null)
+
+    // session/disposed cleans up the session
+    handlers.get('session/disposed')({ id: 's-2' })
+    assert.equal(tracker.getFailure('s-2'), null)
+    assert.equal(tracker.sessionCount(), 1)
+
+    tracker.dispose()
+    assert.equal(handlers.size, 0)
+  })
+})
+
+function makeMockRes() {
+  return {
+    statusCode: 0,
+    headers: {},
+    body: '',
+    writeHead(status, headers) {
+      this.statusCode = status
+      this.headers = headers || {}
+    },
+    end(payload) {
+      this.body = payload || ''
+    },
+  }
+}
+
+describe('registerSessionFailureRoutes', () => {
+  it('serves GET failure lookups, rejects missing sessionId, non-GET, and denied peers', async () => {
+    let registeredRoute = null
+    const tracker = createSessionFailureTracker({ now: () => '2026-12-29T10:00:00.000Z' })
+    tracker.recordTurnEndError({
+      sessionId: 'sess-a',
+      seq: 7,
+      turn: 1,
+      code: 'RATE_LIMIT',
+      provider: 'omnimux',
+      model: 'gemini-2-5-pro',
+    })
+    tracker.recordTurnEndError({
+      sessionId: 'sess-a',
+      seq: 19,
+      turn: 3,
+      code: 'TIMEOUT',
+      provider: 'omnimux',
+      model: 'gpt-5-2',
+    })
+
+    let deniedCode = undefined
+    const stop = registerSessionFailureRoutes({
+      register(route) {
+        registeredRoute = route
+        return () => { registeredRoute = null }
+      },
+    }, {
+      tracker,
+      getConnection: () => ({ requestRejection: () => deniedCode }),
+    })
+
+    assert.equal(registeredRoute.path, SESSION_FAILURE_ROUTE)
+    assert.equal(registeredRoute.auth, 'required')
+
+    // Exact seq match
+    let res = makeMockRes()
+    await registeredRoute.handler({ method: 'GET', url: `${SESSION_FAILURE_ROUTE}?sessionId=sess-a&seq=7` }, res, {})
+    assert.equal(res.statusCode, 200)
+    assert.equal(JSON.parse(res.body).failure.code, 'RATE_LIMIT')
+
+    // Missing record returns null (no invented defaults)
+    res = makeMockRes()
+    await registeredRoute.handler({ method: 'GET', url: `${SESSION_FAILURE_ROUTE}?sessionId=sess-none` }, res, {})
+    assert.equal(res.statusCode, 200)
+    assert.equal(JSON.parse(res.body).failure, null)
+
+    // Missing sessionId returns 400
+    res = makeMockRes()
+    await registeredRoute.handler({ method: 'GET', url: SESSION_FAILURE_ROUTE }, res, {})
+    assert.equal(res.statusCode, 400)
+
+    // Non-GET returns 405
+    res = makeMockRes()
+    await registeredRoute.handler({ method: 'POST', url: `${SESSION_FAILURE_ROUTE}?sessionId=sess-a` }, res, {})
+    assert.equal(res.statusCode, 405)
+
+    // Cross-site request rejection returns 403
+    res = makeMockRes()
+    await registeredRoute.handler({
+      method: 'GET',
+      url: `${SESSION_FAILURE_ROUTE}?sessionId=sess-a`,
+      headers: { 'sec-fetch-site': 'cross-site' },
+    }, res, {})
+    assert.equal(res.statusCode, 403)
+
+    stop()
+    assert.equal(registeredRoute, null)
+  })
+})
