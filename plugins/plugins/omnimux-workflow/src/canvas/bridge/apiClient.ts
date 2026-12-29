@@ -519,6 +519,18 @@ export function runVideoMerge(
   );
 }
 
+/** 视频节点：双视频分屏对比或单视频慢放对比生成 */
+export function runVideoCompare(
+  workspaceId: string,
+  payload: import('../../workflow/videoCompare/schema.ts').VideoCompareRequest,
+  signal?: AbortSignal,
+): Promise<ApiResult<import('../../workflow/videoCompare/schema.ts').VideoCompareResponse>> {
+  return request<import('../../workflow/videoCompare/schema.ts').VideoCompareResponse>(
+    WORKFLOW_API_ROUTES.compareVideo(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload, ...(signal ? { signal } : {}) },
+  );
+}
+
 /** 视频节点：本地自动检测镜头切点 */
 export function detectVideoScenes(
   workspaceId: string,

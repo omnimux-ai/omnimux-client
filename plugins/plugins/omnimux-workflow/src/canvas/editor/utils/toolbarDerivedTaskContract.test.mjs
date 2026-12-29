@@ -30,13 +30,14 @@ import { planVideoRetimeProvisioning } from './planVideoRetimeDownstream.ts';
 import { planVideoMergeProvisioning } from './planVideoMergeDownstream.ts';
 import { planVideoSceneSplitProvisioning } from './planVideoSceneSplitDownstream.ts';
 import { planVideoTranscribeProvisioning } from './planVideoTranscribeDownstream.ts';
+import { planVideoCompareProvisioning } from './planVideoCompareDownstream.ts';
 
-test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 27 个工具栏派生操作并满足统一契约', () => {
-  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 27);
+test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 28 个工具栏派生操作并满足统一契约', () => {
+  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 28);
   const origins = TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.origin);
   assert.deepEqual(origins, [...DERIVED_TASK_ORIGINS]);
   const ids = new Set(TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.id));
-  assert.equal(ids.size, 27);
+  assert.equal(ids.size, 28);
 
   for (const spec of TOOLBAR_DERIVED_ACTION_REGISTRY) {
     assert.equal(spec.spawnPolicy, 'always-create');
@@ -336,6 +337,30 @@ test('全部 7 个下游规划器连续调用两次均新建独立非重叠节�
           videoNodeWidth: 350,
           format: 'srt',
           sourceVideoPath: '/ws/source.mp4',
+          currentNodes: nodes,
+          currentEdges: edges,
+          createNodeId: () => id,
+        }),
+    },
+    {
+      name: 'video-compare',
+      run: (nodes, edges, id) =>
+        planVideoCompareProvisioning({
+          sourceVideoNodeIds: [source.id],
+          sourceVideoPaths: ['/ws/source.mp4'],
+          draft: {
+            mode: 'reveal_slowmo',
+            revealStartSeconds: 1,
+            revealEndSeconds: 3,
+            leadInSeconds: 1,
+            reactionSeconds: 1,
+            frameHoldSeconds: 0.2,
+            freezeSeconds: 0.8,
+            zoomFactor: 1.25,
+            focusX: 0.5,
+            focusY: 0.5,
+          },
+          label: '慢放对比',
           currentNodes: nodes,
           currentEdges: edges,
           createNodeId: () => id,

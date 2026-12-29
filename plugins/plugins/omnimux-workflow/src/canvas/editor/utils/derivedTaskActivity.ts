@@ -43,6 +43,7 @@ export const DERIVED_TASK_ORIGINS = [
   'video_transcribe',
   'audio_separate_stems',
   'audio_translate',
+  'video_compare',
 ] as const;
 
 export type DerivedTaskOrigin = (typeof DERIVED_TASK_ORIGINS)[number];

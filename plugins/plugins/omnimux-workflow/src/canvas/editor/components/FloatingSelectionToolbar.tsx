@@ -17,6 +17,7 @@ import {
   Film,
   Layers,
   Mic,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { useT } from '../../i18n';
 import { useCanvasDismissLayer } from '../utils/canvasDismissLayer.ts';
@@ -37,6 +38,9 @@ export interface FloatingSelectionToolbarProps {
   showMergeVideos?: boolean;
   canMergeVideos?: boolean;
   onMergeVideos?: () => void;
+  showCompareVideos?: boolean;
+  canCompareVideos?: boolean;
+  onCompareVideos?: () => void;
   showLipSync?: boolean;
   canLipSync?: boolean;
   onLipSync?: () => void;
@@ -57,6 +61,9 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
   showMergeVideos = false,
   canMergeVideos = false,
   onMergeVideos,
+  showCompareVideos = false,
+  canCompareVideos = false,
+  onCompareVideos,
   showLipSync = false,
   canLipSync = false,
   onLipSync,
@@ -114,7 +121,7 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           </button>
         )}
 
-        {(onAddToConversation || onSendToClip || (showMergeVideos && onMergeVideos) || (showLipSync && onLipSync)) && (
+        {(onAddToConversation || onSendToClip || (showMergeVideos && onMergeVideos) || (showCompareVideos && onCompareVideos) || (showLipSync && onLipSync)) && (
           <span className="wf-floating-selection-bar__divider" aria-hidden="true" />
         )}
 
@@ -143,6 +150,20 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           >
             <Layers size={15} />
             <span>{t('group.float.mergeVideos')}</span>
+          </button>
+        )}
+
+        {showCompareVideos && onCompareVideos && (
+          <button
+            type="button"
+            data-testid="wf-float-compare-videos-btn"
+            className="wf-floating-selection-bar__btn"
+            onClick={onCompareVideos}
+            disabled={!canCompareVideos}
+            title={canCompareVideos ? t('group.float.compareVideosTitle') : t('group.float.compareVideosDisabledTitle')}
+          >
+            <ArrowLeftRight size={15} />
+            <span>{t('group.float.compareVideos')}</span>
           </button>
         )}
 

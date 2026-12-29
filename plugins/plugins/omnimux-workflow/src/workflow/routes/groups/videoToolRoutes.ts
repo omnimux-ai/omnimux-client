@@ -15,6 +15,7 @@ import { createVideoCleanRegionRoutes } from '../videoCleanRegionRoutes.ts';
 import { createVideoMattingRoutes } from '../videoMattingRoutes.ts';
 import { createVideoRetimeRoutes } from '../videoRetimeRoutes.ts';
 import { createVideoMergeRoutes } from '../videoMergeRoutes.ts';
+import { createVideoCompareRoutes } from '../videoCompareRoutes.ts';
 import { createVideoSceneSplitRoutes } from '../videoSceneSplitRoutes.ts';
 import { createImageCleanRegionRoutes } from '../imageCleanRegionRoutes.ts';
 import { createVideoDubbingRoutes } from '../videoDubbingRoutes.ts';
@@ -36,7 +37,7 @@ export interface VideoToolRouteGroupDeps {
 }
 
 /**
- * Assemble the 22 pre-assertLocalWrite media, video, audio, and image-reverse-prompt
+ * Assemble the 23 pre-assertLocalWrite media, video, audio, and image-reverse-prompt
  * route handlers in their original dispatch order.
  */
 export function createVideoToolRouteGroup(deps: VideoToolRouteGroupDeps) {
@@ -143,6 +144,13 @@ export function createVideoToolRouteGroup(deps: VideoToolRouteGroupDeps) {
     resolveProjectFile,
     persistProjectMedia,
   });
+  const videoCompareRoutes = createVideoCompareRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    resolveProjectFile,
+    persistProjectMedia,
+  });
   const videoSceneSplitRoutes = createVideoSceneSplitRoutes({
     store,
     mediaDir,
@@ -218,6 +226,7 @@ export function createVideoToolRouteGroup(deps: VideoToolRouteGroupDeps) {
     videoMattingRoutes,
     videoRetimeRoutes,
     videoMergeRoutes,
+    videoCompareRoutes,
     videoSceneSplitRoutes,
     imageCleanRegionRoutes,
     videoDubbingRoutes,

@@ -24,6 +24,7 @@ export const VIDEO_LINEAGE_ORIGINS = [
   'video_merge',
   'video_scene_split',
   'video_transcribe',
+  'video_compare',
 ] as const;
 
 export type VideoLineageOrigin = (typeof VIDEO_LINEAGE_ORIGINS)[number];
@@ -50,6 +51,7 @@ export const ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES: Readonly<Partial<Record<VideoL
   video_merge: 'video',
   video_scene_split: 'video',
   video_transcribe: 'text',
+  video_compare: 'video',
 };
 
 /** Returns true when `origin` identifies a local video-derived import node. */

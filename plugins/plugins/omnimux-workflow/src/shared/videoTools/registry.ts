@@ -28,6 +28,7 @@ import {
   VIDEO_CROP_VIDEO_TOOL,
   VIDEO_RETIME_VIDEO_TOOL,
   VIDEO_SCENE_SPLIT_VIDEO_TOOL,
+  VIDEO_COMPARE_SLOWMO_VIDEO_TOOL,
 } from './tools/editTools.ts';
 import { CREATIVE_VIDEO_TOOLS } from './tools/creativeTools.ts';
 
@@ -61,6 +62,7 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
   VIDEO_RETIME_VIDEO_TOOL,
   VIDEO_SCENE_SPLIT_VIDEO_TOOL,
   VIDEO_TRANSCRIBE_VIDEO_TOOL,
+  VIDEO_COMPARE_SLOWMO_VIDEO_TOOL,
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(
