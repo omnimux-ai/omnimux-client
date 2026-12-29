@@ -33,7 +33,6 @@ export function InlineByokKeyForm({
     : preset.id
   const [endpoint, setEndpoint] = useState(preset.endpoint || '')
   const [effectiveModel, setEffectiveModel] = useState(model || preset.models[0] || '')
-  const [existingCapabilities, setExistingCapabilities] = useState([])
   const [apiKey, setApiKey] = useState('')
   const [showKey, setShowKey] = useState(false)
   const [revision, setRevision] = useState(null)
@@ -53,7 +52,6 @@ export function InlineByokKeyForm({
     const nextPreset = providerById(effectiveProvider)
     setEndpoint(nextPreset.endpoint || '')
     setEffectiveModel(model || nextPreset.models[0] || '')
-    setExistingCapabilities([])
     setApiKey('')
     setShowKey(false)
     setRevision(null)
@@ -71,9 +69,6 @@ export function InlineByokKeyForm({
         const matched = providers.find((item) => String(item?.provider || '').toLowerCase() === effectiveProvider)
         if (matched?.endpoint) setEndpoint(String(matched.endpoint))
         if (!model && matched?.models?.text) setEffectiveModel(String(matched.models.text))
-        if (Array.isArray(matched?.capabilities)) {
-          setExistingCapabilities(matched.capabilities.filter((cap) => typeof cap === 'string' && cap.trim()))
-        }
       })
       .catch((caught) => {
         if (active && aliveRef.current) {
@@ -120,7 +115,6 @@ export function InlineByokKeyForm({
           endpoint: cleanEndpoint,
           apiKey: cleanKey,
           models: { text: cleanModel },
-          capabilities: Array.from(new Set([...existingCapabilities, 'text'])),
           expectedRevision: revision,
         }),
       }, fetcher)

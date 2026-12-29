@@ -116,18 +116,26 @@
 
 ### 自带密钥保存保留既有能力集合
 
-- 输入范围：已有 `['image', 'video', 'text']` 能力的自带密钥供应商配置，在卡片内原地更新文本密钥并提交 `PUT /omnimux/byok/config`。
-- 性质：保存请求保留原有非文本能力并与 `'text'` 去重合并，同时提交成功后立即清空输入明文。
+- 输入范围：已有 `['image', 'video']` 能力的自带密钥供应商配置，在卡片内原地更新文本密钥并提交 `PUT /omnimux/byok/config`。
+- 性质：保存请求省略 `capabilities` 字段，通过宿主 `parseByokPut` 校验（不触发 HTTP 400），由宿主 `saveProviderUnlocked` 自动合并原有非文本模型与能力；同时提交成功后立即清空输入明文。
 - 属性用例：`plugins/plugins/omnimux/src/client/failure-recovery/components.test.js`
-- 撤回后失败：在隔离副本将 `InlineByokKeyForm.jsx` 回退至 `138d99ed1` 后运行 `components.test.js`，断言 `capabilities` 深度相等失败，实际提交 `['text']`，预期 `['image', 'video', 'text']`。
-- 恢复后通过：恢复本次修复代码后运行同一命令全部通过，退出码为 0。
+- 撤回后失败：在隔离副本将 `InlineByokKeyForm.jsx` 回退至 `43303df07` 后运行 `node --test src/client/failure-recovery/components.test.js`，断言 `calls[1].body.capabilities` 为 `undefined` 失败，实际提交 `['image', 'video', 'text']`（在宿主 `parseByokPut` 中会因缺少 `image`/`video` 模型字段抛出 HTTP 400）。
+- 恢复后通过：恢复本次修复代码后运行同一命令并通过真实 `parseByokPut` 校验，退出码为 0。
 
 ### 上下文压缩返回值处理与不卡死
 
-- 输入范围：上下文超限包装节点触发 `/compact`，覆盖成功结果、`result.kind === 'error'` 与 `value === undefined` 三种响应。
-- 性质：卡片能识别超限节点并渲染「压缩上下文」按钮，在失败或空返回值时结束等待态并展示错误而非永久卡死。
+- 输入范围：上下文超限包装节点触发 `/compact`，覆盖成功结果、`result.kind === 'error'`、`value === undefined` 与 `{ ok: true, value: { matched: false } }` 四种响应。
+- 性质：卡片能识别超限节点并渲染「压缩上下文」按钮，在执行错误、空返回值或未命中时结束等待态并展示错误而非误判成功触发重试。
 - 属性用例：`plugins/plugins/omnimux/src/client/failure-recovery/components.test.js`
-- 撤回后失败：在隔离副本将 `TurnFailureRecoveryCard.jsx` 与 `classify.js` 回退至 `138d99ed1` 后运行 `components.test.js`，因未解包 `node.data`，断言 `assert.ok(compactBtn)` 失败（实际为 `undefined`）。
+- 撤回后失败：在隔离副本将 `TurnFailureRecoveryCard.jsx` 回退至 `43303df07` 后运行 `node --test src/client/failure-recovery/components.test.js`，`{ ok: true, value: { matched: false } }` 分支断言 `retries === 0` 失败，实际为 `1`（误触发重试）。
+- 恢复后通过：恢复本次修复代码后运行同一命令全部通过，退出码为 0。
+
+### 压缩命令优先直连保留执行结果
+
+- 输入范围：同时存在 `hostRemote.commands.execute` 与 `binding.session.command` 的活跃会话。
+- 性质：`runCompact` 优先调用 `hostRemote.commands.execute(sessionId, '/compact', [])` 保留完整执行结果（含错误文本），不优先走会吞掉结果的 `binding.session.command('/compact')`。
+- 属性用例：`plugins/plugins/omnimux/src/client/failure-recovery/slot-registration.test.js`
+- 撤回后失败：在隔离副本将 `src/client/index.js` 回退至 `43303df07` 后运行 `node --test src/client/failure-recovery/slot-registration.test.js`，断言 `execCalls` 等于 `[['sess-1', '/compact', []]]` 失败，实际为 `[]`。
 - 恢复后通过：恢复本次修复代码后运行同一命令全部通过，退出码为 0。
 
 ### 取消操作作废在途切换与续跑
@@ -189,7 +197,7 @@
 - 固定版本：42cdd4c72（另核对 GitHub 主干 3ae3ba04cf2a4c9b06638d701617ebb68f1a9f56）
 - 证据引用：原生会话故障恢复模块（`native-chat/native-chat-recovery/`）
 - 证据等级：source-read
-- 许可证核验：MIT 许可证，仅吸收原位恢复动作与冷却续跑交互，未复制代码
+- 许可证核验：MIT 许可证，仅吸收原位恢复动作与显式续跑交互，未复制代码
 - 借鉴点：在失败消息原地展示可直接执行的恢复按钮与切换备选，避免跳出当前对话流。
 - 不采用及原因：不照搬单通道互斥切换，本仓保持官方通道、自带密钥与本地代理多通道共存。
 - 反面样本或已知限制：若对历史旧回合也平铺展开密钥表单与按钮，会严重稀释主对话可读性。

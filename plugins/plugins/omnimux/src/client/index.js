@@ -452,15 +452,15 @@ export function apply(ctx) {
     return binding.session.prompt([], 'queue')
   }
   const runCompact = async (sessionId) => {
+    const exec = hostRemote?.commands?.execute
+    if (typeof exec === 'function') {
+      return exec.call(hostRemote.commands, sessionId, '/compact', [])
+    }
     const binding = (hostSessions || guideSessions)?.binding?.(sessionId)
     if (typeof binding?.session?.command === 'function') {
       return binding.session.command('/compact')
     }
-    const exec = hostRemote?.commands?.execute
-    if (typeof exec !== 'function') {
-      return { ok: false, error: { message: t('failureRecovery.compactFailed') } }
-    }
-    return exec.call(hostRemote.commands, sessionId, '/compact', [])
+    return { ok: false, error: { message: t('failureRecovery.compactFailed') } }
   }
   const focusComposer = () => {
     if (typeof document === 'undefined') return

@@ -186,3 +186,80 @@ test('LazyFailedSendRecoveryBar skips loading pickers chunk when promptError is 
   sendBarComp({ useSession: (sel) => sel({ promptError: { op: 'send', error: { code: 'TRANSPORT' } } }) })
   assert.equal(loadCalls, 1)
 })
+
+test('runCompact prefers hostRemote.commands.execute over binding.session.command to preserve execution errors', async () => {
+  const modules = stubModules(ENTRY_SOURCE)
+  let turnErrorInject = null
+  const execCalls = []
+  const sessionCmdCalls = []
+  const remoteHandle = {
+    commands: {
+      execute: async (...args) => {
+        execCalls.push(args)
+        return { ok: true, value: { result: { kind: 'error', text: 'compact failed' } } }
+      },
+    },
+  }
+  const sessionsHandle = {
+    binding: () => ({
+      session: {
+        command: async (line) => {
+          sessionCmdCalls.push(line)
+          return { ok: true, value: { matched: true } }
+        },
+      },
+    }),
+  }
+  const ctx = {
+    slots: {
+      inject(_name, factory) {
+        if (typeof factory === 'function') factory()
+        return { dispose() {} }
+      },
+      register(opts) {
+        if (opts.name === 'conversation.chat.node' && opts.key === 'turn-error') turnErrorInject = opts.inject
+        return { dispose() {} }
+      },
+    },
+    locale: { register() {}, bind() { return (key) => key } },
+    effect(fn) {
+      const cleanup = fn()
+      return { dispose() { cleanup?.() } }
+    },
+    inject(deps, factory) {
+      if (typeof factory !== 'function') return { dispose() {} }
+      if (deps.includes('remote')) {
+        factory({ remote: remoteHandle, effect(fn) { fn(); return { dispose() {} } } })
+      } else if (deps.includes('sessions')) {
+        factory({ sessions: sessionsHandle, effect(fn) { fn(); return { dispose() {} } } })
+      }
+      return { dispose() {} }
+    },
+    get() { return undefined },
+  }
+
+  const compiled = transformSync(ENTRY_SOURCE, {
+    format: 'cjs',
+    loader: 'js',
+    target: 'node22',
+    sourcefile: ENTRY_PATH,
+  })
+  const mod = { exports: {} }
+  new Function('module', 'exports', 'require', 'window', 'document', compiled.code)(
+    mod,
+    mod.exports,
+    (id) => {
+      if (!modules.has(id)) throw new Error(`unexpected import: ${id}`)
+      return modules.get(id)
+    },
+    {},
+    { getElementById: () => null },
+  )
+  mod.exports.apply(ctx)
+
+  const injected = turnErrorInject()
+  const res = await injected.runCompact('sess-1')
+  assert.deepEqual(execCalls, [['sess-1', '/compact', []]])
+  assert.deepEqual(sessionCmdCalls, [])
+  assert.deepEqual(res, { ok: true, value: { result: { kind: 'error', text: 'compact failed' } } })
+})

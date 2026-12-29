@@ -7,6 +7,7 @@ import { transformSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRequire } from 'node:module'
+import { parseByokPut } from '../../byok/store.js'
 import { en, zh } from '../locales.js'
 import * as classify from './classify.js'
 import * as quotaFailure from '../quota-failure.js'
@@ -201,7 +202,11 @@ describe('InlineByokKeyForm', () => {
     assert.equal(calls[1].method, 'PUT')
     assert.equal(calls[1].body.expectedRevision, 7)
     assert.equal(calls[1].body.apiKey, 'sk-test-secret-value')
-    assert.deepEqual(calls[1].body.capabilities, ['image', 'video', 'text'])
+    assert.equal(calls[1].body.capabilities, undefined)
+    // Verify against real Host parseByokPut validation so multi-capability providers never hit HTTP 400.
+    const parsed = parseByokPut(calls[1].body)
+    assert.deepEqual(parsed.models, { text: 'claude-sonnet-4-5' })
+    assert.deepEqual(parsed.capabilities, ['text'])
     assert.equal(keyInput.value, '')
   })
 })
@@ -468,6 +473,7 @@ describe('TurnFailureRecoveryCard', () => {
       { result: { ok: true, value: { result: { kind: 'success' } } }, expectRetry: 1, expectError: false },
       { result: { ok: true, value: { result: { kind: 'error', text: 'compact busy' } } }, expectRetry: 0, expectError: 'compact busy' },
       { result: { ok: true, value: undefined }, expectRetry: 0, expectError: zh['failureRecovery.compactFailed'] },
+      { result: { ok: true, value: { matched: false } }, expectRetry: 0, expectError: zh['failureRecovery.compactFailed'] },
     ]
     for (const tc of cases) {
       let retries = 0

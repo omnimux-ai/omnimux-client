@@ -384,7 +384,13 @@ export function TurnFailureRecoveryCard({
         .then(() => (typeof runCompact === 'function' ? runCompact(sessionId) : { ok: false }))
         .then((res) => {
           if (!mountedRef.current || gen !== actionGenRef.current) return undefined
-          if (!res || res.ok === false || res.value === undefined || res.value?.result?.kind === 'error') {
+          if (
+            !res ||
+            res.ok === false ||
+            res.value === undefined ||
+            res.value?.matched === false ||
+            res.value?.result?.kind === 'error'
+          ) {
             setWorkingText('')
             setActionError(res?.value?.result?.text || res?.error?.message || t('failureRecovery.compactFailed'))
             return undefined
