@@ -84,7 +84,8 @@ test('CreativeQuestionComposer handles previews, lightbox, product/asset/local a
 
   const { CreativeQuestionComposer } = compileJsxModule('CreativeQuestionComposer.jsx', {
     'dsh-ui-kit/button': {
-      Button: ({ variant, children, ...rest }) => React.createElement('button', { type: 'button', 'data-variant': variant, ...rest }, children),
+      Button: ({ variant, size, shape, leadingIcon, trailingIcon, children, ...rest }) => React.createElement('button', { type: 'button', 'data-variant': variant, ...rest }, leadingIcon || null, children, trailingIcon || null),
+      IconButton: ({ variant, size, shape, children, ...rest }) => React.createElement('button', { type: 'button', 'data-variant': variant, 'data-icon-button': 'true', ...rest }, children),
     },
     './store.js': { getGlobalCreativeBriefStore: () => null },
     '../composer-add/ProductPickerModal.jsx': {
@@ -293,7 +294,11 @@ test('NeedsYouIsland stays hidden onscreen, appears only offscreen, and scrolls/
   }
   globalThis.IntersectionObserver = FakeIntersectionObserver
 
-  const { NeedsYouIsland } = compileJsxModule('NeedsYouIsland.jsx')
+  const { NeedsYouIsland } = compileJsxModule('NeedsYouIsland.jsx', {
+    'dsh-ui-kit/button': {
+      Button: ({ variant, size, shape, leadingIcon, trailingIcon, children, ...rest }) => React.createElement('button', { type: 'button', 'data-variant': variant, ...rest }, leadingIcon || null, children, trailingIcon || null),
+    },
+  })
   const root = createRoot(dom.window.document.getElementById('root'))
 
   try {

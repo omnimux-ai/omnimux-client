@@ -1,9 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Button } from 'dsh-ui-kit/button'
+import { Button, IconButton } from 'dsh-ui-kit/button'
 import { AssetPickerModal } from '../composer-add/AssetPickerModal.jsx'
 import { ProductPickerModal } from '../composer-add/ProductPickerModal.jsx'
 import { getGlobalCreativeBriefStore } from './store.js'
+
+function CloseIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  )
+}
 
 const MAX_ATTACHMENTS = 12
 
@@ -279,14 +287,15 @@ export function CreativeQuestionComposer({ pendingInteraction, store, t }) {
           <div className="omx-cq-lightbox">
             <div className="omx-cq-lightbox-head">
               <div className="omx-cq-lightbox-title">{zoomOption.label}</div>
-              <button
-                type="button"
+              <IconButton
+                variant="ghost"
+                size="sm"
                 className="omx-cq-lightbox-close"
                 aria-label={tr('creativeQuestion.closePreview')}
                 onClick={() => setZoomOption(null)}
               >
-                ×
-              </button>
+                <CloseIcon />
+              </IconButton>
             </div>
             <div className="omx-cq-lightbox-body">
               <img src={zoomOption.previewUrl} alt={zoomOption.label} className="omx-cq-lightbox-img" />
@@ -349,8 +358,9 @@ export function CreativeQuestionComposer({ pendingInteraction, store, t }) {
                         className="omx-cq-thumb-img"
                         onError={() => markPreviewFailed(opt.id)}
                       />
-                      <button
-                        type="button"
+                      <Button
+                        variant="secondary"
+                        size="sm"
                         className="omx-cq-zoom-btn"
                         data-cq-zoom={opt.id}
                         aria-label={tr('creativeQuestion.zoomPreview')}
@@ -360,7 +370,7 @@ export function CreativeQuestionComposer({ pendingInteraction, store, t }) {
                         }}
                       >
                         {tr('creativeQuestion.zoomPreview')}
-                      </button>
+                      </Button>
                     </>
                   ) : (
                     <span className="omx-cq-thumb-fallback" data-cq-preview-fallback={opt.id}>
@@ -385,33 +395,36 @@ export function CreativeQuestionComposer({ pendingInteraction, store, t }) {
         <div className="omx-cq-materials">
           <div className="omx-cq-material-actions">
             <span className="omx-cq-material-label">{tr('creativeQuestion.attachmentsLabel')}</span>
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               className="omx-cq-chip-btn"
               data-cq-pick="product"
               disabled={attachments.length >= MAX_ATTACHMENTS || submitting}
               onClick={() => setProductPickerOpen(true)}
             >
               {tr('creativeQuestion.pickProduct')}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
               className="omx-cq-chip-btn"
               data-cq-pick="asset"
               disabled={attachments.length >= MAX_ATTACHMENTS || submitting}
               onClick={() => setAssetPickerOpen(true)}
             >
               {tr('creativeQuestion.pickAsset')}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
               className="omx-cq-chip-btn"
               data-cq-pick="local"
               disabled={attachments.length >= MAX_ATTACHMENTS || submitting}
               onClick={() => fileInputRef.current?.click()}
             >
               {tr('creativeQuestion.uploadLocal')}
-            </button>
+            </Button>
             <input
               ref={fileInputRef}
               type="file"
@@ -430,14 +443,15 @@ export function CreativeQuestionComposer({ pendingInteraction, store, t }) {
                   <span key={`${item.kind}:${item.id}`} className="omx-cq-attachment-pill" data-cq-attachment={`${item.kind}:${item.id}`}>
                     {thumbSrc ? <img src={thumbSrc} alt="" className="omx-cq-attachment-thumb" /> : null}
                     <span className="omx-cq-attachment-name">{item.name}</span>
-                    <button
-                      type="button"
+                    <IconButton
+                      variant="ghost"
+                      size="sm"
                       className="omx-cq-attachment-remove"
                       aria-label={`${tr('creativeQuestion.removeAttachment')} ${item.name}`}
                       onClick={() => removeAttachment(item)}
                     >
-                      ×
-                    </button>
+                      <CloseIcon />
+                    </IconButton>
                   </span>
                 )
               })}

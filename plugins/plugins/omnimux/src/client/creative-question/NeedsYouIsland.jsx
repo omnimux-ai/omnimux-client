@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Button } from 'dsh-ui-kit/button'
 
 export const ACTIVE_CARD_SELECTOR = '[data-approval-key], [data-question-card], [data-omnimux-composer-card]'
 
@@ -140,19 +141,20 @@ export function NeedsYouIsland({ t }) {
   const label = resolveLabel(t)
 
   return createPortal(
-    <button
-      type="button"
+    <Button
+      variant="secondary"
+      shape="pill"
       className="omx-nyi-island"
       data-needs-you-island="true"
       aria-label={label}
+      leadingIcon={<span className="omx-nyi-dot" aria-hidden="true" />}
       onClick={() => {
         offscreenTarget.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
         offscreenTarget.focus?.({ preventScroll: true })
       }}
     >
-      <span className="omx-nyi-dot" aria-hidden="true" />
       <span className="omx-nyi-text">{label}</span>
-    </button>,
+    </Button>,
     document.body,
   )
 }
