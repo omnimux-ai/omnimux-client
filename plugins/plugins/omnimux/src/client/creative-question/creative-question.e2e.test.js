@@ -83,7 +83,7 @@ test('CreativeQuestionComposer handles previews, lightbox, product/asset/local a
   globalThis.URL.revokeObjectURL = (url) => revokedUrls.push(url)
 
   const { CreativeQuestionComposer } = compileJsxModule('CreativeQuestionComposer.jsx', {
-    'dsh-ui-kit/button': {
+    'dsh-ui-kit': {
       Button: ({ variant, size, shape, leadingIcon, trailingIcon, children, ...rest }) => React.createElement('button', { type: 'button', 'data-variant': variant, ...rest }, leadingIcon || null, children, trailingIcon || null),
       IconButton: ({ variant, size, shape, children, ...rest }) => React.createElement('button', { type: 'button', 'data-variant': variant, 'data-icon-button': 'true', ...rest }, children),
     },

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, IconButton } from 'dsh-ui-kit/button'
+import { Button, IconButton } from 'dsh-ui-kit'
 import { AssetPickerModal } from '../composer-add/AssetPickerModal.jsx'
 import { ProductPickerModal } from '../composer-add/ProductPickerModal.jsx'
 import { getGlobalCreativeBriefStore } from './store.js'
