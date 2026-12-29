@@ -344,15 +344,19 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
   const snap = {
     phase: 'ready',
     bots: [
-      { id: 'b-lead', name: '社媒运营负责人', role: '运营统筹', color: 'cyan', sessionId: 's-lead', tasks: [] },
-      { id: 'b-test', name: '测试专员', color: 'orange', sessionId: 's-test', tasks: [] },
+      { id: 'b-lead', name: '社媒运营负责人', role: '运营统筹', color: 'cyan', sectionId: 'sec-test', sessionId: 's-lead', tasks: [] },
+      { id: 'b-test', name: '测试专员', color: 'orange', sectionId: 'sec-test', sessionId: 's-test', tasks: [] },
       { id: 'b-res', name: '社媒研究员', role: '研究复盘', color: 'green', sessionId: 's-res', tasks: [] },
       { id: 'b-copy', name: '内容创作专家', role: '内容创作', color: 'red', sessionId: 's-copy', tasks: [] },
-      { id: 'b-vis', name: '视觉制作专家', role: '视觉制作', color: 'blue', sessionId: 's-vis', tasks: [] },
+      { id: 'b-vis', name: '视觉制作专家', role: '视觉制作', color: 'blue', sectionId: 'sec-plain', sessionId: 's-vis', tasks: [] },
     ],
     mainBotIds: ['b-lead'],
-    sections: [],
-    rooms: [{ id: 'r-test', name: '测试', members: ['b-test', 'b-lead'], createdAt: now - 30 * 86_400_000 }],
+    sections: [
+      { id: 'sec-test', name: '测试', color: 'blue', collapsed: false, order: 0 },
+      { id: 'sec-plain', name: '其他', collapsed: false, order: 1 },
+      { id: 'sec-collapsed', name: '已折叠', color: 'green', collapsed: true, order: 2 },
+    ],
+    rooms: [{ id: 'r-test', name: '测试', sectionId: 'sec-test', members: ['b-test', 'b-lead'], createdAt: now - 30 * 86_400_000 }],
     roomRows: [],
     privateArchives: [],
     approvals: [],
@@ -395,6 +399,7 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
       --dsw-radius-lg: 16px;
       --dsw-static-amber-500: rgb(240, 158, 52);
       --dsw-static-green-500: rgb(34, 197, 94);
+      --dsw-static-violet-600: rgb(124, 58, 237);
       --dsw-static-red-500: rgb(239, 68, 68);
       --dsw-static-neutral-00: rgb(255, 255, 255);
       --dsw-static-neutral-850: rgb(35, 37, 42);
@@ -452,10 +457,30 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
       <div class="omx-bot-hover-popover" id="probe-hover"></div>
     `,
     measure: () => {
-      const parseRgb = str => {
-        const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(str || '')
-        return m ? { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) } : { r: 0, g: 0, b: 0, a: 0 }
+      const parseColor = str => {
+        const s = String(str || '').trim()
+        if (s === 'transparent') return { r: 0, g: 0, b: 0, a: 0 }
+        const mRgb = s.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/i)
+        if (mRgb) {
+          return {
+            r: Number(mRgb[1]),
+            g: Number(mRgb[2]),
+            b: Number(mRgb[3]),
+            a: mRgb[4] === undefined ? 1 : Number(mRgb[4]),
+          }
+        }
+        const mSrgb = s.match(/^color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)$/i)
+        if (mSrgb) {
+          return {
+            r: Number(mSrgb[1]) * 255,
+            g: Number(mSrgb[2]) * 255,
+            b: Number(mSrgb[3]) * 255,
+            a: mSrgb[4] === undefined ? 1 : Number(mSrgb[4]),
+          }
+        }
+        return null
       }
+      const parseRgb = str => parseColor(str) ?? { r: 0, g: 0, b: 0, a: 0 }
       const lum = ({ r, g, b }) => {
         const ch = v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4) }
         return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
@@ -497,6 +522,13 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
         const minFont = Math.min(...[...tree.querySelectorAll('*')].map(el => parseFloat(getComputedStyle(el).fontSize)).filter(n => n > 0))
         const menuStyle = getComputedStyle(document.getElementById('probe-menu'))
         const hoverStyle = getComputedStyle(document.getElementById('probe-hover'))
+        const secTest = sidebar.querySelector('.omx-bot-section-block[data-section-id="sec-test"]')
+        const secPlain = sidebar.querySelector('.omx-bot-section-block[data-section-id="sec-plain"]')
+        const secCollapsed = sidebar.querySelector('.omx-bot-section-block[data-section-id="sec-collapsed"]')
+        const secTestCs = getComputedStyle(secTest)
+        const secPlainCs = getComputedStyle(secPlain)
+        const secCollapsedCs = getComputedStyle(secCollapsed)
+        const secTestDotCs = getComputedStyle(secTest.querySelector('.omx-bot-section-dot'))
         return {
           overflowX: tree.scrollWidth > tree.clientWidth + 0.5,
           avatarHeaderLeftDelta: Math.abs(leadTile.getBoundingClientRect().left - headerLabel.getBoundingClientRect().left),
@@ -509,8 +541,19 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
           headerContrast: contrast(parseRgb(getComputedStyle(headerLabel).color), parseRgb(getComputedStyle(sidebar).backgroundColor)),
           menuBackdrop: menuStyle.backdropFilter || 'none',
           hoverBackdrop: hoverStyle.backdropFilter || 'none',
-          menuAlpha: parseRgb(menuStyle.backgroundColor).a,
-          hoverAlpha: parseRgb(hoverStyle.backgroundColor).a,
+          menuAlpha: parseColor(menuStyle.backgroundColor)?.a ?? -1,
+          hoverAlpha: parseColor(hoverStyle.backgroundColor)?.a ?? -1,
+          secTestBgRaw: secTestCs.backgroundColor,
+          secTestBg: parseColor(secTestCs.backgroundColor),
+          secPlainBgRaw: secPlainCs.backgroundColor,
+          secPlainBg: parseColor(secPlainCs.backgroundColor),
+          secCollapsedBgRaw: secCollapsedCs.backgroundColor,
+          secCollapsedBg: parseColor(secCollapsedCs.backgroundColor),
+          secTestPadX: [parseFloat(secTestCs.paddingLeft), parseFloat(secTestCs.paddingRight)],
+          secPlainPadX: [parseFloat(secPlainCs.paddingLeft), parseFloat(secPlainCs.paddingRight)],
+          secCollapsedPadX: [parseFloat(secCollapsedCs.paddingLeft), parseFloat(secCollapsedCs.paddingRight)],
+          secTestDotBgRaw: secTestDotCs.backgroundColor,
+          secTestDotBg: parseColor(secTestDotCs.backgroundColor),
         }
       }
       return {
@@ -535,6 +578,16 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
     assert.equal(m.hoverBackdrop, 'none', `${label}: hover popover must not use backdrop-filter`)
     assert.ok(m.menuAlpha >= 0.94, `${label}: menu alpha ${m.menuAlpha} < 0.94`)
     assert.ok(m.hoverAlpha >= 0.94, `${label}: hover alpha ${m.hoverAlpha} < 0.94`)
+    assert.ok(m.secTestBg !== null, `${label}: unrecognized colored section background "${m.secTestBgRaw}"`)
+    assert.equal(m.secTestBg.a, 0, `${label}: colored section must have transparent resting background (got "${m.secTestBgRaw}")`)
+    assert.ok(m.secPlainBg !== null, `${label}: unrecognized plain section background "${m.secPlainBgRaw}"`)
+    assert.equal(m.secPlainBg.a, 0, `${label}: plain section must have transparent resting background (got "${m.secPlainBgRaw}")`)
+    assert.ok(m.secCollapsedBg !== null, `${label}: unrecognized collapsed section background "${m.secCollapsedBgRaw}"`)
+    assert.equal(m.secCollapsedBg.a, 0, `${label}: collapsed section must have transparent resting background (got "${m.secCollapsedBgRaw}")`)
+    assert.deepEqual(m.secTestPadX, [0, 0], `${label}: colored section must not add horizontal inset padding`)
+    assert.deepEqual(m.secPlainPadX, [0, 0], `${label}: plain section must not add horizontal inset padding`)
+    assert.deepEqual(m.secCollapsedPadX, [0, 0], `${label}: collapsed section must not add horizontal inset padding`)
+    assert.ok(m.secTestDotBg !== null && m.secTestDotBg.a > 0, `${label}: colored section dot must remain visible (got "${m.secTestDotBgRaw}")`)
     for (const item of m.nameWidths) {
       if (item.text.length >= 5) {
         assert.ok(item.availableW >= 72, `${label}: long name "${item.text}" available width ${item.availableW}px < 72px`)
