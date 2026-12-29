@@ -114,6 +114,59 @@ const FfmpegSettingsSection = makeLazyHubView('./client.settings.js', 'FfmpegSet
 const ModelsSettingsCard = makeLazyHubView('./client.settings.js', 'ModelsSettingsCard', { fallback: true })
 const LazySocialToolView = makeLazyPickersView('OmnimuxSocialToolView')
 const LazyApprovalComposer = makeLazyPickersView('OmnimuxApprovalComposer')
+function LazyFailedSendRecoveryBar(props) {
+  const promptError = typeof props?.useSession === 'function'
+    ? (props.useSession((s) => s.promptError) ?? null)
+    : (props?.session?.promptError ?? null)
+  const active = Boolean(promptError && promptError.op !== 'stop')
+  const [mod, setMod] = useState(() => getCachedPickersChunk())
+  useEffect(() => {
+    if (!active || mod) return undefined
+    let cancelled = false
+    loadPickersChunk()
+      .then((m) => { if (!cancelled) setMod(m) })
+      .catch((err) => {
+        console.debug?.('[omnimux:failure-recovery] lazy send bar load failed:', err?.message ?? String(err))
+      })
+    return () => { cancelled = true }
+  }, [active, mod])
+  if (!active || !mod?.FailedSendRecoveryBar) return null
+  return createElement(mod.FailedSendRecoveryBar, props)
+}
+
+function LazyTurnFailureRecoveryCard(props) {
+  const [mod, setMod] = useState(() => getCachedPickersChunk())
+  useEffect(() => {
+    if (mod) return undefined
+    let cancelled = false
+    loadPickersChunk()
+      .then((m) => { if (!cancelled) setMod(m) })
+      .catch((err) => {
+        // Keep the minimal fallback error line visible if the lazy chunk fails.
+        console.debug?.('[omnimux:failure-recovery] lazy pickers load failed:', err?.message ?? String(err))
+      })
+    return () => { cancelled = true }
+  }, [mod])
+  const Comp = mod?.TurnFailureRecoveryCard
+  if (Comp) return createElement(Comp, props)
+  const turnData = props?.node?.data && typeof props.node.data === 'object' ? props.node.data : props?.node
+  const fallbackText = typeof turnData?.message === 'string' && turnData.message.trim()
+    ? turnData.message.trim()
+    : (typeof props?.t === 'function' ? props.t('failureRecovery.genericTitle') : '')
+  return createElement(
+    'div',
+    { className: 'omx-fr-hist', role: 'status' },
+    createElement('div', { className: 'omx-fr-hist-row' },
+      createElement('span', { className: 'omx-fr-dot omx-fr-dot--error', 'aria-hidden': 'true' }),
+      createElement('span', { className: 'omx-fr-hist-text' }, fallbackText),
+    ),
+  )
+}
+
+function QuotaNoticeSuppressor({ dismiss }) {
+  useEffect(() => { dismiss?.() }, [dismiss])
+  return null
+}
 
 function LoginGate(props) {
   const gate = useSyncExternalStore(subscribeAuthGate, getAuthGateSnapshot, getAuthGateSnapshot)
@@ -419,6 +472,8 @@ export function apply(ctx) {
   // identity, decoupled from the command-UI gate (`guideSessions`): the post-send
   // attachment clear must still arm even when `commandUi` is not mounted.
   let hostSessions = null
+  let hostModelDirectories = null
+  let hostRemote = null
   if (typeof ctx.inject === 'function') {
     ctx.inject(['sessions'], (sessionCtx) => {
       sessionCtx.effect(() => {
@@ -426,7 +481,67 @@ export function apply(ctx) {
         return () => { hostSessions = null }
       }, 'omnimux: host sessions handle')
     })
+    ctx.inject(['modelDirectories'], (modelCtx) => {
+      modelCtx.effect(() => {
+        hostModelDirectories = modelCtx.modelDirectories
+        return () => { hostModelDirectories = null }
+      }, 'omnimux: model directories handle')
+    })
+    ctx.inject(['remote'], (remoteCtx) => {
+      remoteCtx.effect(() => {
+        hostRemote = remoteCtx.remote
+        return () => { hostRemote = null }
+      }, 'omnimux: remote command handle')
+    })
   }
+  const retryTurn = async (sessionId) => {
+    const binding = (hostSessions || guideSessions)?.binding?.(sessionId)
+    if (!binding?.session || typeof binding.session.prompt !== 'function') {
+      return { ok: false, error: { message: t('failureRecovery.retryUnavailable') } }
+    }
+    return binding.session.prompt([], 'queue')
+  }
+  const runCompact = async (sessionId) => {
+    const exec = hostRemote?.commands?.execute
+    if (typeof exec === 'function') {
+      return exec.call(hostRemote.commands, sessionId, '/compact', [])
+    }
+    const binding = (hostSessions || guideSessions)?.binding?.(sessionId)
+    if (typeof binding?.session?.command === 'function') {
+      return binding.session.command('/compact')
+    }
+    return { ok: false, error: { message: t('failureRecovery.compactFailed') } }
+  }
+  const focusComposer = () => {
+    if (typeof document === 'undefined') return
+    const target = document.querySelector?.('[data-composer-card] [contenteditable="true"], [data-composer-card] textarea')
+    target?.focus?.()
+  }
+  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
+    name: 'conversation.chat.node',
+    key: 'turn-error',
+    priority: -10,
+    locale: NS,
+    inject: () => ({
+      t,
+      getModelDirectories: () => hostModelDirectories,
+      retryTurn,
+      runCompact,
+    }),
+  }, LazyTurnFailureRecoveryCard))
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock',
+    id: 'omnimux-failed-send-bar',
+    order: 5,
+    locale: NS,
+    inject: () => ({ t, focusComposer }),
+  }, LazyFailedSendRecoveryBar))
+  ctx.slots.inject('shell.quota-notice', () => ctx.slots.register({
+    name: 'shell.quota-notice',
+    select: (owner) => (owner?.code === 'QUOTA' || owner?.code === 'ACCOUNT_QUOTA' ? true : null),
+    priority: -10,
+    locale: NS,
+  }, QuotaNoticeSuppressor))
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock',
     id: 'omnimux-composer-mode-tabs',

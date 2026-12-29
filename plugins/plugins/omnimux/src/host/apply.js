@@ -42,6 +42,7 @@ import { mountPresetsTools } from '../presets/register.js'
 import { mountReader } from '../reader/mount.js'
 import { mountSessionModelInjector } from '../session/context-injector.js'
 import { mountCacheTelemetry } from '../session/cache-telemetry.js'
+import { mountSessionFailureTracker } from '../session/failure-context.js'
 import { mountTaskAnchor } from '../session/task-anchor.js'
 import { mountToolErrorLog } from '../session/tool-error-log.js'
 import { createSessionModelPreference } from '../session/model-preference.js'
@@ -341,6 +342,7 @@ export function apply(ctx, config = {}) {
   // about it each turn, and the media tools fall back to it when `model` is
   // omitted. Owned by the hub so both readers share one authority.
   const sessionModelPreference = createSessionModelPreference()
+  const sessionFailureTracker = mountSessionFailureTracker(ctx)
   mountHostInjectedRoutes(ctx, {
     hub,
     store,
@@ -351,6 +353,7 @@ export function apply(ctx, config = {}) {
     httpDeps,
     ffmpegResolver,
     sessionModelPreference,
+    sessionFailureTracker,
     readReferenceStorageConfig,
   })
 

@@ -4,6 +4,7 @@ import { mountWebSocketHmr } from '../hmr/host.js'
 import { registerDirectMediaAssetRoutes, registerDirectMediaRoutes } from '../media/direct-http.js'
 import { executeOmnimuxImage } from '../media/image.js'
 import { executeOmnimuxVideo } from '../media/video.js'
+import { registerSessionFailureRoutes } from '../session/failure-http.js'
 import { registerSessionModelRoutes } from '../session/http.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { registerCreativeBriefRoutes } from '../tools/creative-brief-http.js'
@@ -49,6 +50,7 @@ export function mapBotEventToHubEvent(event) {
  *   httpDeps: Record<string, any>,
  *   ffmpegResolver: any,
  *   sessionModelPreference: any,
+ *   sessionFailureTracker?: any,
  *   readReferenceStorageConfig: () => unknown,
  * }} deps
  */
@@ -63,6 +65,7 @@ export function mountHostInjectedRoutes(ctx, deps) {
     httpDeps,
     ffmpegResolver,
     sessionModelPreference,
+    sessionFailureTracker,
     readReferenceStorageConfig,
   } = deps
 
@@ -113,6 +116,13 @@ export function mountHostInjectedRoutes(ctx, deps) {
         interactiveConfirm,
         getConnection: () => ctx.get?.('connection'),
       }), 'omnimux: interactive confirm HTTP')
+    }
+
+    if (sessionFailureTracker) {
+      httpCtx.effect(() => registerSessionFailureRoutes(server, {
+        tracker: sessionFailureTracker,
+        getConnection: () => ctx.get?.('connection'),
+      }), 'omnimux: session failure HTTP')
     }
 
     const readRuntimeSettings = () => Object.assign(

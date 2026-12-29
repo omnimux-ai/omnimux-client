@@ -1,0 +1,2167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原位故障修复卡与发送失败恢复条</title>
+<style>
+  :root {
+    color-scheme: light;
+    --dsw-alias-bg-base: #ffffff;
+    --dsw-alias-card-fill: #fafafa;
+    --dsw-alias-card-fill-hover: #f5f5f5;
+    --dsw-alias-module-platform: #f5f6f7;
+    --dsw-alias-sidebar-fill: #f9fafb;
+    --dsw-alias-bg-layer-1: #ffffff;
+    --dsw-alias-bg-layer-2: #ffffff;
+    --dsw-alias-bg-layer-3: #f4f5f7;
+    --dsw-alias-label-primary: #0f1115;
+    --dsw-alias-label-secondary: #4e545f;
+    --dsw-alias-label-tertiary: #606772;
+    --dsw-alias-border-l1: rgba(0, 0, 0, 0.05);
+    --dsw-alias-border-l2: rgba(0, 0, 0, 0.10);
+    --dsw-alias-border-l3: rgba(0, 0, 0, 0.16);
+    --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+    --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.10);
+    --dsw-alias-state-error-primary: #dc2626;
+    --dsw-alias-interactive-bg-hover-danger: rgba(220, 38, 38, 0.07);
+    --dsw-alias-state-error-border: rgba(220, 38, 38, 0.22);
+    --dsw-alias-state-warn-label: #b45309;
+    --dsw-alias-state-warn-tertiary: rgba(217, 119, 6, 0.09);
+    --dsw-alias-state-warn-border: rgba(217, 119, 6, 0.24);
+    --dsw-alias-state-success-primary: #047857;
+    --dsw-alias-state-success-tertiary: rgba(4, 120, 87, 0.09);
+    --dsw-alias-popover-bg: rgba(255, 255, 255, 0.96);
+    --dsw-elevation-panel: 0 12px 32px rgba(15, 17, 21, 0.12), 0 2px 6px rgba(15, 17, 21, 0.06);
+    --dsw-focus-ring: rgba(15, 17, 21, 0.36);
+    --omx-page-bg: #f1f2f4;
+    --omx-btn-primary-bg: #0f1115;
+    --omx-btn-primary-fg: #ffffff;
+    --omx-btn-primary-hover: #262932;
+    --omx-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --omx-font-mono: "SF Mono", "JetBrains Mono", "Fira Code", Consolas, Menlo, monospace;
+    --omx-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --omx-dur-fast: 140ms;
+    --omx-dur-base: 200ms;
+  }
+
+  body[data-ds-dark-theme] {
+    color-scheme: dark;
+    --dsw-alias-bg-base: #151517;
+    --dsw-alias-card-fill: #212123;
+    --dsw-alias-card-fill-hover: #292929;
+    --dsw-alias-module-platform: #353638;
+    --dsw-alias-sidebar-fill: #1b1b1c;
+    --dsw-alias-bg-layer-1: #232324;
+    --dsw-alias-bg-layer-2: #2c2c2e;
+    --dsw-alias-bg-layer-3: #353638;
+    --dsw-alias-label-primary: #f9fafb;
+    --dsw-alias-label-secondary: #cfd3d6;
+    --dsw-alias-label-tertiary: #adb2b8;
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+    --dsw-alias-border-l3: rgba(255, 255, 255, 0.18);
+    --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+    --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+    --dsw-alias-state-error-primary: #f87171;
+    --dsw-alias-interactive-bg-hover-danger: rgba(248, 113, 113, 0.12);
+    --dsw-alias-state-error-border: rgba(248, 113, 113, 0.28);
+    --dsw-alias-state-warn-label: #fbbf24;
+    --dsw-alias-state-warn-tertiary: rgba(251, 191, 36, 0.12);
+    --dsw-alias-state-warn-border: rgba(251, 191, 36, 0.28);
+    --dsw-alias-state-success-primary: #34d399;
+    --dsw-alias-state-success-tertiary: rgba(52, 211, 153, 0.12);
+    --dsw-alias-popover-bg: rgba(44, 44, 46, 0.96);
+    --dsw-elevation-panel: 0 14px 36px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.30);
+    --dsw-focus-ring: rgba(249, 250, 251, 0.48);
+    --omx-page-bg: #0e0e10;
+    --omx-btn-primary-bg: #f9fafb;
+    --omx-btn-primary-fg: #151517;
+    --omx-btn-primary-hover: #e5e7eb;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root { --omx-dur-fast: 0ms; --omx-dur-base: 0ms; }
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+
+  [hidden] { display: none !important; }
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    background: var(--omx-page-bg);
+    color: var(--dsw-alias-label-primary);
+    font-family: var(--omx-font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input, select, textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    cursor: pointer;
+    border: none;
+    background: transparent;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.48;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--dsw-focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* ── Top Workbench Toolbar ── */
+  .wb-wrap {
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 16px 16px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .wb-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    padding: 10px 12px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: 12px;
+  }
+
+  .wb-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .wb-tab {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-secondary);
+    transition: background var(--omx-dur-fast) var(--omx-ease-out), color var(--omx-dur-fast) var(--omx-ease-out);
+    white-space: nowrap;
+  }
+
+  .wb-tab:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .wb-tab[aria-selected="true"] {
+    background: var(--omx-btn-primary-bg);
+    color: var(--omx-btn-primary-fg);
+  }
+
+  .wb-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .wb-select-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .wb-select {
+    height: 30px;
+    padding: 0 8px;
+    border-radius: 7px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .wb-btn {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-primary);
+    transition: background var(--omx-dur-fast) var(--omx-ease-out);
+    white-space: nowrap;
+  }
+
+  .wb-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  .wb-btn[aria-pressed="true"] {
+    background: var(--dsw-alias-interactive-bg-active);
+    border-color: var(--dsw-alias-border-l3);
+  }
+
+  /* ── Chat Shell Frame ── */
+  .stage-host {
+    display: flex;
+    justify-content: center;
+  }
+
+  .chat-shell {
+    width: 100%;
+    max-width: 820px;
+    min-height: 620px;
+    display: flex;
+    flex-direction: column;
+    background: var(--dsw-alias-bg-base);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: 16px;
+    overflow: hidden;
+    transition: max-width var(--omx-dur-base) var(--omx-ease-out);
+  }
+
+  .chat-shell.narrow {
+    max-width: 390px;
+  }
+
+  .chat-header {
+    height: 48px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-base);
+    flex-shrink: 0;
+  }
+
+  .chat-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chat-model-status {
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* ── Transcript ── */
+  .transcript {
+    flex: 1 1 auto;
+    padding: 20px 20px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    overflow-y: auto;
+  }
+
+  .msg-user {
+    align-self: flex-end;
+    max-width: 82%;
+    padding: 10px 14px;
+    border-radius: 14px 14px 4px 14px;
+    background: var(--dsw-alias-module-platform);
+    color: var(--dsw-alias-label-primary);
+    font-size: 14px;
+    line-height: 21px;
+  }
+
+  .turn-divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 2px 0;
+    color: var(--dsw-alias-label-tertiary);
+    font-size: 12px;
+  }
+
+  .turn-divider::before,
+  .turn-divider::after {
+    content: "";
+    flex: 1 1 auto;
+    height: 1px;
+    background: var(--dsw-alias-border-l1);
+  }
+
+  /* ── Collapsed Historical Error Row ── */
+  .hist-error {
+    display: flex;
+    flex-direction: column;
+    border-radius: 10px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-card-fill);
+    overflow: hidden;
+  }
+
+  .hist-error-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+
+  .hist-error-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--dsw-alias-label-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .hist-error-toggle {
+    flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-secondary);
+    padding: 2px 6px;
+    border-radius: 5px;
+    transition: background var(--omx-dur-fast) var(--omx-ease-out), color var(--omx-dur-fast) var(--omx-ease-out);
+  }
+
+  .hist-error-toggle:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .hist-error-detail {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    padding: 8px 12px 10px;
+    border-top: 1px solid var(--dsw-alias-border-l1);
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+    background: var(--dsw-alias-bg-layer-1);
+  }
+
+  /* ── Status Dot ── */
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    flex-shrink: 0;
+  }
+
+  .dot-error { background: var(--dsw-alias-state-error-primary); }
+  .dot-warn { background: var(--dsw-alias-state-warn-label); }
+  .dot-success { background: var(--dsw-alias-state-success-primary); }
+
+  /* ── Active Turn Failure Recovery Card ── */
+  .rec-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    border: 1px solid var(--dsw-alias-state-error-border);
+    background: var(--dsw-alias-card-fill);
+    transition: border-color var(--omx-dur-fast) var(--omx-ease-out), background var(--omx-dur-fast) var(--omx-ease-out);
+  }
+
+  .rec-card[data-tone="warn"] {
+    border-color: var(--dsw-alias-state-warn-border);
+  }
+
+  .rec-card[data-tone="working"] {
+    border-color: var(--dsw-alias-border-l2);
+  }
+
+  .rec-card[data-tone="resolved"] {
+    border-color: var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+  }
+
+  .rec-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .rec-head-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .rec-head-main .dot {
+    margin-top: 7px;
+  }
+
+  .rec-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .rec-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 20px;
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .rec-desc {
+    margin: 0;
+    font-size: 13px;
+    line-height: 19px;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .link-btn {
+    flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-secondary);
+    padding: 3px 8px;
+    border-radius: 6px;
+    white-space: nowrap;
+    transition: background var(--omx-dur-fast) var(--omx-ease-out), color var(--omx-dur-fast) var(--omx-ease-out);
+  }
+
+  .link-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  /* ── Recommended Alternate Models Section ── */
+  .alt-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--dsw-alias-border-l1);
+  }
+
+  .alt-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .alt-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .alt-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 34px;
+    padding: 5px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-primary);
+    transition: background var(--omx-dur-fast) var(--omx-ease-out), border-color var(--omx-dur-fast) var(--omx-ease-out), transform 90ms var(--omx-ease-out);
+  }
+
+  .alt-chip:hover {
+    background: var(--dsw-alias-card-fill-hover);
+    border-color: var(--dsw-alias-border-l3);
+  }
+
+  .alt-chip:active {
+    transform: scale(0.98);
+  }
+
+  .alt-channel {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .alt-more {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 34px;
+    padding: 5px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: transparent;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-secondary);
+    transition: background var(--omx-dur-fast) var(--omx-ease-out), color var(--omx-dur-fast) var(--omx-ease-out), border-color var(--omx-dur-fast) var(--omx-ease-out);
+  }
+
+  .alt-more:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    border-color: var(--dsw-alias-border-l3);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .alt-more[aria-expanded="true"] {
+    background: var(--dsw-alias-interactive-bg-active);
+    border-color: var(--dsw-alias-border-l3);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  /* ── Cooldown Auto-Resume Bar ── */
+  .cooldown-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 9px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--dsw-alias-state-warn-border);
+    background: var(--dsw-alias-state-warn-tertiary);
+    font-size: 12px;
+    color: var(--dsw-alias-state-warn-label);
+  }
+  .cooldown-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 180px;
+  }
+  .cooldown-track {
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--dsw-alias-border-l2);
+    overflow: hidden;
+  }
+  .cooldown-fill {
+    height: 100%;
+    background: var(--dsw-alias-state-warn-label);
+    transition: width 250ms linear;
+  }
+
+  /* ── Primary & Secondary Action Row ── */
+  .rec-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .btn-primary {
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 8px;
+    background: var(--omx-btn-primary-bg);
+    color: var(--omx-btn-primary-fg);
+    font-size: 13px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background var(--omx-dur-fast) var(--omx-ease-out), transform 90ms var(--omx-ease-out);
+  }
+
+  .btn-primary:hover { background: var(--omx-btn-primary-hover); }
+  .btn-primary:active { transform: scale(0.98); }
+
+  .btn-secondary {
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+    font-size: 13px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background var(--omx-dur-fast) var(--omx-ease-out);
+  }
+
+  .btn-secondary:hover { background: var(--dsw-alias-interactive-bg-hover); }
+
+  .btn-ghost {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 7px;
+    color: var(--dsw-alias-label-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    transition: background var(--omx-dur-fast) var(--omx-ease-out), color var(--omx-dur-fast) var(--omx-ease-out);
+  }
+
+  .btn-ghost:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  /* ── Inline BYOK Key Form ── */
+  .byok-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 10px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+  }
+
+  .byok-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .byok-meta code {
+    font-family: var(--omx-font-mono);
+    font-size: 12px;
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .byok-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .byok-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .byok-input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .byok-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-family: var(--omx-font-mono);
+    font-size: 12px;
+  }
+
+  .byok-input::placeholder {
+    font-family: var(--omx-font-sans);
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .byok-error {
+    font-size: 12px;
+    color: var(--dsw-alias-state-error-primary);
+    margin: 0;
+  }
+
+  .byok-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding-top: 2px;
+  }
+
+  /* ── Diagnostic Drawer ── */
+  .diag-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 9px;
+    border: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-layer-1);
+    font-size: 12px;
+  }
+
+  .diag-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 16px;
+  }
+
+  .diag-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .diag-k {
+    color: var(--dsw-alias-label-tertiary);
+    font-size: 11px;
+  }
+
+  .diag-v {
+    color: var(--dsw-alias-label-primary);
+    font-family: var(--omx-font-mono);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .diag-foot {
+    display: flex;
+    justify-content: flex-end;
+    border-top: 1px solid var(--dsw-alias-border-l1);
+    padding-top: 8px;
+  }
+
+  /* ── Active Progress / Resolved View ── */
+  .working-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .working-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .spinner {
+    width: 15px;
+    height: 15px;
+    border-radius: 999px;
+    border: 2px solid var(--dsw-alias-border-l2);
+    border-top-color: var(--dsw-alias-label-primary);
+    animation: spin 0.75s linear infinite;
+    flex-shrink: 0;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .resolved-reply {
+    margin: 0;
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  /* ── Composer Dock & FailedSendRecoveryBar ── */
+  .composer-zone {
+    padding: 0 20px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex-shrink: 0;
+    background: var(--dsw-alias-bg-base);
+  }
+
+  .send-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--dsw-alias-state-error-border);
+    background: var(--dsw-alias-interactive-bg-hover-danger);
+    font-size: 13px;
+  }
+
+  .send-bar[data-tone="warn"] {
+    border-color: var(--dsw-alias-state-warn-border);
+    background: var(--dsw-alias-state-warn-tertiary);
+  }
+
+  .send-bar-msg {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 200px;
+    color: var(--dsw-alias-label-primary);
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .send-bar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .send-bar-btn {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+    white-space: nowrap;
+  }
+
+  .send-bar-btn:hover { background: var(--dsw-alias-card-fill-hover); }
+
+  .send-bar-btn.primary {
+    background: var(--omx-btn-primary-bg);
+    color: var(--omx-btn-primary-fg);
+    border-color: transparent;
+  }
+
+  .send-bar-btn.primary:hover { background: var(--omx-btn-primary-hover); }
+
+  .send-sent-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: flex-end;
+    font-size: 12px;
+    color: var(--dsw-alias-state-success-primary);
+    padding: 2px 4px;
+  }
+
+  .composer-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-card-fill);
+    transition: border-color var(--omx-dur-fast) var(--omx-ease-out);
+  }
+
+  .composer-card:focus-within {
+    border-color: var(--dsw-alias-border-l3);
+  }
+
+  .composer-input {
+    width: 100%;
+    min-height: 44px;
+    max-height: 120px;
+    resize: none;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .composer-input::placeholder {
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .composer-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .composer-hint {
+    font-size: 12px;
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .composer-send {
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 8px;
+    background: var(--omx-btn-primary-bg);
+    color: var(--omx-btn-primary-fg);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .composer-send:hover { background: var(--omx-btn-primary-hover); }
+
+  /* ── Portaled More Models Popover ── */
+  .popover-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 9998;
+    background: transparent;
+  }
+
+  .model-popover {
+    position: fixed;
+    z-index: 9999;
+    width: min(320px, calc(100vw - 24px));
+    max-height: min(460px, calc(100vh - 24px));
+    display: flex;
+    flex-direction: column;
+    border-radius: 12px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-popover-bg);
+    box-shadow: var(--dsw-elevation-panel);
+    backdrop-filter: blur(18px) saturate(160%);
+    overflow: hidden;
+  }
+
+  .popover-search-wrap {
+    padding: 8px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+  }
+
+  .popover-search {
+    width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-size: 13px;
+    outline: none;
+  }
+
+  .popover-search:focus {
+    border-color: var(--dsw-alias-border-l3);
+  }
+
+  .popover-search::placeholder {
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .popover-list {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 6px 6px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .popover-group-title {
+    padding: 2px 8px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .popover-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 8px;
+    border-radius: 7px;
+    text-align: left;
+    font-size: 13px;
+    color: var(--dsw-alias-label-primary);
+    transition: background var(--omx-dur-fast) var(--omx-ease-out);
+  }
+
+  .popover-item:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  .popover-item-meta {
+    font-size: 11px;
+    color: var(--dsw-alias-label-tertiary);
+    flex-shrink: 0;
+  }
+
+  .popover-item-meta.error {
+    color: var(--dsw-alias-state-error-primary);
+  }
+
+  .popover-empty {
+    padding: 18px 8px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  /* ── Narrow Layout Rules (both simulated .narrow and real viewport <= 640px) ── */
+  .chat-shell.narrow .transcript { padding: 14px 12px; gap: 14px; }
+  .chat-shell.narrow .composer-zone { padding: 0 12px 12px; }
+  .chat-shell.narrow .rec-card { padding: 12px; gap: 12px; }
+  .chat-shell.narrow .rec-head { flex-direction: column; gap: 4px; }
+  .chat-shell.narrow .link-btn { padding-left: 0; margin-left: 17px; }
+  .chat-shell.narrow .diag-grid { grid-template-columns: 1fr; }
+  .chat-shell.narrow .alt-chip,
+  .chat-shell.narrow .alt-more { flex: 1 1 calc(50% - 4px); justify-content: center; }
+  .chat-shell.narrow .send-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .chat-shell.narrow .send-bar-msg { flex: 0 0 auto; }
+  .chat-shell.narrow .send-bar-actions { justify-content: flex-end; }
+  .chat-shell.narrow .msg-user { max-width: 92%; }
+  .chat-shell.narrow .byok-input-wrap { flex-wrap: wrap; }
+  .chat-shell.narrow .byok-input { width: 100%; }
+
+  @media (max-width: 640px) {
+    .wb-wrap { padding: 10px 8px 16px; gap: 10px; }
+    .wb-bar { padding: 8px; gap: 8px; }
+    .wb-tabs { width: 100%; }
+    .wb-controls { width: 100%; justify-content: space-between; }
+    .chat-shell { border-radius: 12px; min-height: 0; }
+    .transcript { padding: 12px; gap: 12px; }
+    .composer-zone { padding: 0 12px 12px; }
+    .rec-card { padding: 12px; gap: 10px; }
+    .rec-head { flex-direction: column; gap: 4px; }
+    .link-btn { padding-left: 0; margin-left: 17px; }
+    .alt-chip,
+    .alt-more { flex: 1 1 calc(50% - 4px); justify-content: center; }
+    .diag-grid { grid-template-columns: 1fr; }
+    .send-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+    .send-bar-msg { flex: 0 0 auto; }
+    .send-bar-actions { justify-content: flex-end; }
+    .msg-user { max-width: 92%; }
+  }
+</style>
+</head>
+<body>
+<div class="wb-wrap">
+  <header class="wb-bar" aria-label="故障场景切换栏">
+    <div class="wb-tabs" role="tablist" aria-label="回合故障类型" id="scenarioTabs"></div>
+    <div class="wb-controls">
+      <label class="wb-select-group" for="sendStateSelect">
+        <span>发送栏</span>
+        <select id="sendStateSelect" class="wb-select" aria-label="发送失败状态">
+          <option value="none">正常</option>
+          <option value="rejected">发送被拒</option>
+          <option value="attachment">附件超限</option>
+          <option value="busy">会话占用</option>
+        </select>
+      </label>
+      <button type="button" class="wb-btn" id="viewportToggle" aria-pressed="false">390px</button>
+      <button type="button" class="wb-btn" id="themeToggle" aria-pressed="false">暗色</button>
+      <button type="button" class="wb-btn" id="resetBtn">重置</button>
+    </div>
+  </header>
+
+  <main class="stage-host">
+    <section class="chat-shell" id="chatShell" aria-label="会话预览">
+      <div class="chat-header">
+        <div class="chat-title">跨境选品与视频脚本方案</div>
+        <div class="chat-model-status" id="headerModelLabel">DeepSeek V3.2</div>
+      </div>
+
+      <div class="transcript" id="transcript">
+        <div class="msg-user">帮我把这三条达人脚本拆成 15 秒分镜</div>
+
+        <article class="hist-error" id="histError">
+          <div class="hist-error-row">
+            <span class="dot dot-error" aria-hidden="true"></span>
+            <span class="hist-error-text">第 2 轮生成失败 上游服务临时超时</span>
+            <button type="button" class="hist-error-toggle" id="histToggle" aria-expanded="false">展开详情</button>
+          </div>
+          <div class="hist-error-detail" id="histDetail" hidden>
+            <span>错误码 TIMEOUT</span>
+            <span>通道 官方通道</span>
+            <span>模型 DeepSeek V3.2</span>
+            <span>耗时 30.2s</span>
+          </div>
+        </article>
+
+        <div class="turn-divider">第 3 轮</div>
+
+        <div class="msg-user">基于上面的分析，输出北美 TikTok 秋季新品的 3 条冷启动脚本和画面节奏</div>
+
+        <div id="recoveryCardMount"></div>
+      </div>
+
+      <div class="composer-zone">
+        <div id="sendBarMount"></div>
+        <div class="composer-card">
+          <textarea
+            id="composerInput"
+            class="composer-input"
+            aria-label="消息输入框"
+            placeholder="继续追问或调整方案"
+          >帮我把第三条脚本的开头改成 3 秒痛点反差，保留北美口语化语气</textarea>
+          <div class="composer-foot">
+            <span class="composer-hint" id="composerHint">Enter 发送</span>
+            <button type="button" class="composer-send" id="composerSendBtn">发送</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="popoverPortal"></div>
+
+<script>
+(() => {
+  const CATALOG_GROUPS = [
+    {
+      channel: '官方通道',
+      channelType: 'official',
+      items: [
+        { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', provider: 'omnimux', context: '200K' },
+        { id: 'gpt-5-2', name: 'GPT-5.2', provider: 'omnimux', context: '400K' },
+        { id: 'deepseek-v3-2', name: 'DeepSeek V3.2', provider: 'omnimux', context: '128K' },
+        { id: 'gemini-2-5-pro', name: 'Gemini 2.5 Pro', provider: 'omnimux', context: '1M' },
+      ],
+    },
+    {
+      channel: '自带密钥',
+      channelType: 'byok',
+      items: [
+        { id: 'byok-claude-sonnet-4-5', name: 'Claude Sonnet 4.5', provider: 'anthropic', context: '200K', shortChannel: '自带密钥' },
+        { id: 'byok-gpt-5-mini', name: 'GPT-5 Mini', provider: 'openai', context: '400K', shortChannel: '自带密钥' },
+      ],
+    },
+    {
+      channel: '本地代理',
+      channelType: 'local-cli',
+      items: [
+        { id: 'local-claude-code', name: 'Claude Code', provider: 'local-cli', context: '200K', shortChannel: '本地代理' },
+        { id: 'local-codex', name: 'Codex CLI', provider: 'local-cli', context: '200K', shortChannel: '本地代理' },
+      ],
+    },
+  ];
+
+  const SCENARIOS = [
+    {
+      key: 'rate_limit',
+      tabLabel: '限流不可用',
+      tone: 'error',
+      title: '当前模型暂时限流',
+      desc: '官方通道请求排队过多，可切换到同档可用模型立即继续。',
+      failedModelId: 'gemini-2-5-pro',
+      failedModelName: 'Gemini 2.5 Pro',
+      failedChannel: '官方通道',
+      failedProvider: 'omnimux',
+      code: 'RATE_LIMIT',
+      status: '429',
+      duration: '1.8s',
+      primaryAction: { type: 'retry', label: '重试当前' },
+      altHeading: '推荐同档可用模型',
+      alts: [
+        { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', channel: '' },
+        { id: 'gpt-5-2', name: 'GPT-5.2', channel: '' },
+        { id: 'deepseek-v3-2', name: 'DeepSeek V3.2', channel: '' },
+      ],
+      showMoreModels: true,
+      resolvedReply: '已生成 3 条冷启动脚本和对应画面节奏，包含前 3 秒钩子、中段卖点证明和尾帧行动引导。',
+    },
+    {
+      key: 'quota',
+      tabLabel: '余额不足',
+      tone: 'warn',
+      title: '官方账户余额不足',
+      desc: '本轮请求未能扣费，可前往钱包充值后自动复检，或改用其他可用通道。',
+      failedModelId: 'claude-sonnet-4-5',
+      failedModelName: 'Claude Sonnet 4.5',
+      failedChannel: '官方通道',
+      failedProvider: 'omnimux',
+      code: 'ACCOUNT_QUOTA',
+      status: '402',
+      duration: '0.4s',
+      primaryAction: { type: 'topup', label: '去充值' },
+      altHeading: '也可切换已配置的备选通道',
+      alts: [
+        { id: 'byok-claude-sonnet-4-5', name: 'Claude Sonnet 4.5', channel: '自带密钥' },
+        { id: 'local-claude-code', name: 'Claude Code', channel: '本地代理' },
+      ],
+      showMoreModels: true,
+      resolvedReply: '额度确认可用后已续跑完成，3 条脚本和镜头时长表已输出。',
+    },
+    {
+      key: 'signed_out',
+      tabLabel: '登录失效',
+      tone: 'warn',
+      title: '官方账号登录已失效',
+      desc: '重新登录后将自动继续本轮生成，也可直接切换本地代理通道。',
+      failedModelId: 'gpt-5-2',
+      failedModelName: 'GPT-5.2',
+      failedChannel: '官方通道',
+      failedProvider: 'omnimux',
+      code: 'ACCOUNT_SIGNED_OUT',
+      status: '401',
+      duration: '0.3s',
+      primaryAction: { type: 'login', label: '去登录' },
+      altHeading: '其他可用通道',
+      alts: [
+        { id: 'local-codex', name: 'Codex CLI', channel: '本地代理' },
+        { id: 'byok-gpt-5-mini', name: 'GPT-5 Mini', channel: '自带密钥' },
+      ],
+      showMoreModels: true,
+      resolvedReply: '登录状态已恢复，本轮脚本方案已重新生成完毕。',
+    },
+    {
+      key: 'byok_auth',
+      tabLabel: '密钥无效',
+      tone: 'error',
+      title: '自带密钥校验未通过',
+      desc: '当前 API 密钥无效或已吊销，可在此直接更新密钥并续跑。',
+      failedModelId: 'byok-claude-sonnet-4-5',
+      failedModelName: 'Claude Sonnet 4.5',
+      failedChannel: '自带密钥',
+      failedProvider: 'anthropic',
+      code: 'AUTH',
+      status: '401',
+      duration: '0.6s',
+      primaryAction: { type: 'byok', label: '更新密钥' },
+      altHeading: '也可切换官方通道继续',
+      alts: [
+        { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', channel: '官方' },
+        { id: 'deepseek-v3-2', name: 'DeepSeek V3.2', channel: '官方' },
+      ],
+      showMoreModels: true,
+      byokEndpoint: 'https://api.anthropic.com',
+      byokModel: 'claude-sonnet-4-5',
+      resolvedReply: '密钥已保存且本地输入已清空，脚本方案已重新生成完成。',
+    },
+    {
+      key: 'context_overflow',
+      tabLabel: '上下文超限',
+      tone: 'warn',
+      title: '对话上下文超出模型上限',
+      desc: '可压缩历史内容释放空间，或切换更大上下文的模型继续生成。',
+      failedModelId: 'deepseek-v3-2',
+      failedModelName: 'DeepSeek V3.2',
+      failedChannel: '官方通道',
+      failedProvider: 'omnimux',
+      code: 'CONTEXT_LENGTH',
+      status: '400',
+      duration: '0.5s',
+      primaryAction: { type: 'compact', label: '压缩上下文' },
+      altHeading: '推荐更大上下文模型',
+      alts: [
+        { id: 'gemini-2-5-pro', name: 'Gemini 2.5 Pro', channel: '1M' },
+        { id: 'gpt-5-2', name: 'GPT-5.2', channel: '400K' },
+      ],
+      showMoreModels: true,
+      resolvedReply: '已完成上下文压缩并继续生成，保留了全部核心选品结论与 3 条脚本。',
+    },
+    {
+      key: 'timeout',
+      tabLabel: '网络超时',
+      tone: 'error',
+      title: '连接中断或响应超时',
+      desc: '未收到完整输出，可直接继续生成，不会丢失已有上下文。',
+      failedModelId: 'gpt-5-2',
+      failedModelName: 'GPT-5.2',
+      failedChannel: '官方通道',
+      failedProvider: 'omnimux',
+      code: 'TIMEOUT',
+      status: '504',
+      duration: '30.0s',
+      primaryAction: { type: 'continue', label: '继续生成' },
+      altHeading: '也可换用其他模型',
+      alts: [
+        { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', channel: '' },
+        { id: 'deepseek-v3-2', name: 'DeepSeek V3.2', channel: '' },
+      ],
+      showMoreModels: true,
+      resolvedReply: '已重新连接并补全本轮输出，共 3 条脚本与画面节奏建议。',
+    },
+  ];
+
+  const SEND_STATES = {
+    none: null,
+    rejected: {
+      tone: 'error',
+      text: '消息发送失败 网关连接暂时不可用',
+      primaryLabel: '重新发送',
+    },
+    attachment: {
+      tone: 'warn',
+      text: '附件校验未通过 单个文件超过 20 MB 上限',
+      primaryLabel: '重新发送',
+    },
+    busy: {
+      tone: 'warn',
+      text: '会话正在被另一窗口写入 草稿已完整保留',
+      primaryLabel: '重新发送',
+    },
+  };
+
+  const state = {
+    scenarioKey: 'rate_limit',
+    sendState: 'rejected',
+    sendStatus: 'error', // 'error' | 'sending' | 'sent' | 'dismissed'
+    narrow: false,
+    dark: false,
+    cardMode: 'error', // 'error' | 'working' | 'resolved'
+    workingText: '',
+    resolvedModelName: '',
+    diagOpen: false,
+    byokOpen: false,
+    byokShowKey: false,
+    byokEndpoint: '',
+    byokKey: '',
+    byokError: '',
+    popoverOpen: false,
+    popoverQuery: '',
+    histOpen: false,
+    cooldownSec: 15,
+    cooldownPaused: false,
+    topupAwaitingFocus: false,
+  };
+
+  let recoveryTimer = null;
+  let sendTimer = null;
+  let cooldownTimer = null;
+  let focusRecheckTimer = null;
+  let moreAnchorEl = null;
+
+  const $ = (id) => document.getElementById(id);
+
+  function currentScenario() {
+    return SCENARIOS.find((s) => s.key === state.scenarioKey) || SCENARIOS[0];
+  }
+
+  function clearTimers() {
+    if (recoveryTimer) { clearTimeout(recoveryTimer); recoveryTimer = null; }
+    if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; }
+    if (cooldownTimer) { clearInterval(cooldownTimer); cooldownTimer = null; }
+    if (focusRecheckTimer) { clearTimeout(focusRecheckTimer); focusRecheckTimer = null; }
+  }
+
+  function findModelById(id) {
+    for (const group of CATALOG_GROUPS) {
+      for (const item of group.items) {
+        if (item.id === id) return { ...item, channel: group.channel };
+      }
+    }
+    return null;
+  }
+
+  function renderTabs() {
+    const mount = $('scenarioTabs');
+    mount.innerHTML = '';
+    SCENARIOS.forEach((s) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'wb-tab';
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(s.key === state.scenarioKey));
+      btn.dataset.scenario = s.key;
+      btn.textContent = s.tabLabel;
+      btn.addEventListener('click', () => {
+        if (recoveryTimer) { clearTimeout(recoveryTimer); recoveryTimer = null; }
+        state.scenarioKey = s.key;
+        state.cardMode = 'error';
+        state.diagOpen = false;
+        state.byokOpen = false;
+        state.byokError = '';
+        state.byokKey = '';
+        state.byokShowKey = false;
+        state.byokEndpoint = s.byokEndpoint || '';
+        state.popoverOpen = false;
+        state.cooldownSec = 15;
+        state.cooldownPaused = false;
+        state.topupAwaitingFocus = false;
+        if (cooldownTimer) { clearInterval(cooldownTimer); cooldownTimer = null; }
+        if (focusRecheckTimer) { clearTimeout(focusRecheckTimer); focusRecheckTimer = null; }
+        renderAll();
+      });
+      mount.appendChild(btn);
+    });
+  }
+
+  function startRecovery(text, modelName) {
+    if (recoveryTimer) clearTimeout(recoveryTimer);
+    state.popoverOpen = false;
+    state.cardMode = 'working';
+    state.workingText = text;
+    state.resolvedModelName = modelName || currentScenario().failedModelName;
+    renderRecoveryCard();
+    renderHeaderModel();
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = null;
+      state.cardMode = 'resolved';
+      renderRecoveryCard();
+    }, 1000);
+  }
+
+  function renderHeaderModel() {
+    const s = currentScenario();
+    $('headerModelLabel').textContent = state.cardMode === 'error'
+      ? s.failedModelName
+      : (state.resolvedModelName || s.failedModelName);
+  }
+
+  function handlePrimaryAction(s) {
+    if (s.primaryAction.type === 'byok') {
+      state.byokOpen = !state.byokOpen;
+      state.byokEndpoint = state.byokEndpoint || s.byokEndpoint || '';
+      state.byokError = '';
+      renderRecoveryCard();
+      if (state.byokOpen) {
+        const keyInput = document.getElementById('byokKeyInput');
+        if (keyInput) keyInput.focus();
+      }
+      return;
+    }
+    if (s.primaryAction.type === 'topup') {
+      state.topupAwaitingFocus = true;
+      renderRecoveryCard();
+      if (focusRecheckTimer) clearTimeout(focusRecheckTimer);
+      focusRecheckTimer = setTimeout(() => {
+        focusRecheckTimer = null;
+        if (!state.topupAwaitingFocus) return;
+        state.topupAwaitingFocus = false;
+        startRecovery('检测到充值到账，余额已恢复并自动续跑', s.failedModelName);
+      }, 1600);
+      return;
+    }
+    if (s.primaryAction.type === 'login') {
+      startRecovery('正在验证登录状态并续跑本轮', s.failedModelName);
+      return;
+    }
+    if (s.primaryAction.type === 'compact') {
+      startRecovery('正在压缩上下文并继续生成', s.failedModelName);
+      return;
+    }
+    if (s.primaryAction.type === 'continue') {
+      startRecovery('正在重新连接并继续生成', s.failedModelName);
+      return;
+    }
+    startRecovery(`正在使用 ${s.failedModelName} 重新生成`, s.failedModelName);
+  }
+
+  function renderRecoveryCard() {
+    const mount = $('recoveryCardMount');
+    const s = currentScenario();
+    mount.innerHTML = '';
+
+    const card = document.createElement('section');
+    card.className = 'rec-card';
+    card.setAttribute('aria-live', 'polite');
+
+    if (state.cardMode === 'working') {
+      card.dataset.tone = 'working';
+      const row = document.createElement('div');
+      row.className = 'working-row';
+
+      const left = document.createElement('div');
+      left.className = 'working-left';
+      const spin = document.createElement('span');
+      spin.className = 'spinner';
+      spin.setAttribute('aria-hidden', 'true');
+      const label = document.createElement('span');
+      label.className = 'rec-title';
+      label.textContent = state.workingText;
+      left.append(spin, label);
+
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'link-btn';
+      cancel.textContent = '返回报错';
+      cancel.addEventListener('click', () => {
+        if (recoveryTimer) { clearTimeout(recoveryTimer); recoveryTimer = null; }
+        state.cardMode = 'error';
+        renderRecoveryCard();
+        renderHeaderModel();
+      });
+
+      row.append(left, cancel);
+      card.appendChild(row);
+      mount.appendChild(card);
+      return;
+    }
+
+    if (state.cardMode === 'resolved') {
+      card.dataset.tone = 'resolved';
+      const head = document.createElement('div');
+      head.className = 'rec-head';
+
+      const main = document.createElement('div');
+      main.className = 'rec-head-main';
+      const dot = document.createElement('span');
+      dot.className = 'dot dot-success';
+      dot.setAttribute('aria-hidden', 'true');
+      const copy = document.createElement('div');
+      copy.className = 'rec-copy';
+      const title = document.createElement('h3');
+      title.className = 'rec-title';
+      title.textContent = `已恢复并由 ${state.resolvedModelName || s.failedModelName} 完成生成`;
+      const p = document.createElement('p');
+      p.className = 'resolved-reply';
+      p.textContent = s.resolvedReply;
+      copy.append(title, p);
+      main.append(dot, copy);
+
+      const replay = document.createElement('button');
+      replay.type = 'button';
+      replay.className = 'link-btn';
+      replay.textContent = '恢复报错态';
+      replay.addEventListener('click', () => {
+        state.cardMode = 'error';
+        renderRecoveryCard();
+        renderHeaderModel();
+      });
+
+      head.append(main, replay);
+      card.appendChild(head);
+      mount.appendChild(card);
+      return;
+    }
+
+    card.dataset.tone = s.tone;
+
+    // Header
+    const head = document.createElement('div');
+    head.className = 'rec-head';
+
+    const main = document.createElement('div');
+    main.className = 'rec-head-main';
+    const dot = document.createElement('span');
+    dot.className = `dot ${s.tone === 'warn' ? 'dot-warn' : 'dot-error'}`;
+    dot.setAttribute('aria-hidden', 'true');
+    const copy = document.createElement('div');
+    copy.className = 'rec-copy';
+    const title = document.createElement('h3');
+    title.className = 'rec-title';
+    title.textContent = s.title;
+    const desc = document.createElement('p');
+    desc.className = 'rec-desc';
+    desc.textContent = s.desc;
+    copy.append(title, desc);
+    main.append(dot, copy);
+
+    const diagBtn = document.createElement('button');
+    diagBtn.type = 'button';
+    diagBtn.className = 'link-btn';
+    diagBtn.id = 'diagToggleBtn';
+    diagBtn.setAttribute('aria-expanded', String(state.diagOpen));
+    diagBtn.textContent = state.diagOpen ? '收起详情' : '请求详情';
+    diagBtn.addEventListener('click', () => {
+      state.diagOpen = !state.diagOpen;
+      renderRecoveryCard();
+    });
+
+    head.append(main, diagBtn);
+    card.appendChild(head);
+
+    // Inline BYOK key form (when opened)
+    if (s.key === 'byok_auth' && state.byokOpen) {
+      const form = document.createElement('div');
+      form.className = 'byok-form';
+      form.id = 'inlineByokForm';
+
+      const meta = document.createElement('div');
+      meta.className = 'byok-meta';
+      const prov = document.createElement('span');
+      prov.textContent = '供应商 ';
+      const provCode = document.createElement('code');
+      provCode.textContent = s.failedProvider;
+      prov.appendChild(provCode);
+      const modelMeta = document.createElement('span');
+      modelMeta.textContent = '模型 ';
+      const modelCode = document.createElement('code');
+      modelCode.textContent = s.byokModel;
+      modelMeta.appendChild(modelCode);
+      meta.append(prov, modelMeta);
+
+      const epField = document.createElement('div');
+      epField.className = 'byok-field';
+      const epLabel = document.createElement('label');
+      epLabel.className = 'byok-label';
+      epLabel.setAttribute('for', 'byokEndpointInput');
+      epLabel.textContent = '接口地址';
+      const epInput = document.createElement('input');
+      epInput.id = 'byokEndpointInput';
+      epInput.type = 'url';
+      epInput.className = 'byok-input';
+      epInput.value = state.byokEndpoint;
+      epInput.addEventListener('input', (e) => { state.byokEndpoint = e.target.value; });
+      epField.append(epLabel, epInput);
+
+      const keyField = document.createElement('div');
+      keyField.className = 'byok-field';
+      const keyLabel = document.createElement('label');
+      keyLabel.className = 'byok-label';
+      keyLabel.setAttribute('for', 'byokKeyInput');
+      keyLabel.textContent = 'API 密钥';
+      const keyWrap = document.createElement('div');
+      keyWrap.className = 'byok-input-wrap';
+      const keyInput = document.createElement('input');
+      keyInput.id = 'byokKeyInput';
+      keyInput.type = state.byokShowKey ? 'text' : 'password';
+      keyInput.className = 'byok-input';
+      keyInput.autocomplete = 'off';
+      keyInput.placeholder = '输入新的 API 密钥';
+      keyInput.value = state.byokKey;
+      keyInput.addEventListener('input', (e) => {
+        state.byokKey = e.target.value;
+        if (state.byokError) {
+          state.byokError = '';
+          const errEl = document.getElementById('byokErrorText');
+          if (errEl) errEl.remove();
+        }
+      });
+      const eyeBtn = document.createElement('button');
+      eyeBtn.type = 'button';
+      eyeBtn.className = 'btn-secondary';
+      eyeBtn.style.height = '34px';
+      eyeBtn.textContent = state.byokShowKey ? '隐藏' : '显示';
+      eyeBtn.addEventListener('click', () => {
+        state.byokShowKey = !state.byokShowKey;
+        keyInput.type = state.byokShowKey ? 'text' : 'password';
+        eyeBtn.textContent = state.byokShowKey ? '隐藏' : '显示';
+      });
+      keyWrap.append(keyInput, eyeBtn);
+      keyField.append(keyLabel, keyWrap);
+
+      form.append(meta, epField, keyField);
+
+      if (state.byokError) {
+        const err = document.createElement('p');
+        err.id = 'byokErrorText';
+        err.className = 'byok-error';
+        err.setAttribute('role', 'alert');
+        err.textContent = state.byokError;
+        form.appendChild(err);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'byok-actions';
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'btn-primary';
+      saveBtn.id = 'byokSaveBtn';
+      saveBtn.textContent = '保存并重试';
+      saveBtn.addEventListener('click', () => {
+        if (!state.byokEndpoint.trim()) {
+          state.byokError = '请填写接口地址';
+          renderRecoveryCard();
+          return;
+        }
+        if (!state.byokKey.trim()) {
+          state.byokError = '请输入有效的 API 密钥';
+          renderRecoveryCard();
+          document.getElementById('byokKeyInput')?.focus();
+          return;
+        }
+        // Clear plaintext immediately after save
+        state.byokKey = '';
+        state.byokShowKey = false;
+        state.byokError = '';
+        state.byokOpen = false;
+        startRecovery('已更新密钥并清空输入，正在重新生成', s.failedModelName);
+      });
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn-ghost';
+      cancelBtn.textContent = '取消';
+      cancelBtn.addEventListener('click', () => {
+        state.byokKey = '';
+        state.byokShowKey = false;
+        state.byokError = '';
+        state.byokOpen = false;
+        renderRecoveryCard();
+      });
+
+      actions.append(saveBtn, cancelBtn);
+      form.appendChild(actions);
+      card.appendChild(form);
+    }
+
+    // Cooldown auto-resume bar for rate_limit
+    if (s.key === 'rate_limit' && state.cardMode === 'error') {
+      const cb = document.createElement('div');
+      cb.className = 'cooldown-bar';
+      cb.id = 'cooldownBar';
+      const meta = document.createElement('div');
+      meta.className = 'cooldown-meta';
+      const txt = document.createElement('span');
+      txt.id = 'cooldownText';
+      txt.textContent = state.cooldownPaused
+        ? `自动续跑已暂停 剩余 ${state.cooldownSec} 秒`
+        : `限流冷却中 ${state.cooldownSec} 秒后自动续跑`;
+      meta.appendChild(txt);
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'link-btn';
+      toggle.id = 'cooldownToggleBtn';
+      toggle.textContent = state.cooldownPaused ? '恢复倒计时' : '暂停自动续跑';
+      toggle.addEventListener('click', () => {
+        state.cooldownPaused = !state.cooldownPaused;
+        renderRecoveryCard();
+      });
+      const track = document.createElement('div');
+      track.className = 'cooldown-track';
+      const fill = document.createElement('div');
+      fill.className = 'cooldown-fill';
+      fill.id = 'cooldownFill';
+      fill.style.width = `${Math.max(0, Math.min(100, (state.cooldownSec / 15) * 100))}%`;
+      track.appendChild(fill);
+      cb.append(meta, toggle, track);
+      card.appendChild(cb);
+    }
+
+    if (s.key === 'quota' && state.topupAwaitingFocus) {
+      const qb = document.createElement('div');
+      qb.className = 'cooldown-bar';
+      const qtxt = document.createElement('span');
+      qtxt.textContent = '已打开充值窗口 切回后自动复检余额并续跑';
+      const qbtn = document.createElement('button');
+      qbtn.type = 'button';
+      qbtn.className = 'link-btn';
+      qbtn.textContent = '立即复检';
+      qbtn.addEventListener('click', () => {
+        if (focusRecheckTimer) { clearTimeout(focusRecheckTimer); focusRecheckTimer = null; }
+        state.topupAwaitingFocus = false;
+        startRecovery('已确认余额恢复，正在自动续跑本轮', s.failedModelName);
+      });
+      qb.append(qtxt, qbtn);
+      card.appendChild(qb);
+    }
+
+    // Primary action row (hidden when inline BYOK form is already open so actions never duplicate)
+    if (!(s.key === 'byok_auth' && state.byokOpen)) {
+      const actionRow = document.createElement('div');
+      actionRow.className = 'rec-actions';
+      const primaryBtn = document.createElement('button');
+      primaryBtn.type = 'button';
+      primaryBtn.className = 'btn-primary';
+      primaryBtn.id = 'primaryRecoveryBtn';
+      primaryBtn.textContent = s.primaryAction.label;
+      primaryBtn.addEventListener('click', () => handlePrimaryAction(s));
+      actionRow.appendChild(primaryBtn);
+      card.appendChild(actionRow);
+    }
+
+    // Recommended alternate models (2 to 3) + More models
+    if (s.alts && s.alts.length > 0) {
+      const altSec = document.createElement('div');
+      altSec.className = 'alt-section';
+
+      const altLabel = document.createElement('div');
+      altLabel.className = 'alt-label';
+      altLabel.textContent = s.altHeading;
+
+      const altRow = document.createElement('div');
+      altRow.className = 'alt-row';
+
+      s.alts.forEach((alt) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'alt-chip';
+        chip.dataset.altModel = alt.id;
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = alt.name;
+        chip.appendChild(nameSpan);
+        if (alt.channel) {
+          const ch = document.createElement('span');
+          ch.className = 'alt-channel';
+          ch.textContent = alt.channel;
+          chip.appendChild(ch);
+        }
+        chip.addEventListener('click', () => {
+          startRecovery(`已切换至 ${alt.name}，正在重新生成`, alt.name);
+        });
+        altRow.appendChild(chip);
+      });
+
+      if (s.showMoreModels) {
+        const moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.className = 'alt-more';
+        moreBtn.id = 'moreModelsBtn';
+        moreBtn.setAttribute('aria-haspopup', 'dialog');
+        moreBtn.setAttribute('aria-expanded', String(state.popoverOpen));
+        moreBtn.innerHTML = '<span>更多模型</span><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
+        moreBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          moreAnchorEl = moreBtn;
+          state.popoverOpen = !state.popoverOpen;
+          state.popoverQuery = '';
+          renderRecoveryCard();
+          renderPopover();
+          if (state.popoverOpen) {
+            setTimeout(() => document.getElementById('popoverSearchInput')?.focus(), 0);
+          }
+        });
+        altRow.appendChild(moreBtn);
+      }
+
+      altSec.append(altLabel, altRow);
+      card.appendChild(altSec);
+    }
+
+    // Diagnostic disclosure
+    if (state.diagOpen) {
+      const diag = document.createElement('div');
+      diag.className = 'diag-panel';
+      diag.id = 'diagPanel';
+
+      const grid = document.createElement('div');
+      grid.className = 'diag-grid';
+      const rows = [
+        ['错误码', s.code],
+        ['通道', s.failedChannel],
+        ['模型', `${s.failedProvider}/${s.failedModelId}`],
+        ['状态与耗时', `HTTP ${s.status} ${s.duration}`],
+      ];
+      rows.forEach(([k, v]) => {
+        const item = document.createElement('div');
+        item.className = 'diag-item';
+        const ke = document.createElement('span');
+        ke.className = 'diag-k';
+        ke.textContent = k;
+        const ve = document.createElement('span');
+        ve.className = 'diag-v';
+        ve.textContent = v;
+        item.append(ke, ve);
+        grid.appendChild(item);
+      });
+      diag.appendChild(grid);
+      card.appendChild(diag);
+    }
+
+    mount.appendChild(card);
+  }
+
+  function renderPopover() {
+    const portal = $('popoverPortal');
+    portal.innerHTML = '';
+    if (!state.popoverOpen) return;
+
+    const s = currentScenario();
+    const backdrop = document.createElement('div');
+    backdrop.className = 'popover-backdrop';
+    backdrop.addEventListener('click', () => {
+      state.popoverOpen = false;
+      renderPopover();
+      renderRecoveryCard();
+    });
+
+    const pop = document.createElement('div');
+    pop.className = 'model-popover';
+    pop.id = 'moreModelsPopover';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', '选择备选模型');
+
+    const searchWrap = document.createElement('div');
+    searchWrap.className = 'popover-search-wrap';
+    const search = document.createElement('input');
+    search.id = 'popoverSearchInput';
+    search.type = 'search';
+    search.className = 'popover-search';
+    search.placeholder = '搜索模型';
+    search.value = state.popoverQuery;
+    searchWrap.appendChild(search);
+
+    const list = document.createElement('div');
+    list.className = 'popover-list';
+
+    const populateList = () => {
+      list.innerHTML = '';
+      const q = state.popoverQuery.trim().toLowerCase();
+      let rendered = 0;
+      CATALOG_GROUPS.forEach((group) => {
+        const matches = group.items.filter((item) => {
+          if (!q) return true;
+          return item.name.toLowerCase().includes(q)
+            || item.id.toLowerCase().includes(q)
+            || group.channel.toLowerCase().includes(q);
+        });
+        if (matches.length === 0) return;
+
+        const gEl = document.createElement('div');
+        const gTitle = document.createElement('div');
+        gTitle.className = 'popover-group-title';
+        gTitle.textContent = group.channel;
+        gEl.appendChild(gTitle);
+
+        matches.forEach((item) => {
+          rendered += 1;
+          const isFailed = item.id === s.failedModelId;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'popover-item';
+          btn.disabled = isFailed;
+
+          const nameSpan = document.createElement('span');
+          nameSpan.textContent = item.name;
+          const metaSpan = document.createElement('span');
+          metaSpan.className = isFailed ? 'popover-item-meta error' : 'popover-item-meta';
+          metaSpan.textContent = isFailed ? '当前异常' : item.context;
+
+          btn.append(nameSpan, metaSpan);
+          if (!isFailed) {
+            btn.addEventListener('click', () => {
+              startRecovery(`已切换至 ${item.name}，正在重新生成`, item.name);
+              renderPopover();
+            });
+          }
+          gEl.appendChild(btn);
+        });
+        list.appendChild(gEl);
+      });
+
+      if (rendered === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'popover-empty';
+        empty.textContent = '未找到匹配模型';
+        list.appendChild(empty);
+      }
+    };
+
+    search.addEventListener('input', (e) => {
+      state.popoverQuery = e.target.value;
+      populateList();
+    });
+    populateList();
+
+    pop.append(searchWrap, list);
+    portal.append(backdrop, pop);
+
+    // Position clamped inside viewport
+    const anchor = document.getElementById('moreModelsBtn') || moreAnchorEl;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const popRect = pop.getBoundingClientRect();
+    if (anchor) {
+      const aRect = anchor.getBoundingClientRect();
+      let left = aRect.left;
+      if (left + popRect.width > vw - 12) left = Math.max(12, vw - popRect.width - 12);
+      if (left < 12) left = 12;
+      let top = aRect.bottom + 6;
+      if (top + popRect.height > vh - 12) {
+        top = Math.max(12, aRect.top - popRect.height - 6);
+      }
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    } else {
+      pop.style.left = `${Math.max(12, Math.round((vw - popRect.width) / 2))}px`;
+      pop.style.top = '140px';
+    }
+  }
+
+  function renderSendBar() {
+    const mount = $('sendBarMount');
+    mount.innerHTML = '';
+    const cfg = SEND_STATES[state.sendState];
+    if (!cfg || state.sendStatus === 'dismissed') return;
+
+    if (state.sendStatus === 'sent') {
+      const ok = document.createElement('div');
+      ok.className = 'send-sent-note';
+      const dot = document.createElement('span');
+      dot.className = 'dot dot-success';
+      dot.setAttribute('aria-hidden', 'true');
+      const txt = document.createElement('span');
+      txt.textContent = '草稿已重新发送';
+      ok.append(dot, txt);
+      mount.appendChild(ok);
+      return;
+    }
+
+    const bar = document.createElement('div');
+    bar.className = 'send-bar';
+    bar.dataset.tone = cfg.tone;
+    bar.setAttribute('role', 'alert');
+
+    const msg = document.createElement('div');
+    msg.className = 'send-bar-msg';
+    const dot = document.createElement('span');
+    dot.className = `dot ${cfg.tone === 'warn' ? 'dot-warn' : 'dot-error'}`;
+    dot.setAttribute('aria-hidden', 'true');
+    const txt = document.createElement('span');
+    txt.textContent = cfg.text;
+    msg.append(dot, txt);
+
+    const actions = document.createElement('div');
+    actions.className = 'send-bar-actions';
+
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'send-bar-btn primary';
+    retryBtn.id = 'sendRetryBtn';
+    retryBtn.disabled = state.sendStatus === 'sending';
+    retryBtn.textContent = state.sendStatus === 'sending' ? '发送中' : cfg.primaryLabel;
+    retryBtn.addEventListener('click', () => {
+      if (sendTimer) clearTimeout(sendTimer);
+      state.sendStatus = 'sending';
+      renderSendBar();
+      sendTimer = setTimeout(() => {
+        sendTimer = null;
+        state.sendStatus = 'sent';
+        renderSendBar();
+      }, 650);
+    });
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'send-bar-btn';
+    editBtn.id = 'sendEditBtn';
+    editBtn.textContent = '回到草稿';
+    editBtn.addEventListener('click', () => {
+      const input = $('composerInput');
+      input.focus();
+      const len = input.value.length;
+      input.setSelectionRange(len, len);
+    });
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'send-bar-btn';
+    closeBtn.id = 'sendCloseBtn';
+    closeBtn.textContent = '关闭';
+    closeBtn.addEventListener('click', () => {
+      if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; }
+      state.sendStatus = 'dismissed';
+      renderSendBar();
+    });
+
+    actions.append(retryBtn, editBtn, closeBtn);
+    bar.append(msg, actions);
+    mount.appendChild(bar);
+  }
+
+  function renderHistError() {
+    $('histDetail').hidden = !state.histOpen;
+    $('histToggle').setAttribute('aria-expanded', String(state.histOpen));
+    $('histToggle').textContent = state.histOpen ? '收起详情' : '展开详情';
+  }
+
+  function renderAll() {
+    $('chatShell').classList.toggle('narrow', state.narrow);
+    $('viewportToggle').setAttribute('aria-pressed', String(state.narrow));
+    $('viewportToggle').textContent = state.narrow ? '桌面端' : '390px';
+    if (state.dark) document.body.setAttribute('data-ds-dark-theme', '');
+    else document.body.removeAttribute('data-ds-dark-theme');
+    $('themeToggle').setAttribute('aria-pressed', String(state.dark));
+    $('themeToggle').textContent = state.dark ? '亮色' : '暗色';
+    $('sendStateSelect').value = state.sendState;
+
+    renderTabs();
+    renderHeaderModel();
+    renderHistError();
+    renderRecoveryCard();
+    renderSendBar();
+    renderPopover();
+  }
+
+  // Bind static controls
+  $('histToggle').addEventListener('click', () => {
+    state.histOpen = !state.histOpen;
+    renderHistError();
+  });
+
+  $('sendStateSelect').addEventListener('change', (e) => {
+    if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; }
+    state.sendState = e.target.value;
+    state.sendStatus = state.sendState === 'none' ? 'dismissed' : 'error';
+    renderSendBar();
+  });
+
+  $('viewportToggle').addEventListener('click', () => {
+    state.narrow = !state.narrow;
+    state.popoverOpen = false;
+    renderAll();
+  });
+
+  $('themeToggle').addEventListener('click', () => {
+    state.dark = !state.dark;
+    renderAll();
+  });
+
+  $('resetBtn').addEventListener('click', () => {
+    clearTimers();
+    state.cardMode = 'error';
+    state.diagOpen = false;
+    state.byokOpen = false;
+    state.byokError = '';
+    state.byokKey = '';
+    state.byokShowKey = false;
+    state.popoverOpen = false;
+    state.histOpen = false;
+    if (state.sendState !== 'none') state.sendStatus = 'error';
+    renderAll();
+  });
+
+  $('composerSendBtn').addEventListener('click', () => {
+    if (state.sendState === 'none') {
+      state.sendState = 'rejected';
+    }
+    state.sendStatus = 'error';
+    renderSendBar();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.popoverOpen) {
+      state.popoverOpen = false;
+      renderPopover();
+      renderRecoveryCard();
+      document.getElementById('moreModelsBtn')?.focus();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    if (state.popoverOpen) renderPopover();
+  });
+
+  function ensureCooldownTicker() {
+    if (cooldownTimer) clearInterval(cooldownTimer);
+    cooldownTimer = setInterval(() => {
+      if (state.scenarioKey !== 'rate_limit' || state.cardMode !== 'error' || state.cooldownPaused) return;
+      state.cooldownSec = Math.max(0, state.cooldownSec - 1);
+      const t = document.getElementById('cooldownText');
+      const f = document.getElementById('cooldownFill');
+      if (t) t.textContent = `限流冷却中 ${state.cooldownSec} 秒后自动续跑`;
+      if (f) f.style.width = `${Math.max(0, Math.min(100, (state.cooldownSec / 15) * 100))}%`;
+      if (state.cooldownSec === 0) {
+        clearInterval(cooldownTimer);
+        cooldownTimer = null;
+        startRecovery('冷却结束，正在自动重试当前模型', currentScenario().failedModelName);
+      }
+    }, 1000);
+  }
+  ensureCooldownTicker();
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.scenarioKey === 'quota' && state.topupAwaitingFocus) {
+      state.topupAwaitingFocus = false;
+      startRecovery('已返回窗口，检测到充值到账并自动续跑', currentScenario().failedModelName);
+    }
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>
