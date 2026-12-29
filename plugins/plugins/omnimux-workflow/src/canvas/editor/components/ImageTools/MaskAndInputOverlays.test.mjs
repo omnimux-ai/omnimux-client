@@ -180,6 +180,7 @@ test('ImageMaskEditorOverlay uses CSS accent tint on preview canvas, preserves #
   Object.defineProperty(img, 'naturalHeight', { value: 400, configurable: true });
   const stage = backdrop.querySelector('.wf-imgtool-annotate-board');
   stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 400 });
+  stage.setPointerCapture = () => {};
 
   await act(async () => {
     img.dispatchEvent(new window.Event('load'));

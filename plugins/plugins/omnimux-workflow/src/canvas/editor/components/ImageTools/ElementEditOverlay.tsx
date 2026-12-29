@@ -464,7 +464,7 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
           </div>
         </div>
 
-        <div className="wf-imgtool-action-card wf-imgtool-el-queue">
+        <div className="wf-imgtool-action-card">
           {marks.length > 0 ? (
             <div className="wf-imgtool-el-list" role="list">
               {marks.map((mark) => {

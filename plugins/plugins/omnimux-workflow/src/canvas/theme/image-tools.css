@@ -270,6 +270,8 @@
   color: var(--dsw-alias-label-primary, var(--wb-text-primary));
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -1423,7 +1425,7 @@
 
 .wf-imgtool-action-card {
   box-sizing: border-box;
-  width: min(640px, 92vw);
+  width: min(640px, 100%);
   border-radius: 16px;
   padding: 12px 14px;
   background: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
@@ -1465,30 +1467,6 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-}
-
-.wf-imgtool-mask-foot {
-  box-sizing: border-box;
-  max-width: min(760px, 100%);
-  justify-content: center;
-}
-
-.wf-imgtool-mask-prompt {
-  box-sizing: border-box;
-  flex: 1 1 220px;
-  min-width: 160px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
-  background: var(--dsw-alias-bg-module-platform, var(--wb-surface-raised));
-  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
-  font-size: 12px;
-  outline: none;
-}
-
-.wf-imgtool-mask-prompt:focus {
-  border-color: var(--dsw-alias-state-done-primary, var(--wb-brand-indigo));
 }
 
 .wf-imgtool-el-empty {
@@ -1582,10 +1560,6 @@
   border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
   box-shadow: var(--wb-shadow-pop);
   z-index: 2;
-}
-
-.wf-imgtool-el-queue {
-  box-sizing: border-box;
 }
 
 .wf-imgtool-el-list {
@@ -1694,12 +1668,6 @@
   display: block;
   object-fit: contain;
   pointer-events: none;
-}
-
-.wf-imgtool-outpaint-bar {
-  box-sizing: border-box;
-  max-width: min(760px, 100%);
-  justify-content: center;
 }
 
 /* 图片高清放大弹窗 */
