@@ -232,6 +232,14 @@ import('./twitter-poster/index.ts').then(({ initTwitterPoster }) => {
   initTwitterPoster()
 }).catch(() => {})
 
+// Mount the X share menu shortcut: inserts "加入灵感库" directly above
+// "添加到书签文件夹" in tweet Share Menus and saves to the local inspiration library.
+import('./twitter-share-menu/index.ts').then(({ initTwitterShareMenu }) => {
+  initTwitterShareMenu()
+}).catch((error) => {
+  console.debug('[omnimux-browser] twitter-share-menu init failed:', error)
+})
+
 // Mount the page-media hover assistant (capsule + white tooltip).
 // A re-injected content script replaces its own listeners, so the previous
 // overlay is disposed first; the page must never accumulate shadow hosts.

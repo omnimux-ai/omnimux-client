@@ -88,7 +88,7 @@ import {
   saveTargetFromClassification,
   type SaveTargetClassification,
 } from './save-target.ts'
-import { loopbackFetch, setLoopbackBridgeToken } from '../shared/loopback-fetch.ts'
+import { loopbackFetch, readStoredBridgeToken, setLoopbackBridgeToken } from '../shared/loopback-fetch.ts'
 import {
   claimAccountRefresh,
   closeRefreshedTab,
@@ -109,6 +109,11 @@ import {
 import { PanelPresence } from './panel-presence.ts'
 import { normalizeSaveRequestId, saveImageAssetRpc } from './save-image-assets.ts'
 import { TIKTOK_RUNTIME_MESSAGE } from '../content/tiktok-scene/messages.ts'
+import {
+  X_SHARE_TO_INSPIRATION_MESSAGE,
+  readXShareTweetPayload,
+  saveXTweetToHost,
+} from './x-share-save.ts'
 import { httpBaseFromBridgeUrl } from './media-export.ts'
 import { startMediaDownload } from './media-download.ts'
 import { createXVariantLookup } from './x-video-variants.ts'
@@ -847,6 +852,56 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
     void hostSave.runTiktokShortcut(type, request).then(
       (result) => { sendResponse({ ok: true, result }) },
       () => { sendResponse({ ok: false, error: { code: 'shortcut-failed', message: 'shortcut failed' } }) },
+    )
+    return true // async response
+  }
+
+  // ---- X/Twitter share menu shortcut ----
+  if (type === X_SHARE_TO_INSPIRATION_MESSAGE) {
+    const payload = readXShareTweetPayload(message)
+    if (payload === null) {
+      sendResponse({ ok: true, result: { ok: false, code: 'invalid-request' } })
+      return
+    }
+    void (async () => {
+      await settingsReady
+      return saveXTweetToHost(payload, {
+        resolveHostBase: (options) => hostSave.hostHttpBase(options),
+        clearCachedHostBase: () => {
+          discoveredBridgeUrl = ''
+          hostSave.resetDiscoveredHostBase()
+        },
+        getBridgeToken: async () => settings.token.trim() || (await readStoredBridgeToken()),
+        fetchImpl: loopbackFetch,
+        lookupXVariant,
+        cacheSavedPost: async (saved) => {
+          try {
+            await appendMediaInspiration({
+              id: `insp_${Date.now().toString(36)}`,
+              src: saved.coverUrl || saved.url,
+              type: saved.type,
+              pageUrl: saved.url,
+              pageTitle: saved.title,
+              alt: saved.content,
+              previewSrc: saved.coverUrl,
+              width: 0,
+              height: 0,
+              naturalWidth: 0,
+              naturalHeight: 0,
+              capturedAt: Date.now(),
+            })
+          } catch (error) {
+            console.debug('[omnimux-browser] x-share-save cache skipped:', error)
+          }
+        },
+        userAgent: navigator.userAgent,
+      })
+    })().then(
+      (result) => { sendResponse({ ok: true, result }) },
+      (error) => {
+        console.debug('[omnimux-browser] x-share-save handler error:', error)
+        sendResponse({ ok: true, result: { ok: false, code: 'rejected' } })
+      },
     )
     return true // async response
   }

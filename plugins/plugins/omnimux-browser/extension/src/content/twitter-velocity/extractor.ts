@@ -86,28 +86,45 @@ export function extractCreatedAtMs(tweet: HTMLElement): number {
   return Number.isFinite(parsed) ? parsed : Date.now() - 3_600_000
 }
 
+const QUOTE_EXCLUDED_SELECTOR = '[data-testid="attachments"], [data-testid="quoteTweet"], [data-slot="embedded-tweet-frame"]'
+
+function canonicalStatusUrl(href: string): { id: string; url: string } | null {
+  const match = href.match(/^(?:https?:\/\/(?:[^/]+))?\/([^/?#]+(?:\/web)?)\/status\/(\d+)/i)
+  if (match) {
+    return { id: match[2], url: `https://x.com/${match[1]}/status/${match[2]}` }
+  }
+  const fallbackMatch = href.match(/\/status\/(\d+)/)
+  if (!fallbackMatch) return null
+  const fullUrl = href.startsWith('http') ? href.split(/[?#]/)[0] : `https://x.com${href.split(/[?#]/)[0]}`
+  return { id: fallbackMatch[1], url: fullUrl }
+}
+
+function isNestedInsideInnerArticle(link: Element, tweet: HTMLElement): boolean {
+  const owning = link.closest('article, [role="article"]')
+  return owning !== null && owning !== tweet && tweet.contains(owning)
+}
+
 export function extractTweetIdAndUrl(tweet: HTMLElement): { id: string; url: string } {
   // 1. 优先取推文自身发布时间戳关联的 status 链接（避免误取推文内嵌引用卡片里的 /status/ 链接）
   const timeLink = tweet.querySelector('time')?.closest('a[href*="/status/"]')
-  if (timeLink) {
-    const href = timeLink.getAttribute('href') || ''
-    const match = href.match(/\/status\/(\d+)/)
-    if (match) {
-      const fullUrl = href.startsWith('http') ? href : `https://x.com${href}`
-      return { id: match[1], url: fullUrl }
-    }
+  if (timeLink && !timeLink.closest(QUOTE_EXCLUDED_SELECTOR) && !isNestedInsideInnerArticle(timeLink, tweet)) {
+    const canonical = canonicalStatusUrl(timeLink.getAttribute('href') || '')
+    if (canonical) return canonical
   }
 
-  // 2. 备用提取：扫描 status 链接，但严格排除引用转帖卡片内的链接
+  // 1b. 新版 XDS 时间戳链接（无 <time> 标签，使用 id$="-time"）
+  for (const xdsTimeLink of Array.from(tweet.querySelectorAll('a[id$="-time"][href*="/status/"]'))) {
+    if (xdsTimeLink.closest(QUOTE_EXCLUDED_SELECTOR) || isNestedInsideInnerArticle(xdsTimeLink, tweet)) continue
+    const canonical = canonicalStatusUrl(xdsTimeLink.getAttribute('href') || '')
+    if (canonical) return canonical
+  }
+
+  // 2. 备用提取：扫描 status 链接，但严格排除引用转帖卡片与嵌套 article 内的链接
   const links = tweet.querySelectorAll('a[href*="/status/"]')
   for (const link of Array.from(links)) {
-    if (link.closest('[data-testid="attachments"], [data-testid="quoteTweet"]')) continue
-    const href = link.getAttribute('href') || ''
-    const match = href.match(/\/status\/(\d+)/)
-    if (match) {
-      const fullUrl = href.startsWith('http') ? href : `https://x.com${href}`
-      return { id: match[1], url: fullUrl }
-    }
+    if (link.closest(QUOTE_EXCLUDED_SELECTOR) || isNestedInsideInnerArticle(link, tweet)) continue
+    const canonical = canonicalStatusUrl(link.getAttribute('href') || '')
+    if (canonical) return canonical
   }
   return { id: `tweet-${Math.random().toString(36).slice(2, 8)}`, url: window.location.href }
 }
