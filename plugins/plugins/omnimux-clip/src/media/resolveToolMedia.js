@@ -11,11 +11,45 @@ import { ClipDomainError } from '../errors.js'
 import { resolveWorkflowBinding } from '../live/command-broker.js'
 import { assertProjectId } from '../paths.js'
 import { isReferenceId, mediaContentDigest, mediaHandleOf } from '../timeline/nativeProjectFields.js'
-import { resolveAuthorizedSelector, workflowMediaUrl } from './authorizeToolMedia.js'
+import { authorizeSessionUserReferencedMedia, resolveAuthorizedSelector, workflowMediaUrl } from './authorizeToolMedia.js'
 import { vaultBlobPath } from './clipVault.js'
 import { mapResolverError, resolveProjectMediaStream } from './reconcile.js'
 
 const MAX_MATERIALIZED_MEDIA_BYTES = 512 * 1024 * 1024
+
+async function resolveLegacyUrlMedia(legacyUrl, { cwd, sessionId, session, getMediaResolver, signal }) {
+  try {
+    const checkedUrl = workflowMediaUrl(legacyUrl, cwd)
+    const localPath = new URL(checkedUrl, 'http://localhost').searchParams.get('path')
+    return { kind: 'local-file', filePath: localPath }
+  } catch (error) {
+    if (error instanceof ClipDomainError && error.code === 'path-denied') {
+      let rawPath = typeof legacyUrl === 'string' ? legacyUrl.trim() : ''
+      if (rawPath.startsWith('/omnimux-workflow/api/local-file?')) {
+        try {
+          rawPath = new URL(rawPath, 'http://localhost').searchParams.get('path') || ''
+        } catch {
+          rawPath = ''
+        }
+      }
+      if (rawPath) {
+        const resolver = getMediaResolver?.()
+        if (resolver && typeof resolver.resolveReference === 'function') {
+          const managed = await resolver.resolveReference(rawPath, { sessionId }, signal)
+          if (managed?.ok && managed.handle) {
+            return { kind: 'resolved-handle', handle: managed.handle, displayName: managed.displayName }
+          }
+        }
+        const sessionUrl = await authorizeSessionUserReferencedMedia(rawPath, session, signal)
+        if (sessionUrl) {
+          const localPath = new URL(sessionUrl, 'http://localhost').searchParams.get('path')
+          return { kind: 'local-file', filePath: localPath }
+        }
+      }
+    }
+    throw error
+  }
+}
 
 const MIME_BY_EXT = Object.freeze({
   '.mp4': 'video/mp4',
@@ -270,13 +304,28 @@ export async function resolveAuthorizedMediaFile(selector, {
     }
     const legacyUrl = item.omnimuxSource?.url ?? (item.sourceRef?.kind === 'legacy' ? item.sourceRef.url : undefined)
     if (legacyUrl) {
-      const checkedUrl = workflowMediaUrl(legacyUrl, cwd)
-      const localPath = new URL(checkedUrl, 'http://localhost').searchParams.get('path')
-      const hashed = await hashLocalFileAsync(localPath, signal)
+      const fallback = await resolveLegacyUrlMedia(legacyUrl, { cwd, sessionId, session, getMediaResolver, signal })
+      if (fallback.kind === 'resolved-handle') {
+        const materialized = await openHandleAsFile(fallback.handle, {
+          paths,
+          expectedDigest: mediaContentDigest(item) ?? fallback.handle.sha256,
+          sessionId,
+          binding: envelope.binding,
+          getMediaResolver,
+          signal,
+        })
+        return {
+          ...materialized,
+          displayName: item.name || fallback.displayName || materialized.displayName,
+          projectId,
+          mediaId: selector.mediaId,
+        }
+      }
+      const hashed = await hashLocalFileAsync(fallback.filePath, signal)
       return {
-        filePath: localPath,
+        filePath: fallback.filePath,
         ...hashed,
-        displayName: item.name || basename(localPath),
+        displayName: item.name || basename(fallback.filePath),
         projectId,
         mediaId: selector.mediaId,
         cleanup: async () => {},
@@ -392,12 +441,30 @@ export async function resolveAuthorizedMediaDigest(selector, {
     }
     const legacyUrl = item.omnimuxSource?.url ?? (item.sourceRef?.kind === 'legacy' ? item.sourceRef.url : undefined)
     if (legacyUrl) {
-      const checkedUrl = workflowMediaUrl(legacyUrl, cwd)
-      const localPath = new URL(checkedUrl, 'http://localhost').searchParams.get('path')
-      const hashed = await hashLocalFileAsync(localPath, signal)
+      const fallback = await resolveLegacyUrlMedia(legacyUrl, { cwd, sessionId, session, getMediaResolver, signal })
+      if (fallback.kind === 'resolved-handle') {
+        const resolver = getMediaResolver?.()
+        if (resolver && typeof resolver.stat === 'function') {
+          let st
+          try {
+            st = await resolver.stat(fallback.handle, { sessionId, projectBinding: envelope.binding }, signal)
+          } catch (error) {
+            throw mapResolverError(error)
+          }
+          if (st?.status === 'ok' && st.currentSha256) {
+            return {
+              sha256: st.currentSha256,
+              displayName: item.name || st.displayName || selector.mediaId,
+              ...(st.mimeType ? { mimeType: st.mimeType } : {}),
+            }
+          }
+        }
+        throw new ClipDomainError('media-metadata-unavailable', 'Could not determine SHA-256 digest for project media item.')
+      }
+      const hashed = await hashLocalFileAsync(fallback.filePath, signal)
       return {
         sha256: hashed.sha256,
-        displayName: item.name || basename(localPath),
+        displayName: item.name || basename(fallback.filePath),
         ...(hashed.mimeType ? { mimeType: hashed.mimeType } : {}),
       }
     }

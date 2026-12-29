@@ -41,12 +41,18 @@ async function collectBytes(stream) {
 describe('omnimux-inspiration inspiration-media provider and managed media resolver', () => {
   it('stats and streams verified video, cover image, and rival post video with range slicing', async () => {
     const { paths, rivalPaths, store, rivalStore, provider } = makeWorkspace()
-    const videoBytes = Buffer.from('inspiration-video-payload-bytes-for-range-test')
+    const videoBytes = Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00]),
+      Buffer.from('inspiration-video-payload-bytes-for-range-test'),
+    ])
     const videoSha = createHash('sha256').update(videoBytes).digest('hex')
     const videoPath = join(paths.videosDir, 'video_insp_1.mp4')
     writeFileSync(videoPath, videoBytes)
 
-    const coverBytes = Buffer.from('\x89PNG\r\n\x1a\ncover-image-bytes')
+    const coverBytes = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('cover-image-bytes'),
+    ])
     const coverSha = createHash('sha256').update(coverBytes).digest('hex')
     const coverPath = join(paths.coversDir, 'cover_insp_1.png')
     writeFileSync(coverPath, coverBytes)
@@ -75,7 +81,10 @@ describe('omnimux-inspiration inspiration-media provider and managed media resol
     assert.equal(coverStat.currentSha256, coverSha)
     assert.equal(coverStat.mimeType, 'image/png')
 
-    const rivalVideoBytes = Buffer.from('rival-video-bytes-012345')
+    const rivalVideoBytes = Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00]),
+      Buffer.from('rival-video-bytes-012345'),
+    ])
     const rivalVideoSha = createHash('sha256').update(rivalVideoBytes).digest('hex')
     const rivalVideoPath = join(rivalPaths.videosDir, 'rival-demo.mp4')
     writeFileSync(rivalVideoPath, rivalVideoBytes)
@@ -97,7 +106,10 @@ describe('omnimux-inspiration inspiration-media provider and managed media resol
   it('reports digest_mismatch, rejects missing records, SVG active payloads, and symlink escapes', async () => {
     const { home, paths, rivalPaths, store, rivalStore, provider } = makeWorkspace()
     const videoPath = join(paths.videosDir, 'video_mismatch.mp4')
-    writeFileSync(videoPath, Buffer.from('actual-bytes'))
+    writeFileSync(videoPath, Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00]),
+      Buffer.from('actual-bytes'),
+    ]))
     store.add({ id: 'insp_m', title: 'Mismatch', type: 'video', local_paths: { video: videoPath } })
 
     const wrongHandle = { v: 1, scope: 'inspiration-media', inspirationId: 'insp_m', mediaKey: 'video', sha256: '0'.repeat(64) }
@@ -199,7 +211,10 @@ describe('omnimux-inspiration inspiration-media provider and managed media resol
     assert.equal(resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths }, viaAncestorSym).ok, false)
 
     // Rival cover slot, missing rival post, symlinked rival video, and malformed rival ID
-    const rivalCoverBytes = Buffer.from('\x89PNG\r\n\x1a\nrival-cover')
+    const rivalCoverBytes = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('rival-cover'),
+    ])
     const rivalCoverSha = createHash('sha256').update(rivalCoverBytes).digest('hex')
     const rivalCoverPath = join(rivalPaths.coversDir, 'rival-cover.png')
     writeFileSync(rivalCoverPath, rivalCoverBytes)

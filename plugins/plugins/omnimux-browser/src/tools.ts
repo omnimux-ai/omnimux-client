@@ -12,10 +12,20 @@
  * @module
  */
 
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { BridgeServer } from './server.ts'
 import { validateUploadPaths } from './upload-security.ts'
+
+export interface MediaResolverLike {
+  resolveReference?: (
+    ref: string,
+    auth?: { sessionId?: string | undefined },
+    signal?: AbortSignal,
+  ) => Promise<{ ok: boolean; path?: string; unwrappedPath?: string; reason?: string; message?: string }>
+}
 
 /** Options resolved from plugin config before tool registration. */
 export interface BrowserToolsOptions {
@@ -25,6 +35,8 @@ export interface BrowserToolsOptions {
   snapshotMaxChars: number
   /** Upper bound on interactive inventory items per snapshot. */
   maxInteractiveItems: number
+  /** Optional Hub `mediaResolver` reader for virtual media references in `browser_upload`. */
+  getMediaResolver?: (() => MediaResolverLike | undefined) | undefined
 }
 
 /** Canonical tool result: one text payload. */
@@ -181,6 +193,48 @@ function normalizeTextResult(result: unknown, name: string): TextResult {
 
 interface Call {
   (exec: Pick<ToolRunContext, 'agent' | 'signal'>, name: string, args: Record<string, unknown>): Promise<TextResult>
+}
+
+async function resolveUploadPathReferences(
+  rawPaths: string[],
+  resolver: MediaResolverLike | undefined,
+  auth: { sessionId?: string | undefined },
+  signal: AbortSignal | undefined,
+): Promise<string[]> {
+  const resolvedPaths: string[] = []
+  for (const rawEntry of Array.isArray(rawPaths) ? rawPaths : []) {
+    const trimmed = typeof rawEntry === 'string' ? rawEntry.trim() : ''
+    if (trimmed && /^(?:@|asset:|rival:|\/omnimux-workflow\/|\/omnimux\/api\/media\/file\?)/i.test(trimmed)) {
+      if (typeof resolver?.resolveReference === 'function') {
+        const res = await resolver.resolveReference(trimmed, auth, signal)
+        if (res?.ok && typeof res.path === 'string' && res.path) {
+          resolvedPaths.push(res.path)
+          continue
+        }
+        if (res?.reason === 'not-managed' && typeof res.unwrappedPath === 'string' && res.unwrappedPath) {
+          resolvedPaths.push(res.unwrappedPath)
+          continue
+        }
+        throw new Error(res?.message || `browser_upload: failed to resolve reference "${trimmed}".`)
+      }
+      if (trimmed.startsWith('@')) {
+        const rest = trimmed.slice(1)
+        const quoted = rest.length >= 2 && rest.startsWith('"') && rest.endsWith('"')
+        const inner = quoted ? rest.slice(1, -1) : rest
+        const hasForbidden = quoted
+          ? /[\r\n\0]/.test(inner) || inner.includes('"')
+          : /[\s\r\n\0<>]/.test(inner) || inner.includes('"') || inner.includes("'") || inner.includes('`')
+        const isHomeRel = inner.startsWith('~/') || (inner.length >= 2 && inner[0] === '~' && inner.charCodeAt(1) === 92)
+        if (!hasForbidden && (inner.startsWith('/') || isHomeRel)) {
+          resolvedPaths.push(isHomeRel ? join(homedir(), inner.slice(2)) : inner)
+          continue
+        }
+      }
+      throw new Error(`browser_upload: mediaResolver unavailable for reference "${trimmed}".`)
+    }
+    resolvedPaths.push(rawEntry)
+  }
+  return resolvedPaths
 }
 
 /** The v1 tool set, model-perspective contracts only (no transport vocabulary). */
@@ -460,9 +514,11 @@ function defineTools(call: Call, options: BrowserToolsOptions): ToolDefinition[]
     },
     timeoutMs: options.toolTimeoutMs,
     output: TEXT_OUTPUT,
-    execute: (args, exec) => {
+    execute: async (args, exec) => {
       const a = args as { index?: number; selector?: string; frame?: number; paths: string[] }
-      const canonicalPaths = validateUploadPaths(a.paths)
+      const auth = exec.agent?.session?.id !== undefined ? { sessionId: String(exec.agent.session.id) } : {}
+      const resolvedPaths = await resolveUploadPathReferences(a.paths, options.getMediaResolver?.(), auth, exec.signal)
+      const canonicalPaths = validateUploadPaths(resolvedPaths)
       return call(exec, 'browser_upload', {
         ...a.index !== undefined ? { index: a.index } : {},
         ...a.selector !== undefined ? { selector: a.selector } : {},

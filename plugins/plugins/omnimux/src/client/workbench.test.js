@@ -201,7 +201,7 @@ test('default focus matrix: canvas and all libraries default to gui (Issue #2006
   assert.equal(WORKBENCH_OCCUPANTS.includes('omnimux-forms:tasks'), false)
   assert.equal(WORKBENCH_OCCUPANTS.includes('omnimux-accounts:library'), false)
   assert.equal(WORKBENCH_OCCUPANTS.includes('omnimux-publish:library'), false)
-  assert.equal(WORKBENCH_OCCUPANTS.length, 8)
+  assert.equal(WORKBENCH_OCCUPANTS.length, 12)
 })
 
 test('workbenchDefaultWidthPx gives the panel everything the ratio column does not take', () => {

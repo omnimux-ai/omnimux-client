@@ -81,6 +81,12 @@ export interface WorkflowAgentDeps {
   resolveProjectFile?: import('../execution/executionMediaSource.ts').ResolveExecutionProjectFile;
   /** Project root or user-level free-canvas root for unbound canvases. */
   resolveAssetsRoot?: (workspaceId: string) => { path: string } | null;
+  /** Optional Hub `mediaResolver.resolveReference` bridge for virtual media refs. */
+  resolveMediaReference?: (
+    rawRef: string,
+    auth?: { sessionId?: string },
+    signal?: AbortSignal,
+  ) => Promise<{ ok: boolean; path?: string; unwrappedPath?: string; reason?: string; message?: string }>;
   /**
    * 工作区里诞生的画布必须能被项目页看到（Issue #2104）：把会话所属的既有
    * 工作区文件夹登记为项目，并把画布登记为它的一个创作页。best-effort。
@@ -379,8 +385,8 @@ export function resolveWorkspace(
   if (!workspaceDir && sessionId && options?.resolveSessionWorkspaceDir) {
     try {
       workspaceDir = options.resolveSessionWorkspaceDir(sessionId);
-    } catch {
-      // ignore
+    } catch (err) {
+      console.debug('[omnimux-workflow] resolveSessionWorkspaceDir failed:', err instanceof Error ? err.message : String(err));
     }
   }
 

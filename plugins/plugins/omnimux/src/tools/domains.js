@@ -8,6 +8,7 @@
 
 import { isCanvasClipActive } from '../workbench/contract.js'
 import { extractVirtualReferences } from '../workbench/reference-navigation.js'
+import { classifyVirtualReference, extractLocalMediaAtReferences } from '../workbench/virtual-ref-parser.js'
 
 /** @typedef {'products'|'assets'|'inspiration'|'workflow'|'clip'|'media_gen'|'tiktok_selection'|'social_data'|'social_ops'|'publish_accounts'|'analytics'|'browser'|'pibrowse'|'bots'|'influencer'|'viewer'|'market'|'workbench'} OmniMuxToolDomain */
 
@@ -267,15 +268,17 @@ export const DOMAIN_CATALOG_SUMMARIES = Object.freeze({
 
 const EXACT_TAB_DOMAIN_MAP = Object.freeze({
   'omnimux-workflow:library': Object.freeze(['workflow', 'products']),
+  'omnimux-workflow:app': Object.freeze(['workflow', 'media_gen', 'assets', 'products']),
   'omnimux-clip:studio': Object.freeze(['clip', 'media_gen', 'assets']),
-  'omnimux-assets:library': Object.freeze(['assets', 'media_gen']),
+  'omnimux-assets:library': Object.freeze(['assets', 'products', 'media_gen']),
+  'omnimux:asset-hub': Object.freeze(['assets', 'products', 'inspiration', 'media_gen']),
   'omnimux-inspiration:library': Object.freeze(['inspiration', 'media_gen', 'social_data']),
   'omnimux-social:workbench': Object.freeze(['social_ops', 'publish_accounts', 'analytics', 'social_data']),
   'omnimux-analytics:library': Object.freeze(['analytics', 'publish_accounts']),
   'omnimux-market:plaza': Object.freeze(['market']),
   'omnimux:media-viewer': Object.freeze(['media_gen']),
   'omnimux-products:library': Object.freeze(['products']),
-  'omnimux-influencer:studio': Object.freeze(['influencer', 'media_gen', 'assets']),
+  'omnimux-influencer:workbench': Object.freeze(['influencer', 'media_gen', 'assets']),
   'omnimux-tiktok-selection:workbench': Object.freeze(['tiktok_selection', 'products', 'social_data']),
 })
 
@@ -324,6 +327,8 @@ const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
   'replicate-viral-video': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),
   'reverse-video-prompt': Object.freeze(['media_gen', 'inspiration']),
   'short-drama-selling': Object.freeze(['products', 'assets', 'workflow', 'clip', 'media_gen']),
+  'skill-finder': Object.freeze(['market']),
+  'stickman-video-director': Object.freeze(['media_gen', 'clip', 'workflow', 'assets']),
   'shoppable-carousel': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),
   'social-caption': Object.freeze(['products', 'social_data', 'publish_accounts', 'analytics']),
   'social-card': Object.freeze(['products', 'assets', 'workflow', 'media_gen']),
@@ -412,26 +417,31 @@ export function resolveDomainsForTabId(tabId, envelope) {
 }
 
 /**
- * Map attached virtual references (`@inspiration/...`, `@asset/...`, `@product/...`)
- * to the lazy tool domains needed to inspect and act on them.
+ * Map attached virtual references (all OmniMux dialects plus explicit `@/abs/path`
+ * local media references) to the lazy tool domains needed to inspect and act on them.
  * @param {unknown} text
  * @returns {OmniMuxToolDomain[]}
  */
 export function resolveDomainsForVirtualReferences(text) {
   const refs = extractVirtualReferences(text)
-  if (refs.length === 0) return []
+  const localMediaRefs = extractLocalMediaAtReferences(text)
+  if (refs.length === 0 && localMediaRefs.length === 0) return []
   const out = new Set()
   for (const ref of refs) {
-    if (ref.startsWith('@inspiration/')) {
+    const classified = classifyVirtualReference(ref)
+    if (classified.kind === 'inspiration') {
       out.add('inspiration')
       out.add('media_gen')
-    } else if (ref.startsWith('@asset/')) {
+    } else if (classified.kind === 'asset') {
       out.add('assets')
       out.add('media_gen')
-    } else if (ref.startsWith('@product/')) {
+    } else if (classified.kind === 'product') {
       out.add('products')
       out.add('media_gen')
     }
+  }
+  if (localMediaRefs.length > 0) {
+    out.add('media_gen')
   }
   return [...out]
 }

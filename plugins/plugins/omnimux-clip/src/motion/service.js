@@ -180,7 +180,32 @@ async function resolveSceneAssets({ assets, getMediaResolver, getAssetLibrary, g
   const resolved = []
   for (const entry of assets) {
     let handle
-    if (entry.kind === 'library-file') {
+    if (entry.kind === 'ref') {
+      if (typeof resolver.resolveReference !== 'function') {
+        throw new ClipDomainError('media-resolver-unavailable', 'Host media resolver does not support virtual references.')
+      }
+      const refRes = await resolver.resolveReference(entry.ref, { sessionId }, signal)
+      if (!refRes?.ok || !refRes.handle) {
+        throw ClipDomainError.pathDenied(`Access denied or unavailable for motion scene asset "${entry.alias}".`)
+      }
+      handle = refRes.handle
+    } else if (entry.kind === 'product-media') {
+      if (entry.productMediaId) {
+        handle = { v: 1, scope: 'product-media', productId: entry.productId, mediaId: entry.productMediaId }
+      } else if (typeof resolver.resolveReference === 'function') {
+        const refRes = await resolver.resolveReference(`@product/${entry.productId}`, { sessionId }, signal)
+        if (!refRes?.ok || !refRes.handle) {
+          throw ClipDomainError.mediaMissing(`Product media not found for motion scene asset "${entry.alias}".`)
+        }
+        handle = refRes.handle
+      } else {
+        throw new ClipDomainError('media-resolver-unavailable', 'Host media resolver is unavailable for product references.')
+      }
+    } else if (entry.kind === 'inspiration-media') {
+      handle = { v: 1, scope: 'inspiration-media', inspirationId: entry.inspirationId, mediaKey: entry.mediaKey ?? 'video' }
+    } else if (entry.kind === 'canvas-node') {
+      handle = { v: 1, scope: 'canvas-node', workspaceId: entry.workspaceId, nodeId: entry.nodeId, outputIndex: entry.outputIndex ?? 0 }
+    } else if (entry.kind === 'library-file') {
       let fileId = entry.fileId
       if (!fileId) {
         const assetLibrary = getAssetLibrary?.()

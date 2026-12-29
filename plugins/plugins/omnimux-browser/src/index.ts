@@ -801,6 +801,9 @@ function mountBridge(
     toolTimeoutMs: resolved.toolTimeoutMs,
     snapshotMaxChars: resolved.snapshotMaxChars,
     maxInteractiveItems: resolved.maxInteractiveItems,
+    getMediaResolver: () => (ctx as unknown as { get?: (name: string) => unknown }).get?.('mediaResolver') as
+      | { resolveReference?: (ref: string, auth?: { sessionId?: string | undefined }, signal?: AbortSignal) => Promise<{ ok: boolean; path?: string; unwrappedPath?: string; reason?: string; message?: string }> }
+      | undefined,
   })
   const syncBrowserTools = (connected: boolean): void => { browserTools.sync(connected) }
   const stopBrowserToolSync = server.onConnectionChange(syncBrowserTools)
@@ -870,18 +873,31 @@ function mountBridge(
   // state; when disconnected it renders empty and the tools above are absent.
   const systemPrompt = ctx.get('systemPrompt')
   if (systemPrompt !== undefined) {
+    const promptProvider = (assemble?: { agent?: unknown; scope?: unknown }): string => {
+      const service = (ctx as unknown as { get?: (name: string) => unknown }).get?.('omnimuxToolDomains') as
+        | { isDomainActive?: (scope: unknown, domain: string) => boolean }
+        | undefined
+      if (service && typeof service.isDomainActive === 'function') {
+        const scope = assemble?.agent ?? assemble?.scope
+        if (scope !== undefined && !service.isDomainActive(scope, 'browser')) {
+          return ''
+        }
+      }
+      return browserBridgePrompt(server.hasConnection())
+    }
+    Object.defineProperty(promptProvider, '__omnimuxDomainGated', { value: 'browser' })
     const registerPrompt = typeof systemPrompt.context === 'function'
       ? () => systemPrompt.context({
           name: 'tool:bridge-browser',
           order: 230,
           interpolate: false,
-          text: () => browserBridgePrompt(server.hasConnection()),
+          text: promptProvider,
         })
       : () => systemPrompt.section({
           name: 'tool:bridge-browser',
           order: 107,
           interpolate: false,
-          text: () => browserBridgePrompt(server.hasConnection()),
+          text: promptProvider,
         })
     ctx.effect(registerPrompt, 'bridge-browser: system prompt context')
   }

@@ -104,7 +104,7 @@ superseded_by: null
 | 提交视频生成任务（可选 `dry_run`、`max_points`、`allow_unknown_cost`、`request_key` 做生前报价估算与幂等防重）。参考视频生成传 `operation: "video_multi_ref"` 与 `references: [{ type: "video", role: "reference", pathOrUrl }]`（本地文件先核对模型 `totalMaxDurationSec` 并在超限时用 `video_process` 的 `video_trim` 裁切），官方 H3 对口型接收一张图片和一段驱动音频 | 工作流视频生成节点 | `omnimux_video_submit` | L1 | `Implemented` | 否 |
 | 提交图片生成任务（透传契约声明的 `size`、`quality`、`n`、`version`、`complexity`、`background`、`outputFormat`、`seed` 等参数，支持 `dry_run`、`max_points`、`allow_unknown_cost`、`request_key`） | 工作流生图节点 | `omnimux_image_submit` | L1 | `Implemented` | 否 |
 | 提交音频生成任务，向执行中枢传递 `style` 与 `instrumental`（含显式 `false`），支持 `dry_run`、`max_points`、`allow_unknown_cost`、`request_key`。Suno 灵感模式接收主提示词和纯音乐开关，音频时长由模型决定 | 工作流生音频节点 | `omnimux_audio_submit` | L1 | `Implemented` | 否 |
-| 将音频文件转录为文本与时间戳字幕（JSON/Text/SRT/VTT） | 中枢语音识别 `speechToText` Seam | `omnimux_speech_to_text` | L1 | `Implemented` | 否 |
+| 将音频文件转录为文本与时间戳字幕（JSON/Text/SRT/VTT；支持绝对路径、URL、`data:audio`、受管虚拟引用及查看器/本地代理地址） | 中枢语音识别 `speechToText` Seam | `omnimux_speech_to_text` | L1 | `Implemented` | 否 |
 | 查询音频模型可用音色库 | 属性面板音色选择器 | `omnimux_audio_voices` | L1 | `Implemented` | 否 |
 | 查询社媒多维日频核心指标 | `GET /omnimux/analytics/daily-metrics` | `omnimux_analytics_daily_metrics` | L2 | `Implemented` | 否 |
 | 分析账号最佳发帖时间热力图 | `GET /omnimux/analytics/best-time-to-post` | `omnimux_analytics_best_time` | L2 | `Implemented` | 否 |
@@ -239,7 +239,7 @@ superseded_by: null
 | 按同一复刻配方与多个商品顺序创建并管理批量套拍队列 | 资产库「批量套拍」 / `/omnimux-clip/api/recipe-batches*` | `clip_recipe_batch` | L1 | `Implemented` | 否（最多 20 个商品，支持取消与重试） |
 | 为未上轨或工程素材生成带时间戳的 JPEG 网格拼图与缓存视觉笔记（支持 `inspirationId`、`productId`、`@inspiration/<id>`、`@asset/<id>`、`@product/<id>` 等受管引用，标明 `count` 1–12 等范围） | `POST /omnimux-clip/api/media/contact-sheet` | `clip_look_media` | L2 | `Implemented` | 否（经 Host 媒体鉴权边界读取并输出 JPEG 拼图） |
 | 按 SHA-256 内容摘要持久化保存、读取、检索或删除素材视觉笔记 | `/omnimux-clip/api/media/notes*` | `clip_note_media` | L1 | `Implemented` | 否（严格按内容摘要隔离，文件改写自动失效） |
-| 在断网无头沙箱渲染 L2 代码动效镜头并管理热替换版本 | `/omnimux-clip/api/motion-clips*` | `clip_motion_clip` | L1 | `Implemented` | 否（`expectedVersion` 乐观锁防覆盖；沙箱断网与配额受控） |
+| 在断网无头沙箱渲染 L2 代码动效镜头并管理热替换版本（`assets[]` 支持 `libraryAssetId`、`projectAssetId`、`productId`、`inspirationId`、`canvasNodeId`、`ref` 句柄或虚拟引用） | `/omnimux-clip/api/motion-clips*` | `clip_motion_clip` | L1 | `Implemented` | 否（`expectedVersion` 乐观锁防覆盖；沙箱断网与配额受控） |
 | 分析工程台本（分句/停顿/口癖/关键词）、实时音频节拍与高光、SHA-256 单素材及整项目索引（`media_index`）、中英同义词跨模态检索（`search`）、确定性粗剪规划（`plan`）与时间轴自检优化方案（`improve`） | `GET /omnimux-clip/api/projects/:id/transcript` / `POST /omnimux-clip/api/media/index` / `POST /omnimux-clip/api/projects/:id/media/index-all` / `GET /omnimux-clip/api/projects/:id/search` / `POST /omnimux-clip/api/projects/:id/plan` / `POST /omnimux-clip/api/projects/:id/improve` / 编辑器本地分析 | `clip_analyze` | L2 | `Implemented` | 否 |
 | 创建保存的独立原生空工程并绑定当前会话 `ownerSessionId` | 新建工程 / Host 工程 Store | `clip_create` | L1 | `Implemented` | 否 |
 | 优先读可见原生投影，亦可按工程 ID 查档或传 `draftId` 预览开放中影子草稿 | 编辑器原生快照 / `GET /omnimux-clip/api/projects/:id` | `clip_get` | L1 | `Implemented` | 否 |
@@ -457,7 +457,7 @@ superseded_by: null
 | 重新加载当前受控标签页 | 扩展桥接动作 `browser_reload` | `browser_reload` | L1 | `Implemented` | 否 |
 | 截取受控可见标签页视口图像并以附件引用返回（PNG 超限时自动回退 JPEG） | 扩展桥接动作 `browser_screenshot`（需 `caps.screenshot`） | `browser_screenshot` | L2 | `Implemented` | 否 |
 | 写入系统剪贴板或向页面投递带 HTML 净化的剪贴板粘贴 | 扩展桥接动作 `browser_clipboard`（含侧栏审批） | `browser_clipboard` | L1 | `Implemented` | 否（扩展侧栏审批） |
-| 经宿主 `realpath` 安全校验后通过 CDP 向 `input[type=file]` 附加本地文件（仅限 Chrome） | 扩展桥接动作 `browser_upload`（强制侧栏逐次审批） | `browser_upload` | L1 | `Implemented` | 否（宿主路径校验 + 扩展强制审批） |
+| 经宿主 `realpath` 与受管媒体白名单安全校验后通过 CDP 向 `input[type=file]` 附加本地文件或已解析虚拟媒体引用（仅限 Chrome） | 扩展桥接动作 `browser_upload`（强制侧栏逐次审批） | `browser_upload` | L1 | `Implemented` | 否（宿主路径校验 + 扩展强制审批） |
 | 通过 Chrome DevTools 检查页面元素 DOM 路径、盒模型、计算样式、样式规则与属性 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_elements` | `browser_devtools_elements` | L2 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
 | 通过 Chrome DevTools 实时编辑页面元素行内样式或首条匹配样式规则 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_set_element_style` | `browser_devtools_set_element_style` | L1 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
 | 通过 Chrome DevTools 读取、设置或删除元素属性（拦截 `srcdoc`/`on*`/`src`/`href`） | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_set_element_attribute` | `browser_devtools_set_element_attribute` | L1 | `Implemented` | 否（默认关闭，扩展侧栏审批） |

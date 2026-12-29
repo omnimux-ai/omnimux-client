@@ -1,6 +1,7 @@
 import { constants, existsSync, lstatSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs'
 import { open as openFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
+import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse as parseFsPath, relative, resolve } from 'node:path'
 import { isBlockedIp, isPrivateHostname, resolveDshHome } from '../lib/host-kit.js'
 import { InfluencerError } from './errors.js'
@@ -19,7 +20,20 @@ const FORBIDDEN_PATH_SEGMENTS = new Set([
   '.git-credentials',
 ])
 
+const FORBIDDEN_EXACT_BASENAMES = new Set([
+  '.env',
+  '.dsh-viewer-asset-key',
+  '.omnimux-video-preview-key',
+  '.credentials.yaml',
+  'ext-bridge-token',
+  '.netrc',
+  '.npmrc',
+  '.pypirc',
+  '.git-credentials',
+])
+
 const FORBIDDEN_SYSTEM_ROOTS = ['/etc', '/private/etc', '/proc', '/sys', '/dev']
+const ALLOWED_VIDEO_FTYP_BRANDS = new Set(['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'avc1', 'mp41', 'mp42', 'mp71', 'm4v ', 'm4a ', 'm4b ', 'f4v ', 'dash'])
 
 /**
  * Sniff magic bytes of a raster image or supported video payload.
@@ -31,7 +45,12 @@ export function sniffMediaFormat(buf) {
   if (!Buffer.isBuffer(buf) && !(buf instanceof Uint8Array)) return null
   const bytes = Buffer.isBuffer(buf) ? buf : Buffer.from(buf)
   if (bytes.length < 4) return null
-  const headText = bytes.subarray(0, 64).toString('utf8').trimStart().slice(0, 24).toLowerCase()
+  const headRaw = bytes.subarray(0, 64)
+  const headText = (headRaw.length >= 3 && headRaw[0] === 0xef && headRaw[1] === 0xbb && headRaw[2] === 0xbf ? headRaw.subarray(3) : headRaw)
+    .toString('utf8')
+    .trimStart()
+    .slice(0, 24)
+    .toLowerCase()
   if (
     headText.startsWith('<svg')
     || headText.startsWith('<!doctype')
@@ -51,7 +70,7 @@ export function sniffMediaFormat(buf) {
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
     return { ext: '.jpg', mime: 'image/jpeg', kind: 'image' }
   }
-  if (bytes[0] === 0x42 && bytes[1] === 0x4d) {
+  if (bytes.length >= 14 && bytes[0] === 0x42 && bytes[1] === 0x4d && bytes.readUInt16LE(6) === 0 && bytes.readUInt16LE(8) === 0) {
     return { ext: '.bmp', mime: 'image/bmp', kind: 'image' }
   }
   if (
@@ -91,35 +110,50 @@ export function sniffMediaFormat(buf) {
       if (majorBrand === 'qt  ') {
         return { ext: '.mov', mime: 'video/quicktime', kind: 'video' }
       }
-      return { ext: '.mp4', mime: 'video/mp4', kind: 'video' }
+      if (ALLOWED_VIDEO_FTYP_BRANDS.has(majorBrand) || brands.some((b) => ALLOWED_VIDEO_FTYP_BRANDS.has(b))) {
+        return { ext: '.mp4', mime: 'video/mp4', kind: 'video' }
+      }
+      return null
     }
   }
   if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    const ebmlText = bytes.subarray(4, Math.min(bytes.length, 64)).toString('latin1').toLowerCase()
+    if (ebmlText.includes('matroska') && !ebmlText.includes('webm')) {
+      return { ext: '.mkv', mime: 'video/x-matroska', kind: 'video' }
+    }
     return { ext: '.webm', mime: 'video/webm', kind: 'video' }
   }
   return null
 }
 
 function isUnderDir(candidatePath, baseDir) {
-  const rel = relative(baseDir, candidatePath)
+  const rel = relative(baseDir.toLowerCase(), candidatePath.toLowerCase())
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
 function assertNotSensitivePath(targetPath) {
   const normalized = targetPath.replace(/\\/g, '/')
   const parts = normalized.split('/').filter(Boolean).map((p) => p.toLowerCase())
-  for (const part of parts) {
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]
     if (FORBIDDEN_PATH_SEGMENTS.has(part)) {
+      throw new InfluencerError('forbidden-path', 'Local file targets a protected directory', 403)
+    }
+    if (part === '.config' && parts[i + 1] === 'gh') {
+      throw new InfluencerError('forbidden-path', 'Local file targets a protected directory', 403)
+    }
+    if (part === 'library' && parts[i + 1] === 'keychains') {
       throw new InfluencerError('forbidden-path', 'Local file targets a protected directory', 403)
     }
   }
   const baseLower = basename(normalized).toLowerCase()
   if (
-    baseLower === '.env'
+    FORBIDDEN_EXACT_BASENAMES.has(baseLower)
     || baseLower.startsWith('.env.')
     || baseLower.endsWith('.pem')
     || baseLower.endsWith('.key')
     || baseLower.endsWith('.p12')
+    || baseLower.endsWith('.pfx')
     || /^id_(?:rsa|ed25519|ecdsa|dsa)(?:\.pub)?$/i.test(baseLower)
   ) {
     throw new InfluencerError('forbidden-path', 'Local file targets a protected credential file', 403)
@@ -134,20 +168,57 @@ function assertNotSensitivePath(targetPath) {
     throw new InfluencerError('forbidden-path', 'Local file targets a protected system directory', 403)
   }
   try {
-    const dshHome = realpathSync(resolveDshHome())
-    if (isUnderDir(targetPath, dshHome)) {
-      const allowedMediaRoots = [
-        resolve(dshHome, 'omnimux', 'assets'),
-        resolve(dshHome, 'omnimux', 'influencer', 'cache'),
-        resolve(dshHome, 'omnimux', 'influencer', 'uploads'),
-        resolve(dshHome, 'omnimux', 'influencer', 'outputs'),
+    const rawDshHome = resolveDshHome()
+    const dshHomes = new Set([resolve(rawDshHome)])
+    const userHome = homedir()
+    if (userHome) {
+      dshHomes.add(resolve(userHome, '.dsh'))
+      dshHomes.add(resolve(userHome, '.omnimux'))
+    }
+    for (const candidate of [...dshHomes]) {
+      try {
+        dshHomes.add(realpathSync(candidate))
+      } catch (err) {
+        if (err?.code !== 'ENOENT') {
+          console.debug('[omnimux-influencer] dshHome realpath failed:', err?.code ?? 'unknown')
+        }
+      }
+    }
+    if (process.platform === 'darwin') {
+      for (const h of [...dshHomes]) {
+        if (h.startsWith('/private/var/') || h.startsWith('/private/tmp/')) dshHomes.add(h.slice('/private'.length))
+        else if (h.startsWith('/var/') || h.startsWith('/tmp/')) dshHomes.add(`/private${h}`)
+      }
+    }
+    const matchingHome = [...dshHomes].find((h) => isUnderDir(targetPath, h))
+    if (matchingHome) {
+      const allowedSubpaths = [
+        ['omnimux', 'assets', 'data', 'files'],
+        ['omnimux', 'assets', 'artifacts'],
+        ['omnimux', 'inspirations', 'media'],
+        ['omnimux', 'products', 'media'],
+        ['omnimux', 'clip', 'exports'],
+        ['omnimux', 'clip', 'snapshots'],
+        ['omnimux', 'workflow', 'media'],
+        ['omnimux', 'influencer', 'cache'],
+        ['omnimux', 'influencer', 'uploads'],
+        ['omnimux', 'influencer', 'outputs'],
+        ['omnimux', 'tiktok-selection', 'assets'],
+        ['omnimux', 'social', 'media', 'objects'],
+        ['omnimux', 'social', 'media', 'evidence'],
+        ['omnimux', 'generations'],
       ]
+      const allowedMediaRoots = allowedSubpaths.map((parts) => resolve(matchingHome, ...parts))
       if (!allowedMediaRoots.some((root) => isUnderDir(targetPath, root))) {
         throw new InfluencerError('forbidden-path', 'Files inside DSH home must reside in managed media storage', 403)
       }
+    } else if (parts.some((p) => p === '.dsh' || p.startsWith('.omnimux'))) {
+      throw new InfluencerError('forbidden-path', 'Files inside DSH home must reside in managed media storage', 403)
     }
   } catch (err) {
     if (err instanceof InfluencerError) throw err
+    console.warn('[omnimux-influencer] DSH home verification failed:', err?.code ?? err?.message ?? 'unknown')
+    throw new InfluencerError('forbidden-path', 'Unable to verify managed media root policy', 403)
   }
 }
 
@@ -157,9 +228,9 @@ function assertNoSymlinks(absPath) {
     targetStat = lstatSync(absPath)
   } catch (err) {
     if (err?.code === 'ENOENT') {
-      throw new InfluencerError('not-found', `Local file not found: ${absPath}`, 404)
+      throw new InfluencerError('not-found', 'Local file not found', 404)
     }
-    throw new InfluencerError('invalid-input', `Unable to inspect local file: ${err?.message || 'error'}`, 400)
+    throw new InfluencerError('invalid-input', 'Unable to inspect local file', 400)
   }
   if (targetStat.isSymbolicLink()) {
     throw new InfluencerError('forbidden-path', 'Symbolic links are not permitted', 403)

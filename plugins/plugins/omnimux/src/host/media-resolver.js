@@ -7,6 +7,10 @@
  * full ownership of their files, ledgers, and workspace/session ACLs.
  */
 
+import { homedir } from 'node:os'
+import { isAbsolute } from 'node:path'
+import { classifyVirtualReference } from '../workbench/virtual-ref-parser.js'
+
 export const MEDIA_HANDLE_SCOPES = Object.freeze([
   'project-asset',
   'library-file',
@@ -14,7 +18,22 @@ export const MEDIA_HANDLE_SCOPES = Object.freeze([
   'canvas-node',
   'inspiration-media',
   'product-media',
+  'clip-output',
+  'workflow-media',
+  'influencer-media',
+  'tiktok-selection-media',
+  'social-media',
+  'hub-generation',
 ])
+
+const VIRTUAL_REF_SCOPE_MAP = Object.freeze({
+  inspiration: 'inspiration-media',
+  asset: 'library-file',
+  product: 'product-media',
+})
+const CLIP_OUTPUT_CATEGORIES = new Set(['exports', 'snapshots'])
+const INFLUENCER_BUCKETS = new Set(['cache', 'outputs', 'uploads'])
+const SOCIAL_BUCKETS = new Set(['objects', 'evidence'])
 
 const SCOPE_SET = new Set(MEDIA_HANDLE_SCOPES)
 const SHA256_RE = /^[a-f0-9]{64}$/u
@@ -145,6 +164,51 @@ export function validateMediaHandle(raw) {
       ...(sha256 ? { sha256 } : {}),
     }
   }
+  if (raw.scope === 'clip-output') {
+    if (typeof raw.category !== 'string' || !CLIP_OUTPUT_CATEGORIES.has(raw.category)) {
+      throw new MediaResolverError('invalid-media-handle', 'clip-output handle requires category "exports" or "snapshots".')
+    }
+    if (!isSafeRelativePosixPath(raw.rel)) {
+      throw new MediaResolverError('invalid-media-handle', 'clip-output handle requires a safe relative POSIX path.')
+    }
+    return { v: 1, scope: 'clip-output', category: raw.category, rel: raw.rel, ...(sha256 ? { sha256 } : {}) }
+  }
+  if (raw.scope === 'workflow-media') {
+    if (!isSafeRelativePosixPath(raw.rel)) {
+      throw new MediaResolverError('invalid-media-handle', 'workflow-media handle requires a safe relative POSIX path.')
+    }
+    return { v: 1, scope: 'workflow-media', rel: raw.rel, ...(sha256 ? { sha256 } : {}) }
+  }
+  if (raw.scope === 'influencer-media') {
+    if (typeof raw.bucket !== 'string' || !INFLUENCER_BUCKETS.has(raw.bucket)) {
+      throw new MediaResolverError('invalid-media-handle', 'influencer-media handle requires bucket "cache", "outputs", or "uploads".')
+    }
+    if (!isSafeRelativePosixPath(raw.rel)) {
+      throw new MediaResolverError('invalid-media-handle', 'influencer-media handle requires a safe relative POSIX path.')
+    }
+    return { v: 1, scope: 'influencer-media', bucket: raw.bucket, rel: raw.rel, ...(sha256 ? { sha256 } : {}) }
+  }
+  if (raw.scope === 'tiktok-selection-media') {
+    if (!isSafeRelativePosixPath(raw.rel)) {
+      throw new MediaResolverError('invalid-media-handle', 'tiktok-selection-media handle requires a safe relative POSIX path.')
+    }
+    return { v: 1, scope: 'tiktok-selection-media', rel: raw.rel, ...(sha256 ? { sha256 } : {}) }
+  }
+  if (raw.scope === 'social-media') {
+    if (typeof raw.bucket !== 'string' || !SOCIAL_BUCKETS.has(raw.bucket)) {
+      throw new MediaResolverError('invalid-media-handle', 'social-media handle requires bucket "objects" or "evidence".')
+    }
+    if (!isSafeRelativePosixPath(raw.rel)) {
+      throw new MediaResolverError('invalid-media-handle', 'social-media handle requires a safe relative POSIX path.')
+    }
+    return { v: 1, scope: 'social-media', bucket: raw.bucket, rel: raw.rel, ...(sha256 ? { sha256 } : {}) }
+  }
+  if (raw.scope === 'hub-generation') {
+    if (!isSafeRelativePosixPath(raw.rel)) {
+      throw new MediaResolverError('invalid-media-handle', 'hub-generation handle requires a safe relative POSIX path.')
+    }
+    return { v: 1, scope: 'hub-generation', rel: raw.rel, ...(sha256 ? { sha256 } : {}) }
+  }
   // canvas-node
   if (typeof raw.workspaceId !== 'string' || !WORKSPACE_ID_RE.test(raw.workspaceId)) {
     throw new MediaResolverError('invalid-media-handle', 'canvas-node handle requires a valid workspaceId.')
@@ -206,11 +270,91 @@ export function createMediaResolver() {
     return provider.open(handle, auth, signal)
   }
 
+  async function resolveReference(rawRefOrPath, auth = {}, signal) {
+    if (typeof rawRefOrPath !== 'string' || !rawRefOrPath.trim() || /[\x00-\x1f\x7f]/u.test(rawRefOrPath)) {
+      return { ok: false, reason: 'invalid-ref', message: 'media reference must be a non-empty string' }
+    }
+    const raw = rawRefOrPath.trim()
+    const classified = classifyVirtualReference(raw, { homeDir: homedir() })
+
+    function normalizeProviderResult(scope, res) {
+      if (!res?.ok) return res
+      let handle
+      try {
+        handle = validateMediaHandle(res.handle)
+      } catch (error) {
+        return { ok: false, reason: 'invalid-media-handle', message: error?.message || 'provider returned invalid handle' }
+      }
+      if (res.path !== undefined && (typeof res.path !== 'string' || !isAbsolute(res.path))) {
+        return { ok: false, reason: 'invalid-ref', message: 'provider returned non-absolute media path' }
+      }
+      return {
+        ok: true,
+        scope,
+        handle,
+        ...(res.path !== undefined ? { path: res.path } : {}),
+        ...(res.mimeType ? { mimeType: res.mimeType } : {}),
+        ...(res.displayName ? { displayName: res.displayName } : {}),
+      }
+    }
+
+    if (classified.kind === 'inspiration' || classified.kind === 'asset' || classified.kind === 'product') {
+      const scope = VIRTUAL_REF_SCOPE_MAP[classified.kind]
+      const provider = providers.get(scope)
+      if (!provider || typeof provider.resolveRef !== 'function') {
+        return { ok: false, reason: 'needs-provider', message: `No reference resolver registered for scope "${scope}".` }
+      }
+      const res = await provider.resolveRef(raw, auth, signal)
+      if (!res?.ok) {
+        return {
+          ok: false,
+          reason: res?.reason || 'not-found',
+          message: res?.message || `Failed to resolve ${classified.kind} media reference.`,
+        }
+      }
+      return normalizeProviderResult(scope, res)
+    }
+
+    const candidatePath = classified.kind === 'local-path' ? classified.localPath : raw
+    let denial = null
+    for (const [scope, provider] of providers.entries()) {
+      if (typeof provider.resolvePath !== 'function') continue
+      const res = await provider.resolvePath(candidatePath, auth, signal)
+      if (res?.ok) {
+        return normalizeProviderResult(scope, res)
+      }
+      if (res && ['path-denied', 'unsupported-media', 'access-denied'].includes(res.reason) && !denial) {
+        denial = {
+          ok: false,
+          reason: res.reason,
+          message: res.message || 'Access to managed media path was denied.',
+          ...(classified.kind === 'local-path' ? { unwrappedPath: candidatePath } : {}),
+        }
+      }
+    }
+    if (denial) return denial
+    if (classified.kind === 'local-path') {
+      // Never report ok:true for unmanaged host paths; callers must apply their own allowlist/ACL.
+      return {
+        ok: false,
+        reason: 'not-managed',
+        unwrappedPath: candidatePath,
+        message: 'local path is not managed by a registered media provider',
+      }
+    }
+    return {
+      ok: false,
+      reason: 'not-managed',
+      message: 'path is not managed by a registered media provider',
+    }
+  }
+
   return {
     registerProvider,
     hasProvider: (scope) => providers.has(scope),
     scopes: () => [...providers.keys()],
     validateHandle: validateMediaHandle,
+    resolveReference,
     stat,
     open,
   }

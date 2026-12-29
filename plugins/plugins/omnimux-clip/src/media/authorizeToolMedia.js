@@ -170,7 +170,7 @@ async function sessionHumanUserMentionedAny(session, forms, signal) {
   return false
 }
 
-async function authorizeSessionUserReferencedMedia(rawRef, session, signal) {
+export async function authorizeSessionUserReferencedMedia(rawRef, session, signal) {
   if (!session || typeof rawRef !== 'string') return null
   const trimmed = rawRef.trim()
   if (!trimmed || trimmed.includes('\0') || URL_SCHEME_RE.test(trimmed)) return null
@@ -243,6 +243,24 @@ function canonicalSourceIdOf(handle) {
   }
   if (handle.scope === 'clip-vault') {
     return `vault:${handle.sha256}`
+  }
+  if (handle.scope === 'clip-output') {
+    return `clip-output:${handle.category}:${handle.rel}`
+  }
+  if (handle.scope === 'workflow-media') {
+    return `workflow-media:${handle.rel}`
+  }
+  if (handle.scope === 'influencer-media') {
+    return `influencer-media:${handle.bucket}:${handle.rel}`
+  }
+  if (handle.scope === 'tiktok-selection-media') {
+    return `tiktok-selection-media:${handle.rel}`
+  }
+  if (handle.scope === 'social-media') {
+    return `social-media:${handle.bucket}:${handle.rel}`
+  }
+  if (handle.scope === 'hub-generation') {
+    return `hub-generation:${handle.rel}`
   }
   return `canvas:${handle.workspaceId}:${handle.nodeId}:${handle.outputIndex}`
 }
@@ -383,6 +401,7 @@ async function resolveSelectorHandle(selector, {
   sessionId,
   session,
   cwd,
+  getMediaResolver,
   getWorkflowClip,
   getAssetLibrary,
   getInspirationLibrary,
@@ -457,51 +476,67 @@ async function resolveSelectorHandle(selector, {
   if (hasPath) {
     const rawRef = path ?? sourceUrl
     let candidatePath = rawRef
-    if (typeof rawRef === 'string' && rawRef.trim().startsWith('@')) {
+    if (typeof rawRef === 'string') {
       const trimmed = rawRef.trim()
-      if (trimmed.startsWith('@inspiration/')) {
-        const lib = getInspirationLibrary?.()
-        if (!lib || typeof lib.resolveManagedMedia !== 'function') {
-          throw new ClipDomainError('media-resolver-unavailable', 'Inspiration library service is unavailable.')
-        }
-        const res = await lib.resolveManagedMedia(trimmed)
-        if (!res?.ok) throw mapManagedLookupError(res, 'Could not resolve inspiration media reference.')
-        return {
-          kind: 'handle',
-          handle: { v: 1, scope: 'inspiration-media', inspirationId: res.inspirationId, mediaKey: res.mediaKey ?? 'video' },
-          fallbackName: res.displayName,
-        }
-      }
-      if (trimmed.startsWith('@asset/') || trimmed.startsWith('@assets/')) {
-        const lib = getAssetLibrary?.()
-        if (!lib || typeof lib.resolveManagedMedia !== 'function') {
-          throw new ClipDomainError('media-resolver-unavailable', 'Asset library service is unavailable.')
-        }
-        const res = await lib.resolveManagedMedia(trimmed)
-        if (!res?.ok) throw mapManagedLookupError(res, 'Could not resolve asset library reference.')
-        return {
-          kind: 'handle',
-          handle: { v: 1, scope: 'library-file', libraryAssetId: res.libraryAssetId, fileId: res.fileId },
-          fallbackName: res.displayName,
+      if (/^(?:@|asset:|rival:|\/omnimux-workflow\/api\/workspaces\/|\/omnimux-workflow\/media\/|\/omnimux\/api\/media\/file\?)/i.test(trimmed)) {
+        const resolver = getMediaResolver?.()
+        if (resolver && typeof resolver.resolveReference === 'function') {
+          const resolved = await resolver.resolveReference(trimmed, { sessionId, projectBinding: command?.binding }, signal)
+          if (resolved?.ok && resolved.handle) {
+            return { kind: 'handle', handle: resolved.handle, fallbackName: resolved.displayName }
+          }
+          if (resolved?.reason === 'not-managed' && typeof resolved.unwrappedPath === 'string' && resolved.unwrappedPath) {
+            candidatePath = resolved.unwrappedPath
+          } else if (resolved && resolved.reason !== 'not-managed') {
+            throw mapManagedLookupError(resolved, 'Could not resolve media reference.')
+          }
         }
       }
-      if (trimmed.startsWith('@product/') || trimmed.startsWith('@products/') || trimmed.startsWith('@产品/')) {
-        const lib = getProductsLibrary?.()
-        if (!lib || typeof lib.resolveManagedMedia !== 'function') {
-          throw new ClipDomainError('media-resolver-unavailable', 'Product library service is unavailable.')
+      if (candidatePath === rawRef && trimmed.startsWith('@')) {
+        if (trimmed.startsWith('@inspiration/') || trimmed.startsWith('@materials/trending/')) {
+          const lib = getInspirationLibrary?.()
+          if (!lib || typeof lib.resolveManagedMedia !== 'function') {
+            throw new ClipDomainError('media-resolver-unavailable', 'Inspiration library service is unavailable.')
+          }
+          const res = await lib.resolveManagedMedia(trimmed)
+          if (!res?.ok) throw mapManagedLookupError(res, 'Could not resolve inspiration media reference.')
+          return {
+            kind: 'handle',
+            handle: { v: 1, scope: 'inspiration-media', inspirationId: res.inspirationId, mediaKey: res.mediaKey ?? 'video' },
+            fallbackName: res.displayName,
+          }
         }
-        const res = await lib.resolveManagedMedia(trimmed)
-        if (!res?.ok) throw mapManagedLookupError(res, 'Could not resolve product media reference.')
-        return {
-          kind: 'handle',
-          handle: { v: 1, scope: 'product-media', productId: res.productId, mediaId: res.mediaId },
-          fallbackName: res.displayName,
+        if (trimmed.startsWith('@asset/') || trimmed.startsWith('@assets/') || trimmed.startsWith('@materials/assets/') || /^@(?:角色|场景|风格包|道具|知识包|自定义)\//.test(trimmed)) {
+          const lib = getAssetLibrary?.()
+          if (!lib || typeof lib.resolveManagedMedia !== 'function') {
+            throw new ClipDomainError('media-resolver-unavailable', 'Asset library service is unavailable.')
+          }
+          const res = await lib.resolveManagedMedia(trimmed)
+          if (!res?.ok) throw mapManagedLookupError(res, 'Could not resolve asset library reference.')
+          return {
+            kind: 'handle',
+            handle: { v: 1, scope: 'library-file', libraryAssetId: res.libraryAssetId, fileId: res.fileId },
+            fallbackName: res.displayName,
+          }
         }
-      }
-      if (/^@(?:\/|~\/|~\\|[A-Za-z]:[\\/])/.test(trimmed)) {
-        candidatePath = trimmed.slice(1)
-      } else {
-        throw ClipDomainError.pathDenied('Unsupported virtual reference. Use @inspiration/{id}, @asset/{id}, @product/{id}, or a workspace file.')
+        if (trimmed.startsWith('@product/') || trimmed.startsWith('@products/') || trimmed.startsWith('@产品/') || trimmed.startsWith('@materials/products/')) {
+          const lib = getProductsLibrary?.()
+          if (!lib || typeof lib.resolveManagedMedia !== 'function') {
+            throw new ClipDomainError('media-resolver-unavailable', 'Product library service is unavailable.')
+          }
+          const res = await lib.resolveManagedMedia(trimmed)
+          if (!res?.ok) throw mapManagedLookupError(res, 'Could not resolve product media reference.')
+          return {
+            kind: 'handle',
+            handle: { v: 1, scope: 'product-media', productId: res.productId, mediaId: res.mediaId },
+            fallbackName: res.displayName,
+          }
+        }
+        if (/^@(?:\/|~\/|~\\|[A-Za-z]:[\\/])/.test(trimmed)) {
+          candidatePath = trimmed.slice(1)
+        } else {
+          throw ClipDomainError.pathDenied('Unsupported virtual reference. Use @inspiration/{id}, @asset/{id}, @product/{id}, or a workspace file.')
+        }
       }
     }
     try {
@@ -509,6 +544,16 @@ async function resolveSelectorHandle(selector, {
     } catch (error) {
       if (error instanceof ClipDomainError && error.code === 'path-denied') {
         if (typeof candidatePath === 'string' && isAbsolute(candidatePath) && !candidatePath.includes('\0')) {
+          const resolver = getMediaResolver?.()
+          if (resolver && typeof resolver.resolveReference === 'function') {
+            const managed = await resolver.resolveReference(candidatePath, { sessionId, projectBinding: command?.binding }, signal)
+            if (managed?.ok && managed.handle) {
+              return { kind: 'handle', handle: managed.handle, fallbackName: managed.displayName }
+            }
+            if (managed && managed.reason !== 'not-managed') {
+              throw mapManagedLookupError(managed, 'Media path is denied or unsupported.')
+            }
+          }
           const inspLib = getInspirationLibrary?.()
           if (inspLib && typeof inspLib.resolveManagedMedia === 'function') {
             const inspRes = await inspLib.resolveManagedMedia(candidatePath)
@@ -651,6 +696,7 @@ export async function resolveAuthorizedSelector(selector, {
     sessionId,
     session,
     cwd,
+    getMediaResolver,
     getWorkflowClip,
     getAssetLibrary,
     getInspirationLibrary,
@@ -720,6 +766,7 @@ async function authorizeSourceSelector(selector, {
     sessionId,
     session,
     cwd,
+    getMediaResolver,
     getWorkflowClip,
     getAssetLibrary,
     getInspirationLibrary,

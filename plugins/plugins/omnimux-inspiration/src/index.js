@@ -499,7 +499,7 @@ export function apply(ctx) {
 
   if (typeof ctx.provide === 'function') {
     ctx.provide('inspirationLibrary', {
-      resolveLocalVideo: (ref) => resolveInspirationLocalVideo({ store, paths }, ref),
+      resolveLocalVideo: (ref) => resolveInspirationLocalVideo({ store, paths, rivalStore, rivalPaths }, ref),
       getInspiration: (id) => store.get(id),
       resolveManagedMedia: (refOrPath) => resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths }, refOrPath),
     })

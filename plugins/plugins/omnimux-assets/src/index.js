@@ -117,6 +117,44 @@ const defaultDefineTool = loadedDefineTool ?? createFallbackDefineTool()
  *   catalog at another directory (tests stage in a private copy); unset keeps
  *   the shipped `cloud-catalog/` path.
  */
+const VIRTUAL_ASSET_INPUT_RE = /^(?:@|asset:|rival:|\/omnimux-workflow\/|\/omnimux\/api\/media\/file\?)/i
+
+async function resolveSingleAssetInput(raw, ctx) {
+  const candidate = typeof raw === 'string' ? raw.trim() : ''
+  if (!candidate || !VIRTUAL_ASSET_INPUT_RE.test(candidate)) return raw
+  const resolver = ctx.get?.('mediaResolver')
+  if (!resolver || typeof resolver.resolveReference !== 'function') {
+    if (candidate.startsWith('@')) {
+      throw new AssetsError('invalid-ref', 'mediaResolver is unavailable to resolve virtual reference')
+    }
+    return raw
+  }
+  const res = await resolver.resolveReference(candidate)
+  if (res?.ok && typeof res.path === 'string' && res.path) return res.path
+  if (res?.reason === 'not-managed' && typeof res.unwrappedPath === 'string' && res.unwrappedPath) return res.unwrappedPath
+  throw new AssetsError('invalid-ref', res?.message || 'failed to resolve virtual asset reference')
+}
+
+async function resolveAssetInputFiles(files, ctx) {
+  const out = []
+  for (const item of files) {
+    if (typeof item === 'string') {
+      out.push(await resolveSingleAssetInput(item, ctx))
+    } else if (item && typeof item === 'object') {
+      const target = item.real_path ?? item.path
+      if (typeof target === 'string' && VIRTUAL_ASSET_INPUT_RE.test(target.trim())) {
+        const resolved = await resolveSingleAssetInput(target, ctx)
+        out.push({ ...item, real_path: resolved, path: resolved })
+      } else {
+        out.push(item)
+      }
+    } else {
+      out.push(item)
+    }
+  }
+  return out
+}
+
 export function apply(ctx, config) {
   const defineTool = typeof config?.defineTool === 'function' ? config.defineTool : defaultDefineTool
   const paths = resolveAssetsPaths()
@@ -198,7 +236,7 @@ export function apply(ctx, config) {
       getAsset: (id) => library.getView(id),
       listAssets: (filter) => library.list(filter),
       resolveLocalVideo: (ref) => resolveAssetLocalVideo({ library, paths }, ref),
-      resolveManagedMedia: (refOrPath) => resolveAssetManagedMedia({ library, paths }, refOrPath),
+      resolveManagedMedia: (refOrPath) => resolveAssetManagedMedia({ library, artifacts, paths }, refOrPath),
       resolveCloudMedia: async (id, which = 'media', variant = '', revision = '') => {
         await cloud.readyGatewayCache()
         return cloud.resolveCloudMedia(id, which, variant, revision)
@@ -267,7 +305,7 @@ export function apply(ctx, config) {
   const mountMediaProvider = (mediaCtx) => {
     const resolver = mediaCtx.mediaResolver ?? mediaCtx.get?.('mediaResolver')
     if (!resolver || typeof resolver.registerProvider !== 'function') return
-    const provider = createLibraryMediaProvider({ library, paths })
+    const provider = createLibraryMediaProvider({ library, artifacts, paths })
     const mount = () => resolver.registerProvider(provider)
     if (typeof mediaCtx.effect === 'function') mediaCtx.effect(mount, 'omnimux-assets: media resolver provider')
     else mount()
@@ -515,7 +553,7 @@ export function apply(ctx, config) {
       const type = typeof safeArgs.type === 'string' ? safeArgs.type : 'custom'
       const description = typeof safeArgs.description === 'string' ? safeArgs.description : ''
       const tags = Array.isArray(safeArgs.tags) ? safeArgs.tags : []
-      const files = Array.isArray(safeArgs.files) ? safeArgs.files : []
+      const files = Array.isArray(safeArgs.files) ? await resolveAssetInputFiles(safeArgs.files, ctx) : []
       const asset = await library.add({ name, type, description, tags, files })
       emitChanged('create', asset)
       return { ok: true, asset }
@@ -557,7 +595,7 @@ export function apply(ctx, config) {
       if (typeof safeArgs.type === 'string') patch.type = safeArgs.type
       if (typeof safeArgs.description === 'string') patch.description = safeArgs.description
       if (Array.isArray(safeArgs.tags)) patch.tags = safeArgs.tags
-      if (Array.isArray(safeArgs.files)) patch.files = safeArgs.files
+      if (Array.isArray(safeArgs.files)) patch.files = await resolveAssetInputFiles(safeArgs.files, ctx)
       const asset = await library.update(existing.id, patch)
       const hubEvents = ctx.get?.('hubEvents')
       hubEvents?.emit({
@@ -629,7 +667,8 @@ export function apply(ctx, config) {
     output: jsonOut,
     async execute(args) {
       const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
-      const diskPath = resolveAssetUri(safeArgs.path)
+      const resolvedPath = await resolveSingleAssetInput(safeArgs.path, ctx)
+      const diskPath = resolveAssetUri(resolvedPath)
       const artifact = artifacts.report(diskPath, {
         agent: safeArgs.agent,
         run_id: safeArgs.run_id,

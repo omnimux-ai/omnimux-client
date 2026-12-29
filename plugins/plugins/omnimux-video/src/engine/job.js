@@ -51,7 +51,7 @@ export async function prepDest(dest, kind) {
  *   assetLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
  * }} req
  */
-export async function executeVideoProcess({ capability, input, dest, signal, bin, acquire, procs, videoConfig, inspirationLibrary, assetLibrary }) {
+export async function executeVideoProcess({ capability, input, dest, signal, bin, acquire, procs, videoConfig, mediaResolver, inspirationLibrary, assetLibrary, productsLibrary }) {
   if (!bin || bin.missing) {
     const hint = formatInstallHint()
     throw new VideoError(
@@ -109,7 +109,7 @@ export async function executeVideoProcess({ capability, input, dest, signal, bin
       return spawnFfprobe({ bin, args, timeoutMs: opts.timeoutMs ?? Math.min(cap.timeoutMs, 120_000), signal, procs })
     },
     materialize(urlOrPath, label) {
-      return materializeInput(urlOrPath, tmpDir, label, { signal, inspirationLibrary, assetLibrary })
+      return materializeInput(urlOrPath, tmpDir, label, { signal, mediaResolver, inspirationLibrary, assetLibrary, productsLibrary })
     },
   }
   try {

@@ -24,6 +24,10 @@ export const WORKBENCH_OCCUPANTS = Object.freeze([
   'omnimux-analytics:library',
   'omnimux-workflow:library',
   'omnimux-market:plaza',
+  'omnimux-influencer:workbench',
+  'omnimux-tiktok-selection:workbench',
+  'omnimux:media-viewer',
+  'omnimux:asset-hub',
 ])
 
 /** 焦点模式：chat = 仅会话（右栏关闭），gui = 面板铺满，split = 会话+面板分栏。 */

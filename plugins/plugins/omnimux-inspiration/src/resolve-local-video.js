@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 const VIDEO_EXTS = new Set(['.mp4', '.m4v', '.webm', '.mov'])
 const VIDEO_KEY_RE = /^video(?:_\d+)?$/
@@ -46,6 +46,18 @@ function parseInspirationRef(rawRef) {
       return { ok: false, reason: 'invalid-ref', message: `invalid inspiration virtual reference: ${rawRef}` }
     }
     body = body.slice('@inspiration/'.length)
+  }
+  if (body.startsWith('rival:')) {
+    const rest = body.slice('rival:'.length)
+    const sepIdx = rest.indexOf(':')
+    const slashIdx = rest.indexOf('/')
+    const postPart = slashIdx === -1 ? rest.slice(sepIdx + 1) : rest.slice(sepIdx + 1, slashIdx)
+    const mediaPart = slashIdx === -1 ? 'video' : rest.slice(slashIdx + 1)
+    const accountId = sepIdx > 0 ? rest.slice(0, sepIdx) : ''
+    if (!accountId || !postPart || !/^[A-Za-z0-9_-]+$/.test(accountId) || !/^[A-Za-z0-9._-]+$/.test(postPart) || postPart.includes('..') || mediaPart !== 'video') {
+      return { ok: false, reason: 'invalid-ref', message: `invalid rival video reference: ${rawRef}` }
+    }
+    return { ok: true, kind: 'rival', accountId, postId: postPart }
   }
   if (!body || body.startsWith('/') || body.includes('\\') || body.includes(':') || CONTROL_CHAR_RE.test(body)) {
     return { ok: false, reason: 'invalid-ref', message: `invalid inspiration virtual reference: ${rawRef}` }
@@ -124,14 +136,40 @@ function verifyContainedVideoFile(candidate, videosDir) {
 }
 
 /**
- * Resolve an `@inspiration/...` virtual reference to a verified canonical file path inside `paths.videosDir`.
+ * Resolve an `@inspiration/...` virtual reference (including `rival:<accountId>:<postId>`)
+ * to a verified canonical local video file path inside managed inspiration media storage.
  *
- * @param {{ store: { get: Function, findByVideoFilename: Function }, paths: { videosDir?: string } }} deps
+ * @param {{
+ *   store: { get: Function, findByVideoFilename: Function },
+ *   paths: { videosDir?: string, mediaDir?: string },
+ *   rivalStore?: { readPosts?: Function },
+ *   getRivalStore?: () => ({ readPosts?: Function } | undefined),
+ *   rivalPaths?: { mediaDir?: string },
+ * }} deps
  * @param {string} rawRef
  */
-export function resolveInspirationLocalVideo({ store, paths }, rawRef) {
-  const parsed = parseInspirationRef(rawRef)
+export function resolveInspirationLocalVideo(deps, rawRef) {
+  const { store, paths } = deps
+  const getRivalStore = deps?.getRivalStore ?? (() => deps?.rivalStore)
+  const trimmed = typeof rawRef === 'string' && rawRef.trim().startsWith('@materials/trending/')
+    ? `@inspiration/${rawRef.trim().slice('@materials/trending/'.length)}`
+    : rawRef
+  const parsed = parseInspirationRef(trimmed)
   if (!parsed.ok) return parsed
+
+  if (parsed.kind === 'rival') {
+    const rivalStore = getRivalStore?.()
+    const posts = rivalStore && typeof rivalStore.readPosts === 'function' ? rivalStore.readPosts(parsed.accountId) : null
+    const post = Array.isArray(posts) ? posts.find((row) => row && String(row.id) === parsed.postId) : null
+    const candidatePath = typeof post?.video_local_path === 'string' ? post.video_local_path.trim() : ''
+    if (!post || !candidatePath) {
+      return { ok: false, reason: 'no-local-video', message: `rival post ${parsed.accountId}:${parsed.postId} has no downloaded local video file` }
+    }
+    const containedRoot = paths?.mediaDir || deps?.rivalPaths?.mediaDir
+    const verified = verifyContainedVideoFile(candidatePath, containedRoot)
+    if (!verified.ok) return verified
+    return { ok: true, path: verified.path, id: `rival:${parsed.accountId}:${parsed.postId}` }
+  }
 
   let item = null
   let candidate = ''

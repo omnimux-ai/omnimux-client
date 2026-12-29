@@ -1,5 +1,32 @@
 import { lstatSync, realpathSync } from 'node:fs'
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, isAbsolute, join, parse as parsePath, relative, resolve, sep } from 'node:path'
+
+const DARWIN_OS_ROOT_SYMLINKS = new Map([
+  ['/var', '/private/var'],
+  ['/tmp', '/private/tmp'],
+])
+
+function isOutside(rel) {
+  return !rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+}
+
+function hasOsOnlySymlinkRoot(configuredRoot) {
+  const { root } = parsePath(configuredRoot)
+  const parts = configuredRoot.slice(root.length).split(sep).filter(Boolean)
+  let current = root
+  for (let i = 0; i < parts.length; i += 1) {
+    current = join(current, parts[i])
+    const st = lstatSync(current)
+    if (st.isSymbolicLink()) {
+      if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
+        if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue
+      }
+      return false
+    }
+    if (!st.isDirectory()) return false
+  }
+  return true
+}
 
 const VIDEO_EXTS = new Set(['.mp4', '.m4v', '.webm', '.mov'])
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
@@ -17,6 +44,17 @@ function isStrictlyInside(root, target) {
   return Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel)
 }
 
+const ASSET_CITE_TYPE_MAP = Object.freeze({
+  角色: 'character',
+  场景: 'scene',
+  风格包: 'style',
+  道具: 'prop',
+  知识包: 'knowledge',
+  自定义: 'custom',
+})
+const ARTIFACT_PREFIX = 'artifact:'
+const ARTIFACT_ID_RE = /^art_[A-Za-z0-9_-]{1,128}$/
+
 function parseAssetRef(rawRef) {
   if (typeof rawRef !== 'string') {
     return { ok: false, reason: 'invalid-ref', message: 'asset virtual reference must be a string' }
@@ -26,12 +64,29 @@ function parseAssetRef(rawRef) {
     return { ok: false, reason: 'invalid-ref', message: 'asset virtual reference is required' }
   }
   let body = trimmed
-  if (body.startsWith('@assets/')) {
+  let expectedType = null
+  if (body.startsWith('asset:')) {
+    body = body.slice('asset:'.length)
+  } else if (body.startsWith('@materials/assets/')) {
+    body = body.slice('@materials/assets/'.length)
+  } else if (body.startsWith('@assets/')) {
     body = body.slice('@assets/'.length)
   } else if (body.startsWith('@asset/')) {
     body = body.slice('@asset/'.length)
   } else if (body.startsWith('@')) {
-    return { ok: false, reason: 'invalid-ref', message: `invalid asset virtual reference: ${rawRef}` }
+    let matchedCite = false
+    for (const [label, assetType] of Object.entries(ASSET_CITE_TYPE_MAP)) {
+      const prefix = `@${label}/`
+      if (body.startsWith(prefix)) {
+        body = body.slice(prefix.length)
+        expectedType = assetType
+        matchedCite = true
+        break
+      }
+    }
+    if (!matchedCite) {
+      return { ok: false, reason: 'invalid-ref', message: `invalid asset virtual reference: ${rawRef}` }
+    }
   }
   if (body.startsWith('imported/')) {
     body = body.slice('imported/'.length)
@@ -47,6 +102,7 @@ function parseAssetRef(rawRef) {
     ok: true,
     idOrHandle: segments[0],
     requestedName: segments.length === 2 ? segments[1] : '',
+    expectedType,
   }
 }
 
@@ -155,11 +211,11 @@ export function verifyContainedVaultFile(candidate, vaultDir) {
   const configuredRoot = resolve(vaultDir)
   const normalizedCandidate = resolve(candidate)
   let rel = relative(configuredRoot, normalizedCandidate)
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+  if (isOutside(rel)) {
     rel = relative(realVault, normalizedCandidate)
   }
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
-    return { ok: false, reason: 'path-denied', message: 'asset media path escapes managed asset vault' }
+  if (isOutside(rel)) {
+    return { ok: false, reason: 'not-managed', message: 'asset media path is outside managed asset vault' }
   }
   const parts = rel.split(sep).filter(Boolean)
   if (parts.length === 0) {
@@ -167,14 +223,20 @@ export function verifyContainedVaultFile(candidate, vaultDir) {
   }
   let current = realVault
   try {
+    if (!hasOsOnlySymlinkRoot(configuredRoot)) {
+      return { ok: false, reason: 'path-denied', message: 'symlinked asset vault root is not allowed' }
+    }
     for (let i = 0; i < parts.length; i += 1) {
       current = join(current, parts[i])
       const st = lstatSync(current)
       if (st.isSymbolicLink()) {
         return { ok: false, reason: 'path-denied', message: 'symlinked asset vault path is not allowed' }
       }
-      if (i === parts.length - 1 && !st.isFile()) {
-        return { ok: false, reason: 'path-denied', message: 'asset vault path is not a regular file' }
+      if (i < parts.length - 1 && !st.isDirectory()) {
+        return { ok: false, reason: 'path-denied', message: 'asset vault ancestor is not a directory' }
+      }
+      if (i === parts.length - 1 && (!st.isFile() || st.size <= 0)) {
+        return { ok: false, reason: 'path-denied', message: 'asset vault path is not a readable regular file' }
       }
     }
     const realTarget = realpathSync(current)
@@ -198,7 +260,7 @@ export function verifyContainedVaultFile(candidate, vaultDir) {
  * @param {{ library: { getView: Function, list: Function, resolveEntryPath: Function }, paths?: { dir?: string } }} deps
  * @param {string} rawRefOrPath
  */
-export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
+export function resolveAssetManagedMedia({ library, artifacts, paths }, rawRefOrPath) {
   if (typeof rawRefOrPath !== 'string' || !rawRefOrPath.trim() || CONTROL_CHAR_RE.test(rawRefOrPath)) {
     return { ok: false, reason: 'invalid-ref', message: 'asset media reference is required' }
   }
@@ -213,15 +275,42 @@ export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
     && !/\.(?:svgz?|html?)$/i.test(file.original_name || '')
   )
 
-  if (raw.startsWith('@')) {
+  if (raw.startsWith('@') || raw.startsWith('asset:')) {
     const parsed = parseAssetRef(raw)
     if (!parsed.ok) return parsed
+
+    if (!parsed.requestedName && ARTIFACT_ID_RE.test(parsed.idOrHandle) && typeof artifacts?.get === 'function' && typeof paths?.dir === 'string' && typeof paths?.artifactsDir === 'string') {
+      const art = artifacts.get(parsed.idOrHandle)
+      if (art && typeof art.content_ref === 'string' && art.content_ref) {
+        const candidateArt = join(paths.dir, ...art.content_ref.split('/'))
+        const verifiedArt = verifyContainedVaultFile(candidateArt, paths.artifactsDir)
+        if (!verifiedArt.ok) return verifiedArt
+        if (/\.(?:svgz?|html?)$/i.test(verifiedArt.path) || !MEDIA_EXT_RE.test(verifiedArt.path)) {
+          return { ok: false, reason: 'unsupported-media', message: 'artifact file is not supported media' }
+        }
+        return {
+          ok: true,
+          libraryAssetId: `${ARTIFACT_PREFIX}${art.id}`,
+          fileId: 'content',
+          path: verifiedArt.path,
+          displayName: String(art.title || basename(verifiedArt.path)),
+        }
+      }
+    }
 
     let asset = library.getView(parsed.idOrHandle)
     if (!asset && !parsed.requestedName) {
       const extMatch = MEDIA_EXT_RE.exec(parsed.idOrHandle)
       if (extMatch) {
         asset = library.getView(parsed.idOrHandle.slice(0, -extMatch[0].length))
+      }
+    }
+    if (!asset && parsed.expectedType && typeof library.list === 'function') {
+      const list = library.list()
+      if (Array.isArray(list)) {
+        asset = list.find((row) => row && row.type === parsed.expectedType && row.name === parsed.idOrHandle)
+          || list.find((row) => row && row.name === parsed.idOrHandle)
+          || null
       }
     }
     if (!asset) {
@@ -251,20 +340,24 @@ export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
     if (!resolved || resolved.isDirectory) {
       return { ok: false, reason: 'no-local-media', assetId: asset.id, message: `asset ${asset.id} entry is not a regular file` }
     }
+    let realPath = resolved.absolutePath
     if (typeof paths?.dir === 'string' && paths.dir.trim()) {
       const verified = verifyContainedVaultFile(resolved.absolutePath, paths.dir)
       if (!verified.ok) return verified
+      realPath = verified.path
     }
     return {
       ok: true,
       libraryAssetId: asset.id,
       fileId: file.id,
+      path: realPath,
       displayName: String(asset.name || file.original_name || basename(file.real_path)),
     }
   }
 
   const verifiedTarget = verifyContainedVaultFile(raw, paths?.dir)
   if (!verifiedTarget.ok) {
+    if (verifiedTarget.reason === 'path-denied') return verifiedTarget
     return { ok: false, reason: 'not-managed', message: verifiedTarget.message }
   }
   const realTarget = verifiedTarget.path
@@ -283,6 +376,7 @@ export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
             ok: true,
             libraryAssetId: asset.id,
             fileId: file.id,
+            path: verifiedEntry.path,
             displayName: String(asset.name || file.original_name || basename(realTarget)),
           }
         }
@@ -291,6 +385,26 @@ export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
           continue
         }
         throw error
+      }
+    }
+  }
+
+  if (typeof artifacts?.list === 'function' && typeof paths?.artifactsDir === 'string' && paths.artifactsDir.trim()) {
+    const verifiedArtTarget = verifyContainedVaultFile(realTarget, paths.artifactsDir)
+    if (verifiedArtTarget.ok && MEDIA_EXT_RE.test(verifiedArtTarget.path) && !/\.(?:svgz?|html?)$/i.test(verifiedArtTarget.path)) {
+      for (const art of artifacts.list()) {
+        if (!art?.id || typeof art.content_ref !== 'string' || !art.content_ref) continue
+        const candidateArt = join(paths.dir, ...art.content_ref.split('/'))
+        const verifiedEntry = verifyContainedVaultFile(candidateArt, paths.artifactsDir)
+        if (verifiedEntry.ok && verifiedEntry.path === verifiedArtTarget.path) {
+          return {
+            ok: true,
+            libraryAssetId: `${ARTIFACT_PREFIX}${art.id}`,
+            fileId: 'content',
+            path: verifiedEntry.path,
+            displayName: String(art.title || basename(verifiedEntry.path)),
+          }
+        }
       }
     }
   }

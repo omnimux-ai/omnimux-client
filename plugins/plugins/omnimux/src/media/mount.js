@@ -92,6 +92,7 @@ export function mountMedia(ctx, opts) {
         credentials: opts.getCredentials?.() ?? ctx.get?.('credentials'),
         ...(opts.resolveOfficialApiKey ? { resolveOfficialApiKey: opts.resolveOfficialApiKey } : {}),
         ffmpegResolver: opts.ffmpegResolver ?? ctx.get?.('ffmpegResolver'),
+        mediaResolver: req?.mediaResolver ?? opts.mediaResolver ?? ctx.get?.('mediaResolver'),
         runtimeSettings: current,
         requireListed: plan.requireListed,
         ...(plan.catalogView ? { catalogView: plan.catalogView } : {}),
@@ -289,6 +290,8 @@ export function mountMedia(ctx, opts) {
           requestKey: safeArgs.request_key,
           taskId: safeArgs.task_id,
           taskRef: safeArgs.task_ref,
+          mediaResolver: opts.mediaResolver ?? ctx.get?.('mediaResolver'),
+          sessionId: exec?.agent?.session?.id,
           signal: exec?.signal,
         })
       } catch (error) {

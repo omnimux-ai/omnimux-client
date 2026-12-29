@@ -627,6 +627,48 @@ export function createWorkflowMediaSupport(deps: WorkflowMediaProvidersDeps) {
     async open(handle: ProjectAssetHandle, auth: MediaAuthContext = {}, signal?: AbortSignal) {
       return toOpenResponse(await inspectProjectAsset(handle, auth, signal));
     },
+    async resolvePath(rawUrlOrPath: string, auth: MediaAuthContext = {}, signal?: AbortSignal) {
+      if (typeof rawUrlOrPath !== 'string' || !rawUrlOrPath.trim()) {
+        return { ok: false, reason: 'not-managed', message: 'not a workspace file URL' };
+      }
+      const trimmed = rawUrlOrPath.trim();
+      let parsed: URL;
+      try {
+        parsed = new URL(trimmed, 'http://127.0.0.1');
+      } catch {
+        return { ok: false, reason: 'not-managed', message: 'not a workspace file URL' };
+      }
+      if ((!trimmed.startsWith('/') || trimmed.startsWith('//')) && !['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname.toLowerCase())) {
+        return { ok: false, reason: 'not-managed', message: 'not a workspace file URL' };
+      }
+      const match = /^\/omnimux-workflow\/api\/workspaces\/([^/]+)\/file$/.exec(parsed.pathname);
+      const rel = parsed.searchParams.get('rel');
+      if (!match || !rel) {
+        return { ok: false, reason: 'not-managed', message: 'not a workspace file URL' };
+      }
+      let workspaceId: string;
+      try {
+        workspaceId = decodeURIComponent(match[1]!);
+      } catch {
+        return { ok: false, reason: 'path-denied', message: 'invalid workspace id in URL' };
+      }
+      const handle: ProjectAssetHandle = { v: 1, scope: 'project-asset', workspaceId, rel };
+      const inspected = await inspectProjectAsset(handle, auth, signal);
+      if (inspected.status !== 'ok' || !inspected.realPath || !inspected.canonicalHandle) {
+        return {
+          ok: false,
+          reason: inspected.status === 'access_denied' ? 'path-denied' : 'not-found',
+          message: inspected.error?.message || 'workspace file unavailable',
+        };
+      }
+      return {
+        ok: true,
+        handle: inspected.canonicalHandle,
+        path: inspected.realPath,
+        ...(inspected.mimeType ? { mimeType: inspected.mimeType } : {}),
+        ...(inspected.displayName ? { displayName: inspected.displayName } : {}),
+      };
+    },
   };
 
   const canvasNodeProvider = {

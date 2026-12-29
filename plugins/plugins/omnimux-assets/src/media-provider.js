@@ -8,9 +8,10 @@
 import { createHash } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { basename, join } from 'node:path'
+import { sniffManagedMediaMime } from '../lib/host-kit.js'
 import { extOf } from './scanner.js'
-import { verifyContainedVaultFile } from './resolve-local-video.js'
+import { resolveAssetManagedMedia, verifyContainedVaultFile } from './resolve-local-video.js'
 
 const BLOCK_BYTES = 256 * 1024
 const INTEGRITY_CACHE_CAPACITY = 128
@@ -97,7 +98,7 @@ async function readFileIntegrity(realPath, signal) {
     let isSvg = false
     for (let start = 0; start < size; start += BLOCK_BYTES) {
       const block = await readBlock(handle, start, size, signal)
-      if (start === 0) isSvg = sniffUnsupportedSvg(block)
+      if (start === 0) isSvg = sniffUnsupportedSvg(block) || sniffManagedMediaMime(block, realPath) === null
       blocks.push(sha256Hex(block))
       hash.update(block)
     }
@@ -148,34 +149,53 @@ function classifyLibraryError(error) {
 }
 
 /**
- * Build the `library-file` provider backed by an `omnimux-assets` library store.
- * @param {{ library: { resolveEntryPath: Function, getView?: Function }, paths?: { dir?: string } }} deps
+ * Build the `library-file` provider backed by an `omnimux-assets` library store and optional artifact store.
+ * @param {{ library: { resolveEntryPath: Function, getView?: Function, list?: Function }, artifacts?: { get?: Function, list?: Function }, paths?: { dir?: string, artifactsDir?: string } }} deps
  */
-export function createLibraryMediaProvider({ library, paths }) {
+export function createLibraryMediaProvider({ library, artifacts, paths }) {
   async function inspectTarget(handle, signal) {
-    let resolved
-    try {
-      resolved = library.resolveEntryPath(handle.libraryAssetId, handle.fileId)
-    } catch (error) {
-      const status = classifyLibraryError(error)
-      if (status) return { status, error }
-      throw error
-    }
-    if (!resolved || resolved.isDirectory) {
-      return { status: 'unsupported', error: mediaError('unsupported-media', 'Library directories cannot be opened as media.') }
-    }
     let realPath
-    if (typeof paths?.dir === 'string' && paths.dir.trim()) {
-      const verified = verifyContainedVaultFile(resolved.absolutePath, paths.dir)
+    if (typeof handle.libraryAssetId === 'string' && handle.libraryAssetId.startsWith('artifact:')) {
+      const artifactId = handle.libraryAssetId.slice('artifact:'.length)
+      const art = artifacts?.get?.(artifactId)
+      if (!art || typeof art.content_ref !== 'string' || !art.content_ref || handle.fileId !== 'content') {
+        return { status: 'not_found', error: mediaError('media-not-found', 'Artifact media entry was not found.') }
+      }
+      if (typeof paths?.dir !== 'string' || typeof paths?.artifactsDir !== 'string') {
+        return { status: 'not_found', error: mediaError('media-not-found', 'Artifact storage directory is unavailable.') }
+      }
+      const verified = verifyContainedVaultFile(join(paths.dir, ...art.content_ref.split('/')), paths.artifactsDir)
       if (!verified.ok) {
         if (verified.reason === 'no-local-media') {
-          return { status: 'not_found', error: mediaError('media-not-found', 'Library media file was not found.') }
+          return { status: 'not_found', error: mediaError('media-not-found', 'Artifact media file was not found.') }
         }
-        return { status: 'access_denied', error: mediaError('access-denied', 'Access to the library media file was denied.') }
+        return { status: 'access_denied', error: mediaError('access-denied', 'Access to the artifact media file was denied.') }
       }
       realPath = verified.path
     } else {
-      realPath = await realpath(resolved.absolutePath)
+      let resolved
+      try {
+        resolved = library.resolveEntryPath(handle.libraryAssetId, handle.fileId)
+      } catch (error) {
+        const status = classifyLibraryError(error)
+        if (status) return { status, error }
+        throw error
+      }
+      if (!resolved || resolved.isDirectory) {
+        return { status: 'unsupported', error: mediaError('unsupported-media', 'Library directories cannot be opened as media.') }
+      }
+      if (typeof paths?.dir === 'string' && paths.dir.trim()) {
+        const verified = verifyContainedVaultFile(resolved.absolutePath, paths.dir)
+        if (!verified.ok) {
+          if (verified.reason === 'no-local-media') {
+            return { status: 'not_found', error: mediaError('media-not-found', 'Library media file was not found.') }
+          }
+          return { status: 'access_denied', error: mediaError('access-denied', 'Access to the library media file was denied.') }
+        }
+        realPath = verified.path
+      } else {
+        realPath = await realpath(resolved.absolutePath)
+      }
     }
     signal?.throwIfAborted()
     const displayName = basename(realPath)
@@ -226,6 +246,28 @@ export function createLibraryMediaProvider({ library, paths }) {
         }
       }
       return { status: target.status, exists: false }
+    },
+
+    async resolveRef(rawRef) {
+      const res = resolveAssetManagedMedia({ library, artifacts, paths }, rawRef)
+      if (!res?.ok) return res
+      return {
+        ok: true,
+        handle: { v: 1, scope: 'library-file', libraryAssetId: res.libraryAssetId, fileId: res.fileId },
+        path: res.path,
+        displayName: res.displayName,
+      }
+    },
+
+    async resolvePath(absPath) {
+      const res = resolveAssetManagedMedia({ library, artifacts, paths }, absPath)
+      if (!res?.ok) return res
+      return {
+        ok: true,
+        handle: { v: 1, scope: 'library-file', libraryAssetId: res.libraryAssetId, fileId: res.fileId },
+        path: res.path,
+        displayName: res.displayName,
+      }
     },
 
     async open(handle, _auth = {}, signal) {

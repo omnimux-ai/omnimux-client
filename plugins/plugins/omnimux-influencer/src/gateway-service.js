@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { URL } from 'node:url'
 import { atomicWriteFile } from '../lib/host-kit.js'
@@ -158,12 +159,48 @@ export function createInfluencerGatewayService(options = {}) {
     }
 
     let localFilePath = ''
-    if (raw.startsWith('asset:') || raw.startsWith('/omnimux/assets/library/preview')) {
+    if (raw.startsWith('@') || raw.startsWith('rival:') || raw.startsWith('/omnimux-workflow/') || raw.startsWith('/omnimux/api/media/file?')) {
+      const resolver = getService('mediaResolver')
+      if (resolver && typeof resolver.resolveReference === 'function') {
+        const res = await resolver.resolveReference(raw, {}, signal)
+        if (res?.ok && typeof res.path === 'string' && res.path) {
+          localFilePath = res.path
+        } else if (res?.reason === 'not-managed' && typeof res.unwrappedPath === 'string' && res.unwrappedPath) {
+          localFilePath = res.unwrappedPath
+        } else {
+          throw new InfluencerError('invalid-input', 'Unsupported or denied media reference', 400)
+        }
+      }
+      if (!localFilePath && raw.startsWith('@')) {
+        const seatLookup = raw.startsWith('@product/') || raw.startsWith('@products/') || raw.startsWith('@产品/') || raw.startsWith('@materials/products/')
+          ? getService('productsLibrary')?.resolveManagedMedia
+          : raw.startsWith('@inspiration/') || raw.startsWith('@materials/trending/')
+            ? getService('inspirationLibrary')?.resolveManagedMedia
+            : getService('assetLibrary')?.resolveManagedMedia
+        if (typeof seatLookup === 'function') {
+          const res = await seatLookup(raw)
+          if (res?.ok && typeof res.path === 'string' && res.path) localFilePath = res.path
+        }
+      }
+      if (!localFilePath && raw.startsWith('@')) {
+        const rest = raw.slice(1)
+        const quoted = rest.length >= 2 && rest.startsWith('"') && rest.endsWith('"')
+        const inner = quoted ? rest.slice(1, -1) : rest
+        if (inner.startsWith('~/') || (inner.length >= 2 && inner[0] === '~' && inner.charCodeAt(1) === 92)) {
+          localFilePath = join(homedir(), inner.slice(2))
+        } else if (inner.startsWith('/')) {
+          localFilePath = inner
+        }
+      }
+      if (!localFilePath) {
+        throw new InfluencerError('invalid-input', 'Unsupported media reference', 400)
+      }
+    } else if (raw.startsWith('asset:') || raw.startsWith('/omnimux/assets/library/preview')) {
       localFilePath = resolveAssetIdFile(getService('assetLibrary'), raw)
     } else if (isAbsolute(raw)) {
       localFilePath = raw
     } else {
-      throw new InfluencerError('invalid-input', `Unsupported media reference: ${raw}`, 400)
+      throw new InfluencerError('invalid-input', 'Unsupported media reference', 400)
     }
 
     const safeLocal = await assertSafeLocalMediaPath(localFilePath, kind === 'video' ? 'video' : 'image')

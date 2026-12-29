@@ -161,6 +161,8 @@ export async function transcribeSpeechToTextRequest(input) {
       audio ??= await loadAudioBytes(input.audio, {
         ...(input.fetcher ? { fetcher: input.fetcher } : {}),
         apiKey: input.apiKey,
+        mediaResolver: input.mediaResolver,
+        sessionId: input.sessionId,
         signal: input.signal,
       })
       form.append('file', new Blob([audio.bytes], { type: audio.contentType }), audio.filename)

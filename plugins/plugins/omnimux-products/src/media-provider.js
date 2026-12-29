@@ -21,7 +21,8 @@ import { mediaDirOf } from './paths.js'
 const BLOCK_BYTES = 256 * 1024
 const INTEGRITY_CACHE_CAPACITY = 128
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/u
-const VIRTUAL_PREFIXES = ['@product/', '@products/', '@产品/']
+const VIRTUAL_PREFIXES = ['@product/', '@products/', '@产品/', '@materials/products/']
+const METADATA_EXTS = new Set(['.json', '.prd'])
 const DARWIN_OS_ROOT_SYMLINKS = new Map([
   ['/var', '/private/var'],
   ['/tmp', '/private/tmp'],
@@ -177,7 +178,7 @@ export function verifyContainedProductMediaFile(candidate, mediaDir) {
     rel = relative(realRoot, normalizedCandidate)
   }
   if (isOutside(rel)) {
-    return { ok: false, reason: 'path-denied', message: 'product media path escapes managed product directory' }
+    return { ok: false, reason: 'not-managed', message: 'product media path is outside managed product directory' }
   }
   const parts = rel.split(sep).filter(Boolean)
   if (parts.length === 0) {
@@ -297,8 +298,21 @@ async function* streamVerifiedBlocks(realPath, integrity, start, end, signal) {
 
 function getProductRecord(library, idOrHandle) {
   if (!library) return null
-  if (typeof library.get === 'function') return library.get(idOrHandle)
-  if (typeof library.getView === 'function') return library.getView(idOrHandle)
+  if (typeof library.get === 'function') {
+    const direct = library.get(idOrHandle)
+    if (direct) return direct
+  }
+  if (typeof library.getView === 'function') {
+    const view = library.getView(idOrHandle)
+    if (view) return view
+  }
+  if (typeof library.list === 'function' && typeof idOrHandle === 'string' && idOrHandle.trim()) {
+    const key = idOrHandle.trim()
+    const rows = library.list()
+    if (Array.isArray(rows)) {
+      return rows.find((row) => row && (row.id === key || row.handle === key || row.name === key)) ?? null
+    }
+  }
   return null
 }
 
@@ -422,6 +436,26 @@ export function createProductMediaProvider({ library, paths }) {
         displayName: inspected.displayName,
       }
     },
+    async resolveRef(rawRef) {
+      const res = resolveProductManagedMedia({ library, paths }, rawRef)
+      if (!res?.ok) return res
+      return {
+        ok: true,
+        handle: { v: 1, scope: 'product-media', productId: res.productId, mediaId: res.mediaId },
+        path: res.path,
+        displayName: res.displayName,
+      }
+    },
+    async resolvePath(absPath) {
+      const res = resolveProductManagedMedia({ library, paths }, absPath)
+      if (!res?.ok) return res
+      return {
+        ok: true,
+        handle: { v: 1, scope: 'product-media', productId: res.productId, mediaId: res.mediaId },
+        path: res.path,
+        displayName: res.displayName,
+      }
+    },
     async open(handle, _auth, signal) {
       const inspected = await inspectTarget(handle, signal)
       if (inspected.status !== 'ok') {
@@ -467,7 +501,7 @@ export function resolveProductManagedMedia({ library, paths }, rawRefOrPath) {
     let product = getProductRecord(library, parsed.idOrHandle)
     if (!product && !parsed.mediaId) {
       const ext = extOf(parsed.idOrHandle)
-      if (ext && Object.hasOwn(ALLOWED_MEDIA_MIME_BY_EXT, ext)) {
+      if (ext && (Object.hasOwn(ALLOWED_MEDIA_MIME_BY_EXT, ext) || METADATA_EXTS.has(ext))) {
         product = getProductRecord(library, parsed.idOrHandle.slice(0, -ext.length))
       }
     }
@@ -494,12 +528,14 @@ export function resolveProductManagedMedia({ library, paths }, rawRefOrPath) {
       ok: true,
       productId: product.id,
       mediaId: entry.id,
+      path: verified.path,
       displayName: String(entry.original_name || basename(verified.path)),
     }
   }
 
   const verifiedTarget = verifyContainedProductMediaFile(raw, mediaDir)
   if (!verifiedTarget.ok) {
+    if (verifiedTarget.reason === 'path-denied') return verifiedTarget
     return { ok: false, reason: 'not-managed', message: verifiedTarget.message }
   }
   const realTarget = verifiedTarget.path
@@ -514,6 +550,7 @@ export function resolveProductManagedMedia({ library, paths }, rawRefOrPath) {
           ok: true,
           productId: product.id,
           mediaId: entry.id,
+          path: verifiedEntry.path,
           displayName: String(entry.original_name || basename(verifiedEntry.path)),
         }
       }

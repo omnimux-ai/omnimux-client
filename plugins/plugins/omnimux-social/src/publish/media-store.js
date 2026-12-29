@@ -1,17 +1,20 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { constants as fsConstants } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, extname, isAbsolute, join, relative } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, extname, isAbsolute, join, parse as parseFsPath, relative, sep } from 'node:path'
 import { SocialError } from '../errors.js'
 import { validateUserPath } from '../paths.js'
 import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
 
 const VIDEO_EXTS = new Set(['.mp4', '.mov', '.webm', '.m4v'])
-const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp'])
+const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif', '.heic'])
 const MAX_MEDIA_BYTES = 512 * 1024 * 1024
 export const MAX_UPLOAD_BYTES = 128 * 1024 * 1024
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const WEBM_SIGNATURE = Buffer.from([0x1a, 0x45, 0xdf, 0xa3])
 const NON_VIDEO_ISOBMFF_BRANDS = new Set(['avif', 'avis', 'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'])
+const ALLOWED_VIDEO_ISOBMFF_BRANDS = new Set(['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'avc1', 'mp41', 'mp42', 'mp71', 'm4v ', 'f4v ', 'dash'])
 const EVIDENCE_ID_RE = /^ev_[a-z0-9_-]{8,64}\.(jpg|png)$/i
 const MAX_EVIDENCE_BYTES = 15 * 1024 * 1024
 const MAX_EVIDENCE_FILES = 200
@@ -32,6 +35,15 @@ export function sniffSafeMedia(bytes) {
   if (bytes.length >= 8 && bytes.subarray(0, 8).equals(PNG_SIGNATURE)) {
     return { kind: 'image', ext: '.png', mimeType: 'image/png' }
   }
+  if (bytes.length >= 6) {
+    const hdr6 = bytes.subarray(0, 6).toString('ascii')
+    if (hdr6 === 'GIF87a' || hdr6 === 'GIF89a') {
+      return { kind: 'image', ext: '.gif', mimeType: 'image/gif' }
+    }
+  }
+  if (bytes.length >= 14 && bytes[0] === 0x42 && bytes[1] === 0x4d && bytes.readUInt16LE(6) === 0 && bytes.readUInt16LE(8) === 0) {
+    return { kind: 'image', ext: '.bmp', mimeType: 'image/bmp' }
+  }
   if (
     bytes.length >= 12
     && bytes.subarray(0, 4).toString('ascii') === 'RIFF'
@@ -40,12 +52,28 @@ export function sniffSafeMedia(bytes) {
     return { kind: 'image', ext: '.webp', mimeType: 'image/webp' }
   }
   if (bytes.length >= 12 && bytes.subarray(4, 8).toString('ascii') === 'ftyp') {
-    const brand = bytes.subarray(8, 12).toString('ascii')
-    if (NON_VIDEO_ISOBMFF_BRANDS.has(brand.toLowerCase())) return null
-    if (brand === 'qt  ') {
+    const majorBrand = bytes.subarray(8, 12).toString('ascii').toLowerCase()
+    const brands = [majorBrand]
+    const limit = Math.min(bytes.length, 64)
+    for (let off = 16; off + 4 <= limit; off += 4) {
+      brands.push(bytes.subarray(off, off + 4).toString('ascii').toLowerCase())
+    }
+    if (brands.some((b) => b === 'avif' || b === 'avis')) {
+      return { kind: 'image', ext: '.avif', mimeType: 'image/avif' }
+    }
+    if (brands.some((b) => b === 'heic' || b === 'heix' || b === 'hevc' || b === 'hevx' || b === 'mif1' || b === 'msf1')) {
+      return { kind: 'image', ext: '.heic', mimeType: 'image/heic' }
+    }
+    if (majorBrand === 'qt  ') {
       return { kind: 'video', ext: '.mov', mimeType: 'video/quicktime' }
     }
-    return { kind: 'video', ext: '.mp4', mimeType: 'video/mp4' }
+    if (NON_VIDEO_ISOBMFF_BRANDS.has(majorBrand)) {
+      return null
+    }
+    if (ALLOWED_VIDEO_ISOBMFF_BRANDS.has(majorBrand) || brands.some((b) => ALLOWED_VIDEO_ISOBMFF_BRANDS.has(b))) {
+      return { kind: 'video', ext: '.mp4', mimeType: 'video/mp4' }
+    }
+    return null
   }
   if (bytes.length >= 4 && bytes.subarray(0, 4).equals(WEBM_SIGNATURE)) {
     return { kind: 'video', ext: '.webm', mimeType: 'video/webm' }
@@ -67,8 +95,15 @@ function inferKindAndMime(ext) {
     return { kind: 'video', mimeType: mime }
   }
   if (IMAGE_EXTS.has(ext)) {
-    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
-    return { kind: 'image', mimeType: mime }
+    const mimeByExt = {
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+      '.bmp': 'image/bmp',
+      '.avif': 'image/avif',
+      '.heic': 'image/heic',
+    }
+    return { kind: 'image', mimeType: mimeByExt[ext] ?? 'image/jpeg' }
   }
   return null
 }
@@ -97,11 +132,46 @@ async function statIfExists(filePath) {
  *
  * @param {{ paths: { mediaDir: string } }} opts
  */
+async function assertNoSymlinkAncestors(absPath) {
+  const { root } = parseFsPath(absPath)
+  let cursor = absPath
+  for (;;) {
+    const st = await lstat(cursor)
+    if (st.isSymbolicLink()) {
+      const isMacRootAlias = process.platform === 'darwin'
+        && dirname(cursor) === '/'
+        && ((cursor === '/tmp' && (await realpath(cursor)) === '/private/tmp')
+          || (cursor === '/var' && (await realpath(cursor)) === '/private/var'))
+      if (!isMacRootAlias) {
+        throw new SocialError('media-invalid', 'Media source must not traverse symbolic links')
+      }
+    }
+    if (cursor === root || dirname(cursor) === cursor) break
+    cursor = dirname(cursor)
+  }
+}
+
+async function readRegularNoFollow(filePath) {
+  await assertNoSymlinkAncestors(filePath)
+  const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)
+  const fh = await open(filePath, flags)
+  try {
+    const st = await fh.stat()
+    if (!st.isFile() || st.size <= 0 || st.size > MAX_MEDIA_BYTES) {
+      throw new SocialError('media-invalid', `Media file size (${st.size} bytes) exceeds allowed bounds`)
+    }
+    return await fh.readFile()
+  } finally {
+    await fh.close()
+  }
+}
+
 export function createMediaStore(opts) {
   const mediaDir = opts.paths.mediaDir
   const objectsDir = join(mediaDir, 'objects')
   const evidenceDir = join(mediaDir, 'evidence')
   const indexFile = join(mediaDir, 'index.json')
+  const getMediaResolver = typeof opts.getMediaResolver === 'function' ? opts.getMediaResolver : () => null
 
   async function readIndex() {
     const raw = await readJsonFile(indexFile, { version: 1, items: {} })
@@ -126,10 +196,33 @@ export function createMediaStore(opts) {
   }
 
   async function stageMedia({ sourcePath } = {}) {
-    const validatedInput = validateUserPath(sourcePath, { label: 'sourcePath', requireAbsolute: true })
+    let candidate = typeof sourcePath === 'string' ? sourcePath.trim() : sourcePath
+    if (typeof candidate === 'string' && /^(?:@|asset:|rival:|\/omnimux-workflow\/|\/omnimux\/api\/media\/file\?)/i.test(candidate)) {
+      const resolver = getMediaResolver?.()
+      if (resolver && typeof resolver.resolveReference === 'function') {
+        const res = await resolver.resolveReference(candidate)
+        if (res?.ok && typeof res.path === 'string' && res.path) {
+          candidate = res.path
+        } else if (res?.reason === 'not-managed' && typeof res.unwrappedPath === 'string' && res.unwrappedPath) {
+          candidate = res.unwrappedPath
+        } else {
+          throw new SocialError('media-invalid', res?.message || 'Unable to resolve media reference')
+        }
+      } else if (candidate.startsWith('@')) {
+        const rest = candidate.slice(1)
+        const quoted = rest.length >= 2 && rest.startsWith('"') && rest.endsWith('"')
+        const inner = quoted ? rest.slice(1, -1) : rest
+        if (inner.startsWith('~/') || (inner.length >= 2 && inner[0] === '~' && inner.charCodeAt(1) === 92)) {
+          candidate = join(homedir(), inner.slice(2))
+        } else if (inner.startsWith('/')) {
+          candidate = inner
+        }
+      }
+    }
+    const validatedInput = validateUserPath(candidate, { label: 'sourcePath', requireAbsolute: true })
     const stat = await statIfExists(validatedInput)
     if (!stat) {
-      throw new SocialError('media-invalid', `Media file does not exist: ${validatedInput}`)
+      throw new SocialError('media-invalid', 'Media file does not exist')
     }
     if (stat.isSymbolicLink() || !stat.isFile()) {
       throw new SocialError('media-invalid', 'Media source must be a regular non-symlink file')
@@ -144,8 +237,8 @@ export function createMediaStore(opts) {
       throw new SocialError('media-invalid', `Unsupported media extension "${ext}"`)
     }
 
-    // Single atomic read -> magic-byte sniff -> hash -> temp write -> rename avoids hash-then-copy source-swap TOCTOU.
-    const bytes = await readFile(validatedInput)
+    // Open with O_NOFOLLOW after verifying no ancestor symlinks, closing hash-then-copy TOCTOU.
+    const bytes = await readRegularNoFollow(validatedInput)
     if (bytes.length <= 0 || bytes.length > MAX_MEDIA_BYTES) {
       throw new SocialError('media-invalid', `Media file size (${bytes.length} bytes) exceeds allowed bounds`)
     }
@@ -153,7 +246,7 @@ export function createMediaStore(opts) {
     if (!sniffed) {
       throw new SocialError(
         'media-unsupported',
-        'Unsupported or unsafe media content; only JPEG, PNG, WebP, MP4, MOV, and WebM are allowed',
+        'Unsupported or unsafe media content; only JPEG, PNG, WebP, GIF, BMP, AVIF, HEIC, MP4, MOV, and WebM are allowed',
       )
     }
     const sha256 = createHash('sha256').update(bytes).digest('hex')
@@ -291,7 +384,7 @@ export function createMediaStore(opts) {
 
     const head = Buffer.alloc(32)
     let bytesRead = 0
-    const handle = await open(targetReal, 'r')
+    const handle = await open(targetReal, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
     try {
       const readRes = await handle.read(head, 0, head.length, 0)
       bytesRead = readRes.bytesRead
@@ -452,7 +545,7 @@ export function createMediaStore(opts) {
     assertInsideRoot(rootReal, targetReal)
     const head = Buffer.alloc(16)
     let bytesRead = 0
-    const handle = await open(targetReal, 'r')
+    const handle = await open(targetReal, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
     try {
       const readRes = await handle.read(head, 0, head.length, 0)
       bytesRead = readRes.bytesRead

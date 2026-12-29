@@ -89,3 +89,9 @@ export {
   readDevToolsActivePort,
   waitForDevToolsActivePort,
 } from './cdp.js'
+
+export {
+  ALLOWED_MANAGED_MEDIA_MIME_BY_EXT,
+  createManagedMediaDirProvider,
+  sniffManagedMediaMime,
+} from './managed-media-provider.js'

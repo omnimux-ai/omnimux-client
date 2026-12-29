@@ -392,3 +392,33 @@ export function parseDevToolsActivePort(rawText: unknown, opts?: ParseDevToolsAc
 export function readDevToolsActivePort(portFile: string, opts?: ReadDevToolsActivePortOptions): Promise<DevToolsActivePortInfo | null>
 export function waitForDevToolsActivePort(portFile: string, opts?: WaitForDevToolsActivePortOptions): Promise<DevToolsActivePortInfo>
 export function createLoopbackCdpClient(wsOrUrl: string | WebSocket, opts?: LoopbackCdpClientOptions): LoopbackCdpClient
+
+export const ALLOWED_MANAGED_MEDIA_MIME_BY_EXT: Readonly<Record<string, string>>
+
+export interface ManagedMediaDirProviderOptions {
+  scope: string
+  roots?: string | Record<string, string>
+  buckets?: Record<string, string>
+  bucketField?: string
+  urlPrefix?: string
+  displayNameOf?: (rel: string, realPath: string, bucketName: string) => string
+}
+
+export interface ManagedMediaDirProvider {
+  scope: string
+  stat: (handle: Record<string, unknown>, auth?: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, unknown>>
+  open: (handle: Record<string, unknown>, auth?: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, unknown>>
+  resolvePath: (absPathOrUrl: string, auth?: Record<string, unknown>, signal?: AbortSignal) => Promise<{
+    ok: boolean
+    scope?: string
+    handle?: Record<string, unknown>
+    path?: string
+    mimeType?: string
+    displayName?: string
+    reason?: string
+    message?: string
+  }>
+}
+
+export function sniffManagedMediaMime(head: Buffer, fileName: string): string | null
+export function createManagedMediaDirProvider(options: ManagedMediaDirProviderOptions): ManagedMediaDirProvider

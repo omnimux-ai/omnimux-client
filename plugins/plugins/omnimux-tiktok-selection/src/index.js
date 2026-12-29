@@ -8,7 +8,7 @@ import { createSelectionScheduler } from './scheduler.js'
 import { createSelectionStore } from './store.js'
 import { createThreeGateEngine } from './three-gate.js'
 import { registerSelectionSkills } from './selection-skills.js'
-import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams } from '../lib/host-kit.js'
+import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, createManagedMediaDirProvider, objectParams } from '../lib/host-kit.js'
 
 export const name = 'omnimux-tiktok-selection'
 export const inject = ['tools', 'systemPrompt']
@@ -79,6 +79,20 @@ export function apply(ctx, config = {}) {
   }
   if (typeof ctx.inject === 'function') ctx.inject(['webServer'], mountHttp)
   else mountHttp(ctx)
+
+  const mountMediaProvider = (mediaCtx) => {
+    const resolver = mediaCtx.mediaResolver ?? mediaCtx.get?.('mediaResolver')
+    if (!resolver || typeof resolver.registerProvider !== 'function') return
+    const provider = createManagedMediaDirProvider({
+      scope: 'tiktok-selection-media',
+      roots: store.paths.assetsDir,
+    })
+    const mount = () => resolver.registerProvider(provider)
+    if (typeof mediaCtx.effect === 'function') mediaCtx.effect(mount, 'omnimux-tiktok-selection: media resolver provider')
+    else mount()
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['mediaResolver'], mountMediaProvider)
+  else mountMediaProvider(ctx)
 
   registerSelectionSkills(ctx)
 

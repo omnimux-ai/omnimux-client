@@ -4,8 +4,9 @@
  * and global asset-library references into canonical MaterialNode import data.
  */
 
+import { homedir } from 'node:os';
 import { realpath } from 'node:fs/promises';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { withRegularFile } from '../../projects/asyncFiles.ts';
 import { readMediaContentDigest } from '../../projects/mediaRevision.ts';
 import { isInsideDir, ProjectPathError, resolveSafeProjectPath, toProjectRelativePath } from '../../projects/paths.ts';
@@ -41,9 +42,15 @@ export type MediaSourceInput =
 export interface ResolveMediaSourceDeps {
   workspaceId: string;
   materialType: Exclude<MaterialType, 'text'>;
+  sessionId?: string;
   assetsStore?: ProjectAssetsStore;
   fetchLibraryDetail?: FetchLibraryDetail;
   resolveProjectRoot?: (workspaceId: string) => { path: string } | null;
+  resolveMediaReference?: (
+    rawRef: string,
+    auth?: { sessionId?: string },
+    signal?: AbortSignal,
+  ) => Promise<{ ok: boolean; path?: string; unwrappedPath?: string; reason?: string; message?: string }>;
 }
 
 export type ResolveMediaSourceResult =
@@ -201,15 +208,37 @@ function safeDecodeFilename(rawName: string): string {
   }
 }
 
+const VIRTUAL_MEDIA_REF_RE = /^(?:@|asset:|rival:)/i;
+const LOCAL_AT_PATH_RE = /^@(?:"(\/(?:[^"\r\n\0]+)|~[\\/](?:[^"\r\n\0]+)|[A-Za-z]:[\\/](?:[^"\r\n\0]+))"|(\/(?:[^\s'"`<>\r\n\0]+)|~[\\/](?:[^\s'"`<>\r\n\0]+)|[A-Za-z]:[\\/](?:[^\s'"`<>\r\n\0]+)))$/;
+
+function unwrapWorkflowLocalAtPath(raw: string): string | null {
+  const match = LOCAL_AT_PATH_RE.exec(raw.trim());
+  if (!match) return null;
+  const inner = match[1] ?? match[2] ?? '';
+  if (!inner) return null;
+  if (inner.startsWith('~/') || inner.startsWith('~\\')) {
+    return join(homedir(), inner.slice(2));
+  }
+  return inner;
+}
+
 type NormalizedSource =
   | { kind: 'path'; path: string }
   | { kind: 'url'; url: string }
+  | { kind: 'virtual'; ref: string }
   | { kind: 'asset'; assetId?: string; fileId?: string };
 
 function normalizeSourceInput(rawSource: unknown): NormalizedSource | ResolveMediaSourceResult {
   if (typeof rawSource === 'string') {
     const trimmed = rawSource.trim();
     if (!trimmed) return fail('invalid-args', 'source must not be empty');
+    const unwrappedAtPath = unwrapWorkflowLocalAtPath(trimmed);
+    if (unwrappedAtPath !== null) {
+      return { kind: 'path', path: unwrappedAtPath };
+    }
+    if (VIRTUAL_MEDIA_REF_RE.test(trimmed)) {
+      return { kind: 'virtual', ref: trimmed };
+    }
     if (
       /^https?:\/\//i.test(trimmed)
       || trimmed.startsWith('/omnimux-workflow/')
@@ -268,7 +297,12 @@ function normalizeSourceInput(rawSource: unknown): NormalizedSource | ResolveMed
     return fail('invalid-args', 'source fields path, url, and assetId/fileId are mutually exclusive');
   }
 
-  if (hasPath) return { kind: 'path', path: path! };
+  if (hasPath) {
+    const unwrappedAtPath = unwrapWorkflowLocalAtPath(path!);
+    if (unwrappedAtPath !== null) return { kind: 'path', path: unwrappedAtPath };
+    if (VIRTUAL_MEDIA_REF_RE.test(path!)) return { kind: 'virtual', ref: path! };
+    return { kind: 'path', path: path! };
+  }
   if (hasUrl) return { kind: 'url', url: url! };
   return { kind: 'asset', ...(assetId !== undefined ? { assetId } : {}), ...(fileId !== undefined ? { fileId } : {}) };
 }
@@ -688,6 +722,24 @@ export async function resolveMediaSource(
   const normalized = normalizeSourceInput(rawSource);
   if ('ok' in normalized) return normalized;
 
+  if (normalized.kind === 'virtual') {
+    if (typeof deps.resolveMediaReference !== 'function') {
+      return fail('invalid-args', `virtual media reference requires Hub mediaResolver: ${normalized.ref}`);
+    }
+    const resolved = await deps.resolveMediaReference(normalized.ref, { sessionId: deps.sessionId });
+    const targetPath = resolved?.ok && typeof resolved.path === 'string' && resolved.path
+      ? resolved.path
+      : (resolved?.reason === 'not-managed' && typeof resolved.unwrappedPath === 'string' && resolved.unwrappedPath
+          ? resolved.unwrappedPath
+          : null);
+    if (!targetPath) {
+      return fail(resolved?.reason || 'not-found', resolved?.message || `failed to resolve media reference: ${normalized.ref}`);
+    }
+    return resolveLocalPathSource(targetPath, deps.materialType, undefined, {
+      workspaceId: deps.workspaceId,
+      resolveProjectRoot: deps.resolveProjectRoot,
+    });
+  }
   if (normalized.kind === 'path') {
     return resolveLocalPathSource(normalized.path, deps.materialType, undefined, {
       workspaceId: deps.workspaceId,

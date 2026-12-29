@@ -202,6 +202,33 @@ export function apply(ctx) {
     },
   })
 
+  async function resolveProductMediaRefs(rawMedia) {
+    if (!Array.isArray(rawMedia)) return rawMedia
+    const resolver = ctx.get?.('mediaResolver')
+    const out = []
+    for (const item of rawMedia) {
+      const candidate = typeof item === 'string'
+        ? item.trim()
+        : (item && typeof item === 'object' ? String(item.real_path ?? item.path ?? '').trim() : '')
+      if (candidate && /^(?:@|asset:|rival:|\/omnimux-workflow\/|\/omnimux\/api\/media\/file\?)/i.test(candidate)) {
+        if (!resolver || typeof resolver.resolveReference !== 'function') {
+          throw new ProductsError('media-path-invalid', 'mediaResolver is unavailable to resolve virtual reference')
+        }
+        const res = await resolver.resolveReference(candidate)
+        const resolvedPath = res?.ok && typeof res.path === 'string'
+          ? res.path
+          : (res?.reason === 'not-managed' && typeof res.unwrappedPath === 'string' ? res.unwrappedPath : '')
+        if (!resolvedPath) {
+          throw new ProductsError('media-path-unavailable', res?.message || 'failed to resolve media reference')
+        }
+        out.push(typeof item === 'string' ? resolvedPath : { ...item, real_path: resolvedPath, path: resolvedPath })
+      } else {
+        out.push(item)
+      }
+    }
+    return out
+  }
+
   ctx.tools.register({
     name: 'products_create',
     description:
@@ -214,7 +241,7 @@ export function apply(ctx) {
     async execute(args) {
       const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
       const nextArgs = safe.media !== undefined
-        ? { ...safe, media: await copyProductMediaList(safe.media, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot }) }
+        ? { ...safe, media: await copyProductMediaList(await resolveProductMediaRefs(safe.media), { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot }) }
         : safe
       const product = library.add({ ...nextArgs, requireContent: true })
       return { product }
@@ -241,7 +268,7 @@ export function apply(ctx) {
         patch[key] = value
       }
       if (patch.media !== undefined) {
-        patch.media = await copyProductMediaList(patch.media, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot })
+        patch.media = await copyProductMediaList(await resolveProductMediaRefs(patch.media), { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot })
       }
       const product = library.update(id, patch)
       return { product }

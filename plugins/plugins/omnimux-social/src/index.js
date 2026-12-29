@@ -49,7 +49,8 @@ import { createPublishScheduler } from './publish/publish-scheduler.js'
 import { createPublishRecordsStore } from './publish/records-store.js'
 import { redactAny, redactLogLine, toLosslessJson } from './redact.js'
 import { createRiskController } from './risk/controller.js'
-import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams } from '../lib/host-kit.js'
+import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, createManagedMediaDirProvider, objectParams } from '../lib/host-kit.js'
+import { join } from 'node:path'
 
 export const name = PLUGIN_ID
 export const inject = ['tools']
@@ -252,7 +253,22 @@ export function apply(ctx, config = {}) {
     configStore,
     logger: ctx.logger,
   })
-  const mediaStore = config.mediaStore ?? createMediaStore({ paths })
+  const mediaStore = config.mediaStore ?? createMediaStore({ paths, getMediaResolver: () => ctx.get?.('mediaResolver') })
+  const mountMediaProvider = (mediaCtx) => {
+    const resolver = mediaCtx.mediaResolver ?? mediaCtx.get?.('mediaResolver')
+    if (!resolver || typeof resolver.registerProvider !== 'function') return
+    const provider = createManagedMediaDirProvider({
+      scope: 'social-media',
+      buckets: { objects: join(paths.mediaDir, 'objects'), evidence: join(paths.mediaDir, 'evidence') },
+      bucketField: 'bucket',
+    })
+    const mount = () => resolver.registerProvider(provider)
+    if (typeof mediaCtx.effect === 'function') mediaCtx.effect(mount, 'omnimux-social: media resolver provider')
+    else mount()
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['mediaResolver'], mountMediaProvider)
+  else mountMediaProvider(ctx)
+
   const publishRecordsStore = config.publishRecordsStore ?? createPublishRecordsStore({ paths })
   const notifier = config.notifier ?? createSocialNotifier({ configStore, logger: ctx.logger })
   let publishScheduler = null
