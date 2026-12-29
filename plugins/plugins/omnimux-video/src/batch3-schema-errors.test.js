@@ -8,7 +8,7 @@ function collectVideoTools() {
   apply({
     tools: { register: (def) => tools.set(def.name, def) },
     provide: () => {},
-    get: (name) => name === 'ffmpegResolver' ? { resolve: async () => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', version: 'test', missing: false }) } : undefined,
+    get: (name) => name === 'ffmpegResolver' ? { resolveAsync: async () => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', version: 'test', missing: false }) } : undefined,
   })
   return tools
 }
