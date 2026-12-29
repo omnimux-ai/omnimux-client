@@ -1,9 +1,11 @@
 /**
  * FloatingSelectionToolbar:
  * Multi-selection floating capsule toolbar displayed when >= 2 nodes are selected.
+ * Keeps frequent actions directly visible (Group, Add to Chat, Send to Clip, Layout)
+ * and folds secondary / selection-conditional actions into the More menu.
  */
 
-import React, { memo, useState, useRef } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import {
   FolderPlus,
   PackagePlus,
@@ -19,6 +21,7 @@ import {
   Mic,
   ArrowLeftRight,
   Clapperboard,
+  Ellipsis,
 } from 'lucide-react';
 import { useT } from '../../i18n';
 import { useCanvasDismissLayer } from '../utils/canvasDismissLayer.ts';
@@ -50,6 +53,8 @@ export interface FloatingSelectionToolbarProps {
   onLipSync?: () => void;
 }
 
+type OpenSelectionMenu = 'layout' | 'more' | null;
+
 export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> = memo(({
   visible,
   selectedCount,
@@ -76,16 +81,32 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
   onLipSync,
 }) => {
   const t = useT();
-  const [isLayoutMenuOpen, setIsLayoutMenuOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<OpenSelectionMenu>(null);
   const layoutDropdownRef = useRef<HTMLDivElement | null>(null);
+  const moreDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!visible || selectedCount < 2) {
+      setOpenMenu(null);
+    }
+  }, [visible, selectedCount]);
 
   useCanvasDismissLayer({
-    open: visible && selectedCount >= 2 && isLayoutMenuOpen,
-    containsTarget: (target) => Boolean(layoutDropdownRef.current?.contains(target)),
-    onDismiss: () => setIsLayoutMenuOpen(false),
+    open: visible && selectedCount >= 2 && openMenu !== null,
+    containsTarget: (target) => Boolean(
+      layoutDropdownRef.current?.contains(target) || moreDropdownRef.current?.contains(target),
+    ),
+    onDismiss: () => setOpenMenu(null),
   });
 
   if (!visible || selectedCount < 2) return null;
+
+  const hasMediaActions = Boolean(
+    (showMergeVideos && onMergeVideos)
+    || (showCompareVideos && onCompareVideos)
+    || (showSlideshow && onSlideshow)
+    || (showLipSync && onLipSync),
+  );
 
   return (
     <div
@@ -98,16 +119,6 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
         <button
           type="button"
           className="wf-floating-selection-bar__btn"
-          onClick={onCreateAsset}
-          title={t('group.float.createAssetTitle')}
-        >
-          <PackagePlus size={15} />
-          <span>{t('group.float.createAsset')}</span>
-        </button>
-
-        <button
-          type="button"
-          className="wf-floating-selection-bar__btn"
           onClick={onGroup}
           title={t('group.float.groupTitle')}
         >
@@ -115,20 +126,7 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           <span>{t('group.float.group')}</span>
         </button>
 
-        {onDuplicate && (
-          <button
-            type="button"
-            data-testid="wf-float-duplicate-btn"
-            className="wf-floating-selection-bar__btn"
-            onClick={onDuplicate}
-            title={t('group.float.duplicateTitle')}
-          >
-            <Copy size={15} />
-            <span>{t('group.float.duplicate')}</span>
-          </button>
-        )}
-
-        {(onAddToConversation || onSendToClip || (showMergeVideos && onMergeVideos) || (showCompareVideos && onCompareVideos) || (showSlideshow && onSlideshow) || (showLipSync && onLipSync)) && (
+        {(onAddToConversation || onSendToClip) && (
           <span className="wf-floating-selection-bar__divider" aria-hidden="true" />
         )}
 
@@ -143,62 +141,6 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           >
             <MessageSquarePlus size={15} />
             <span>{t('group.float.addToConversation')}</span>
-          </button>
-        )}
-
-        {showMergeVideos && onMergeVideos && (
-          <button
-            type="button"
-            data-testid="wf-float-merge-videos-btn"
-            className="wf-floating-selection-bar__btn"
-            onClick={onMergeVideos}
-            disabled={!canMergeVideos}
-            title={canMergeVideos ? t('group.float.mergeVideosTitle') : t('group.float.mergeVideosDisabledTitle')}
-          >
-            <Layers size={15} />
-            <span>{t('group.float.mergeVideos')}</span>
-          </button>
-        )}
-
-        {showCompareVideos && onCompareVideos && (
-          <button
-            type="button"
-            data-testid="wf-float-compare-videos-btn"
-            className="wf-floating-selection-bar__btn"
-            onClick={onCompareVideos}
-            disabled={!canCompareVideos}
-            title={canCompareVideos ? t('group.float.compareVideosTitle') : t('group.float.compareVideosDisabledTitle')}
-          >
-            <ArrowLeftRight size={15} />
-            <span>{t('group.float.compareVideos')}</span>
-          </button>
-        )}
-
-        {showSlideshow && onSlideshow && (
-          <button
-            type="button"
-            data-testid="wf-float-slideshow-btn"
-            className="wf-floating-selection-bar__btn"
-            onClick={onSlideshow}
-            disabled={!canSlideshow}
-            title={canSlideshow ? t('group.float.slideshowTitle') : t('group.float.slideshowDisabledTitle')}
-          >
-            <Clapperboard size={15} />
-            <span>{t('group.float.slideshow')}</span>
-          </button>
-        )}
-
-        {showLipSync && onLipSync && (
-          <button
-            type="button"
-            data-testid="wf-float-lip-sync-btn"
-            className="wf-floating-selection-bar__btn"
-            onClick={onLipSync}
-            disabled={!canLipSync}
-            title={canLipSync ? t('group.float.lipSyncTitle') : t('group.float.lipSyncDisabledTitle')}
-          >
-            <Mic size={15} />
-            <span>{t('group.float.lipSync')}</span>
           </button>
         )}
 
@@ -219,11 +161,14 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
 
       <span className="wf-floating-selection-bar__divider" aria-hidden="true" />
 
-      <div style={{ position: 'relative' }} ref={layoutDropdownRef}>
+      <div className="wf-floating-selection-bar__dropdown" ref={layoutDropdownRef}>
         <button
           type="button"
-          className="wf-floating-selection-bar__btn"
-          onClick={() => setIsLayoutMenuOpen((prev) => !prev)}
+          data-testid="wf-float-layout-btn"
+          className={`wf-floating-selection-bar__btn${openMenu === 'layout' ? ' wf-floating-selection-bar__btn--open' : ''}`}
+          aria-haspopup="menu"
+          aria-expanded={openMenu === 'layout'}
+          onClick={() => setOpenMenu((prev) => (prev === 'layout' ? null : 'layout'))}
           title={t('group.float.layoutTitle')}
         >
           <LayoutGrid size={15} />
@@ -231,14 +176,15 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           <ChevronDown size={13} />
         </button>
 
-        {isLayoutMenuOpen && (
-          <div className="wf-floating-selection-bar__menu">
+        {openMenu === 'layout' && (
+          <div className="wf-floating-selection-bar__menu" role="menu">
             <button
               type="button"
+              role="menuitem"
               className="wf-floating-selection-bar__menu-item"
               onClick={() => {
                 onLayout('horizontal');
-                setIsLayoutMenuOpen(false);
+                setOpenMenu(null);
               }}
             >
               <AlignHorizontalDistributeCenter size={14} />
@@ -246,10 +192,11 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
             </button>
             <button
               type="button"
+              role="menuitem"
               className="wf-floating-selection-bar__menu-item"
               onClick={() => {
                 onLayout('vertical');
-                setIsLayoutMenuOpen(false);
+                setOpenMenu(null);
               }}
             >
               <AlignVerticalDistributeCenter size={14} />
@@ -257,15 +204,152 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
             </button>
             <button
               type="button"
+              role="menuitem"
               className="wf-floating-selection-bar__menu-item"
               onClick={() => {
                 onLayout('grid');
-                setIsLayoutMenuOpen(false);
+                setOpenMenu(null);
               }}
             >
               <Grid size={14} />
               <span>{t('group.layoutGridCompact')}</span>
             </button>
+          </div>
+        )}
+      </div>
+
+      <div className="wf-floating-selection-bar__dropdown" ref={moreDropdownRef}>
+        <button
+          type="button"
+          data-testid="wf-float-more-btn"
+          className={`wf-floating-selection-bar__btn${openMenu === 'more' ? ' wf-floating-selection-bar__btn--open' : ''}`}
+          aria-haspopup="menu"
+          aria-expanded={openMenu === 'more'}
+          onClick={() => setOpenMenu((prev) => (prev === 'more' ? null : 'more'))}
+          title={t('group.float.moreTitle')}
+        >
+          <Ellipsis size={15} />
+          <span>{t('group.float.more')}</span>
+          <ChevronDown size={13} />
+        </button>
+
+        {openMenu === 'more' && (
+          <div
+            data-testid="wf-float-more-menu"
+            className="wf-floating-selection-bar__menu wf-floating-selection-bar__menu--more"
+            role="menu"
+          >
+            <button
+              type="button"
+              data-testid="wf-float-create-asset-btn"
+              role="menuitem"
+              className="wf-floating-selection-bar__menu-item"
+              onClick={() => {
+                onCreateAsset();
+                setOpenMenu(null);
+              }}
+              title={t('group.float.createAssetTitle')}
+            >
+              <PackagePlus size={14} />
+              <span>{t('group.float.createAsset')}</span>
+            </button>
+
+            {onDuplicate && (
+              <button
+                type="button"
+                data-testid="wf-float-duplicate-btn"
+                role="menuitem"
+                className="wf-floating-selection-bar__menu-item"
+                onClick={() => {
+                  onDuplicate();
+                  setOpenMenu(null);
+                }}
+                title={t('group.float.duplicateTitle')}
+              >
+                <Copy size={14} />
+                <span>{t('group.float.duplicate')}</span>
+              </button>
+            )}
+
+            {hasMediaActions && (
+              <div className="wf-floating-selection-bar__menu-divider" role="separator" />
+            )}
+
+            {showMergeVideos && onMergeVideos && (
+              <button
+                type="button"
+                data-testid="wf-float-merge-videos-btn"
+                role="menuitem"
+                className="wf-floating-selection-bar__menu-item"
+                disabled={!canMergeVideos}
+                onClick={() => {
+                  if (!canMergeVideos) return;
+                  onMergeVideos();
+                  setOpenMenu(null);
+                }}
+                title={canMergeVideos ? t('group.float.mergeVideosTitle') : t('group.float.mergeVideosDisabledTitle')}
+              >
+                <Layers size={14} />
+                <span>{t('group.float.mergeVideos')}</span>
+              </button>
+            )}
+
+            {showCompareVideos && onCompareVideos && (
+              <button
+                type="button"
+                data-testid="wf-float-compare-videos-btn"
+                role="menuitem"
+                className="wf-floating-selection-bar__menu-item"
+                disabled={!canCompareVideos}
+                onClick={() => {
+                  if (!canCompareVideos) return;
+                  onCompareVideos();
+                  setOpenMenu(null);
+                }}
+                title={canCompareVideos ? t('group.float.compareVideosTitle') : t('group.float.compareVideosDisabledTitle')}
+              >
+                <ArrowLeftRight size={14} />
+                <span>{t('group.float.compareVideos')}</span>
+              </button>
+            )}
+
+            {showSlideshow && onSlideshow && (
+              <button
+                type="button"
+                data-testid="wf-float-slideshow-btn"
+                role="menuitem"
+                className="wf-floating-selection-bar__menu-item"
+                disabled={!canSlideshow}
+                onClick={() => {
+                  if (!canSlideshow) return;
+                  onSlideshow();
+                  setOpenMenu(null);
+                }}
+                title={canSlideshow ? t('group.float.slideshowTitle') : t('group.float.slideshowDisabledTitle')}
+              >
+                <Clapperboard size={14} />
+                <span>{t('group.float.slideshow')}</span>
+              </button>
+            )}
+
+            {showLipSync && onLipSync && (
+              <button
+                type="button"
+                data-testid="wf-float-lip-sync-btn"
+                role="menuitem"
+                className="wf-floating-selection-bar__menu-item"
+                disabled={!canLipSync}
+                onClick={() => {
+                  if (!canLipSync) return;
+                  onLipSync();
+                  setOpenMenu(null);
+                }}
+                title={canLipSync ? t('group.float.lipSyncTitle') : t('group.float.lipSyncDisabledTitle')}
+              >
+                <Mic size={14} />
+                <span>{t('group.float.lipSync')}</span>
+              </button>
+            )}
           </div>
         )}
       </div>
