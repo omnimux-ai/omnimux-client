@@ -204,7 +204,7 @@ export const MultiAnglePanel: React.FC<MultiAnglePanelProps> = ({
                   setParams((prev) => ({ ...prev, shotScale: next }));
                 }}
               />
-              <div className="wf-imgtool-scale-ticks" role="group" aria-label={t('imgTool.multiAngle.scale')}>
+              <div className="wf-imgtool-scale-ticks" role="group">
                 {SCALES.map((item) => (
                   <button
                     key={item.id}

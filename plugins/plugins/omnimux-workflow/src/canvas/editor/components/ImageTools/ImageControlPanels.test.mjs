@@ -19,7 +19,15 @@ const { act } = React;
 const { JSDOM } = req('jsdom');
 const esbuild = req('esbuild');
 
+const SAVED_GLOBALS = new Map();
+const GLOBAL_KEYS = ['window', 'document', 'navigator', 'IS_REACT_ACT_ENVIRONMENT', 'HTMLElement', 'SVGElement', 'HTMLButtonElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'Element', 'Node', 'Event', 'MouseEvent', 'PointerEvent', 'KeyboardEvent', 'FocusEvent'];
+
 function installDom() {
+  for (const key of GLOBAL_KEYS) {
+    if (!SAVED_GLOBALS.has(key)) {
+      SAVED_GLOBALS.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    }
+  }
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: 'http://127.0.0.1/',
     pretendToBeVisual: true,
@@ -112,6 +120,11 @@ afterEach(() => {
     activeDom.window.close();
     activeDom = null;
   }
+  for (const [key, desc] of SAVED_GLOBALS.entries()) {
+    if (desc) Object.defineProperty(globalThis, key, desc);
+    else delete globalThis[key];
+  }
+  SAVED_GLOBALS.clear();
 });
 
 test('MultiAnglePanel renders 3D wireframe paths, unified 3-stop scale slider, and pill switch without subtitle', async () => {
@@ -185,6 +198,11 @@ test('RelightPanel renders volumetric cone, segmented view switch, neutral swatc
   assert.ok(backdrop);
   assert.equal(backdrop.querySelector('.wf-imgtool-modal__desc'), null, 'redundant subtitle must be removed');
   assert.ok(backdrop.querySelector('polygon.wf-imgtool-relight-cone'), 'volumetric light cone polygon must exist');
+  assert.equal(backdrop.querySelector('.wf-imgtool-sphere-ring').getAttribute('fill'), 'none', 'relight sphere ring must stay transparent');
+  const bulbEl = backdrop.querySelector('.wf-imgtool-relight-bulb');
+  assert.ok(bulbEl);
+  assert.match(bulbEl.style.fill, /--dsw-alias-label-on-color/, 'default neutral light must use constant white token');
+  assert.ok(backdrop.querySelector('.wf-imgtool-sphere-svg--front .wf-imgtool-relight-bulb'), 'front-hemisphere bulb must render above subject card');
   assert.ok(backdrop.querySelector('.wf-imgtool-segmented'));
   assert.ok(backdrop.querySelector('.wf-imgtool-swatch--neutral'), 'neutral white swatch class must exist');
 
@@ -241,11 +259,27 @@ test('EmotionAdjustOverlay and EmotionFacePreview render real cropped portrait w
       cell: { row: 0, col: 4, arousal: 2, valence: 2, zh: '狂喜', en: 'Ecstatic' },
       label: '狂喜',
       imageUrl: 'data:image/png;base64,AAAA',
-      faceBox: { x: 0.3, y: 0.1, w: 0.25, h: 0.25 },
+      faceBox: { x: 0.3, y: 0.02, w: 0.4, h: 0.2 },
     }));
   });
   const croppedWrap = host.querySelector('.wf-imgtool-emotion-portrait');
   assert.equal(croppedWrap.getAttribute('data-cropped'), 'true');
   const croppedImg = croppedWrap.querySelector('img');
-  assert.match(croppedImg.style.transform, /scale\(/);
+  Object.defineProperty(croppedImg, 'naturalWidth', { value: 900, configurable: true });
+  Object.defineProperty(croppedImg, 'naturalHeight', { value: 1600, configurable: true });
+  await act(async () => {
+    croppedImg.dispatchEvent(new window.Event('load'));
+  });
+  assert.equal(croppedImg.style.position, 'absolute', 'non-square face crop uses unclipped absolute coordinates');
+  assert.equal(croppedImg.style.top, '0px', 'top-edge portrait face clamps cleanly to top of frame');
+
+  await act(async () => {
+    activeRoot.render(React.createElement(EmotionFacePreview, {
+      cell: { row: 2, col: 2, arousal: 0, valence: 0, zh: '平静', en: 'Calm' },
+      label: '平静',
+      faceBox: { x: 0, y: 0, w: 0, h: 0 },
+    }));
+  });
+  assert.equal(host.querySelector('.wf-imgtool-emotion-portrait').getAttribute('data-cropped'), 'false');
+  assert.ok(host.querySelector('.wf-imgtool-emotion-portrait__fallback'));
 });

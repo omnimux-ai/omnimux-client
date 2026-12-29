@@ -43,33 +43,47 @@ function projectLightPoint(azDeg: number, elDeg: number, viewMode: RelightViewMo
   };
 }
 
-function buildDomeGrid(viewMode: RelightViewMode): string {
-  const paths: string[] = [];
+function buildDomeGrid(viewMode: RelightViewMode): { front: string; back: string } {
+  const front: string[] = [];
+  const back: string[] = [];
+  const tilt = viewMode === 'perspective' ? DOME_TILT_RAD : 0;
+  const cosT = Math.cos(tilt);
+  const sinT = Math.sin(tilt);
+  const pushSegments = (pts: Array<{ x: number; y: number; z: number }>) => {
+    for (let i = 1; i < pts.length; i += 1) {
+      const a = pts[i - 1]!;
+      const b = pts[i]!;
+      const seg = `M${a.x.toFixed(1)} ${a.y.toFixed(1)}L${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+      if ((a.z + b.z) * 0.5 >= 0) front.push(seg);
+      else back.push(seg);
+    }
+  };
   const lats = viewMode === 'perspective' ? [-45, 0, 45] : [-30, 0, 30];
   for (const lat of lats) {
-    const pts: string[] = [];
+    const pts: Array<{ x: number; y: number; z: number }> = [];
     for (let az = 0; az <= 360; az += 15) {
-      const p = projectLightPoint(az, lat, viewMode);
-      pts.push(`${az === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`);
+      pts.push(projectLightPoint(az, lat, viewMode));
     }
-    paths.push(pts.join(''));
+    pushSegments(pts);
   }
   const mers = viewMode === 'perspective' ? [0, 90] : [0, 45, 90, 135];
   for (const mer of mers) {
-    const pts: string[] = [];
+    const pts: Array<{ x: number; y: number; z: number }> = [];
     for (let a = 0; a <= 360; a += 15) {
       const rad = (a * Math.PI) / 180;
       const mRad = (mer * Math.PI) / 180;
       const x3 = Math.sin(rad) * Math.sin(mRad);
       const y3 = Math.cos(rad);
       const z3 = Math.sin(rad) * Math.cos(mRad);
-      const tilt = viewMode === 'perspective' ? DOME_TILT_RAD : 0;
-      const yT = y3 * Math.cos(tilt) - z3 * Math.sin(tilt);
-      pts.push(`${a === 0 ? 'M' : 'L'}${(CENTER + x3 * RADIUS).toFixed(1)} ${(CENTER - yT * RADIUS).toFixed(1)}`);
+      pts.push({
+        x: CENTER + x3 * RADIUS,
+        y: CENTER - (y3 * cosT - z3 * sinT) * RADIUS,
+        z: y3 * sinT + z3 * cosT,
+      });
     }
-    paths.push(pts.join(''));
+    pushSegments(pts);
   }
-  return paths.join(' ');
+  return { front: front.join(' '), back: back.join(' ') };
 }
 
 export const RelightSphereGizmo: React.FC<RelightSphereGizmoProps> = ({
@@ -83,10 +97,11 @@ export const RelightSphereGizmo: React.FC<RelightSphereGizmoProps> = ({
   onChange,
   ariaLabel,
 }) => {
-  const coneGradId = useId();
-  const haloGradId = useId();
+  const uid = useId().replace(/:/g, '');
+  const coneGradId = `relight-cone-${uid}`;
+  const haloGradId = `relight-halo-${uid}`;
   const dragRef = useRef<{ x: number; y: number; az: number; el: number } | null>(null);
-  const domePath = useMemo(() => buildDomeGrid(viewMode), [viewMode]);
+  const dome = useMemo(() => buildDomeGrid(viewMode), [viewMode]);
 
   useEffect(() => {
     const onMove = (event: PointerEvent) => {
@@ -117,23 +132,37 @@ export const RelightSphereGizmo: React.FC<RelightSphereGizmoProps> = ({
   }, [onChange]);
 
   const bulb = projectLightPoint(azimuthDeg, elevationDeg, viewMode);
+  const isFrontBulb = bulb.z >= 0;
   const dx = CENTER - bulb.x;
   const dy = CENTER - bulb.y;
   const len = Math.max(1, Math.hypot(dx, dy));
   const nx = -dy / len;
   const ny = dx / len;
   const spread = 34;
-  const p1x = CENTER + nx * spread;
-  const p1y = CENTER + ny * spread;
-  const p2x = CENTER - nx * spread;
-  const p2y = CENTER - ny * spread;
-  const conePoints = `${bulb.x.toFixed(1)},${bulb.y.toFixed(1)} ${p1x.toFixed(1)},${p1y.toFixed(1)} ${p2x.toFixed(1)},${p2y.toFixed(1)}`;
+  const conePoints = `${bulb.x.toFixed(1)},${bulb.y.toFixed(1)} ${(CENTER + nx * spread).toFixed(1)},${(CENTER + ny * spread).toFixed(1)} ${(CENTER - nx * spread).toFixed(1)},${(CENTER - ny * spread).toFixed(1)}`;
   const lightOpacity = Math.max(0.18, Math.min(0.85, brightness / 100));
-  const lightColor = color || 'var(--dsw-alias-label-primary, var(--wb-text-primary))';
+  const isNeutral = !color;
+  const lightColor = isNeutral ? 'var(--dsw-alias-label-on-color)' : color;
+  const bulbStroke = isNeutral
+    ? 'var(--dsw-alias-border-l3, var(--wb-border-strong))'
+    : 'var(--dsw-alias-bg-elevated, var(--wb-surface-elevated))';
   const cardLightX = Math.round(50 + Math.sin((azimuthDeg * Math.PI) / 180) * 42);
   const cardLightY = Math.round(50 - Math.sin((elevationDeg * Math.PI) / 180) * 42);
   const shadowDirX = Math.round(-Math.sin((azimuthDeg * Math.PI) / 180) * 8);
   const shadowDirY = Math.round(Math.sin((elevationDeg * Math.PI) / 180) * 8);
+
+  const renderBulbOverlay = () => (
+    <g>
+      <circle cx={bulb.x} cy={bulb.y} r={18} style={{ fill: `url(#${haloGradId})` }} />
+      <circle
+        cx={bulb.x}
+        cy={bulb.y}
+        r={isFrontBulb ? 7.5 : 5.5}
+        style={{ fill: lightColor, stroke: bulbStroke }}
+        className="wf-imgtool-relight-bulb"
+      />
+    </g>
+  );
 
   return (
     <div
@@ -165,18 +194,13 @@ export const RelightSphereGizmo: React.FC<RelightSphereGizmoProps> = ({
             <stop offset="100%" style={{ stopColor: lightColor, stopOpacity: 0 }} />
           </radialGradient>
         </defs>
-        <circle cx={CENTER} cy={CENTER} r={RADIUS} className="wf-imgtool-sphere-ring" />
-        <path d={domePath} className="wf-imgtool-sphere-wire-back" />
-        <polygon points={conePoints} fill={`url(#${coneGradId})`} className="wf-imgtool-relight-cone" />
-        <circle cx={bulb.x} cy={bulb.y} r={18} fill={`url(#${haloGradId})`} />
-        <circle
-          cx={bulb.x}
-          cy={bulb.y}
-          r={bulb.z >= 0 ? 7.5 : 5.5}
-          fill={lightColor}
-          className="wf-imgtool-relight-bulb"
-        />
+        <circle cx={CENTER} cy={CENTER} r={RADIUS} fill="none" className="wf-imgtool-sphere-ring" />
+        <path d={dome.back} className="wf-imgtool-sphere-wire-back" />
+        <path d={dome.front} className="wf-imgtool-sphere-wire-front" />
+        <polygon points={conePoints} style={{ fill: `url(#${coneGradId})` }} className="wf-imgtool-relight-cone" />
+        {!isFrontBulb ? renderBulbOverlay() : null}
       </svg>
+
       {imageUrl ? (
         <div className="wf-imgtool-sphere-card-wrap" aria-hidden="true">
           <div
@@ -203,6 +227,12 @@ export const RelightSphereGizmo: React.FC<RelightSphereGizmoProps> = ({
             />
           </div>
         </div>
+      ) : null}
+
+      {isFrontBulb ? (
+        <svg viewBox="0 0 184 184" className="wf-imgtool-sphere-svg wf-imgtool-sphere-svg--front" aria-hidden="true">
+          {renderBulbOverlay()}
+        </svg>
       ) : null}
     </div>
   );

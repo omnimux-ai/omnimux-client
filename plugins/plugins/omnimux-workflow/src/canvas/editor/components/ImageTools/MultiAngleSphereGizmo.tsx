@@ -111,8 +111,9 @@ export const MultiAngleSphereGizmo: React.FC<MultiAngleSphereGizmoProps> = ({
   onChange,
   ariaLabel,
 }) => {
-  const glowId = useId();
+  const glowId = useId().replace(/:/g, '');
   const dragRef = useRef<{ x: number; y: number; az: number; el: number } | null>(null);
+  const [dragging, setDragging] = React.useState(false);
   const wireframe = useMemo(() => buildWireframe(), []);
 
   useEffect(() => {
@@ -121,6 +122,7 @@ export const MultiAngleSphereGizmo: React.FC<MultiAngleSphereGizmoProps> = ({
       if (!drag) return;
       if (event.buttons === 0 || !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) {
         dragRef.current = null;
+        setDragging(false);
         return;
       }
       const dx = event.clientX - drag.x;
@@ -130,7 +132,10 @@ export const MultiAngleSphereGizmo: React.FC<MultiAngleSphereGizmoProps> = ({
         elevationDeg: normalizeElevation(drag.el - dy * 0.75),
       });
     };
-    const clear = () => { dragRef.current = null; };
+    const clear = () => {
+      dragRef.current = null;
+      setDragging(false);
+    };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', clear);
     window.addEventListener('pointercancel', clear);
@@ -146,7 +151,8 @@ export const MultiAngleSphereGizmo: React.FC<MultiAngleSphereGizmoProps> = ({
   const camPt = projectSpherePoint(azimuthDeg, elevationDeg);
   const markerRadius = camPt.z >= 0 ? 7.5 : 5.5;
   const markerOpacity = camPt.z >= 0 ? 1 : 0.62;
-  const rotY = azimuthDeg > 180 ? azimuthDeg - 360 : azimuthDeg;
+  const azRad = (azimuthDeg * Math.PI) / 180;
+  const continuousRotY = Math.sin(azRad) * 32;
   const cardScale = scaleForShot(shotScale);
 
   const step = (dAz: number, dEl: number) => {
@@ -196,6 +202,7 @@ export const MultiAngleSphereGizmo: React.FC<MultiAngleSphereGizmoProps> = ({
         role="application"
         aria-label={ariaLabel}
         onPointerDown={(event) => {
+          if (event.button !== 0 || !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
           event.stopPropagation();
           event.preventDefault();
           dragRef.current = {
@@ -204,6 +211,7 @@ export const MultiAngleSphereGizmo: React.FC<MultiAngleSphereGizmoProps> = ({
             az: azimuthDeg,
             el: elevationDeg,
           };
+          setDragging(true);
         }}
       >
         <svg viewBox="0 0 184 184" className="wf-imgtool-sphere-svg" aria-hidden="true">
@@ -248,7 +256,8 @@ export const MultiAngleSphereGizmo: React.FC<MultiAngleSphereGizmoProps> = ({
               draggable={false}
               className="wf-imgtool-sphere-card"
               style={{
-                transform: `perspective(320px) rotateX(${(-elevationDeg * 0.45).toFixed(1)}deg) rotateY(${(rotY * 0.35).toFixed(1)}deg) scale(${cardScale.toFixed(2)})`,
+                transform: `perspective(320px) rotateX(${(-elevationDeg * 0.45).toFixed(1)}deg) rotateY(${continuousRotY.toFixed(1)}deg) scale(${cardScale.toFixed(2)})`,
+                ...(dragging ? { transition: 'none' } : {}),
               }}
             />
           </div>
