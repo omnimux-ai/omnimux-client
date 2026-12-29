@@ -327,7 +327,8 @@ export function createOmnimuxSeamClient(opts: OmniumuxSeamClientOptions): Genera
     for (const key of [
       'prompt', 'image', 'video', 'references', 'audioTrack', 'duration', 'operation', 'resolution', 'resolutionLimit',
       'fps', 'bitrateLevel', 'bitrate', 'scene', 'enhanceStyle', 'quality', 'background', 'n', 'aspectRatio',
-      'speech', 'audio', 'voice', 'style', 'instrumental', 'speed', 'sound', 'seed', 'watermark',
+      'speech', 'audio', 'voice', 'style', 'instrumental', 'speed', 'format',
+      'emo_control_method', 'emo_happy', 'emo_sad', 'emo_angry', 'sound', 'seed', 'watermark',
       'outputFormat', 'referenceTaskType', 'generationType', 'returnLastFrame', 'webSearch',
       'nsfwCheck', 'fileUrl', 'linkUrl', 'model', 'strategy', 'allowedGroups', 'effectiveVideoVersion', 'signal',
     ] as const) {

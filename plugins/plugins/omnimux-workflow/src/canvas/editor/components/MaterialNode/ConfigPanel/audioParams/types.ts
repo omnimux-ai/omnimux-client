@@ -20,7 +20,13 @@ export interface AudioNodeParams {
   duration?: number | string;
   voice?: string;
   instrumental?: boolean;
+  speed?: number;
+  format?: string;
   outputFormat?: string;
+  emo_control_method?: string;
+  emo_happy?: number;
+  emo_sad?: number;
+  emo_angry?: number;
   seed?: number;
   [key: string]: unknown;
 }
@@ -46,7 +52,21 @@ export interface EffectiveAudioParams {
   instrumental: boolean;
   /** schema.instrumental.supported 才为 true（显隐真源是 schema，不是 operation id） */
   hasInstrumentalSupport: boolean;
-  /** 无 schema.outputFormat.options 时为 undefined */
+  /** 无 schema.speed 声明时为 false */
+  hasSpeedSupport?: boolean;
+  speed?: number;
+  speedRange?: { min?: number; max?: number; step?: number };
+  /** 无 schema.outputFormat / schema.format options 时为 undefined */
   outputFormat?: string;
+  formatOptions?: Array<{ value: string; label: string }>;
+  /** 写回格式字段时使用的契约键名（format 或 outputFormat） */
+  formatWriteKey?: 'format' | 'outputFormat';
+  /** 仅当当前激活操作声明 emo_happy/emo_sad/emo_angry 时为 true */
+  hasEmotionControls?: boolean;
+  emoHappy?: number;
+  emoSad?: number;
+  emoAngry?: number;
+  emoControlMethod?: string;
+  emoControlMethodOptions?: Array<{ value: string; label: string }>;
   seed?: number;
 }

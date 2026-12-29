@@ -217,10 +217,13 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
   const localModelParameters = localModel?.parameters && typeof localModel.parameters === 'object'
     ? structuredClone(localModel.parameters)
     : undefined
+  const localOpParameters = localOp?.parameters && typeof localOp.parameters === 'object'
+    ? structuredClone(localOp.parameters)
+    : undefined
   // Video parameters come solely from remote gateway contracts. Audio retains
   // temporary local merge only for models whose gateway contract still omits parameters.
-  const effectiveParameters = localModelParameters && family === 'audio'
-    ? { ...parameters, ...localModelParameters }
+  const effectiveParameters = family === 'audio' && (localModelParameters || localOpParameters)
+    ? { ...parameters, ...(localModelParameters ?? {}), ...(localOpParameters ?? {}) }
     : parameters
 
   const parsedInputGroups = parseGatewayInputGroups(gatewayOperation.inputGroups, inputs)

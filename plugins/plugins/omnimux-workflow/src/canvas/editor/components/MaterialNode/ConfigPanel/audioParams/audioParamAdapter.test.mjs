@@ -264,3 +264,77 @@ describe('audioParamAdapter - 生成方式', () => {
     assert.equal(oneOp.showModeUi, false);
   });
 });
+
+describe('audioParamAdapter - operation-scoped emo_* / speed / format', () => {
+  const emoCatalog = {
+    source: 'omnimux',
+    text: [],
+    image: [],
+    video: [],
+    audio: [{ id: 'indextts-2', label: 'Index TTS2' }],
+    models: [
+      {
+        id: 'indextts-2',
+        label: 'Index TTS2',
+        operations: [
+          {
+            id: 'voice_clone',
+            listed: true,
+            output: { type: 'audio' },
+            inputs: [],
+            parameters: {
+              emo_happy: { type: 'number', range: { min: 0, max: 1, step: 0.1 } },
+              emo_sad: { type: 'number', range: { min: 0, max: 1, step: 0.1 } },
+              emo_angry: { type: 'number', range: { min: 0, max: 1, step: 0.1 } },
+            },
+          },
+          {
+            id: 'text_to_speech',
+            listed: true,
+            output: { type: 'audio' },
+            inputs: [],
+            parameters: {
+              speed: { type: 'number', range: { min: 0.5, max: 2 }, defaultValue: 1.0 },
+              format: {
+                options: [
+                  { value: 'mp3', label: 'MP3' },
+                  { value: 'wav', label: 'WAV' },
+                ],
+                defaultValue: 'mp3',
+              },
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  it('exposes emo_* only on voice_clone and clamps speed / resolves format on text_to_speech', () => {
+    const clone = resolveEffectiveAudioParams({
+      params: { model: 'indextts-2', operation: 'voice_clone', emo_happy: 0.7, emo_sad: 1.8 },
+      schema: { emo_happy: { type: 'number', range: { min: 0, max: 1 } } },
+      modelItem: { id: 'indextts-2', label: 'Index TTS2' },
+      catalog: emoCatalog,
+      upstreams: [],
+      prompt: 'hi',
+    });
+    assert.equal(clone.hasEmotionControls, true);
+    assert.equal(clone.emoHappy, 0.7);
+    assert.equal(clone.emoSad, undefined);
+
+    const tts = resolveEffectiveAudioParams({
+      params: { model: 'indextts-2', operation: 'text_to_speech', speed: 3.0, format: 'wav', emo_happy: 0.8 },
+      schema: { emo_happy: { type: 'number', range: { min: 0, max: 1 } } },
+      modelItem: { id: 'indextts-2', label: 'Index TTS2' },
+      catalog: emoCatalog,
+      upstreams: [],
+      prompt: 'hi',
+    });
+    assert.equal(Boolean(tts.hasEmotionControls), false);
+    assert.equal(tts.emoHappy, undefined);
+    assert.equal(tts.hasSpeedSupport, true);
+    assert.equal(tts.speed, 2);
+    assert.equal(tts.outputFormat, 'wav');
+    assert.equal(tts.formatWriteKey, 'format');
+  });
+});

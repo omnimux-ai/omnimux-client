@@ -150,3 +150,39 @@ test('ordinary import image edge remains an execution dependency in subgraph and
   assert.deepEqual(scheduler.getTopologicalGroups(), [['img_src'], ['img_2']]);
   assert.equal(scheduler.canExecute('img_2'), false);
 });
+
+test('audio derived lineage edges (speech_to_text, audio_separate_stems, audio_translate) are non-executing', () => {
+  const audioSrc = {
+    id: 'aud_1',
+    type: 'material',
+    data: { materialType: 'audio', nodeKind: 'import', selectedTool: 'import' },
+  };
+  const stt = {
+    id: 'stt_1',
+    type: 'material',
+    data: { materialType: 'text', nodeKind: 'import', selectedTool: 'text-editor', origin: 'speech_to_text' },
+  };
+  const stem = {
+    id: 'stem_1',
+    type: 'material',
+    data: { materialType: 'audio', nodeKind: 'import', selectedTool: 'import', origin: 'audio_separate_stems' },
+  };
+  const trans = {
+    id: 'tr_1',
+    type: 'material',
+    data: { materialType: 'text', nodeKind: 'import', selectedTool: 'text-editor', origin: 'audio_translate' },
+  };
+  const nodeMap = new Map([audioSrc, stt, stem, trans].map((n) => [n.id, n]));
+  assert.equal(isNonExecutingLineageEdge({ source: 'aud_1', target: 'stt_1' }, nodeMap), true);
+  assert.equal(isNonExecutingLineageEdge({ source: 'aud_1', target: 'stem_1' }, nodeMap), true);
+  assert.equal(isNonExecutingLineageEdge({ source: 'aud_1', target: 'tr_1' }, nodeMap), true);
+
+  const subset = resolveExecutionSubgraph({
+    nodes: [audioSrc, stt],
+    edges: [{ id: 'e_aud_stt', source: 'aud_1', target: 'stt_1' }],
+    executionMode: 'subset',
+    nodeIds: ['stt_1'],
+  });
+  assert.deepEqual(subset.nodes.map((n) => n.id), ['stt_1']);
+  assert.deepEqual(subset.edges, []);
+});

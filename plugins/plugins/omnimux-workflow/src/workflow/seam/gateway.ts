@@ -109,6 +109,14 @@ export interface SubmitRequest {
   instrumental?: boolean;
   /** Speed multiplier for speech. */
   speed?: number;
+  /** Audio output format (mp3 / wav / pcm). */
+  format?: string;
+  /** Emotion control method for voice_clone. */
+  emo_control_method?: string;
+  /** Emotion intensity [0, 1] for voice_clone. */
+  emo_happy?: number;
+  emo_sad?: number;
+  emo_angry?: number;
   sound?: boolean;
   seed?: number;
   watermark?: boolean;

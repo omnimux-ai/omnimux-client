@@ -275,7 +275,9 @@ export function mapValidatedPlanToVendor(args) {
       ? extras.emo_control_method
       : '与音色参考音频相同'
     for (const key of ['emo_happy', 'emo_sad', 'emo_angry']) {
-      const value = Number(extras[key])
+      const raw = extras[key]
+      if (raw === undefined || raw === null || raw === '') continue
+      const value = Number(raw)
       if (Number.isFinite(value)) {
         vendor[key] = value
         logical[key] = value

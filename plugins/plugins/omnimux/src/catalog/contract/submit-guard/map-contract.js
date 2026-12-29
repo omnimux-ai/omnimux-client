@@ -89,11 +89,13 @@ export const DEFAULT_PROFILE_PAYLOADS = Object.freeze({
     logicalFields: Object.freeze([
       'prompt', 'input', 'model', 'voice', 'style', 'instrumental', 'speed', 'speech',
       'audio', 'references', 'reference_audio', 'audioTrack', 'duration', 'format', 'response_format', 'title', 'tags',
+      'prompt_text', 'prompt_simple', 'emo_control_method', 'emo_happy', 'emo_sad', 'emo_angry',
     ]),
     vendorFields: Object.freeze([
       'model', 'prompt', 'input', 'voice', 'speed', 'response_format', 'format',
       'duration', 'image', 'images', 'references', 'reference_audio', 'audioTrack', 'metadata',
       'title', 'tags', 'style', 'instrumental',
+      'prompt_text', 'prompt_simple', 'emo_control_method', 'emo_happy', 'emo_sad', 'emo_angry',
     ]),
     unknownFieldPolicy: 'reject',
     operationVendorShapes: Object.freeze({
@@ -108,6 +110,10 @@ export const DEFAULT_PROFILE_PAYLOADS = Object.freeze({
       sound_effect_generation: Object.freeze({
         allow: Object.freeze(['model', 'prompt']),
         require: Object.freeze(['prompt']),
+      }),
+      voice_clone: Object.freeze({
+        allow: Object.freeze(['model', 'prompt_text', 'prompt_simple', 'emo_control_method', 'emo_happy', 'emo_sad', 'emo_angry']),
+        require: Object.freeze(['prompt_text', 'prompt_simple', 'emo_control_method']),
       }),
     }),
   }),

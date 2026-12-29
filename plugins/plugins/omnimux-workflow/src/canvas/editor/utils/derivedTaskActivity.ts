@@ -41,6 +41,8 @@ export const DERIVED_TASK_ORIGINS = [
   'video_scene_split',
   IMAGE_REMOVE_WATERMARK_ORIGIN,
   'video_transcribe',
+  'audio_separate_stems',
+  'audio_translate',
 ] as const;
 
 export type DerivedTaskOrigin = (typeof DERIVED_TASK_ORIGINS)[number];

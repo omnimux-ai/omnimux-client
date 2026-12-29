@@ -20,6 +20,7 @@ export interface SpeechToTextRequest {
   audioPath: string;
   model?: string;
   responseFormat?: TranscriptionFormat;
+  language?: string;
 }
 
 export interface SpeechToTextWordTiming {

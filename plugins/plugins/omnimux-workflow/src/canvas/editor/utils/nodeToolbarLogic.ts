@@ -13,6 +13,8 @@ export const DEFAULT_PILL_MAX_WIDTH = 424;
 export const VIDEO_PILL_MAX_WIDTH = 700;
 /** 图片节点包含自定义主工具区、更多二级菜单与右侧图标操作。 */
 export const IMAGE_PILL_MAX_WIDTH = 640;
+/** 音频节点包含转文字、人声分离、声音克隆、对口型、更多及右侧保存/会话图标。 */
+export const AUDIO_PILL_MAX_WIDTH = 640;
 /** 胶囊浮在节点上方，允许左右各超出节点这么宽，容纳 4 个主胶囊而不被夹断。 */
 export const PILL_NODE_OVERHANG = 40;
 

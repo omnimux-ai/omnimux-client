@@ -11,7 +11,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSaveRemoteAudio } from '../../hooks/useSaveRemoteAudio.ts';
 import { DIRECTOR_RETRY_EVENT, isDirectorTaskActive, isDirectorTaskOrigin } from '../../../components/director-panel/directorTaskActivity';
-import { AudioLines, Check, Clapperboard, Copy, Download, FileEdit, FileJson, FileSpreadsheet, Focus, Layers, MessageSquarePlus, Mic, Music, RefreshCw, Scan, Upload } from 'lucide-react';
+import { Check, Clapperboard, Copy, Download, FileEdit, FileJson, FileSpreadsheet, Focus, Layers, MessageSquarePlus, Mic, Music, RefreshCw, Scan, Upload } from 'lucide-react';
 import { type NodeProps, useReactFlow } from '@xyflow/react';
 import type { MaterialNodeData, MaterialType, MaterialTool } from '../../../types/materialNode';
 import { resolveNodeKind } from '../../../types/materialNode';
@@ -43,9 +43,9 @@ import { isConfigPanelVisible, mapNodeToGenerationStatus } from '../../utils/nod
 import {
   buildConversationPayloadFromMaterialNodeData,
   canExtractVideoFromTextNode,
-  canRunSpeechToText,
   canRunVideoDeconstruct,
   canRunVideoStoryboard,
+  AUDIO_PILL_MAX_WIDTH,
   DEFAULT_PILL_MAX_WIDTH,
   EMPTY_AUDIO_PILL_ACTION_ID,
   EMPTY_IMAGE_PILL_ACTION_ID,
@@ -133,7 +133,6 @@ import { NodeCornerMarkers } from './StatusMask/NodeCornerMarkers';
 import { MaterialNodeHandles } from './NodeHandles/MaterialNodeHandles';
 import {
   deriveVideoTable,
-  executeSpeechToText,
   retrySpeechToTextNode,
 } from './nodeMediaOperations';
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
@@ -146,6 +145,13 @@ import { VideoRetimeModal } from '../VideoTools/VideoRetimeModal';
 import { VideoSceneSplitModal } from '../VideoTools/VideoSceneSplitModal';
 import { VideoDubbingModal } from '../VideoTools/VideoDubbingModal';
 import { VideoLipSyncModal } from '../VideoTools/VideoLipSyncModal';
+import { AudioTranslateModal } from '../AudioTools/AudioTranslateModal';
+import { useAudioNodeTools } from '../AudioTools/useAudioNodeTools';
+import { retryAudioStemNode } from '../AudioTools/audioStemsRunner.ts';
+import { retryAudioTranslateNode } from '../AudioTools/audioTranslateRunner.ts';
+import { AUDIO_SEPARATE_STEMS_ORIGIN } from '../../utils/planAudioStemsDownstream.ts';
+import { AUDIO_TRANSLATE_ORIGIN } from '../../utils/planAudioTranslateDownstream.ts';
+import { getLocale } from '../../../i18n';
 import { listCanvasLipSyncCandidates, toLipSyncCandidate } from '../../../../shared/videoTools/lipSyncContract.ts';
 import { commitLipSyncNode } from '../../utils/commitLipSyncNode.ts';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
@@ -939,27 +945,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     }
   }, [applyCanvasInputMutation, effectiveTextContent, id, isTargetActive, nodeWidth, setNodes, t]);
 
-  // 语音识别：立即在右侧新建独立字幕文本节点（running），源音频节点零侵入。
-  const handleSpeechToText = useCallback(() => {
-    const wsId =
-      (typeof resolvedWorkspaceId === 'string' && resolvedWorkspaceId.trim()) ||
-      (typeof nodeData.workspaceId === 'string' && nodeData.workspaceId.trim()) ||
-      (useCanvasStore.getState().nodes.find((n) => n.id === id)?.data as any)?.__workspaceId ||
-      '';
-    void executeSpeechToText({
-      workspaceId: wsId,
-      id,
-      nodeData,
-      mediaUrl,
-      previewUrl,
-      nodeWidth,
-      t,
-      applyCanvasInputMutation,
-      setNodes,
-      getCurrentWorkspaceId: () => resolvedWorkspaceIdRef.current,
-    });
-  }, [applyCanvasInputMutation, id, mediaUrl, nodeData, nodeWidth, previewUrl, resolvedWorkspaceId, setNodes, t]);
-
   // 视频内容拆解：点击瞬间新建独立下游表格节点（生成中），源视频节点零侵入。
   const handleDeconstructVideo = useCallback(() => {
     void deriveVideoTable({
@@ -1556,6 +1541,32 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     chatAction: chatPillAction,
   });
 
+  const handleOpenAudioLipSync = useCallback(() => {
+    setAudioLipSyncOpen(true);
+  }, []);
+
+  const audioTools = useAudioNodeTools({
+    nodeId: id,
+    materialType,
+    nodeData,
+    workspaceId: resolvedWorkspaceId,
+    getCurrentWorkspaceId: () => resolvedWorkspaceIdRef.current,
+    catalog: resolvedCatalog,
+    mediaUrl,
+    previewUrl,
+    label,
+    nodeWidth,
+    executionStatus,
+    status,
+    isOffline: effectiveOffline,
+    isGenerating,
+    saveFileAction: saveFilePillAction,
+    chatAction: chatPillAction,
+    onOpenLipSync: handleOpenAudioLipSync,
+    applyCanvasInputMutation,
+    setNodes,
+  });
+
   const allowVideoToolbarTools = useMemo(
     () => materialType === 'video' && canRunVideoDeconstruct({
       materialType,
@@ -2113,56 +2124,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     }
 
     if (materialType === 'audio') {
-      const actions: FloatingPillAction[] = [];
-      const allowSpeechToText = canRunSpeechToText({
-        materialType,
-        executionStatus,
-        isOffline: effectiveOffline,
-        realPath: nodeData.realPath,
-        relativePath: nodeData.relativePath,
-        mediaUrl,
-        previewUrl,
-        audioPath: typeof nodeData.audioPath === 'string' ? nodeData.audioPath : undefined,
-        filePath: typeof nodeData.filePath === 'string' ? nodeData.filePath : undefined,
-        url: typeof (nodeData as any).url === 'string' ? (nodeData as any).url : undefined,
-        mediaAssetsUrl: mediaAssets?.[0]?.url,
-      });
-      if (allowSpeechToText) {
-        actions.push({
-          key: 'speech-to-text',
-          label: t('pill.speechToText'),
-          icon: AudioLines,
-          section: 'primary',
-          title: t('pill.speechToText'),
-          onClick: (event) => {
-            event.stopPropagation();
-            void handleSpeechToText();
-          },
-        });
-      }
-      const hasAudioSource = Boolean(
-        previewUrl
-        || mediaUrl
-        || nodeData.realPath
-        || nodeData.relativePath
-        || (typeof nodeData.audioPath === 'string' && nodeData.audioPath)
-        || mediaAssets?.[0]?.url,
-      );
-      if (hasAudioSource && !effectiveOffline && !isGenerating && status !== 'failed' && executionStatus !== 'error') {
-        actions.push({
-          key: 'audio-lip-sync',
-          label: t('pill.lipSync'),
-          icon: Mic,
-          section: 'primary',
-          title: t('pill.lipSync'),
-          onClick: (event) => {
-            event.stopPropagation();
-            setAudioLipSyncOpen(true);
-          },
-        });
-      }
-      actions.push(saveFileAction, chat);
-      return actions;
+      return audioTools.pillActions;
     }
 
     if (materialType === 'video') {
@@ -2175,6 +2137,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
 
     return [saveFileAction, chat];
   }, [
+    audioTools.pillActions,
     canExtractVideo,
     chatPillAction,
     copied,
@@ -2182,7 +2145,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     handleCopyText,
     handleExtractVideo,
     handleOpenTextStage,
-    handleSpeechToText,
     handleSplitText,
     imageTools.pillActions,
     isEmptyImageNode,
@@ -2583,6 +2545,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [IMAGE_REMOVE_WATERMARK_ORIGIN]: 'imgTool.watermark.interrupted',
       [VIDEO_REVERSE_PROMPT_ORIGIN]: 'reversePromptVideo.toast.interrupted',
       [VIDEO_TRANSCRIBE_ORIGIN]: 'videoTranscribe.toast.interrupted',
+      [AUDIO_SEPARATE_STEMS_ORIGIN]: 'audioStems.toast.interrupted',
+      [AUDIO_TRANSLATE_ORIGIN]: 'audioTranslate.toast.interrupted',
     };
     const interruptedKey = interruptedKeyMap[staleOrigin];
     if (!interruptedKey) return;
@@ -2603,7 +2567,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         ? { content: '', reversePromptModel: undefined }
         : staleOrigin === VIDEO_TRANSCRIBE_ORIGIN
           ? { content: '', transcribeModel: undefined, transcribeLanguage: undefined, transcribeDuration: undefined }
-        : staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || staleOrigin === VIDEO_RETIME_ORIGIN || staleOrigin === VIDEO_MERGE_ORIGIN || staleOrigin === VIDEO_SCENE_SPLIT_ORIGIN || staleOrigin === VIDEO_DUBBING_ORIGIN
+        : staleOrigin === AUDIO_TRANSLATE_ORIGIN
+          ? { content: '', translateModel: undefined, translateDetectedLanguage: undefined, translateDuration: undefined }
+        : staleOrigin === AUDIO_SEPARATE_STEMS_ORIGIN || staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || staleOrigin === VIDEO_RETIME_ORIGIN || staleOrigin === VIDEO_MERGE_ORIGIN || staleOrigin === VIDEO_SCENE_SPLIT_ORIGIN || staleOrigin === VIDEO_DUBBING_ORIGIN
         ? {
             realPath: undefined,
             real_path: undefined,
@@ -3055,6 +3021,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       void videoSeparateAction.retrySeparate();
       return;
     }
+    if (materialType === 'audio' && nodeData.origin === AUDIO_SEPARATE_STEMS_ORIGIN) {
+      retryAudioStemNode(id, t, resolvedWorkspaceId, () => resolvedWorkspaceIdRef.current);
+      return;
+    }
     const isAudioExtract = materialType === 'audio' && (nodeData.origin === AUDIO_EXTRACT_ORIGIN || nodeData.audioExtractActive === true);
     if (isAudioExtract) {
       void handleRetryAudioExtract();
@@ -3171,7 +3141,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
               ? VIDEO_PILL_MAX_WIDTH
               : materialType === 'image'
                 ? IMAGE_PILL_MAX_WIDTH
-                : DEFAULT_PILL_MAX_WIDTH,
+                : materialType === 'audio'
+                  ? AUDIO_PILL_MAX_WIDTH
+                  : DEFAULT_PILL_MAX_WIDTH,
           )}
           onMenuOpenChange={setPillMenuOpen}
         />
@@ -3269,7 +3241,23 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                     progressMessage={liveTextProgress.progressMessage}
                     onRetry={() => {
                       if (nodeData.origin === STT_NODE_ORIGIN) {
-                        retrySpeechToTextNode(id, t, resolvedWorkspaceId, () => resolvedWorkspaceIdRef.current);
+                        retrySpeechToTextNode(
+                          id,
+                          t,
+                          resolvedWorkspaceId,
+                          () => resolvedWorkspaceIdRef.current,
+                          getLocale() === 'en' ? 'en' : 'zh',
+                        );
+                        return;
+                      }
+                      if (nodeData.origin === AUDIO_TRANSLATE_ORIGIN) {
+                        retryAudioTranslateNode(
+                          id,
+                          t,
+                          getLocale() === 'en' ? 'en' : 'zh',
+                          resolvedWorkspaceId,
+                          () => resolvedWorkspaceIdRef.current,
+                        );
                         return;
                       }
                       if (nodeData.origin === VIDEO_REVERSE_PROMPT_ORIGIN) {
@@ -3646,6 +3634,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             onClose={() => setVideoDubbingOpen(false)}
           />
         </>
+      )}
+      {materialType === 'audio' && audioTools.translateModalOpen && (
+        <AudioTranslateModal
+          open
+          onConfirm={audioTools.confirmTranslate}
+          onClose={audioTools.closeTranslateModal}
+        />
       )}
       {materialType === 'audio' && audioLipSyncOpen && (
         <VideoLipSyncModal
