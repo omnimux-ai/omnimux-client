@@ -40,13 +40,13 @@ window.__ModuleLoader__.load({
       '.dshBridgeAddressBody{display:flex;align-items:center;gap:8px;min-width:0}',
       '.dshBridgeAddressValue{flex:1;min-width:0;margin:0;padding:8px 12px;border-radius:10px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);font:400 12px/18px ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;user-select:all;-webkit-user-select:all;overflow-x:auto;white-space:nowrap}',
       '.dshBridgeCopyFallback{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;margin:0}',
-      '.dshBridgePairingOverlay{position:fixed;right:12px;bottom:16px;width:min(340px,calc(100vw - 24px));z-index:1200;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:var(--dsw-radius-panel,14px);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-shadow-lv2)}',
+      '.dshBridgePairingOverlay{position:fixed;right:12px;bottom:16px;width:min(340px,calc(100vw - 24px));z-index:1200;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:var(--dsw-radius-panel,28px);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-shadow-lv2)}',
       '.dshBridgePairingHeader{display:flex;align-items:center;justify-content:space-between;gap:8px}',
       '.dshBridgePairingTitle{margin:0;font-size:14px;font-weight:600;line-height:20px;color:var(--dsw-alias-label-primary)}',
       '.dshBridgePairingClose{width:24px;height:24px;padding:0;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:16px;line-height:1;cursor:pointer}',
       '.dshBridgePairingClose:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
       '.dshBridgePairingLabel{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
-      '.dshBridgePairingCode{margin:0;padding:10px 12px;border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);text-align:center;font:700 22px/28px ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;letter-spacing:0.2em;text-indent:0.2em}',
+      '.dshBridgePairingCode{margin:0;padding:10px 12px;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);text-align:center;font:700 22px/28px ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;letter-spacing:0.2em;text-indent:0.2em}',
       '.dshBridgePairingHint{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
       '.dshBridgePairingError{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary)}',
       '.dshBridgePairingStatus{margin:0;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-state-success-tertiary);color:var(--dsw-alias-state-success-primary);font-size:12px;line-height:18px;font-weight:500}',
@@ -514,9 +514,9 @@ window.__ModuleLoader__.load({
           cache: 'no-store',
           signal: timeoutSignal,
         }).then(async (response) => {
-          if (!mountedRef.current || seqRef.current !== seq || !response.ok) return
+          if (!mountedRef.current || seqRef.current !== seq || busyRef.current || !response.ok) return
           const body = await response.json()
-          if (!mountedRef.current || seqRef.current !== seq) return
+          if (!mountedRef.current || seqRef.current !== seq || busyRef.current) return
           if (!body || typeof body !== 'object' || Array.isArray(body)) return
           if (body.pending === null) {
             if (!outcomeRef.current) {
@@ -594,6 +594,9 @@ window.__ModuleLoader__.load({
         if (!pending || busyRef.current) return
         const target = pending
         const url = `${window.location.origin}${action === 'approve' ? BRIDGE_PAIR_APPROVE_PATH : BRIDGE_PAIR_CANCEL_PATH}`
+        // Invalidate any in-flight poll so stale responses cannot replace the request being decided or strand busy=true.
+        seqRef.current += 1
+        inFlightRef.current = false
         busyRef.current = true
         setBusy(true)
         setErrorText('')
@@ -639,7 +642,10 @@ window.__ModuleLoader__.load({
           busyRef.current = false
           setBusy(false)
           setErrorText(t('pairingOverlay.failed'))
-        }).catch(() => {
+        }).catch((err) => {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn('[omnimux-browser] pairing decision failed:', err?.name || 'Error')
+          }
           if (!mountedRef.current || activeIdRef.current !== target.requestId) return
           busyRef.current = false
           setBusy(false)

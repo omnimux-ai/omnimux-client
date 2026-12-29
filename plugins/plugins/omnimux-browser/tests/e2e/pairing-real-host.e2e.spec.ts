@@ -70,6 +70,7 @@ const executable = chromiumExecutable()
 const runnable = hasPlaywright && executable !== undefined && existsSync(join(DIST, 'manifest.json'))
 
 let root: string | undefined
+let profileDir: string | undefined
 let ctx: Context | undefined
 let browserCtx: E2EContext | undefined
 
@@ -78,6 +79,8 @@ afterEach(async () => {
   browserCtx = undefined
   await ctx?.fiber.dispose()
   ctx = undefined
+  if (profileDir !== undefined) await rm(profileDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+  profileDir = undefined
   if (root !== undefined) await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
   root = undefined
 })
@@ -178,13 +181,14 @@ async function waitForPanelConnected(panel: E2EPage): Promise<{ state: string; t
   })) as { state: string; token: string }
 }
 
-describe.skipIf(!runnable)('one-click pairing against real WebServer and ClientConnection (Issue #1446)', () => {
+describe.skipIf(!runnable)('one-click pairing against real WebServer and ClientConnection (Issue #1446) [environment-unavailable]', () => {
   it('completes pairing for unauthenticated desktop users via guidance page + /ext/pair/pending approval', { timeout: 180_000 }, async () => {
     const { port, base } = await bootRealHost()
     const playwright = await import('playwright-core') as unknown as {
       chromium: { launchPersistentContext: (profile: string, options: Record<string, unknown>) => Promise<E2EContext> }
     }
     const profile = join(process.env.TMPDIR ?? '/tmp', `omnimux-real-desktop-e2e-${String(Date.now())}`)
+    profileDir = profile
     browserCtx = await playwright.chromium.launchPersistentContext(profile, {
       executablePath: executable,
       headless: true,
@@ -252,6 +256,7 @@ describe.skipIf(!runnable)('one-click pairing against real WebServer and ClientC
       chromium: { launchPersistentContext: (profile: string, options: Record<string, unknown>) => Promise<E2EContext> }
     }
     const profile = join(process.env.TMPDIR ?? '/tmp', `omnimux-real-crosssite-e2e-${String(Date.now())}`)
+    profileDir = profile
     browserCtx = await playwright.chromium.launchPersistentContext(profile, {
       executablePath: executable,
       headless: true,
@@ -313,6 +318,7 @@ describe.skipIf(!runnable)('one-click pairing against real WebServer and ClientC
         chromium: { launchPersistentContext: (profile: string, options: Record<string, unknown>) => Promise<E2EContext> }
       }
       const profile = join(process.env.TMPDIR ?? '/tmp', `omnimux-real-samesite-e2e-${String(Date.now())}`)
+      profileDir = profile
       browserCtx = await playwright.chromium.launchPersistentContext(profile, {
         executablePath: executable,
         headless: true,

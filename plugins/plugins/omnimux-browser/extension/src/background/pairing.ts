@@ -197,7 +197,7 @@ export function createPairingController({
               ok: false,
               message: zh
                 ? '本机 OmniMux 未开启「浏览器访问」，请先在桌面端「设置 > 远程访问」开启后再重试'
-                : 'Browser access is disabled in OmniMux Desktop. Enable it in Settings > Remote Access and retry.',
+                : 'Browser access is disabled in OmniMux Desktop. Enable it in Settings > Web access and retry.',
             }
           }
         }

@@ -37,7 +37,7 @@ describe('pairing error guidance when desktop browser access is disabled', () =>
     expect(result.ok).toBe(false)
     if (!result.ok) {
       expect(result.message).toMatch(/Browser access is disabled|浏览器访问/u)
-      expect(result.message).toMatch(/Settings > Remote Access|设置 > 远程访问/u)
+      expect(result.message).toMatch(/Settings > Web access|设置 > 远程访问/u)
     }
   })
 })

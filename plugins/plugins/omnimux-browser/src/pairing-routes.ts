@@ -209,7 +209,11 @@ export function createPairingRoutes(deps: PairingRouteDeps): PairingWebRoute[] {
     path: BRIDGE_PAIR_START_PATH,
     auth: 'anonymous',
     handler: (req, res, peer) => {
-      if (!hostHeaderAllowed(req, deps.port()) || !pairingRequestAllowed(req.socket.remoteAddress, req.headers.origin, deps.isLoopback)) {
+      if (
+        !strictLoopbackHostHeader(req, deps.port())
+        || Array.isArray(req.headers.origin)
+        || !pairingRequestAllowed(req.socket.remoteAddress, req.headers.origin, deps.isLoopback)
+      ) {
         sendText(res, 403, 'forbidden')
         return
       }

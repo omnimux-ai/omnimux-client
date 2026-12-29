@@ -542,4 +542,132 @@ describe('one-click pairing start hop, desktop guidance, and overlay (Issue #144
       globalThis.fetch = prevFetch
     }
   })
+
+  it('ignores stale in-flight poll responses during submitDecision so a superseding request is never stranded disabled', async () => {
+    const clientSrc = readFileSync(resolve(import.meta.dirname, '../src/client.js'), 'utf8')
+    const { JSDOM } = await import('jsdom')
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1:45120/' })
+
+    const slots: Array<{ slot: string; id: string; comp: React.ComponentType<{ t: (k: string) => string }> }> = []
+    let dict: Record<string, Record<string, string>> = {}
+    let pollCb: (() => void) | null = null
+
+    const prevWindow = globalThis.window
+    const prevDocument = globalThis.document
+    const prevHTMLElement = globalThis.HTMLElement
+    const prevFetch = globalThis.fetch
+
+    const origSetInterval = dom.window.setInterval.bind(dom.window)
+    const origClearInterval = dom.window.clearInterval.bind(dom.window)
+    dom.window.setInterval = ((fn: TimerHandler, delay?: number, ...rest: unknown[]) => {
+      if (typeof fn === 'function' && delay === 1_500) {
+        pollCb = fn as () => void
+        return 9002
+      }
+      return origSetInterval(fn, delay, ...rest)
+    }) as typeof dom.window.setInterval
+    dom.window.clearInterval = ((id?: number) => {
+      if (id === 9002) return
+      origClearInterval(id)
+    }) as typeof dom.window.clearInterval
+
+    Object.assign(dom.window, {
+      __ModuleLoader__: {
+        load({ factory }: { factory: (req: (id: string) => unknown) => { apply: (c: unknown) => void } }) {
+          const mod = factory((id) => (id === 'react' ? React : null))
+          mod.apply({
+            effect: (fn: () => void) => fn(),
+            locale: { register: (_ns: string, d: Record<string, Record<string, string>>) => { dict = d; return () => {} } },
+            slots: {
+              register: (meta: { name: string; id: string }, comp: React.ComponentType<{ t: (k: string) => string }>) => {
+                slots.push({ slot: meta.name, id: meta.id, comp })
+                return () => {}
+              },
+              inject: (_slot: string, fn: () => unknown) => fn(),
+            },
+          })
+        },
+      },
+    })
+
+    const req1 = { requestId: 'req-race-1', code: '111AAA', csrfToken: 'csrf-1', expiresAt: Date.now() + 60_000 }
+    const req2 = { requestId: 'req-race-2', code: '222BBB', csrfToken: 'csrf-2', expiresAt: Date.now() + 60_000 }
+    let pollCount = 0
+    let resolveStalePoll!: (res: Response) => void
+    let resolveApprove!: (res: Response) => void
+
+    globalThis.window = dom.window as unknown as Window & typeof globalThis
+    globalThis.document = dom.window.document
+    globalThis.HTMLElement = dom.window.HTMLElement
+    globalThis.fetch = ((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith(BRIDGE_PAIR_PENDING_PATH)) {
+        pollCount += 1
+        if (pollCount === 1) {
+          return Promise.resolve(new Response(JSON.stringify({ pending: req1 }), { status: 200 }))
+        }
+        if (pollCount === 2) {
+          return new Promise<Response>((resolveDone) => { resolveStalePoll = resolveDone })
+        }
+        return Promise.resolve(new Response(JSON.stringify({ pending: req2 }), { status: 200 }))
+      }
+      if (url.endsWith(BRIDGE_PAIR_APPROVE_PATH)) {
+        return new Promise<Response>((resolveDone) => { resolveApprove = resolveDone })
+      }
+      return Promise.resolve(new Response('', { status: 404 }))
+    }) as typeof globalThis.fetch
+
+    let rootEl: ReturnType<typeof createRoot> | null = null
+    try {
+      new Function('window', 'document', clientSrc)(dom.window, dom.window.document)
+      const Overlay = slots[0]!.comp
+      const zh = dict.zh ?? {}
+      const container = dom.window.document.getElementById('root')!
+      rootEl = createRoot(container)
+      await commitReact(React, () => {
+        rootEl!.render(React.createElement(Overlay, { t: (k) => zh[k] ?? k }))
+      })
+      await commitReact(React, () => {})
+      expect(container.querySelector('.dshBridgePairingCode')?.textContent).toBe('111AAA')
+
+      // Start an in-flight poll before clicking Approve on req-1.
+      pollCb?.()
+      expect(pollCount).toBe(2)
+
+      // Click Approve on req-1 while poll #2 is still pending.
+      const approveBtn = container.querySelector('.dshBridgePairingApprove') as HTMLButtonElement
+      await commitReact(React, () => { approveBtn.click() })
+      expect(approveBtn.disabled).toBe(true)
+
+      // Stale poll #2 now resolves with req-2: must be ignored while req-1 decision is in flight.
+      await commitReact(React, () => {
+        resolveStalePoll(new Response(JSON.stringify({ pending: req2 }), { status: 200 }))
+      })
+      await commitReact(React, () => {})
+      expect(container.querySelector('.dshBridgePairingCode')?.textContent).toBe('111AAA')
+
+      // req-1 approve settles with 200 -> shows approved outcome and clears busy.
+      await commitReact(React, () => {
+        resolveApprove(new Response(JSON.stringify({ approved: true }), { status: 200 }))
+      })
+      await commitReact(React, () => {})
+      expect(container.querySelector('.dshBridgePairingStatus')?.textContent).toBe('已授权')
+
+      // Next poll picks up req-2 cleanly with enabled buttons.
+      await commitReact(React, () => { pollCb?.() })
+      await commitReact(React, () => {})
+      expect(container.querySelector('.dshBridgePairingCode')?.textContent).toBe('222BBB')
+      expect((container.querySelector('.dshBridgePairingApprove') as HTMLButtonElement).disabled).toBe(false)
+      expect((container.querySelector('.dshBridgePairingCancel') as HTMLButtonElement).disabled).toBe(false)
+    } finally {
+      await commitReact(React, () => { rootEl?.unmount() })
+      dom.window.close()
+      globalThis.window = prevWindow
+      globalThis.document = prevDocument
+      globalThis.HTMLElement = prevHTMLElement
+      globalThis.fetch = prevFetch
+    }
+  })
 })

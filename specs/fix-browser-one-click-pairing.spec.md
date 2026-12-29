@@ -70,7 +70,7 @@
 - 性质：跨站与同站顶层文档导航经 `/ext/pair/start` 返回 `200` 零密钥同源跳板页且严格转义防开放重定向；非导航/iframe/外站/DNS 重绑定/非回环一律返回 `403`；已登录经 `hop=1` `303` 至 `/ext/pair`，未登录返回 `200` 桌面核码指引页（无 `csrfToken`、无审批按钮），直接访问 `/ext/pair` 仍返回 `401`。
 - 属性用例：`plugins/plugins/omnimux-browser/tests/pairing-start-and-overlay.spec.ts`
 - 撤回后失败：撤回 `src/extension-origin-auth.ts` 的 `/ext/pair/start` 放行后运行 `npx vitest run tests/pairing-start-and-overlay.spec.ts -t "points approveUrl"`，退出码 `1`，业务断言失败：`AssertionError: expected 403 to be 200 // Object.is equality`。
-- 恢复后通过：恢复后同一命令退出码 `0`（`1 passed | 5 skipped`）；全量运行 `pairing-start-and-overlay.spec.ts` 与 `tests/e2e/pairing-real-host.e2e.spec.ts` 均全绿通过（真实宿主双场景 E2E `2 passed`）。
+- 恢复后通过：恢复后同一命令退出码 `0`（`1 passed | 5 skipped`）；全量运行 `pairing-start-and-overlay.spec.ts` 与 `tests/e2e/pairing-real-host.e2e.spec.ts` 均全绿通过（真实宿主三场景 E2E `3 passed`）。
 
 ### 桌面端审批浮层与 `/ext/pair/pending` 鉴权轮询
 
