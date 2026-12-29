@@ -22,6 +22,7 @@ import { useT } from '../../../i18n';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useCanvasDismissLayer } from '../../utils/canvasDismissLayer';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
 
 export interface ImageCutoutSubmitPayload {
   model: ResolvedImageCutoutModel;
@@ -139,7 +140,8 @@ export const ImageCutoutModal: React.FC<ImageCutoutModalProps> = ({
     [models],
   );
 
-  if (!open || typeof document === 'undefined') return null;
+  const portalRoot = getImageToolOverlayPortalRoot();
+  if (!open || !portalRoot) return null;
 
   const canConfirm = Boolean(activeModel) && validation.ok;
 
@@ -342,7 +344,7 @@ export const ImageCutoutModal: React.FC<ImageCutoutModalProps> = ({
         </div>
       </div>
     </div>,
-    document.body,
+    portalRoot,
   );
 };
 

@@ -134,11 +134,8 @@ test('CustomizeToolbarModal portals to document.body, reorders via drag-and-drop
 
   await act(async () => {
     firstChip.dispatchEvent(createDragEvent('dragstart'));
-  });
-  await act(async () => {
+    thirdChip.dispatchEvent(createDragEvent('dragenter'));
     thirdChip.dispatchEvent(createDragEvent('dragover'));
-  });
-  await act(async () => {
     thirdChip.dispatchEvent(createDragEvent('drop'));
   });
 
@@ -150,6 +147,26 @@ test('CustomizeToolbarModal portals to document.body, reorders via drag-and-drop
 
   assert.deepEqual(savedIds, ['hd_upscale', 'multi_angle', 'element_edit', 'grid_split']);
   assert.equal(closedCount, 1);
+
+  await act(async () => {
+    activeRoot.render(React.createElement(CustomizeToolbarModal, {
+      open: true,
+      pinnedIds: ['element_edit', 'hd_upscale', 'multi_angle'],
+      onSave: (ids) => { savedIds = ids; },
+      onClose: () => { closedCount += 1; },
+    }));
+  });
+
+  const chipBtns = document.body.querySelectorAll('[data-tool-id="element_edit"] .wf-imgtool-chip-btn');
+  assert.equal(chipBtns.length, 3);
+  assert.equal(chipBtns[0].getAttribute('draggable'), 'false');
+  await act(async () => {
+    chipBtns[1].click();
+  });
+  await act(async () => {
+    document.body.querySelector('.wf-imgtool-btn--primary').click();
+  });
+  assert.deepEqual(savedIds, ['hd_upscale', 'element_edit', 'multi_angle']);
 
   await act(async () => {
     activeRoot.render(React.createElement(CustomizeToolbarModal, {

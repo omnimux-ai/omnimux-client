@@ -31,11 +31,13 @@ export const CustomizeToolbarModal: React.FC<CustomizeToolbarModalProps> = ({
   const [pickerSlotOpen, setPickerSlotOpen] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
+  const dragIndexRef = React.useRef<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setDraft([...pinnedIds]);
     setPickerSlotOpen(false);
+    dragIndexRef.current = null;
     setDragIndex(null);
     setOverIndex(null);
   }, [open, pinnedIds]);
@@ -116,30 +118,46 @@ export const CustomizeToolbarModal: React.FC<CustomizeToolbarModalProps> = ({
                     draggable
                     data-tool-id={id}
                     onDragStart={(event) => {
+                      const target = event.target as HTMLElement | null;
+                      if (target?.closest('button')) {
+                        event.preventDefault();
+                        return;
+                      }
+                      dragIndexRef.current = idx;
                       setDragIndex(idx);
                       setOverIndex(idx);
                       event.dataTransfer.effectAllowed = 'move';
                       event.dataTransfer.setData('text/plain', id);
                     }}
+                    onDragEnter={(event) => {
+                      if (dragIndexRef.current === null) return;
+                      event.preventDefault();
+                      if (overIndex !== idx) setOverIndex(idx);
+                    }}
                     onDragOver={(event) => {
-                      if (dragIndex === null) return;
+                      if (dragIndexRef.current === null && !event.dataTransfer.types?.includes('text/plain')) return;
                       event.preventDefault();
                       event.dataTransfer.dropEffect = 'move';
                       if (overIndex !== idx) setOverIndex(idx);
                     }}
                     onDragLeave={(event) => {
-                      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-                      if (overIndex === idx) setOverIndex(null);
+                      const related = event.relatedTarget as Node | null;
+                      if (related && event.currentTarget.contains(related)) return;
+                      if (related && overIndex === idx) setOverIndex(null);
                     }}
                     onDrop={(event) => {
                       event.preventDefault();
-                      if (dragIndex !== null && dragIndex !== idx) {
-                        setDraft((prev) => reorderPinnedToolIds(prev, dragIndex, idx));
+                      const draggedId = event.dataTransfer.getData('text/plain');
+                      const fromIdx = dragIndexRef.current ?? (draggedId ? draft.indexOf(draggedId as ImageToolId) : -1);
+                      if (fromIdx >= 0 && fromIdx !== idx) {
+                        setDraft((prev) => reorderPinnedToolIds(prev, fromIdx, idx));
                       }
+                      dragIndexRef.current = null;
                       setDragIndex(null);
                       setOverIndex(null);
                     }}
                     onDragEnd={() => {
+                      dragIndexRef.current = null;
                       setDragIndex(null);
                       setOverIndex(null);
                     }}
@@ -151,6 +169,7 @@ export const CustomizeToolbarModal: React.FC<CustomizeToolbarModalProps> = ({
                     <div className="wf-imgtool-slot-chip__actions">
                       <button
                         type="button"
+                        draggable={false}
                         className="wf-imgtool-chip-btn"
                         disabled={idx === 0}
                         title={t('imgTool.customize.moveLeft')}
@@ -161,6 +180,7 @@ export const CustomizeToolbarModal: React.FC<CustomizeToolbarModalProps> = ({
                       </button>
                       <button
                         type="button"
+                        draggable={false}
                         className="wf-imgtool-chip-btn"
                         disabled={idx === draft.length - 1}
                         title={t('imgTool.customize.moveRight')}
@@ -171,6 +191,7 @@ export const CustomizeToolbarModal: React.FC<CustomizeToolbarModalProps> = ({
                       </button>
                       <button
                         type="button"
+                        draggable={false}
                         className="wf-imgtool-chip-btn"
                         title={t('imgTool.customize.remove')}
                         aria-label={t('imgTool.customize.remove')}

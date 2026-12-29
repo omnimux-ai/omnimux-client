@@ -78,17 +78,13 @@ test('all 13 image-tool modal overlays portal to document.body with wf-canvas-ro
     'ElementEditOverlay.tsx',
     'OutpaintOverlay.tsx',
     'ImageWatermarkRemoveOverlay.tsx',
+    'ImageUpscaleModal.tsx',
+    'ImageCutoutModal.tsx',
   ];
   for (const file of portalHelperFiles) {
     const src = readFileSync(join(here, file), 'utf8');
     assert.ok(!src.includes("document.querySelector('.wf-canvas-root')"), `${file} must not portal inside .wf-canvas-root`);
     assert.ok(src.includes('getImageToolOverlayPortalRoot()'), `${file} must use getImageToolOverlayPortalRoot()`);
-    assert.ok(src.includes('wf-canvas-root'), `${file} backdrop must include wf-canvas-root token scope`);
-  }
-  for (const file of ['ImageUpscaleModal.tsx', 'ImageCutoutModal.tsx']) {
-    const src = readFileSync(join(here, file), 'utf8');
-    assert.ok(!src.includes("document.querySelector('.wf-canvas-root')"), `${file} must not portal inside .wf-canvas-root`);
-    assert.ok(src.includes('document.body'), `${file} must portal to document.body`);
     assert.ok(src.includes('wf-canvas-root'), `${file} backdrop must include wf-canvas-root token scope`);
   }
 });
