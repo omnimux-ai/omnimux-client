@@ -16,7 +16,7 @@ const TIKTOK_ABOUT_RE = /^https?:\/\/(?:www\.)?tiktok\.com\/about(?:[/?#]|$)/i
 const GEO_BLOCKED_TEXT_RE = /(?:not available in your (?:country|region)|service is unavailable in your region|app isn'?t available in your country|当前地区暂不支持|所在地区不可用|地区限制)/i
 const AUTH_TEXT_RE = /(?:verify you are human|two-factor verification|security verification|扫码登录|安全验证|滑块验证)/i
 
-function recordProbeFailure(accountId, currentMs, { lastError = '', lastExitKey = null, probeStateStore = null, logger = null } = {}) {
+async function recordProbeFailure(accountId, currentMs, { lastError = '', lastExitKey = null, probeStateStore = null, logger = null } = {}) {
   if (!accountId) return null
   const prev = probeFailureBackoff.get(accountId)
   const failures = (prev?.failures || 0) + 1
@@ -24,7 +24,7 @@ function recordProbeFailure(accountId, currentMs, { lastError = '', lastExitKey 
   const retryAfterMs = currentMs + delay
   probeFailureBackoff.set(accountId, { failures, retryAfterMs, lastError, lastExitKey })
   if (probeStateStore && typeof probeStateStore.recordFailure === 'function') {
-    void probeStateStore
+    await probeStateStore
       .recordFailure(accountId, { failures, retryAfterMs, lastError, lastExitKey, nowMs: currentMs })
       .catch((err) => {
         logger?.warn?.('omnimux-social: probe state persist warning', {
@@ -35,11 +35,11 @@ function recordProbeFailure(accountId, currentMs, { lastError = '', lastExitKey 
   return retryAfterMs
 }
 
-function clearAccountBackoff(accountId, probeStateStore, logger = null) {
+async function clearAccountBackoff(accountId, probeStateStore, logger = null) {
   if (!accountId) return
   probeFailureBackoff.delete(accountId)
   if (probeStateStore && typeof probeStateStore.clear === 'function') {
-    void probeStateStore.clear(accountId).catch((err) => {
+    await probeStateStore.clear(accountId).catch((err) => {
       logger?.warn?.('omnimux-social: probe state clear warning', {
         error: err instanceof Error ? err.message : String(err),
       })
@@ -124,7 +124,7 @@ export async function probeAccountLogin({
   const probedAt = now()
   const currentMs = Number(nowMs())
   if (!account.profileId) {
-    clearAccountBackoff(account.id, probeStateStore, logger)
+    await clearAccountBackoff(account.id, probeStateStore, logger)
     return {
       loginState: 'needs_login',
       probedAt,
@@ -137,7 +137,7 @@ export async function probeAccountLogin({
     : null
   const activeBackoff = storedBackoff || probeFailureBackoff.get(account.id) || null
   if (activeBackoff && exitKey && activeBackoff.lastExitKey && activeBackoff.lastExitKey !== exitKey) {
-    clearAccountBackoff(account.id, probeStateStore, logger)
+    await clearAccountBackoff(account.id, probeStateStore, logger)
   } else {
     if (storedBackoff && !probeFailureBackoff.has(account.id)) {
       probeFailureBackoff.set(account.id, {
@@ -180,7 +180,7 @@ export async function probeAccountLogin({
     const { profiles } = await driver.listProfiles()
     const profile = profiles.find((p) => p.id === account.profileId)
     if (!profile) {
-      clearAccountBackoff(account.id, probeStateStore, logger)
+      await clearAccountBackoff(account.id, probeStateStore, logger)
       return {
         loginState: 'needs_login',
         probedAt,
@@ -228,7 +228,7 @@ export async function probeAccountLogin({
                 }).catch(() => null)
               }
               if (mainDocStatus === 429 || mainDocStatus >= 500) {
-                const retryAfterMs = recordProbeFailure(account.id, currentMs, {
+                const retryAfterMs = await recordProbeFailure(account.id, currentMs, {
                   lastError: `http_${mainDocStatus}`,
                   lastExitKey: exitKey,
                   probeStateStore,
@@ -275,19 +275,19 @@ export async function probeAccountLogin({
           },
         )
         if (outcome?.regionBlocked) {
-          recordProbeFailure(account.id, currentMs, {
+          await recordProbeFailure(account.id, currentMs, {
             lastError: 'region_blocked',
             lastExitKey: exitKey,
             probeStateStore,
             logger,
           })
         } else if (!outcome?.backoffApplied) {
-          clearAccountBackoff(account.id, probeStateStore, logger)
+          await clearAccountBackoff(account.id, probeStateStore, logger)
         }
         return outcome
       }
 
-      clearAccountBackoff(account.id, probeStateStore, logger)
+      await clearAccountBackoff(account.id, probeStateStore, logger)
       return {
         loginState: account.loginState === 'logged_in' ? 'logged_in' : (account.loginState || 'needs_login'),
         probedAt,
@@ -303,7 +303,7 @@ export async function probeAccountLogin({
       : await driver.listOpenPages({ profileId: profile.id })
     const matchedPage = pages.find((page) => urlMatchesDomains(String(page?.url || ''), hosts, { allowSchemeless: true }))
     if (!matchedPage) {
-      clearAccountBackoff(account.id, probeStateStore, logger)
+      await clearAccountBackoff(account.id, probeStateStore, logger)
       return {
         loginState: account.loginState || 'unknown',
         probedAt,
@@ -320,19 +320,19 @@ export async function probeAccountLogin({
       probedAt,
     })
     if (res.regionBlocked) {
-      recordProbeFailure(account.id, currentMs, {
+      await recordProbeFailure(account.id, currentMs, {
         lastError: 'region_blocked',
         lastExitKey: exitKey,
         probeStateStore,
         logger,
       })
     } else {
-      clearAccountBackoff(account.id, probeStateStore, logger)
+      await clearAccountBackoff(account.id, probeStateStore, logger)
     }
     return res
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    const retryAfterMs = recordProbeFailure(account?.id, currentMs, {
+    const retryAfterMs = await recordProbeFailure(account?.id, currentMs, {
       lastError: msg,
       lastExitKey: exitKey,
       probeStateStore,

@@ -439,8 +439,6 @@ describe('CreatorHub-informed hardening: URLs, CDP interception, risk early-stop
     })
     assert.equal(r1.backoffApplied, true)
     assert.equal(listCalls, 1)
-    // Wait briefly for fire-and-forget persist
-    await new Promise((r) => setTimeout(r, 40))
 
     // Simulate process restart: clear in-memory map and create fresh store pointing to same file
     resetLoginProbeBackoff()
