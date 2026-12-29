@@ -247,7 +247,7 @@ export function apply(ctx, config = {}) {
       parameters: objectParams({
         taskId: { type: 'string', description: 'Optional task ID for single-task detail and artifacts' },
         kind: { type: 'string', enum: ['character', 'multiview', 'styling', 'video', 'image_upscale', 'video_upscale'], description: 'Optional task kind filter' },
-        status: { type: 'string', enum: ['waiting', 'submitting', 'reconciling', 'queued', 'running', 'succeeded', 'failed', 'unknown'], description: 'Optional task status filter' },
+        status: { type: 'string', enum: ['waiting', 'submitting', 'reconciling', 'queued', 'running', 'in_progress', 'succeeded', 'failed', 'unknown'], description: 'Optional task status filter' },
         parentTaskId: { type: 'string', description: 'Optional completed character task ID to fetch its detail and child multiview tasks' },
         page: { type: 'number', description: 'Page number (1-based)' },
         pageSize: { type: 'number', description: 'Items per page' },

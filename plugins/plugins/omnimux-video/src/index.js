@@ -40,13 +40,18 @@ const VIDEO_SNAKE_CASE_FIELDS = [
   ['sideBySide', 'side_by_side'],
 ]
 
-function remapVideoParamError(err) {
+export function remapVideoParamError(err) {
   if (!(err instanceof VideoError) || err.code !== 'video-invalid-input') return err
   let msg = err.message
   for (const [camel, snake] of VIDEO_SNAKE_CASE_FIELDS) {
     msg = msg.replace(new RegExp(`\\b${camel}\\b`, 'g'), snake)
   }
-  return msg === err.message ? err : new VideoError(err.code, msg, err.extra)
+  return msg === err.message ? err : new VideoError(err.code, msg, {
+    hint: err.hint,
+    stderrTail: err.stderrTail,
+    upstreamCode: err.upstreamCode,
+    tried: err.tried,
+  })
 }
 
 /**

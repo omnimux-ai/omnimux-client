@@ -20,6 +20,14 @@ test('validateValue handles all 7 Batch 3 defects and numeric enum enforcement',
     () => validateValue(true, oneOf({ type: 'string' }, { type: 'number', minimum: 1, maximum: 5 }), 'size'),
     /size must match one of: string or number\(1-5\)\./,
   )
+  assert.throws(
+    () => validateValue(true, oneOf({ type: 'number', maximum: 10 }, { type: 'string' }), 'cap'),
+    /cap must match one of: number\(<=10\) or string\./,
+  )
+  assert.throws(
+    () => validateValue(true, oneOf({ type: 'number', exclusiveMinimum: 0, maximum: 10 }, { type: 'string' }), 'ratio'),
+    /ratio must match one of: number\(>0, <=10\) or string\./,
+  )
 
   // 3. Operation oneOf handles non-object and reports received type + supported ops
   const opUnion = oneOf(
@@ -35,8 +43,10 @@ test('validateValue handles all 7 Batch 3 defects and numeric enum enforcement',
     /operations\[0\]\.type \("bogus_op"\) is not a supported edit operation\. Supported: add_track, remove_track\./,
   )
 
-  // 4. Object schema without properties and additionalProperties: true does not throw TypeError
+  // 4. Object schema without properties and additionalProperties: true does not throw TypeError and still enforces required
   assert.doesNotThrow(() => validateValue({ anyKey: 123 }, { type: 'object', additionalProperties: true }, 'params'))
+  assert.throws(() => validateValue({}, { type: 'object', required: ['id'], additionalProperties: true }, 'params'), /params\.id is required\./)
+  assert.doesNotThrow(() => validateValue({ id: '1', extra: true }, { type: 'object', required: ['id'], additionalProperties: true }, 'params'))
   assert.doesNotThrow(() => validateValue({ known: 'ok', extra: 1 }, { type: 'object', properties: { known: { type: 'string' } }, additionalProperties: true }, 'params'))
   assert.throws(() => validateValue({ known: 123 }, { type: 'object', properties: { known: { type: 'string' } }, additionalProperties: true }, 'params'), /params\.known must be a string/)
 

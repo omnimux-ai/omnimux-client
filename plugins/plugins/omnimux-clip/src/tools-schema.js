@@ -352,9 +352,11 @@ function summarizeOneOfBranch(option) {
   if (Array.isArray(option.enum)) return option.enum.join('|')
   if (option.type === 'object' && option.properties) return `object{${Object.keys(option.properties).join(',')}}`
   if (option.type === 'number' || option.type === 'integer') {
+    if (option.exclusiveMinimum !== undefined && option.maximum !== undefined) return `${option.type}(>${option.exclusiveMinimum}, <=${option.maximum})`
     if (option.exclusiveMinimum !== undefined) return `${option.type}(>${option.exclusiveMinimum})`
     if (option.minimum !== undefined && option.maximum !== undefined) return `${option.type}(${option.minimum}-${option.maximum})`
     if (option.minimum !== undefined) return `${option.type}(>=${option.minimum})`
+    if (option.maximum !== undefined) return `${option.type}(<=${option.maximum})`
   }
   return option.type ?? 'valid value'
 }
@@ -382,9 +384,6 @@ export function validateValue(value, schema, field) {
   } else if (schema.type === 'object') {
     if (value && typeof value === 'object' && !Array.isArray(value)) {
       const props = schema.properties && typeof schema.properties === 'object' ? schema.properties : null
-      if (!props && schema.additionalProperties === true) {
-        return
-      }
       for (const key of schema.required ?? []) {
         if (!Object.hasOwn(value, key) || value[key] === undefined) throw ClipDomainError.invalidJson(`${field}.${key} is required.`)
       }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { apply } from './index.js'
+import { VideoError } from './errors.js'
+import { apply, remapVideoParamError } from './index.js'
 
 function collectVideoTools() {
   const tools = new Map()
@@ -40,4 +41,17 @@ test('video_depth and video_matting remap validation errors to snake_case param 
     () => tools.get('video_matting').execute({ video: '/tmp/a.mp4', dest: '/tmp/out.mp4', edge_blur: 99 }),
     /edge_blur/,
   )
+  const original = new VideoError('video-invalid-input', 'videoUrl invalid', {
+    hint: 'h',
+    stderrTail: 's',
+    upstreamCode: 'u',
+    tried: ['a'],
+  })
+  const remapped = remapVideoParamError(original)
+  assert.equal(remapped.message, 'video invalid')
+  assert.equal(remapped.code, 'video-invalid-input')
+  assert.equal(remapped.hint, 'h')
+  assert.equal(remapped.stderrTail, 's')
+  assert.equal(remapped.upstreamCode, 'u')
+  assert.deepEqual(remapped.tried, ['a'])
 })
