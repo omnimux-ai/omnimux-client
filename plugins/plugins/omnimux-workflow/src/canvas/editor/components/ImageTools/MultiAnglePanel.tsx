@@ -16,6 +16,7 @@ import {
 } from '../../../../shared/imageTools/multiAnglePrompt.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
 import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
+import { ImageToolToggleSwitch } from './ImageToolToggleSwitch';
 import { MultiAngleSphereGizmo } from './MultiAngleSphereGizmo';
 
 export interface MultiAnglePanelProps {
@@ -30,6 +31,11 @@ const SCALES: readonly { id: MultiAngleShotScale; labelKey: string }[] = [
   { id: 'medium', labelKey: 'imgTool.multiAngle.scaleMedium' },
   { id: 'wide', labelKey: 'imgTool.multiAngle.scaleWide' },
 ];
+
+function scaleToIndex(scale: MultiAngleShotScale): number {
+  const idx = SCALES.findIndex((item) => item.id === scale);
+  return idx >= 0 ? idx : 1;
+}
 
 export const MultiAnglePanel: React.FC<MultiAnglePanelProps> = ({
   open,
@@ -96,10 +102,7 @@ export const MultiAnglePanel: React.FC<MultiAnglePanelProps> = ({
     >
       <div className="wf-imgtool-editor-card" onClick={(event) => event.stopPropagation()}>
         <div className="wf-imgtool-modal__head">
-          <div>
-            <h3 className="wf-imgtool-modal__title">{t('imgTool.multiAngle.title')}</h3>
-            <p className="wf-imgtool-modal__desc">{t('imgTool.multiAngle.desc')}</p>
-          </div>
+          <h3 className="wf-imgtool-modal__title">{t('imgTool.multiAngle.title')}</h3>
           <button
             type="button"
             className="wf-imgtool-icon-btn"
@@ -129,6 +132,7 @@ export const MultiAnglePanel: React.FC<MultiAnglePanelProps> = ({
             imageUrl={imageUrl}
             azimuthDeg={params.azimuthDeg}
             elevationDeg={params.elevationDeg}
+            shotScale={params.shotScale}
             ariaLabel={t('imgTool.multiAngle.gizmoLabel')}
             onChange={({ azimuthDeg, elevationDeg }) => setParams((prev) => ({
               ...prev,
@@ -182,14 +186,31 @@ export const MultiAnglePanel: React.FC<MultiAnglePanelProps> = ({
             <div className="wf-imgtool-field">
               <span className="wf-imgtool-field__head">
                 <span>{t('imgTool.multiAngle.scale')}</span>
+                <span className="wf-imgtool-num">
+                  {t((SCALES[scaleToIndex(params.shotScale)]?.labelKey ?? 'imgTool.multiAngle.scaleMedium') as 'imgTool.multiAngle.scaleClose')}
+                </span>
               </span>
-              <div className="wf-imgtool-chip-row">
+              <input
+                type="range"
+                min={0}
+                max={2}
+                step={1}
+                value={scaleToIndex(params.shotScale)}
+                aria-label={t('imgTool.multiAngle.scale')}
+                aria-valuetext={t((SCALES[scaleToIndex(params.shotScale)]?.labelKey ?? 'imgTool.multiAngle.scaleMedium') as 'imgTool.multiAngle.scaleClose')}
+                className="wf-imgtool-slider"
+                onChange={(e) => {
+                  const next = SCALES[Number(e.target.value)]?.id ?? 'medium';
+                  setParams((prev) => ({ ...prev, shotScale: next }));
+                }}
+              />
+              <div className="wf-imgtool-scale-ticks" role="group" aria-label={t('imgTool.multiAngle.scale')}>
                 {SCALES.map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     aria-pressed={params.shotScale === item.id}
-                    className={`wf-imgtool-chip${params.shotScale === item.id ? ' wf-imgtool-chip--on' : ''}`}
+                    className={`wf-imgtool-scale-tick${params.shotScale === item.id ? ' wf-imgtool-scale-tick--on' : ''}`}
                     onClick={() => setParams((prev) => ({ ...prev, shotScale: item.id }))}
                   >
                     {t(item.labelKey as 'imgTool.multiAngle.scaleClose')}
@@ -198,14 +219,12 @@ export const MultiAnglePanel: React.FC<MultiAnglePanelProps> = ({
               </div>
             </div>
 
-            <label className="wf-imgtool-toggle">
-              <input
-                type="checkbox"
-                checked={params.customPromptEnabled}
-                onChange={(e) => setParams((prev) => ({ ...prev, customPromptEnabled: e.target.checked }))}
-              />
-              <span>{t('imgTool.multiAngle.promptToggle')}</span>
-            </label>
+            <ImageToolToggleSwitch
+              checked={params.customPromptEnabled}
+              label={t('imgTool.multiAngle.promptToggle')}
+              testId="multi-angle-prompt-switch"
+              onChange={(checked) => setParams((prev) => ({ ...prev, customPromptEnabled: checked }))}
+            />
             {params.customPromptEnabled ? (
               <textarea
                 rows={2}

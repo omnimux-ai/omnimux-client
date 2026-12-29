@@ -1,30 +1,119 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useId, useMemo, useRef } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react';
-import { normalizeAzimuth, normalizeElevation } from '../../../../shared/imageTools/multiAnglePrompt.ts';
+import {
+  normalizeAzimuth,
+  normalizeElevation,
+  type MultiAngleShotScale,
+} from '../../../../shared/imageTools/multiAnglePrompt.ts';
 
 export interface MultiAngleSphereGizmoProps {
   imageUrl?: string;
   azimuthDeg: number;
   elevationDeg: number;
+  shotScale?: MultiAngleShotScale;
   onChange: (next: { azimuthDeg: number; elevationDeg: number }) => void;
   ariaLabel: string;
 }
 
-const RADIUS = 68;
+const RADIUS = 72;
 const CENTER = 92;
+const VIEW_TILT_RAD = (16 * Math.PI) / 180;
+const COS_TILT = Math.cos(VIEW_TILT_RAD);
+const SIN_TILT = Math.sin(VIEW_TILT_RAD);
+const LATITUDE_DEGS = [-60, -30, 0, 30, 60] as const;
+const MERIDIAN_DEGS = [0, 45, 90, 135] as const;
+
+interface ProjectedPoint {
+  x: number;
+  y: number;
+  z: number;
+}
+
+function projectSpherePoint(azDeg: number, elDeg: number): ProjectedPoint {
+  const az = (azDeg * Math.PI) / 180;
+  const el = (elDeg * Math.PI) / 180;
+  const cosEl = Math.cos(el);
+  const x3 = Math.sin(az) * cosEl;
+  const y3 = Math.sin(el);
+  const z3 = Math.cos(az) * cosEl;
+  const yTilted = y3 * COS_TILT - z3 * SIN_TILT;
+  const zTilted = y3 * SIN_TILT + z3 * COS_TILT;
+  return {
+    x: CENTER + x3 * RADIUS,
+    y: CENTER - yTilted * RADIUS,
+    z: zTilted,
+  };
+}
+
+function buildSegmentedPaths(points: readonly ProjectedPoint[]): { front: string[]; back: string[] } {
+  const front: string[] = [];
+  const back: string[] = [];
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    const seg = `M${a.x.toFixed(1)} ${a.y.toFixed(1)}L${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+    if ((a.z + b.z) * 0.5 >= 0) front.push(seg);
+    else back.push(seg);
+  }
+  return { front, back };
+}
+
+function buildWireframe() {
+  const frontPaths: string[] = [];
+  const backPaths: string[] = [];
+  for (const lat of LATITUDE_DEGS) {
+    const pts: ProjectedPoint[] = [];
+    for (let az = 0; az <= 360; az += 10) {
+      pts.push(projectSpherePoint(az, lat));
+    }
+    const segs = buildSegmentedPaths(pts);
+    frontPaths.push(...segs.front);
+    backPaths.push(...segs.back);
+  }
+  for (const mer of MERIDIAN_DEGS) {
+    const pts: ProjectedPoint[] = [];
+    for (let a = 0; a <= 360; a += 10) {
+      const rad = (a * Math.PI) / 180;
+      const merRad = (mer * Math.PI) / 180;
+      const x3 = Math.sin(rad) * Math.sin(merRad);
+      const y3 = Math.cos(rad);
+      const z3 = Math.sin(rad) * Math.cos(merRad);
+      const yTilted = y3 * COS_TILT - z3 * SIN_TILT;
+      const zTilted = y3 * SIN_TILT + z3 * COS_TILT;
+      pts.push({
+        x: CENTER + x3 * RADIUS,
+        y: CENTER - yTilted * RADIUS,
+        z: zTilted,
+      });
+    }
+    const segs = buildSegmentedPaths(pts);
+    frontPaths.push(...segs.front);
+    backPaths.push(...segs.back);
+  }
+  return { front: frontPaths.join(' '), back: backPaths.join(' ') };
+}
+
+function scaleForShot(shotScale: MultiAngleShotScale): number {
+  if (shotScale === 'close') return 1.1;
+  if (shotScale === 'wide') return 0.88;
+  return 1;
+}
 
 /**
- * Lightweight SVG latitude/longitude sphere gizmo with CSS 3D preview card.
- * Avoids WebGL/Three.js so laptops can open editors with low CPU/memory overhead.
+ * Lightweight SVG orthographic 3D latitude/longitude wireframe gizmo with live
+ * perspective-tilted subject card. Avoids WebGL/Three.js overhead.
  */
 export const MultiAngleSphereGizmo: React.FC<MultiAngleSphereGizmoProps> = ({
   imageUrl,
   azimuthDeg,
   elevationDeg,
+  shotScale = 'medium',
   onChange,
   ariaLabel,
 }) => {
+  const glowId = useId();
   const dragRef = useRef<{ x: number; y: number; az: number; el: number } | null>(null);
+  const wireframe = useMemo(() => buildWireframe(), []);
 
   useEffect(() => {
     const onMove = (event: PointerEvent) => {
@@ -54,11 +143,11 @@ export const MultiAngleSphereGizmo: React.FC<MultiAngleSphereGizmoProps> = ({
     };
   }, [onChange]);
 
-  const azRad = (azimuthDeg * Math.PI) / 180;
-  const elRad = (elevationDeg * Math.PI) / 180;
-  const dotX = CENTER + Math.sin(azRad) * Math.cos(elRad) * RADIUS;
-  const dotY = CENTER - Math.sin(elRad) * RADIUS;
+  const camPt = projectSpherePoint(azimuthDeg, elevationDeg);
+  const markerRadius = camPt.z >= 0 ? 7.5 : 5.5;
+  const markerOpacity = camPt.z >= 0 ? 1 : 0.62;
   const rotY = azimuthDeg > 180 ? azimuthDeg - 360 : azimuthDeg;
+  const cardScale = scaleForShot(shotScale);
 
   const step = (dAz: number, dEl: number) => {
     onChange({
@@ -118,11 +207,38 @@ export const MultiAngleSphereGizmo: React.FC<MultiAngleSphereGizmoProps> = ({
         }}
       >
         <svg viewBox="0 0 184 184" className="wf-imgtool-sphere-svg" aria-hidden="true">
-          <circle cx={CENTER} cy={CENTER} r={RADIUS} className="wf-imgtool-sphere-ring" />
-          <ellipse cx={CENTER} cy={CENTER} rx={RADIUS} ry={22} className="wf-imgtool-sphere-line" />
-          <ellipse cx={CENTER} cy={CENTER} rx={22} ry={RADIUS} className="wf-imgtool-sphere-line" />
-          <line x1={CENTER} y1={CENTER} x2={dotX} y2={dotY} className="wf-imgtool-sphere-ray" />
-          <circle cx={dotX} cy={dotY} r={7} className="wf-imgtool-sphere-dot" />
+          <defs>
+            <radialGradient id={glowId} cx="42%" cy="35%" r="68%">
+              <stop offset="0%" style={{ stopColor: 'var(--dsw-alias-state-done-primary, var(--wb-brand-indigo))', stopOpacity: 0.22 }} />
+              <stop offset="70%" style={{ stopColor: 'var(--dsw-alias-state-done-primary, var(--wb-brand-indigo))', stopOpacity: 0.05 }} />
+              <stop offset="100%" style={{ stopColor: 'var(--dsw-alias-state-done-primary, var(--wb-brand-indigo))', stopOpacity: 0 }} />
+            </radialGradient>
+          </defs>
+          <circle cx={CENTER} cy={CENTER} r={RADIUS} fill={`url(#${glowId})`} className="wf-imgtool-sphere-ring" />
+          <path d={wireframe.back} className="wf-imgtool-sphere-wire-back" />
+          <path d={wireframe.front} className="wf-imgtool-sphere-wire-front" />
+          <line
+            x1={CENTER}
+            y1={CENTER}
+            x2={camPt.x}
+            y2={camPt.y}
+            className="wf-imgtool-sphere-ray"
+            strokeOpacity={markerOpacity}
+          />
+          <circle
+            cx={camPt.x}
+            cy={camPt.y}
+            r={markerRadius + 4}
+            className="wf-imgtool-sphere-dot-halo"
+            fillOpacity={markerOpacity * 0.28}
+          />
+          <circle
+            cx={camPt.x}
+            cy={camPt.y}
+            r={markerRadius}
+            className="wf-imgtool-sphere-dot"
+            fillOpacity={markerOpacity}
+          />
         </svg>
         {imageUrl ? (
           <div className="wf-imgtool-sphere-card-wrap" aria-hidden="true">
@@ -132,7 +248,7 @@ export const MultiAngleSphereGizmo: React.FC<MultiAngleSphereGizmoProps> = ({
               draggable={false}
               className="wf-imgtool-sphere-card"
               style={{
-                transform: `perspective(260px) rotateX(${-elevationDeg * 0.45}deg) rotateY(${rotY * 0.35}deg)`,
+                transform: `perspective(320px) rotateX(${(-elevationDeg * 0.45).toFixed(1)}deg) rotateY(${(rotY * 0.35).toFixed(1)}deg) scale(${cardScale.toFixed(2)})`,
               }}
             />
           </div>

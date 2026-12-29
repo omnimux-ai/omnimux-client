@@ -15,6 +15,7 @@ import {
 } from '../../../../shared/imageTools/relightPrompt.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
 import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
+import { ImageToolToggleSwitch } from './ImageToolToggleSwitch';
 import { RelightSphereGizmo } from './RelightSphereGizmo';
 
 export interface RelightPanelProps {
@@ -89,10 +90,7 @@ export const RelightPanel: React.FC<RelightPanelProps> = ({
     >
       <div className="wf-imgtool-editor-card" onClick={(event) => event.stopPropagation()}>
         <div className="wf-imgtool-modal__head">
-          <div>
-            <h3 className="wf-imgtool-modal__title">{t('imgTool.relight.title')}</h3>
-            <p className="wf-imgtool-modal__desc">{t('imgTool.relight.desc')}</p>
-          </div>
+          <h3 className="wf-imgtool-modal__title">{t('imgTool.relight.title')}</h3>
           <button
             type="button"
             className="wf-imgtool-icon-btn"
@@ -105,11 +103,11 @@ export const RelightPanel: React.FC<RelightPanelProps> = ({
 
         <div className="wf-imgtool-editor-grid">
           <div className="wf-imgtool-relight-left">
-            <div className="wf-imgtool-chip-row" role="group" aria-label={t('imgTool.relight.viewMode')}>
+            <div className="wf-imgtool-segmented" role="group" aria-label={t('imgTool.relight.viewMode')}>
               <button
                 type="button"
                 aria-pressed={params.viewMode === 'perspective'}
-                className={`wf-imgtool-chip${params.viewMode === 'perspective' ? ' wf-imgtool-chip--on' : ''}`}
+                className={`wf-imgtool-segmented__btn${params.viewMode === 'perspective' ? ' wf-imgtool-segmented__btn--on' : ''}`}
                 onClick={() => setParams((prev) => ({ ...prev, viewMode: 'perspective' }))}
               >
                 {t('imgTool.relight.viewPerspective')}
@@ -117,7 +115,7 @@ export const RelightPanel: React.FC<RelightPanelProps> = ({
               <button
                 type="button"
                 aria-pressed={params.viewMode === 'front'}
-                className={`wf-imgtool-chip${params.viewMode === 'front' ? ' wf-imgtool-chip--on' : ''}`}
+                className={`wf-imgtool-segmented__btn${params.viewMode === 'front' ? ' wf-imgtool-segmented__btn--on' : ''}`}
                 onClick={() => setParams((prev) => ({ ...prev, viewMode: 'front' }))}
               >
                 {t('imgTool.relight.viewFront')}
@@ -130,6 +128,7 @@ export const RelightPanel: React.FC<RelightPanelProps> = ({
               elevationDeg={params.elevationDeg}
               color={params.color}
               brightness={params.brightness}
+              rimLight={params.rimLight}
               ariaLabel={t('imgTool.relight.gizmoLabel')}
               onChange={({ azimuthDeg, elevationDeg }) => setParams((prev) => ({
                 ...prev,
@@ -141,14 +140,12 @@ export const RelightPanel: React.FC<RelightPanelProps> = ({
           </div>
 
           <div className="wf-imgtool-controls">
-            <label className="wf-imgtool-toggle">
-              <input
-                type="checkbox"
-                checked={params.smartMode}
-                onChange={(e) => setParams((prev) => ({ ...prev, smartMode: e.target.checked }))}
-              />
-              <span>{t('imgTool.relight.smartMode')}</span>
-            </label>
+            <ImageToolToggleSwitch
+              checked={params.smartMode}
+              label={t('imgTool.relight.smartMode')}
+              testId="relight-smart-switch"
+              onChange={(checked) => setParams((prev) => ({ ...prev, smartMode: checked }))}
+            />
 
             <label className="wf-imgtool-field">
               <span className="wf-imgtool-field__head">
@@ -176,7 +173,7 @@ export const RelightPanel: React.FC<RelightPanelProps> = ({
                     type="button"
                     aria-pressed={params.color === c.hex}
                     aria-label={t(c.labelKey as 'imgTool.relight.colorNeutral')}
-                    className={`wf-imgtool-swatch${params.color === c.hex ? ' wf-imgtool-swatch--on' : ''}`}
+                    className={`wf-imgtool-swatch${!c.hex ? ' wf-imgtool-swatch--neutral' : ''}${params.color === c.hex ? ' wf-imgtool-swatch--on' : ''}`}
                     style={c.hex ? { backgroundColor: c.hex } : undefined}
                     onClick={() => setParams((prev) => ({ ...prev, color: c.hex }))}
                   />
@@ -194,7 +191,7 @@ export const RelightPanel: React.FC<RelightPanelProps> = ({
                     key={dir.id}
                     type="button"
                     aria-pressed={params.direction === dir.id}
-                    className={`wf-imgtool-chip${params.direction === dir.id ? ' wf-imgtool-chip--on' : ''}`}
+                    className={`wf-imgtool-relight-dir-card${params.direction === dir.id ? ' wf-imgtool-relight-dir-card--on' : ''}`}
                     onClick={() => setParams((prev) => applyRelightDirection(prev, dir.id))}
                   >
                     {t(dir.labelKey as 'imgTool.relight.dirLeft')}
@@ -203,14 +200,12 @@ export const RelightPanel: React.FC<RelightPanelProps> = ({
               </div>
             </div>
 
-            <label className="wf-imgtool-toggle">
-              <input
-                type="checkbox"
-                checked={params.rimLight}
-                onChange={(e) => setParams((prev) => ({ ...prev, rimLight: e.target.checked }))}
-              />
-              <span>{t('imgTool.relight.rimLight')}</span>
-            </label>
+            <ImageToolToggleSwitch
+              checked={params.rimLight}
+              label={t('imgTool.relight.rimLight')}
+              testId="relight-rim-switch"
+              onChange={(checked) => setParams((prev) => ({ ...prev, rimLight: checked }))}
+            />
           </div>
         </div>
 

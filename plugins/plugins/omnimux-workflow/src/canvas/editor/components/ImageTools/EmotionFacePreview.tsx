@@ -1,72 +1,88 @@
 import React from 'react';
-import type { EmotionCell } from '../../../../shared/imageTools/emotionMatrix.ts';
+import { UserRound } from 'lucide-react';
+import type { EmotionCell, NormalizedFaceBox } from '../../../../shared/imageTools/emotionMatrix.ts';
 
 export interface EmotionFacePreviewProps {
   cell: EmotionCell;
   label: string;
+  imageUrl?: string;
+  faceBox?: NormalizedFaceBox | null;
+  axisSummary?: string;
+}
+
+function buildFaceCropStyle(faceBox: NormalizedFaceBox | null | undefined): React.CSSProperties {
+  if (!faceBox || faceBox.w <= 0 || faceBox.h <= 0) {
+    return {
+      width: '100%',
+      height: '100%',
+      objectFit: 'cover',
+      objectPosition: '50% 25%',
+    };
+  }
+  // Zoom so the selected face box fills ~78% of the square preview without overflowing.
+  const cx = Math.min(1, Math.max(0, faceBox.x + faceBox.w * 0.5));
+  const cy = Math.min(1, Math.max(0, faceBox.y + faceBox.h * 0.5));
+  const boxEdge = Math.max(faceBox.w, faceBox.h);
+  const scale = Math.min(4.2, Math.max(1.05, 0.78 / boxEdge));
+  const maxShift = ((scale - 1) / (2 * scale)) * 100;
+  const rawTx = (0.5 - cx) * 100;
+  const rawTy = (0.5 - cy) * 100;
+  const clampedTx = Math.max(-maxShift, Math.min(maxShift, rawTx));
+  const clampedTy = Math.max(-maxShift, Math.min(maxShift, rawTy));
+  return {
+    width: '100%',
+    height: '100%',
+    objectFit: 'cover',
+    transformOrigin: '50% 50%',
+    transform: `scale(${scale.toFixed(2)}) translate(${clampedTx.toFixed(1)}%, ${clampedTy.toFixed(1)}%)`,
+  };
 }
 
 /**
- * Lightweight parameterized SVG expression preview driven directly by the
- * 5x5 (arousal, valence) coordinates. Avoids local ML or 3D head weights.
+ * Real cropped portrait preview anchored to the locked face box (or top-center
+ * framing in full-image mode), paired with the active 5x5 mood coordinate readout.
  */
-export const EmotionFacePreview: React.FC<EmotionFacePreviewProps> = ({ cell, label }) => {
-  const { arousal: a, valence: v } = cell;
-  const browLift = a * 2.2;
-  const furrow = Math.max(0, -v) * 2.6;
-  const browOuterY = 42 - browLift + furrow * 0.6;
-  const browInnerY = 42 - browLift * 0.35 + furrow * 1.3;
-  const browCtrlY = 39 - browLift * 1.15;
-  const eyeRadiusY = Math.max(1.2, 3.2 + a * 0.9);
-  const mouthCurve = v * 7.5;
-  const mouthOpen = a >= 2 && Math.abs(v) >= 2;
-  const mouthY = 76;
+export const EmotionFacePreview: React.FC<EmotionFacePreviewProps> = ({
+  cell,
+  label,
+  imageUrl,
+  faceBox,
+  axisSummary,
+}) => {
+  const arousalPct = Math.round(((cell.arousal + 2) / 4) * 100);
+  const valencePct = Math.round(((cell.valence + 2) / 4) * 100);
+  const ringIntensity = 0.25 + (Math.hypot(cell.arousal, cell.valence) / Math.hypot(2, 2)) * 0.55;
 
   return (
     <div className="wf-imgtool-emotion-preview">
-      <svg
-        viewBox="0 0 120 120"
-        className="wf-imgtool-emotion-svg"
-        role="img"
-        aria-label={label}
+      <div
+        className="wf-imgtool-emotion-portrait"
+        data-cropped={faceBox ? 'true' : 'false'}
+        style={{
+          boxShadow: `0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-done-primary, var(--wb-brand-indigo)) ${Math.round(ringIntensity * 100)}%, transparent)`,
+        }}
       >
-        <circle cx="60" cy="60" r="44" fill="none" stroke="currentColor" strokeWidth="3.5" />
-        <path
-          d={`M35 ${browOuterY.toFixed(1)} Q43 ${browCtrlY.toFixed(1)} 51 ${browInnerY.toFixed(1)}`}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="3.5"
-          strokeLinecap="round"
-        />
-        <path
-          d={`M69 ${browInnerY.toFixed(1)} Q77 ${browCtrlY.toFixed(1)} 85 ${browOuterY.toFixed(1)}`}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="3.5"
-          strokeLinecap="round"
-        />
-        <ellipse cx="43" cy="54" rx="3.4" ry={eyeRadiusY.toFixed(1)} fill="currentColor" />
-        <ellipse cx="77" cy="54" rx="3.4" ry={eyeRadiusY.toFixed(1)} fill="currentColor" />
-        {mouthOpen ? (
-          <path
-            d={`M43 ${mouthY} Q60 ${(mouthY + mouthCurve * 1.35).toFixed(1)} 77 ${mouthY} Q60 ${(mouthY + mouthCurve * 0.35).toFixed(1)} 43 ${mouthY}`}
-            fill="currentColor"
-            fillOpacity="0.18"
-            stroke="currentColor"
-            strokeWidth="3.2"
-            strokeLinejoin="round"
+        {imageUrl ? (
+          <img
+            src={imageUrl}
+            alt={label}
+            draggable={false}
+            className="wf-imgtool-emotion-portrait__img"
+            style={buildFaceCropStyle(faceBox)}
           />
         ) : (
-          <path
-            d={`M43 ${mouthY} Q60 ${(mouthY + mouthCurve).toFixed(1)} 77 ${mouthY}`}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="3.5"
-            strokeLinecap="round"
-          />
+          <div className="wf-imgtool-emotion-portrait__fallback" role="img" aria-label={label}>
+            <UserRound size={42} strokeWidth={1.6} aria-hidden="true" />
+          </div>
         )}
-      </svg>
-      <div className="wf-imgtool-emotion-label">{label}</div>
+      </div>
+
+      <div className="wf-imgtool-emotion-meta">
+        <div className="wf-imgtool-emotion-label">{label}</div>
+        <div className="wf-imgtool-emotion-coords">
+          {axisSummary ?? `X ${valencePct}% / Y ${arousalPct}%`}
+        </div>
+      </div>
     </div>
   );
 };
