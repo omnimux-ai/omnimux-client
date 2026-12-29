@@ -18,9 +18,14 @@ export interface VideoRangeScrubberProps {
   disabled?: boolean;
   startAriaLabel?: string;
   endAriaLabel?: string;
+  frames?: readonly (string | null)[];
+  darkroom?: boolean;
+  showInlineDurationPill?: boolean;
   onChange: (nextStart: number, nextEnd: number) => void;
   onSeekPreview?: (seconds: number) => void;
 }
+
+const FALLBACK_TICK_COUNT = 12;
 
 type DragKind = 'start' | 'end' | 'window';
 
@@ -45,6 +50,9 @@ export const VideoRangeScrubber: React.FC<VideoRangeScrubberProps> = ({
   disabled = false,
   startAriaLabel = '开始时间',
   endAriaLabel = '结束时间',
+  frames,
+  darkroom = false,
+  showInlineDurationPill = false,
   onChange,
   onSeekPreview,
 }) => {
@@ -150,8 +158,13 @@ export const VideoRangeScrubber: React.FC<VideoRangeScrubberProps> = ({
     [clampedEnd, clampedStart, disabled, minSpan, onChange, onSeekPreview, safeDuration],
   );
 
+  const spanSeconds = Math.max(0, clampedEnd - clampedStart);
+  const centerPct = leftPct + widthPct / 2;
+  const hasFrames = Boolean(frames && frames.some((item) => typeof item === 'string' && item.length > 0));
+  const rightDimPct = Math.max(0, 100 - leftPct - widthPct);
+
   return (
-    <div className="wf-video-scrubber nodrag nowheel nopan">
+    <div className={`wf-video-scrubber${darkroom ? ' wf-video-scrubber--darkroom' : ''} nodrag nowheel nopan`}>
       <div
         ref={trackRef}
         className="wf-video-scrubber__track"
@@ -160,6 +173,39 @@ export const VideoRangeScrubber: React.FC<VideoRangeScrubberProps> = ({
         onPointerCancel={endDrag}
         onLostPointerCapture={endDrag}
       >
+        {darkroom ? (
+          <>
+            <div className="wf-video-scrubber__filmstrip" aria-hidden="true">
+              {hasFrames && frames ? (
+                frames.map((frame, idx) => (
+                  <div
+                    key={idx}
+                    className={`wf-video-scrubber__frame${frame ? '' : ' wf-video-scrubber__frame--pending'}`}
+                    data-filmstrip-frame={frame ? 'ready' : 'pending'}
+                  >
+                    {frame ? <img src={frame} alt="" draggable={false} /> : null}
+                  </div>
+                ))
+              ) : (
+                <div className="wf-video-scrubber__ticks" data-filmstrip-fallback="true">
+                  {Array.from({ length: FALLBACK_TICK_COUNT }).map((_, idx) => (
+                    <span key={idx} className="wf-video-scrubber__tick" />
+                  ))}
+                </div>
+              )}
+            </div>
+            <div
+              className="wf-video-scrubber__dim wf-video-scrubber__dim--left"
+              style={{ width: `${leftPct}%` }}
+              aria-hidden="true"
+            />
+            <div
+              className="wf-video-scrubber__dim wf-video-scrubber__dim--right"
+              style={{ width: `${rightDimPct}%` }}
+              aria-hidden="true"
+            />
+          </>
+        ) : null}
         <div
           className="wf-video-scrubber__selection"
           style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
@@ -169,6 +215,15 @@ export const VideoRangeScrubber: React.FC<VideoRangeScrubberProps> = ({
           onPointerCancel={endDrag}
           onLostPointerCapture={endDrag}
         />
+        {darkroom && showInlineDurationPill ? (
+          <span
+            className="wf-video-scrubber__center-badge"
+            data-scrubber-duration="true"
+            style={{ left: `clamp(30px, ${centerPct}%, calc(100% - 30px))` }}
+          >
+            {`${spanSeconds.toFixed(2)} s`}
+          </span>
+        ) : null}
         <button
           type="button"
           className="wf-video-scrubber__handle wf-video-scrubber__handle--start"
@@ -208,11 +263,13 @@ export const VideoRangeScrubber: React.FC<VideoRangeScrubberProps> = ({
           onKeyDown={(e) => handleKeyDown('end', e)}
         />
       </div>
-      <div className="wf-video-scrubber__readout">
-        <span>{formatTrimSeconds(clampedStart)}</span>
-        <span className="wf-video-scrubber__duration">{formatTrimSeconds(Math.max(0, clampedEnd - clampedStart))}</span>
-        <span>{formatTrimSeconds(clampedEnd)}</span>
-      </div>
+      {!(darkroom && showInlineDurationPill) ? (
+        <div className="wf-video-scrubber__readout">
+          <span>{formatTrimSeconds(clampedStart)}</span>
+          <span className="wf-video-scrubber__duration">{formatTrimSeconds(spanSeconds)}</span>
+          <span>{formatTrimSeconds(clampedEnd)}</span>
+        </div>
+      ) : null}
     </div>
   );
 };
