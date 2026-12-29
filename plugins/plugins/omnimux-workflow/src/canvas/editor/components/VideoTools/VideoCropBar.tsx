@@ -56,7 +56,7 @@ export const VideoCropBar: React.FC<VideoCropBarProps> = ({
 
   return (
     <div
-      className="wf-video-crop-bar nodrag nowheel nopan"
+      className="wf-video-crop-bar wf-video-darkroom-bar nodrag nowheel nopan"
       data-video-crop-bar="true"
       onPointerDown={stopToolbarNativeEvent}
       onMouseDown={stopToolbarNativeEvent}
@@ -65,7 +65,7 @@ export const VideoCropBar: React.FC<VideoCropBarProps> = ({
       <div className="wf-video-crop-bar__row">
         <button
           type="button"
-          className="wf-video-tools-icon-btn"
+          className="wf-video-darkroom-icon-btn"
           aria-label={t('videoTools.common.cancel')}
           title={t('videoTools.common.cancel')}
           onClick={onCancel}
@@ -77,10 +77,25 @@ export const VideoCropBar: React.FC<VideoCropBarProps> = ({
           {readout}
         </span>
 
+        <div className="wf-video-crop-bar__presets" role="group" aria-label={t('videoCrop.presetsLabel')}>
+          {CROP_ASPECT_PRESETS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`wf-video-crop-bar__preset${preset === item.id ? ' wf-video-crop-bar__preset--active' : ''}`}
+              aria-pressed={preset === item.id}
+              data-crop-preset={item.id}
+              onClick={() => onSelectPreset(item.id, item.ratio)}
+            >
+              {t(item.labelKey)}
+            </button>
+          ))}
+        </div>
+
         <div className="wf-video-crop-bar__actions">
           <button
             type="button"
-            className={`wf-video-tools-icon-btn${!keepAudio ? ' wf-video-tools-icon-btn--muted' : ''}`}
+            className={`wf-video-darkroom-icon-btn${!keepAudio ? ' wf-video-darkroom-icon-btn--muted' : ''}`}
             aria-label={keepAudio ? t('clipTrim.keepAudio') : t('clipTrim.muteAudio')}
             title={keepAudio ? t('clipTrim.keepAudio') : t('clipTrim.muteAudio')}
             aria-pressed={keepAudio}
@@ -92,7 +107,7 @@ export const VideoCropBar: React.FC<VideoCropBarProps> = ({
 
           <button
             type="button"
-            className="wf-video-tools-btn wf-video-tools-btn--primary wf-video-crop-bar__confirm"
+            className="wf-video-tools-btn wf-video-tools-btn--darkroom-ink wf-video-crop-bar__confirm"
             data-crop-confirm="true"
             onClick={onConfirm}
           >
@@ -100,21 +115,6 @@ export const VideoCropBar: React.FC<VideoCropBarProps> = ({
             <span>{t('videoCrop.confirm')}</span>
           </button>
         </div>
-      </div>
-
-      <div className="wf-video-crop-bar__presets" role="group" aria-label={t('videoCrop.presetsLabel')}>
-        {CROP_ASPECT_PRESETS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`wf-video-crop-bar__preset${preset === item.id ? ' wf-video-crop-bar__preset--active' : ''}`}
-            aria-pressed={preset === item.id}
-            data-crop-preset={item.id}
-            onClick={() => onSelectPreset(item.id, item.ratio)}
-          >
-            {t(item.labelKey)}
-          </button>
-        ))}
       </div>
     </div>
   );
