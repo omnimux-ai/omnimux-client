@@ -1,5 +1,6 @@
 export declare const MEDIA_VIEWER_TAB_ID = 'omnimux:media-viewer';
 export declare const MEDIA_VIEWER_STORAGE_KEY = 'omnimux:media-viewer:store:v1';
+export declare const MAX_VIDEO_FRAME_NOTES = 12;
 
 export interface MediaItem {
   id: string;
@@ -51,6 +52,21 @@ export interface OpenFullscreenPreviewInput {
   sessionId?: string | null;
 }
 
+export interface VideoFrameNoteItem {
+  id: string;
+  mediaId: string;
+  timestampSec: number;
+  timecode: string;
+  strokes: Array<Record<string, any>>;
+  pins: Array<Record<string, any>>;
+  comment: string;
+  snapshotDataUrl: string | null;
+  snapshotMime: string | null;
+  tainted: boolean;
+  fallbackHint: string;
+  createdAt: number;
+}
+
 export interface MediaViewerState {
   mediaList: MediaItem[];
   activeId: string | null;
@@ -61,6 +77,7 @@ export interface MediaViewerState {
   generationTasks: GenerationTask[];
   isAnnotating: boolean;
   annotationsByMediaId: Record<string, AnnotationItem[]>;
+  videoFrameNotesById?: Record<string, VideoFrameNoteItem[]>;
   fullscreenPreview: FullscreenPreviewState;
 }
 
@@ -91,6 +108,11 @@ export interface MediaViewerStore {
   cancelDraftAnnotation(mediaId: string, annotationId?: string): void;
   removeAnnotation(mediaId: string, annotationId: string): void;
   clearAnnotations(mediaId: string): void;
+  getVideoFrameNotes(mediaId?: string | null): VideoFrameNoteItem[];
+  addVideoFrameNote(mediaId: string, note: Partial<VideoFrameNoteItem>): { ok: true; note: VideoFrameNoteItem } | { ok: false; error: string };
+  updateVideoFrameNote(mediaId: string, noteId: string, patch: Partial<VideoFrameNoteItem>): VideoFrameNoteItem | null;
+  removeVideoFrameNote(mediaId: string, noteId: string): boolean;
+  clearVideoFrameNotes(mediaId: string): void;
   formatAnnotationsPrompt(mediaId: string): string;
 }
 

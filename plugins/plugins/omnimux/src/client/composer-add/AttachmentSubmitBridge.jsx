@@ -159,6 +159,51 @@ export function AttachmentSubmitBridge({ sessionId, useInput, inputActions, inse
         }
       },
       getDraft: () => live.current?.input?.draft || '',
+      // 在草稿末尾追加文本，优先走 revision 守卫的 insertText 以保留已有 @ /skill 芯片；
+      // 仅当无 chips 且宿主无 insertText 时回退 setDraft。
+      appendText: (text) => {
+        const addition = typeof text === 'string' ? text.trim() : ''
+        if (!addition) return { ok: false, reason: 'empty-text' }
+        try {
+          const current = live.current?.input
+          const actions = live.current?.inputActions
+          if (!current || typeof current.draft !== 'string') {
+            return { ok: false, reason: 'input-unavailable' }
+          }
+          if (current.phase && current.phase !== 'plain') {
+            return { ok: false, reason: 'input-not-editable' }
+          }
+          const prefix = current.draft.trim() ? '\n' : ''
+          const payload = `${prefix}${addition}`
+          const occurrences = Array.isArray(current.occurrences) ? current.occurrences : []
+          const insertFn = typeof live.current?.insertText === 'function'
+            ? live.current.insertText
+            : (typeof actions?.insertText === 'function' ? actions.insertText : null)
+          if (insertFn && Number.isSafeInteger(current.draftRev)) {
+            const end = detectOffset({ ...current, occurrences }, current.draft.length)
+            if (end === null) return { ok: false, reason: 'offset-unavailable' }
+            const applied = insertFn(payload, { start: end, end, draftRev: current.draftRev })
+            if (applied !== true) return { ok: false, reason: 'insert-rejected' }
+            focusEditorElement()
+            return { ok: true }
+          }
+          if (occurrences.length > 0) {
+            return { ok: false, reason: 'chips-require-insert-text' }
+          }
+          if (!actions || typeof actions.setDraft !== 'function') {
+            return { ok: false, reason: 'set-draft-unavailable' }
+          }
+          const nextDraft = `${current.draft}${payload}`
+          if (actions.setDraft(nextDraft) === false) {
+            return { ok: false, reason: 'set-draft-rejected' }
+          }
+          focusEditorElement()
+          return { ok: true }
+        } catch (err) {
+          console.warn('[AttachmentSubmitBridge] appendText failed:', err)
+          return { ok: false, reason: err instanceof Error ? err.message : 'append-failed' }
+        }
+      },
       // 删除输入框内的一个原生 /slug token；优先用 revision 守卫的 insertText，
       // 保留正文中的附件/链接 chip；没有 insertText 时才回退 setDraft。
       removeSkillToken: (slug) => {
