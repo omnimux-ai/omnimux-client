@@ -31,6 +31,7 @@ import {
   readDataDirectory,
 } from './data-directory.ts'
 import { type DesktopState } from './desktop-contract.ts'
+import { extractDeepLinkFromArgv, parseDesktopDeepLink, type DesktopDeepLink } from './deep-link.ts'
 import { DesktopLaunchAnalytics } from './desktop-launch-analytics.ts'
 import { NextDesktopRuntime } from './desktop-runtime.ts'
 import { E2E_BACKGROUND_CHROMIUM_SWITCHES, resolveE2eBackgroundMode } from './e2e-background.ts'
@@ -163,9 +164,46 @@ app.setName(identity.productName)
 // Keep one application owner across normal and safe launches, before switching
 // Chromium storage to the disposable environment.
 app.setPath('userData', normalElectronData)
+const HOST_REVEAL_COOLDOWN_MS = 1_500
+let mainWindowBootstrapReady = false
+let pendingDeepLink: DesktopDeepLink | null = extractDeepLinkFromArgv(process.argv, identity.protocolScheme)
+let lastHostRevealAt = 0
+
+function revealDesktopForActivation(options?: { readonly rateLimited?: boolean; readonly openWindow?: () => void }): void {
+  if (!mainWindowBootstrapReady || shutdown.isQuitting() || displayless || !app.isReady()) return
+  if (options?.rateLimited) {
+    const now = Date.now()
+    if (now - lastHostRevealAt < HOST_REVEAL_COOLDOWN_MS) return
+    lastHostRevealAt = now
+  }
+  const openWindow = options?.openWindow ?? (() => windows.openMain())
+  openWindow()
+  if (e2eBackgroundMode !== 'off') return
+  if (process.platform === 'darwin') {
+    if (app.isHidden?.()) app.show?.()
+    app.focus?.({ steal: true })
+    return
+  }
+  const target = windows.getMainWindow() ?? windows.getShellWindow()
+  if (target && !target.isDestroyed()) {
+    if (target.isMinimized()) target.restore()
+    target.moveTop?.()
+    target.focus()
+  }
+}
+
 // app.exit() before the message loop exits at once; never let the replaced launch own the instance regardless.
 // Without a display, another launch can only ask for the browser link again.
-const ownsInstance = !startupElevation.relaunched && claimDesktopSingleInstance(app, () => { if (displayless) displaylessLifecycle.announce(true); else windows.openMain() })
+const ownsInstance = !startupElevation.relaunched && claimDesktopSingleInstance(app, () => { if (displayless) displaylessLifecycle.announce(true); else revealDesktopForActivation({ openWindow: () => windows.openMain() }) })
+if (ownsInstance) {
+  app.on('open-url', (event, rawUrl) => {
+    event.preventDefault()
+    const parsed = parseDesktopDeepLink(rawUrl, identity.protocolScheme)
+    if (parsed === null) return
+    if (mainWindowBootstrapReady) revealDesktopForActivation()
+    else pendingDeepLink = parsed
+  })
+}
 const safeModeRequested = process.argv.includes(SAFE_ARGUMENT)
 const safeElectronData = join(normalElectronData, 'safe-mode')
 if (ownsInstance) {
@@ -377,6 +415,7 @@ const runtime = new NextDesktopRuntime({
   },
   onRestart: () => commands.run({ type: 'restart' }),
   onTerminal: () => commands.run({ type: 'terminal' }),
+  onReveal: () => revealDesktopForActivation({ rateLimited: true }),
   onNotification: notification => { if (!displayless) native.notify(notification) },
   onStartupSlow: notice => shutdown.isQuitting() || !app.isReady() || displayless ? () => {} : native.notifyStartupSlow(notice),
   onPlatformSession: platformSession => platformView.setSession(platformSession),
@@ -768,6 +807,13 @@ function timed<T>(operation: Promise<T>): Promise<Timed<T>> {
 async function main(): Promise<void> {
   await app.whenReady()
   if (shutdown.isQuitting()) return
+  if (app.isPackaged && !displayless && e2eBackgroundMode === 'off' && process.platform === 'win32') {
+    try {
+      app.setAsDefaultProtocolClient?.(identity.protocolScheme)
+    } catch (error) {
+      runtime.diagnostics.append(`Failed to register protocol scheme ${identity.protocolScheme}: ${String(error)}`, 'warn')
+    }
+  }
   const hostPrep = prepareHostEnvironment()
   // The macOS and Linux power-off notification arrives before the terminate request.
   if (process.platform !== 'win32') powerMonitor.on('shutdown', () => { shutdown.setSessionEnding(true) })
@@ -894,6 +940,7 @@ async function main(): Promise<void> {
     })
   }
   app.on('activate', () => windows.openMain())
+  mainWindowBootstrapReady = true
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin' && !native.available && !windows.isReplacingWindow() && !displayless) app.quit()
   })
@@ -909,8 +956,13 @@ async function main(): Promise<void> {
       new Promise<void>(resolve => setTimeout(resolve, 25)),
     ])
     if (shutdown.isQuitting()) return
-    // A background start keeps to the tray; without one, the window is the only way to reach the app.
-    if (!process.argv.includes(BACKGROUND_ARGUMENT) || !native.available) windows.openMain()
+    // A background start keeps to the tray unless explicitly launched via a validated deep link.
+    const fromDeepLink = pendingDeepLink !== null
+    pendingDeepLink = null
+    if (!process.argv.includes(BACKGROUND_ARGUMENT) || !native.available || fromDeepLink) {
+      if (fromDeepLink) revealDesktopForActivation()
+      else windows.openMain()
+    }
   }
 }
 

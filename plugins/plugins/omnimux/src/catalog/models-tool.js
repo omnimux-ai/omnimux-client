@@ -62,11 +62,12 @@ export function mountCatalogModelsTool(ctx, { listCatalog, gate, jsonOut }) {
         const rows = Array.isArray(catalog[kind]) ? catalog[kind] : []
         for (const row of rows) {
           if (!row || row.selectable === false || row.executionStatus !== 'ready') continue
-          const listedOps = (Array.isArray(row.operations) ? row.operations : [])
+          const rawListedOps = (Array.isArray(row.operations) ? row.operations : [])
             .filter((op) => op && op.listed === true)
+          const listedOps = rawListedOps
             .map((op) => op.id)
             .filter(Boolean)
-          if (opFilter && !listedOps.includes(opFilter)) continue
+          if (opFilter && !rawListedOps.some((op) => op.id === opFilter || (Array.isArray(op.aliases) && op.aliases.includes(opFilter)))) continue
 
           const enabledGroups = (Array.isArray(row.channelGroups) ? row.channelGroups : [])
             .filter((group) => group && group.enabled !== false)

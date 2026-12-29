@@ -84,6 +84,12 @@ function createHarness(source) {
       }),
     }],
     ['./composer-add/attachment-admission.js', { createAttachmentAdmission: () => ({ dispose() {} }) }],
+    ['./interactive-confirm/store.js', {
+      getGlobalInteractiveConfirmStore: () => ({
+        bindEvents: () => () => {},
+        attachUiSession: () => () => {},
+      }),
+    }],
     ['./attachments/clipComposer.js', { createClipComposer: () => undefined }],
     ['./composer-add/commands.js', { installComposerAddCommands: () => () => {} }],
     ['./composer-add/install.js', { installComposerAddCapture: () => ({ dispose() {} }) }],

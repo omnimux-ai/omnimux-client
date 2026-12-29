@@ -323,13 +323,14 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
   });
 
   const handleOpenFullscreen = useCallback(() => {
-    if (!activeItem || activeItem.type === 'video' || !activeItem.url) return;
+    if (!activeItem || !activeItem.url) return;
     if (activeItem.status === 'generating' || activeItem.status === 'failed') return;
-    const imageItems = thumbnailsList.filter(
-      (item) => item && item.type !== 'video' && item.url && item.status !== 'generating' && item.status !== 'failed',
+    const isVideo = activeItem.type === 'video';
+    const matchingItems = thumbnailsList.filter(
+      (item) => item && (isVideo ? item.type === 'video' : item.type !== 'video') && item.url && item.status !== 'generating' && item.status !== 'failed',
     );
     store.openFullscreenPreview({
-      items: imageItems.length > 0 ? imageItems : [activeItem],
+      items: matchingItems.length > 0 ? matchingItems : [activeItem],
       activeId: activeItem.id,
       source: 'media-viewer-tab',
       sessionId: sessionId || null,

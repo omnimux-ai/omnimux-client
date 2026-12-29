@@ -53,6 +53,7 @@ import { ensureAccentTokens, ensureMotionTokens } from 'dsh-ui-kit/tokens'
 import { getCachedPickersChunk, loadPickersChunk, makeLazyPickersView } from './lazy-pickers-loader.js'
 import { OMNIMUX_CREATIVE_BRIEF_KIND, getGlobalCreativeBriefStore } from './creative-question/store.js'
 import { NeedsYouIsland } from './creative-question/NeedsYouIsland.jsx'
+import { OMNIMUX_APPROVAL_KIND, getGlobalInteractiveConfirmStore } from './interactive-confirm/store.js'
 
 const OMNIMUX_SOCIAL_TOOLVIEW_KEYS = Object.freeze([
   'omnimux_x_search', 'omnimux_x_posts', 'omnimux_x_tweet',
@@ -112,6 +113,7 @@ const ReferenceStorageSection = makeLazyHubView('./client.settings.js', 'Referen
 const FfmpegSettingsSection = makeLazyHubView('./client.settings.js', 'FfmpegSettingsSection', { fallback: true })
 const ModelsSettingsCard = makeLazyHubView('./client.settings.js', 'ModelsSettingsCard', { fallback: true })
 const LazySocialToolView = makeLazyPickersView('OmnimuxSocialToolView')
+const LazyApprovalComposer = makeLazyPickersView('OmnimuxApprovalComposer')
 
 function LoginGate(props) {
   const gate = useSyncExternalStore(subscribeAuthGate, getAuthGateSnapshot, getAuthGateSnapshot)
@@ -473,7 +475,21 @@ export function apply(ctx) {
   }, ComposerQuickShortcutControls))
   // 素材卡槽回到官方输入框内侧。Host 直接把上传回调交给托盘，不再经外侧桥接。
   const attachmentStore = getGlobalAttachmentStore()
+  const interactiveConfirmStore = getGlobalInteractiveConfirmStore()
   mountSessionPrefill(ctx)
+  ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+    name: 'conversation.composer',
+    id: 'omnimux-approval-composer',
+    priority: 0,
+    locale: NS,
+    select: ({ pendingInteraction }) => (pendingInteraction?.kind === OMNIMUX_APPROVAL_KIND ? pendingInteraction : null),
+    inject: () => ({ store: interactiveConfirmStore, t }),
+  }, LazyApprovalComposer))
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['uiSession'], (uiSessionCtx) => {
+      uiSessionCtx.effect(() => interactiveConfirmStore.attachUiSession(uiSessionCtx.uiSession), 'omnimux: interactive confirm uiSession')
+    })
+  }
   const attachmentAdmission = createAttachmentAdmission({ getSessions: () => hostSessions || guideSessions, store: attachmentStore })
   ctx.effect(() => () => { attachmentAdmission.dispose() }, 'omnimux: attachment admission')
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
@@ -519,6 +535,7 @@ export function apply(ctx) {
         openWebSocket: path => connectionCtx.connection.openWebSocket(path),
       })
       const uninstall = installHubEventsGlobal(eventsClient)
+      const unbindConfirmEvents = interactiveConfirmStore.bindEvents(eventsClient)
       const disposeEventService = connectionCtx.reflect?.provide?.('omnimuxHubEventClient', {
         subscribe: eventsClient.subscribe,
       })
@@ -536,6 +553,7 @@ export function apply(ctx) {
       void creativeBriefStore.syncPending()
       return () => {
         unbindCreativeBrief?.()
+        unbindConfirmEvents()
         void hmr.dispose()
         void generationBinding.dispose()
         void disposeEventService?.()

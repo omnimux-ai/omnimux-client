@@ -16,6 +16,7 @@ import { createGenerationProducts } from '../catalog/generation-products.js'
 import { mountCatalogModelsTool } from '../catalog/models-tool.js'
 import { mountToolActivationCoordinator } from '../tools/activation.js'
 import { createCreativeBriefCoordinator, mountCreativeBriefTool } from '../tools/creative-brief.js'
+import { createInteractiveConfirmCoordinator } from '../tools/interactive-confirm.js'
 import { evaluateCatalogMediaCost, mountRuntimeSecurityGuard } from '../tools/runtime-guard.js'
 import { parseHubConfig } from '../config.js'
 import { mountDecisions } from '../decisions/mount.js'
@@ -185,6 +186,21 @@ export function apply(ctx, config = {}) {
 
   // Initialize the Workbench mailbox using the shared in-process event bus.
   const mailbox = createWorkbenchMailbox({ hubEvents })
+  const interactiveConfirm = createInteractiveConfirmCoordinator({
+    hubEvents,
+    logger: ctx.logger,
+  })
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => interactiveConfirm.disposeAll(), 'omnimux: interactive confirm coordinator')
+  }
+  if (typeof ctx.on === 'function') {
+    ctx.on('session/event', (event) => {
+      const sid = event?.sessionId || event?.session?.id
+      if (event?.type === 'session/disposed' && typeof sid === 'string' && sid) {
+        interactiveConfirm.disposeSession(sid)
+      }
+    })
+  }
   ctx.provide?.('hubEvents', hubEvents)
   // Vertical tools (workflow_*) may read last-known viewport for default workspace targeting.
   // Read-only seam: getActiveView only — no open/RPC.
@@ -331,6 +347,7 @@ export function apply(ctx, config = {}) {
     hubEvents,
     mailbox,
     creativeBrief,
+    interactiveConfirm,
     httpDeps,
     ffmpegResolver,
     sessionModelPreference,
@@ -459,6 +476,7 @@ export function apply(ctx, config = {}) {
   mountRuntimeSecurityGuard(ctx, {
     homeDir: homedir(),
     dshHomeDir: homeDir,
+    interactiveConfirm,
     evaluateMediaCost: (exec, capability) => evaluateCatalogMediaCost({
       catalogView: accountCatalog.resolve(),
       capability,

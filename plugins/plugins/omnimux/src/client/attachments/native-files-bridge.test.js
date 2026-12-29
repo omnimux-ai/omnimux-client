@@ -166,3 +166,26 @@ test('add forwards one multi-file batch in source order and confirms every file'
   assert.deepEqual(f.bridge.list(), ['a.png', 'b.png', 'c.png'])
   f.stop()
 })
+
+test('remainingCapacity returns null without a host limit and deducts active attachments when provided', () => {
+  const unlimited = setup()
+  assert.equal(unlimited.bridge.remainingCapacity(), null)
+  unlimited.stop()
+
+  const win = {}
+  let attachments = [{ id: '1', file: { name: 'a.png' } }]
+  const stop = installNativeFilesBridge(win, {
+    sessionId: 's1',
+    canAcceptDrop: true,
+    maxCount: 3,
+    getAttachments: () => attachments,
+    addFiles: () => {},
+    removeAttachment: id => { attachments = attachments.filter(item => item.id !== id) },
+  })
+  const bridge = resolveNativeFilesBridge(win, 's1')
+  assert.equal(bridge.remainingCapacity(), 2)
+  const rb = bridge.removeByNames(['a.png'])
+  assert.deepEqual(rb, { ok: true, removed: ['a.png'] })
+  assert.equal(bridge.remainingCapacity(), 3)
+  stop()
+})

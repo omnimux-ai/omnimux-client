@@ -101,4 +101,75 @@ describe('omnimux_models_list read-only catalog tool', () => {
     assert.deepEqual(Object.keys(textRes.defaults).sort(), ['analysis', 'text'])
     assert.equal(textRes.toolModel, 'omnimux:gemini-4-argon')
   })
+
+  it('matches gateway-only multimodal chat models when filtering by legacy vision_chat alias', async () => {
+    const base = readBundledSnapshot().snapshot
+    const customSnapshot = {
+      ...base,
+      models: [
+        ...base.models,
+        {
+          id: 'gw-mm-only',
+          displayName: 'GW MM Only',
+          enableGroups: ['default'],
+          defaultGroup: 'default',
+          groupOrder: ['default'],
+          supportedEndpointTypes: ['openai'],
+          billing: { mode: 'tiered_expr', modelPrice: 0, modelRatio: 1, quotaType: 0, expr: 'tier("base", p + c)' },
+          contract: {
+            model_id: 'gw-mm-only',
+            schemaVersion: '2.0',
+            contractVersion: 'v2-test',
+            execution_status: 'live',
+            family: 'llm',
+            status: 'documented',
+            context_window_tokens: 1048576,
+            max_output_tokens: 65536,
+            operation_ids: ['chat'],
+            operations: [{
+              id: 'chat',
+              executable: true,
+              inputs: [
+                { slot: 'prompt', type: 'text', required: true },
+                { slot: 'video', type: 'video', required: false },
+              ],
+              output: { type: 'text' },
+            }],
+          },
+        },
+        {
+          id: 'gw-text-only',
+          displayName: 'GW Text Only',
+          enableGroups: ['default'],
+          defaultGroup: 'default',
+          groupOrder: ['default'],
+          supportedEndpointTypes: ['openai'],
+          billing: { mode: 'tiered_expr', modelPrice: 0, modelRatio: 1, quotaType: 0, expr: 'tier("base", p + c)' },
+          contract: {
+            model_id: 'gw-text-only',
+            schemaVersion: '2.0',
+            contractVersion: 'v2-test',
+            execution_status: 'live',
+            family: 'llm',
+            status: 'documented',
+            context_window_tokens: 1048576,
+            max_output_tokens: 65536,
+            operation_ids: ['chat'],
+            operations: [{
+              id: 'chat',
+              executable: true,
+              inputs: [{ slot: 'prompt', type: 'text', required: true }],
+              output: { type: 'text' },
+            }],
+          },
+        },
+      ],
+    }
+    const liveCatalog = buildModelCatalog({ env: {}, snapshot: customSnapshot })
+    const tool = registerTool({ listCatalog: () => liveCatalog })
+    const visionList = await tool.execute({ kind: 'text', operation: 'vision_chat', include_groups: false })
+    assert.deepEqual(collectUndefinedPaths(visionList), [])
+    assert.ok(visionList.models.some((row) => row.id === 'gw-mm-only'))
+    assert.equal(visionList.models.some((row) => row.id === 'gw-text-only'), false)
+  })
 })

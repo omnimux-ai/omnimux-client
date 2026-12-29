@@ -210,6 +210,7 @@ async function clickBotRow(page: Page, namePattern: RegExp): Promise<void> {
   const row = page.locator('.omx-bots-tree .omx-bot-line > .omx-bot-session', { hasText: namePattern }).first()
   await row.waitFor({ state: 'visible', timeout: 15_000 })
   const wasCurrent = (await row.getAttribute('aria-current')) === 'page'
+    || (await row.locator('xpath=ancestor::div[@data-row-kind="bot"][1]//button[@data-sub-kind="home" and @aria-current="page"]').count()) > 0
   const prevRightSession = await page.evaluate(
     () => document.querySelector('[data-sidebar-right-session]:not([data-sidebar-right-panel]):not([hidden])')?.getAttribute('data-sidebar-right-session') ?? '',
   )
@@ -228,6 +229,25 @@ async function clickBotRow(page: Page, namePattern: RegExp): Promise<void> {
   )
   await page.locator('[data-composer-card] [contenteditable="true"]').first().waitFor({ state: 'visible', timeout: 15_000 })
   await page.waitForTimeout(250)
+}
+
+async function assertPrivateArchiveBadge(page: Page, expectedCount: number): Promise<void> {
+  const alertTrigger = page.locator('.omx-bots-tree .omx-bots-create-trigger[data-has-alert="true"]')
+  if (expectedCount > 0) {
+    await alertTrigger.waitFor({ state: 'visible', timeout: 10_000 })
+    const trigger = page.locator('.omx-bots-tree .omx-bots-create-trigger').first()
+    await trigger.click()
+    const menu = page.locator('.omx-bot-create-menu').first()
+    const badge = menu.locator('.omx-team-archives-badge').first()
+    await badge.waitFor({ state: 'visible', timeout: 10_000 })
+    assert.equal((await badge.innerText()).trim(), String(expectedCount))
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden', timeout: 10_000 })
+    return
+  }
+  await alertTrigger.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+  assert.equal(await alertTrigger.count(), 0)
+  assert.equal(await page.locator('.omx-bot-create-menu .omx-team-archives-badge').count(), 0)
 }
 
 function collectLevelDbDirs(rootDir: string): string[] {
@@ -1156,9 +1176,7 @@ export async function runBotsM5ParityFlow(
   assert.equal(existsSync(privSecretFile), true, 'Deleting private Bot must NOT delete files on disk')
   assert.equal(readFileSync(privSecretFile, 'utf8'), 'M5_SECRET_VAULT_TOKEN_991\n')
   await ensureLeftSidebarVisible(session.page)
-  const archiveBadge = session.page.locator('.omx-bots-tree .omx-team-archives-badge').first()
-  await archiveBadge.waitFor({ state: 'visible', timeout: 10_000 })
-  assert.equal((await archiveBadge.innerText()).trim(), '1')
+  await assertPrivateArchiveBadge(session.page, 1)
 
   // Switch to an active non-private Bot and wait for Chromium's async LevelDB localStorage
   // flush before SIGKILL so relaunch does not restore the deleted/archived private sessionId.
@@ -1174,7 +1192,7 @@ export async function runBotsM5ParityFlow(
   const postKillArchives = await fetchPrivateArchives(session.page)
   assert.equal(postKillArchives.length, 1, 'privateArchives must survive SIGKILL relaunch')
   assert.equal(postKillArchives[0]?.name, '隐私专员')
-  assert.equal((await session.page.locator('.omx-bots-tree .omx-team-archives-badge').first().innerText()).trim(), '1')
+  await assertPrivateArchiveBadge(session.page, 1)
 
   // Non-private Bot is STILL blocked from reading archived private directory & searchProjects still excludes it.
   gateway.addChatRule({
@@ -1219,7 +1237,16 @@ export async function runBotsM5ParityFlow(
 
   // ── Step 8: TeamSettingsDialog Step-1 -> Cancel -> Dual Themes & 390px Narrow -> Step-2 Confirm Release -> Post-Release Read ──
   await ensureLeftSidebarVisible(session.page)
-  await session.page.locator('.omx-bots-tree button[aria-label="团队设置"], .omx-bots-tree button[aria-label="Team settings"]').first().click()
+  const createMenuBtn = session.page
+    .locator('.omx-bots-tree button[aria-label="新建"], .omx-bots-tree button[aria-label="Create"]')
+    .first()
+  await createMenuBtn.waitFor({ state: 'visible', timeout: 15_000 })
+  await createMenuBtn.click()
+  const teamSettingsItem = session.page
+    .locator('.omx-bot-create-menu [role="menuitem"][aria-label="团队设置"], .omx-bot-create-menu [role="menuitem"][aria-label="Team settings"]')
+    .first()
+  await teamSettingsItem.waitFor({ state: 'visible', timeout: 15_000 })
+  await teamSettingsItem.click()
   const teamDialog = session.page.locator('[role="dialog"]', { hasText: /(?:团队设置|Team settings)/u }).last()
   await teamDialog.waitFor({ state: 'visible', timeout: 10_000 })
 
@@ -1301,8 +1328,7 @@ export async function runBotsM5ParityFlow(
   assert.equal(toastsAfter, toastsBefore, 'Double-confirmed archive release must NOT emit redundant success toast')
 
   assert.deepEqual(await fetchPrivateArchives(session.page), [], 'privateArchives must be empty after release')
-  await session.page.locator('.omx-bots-tree .omx-team-archives-badge').waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
-  assert.equal(await session.page.locator('.omx-bots-tree .omx-team-archives-badge').count(), 0)
+  await assertPrivateArchiveBadge(session.page, 0)
 
   await teamDialog.locator('button[aria-label="关闭"], button[aria-label="Close"]').first().click()
   await teamDialog.waitFor({ state: 'hidden', timeout: 10_000 })

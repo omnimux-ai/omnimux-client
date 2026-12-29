@@ -1,0 +1,1088 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Bots 侧边栏 1:1 对齐参考图演示</title>
+<style>
+  :root {
+    --dsw-static-neutral-00: #ffffff;
+    --dsw-static-neutral-500: #7c828d;
+    --dsw-static-neutral-700: #464a53;
+    --dsw-static-neutral-850: #23252a;
+    --dsw-static-neutral-bluish-600: #556072;
+    --dsw-static-amber-400: #f5c04e;
+    --dsw-static-amber-500: #f09e34;
+    --dsw-static-amber-600: #b8732a;
+    --dsw-static-green-400: #3bd48c;
+    --dsw-static-green-500: #22c55e;
+    --dsw-static-red-400: #f87171;
+    --dsw-static-red-500: #ef4444;
+    --dsw-static-violet-400: #a78bfa;
+    --dsw-static-violet-600: #7c3aed;
+
+    --dsw-alias-bg-base: #151517;
+    --dsw-specific-sidebar-fill: #1b1b1c;
+    --dsw-alias-card-fill: #212123;
+    --dsw-alias-card-fill-hover: #292929;
+    --dsw-alias-bg-layer-2: #2c2c2e;
+    --dsw-alias-bg-module-platform: #353638;
+    --dsw-alias-bg-multi-select: #2b2c2e;
+    --dsw-specific-menu: rgba(48, 49, 54, 0.96);
+    --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+    --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+    --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+    --dsw-alias-label-primary: #f9fafb;
+    --dsw-alias-label-secondary: #cfd3d6;
+    --dsw-alias-label-tertiary: #adb2b8;
+    --dsw-alias-label-on-color: #ffffff;
+    --dsw-alias-brand-primary: #b0b2ff;
+    --dsw-alias-state-business-primary: #8cc2ff;
+    --dsw-alias-state-business-tertiary: rgba(140, 194, 255, 0.14);
+    --dsw-alias-state-warn-primary: #f5b947;
+    --dsw-alias-state-warn-label: #fbbf24;
+    --dsw-alias-state-warn-tertiary: rgba(245, 185, 71, 0.16);
+    --dsw-alias-state-success-primary: #4ade80;
+    --dsw-alias-state-error-primary: #f87171;
+    --dsw-alias-state-idle-primary: #6b7280;
+    --omnimux-accent-ring: rgba(176, 178, 255, 0.62);
+    --dsw-elevation-prominent: 0 12px 32px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    --dsw-radius-xs: 4px;
+    --dsw-radius-sm: 8px;
+    --dsw-radius-md: 12px;
+    --dsw-radius-lg: 16px;
+    --omx-state-running: #22c55e;
+  }
+
+  html[data-theme="light"] {
+    --dsw-alias-bg-base: #ffffff;
+    --dsw-specific-sidebar-fill: #f9fafb;
+    --dsw-alias-card-fill: #fafafa;
+    --dsw-alias-card-fill-hover: #f2f3f5;
+    --dsw-alias-bg-layer-2: #ffffff;
+    --dsw-alias-bg-module-platform: #f1f2f4;
+    --dsw-alias-bg-multi-select: #e9ecf1;
+    --dsw-specific-menu: rgba(248, 249, 250, 0.96);
+    --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+    --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.10);
+    --dsw-alias-border-l1: rgba(0, 0, 0, 0.05);
+    --dsw-alias-border-l2: rgba(0, 0, 0, 0.10);
+    --dsw-alias-border-l3: rgba(0, 0, 0, 0.14);
+    --dsw-alias-label-primary: #0f1115;
+    --dsw-alias-label-secondary: #4e545f;
+    --dsw-alias-label-tertiary: #606772;
+    --dsw-alias-brand-primary: #4f46e5;
+    --dsw-alias-state-business-primary: #2563eb;
+    --dsw-alias-state-business-tertiary: rgba(37, 99, 235, 0.10);
+    --dsw-alias-state-warn-primary: #d97706;
+    --dsw-alias-state-warn-label: #b45309;
+    --dsw-alias-state-warn-tertiary: rgba(217, 119, 6, 0.12);
+    --dsw-alias-state-success-primary: #15803d;
+    --dsw-alias-state-error-primary: #dc2626;
+    --dsw-alias-state-idle-primary: #9ca3af;
+    --omnimux-accent-ring: rgba(79, 70, 229, 0.72);
+    --dsw-elevation-prominent: 0 12px 32px rgba(15, 17, 21, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  }
+
+  [data-color="orange"] { --omnimux-bots-tint: var(--dsw-static-amber-500); }
+  [data-color="green"] { --omnimux-bots-tint: var(--dsw-static-green-500); }
+  [data-color="red"] { --omnimux-bots-tint: var(--dsw-static-red-500); }
+  [data-color="blue"] { --omnimux-bots-tint: #4e9bf0; }
+  [data-color="cyan"] { --omnimux-bots-tint: #4cb4d8; }
+  [data-color="violet"] { --omnimux-bots-tint: var(--dsw-static-violet-400); }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .demo-shell {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 16px;
+    display: grid;
+    gap: 16px;
+  }
+
+  .demo-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: var(--dsw-radius-md);
+    background: var(--dsw-alias-card-fill);
+    border: 1px solid var(--dsw-alias-border-l2);
+  }
+
+  .demo-toolbar h1 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .demo-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .ctl-group {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 999px;
+    corner-shape: round;
+    background: var(--dsw-alias-bg-module-platform);
+  }
+
+  .ctl-btn {
+    appearance: none;
+    border: 0;
+    border-radius: 999px;
+    corner-shape: round;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 11px;
+    cursor: pointer;
+  }
+
+  .ctl-btn[aria-pressed="true"] {
+    background: var(--dsw-alias-bg-multi-select);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .demo-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 24px;
+    align-items: flex-start;
+  }
+
+  .demo-pane-wrap {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .demo-pane-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .sidebar-frame {
+    width: var(--demo-sidebar-width, 240px);
+    min-height: 440px;
+    background: var(--dsw-specific-sidebar-fill);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: 14px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* Actual component styles mirroring plugins/plugins/omnimux-bots/src/client/styles.css */
+  .omx-bots-tree {
+    --omx-sidebar-row-top-lh: 20px;
+    --omx-sidebar-row-gap: 2px;
+    --omx-sidebar-row-sub-lh: 18px;
+    --omx-sidebar-tile-size: 38px;
+    --omx-sidebar-avatar-size: 30px;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 8px 10px 10px;
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .omx-bot-line {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    margin-bottom: 4px;
+  }
+
+  .omx-bots-header-line {
+    min-height: 32px;
+    margin-bottom: 6px;
+    padding: 0 4px;
+  }
+
+  .omx-bot-group {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 28px;
+    padding: 2px 4px;
+    border-radius: var(--dsw-radius-sm);
+    color: var(--dsw-alias-label-tertiary);
+    font: inherit;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .omx-bot-group:hover {
+    color: var(--dsw-alias-label-secondary);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  .omx-header-icon-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--dsw-radius-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    color: var(--dsw-alias-label-tertiary);
+    cursor: pointer;
+    position: relative;
+  }
+
+  .omx-header-icon-btn:hover,
+  .omx-header-icon-btn[aria-expanded="true"] {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .omx-header-icon-btn[data-has-alert="true"]::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    corner-shape: round;
+    background: var(--dsw-alias-state-warn-primary);
+  }
+
+  .omx-attention-pill {
+    appearance: none;
+    border: 0;
+    background: var(--dsw-alias-state-warn-tertiary);
+    color: var(--dsw-alias-state-warn-label);
+    border-radius: 999px;
+    corner-shape: round;
+    height: 22px;
+    padding: 0 7px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    cursor: pointer;
+  }
+
+  .omx-bots-search-wrap {
+    position: relative;
+    padding: 0 2px 8px;
+  }
+
+  .omx-bots-search-wrap[hidden] { display: none; }
+
+  .omx-bots-search-input {
+    width: 100%;
+    height: 32px;
+    padding: 0 28px 0 10px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-md);
+    background: var(--dsw-alias-card-fill);
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 13px;
+    outline: none;
+  }
+
+  .omx-bots-search-input:focus {
+    border-color: var(--dsw-alias-brand-primary);
+    box-shadow: 0 0 0 2px var(--omnimux-accent-ring);
+  }
+
+  .omx-bot-session {
+    --omx-row-cutout: var(--dsw-specific-sidebar-fill);
+    box-sizing: border-box;
+    appearance: none;
+    display: flex;
+    align-items: center;
+    text-align: start;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+    flex: 1 1 auto;
+    min-height: 52px;
+    padding: 6px 10px 6px 8px;
+    border: 1px solid transparent;
+    border-radius: var(--dsw-radius-md);
+    color: var(--dsw-alias-label-primary);
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+    transition: background-color 120ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .omx-bot-session:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    --omx-row-cutout: var(--dsw-alias-card-fill-hover);
+  }
+
+  .omx-bot-session[aria-current="page"] {
+    background: var(--dsw-alias-bg-multi-select);
+    --omx-row-cutout: var(--dsw-alias-bg-multi-select);
+  }
+
+  .omx-bot-avatar-slot {
+    position: relative;
+    flex: none;
+    width: var(--omx-sidebar-tile-size);
+    height: var(--omx-sidebar-tile-size);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .omx-bot-avatar-tile {
+    width: 100%;
+    height: 100%;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: color-mix(in srgb, var(--omnimux-bots-tint, var(--dsw-static-green-500)) 22%, var(--dsw-alias-card-fill));
+    border: 1px solid var(--dsw-alias-border-l1);
+    overflow: hidden;
+  }
+
+  .omx-group-avatar-cluster {
+    position: relative;
+    width: var(--omx-sidebar-tile-size);
+    height: var(--omx-sidebar-tile-size);
+    flex: none;
+    display: inline-block;
+  }
+
+  .omx-group-avatar-disc {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    corner-shape: round;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: color-mix(in srgb, var(--omnimux-bots-tint, var(--dsw-static-green-500)) 24%, var(--dsw-alias-card-fill));
+    border: 1px solid var(--dsw-alias-border-l1);
+    overflow: hidden;
+  }
+
+  .omx-group-avatar-back {
+    top: 0;
+    right: 0;
+  }
+
+  .omx-group-avatar-front {
+    bottom: 0;
+    left: 0;
+    box-shadow: 0 0 0 2px var(--omx-row-cutout);
+  }
+
+  .omx-bot-status-dot {
+    display: block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    corner-shape: round;
+    background: var(--dsw-alias-state-idle-primary);
+  }
+
+  .omx-bot-avatar-corner-dot {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    box-shadow: 0 0 0 2px var(--omx-row-cutout);
+  }
+
+  .omx-bot-status-dot[data-state="running"] { background: var(--omx-state-running); }
+  .omx-bot-status-dot[data-state="waitingApproval"] { background: var(--dsw-alias-state-warn-primary); }
+  .omx-bot-status-dot[data-state="failed"] { background: var(--dsw-alias-state-error-primary); }
+
+  .omx-bot-row-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--omx-sidebar-row-gap);
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .omx-bot-row-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    line-height: var(--omx-sidebar-row-top-lh);
+  }
+
+  .omx-bot-row-name {
+    min-width: 0;
+    flex: 0 1 auto;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .omx-bot-row-time {
+    margin-inline-start: auto;
+    flex: 0 0 auto;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--dsw-alias-label-tertiary);
+    font-variant-numeric: tabular-nums;
+    transition: opacity 120ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .omx-bot-row-sub {
+    font-size: 13px;
+    line-height: var(--omx-sidebar-row-sub-lh);
+    color: var(--dsw-alias-label-tertiary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html[data-theme="light"] .omx-bot-row-sub {
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .omx-bot-row-sub[data-urgent="true"] {
+    color: var(--dsw-alias-state-warn-label);
+    font-weight: 500;
+  }
+
+  .omx-bot-urgent-badge {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    corner-shape: round;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    background: var(--dsw-alias-state-warn-tertiary);
+    color: var(--dsw-alias-state-warn-label);
+  }
+
+  .omx-bot-row-end-controls {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .omx-bot-line:hover .omx-bot-row-end-controls,
+  .omx-bot-line:focus-within .omx-bot-row-end-controls,
+  .omx-bot-line[data-force-hover="true"] .omx-bot-row-end-controls {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .omx-bot-line:hover > .omx-bot-session .omx-bot-row-time,
+  .omx-bot-line:focus-within > .omx-bot-session .omx-bot-row-time,
+  .omx-bot-line[data-force-hover="true"] > .omx-bot-session .omx-bot-row-time {
+    opacity: 0;
+  }
+
+  .omx-bot-line:hover > .omx-bot-session[data-row-kind="bot"] .omx-bot-row-body,
+  .omx-bot-line:focus-within > .omx-bot-session[data-row-kind="bot"] .omx-bot-row-body,
+  .omx-bot-line[data-force-hover="true"] > .omx-bot-session[data-row-kind="bot"] .omx-bot-row-body {
+    mask-image: linear-gradient(to left, transparent 58px, currentColor 78px);
+    -webkit-mask-image: linear-gradient(to left, transparent 58px, currentColor 78px);
+  }
+
+  .omx-ctrl-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--dsw-alias-label-secondary);
+    cursor: pointer;
+  }
+
+  .omx-ctrl-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .omx-bot-children {
+    margin-inline-start: 12px;
+    padding: 2px 0 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .omx-bot-children[hidden] { display: none; }
+
+  .omx-bot-children .omx-bot-session {
+    min-height: 36px;
+    padding: 6px 10px 6px 12px;
+    border-radius: 10px;
+    gap: 8px;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .omx-bot-children .omx-bot-session .omx-bot-row-name {
+    flex: 1 1 auto;
+    color: inherit;
+    font-weight: 500;
+  }
+
+  .omx-bot-children .omx-bot-session[aria-current="page"] {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-bg-multi-select);
+  }
+
+  .omx-bot-children .omx-bot-session[aria-current="page"] .omx-bot-row-time {
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .omx-bot-section-block {
+    margin-top: 8px;
+    padding: 4px;
+    border-radius: var(--dsw-radius-md);
+    background: color-mix(in srgb, var(--omnimux-bots-tint, var(--dsw-alias-bg-module-platform)) 10%, transparent);
+  }
+
+  .omx-bot-section-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .omx-bot-section-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    corner-shape: round;
+    background: var(--omnimux-bots-tint);
+  }
+
+  /* Avatar vector art */
+  .omx-avatar {
+    --omx-avatar-ink: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--omnimux-bots-tint);
+  }
+  .omx-avatar[data-color="orange"],
+  .omx-avatar[data-color="cyan"],
+  .omx-avatar[data-color="blue"] {
+    --omx-avatar-ink: var(--dsw-static-neutral-850);
+  }
+  .omx-avatar svg { display: block; overflow: visible; }
+  .omx-avatar .av-body { fill: var(--omnimux-bots-tint); stroke: color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent); stroke-width: 0.9; }
+  .omx-avatar .av-tint { fill: var(--omnimux-bots-tint); }
+  .omx-avatar .av-ink { fill: var(--omx-avatar-ink); }
+  .omx-avatar .av-eye { fill: var(--omx-avatar-ink); }
+  .omx-avatar .av-tint-line { fill: none; stroke: var(--omnimux-bots-tint); }
+  .omx-avatar .av-outlined { stroke: color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent); stroke-width: 0.8; paint-order: stroke; }
+
+  /* L2 opaque popovers (NO backdrop-filter) */
+  .omx-bot-create-menu,
+  .omx-bot-hover-popover {
+    background: var(--dsw-specific-menu);
+    color: var(--dsw-alias-label-primary);
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: var(--dsw-radius-lg);
+    box-shadow: var(--dsw-elevation-prominent);
+  }
+
+  .omx-bot-create-menu {
+    width: 176px;
+    padding: 6px;
+    display: grid;
+    gap: 2px;
+  }
+
+  .omx-menu-item {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 13px;
+    padding: 7px 10px;
+    border-radius: var(--dsw-radius-sm);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-align: start;
+    cursor: pointer;
+  }
+  .omx-menu-item:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .omx-menu-sep { height: 1px; background: var(--dsw-alias-border-l1); margin: 4px 6px; }
+
+  .omx-bot-hover-popover {
+    width: 304px;
+    padding: 12px;
+  }
+
+  .omx-hover-card-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .omx-hover-card-avatar {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: color-mix(in srgb, var(--omnimux-bots-tint) 22%, var(--dsw-alias-card-fill));
+    border: 1px solid var(--dsw-alias-border-l1);
+    flex: none;
+  }
+
+  .omx-hover-card-meta {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .omx-hover-card-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .omx-hover-card-name {
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .omx-bot-role-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--dsw-alias-bg-module-platform);
+    color: var(--dsw-alias-label-secondary);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .omx-bot-main-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    corner-shape: round;
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+  }
+
+  .omx-hover-card-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .omx-hover-status-ring {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    corner-shape: round;
+    border: 1.5px solid var(--dsw-alias-label-tertiary);
+  }
+
+  .omx-hover-card-divider {
+    height: 1px;
+    margin: 10px 0 8px;
+    background: var(--dsw-alias-border-l1);
+  }
+
+  .omx-hover-card-body {
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .omx-hover-card-age {
+    color: var(--dsw-alias-label-tertiary);
+    margin-inline-end: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .demo-popovers-col {
+    display: grid;
+    gap: 14px;
+    align-content: start;
+  }
+</style>
+</head>
+<body>
+<div class="demo-shell">
+  <div class="demo-toolbar">
+    <h1>Bots 侧边栏 1:1 对齐演示</h1>
+    <div class="demo-controls">
+      <div class="ctl-group" role="group" aria-label="主题">
+        <button class="ctl-btn" type="button" data-set-theme="dark" aria-pressed="true">深色</button>
+        <button class="ctl-btn" type="button" data-set-theme="light" aria-pressed="false">浅色</button>
+      </div>
+      <div class="ctl-group" role="group" aria-label="侧栏宽度">
+        <button class="ctl-btn" type="button" data-set-width="240px" aria-pressed="true">240px</button>
+        <button class="ctl-btn" type="button" data-set-width="220px" aria-pressed="false">220px</button>
+        <button class="ctl-btn" type="button" data-set-width="358px" aria-pressed="false">窄屏 390</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="demo-grid">
+    <div class="demo-pane-wrap">
+      <div class="demo-pane-label">静止态（对齐图 2）</div>
+      <div class="sidebar-frame" id="pane-rest">
+        <section class="omx-bots-tree" aria-label="Bots">
+          <div class="omx-bot-line omx-bots-header-line">
+            <button type="button" class="omx-bot-group" aria-expanded="true" id="demo-toggle-bots">Bots</button>
+            <button type="button" class="omx-header-icon-btn" id="demo-search-btn" aria-label="搜索 Bot 或任务" aria-expanded="false">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+            </button>
+            <button type="button" class="omx-header-icon-btn" aria-label="新建">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+            </button>
+          </div>
+          <div class="omx-bots-search-wrap" id="demo-search-wrap" hidden>
+            <input class="omx-bots-search-input" type="search" placeholder="搜索 Bot 或任务" aria-label="搜索 Bot 或任务" />
+          </div>
+          <div id="demo-bots-list">
+            <!-- Group row -->
+            <div class="omx-bot-line" data-row-kind="group">
+              <button type="button" class="omx-bot-session" data-row-kind="group">
+                <span class="omx-group-avatar-cluster" aria-hidden="true">
+                  <span class="omx-group-avatar-disc omx-group-avatar-back" data-color="cyan">
+                    <span class="omx-avatar" data-color="cyan"><svg viewBox="20 14 80 88" width="18" height="18"><path class="av-body" d="M 58 17 C 66 20 68 27 67 31 C 82 34 92 46 91 60 C 91 73 95 81 96 88 C 97 93 93 98 87 98 C 81 98 78 93 73 93 C 67 93 66 99 60 99 C 54 99 52 93 47 93 C 41 93 39 98 33 98 C 27 98 23 93 24 88 C 26 81 29 73 28 60 C 28 46 37 35 51 31 C 56 29 59 23 55 18 Z"/><rect class="av-eye" x="43" y="48" width="8.8" height="18" rx="4.4"/><rect class="av-eye" x="68" y="48" width="8.8" height="18" rx="4.4"/></svg></span>
+                  </span>
+                  <span class="omx-group-avatar-disc omx-group-avatar-front" data-color="orange">
+                    <span class="omx-avatar" data-color="orange"><svg viewBox="20 14 80 88" width="18" height="18"><path class="av-body" d="M 59 25 C 63 26 64 30 64 31 C 68 32 71 33 74 34 C 77 24 83 18 86 20 C 89 22 90 32 88 41 C 91 47 92 54 92 61 C 92 73 95 81 96 87 C 97 93 93 98 87 98 C 81 98 78 93 73 93 C 67 93 66 99 60 99 C 54 99 52 93 47 93 C 41 93 39 98 33 98 C 27 98 23 93 24 87 C 25 81 28 73 28 61 C 27 54 28 47 31 41 C 29 32 30 22 33 20 C 36 18 42 24 46 34 C 49 33 52 32 56 31 Z"/><rect class="av-eye" x="42" y="50" width="8.8" height="18" rx="4.4"/><rect class="av-eye" x="69" y="50" width="8.8" height="18" rx="4.4"/></svg></span>
+                  </span>
+                </span>
+                <span class="omx-bot-row-body">
+                  <span class="omx-bot-row-top">
+                    <span class="omx-bot-row-name">测试</span>
+                  </span>
+                  <span class="omx-bot-row-sub">测试专员、社媒运营负责人</span>
+                </span>
+              </button>
+            </div>
+
+            <!-- Expanded active Bot row -->
+            <div data-row-kind="bot">
+              <div class="omx-bot-line">
+                <button type="button" class="omx-bot-session" data-row-kind="bot">
+                  <span class="omx-bot-avatar-slot">
+                    <span class="omx-bot-avatar-tile" data-color="cyan">
+                      <span class="omx-avatar" data-color="cyan"><svg viewBox="20 14 80 88" width="30" height="30"><path class="av-body" d="M 58 17 C 66 20 68 27 67 31 C 82 34 92 46 91 60 C 91 73 95 81 96 88 C 97 93 93 98 87 98 C 81 98 78 93 73 93 C 67 93 66 99 60 99 C 54 99 52 93 47 93 C 41 93 39 98 33 98 C 27 98 23 93 24 88 C 26 81 29 73 28 60 C 28 46 37 35 51 31 C 56 29 59 23 55 18 Z"/><rect class="av-eye" x="44" y="49" width="7.4" height="16" rx="3.7"/><rect class="av-eye" x="69" y="49" width="7.4" height="16" rx="3.7"/></svg></span>
+                    </span>
+                  </span>
+                  <span class="omx-bot-row-body">
+                    <span class="omx-bot-row-top">
+                      <span class="omx-bot-row-name">社媒运营负责人</span>
+                      <span class="omx-bot-row-time">26天</span>
+                    </span>
+                    <span class="omx-bot-row-sub">你好！你想让我先跟进哪项社媒工作...</span>
+                  </span>
+                </button>
+                <span class="omx-bot-row-end-controls">
+                  <button type="button" class="omx-ctrl-btn" aria-label="新建任务">+</button>
+                  <button type="button" class="omx-ctrl-btn" aria-label="折叠">⌄</button>
+                </span>
+              </div>
+              <div class="omx-bot-children">
+                <button type="button" class="omx-bot-session" aria-current="page">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7.2 8 2.6l5.5 4.6v6a.8.8 0 0 1-.8.8H3.3a.8.8 0 0 1-.8-.8v-6Z"/><path d="M6.2 14V9.6h3.6V14"/></svg>
+                  <span class="omx-bot-row-name">主聊天</span>
+                  <span class="omx-bot-row-time">26天</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Collapsed inactive Bot rows -->
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-session" data-row-kind="bot">
+                <span class="omx-bot-avatar-slot">
+                  <span class="omx-bot-avatar-tile" data-color="orange">
+                    <span class="omx-avatar" data-color="orange"><svg viewBox="20 14 80 88" width="30" height="30"><path class="av-body" d="M 59 25 C 63 26 64 30 64 31 C 68 32 71 33 74 34 C 77 24 83 18 86 20 C 89 22 90 32 88 41 C 91 47 92 54 92 61 C 92 73 95 81 96 87 C 97 93 93 98 87 98 C 81 98 78 93 73 93 C 67 93 66 99 60 99 C 54 99 52 93 47 93 C 41 93 39 98 33 98 C 27 98 23 93 24 87 C 25 81 28 73 28 61 C 27 54 28 47 31 41 C 29 32 30 22 33 20 C 36 18 42 24 46 34 C 49 33 52 32 56 31 Z"/><rect class="av-eye" x="43" y="51" width="7.4" height="16" rx="3.7"/><rect class="av-eye" x="70" y="51" width="7.4" height="16" rx="3.7"/></svg></span>
+                  </span>
+                </span>
+                <span class="omx-bot-row-body">
+                  <span class="omx-bot-row-top">
+                    <span class="omx-bot-row-name">测试专员</span>
+                    <span class="omx-bot-row-time">16天</span>
+                  </span>
+                  <span class="omx-bot-row-sub">Interrupted by user</span>
+                </span>
+              </button>
+            </div>
+
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-session" data-row-kind="bot">
+                <span class="omx-bot-avatar-slot">
+                  <span class="omx-bot-avatar-tile" data-color="green">
+                    <span class="omx-avatar" data-color="green"><svg viewBox="20 14 80 88" width="30" height="30"><path class="av-body" d="M 58 17 C 66 20 68 27 67 31 C 82 34 92 46 91 60 C 91 73 95 81 96 88 C 97 93 93 98 87 98 C 81 98 78 93 73 93 C 67 93 66 99 60 99 C 54 99 52 93 47 93 C 41 93 39 98 33 98 C 27 98 23 93 24 88 C 26 81 29 73 28 60 C 28 46 37 35 51 31 C 56 29 59 23 55 18 Z"/><rect class="av-eye" x="44" y="49" width="7.4" height="16" rx="3.7"/><rect class="av-eye" x="69" y="49" width="7.4" height="16" rx="3.7"/></svg></span>
+                  </span>
+                </span>
+                <span class="omx-bot-row-body">
+                  <span class="omx-bot-row-top">
+                    <span class="omx-bot-row-name">社媒研究员</span>
+                    <span class="omx-bot-row-time">19天</span>
+                  </span>
+                  <span class="omx-bot-row-sub">研究复盘</span>
+                </span>
+              </button>
+            </div>
+
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-session" data-row-kind="bot">
+                <span class="omx-bot-avatar-slot">
+                  <span class="omx-bot-avatar-tile" data-color="red">
+                    <span class="omx-avatar" data-color="red"><svg viewBox="20 14 80 88" width="30" height="30"><path class="av-body" d="M 59 25 C 63 26 64 30 64 31 C 68 32 71 33 74 34 C 77 24 83 18 86 20 C 89 22 90 32 88 41 C 91 47 92 54 92 61 C 92 73 95 81 96 87 C 97 93 93 98 87 98 C 81 98 78 93 73 93 C 67 93 66 99 60 99 C 54 99 52 93 47 93 C 41 93 39 98 33 98 C 27 98 23 93 24 87 C 25 81 28 73 28 61 C 27 54 28 47 31 41 C 29 32 30 22 33 20 C 36 18 42 24 46 34 C 49 33 52 32 56 31 Z"/><rect class="av-eye" x="43" y="51" width="7.4" height="16" rx="3.7"/><rect class="av-eye" x="70" y="51" width="7.4" height="16" rx="3.7"/></svg></span>
+                  </span>
+                </span>
+                <span class="omx-bot-row-body">
+                  <span class="omx-bot-row-top">
+                    <span class="omx-bot-row-name">内容创作专家</span>
+                    <span class="omx-bot-row-time">19天</span>
+                  </span>
+                  <span class="omx-bot-row-sub">内容创作</span>
+                </span>
+              </button>
+            </div>
+
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-session" data-row-kind="bot">
+                <span class="omx-bot-avatar-slot">
+                  <span class="omx-bot-avatar-tile" data-color="blue">
+                    <span class="omx-avatar" data-color="blue"><svg viewBox="20 14 80 88" width="30" height="30"><path class="av-body" d="M 58 17 C 66 20 68 27 67 31 C 82 34 92 46 91 60 C 91 73 95 81 96 88 C 97 93 93 98 87 98 C 81 98 78 93 73 93 C 67 93 66 99 60 99 C 54 99 52 93 47 93 C 41 93 39 98 33 98 C 27 98 23 93 24 88 C 26 81 29 73 28 60 C 28 46 37 35 51 31 C 56 29 59 23 55 18 Z"/><rect class="av-eye" x="44" y="49" width="7.4" height="16" rx="3.7"/><rect class="av-eye" x="69" y="49" width="7.4" height="16" rx="3.7"/></svg></span>
+                  </span>
+                </span>
+                <span class="omx-bot-row-body">
+                  <span class="omx-bot-row-top">
+                    <span class="omx-bot-row-name">视觉制作专家</span>
+                    <span class="omx-bot-row-time">19天</span>
+                  </span>
+                  <span class="omx-bot-row-sub">视觉制作</span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div class="demo-pane-wrap">
+      <div class="demo-pane-label">活跃态、悬停控件与分组</div>
+      <div class="sidebar-frame">
+        <section class="omx-bots-tree" aria-label="Bots 活跃态">
+          <div class="omx-bot-line omx-bots-header-line">
+            <button type="button" class="omx-bot-group">Bots</button>
+            <button type="button" class="omx-attention-pill">待处理 2</button>
+            <button type="button" class="omx-header-icon-btn" aria-label="搜索 Bot 或任务">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+            </button>
+            <button type="button" class="omx-header-icon-btn" data-has-alert="true" aria-label="新建">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+            </button>
+          </div>
+          <div class="omx-bot-line" data-force-hover="true">
+            <button type="button" class="omx-bot-session" data-row-kind="bot">
+              <span class="omx-bot-avatar-slot">
+                <span class="omx-bot-avatar-tile" data-color="cyan">
+                  <span class="omx-avatar" data-color="cyan"><svg viewBox="20 14 80 88" width="30" height="30"><path class="av-body" d="M 58 17 C 66 20 68 27 67 31 C 82 34 92 46 91 60 C 91 73 95 81 96 88 C 97 93 93 98 87 98 C 81 98 78 93 73 93 C 67 93 66 99 60 99 C 54 99 52 93 47 93 C 41 93 39 98 33 98 C 27 98 23 93 24 88 C 26 81 29 73 28 60 C 28 46 37 35 51 31 C 56 29 59 23 55 18 Z"/><rect class="av-eye" x="44" y="49" width="7.4" height="16" rx="3.7"/><rect class="av-eye" x="69" y="49" width="7.4" height="16" rx="3.7"/></svg></span>
+                </span>
+                <span class="omx-bot-status-dot omx-bot-avatar-corner-dot" data-state="running"></span>
+              </span>
+              <span class="omx-bot-row-body">
+                <span class="omx-bot-row-top">
+                  <span class="omx-bot-row-name">社媒运营负责人</span>
+                  <span class="omx-bot-row-time">2分</span>
+                </span>
+                <span class="omx-bot-row-sub">运行中</span>
+              </span>
+            </button>
+            <span class="omx-bot-row-end-controls">
+              <button type="button" class="omx-ctrl-btn" aria-label="新建任务">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+              </button>
+              <button type="button" class="omx-ctrl-btn" aria-label="展开">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 4 4 4-4 4"/></svg>
+              </button>
+            </span>
+          </div>
+          <div class="omx-bot-section-block" data-color="orange">
+            <div class="omx-bot-section-head">
+              <span class="omx-bot-section-dot" data-color="orange"></span>
+              <span>发布审核组</span>
+            </div>
+            <div class="omx-bot-line">
+              <button type="button" class="omx-bot-session" data-row-kind="bot">
+                <span class="omx-bot-avatar-slot">
+                  <span class="omx-bot-avatar-tile" data-color="green">
+                    <span class="omx-avatar" data-color="green"><svg viewBox="20 14 80 88" width="30" height="30"><path class="av-body" d="M 58 17 C 66 20 68 27 67 31 C 82 34 92 46 91 60 C 91 73 95 81 96 88 C 97 93 93 98 87 98 C 81 98 78 93 73 93 C 67 93 66 99 60 99 C 54 99 52 93 47 93 C 41 93 39 98 33 98 C 27 98 23 93 24 88 C 26 81 29 73 28 60 C 28 46 37 35 51 31 C 56 29 59 23 55 18 Z"/><rect class="av-eye" x="44" y="49" width="7.4" height="16" rx="3.7"/><rect class="av-eye" x="69" y="49" width="7.4" height="16" rx="3.7"/></svg></span>
+                  </span>
+                  <span class="omx-bot-status-dot omx-bot-avatar-corner-dot" data-state="waitingApproval"></span>
+                </span>
+                <span class="omx-bot-row-body">
+                  <span class="omx-bot-row-top">
+                    <span class="omx-bot-row-name">发布审核专家</span>
+                    <span class="omx-bot-row-time">刚刚</span>
+                  </span>
+                  <span class="omx-bot-row-sub" data-urgent="true">2 项待确认</span>
+                </span>
+                <span class="omx-bot-urgent-badge">2</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div class="demo-popovers-col">
+      <div class="demo-pane-wrap">
+        <div class="demo-pane-label">「+」新建菜单（L2 不透底）</div>
+        <div class="omx-bot-create-menu" role="menu">
+          <button type="button" class="omx-menu-item" role="menuitem">新建 Bot</button>
+          <button type="button" class="omx-menu-item" role="menuitem">新建群聊</button>
+          <button type="button" class="omx-menu-item" role="menuitem">新建分组</button>
+          <div class="omx-menu-sep" role="separator"></div>
+          <button type="button" class="omx-menu-item" role="menuitem">团队设置</button>
+        </div>
+      </div>
+
+      <div class="demo-pane-wrap">
+        <div class="demo-pane-label">悬停详情浮卡（L2 不透底，无中点）</div>
+        <div class="omx-bot-hover-popover" role="region" aria-label="社媒运营负责人 详情预览">
+          <div class="omx-hover-card-head">
+            <span class="omx-hover-card-avatar" data-color="cyan">
+              <span class="omx-avatar" data-color="cyan"><svg viewBox="20 14 80 88" width="32" height="32"><path class="av-body" d="M 58 17 C 66 20 68 27 67 31 C 82 34 92 46 91 60 C 91 73 95 81 96 88 C 97 93 93 98 87 98 C 81 98 78 93 73 93 C 67 93 66 99 60 99 C 54 99 52 93 47 93 C 41 93 39 98 33 98 C 27 98 23 93 24 88 C 26 81 29 73 28 60 C 28 46 37 35 51 31 C 56 29 59 23 55 18 Z"/><rect class="av-eye" x="44" y="49" width="7.4" height="16" rx="3.7"/><rect class="av-eye" x="69" y="49" width="7.4" height="16" rx="3.7"/></svg></span>
+            </span>
+            <div class="omx-hover-card-meta">
+              <div class="omx-hover-card-title-row">
+                <span class="omx-hover-card-name">社媒运营负责人</span>
+                <span class="omx-bot-main-badge">主 Bot</span>
+                <span class="omx-bot-role-tag">运营统筹</span>
+              </div>
+              <div class="omx-hover-card-status">
+                <span class="omx-hover-status-ring"></span>
+                <span>空闲</span>
+              </div>
+            </div>
+          </div>
+          <div class="omx-hover-card-divider"></div>
+          <div class="omx-hover-card-body">
+            <span class="omx-hover-card-age">26 天前</span>
+            <span>你好！你想让我先跟进哪项社媒工作？本周选题与排期表已整理完成。</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  document.querySelectorAll('[data-set-theme]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const theme = btn.getAttribute('data-set-theme')
+      document.documentElement.setAttribute('data-theme', theme)
+      document.querySelectorAll('[data-set-theme]').forEach(b => {
+        b.setAttribute('aria-pressed', String(b === btn))
+      })
+    })
+  })
+  document.querySelectorAll('[data-set-width]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const width = btn.getAttribute('data-set-width')
+      document.documentElement.style.setProperty('--demo-sidebar-width', width)
+      document.querySelectorAll('[data-set-width]').forEach(b => {
+        b.setAttribute('aria-pressed', String(b === btn))
+      })
+    })
+  })
+  const searchBtn = document.getElementById('demo-search-btn')
+  const searchWrap = document.getElementById('demo-search-wrap')
+  searchBtn?.addEventListener('click', () => {
+    const open = searchWrap.hasAttribute('hidden')
+    if (open) {
+      searchWrap.removeAttribute('hidden')
+      searchBtn.setAttribute('aria-expanded', 'true')
+      searchWrap.querySelector('input')?.focus()
+    } else {
+      searchWrap.setAttribute('hidden', '')
+      searchBtn.setAttribute('aria-expanded', 'false')
+    }
+  })
+</script>
+</body>
+</html>

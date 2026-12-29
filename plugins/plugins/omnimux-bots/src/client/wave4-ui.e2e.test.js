@@ -143,6 +143,9 @@ test('W4-5: BotTree filters unspaced CJK/Latin, role, and NFD bot names cleanly'
     }))
   })
 
+  const searchToggle = dom.window.document.querySelector('[data-omx-search-toggle="true"]')
+  assert.ok(searchToggle, 'Expected sidebar search toggle button')
+  await React.act(async () => { searchToggle.click() })
   const input = dom.window.document.querySelector('input[type="search"], input[aria-label]')
   assert.ok(input, 'Expected sidebar search input')
 

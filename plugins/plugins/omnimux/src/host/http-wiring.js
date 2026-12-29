@@ -8,6 +8,7 @@ import { registerSessionModelRoutes } from '../session/http.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { registerCreativeBriefRoutes } from '../tools/creative-brief-http.js'
 import { registerWorkbenchHttpRoutes } from '../workbench/http-routes.js'
+import { registerInteractiveConfirmRoutes } from '../tools/interactive-confirm-http.js'
 import { registerBotRoutes } from './bot-http.js'
 import { mountHubHttp } from './http.js'
 import { hubHomeDir } from './paths.js'
@@ -58,6 +59,7 @@ export function mountHostInjectedRoutes(ctx, deps) {
     hubEvents,
     mailbox,
     creativeBrief,
+    interactiveConfirm,
     httpDeps,
     ffmpegResolver,
     sessionModelPreference,
@@ -105,6 +107,12 @@ export function mountHostInjectedRoutes(ctx, deps) {
         creativeBrief,
         getConnection: () => ctx.get?.('connection'),
       }), 'omnimux: creative brief HTTP')
+    }
+    if (interactiveConfirm) {
+      httpCtx.effect(() => registerInteractiveConfirmRoutes(server, {
+        interactiveConfirm,
+        getConnection: () => ctx.get?.('connection'),
+      }), 'omnimux: interactive confirm HTTP')
     }
 
     const readRuntimeSettings = () => Object.assign(

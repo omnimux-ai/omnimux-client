@@ -445,3 +445,87 @@ test('suno-sounds guardSubmit, jev judgment adapter_missing, and gemini-4-argon 
   assert.equal(jev?.selectable, false)
   assert.deepEqual(projected.gateway.adapterUnsupported, ['jev'])
 })
+
+test('Gateway Contract v2 derives vision_chat and document_analyze aliases strictly from declared chat input modalities', () => {
+  const base = structuredClone(bundled)
+  const makeChatModel = (id, inputs) => ({
+    id,
+    displayName: id,
+    enableGroups: ['default'],
+    defaultGroup: 'default',
+    groupOrder: ['default'],
+    supportedEndpointTypes: ['openai'],
+    billing: { mode: 'tiered_expr', modelPrice: 0, modelRatio: 1, quotaType: 0, expr: 'tier("base", p + c)' },
+    contract: {
+      model_id: id,
+      schemaVersion: '2.0',
+      contractVersion: 'v2-alias-test',
+      execution_status: 'live',
+      family: 'llm',
+      status: 'documented',
+      context_window_tokens: 1048576,
+      max_output_tokens: 65536,
+      operation_ids: ['chat'],
+      operations: [{
+        id: 'chat',
+        executable: true,
+        inputs,
+        output: { type: 'text' },
+      }],
+    },
+  })
+  const aliasSnapshot = {
+    ...base,
+    defaults: { ...base.defaults, vision_chat: 'gw-mm-doc' },
+    models: [
+      ...base.models,
+      makeChatModel('gw-mm-doc', [
+        { slot: 'prompt', type: 'text', required: true },
+        { slot: 'video', type: 'video', required: false },
+        { slot: 'pdf', type: 'pdf', required: false },
+      ]),
+      makeChatModel('gw-doc-only', [
+        { slot: 'prompt', type: 'text', required: true },
+        { slot: 'pdf', type: 'pdf', required: false },
+      ]),
+      makeChatModel('gw-plain-text', [
+        { slot: 'prompt', type: 'text', required: true },
+      ]),
+    ],
+  }
+  const rt = getRuntimeContractIndex({ snapshot: aliasSnapshot })
+  const mmAliases = rt.index.get('gw-mm-doc')?.operations?.at(0)?.aliases ?? []
+  assert.ok(mmAliases.includes('vision_chat'))
+  assert.ok(mmAliases.includes('document_analyze'))
+  const docAliases = rt.index.get('gw-doc-only')?.operations?.at(0)?.aliases ?? []
+  assert.equal(docAliases.includes('vision_chat'), false)
+  assert.ok(docAliases.includes('document_analyze'))
+  const plainAliases = rt.index.get('gw-plain-text')?.operations?.at(0)?.aliases ?? []
+  assert.equal(plainAliases.includes('vision_chat'), false)
+  assert.equal(plainAliases.includes('document_analyze'), false)
+
+  const catalog = buildModelCatalog({ env: {}, snapshot: aliasSnapshot })
+  assert.equal(catalog.defaults.analysis, 'gw-mm-doc')
+  assert.equal(catalog.defaultsByOperation.vision_chat, 'gw-mm-doc')
+
+  // Local model whose gateway Contract v2 chat op strips media inputs must not keep a stale vision_chat alias.
+  const strippedSnapshot = {
+    ...base,
+    models: base.models.map((row) => row.id !== 'gemini-3.8-flash' ? row : {
+      ...row,
+      contract: {
+        ...row.contract,
+        operations: [{
+          id: 'chat',
+          executable: true,
+          inputs: [{ slot: 'prompt', type: 'text', required: true }],
+          output: { type: 'text' },
+        }],
+      },
+    }),
+  }
+  const strippedRt = getRuntimeContractIndex({ snapshot: strippedSnapshot })
+  const strippedAliases = strippedRt.index.get('gemini-3.8-flash')?.operations?.at(0)?.aliases ?? []
+  assert.equal(strippedAliases.includes('vision_chat'), false)
+  assert.equal(strippedAliases.includes('document_analyze'), false)
+})

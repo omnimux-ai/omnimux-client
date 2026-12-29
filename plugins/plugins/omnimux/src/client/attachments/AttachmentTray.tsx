@@ -258,6 +258,8 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
     attachments: nativeAttachments,
     canAcceptDrop,
     onAddFiles: nativeOnAddFiles,
+    onRemoveAttachment: nativeOnRemove,
+    maxCount: nativeDropLimits?.count ?? null,
   });
 
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
@@ -430,7 +432,7 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
   }, [omnimuxAttachments, nativeAttachments, preview]);
 
   const tryOpenFullscreenImage = useCallback((target: PreviewTarget | null, source = 'attachment'): boolean => {
-    if (!target || target.mediaKind !== 'image' || !target.src) return false;
+    if (!target || (target.mediaKind !== 'image' && target.mediaKind !== 'video') || !target.src) return false;
     const hasSideMeta = Boolean(
       (target.details && target.details.length > 0)
       || target.textContent
@@ -444,9 +446,9 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
       item: {
         id: target.attachmentId ? `att-${target.attachmentId}` : `att-src-${target.src}`,
         url: target.src,
-        type: 'image',
+        type: target.mediaKind === 'video' ? 'video' : 'image',
         status: 'completed',
-        title: target.alt || '图片',
+        title: target.alt || (target.mediaKind === 'video' ? '视频' : '图片'),
         ...(currentSessionId ? { sessionId: currentSessionId } : {}),
       },
       source,

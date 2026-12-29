@@ -331,7 +331,7 @@ export function buildModelCatalog(opts = {}) {
   }
   if (defaults.analysis) {
     const analysisRow = lists.text.find((item) => item.id === defaults.analysis)
-    if ((analysisRow?.operations ?? []).some((op) => op.listed === true && op.id === 'vision_chat')) {
+    if ((analysisRow?.operations ?? []).some((op) => op.listed === true && (op.id === 'vision_chat' || (Array.isArray(op.aliases) && op.aliases.includes('vision_chat'))))) {
       defaultsByOperation.vision_chat = defaults.analysis
     }
   }

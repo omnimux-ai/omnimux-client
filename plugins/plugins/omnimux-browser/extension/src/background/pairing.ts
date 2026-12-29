@@ -16,7 +16,7 @@ export interface PairingControllerDeps {
 
 export type PairingStartResult =
   | { ok: true; approveUrl: string; code: string }
-  | { ok: false; message: string }
+  | { ok: false; message: string; launchDesktopUrl?: string }
 
 const PAIRING_SESSION_KEY = 'omnimux_pairing_attempt'
 
@@ -210,6 +210,7 @@ export function createPairingController({
     } catch {
       return {
         ok: false,
+        launchDesktopUrl: 'omnimux://open',
         message: zh
           ? `连不上本机实例（端口 ${port}），请确认应用正在运行`
           : `Cannot reach the local instance on port ${port} — is the app running?`,

@@ -492,6 +492,8 @@ describe('auth http dispatcher', () => {
       'exact:/omnimux/session-model',
       'exact:/omnimux/creative-briefs/pending',
       'prefix:/omnimux/creative-briefs/',
+      'exact:/omnimux/approvals/pending',
+      'prefix:/omnimux/approvals/',
       'exact:/omnimux/api/media/generate',
       'exact:/omnimux/api/media/references',
       'exact:/omnimux/api/media/file',

@@ -577,6 +577,16 @@ export const zh = {
   'creativeQuestion.confirm': '确认方案',
   'creativeQuestion.submitting': '提交中…',
   'needsYouIsland.label': '等你确认',
+  'approval.approve': '批准执行',
+  'approval.rejectWithGuidance': '拒绝并提建议',
+  'approval.rejectAndSend': '拒绝并回传修改意见',
+  'approval.cancel': '取消',
+  'approval.collapse': '收起',
+  'approval.rememberSession': '本会话内同类低风险媒体生成不再询问',
+  'approval.accountBalance': '当前账户余额',
+  'approval.guidanceLabel': '拒绝修改建议',
+  'approval.guidancePlaceholder': '输入调整要求，将随拒绝原因回传当前回合',
+  'approval.submitFailed': '提交确认结果失败，请重试',
 }
 
 export const en = {
@@ -1158,6 +1168,16 @@ export const en = {
   'creativeQuestion.confirm': 'Confirm brief',
   'creativeQuestion.submitting': 'Submitting…',
   'needsYouIsland.label': 'Needs your input',
+  'approval.approve': 'Approve',
+  'approval.rejectWithGuidance': 'Reject with guidance',
+  'approval.rejectAndSend': 'Reject and send guidance',
+  'approval.cancel': 'Cancel',
+  'approval.collapse': 'Collapse',
+  'approval.rememberSession': 'Remember this choice for low-risk media generation in this session',
+  'approval.accountBalance': 'Current balance',
+  'approval.guidanceLabel': 'Adjustment guidance',
+  'approval.guidancePlaceholder': 'Describe what to adjust before retrying',
+  'approval.submitFailed': 'Could not submit decision. Please try again.',
 }
 
 

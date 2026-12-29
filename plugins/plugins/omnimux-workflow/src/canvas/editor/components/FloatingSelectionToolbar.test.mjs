@@ -27,7 +27,7 @@ test('FloatingSelectionToolbar 门禁条件：未激活或选中节点 < 2 时�
 test('FloatingSelectionToolbar 三大操作按钮均为中性胶囊，打组按钮不含 --accent 高亮类名', () => {
   // 校验所有顶级操作按钮均使用 wf-floating-selection-bar__btn
   const buttonMatches = [...toolbarSrc.matchAll(/<button\b([^>]*)>/g)].map((m) => m[1]);
-  assert.ok(buttonMatches.length >= 3, `Expected at least 3 buttons, got ${buttonMatches.length}`);
+  assert.ok(buttonMatches.length >= 6, `Expected at least 6 buttons, got ${buttonMatches.length}`);
 
   // 所有 button 显式声明 type="button"
   for (const attrs of buttonMatches) {
@@ -41,10 +41,11 @@ test('FloatingSelectionToolbar 三大操作按钮均为中性胶囊，打组按�
     'FloatingSelectionToolbar 不得包含 wf-floating-selection-bar__btn--accent，所有按钮默认态保持中性胶囊',
   );
 
-  // 校验三个顶级按钮的类名均为标准 wf-floating-selection-bar__btn
-  assert.match(toolbarSrc, /className="wf-floating-selection-bar__btn"\s+onClick=\{onCreateAsset\}/);
+  // 顶层保留打组、布局、更多三个中性按钮，创建资产收纳进更多菜单
   assert.match(toolbarSrc, /className="wf-floating-selection-bar__btn"\s+onClick=\{onGroup\}/);
-  assert.match(toolbarSrc, /className="wf-floating-selection-bar__btn"\s+onClick=\{\(\) => setIsLayoutMenuOpen/);
+  assert.match(toolbarSrc, /data-testid="wf-float-layout-btn"/);
+  assert.match(toolbarSrc, /data-testid="wf-float-more-btn"/);
+  assert.match(toolbarSrc, /data-testid="wf-float-more-menu"[\s\S]*data-testid="wf-float-create-asset-btn"[\s\S]*className="wf-floating-selection-bar__menu-item"/);
 });
 
 test('FloatingSelectionToolbar 国际化键消费完整且双语均有定义', () => {
@@ -53,6 +54,8 @@ test('FloatingSelectionToolbar 国际化键消费完整且双语均有定义', (
     'group.float.createAssetTitle',
     'group.float.group',
     'group.float.groupTitle',
+    'group.float.more',
+    'group.float.moreTitle',
     'group.float.mergeVideos',
     'group.float.mergeVideosTitle',
     'group.float.mergeVideosDisabledTitle',
