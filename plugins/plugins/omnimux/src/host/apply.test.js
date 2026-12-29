@@ -55,6 +55,7 @@ describe('hub apply composition', () => {
       'omnimux_jev_decision',
       'workbench_get_active_view',
       'workbench_open_tab',
+      'omnimux_ask_creative_brief',
       'omnimux_marketing_presets_search',
       'omnimux_creative_templates_search',
       'omnimux_creative_template_get',
@@ -96,7 +97,7 @@ describe('hub apply composition', () => {
       get() { return undefined },
     })
 
-    assert.equal(names.length, 57)
+    assert.equal(names.length, 58)
     assert.ok(names.includes('omnimux_models_list'))
     assert.ok(names.includes('omnimux_activate_tools'))
     assert.ok(names.includes('omnimux_video_submit'))
@@ -129,6 +130,7 @@ describe('hub apply composition', () => {
     assert.ok(names.includes('omnimux_accounts_list'))
     assert.ok(names.includes('workbench_get_active_view'))
     assert.ok(names.includes('workbench_open_tab'))
+    assert.ok(names.includes('omnimux_ask_creative_brief'))
     assert.ok(names.includes('omnimux_marketing_presets_search'))
 
     assert.deepEqual(provided, ['identity', 'hubEvents', 'workbenchMailbox', 'ffmpegResolver', 'composerAttachments', 'videoGenerate', 'imageGenerate', 'audioGenerate', 'speechToText', 'textComplete', 'headlessSkill', 'inspirationShare', 'inspirationCatalog', 'omnimuxInfluencer', 'socialData', 'youtube', 'tiktok', 'instagram', 'x', 'omnimuxAccounts', 'omnimuxAnalytics', 'pageFetch', 'decisions', 'modelCatalog', 'generationProducts', 'mediaInspect', 'nativeFilePicker', 'mediaResolver', 'omnimuxToolDomains', 'tweetWriter'])
@@ -144,8 +146,8 @@ describe('hub apply composition', () => {
       get() { return undefined },
     }, { gate: { enabled: false } })
 
-    // Local attachment preparation, workbench, presets, templates, and tool-domain activation do not invoke gated providers.
-    assert.equal(names.length, 6)
+    // Local attachment preparation, workbench, creative brief, presets, templates, and tool-domain activation do not invoke gated providers.
+    assert.equal(names.length, 7)
     assert.deepEqual(provided, ['identity', 'hubEvents', 'workbenchMailbox', 'ffmpegResolver', 'composerAttachments', 'inspirationShare', 'inspirationCatalog', 'omnimuxInfluencer', 'socialData', 'youtube', 'tiktok', 'instagram', 'x', 'decisions', 'modelCatalog', 'generationProducts', 'mediaInspect', 'nativeFilePicker', 'mediaResolver', 'omnimuxToolDomains', 'tweetWriter'])
     assert.equal(typeof attachments.registerSource, 'function')
     assert.equal(typeof attachments.materializeProduced, 'function')

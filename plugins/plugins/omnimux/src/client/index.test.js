@@ -98,6 +98,16 @@ function createHarness(source) {
       installHubEventsGlobal: () => () => {},
     }],
     ['../hmr/client.js', { installWebSocketHmr: () => ({ dispose() {} }) }],
+    ['./creative-question/store.js', {
+      OMNIMUX_CREATIVE_BRIEF_KIND: 'omnimux-creative-brief',
+      getGlobalCreativeBriefStore: () => ({
+        bindEvents: () => () => {},
+        attachUiSession: () => () => {},
+        syncPending: () => Promise.resolve(),
+        subscribe: () => () => {},
+        getSnapshot: () => new Map(),
+      }),
+    }],
   ]))
   const fakeRequire = (moduleId) => {
     if (!modules.has(moduleId)) throw new Error(`unexpected client entry import: ${moduleId}`)

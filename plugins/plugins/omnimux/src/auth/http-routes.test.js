@@ -490,6 +490,8 @@ describe('auth http dispatcher', () => {
       'exact:/omnimux/workbench/viewport',
       'exact:/omnimux/workbench/rpc/ack',
       'exact:/omnimux/session-model',
+      'exact:/omnimux/creative-briefs/pending',
+      'prefix:/omnimux/creative-briefs/',
       'exact:/omnimux/approvals/pending',
       'prefix:/omnimux/approvals/',
       'exact:/omnimux/api/media/generate',
