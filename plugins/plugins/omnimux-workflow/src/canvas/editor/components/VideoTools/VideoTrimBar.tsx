@@ -12,6 +12,7 @@ import { useT } from '../../../i18n';
 import { useCanvasDismissLayer } from '../../utils/canvasDismissLayer';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
 import { VideoRangeScrubber } from './VideoRangeScrubber';
+import { useVideoFilmstrip } from './videoFilmstripExtractor';
 
 export interface VideoTrimParams {
   startSeconds: number;
@@ -71,6 +72,7 @@ export const VideoTrimBar: React.FC<VideoTrimBarProps> = ({
   const [keepAudio, setKeepAudio] = useState(true);
   const [showExact, setShowExact] = useState(false);
   const touchedRef = useRef(false);
+  const filmstrip = useVideoFilmstrip(videoRef, safeDuration);
 
   useEffect(() => {
     if (!touchedRef.current) {
@@ -140,7 +142,7 @@ export const VideoTrimBar: React.FC<VideoTrimBarProps> = ({
 
   return (
     <div
-      className="wf-video-trim-bar nodrag nowheel nopan"
+      className={`wf-video-trim-bar wf-video-darkroom-bar wf-video-trim-bar--darkroom${showExact ? ' wf-video-trim-bar--expanded' : ''} nodrag nowheel nopan`}
       data-video-trim-bar="true"
       onPointerDown={stopToolbarNativeEvent}
       onMouseDown={stopToolbarNativeEvent}
@@ -149,7 +151,7 @@ export const VideoTrimBar: React.FC<VideoTrimBarProps> = ({
       <div className="wf-video-trim-bar__top">
         <button
           type="button"
-          className="wf-video-tools-icon-btn"
+          className="wf-video-darkroom-icon-btn"
           aria-label={t('videoTools.common.cancel')}
           title={t('videoTools.common.cancel')}
           onClick={onCancel}
@@ -164,6 +166,9 @@ export const VideoTrimBar: React.FC<VideoTrimBarProps> = ({
           minSpan={MIN_SPAN}
           startAriaLabel={t('clipTrim.startLabel')}
           endAriaLabel={t('clipTrim.endLabel')}
+          frames={filmstrip.frames}
+          darkroom
+          showInlineDurationPill
           onChange={handleRangeChange}
           onSeekPreview={onSeekPreview}
         />
@@ -171,7 +176,7 @@ export const VideoTrimBar: React.FC<VideoTrimBarProps> = ({
         <div className="wf-video-trim-bar__actions">
           <button
             type="button"
-            className={`wf-video-tools-icon-btn${showExact ? ' wf-video-tools-icon-btn--active' : ''}`}
+            className={`wf-video-darkroom-icon-btn${showExact ? ' wf-video-darkroom-icon-btn--active' : ''}`}
             aria-label={t('clipTrim.exactToggle')}
             title={t('clipTrim.exactToggle')}
             aria-pressed={showExact}
@@ -181,7 +186,7 @@ export const VideoTrimBar: React.FC<VideoTrimBarProps> = ({
           </button>
           <button
             type="button"
-            className={`wf-video-tools-icon-btn${!keepAudio ? ' wf-video-tools-icon-btn--muted' : ''}`}
+            className={`wf-video-darkroom-icon-btn${!keepAudio ? ' wf-video-darkroom-icon-btn--muted' : ''}`}
             aria-label={keepAudio ? t('clipTrim.keepAudio') : t('clipTrim.muteAudio')}
             title={keepAudio ? t('clipTrim.keepAudio') : t('clipTrim.muteAudio')}
             aria-pressed={keepAudio}
@@ -192,7 +197,7 @@ export const VideoTrimBar: React.FC<VideoTrimBarProps> = ({
           </button>
           <button
             type="button"
-            className="wf-video-tools-btn wf-video-tools-btn--primary wf-video-trim-bar__confirm"
+            className="wf-video-tools-btn wf-video-tools-btn--darkroom-ink wf-video-trim-bar__confirm"
             disabled={!canConfirm}
             data-trim-confirm="true"
             onClick={() => {
