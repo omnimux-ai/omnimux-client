@@ -1184,7 +1184,8 @@ test('styles.css uses allowlisted dsw tokens, zero middle dots, zero bare hex/rg
   }
   assert.match(css, /\.omx-bot-inspector\s*\{[^}]*box-sizing:\s*border-box/s)
   assert.match(css, /\.omx-bot-role-tag\s*\{[^}]*var\(--dsw-alias-bg-module-platform\)/s)
-  assert.match(css, /\.omx-bot-section-block\[data-color\]\s*\{/)
+  assert.match(css, /\.omx-bot-section-block\s*\{[^}]*background:\s*transparent/s)
+  assert.equal(/\.omx-bot-section-block\[data-color[^\]]*\]/.test(css), false)
   const orangeRule = css.match(/\[data-color='orange'\]\s*\{([^}]+)\}/)?.[1] ?? ''
   const tangerineRule = css.match(/\[data-color='tangerine'\]\s*\{([^}]+)\}/)?.[1] ?? ''
   assert.ok(orangeRule && tangerineRule && orangeRule !== tangerineRule)

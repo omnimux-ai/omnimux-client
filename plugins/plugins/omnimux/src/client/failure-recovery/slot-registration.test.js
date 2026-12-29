@@ -56,6 +56,14 @@ function stubModules(source) {
     createEventsClient: () => ({ connect() {}, disconnect() {} }),
     installHubEventsGlobal: () => () => {},
   })
+  modules.set('./creative-question/store.js', {
+    OMNIMUX_CREATIVE_BRIEF_KIND: 'omnimux-creative-brief',
+    getGlobalCreativeBriefStore: () => ({
+      attachUiSession: () => () => {},
+      bindEvents: () => () => {},
+      syncPending: () => Promise.resolve(),
+    }),
+  })
   modules.set('./interactive-confirm/store.js', {
     OMNIMUX_APPROVAL_KIND: 'omnimux-approval',
     getGlobalInteractiveConfirmStore: () => ({

@@ -7,6 +7,7 @@ import { executeOmnimuxVideo } from '../media/video.js'
 import { registerSessionFailureRoutes } from '../session/failure-http.js'
 import { registerSessionModelRoutes } from '../session/http.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
+import { registerCreativeBriefRoutes } from '../tools/creative-brief-http.js'
 import { registerWorkbenchHttpRoutes } from '../workbench/http-routes.js'
 import { registerInteractiveConfirmRoutes } from '../tools/interactive-confirm-http.js'
 import { registerBotRoutes } from './bot-http.js'
@@ -59,6 +60,7 @@ export function mountHostInjectedRoutes(ctx, deps) {
     store,
     hubEvents,
     mailbox,
+    creativeBrief,
     interactiveConfirm,
     httpDeps,
     ffmpegResolver,
@@ -103,6 +105,12 @@ export function mountHostInjectedRoutes(ctx, deps) {
       getConnection: () => ctx.get?.('connection'),
     }), 'omnimux: session model HTTP')
 
+    if (creativeBrief) {
+      httpCtx.effect(() => registerCreativeBriefRoutes(server, {
+        creativeBrief,
+        getConnection: () => ctx.get?.('connection'),
+      }), 'omnimux: creative brief HTTP')
+    }
     if (interactiveConfirm) {
       httpCtx.effect(() => registerInteractiveConfirmRoutes(server, {
         interactiveConfirm,

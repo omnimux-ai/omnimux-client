@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bots 分组去除背景底色对比演示</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg-app: #f7f8fa;
+      --sidebar-fill: #f9fafb;
+      --card-fill: #fafafa;
+      --bg-multi-select: #e9ecf1;
+      --bg-hover: rgba(38, 49, 72, 0.06);
+      --border-l1: rgba(0, 0, 0, 0.06);
+      --border-l2: rgba(0, 0, 0, 0.10);
+      --border-l3: rgba(0, 0, 0, 0.12);
+      --label-primary: #0f1115;
+      --label-secondary: #4e545f;
+      --label-tertiary: #81858c;
+      --tint-blue: #4c86f9;
+      --tint-amber: #f09e34;
+      --tint-green: #22c55e;
+      --tint-red: #ef4444;
+      --tint-sky: #38bdf8;
+    }
+
+    body[data-theme="dark"] {
+      color-scheme: dark;
+      --bg-app: #151517;
+      --sidebar-fill: #1b1b1c;
+      --card-fill: #212123;
+      --bg-multi-select: #2b2c2e;
+      --bg-hover: rgba(255, 255, 255, 0.08);
+      --border-l1: rgba(255, 255, 255, 0.06);
+      --border-l2: rgba(255, 255, 255, 0.12);
+      --border-l3: rgba(255, 255, 255, 0.16);
+      --label-primary: #f9fafb;
+      --label-secondary: #cfd3d6;
+      --label-tertiary: #adb2b8;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-app);
+      color: var(--label-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+      font-size: 13px;
+    }
+
+    .stage {
+      min-height: 100vh;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 24px;
+      padding: 20px;
+      flex-wrap: wrap;
+    }
+
+    .panel-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .panel-caption {
+      font-size: 12px;
+      color: var(--label-secondary);
+      padding-inline: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .sidebar {
+      width: 240px;
+      padding: 8px 10px 10px;
+      border-radius: 12px;
+      border: 1px solid var(--border-l2);
+      background: var(--sidebar-fill);
+    }
+
+    .header {
+      min-height: 32px;
+      margin-bottom: 6px;
+      padding-inline: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .header-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--label-secondary);
+    }
+
+    body[data-theme="dark"] .header-title {
+      color: var(--label-tertiary);
+    }
+
+    .header-actions {
+      display: inline-flex;
+      gap: 2px;
+      color: var(--label-secondary);
+    }
+
+    .icon-btn {
+      width: 26px;
+      height: 26px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: inherit;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .icon-btn:hover { background: var(--bg-hover); }
+
+    .section-block {
+      margin-top: 6px;
+      padding: 0;
+      border-radius: 8px;
+      background: transparent;
+      padding-bottom: 4px;
+    }
+
+    .section-block.legacy {
+      padding: 3px 3px 4px;
+      background: color-mix(in srgb, var(--tint-blue) 10%, transparent);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .section-toggle {
+      flex: 1;
+      min-width: 0;
+      min-height: 28px;
+      padding: 3px 6px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--label-secondary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      text-align: start;
+    }
+
+    .section-toggle:hover {
+      background: var(--bg-hover);
+    }
+
+    .section-block.legacy .section-toggle:hover {
+      background: color-mix(in srgb, var(--tint-blue) 14%, transparent);
+    }
+
+    .section-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex: none;
+      background: var(--tint-blue);
+    }
+
+    .section-count {
+      margin-inline-start: auto;
+      font-size: 12px;
+      color: var(--label-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    body[data-theme="dark"] .section-count {
+      color: var(--label-tertiary);
+    }
+
+    .section-children {
+      margin-top: 2px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .bot-row {
+      width: 100%;
+      min-height: 54px;
+      padding: 6px 10px 6px 8px;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-align: start;
+      cursor: pointer;
+      --row-cutout: var(--sidebar-fill);
+    }
+
+    .bot-row:hover {
+      background: var(--bg-hover);
+      border-color: var(--border-l1);
+    }
+
+    .avatar-tile {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      border: 1px solid var(--border-l1);
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: color-mix(in srgb, var(--avatar-tint) 22%, var(--card-fill));
+    }
+
+    .avatar-glyph {
+      width: 24px;
+      height: 22px;
+      border-radius: 7px 7px 5px 5px;
+      background: var(--avatar-tint);
+      position: relative;
+    }
+
+    .avatar-glyph::before,
+    .avatar-glyph::after {
+      content: "";
+      position: absolute;
+      top: 7px;
+      width: 3.5px;
+      height: 6px;
+      border-radius: 2px;
+      background: #fff;
+    }
+
+    .avatar-glyph::before { left: 6px; }
+    .avatar-glyph::after { right: 6px; }
+
+    .group-cluster {
+      position: relative;
+      width: 38px;
+      height: 38px;
+      flex: none;
+    }
+
+    .disc {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: color-mix(in srgb, var(--avatar-tint) 24%, var(--card-fill));
+    }
+
+    .disc.back { top: 2px; right: 1px; z-index: 1; }
+    .disc.front {
+      bottom: 2px;
+      left: 1px;
+      z-index: 2;
+      box-shadow: 0 0 0 2px var(--row-cutout);
+    }
+
+    .disc .mini-glyph {
+      width: 12px;
+      height: 11px;
+      border-radius: 4px;
+      background: var(--avatar-tint);
+    }
+
+    .row-body {
+      flex: 1;
+      min-width: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+
+    .row-top {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .row-name {
+      flex: 0 1 auto;
+      min-width: 0;
+      font-size: 14px;
+      line-height: 20px;
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .row-time {
+      margin-inline-start: auto;
+      flex: 0 0 auto;
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--label-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    body[data-theme="dark"] .row-time {
+      color: var(--label-tertiary);
+    }
+
+    .row-sub {
+      font-size: 13px;
+      line-height: 18px;
+      color: var(--label-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    body[data-theme="dark"] .row-sub {
+      color: var(--label-tertiary);
+    }
+
+    .sub-row {
+      margin-inline-start: 18px;
+      min-height: 36px;
+      padding: 6px 10px 6px 12px;
+      border-radius: 10px;
+      border: 0;
+      background: var(--bg-multi-select);
+      color: var(--label-primary);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: calc(100% - 18px);
+      text-align: start;
+      cursor: pointer;
+    }
+
+    .controls {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      display: flex;
+      gap: 6px;
+    }
+
+    .ctrl-btn {
+      padding: 4px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-l2);
+      background: var(--card-fill);
+      color: var(--label-primary);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body data-theme="dark">
+  <div class="controls">
+    <button type="button" class="ctrl-btn" id="toggle-theme">切换亮/暗主题</button>
+  </div>
+  <main class="stage">
+    <div class="panel-wrap">
+      <div class="panel-caption"><span>修改前（带蓝色底框）</span></div>
+      <aside class="sidebar" id="sidebar-before"></aside>
+    </div>
+    <div class="panel-wrap">
+      <div class="panel-caption"><span>修改后（无额外底色）</span></div>
+      <aside class="sidebar" id="sidebar-after"></aside>
+    </div>
+  </main>
+
+  <script>
+    const homeSvg = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7.2 8 2.6l5.5 4.6v6a.8.8 0 0 1-.8.8H3.3a.8.8 0 0 1-.8-.8v-6Z"/><path d="M6.2 14V9.6h3.6V14"/></svg>'
+    const chevSvg = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 6 7.5l3-3"/></svg>'
+    const searchSvg = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3" stroke-linecap="round"/></svg>'
+    const plusSvg = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3v10M3 8h10" stroke-linecap="round"/></svg>'
+
+    function renderSidebar(target, legacy) {
+      target.innerHTML = `
+        <div class="header">
+          <span class="header-title">Bots</span>
+          <span class="header-actions">
+            <button type="button" class="icon-btn" aria-label="搜索">${searchSvg}</button>
+            <button type="button" class="icon-btn" aria-label="新建">${plusSvg}</button>
+          </span>
+        </div>
+        <div class="section-block ${legacy ? 'legacy' : ''}" data-section-id="sec-test" data-color="blue">
+          <div class="section-head">
+            <button type="button" class="section-toggle" aria-expanded="true">
+              ${chevSvg}
+              <span class="section-dot"></span>
+              <span>测试</span>
+              <span class="section-count">5</span>
+            </button>
+          </div>
+          <div class="section-children">
+            <button type="button" class="bot-row">
+              <span class="avatar-tile" style="--avatar-tint: var(--tint-amber)"><span class="avatar-glyph"></span></span>
+              <span class="row-body">
+                <span class="row-top"><span class="row-name">主 bot</span><span class="row-time">20天</span></span>
+                <span class="row-sub">已创建并核对「社媒运营…</span>
+              </span>
+            </button>
+            <button type="button" class="sub-row" aria-current="page">
+              ${homeSvg}
+              <span>主聊天</span>
+              <span class="row-time">20天</span>
+            </button>
+            <button type="button" class="bot-row">
+              <span class="group-cluster">
+                <span class="disc back" style="--avatar-tint: var(--tint-green)"><span class="mini-glyph"></span></span>
+                <span class="disc front" style="--avatar-tint: var(--tint-amber)"><span class="mini-glyph"></span></span>
+              </span>
+              <span class="row-body">
+                <span class="row-top"><span class="row-name">社媒运营团队</span><span class="row-time">18天</span></span>
+                <span class="row-sub">你好，我是社媒运营团队…</span>
+              </span>
+            </button>
+            <button type="button" class="bot-row">
+              <span class="avatar-tile" style="--avatar-tint: var(--tint-green)"><span class="avatar-glyph"></span></span>
+              <span class="row-body">
+                <span class="row-top"><span class="row-name">社媒研究员</span><span class="row-time">16天</span></span>
+                <span class="row-sub">研究复盘</span>
+              </span>
+            </button>
+            <button type="button" class="bot-row">
+              <span class="avatar-tile" style="--avatar-tint: var(--tint-red)"><span class="avatar-glyph"></span></span>
+              <span class="row-body">
+                <span class="row-top"><span class="row-name">社媒文案</span><span class="row-time">16天</span></span>
+                <span class="row-sub">内容创作</span>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="section-block ${legacy ? 'legacy' : ''}" data-section-id="sec-plain">
+          <div class="section-head">
+            <button type="button" class="section-toggle" aria-expanded="true">
+              ${chevSvg}
+              <span>常规分组（无色）</span>
+              <span class="section-count">1</span>
+            </button>
+          </div>
+          <div class="section-children">
+            <button type="button" class="bot-row">
+              <span class="avatar-tile" style="--avatar-tint: var(--tint-sky)"><span class="avatar-glyph"></span></span>
+              <span class="row-body">
+                <span class="row-top"><span class="row-name">视觉制作</span><span class="row-time">16天</span></span>
+                <span class="row-sub">视觉制作</span>
+              </span>
+            </button>
+          </div>
+        </div>
+      `
+    }
+
+    renderSidebar(document.getElementById('sidebar-before'), true)
+    renderSidebar(document.getElementById('sidebar-after'), false)
+
+    document.getElementById('toggle-theme').addEventListener('click', () => {
+      document.body.dataset.theme = document.body.dataset.theme === 'dark' ? 'light' : 'dark'
+    })
+  </script>
+</body>
+</html>

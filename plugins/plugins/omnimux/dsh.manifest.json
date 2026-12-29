@@ -410,6 +410,13 @@
         "requiresAuth": false
       },
       {
+        "name": "omnimux_ask_creative_brief",
+        "summary": "在对话内发起带视觉方案预览与商品/资产素材挂载的结构化创作确认卡",
+        "category": "workbench",
+        "isWriteOperation": false,
+        "requiresAuth": false
+      },
+      {
         "name": "omnimux_activate_tools",
         "summary": "按需激活指定 OmniMux 业务领域工具组，保持会话上下文精简",
         "category": "tools",
