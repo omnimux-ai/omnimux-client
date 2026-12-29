@@ -57,6 +57,7 @@ export interface SpeechToTextSeam {
     model: string;
     audio: string;
     response_format: TranscriptionFormat;
+    language?: string;
     signal?: AbortSignal;
   }): Promise<{
     mode: 'live';

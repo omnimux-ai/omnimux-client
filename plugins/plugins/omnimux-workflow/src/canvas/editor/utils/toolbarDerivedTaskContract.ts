@@ -216,6 +216,14 @@ export const TOOLBAR_DERIVED_ACTION_REGISTRY: readonly ToolbarDerivedActionSpec[
     buttonShowsTaskStatus: false,
     sourceNodeMutation: 'none',
   },
+  {
+    id: 'video-transcribe',
+    origin: 'video_transcribe',
+    executionMode: 'immediate',
+    spawnPolicy: 'always-create',
+    buttonShowsTaskStatus: false,
+    sourceNodeMutation: 'none',
+  },
 ] as const;
 
 export interface DerivedSlotGraphNode {

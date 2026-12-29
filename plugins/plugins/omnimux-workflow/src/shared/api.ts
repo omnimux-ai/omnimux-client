@@ -153,6 +153,9 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: separate video & audio tracks, or extract vocal/music stems. */
   separateVideoAv: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/separate-av`,
+  /** POST: extract audio track locally and transcribe a video node to SRT or plain text. */
+  transcribeVideo: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/transcribe-video`,
   /** POST: reverse-prompt a video node via Hub headlessSkill. */
   reversePromptVideo: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/reverse-prompt-video`,

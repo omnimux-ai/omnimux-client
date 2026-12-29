@@ -161,6 +161,7 @@ export const zh = {
   "pill.multilingualDub": "多语种翻配",
   "pill.videoRetime": "变速慢放",
   "pill.videoSceneSplit": "按镜头拆段",
+  "pill.videoTranscribe": "转文字",
   "pill.lipSync": "对口型",
 } as const;
 
@@ -327,5 +328,6 @@ export const en: Record<keyof typeof zh, string> = {
   "pill.multilingualDub": "Multilingual Dub",
   "pill.videoRetime": "Speed",
   "pill.videoSceneSplit": "Scene Split",
+  "pill.videoTranscribe": "Transcribe",
   "pill.lipSync": "Lip Sync",
 };

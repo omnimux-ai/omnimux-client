@@ -23,7 +23,8 @@ export type VideoToolId =
   | 'smart-matting'
   | 'multilingual-dub'
   | 'video-retime'
-  | 'video-scene-split';
+  | 'video-scene-split'
+  | 'video-transcribe';
 
 export type VideoToolCategory = 'analysis' | 'edit' | 'audio' | 'creative';
 
