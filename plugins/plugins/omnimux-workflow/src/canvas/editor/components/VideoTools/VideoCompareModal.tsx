@@ -53,6 +53,7 @@ export const VideoCompareModal: React.FC<VideoCompareModalProps> = ({
   const prevFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const backdropDownRef = useRef(false);
+  const focusFrameRef = useRef<number | null>(null);
 
   useEffect(() => {
     const wasOpen = wasOpenRef.current;
@@ -66,16 +67,28 @@ export const VideoCompareModal: React.FC<VideoCompareModalProps> = ({
       setShowLabels(DEFAULT_VIDEO_COMPARE_DUAL_DRAFT.showLabels);
       setOriginalLabel(t('videoCompare.defaultLabelA'));
       setRemakeLabel(t('videoCompare.defaultLabelB'));
-      const frame = requestAnimationFrame(() => closeBtnRef.current?.focus());
-      return () => { cancelAnimationFrame(frame); };
+      if (focusFrameRef.current !== null) cancelAnimationFrame(focusFrameRef.current);
+      focusFrameRef.current = requestAnimationFrame(() => {
+        focusFrameRef.current = null;
+        closeBtnRef.current?.focus();
+      });
+      return;
     }
     if (!open && wasOpen) {
+      if (focusFrameRef.current !== null) {
+        cancelAnimationFrame(focusFrameRef.current);
+        focusFrameRef.current = null;
+      }
       if (prevFocusRef.current?.isConnected) prevFocusRef.current.focus();
       prevFocusRef.current = null;
     }
   }, [clips, open, t]);
 
   useEffect(() => () => {
+    if (focusFrameRef.current !== null) {
+      cancelAnimationFrame(focusFrameRef.current);
+      focusFrameRef.current = null;
+    }
     if (wasOpenRef.current) {
       wasOpenRef.current = false;
       if (prevFocusRef.current?.isConnected) prevFocusRef.current.focus();
@@ -129,15 +142,15 @@ export const VideoCompareModal: React.FC<VideoCompareModalProps> = ({
         audioSource,
         durationMode,
         showLabels,
-        originalLabel,
-        remakeLabel,
+        originalLabel: originalLabel.trim() || t('videoCompare.defaultLabelA'),
+        remakeLabel: remakeLabel.trim() || t('videoCompare.defaultLabelB'),
       },
       pair[0].durationSeconds,
       pair[1].durationSeconds,
     );
     if (!res.ok) return;
     onConfirm([pair[0], pair[1]], res.draft);
-  }, [audioSource, durationMode, layout, onConfirm, originalLabel, pair, remakeLabel, showLabels]);
+  }, [audioSource, durationMode, layout, onConfirm, originalLabel, pair, remakeLabel, showLabels, t]);
 
   if (!open || typeof document === 'undefined') return null;
 

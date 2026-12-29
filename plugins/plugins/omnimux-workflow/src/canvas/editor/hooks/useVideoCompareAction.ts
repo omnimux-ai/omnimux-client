@@ -229,12 +229,17 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
     }
 
     registerDerivedTask(VIDEO_COMPARE_ORIGIN, targetId);
-    applyCanvasInputMutation({
-      ...(provision.addNodes.length ? { addNodes: provision.addNodes as any } : {}),
-      ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
-      ...(mergedPatchesById.size ? { nodePatches: Array.from(mergedPatchesById.values()) as any } : {}),
-    });
-    onSelectTarget?.(targetId);
+    try {
+      applyCanvasInputMutation({
+        ...(provision.addNodes.length ? { addNodes: provision.addNodes as any } : {}),
+        ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
+        ...(mergedPatchesById.size ? { nodePatches: Array.from(mergedPatchesById.values()) as any } : {}),
+      });
+      onSelectTarget?.(targetId);
+    } catch (error) {
+      releaseDerivedTask(VIDEO_COMPARE_ORIGIN, targetId);
+      throw error;
+    }
 
     await executeAndSettle(workspaceId, targetId, nodeLabel, {
       mode: 'compare',
@@ -294,12 +299,17 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
 
     const targetId = provision.targetNodeId;
     registerDerivedTask(VIDEO_COMPARE_ORIGIN, targetId);
-    applyCanvasInputMutation({
-      ...(provision.addNodes.length ? { addNodes: provision.addNodes as any } : {}),
-      ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
-      ...(provision.nodePatches.length ? { nodePatches: provision.nodePatches as any } : {}),
-    });
-    onSelectTarget?.(targetId);
+    try {
+      applyCanvasInputMutation({
+        ...(provision.addNodes.length ? { addNodes: provision.addNodes as any } : {}),
+        ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
+        ...(provision.nodePatches.length ? { nodePatches: provision.nodePatches as any } : {}),
+      });
+      onSelectTarget?.(targetId);
+    } catch (error) {
+      releaseDerivedTask(VIDEO_COMPARE_ORIGIN, targetId);
+      throw error;
+    }
 
     await executeAndSettle(workspaceId, targetId, nodeLabel, {
       mode: 'reveal_slowmo',
@@ -346,11 +356,19 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
     const resolveClip = (idx: number) => {
       const srcId = ids[idx] ?? '';
       const srcNode = srcId ? store.nodes.find((n) => n.id === srcId) : undefined;
-      const latestPath = readLocalNodeVideoPath(srcNode?.data as Record<string, unknown> | undefined);
+      const srcData = srcNode?.data as Record<string, unknown> | undefined;
+      const latestPath = readLocalNodeVideoPath(srcData);
+      if (latestPath) return { nodeId: srcId || `src_${idx + 1}`, videoPath: latestPath };
+      if (srcData) {
+        const hasRemoteUrl = ['realPath', 'relativePath', 'mediaUrl', 'previewUrl'].some((key) => {
+          const val = srcData[key];
+          return typeof val === 'string' && REMOTE_OR_PROTOCOL_REL_RE.test(val.trim());
+        });
+        if (hasRemoteUrl) return null;
+      }
       const rawFallback = typeof savedPaths[idx] === 'string' ? savedPaths[idx]!.trim() : '';
       const fallbackPath = rawFallback && !REMOTE_OR_PROTOCOL_REL_RE.test(rawFallback) ? rawFallback : '';
-      const videoPath = latestPath || fallbackPath;
-      return videoPath ? { nodeId: srcId || `src_${idx + 1}`, videoPath } : null;
+      return fallbackPath ? { nodeId: srcId || `src_${idx + 1}`, videoPath: fallbackPath } : null;
     };
 
     if (draft.mode === 'compare') {
@@ -377,10 +395,15 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
       });
       if (provision.mode !== 'update') return;
       registerDerivedTask(VIDEO_COMPARE_ORIGIN, nodeId);
-      applyCanvasInputMutation({
-        ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
-        nodePatches: provision.nodePatches as any,
-      });
+      try {
+        applyCanvasInputMutation({
+          ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
+          nodePatches: provision.nodePatches as any,
+        });
+      } catch (error) {
+        releaseDerivedTask(VIDEO_COMPARE_ORIGIN, nodeId);
+        throw error;
+      }
       await executeAndSettle(workspaceId, nodeId, nodeLabel, {
         mode: 'compare',
         original,
@@ -416,10 +439,15 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
     });
     if (provision.mode !== 'update') return;
     registerDerivedTask(VIDEO_COMPARE_ORIGIN, nodeId);
-    applyCanvasInputMutation({
-      ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
-      nodePatches: provision.nodePatches as any,
-    });
+    try {
+      applyCanvasInputMutation({
+        ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
+        nodePatches: provision.nodePatches as any,
+      });
+    } catch (error) {
+      releaseDerivedTask(VIDEO_COMPARE_ORIGIN, nodeId);
+      throw error;
+    }
     await executeAndSettle(workspaceId, nodeId, nodeLabel, {
       mode: 'reveal_slowmo',
       original,

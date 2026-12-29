@@ -45,6 +45,9 @@ const FAILURE_MESSAGES: Record<string, string> = {
 };
 
 export function mapVideoCompareExecutionError(error: unknown): VideoCompareError {
+  if (error && typeof error === 'object' && (error as { name?: unknown }).name === 'AbortError') {
+    return new VideoCompareError('canceled', FAILURE_MESSAGES.canceled!, 499, { code: 'aborted' });
+  }
   const rawCode =
     error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string'
       ? (error as { code: string }).code
@@ -111,7 +114,13 @@ async function probeSourceVideo(
       ...(signal ? { signal } : {}),
     });
     const res = probe?.result ?? {};
-    if (res.has_video === false || res.hasVideo === false) {
+    const hasCodecType = Object.hasOwn(res, 'codec_type');
+    if (
+      res.has_video === false
+      || res.hasVideo === false
+      || (hasCodecType && res.codec_type !== 'video')
+      || (hasCodecType && (Number(res.width) <= 0 || Number(res.height) <= 0))
+    ) {
       throw new VideoCompareError('no-video-stream', `${roleLabel}未包含有效视频画面`, 422);
     }
     const duration = Number(res.duration ?? res.durationSeconds);
@@ -139,7 +148,9 @@ export function createVideoCompareService(deps: VideoCompareServiceDeps) {
     input: ParsedVideoCompareRequest,
     signal?: AbortSignal,
   ): Promise<VideoCompareResult> => {
-    signal?.throwIfAborted();
+    if (signal?.aborted) {
+      throw new VideoCompareError('canceled', FAILURE_MESSAGES.canceled!, 499, { code: 'aborted' });
+    }
     if (!WORKSPACE_ID_RE.test(workspaceId)) {
       throw new VideoCompareError('invalid-id', '工作区标识无效', 400);
     }
@@ -282,7 +293,7 @@ export function createVideoCompareService(deps: VideoCompareServiceDeps) {
       const sourceVideoNodeIds =
         input.mode === 'compare' ? [input.original.nodeId, input.remake.nodeId] : [input.original.nodeId];
 
-      const extraFields: Partial<VideoCompareResult> = {
+      const extraFields: Partial<VideoCompareResult> & { mode: typeof input.mode } = {
         mode: input.mode,
         ...(input.mode === 'compare'
           ? {
@@ -330,7 +341,6 @@ export function createVideoCompareService(deps: VideoCompareServiceDeps) {
             ...(fps ? { fps } : {}),
             durationSeconds,
             hasAudio,
-            mode: input.mode,
             ...extraFields,
           };
         }
@@ -359,7 +369,6 @@ export function createVideoCompareService(deps: VideoCompareServiceDeps) {
         ...(fps ? { fps } : {}),
         durationSeconds,
         hasAudio,
-        mode: input.mode,
         ...extraFields,
       };
     } catch (error) {

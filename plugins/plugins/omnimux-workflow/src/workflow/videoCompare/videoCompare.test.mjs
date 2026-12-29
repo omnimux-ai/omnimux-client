@@ -192,7 +192,7 @@ test('videoCompare dual-video compare forwards options, propagates degraded, per
           if (args.input.mediaKind === 'auto') {
             return { result: { duration: 6.2, width: 1280, height: 360, fps: 30, has_audio: false } };
           }
-          return { result: { duration: args.input.mediaUrl === orig ? 6.2 : 8.4, fps: 30, has_video: true } };
+          return { result: { duration: args.input.mediaUrl === orig ? 6.2 : 8.4, width: 640, height: 360, codec_type: 'video', fps: 30 } };
         }
         assert.equal(args.capability, 'video_compare');
         tempDest = args.dest;
@@ -278,7 +278,7 @@ test('videoCompare reveal_slowmo forwards params, validates duration/range, and 
   const src = join(wsDir, 'src.mp4');
   await writeFile(src, 'src');
 
-  let probeResult = { duration: 10, fps: 30, has_video: true };
+  let probeResult = { duration: 10, width: 720, height: 1280, codec_type: 'video', fps: 30 };
   let compareError = null;
   const compareInputs = [];
 
@@ -332,21 +332,29 @@ test('videoCompare reveal_slowmo forwards params, validates duration/range, and 
     );
 
     // Duration > 600s -> 422 duration-too-long
-    probeResult = { duration: 601, fps: 30, has_video: true };
+    probeResult = { duration: 601, width: 720, height: 1280, codec_type: 'video', fps: 30 };
     await assert.rejects(
       () => service('ws_cmp', baseSlowmo),
       (err) => err.code === 'duration-too-long' && err.status === 422,
     );
 
-    // Missing video stream -> 422 no-video-stream
-    probeResult = { duration: 10, has_video: false };
+    // Audio-only probe shape from real probe.js (codec_type: null, width: 0, height: 0) -> 422 no-video-stream
+    probeResult = { duration: 10, width: 0, height: 0, codec_type: null, fps: 0 };
     await assert.rejects(
       () => service('ws_cmp', baseSlowmo),
       (err) => err.code === 'no-video-stream' && err.status === 422,
     );
 
+    // Pre-aborted signal -> 499 canceled
+    const ac = new AbortController();
+    ac.abort();
+    await assert.rejects(
+      () => service('ws_cmp', baseSlowmo, ac.signal),
+      (err) => err.code === 'canceled' && err.status === 499,
+    );
+
     // Upstream ffmpeg-missing -> 503, video-timeout -> 504
-    probeResult = { duration: 10, fps: 30, has_video: true };
+    probeResult = { duration: 10, width: 720, height: 1280, codec_type: 'video', fps: 30 };
     compareError = Object.assign(new Error('ffmpeg not found'), { code: 'ffmpeg-missing' });
     await assert.rejects(
       () => service('ws_cmp', baseSlowmo),

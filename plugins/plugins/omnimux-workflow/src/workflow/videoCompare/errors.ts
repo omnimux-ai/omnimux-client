@@ -55,6 +55,9 @@ export function videoCompareFailure(error: unknown) {
   let upstream: { code: string } | undefined;
   if (error instanceof VideoCompareError) {
     ({ status, code, message, upstream } = error);
+  } else if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') {
+    code = 'canceled';
+    [status, message] = FAILURES.canceled!;
   } else if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
     const known = Object.hasOwn(FAILURES, error.code) ? FAILURES[error.code] : undefined;
     if (known) {
