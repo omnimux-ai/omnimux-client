@@ -357,6 +357,8 @@ const MAX_SUGGESTED_FAMILY_MODELS = 5
  *   gatewayMembership?: boolean,
  *   seam?: string,
  *   gateAllows?: Function,
+ *   assets?: import('./normalize.js').LogicalAsset[],
+ *   prompt?: string,
  * }} [opts]
  * @returns {string[]}
  */
@@ -380,6 +382,8 @@ export function findReadySameFamilyModels(index, model, opts = {}) {
     : undefined
   const targetOutputType = opts.outputType || requestedOp?.output?.type || modelOps.find((o) => o?.output?.type)?.output?.type
 
+  const hasMediaAssets = Array.isArray(opts.assets) && opts.assets.some((a) => a && a.type && a.type !== 'text')
+
   /** @type {Array<{ id: string, exactOp: boolean }>} */
   const matches = []
   const seen = new Set()
@@ -399,20 +403,31 @@ export function findReadySameFamilyModels(index, model, opts = {}) {
     ].filter((o) => o && o.listed)
     const readyOps = listedOps.filter((o) => {
       if (targetOutputType && o.output?.type !== targetOutputType) return false
-      return admitOperation({ ...candidate, operations: [o] }, o.id, profiles, {
+      if (!admitOperation({ ...candidate, operations: [o] }, o.id, profiles, {
         requireListed: true,
         gateAllows: opts.gateAllows,
         seam: opts.seam,
-      }).ok
+      }).ok) return false
+      if (hasMediaAssets) {
+        const candidateAssets = isH3AutoDlLipSync(candidate.id, o.id)
+          ? resolveH3LipSyncSlotAliases(opts.assets, o.inputs)
+          : opts.assets
+        if (!operationAcceptsAssets(o, candidateAssets, { prompt: opts.prompt, requireMins: false }).ok) return false
+      }
+      return true
     })
     if (readyOps.length === 0) continue
     seen.add(candidate.id)
     matches.push({
       id: candidate.id,
-      exactOp: Boolean(requestedOpId && readyOps.some((o) => o.id === requestedOpId)),
+      exactOp: Boolean(requestedOpId && readyOps.some((o) =>
+        o.id === requestedOpId || (Array.isArray(o.aliases) && o.aliases.includes(requestedOpId)))),
     })
   }
 
-  matches.sort((a, b) => Number(b.exactOp) - Number(a.exactOp) || a.id.localeCompare(b.id))
-  return matches.slice(0, MAX_SUGGESTED_FAMILY_MODELS).map((entry) => entry.id)
+  const finalMatches = requestedOpId && matches.some((entry) => entry.exactOp)
+    ? matches.filter((entry) => entry.exactOp)
+    : matches
+  finalMatches.sort((a, b) => Number(b.exactOp) - Number(a.exactOp) || a.id.localeCompare(b.id))
+  return finalMatches.slice(0, MAX_SUGGESTED_FAMILY_MODELS).map((entry) => entry.id)
 }

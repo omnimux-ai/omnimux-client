@@ -267,13 +267,23 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
     ...(localOp?.aliases ? { aliases: [...localOp.aliases] } : {}),
   }
   if (operationId !== gatewayId) operation.aliases = [...(operation.aliases ?? []), gatewayId]
-  // The old local text contract split chat/vision_chat; gateway Contract v2
-  // combines media inputs under chat. Keep the old id as a read-only alias.
-  if (gatewayId === 'chat' && (localModel?.operations ?? []).some((candidate) => candidate?.id === 'vision_chat')) {
-    operation.aliases = [...(operation.aliases ?? []), 'vision_chat']
+  // The old local text contract split chat/vision_chat/document_analyze; gateway
+  // Contract v2 combines media inputs under chat. Derive read-only legacy
+  // aliases from declared input modalities as well as any local spec rows.
+  if (gatewayId === 'chat') {
+    const inputTypes = new Set(inputs.map((slot) => slot?.type).filter(Boolean))
+    const localOps = Array.isArray(localModel?.operations) ? localModel.operations : []
+    const nextAliases = [...(operation.aliases ?? [])]
+    if (localOps.some((candidate) => candidate?.id === 'vision_chat') || inputTypes.has('image') || inputTypes.has('video')) {
+      nextAliases.push('vision_chat')
+    }
+    if (localOps.some((candidate) => candidate?.id === 'document_analyze') || inputTypes.has('document')) {
+      nextAliases.push('document_analyze')
+    }
+    if (nextAliases.length > 0) operation.aliases = [...new Set(nextAliases)]
   }
   if (Array.isArray(gatewayOperation.aliases)) {
-    operation.aliases = [...(operation.aliases ?? []), ...stringList(gatewayOperation.aliases)]
+    operation.aliases = [...new Set([...(operation.aliases ?? []), ...stringList(gatewayOperation.aliases)])]
   }
   return { operation, adapterSupported }
 }

@@ -2,10 +2,41 @@ import { assertCapabilityEnabled, isModelEnabled, isToolEnabled } from '../gate/
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { objectParams } from '../tools/schema.js'
 
+import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
+import { usableSnapshotModels } from '../catalog/cloud/view.js'
 import { enabledTextModels } from './catalog.js'
 import { getGatewayTextRows } from '../catalog/runtime-index.js'
 import { normalizeTextReferences } from './references.js'
 import { executeOmnimuxText } from './execute.js'
+
+/**
+ * Resolve the live `omnimux_text_complete` model enum from enabled local/gateway
+ * rows scoped to the active snapshot, placing the gateway's default model first.
+ *
+ * @param {object} text
+ * @param {object} [gate]
+ * @param {object} [snapshot]
+ * @returns {string[]}
+ */
+export function resolveTextToolModelIds(text, gate, snapshot = resolveCurrentSnapshot().snapshot) {
+  const enabled = enabledTextModels(text, gate, getGatewayTextRows({ snapshot }))
+  const gatewayIds = snapshot ? new Set(usableSnapshotModels(snapshot).keys()) : null
+  const scoped = gatewayIds && gatewayIds.size > 0
+    ? enabled.filter((row) => gatewayIds.has(row.id))
+    : enabled
+  const ids = scoped.map((row) => row.id)
+  const preferred = (typeof snapshot?.defaults?.chat === 'string' && snapshot.defaults.chat.trim())
+    || (typeof snapshot?.defaults?.vision_chat === 'string' && snapshot.defaults.vision_chat.trim())
+    || ''
+  if (preferred) {
+    const idx = ids.indexOf(preferred)
+    if (idx > 0) {
+      ids.splice(idx, 1)
+      ids.unshift(preferred)
+    }
+  }
+  return ids
+}
 
 /**
  * @param {{
@@ -59,10 +90,7 @@ export function mountTextComplete(ctx, hub, jsonOut, onError, deps = {}) {
     ctx.provide('textComplete', api)
   }
 
-  const enabled = enabledTextModels(hub.text, gate, getGatewayTextRows())
-  const modelIds = enabled.map((row) => row.id)
-
-  ctx.tools.register({
+  const registerTextCompleteTool = (modelIds) => ctx.tools.register({
     name: 'omnimux_text_complete',
     description:
       'Run one one-shot completion on an enabled OmniMux whitelist model or the configured tool / active session model. The expert receives no parent conversation or tools. Pass an explicit whitelist model id whenever the current session model cannot handle the work (for example video or audio), or when the user / contract names that model. Omit model to use the configured toolModel or active session model. Pass ordered references for multiple images, video, audio, or PDF documents; the model contract must accept every reference. Legacy image and video fields remain accepted and do not duplicate matching references. Video bypasses the harness image store and packs as image_url(data:video). Do not use this to continue the conversation.',
@@ -173,6 +201,48 @@ export function mountTextComplete(ctx, hub, jsonOut, onError, deps = {}) {
       }
     },
   })
+
+  let disposed = false
+  let registeredIds = resolveTextToolModelIds(hub.text, gate)
+  let disposeTool = registerTextCompleteTool(registeredIds)
+
+  const syncRegistration = () => {
+    if (disposed) return
+    const nextIds = resolveTextToolModelIds(hub.text, gate)
+    if (nextIds.length === registeredIds.length && nextIds.every((id, index) => id === registeredIds[index])) {
+      return
+    }
+    if (typeof disposeTool === 'function') {
+      disposeTool()
+      disposeTool = null
+    }
+    registeredIds = []
+    try {
+      disposeTool = registerTextCompleteTool(nextIds)
+      registeredIds = nextIds
+    } catch (error) {
+      ctx.logger?.warn?.('omnimux: failed to refresh omnimux_text_complete registration', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  const offCatalogUpdate = typeof ctx.on === 'function'
+    ? ctx.on('omnimux/model-catalog-updated', syncRegistration)
+    : undefined
+
+  const dispose = () => {
+    if (disposed) return
+    disposed = true
+    if (typeof offCatalogUpdate === 'function') offCatalogUpdate()
+    if (typeof disposeTool === 'function') {
+      disposeTool()
+      disposeTool = null
+    }
+  }
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => dispose, 'omnimux: text-complete tool')
+  }
 
   return api
 }
