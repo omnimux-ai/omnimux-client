@@ -111,5 +111,21 @@ describe('strict DSH JSON Schema lint', () => {
     })
     assert.equal(res.valid, false)
     assert.ok(res.errors.some((e) => e.includes('缺少 items')))
+
+    const protoReq = validateJsonSchema({
+      type: 'object',
+      properties: { action: { type: 'string' } },
+      required: ['toString'],
+    })
+    assert.equal(protoReq.valid, false)
+
+    const nullParams = validateToolContract({
+      name: 'null_params_tool',
+      description: 'Valid description for testing null parameters',
+      parameters: null,
+      output: { schema: { type: 'object' }, render: () => [] },
+      execute: async () => ({ ok: true }),
+    })
+    assert.equal(nullParams.valid, false)
   })
 })

@@ -103,9 +103,11 @@ export function isSensitiveLocalPath(candidate: string): boolean {
     if (clean) dshHomes.add(clean);
   };
   if (rawDshHome) {
-    addDshHome(resolve(rawDshHome));
-    if (process.platform === 'darwin' && /^\/(tmp|var)\//.test(resolve(rawDshHome))) {
-      addDshHome('/private' + resolve(rawDshHome));
+    const resolvedDsh = resolve(rawDshHome);
+    addDshHome(resolvedDsh);
+    if (process.platform === 'darwin') {
+      if (/^\/(tmp|var)\//.test(resolvedDsh)) addDshHome('/private' + resolvedDsh);
+      else if (/^\/private\/(tmp|var)\//.test(resolvedDsh)) addDshHome(resolvedDsh.slice('/private'.length));
     }
     try {
       addDshHome(realpathSync(rawDshHome));

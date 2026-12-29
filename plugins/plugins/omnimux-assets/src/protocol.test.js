@@ -80,10 +80,12 @@ describe('virtual asset protocol (asset://)', () => {
       'asset://../secrets.json',
       'asset://unknown/hero.png',
       'asset://character/../../.env',
+      'asset://character/%2e%2e/.env',
       'asset://character//etc/passwd',
       'asset://character/sub/../../../etc/passwd',
       'asset://artifact/a\\..\\..\\b.png',
       'asset://artifact/bad\0.png',
+      'ASSET://../secrets.json',
     ]) {
       assert.throws(
         () => resolveAssetUri(uri, { homeDir: home, workspaceDir: '/fake/ws' }),

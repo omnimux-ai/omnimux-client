@@ -33,7 +33,7 @@ const SCOPE_SET = new Set(VALID_SCOPES)
  */
 export function isAssetUri(value) {
   if (typeof value !== 'string') return false
-  return value.startsWith(ASSET_PROTOCOL_PREFIX)
+  return value.toLowerCase().startsWith(ASSET_PROTOCOL_PREFIX)
 }
 
 /**
@@ -120,18 +120,26 @@ export function resolveAssetUri(uriOrPath, opts = {}) {
     throw new AssetsError('path-denied', 'asset URI contains control characters')
   }
   const slashIdx = body.indexOf('/')
-  const rawScope = slashIdx === -1 ? body.trim() : body.slice(0, slashIdx).trim()
+  const rawScope = (slashIdx === -1 ? body : body.slice(0, slashIdx)).trim().toLowerCase()
   const rawSubpath = slashIdx === -1 ? '' : body.slice(slashIdx + 1)
   if (!rawScope || !SCOPE_SET.has(rawScope)) {
     throw new AssetsError('path-denied', `unsupported asset URI scope: ${rawScope || '(empty)'}`)
   }
   if (rawSubpath) {
-    if (rawSubpath.startsWith('/') || rawSubpath.startsWith('\\') || /^[A-Za-z]:/.test(rawSubpath)) {
-      throw new AssetsError('path-denied', 'asset URI subpath must be relative')
+    let decodedSubpath = rawSubpath
+    try {
+      decodedSubpath = decodeURIComponent(rawSubpath)
+    } catch {
+      throw new AssetsError('path-denied', 'asset URI encoding is invalid')
     }
-    const segs = rawSubpath.replace(/\\/g, '/').split('/')
-    if (segs.some((seg) => seg === '..')) {
-      throw new AssetsError('path-denied', 'asset URI traversal is not allowed')
+    for (const candidateSub of [rawSubpath, decodedSubpath]) {
+      if (/[\x00-\x1f\x7f]/.test(candidateSub) || candidateSub.startsWith('/') || candidateSub.startsWith('\\') || /^[A-Za-z]:/.test(candidateSub)) {
+        throw new AssetsError('path-denied', 'asset URI subpath must be relative')
+      }
+      const segs = candidateSub.replace(/\\/g, '/').split('/')
+      if (segs.some((seg) => seg === '..')) {
+        throw new AssetsError('path-denied', 'asset URI traversal is not allowed')
+      }
     }
   }
 

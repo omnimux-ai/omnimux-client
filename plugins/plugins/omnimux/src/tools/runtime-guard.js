@@ -66,8 +66,12 @@ const PATH_ARG_KEYS = new Set([
   'pattern',
   'pathOrUrl',
   'video',
+  'video_url',
   'image',
   'image_tail',
+  'image_urls',
+  'subject_images',
+  'references',
   'audio',
   'document',
   'mediaUrl',
@@ -78,6 +82,7 @@ const PATH_ARG_KEYS = new Set([
   'remakeUrl',
   'refVideoUrl',
   'fileUrl',
+  'linkUrl',
   'files',
   'source',
 ])
@@ -338,7 +343,7 @@ function tokenizeShell(command) {
   return tokens
 }
 
-function unwrapWrappedLocalPath(value) {
+function unwrapWrappedLocalPath(value, { dshHomeDir, cwd } = {}) {
   const trimmed = String(value || '').trim()
   if (!trimmed) return null
   if (/^file:\/\//i.test(trimmed)) {
@@ -348,14 +353,24 @@ function unwrapWrappedLocalPath(value) {
       return trimmed.slice('file://'.length)
     }
   }
+  if (/^asset:\/\//i.test(trimmed)) {
+    const raw = trimmed.slice('asset://'.length)
+    const slashIdx = raw.indexOf('/')
+    const scope = (slashIdx === -1 ? raw : raw.slice(0, slashIdx)).trim()
+    const subpath = slashIdx === -1 ? '' : raw.slice(slashIdx + 1)
+    if (!scope || !dshHomeDir) return null
+    if (scope === 'artifact') return posix.join(toPosix(dshHomeDir), 'omnimux', 'assets', 'artifacts', toPosix(subpath))
+    if (scope === 'tmp') return posix.join(toPosix(dshHomeDir), 'omnimux', 'assets', 'tmp', toPosix(subpath))
+    if (scope === 'workspace') return cwd ? posix.join(toPosix(cwd), toPosix(subpath)) : toPosix(subpath)
+    return posix.join(toPosix(dshHomeDir), 'omnimux', 'assets', scope, toPosix(subpath))
+  }
   let parsed = null
   try {
     if (trimmed.startsWith('/omnimux-workflow/api/local-file?')
       || trimmed.startsWith('/api/local-file?')
-      || trimmed.startsWith('/omnimux-viewer/asset?')) {
+      || trimmed.startsWith('/omnimux-viewer/asset?')
+      || /^(?:https?:|\/\/)/i.test(trimmed)) {
       parsed = new URL(trimmed, 'http://127.0.0.1')
-    } else if (/^https?:\/\//i.test(trimmed)) {
-      parsed = new URL(trimmed)
     }
   } catch {
     return null
@@ -398,7 +413,7 @@ function checkStringForSecretViolation(value, { isShell, homeDir, dshHomeDir, cw
     return null
   }
 
-  const unwrapped = unwrapWrappedLocalPath(trimmed)
+  const unwrapped = unwrapWrappedLocalPath(trimmed, { dshHomeDir, cwd })
   if (unwrapped) {
     const unwrappedExpanded = expandTokenPath(unwrapped, { homeDir, dshHomeDir, cwd })
     const unwrappedHit = checkNormalizedPath(unwrappedExpanded, dshHomeDir)

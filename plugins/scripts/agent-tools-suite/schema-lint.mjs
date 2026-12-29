@@ -105,7 +105,7 @@ export function validateJsonSchema(schema, path = 'parameters', { isRoot = false
       for (const reqField of schema.required) {
         if (typeof reqField !== 'string') {
           errors.push(`${path}.required 中的项必须为字符串`);
-        } else if (!props[reqField]) {
+        } else if (!Object.hasOwn(props, reqField)) {
           errors.push(`${path}.required 声明了必填字段 "${reqField}"，但该字段未在 properties 中声明`);
         }
       }
@@ -165,7 +165,7 @@ export function validateToolContract(tool) {
   }
 
   // 3. parameters JSON Schema 校验
-  if (tool.parameters === undefined) {
+  if (!tool.parameters || typeof tool.parameters !== 'object' || Array.isArray(tool.parameters)) {
     errors.push(`工具 "${tool.name}" 必须声明 parameters 对象`);
   } else {
     if (tool.parameters.type !== 'object') {

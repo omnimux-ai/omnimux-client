@@ -683,5 +683,16 @@ describe('research video routing and fallback in fetchSocialData', () => {
       () => resolveSocialDataModel({ platform: 'tiktok', capability: 'posts', query: 'only_cursor' }),
       (err) => err instanceof OmnimuxError && err.code === 'omnimux-invalid-request',
     )
+    assert.throws(
+      () => resolveSocialDataModel({ platform: 'x', capability: 'posts', url: 'https://x.com/notifications' }),
+      (err) => err instanceof OmnimuxError && err.code === 'omnimux-invalid-request',
+    )
+    const noQueryCursor = resolveSocialDataModel({
+      platform: 'tiktok',
+      capability: 'posts',
+      id: 'creator_one',
+      query: 'unrelated',
+    })
+    assert.equal(noQueryCursor.extras.cursor, undefined)
   })
 })

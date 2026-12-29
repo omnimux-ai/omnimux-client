@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs'
-import { open, readFile, stat } from 'node:fs/promises'
+import { lstat, open, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, basename, extname, join, normalize, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
@@ -361,13 +361,21 @@ export async function resolveMediaDescriptor(source, options = {}) {
       throw new OmnimuxError('omnimux-invalid-request', '素材 URI 包含非法控制字符')
     }
     const slashIdx = raw.indexOf('/')
-    const scope = (slashIdx === -1 ? raw : raw.slice(0, slashIdx)).trim()
+    const scope = (slashIdx === -1 ? raw : raw.slice(0, slashIdx)).trim().toLowerCase()
     const subpath = slashIdx === -1 ? '' : raw.slice(slashIdx + 1)
     if (!scope || !VALID_ASSET_SCOPES.has(scope)) {
       throw new OmnimuxError('omnimux-invalid-request', `不支持的素材 URI 作用域: ${scope || '(empty)'}`)
     }
-    if (subpath && (subpath.startsWith('/') || subpath.startsWith('\\') || /^[A-Za-z]:/.test(subpath) || subpath.replace(/\\/g, '/').split('/').some((seg) => seg === '..'))) {
-      throw new OmnimuxError('omnimux-invalid-request', '素材 URI 路径非法或存在越权跳转')
+    let decodedSubpath = subpath
+    try {
+      decodedSubpath = decodeURIComponent(subpath)
+    } catch {
+      throw new OmnimuxError('omnimux-invalid-request', '素材 URI 编码无效')
+    }
+    for (const candidateSub of [subpath, decodedSubpath]) {
+      if (candidateSub && (/[\x00-\x1f\x7f]/.test(candidateSub) || candidateSub.startsWith('/') || candidateSub.startsWith('\\') || /^[A-Za-z]:/.test(candidateSub) || candidateSub.replace(/\\/g, '/').split('/').some((seg) => seg === '..'))) {
+        throw new OmnimuxError('omnimux-invalid-request', '素材 URI 路径非法或存在越权跳转')
+      }
     }
     const home = process.env.DSH_HOME || (process.env.HOME ? join(process.env.HOME, '.dsh') : '')
     if (scope !== 'workspace' && !home) {
@@ -385,7 +393,43 @@ export async function resolveMediaDescriptor(source, options = {}) {
     if (rel.startsWith('..') || isAbsolute(rel) || (candidate !== baseDir && !candidate.startsWith(baseDir + sep))) {
       throw new OmnimuxError('omnimux-invalid-request', '素材 URI 越出允许目录')
     }
-    targetPath = candidate
+    // Verify no symlink escapes baseDir when the path exists on disk.
+    let baseReal = baseDir
+    try {
+      baseReal = await realpath(baseDir)
+    } catch (err) {
+      if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') {
+        throw new OmnimuxError('omnimux-invalid-request', '无法校验素材根目录')
+      }
+    }
+    const segs = rel ? rel.split(sep).filter(Boolean) : []
+    let cursor = baseDir
+    for (const seg of segs) {
+      cursor = join(cursor, seg)
+      let st
+      try {
+        st = await lstat(cursor)
+      } catch (err) {
+        if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') break
+        throw new OmnimuxError('omnimux-invalid-request', '素材 URI 路径不可访问')
+      }
+      if (st.isSymbolicLink()) {
+        throw new OmnimuxError('omnimux-invalid-request', '素材 URI 不允许通过软链接访问')
+      }
+    }
+    try {
+      const targetReal = await realpath(candidate)
+      if (targetReal !== baseReal && !targetReal.startsWith(baseReal + sep)) {
+        throw new OmnimuxError('omnimux-invalid-request', '素材 URI 真实路径越出允许目录')
+      }
+      targetPath = targetReal
+    } catch (err) {
+      if (err instanceof OmnimuxError) throw err
+      if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') {
+        throw new OmnimuxError('omnimux-invalid-request', '素材 URI 无法访问')
+      }
+      targetPath = candidate
+    }
   }
 
   const normPath = normalize(targetPath)

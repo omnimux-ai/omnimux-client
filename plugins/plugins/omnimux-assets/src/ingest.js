@@ -157,7 +157,10 @@ export function assertSafeIngestSource(sourceAbs, fs = DEFAULT_FS) {
     let resolvedReal = ''
     try {
       resolvedReal = fs.realpathSync(sourceAbs)
-    } catch {
+    } catch (error) {
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
+        console.debug?.('[omnimux-assets] realpathSync check skipped:', error?.code ?? error)
+      }
       resolvedReal = ''
     }
     if (resolvedReal && isSensitiveIngestPath(resolvedReal)) {
@@ -670,6 +673,7 @@ async function copyOneFile(sourceAbs, destAbs, fs, opts = {}) {
   const tmp = `${canonicalDestAbs}.tmp-${process.pid}-${Date.now()}-${randomBytes(6).toString('hex')}`
   let tmpFd = null
   let tmpIdentity = null
+  let ownedSrcFd = null
   let read = null
   let write = null
   try {
@@ -684,10 +688,32 @@ async function copyOneFile(sourceAbs, destAbs, fs, opts = {}) {
       write = (fs.createWriteStream ?? createWriteStream)('', { fd: tmpFd, autoClose: false, fs: BORROWED_FD_FS })
     }
     const useVerifiedFd = typeof opts.sourceFd === 'number'
-    read = useVerifiedFd
-      ? createReadStream('', { fd: opts.sourceFd, autoClose: false, start: 0, fs: BORROWED_FD_FS })
-      : (fs.createReadStream ? fs.createReadStream(sourceAbs) : createReadStream(sourceAbs))
+    if (useVerifiedFd) {
+      read = createReadStream('', { fd: opts.sourceFd, autoClose: false, start: 0, fs: BORROWED_FD_FS })
+    } else if (fs.createReadStream && fs.createReadStream !== createReadStream) {
+      read = fs.createReadStream(sourceAbs)
+    } else {
+      const opener = fs.openSync ?? openSync
+      try {
+        ownedSrcFd = opener(sourceAbs, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+      } catch (openErr) {
+        if (openErr?.code === 'ELOOP') {
+          throw new AssetsError('path-denied', 'symbolic links are not allowed during ingest')
+        }
+        throw openErr
+      }
+      const srcInfo = (fs.fstatSync ?? fstatSync)(ownedSrcFd)
+      if (!srcInfo.isFile()) {
+        throw new AssetsError('not-a-file', 'source is not a regular file')
+      }
+      read = createReadStream('', { fd: ownedSrcFd, autoClose: false, start: 0, fs: BORROWED_FD_FS })
+    }
     await pipeline(read, write)
+    if (ownedSrcFd !== null) {
+      const fdToClose = ownedSrcFd
+      ownedSrcFd = null
+      closer(fdToClose)
+    }
     if (tmpFd !== null) {
       syncTempFdBestEffort(tmpFd, fs)
       const fdToClose = tmpFd
@@ -726,6 +752,14 @@ async function copyOneFile(sourceAbs, destAbs, fs, opts = {}) {
       write?.destroy?.()
     } catch {
       // ignore write stream cleanup
+    }
+    if (ownedSrcFd !== null) {
+      try {
+        closer(ownedSrcFd)
+      } catch (closeErr) {
+        console.debug?.('[omnimux-assets] async source fd close skipped:', closeErr?.code ?? closeErr)
+      }
+      ownedSrcFd = null
     }
     if (tmpFd !== null) {
       try {

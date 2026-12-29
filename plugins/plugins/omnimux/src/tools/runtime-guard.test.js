@@ -387,6 +387,13 @@ test('blocks sensitive paths in media keys, new DSH secret filenames, wrapped lo
     ['video_analyze', { video: `/omnimux-workflow/api/local-file?path=${encodeURIComponent(join(HOME, '.env'))}` }],
     ['video_analyze', { video: `/api/local-file?path=${encodeURIComponent(viewerKeyPath)}` }],
     ['video_analyze', { video: `/omnimux-viewer/asset?p=${Buffer.from(bridgeTokenPath).toString('base64url')}` }],
+    ['video_analyze', { video: `//127.0.0.1:45120/api/local-file?path=${encodeURIComponent(join(HOME, '.env'))}` }],
+    ['video_analyze', { video: `//127.0.0.1:45120/omnimux-viewer/asset?p=${Buffer.from(bridgeTokenPath).toString('base64url')}` }],
+    ['video_analyze', { video: 'asset://artifact/tokens.json' }],
+    ['omnimux_image_submit', { references: [join(HOME, '.env')], dest: '/tmp/o.png' }],
+    ['omnimux_video_submit', { linkUrl: `file://${join(HOME, '.env')}`, dest: '/tmp/o.mp4' }],
+    ['influencer_plan_recreate', { video_url: join(HOME, '.env'), image_urls: [join(HOME, '.ssh', 'id_rsa')] }],
+    ['influencer_generate_styling', { subject_images: [join(HOME, '.env')] }],
   ]) {
     const res = await guard.evaluatePreExecute({ name: tool, arguments: args })
     assert.equal(res?.kind, 'deny', `${tool} ${JSON.stringify(args)}`)

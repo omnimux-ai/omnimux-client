@@ -655,7 +655,8 @@ export function createSelectionDispatcher({
     throw new SelectionError('invalid-request', `Unsupported settings action: ${action}`)
   }
 
-  async function getAssetMedia({ itemId, slotId } = {}) {
+  async function getAssetMedia(args = {}) {
+    const { itemId, slotId } = asObj(args)
     const cleanItemId = String(itemId || '').trim()
     const cleanSlotId = String(slotId || '').trim()
     if (!cleanItemId || !cleanSlotId) {

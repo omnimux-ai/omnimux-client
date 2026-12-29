@@ -342,4 +342,17 @@ test('GET /api/local-file rejects sensitive paths (403), symlinks (403), and SVG
   const resSym = await routes.tryHandle('GET', '/omnimux-workflow/api/local-file', getReq(symPng));
   assert.equal(resSym.status, 403);
   assert.equal(resSym.body.error, 'path-denied');
+
+  if (process.platform === 'darwin') {
+    const prevDsh = process.env.DSH_HOME;
+    try {
+      process.env.DSH_HOME = `/private${dir.replace(/^\/private/, '')}`;
+      const aliasTarget = join(dir.replace(/^\/private/, ''), 'tokens.json');
+      const resAlias = await routes.tryHandle('GET', '/omnimux-workflow/api/local-file', getReq(aliasTarget));
+      assert.equal(resAlias.status, 403);
+    } finally {
+      if (prevDsh === undefined) delete process.env.DSH_HOME;
+      else process.env.DSH_HOME = prevDsh;
+    }
+  }
 });

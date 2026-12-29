@@ -216,7 +216,9 @@ function findUnknownFields(input: unknown, parsed: unknown, prefix = ''): string
   if (Array.isArray(input)) {
     if (!Array.isArray(parsed)) return [prefix || 'input'];
     const unknown: string[] = [];
-    for (let i = 0; i < input.length; i += 1) {
+    if (parsed.length !== input.length) unknown.push(prefix || 'input');
+    const len = Math.min(input.length, parsed.length);
+    for (let i = 0; i < len; i += 1) {
       unknown.push(...findUnknownFields(input[i], parsed[i], `${prefix}[${i}]`));
     }
     return unknown;

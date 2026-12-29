@@ -145,6 +145,13 @@ const X_RESERVED_PATHS = new Set([
   'share',
   'hashtag',
   'settings',
+  'notifications',
+  'messages',
+  'compose',
+  'login',
+  'signup',
+  'tos',
+  'privacy',
 ])
 
 /**
@@ -302,11 +309,11 @@ export function resolveExtraFields(input) {
       out.author_id = String(input.args?.author_id ?? input.args?.authorId ?? '0').trim()
     }
     if (key === 'cursor') {
-      const cursor = String(input.args?.cursor ?? input.args?.query ?? '').trim()
+      const cursor = String(input.args?.cursor ?? '').trim()
       if (cursor) out.cursor = cursor
     }
     if (key === 'continuation_token') {
-      const token = String(input.args?.continuation_token ?? input.args?.query ?? '').trim()
+      const token = String(input.args?.continuation_token ?? '').trim()
       if (token) out.continuation_token = token
     }
   }
