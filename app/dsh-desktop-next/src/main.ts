@@ -169,14 +169,15 @@ let mainWindowBootstrapReady = false
 let pendingDeepLink: DesktopDeepLink | null = extractDeepLinkFromArgv(process.argv, identity.protocolScheme)
 let lastHostRevealAt = 0
 
-function revealDesktopForActivation(options?: { readonly rateLimited?: boolean }): void {
+function revealDesktopForActivation(options?: { readonly rateLimited?: boolean; readonly openWindow?: () => void }): void {
   if (!mainWindowBootstrapReady || shutdown.isQuitting() || displayless || !app.isReady()) return
   if (options?.rateLimited) {
     const now = Date.now()
     if (now - lastHostRevealAt < HOST_REVEAL_COOLDOWN_MS) return
     lastHostRevealAt = now
   }
-  windows.openMain()
+  const openWindow = options?.openWindow ?? (() => windows.openMain())
+  openWindow()
   if (e2eBackgroundMode !== 'off') return
   if (process.platform === 'darwin') {
     if (app.isHidden?.()) app.show?.()
@@ -193,7 +194,7 @@ function revealDesktopForActivation(options?: { readonly rateLimited?: boolean }
 
 // app.exit() before the message loop exits at once; never let the replaced launch own the instance regardless.
 // Without a display, another launch can only ask for the browser link again.
-const ownsInstance = !startupElevation.relaunched && claimDesktopSingleInstance(app, () => { if (displayless) displaylessLifecycle.announce(true); else revealDesktopForActivation() })
+const ownsInstance = !startupElevation.relaunched && claimDesktopSingleInstance(app, () => { if (displayless) displaylessLifecycle.announce(true); else revealDesktopForActivation({ openWindow: () => windows.openMain() }) })
 if (ownsInstance) {
   app.on('open-url', (event, rawUrl) => {
     event.preventDefault()
