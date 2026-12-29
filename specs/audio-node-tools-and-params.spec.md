@@ -53,3 +53,29 @@
   - 原断言：校验 `TOOLBAR_DERIVED_ACTION_REGISTRY.length === 25` 与 `ids.size === 25`。
   - 变更理由：本次新增 `audio_separate_stems` 与 `audio_translate` 两个立即派生工具栏操作，总派生操作数由 `25` 增至 `27`。
   - 新期望证据：更新后的 `toolbarDerivedTaskContract.test.mjs` 校验全部 `27` 个派生操作均满足 `always-create`、`buttonShowsTaskStatus: false`、`sourceNodeMutation: 'none'` 与 `immediate` 契约，且全部通过。
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/mediaNodeModeMutualExclusion.test.mjs` :: `TC-MEDIA-MUTUAL-06: 已导入媒体节点（视频/音频）必须完整保留核心下游工具（内容拆解/分镜表/语音识别）`
+  - 原断言：在 `MaterialNode/index.tsx` 内匹配 `actions.push((?:saveFileAction,\s*)?chat)` 与 `canRunSpeechToText`。
+  - 变更理由：音频节点顶部工具栏逻辑已拆分至 `AudioTools/useAudioNodeTools.tsx`，`MaterialNode/index.tsx` 不再内联 `canRunSpeechToText` 与 `actions.push(saveFileAction, chat)`。
+  - 新期望证据：更新后的用例校验 `MaterialNode/index.tsx` 挂载 `useAudioNodeTools(` 且保留 `return [saveFileAction, chat]` 回退分支，并在 `AudioTools/useAudioNodeTools.tsx` 中校验 `canRunSpeechToText` 与 `actions.push(saveFileAction, chatAction)`，全部 11/11 通过（零跳过）。
+
+## 回归验证
+
+### 音频外链 SSRF 拦截与 host-kit 复用
+- 输入范围：公网 HTTP(S) 域名与公网 IPv6 字面量，以及 25 类被拦截地址（IPv4 回环/私网/链路本地/CGNAT/未指定地址、`::`/`::1`/`fc00::/7`/`fe80::/10`、IPv4 映射与兼容 IPv6 含 hex 规范化形态、内嵌凭据与 `file://`）
+- 性质：非公网、携带凭据或非 HTTP(S) 的音频地址一律返回 `false`，且复用 `@omnimux/host-kit` 的 `isPrivateHostname` 不重复实现分类器
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/media/resolveSafeAudioSource.test.mjs`
+- 撤回后失败：初版手写 `host === '::ffff:127.0.0.1'` 在 WHATWG URL 将其规范化为 `::ffff:7f00:1` 后失效，实测 11 项绕过向量均返回 `true`；改为自建 IPv6 展开函数后又被 CI `verify-host-kit-bundles` 阻断
+- 恢复后通过：复用 `lib/host-kit.js` 的 `isPrivateHostname` 后，`verify:host-kit` 13/13 消费方通过，`resolveSafeAudioSource.test.mjs`、`audioStems.test.mjs` 与 `audioTranslate.test.mjs` 8/8 通过（0 跳过）
+
+### 人声分离失败卡就地重试与翻译弹窗不透明样式
+- 输入范围：`MediaCardBody.tsx` 的音频失败态渲染、`AudioTranslateModal.tsx` 弹窗外框与 `planAudioStemsDownstream.ts` 派生布局
+- 性质：`audio_separate_stems` 失败卡片暴露 `onRetry`（「重新生成」）并就地恢复而不重复建卡；音频翻译弹窗使用不透明共享浮层外框
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/components/AudioTools/AudioToolsUi.test.mjs`
+- 撤回后失败：修改前隔离浏览器实测复现翻译弹窗全透明（`rgba(0, 0, 0, 0)`）、两张失败分轨卡均无「重新生成」按钮以及 `y=300` 与高文本兄弟卡重叠
+- 恢复后通过：修复并重建后复测确认弹窗为实色 `rgb(255, 255, 255)`、两张失败卡均显示「重新生成」且就地恢复为 `ready`，`AudioToolsUi.test.mjs` 3/3 通过（0 跳过）
+
+### 音频参数胶囊激活态 Token 回归
+- 输入范围：`theme/videoTools.css` 中新增 `.wf-audio-ctl-pill.is-active` 背景色规则
+- 性质：新增 CSS 仅消费现存设计系统语义 Token，不使用 `--omnimux-accent-soft` 或 `--omnimux-accent-text`
+- 原回归：`plugins/plugins/omnimux-workflow/src/canvas/editor/components/VideoTools/VideoRetimeModal.test.mjs`
+- 覆盖边界：校验 `VideoRetimeModal` 章节起至文件末尾全部 CSS 规则不含旧 Token、裸色或 `backdrop-filter`；已修正 `.wf-audio-ctl-pill.is-active` 为 `--omnimux-accent-container` 后 3/3 通过，原测试未修改
