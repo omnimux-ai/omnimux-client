@@ -66,3 +66,13 @@
 - 推翻条件：如果实机 Chromium 加载 `extension/dist` 后，在 XDS 菜单 DOM 内插入单行包装 `div` 导致 Base UI 抛错、菜单闪退或无法响应键盘/鼠标点击，则推翻原生节点插入方案，改用 Shadow DOM 锚定覆盖层方案。
 - 最小实验：先交付 `ui-demo/twitter-share-menu-inspiration-demo.html` 在真实浏览器检查暗浅双主题布局与悬停态，再构建 `extension/dist` 并运行真实 Chrome 扩展端到端测试验证分享菜单注入、非分享菜单隔离、图文/视频/文字三类入库与重复/离线状态。
 - 原创与许可证声明：全部新增代码与演示均为本仓原创实现，图标几何复用本仓既有的官方 `BRAND_GHOST_PATH`，未复制第三方代码或视觉资产。
+
+## 回归验证
+
+### 详情页回复隔离与评审修复回归
+
+- 输入范围：X 详情页中主帖下方的带分享按钮回复节点、含 `pbs.twimg.com/card_img/` 预览图和孤立标点计数的链接帖、空挂载后异步填入菜单项的分享菜单、仅含复制链接的非分享菜单、缺少自身链接与作者块的引用卡片、非 `x.com` / `twitter.com` 域名链接，以及未解析出 MP4 的视频加图片混合帖。
+- 性质：回复不被归属到主帖链接，链接预览缩略图与孤立标点不进入媒体和计数，空菜单不提前插入错位项，非分享菜单不误注入，引用帖不继承页面外层作者，非 X 域名被拒绝，混合帖未拿到 MP4 时先尝试 `/import-url`。
+- 属性用例：`plugins/plugins/omnimux-browser/extension/tests/twitter-share-inspiration.spec.ts`
+- 撤回后失败：仅撤回 `extract.ts` 中 `isFocalDetailArticle` 校验后运行 `pnpm exec vitest run tests/twitter-share-inspiration.spec.ts`，用例在回复隔离断言处失败，返回 `{ url: "https://x.com/alice/status/2137494587354874351", content: "Reply body" }`，预期为 `null`（退出码 1）。
+- 恢复后通过：恢复 `isFocalDetailArticle` 后执行同一命令，15/15 用例全部通过，退出码为 0。
