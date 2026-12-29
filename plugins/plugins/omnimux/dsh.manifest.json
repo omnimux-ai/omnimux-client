@@ -1,7 +1,7 @@
 {
   "id": "omnimux",
   "name": "omnimux",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "tier": "tier-0-hub",
   "entrypoint": "src/index.js",
   "status": "active",
