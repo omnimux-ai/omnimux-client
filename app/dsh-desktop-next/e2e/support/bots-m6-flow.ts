@@ -124,6 +124,7 @@ async function clickBotRow(page: Page, namePattern: RegExp): Promise<void> {
   const row = page.locator('.omx-bots-tree .omx-bot-line > .omx-bot-session', { hasText: namePattern }).first()
   await row.waitFor({ state: 'visible', timeout: 15_000 })
   const wasCurrent = (await row.getAttribute('aria-current')) === 'page'
+    || (await row.locator('xpath=ancestor::div[@data-row-kind="bot"][1]//button[@data-sub-kind="home" and @aria-current="page"]').count()) > 0
   const prevRightSession = await page.evaluate(
     () => document.querySelector('[data-sidebar-right-session]:not([data-sidebar-right-panel]):not([hidden])')?.getAttribute('data-sidebar-right-session') ?? '',
   )
@@ -154,8 +155,13 @@ async function openInspectorTab(page: Page, tabPattern: RegExp): Promise<Locator
 
 async function openTeamSettingsLocalAgentsTab(page: Page): Promise<Locator> {
   await ensureLeftSidebarVisible(page)
+  const createMenuBtn = page
+    .locator('.omx-bots-tree button[aria-label="新建"], .omx-bots-tree button[aria-label="Create"]')
+    .first()
+  await createMenuBtn.waitFor({ state: 'visible', timeout: 15_000 })
+  await createMenuBtn.click()
   const teamSettingsBtn = page
-    .locator('.omx-bots-tree button[aria-label="团队设置"], .omx-bots-tree button[aria-label="Team settings"]')
+    .locator('.omx-bot-create-menu [role="menuitem"][aria-label="团队设置"], .omx-bot-create-menu [role="menuitem"][aria-label="Team settings"]')
     .first()
   await teamSettingsBtn.waitFor({ state: 'visible', timeout: 15_000 })
   await teamSettingsBtn.click()

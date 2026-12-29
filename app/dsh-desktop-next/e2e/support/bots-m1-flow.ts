@@ -626,10 +626,8 @@ export async function runBotsM1ParityFlow(
   )
 
   await createDefaultMainBtn.click()
-  const mainBotRow = session.page.locator('.omx-bots-tree .omx-bot-session', { hasText: /(?:主助理|Coordinator)/u }).first()
+  const mainBotRow = session.page.locator('.omx-bots-tree .omx-bot-session[data-main="true"]', { hasText: /(?:主助理|Coordinator)/u }).first()
   await mainBotRow.waitFor({ state: 'visible', timeout: 20_000 })
-  const mainBadge = session.page.locator('.omx-bots-tree .omx-bot-main-badge', { hasText: /^(?:主 Bot|Main)$/u }).first()
-  await mainBadge.waitFor({ state: 'visible', timeout: 10_000 })
 
   // Verify Main Bot composer did NOT receive the project draft, then test bidirectional draft isolation.
   assert.equal(await readComposerText(session.page), '', 'New Main Bot composer must start empty')

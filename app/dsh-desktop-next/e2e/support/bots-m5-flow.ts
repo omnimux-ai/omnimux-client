@@ -210,6 +210,7 @@ async function clickBotRow(page: Page, namePattern: RegExp): Promise<void> {
   const row = page.locator('.omx-bots-tree .omx-bot-line > .omx-bot-session', { hasText: namePattern }).first()
   await row.waitFor({ state: 'visible', timeout: 15_000 })
   const wasCurrent = (await row.getAttribute('aria-current')) === 'page'
+    || (await row.locator('xpath=ancestor::div[@data-row-kind="bot"][1]//button[@data-sub-kind="home" and @aria-current="page"]').count()) > 0
   const prevRightSession = await page.evaluate(
     () => document.querySelector('[data-sidebar-right-session]:not([data-sidebar-right-panel]):not([hidden])')?.getAttribute('data-sidebar-right-session') ?? '',
   )
@@ -1219,7 +1220,16 @@ export async function runBotsM5ParityFlow(
 
   // ── Step 8: TeamSettingsDialog Step-1 -> Cancel -> Dual Themes & 390px Narrow -> Step-2 Confirm Release -> Post-Release Read ──
   await ensureLeftSidebarVisible(session.page)
-  await session.page.locator('.omx-bots-tree button[aria-label="团队设置"], .omx-bots-tree button[aria-label="Team settings"]').first().click()
+  const createMenuBtn = session.page
+    .locator('.omx-bots-tree button[aria-label="新建"], .omx-bots-tree button[aria-label="Create"]')
+    .first()
+  await createMenuBtn.waitFor({ state: 'visible', timeout: 15_000 })
+  await createMenuBtn.click()
+  const teamSettingsItem = session.page
+    .locator('.omx-bot-create-menu [role="menuitem"][aria-label="团队设置"], .omx-bot-create-menu [role="menuitem"][aria-label="Team settings"]')
+    .first()
+  await teamSettingsItem.waitFor({ state: 'visible', timeout: 15_000 })
+  await teamSettingsItem.click()
   const teamDialog = session.page.locator('[role="dialog"]', { hasText: /(?:团队设置|Team settings)/u }).last()
   await teamDialog.waitFor({ state: 'visible', timeout: 10_000 })
 

@@ -911,8 +911,8 @@ test('empty state 1-click creates default Main Bot when workspace exists with no
   assert.equal(withWs.openedSessions.length, 1)
   assert.equal(withWs.db.mainBotIds.length, 1)
 
-  const mainBadge = withWs.container.querySelector('.omx-bot-main-badge')
-  assert.equal(mainBadge?.textContent?.trim(), '主 Bot')
+  const mainRow = withWs.container.querySelector('.omx-bot-session[data-main="true"]')
+  assert.ok(mainRow, 'Expected created Main Bot row with data-main="true"')
   assert.equal(withWs.container.textContent.includes('·'), false)
   assert.equal(withWs.dom.window.document.body.textContent.includes('·'), false)
 })
@@ -3350,8 +3350,12 @@ test('M5 delete private Bot retains archive and TeamSettingsDialog enforces two-
   await h.act(async () => { confirmDelBtn.click() })
   await h.waitFor(() => h.db.privateArchives.length === 2)
 
-  // Open TeamSettingsDialog from BotTree header icon
-  const teamSettingsBtn = h.container.querySelector('button[aria-label="团队设置"]')
+  // Open TeamSettingsDialog from unified + menu
+  const createMenuBtn = h.container.querySelector('button[aria-label="新建"]')
+  assert.ok(createMenuBtn)
+  await h.act(async () => { createMenuBtn.click() })
+  await h.flush()
+  const teamSettingsBtn = h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="团队设置"]')
   assert.ok(teamSettingsBtn)
   await h.act(async () => { teamSettingsBtn.click() })
   await h.waitFor(() => Boolean(h.dom.window.document.querySelector('[role="dialog"]')))
@@ -3432,7 +3436,10 @@ test('M5 privacy locales (en + zh) contain zero middle dots and render cleanly i
   assert.match(h.container.textContent, /Private isolation enabled/)
   assert.match(h.container.textContent, /Team settings/)
 
-  const tsBtn = h.container.querySelector('button[aria-label="Team settings"]')
+  await h.act(async () => { h.container.querySelector('button[aria-label="Create"]').click() })
+  await h.flush()
+  const tsBtn = h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="Team settings"]')
+  assert.ok(tsBtn)
   await h.act(async () => { tsBtn.click() })
   await h.waitFor(() => Boolean(h.dom.window.document.querySelector('[role="dialog"]')))
   const dialog = h.dom.window.document.querySelector('[role="dialog"]')
@@ -3475,7 +3482,9 @@ test('M5 TeamSettingsDialog syncs live privateArchives updates while open, ignor
   })
   await h.mount()
 
-  const tsBtn = h.container.querySelector('button[aria-label="团队设置"]')
+  await h.act(async () => { h.container.querySelector('button[aria-label="新建"]').click() })
+  await h.flush()
+  const tsBtn = h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="团队设置"]')
   await h.act(async () => { tsBtn.click() })
   await h.waitFor(() => Boolean(h.dom.window.document.querySelector('[role="dialog"]')))
   const dialog = h.dom.window.document.querySelector('[role="dialog"]')
@@ -3540,7 +3549,9 @@ test('M5 TeamSettingsDialog synchronous inFlightRef blocks same-frame double cli
   })
   await h.mount()
 
-  const tsBtn = h.container.querySelector('button[aria-label="团队设置"]')
+  await h.act(async () => { h.container.querySelector('button[aria-label="新建"]').click() })
+  await h.flush()
+  const tsBtn = h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="团队设置"]')
   await h.act(async () => { tsBtn.click() })
   await h.waitFor(() => Boolean(h.dom.window.document.querySelector('[role="dialog"]')))
   const dialog = h.dom.window.document.querySelector('[role="dialog"]')
@@ -3631,16 +3642,24 @@ test('M5 BotInspector and BotTree keep Overview createTask/editBot and mutating 
   const tasksCreateBtn = [...tasksPanel.querySelectorAll('button')].find(b => b.textContent.trim() === '新建任务')
   assert.equal(tasksCreateBtn?.disabled, true)
 
-  // BotTree mutating controls (unified create menu, createSection, BotRow createTask) are disabled in readOnly
-  assert.equal(h.container.querySelector('button[aria-label="新建"]')?.disabled, true)
-  assert.equal(h.container.querySelector('button[aria-label="新建分组"]')?.disabled, true)
-  assert.equal(h.dom.window.document.querySelector('.omx-bot-create-menu'), null)
+  // BotTree mutating controls inside + menu and BotRow createTask are disabled in readOnly,
+  // while the + menu remains openable so TeamSettings stays viewable read-only.
+  const createTrigger = h.container.querySelector('button[aria-label="新建"]')
+  assert.equal(createTrigger?.disabled, false)
   const treeCreateTaskBtns = [...h.container.querySelectorAll('.omx-bot-line button[aria-label="新建任务"]')]
   assert.ok(treeCreateTaskBtns.length >= 1)
   for (const btn of treeCreateTaskBtns) assert.equal(btn.disabled, true)
 
+  await h.act(async () => { createTrigger.click() })
+  await h.flush()
+  const menu = h.dom.window.document.querySelector('.omx-bot-create-menu')
+  assert.ok(menu)
+  assert.equal(menu.querySelector('[role="menuitem"][aria-label="新建 Bot"]')?.disabled, true)
+  assert.equal(menu.querySelector('[role="menuitem"][aria-label="新建群聊"]')?.disabled, true)
+  assert.equal(menu.querySelector('[role="menuitem"][aria-label="新建分组"]')?.disabled, true)
+
   // TeamSettings remains viewable in readOnly, with release disabled
-  const tsBtn = h.container.querySelector('button[aria-label="团队设置"]')
+  const tsBtn = menu.querySelector('[role="menuitem"][aria-label="团队设置"]')
   assert.equal(tsBtn?.disabled, false)
   await h.act(async () => { tsBtn.click() })
   await h.waitFor(() => Boolean(h.dom.window.document.querySelector('[role="dialog"]')))
@@ -4272,7 +4291,7 @@ test('Wave 2: sidebar prioritizes waitingApproval over running/failed, surfaces 
   assert.equal(botRow.querySelector('.omx-bot-status-dot')?.getAttribute('data-state'), 'waitingApproval')
   assert.equal(botRow.querySelector('.omx-bot-row-sub')?.getAttribute('data-urgent'), 'true')
   assert.match(botRow.textContent, /1 项待确认/)
-  assert.match(botRow.textContent, /分钟|刚刚/)
+  assert.match(botRow.textContent, /分|刚刚/)
 
   // Room grouped alongside Bots under matching sectionId block in unified list
   assert.equal(h.container.querySelector('.omx-groups-tree'), null)
@@ -4321,8 +4340,10 @@ test('Wave 2: sidebar prioritizes waitingApproval over running/failed, surfaces 
   assert.equal(dangerZone.textContent.includes('删除 Bot'), false)
   assert.match(dangerZone.textContent, /停止运行/)
 
-  // TeamSettingsDialog renders 3rd "团队记忆" tab
-  const teamSettingsBtn = h.container.querySelector('button[aria-label="团队设置"]')
+  // TeamSettingsDialog renders 3rd "团队记忆" tab (opened via unified + menu)
+  await h.act(async () => { h.container.querySelector('button[aria-label="新建"]').click() })
+  await h.flush()
+  const teamSettingsBtn = h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="团队设置"]')
   await h.act(async () => { teamSettingsBtn.click() })
   await h.flush()
   const dlg = h.dom.window.document.querySelector('[role="dialog"]')
@@ -4374,7 +4395,9 @@ test('Wave 2: sidebar prioritizes waitingApproval over running/failed, surfaces 
     },
   })
   await privH.mount()
-  const privSettingsBtn = privH.container.querySelector('button[aria-label="团队设置"]')
+  await privH.act(async () => { privH.container.querySelector('button[aria-label="新建"]').click() })
+  await privH.flush()
+  const privSettingsBtn = privH.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="团队设置"]')
   await privH.act(async () => { privSettingsBtn.click() })
   await privH.flush()
   const privDlg = privH.dom.window.document.querySelector('[role="dialog"]')
@@ -4414,7 +4437,9 @@ test('Modal UI standard (#728): TeamSettingsDialog omits footer Close and locks 
   }
 
   // 1. TeamSettingsDialog: pinned tabs + no primary footer Close + no redundant privacy caption
-  const tsBtn = h.container.querySelector('button[aria-label="团队设置"]')
+  await h.act(async () => { h.container.querySelector('button[aria-label="新建"]').click() })
+  await h.flush()
+  const tsBtn = h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="团队设置"]')
   await h.act(async () => { tsBtn.click() })
   await h.flush()
   const tsDialog = h.dom.window.document.querySelector('[role="dialog"].omx-team-settings-dialog')
@@ -4480,7 +4505,9 @@ test('Modal UI standard (#728): TeamSettingsDialog omits footer Close and locks 
   await h.flush()
 
   // 4. SectionFormModal: footer sits outside <form>
-  await h.act(async () => { h.container.querySelector('button[aria-label="新建分组"]').click() })
+  await h.act(async () => { h.container.querySelector('button[aria-label="新建"]').click() })
+  await h.flush()
+  await h.act(async () => { h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="新建分组"]').click() })
   await h.flush()
   const secDlg = h.dom.window.document.querySelector('[role="dialog"]')
   assert.ok(secDlg)
@@ -4540,7 +4567,9 @@ test('Modal UI standard (#728): TeamSettingsDialog omits footer Close and locks 
     },
   })
   await enH.mount()
-  await enH.act(async () => { enH.container.querySelector('button[aria-label="Team settings"]').click() })
+  await enH.act(async () => { enH.container.querySelector('button[aria-label="Create"]').click() })
+  await enH.flush()
+  await enH.act(async () => { enH.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="Team settings"]').click() })
   await enH.flush()
   const enDlg = enH.dom.window.document.querySelector('[role="dialog"].omx-team-settings-dialog')
   await enH.act(async () => { [...enDlg.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('Team memory')).click() })
@@ -4922,13 +4951,15 @@ test('BotTree renders 32px single Bot avatars, 20px dual-avatar group clusters, 
   for (const botId of ['bot-main', 'bot-test', 'bot-research']) {
     const botBtn = botsScroll.querySelector(`button.omx-bot-session[data-row-kind="bot"][data-bot-id="${botId}"]`)
     assert.ok(botBtn, `Missing bot row ${botId}`)
+    const tile = botBtn.querySelector('.omx-bot-avatar-tile')
+    assert.ok(tile, `Missing avatar tile for ${botId}`)
     const avatar = botBtn.querySelector('.omx-avatar')
     assert.ok(avatar, `Missing avatar for ${botId}`)
-    assert.equal(avatar.style.getPropertyValue('--omnimux-bots-avatar-size').trim(), '32px', `${botId} wrapper must use 32px`)
+    assert.equal(avatar.style.getPropertyValue('--omnimux-bots-avatar-size').trim(), '30px', `${botId} wrapper must use 30px`)
     const svg = avatar.querySelector('svg')
-    assert.equal(svg?.getAttribute('width'), '32', `${botId} SVG width must be 32`)
-    assert.equal(svg?.getAttribute('height'), '32', `${botId} SVG height must be 32`)
-    assert.equal(avatar.getAttribute('data-compact'), null, `${botId} 32px avatar must unlock full detail LOD`)
+    assert.equal(svg?.getAttribute('width'), '30', `${botId} SVG width must be 30`)
+    assert.equal(svg?.getAttribute('height'), '30', `${botId} SVG height must be 30`)
+    assert.equal(avatar.getAttribute('data-compact'), null, `${botId} 30px avatar must unlock full detail LOD`)
   }
 
   // Idle single-line Bot row (no subtitle/timeLabel) still wraps label in .omx-bot-row-body > .omx-bot-row-top
@@ -4936,37 +4967,38 @@ test('BotTree renders 32px single Bot avatars, 20px dual-avatar group clusters, 
   assert.ok(oneLineTestBtn.querySelector('.omx-bot-row-body > .omx-bot-row-top > .omx-bot-row-name'))
   assert.equal(oneLineTestBtn.querySelector('.omx-bot-row-sub'), null)
 
-  // Multi-member group uses cluster with two 20px compact avatars
+  // Multi-member group uses cluster with two 18px compact avatars inside circular discs
   const multiGroupBtn = botsScroll.querySelector('button.omx-bot-session[data-row-kind="group"][data-room-id="room-multi"]')
   const cluster = multiGroupBtn.querySelector('.omx-group-avatar-cluster')
   assert.ok(cluster)
   const clusterAvatars = [...cluster.querySelectorAll('.omx-avatar')]
   assert.equal(clusterAvatars.length, 2)
   for (const mini of clusterAvatars) {
-    assert.equal(mini.style.getPropertyValue('--omnimux-bots-avatar-size').trim(), '20px')
+    assert.equal(mini.style.getPropertyValue('--omnimux-bots-avatar-size').trim(), '18px')
     assert.equal(mini.getAttribute('data-compact'), 'true')
   }
 
-  // Single-member group uses 32px single avatar; empty group uses .omx-group-avatar-fallback
+  // Single-member group uses 30px single avatar tile; empty group uses .omx-group-avatar-fallback
   const singleGroupBtn = botsScroll.querySelector('button.omx-bot-session[data-row-kind="group"][data-room-id="room-single"]')
   assert.equal(singleGroupBtn.querySelector('.omx-group-avatar-cluster'), null)
   const singleGroupAv = singleGroupBtn.querySelector('.omx-avatar')
-  assert.equal(singleGroupAv?.style.getPropertyValue('--omnimux-bots-avatar-size').trim(), '32px')
+  assert.equal(singleGroupAv?.style.getPropertyValue('--omnimux-bots-avatar-size').trim(), '30px')
   assert.equal(singleGroupAv?.getAttribute('data-compact'), null)
 
   const emptyGroupBtn = botsScroll.querySelector('button.omx-bot-session[data-row-kind="group"][data-room-id="room-empty"]')
   const fallback = emptyGroupBtn.querySelector('.omx-group-avatar-fallback')
   assert.ok(fallback?.querySelector('svg'))
 
-  // Expanding Main Bot reveals compact task sub-row without data-row-kind
+  // Expanding Main Bot reveals home sub-row first, then compact task sub-row without data-row-kind
   const mainContainer = botsScroll.querySelector('div[data-row-kind="bot"][data-bot-id="bot-main"]')
   const expandBtn = mainContainer.querySelector('.omx-bot-line button[aria-expanded]')
   assert.ok(expandBtn)
   await h.act(async () => { expandBtn.click() })
   await h.flush()
-  const taskSubRow = mainContainer.querySelector('.omx-bot-children .omx-bot-session')
-  assert.ok(taskSubRow)
-  assert.equal(taskSubRow.getAttribute('data-row-kind'), null)
+  const subRows = [...mainContainer.querySelectorAll('.omx-bot-children .omx-bot-session')]
+  assert.equal(subRows[0]?.getAttribute('data-sub-kind'), 'home')
+  assert.equal(subRows[1]?.getAttribute('data-row-kind'), null)
+  assert.equal(subRows[1]?.getAttribute('data-sub-kind'), null)
 
   await h.dispose()
 })
@@ -5160,7 +5192,7 @@ test('real Chromium: sidebar 32px avatars and group clusters align with two-line
           twoCenterDelta: Math.abs((twoAv.top + twoAv.height / 2) - (twoBody.top + twoBody.height / 2)),
           grpCenterDelta: Math.abs((grpCluster.top + grpCluster.height / 2) - (grpBody.top + grpBody.height / 2)),
           bodyLeftSpread: Math.max(oneBody.left, twoBody.left, grpBody.left) - Math.min(oneBody.left, twoBody.left, grpBody.left),
-          frontFilter: getComputedStyle(grpFront).filter,
+          frontBoxShadow: getComputedStyle(grpFront).boxShadow,
         }
       }
 
@@ -5178,20 +5210,20 @@ test('real Chromium: sidebar 32px avatars and group clusters align with two-line
     ['dark220', res.dark220],
   ]) {
     assert.equal(m.overflowX, false, `${label}: sidebar must not overflow horizontally`)
-    assert.ok(m.twoLineBodyHeight >= 35 && m.twoLineBodyHeight <= 37, `${label}: 2-line body height ${m.twoLineBodyHeight} out of 35..37`)
-    assert.ok(m.groupBodyHeight >= 35 && m.groupBodyHeight <= 37, `${label}: group body height ${m.groupBodyHeight} out of 35..37`)
-    assert.ok(Math.abs(m.oneAvSize[0] - 32) <= 0.5 && Math.abs(m.oneAvSize[1] - 32) <= 0.5, `${label}: 1-line avatar must be 32x32`)
-    assert.ok(Math.abs(m.twoAvSize[0] - 32) <= 0.5 && Math.abs(m.twoAvSize[1] - 32) <= 0.5, `${label}: 2-line avatar must be 32x32`)
-    assert.ok(Math.abs(m.grpClusterSize[0] - 32) <= 0.5 && Math.abs(m.grpClusterSize[1] - 32) <= 0.5, `${label}: group cluster must be 32x32`)
-    assert.deepEqual(m.grpMiniSizes.map(n => Math.round(n)), [20, 20, 20, 20], `${label}: group mini-avatars must be 20x20`)
+    assert.ok(m.twoLineBodyHeight >= 38 && m.twoLineBodyHeight <= 42, `${label}: 2-line body height ${m.twoLineBodyHeight} out of 38..42`)
+    assert.ok(m.groupBodyHeight >= 38 && m.groupBodyHeight <= 42, `${label}: group body height ${m.groupBodyHeight} out of 38..42`)
+    assert.ok(Math.abs(m.oneAvSize[0] - 30) <= 0.5 && Math.abs(m.oneAvSize[1] - 30) <= 0.5, `${label}: 1-line avatar must be 30x30`)
+    assert.ok(Math.abs(m.twoAvSize[0] - 30) <= 0.5 && Math.abs(m.twoAvSize[1] - 30) <= 0.5, `${label}: 2-line avatar must be 30x30`)
+    assert.ok(Math.abs(m.grpClusterSize[0] - 38) <= 0.5 && Math.abs(m.grpClusterSize[1] - 38) <= 0.5, `${label}: group cluster must be 38x38`)
+    assert.deepEqual(m.grpMiniSizes.map(n => Math.round(n)), [24, 24, 24, 24], `${label}: group discs must be 24x24`)
     assert.ok(m.twoCenterDelta <= 1.0, `${label}: 2-line avatar center delta ${m.twoCenterDelta} > 1px`)
     assert.ok(m.grpCenterDelta <= 1.0, `${label}: group cluster center delta ${m.grpCenterDelta} > 1px`)
-    assert.ok(m.twoLineHeight >= 43 && m.twoLineHeight <= 45, `${label}: 2-line row height (${m.twoLineHeight}) must stay 44px`)
+    assert.ok(m.twoLineHeight >= 50 && m.twoLineHeight <= 56, `${label}: 2-line row height (${m.twoLineHeight}) must stay 52px..54px`)
     assert.ok(Math.abs(m.oneLineHeight - m.twoLineHeight) <= 1.0, `${label}: 1-line height (${m.oneLineHeight}) must match 2-line height (${m.twoLineHeight})`)
     assert.ok(m.bodyLeftSpread <= 0.5, `${label}: .omx-bot-row-body left mismatch ${m.bodyLeftSpread}px`)
-    assert.ok(m.taskHeight <= 32, `${label}: task sub-row height ${m.taskHeight} must stay compact`)
+    assert.ok(m.taskHeight <= 38, `${label}: child sub-row height ${m.taskHeight} must stay <= 38px`)
   }
-  assert.notEqual(res.dark240.frontFilter, res.light240Active.frontFilter, 'selected group row cutout filter must adapt across themes/states')
+  assert.notEqual(res.dark240.frontBoxShadow, res.light240Active.frontBoxShadow, 'selected group row cutout ring must adapt across themes/states')
 })
 
 test('P0 BotInspector hides Segments tab for single-segment bots, falls back to Overview on switch, deduplicates Overview vs Settings, and scopes MemoryPanel ask bar', async t => {
@@ -5641,20 +5673,21 @@ test('S7 DS Bot v0.4.15 UI polish: inline role tag, section tray, BotFormModal h
   })
   await h.mount()
 
-  // Inline role tag renders beside mainBadge / privateBadge without echoing bot.role in idle subtitle
+  // Row 1 stays clean (no inline mainBadge or role tag); role falls back to row 2 subtitle when idle
   const mainRow = h.container.querySelector('.omx-bot-session[data-bot-id="bot-main"]')
   assert.ok(mainRow)
+  assert.equal(mainRow.getAttribute('data-main'), 'true')
   const mainTop = mainRow.querySelector('.omx-bot-row-top')
-  assert.ok(mainTop?.querySelector('.omx-bot-main-badge'))
-  assert.equal(mainTop?.querySelector('.omx-bot-role-tag')?.textContent, '主编')
-  assert.equal(mainRow.querySelector('.omx-bot-row-sub'), null)
+  assert.equal(mainTop?.querySelector('.omx-bot-main-badge'), null)
+  assert.equal(mainTop?.querySelector('.omx-bot-role-tag'), null)
+  assert.equal(mainRow.querySelector('.omx-bot-row-sub')?.textContent, '主编')
 
   const privRow = h.container.querySelector('.omx-bot-session[data-bot-id="bot-priv"]')
   assert.ok(privRow)
   const privTop = privRow.querySelector('.omx-bot-row-top')
   assert.ok(privTop?.querySelector('.omx-bot-private-badge'))
-  assert.equal(privTop?.querySelector('.omx-bot-role-tag')?.textContent, '法务审核')
-  assert.equal(privRow.querySelector('.omx-bot-row-sub'), null)
+  assert.equal(privTop?.querySelector('.omx-bot-role-tag'), null)
+  assert.equal(privRow.querySelector('.omx-bot-row-sub')?.textContent, '法务审核')
 
   // Section block tray exposes data-color and data-collapsed
   const sectionBlock = h.container.querySelector('.omx-bot-section-block')
