@@ -10,6 +10,17 @@
 
 import { formatToolErrorSummary, summarizeToolErrorLogs } from '../src/session/tool-error-log.js'
 
+function requireValue(argv, index, flag) {
+  if (index >= argv.length) {
+    throw new Error(`${flag} requires a value`)
+  }
+  const value = argv[index]
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`${flag} requires a non-empty value`)
+  }
+  return value
+}
+
 function parseArgs(argv) {
   const opts = {}
   for (let i = 0; i < argv.length; i += 1) {
@@ -21,23 +32,23 @@ function parseArgs(argv) {
     } else if (arg === '--json') {
       opts.json = true
     } else if (arg === '--hours') {
-      opts.hours = Number(argv[++i])
+      opts.hours = Number(requireValue(argv, ++i, '--hours'))
     } else if (arg === '--limit') {
-      opts.limit = Number(argv[++i])
+      opts.limit = Number(requireValue(argv, ++i, '--limit'))
     } else if (arg === '--top') {
-      opts.top = Number(argv[++i])
+      opts.top = Number(requireValue(argv, ++i, '--top'))
     } else if (arg === '--plugin') {
-      opts.plugin = argv[++i]
+      opts.plugin = requireValue(argv, ++i, '--plugin')
     } else if (arg === '--tool') {
-      opts.tool = argv[++i]
+      opts.tool = requireValue(argv, ++i, '--tool')
     } else if (arg === '--code') {
-      opts.code = argv[++i]
+      opts.code = requireValue(argv, ++i, '--code')
     } else if (arg === '--session') {
-      opts.session = argv[++i]
+      opts.session = requireValue(argv, ++i, '--session')
     } else if (arg === '--dir') {
-      opts.dir = argv[++i]
+      opts.dir = requireValue(argv, ++i, '--dir')
     } else if (arg === '--home') {
-      opts.homeDir = argv[++i]
+      opts.homeDir = requireValue(argv, ++i, '--home')
     } else {
       throw new Error(`Unknown option: ${arg}`)
     }
@@ -71,7 +82,10 @@ async function main() {
     printHelp()
     return
   }
-  for (const key of ['hours', 'limit', 'top']) {
+  if (opts.hours !== undefined && (!Number.isFinite(opts.hours) || opts.hours <= 0)) {
+    throw new Error('--hours must be a positive number (use --all for no time limit)')
+  }
+  for (const key of ['limit', 'top']) {
     if (opts[key] !== undefined && (!Number.isFinite(opts[key]) || opts[key] < 0)) {
       throw new Error(`--${key} must be a non-negative number`)
     }

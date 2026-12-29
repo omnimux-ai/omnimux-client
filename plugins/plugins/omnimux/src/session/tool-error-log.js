@@ -19,7 +19,7 @@
  */
 
 import { constants as fsConstants } from 'node:fs'
-import { lstat, mkdir, open, readdir, readFile, stat, unlink } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, readFile, unlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { hubHomeDir } from '../host/paths.js'
 import { resolveManagedToolDomain } from '../tools/domains.js'
@@ -39,7 +39,7 @@ const MAX_NESTED_KEYS = 8
 const MAX_ARRAY_PREVIEW = 3
 const MACHINE_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
 
-const SENSITIVE_ARG_KEY_RE = /pass(?:word|phrase)?|secret|token|api[-_]?key|auth(?:orization)?|cookie|credential|private[-_]?key|bearer|\bork\b|session[-_]?key|access[-_]?key|refresh|signature|sign/i
+const SENSITIVE_ARG_KEY_RE = /pass(?:word|phrase)?|secret|token|api[-_]?key|auth(?:orization)?|cookie|credential|private[-_]?key|bearer|\bork\b|session[-_]?key|access[-_]?key|refresh|signature|(?<![a-z])sign(?![a-z])/i
 
 /**
  * Longest-prefix map aligned with `omnimux-analytics/src/config.js`.
@@ -71,11 +71,18 @@ const SORTED_PLUGIN_PREFIXES = Object.freeze(
   Object.entries(DEFAULT_PLUGIN_MAP).sort(([a], [b]) => b.length - a.length),
 )
 
+function maskMatchedSecret(match, prefix) {
+  const val = match.slice(prefix.length)
+  if (val.startsWith('"')) return `${prefix}"***${val.endsWith('"') && val.length > 1 ? '"' : ''}`
+  if (val.startsWith("'")) return `${prefix}'***${val.endsWith("'") && val.length > 1 ? "'" : ''}`
+  return `${prefix}***`
+}
+
 const CREDENTIAL_PATTERNS = [
   [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, '[REDACTED_PEM]'],
   [/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g, '[REDACTED_PEM]'],
   [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_JWT]'],
-  [/(data:[^;\s,]+;base64,)([A-Za-z0-9+/=_-]+)/gi, (_m, prefix, body) => `${prefix}[${body.length} chars]`],
+  [/(data:[^\s,;]+(?:;[^\s,;]+)*;base64,)([A-Za-z0-9+/=_-]+)/gi, (_m, prefix, body) => `${prefix}[${body.length} chars]`],
   [/(\/\/)[^/\s:@]+:[^/\s@]+@/g, '$1***:***@'],
   [/(_authToken=)[^\s&]+/gi, '$1***'],
   [/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1***'],
@@ -85,8 +92,9 @@ const CREDENTIAL_PATTERNS = [
   [/\bgithub_pat_[A-Za-z0-9_]{8,}\b/g, 'github_pat_***'],
   [/\bxox[baprs]-[A-Za-z0-9-]{8,}\b/g, 'xox-***'],
   [/\bAIza[0-9A-Za-z_-]{16,}\b/g, 'AIza***'],
-  [/\b(?:sk|pk)-[A-Za-z0-9_-]{8,}\b/g, 'sk-***'],
-  [/\b(token|api_?key|passw(?:or)?d|secret|authorization)(\s*[=:]\s*)(["']?)[^\s"',;}\]]+\3/gi, '$1$2$3***$3'],
+  [/\b((?:sk|pk)[-_](?:(?:live|test|proj)[-_])?)[A-Za-z0-9_-]{8,}\b/g, '$1***'],
+  [/((?:set-)?cookie["']?\s*[:=]\s*)(?:"[^"\r\n]*(?:"|$)|'[^'\r\n]*(?:'|$)|[^\r\n"',}\]]+)/gi, maskMatchedSecret],
+  [/((?:token|api[-_]?key|access[-_]?key|session[-_]?key|private[-_]?key|passw(?:or)?d|secret|authorization)["']?\s*[=:]\s*)(?:"[^"\r\n]*(?:"|$)|'[^'\r\n]*(?:'|$)|[^\s"'&,;}\]]+)/gi, maskMatchedSecret],
 ]
 
 const TEXT_FIELDS = Object.freeze([
@@ -308,14 +316,41 @@ async function listLogFiles(dir) {
   return files
 }
 
-async function safeFileSize(filePath) {
-  try {
-    const st = await lstat(filePath)
-    if (st.isSymbolicLink() || !st.isFile()) return null
-    return st.size
-  } catch {
-    return null
+function resolveNow(nowOpt) {
+  const raw = typeof nowOpt === 'function' ? nowOpt() : (nowOpt instanceof Date ? nowOpt : new Date())
+  const date = raw instanceof Date ? raw : new Date(raw)
+  if (!Number.isFinite(date.getTime())) {
+    throw new RangeError('invalid tool-error-log timestamp')
   }
+  return date
+}
+
+async function assertNotSymlinkDir(dir, { allowMissing = false } = {}) {
+  let st
+  try {
+    st = await lstat(dir)
+  } catch (err) {
+    if (allowMissing && err?.code === 'ENOENT') return null
+    throw err
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`Refusing symlink or non-directory tool-error log dir: ${dir}`)
+  }
+  return st
+}
+
+async function assertTargetFileSafe(filePath) {
+  let st
+  try {
+    st = await lstat(filePath)
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null
+    throw err
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new Error(`Refusing symlink or non-file tool-error log target: ${filePath}`)
+  }
+  return st.size
 }
 
 async function pruneOldLogFiles(dir, maxFiles) {
@@ -347,9 +382,8 @@ async function writeFullBuffer(handle, buffer) {
   }
 }
 
-async function writeLine(line, options) {
+async function writeLine(line, options, now) {
   const dir = resolve(options.dir || toolErrorLogDir(options.homeDir))
-  const now = typeof options.now === 'function' ? options.now() : (options.now instanceof Date ? options.now : new Date())
   const day = toolErrorLogDay(now)
   const maxFileBytes = typeof options.maxFileBytes === 'number' && options.maxFileBytes > 0
     ? options.maxFileBytes
@@ -358,7 +392,9 @@ async function writeLine(line, options) {
     ? Math.floor(options.maxFiles)
     : TOOL_ERROR_LOG_MAX_FILES
 
+  await assertNotSymlinkDir(dir, { allowMissing: true })
   await mkdir(dir, { recursive: true, mode: 0o700 })
+  await assertNotSymlinkDir(dir)
 
   let state = dirRotationState.get(dir)
   let needsPrune = false
@@ -372,16 +408,23 @@ async function writeLine(line, options) {
   }
 
   let target = join(dir, toolErrorLogFileName(day, state.seq))
-  const size = await safeFileSize(target)
+  const size = await assertTargetFileSafe(target)
   const payload = Buffer.from(`${line}\n`, 'utf8')
+  let pendingSeq = null
   if (size !== null && size > 0 && size + payload.length > maxFileBytes) {
-    state.seq += 1
-    target = join(dir, toolErrorLogFileName(day, state.seq))
+    const nextSeq = state.seq + 1
+    const nextTarget = join(dir, toolErrorLogFileName(day, nextSeq))
+    await assertTargetFileSafe(nextTarget)
+    target = nextTarget
+    pendingSeq = nextSeq
     needsPrune = true
   }
 
   const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | (fsConstants.O_NOFOLLOW ?? 0)
   const handle = await open(target, flags, 0o600)
+  if (pendingSeq !== null) {
+    state.seq = pendingSeq
+  }
   try {
     await writeFullBuffer(handle, payload)
   } finally {
@@ -394,13 +437,20 @@ async function writeLine(line, options) {
 }
 
 export function appendToolErrorLog(entry, options = {}) {
-  const now = typeof options.now === 'function' ? options.now() : (options.now instanceof Date ? options.now : new Date())
-  const line = serializeToolErrorEntry(entry, now)
+  let now
+  let line
+  try {
+    now = resolveNow(options.now)
+    line = serializeToolErrorEntry(entry, now)
+  } catch (err) {
+    lastToolErrorLogError = err instanceof Error ? err : new Error(String(err))
+    return Promise.resolve(false)
+  }
   if (!line) return Promise.resolve(false)
 
   const run = writeChain.then(async () => {
     try {
-      await writeLine(line, options)
+      await writeLine(line, options, now)
       lastToolErrorLogError = null
       return true
     } catch (err) {
@@ -524,7 +574,7 @@ export async function summarizeToolErrorLogs(options = {}) {
     ? Math.floor(options.top)
     : 15
   const nowMs = options.now instanceof Date ? options.now.getTime() : (typeof options.now === 'number' ? options.now : Date.now())
-  const cutoffMs = !all && hours > 0 ? nowMs - hours * 3600 * 1000 : null
+  const cutoffMs = all ? null : (hours > 0 ? nowMs - hours * 3600 * 1000 : nowMs)
 
   const empty = {
     exists: false,
@@ -542,14 +592,8 @@ export async function summarizeToolErrorLogs(options = {}) {
     recent: [],
   }
 
-  let dirStat
-  try {
-    dirStat = await stat(dir)
-  } catch (err) {
-    if (err?.code === 'ENOENT') return empty
-    throw err
-  }
-  if (!dirStat.isDirectory()) return empty
+  const dirStat = await assertNotSymlinkDir(dir, { allowMissing: true })
+  if (!dirStat) return empty
 
   const files = await listLogFiles(dir)
   let filesScanned = 0
@@ -565,7 +609,13 @@ export async function summarizeToolErrorLogs(options = {}) {
     }
     if (st.isSymbolicLink() || !st.isFile()) continue
     filesScanned += 1
-    const raw = await readFile(file.path, 'utf8')
+    let raw
+    try {
+      raw = await readFile(file.path, 'utf8')
+    } catch (err) {
+      if (err?.code === 'ENOENT') continue
+      throw err
+    }
     const lines = raw.split(/\r?\n/)
     for (const line of lines) {
       if (!line.trim()) continue
@@ -577,6 +627,10 @@ export async function summarizeToolErrorLogs(options = {}) {
         continue
       }
       if (!rec || typeof rec !== 'object' || typeof rec.tool !== 'string') {
+        skippedMalformedLines += 1
+        continue
+      }
+      if (rec.ts !== undefined && typeof rec.ts !== 'string') {
         skippedMalformedLines += 1
         continue
       }
@@ -610,6 +664,8 @@ export async function summarizeToolErrorLogs(options = {}) {
     sessions.add(sid)
     tools.add(rec.tool)
 
+    const recTs = typeof rec.ts === 'string' ? rec.ts : ''
+    const recMessage = rec.message !== undefined && rec.message !== null ? String(rec.message) : ''
     const code = rec.errorCode || 'unknown'
     const bucketKey = `${rec.plugin || 'other'}\0${rec.tool}\0${code}`
     let bucket = bucketMap.get(bucketKey)
@@ -621,26 +677,26 @@ export async function summarizeToolErrorLogs(options = {}) {
         errorCode: code,
         count: 0,
         sessions: new Set(),
-        lastSeen: rec.ts || '',
-        sampleMessage: rec.message || '',
+        lastSeen: recTs,
+        sampleMessage: recMessage,
       }
       bucketMap.set(bucketKey, bucket)
     }
     bucket.count += 1
     bucket.sessions.add(sid)
-    if (String(rec.ts ?? '') > bucket.lastSeen) {
-      bucket.lastSeen = rec.ts || ''
-      if (rec.message) bucket.sampleMessage = rec.message
+    if (recTs > bucket.lastSeen) {
+      bucket.lastSeen = recTs
+      if (recMessage) bucket.sampleMessage = recMessage
     }
 
     let sRec = sessionMap.get(sid)
     if (!sRec) {
-      sRec = { sessionId: sid, count: 0, tools: new Set(), lastSeen: rec.ts || '' }
+      sRec = { sessionId: sid, count: 0, tools: new Set(), lastSeen: recTs }
       sessionMap.set(sid, sRec)
     }
     sRec.count += 1
     sRec.tools.add(rec.tool)
-    if (String(rec.ts ?? '') > sRec.lastSeen) sRec.lastSeen = rec.ts || ''
+    if (recTs > sRec.lastSeen) sRec.lastSeen = recTs
   }
 
   const topBuckets = [...bucketMap.values()]
@@ -684,6 +740,10 @@ export async function summarizeToolErrorLogs(options = {}) {
   }
 }
 
+function singleLine(raw) {
+  return String(raw ?? '').replace(/[\r\n]+/g, ' ').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+}
+
 export function formatToolErrorSummary(summary) {
   const lines = []
   const windowLabel = summary.windowHours === null ? 'all time' : `last ${summary.windowHours}h`
@@ -708,8 +768,9 @@ export function formatToolErrorSummary(summary) {
     lines.push('')
     lines.push('Top errors (plugin / tool / errorCode):')
     for (const row of summary.topBuckets) {
-      const sample = row.sampleMessage ? ` - ${truncateText(row.sampleMessage.replace(/\n+/g, ' '), 100)}` : ''
-      lines.push(`  [${row.count}x, ${row.sessionCount} sess] ${row.plugin} / ${row.tool} / ${row.errorCode}${sample}`)
+      const sampleText = row.sampleMessage !== undefined && row.sampleMessage !== null ? singleLine(row.sampleMessage) : ''
+      const sample = sampleText ? ` - ${truncateText(sampleText, 100)}` : ''
+      lines.push(`  [${row.count}x, ${row.sessionCount} sess] ${singleLine(row.plugin)} / ${singleLine(row.tool)} / ${singleLine(row.errorCode)}${sample}`)
     }
   }
 
@@ -717,7 +778,8 @@ export function formatToolErrorSummary(summary) {
     lines.push('')
     lines.push('Top affected sessions:')
     for (const row of summary.topSessions) {
-      lines.push(`  [${row.count}x] ${row.sessionId} (${row.tools.join(', ')}) last=${row.lastSeen}`)
+      const toolsLabel = Array.isArray(row.tools) ? row.tools.map((tool) => singleLine(tool)).join(', ') : ''
+      lines.push(`  [${row.count}x] ${singleLine(row.sessionId)} (${toolsLabel}) last=${singleLine(row.lastSeen)}`)
     }
   }
 
@@ -725,11 +787,12 @@ export function formatToolErrorSummary(summary) {
     lines.push('')
     lines.push(`Recent failures (${summary.recent.length}):`)
     for (const rec of summary.recent) {
-      const code = rec.errorCode ? ` [${rec.errorCode}]` : ''
-      const sid = rec.sessionId ? ` sid=${rec.sessionId}` : ''
+      const code = rec.errorCode ? ` [${singleLine(rec.errorCode)}]` : ''
+      const sid = rec.sessionId ? ` sid=${singleLine(rec.sessionId)}` : ''
       const args = rec.argsSummary ? ` args=${JSON.stringify(rec.argsSummary)}` : ''
-      const msg = rec.message ? ` msg=${truncateText(String(rec.message).replace(/\n+/g, ' '), 120)}` : ''
-      lines.push(`  ${rec.ts} ${rec.kind} ${rec.plugin}/${rec.tool}${code}${sid}${msg}${args}`)
+      const msgText = rec.message !== undefined && rec.message !== null ? singleLine(rec.message) : ''
+      const msg = msgText ? ` msg=${truncateText(msgText, 120)}` : ''
+      lines.push(`  ${singleLine(rec.ts)} ${singleLine(rec.kind)} ${singleLine(rec.plugin)}/${singleLine(rec.tool)}${code}${sid}${msg}${args}`)
     }
   }
 

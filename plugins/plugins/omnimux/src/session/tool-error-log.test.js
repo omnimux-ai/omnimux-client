@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -146,24 +146,72 @@ test('redacts secrets, data URIs, PEM blocks, enforces 4 KiB line cap, rotates, 
 
   const fakeGhp = ['ghp', '1234567890'].join('_')
   const fakeGoogleKey = ['AIza', 'SyA123456789012345'].join('')
+  const fakeSkLive = ['sk', 'live', '1234567890abcdef'].join('_')
   const fakePem = ['-----BEGIN PRIVATE', ' KEY-----\nMII\n-----END PRIVATE', ' KEY-----'].join('')
-  const redacted = redactToolErrorText(
-    `https://alice:pw@example.invalid token=abc123 Basic dXNlcjpwYXNz ${fakeGhp} ${fakeGoogleKey} data:image/png;base64,${'A'.repeat(120)} ${fakePem}`,
-  )
+  const jsonApiKeyVal = ['mySuper', 'Secret98765'].join('')
+  const jsonPassVal = ['myPass', 'word98765'].join('')
+  const jsonTokVal = ['myTok', 'en98765'].join('')
+  const rawTruncVal = ['myRawJson', 'Secret98765'].join('')
+  const accessTokVal = ['myAccess', 'Secret98765'].join('')
+  const clientSecVal = ['myClient', 'Secret98765'].join('')
+  const openaiEnvVal = ['plain', 'secret98765'].join('')
+  const hyphenVal = ['myHyphen', 'Secret98765'].join('')
+  const xApiVal = ['myXApiKey', 'Secret98765'].join('')
+  const cookieVal = ['myCookie', 'Secret98765'].join('')
+  const quotedPassVal = 'my secret pass 123'
+  const redacted = redactToolErrorText([
+    `https://alice:pw@example.invalid token=abc123 Basic dXNlcjpwYXNz ${fakeGhp} ${fakeGoogleKey} ${fakeSkLive}`,
+    `data:image/png;base64,${'A'.repeat(120)} data:image/svg+xml;charset=utf-8;base64,${'B'.repeat(80)}`,
+    `{"apiKey":"${jsonApiKeyVal}","password":"${jsonPassVal}","token":"${jsonTokVal}"}`,
+    `https://example.invalid/api?access_token=${accessTokVal}&keep=1`,
+    `client_secret=${clientSecVal} OPENAI_API_KEY=${openaiEnvVal}`,
+    `api-key: ${hyphenVal} x-api-key: ${xApiVal}`,
+    `password="${quotedPassVal}" Cookie: sessionid=${cookieVal}`,
+    fakePem,
+  ].join('\n'))
   assert.equal(redacted.includes('alice:pw'), false)
   assert.equal(redacted.includes('abc123'), false)
   assert.equal(redacted.includes('dXNlcjpwYXNz'), false)
   assert.equal(redacted.includes('ghp_1234567890'), false)
   assert.equal(redacted.includes('AIzaSyA123456789012345'), false)
+  assert.equal(redacted.includes(fakeSkLive), false)
   assert.equal(redacted.includes('A'.repeat(20)), false)
+  assert.equal(redacted.includes('B'.repeat(20)), false)
+  assert.equal(redacted.includes(jsonApiKeyVal), false)
+  assert.equal(redacted.includes(jsonPassVal), false)
+  assert.equal(redacted.includes(jsonTokVal), false)
+  assert.equal(redacted.includes(accessTokVal), false)
+  assert.equal(redacted.includes(clientSecVal), false)
+  assert.equal(redacted.includes(openaiEnvVal), false)
+  assert.equal(redacted.includes(hyphenVal), false)
+  assert.equal(redacted.includes(xApiVal), false)
+  assert.equal(redacted.includes(quotedPassVal), false)
+  assert.equal(redacted.includes(cookieVal), false)
+  assert.ok(redacted.includes('&keep=1'))
   assert.ok(redacted.includes('[REDACTED_PEM]'))
   assert.ok(redacted.includes('[120 chars]'))
+  assert.ok(redacted.includes('[80 chars]'))
+
+  // Truncated raw JSON argument summary must still redact the unclosed quoted value.
+  const rawSummary = summarizeToolArgs(`{"api_key":"${rawTruncVal}`)
+  assert.equal(rawSummary._raw.includes(rawTruncVal), false)
+
+  // Non-sensitive keys containing "sign" as a substring must stay intact.
+  assert.deepEqual(
+    summarizeToolArgs({ authorization: 'secret', ok: true, design: 'minimal', assignee: 'alice', signal: 'stop', signature: 'sigval' }),
+    { assignee: 'alice', authorization: '[REDACTED]', design: 'minimal', ok: true, signal: 'stop', signature: '[REDACTED]' },
+  )
+
+  // Linear-time behavior on large non-matching payloads (no ReDoS).
+  const startMs = Date.now()
+  redactToolErrorText('a'.repeat(50000))
+  redactToolErrorText(`data:${'a;'.repeat(20000)}tail`)
+  assert.ok(Date.now() - startMs < 500)
 
   assert.equal(resolveToolPlugin('clip_edit'), 'omnimux-clip')
   assert.equal(resolveToolPlugin('omnimux_bot_list'), 'omnimux-bots')
   assert.equal(resolveToolPlugin('display_file'), 'omnimux-viewer')
   assert.equal(resolveToolPlugin('custom_unknown_tool'), 'other')
-  assert.deepEqual(summarizeToolArgs({ authorization: 'secret', ok: true }), { authorization: '[REDACTED]', ok: true })
 
   const huge = serializeToolErrorEntry({
     tool: 'video_process',
@@ -183,11 +231,34 @@ test('redacts secrets, data URIs, PEM blocks, enforces 4 KiB line cap, rotates, 
   await appendToolErrorLog({ tool: 'clip_edit', message: 'm2'.repeat(60) }, { dir, now: () => day2, maxFileBytes: 220, maxFiles: 2 })
   await appendToolErrorLog({ tool: 'clip_edit', message: 'm3'.repeat(60) }, { dir, now: () => day2, maxFileBytes: 220, maxFiles: 2 })
   await flushToolErrorLog()
+  // Verify POSIX permissions on created directory (0o700) and file (0o600).
   const files = (await readdir(dir)).sort()
   assert.equal(files.length, 2)
   assert.ok(files.includes(toolErrorLogFileName(toolErrorLogDay(day2), 1)), files.join(','))
+  if (process.platform !== 'win32') {
+    const dirMode = (await lstat(dir)).mode & 0o777
+    const fileMode = (await lstat(join(dir, toolErrorLogFileName(toolErrorLogDay(day2), 1)))).mode & 0o777
+    assert.equal(dirMode, 0o700)
+    assert.equal(fileMode, 0o600)
+  }
 
-  // Refuse symlink target on append
+  // Mid-day resume after state reset picks up highest existing seq (-1) instead of overwriting -0.
+  resetToolErrorLogState()
+  const resumeOk = await appendToolErrorLog({ tool: 'clip_edit', message: 'resumed' }, { dir, now: () => day2, maxFileBytes: 4096, maxFiles: 4 })
+  assert.equal(resumeOk, true)
+  const seq1Content = await readFile(join(dir, toolErrorLogFileName(toolErrorLogDay(day2), 1)), 'utf8')
+  assert.ok(seq1Content.includes('resumed'))
+
+  // Never throw synchronously from appendToolErrorLog on malformed inputs or invalid dates.
+  const nullProtoEntry = Object.create(null)
+  nullProtoEntry.tool = 'clip_edit'
+  nullProtoEntry.message = Object.create(null)
+  assert.equal(await appendToolErrorLog(nullProtoEntry, { dir, now: () => day2 }), false)
+  assert.equal(await appendToolErrorLog({ tool: 'clip_edit', message: 'bad-date' }, { dir, now: () => new Date('invalid') }), false)
+  const throwingEntry = { get tool() { throw new Error('boom') } }
+  assert.equal(await appendToolErrorLog(throwingEntry, { dir, now: () => day2 }), false)
+
+  // Refuse symlink target on append.
   const symDir = join(root, 'sym-logs')
   await mkdir(symDir, { recursive: true })
   const outsideFile = join(root, 'outside.txt')
@@ -196,6 +267,37 @@ test('redacts secrets, data URIs, PEM blocks, enforces 4 KiB line cap, rotates, 
   await symlink(outsideFile, symTarget)
   const wrote = await appendToolErrorLog({ tool: 'clip_edit', message: 'blocked' }, { dir: symDir, now: () => day2 })
   assert.equal(wrote, false)
+  assert.equal(await readFile(outsideFile, 'utf8'), 'untouched')
+
+  // Refuse symlinked log directory on both append and summarize.
+  const realDir = join(root, 'real-dir')
+  await mkdir(realDir, { recursive: true })
+  const symDirLink = join(root, 'sym-dir-link')
+  await symlink(realDir, symDirLink)
+  assert.equal(await appendToolErrorLog({ tool: 'clip_edit', message: 'blocked-dir' }, { dir: symDirLink, now: () => day2 }), false)
+  await assert.rejects(() => summarizeToolErrorLogs({ dir: symDirLink, now: day2 }), /Refusing symlink/)
+
+  // Failed rotation into a symlinked -1 file must not wedge state.seq at 1.
+  resetToolErrorLogState()
+  const rotDir = join(root, 'rot-wedge')
+  await mkdir(rotDir, { recursive: true })
+  const day0Path = join(rotDir, toolErrorLogFileName(toolErrorLogDay(day2), 0))
+  const day1Path = join(rotDir, toolErrorLogFileName(toolErrorLogDay(day2), 1))
+  assert.equal(await appendToolErrorLog({ tool: 'clip_edit', message: 'seed' }, { dir: rotDir, now: () => day2, maxFileBytes: 4096, maxFiles: 4 }), true)
+  const day0Size = (await lstat(day0Path)).size
+  await symlink(outsideFile, day1Path)
+  assert.equal(await appendToolErrorLog({ tool: 'clip_edit', message: 'z'.repeat(80) }, { dir: rotDir, now: () => day2, maxFileBytes: day0Size + 10, maxFiles: 4 }), false)
+  assert.equal(await appendToolErrorLog({ tool: 'clip_edit', message: 'tiny' }, { dir: rotDir, now: () => day2, maxFileBytes: 4096, maxFiles: 4 }), true)
+  assert.equal(await readFile(outsideFile, 'utf8'), 'untouched')
+
+  // Pruning must skip symlinks instead of unlinking or deleting their targets.
+  resetToolErrorLogState()
+  const pruneDir = join(root, 'prune-sym')
+  await mkdir(pruneDir, { recursive: true })
+  const oldSym = join(pruneDir, toolErrorLogFileName('2026-12-01', 0))
+  await symlink(outsideFile, oldSym)
+  await appendToolErrorLog({ tool: 'clip_edit', message: 'fresh' }, { dir: pruneDir, now: () => day2, maxFileBytes: 4096, maxFiles: 1 })
+  assert.equal((await lstat(oldSym)).isSymbolicLink(), true)
   assert.equal(await readFile(outsideFile, 'utf8'), 'untouched')
 })
 
@@ -246,15 +348,18 @@ test('apply(ctx) mounts tool-error log end-to-end and CLI summarizes JSON and te
   }
   await flushToolErrorLog()
 
-  // Add one malformed line to verify resilient CLI scanning.
+  // Add one malformed JSON line and one schema-invalid line (non-string ts/message) to verify resilient scanning.
   const logDir = toolErrorLogDir(home)
   const filePath = join(logDir, toolErrorLogFileName(toolErrorLogDay(), 0))
-  await writeFile(filePath, (await readFile(filePath, 'utf8')) + '{bad-json\n', 'utf8')
+  const existing = await readFile(filePath, 'utf8')
+  const badSchema = JSON.stringify({ ts: 12345, plugin: 'x', tool: 'y', kind: 'thrown', message: 456 })
+  const nonStrMsg = JSON.stringify({ ts: new Date().toISOString(), plugin: 'x', tool: 'z', kind: 'thrown', message: 789, sessionId: 's1\ninjected' })
+  await writeFile(filePath, `${existing}{bad-json\n${badSchema}\n${nonStrMsg}\n`, 'utf8')
 
   const { stdout: jsonOut } = await execFileAsync(process.execPath, [CLI_PATH, '--home', home, '--tool', 'video_depth', '--json'])
   const parsed = JSON.parse(jsonOut)
   assert.equal(parsed.total, 1)
-  assert.equal(parsed.skippedMalformedLines, 1)
+  assert.equal(parsed.skippedMalformedLines, 2)
   assert.equal(parsed.topBuckets[0].tool, 'video_depth')
   assert.equal(parsed.topBuckets[0].errorCode, 'video-invalid-input')
   assert.equal(parsed.topSessions[0].sessionId, 'sess-e2e-1')
@@ -264,5 +369,19 @@ test('apply(ctx) mounts tool-error log end-to-end and CLI summarizes JSON and te
   const { stdout: textOut } = await execFileAsync(process.execPath, [CLI_PATH, '--home', home, '--all'])
   assert.ok(textOut.includes('video_depth'))
   assert.ok(textOut.includes('sess-e2e-1'))
+  assert.ok(textOut.includes('s1 injected'))
+  assert.equal(textOut.includes('s1\ninjected'), false)
   assert.equal(textOut.includes('\u00b7'), false)
+
+  // Library hours=0 must NOT silently widen to all-time.
+  const zeroHourSummary = await summarizeToolErrorLogs({ dir: logDir, hours: 0, now: Date.now() + 3600 * 1000 })
+  assert.equal(zeroHourSummary.total, 0)
+
+  // CLI rejects invalid/missing flag values cleanly.
+  for (const badArgs of [['--hours', '0'], ['--hours', ''], ['--plugin'], ['--dir']]) {
+    await assert.rejects(
+      () => execFileAsync(process.execPath, [CLI_PATH, ...badArgs]),
+      (err) => err && err.code === 1,
+    )
+  }
 })
