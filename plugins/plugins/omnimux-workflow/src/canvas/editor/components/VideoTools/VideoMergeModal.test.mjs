@@ -199,6 +199,7 @@ describe('VideoMergeModal', () => {
     const section = cssSrc.slice(start);
     assert.match(section, /\.wf-vmerge-segmented\s*\{[^}]*--dsw-alias-bg-module-platform/s);
     assert.match(section, /\.wf-vmerge-seg-btn--active\s*\{[^}]*border-color:\s*var\(--dsw-alias-border-l2\)/s);
+    assert.match(section, /\.wf-vmerge-btn--primary:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--omnimux-accent-hover/s);
     assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(section), false);
     assert.equal(/\brgba?\(/.test(section), false);
     assert.match(section, /@media \(max-width: 480px\)/);

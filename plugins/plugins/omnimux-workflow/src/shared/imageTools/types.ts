@@ -25,7 +25,8 @@ export type ImageToolId =
   | 'nine_grid'
   | 'hd_upscale'
   | 'remove_background'
-  | 'remove_watermark';
+  | 'remove_watermark'
+  | 'lip_sync';
 
 export type ImageToolPlacement = 'pinnable' | 'utility';
 
@@ -46,7 +47,8 @@ export type ImageToolMode =
   | 'outpaint'
   | 'hd_upscale'
   | 'remove_background'
-  | 'remove_watermark';
+  | 'remove_watermark'
+  | 'lip_sync';
 
 export interface ImageToolMeta {
   id: ImageToolId;

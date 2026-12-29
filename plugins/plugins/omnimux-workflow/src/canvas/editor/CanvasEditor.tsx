@@ -67,6 +67,7 @@ import {
   planBatchConversationPayloads,
   planMultiSelectFanInMutation,
   planQuickConnectEdges,
+  planQuickLipSync,
   planQuickMergeVideos,
   planQuickSendToClip,
   type MultiSelectFanInTargetKind,
@@ -75,6 +76,9 @@ import { isDerivedTargetStillActive } from './utils/derivedTaskActivity.ts';
 import type { VideoMergeClipSummary } from '../../shared/videoTools/videoMergeContract.ts';
 import { useVideoMergeAction } from './hooks/useVideoMergeAction';
 import { VideoMergeModal } from './components/VideoTools/VideoMergeModal';
+import { VideoLipSyncModal } from './components/VideoTools/VideoLipSyncModal';
+import type { LipSyncCanvasCandidate } from '../../shared/videoTools/lipSyncContract.ts';
+import { commitLipSyncNode } from './utils/commitLipSyncNode.ts';
 import { deliverToConversation } from '../hooks/useAddToConversation';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useConnectionMenu } from './hooks/useConnectionMenu';
@@ -429,9 +433,21 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const [mergeModalClips, setMergeModalClips] = useState<VideoMergeClipSummary[] | null>(null);
   const mergeModalWorkspaceIdRef = useRef<string | null>(null);
 
+  const lipSyncPlan = useMemo(
+    () => planQuickLipSync(selectedRegularNodes as unknown as CanvasNode[]),
+    [selectedRegularNodes],
+  );
+  const [lipSyncModalPair, setLipSyncModalPair] = useState<{
+    image: LipSyncCanvasCandidate;
+    audio: LipSyncCanvasCandidate;
+  } | null>(null);
+  const lipSyncModalWorkspaceIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     setMergeModalClips(null);
     mergeModalWorkspaceIdRef.current = null;
+    setLipSyncModalPair(null);
+    lipSyncModalWorkspaceIdRef.current = null;
   }, [workspaceId]);
 
   const isMergeTargetActive = useCallback(
@@ -468,6 +484,20 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     }
     mergeModalWorkspaceIdRef.current = workspaceIdRef.current;
     setMergeModalClips(plan.readyClips);
+  }, [hiddenNodeIds, t]);
+
+  const handleOpenLipSyncModal = useCallback(() => {
+    const liveState = useCanvasStore.getState();
+    const liveSelected = liveState.nodes.filter(
+      (n) => n.selected && n.type !== 'group' && !hiddenNodeIds.has(n.id),
+    );
+    const plan = planQuickLipSync(liveSelected as unknown as CanvasNode[]);
+    if (!plan.ok) {
+      toast.warning(t('multiSelect.toast.needReadyImageAndAudio'));
+      return;
+    }
+    lipSyncModalWorkspaceIdRef.current = workspaceIdRef.current;
+    setLipSyncModalPair({ image: plan.image, audio: plan.audio });
   }, [hiddenNodeIds, t]);
 
   useCanvasDismissLayer({
@@ -1880,6 +1910,8 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
           canSendToClip={clipPlan.ok}
           showMergeVideos={mergeVideosPlan.videoCount >= 2}
           canMergeVideos={mergeVideosPlan.ok}
+          showLipSync={lipSyncPlan.isPair}
+          canLipSync={lipSyncPlan.ok}
           onGroup={handleGroupSelected}
           onCreateAsset={handleMultiSelectCreateAsset}
           onLayout={(type) => handleAlignLayout(type)}
@@ -1887,6 +1919,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
           onAddToConversation={handleBatchAddToConversation}
           onSendToClip={handleQuickSendToClip}
           onMergeVideos={handleOpenMergeVideosModal}
+          onLipSync={handleOpenLipSyncModal}
           onSelectTarget={handleMultiSelectFanIn}
           onDropOnNode={handleMultiSelectDropOnNode}
           onHoverTargetChange={setMultiDropHoverTarget}
@@ -2074,6 +2107,43 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         onClose={() => {
           setMergeModalClips(null);
           mergeModalWorkspaceIdRef.current = null;
+        }}
+      />
+
+      <VideoLipSyncModal
+        open={lipSyncModalPair !== null}
+        workspaceId={workspaceId ?? null}
+        lockedImage={lipSyncModalPair?.image ?? null}
+        lockedAudio={lipSyncModalPair?.audio ?? null}
+        onSubmit={(payload) => {
+          const openedWs = lipSyncModalWorkspaceIdRef.current;
+          if (!openedWs) {
+            toast.error(t('videoLipSync.noWorkspace'));
+            return;
+          }
+          if (openedWs !== workspaceIdRef.current) {
+            setLipSyncModalPair(null);
+            lipSyncModalWorkspaceIdRef.current = null;
+            return;
+          }
+          const ok = commitLipSyncNode({
+            workspaceId: openedWs,
+            imageNodeId: payload.imageNodeId,
+            audioNodeId: payload.audioNodeId,
+            label: t('videoLipSync.nodeLabel'),
+            model: payload.model,
+            validatedParams: payload.validatedParams,
+            noWorkspaceMessage: t('videoLipSync.noWorkspace'),
+            createFailedMessage: t('videoLipSync.createFailed'),
+          });
+          if (ok) {
+            setLipSyncModalPair(null);
+            lipSyncModalWorkspaceIdRef.current = null;
+          }
+        }}
+        onClose={() => {
+          setLipSyncModalPair(null);
+          lipSyncModalWorkspaceIdRef.current = null;
         }}
       />
     </div>
