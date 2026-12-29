@@ -12,6 +12,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
 import { ProjectPathError, resolveProjectRelPath, resolveSafeProjectPath } from '../../projects/paths.ts';
 import { materialTypeFromFilename } from '../../shared/localMedia.ts';
+import { isPrivateHostname } from '../../../lib/host-kit.js';
 
 export interface SafeAudioSourceDeps {
   store: WorkspaceStore;
@@ -26,98 +27,12 @@ export type SafeAudioSourceResult =
 const ANY_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]+:/;
 const VIRTUAL_MEDIA_PREFIX_RE = /^\/(?:omnimux-workflow|dsh-workflow)\/media\//;
 
-function isBlockedIpv4(a: number, b: number): boolean {
-  if (a === 10 || a === 127 || a === 0) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  return false;
-}
-
-function expandIpv6Groups(rawHost: string): number[] | null {
-  let host = rawHost.toLowerCase();
-  const v4TailMatch = /^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (v4TailMatch) {
-    const octets = [Number(v4TailMatch[2]), Number(v4TailMatch[3]), Number(v4TailMatch[4]), Number(v4TailMatch[5])];
-    if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return null;
-    const hi = ((octets[0]! << 8) | octets[1]!).toString(16);
-    const lo = ((octets[2]! << 8) | octets[3]!).toString(16);
-    host = `${v4TailMatch[1]}${hi}:${lo}`;
-  }
-  const halves = host.split('::');
-  if (halves.length > 2) return null;
-  const parsePart = (part: string): number[] | null => {
-    if (!part) return [];
-    const tokens = part.split(':');
-    const out: number[] = [];
-    for (const tok of tokens) {
-      if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
-      out.push(Number.parseInt(tok, 16));
-    }
-    return out;
-  };
-  if (halves.length === 1) {
-    const groups = parsePart(halves[0]!);
-    return groups && groups.length === 8 ? groups : null;
-  }
-  const left = parsePart(halves[0]!);
-  const right = parsePart(halves[1]!);
-  if (!left || !right) return null;
-  const missing = 8 - left.length - right.length;
-  if (missing < 1) return null;
-  return [...left, ...new Array<number>(missing).fill(0), ...right];
-}
-
-function isBlockedIpv6(host: string): boolean {
-  const groups = expandIpv6Groups(host);
-  if (!groups) return false;
-  const prefixAllZero = groups.slice(0, 6).every((g) => g === 0);
-  const firstFiveZero = groups.slice(0, 5).every((g) => g === 0);
-  // Unspecified (::) and loopback (::1)
-  if (prefixAllZero && groups[6] === 0 && (groups[7] === 0 || groups[7] === 1)) return true;
-  // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible (::a.b.c.d)
-  if ((firstFiveZero && groups[5] === 0xffff) || prefixAllZero) {
-    const a = (groups[6]! >> 8) & 0xff;
-    const b = groups[6]! & 0xff;
-    if (isBlockedIpv4(a, b)) return true;
-  }
-  // ULA (fc00::/7) and link-local (fe80::/10)
-  const first = groups[0]!;
-  if ((first & 0xfe00) === 0xfc00) return true;
-  if ((first & 0xffc0) === 0xfe80) return true;
-  return false;
-}
-
-function isPrivateOrLocalHostname(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (!host) return true;
-  if (
-    host === 'localhost'
-    || host.endsWith('.localhost')
-    || host.endsWith('.local')
-    || host === '0.0.0.0'
-  ) {
-    return true;
-  }
-  const v4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (v4Match) {
-    const [a, b, c, d] = [Number(v4Match[1]), Number(v4Match[2]), Number(v4Match[3]), Number(v4Match[4])];
-    if ([a, b, c, d].some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return true;
-    return isBlockedIpv4(a, b);
-  }
-  if (host.includes(':')) {
-    return isBlockedIpv6(host);
-  }
-  return false;
-}
-
 export function isPublicRemoteAudioUrl(raw: string): boolean {
   try {
     const url = new URL(raw);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
     if (url.username || url.password) return false;
-    return !isPrivateOrLocalHostname(url.hostname);
+    return !isPrivateHostname(url.hostname);
   } catch {
     return false;
   }
