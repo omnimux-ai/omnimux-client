@@ -1,5 +1,6 @@
 import { SocialError } from '../errors.js'
 import { redactLogLine } from '../redact.js'
+import { resolveExitKey } from '../risk/controller.js'
 import { computeProxySignature, resolveTransport, shouldFallbackToBrowser } from './transport-matrix.js'
 import { createTargetCarrierResolver } from './target-carrier.js'
 import { runPostCollection } from './target-post-cdp.js'
@@ -30,6 +31,7 @@ export function createTargetDataCollector({
   sessionPool = null,
   directRegistry = null,
   configStore = null,
+  notifier = null,
   logger,
   now = () => Date.now(),
 } = {}) {
@@ -191,6 +193,8 @@ export function createTargetDataCollector({
       profileId: carrier.profileId,
     }
 
+    const targetCfg = await loadConfigSafe()
+    const blockMedia = targetCfg?.collectionBlockMedia !== false
     let outcome
     const runCollect = () => collector.collect({
       driver,
@@ -201,6 +205,8 @@ export function createTargetDataCollector({
       autoClose,
       sessionPool: !cdpSession ? sessionPool : null,
       proxySignature,
+      hasProxy: Boolean(carrier.proxy || carrier.account?.proxyId),
+      blockMedia,
       maxScrolls: clampInt(maxScrolls, 0, 8, 2),
       cdpSession,
       isProfileRunning: Boolean(carrier.profile?.running === true || carrier.profile?.status === 'running'),
@@ -224,7 +230,35 @@ export function createTargetDataCollector({
     }
 
     const collectedAt = new Date(now()).toISOString()
+    const carrierExitKey = carrier.kind === 'account'
+      ? resolveExitKey({ account: carrier.account, proxy: carrier.proxy, profile: carrier.profile })
+      : null
     if (!outcome?.ok) {
+      if (carrier.kind === 'account' && carrier.accountId && (outcome?.status === 'needs_human_auth' || outcome?.riskCategory === 'risk')) {
+        const isAuthExpired = outcome?.riskCategory === 'auth'
+        if (riskController && typeof riskController.recordReadRisk === 'function') {
+          await riskController.recordReadRisk({
+            accountId: carrier.accountId,
+            platform: canonicalPlatform,
+            exitKey: carrierExitKey,
+            category: isAuthExpired ? 'auth' : (outcome?.status === 'needs_human_auth' ? 'captcha' : 'risk'),
+            reason: outcome?.reasonCode || outcome?.status || 'read_risk',
+            verificationUrl: outcome?.verificationUrl || null,
+            severe: outcome?.status === 'needs_human_auth' && !isAuthExpired,
+          }).catch((err) => {
+            logger?.warn?.('omnimux-social: target-collector recordReadRisk warning', { error: err?.message })
+          })
+        }
+        if (outcome?.status === 'needs_human_auth' && isAuthExpired) {
+          await accountsStore.update(carrier.accountId, { loginState: 'needs_login', lastProbedAt: collectedAt }, { caller: 'ui' }).catch(() => {})
+        }
+        void notifier?.notifyRiskAlert?.({
+          account: carrier.account,
+          eventType: isAuthExpired ? 'login_expired' : (outcome?.status === 'needs_human_auth' ? 'captcha_detected' : 'read_risk'),
+          reason: outcome?.message || outcome?.reasonCode || 'read_risk',
+          verificationUrlPresent: Boolean(outcome?.verificationUrl),
+        })?.catch(() => {})
+      }
       const reasonCode = outcome?.status === 'needs_human_auth'
         ? 'needs_human_auth'
         : (outcome?.reasonCode || 'no_analytics_payload')
@@ -241,6 +275,9 @@ export function createTargetDataCollector({
         message,
         collected_at: collectedAt,
       }
+    }
+    if (carrier.kind === 'account' && carrier.accountId && typeof riskController?.recordReadSuccess === 'function') {
+      await riskController.recordReadSuccess({ accountId: carrier.accountId, exitKey: carrierExitKey }).catch(() => {})
     }
 
     return buildProfileSuccessResponse({
@@ -346,6 +383,8 @@ export function createTargetDataCollector({
 
     const carrier = carrierRes.carrier
     const publicCarrier = formatCarrier(carrier)
+    const postCfg = await loadConfigSafe()
+    const blockMedia = postCfg?.collectionBlockMedia !== false
     let outcome
     const runPost = () => runPostCollection({
       canonicalPlatform,
@@ -353,6 +392,8 @@ export function createTargetDataCollector({
       carrier,
       headless: headless !== false,
       autoClose,
+      blockMedia,
+      hasProxy: Boolean(carrier.proxy || carrier.account?.proxyId),
       cdpSession,
       driver,
       sessionPool,
@@ -376,7 +417,35 @@ export function createTargetDataCollector({
     }
 
     const collectedAt = new Date(now()).toISOString()
+    const postExitKey = carrier.kind === 'account'
+      ? resolveExitKey({ account: carrier.account, proxy: carrier.proxy, profile: carrier.profile })
+      : null
     if (!outcome?.ok) {
+      if (carrier.kind === 'account' && carrier.accountId && (outcome?.status === 'needs_human_auth' || outcome?.riskCategory === 'risk')) {
+        const isAuthExpired = outcome?.riskCategory === 'auth'
+        if (riskController && typeof riskController.recordReadRisk === 'function') {
+          await riskController.recordReadRisk({
+            accountId: carrier.accountId,
+            platform: canonicalPlatform,
+            exitKey: postExitKey,
+            category: isAuthExpired ? 'auth' : (outcome?.status === 'needs_human_auth' ? 'captcha' : 'risk'),
+            reason: outcome?.reasonCode || outcome?.status || 'read_risk',
+            verificationUrl: outcome?.verificationUrl || null,
+            severe: outcome?.status === 'needs_human_auth' && !isAuthExpired,
+          }).catch((err) => {
+            logger?.warn?.('omnimux-social: target-collector post recordReadRisk warning', { error: err?.message })
+          })
+        }
+        if (outcome?.status === 'needs_human_auth' && isAuthExpired) {
+          await accountsStore.update(carrier.accountId, { loginState: 'needs_login', lastProbedAt: collectedAt }, { caller: 'ui' }).catch(() => {})
+        }
+        void notifier?.notifyRiskAlert?.({
+          account: carrier.account,
+          eventType: isAuthExpired ? 'login_expired' : (outcome?.status === 'needs_human_auth' ? 'captcha_detected' : 'read_risk'),
+          reason: outcome?.message || outcome?.reasonCode || 'read_risk',
+          verificationUrlPresent: Boolean(outcome?.verificationUrl),
+        })?.catch(() => {})
+      }
       return {
         ok: false,
         status: outcome?.status || 'failed',
@@ -387,6 +456,9 @@ export function createTargetDataCollector({
         message: redactLogLine(String(outcome?.message || '帖子采集失败')),
         collected_at: collectedAt,
       }
+    }
+    if (carrier.kind === 'account' && carrier.accountId && typeof riskController?.recordReadSuccess === 'function') {
+      await riskController.recordReadSuccess({ accountId: carrier.accountId, exitKey: postExitKey }).catch(() => {})
     }
 
     return {

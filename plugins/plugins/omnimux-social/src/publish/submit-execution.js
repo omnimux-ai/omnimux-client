@@ -44,8 +44,22 @@ export function createSubmitExecutionStage({
 }) {
   const EVIDENCE_TERMINAL_STATUSES = new Set(['published', 'saved_to_platform_draft', 'failed', 'needs_human_auth', 'uncertain'])
 
-  async function recordTerminalHooks({ record, recordId, task, accountId, status, reasonCode, message }) {
+  async function recordTerminalHooks({ record, recordId, task, accountId, platform, exitKey, status, reasonCode, message, verificationUrl }) {
     if (status === 'needs_human_auth') {
+      if (typeof riskController?.recordVerificationRequired === 'function') {
+        await riskController.recordVerificationRequired({
+          accountId,
+          platform: platform || record?.platform || '',
+          exitKey: exitKey || task?.exitKey || null,
+          reason: reasonCode || 'needs_human_auth',
+          verificationUrl: verificationUrl || task?.studioUrl || null,
+        }).catch((err) => {
+          logger?.warn?.('omnimux-social: recordVerificationRequired submit warning', {
+            accountId,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        })
+      }
       const sched = typeof getScheduler === 'function' ? getScheduler() : null
       if (sched && typeof sched.tripAccountScheduleBreaker === 'function') {
         try {
@@ -134,12 +148,13 @@ export function createSubmitExecutionStage({
         assertDevicesAgentUsable(await accountsStore.list(), [effectiveAccount.deviceId], caller)
       }
     }
-    if (effectiveAccount.status === 'paused') {
+    if (effectiveAccount.status === 'paused' || effectiveAccount.status === 'archived') {
+      const reasonCode = effectiveAccount.status === 'archived' ? 'account_archived' : 'account_paused'
       const res = await recordsStore.updateTask(recordId, task.id, {
         status: 'failed',
-        reasonCode: 'account_paused',
+        reasonCode,
         progress: null,
-        message: `Account "${effectiveAccount.handle}" is paused and cannot run publish tasks.`,
+        message: `Account "${effectiveAccount.handle}" is ${effectiveAccount.status} and cannot run publish tasks.`,
       })
       runtime.emitProgress({ record: res.record, task, status: 'failed', phase: 'preflight', detail: res.task?.message || '' })
       await recordTerminalHooks({
@@ -148,7 +163,7 @@ export function createSubmitExecutionStage({
         task,
         accountId: effectiveAccount.id,
         status: 'failed',
-        reasonCode: 'account_paused',
+        reasonCode,
         message: res.task?.message || '',
       })
       return res.record
@@ -366,9 +381,12 @@ export function createSubmitExecutionStage({
         recordId,
         task,
         accountId: effectiveAccount.id,
+        platform: effectiveAccount.platform,
+        exitKey,
         status: finalStatus,
         reasonCode: outcome?.reasonCode || '',
         message: outcome?.message || '',
+        verificationUrl: outcome?.verificationUrl || outcome?.studioUrl || adapter.studioUrl,
       })
       return finalized.record
     } finally {
@@ -730,9 +748,12 @@ export function createSubmitExecutionStage({
               recordId: baseRecord.id,
               task,
               accountId: task.accountId,
+              platform: baseRecord.platform,
+              exitKey: pre.exitKey,
               status: injectNextStatus,
               reasonCode: injectOutcome?.reasonCode || '',
               message: injectOutcome?.message || '',
+              verificationUrl: injectOutcome?.verificationUrl || injectOutcome?.studioUrl || adapter.studioUrl,
             })
           }
           return latestRecord
@@ -856,9 +877,12 @@ export function createSubmitExecutionStage({
           recordId: baseRecord.id,
           task,
           accountId: task.accountId,
+          platform: baseRecord.platform,
+          exitKey,
           status: lastStatus,
           reasonCode: submitOutcome?.reasonCode || '',
           message: submitOutcome?.message || '',
+          verificationUrl: submitOutcome?.verificationUrl || submitOutcome?.studioUrl || adapter.studioUrl,
         })
         return latestRecord
       } finally {

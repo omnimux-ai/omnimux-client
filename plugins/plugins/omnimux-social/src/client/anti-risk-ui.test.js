@@ -38,6 +38,7 @@ describe('Anti-Risk P0 UI wiring and locale hygiene', () => {
     assert.ok(riskCode.includes('data-cold-start-lock-badge'))
     assert.ok(riskCode.includes('data-warmup-form-error'))
     assert.ok(riskCode.includes('data-farm-form-error'))
+    assert.ok(riskCode.includes('data-risk-go-verify-btn'))
 
     const runtimeCode = await bundleComponent(resolve(__dirname, 'RuntimeEnvTab.jsx'))
     assert.ok(runtimeCode.includes('data-proxy-purity'))
@@ -64,6 +65,9 @@ describe('Anti-Risk P0 UI wiring and locale hygiene', () => {
         zh.profileConfigTitle,
         zh.riskWarmupCardTitle,
         zh.riskColdStartLockBadge,
+        zh.riskGoVerifyBtn,
+        zh.riskReadCooldownLabel,
+        zh.riskAuditEvCaptcha,
       ),
     )
     assert.equal(sample.includes('·'), false)

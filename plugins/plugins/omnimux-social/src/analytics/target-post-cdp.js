@@ -1,8 +1,9 @@
+import { sanitizePlatformVerificationUrl } from '../accounts/profile-url.js'
 import { SocialError } from '../errors.js'
 import { ANTI_BOT_CHALLENGE_SELECTOR, detectHumanAuthChallenge } from '../publish/adapters/common.js'
 import { sanitizeSafeHttpUrl } from '../redact.js'
 import { computeProxySignature } from './transport-matrix.js'
-import { cleanHandleSegment, parseHumanCount, waitForPageNavigationReady } from './collectors/common.js'
+import { cleanHandleSegment, parseHumanCount, resolveAdaptiveNavTimeoutMs, waitForPageNavigationReady } from './collectors/common.js'
 import { parseDouyinPayloads } from './collectors/douyin.js'
 import { parseInstagramPayloads } from './collectors/instagram.js'
 import { parseTikTokPayloads } from './collectors/tiktok.js'
@@ -38,6 +39,8 @@ export async function runPostCollection({
   carrier,
   headless = true,
   autoClose = 'pool',
+  blockMedia = true,
+  hasProxy = false,
   cdpSession = undefined,
   driver,
   sessionPool,
@@ -67,10 +70,14 @@ export async function runPostCollection({
     }
 
     let capture = null
+    let mediaBlocked = false
     try {
+      if (blockMedia !== false && typeof cdp.setBlockedMedia === 'function') {
+        mediaBlocked = Boolean(await cdp.setBlockedMedia(true).catch(() => false))
+      }
       const patterns = POST_NETWORK_PATTERNS[canonicalPlatform] || [/\/api\//i, /graphql/i]
       if (typeof cdp.createNetworkCapture === 'function') {
-        capture = cdp.createNetworkCapture({ urlPatterns: patterns, maxEntries: 60 })
+        capture = cdp.createNetworkCapture({ urlPatterns: patterns, maxEntries: 60, platform: canonicalPlatform })
         await capture.start()
       }
       if (typeof cdp.call === 'function') {
@@ -79,8 +86,12 @@ export async function runPostCollection({
           return null
         })
       }
+      const effectiveNavTimeoutMs = resolveAdaptiveNavTimeoutMs({
+        platform: canonicalPlatform,
+        hasProxy: Boolean(hasProxy || carrier?.proxy),
+      })
       const navState = await waitForPageNavigationReady(cdp, {
-        timeoutMs: 8_000,
+        timeoutMs: effectiveNavTimeoutMs,
         settleMs: 1_200,
         previousHref,
         targetUrl: safeUrl,
@@ -90,7 +101,33 @@ export async function runPostCollection({
           ok: false,
           status: 'needs_human_auth',
           reasonCode: 'needs_human_auth',
+          riskCategory: 'risk',
+          verificationUrl: sanitizePlatformVerificationUrl(canonicalPlatform, safeUrl),
           message: '该平台需要登录后采集，请在「社媒运营」中登录对应平台账号或完成验证后重试。',
+        }
+      }
+      const earlySignals = capture?.getRiskSignals?.() || []
+      if (earlySignals.length > 0) {
+        const sig = earlySignals[0]
+        const safeVUrl = sanitizePlatformVerificationUrl(canonicalPlatform, sig.verificationUrl || safeUrl)
+        if (sig.kind === 'rate_limit') {
+          return {
+            ok: false,
+            status: 'failed',
+            reasonCode: sig.reasonCode || 'http_429_rate_limit',
+            riskCategory: 'risk',
+            retryAfterSec: sig.retryAfterSec ?? null,
+            verificationUrl: safeVUrl,
+            message: '该平台触发频率限制，已提前终止本次采集。',
+          }
+        }
+        return {
+          ok: false,
+          status: 'needs_human_auth',
+          reasonCode: sig.reasonCode || 'needs_human_auth',
+          riskCategory: sig.kind === 'auth_expired' ? 'auth' : 'risk',
+          verificationUrl: safeVUrl,
+          message: '该平台需要登录后采集或完成验证，请在「社媒运营」处理后重试。',
         }
       }
 
@@ -171,12 +208,38 @@ export async function runPostCollection({
           ok: false,
           status: 'needs_human_auth',
           reasonCode: 'needs_human_auth',
+          riskCategory: 'risk',
+          verificationUrl: sanitizePlatformVerificationUrl(canonicalPlatform, challenge.verificationUrl || dom?.url || safeUrl),
           message: '该平台需要登录后采集，请在「社媒运营」中登录对应平台账号或完成验证后重试。',
         }
       }
 
       const responses = capture ? await capture.stop() : []
+      const postRiskSignals = capture?.getRiskSignals?.() || []
       capture = null
+      if (postRiskSignals.length > 0) {
+        const sig = postRiskSignals[0]
+        const safeVUrl = sanitizePlatformVerificationUrl(canonicalPlatform, sig.verificationUrl || dom?.url || safeUrl)
+        if (sig.kind === 'rate_limit') {
+          return {
+            ok: false,
+            status: 'failed',
+            reasonCode: sig.reasonCode || 'http_429_rate_limit',
+            riskCategory: 'risk',
+            retryAfterSec: sig.retryAfterSec ?? null,
+            verificationUrl: safeVUrl,
+            message: '该平台触发频率限制，已提前终止本次采集。',
+          }
+        }
+        return {
+          ok: false,
+          status: 'needs_human_auth',
+          reasonCode: sig.reasonCode || 'needs_human_auth',
+          riskCategory: sig.kind === 'auth_expired' ? 'auth' : 'risk',
+          verificationUrl: safeVUrl,
+          message: '该平台需要登录后采集或完成验证，请在「社媒运营」处理后重试。',
+        }
+      }
       const parser = PLATFORM_PAYLOAD_PARSERS[canonicalPlatform]
       const ssrPayload = dom?.rehydration || dom?.ytData || dom?.renderData || dom?.initialState || null
       const parsed = typeof parser === 'function'
@@ -289,6 +352,11 @@ export async function runPostCollection({
       if (capture) {
         await capture.stop().catch((err) => {
           logger?.warn?.('omnimux-social: collectPost capture.stop warning', { error: err?.message })
+        })
+      }
+      if (mediaBlocked && typeof cdp.setBlockedMedia === 'function') {
+        await cdp.setBlockedMedia(false).catch((err) => {
+          logger?.warn?.('omnimux-social: collectPost setBlockedMedia(false) warning', { error: err?.message })
         })
       }
     }

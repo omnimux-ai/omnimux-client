@@ -4,7 +4,8 @@ import {
   clickMatchingElement,
   createPlatformPublishAdapter,
   dismissOptionalModals,
-  fillEditableField,
+  dismissXhsGuidePopovers,
+  fillEditableFieldVerified,
   findPlatformDraftButton,
   PUBLISH_BUTTON_EXCLUDE_SOURCE,
   readCdpPageSnapshot,
@@ -13,7 +14,70 @@ import {
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
+import { normalizeSingleLineTitle, truncateUtf16Safe } from './text-utils.js'
 import { waitForUploadAndSubmitReady } from './upload-wait.js'
+
+const XHS_DRAFT_SUCCESS_RE = /(暂存成功|已保存|已暂存|草稿保存成功|草稿已保存|已存草稿|已保存到草稿箱|已保存至草稿箱|保存至草稿箱|已存入草稿箱|保存草稿成功|笔记已暂存|已为你暂存|草稿箱)/
+const XHS_DRAFT_MODAL_CONFIRM_SOURCE = '^(暂存离开|暂存并离开|保存并离开|保存草稿|存草稿|确定|确认)$'
+const XHS_DRAFT_MODAL_FORBID_SOURCE = '(发布|不保存|放弃|丢弃|取消|删除)'
+
+async function confirmXhsDraftLeaveModal(cdp) {
+  const modalProbe = await cdp.evalAllFrames(`(() => {
+    const forbidRe = new RegExp(${JSON.stringify(XHS_DRAFT_MODAL_FORBID_SOURCE)});
+    const confirmRe = new RegExp(${JSON.stringify(XHS_DRAFT_MODAL_CONFIRM_SOURCE)});
+    for (const modal of document.querySelectorAll('.d-modal, .reds-modal, [role="dialog"]')) {
+      const mr = modal.getBoundingClientRect();
+      if (mr.width <= 1 || mr.height <= 1) continue;
+      const mText = String(modal.innerText || modal.textContent || '');
+      if (!/(暂存|草稿|离开)/.test(mText)) continue;
+      if (/(验证码|安全验证|滑块|人机)/.test(mText)) continue;
+      for (const btn of modal.querySelectorAll('button, [role="button"]')) {
+        const br = btn.getBoundingClientRect();
+        if (br.width <= 1 || br.height <= 1 || btn.disabled) continue;
+        const label = String(btn.innerText || btn.textContent || '').replace(/\\s+/g, '');
+        if (!label || forbidRe.test(label)) continue;
+        if (confirmRe.test(label)) {
+          btn.scrollIntoView({ block: 'center', inline: 'center' });
+          const r = btn.getBoundingClientRect();
+          return {
+            found: true,
+            label,
+            tag: btn.tagName,
+            rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+            x: r.left + r.width / 2,
+            y: r.top + r.height / 2,
+          };
+        }
+      }
+    }
+    return null;
+  })()`).catch(() => [])
+  const hit = modalProbe.find((r) => r?.value?.found)?.value
+  if (!hit) return false
+  if (hit.rect && typeof cdp.clickBox === 'function') {
+    await cdp.clickBox(hit.rect, { mode: 'human', tag: hit.tag })
+  } else {
+    await cdp.clickPoint(hit.x, hit.y)
+  }
+  return true
+}
+
+async function isXhsEditorDismissedToUpload(cdp) {
+  const res = await cdp.evalAllFrames(`(() => {
+    const href = String(location.href || '').toLowerCase();
+    if (!href.includes('creator.xiaohongshu.com')) return false;
+    if (/(login|passport|verify|captcha|error)/.test(href)) return false;
+    const isVis = (sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 1 && r.height > 1;
+    };
+    if (isVis('input[placeholder*="填写标题"]') || isVis('#post-textarea') || isVis('.ql-editor')) return false;
+    return Boolean(document.querySelector('input[type="file"]'));
+  })()`).catch(() => [])
+  return res.some((r) => r?.value === true)
+}
 
 const XHS_VISIBILITY_RE = {
   public: /^(公开可见|公开)/i,
@@ -76,12 +140,23 @@ export function createXhsAdapter() {
         return { status: 'failed', reasonCode: 'studio_not_ready', message: 'Xiaohongshu editor did not load after file upload.' }
       }
 
+      await dismissXhsGuidePopovers(cdp)
+
       if (record.title) {
-        await fillEditableField(cdp, ['input[placeholder*="填写标题"]', 'input.d-text'], record.title.slice(0, 20))
+        const safeTitle = normalizeSingleLineTitle(record.title, 20)
+        if (safeTitle) {
+          await fillEditableFieldVerified(cdp, ['input[placeholder*="填写标题"]', 'input.d-text'], safeTitle)
+        }
       }
-      const text = buildPublishText(record)
-      if (text) {
-        await fillEditableField(cdp, ['#post-textarea', '.ql-editor', '[contenteditable="true"]'], text)
+      const rawText = buildPublishText(record)
+      if (rawText) {
+        const safeText = truncateUtf16Safe(rawText, 1000)
+        await fillEditableFieldVerified(
+          cdp,
+          ['#post-textarea', '.ql-editor', '[contenteditable="true"]'],
+          safeText,
+          { dismissEscape: safeText.includes('#') },
+        )
       }
 
       if (record.mode === 'video' && record.coverMode === 'custom' && record.cover?.objectPath) {
@@ -101,6 +176,7 @@ export function createXhsAdapter() {
     },
 
     async submitCdp({ cdp, record, tracker, signal, uploadTimeoutMs, onProgress }) {
+      await dismissXhsGuidePopovers(cdp)
       const visibility = record.visibility || 'public'
       if (visibility !== 'public') {
         const ok = await selectXhsVisibility(cdp, visibility)
@@ -137,7 +213,11 @@ export function createXhsAdapter() {
         }
         const btn = waitRes.button
         tracker.clickDispatched = true
-        await cdp.clickPoint(btn.x, btn.y)
+        if (btn.rect && typeof cdp.clickBox === 'function') {
+          await cdp.clickBox(btn.rect, { mode: 'human', tag: btn.tag || 'button' })
+        } else {
+          await cdp.clickPoint(btn.x, btn.y)
+        }
       }
 
       const confirmed = await waitUntil(async () => {
@@ -155,6 +235,7 @@ export function createXhsAdapter() {
     },
 
     async saveDraftCdp({ cdp, tracker, signal, uploadTimeoutMs, onProgress }) {
+      await dismissXhsGuidePopovers(cdp)
       const waitRes = await waitForUploadAndSubmitReady(cdp, {
         selectors: ['button', '[role="button"]', 'span'],
         patternSource: '^(暂存离开|存草稿|保存草稿)$',
@@ -181,12 +262,22 @@ export function createXhsAdapter() {
         return { ok: false, status: 'failed', reasonCode: 'draft_button_unavailable', message: 'Xiaohongshu Save draft button missing.' }
       }
       tracker.clickDispatched = true
-      await cdp.clickPoint(targetBtn.x, targetBtn.y)
+      if (targetBtn.rect && typeof cdp.clickBox === 'function') {
+        await cdp.clickBox(targetBtn.rect, { mode: 'human', tag: targetBtn.tag || 'button' })
+      } else {
+        await cdp.clickPoint(targetBtn.x, targetBtn.y)
+      }
+
+      await sleep(350)
+      await confirmXhsDraftLeaveModal(cdp)
 
       const confirmed = await waitUntil(async () => {
         const snap = await readCdpPageSnapshot(cdp)
-        if (String(snap.url || '').includes('note-manager') || /(已保存|已暂存|草稿保存成功|草稿箱)/.test(snap.text || '')) {
+        if (String(snap.url || '').includes('note-manager') || XHS_DRAFT_SUCCESS_RE.test(snap.text || '')) {
           return { saved: true, publishedUrl: snap.url || PLATFORM_MANAGE_URLS.xhs }
+        }
+        if (await isXhsEditorDismissedToUpload(cdp)) {
+          return { saved: true, publishedUrl: PLATFORM_MANAGE_URLS.xhs }
         }
         return null
       }, { timeoutMs: 25_000, intervalMs: 600 })

@@ -1,5 +1,5 @@
 import { createLoginFlowManager } from './accounts/login-flow.js'
-import { resetLoginProbeBackoff } from './accounts/login-probe.js'
+import { createProbeStateStore, resetLoginProbeBackoff } from './accounts/login-probe.js'
 import { createMcpBrowserPermissionGuard } from './accounts/permission.js'
 import { createAccountsStore } from './accounts/store.js'
 import { createAnalyticsCollectorRegistry } from './analytics/collectors/registry.js'
@@ -210,11 +210,16 @@ export function apply(ctx, config = {}) {
   }
 
   const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile, logger: ctx.logger })
+  const probeStateStore = config.probeStateStore ?? createProbeStateStore({
+    probeStateFile: paths.probeStateFile,
+    logger: ctx.logger,
+  })
   const loginFlow = config.loginFlow ?? createLoginFlowManager({
     driver,
     deviceDriver,
     devicesStore,
     accountsStore,
+    probeStateStore,
     logger: ctx.logger,
   })
   const riskController = config.riskController ?? createRiskController({ paths, logger: ctx.logger })
@@ -231,6 +236,11 @@ export function apply(ctx, config = {}) {
     logger: ctx.logger,
     resolvedAutoWindowStrategy: 'minimized',
   })
+  const notifier = config.notifier ?? createSocialNotifier({
+    configStore,
+    receiptsFile: paths.notificationReceiptsFile,
+    logger: ctx.logger,
+  })
   const analyticsService = config.analyticsService ?? createAnalyticsService({
     accountsStore,
     driver,
@@ -241,6 +251,7 @@ export function apply(ctx, config = {}) {
     directRegistry,
     configStore,
     progressHub,
+    notifier,
     logger: ctx.logger,
   })
   const targetCollector = config.targetCollector ?? createTargetDataCollector({
@@ -251,6 +262,7 @@ export function apply(ctx, config = {}) {
     sessionPool,
     directRegistry,
     configStore,
+    notifier,
     logger: ctx.logger,
   })
   const mediaStore = config.mediaStore ?? createMediaStore({ paths, getMediaResolver: () => ctx.get?.('mediaResolver') })
@@ -270,7 +282,6 @@ export function apply(ctx, config = {}) {
   else mountMediaProvider(ctx)
 
   const publishRecordsStore = config.publishRecordsStore ?? createPublishRecordsStore({ paths })
-  const notifier = config.notifier ?? createSocialNotifier({ configStore, logger: ctx.logger })
   let publishScheduler = null
   const publishOrchestrator = createPublishOrchestrator({
     accountsStore,
@@ -331,6 +342,7 @@ export function apply(ctx, config = {}) {
     teamClient,
     configStore,
     riskController,
+    probeStateStore,
     publishOrchestrator,
     automation,
     analyticsService,

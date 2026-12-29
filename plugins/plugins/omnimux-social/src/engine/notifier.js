@@ -1,15 +1,18 @@
 import { execFile } from 'node:child_process'
 import { createHmac } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
-import { createPinnedLookup, isPrivateHostname, resolvePublicHost } from '../../lib/host-kit.js'
+import { atomicWriteJson, createPinnedLookup, isPrivateHostname, resolvePublicHost } from '../../lib/host-kit.js'
 import { SocialError } from '../errors.js'
-import { redactLogLine } from '../redact.js'
+import { redactAny, redactLogLine } from '../redact.js'
 
 const MAX_RECEIPTS = 50
+const RISK_ALERT_DEDUPE_MS = 900_000
 const WEBHOOK_TIMEOUT_MS = 5_000
 const MAX_RESPONSE_BYTES = 64 * 1024
 const NOTIFIABLE_STATUSES = new Set(['failed', 'needs_human_auth', 'uncertain', 'missed'])
+const receiptsWriteTails = new Map()
 
 function isExactOrSubdomain(host, domain) {
   return host === domain || host.endsWith(`.${domain}`)
@@ -113,7 +116,7 @@ export function computeWebhookSignature(kind, secret, timestampSecOrMs) {
   return createHmac('sha256', secret).update(String(timestampSecOrMs)).digest('hex')
 }
 
-export function buildWebhookPayload({ kind, title, message, secret, timestampMs = Date.now(), url }) {
+export function buildWebhookPayload({ kind, title, message, secret, timestampMs = Date.now(), url, meta = null }) {
   const fullText = `${title}\n${message}`
   if (kind === 'feishu') {
     const payload = { msg_type: 'text', content: { text: fullText } }
@@ -151,6 +154,7 @@ export function buildWebhookPayload({ kind, title, message, secret, timestampMs 
       title,
       message,
       timestamp: new Date(timestampMs).toISOString(),
+      ...(meta && typeof meta === 'object' ? { meta: redactAny(meta) } : {}),
     },
   }
 }
@@ -193,6 +197,7 @@ export async function sendPinnedWebhook({
   secret = null,
   title,
   message,
+  meta = null,
   resolveHostImpl = resolvePublicHost,
   requestImpl = httpsRequest,
   timeoutMs = WEBHOOK_TIMEOUT_MS,
@@ -213,7 +218,7 @@ export async function sendPinnedWebhook({
     throw mapResolveWebhookError(err)
   }
   const kind = detectWebhookKind(rawUrl)
-  const { targetUrl, body } = buildWebhookPayload({ kind, title, message, secret, timestampMs, url: rawUrl })
+  const { targetUrl, body } = buildWebhookPayload({ kind, title, message, secret, timestampMs, url: rawUrl, meta })
   const payloadBuf = Buffer.from(JSON.stringify(body), 'utf8')
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
@@ -325,24 +330,99 @@ function redactWebhookHost(rawUrl) {
  */
 export function createSocialNotifier({
   configStore,
+  receiptsFile = null,
+  now = () => Date.now(),
   logger = null,
   resolveHostImpl = resolvePublicHost,
   requestImpl = httpsRequest,
   execFileImpl = execFile,
 }) {
   const receipts = []
+  const riskAlertLastAt = new Map()
+  let loaded = !receiptsFile
+  let loadPromise = null
+
+  function sanitizeReceipt(entry) {
+    if (!entry || typeof entry !== 'object') return null
+    const safe = {
+      at: typeof entry.at === 'string' && entry.at ? entry.at : new Date(now()).toISOString(),
+      channel: entry.channel === 'webhook' ? 'webhook' : 'desktop',
+      eventType: typeof entry.eventType === 'string' ? entry.eventType.slice(0, 64) : 'alert',
+      ok: Boolean(entry.ok),
+    }
+    if (entry.skipped !== undefined) safe.skipped = Boolean(entry.skipped)
+    if (typeof entry.kind === 'string' && entry.kind) safe.kind = entry.kind.slice(0, 32)
+    if (typeof entry.host === 'string' && entry.host) safe.host = entry.host.slice(0, 128)
+    if (typeof entry.status === 'number' && Number.isFinite(entry.status)) safe.status = entry.status
+    safe.error = entry.error ? redactLogLine(String(entry.error)).slice(0, 240) : null
+    return safe
+  }
+
+  async function ensureLoaded() {
+    if (loaded || !receiptsFile) return
+    if (!loadPromise) {
+      loadPromise = readFile(receiptsFile, 'utf8')
+        .then((raw) => {
+          const parsed = JSON.parse(raw)
+          const items = Array.isArray(parsed?.receipts) ? parsed.receipts : (Array.isArray(parsed) ? parsed : [])
+          receipts.length = 0
+          for (const rawItem of items.slice(0, MAX_RECEIPTS)) {
+            const clean = sanitizeReceipt(rawItem)
+            if (clean) receipts.push(clean)
+          }
+          loaded = true
+        })
+        .catch((err) => {
+          if (err?.code !== 'ENOENT') {
+            logger?.warn?.('omnimux-social: notification-receipts.json read warning', {
+              error: redactLogLine(err instanceof Error ? err.message : String(err)),
+            })
+          }
+          loaded = true
+        })
+        .finally(() => {
+          loadPromise = null
+        })
+    }
+    await loadPromise
+  }
+
+  function persistReceipts() {
+    if (!receiptsFile) return
+    const snapshot = { version: 1, receipts: receipts.slice(0, MAX_RECEIPTS) }
+    const prev = receiptsWriteTails.get(receiptsFile) ?? Promise.resolve()
+    const run = prev
+      .catch(() => {})
+      .then(() => atomicWriteJson(receiptsFile, snapshot, { mode: 0o600, dirMode: 0o700, fsync: false }))
+      .catch((err) => {
+        logger?.warn?.('omnimux-social: notification-receipts.json write warning', {
+          error: redactLogLine(err instanceof Error ? err.message : String(err)),
+        })
+      })
+    const tail = run.then(() => undefined, () => undefined)
+    receiptsWriteTails.set(receiptsFile, tail)
+    void tail.finally(() => {
+      if (receiptsWriteTails.get(receiptsFile) === tail) {
+        receiptsWriteTails.delete(receiptsFile)
+      }
+    })
+  }
 
   function pushReceipt(entry) {
-    receipts.unshift({
-      at: new Date().toISOString(),
+    const clean = sanitizeReceipt({
+      at: new Date(now()).toISOString(),
       ...entry,
     })
+    if (!clean) return
+    receipts.unshift(clean)
     if (receipts.length > MAX_RECEIPTS) {
       receipts.length = MAX_RECEIPTS
     }
+    persistReceipts()
   }
 
   async function getPublicConfig() {
+    await ensureLoaded()
     const cfg = await configStore.load()
     const n = cfg?.notifications || {}
     return {
@@ -383,7 +463,8 @@ export function createSocialNotifier({
     return getPublicConfig()
   }
 
-  async function dispatchAlert({ title, message, eventType = 'alert', force = false }) {
+  async function dispatchAlert({ title, message, eventType = 'alert', meta = null, force = false }) {
+    await ensureLoaded()
     const cfg = (await configStore.load())?.notifications || {}
     const results = {}
     if (cfg.desktopEnabled !== false || force) {
@@ -405,6 +486,7 @@ export function createSocialNotifier({
           secret: cfg.webhookSecret || null,
           title,
           message,
+          meta,
           resolveHostImpl,
           requestImpl,
         })
@@ -434,6 +516,36 @@ export function createSocialNotifier({
     return results
   }
 
+  async function notifyRiskAlert({ account = null, eventType = 'risk_alert', reason = '', verificationUrlPresent = false } = {}) {
+    const key = `${account?.id || 'global'}::${eventType}`
+    const currentMs = Number(now())
+    const lastSentMs = riskAlertLastAt.get(key) || 0
+    if (lastSentMs > 0 && currentMs - lastSentMs < RISK_ALERT_DEDUPE_MS) {
+      return { skipped: true, reason: 'deduped' }
+    }
+    riskAlertLastAt.set(key, currentMs)
+    const label = account?.handle || account?.id || '账号'
+    const platformLabel = account?.platform ? `[${account.platform}] ` : ''
+    const title = eventType === 'captcha_detected'
+      ? 'OmniMux 触发人机验证'
+      : eventType === 'login_expired'
+        ? 'OmniMux 登录态失效'
+        : 'OmniMux 风控冷却提醒'
+    const suffix = verificationUrlPresent ? '，请在风控页点「去验证」处理' : ''
+    const safeReason = redactLogLine(String(reason || eventType)).slice(0, 140)
+    const message = `${platformLabel}${label}: ${safeReason}${suffix}`
+    const meta = account
+      ? {
+          accountId: account.id || null,
+          platform: account.platform || null,
+          handle: account.handle || null,
+          eventType,
+          verificationUrlPresent: Boolean(verificationUrlPresent),
+        }
+      : { eventType }
+    return dispatchAlert({ title, message, eventType, meta })
+  }
+
   async function notifyPublishOutcome({ record, task, status, reason = '' }) {
     const cfg = (await configStore.load())?.notifications || {}
     const isSuccess = status === 'published' || status === 'saved_to_platform_draft'
@@ -460,7 +572,13 @@ export function createSocialNotifier({
     getPublicConfig,
     updateConfig,
     notifyPublishOutcome,
+    notifyRiskAlert,
     sendTestNotification,
+    flushReceipts: async () => {
+      if (receiptsFile && receiptsWriteTails.has(receiptsFile)) {
+        await receiptsWriteTails.get(receiptsFile)
+      }
+    },
     getRecentReceipts: () => [...receipts],
   }
 }

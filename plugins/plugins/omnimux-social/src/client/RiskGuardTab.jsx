@@ -59,8 +59,9 @@ function resolveCooldownDeadlineMs(item, snapshotAtMs) {
     const relMs = Number(relMsRaw)
     return relMs > 0 ? snapshotAtMs + relMs : 0
   }
-  const tsMs = parseEpochMs(item?.cooldownUntil ?? item?.openUntil ?? item?.exitBreakerUntil)
-  return tsMs ?? 0
+  const writeMs = parseEpochMs(item?.cooldownUntil ?? item?.openUntil ?? item?.exitBreakerUntil) ?? 0
+  const readMs = parseEpochMs(item?.readCooldownUntil) ?? 0
+  return Math.max(writeMs, readMs)
 }
 
 function formatCooldownMmSs(ms) {
@@ -87,6 +88,9 @@ const AUDIT_EVENT_META = {
   stage_changed: { key: 'riskAuditEvStageChanged', variant: 'info' },
   preset_changed: { key: 'riskAuditEvPresetChanged', variant: 'info' },
   write_success: { key: 'riskAuditEvWriteSuccess', variant: 'success' },
+  read_risk_backoff: { key: 'riskAuditEvReadRisk', variant: 'warning' },
+  captcha_detected: { key: 'riskAuditEvCaptcha', variant: 'error' },
+  verification_required: { key: 'riskAuditEvVerifyRequired', variant: 'warning' },
   exit_ip_lock_enabled: { key: 'riskAuditEvExitIpLockOn', variant: 'info' },
   exit_ip_lock_disabled: { key: 'riskAuditEvExitIpLockOff', variant: 'warning' },
   exit_ip_lock_rebound: { key: 'riskAuditEvExitIpLockRebind', variant: 'warning' },
@@ -858,6 +862,18 @@ export function RiskGuardTab({
                         {`${item.recoveryProbesPassed ?? 0}/${item.recoveryProbesRequired ?? 3}`}
                       </span>
                     </div>
+                    {(() => {
+                      const readCdMs = parseEpochMs(item.readCooldownUntil)
+                      if (!readCdMs || readCdMs <= nowMs) return null
+                      return (
+                        <div className="omnimux-social-kv">
+                          <span className="omnimux-social-kv-k">{t('riskReadCooldownLabel')}</span>
+                          <span className="omnimux-social-kv-v omnimux-social-mono omnimux-social-table-num">
+                            {formatCooldownMmSs(readCdMs - nowMs)}
+                          </span>
+                        </div>
+                      )
+                    })()}
                   </div>
 
                   {item.consistency && item.consistency.level !== 'pass' && (
@@ -876,6 +892,17 @@ export function RiskGuardTab({
                   )}
 
                   <div className="omnimux-social-row">
+                    {item.verificationUrl && item.profileId && (
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        data-risk-go-verify-btn={item.accountId}
+                        loading={busyKey === `verify:${item.accountId}`}
+                        onClick={() => void runOp(`verify:${item.accountId}`, () => api.launchAccountBrowser(item.accountId, { url: item.verificationUrl }))}
+                      >
+                        {t('riskGoVerifyBtn')}
+                      </Button>
+                    )}
                     {item.alignable && item.profileId && (
                       <Button
                         variant="primary"

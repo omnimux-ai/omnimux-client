@@ -73,6 +73,7 @@ export function createSocialDispatcher(deps) {
     teamClient,
     configStore,
     riskController,
+    probeStateStore = null,
     publishOrchestrator,
     automation = null,
     analyticsService,
@@ -94,6 +95,9 @@ export function createSocialDispatcher(deps) {
     loginFlow,
     analyticsService,
     sessionPool,
+    riskController,
+    probeStateStore,
+    notifier,
     logger,
   })
   const deviceActions = createDeviceActions({

@@ -23,6 +23,7 @@ export function createAnalyticsService({
   directRegistry = null,
   configStore = null,
   progressHub = null,
+  notifier = null,
   now = () => Date.now(),
   logger,
 } = {}) {
@@ -30,7 +31,6 @@ export function createAnalyticsService({
   const activeSyncs = new Map()
   const activeSyncByKey = new Map()
   void directRegistry
-  void configStore
 
   function buildSyncKey(targetPlatform, wantedIds) {
     const scopeIds = wantedIds.size > 0 ? [...wantedIds].sort().join(',') : 'all'
@@ -131,7 +131,7 @@ export function createAnalyticsService({
     })
   }
 
-  async function syncSingleAccount(acc, { ctxData, headless, autoClose, maxScrolls, caller, signal = null, taskId = null }) {
+  async function syncSingleAccount(acc, { ctxData, headless, autoClose, maxScrolls, caller, signal = null, taskId = null, blockMedia = true, trippedExitKeys = null }) {
     if (signal?.aborted) {
       return {
         accountId: acc.id,
@@ -219,7 +219,35 @@ export function createAnalyticsService({
       const proxy = effectiveProxyId ? ctxData.proxyById.get(effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
       const exitKey = resolveExitKey({ account: acc, proxy, profile })
 
-      if (riskController && typeof riskController.getOverview === 'function') {
+      if (trippedExitKeys && trippedExitKeys.has(exitKey)) {
+        const msg = `Exit IP (${exitKey}) tripped a risk breaker earlier in this batch; skipping account "${acc.handle}".`
+        emitSyncProgress('failed', msg, null)
+        return {
+          accountId: acc.id,
+          platform: acc.platform,
+          handle: acc.handle,
+          ok: false,
+          status: 'skipped_risk',
+          reasonCode: 'circuit-open',
+          message: msg,
+        }
+      }
+
+      if (riskController && typeof riskController.checkReadPreflight === 'function') {
+        const gate = await riskController.checkReadPreflight({ account: acc, exitKey })
+        if (!gate.allowed) {
+          emitSyncProgress('failed', gate.reason, null)
+          return {
+            accountId: acc.id,
+            platform: acc.platform,
+            handle: acc.handle,
+            ok: false,
+            status: 'skipped_risk',
+            reasonCode: gate.code || 'risk-blocked',
+            message: gate.reason,
+          }
+        }
+      } else if (riskController && typeof riskController.getOverview === 'function') {
         const riskOv = await riskController.getOverview({
           accounts: [acc],
           proxies: ctxData.proxies,
@@ -254,6 +282,8 @@ export function createAnalyticsService({
         autoClose: autoClose === undefined ? 'pool' : autoClose,
         sessionPool,
         proxySignature,
+        hasProxy: Boolean(proxy || acc.proxyId),
+        blockMedia,
         maxScrolls,
         caller,
         ...(signal ? { signal } : {}),
@@ -283,10 +313,70 @@ export function createAnalyticsService({
       })
 
       if (outcome.status === 'needs_human_auth') {
-        await accountsStore.update(acc.id, { loginState: 'needs_login' }, { caller: 'ui' }).catch((err) => {
+        const probedIso = new Date(now()).toISOString()
+        await accountsStore.update(acc.id, { loginState: 'needs_login', lastProbedAt: probedIso }, { caller: 'ui' }).catch((err) => {
           logger?.warn?.('omnimux-social: failed updating loginState after auth gate', { accountId: acc.id, error: err?.message })
         })
+        const isAuthExpired = outcome.riskCategory === 'auth'
+        if (riskController && typeof riskController.recordReadRisk === 'function') {
+          const recorded = await riskController.recordReadRisk({
+            accountId: acc.id,
+            platform: acc.platform,
+            exitKey,
+            category: isAuthExpired ? 'auth' : 'captcha',
+            reason: outcome.reasonCode || 'needs_human_auth',
+            verificationUrl: outcome.verificationUrl || null,
+            severe: !isAuthExpired,
+          }).catch((err) => {
+            logger?.warn?.('omnimux-social: recordReadRisk warning', { accountId: acc.id, error: err?.message })
+            return null
+          })
+          if (trippedExitKeys && (!isAuthExpired || recorded?.breakerOpened)) {
+            trippedExitKeys.add(exitKey)
+          }
+        } else if (trippedExitKeys && !isAuthExpired) {
+          trippedExitKeys.add(exitKey)
+        }
+        void notifier?.notifyRiskAlert?.({
+          account: acc,
+          eventType: isAuthExpired ? 'login_expired' : 'captcha_detected',
+          reason: outcome.message || outcome.reasonCode || 'needs_human_auth',
+          verificationUrlPresent: Boolean(outcome.verificationUrl),
+        })?.catch((err) => {
+          logger?.warn?.('omnimux-social: notifyRiskAlert warning', { error: err?.message })
+        })
+      } else if (outcome.riskCategory === 'risk') {
+        if (riskController && typeof riskController.recordReadRisk === 'function') {
+          const recorded = await riskController.recordReadRisk({
+            accountId: acc.id,
+            platform: acc.platform,
+            exitKey,
+            category: 'risk',
+            reason: outcome.reasonCode || 'http_429_rate_limit',
+            verificationUrl: outcome.verificationUrl || null,
+            severe: false,
+          }).catch((err) => {
+            logger?.warn?.('omnimux-social: recordReadRisk warning', { accountId: acc.id, error: err?.message })
+            return null
+          })
+          if (trippedExitKeys && recorded?.breakerOpened) {
+            trippedExitKeys.add(exitKey)
+          }
+        }
+        void notifier?.notifyRiskAlert?.({
+          account: acc,
+          eventType: 'read_risk',
+          reason: outcome.message || outcome.reasonCode || 'rate_limit',
+          verificationUrlPresent: Boolean(outcome.verificationUrl),
+        })?.catch((err) => {
+          logger?.warn?.('omnimux-social: notifyRiskAlert warning', { error: err?.message })
+        })
       } else if (outcome.ok) {
+        if (riskController && typeof riskController.recordReadSuccess === 'function') {
+          await riskController.recordReadSuccess({ accountId: acc.id, exitKey }).catch((err) => {
+            logger?.warn?.('omnimux-social: recordReadSuccess warning', { accountId: acc.id, error: err?.message })
+          })
+        }
         const patch = {
           loginState: 'logged_in',
           lastAnalyticsSyncAt: new Date(now()).toISOString(),
@@ -386,7 +476,7 @@ export function createAnalyticsService({
     )
 
     const candidates = allAccounts.filter((acc) => {
-      if (!acc || acc.status === 'archived') return false
+      if (!acc || acc.status === 'archived' || acc.status === 'paused') return false
       if (wantedIds.size > 0 && !wantedIds.has(acc.id)) return false
       if (targetPlatform !== 'all' && acc.platform !== targetPlatform) return false
       if (caller === 'agent' && !isAccountAgentUsable(acc)) return false
@@ -437,6 +527,11 @@ export function createAnalyticsService({
         })
       }
       const ctxData = await loadDriverContext()
+      const cfg = configStore && typeof configStore.load === 'function'
+        ? await configStore.load().catch(() => ({}))
+        : {}
+      const blockMedia = cfg?.collectionBlockMedia !== false
+      const trippedExitKeys = new Set()
       const results = []
       let completed = 0
       // Run sequentially to avoid saturating browser cores / shared exit proxies
@@ -462,6 +557,8 @@ export function createAnalyticsService({
             caller,
             signal: controller.signal,
             taskId: trackJobTask ? taskId : null,
+            blockMedia,
+            trippedExitKeys,
           }),
         )
         completed += 1

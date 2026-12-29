@@ -48,11 +48,12 @@ export function createPreflightInjectStage({
     if (caller === 'agent' && account.deviceId) {
       assertDevicesAgentUsable(ctxData.accounts, [account.deviceId], caller)
     }
-    if (account.status === 'paused') {
+    if (account.status === 'paused' || account.status === 'archived') {
+      const reasonCode = account.status === 'archived' ? 'account_archived' : 'account_paused'
       const res = await recordsStore.updateTask(recordId, task.id, {
         status: 'failed',
-        reasonCode: 'account_paused',
-        message: `Account "${account.handle}" is paused and cannot run publish tasks.`,
+        reasonCode,
+        message: `Account "${account.handle}" is ${account.status} and cannot run publish tasks.`,
       })
       runtime.emitProgress({ record: res.record, task, status: 'failed', phase: 'preflight', detail: res.task?.message || '' })
       return { passed: false, status: 'failed', record: res.record, account, profile: null, exitKey: task.exitKey }
@@ -189,6 +190,17 @@ export function createPreflightInjectStage({
     if (surfaceOnAuth && status === 'needs_human_auth') {
       await runtime.surfaceBrowserForHumanAuth(profile)
     }
+    if (status === 'needs_human_auth' && typeof riskController?.recordVerificationRequired === 'function') {
+      await riskController.recordVerificationRequired({
+        accountId: account.id,
+        platform: account.platform,
+        exitKey,
+        reason: sessionRes.reasonCode || 'needs_human_auth',
+        verificationUrl: sessionRes.verificationUrl || sessionRes.studioUrl || adapter.studioUrl,
+      }).catch((err) => {
+        logger?.warn?.('omnimux-social: recordVerificationRequired preflight warning', { error: err?.message })
+      })
+    }
     const res = await recordsStore.updateTask(recordId, task.id, {
       status,
       reasonCode: sessionRes.reasonCode || null,
@@ -268,11 +280,11 @@ export function createPreflightInjectStage({
       if (caller === 'agent' && account.deviceId) {
         assertDevicesAgentUsable(ctxData.accounts, [account.deviceId], caller)
       }
-      if (account.status === 'paused') {
+      if (account.status === 'paused' || account.status === 'archived') {
         const pausedRes = await recordsStore.updateTask(recordId, task.id, {
           status: 'failed',
-          reasonCode: 'account_paused',
-          message: `Account "${account.handle}" is paused and cannot run publish tasks.`,
+          reasonCode: account.status === 'archived' ? 'account_archived' : 'account_paused',
+          message: `Account "${account.handle}" is ${account.status} and cannot run publish tasks.`,
         })
         latestRecord = pausedRes.record
         continue
@@ -412,6 +424,17 @@ export function createPreflightInjectStage({
         detail: outcome.message || '',
       })
       if (res.task?.status === 'needs_human_auth') {
+        if (typeof riskController?.recordVerificationRequired === 'function') {
+          await riskController.recordVerificationRequired({
+            accountId: account.id,
+            platform: account.platform,
+            exitKey: res.task?.exitKey || null,
+            reason: outcome.reasonCode || 'needs_human_auth',
+            verificationUrl: outcome.verificationUrl || outcome.studioUrl || adapter.studioUrl,
+          }).catch((err) => {
+            logger?.warn?.('omnimux-social: recordVerificationRequired inject warning', { error: err?.message })
+          })
+        }
         await runtime.surfaceBrowserForHumanAuth(profile)
       }
       latestRecord = res.record

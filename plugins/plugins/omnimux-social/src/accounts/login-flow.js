@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { normalizePlatformId, urlMatchesDomains } from 'dsh-ui-kit/social-platforms'
 import { PLATFORM_LOGIN_URLS, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
+import { resetLoginProbeBackoff } from './probe-state.js'
 import { assertAccountAgentUsable, assertDevicesAgentUsable } from './permission.js'
 import { containsLeakedSecret, sanitizeSafeHttpUrl } from '../redact.js'
 
@@ -328,10 +329,11 @@ export function createLoginFlowManager({
   deviceDriver = null,
   devicesStore = null,
   accountsStore,
+  probeStateStore = null,
   logger,
   pollIntervalMs = 500,
   settleDelayMs = 800,
-  finalProbeTimeoutMs = 4000,
+  finalProbeTimeoutMs = 8000,
   defaultTimeoutMs = 300_000,
   now = () => new Date().toISOString(),
 }) {
@@ -676,6 +678,12 @@ export function createLoginFlowManager({
           })
           session.detected = mergedIdentity
           session.account = saved
+          resetLoginProbeBackoff(saved.id)
+          await probeStateStore?.clear?.(saved.id)?.catch((err) => {
+            logger?.warn?.('omnimux-social: probe state clear warning', {
+              error: err instanceof Error ? err.message : String(err),
+            })
+          })
           session.status = 'completed'
           session.reason = '登录验证成功，账号信息已自动导入并同步保存'
           session.updatedAt = now()

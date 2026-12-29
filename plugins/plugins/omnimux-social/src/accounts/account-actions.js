@@ -1,5 +1,6 @@
 import { evaluateAccountConsistency, evaluateMatrixConsistency } from '../engine/consistency.js'
 import { evaluateExitIpUsage } from '../engine/ip-purity.js'
+import { resolveExitKey } from '../risk/controller.js'
 import { IOS_PLATFORM_BUNDLE_IDS } from '../constants.js'
 import { assertAccountAgentUsable } from './permission.js'
 import { probeAccountLogin, resetLoginProbeBackoff } from './login-probe.js'
@@ -38,6 +39,9 @@ export function createAccountActions({
   loginFlow,
   analyticsService,
   sessionPool,
+  riskController = null,
+  probeStateStore = null,
+  notifier = null,
   logger,
 }) {
   async function cleanupAccountProfile(removedAccount, { deleteProfile = true } = {}) {
@@ -325,6 +329,10 @@ export function createAccountActions({
           await devicesStore.getById(params.deviceId)
         }
         const updated = await accountsStore.update(targetId, params, { caller })
+        if (params.proxyId !== undefined) {
+          resetLoginProbeBackoff(updated.id)
+          await probeStateStore?.clear?.(updated.id)?.catch(() => {})
+        }
         if (
           params.proxyId !== undefined &&
           updated.profileId &&
@@ -466,7 +474,11 @@ export function createAccountActions({
           }
         }
         const explicitUrl = validateNavigationUrl(params.url)
-        const targetUrl = explicitUrl || resolveAccountProfileUrl(acc)
+        const savedVerifyUrl = !explicitUrl
+          ? await riskController?.getVerificationUrl?.(acc.id, acc.platform)?.catch?.(() => null)
+          : null
+        const targetUrl = explicitUrl || savedVerifyUrl || resolveAccountProfileUrl(acc)
+        const openedVerificationUrl = Boolean(!explicitUrl && savedVerifyUrl && targetUrl === savedVerifyUrl)
         const launchRes = await ctx.launchInteractiveWindow({
           profileId: acc.profileId,
           url: targetUrl,
@@ -481,6 +493,7 @@ export function createAccountActions({
           accountId: acc.id,
           profileId: acc.profileId,
           url: targetUrl,
+          ...(openedVerificationUrl ? { openedVerificationUrl: true } : {}),
           reused: Boolean(launchRes?.reused),
           launch: launchRes?.launch,
         }
@@ -537,10 +550,20 @@ export function createAccountActions({
             account: enriched,
           }
         }
+        let probeExitKey = null
+        if (typeof ctx.safeLoadDriverContext === 'function') {
+          const dCtx = await ctx.safeLoadDriverContext().catch(() => ({ profiles: [], proxies: [] }))
+          const profile = acc.profileId ? dCtx.profiles.find((p) => p.id === acc.profileId) || null : null
+          const effectiveProxyId = acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null
+          const proxy = effectiveProxyId ? dCtx.proxies.find((px) => px.id === effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
+          probeExitKey = resolveExitKey({ account: acc, proxy, profile })
+        }
         const probe = await probeAccountLogin({
           account: acc,
           driver,
           sessionPool,
+          probeStateStore,
+          exitKey: probeExitKey,
           silentProbe: params.silentProbe === true,
           force: params.force === true,
           logger,
@@ -550,6 +573,18 @@ export function createAccountActions({
           { loginState: probe.loginState, lastProbedAt: probe.probedAt },
           { caller: 'ui' },
         )
+        if (
+          acc.loginState === 'logged_in' &&
+          !probe.regionBlocked &&
+          !probe.backedOff &&
+          (probe.loginState === 'needs_login' || probe.loginState === 'expired')
+        ) {
+          void notifier?.notifyRiskAlert?.({
+            account: acc,
+            eventType: 'login_expired',
+            reason: probe.reason || probe.loginState,
+          })?.catch(() => {})
+        }
         const [enriched] = await enrichAccounts([updated])
         return { ok: true, probe, account: enriched }
       }
@@ -650,6 +685,7 @@ export function createAccountActions({
         }
         const removed = await accountsStore.remove(targetId)
         resetLoginProbeBackoff(targetId)
+        await probeStateStore?.clear?.(targetId)?.catch(() => {})
         await analyticsService?.deleteAccountData?.(targetId)?.catch?.((err) => {
           logger?.warn?.('omnimux-social: analytics deleteAccountData warning', {
             accountId: targetId,

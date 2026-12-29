@@ -163,6 +163,19 @@ export const PUBLISH_STATUSES = Object.freeze([
   'cancelled',
 ])
 
+export const PLATFORM_ALLOWED_HOSTS = Object.freeze({
+  tiktok: Object.freeze(['tiktok.com']),
+  x: Object.freeze(['x.com', 'twitter.com']),
+  youtube: Object.freeze(['youtube.com', 'studio.youtube.com', 'accounts.google.com']),
+  instagram: Object.freeze(['instagram.com']),
+  facebook: Object.freeze(['facebook.com']),
+  douyin: Object.freeze(['douyin.com', 'creator.douyin.com']),
+  xhs: Object.freeze(['xiaohongshu.com']),
+  kuaishou: Object.freeze(['kuaishou.com', 'cp.kuaishou.com']),
+  'wechat-channels': Object.freeze(['channels.weixin.qq.com']),
+  bilibili: Object.freeze(['bilibili.com', 'member.bilibili.com']),
+})
+
 export const PLATFORM_LOGIN_URLS = Object.freeze({
   tiktok: 'https://www.tiktok.com/login',
   x: 'https://x.com/i/flow/login',

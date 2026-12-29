@@ -1,4 +1,6 @@
 import { join } from 'node:path'
+import { sanitizeSafeHttpUrl } from '../../redact.js'
+import { textsRoughlyMatch } from './text-utils.js'
 
 const AUTH_OR_CAPTCHA_URL_RE = /(\/login|\/signup|\/signin|\/auth|\/i\/flow\/login|\/accounts\/login|\/servicelogin|\/passport|\/account\/access|captcha|verify|two[-_]?factor|2fa|arkose|challenge|checkpoint)/i
 const AUTH_OR_CAPTCHA_TEXT_RE = /(captcha|verify you are human|security verification|two[- ]?factor|2fa|verification code|log in to tiktok|sign in to continue|arkose|just a moment|attention required!\s*\|\s*cloudflare|checking your browser|enable javascript and cookies to continue|_wafchallengeid|slardarwaf|扫码登录|安全验证|滑块验证|人机验证)/i
@@ -29,10 +31,12 @@ export function detectHumanAuthChallenge(pageSnapshot = {}) {
   const url = String(pageSnapshot.url || '')
   const title = String(pageSnapshot.title || '')
   const text = String(pageSnapshot.text || pageSnapshot.content || pageSnapshot.bodyText || '')
+  const verificationUrl = sanitizeSafeHttpUrl(url)
   if (pageSnapshot.wafMarker || pageSnapshot.wafDetected) {
     return {
       detected: true,
       reasonCode: 'needs_human_auth',
+      verificationUrl,
       message: 'Detected anti-bot or verification gate; automation halted cleanly without attempting any bypass.',
     }
   }
@@ -40,6 +44,7 @@ export function detectHumanAuthChallenge(pageSnapshot = {}) {
     return {
       detected: true,
       reasonCode: 'needs_human_auth',
+      verificationUrl,
       message: 'Browser landed on platform authentication or verification URL; human completion in the isolated profile window is required.',
     }
   }
@@ -47,6 +52,7 @@ export function detectHumanAuthChallenge(pageSnapshot = {}) {
     return {
       detected: true,
       reasonCode: 'needs_human_auth',
+      verificationUrl,
       message: 'Detected login, 2FA, or CAPTCHA gate; automation halted cleanly without attempting any bypass.',
     }
   }
@@ -166,11 +172,50 @@ export async function findVisibleElementInFrames(cdp, {
         const disabled = isDisabled(el);
         if (requireEnabled && disabled) continue;
         el.scrollIntoView({ block: 'center', inline: 'center' });
+        let parent = el.parentElement;
+        while (parent) {
+          const pst = window.getComputedStyle(parent);
+          if (/(auto|scroll)/i.test(pst.overflowY) && parent.scrollHeight > parent.clientHeight + 4) {
+            const er = el.getBoundingClientRect();
+            const pr = parent.getBoundingClientRect();
+            if (er.top < pr.top + 8 || er.bottom > pr.bottom - 8) {
+              parent.scrollTop += (er.top - pr.top) - Math.max(0, (pr.height - er.height) / 2);
+            }
+          }
+          parent = parent.parentElement;
+        }
         const rect = el.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        let occluded = false;
+        if (typeof document.elementFromPoint === 'function') {
+          const inVp = cx >= 0 && cy >= 0 && (window.innerWidth <= 0 || cx <= window.innerWidth) && (window.innerHeight <= 0 || cy <= window.innerHeight);
+          if (!inVp) {
+            occluded = true;
+          } else {
+            let topEl = document.elementFromPoint(cx, cy);
+            const lbl = typeof el.closest === 'function' ? el.closest('label') : null;
+            let hitSelf = false;
+            for (let depth = 0; depth < 12 && topEl; depth++) {
+              if (topEl === el || el.contains(topEl)) { hitSelf = true; break; }
+              if (lbl && lbl.contains(topEl)) { hitSelf = true; break; }
+              if (topEl.tagName === 'LABEL' && topEl.control === el) { hitSelf = true; break; }
+              if (topEl.shadowRoot && typeof topEl.shadowRoot.elementFromPoint === 'function') {
+                const nested = topEl.shadowRoot.elementFromPoint(cx, cy);
+                if (!nested || nested === topEl) break;
+                topEl = nested;
+              } else {
+                break;
+              }
+            }
+            occluded = !hitSelf;
+          }
+        }
         return {
           found: true,
           text: txt,
           disabled,
+          occluded,
           tag: el.tagName,
           inputType: String(el.type || '').toLowerCase(),
           ariaChecked: el.getAttribute('aria-checked'),
@@ -181,8 +226,8 @@ export async function findVisibleElementInFrames(cdp, {
             width: rect.width,
             height: rect.height,
           },
-          x: rect.left + rect.width / 2,
-          y: rect.top + rect.height / 2,
+          x: cx,
+          y: cy,
         };
       }
     }
@@ -222,6 +267,47 @@ export async function dismissOptionalModals(cdp, labels = [/^(got it|cancel|not 
       await sleep(250)
     }
   }
+}
+
+/**
+ * Dismiss non-blocking feature-guide popovers inside Xiaohongshu creator studio.
+ */
+export async function dismissXhsGuidePopovers(cdp, { maxRounds = 3 } = {}) {
+  let dismissed = 0
+  for (let round = 0; round < maxRounds; round += 1) {
+    const clicked = await clickMatchingElement(cdp, {
+      selectors: ['.d-popover button.feature-guide__btn', '[class*="feature-guide"] button', '.d-popover button'],
+      patternSource: '^(我知道了|知道了|Got it|Skip|跳过)$',
+      patternFlags: 'i',
+      requireEnabled: true,
+    }).catch(() => null)
+    if (!clicked) break
+    dismissed += 1
+    await sleep(200)
+  }
+  return dismissed
+}
+
+/**
+ * Click a matching visible element after checking for occlusion (`hit.occluded === true`).
+ * If occluded, runs overlay dismissal once and re-queries before clicking via humanized hitbox or point.
+ */
+export async function clickVerifiedElement(cdp, opts = {}) {
+  let hit = await findVisibleElementInFrames(cdp, opts)
+  if (!hit) return null
+  if (hit.occluded === true) {
+    const dismiss = typeof opts.dismissOverlays === 'function' ? opts.dismissOverlays : dismissOptionalModals
+    await dismiss(cdp).catch(() => {})
+    await sleep(200)
+    const reHit = await findVisibleElementInFrames(cdp, opts)
+    if (reHit) hit = reHit
+  }
+  if (opts.humanize !== false && hit.rect && typeof cdp.clickBox === 'function') {
+    await cdp.clickBox(hit.rect, { mode: 'human', tag: hit.tag, inputType: hit.inputType })
+  } else {
+    await cdp.clickPoint(hit.x, hit.y)
+  }
+  return hit
 }
 
 /**
@@ -321,6 +407,83 @@ export async function fillEditableField(cdp, selectors, text) {
   return true
 }
 
+/**
+ * Fill an editable field, optionally dismiss `#` mention/topic popovers with physical Escape,
+ * and verify the written text via isolated-world readback (retrying once on mismatch).
+ */
+export async function fillEditableFieldVerified(cdp, selectors, text, { dismissEscape = false, retryOnce = true } = {}) {
+  if (!text) return { filled: false, verified: false, retried: false }
+  const selectorList = Array.isArray(selectors) ? selectors : [selectors]
+  const hit = await findVisibleElementInFrames(cdp, { selectors: selectorList })
+  if (!hit) return { filled: false, verified: false, retried: false }
+
+  const readFieldValue = async () => {
+    const expr = `(() => {
+      const sels = ${JSON.stringify(selectorList)};
+      for (const sel of sels) {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        const tag = String(el.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return String(el.value ?? '');
+        return String(el.innerText ?? el.textContent ?? '');
+      }
+      return null;
+    })()`
+    try {
+      if (typeof cdp.evalInFrame === 'function' && hit.frameId) {
+        const val = await cdp.evalInFrame(hit.frameId, expr)
+        return typeof val === 'string' ? val : null
+      }
+      if (typeof cdp.evalMain === 'function') {
+        const val = await cdp.evalMain(expr)
+        return typeof val === 'string' ? val : null
+      }
+    } catch {
+      return null
+    }
+    return null
+  }
+
+  const sendEscapeIfNeeded = async () => {
+    if (!dismissEscape || typeof cdp.call !== 'function') return
+    await cdp.call('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'Escape',
+      code: 'Escape',
+      windowsVirtualKeyCode: 27,
+    }).catch(() => {})
+    await cdp.call('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: 'Escape',
+      code: 'Escape',
+      windowsVirtualKeyCode: 27,
+    }).catch(() => {})
+    await sleep(160)
+  }
+
+  const strText = String(text)
+  await cdp.clearAndInsertText(hit.frameId, hit.x, hit.y, strText)
+  await sendEscapeIfNeeded()
+  const firstRead = await readFieldValue()
+  if (firstRead === null) {
+    return { filled: true, verified: true, retried: false }
+  }
+  if (textsRoughlyMatch(strText, firstRead)) {
+    return { filled: true, verified: true, retried: false }
+  }
+  if (!retryOnce) {
+    return { filled: true, verified: false, retried: false }
+  }
+
+  await cdp.clearAndInsertText(hit.frameId, hit.x, hit.y, strText)
+  await sendEscapeIfNeeded()
+  const secondRead = await readFieldValue()
+  if (secondRead === null) {
+    return { filled: true, verified: true, retried: true }
+  }
+  return { filled: true, verified: textsRoughlyMatch(strText, secondRead), retried: true }
+}
+
 export const PUBLISH_BUTTON_EXCLUDE_SOURCE = '^(?:发布|立即发布|确认发布|发表|立即投稿|发布笔记|发送|發佈|post|publish|share|submit|post now|continue to post)$'
 
 /**
@@ -394,6 +557,7 @@ export function createPlatformPublishAdapter({
           ok: false,
           status: 'needs_human_auth',
           reasonCode: challenge.reasonCode,
+          ...(challenge.verificationUrl ? { verificationUrl: challenge.verificationUrl } : {}),
           studioUrl,
           message: challenge.message,
         }
@@ -416,6 +580,7 @@ export function createPlatformPublishAdapter({
           ok: false,
           status: 'needs_human_auth',
           reasonCode: challenge.reasonCode,
+          ...(challenge.verificationUrl ? { verificationUrl: challenge.verificationUrl } : {}),
           studioUrl,
           message: challenge.message,
         }
@@ -486,6 +651,7 @@ export function createPlatformPublishAdapter({
             ok: false,
             status: 'needs_human_auth',
             reasonCode: 'needs_human_auth',
+            ...(cdpChallenge.verificationUrl ? { verificationUrl: cdpChallenge.verificationUrl } : {}),
             studioUrl,
             message: cdpChallenge.message,
           }
@@ -549,6 +715,7 @@ export function createPlatformPublishAdapter({
           ok: false,
           status: 'needs_human_auth',
           reasonCode: 'needs_human_auth',
+          ...(challengeBefore.verificationUrl ? { verificationUrl: challengeBefore.verificationUrl } : {}),
           studioUrl,
           ambiguousAfterSubmit: false,
           message: challengeBefore.message,
@@ -733,6 +900,7 @@ export function createPlatformPublishAdapter({
           ok: false,
           status: 'needs_human_auth',
           reasonCode: 'needs_human_auth',
+          ...(challengeBefore.verificationUrl ? { verificationUrl: challengeBefore.verificationUrl } : {}),
           studioUrl,
           ambiguousAfterSubmit: false,
           message: challengeBefore.message,
