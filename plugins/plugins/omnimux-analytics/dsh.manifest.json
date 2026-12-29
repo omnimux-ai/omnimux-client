@@ -1,7 +1,7 @@
 {
   "id": "omnimux-analytics",
   "name": "omnimux-analytics",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "tier": "tier-2-vertical",
   "entrypoint": "src/index.js",
   "status": "active",
