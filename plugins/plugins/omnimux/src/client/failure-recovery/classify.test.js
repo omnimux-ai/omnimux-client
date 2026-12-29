@@ -5,6 +5,7 @@ import {
   classifyTurnFailure,
   isLatestTurnNode,
   selectAlternateModels,
+  unwrapTurnErrorNode,
 } from './classify.js'
 
 const SAMPLE_GROUPS = [
@@ -74,6 +75,54 @@ describe('classifyTurnFailure', () => {
     assert.equal(
       classifyTurnFailure({ node: { code: 'UNKNOWN_ERR', message: 'boom' } }).category,
       'generic',
+    )
+  })
+
+  it('unwraps real DSH ChatNode<turn-error> wrappers and recognizes canonical DSH failure codes', () => {
+    const wrapped = {
+      key: 'turn-error:3:42',
+      kind: 'turn-error',
+      anchorSeq: 42,
+      location: { kind: 'turn', turn: { turn: 3 } },
+      data: {
+        kind: 'turn-error',
+        seq: 42,
+        turn: 3,
+        step: 1,
+        code: 'CONTEXT_WINDOW_EXCEEDED',
+        message: 'too big',
+      },
+    }
+    assert.equal(unwrapTurnErrorNode(wrapped).code, 'CONTEXT_WINDOW_EXCEEDED')
+    assert.equal(classifyTurnFailure({ node: wrapped }).category, 'context_overflow')
+    assert.equal(classifyTurnFailure({ node: { data: { code: 'ACCOUNT_TOKEN_INVALID' } } }).category, 'signed_out')
+    assert.equal(
+      classifyTurnFailure({
+        node: { data: { code: 'INVALID_CREDENTIAL' } },
+        hostFailure: { channelType: 'byok', provider: 'byok-openai' },
+      }).category,
+      'byok_auth',
+    )
+    assert.equal(
+      classifyTurnFailure({
+        node: { data: { code: 'MISSING_CREDENTIAL' } },
+        hostFailure: { channelType: 'byok', provider: 'byok-anthropic' },
+      }).category,
+      'byok_auth',
+    )
+    assert.equal(classifyTurnFailure({ node: { data: { code: 'INVALID_CREDENTIAL' } } }).category, 'auth')
+
+    const chatNodes = new Map([
+      ['a', { turn: 1 }],
+      ['b', { turn: 3 }],
+    ])
+    assert.equal(
+      isLatestTurnNode({ node: { data: { seq: 10, turn: 1 } }, chatOrder: ['a', 'b'], chatNodes }),
+      false,
+    )
+    assert.equal(
+      isLatestTurnNode({ node: wrapped, chatOrder: ['a', 'b'], chatNodes }),
+      true,
     )
   })
 })
@@ -149,5 +198,6 @@ describe('classifySendError', () => {
     assert.equal(att.kind, 'attachment')
     assert.equal(att.reason, 'size')
     assert.equal(classifySendError({ op: 'send', error: { code: 'TRANSPORT', message: 'down' } }).kind, 'rejected')
+    assert.equal(classifySendError({ op: 'stop', error: { code: 'TRANSPORT', message: 'cancel failed' } }), null)
   })
 })

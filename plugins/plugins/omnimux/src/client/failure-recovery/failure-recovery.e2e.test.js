@@ -77,9 +77,9 @@ const uiKitStubPlugin = {
     build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
       contents: `
         import React from 'react'
-        export function Button({ variant = 'secondary', size = 'md', children, ...rest }) {
-          return React.createElement('button', { type: 'button', 'data-variant': variant, 'data-size': size, ...rest }, children)
-        }
+        export const Button = React.forwardRef(function Button({ variant = 'secondary', size = 'md', children, ...rest }, ref) {
+          return React.createElement('button', { type: 'button', ref, 'data-variant': variant, 'data-size': size, ...rest }, children)
+        })
       `,
       loader: 'js',
       resolveDir: HERE,
@@ -205,9 +205,16 @@ test('real Chromium: light desktop, dark popover/BYOK, and 390px narrow recovery
           status: 429,
           durationMs: 1400,
         })
+        const wrapTurnError = (data) => ({
+          key: 'turn-error:' + data.turn + ':' + data.seq,
+          kind: 'turn-error',
+          anchorSeq: data.seq,
+          location: { kind: 'turn', turn: { turn: data.turn } },
+          data: { kind: 'turn-error', ...data },
+        })
         root.render(React.createElement('div', null,
           React.createElement(TurnFailureRecoveryCard, {
-            node: { kind: 'turn-error', seq: 10, turn: 1, message: 'timeout', code: 'TIMEOUT' },
+            node: wrapTurnError({ seq: 10, turn: 1, step: 0, message: 'timeout', code: 'TIMEOUT' }),
             sessionId: 's-light',
             useChat: (sel) => sel({ order: ['n1', 'n2'], nodes: new Map([['n1', { turn: 1 }], ['n2', { turn: 3 }]]) }),
             useProjection: () => null,
@@ -215,7 +222,7 @@ test('real Chromium: light desktop, dark popover/BYOK, and 390px narrow recovery
             fetcher: rateLimitFetcher,
           }),
           React.createElement(TurnFailureRecoveryCard, {
-            node: { kind: 'turn-error', seq: 30, turn: 3, message: 'rate limit', code: 'RATE_LIMIT' },
+            node: wrapTurnError({ seq: 30, turn: 3, step: 0, message: 'rate limit', code: 'RATE_LIMIT' }),
             sessionId: 's-light',
             useChat: (sel) => sel({ order: ['n1', 'n2'], nodes: new Map([['n1', { turn: 1 }], ['n2', { turn: 3 }]]) }),
             useProjection: () => 30,
@@ -279,7 +286,7 @@ test('real Chromium: light desktop, dark popover/BYOK, and 390px narrow recovery
           status: 401,
         })
         root.render(React.createElement(TurnFailureRecoveryCard, {
-          node: { kind: 'turn-error', seq: 40, turn: 4, message: 'invalid key', code: 'AUTH' },
+          node: wrapTurnError({ seq: 40, turn: 4, step: 0, message: 'invalid key', code: 'AUTH' }),
           sessionId: 's-byok',
           useChat: (sel) => sel({ order: ['n1'], nodes: new Map([['n1', { turn: 4 }]]) }),
           useProjection: () => 40,
@@ -322,7 +329,7 @@ test('real Chromium: light desktop, dark popover/BYOK, and 390px narrow recovery
         const mroot = createRoot(idoc.getElementById('mroot'))
         mroot.render(React.createElement('div', null,
           React.createElement(TurnFailureRecoveryCard, {
-            node: { kind: 'turn-error', seq: 60, turn: 6, message: 'rate limit', code: 'RATE_LIMIT' },
+            node: wrapTurnError({ seq: 60, turn: 6, step: 0, message: 'rate limit', code: 'RATE_LIMIT' }),
             sessionId: 's-mobile',
             useChat: (sel) => sel({ order: ['n1'], nodes: new Map([['n1', { turn: 6 }]]) }),
             useProjection: () => 60,

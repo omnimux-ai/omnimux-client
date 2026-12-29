@@ -41,9 +41,15 @@ const PRESERVED_DSH_CODES = new Set([
   'INVALID_TOOL_ARGUMENTS',
   'CONTEXT_LENGTH',
   'CONTEXT_OVERFLOW',
+  'CONTEXT_WINDOW_EXCEEDED',
+  'ACCOUNT_TOKEN_INVALID',
+  'INVALID_CREDENTIAL',
+  'MISSING_CREDENTIAL',
   'OVERLOADED',
   'CHANNEL_UNAVAILABLE',
 ])
+
+const LOCAL_PATH_RE = /(?:\/(?:Users|home|private|var|tmp|opt|etc)\/[^\s"'`,;)\]}]+|[A-Za-z]:\\[^\s"'`,;)\]}]+)/g
 
 function trimLru(map, limit) {
   while (map.size > limit) {
@@ -70,7 +76,10 @@ function cleanMessage(value) {
   if (value === undefined || value === null) return null
   const raw = typeof value === 'string' ? value : (typeof value?.message === 'string' ? value.message : '')
   if (!raw.trim()) return null
-  const redacted = redactToolErrorText(raw).replace(/\s+/g, ' ').trim()
+  const redacted = redactToolErrorText(raw)
+    .replace(LOCAL_PATH_RE, '[REDACTED_PATH]')
+    .replace(/\s+/g, ' ')
+    .trim()
   if (!redacted) return null
   return redacted.length > MAX_SAFE_MESSAGE_CHARS
     ? `${redacted.slice(0, MAX_SAFE_MESSAGE_CHARS)}…`
@@ -286,17 +295,28 @@ export function createSessionFailureTracker(options = {}) {
     if (!bucket || bucket.entries.length === 0) return null
 
     const seq = cleanInt(query?.seq)
+    const turn = cleanInt(query?.turn)
     if (seq !== null) {
       const bySeq = bucket.entries.find((entry) => entry.seq === seq)
       if (bySeq) return { ...bySeq }
+      if (turn === null) return null
     }
-    const turn = cleanInt(query?.turn)
     if (turn !== null) {
       for (let i = bucket.entries.length - 1; i >= 0; i -= 1) {
         if (bucket.entries[i].turn === turn) return { ...bucket.entries[i] }
       }
+      return null
     }
     return { ...bucket.entries[bucket.entries.length - 1] }
+  }
+
+  function clearPendingRequest(sessionId) {
+    const id = cleanString(sessionId, 160)
+    if (!id) return false
+    const bucket = sessions.get(id)
+    if (!bucket) return false
+    bucket.lastRequest = null
+    return true
   }
 
   function clearSession(sessionId) {
@@ -313,6 +333,7 @@ export function createSessionFailureTracker(options = {}) {
     recordRequestFailure,
     recordTurnEndError,
     getFailure,
+    clearPendingRequest,
     clearSession,
     sessionCount,
   })
@@ -330,10 +351,15 @@ export function mountSessionFailureTracker(ctx, options = {}) {
   if (typeof ctx?.on === 'function') {
     const offFinish = ctx.on('agent/request-finish', (payload, next) => {
       try {
-        if (payload?.reason?.kind === 'error') {
-          const failure = payload.reason.failure ?? payload.reason.error ?? null
-          const sessionId = resolveSessionId(payload?.agent?.session) ?? resolveSessionId(payload)
-          if (sessionId) {
+        const sessionId = resolveSessionId(payload?.agent?.session) ?? resolveSessionId(payload)
+        if (sessionId) {
+          if (payload?.reason?.kind === 'error') {
+            const failure = payload.reason.failure ?? payload.reason.error ?? null
+            const computedDuration = (
+              typeof payload.startTime === 'number' && Number.isFinite(payload.startTime)
+              && typeof payload.endTime === 'number' && Number.isFinite(payload.endTime)
+              && payload.endTime >= payload.startTime
+            ) ? (payload.endTime - payload.startTime) : (payload.durationMs ?? payload.elapsedMs)
             tracker.recordRequestFailure({
               sessionId,
               turn: payload.turn,
@@ -342,10 +368,12 @@ export function mountSessionFailureTracker(ctx, options = {}) {
               model: payload.config?.model,
               code: failure?.code,
               status: extractStatusFromError(failure),
-              durationMs: payload.durationMs ?? payload.elapsedMs,
+              durationMs: computedDuration,
               message: failure?.message,
               error: failure,
             })
+          } else if (payload?.reason?.kind) {
+            tracker.clearPendingRequest(sessionId)
           }
         }
       } catch (err) {
@@ -359,9 +387,13 @@ export function mountSessionFailureTracker(ctx, options = {}) {
 
     const offEvent = ctx.on('session/event', (session, event) => {
       try {
-        if (event?.type !== 'turn/end' || event?.data?.reason?.kind !== 'error') return
+        if (event?.type !== 'turn/end') return
         const sessionId = resolveSessionId(session)
         if (!sessionId) return
+        if (event?.data?.reason?.kind !== 'error') {
+          tracker.clearPendingRequest(sessionId)
+          return
+        }
         const errObj = event.data.reason.error ?? event.data.reason.failure ?? null
         tracker.recordTurnEndError({
           sessionId,

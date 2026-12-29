@@ -110,7 +110,25 @@ const ReferenceStorageSection = makeLazyHubView('./client.settings.js', 'Referen
 const FfmpegSettingsSection = makeLazyHubView('./client.settings.js', 'FfmpegSettingsSection', { fallback: true })
 const ModelsSettingsCard = makeLazyHubView('./client.settings.js', 'ModelsSettingsCard', { fallback: true })
 const LazySocialToolView = makeLazyPickersView('OmnimuxSocialToolView')
-const LazyFailedSendRecoveryBar = makeLazyPickersView('FailedSendRecoveryBar')
+function LazyFailedSendRecoveryBar(props) {
+  const promptError = typeof props?.useSession === 'function'
+    ? (props.useSession((s) => s.promptError) ?? null)
+    : (props?.session?.promptError ?? null)
+  const active = Boolean(promptError && promptError.op !== 'stop')
+  const [mod, setMod] = useState(() => getCachedPickersChunk())
+  useEffect(() => {
+    if (!active || mod) return undefined
+    let cancelled = false
+    loadPickersChunk()
+      .then((m) => { if (!cancelled) setMod(m) })
+      .catch((err) => {
+        console.debug?.('[omnimux:failure-recovery] lazy send bar load failed:', err?.message ?? String(err))
+      })
+    return () => { cancelled = true }
+  }, [active, mod])
+  if (!active || !mod?.FailedSendRecoveryBar) return null
+  return createElement(mod.FailedSendRecoveryBar, props)
+}
 
 function LazyTurnFailureRecoveryCard(props) {
   const [mod, setMod] = useState(() => getCachedPickersChunk())
@@ -127,8 +145,9 @@ function LazyTurnFailureRecoveryCard(props) {
   }, [mod])
   const Comp = mod?.TurnFailureRecoveryCard
   if (Comp) return createElement(Comp, props)
-  const fallbackText = typeof props?.node?.message === 'string' && props.node.message.trim()
-    ? props.node.message.trim()
+  const turnData = props?.node?.data && typeof props.node.data === 'object' ? props.node.data : props?.node
+  const fallbackText = typeof turnData?.message === 'string' && turnData.message.trim()
+    ? turnData.message.trim()
     : (typeof props?.t === 'function' ? props.t('failureRecovery.genericTitle') : '')
   return createElement(
     'div',
@@ -433,11 +452,15 @@ export function apply(ctx) {
     return binding.session.prompt([], 'queue')
   }
   const runCompact = async (sessionId) => {
+    const binding = (hostSessions || guideSessions)?.binding?.(sessionId)
+    if (typeof binding?.session?.command === 'function') {
+      return binding.session.command('/compact')
+    }
     const exec = hostRemote?.commands?.execute
     if (typeof exec !== 'function') {
       return { ok: false, error: { message: t('failureRecovery.compactFailed') } }
     }
-    return exec.call(hostRemote.commands, sessionId, '/compact')
+    return exec.call(hostRemote.commands, sessionId, '/compact', [])
   }
   const focusComposer = () => {
     if (typeof document === 'undefined') return

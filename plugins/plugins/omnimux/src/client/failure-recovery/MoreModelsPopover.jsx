@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Button } from 'dsh-ui-kit'
 
 function channelLabel(channelType, groupName, t) {
   if (channelType === 'official') return t('failureRecovery.channelOfficial')
@@ -123,9 +124,10 @@ export function MoreModelsPopover({
             <div key={group.id} className="omx-fr-popover-group">
               <div className="omx-fr-popover-group-title">{group.label}</div>
               {group.items.map((item) => (
-                <button
+                <Button
                   key={item.key}
-                  type="button"
+                  variant="ghost"
+                  size="sm"
                   className="omx-fr-popover-item"
                   disabled={item.disabled}
                   onClick={() => {
@@ -137,7 +139,7 @@ export function MoreModelsPopover({
                   {item.disabled ? (
                     <span className="omx-fr-popover-item-error">{t('failureRecovery.failedModelTag')}</span>
                   ) : null}
-                </button>
+                </Button>
               ))}
             </div>
           ))}

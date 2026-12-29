@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Button } from 'dsh-ui-kit'
 import { walletUrl } from '../quota-failure.js'
-import { classifyTurnFailure, isLatestTurnNode, selectAlternateModels } from './classify.js'
+import { classifyTurnFailure, isLatestTurnNode, selectAlternateModels, unwrapTurnErrorNode } from './classify.js'
 import { InlineByokKeyForm } from './InlineByokKeyForm.jsx'
 import { MoreModelsPopover } from './MoreModelsPopover.jsx'
 
@@ -89,7 +89,7 @@ function copyForCategory(category, node, t) {
   }
 }
 
-function renderDiagnosticPanel({ info, node, inspectRequest, t }) {
+function renderDiagnosticPanel({ info, turnNode, inspectRequest, t }) {
   const rows = []
   if (info.code) rows.push([t('failureRecovery.diagCode'), info.code])
   if (info.channelType && info.channelType !== 'unknown') {
@@ -104,7 +104,7 @@ function renderDiagnosticPanel({ info, node, inspectRequest, t }) {
   ].filter(Boolean).join(' ')
   if (statusDur) rows.push([t('failureRecovery.diagStatusDuration'), statusDur])
 
-  const canInspect = typeof inspectRequest === 'function' && typeof node?.turn === 'number'
+  const canInspect = typeof inspectRequest === 'function' && typeof turnNode?.turn === 'number'
   if (rows.length === 0 && !canInspect) return null
 
   return (
@@ -121,13 +121,14 @@ function renderDiagnosticPanel({ info, node, inspectRequest, t }) {
       ) : null}
       {canInspect ? (
         <div className="omx-fr-diag-foot">
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             className="omx-fr-link-btn"
-            onClick={() => inspectRequest(node.turn, typeof node.step === 'number' ? node.step : 0)}
+            onClick={() => inspectRequest(turnNode.turn, typeof turnNode.step === 'number' ? turnNode.step : 0)}
           >
             {t('failureRecovery.inspectRequest')}
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>
@@ -152,6 +153,7 @@ export function TurnFailureRecoveryCard({
   runCompact,
   fetcher = globalThis.fetch,
 }) {
+  const turnNode = useMemo(() => unwrapTurnErrorNode(node), [node])
   const chatOrder = typeof useChat === 'function' ? useChat((s) => s.order) : []
   const chatNodes = typeof useChat === 'function' ? useChat((s) => s.nodes) : null
   const continuationSeq = typeof useProjection === 'function' ? useProjection('conversationContinuation') : null
@@ -167,21 +169,28 @@ export function TurnFailureRecoveryCard({
   const [waitingTopUp, setWaitingTopUp] = useState(false)
   const moreBtnRef = useRef(null)
   const mountedRef = useRef(true)
+  const actionGenRef = useRef(0)
+  const quotaRecheckingRef = useRef(false)
 
   useEffect(() => {
     mountedRef.current = true
-    return () => { mountedRef.current = false }
+    return () => {
+      mountedRef.current = false
+      actionGenRef.current += 1
+    }
   }, [])
 
-  // Reset transient card state when a mounted seat switches to another session or turn.
+  // Reset transient card state and invalidate in-flight actions when switching session or turn.
   useEffect(() => {
+    actionGenRef.current += 1
+    quotaRecheckingRef.current = false
     setWorkingText('')
     setActionError('')
     setByokOpen(false)
     setPopoverOpen(false)
     setWaitingTopUp(false)
     setDiagOpen(false)
-  }, [node?.seq, sessionId])
+  }, [turnNode?.seq, sessionId])
 
   // Fetch sanitized Host failure metadata once per (sessionId, seq, turn).
   useEffect(() => {
@@ -189,8 +198,8 @@ export function TurnFailureRecoveryCard({
     if (!sessionId || typeof fetcher !== 'function') return undefined
     let active = true
     const params = new URLSearchParams({ sessionId: String(sessionId) })
-    if (typeof node?.seq === 'number') params.set('seq', String(node.seq))
-    if (typeof node?.turn === 'number') params.set('turn', String(node.turn))
+    if (typeof turnNode?.seq === 'number') params.set('seq', String(turnNode.seq))
+    if (typeof turnNode?.turn === 'number') params.set('turn', String(turnNode.turn))
     void Promise.resolve()
       .then(() => fetcher(`/omnimux/session-failure?${params.toString()}`, { credentials: 'same-origin' }))
       .then((res) => (res?.ok ? res.json() : null))
@@ -204,7 +213,7 @@ export function TurnFailureRecoveryCard({
         console.debug?.('[omnimux:failure-recovery] session failure lookup unavailable:', err?.message ?? String(err))
       })
     return () => { active = false }
-  }, [fetcher, node?.seq, node?.turn, sessionId])
+  }, [fetcher, turnNode?.seq, turnNode?.turn, sessionId])
 
   // Bind live per-session ModelDirectory when available and this is the latest failure.
   const directory = useMemo(() => {
@@ -238,7 +247,7 @@ export function TurnFailureRecoveryCard({
   const dirState = useSyncExternalStore(subscribeDir, getDirSnapshot, getDirSnapshot)
 
   const info = useMemo(() => classifyTurnFailure({ node, hostFailure }), [hostFailure, node])
-  const copy = useMemo(() => copyForCategory(info.category, node, t), [info.category, node, t])
+  const copy = useMemo(() => copyForCategory(info.category, turnNode, t), [info.category, turnNode, t])
 
   const alternates = useMemo(() => {
     if (!isLatest) return { recommended: [], moreGroups: [], totalAvailable: 0 }
@@ -250,34 +259,36 @@ export function TurnFailureRecoveryCard({
     })
   }, [dirState?.groups, info.category, info.model, info.provider, isLatest])
 
-  const triggerRetry = useCallback(async (labelText) => {
+  const triggerRetry = useCallback(async (labelText, existingGen) => {
+    const gen = typeof existingGen === 'number' ? existingGen : (actionGenRef.current += 1)
     setActionError('')
     setWorkingText(labelText || t('failureRecovery.retrying'))
     try {
       const result = typeof retryTurn === 'function'
-        ? await retryTurn(sessionId, node?.seq)
+        ? await retryTurn(sessionId, turnNode?.seq)
         : { ok: false, error: { message: t('failureRecovery.retryUnavailable') } }
-      if (!mountedRef.current) return
+      if (!mountedRef.current || gen !== actionGenRef.current) return
       if (result && result.ok === false) {
         setWorkingText('')
         setActionError(result.error?.message || t('failureRecovery.retryFailed'))
       }
     } catch (caught) {
-      if (mountedRef.current) {
+      if (mountedRef.current && gen === actionGenRef.current) {
         setWorkingText('')
         setActionError(caught instanceof Error ? caught.message : t('failureRecovery.retryFailed'))
       }
     }
-  }, [node?.seq, retryTurn, sessionId, t])
+  }, [turnNode?.seq, retryTurn, sessionId, t])
 
-  // Auto-recheck quota on window focus after opening the wallet.
+  // Auto-recheck quota on window focus after opening the wallet (deduplicated against simultaneous visibilitychange + focus).
   useEffect(() => {
     if (!waitingTopUp || typeof window === 'undefined') return undefined
     let active = true
     const recheck = () => {
-      if (!active) return
+      if (!active || quotaRecheckingRef.current) return
       const quotaApi = window.__omnimuxQuota
       if (typeof quotaApi?.ensureQuota !== 'function') return
+      quotaRecheckingRef.current = true
       void quotaApi.ensureQuota({ userInitiated: true })
         .then((res) => {
           if (active && mountedRef.current && res?.ok) {
@@ -289,6 +300,9 @@ export function TurnFailureRecoveryCard({
           // Keep waitingTopUp true so the user can retry again after topping up.
           console.debug?.('[omnimux:failure-recovery] quota recheck pending:', err?.message ?? String(err))
         })
+        .finally(() => {
+          quotaRecheckingRef.current = false
+        })
     }
     const onVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') recheck()
@@ -297,6 +311,7 @@ export function TurnFailureRecoveryCard({
     document?.addEventListener?.('visibilitychange', onVisibility)
     return () => {
       active = false
+      quotaRecheckingRef.current = false
       window.removeEventListener('focus', recheck)
       document?.removeEventListener?.('visibilitychange', onVisibility)
     }
@@ -309,18 +324,19 @@ export function TurnFailureRecoveryCard({
       setActionError(t('failureRecovery.switchUnavailable'))
       return
     }
+    const gen = (actionGenRef.current += 1)
     setWorkingText(t('failureRecovery.switchingModel', { model: entry.name }))
     try {
       const selected = await directory.select({ provider: entry.provider, model: entry.model })
-      if (!mountedRef.current) return
+      if (!mountedRef.current || gen !== actionGenRef.current) return
       if (selected && selected.ok === false) {
         setWorkingText('')
         setActionError(selected.error?.message || t('failureRecovery.switchFailed'))
         return
       }
-      await triggerRetry(t('failureRecovery.switchingModel', { model: entry.name }))
+      await triggerRetry(t('failureRecovery.switchingModel', { model: entry.name }), gen)
     } catch (caught) {
-      if (mountedRef.current) {
+      if (mountedRef.current && gen === actionGenRef.current) {
         setWorkingText('')
         setActionError(caught instanceof Error ? caught.message : t('failureRecovery.switchFailed'))
       }
@@ -346,11 +362,14 @@ export function TurnFailureRecoveryCard({
     if (info.category === 'signed_out') {
       const authApi = typeof window !== 'undefined' ? window.__omnimuxAuth : undefined
       if (typeof authApi?.ensureLogin === 'function') {
+        const gen = actionGenRef.current
         void authApi.ensureLogin({
           kind: 'explicit',
           reason: 'turn-recovery',
           onSuccess: () => {
-            if (mountedRef.current) void triggerRetry(t('failureRecovery.loginResuming'))
+            if (mountedRef.current && gen === actionGenRef.current) {
+              void triggerRetry(t('failureRecovery.loginResuming'))
+            }
           },
         })
         return
@@ -359,18 +378,21 @@ export function TurnFailureRecoveryCard({
       return
     }
     if (info.category === 'context_overflow') {
+      const gen = (actionGenRef.current += 1)
       setWorkingText(t('failureRecovery.compacting'))
       void Promise.resolve()
         .then(() => (typeof runCompact === 'function' ? runCompact(sessionId) : { ok: false }))
         .then((res) => {
-          if (!mountedRef.current) return
-          if (res && res.ok === false) {
+          if (!mountedRef.current || gen !== actionGenRef.current) return undefined
+          if (!res || res.ok === false || res.value === undefined || res.value?.result?.kind === 'error') {
             setWorkingText('')
-            setActionError(res.error?.message || t('failureRecovery.compactFailed'))
+            setActionError(res?.value?.result?.text || res?.error?.message || t('failureRecovery.compactFailed'))
+            return undefined
           }
+          return triggerRetry(t('failureRecovery.retrying'), gen)
         })
         .catch((caught) => {
-          if (mountedRef.current) {
+          if (mountedRef.current && gen === actionGenRef.current) {
             setWorkingText('')
             setActionError(caught instanceof Error ? caught.message : t('failureRecovery.compactFailed'))
           }
@@ -382,27 +404,28 @@ export function TurnFailureRecoveryCard({
 
   // Historical older turn: compact single-line collapsed error row.
   if (!isLatest) {
-    const turnLabel = typeof node?.turn === 'number'
-      ? t('failureRecovery.histTurnLabel', { turn: node.turn })
+    const turnLabel = typeof turnNode?.turn === 'number'
+      ? t('failureRecovery.histTurnLabel', { turn: turnNode.turn })
       : t('failureRecovery.histGenericLabel')
-    const summaryText = (typeof node?.message === 'string' && node.message.trim()) || copy.title
+    const summaryText = (typeof turnNode?.message === 'string' && turnNode.message.trim()) || copy.title
     return (
       <article className="omx-fr-hist" data-omx-fr-hist="">
         <div className="omx-fr-hist-row">
           <span className="omx-fr-dot omx-fr-dot--error" aria-hidden="true" />
           <span className="omx-fr-hist-text">{`${turnLabel} ${summaryText}`}</span>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             className="omx-fr-link-btn"
             aria-expanded={diagOpen}
             onClick={() => setDiagOpen((prev) => !prev)}
           >
             {diagOpen ? t('failureRecovery.collapseDetails') : t('failureRecovery.expandDetails')}
-          </button>
+          </Button>
         </div>
         {diagOpen ? (
           <div className="omx-fr-hist-detail">
-            {renderDiagnosticPanel({ info, node, inspectRequest, t })}
+            {renderDiagnosticPanel({ info, turnNode, inspectRequest, t })}
           </div>
         ) : null}
       </article>
@@ -417,13 +440,17 @@ export function TurnFailureRecoveryCard({
             <span className="omx-fr-spinner" aria-hidden="true" />
             <span className="omx-fr-title">{workingText}</span>
           </div>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             className="omx-fr-link-btn"
-            onClick={() => setWorkingText('')}
+            onClick={() => {
+              actionGenRef.current += 1
+              setWorkingText('')
+            }}
           >
             {t('failureRecovery.cancel')}
-          </button>
+          </Button>
         </div>
       </section>
     )
@@ -448,14 +475,15 @@ export function TurnFailureRecoveryCard({
             <p className="omx-fr-desc">{copy.desc}</p>
           </div>
         </div>
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="sm"
           className="omx-fr-link-btn"
           aria-expanded={diagOpen}
           onClick={() => setDiagOpen((prev) => !prev)}
         >
           {diagOpen ? t('failureRecovery.collapseDetails') : t('failureRecovery.requestDetails')}
-        </button>
+        </Button>
       </div>
 
       {info.category === 'byok_auth' && byokOpen ? (
@@ -505,21 +533,23 @@ export function TurnFailureRecoveryCard({
                 ? ''
                 : shortChannelTag(entry.channelType, t)
               return (
-                <button
+                <Button
                   key={entry.key}
-                  type="button"
+                  variant="secondary"
+                  size="sm"
                   className="omx-fr-alt-chip"
                   data-omx-alt-model={entry.key}
                   onClick={() => { void handleSelectModel(entry) }}
                 >
                   <span>{entry.name}</span>
                   {chTag ? <span className="omx-fr-alt-channel">{chTag}</span> : null}
-                </button>
+                </Button>
               )
             })}
-            <button
+            <Button
               ref={moreBtnRef}
-              type="button"
+              variant="ghost"
+              size="sm"
               className="omx-fr-alt-more"
               aria-haspopup="dialog"
               aria-expanded={popoverOpen}
@@ -529,12 +559,12 @@ export function TurnFailureRecoveryCard({
               <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="m4 6 4 4 4-4" />
               </svg>
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}
 
-      {diagOpen ? renderDiagnosticPanel({ info, node, inspectRequest, t }) : null}
+      {diagOpen ? renderDiagnosticPanel({ info, turnNode, inspectRequest, t }) : null}
 
       <MoreModelsPopover
         open={popoverOpen}

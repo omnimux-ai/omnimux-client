@@ -123,3 +123,66 @@ test('client entry registers in-place failure recovery slots with expected prior
   assert.equal(quotaNotice.select({ code: 'ACCOUNT_QUOTA' }), true)
   assert.equal(quotaNotice.select({ code: 'OTHER' }), null)
 })
+
+test('LazyFailedSendRecoveryBar skips loading pickers chunk when promptError is absent or op=stop', () => {
+  const modules = stubModules(ENTRY_SOURCE)
+  let loadCalls = 0
+  modules.set('react', {
+    createElement: () => null,
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+    useEffect: (fn) => { fn() },
+    useSyncExternalStore: () => null,
+  })
+  modules.set('./lazy-pickers-loader.js', {
+    getCachedPickersChunk: () => null,
+    loadPickersChunk: () => { loadCalls += 1; return Promise.resolve({}) },
+    makeLazyPickersView: () => () => null,
+  })
+  let sendBarComp = null
+  const ctx = {
+    slots: {
+      inject(_name, factory) {
+        if (typeof factory === 'function') factory()
+        return { dispose() {} }
+      },
+      register(opts, comp) {
+        if (opts.id === 'omnimux-failed-send-bar') sendBarComp = comp
+        return { dispose() {} }
+      },
+    },
+    locale: { register() {}, bind() { return (key) => key } },
+    effect(fn) {
+      const cleanup = fn()
+      return { dispose() { cleanup?.() } }
+    },
+    inject() { return { dispose() {} } },
+    get() { return undefined },
+  }
+
+  const compiled = transformSync(ENTRY_SOURCE, {
+    format: 'cjs',
+    loader: 'js',
+    target: 'node22',
+    sourcefile: ENTRY_PATH,
+  })
+  const mod = { exports: {} }
+  new Function('module', 'exports', 'require', 'window', 'document', compiled.code)(
+    mod,
+    mod.exports,
+    (id) => {
+      if (!modules.has(id)) throw new Error(`unexpected import: ${id}`)
+      return modules.get(id)
+    },
+    {},
+    { getElementById: () => null },
+  )
+  mod.exports.apply(ctx)
+  assert.equal(typeof sendBarComp, 'function')
+
+  assert.equal(sendBarComp({ useSession: (sel) => sel({ promptError: null }) }), null)
+  assert.equal(sendBarComp({ useSession: (sel) => sel({ promptError: { op: 'stop', error: { code: 'TRANSPORT' } } }) }), null)
+  assert.equal(loadCalls, 0)
+
+  sendBarComp({ useSession: (sel) => sel({ promptError: { op: 'send', error: { code: 'TRANSPORT' } } }) })
+  assert.equal(loadCalls, 1)
+})

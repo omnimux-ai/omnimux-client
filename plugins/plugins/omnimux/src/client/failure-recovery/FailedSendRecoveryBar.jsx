@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from 'dsh-ui-kit'
 import { classifySendError } from './classify.js'
 
 function sendBarMessage(classified, t) {
@@ -56,28 +57,31 @@ export function FailedSendRecoveryBar({
         <span>{sendBarMessage(classified, t)}</span>
       </div>
       <div className="omx-fr-send-bar-actions">
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="sm"
           className="omx-fr-send-bar-btn omx-fr-send-bar-btn--primary"
           disabled={sending}
           onClick={() => inputActions?.submit?.()}
         >
           {sending ? t('failureRecovery.sending') : t('failureRecovery.sendRetry')}
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
           className="omx-fr-send-bar-btn"
           onClick={() => focusComposer?.(sessionId)}
         >
           {t('failureRecovery.sendFocusDraft')}
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
           className="omx-fr-send-bar-btn"
           onClick={() => setDismissedError(promptError)}
         >
           {t('failureRecovery.dismiss')}
-        </button>
+        </Button>
       </div>
     </div>
   )

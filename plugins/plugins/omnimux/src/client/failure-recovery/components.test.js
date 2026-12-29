@@ -13,9 +13,19 @@ import * as quotaFailure from '../quota-failure.js'
 import * as textKeyProviders from '../text-key-providers.js'
 
 const dshUiKit = {
-  Button({ variant: _variant, size: _size, children, ...rest }) {
-    return React.createElement('button', { type: 'button', ...rest }, children)
-  },
+  Button: React.forwardRef(function StubButton({ variant: _variant, size: _size, children, ...rest }, ref) {
+    return React.createElement('button', { type: 'button', ref, ...rest }, children)
+  }),
+}
+
+function wrapTurnError(data) {
+  return {
+    key: `turn-error:${data.turn}:${data.seq}`,
+    kind: 'turn-error',
+    anchorSeq: data.seq,
+    location: { kind: 'turn', turn: { turn: data.turn } },
+    data: { kind: 'turn-error', ...data },
+  }
 }
 
 const reqFromHere = createRequire(import.meta.url)
@@ -144,7 +154,12 @@ describe('InlineByokKeyForm', () => {
           ok: true,
           json: async () => ({
             revision: 7,
-            providers: [{ provider: 'anthropic', endpoint: 'https://api.anthropic.com', models: { text: 'claude-sonnet-4-5' } }],
+            providers: [{
+              provider: 'anthropic',
+              endpoint: 'https://api.anthropic.com',
+              models: { text: 'claude-sonnet-4-5' },
+              capabilities: ['image', 'video'],
+            }],
           }),
         }
       }
@@ -186,6 +201,7 @@ describe('InlineByokKeyForm', () => {
     assert.equal(calls[1].method, 'PUT')
     assert.equal(calls[1].body.expectedRevision, 7)
     assert.equal(calls[1].body.apiKey, 'sk-test-secret-value')
+    assert.deepEqual(calls[1].body.capabilities, ['image', 'video', 'text'])
     assert.equal(keyInput.value, '')
   })
 })
@@ -232,30 +248,33 @@ describe('TurnFailureRecoveryCard', () => {
       }),
     })
 
-    // Historical turn stays collapsed
+    const inspected = []
+    // Historical turn wrapped as real DSH ChatNode stays collapsed
     await act(async () => {
       root.render(React.createElement(TurnFailureRecoveryCard, {
-        node: { kind: 'turn-error', seq: 10, turn: 1, message: 'timeout', code: 'TIMEOUT' },
+        node: wrapTurnError({ seq: 10, turn: 1, step: 2, message: 'timeout', code: 'TIMEOUT' }),
         sessionId: 's-1',
         useChat: (sel) => sel({ order: ['n1', 'n2'], nodes: new Map([['n1', { turn: 1 }], ['n2', { turn: 3 }]]) }),
         useProjection: () => null,
         t,
         fetcher,
+        inspectRequest: (turn, step) => inspected.push({ turn, step }),
       }))
     })
     await flush()
     assert.ok(dom.window.document.querySelector('[data-omx-fr-hist]'))
     assert.equal(dom.window.document.querySelector('[data-omx-fr-card]'), null)
 
-    // Latest rate-limit turn shows alternate model buttons and switches + retries
+    // Latest wrapped rate-limit turn shows alternate model buttons, inspectRequest, and switches + retries
     await act(async () => {
       root.render(React.createElement(TurnFailureRecoveryCard, {
-        node: { kind: 'turn-error', seq: 30, turn: 3, message: 'rate limit', code: 'RATE_LIMIT' },
+        node: wrapTurnError({ seq: 30, turn: 3, step: 1, message: 'rate limit', code: 'RATE_LIMIT' }),
         sessionId: 's-1',
         useChat: (sel) => sel({ order: ['n1', 'n2'], nodes: new Map([['n1', { turn: 1 }], ['n2', { turn: 3 }]]) }),
         useProjection: () => 30,
         t,
         fetcher,
+        inspectRequest: (turn, step) => inspected.push({ turn, step }),
         getModelDirectories: () => ({ directoryFor: () => directory }),
         retryTurn: async (sid, seq) => { retryCalls.push({ sid, seq }); return { ok: true } },
       }))
@@ -263,6 +282,16 @@ describe('TurnFailureRecoveryCard', () => {
     await flush()
 
     assert.ok(dom.window.document.querySelector('[data-omx-fr-card]'))
+    // Expand diagnostics and verify inspectRequest button uses unwrapped node.data turn & step
+    const detailsBtn = [...dom.window.document.querySelectorAll('button')]
+      .find((btn) => btn.textContent === zh['failureRecovery.requestDetails'])
+    await act(async () => { detailsBtn.click() })
+    const inspectBtn = [...dom.window.document.querySelectorAll('button')]
+      .find((btn) => btn.textContent === zh['failureRecovery.inspectRequest'])
+    assert.ok(inspectBtn, 'inspectRequest button must render for wrapped ChatNode')
+    await act(async () => { inspectBtn.click() })
+    assert.deepEqual(inspected, [{ turn: 3, step: 1 }])
+
     const altBtn = dom.window.document.querySelector('[data-omx-alt-model="omnimux/claude-sonnet-4-5"]')
     assert.ok(altBtn)
     await act(async () => { altBtn.click() })
@@ -302,7 +331,7 @@ describe('TurnFailureRecoveryCard', () => {
 
     await act(async () => {
       root.render(React.createElement(TurnFailureRecoveryCard, {
-        node: { kind: 'turn-error', seq: 40, turn: 4, message: 'invalid key', code: 'AUTH' },
+        node: wrapTurnError({ seq: 40, turn: 4, step: 0, message: 'invalid key', code: 'AUTH' }),
         sessionId: 's-byok',
         useChat: (sel) => sel({ order: ['n1'], nodes: new Map([['n1', { turn: 4 }]]) }),
         useProjection: () => 40,
@@ -379,7 +408,7 @@ describe('TurnFailureRecoveryCard', () => {
 
     await act(async () => {
       root.render(React.createElement(TurnFailureRecoveryCard, {
-        node: { kind: 'turn-error', seq: 50, turn: 5, message: 'rate limit', code: 'RATE_LIMIT' },
+        node: wrapTurnError({ seq: 50, turn: 5, step: 0, message: 'rate limit', code: 'RATE_LIMIT' }),
         sessionId: 's-pop',
         useChat: (sel) => sel({ order: ['n1'], nodes: new Map([['n1', { turn: 5 }]]) }),
         useProjection: () => 50,
@@ -431,6 +460,93 @@ describe('TurnFailureRecoveryCard', () => {
 
     assert.deepEqual(selectCalls, [{ provider: 'openai-codex', model: 'codex-default' }])
     assert.deepEqual(retryCalls, [{ sid: 's-pop', seq: 50 }])
+  })
+
+  it('handles /compact success, error result, and undefined value cleanly without getting stuck', async () => {
+    await mountJsdom()
+    const cases = [
+      { result: { ok: true, value: { result: { kind: 'success' } } }, expectRetry: 1, expectError: false },
+      { result: { ok: true, value: { result: { kind: 'error', text: 'compact busy' } } }, expectRetry: 0, expectError: 'compact busy' },
+      { result: { ok: true, value: undefined }, expectRetry: 0, expectError: zh['failureRecovery.compactFailed'] },
+    ]
+    for (const tc of cases) {
+      let retries = 0
+      await act(async () => {
+        root.render(React.createElement(TurnFailureRecoveryCard, {
+          key: String(Math.random()),
+          node: wrapTurnError({ seq: 70, turn: 7, step: 0, message: 'overflow', code: 'CONTEXT_WINDOW_EXCEEDED' }),
+          sessionId: 's-compact',
+          useChat: (sel) => sel({ order: ['n1'], nodes: new Map([['n1', { turn: 7 }]]) }),
+          useProjection: () => 70,
+          t,
+          fetcher: async () => ({ ok: true, json: async () => ({ ok: true, failure: null }) }),
+          runCompact: async () => tc.result,
+          retryTurn: async () => { retries += 1; return { ok: true } },
+        }))
+      })
+      await flush()
+      const compactBtn = [...dom.window.document.querySelectorAll('button')]
+        .find((btn) => btn.textContent === zh['failureRecovery.contextAction'])
+      assert.ok(compactBtn)
+      await act(async () => { compactBtn.click() })
+      await flush()
+
+      assert.equal(retries, tc.expectRetry)
+      if (tc.expectError) {
+        assert.equal(dom.window.document.querySelector('.omx-fr-spinner'), null)
+        assert.equal(dom.window.document.querySelector('[role="alert"]')?.textContent, tc.expectError)
+      }
+    }
+  })
+
+  it('cancels in-flight model switch when Cancel is clicked so retryTurn never fires late', async () => {
+    await mountJsdom()
+    let resolveSelect
+    let retryCount = 0
+    const dirSnapshot = {
+      groups: [
+        {
+          id: 'omnimux',
+          name: 'Official',
+          models: [
+            { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
+            { id: 'gpt-5.2', name: 'GPT-5.2' },
+          ],
+        },
+      ],
+    }
+    const directory = {
+      load: async () => {},
+      select: () => new Promise((resolve) => { resolveSelect = resolve }),
+      store: { subscribe: () => () => {}, getSnapshot: () => dirSnapshot },
+    }
+    await act(async () => {
+      root.render(React.createElement(TurnFailureRecoveryCard, {
+        node: wrapTurnError({ seq: 80, turn: 8, step: 0, message: 'rate limit', code: 'RATE_LIMIT' }),
+        sessionId: 's-cancel',
+        useChat: (sel) => sel({ order: ['n1'], nodes: new Map([['n1', { turn: 8 }]]) }),
+        useProjection: () => 80,
+        t,
+        fetcher: async () => ({
+          ok: true,
+          json: async () => ({ ok: true, failure: { code: 'RATE_LIMIT', channelType: 'official', provider: 'omnimux', model: 'gemini-2.5-pro' } }),
+        }),
+        getModelDirectories: () => ({ directoryFor: () => directory }),
+        retryTurn: async () => { retryCount += 1; return { ok: true } },
+      }))
+    })
+    await flush()
+
+    const altBtn = dom.window.document.querySelector('[data-omx-alt-model="omnimux/gpt-5.2"]')
+    await act(async () => { altBtn.click() })
+    const cancelBtn = [...dom.window.document.querySelectorAll('button')]
+      .find((btn) => btn.textContent === zh['failureRecovery.cancel'])
+    assert.ok(cancelBtn)
+    await act(async () => { cancelBtn.click() })
+    await act(async () => { resolveSelect({ ok: true }) })
+    await flush()
+
+    assert.equal(retryCount, 0)
   })
 })
 

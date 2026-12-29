@@ -27,6 +27,25 @@ export function inferChannelTypeFromProvider(provider) {
 }
 
 /**
+ * Unwrap a DSH `ChatNode<'turn-error'>` wrapper into its inner `TurnErrorNode`
+ * fields while tolerating flat `TurnErrorNode` objects in unit tests.
+ * @param {Record<string, any> | null | undefined} node
+ * @returns {Record<string, any> | null}
+ */
+export function unwrapTurnErrorNode(node) {
+  if (!node || typeof node !== 'object') return null
+  if (node.data && typeof node.data === 'object') {
+    const inner = node.data
+    return {
+      ...inner,
+      seq: typeof inner.seq === 'number' ? inner.seq : (typeof node.anchorSeq === 'number' ? node.anchorSeq : undefined),
+      turn: typeof inner.turn === 'number' ? inner.turn : (typeof node.location?.turn?.turn === 'number' ? node.location.turn.turn : undefined),
+    }
+  }
+  return node
+}
+
+/**
  * Classify a terminal turn failure using structured Host context and DSH node data.
  * @param {{ node?: Record<string, any> | null, hostFailure?: Record<string, any> | null }} input
  * @returns {{
@@ -42,8 +61,9 @@ export function inferChannelTypeFromProvider(provider) {
  * }}
  */
 export function classifyTurnFailure({ node = null, hostFailure = null } = {}) {
-  const code = String(hostFailure?.code || node?.code || '').trim()
-  const message = String(node?.message || hostFailure?.message || '').trim()
+  const turnNode = unwrapTurnErrorNode(node)
+  const code = String(hostFailure?.code || turnNode?.code || '').trim()
+  const message = String(turnNode?.message || hostFailure?.message || '').trim()
   const provider = typeof hostFailure?.provider === 'string' && hostFailure.provider.trim()
     ? hostFailure.provider.trim()
     : null
@@ -77,14 +97,19 @@ export function classifyTurnFailure({ node = null, hostFailure = null } = {}) {
   } else if (
     code === 'ACCOUNT_SIGN_IN_REQUIRED'
     || code === 'ACCOUNT_SIGNED_OUT'
+    || code === 'ACCOUNT_TOKEN_INVALID'
     || code === 'needs-omnimux'
   ) {
     category = 'signed_out'
-  } else if (code === 'AUTH' && channelType === 'byok') {
+  } else if (
+    (code === 'AUTH' || code === 'INVALID_CREDENTIAL' || code === 'MISSING_CREDENTIAL')
+    && channelType === 'byok'
+  ) {
     category = 'byok_auth'
   } else if (
     code === 'CONTEXT_LENGTH'
     || code === 'CONTEXT_OVERFLOW'
+    || code === 'CONTEXT_WINDOW_EXCEEDED'
     || CONTEXT_OVERFLOW_RE.test(message)
   ) {
     category = 'context_overflow'
@@ -105,7 +130,11 @@ export function classifyTurnFailure({ node = null, hostFailure = null } = {}) {
     || code === 'INVALID_TOOL_ARGUMENTS'
   ) {
     category = 'transient'
-  } else if (code === 'AUTH') {
+  } else if (
+    code === 'AUTH'
+    || code === 'INVALID_CREDENTIAL'
+    || code === 'MISSING_CREDENTIAL'
+  ) {
     category = 'auth'
   }
 
@@ -254,10 +283,11 @@ function readNodeTurn(entry) {
  * Historical older turns collapse into compact single-line rows.
  */
 export function isLatestTurnNode({ node, chatOrder = [], chatNodes = null, continuationSeq = null } = {}) {
-  if (continuationSeq !== null && continuationSeq !== undefined && node?.seq === continuationSeq) {
+  const turnNode = unwrapTurnErrorNode(node)
+  if (continuationSeq !== null && continuationSeq !== undefined && turnNode?.seq === continuationSeq) {
     return true
   }
-  if (typeof node?.turn !== 'number' || !Number.isFinite(node.turn)) return true
+  if (typeof turnNode?.turn !== 'number' || !Number.isFinite(turnNode.turn)) return true
   if (!Array.isArray(chatOrder) || chatOrder.length === 0 || !chatNodes) return true
 
   let maxTurn = -Infinity
@@ -266,14 +296,16 @@ export function isLatestTurnNode({ node, chatOrder = [], chatNodes = null, conti
     if (turn > maxTurn) maxTurn = turn
   }
   if (maxTurn === -Infinity) return true
-  return node.turn >= maxTurn
+  return turnNode.turn >= maxTurn
 }
 
 /**
  * Classify a Session `promptError` for `FailedSendRecoveryBar`.
+ * Ignores `op === 'stop'` cancel failures so they are never shown as failed sends.
  * @param {{ op?: string, error?: { code?: string, message?: string, details?: Record<string, any> } } | null | undefined} promptError
  */
 export function classifySendError(promptError) {
+  if (promptError?.op === 'stop') return null
   const err = promptError?.error
   if (!err || typeof err !== 'object') return null
   const code = typeof err.code === 'string' ? err.code.trim() : ''

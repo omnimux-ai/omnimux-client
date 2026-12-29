@@ -55,8 +55,8 @@ describe('classifyProviderChannel', () => {
 })
 
 describe('sanitizeFailureRecord', () => {
-  it('redacts secrets, strips non-whitelisted fields, and caps message length', () => {
-    const longSecret = `Authorization: Bearer super_secret_token_123 sk-proj-abcdefghijkl ${'x'.repeat(MAX_SAFE_MESSAGE_CHARS + 50)}`
+  it('redacts secrets, scrubs local paths, strips non-whitelisted fields, and caps message length', () => {
+    const longSecret = `Authorization: Bearer super_secret_token_123 sk-proj-abcdefghijkl /Users/alice/secret/file.txt ${'x'.repeat(MAX_SAFE_MESSAGE_CHARS + 50)}`
     const rec = sanitizeFailureRecord({
       sessionId: 'sess-1',
       seq: 12,
@@ -80,7 +80,17 @@ describe('sanitizeFailureRecord', () => {
     assert.ok(!('headers' in rec))
     assert.ok(!rec.message.includes('super_secret_token_123'))
     assert.ok(!rec.message.includes('sk-proj-abcdefghijkl'))
+    assert.ok(!rec.message.includes('/Users/alice/secret/file.txt'))
+    assert.ok(rec.message.includes('[REDACTED_PATH]'))
     assert.ok(rec.message.length <= MAX_SAFE_MESSAGE_CHARS + 1)
+  })
+
+  it('preserves canonical DSH failure codes', () => {
+    for (const code of ['CONTEXT_WINDOW_EXCEEDED', 'ACCOUNT_TOKEN_INVALID', 'INVALID_CREDENTIAL', 'MISSING_CREDENTIAL']) {
+      const tracker = createSessionFailureTracker()
+      const saved = tracker.recordTurnEndError({ sessionId: 's-code', seq: 1, turn: 1, code })
+      assert.equal(saved.code, code)
+    }
   })
 })
 
@@ -142,6 +152,69 @@ describe('mountSessionFailureTracker', () => {
 
     tracker.dispose()
     assert.equal(handlers.size, 0)
+  })
+
+  it('computes durationMs from startTime/endTime and clears pending request on non-error finish', () => {
+    const handlers = new Map()
+    const ctx = {
+      on(event, fn) {
+        handlers.set(event, fn)
+        return () => handlers.delete(event)
+      },
+      effect(factory) { factory() },
+    }
+    const tracker = mountSessionFailureTracker(ctx)
+
+    // First attempt errors with startTime/endTime
+    handlers.get('agent/request-finish')({
+      agent: { session: { id: 's-dur' } },
+      turn: 1,
+      step: 0,
+      startTime: 1000,
+      endTime: 2450,
+      config: { provider: 'omnimux', model: 'gpt-5.2' },
+      reason: { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429 } },
+    }, () => {})
+    handlers.get('session/event')({ id: 's-dur' }, {
+      type: 'turn/end',
+      seq: 5,
+      data: { turn: 1, reason: { kind: 'error', error: { code: 'RATE_LIMIT' } } },
+    })
+    assert.equal(tracker.getFailure('s-dur', { seq: 5 }).durationMs, 1450)
+
+    // Attempt fails, then retry succeeds, then unrelated turn/end error must NOT inherit stale metadata
+    handlers.get('agent/request-finish')({
+      agent: { session: { id: 's-dur' } },
+      turn: 2,
+      step: 0,
+      startTime: 3000,
+      endTime: 3500,
+      config: { provider: 'byok-openai', model: 'gpt-5' },
+      reason: { kind: 'error', failure: { code: 'AUTH', status: 401 } },
+    }, () => {})
+    handlers.get('agent/request-finish')({
+      agent: { session: { id: 's-dur' } },
+      turn: 2,
+      step: 0,
+      startTime: 3600,
+      endTime: 4000,
+      config: { provider: 'omnimux', model: 'gpt-5.2' },
+      reason: { kind: 'stop' },
+    }, () => {})
+    handlers.get('session/event')({ id: 's-dur' }, {
+      type: 'turn/end',
+      seq: 9,
+      data: { turn: 2, reason: { kind: 'error', error: { code: 'INTERRUPTED' } } },
+    })
+    const turn2 = tracker.getFailure('s-dur', { seq: 9 })
+    assert.equal(turn2.code, 'INTERRUPTED')
+    assert.equal(turn2.provider, null)
+    assert.equal(turn2.status, null)
+
+    // Exact seq/turn lookup never falls back to latest when missing
+    assert.equal(tracker.getFailure('s-dur', { seq: 999 }), null)
+    assert.equal(tracker.getFailure('s-dur', { turn: 99 }), null)
+    assert.equal(tracker.getFailure('s-dur').seq, 9)
   })
 })
 
