@@ -114,6 +114,25 @@ function resolveOptionValue(
   return fallback ?? options[0]?.value;
 }
 
+function resolveEmotionNumber(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
+  if (raw < 0 || raw > 1) return undefined;
+  return Number(raw.toFixed(1));
+}
+
+function readActiveOpParameters(
+  catalog: CapabilityCatalog | null | undefined,
+  modelId: string,
+  operationId: string,
+): Record<string, unknown> | undefined {
+  if (!catalog?.models || !modelId || !operationId) return undefined;
+  const model = catalog.models.find((m) => m?.id === modelId);
+  const op = model?.operations?.find((o) => o?.id === operationId);
+  return op?.parameters && typeof op.parameters === 'object'
+    ? (op.parameters as Record<string, unknown>)
+    : undefined;
+}
+
 /**
  * 解析节点上保存的音频参数。非法值只做展示回退（schema default），
  * 不在 mount 时回写 nodeData.params。
@@ -131,7 +150,8 @@ export function resolveEffectiveAudioParams(
     ? opsState.effectiveOps.find((option) => option.id === preferredOperation)
     : opsState.effectiveOps.find((option) => option.id === selectedId);
   const operation = preferredOperation ?? operationOption?.id ?? '';
-  const schema = args.schema ?? {};
+  const activeOpParams = readActiveOpParameters(args.catalog, model, operation);
+  const schema: ModelParameterSchema = { ...(args.schema ?? {}) };
 
   const durationFallback = schema.duration?.defaultValue ?? DEFAULT_AUDIO_DURATION;
   const parsedDuration = parseDurationRaw(params?.duration);
@@ -145,14 +165,67 @@ export function resolveEffectiveAudioParams(
     ? resolveOptionValue(params?.voice, voiceOptions, schema.voice?.defaultValue)
     : undefined;
 
-  const hasInstrumentalSupport = Boolean(schema.instrumental?.supported);
+  const opInstrumental = activeOpParams?.instrumental as { supported?: boolean; defaultValue?: boolean } | undefined;
+  const instSchema = opInstrumental ?? schema.instrumental;
+  const hasInstrumentalSupport = Boolean(instSchema?.supported);
   const instrumental = typeof params?.instrumental === 'boolean'
     ? params.instrumental
-    : (schema.instrumental?.defaultValue ?? false);
+    : (instSchema?.defaultValue ?? false);
 
-  const formatOptions = schema.outputFormat?.options ?? [];
+  const opOutputFormat = activeOpParams?.outputFormat as { options?: Array<{ value: string; label?: string }>; defaultValue?: string } | undefined;
+  const opFormat = activeOpParams?.format as { options?: Array<{ value: string; label?: string }>; defaultValue?: string } | undefined;
+  const hasOutputFormatDecl = Boolean((opOutputFormat?.options?.length ?? 0) > 0 || (schema.outputFormat?.options?.length ?? 0) > 0);
+  const formatSource = hasOutputFormatDecl
+    ? (opOutputFormat?.options?.length ? opOutputFormat : schema.outputFormat)
+    : (opFormat?.options?.length ? opFormat : schema.format);
+  const formatOptions = (formatSource?.options ?? []).map((opt) => ({
+    value: opt.value,
+    label: opt.label || opt.value.toUpperCase(),
+  }));
+  const formatWriteKey: 'format' | 'outputFormat' | undefined = formatOptions.length > 0
+    ? (hasOutputFormatDecl ? 'outputFormat' : 'format')
+    : undefined;
+  const rawFormat = formatWriteKey === 'format'
+    ? (params?.format ?? params?.outputFormat)
+    : (params?.outputFormat ?? params?.format);
   const outputFormat = formatOptions.length > 0
-    ? resolveOptionValue(params?.outputFormat, formatOptions, schema.outputFormat?.defaultValue)
+    ? resolveOptionValue(rawFormat, formatOptions, formatSource?.defaultValue)
+    : undefined;
+
+  const opSpeed = activeOpParams?.speed as { range?: { min?: number; max?: number; step?: number }; defaultValue?: number } | undefined;
+  const speedSchema = opSpeed ?? schema.speed;
+  const hasSpeedSupport = Boolean(speedSchema && typeof speedSchema === 'object');
+  const speedRange = speedSchema?.range;
+  let speed: number | undefined;
+  if (hasSpeedSupport) {
+    const candidate = typeof params?.speed === 'number' && Number.isFinite(params.speed)
+      ? params.speed
+      : (typeof speedSchema?.defaultValue === 'number' && Number.isFinite(speedSchema.defaultValue)
+          ? speedSchema.defaultValue
+          : 1.0);
+    const min = typeof speedRange?.min === 'number' && Number.isFinite(speedRange.min) ? speedRange.min : undefined;
+    const max = typeof speedRange?.max === 'number' && Number.isFinite(speedRange.max) ? speedRange.max : undefined;
+    speed = candidate;
+    if (min !== undefined && speed < min) speed = min;
+    if (max !== undefined && speed > max) speed = max;
+  }
+
+  // Strictly gate emotion vectors on the ACTIVE operation so text_to_speech never inherits voice_clone emo_*.
+  const hasEmotionControls = Boolean(
+    activeOpParams
+    && (Object.hasOwn(activeOpParams, 'emo_happy')
+      || Object.hasOwn(activeOpParams, 'emo_sad')
+      || Object.hasOwn(activeOpParams, 'emo_angry')),
+  );
+  const emoHappy = hasEmotionControls ? resolveEmotionNumber(params?.emo_happy) : undefined;
+  const emoSad = hasEmotionControls ? resolveEmotionNumber(params?.emo_sad) : undefined;
+  const emoAngry = hasEmotionControls ? resolveEmotionNumber(params?.emo_angry) : undefined;
+  const opEmoMethod = activeOpParams?.emo_control_method as { options?: Array<{ value: string; label?: string }>; defaultValue?: string } | undefined;
+  const emoControlMethodOptions = opEmoMethod?.options?.length
+    ? opEmoMethod.options.map((opt) => ({ value: opt.value, label: opt.label || opt.value }))
+    : undefined;
+  const emoControlMethod = emoControlMethodOptions?.length
+    ? resolveOptionValue(params?.emo_control_method, emoControlMethodOptions, opEmoMethod?.defaultValue)
     : undefined;
 
   const result: EffectiveAudioParams = {
@@ -166,9 +239,17 @@ export function resolveEffectiveAudioParams(
     hasVoiceOptions,
     instrumental,
     hasInstrumentalSupport,
+    ...(hasSpeedSupport ? { hasSpeedSupport, speed, ...(speedRange ? { speedRange } : {}) } : {}),
+    ...(formatOptions.length > 0 ? { formatOptions, formatWriteKey } : {}),
+    ...(hasEmotionControls ? { hasEmotionControls } : {}),
   };
   if (voice !== undefined) result.voice = voice;
   if (outputFormat !== undefined) result.outputFormat = outputFormat;
+  if (emoHappy !== undefined) result.emoHappy = emoHappy;
+  if (emoSad !== undefined) result.emoSad = emoSad;
+  if (emoAngry !== undefined) result.emoAngry = emoAngry;
+  if (emoControlMethod !== undefined) result.emoControlMethod = emoControlMethod;
+  if (emoControlMethodOptions !== undefined) result.emoControlMethodOptions = emoControlMethodOptions;
   if (typeof params?.seed === 'number') result.seed = params.seed;
   return result;
 }

@@ -31,12 +31,12 @@ import { planVideoMergeProvisioning } from './planVideoMergeDownstream.ts';
 import { planVideoSceneSplitProvisioning } from './planVideoSceneSplitDownstream.ts';
 import { planVideoTranscribeProvisioning } from './planVideoTranscribeDownstream.ts';
 
-test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 25 个工具栏派生操作并满足统一契约', () => {
-  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 25);
+test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 27 个工具栏派生操作并满足统一契约', () => {
+  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 27);
   const origins = TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.origin);
   assert.deepEqual(origins, [...DERIVED_TASK_ORIGINS]);
   const ids = new Set(TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.id));
-  assert.equal(ids.size, 25);
+  assert.equal(ids.size, 27);
 
   for (const spec of TOOLBAR_DERIVED_ACTION_REGISTRY) {
     assert.equal(spec.spawnPolicy, 'always-create');

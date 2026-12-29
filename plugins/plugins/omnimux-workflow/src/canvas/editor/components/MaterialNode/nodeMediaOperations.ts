@@ -24,7 +24,9 @@ import {
   planSpeechToTextProvisioning,
   planSpeechToTextSettlement,
   STT_NODE_ORIGIN,
+  type SttDerivedFormat,
 } from '../../utils/planSpeechToTextDownstream.ts';
+import { formatVerboseTranscriptCard } from '../../../../shared/audioTools/audioTranslateContract.ts';
 import {
   planVideoDeconstructProvisioning,
   planVideoDeconstructSettlement,
@@ -167,6 +169,9 @@ export interface SpeechToTextParams {
   mediaUrl?: string;
   previewUrl?: string;
   nodeWidth: number;
+  responseFormat?: SttDerivedFormat;
+  locale?: 'zh' | 'en';
+  labelOverride?: string;
   t: (key: string) => string;
   applyCanvasInputMutation: (mutation: any, options?: { undoStep?: boolean }) => any;
   setNodes: SetNodes;
@@ -176,6 +181,14 @@ export interface SpeechToTextParams {
 
 export async function executeSpeechToText(params: SpeechToTextParams): Promise<void> {
   const { workspaceId, id, nodeData, mediaUrl, previewUrl, nodeWidth, t, applyCanvasInputMutation, setNodes } = params;
+  const responseFormat: SttDerivedFormat = params.responseFormat ?? 'srt';
+  const nodeLabel = params.labelOverride ?? (
+    responseFormat === 'text'
+      ? t('audioTool.stt.textNodeLabel')
+      : responseFormat === 'verbose_json'
+        ? t('audioTool.stt.langNodeLabel')
+        : t('stt.nodeLabel')
+  );
   if (!workspaceId) {
     toast.error(t('stt.noWorkspace'));
     return;
@@ -208,7 +221,8 @@ export async function executeSpeechToText(params: SpeechToTextParams): Promise<v
     audioNodeWidth: nodeWidth,
     parentGroupId: audioNode?.parentId,
     sourceAudioPath: audioPath,
-    label: t('stt.nodeLabel'),
+    responseFormat,
+    label: nodeLabel,
     runningMessage: t('stt.running'),
     ...(params.retryTargetNodeId ? { existingNodeId: params.retryTargetNodeId } : {}),
     currentNodes: store.nodes as any,
@@ -234,29 +248,46 @@ export async function executeSpeechToText(params: SpeechToTextParams): Promise<v
     const result = await transcribeAudio(workspaceId, {
       nodeId: id,
       audioPath,
-      responseFormat: 'srt',
+      responseFormat,
     });
     if (!isWorkspaceStillActive(workspaceId, targetNodeId, params.getCurrentWorkspaceId)) return;
 
-    const text = result.body?.text;
-    if (!result.ok || !text || !text.trim()) {
+    const payload = result.body?.data ?? result.body;
+    const rawText = payload?.text;
+    if (!result.ok || !rawText || !rawText.trim()) {
       const message = getApiErrorMessage(result.body, t('stt.toast.failed'));
-      const settlement = planSpeechToTextSettlement({ targetNodeId, error: message });
+      const settlement = planSpeechToTextSettlement({ targetNodeId, responseFormat, error: message });
       useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
       toast.error(message);
       return;
     }
 
+    const detectedLanguage = typeof payload?.language === 'string' && payload.language.trim()
+      ? payload.language.trim()
+      : undefined;
+    const duration = typeof payload?.duration === 'number' && Number.isFinite(payload.duration) && payload.duration >= 0
+      ? payload.duration
+      : undefined;
+    const displayContent = responseFormat === 'verbose_json'
+      ? formatVerboseTranscriptCard(
+          { text: rawText, language: detectedLanguage, duration },
+          params.locale ?? 'zh',
+        )
+      : rawText;
+
     const settlement = planSpeechToTextSettlement({
       targetNodeId,
-      srtText: text,
-      label: t('stt.nodeLabel'),
+      srtText: displayContent,
+      responseFormat,
+      detectedLanguage,
+      duration,
+      label: nodeLabel,
     });
     useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
   } catch (error) {
     if (!isWorkspaceStillActive(workspaceId, targetNodeId, params.getCurrentWorkspaceId)) return;
     const message = resolveErrorMessage(error, t('stt.toast.failed'));
-    const settlement = planSpeechToTextSettlement({ targetNodeId, error: message });
+    const settlement = planSpeechToTextSettlement({ targetNodeId, responseFormat, error: message });
     useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
     toast.error(message);
   } finally {
@@ -269,6 +300,7 @@ export function retrySpeechToTextNode(
   t: (key: string) => string,
   fallbackWorkspaceId?: string | null,
   getCurrentWorkspaceId?: () => string | null,
+  locale?: 'zh' | 'en',
 ): void {
   const store = useCanvasStore.getState();
   const node = store.nodes.find((n: any) => n.id === nodeId);
@@ -286,12 +318,18 @@ export function retrySpeechToTextNode(
   const sourceNode = store.nodes.find((n: any) => n.id === sourceAudioNodeId);
   const sourceData = (sourceNode?.data ?? {}) as MaterialNodeData;
   const rawWidth = typeof sourceData.nodeWidth === 'number' ? sourceData.nodeWidth : 350;
+  const savedFormat = data.sttResponseFormat;
+  const responseFormat: SttDerivedFormat =
+    savedFormat === 'text' || savedFormat === 'verbose_json' ? savedFormat : 'srt';
 
   void executeSpeechToText({
     workspaceId,
     id: sourceAudioNodeId,
     nodeData: sourceData,
     nodeWidth: rawWidth > 0 ? rawWidth : 350,
+    responseFormat,
+    locale,
+    labelOverride: asTrimmedString(data.label),
     t,
     applyCanvasInputMutation: store.applyCanvasInputMutation,
     setNodes: store.setNodes,

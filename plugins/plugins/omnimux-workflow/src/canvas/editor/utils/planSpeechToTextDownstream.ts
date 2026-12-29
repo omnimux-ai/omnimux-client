@@ -40,12 +40,15 @@ export interface SpeechToTextGraphEdge {
   targetHandle?: string | null;
 }
 
+export type SttDerivedFormat = 'srt' | 'text' | 'verbose_json';
+
 export interface PlanSpeechToTextProvisioningInput {
   audioNodeId: string;
   audioPosition: { x: number; y: number };
   audioNodeWidth: number;
   parentGroupId?: string;
   sourceAudioPath?: string;
+  responseFormat?: SttDerivedFormat;
   label?: string;
   runningMessage?: string;
   existingNodeId?: string;
@@ -66,6 +69,9 @@ export interface SpeechToTextProvisionPlan {
 export interface PlanSpeechToTextSettlementInput {
   targetNodeId: string;
   srtText?: string;
+  responseFormat?: SttDerivedFormat;
+  detectedLanguage?: string;
+  duration?: number;
   error?: string;
   label?: string;
 }
@@ -148,6 +154,8 @@ export function planSpeechToTextProvisioning(
 ): SpeechToTextProvisionPlan {
   const nodeLabel = input.label || '字幕';
   const runningMessage = input.runningMessage || undefined;
+  const effectiveFormat: SttDerivedFormat = input.responseFormat ?? 'srt';
+  const contentFormat = effectiveFormat === 'srt' ? STT_CONTENT_FORMAT : undefined;
 
   if (input.existingNodeId) {
     const existing = input.currentNodes.find((node) => node.id === input.existingNodeId);
@@ -180,7 +188,8 @@ export function planSpeechToTextProvisioning(
               executionError: undefined,
               executionProgress: undefined,
               executionProgressMessage: runningMessage,
-              contentFormat: STT_CONTENT_FORMAT,
+              contentFormat,
+              sttResponseFormat: effectiveFormat,
               origin: STT_NODE_ORIGIN,
               sourceAudioNodeId: input.audioNodeId,
               ...(input.sourceAudioPath ? { sourceAudioPath: input.sourceAudioPath } : {}),
@@ -212,7 +221,8 @@ export function planSpeechToTextProvisioning(
       materialType: 'text',
       selectedTool: 'text-editor',
       nodeKind: 'import',
-      contentFormat: STT_CONTENT_FORMAT,
+      ...(contentFormat ? { contentFormat } : {}),
+      sttResponseFormat: effectiveFormat,
       origin: STT_NODE_ORIGIN,
       sourceAudioNodeId: input.audioNodeId,
       ...(input.sourceAudioPath ? { sourceAudioPath: input.sourceAudioPath } : {}),
@@ -265,6 +275,7 @@ export function planSpeechToTextSettlement(
     };
   }
 
+  const effectiveFormat: SttDerivedFormat = input.responseFormat ?? 'srt';
   return {
     targetNodeId: input.targetNodeId,
     nodePatches: [
@@ -278,7 +289,10 @@ export function planSpeechToTextSettlement(
           executionError: undefined,
           executionProgress: undefined,
           executionProgressMessage: undefined,
-          contentFormat: STT_CONTENT_FORMAT,
+          contentFormat: effectiveFormat === 'srt' ? STT_CONTENT_FORMAT : undefined,
+          sttResponseFormat: effectiveFormat,
+          ...(input.detectedLanguage ? { sttDetectedLanguage: input.detectedLanguage } : {}),
+          ...(typeof input.duration === 'number' ? { sttDuration: input.duration } : {}),
           origin: STT_NODE_ORIGIN,
         },
       },

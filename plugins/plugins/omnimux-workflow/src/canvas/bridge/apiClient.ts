@@ -283,6 +283,38 @@ export function transcribeVideo(
   );
 }
 
+/** 音频节点：本地人声与伴奏分离（单次 audio_stems 调用）。 */
+export function separateAudioStems(
+  workspaceId: string,
+  payload: import('../../shared/audioTools/audioStemsContract.ts').AudioStemsRequest,
+  options?: { signal?: AbortSignal },
+): Promise<ApiResult<import('../../shared/audioTools/audioStemsContract.ts').AudioStemsResponse>> {
+  return request<import('../../shared/audioTools/audioStemsContract.ts').AudioStemsResponse>(
+    WORKFLOW_API_ROUTES.audioStems(encodeURIComponent(workspaceId)),
+    {
+      method: 'POST',
+      body: payload,
+      ...(options?.signal ? { signal: options.signal } : {}),
+    },
+  );
+}
+
+/** 音频节点：串联语音转写与文本翻译，输出纯文本或 SRT 字幕。 */
+export function translateAudio(
+  workspaceId: string,
+  payload: import('../../shared/audioTools/audioTranslateContract.ts').AudioTranslateRequest,
+  options?: { signal?: AbortSignal },
+): Promise<ApiResult<import('../../shared/audioTools/audioTranslateContract.ts').AudioTranslateResponse>> {
+  return request<import('../../shared/audioTools/audioTranslateContract.ts').AudioTranslateResponse>(
+    WORKFLOW_API_ROUTES.translateAudio(encodeURIComponent(workspaceId)),
+    {
+      method: 'POST',
+      body: payload,
+      ...(options?.signal ? { signal: options.signal } : {}),
+    },
+  );
+}
+
 /** 文本节点：从社媒 URL 提取视频并下载到本地保存为视频节点 */
 export function extractVideoFromUrl(
   workspaceId: string,

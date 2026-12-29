@@ -156,6 +156,12 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: extract audio track locally and transcribe a video node to SRT or plain text. */
   transcribeVideo: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/transcribe-video`,
+  /** POST: separate vocal and instrumental stems from a local/remote audio node. */
+  audioStems: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/audio-stems`,
+  /** POST: transcribe and translate an audio node into text or SRT. */
+  translateAudio: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/translate-audio`,
   /** POST: reverse-prompt a video node via Hub headlessSkill. */
   reversePromptVideo: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/reverse-prompt-video`,
@@ -308,6 +314,37 @@ export interface ModelParameterSchema {
   instrumental?: {
     supported: boolean;
     defaultValue: boolean;
+  };
+  /** 语速倍率 (TTS) */
+  speed?: {
+    type?: 'number' | 'integer';
+    range?: { min?: number; max?: number; step?: number };
+    defaultValue?: number;
+  };
+  /** 音频输出格式 (TTS) */
+  format?: {
+    options: Array<ModelParameterOption<string>>;
+    defaultValue?: string;
+  };
+  /** 情绪控制模式 (voice_clone) */
+  emo_control_method?: {
+    options: Array<ModelParameterOption<string>>;
+    defaultValue?: string;
+  };
+  /** 开心情绪强度 [0, 1] (voice_clone) */
+  emo_happy?: {
+    type?: 'number';
+    range?: { min: number; max: number; step?: number };
+  };
+  /** 悲伤情绪强度 [0, 1] (voice_clone) */
+  emo_sad?: {
+    type?: 'number';
+    range?: { min: number; max: number; step?: number };
+  };
+  /** 愤怒情绪强度 [0, 1] (voice_clone) */
+  emo_angry?: {
+    type?: 'number';
+    range?: { min: number; max: number; step?: number };
   };
 }
 

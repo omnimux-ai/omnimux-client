@@ -24,6 +24,7 @@ const pluginRoot = join(here, '..');
 const read = (rel) => readFileSync(join(pluginRoot, rel), 'utf8');
 
 const materialNodeSrc = read('src/canvas/editor/components/MaterialNode/index.tsx');
+const audioToolsHookSrc = read('src/canvas/editor/components/AudioTools/useAudioNodeTools.tsx');
 const videoToolsHookSrc = read('src/canvas/editor/hooks/useVideoNodeTools.tsx');
 const operationsSrc = read('src/canvas/editor/components/MaterialNode/nodeMediaOperations.ts');
 const mediaCardBodySrc = read('src/canvas/editor/components/MaterialNode/CardBody/MediaCardBody.tsx');
@@ -31,8 +32,8 @@ const tableNodeSrc = read('src/canvas/components/table-node/TableNode.tsx');
 
 test('E2E: 全部 7 个工具栏胶囊按钮均为纯触发器，无禁用态和运行中状态文案', () => {
   const inlineKeys = [
-    'extract-video',
-    'speech-to-text',
+    { key: 'extract-video', src: materialNodeSrc },
+    { key: 'audio-transcribe', src: audioToolsHookSrc },
   ];
   const videoRegistryKeys = [
     'deconstruct-video',
@@ -42,11 +43,11 @@ test('E2E: 全部 7 个工具栏胶囊按钮均为纯触发器，无禁用态和
     'capture-frame',
   ];
 
-  for (const key of inlineKeys) {
+  for (const { key, src } of inlineKeys) {
     const marker = `key: '${key}',`;
-    const idx = materialNodeSrc.indexOf(marker);
+    const idx = src.indexOf(marker);
     assert.ok(idx >= 0, `缺少工具栏胶囊定义: ${key}`);
-    const block = materialNodeSrc.slice(idx, idx + 420);
+    const block = src.slice(idx, idx + 420);
     const endIdx = block.indexOf('},');
     const entry = endIdx > 0 ? block.slice(0, endIdx) : block;
     assert.doesNotMatch(entry, /\bdisabled\s*:/, `胶囊 ${key} 不得因任务运行禁用`);

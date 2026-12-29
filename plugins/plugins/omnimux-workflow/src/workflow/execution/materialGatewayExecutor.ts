@@ -382,6 +382,11 @@ export function createMaterialGatewayExecutor(opts: {
         style: readString(params, 'style'),
         instrumental: readBoolean(params, 'instrumental'),
         speed: readNumber(params, 'speed'),
+        format: readString(params, 'format') ?? (capability === 'audio' ? readString(params, 'outputFormat') : undefined),
+        emo_control_method: readString(params, 'emo_control_method'),
+        emo_happy: readNumber(params, 'emo_happy'),
+        emo_sad: readNumber(params, 'emo_sad'),
+        emo_angry: readNumber(params, 'emo_angry'),
         sound: readBoolean(params, 'sound'),
         seed: readNumber(params, 'seed'),
         watermark: readBoolean(params, 'watermark'),
@@ -405,7 +410,7 @@ export function createMaterialGatewayExecutor(opts: {
         for (const key of [
           'duration', 'resolution', 'resolutionLimit', 'fps', 'bitrateLevel', 'bitrate', 'scene', 'enhanceStyle',
           'quality', 'background', 'n', 'aspectRatio', 'voice', 'style', 'instrumental',
-          'speed', 'sound', 'seed', 'watermark', 'outputFormat', 'referenceTaskType', 'generationType',
+          'speed', 'format', 'emo_control_method', 'emo_happy', 'emo_sad', 'emo_angry', 'sound', 'seed', 'watermark', 'outputFormat', 'referenceTaskType', 'generationType',
           'returnLastFrame', 'webSearch', 'nsfwCheck',
         ] as const) {
           if (!Object.hasOwn(upstream.variant.parameters ?? {}, key)) delete request[key];
@@ -461,6 +466,40 @@ export function createMaterialGatewayExecutor(opts: {
           if (!Object.hasOwn(declaredOpParams, 'duration')) delete request.duration;
           if (!Object.hasOwn(declaredOpParams, 'aspectRatio')) delete request.aspectRatio;
           if (!Object.hasOwn(declaredOpParams, 'prompt')) request.prompt = '';
+        }
+      }
+      // Strip undeclared audio parameters when the active operation declares a parameter contract.
+      if (capability === 'audio') {
+        const ops = Array.isArray(modelDef?.operations)
+          ? (modelDef.operations as Array<{ id?: string; aliases?: string[]; parameters?: Record<string, unknown> }>)
+          : [];
+        const opDef = upstream.variant ?? ops.find(
+          (op) => op?.id === upstream.operationId
+            || (Array.isArray(op?.aliases) && op.aliases.includes(upstream.operationId ?? '')),
+        );
+        const opParams = opDef?.parameters && typeof opDef.parameters === 'object' ? opDef.parameters : undefined;
+        const modelParams = modelDef?.parameters && typeof modelDef.parameters === 'object'
+          ? (modelDef.parameters as Record<string, unknown>)
+          : undefined;
+        if (upstream.operationId !== 'voice_clone') {
+          delete request.emo_control_method;
+          delete request.emo_happy;
+          delete request.emo_sad;
+          delete request.emo_angry;
+        }
+        if (opParams) {
+          for (const key of ['emo_control_method', 'emo_happy', 'emo_sad', 'emo_angry', 'speed', 'format', 'instrumental'] as const) {
+            const declaredOnOp = Object.hasOwn(opParams, key);
+            const declaredOnModel = key.startsWith('emo_')
+              ? false
+              : Boolean(modelParams && Object.hasOwn(modelParams, key));
+            if (!declaredOnOp && !declaredOnModel) {
+              delete request[key];
+            }
+          }
+        }
+        for (const key of ['emo_control_method', 'emo_happy', 'emo_sad', 'emo_angry', 'format'] as const) {
+          if (request[key] === undefined) delete request[key];
         }
       }
       // Synchronous speech preserves reference audio when supplied (reference audio clone mode).

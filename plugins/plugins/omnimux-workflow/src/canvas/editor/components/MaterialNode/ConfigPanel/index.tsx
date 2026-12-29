@@ -78,6 +78,7 @@ import { ImageTriggerBar } from './imageParams/ImageTriggerBar';
 import { ImageParamPopover } from './imageParams/ImageParamPopover';
 import { resolveEffectiveImageParams } from './imageParams/imageParamAdapter';
 import { resolveEffectiveAudioParams, resolveAudioPromptGate, AUDIO_PROMPT_MAX_CHARS } from './audioParams/audioParamAdapter';
+import { AudioSpeechControls } from './audioParams/AudioSpeechControls';
 import { resolveVoiceLabel } from './audioParams/voicePickerModel.ts';
 import { VoicePickerDialog } from './audioParams/VoicePickerDialog';
 import {
@@ -1886,6 +1887,15 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
               </span>
             </button>
           ) : null}
+
+          {/* 契约驱动的音频生成参数胶囊（纯音乐/语速/格式/情绪强度；无声明时不渲染） */}
+          {materialType === 'audio' && !isAsrTool && audioEffectiveParams && (
+            <AudioSpeechControls
+              params={audioEffectiveParams}
+              disabled={execBusy}
+              onParamChange={(key, value) => updateParam(key, value)}
+            />
+          )}
 
           {/* 文本 / ASR 保持内联生成方式入口；图像的生成方式进自身浮层（Issue #763：音频时长由文本长度决定，无参数浮层）。 */}
           {showModeUi && (materialType === 'text' || isAsrTool) ? (

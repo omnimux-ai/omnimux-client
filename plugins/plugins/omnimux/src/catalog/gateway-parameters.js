@@ -11,7 +11,7 @@ export const PARAMETER_NAME_MAP = Object.freeze({
   enhance_style: 'enhanceStyle',
 })
 
-const NO_SYNTHETIC_MIN_DEFAULT_PARAMS = new Set(['seed', 'resolutionLimit', 'fps', 'bitrate'])
+const NO_SYNTHETIC_MIN_DEFAULT_PARAMS = new Set(['seed', 'resolutionLimit', 'fps', 'bitrate', 'emo_happy', 'emo_sad', 'emo_angry'])
 
 /** Default numeric enum/range parameters to their positive minimum when undeclared (never guess seed/upscale bounds). */
 function numericMinDefault(name, values) {
@@ -237,7 +237,8 @@ export function modelParameterSchema(operations, contract) {
       if (schema[name] !== undefined) continue
       if (name === 'aspectRatio' || name === 'resolution' || name === 'quality' || name === 'outputFormat'
         || name === 'size' || name === 'version' || name === 'complexity' || name === 'background'
-        || name === 'bitrateLevel' || name === 'scene' || name === 'enhanceStyle') {
+        || name === 'bitrateLevel' || name === 'scene' || name === 'enhanceStyle'
+        || name === 'format' || name === 'emo_control_method') {
         const options = schemaOptions(definition)
         if (options.length === 0) continue
         schema[name] = {
@@ -262,9 +263,16 @@ export function modelParameterSchema(operations, contract) {
                 : {}),
           }
         }
-      } else if (name === 'sound') {
-        schema.sound = { supported: true, defaultValue: definition.defaultValue === true }
-      } else if (name === 'seed' || name === 'resolutionLimit' || name === 'fps' || name === 'bitrate') {
+      } else if (name === 'sound' || name === 'instrumental') {
+        schema[name] = { supported: true, defaultValue: definition.defaultValue === true }
+      } else if (name === 'speed') {
+        schema.speed = {
+          type: definition.type ?? 'number',
+          ...(definition.range ? { range: definition.range } : {}),
+          ...(typeof definition.defaultValue === 'number' ? { defaultValue: definition.defaultValue } : {}),
+        }
+      } else if (name === 'seed' || name === 'resolutionLimit' || name === 'fps' || name === 'bitrate'
+        || name === 'emo_happy' || name === 'emo_sad' || name === 'emo_angry') {
         schema[name] = { type: definition.type, ...(definition.range ? { range: definition.range } : {}) }
       }
     }

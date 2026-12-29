@@ -14,6 +14,7 @@ import NodeEmptyState from '../NodeEmptyState';
 import { OfflineCardBody, type OfflineRecoveryAction } from './OfflineCardBody';
 import { readNodeExecutionProgress } from '../../intermediateFrame.ts';
 import { AUDIO_EXTRACT_ORIGIN } from '../../../utils/planAudioExtractDownstream.ts';
+import { AUDIO_SEPARATE_STEMS_ORIGIN } from '../../../utils/planAudioStemsDownstream.ts';
 import { VIDEO_SEPARATE_AUDIO_ORIGIN } from '../../../utils/planVideoSeparateAvDownstream.ts';
 import { useT } from '../../../../i18n';
 
@@ -149,6 +150,7 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = memo(({
         onRetry={
           materialType === 'audio'
           && nodeData.origin !== AUDIO_EXTRACT_ORIGIN
+          && nodeData.origin !== AUDIO_SEPARATE_STEMS_ORIGIN
           && nodeData.origin !== VIDEO_SEPARATE_AUDIO_ORIGIN
           && nodeData.audioExtractActive !== true
             ? undefined

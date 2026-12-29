@@ -224,6 +224,22 @@ export const TOOLBAR_DERIVED_ACTION_REGISTRY: readonly ToolbarDerivedActionSpec[
     buttonShowsTaskStatus: false,
     sourceNodeMutation: 'none',
   },
+  {
+    id: 'audio-separate-stems',
+    origin: 'audio_separate_stems',
+    executionMode: 'immediate',
+    spawnPolicy: 'always-create',
+    buttonShowsTaskStatus: false,
+    sourceNodeMutation: 'none',
+  },
+  {
+    id: 'audio-translate',
+    origin: 'audio_translate',
+    executionMode: 'immediate',
+    spawnPolicy: 'always-create',
+    buttonShowsTaskStatus: false,
+    sourceNodeMutation: 'none',
+  },
 ] as const;
 
 export interface DerivedSlotGraphNode {

@@ -9,6 +9,7 @@
 
 import { resolveNodeKind } from '../../shared/graph/materialNode.ts';
 import { isVideoDerivedLineageTarget } from '../../shared/videoTools/lineageOrigins.ts';
+import { isAudioDerivedLineageTarget } from '../../shared/audioTools/audioLineageOrigins.ts';
 import { materialTools } from '../../shared/specs/nodes/materialNodeSpec.ts';
 
 export type ExecutionMode = 'full' | 'subset' | 'single';
@@ -76,9 +77,9 @@ export interface ResolvedExecutionSubgraph<TNode extends SubgraphNodeLike, TEdge
 }
 
 /**
- * Video toolbar tools link standalone derived import nodes back to their
- * source video for visual lineage only; they must not pull the video into
- * execution or block on it.
+ * Video and audio toolbar tools link standalone derived import nodes back to
+ * their source node for visual lineage only; they must not pull the source
+ * into execution or block on it.
  */
 export function isNonExecutingLineageEdge(
   edge: Pick<SubgraphEdgeLike, 'source' | 'target'>,
@@ -89,12 +90,12 @@ export function isNonExecutingLineageEdge(
   const rawData = targetNode.data;
   if (!rawData || typeof rawData !== 'object') return false;
   const data = rawData as Record<string, unknown>;
-  if (!isVideoDerivedLineageTarget(targetNode.type, data)) return false;
   const sourceNode = nodeMap.get(edge.source);
   if (!sourceNode || sourceNode.type !== 'material') return false;
-  if ((sourceNode.data as Record<string, unknown> | undefined)?.materialType !== 'video') {
-    return false;
-  }
+  const sourceMaterialType = (sourceNode.data as Record<string, unknown> | undefined)?.materialType;
+  const matchesVideo = sourceMaterialType === 'video' && isVideoDerivedLineageTarget(targetNode.type, data);
+  const matchesAudio = sourceMaterialType === 'audio' && isAudioDerivedLineageTarget(targetNode.type, data);
+  if (!matchesVideo && !matchesAudio) return false;
   try {
     return resolveNodeKind(data) === 'import';
   } catch {

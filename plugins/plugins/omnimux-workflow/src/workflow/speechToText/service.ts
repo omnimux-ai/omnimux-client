@@ -173,7 +173,10 @@ function sanitizeSegments(rawSegments: unknown, limit = 5000): SpeechToTextSegme
 }
 
 export function createSpeechToTextService(deps: SpeechToTextServiceDeps) {
-  return async (workspaceId: string, input: Required<SpeechToTextRequest>): Promise<SpeechToTextResult> => {
+  return async (
+    workspaceId: string,
+    input: SpeechToTextRequest & { nodeId: string; audioPath: string; model: string; responseFormat: NonNullable<SpeechToTextRequest['responseFormat']> },
+  ): Promise<SpeechToTextResult> => {
     // Validate workspace existence; the caller may not have autosaved this node yet.
     deps.store.get(workspaceId);
     const seam = deps.getSeam?.('speechToText');
@@ -187,6 +190,7 @@ export function createSpeechToTextService(deps: SpeechToTextServiceDeps) {
       model: input.model,
       audio: effectiveAudio,
       response_format: input.responseFormat,
+      ...(input.language ? { language: input.language } : {}),
     });
     if (result?.mode !== 'live' || typeof result.text !== 'string' || !result.text.trim()
       || typeof result.model !== 'string' || !result.model.trim()) {
