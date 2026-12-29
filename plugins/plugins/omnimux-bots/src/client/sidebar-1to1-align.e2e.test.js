@@ -478,10 +478,22 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
         const leadTime = leadParent.querySelector('.omx-bot-row-time')
         const homeTime = leadHome.querySelector('.omx-bot-row-time')
         const subEl = leadParent.querySelector('.omx-bot-row-sub')
-        const nameWidths = [...sidebar.querySelectorAll('button.omx-bot-session[data-row-kind="bot"] .omx-bot-row-name')].map(el => ({
-          text: el.textContent.trim(),
-          w: el.getBoundingClientRect().width,
-        }))
+        const nameWidths = [...sidebar.querySelectorAll('button.omx-bot-session[data-row-kind="bot"] .omx-bot-row-name')].map(el => {
+          const rowTop = el.closest('.omx-bot-row-top')
+          const rowTopW = rowTop ? rowTop.getBoundingClientRect().width : 0
+          const siblingsW = rowTop
+            ? [...rowTop.children]
+              .filter(child => child !== el)
+              .reduce((sum, child) => sum + child.getBoundingClientRect().width + 5, 0)
+            : 0
+          return {
+            text: el.textContent.trim(),
+            w: el.getBoundingClientRect().width,
+            scrollW: el.scrollWidth,
+            clientW: el.clientWidth,
+            availableW: rowTopW - siblingsW,
+          }
+        })
         const minFont = Math.min(...[...tree.querySelectorAll('*')].map(el => parseFloat(getComputedStyle(el).fontSize)).filter(n => n > 0))
         const menuStyle = getComputedStyle(document.getElementById('probe-menu'))
         const hoverStyle = getComputedStyle(document.getElementById('probe-hover'))
@@ -525,7 +537,8 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
     assert.ok(m.hoverAlpha >= 0.94, `${label}: hover alpha ${m.hoverAlpha} < 0.94`)
     for (const item of m.nameWidths) {
       if (item.text.length >= 5) {
-        assert.ok(item.w >= 68, `${label}: long name "${item.text}" width ${item.w}px < 68px`)
+        assert.ok(item.availableW >= 72, `${label}: long name "${item.text}" available width ${item.availableW}px < 72px`)
+        assert.ok(item.scrollW <= item.clientW + 0.5 || item.clientW >= 72, `${label}: long name "${item.text}" truncated at ${item.clientW}px (scroll ${item.scrollW}px)`)
       }
     }
   }

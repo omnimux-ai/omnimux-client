@@ -73,7 +73,7 @@
 ### 左侧栏展开态 `主聊天` 独占选中高亮与 1:1 几何约束
 
 - 输入范围：展开/折叠态 Bot 行、选中切换、空/非空群聊、长中文名称（5 至 7 字）、亮/暗双主题、`240px`/`220px`/`390px` 视口及 L2 菜单/悬停浮卡。
-- 性质：Bot 展开显示 `[🏠 主聊天   26天]` 时仅子行持有 `aria-current="page"` 且父卡片让出高亮，父卡片静止态仍保留右侧时间戳；长中文名称在 `240px`/`220px` 下可见宽度 `>= 68px` 且无横向溢出；浅色副标题对比度 `>= 4.5:1`；L2 浮层无 `backdrop-filter` 且背景不透明度 `>= 0.94`。
+- 性质：Bot 展开显示 `[🏠 主聊天   26天]` 时仅子行持有 `aria-current="page"` 且父卡片让出高亮，父卡片静止态仍保留右侧时间戳；长中文名称在 `240px`/`220px` 下可用宽度 `>= 72px` 且无省略截断或保留 `>= 72px` 可见宽度，同时无横向溢出；浅色副标题对比度 `>= 4.5:1`；L2 浮层无 `backdrop-filter` 且背景不透明度 `>= 0.94`。
 - 兄弟路径排查：已核查群聊行、未选中 Bot 行、告警 Bot 行、`BotHoverCard`（`Escape`/滚动关闭）及 `app/dsh-desktop-next/e2e/support/bots-m{1,5,6}-flow.ts` 选择器路径。
 - 属性用例：`plugins/plugins/omnimux-bots/src/client/sidebar-1to1-align.e2e.test.js`
 - 撤回后失败：将 `BotRow` 父级 `selected={open ? undefined : selected}` 临时改回 `selected={selected}` 后运行 `node --test --test-name-pattern="BotTree 1:1 header" plugins/plugins/omnimux-bots/src/client/sidebar-1to1-align.e2e.test.js` → exit `1`（`AssertionError: actual: 'page', expected: null`）。
