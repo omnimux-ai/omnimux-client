@@ -64,3 +64,10 @@
 - 推翻条件：高风险工具在任何路径下绕过二次确认，或拒绝时 `reason` 未进入模型工具错误反馈。
 - 最小实验：为 `interactive-confirm.js` 与 `runtime-guard.js` 编写状态机与越权回归单测，覆盖批量高成本、未知报价、公开发布禁用记住、会话销毁自动取消与并发重复提交拦截。
 - 原创与许可证声明：全部设计为本仓原创实现，未复制第三方源码或资产。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux/src/auth/http-routes.test.js` :: `apply mounts auth routes when webServer arrives through inject`
+  - 原断言：`paths` 数组不包含 `/omnimux/approvals/pending` 与 `/omnimux/approvals/`。
+  - 必须改的理由：本需求在 `http-wiring.js` 中挂载了带鉴权的审批交互接口 `GET /omnimux/approvals/pending` 与 `POST /omnimux/approvals/:id/resolve`。
+  - 新期望证据：按实际挂载顺序补入 `exact:/omnimux/approvals/pending` 与 `prefix:/omnimux/approvals/`，`http-routes.test.js` 12/12 通过。
