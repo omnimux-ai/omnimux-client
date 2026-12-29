@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>X Share Menu OmniMux Inspiration</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #000000;
+      --surface: #0b0b0c;
+      --menu-bg: #16181c;
+      --menu-border: rgba(255, 255, 255, 0.14);
+      --text-primary: #e7e9ea;
+      --text-secondary: #71767b;
+      --x-hover-subtle: rgba(255, 255, 255, 0.08);
+      --card-border: #2f3336;
+      --btn-bg: rgba(255, 255, 255, 0.08);
+      --btn-active: #e7e9ea;
+      --btn-active-text: #0f1419;
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light;
+      --bg: #ffffff;
+      --surface: #f7f9f9;
+      --menu-bg: #ffffff;
+      --menu-border: rgba(15, 20, 25, 0.12);
+      --text-primary: #0f1419;
+      --text-secondary: #536471;
+      --x-hover-subtle: rgba(15, 20, 25, 0.06);
+      --card-border: #eff3f4;
+      --btn-bg: rgba(15, 20, 25, 0.06);
+      --btn-active: #0f1419;
+      --btn-active-text: #ffffff;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      padding: 24px;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      position: fixed;
+      top: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 40;
+    }
+
+    .ctrl-btn {
+      appearance: none;
+      border: 1px solid var(--card-border);
+      background: var(--btn-bg);
+      color: var(--text-primary);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font: 500 13px/18px inherit;
+      cursor: pointer;
+    }
+
+    .ctrl-btn[aria-pressed="true"] {
+      background: var(--btn-active);
+      color: var(--btn-active-text);
+      border-color: transparent;
+    }
+
+    .tweet-shell {
+      position: relative;
+      width: min(440px, 100%);
+      margin-top: 120px;
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      background: var(--surface);
+      padding: 16px 16px 12px;
+    }
+
+    .tweet-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: var(--card-border);
+      flex: 0 0 auto;
+    }
+
+    .author-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 14px;
+      line-height: 18px;
+    }
+
+    .author-name {
+      font-weight: 700;
+    }
+
+    .author-handle {
+      color: var(--text-secondary);
+      font-size: 13px;
+    }
+
+    .tweet-body {
+      margin: 0 0 14px;
+      font-size: 15px;
+      line-height: 22px;
+    }
+
+    .action-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--text-secondary);
+      font-size: 13px;
+      padding-top: 6px;
+    }
+
+    .action-group {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .share-trigger {
+      appearance: none;
+      width: 34px;
+      height: 34px;
+      border: 0;
+      border-radius: 50%;
+      background: transparent;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .share-trigger:hover {
+      background: var(--x-hover-subtle);
+      color: var(--text-primary);
+    }
+
+    .menu-anchor {
+      position: relative;
+      display: inline-flex;
+      justify-content: flex-end;
+    }
+
+    .x-share-menu {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 8px);
+      width: 248px;
+      border-radius: 12px;
+      border: 1px solid var(--menu-border);
+      background: var(--menu-bg);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+      padding: 4px;
+      z-index: 20;
+    }
+
+    .x-share-menu[hidden] {
+      display: none;
+    }
+
+    .x-menu-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      padding: 10px 12px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text-primary);
+      font: 500 15px/20px inherit;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 100ms ease-out;
+    }
+
+    .x-menu-item:hover,
+    .x-menu-item:focus-visible,
+    .x-menu-item.is-hovered {
+      background: var(--x-hover-subtle);
+      outline: none;
+    }
+
+    .x-menu-icon {
+      width: 20px;
+      height: 20px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+    }
+
+    .x-menu-icon svg {
+      width: 20px;
+      height: 20px;
+      display: block;
+    }
+
+    .omnimux-x-share-toast {
+      position: fixed;
+      left: 50%;
+      bottom: 28px;
+      transform: translateX(-50%);
+      max-width: min(420px, calc(100vw - 32px));
+      padding: 10px 16px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: #18181b;
+      color: #ffffff;
+      font: 500 13px/20px inherit;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+      pointer-events: none;
+      z-index: 50;
+    }
+
+    .omnimux-x-share-toast[hidden] {
+      display: none;
+    }
+
+    @media (max-width: 420px) {
+      .tweet-shell {
+        margin-top: 220px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="controls" role="toolbar" aria-label="Theme and outcome">
+    <button type="button" class="ctrl-btn" data-theme-btn="dark" aria-pressed="true">深色</button>
+    <button type="button" class="ctrl-btn" data-theme-btn="light" aria-pressed="false">浅色</button>
+    <button type="button" class="ctrl-btn" data-outcome-btn="saved" aria-pressed="true">成功</button>
+    <button type="button" class="ctrl-btn" data-outcome-btn="duplicate" aria-pressed="false">重复</button>
+    <button type="button" class="ctrl-btn" data-outcome-btn="unreachable" aria-pressed="false">未连接</button>
+    <button type="button" class="ctrl-btn" id="reopen-menu">打开菜单</button>
+  </div>
+
+  <main class="tweet-shell">
+    <div class="tweet-header">
+      <div class="avatar" aria-hidden="true"></div>
+      <div class="author-meta">
+        <span class="author-name">OmniMux Demo</span>
+        <span class="author-handle">@omnimux_demo</span>
+      </div>
+    </div>
+    <p class="tweet-body">拆解近 90 天高完播视频的开头结构，前 2 秒直接抛出核心反差与结果。</p>
+    <div class="action-bar">
+      <div class="action-group">
+        <span>23</span>
+        <span>14</span>
+        <span>506</span>
+      </div>
+      <div class="menu-anchor">
+        <button type="button" class="share-trigger" id="share-trigger" aria-label="分享" aria-haspopup="menu" aria-expanded="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+            <path d="M12 2.59l5.7 5.7-1.41 1.42L13 6.41V16h-2V6.41l-3.3 3.3-1.41-1.42L12 2.59zM21 15l-.02 3.51c0 1.38-1.12 2.49-2.5 2.49H5.5C4.11 21 3 19.88 3 18.5V15h2v3.5c0 .28.22.5.5.5h12.98c.28 0 .5-.22.5-.5L19 15h2z"></path>
+          </svg>
+        </button>
+
+        <div class="x-share-menu" id="share-menu" role="menu" aria-labelledby="share-trigger" data-share-menu="">
+          <button type="button" class="x-menu-item" role="menuitem">
+            <span class="x-menu-icon">
+              <svg viewBox="0 0 24 24" fill="currentColor" data-icon="icon-chat" aria-hidden="true">
+                <path d="M20.61 11.6c0-4.43-3.8-8.11-8.6-8.11S3.38 7.17 3.38 11.6v.03a5 5 0 0 0 .25 1.75l.27.83q.15.42.29.9c.17.66.28 1.39.15 2.25a7 7 0 0 1-.58 1.84c1.26.37 2.53.05 3.98-.6l.45-.2.43.24c1.06.59 1.9 1.07 3.37 1.07 4.8 0 8.61-3.68 8.61-8.1m1.98 0c0 5.62-4.8 10.09-10.59 10.09a7.6 7.6 0 0 1-3.9-1.08c-1.86.76-3.99 1.18-6.19-.08l-.87-.5.51-.86c.54-.9.77-1.57.84-2.1.08-.52.02-.97-.1-1.45q-.1-.36-.25-.77l-.3-.91a7 7 0 0 1-.33-2.37C1.42 5.98 6.2 1.52 12 1.52s10.58 4.47 10.58 10.1"></path>
+              </svg>
+            </span>
+            <span>通过聊天发送</span>
+          </button>
+
+          <button type="button" class="x-menu-item" role="menuitem">
+            <span class="x-menu-icon">
+              <svg viewBox="0 0 24 24" fill="currentColor" data-icon="icon-link" aria-hidden="true">
+                <path d="M1 12a7 7 0 0 1 7-7h2v2H8a5 5 0 1 0 0 10h2v2H8a7 7 0 0 1-7-7m20 0a5 5 0 0 0-5-5h-2V5h2a7 7 0 1 1 0 14h-2v-2h2a5 5 0 0 0 5-5m-4-1v2H7v-2z"></path>
+              </svg>
+            </span>
+            <span>复制链接</span>
+          </button>
+
+          <button type="button" class="x-menu-item" role="menuitem">
+            <span class="x-menu-icon">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2.59l5.7 5.7-1.41 1.42L13 6.41V16h-2V6.41l-3.3 3.3-1.41-1.42L12 2.59zM21 15l-.02 3.51c0 1.38-1.12 2.49-2.5 2.49H5.5C4.11 21 3 19.88 3 18.5V15h2v3.5c0 .28.22.5.5.5h12.98c.28 0 .5-.22.5-.5L19 15h2z"></path>
+              </svg>
+            </span>
+            <span>帖子分享途径…</span>
+          </button>
+
+          <button type="button" class="x-menu-item is-hovered" role="menuitem" id="omnimux-save-item" data-omnimux-share-inspiration="1">
+            <span class="x-menu-icon">
+              <svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" stroke="none" aria-hidden="true" focusable="false">
+                <path d="M11.6666 0.0318c-0.3531 0.1143 -0.4928 0.4573 -0.3938 0.9653c0.1626 0.8155 -0.0813 1.5877 -0.6757 2.1618c-0.315 0.3023 -0.6325 0.4852 -1.448 0.8383c-1.697 0.7316 -2.8808 1.5979 -3.869 2.835c-0.9806 1.2219 -1.6233 2.6775 -1.8951 4.2907c-0.1067 0.6427 -0.1372 1.0924 -0.1194 1.8494c0.0178 0.8536 0.0457 1.0644 0.348 2.6953c0.2591 1.3972 0.2185 2.4845 -0.1219 3.2085c-0.1575 0.3379 -0.3023 0.5386 -0.6529 0.9069c-0.3226 0.3404 -0.4623 0.5208 -0.5716 0.7367c-0.2871 0.5614 -0.2108 1.1559 0.2032 1.608c0.1956 0.2134 0.4141 0.3556 0.6732 0.442c0.1753 0.0584 0.2464 0.0686 0.5208 0.0686c0.4725 0.0025 0.63 -0.0508 1.2854 -0.4319c0.3861 -0.2236 0.5284 -0.2718 0.7977 -0.2744c0.1905 -0.0025 0.2312 0.0076 0.3556 0.0711c0.2032 0.1067 0.4192 0.3429 0.6071 0.6656c0.4649 0.7977 0.7316 1.0593 1.2676 1.2499c0.1753 0.061 0.2312 0.0686 0.5386 0.0686c0.3709 -0.0025 0.4979 -0.0279 0.8078 -0.1677c0.282 -0.127 0.5157 -0.3048 0.9349 -0.7113c0.4395 -0.4242 0.63 -0.5767 0.9196 -0.7189c0.4801 -0.2413 1.0669 -0.2591 1.5725 -0.0483c0.2794 0.1194 0.5284 0.3074 0.9857 0.7443c0.4573 0.4369 0.7291 0.6376 1.0263 0.7621c0.3861 0.1575 0.8459 0.1981 1.1965 0.0991c0.5513 -0.1524 0.8764 -0.4598 1.3743 -1.3032c0.1981 -0.3379 0.3963 -0.5487 0.597 -0.6427c0.127 -0.0584 0.1829 -0.0686 0.3658 -0.0686c0.2591 0.0025 0.3887 0.0457 0.7367 0.254c0.7367 0.4395 1.1813 0.5462 1.7249 0.4166c0.2921 -0.0711 0.4903 -0.1804 0.7011 -0.3938c0.3633 -0.3633 0.5132 -0.8459 0.409 -1.3286c-0.0788 -0.3734 -0.2236 -0.6021 -0.6961 -1.1025c-0.1677 -0.1778 -0.3582 -0.3963 -0.4217 -0.4877c-0.1702 -0.2363 -0.3379 -0.6097 -0.4293 -0.9501c-0.0788 -0.2972 -0.0788 -0.2998 -0.0788 -0.9704c-0.0025 -0.7469 0.0229 -1.0111 0.1778 -1.8164c0.094 -0.4903 0.2134 -1.2499 0.2693 -1.702c0.0203 -0.1804 0.033 -0.5792 0.033 -1.1305c-0.0025 -0.9044 -0.0152 -1.0695 -0.155 -1.8291c-0.4928 -2.6979 -2.106 -4.974 -4.4532 -6.2899c-0.5843 -0.3277 -0.6808 -0.4623 -0.7926 -1.1203c-0.0737 -0.4344 -0.1524 -0.7062 -0.3023 -1.0187c-0.5055 -1.0593 -1.5471 -2.0323 -2.5531 -2.3803c-0.249 -0.0864 -0.6198 -0.1092 -0.8002 -0.0508ZM7.4242 11.5396A0.9526 0.9526 0 0 1 9.3295 11.5396L9.3295 14.0037A0.9526 0.9526 0 0 1 7.4242 14.0037ZM14.6388 11.5396A0.9526 0.9526 0 0 1 16.5441 11.5396L16.5441 14.0037A0.9526 0.9526 0 0 1 14.6388 14.0037Z"></path>
+              </svg>
+            </span>
+            <span>加入灵感库</span>
+          </button>
+
+          <button type="button" class="x-menu-item" role="menuitem">
+            <span class="x-menu-icon">
+              <svg viewBox="0 0 24 24" fill="currentColor" data-icon="icon-bookmarks-plus" aria-hidden="true">
+                <path fill-rule="evenodd" d="M13 4h-.8c-.58 0-.95 0-1.23.02-.27.03-.37.06-.42.09a1 1 0 0 0-.44.44c-.03.05-.06.15-.09.42-.02.28-.02.65-.02 1.23V7h1.8q.81 0 1.4.03c.4.03.78.1 1.16.3a3 3 0 0 1 1.31 1.3c.2.39.27.78.3 1.17q.04.59.03 1.4v1.6l3 1.56V11h2v6.64l-5-2.58v7.58l-6.5-3.36L3 22.64V11.2q0-.81.03-1.4c.03-.4.1-.78.3-1.16a3 3 0 0 1 1.3-1.31c.39-.2.78-.27 1.17-.3q.6-.04 1.4-.03H8v-.8q0-.81.03-1.4c.03-.4.1-.78.3-1.16a3 3 0 0 1 1.3-1.31c.39-.2.78-.27 1.17-.3q.59-.04 1.4-.03h.8zM7.2 9c-.58 0-.95 0-1.23.02-.27.03-.37.06-.42.09a1 1 0 0 0-.44.44c-.03.05-.06.15-.09.42-.02.28-.02.65-.02 1.23v8.16l4.5-2.33 4.5 2.33V11.2c0-.58 0-.95-.02-1.23a1 1 0 0 0-.09-.42 1 1 0 0 0-.44-.44 1 1 0 0 0-.42-.09C12.75 9 12.38 9 11.8 9z" clip-rule="evenodd"></path>
+                <path d="M20 4h3v2h-3v3h-2V6h-3V4h3V1h2z"></path>
+              </svg>
+            </span>
+            <span>添加到书签文件夹</span>
+          </button>
+
+          <button type="button" class="x-menu-item" role="menuitem">
+            <span class="x-menu-icon">
+              <svg viewBox="0 0 24 24" fill="currentColor" data-icon="icon-edit-plus" aria-hidden="true">
+                <path d="M18.41 3.59a2 2 0 0 1 2.83 2.83L11.66 16H8v-3.66l9.59-9.59zM6 5H4V3H2v2H0v2h2v2h2V7h2V5z"></path>
+              </svg>
+            </span>
+            <span>发布视频</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div class="omnimux-x-share-toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script>
+    const root = document.documentElement
+    const menu = document.getElementById('share-menu')
+    const trigger = document.getElementById('share-trigger')
+    const saveItem = document.getElementById('omnimux-save-item')
+    const toast = document.getElementById('toast')
+    const reopen = document.getElementById('reopen-menu')
+    const messages = {
+      saved: '已加入灵感库',
+      duplicate: '已在灵感库中',
+      unreachable: '未连接 OmniMux，请先启动桌面端',
+    }
+    let outcome = 'saved'
+    let toastTimer = null
+
+    function showToast(text) {
+      if (toastTimer) clearTimeout(toastTimer)
+      toast.textContent = text
+      toast.hidden = false
+      toastTimer = setTimeout(() => { toast.hidden = true }, 3200)
+    }
+
+    function setMenuOpen(open) {
+      menu.hidden = !open
+      trigger.setAttribute('aria-expanded', open ? 'true' : 'false')
+    }
+
+    document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const theme = btn.getAttribute('data-theme-btn')
+        root.setAttribute('data-theme', theme)
+        document.querySelectorAll('[data-theme-btn]').forEach((other) => {
+          other.setAttribute('aria-pressed', other === btn ? 'true' : 'false')
+        })
+      })
+    })
+
+    document.querySelectorAll('[data-outcome-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        outcome = btn.getAttribute('data-outcome-btn')
+        document.querySelectorAll('[data-outcome-btn]').forEach((other) => {
+          other.setAttribute('aria-pressed', other === btn ? 'true' : 'false')
+        })
+      })
+    })
+
+    trigger.addEventListener('click', () => setMenuOpen(menu.hidden))
+    reopen.addEventListener('click', () => setMenuOpen(true))
+    saveItem.addEventListener('mouseenter', () => saveItem.classList.add('is-hovered'))
+    saveItem.addEventListener('mouseleave', () => saveItem.classList.remove('is-hovered'))
+    saveItem.addEventListener('click', () => {
+      setMenuOpen(false)
+      showToast('正在加入灵感库…')
+      setTimeout(() => showToast(messages[outcome]), 260)
+    })
+  </script>
+</body>
+</html>

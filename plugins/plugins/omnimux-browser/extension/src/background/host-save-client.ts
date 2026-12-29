@@ -55,18 +55,25 @@ export function createHostSaveClient({
   const pendingMediaByWindow = new Map<number, HoveredMedia>()
   let latestPendingMedia: HoveredMedia | null = null
 
-  async function hostHttpBase(): Promise<string | null> {
-    const settings = getSettings()
-    const known = settings.bridgeUrl !== '' ? settings.bridgeUrl : getDiscoveredBridgeUrl()
-    if (known !== '') {
-      const base = httpBaseFromBridgeUrl(known)
-      if (base !== null) return base
+  async function hostHttpBase(options?: { forceProbe?: boolean }): Promise<string | null> {
+    if (!options?.forceProbe) {
+      const settings = getSettings()
+      const known = settings.bridgeUrl !== '' ? settings.bridgeUrl : getDiscoveredBridgeUrl()
+      if (known !== '') {
+        const base = httpBaseFromBridgeUrl(known)
+        if (base !== null) return base
+      }
+      const existing = getDiscoveredHostBase()
+      if (existing !== '') return existing
     }
-    const existing = getDiscoveredHostBase()
-    if (existing !== '') return existing
-    const found = await discoverHostBase(DISCOVERY_PORTS)
+    const candidatePorts = await resolveHostCandidatePorts()
+    const found = await discoverHostBase(candidatePorts)
     if (found !== null) setDiscoveredHostBase(found)
     return found
+  }
+
+  function resetDiscoveredHostBase(): void {
+    setDiscoveredHostBase('')
   }
 
   async function runTiktokShortcut(
@@ -199,6 +206,7 @@ export function createHostSaveClient({
 
   return {
     hostHttpBase,
+    resetDiscoveredHostBase,
     runTiktokShortcut,
     resolveHostCandidatePorts,
     saveMediaToHostInspiration,

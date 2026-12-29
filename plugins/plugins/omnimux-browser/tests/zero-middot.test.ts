@@ -22,6 +22,7 @@ const UI_TEXT_FILES = [
   'extension/src/content/twitter-velocity/badge.ts',
   'extension/src/content/twitter-velocity/panel.ts',
   'extension/src/content/twitter-poster/modal.ts',
+  'extension/src/content/twitter-share-menu/copy.ts',
 ]
 
 function stripComments(source: string): string {
