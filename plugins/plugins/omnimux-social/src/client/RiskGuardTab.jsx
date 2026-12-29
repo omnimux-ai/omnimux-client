@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   Badge,
   Button,
@@ -6,7 +7,9 @@ import {
   DropdownSelect,
   EmptyState,
   FilterBar,
+  IconButton,
   IconCheckOutline16,
+  IconEllipsisOutline16,
   InputField,
   ModalDialog,
   SearchField,
@@ -207,6 +210,8 @@ export function RiskGuardTab({
   const [farmFormError, setFarmFormError] = useState('')
   const [snapshotAt, setSnapshotAt] = useState(() => Date.now())
   const [nowMs, setNowMs] = useState(() => Date.now())
+  const [openMenuAccountId, setOpenMenuAccountId] = useState(null)
+  const menuTriggerRefs = useRef(new Map())
 
   const accounts = riskOverview?.accounts || []
   const activeBreakers = riskOverview?.activeBreakers || []
@@ -231,6 +236,15 @@ export function RiskGuardTab({
     balanced: 'riskPresetBalanced',
     high_volume: 'riskPresetHighVolume',
   }
+  const activePresetLabel = t(presetLabelKeys[activePreset] || activePreset)
+  const activeWarmupCount = warmupJobs.length + farms.length
+  const [warmupDisclosureOpen, setWarmupDisclosureOpen] = useState(() => activeWarmupCount > 0)
+
+  useEffect(() => {
+    if (activeWarmupCount > 0) {
+      setWarmupDisclosureOpen(true)
+    }
+  }, [activeWarmupCount])
 
   useEffect(() => {
     const ts = Date.now()
@@ -246,6 +260,7 @@ export function RiskGuardTab({
       setFarmOpen(false)
       setDeleteFarmTarget(null)
       setOverrideTarget(null)
+      setOpenMenuAccountId(null)
     }
   }, [stageVisible])
 
@@ -399,55 +414,70 @@ export function RiskGuardTab({
   return (
     <>
       {(accounts.length > 0 || hasRiskAlerts) && (
-        <div className="omnimux-social-summary-strip" data-risk-kpi-strip="true" aria-label={t('tabRisk')}>
-          <span className="omnimux-social-summary-item">
-            <span>{t('riskKpiPass')}</span>
-            <strong>{passCount}</strong>
+        <div className="omnimux-social-risk-summary-row">
+          <div className="omnimux-social-summary-strip" data-risk-kpi-strip="true" aria-label={t('tabRisk')}>
+            {(passCount > 0 || !hasRiskAlerts) && (
+              <span className="omnimux-social-summary-item">
+                <span>{t('riskKpiPass')}</span>
+                <strong>{passCount}</strong>
+              </span>
+            )}
+            {warnCount > 0 && (
+              <span className="omnimux-social-summary-item" data-tone="warn">
+                <span>{t('riskKpiWarn')}</span>
+                <strong>{warnCount}</strong>
+              </span>
+            )}
+            {highCount > 0 && (
+              <span className="omnimux-social-summary-item" data-tone="error">
+                <span>{t('riskKpiHigh')}</span>
+                <strong>{highCount}</strong>
+              </span>
+            )}
+            {lockedCount > 0 && (
+              <span className="omnimux-social-summary-item">
+                <span>{t('riskKpiLocked')}</span>
+                <strong>{lockedCount}</strong>
+              </span>
+            )}
+            {personaDiversity && personaDiversity.concentrationWarning && (
+              <span
+                className="omnimux-social-summary-item"
+                data-risk-kpi-diversity="true"
+                data-tone="warn"
+              >
+                <span>{t('riskKpiDiversity')}</span>
+                <strong>{`${personaDiversity.uniquePersonasUsed}/${personaDiversity.totalProfiles}`}</strong>
+              </span>
+            )}
+            {openBreakersCount > 0 && (
+              <span className="omnimux-social-summary-item" data-tone="error">
+                <span>{t('riskKpiBreakers')}</span>
+                <strong>{openBreakersCount}</strong>
+              </span>
+            )}
+            {coolingCount > 0 && (
+              <span className="omnimux-social-summary-item" data-tone="warn">
+                <span>{t('riskKpiCooling')}</span>
+                <strong>{coolingCount}</strong>
+              </span>
+            )}
+            {restrictedCount > 0 && (
+              <span className="omnimux-social-summary-item" data-tone="error">
+                <span>{t('riskKpiRestricted')}</span>
+                <strong>{restrictedCount}</strong>
+              </span>
+            )}
+            {activeCount > 0 && hasRiskAlerts && (
+              <span className="omnimux-social-summary-item">
+                <span>{t('riskKpiActive')}</span>
+                <strong>{activeCount}</strong>
+              </span>
+            )}
+          </div>
+          <span className="omnimux-social-muted-tag" data-risk-current-preset="true">
+            {t('riskCurrentPresetSummary').replace('{name}', activePresetLabel)}
           </span>
-          <span className="omnimux-social-summary-item" data-tone={warnCount > 0 ? 'warn' : undefined}>
-            <span>{t('riskKpiWarn')}</span>
-            <strong>{warnCount}</strong>
-          </span>
-          <span className="omnimux-social-summary-item" data-tone={highCount > 0 ? 'error' : undefined}>
-            <span>{t('riskKpiHigh')}</span>
-            <strong>{highCount}</strong>
-          </span>
-          <span className="omnimux-social-summary-item">
-            <span>{t('riskKpiLocked')}</span>
-            <strong>{lockedCount}</strong>
-          </span>
-          {personaDiversity && personaDiversity.totalProfiles > 0 && (
-            <span
-              className="omnimux-social-summary-item"
-              data-risk-kpi-diversity="true"
-              data-tone={personaDiversity.concentrationWarning ? 'warn' : undefined}
-            >
-              <span>{t('riskKpiDiversity')}</span>
-              <strong>{`${personaDiversity.uniquePersonasUsed}/${personaDiversity.totalProfiles}`}</strong>
-            </span>
-          )}
-          <span className="omnimux-social-summary-item" data-tone={openBreakersCount > 0 ? 'error' : undefined}>
-            <span>{t('riskKpiBreakers')}</span>
-            <strong>{openBreakersCount}</strong>
-          </span>
-          {coolingCount > 0 && (
-            <span className="omnimux-social-summary-item" data-tone="warn">
-              <span>{t('riskKpiCooling')}</span>
-              <strong>{coolingCount}</strong>
-            </span>
-          )}
-          {restrictedCount > 0 && (
-            <span className="omnimux-social-summary-item" data-tone="error">
-              <span>{t('riskKpiRestricted')}</span>
-              <strong>{restrictedCount}</strong>
-            </span>
-          )}
-          {activeCount > 0 && hasRiskAlerts && (
-            <span className="omnimux-social-summary-item">
-              <span>{t('riskKpiActive')}</span>
-              <strong>{activeCount}</strong>
-            </span>
-          )}
         </div>
       )}
 
@@ -517,170 +547,6 @@ export function RiskGuardTab({
           </div>
         </div>
       )}
-
-      <div className="omnimux-social-card omnimux-social-card-compact" data-risk-warmup-card="true">
-        <div className="omnimux-social-card-head">
-          <h2 className="omnimux-social-card-title">{t('riskWarmupCardTitle')}</h2>
-          <div className="omnimux-social-row">
-            <Button
-              variant="secondary"
-              size="xs"
-              data-risk-open-warmup-btn="true"
-              onClick={() => void openWarmupModal()}
-            >
-              {t('riskWarmupStartBtn')}
-            </Button>
-            <Button
-              variant="primary"
-              size="xs"
-              data-risk-open-farm-btn="true"
-              onClick={() => void openFarmModal()}
-            >
-              {t('riskWarmupFarmBtn')}
-            </Button>
-          </div>
-        </div>
-        {warmupJobs.length === 0 && farms.length === 0 ? (
-          <div className="omnimux-social-subline">{t('riskWarmupEmpty')}</div>
-        ) : (
-          <div className="omnimux-social-item-list">
-            {warmupJobs.map((job) => {
-              const isFinished = Boolean(job.finished)
-              const isStopped = Boolean(job.stopped)
-              const pid = job.profile_id || job.profileId || ''
-              return (
-                <div key={`warm:${pid}`} className="omnimux-social-list-row">
-                  <div className="omnimux-social-row">
-                    <strong>{job.name || pid}</strong>
-                    <Badge variant={isStopped ? 'neutral' : isFinished ? 'success' : 'info'}>
-                      {isStopped
-                        ? t('riskWarmupStoppedBadge')
-                        : isFinished
-                          ? t('riskWarmupFinishedBadge')
-                          : t('riskWarmupRunningBadge')
-                              .replace('{done}', String(job.done ?? 0))
-                              .replace('{total}', String(job.total ?? 0))}
-                    </Badge>
-                    {(job.cookies_before !== undefined || job.cookies_now !== undefined) && (
-                      <span className="omnimux-social-subline omnimux-social-mono">
-                        {t('riskWarmupCookieDelta')
-                          .replace('{before}', String(job.cookies_before ?? 0))
-                          .replace('{now}', String(job.cookies_now ?? 0))}
-                      </span>
-                    )}
-                  </div>
-                  <div className="omnimux-social-row">
-                    {!isFinished && !isStopped && (
-                      <Button
-                        variant="outline"
-                        size="xs"
-                        loading={busyKey === `warm_stop:${pid}`}
-                        onClick={() => void runOp(`warm_stop:${pid}`, () => api.stopWarmup({ profileId: pid }))}
-                      >
-                        {t('riskWarmupStopBtn')}
-                      </Button>
-                    )}
-                    {isFinished && (
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        loading={busyKey === 'warm_clear'}
-                        onClick={() => void runOp('warm_clear', () => api.clearWarmup())}
-                      >
-                        {t('riskWarmupClearBtn')}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              )
-            })}
-            {farms.map((farm) => {
-              const isPaused = farm.paused === true || farm.status === 'paused'
-              const spec = farm.spec || {}
-              const farmId = farm.id || ''
-              const lo = Array.isArray(spec.sites_per_day) ? spec.sites_per_day[0] : 3
-              const hi = Array.isArray(spec.sites_per_day) ? spec.sites_per_day[1] : 6
-              return (
-                <div key={`farm:${farmId}`} className="omnimux-social-list-row">
-                  <div>
-                    <div className="omnimux-social-row">
-                      <strong>{farm.name || spec.name || farmId}</strong>
-                      <Badge variant={isPaused ? 'neutral' : 'success'}>
-                        {isPaused ? t('riskFarmPausedBadge') : t('riskFarmActiveBadge')}
-                      </Badge>
-                      {!isPaused && <Badge variant="warning">{t('riskColdStartLockBadge')}</Badge>}
-                    </div>
-                    <div className="omnimux-social-subline">
-                      {t('riskFarmMeta')
-                        .replace('{days}', String(spec.days ?? 7))
-                        .replace('{atOnce}', String(spec.at_once ?? 2))
-                        .replace('{lo}', String(lo))
-                        .replace('{hi}', String(hi))}
-                    </div>
-                  </div>
-                  <div className="omnimux-social-row">
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      loading={busyKey === `farm_pause:${farmId}`}
-                      onClick={() => void runOp(`farm_pause:${farmId}`, () => api.pauseFarm(farmId, !isPaused))}
-                    >
-                      {isPaused ? t('riskFarmResumeBtn') : t('riskFarmPauseBtn')}
-                    </Button>
-                    <Button
-                      variant="danger"
-                      size="xs"
-                      onClick={() => setDeleteFarmTarget(farm)}
-                    >
-                      {t('riskFarmDeleteBtn')}
-                    </Button>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </div>
-
-      <div className="omnimux-social-card omnimux-social-card-compact" data-risk-presets="true">
-        <div className="omnimux-social-card-head">
-          <h2 className="omnimux-social-card-title">{t('riskPresetsTitle')}</h2>
-        </div>
-        <div className="omnimux-social-risk-preset-grid">
-          {presetDefinitions.map((preset) => {
-            const isActive = preset.id === activePreset
-            const q = preset.activeQuota || {}
-            const quotaText = t('riskPresetQuotaSummary')
-              .replace('{hr}', String(q.maxWritesPerHour ?? '—'))
-              .replace('{day}', String(q.maxWritesPerDay ?? '—'))
-            return (
-              <div
-                key={preset.id}
-                className="omnimux-social-risk-preset-card"
-                data-risk-preset={preset.id}
-                data-active={isActive ? 'true' : 'false'}
-              >
-                <div className="omnimux-social-row">
-                  <strong className="omnimux-social-activity-title">
-                    {t(presetLabelKeys[preset.id] || preset.id)}
-                  </strong>
-                </div>
-                <span className="omnimux-social-subline omnimux-social-table-num">{quotaText}</span>
-                <Button
-                  variant={isActive ? 'secondary' : 'primary'}
-                  size="xs"
-                  data-risk-preset-btn={preset.id}
-                  disabled={isActive || (Boolean(busyKey) && busyKey.startsWith('apply_preset:'))}
-                  loading={busyKey === `apply_preset:${preset.id}`}
-                  onClick={() => void runOp(`apply_preset:${preset.id}`, () => api.applyRiskPreset({ preset: preset.id }))}
-                >
-                  {isActive ? t('riskPresetInUse') : t('riskPresetApply')}
-                </Button>
-              </div>
-            )
-          })}
-        </div>
-      </div>
 
       <FilterBar
         className="omnimux-social-filterbar"
@@ -798,6 +664,42 @@ export function RiskGuardTab({
               const quota = item.quota || {}
               const deadlineMs = resolveCooldownDeadlineMs(item, snapshotAt)
               const remainingMs = Math.max(0, deadlineMs - nowMs)
+              const showProbeRow = item.stage === 'cooling' || item.stage === 'restricted' || remainingMs > 0
+              const showVerifyPrimary = Boolean(item.verificationUrl && item.profileId)
+              const showAlignPrimary = Boolean(!showVerifyPrimary && item.alignable && item.profileId)
+              const isCardMenuOpen = Boolean(stageVisible && openMenuAccountId === item.accountId)
+              const cardMenuItems = []
+              if (showVerifyPrimary && item.alignable && item.profileId) {
+                cardMenuItems.push({
+                  id: 'align_locale',
+                  label: t('riskAlignLocaleBtn'),
+                  disabled: busyKey === `align:${item.accountId}`,
+                })
+              }
+              if (item.strictExitIpLock) {
+                cardMenuItems.push({
+                  id: 'unlock_exit_ip',
+                  label: t('riskUnlockExitIpBtn'),
+                  disabled: busyKey === `unlock_exit:${item.accountId}`,
+                })
+              } else if (item.exitIp) {
+                cardMenuItems.push({
+                  id: 'lock_exit_ip',
+                  label: t('riskLockExitIpBtn'),
+                  disabled: busyKey === `lock_exit:${item.accountId}`,
+                })
+              }
+              cardMenuItems.push({
+                id: 'probe',
+                label: t('riskRunProbe'),
+                disabled: busyKey === `probe:${item.accountId}`,
+              })
+              cardMenuItems.push({ type: 'separator', id: 'sep_override' })
+              cardMenuItems.push({
+                id: 'manual_override',
+                label: t('riskManualOverride'),
+                danger: true,
+              })
               return (
                 <div key={item.accountId} className="omnimux-social-card">
                   <div className="omnimux-social-card-head">
@@ -812,7 +714,7 @@ export function RiskGuardTab({
                           {t('riskCooldownRemaining').replace('{time}', formatCooldownMmSs(remainingMs))}
                         </span>
                       )}
-                      {item.consistency?.level && renderConsistencyBadge(item.consistency.level, t)}
+                      {(item.consistency?.level === 'warn' || item.consistency?.level === 'high') && renderConsistencyBadge(item.consistency.level, t)}
                       {item.strictExitIpLock && (
                         <Badge variant="info" data-exit-lock-badge={item.accountId}>
                           {t('riskExitLockedBadge')}
@@ -840,7 +742,7 @@ export function RiskGuardTab({
                         <span className="omnimux-social-kv-v omnimux-social-mono">{item.boundExitIp}</span>
                       </div>
                     )}
-                    {item.ipPurity && (
+                    {item.ipPurity?.kind && (
                       <div className="omnimux-social-kv">
                         <span className="omnimux-social-kv-k">{t('riskPurityLabel')}</span>
                         <span className="omnimux-social-kv-v">{renderPurityBadge(item.ipPurity, t)}</span>
@@ -856,12 +758,14 @@ export function RiskGuardTab({
                           .replace('{dMax}', String(quota.maxWritesPerDay ?? 0))}
                       </span>
                     </div>
-                    <div className="omnimux-social-kv">
-                      <span className="omnimux-social-kv-k">{t('riskProbeLabel')}</span>
-                      <span className="omnimux-social-kv-v omnimux-social-table-num">
-                        {`${item.recoveryProbesPassed ?? 0}/${item.recoveryProbesRequired ?? 3}`}
-                      </span>
-                    </div>
+                    {showProbeRow && (
+                      <div className="omnimux-social-kv">
+                        <span className="omnimux-social-kv-k">{t('riskProbeLabel')}</span>
+                        <span className="omnimux-social-kv-v omnimux-social-table-num">
+                          {`${item.recoveryProbesPassed ?? 0}/${item.recoveryProbesRequired ?? 3}`}
+                        </span>
+                      </div>
+                    )}
                     {(() => {
                       const readCdMs = parseEpochMs(item.readCooldownUntil)
                       if (!readCdMs || readCdMs <= nowMs) return null
@@ -891,70 +795,77 @@ export function RiskGuardTab({
                     <div className="omnimux-social-subline">{item.lastFailureReason}</div>
                   )}
 
-                  <div className="omnimux-social-row">
-                    {item.verificationUrl && item.profileId && (
-                      <Button
-                        variant="primary"
-                        size="xs"
-                        data-risk-go-verify-btn={item.accountId}
-                        loading={busyKey === `verify:${item.accountId}`}
-                        onClick={() => void runOp(`verify:${item.accountId}`, () => api.launchAccountBrowser(item.accountId, { url: item.verificationUrl }))}
-                      >
-                        {t('riskGoVerifyBtn')}
-                      </Button>
-                    )}
-                    {item.alignable && item.profileId && (
-                      <Button
-                        variant="primary"
-                        size="xs"
-                        data-align-locale-btn={item.accountId}
-                        loading={busyKey === `align:${item.accountId}`}
-                        onClick={() => void runOp(`align:${item.accountId}`, () => api.alignRiskLocale({ accountId: item.accountId }))}
-                      >
-                        {t('riskAlignLocaleBtn')}
-                      </Button>
-                    )}
-                    {item.strictExitIpLock ? (
-                      <Button
-                        variant="outline"
-                        size="xs"
-                        data-unlock-exit-ip-btn={item.accountId}
-                        loading={busyKey === `unlock_exit:${item.accountId}`}
-                        onClick={() => setUnlockExitTarget(item)}
-                      >
-                        {t('riskUnlockExitIpBtn')}
-                      </Button>
-                    ) : item.exitIp ? (
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        data-lock-exit-ip-btn={item.accountId}
-                        loading={busyKey === `lock_exit:${item.accountId}`}
-                        onClick={() => void runOp(`lock_exit:${item.accountId}`, () => api.setExitIpLock({ accountId: item.accountId, enabled: true, exitIp: item.exitIp }))}
-                      >
-                        {t('riskLockExitIpBtn')}
-                      </Button>
-                    ) : null}
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      loading={busyKey === `probe:${item.accountId}`}
-                      onClick={() => void handleRunProbe(item)}
-                    >
-                      {t('riskRunProbe')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => {
-                        setOverrideStage('warming')
-                        setOverrideReason('')
-                        setOverrideClearBreaker(false)
-                        setOverrideTarget(item)
+                  <div className="omnimux-social-risk-card-footer">
+                    <div className="omnimux-social-row">
+                      {showVerifyPrimary ? (
+                        <Button
+                          variant="primary"
+                          size="xs"
+                          data-risk-go-verify-btn={item.accountId}
+                          loading={busyKey === `verify:${item.accountId}`}
+                          onClick={() => void runOp(`verify:${item.accountId}`, () => api.launchAccountBrowser(item.accountId, { url: item.verificationUrl }))}
+                        >
+                          {t('riskGoVerifyBtn')}
+                        </Button>
+                      ) : showAlignPrimary ? (
+                        <Button
+                          variant="primary"
+                          size="xs"
+                          data-align-locale-btn={item.accountId}
+                          loading={busyKey === `align:${item.accountId}`}
+                          onClick={() => void runOp(`align:${item.accountId}`, () => api.alignRiskLocale({ accountId: item.accountId }))}
+                        >
+                          {t('riskAlignLocaleBtn')}
+                        </Button>
+                      ) : !showProbeRow ? (
+                        <span className="omnimux-social-muted-tag">{t('riskCardHealthyStatus')}</span>
+                      ) : null}
+                    </div>
+                    <Menu
+                      open={isCardMenuOpen}
+                      portal
+                      dense
+                      align="end"
+                      anchorRef={{ current: menuTriggerRefs.current.get(item.accountId) || null }}
+                      returnFocus={() => menuTriggerRefs.current.get(item.accountId) || null}
+                      items={cardMenuItems}
+                      onSelect={(actionId) => {
+                        setOpenMenuAccountId(null)
+                        if (actionId === 'align_locale') {
+                          void runOp(`align:${item.accountId}`, () => api.alignRiskLocale({ accountId: item.accountId }))
+                        } else if (actionId === 'lock_exit_ip') {
+                          void runOp(`lock_exit:${item.accountId}`, () => api.setExitIpLock({ accountId: item.accountId, enabled: true, exitIp: item.exitIp }))
+                        } else if (actionId === 'unlock_exit_ip') {
+                          setUnlockExitTarget(item)
+                        } else if (actionId === 'probe') {
+                          void handleRunProbe(item)
+                        } else if (actionId === 'manual_override') {
+                          setOverrideStage('warming')
+                          setOverrideReason('')
+                          setOverrideClearBreaker(false)
+                          setOverrideTarget(item)
+                        }
                       }}
-                    >
-                      {t('riskManualOverride')}
-                    </Button>
+                      onClose={() => setOpenMenuAccountId(null)}
+                      anchor={(
+                        <IconButton
+                          ref={(node) => {
+                            if (node) menuTriggerRefs.current.set(item.accountId, node)
+                            else menuTriggerRefs.current.delete(item.accountId)
+                          }}
+                          variant="ghost"
+                          size="xs"
+                          staticScale
+                          data-risk-card-menu={item.accountId}
+                          aria-label={t('riskMoreActions')}
+                          aria-haspopup="menu"
+                          aria-expanded={isCardMenuOpen}
+                          onClick={() => setOpenMenuAccountId((prev) => (prev === item.accountId ? null : item.accountId))}
+                        >
+                          <IconEllipsisOutline16 size={15} />
+                        </IconButton>
+                      )}
+                    />
                   </div>
                 </div>
               )
@@ -962,6 +873,191 @@ export function RiskGuardTab({
           </div>
         )}
       </div>
+
+      <details className="omnimux-social-disclosure" data-risk-presets="true">
+        <summary>
+          <span className="omnimux-social-row">
+            <span>{t('riskPresetsTitle')}</span>
+            <span className="omnimux-social-muted-tag">
+              {t('riskCurrentPresetSummary').replace('{name}', activePresetLabel)}
+            </span>
+          </span>
+        </summary>
+        <div className="omnimux-social-disclosure-body">
+          <div className="omnimux-social-risk-preset-grid">
+            {presetDefinitions.map((preset) => {
+              const isActive = preset.id === activePreset
+              const q = preset.activeQuota || {}
+              const quotaText = t('riskPresetQuotaSummary')
+                .replace('{hr}', String(q.maxWritesPerHour ?? '—'))
+                .replace('{day}', String(q.maxWritesPerDay ?? '—'))
+              return (
+                <div
+                  key={preset.id}
+                  className="omnimux-social-risk-preset-card"
+                  data-risk-preset={preset.id}
+                  data-active={isActive ? 'true' : 'false'}
+                >
+                  <div className="omnimux-social-row">
+                    <strong className="omnimux-social-activity-title">
+                      {t(presetLabelKeys[preset.id] || preset.id)}
+                    </strong>
+                  </div>
+                  <span className="omnimux-social-subline omnimux-social-table-num">{quotaText}</span>
+                  <Button
+                    variant={isActive ? 'secondary' : 'primary'}
+                    size="xs"
+                    data-risk-preset-btn={preset.id}
+                    disabled={isActive || (Boolean(busyKey) && busyKey.startsWith('apply_preset:'))}
+                    loading={busyKey === `apply_preset:${preset.id}`}
+                    onClick={() => void runOp(`apply_preset:${preset.id}`, () => api.applyRiskPreset({ preset: preset.id }))}
+                  >
+                    {isActive ? t('riskPresetInUse') : t('riskPresetApply')}
+                  </Button>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      </details>
+
+      <details
+        className="omnimux-social-disclosure"
+        data-risk-warmup-card="true"
+        open={warmupDisclosureOpen}
+        onToggle={(e) => setWarmupDisclosureOpen(e.currentTarget.open)}
+      >
+        <summary>
+          <span className="omnimux-social-row">
+            <span>{t('riskWarmupCardTitle')}</span>
+            <span className="omnimux-social-muted-tag">
+              {activeWarmupCount > 0
+                ? t('riskWarmupActiveSummary').replace('{n}', String(activeWarmupCount))
+                : t('riskWarmupIdleSummary')}
+            </span>
+          </span>
+        </summary>
+        <div className="omnimux-social-disclosure-body">
+          {warmupJobs.length === 0 && farms.length === 0 ? (
+            <div className="omnimux-social-subline">{t('riskWarmupEmpty')}</div>
+          ) : (
+            <div className="omnimux-social-item-list">
+              {warmupJobs.map((job) => {
+                const isFinished = Boolean(job.finished)
+                const isStopped = Boolean(job.stopped)
+                const pid = job.profile_id || job.profileId || ''
+                return (
+                  <div key={`warm:${pid}`} className="omnimux-social-list-row">
+                    <div className="omnimux-social-row">
+                      <strong>{job.name || pid}</strong>
+                      <Badge variant={isStopped ? 'neutral' : isFinished ? 'success' : 'info'}>
+                        {isStopped
+                          ? t('riskWarmupStoppedBadge')
+                          : isFinished
+                            ? t('riskWarmupFinishedBadge')
+                            : t('riskWarmupRunningBadge')
+                                .replace('{done}', String(job.done ?? 0))
+                                .replace('{total}', String(job.total ?? 0))}
+                      </Badge>
+                      {(job.cookies_before !== undefined || job.cookies_now !== undefined) && (
+                        <span className="omnimux-social-subline omnimux-social-mono">
+                          {t('riskWarmupCookieDelta')
+                            .replace('{before}', String(job.cookies_before ?? 0))
+                            .replace('{now}', String(job.cookies_now ?? 0))}
+                        </span>
+                      )}
+                    </div>
+                    <div className="omnimux-social-row">
+                      {!isFinished && !isStopped && (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          loading={busyKey === `warm_stop:${pid}`}
+                          onClick={() => void runOp(`warm_stop:${pid}`, () => api.stopWarmup({ profileId: pid }))}
+                        >
+                          {t('riskWarmupStopBtn')}
+                        </Button>
+                      )}
+                      {isFinished && (
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          loading={busyKey === 'warm_clear'}
+                          onClick={() => void runOp('warm_clear', () => api.clearWarmup())}
+                        >
+                          {t('riskWarmupClearBtn')}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+              {farms.map((farm) => {
+                const isPaused = farm.paused === true || farm.status === 'paused'
+                const spec = farm.spec || {}
+                const farmId = farm.id || ''
+                const lo = Array.isArray(spec.sites_per_day) ? spec.sites_per_day[0] : 3
+                const hi = Array.isArray(spec.sites_per_day) ? spec.sites_per_day[1] : 6
+                return (
+                  <div key={`farm:${farmId}`} className="omnimux-social-list-row">
+                    <div>
+                      <div className="omnimux-social-row">
+                        <strong>{farm.name || spec.name || farmId}</strong>
+                        <Badge variant={isPaused ? 'neutral' : 'success'}>
+                          {isPaused ? t('riskFarmPausedBadge') : t('riskFarmActiveBadge')}
+                        </Badge>
+                        {!isPaused && <Badge variant="warning">{t('riskColdStartLockBadge')}</Badge>}
+                      </div>
+                      <div className="omnimux-social-subline">
+                        {t('riskFarmMeta')
+                          .replace('{days}', String(spec.days ?? 7))
+                          .replace('{atOnce}', String(spec.at_once ?? 2))
+                          .replace('{lo}', String(lo))
+                          .replace('{hi}', String(hi))}
+                      </div>
+                    </div>
+                    <div className="omnimux-social-row">
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        loading={busyKey === `farm_pause:${farmId}`}
+                        onClick={() => void runOp(`farm_pause:${farmId}`, () => api.pauseFarm(farmId, !isPaused))}
+                      >
+                        {isPaused ? t('riskFarmResumeBtn') : t('riskFarmPauseBtn')}
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="xs"
+                        onClick={() => setDeleteFarmTarget(farm)}
+                      >
+                        {t('riskFarmDeleteBtn')}
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          <div className="omnimux-social-row">
+            <Button
+              variant="secondary"
+              size="xs"
+              data-risk-open-warmup-btn="true"
+              onClick={() => void openWarmupModal()}
+            >
+              {t('riskWarmupStartBtn')}
+            </Button>
+            <Button
+              variant="primary"
+              size="xs"
+              data-risk-open-farm-btn="true"
+              onClick={() => void openFarmModal()}
+            >
+              {t('riskWarmupFarmBtn')}
+            </Button>
+          </div>
+        </div>
+      </details>
 
       <details className="omnimux-social-disclosure">
         <summary>
