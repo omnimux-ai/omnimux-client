@@ -1893,7 +1893,7 @@ export function PublishHubTab({
                     variant="outline"
                     size="xs"
                     data-resume-all-paused="true"
-                    onClick={() => void runOp('resume-all-paused', () => api.resumePausedPublish({}))}
+                    onClick={() => void runOp('resume-all-paused', () => api.resumePausedPublish({ confirm: true }))}
                   >
                     {t('pubResumeAllPausedBtn')}
                   </Button>
@@ -1946,13 +1946,13 @@ export function PublishHubTab({
                 onPublishNow={(rec, task) => setConfirmNowTarget({ mode: 'record', recordId: rec.id, record: rec, task })}
                 onCancelTask={(recId, task) => runOp(`cancel:${recId}:${task.id}`, () => api.cancelPublishTask(recId, { taskId: task.id }))}
                 onOpenWindow={(accountId, opKey, recId, taskId) => void handleOpenPublishTarget(accountId, opKey, recId, taskId)}
-                onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, body), { recordId: recId, taskId: body?.taskId })}
+                onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, { ...body, confirm: true }), { recordId: recId, taskId: body?.taskId })}
                 onVerifyUncertain={(recordId, task) => {
                   setVerifyReason('')
                   setVerifyTarget({ recordId, task })
                 }}
                 onPauseSchedule={(recId, task) => void runOp(`pause:${recId}:${task.id}`, () => api.emergencyPausePublish({ recordId: recId, accountId: task.accountId, confirm: true }))}
-                onResumeSchedule={(recId, task) => void runOp(`resume:${recId}:${task.id}`, () => api.resumePausedPublish({ recordId: recId, accountId: task.accountId }))}
+                onResumeSchedule={(recId, task) => void runOp(`resume:${recId}:${task.id}`, () => api.resumePausedPublish({ recordId: recId, accountId: task.accountId, confirm: true }))}
                 onDelete={(recId) => setDeleteTargetId(recId)}
               />
               <PaginationBar
@@ -2069,14 +2069,14 @@ export function PublishHubTab({
         onPublishNow={(rec, task) => setConfirmNowTarget({ mode: 'record', recordId: rec.id, record: rec, task })}
         onCancelTask={(recId, task) => runOp(`cancel:${recId}:${task.id}`, () => api.cancelPublishTask(recId, { taskId: task.id }))}
         onOpenWindow={(accountId, opKey, recId, taskId) => void handleOpenPublishTarget(accountId, opKey, recId, taskId)}
-        onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, body), { recordId: recId, taskId: body?.taskId })}
+        onRetry={(recId, body, opKey) => runOp(opKey, () => api.retryPublishTask(recId, { ...body, confirm: true }), { recordId: recId, taskId: body?.taskId })}
         onVerifyUncertain={(recordId, task) => {
           setVerifyReason('')
           setVerifyTarget({ recordId, task })
         }}
         onOpenManager={(recId, task) => void runOp(`mgr:${recId}:${task.id}`, () => api.openPostManager(recId, { taskId: task.id }))}
         onPauseSchedule={(recId, task) => void runOp(`pause:${recId}:${task.id}`, () => api.emergencyPausePublish({ recordId: recId, accountId: task.accountId, confirm: true }))}
-        onResumeSchedule={(recId, task) => void runOp(`resume:${recId}:${task.id}`, () => api.resumePausedPublish({ recordId: recId, accountId: task.accountId }))}
+        onResumeSchedule={(recId, task) => void runOp(`resume:${recId}:${task.id}`, () => api.resumePausedPublish({ recordId: recId, accountId: task.accountId, confirm: true }))}
         onRescheduleTaskRequest={openRescheduleModal}
         onDelete={(recId) => setDeleteTargetId(recId)}
       />

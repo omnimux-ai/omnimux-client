@@ -123,31 +123,32 @@ export function mountTextComplete(ctx, hub, jsonOut, onError, deps = {}) {
     }),
     output: jsonOut,
     async execute(args, exec) {
-      const reason = typeof args.reason === 'string' ? args.reason.trim() : ''
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const reason = typeof safeArgs.reason === 'string' ? safeArgs.reason.trim() : ''
       if (!reason) {
         throw new OmnimuxError('omnimux-invalid-request', 'reason is required')
       }
       try {
         assertCapabilityEnabled(gate, 'omnimux_text_complete', 'tool')
-        if (args.model) {
-          const baseModel = String(args.model).split('@')[0].trim()
-          assertCapabilityEnabled(gate, baseModel || args.model, 'model')
+        if (safeArgs.model) {
+          const baseModel = String(safeArgs.model).split('@')[0].trim()
+          assertCapabilityEnabled(gate, baseModel || safeArgs.model, 'model')
         }
         return await executeOmnimuxText({
-          prompt: args.prompt,
-          model: args.model,
-          operation: args.operation,
-          references: args.references,
-          image: args.image,
-          video: args.video,
-          audio: args.audio,
-          document: args.document,
-          system: args.system,
-          maxTokens: args.max_tokens,
-          reasoning: args.reasoning,
-          strategy: args.strategy,
-          group: args.group,
-          allowedGroups: args.allowed_groups,
+          prompt: safeArgs.prompt,
+          model: safeArgs.model,
+          operation: safeArgs.operation,
+          references: safeArgs.references,
+          image: safeArgs.image,
+          video: safeArgs.video,
+          audio: safeArgs.audio,
+          document: safeArgs.document,
+          system: safeArgs.system,
+          maxTokens: safeArgs.max_tokens,
+          reasoning: safeArgs.reasoning,
+          strategy: safeArgs.strategy,
+          group: safeArgs.group,
+          allowedGroups: safeArgs.allowed_groups,
           signal: exec?.signal,
           sessionId: exec?.agent?.session?.id,
           text: hub.text,

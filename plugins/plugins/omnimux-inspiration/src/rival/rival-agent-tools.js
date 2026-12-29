@@ -88,8 +88,9 @@ export function registerRivalTools(tools, service) {
     output: jsonOut,
     async execute(args = {}) {
       try {
-        const limit = Number.isFinite(Number(args.limit)) && Number(args.limit) > 0 ? Number(args.limit) : 20
-        const page = service.listAccounts({ q: args.q, platform: args.platform, refresh_state: args.refresh_state })
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+        const limit = Number.isFinite(Number(safeArgs.limit)) && Number(safeArgs.limit) > 0 ? Number(safeArgs.limit) : 20
+        const page = service.listAccounts({ q: safeArgs.q, platform: safeArgs.platform, refresh_state: safeArgs.refresh_state })
         const accounts = page.items.slice(0, limit).map((account) => ({
           id: account.id,
           platform: account.platform,
@@ -123,12 +124,13 @@ export function registerRivalTools(tools, service) {
     output: jsonOut,
     async execute(args = {}) {
       try {
-        const accountId = resolveAccountId(service, args)
-        const limit = Number.isFinite(Number(args.limit)) && Number(args.limit) > 0 ? Number(args.limit) : 20
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+        const accountId = resolveAccountId(service, safeArgs)
+        const limit = Number.isFinite(Number(safeArgs.limit)) && Number(safeArgs.limit) > 0 ? Number(safeArgs.limit) : 20
         const page = service.listPosts(accountId, {
-          only_potential: args.only_potential === true,
+          only_potential: safeArgs.only_potential === true,
           limit,
-          sort: args.sort,
+          sort: safeArgs.sort,
         })
         const account = page.account || null
         const posts = page.items.map((post) => ({
@@ -180,8 +182,9 @@ export function registerRivalTools(tools, service) {
     output: jsonOut,
     async execute(args = {}) {
       try {
-        const accountId = String(args.account_id || '')
-        const postId = String(args.post_id || '')
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+        const accountId = String(safeArgs.account_id || '')
+        const postId = String(safeArgs.post_id || '')
         const post = service.requirePost(accountId, postId)
         const account = service.requireAccount(accountId)
         return sanitizeLosslessJson({
@@ -215,10 +218,11 @@ export function registerRivalTools(tools, service) {
     output: jsonOut,
     async execute(args = {}) {
       try {
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
         const attachment = service.buildAttachmentPayload(
-          String(args.account_id || ''),
-          String(args.post_id || ''),
-          { preferVideo: args.prefer_video === true },
+          String(safeArgs.account_id || ''),
+          String(safeArgs.post_id || ''),
+          { preferVideo: safeArgs.prefer_video === true },
         )
         return sanitizeLosslessJson({
           ok: true,
@@ -243,10 +247,11 @@ export function registerRivalTools(tools, service) {
     output: jsonOut,
     async execute(args = {}) {
       try {
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
         const result = await service.toInspiration(
-          String(args.account_id || ''),
-          String(args.post_id || ''),
-          { tags: args.tags, auto_analyze: args.auto_analyze !== false },
+          String(safeArgs.account_id || ''),
+          String(safeArgs.post_id || ''),
+          { tags: safeArgs.tags, auto_analyze: safeArgs.auto_analyze !== false },
         )
         return sanitizeLosslessJson({
           inspiration_id: result.inspiration_id,
@@ -270,15 +275,19 @@ export function registerRivalTools(tools, service) {
     output: jsonOut,
     async execute(args = {}) {
       try {
-        const manual = args.manual !== false
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+        const manual = safeArgs.manual !== false
+        const accountId = typeof safeArgs.account_id === 'string' ? safeArgs.account_id.trim() : ''
+        if (safeArgs.all !== true && !accountId) {
+          throw new Error('account_id is required unless all=true')
+        }
         let queued = []
         let skipped = []
-        if (args.all === true || !args.account_id) {
+        if (safeArgs.all === true) {
           const result = service.refreshAll({ manual })
           queued = result.queued
           skipped = result.skipped
         } else {
-          const accountId = String(args.account_id)
           service.requireAccount(accountId)
           const result = service.scheduler.enqueue({ account_id: accountId, mode: manual ? 'manual' : 'auto' })
           if (result.queued) queued = [accountId]

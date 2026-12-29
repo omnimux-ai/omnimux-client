@@ -695,10 +695,9 @@ export function createHttpHandler(dispatcher, logger) {
         )
       }
       if (method === 'POST' && pathname === '/publish/resume-paused') {
-        return {
-          status: 200,
-          body: await dispatcher.managePublish({ ...body, action: 'resume_paused' }, { caller: 'ui' }),
-        }
+        return withConfirmStatus(
+          await dispatcher.managePublish({ ...body, action: 'resume_paused' }, { caller: 'ui' }),
+        )
       }
       if (method === 'GET' && pathname === '/notifications/config') {
         return { status: 200, body: await dispatcher.getNotificationConfig() }

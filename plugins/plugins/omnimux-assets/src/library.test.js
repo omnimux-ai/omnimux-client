@@ -112,6 +112,48 @@ describe('LibraryStore copy-on-ingest', () => {
     assert.equal(statSync(realFile).isFile(), true)
   })
 
+  it('blocks sensitive paths and symlinks during ingest while allowing normal media under DSH_HOME/omnimux', async () => {
+    const store = makeStore()
+    const envSecret = join(root, '.env')
+    writeFileSync(envSecret, 'TOKEN=1')
+    const sshDir = join(root, '.ssh')
+    mkdirSync(sshDir, { recursive: true })
+    const keyFile = join(sshDir, 'id_rsa')
+    writeFileSync(keyFile, 'PRIVATE')
+    const dshSecretDir = join(root, '.dsh')
+    mkdirSync(dshSecretDir, { recursive: true })
+    const bridgeToken = join(dshSecretDir, 'ext-bridge-token')
+    writeFileSync(bridgeToken, 'abc')
+    const safeManaged = join(dshSecretDir, 'omnimux', 'inspiration', 'sample.png')
+    mkdirSync(join(dshSecretDir, 'omnimux', 'inspiration'), { recursive: true })
+    writeFileSync(safeManaged, 'png-ok')
+
+    for (const denied of [envSecret, keyFile, bridgeToken, join(root, '.env.missing')]) {
+      await assert.rejects(
+        () => store.add({ name: 'bad', files: [{ real_path: denied }] }),
+        (err) => err instanceof AssetsError && err.code === 'path-denied',
+      )
+    }
+
+    const ok = await store.add({ name: 'safe-dsh', files: [{ real_path: safeManaged }] })
+    assert.equal(ok.files.length, 1)
+
+    const symFile = join(root, 'sym.png')
+    symlinkSync(realFile, symFile)
+    await assert.rejects(
+      () => copyIntoVault({ sourceAbs: symFile, destDir: join(root, 'store', 'data', 'files', 'ast_sym'), vaultRoot: join(root, 'store') }),
+      (err) => err instanceof AssetsError && err.code === 'path-denied',
+    )
+
+    const dirWithSym = join(root, 'dir-sym')
+    mkdirSync(dirWithSym, { recursive: true })
+    symlinkSync(realFile, join(dirWithSym, 'nested.png'))
+    await assert.rejects(
+      () => copyIntoVault({ sourceAbs: dirWithSym, destDir: join(root, 'store', 'data', 'files', 'ast_dsym'), vaultRoot: join(root, 'store') }),
+      (err) => err instanceof AssetsError && err.code === 'path-denied',
+    )
+  })
+
   it('keeps a folder as one file ref and lists one directory layer at a time', async () => {
     const store = makeStore()
     const pack = join(root, 'pack')
@@ -380,9 +422,10 @@ describe('LibraryStore managed text read/write and safety boundaries', () => {
     // 1. Intra-folder symlink `note.md -> .env` must fail realpath extension check.
     const pack = join(root, 'symlink-pack')
     mkdirSync(pack, { recursive: true })
-    writeFileSync(join(pack, '.env'), 'KEY=1\n', 'utf8')
+    writeFileSync(join(pack, 'readme.md'), '# ok\n', 'utf8')
     const packAsset = await store.add({ name: '符号链测试', files: [{ real_path: pack }] })
     const packFileId = packAsset.files[0].id
+    writeFileSync(join(packAsset.files[0].real_path, '.env'), 'KEY=1\n', 'utf8')
     symlinkSync(join(packAsset.files[0].real_path, '.env'), join(packAsset.files[0].real_path, 'note.md'))
     await assert.rejects(
       () => store.readTextFile(packAsset.id, packFileId, 'note.md'),

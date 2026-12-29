@@ -73,12 +73,13 @@ export function mountSpeechToText(ctx, opts) {
     async execute(args, exec) {
       try {
         assertCapabilityEnabled(gate, STT_TOOL_NAME, 'tool')
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
         return await api.execute({
-          audio: args.audio,
-          model: args.model,
-          operation: args.operation,
-          language: args.language,
-          response_format: args.response_format,
+          audio: safeArgs.audio,
+          model: safeArgs.model,
+          operation: safeArgs.operation,
+          language: safeArgs.language,
+          response_format: safeArgs.response_format,
           signal: exec?.signal,
         })
       } catch (error) {

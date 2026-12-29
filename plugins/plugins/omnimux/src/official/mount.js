@@ -8,6 +8,7 @@ import { fetchSocialData } from './social-data.js'
 import { provideOfficialSeams } from './social-seams.js'
 import { registerSocialReadTools } from './social-tools.js'
 import { registerInspirationAndAnalyticsTools } from './inspiration-analytics-tools.js'
+import { sanitizeLosslessJson } from '../../lib/host-kit.js'
 
 /**
  * Mount the official Hub Cordis seams and 42 gateway agent tools (social read,
@@ -43,12 +44,12 @@ export function mountOfficial(ctx, deps) {
     store: deps.store,
   })
 
-  const fetchSocial = (args, exec) => fetchSocialData(client, args, {
+  const fetchSocial = async (args, exec) => sanitizeLosslessJson(await fetchSocialData(client, args, {
     fetcher: deps.fetcher,
     signal: exec?.signal,
     // Preserve the existing import switch for users who disabled public reads.
     allowPublicTweet: !['off', '0', 'false', 'no'].includes(String(env.OMNIMUX_INSPIRATION_SOCIAL_FALLBACK || '').trim().toLowerCase()),
-  })
+  }), { nullishFallback: {} })
 
   const guardedSocialFetch = async (toolName, args, exec) => {
     assertCapabilityEnabled(gate, toolName, 'tool')
@@ -73,7 +74,8 @@ export function mountOfficial(ctx, deps) {
       async execute(args, exec) {
         try {
           assertCapabilityEnabled(gate, name, 'tool')
-          return await run(args, exec)
+          const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+          return await run(safeArgs, exec)
         } catch (error) {
           if (error instanceof OmnimuxError) throw formatSocialSeatToolError(error)
           return deps.rethrow(error)
@@ -145,7 +147,11 @@ export function mountOfficial(ctx, deps) {
       provider: { type: 'string', enum: ['tiktok_direct', 'zernio'], required: true },
       account_ids: { type: 'array', required: true, items: { type: 'string' } },
       content: { type: 'string' },
-      media_items: { type: 'array' },
+      media_items: {
+        type: 'array',
+        items: { type: 'object', additionalProperties: true },
+        description: 'Uploaded media items from omnimux_publish_presign.',
+      },
       tiktok_options: { type: 'object', additionalProperties: true },
       title: { type: 'string' },
       description: { type: 'string' },

@@ -92,7 +92,7 @@ export function provideOfficialSeams(ctx, { client, gate, deps, env, guardedSoci
       {
         platform: 'youtube',
         capability: 'posts',
-        ...resolveSocialTarget(args, ['channel_id', 'id'], { extras: (obj) => ({ query: obj?.continuation_token }) }),
+        ...resolveSocialTarget(args, ['channel_id', 'id'], { extras: (obj) => ({ continuation_token: obj?.continuation_token }) }),
       },
       exec,
     ),
@@ -117,7 +117,7 @@ export function provideOfficialSeams(ctx, { client, gate, deps, env, guardedSoci
       {
         platform: 'tiktok',
         capability: 'posts',
-        ...resolveSocialTarget(args, ['unique_id', 'uniqueId', 'id'], { extras: (obj) => ({ query: obj?.cursor }) }),
+        ...resolveSocialTarget(args, ['unique_id', 'uniqueId', 'id'], { extras: (obj) => ({ cursor: obj?.cursor }) }),
       },
       exec,
     ),
@@ -174,7 +174,11 @@ export function provideOfficialSeams(ctx, { client, gate, deps, env, guardedSoci
     ),
     getPosts: (args, exec) => guardedSocialFetch(
       'omnimux_x_posts',
-      { platform: 'x', capability: 'posts', ...resolveSocialTarget(args, ['screen_name', 'username', 'id']) },
+      {
+        platform: 'x',
+        capability: 'posts',
+        ...resolveSocialTarget(args, ['screen_name', 'username', 'id'], { extras: (obj) => ({ cursor: obj?.cursor }) }),
+      },
       exec,
     ),
     search: (args, exec) => {

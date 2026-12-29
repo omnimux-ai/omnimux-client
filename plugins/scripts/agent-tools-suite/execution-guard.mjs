@@ -229,6 +229,39 @@ export function generateMockArgs(parametersSchema) {
  */
 const MASKED_CREDENTIAL_ENV_KEYS = ['OMNIMUX_API_KEY', 'OMNIMUX_TOKEN', 'OMNIMUX_ACCESS_TOKEN'];
 
+async function checkNullArgs(tool, mockCtx) {
+  if (tool._source === 'static') return null;
+  try {
+    const nullResult = await executeWithTimeout(tool, null, mockCtx);
+    if (nullResult !== undefined) {
+      const undefPaths = findUndefinedPaths(nullResult);
+      if (undefPaths.length > 0) {
+        return {
+          ok: false,
+          toolName: tool.name,
+          phase: 'lossless_json_null_args',
+          error: `execute(null) 返回值不符合 DSH 无损 JSON 规范：检测到 undefined -> ${undefPaths.slice(0, 3).join(', ')}`,
+        };
+      }
+    }
+  } catch (err) {
+    const msg = err?.message || String(err);
+    if (
+      err instanceof TypeError
+      || err instanceof ReferenceError
+      || /Cannot (?:read|destructure) properties of null/i.test(msg)
+    ) {
+      return {
+        ok: false,
+        toolName: tool.name,
+        phase: 'null_args_crash',
+        error: `execute(null) 抛出非受控崩溃: ${err?.name || 'Error'}: ${msg}`,
+      };
+    }
+  }
+  return null;
+}
+
 export async function testToolExecution(tool) {
   const mockCtx = createMockToolContext();
   const savedFetch = globalThis.fetch;
@@ -255,6 +288,8 @@ export async function testToolExecution(tool) {
 
   try {
     if (tool._plugin === 'omnimux-clip' && Object.hasOwn(clipCases, tool.name)) {
+      const nullFail = await checkNullArgs(tool, mockCtx);
+      if (nullFail) return nullFail;
       return await testClipExecution(tool, mockCtx, clipCases[tool.name]);
     }
 
@@ -352,6 +387,10 @@ export async function testToolExecution(tool) {
         };
       }
     }
+
+    // 3. null 参数崩溃防御探针：在既有空参/最小参/签名校验之后执行，避免遮蔽旧阶段断言
+    const nullFail = await checkNullArgs(tool, mockCtx);
+    if (nullFail) return nullFail;
 
     return {
       ok: true,

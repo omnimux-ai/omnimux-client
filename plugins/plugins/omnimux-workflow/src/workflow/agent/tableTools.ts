@@ -63,6 +63,14 @@ export function createCanvasWriteTableNodeTool(deps: WorkflowAgentDeps): AgentTo
             properties: {
               cells: {
                 type: 'array',
+                items: {
+                  oneOf: [
+                    { type: 'string' },
+                    { type: 'number' },
+                    { type: 'null' },
+                    { type: 'array', items: { type: 'object', additionalProperties: true } },
+                  ],
+                },
                 description: '单元格数组。普通列为字符串/数字/null，attachment 列为 [{assetId, name, kind}]',
               },
             },
@@ -81,7 +89,7 @@ export function createCanvasWriteTableNodeTool(deps: WorkflowAgentDeps): AgentTo
                 properties: {
                   columnIndex: { type: 'number' },
                   op: { type: 'string' },
-                  value: { type: ['string', 'number'] },
+                  value: { oneOf: [{ type: 'string' }, { type: 'number' }] },
                 },
                 required: ['columnIndex', 'op'],
               },

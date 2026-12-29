@@ -12,7 +12,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { bucketOf, extOf, previewMimeOf, scanDir, scanFile, statStatus } from './scanner.js'
 import { AssetsError, newRecordId } from './mappings.js'
 import { formatAssetUri, isAssetUri, parseAssetUri, toAssetUri } from './protocol.js'
-import { copyIntoVault, copyIntoVaultSync, isInsideDir, resolveVaultRelPath } from './ingest.js'
+import { assertSafeIngestSource, copyIntoVault, copyIntoVaultSync, isInsideDir, resolveVaultRelPath } from './ingest.js'
 import { clampUtf16Safe } from './utf16.js'
 import { atomicWriteFile, atomicWriteFileSync } from '../lib/host-kit.js'
 import {
@@ -261,6 +261,7 @@ function normalizeFiles(files, fs, opts = {}) {
     if (!path) continue
     if (seen.has(path)) continue
     seen.add(path)
+    assertSafeIngestSource(path, fs)
     const statusFile = statStatus(path, 'file', { stat: (p) => fs.statSync(p) })
     const statusDir = statStatus(path, 'directory', { stat: (p) => fs.statSync(p) })
     const exists = statusFile === 'ok' || statusDir === 'ok'

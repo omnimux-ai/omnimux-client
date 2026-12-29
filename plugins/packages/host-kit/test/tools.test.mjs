@@ -44,6 +44,11 @@ describe('@omnimux/host-kit tools', () => {
       additionalProperties: true,
     })
     assert.equal('required' in nested, false)
+
+    assert.throws(() => objectParams({ a: { type: 'string' } }, ['a']), TypeError)
+    assert.throws(() => objectParams({ a: { type: 'string' } }, { required: ['a'] }), TypeError)
+    assert.throws(() => objectParams({ a: { type: 'string' } }, { unknownFlag: true }), TypeError)
+    assert.throws(() => objectParams({ a: { type: 'string' } }, null), TypeError)
   })
 
   it('exposes frozen JSON_TOOL_OUTPUT rendering pretty JSON text blocks', () => {

@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: 483626912a9f1283c283f03def8160bfc7dc4349ebbc4d22d6adfa861d723112
+// Generated from @omnimux/host-kit; source-sha256: 8f4677df540f2be169f45f6f207c233f72a5e9a78b301327ff65f93d9db8ebd0
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -715,7 +715,24 @@ function hasPlainObjectPrototype(value) {
 function hasPlainArrayPrototype(value) {
   return Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
 }
-function objectParams(fields, { additionalProperties = false } = {}) {
+function objectParams(fields, opts = void 0) {
+  let additionalProperties = false;
+  if (opts !== void 0) {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) {
+      throw new TypeError("objectParams options must be a plain object ({ additionalProperties?: boolean }); mark required fields with required: true on each field");
+    }
+    for (const key of Object.keys(opts)) {
+      if (key !== "additionalProperties") {
+        throw new TypeError(`objectParams does not support option "${key}"; mark required fields with required: true on each field`);
+      }
+    }
+    if (opts.additionalProperties !== void 0) {
+      if (typeof opts.additionalProperties !== "boolean") {
+        throw new TypeError("objectParams additionalProperties option must be a boolean");
+      }
+      additionalProperties = opts.additionalProperties;
+    }
+  }
   const properties = {};
   const required = [];
   for (const [key, spec] of Object.entries(fields ?? {})) {

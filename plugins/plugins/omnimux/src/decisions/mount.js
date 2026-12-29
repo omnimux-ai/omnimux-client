@@ -70,8 +70,11 @@ export function mountDecisions(ctx, deps) {
         description: 'Context, premise, code snippet, or facts to evaluate.',
       },
       choices: {
-        type: 'object',
-        description: 'Options mapping for single-choice decision, e.g. {"approve": "Approve changes", "reject": "Reject with feedback"}.',
+        oneOf: [
+          { type: 'object', additionalProperties: true },
+          { type: 'array', items: { type: 'string' } },
+        ],
+        description: 'Options mapping ({"approve": "..."}) or list (["approve", "reject"]) for single-choice decision.',
       },
       score_criteria: {
         type: 'array',
@@ -95,6 +98,7 @@ export function mountDecisions(ctx, deps) {
     async execute(args, exec) {
       try {
         assertCapabilityEnabled(gate, toolName, 'tool')
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
         return await executeJevDecision(
           {
             env: deps.env,
@@ -102,7 +106,7 @@ export function mountDecisions(ctx, deps) {
             credentials: deps.credentials || ctx.get?.('credentials'),
             resolveApiKey: deps.resolveApiKey,
           },
-          args,
+          safeArgs,
           { signal: exec?.signal },
         )
       } catch (error) {

@@ -151,7 +151,7 @@ const statusArgs = z.strictObject({ action: z.literal('status'), ...targetFields
 const argsSchema = z.discriminatedUnion('action', [createArgs, readArgs, saveArgs, openArgs, exportArgs, statusArgs]);
 
 const targetSchemaProps = { workspace_id: { type: 'string' }, workspace_name: { type: 'string' } };
-const compactArray = { type: 'array' };
+const compactArray = { type: 'array', items: { type: 'object', additionalProperties: true } };
 const compactSceneSchema = {
   type: 'object',
   additionalProperties: false,
@@ -182,74 +182,21 @@ const compactSceneSchema = {
 };
 const publishedDirectorParameters = {
   type: 'object',
-  oneOf: [
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        action: { type: 'string', const: 'create' },
-        ...targetSchemaProps,
-        title: { type: 'string' },
-        description: { type: 'string' },
-        position: { type: 'object', additionalProperties: false, properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] },
-        scene: { type: 'object' },
-      },
-      required: ['action'],
-    },
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: { action: { type: 'string', const: 'read' }, ...targetSchemaProps, node_id: { type: 'string' } },
-      required: ['action', 'node_id'],
-    },
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        action: { type: 'string', const: 'save' },
-        ...targetSchemaProps,
-        node_id: { type: 'string' },
-        expected_revision: { type: 'integer' },
-        scene: compactSceneSchema,
-      },
-      required: ['action', 'node_id', 'expected_revision', 'scene'],
-    },
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        action: { type: 'string', const: 'open' },
-        ...targetSchemaProps,
-        node_id: { type: 'string' },
-        expected_revision: { type: 'integer' },
-      },
-      required: ['action', 'node_id', 'expected_revision'],
-    },
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        action: { type: 'string', const: 'export' },
-        ...targetSchemaProps,
-        node_id: { type: 'string' },
-        expected_revision: { type: 'integer' },
-        kind: { type: 'string', enum: ['image', 'video'] },
-        shot_id: { type: 'string' },
-      },
-      required: ['action', 'node_id', 'expected_revision', 'kind'],
-    },
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        action: { type: 'string', const: 'status' },
-        ...targetSchemaProps,
-        node_id: { type: 'string' },
-        operation_id: { type: 'string' },
-      },
-      required: ['action', 'node_id'],
-    },
-  ],
+  additionalProperties: false,
+  properties: {
+    action: { type: 'string', enum: ['create', 'read', 'save', 'open', 'export', 'status'], description: 'create | read | save | open | export | status' },
+    ...targetSchemaProps,
+    node_id: { type: 'string' },
+    expected_revision: { type: 'integer' },
+    title: { type: 'string' },
+    description: { type: 'string' },
+    position: { type: 'object', additionalProperties: false, properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] },
+    scene: compactSceneSchema,
+    kind: { type: 'string', enum: ['image', 'video'] },
+    shot_id: { type: 'string' },
+    operation_id: { type: 'string' },
+  },
+  required: ['action'],
 };
 function unavailable() {
   return { ...errorBody('director-operations-unavailable', '浏览器导演操作尚未接通；保存场景不代表已打开或已导出'),
@@ -265,13 +212,34 @@ function emptyScene(title: string): StoredDirectorScene {
     lights: [], shots: [{ id: 'shot_1', name: '镜头 1', cameraId: 'camera_1', duration: 5, fps: 30,
       shotSize: 'medium', cameraMove: 'static', prompt: '' }], activeShotId: 'shot_1', createdAt: timestamp, updatedAt: timestamp };
 }
-/** Host schemas strip unknown object keys; the public tool rejects them instead. */
-function hasUnknownFields(input: unknown, parsed: unknown): boolean {
-  if (!input || typeof input !== 'object') return false;
-  if (!parsed || typeof parsed !== 'object') return true;
+function findUnknownFields(input: unknown, parsed: unknown, prefix = ''): string[] {
+  if (Array.isArray(input)) {
+    if (!Array.isArray(parsed)) return [prefix || 'input'];
+    const unknown: string[] = [];
+    if (parsed.length !== input.length) unknown.push(prefix || 'input');
+    const len = Math.min(input.length, parsed.length);
+    for (let i = 0; i < len; i += 1) {
+      unknown.push(...findUnknownFields(input[i], parsed[i], `${prefix}[${i}]`));
+    }
+    return unknown;
+  }
+  if (!input || typeof input !== 'object') return [];
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [prefix || 'input'];
   const accepted = parsed as Record<string, unknown>;
-  return Object.keys(input).some(key => !Object.hasOwn(accepted, key)
-    || hasUnknownFields((input as Record<string, unknown>)[key], accepted[key]));
+  const unknown: string[] = [];
+  for (const key of Object.keys(input)) {
+    const field = prefix ? `${prefix}.${key}` : key;
+    if (!Object.hasOwn(accepted, key)) unknown.push(field);
+    else unknown.push(...findUnknownFields((input as Record<string, unknown>)[key], accepted[key], field));
+  }
+  return unknown;
+}
+function formatDirectorValidationError(issues: readonly { path: readonly PropertyKey[]; message: string }[]): string {
+  const details = issues.slice(0, 5).map((issue) => {
+    const path = issue.path.map(String).join('.');
+    return path ? `${path}: ${issue.message}` : issue.message;
+  });
+  return `导演操作参数校验失败：${details.join('; ')}`;
 }
 function failure(error: unknown) {
   const code = error instanceof DirectorHostError ? error.code
@@ -285,8 +253,17 @@ export function createDirectorTools(deps: DirectorToolsDeps): AgentToolSpec[] {
   return [{ name: 'workflow_director', description: '创建/读取/保存画布导演场景，打开/导出构图图或白膜视频并查状态。save传read完整scene与expected_revision；open/export交浏览器，缺桥不可用，禁传路径脚本。',
     parameters: publishedDirectorParameters, output: jsonOut,
     async execute(input, exec) {
+      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        return errorBody('invalid-args', '导演操作参数必须是对象，且包含 action（create | read | save | open | export | status）');
+      }
       const parsed = argsSchema.safeParse(input);
-      if (!parsed.success || hasUnknownFields(input, parsed.data)) return errorBody('invalid-args', '导演操作参数不符合公开场景格式');
+      if (!parsed.success) {
+        return errorBody('invalid-args', formatDirectorValidationError(parsed.error.issues));
+      }
+      const unknownFields = findUnknownFields(input, parsed.data);
+      if (unknownFields.length > 0) {
+        return errorBody('invalid-args', `导演操作参数包含不支持的字段：${unknownFields.slice(0, 5).join(', ')}`);
+      }
       const args = parsed.data;
       try {
         const operations = typeof deps.operations?.request === 'function' && typeof deps.operations?.get === 'function'

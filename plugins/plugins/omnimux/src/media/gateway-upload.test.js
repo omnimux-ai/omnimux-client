@@ -544,4 +544,41 @@ describe('gateway-upload: end-to-end media integration', () => {
 
     await unlink(tmpImg).catch(() => {})
   })
+
+  it('rejects malformed or escaping asset:// URIs in resolveMediaDescriptor', async () => {
+    for (const uri of [
+      'asset://../secret.json',
+      'asset://unknown/hero.png',
+      'asset://character/../../.env',
+      'asset://character/%2e%2e/.env',
+      'asset://character//etc/passwd',
+      'asset:character/hero.png',
+    ]) {
+      await assert.rejects(
+        () => resolveMediaDescriptor(uri),
+        (err) => err?.code === 'omnimux-invalid-request',
+        `expected reject for ${uri}`,
+      )
+    }
+
+    const fakeHome = await mkdtemp(join(tmpdir(), 'omx-gw-asset-home-'))
+    const outside = await mkdtemp(join(tmpdir(), 'omx-gw-asset-out-'))
+    const prevDsh = process.env.DSH_HOME
+    try {
+      process.env.DSH_HOME = fakeHome
+      await mkdir(join(fakeHome, 'omnimux', 'assets', 'character'), { recursive: true })
+      const secret = join(outside, 'secret.png')
+      await writeFile(secret, PNG)
+      await symlink(secret, join(fakeHome, 'omnimux', 'assets', 'character', 'escape.png'))
+      await assert.rejects(
+        () => resolveMediaDescriptor('asset://character/escape.png'),
+        (err) => err?.code === 'omnimux-invalid-request',
+      )
+    } finally {
+      if (prevDsh === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prevDsh
+      await rm(fakeHome, { recursive: true, force: true })
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
 })

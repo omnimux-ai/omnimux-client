@@ -56,8 +56,10 @@ const COPY_FIELDS = {
   },
   cover_media_id: { type: 'string', description: 'Visible media id to use as cover' },
   brand_strategy: {
-    type: ['object', 'null'],
-    additionalProperties: true,
+    oneOf: [
+      { type: 'object', additionalProperties: true },
+      { type: 'null' },
+    ],
     description: 'Optional brand strategy object. Null clears. Unknown keys are dropped. Empty object stores null.',
   },
 }
@@ -145,7 +147,8 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args) {
-      const query = typeof args.query === 'string' && args.query.trim() !== '' ? args.query.trim() : ''
+      const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const query = typeof safe.query === 'string' && safe.query.trim() !== '' ? safe.query.trim() : ''
       return { products: library.list(query ? { query } : {}).map(listViewOf) }
     },
   })
@@ -159,7 +162,8 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args) {
-      const query = typeof args.query === 'string' ? args.query : ''
+      const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const query = typeof safe.query === 'string' ? safe.query : ''
       return { products: library.list({ query }).map(listViewOf) }
     },
   })
@@ -173,7 +177,8 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args) {
-      const id = typeof args.id === 'string' ? args.id : ''
+      const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const id = typeof safe.id === 'string' ? safe.id : ''
       const product = library.getView(id)
       if (!product) throw new ProductsError('product-not-found', `no product ${id}`)
       return { product }
@@ -189,7 +194,8 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args) {
-      const id = typeof args.id === 'string' ? args.id : ''
+      const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const id = typeof safe.id === 'string' ? safe.id : ''
       const product = library.getView(id)
       if (!product) throw new ProductsError('product-not-found', `no product ${id}`)
       return { product, media: product.media }
@@ -206,9 +212,10 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args) {
-      const nextArgs = args?.media !== undefined
-        ? { ...args, media: await copyProductMediaList(args.media, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot }) }
-        : args
+      const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const nextArgs = safe.media !== undefined
+        ? { ...safe, media: await copyProductMediaList(safe.media, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot }) }
+        : safe
       const product = library.add({ ...nextArgs, requireContent: true })
       return { product }
     },
@@ -225,10 +232,11 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args) {
-      const id = typeof args.id === 'string' ? args.id : ''
+      const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const id = typeof safe.id === 'string' ? safe.id : ''
       /** @type {Record<string, unknown>} */
       const patch = {}
-      for (const [key, value] of Object.entries(args ?? {})) {
+      for (const [key, value] of Object.entries(safe)) {
         if (key === 'id' || value === undefined) continue
         patch[key] = value
       }
@@ -254,10 +262,11 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args) {
-      if (args.confirm !== true) {
+      const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      if (safe.confirm !== true) {
         throw new ProductsError('confirmation-required', 'products_delete is destructive; confirm must be explicitly true')
       }
-      const id = typeof args.id === 'string' ? args.id : ''
+      const id = typeof safe.id === 'string' ? safe.id : ''
       const existing = library.get(id)
       if (!existing) throw new ProductsError('product-not-found', `no product ${id}`)
       library.remove(existing.id)

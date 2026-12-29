@@ -233,6 +233,7 @@
     "agent-tools-suite/eval-runner.test.mjs",
     "agent-tools-suite/live-eval.mjs",
     "agent-tools-suite/live-eval.test.mjs",
+    "agent-tools-suite/schema-lint.test.mjs",
     "analyze-lessons-signals.mjs",
     "analyze-lessons-signals.test.mjs",
     "audit-specs-lifecycle.mjs",

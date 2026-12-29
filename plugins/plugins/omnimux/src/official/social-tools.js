@@ -97,7 +97,7 @@ export function registerSocialReadTools(tool, fetchSocial) {
       capability: 'posts',
       url: args.url,
       id: args.unique_id,
-      query: args.cursor,
+      cursor: args.cursor,
     }, exec),
   )
 
@@ -178,7 +178,7 @@ export function registerSocialReadTools(tool, fetchSocial) {
 
   tool(
     'omnimux_instagram_posts',
-    'Fetch Instagram user recent posts list by username with optional pagination token.',
+    'Fetch Instagram user recent posts list by username.',
     {
       url: { type: 'string', description: 'Instagram profile URL' },
       username: { type: 'string', description: 'Instagram username' },
@@ -247,7 +247,7 @@ export function registerSocialReadTools(tool, fetchSocial) {
       capability: 'posts',
       url: args.url,
       id: args.screen_name,
-      query: args.cursor,
+      cursor: args.cursor,
     }, exec),
   )
 
@@ -307,7 +307,7 @@ export function registerSocialReadTools(tool, fetchSocial) {
       capability: 'posts',
       url: args.url,
       id: args.channel_id,
-      query: args.continuation_token,
+      continuation_token: args.continuation_token,
     }, exec),
   )
 

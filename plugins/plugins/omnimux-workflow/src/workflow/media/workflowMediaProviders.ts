@@ -23,6 +23,11 @@ import {
 import { fileIdentity } from '../../projects/asyncFiles.ts';
 import { readMediaIntegrity, verifiedMediaBytes } from '../../projects/mediaRevision.ts';
 import { isInsideDir, resolveProjectRelPath, resolveSafeProjectPath } from '../../projects/paths.ts';
+import {
+  checkNonOsSymlinkInChain,
+  isSensitiveLocalPath,
+  isSvgPath,
+} from './localFileSecurity.ts';
 import type { ProjectAssetsStore } from '../workspace/ProjectAssetsStore.ts';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
 
@@ -399,9 +404,28 @@ export function createWorkflowMediaSupport(deps: WorkflowMediaProvidersDeps) {
       return { inspected, aliases };
     }
     if (parsed.kind === 'local-file') {
-      if (!isAllowedImportedMedia(parsed.absPath)) {
+      if (isSensitiveLocalPath(parsed.absPath)) {
+        return {
+          inspected: { status: 'access_denied', error: mediaError('access-denied', 'Sensitive local path is denied.') },
+          aliases: parsed.aliases,
+        };
+      }
+      if (isSvgPath(parsed.absPath) || !isAllowedImportedMedia(parsed.absPath)) {
         return {
           inspected: { status: 'unsupported', error: mediaError('unsupported-media', 'Local file type is not allowed media.') },
+          aliases: parsed.aliases,
+        };
+      }
+      const chainStatus = await checkNonOsSymlinkInChain(parsed.absPath);
+      if (chainStatus === 'missing') {
+        return {
+          inspected: { status: 'not_found', error: mediaError('media-not-found', 'Local media file was not found.') },
+          aliases: parsed.aliases,
+        };
+      }
+      if (chainStatus === 'symlink') {
+        return {
+          inspected: { status: 'access_denied', error: mediaError('access-denied', 'Symbolic links are not allowed for local media.') },
           aliases: parsed.aliases,
         };
       }
@@ -416,6 +440,18 @@ export function createWorkflowMediaSupport(deps: WorkflowMediaProvidersDeps) {
           };
         }
         throw error;
+      }
+      if (isSensitiveLocalPath(realPath)) {
+        return {
+          inspected: { status: 'access_denied', error: mediaError('access-denied', 'Sensitive local path is denied.') },
+          aliases: parsed.aliases,
+        };
+      }
+      if (isSvgPath(realPath) || !isAllowedImportedMedia(realPath)) {
+        return {
+          inspected: { status: 'unsupported', error: mediaError('unsupported-media', 'Local file type is not allowed media.') },
+          aliases: parsed.aliases,
+        };
       }
       const inspected = await inspectDiskMedia(
         realPath,

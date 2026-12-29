@@ -99,6 +99,10 @@ export function createSelectionDispatcher({
         jobRegistry.completeJob(jobId, { status: 'failed', error: err?.message || '后台任务执行失败' })
       })
   }
+  function asObj(args) {
+    return args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+  }
+
   async function getOverview() {
     return {
       stats: store.summaryStats(),
@@ -113,42 +117,44 @@ export function createSelectionDispatcher({
   }
 
   async function queryRank(args = {}) {
-    return dataSource.queryRank(args)
+    return dataSource.queryRank(asObj(args))
   }
 
   async function searchProducts(args = {}) {
-    return dataSource.searchProducts(args)
+    return dataSource.searchProducts(asObj(args))
   }
 
   async function importSnapshot(args = {}) {
-    return dataSource.importSnapshot(args)
+    return dataSource.importSnapshot(asObj(args))
   }
 
   async function getProductDetail(args = {}) {
-    return dataSource.getProductDetail(args)
+    return dataSource.getProductDetail(asObj(args))
   }
 
   async function gateDryRun(args = {}) {
-    return threeGate.dryRunEstimate(args)
+    return threeGate.dryRunEstimate(asObj(args))
   }
 
   async function createTask(args = {}) {
-    const awaitCompletion = args.awaitCompletion !== false
-    return threeGate.createAndRunTask(args.criteria || args, {
-      estimate: args.estimate,
+    const safe = asObj(args)
+    const awaitCompletion = safe.awaitCompletion !== false
+    return threeGate.createAndRunTask(safe.criteria || safe, {
+      estimate: safe.estimate,
       awaitCompletion,
     })
   }
 
   async function listTasks(args = {}) {
     threeGate.reconcileOrphanTasks?.()
-    const tasks = store.listTasks(args)
+    const tasks = store.listTasks(asObj(args))
     return { count: tasks.length, tasks }
   }
 
   async function getTask(args = {}) {
     threeGate.reconcileOrphanTasks?.()
-    const taskId = String(args.taskId || args.id || '').trim()
+    const safe = asObj(args)
+    const taskId = String(safe.taskId || safe.id || '').trim()
     if (!taskId) throw new SelectionError('invalid-request', 'taskId is required')
     const task = store.getTask(taskId)
     if (!task) throw new SelectionError('not-found', `Task ${taskId} not found`)
@@ -156,12 +162,13 @@ export function createSelectionDispatcher({
   }
 
   async function listJobs(args = {}) {
-    const jobs = jobRegistry.listJobs(args)
+    const jobs = jobRegistry.listJobs(asObj(args))
     return { count: jobs.length, jobs }
   }
 
   async function getJob(args = {}) {
-    const id = String(args.id || args.jobId || '').trim()
+    const safe = asObj(args)
+    const id = String(safe.id || safe.jobId || '').trim()
     if (!id) throw new SelectionError('invalid-request', 'job id is required')
     const job = jobRegistry.getJob(id)
     if (!job) throw new SelectionError('not-found', `Job ${id} not found`)
@@ -169,7 +176,9 @@ export function createSelectionDispatcher({
   }
 
   async function controlTask(args = {}) {
-    const taskId = String(args.taskId || args.id || '').trim()
+    const safe = asObj(args)
+    args = safe
+    const taskId = String(safe.taskId || safe.id || '').trim()
     const action = String(args.action || '').trim()
     if (!taskId) throw new SelectionError('invalid-request', 'taskId is required')
     if (action === 'stop') {
@@ -196,7 +205,7 @@ export function createSelectionDispatcher({
   }
 
   async function listLibrary(args = {}) {
-    const items = store.listLibrary(args).map(decorateLibraryItem)
+    const items = store.listLibrary(asObj(args)).map(decorateLibraryItem)
     return {
       count: items.length,
       revision: store.revision(),
@@ -205,6 +214,7 @@ export function createSelectionDispatcher({
   }
 
   async function ingestProducts(args = {}) {
+    args = asObj(args)
     const products = Array.isArray(args.products) ? args.products : args.product ? [args.product] : []
     const res = store.ingestProducts(products, {
       region: args.region,
@@ -221,6 +231,7 @@ export function createSelectionDispatcher({
   }
 
   async function updateStatus(args = {}) {
+    args = asObj(args)
     const mode = String(args.action || 'status')
     const ids = Array.isArray(args.ids) ? args.ids : args.id ? [args.id] : []
     if (mode === 'enrich_channel') {
@@ -273,6 +284,7 @@ export function createSelectionDispatcher({
   }
 
   async function removeProducts(args = {}) {
+    args = asObj(args)
     const denied = confirmSelectionAction(args.confirm, '批量移除选品库商品')
     if (denied) return denied
     const ids = Array.isArray(args.ids) ? args.ids : args.id ? [args.id] : []
@@ -280,6 +292,7 @@ export function createSelectionDispatcher({
   }
 
   async function generateAssets(args = {}) {
+    args = asObj(args)
     const kind = String(args.kind || '').trim()
     const awaitCompletion = args.awaitCompletion !== false
     const productIds = Array.isArray(args.productIds) ? args.productIds : args.productId ? [args.productId] : []
@@ -515,6 +528,7 @@ export function createSelectionDispatcher({
   }
 
   async function manageSchedule(args = {}) {
+    args = asObj(args)
     const action = String(args.action || 'list').trim()
     if (action === 'list') {
       const schedules = store.listSchedules()
@@ -577,11 +591,12 @@ export function createSelectionDispatcher({
   }
 
   async function listRuns(args = {}) {
-    const runs = store.listRuns(args)
+    const runs = store.listRuns(asObj(args))
     return { count: runs.length, runs }
   }
 
   async function manageRiskWords(args = {}) {
+    args = asObj(args)
     const action = String(args.action || 'list').trim()
     if (action === 'list') {
       const words = store.listRiskWords(args)
@@ -621,6 +636,7 @@ export function createSelectionDispatcher({
   }
 
   async function manageSettings(args = {}) {
+    args = asObj(args)
     const action = String(args.action || 'get').trim()
     if (action === 'get') {
       return {
@@ -639,7 +655,8 @@ export function createSelectionDispatcher({
     throw new SelectionError('invalid-request', `Unsupported settings action: ${action}`)
   }
 
-  async function getAssetMedia({ itemId, slotId } = {}) {
+  async function getAssetMedia(args = {}) {
+    const { itemId, slotId } = asObj(args)
     const cleanItemId = String(itemId || '').trim()
     const cleanSlotId = String(slotId || '').trim()
     if (!cleanItemId || !cleanSlotId) {

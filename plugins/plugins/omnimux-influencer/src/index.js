@@ -96,11 +96,11 @@ export function apply(ctx, config = {}) {
       name: 'influencer_generate_multiview',
       description: 'Derive a 16:9 multi-view turnaround sheet from a completed character task and attach it to the character in Asset Library.',
       parameters: objectParams({
-        parentTaskId: { type: 'string', description: 'Source character task ID' },
+        parentTaskId: { type: 'string', required: true, description: 'Source character task ID' },
         request_id: { type: 'string', description: 'Optional idempotency key' },
         wait: { type: 'boolean', description: 'Wait for completion and attach to character asset (default true)' },
         timeoutSec: { type: 'number', description: 'Maximum wait seconds when wait=true (default 600)' },
-      }, ['parentTaskId']),
+      }),
       output: jsonOut,
       execute: (args, exec) => service.generateMultiView(args, exec),
     }), 'influencer_generate_multiview')
@@ -111,6 +111,7 @@ export function apply(ctx, config = {}) {
       parameters: objectParams({
         subject_images: {
           type: 'array',
+          required: true,
           description: '1 to 3 subject image URLs, local paths, or asset:<id> references',
           items: { type: 'string' },
         },
@@ -130,7 +131,7 @@ export function apply(ctx, config = {}) {
         request_id: { type: 'string', description: 'Optional idempotency key' },
         wait: { type: 'boolean', description: 'Wait for completion and auto-ingest to Asset Library (default true)' },
         timeoutSec: { type: 'number', description: 'Maximum wait seconds when wait=true (default 600)' },
-      }, ['subject_images']),
+      }),
       output: jsonOut,
       execute: (args, exec) => service.generateStyling(args, exec),
     }), 'influencer_generate_styling')
@@ -139,9 +140,10 @@ export function apply(ctx, config = {}) {
       name: 'influencer_plan_recreate',
       description: 'Analyze a reference video and 1-30 subject images in OmniMux cloud to compile a recreation prompt before calling influencer_generate_motion(mode="recreate").',
       parameters: objectParams({
-        video_url: { type: 'string', description: 'Reference video URL, local path, or asset:<id> (max 64MB)' },
+        video_url: { type: 'string', required: true, description: 'Reference video URL, local path, or asset:<id> (max 64MB)' },
         image_urls: {
           type: 'array',
+          required: true,
           description: '1 to 30 subject/reference image URLs, local paths, or asset:<id>',
           items: { type: 'string' },
         },
@@ -154,7 +156,7 @@ export function apply(ctx, config = {}) {
         resolution: { type: 'string', description: '480p | 720p | 1080p (default 720p)' },
         wait: { type: 'boolean', description: 'Wait for compiled prompt result (default true)' },
         timeoutSec: { type: 'number', description: 'Maximum wait seconds when wait=true (default 600)' },
-      }, ['video_url', 'image_urls']),
+      }),
       output: jsonOut,
       execute: (args, exec) => service.planRecreate(args, exec),
     }), 'influencer_plan_recreate')
@@ -241,11 +243,11 @@ export function apply(ctx, config = {}) {
       name: 'influencer_save_asset',
       description: 'Explicitly sync and save a cloud Character Studio task artifact (character sheet, multiview, styling, or video) to the local Desktop Asset Library.',
       parameters: objectParams({
-        taskId: { type: 'string', description: 'Cloud task ID whose artifact should be saved locally' },
+        taskId: { type: 'string', required: true, description: 'Cloud task ID whose artifact should be saved locally' },
         name: { type: 'string', description: 'Optional local asset display name (max 40 chars)' },
         description: { type: 'string', description: 'Optional asset description' },
         assetType: { type: 'string', description: 'character | custom (defaults to character for images, custom for videos; legacy material maps to custom)' },
-      }, ['taskId']),
+      }),
       output: jsonOut,
       execute: (args) => service.saveAsset(args),
     }), 'influencer_save_asset')

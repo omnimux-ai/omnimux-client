@@ -301,16 +301,17 @@ export function apply(ctx, config) {
     }),
     output: jsonOut,
     async execute(args) {
-      const scope = args.scope
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const scope = safeArgs.scope
       if (scope === 'assets') {
-        const type = typeof args.type === 'string' && args.type.trim() !== '' ? args.type.trim() : ''
+        const type = typeof safeArgs.type === 'string' && safeArgs.type.trim() !== '' ? safeArgs.type.trim() : ''
         return { assets: library.list(type ? { type } : {}) }
       }
       if (scope === 'mappings') {
         return { mappings: mappings.list() }
       }
       if (scope === 'mapping_files') {
-        const id = typeof args.mapping_id === 'string' ? args.mapping_id : ''
+        const id = typeof safeArgs.mapping_id === 'string' ? safeArgs.mapping_id : ''
         if (!id) throw new AssetsError('mapping-not-found', 'mapping_id is required when scope is mapping_files')
         const mapping = mappings.get(id)
         if (!mapping) throw new AssetsError('mapping-not-found', `no mapping ${id}`)
@@ -318,7 +319,7 @@ export function apply(ctx, config) {
         return { mapping: mappings.getView(id), files }
       }
       if (scope === 'artifacts') {
-        const type = typeof args.type === 'string' && args.type.trim() !== '' ? args.type.trim() : ''
+        const type = typeof safeArgs.type === 'string' && safeArgs.type.trim() !== '' ? safeArgs.type.trim() : ''
         return { artifacts: artifacts.list(type ? { type } : {}) }
       }
       throw new AssetsError('invalid-scope', `unknown scope ${String(scope)}`)
@@ -341,13 +342,14 @@ export function apply(ctx, config) {
     }),
     output: jsonOut,
     async execute(args) {
-      const query = typeof args.query === 'string' ? args.query : ''
-      const type = typeof args.type === 'string' && args.type.trim() !== '' ? args.type.trim() : ''
-      const subCategory = typeof args.sub_category === 'string' && args.sub_category.trim() !== '' ? args.sub_category.trim() : ''
-      const mediaType = typeof args.media_type === 'string' && args.media_type.trim() !== '' ? args.media_type.trim() : ''
-      const limit = Math.min(50, Math.max(1, Number(args.limit) || 10))
-      const offset = Math.max(0, Number(args.offset) || 0)
-      const includeFacets = args.include_facets === true
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const query = typeof safeArgs.query === 'string' ? safeArgs.query : ''
+      const type = typeof safeArgs.type === 'string' && safeArgs.type.trim() !== '' ? safeArgs.type.trim() : ''
+      const subCategory = typeof safeArgs.sub_category === 'string' && safeArgs.sub_category.trim() !== '' ? safeArgs.sub_category.trim() : ''
+      const mediaType = typeof safeArgs.media_type === 'string' && safeArgs.media_type.trim() !== '' ? safeArgs.media_type.trim() : ''
+      const limit = Math.min(50, Math.max(1, Number(safeArgs.limit) || 10))
+      const offset = Math.max(0, Number(safeArgs.offset) || 0)
+      const includeFacets = safeArgs.include_facets === true
       const isCloudOnlyCategory = Boolean(type && type !== 'all' && !LOCAL_ASSET_TYPES.has(type))
       const hasCloudOnlyFilter = isCloudOnlyCategory || Boolean(subCategory) || Boolean(mediaType)
       const localAssets = hasCloudOnlyFilter
@@ -358,9 +360,9 @@ export function apply(ctx, config) {
       let cloudFacets
       let cloudSearched = false
       let cloudError = ''
-      const wantCloud = args.include_cloud !== false
+      const wantCloud = safeArgs.include_cloud !== false
         && typeof cloud?.search === 'function'
-        && (args.include_cloud === true || hasCloudOnlyFilter || includeFacets || localAssets.length === 0)
+        && (safeArgs.include_cloud === true || hasCloudOnlyFilter || includeFacets || localAssets.length === 0)
       if (wantCloud) {
         cloudSearched = true
         try {
@@ -379,7 +381,7 @@ export function apply(ctx, config) {
           cloudFacets = cloudRes?.facets
         } catch (error) {
           console.debug?.('[omnimux-assets] cloud search failed:', error?.message || error)
-          if (args.include_cloud === true || hasCloudOnlyFilter || includeFacets) {
+          if (safeArgs.include_cloud === true || hasCloudOnlyFilter || includeFacets) {
             cloudError = error instanceof Error ? error.message : String(error)
           }
         }
@@ -411,13 +413,14 @@ export function apply(ctx, config) {
     }),
     output: jsonOut,
     async execute(args) {
-      const id = typeof args.id === 'string' ? args.id.trim() : ''
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const id = typeof safeArgs.id === 'string' ? safeArgs.id.trim() : ''
       if (!id) throw new AssetsError('invalid-argument', 'id is required')
       if (!cloud) throw new AssetsError('catalog-unavailable', 'cloud catalog is not mounted')
       let refusedForPurpose = false
       try {
         await cloud.readyGatewayCache()
-        const asset = await cloud.saveToLocal(id, { name: args.name, type: args.type, variant: args.variant, revision: args.revision })
+        const asset = await cloud.saveToLocal(id, { name: safeArgs.name, type: safeArgs.type, variant: safeArgs.variant, revision: safeArgs.revision })
         const hubEvents = ctx.get?.('hubEvents')
         hubEvents?.emit({
           type: 'omnimux:assets:changed',
@@ -493,13 +496,14 @@ export function apply(ctx, config) {
     }),
     output: jsonOut,
     async execute(args) {
-      if (args && typeof args === 'object' && Object.hasOwn(args, 'artifact_id') && args.artifact_id !== undefined) {
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      if (Object.hasOwn(safeArgs, 'artifact_id') && safeArgs.artifact_id !== undefined) {
         const promoted = await promoter.promoteArtifact({
-          artifact_id: args.artifact_id,
-          name: args.name,
-          type: args.type,
-          description: args.description,
-          tags: args.tags,
+          artifact_id: safeArgs.artifact_id,
+          name: safeArgs.name,
+          type: safeArgs.type,
+          description: safeArgs.description,
+          tags: safeArgs.tags,
         })
         return {
           ok: true,
@@ -507,11 +511,11 @@ export function apply(ctx, config) {
           ...(promoted.alreadyPromoted ? { already_promoted: true } : {}),
         }
       }
-      const name = typeof args.name === 'string' ? args.name : ''
-      const type = typeof args.type === 'string' ? args.type : 'custom'
-      const description = typeof args.description === 'string' ? args.description : ''
-      const tags = Array.isArray(args.tags) ? args.tags : []
-      const files = Array.isArray(args.files) ? args.files : []
+      const name = typeof safeArgs.name === 'string' ? safeArgs.name : ''
+      const type = typeof safeArgs.type === 'string' ? safeArgs.type : 'custom'
+      const description = typeof safeArgs.description === 'string' ? safeArgs.description : ''
+      const tags = Array.isArray(safeArgs.tags) ? safeArgs.tags : []
+      const files = Array.isArray(safeArgs.files) ? safeArgs.files : []
       const asset = await library.add({ name, type, description, tags, files })
       emitChanged('create', asset)
       return { ok: true, asset }
@@ -544,15 +548,16 @@ export function apply(ctx, config) {
     }),
     output: jsonOut,
     async execute(args) {
-      const id = typeof args.id === 'string' ? args.id : ''
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const id = typeof safeArgs.id === 'string' ? safeArgs.id : ''
       const existing = library.get(id)
       if (!existing) throw new AssetsError('asset-not-found', `no asset ${id}`)
       const patch = {}
-      if (typeof args.name === 'string') patch.name = args.name
-      if (typeof args.type === 'string') patch.type = args.type
-      if (typeof args.description === 'string') patch.description = args.description
-      if (Array.isArray(args.tags)) patch.tags = args.tags
-      if (Array.isArray(args.files)) patch.files = args.files
+      if (typeof safeArgs.name === 'string') patch.name = safeArgs.name
+      if (typeof safeArgs.type === 'string') patch.type = safeArgs.type
+      if (typeof safeArgs.description === 'string') patch.description = safeArgs.description
+      if (Array.isArray(safeArgs.tags)) patch.tags = safeArgs.tags
+      if (Array.isArray(safeArgs.files)) patch.files = safeArgs.files
       const asset = await library.update(existing.id, patch)
       const hubEvents = ctx.get?.('hubEvents')
       hubEvents?.emit({
@@ -584,10 +589,11 @@ export function apply(ctx, config) {
     }),
     output: jsonOut,
     async execute(args) {
-      if (args.confirm !== true) {
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      if (safeArgs.confirm !== true) {
         throw new AssetsError('confirmation-required', 'assets_delete is destructive; confirm must be explicitly true')
       }
-      const id = typeof args.id === 'string' ? args.id : ''
+      const id = typeof safeArgs.id === 'string' ? safeArgs.id : ''
       const existing = library.get(id)
       if (!existing) throw new AssetsError('asset-not-found', `no asset ${id}`)
       library.remove(existing.id)
@@ -622,13 +628,14 @@ export function apply(ctx, config) {
     }),
     output: jsonOut,
     async execute(args) {
-      const diskPath = resolveAssetUri(args.path)
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const diskPath = resolveAssetUri(safeArgs.path)
       const artifact = artifacts.report(diskPath, {
-        agent: args.agent,
-        run_id: args.run_id,
-        model: args.model,
-        prompt_hash: args.prompt_hash,
-      }, args.title)
+        agent: safeArgs.agent,
+        run_id: safeArgs.run_id,
+        model: safeArgs.model,
+        prompt_hash: safeArgs.prompt_hash,
+      }, safeArgs.title)
       const hubEvents = ctx.get?.('hubEvents')
       hubEvents?.emit({
         type: 'omnimux:assets:changed',

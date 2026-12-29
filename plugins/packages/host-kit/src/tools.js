@@ -22,7 +22,24 @@ function hasPlainArrayPrototype(value) {
  * @param {Record<string, Record<string, unknown> & { required?: boolean | string[] }>} fields
  * @param {{ additionalProperties?: boolean }} [opts]
  */
-export function objectParams(fields, { additionalProperties = false } = {}) {
+export function objectParams(fields, opts = undefined) {
+  let additionalProperties = false
+  if (opts !== undefined) {
+    if (typeof opts !== 'object' || opts === null || Array.isArray(opts)) {
+      throw new TypeError('objectParams options must be a plain object ({ additionalProperties?: boolean }); mark required fields with required: true on each field')
+    }
+    for (const key of Object.keys(opts)) {
+      if (key !== 'additionalProperties') {
+        throw new TypeError(`objectParams does not support option "${key}"; mark required fields with required: true on each field`)
+      }
+    }
+    if (opts.additionalProperties !== undefined) {
+      if (typeof opts.additionalProperties !== 'boolean') {
+        throw new TypeError('objectParams additionalProperties option must be a boolean')
+      }
+      additionalProperties = opts.additionalProperties
+    }
+  }
   /** @type {Record<string, unknown>} */
   const properties = {}
   /** @type {string[]} */

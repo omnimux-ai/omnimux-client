@@ -382,4 +382,16 @@ describe('G5: error semantics', () => {
       /无可用媒体/,
     )
   })
+
+  it('requires account_id unless all=true on inspiration_rival_refresh', async () => {
+    const world = makeTools({ limits: WIDE })
+    await assert.rejects(
+      () => world.registered.get('inspiration_rival_refresh').execute({}),
+      /account_id is required unless all=true/,
+    )
+    await assert.rejects(
+      () => world.registered.get('inspiration_rival_refresh').execute(null),
+      /account_id is required unless all=true/,
+    )
+  })
 })

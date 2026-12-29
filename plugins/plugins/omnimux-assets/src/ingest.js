@@ -33,6 +33,141 @@ import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve,
 import { pipeline } from 'node:stream/promises'
 import { openVerifiedSource, storagePath } from './import-sources.js'
 import { AssetsError } from './mappings.js'
+import { resolveDshHome } from './paths.js'
+
+const SENSITIVE_INGEST_SEGMENTS = new Set([
+  '.ssh',
+  '.aws',
+  '.gnupg',
+  '.kube',
+  '.pypirc',
+  '.netrc',
+  '.npmrc',
+  '.git-credentials',
+  'keychains',
+])
+const SAFE_ENV_SUFFIXES = new Set([
+  '.env.example',
+  '.env.sample',
+  '.env.template',
+  '.env.dist',
+  '.env.schema',
+  '.env.defaults',
+])
+const SENSITIVE_INGEST_EXTS = [
+  '.pem',
+  '.p12',
+  '.pfx',
+  '.p8',
+  '.jks',
+  '.keystore',
+  '.ppk',
+  '.kdbx',
+  '.key',
+  '.keychain',
+  '.keychain-db',
+]
+const SAFE_KEY_SUFFIXES = ['.key.example', '.key.sample', '.key.template']
+const PRIVATE_KEY_NAMES = new Set([
+  'id_rsa',
+  'id_ed25519',
+  'id_ed25519_sk',
+  'id_ecdsa',
+  'id_ecdsa_sk',
+  'id_dsa',
+])
+const DSH_SENSITIVE_DIRS = new Set(['credentials', 'tokens', 'cookies', 'secrets'])
+const DSH_SENSITIVE_FILE_RE = /^(tokens\.json|auth\.json|token\.json|credentials(\..+)?|cookies(\..+)?|session[-_]?secret(\..+)?|oauth.*\.json|api[-_]?key.*|secrets?\..+|.*\.pat|\.dsh-viewer-asset-key|\.omnimux-video-preview-key|ext-bridge-token|\.credentials\.yaml)$/iu
+const SENSITIVE_POSIX_PREFIXES = ['/etc', '/private/etc', '/system', '/proc', '/sys', '/dev', '/boot', '/root']
+
+function isSensitiveIngestPath(candidate) {
+  const normalizedPosix = resolve(String(candidate ?? '')).replace(/\\/g, '/').toLowerCase()
+  const segments = normalizedPosix.split('/').filter(Boolean)
+  const base = segments.at(-1) ?? ''
+  for (const seg of segments) {
+    if (SENSITIVE_INGEST_SEGMENTS.has(seg)) return true
+  }
+  if (normalizedPosix.endsWith('/.docker/config.json')) return true
+  if (normalizedPosix.includes('/library/keychains')) return true
+  if (base === '.env' || (base.startsWith('.env.') && !SAFE_ENV_SUFFIXES.has(base))) return true
+  if (PRIVATE_KEY_NAMES.has(base)) return true
+  for (const ext of SENSITIVE_INGEST_EXTS) {
+    if (base.endsWith(ext)) {
+      if (ext === '.key' && SAFE_KEY_SUFFIXES.some((safe) => base.endsWith(safe))) continue
+      return true
+    }
+  }
+  for (const prefix of SENSITIVE_POSIX_PREFIXES) {
+    if (normalizedPosix === prefix || normalizedPosix.startsWith(`${prefix}/`)) return true
+  }
+  if (/^[a-z]:\/windows(?:\/|$)/i.test(normalizedPosix)) return true
+  if (/^[a-z]:\/programdata\/microsoft\/crypto(?:\/|$)/i.test(normalizedPosix)) return true
+
+  const rawDshHome = resolveDshHome()
+  const dshHomes = new Set()
+  const addDshHome = (value) => {
+    const clean = String(value ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+    if (clean) dshHomes.add(clean)
+  }
+  addDshHome(rawDshHome)
+  if (rawDshHome) {
+    addDshHome(storagePath(rawDshHome))
+    try {
+      addDshHome(realpathSync(rawDshHome))
+    } catch (error) {
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
+        console.debug?.('[omnimux-assets] DSH_HOME realpath skipped:', error?.code ?? error)
+      }
+    }
+  }
+  let dshSubpath = null
+  for (const home of dshHomes) {
+    if (normalizedPosix === home || normalizedPosix.startsWith(`${home}/`)) {
+      dshSubpath = normalizedPosix.slice(home.length).replace(/^\/+/, '')
+      break
+    }
+  }
+  if (dshSubpath === null) {
+    const markerIdx = normalizedPosix.indexOf('/.dsh/')
+    if (markerIdx !== -1) dshSubpath = normalizedPosix.slice(markerIdx + '/.dsh/'.length)
+  }
+  if (dshSubpath !== null) {
+    const dshSegs = dshSubpath.split('/').filter(Boolean)
+    const dshBase = dshSegs.at(-1) ?? ''
+    if (dshSegs.some((seg) => DSH_SENSITIVE_DIRS.has(seg))) return true
+    if (dshBase && DSH_SENSITIVE_FILE_RE.test(dshBase)) return true
+  }
+  return false
+}
+
+/**
+ * Reject sensitive credential/system paths on both lexical and resolved targets.
+ * Allows regular media under `$DSH_HOME/omnimux/<plugin>/...`.
+ * @param {string} sourceAbs
+ * @param {Partial<typeof DEFAULT_FS>} [fs]
+ */
+export function assertSafeIngestSource(sourceAbs, fs = DEFAULT_FS) {
+  if (typeof sourceAbs !== 'string' || !sourceAbs.trim() || /[\x00-\x1f\x7f]/.test(sourceAbs)) {
+    throw new AssetsError('path-denied', 'invalid ingest source path')
+  }
+  if (isSensitiveIngestPath(sourceAbs)) {
+    throw new AssetsError('path-denied', 'sensitive source path cannot be ingested')
+  }
+  if (typeof fs?.realpathSync === 'function') {
+    let resolvedReal = ''
+    try {
+      resolvedReal = fs.realpathSync(sourceAbs)
+    } catch (error) {
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
+        console.debug?.('[omnimux-assets] realpathSync check skipped:', error?.code ?? error)
+      }
+      resolvedReal = ''
+    }
+    if (resolvedReal && isSensitiveIngestPath(resolvedReal)) {
+      throw new AssetsError('path-denied', 'sensitive source target cannot be ingested')
+    }
+  }
+}
 
 export const DISK_HEADROOM_BYTES = 500 * 1024 * 1024
 export const DISK_SIZE_FACTOR = 1.5
@@ -207,6 +342,12 @@ export function resolveVaultRelPath(vaultRoot, rel) {
  * @returns {number}
  */
 export function measureBytes(abs, fs = DEFAULT_FS) {
+  if (typeof fs.lstatSync === 'function') {
+    const lst = fs.lstatSync(abs)
+    if (lst.isSymbolicLink()) {
+      throw new AssetsError('path-denied', 'symbolic links are not allowed during ingest')
+    }
+  }
   const info = fs.statSync(abs)
   if (info.isFile()) return Number(info.size) || 0
   if (!info.isDirectory()) return 0
@@ -532,6 +673,7 @@ async function copyOneFile(sourceAbs, destAbs, fs, opts = {}) {
   const tmp = `${canonicalDestAbs}.tmp-${process.pid}-${Date.now()}-${randomBytes(6).toString('hex')}`
   let tmpFd = null
   let tmpIdentity = null
+  let ownedSrcFd = null
   let read = null
   let write = null
   try {
@@ -546,10 +688,32 @@ async function copyOneFile(sourceAbs, destAbs, fs, opts = {}) {
       write = (fs.createWriteStream ?? createWriteStream)('', { fd: tmpFd, autoClose: false, fs: BORROWED_FD_FS })
     }
     const useVerifiedFd = typeof opts.sourceFd === 'number'
-    read = useVerifiedFd
-      ? createReadStream('', { fd: opts.sourceFd, autoClose: false, start: 0, fs: BORROWED_FD_FS })
-      : (fs.createReadStream ? fs.createReadStream(sourceAbs) : createReadStream(sourceAbs))
+    if (useVerifiedFd) {
+      read = createReadStream('', { fd: opts.sourceFd, autoClose: false, start: 0, fs: BORROWED_FD_FS })
+    } else if (fs.createReadStream && fs.createReadStream !== createReadStream) {
+      read = fs.createReadStream(sourceAbs)
+    } else {
+      const opener = fs.openSync ?? openSync
+      try {
+        ownedSrcFd = opener(sourceAbs, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+      } catch (openErr) {
+        if (openErr?.code === 'ELOOP') {
+          throw new AssetsError('path-denied', 'symbolic links are not allowed during ingest')
+        }
+        throw openErr
+      }
+      const srcInfo = (fs.fstatSync ?? fstatSync)(ownedSrcFd)
+      if (!srcInfo.isFile()) {
+        throw new AssetsError('not-a-file', 'source is not a regular file')
+      }
+      read = createReadStream('', { fd: ownedSrcFd, autoClose: false, start: 0, fs: BORROWED_FD_FS })
+    }
     await pipeline(read, write)
+    if (ownedSrcFd !== null) {
+      const fdToClose = ownedSrcFd
+      ownedSrcFd = null
+      closer(fdToClose)
+    }
     if (tmpFd !== null) {
       syncTempFdBestEffort(tmpFd, fs)
       const fdToClose = tmpFd
@@ -589,6 +753,14 @@ async function copyOneFile(sourceAbs, destAbs, fs, opts = {}) {
     } catch {
       // ignore write stream cleanup
     }
+    if (ownedSrcFd !== null) {
+      try {
+        closer(ownedSrcFd)
+      } catch (closeErr) {
+        console.debug?.('[omnimux-assets] async source fd close skipped:', closeErr?.code ?? closeErr)
+      }
+      ownedSrcFd = null
+    }
     if (tmpFd !== null) {
       try {
         closer(tmpFd)
@@ -627,6 +799,13 @@ async function copyTree(sourceAbs, destAbs, fs, opts = {}) {
     }
     return
   }
+  if (typeof fs.lstatSync === 'function') {
+    const lst = fs.lstatSync(sourceAbs)
+    if (lst.isSymbolicLink()) {
+      throw new AssetsError('path-denied', 'symbolic links are not allowed during ingest')
+    }
+  }
+  assertSafeIngestSource(sourceAbs, fs)
   const info = fs.statSync(sourceAbs)
   if (opts.tree && (!info.isDirectory() || opts.tree.dev !== info.dev || opts.tree.ino !== info.ino)) {
     throw new AssetsError('path-denied', 'source directory changed')
@@ -669,10 +848,20 @@ export async function copyIntoVault(opts) {
   if (sourceAbs.includes('\0') || sourceAbs.startsWith('blob:')) {
     throw new AssetsError(sourceAbs.startsWith('blob:') ? 'blob-url-forbidden' : 'invalid-path', 'source path is invalid')
   }
+  if (!useVerifiedFd || sourceAbs) {
+    assertSafeIngestSource(sourceAbs, fs)
+  }
   let info
   try {
+    if (!useVerifiedFd && typeof fs.lstatSync === 'function') {
+      const lst = fs.lstatSync(sourceAbs)
+      if (lst.isSymbolicLink()) {
+        throw new AssetsError('path-denied', 'symbolic links are not allowed during ingest')
+      }
+    }
     info = useVerifiedFd ? (fs.fstatSync ?? fstatSync)(opts.sourceFd) : fs.statSync(sourceAbs)
-  } catch {
+  } catch (err) {
+    if (err instanceof AssetsError) throw err
     throw new AssetsError('path-not-found', `path not found: ${sourceAbs}`)
   }
   if (!info.isFile() && !info.isDirectory()) {
@@ -718,10 +907,18 @@ export function copyIntoVaultSync(opts) {
   const fs = { ...DEFAULT_FS, ...(opts.fs ?? {}) }
   const sourceAbs = String(opts.sourceAbs || '').trim()
   if (!sourceAbs) throw new AssetsError('invalid-path', 'source path is required')
+  assertSafeIngestSource(sourceAbs, fs)
   let info
   try {
+    if (typeof fs.lstatSync === 'function') {
+      const lst = fs.lstatSync(sourceAbs)
+      if (lst.isSymbolicLink()) {
+        throw new AssetsError('path-denied', 'symbolic links are not allowed during ingest')
+      }
+    }
     info = fs.statSync(sourceAbs)
-  } catch {
+  } catch (err) {
+    if (err instanceof AssetsError) throw err
     throw new AssetsError('path-not-found', `path not found: ${sourceAbs}`)
   }
   if (!info.isFile() && !info.isDirectory()) {
@@ -757,6 +954,13 @@ export function copyIntoVaultSync(opts) {
  * @param {{ vaultRoot?: string, trustedRoot?: string }} [opts]
  */
 function copyTreeSync(sourceAbs, destAbs, fs, opts = {}) {
+  if (typeof fs.lstatSync === 'function') {
+    const lst = fs.lstatSync(sourceAbs)
+    if (lst.isSymbolicLink()) {
+      throw new AssetsError('path-denied', 'symbolic links are not allowed during ingest')
+    }
+  }
+  assertSafeIngestSource(sourceAbs, fs)
   const info = fs.statSync(sourceAbs)
   if (info.isFile()) {
     const destDir = dirname(destAbs)
@@ -788,7 +992,7 @@ function copyTreeSync(sourceAbs, destAbs, fs, opts = {}) {
         tmpIdentity = opened.identity
         verifyDestDirUnchangedSync(destDir, opts.vaultRoot, fs, opts.trustedRoot, verifiedDestDir)
         assertOwnedTempPathSync(tmp, tmpIdentity, fs)
-        srcFd = opener(sourceAbs, constants.O_RDONLY)
+        srcFd = opener(sourceAbs, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
         const buf = Buffer.allocUnsafe(64 * 1024)
         for (;;) {
           const bytesRead = reader(srcFd, buf, 0, buf.length, null)
@@ -840,8 +1044,8 @@ function copyTreeSync(sourceAbs, destAbs, fs, opts = {}) {
       if (srcFd !== null) {
         try {
           closer(srcFd)
-        } catch {
-          // ignore close failure on sync source fd
+        } catch (error) {
+          console.debug?.('[omnimux-assets] sync source fd close skipped:', error?.code ?? error)
         }
       }
     }

@@ -44,7 +44,7 @@ export function createWorkflowListTool(deps: WorkflowAgentDeps): AgentToolSpec {
   return {
     name: 'workflow_list',
     description:
-      'List the workflow creative-canvas workspaces of the omnimux-workflow plugin (id, name, version, nodeCount, updatedAt), newest first. Set includeExecutions=true to also get the 5 most recent executions (current process) with status and progress. Read-only. Use workflow_snapshot to inspect one workspace and workflow_run to execute it.',
+      'List the workflow creative-canvas workspaces of the omnimux-workflow plugin (id, name, version, nodeCount, updatedAt), newest first. Set include_executions=true to also get the 5 most recent executions (current process) with status and progress. Read-only. Use workflow_snapshot to inspect one workspace and workflow_run to execute it.',
     parameters: objectParams({
       include_executions: {
         type: 'boolean',
@@ -396,6 +396,10 @@ export function createWorkflowSnapshotTool(deps: WorkflowAgentDeps): AgentToolSp
       workspace_id: {
         type: 'string',
         description: WORKSPACE_ID_PARAM_DESC,
+      },
+      workspace_name: {
+        type: 'string',
+        description: 'Optional workspace name when workspace_id is omitted.',
       },
       include_nodes: {
         type: 'boolean',

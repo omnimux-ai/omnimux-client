@@ -314,10 +314,11 @@ export function apply(ctx, config = {}) {
     }, { additionalProperties: false }),
     output: jsonOut,
     async execute(args, exec) {
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
       return sanitizeLosslessJson(await processApi.execute({
-        capability: args.capability,
-        input: args.input,
-        dest: args.dest,
+        capability: safeArgs.capability,
+        input: safeArgs.input,
+        dest: safeArgs.dest,
         signal: exec?.signal,
       }))
     },
@@ -344,7 +345,7 @@ export function apply(ctx, config = {}) {
       },
       max_edge: {
         type: 'number',
-        description: 'Long-edge resize before inference (overrides the mode default; -1 = mode default, 0 = source rounded to multiples of 14).',
+        description: 'Long-edge resize before inference (integer >= 0; omit for mode default, 0 = source rounded to multiples of 14).',
       },
       invert: {
         type: 'boolean',
@@ -378,21 +379,22 @@ export function apply(ctx, config = {}) {
     }),
     output: jsonOut,
     async execute(args, exec) {
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
       return sanitizeLosslessJson(await processApi.execute({
         capability: 'video_depth',
         input: {
-          videoUrl: args.video,
-          mode: args.mode,
-          maxEdge: args.max_edge,
-          invert: args.invert,
-          sideBySide: args.side_by_side,
-          keepAudio: args.keep_audio,
-          startSeconds: args.start_seconds,
-          durationSeconds: args.duration_seconds,
-          provider: args.provider,
-          fps: args.fps,
+          videoUrl: safeArgs.video,
+          mode: safeArgs.mode,
+          maxEdge: safeArgs.max_edge,
+          invert: safeArgs.invert,
+          sideBySide: safeArgs.side_by_side,
+          keepAudio: safeArgs.keep_audio,
+          startSeconds: safeArgs.start_seconds,
+          durationSeconds: safeArgs.duration_seconds,
+          provider: safeArgs.provider,
+          fps: safeArgs.fps,
         },
-        dest: args.dest,
+        dest: safeArgs.dest,
         signal: exec?.signal,
       }))
     },
@@ -416,21 +418,22 @@ export function apply(ctx, config = {}) {
     }),
     output: jsonOut,
     async execute(args, exec) {
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
       return sanitizeLosslessJson(await processApi.execute({
         capability: 'video_matting',
         input: {
-          videoUrl: args.video,
-          engine: args.engine,
-          mode: args.mode,
-          background: args.background,
-          backgroundColor: args.background_color,
-          edgeBlur: args.edge_blur,
-          keyColor: args.key_color,
-          similarity: args.similarity,
-          blend: args.blend,
-          keepAudio: args.keep_audio,
+          videoUrl: safeArgs.video,
+          engine: safeArgs.engine,
+          mode: safeArgs.mode,
+          background: safeArgs.background,
+          backgroundColor: safeArgs.background_color,
+          edgeBlur: safeArgs.edge_blur,
+          keyColor: safeArgs.key_color,
+          similarity: safeArgs.similarity,
+          blend: safeArgs.blend,
+          keepAudio: safeArgs.keep_audio,
         },
-        dest: args.dest,
+        dest: safeArgs.dest,
         signal: exec?.signal,
       }))
     },
@@ -492,14 +495,15 @@ export function apply(ctx, config = {}) {
     }),
     output: jsonOut,
     async execute(args, exec) {
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
       return sanitizeLosslessJson(await executeVideoAnalyze({
-        video: args.video,
-        dest: args.dest,
-        model: args.model,
-        maxTokens: args.max_tokens,
-        notes: args.notes,
-        forensics: args.forensics,
-        audioAnalysis: args.audio_analysis,
+        video: safeArgs.video,
+        dest: safeArgs.dest,
+        model: safeArgs.model,
+        maxTokens: safeArgs.max_tokens,
+        notes: safeArgs.notes,
+        forensics: safeArgs.forensics,
+        audioAnalysis: safeArgs.audio_analysis,
         sessionId: exec?.agent?.session?.id,
         signal: exec?.signal,
         headlessSkill: getHeadlessSkill(),
@@ -561,17 +565,18 @@ export function apply(ctx, config = {}) {
     }),
     output: jsonOut,
     async execute(args, exec) {
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
       return sanitizeLosslessJson(await executeVideoReversePrompt({
-        video: args.video,
-        dest: args.dest,
-        appendixDest: args.appendix_dest,
-        identityMode: args.identity_mode,
-        duration: args.duration,
-        aspect: args.aspect,
-        notes: args.notes,
-        productOrPropSwap: args.product_or_prop_swap,
-        model: args.model,
-        maxTokens: args.max_tokens,
+        video: safeArgs.video,
+        dest: safeArgs.dest,
+        appendixDest: safeArgs.appendix_dest,
+        identityMode: safeArgs.identity_mode,
+        duration: safeArgs.duration,
+        aspect: safeArgs.aspect,
+        notes: safeArgs.notes,
+        productOrPropSwap: safeArgs.product_or_prop_swap,
+        model: safeArgs.model,
+        maxTokens: safeArgs.max_tokens,
         sessionId: exec?.agent?.session?.id,
         signal: exec?.signal,
         headlessSkill: getHeadlessSkill(),
