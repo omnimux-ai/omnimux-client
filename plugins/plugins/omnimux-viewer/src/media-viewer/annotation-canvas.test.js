@@ -3,8 +3,13 @@ import { describe, it } from 'node:test';
 import {
   ANNOTATION_COLORS,
   compositeAnnotatedImage,
+  compositeAnnotatedVideoFrame,
+  dataUrlToPngFile,
   describeStrokeBoundsHint,
+  formatMultiframeChatPrompt,
+  formatVideoTimecode,
   normalizeStrokePoint,
+  renderPinsToContext,
   renderStrokesToContext,
 } from './annotation-canvas.js';
 
@@ -26,6 +31,8 @@ function createFakeCtx() {
     strokeRect: (x, y, w, h) => ops.push(['strokeRect', x, y, w, h]),
     arc: (x, y, r) => ops.push(['arc', x, y, r]),
     fill: () => ops.push(['fill']),
+    fillRect: (x, y, w, h) => ops.push(['fillRect', x, y, w, h]),
+    fillText: (text, x, y) => ops.push(['fillText', text, x, y]),
     drawImage: (...args) => ops.push(['drawImage', ...args]),
   };
 }
@@ -104,5 +111,82 @@ describe('annotation-canvas vector helpers', () => {
     assert.equal(result.dataUrl, null);
     assert.equal(result.tainted, true);
     assert.match(result.fallbackHint, /框选: x 20%-70%, y 30%-80%/);
+  });
+
+  it('formats video timecode and renders pins onto composite video frames', () => {
+    assert.equal(formatVideoTimecode(-5), '00:00.0');
+    assert.equal(formatVideoTimecode(8.64), '00:08.6');
+    assert.equal(formatVideoTimecode(65.2), '01:05.2');
+
+    const ctx = createFakeCtx();
+    renderPinsToContext(ctx, 1000, 500, [{ index: 2, xPercent: 50, yPercent: 40 }]);
+    assert.ok(ctx.ops.some((op) => op[0] === 'fillText' && op[1] === '2'));
+
+    const videoEl = { videoWidth: 1920, videoHeight: 1080, currentTime: 4.5 };
+    const created = { width: 0, height: 0, ctx: createFakeCtx() };
+    const ok = compositeAnnotatedVideoFrame(
+      videoEl,
+      [{ kind: 'rect', points: [{ x: 0.1, y: 0.1 }, { x: 0.4, y: 0.4 }] }],
+      [{ index: 1, xPercent: 60, yPercent: 50, text: '瓶身高光' }],
+      {
+        timestampSec: 4.5,
+        createCanvas: () => ({
+          set width(v) { created.width = v; },
+          get width() { return created.width; },
+          set height(v) { created.height = v; },
+          get height() { return created.height; },
+          getContext: () => created.ctx,
+          toDataURL: (mime) => `data:${mime};base64,AAAA`,
+        }),
+      },
+    );
+    assert.equal(created.width, 1280);
+    assert.equal(created.height, 720);
+    assert.equal(ok.dataUrl, 'data:image/png;base64,AAAA');
+    assert.equal(ok.tainted, false);
+    assert.ok(created.ctx.ops.some((op) => op[0] === 'fillText' && op[1] === '00:04.5'));
+  });
+
+  it('degrades cross-origin video frame export explicitly and formats zero-middot prompts', () => {
+    const videoEl = { videoWidth: 640, videoHeight: 360, currentTime: 7.1 };
+    const tainted = compositeAnnotatedVideoFrame(
+      videoEl,
+      [{ kind: 'rect', points: [{ x: 0.2, y: 0.2 }, { x: 0.8, y: 0.6 }] }],
+      [],
+      {
+        timestampSec: 7.1,
+        createCanvas: () => ({
+          width: 0,
+          height: 0,
+          getContext: () => createFakeCtx(),
+          toDataURL: () => {
+            const err = new Error('Tainted canvas');
+            err.name = 'SecurityError';
+            throw err;
+          },
+        }),
+      },
+    );
+    assert.equal(tainted.dataUrl, null);
+    assert.equal(tainted.tainted, true);
+    assert.match(tainted.fallbackHint, /时间码 00:07\.1/);
+    assert.match(tainted.fallbackHint, /框选: x 20%-80%, y 20%-60%/);
+
+    const file = dataUrlToPngFile('data:image/png;base64,AAAA', 'frame-1.png');
+    assert.equal(file.name, 'frame-1.png');
+    assert.equal(file.type, 'image/png');
+
+    const prompt = formatMultiframeChatPrompt({
+      title: '成片.mp4',
+      mediaType: 'video',
+      frameNotes: [
+        { timecode: '00:03.2', comment: '价格标签缩小', snapshotDataUrl: 'data:image/png;base64,AAAA', tainted: false, pins: [] },
+        { timecode: '00:07.1', comment: '外链帧', snapshotDataUrl: null, tainted: true, fallbackHint: tainted.fallbackHint },
+      ],
+    });
+    assert.equal(prompt.includes('\u00b7'), false);
+    assert.match(prompt, /共 2 帧/);
+    assert.match(prompt, /\[00:03\.2\] 价格标签缩小/);
+    assert.match(prompt, /外链无法截帧/);
   });
 });

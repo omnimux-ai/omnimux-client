@@ -1,14 +1,15 @@
 /**
- * VideoToolbarCustomizeModal — 5-slot pinned toolbar editor for video nodes.
+ * VideoToolbarCustomizeModal — WYSIWYG horizontal 5-slot pinned toolbar editor.
  *
- * Supports pointer drag-and-drop reorder, accessible move up/down buttons,
- * removing slots, adding tools from the registry pool, resetting to defaults,
- * and Escape dismissal with focus restoration.
+ * Renders pinned tools as a horizontal capsule rail inside a darkroom preview
+ * stage with drag-and-drop reorder, accessible move left/right buttons, remove
+ * triggers, empty slots, tonal candidate chips, reset, and Escape dismissal
+ * with focus restoration.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, GripVertical, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { ChevronLeft, GripVertical, Plus, RotateCcw, X } from 'lucide-react';
 import {
   DEFAULT_PINNED_VIDEO_TOOLS,
   MAX_PINNED_VIDEO_TOOLS,
@@ -47,6 +48,7 @@ export const VideoToolbarCustomizeModal: React.FC<VideoToolbarCustomizeModalProp
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
+  const backdropMouseDownRef = useRef(false);
   const latestPinnedRef = useRef<readonly VideoToolId[]>(pinnedTools);
   latestPinnedRef.current = pinnedTools;
 
@@ -117,10 +119,17 @@ export const VideoToolbarCustomizeModal: React.FC<VideoToolbarCustomizeModalProp
       role="presentation"
       onMouseDown={(event) => {
         stopToolbarNativeEvent(event);
-        if (event.target === event.currentTarget) onClose();
+        backdropMouseDownRef.current = event.target === event.currentTarget;
       }}
       onPointerDown={stopToolbarNativeEvent}
-      onClick={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        const startedOnBackdrop = backdropMouseDownRef.current;
+        backdropMouseDownRef.current = false;
+        if (startedOnBackdrop && event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div
         className="wf-video-tools-dialog"
@@ -131,7 +140,12 @@ export const VideoToolbarCustomizeModal: React.FC<VideoToolbarCustomizeModalProp
       >
         <div className="wf-video-tools-dialog__header">
           <div>
-            <h2 className="wf-video-tools-dialog__title">{t('videoTools.customize.title')}</h2>
+            <div className="wf-video-tools-dialog__title-row">
+              <h2 className="wf-video-tools-dialog__title">{t('videoTools.customize.title')}</h2>
+              <span className="wf-video-tools-counter" data-video-toolbar-counter="true">
+                {draft.length} / {MAX_PINNED_VIDEO_TOOLS}
+              </span>
+            </div>
             <p className="wf-video-tools-dialog__desc">{t('videoTools.customize.desc')}</p>
           </div>
           <button
@@ -145,93 +159,112 @@ export const VideoToolbarCustomizeModal: React.FC<VideoToolbarCustomizeModalProp
           </button>
         </div>
 
-        <div className="wf-video-tools-slots" role="list" aria-label={t('videoTools.customize.pinnedLabel')}>
-          {draft.map((toolId, index) => {
-            const def = getVideoToolDef(toolId);
-            if (!def) return null;
-            return (
-              <div
-                key={toolId}
-                role="listitem"
-                draggable
-                className={`wf-video-tools-slot-row${dragOverIndex === index ? ' wf-video-tools-slot-row--dragover' : ''}`}
-                data-pinned-slot-id={toolId}
-                onDragStart={() => setDragIndex(index)}
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  if (dragOverIndex !== index) setDragOverIndex(index);
-                }}
-                onDragLeave={() => {
-                  if (dragOverIndex === index) setDragOverIndex(null);
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  if (dragIndex !== null && dragIndex !== index) {
-                    handleMove(dragIndex, index);
-                  }
-                  setDragIndex(null);
-                  setDragOverIndex(null);
-                }}
-                onDragEnd={() => {
-                  setDragIndex(null);
-                  setDragOverIndex(null);
-                }}
-              >
-                <div className="wf-video-tools-slot-lead">
-                  <GripVertical size={14} className="wf-floating-top-pill__icon" aria-hidden="true" />
-                  <span className="wf-video-tools-slot-index">{index + 1}</span>
+        <div className="wf-video-tools-stage">
+          <div className="wf-video-tools-stage__label">{t('videoTools.customize.previewLabel')}</div>
+          <div className="wf-video-tools-rail" role="list" aria-label={t('videoTools.customize.pinnedLabel')}>
+            {draft.map((toolId, index) => {
+              const def = getVideoToolDef(toolId);
+              if (!def) return null;
+              const isDragging = dragIndex === index;
+              const isDragOver = dragOverIndex === index;
+              return (
+                <div
+                  key={toolId}
+                  role="listitem"
+                  draggable
+                  className={[
+                    'wf-video-tools-slot-pill',
+                    isDragging ? 'wf-video-tools-slot-pill--dragging' : '',
+                    isDragOver ? 'wf-video-tools-slot-pill--dragover' : '',
+                  ].filter(Boolean).join(' ')}
+                  data-pinned-slot-id={toolId}
+                  onDragStart={() => setDragIndex(index)}
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    if (dragOverIndex !== index) setDragOverIndex(index);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverIndex === index) setDragOverIndex(null);
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    if (dragIndex !== null && dragIndex !== index) {
+                      handleMove(dragIndex, index);
+                    }
+                    setDragIndex(null);
+                    setDragOverIndex(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragIndex(null);
+                    setDragOverIndex(null);
+                  }}
+                >
+                  <GripVertical size={12} className="wf-video-tools-slot-grip" aria-hidden="true" />
                   {renderToolIcon?.(def.iconKey)}
                   <span className="wf-video-tools-slot-name">{t(def.labelKey)}</span>
+                  <div className="wf-video-tools-slot-pill__actions">
+                    <button
+                      type="button"
+                      className="wf-video-tools-slot-mini-btn"
+                      disabled={index === 0}
+                      aria-label={t('videoTools.customize.moveLeft')}
+                      title={t('videoTools.customize.moveLeft')}
+                      onClick={() => handleMove(index, index - 1)}
+                    >
+                      <ChevronLeft size={12} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="wf-video-tools-slot-mini-btn"
+                      disabled={index === draft.length - 1}
+                      aria-label={t('videoTools.customize.moveRight')}
+                      title={t('videoTools.customize.moveRight')}
+                      onClick={() => handleMove(index, index + 1)}
+                    >
+                      <ChevronLeft size={12} className="wf-video-tools-icon--flip" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="wf-video-tools-slot-mini-btn wf-video-tools-slot-mini-btn--remove"
+                      aria-label={t('videoTools.customize.remove')}
+                      title={t('videoTools.customize.remove')}
+                      onClick={() => handleRemove(toolId)}
+                    >
+                      <X size={11} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
-                <div className="wf-video-tools-slot-actions">
-                  <button
-                    type="button"
-                    className="wf-video-tools-icon-btn"
-                    disabled={index === 0}
-                    aria-label={t('videoTools.customize.moveUp')}
-                    title={t('videoTools.customize.moveUp')}
-                    onClick={() => handleMove(index, index - 1)}
-                  >
-                    <ArrowUp size={14} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="wf-video-tools-icon-btn"
-                    disabled={index === draft.length - 1}
-                    aria-label={t('videoTools.customize.moveDown')}
-                    title={t('videoTools.customize.moveDown')}
-                    onClick={() => handleMove(index, index + 1)}
-                  >
-                    <ArrowDown size={14} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="wf-video-tools-icon-btn"
-                    aria-label={t('videoTools.customize.remove')}
-                    title={t('videoTools.customize.remove')}
-                    onClick={() => handleRemove(toolId)}
-                  >
-                    <Trash2 size={14} aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
 
-          {Array.from({ length: emptySlotCount }).map((_, idx) => (
-            <div
-              key={`empty-${idx}`}
-              role="listitem"
-              className="wf-video-tools-slot-row wf-video-tools-slot-row--empty"
-            >
-              <span className="wf-video-tools-slot-index">{draft.length + idx + 1}</span>
-              <span>{t('videoTools.customize.emptySlot')}</span>
-            </div>
-          ))}
+            {Array.from({ length: emptySlotCount }).map((_, idx) => (
+              <div
+                key={`empty-${idx}`}
+                role="listitem"
+                className="wf-video-tools-slot-pill wf-video-tools-slot-pill--empty"
+                data-empty-slot-index={draft.length + idx + 1}
+              >
+                <span className="wf-video-tools-slot-index">{draft.length + idx + 1}</span>
+                <span>{t('videoTools.customize.emptySlot')}</span>
+              </div>
+            ))}
+
+            <span className="wf-video-tools-rail__tail" aria-hidden="true">
+              <span className="wf-video-tools-rail__divider" />
+              <span className="wf-video-tools-rail__more">
+                {t('videoTools.customize.morePreview')}
+              </span>
+            </span>
+          </div>
         </div>
 
         <div className="wf-video-tools-candidates">
-          <div className="wf-video-tools-section-label">{t('videoTools.customize.availableLabel')}</div>
+          <div className="wf-video-tools-candidates__head">
+            <span className="wf-video-tools-section-label">{t('videoTools.customize.availableLabel')}</span>
+            <span className="wf-video-tools-candidates__count">
+              {draft.length} / {MAX_PINNED_VIDEO_TOOLS}
+            </span>
+          </div>
           {candidates.length === 0 ? (
             <p className="wf-video-tools-empty-hint">{t('videoTools.customize.allPinned')}</p>
           ) : (

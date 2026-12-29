@@ -56,6 +56,13 @@ function stubModules(source) {
     createEventsClient: () => ({ connect() {}, disconnect() {} }),
     installHubEventsGlobal: () => () => {},
   })
+  modules.set('./interactive-confirm/store.js', {
+    OMNIMUX_APPROVAL_KIND: 'omnimux-approval',
+    getGlobalInteractiveConfirmStore: () => ({
+      attachUiSession: () => () => {},
+      bindEvents: () => () => {},
+    }),
+  })
   modules.set('../hmr/client.js', { installWebSocketHmr: () => ({ dispose() {} }) })
   return modules
 }

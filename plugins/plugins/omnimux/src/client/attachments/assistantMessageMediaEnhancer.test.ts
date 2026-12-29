@@ -725,7 +725,7 @@ test('assistantMessageMediaEnhancer: property invariant across media counts, typ
   }
 });
 
-test('image tail opens fullscreen preview when host is mounted while canvas pill and video stay split', async () => {
+test('image and video tails open fullscreen preview when host is mounted while canvas pill stays split', async () => {
   const store = getGlobalMediaViewerStore();
   const unregister = store.registerFullscreenHost();
   try {
@@ -764,6 +764,7 @@ test('image tail opens fullscreen preview when host is mounted while canvas pill
     const imageMain = doc.querySelector('[data-omx-media-turn="901"] .omx-chat-media-tail__main') as HTMLElement;
     const imagePill = doc.querySelector('[data-omx-media-turn="901"] .omx-chat-media-tail__canvas-btn') as HTMLElement;
     const videoCard = doc.querySelector('[data-omx-media-turn="902"] .omx-chat-media-tail__card') as HTMLElement;
+    const videoPill = doc.querySelector('[data-omx-media-turn="902"] .omx-chat-media-tail__canvas-btn') as HTMLElement;
 
     imageMain.click();
     await new Promise((r) => setTimeout(r, 0));
@@ -779,6 +780,14 @@ test('image tail opens fullscreen preview when host is mounted while canvas pill
 
     openCalls.length = 0;
     videoCard.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(openCalls.length, 0, 'Clicking video tail card must open fullscreen video annotation preview');
+    assert.equal(store.getSnapshot().fullscreenPreview.open, true);
+    assert.equal(store.getSnapshot().fullscreenPreview.source, 'chat-assistant-video');
+    assert.equal(store.getSnapshot().fullscreenPreview.items[0].type, 'video');
+
+    store.closeFullscreenPreview();
+    videoPill.click();
     await new Promise((r) => setTimeout(r, 0));
     assert.deepEqual(openCalls, [{ tabId: 'omnimux:media-viewer', focus: 'split' }]);
   } finally {

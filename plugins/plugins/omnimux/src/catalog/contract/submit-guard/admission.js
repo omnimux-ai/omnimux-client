@@ -16,6 +16,7 @@ import {
   loadDispositions,
 } from '../dispositions.js'
 import { GUARD_CODES } from './codes.js'
+import { solveAssetAssignment } from '../../../../lib/generation-core.js'
 import { operationAcceptsAssets } from './slots.js'
 
 /**
@@ -357,6 +358,8 @@ const MAX_SUGGESTED_FAMILY_MODELS = 5
  *   gatewayMembership?: boolean,
  *   seam?: string,
  *   gateAllows?: Function,
+ *   assets?: import('./normalize.js').LogicalAsset[],
+ *   prompt?: string,
  * }} [opts]
  * @returns {string[]}
  */
@@ -380,6 +383,8 @@ export function findReadySameFamilyModels(index, model, opts = {}) {
     : undefined
   const targetOutputType = opts.outputType || requestedOp?.output?.type || modelOps.find((o) => o?.output?.type)?.output?.type
 
+  const hasMediaAssets = Array.isArray(opts.assets) && opts.assets.some((a) => a && a.type && a.type !== 'text')
+
   /** @type {Array<{ id: string, exactOp: boolean }>} */
   const matches = []
   const seen = new Set()
@@ -399,20 +404,36 @@ export function findReadySameFamilyModels(index, model, opts = {}) {
     ].filter((o) => o && o.listed)
     const readyOps = listedOps.filter((o) => {
       if (targetOutputType && o.output?.type !== targetOutputType) return false
-      return admitOperation({ ...candidate, operations: [o] }, o.id, profiles, {
+      if (!admitOperation({ ...candidate, operations: [o] }, o.id, profiles, {
         requireListed: true,
         gateAllows: opts.gateAllows,
         seam: opts.seam,
-      }).ok
+      }).ok) return false
+      if (hasMediaAssets) {
+        const h3LipSync = isH3AutoDlLipSync(candidate.id, o.id)
+          && (!o.gatewayProtocol || o.gatewayProtocol === 'openai_video')
+        const candidateAssets = h3LipSync
+          ? resolveH3LipSyncSlotAliases(opts.assets, o.inputs)
+          : opts.assets
+        // Reject only hard incompatibilities so unknown metadata (`pending`) does
+        // not hide valid siblings from callers that have not probed size/duration.
+        const solved = solveAssetAssignment(o, candidateAssets, { prompt: opts.prompt }, { strategy: 'legacy', mode: 'accept' })
+        if (solved.status === 'rejected') return false
+      }
+      return true
     })
     if (readyOps.length === 0) continue
     seen.add(candidate.id)
     matches.push({
       id: candidate.id,
-      exactOp: Boolean(requestedOpId && readyOps.some((o) => o.id === requestedOpId)),
+      exactOp: Boolean(requestedOpId && readyOps.some((o) =>
+        o.id === requestedOpId || (Array.isArray(o.aliases) && o.aliases.includes(requestedOpId)))),
     })
   }
 
-  matches.sort((a, b) => Number(b.exactOp) - Number(a.exactOp) || a.id.localeCompare(b.id))
-  return matches.slice(0, MAX_SUGGESTED_FAMILY_MODELS).map((entry) => entry.id)
+  const finalMatches = requestedOpId && matches.some((entry) => entry.exactOp)
+    ? matches.filter((entry) => entry.exactOp)
+    : matches
+  finalMatches.sort((a, b) => Number(b.exactOp) - Number(a.exactOp) || a.id.localeCompare(b.id))
+  return finalMatches.slice(0, MAX_SUGGESTED_FAMILY_MODELS).map((entry) => entry.id)
 }

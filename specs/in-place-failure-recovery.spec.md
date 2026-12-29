@@ -100,7 +100,7 @@
 ## 旧标准变更
 
 - `plugins/plugins/omnimux/src/auth/http-routes.test.js` :: `apply mounts auth routes when webServer arrives through inject`
-  - 原断言：精确比对 `mountHostInjectedRoutes` 挂载的全部 HTTP 路由清单（原止于 `exact:/omnimux/session-model` 后接媒体路由）。
+  - 原断言：精确比对 `mountHostInjectedRoutes` 挂载的全部 HTTP 路由清单（原在 `exact:/omnimux/session-model` 与审批路由后接媒体路由）。
   - 变更理由：本任务在 `src/host/http-wiring.js` 新增只读脱敏路由 `exact:/omnimux/session-failure`，未移除或放宽既有路由与鉴权校验。
   - 新期望证据：在同一精确清单中新增 `'exact:/omnimux/session-failure'`，`http-routes.test.js` 与新增的 `failure-context.test.js` 均已验证通过。
 

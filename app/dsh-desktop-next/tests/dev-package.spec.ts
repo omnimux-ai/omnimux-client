@@ -61,6 +61,11 @@ function makeBundle(root: string, buildInfo?: Record<string, unknown> | string):
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>ai.omnimux.desktop</string>
 <key>CFBundleDisplayName</key><string>OmniMux</string>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>OmniMux</string>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+<key>CFBundleURLSchemes</key><array><string>omnimux</string></array>
+</dict></array>
 </dict></plist>
 `)
   if (buildInfo !== undefined) {
@@ -92,7 +97,7 @@ describe('Next Dev stamp-dev-app fail-closed guard', () => {
     }
   })
 
-  it.skipIf(process.platform !== 'darwin')('stamps Dev Bundle ID, display name and LSEnvironment on macOS', () => {
+  it.skipIf(process.platform !== 'darwin')('stamps Dev Bundle ID, display name, isolated omnimux-dev URL scheme and LSEnvironment on macOS', () => {
     const root = mkdtempSync(join(tmpdir(), 'next-dev-stamp-'))
     try {
       const { appPath, plistPath } = makeBundle(root, {
@@ -103,6 +108,9 @@ describe('Next Dev stamp-dev-app fail-closed guard', () => {
       execFileSync(process.execPath, [stampScript, appPath])
       expect(execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', plistPath], { encoding: 'utf8' }).trim()).toBe('ai.omnimux.desktop.dev')
       expect(execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleDisplayName', plistPath], { encoding: 'utf8' }).trim()).toBe('OmniMux Dev')
+      expect(execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleURLTypes:0:CFBundleURLName', plistPath], { encoding: 'utf8' }).trim()).toBe('OmniMux Dev')
+      expect(execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0', plistPath], { encoding: 'utf8' }).trim()).toBe('omnimux-dev')
+      expect(execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleURLTypes', plistPath], { encoding: 'utf8' })).not.toMatch(/<string>omnimux<\/string>|omnimux\s*$/mu)
       expect(execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :LSEnvironment:OMNIMUX_CHANNEL', plistPath], { encoding: 'utf8' }).trim()).toBe('dev')
     } finally {
       rmSync(root, { recursive: true, force: true })

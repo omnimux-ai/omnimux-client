@@ -89,10 +89,10 @@ async function loadBundledComponent(relEntry, exportName = 'default') {
             "  return React.createElement('span', { 'data-icon': name, 'aria-hidden': props['aria-hidden'] });",
             '};',
             'const names = [',
-            "  'AlignHorizontalDistributeCenter', 'AlignVerticalDistributeCenter', 'ArrowUpRight',",
-            "  'BookMarked', 'Check', 'ChevronDown', 'Copy', 'Crosshair', 'Eye', 'EyeOff', 'Film',",
-            "  'FolderPlus', 'Grid', 'LayoutGrid', 'ListOrdered', 'ListPlus', 'Map', 'Maximize',",
-            "  'MessageSquarePlus', 'Minus', 'PackagePlus', 'Pause', 'Play', 'Plus', 'Redo2',",
+            "  'AlignHorizontalDistributeCenter', 'AlignVerticalDistributeCenter', 'ArrowLeftRight', 'ArrowUpRight',",
+            "  'BookMarked', 'Check', 'ChevronDown', 'Clapperboard', 'Copy', 'Crosshair', 'Ellipsis', 'Eye', 'EyeOff', 'Film',",
+            "  'FolderPlus', 'Grid', 'Layers', 'LayoutGrid', 'ListOrdered', 'ListPlus', 'Map', 'Maximize',",
+            "  'MessageSquarePlus', 'Mic', 'Minus', 'PackagePlus', 'Pause', 'Play', 'Plus', 'Redo2',",
             "  'RotateCcw', 'Search', 'SplitSquareVertical', 'Trash2', 'Undo2', 'X',",
             '];',
             'const exportsObj = {};',
@@ -535,6 +535,102 @@ test('AC-5: FloatingSelectionToolbar renders group dividers and switches Send-to
       clickEl(window, clipBtnEnabled);
     });
     assert.equal(sendClipClicks, 1);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    window.document.body.innerHTML = '';
+  }
+});
+
+test('AC-5b: FloatingSelectionToolbar folds secondary and conditional media actions into More menu with mutual exclusivity and Escape dismissal', async () => {
+  const window = installDom();
+  const React = pluginRequire('react');
+  const { createRoot } = pluginRequire('react-dom/client');
+  const { act } = React;
+  const FloatingSelectionToolbar = await loadBundledComponent(
+    'src/canvas/editor/components/FloatingSelectionToolbar.tsx',
+    'FloatingSelectionToolbar',
+  );
+
+  const container = window.document.getElementById('root');
+  const root = createRoot(container);
+  const calls = { createAsset: 0, duplicate: 0, merge: 0, slideshow: 0 };
+
+  try {
+    await act(async () => {
+      root.render(React.createElement(FloatingSelectionToolbar, {
+        visible: true,
+        selectedCount: 2,
+        position: { x: 200, y: 120 },
+        onGroup: () => {},
+        onCreateAsset: () => { calls.createAsset += 1; },
+        onLayout: () => {},
+        onDuplicate: () => { calls.duplicate += 1; },
+        onAddToConversation: () => {},
+        canAddToConversation: true,
+        onSendToClip: () => {},
+        canSendToClip: true,
+        showMergeVideos: true,
+        canMergeVideos: false,
+        onMergeVideos: () => { calls.merge += 1; },
+        showSlideshow: true,
+        canSlideshow: true,
+        onSlideshow: () => { calls.slideshow += 1; },
+      }));
+    });
+
+    assert.equal(container.querySelectorAll('.wf-floating-selection-bar__divider').length, 2);
+    assert.ok(container.querySelector('[data-testid="wf-float-add-chat-btn"]'));
+    assert.ok(container.querySelector('[data-testid="wf-float-send-clip-btn"]'));
+    assert.ok(container.querySelector('[data-testid="wf-float-layout-btn"]'));
+    assert.ok(container.querySelector('[data-testid="wf-float-more-btn"]'));
+    assert.equal(container.textContent?.includes('·'), false, 'No middot in compact selection bar');
+    assert.equal(container.querySelector('[data-testid="wf-float-create-asset-btn"]'), null);
+    assert.equal(container.querySelector('[data-testid="wf-float-duplicate-btn"]'), null);
+    assert.equal(container.querySelector('[data-testid="wf-float-merge-videos-btn"]'), null);
+    assert.equal(container.querySelector('[data-testid="wf-float-slideshow-btn"]'), null);
+
+    const moreBtn = container.querySelector('[data-testid="wf-float-more-btn"]');
+    await act(async () => { clickEl(window, moreBtn); });
+    assert.equal(moreBtn.getAttribute('aria-expanded'), 'true');
+    const moreMenu = container.querySelector('[data-testid="wf-float-more-menu"]');
+    assert.ok(moreMenu);
+    assert.equal(moreMenu.textContent?.includes('·'), false, 'No middot in More menu');
+    assert.ok(moreMenu.querySelector('.wf-floating-selection-bar__menu-divider'));
+
+    // Disabled item does not fire callback or close menu
+    const mergeBtn = moreMenu.querySelector('[data-testid="wf-float-merge-videos-btn"]');
+    assert.equal(mergeBtn.disabled, true);
+    await act(async () => { clickEl(window, mergeBtn); });
+    assert.equal(calls.merge, 0);
+    assert.ok(container.querySelector('[data-testid="wf-float-more-menu"]'));
+
+    // Enabled media item fires callback and closes menu
+    const slideshowBtn = moreMenu.querySelector('[data-testid="wf-float-slideshow-btn"]');
+    await act(async () => { clickEl(window, slideshowBtn); });
+    assert.equal(calls.slideshow, 1);
+    assert.equal(container.querySelector('[data-testid="wf-float-more-menu"]'), null);
+
+    // Layout and More are mutually exclusive
+    await act(async () => { clickEl(window, moreBtn); });
+    assert.ok(container.querySelector('[data-testid="wf-float-more-menu"]'));
+    const layoutBtn = container.querySelector('[data-testid="wf-float-layout-btn"]');
+    await act(async () => { clickEl(window, layoutBtn); });
+    assert.equal(container.querySelector('[data-testid="wf-float-more-menu"]'), null);
+    assert.equal(layoutBtn.getAttribute('aria-expanded'), 'true');
+
+    // Escape closes active menu
+    await act(async () => {
+      window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    assert.equal(layoutBtn.getAttribute('aria-expanded'), 'false');
+
+    // Create asset fires and closes menu
+    await act(async () => { clickEl(window, moreBtn); });
+    await act(async () => { clickEl(window, container.querySelector('[data-testid="wf-float-create-asset-btn"]')); });
+    assert.equal(calls.createAsset, 1);
+    assert.equal(container.querySelector('[data-testid="wf-float-more-menu"]'), null);
   } finally {
     await act(async () => {
       root.unmount();

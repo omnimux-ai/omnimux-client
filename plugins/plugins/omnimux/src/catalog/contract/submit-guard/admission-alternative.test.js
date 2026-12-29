@@ -171,4 +171,116 @@ describe('submit-guard same-family alternative model suggestions', () => {
       { numRuns: 60 },
     )
   })
+
+  it('filters same-family suggestions by submitted media assets and exact op, and admits vision_chat alias on gateway-only models', () => {
+    const base = getRuntimeContractIndex().snapshot
+    const makeGemini = (id, inputTypes) => ({
+      id,
+      displayName: id,
+      enableGroups: ['default'],
+      defaultGroup: 'default',
+      groupOrder: ['default'],
+      supportedEndpointTypes: ['openai'],
+      billing: { mode: 'tiered_expr', modelPrice: 0, modelRatio: 1, quotaType: 0, expr: 'tier("base", p + c)' },
+      contract: {
+        model_id: id,
+        schemaVersion: '2.0',
+        contractVersion: 'v2-suggest-test',
+        execution_status: 'live',
+        family: 'llm',
+        status: 'documented',
+        operation_ids: ['chat'],
+        operations: [{
+          id: 'chat',
+          executable: true,
+          inputs: [
+            { slot: 'prompt', type: 'text', required: true },
+            ...inputTypes.map((type) => ({ slot: type, type, required: false })),
+          ],
+          output: { type: 'text' },
+        }],
+      },
+    })
+    const liveSnapshot = {
+      ...base,
+      models: [
+        ...base.models.filter((row) => row.id !== 'gemini-3.8-flash'),
+        makeGemini('gemini-4-av', ['image', 'video', 'audio']),
+        makeGemini('gemini-4-vis-only', ['image', 'video']),
+        makeGemini('gemini-4-text-only', []),
+      ],
+    }
+    const rt = getRuntimeContractIndex({ snapshot: liveSnapshot })
+
+    // Gateway-only multimodal model accepts legacy operation: 'vision_chat' with video input.
+    const admitted = guardSubmit(
+      {
+        model: 'gemini-4-av',
+        operation: 'vision_chat',
+        prompt: 'inspect video',
+        assets: [{ type: 'video', pathOrUrl: 'https://example.test/clip.mp4', mime: 'video/mp4', sizeBytes: 1024 }],
+      },
+      { index: rt.index, snapshot: liveSnapshot, seam: 'textComplete', capability: 'text', outputType: 'text' },
+    )
+    assert.equal(admitted.ok, true, admitted.message ?? admitted.code)
+
+    // Delisted model with audio asset must only suggest siblings that accept audio (excluding video-only and text-only).
+    const rejectedAudio = guardSubmit(
+      {
+        model: 'gemini-3.8-flash',
+        operation: 'vision_chat',
+        prompt: 'listen',
+        assets: [{ type: 'audio', pathOrUrl: 'https://example.test/a.mp3', mime: 'audio/mpeg', sizeBytes: 512 }],
+      },
+      { index: rt.index, snapshot: liveSnapshot, seam: 'textComplete', capability: 'text', outputType: 'text' },
+    )
+    assert.equal(rejectedAudio.ok, false)
+    assert.equal(rejectedAudio.code, GUARD_CODES.NOT_LISTED)
+    assert.ok(rejectedAudio.details?.suggestedModels?.includes('gemini-4-av'))
+    assert.equal(rejectedAudio.details?.suggestedModels?.includes('gemini-4-vis-only'), false)
+    assert.equal(rejectedAudio.details?.suggestedModels?.includes('gemini-4-text-only'), false)
+
+    // Exact-op narrowing excludes siblings lacking the requested operation when exact-op siblings exist.
+    const exactMatch = findReadySameFamilyModels(rt.index, rt.index.get('gemini-3.8-flash'), {
+      operationId: 'vision_chat',
+      outputType: 'text',
+      profiles: rt.index.profiles,
+      snapshot: liveSnapshot,
+    })
+    assert.ok(exactMatch.includes('gemini-4-av'))
+    assert.ok(exactMatch.includes('gemini-4-vis-only'))
+    assert.equal(exactMatch.includes('gemini-4-text-only'), false)
+
+    // Missing sizeBytes/durationSec (pending METADATA_UNKNOWN) must not drop valid siblings declaring size/duration caps.
+    const cappedSnapshot = {
+      ...liveSnapshot,
+      models: liveSnapshot.models.map((row) => row.id !== 'gemini-4-av' ? row : {
+        ...row,
+        contract: {
+          ...row.contract,
+          operations: [{
+            id: 'chat',
+            executable: true,
+            inputs: [
+              { slot: 'prompt', type: 'text', required: true },
+              { slot: 'audio', type: 'audio', required: false, maxSizeMb: 20, maxDurationSec: 300 },
+            ],
+            output: { type: 'text' },
+          }],
+        },
+      }),
+    }
+    const cappedRt = getRuntimeContractIndex({ snapshot: cappedSnapshot })
+    const rejectedUnknownMeta = guardSubmit(
+      {
+        model: 'gemini-3.8-flash',
+        operation: 'vision_chat',
+        prompt: 'listen',
+        assets: [{ type: 'audio', pathOrUrl: 'https://example.test/a.mp3', mime: 'audio/mpeg' }],
+      },
+      { index: cappedRt.index, snapshot: cappedSnapshot, seam: 'textComplete', capability: 'text', outputType: 'text' },
+    )
+    assert.equal(rejectedUnknownMeta.ok, false)
+    assert.ok(rejectedUnknownMeta.details?.suggestedModels?.includes('gemini-4-av'))
+  })
 })

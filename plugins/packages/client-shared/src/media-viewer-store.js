@@ -6,6 +6,7 @@
 
 export const MEDIA_VIEWER_TAB_ID = 'omnimux:media-viewer';
 export const MEDIA_VIEWER_STORAGE_KEY = 'omnimux:media-viewer:store:v1';
+export const MAX_VIDEO_FRAME_NOTES = 12;
 
 function getLocalStorage() {
   try {
@@ -129,6 +130,9 @@ export function createMediaViewerStore(initialState = {}) {
     generationTasks: initialState.generationTasks || [],
     isAnnotating: Boolean(initialState.isAnnotating),  // 是否处于打点评论状态
     annotationsByMediaId: initialAnnotations, // mediaId -> AnnotationItem[]
+    videoFrameNotesById: initialState.videoFrameNotesById && typeof initialState.videoFrameNotesById === 'object'
+      ? { ...initialState.videoFrameNotesById }
+      : {},
     fullscreenPreview: {
       open: false,
       items: [],
@@ -294,9 +298,13 @@ export function createMediaViewerStore(initialState = {}) {
           ...raw,
           id,
           url,
-          type: raw.type || 'image',
+          type: raw.type === 'video' ? 'video' : (raw.type || 'image'),
           status,
           title: raw.title || raw.name || '',
+          ...(raw.durationSec !== undefined ? { durationSec: raw.durationSec } : {}),
+          ...(raw.posterUrl !== undefined ? { posterUrl: raw.posterUrl } : {}),
+          ...(raw.mime !== undefined ? { mime: raw.mime } : {}),
+          ...(raw.localPath !== undefined ? { localPath: raw.localPath } : {}),
           timestamp: raw.timestamp || Date.now(),
         });
       }
@@ -584,6 +592,105 @@ export function createMediaViewerStore(initialState = {}) {
         ...state,
         annotationsByMediaId: {
           ...state.annotationsByMediaId,
+          [mediaId]: [],
+        },
+      };
+      notify();
+    },
+
+    getVideoFrameNotes(mediaId) {
+      if (!mediaId) return [];
+      const list = state.videoFrameNotesById?.[mediaId];
+      return Array.isArray(list) ? list : [];
+    },
+
+    addVideoFrameNote(mediaId, note) {
+      if (!mediaId || !note || typeof note !== 'object') {
+        return { ok: false, error: '无效的视频帧批注参数' };
+      }
+      const current = Array.isArray(state.videoFrameNotesById?.[mediaId])
+        ? state.videoFrameNotesById[mediaId]
+        : [];
+      if (current.length >= MAX_VIDEO_FRAME_NOTES) {
+        return { ok: false, error: `单个视频最多定格 ${MAX_VIDEO_FRAME_NOTES} 帧，请先删除部分定格帧` };
+      }
+      const timestampSec = Number.isFinite(Number(note.timestampSec)) && Number(note.timestampSec) >= 0
+        ? Number(note.timestampSec)
+        : 0;
+      const entry = {
+        id: note.id || `vf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        mediaId,
+        timestampSec,
+        timecode: typeof note.timecode === 'string' ? note.timecode : '',
+        strokes: Array.isArray(note.strokes) ? note.strokes : [],
+        pins: Array.isArray(note.pins) ? note.pins : [],
+        comment: typeof note.comment === 'string' ? note.comment.trim() : '',
+        snapshotDataUrl: typeof note.snapshotDataUrl === 'string' ? note.snapshotDataUrl : null,
+        snapshotMime: typeof note.snapshotMime === 'string' ? note.snapshotMime : null,
+        tainted: Boolean(note.tainted),
+        fallbackHint: typeof note.fallbackHint === 'string' ? note.fallbackHint : '',
+        createdAt: Number.isFinite(note.createdAt) ? note.createdAt : Date.now(),
+      };
+      const nextList = [...current, entry].sort((a, b) => a.timestampSec - b.timestampSec || a.createdAt - b.createdAt);
+      state = {
+        ...state,
+        videoFrameNotesById: {
+          ...state.videoFrameNotesById,
+          [mediaId]: nextList,
+        },
+      };
+      notify();
+      return { ok: true, note: entry };
+    },
+
+    updateVideoFrameNote(mediaId, noteId, patch) {
+      if (!mediaId || !noteId || !patch || typeof patch !== 'object') return null;
+      const current = Array.isArray(state.videoFrameNotesById?.[mediaId])
+        ? state.videoFrameNotesById[mediaId]
+        : [];
+      const idx = current.findIndex((item) => item.id === noteId);
+      if (idx < 0) return null;
+      const definedPatch = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+      const updated = { ...current[idx], ...definedPatch, id: current[idx].id, mediaId };
+      const nextList = [...current];
+      nextList[idx] = updated;
+      nextList.sort((a, b) => a.timestampSec - b.timestampSec || a.createdAt - b.createdAt);
+      state = {
+        ...state,
+        videoFrameNotesById: {
+          ...state.videoFrameNotesById,
+          [mediaId]: nextList,
+        },
+      };
+      notify();
+      return updated;
+    },
+
+    removeVideoFrameNote(mediaId, noteId) {
+      if (!mediaId || !noteId) return false;
+      const current = Array.isArray(state.videoFrameNotesById?.[mediaId])
+        ? state.videoFrameNotesById[mediaId]
+        : [];
+      const nextList = current.filter((item) => item.id !== noteId);
+      if (nextList.length === current.length) return false;
+      state = {
+        ...state,
+        videoFrameNotesById: {
+          ...state.videoFrameNotesById,
+          [mediaId]: nextList,
+        },
+      };
+      notify();
+      return true;
+    },
+
+    clearVideoFrameNotes(mediaId) {
+      if (!mediaId) return;
+      if (!state.videoFrameNotesById?.[mediaId]?.length) return;
+      state = {
+        ...state,
+        videoFrameNotesById: {
+          ...state.videoFrameNotesById,
           [mediaId]: [],
         },
       };

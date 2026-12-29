@@ -533,7 +533,11 @@ test('Wave 3 UI E2E: Worker Dock pill, 150ms hover, interrupt send mode, backgro
   assert.equal(h.dom.window.document.body.querySelector('.omx-waiting-popover'), null)
   assert.equal(h.dom.window.document.activeElement, waitTrigger)
 
-  // Live search filters tasks and shows empty state cleanly
+  // Expand collapsible search bar first, then filter tasks and verify empty state
+  const searchToggle = sidebarRoot.querySelector('[data-omx-search-toggle="true"]')
+  assert.ok(searchToggle)
+  await h.act(async () => { searchToggle.click() })
+  await h.flush()
   const searchInput = sidebarRoot.querySelector('input[placeholder="搜索 Bot 或任务"]')
   assert.ok(searchInput)
   await h.act(async () => { h.setInput(searchInput, '研发') })

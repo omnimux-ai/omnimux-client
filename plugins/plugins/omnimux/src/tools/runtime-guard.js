@@ -571,6 +571,10 @@ export function evaluateCatalogMediaCost({ catalogView, capability, args = {}, s
  *   costThresholdPoints?: number,
  *   batchThreshold?: number,
  *   evaluateMediaCost?: (exec: object, capability: string) => unknown | Promise<unknown>,
+ *   interactiveConfirm?: {
+ *     canPrompt?: (sessionId: string) => boolean,
+ *     requestConfirmation?: (request: object, opts?: { signal?: AbortSignal }) => Promise<{ decision: string, guidance?: string, remembered?: boolean }>,
+ *   },
  *   logger?: { warn?: Function },
  * }} [options]
  */
@@ -584,6 +588,43 @@ export function createRuntimeSecurityGuard(options = {}) {
     ? Math.floor(options.batchThreshold)
     : DEFAULT_BATCH_THRESHOLD
   const evaluateMediaCost = typeof options.evaluateMediaCost === 'function' ? options.evaluateMediaCost : null
+  const interactiveConfirm = options.interactiveConfirm ?? null
+
+  async function maybeAskInteractive(exec, confirmMeta) {
+    const sessionId = typeof exec?.agent?.session?.id === 'string' ? exec.agent.session.id.trim() : ''
+    if (
+      interactiveConfirm
+      && typeof interactiveConfirm.canPrompt === 'function'
+      && typeof interactiveConfirm.requestConfirmation === 'function'
+      && interactiveConfirm.canPrompt(sessionId)
+    ) {
+      const outcome = await interactiveConfirm.requestConfirmation({
+        ...confirmMeta,
+        sessionId,
+        toolName: typeof exec?.name === 'string' ? exec.name.trim() : '',
+        callId: typeof exec?.callId === 'string' ? exec.callId : '',
+      }, { signal: exec?.signal })
+      if (outcome?.decision === 'allow') return null
+      if (outcome?.decision === 'cancel') return { kind: 'cancel' }
+      const guidance = typeof outcome?.guidance === 'string' ? outcome.guidance.trim() : ''
+      return {
+        kind: 'deny',
+        reason: guidance
+          ? `用户拒绝本次执行并给出调整要求：${guidance}`
+          : '用户拒绝执行本次操作',
+        info: {
+          name: 'OmnimuxInteractiveConfirm',
+          code: 'USER_REJECTED_WITH_GUIDANCE',
+          retryable: Boolean(guidance),
+        },
+      }
+    }
+    return {
+      kind: 'ask',
+      reason: confirmMeta.fallbackReason,
+      displayReason: confirmMeta.fallbackDisplayReason,
+    }
+  }
 
   async function evaluatePreExecute(exec) {
     if (exec?.signal?.aborted) return { kind: 'cancel' }
@@ -620,14 +661,27 @@ export function createRuntimeSecurityGuard(options = {}) {
       const provider = typeof args.provider === 'string' && args.provider.trim() ? args.provider.trim() : 'unknown'
       const accountCount = Array.isArray(args.account_ids) ? args.account_ids.length : 0
       const reason = `Live external publish via ${toolName} (provider: ${provider}, accounts: ${accountCount}) requires explicit user approval.`
-      return {
-        kind: 'ask',
-        reason,
-        displayReason: {
+      return maybeAskInteractive(exec, {
+        riskKind: 'live-publish',
+        tone: 'danger',
+        title: '确认公开发布到社媒账号',
+        subtitle: '发布完成后外部用户将立即看到该内容',
+        specs: [
+          { label: '目标平台', value: provider, tone: 'danger' },
+          { label: '账号数量', value: `${accountCount} 个账号`, tone: 'danger' },
+          { label: '会话记住策略', value: '不可记住（每次必须人工确认）' },
+        ],
+        riskNote: '高风险对外发布操作强制关闭本会话自动放行选项',
+        allowRemember: false,
+        approveLabel: '确认公开发布',
+        approveDanger: true,
+        placeholder: '例如：先存为草稿，修改标题后再发布',
+        fallbackReason: reason,
+        fallbackDisplayReason: {
           en: `Approve live external publish via ${toolName} (${provider}, ${accountCount} account(s))`,
           zh: `确认执行外部平台发布（${provider}，${accountCount} 个账号）`,
         },
-      }
+      })
     }
 
     if (toolName === 'social_publish_manage') {
@@ -638,43 +692,82 @@ export function createRuntimeSecurityGuard(options = {}) {
           ? args.accountIds.length
           : (typeof args.accountId === 'string' && args.accountId.trim() ? 1 : 0)
         const reason = `Live publish action "${action}" via ${toolName} (platform: ${platform}, accounts: ${accountCount}) requires explicit user approval.`
-        return {
-          kind: 'ask',
-          reason,
-          displayReason: {
+        return maybeAskInteractive(exec, {
+          riskKind: 'live-publish',
+          tone: 'danger',
+          title: '确认执行社媒发布操作',
+          subtitle: `当前动作：${action}`,
+          specs: [
+            { label: '目标平台', value: platform, tone: 'danger' },
+            { label: '账号数量', value: `${accountCount} 个账号`, tone: 'danger' },
+            { label: '会话记住策略', value: '不可记住（每次必须人工确认）' },
+          ],
+          riskNote: '高风险对外发布操作强制关闭本会话自动放行选项',
+          allowRemember: false,
+          approveLabel: '确认执行发布',
+          approveDanger: true,
+          placeholder: '例如：先保存草稿或调整发布时间',
+          fallbackReason: reason,
+          fallbackDisplayReason: {
             en: `Approve live social publish action "${action}" (${platform}, ${accountCount} account(s))`,
             zh: `确认执行社媒发布动作 ${action}（${platform}，${accountCount} 个账号）`,
           },
-        }
+        })
       }
     }
 
     const mediaCapability = MEDIA_TOOL_CAPABILITIES.get(toolName)
     if (mediaCapability && !isDryRun(args) && !isResumeOnlyMediaCall(args)) {
+      const capabilityLabel = mediaCapability === 'video' ? '视频' : (mediaCapability === 'audio' ? '音频' : '图片')
       const rawBatch = args.n ?? args.count
       if (rawBatch !== undefined && rawBatch !== null) {
         const batchNum = Number(rawBatch)
         if (!Number.isFinite(batchNum) || batchNum < 0) {
-          return {
-            kind: 'ask',
-            reason: `Media generation via ${toolName} specified an invalid or non-finite count (${String(rawBatch)}); explicit user approval required.`,
-            displayReason: {
+          return maybeAskInteractive(exec, {
+            riskKind: 'media-unknown-cost',
+            tone: 'warn',
+            title: `确认${capabilityLabel}生成参数`,
+            subtitle: '提交数量无效或非有限值',
+            specs: [
+              { label: '媒体类型', value: capabilityLabel },
+              { label: '提交数量', value: String(rawBatch), tone: 'warn' },
+              { label: '预估消耗', value: '未获取实时报价', tone: 'warn' },
+            ],
+            riskNote: '参数异常无法预先核算费用，已关闭会话记住选项',
+            allowRemember: false,
+            approveLabel: '知晓并继续',
+            placeholder: '例如：请改为明确生成 1 条后再提交',
+            fallbackReason: `Media generation via ${toolName} specified an invalid or non-finite count (${String(rawBatch)}); explicit user approval required.`,
+            fallbackDisplayReason: {
               en: `Approve media generation with invalid/non-finite count (${String(rawBatch)})`,
               zh: `本次媒体生成数量无效或非有限值（${String(rawBatch)}），需人工确认`,
             },
-          }
+          })
         }
         const batchSize = Math.floor(batchNum)
         if (batchSize >= batchThreshold) {
           const reason = `Batch media generation via ${toolName} (count: ${batchSize} >= threshold ${batchThreshold}) requires explicit user approval.`
-          return {
-            kind: 'ask',
-            reason,
-            displayReason: {
+          return maybeAskInteractive(exec, {
+            riskKind: 'media-cost',
+            tone: 'warn',
+            title: `确认批量${capabilityLabel}生成`,
+            subtitle: `本次将一次性发起 ${batchSize} 个付费任务`,
+            specs: [
+              { label: '媒体类型', value: capabilityLabel },
+              { label: '任务数量', value: `${batchSize} 项` },
+              { label: '自动放行阈值', value: `${batchThreshold} 项` },
+            ],
+            riskNote: `本次数量达到批量确认阈值 ${batchThreshold} 项`,
+            allowRemember: true,
+            grantKey: `media-gen:${mediaCapability}`,
+            approveLabel: '批准执行',
+            placeholder: '例如：先生成 1 条看效果，确认后再批量出片',
+            fallbackReason: reason,
+            fallbackDisplayReason: {
               en: `Approve batch generation of ${batchSize} media item(s) (threshold ${batchThreshold})`,
               zh: `确认批量生成 ${batchSize} 项媒体内容（阈值 ${batchThreshold}）`,
             },
-          }
+          })
         }
       }
 
@@ -684,26 +777,52 @@ export function createRuntimeSecurityGuard(options = {}) {
       if (hasMaxPointsArg) {
         const maxPointsNum = Number(maxPointsRaw)
         if (!Number.isFinite(maxPointsNum) || maxPointsNum < 0) {
-          return {
-            kind: 'ask',
-            reason: `Media generation via ${toolName} specified an invalid or non-finite max_points (${String(maxPointsRaw)}); explicit user approval required.`,
-            displayReason: {
+          return maybeAskInteractive(exec, {
+            riskKind: 'media-unknown-cost',
+            tone: 'warn',
+            title: `确认${capabilityLabel}生成预算`,
+            subtitle: '点数上限无效或非有限值',
+            specs: [
+              { label: '媒体类型', value: capabilityLabel },
+              { label: '点数上限', value: String(maxPointsRaw), tone: 'warn' },
+              { label: '预估消耗', value: '未获取实时报价', tone: 'warn' },
+            ],
+            riskNote: '上限参数异常无法核验费用，已关闭会话记住选项',
+            allowRemember: false,
+            approveLabel: '知晓并继续',
+            placeholder: '例如：设置合理的积分上限后重试',
+            fallbackReason: `Media generation via ${toolName} specified an invalid or non-finite max_points (${String(maxPointsRaw)}); explicit user approval required.`,
+            fallbackDisplayReason: {
               en: `Approve media generation with invalid/non-finite max_points (${String(maxPointsRaw)})`,
               zh: `本次媒体生成点数上限无效或非有限值（${String(maxPointsRaw)}），需人工确认`,
             },
-          }
+          })
         }
         hasFiniteMaxPoints = true
         if (maxPointsNum > costThresholdPoints) {
           const reason = `Media generation via ${toolName} allows max_points=${maxPointsNum} above approval threshold ${costThresholdPoints}.`
-          return {
-            kind: 'ask',
-            reason,
-            displayReason: {
+          return maybeAskInteractive(exec, {
+            riskKind: 'media-cost',
+            tone: 'warn',
+            title: `确认高额${capabilityLabel}生成上限`,
+            subtitle: `本次允许最高消耗 ${maxPointsNum} 积分`,
+            specs: [
+              { label: '媒体类型', value: capabilityLabel },
+              { label: '积分上限', value: `${maxPointsNum} 积分`, tone: 'warn' },
+              { label: '自动放行阈值', value: `${costThresholdPoints} 积分` },
+            ],
+            riskNote: `本次预算上限超过会话阈值 ${costThresholdPoints} 积分`,
+            allowRemember: true,
+            grantKey: `media-gen:${mediaCapability}`,
+            estimatedPoints: maxPointsNum,
+            approveLabel: '批准执行',
+            placeholder: '例如：把预算上限调低后再生成',
+            fallbackReason: reason,
+            fallbackDisplayReason: {
               en: `Approve high media budget limit (${maxPointsNum} pts, threshold ${costThresholdPoints} pts)`,
               zh: `确认高额媒体生成上限（${maxPointsNum} 点，阈值 ${costThresholdPoints} 点）`,
             },
-          }
+          })
         }
       }
 
@@ -716,38 +835,80 @@ export function createRuntimeSecurityGuard(options = {}) {
             tool: toolName,
             message: error instanceof Error ? error.message : String(error),
           })
-          return {
-            kind: 'ask',
-            reason: `Unable to verify estimated cost for ${toolName}; explicit user approval required (fail-closed).`,
-            displayReason: {
+          return maybeAskInteractive(exec, {
+            riskKind: 'media-unknown-cost',
+            tone: 'warn',
+            title: '未获取到实时报价',
+            subtitle: '继续执行将按上游通道实际账单计费',
+            specs: [
+              { label: '媒体类型', value: capabilityLabel },
+              { label: '预估消耗', value: '未获取实时报价', tone: 'warn' },
+            ],
+            riskNote: '未能核验实时积分消耗，未显示为 0 积分',
+            allowRemember: false,
+            approveLabel: '知晓并继续',
+            placeholder: '例如：改用目录内已标价的模型',
+            fallbackReason: `Unable to verify estimated cost for ${toolName}; explicit user approval required (fail-closed).`,
+            fallbackDisplayReason: {
               en: `Unable to verify estimated cost for ${toolName}; approval required`,
               zh: '无法核验本次媒体生成预估费用，需人工确认后执行',
             },
-          }
+          })
         }
         if (exec?.signal?.aborted) return { kind: 'cancel' }
         if (quote && quote.priceStatus === 'quoted' && Number.isFinite(quote.pointsEstimate) && quote.pointsEstimate > costThresholdPoints) {
           const reason = `Media generation via ${toolName} estimated at ${quote.pointsEstimate} points (above threshold ${costThresholdPoints}) requires explicit user approval.`
-          return {
-            kind: 'ask',
-            reason,
-            displayReason: {
+          const count = Number.isFinite(quote.count) && quote.count > 0 ? quote.count : 1
+          return maybeAskInteractive(exec, {
+            riskKind: 'media-cost',
+            tone: 'warn',
+            title: `确认${capabilityLabel}生成费用`,
+            subtitle: `本次将发起 ${count} 个付费任务`,
+            specs: [
+              { label: '媒体类型', value: capabilityLabel },
+              { label: '任务数量', value: `${count} 项` },
+              { label: '预估消耗', value: `${quote.pointsEstimate} 积分`, tone: 'warn' },
+              { label: '自动放行阈值', value: `${costThresholdPoints} 积分` },
+            ],
+            riskNote: `本次费用超过会话自动放行阈值 ${costThresholdPoints} 积分`,
+            allowRemember: true,
+            grantKey: `media-gen:${mediaCapability}`,
+            estimatedPoints: quote.pointsEstimate,
+            priceStatus: 'quoted',
+            approveLabel: '批准执行',
+            placeholder: '例如：先生成 1 条更低分辨率版本看效果',
+            fallbackReason: reason,
+            fallbackDisplayReason: {
               en: `Approve high-cost media generation (~${quote.pointsEstimate} pts, threshold ${costThresholdPoints} pts)`,
               zh: `确认高额媒体生成（预估 ${quote.pointsEstimate} 点，阈值 ${costThresholdPoints} 点）`,
             },
-          }
+          })
         }
         const allowUnknown = args.allow_unknown_cost === true || args.allowUnknownCost === true
         if (quote && quote.priceStatus === 'unknown' && !allowUnknown && !hasFiniteMaxPoints) {
           const reason = `Media generation via ${toolName} has unknown pricing without max_points; explicit user approval required.`
-          return {
-            kind: 'ask',
-            reason,
-            displayReason: {
+          const modelLabel = typeof args.model === 'string' && args.model.trim() ? args.model.trim() : '未指定模型'
+          return maybeAskInteractive(exec, {
+            riskKind: 'media-unknown-cost',
+            tone: 'warn',
+            title: '未获取到实时报价',
+            subtitle: '继续执行将按上游通道实际账单计费',
+            specs: [
+              { label: '模型与渠道', value: modelLabel },
+              { label: '媒体类型', value: capabilityLabel },
+              { label: '预估消耗', value: '未获取实时报价', tone: 'warn' },
+            ],
+            riskNote: '无法在生成前核验准确积分消耗，未显示为 0 积分',
+            allowRemember: false,
+            priceStatus: 'unknown',
+            approveLabel: '知晓并继续',
+            placeholder: '例如：改用官方目录里已明码标价的模型',
+            fallbackReason: reason,
+            fallbackDisplayReason: {
               en: `Approve media generation with unknown pricing and no max_points`,
               zh: '本次媒体生成模型价格未知且未设点数上限，需人工确认后执行',
             },
-          }
+          })
         }
       }
     }

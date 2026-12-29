@@ -4,10 +4,15 @@ import {
   IconAgentPresetOutlineRegular, IconChecklistOutlineRegular,
   IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
   IconInfoOutlineRegular, IconNewChatOutlineRegular, IconPlusOutlineRegular,
-  IconProjectAddOutlineRegular, IconSettingsOutlineRegular,
+  IconProjectAddOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular,
   IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { BotAvatar } from './avatar-art.jsx'
+import { BotHoverCard, HomeGlyph } from './BotHoverCard.jsx'
+import {
+  HOVER_CLOSE_DELAY_MS, HOVER_OPEN_DELAY_MS,
+  formatShortRelativeTime, inHoverCardGraceArea, resolveBotSidebarSubtitle,
+} from './bot-hover-card.js'
 import { AttentionInbox } from './AttentionInbox.jsx'
 import { BotFormModal, CommandError, CreateDialog, DeleteBotConfirmModal, DeleteGroupConfirmModal, GroupFormModal, SectionFormModal, useBotCommand } from './commands.jsx'
 import { SidebarContextMenu } from './SidebarContextMenu.jsx'
@@ -24,8 +29,9 @@ import {
 const EMPTY_SUB = () => () => {}
 const EMPTY_PANEL = { activePanelId: null }
 
-export const SIDEBAR_AVATAR_SIZE = 32
-export const SIDEBAR_GROUP_MEMBER_AVATAR_SIZE = 20
+export const SIDEBAR_AVATAR_TILE_SIZE = 38
+export const SIDEBAR_AVATAR_SIZE = 30
+export const SIDEBAR_GROUP_MEMBER_AVATAR_SIZE = 18
 
 function useResolvedPanelId(usePanelInfo, panelBridge) {
   const bridged = useSyncExternalStore(
@@ -55,27 +61,25 @@ export function botStatus(native) {
 }
 
 export function formatCompactRelativeTime(ts, t) {
-  if (!Number.isFinite(ts) || ts <= 0) return ''
-  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000))
-  if (diffMin < 1) return t('sidebarJustNow')
-  if (diffMin < 60) return t('sidebarMinsAgo', { count: diffMin })
-  const diffHour = Math.floor(diffMin / 60)
-  if (diffHour < 24) return t('sidebarHoursAgo', { count: diffHour })
-  return t('sidebarDaysAgo', { count: Math.floor(diffHour / 24) })
+  return formatShortRelativeTime(ts, t)
 }
 
 export function SessionRow({
-  sessionId, selected, openSession, label, icon: Icon, leading, badge, state, subtitle, urgent = false, urgentCount = 0, timeLabel, rowKind, botId, roomId, pinned = false, t,
+  sessionId, selected, openSession, label, icon: Icon, leading, badge, state, subtitle, urgent = false, urgentCount = 0, timeLabel, rowKind, subKind, isMain = false, botId, roomId, pinned = false, onHoverEnter, onHoverLeave, onPointerDownRow, t,
 }) {
-  const useRowBody = Boolean(subtitle || timeLabel || rowKind === 'bot' || rowKind === 'group')
+  const useRowBody = Boolean(subtitle || rowKind === 'bot' || rowKind === 'group')
   const isSelected = selected !== undefined && sessionId === selected
   const urgentLabel = urgentCount > 0 && typeof t === 'function' ? t('sidebarPendingCount', { count: urgentCount }) : undefined
-  return <button /* exempt-ui01: sidebar tree row matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-session" title={label}
+  return <button /* exempt-ui01: sidebar tree row matches native workspace row geometry with dsw tokens */ type="button" className={subKind ? 'omx-bot-session omx-bot-sub-row' : 'omx-bot-session'} title={label}
     data-row-kind={rowKind || undefined}
+    data-sub-kind={subKind || undefined}
+    data-main={isMain ? 'true' : undefined}
     data-bot-id={botId || undefined}
     data-room-id={roomId || undefined}
     data-pinned={pinned ? 'true' : undefined}
-    aria-current={isSelected ? 'page' : undefined} onClick={() => openSession(sessionId)}>
+    aria-current={isSelected ? 'page' : undefined}
+    onPointerDown={onPointerDownRow}
+    onClick={() => openSession(sessionId)}>
     {leading ?? (Icon ? <Icon size={14} aria-hidden="true" /> : null)}
     {useRowBody ? (
       <span className="omx-bot-row-body">
@@ -90,6 +94,7 @@ export function SessionRow({
       <>
         <span className="omx-bot-row-name">{label}</span>
         {badge}
+        {timeLabel && <span className="omx-bot-row-time">{timeLabel}</span>}
       </>
     )}
     {urgentCount > 0 && (
@@ -97,26 +102,55 @@ export function SessionRow({
         {urgentCount}
       </span>
     )}
-    {state && state !== 'waiting' && <span className="omx-bot-status-dot" data-state={state} role="img" aria-label={t(state)} title={t(state)} />}
+    {!rowKind && state && state !== 'waiting' && state !== 'idle' && <span className="omx-bot-status-dot" data-state={state} role="img" aria-label={t(state)} title={t(state)} />}
   </button>
 }
 
-function GroupAvatarCluster({ memberBots }) {
+function BotAvatarSlot({ bot, state, t }) {
+  const hasCornerStatus = Boolean(state && state !== 'idle' && state !== 'waiting')
+  return (
+    <span className="omx-bot-avatar-slot">
+      <span className="omx-bot-avatar-tile" data-color={bot?.color || 'green'} data-has-status={hasCornerStatus ? 'true' : undefined}>
+        <BotAvatar bot={bot} size={SIDEBAR_AVATAR_SIZE} />
+      </span>
+      {hasCornerStatus && (
+        <span className="omx-bot-status-dot omx-bot-avatar-corner-dot" data-state={state} role="img" aria-label={t(state)} title={t(state)} />
+      )}
+    </span>
+  )
+}
+
+function GroupAvatarCluster({ memberBots, state, t }) {
+  const hasCornerStatus = Boolean(state && state !== 'idle' && state !== 'waiting')
   if (memberBots.length >= 2) {
     return (
-      <span className="omx-group-avatar-cluster" aria-hidden="true">
-        <BotAvatar bot={memberBots[1]} size={SIDEBAR_GROUP_MEMBER_AVATAR_SIZE} className="omx-group-avatar-back" />
-        <BotAvatar bot={memberBots[0]} size={SIDEBAR_GROUP_MEMBER_AVATAR_SIZE} className="omx-group-avatar-front" />
+      <span className="omx-group-avatar-cluster">
+        <span className="omx-group-avatar-disc omx-group-avatar-back" data-color={memberBots[1]?.color || 'green'} aria-hidden="true">
+          <BotAvatar bot={memberBots[1]} size={SIDEBAR_GROUP_MEMBER_AVATAR_SIZE} />
+        </span>
+        <span className="omx-group-avatar-disc omx-group-avatar-front" data-color={memberBots[0]?.color || 'green'} aria-hidden="true">
+          <BotAvatar bot={memberBots[0]} size={SIDEBAR_GROUP_MEMBER_AVATAR_SIZE} />
+        </span>
+        {hasCornerStatus && (
+          <span className="omx-bot-status-dot omx-bot-avatar-corner-dot" data-state={state} role="img" aria-label={t(state)} title={t(state)} />
+        )}
       </span>
     )
   }
   if (memberBots.length === 1) {
-    return <BotAvatar bot={memberBots[0]} size={SIDEBAR_AVATAR_SIZE} />
+    return <BotAvatarSlot bot={memberBots[0]} state={state} t={t} />
   }
-  return <span className="omx-group-avatar-fallback" aria-hidden="true"><IconUsersOutlineRegular size={20} /></span>
+  return (
+    <span className="omx-bot-avatar-slot">
+      <span className="omx-group-avatar-fallback" aria-hidden="true"><IconUsersOutlineRegular size={20} /></span>
+      {hasCornerStatus && (
+        <span className="omx-bot-status-dot omx-bot-avatar-corner-dot" data-state={state} role="img" aria-label={t(state)} title={t(state)} />
+      )}
+    </span>
+  )
 }
 
-function GroupRow({ room, roomRow, botsById, snapshot, isCurrentRoom, readOnly = false, openRoom, onContextMenu, onDragStartEntry, onDragEndEntry, t }) {
+function GroupRow({ room, roomRow, botsById, snapshot, isCurrentRoom, readOnly = false, openRoom, onContextMenu, onDragStartEntry, onDragEndEntry, onHoverEnter, onHoverLeave, onDismissHover, t }) {
   const speakers = activeSpeakersForRoom(snapshot, room.id)
   const roomApprovals = approvalsForRoom(snapshot, room.id)
   const roomPaused = pausedWorksForRoom(snapshot, room.id)
@@ -132,7 +166,7 @@ function GroupRow({ room, roomRow, botsById, snapshot, isCurrentRoom, readOnly =
     urgentCount,
     t,
   })
-  const lastTs = roomRow?.lastRow?.ts ?? roomRow?.lastRow?.at ?? roomRow?.createdAt ?? room.createdAt
+  const lastTs = roomRow?.lastRow?.ts ?? roomRow?.lastRow?.at
   const timeLabel = formatCompactRelativeTime(lastTs, t)
   const memberBots = (room.members ?? []).map(id => botsById.get(id)).filter(Boolean)
 
@@ -141,18 +175,18 @@ function GroupRow({ room, roomRow, botsById, snapshot, isCurrentRoom, readOnly =
     data-row-kind="group"
     data-room-id={room.id}
     draggable={!readOnly}
-    onDragStart={readOnly ? undefined : event => onDragStartEntry?.(event, { kind: 'group', id: room.id, sectionId: room.sectionId ?? '' })}
+    onDragStart={readOnly ? undefined : event => { onDismissHover?.(); onDragStartEntry?.(event, { kind: 'group', id: room.id, sectionId: room.sectionId ?? '' }) }}
     onDragEnd={onDragEndEntry}
-    onContextMenu={event => onContextMenu?.(event, room)}
+    onContextMenu={event => { onDismissHover?.(); onContextMenu?.(event, room) }}
+    onPointerEnter={event => onHoverEnter?.(event, { kind: 'group', id: room.id })}
+    onPointerLeave={event => onHoverLeave?.(event)}
   >
-    <span className="omx-bot-chevron-spacer" aria-hidden="true" />
     <SessionRow
       sessionId={room.id}
       selected={isCurrentRoom ? room.id : undefined}
-      openSession={() => openRoom?.(room.id)}
-      leading={<GroupAvatarCluster memberBots={memberBots} />}
+      openSession={() => { onDismissHover?.(); openRoom?.(room.id) }}
+      leading={<GroupAvatarCluster memberBots={memberBots} state={roomState} t={t} />}
       label={room.name}
-      badge={<span className="omx-bot-section-count">{room.members?.length ?? 0}</span>}
       state={roomState === 'idle' ? undefined : roomState}
       subtitle={subtitle}
       urgent={urgent}
@@ -160,20 +194,21 @@ function GroupRow({ room, roomRow, botsById, snapshot, isCurrentRoom, readOnly =
       timeLabel={timeLabel}
       rowKind="group"
       roomId={room.id}
+      onPointerDownRow={onDismissHover}
       t={t}
     />
   </div>
 }
 
 function computeCreateMenuPosition(triggerEl) {
-  const width = 156
+  const width = 176
   const rect = triggerEl?.getBoundingClientRect?.()
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800
   if (!rect || (rect.width === 0 && rect.height === 0)) {
     return { top: 64, left: 16 }
   }
-  const top = Math.max(8, Math.min(rect.bottom + 4, vh - 96))
+  const top = Math.max(8, Math.min(rect.bottom + 4, vh - 180))
   const left = Math.max(8, Math.min(rect.right - width, vw - width - 8))
   return { top, left }
 }
@@ -198,7 +233,7 @@ function computeWaitingPopoverPosition(triggerEl, popoverEl) {
   return { top, left, width }
 }
 
-function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSession, onContextMenu, onDragStartEntry, onDragEndEntry, statuses, approvals = [], pausedWorks = [], activity, waitingEntry, searchQuery = '' }) {
+function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSession, onContextMenu, onDragStartEntry, onDragEndEntry, onHoverEnter, onHoverLeave, onDismissHover, statuses, approvals = [], pausedWorks = [], activity, waitingEntry, searchQuery = '' }) {
   const validTasks = (bot.tasks ?? []).filter(task => task.sessionId)
   const filteredTasks = searchQuery
     ? validTasks.filter(task => matchesBotSearch(task.title, searchQuery))
@@ -206,6 +241,7 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
   const ownsSelection = bot.sessionId === selected || validTasks.some(task => task.sessionId === selected
     || (task.segments ?? []).some(part => part.sessionId === selected))
   const [expanded, setExpanded] = useState()
+  const prevOwnsSelectionRef = useRef(ownsSelection)
   const [historyExpanded, setHistoryExpanded] = useState(false)
   const [waitOpen, setWaitOpen] = useState(false)
   const [waitPos, setWaitPos] = useState({ top: 56, left: 16, width: 316 })
@@ -215,7 +251,16 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
   const waitOpenedByClickRef = useRef(false)
   const mountedRef = useRef(true)
 
+  useEffect(() => {
+    const prev = prevOwnsSelectionRef.current
+    prevOwnsSelectionRef.current = ownsSelection
+    if (!prev && ownsSelection) {
+      setExpanded(undefined)
+    }
+  }, [ownsSelection])
+
   const open = searchQuery && filteredTasks.length > 0 ? true : (expanded ?? ownsSelection)
+  const showHomeSubRow = !searchQuery || matchesBotSearch(`${bot.name ?? ''} ${bot.role ?? ''}`, searchQuery)
   const childrenId = useId()
   const Chevron = open ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
   const waits = Array.isArray(waitingEntry?.waits) ? waitingEntry.waits : []
@@ -326,63 +371,72 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
     ? 'waitingApproval'
     : ((nativeBotStatus === 'running' || runningCount > 0) ? 'running' : nativeBotStatus)
 
-  const subtitle = hasUrgent
-    ? t('sidebarPendingCount', { count: displayUrgent })
-    : (liveStatus === 'running'
-        ? (runningCount > 1 ? t('sidebarRunningTasks', { count: runningCount }) : t('running'))
-        : (activity?.lastMessagePreview || ''))
+  const { text: subtitle, urgent: subtitleUrgent } = resolveBotSidebarSubtitle({
+    bot,
+    activity,
+    liveStatus,
+    hasUrgent,
+    displayUrgent,
+    runningCount,
+    t,
+  })
   const timeLabel = formatCompactRelativeTime(activity?.lastActivityAt, t)
 
-  const avatar = <BotAvatar bot={bot} size={SIDEBAR_AVATAR_SIZE} />
-  const mainBadge = isMain
-    ? <Badge variant="brand" size="sm" className="omx-bot-main-badge">{t('mainBotBadge')}</Badge>
-    : null
-  const pinnedBadge = bot.pinned === true
-    ? <Badge variant="neutral" size="sm" className="omx-bot-pin-badge">{t('pinnedLabel')}</Badge>
-    : null
+  const avatar = <BotAvatarSlot bot={bot} state={liveStatus} t={t} />
   const privateBadge = bot.private === true
     ? <Badge variant="warning" size="sm" className="omx-bot-private-badge">{t('privacyBadge')}</Badge>
     : null
-  const roleLabel = typeof bot.role === 'string' ? bot.role.trim() : ''
-  const roleTag = roleLabel
-    ? <span className="omx-bot-role-tag" title={roleLabel}>{roleLabel}</span>
-    : null
-  const rowBadges = (mainBadge || pinnedBadge || privateBadge || roleTag)
-    ? <>{mainBadge}{pinnedBadge}{privateBadge}{roleTag}</>
-    : null
+  const rowBadges = privateBadge
 
-  return <div data-row-kind="bot" data-bot-id={bot.id} data-pinned={bot.pinned ? 'true' : undefined}>
+  return <div data-row-kind="bot" data-bot-id={bot.id} data-main={isMain ? 'true' : undefined} data-pinned={bot.pinned ? 'true' : undefined}>
     <div
       className="omx-bot-line"
       data-pinned={bot.pinned ? 'true' : undefined}
+      data-expanded={open ? 'true' : 'false'}
+      data-has-waits={waits.length > 0 ? 'true' : undefined}
       draggable={!readOnly}
-      onDragStart={readOnly ? undefined : event => onDragStartEntry?.(event, { kind: 'bot', id: bot.id, sectionId: bot.sectionId ?? '' })}
+      onDragStart={readOnly ? undefined : event => { onDismissHover?.(); onDragStartEntry?.(event, { kind: 'bot', id: bot.id, sectionId: bot.sectionId ?? '' }) }}
       onDragEnd={onDragEndEntry}
-      onContextMenu={event => onContextMenu?.(event, bot, { isMain, isRunning: liveStatus === 'running' })}
+      onContextMenu={event => { onDismissHover?.(); onContextMenu?.(event, bot, { isMain, isRunning: liveStatus === 'running' }) }}
+      onPointerEnter={event => onHoverEnter?.(event, { kind: 'bot', id: bot.id })}
+      onPointerLeave={event => onHoverLeave?.(event)}
     >
-      <IconButton size="xs" variant="ghost" title={t(open ? 'collapse' : 'expand', { name: bot.name })}
-        aria-label={t(open ? 'collapse' : 'expand', { name: bot.name })}
-        aria-expanded={open} aria-controls={childrenId} onClick={() => setExpanded(!open)}><Chevron size={12} /></IconButton>
       <SessionRow
         sessionId={bot.sessionId}
-        selected={selected}
-        openSession={openSession}
+        selected={open ? undefined : selected}
+        openSession={id => { onDismissHover?.(); openSession(id) }}
         leading={avatar}
         label={bot.name}
         badge={rowBadges}
         state={liveStatus}
         subtitle={subtitle}
-        urgent={hasUrgent}
+        urgent={subtitleUrgent}
         urgentCount={displayUrgent}
         timeLabel={timeLabel}
         rowKind="bot"
+        isMain={isMain}
         botId={bot.id}
         pinned={bot.pinned === true}
+        onPointerDownRow={onDismissHover}
         t={t}
       />
-      <IconButton size="xs" variant="ghost" className="omx-bot-hover-action" title={t('createTask')} aria-label={t('createTask')}
-        disabled={readOnly}
-        onClick={() => createTask(() => setExpanded(true))}><IconPlusOutlineRegular size={14} /></IconButton>
+      <span className="omx-bot-row-end-controls">
+        <IconButton size="xs" variant="ghost" className="omx-bot-hover-action omx-bot-add-task-btn" title={t('createTask')} aria-label={t('createTask')}
+          disabled={readOnly}
+          onClick={event => {
+            event.stopPropagation()
+            onDismissHover?.()
+            createTask(() => setExpanded(true))
+          }}><IconPlusOutlineRegular size={13} /></IconButton>
+        <IconButton size="xs" variant="ghost" className="omx-bot-fold-btn" title={t(open ? 'collapse' : 'expand', { name: bot.name })}
+          aria-label={t(open ? 'collapse' : 'expand', { name: bot.name })}
+          aria-expanded={open} aria-controls={childrenId}
+          onClick={event => {
+            event.stopPropagation()
+            onDismissHover?.()
+            setExpanded(!open)
+          }}><Chevron size={13} /></IconButton>
+      </span>
       {waits.length > 0 && <Button
         ref={waitBtnRef}
         size="xs"
@@ -393,6 +447,7 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
         aria-expanded={waitOpen}
         onClick={event => {
           event.stopPropagation()
+          onDismissHover?.()
           cancelWaitClose()
           if (waitOpen && !waitOpenedByClickRef.current) {
             waitOpenedByClickRef.current = true
@@ -481,6 +536,18 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
     )}
     <div id={childrenId} hidden={!open}>
       <div className="omx-bot-children">
+        {showHomeSubRow && (
+          <SessionRow
+            sessionId={bot.sessionId}
+            selected={selected}
+            openSession={openSession}
+            leading={<HomeGlyph size={15} />}
+            label={t('sidebarMainChat')}
+            timeLabel={timeLabel}
+            subKind="home"
+            t={t}
+          />
+        )}
         {renderedTasks.map(task => {
           const hasApproval = approvals.some(a => a.taskId === task.id || a.sessionId === task.sessionId)
           const rawState = taskStatus(task, statuses?.get?.(task.sessionId))
@@ -554,11 +621,20 @@ export function BotTree({
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
   const [createMenuPos, setCreateMenuPos] = useState({ top: 64, left: 16 })
   const [attentionOpen, setAttentionOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const [hoverCard, setHoverCard] = useState(null)
   const normalizedQuery = searchQuery.trim().toLowerCase()
   const createBtnRef = useRef(null)
   const createMenuRef = useRef(null)
   const attentionBtnRef = useRef(null)
+  const searchBtnRef = useRef(null)
+  const searchInputRef = useRef(null)
+  const hoverCardRef = useRef(null)
+  const hoverOpenTimerRef = useRef(null)
+  const hoverCloseTimerRef = useRef(null)
+  const hoverCrossingCleanupRef = useRef(null)
+  const hoverCardActiveRef = useRef(null)
   const botsScrollRef = useRef(null)
   const renameInputRef = useRef(null)
   const pendingFocusSectionIdRef = useRef(null)
@@ -626,9 +702,126 @@ export function BotTree({
     [snapshot],
   )
 
+  hoverCardActiveRef.current = hoverCard
+
+  function clearHoverTimers() {
+    if (hoverOpenTimerRef.current) {
+      clearTimeout(hoverOpenTimerRef.current)
+      hoverOpenTimerRef.current = null
+    }
+    if (hoverCloseTimerRef.current) {
+      clearTimeout(hoverCloseTimerRef.current)
+      hoverCloseTimerRef.current = null
+    }
+    if (hoverCrossingCleanupRef.current) {
+      hoverCrossingCleanupRef.current()
+      hoverCrossingCleanupRef.current = null
+    }
+  }
+
+  function dismissHoverCard() {
+    clearHoverTimers()
+    setHoverCard(null)
+  }
+
+  function handleRowHoverEnter(event, target) {
+    if (event?.pointerType === 'touch') return
+    if (createMenuOpen || attentionOpen || contextMenu) return
+    clearHoverTimers()
+    const anchorEl = event?.currentTarget?.closest?.('.omx-bot-line') ?? event?.currentTarget
+    if (!anchorEl) return
+    if (hoverCardActiveRef.current) {
+      setHoverCard({ kind: target.kind, id: target.id, anchorEl })
+      return
+    }
+    hoverOpenTimerRef.current = setTimeout(() => {
+      hoverOpenTimerRef.current = null
+      if (!mountedRef.current) return
+      setHoverCard({ kind: target.kind, id: target.id, anchorEl })
+    }, HOVER_OPEN_DELAY_MS)
+  }
+
+  function scheduleHoverClose() {
+    if (hoverCloseTimerRef.current) clearTimeout(hoverCloseTimerRef.current)
+    hoverCloseTimerRef.current = setTimeout(() => {
+      hoverCloseTimerRef.current = null
+      if (!mountedRef.current) return
+      if (hoverCrossingCleanupRef.current) {
+        hoverCrossingCleanupRef.current()
+        hoverCrossingCleanupRef.current = null
+      }
+      setHoverCard(null)
+    }, HOVER_CLOSE_DELAY_MS)
+  }
+
+  function handleRowHoverLeave(event) {
+    if (hoverOpenTimerRef.current) {
+      clearTimeout(hoverOpenTimerRef.current)
+      hoverOpenTimerRef.current = null
+    }
+    const active = hoverCardActiveRef.current
+    if (!active) return
+    if (event?.relatedTarget && active.anchorEl?.contains?.(event.relatedTarget)) {
+      return
+    }
+    if (event?.pointerType === 'touch') {
+      dismissHoverCard()
+      return
+    }
+    const cardRect = hoverCardRef.current?.getBoundingClientRect?.()
+    const anchorRect = active.anchorEl?.getBoundingClientRect?.()
+    if (!cardRect || !anchorRect || (cardRect.width === 0 && cardRect.height === 0)) {
+      scheduleHoverClose()
+      return
+    }
+    const clamp = (val, min, max) => Math.max(min, Math.min(max, val))
+    const exitX = cardRect.left >= anchorRect.right - 2
+      ? anchorRect.right
+      : cardRect.right <= anchorRect.left + 2
+        ? anchorRect.left
+        : clamp(Number.isFinite(event?.clientX) ? event.clientX : (anchorRect.left + anchorRect.right) / 2, anchorRect.left, anchorRect.right)
+    const exitY = cardRect.top >= anchorRect.bottom - 2
+      ? anchorRect.bottom
+      : cardRect.bottom <= anchorRect.top + 2
+        ? anchorRect.top
+        : clamp(Number.isFinite(event?.clientY) ? event.clientY : (anchorRect.top + anchorRect.bottom) / 2, anchorRect.top, anchorRect.bottom)
+    const exit = { x: exitX, y: exitY }
+    if (hoverCrossingCleanupRef.current) {
+      hoverCrossingCleanupRef.current()
+      hoverCrossingCleanupRef.current = null
+    }
+    const onMove = moveEvent => {
+      const target = moveEvent?.target
+      if (hoverCardRef.current?.contains?.(target)) {
+        clearHoverTimers()
+        return
+      }
+      const insideCorridor = inHoverCardGraceArea(
+        { x: moveEvent.clientX, y: moveEvent.clientY },
+        exit,
+        cardRect,
+      )
+      if (!insideCorridor) {
+        dismissHoverCard()
+      }
+    }
+    document.addEventListener('pointermove', onMove, { capture: true, passive: true })
+    hoverCrossingCleanupRef.current = () => {
+      document.removeEventListener('pointermove', onMove, true)
+    }
+    scheduleHoverClose()
+  }
+
+  function handleCardHoverEnter() {
+    clearHoverTimers()
+  }
+
+  function handleCardHoverLeave() {
+    scheduleHoverClose()
+  }
+
   useEffect(() => {
     if (!wide || readOnly || phase !== 'ready') {
-      setCreateMenuOpen(false)
       setContextMenu(null)
       setRenamingSectionId(null)
       setRenamingValue('')
@@ -636,15 +829,92 @@ export function BotTree({
       setDropTarget(null)
     }
     if (!wide || phase !== 'ready') {
+      setCreateMenuOpen(false)
       setAttentionOpen(false)
+      setSearchOpen(false)
+      setSearchQuery('')
+      dismissHoverCard()
     }
   }, [wide, readOnly, phase])
+
+  useEffect(() => {
+    if (createMenuOpen || attentionOpen || contextMenu) {
+      dismissHoverCard()
+    }
+  }, [createMenuOpen, attentionOpen, contextMenu])
+
+  useEffect(() => {
+    if (!searchOpen) return undefined
+    const focusInput = () => {
+      const input = searchInputRef.current
+      if (input?.focus) input.focus()
+    }
+    if (typeof requestAnimationFrame !== 'function') {
+      focusInput()
+      return undefined
+    }
+    const raf = requestAnimationFrame(focusInput)
+    return () => cancelAnimationFrame(raf)
+  }, [searchOpen])
+
+  useEffect(() => {
+    if (!hoverCard) return undefined
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !isImeComposing(event)) {
+        dismissHoverCard()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [hoverCard])
+
+  const hoveredBot = hoverCard?.kind === 'bot' ? botsById.get(hoverCard.id) : undefined
+  const hoveredRoom = hoverCard?.kind === 'group' ? rooms.find(r => r.id === hoverCard.id) : undefined
+  const hoveredBotMeta = useMemo(() => {
+    if (!hoveredBot) return null
+    const approvalHits = approvals.filter(a => a.botId === hoveredBot.id).length
+      + pausedWorks.filter(p => p.from === hoveredBot.id || p.to === hoveredBot.id).length
+    const nativeSt = botStatus(statuses?.get?.(hoveredBot.sessionId))
+    const act = botActivity?.[hoveredBot.id]
+    const urgentCount = Math.max(act?.pendingApprovalCount ?? 0, approvalHits)
+    const hasUrgent = nativeSt === 'waitingApproval' || urgentCount > 0
+    const runningCount = Math.max(
+      act?.runningTaskCount ?? 0,
+      (hoveredBot.tasks ?? []).filter(tk => tk.status === 'running').length + (nativeSt === 'running' ? 1 : 0),
+    )
+    const liveStatus = hasUrgent
+      ? 'waitingApproval'
+      : ((nativeSt === 'running' || runningCount > 0) ? 'running' : nativeSt)
+    return {
+      isMain: mainBotIds.includes(hoveredBot.id),
+      liveStatus,
+      statusLabel: t(liveStatus === 'idle' ? 'idle' : liveStatus),
+      activity: act,
+    }
+  }, [hoveredBot, approvals, pausedWorks, statuses, botActivity, mainBotIds, t])
+  const hoveredRoomMeta = useMemo(() => {
+    if (!hoveredRoom) return null
+    const speakers = activeSpeakersForRoom(snapshot, hoveredRoom.id)
+    const urgentCount = approvalsForRoom(snapshot, hoveredRoom.id).length + pausedWorksForRoom(snapshot, hoveredRoom.id).length
+    const memberBots = (hoveredRoom.members ?? []).map(id => botsById.get(id)).filter(Boolean)
+    const statusLabel = urgentCount > 0
+      ? t('sidebarPendingCount', { count: urgentCount })
+      : (speakers.length > 0 ? t('running') : t('idle'))
+    return {
+      roomRow: roomRowById.get(hoveredRoom.id),
+      memberBots,
+      speakers,
+      urgentCount,
+      statusLabel,
+    }
+  }, [hoveredRoom, snapshot, botsById, roomRowById, t])
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      clearHoverTimers()
     }
   }, [])
 
@@ -697,9 +967,16 @@ export function BotTree({
     const scroller = botsScrollRef.current
     if (!scroller) return undefined
     const handleNativeWheel = createBotsScrollWheelHandler(scroller)
+    const handleScroll = () => dismissHoverCard()
     // Bind natively so stopPropagation runs before DSH scrollArea's bubble-phase wheel handoff listener.
     scroller.addEventListener('wheel', handleNativeWheel, { passive: true })
-    return () => scroller.removeEventListener('wheel', handleNativeWheel)
+    scroller.addEventListener('scroll', handleScroll, { passive: true })
+    window.addEventListener('scroll', handleScroll, { capture: true, passive: true })
+    return () => {
+      scroller.removeEventListener('wheel', handleNativeWheel)
+      scroller.removeEventListener('scroll', handleScroll)
+      window.removeEventListener('scroll', handleScroll, true)
+    }
   }, [wide])
 
   if (!wide) {
@@ -1046,6 +1323,9 @@ export function BotTree({
         onContextMenu={openGroupContextMenu}
         onDragStartEntry={handleDragStartEntry}
         onDragEndEntry={handleDragEndEntry}
+        onHoverEnter={handleRowHoverEnter}
+        onHoverLeave={handleRowHoverLeave}
+        onDismissHover={dismissHoverCard}
         t={t}
       />
     }
@@ -1067,17 +1347,21 @@ export function BotTree({
       onContextMenu={openBotContextMenu}
       onDragStartEntry={handleDragStartEntry}
       onDragEndEntry={handleDragEndEntry}
+      onHoverEnter={handleRowHoverEnter}
+      onHoverLeave={handleRowHoverLeave}
+      onDismissHover={dismissHoverCard}
       createTask={onCreated => setForm({ kind: 'createTask', botId: bot.id, onCreated })}
     />
   }
 
+  const showSearchBar = ready && totalEntries > 0 && (searchOpen || normalizedQuery.length > 0)
+
   return <div className="omx-bots-tree-stack" data-omnimux-bots-collapsed={expanded ? 'false' : 'true'}>
-    <section className="omx-bots-tree" aria-label={t('bots')}>
-    <div className="omx-bot-line">
-      <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-group" title={t(expanded ? 'collapse' : 'expand', { name: t('bots') })} aria-expanded={expanded} aria-controls={contentId} onClick={() => setExpanded(!expanded)}>
-        <Chevron size={12} aria-hidden="true" />
-        <span className="omx-bot-row-name">{t('bots')}</span>
-        {totalEntries > 0 && <span className="omx-bot-section-count">{totalEntries}</span>}
+    <section className="omx-bots-tree" aria-label={t('sidebarTitle')}>
+    <div className="omx-bot-line omx-bots-header-line">
+      <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-group" title={t(expanded ? 'collapse' : 'expand', { name: t('sidebarTitle') })} aria-expanded={expanded} aria-controls={contentId} onClick={() => setExpanded(!expanded)}>
+        {!expanded && <Chevron size={12} aria-hidden="true" />}
+        <span className="omx-bot-row-name">{t('sidebarTitle')}</span>
       </button>
       {ready && attention.length > 0 && <Button
         ref={attentionBtnRef}
@@ -1095,34 +1379,45 @@ export function BotTree({
         <span>{t('attentionTitle')}</span>
         <Badge size="sm" variant="warning" count={attention.length} />
       </Button>}
-      {ready && totalEntries > 0 && <IconButton variant="ghost" size="xs" title={t('createSection')} aria-label={t('createSection')}
-        disabled={readOnly}
-        onClick={() => { setExpanded(true); setForm({ kind: 'createSection' }) }}><IconProjectAddOutlineRegular size={14} /></IconButton>}
-      <IconButton
-        variant="ghost"
-        size="xs"
-        title={privateArchives.length > 0 ? `${t('teamSettings')} (${privateArchives.length})` : t('teamSettings')}
-        aria-label={t('teamSettings')}
-        disabled={!ready}
-        onClick={() => setForm({ kind: 'teamSettings' })}
-      >
-        <IconSettingsOutlineRegular size={14} />
-      </IconButton>
-      {ready && privateArchives.length > 0 && (
-        <Badge size="sm" variant="warning" className="omx-team-archives-badge">{privateArchives.length}</Badge>
+      {ready && totalEntries > 0 && (
+        <IconButton
+          ref={searchBtnRef}
+          variant="ghost"
+          size="xs"
+          className="omx-bots-search-toggle"
+          data-omx-search-toggle="true"
+          data-active={searchOpen ? 'true' : undefined}
+          title={t('sidebarSearchToggle')}
+          aria-label={t('sidebarSearchToggle')}
+          aria-expanded={searchOpen}
+          onClick={() => {
+            setCreateMenuOpen(false)
+            setAttentionOpen(false)
+            setExpanded(true)
+            setSearchOpen(prev => {
+              const next = !prev
+              if (!next) setSearchQuery('')
+              return next
+            })
+          }}
+        >
+          <IconSearchOutlineRegular size={16} />
+        </IconButton>
       )}
       <IconButton
         ref={createBtnRef}
         variant="ghost"
         size="xs"
+        className="omx-bots-create-trigger"
+        data-has-alert={ready && privateArchives.length > 0 ? 'true' : undefined}
         title={t('createMenu')}
         aria-label={t('createMenu')}
         aria-haspopup="menu"
         aria-expanded={createMenuOpen}
-        disabled={!ready || readOnly}
+        disabled={!ready}
         onClick={handleToggleCreateMenu}
       >
-        <IconPlusOutlineRegular size={14} />
+        <IconPlusOutlineRegular size={16} />
       </IconButton>
     </div>
 
@@ -1146,16 +1441,41 @@ export function BotTree({
       }}
       hidden={!expanded}
     >
-      {ready && totalEntries > 0 && (
+      {showSearchBar && (
         <div className="omx-bots-search-wrap" data-active={normalizedQuery.length > 0 ? 'true' : 'false'}>
           <InputField
+            ref={searchInputRef}
             className="omx-bots-search-input"
             type="search"
             aria-label={t('sidebarSearchPlaceholder')}
             placeholder={t('sidebarSearchPlaceholder')}
             value={searchQuery}
             onChange={event => setSearchQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key !== 'Escape' || isImeComposing(event)) return
+              event.preventDefault()
+              event.stopPropagation()
+              setSearchQuery('')
+              setSearchOpen(false)
+              searchBtnRef.current?.focus?.()
+            }}
           />
+          {searchQuery.length > 0 && (
+            <IconButton
+              size="xs"
+              variant="ghost"
+              className="omx-bots-search-clear"
+              aria-label={t('sidebarSearchClear')}
+              title={t('sidebarSearchClear')}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => {
+                setSearchQuery('')
+                searchInputRef.current?.focus?.()
+              }}
+            >
+              <IconCloseOutline16 size={12} />
+            </IconButton>
+          )}
         </div>
       )}
       {phase === 'loading' && <p className="omx-bot-caption" role="status">{t('loading')}</p>}
@@ -1434,8 +1754,68 @@ export function BotTree({
         >
           {t('createGroup')}
         </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          role="menuitem"
+          className="omx-bot-create-item"
+          aria-label={t('createSection')}
+          leadingIcon={<IconProjectAddOutlineRegular size={14} />}
+          disabled={!ready || readOnly || totalEntries === 0}
+          onClick={() => {
+            setCreateMenuOpen(false)
+            setExpanded(true)
+            setForm({ kind: 'createSection' })
+          }}
+        >
+          {t('createSection')}
+        </Button>
+        <div className="omx-bot-ctx-sep" role="separator" />
+        <Button
+          size="sm"
+          variant="ghost"
+          role="menuitem"
+          className="omx-bot-create-item"
+          aria-label={t('teamSettings')}
+          title={privateArchives.length > 0 ? `${t('teamSettings')} (${privateArchives.length})` : t('teamSettings')}
+          leadingIcon={<IconSettingsOutlineRegular size={14} />}
+          disabled={!ready}
+          onClick={() => {
+            setCreateMenuOpen(false)
+            setForm({ kind: 'teamSettings' })
+          }}
+        >
+          <span>{t('teamSettings')}</span>
+          {ready && privateArchives.length > 0 && (
+            <Badge size="sm" variant="warning" className="omx-team-archives-badge">{privateArchives.length}</Badge>
+          )}
+        </Button>
       </div>,
     )}
+
+    <BotHoverCard
+      open={Boolean(hoverCard && (hoveredBot || hoveredRoom))}
+      anchorEl={hoverCard?.anchorEl ?? null}
+      kind={hoverCard?.kind ?? 'bot'}
+      bot={hoveredBot}
+      isMain={hoveredBotMeta?.isMain ?? false}
+      liveStatus={hoveredBotMeta?.liveStatus ?? 'idle'}
+      statusLabel={hoveredRoomMeta ? hoveredRoomMeta.statusLabel : (hoveredBotMeta?.statusLabel ?? t('idle'))}
+      activity={hoveredBotMeta?.activity}
+      room={hoveredRoom}
+      roomRow={hoveredRoomMeta?.roomRow}
+      memberBots={hoveredRoomMeta?.memberBots ?? []}
+      botsById={botsById}
+      speakers={hoveredRoomMeta?.speakers ?? []}
+      urgentCount={hoveredRoomMeta?.urgentCount ?? 0}
+      onOpenMain={sessionId => openSession(sessionId)}
+      onOpenRoom={roomId => openRoom?.(roomId)}
+      onPointerEnter={handleCardHoverEnter}
+      onPointerLeave={handleCardHoverLeave}
+      onClose={dismissHoverCard}
+      cardRef={hoverCardRef}
+      t={t}
+    />
 
     <AttentionInbox
       open={attentionOpen}

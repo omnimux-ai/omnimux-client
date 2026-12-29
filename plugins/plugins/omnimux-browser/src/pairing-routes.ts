@@ -25,6 +25,8 @@ import {
 } from './protocol.ts'
 import {
   PairingRequests,
+  SAFE_DESKTOP_DEEP_LINK_REQUEST_ID_RE,
+  SAFE_DESKTOP_PROTOCOL_SCHEME_RE,
   pairingApprovalAllowed,
   pairingDesktopGuidanceHtml,
   pairingPageHtml,
@@ -48,6 +50,28 @@ export interface PairingRouteDeps {
    * Fails closed with 503 when absent or throwing.
    */
   authorizeHost?: (req: IncomingMessage, peer?: unknown) => 401 | 403 | 503 | undefined
+  /** Ask the embedding Desktop shell to restore and focus its window for a live pending GET. */
+  revealDesktop?: () => void
+  /** Channel-isolated OS protocol scheme advertised by the embedding Desktop shell. */
+  desktopProtocolScheme?: () => string | undefined
+}
+
+function buildPairingDeepLink(deps: PairingRouteDeps, requestId: string): string | undefined {
+  const scheme = deps.desktopProtocolScheme?.()
+  if (typeof scheme !== 'string' || !SAFE_DESKTOP_PROTOCOL_SCHEME_RE.test(scheme)) return undefined
+  if (!SAFE_DESKTOP_DEEP_LINK_REQUEST_ID_RE.test(requestId)) return undefined
+  return `${scheme}://pair?request=${encodeURIComponent(requestId)}`
+}
+
+function triggerDesktopReveal(deps: PairingRouteDeps, requests: PairingRequests, requestId: string): void {
+  if (typeof deps.revealDesktop !== 'function') return
+  if (!requests.claimReveal(requestId)) return
+  try {
+    deps.revealDesktop()
+  } catch (err) {
+    const errorName = err instanceof Error ? err.name : 'Error'
+    console.warn(`[omnimux-browser] desktop reveal skipped (${errorName})`)
+  }
 }
 
 function resolvePairingLocale(deps: PairingRouteDeps, req: IncomingMessage): 'zh' | 'en' {
@@ -245,11 +269,13 @@ export function createPairingRoutes(deps: PairingRouteDeps): PairingWebRoute[] {
         }
         const state = requests.hostState(id)
         const pending = state === 'pending'
+        if (pending && req.method === 'GET' && rejection !== undefined) triggerDesktopReveal(deps, requests, id)
+        const deepLinkUrl = pending ? buildPairingDeepLink(deps, id) : undefined
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...NO_STORE, ...PAGE_SECURITY_HEADERS })
         res.end(req.method === 'HEAD' ? undefined : pairingDesktopGuidanceHtml(
           pending ? id : '',
           pending ? shortCode(id) : '——————',
-          { locale, expired: !pending, status: state },
+          { locale, expired: !pending, status: state, deepLinkUrl },
         ))
         return
       }
@@ -275,11 +301,13 @@ export function createPairingRoutes(deps: PairingRouteDeps): PairingWebRoute[] {
       }
       const state = requests.hostState(id)
       const pending = state === 'pending'
+      if (pending && req.method === 'GET') triggerDesktopReveal(deps, requests, id)
+      const deepLinkUrl = pending ? buildPairingDeepLink(deps, id) : undefined
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...NO_STORE, ...PAGE_SECURITY_HEADERS })
       res.end(req.method === 'HEAD' ? undefined : pairingDesktopGuidanceHtml(
         pending ? id : '',
         pending ? shortCode(id) : '——————',
-        { locale, expired: !pending, status: state },
+        { locale, expired: !pending, status: state, deepLinkUrl },
       ))
     },
   }

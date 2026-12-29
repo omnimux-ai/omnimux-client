@@ -44,6 +44,9 @@ export type ViewerKey =
   | 'mediaViewer.fullscreen.clearComments' | 'mediaViewer.fullscreen.brush'
   | 'mediaViewer.fullscreen.rect' | 'mediaViewer.fullscreen.undo'
   | 'mediaViewer.fullscreen.clear' | 'mediaViewer.fullscreen.resetView'
+  | 'mediaViewer.fullscreen.sendToChat' | 'mediaViewer.fullscreen.videoDialog'
+  | 'mediaViewer.fullscreen.videoToolbar' | 'mediaViewer.fullscreen.downloadVideo'
+  | 'mediaViewer.fullscreen.annotateVideo'
 
 /** Simplified Chinese copy. */
 export const zh: Record<ViewerKey, string> = {
@@ -136,6 +139,11 @@ export const zh: Record<ViewerKey, string> = {
   'mediaViewer.fullscreen.undo': '撤销',
   'mediaViewer.fullscreen.clear': '清空',
   'mediaViewer.fullscreen.resetView': '还原视角',
+  'mediaViewer.fullscreen.sendToChat': '回传到对话',
+  'mediaViewer.fullscreen.videoDialog': '全屏视频批注预览',
+  'mediaViewer.fullscreen.videoToolbar': '视频批注工具',
+  'mediaViewer.fullscreen.downloadVideo': '下载视频',
+  'mediaViewer.fullscreen.annotateVideo': '多帧批注',
 }
 
 /** English copy. */
@@ -229,4 +237,9 @@ export const en: Record<ViewerKey, string> = {
   'mediaViewer.fullscreen.undo': 'Undo',
   'mediaViewer.fullscreen.clear': 'Clear',
   'mediaViewer.fullscreen.resetView': 'Reset view',
+  'mediaViewer.fullscreen.sendToChat': 'Send to chat',
+  'mediaViewer.fullscreen.videoDialog': 'Fullscreen video annotation preview',
+  'mediaViewer.fullscreen.videoToolbar': 'Video annotation tools',
+  'mediaViewer.fullscreen.downloadVideo': 'Download video',
+  'mediaViewer.fullscreen.annotateVideo': 'Annotate frames',
 }

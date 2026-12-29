@@ -118,9 +118,10 @@ export function createMediaTailElement(
 
   const openImagePreview = (item: DetectedMedia) => {
     const store = getGlobalMediaViewerStore();
-    if (item.type !== 'video' && typeof store.hasFullscreenHost === 'function' && store.hasFullscreenHost()) {
-      const imageItems = items.filter((entry) => entry && entry.type !== 'video' && entry.url);
-      const savedItems = imageItems.map((entry) => store.addMedia({
+    if (typeof store.hasFullscreenHost === 'function' && store.hasFullscreenHost()) {
+      const targetType = item.type === 'video' ? 'video' : 'image';
+      const matchingItems = items.filter((entry) => entry && (entry.type === 'video' ? 'video' : 'image') === targetType && entry.url);
+      const savedItems = matchingItems.map((entry) => store.addMedia({
         ...(entry.id ? { id: entry.id } : {}),
         url: entry.url,
         type: entry.type,
@@ -135,7 +136,7 @@ export function createMediaTailElement(
       const opened = store.openFullscreenPreview({
         items: savedItems,
         activeId: activeMatch?.id,
-        source: 'chat-media-tail',
+        source: targetType === 'video' ? 'chat-assistant-video' : 'chat-media-tail',
         sessionId: activeMatch?.sessionId || currentSessionId() || null,
       });
       if (opened) return;

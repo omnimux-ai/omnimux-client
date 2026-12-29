@@ -8,8 +8,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ProfilePnpmInvocation } from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { installNotifications } from './notifications.ts'
+import { nextReleaseChannel } from './deep-link.ts'
 import { HostPermissions } from './host-permissions.ts'
 import type { LaunchPresetBundle } from './launch-presets.ts'
+import { desktopIdentity } from './product-identity.ts'
 import { NEXT_PACKAGE, profileName } from './profiles.ts'
 import { PNPM_IGNORE_MINIMUM_RELEASE_AGE } from './pnpm-policy.ts'
 import { recordPluginCommands } from './upstream-family.ts'
@@ -66,7 +68,13 @@ export function apply(ctx: Context): void {
   ctx.provide('desktopPnpm', recordPluginCommands?.(ctx, runner) ?? runner)
   installComputerUseCommand(ctx, profile.dir)
   if (OAR_LAUNCH_PRESETS !== undefined) installLaunchPresets(ctx, OAR_LAUNCH_PRESETS)
+  const protocolScheme = desktopIdentity(nextReleaseChannel()).protocolScheme
   if (process.send) ctx.provide('desktopActions', {
+    protocolScheme,
+    revealWindow: () => {
+      if (!process.connected || !process.send) throw new Error('Next shell is unavailable')
+      process.send({ type: 'desktop-action', action: 'reveal' }, () => {})
+    },
     ...(process.platform === 'darwin' || process.platform === 'win32' ? { openTerminal: () => {
       if (!process.connected || !process.send) throw new Error('Next shell is unavailable')
       process.send({ type: 'desktop-action', action: 'terminal' }, () => {})

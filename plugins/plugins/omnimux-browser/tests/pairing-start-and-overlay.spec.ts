@@ -13,7 +13,7 @@ import { request as httpRequest } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import * as ClientConnection from '@deepseek-ai/dsh-client-connection'
@@ -82,7 +82,9 @@ function readCookie(headers: Headers | Readonly<Record<string, string | readonly
   return typeof raw === 'string' ? raw : undefined
 }
 
-async function bootRealHost(): Promise<{ port: number; base: string }> {
+async function bootRealHost(options?: {
+  desktopActions?: { revealWindow?: () => void; protocolScheme?: string }
+}): Promise<{ port: number; base: string }> {
   root = await mkdtemp(join(tmpdir(), 'dsh-pair-start-'))
   ctx = new Context()
   await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
@@ -99,6 +101,9 @@ async function bootRealHost(): Promise<{ port: number; base: string }> {
   ctx.provide('tools' as never, { register: () => noop } as never)
   ctx.provide('agents' as never, { list: () => [], get: () => undefined } as never)
   ctx.provide('llm' as never, {} as never)
+  if (options?.desktopActions !== undefined) {
+    ctx.provide('desktopActions' as never, options.desktopActions as never)
+  }
 
   await ctx.plugin(BridgeBrowser, {
     token: TOKEN,
@@ -333,6 +338,7 @@ describe('one-click pairing start hop, desktop guidance, and overlay (Issue #144
     expect(html).toContain(created.code)
     expect(html).toContain('const csrfToken = "";')
     expect(html).toContain('id="recheck"')
+    expect(html).not.toContain('id="open-desktop"')
     expect(html).not.toContain('id="approve"')
     expect(html).not.toContain('id="cancel"')
     expect(html).not.toContain('·')
@@ -669,5 +675,59 @@ describe('one-click pairing start hop, desktop guidance, and overlay (Issue #144
       globalThis.HTMLElement = prevHTMLElement
       globalThis.fetch = prevFetch
     }
+  })
+
+  it('reveals desktop once per cooldown and renders #open-desktop only on unauthenticated pending GETs when desktopActions is present', async () => {
+    const revealWindow = vi.fn()
+    const { base } = await bootRealHost({
+      desktopActions: { revealWindow, protocolScheme: 'omnimux-dev' },
+    })
+    const created = await openPairingRequest(base)
+
+    // HEAD request must not reveal the window.
+    const headRes = await fetch(`${created.approveUrl}&hop=1`, { method: 'HEAD' })
+    expect(headRes.status).toBe(200)
+    expect(revealWindow).not.toHaveBeenCalled()
+
+    // Unauthenticated cross-site hop-0 must not reveal the window.
+    const hop0Res = await rawHttp(created.approveUrl, {
+      headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' },
+    })
+    expect(hop0Res.status).toBe(200)
+    expect(revealWindow).not.toHaveBeenCalled()
+
+    // First unauthenticated pending GET reveals once and embeds the Dev-isolated deep link.
+    const guidanceRes = await fetch(`${created.approveUrl}&hop=1`, {
+      headers: { 'sec-fetch-site': 'same-origin' },
+    })
+    expect(guidanceRes.status).toBe(200)
+    const html = await guidanceRes.text()
+    expect(revealWindow).toHaveBeenCalledTimes(1)
+    expect(html).toContain(`id="open-desktop"`)
+    expect(html).toContain(`href="omnimux-dev://pair?request=${encodeURIComponent(created.requestId)}"`)
+    expect(html).toContain('打开 OmniMux 桌面端')
+    expect(html).toContain('const csrfToken = "";')
+    expect(html).not.toContain('·')
+    expect(/#[0-9a-fA-F]{3,8}\b/.test(html)).toBe(false)
+
+    // Immediate repeat GET stays inside cooldown and does not reveal again.
+    await fetch(`${created.approveUrl}&hop=1`, { headers: { 'sec-fetch-site': 'same-origin' } })
+    expect(revealWindow).toHaveBeenCalledTimes(1)
+
+    // Authenticated 303 redirect to /ext/pair must not reveal the desktop window.
+    const authRes = await fetch(`${created.approveUrl}&hop=1`, {
+      redirect: 'manual',
+      headers: { cookie: HOST_COOKIE, 'sec-fetch-site': 'same-origin' },
+    })
+    expect(authRes.status).toBe(303)
+    expect(revealWindow).toHaveBeenCalledTimes(1)
+
+    // Unknown/expired request renders without #open-desktop and never reveals.
+    const expiredRes = await fetch(`${base}${BRIDGE_PAIR_START_PATH}?request=00000000-0000-4000-8000-000000000000&hop=1`, {
+      headers: { 'sec-fetch-site': 'same-origin' },
+    })
+    expect(expiredRes.status).toBe(200)
+    expect(await expiredRes.text()).not.toContain('id="open-desktop"')
+    expect(revealWindow).toHaveBeenCalledTimes(1)
   })
 })

@@ -167,6 +167,8 @@ function withSameFamilySuggestions(rejection, suggestionCtx) {
     gatewayMembership: suggestionCtx.gatewayMembership,
     seam: suggestionCtx.seam,
     gateAllows: suggestionCtx.gateAllows,
+    assets: suggestionCtx.assets,
+    prompt: suggestionCtx.prompt,
   })
   if (suggestedModels.length === 0) return rejection
   return {
@@ -251,6 +253,8 @@ export function guardSubmit(request, opts = {}) {
     gatewayMembership: opts.gatewayMembership,
     seam: opts.seam || normalized.seam || normalized.capability,
     gateAllows: opts.gateAllows,
+    assets: normalized.assets,
+    prompt: normalized.prompt,
   }
 
   const disp = admitDisposition(modelAdmit.modelId, dispositions)
