@@ -25,6 +25,8 @@ import {
 } from './protocol.ts'
 import {
   PairingRequests,
+  SAFE_DESKTOP_DEEP_LINK_REQUEST_ID_RE,
+  SAFE_DESKTOP_PROTOCOL_SCHEME_RE,
   pairingApprovalAllowed,
   pairingDesktopGuidanceHtml,
   pairingPageHtml,
@@ -50,13 +52,14 @@ export interface PairingRouteDeps {
   authorizeHost?: (req: IncomingMessage, peer?: unknown) => 401 | 403 | 503 | undefined
   /** Ask the embedding Desktop shell to restore and focus its window for a live pending GET. */
   revealDesktop?: () => void
-  /** Channel-isolated OS protocol scheme advertised by the embedding Desktop (`omnimux` | `omnimux-dev`). */
+  /** Channel-isolated OS protocol scheme advertised by the embedding Desktop shell. */
   desktopProtocolScheme?: () => string | undefined
 }
 
 function buildPairingDeepLink(deps: PairingRouteDeps, requestId: string): string | undefined {
   const scheme = deps.desktopProtocolScheme?.()
-  if (scheme !== 'omnimux' && scheme !== 'omnimux-dev') return undefined
+  if (typeof scheme !== 'string' || !SAFE_DESKTOP_PROTOCOL_SCHEME_RE.test(scheme)) return undefined
+  if (!SAFE_DESKTOP_DEEP_LINK_REQUEST_ID_RE.test(requestId)) return undefined
   return `${scheme}://pair?request=${encodeURIComponent(requestId)}`
 }
 
@@ -266,7 +269,7 @@ export function createPairingRoutes(deps: PairingRouteDeps): PairingWebRoute[] {
         }
         const state = requests.hostState(id)
         const pending = state === 'pending'
-        if (pending && req.method === 'GET') triggerDesktopReveal(deps, requests, id)
+        if (pending && req.method === 'GET' && rejection !== undefined) triggerDesktopReveal(deps, requests, id)
         const deepLinkUrl = pending ? buildPairingDeepLink(deps, id) : undefined
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...NO_STORE, ...PAGE_SECURITY_HEADERS })
         res.end(req.method === 'HEAD' ? undefined : pairingDesktopGuidanceHtml(

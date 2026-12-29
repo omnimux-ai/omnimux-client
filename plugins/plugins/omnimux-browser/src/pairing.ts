@@ -348,9 +348,11 @@ export interface PairingPageOptions {
   deepLinkUrl?: string | undefined
 }
 
-const SAFE_DESKTOP_DEEP_LINK_RE = /^omnimux(?:-dev)?:\/\/pair\?request=[A-Za-z0-9%._-]+$/u
+export const SAFE_DESKTOP_PROTOCOL_SCHEME_RE = /^omnimux(?:-[a-z0-9]{1,16})?$/u
+export const SAFE_DESKTOP_DEEP_LINK_REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,128}$/u
+const SAFE_DESKTOP_DEEP_LINK_RE = /^omnimux(?:-[a-z0-9]{1,16})?:\/\/pair\?request=[A-Za-z0-9_-]{1,128}$/u
 
-/** Accept only validated `omnimux://` or `omnimux-dev://` pairing activation links. */
+/** Accept only validated OmniMux pairing activation links whose scheme and request id match safe bounds. */
 export function isSafeDesktopDeepLink(raw: string | undefined): raw is string {
   return typeof raw === 'string' && SAFE_DESKTOP_DEEP_LINK_RE.test(raw)
 }

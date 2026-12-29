@@ -47,6 +47,7 @@ import {
   type TweetWriterRequest,
 } from './protocol.ts'
 import { createBridgeStatusRoute, createPairingRoutes } from './pairing-routes.ts'
+import { SAFE_DESKTOP_PROTOCOL_SCHEME_RE } from './pairing.ts'
 import {
   flattenModelCandidates,
   normalizeMode,
@@ -846,7 +847,7 @@ function mountBridge(
   }
   const desktopProtocolScheme = (): string | undefined => {
     const scheme = readDesktopActions()?.protocolScheme
-    return scheme === 'omnimux' || scheme === 'omnimux-dev' ? scheme : undefined
+    return typeof scheme === 'string' && SAFE_DESKTOP_PROTOCOL_SCHEME_RE.test(scheme) ? scheme : undefined
   }
   for (const route of createPairingRoutes({
     port: requirePort,

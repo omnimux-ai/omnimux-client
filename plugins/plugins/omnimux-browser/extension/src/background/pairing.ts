@@ -208,10 +208,9 @@ export function createPairingController({
       approveUrl = typeof body.approveUrl === 'string' ? body.approveUrl : ''
       code = typeof body.code === 'string' ? body.code : ''
     } catch {
-      const launchDesktopUrl = port >= 45120 && port <= 45129 ? 'omnimux-dev://open' : 'omnimux://open'
       return {
         ok: false,
-        launchDesktopUrl,
+        launchDesktopUrl: 'omnimux://open',
         message: zh
           ? `连不上本机实例（端口 ${port}），请确认应用正在运行`
           : `Cannot reach the local instance on port ${port} — is the app running?`,

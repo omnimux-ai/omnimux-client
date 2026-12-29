@@ -7,12 +7,12 @@
 1. 桌面端 Host 通过现有 `desktopActions` 能力（`app/dsh-desktop-next/src/extensions.ts`）向插件暴露受限的 `revealWindow()` 与 `protocolScheme`（正式版 `omnimux`，开发版 `omnimux-dev`），经 Electron 子进程 IPC（`{ type: 'desktop-action', action: 'reveal' }`）转交主进程执行 `windows.openMain()` 与平台置前（macOS `app.show()` + `app.focus({ steal: true })`，Windows/Linux `restore()` + `moveTop()` + `focus()`），同时遵守 `displayless`、`e2eBackgroundMode` 与冷却限流（`1500ms`），即可在用户发起有效配对请求进入桌面指引页时直接把 OmniMux 桌面端拉到前台，消除“不知所云需要手动切窗口”的断点。
 2. 正式版在 `app/dsh-desktop-next/package.json` `build.protocols` 注册 `omnimux`，开发版在 `scripts/stamp-dev-app.mjs` 中显式清除原有 `:CFBundleURLTypes` 并写入 `omnimux-dev`，Windows 打包版在主进程启动后按 `identity.protocolScheme` 调用 `app.setAsDefaultProtocolClient()`；两条通道完全隔离，避免开发版与正式版互抢深度链接。
 3. 深度链接解析模块 `app/dsh-desktop-next/src/deep-link.ts` 严格执行 fail-closed 白名单：拒绝控制字符、凭据、协议不匹配、非根路径、未知动作（仅允许 `pair` 和 `open`）以及格式非法的 `request` 参数；深度链接仅作为只读激活信号把窗口拉到前台，绝不自动审批、绝不触发导航、绝不携带敏感令牌。
-4. `omnimux-browser` 仅在 `GET /ext/pair/start` 未登录且请求处于 `pending` 状态时按 `2000ms` 单请求冷却期触发 `revealDesktop()`，并在指引页渲染受正则校验的 `#open-desktop` 主按钮（`omnimux://pair?request=...` 或 `omnimux-dev://pair?request=...`）；`HEAD`、过期/已处理/未知请求、跨站 hop-0 与已登录 `303 /ext/pair` 绝不触发置前；扩展侧在连不上本机端口时返回按端口推导的 `omnimux-dev://open` 或 `omnimux://open` 唤起按钮。
+4. `omnimux-browser` 仅在 `GET /ext/pair/start` 未登录且请求处于 `pending` 状态时按 `2000ms` 单请求冷却期触发 `revealDesktop()`，并在指引页动态透传且按结构正则校验 `desktopActions.protocolScheme`（插件源码不硬编码任何开发版标识，运行中桌面壳按通道注入对应协议）；`HEAD`、过期/已处理/未知请求、跨站 hop-0 与已登录 `303 /ext/pair` 绝不触发置前；扩展侧在连不上本机端口时统一提供产品基线 `omnimux://open` 唤起按钮。
 
 ## 证伪方式
 
 1. 桌面端单测验证 `parseDesktopDeepLink` 与 `extractDeepLinkFromArgv` 拦截非匹配协议、凭据、控制字符、`javascript:`/`http:`、未知动作、非根路径及非法 `request`；验证 `DesktopHostProcess` 与 `main.ts` 正确转发 `{ type: 'desktop-action', action: 'reveal' }`、`open-url` 与冷却限流并跳过 `displayless`；验证 `stamp-dev-app.mjs` 清除正式版 `omnimux` 并只写入 `omnimux-dev`。
-2. 浏览器插件集成测试挂接真实 `@deepseek-ai/dsh-host-webserver` 与 `@deepseek-ai/dsh-client-connection`，验证有 `desktopActions` 时仅未登录有效 `pending` `GET` 触发一次置前并渲染 `#open-desktop`，冷却期内重复请求不重复置前，`HEAD`/过期/已登录 `303` 绝不置前；无 `desktopActions` 时省略 `#open-desktop` 并保持 `200` 正常渲染；扩展侧验证 `45120` 返回 `omnimux-dev://open`、`44120` 返回 `omnimux://open`。
+2. 浏览器插件集成测试挂接真实 `@deepseek-ai/dsh-host-webserver` 与 `@deepseek-ai/dsh-client-connection`，验证有 `desktopActions` 时仅未登录有效 `pending` `GET` 触发一次置前并渲染 `#open-desktop`，冷却期内重复请求不重复置前，`HEAD`/过期/已登录 `303` 绝不置前；无 `desktopActions` 时省略 `#open-desktop` 并保持 `200` 正常渲染；扩展侧验证 `45120`/`44120` 连不上本机端口时均返回产品基线 `omnimux://open`。
 3. 分别撤回 `pairing-routes.ts` 的 `revealDesktop`/`deepLinkUrl` 接入以及 `app/dsh-desktop-next/src/deep-link.ts` 或 `main.ts` 置前逻辑，确认对应业务断言真实失败，恢复后重跑全绿。
 4. 合入后从干净 `origin/main` 打包 `OmniMux Dev.app`，通过 NAS 恢复目录升级本机 Dev，核对 `Info.plist` 仅含 `omnimux-dev`，并在 `127.0.0.1:45120` 实测 `/ext/pair/start?hop=1` 返回 `#open-desktop` 与真实桌面端置前效果。
 
@@ -70,7 +70,7 @@
 
 ### 深度链接严格解析与正式版/开发版协议隔离
 
-- 输入范围：`parseDesktopDeepLink` 覆盖正式版 `omnimux` 与开发版 `omnimux-dev`、`open`/`pair` 动作、跨通道混用、`http:`/`javascript:`、未知动作、非根路径、凭据、控制字符、非法与超长 `request`；`stamp-dev-app.mjs` 覆盖从含正式版 `omnimux` 的 `Info.plist` 覆写为 `omnimux-dev`；`DesktopHostProcess` 与 `extensions.ts` 覆盖 `{ type: 'desktop-action', action: 'reveal' }` IPC 转发与按通道发布 `protocolScheme`；扩展侧覆盖 `45120`/`44120` 端口连不通时分别返回 `omnimux-dev://open` 与 `omnimux://open`。
+- 输入范围：`parseDesktopDeepLink` 覆盖正式版 `omnimux` 与开发版 `omnimux-dev`、`open`/`pair` 动作、跨通道混用、`http:`/`javascript:`、未知动作、非根路径、凭据、控制字符、非法与超长 `request`；`stamp-dev-app.mjs` 覆盖从含正式版 `omnimux` 的 `Info.plist` 覆写为 `omnimux-dev`；`DesktopHostProcess` 与 `extensions.ts` 覆盖 `{ type: 'desktop-action', action: 'reveal' }` IPC 转发与按通道发布 `protocolScheme`；扩展侧覆盖 `45120`/`44120` 端口连不通时均返回产品基线 `omnimux://open`。
 - 性质：非匹配协议、凭据、控制字符、未知动作、非根路径与非法 `request` 一律返回 `null`；开发版 `Info.plist` 清除原正式版 `CFBundleURLTypes` 并仅写入 `omnimux-dev`；`open-url` 仅在匹配通道与合法动作时激活并置前主窗口。
 - 属性用例：`app/dsh-desktop-next/tests/deep-link.spec.ts`
 - 撤回后失败：移除 `app/dsh-desktop-next/src/deep-link.ts` 中的 `DESKTOP_DEEP_LINK_REQUEST_ID_RE.test(requestId)` 校验后运行 `corepack yarn workspace dsh-desktop-next test tests/deep-link.spec.ts -t "invalid request id chars"`，退出码 `1`，业务断言失败：`AssertionError: expected { scheme: 'omnimux', …(2) } to be null`。

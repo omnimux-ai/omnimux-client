@@ -8,10 +8,7 @@ describe('pairing cold-start launchDesktopUrl fallback', () => {
     vi.restoreAllMocks()
   })
 
-  it.each([
-    [45120, 'omnimux-dev://open'],
-    [44120, 'omnimux://open'],
-  ] as const)('returns isolated launchDesktopUrl for port %d when local host is unreachable', async (port, expectedUrl) => {
+  it.each([45120, 44120] as const)('returns product-baseline launchDesktopUrl on connection refused for port %d', async (port) => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
     vi.stubGlobal('chrome', {
       tabs: { query: vi.fn(async () => []), create: vi.fn(async () => ({ id: 1 })) },
@@ -30,7 +27,7 @@ describe('pairing cold-start launchDesktopUrl fallback', () => {
     const result = await controller.startPairing()
     expect(result.ok).toBe(false)
     if (!result.ok) {
-      expect(result.launchDesktopUrl).toBe(expectedUrl)
+      expect(result.launchDesktopUrl).toBe('omnimux://open')
       expect(result.message).toContain(String(port))
     }
   })

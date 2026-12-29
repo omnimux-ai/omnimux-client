@@ -1246,7 +1246,7 @@ export function App(): React.JSX.Element {
     }
     setPairBusy(false)
     setPairMessage(message)
-    setPairLaunchUrl(launchUrl && /^omnimux(?:-dev)?:\/\/open$/u.test(launchUrl) ? launchUrl : null)
+    setPairLaunchUrl(launchUrl && /^omnimux(?:-[a-z0-9]{1,16})?:\/\/open$/u.test(launchUrl) ? launchUrl : null)
   }
   const [attachedMediaIds, setAttachedMediaIds] = useState<Set<string>>(() => new Set())
   /** Draft images delivered by the page-media hover capsule, by media id. */
