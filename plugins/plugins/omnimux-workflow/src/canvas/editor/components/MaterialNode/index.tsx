@@ -317,6 +317,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [activeVideoInlineTool, setActiveVideoInlineTool] = useState<ActiveVideoInlineTool>(null);
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const nodeCardRef = useRef<HTMLDivElement | null>(null);
   const submitPendingRef = useRef(false);
   const savingFileRef = useRef(false);
   const activeDropUploadsRef = useRef<Set<AbortController>>(new Set());
@@ -3300,6 +3301,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
 
       {/* 主内容卡片 */}
       <div
+        ref={nodeCardRef}
         className={`wf-material-node__card ${
           isDraggingOver ? 'wf-material-node__card--dragover' : ''
         }`}
@@ -3631,6 +3633,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             }
             width={nodeData.dimensions?.width}
             height={nodeData.dimensions?.height}
+            anchorRef={nodeCardRef}
+            videoUrl={previewUrl || mediaUrl}
             onConfirm={(dims) => { void videoBreakdownAction.runBreakdown(dims); }}
             onClose={() => setVideoBreakdownOpen(false)}
           />
@@ -3643,6 +3647,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             }
             width={nodeData.dimensions?.width}
             height={nodeData.dimensions?.height}
+            anchorRef={nodeCardRef}
+            videoUrl={previewUrl || mediaUrl}
             candidates={videoElementReplaceAction.candidates}
             models={videoElementReplaceAction.models}
             onConfirm={(payload) => {
