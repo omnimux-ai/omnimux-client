@@ -16,6 +16,7 @@ import {
   MessageSquarePlus,
   Film,
   Layers,
+  Mic,
 } from 'lucide-react';
 import { useT } from '../../i18n';
 import { useCanvasDismissLayer } from '../utils/canvasDismissLayer.ts';
@@ -36,6 +37,9 @@ export interface FloatingSelectionToolbarProps {
   showMergeVideos?: boolean;
   canMergeVideos?: boolean;
   onMergeVideos?: () => void;
+  showLipSync?: boolean;
+  canLipSync?: boolean;
+  onLipSync?: () => void;
 }
 
 export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> = memo(({
@@ -53,6 +57,9 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
   showMergeVideos = false,
   canMergeVideos = false,
   onMergeVideos,
+  showLipSync = false,
+  canLipSync = false,
+  onLipSync,
 }) => {
   const t = useT();
   const [isLayoutMenuOpen, setIsLayoutMenuOpen] = useState(false);
@@ -107,7 +114,7 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           </button>
         )}
 
-        {(onAddToConversation || onSendToClip || (showMergeVideos && onMergeVideos)) && (
+        {(onAddToConversation || onSendToClip || (showMergeVideos && onMergeVideos) || (showLipSync && onLipSync)) && (
           <span className="wf-floating-selection-bar__divider" aria-hidden="true" />
         )}
 
@@ -136,6 +143,20 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           >
             <Layers size={15} />
             <span>{t('group.float.mergeVideos')}</span>
+          </button>
+        )}
+
+        {showLipSync && onLipSync && (
+          <button
+            type="button"
+            data-testid="wf-float-lip-sync-btn"
+            className="wf-floating-selection-bar__btn"
+            onClick={onLipSync}
+            disabled={!canLipSync}
+            title={canLipSync ? t('group.float.lipSyncTitle') : t('group.float.lipSyncDisabledTitle')}
+          >
+            <Mic size={15} />
+            <span>{t('group.float.lipSync')}</span>
           </button>
         )}
 

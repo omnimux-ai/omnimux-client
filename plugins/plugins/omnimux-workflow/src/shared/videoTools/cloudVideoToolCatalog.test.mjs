@@ -382,3 +382,55 @@ test('resolveCloudVideoToolModel filters unavailable/video-incapable lines and h
 
   assert.equal(resolveCloudVideoToolModel(catalog, ['video_extend']), null);
 });
+
+test('listCloudVideoModelsForOperation resolves digital_human requiring image+audio slots and preserves operationInputs', () => {
+  const catalog = {
+    source: 'omnimux',
+    text: [],
+    image: [],
+    video: [],
+    audio: [],
+    models: [
+      {
+        id: 'lip-sync-ok',
+        label: 'Lip Sync OK',
+        visible: true,
+        selectable: true,
+        operations: [
+          {
+            id: 'digital_human',
+            listed: true,
+            output: { type: 'video' },
+            inputs: [
+              { slot: 'reference_image', type: 'image', role: 'reference', source: 'upstream_edge', min: 1, max: 1 },
+              { slot: 'reference_audio', type: 'audio', role: 'reference', source: 'upstream_edge', min: 1, max: 1 },
+            ],
+            parameters: { duration: { type: 'integer', range: { min: 1, max: 15, step: 1 }, defaultValue: 5 } },
+          },
+        ],
+        channelGroups: [{ id: 'default', label: 'Default', enabled: true, default: true }],
+      },
+      {
+        id: 'lip-sync-no-audio',
+        label: 'Missing Audio Slot',
+        visible: true,
+        selectable: true,
+        operations: [
+          {
+            id: 'digital_human',
+            listed: true,
+            output: { type: 'video' },
+            inputs: [{ slot: 'reference_image', type: 'image', role: 'reference', source: 'upstream_edge', min: 1, max: 1 }],
+            parameters: {},
+          },
+        ],
+      },
+    ],
+  };
+
+  const resolved = listCloudVideoModelsForOperation(catalog, 'digital_human');
+  assert.equal(resolved.length, 1);
+  assert.equal(resolved[0]?.modelId, 'lip-sync-ok');
+  assert.equal(resolved[0]?.operationInputs?.length, 2);
+  assert.deepEqual(resolved[0]?.routing, { mode: 'gateway', groupId: 'default' });
+});

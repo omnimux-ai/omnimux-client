@@ -30,6 +30,16 @@ export const REMOVE_WATERMARK_IMAGE_TOOL: ImageToolMeta = Object.freeze({
   order: 17,
 });
 
+export const LIP_SYNC_IMAGE_TOOL: ImageToolMeta = Object.freeze({
+  id: 'lip_sync',
+  labelKey: 'imgTool.lipSync.title',
+  titleKey: 'imgTool.lipSync.title',
+  category: 'more',
+  placement: 'pinnable',
+  defaultPinned: false,
+  order: 18,
+});
+
 export const BASIC_EDIT_IMAGE_TOOLS: readonly ImageToolMeta[] = Object.freeze([
   {
     id: 'crop',

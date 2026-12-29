@@ -28,7 +28,8 @@ export type CloudVideoToolOperationId =
   | 'video_multi_ref'
   | 'video_extend'
   | 'first_frame'
-  | 'video_upscale';
+  | 'video_upscale'
+  | 'digital_human';
 
 export interface CloudVideoToolOption<V extends string | number = string> {
   value: V;
@@ -48,6 +49,8 @@ export interface ResolvedCloudVideoModel {
   defaultParams: Record<string, unknown>;
   /** Full operation-level parameter schema declared by the selected model/group. */
   operationParameters?: Record<string, unknown>;
+  /** Full operation-level input slot declarations when exposed by the catalog. */
+  operationInputs?: OperationContractDto['inputs'];
 }
 
 function readOptions<V extends string | number>(
@@ -79,7 +82,7 @@ function readOptions<V extends string | number>(
 function readInputMax(
   op: OperationContractDto,
   group: CatalogChannelGroupDto | undefined,
-  mediaType: 'image' | 'video',
+  mediaType: 'image' | 'video' | 'audio',
 ): number | null {
   let max: number | null = 0;
   for (const slot of op.inputs ?? []) {
@@ -115,6 +118,18 @@ function isSelectableVideoModel(model: CatalogModelDto): boolean {
 
 function requiresVideoInput(opId: CloudVideoToolOperationId): boolean {
   return opId === 'video_edit' || opId === 'video_extend' || opId === 'video_multi_ref' || opId === 'video_upscale';
+}
+
+function matchesOperationInputs(
+  op: OperationContractDto,
+  group: CatalogChannelGroupDto | undefined,
+  opId: CloudVideoToolOperationId,
+): boolean {
+  if (requiresVideoInput(opId) && readInputMax(op, group, 'video') === 0) return false;
+  if (opId === 'digital_human') {
+    return readInputMax(op, group, 'image') !== 0 && readInputMax(op, group, 'audio') !== 0;
+  }
+  return true;
 }
 
 function buildResolvedModel(
@@ -155,6 +170,7 @@ function buildResolvedModel(
     resolutionOptions,
     defaultParams,
     ...(opParams ? { operationParameters: opParams } : {}),
+    ...(Array.isArray(op.inputs) && op.inputs.length > 0 ? { operationInputs: op.inputs } : {}),
   };
 }
 
@@ -188,22 +204,19 @@ function resolveForEffectiveGroupModel(
 ): ResolvedCloudVideoModel | null {
   const version = model.effectiveVideoVersion;
   if (version === undefined) return null;
-  const needVideo = requiresVideoInput(opId);
   const eligibleGroups = (model.channelGroups ?? []).filter((group) => {
     if (!groupMatchesEffectiveVideoVersion(group, version)) return false;
     if (!isChannelGroupAvailable(group) || isByokGroup(group)) return false;
     return effectiveVideoOperations(group).some((op) => {
       if (!matchesOperation(op, opId)) return false;
-      if (needVideo && readInputMax(op, group, 'video') === 0) return false;
-      return true;
+      return matchesOperationInputs(op, group, opId);
     });
   });
   if (eligibleGroups.length === 0) return null;
   const chosenGroup = findDefaultChannelGroup(eligibleGroups) ?? eligibleGroups[0]!;
   const variants = effectiveVideoOperations(chosenGroup).filter((op) => {
     if (!matchesOperation(op, opId)) return false;
-    if (needVideo && readInputMax(op, chosenGroup, 'video') === 0) return false;
-    return true;
+    return matchesOperationInputs(op, chosenGroup, opId);
   });
   if (variants.length === 0) return null;
   const matchedOp = pickBestEffectiveVariant(variants, chosenGroup);
@@ -215,13 +228,12 @@ function resolveForLegacyModel(
   opId: CloudVideoToolOperationId,
 ): ResolvedCloudVideoModel | null {
   const ops = Array.isArray(model.operations) ? model.operations : [];
-  const needVideo = requiresVideoInput(opId);
   const matchedOp = ops.find((op) => matchesOperation(op, opId));
   if (!matchedOp) return null;
 
   const groups = Array.isArray(model.channelGroups) ? model.channelGroups : [];
   if (groups.length === 0) {
-    if (needVideo && readInputMax(matchedOp, undefined, 'video') === 0) return null;
+    if (!matchesOperationInputs(matchedOp, undefined, opId)) return null;
     return buildResolvedModel(model, matchedOp, opId);
   }
 
@@ -240,10 +252,7 @@ function resolveForLegacyModel(
         || (Array.isArray(matchedOp.aliases) && matchedOp.aliases.some((alias) => allowed.includes(alias)));
       if (!okOp) return false;
     }
-    if (needVideo && readInputMax(matchedOp, group, 'video') === 0) {
-      return false;
-    }
-    return true;
+    return matchesOperationInputs(matchedOp, group, opId);
   });
   if (compatibleGroups.length === 0) {
     return null;

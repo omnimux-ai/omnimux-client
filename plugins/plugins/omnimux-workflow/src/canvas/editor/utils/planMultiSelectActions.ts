@@ -22,6 +22,10 @@ import {
 } from './nodeToolbarLogic.ts';
 import { createDefaultVideoCompositionData } from '../../../shared/clip/videoCompositionStatus.ts';
 import type { VideoMergeClipSummary } from '../../../shared/videoTools/videoMergeContract.ts';
+import {
+  toLipSyncCandidate,
+  type LipSyncCanvasCandidate,
+} from '../../../shared/videoTools/lipSyncContract.ts';
 import { resolveMediaPreviewUrl, type MediaAssetLike } from './mediaUrl.ts';
 import { withAbsolutePositions } from './planMultiSelectDragConnect.ts';
 
@@ -350,6 +354,43 @@ export function planQuickMergeVideos(
     skippedCount: videoNodes.length - readyClips.length,
     ...(commonParentGroupId ? { commonParentGroupId } : {}),
   };
+}
+
+export type QuickLipSyncPlan =
+  | {
+      ok: true;
+      isPair: true;
+      image: LipSyncCanvasCandidate;
+      audio: LipSyncCanvasCandidate;
+    }
+  | {
+      ok: false;
+      isPair: boolean;
+      reason: 'not-image-audio-pair' | 'media-not-ready';
+    };
+
+export function planQuickLipSync(
+  selectedNodes: readonly CanvasNode[],
+): QuickLipSyncPlan {
+  const regular = selectedNodes.filter((n) => n.type !== 'group' && n.type !== 'comfy-page');
+  if (regular.length !== 2) {
+    return { ok: false, isPair: false, reason: 'not-image-audio-pair' };
+  }
+  const imageNode = regular.find(
+    (n) => n.type === 'material' && (n.data as Record<string, unknown> | undefined)?.materialType === 'image',
+  );
+  const audioNode = regular.find(
+    (n) => n.type === 'material' && (n.data as Record<string, unknown> | undefined)?.materialType === 'audio',
+  );
+  if (!imageNode || !audioNode) {
+    return { ok: false, isPair: false, reason: 'not-image-audio-pair' };
+  }
+  const image = toLipSyncCandidate(imageNode as never, 'image');
+  const audio = toLipSyncCandidate(audioNode as never, 'audio');
+  if (!image || !audio) {
+    return { ok: false, isPair: true, reason: 'media-not-ready' };
+  }
+  return { ok: true, isPair: true, image, audio };
 }
 
 export function planBatchConversationPayloads(selectedNodes: readonly CanvasNode[]): {

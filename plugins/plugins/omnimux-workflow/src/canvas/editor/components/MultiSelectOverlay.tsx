@@ -21,6 +21,8 @@ export interface MultiSelectOverlayProps {
   canSendToClip: boolean;
   showMergeVideos?: boolean;
   canMergeVideos?: boolean;
+  showLipSync?: boolean;
+  canLipSync?: boolean;
   onGroup: () => void;
   onCreateAsset: () => void;
   onLayout: (type: 'horizontal' | 'vertical' | 'grid') => void;
@@ -28,6 +30,7 @@ export interface MultiSelectOverlayProps {
   onAddToConversation: () => void;
   onSendToClip: () => void;
   onMergeVideos?: () => void;
+  onLipSync?: () => void;
   onSelectTarget: (targetKind: MultiSelectFanInTargetKind, targetPosition?: { x: number; y: number }) => void;
   onDropOnNode: (hit: MultiSelectDropTargetHit) => void;
   onHoverTargetChange: (
@@ -49,6 +52,8 @@ export const MultiSelectOverlay: React.FC<MultiSelectOverlayProps> = memo(({
   canSendToClip,
   showMergeVideos = false,
   canMergeVideos = false,
+  showLipSync = false,
+  canLipSync = false,
   onGroup,
   onCreateAsset,
   onLayout,
@@ -56,6 +61,7 @@ export const MultiSelectOverlay: React.FC<MultiSelectOverlayProps> = memo(({
   onAddToConversation,
   onSendToClip,
   onMergeVideos,
+  onLipSync,
   onSelectTarget,
   onDropOnNode,
   onHoverTargetChange,
@@ -127,6 +133,9 @@ export const MultiSelectOverlay: React.FC<MultiSelectOverlayProps> = memo(({
         showMergeVideos={showMergeVideos}
         canMergeVideos={canMergeVideos}
         onMergeVideos={onMergeVideos}
+        showLipSync={showLipSync}
+        canLipSync={canLipSync}
+        onLipSync={onLipSync}
       />
       <MultiSelectOutputHandle
         visible

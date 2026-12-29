@@ -4,6 +4,7 @@ import {
   planBatchConversationPayloads,
   planMultiSelectFanInMutation,
   planQuickConnectEdges,
+  planQuickLipSync,
   planQuickMergeVideos,
   planQuickSendToClip,
   resolveMultiSelectFanInOptions,
@@ -144,4 +145,22 @@ test('planQuickMergeVideos: filters ready local videos, sorts deterministically,
   assert.equal(ok.skippedCount, 1);
   assert.equal(ok.commonParentGroupId, 'grp_1');
   assert.deepEqual(ok.readyClips.map((c) => c.nodeId), ['v1', 'v2']);
+});
+
+test('planQuickLipSync: matches exact ready 1 image + 1 audio pair', () => {
+  const img = materialNode('i1', 'image', 0, 0, { previewUrl: '/p.png', status: 'ready' });
+  const aud = materialNode('a1', 'audio', 0, 200, { audioPath: '/a.wav', status: 'ready', duration: 6.2 });
+  const emptyAud = materialNode('a2', 'audio', 0, 200, { status: 'empty' });
+  const vid = materialNode('v1', 'video', 0, 300, { mediaUrl: '/v.mp4', status: 'ready' });
+
+  assert.equal(planQuickLipSync([img, vid]).isPair, false);
+  assert.equal(planQuickLipSync([img, aud, vid]).isPair, false);
+  const notReady = planQuickLipSync([img, emptyAud]);
+  assert.equal(notReady.isPair, true);
+  assert.equal(notReady.ok, false);
+  const ready = planQuickLipSync([img, aud]);
+  assert.equal(ready.ok, true);
+  assert.equal(ready.image.nodeId, 'i1');
+  assert.equal(ready.audio.nodeId, 'a1');
+  assert.equal(ready.audio.durationSeconds, 6.2);
 });

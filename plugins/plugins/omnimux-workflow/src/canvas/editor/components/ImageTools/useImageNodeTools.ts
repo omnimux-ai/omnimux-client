@@ -7,6 +7,7 @@ import {
   Grid3x3,
   LayoutGrid,
   Maximize2,
+  Mic,
   MousePointerClick,
   Orbit,
   Paintbrush,
@@ -57,6 +58,9 @@ import { buildParentGroupExpansionPatch } from '../../utils/planVideoExtractionD
 import type { ImageUpscaleSubmitPayload } from './ImageUpscaleModal';
 import type { ImageCutoutSubmitPayload } from './ImageCutoutModal';
 import type { ImageWatermarkSubmitPayload } from './ImageWatermarkRemoveOverlay';
+import type { VideoLipSyncSubmitPayload } from '../VideoTools/VideoLipSyncModal';
+import { commitLipSyncNode } from '../../utils/commitLipSyncNode.ts';
+import type { LipSyncCanvasCandidate } from '../../../../shared/videoTools/lipSyncContract.ts';
 import type { MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
 import type { ElementEditSubmitPayload } from './ElementEditOverlay';
 import type { OutpaintSubmitPayload } from './OutpaintOverlay';
@@ -156,6 +160,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     } else if (mode === 'remove_background' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     } else if (mode === 'remove_watermark' && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
+    } else if (mode === 'lip_sync' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     }
   }, [isGenerating, isOffline, mode, previewUrl]);
@@ -685,6 +691,29 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     },
     [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId],
   );
+  const handleSubmitLipSync = useCallback(
+    (payload: VideoLipSyncSubmitPayload) => {
+      if (!canOperateImage || !previewUrl) return;
+      if (getCurrentWorkspaceId && workspaceId && getCurrentWorkspaceId() !== workspaceId) {
+        return;
+      }
+      const resultLabel = label
+        ? `${label} ${t('videoLipSync.nodeLabel')}`
+        : t('videoLipSync.nodeLabel');
+      const ok = commitLipSyncNode({
+        workspaceId,
+        imageNodeId: payload.imageNodeId ?? nodeId,
+        audioNodeId: payload.audioNodeId,
+        label: resultLabel,
+        model: payload.model,
+        validatedParams: payload.validatedParams,
+        noWorkspaceMessage: t('videoLipSync.noWorkspace'),
+        createFailedMessage: t('videoLipSync.createFailed'),
+      });
+      if (ok) setMode('idle');
+    },
+    [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId],
+  );
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {
       if (isGenerating) return null;
@@ -727,6 +756,19 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           onClick: (event) => {
             event.stopPropagation();
             setMode('remove_watermark');
+          },
+        };
+      }
+      if (id === 'lip_sync') {
+        return {
+          key: 'image-lip-sync',
+          label: t('imgTool.lipSync.title'),
+          icon: Mic,
+          section: 'primary',
+          title: t('imgTool.lipSync.title'),
+          onClick: (event) => {
+            event.stopPropagation();
+            setMode('lip_sync');
           },
         };
       }
@@ -932,6 +974,14 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           onClick: () => setMode('remove_watermark'),
         });
       }
+      if (meta.id === 'lip_sync') {
+        moreItems.push({
+          key: 'image-lip-sync',
+          label: t('imgTool.lipSync.title'),
+          icon: Mic,
+          onClick: () => setMode('lip_sync'),
+        });
+      }
       if (meta.id === 'element_edit') {
         moreItems.push({
           key: 'image-element-edit',
@@ -1123,28 +1173,46 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     t,
   ]);
 
-  const overlayProps = useMemo<ImageToolsOverlayHostProps>(() => ({
-    mode,
-    pinnedIds,
-    previewUrl,
-    label,
-    onSavePins: savePins,
-    onApplyCrop: handleApplyCrop,
-    onSaveAnnotate: handleSaveAnnotate,
-    onSubmitMultiAngle: handleSubmitMultiAngle,
-    onSubmitRelight: handleSubmitRelight,
-    onSubmitEmotion: handleSubmitEmotion,
-    onSubmitMask: handleSubmitMask,
-    onMaskError: handleMaskError,
-    onSubmitElementEdit: handleSubmitElementEdit,
-    onElementEditError: handleElementEditError,
-    onSubmitOutpaint: handleSubmitOutpaint,
-    onOutpaintError: handleOutpaintError,
-    onSubmitHdUpscale: handleSubmitHdUpscale,
-    onSubmitRemoveBackground: handleSubmitRemoveBackground,
-    onSubmitRemoveWatermark: handleSubmitRemoveWatermark,
-    onClose: closeMode,
-  }), [closeMode, handleApplyCrop, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitHdUpscale, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, handleSubmitRemoveBackground, handleSubmitRemoveWatermark, label, mode, pinnedIds, previewUrl, savePins]);
+  const overlayProps = useMemo<ImageToolsOverlayHostProps>(() => {
+    let lockedImage: LipSyncCanvasCandidate | undefined;
+    if (mode === 'lip_sync') {
+      const sourceNode = useCanvasStore.getState().nodes.find((n) => n.id === nodeId);
+      const dims = (sourceNode?.data as { dimensions?: { width?: unknown; height?: unknown } } | undefined)?.dimensions;
+      lockedImage = {
+        nodeId,
+        materialType: 'image',
+        label: label || nodeId,
+        ...(previewUrl ? { previewUrl } : {}),
+        ...(typeof dims?.width === 'number' && Number.isFinite(dims.width) && dims.width > 0 ? { width: dims.width } : {}),
+        ...(typeof dims?.height === 'number' && Number.isFinite(dims.height) && dims.height > 0 ? { height: dims.height } : {}),
+      };
+    }
+    return {
+      mode,
+      pinnedIds,
+      workspaceId,
+      lockedImage,
+      previewUrl,
+      label,
+      onSavePins: savePins,
+      onApplyCrop: handleApplyCrop,
+      onSaveAnnotate: handleSaveAnnotate,
+      onSubmitMultiAngle: handleSubmitMultiAngle,
+      onSubmitRelight: handleSubmitRelight,
+      onSubmitEmotion: handleSubmitEmotion,
+      onSubmitMask: handleSubmitMask,
+      onMaskError: handleMaskError,
+      onSubmitElementEdit: handleSubmitElementEdit,
+      onElementEditError: handleElementEditError,
+      onSubmitOutpaint: handleSubmitOutpaint,
+      onOutpaintError: handleOutpaintError,
+      onSubmitHdUpscale: handleSubmitHdUpscale,
+      onSubmitRemoveBackground: handleSubmitRemoveBackground,
+      onSubmitRemoveWatermark: handleSubmitRemoveWatermark,
+      onSubmitLipSync: handleSubmitLipSync,
+      onClose: closeMode,
+    };
+  }, [closeMode, handleApplyCrop, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitHdUpscale, handleSubmitLipSync, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, handleSubmitRemoveBackground, handleSubmitRemoveWatermark, label, mode, nodeId, pinnedIds, previewUrl, savePins, workspaceId]);
 
   return {
     mode,
