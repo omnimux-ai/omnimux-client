@@ -152,14 +152,14 @@
   - 新期望证据：先点击 `[data-omx-search-toggle="true"]` 展开搜索框再执行多语言搜索断言。
 
 - `app/dsh-desktop-next/e2e/support/bots-m1-flow.ts` :: `*`
-  - 原断言：在侧栏内等待 `.omx-bot-main-badge` 可见。
-  - 变更理由：主 Bot 行不再于第一行内联 `.omx-bot-main-badge`，改用 `data-main="true"` 属性标记。
-  - 新期望证据：改为等待 `.omx-bots-tree .omx-bot-session[data-main="true"]`。
+  - 原断言：在侧栏内等待 `.omx-bot-main-badge` 可见，并直接点击静止态行内 `新建任务` 按钮。
+  - 变更理由：主 Bot 行不再于第一行内联 `.omx-bot-main-badge`（改用 `data-main="true"`），且行尾 `+`（新建任务）控件改为悬停或键盘聚焦时显现。
+  - 新期望证据：改为等待 `.omx-bots-tree .omx-bot-session[data-main="true"]`，点击 `新建任务` 前先对 `.omx-bot-line` 执行 `hover()`。
 
 - `app/dsh-desktop-next/e2e/support/bots-m5-flow.ts` :: `*`
-  - 原断言：仅检查父 Bot 行自身的 `aria-current="page"`，且 Step 8 直接点击标题栏 `团队设置` 按钮。
-  - 变更理由：展开态下选中高亮独占于 `[data-sub-kind="home"]` 子行，且「团队设置」已迁入 `+` 菜单。
-  - 新期望证据：`wasCurrent` 同时检查父行或子行 `button[data-sub-kind="home"][aria-current="page"]`，打开团队设置改为先点击 `+` 再点击菜单项 `团队设置`/`Team settings`。
+  - 原断言：仅检查父 Bot 行自身的 `aria-current="page"`，直接点击标题栏 `团队设置` 按钮，并在 `.omx-bots-tree` 下直接断言 `.omx-team-archives-badge`。
+  - 变更理由：展开态下选中高亮独占于 `[data-sub-kind="home"]` 子行，「团队设置」及归档计数徽标已迁入 `+` 菜单（标题栏 `+` 按钮通过 `data-has-alert="true"` 提示）。
+  - 新期望证据：`wasCurrent` 同时检查父行或子行 `button[data-sub-kind="home"][aria-current="page"]`，打开团队设置改为先点击 `+` 再点击菜单项 `团队设置`/`Team settings`，归档徽标改为核验 `.omx-bots-create-trigger[data-has-alert="true"]` 与 `.omx-bot-create-menu .omx-team-archives-badge`。
 
 - `app/dsh-desktop-next/e2e/support/bots-m6-flow.ts` :: `*`
   - 原断言：仅检查父 Bot 行 `aria-current="page"` 并直接点击标题栏 `团队设置` 按钮。

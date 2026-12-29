@@ -231,6 +231,25 @@ async function clickBotRow(page: Page, namePattern: RegExp): Promise<void> {
   await page.waitForTimeout(250)
 }
 
+async function assertPrivateArchiveBadge(page: Page, expectedCount: number): Promise<void> {
+  const alertTrigger = page.locator('.omx-bots-tree .omx-bots-create-trigger[data-has-alert="true"]')
+  if (expectedCount > 0) {
+    await alertTrigger.waitFor({ state: 'visible', timeout: 10_000 })
+    const trigger = page.locator('.omx-bots-tree .omx-bots-create-trigger').first()
+    await trigger.click()
+    const menu = page.locator('.omx-bot-create-menu').first()
+    const badge = menu.locator('.omx-team-archives-badge').first()
+    await badge.waitFor({ state: 'visible', timeout: 10_000 })
+    assert.equal((await badge.innerText()).trim(), String(expectedCount))
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden', timeout: 10_000 })
+    return
+  }
+  await alertTrigger.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+  assert.equal(await alertTrigger.count(), 0)
+  assert.equal(await page.locator('.omx-bot-create-menu .omx-team-archives-badge').count(), 0)
+}
+
 function collectLevelDbDirs(rootDir: string): string[] {
   const dirs: string[] = []
   const queue: Array<{ path: string; depth: number }> = [{ path: rootDir, depth: 0 }]
@@ -1157,9 +1176,7 @@ export async function runBotsM5ParityFlow(
   assert.equal(existsSync(privSecretFile), true, 'Deleting private Bot must NOT delete files on disk')
   assert.equal(readFileSync(privSecretFile, 'utf8'), 'M5_SECRET_VAULT_TOKEN_991\n')
   await ensureLeftSidebarVisible(session.page)
-  const archiveBadge = session.page.locator('.omx-bots-tree .omx-team-archives-badge').first()
-  await archiveBadge.waitFor({ state: 'visible', timeout: 10_000 })
-  assert.equal((await archiveBadge.innerText()).trim(), '1')
+  await assertPrivateArchiveBadge(session.page, 1)
 
   // Switch to an active non-private Bot and wait for Chromium's async LevelDB localStorage
   // flush before SIGKILL so relaunch does not restore the deleted/archived private sessionId.
@@ -1175,7 +1192,7 @@ export async function runBotsM5ParityFlow(
   const postKillArchives = await fetchPrivateArchives(session.page)
   assert.equal(postKillArchives.length, 1, 'privateArchives must survive SIGKILL relaunch')
   assert.equal(postKillArchives[0]?.name, '隐私专员')
-  assert.equal((await session.page.locator('.omx-bots-tree .omx-team-archives-badge').first().innerText()).trim(), '1')
+  await assertPrivateArchiveBadge(session.page, 1)
 
   // Non-private Bot is STILL blocked from reading archived private directory & searchProjects still excludes it.
   gateway.addChatRule({
@@ -1311,8 +1328,7 @@ export async function runBotsM5ParityFlow(
   assert.equal(toastsAfter, toastsBefore, 'Double-confirmed archive release must NOT emit redundant success toast')
 
   assert.deepEqual(await fetchPrivateArchives(session.page), [], 'privateArchives must be empty after release')
-  await session.page.locator('.omx-bots-tree .omx-team-archives-badge').waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
-  assert.equal(await session.page.locator('.omx-bots-tree .omx-team-archives-badge').count(), 0)
+  await assertPrivateArchiveBadge(session.page, 0)
 
   await teamDialog.locator('button[aria-label="关闭"], button[aria-label="Close"]').first().click()
   await teamDialog.waitFor({ state: 'hidden', timeout: 10_000 })

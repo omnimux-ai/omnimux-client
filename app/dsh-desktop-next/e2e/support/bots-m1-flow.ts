@@ -920,6 +920,7 @@ export async function runBotsM1ParityFlow(
   await ensureLeftSidebarVisible(session.page)
   const directorRow = sectionBlock.locator('.omx-bot-session', { hasText: '视觉导演' }).first()
   const directorLine = directorRow.locator('..')
+  await directorLine.hover()
   await directorLine.locator('button[aria-label="新建任务"], button[aria-label="New task"]').click()
   const taskDialog = session.page.locator('[role="dialog"]').last()
   await taskDialog.waitFor({ state: 'visible', timeout: 10_000 })
