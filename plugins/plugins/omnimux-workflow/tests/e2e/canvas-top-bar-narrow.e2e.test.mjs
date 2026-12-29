@@ -229,7 +229,7 @@ async function driveBrowser(config) {
           const pageDropdown = document.querySelector('.wf-page-dropdown-popover');
           const minimap = document.querySelector('.wf-minimap-popover');
 
-          let gapHitIsTopBar = null;
+          let gapHitInPane = null;
           let gapHitClass = null;
           const pRect = pageHeader?.getBoundingClientRect();
           const cRect = controls?.getBoundingClientRect();
@@ -237,7 +237,7 @@ async function driveBrowser(config) {
             const gx = (pRect.right + cRect.left) / 2;
             const gy = (Math.max(pRect.top, cRect.top) + Math.min(pRect.bottom, cRect.bottom)) / 2;
             const hit = document.elementFromPoint(gx, gy);
-            gapHitIsTopBar = hit === bar;
+            gapHitInPane = Boolean(hit && hit !== bar && hit.closest('.react-flow__pane'));
             gapHitClass = hit?.className ?? hit?.tagName ?? null;
           }
 
@@ -262,7 +262,7 @@ async function driveBrowser(config) {
               return Boolean(hit && pageDropdown.contains(hit));
             })(),
             minimap: rect(minimap),
-            gapHitIsTopBar,
+            gapHitInPane,
             gapHitClass,
           };
         });
@@ -284,13 +284,13 @@ async function driveBrowser(config) {
       await page.goto(`${cfg.origin}/?scenario=default&theme=dark`);
       await waitReady();
       const dark1280 = await readLayout();
-      assert.ok(dark1280.bar && dark1280.pageHeader && dark1280.controls, 'dark-1280: top bar controls must render');
+      assert.ok(dark1280.pageHeader && dark1280.controls, 'dark-1280: top bar controls must render');
       const pMidY = (dark1280.pageHeader.top + dark1280.pageHeader.bottom) / 2;
       const cMidY = (dark1280.controls.top + dark1280.controls.bottom) / 2;
       assert.ok(Math.abs(pMidY - cMidY) <= 2, `dark-1280: expected single row alignment (${pMidY} vs ${cMidY})`);
       assert.ok(dark1280.pageHeader.right + 8 <= dark1280.controls.left, `dark-1280: expected >= 8px gap`);
       assert.ok(dark1280.pageHeader.left >= 0 && dark1280.controls.right <= 1280, 'dark-1280: must stay within [0, 1280]');
-      assert.equal(dark1280.gapHitIsTopBar, false, `dark-1280: empty gap must pass clicks through to canvas (hit=${dark1280.gapHitClass})`);
+      assert.equal(dark1280.gapHitInPane, true, `dark-1280: empty gap must pass clicks through to canvas pane (hit=${dark1280.gapHitClass})`);
       if (cfg.evidenceDir) {
         await page.screenshot({ path: `${cfg.evidenceDir}/top-bar-dark-1280.png` });
       }
@@ -302,7 +302,7 @@ async function driveBrowser(config) {
       const lcMidY = (light1280.controls.top + light1280.controls.bottom) / 2;
       assert.ok(Math.abs(lpMidY - lcMidY) <= 2, `light-1280: expected single row alignment`);
       assert.ok(light1280.pageHeader.right + 8 <= light1280.controls.left, 'light-1280: expected >= 8px gap');
-      assert.equal(light1280.gapHitIsTopBar, false, 'light-1280: empty gap must pass clicks through');
+      assert.equal(light1280.gapHitInPane, true, `light-1280: empty gap must pass clicks through to canvas pane (hit=${light1280.gapHitClass})`);
 
       // 2. Medium split-pane 560x800 (dark) with long page title
       await setViewport(560, 800);
@@ -413,6 +413,17 @@ async function driveBrowser(config) {
         dark320.capsules[1].top >= dark320.capsules[0].bottom - 1,
         `dark-320: expected header capsules to wrap vertically (cap1=${JSON.stringify(dark320.capsules[0])}, cap2=${JSON.stringify(dark320.capsules[1])})`,
       );
+      for (const cap of dark320.capsules) {
+        assert.ok(cap.right <= dark320.controls.right + 0.5, `dark-320: capsule overflows controls right edge (${JSON.stringify({ cap, ctrl: dark320.controls })})`);
+      }
+      for (let i = 0; i < dark320.buttons.length; i++) {
+        const btn = dark320.buttons[i];
+        assert.ok(btn.rect.width > 0 && btn.rect.height > 0, `dark-320: button ${btn.label} must be visible`);
+        assert.ok(btn.rect.left >= 0 && btn.rect.right <= 320, `dark-320: button ${btn.label} overflows viewport (${JSON.stringify(btn.rect)})`);
+        if (i > 0 && dark320.buttons[i - 1].capsuleIndex === btn.capsuleIndex) {
+          assert.equal(rectsOverlap(dark320.buttons[i - 1].rect, btn.rect, 0.5), false, `dark-320: adjacent buttons overlap (${dark320.buttons[i - 1].label} vs ${btn.label})`);
+        }
+      }
       if (cfg.evidenceDir) {
         await page.screenshot({ path: `${cfg.evidenceDir}/top-bar-dark-320.png` });
       }

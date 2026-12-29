@@ -1770,31 +1770,28 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       )}
       <CanvasZoomSync containerRef={canvasContainerRef} />
 
-      {/* 顶部控制栏：创作页切换与视口工具共享弹性顶栏，窄屏自动折行防重叠 */}
-      <div className="wf-canvas-top-bar">
-        {/* 顶部左侧创作页切换与管理胶囊 */}
-        <CanvasPageHeader
-          workspaceId={workspaceId ?? null}
-          onSwitchWorkspaceId={onSwitchWorkspaceId}
-        />
+      {/* 顶部左侧创作页切换与管理胶囊 */}
+      <CanvasPageHeader
+        workspaceId={workspaceId ?? null}
+        onSwitchWorkspaceId={onSwitchWorkspaceId}
+      />
 
-        {/* 顶部右侧控制栏胶囊 */}
-        <HeaderControls
-          isMinimapOpen={isMinimapOpen}
-          onToggleMinimap={() => setIsMinimapOpen((prev) => !prev)}
-          onAlignGrid={handleAlignGrid}
-          edgesHidden={edgesHidden}
-          onToggleEdgesHidden={toggleEdgesHidden}
-          snapToGrid={snapToGrid}
-          onToggleSnapToGrid={toggleSnapToGrid}
-          isQueueOpen={isQueueOpen}
-          onToggleQueue={() => setIsQueueOpen((prev) => !prev)}
-          canUndo={canUndo}
-          canRedo={canRedo}
-          onUndo={undo}
-          onRedo={redo}
-        />
-      </div>
+      {/* 顶部右侧控制栏胶囊 */}
+      <HeaderControls
+        isMinimapOpen={isMinimapOpen}
+        onToggleMinimap={() => setIsMinimapOpen((prev) => !prev)}
+        onAlignGrid={handleAlignGrid}
+        edgesHidden={edgesHidden}
+        onToggleEdgesHidden={toggleEdgesHidden}
+        snapToGrid={snapToGrid}
+        onToggleSnapToGrid={toggleSnapToGrid}
+        isQueueOpen={isQueueOpen}
+        onToggleQueue={() => setIsQueueOpen((prev) => !prev)}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onUndo={undo}
+        onRedo={redo}
+      />
 
       {/* 执行队列面板：纯只读消费调度状态（Issue 3625） */}
       <ExecutionQueuePanel

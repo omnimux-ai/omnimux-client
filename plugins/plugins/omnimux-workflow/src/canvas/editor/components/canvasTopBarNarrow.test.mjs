@@ -105,7 +105,7 @@ test('components.css defines unified flex-wrap top bar with container-query resp
   assert.equal(bar640.right, '12px');
   assert.equal(getContainerDecls(root, 640, '.wf-page-dropdown-popover')['max-width'], 'calc(100cqi - 24px)');
   assert.equal(getContainerDecls(root, 640, '.wf-zoom-popover')['max-width'], 'calc(100cqi - 24px)');
-  assert.equal(getContainerDecls(root, 640, '.wf-minimap-popover').top, '96px');
+  assert.equal(getContainerDecls(root, 640, '.wf-minimap-popover').top, '102px');
   assert.equal(getContainerDecls(root, 640, '.wf-minimap-popover')['max-width'], 'calc(100cqi - 24px)');
   assert.equal(getContainerDecls(root, 640, '.wf-exec-queue')['max-width'], 'calc(100cqi - 24px)');
 
@@ -122,5 +122,6 @@ test('components.css defines unified flex-wrap top bar with container-query resp
   const cap359 = getContainerDecls(root, 359, '.wf-canvas-top-bar > .wf-header-controls > .wf-header-capsule + .wf-header-capsule');
   assert.equal(cap359['border-left'], '0');
   assert.equal(cap359.width, '100%');
+  assert.equal(cap359['box-sizing'], 'border-box');
   assert.equal(getContainerDecls(root, 359, '.wf-minimap-popover').top, '136px');
 });

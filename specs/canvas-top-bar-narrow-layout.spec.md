@@ -47,5 +47,5 @@
 - 输入范围：生产构建产物 `lib/canvas.js` 与锁定版本 DSH 主题（`design-platform.css` 与 `scrollbar.css`，不注入全局 `* { box-sizing: border-box }`），在真实 Chromium（`ego-browser`）中覆盖 `1280×860`（暗色与亮色及中间空白点击穿透）、`560×800`（暗色长创作页标题）、`390×844`（暗色与亮色、全部按钮边界与邻接无重叠、展开 `.wf-zoom-popover` 并切换 `200%`、展开 `.wf-page-dropdown-popover` 检验层级、打开 `.wf-minimap-popover` 检验位于控制条下方）及 `320×700`（暗色两段 `.wf-header-capsule` 垂直换行）。
 - 性质：宽屏单行左右分布且空白区点击穿透至画布；分栏与窄屏零重叠零越界；浮层与小地图不被裁切且层级正确；极窄屏控制条内部分组正常换行。
 - 属性用例：`plugins/plugins/omnimux-workflow/tests/e2e/canvas-top-bar-narrow.e2e.test.mjs`
-- 撤回后失败：仅撤回 `CanvasEditor.tsx` 与 `components.css` 并重建 `lib/canvas.js` 后运行 `node --test plugins/plugins/omnimux-workflow/tests/e2e/canvas-top-bar-narrow.e2e.test.mjs`，退出码为 1（`0 pass / 1 fail`），在真实 Chromium 断言处失败：`Error: dark-1280: top bar controls must render`。
+- 撤回后失败：仅将 `CanvasEditor.tsx` 与 `components.css` 撤回至 `origin/main` 并重建 `lib/canvas.js` 后运行 `node --test plugins/plugins/omnimux-workflow/tests/e2e/canvas-top-bar-narrow.e2e.test.mjs`，退出码为 1（`0 pass / 1 fail`），在真实 Chromium 几何对齐断言处失败：`Error: dark-1280: expected single row alignment (32 vs 37)`。
 - 恢复后通过：恢复两处核心修复并重建 `lib/canvas.js` 后运行同一命令，全部通过（`1 pass / 0 fail / 0 skipped`，退出码 0）。

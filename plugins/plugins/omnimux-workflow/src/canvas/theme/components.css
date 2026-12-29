@@ -4342,7 +4342,7 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   }
 
   .wf-minimap-popover {
-    top: 96px;
+    top: 102px;
     right: 12px;
     max-width: calc(100cqi - 24px);
   }
@@ -4400,6 +4400,7 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
     border-top: 1px solid var(--wb-border-strong);
     padding-top: 2px;
     width: 100%;
+    box-sizing: border-box;
   }
 
   .wf-minimap-popover {
