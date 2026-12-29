@@ -502,7 +502,7 @@ export async function executeOmnimuxMedia(capability, input) {
     const gatewayProtocol = guardPlan.operation?.gatewayProtocol
     const managedVideo = capability === 'video' && !isByok
       && guardPlan.model?.effectiveVideoVersion !== undefined
-    const taskPath = taskPathFor(capability, route.modelId, gatewayProtocol)
+    const taskPath = taskPathFor(capability, route.modelId, gatewayProtocol, guardPlan.model?.endpoints)
     if (managedVideo) assertEffectiveVideoRouteCurrent(route, plannedCatalog, enrichFailure)
 
     const mappedInput = mapOmnimuxInput(capability, {

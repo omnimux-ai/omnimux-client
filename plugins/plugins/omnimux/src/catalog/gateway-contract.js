@@ -308,6 +308,31 @@ function resolveGatewayBrand(snapshotModel, contract, snapshotBrands) {
 }
 
 /**
+ * Normalize declared gateway endpoint descriptors (`[{ name, method, path }]`).
+ * Returns `undefined` when absent or empty so legacy contracts omit the field.
+ *
+ * @param {unknown} rawEndpoints
+ * @returns {Array<{ name?: string, method: string, path: string }> | undefined}
+ */
+function normalizeContractEndpoints(rawEndpoints) {
+  const endpoints = array(rawEndpoints)
+    .map((entry) => {
+      const item = object(entry)
+      const method = text(item.method).toUpperCase()
+      const path = text(item.path)
+      if (!method || !path) return null
+      const name = text(item.name)
+      return {
+        ...(name ? { name } : {}),
+        method,
+        path,
+      }
+    })
+    .filter(Boolean)
+  return endpoints.length > 0 ? endpoints : undefined
+}
+
+/**
  * Build one runtime model from a gateway contract.
  *
  * @param {Record<string, unknown>} snapshotModel
@@ -358,6 +383,7 @@ function toRuntimeModel(snapshotModel, localModel, profiles, snapshotBrands = {}
     ? { ...(parameters ?? {}), ...localParameters }
     : parameters
   const executionProfile = mergeExecutionProfiles(localModel?.executionProfile, executionProfileFromContract(contract))
+  const endpoints = normalizeContractEndpoints(contract.endpoints)
   const model = {
     id,
     label: (effectiveVideo && explicitDisplayName) || text(localModel?.label) || explicitDisplayName || humanizeId(id),
@@ -371,6 +397,7 @@ function toRuntimeModel(snapshotModel, localModel, profiles, snapshotBrands = {}
     ...(text(localModel?.role) ? { role: text(localModel.role) } : { role: 'flagship' }),
     managementGroup,
     operations,
+    ...(endpoints ? { endpoints } : {}),
     inputCapability: inputCapabilityFor(operations),
     ...(executionProfile ? { executionProfile } : {}),
     executionStatus: !anyAdapterSupported

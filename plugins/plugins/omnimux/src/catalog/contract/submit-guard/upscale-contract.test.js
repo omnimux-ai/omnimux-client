@@ -13,8 +13,11 @@ import {
   OPENAI_VIDEO_PARAMETERS,
   transportConsumesSlot,
 } from '../../gateway-effective-video.js'
+import { gatewayContractModels } from '../../gateway-contract.js'
+import { mergeRuntimeContractIndex } from '../../runtime-index.js'
 import { hostLocalAssetsIfNeeded } from '../../../media/gateway-upload.js'
-import { mapOmnimuxInput } from '../../../media/vendors/omnimux.js'
+import { IMAGE_EDITS_PATH, mapOmnimuxInput, taskPathFor } from '../../../media/vendors/omnimux.js'
+import { executeOmnimuxMedia } from '../../../media/execute.js'
 import { prepareReferencePayload } from '../../../reference-storage/prepare.js'
 import { guardSubmit } from './guard.js'
 import { loadAdapterProfiles } from '../schema.js'
@@ -340,4 +343,188 @@ test('hostLocalAssetsIfNeeded and prepareReferencePayload handle singular video_
     },
   )
   assert.equal(prepared.video_url, 'https://cdn.example.test/uploaded-clip.mp4')
+})
+
+const VOLC_IMAGE_UPSCALE_CONTRACT = {
+  model_id: 'volc-image-upscale',
+  schemaVersion: '2.0',
+  family: 'image',
+  endpoints: [
+    { name: 'images_edits', method: 'POST', path: '/v1/images/edits' },
+  ],
+  operations: [
+    {
+      id: 'image_upscale',
+      executable: true,
+      inputs: [
+        {
+          slot: 'reference_image',
+          type: 'image',
+          role: 'reference',
+          required: true,
+          min: 1,
+          max: 1,
+          allowedMimes: ['image/jpeg', 'image/png', 'image/bmp'],
+          maxSizeMb: 5,
+        },
+      ],
+      parameters: [
+        { name: 'n', type: 'integer', minimum: 1, maximum: 1, default: 1, fixed: 1 },
+      ],
+      output: { type: 'image', formats: ['jpeg', 'png', 'bmp'] },
+    },
+  ],
+}
+
+test('gatewayContractModels and mergeRuntimeContractIndex project contract.endpoints and update contentFingerprint', () => {
+  const localIndex = {
+    byId: new Map(),
+    contentFingerprint: 'local-fp',
+    profiles: loadAdapterProfiles(),
+    get: () => undefined,
+    all: () => [],
+  }
+  const snapshotA = makeSnapshot([VOLC_IMAGE_UPSCALE_CONTRACT])
+  snapshotA.models[0].enableGroups = ['default']
+  const snapshotB = makeSnapshot([
+    {
+      ...VOLC_IMAGE_UPSCALE_CONTRACT,
+      endpoints: [
+        { name: 'images_generations', method: 'POST', path: '/v1/images/generations' },
+        { name: 'images_edits', method: 'POST', path: '/v1/images/edits' },
+      ],
+    },
+  ])
+  snapshotB.models[0].enableGroups = ['default']
+
+  const projected = gatewayContractModels(snapshotA, localIndex, localIndex.profiles)
+  assert.deepEqual(projected.models.get('volc-image-upscale')?.endpoints, [
+    { name: 'images_edits', method: 'POST', path: '/v1/images/edits' },
+  ])
+
+  const mergedA = mergeRuntimeContractIndex(localIndex, snapshotA)
+  const mergedB = mergeRuntimeContractIndex(localIndex, snapshotB)
+  assert.notEqual(mergedA.index.contentFingerprint, mergedB.index.contentFingerprint)
+})
+
+test('taskPathFor routes edits-only image models to images/edits while keeping dual-endpoint models on images/generations', () => {
+  assert.equal(
+    taskPathFor('image', 'custom-upscale-model', undefined, [
+      { name: 'images_edits', method: 'POST', path: '/v1/images/edits' },
+    ]),
+    IMAGE_EDITS_PATH,
+  )
+  assert.equal(
+    taskPathFor('image', 'nano-banana-3', undefined, [
+      { name: 'images_generations', method: 'POST', path: '/v1/images/generations' },
+      { name: 'images_edits', method: 'POST', path: '/v1/images/edits' },
+    ]),
+    'images/generations',
+  )
+  assert.equal(
+    taskPathFor('image', 'volc-image-upscale', undefined, undefined),
+    IMAGE_EDITS_PATH,
+  )
+  assert.equal(
+    taskPathFor('image', 'volc-image-upscale', undefined, [
+      { name: 'images_generations', method: 'POST', path: '/v1/images/generations' },
+    ]),
+    'images/generations',
+  )
+})
+
+test('executeOmnimuxMedia routes volc-image-upscale to POST /v1/images/edits and handles synchronous image response without polling', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'volc-upscale-exec-'))
+  const previousDshHome = process.env.DSH_HOME
+  process.env.DSH_HOME = join(scratch, 'dsh-home')
+  const dest = join(scratch, 'upscaled.png')
+  const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const requests = []
+  const snapshot = {
+    schemaVersion: 1,
+    source: 'pricing',
+    generatedAt: '2026-12-29T00:00:00Z',
+    groups: { ratio: { default: 1 }, usable: { default: 'Default' }, auto: [] },
+    models: [
+      {
+        id: 'volc-image-upscale',
+        displayName: 'Volc Image Upscale',
+        enableGroups: ['default'],
+        defaultGroup: 'default',
+        supportedEndpointTypes: ['openai'],
+        billing: { mode: null, modelPrice: 0.01, modelRatio: null, quotaType: null, expr: null },
+        contract: VOLC_IMAGE_UPSCALE_CONTRACT,
+        contractPresent: true,
+      },
+    ],
+  }
+  const localIndex = {
+    byId: new Map(),
+    contentFingerprint: 'local-fp',
+    profiles: loadAdapterProfiles(),
+    get: () => undefined,
+    all: () => [],
+  }
+  try {
+    const result = await executeOmnimuxMedia('image', {
+      model: 'volc-image-upscale',
+      operation: 'image_upscale',
+      prompt: 'must be suppressed',
+      references: [
+        {
+          type: 'image',
+          role: 'reference',
+          pathOrUrl: 'https://cdn.example.test/portrait.png',
+          mime: 'image/png',
+          sizeBytes: 1024,
+        },
+      ],
+      dest,
+      snapshot,
+      catalogIndex: localIndex,
+      requireListed: true,
+      env: { OMNIMUX_API_KEY: 'sk-mock-not-a-real-key-0000' },
+      wait: false,
+      fetcher: async (input, init) => {
+        const url = typeof input === 'string' ? input : input.url
+        const method = init?.method ?? (typeof input === 'object' ? input.method : 'GET')
+        requests.push({ url, method, body: init?.body })
+        if (url === 'https://cdn.example.test/portrait.png' && method === 'GET') {
+          return new Response(fakePng, { status: 200, headers: { 'content-type': 'image/png' } })
+        }
+        if (url.endsWith('/v1/images/edits')) {
+          return new Response(
+            JSON.stringify({
+              created: 1766966400,
+              data: [{ url: 'https://cdn.example.test/upscaled-2x.png' }],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (url === 'https://cdn.example.test/upscaled-2x.png') {
+          return new Response(fakePng, { status: 200, headers: { 'content-type': 'image/png' } })
+        }
+        throw new Error(`unexpected fetch: ${method} ${url}`)
+      },
+    })
+
+    assert.equal(result.mode, 'live')
+    assert.equal(result.url, 'https://cdn.example.test/upscaled-2x.png')
+    const submitRequests = requests.filter((req) => req.method === 'POST')
+    assert.equal(submitRequests.length, 1)
+    assert.equal(submitRequests[0].url.endsWith('/v1/images/edits'), true, submitRequests[0].url)
+    const sentBody = JSON.parse(String(submitRequests[0].body))
+    assert.equal(sentBody.model, 'volc-image-upscale')
+    assert.equal(sentBody.operation, 'image_upscale')
+    assert.equal(sentBody.image, 'https://cdn.example.test/portrait.png')
+    assert.equal(Object.hasOwn(sentBody, 'prompt'), false)
+    assert.equal(Object.hasOwn(sentBody, 'resolution'), false)
+    assert.equal(Object.hasOwn(sentBody, 'output_format'), false)
+    assert.equal(Object.hasOwn(sentBody, 'background'), false)
+    assert.equal(requests.some((req) => req.method === 'GET' && req.url === 'https://cdn.example.test/upscaled-2x.png'), true)
+  } finally {
+    if (previousDshHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousDshHome
+    rmSync(scratch, { recursive: true, force: true })
+  }
 })

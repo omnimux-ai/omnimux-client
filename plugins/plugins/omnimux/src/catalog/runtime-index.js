@@ -78,6 +78,7 @@ export function mergeRuntimeContractIndex(localIndex, snapshot) {
     models: models.map((model) => ({
       id: model.id,
       gatewayContractVersion: model.gatewayContractVersion ?? null,
+      ...(model.endpoints ? { endpoints: model.endpoints } : {}),
       operations: (model.operations ?? []).map((operation) => ({
         id: operation.id,
         ...(operation.modeKind ? {
