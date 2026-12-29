@@ -88,3 +88,24 @@ test('all 13 image-tool modal overlays portal to document.body with wf-canvas-ro
     assert.ok(src.includes('wf-canvas-root'), `${file} backdrop must include wf-canvas-root token scope`);
   }
 });
+
+test('image-tools.css opts 3D spheres and full-round controls out of host superellipse corner-shape', () => {
+  const css = readFileSync(join(here, '../../../theme/image-tools.css'), 'utf8');
+  const sphereBlock = css.match(/\.wf-imgtool-sphere\s*\{[^}]*\}/)?.[0] ?? '';
+  assert.match(sphereBlock, /border-radius:\s*50%;/);
+  assert.match(sphereBlock, /corner-shape:\s*round;/);
+  for (const selector of [
+    '.wf-imgtool-swatch',
+    '.wf-imgtool-switch',
+    '.wf-imgtool-switch__thumb',
+    '.wf-imgtool-segmented',
+    '.wf-imgtool-segmented__btn',
+    '.wf-imgtool-sphere-arrow',
+    '.wf-imgtool-emotion-dot',
+    '.wf-imgtool-emotion-dot-core',
+  ]) {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const block = css.match(new RegExp(`${escaped}\\s*\\{[^}]*\\}`))?.[0] ?? '';
+    assert.match(block, /corner-shape:\s*round;/, `${selector} must declare corner-shape: round`);
+  }
+});

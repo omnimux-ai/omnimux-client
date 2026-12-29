@@ -701,7 +701,8 @@
   width: 18px;
   height: 18px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: 50%;
+  corner-shape: round;
   border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
   cursor: pointer;
 }
@@ -870,6 +871,7 @@
   padding: 2px;
   box-sizing: border-box;
   border-radius: 999px;
+  corner-shape: round;
   border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
   background: var(--dsw-alias-bg-module-platform, var(--wb-surface-raised));
   cursor: pointer;
@@ -897,7 +899,8 @@
   display: block;
   width: 14px;
   height: 14px;
-  border-radius: 999px;
+  border-radius: 50%;
+  corner-shape: round;
   background: var(--dsw-alias-switch-thumb);
   box-shadow: 0 1px 2px var(--dsw-alias-bg-mask-1);
   transition: transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
@@ -914,6 +917,7 @@
   align-items: center;
   padding: 2px;
   border-radius: 999px;
+  corner-shape: round;
   border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
   background: var(--dsw-alias-bg-module-platform, var(--wb-surface-raised));
   gap: 2px;
@@ -924,6 +928,7 @@
   padding: 0 12px;
   border: 0;
   border-radius: 999px;
+  corner-shape: round;
   background: transparent;
   color: var(--dsw-alias-label-secondary, var(--wb-text-secondary));
   font-size: 12px;
@@ -995,7 +1000,8 @@
   position: relative;
   width: 184px;
   height: 184px;
-  border-radius: 999px;
+  border-radius: 50%;
+  corner-shape: round;
   background: var(--dsw-alias-bg-module-platform, var(--wb-surface-raised));
   border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
   cursor: grab;
@@ -1105,7 +1111,8 @@
   position: absolute;
   width: 24px;
   height: 24px;
-  border-radius: 999px;
+  border-radius: 50%;
+  corner-shape: round;
   border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
   background: var(--dsw-alias-bg-layer-1, var(--wb-surface));
   color: var(--dsw-alias-label-secondary, var(--wb-text-secondary));
@@ -1356,7 +1363,8 @@
   height: 34px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 50%;
+  corner-shape: round;
   background: transparent;
   display: inline-flex;
   align-items: center;
@@ -1374,7 +1382,8 @@
 .wf-imgtool-emotion-dot-core {
   width: 10px;
   height: 10px;
-  border-radius: 999px;
+  border-radius: 50%;
+  corner-shape: round;
   background: var(--dsw-alias-label-tertiary, var(--wb-text-muted));
   transition: transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
     background var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
