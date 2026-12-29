@@ -104,6 +104,7 @@
     "test:agent-tools": "node scripts/test-agent-tools.mjs",
     "eval:agent-tools:live": "node scripts/agent-tools-suite/live-eval.mjs",
     "test:agent-tools:unit": "node --test scripts/test-agent-tools.test.mjs",
+    "tool:errors": "node plugins/omnimux/scripts/tool-errors.mjs",
     "verify:image-live": "node scripts/verify-omnimux-image-live.mjs",
     "verify:stages": "node scripts/verify-stage-contracts.mjs",
     "verify:stage-scroll": "node scripts/verify-stage-scroll-contract.mjs",

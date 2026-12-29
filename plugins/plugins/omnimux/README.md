@@ -73,4 +73,17 @@ The host half embeds overlay config in the Web index (`window.__OMNIMUX_BRAND__`
 
 `src/client/composer-model-button.js` (`#1158`) displays an icon plus a static localized label (`模型` / `Model`, etc.) on the official `conversation.input.model` trigger when space permits, and collapses to a `28x28` icon-only button when the card width is under `460px`, the inline density marker is `icon`, or true unclipped row free space falls below `24px`. Expanding back requires at least `48px` of free space (hysteresis against scrollbar toggles and sub-pixel rounding).
 
+## Tool-error rolling log
+
+The Hub records failed tool calls across all sessions (both thrown errors and structured non-throwing failure envelopes) into `$DSH_HOME/omnimux/tool-error-logs/tool-errors-YYYY-MM-DD.ndjson`. Credential fragments, base64 data URIs, and sensitive argument keys are redacted before write; files rotate daily or at 5 MiB (retaining up to 14 files, `0o700` dir, `0o600` files opened with `O_NOFOLLOW`). Successful calls perform zero disk I/O.
+
+Summarize recent failures across sessions with:
+
+```sh
+corepack pnpm tool:errors --hours 24
+corepack pnpm tool:errors --all --plugin clip --json
+```
+
+Pass `--home <path>` to inspect an alternate `$DSH_HOME` profile or `--dir <path>` to point directly at a log directory.
+
 Do not export a `sk-` as `OMNIMUX_ACCESS_TOKEN`. Do not split chrome into a sibling plugin.
