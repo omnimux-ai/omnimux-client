@@ -78,3 +78,7 @@
   - 原断言：`assert.equal(names.length, 6)`。
   - 必须改的理由：`omnimux_ask_creative_brief` 不依赖远程网关门控，关闭门控时仍作为本地常驻工具注册。
   - 新期望证据：更新为 `assert.equal(names.length, 7)`，测试通过。
+- `plugins/plugins/omnimux/src/auth/http-routes.test.js` :: `apply mounts auth routes when webServer arrives through inject`
+  - 原断言：`paths` 数组不包含 `/omnimux/creative-briefs/pending` 与 `/omnimux/creative-briefs/`。
+  - 必须改的理由：本需求在 `http-wiring.js` 中挂载了带鉴权的创作确认卡接口 `GET /omnimux/creative-briefs/pending` 与 `POST /omnimux/creative-briefs/:id/resolve`。
+  - 新期望证据：按实际挂载顺序补入 `exact:/omnimux/creative-briefs/pending` 与 `prefix:/omnimux/creative-briefs/`，`http-routes.test.js` 12/12 通过。
