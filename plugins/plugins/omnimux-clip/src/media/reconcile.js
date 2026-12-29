@@ -66,6 +66,9 @@ function canonicalSourceIdOf(handle) {
   if (handle.scope === 'inspiration-media') {
     return safeSourceId(`inspiration:${handle.inspirationId}:${handle.mediaKey ?? 'video'}`, 'inspiration')
   }
+  if (handle.scope === 'product-media') {
+    return safeSourceId(`product:${handle.productId}:${handle.mediaId}`, 'product')
+  }
   const sourceKey = `${handle.nodeId}:${handle.outputIndex}`
   const id = `canvas:${handle.workspaceId}:${sourceKey}`
   return isReferenceId(id) ? id : upstreamSourceId(handle.workspaceId, sourceKey)
@@ -147,6 +150,9 @@ function sameHandleLocation(left, right) {
   }
   if (left.scope === 'inspiration-media') {
     return left.inspirationId === right.inspirationId && (left.mediaKey ?? 'video') === (right.mediaKey ?? 'video')
+  }
+  if (left.scope === 'product-media') {
+    return left.productId === right.productId && left.mediaId === right.mediaId
   }
   return left.workspaceId === right.workspaceId && left.nodeId === right.nodeId && left.outputIndex === right.outputIndex
 }

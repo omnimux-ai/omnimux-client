@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-28T11:13:11.658Z",
+  "updatedAt": "2026-12-29T00:55:55.428Z",
   "topology": {
     "tiers": [
       {
@@ -1888,11 +1888,12 @@
         "seamsProvided": [
           {
             "name": "productsLibrary",
-            "interfaceDoc": "ctx.get('productsLibrary').list(opts) / .getView(idOrHandle)"
+            "interfaceDoc": "ctx.get('productsLibrary').list(opts) / .getView(idOrHandle) / .resolveManagedMedia(refOrPath)"
           }
         ],
         "seamsConsumed": [
           "headlessSkill",
+          "mediaResolver",
           "pageFetch",
           "socialData"
         ],

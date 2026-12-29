@@ -31,7 +31,7 @@ const canvasTab = 'omnimux-workflow:canvas'
 const binding = { workspaceId: 'ws_canvas', nodeId: 'composition', projectId: 'clip_node_canvas' }
 const exec = { agent: { session: { id: 'chat-a' } }, session: { id: 'chat-b' } }
 
-function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getInspirationLibrary, getMediaResolver, getAttachments, mediaFfmpeg, mediaTransfers, getFfmpegResolver } = {}) {
+function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getInspirationLibrary, getProductsLibrary, getMediaResolver, getAttachments, mediaFfmpeg, mediaTransfers, getFfmpegResolver } = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'omnimux-clip-host-')))
   const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: {} }))
   const store = createProjectStore({ paths })
@@ -59,8 +59,8 @@ function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getInspir
     },
   })
   const broker = createClipCommandBroker({ getHubEvents, getWorkflowClip, now: () => clock, pollMs: 5 })
-  const dispatcher = createClipDispatcher({ paths, store, broker, getWorkflowClip, getAssetLibrary, getInspirationLibrary, getMediaResolver, exportJobs, mediaNotes, mediaFfmpeg, mediaTransfers })
-  const specs = createClipTools({ store, broker, getWorkflowClip, getAssetLibrary, getInspirationLibrary, getMediaResolver, exportJobs, mediaNotes, mediaFfmpeg, getAttachments, mediaTransfers, getFfmpegResolver })
+  const dispatcher = createClipDispatcher({ paths, store, broker, getWorkflowClip, getAssetLibrary, getInspirationLibrary, getProductsLibrary, getMediaResolver, exportJobs, mediaNotes, mediaFfmpeg, mediaTransfers })
+  const specs = createClipTools({ store, broker, getWorkflowClip, getAssetLibrary, getInspirationLibrary, getProductsLibrary, getMediaResolver, exportJobs, mediaNotes, mediaFfmpeg, getAttachments, mediaTransfers, getFfmpegResolver })
   const tools = new Map(specs.map((tool) => [tool.name, tool]))
   let handler
   registerClipRoutes({ register(route) { handler = route.handler; return () => {} } }, dispatcher, {
@@ -2963,5 +2963,165 @@ test('clip media tools allow local media explicitly referenced in human user mes
   assert.equal((await h.http('POST', '/media/index', { path: outsideVideo })).status, 403)
   assert.equal((await h.http('POST', '/media/notes/resolve', { path: outsideVideo })).status, 403)
   assert.equal((await h.http('POST', '/media/contact-sheet', { sourceUrl: outsideVideo })).status, 403)
+  assert.deepEqual(readdirSync(h.paths.tmpDir), [])
+})
+
+test('clip media tools and HTTP endpoints resolve product-media handles and deny orphan/symlink/outside paths (#1412)', async (t) => {
+  const mediaFfmpeg = createFakeMediaFfmpeg({ supportsDrawtext: true })
+  const workDir = realpathSync(mkdtempSync(join(tmpdir(), 'clip-product-media-1412-')))
+  const workspaceDir = join(workDir, 'ws')
+  const productsMediaDir = join(workDir, 'products-media')
+  const productDir = join(productsMediaDir, 'prd_f3e745ff')
+  const realSubdir = join(productsMediaDir, 'real-sub')
+  const linkedSubdir = join(productsMediaDir, 'linked-sub')
+  mkdirSync(workspaceDir, { recursive: true })
+  mkdirSync(productDir, { recursive: true })
+  mkdirSync(realSubdir, { recursive: true })
+  symlinkSync(realSubdir, linkedSubdir)
+  t.after(() => rmSync(workDir, { recursive: true, force: true }))
+
+  const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const prodBytes1 = Buffer.concat([pngMagic, Buffer.from('product-primary-image-bytes')])
+  const prodBytes2 = Buffer.concat([pngMagic, Buffer.from('product-detail-image-bytes')])
+  const prodSha1 = createHash('sha256').update(prodBytes1).digest('hex')
+  const prodSha2 = createHash('sha256').update(prodBytes2).digest('hex')
+  const prodFile1 = join(productDir, 'primary.png')
+  const prodFile2 = join(productDir, 'detail.png')
+  const orphanFile = join(productsMediaDir, 'orphan.png')
+  const outsideFile = join(workDir, 'outside.png')
+  const symLeaf = join(productDir, 'sym-leaf.png')
+  const viaParentTarget = join(realSubdir, 'via-parent.png')
+  const symAncestor = join(linkedSubdir, 'via-parent.png')
+  writeFileSync(prodFile1, prodBytes1)
+  writeFileSync(prodFile2, prodBytes2)
+  writeFileSync(orphanFile, Buffer.concat([pngMagic, Buffer.from('orphan-product-bytes')]))
+  writeFileSync(outsideFile, Buffer.concat([pngMagic, Buffer.from('outside-product-bytes')]))
+  writeFileSync(viaParentTarget, Buffer.concat([pngMagic, Buffer.from('parent-symlink-bytes')]))
+  symlinkSync(outsideFile, symLeaf)
+
+  const seenHandles = []
+  const mediaTransfers = createMediaTransferRegistry()
+  t.after(() => mediaTransfers.clear())
+  const h = fixture(t, {
+    mediaFfmpeg,
+    mediaTransfers,
+    getFfmpegResolver: () => ({ resolveAsync: async () => ({ ffmpeg: '', ffprobe: '', missing: true }) }),
+    getProductsLibrary: () => ({
+      resolveManagedMedia(refOrPath) {
+        const trimmed = String(refOrPath || '').trim()
+        if (trimmed === '@product/prd_f3e745ff' || trimmed === '@products/prd_f3e745ff' || trimmed === '@产品/hero-mascara' || trimmed === prodFile1) {
+          return { ok: true, productId: 'prd_f3e745ff', mediaId: 'pm_1', displayName: 'Primary.png' }
+        }
+        if (trimmed === '@product/prd_f3e745ff/pm_2' || trimmed === prodFile2) {
+          return { ok: true, productId: 'prd_f3e745ff', mediaId: 'pm_2', displayName: 'Detail.png' }
+        }
+        if (trimmed === '@product/prd_bad') {
+          return { ok: false, reason: 'path-denied', message: `ENOENT: open '${workDir}/secret/private.png'` }
+        }
+        if (trimmed.startsWith('@product/') || trimmed.startsWith('@products/') || trimmed.startsWith('@产品/')) {
+          return { ok: false, reason: 'not-found', message: 'product not found' }
+        }
+        return { ok: false, reason: 'not-managed', message: 'path is not registered in the product library' }
+      },
+    }),
+    getMediaResolver: () => ({
+      async stat(handle) {
+        seenHandles.push({ op: 'stat', handle })
+        if (handle.scope === 'product-media' && handle.productId === 'prd_f3e745ff') {
+          if (handle.mediaId === 'pm_1') {
+            return { status: 'ok', exists: true, canonicalHandle: { ...handle, sha256: prodSha1 }, currentSha256: prodSha1, size: prodBytes1.length, mimeType: 'image/png', displayName: 'Primary.png' }
+          }
+          if (handle.mediaId === 'pm_2') {
+            return { status: 'ok', exists: true, canonicalHandle: { ...handle, sha256: prodSha2 }, currentSha256: prodSha2, size: prodBytes2.length, mimeType: 'image/png', displayName: 'Detail.png' }
+          }
+        }
+        return { status: 'not_found', exists: false }
+      },
+      async open(handle) {
+        seenHandles.push({ op: 'open', handle })
+        const isSecond = handle.mediaId === 'pm_2'
+        const payload = isSecond ? prodBytes2 : prodBytes1
+        const digest = isSecond ? prodSha2 : prodSha1
+        const displayName = isSecond ? 'Detail.png' : 'Primary.png'
+        return {
+          canonicalHandle: { ...handle, sha256: digest },
+          sha256: digest,
+          size: payload.length,
+          mimeType: 'image/png',
+          displayName,
+          async *openRange(start = 0, end = payload.length - 1) {
+            yield payload.subarray(start, end + 1)
+          },
+        }
+      },
+    }),
+  })
+  const wsExec = { agent: { session: { id: 'chat-a', header: { cwd: workspaceDir } } } }
+
+  // 1) All supported product selectors resolve through `product-media` handle.
+  for (const [args, expectedSha] of [
+    [{ productId: 'prd_f3e745ff', count: 1 }, prodSha1],
+    [{ productId: 'prd_f3e745ff', productMediaId: 'pm_2', count: 1 }, prodSha2],
+    [{ path: '@product/prd_f3e745ff', count: 1 }, prodSha1],
+    [{ path: '@product/prd_f3e745ff/pm_2', count: 1 }, prodSha2],
+    [{ path: '@products/prd_f3e745ff', count: 1 }, prodSha1],
+    [{ path: '@产品/hero-mascara', count: 1 }, prodSha1],
+    [{ path: prodFile1, count: 1 }, prodSha1],
+  ]) {
+    const res = await h.execute('clip_look_media', args, wsExec)
+    assert.equal(res.sha256, expectedSha)
+    assert.equal(res.contactSheet.frameCount, 1)
+  }
+  assert.ok(seenHandles.every((entry) => entry.handle.scope === 'product-media'))
+
+  // 2) clip_note_media and clip_analyze(media_index) accept productId (+ productMediaId).
+  const noted = await h.execute('clip_note_media', { action: 'set', productId: 'prd_f3e745ff', summary: 'Primary hero packshot' }, wsExec)
+  assert.equal(noted.note.sha256, prodSha1)
+  const indexed = await h.execute('clip_analyze', { mode: 'media_index', productId: 'prd_f3e745ff', productMediaId: 'pm_2' }, wsExec)
+  assert.equal(indexed.sha256, prodSha2)
+
+  // 3) Headless clip_edit import_media and relink_media support productId/productMediaId and @product/...
+  const project = createNativeProject('proj-prod-edit', 'Product Edit')
+  h.store.create('proj-prod-edit', project)
+  const edited = await h.execute('clip_edit', {
+    projectId: 'proj-prod-edit',
+    description: 'import and relink product media',
+    operations: [
+      { type: 'import_media', mediaId: 'm_prod_1', productId: 'prd_f3e745ff', mediaType: 'image', placeOnTimeline: false },
+      { type: 'import_media', mediaId: 'm_prod_2', path: '@product/prd_f3e745ff/pm_2', mediaType: 'image', placeOnTimeline: false },
+      { type: 'relink_media', mediaId: 'm_prod_1', source: { productId: 'prd_f3e745ff', productMediaId: 'pm_2' }, allowVersionUpdate: true },
+    ],
+  }, wsExec)
+  assert.equal(edited.results.length, 3)
+  assert.equal(edited.results[0].type, 'import_media')
+  assert.equal(edited.results[1].type, 'import_media')
+  assert.equal(edited.results[2].type, 'relink_media')
+
+  // 4) Reject orphan, symlink, outside, missing, malformed, and conflicting selectors without leaking host paths.
+  for (const blocked of [orphanFile, symLeaf, symAncestor, outsideFile]) {
+    await rejectsCode(h.execute('clip_look_media', { path: blocked, count: 1 }, wsExec), 'path-denied')
+  }
+  await rejectsCode(
+    h.execute('clip_look_media', { productId: 'prd_bad', count: 1 }, wsExec),
+    'path-denied',
+    (err) => !err.message.includes(workDir) && !err.message.includes('private.png'),
+  )
+  await rejectsCode(h.execute('clip_look_media', { productId: 'prd_missing', count: 1 }, wsExec), 'media_missing')
+  await rejectsCode(h.execute('clip_look_media', { path: '@product/prd_f3e745ff/pm_missing', count: 1 }, wsExec), 'media_missing')
+  await rejectsCode(h.execute('clip_look_media', { productMediaId: 'pm_2', count: 1 }, wsExec), 'invalid-json')
+  await rejectsCode(h.execute('clip_look_media', { productId: 'prd_f3e745ff/pm_2', count: 1 }, wsExec), 'invalid-json')
+  await rejectsCode(h.execute('clip_look_media', { productId: 'prd_f3e745ff', productMediaId: '..', count: 1 }, wsExec), 'invalid-json')
+  await rejectsCode(h.execute('clip_look_media', { productId: 'prd_f3e745ff', inspirationId: 'insp_1', count: 1 }, wsExec), 'invalid-json')
+  await rejectsCode(h.execute('clip_look_media', { projectId: 'proj-prod-edit', mediaId: 'm_prod_1', productId: 'prd_f3e745ff', count: 1 }, wsExec), 'invalid-json')
+
+  // 5) HTTP endpoints accept managed productId handles and continue rejecting raw path/sourceUrl.
+  assert.equal((await h.http('POST', '/media/contact-sheet', { productId: 'prd_f3e745ff', count: 1 })).status, 200)
+  assert.equal((await h.http('POST', '/media/index', { productId: 'prd_f3e745ff', productMediaId: 'pm_2' })).status, 200)
+  const noteRes = await h.http('POST', '/media/notes/resolve', { productId: 'prd_f3e745ff' })
+  assert.equal(noteRes.status, 200)
+  assert.equal(noteRes.body.sha256, prodSha1)
+  assert.equal((await h.http('POST', '/media/contact-sheet', { path: prodFile1 })).status, 403)
+  assert.equal((await h.http('POST', '/media/index', { sourceUrl: prodFile1 })).status, 403)
+  assert.equal((await h.http('POST', '/media/notes/resolve', { path: prodFile1 })).status, 403)
   assert.deepEqual(readdirSync(h.paths.tmpDir), [])
 })

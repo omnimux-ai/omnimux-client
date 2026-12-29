@@ -2,6 +2,7 @@ import { createProductsDispatcher, registerProductsRoutes } from './http-routes.
 import { importProductFromUrl } from './link-importer.js'
 import { createLibraryStore, listViewOf, ProductsError } from './library.js'
 import { cleanupRemovedManagedMedia, copyProductMediaList } from './local-media-ingest.js'
+import { createProductMediaProvider, resolveProductManagedMedia } from './media-provider.js'
 import { resolveProductsPaths } from './paths.js'
 import { persistProductImages } from './product-images.js'
 import { registerProductsSkills } from './products-skills.js'
@@ -79,8 +80,20 @@ export function apply(ctx) {
     ctx.provide('productsLibrary', Object.freeze({
       list: (opts = {}) => library.list(opts).map(listViewOf),
       getView: (idOrHandle) => library.getView(idOrHandle),
+      resolveManagedMedia: (refOrPath) => resolveProductManagedMedia({ library, paths }, refOrPath),
     }))
   }
+
+  const mountMediaProvider = (mediaCtx) => {
+    const resolver = mediaCtx.mediaResolver ?? mediaCtx.get?.('mediaResolver')
+    if (!resolver || typeof resolver.registerProvider !== 'function') return
+    const provider = createProductMediaProvider({ library, paths })
+    const mount = () => resolver.registerProvider(provider)
+    if (typeof mediaCtx.effect === 'function') mediaCtx.effect(mount, 'omnimux-products: media resolver provider')
+    else mount()
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['mediaResolver'], mountMediaProvider)
+  else mountMediaProvider(ctx)
   // The host context rides along so the link importer can reach the hub seams
   // (`headlessSkill`, `omnimux_page_fetch`, `omnimux_social_data`) lazily, at request time.
   //

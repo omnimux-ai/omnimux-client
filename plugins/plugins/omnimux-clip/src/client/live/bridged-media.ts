@@ -171,7 +171,7 @@ export async function relinkMediaFromBridgeItem(
 
 export interface HostReconcileHandle {
   v: 1;
-  scope: 'project-asset' | 'library-file' | 'canvas-node' | 'clip-vault' | 'inspiration-media';
+  scope: 'project-asset' | 'library-file' | 'canvas-node' | 'clip-vault' | 'inspiration-media' | 'product-media';
   workspaceId?: string;
   assetId?: string;
   rel?: string;
@@ -179,6 +179,8 @@ export interface HostReconcileHandle {
   fileId?: string;
   inspirationId?: string;
   mediaKey?: string;
+  productId?: string;
+  mediaId?: string;
   nodeId?: string;
   outputIndex?: number;
   sha256?: string;
@@ -273,9 +275,11 @@ export async function hydrateProjectMediaFromHost(
       ? `${canonicalHandle.libraryAssetId}:${canonicalHandle.fileId}`
       : canonicalHandle?.scope === 'inspiration-media' && canonicalHandle.inspirationId
         ? `inspiration:${canonicalHandle.inspirationId}:${canonicalHandle.mediaKey ?? 'video'}`
-        : canonicalHandle?.scope === 'canvas-node' && canonicalHandle.workspaceId && canonicalHandle.nodeId
-          ? `${canonicalHandle.workspaceId}:${canonicalHandle.nodeId}:${canonicalHandle.outputIndex ?? 0}`
-          : mediaId);
+        : canonicalHandle?.scope === 'product-media' && canonicalHandle.productId && canonicalHandle.mediaId
+          ? `product:${canonicalHandle.productId}:${canonicalHandle.mediaId}`
+          : canonicalHandle?.scope === 'canvas-node' && canonicalHandle.workspaceId && canonicalHandle.nodeId
+            ? `${canonicalHandle.workspaceId}:${canonicalHandle.nodeId}:${canonicalHandle.outputIndex ?? 0}`
+            : mediaId);
   const omnimuxSource = {
     id: sourceId,
     version: `sha256:${digest}`,

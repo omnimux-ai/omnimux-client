@@ -237,6 +237,9 @@ function canonicalSourceIdOf(handle) {
   if (handle.scope === 'inspiration-media') {
     return `inspiration:${handle.inspirationId}:${handle.mediaKey ?? 'video'}`
   }
+  if (handle.scope === 'product-media') {
+    return `product:${handle.productId}:${handle.mediaId}`
+  }
   if (handle.scope === 'clip-vault') {
     return `vault:${handle.sha256}`
   }
@@ -262,15 +265,15 @@ function mapManagedLookupError(res, fallbackMessage) {
 
 export function workflowMediaUrl(source, cwd) {
   if (!cwd || typeof source !== 'string' || source.includes('\0')) {
-    throw ClipDomainError.pathDenied('Select a workspace file, inspirationId, libraryAssetId, @inspiration/{id}, or @asset/{id}.')
+    throw ClipDomainError.pathDenied('Select a workspace file, inspirationId, libraryAssetId, productId, @inspiration/{id}, @asset/{id}, or @product/{id}.')
   }
   let target = source
   if (source.startsWith(`${LOCAL_MEDIA_ROUTE}?`)) {
     target = new URL(source, 'http://localhost').searchParams.get('path')
   } else if (/^(?:[a-z][a-z\d+.-]*:\/\/|\/\/|(?:blob|data|file|javascript):)/i.test(source)) {
-    throw ClipDomainError.pathDenied('Clip tools accept workspace files, inspirationId, libraryAssetId, @inspiration/{id}, or @asset/{id}.')
+    throw ClipDomainError.pathDenied('Clip tools accept workspace files, inspirationId, libraryAssetId, productId, @inspiration/{id}, @asset/{id}, or @product/{id}.')
   }
-  if (!target) throw ClipDomainError.pathDenied('Select a workspace file, inspirationId, libraryAssetId, @inspiration/{id}, or @asset/{id}.')
+  if (!target) throw ClipDomainError.pathDenied('Select a workspace file, inspirationId, libraryAssetId, productId, @inspiration/{id}, @asset/{id}, or @product/{id}.')
   try {
     const root = realpathSync(cwd)
     const resolvedPath = realpathSync(resolve(root, target))
@@ -282,7 +285,7 @@ export function workflowMediaUrl(source, cwd) {
     if (!stat.isFile() || stat.size <= 0) throw new Error('Media is not a readable file')
     return `${LOCAL_MEDIA_ROUTE}?${new URLSearchParams({ path: resolvedPath, rev: `${stat.mtimeMs}:${stat.size}` })}`
   } catch {
-    throw ClipDomainError.pathDenied('Media is outside the workspace or unsupported. Use inspirationId, libraryAssetId, @inspiration/{id}, or @asset/{id}.')
+    throw ClipDomainError.pathDenied('Media is outside the workspace or unsupported. Use inspirationId, libraryAssetId, productId, @inspiration/{id}, @asset/{id}, or @product/{id}.')
   }
 }
 
@@ -380,23 +383,28 @@ async function resolveSelectorHandle(selector, {
   getWorkflowClip,
   getAssetLibrary,
   getInspirationLibrary,
+  getProductsLibrary,
   getMotionService,
   signal,
   label,
 }) {
-  const { path, sourceUrl, inspirationId, mediaKey, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId: requestedWorkspaceId, motionClipId } = selector
+  const { path, sourceUrl, inspirationId, mediaKey, productId, productMediaId, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId: requestedWorkspaceId, motionClipId } = selector
   const hasPath = path !== undefined || sourceUrl !== undefined
   const hasInspiration = inspirationId !== undefined
+  const hasProduct = productId !== undefined
   const hasLibrary = libraryAssetId !== undefined
   const hasCanvasNode = canvasNodeId !== undefined
   const hasProjectAsset = projectAssetId !== undefined
   const hasMotionClip = motionClipId !== undefined
-  const kindCount = Number(hasPath) + Number(hasInspiration) + Number(hasLibrary) + Number(hasCanvasNode) + Number(hasProjectAsset) + Number(hasMotionClip)
+  const kindCount = Number(hasPath) + Number(hasInspiration) + Number(hasProduct) + Number(hasLibrary) + Number(hasCanvasNode) + Number(hasProjectAsset) + Number(hasMotionClip)
   if (kindCount !== 1 || (path !== undefined && sourceUrl !== undefined)) {
-    throw ClipDomainError.invalidJson(`${label} requires exactly one of path/sourceUrl, inspirationId, libraryAssetId, canvasNodeId, projectAssetId, or motionClipId.`)
+    throw ClipDomainError.invalidJson(`${label} requires exactly one of path/sourceUrl, inspirationId, productId, libraryAssetId, canvasNodeId, projectAssetId, or motionClipId.`)
   }
   if (mediaKey !== undefined && !hasInspiration) {
     throw ClipDomainError.invalidJson(`${label}.mediaKey requires inspirationId.`)
+  }
+  if (productMediaId !== undefined && !hasProduct) {
+    throw ClipDomainError.invalidJson(`${label}.productMediaId requires productId.`)
   }
   if (fileId !== undefined && !hasLibrary) {
     throw ClipDomainError.invalidJson(`${label}.fileId requires libraryAssetId.`)
@@ -417,6 +425,29 @@ async function resolveSelectorHandle(selector, {
         inspirationId,
         mediaKey: mediaKey ?? 'video',
       },
+    }
+  }
+
+  if (hasProduct) {
+    if (productId.includes('/') || productId.includes('\\') || productId === '.' || productId === '..') {
+      throw ClipDomainError.invalidJson(`${label}.productId is invalid.`)
+    }
+    if (productMediaId !== undefined && (productMediaId.includes('/') || productMediaId.includes('\\') || productMediaId === '.' || productMediaId === '..')) {
+      throw ClipDomainError.invalidJson(`${label}.productMediaId is invalid.`)
+    }
+    const lib = getProductsLibrary?.()
+    if (!lib || typeof lib.resolveManagedMedia !== 'function') {
+      throw new ClipDomainError('media-resolver-unavailable', 'Product library service is unavailable.')
+    }
+    const ref = productMediaId !== undefined
+      ? `@product/${productId}/${productMediaId}`
+      : `@product/${productId}`
+    const res = await lib.resolveManagedMedia(ref)
+    if (!res?.ok) throw mapManagedLookupError(res, 'Could not resolve product media reference.')
+    return {
+      kind: 'handle',
+      handle: { v: 1, scope: 'product-media', productId: res.productId, mediaId: res.mediaId },
+      fallbackName: res.displayName,
     }
   }
 
@@ -451,10 +482,23 @@ async function resolveSelectorHandle(selector, {
           fallbackName: res.displayName,
         }
       }
+      if (trimmed.startsWith('@product/') || trimmed.startsWith('@products/') || trimmed.startsWith('@产品/')) {
+        const lib = getProductsLibrary?.()
+        if (!lib || typeof lib.resolveManagedMedia !== 'function') {
+          throw new ClipDomainError('media-resolver-unavailable', 'Product library service is unavailable.')
+        }
+        const res = await lib.resolveManagedMedia(trimmed)
+        if (!res?.ok) throw mapManagedLookupError(res, 'Could not resolve product media reference.')
+        return {
+          kind: 'handle',
+          handle: { v: 1, scope: 'product-media', productId: res.productId, mediaId: res.mediaId },
+          fallbackName: res.displayName,
+        }
+      }
       if (/^@(?:\/|~\/|~\\|[A-Za-z]:[\\/])/.test(trimmed)) {
         candidatePath = trimmed.slice(1)
       } else {
-        throw ClipDomainError.pathDenied('Unsupported virtual reference. Use @inspiration/{id}, @asset/{id}, or a workspace file.')
+        throw ClipDomainError.pathDenied('Unsupported virtual reference. Use @inspiration/{id}, @asset/{id}, @product/{id}, or a workspace file.')
       }
     }
     try {
@@ -481,6 +525,17 @@ async function resolveSelectorHandle(selector, {
                 kind: 'handle',
                 handle: { v: 1, scope: 'library-file', libraryAssetId: assetRes.libraryAssetId, fileId: assetRes.fileId },
                 fallbackName: assetRes.displayName,
+              }
+            }
+          }
+          const productsLib = getProductsLibrary?.()
+          if (productsLib && typeof productsLib.resolveManagedMedia === 'function') {
+            const productRes = await productsLib.resolveManagedMedia(candidatePath)
+            if (productRes?.ok) {
+              return {
+                kind: 'handle',
+                handle: { v: 1, scope: 'product-media', productId: productRes.productId, mediaId: productRes.mediaId },
+                fallbackName: productRes.displayName,
               }
             }
           }
@@ -583,6 +638,7 @@ export async function resolveAuthorizedSelector(selector, {
   getWorkflowClip,
   getAssetLibrary,
   getInspirationLibrary,
+  getProductsLibrary,
   getMotionService,
   signal,
   label = 'media',
@@ -595,6 +651,7 @@ export async function resolveAuthorizedSelector(selector, {
     getWorkflowClip,
     getAssetLibrary,
     getInspirationLibrary,
+    getProductsLibrary,
     getMotionService,
     signal,
     label,
@@ -649,6 +706,7 @@ async function authorizeSourceSelector(selector, {
   getWorkflowClip,
   getAssetLibrary,
   getInspirationLibrary,
+  getProductsLibrary,
   getMotionService,
   mediaTransfers,
   signal,
@@ -662,6 +720,7 @@ async function authorizeSourceSelector(selector, {
     getWorkflowClip,
     getAssetLibrary,
     getInspirationLibrary,
+    getProductsLibrary,
     getMotionService,
     signal,
     label,
@@ -693,11 +752,11 @@ export async function authorizeClipEditOperations(args, context) {
     }
     if (op.type === 'import_media') {
       const {
-        path, sourceUrl, inspirationId, mediaKey, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId, motionClipId,
+        path, sourceUrl, inspirationId, mediaKey, productId, productMediaId, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId, motionClipId,
         ...rest
       } = op
       const authorized = await authorizeSourceSelector(
-        { path, sourceUrl, inspirationId, mediaKey, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId, motionClipId },
+        { path, sourceUrl, inspirationId, mediaKey, productId, productMediaId, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId, motionClipId },
         { ...context, label: 'import_media' },
       )
       operations.push({ ...rest, ...authorized })

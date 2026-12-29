@@ -628,7 +628,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
         const body = objectBody(req.body)
         const sessionId = req.window?.getViewport()?.sessionId
         if (body.path !== undefined || body.sourceUrl !== undefined) {
-          throw ClipDomainError.pathDenied('HTTP media index endpoint requires inspirationId, libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or projectId + mediaId.')
+          throw ClipDomainError.pathDenied('HTTP media index endpoint requires inspirationId, productId, libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or projectId + mediaId.')
         }
         validateMediaIndexOptions({
           sceneThreshold: body.sceneThreshold,
@@ -643,6 +643,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           getWorkflowClip,
           getAssetLibrary,
           getInspirationLibrary,
+          getProductsLibrary,
           getMotionService: getMotion,
           signal: req.signal,
         })
@@ -681,7 +682,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
         const body = objectBody(req.body)
         const sessionId = req.window?.getViewport()?.sessionId
         if (body.path !== undefined || body.sourceUrl !== undefined) {
-          throw ClipDomainError.pathDenied('HTTP contact-sheet endpoint requires inspirationId, libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or projectId + mediaId.')
+          throw ClipDomainError.pathDenied('HTTP contact-sheet endpoint requires inspirationId, productId, libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or projectId + mediaId.')
         }
         validateContactSheetOptions({
           fromSec: body.fromSec,
@@ -699,6 +700,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           getWorkflowClip,
           getAssetLibrary,
           getInspirationLibrary,
+          getProductsLibrary,
           getMotionService: getMotion,
           signal: req.signal,
         })
@@ -761,6 +763,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           getWorkflowClip,
           getAssetLibrary,
           getInspirationLibrary,
+          getProductsLibrary,
           getMotionService: getMotion,
           signal: req.signal,
         })
@@ -860,6 +863,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
                 getWorkflowClip,
                 getAssetLibrary,
                 getInspirationLibrary,
+                getProductsLibrary,
                 getMotionService: getMotion,
                 signal: req.signal,
               },

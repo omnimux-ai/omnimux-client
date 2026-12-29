@@ -241,7 +241,8 @@ export type OmnimuxMediaHandle =
   | { readonly v: 1; readonly scope: "library-file"; readonly libraryAssetId: string; readonly fileId: string; readonly sha256?: string }
   | { readonly v: 1; readonly scope: "clip-vault"; readonly sha256: string; readonly mimeType: string; readonly size: number }
   | { readonly v: 1; readonly scope: "canvas-node"; readonly workspaceId: string; readonly nodeId: string; readonly outputIndex: number; readonly sha256?: string }
-  | { readonly v: 1; readonly scope: "inspiration-media"; readonly inspirationId: string; readonly mediaKey: string; readonly sha256?: string };
+  | { readonly v: 1; readonly scope: "inspiration-media"; readonly inspirationId: string; readonly mediaKey: string; readonly sha256?: string }
+  | { readonly v: 1; readonly scope: "product-media"; readonly productId: string; readonly mediaId: string; readonly sha256?: string };
 
 export interface MediaItem {
   readonly id: string;

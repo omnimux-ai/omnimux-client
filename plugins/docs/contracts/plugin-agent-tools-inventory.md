@@ -237,7 +237,7 @@ superseded_by: null
 | 新建复刻配方，或凭 etag 更新已有配方 | `POST /omnimux-clip/api/recipes` / `PUT /omnimux-clip/api/recipes/:assetId` | `clip_recipe_save` | L1 | `Implemented` | 否（乐观锁 etag，不覆盖冲突） |
 | 从剪辑工程时间轴反向抽取并保存复刻配方 | 顶栏「存为配方」 / `POST /omnimux-clip/api/projects/:id/export-recipe` | `clip_recipe_export` | L1 | `Implemented` | 否（乐观锁 etag，支持 `dryRun` 预览） |
 | 按同一复刻配方与多个商品顺序创建并管理批量套拍队列 | 资产库「批量套拍」 / `/omnimux-clip/api/recipe-batches*` | `clip_recipe_batch` | L1 | `Implemented` | 否（最多 20 个商品，支持取消与重试） |
-| 为未上轨或工程素材生成带时间戳的 JPEG 网格拼图与缓存视觉笔记（支持 `inspirationId`、`@inspiration/<id>`、`@asset/<id>` 等受管引用，标明 `count` 1–12 等范围） | `POST /omnimux-clip/api/media/contact-sheet` | `clip_look_media` | L2 | `Implemented` | 否（经 Host 媒体鉴权边界读取并输出 JPEG 拼图） |
+| 为未上轨或工程素材生成带时间戳的 JPEG 网格拼图与缓存视觉笔记（支持 `inspirationId`、`productId`、`@inspiration/<id>`、`@asset/<id>`、`@product/<id>` 等受管引用，标明 `count` 1–12 等范围） | `POST /omnimux-clip/api/media/contact-sheet` | `clip_look_media` | L2 | `Implemented` | 否（经 Host 媒体鉴权边界读取并输出 JPEG 拼图） |
 | 按 SHA-256 内容摘要持久化保存、读取、检索或删除素材视觉笔记 | `/omnimux-clip/api/media/notes*` | `clip_note_media` | L1 | `Implemented` | 否（严格按内容摘要隔离，文件改写自动失效） |
 | 在断网无头沙箱渲染 L2 代码动效镜头并管理热替换版本 | `/omnimux-clip/api/motion-clips*` | `clip_motion_clip` | L1 | `Implemented` | 否（`expectedVersion` 乐观锁防覆盖；沙箱断网与配额受控） |
 | 分析工程台本（分句/停顿/口癖/关键词）、实时音频节拍与高光、SHA-256 单素材及整项目索引（`media_index`）、中英同义词跨模态检索（`search`）、确定性粗剪规划（`plan`）与时间轴自检优化方案（`improve`） | `GET /omnimux-clip/api/projects/:id/transcript` / `POST /omnimux-clip/api/media/index` / `POST /omnimux-clip/api/projects/:id/media/index-all` / `GET /omnimux-clip/api/projects/:id/search` / `POST /omnimux-clip/api/projects/:id/plan` / `POST /omnimux-clip/api/projects/:id/improve` / 编辑器本地分析 | `clip_analyze` | L2 | `Implemented` | 否 |

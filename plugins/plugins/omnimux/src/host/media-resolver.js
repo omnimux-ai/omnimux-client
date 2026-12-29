@@ -13,6 +13,7 @@ export const MEDIA_HANDLE_SCOPES = Object.freeze([
   'clip-vault',
   'canvas-node',
   'inspiration-media',
+  'product-media',
 ])
 
 const SCOPE_SET = new Set(MEDIA_HANDLE_SCOPES)
@@ -129,6 +130,18 @@ export function validateMediaHandle(raw) {
       scope: 'inspiration-media',
       inspirationId: raw.inspirationId,
       mediaKey,
+      ...(sha256 ? { sha256 } : {}),
+    }
+  }
+  if (raw.scope === 'product-media') {
+    if (!isRefId(raw.productId) || !isRefId(raw.mediaId)) {
+      throw new MediaResolverError('invalid-media-handle', 'product-media handle requires valid productId and mediaId.')
+    }
+    return {
+      v: 1,
+      scope: 'product-media',
+      productId: raw.productId,
+      mediaId: raw.mediaId,
       ...(sha256 ? { sha256 } : {}),
     }
   }

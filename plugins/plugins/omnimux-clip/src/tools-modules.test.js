@@ -133,12 +133,14 @@ describe('tools-schema helpers', () => {
     const look = tools.find((t) => t.name === 'clip_look_media')
     assert.ok(look)
     assert.match(look.description, /libraryAssetId/)
+    assert.match(look.description, /productId/)
     const props = look.parameters.properties
     assert.match(props.count.description, /1-12/)
     assert.match(props.columns.description, /1-4/)
     assert.match(props.tileWidth.description, /160-640/)
     assert.match(props.path.description, /@inspiration/)
     assert.match(props.path.description, /@asset/)
+    assert.match(props.path.description, /@product/)
     assert.match(props.inspirationId.description, /rival:/)
     assert.match(props.mediaKey.description, /video/)
 

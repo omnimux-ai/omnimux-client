@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, it } from 'node:test'
+import { apply as applyProducts } from './index.js'
+import { createLibraryStore } from './library.js'
+import { createProductMediaProvider, resolveProductManagedMedia, verifyContainedProductMediaFile } from './media-provider.js'
+import { resolveProductsPaths } from './paths.js'
+
+const temps = []
+afterEach(() => {
+  while (temps.length) rmSync(temps.pop(), { recursive: true, force: true })
+})
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const MP4_MAGIC = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00])
+
+function makeWorkspace() {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'omnimux-products-media-provider-')))
+  temps.push(home)
+  const paths = resolveProductsPaths({ homeDir: home })
+  mkdirSync(paths.mediaDir, { recursive: true })
+  const library = createLibraryStore({ paths })
+  const provider = createProductMediaProvider({ library, paths })
+  return { home, paths, library, provider }
+}
+
+async function collectBytes(stream) {
+  const chunks = []
+  for await (const chunk of stream) chunks.push(chunk)
+  return Buffer.concat(chunks)
+}
+
+describe('omnimux-products product-media provider and managed media resolver', () => {
+  it('stats, streams with range slicing, and resolves @product/@products/@产品 virtual refs and registered paths', async () => {
+    const { paths, library, provider } = makeWorkspace()
+    const pngBytes = Buffer.concat([PNG_MAGIC, Buffer.from('product-cover-png-bytes')])
+    const pngSha = createHash('sha256').update(pngBytes).digest('hex')
+    const pngPath = join(paths.mediaDir, 'cover.png')
+    writeFileSync(pngPath, pngBytes)
+
+    const mp4Bytes = Buffer.concat([MP4_MAGIC, Buffer.from('product-demo-video-bytes-012345')])
+    const mp4Sha = createHash('sha256').update(mp4Bytes).digest('hex')
+    const mp4Path = join(paths.mediaDir, 'demo.mp4')
+    writeFileSync(mp4Path, mp4Bytes)
+
+    const product = library.add({
+      name: '双管睫毛膏',
+      selling_points: '温水可卸纤长浓密',
+      media: [
+        { real_path: pngPath, original_name: 'hero-cover.png' },
+        { real_path: mp4Path, original_name: 'demo-clip.mp4' },
+      ],
+    })
+    const coverId = product.media[0].id
+    const videoId = product.media[1].id
+
+    const handle = { v: 1, scope: 'product-media', productId: product.id, mediaId: coverId }
+    const st = await provider.stat(handle)
+    assert.equal(st.status, 'ok')
+    assert.equal(st.exists, true)
+    assert.equal(st.currentSha256, pngSha)
+    assert.equal(st.mimeType, 'image/png')
+    assert.equal(st.displayName, 'hero-cover.png')
+    assert.deepEqual(st.canonicalHandle, { ...handle, sha256: pngSha })
+
+    const opened = await provider.open({ ...handle, sha256: pngSha })
+    assert.deepEqual(await collectBytes(opened.openRange(4, 15)), pngBytes.subarray(4, 16))
+
+    const videoStat = await provider.stat({ v: 1, scope: 'product-media', productId: product.id, mediaId: videoId })
+    assert.equal(videoStat.status, 'ok')
+    assert.equal(videoStat.currentSha256, mp4Sha)
+    assert.equal(videoStat.mimeType, 'video/mp4')
+
+    const deps = { library, paths }
+    for (const ref of [
+      `@product/${product.id}`,
+      `@product/${product.id}.png`,
+      `@products/${product.id}`,
+      `@产品/${product.handle}`,
+      pngPath,
+    ]) {
+      const res = resolveProductManagedMedia(deps, ref)
+      assert.equal(res.ok, true, ref)
+      assert.equal(res.productId, product.id)
+      assert.equal(res.mediaId, coverId)
+    }
+    const videoByRef = resolveProductManagedMedia(deps, `@product/${product.id}/${videoId}`)
+    assert.equal(videoByRef.ok, true)
+    assert.equal(videoByRef.mediaId, videoId)
+    assert.equal(resolveProductManagedMedia(deps, mp4Path).mediaId, videoId)
+
+    // cover_media_id takes precedence over is_primary / first media entry when mediaId is omitted.
+    const customCover = library.update(product.id, { cover_media_id: videoId })
+    assert.equal(customCover.cover_media_id, videoId)
+    const defaultAfterCover = resolveProductManagedMedia(deps, `@product/${product.id}`)
+    assert.equal(defaultAfterCover.ok, true)
+    assert.equal(defaultAfterCover.mediaId, videoId)
+  })
+
+  it('rejects digest mismatch, missing records, non-media/active payloads, orphan files, and leaf/ancestor symlink escapes', async () => {
+    const { home, paths, library, provider } = makeWorkspace()
+    const validPng = join(paths.mediaDir, 'valid.png')
+    writeFileSync(validPng, Buffer.concat([PNG_MAGIC, Buffer.from('ok')]))
+
+    const spoofSvg = join(paths.mediaDir, 'svg.png')
+    writeFileSync(spoofSvg, '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+
+    const paddedHtml = join(paths.mediaDir, 'padded.png')
+    writeFileSync(paddedHtml, `<!-- ${'x'.repeat(3000)} --><html><script>alert(1)</script></html>`)
+
+    const iframeHtml = join(paths.mediaDir, 'iframe.png')
+    writeFileSync(iframeHtml, '<iframe src="https://evil.example"></iframe>')
+
+    const orphan = join(paths.mediaDir, 'orphan.png')
+    writeFileSync(orphan, Buffer.concat([PNG_MAGIC, Buffer.from('orphan')]))
+
+    const outside = join(home, 'outside.png')
+    writeFileSync(outside, Buffer.concat([PNG_MAGIC, Buffer.from('secret')]))
+
+    const realSubdir = join(paths.mediaDir, 'sub')
+    mkdirSync(realSubdir, { recursive: true })
+    const replacedPath = join(paths.mediaDir, 'replaced.png')
+    writeFileSync(replacedPath, Buffer.concat([PNG_MAGIC, Buffer.from('orig')]))
+
+    const product = library.add({
+      name: '校验测试商品',
+      selling_points: '安全校验测试',
+      media: [
+        { real_path: validPng, original_name: 'valid.png' },
+        { real_path: spoofSvg, original_name: 'svg.png' },
+        { real_path: paddedHtml, original_name: 'padded.png' },
+        { real_path: iframeHtml, original_name: 'iframe.png' },
+        { real_path: replacedPath, original_name: 'replaced.png' },
+      ],
+    })
+    const [mValid, mSvg, mPadded, mIframe, mReplaced] = product.media
+
+    // Digest mismatch
+    const wrongHandle = { v: 1, scope: 'product-media', productId: product.id, mediaId: mValid.id, sha256: '0'.repeat(64) }
+    assert.equal((await provider.stat(wrongHandle)).status, 'digest_mismatch')
+    await assert.rejects(() => provider.open(wrongHandle), (err) => err.code === 'media-version-mismatch')
+
+    // Missing product / media
+    assert.equal((await provider.stat({ v: 1, scope: 'product-media', productId: 'prd_absent', mediaId: 'med_1' })).status, 'not_found')
+    assert.equal((await provider.stat({ v: 1, scope: 'product-media', productId: product.id, mediaId: 'med_absent' })).status, 'not_found')
+
+    // Non-media magic payloads spoofed as .png
+    for (const bad of [mSvg, mPadded, mIframe]) {
+      const h = { v: 1, scope: 'product-media', productId: product.id, mediaId: bad.id }
+      assert.equal((await provider.stat(h)).status, 'unsupported')
+      await assert.rejects(() => provider.open(h), (err) => err.code === 'unsupported-media')
+    }
+
+    // Replace registered leaf with symlink -> outside
+    unlinkSync(replacedPath)
+    symlinkSync(outside, replacedPath)
+    const symHandle = { v: 1, scope: 'product-media', productId: product.id, mediaId: mReplaced.id }
+    assert.equal((await provider.stat(symHandle)).status, 'access_denied')
+    await assert.rejects(() => provider.open(symHandle), (err) => err.code === 'access-denied')
+
+    // Ancestor dir symlink escaping mediaDir
+    const outsideDir = join(home, 'outside-dir')
+    mkdirSync(outsideDir, { recursive: true })
+    const escapedFile = join(outsideDir, 'escaped.png')
+    writeFileSync(escapedFile, Buffer.concat([PNG_MAGIC, Buffer.from('escaped')]))
+    const linkDir = join(paths.mediaDir, 'linked')
+    symlinkSync(outsideDir, linkDir)
+    const ancestorSymFile = join(linkDir, 'escaped.png')
+    assert.equal(resolveProductManagedMedia({ library, paths }, ancestorSymFile).ok, false)
+
+    // Unregistered orphan file, outside file, and traversal ref
+    assert.equal(resolveProductManagedMedia({ library, paths }, orphan).ok, false)
+    assert.equal(resolveProductManagedMedia({ library, paths }, outside).ok, false)
+    assert.equal(resolveProductManagedMedia({ library, paths }, '@product/../escape.png').ok, false)
+    assert.equal(resolveProductManagedMedia({ library, paths }, '@product/prd_absent').ok, false)
+
+    // Error messages never leak host paths
+    const denied = resolveProductManagedMedia({ library, paths }, replacedPath)
+    assert.equal(denied.ok, false)
+    assert.equal(denied.message.includes(home), false)
+
+    // Non-OS symlinked mediaDir root itself is denied.
+    const symlinkMediaDir = join(home, 'symlink-media-root')
+    symlinkSync(paths.mediaDir, symlinkMediaDir)
+    const symRootCheck = verifyContainedProductMediaFile(join(symlinkMediaDir, 'valid.png'), symlinkMediaDir)
+    assert.equal(symRootCheck.ok, false)
+    assert.equal(symRootCheck.reason, 'path-denied')
+    assert.equal(symRootCheck.message.includes(home), false)
+    const symRootResolve = resolveProductManagedMedia({ library, paths: { ...paths, mediaDir: symlinkMediaDir } }, `@product/${product.id}`)
+    assert.equal(symRootResolve.ok, false)
+    assert.equal(symRootResolve.reason, 'path-denied')
+  })
+
+  it('wires productsLibrary.resolveManagedMedia and product-media provider in apply(ctx)', () => {
+    const { home } = makeWorkspace()
+    const prevHome = process.env.DSH_HOME
+    process.env.DSH_HOME = home
+    try {
+      const provided = new Map()
+      const registeredProviders = []
+      const mediaResolverMock = {
+        registerProvider(p) {
+          registeredProviders.push(p)
+          return () => {}
+        },
+      }
+      applyProducts({
+        provide(name, value) { provided.set(name, value) },
+        inject(deps, cb) {
+          if (deps.includes('mediaResolver')) {
+            cb({ mediaResolver: mediaResolverMock, get: (n) => (n === 'mediaResolver' ? mediaResolverMock : undefined), effect: (fn) => fn() })
+          }
+        },
+        effect(fn) { return fn() },
+        get() { return undefined },
+        tools: { register() {} },
+        systemPrompt: { section() {} },
+      })
+      const seam = provided.get('productsLibrary')
+      assert.ok(seam)
+      assert.equal(typeof seam.resolveManagedMedia, 'function')
+      assert.equal(registeredProviders.length, 1)
+      assert.equal(registeredProviders[0].scope, 'product-media')
+    } finally {
+      if (prevHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prevHome
+    }
+  })
+})

@@ -70,6 +70,7 @@ export function apply(ctx) {
         getWorkflowClip,
         getAssetLibrary,
         getInspirationLibrary,
+        getProductsLibrary,
         getMotionService: () => motionService,
         signal,
       },
