@@ -258,10 +258,10 @@ export const DOMAIN_CATALOG_SUMMARIES = Object.freeze({
   tiktok_selection: 'TikTok product selection, rankings, tasks & risk words (`tiktok_selection_*`)',
   social_data: 'Public TikTok/Instagram/X/YouTube post, creator & shop lookup (`omnimux_social_data`, `omnimux_{tiktok,instagram,x,youtube}_*`)',
   social_ops: 'Local social accounts, devices, runtime, publish & risk ops (`social_*`)',
-  publish_accounts: 'Cloud OAuth social accounts & official publish drafts/tasks (`omnimux_accounts_*`, `omnimux_publish_*`, `accounts_*`, `publish_*`)',
+  publish_accounts: 'Cloud OAuth social accounts & official publish drafts/tasks (`omnimux_accounts_*`, `omnimux_publish_*`)',
   analytics: 'Social performance metrics, best-time & inbox analytics (`omnimux_analytics_*`, `analytics_*`)',
   browser: 'Built-in browser companion navigation, DOM & DevTools (`browser_*`)',
-  pibrowse: 'Headless social browser MCP tools (`pibrowse_*`, `mcp__pibrowse__*`, `mcp__omnimux-social-browser__*`)',
+  pibrowse: 'Optional external social browser MCP tools when installed (`mcp__pibrowse__*`, `mcp__omnimux-social-browser__*`)',
   influencer: 'Virtual influencer character, multiview, styling & motion generation (`influencer_*`)',
   market: 'SkillHub, Plaza experts, plugin & connector marketplace (`skillhub_*`, `plaza_*`, `plugin_*`, `connector_*`)',
 })

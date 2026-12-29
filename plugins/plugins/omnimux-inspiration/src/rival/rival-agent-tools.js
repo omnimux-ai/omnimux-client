@@ -319,14 +319,15 @@ export function registerRivalTools(tools, service) {
  * @returns {string}
  */
 export function resolveAccountId(service, args) {
-  if (args.account_id) return String(args.account_id)
+  const accountId = typeof args.account_id === 'string' ? args.account_id.trim() : ''
+  if (accountId) return accountId
   const platform = String(args.platform || '').trim().toLowerCase()
   const handle = String(args.handle || '').trim()
   if (platform && handle) {
     const found = service.store.findAccount(platform, handle)
     if (found) return found.id
   }
-  if (!args.account_id && (!platform || !handle)) {
+  if (!accountId && (!platform || !handle)) {
     throw new RivalServiceError(RIVAL_ERROR_CODES.ACCOUNT_NOT_FOUND, 'account_id or (platform + handle) is required', 400)
   }
   throw new RivalServiceError(RIVAL_ERROR_CODES.ACCOUNT_NOT_FOUND, `对标账号不存在 (account not found): ${handle || platform || ''}`, 404)

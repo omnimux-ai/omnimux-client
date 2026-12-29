@@ -13,7 +13,7 @@ const MAX_MEDIA_BYTES = 512 * 1024 * 1024
 export const MAX_UPLOAD_BYTES = 128 * 1024 * 1024
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const WEBM_SIGNATURE = Buffer.from([0x1a, 0x45, 0xdf, 0xa3])
-const NON_VIDEO_ISOBMFF_BRANDS = new Set(['avif', 'avis', 'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'])
+const NON_VIDEO_ISOBMFF_BRANDS = new Set(['avif', 'avis', 'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1', 'm4a ', 'm4b '])
 const ALLOWED_VIDEO_ISOBMFF_BRANDS = new Set(['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'avc1', 'mp41', 'mp42', 'mp71', 'm4v ', 'f4v ', 'dash'])
 const EVIDENCE_ID_RE = /^ev_[a-z0-9_-]{8,64}\.(jpg|png)$/i
 const MAX_EVIDENCE_BYTES = 15 * 1024 * 1024
@@ -53,6 +53,9 @@ export function sniffSafeMedia(bytes) {
   }
   if (bytes.length >= 12 && bytes.subarray(4, 8).toString('ascii') === 'ftyp') {
     const majorBrand = bytes.subarray(8, 12).toString('ascii').toLowerCase()
+    if (majorBrand === 'm4a ' || majorBrand === 'm4b ') {
+      return null
+    }
     const brands = [majorBrand]
     const limit = Math.min(bytes.length, 64)
     for (let off = 16; off + 4 <= limit; off += 4) {

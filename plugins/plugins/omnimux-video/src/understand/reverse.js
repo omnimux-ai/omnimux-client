@@ -111,6 +111,8 @@ export async function executeVideoReversePrompt(input) {
     inspirationLibrary: input.inspirationLibrary,
     assetLibrary: input.assetLibrary,
     productsLibrary: input.productsLibrary,
+    sessionId: input.sessionId,
+    signal: input.signal,
   })
   const identityMode = resolveIdentityMode(input.identityMode ?? 'A')
   const model = typeof input.model === 'string' && input.model.trim()

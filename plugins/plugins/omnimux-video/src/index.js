@@ -23,10 +23,10 @@ const DEPTH_DESCRIPTION =
   'Monocular depth MP4 (Depth Anything V2 Small ONNX). Near=white, far=black; keeps audio. Fails fast with video-depth-deps-missing if runtime absent.'
 
 const ANALYZE_DESCRIPTION =
-  'Structured five-dimension breakdown + shot array via headlessSkill (`video-analyze`). Optional dest writes markdown report.'
+  'Structured five-dimension breakdown + shot array via headlessSkill (`video-analyze`). Accepts local path, data:video URI, or @inspiration/@asset/@product ref; optional dest writes markdown.'
 
 const REVERSE_DESCRIPTION =
-  'Reverse a reference video into an I2V prompt JSON (prompt, appendix, beats) via headlessSkill (`video-reverse-prompt`). Silent/no-talking; optional dest/appendix_dest.'
+  'Reverse a reference video (local path, data:video URI, or @inspiration/@asset/@product ref) into an I2V prompt JSON (prompt, appendix, beats) via headlessSkill (`video-reverse-prompt`). Silent/no-talking; optional dest/appendix_dest.'
 
 const VIDEO_SNAKE_CASE_FIELDS = [
   ['videoUrl', 'video'],

@@ -14,7 +14,7 @@ export function resolveSelectionPaths(opts = {}) {
     ? String(opts.rootDir)
     : hostHome
       ? join(hostHome, 'omnimux', 'tiktok-selection')
-      : join(homedir(), '.omnimux', 'tiktok-selection')
+      : join(homedir(), '.dsh', 'omnimux', 'tiktok-selection')
   return {
     rootDir,
     libraryFile: join(rootDir, 'library.json'),

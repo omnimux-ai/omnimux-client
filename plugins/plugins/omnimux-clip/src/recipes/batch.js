@@ -19,6 +19,18 @@ export const RECIPE_BATCHES_FILE = 'recipe-batches.json'
 const MAX_STORED_BATCHES = 100
 const MAX_BATCH_STAGE_BYTES = 512 * 1024 * 1024
 
+async function writeAllBytes(handle, buffer, length, signal) {
+  let offset = 0
+  while (offset < length) {
+    signal?.throwIfAborted?.()
+    const { bytesWritten } = await handle.write(buffer, offset, length - offset)
+    if (!bytesWritten) {
+      throw new ClipDomainError('media-write-failed', 'Short write while staging batch product media.')
+    }
+    offset += bytesWritten
+  }
+}
+
 async function assertNoSymlinkAncestorsAsync(absPath) {
   const { root } = parseFsPath(absPath)
   let cursor = absPath
@@ -216,7 +228,8 @@ async function stageProductMediaToVault({ fs, paths, productView, now, warnings,
             if (written > MAX_BATCH_STAGE_BYTES) {
               throw new ClipDomainError('media-too-large', 'Batch product media exceeded allowed size bounds while streaming.')
             }
-            await out.write(chunk)
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+            await writeAllBytes(out, buf, buf.length, signal)
           }
         } finally {
           await out.close()
@@ -242,7 +255,7 @@ async function stageProductMediaToVault({ fs, paths, productView, now, warnings,
               if (total > MAX_BATCH_STAGE_BYTES) {
                 throw new ClipDomainError('media-too-large', 'Batch product media exceeded allowed size bounds while reading.')
               }
-              await out.write(buf.subarray(0, bytesRead))
+              await writeAllBytes(out, buf, bytesRead, signal)
             }
           } finally {
             await out.close()
@@ -342,6 +355,7 @@ export async function buildProjectFromRecipeAndProduct({
   now = Date.now(),
   probeMedia,
   getMediaResolver,
+  signal,
 }) {
   const checked = validateRecipe(recipe)
   if (!checked.ok) {
@@ -366,7 +380,7 @@ export async function buildProjectFromRecipeAndProduct({
   const project = createNativeProject(resolvedId, resolvedName, now)
   project.settings = { ...project.settings, ...settings }
 
-  const vaulted = await stageProductMediaToVault({ fs, paths, productView, now, warnings, probeMedia, getMediaResolver })
+  const vaulted = await stageProductMediaToVault({ fs, paths, productView, now, warnings, probeMedia, getMediaResolver, signal })
   project.mediaLibrary.items = vaulted.map((entry) => entry.mediaItem)
 
   const videoTrack = {

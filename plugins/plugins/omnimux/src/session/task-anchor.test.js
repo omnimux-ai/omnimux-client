@@ -99,3 +99,54 @@ test('mountTaskAnchor extracts DSH error.info and structured JSON error envelope
   assert.equal(anchor.store.get('sess-2')?.lastErrorHint, 'Run dry_run first')
   anchor.dispose()
 })
+
+test('mountTaskAnchor recognizes non-throwing failure envelopes without misclassifying ok:true payloads', () => {
+  const handlers = new Map()
+  const systemPrompt = { context: () => () => {} }
+  const ctx = {
+    get: (name) => (name === 'systemPrompt' ? systemPrompt : undefined),
+    on(event, fn) {
+      handlers.set(event, fn)
+      return () => handlers.delete(event)
+    },
+  }
+  const anchor = mountTaskAnchor(ctx)
+  const agent = { id: 'sess-3', session: { id: 'sess-3' } }
+
+  handlers.get('tools/result')(
+    { agent, name: 'social_publish_manage' },
+    { isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'confirmation-required', message: 'Set confirm=true' }) }] },
+  )
+  assert.equal(anchor.store.get('sess-3')?.lastErrorHint, 'Set confirm=true')
+
+  handlers.get('tools/result')(
+    { agent, name: 'workflow_snapshot' },
+    { isError: false, content: [{ type: 'text', text: JSON.stringify({ error: 'not-found', message: 'Workspace missing' }) }] },
+  )
+  assert.equal(anchor.store.get('sess-3')?.lastErrorHint, 'Workspace missing')
+
+  handlers.get('tools/result')(
+    { agent, name: 'workbench_open_tab' },
+    { isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, applied: false, code: 'unknown-tab', message: 'Tab unsupported' }) }] },
+  )
+  assert.equal(anchor.store.get('sess-3')?.lastErrorHint, 'Tab unsupported')
+
+  handlers.get('tools/result')(
+    { agent, name: 'analytics_query_metrics' },
+    { isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, errors: [] }) }] },
+  )
+  assert.equal(anchor.store.get('sess-3')?.lastErrorHint, undefined)
+
+  handlers.get('tools/result')(
+    { agent, name: 'ok_null_error' },
+    { isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, error: null }) }] },
+  )
+  assert.equal(anchor.store.get('sess-3')?.lastErrorHint, undefined)
+
+  handlers.get('tools/result')(
+    { agent, name: 'ok_applied_false_no_code' },
+    { isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, applied: false }) }] },
+  )
+  assert.equal(anchor.store.get('sess-3')?.lastErrorHint, undefined)
+  anchor.dispose()
+})

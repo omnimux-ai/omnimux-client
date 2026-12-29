@@ -131,6 +131,42 @@ function extractErrorHint(result, logger) {
   return result?.error?.message || result?.error?.info?.message || result?.error?.code || result?.error?.info?.code || ''
 }
 
+const MACHINE_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
+
+function pickMachineCode(value) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  return MACHINE_CODE_RE.test(trimmed) ? trimmed : ''
+}
+
+export function inspectToolResultFailure(result, logger) {
+  if (result?.isError) {
+    return { isError: true, errorHint: extractErrorHint(result, logger) }
+  }
+  if (Array.isArray(result?.content)) {
+    for (const block of result.content) {
+      const text = typeof block === 'string' ? block : (block?.type === 'text' ? block.text : '')
+      const parsed = parseJsonObjectSafe(text, logger)
+      if (!parsed) continue
+      const env = parsed.error && typeof parsed.error === 'object' ? parsed.error : null
+      const errorCode = pickMachineCode(parsed.error) || pickMachineCode(env?.code)
+      if (parsed.ok === false) {
+        const hint = parsed.remediation || parsed.message || env?.remediation || env?.message || (typeof parsed.error === 'string' ? parsed.error.trim() : '') || errorCode || 'tool-failed'
+        return { isError: true, errorHint: hint, errorCode: errorCode || undefined }
+      }
+      if (parsed.ok === true && parsed.applied === false && typeof parsed.code === 'string' && parsed.code.trim()) {
+        const code = pickMachineCode(parsed.code)
+        return { isError: true, errorHint: parsed.message || parsed.code.trim(), errorCode: code || undefined }
+      }
+      if (parsed.ok !== true && (errorCode || env || (typeof parsed.error === 'string' && parsed.error.trim()))) {
+        const hint = parsed.remediation || parsed.message || env?.remediation || env?.message || (typeof parsed.error === 'string' ? parsed.error.trim() : '') || errorCode || 'tool-failed'
+        return { isError: true, errorHint: hint, errorCode: errorCode || undefined }
+      }
+    }
+  }
+  return { isError: false, errorHint: '' }
+}
+
 /**
  * Mount `omnimux:task-anchor` on `ctx.systemPrompt.context(...)` without adding
  * any new `ctx.provide(...)` service name.
@@ -173,12 +209,11 @@ export function mountTaskAnchor(ctx, { sessionModelPreference = null, maxSession
     const offResult = ctx.on('tools/result', (exec, result) => {
       const sessionId = resolveSessionId(exec?.agent)
       if (!sessionId) return
-      const isError = Boolean(result?.isError)
-      const errorHint = isError ? extractErrorHint(result, ctx?.logger) : ''
+      const failure = inspectToolResultFailure(result, ctx?.logger)
       store.recordToolResult(sessionId, {
         toolName: exec?.name,
-        isError,
-        errorHint,
+        isError: failure.isError,
+        errorHint: failure.errorHint,
       })
     })
     if (typeof offResult === 'function') disposers.push(offResult)

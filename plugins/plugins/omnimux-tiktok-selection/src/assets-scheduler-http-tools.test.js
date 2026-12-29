@@ -625,4 +625,18 @@ describe('HTTP secret guard (sendJson)', () => {
       rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('defaults storage path under ~/.dsh/omnimux/tiktok-selection when DSH_HOME is unset', () => {
+    const prev = process.env.DSH_HOME
+    delete process.env.DSH_HOME
+    try {
+      const resolved = resolveSelectionPaths()
+      assert.ok(resolved.rootDir.endsWith(join('.dsh', 'omnimux', 'tiktok-selection')), resolved.rootDir)
+      const explicit = resolveSelectionPaths({ home: '/tmp/custom-dsh' })
+      assert.equal(explicit.rootDir, join('/tmp/custom-dsh', 'omnimux', 'tiktok-selection'))
+    } finally {
+      if (prev === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prev
+    }
+  })
 })

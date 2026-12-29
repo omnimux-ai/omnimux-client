@@ -33,7 +33,7 @@ const FORBIDDEN_EXACT_BASENAMES = new Set([
 ])
 
 const FORBIDDEN_SYSTEM_ROOTS = ['/etc', '/private/etc', '/proc', '/sys', '/dev']
-const ALLOWED_VIDEO_FTYP_BRANDS = new Set(['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'avc1', 'mp41', 'mp42', 'mp71', 'm4v ', 'm4a ', 'm4b ', 'f4v ', 'dash'])
+const ALLOWED_VIDEO_FTYP_BRANDS = new Set(['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'avc1', 'mp41', 'mp42', 'mp71', 'm4v ', 'f4v ', 'dash'])
 
 /**
  * Sniff magic bytes of a raster image or supported video payload.
@@ -93,6 +93,9 @@ export function sniffMediaFormat(buf) {
     }
     if (bytes.subarray(4, 8).toString('ascii') === 'ftyp') {
       const majorBrand = bytes.subarray(8, 12).toString('ascii').toLowerCase()
+      if (majorBrand === 'm4a ' || majorBrand === 'm4b ') {
+        return null
+      }
       const compatLimit = Math.min(bytes.length, 64)
       const brands = [majorBrand]
       for (let off = 16; off + 4 <= compatLimit; off += 4) {

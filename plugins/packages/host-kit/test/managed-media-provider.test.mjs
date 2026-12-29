@@ -121,4 +121,24 @@ test('createManagedMediaDirProvider blocks symlinks, ancestor symlinks, traversa
   assert.equal(outsideRes.ok, false)
   assert.equal(outsideRes.reason, 'not-managed')
   assert.equal(outsideRes.message.includes(root), false)
+
+  // Strict .flv and .aiff magic-byte sniffing
+  const validFlv = Buffer.from([0x46, 0x4c, 0x56, 0x01, 0x05, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00])
+  const badFlv = Buffer.from([0x46, 0x4c, 0x56, 0x02, 0xff, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00])
+  const validAiff = Buffer.from([0x46, 0x4f, 0x52, 0x4d, 0x00, 0x00, 0x00, 0x10, 0x41, 0x49, 0x46, 0x46, 0x43, 0x4f, 0x4d, 0x4d])
+  const badAiff = Buffer.from([0x46, 0x4f, 0x52, 0x4d, 0x00, 0x00, 0x00, 0x10, 0x57, 0x41, 0x56, 0x45, 0x00, 0x00, 0x00, 0x00])
+  writeFileSync(join(mediaDir, 'ok.flv'), validFlv)
+  writeFileSync(join(mediaDir, 'bad.flv'), badFlv)
+  writeFileSync(join(mediaDir, 'ok.aiff'), validAiff)
+  writeFileSync(join(mediaDir, 'bad.aiff'), badAiff)
+
+  const okFlvRes = await provider.resolvePath(join(mediaDir, 'ok.flv'))
+  assert.equal(okFlvRes.ok, true)
+  assert.equal(okFlvRes.mimeType, 'video/x-flv')
+  assert.equal((await provider.resolvePath(join(mediaDir, 'bad.flv'))).reason, 'unsupported-media')
+
+  const okAiffRes = await provider.resolvePath(join(mediaDir, 'ok.aiff'))
+  assert.equal(okAiffRes.ok, true)
+  assert.equal(okAiffRes.mimeType, 'audio/aiff')
+  assert.equal((await provider.resolvePath(join(mediaDir, 'bad.aiff'))).reason, 'unsupported-media')
 })
