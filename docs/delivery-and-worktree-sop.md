@@ -17,6 +17,8 @@
 - 工单标记必验的桌面交互须在合并前于隔离桌面 Dev 逐项通过，记录实测构建指纹及其来源提交（使用最终 PR head 构建，或列出构建输入及指纹证明等价）。
 - 连续编辑须在同一节点上按用户操作顺序完成，保留上一步状态；Agent 核对指纹并按验收编号判定。
 - 从当前 shell 启动 `/Applications` 正式包前先清除继承的 `ELECTRON_RUN_AS_NODE`（避免以 Node 模式立即退出导致无窗口）与指向 Dev 数据目录的 `DSH_HOME`，并使用独立 profile 启动，严禁混用正式版、Dev 与 DS Bot 用户数据。
+- 运行桌面端 Electron E2E 时可设置 `OMNIMUX_E2E_BACKGROUND=1` 启用非抢焦点后台模式。
+- 日常仓库代谢与门禁自检入口：`corepack pnpm --dir plugins run audit:specs`（只读审计 `specs/` 生命周期与断链）与 `corepack pnpm --dir plugins run test:gate-mutations`（核心门禁变异测试）。
 
 ## 自动合并与入队口径
 
