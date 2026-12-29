@@ -51,6 +51,8 @@ import { installGlobalReferenceApi } from './reference/index.ts'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import { ensureAccentTokens, ensureMotionTokens } from 'dsh-ui-kit/tokens'
 import { getCachedPickersChunk, loadPickersChunk, makeLazyPickersView } from './lazy-pickers-loader.js'
+import { OMNIMUX_CREATIVE_BRIEF_KIND, getGlobalCreativeBriefStore } from './creative-question/store.js'
+import { NeedsYouIsland } from './creative-question/NeedsYouIsland.jsx'
 
 const OMNIMUX_SOCIAL_TOOLVIEW_KEYS = Object.freeze([
   'omnimux_x_search', 'omnimux_x_posts', 'omnimux_x_tweet',
@@ -159,6 +161,30 @@ function QuotaGate(props) {
     )
   }
   return createElement(mod.QuotaGate, props)
+}
+
+function CreativeQuestionComposerGate(props) {
+  const [mod, setMod] = useState(() => getCachedPickersChunk())
+  const [error, setError] = useState(null)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (mod) return undefined
+    let cancelled = false
+    loadPickersChunk()
+      .then((m) => { if (!cancelled) { setError(null); setMod(m) } })
+      .catch((err) => { if (!cancelled) setError(err || new Error('load-failed')) })
+    return () => { cancelled = true }
+  }, [mod, attempt])
+  if (!mod?.CreativeQuestionComposer) {
+    if (!error) return null
+    return createElement(
+      'div',
+      { role: 'alert', style: { padding: '10px 14px', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', border: '1px solid var(--dsw-alias-border-l2)', display: 'flex', gap: 10, alignItems: 'center' } },
+      createElement('span', null, '加载失败'),
+      createElement('button', { type: 'button', onClick: () => { setError(null); setAttempt((n) => n + 1) } }, '重试'),
+    )
+  }
+  return createElement(mod.CreativeQuestionComposer, props)
 }
 
 function resolveSocialToolViewLocale(props, ctx) {
@@ -349,6 +375,28 @@ export function apply(ctx) {
     locale: NS,
     inject: () => ({ t }),
   }, QuotaGate))
+  const creativeBriefStore = getGlobalCreativeBriefStore()
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay',
+    id: 'omnimux-needs-you-island',
+    order: 32,
+    locale: NS,
+    inject: () => ({ t }),
+  }, NeedsYouIsland))
+  ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+    name: 'conversation.composer',
+    id: 'omnimux-creative-question-composer',
+    priority: 0,
+    locale: NS,
+    select: ({ pendingInteraction }) =>
+      pendingInteraction?.kind === OMNIMUX_CREATIVE_BRIEF_KIND ? pendingInteraction : null,
+    inject: () => ({ t, store: creativeBriefStore }),
+  }, CreativeQuestionComposerGate))
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['uiSession'], (uiCtx) => {
+      uiCtx.effect(() => creativeBriefStore.attachUiSession(uiCtx.uiSession), 'omnimux: creative brief uiSession')
+    })
+  }
 
   // 官方侧边栏底部槽位：设置正上方的更新交互栏
   ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
@@ -483,8 +531,11 @@ export function apply(ctx) {
       const hmr = connectionCtx.inject(['loader', 'modules'], hmrCtx => {
         hmrCtx.effect(() => installWebSocketHmr(hmrCtx, eventsClient, document), 'omnimux: HMR client')
       })
+      const unbindCreativeBrief = creativeBriefStore.bindEvents(eventsClient)
       eventsClient.connect()
+      void creativeBriefStore.syncPending()
       return () => {
+        unbindCreativeBrief?.()
         void hmr.dispose()
         void generationBinding.dispose()
         void disposeEventService?.()

@@ -252,6 +252,7 @@ export const MANAGED_DOMAIN_RULES: Readonly<Record<ExpertToolDomain, ManagedDoma
     exact: Object.freeze([
       'workbench_get_active_view',
       'workbench_open_tab',
+      'omnimux_ask_creative_brief',
     ]),
   }),
 })

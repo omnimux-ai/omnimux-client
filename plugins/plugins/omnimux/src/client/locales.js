@@ -562,6 +562,21 @@ export const zh = {
   'ffmpeg.detectError': 'FFmpeg 检查失败，请稍后重试',
   'ffmpeg.saveError': 'FFmpeg 设置未能保存，请重试',
   'ffmpeg.pickError': '未能打开文件选择器，请直接粘贴路径',
+  'creativeQuestion.singleSelect': '单选',
+  'creativeQuestion.multiSelect': '多选',
+  'creativeQuestion.previewUnavailable': '预览暂不可用',
+  'creativeQuestion.zoomPreview': '放大预览',
+  'creativeQuestion.closePreview': '关闭预览',
+  'creativeQuestion.pickProduct': '选商品',
+  'creativeQuestion.pickAsset': '选资产',
+  'creativeQuestion.uploadLocal': '本地图片或视频',
+  'creativeQuestion.removeAttachment': '移除附件',
+  'creativeQuestion.attachmentsLabel': '参考素材',
+  'creativeQuestion.customPlaceholder': '补充构图、节奏、色调或镜头要求',
+  'creativeQuestion.cancel': '取消',
+  'creativeQuestion.confirm': '确认方案',
+  'creativeQuestion.submitting': '提交中…',
+  'needsYouIsland.label': '等你确认',
 }
 
 export const en = {
@@ -1128,6 +1143,21 @@ export const en = {
   'ffmpeg.detectError': 'Could not check FFmpeg path. Please try again.',
   'ffmpeg.saveError': 'Could not save FFmpeg settings. Please try again.',
   'ffmpeg.pickError': 'Could not open the file picker. Paste the path directly.',
+  'creativeQuestion.singleSelect': 'Single select',
+  'creativeQuestion.multiSelect': 'Multi select',
+  'creativeQuestion.previewUnavailable': 'Preview unavailable',
+  'creativeQuestion.zoomPreview': 'Enlarge preview',
+  'creativeQuestion.closePreview': 'Close preview',
+  'creativeQuestion.pickProduct': 'Pick product',
+  'creativeQuestion.pickAsset': 'Pick asset',
+  'creativeQuestion.uploadLocal': 'Local image or video',
+  'creativeQuestion.removeAttachment': 'Remove attachment',
+  'creativeQuestion.attachmentsLabel': 'Reference media',
+  'creativeQuestion.customPlaceholder': 'Add framing, pacing, color, or shot notes',
+  'creativeQuestion.cancel': 'Cancel',
+  'creativeQuestion.confirm': 'Confirm brief',
+  'creativeQuestion.submitting': 'Submitting…',
+  'needsYouIsland.label': 'Needs your input',
 }
 
 

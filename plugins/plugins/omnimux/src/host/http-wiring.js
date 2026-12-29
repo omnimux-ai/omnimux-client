@@ -6,6 +6,7 @@ import { executeOmnimuxImage } from '../media/image.js'
 import { executeOmnimuxVideo } from '../media/video.js'
 import { registerSessionModelRoutes } from '../session/http.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
+import { registerCreativeBriefRoutes } from '../tools/creative-brief-http.js'
 import { registerWorkbenchHttpRoutes } from '../workbench/http-routes.js'
 import { registerBotRoutes } from './bot-http.js'
 import { mountHubHttp } from './http.js'
@@ -56,6 +57,7 @@ export function mountHostInjectedRoutes(ctx, deps) {
     store,
     hubEvents,
     mailbox,
+    creativeBrief,
     httpDeps,
     ffmpegResolver,
     sessionModelPreference,
@@ -97,6 +99,13 @@ export function mountHostInjectedRoutes(ctx, deps) {
       preference: sessionModelPreference,
       getConnection: () => ctx.get?.('connection'),
     }), 'omnimux: session model HTTP')
+
+    if (creativeBrief) {
+      httpCtx.effect(() => registerCreativeBriefRoutes(server, {
+        creativeBrief,
+        getConnection: () => ctx.get?.('connection'),
+      }), 'omnimux: creative brief HTTP')
+    }
 
     const readRuntimeSettings = () => Object.assign(
       {},

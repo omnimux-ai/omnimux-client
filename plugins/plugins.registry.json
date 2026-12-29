@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-29T09:41:03.320Z",
+  "updatedAt": "2026-12-29T11:34:35.513Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 237,
+      "totalTools": 238,
       "totalSeams": 20
     }
   },
@@ -438,6 +438,13 @@
             "summary": "打开或切换右侧工作台指定功能选项卡",
             "category": "workbench",
             "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "omnimux_ask_creative_brief",
+            "summary": "在对话内发起带视觉方案预览与商品/资产素材挂载的结构化创作确认卡",
+            "category": "workbench",
+            "isWriteOperation": false,
             "requiresAuth": false
           },
           {

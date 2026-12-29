@@ -15,6 +15,7 @@ import { setCurrentSnapshotResolver } from '../catalog/cloud/current.js'
 import { createGenerationProducts } from '../catalog/generation-products.js'
 import { mountCatalogModelsTool } from '../catalog/models-tool.js'
 import { mountToolActivationCoordinator } from '../tools/activation.js'
+import { createCreativeBriefCoordinator, mountCreativeBriefTool } from '../tools/creative-brief.js'
 import { evaluateCatalogMediaCost, mountRuntimeSecurityGuard } from '../tools/runtime-guard.js'
 import { parseHubConfig } from '../config.js'
 import { mountDecisions } from '../decisions/mount.js'
@@ -121,6 +122,14 @@ export function apply(ctx, config = {}) {
   appsStore.maybeRefresh()
 
   const hubEvents = createHubEventBus()
+  const creativeBrief = createCreativeBriefCoordinator({ hubEvents, logger: ctx.logger })
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => creativeBrief.disposeAll(), 'omnimux: creative brief coordinator')
+  }
+  ctx.on?.('session/disposed', (session) => {
+    const sid = typeof session === 'string' ? session : (session?.id ?? session?.sessionId ?? '')
+    if (sid) creativeBrief.disposeSession(sid)
+  })
   const accountCatalog = createAccountCatalog({
     home: homeDir,
     bundledDir: hub.catalog.bundledDir || undefined,
@@ -321,6 +330,7 @@ export function apply(ctx, config = {}) {
     store,
     hubEvents,
     mailbox,
+    creativeBrief,
     httpDeps,
     ffmpegResolver,
     sessionModelPreference,
@@ -406,6 +416,11 @@ export function apply(ctx, config = {}) {
   mountWorkbenchTools(ctx, {
     mailbox,
     getSettings: () => modelSync.readOmnimuxSettings() ?? null,
+    jsonOut,
+  })
+  mountCreativeBriefTool(ctx, {
+    coordinator: creativeBrief,
+    mediaResolver,
     jsonOut,
   })
   mountPresetsTools(ctx)
