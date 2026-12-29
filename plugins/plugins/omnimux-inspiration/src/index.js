@@ -494,8 +494,7 @@ export function apply(ctx) {
   void RIVAL_MEDIA_DIR_NAME
   registerInspirationSkills(ctx)
 
-  const mountPrompt = (promptCtx) => {
-    const sp = promptCtx.systemPrompt ?? promptCtx.get?.('systemPrompt')
+  const mountPrompt = (sp, promptCtx) => {
     if (!sp || typeof sp.section !== 'function') return
     const off = sp.section({
       name: 'inspiration:ops',
@@ -507,14 +506,18 @@ export function apply(ctx) {
         'Local inspiration_* tools read/write your local library; cloud omnimux_inspiration_* tools query or manage the cloud catalog. inspiration_get is local-only: pass cloud_items[].id to inspiration_create(cloud_id) to localize or call omnimux_inspiration_get. Use @inspiration/<id> or rival:<accountId>:<postId> refs for media tools. Setting all=true on inspiration_rival_refresh refreshes every tracked rival account.',
       ),
     })
-    if (typeof off === 'function' && typeof promptCtx.effect === 'function') {
+    if (typeof off === 'function' && typeof promptCtx?.effect === 'function') {
       promptCtx.effect(() => off, 'omnimux-inspiration: prompt section')
     }
   }
-  if (typeof ctx.systemPrompt?.section === 'function' || typeof ctx.get?.('systemPrompt')?.section === 'function') {
-    mountPrompt(ctx)
+  const directSp = typeof ctx.get === 'function' ? ctx.get('systemPrompt') : undefined
+  if (directSp && typeof directSp.section === 'function') {
+    mountPrompt(directSp, ctx)
   } else if (typeof ctx.inject === 'function') {
-    ctx.inject(['systemPrompt'], mountPrompt)
+    ctx.inject(['systemPrompt'], (promptCtx) => {
+      const sp = promptCtx.systemPrompt ?? promptCtx.get?.('systemPrompt')
+      mountPrompt(sp, promptCtx)
+    })
   }
 
   const rivalPaths = resolveRivalPaths({ paths })

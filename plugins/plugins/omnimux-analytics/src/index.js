@@ -28,6 +28,13 @@ export const ANALYTICS_TOOL_NAMES = [
 ]
 
 const START_MARKER_CAP = 10000
+const MACHINE_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
+
+function pickMachineCode(value) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  return MACHINE_CODE_RE.test(trimmed) ? trimmed : ''
+}
 
 function detectEnvelopeErrorCode(result) {
   if (!Array.isArray(result?.content)) return null
@@ -44,16 +51,14 @@ function detectEnvelopeErrorCode(result) {
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
     const env = parsed.error && typeof parsed.error === 'object' ? parsed.error : null
-    const errCode = typeof parsed.error === 'string' && parsed.error.trim()
-      ? parsed.error.trim()
-      : (typeof env?.code === 'string' && env.code.trim() ? env.code.trim() : '')
+    const errCode = pickMachineCode(parsed.error) || pickMachineCode(env?.code)
     if (parsed.ok === false) {
       return errCode || 'tool-failed'
     }
     if (parsed.ok === true && parsed.applied === false && typeof parsed.code === 'string' && parsed.code.trim()) {
-      return parsed.code.trim()
+      return pickMachineCode(parsed.code) || 'tool-failed'
     }
-    if (parsed.ok !== true && (errCode || env)) {
+    if (parsed.ok !== true && (errCode || env || (typeof parsed.error === 'string' && parsed.error.trim()))) {
       return errCode || 'tool-failed'
     }
   }

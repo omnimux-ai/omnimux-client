@@ -40,6 +40,11 @@ const M4B = Buffer.from([
   0x4d, 0x34, 0x42, 0x20, 0x00, 0x00, 0x00, 0x00,
   0x4d, 0x34, 0x42, 0x20, 0x69, 0x73, 0x6f, 0x6d,
 ])
+const M4A_AVIF = Buffer.from([
+  0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+  0x4d, 0x34, 0x41, 0x20, 0x00, 0x00, 0x00, 0x00,
+  0x4d, 0x34, 0x41, 0x20, 0x61, 0x76, 0x69, 0x66,
+])
 const MP3 = Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x54, 0x49, 0x54, 0x32])
 const FLV = Buffer.from([0x46, 0x4c, 0x56, 0x01, 0x05, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00])
 const BAD_FLV = Buffer.from([0x46, 0x4c, 0x56, 0x02, 0xff, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00])
@@ -259,9 +264,10 @@ test('consumer security parity matrix covers clip, video, influencer, browser, a
   assert.equal(seenAuth?.sessionId, 'sess-matrix')
   assert.equal(seenSignal, controller.signal)
 
-  // omnimux-influencer rejects audio-only M4A/M4B as video and blocks secret filenames
+  // omnimux-influencer rejects audio-only M4A/M4B as video or image and blocks secret filenames
   assert.equal(sniffMediaFormat(M4A), null)
   assert.equal(sniffMediaFormat(M4B), null)
+  assert.equal(sniffMediaFormat(M4A_AVIF), null)
   assert.equal(sniffMediaFormat(SVG), null)
   assert.equal(sniffMediaFormat(MP4)?.kind, 'video')
   await assert.rejects(() => assertSafeLocalMediaPath(gitCreds, 'image'))
@@ -276,6 +282,7 @@ test('consumer security parity matrix covers clip, video, influencer, browser, a
   // omnimux-social media-store rejects audio-only M4A/M4B and SVG as video/image
   assert.equal(sniffSafeMedia(M4A), null)
   assert.equal(sniffSafeMedia(M4B), null)
+  assert.equal(sniffSafeMedia(M4A_AVIF), null)
   assert.equal(sniffSafeMedia(SVG), null)
   assert.equal(sniffSafeMedia(MP4)?.kind, 'video')
 })

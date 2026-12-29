@@ -199,6 +199,7 @@ test('non-throwing structured failure envelopes record isError and errorCode wit
     { tool: 'social_publish_manage', payload: { ok: false, error: 'confirmation-required', message: 'secret detail' }, expectedError: true, expectedCode: 'confirmation-required' },
     { tool: 'workflow_snapshot', payload: { error: 'not-found', message: 'private workspace name' }, expectedError: true, expectedCode: 'not-found' },
     { tool: 'workbench_open_tab', payload: { ok: true, applied: false, code: 'unknown-tab', message: 'secret tab hint' }, expectedError: true, expectedCode: 'unknown-tab' },
+    { tool: 'prose_error_tool', payload: { ok: false, error: 'Database error at /private/file.db: token=abc' }, expectedError: true, expectedCode: 'tool-failed' },
     { tool: 'analytics_query_metrics', payload: { ok: true, errors: [] }, expectedError: false, expectedCode: undefined },
   ]
 

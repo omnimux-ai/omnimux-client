@@ -131,6 +131,14 @@ function extractErrorHint(result, logger) {
   return result?.error?.message || result?.error?.info?.message || result?.error?.code || result?.error?.info?.code || ''
 }
 
+const MACHINE_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
+
+function pickMachineCode(value) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  return MACHINE_CODE_RE.test(trimmed) ? trimmed : ''
+}
+
 export function inspectToolResultFailure(result, logger) {
   if (result?.isError) {
     return { isError: true, errorHint: extractErrorHint(result, logger) }
@@ -141,19 +149,17 @@ export function inspectToolResultFailure(result, logger) {
       const parsed = parseJsonObjectSafe(text, logger)
       if (!parsed) continue
       const env = parsed.error && typeof parsed.error === 'object' ? parsed.error : null
-      const errorCode = typeof parsed.error === 'string' && parsed.error.trim()
-        ? parsed.error.trim()
-        : (typeof env?.code === 'string' && env.code.trim() ? env.code.trim() : '')
+      const errorCode = pickMachineCode(parsed.error) || pickMachineCode(env?.code)
       if (parsed.ok === false) {
-        const hint = parsed.remediation || parsed.message || env?.remediation || env?.message || errorCode || 'tool-failed'
+        const hint = parsed.remediation || parsed.message || env?.remediation || env?.message || (typeof parsed.error === 'string' ? parsed.error.trim() : '') || errorCode || 'tool-failed'
         return { isError: true, errorHint: hint, errorCode: errorCode || undefined }
       }
       if (parsed.ok === true && parsed.applied === false && typeof parsed.code === 'string' && parsed.code.trim()) {
-        const code = parsed.code.trim()
-        return { isError: true, errorHint: parsed.message || code, errorCode: code }
+        const code = pickMachineCode(parsed.code)
+        return { isError: true, errorHint: parsed.message || parsed.code.trim(), errorCode: code || undefined }
       }
-      if (parsed.ok !== true && (errorCode || env)) {
-        const hint = parsed.remediation || parsed.message || env?.remediation || env?.message || errorCode || 'tool-failed'
+      if (parsed.ok !== true && (errorCode || env || (typeof parsed.error === 'string' && parsed.error.trim()))) {
+        const hint = parsed.remediation || parsed.message || env?.remediation || env?.message || (typeof parsed.error === 'string' ? parsed.error.trim() : '') || errorCode || 'tool-failed'
         return { isError: true, errorHint: hint, errorCode: errorCode || undefined }
       }
     }

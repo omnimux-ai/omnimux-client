@@ -93,6 +93,9 @@ export function sniffMediaFormat(buf) {
     }
     if (bytes.subarray(4, 8).toString('ascii') === 'ftyp') {
       const majorBrand = bytes.subarray(8, 12).toString('ascii').toLowerCase()
+      if (majorBrand === 'm4a ' || majorBrand === 'm4b ') {
+        return null
+      }
       const compatLimit = Math.min(bytes.length, 64)
       const brands = [majorBrand]
       for (let off = 16; off + 4 <= compatLimit; off += 4) {
@@ -106,9 +109,6 @@ export function sniffMediaFormat(buf) {
       }
       if (brands.some((b) => b === 'heif' || b === 'mif1' || b === 'msf1')) {
         return { ext: '.heif', mime: 'image/heif', kind: 'image' }
-      }
-      if (majorBrand === 'm4a ' || majorBrand === 'm4b ') {
-        return null
       }
       if (majorBrand === 'qt  ') {
         return { ext: '.mov', mime: 'video/quicktime', kind: 'video' }

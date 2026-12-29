@@ -136,5 +136,17 @@ test('mountTaskAnchor recognizes non-throwing failure envelopes without misclass
     { isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, errors: [] }) }] },
   )
   assert.equal(anchor.store.get('sess-3')?.lastErrorHint, undefined)
+
+  handlers.get('tools/result')(
+    { agent, name: 'ok_null_error' },
+    { isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, error: null }) }] },
+  )
+  assert.equal(anchor.store.get('sess-3')?.lastErrorHint, undefined)
+
+  handlers.get('tools/result')(
+    { agent, name: 'ok_applied_false_no_code' },
+    { isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, applied: false }) }] },
+  )
+  assert.equal(anchor.store.get('sess-3')?.lastErrorHint, undefined)
   anchor.dispose()
 })

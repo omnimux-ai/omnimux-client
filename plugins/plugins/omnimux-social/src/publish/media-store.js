@@ -53,6 +53,9 @@ export function sniffSafeMedia(bytes) {
   }
   if (bytes.length >= 12 && bytes.subarray(4, 8).toString('ascii') === 'ftyp') {
     const majorBrand = bytes.subarray(8, 12).toString('ascii').toLowerCase()
+    if (majorBrand === 'm4a ' || majorBrand === 'm4b ') {
+      return null
+    }
     const brands = [majorBrand]
     const limit = Math.min(bytes.length, 64)
     for (let off = 16; off + 4 <= limit; off += 4) {
