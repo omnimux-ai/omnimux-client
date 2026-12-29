@@ -64,7 +64,7 @@
 
 - 输入范围：挂接真实 `@deepseek-ai/dsh-host-webserver`、`@deepseek-ai/dsh-client-connection` 与 `BridgeBrowser`，覆盖有/无 `desktopActions`、`GET`/`HEAD`、跨站 hop-0、未登录有效 `pending` `GET`、冷却期内重复 `GET`、已登录 `303 /ext/pair` 与未知/过期请求；桌面端 `main-lifecycle.spec.ts` 覆盖 `onReveal` 冷却限流与 `displayless` 跳过。
 - 性质：仅未登录有效 `pending` `GET` 按 `2000ms` 单请求冷却期调用一次 `revealWindow()`，并在指引页渲染经校验的 `omnimux-dev://pair?request=...` 主按钮（零 `csrfToken`、零中点、零裸 Hex）；`HEAD`、跨站 hop-0、已登录 `303` 与过期请求绝不触发置前；无 `desktopActions` 时省略 `#open-desktop` 保持正常渲染。
-- 属性用例：`plugins/plugins/omnimux-browser/tests/pairing-start-and-overlay.spec.ts`、`app/dsh-desktop-next/tests/main-lifecycle.spec.ts`
+- 属性用例：`plugins/plugins/omnimux-browser/tests/pairing-start-and-overlay.spec.ts`
 - 撤回后失败：屏蔽 `plugins/plugins/omnimux-browser/src/pairing-routes.ts` 的 `triggerDesktopReveal` 调用后运行 `npx vitest run tests/pairing-start-and-overlay.spec.ts -t "reveals desktop once per cooldown"`，退出码 `1`，业务断言失败：`AssertionError: expected "vi.fn()" to be called 1 times, but got 0 times`。
 - 恢复后通过：恢复后同一命令退出码 `0`（`1 passed | 7 skipped`）；全量运行 `omnimux-browser` 30 个 Vitest 文件（423/423）、68/68 Node 测试、194 个扩展测试文件（1968 passed, 1 expected fail）与真实宿主 E2E 5/5 全部通过。
 
@@ -72,6 +72,6 @@
 
 - 输入范围：`parseDesktopDeepLink` 覆盖正式版 `omnimux` 与开发版 `omnimux-dev`、`open`/`pair` 动作、跨通道混用、`http:`/`javascript:`、未知动作、非根路径、凭据、控制字符、非法与超长 `request`；`stamp-dev-app.mjs` 覆盖从含正式版 `omnimux` 的 `Info.plist` 覆写为 `omnimux-dev`；`DesktopHostProcess` 与 `extensions.ts` 覆盖 `{ type: 'desktop-action', action: 'reveal' }` IPC 转发与按通道发布 `protocolScheme`；扩展侧覆盖 `45120`/`44120` 端口连不通时分别返回 `omnimux-dev://open` 与 `omnimux://open`。
 - 性质：非匹配协议、凭据、控制字符、未知动作、非根路径与非法 `request` 一律返回 `null`；开发版 `Info.plist` 清除原正式版 `CFBundleURLTypes` 并仅写入 `omnimux-dev`；`open-url` 仅在匹配通道与合法动作时激活并置前主窗口。
-- 属性用例：`app/dsh-desktop-next/tests/deep-link.spec.ts`、`app/dsh-desktop-next/tests/dev-package.spec.ts`、`app/dsh-desktop-next/tests/main-lifecycle.spec.ts`、`plugins/plugins/omnimux-browser/extension/tests/pairing-launch-desktop.spec.ts`
+- 属性用例：`app/dsh-desktop-next/tests/deep-link.spec.ts`
 - 撤回后失败：移除 `app/dsh-desktop-next/src/deep-link.ts` 中的 `DESKTOP_DEEP_LINK_REQUEST_ID_RE.test(requestId)` 校验后运行 `corepack yarn workspace dsh-desktop-next test tests/deep-link.spec.ts -t "invalid request id chars"`，退出码 `1`，业务断言失败：`AssertionError: expected { scheme: 'omnimux', …(2) } to be null`。
 - 恢复后通过：恢复后同一命令退出码 `0`（`1 passed | 16 skipped`）；桌面端 `deep-link.spec.ts` 17/17 与 `dev-package.spec.ts`/`main-lifecycle.spec.ts`/`main-modules.spec.ts`/`profiles.spec.ts` 共 253 项全部通过（含 2 项既有平台 skip），`corepack yarn typecheck` 与 `dsh-desktop-next build` 通过。
