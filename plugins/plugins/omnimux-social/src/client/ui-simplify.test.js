@@ -312,6 +312,18 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await act(async () => { drawerClose?.click() })
       await flushUi()
 
+      // Accounts toolbar moves infrequent checkAllConsistency into overflow menu
+      const toolbarInlineAudit = [...host.querySelectorAll('[role="toolbar"] button')].find((b) => b.textContent.includes(zh.checkAllConsistency))
+      assert.equal(toolbarInlineAudit, undefined, 'checkAllConsistency must be folded into overflow menu')
+      const accMoreBtn = host.querySelector('[data-accounts-more-menu="true"]')
+      assert.ok(accMoreBtn)
+      await act(async () => { accMoreBtn.click() })
+      await flushUi()
+      const auditMenuItem = [...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.includes(zh.checkAllConsistency))
+      assert.ok(auditMenuItem, 'checkAllConsistency must be accessible via accounts overflow menu')
+      await act(async () => { accMoreBtn.click() })
+      await flushUi()
+
       // Table mode merges platform into Account column
       const tableModeBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes(zh.viewTable))
       await act(async () => { tableModeBtn.click() })
@@ -354,10 +366,21 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await flushUi()
       await act(async () => { document.querySelector('[data-drawer-confirm-accounts="true"]')?.click() })
       await flushUi()
-      // Split workspace renders left accounts rail + right form without bloated preview KV table
+      // Split workspace renders left accounts rail + right form without bloated preview KV table, and folds advanced publish settings
       assert.ok(host.querySelector('.omnimux-social-pub-accounts-rail [data-rail-account-id="acc_ok"]'))
       assert.ok(host.querySelector('.omnimux-social-pub-form'))
       assert.equal(host.querySelector('.omnimux-social-kv-list'), null)
+      const advDetails = host.querySelector('details[data-publish-advanced="true"]')
+      assert.ok(advDetails)
+      assert.equal(advDetails.open, false, 'advanced publish settings must default collapsed')
+      assert.ok(advDetails.textContent.includes(zh.pubAdvancedDefaultSummary))
+      const draftActionBtn = advDetails.querySelector('[data-publish-action-option="platform_draft"]')
+      await act(async () => { draftActionBtn?.click() })
+      await flushUi()
+      assert.equal(advDetails.open, true, 'selecting non-default publish option must auto-expand advanced settings')
+      assert.ok(advDetails.querySelector('[data-publish-advanced-summary="true"]')?.textContent.includes(zh.pubActionPlatformDraft))
+      await act(async () => { advDetails.querySelector('[data-publish-action-option="publish"]')?.click() })
+      await flushUi()
 
       // 4. Analytics tab hides redundant account dropdown when <=1 active account, folds strategy cards into <details>, compacts Day-1 card
       const analyticsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAnalytics))
@@ -392,7 +415,18 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await flushUi()
       assert.ok(host.querySelector('.omnimux-social-section > .omnimux-social-card-grid'), 'risk card-grid must NOT be wrapped in another outer .omnimux-social-card')
       assert.ok(host.querySelector('.omnimux-social-card .omnimux-social-card-grid') === null)
-      assert.ok(host.querySelector('details.omnimux-social-disclosure'))
+      const riskPresetsDisc = host.querySelector('details[data-risk-presets="true"]')
+      const riskWarmupDisc = host.querySelector('details[data-risk-warmup-card="true"]')
+      assert.ok(riskPresetsDisc && riskPresetsDisc.open === false, 'risk presets disclosure must default collapsed')
+      assert.ok(riskWarmupDisc && riskWarmupDisc.open === false, 'idle warmup disclosure must default collapsed')
+      const riskKpiStrip = host.querySelector('[data-risk-kpi-strip="true"]')
+      assert.equal(riskKpiStrip?.textContent.includes(zh.riskKpiWarn), false, 'zero-count warn KPI must be hidden')
+      assert.equal(riskKpiStrip?.textContent.includes(zh.riskKpiHigh), false, 'zero-count high KPI must be hidden')
+      assert.equal(riskKpiStrip?.textContent.includes(zh.riskKpiLocked), false, 'zero-count locked KPI must be hidden')
+      const healthyRiskCard = host.querySelector('.omnimux-social-section .omnimux-social-card')
+      assert.equal(healthyRiskCard?.textContent.includes(zh.riskConsistencyPass), false, 'healthy risk card must hide redundant pass badge')
+      assert.equal(healthyRiskCard?.textContent.includes(zh.riskProbeLabel), false, 'healthy risk card must hide idle recovery probe row')
+      assert.ok(host.querySelectorAll('details.omnimux-social-disclosure').length >= 3)
 
       // 6. EnvSettingsDrawer opens modals for adding proxy/profile & folds diagnostics and team sync into <details>
       const openEnvBtn = host.querySelector('[data-open-env-settings="true"]')
@@ -756,7 +790,12 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       assert.ok(searchInBar.compareDocumentPosition(firstFilterBtn) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, 'Search must precede filter dropdowns in FilterBar')
       assert.ok(host.textContent.includes('02:14'))
 
-      const probeBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.riskRunProbe)
+      const coolMenuBtn = host.querySelector('[data-risk-card-menu="acc_cool"]')
+      assert.ok(coolMenuBtn)
+      await act(async () => { coolMenuBtn.click() })
+      await flushUi()
+      const probeBtn = [...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === zh.riskRunProbe)
+      assert.ok(probeBtn)
       await act(async () => { probeBtn.click() })
       await flushUi()
       const errToast = host.querySelector('.omnimux-social-toast[data-error="true"]')
@@ -772,7 +811,10 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       await flushUi()
       assert.equal(releaseLockCalls, 1)
 
-      const overrideBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === zh.riskManualOverride)
+      await act(async () => { coolMenuBtn.click() })
+      await flushUi()
+      const overrideBtn = [...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === zh.riskManualOverride)
+      assert.ok(overrideBtn)
       await act(async () => { overrideBtn.click() })
       await flushUi()
       const reasonInput = document.querySelector(`[role="dialog"] input`)

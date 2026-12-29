@@ -30,8 +30,8 @@ describe('Anti-Risk P0 UI wiring and locale hygiene', () => {
     assert.ok(riskCode.includes('data-risk-kpi-strip'))
     assert.ok(riskCode.includes('data-risk-alerts-card'))
     assert.ok(riskCode.includes('data-align-locale-btn'))
-    assert.ok(riskCode.includes('data-lock-exit-ip-btn'))
-    assert.ok(riskCode.includes('data-unlock-exit-ip-btn'))
+    assert.ok(riskCode.includes('data-risk-card-menu'))
+    assert.ok(riskCode.includes('data-risk-presets'))
     assert.ok(riskCode.includes('data-risk-kpi-diversity'))
     assert.ok(riskCode.includes('data-risk-diversity-alert'))
     assert.ok(riskCode.includes('data-risk-warmup-card'))
@@ -68,6 +68,17 @@ describe('Anti-Risk P0 UI wiring and locale hygiene', () => {
         zh.riskGoVerifyBtn,
         zh.riskReadCooldownLabel,
         zh.riskAuditEvCaptcha,
+        zh.riskCurrentPresetSummary,
+        zh.riskWarmupActiveSummary,
+        zh.riskWarmupIdleSummary,
+        zh.riskCardHealthyStatus,
+        zh.riskMoreActions,
+        zh.pubAdvancedTitle,
+        zh.pubAdvancedDefaultSummary,
+        zh.pubAdvancedTagCover,
+        zh.pubAdvancedTagSchedule,
+        zh.pubAdvancedTagHeadlessOff,
+        zh.accountsMoreActions,
       ),
     )
     assert.equal(sample.includes('·'), false)

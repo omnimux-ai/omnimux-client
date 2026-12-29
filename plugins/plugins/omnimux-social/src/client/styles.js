@@ -279,6 +279,29 @@ export const STYLES = `
   flex-direction: column;
   gap: 12px;
 }
+.omnimux-social-risk-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.omnimux-social-risk-card-footer {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.omnimux-social-pub-advanced-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
+}
 .omnimux-social-card-head {
   display: flex;
   align-items: center;

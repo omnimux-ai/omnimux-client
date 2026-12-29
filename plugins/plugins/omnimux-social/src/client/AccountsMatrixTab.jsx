@@ -6,7 +6,9 @@ import {
   DropdownSelect,
   EmptyState,
   FilterBar,
+  IconButton,
   IconChevronDownOutline14,
+  IconEllipsisOutline16,
   IconRefreshOutline16,
   SearchField,
 } from 'dsh-ui-kit'
@@ -90,6 +92,8 @@ export function AccountsMatrixTab({
   const [networkResults, setNetworkResults] = useState({})
   const lastCheckedIdRef = useRef(null)
   const batchMoreRef = useRef(null)
+  const headerMoreTriggerRef = useRef(null)
+  const [headerMoreOpen, setHeaderMoreOpen] = useState(false)
 
   const busyIds = useMemo(
     () => new Set(Object.keys(busyCounts).filter((id) => busyCounts[id] > 0)),
@@ -120,6 +124,7 @@ export function AccountsMatrixTab({
       setDeleteTarget(null)
       setBatchDeleteOpen(false)
       setBatchMoreOpen(false)
+      setHeaderMoreOpen(false)
     }
   }, [stageVisible])
 
@@ -600,15 +605,6 @@ export function AccountsMatrixTab({
         }
         actions={
           <div className="omnimux-social-row">
-            <Button
-              variant="ghost"
-              size="sm"
-              loading={auditing}
-              onClick={handleAuditMatrix}
-            >
-              <ShieldIcon size={14} />
-              <span>{t('checkAllConsistency')}</span>
-            </Button>
             <div className="omnimux-social-seg-group" role="group" aria-label={t('colActions')}>
               <Button
                 variant="ghost"
@@ -636,6 +632,42 @@ export function AccountsMatrixTab({
             <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
               {t('addAccount')}
             </Button>
+            <Menu
+              open={Boolean(stageVisible && headerMoreOpen)}
+              portal
+              dense
+              align="end"
+              anchorRef={headerMoreTriggerRef}
+              returnFocus={() => headerMoreTriggerRef.current}
+              items={[
+                {
+                  id: 'audit_matrix',
+                  label: t('checkAllConsistency'),
+                  icon: <ShieldIcon size={14} />,
+                  disabled: auditing,
+                },
+              ]}
+              onSelect={(id) => {
+                setHeaderMoreOpen(false)
+                if (id === 'audit_matrix') void handleAuditMatrix()
+              }}
+              onClose={() => setHeaderMoreOpen(false)}
+              anchor={(
+                <IconButton
+                  ref={headerMoreTriggerRef}
+                  variant="ghost"
+                  size="sm"
+                  staticScale
+                  data-accounts-more-menu="true"
+                  aria-label={t('accountsMoreActions')}
+                  aria-haspopup="menu"
+                  aria-expanded={Boolean(stageVisible && headerMoreOpen)}
+                  onClick={() => setHeaderMoreOpen((prev) => !prev)}
+                >
+                  <IconEllipsisOutline16 size={15} />
+                </IconButton>
+              )}
+            />
           </div>
         }
       />

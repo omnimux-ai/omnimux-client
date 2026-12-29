@@ -37,7 +37,7 @@ function loadRiskGuardTab(apiMock) {
     platform: 'node',
     jsx: 'automatic',
     write: false,
-    external: ['react', 'react/jsx-runtime', 'react-dom', 'dsh-ui-kit', 'dsh-ui-kit/social-platforms', './api.js'],
+    external: ['react', 'react/jsx-runtime', 'react-dom', 'dsh-ui-kit', 'dsh-ui-kit/social-platforms', '@deepseek-ai/dsh-client-ui-primitives', './api.js'],
   })
   const mod = { exports: {} }
   const kitMock = {
@@ -58,7 +58,9 @@ function loadRiskGuardTab(apiMock) {
     ),
     EmptyState: ({ title, description }) => h('div', { 'data-empty': 'true' }, title, description),
     FilterBar: ({ children }) => h('div', null, children),
+    IconButton: ({ children, onClick, ...rest }) => h('button', { type: 'button', onClick, ...rest }, children),
     IconCheckOutline16: () => null,
+    IconEllipsisOutline16: () => null,
     InputField: ({ id, label, value, onChange, placeholder, type = 'text', ...rest }) => h(
       'div',
       null,
@@ -75,10 +77,26 @@ function loadRiskGuardTab(apiMock) {
     getPlatformMeta: (id) => ({ id: id || 'unknown', label: id || 'unknown', tone: 'neutral', color: '#000' }),
     getPlatformIconSpec: (id) => ({ id: id || 'unknown', badgeSurface: 'neutral', badgeBackground: '', vector: { viewBox: '0 0 16 16', elements: [] } }),
   }
+  const primitivesMock = {
+    Menu: ({ open, items = [], onSelect, anchor, children }) => h(
+      'div',
+      null,
+      anchor,
+      children,
+      open ? h('div', { role: 'menu' }, items.filter((it) => it.type !== 'separator').map((item) => h('button', {
+        key: item.id,
+        type: 'button',
+        role: 'menuitem',
+        disabled: Boolean(item.disabled),
+        onClick: () => onSelect?.(item.id),
+      }, item.label))) : null,
+    ),
+  }
   const customRequire = (id) => {
     if (id === 'react') return React
     if (id === 'dsh-ui-kit') return kitMock
     if (id === 'dsh-ui-kit/social-platforms') return socialPlatformsMock
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitivesMock
     if (id === './api.js') return { api: apiMock }
     return require(id)
   }
