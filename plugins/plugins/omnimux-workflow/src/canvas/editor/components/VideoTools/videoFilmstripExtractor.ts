@@ -143,7 +143,7 @@ function drawCoverFrame(
 
 export async function extractVideoFilmstripFrames(
   options: ExtractVideoFilmstripOptions,
-): Promise<string[] | null> {
+): Promise<(string | null)[] | null> {
   const {
     src,
     duration,
@@ -229,12 +229,13 @@ export async function extractVideoFilmstripFrames(
     }
 
     if (signal?.aborted || decodedCount === 0) return null;
-    const finalized = partial.filter((item): item is string => typeof item === 'string');
-    if (finalized.length === timestamps.length) {
-      setCachedFilmstrip(cacheKey, finalized);
-      return finalized;
+    if (decodedCount === timestamps.length) {
+      const complete = partial.filter((item): item is string => typeof item === 'string');
+      setCachedFilmstrip(cacheKey, complete);
+      return complete;
     }
-    return finalized;
+    // Preserve slot positions on partial decode so frames do not shift horizontally.
+    return partial;
   } finally {
     try {
       video.pause?.();

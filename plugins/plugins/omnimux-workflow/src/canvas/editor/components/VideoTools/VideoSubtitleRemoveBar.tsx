@@ -51,7 +51,7 @@ export const VideoSubtitleRemoveBar: React.FC<VideoSubtitleRemoveBarProps> = ({
 
   return (
     <div
-      className="wf-video-sub-bar nodrag nowheel nopan"
+      className="wf-video-sub-bar wf-video-darkroom-bar nodrag nowheel nopan"
       data-video-sub-bar={mode}
       onPointerDown={stopToolbarNativeEvent}
       onMouseDown={stopToolbarNativeEvent}
@@ -60,7 +60,7 @@ export const VideoSubtitleRemoveBar: React.FC<VideoSubtitleRemoveBarProps> = ({
       <div className="wf-video-sub-bar__row">
         <button
           type="button"
-          className="wf-video-tools-icon-btn"
+          className="wf-video-darkroom-icon-btn"
           aria-label={t('videoTools.common.cancel')}
           title={t('videoTools.common.cancel')}
           onClick={onCancel}
@@ -83,7 +83,7 @@ export const VideoSubtitleRemoveBar: React.FC<VideoSubtitleRemoveBarProps> = ({
             <>
               <button
                 type="button"
-                className="wf-video-tools-icon-btn"
+                className="wf-video-darkroom-icon-btn"
                 aria-label={t('removeSubtitle.undo')}
                 title={t('removeSubtitle.undo')}
                 disabled={!canUndo}
@@ -94,7 +94,7 @@ export const VideoSubtitleRemoveBar: React.FC<VideoSubtitleRemoveBarProps> = ({
               </button>
               <button
                 type="button"
-                className="wf-video-tools-icon-btn"
+                className="wf-video-darkroom-icon-btn"
                 aria-label={t('removeSubtitle.redo')}
                 title={t('removeSubtitle.redo')}
                 disabled={!canRedo}
@@ -105,7 +105,7 @@ export const VideoSubtitleRemoveBar: React.FC<VideoSubtitleRemoveBarProps> = ({
               </button>
               <button
                 type="button"
-                className="wf-video-tools-icon-btn"
+                className="wf-video-darkroom-icon-btn"
                 aria-label={t('removeSubtitle.reset')}
                 title={t('removeSubtitle.reset')}
                 disabled={boxCount === 0}
@@ -119,7 +119,7 @@ export const VideoSubtitleRemoveBar: React.FC<VideoSubtitleRemoveBarProps> = ({
 
           <button
             type="button"
-            className={`wf-video-tools-icon-btn${!keepAudio ? ' wf-video-tools-icon-btn--muted' : ''}`}
+            className={`wf-video-darkroom-icon-btn${!keepAudio ? ' wf-video-darkroom-icon-btn--muted' : ''}`}
             aria-label={keepAudio ? t('clipTrim.keepAudio') : t('clipTrim.muteAudio')}
             title={keepAudio ? t('clipTrim.keepAudio') : t('clipTrim.muteAudio')}
             aria-pressed={keepAudio}
@@ -131,7 +131,7 @@ export const VideoSubtitleRemoveBar: React.FC<VideoSubtitleRemoveBarProps> = ({
 
           <button
             type="button"
-            className="wf-video-tools-btn wf-video-tools-btn--primary wf-video-sub-bar__confirm"
+            className="wf-video-tools-btn wf-video-tools-btn--darkroom-ink wf-video-sub-bar__confirm"
             disabled={!canConfirm}
             data-sub-confirm="true"
             onClick={onConfirm}
