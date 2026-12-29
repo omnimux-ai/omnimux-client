@@ -189,6 +189,9 @@ import type { VideoMergeDraft } from '../../../../shared/videoTools/videoMergeCo
 import { useVideoCompareAction } from '../../hooks/useVideoCompareAction';
 import { VIDEO_COMPARE_ORIGIN } from '../../utils/planVideoCompareDownstream.ts';
 import type { VideoCompareDraft } from '../../../../shared/videoTools/videoCompareContract.ts';
+import { useImageSlideshowAction } from '../../hooks/useImageSlideshowAction';
+import { IMAGE_SLIDESHOW_ORIGIN } from '../../utils/planImageSlideshowDownstream.ts';
+import type { ImageSlideshowDraft } from '../../../../shared/videoTools/imageSlideshowContract.ts';
 import { useVideoSceneSplitAction } from '../../hooks/useVideoSceneSplitAction';
 import { pickLocalVideoPath } from '../../../../shared/videoTools/videoSceneSplitContract.ts';
 import { VIDEO_SCENE_SPLIT_ORIGIN, type SceneSplitSavedSegment } from '../../utils/planVideoSceneSplitDownstream.ts';
@@ -1962,6 +1965,30 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
     t,
   });
+  const imageSlideshowAction = useImageSlideshowAction({
+    nodeId: id,
+    label,
+    savedDraft: (nodeData as Record<string, unknown>).slideshowDraft as Partial<ImageSlideshowDraft> | undefined,
+    sourceImageNodeIds: Array.isArray((nodeData as Record<string, unknown>).sourceImageNodeIds)
+      ? ((nodeData as Record<string, unknown>).sourceImageNodeIds as string[])
+      : undefined,
+    sourceImagePaths: Array.isArray((nodeData as Record<string, unknown>).sourceImagePaths)
+      ? ((nodeData as Record<string, unknown>).sourceImagePaths as string[])
+      : undefined,
+    sourceAudioNodeId:
+      typeof (nodeData as Record<string, unknown>).sourceAudioNodeId === 'string'
+        ? ((nodeData as Record<string, unknown>).sourceAudioNodeId as string)
+        : undefined,
+    sourceAudioPath:
+      typeof (nodeData as Record<string, unknown>).sourceAudioPath === 'string'
+        ? ((nodeData as Record<string, unknown>).sourceAudioPath as string)
+        : undefined,
+    getWorkspaceId: () => resolvedWorkspaceIdRef.current ?? null,
+    isTargetActive,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
   useEffect(() => {
     setSlowmoCompareOpen(false);
   }, [resolvedWorkspaceId]);
@@ -2580,6 +2607,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [VIDEO_RETIME_ORIGIN]: 'videoRetime.toast.interrupted',
       [VIDEO_MERGE_ORIGIN]: 'videoMerge.toast.interrupted',
       [VIDEO_COMPARE_ORIGIN]: 'videoCompare.toast.interrupted',
+      [IMAGE_SLIDESHOW_ORIGIN]: 'imageSlideshow.toast.interrupted',
       [VIDEO_SCENE_SPLIT_ORIGIN]: 'videoSceneSplit.toast.interrupted',
       [VIDEO_DUBBING_ORIGIN]: 'videoDub.toast.interrupted',
       [VIDEO_SEPARATE_VIDEO_ORIGIN]: 'separateAv.toast.interrupted',
@@ -2615,7 +2643,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           ? { content: '', transcribeModel: undefined, transcribeLanguage: undefined, transcribeDuration: undefined }
         : staleOrigin === AUDIO_TRANSLATE_ORIGIN
           ? { content: '', translateModel: undefined, translateDetectedLanguage: undefined, translateDuration: undefined }
-        : staleOrigin === AUDIO_SEPARATE_STEMS_ORIGIN || staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || staleOrigin === VIDEO_RETIME_ORIGIN || staleOrigin === VIDEO_MERGE_ORIGIN || staleOrigin === VIDEO_COMPARE_ORIGIN || staleOrigin === VIDEO_SCENE_SPLIT_ORIGIN || staleOrigin === VIDEO_DUBBING_ORIGIN
+        : staleOrigin === AUDIO_SEPARATE_STEMS_ORIGIN || staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || staleOrigin === VIDEO_RETIME_ORIGIN || staleOrigin === VIDEO_MERGE_ORIGIN || staleOrigin === VIDEO_COMPARE_ORIGIN || staleOrigin === IMAGE_SLIDESHOW_ORIGIN || staleOrigin === VIDEO_SCENE_SPLIT_ORIGIN || staleOrigin === VIDEO_DUBBING_ORIGIN
         ? {
             realPath: undefined,
             real_path: undefined,
@@ -2659,7 +2687,15 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                         compareLayout: undefined,
                         compareDegraded: undefined,
                       }
-                    : staleOrigin === VIDEO_SCENE_SPLIT_ORIGIN
+                    : staleOrigin === IMAGE_SLIDESHOW_ORIGIN
+                      ? {
+                          duration: undefined,
+                          dimensions: undefined,
+                          slideshowImageCount: undefined,
+                          slideshowTransition: undefined,
+                          slideshowDegraded: undefined,
+                        }
+                      : staleOrigin === VIDEO_SCENE_SPLIT_ORIGIN
                     ? {
                         duration: undefined,
                         dimensions: undefined,
@@ -2945,6 +2981,16 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         },
       };
     }
+    if (nodeData.origin === IMAGE_SLIDESHOW_ORIGIN) {
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.regenerate'),
+          onClick: () => { void imageSlideshowAction.retrySlideshow(); },
+          disabled: isDerivedTaskActive(IMAGE_SLIDESHOW_ORIGIN, id),
+        },
+      };
+    }
     if (nodeData.origin === VIDEO_SCENE_SPLIT_ORIGIN) {
       return {
         hint: t('node.offlineDerivedHint'),
@@ -3010,6 +3056,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     videoMattingAction,
     videoMergeAction,
     videoCompareAction,
+    imageSlideshowAction,
     videoRetimeAction,
     videoSceneSplitAction,
     videoSeparateAction,
@@ -3074,6 +3121,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       void videoCompareAction.retryCompareVideo();
       return;
     }
+    if (materialType === 'video' && nodeData.origin === IMAGE_SLIDESHOW_ORIGIN) {
+      void imageSlideshowAction.retrySlideshow();
+      return;
+    }
     if (materialType === 'video' && nodeData.origin === VIDEO_SCENE_SPLIT_ORIGIN) {
       void videoSceneSplitAction.retrySceneSplitShot();
       return;
@@ -3099,7 +3150,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       return;
     }
     handleGenerate();
-  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryDerivedImage, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCleanAction, videoCompareAction, videoCropAction, videoDubbingAction, videoMattingAction, videoMergeAction, videoRetimeAction, videoSceneSplitAction, videoSeparateAction, videoTrimAction]);
+  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryDerivedImage, handleRetryFrameCapture, handleRetryVideoExtraction, imageSlideshowAction, materialType, nodeData, videoCleanAction, videoCompareAction, videoCropAction, videoDubbingAction, videoMattingAction, videoMergeAction, videoRetimeAction, videoSceneSplitAction, videoSeparateAction, videoTrimAction]);
 
   const attachedStyleRefs = useMemo(() => normalizeNodeStyleRefs(nodeData.styleRefs), [nodeData.styleRefs]);
 

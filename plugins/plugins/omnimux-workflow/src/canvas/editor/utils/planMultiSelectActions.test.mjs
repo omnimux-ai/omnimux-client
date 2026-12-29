@@ -7,6 +7,8 @@ import {
   planQuickLipSync,
   planQuickMergeVideos,
   planQuickCompareVideos,
+  planQuickSlideshow,
+  listCanvasLocalAudioCandidates,
   planQuickSendToClip,
   resolveMultiSelectFanInOptions,
 } from './planMultiSelectActions.ts';
@@ -146,6 +148,32 @@ test('planQuickMergeVideos: filters ready local videos, sorts deterministically,
   assert.equal(ok.skippedCount, 1);
   assert.equal(ok.commonParentGroupId, 'grp_1');
   assert.deepEqual(ok.readyClips.map((c) => c.nodeId), ['v1', 'v2']);
+});
+
+test('planQuickSlideshow: shows for 2+ images without videos, requires 2 ready local, and preselects audio', () => {
+  const i1 = materialNode('i1', 'image', 0, 0, { realPath: '/ws/1.png', status: 'ready', parentId: undefined });
+  const i2 = materialNode('i2', 'image', 0, 200, { relativePath: '2.png', status: 'completed' });
+  const iRemote = materialNode('i3', 'image', 0, 400, { mediaUrl: 'https://cdn.example.com/3.png', status: 'ready' });
+  const v1 = materialNode('v1', 'video', 0, 0, { realPath: '/ws/v.mp4', status: 'ready' });
+  const a1 = materialNode('a1', 'audio', 0, 500, { audioPath: '/ws/bgm.wav', status: 'ready', duration: 9 });
+  const aRemote = materialNode('a2', 'audio', 0, 700, { mediaUrl: 'https://cdn.example.com/bgm.mp3', status: 'ready' });
+
+  assert.equal(planQuickSlideshow([i1, a1]).show, false);
+  assert.equal(planQuickSlideshow([i1, i2, v1]).show, false);
+
+  const notReady = planQuickSlideshow([i1, iRemote]);
+  assert.equal(notReady.show, true);
+  assert.equal(notReady.ok, false);
+  assert.equal(notReady.reason, 'need-two-ready-local-images');
+
+  const ok = planQuickSlideshow([{ ...i2, parentId: 'g1' }, { ...i1, parentId: 'g1' }, a1]);
+  assert.equal(ok.show, true);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.commonParentGroupId, 'g1');
+  assert.deepEqual(ok.readyImages.map((x) => x.nodeId), ['i1', 'i2']);
+  assert.equal(ok.preselectedAudio?.nodeId, 'a1');
+
+  assert.deepEqual(listCanvasLocalAudioCandidates([a1, aRemote]).map((a) => a.nodeId), ['a1']);
 });
 
 test('planQuickLipSync: matches exact ready 1 image + 1 audio pair', () => {

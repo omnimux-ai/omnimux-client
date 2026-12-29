@@ -18,6 +18,7 @@ import {
   Layers,
   Mic,
   ArrowLeftRight,
+  Clapperboard,
 } from 'lucide-react';
 import { useT } from '../../i18n';
 import { useCanvasDismissLayer } from '../utils/canvasDismissLayer.ts';
@@ -41,6 +42,9 @@ export interface FloatingSelectionToolbarProps {
   showCompareVideos?: boolean;
   canCompareVideos?: boolean;
   onCompareVideos?: () => void;
+  showSlideshow?: boolean;
+  canSlideshow?: boolean;
+  onSlideshow?: () => void;
   showLipSync?: boolean;
   canLipSync?: boolean;
   onLipSync?: () => void;
@@ -64,6 +68,9 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
   showCompareVideos = false,
   canCompareVideos = false,
   onCompareVideos,
+  showSlideshow = false,
+  canSlideshow = false,
+  onSlideshow,
   showLipSync = false,
   canLipSync = false,
   onLipSync,
@@ -121,7 +128,7 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           </button>
         )}
 
-        {(onAddToConversation || onSendToClip || (showMergeVideos && onMergeVideos) || (showCompareVideos && onCompareVideos) || (showLipSync && onLipSync)) && (
+        {(onAddToConversation || onSendToClip || (showMergeVideos && onMergeVideos) || (showCompareVideos && onCompareVideos) || (showSlideshow && onSlideshow) || (showLipSync && onLipSync)) && (
           <span className="wf-floating-selection-bar__divider" aria-hidden="true" />
         )}
 
@@ -164,6 +171,20 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           >
             <ArrowLeftRight size={15} />
             <span>{t('group.float.compareVideos')}</span>
+          </button>
+        )}
+
+        {showSlideshow && onSlideshow && (
+          <button
+            type="button"
+            data-testid="wf-float-slideshow-btn"
+            className="wf-floating-selection-bar__btn"
+            onClick={onSlideshow}
+            disabled={!canSlideshow}
+            title={canSlideshow ? t('group.float.slideshowTitle') : t('group.float.slideshowDisabledTitle')}
+          >
+            <Clapperboard size={15} />
+            <span>{t('group.float.slideshow')}</span>
           </button>
         )}
 

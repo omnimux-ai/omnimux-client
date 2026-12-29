@@ -95,7 +95,11 @@ export function isNonExecutingLineageEdge(
   const sourceMaterialType = (sourceNode.data as Record<string, unknown> | undefined)?.materialType;
   const matchesVideo = sourceMaterialType === 'video' && isVideoDerivedLineageTarget(targetNode.type, data);
   const matchesAudio = sourceMaterialType === 'audio' && isAudioDerivedLineageTarget(targetNode.type, data);
-  if (!matchesVideo && !matchesAudio) return false;
+  const matchesSlideshow =
+    (sourceMaterialType === 'image' || sourceMaterialType === 'audio')
+    && data.origin === 'image_slideshow'
+    && data.materialType === 'video';
+  if (!matchesVideo && !matchesAudio && !matchesSlideshow) return false;
   try {
     return resolveNodeKind(data) === 'import';
   } catch {

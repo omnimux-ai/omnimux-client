@@ -23,6 +23,8 @@ export interface MultiSelectOverlayProps {
   canMergeVideos?: boolean;
   showCompareVideos?: boolean;
   canCompareVideos?: boolean;
+  showSlideshow?: boolean;
+  canSlideshow?: boolean;
   showLipSync?: boolean;
   canLipSync?: boolean;
   onGroup: () => void;
@@ -33,6 +35,7 @@ export interface MultiSelectOverlayProps {
   onSendToClip: () => void;
   onMergeVideos?: () => void;
   onCompareVideos?: () => void;
+  onSlideshow?: () => void;
   onLipSync?: () => void;
   onSelectTarget: (targetKind: MultiSelectFanInTargetKind, targetPosition?: { x: number; y: number }) => void;
   onDropOnNode: (hit: MultiSelectDropTargetHit) => void;
@@ -57,6 +60,8 @@ export const MultiSelectOverlay: React.FC<MultiSelectOverlayProps> = memo(({
   canMergeVideos = false,
   showCompareVideos = false,
   canCompareVideos = false,
+  showSlideshow = false,
+  canSlideshow = false,
   showLipSync = false,
   canLipSync = false,
   onGroup,
@@ -67,6 +72,7 @@ export const MultiSelectOverlay: React.FC<MultiSelectOverlayProps> = memo(({
   onSendToClip,
   onMergeVideos,
   onCompareVideos,
+  onSlideshow,
   onLipSync,
   onSelectTarget,
   onDropOnNode,
@@ -142,6 +148,9 @@ export const MultiSelectOverlay: React.FC<MultiSelectOverlayProps> = memo(({
         showCompareVideos={showCompareVideos}
         canCompareVideos={canCompareVideos}
         onCompareVideos={onCompareVideos}
+        showSlideshow={showSlideshow}
+        canSlideshow={canSlideshow}
+        onSlideshow={onSlideshow}
         showLipSync={showLipSync}
         canLipSync={canLipSync}
         onLipSync={onLipSync}

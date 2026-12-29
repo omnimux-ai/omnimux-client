@@ -531,6 +531,18 @@ export function runVideoCompare(
   );
 }
 
+/** 多选图片节点：合成带可选背景乐的视频节点 */
+export function runImageSlideshow(
+  workspaceId: string,
+  payload: import('../../workflow/imageSlideshow/schema.ts').ImageSlideshowRequest,
+  signal?: AbortSignal,
+): Promise<ApiResult<import('../../workflow/imageSlideshow/schema.ts').ImageSlideshowResponse>> {
+  return request<import('../../workflow/imageSlideshow/schema.ts').ImageSlideshowResponse>(
+    WORKFLOW_API_ROUTES.imageSlideshow(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload, ...(signal ? { signal } : {}) },
+  );
+}
+
 /** 视频节点：本地自动检测镜头切点 */
 export function detectVideoScenes(
   workspaceId: string,
