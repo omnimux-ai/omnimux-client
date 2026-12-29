@@ -29,6 +29,37 @@ export const ANALYTICS_TOOL_NAMES = [
 
 const START_MARKER_CAP = 10000
 
+function detectEnvelopeErrorCode(result) {
+  if (!Array.isArray(result?.content)) return null
+  for (const block of result.content) {
+    const raw = typeof block === 'string' ? block : (block?.type === 'text' ? block.text : '')
+    if (typeof raw !== 'string') continue
+    const trimmed = raw.trim()
+    if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) continue
+    let parsed
+    try {
+      parsed = JSON.parse(trimmed)
+    } catch {
+      continue
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+    const env = parsed.error && typeof parsed.error === 'object' ? parsed.error : null
+    const errCode = typeof parsed.error === 'string' && parsed.error.trim()
+      ? parsed.error.trim()
+      : (typeof env?.code === 'string' && env.code.trim() ? env.code.trim() : '')
+    if (parsed.ok === false) {
+      return errCode || 'tool-failed'
+    }
+    if (parsed.ok === true && parsed.applied === false && typeof parsed.code === 'string' && parsed.code.trim()) {
+      return parsed.code.trim()
+    }
+    if (parsed.ok !== true && (errCode || env)) {
+      return errCode || 'tool-failed'
+    }
+  }
+  return null
+}
+
 /**
  * @param {{
  *   tools: { register: (tool: object) => unknown, get?: (name: string) => any },
@@ -70,10 +101,12 @@ export function apply(ctx, config) {
       const started = startedAt.get(exec.token)
       startedAt.delete(exec.token)
 
+      const envelopeErrorCode = result.isError ? null : detectEnvelopeErrorCode(result)
+      const isError = Boolean(result.isError) || envelopeErrorCode !== null
       const data = {
         plugin: resolvePlugin(exec.name, cfg.pluginMap),
         tool: exec.name,
-        isError: Boolean(result.isError),
+        isError,
       }
       if (started !== undefined) data.durationMs = Date.now() - started
       const agent = exec.agent?.name ?? exec.agent?.id
@@ -82,6 +115,8 @@ export function apply(ctx, config) {
         const info = result.error?.info
         if (info?.name) data.errorName = info.name
         if (info?.code) data.errorCode = info.code
+      } else if (envelopeErrorCode !== null) {
+        data.errorCode = envelopeErrorCode
       }
       queue.push({ name: cfg.toolEventName, data })
     })

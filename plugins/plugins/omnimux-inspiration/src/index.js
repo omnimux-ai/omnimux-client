@@ -35,7 +35,7 @@ import { registerInspirationSkills } from './inspiration-skills.js'
 import { createTextCompleteAdapter, createVideoAnalyzeAdapter } from './hub-tools.js'
 import { resolveInspirationLocalVideo } from './resolve-local-video.js'
 import { createInspirationMediaProvider, resolveInspirationManagedMedia } from './media-provider.js'
-import { JSON_TOOL_OUTPUT as jsonOut, objectParams, requestRejection, sanitizeLosslessJson } from '../lib/host-kit.js'
+import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams, requestRejection, sanitizeLosslessJson } from '../lib/host-kit.js'
 
 export const name = 'omnimux-inspiration'
 export const inject = ['tools']
@@ -493,6 +493,29 @@ export function apply(ctx) {
   const store = createLocalStore({ paths })
   void RIVAL_MEDIA_DIR_NAME
   registerInspirationSkills(ctx)
+
+  const mountPrompt = (promptCtx) => {
+    const sp = promptCtx.systemPrompt ?? promptCtx.get?.('systemPrompt')
+    if (!sp || typeof sp.section !== 'function') return
+    const off = sp.section({
+      name: 'inspiration:ops',
+      order: 245,
+      interpolate: false,
+      text: createDomainGatedPromptText(
+        ctx,
+        'inspiration',
+        'Local inspiration_* tools read/write your local library; cloud omnimux_inspiration_* tools query or manage the cloud catalog. inspiration_get is local-only: pass cloud_items[].id to inspiration_create(cloud_id) to localize or call omnimux_inspiration_get. Use @inspiration/<id> or rival:<accountId>:<postId> refs for media tools. Setting all=true on inspiration_rival_refresh refreshes every tracked rival account.',
+      ),
+    })
+    if (typeof off === 'function' && typeof promptCtx.effect === 'function') {
+      promptCtx.effect(() => off, 'omnimux-inspiration: prompt section')
+    }
+  }
+  if (typeof ctx.systemPrompt?.section === 'function' || typeof ctx.get?.('systemPrompt')?.section === 'function') {
+    mountPrompt(ctx)
+  } else if (typeof ctx.inject === 'function') {
+    ctx.inject(['systemPrompt'], mountPrompt)
+  }
 
   const rivalPaths = resolveRivalPaths({ paths })
   const rivalStore = createRivalAccountsStore({ paths: rivalPaths })
@@ -1086,7 +1109,10 @@ export function apply(ctx) {
     async execute(args) {
       const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
       if (safeArgs.confirm !== true) {
-        throw new Error('inspiration_delete is destructive; confirm must be explicitly true')
+        throw Object.assign(new Error('inspiration_delete is destructive; confirm must be explicitly true'), {
+          code: 'confirmation-required',
+          status: 400,
+        })
       }
       const id = typeof safeArgs.id === 'string' ? safeArgs.id.trim() : ''
       if (!id) throw new Error('id is required')

@@ -15,10 +15,10 @@ export const inject = ['tools', 'systemPrompt']
 const PRODUCTS_PROMPT = `This workspace may use the OmniMux product library (omnimux-products).
 Prefer products_search / products_list before inventing a sellable item. Cite as @产品/{name} (example: @产品/某防晒). Include selling_points when you mention a product.
 Each product is a named sellable object (name + selling copy + optional path-referenced cover). Default context is the cover image plus copy — call products_read_media only when you need the full gallery. Do not dump every product image into context.
-products_create requires a legal name. Physical goods also need selling_points or description. Digital goods (kind=digital) need link or brand_strategy or selling_points or description — do not fill SKU/price/promotion for digital; those are physical fields. Page forms can import a landing page into the form (the dialog link bar); Agent/skills may also fill link and strategy. source values other than manual (url-import, brand-analysis, …) are still stored as manual.
+products_create requires a legal name. Physical goods also need selling_points or description. Digital goods (kind=digital) need link or brand_strategy or selling_points or description — do not fill SKU/price/promotion for digital; those are physical fields. Page forms can import a landing page into the form (the dialog link bar); Agent/skills may also fill link and strategy.
 products_update may patch fields; rename uses the same handle rule and 409s on duplicates. Omit brand_strategy to keep the stored strategy; send null to clear it.
-products_delete deletes a record (requires confirm=true); neither it nor page deletion unlinks real_path files.
-Never modify, move, or delete a file under a product real_path. Do not treat the library as a workspace cwd. After creating or updating, tell the user they can see the row on the 产品库 page.`
+products_delete deletes a record (requires confirm=true) and cleans up managed media copies while leaving external user originals untouched.
+Never modify, move, or delete a file under a product real_path. Do not treat the library as a workspace cwd. After creating or updating, tell the user they can see the row on the 资产库 page.`
 
 const COPY_FIELDS = {
   kind: {

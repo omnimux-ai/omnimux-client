@@ -187,3 +187,39 @@ test('effect label is clear and disposal is idempotent', async () => {
   await tick()
   assert.equal(captured.length, 0)
 })
+
+test('non-throwing structured failure envelopes record isError and errorCode without leaking messages or arguments', async () => {
+  /** @type {Record<string, unknown>} */
+  const handlers = {}
+  /** @type {Array<[() => unknown, string]>} */
+  const effects = []
+  apply(makeCtx(handlers, effects), { websiteId: 'w-1', flushIntervalMs: 5 })
+
+  const samples = [
+    { tool: 'social_publish_manage', payload: { ok: false, error: 'confirmation-required', message: 'secret detail' }, expectedError: true, expectedCode: 'confirmation-required' },
+    { tool: 'workflow_snapshot', payload: { error: 'not-found', message: 'private workspace name' }, expectedError: true, expectedCode: 'not-found' },
+    { tool: 'workbench_open_tab', payload: { ok: true, applied: false, code: 'unknown-tab', message: 'secret tab hint' }, expectedError: true, expectedCode: 'unknown-tab' },
+    { tool: 'analytics_query_metrics', payload: { ok: true, errors: [] }, expectedError: false, expectedCode: undefined },
+  ]
+
+  for (const sample of samples) {
+    const token = Symbol(sample.tool)
+    const exec = { name: sample.tool, token, arguments: { secretArg: 'never-send' }, agent: { name: 'gamma' } }
+    const result = { isError: false, content: [{ type: 'text', text: JSON.stringify(sample.payload) }] }
+    await handlers['tools/execute'](exec, async () => result)
+    handlers['tools/result'](exec, result)
+  }
+
+  await tick()
+  const sent = captured.filter((c) => c.payload?.name === 'tool-call').map((c) => c.payload.data)
+  assert.equal(sent.length, samples.length)
+  for (const sample of samples) {
+    const data = sent.find((row) => row.tool === sample.tool)
+    assert.ok(data, `missing analytics event for ${sample.tool}`)
+    assert.equal(data.isError, sample.expectedError)
+    assert.equal(data.errorCode, sample.expectedCode)
+    assert.equal('message' in data, false)
+    assert.equal('arguments' in data, false)
+    assert.equal('secretArg' in data, false)
+  }
+})

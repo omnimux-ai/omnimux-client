@@ -372,6 +372,8 @@ export async function executeVideoAnalyze(input) {
     inspirationLibrary: input.inspirationLibrary,
     assetLibrary: input.assetLibrary,
     productsLibrary: input.productsLibrary,
+    sessionId: input.sessionId,
+    signal: input.signal,
   })
   const model = typeof input.model === 'string' && input.model.trim()
     ? input.model.trim()

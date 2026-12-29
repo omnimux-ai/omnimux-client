@@ -139,7 +139,7 @@ function verifyAssetVideoFile(file, paths) {
     return {
       ok: false,
       reason: 'path-denied',
-      message: `asset video file unavailable: ${error instanceof Error ? error.message : String(error)}`,
+      message: `asset video file unavailable: ${error?.code ?? 'unknown'}`,
     }
   }
   if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
@@ -153,7 +153,7 @@ function verifyAssetVideoFile(file, paths) {
     return {
       ok: false,
       reason: 'path-denied',
-      message: `asset video realpath failed: ${error instanceof Error ? error.message : String(error)}`,
+      message: `asset video realpath failed: ${error?.code ?? 'unknown'}`,
     }
   }
 
@@ -186,7 +186,7 @@ function verifyAssetVideoFile(file, paths) {
       return {
         ok: false,
         reason: 'path-denied',
-        message: `asset vault verification failed: ${error instanceof Error ? error.message : String(error)}`,
+        message: `asset vault verification failed: ${error?.code ?? 'unknown'}`,
       }
     }
   }

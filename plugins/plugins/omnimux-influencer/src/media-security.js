@@ -33,7 +33,7 @@ const FORBIDDEN_EXACT_BASENAMES = new Set([
 ])
 
 const FORBIDDEN_SYSTEM_ROOTS = ['/etc', '/private/etc', '/proc', '/sys', '/dev']
-const ALLOWED_VIDEO_FTYP_BRANDS = new Set(['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'avc1', 'mp41', 'mp42', 'mp71', 'm4v ', 'm4a ', 'm4b ', 'f4v ', 'dash'])
+const ALLOWED_VIDEO_FTYP_BRANDS = new Set(['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'avc1', 'mp41', 'mp42', 'mp71', 'm4v ', 'f4v ', 'dash'])
 
 /**
  * Sniff magic bytes of a raster image or supported video payload.
@@ -106,6 +106,9 @@ export function sniffMediaFormat(buf) {
       }
       if (brands.some((b) => b === 'heif' || b === 'mif1' || b === 'msf1')) {
         return { ext: '.heif', mime: 'image/heif', kind: 'image' }
+      }
+      if (majorBrand === 'm4a ' || majorBrand === 'm4b ') {
+        return null
       }
       if (majorBrand === 'qt  ') {
         return { ext: '.mov', mime: 'video/quicktime', kind: 'video' }

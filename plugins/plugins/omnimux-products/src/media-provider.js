@@ -43,6 +43,7 @@ const ALLOWED_MEDIA_MIME_BY_EXT = Object.freeze({
   '.webm': 'video/webm',
   '.mkv': 'video/x-matroska',
   '.avi': 'video/x-msvideo',
+  '.flv': 'video/x-flv',
   '.mp3': 'audio/mpeg',
   '.m4a': 'audio/mp4',
   '.aac': 'audio/aac',
@@ -50,6 +51,7 @@ const ALLOWED_MEDIA_MIME_BY_EXT = Object.freeze({
   '.flac': 'audio/flac',
   '.ogg': 'audio/ogg',
   '.opus': 'audio/ogg',
+  '.aiff': 'audio/aiff',
 })
 
 function mediaError(code, message) {
@@ -135,6 +137,22 @@ function sniffVerifiedProductMime(head, fileName) {
       && (head[1] & 0xf6) === 0xf0
       && ((head[2] >> 2) & 0x0f) !== 0x0f
     if (isAdtsFrame) return expectedMime
+  }
+  if (ext === '.flv' && head.length >= 9) {
+    if (
+      head.subarray(0, 3).toString('ascii') === 'FLV'
+      && head[3] === 0x01
+      && (head[4] & 0xfa) === 0
+      && head.readUInt32BE(5) >= 9
+    ) {
+      return expectedMime
+    }
+  }
+  if (ext === '.aiff' && head.length >= 12) {
+    const form = head.subarray(8, 12).toString('ascii')
+    if (head.subarray(0, 4).toString('ascii') === 'FORM' && (form === 'AIFF' || form === 'AIFC')) {
+      return expectedMime
+    }
   }
   return null
 }

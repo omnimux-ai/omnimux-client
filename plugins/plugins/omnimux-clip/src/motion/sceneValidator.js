@@ -166,7 +166,7 @@ function validateAssets(rawAssets, errors) {
       const isLocalAtRef = trimmedRef.startsWith('@/')
         || trimmedRef.startsWith('@~/')
         || (trimmedRef.length >= 3 && trimmedRef[0] === '@' && trimmedRef[1] === '~' && trimmedRef.charCodeAt(2) === 92)
-        || /^@"[\\/~]|^@[A-Za-z]:[\\/]/.test(trimmedRef)
+        || /^@"(?:[\\/~]|[A-Za-z]:[\\/])|^@[A-Za-z]:[\\/]/.test(trimmedRef)
       if (!trimmedRef || isLocalAtRef || (!trimmedRef.startsWith('@') && !trimmedRef.startsWith('asset:') && !trimmedRef.startsWith('rival:'))) {
         errors.push(`${label}.ref must be a valid virtual media reference`)
         return

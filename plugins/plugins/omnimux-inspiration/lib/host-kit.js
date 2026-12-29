@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: ab4c0a5e6b72c9cb438a700a6c873650732998571924a6b413106726f7312aec
+// Generated from @omnimux/host-kit; source-sha256: 054a9479ac2602d1509e264bc80483a82552e90b9e32a2167c355f93ce474dce
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -1633,8 +1633,8 @@ function createLoopbackCdpClient(wsOrUrl, opts = {}) {
 
 // src/managed-media-provider.js
 import { createHash } from "node:crypto";
-import { constants as fsConstants, lstatSync, realpathSync } from "node:fs";
-import { open, stat as stat2 } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { lstat, open, realpath, stat as stat2 } from "node:fs/promises";
 import { basename as basename2, extname, isAbsolute, join as join5, parse as parsePath, relative, resolve, sep } from "node:path";
 var BLOCK_BYTES = 256 * 1024;
 var INTEGRITY_CACHE_CAPACITY = 128;
@@ -1661,13 +1661,15 @@ var ALLOWED_MANAGED_MEDIA_MIME_BY_EXT = Object.freeze({
   ".webm": "video/webm",
   ".mkv": "video/x-matroska",
   ".avi": "video/x-msvideo",
+  ".flv": "video/x-flv",
   ".mp3": "audio/mpeg",
   ".m4a": "audio/mp4",
   ".aac": "audio/aac",
   ".wav": "audio/wav",
   ".flac": "audio/flac",
   ".ogg": "audio/ogg",
-  ".opus": "audio/ogg"
+  ".opus": "audio/ogg",
+  ".aiff": "audio/aiff"
 });
 function mediaError(code, message) {
   const error = new Error(message);
@@ -1699,16 +1701,16 @@ function isSafeRelativePosixPath(value) {
 function toPosixRel(rel) {
   return rel.split(sep).join("/");
 }
-function hasOsOnlySymlinkRoot(configuredRoot) {
+async function hasOsOnlySymlinkRoot(configuredRoot) {
   const { root } = parsePath(configuredRoot);
   const parts = configuredRoot.slice(root.length).split(sep).filter(Boolean);
   let current = root;
   for (let i = 0; i < parts.length; i += 1) {
     current = join5(current, parts[i]);
-    const st = lstatSync(current);
+    const st = await lstat(current);
     if (st.isSymbolicLink()) {
       if (process.platform === "darwin" && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
-        if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue;
+        if (await realpath(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue;
       }
       return false;
     }
@@ -1786,11 +1788,20 @@ function sniffManagedMediaMime(head, fileName) {
     } else if (ext === ".aac") {
       const isAdts = head.length >= 7 && head[0] === 255 && (head[1] & 246) === 240 && (head[2] >> 2 & 15) !== 15;
       if (isAdts) detected = "audio/aac";
+    } else if (ext === ".flv" && head.length >= 9) {
+      if (head.subarray(0, 3).toString("ascii") === "FLV" && head[3] === 1 && (head[4] & 250) === 0 && head.readUInt32BE(5) >= 9) {
+        detected = "video/x-flv";
+      }
+    } else if (ext === ".aiff" && head.length >= 12) {
+      const form = head.subarray(8, 12).toString("ascii");
+      if (head.subarray(0, 4).toString("ascii") === "FORM" && (form === "AIFF" || form === "AIFC")) {
+        detected = "audio/aiff";
+      }
     }
   }
   return detected === expectedMime ? detected : null;
 }
-function verifyContainedFile(candidate, rootDir) {
+async function verifyContainedFile(candidate, rootDir) {
   if (typeof rootDir !== "string" || !rootDir.trim()) {
     return { ok: false, reason: "path-denied", message: "managed media directory is not configured" };
   }
@@ -1800,7 +1811,7 @@ function verifyContainedFile(candidate, rootDir) {
   const configuredRoot = resolve(rootDir);
   let realRoot;
   try {
-    realRoot = realpathSync(configuredRoot);
+    realRoot = await realpath(configuredRoot);
   } catch (error) {
     if (error?.code !== "ENOENT") {
       console.debug("[host-kit] managed media root realpath failed:", error?.code ?? "unknown");
@@ -1820,13 +1831,13 @@ function verifyContainedFile(candidate, rootDir) {
     return { ok: false, reason: "path-denied", message: "managed media path must point to a file" };
   }
   try {
-    if (!hasOsOnlySymlinkRoot(configuredRoot)) {
+    if (!await hasOsOnlySymlinkRoot(configuredRoot)) {
       return { ok: false, reason: "path-denied", message: "symlinked managed media root is not allowed" };
     }
     let current = realRoot;
     for (let i = 0; i < parts.length; i += 1) {
       current = join5(current, parts[i]);
-      const st = lstatSync(current);
+      const st = await lstat(current);
       if (st.isSymbolicLink()) {
         return { ok: false, reason: "path-denied", message: "symlinked managed media path is not allowed" };
       }
@@ -1837,7 +1848,7 @@ function verifyContainedFile(candidate, rootDir) {
         return { ok: false, reason: "path-denied", message: "managed media target is not a readable regular file" };
       }
     }
-    const realTarget = realpathSync(current);
+    const realTarget = await realpath(current);
     if (!isStrictlyInside(realRoot, realTarget)) {
       return { ok: false, reason: "path-denied", message: "resolved managed media path escapes root" };
     }
@@ -2007,7 +2018,7 @@ function createManagedMediaDirProvider(options) {
       return { status: "access_denied", error: mediaError("invalid-media-handle", "Managed media handle is invalid.") };
     }
     const candidate = join5(resolve(target.rootDir), ...target.rel.split("/"));
-    const verified = verifyContainedFile(candidate, target.rootDir);
+    const verified = await verifyContainedFile(candidate, target.rootDir);
     if (!verified.ok) {
       if (verified.reason === "not-found") {
         return { status: "not_found", error: mediaError("media-not-found", "Managed media file was not found.") };
@@ -2129,7 +2140,7 @@ function createManagedMediaDirProvider(options) {
       }
       let denial = null;
       for (const item of candidates) {
-        const verified = verifyContainedFile(item.absPath, item.rootDir);
+        const verified = await verifyContainedFile(item.absPath, item.rootDir);
         if (!verified.ok) {
           if (verified.reason === "path-denied") {
             if (matchedUrl?.rel) return verified;
