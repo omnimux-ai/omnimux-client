@@ -82,3 +82,12 @@
   - 原断言：`paths` 数组不包含 `/omnimux/creative-briefs/pending` 与 `/omnimux/creative-briefs/`。
   - 必须改的理由：本需求在 `http-wiring.js` 中挂载了带鉴权的创作确认卡接口 `GET /omnimux/creative-briefs/pending` 与 `POST /omnimux/creative-briefs/:id/resolve`。
   - 新期望证据：按实际挂载顺序补入 `exact:/omnimux/creative-briefs/pending` 与 `prefix:/omnimux/creative-briefs/`，`http-routes.test.js` 12/12 通过。
+
+## 回归验证
+
+### 创作提问卡与悬浮岛 UI01/UI04 及 IconButton 导出对齐
+
+- 输入范围：`plugins/plugins/omnimux/src/client/creative-question/CreativeQuestionComposer.jsx`、`NeedsYouIsland.jsx` 中的全部按钮控件、关闭图标以及 `dsh-ui-kit` 模块导出引用。
+- 性质：新增客户端视图全部消费 `dsh-ui-kit` 的 `Button` / `IconButton` 与内联 SVG 矢量图标（零原生 `<button>`、零 Unicode `×` 字符），且 `IconButton` 从导出该符号的 `dsh-ui-kit` 主入口引入，使 `build:all` 与 `scan-ui-gates` 均通过。
+- 原回归：`plugins/scripts/scan-ui-gates.test.mjs`
+- 覆盖边界：原回归在 CI（run `52512894227`）捕获 `UI01`（7 处原生 `<button>`）与 `UI04`（2 处 `×` 字符），改用 `Button` / `IconButton` 与内联 SVG 后退出码为 0（0 严重违规）；`IconButton` 子路径导出缺失由 `omnimux` 构建阶段 esbuild 拦截，修正为 `dsh-ui-kit` 主入口后 `build:all` 15/15 通过；真实桌面浏览器视觉仍需在隔离 Dev 环境复核。
