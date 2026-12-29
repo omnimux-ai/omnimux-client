@@ -12,6 +12,7 @@
  */
 
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import type { PairingPendingInfo } from './protocol.ts'
 
 /** How long one pending request stays approvable. */
 export const PAIRING_TTL_MS = 120_000
@@ -210,6 +211,19 @@ export class PairingRequests {
     return 'unknown'
   }
 
+  /** Return the live pending request with its one-time CSRF token for the authenticated Host overlay. */
+  pendingForHost(): PairingPendingInfo | null {
+    const request = this.current
+    if (request === null || request.consumed || request.approved || request.cancelled) return null
+    if (request.csrfToken === '' || this.now() >= request.expiresAt) return null
+    return {
+      requestId: request.id,
+      code: shortCode(request.id),
+      csrfToken: request.csrfToken,
+      expiresAt: request.expiresAt,
+    }
+  }
+
   /** Read the state the extension polls for. */
   poll(id: string): PairingPoll {
     const request = this.current
@@ -330,6 +344,14 @@ const PAIRING_COPY = {
     expired: '此配对请求已过期，请在浏览器扩展中重新发起',
     unauthorized: '授权请求未通过校验，请重试或在扩展中重新发起',
     failed: '请求失败，请检查 OmniMux 桌面端后重试',
+    hopTitle: '正在前往授权确认页',
+    hopHint: '如果页面没有自动跳转，请点击下方继续',
+    hopContinue: '继续',
+    desktopTitle: '请在 OmniMux 桌面端确认授权',
+    desktopCodeLabel: '授权码',
+    desktopHint: '切换到已打开的 OmniMux 桌面端窗口，核对授权码后点击确认授权',
+    desktopSubhint: '若已在当前浏览器登录本机 OmniMux，可点击重新检测',
+    recheck: '重新检测',
   },
   en: {
     title: 'Pair browser extension',
@@ -342,8 +364,150 @@ const PAIRING_COPY = {
     expired: 'This pairing request has expired. Start again from the browser extension.',
     unauthorized: 'Authorization check failed. Retry or start again from the extension.',
     failed: 'Request failed. Check the OmniMux desktop app and try again.',
+    hopTitle: 'Opening pairing confirmation',
+    hopHint: 'If this page does not redirect automatically, click Continue below.',
+    hopContinue: 'Continue',
+    desktopTitle: 'Approve in OmniMux Desktop',
+    desktopCodeLabel: 'Pairing code',
+    desktopHint: 'Switch to the open OmniMux Desktop window, check the code, and click Authorize.',
+    desktopSubhint: 'If you are already signed in to local OmniMux in this browser, click Check again.',
+    recheck: 'Check again',
   },
 } as const
+
+function buildSameOriginStartHopUrl(requestId: string): string {
+  const safeId = typeof requestId === 'string' ? requestId : ''
+  return `/ext/pair/start?request=${encodeURIComponent(safeId)}&hop=1`
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/gu, '&amp;')
+    .replace(/"/gu, '&quot;')
+    .replace(/</gu, '&lt;')
+    .replace(/>/gu, '&gt;')
+}
+
+/**
+ * Secret-free same-origin navigation hop for cross-site / same-site top-level arrivals.
+ * Re-enters `/ext/pair/start?request=<id>&hop=1` as a same-origin navigation so browsers
+ * attach `SameSite=Strict` Host session cookies without relaxing `/ext/pair` checks.
+ */
+export function pairingStartHopHtml(
+  requestId: string,
+  options?: { locale?: string },
+): string {
+  const opts = options && typeof options === 'object' ? options : {}
+  const lang: 'zh' | 'en' = String(opts.locale ?? 'zh').toLowerCase().startsWith('en') ? 'en' : 'zh'
+  const copy = PAIRING_COPY[lang]
+  const htmlLang = lang === 'en' ? 'en' : 'zh-CN'
+  const target = buildSameOriginStartHopUrl(requestId)
+  const targetJson = escapeInlineScriptJson(target)
+  const targetAttr = escapeHtmlAttr(target)
+
+  return `<!DOCTYPE html>
+<html lang="${htmlLang}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${copy.hopTitle}</title>
+<style>
+ :root{color-scheme:dark light;--bg:var(--dsw-alias-bg-base,Canvas);--fg:var(--dsw-alias-label-primary,CanvasText);--muted:var(--dsw-alias-label-tertiary,GrayText);--border:var(--dsw-alias-border-l2,ButtonBorder)}
+ body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+   background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,"PingFang SC",Arial,sans-serif}
+ .card{width:min(420px,92vw);text-align:center}
+ .title{font-size:16px;font-weight:600;margin:0 0 8px}
+ .hint{color:var(--muted);font-size:13px;margin:0 0 18px}
+ .link{display:inline-flex;align-items:center;justify-content:center;min-width:120px;padding:10px 20px;border-radius:11px;border:1px solid var(--border);color:var(--fg);text-decoration:none;font-size:14px;font-weight:600}
+</style></head><body>
+<div class="card">
+  <h1 class="title">${copy.hopTitle}</h1>
+  <p class="hint">${copy.hopHint}</p>
+  <a class="link" href="${targetAttr}">${copy.hopContinue}</a>
+</div>
+<script>
+  const csrfToken = "";
+  const nextUrl = ${targetJson};
+  window.location.replace(nextUrl);
+</script>
+</body></html>`
+}
+
+/**
+ * Secret-free desktop guidance page shown when the browser has no Host session cookie.
+ * Never embeds a CSRF token or approval controls.
+ */
+export function pairingDesktopGuidanceHtml(
+  requestId: string,
+  code: string = shortCode(requestId),
+  options?: PairingPageOptions,
+): string {
+  const safeId = typeof requestId === 'string' ? requestId : ''
+  const safeCode = typeof code === 'string' ? code : shortCode(safeId)
+  const opts = options && typeof options === 'object' ? options : {}
+  const lang: 'zh' | 'en' = String(opts.locale ?? 'zh').toLowerCase().startsWith('en') ? 'en' : 'zh'
+  const copy = PAIRING_COPY[lang]
+  const status: PairingPageStatus = opts.status
+    ?? (opts.expired === true || safeId.trim() === '' ? 'expired' : 'pending')
+  const isInactive = status !== 'pending' || safeId.trim() === ''
+  const inactiveMessage = status === 'approved'
+    ? copy.approvedDone
+    : status === 'cancelled'
+      ? copy.cancelledDone
+      : copy.expired
+  const htmlLang = lang === 'en' ? 'en' : 'zh-CN'
+  const idJson = escapeInlineScriptJson(safeId)
+  const shown = escapeInlineScriptJson(safeCode)
+  const recheckUrl = escapeInlineScriptJson(buildSameOriginStartHopUrl(safeId))
+
+  return `<!DOCTYPE html>
+<html lang="${htmlLang}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${copy.title}</title>
+<style>
+ :root{color-scheme:dark light;--bg:var(--dsw-alias-bg-base,Canvas);--fg:var(--dsw-alias-label-primary,CanvasText);--muted:var(--dsw-alias-label-tertiary,GrayText);--border:var(--dsw-alias-border-l2,ButtonBorder);--err:var(--dsw-alias-state-error-primary,coral)}
+ @media (prefers-color-scheme:light){
+   :root{--err:var(--dsw-alias-state-error-primary,crimson)}
+ }
+ body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+   background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,"PingFang SC",Arial,sans-serif}
+ .card{width:min(420px,92vw);text-align:center}
+ .title{font-size:18px;font-weight:600;margin:0 0 12px}
+ .label{color:var(--muted);font-size:12.5px;margin-bottom:8px}
+ .code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:30px;font-weight:700;letter-spacing:0.22em;text-indent:0.22em;margin:0 0 10px}
+ .hint{color:var(--muted);font-size:13px;margin:0 0 6px}
+ .subhint{color:var(--muted);font-size:12px;margin:0 0 22px}
+ .row{display:flex;justify-content:center}
+ button{min-width:140px;font:inherit;font-weight:600;font-size:14px;border-radius:11px;padding:11px 20px;cursor:pointer;color:var(--fg);background:transparent;border:1px solid var(--border)}
+ button:hover{transform:translateY(-1px)}
+ #done{margin-top:20px;color:var(--muted);font-size:13px}
+ #done.is-expired{color:var(--err)}
+</style></head><body>
+<div class="card">
+${isInactive
+  ? `  <div id="done" class="${status === 'approved' || status === 'cancelled' ? '' : 'is-expired'}" role="status">${inactiveMessage}</div>
+<script>
+  const requestId = ${idJson};
+  const csrfToken = "";
+</script>`
+  : `  <h1 class="title">${copy.desktopTitle}</h1>
+  <div class="label">${copy.desktopCodeLabel}</div>
+  <div class="code" id="code"></div>
+  <p class="hint">${copy.desktopHint}</p>
+  <p class="subhint">${copy.desktopSubhint}</p>
+  <div class="row">
+    <button id="recheck" type="button">${copy.recheck}</button>
+  </div>
+<script>
+  const requestId = ${idJson};
+  const csrfToken = "";
+  const recheckUrl = ${recheckUrl};
+  document.getElementById('code').textContent = ${shown};
+  document.getElementById('recheck').addEventListener('click', function () {
+    window.location.replace(recheckUrl);
+  });
+</script>`}
+</div>
+</body></html>`
+}
 
 export function pairingPageHtml(
   requestId: string,

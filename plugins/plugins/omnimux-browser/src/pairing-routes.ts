@@ -12,6 +12,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import {
   BRIDGE_PAIR_PATH,
+  BRIDGE_PAIR_START_PATH,
+  BRIDGE_PAIR_PENDING_PATH,
   BRIDGE_PAIR_APPROVE_PATH,
   BRIDGE_PAIR_CANCEL_PATH,
   BRIDGE_PAIR_REQUEST_PATH,
@@ -19,8 +21,17 @@ import {
   BRIDGE_PATH,
   BRIDGE_STATUS_PATH,
   type BridgeStatus,
+  type PairingPendingResponse,
 } from './protocol.ts'
-import { PairingRequests, pairingApprovalAllowed, pairingPageHtml, pairingRequestAllowed, shortCode } from './pairing.ts'
+import {
+  PairingRequests,
+  pairingApprovalAllowed,
+  pairingDesktopGuidanceHtml,
+  pairingPageHtml,
+  pairingRequestAllowed,
+  pairingStartHopHtml,
+  shortCode,
+} from './pairing.ts'
 
 /** What the routes need from the host. */
 export interface PairingRouteDeps {
@@ -121,6 +132,18 @@ function secFetchSiteNotCrossSite(req: IncomingMessage): boolean {
   return value !== 'cross-site'
 }
 
+function readSingleHeader(req: IncomingMessage, name: string): string | undefined {
+  const raw = req.headers[name]
+  if (Array.isArray(raw)) return undefined
+  const value = raw?.trim().toLowerCase()
+  return value === undefined || value === '' ? undefined : value
+}
+
+function isTopLevelDocumentNavigation(req: IncomingMessage): boolean {
+  return readSingleHeader(req, 'sec-fetch-mode') === 'navigate'
+    && readSingleHeader(req, 'sec-fetch-dest') === 'document'
+}
+
 function hostHeaderAllowed(req: IncomingMessage, port: number): boolean {
   const raw = req.headers.host
   const value = (Array.isArray(raw) ? raw[0] : raw)?.trim().toLowerCase()
@@ -181,6 +204,112 @@ export function createPairingRoutes(deps: PairingRouteDeps): PairingWebRoute[] {
     },
   }
 
+  const startRoute: PairingWebRoute = {
+    kind: 'exact',
+    path: BRIDGE_PAIR_START_PATH,
+    auth: 'anonymous',
+    handler: (req, res, peer) => {
+      if (!hostHeaderAllowed(req, deps.port()) || !pairingRequestAllowed(req.socket.remoteAddress, req.headers.origin, deps.isLoopback)) {
+        sendText(res, 403, 'forbidden')
+        return
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendText(res, 405, 'method not allowed')
+        return
+      }
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const id = url.searchParams.get('request') ?? ''
+      const hopped = url.searchParams.get('hop') === '1'
+      const site = normalizedSecFetchSite(req)
+      const locale = resolvePairingLocale(deps, req)
+
+      const hasExtensionOrigin = req.headers.origin !== undefined
+      if (site === 'cross-site' || site === 'same-site' || hasExtensionOrigin) {
+        if ((site === 'cross-site' || site === 'same-site') && !isTopLevelDocumentNavigation(req)) {
+          sendText(res, 403, 'forbidden')
+          return
+        }
+        if (!hopped) {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...NO_STORE, ...PAGE_SECURITY_HEADERS })
+          res.end(req.method === 'HEAD' ? undefined : pairingStartHopHtml(id, { locale }))
+          return
+        }
+        const rejection = hostRejectionStatus(deps, req, peer)
+        if (rejection === 503) {
+          sendText(res, 503, 'auth unavailable')
+          return
+        }
+        const state = requests.hostState(id)
+        const pending = state === 'pending'
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...NO_STORE, ...PAGE_SECURITY_HEADERS })
+        res.end(req.method === 'HEAD' ? undefined : pairingDesktopGuidanceHtml(
+          pending ? id : '',
+          pending ? shortCode(id) : '——————',
+          { locale, expired: !pending, status: state },
+        ))
+        return
+      }
+
+      if (!secFetchSiteAllowed(req)) {
+        sendText(res, 403, 'forbidden')
+        return
+      }
+
+      const rejection = hostRejectionStatus(deps, req, peer)
+      if (rejection === 503) {
+        sendText(res, 503, 'auth unavailable')
+        return
+      }
+      if (rejection === undefined) {
+        res.writeHead(303, {
+          location: `${BRIDGE_PAIR_PATH}?request=${encodeURIComponent(id)}`,
+          ...NO_STORE,
+          'referrer-policy': 'no-referrer',
+        })
+        res.end()
+        return
+      }
+      const state = requests.hostState(id)
+      const pending = state === 'pending'
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...NO_STORE, ...PAGE_SECURITY_HEADERS })
+      res.end(req.method === 'HEAD' ? undefined : pairingDesktopGuidanceHtml(
+        pending ? id : '',
+        pending ? shortCode(id) : '——————',
+        { locale, expired: !pending, status: state },
+      ))
+    },
+  }
+
+  const pendingRoute: PairingWebRoute = {
+    kind: 'exact',
+    path: BRIDGE_PAIR_PENDING_PATH,
+    auth: 'required',
+    handler: (req, res, peer) => {
+      const rejection = hostRejectionStatus(deps, req, peer)
+      if (rejection !== undefined) {
+        sendJson(res, rejection, { error: rejection === 503 ? 'auth-unavailable' : 'unauthorized' })
+        return
+      }
+      const port = deps.port()
+      if (
+        !deps.isLoopback(req.socket.remoteAddress)
+        || !secFetchSiteAllowed(req)
+        || !strictLoopbackHostHeader(req, port)
+        || !sameHostLoopbackOrigin(req, port)
+      ) {
+        sendText(res, 403, 'forbidden')
+        return
+      }
+      if (req.method !== 'GET') {
+        sendText(res, 405, 'method not allowed')
+        return
+      }
+      sendJson(res, 200, {
+        pending: requests.pendingForHost(),
+      } satisfies PairingPendingResponse)
+    },
+  }
+
   const requestRoute: PairingWebRoute = {
     kind: 'exact',
     path: BRIDGE_PAIR_REQUEST_PATH,
@@ -198,7 +327,7 @@ export function createPairingRoutes(deps: PairingRouteDeps): PairingWebRoute[] {
       sendJson(res, 200, {
         requestId: request.id,
         code: shortCode(request.id),
-        approveUrl: `http://127.0.0.1:${deps.port()}${BRIDGE_PAIR_PATH}?request=${encodeURIComponent(request.id)}`,
+        approveUrl: `http://127.0.0.1:${deps.port()}${BRIDGE_PAIR_START_PATH}?request=${encodeURIComponent(request.id)}`,
       })
     },
   }
@@ -328,7 +457,7 @@ export function createPairingRoutes(deps: PairingRouteDeps): PairingWebRoute[] {
     },
   }
 
-  return [pageRoute, requestRoute, approveRoute, cancelRoute, statusRoute]
+  return [pageRoute, startRoute, pendingRoute, requestRoute, approveRoute, cancelRoute, statusRoute]
 }
 
 /** Dependencies for the host-authenticated bridge connection status route. */

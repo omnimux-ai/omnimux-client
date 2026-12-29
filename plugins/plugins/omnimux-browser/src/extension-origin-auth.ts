@@ -14,6 +14,7 @@
 import type { WebAdmission, WebAuthPolicy, WebAuthRequest } from '@deepseek-ai/dsh-host-webserver'
 import {
   BRIDGE_CONFIG_PATH,
+  BRIDGE_PAIR_START_PATH,
   BRIDGE_PAIR_REQUEST_PATH,
   BRIDGE_PAIR_STATUS_PATH,
   BRIDGE_PATH,
@@ -94,7 +95,48 @@ export function authorizeExtensionBridgeRequest(
   deps: ExtensionOriginAuthDeps,
 ): WebAdmission | undefined {
   if (policy !== 'anonymous') return undefined
-  if (!EXTENSION_ANONYMOUS_PATHS.has(request.url.pathname)) return undefined
+  const pathname = request.url.pathname
+  const isPairStart = pathname === BRIDGE_PAIR_START_PATH
+  if (!isPairStart && !EXTENSION_ANONYMOUS_PATHS.has(pathname)) return undefined
+
+  if (isPairStart) {
+    if (request.transport !== 'http') return { kind: 'deny', status: 403 }
+
+    const origin = readHeader(request.headers, 'origin')
+    if (origin === MULTIPLE_HEADER) return { kind: 'deny', status: 403 }
+    if (origin !== undefined && !EXTENSION_ORIGIN_RE.test(origin.trim())) {
+      return { kind: 'deny', status: 403 }
+    }
+
+    const host = readHeader(request.headers, 'host')
+    if (host === MULTIPLE_HEADER || typeof host !== 'string') return { kind: 'deny', status: 403 }
+    const normalizedHost = host.trim()
+    if (normalizedHost === '') return { kind: 'deny', status: 403 }
+
+    const remoteAddress = (request.socket as { readonly remoteAddress?: string } | undefined)?.remoteAddress
+    if (!deps.isLoopback(remoteAddress)) return { kind: 'deny', status: 403 }
+    if (!isLoopbackHostForPort(normalizedHost, deps.port())) return { kind: 'deny', status: 403 }
+
+    const secFetchSite = readHeader(request.headers, 'sec-fetch-site')
+    if (secFetchSite === MULTIPLE_HEADER) return { kind: 'deny', status: 403 }
+    const normalizedSite = typeof secFetchSite === 'string' ? secFetchSite.trim().toLowerCase() : undefined
+    const method = (request.method ?? '').toUpperCase()
+    if (normalizedSite === 'cross-site' || normalizedSite === 'same-site') {
+      if (method !== 'GET' && method !== 'HEAD') return { kind: 'deny', status: 403 }
+      const mode = readHeader(request.headers, 'sec-fetch-mode')
+      const dest = readHeader(request.headers, 'sec-fetch-dest')
+      if (mode === MULTIPLE_HEADER || dest === MULTIPLE_HEADER) return { kind: 'deny', status: 403 }
+      if (mode?.trim().toLowerCase() !== 'navigate' || dest?.trim().toLowerCase() !== 'document') {
+        return { kind: 'deny', status: 403 }
+      }
+      return { kind: 'allow' }
+    }
+    if (origin !== undefined) {
+      if (method !== 'GET' && method !== 'HEAD') return { kind: 'deny', status: 403 }
+      return { kind: 'allow' }
+    }
+    return undefined
+  }
 
   const origin = readHeader(request.headers, 'origin')
   if (origin === MULTIPLE_HEADER) return { kind: 'deny', status: 403 }

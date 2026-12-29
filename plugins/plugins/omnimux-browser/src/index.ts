@@ -761,6 +761,48 @@ function mountBridge(
   }
   const authorizeHost = (req: unknown, peer: unknown): 401 | 403 | 503 | undefined => {
     if (peer !== undefined) return undefined
+    const bail = (ctx as unknown as {
+      bail?: (thisArg: unknown, event: string, ...args: unknown[]) => unknown
+    }).bail
+    if (typeof bail === 'function' && ctx.webServer !== undefined && req && typeof req === 'object') {
+      const httpReq = req as { headers?: Record<string, unknown>; method?: string; url?: string; socket?: unknown }
+      let target: URL
+      try {
+        target = new URL(httpReq.url ?? '/', 'http://x')
+      } catch {
+        return 403
+      }
+      try {
+        const abort = new AbortController()
+        const admission = bail.call(ctx, ctx.webServer, 'webserver/authorize', {
+          headers: httpReq.headers ?? {},
+          method: httpReq.method,
+          url: target,
+          transport: 'http',
+          signal: abort.signal,
+          socket: httpReq.socket,
+        }, 'required') as { kind?: string; status?: number; peer?: { signal?: { aborted?: boolean } } } | undefined
+        if (admission && typeof admission === 'object') {
+          if (admission.kind === 'allow' && admission.peer !== undefined && !admission.peer?.signal?.aborted) {
+            return undefined
+          }
+          if (admission.kind === 'deny') {
+            const status = admission.status
+            return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599
+              ? (status as 401 | 403 | 503)
+              : 403
+          }
+          return 503
+        }
+      } catch (err) {
+        const errorName = err instanceof Error ? err.name : 'Error'
+        const logger = (ctx as unknown as {
+          logger?: (name: string) => { warn?: (message: string) => void }
+        }).logger
+        logger?.('omnimux-browser')?.warn?.(`webserver/authorize check failed (${errorName}); failing closed with 503`)
+        return 503
+      }
+    }
     const conn = ctx.get?.('connection') as {
       requestRejection?: (request: unknown) => number | undefined
     } | undefined
