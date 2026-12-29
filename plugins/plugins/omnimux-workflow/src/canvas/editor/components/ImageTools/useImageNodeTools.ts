@@ -723,7 +723,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       if (id === 'hd_upscale') {
         return {
           key: 'image-hd-upscale',
-          label: t('imgTool.hdUpscale.title'),
+          label: t('imgTool.hdUpscale.shortLabel'),
           icon: Maximize2,
           section: 'primary',
           title: t('imgTool.hdUpscale.title'),

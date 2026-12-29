@@ -17,6 +17,7 @@ import {
   type ImageWatermarkMethod,
 } from '../../../../shared/imageTools/imageWatermarkContract.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
 
 export interface ImageWatermarkSubmitPayload {
   regions: ImageWatermarkBox[];
@@ -232,7 +233,8 @@ export const ImageWatermarkRemoveOverlay: React.FC<ImageWatermarkRemoveOverlayPr
 
   if (!open || !imageUrl || typeof document === 'undefined') return null;
 
-  const portalRoot = document.querySelector('.wf-canvas-root') ?? document.body;
+  const portalRoot = getImageToolOverlayPortalRoot();
+  if (!portalRoot) return null;
   const stageRect = computeContainedImageRect(
     Math.max(0, containerSize.width - 24),
     Math.max(0, containerSize.height - 24),
@@ -281,7 +283,7 @@ export const ImageWatermarkRemoveOverlay: React.FC<ImageWatermarkRemoveOverlayPr
 
   return createPortal(
     <div
-      className="wf-imgtool-backdrop nodrag nowheel nopan"
+      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
       role="dialog"
       aria-modal="true"
       aria-label={t('imgTool.watermark.title')}

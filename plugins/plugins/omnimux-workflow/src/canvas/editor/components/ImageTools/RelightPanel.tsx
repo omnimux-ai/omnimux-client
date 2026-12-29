@@ -14,6 +14,7 @@ import {
   type RelightParams,
 } from '../../../../shared/imageTools/relightPrompt.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
 import { RelightSphereGizmo } from './RelightSphereGizmo';
 
 export interface RelightPanelProps {
@@ -67,14 +68,12 @@ export const RelightPanel: React.FC<RelightPanelProps> = ({
   if (!open || !imageUrl) return null;
 
   const activeModel = resolveImageEditModel(catalog, selectedModelId || undefined);
-  const portalRoot = typeof document !== 'undefined'
-    ? (document.querySelector('.wf-canvas-root') ?? document.body)
-    : null;
+  const portalRoot = getImageToolOverlayPortalRoot();
   if (!portalRoot) return null;
 
   return createPortal(
     <div
-      className="wf-imgtool-backdrop nodrag nowheel nopan"
+      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
       role="dialog"
       aria-modal="true"
       aria-label={t('imgTool.relight.title')}

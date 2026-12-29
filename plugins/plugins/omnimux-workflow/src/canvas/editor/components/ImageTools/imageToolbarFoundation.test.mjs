@@ -64,3 +64,31 @@ test('compositeAnnotationsToBlob cleans up resources and useImageNodeTools reset
   assert.doesNotMatch(toolsHookSrc, /const annotatingRef = useRef\(false\);/);
   assert.match(toolsHookSrc, /mode === 'annotate' && \(!previewUrl \|\| isOffline \|\| isGenerating\)/);
 });
+
+test('all 13 image-tool modal overlays portal to document.body with wf-canvas-root token scope', () => {
+  const portalHelperFiles = [
+    'CustomizeToolbarModal.tsx',
+    'ImageLightboxModal.tsx',
+    'ImageCropOverlay.tsx',
+    'ImageAnnotateOverlay.tsx',
+    'MultiAnglePanel.tsx',
+    'RelightPanel.tsx',
+    'EmotionAdjustOverlay.tsx',
+    'ImageMaskEditorOverlay.tsx',
+    'ElementEditOverlay.tsx',
+    'OutpaintOverlay.tsx',
+    'ImageWatermarkRemoveOverlay.tsx',
+  ];
+  for (const file of portalHelperFiles) {
+    const src = readFileSync(join(here, file), 'utf8');
+    assert.ok(!src.includes("document.querySelector('.wf-canvas-root')"), `${file} must not portal inside .wf-canvas-root`);
+    assert.ok(src.includes('getImageToolOverlayPortalRoot()'), `${file} must use getImageToolOverlayPortalRoot()`);
+    assert.ok(src.includes('wf-canvas-root'), `${file} backdrop must include wf-canvas-root token scope`);
+  }
+  for (const file of ['ImageUpscaleModal.tsx', 'ImageCutoutModal.tsx']) {
+    const src = readFileSync(join(here, file), 'utf8');
+    assert.ok(!src.includes("document.querySelector('.wf-canvas-root')"), `${file} must not portal inside .wf-canvas-root`);
+    assert.ok(src.includes('document.body'), `${file} must portal to document.body`);
+    assert.ok(src.includes('wf-canvas-root'), `${file} backdrop must include wf-canvas-root token scope`);
+  }
+});

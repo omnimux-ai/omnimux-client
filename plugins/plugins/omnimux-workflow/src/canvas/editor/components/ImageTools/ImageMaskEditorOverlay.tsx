@@ -25,6 +25,7 @@ import {
   type MaskToolKind,
 } from '../../../../shared/imageTools/maskEditPrompt.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
 import { MASK_GUIDE_COLOR, compositeMaskGuideBlob } from './maskCanvasCompositor.ts';
 
 export interface MaskEditorSubmitPayload {
@@ -215,9 +216,7 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
 
   if (!open || !imageUrl) return null;
 
-  const portalRoot = typeof document !== 'undefined'
-    ? (document.querySelector('.wf-canvas-root') ?? document.body)
-    : null;
+  const portalRoot = getImageToolOverlayPortalRoot();
   if (!portalRoot) return null;
 
   const toPoint = (clientX: number, clientY: number): MaskPoint | null => {
@@ -294,7 +293,7 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
 
   return createPortal(
     <div
-      className="wf-imgtool-backdrop nodrag nowheel nopan"
+      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
       role="dialog"
       aria-modal="true"
       aria-label={t(variant === 'erase' ? 'imgTool.mask.eraseTitle' : 'imgTool.mask.inpaintTitle')}

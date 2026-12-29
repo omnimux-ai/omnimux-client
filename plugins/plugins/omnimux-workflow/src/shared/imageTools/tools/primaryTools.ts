@@ -45,7 +45,7 @@ export const IMPORT_ONLY_IMAGE_TOOLS: readonly ImageToolMeta[] = Object.freeze([
     titleKey: 'pill.replace',
     category: 'primary',
     placement: 'pinnable',
-    defaultPinned: true,
+    defaultPinned: false,
     importOnly: true,
     order: 100,
   },

@@ -20,6 +20,7 @@ import {
   undoAnnotation,
 } from '../../../../shared/imageTools/annotateModel.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
 
 export interface ImageAnnotateOverlayProps {
   open: boolean;
@@ -248,14 +249,12 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
     }
     : undefined;
 
-  const portalRoot = typeof document !== 'undefined'
-    ? (document.querySelector('.wf-canvas-root') ?? document.body)
-    : null;
+  const portalRoot = getImageToolOverlayPortalRoot();
   if (!portalRoot) return null;
 
   return createPortal(
     <div
-      className="wf-imgtool-backdrop nodrag nowheel nopan"
+      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
       role="dialog"
       aria-modal="true"
       aria-label={t('imgTool.annotate.title')}

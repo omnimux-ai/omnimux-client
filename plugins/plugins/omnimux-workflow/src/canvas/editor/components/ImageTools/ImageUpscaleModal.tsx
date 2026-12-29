@@ -163,7 +163,7 @@ export const ImageUpscaleModal: React.FC<ImageUpscaleModalProps> = ({
 
   return createPortal(
     <div
-      className="wf-imgtool-upscale-backdrop nodrag nowheel nopan"
+      className="wf-imgtool-upscale-backdrop wf-canvas-root nodrag nowheel nopan"
       role="presentation"
       onPointerDown={stopToolbarNativeEvent}
       onMouseDown={(e) => {

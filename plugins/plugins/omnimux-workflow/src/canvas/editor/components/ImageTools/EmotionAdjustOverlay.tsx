@@ -17,6 +17,7 @@ import {
   type NormalizedFaceBox,
 } from '../../../../shared/imageTools/emotionMatrix.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
 import { EmotionFacePreview } from './EmotionFacePreview';
 
 export interface EmotionAdjustOverlayProps {
@@ -104,9 +105,7 @@ export const EmotionAdjustOverlay: React.FC<EmotionAdjustOverlayProps> = ({
   const activeCell = getEmotionCell(hoverCoord?.row ?? row, hoverCoord?.col ?? col);
   const selectedCell = getEmotionCell(row, col);
   const activeLabel = locale === 'en' ? activeCell.en : activeCell.zh;
-  const portalRoot = typeof document !== 'undefined'
-    ? (document.querySelector('.wf-canvas-root') ?? document.body)
-    : null;
+  const portalRoot = getImageToolOverlayPortalRoot();
   if (!portalRoot) return null;
 
   const toNormalized = (clientX: number, clientY: number): { x: number; y: number } | null => {
@@ -137,7 +136,7 @@ export const EmotionAdjustOverlay: React.FC<EmotionAdjustOverlayProps> = ({
 
   return createPortal(
     <div
-      className="wf-imgtool-backdrop nodrag nowheel nopan"
+      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
       role="dialog"
       aria-modal="true"
       aria-label={t('imgTool.emotion.title')}

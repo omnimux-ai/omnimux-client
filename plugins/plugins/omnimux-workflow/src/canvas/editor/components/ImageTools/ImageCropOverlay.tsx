@@ -13,6 +13,7 @@ import {
   resolveCropAspect,
 } from '../../../../shared/imageTools/cropMath.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
 
 export interface ImageCropOverlayProps {
   open: boolean;
@@ -124,14 +125,12 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
     dragRef.current = { handle, startX: event.clientX, startY: event.clientY, startRect: rect };
   };
 
-  const portalRoot = typeof document !== 'undefined'
-    ? (document.querySelector('.wf-canvas-root') ?? document.body)
-    : null;
+  const portalRoot = getImageToolOverlayPortalRoot();
   if (!portalRoot) return null;
 
   return createPortal(
     <div
-      className="wf-imgtool-backdrop nodrag nowheel nopan"
+      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
       role="dialog"
       aria-modal="true"
       aria-label={t('imgTool.crop.title')}

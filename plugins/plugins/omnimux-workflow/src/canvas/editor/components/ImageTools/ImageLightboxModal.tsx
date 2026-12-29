@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Maximize2, Minus, Plus, X } from 'lucide-react';
 import { useT } from '../../../i18n';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
 
 export interface ImageLightboxModalProps {
   open: boolean;
@@ -72,9 +73,12 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
 
   if (!open || !imageUrl) return null;
 
+  const portalRoot = getImageToolOverlayPortalRoot();
+  if (!portalRoot) return null;
+
   return createPortal(
     <div
-      className="wf-imgtool-lightbox nodrag nowheel nopan"
+      className="wf-imgtool-lightbox wf-canvas-root nodrag nowheel nopan"
       role="dialog"
       aria-modal="true"
       aria-label={label || t('imgTool.preview.title')}
@@ -147,6 +151,6 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
         </button>
       </div>
     </div>,
-    document.querySelector('.wf-canvas-root') ?? document.body,
+    portalRoot,
   );
 };
