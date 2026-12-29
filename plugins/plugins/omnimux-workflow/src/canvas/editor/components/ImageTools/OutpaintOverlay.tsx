@@ -249,6 +249,28 @@ export const OutpaintOverlay: React.FC<OutpaintOverlayProps> = ({
       }}
     >
       <div className="wf-imgtool-crop-dialog" onClick={(event) => event.stopPropagation()}>
+        <div className="wf-imgtool-crop-bar">
+          <button type="button" className="wf-imgtool-icon-btn" aria-label={t('imgTool.common.close')} onClick={handleClose}>
+            <X size={15} />
+          </button>
+          <span className="wf-imgtool-mask-title">{t('imgTool.outpaint.title')}</span>
+          <span className="wf-imgtool-bar-sep" aria-hidden="true" />
+          <div className="wf-imgtool-crop-ratios" role="group" aria-label={t('imgTool.outpaint.ratios')}>
+            {OUTPAINT_RATIO_PRESETS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                disabled={!naturalSize}
+                aria-pressed={preset === item.id}
+                className={`wf-imgtool-chip${preset === item.id ? ' wf-imgtool-chip--on' : ''}`}
+                onClick={() => handleSelectPreset(item.id)}
+              >
+                {item.id === 'original' ? t('imgTool.outpaint.original') : item.id}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="wf-imgtool-outpaint-stage">
           <div
             className="wf-imgtool-outpaint-frame"
@@ -302,56 +324,42 @@ export const OutpaintOverlay: React.FC<OutpaintOverlayProps> = ({
           </div>
         </div>
 
-        <div className="wf-imgtool-crop-bar wf-imgtool-outpaint-bar">
-          <button type="button" className="wf-imgtool-icon-btn" aria-label={t('imgTool.common.close')} onClick={handleClose}>
-            <X size={15} />
-          </button>
-          {models.length > 0 ? (
-            <select
-              className="wf-imgtool-select"
-              aria-label={t('imgTool.common.modelSelect')}
-              value={activeModel?.modelId ?? ''}
-              onChange={(e) => setSelectedModelId(e.target.value)}
-            >
-              {models.map((m) => (
-                <option key={m.modelId} value={m.modelId}>{m.label}</option>
-              ))}
-            </select>
-          ) : (
-            <span className="wf-imgtool-error-inline">{t('imgTool.common.noEditModel')}</span>
-          )}
-          <span className="wf-imgtool-bar-sep" aria-hidden="true" />
-          <div className="wf-imgtool-crop-ratios" role="group" aria-label={t('imgTool.outpaint.ratios')}>
-            {OUTPAINT_RATIO_PRESETS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                disabled={!naturalSize}
-                aria-pressed={preset === item.id}
-                className={`wf-imgtool-chip${preset === item.id ? ' wf-imgtool-chip--on' : ''}`}
-                onClick={() => handleSelectPreset(item.id)}
-              >
-                {item.id === 'original' ? t('imgTool.outpaint.original') : item.id}
-              </button>
-            ))}
-          </div>
+        <div className="wf-imgtool-action-card">
           <input
             type="text"
             value={userPrompt}
             aria-label={t('imgTool.outpaint.promptPlaceholder')}
             placeholder={t('imgTool.outpaint.promptPlaceholder')}
-            className="wf-imgtool-mask-prompt"
+            className="wf-imgtool-action-card__input"
             onChange={(e) => setUserPrompt(e.target.value)}
           />
-          <button
-            type="button"
-            className="wf-imgtool-btn wf-imgtool-btn--primary"
-            aria-label={t('imgTool.outpaint.submit')}
-            disabled={!activeModel || !canExpand || submitting}
-            onClick={() => void handleConfirm()}
-          >
-            <ArrowUp size={14} />
-          </button>
+          <div className="wf-imgtool-action-card__row">
+            <div className="wf-imgtool-action-card__params">
+              {models.length > 0 ? (
+                <select
+                  className="wf-imgtool-select"
+                  aria-label={t('imgTool.common.modelSelect')}
+                  value={activeModel?.modelId ?? ''}
+                  onChange={(e) => setSelectedModelId(e.target.value)}
+                >
+                  {models.map((m) => (
+                    <option key={m.modelId} value={m.modelId}>{m.label}</option>
+                  ))}
+                </select>
+              ) : (
+                <span className="wf-imgtool-error-inline">{t('imgTool.common.noEditModel')}</span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="wf-imgtool-btn wf-imgtool-btn--primary"
+              disabled={!activeModel || !canExpand || submitting}
+              onClick={() => void handleConfirm()}
+            >
+              <ArrowUp size={14} />
+              <span>{t('imgTool.outpaint.submit')}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>,
