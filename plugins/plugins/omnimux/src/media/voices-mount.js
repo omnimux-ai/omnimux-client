@@ -43,7 +43,8 @@ export function mountAudioVoices(ctx, opts) {
     async execute(args) {
       try {
         assertCapabilityEnabled(gate, VOICES_TOOL_NAME, 'tool');
-        return searchVoices(args);
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+        return searchVoices(safeArgs);
       } catch (error) {
         if (error instanceof OmnimuxError) throw error;
         return rethrow(error);

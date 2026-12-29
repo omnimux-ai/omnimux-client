@@ -646,4 +646,42 @@ describe('research video routing and fallback in fetchSocialData', () => {
       assert.equal(patCalled, false, `${nonRetryCode} must not fall back to withPat`)
     }
   })
+
+  it('extracts handles from profile URLs, forwards posts pagination extras, and refuses query fallback for posts', () => {
+    const ttPosts = resolveSocialDataModel({
+      platform: 'tiktok',
+      capability: 'posts',
+      url: 'https://www.tiktok.com/@creator_one?lang=en',
+      cursor: '1700000000',
+    })
+    assert.equal(ttPosts.value, 'creator_one')
+    assert.equal(ttPosts.extras.cursor, '1700000000')
+
+    const xPosts = resolveSocialDataModel({
+      platform: 'x',
+      capability: 'posts',
+      url: 'https://x.com/handle_two',
+      cursor: 'cur_abc',
+    })
+    assert.equal(xPosts.value, 'handle_two')
+    assert.equal(xPosts.extras.cursor, 'cur_abc')
+
+    const ytPosts = resolveSocialDataModel({
+      platform: 'youtube',
+      capability: 'posts',
+      url: 'https://www.youtube.com/@mkbhd',
+      continuation_token: 'tok_xyz',
+    })
+    assert.equal(ytPosts.value, '@mkbhd')
+    assert.equal(ytPosts.extras.continuation_token, 'tok_xyz')
+
+    assert.throws(
+      () => resolveSocialDataModel({ platform: 'x', capability: 'posts', url: 'https://x.com/home' }),
+      (err) => err instanceof OmnimuxError && err.code === 'omnimux-invalid-request',
+    )
+    assert.throws(
+      () => resolveSocialDataModel({ platform: 'tiktok', capability: 'posts', query: 'only_cursor' }),
+      (err) => err instanceof OmnimuxError && err.code === 'omnimux-invalid-request',
+    )
+  })
 })

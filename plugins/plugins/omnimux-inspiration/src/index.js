@@ -852,20 +852,21 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args, exec) {
-      const page = Math.max(1, Number(args.page) || 1)
-      const pageSize = Math.max(1, Math.min(100, Number(args.limit) || 20))
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const page = Math.max(1, Number(safeArgs.page) || 1)
+      const pageSize = Math.max(1, Math.min(100, Number(safeArgs.limit) || 20))
       const listRes = store.list({
-        q: args.query,
-        platform: args.platform,
-        type: args.type,
-        tag: args.tag,
-        category: args.category,
-        country: args.country,
-        sort: args.sort,
-        traffic_type: args.traffic_type,
-        views_min: args.views_min,
-        duration_max: args.duration_max,
-        is_favorite: args.is_favorite ? true : undefined,
+        q: safeArgs.query,
+        platform: safeArgs.platform,
+        type: safeArgs.type,
+        tag: safeArgs.tag,
+        category: safeArgs.category,
+        country: safeArgs.country,
+        sort: safeArgs.sort,
+        traffic_type: safeArgs.traffic_type,
+        views_min: safeArgs.views_min,
+        duration_max: safeArgs.duration_max,
+        is_favorite: safeArgs.is_favorite ? true : undefined,
         page,
         page_size: pageSize,
       })
@@ -895,25 +896,25 @@ export function apply(ctx) {
           : (Array.isArray(item.media_urls) ? item.media_urls.length : 0),
       }))
       const catalog = typeof ctx.get === 'function' ? ctx.get('inspirationCatalog') : undefined
-      const hasCloudFilters = Boolean(args.category || args.country || args.traffic_type || args.views_min != null || args.duration_max != null)
-      const wantCloud = args.include_cloud !== false
+      const hasCloudFilters = Boolean(safeArgs.category || safeArgs.country || safeArgs.traffic_type || safeArgs.views_min != null || safeArgs.duration_max != null)
+      const wantCloud = safeArgs.include_cloud !== false
         && typeof catalog?.listItems === 'function'
-        && (args.include_cloud === true || hasCloudFilters || mapped.length === 0)
+        && (safeArgs.include_cloud === true || hasCloudFilters || mapped.length === 0)
       /** @type {Record<string, unknown>} */
       const extraCloud = {}
       if (wantCloud) {
         try {
           const cloudRes = await catalog.listItems({
-            q: args.query,
-            type: args.type,
-            tag: args.tag,
-            is_favorite: args.is_favorite ? true : undefined,
-            category: args.category,
-            country: args.country,
-            sort: args.sort,
-            traffic_type: args.traffic_type,
-            views_min: args.views_min,
-            duration_max: args.duration_max,
+            q: safeArgs.query,
+            type: safeArgs.type,
+            tag: safeArgs.tag,
+            is_favorite: safeArgs.is_favorite ? true : undefined,
+            category: safeArgs.category,
+            country: safeArgs.country,
+            sort: safeArgs.sort,
+            traffic_type: safeArgs.traffic_type,
+            views_min: safeArgs.views_min,
+            duration_max: safeArgs.duration_max,
             page,
             page_size: pageSize,
           }, { signal: exec?.signal })
@@ -962,7 +963,7 @@ export function apply(ctx) {
         } catch (err) {
           console.debug?.('[omnimux-inspiration] cloud search failed:', err?.message || err)
           extraCloud.cloud_error = formatErrorMessage(err)
-          if (args.include_cloud === true) {
+          if (safeArgs.include_cloud === true) {
             extraCloud.cloud_items = []
             extraCloud.cloud_count = 0
             extraCloud.cloud_total = 0
@@ -986,8 +987,9 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args) {
-      const item = store.get(args.id)
-      if (!item) throw new Error(`Inspiration not found: ${args.id}`)
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const item = store.get(safeArgs.id)
+      if (!item) throw new Error(`Inspiration not found: ${safeArgs.id}`)
       return sanitizeLosslessJson({ item }, { undefinedProperty: 'null', nullishFallback: {} })
     },
   })
@@ -1010,20 +1012,21 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args, exec) {
-      const url = typeof args.url === 'string' ? args.url.trim() : ''
-      const cloudId = typeof args.cloud_id === 'number' && Number.isSafeInteger(args.cloud_id) && args.cloud_id > 0
-        ? String(args.cloud_id)
-        : (typeof args.cloud_id === 'string' ? args.cloud_id.trim() : '')
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const url = typeof safeArgs.url === 'string' ? safeArgs.url.trim() : ''
+      const cloudId = typeof safeArgs.cloud_id === 'number' && Number.isSafeInteger(safeArgs.cloud_id) && safeArgs.cloud_id > 0
+        ? String(safeArgs.cloud_id)
+        : (typeof safeArgs.cloud_id === 'string' ? safeArgs.cloud_id.trim() : '')
       if (!url && !cloudId) throw new Error('url or cloud_id is required')
-      const returnExisting = args.return_existing !== undefined ? Boolean(args.return_existing) : Boolean(cloudId)
+      const returnExisting = safeArgs.return_existing !== undefined ? Boolean(safeArgs.return_existing) : Boolean(cloudId)
       const result = await dispatcher.dispatch({
         method: 'POST',
         url: '/omnimux/inspiration/local/import-url',
         body: {
           ...(url ? { url } : {}),
           ...(cloudId ? { cloud_id: cloudId } : {}),
-          tags: args.tags || [],
-          auto_analyze: args.auto_analyze !== false,
+          tags: safeArgs.tags || [],
+          auto_analyze: safeArgs.auto_analyze !== false,
           return_existing: returnExisting,
         },
         signal: exec?.signal,
@@ -1054,12 +1057,13 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args) {
-      const id = String(args.id)
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const id = String(safeArgs.id ?? '')
       const patch = {}
-      if (typeof args.title === 'string') patch.title = args.title
-      if (typeof args.content === 'string') patch.content = args.content
-      if (Array.isArray(args.tags)) patch.tags = args.tags
-      if (typeof args.is_favorite === 'boolean') patch.is_favorite = args.is_favorite
+      if (typeof safeArgs.title === 'string') patch.title = safeArgs.title
+      if (typeof safeArgs.content === 'string') patch.content = safeArgs.content
+      if (Array.isArray(safeArgs.tags)) patch.tags = safeArgs.tags
+      if (typeof safeArgs.is_favorite === 'boolean') patch.is_favorite = safeArgs.is_favorite
       const item = store.update(id, patch)
       return sanitizeLosslessJson({ ok: true, item }, { undefinedProperty: 'null', nullishFallback: {} })
     },
@@ -1078,10 +1082,11 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args) {
-      if (args.confirm !== true) {
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      if (safeArgs.confirm !== true) {
         throw new Error('inspiration_delete is destructive; confirm must be explicitly true')
       }
-      const id = String(args.id)
+      const id = String(safeArgs.id ?? '')
       const removed = await store.delete(id)
       return sanitizeLosslessJson({ ok: true, id: removed.id, deleted: true }, { undefinedProperty: 'null', nullishFallback: {} })
     },
@@ -1096,8 +1101,9 @@ export function apply(ctx) {
     }),
     output: jsonOut,
     async execute(args) {
-      const id = String(args.id)
-      const is_favorite = Boolean(args.is_favorite)
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const id = String(safeArgs.id ?? '')
+      const is_favorite = Boolean(safeArgs.is_favorite)
       const item = store.update(id, { is_favorite })
       return sanitizeLosslessJson({ ok: true, id: item.id, is_favorite: item.is_favorite }, { undefinedProperty: 'null', nullishFallback: {} })
     },

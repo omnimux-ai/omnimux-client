@@ -73,4 +73,23 @@ describe('virtual asset protocol (asset://)', () => {
     // Fallback scope
     assert.equal(toAssetUri('/other/dir/photo.png', { scope: 'prop' }), 'asset://prop/photo.png')
   })
+
+  it('rejects invalid scopes, control chars, absolute subpaths, and traversal', () => {
+    const home = '/fake/dsh_home'
+    for (const uri of [
+      'asset://../secrets.json',
+      'asset://unknown/hero.png',
+      'asset://character/../../.env',
+      'asset://character//etc/passwd',
+      'asset://character/sub/../../../etc/passwd',
+      'asset://artifact/a\\..\\..\\b.png',
+      'asset://artifact/bad\0.png',
+    ]) {
+      assert.throws(
+        () => resolveAssetUri(uri, { homeDir: home, workspaceDir: '/fake/ws' }),
+        (err) => err?.code === 'path-denied',
+        `expected path-denied for ${uri}`,
+      )
+    }
+  })
 })

@@ -254,6 +254,38 @@ export async function testToolExecution(tool) {
   };
 
   try {
+    // 0. null 参数崩溃防御探针：所有非静态工具不得因 null 抛 TypeError / ReferenceError
+    if (tool._source !== 'static') {
+      try {
+        const nullResult = await executeWithTimeout(tool, null, mockCtx);
+        if (nullResult !== undefined) {
+          const undefPaths = findUndefinedPaths(nullResult);
+          if (undefPaths.length > 0) {
+            return {
+              ok: false,
+              toolName: tool.name,
+              phase: 'lossless_json_null_args',
+              error: `execute(null) 返回值不符合 DSH 无损 JSON 规范：检测到 undefined -> ${undefPaths.slice(0, 3).join(', ')}`,
+            };
+          }
+        }
+      } catch (err) {
+        const msg = err?.message || String(err);
+        if (
+          err instanceof TypeError
+          || err instanceof ReferenceError
+          || /Cannot (?:read|destructure) properties of null/i.test(msg)
+        ) {
+          return {
+            ok: false,
+            toolName: tool.name,
+            phase: 'null_args_crash',
+            error: `execute(null) 抛出非受控崩溃: ${err?.name || 'Error'}: ${msg}`,
+          };
+        }
+      }
+    }
+
     if (tool._plugin === 'omnimux-clip' && Object.hasOwn(clipCases, tool.name)) {
       return await testClipExecution(tool, mockCtx, clipCases[tool.name]);
     }

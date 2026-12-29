@@ -365,3 +365,38 @@ test('evaluateCatalogMediaCost ignores cross-kind session pins while keeping sam
   })
   assert.notEqual(sameKind.pointsNote, 'model-unresolved')
 })
+
+test('blocks sensitive paths in media keys, new DSH secret filenames, wrapped local URLs, and asks on retry_task/resume_paused', async () => {
+  const guard = createGuard()
+  const viewerKeyPath = join(DSH_HOME, '.dsh-viewer-asset-key')
+  const previewKeyPath = join(DSH_HOME, '.omnimux-video-preview-key')
+  const bridgeTokenPath = join(DSH_HOME, 'ext-bridge-token')
+  const credsYamlPath = join(DSH_HOME, '.credentials.yaml')
+  for (const secretPath of [viewerKeyPath, previewKeyPath, bridgeTokenPath, credsYamlPath]) {
+    const res = await guard.evaluatePreExecute({
+      name: 'video_analyze',
+      arguments: { video: secretPath },
+    })
+    assert.equal(res?.kind, 'deny', secretPath)
+  }
+
+  for (const [tool, args] of [
+    ['omnimux_image_submit', { image: join(HOME, '.ssh', 'id_rsa'), dest: '/tmp/o.png' }],
+    ['assets_create', { files: [join(HOME, '.env')] }],
+    ['video_process', { input: { mediaUrl: `file://${join(HOME, '.env')}` }, dest: '/tmp/o.mp4' }],
+    ['video_analyze', { video: `/omnimux-workflow/api/local-file?path=${encodeURIComponent(join(HOME, '.env'))}` }],
+    ['video_analyze', { video: `/api/local-file?path=${encodeURIComponent(viewerKeyPath)}` }],
+    ['video_analyze', { video: `/omnimux-viewer/asset?p=${Buffer.from(bridgeTokenPath).toString('base64url')}` }],
+  ]) {
+    const res = await guard.evaluatePreExecute({ name: tool, arguments: args })
+    assert.equal(res?.kind, 'deny', `${tool} ${JSON.stringify(args)}`)
+  }
+
+  for (const action of ['retry_task', 'resume_paused']) {
+    const res = await guard.evaluatePreExecute({
+      name: 'social_publish_manage',
+      arguments: { action, recordId: 'rec_1' },
+    })
+    assert.equal(res?.kind, 'ask', action)
+  }
+})

@@ -266,7 +266,7 @@ export function SocialStage({ t, visible = true }) {
                 onRetryTask={async (task) => {
                   try {
                     if (task.kind === 'publish' && task.recordId) {
-                      await api.retryPublishTask(task.recordId, task.taskId ? { taskId: task.taskId } : {})
+                      await api.retryPublishTask(task.recordId, task.taskId ? { taskId: task.taskId, confirm: true } : { confirm: true })
                       await reloadAll({ silent: true })
                     }
                   } catch (err) {

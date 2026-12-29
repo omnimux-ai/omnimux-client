@@ -6,8 +6,9 @@
  * decoupling them from absolute disk paths on a specific machine.
  */
 
-import { isAbsolute, join, normalize, relative, resolve } from 'node:path'
-import { resolveAssetsPaths, resolveDshHome } from './paths.js'
+import { isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
+import { resolveAssetsPaths } from './paths.js'
+import { AssetsError } from './mappings.js'
 
 export const ASSET_PROTOCOL_PREFIX = 'asset://'
 
@@ -114,23 +115,38 @@ export function resolveAssetUri(uriOrPath, opts = {}) {
     return isAbsolute(uriOrPath) ? uriOrPath : resolve(opts.workspaceDir || process.cwd(), uriOrPath)
   }
 
-  const parsed = parseAssetUri(uriOrPath)
-  if (!parsed) return ''
+  const body = uriOrPath.slice(ASSET_PROTOCOL_PREFIX.length)
+  if (/[\x00-\x1f\x7f]/.test(body)) {
+    throw new AssetsError('path-denied', 'asset URI contains control characters')
+  }
+  const slashIdx = body.indexOf('/')
+  const rawScope = slashIdx === -1 ? body.trim() : body.slice(0, slashIdx).trim()
+  const rawSubpath = slashIdx === -1 ? '' : body.slice(slashIdx + 1)
+  if (!rawScope || !SCOPE_SET.has(rawScope)) {
+    throw new AssetsError('path-denied', `unsupported asset URI scope: ${rawScope || '(empty)'}`)
+  }
+  if (rawSubpath) {
+    if (rawSubpath.startsWith('/') || rawSubpath.startsWith('\\') || /^[A-Za-z]:/.test(rawSubpath)) {
+      throw new AssetsError('path-denied', 'asset URI subpath must be relative')
+    }
+    const segs = rawSubpath.replace(/\\/g, '/').split('/')
+    if (segs.some((seg) => seg === '..')) {
+      throw new AssetsError('path-denied', 'asset URI traversal is not allowed')
+    }
+  }
 
   const paths = resolveAssetsPaths({ homeDir: opts.homeDir, env: opts.env })
+  const baseDir = rawScope === 'artifact'
+    ? resolve(paths.artifactsDir)
+    : rawScope === 'workspace'
+      ? resolve(opts.workspaceDir || process.cwd())
+      : rawScope === 'tmp'
+        ? resolve(paths.dir, 'tmp')
+        : resolve(paths.dir, rawScope)
 
-  if (parsed.scope === 'artifact') {
-    return join(paths.artifactsDir, parsed.path)
+  const target = resolve(baseDir, rawSubpath)
+  if (target !== baseDir && !target.startsWith(baseDir + sep)) {
+    throw new AssetsError('path-denied', 'asset URI escapes allowed root')
   }
-
-  if (parsed.scope === 'workspace') {
-    return resolve(opts.workspaceDir || process.cwd(), parsed.path)
-  }
-
-  if (parsed.scope === 'tmp') {
-    return join(paths.dir, 'tmp', parsed.path)
-  }
-
-  // General typed asset scope (character/scene/style/prop/knowledge/custom)
-  return join(paths.dir, parsed.scope, parsed.path)
+  return target
 }

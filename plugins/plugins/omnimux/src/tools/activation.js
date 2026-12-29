@@ -415,19 +415,17 @@ export function mountToolActivationCoordinator(ctx, deps = {}) {
       name: ACTIVATE_TOOLS_NAME,
       description:
         'Activate OmniMux domain tool groups for this session on demand when not yet visible. Newly unlocked tools become callable on the next step.',
-      parameters: objectParams(
-        {
-          domains: {
-            type: 'array',
-            items: {
-              type: 'string',
-              enum: [...LAZY_OMNI_AGENT_DOMAINS, 'all'],
-            },
-            description: 'OmniMux domain IDs to unlock (or "all").',
+      parameters: objectParams({
+        domains: {
+          type: 'array',
+          required: true,
+          items: {
+            type: 'string',
+            enum: [...LAZY_OMNI_AGENT_DOMAINS, 'all'],
           },
+          description: 'OmniMux domain IDs to unlock (or "all").',
         },
-        { required: ['domains'] },
-      ),
+      }),
       output: output,
       async execute(args, exec) {
         if (!Array.isArray(args?.domains) || args.domains.length === 0) {

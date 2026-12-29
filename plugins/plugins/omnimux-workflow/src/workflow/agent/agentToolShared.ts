@@ -129,11 +129,13 @@ export function sleep(ms: number): Promise<void> {
 }
 
 export function readString(args: Record<string, unknown>, key: string): string | undefined {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined;
   const value = args[key];
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 export function readBoolean(args: Record<string, unknown>, key: string): boolean {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return false;
   return args[key] === true;
 }
 

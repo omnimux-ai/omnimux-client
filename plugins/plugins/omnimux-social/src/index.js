@@ -916,7 +916,7 @@ export function apply(ctx, config = {}) {
       jitterMinutes: { type: 'number', description: 'Positive deterministic jitter window in minutes (0-60)' },
       missedGraceMinutes: { type: 'number', description: 'Offline missed grace window in minutes (default 60)' },
       rescheduleFrom: { type: 'string', description: 'Optional ISO start time when resuming paused tasks' },
-      confirm: { type: 'boolean', description: 'Required true for confirm_publish, publish_now, schedule_publish, reschedule, emergency_pause, resolve_uncertain, clear_records, delete' },
+      confirm: { type: 'boolean', description: 'Required true for confirm_publish, publish_now, schedule_publish, reschedule, emergency_pause, resume_paused, retry_task, resolve_uncertain, clear_records, delete' },
     }),
     output: jsonOut,
     execute: (args) => safeTool((a) => dispatcher.managePublish(a, { caller: 'agent' }), args),

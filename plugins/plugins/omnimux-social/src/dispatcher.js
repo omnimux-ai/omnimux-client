@@ -460,6 +460,8 @@ export function createSocialDispatcher(deps) {
         })
       }
       case 'resume_paused': {
+        const guard = requireConfirm(params.confirm, 'resume_paused')
+        if (guard) return guard
         return publishOrchestrator.resumePaused({
           recordId: params.recordId,
           accountId: params.accountId,
@@ -477,6 +479,8 @@ export function createSocialDispatcher(deps) {
         })
       }
       case 'retry_task': {
+        const guard = requireConfirm(params.confirm, 'retry_task')
+        if (guard) return guard
         const record = await publishOrchestrator.retryTask({
           recordId: params.recordId,
           taskId: params.taskId,

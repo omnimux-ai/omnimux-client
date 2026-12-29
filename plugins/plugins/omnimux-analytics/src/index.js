@@ -173,8 +173,9 @@ export function apply(ctx, config) {
       }),
       output: jsonOut,
       async execute(args) {
-        const includeTopPosts = args.includeTopPosts !== false
-        const result = await queryMetrics(ctx, args, { includePosts: includeTopPosts })
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+        const includeTopPosts = safeArgs.includeTopPosts !== false
+        const result = await queryMetrics(ctx, safeArgs, { includePosts: includeTopPosts })
         return {
           ...result,
           generatedAt: new Date().toISOString(),

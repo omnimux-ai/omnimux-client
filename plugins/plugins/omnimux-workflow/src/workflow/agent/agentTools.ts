@@ -100,7 +100,8 @@ export function registerWorkflowAgentSeats(
       const wrappedSpec: AgentToolSpec = {
         ...spec,
         async execute(args: Record<string, unknown>, exec?: unknown) {
-          const result = await origExecute(args, exec);
+          const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+          const result = await origExecute(safeArgs, exec);
           return sanitizeLosslessJson(result);
         },
       };

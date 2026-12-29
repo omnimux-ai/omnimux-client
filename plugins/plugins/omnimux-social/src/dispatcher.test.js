@@ -350,4 +350,54 @@ describe('SocialDispatcher contract, HTTP parity, security & redaction guards', 
     assert.deepEqual(stops, ['p_res'])
     await sessionPool.dispose()
   })
+
+  it('requires confirm: true on resume_paused and retry_task across dispatcher and HTTP', async () => {
+    const dir = await makeDir()
+    const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+    let resumed = 0
+    let retried = 0
+    const publishOrchestrator = {
+      listRecords: async () => [],
+      getSummaryFromRecords: () => ({}),
+      resumePaused: async () => { resumed += 1; return { ok: true, resumed: 1 } },
+      retryTask: async () => { retried += 1; return { id: 'rec_1', status: 'queued' } },
+    }
+    const dispatcher = createSocialDispatcher({
+      driver: { getRuntimeStatus: async () => ({}) },
+      accountsStore,
+      teamClient: { getStatus: async () => ({ signedIn: false }) },
+      publishOrchestrator,
+    })
+    const http = createHttpHandler(dispatcher)
+
+    const resumeDenied = await http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/publish/resume-paused',
+      host: '127.0.0.1:45120',
+      origin: 'http://127.0.0.1:45120',
+      body: {},
+    })
+    assert.equal(resumeDenied.status, 400)
+    assert.equal(resumeDenied.body.error, 'confirmation-required')
+    assert.equal(resumed, 0)
+
+    const retryDenied = await dispatcher.managePublish({ action: 'retry_task', recordId: 'rec_1' }, { caller: 'agent' })
+    assert.equal(retryDenied.ok, false)
+    assert.equal(retryDenied.error, 'confirmation-required')
+    assert.equal(retried, 0)
+
+    const resumeOk = await http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/publish/resume-paused',
+      host: '127.0.0.1:45120',
+      origin: 'http://127.0.0.1:45120',
+      body: { confirm: true },
+    })
+    assert.equal(resumeOk.status, 200)
+    assert.equal(resumed, 1)
+
+    const retryOk = await dispatcher.managePublish({ action: 'retry_task', recordId: 'rec_1', confirm: true }, { caller: 'agent' })
+    assert.equal(retryOk.ok, true)
+    assert.equal(retried, 1)
+  })
 })

@@ -119,6 +119,9 @@ export const SOCIAL_DATA_BUSINESS_FIELDS = Object.freeze({
 
 /** Optional extra top-level body fields beyond the primary business field. */
 export const SOCIAL_DATA_EXTRA_FIELDS = Object.freeze({
+  'tiktok/posts': Object.freeze(['cursor']),
+  'x/posts': Object.freeze(['cursor']),
+  'youtube/posts': Object.freeze(['continuation_token']),
   'tiktok/shop_product': Object.freeze(['region']),
   'tiktok/shop_product_v1': Object.freeze(['region']),
   'tiktok/shop_search': Object.freeze(['region']),
@@ -133,15 +136,59 @@ export const SOCIAL_DATA_EXTRA_FIELDS = Object.freeze({
   'tiktok/shop_live_products_v2': Object.freeze(['author_id']),
 })
 
+const X_RESERVED_PATHS = new Set([
+  'i',
+  'home',
+  'search',
+  'explore',
+  'intent',
+  'share',
+  'hashtag',
+  'settings',
+])
+
+/**
+ * Extract a bare handle from a TikTok or X/Twitter profile URL.
+ * Returns empty string for non-URLs, unknown hosts, or reserved app routes.
+ * @param {'tiktok' | 'x'} platform
+ * @param {string} value
+ * @returns {string}
+ */
+export function extractSocialHandle(platform, value) {
+  const raw = String(value || '').trim()
+  if (!raw || !/^https?:\/\//i.test(raw)) return ''
+  let parsed
+  try {
+    parsed = new URL(raw)
+  } catch {
+    return ''
+  }
+  const host = parsed.hostname.toLowerCase()
+  if (platform === 'tiktok') {
+    if (!hostMatchesDomain(host, 'tiktok.com')) return ''
+    const match = /^\/@([^/?#]+)/.exec(parsed.pathname)
+    return match?.[1] ? match[1].trim() : ''
+  }
+  if (platform === 'x') {
+    if (!hostMatchesDomain(host, 'x.com') && !hostMatchesDomain(host, 'twitter.com')) return ''
+    const seg = parsed.pathname.split('/').filter(Boolean)[0] || ''
+    const clean = seg.replace(/^@/, '').trim()
+    if (!clean || X_RESERVED_PATHS.has(clean.toLowerCase())) return ''
+    return clean
+  }
+  return ''
+}
+
 const DEFAULT_SHOP_REGION = 'SG'
 export const SOCIAL_DATA_CHANNEL_UNAVAILABLE_MESSAGE = '社媒数据通道暂不可用，请稍后重试'
 
 /**
- * @param {{ platform?: string, capability?: string, id?: string, url?: string, query?: string, region?: string }} args
+ * @param {{ platform?: string, capability?: string, id?: string, url?: string, query?: string, region?: string, cursor?: string, continuation_token?: string }} args
  */
 export function resolveSocialDataModel(args) {
-  const platform = String(args.platform || '').trim()
-  const capability = String(args.capability || '').trim()
+  const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+  const platform = String(safeArgs.platform || '').trim()
+  const capability = String(safeArgs.capability || '').trim()
   const model = SOCIAL_DATA_CATALOG[platform]?.[capability]
   if (!model) {
     throw new OmnimuxError(
@@ -156,14 +203,14 @@ export function resolveSocialDataModel(args) {
       `missing business field mapping for ${platform}/${capability}`,
     )
   }
-  const value = resolveBusinessValue({ platform, capability, field, args })
+  const value = resolveBusinessValue({ platform, capability, field, args: safeArgs })
   if (!value) {
     throw new OmnimuxError(
       'omnimux-invalid-request',
       `url, id, or query is required for ${platform}/${capability} (maps to ${field})`,
     )
   }
-  const extras = resolveExtraFields({ platform, capability, args, value })
+  const extras = resolveExtraFields({ platform, capability, args: safeArgs, value })
   return { model, platform, capability, field, value, extras }
 }
 
@@ -195,8 +242,24 @@ export function resolveBusinessValue(input) {
   if (platform === 'tiktok' && capability === 'video') {
     return extractDigitsId(id) || extractTikTokAwemeId(url) || id || ''
   }
-  if ((platform === 'x' || platform === 'tiktok') && (capability === 'user' || capability === 'posts')) {
-    return (id || query || url).replace(/^@/, '')
+  if ((platform === 'x' || platform === 'tiktok') && capability === 'posts') {
+    if (id) return id.replace(/^@/, '')
+    if (url) {
+      const extracted = extractSocialHandle(platform, url)
+      if (extracted) return extracted
+      return /^https?:\/\//i.test(url) ? '' : url.replace(/^@/, '')
+    }
+    return ''
+  }
+  if ((platform === 'x' || platform === 'tiktok') && capability === 'user') {
+    if (id) return id.replace(/^@/, '')
+    if (query) return query.replace(/^@/, '')
+    if (url) {
+      const extracted = extractSocialHandle(platform, url)
+      if (extracted) return extracted
+      return /^https?:\/\//i.test(url) ? '' : url.replace(/^@/, '')
+    }
+    return ''
   }
   if (platform === 'youtube' && capability === 'video') {
     return extractYouTubeVideoId(id) || extractYouTubeVideoId(url) || id || ''
@@ -237,6 +300,14 @@ export function resolveExtraFields(input) {
     }
     if (key === 'author_id') {
       out.author_id = String(input.args?.author_id ?? input.args?.authorId ?? '0').trim()
+    }
+    if (key === 'cursor') {
+      const cursor = String(input.args?.cursor ?? input.args?.query ?? '').trim()
+      if (cursor) out.cursor = cursor
+    }
+    if (key === 'continuation_token') {
+      const token = String(input.args?.continuation_token ?? input.args?.query ?? '').trim()
+      if (token) out.continuation_token = token
     }
   }
   return out
@@ -334,10 +405,11 @@ function isPublicHttpTarget(rawUrl) {
  */
 export async function fetchSocialData(client, args, options = {}) {
   options.signal?.throwIfAborted()
-  const normalizedPlatform = toContentPlatformId(args?.platform)
-  const rawCapability = String(args?.capability || '').trim()
+  const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+  const normalizedPlatform = toContentPlatformId(safeArgs.platform)
+  const rawCapability = String(safeArgs.capability || '').trim()
   const capabilityOrDefault = rawCapability || 'video'
-  const cleanUrl = extractUrlFromShareText(args?.url || '')
+  const cleanUrl = extractUrlFromShareText(safeArgs.url || '')
 
   if (
     RESEARCH_PRIMARY_PLATFORMS.has(normalizedPlatform)
@@ -346,16 +418,16 @@ export async function fetchSocialData(client, args, options = {}) {
     return fetchResearchVideo(
       client,
       {
-        ...args,
+        ...safeArgs,
         platform: normalizedPlatform,
         capability: rawCapability || 'video',
-        url: cleanUrl || args?.url || args?.id,
+        url: cleanUrl || safeArgs.url || safeArgs.id,
       },
       options,
     )
   }
 
-  const hasExplicitId = Boolean(String(args?.id || '').trim())
+  const hasExplicitId = Boolean(String(safeArgs.id || '').trim())
   let cleanHostname = ''
   if (cleanUrl) {
     try {
@@ -375,7 +447,7 @@ export async function fetchSocialData(client, args, options = {}) {
       return await fetchResearchVideo(
         client,
         {
-          ...args,
+          ...safeArgs,
           platform: normalizedPlatform,
           capability: rawCapability || (normalizedPlatform === 'instagram' ? 'post' : 'video'),
           url: cleanUrl,
@@ -392,7 +464,7 @@ export async function fetchSocialData(client, args, options = {}) {
     }
   }
 
-  const { model, platform, capability, field, value, extras } = resolveSocialDataModel(args)
+  const { model, platform, capability, field, value, extras } = resolveSocialDataModel(safeArgs)
   if (platform === 'x' && capability === 'tweet' && options.allowPublicTweet !== false) {
     try {
       const data = await fetchPublicTweet(value, options)

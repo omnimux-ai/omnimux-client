@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -314,4 +314,32 @@ test('POST /api/local-file/probe computes sha256 only when includeDigest is true
   assert.equal(withDigest.status, 200);
   assert.equal(withDigest.body.items[0].exists, true);
   assert.equal(withDigest.body.items[0].sha256, expectedSha);
+});
+
+test('GET /api/local-file rejects sensitive paths (403), symlinks (403), and SVG (415)', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wf-local-sec-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const envFile = join(dir, '.env');
+  const svgFile = join(dir, 'icon.svg');
+  const realPng = join(dir, 'real.png');
+  const symPng = join(dir, 'link.png');
+  writeFileSync(envFile, 'SECRET=1');
+  writeFileSync(svgFile, '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+  writeFileSync(realPng, 'PNG');
+  symlinkSync(realPng, symPng);
+
+  const routes = createLocalFileRoutes();
+  const resEnv = await routes.tryHandle('GET', '/omnimux-workflow/api/local-file', getReq(envFile));
+  assert.equal(resEnv.status, 403);
+  assert.equal(resEnv.body.error, 'path-denied');
+
+  const resEtc = await routes.tryHandle('GET', '/omnimux-workflow/api/local-file', getReq('/etc/hosts'));
+  assert.equal(resEtc.status, 403);
+
+  const resSvg = await routes.tryHandle('GET', '/omnimux-workflow/api/local-file', getReq(svgFile));
+  assert.equal(resSvg.status, 415);
+
+  const resSym = await routes.tryHandle('GET', '/omnimux-workflow/api/local-file', getReq(symPng));
+  assert.equal(resSym.status, 403);
+  assert.equal(resSym.body.error, 'path-denied');
 });

@@ -312,11 +312,12 @@ test('published argument JSON schema exposes only six strict actions and documen
   const contract = validateToolContract(h.tool);
   assert.equal(contract.valid, true, JSON.stringify(contract.errors));
   const schema = h.tool.parameters;
-  assert.deepEqual(schema.oneOf.map(branch => branch.properties.action.const), ['create', 'read', 'save', 'open', 'export', 'status']);
-  for (const branch of schema.oneOf) assert.equal(branch.additionalProperties, false);
-  const save = schema.oneOf.find(branch => branch.properties.action.const === 'save');
-  assert.deepEqual(save.required, ['action', 'node_id', 'expected_revision', 'scene']);
-  assert.equal(save.properties.scene.additionalProperties, false);
+  assert.equal(schema.type, 'object');
+  assert.equal(schema.oneOf, undefined);
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(schema.properties.action.enum, ['create', 'read', 'save', 'open', 'export', 'status']);
+  assert.deepEqual(schema.required, ['action']);
+  assert.equal(schema.properties.scene.additionalProperties, false);
   assert.match(h.tool.description, /保存/);
   assert.match(h.tool.description, /打开/);
   assert.match(h.tool.description, /导出/);

@@ -212,6 +212,9 @@ test('summon with session exec writes durable attach; later search skips', async
   const search = await byName.plaza_search.execute({ query: 'prd' }, exec) as { items: unknown[]; skipped?: string }
   assert.deepEqual(search.items, [])
   assert.equal(search.skipped, 'already-attached')
+  const switched = await byName.plaza_search.execute({ query: 'prd', allow_switch: true }, exec) as { items: unknown[]; skipped?: string }
+  assert.equal(switched.skipped, undefined)
+  assert.equal(switched.items.length, 1)
 })
 
 test('plaza_install rejects the expert path', async () => {

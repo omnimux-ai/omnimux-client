@@ -1,6 +1,6 @@
 import { createReadStream } from 'node:fs'
 import { open, readFile, stat } from 'node:fs/promises'
-import { isAbsolute, basename, extname, join, normalize, resolve } from 'node:path'
+import { isAbsolute, basename, extname, join, normalize, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { Readable } from 'node:stream'
@@ -36,6 +36,18 @@ const EXT_TO_MIME = Object.freeze({
   '.flac': 'audio/flac',
   '.pdf': 'application/pdf',
 })
+
+const VALID_ASSET_SCOPES = new Set([
+  'character',
+  'scene',
+  'style',
+  'prop',
+  'knowledge',
+  'custom',
+  'artifact',
+  'workspace',
+  'tmp',
+])
 
 const MIME_TO_EXT = Object.freeze({
   'image/png': 'png',
@@ -340,21 +352,40 @@ export async function resolveMediaDescriptor(source, options = {}) {
       }
       throw new OmnimuxError('omnimux-invalid-request', '不支持的本地素材地址')
     }
-  } else if (trimmed.startsWith('asset://')) {
-    const home = process.env.DSH_HOME || (process.env.HOME ? join(process.env.HOME, '.dsh') : '')
-    const raw = trimmed.slice('asset://'.length)
-    const slashIdx = raw.indexOf('/')
-    const scope = slashIdx === -1 ? raw : raw.slice(0, slashIdx)
-    const subpath = slashIdx === -1 ? '' : raw.slice(slashIdx + 1)
-    if (scope === 'artifact') {
-      targetPath = join(home, 'omnimux', 'assets', 'artifacts', subpath)
-    } else if (scope === 'workspace') {
-      targetPath = resolve(process.cwd(), subpath)
-    } else if (scope === 'tmp') {
-      targetPath = join(home, 'omnimux', 'assets', 'tmp', subpath)
-    } else {
-      targetPath = join(home, 'omnimux', 'assets', scope, subpath)
+  } else if (parsedSource.kind === 'asset') {
+    if (!/^asset:\/\//i.test(trimmed)) {
+      throw new OmnimuxError('omnimux-invalid-request', '无效的素材 URI')
     }
+    const raw = trimmed.slice('asset://'.length)
+    if (/[\x00-\x1f\x7f]/.test(raw)) {
+      throw new OmnimuxError('omnimux-invalid-request', '素材 URI 包含非法控制字符')
+    }
+    const slashIdx = raw.indexOf('/')
+    const scope = (slashIdx === -1 ? raw : raw.slice(0, slashIdx)).trim()
+    const subpath = slashIdx === -1 ? '' : raw.slice(slashIdx + 1)
+    if (!scope || !VALID_ASSET_SCOPES.has(scope)) {
+      throw new OmnimuxError('omnimux-invalid-request', `不支持的素材 URI 作用域: ${scope || '(empty)'}`)
+    }
+    if (subpath && (subpath.startsWith('/') || subpath.startsWith('\\') || /^[A-Za-z]:/.test(subpath) || subpath.replace(/\\/g, '/').split('/').some((seg) => seg === '..'))) {
+      throw new OmnimuxError('omnimux-invalid-request', '素材 URI 路径非法或存在越权跳转')
+    }
+    const home = process.env.DSH_HOME || (process.env.HOME ? join(process.env.HOME, '.dsh') : '')
+    if (scope !== 'workspace' && !home) {
+      throw new OmnimuxError('omnimux-invalid-request', '无法解析本地素材根目录')
+    }
+    const baseDir = scope === 'artifact'
+      ? resolve(home, 'omnimux', 'assets', 'artifacts')
+      : scope === 'workspace'
+        ? resolve(process.cwd())
+        : scope === 'tmp'
+          ? resolve(home, 'omnimux', 'assets', 'tmp')
+          : resolve(home, 'omnimux', 'assets', scope)
+    const candidate = resolve(baseDir, subpath)
+    const rel = relative(baseDir, candidate)
+    if (rel.startsWith('..') || isAbsolute(rel) || (candidate !== baseDir && !candidate.startsWith(baseDir + sep))) {
+      throw new OmnimuxError('omnimux-invalid-request', '素材 URI 越出允许目录')
+    }
+    targetPath = candidate
   }
 
   const normPath = normalize(targetPath)

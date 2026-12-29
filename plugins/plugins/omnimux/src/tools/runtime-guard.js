@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
 import { join, posix } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { evaluateMediaCostGuard } from '../media/cost-guard.js'
 import { findMediaModel } from '../media/catalog.js'
 import { splitRoutingCandidate } from '../media/collect.js'
@@ -59,8 +60,26 @@ const PATH_ARG_KEYS = new Set([
   'mediaPaths',
   'coverPath',
   'dest',
+  'appendix_dest',
+  'previewDest',
+  'worstFrameDest',
   'pattern',
   'pathOrUrl',
+  'video',
+  'image',
+  'image_tail',
+  'audio',
+  'document',
+  'mediaUrl',
+  'videoUrl',
+  'imageUrl',
+  'audioUrl',
+  'originalUrl',
+  'remakeUrl',
+  'refVideoUrl',
+  'fileUrl',
+  'files',
+  'source',
 ])
 
 const SHELL_ARG_KEYS = new Set(['command', 'cmd', 'script'])
@@ -140,7 +159,7 @@ const DSH_SENSITIVE_DIRS = new Set([
   'secrets',
 ])
 
-const DSH_SENSITIVE_FILE_RE = /^(tokens\.json|auth\.json|credentials(\..+)?|cookies(\..+)?|session[-_]?secret(\..+)?|oauth.*\.json|api[-_]?key.*|secrets?\..+|.*\.pat)$/i
+const DSH_SENSITIVE_FILE_RE = /^(tokens\.json|auth\.json|token\.json|credentials(\..+)?|cookies(\..+)?|session[-_]?secret(\..+)?|oauth.*\.json|api[-_]?key.*|secrets?\..+|.*\.pat|\.dsh-viewer-asset-key|\.omnimux-video-preview-key|ext-bridge-token|\.credentials\.yaml)$/i
 
 const SHELL_CMD_PREFIX = '(?:^|[;&|()\\r\\n]\\s*)(?:\\/[^\\s]*\\/|sudo(?:\\s+-[a-zA-Z]+)*\\s+|command\\s+|exec\\s+|(?:ba)?sh\\s+-c\\s+["\']|[A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)*'
 
@@ -158,6 +177,8 @@ const LIVE_SOCIAL_PUBLISH_ACTIONS = new Set([
   'publish_now',
   'schedule_publish',
   'reschedule',
+  'retry_task',
+  'resume_paused',
 ])
 
 const MEDIA_TOOL_CAPABILITIES = new Map([
@@ -317,6 +338,45 @@ function tokenizeShell(command) {
   return tokens
 }
 
+function unwrapWrappedLocalPath(value) {
+  const trimmed = String(value || '').trim()
+  if (!trimmed) return null
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      return fileURLToPath(trimmed)
+    } catch {
+      return trimmed.slice('file://'.length)
+    }
+  }
+  let parsed = null
+  try {
+    if (trimmed.startsWith('/omnimux-workflow/api/local-file?')
+      || trimmed.startsWith('/api/local-file?')
+      || trimmed.startsWith('/omnimux-viewer/asset?')) {
+      parsed = new URL(trimmed, 'http://127.0.0.1')
+    } else if (/^https?:\/\//i.test(trimmed)) {
+      parsed = new URL(trimmed)
+    }
+  } catch {
+    return null
+  }
+  if (!parsed) return null
+  if (parsed.pathname === '/omnimux-workflow/api/local-file' || parsed.pathname === '/api/local-file') {
+    const raw = parsed.searchParams.get('path')
+    return raw ? raw : null
+  }
+  if (parsed.pathname === '/omnimux-viewer/asset') {
+    const encoded = parsed.searchParams.get('p')
+    if (!encoded) return null
+    try {
+      return Buffer.from(encoded, 'base64url').toString('utf8')
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
 function checkStringForSecretViolation(value, { isShell, homeDir, dshHomeDir, cwd }) {
   if (typeof value !== 'string') return null
   const trimmed = value.trim()
@@ -336,6 +396,13 @@ function checkStringForSecretViolation(value, { isShell, homeDir, dshHomeDir, cw
       if (hit) return hit
     }
     return null
+  }
+
+  const unwrapped = unwrapWrappedLocalPath(trimmed)
+  if (unwrapped) {
+    const unwrappedExpanded = expandTokenPath(unwrapped, { homeDir, dshHomeDir, cwd })
+    const unwrappedHit = checkNormalizedPath(unwrappedExpanded, dshHomeDir)
+    if (unwrappedHit) return unwrappedHit
   }
 
   const expanded = expandTokenPath(trimmed, { homeDir, dshHomeDir, cwd })

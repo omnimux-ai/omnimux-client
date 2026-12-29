@@ -4,44 +4,91 @@
  */
 
 const VALID_SCHEMA_TYPES = new Set(['string', 'number', 'integer', 'boolean', 'object', 'array', 'null']);
+const UNSUPPORTED_SCHEMA_KEYWORDS = new Set([
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'multipleOf',
+  'minLength',
+  'maxLength',
+  'pattern',
+  'format',
+  'minItems',
+  'maxItems',
+  'uniqueItems',
+  'minProperties',
+  'maxProperties',
+  'anyOf',
+  'allOf',
+  'not',
+  'nullable',
+  '$ref',
+  '$defs',
+]);
 
 /**
- * 递归验证一个 JSON Schema 片段是否符合规范
- * @param {object} schema 
- * @param {string} path 
+ * 递归验证一个 JSON Schema 片段是否符合 DSH Harness 与模型适配器支持子集
+ * @param {object} schema
+ * @param {string} path
+ * @param {{ isRoot?: boolean }} [opts]
  * @returns {{ valid: boolean, errors: string[] }}
  */
-export function validateJsonSchema(schema, path = 'parameters') {
+export function validateJsonSchema(schema, path = 'parameters', { isRoot = false } = {}) {
   const errors = [];
 
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
     return { valid: false, errors: [`${path} 必须是非空对象 (Object)`] };
   }
 
-  // 1. 类型校验
-  if (schema.type) {
+  for (const key of Object.keys(schema)) {
+    if (UNSUPPORTED_SCHEMA_KEYWORDS.has(key)) {
+      errors.push(`${path} 使用了 DSH 不支持的 JSON Schema 关键字 "${key}"`);
+    }
+  }
+
+  if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== 'boolean') {
+    errors.push(`${path}.additionalProperties 必须为布尔值`);
+  }
+
+  // 1. 类型校验（DSH 不支持 type 数组）
+  if (schema.type !== undefined) {
     if (typeof schema.type === 'string') {
       if (!VALID_SCHEMA_TYPES.has(schema.type)) {
         errors.push(`${path}.type 具有非法类型: "${schema.type}"`);
       }
-    } else if (Array.isArray(schema.type)) {
-      for (const t of schema.type) {
-        if (!VALID_SCHEMA_TYPES.has(t)) {
-          errors.push(`${path}.type 联合类型中存在非法类型: "${t}"`);
-        }
-      }
     } else {
-      errors.push(`${path}.type 必须为字符串或字符串数组`);
+      errors.push(`${path}.type 必须为单个字符串（不支持数组联合类型；请改用 oneOf）`);
     }
   }
 
-  // 2. properties 校验
+  // 2. oneOf 校验（不能与 type 共存；根对象不得用 oneOf 代替 properties）
+  if (schema.oneOf !== undefined) {
+    if (schema.type !== undefined) {
+      errors.push(`${path} 的 oneOf 不能与 type 共存`);
+    }
+    if (isRoot && !schema.properties) {
+      errors.push(`${path} 根对象禁止使用无 properties 的 oneOf（Anthropic 适配器会丢弃全部参数）`);
+    }
+    if (!Array.isArray(schema.oneOf) || schema.oneOf.length < 2) {
+      errors.push(`${path}.oneOf 必须是长度至少为 2 的数组`);
+    } else {
+      schema.oneOf.forEach((branch, index) => {
+        const sub = validateJsonSchema(branch, `${path}.oneOf[${index}]`, { isRoot: false });
+        if (!sub.valid) {
+          errors.push(...sub.errors);
+        }
+      });
+    }
+  }
+
+  // 3. properties 校验
   if (schema.properties !== undefined) {
-    if (typeof schema.properties !== 'object' || Array.isArray(schema.properties)) {
+    if (typeof schema.properties !== 'object' || schema.properties === null || Array.isArray(schema.properties)) {
       errors.push(`${path}.properties 必须为对象映射 (key -> schema)`);
     } else {
       for (const [propKey, propSchema] of Object.entries(schema.properties)) {
-        const sub = validateJsonSchema(propSchema, `${path}.properties.${propKey}`);
+        const sub = validateJsonSchema(propSchema, `${path}.properties.${propKey}`, { isRoot: false });
         if (!sub.valid) {
           errors.push(...sub.errors);
         }
@@ -49,7 +96,7 @@ export function validateJsonSchema(schema, path = 'parameters') {
     }
   }
 
-  // 3. required 完整性校验：所有 required 字段必须在 properties 里定义
+  // 4. required 完整性校验：所有 required 字段必须在 properties 里定义
   if (schema.required !== undefined) {
     if (!Array.isArray(schema.required)) {
       errors.push(`${path}.required 必须为数组`);
@@ -65,11 +112,15 @@ export function validateJsonSchema(schema, path = 'parameters') {
     }
   }
 
-  // 4. items 校验（如果是 array 类型）
-  if (schema.type === 'array' && schema.items !== undefined) {
-    const itemSub = validateJsonSchema(schema.items, `${path}.items`);
-    if (!itemSub.valid) {
-      errors.push(...itemSub.errors);
+  // 5. items 校验（array 必须声明 items）
+  if (schema.type === 'array') {
+    if (schema.items === undefined) {
+      errors.push(`${path} 为 array 类型但缺少 items 声明`);
+    } else {
+      const itemSub = validateJsonSchema(schema.items, `${path}.items`, { isRoot: false });
+      if (!itemSub.valid) {
+        errors.push(...itemSub.errors);
+      }
     }
   }
 
@@ -120,7 +171,7 @@ export function validateToolContract(tool) {
     if (tool.parameters.type !== 'object') {
       errors.push(`工具 "${tool.name}" 的 parameters 根类型必须为 "object"`);
     }
-    const schemaCheck = validateJsonSchema(tool.parameters, `${tool.name}.parameters`);
+    const schemaCheck = validateJsonSchema(tool.parameters, `${tool.name}.parameters`, { isRoot: true });
     if (!schemaCheck.valid) {
       errors.push(...schemaCheck.errors);
     }

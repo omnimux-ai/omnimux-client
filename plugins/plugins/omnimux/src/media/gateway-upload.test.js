@@ -544,4 +544,20 @@ describe('gateway-upload: end-to-end media integration', () => {
 
     await unlink(tmpImg).catch(() => {})
   })
+
+  it('rejects malformed or escaping asset:// URIs in resolveMediaDescriptor', async () => {
+    for (const uri of [
+      'asset://../secret.json',
+      'asset://unknown/hero.png',
+      'asset://character/../../.env',
+      'asset://character//etc/passwd',
+      'asset:character/hero.png',
+    ]) {
+      await assert.rejects(
+        () => resolveMediaDescriptor(uri),
+        (err) => err?.code === 'omnimux-invalid-request',
+        `expected reject for ${uri}`,
+      )
+    }
+  })
 })

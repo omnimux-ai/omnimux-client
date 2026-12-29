@@ -195,6 +195,7 @@ export function createPlazaTools(roots: () => PlazaRoots, loadCatalog: () => Cat
         query: { type: 'string', description: 'Keywords (space-separated or a short phrase). Matched as tokens, not as one substring. Optional to browse experts.' },
         tab: { type: 'string', description: 'experts (default). Only expert/team rows are returned.' },
         limit: { type: 'number', description: 'Cards to return, 1–3. Default 3.' },
+        allow_switch: { type: 'boolean', description: 'Set true only when the user explicitly asked to switch from an attached expert.' },
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
@@ -213,21 +214,22 @@ export function createPlazaTools(roots: () => PlazaRoots, loadCatalog: () => Cat
         content: [],
       }),
       async execute(args: Record<string, unknown>, exec?: unknown) {
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
         const attached = readSessionExpert(roots().home, sessionIdFromExec(exec))
-        if (attached) {
+        if (attached && safeArgs.allow_switch !== true) {
           return {
             source: 'plaza',
-            tab: String(args.tab || 'experts').trim() || 'experts',
-            query: String(args.query || '').trim(),
+            tab: String(safeArgs.tab || 'experts').trim() || 'experts',
+            query: String(safeArgs.query || '').trim(),
             total: 0,
             items: [],
             skipped: 'already-attached',
             attached: { id: attached.id, skill: attached.skill, title: attached.title, kind: attached.kind },
           }
         }
-        const q = String(args.query || '').trim()
-        const tab = String(args.tab || 'experts').trim() || 'experts'
-        const limit = clampLimit(args.limit)
+        const q = String(safeArgs.query || '').trim()
+        const tab = String(safeArgs.tab || 'experts').trim() || 'experts'
+        const limit = clampLimit(safeArgs.limit)
         const doc = decorateCatalog(loadCatalog(), roots()) as CatalogDoc
         const found = listPlazaLocal(doc, q, tab, limit)
         return {
@@ -259,7 +261,8 @@ export function createPlazaTools(roots: () => PlazaRoots, loadCatalog: () => Cat
         content: [],
       }),
       async execute(args: Record<string, unknown>, exec?: unknown) {
-        const id = String(args.id || '').trim()
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+        const id = String(safeArgs.id || '').trim()
         if (!id) throw new Error('缺少 id')
         const doc = loadCatalog()
         const item = findItem(doc, id) as Record<string, unknown> | undefined
@@ -267,7 +270,7 @@ export function createPlazaTools(roots: () => PlazaRoots, loadCatalog: () => Cat
         if (item.kind === 'connector') throw new Error('connectors are installed, not summoned')
         if (!PLAZA_KINDS.has(String(item.kind || ''))) throw new Error(`${id} is not an expert or team`)
         const r = roots()
-        const sessionState = args.sessionState === 'blank' ? 'blank' : 'locked'
+        const sessionState = safeArgs.sessionState === 'blank' ? 'blank' : 'locked'
         const result = summonItem({
           catalog: doc,
           id,
@@ -320,7 +323,8 @@ export function createPlazaTools(roots: () => PlazaRoots, loadCatalog: () => Cat
         content: [],
       }),
       async execute(args: Record<string, unknown>) {
-        const id = String(args.id || '').trim()
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+        const id = String(safeArgs.id || '').trim()
         if (!id) throw new Error('缺少 id')
         const doc = loadCatalog()
         const item = findItem(doc, id) as Record<string, unknown> | undefined

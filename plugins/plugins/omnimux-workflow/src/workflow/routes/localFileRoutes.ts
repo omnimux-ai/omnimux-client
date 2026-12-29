@@ -18,6 +18,11 @@ import {
   type LocalMediaProbeItem,
   type SlotFileFilter,
 } from '../../shared/localMedia.ts';
+import {
+  checkNonOsSymlinkInChain,
+  isSensitiveLocalPath,
+  isSvgPath,
+} from '../media/localFileSecurity.ts';
 import { assertLocalWrite, jsonBodyProblem } from '../../http/helpers.ts';
 import type { RouteTry, WorkflowDispatchRequest } from './dispatch.ts';
 
@@ -96,6 +101,19 @@ async function resolveReadableFile(rawPath: string, signal?: AbortSignal): Promi
   if (!looksAbsolutePath(rawPath) || !isAbsolute(rawPath)) {
     return { ok: false, status: 400, error: 'invalid-path', message: 'path must be absolute' };
   }
+  if (isSensitiveLocalPath(rawPath)) {
+    return { ok: false, status: 403, error: 'path-denied', message: 'sensitive local path is denied' };
+  }
+  if (isSvgPath(rawPath)) {
+    return { ok: false, status: 415, error: 'unsupported-media', message: 'SVG media is not supported' };
+  }
+  const chainStatus = await checkNonOsSymlinkInChain(rawPath);
+  if (chainStatus === 'missing') {
+    return { ok: false, status: 404, error: 'not-found', message: 'file not found' };
+  }
+  if (chainStatus === 'symlink') {
+    return { ok: false, status: 403, error: 'path-denied', message: 'symbolic links are not allowed' };
+  }
   let real: string;
   try {
     real = await realpath(rawPath);
@@ -103,6 +121,12 @@ async function resolveReadableFile(rawPath: string, signal?: AbortSignal): Promi
     return { ok: false, status: 404, error: 'not-found', message: 'file not found' };
   }
   signal?.throwIfAborted();
+  if (isSensitiveLocalPath(real)) {
+    return { ok: false, status: 403, error: 'path-denied', message: 'sensitive local path is denied' };
+  }
+  if (isSvgPath(real)) {
+    return { ok: false, status: 415, error: 'unsupported-media', message: 'SVG media is not supported' };
+  }
   let info;
   try {
     info = await stat(real);
