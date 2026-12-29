@@ -8,6 +8,7 @@ import {
   RISK_STAGE_QUOTAS,
   STEPPED_BACKOFF_MS,
 } from '../constants.js'
+import { sanitizePlatformVerificationUrl } from '../accounts/profile-url.js'
 import { evaluateMatrixConsistency } from '../engine/consistency.js'
 import { SocialError } from '../errors.js'
 import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
@@ -46,6 +47,10 @@ function defaultAccountRisk(stage = 'active', nowMs = Date.now()) {
     writesTimestamps: [],
     lastWriteAt: null,
     cooldownUntil: null,
+    readCooldownUntil: null,
+    readConsecutiveFailures: 0,
+    verificationUrl: null,
+    verificationRecordedAt: null,
     recoveryProbesPassed: 0,
     recoveryProbesRequired: RECOVERY_PROBE_TARGET,
     lastFailureReason: null,
@@ -178,6 +183,20 @@ export function createRiskController(opts) {
         : []
       if (entry.cooldownUntil != null && Number(entry.cooldownUntil) <= nowMs) {
         entry.cooldownUntil = null
+      }
+      if (entry.readCooldownUntil != null && Number(entry.readCooldownUntil) <= nowMs) {
+        entry.readCooldownUntil = null
+      }
+      if (entry.verificationUrl) {
+        const hasActiveRestriction =
+          entry.stage === 'restricted' ||
+          (entry.cooldownUntil != null && Number(entry.cooldownUntil) > nowMs) ||
+          (entry.readCooldownUntil != null && Number(entry.readCooldownUntil) > nowMs)
+        const recordedMs = entry.verificationRecordedAt ? Date.parse(entry.verificationRecordedAt) : 0
+        if (!hasActiveRestriction && (!recordedMs || nowMs - recordedMs >= DAY_MS)) {
+          entry.verificationUrl = null
+          entry.verificationRecordedAt = null
+        }
       }
     }
   }
@@ -334,6 +353,10 @@ export function createRiskController(opts) {
     entry.writesTimestamps.push(nowMs)
     entry.lastWriteAt = nowMs
     entry.consecutiveFailures = 0
+    entry.readConsecutiveFailures = 0
+    entry.readCooldownUntil = null
+    entry.verificationUrl = null
+    entry.verificationRecordedAt = null
     entry.lastFailureReason = null
     entry.updatedAt = new Date(nowMs).toISOString()
     if (exitKey && state.exitIpBreakers[exitKey]) {
@@ -417,6 +440,209 @@ export function createRiskController(opts) {
   }
 
   /**
+   * Non-mutating check for read/analytics/target collection calls.
+   * Blocks restricted accounts, open exit-IP breakers, active write cooldowns, and read cooldowns.
+   */
+  async function checkReadPreflight({ account, exitKey }) {
+    if (!account?.id) throw new SocialError('invalid-input', 'account.id is required')
+    const state = await loadState()
+    const nowMs = now()
+    pruneExpiredState(state, nowMs)
+    const key = exitKey || resolveExitKey({ account })
+    const entry = ensureAccountEntry(state, account.id, account.riskStage || 'active')
+
+    if (entry.stage === 'restricted') {
+      return {
+        allowed: false,
+        code: 'risk-blocked',
+        reason: `Account "${account.id}" is restricted (${entry.recoveryProbesPassed}/${entry.recoveryProbesRequired} recovery probes passed)`,
+        entry,
+      }
+    }
+
+    const breaker = key ? state.exitIpBreakers[key] : null
+    if (breaker && breaker.openUntil > nowMs) {
+      const retryAfterMs = breaker.openUntil - nowMs
+      return {
+        allowed: false,
+        code: 'circuit-open',
+        reason: `Exit IP circuit breaker (${key}) is open for ${Math.ceil(retryAfterMs / 1000)}s`,
+        retryAfterMs,
+        breaker,
+        entry,
+      }
+    }
+
+    if (entry.cooldownUntil && entry.cooldownUntil > nowMs) {
+      const retryAfterMs = entry.cooldownUntil - nowMs
+      return {
+        allowed: false,
+        code: 'risk-blocked',
+        reason: `Account "${account.id}" is cooling down for ${Math.ceil(retryAfterMs / 1000)}s`,
+        retryAfterMs,
+        entry,
+      }
+    }
+
+    if (entry.readCooldownUntil && entry.readCooldownUntil > nowMs) {
+      const retryAfterMs = entry.readCooldownUntil - nowMs
+      return {
+        allowed: false,
+        code: 'risk-blocked',
+        reason: `Account "${account.id}" read collection is cooling down for ${Math.ceil(retryAfterMs / 1000)}s`,
+        retryAfterMs,
+        entry,
+      }
+    }
+
+    return { allowed: true, entry }
+  }
+
+  async function recordReadRisk({
+    accountId,
+    platform = '',
+    exitKey = null,
+    category = 'risk',
+    reason = 'read_risk',
+    verificationUrl = null,
+    severe = false,
+  }) {
+    if (!accountId) throw new SocialError('invalid-input', 'accountId is required')
+    const state = await loadState()
+    const nowMs = now()
+    pruneExpiredState(state, nowMs)
+    const entry = ensureAccountEntry(state, accountId)
+    const safeUrl = platform ? sanitizePlatformVerificationUrl(platform, verificationUrl) : null
+
+    entry.readConsecutiveFailures = Number(entry.readConsecutiveFailures || 0) + 1
+    const backoffIdx = Math.min(entry.readConsecutiveFailures - 1, STEPPED_BACKOFF_MS.length - 1)
+    const backoffMs = STEPPED_BACKOFF_MS[backoffIdx]
+    entry.readCooldownUntil = Math.max(Number(entry.readCooldownUntil || 0), nowMs + backoffMs)
+    entry.lastFailureReason = String(reason || 'read_risk').slice(0, 240)
+    if (safeUrl) {
+      entry.verificationUrl = safeUrl
+      entry.verificationRecordedAt = new Date(nowMs).toISOString()
+    }
+
+    let breakerOpened = false
+    const isSevere = severe === true || category === 'captcha'
+    if (isSevere) {
+      entry.cooldownUntil = Math.max(Number(entry.cooldownUntil || 0), entry.readCooldownUntil)
+      entry.consecutiveFailures = Number(entry.consecutiveFailures || 0) + 1
+      entry.failureCount = Number(entry.failureCount || 0) + 1
+      entry.recoveryProbesPassed = 0
+      if (entry.consecutiveFailures >= 2) {
+        entry.stage = 'restricted'
+      } else if (entry.stage === 'active' || entry.stage === 'warming' || entry.stage === 'new') {
+        entry.stage = 'cooling'
+      }
+    }
+
+    if (exitKey && (isSevere || category === 'risk')) {
+      const prev = state.exitIpBreakers[exitKey] || {
+        exitKey,
+        consecutiveFailures: 0,
+        failedAccountIds: [],
+        openedAt: null,
+        openUntil: 0,
+        reason: null,
+      }
+      const nextCount = Number(prev.consecutiveFailures || 0) + 1
+      const accountSet = new Set([...(Array.isArray(prev.failedAccountIds) ? prev.failedAccountIds : []), accountId])
+      const shouldOpen = isSevere || nextCount >= 2
+      state.exitIpBreakers[exitKey] = {
+        exitKey,
+        consecutiveFailures: nextCount,
+        failedAccountIds: [...accountSet],
+        lastFailureAt: nowMs,
+        openedAt: shouldOpen ? new Date(nowMs).toISOString() : prev.openedAt,
+        openUntil: shouldOpen ? nowMs + EXIT_IP_CIRCUIT_BREAKER_MS : prev.openUntil || 0,
+        reason: entry.lastFailureReason,
+      }
+      breakerOpened = shouldOpen
+    }
+
+    entry.updatedAt = new Date(nowMs).toISOString()
+    appendAudit(state, {
+      type: category === 'captcha' ? 'captcha_detected' : 'read_risk_backoff',
+      caller: 'system',
+      accountId,
+      exitKey: exitKey || null,
+      stage: entry.stage,
+      reason: entry.lastFailureReason,
+      detail: { backoffMs, readConsecutiveFailures: entry.readConsecutiveFailures, breakerOpened, hasVerificationUrl: Boolean(safeUrl) },
+    })
+    await saveState(state)
+    return { risk: structuredClone(entry), breakerOpened }
+  }
+
+  async function recordReadSuccess({ accountId, exitKey = null }) {
+    if (!accountId) throw new SocialError('invalid-input', 'accountId is required')
+    const state = await loadState()
+    const nowMs = now()
+    pruneExpiredState(state, nowMs)
+    const entry = state.accounts[accountId]
+    if (!entry) return null
+    const changed = Boolean(
+      entry.readConsecutiveFailures ||
+      entry.readCooldownUntil ||
+      (entry.stage !== 'restricted' && entry.verificationUrl),
+    )
+    if (!changed) return structuredClone(entry)
+    void exitKey
+    entry.readConsecutiveFailures = 0
+    entry.readCooldownUntil = null
+    if (entry.stage !== 'restricted') {
+      entry.verificationUrl = null
+      entry.verificationRecordedAt = null
+    }
+    entry.updatedAt = new Date(nowMs).toISOString()
+    await saveState(state)
+    return structuredClone(entry)
+  }
+
+  async function recordVerificationRequired({
+    accountId,
+    platform = '',
+    exitKey = null,
+    reason = 'needs_human_auth',
+    verificationUrl = null,
+  }) {
+    if (!accountId) throw new SocialError('invalid-input', 'accountId is required')
+    const state = await loadState()
+    const nowMs = now()
+    pruneExpiredState(state, nowMs)
+    const entry = ensureAccountEntry(state, accountId)
+    const safeUrl = platform ? sanitizePlatformVerificationUrl(platform, verificationUrl) : null
+    if (safeUrl) {
+      entry.verificationUrl = safeUrl
+      entry.verificationRecordedAt = new Date(nowMs).toISOString()
+    }
+    entry.lastFailureReason = String(reason || 'needs_human_auth').slice(0, 240)
+    entry.updatedAt = new Date(nowMs).toISOString()
+    appendAudit(state, {
+      type: 'verification_required',
+      caller: 'system',
+      accountId,
+      exitKey: exitKey || null,
+      stage: entry.stage,
+      reason: entry.lastFailureReason,
+      detail: { hasVerificationUrl: Boolean(safeUrl) },
+    })
+    await saveState(state)
+    return structuredClone(entry)
+  }
+
+  async function getVerificationUrl(accountId, platform = '') {
+    if (!accountId) return null
+    const state = await loadState()
+    pruneExpiredState(state, now())
+    const entry = state.accounts[accountId]
+    if (!entry?.verificationUrl) return null
+    return platform ? sanitizePlatformVerificationUrl(platform, entry.verificationUrl) : entry.verificationUrl
+  }
+
+  /**
    * Execute one read-only recovery probe (no write actions permitted).
    * After 3 consecutive passes (`0/3 -> 3/3`), promotes `restricted -> warming` or `cooling -> active`.
    */
@@ -453,6 +679,10 @@ export function createRiskController(opts) {
       const nextStage = entry.stage === 'restricted' ? 'warming' : 'active'
       entry.stage = nextStage
       entry.cooldownUntil = null
+      entry.readCooldownUntil = null
+      entry.readConsecutiveFailures = 0
+      entry.verificationUrl = null
+      entry.verificationRecordedAt = null
       entry.consecutiveFailures = 0
       entry.lastFailureReason = null
       restored = true
@@ -536,6 +766,10 @@ export function createRiskController(opts) {
     const previousStage = entry.stage
     entry.stage = stage
     entry.cooldownUntil = null
+    entry.readCooldownUntil = null
+    entry.readConsecutiveFailures = 0
+    entry.verificationUrl = null
+    entry.verificationRecordedAt = null
     entry.consecutiveFailures = 0
     entry.recoveryProbesPassed = 0
     entry.lastFailureReason = null
@@ -672,6 +906,10 @@ export function createRiskController(opts) {
         consecutiveFailures: entry.consecutiveFailures,
         failureCount: entry.failureCount,
         cooldownUntil: entry.cooldownUntil ? new Date(entry.cooldownUntil).toISOString() : null,
+        readCooldownUntil: entry.readCooldownUntil ? new Date(entry.readCooldownUntil).toISOString() : null,
+        verificationUrl: entry.verificationUrl
+          ? sanitizePlatformVerificationUrl(acc.platform, entry.verificationUrl)
+          : null,
         recoveryProbesPassed: entry.recoveryProbesPassed,
         recoveryProbesRequired: entry.recoveryProbesRequired,
         lastFailureReason: entry.lastFailureReason,
@@ -727,9 +965,14 @@ export function createRiskController(opts) {
 
   return {
     checkPreflight,
+    checkReadPreflight,
     acquireWriteSlot,
     recordWriteSuccess,
     recordWriteFailure,
+    recordReadRisk,
+    recordReadSuccess,
+    recordVerificationRequired,
+    getVerificationUrl,
     runRecoveryProbe,
     setStage,
     applyPreset,

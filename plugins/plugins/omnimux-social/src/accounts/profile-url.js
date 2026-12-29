@@ -1,5 +1,9 @@
-import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+import { isIP } from 'node:net'
+import { normalizePlatformId, urlMatchesDomains } from 'dsh-ui-kit/social-platforms'
+import { isPrivateHostname } from '../../lib/host-kit.js'
+import { PLATFORM_ALLOWED_HOSTS } from '../constants.js'
 import { SocialError } from '../errors.js'
+import { containsLeakedSecret } from '../redact.js'
 
 export const PLATFORM_HOME_URLS = Object.freeze({
   tiktok: 'https://www.tiktok.com/',
@@ -48,6 +52,56 @@ export function validateNavigationUrl(rawUrl) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new SocialError('invalid-input', 'Browser launch url must be a valid http(s) URL')
   }
+  return parsed.toString()
+}
+
+function hasUnsafeControlOrSpace(text) {
+  if (/\s/.test(text)) return true
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if (code < 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
+/**
+ * Check whether a URL is a valid public HTTPS URL belonging strictly to the given platform's host allowlist.
+ * @param {string} platform
+ * @param {unknown} rawUrl
+ * @returns {boolean}
+ */
+export function isPlatformAllowedUrl(platform, rawUrl) {
+  return Boolean(sanitizePlatformVerificationUrl(platform, rawUrl))
+}
+
+/**
+ * Validate and sanitize a platform-scoped HTTPS verification/challenge URL.
+ * Rejects non-HTTPS schemes, embedded credentials, IP literals, private hostnames,
+ * cross-domain phishing hosts, oversized strings, control chars, and secret-bearing values.
+ * @param {string} platform
+ * @param {unknown} rawUrl
+ * @returns {string | null}
+ */
+export function sanitizePlatformVerificationUrl(platform, rawUrl) {
+  const canonical = normalizePlatformId(platform)
+  const allowedHosts = canonical ? PLATFORM_ALLOWED_HOSTS[canonical] : null
+  if (!allowedHosts || allowedHosts.length === 0) return null
+  if (typeof rawUrl !== 'string') return null
+  const trimmed = rawUrl.trim()
+  if (!trimmed || trimmed.length > 1024 || hasUnsafeControlOrSpace(trimmed)) return null
+  let parsed
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'https:') return null
+  if (parsed.username || parsed.password) return null
+  const host = parsed.hostname.toLowerCase().replace(/^\[/, '').replace(/\]$/, '')
+  if (!host || isIP(host) !== 0) return null
+  if (isPrivateHostname(host, { allowPublicIpv6Literal: false })) return null
+  if (!urlMatchesDomains(parsed.href, [...allowedHosts], { allowSchemeless: false })) return null
+  if (containsLeakedSecret(trimmed)) return null
   return parsed.toString()
 }
 

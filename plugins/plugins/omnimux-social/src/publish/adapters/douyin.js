@@ -4,7 +4,7 @@ import {
   clickMatchingElement,
   createPlatformPublishAdapter,
   dismissOptionalModals,
-  fillEditableField,
+  fillEditableFieldVerified,
   findPlatformDraftButton,
   PUBLISH_BUTTON_EXCLUDE_SOURCE,
   readCdpPageSnapshot,
@@ -13,7 +13,21 @@ import {
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
+import { normalizeSingleLineTitle, truncateUtf16Safe } from './text-utils.js'
 import { waitForUploadAndSubmitReady } from './upload-wait.js'
+
+const DOUYIN_BUSY_SOURCE = '正在上传|上传过程中请不要删除|取消上传|转码中|视频处理中|图片上传中'
+const DOUYIN_VIDEO_READY_SOURCE = '重新上传'
+const DOUYIN_IMAGE_READY_SOURCE = '清空并重新上传|继续添加'
+const DOUYIN_BLOCKED_RE = /(请选择封面|请上传封面|请添加封面|没有选择封面|存在未上传完成的图片|未上传文件|请等待视频上传|视频上传中|标题不能为空|标题超出|描述超出|字数超出|超过字数|距离定时发布时间|发布失败)/
+const DOUYIN_SUCCESS_RE = /(发布成功|作品已发布)/
+const DOUYIN_PUBLISH_SELECTORS = [
+  'div[class*="content-confirm"] button',
+  'div[class*="form-container"] div[class*="container-"] button',
+  'div[class*="form-container"] button',
+  'button',
+  '[role="button"]',
+]
 
 const DOUYIN_VISIBILITY_RE = {
   public: /^(公开|所有人可见)/i,
@@ -78,11 +92,21 @@ export function createDouyinAdapter() {
       }
 
       if (record.title) {
-        await fillEditableField(cdp, ['input[placeholder*="作品标题"]', 'input[placeholder*="填写标题"]'], record.title.slice(0, 30))
+        const titleLimit = record.mode === 'image' ? 20 : 30
+        const safeTitle = normalizeSingleLineTitle(record.title, titleLimit)
+        if (safeTitle) {
+          await fillEditableFieldVerified(cdp, ['input[placeholder*="作品标题"]', 'input[placeholder*="填写标题"]'], safeTitle)
+        }
       }
-      const text = buildPublishText(record)
-      if (text) {
-        await fillEditableField(cdp, ['.zone-container', '[contenteditable="true"][data-placeholder]', '[contenteditable="true"]'], text)
+      const rawText = buildPublishText(record)
+      if (rawText) {
+        const safeText = truncateUtf16Safe(rawText, 1000)
+        await fillEditableFieldVerified(
+          cdp,
+          ['.zone-container', '[contenteditable="true"][data-placeholder]', '[contenteditable="true"]'],
+          safeText,
+          { dismissEscape: safeText.includes('#') },
+        )
       }
 
       if (record.mode === 'video' && record.coverMode === 'custom' && record.cover?.objectPath) {
@@ -110,9 +134,23 @@ export function createDouyinAdapter() {
         }
       }
 
+      const preSnap = await readCdpPageSnapshot(cdp)
+      const preBlocked = DOUYIN_BLOCKED_RE.exec(String(preSnap?.text || ''))
+      if (preBlocked) {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'douyin_before_post_blocked',
+          message: `Douyin creator form reported blocking validation prior to publish: ${preBlocked[1]}.`,
+        }
+      }
+
       const waitRes = await waitForUploadAndSubmitReady(cdp, {
-        selectors: ['button', '[role="button"]'],
-        patternSource: '^(发布|立即发布)$',
+        selectors: DOUYIN_PUBLISH_SELECTORS,
+        patternSource: '^(发布|立即发布|发布作品|发布视频|发布图文)$',
+        busyTextSource: DOUYIN_BUSY_SOURCE,
+        readyHintSource: record.mode === 'image' ? DOUYIN_IMAGE_READY_SOURCE : DOUYIN_VIDEO_READY_SOURCE,
+        settleConfirmMs: 700,
         maxTotalMs: uploadTimeoutMs,
         signal,
         dismissOverlays: dismissOptionalModals,
@@ -128,18 +166,36 @@ export function createDouyinAdapter() {
       }
       const btn = waitRes.button
       tracker.clickDispatched = true
-      await cdp.clickPoint(btn.x, btn.y)
+      if (btn.rect && typeof cdp.clickBox === 'function') {
+        await cdp.clickBox(btn.rect, { mode: 'human', tag: btn.tag || 'button' })
+      } else {
+        await cdp.clickPoint(btn.x, btn.y)
+      }
 
       const confirmed = await waitUntil(async () => {
         const snap = await readCdpPageSnapshot(cdp)
-        if (String(snap.url || '').includes('/content/manage') || /(发布成功|作品已发布)/.test(snap.text || '')) {
-          return { published: true, publishedUrl: snap.url || PLATFORM_MANAGE_URLS.douyin }
+        const curUrl = String(snap.url || '')
+        const curText = String(snap.text || '')
+        if (curUrl.includes('/content/manage') || curUrl.includes('/publish-result') || DOUYIN_SUCCESS_RE.test(curText)) {
+          return { published: true, publishedUrl: curUrl || PLATFORM_MANAGE_URLS.douyin }
+        }
+        const postBlocked = DOUYIN_BLOCKED_RE.exec(curText)
+        if (postBlocked) {
+          return { published: false, blockedReason: postBlocked[1] }
         }
         return null
       }, { timeoutMs: 25_000, intervalMs: 600 })
 
       if (confirmed?.published) {
         return { ok: true, status: 'published', publishedUrl: confirmed.publishedUrl, message: 'Douyin work published and confirmed.' }
+      }
+      if (confirmed?.blockedReason) {
+        return {
+          ok: false,
+          status: 'uncertain',
+          reasonCode: 'post_submit_blocked',
+          message: `Douyin reported validation notice after publish click (${confirmed.blockedReason}); verify creator studio manually.`,
+        }
       }
       return { ok: false, status: 'uncertain', reasonCode: 'post_submit_ambiguous', message: 'Douyin publish click dispatched without manage-page confirmation.' }
     },

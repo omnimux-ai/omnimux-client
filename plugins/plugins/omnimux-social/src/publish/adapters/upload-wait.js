@@ -55,12 +55,14 @@ function buildProbeExpression({
   patternFlags = 'i',
   excludeSource = '',
   busyTextSource = '',
+  readyHintSource = '',
 } = {}) {
   return `(() => {
     const selectors = ${JSON.stringify(selectors)};
     const re = ${patternSource ? `new RegExp(${JSON.stringify(patternSource)}, ${JSON.stringify(patternFlags)})` : 'null'};
     const excludeRe = ${excludeSource ? `new RegExp(${JSON.stringify(excludeSource)}, 'i')` : 'null'};
     const busyRe = ${busyTextSource ? `new RegExp(${JSON.stringify(busyTextSource)}, 'i')` : 'null'};
+    const readyRe = ${readyHintSource ? `new RegExp(${JSON.stringify(readyHintSource)}, 'i')` : 'null'};
     const isVisible = (el) => {
       if (!el || !el.getBoundingClientRect) return false;
       const r = el.getBoundingClientRect();
@@ -78,8 +80,12 @@ function buildProbeExpression({
     const bodyText = document.body ? String(document.body.innerText || '').slice(0, 4000) : '';
     const pctMatch = bodyText.match(/(?:上传|转码|处理|upload(?:ing)?|process(?:ing)?|progress)?[^\\d\\n]{0,12}(\\d{1,3})\\s*%/i);
     const bytesMatch = bodyText.match(/(\\d+(?:\\.\\d+)?\\s*(?:[KMGT]?B)\\s*\\/\\s*\\d+(?:\\.\\d+)?\\s*[KMGT]?B)/i);
-    const phaseMatch = bodyText.match(/(?:uploading\\.\\.\\.|transcoding|processing|checking|copyright|上传中|转码中|处理中|版权检测|内容检查)[^\\n]{0,40}/i);
-    const busyMatched = busyRe ? busyRe.test(bodyText) : /\\bUploading\\.\\.\\.|0B\\/\\d+/i.test(bodyText);
+    const phaseMatch = bodyText.match(/(?:uploading\\.\\.\\.|transcoding|processing|checking|copyright|正在上传|上传中|转码中|处理中|版权检测|内容检查)[^\\n]{0,40}/i);
+    const busyMatched = busyRe
+      ? busyRe.test(bodyText)
+      : /\\bUploading\\.\\.\\.|0B\\/\\d+|正在上传|上传过程中请不要删除|取消上传|转码中|视频处理中|图片上传中/i.test(bodyText);
+    const hasVideoSrc = Boolean(document.querySelector('video') && (document.querySelector('video').currentSrc || document.querySelector('video').src));
+    const readyMatched = readyRe ? (readyRe.test(bodyText) || hasVideoSrc) : true;
 
     const seen = new Set();
     let enabledHit = null;
@@ -97,6 +103,9 @@ function buildProbeExpression({
         const candidate = {
           text: txt,
           disabled,
+          tag: el.tagName,
+          inputType: String(el.type || '').toLowerCase(),
+          rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
           x: rect.left + rect.width / 2,
           y: rect.top + rect.height / 2,
         };
@@ -105,6 +114,7 @@ function buildProbeExpression({
           const settledRect = el.getBoundingClientRect();
           enabledHit = {
             ...candidate,
+            rect: { left: settledRect.left, top: settledRect.top, width: settledRect.width, height: settledRect.height },
             x: settledRect.left + settledRect.width / 2,
             y: settledRect.top + settledRect.height / 2,
           };
@@ -122,6 +132,7 @@ function buildProbeExpression({
       percent: pctMatch ? Number(pctMatch[1]) : null,
       bytesHint: bytesMatch ? bytesMatch[1] : '',
       phaseText: phaseMatch ? phaseMatch[0] : (busyMatched ? 'uploading' : ''),
+      readyMatched,
       buttonState: enabledHit ? 'enabled' : (disabledHit ? 'disabled' : 'missing'),
       button: enabledHit || disabledHit || null,
     };
@@ -162,6 +173,8 @@ export async function waitForUploadAndSubmitReady(cdp, {
   patternFlags = 'i',
   excludeSource = '',
   busyTextSource = '',
+  readyHintSource = '',
+  readyFallbackMs = 10_000,
   stallTimeoutMs = DEFAULT_STALL_TIMEOUT_MS,
   maxTotalMs = DEFAULT_MAX_TOTAL_MS,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
@@ -190,6 +203,7 @@ export async function waitForUploadAndSubmitReady(cdp, {
   let lastSigKey = ''
   let lastReportedPhase = ''
   let lastReportedPct = null
+  let unconfirmedReadySinceMs = null
   let lastProbe = { buttonState: 'missing', phaseText: '', text: '' }
 
   // Optional passive Network activity heartbeat without enabling Runtime.enable
@@ -214,6 +228,7 @@ export async function waitForUploadAndSubmitReady(cdp, {
     patternFlags,
     excludeSource,
     busyTextSource,
+    readyHintSource,
   })
 
   try {
@@ -282,6 +297,19 @@ export async function waitForUploadAndSubmitReady(cdp, {
       lastProbe = activeSnap
 
       if (enabledSnap?.button) {
+        const requiresReadyHint = Boolean(readyHintSource) && enabledSnap.readyMatched === false
+        if (requiresReadyHint) {
+          const curCheckMs = now()
+          if (unconfirmedReadySinceMs === null) {
+            unconfirmedReadySinceMs = curCheckMs
+          }
+          if (curCheckMs - unconfirmedReadySinceMs < Math.max(0, Number(readyFallbackMs) || 0)) {
+            await sleepImpl(effectivePollMs)
+            continue
+          }
+        } else {
+          unconfirmedReadySinceMs = null
+        }
         if (settleConfirmMs > 0) {
           await sleepImpl(settleConfirmMs)
           if (signal?.aborted) {
@@ -317,6 +345,8 @@ export async function waitForUploadAndSubmitReady(cdp, {
           onProgress?.({ phase: 'ready', percent: 100, detail: enabledSnap.phaseText || '' })
           return { ok: true, button: enabledSnap.button, probe: enabledSnap }
         }
+      } else {
+        unconfirmedReadySinceMs = null
       }
 
       const curMs = now()

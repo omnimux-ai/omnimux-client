@@ -270,9 +270,16 @@ export function createTargetCarrierResolver({
           message: `账号 ${acc.handle || acc.id} 尚未绑定独立浏览器环境。`,
         }
       }
+      const isCoolingRow = (row) => {
+        if (!row) return false
+        const nowMs = Date.now()
+        const wCd = row.cooldownUntil ? Date.parse(row.cooldownUntil) : 0
+        const rCd = row.readCooldownUntil ? Date.parse(row.readCooldownUntil) : 0
+        return (Number.isFinite(wCd) && wCd > nowMs) || (Number.isFinite(rCd) && rCd > nowMs)
+      }
       const riskMap = await checkAccountRisk([acc])
       const riskRow = riskMap.get(acc.id)
-      if (riskRow?.exitBreakerOpen || riskRow?.stage === 'restricted') {
+      if (riskRow?.exitBreakerOpen || riskRow?.stage === 'restricted' || isCoolingRow(riskRow)) {
         const profile = ctxData.profileById.get(acc.profileId) || { id: acc.profileId }
         const effectiveProxyId = acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null
         const proxy = effectiveProxyId ? ctxData.proxyById.get(effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
@@ -285,7 +292,7 @@ export function createTargetCarrierResolver({
           platform,
           message: riskRow.exitBreakerOpen
             ? `社媒运营出口熔断中（${exitKey}），已暂停该账号采集，请稍后重试。`
-            : `账号 ${acc.handle} 当前处于风控受限阶段，已暂停采集。`,
+            : `账号 ${acc.handle} 当前处于风控受限或冷却阶段，已暂停采集。`,
         }
       }
       if (acc.loginState === 'needs_login' || acc.loginState === 'expired' || acc.loginState === 'suspended') {
@@ -327,9 +334,13 @@ export function createTargetCarrierResolver({
       acc.loginState !== 'suspended'
     ))
     const riskMap = await checkAccountRisk(candidates)
+    const nowMs = Date.now()
     const unblocked = candidates.filter((acc) => {
       const row = riskMap.get(acc.id)
-      return !(row?.exitBreakerOpen || row?.stage === 'restricted')
+      const wCd = row?.cooldownUntil ? Date.parse(row.cooldownUntil) : 0
+      const rCd = row?.readCooldownUntil ? Date.parse(row.readCooldownUntil) : 0
+      const cooling = (Number.isFinite(wCd) && wCd > nowMs) || (Number.isFinite(rCd) && rCd > nowMs)
+      return !(row?.exitBreakerOpen || row?.stage === 'restricted' || cooling)
     })
 
     if (candidates.length > 0 && unblocked.length === 0) {

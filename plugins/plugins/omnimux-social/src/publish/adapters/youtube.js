@@ -11,6 +11,7 @@ import {
   uploadStagedMedia,
   waitUntil,
 } from './common.js'
+import { normalizeSingleLineTitle, truncateUtf16Safe } from './text-utils.js'
 import { waitForUploadAndSubmitReady } from './upload-wait.js'
 
 const YT_VISIBILITY_RADIO = {
@@ -81,11 +82,11 @@ export function createYouTubeAdapter() {
       }
 
       if (record.title) {
-        await fillEditableField(cdp, ['ytcp-video-title #textbox', '#title-textarea #textbox'], record.title.slice(0, 100))
+        await fillEditableField(cdp, ['ytcp-video-title #textbox', '#title-textarea #textbox'], normalizeSingleLineTitle(record.title, 100))
       }
       const descText = buildPublishText(record)
       if (descText) {
-        await fillEditableField(cdp, ['ytcp-video-description #textbox', '#description-textarea #textbox'], descText.slice(0, 5000))
+        await fillEditableField(cdp, ['ytcp-video-description #textbox', '#description-textarea #textbox'], truncateUtf16Safe(descText, 5000))
       }
 
       if (record.mode === 'video' && record.coverMode === 'custom' && record.cover?.objectPath) {

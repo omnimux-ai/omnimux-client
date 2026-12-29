@@ -1,3 +1,4 @@
+import { sanitizePlatformVerificationUrl } from '../../accounts/profile-url.js'
 import { PLATFORM_LOGIN_URLS, PLATFORM_MANAGE_URLS } from '../../constants.js'
 import { SocialError } from '../../errors.js'
 import {
@@ -363,6 +364,53 @@ async function readCapturedCount(capture) {
   return null
 }
 
+const SLOW_NAV_PLATFORMS = new Set(['tiktok', 'youtube', 'instagram', 'x', 'facebook'])
+
+export function resolveAdaptiveNavTimeoutMs({ platform = '', hasProxy = false, explicitMs = undefined, baseMs = 8_000 } = {}) {
+  const explicitNum = Number(explicitMs)
+  if (explicitMs !== undefined && explicitMs !== null && Number.isFinite(explicitNum) && explicitNum > 0) {
+    return explicitNum
+  }
+  if (hasProxy || SLOW_NAV_PLATFORMS.has(String(platform || '').trim().toLowerCase())) {
+    return Math.max(baseMs, 20_000)
+  }
+  return baseMs
+}
+
+function buildOutcomeFromRiskSignal(signal, { platform, fallbackUrl }) {
+  const safeVUrl = sanitizePlatformVerificationUrl(platform, signal.verificationUrl || fallbackUrl)
+  if (signal.kind === 'rate_limit') {
+    return {
+      ok: false,
+      status: 'failed',
+      reasonCode: signal.reasonCode || 'http_429_rate_limit',
+      riskCategory: 'risk',
+      retryAfterSec: signal.retryAfterSec ?? null,
+      verificationUrl: safeVUrl,
+      source: 'local_browser',
+      profileStats: null,
+      profileInfo: null,
+      items: [],
+      message: `Platform rate limit encountered (${signal.reasonCode || 'http_429'}); halted collection early.`,
+    }
+  }
+  const isAuthExpired = signal.kind === 'auth_expired'
+  return {
+    ok: false,
+    status: 'needs_human_auth',
+    reasonCode: signal.reasonCode || (isAuthExpired ? 'http_401_unauthorized' : 'needs_human_auth'),
+    riskCategory: isAuthExpired ? 'auth' : 'risk',
+    verificationUrl: safeVUrl,
+    source: 'local_browser',
+    profileStats: null,
+    profileInfo: null,
+    items: [],
+    message: isAuthExpired
+      ? 'Platform session expired or unauthorized; re-authenticate in the isolated browser window.'
+      : 'Detected platform verification or anti-bot risk signal; automation halted cleanly without attempting any bypass.',
+  }
+}
+
 export function createPlatformAnalyticsCollector({
   platform,
   urlPatterns = [],
@@ -371,7 +419,7 @@ export function createPlatformAnalyticsCollector({
   extractDomAndSsr,
   scrollSteps = 3,
   waitAfterNavMs = 1800,
-  navTimeoutMs = 8_000,
+  navTimeoutMs = undefined,
   navPollMs = 250,
 }) {
   return {
@@ -390,6 +438,8 @@ export function createPlatformAnalyticsCollector({
       cdpSession = undefined,
       sessionPool = null,
       proxySignature = '',
+      hasProxy = false,
+      blockMedia = true,
       isProfileRunning = undefined,
       navTimeoutMs: collectNavTimeoutMs = navTimeoutMs,
       navPollMs: collectNavPollMs = navPollMs,
@@ -433,9 +483,13 @@ export function createPlatformAnalyticsCollector({
         }
 
         let capture = null
+        let mediaBlocked = false
         try {
+          if (blockMedia !== false && typeof cdp.setBlockedMedia === 'function') {
+            mediaBlocked = Boolean(await cdp.setBlockedMedia(true).catch(() => false))
+          }
           if (typeof cdp.createNetworkCapture === 'function') {
-            capture = cdp.createNetworkCapture({ urlPatterns, maxEntries: 90 })
+            capture = cdp.createNetworkCapture({ urlPatterns, maxEntries: 90, platform })
             await capture.start()
           }
 
@@ -449,8 +503,13 @@ export function createPlatformAnalyticsCollector({
               return null
             })
           }
+          const effectiveNavTimeoutMs = resolveAdaptiveNavTimeoutMs({
+            platform,
+            hasProxy: Boolean(hasProxy),
+            explicitMs: collectNavTimeoutMs,
+          })
           const navState = await waitForPageNavigationReady(cdp, {
-            timeoutMs: collectNavTimeoutMs,
+            timeoutMs: effectiveNavTimeoutMs,
             settleMs: waitAfterNavMs > 0 ? Math.min(waitAfterNavMs, 1_500) : 0,
             pollMs: collectNavPollMs,
             previousHref,
@@ -461,12 +520,19 @@ export function createPlatformAnalyticsCollector({
               ok: false,
               status: 'needs_human_auth',
               reasonCode: 'needs_human_auth',
+              riskCategory: 'risk',
+              verificationUrl: sanitizePlatformVerificationUrl(platform, targetUrl),
               source: 'local_browser',
               profileStats: null,
               profileInfo: null,
               items: [],
               message: 'Detected anti-bot or verification gate; automation halted cleanly without attempting any bypass.',
             }
+          }
+
+          const earlySignals = capture?.getRiskSignals?.() || []
+          if (earlySignals.length > 0) {
+            return buildOutcomeFromRiskSignal(earlySignals[0], { platform, fallbackUrl: targetUrl })
           }
 
           const snap = await readPageTextSnapshot(cdp, driver, profileId, targetUrl, logger)
@@ -476,6 +542,8 @@ export function createPlatformAnalyticsCollector({
               ok: false,
               status: 'needs_human_auth',
               reasonCode: 'needs_human_auth',
+              riskCategory: 'risk',
+              verificationUrl: sanitizePlatformVerificationUrl(platform, challenge.verificationUrl || snap?.url || targetUrl),
               source: 'local_browser',
               profileStats: null,
               profileInfo: null,
@@ -490,10 +558,18 @@ export function createPlatformAnalyticsCollector({
             let prevCapCount = await readCapturedCount(capture)
             let zeroGrowthStreak = 0
             for (let i = 0; i < steps; i += 1) {
+              const midSignals = capture?.getRiskSignals?.() || []
+              if (midSignals.length > 0) {
+                return buildOutcomeFromRiskSignal(midSignals[0], { platform, fallbackUrl: snap?.url || targetUrl })
+              }
               const deltaY = jitterBetween(scrollDeltaRange)
               const delayMs = jitterBetween(scrollDelayRangeMs)
               await cdp.scrollWindow({ steps: 1, deltaY, delayMs: 0 })
               if (delayMs > 0) await sleep(delayMs)
+              const postSignals = capture?.getRiskSignals?.() || []
+              if (postSignals.length > 0) {
+                return buildOutcomeFromRiskSignal(postSignals[0], { platform, fallbackUrl: snap?.url || targetUrl })
+              }
               const nextHeight = await readObservableScrollHeight(cdp)
               const nextCapCount = await readCapturedCount(capture)
               const heightObservable = prevHeight !== null && nextHeight !== null
@@ -516,7 +592,11 @@ export function createPlatformAnalyticsCollector({
           }
 
           const responses = capture ? await capture.stop() : []
+          const finalSignals = capture?.getRiskSignals?.() || []
           capture = null
+          if (finalSignals.length > 0) {
+            return buildOutcomeFromRiskSignal(finalSignals[0], { platform, fallbackUrl: snap?.url || targetUrl })
+          }
           const netParsed = typeof parseNetworkResponses === 'function'
             ? (parseNetworkResponses(responses, { account, target, snap, targetUrl }) || {})
             : {}
@@ -569,6 +649,13 @@ export function createPlatformAnalyticsCollector({
           if (capture) {
             await capture.stop().catch((err) => {
               logger?.warn?.('omnimux-social: collector capture.stop cleanup warning', {
+                error: err instanceof Error ? err.message : String(err),
+              })
+            })
+          }
+          if (mediaBlocked && typeof cdp.setBlockedMedia === 'function') {
+            await cdp.setBlockedMedia(false).catch((err) => {
+              logger?.warn?.('omnimux-social: collector setBlockedMedia(false) cleanup warning', {
                 error: err instanceof Error ? err.message : String(err),
               })
             })

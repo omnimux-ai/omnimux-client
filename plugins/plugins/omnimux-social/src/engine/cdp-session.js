@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { assertLoopbackWsUrl as assertLoopbackWsUrlCore, createLoopbackCdpClient } from '../../lib/host-kit.js'
+import { sanitizePlatformVerificationUrl } from '../accounts/profile-url.js'
 import { SocialError } from '../errors.js'
 import {
   createCursorTracker,
@@ -522,10 +523,61 @@ export async function createCdpPageSession({
   const activeGuards = new Set()
   let preGuardBounds = null
 
-  function createNetworkCapture({
+const BLOCKED_MEDIA_URL_PATTERNS = Object.freeze([
+  '*.mp4', '*.mp4?*',
+  '*.m4s', '*.m4s?*',
+  '*.webm', '*.webm?*',
+  '*.mov', '*.mov?*',
+  '*.ts', '*.ts?*',
+  '*.m3u8', '*.m3u8?*',
+  '*.mp3', '*.mp3?*',
+  '*.aac', '*.aac?*',
+  '*.woff', '*.woff?*',
+  '*.woff2', '*.woff2?*',
+  '*.ttf', '*.ttf?*',
+  '*.otf', '*.otf?*',
+])
+
+const XHS_RISK_CODES = new Set([300011, 300012, 300013, 300015, 300031, -510001])
+const XHS_AUTH_CODES = new Set([-100, -101, -104])
+const MAX_RISK_SIGNALS = 20
+
+function readHeaderCI(headers, targetName) {
+  if (!headers || typeof headers !== 'object') return ''
+  const needle = targetName.toLowerCase()
+  for (const [k, v] of Object.entries(headers)) {
+    if (String(k || '').toLowerCase() === needle && v !== undefined && v !== null) {
+      return String(v).trim()
+    }
+  }
+  return ''
+}
+
+function buildXhsCaptchaUrlFromHeaders(headers, redirectUrl = '') {
+  const verifyUuid = readHeaderCI(headers, 'verifyuuid')
+  if (!verifyUuid) return null
+  const verifyType = readHeaderCI(headers, 'verifytype') || '102'
+  const verifyBiz = readHeaderCI(headers, 'verifybiz') || '461'
+  const safeRedirect = sanitizePlatformVerificationUrl('xhs', redirectUrl) || 'https://www.xiaohongshu.com/explore'
+  const candidate =
+    `https://www.xiaohongshu.com/website-login/captcha` +
+    `?redirectPath=${encodeURIComponent(safeRedirect)}` +
+    `&verifyUuid=${encodeURIComponent(verifyUuid)}` +
+    `&verifyType=${encodeURIComponent(verifyType)}` +
+    `&verifyBiz=${encodeURIComponent(verifyBiz)}`
+  return sanitizePlatformVerificationUrl('xhs', candidate)
+}
+
+function isHostMatchForPlatform(platform, rawUrl) {
+  if (!platform || !rawUrl) return false
+  return Boolean(sanitizePlatformVerificationUrl(platform, rawUrl))
+}
+
+function createNetworkCapture({
     urlPatterns = [],
     maxEntries = 80,
     maxBodyBytes = 2_000_000,
+    platform = '',
   } = {}) {
     const matchers = (Array.isArray(urlPatterns) ? urlPatterns : [urlPatterns])
       .filter(Boolean)
@@ -538,11 +590,17 @@ export async function createCdpPageSession({
 
     const requestMeta = new Map()
     const captured = []
+    const riskSignals = []
     const inflightBodies = new Set()
     const unsubs = []
     let started = false
     let stopped = false
     let droppedBodies = 0
+
+    const pushRiskSignal = (signal) => {
+      if (!signal || riskSignals.length >= MAX_RISK_SIGNALS) return
+      riskSignals.push(signal)
+    }
 
     async function fetchBody(reqInfo) {
       if (stopped || captured.length >= maxEntries) return
@@ -560,6 +618,27 @@ export async function createCdpPageSession({
             json = JSON.parse(trimmed)
           } catch {
             json = null
+          }
+        }
+        if (json && typeof json === 'object' && !Array.isArray(json)) {
+          const codeNum = Number(json.code)
+          if (Number.isInteger(codeNum)) {
+            if (XHS_RISK_CODES.has(codeNum)) {
+              pushRiskSignal({
+                kind: 'captcha',
+                status: reqInfo.status || 200,
+                reasonCode: `platform_risk_code_${codeNum}`,
+                verificationUrl: reqInfo.verificationUrl || (platform ? sanitizePlatformVerificationUrl(platform, reqInfo.url) : null),
+                url: reqInfo.url,
+              })
+            } else if (platform === 'xhs' && XHS_AUTH_CODES.has(codeNum)) {
+              pushRiskSignal({
+                kind: 'auth_expired',
+                status: reqInfo.status || 200,
+                reasonCode: `platform_auth_code_${codeNum}`,
+                url: reqInfo.url,
+              })
+            }
           }
         }
         if (captured.length < maxEntries) {
@@ -590,13 +669,54 @@ export async function createCdpPageSession({
           const reqId = params?.requestId
           const resp = params?.response
           const url = String(resp?.url || '')
-          if (!reqId || !matchesUrl(url)) return
+          const status = Number(resp?.status || 0)
+          const matched = matchesUrl(url)
+          const headers = resp?.headers && typeof resp.headers === 'object' ? resp.headers : null
+          const isPlatformCaptchaStatus = (status === 461 || status === 471) && isHostMatchForPlatform(platform, url)
+
+          if (matched || isPlatformCaptchaStatus) {
+            if (status === 461 || status === 471) {
+              const verificationUrl = platform === 'xhs'
+                ? (buildXhsCaptchaUrlFromHeaders(headers, '') || sanitizePlatformVerificationUrl('xhs', url))
+                : (platform ? sanitizePlatformVerificationUrl(platform, url) : null)
+              pushRiskSignal({
+                kind: 'captcha',
+                status,
+                reasonCode: `http_${status}_captcha`,
+                verificationUrl,
+                url,
+              })
+            } else if (matched && status === 429) {
+              const retryRaw = Number(readHeaderCI(headers, 'retry-after'))
+              const retryAfterSec = Number.isFinite(retryRaw) && retryRaw > 0 ? Math.min(86_400, Math.round(retryRaw)) : null
+              pushRiskSignal({
+                kind: 'rate_limit',
+                status: 429,
+                reasonCode: 'http_429_rate_limit',
+                retryAfterSec,
+                url,
+              })
+            } else if (matched && status === 401) {
+              pushRiskSignal({
+                kind: 'auth_expired',
+                status: 401,
+                reasonCode: 'http_401_unauthorized',
+                url,
+              })
+            }
+          }
+
+          if (!reqId || !matched) return
+          const verificationUrl = (status === 461 || status === 471) && platform === 'xhs'
+            ? buildXhsCaptchaUrlFromHeaders(headers, '')
+            : null
           requestMeta.set(reqId, {
             requestId: reqId,
             url,
-            status: Number(resp?.status || 0),
+            status,
             mimeType: String(resp?.mimeType || ''),
             type: String(params?.type || ''),
+            verificationUrl,
           })
         }),
       )
@@ -641,8 +761,33 @@ export async function createCdpPageSession({
       return [...captured]
     }
 
-    const api = { start, getCaptured, stop, getDroppedCount: () => droppedBodies }
+    const api = {
+      start,
+      getCaptured,
+      stop,
+      count: () => captured.length,
+      getRiskSignals: () => [...riskSignals],
+      getDroppedCount: () => droppedBodies,
+    }
     return api
+  }
+
+  async function setBlockedMedia(enabled) {
+    try {
+      if (enabled) {
+        await client.call('Network.enable', {}, sessionId).catch(() => {})
+        await client.call('Network.setBlockedURLs', { urls: [...BLOCKED_MEDIA_URL_PATTERNS] }, sessionId)
+      } else {
+        await client.call('Network.setBlockedURLs', { urls: [] }, sessionId)
+      }
+      return true
+    } catch (err) {
+      logger?.debug?.('omnimux-social: setBlockedMedia skipped', {
+        enabled: Boolean(enabled),
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return false
+    }
   }
 
   async function scrollWindow({ steps = 3, deltaY = 680, delayMs = 650, mode = 'human' } = {}) {
@@ -848,9 +993,11 @@ export async function createCdpPageSession({
     clearCookies,
     getCookies,
     createNetworkCapture,
+    setBlockedMedia,
     scrollWindow,
     captureScreenshot,
     bringToFront,
+    onEvent: (method, handler) => client.onEvent(method, handler),
     call: (method, params = {}) => client.call(method, params, sessionId),
     callBrowser: (method, params = {}, timeoutMs = 5_000) => client.call(method, params, undefined, timeoutMs),
     dispose,
