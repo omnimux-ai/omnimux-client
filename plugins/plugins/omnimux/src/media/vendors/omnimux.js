@@ -9,6 +9,37 @@ export const TASK_PATH = Object.freeze({
   audio: 'audio/generations',
 })
 
+/** Image-editing path for contracts served solely via `POST /v1/images/edits`. */
+export const IMAGE_EDITS_PATH = 'images/edits'
+
+/**
+ * Legacy fallback for edits-only image models when a cached snapshot or task
+ * record omits `contract.endpoints`.
+ */
+export const IMAGE_EDITS_ONLY_MODEL_IDS = Object.freeze(['volc-image-upscale'])
+
+/**
+ * True when declared endpoints expose `POST /v1/images/edits` without
+ * `POST /v1/images/generations`.
+ *
+ * @param {unknown} endpoints
+ * @returns {boolean}
+ */
+function isImageEditsOnlyEndpoints(endpoints) {
+  if (!Array.isArray(endpoints) || endpoints.length === 0) return false
+  let hasEdits = false
+  let hasGenerations = false
+  for (const entry of endpoints) {
+    if (!entry || typeof entry !== 'object') continue
+    const method = typeof entry.method === 'string' ? entry.method.trim().toUpperCase() : ''
+    const path = typeof entry.path === 'string' ? entry.path.trim().replace(/\/+$/, '') : ''
+    if (method !== 'POST') continue
+    if (path === '/v1/images/edits') hasEdits = true
+    if (path === '/v1/images/generations') hasGenerations = true
+  }
+  return hasEdits && !hasGenerations
+}
+
 /** Text-to-speech returns audio bytes synchronously, without a task handle. */
 export const SPEECH_PATH = 'audio/speech'
 
@@ -53,9 +84,10 @@ export const AUTODL_POLL_PATH = 'tasks'
  * @param {string} capability
  * @param {unknown} [modelId]
  * @param {string} [gatewayProtocol]
+ * @param {unknown} [endpoints]
  * @returns {string | undefined}
  */
-export function taskPathFor(capability, modelId, gatewayProtocol) {
+export function taskPathFor(capability, modelId, gatewayProtocol, endpoints) {
   if (capability === 'video' && gatewayProtocol) {
     if (gatewayProtocol === 'openai_video') return MUSE_VIDEO_TASK_PATH
     if (gatewayProtocol === 'video_generations') return TASK_PATH.video
@@ -64,6 +96,14 @@ export function taskPathFor(capability, modelId, gatewayProtocol) {
   if (modelId && (AUDIO_AUTODL_TASK_MODEL_IDS.includes(String(modelId)) || AUTODL_VIDEO_TASK_MODEL_IDS.includes(String(modelId)))) return AUTODL_SUBMIT_PATH
   if (modelId && MUSE_VIDEO_TASK_MODEL_IDS.includes(String(modelId))) return MUSE_VIDEO_TASK_PATH
   if (modelId && AUDIO_VIDEO_TASK_MODEL_IDS.includes(String(modelId))) return TASK_PATH.video
+  if (capability === 'image') {
+    if (Array.isArray(endpoints) && endpoints.length > 0) {
+      return isImageEditsOnlyEndpoints(endpoints) ? IMAGE_EDITS_PATH : TASK_PATH.image
+    }
+    if (modelId && IMAGE_EDITS_ONLY_MODEL_IDS.includes(String(modelId))) {
+      return IMAGE_EDITS_PATH
+    }
+  }
   return TASK_PATH[capability]
 }
 

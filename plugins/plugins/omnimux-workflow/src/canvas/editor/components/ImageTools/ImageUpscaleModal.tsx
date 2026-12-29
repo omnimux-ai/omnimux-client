@@ -37,6 +37,21 @@ export interface ImageUpscaleModalProps {
   onClose: () => void;
 }
 
+function reconcileDraftForModel(
+  prev: ImageUpscaleDraft,
+  model: ResolvedImageUpscaleModel | null,
+  backfillOutputFormat: boolean,
+): ImageUpscaleDraft {
+  const next = pruneImageUpscaleDraftForModel(prev, model);
+  if (model?.defaultResolution && !next.resolution) {
+    next.resolution = model.defaultResolution;
+  }
+  if (backfillOutputFormat && model?.defaultOutputFormat && !next.outputFormat) {
+    next.outputFormat = model.defaultOutputFormat;
+  }
+  return next;
+}
+
 export const ImageUpscaleModal: React.FC<ImageUpscaleModalProps> = ({
   open,
   label,
@@ -55,6 +70,7 @@ export const ImageUpscaleModal: React.FC<ImageUpscaleModalProps> = ({
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
+  const appliedModelIdRef = useRef('');
   const modelsRef = useRef(models);
   modelsRef.current = models;
 
@@ -73,12 +89,14 @@ export const ImageUpscaleModal: React.FC<ImageUpscaleModalProps> = ({
     if (open && !wasOpen) {
       prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const first = modelsRef.current[0] ?? null;
+      appliedModelIdRef.current = first?.modelId ?? '';
       setSelectedModelId(first?.modelId ?? '');
       setDraft(createInitialImageUpscaleDraft(first));
       const frame = requestAnimationFrame(() => closeBtnRef.current?.focus());
       return () => { cancelAnimationFrame(frame); };
     }
     if (!open && wasOpen) {
+      appliedModelIdRef.current = '';
       if (prevFocusRef.current?.isConnected) prevFocusRef.current.focus();
       prevFocusRef.current = null;
     }
@@ -94,15 +112,20 @@ export const ImageUpscaleModal: React.FC<ImageUpscaleModalProps> = ({
   useEffect(() => {
     if (!open) return;
     if (!activeModel) {
+      appliedModelIdRef.current = '';
       if (selectedModelId) setSelectedModelId('');
       setDraft({});
       return;
+    }
+    const modelChanged = appliedModelIdRef.current !== activeModel.modelId;
+    if (modelChanged) {
+      appliedModelIdRef.current = activeModel.modelId;
     }
     if (activeModel.modelId !== selectedModelId) {
       setSelectedModelId(activeModel.modelId);
     }
     setDraft((prev) => {
-      const next = pruneImageUpscaleDraftForModel(prev, activeModel);
+      const next = reconcileDraftForModel(prev, activeModel, modelChanged);
       if (prev.resolution === next.resolution && prev.outputFormat === next.outputFormat) {
         return prev;
       }
@@ -121,8 +144,9 @@ export const ImageUpscaleModal: React.FC<ImageUpscaleModalProps> = ({
   const handleSelectModel = useCallback(
     (modelId: string) => {
       const nextModel = models.find((m) => m.modelId === modelId) ?? null;
+      appliedModelIdRef.current = nextModel?.modelId ?? '';
       setSelectedModelId(modelId);
-      setDraft((prev) => pruneImageUpscaleDraftForModel(prev, nextModel));
+      setDraft((prev) => reconcileDraftForModel(prev, nextModel, true));
     },
     [models],
   );
