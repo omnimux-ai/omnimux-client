@@ -165,7 +165,11 @@ describe('tools-schema helpers', () => {
 
     assert.throws(
       () => validateValue('bad', { type: 'string', enum: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] }, 'field'),
-      (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && /\.\.\. \(8 options\)/.test(err.message),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && /a, b, c, d, e, f, g, h/.test(err.message),
+    )
+    assert.throws(
+      () => validateValue('bad', { type: 'string', enum: Array.from({ length: 18 }, (_, i) => `v${i}`) }, 'field'),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && /\.\.\. \(18 options\)/.test(err.message),
     )
     assert.throws(
       () => validateValue('', { type: 'string', minLength: 2 }, 'field'),

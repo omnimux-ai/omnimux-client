@@ -119,8 +119,8 @@ export function mountMedia(ctx, opts) {
   const toolDescription = kind === 'audio'
     ? 'Synthesize speech, voiceover, or music audio files to dest (sync speech returns immediately; async music polls task_id). Not for images or video.'
     : kind === 'video'
-      ? 'Render MP4 video clips (text-to-video, first/last frame, multi-ref, lip-sync) to dest; wait=false returns taskId for polling. Not for still images or standalone audio.'
-      : 'Create or edit still PNG/JPEG/WebP images (text-to-image, image-to-image) saved to dest; wait=false returns taskId to resume. Not for video clips or audio.'
+      ? 'Render MP4 video clips (text-to-video, first/last frame, multi-ref, lip-sync) to dest; wait=false returns taskId (pass as task_id to poll). Not for still images or standalone audio.'
+      : 'Create or edit still PNG/JPEG/WebP images (text-to-image, image-to-image) saved to dest; wait=false returns taskId (pass as task_id to resume). Not for video clips or audio.'
 
   const operationDescription = kind === 'video'
     ? 'Operation id (e.g. text_to_video, first_frame, first_last_frame, video_multi_ref, digital_human); required if ambiguous.'

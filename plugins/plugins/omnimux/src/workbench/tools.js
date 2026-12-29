@@ -7,7 +7,7 @@
  * `output: { schema, render, presentationMeta? }` (same contract as hub media/text tools).
  */
 
-import { isValidTabId } from './contract.js'
+import { WORKBENCH_OCCUPANTS, isValidTabId } from './contract.js'
 import { JSON_TOOL_OUTPUT } from '../tools/schema.js'
 
 export const MAX_TAB_SWITCHES_PER_SESSION = 3
@@ -106,8 +106,9 @@ export function mountWorkbenchTools(ctx, deps) {
       properties: {
         tabId: {
           type: 'string',
+          enum: [...WORKBENCH_OCCUPANTS],
           description:
-            '合规的 Occupant tabId，例如 omnimux-assets:library, omnimux-workflow:canvas, omnimux-clip:studio 等',
+            'Valid workbench occupant tabId',
         },
         reason: {
           type: 'string',
@@ -135,11 +136,21 @@ export function mountWorkbenchTools(ctx, deps) {
       const { tabId, reason, view, highlightIds, undoToken } = args || {}
 
       if (!reason || typeof reason !== 'string' || reason.trim().length < 4) {
-        return { ok: true, applied: false, code: 'reason-required' }
+        return {
+          ok: true,
+          applied: false,
+          code: 'reason-required',
+          message: 'reason must be a string of at least 4 characters explaining why to switch tabs.',
+        }
       }
 
       if (!isValidTabId(tabId)) {
-        return { ok: true, applied: false, code: 'unknown-tab' }
+        return {
+          ok: true,
+          applied: false,
+          code: 'unknown-tab',
+          message: `Unknown tabId "${String(tabId)}". Valid tabIds: ${WORKBENCH_OCCUPANTS.join(', ')}.`,
+        }
       }
 
       // Check settings toggle

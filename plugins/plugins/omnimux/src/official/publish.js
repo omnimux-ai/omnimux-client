@@ -6,10 +6,14 @@ import { assertSocialSuccess, requireSocialProvider } from './provider.js'
  * @param {{ filename?: string, content_type?: string }} args
  */
 export function presignMedia(client, args) {
+  const filename = String(args?.filename ?? '').trim()
+  if (!filename) {
+    throw new OmnimuxError('omnimux-invalid-request', 'filename is required', { status: 400 })
+  }
   return client.withPat('/api/social/v1/media/presign', {
     method: 'POST',
     body: {
-      filename: args.filename,
+      filename,
       content_type: args.content_type,
     },
   })
@@ -172,7 +176,11 @@ export async function createPost(client, args, accountMetaStore) {
  */
 export async function creatorInfo(client, args) {
   const provider = requireSocialProvider(args.provider)
-  const id = encodeURIComponent(String(args.id || ''))
+  const rawId = String(args?.id ?? '').trim()
+  if (!rawId) {
+    throw new OmnimuxError('invalid-account-id', 'account id is required', { status: 400 })
+  }
+  const id = encodeURIComponent(rawId)
   return assertSocialSuccess(await client.withPat(`/api/social/v1/accounts/${id}/creator-info?provider=${provider}`))
 }
 
@@ -182,6 +190,10 @@ export async function creatorInfo(client, args) {
  */
 export async function getPost(client, args) {
   const provider = requireSocialProvider(args.provider)
-  const id = encodeURIComponent(String(args.id || ''))
+  const rawId = String(args?.id ?? '').trim()
+  if (!rawId) {
+    throw new OmnimuxError('omnimux-invalid-request', 'post id is required', { status: 400 })
+  }
+  const id = encodeURIComponent(rawId)
   return assertSocialSuccess(await client.withPat(`/api/social/v1/posts/${id}?provider=${provider}`))
 }

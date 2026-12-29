@@ -376,7 +376,7 @@ export function createPlanStore({ paths, now = () => Date.now() } = {}) {
     }
     const targetType = input.targetType ? String(input.targetType).trim() : 'mobile'
     if (!AUTOMATION_TARGET_TYPES.includes(targetType)) {
-      throw new SocialError('invalid-input', `Invalid targetType "${targetType}"`)
+      throw new SocialError('invalid-input', `Invalid targetType "${targetType}". Expected one of: ${AUTOMATION_TARGET_TYPES.join(', ')}`)
     }
     const accountIds = normalizeUniqueIdList(input.accountIds, 'accountIds', {
       required: true,
@@ -453,7 +453,7 @@ export function createPlanStore({ paths, now = () => Date.now() } = {}) {
       const patch = typeof updater === 'function' ? await updater(current) : updater || {}
       const nextStatus = patch.status !== undefined ? String(patch.status).trim() : current.status
       if (!AUTOMATION_PLAN_STATUSES.includes(nextStatus)) {
-        throw new SocialError('invalid-input', `Invalid plan status "${nextStatus}"`)
+        throw new SocialError('invalid-input', `Invalid plan status "${nextStatus}". Expected one of: ${AUTOMATION_PLAN_STATUSES.join(', ')}`)
       }
       const nextSchedule = patch.schedule !== undefined ? normalizePlanSchedule(patch.schedule) : current.schedule
       const nextStagger = patch.stagger !== undefined ? normalizeStagger(patch.stagger) : current.stagger

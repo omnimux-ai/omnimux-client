@@ -400,4 +400,53 @@ describe('SocialDispatcher contract, HTTP parity, security & redaction guards', 
     assert.equal(retryOk.ok, true)
     assert.equal(retried, 1)
   })
+
+  it('lists exact supported actions on unknown publish, risk, analytics, and data collection actions', async () => {
+    const dir = await makeDir()
+    const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+    const dispatcher = createSocialDispatcher({
+      driver: { getRuntimeStatus: async () => ({}) },
+      accountsStore,
+      teamClient: { getStatus: async () => ({ signedIn: false }) },
+      publishOrchestrator: {},
+      riskController: {},
+      analyticsService: {},
+      targetCollector: {},
+    })
+
+    const cases = [
+      {
+        run: () => dispatcher.managePublish({ action: '__bogus__' }),
+        expected: 'list, get, stage_media, create_draft, preflight, inject, confirm_publish, publish_now, schedule_publish, reschedule, emergency_pause, resume_paused, open_post_manager, retry_task, resolve_uncertain, cancel_task, clear_stats, clear_records, delete',
+        forbidden: ['delete_task', 'list_tasks', 'get_task', 'get_metrics'],
+      },
+      {
+        run: () => dispatcher.manageRisk({ action: '__bogus__' }),
+        expected: 'overview, set_stage, run_probe, apply_preset, clear_lock, manual_override, set_exit_ip_lock, align_locale',
+        forbidden: ['upsert_rule', 'delete_rule', 'list_events'],
+      },
+      {
+        run: () => dispatcher.manageAnalytics({ action: '__bogus__' }),
+        expected: 'dashboard, sync, cancel_sync, works, work_history, compare_works, snapshots',
+        forbidden: ['overview', 'accounts'],
+      },
+      {
+        run: () => dispatcher.manageDataCollection({ action: '__bogus__' }),
+        expected: 'capabilities, collect_profile, collect_post, transport_matrix',
+        forbidden: [],
+      },
+    ]
+
+    for (const c of cases) {
+      await assert.rejects(c.run, (err) => {
+        assert.ok(err instanceof SocialError)
+        assert.equal(err.code, 'invalid-input')
+        assert.ok(err.message.includes(`Expected one of: ${c.expected}`), err.message)
+        for (const bad of c.forbidden) {
+          assert.equal(err.message.includes(bad), false, `unexpected fabricated action "${bad}" in: ${err.message}`)
+        }
+        return true
+      })
+    }
+  })
 })

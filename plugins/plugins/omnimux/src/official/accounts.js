@@ -40,7 +40,11 @@ export async function connectAccount(client, args) {
  */
 export async function disconnectAccount(client, args) {
   const provider = requireSocialProvider(args.provider)
-  const id = encodeURIComponent(String(args.id || ''))
+  const rawId = String(args.id ?? '').trim()
+  if (!rawId) {
+    throw new OmnimuxError('invalid-account-id', 'account id is required', { status: 400 })
+  }
+  const id = encodeURIComponent(rawId)
   const result = assertSocialSuccess(await client.withPat(`/api/social/v1/accounts/${id}?provider=${provider}`, { method: 'DELETE' }))
   if (!result || typeof result !== 'object' || result.success !== true) {
     const message = typeof result?.message === 'string' && result.message.trim()

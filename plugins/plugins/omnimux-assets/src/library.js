@@ -88,7 +88,7 @@ function atomicWrite(fs, file, text) {
 export function normalizeType(type) {
   const raw = str(type).trim()
   if (raw === '') return 'custom'
-  if (!TYPE_SET.has(raw)) throw new AssetsError('type-invalid', 'unknown asset type')
+  if (!TYPE_SET.has(raw)) throw new AssetsError('type-invalid', `unknown asset type; expected one of: ${ASSET_TYPES.join(', ')}`)
   return raw
 }
 

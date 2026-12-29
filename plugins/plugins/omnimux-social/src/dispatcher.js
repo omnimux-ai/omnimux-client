@@ -12,6 +12,53 @@ import { createDeviceActions } from './devices/device-actions.js'
 import { analyzePersonaDiversity } from './engine/persona-picker.js'
 import { createRuntimeActions } from './engine/runtime-actions.js'
 
+const PUBLISH_ACTIONS = [
+  'list',
+  'get',
+  'stage_media',
+  'create_draft',
+  'preflight',
+  'inject',
+  'confirm_publish',
+  'publish_now',
+  'schedule_publish',
+  'reschedule',
+  'emergency_pause',
+  'resume_paused',
+  'open_post_manager',
+  'retry_task',
+  'resolve_uncertain',
+  'cancel_task',
+  'clear_stats',
+  'clear_records',
+  'delete',
+]
+const RISK_ACTIONS = [
+  'overview',
+  'set_stage',
+  'run_probe',
+  'apply_preset',
+  'clear_lock',
+  'manual_override',
+  'set_exit_ip_lock',
+  'align_locale',
+]
+const ANALYTICS_ACTIONS = [
+  'dashboard',
+  'sync',
+  'cancel_sync',
+  'works',
+  'work_history',
+  'compare_works',
+  'snapshots',
+]
+const DATA_COLLECTION_ACTIONS = [
+  'capabilities',
+  'collect_profile',
+  'collect_post',
+  'transport_matrix',
+]
+
 /**
  * Single authoritative domain dispatcher shared by `/omnimux/social/*` HTTP routes
  * and `ctx.tools` (`social_*` tools).
@@ -529,7 +576,7 @@ export function createSocialDispatcher(deps) {
         })
       }
       default:
-        throw new SocialError('invalid-input', `Unknown publish action "${action}"`)
+        throw new SocialError('invalid-input', `Unknown publish action "${action}". Expected one of: ${PUBLISH_ACTIONS.join(', ')}`)
     }
   }
 
@@ -732,7 +779,7 @@ export function createSocialDispatcher(deps) {
         return { ok: true, accountId: acc.id, profileId: acc.profileId, profile: updated?.profile || null }
       }
       default:
-        throw new SocialError('invalid-input', `Unknown risk action "${action}"`)
+        throw new SocialError('invalid-input', `Unknown risk action "${action}". Expected one of: ${RISK_ACTIONS.join(', ')}`)
     }
   }
 
@@ -806,7 +853,7 @@ export function createSocialDispatcher(deps) {
       case 'snapshots':
         return listAnalyticsSnapshots(params)
       default:
-        throw new SocialError('invalid-input', `Unknown analytics action "${action}"`)
+        throw new SocialError('invalid-input', `Unknown analytics action "${action}". Expected one of: ${ANALYTICS_ACTIONS.join(', ')}`)
     }
   }
 
@@ -845,7 +892,7 @@ export function createSocialDispatcher(deps) {
       case 'transport_matrix':
         return getTransportMatrix()
       default:
-        throw new SocialError('invalid-input', `Unknown data collection action "${action}"`)
+        throw new SocialError('invalid-input', `Unknown data collection action "${action}". Expected one of: ${DATA_COLLECTION_ACTIONS.join(', ')}`)
     }
   }
 
