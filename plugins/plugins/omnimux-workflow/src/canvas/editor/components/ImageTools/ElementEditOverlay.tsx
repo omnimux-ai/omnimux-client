@@ -464,66 +464,70 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
           </div>
         </div>
 
-        <div className="wf-imgtool-el-queue">
-          <div className="wf-imgtool-el-list" role="list">
-          {marks.map((mark) => {
-            const incomplete = showIncomplete && incompleteIds.includes(mark.id);
-            return (
-              <div
-                key={mark.id}
-                role="listitem"
-                className={`wf-imgtool-el-row${incomplete ? ' wf-imgtool-el-row--warn' : ''}`}
-              >
-                <span className={`wf-imgtool-el-num${mark.action === 'move' ? ' wf-imgtool-el-num--move' : ''}`}>{mark.index}</span>
-                {mark.action === 'modify' ? (
-                  <input
-                    type="text"
-                    value={mark.instruction ?? ''}
-                    aria-label={`${t('imgTool.elEdit.modifyPlaceholder')} ${mark.index}`}
-                    placeholder={t('imgTool.elEdit.modifyPlaceholder')}
-                    className="wf-imgtool-el-input"
-                    onChange={(e) => setMarks((prev) => updateElementMark(prev, mark.id, { instruction: e.target.value }))}
-                  />
-                ) : (
-                  <span className="wf-imgtool-el-move-hint">
-                    {mark.targetPos
-                      ? t('imgTool.elEdit.moveTargetReady')
-                      : draggingMoveId === mark.id
-                        ? t('imgTool.elEdit.moveClickHint')
-                        : t('imgTool.elEdit.moveUnset')}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  className="wf-imgtool-icon-btn"
-                  aria-label={`${t('imgTool.elEdit.remove')} ${mark.index}`}
-                  onClick={() => {
-                    setMarks((prev) => removeElementMark(prev, mark.id));
-                    if (activeId === mark.id) setActiveId(null);
-                    if (draggingMoveId === mark.id) setDraggingMoveId(null);
-                  }}
+        <div className="wf-imgtool-action-card wf-imgtool-el-queue">
+          {marks.length > 0 ? (
+            <div className="wf-imgtool-el-list" role="list">
+              {marks.map((mark) => {
+                const incomplete = showIncomplete && incompleteIds.includes(mark.id);
+                return (
+                  <div
+                    key={mark.id}
+                    role="listitem"
+                    className={`wf-imgtool-el-row${incomplete ? ' wf-imgtool-el-row--warn' : ''}`}
+                  >
+                    <span className={`wf-imgtool-el-num${mark.action === 'move' ? ' wf-imgtool-el-num--move' : ''}`}>{mark.index}</span>
+                    {mark.action === 'modify' ? (
+                      <input
+                        type="text"
+                        value={mark.instruction ?? ''}
+                        aria-label={`${t('imgTool.elEdit.modifyPlaceholder')} ${mark.index}`}
+                        placeholder={t('imgTool.elEdit.modifyPlaceholder')}
+                        className="wf-imgtool-el-input"
+                        onChange={(e) => setMarks((prev) => updateElementMark(prev, mark.id, { instruction: e.target.value }))}
+                      />
+                    ) : (
+                      <span className="wf-imgtool-el-move-hint">
+                        {mark.targetPos
+                          ? t('imgTool.elEdit.moveTargetReady')
+                          : draggingMoveId === mark.id
+                            ? t('imgTool.elEdit.moveClickHint')
+                            : t('imgTool.elEdit.moveUnset')}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="wf-imgtool-icon-btn"
+                      aria-label={`${t('imgTool.elEdit.remove')} ${mark.index}`}
+                      onClick={() => {
+                        setMarks((prev) => removeElementMark(prev, mark.id));
+                        if (activeId === mark.id) setActiveId(null);
+                        if (draggingMoveId === mark.id) setDraggingMoveId(null);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+          <div className="wf-imgtool-action-card__row">
+            <div className="wf-imgtool-action-card__params">
+              {models.length > 0 ? (
+                <select
+                  className="wf-imgtool-select"
+                  aria-label={t('imgTool.common.modelSelect')}
+                  value={activeModel?.modelId ?? ''}
+                  onChange={(e) => setSelectedModelId(e.target.value)}
                 >
-                  <Trash2 size={13} />
-                </button>
-              </div>
-            );
-          })}
-          </div>
-          <div className="wf-imgtool-modal__foot-right">
-            {models.length > 0 ? (
-              <select
-                className="wf-imgtool-select"
-                aria-label={t('imgTool.common.modelSelect')}
-                value={activeModel?.modelId ?? ''}
-                onChange={(e) => setSelectedModelId(e.target.value)}
-              >
-                {models.map((m) => (
-                  <option key={m.modelId} value={m.modelId}>{m.label}</option>
-                ))}
-              </select>
-            ) : (
-              <span className="wf-imgtool-error-inline">{t('imgTool.common.noEditModel')}</span>
-            )}
+                  {models.map((m) => (
+                    <option key={m.modelId} value={m.modelId}>{m.label}</option>
+                  ))}
+                </select>
+              ) : (
+                <span className="wf-imgtool-error-inline">{t('imgTool.common.noEditModel')}</span>
+              )}
+            </div>
             <button
               type="button"
               className="wf-imgtool-btn wf-imgtool-btn--primary"

@@ -26,7 +26,19 @@ import {
 } from '../../../../shared/imageTools/maskEditPrompt.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
 import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
-import { MASK_GUIDE_COLOR, compositeMaskGuideBlob } from './maskCanvasCompositor.ts';
+import { compositeMaskGuideBlob } from './maskCanvasCompositor.ts';
+
+function resolvePreviewMaskColor(canvas: HTMLCanvasElement): string {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return 'CanvasText';
+  }
+  const styles = window.getComputedStyle(canvas);
+  const donePrimary = styles.getPropertyValue('--dsw-alias-state-done-primary').trim();
+  if (donePrimary) return donePrimary;
+  const brandIndigo = styles.getPropertyValue('--wb-brand-indigo').trim();
+  if (brandIndigo) return brandIndigo;
+  return 'CanvasText';
+}
 
 export interface MaskEditorSubmitPayload {
   variant: MaskEditVariant;
@@ -75,6 +87,7 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
   const [resolution, setResolution] = useState('');
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [themeRevision, setThemeRevision] = useState(0);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -167,7 +180,16 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
     };
   }, []);
 
-  // Re-render live preview mask layer whenever strokes or natural dimensions change.
+  useEffect(() => {
+    if (!open || typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(() => {
+      setThemeRevision((prev) => prev + 1);
+    });
+    observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
+    return () => observer.disconnect();
+  }, [open]);
+
+  // Re-render live preview mask layer whenever strokes, theme, or natural dimensions change.
   useEffect(() => {
     const canvas = maskCanvasRef.current;
     if (!canvas || !naturalSize) return;
@@ -178,12 +200,13 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, w, h);
+    const previewColor = resolvePreviewMaskColor(canvas);
     const minEdge = Math.min(w, h);
     const renderList = draftStroke ? [...history.strokes, draftStroke] : history.strokes;
     for (const stroke of renderList) {
       if (stroke.kind === 'box') {
         ctx.globalCompositeOperation = 'source-over';
-        ctx.fillStyle = MASK_GUIDE_COLOR;
+        ctx.fillStyle = previewColor;
         ctx.fillRect(stroke.x * w, stroke.y * h, stroke.w * w, stroke.h * h);
         continue;
       }
@@ -191,8 +214,8 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
       const safeRadius = Number.isFinite(stroke.radius) ? Math.max(0.01, Math.min(0.25, stroke.radius)) : DEFAULT_BRUSH_RADIUS;
       const r = Math.max(2, safeRadius * minEdge);
       ctx.globalCompositeOperation = stroke.kind === 'eraser' ? 'destination-out' : 'source-over';
-      ctx.strokeStyle = MASK_GUIDE_COLOR;
-      ctx.fillStyle = MASK_GUIDE_COLOR;
+      ctx.strokeStyle = previewColor;
+      ctx.fillStyle = previewColor;
       ctx.lineWidth = r * 2;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -210,7 +233,7 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
         ctx.stroke();
       }
     }
-  }, [draftStroke, history.strokes, naturalSize]);
+  }, [draftStroke, history.strokes, naturalSize, themeRevision]);
 
   const summary = useMemo(() => summarizeMaskBounds(history.strokes), [history.strokes]);
 
@@ -421,64 +444,68 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
           </div>
         </div>
 
-        <div className="wf-imgtool-crop-bar wf-imgtool-mask-foot">
+        <div className="wf-imgtool-action-card">
           {needsPrompt ? (
             <input
               type="text"
               value={inpaintPrompt}
               aria-label={t('imgTool.mask.promptPlaceholder')}
               placeholder={t('imgTool.mask.promptPlaceholder')}
-              className="wf-imgtool-mask-prompt"
+              className="wf-imgtool-action-card__input"
               onChange={(e) => setInpaintPrompt(e.target.value)}
             />
           ) : null}
-          {models.length > 0 ? (
-            <select
-              className="wf-imgtool-select"
-              aria-label={t('imgTool.common.modelSelect')}
-              value={activeModel?.modelId ?? ''}
-              onChange={(e) => setSelectedModelId(e.target.value)}
+          <div className="wf-imgtool-action-card__row">
+            <div className="wf-imgtool-action-card__params">
+              {models.length > 0 ? (
+                <select
+                  className="wf-imgtool-select"
+                  aria-label={t('imgTool.common.modelSelect')}
+                  value={activeModel?.modelId ?? ''}
+                  onChange={(e) => setSelectedModelId(e.target.value)}
+                >
+                  {models.map((m) => (
+                    <option key={m.modelId} value={m.modelId}>{m.label}</option>
+                  ))}
+                </select>
+              ) : (
+                <span className="wf-imgtool-error-inline">{t('imgTool.common.noEditModel')}</span>
+              )}
+              {activeModel && activeModel.aspectRatioOptions.length >= 2 ? (
+                <select
+                  className="wf-imgtool-select"
+                  aria-label={t('imgTool.mask.aspectRatio')}
+                  value={aspectRatio}
+                  onChange={(e) => setAspectRatio(e.target.value)}
+                >
+                  {activeModel.aspectRatioOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              ) : null}
+              {activeModel && activeModel.resolutionOptions.length >= 2 ? (
+                <select
+                  className="wf-imgtool-select"
+                  aria-label={t('imgTool.mask.resolution')}
+                  value={resolution}
+                  onChange={(e) => setResolution(e.target.value)}
+                >
+                  {activeModel.resolutionOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              className="wf-imgtool-btn wf-imgtool-btn--primary"
+              disabled={!canSubmit}
+              onClick={() => void handleConfirm()}
             >
-              {models.map((m) => (
-                <option key={m.modelId} value={m.modelId}>{m.label}</option>
-              ))}
-            </select>
-          ) : (
-            <span className="wf-imgtool-error-inline">{t('imgTool.common.noEditModel')}</span>
-          )}
-          {activeModel && activeModel.aspectRatioOptions.length >= 2 ? (
-            <select
-              className="wf-imgtool-select"
-              aria-label={t('imgTool.mask.aspectRatio')}
-              value={aspectRatio}
-              onChange={(e) => setAspectRatio(e.target.value)}
-            >
-              {activeModel.aspectRatioOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
-          ) : null}
-          {activeModel && activeModel.resolutionOptions.length >= 2 ? (
-            <select
-              className="wf-imgtool-select"
-              aria-label={t('imgTool.mask.resolution')}
-              value={resolution}
-              onChange={(e) => setResolution(e.target.value)}
-            >
-              {activeModel.resolutionOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
-          ) : null}
-          <button
-            type="button"
-            className="wf-imgtool-btn wf-imgtool-btn--primary"
-            disabled={!canSubmit}
-            onClick={() => void handleConfirm()}
-          >
-            <Sparkles size={14} />
-            <span>{t(variant === 'erase' ? 'imgTool.mask.eraseSubmit' : 'imgTool.mask.inpaintSubmit')}</span>
-          </button>
+              <Sparkles size={14} />
+              <span>{t(variant === 'erase' ? 'imgTool.mask.eraseSubmit' : 'imgTool.mask.inpaintSubmit')}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>,
