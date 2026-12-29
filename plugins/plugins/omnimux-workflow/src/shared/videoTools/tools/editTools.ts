@@ -75,3 +75,12 @@ export const VIDEO_SCENE_SPLIT_VIDEO_TOOL: VideoToolDef = {
   pinnable: true,
   minDurationSeconds: 1,
 };
+
+export const VIDEO_COMPARE_SLOWMO_VIDEO_TOOL: VideoToolDef = {
+  id: 'video-compare-slowmo',
+  labelKey: 'pill.videoCompareSlowmo',
+  iconKey: 'Clock',
+  category: 'edit',
+  pinnable: true,
+  minDurationSeconds: 0.2,
+};

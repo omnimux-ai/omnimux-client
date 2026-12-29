@@ -135,6 +135,9 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: merge multiple local videos via FFmpeg video_merge. */
   mergeVideos: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/merge-videos`,
+  /** POST: dual-video split compare or single-video reveal slow-mo via video_compare. */
+  compareVideo: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/compare-video`,
   /** POST: detect shot cut points locally via video_scene_detect. */
   videoSceneSplitDetect: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/split-video/detect`,

@@ -22,6 +22,7 @@ import {
 } from './nodeToolbarLogic.ts';
 import { createDefaultVideoCompositionData } from '../../../shared/clip/videoCompositionStatus.ts';
 import type { VideoMergeClipSummary } from '../../../shared/videoTools/videoMergeContract.ts';
+import type { VideoCompareClipSummary } from '../../../shared/videoTools/videoCompareContract.ts';
 import {
   toLipSyncCandidate,
   type LipSyncCanvasCandidate,
@@ -353,6 +354,49 @@ export function planQuickMergeVideos(
     readyClips,
     skippedCount: videoNodes.length - readyClips.length,
     ...(commonParentGroupId ? { commonParentGroupId } : {}),
+  };
+}
+
+export type QuickCompareVideosPlan =
+  | {
+      ok: true;
+      isPair: true;
+      readyClips: [VideoCompareClipSummary, VideoCompareClipSummary];
+      commonParentGroupId?: string;
+    }
+  | {
+      ok: false;
+      isPair: boolean;
+      reason: 'not-video-pair' | 'need-two-ready-local-videos';
+    };
+
+export function planQuickCompareVideos(
+  selectedNodes: readonly CanvasNode[],
+  allNodes?: readonly CanvasNode[],
+): QuickCompareVideosPlan {
+  const regular = selectedNodes.filter((n) => n.type !== 'group' && n.type !== 'comfy-page');
+  if (regular.length !== 2) {
+    return { ok: false, isPair: false, reason: 'not-video-pair' };
+  }
+  const allVideos = regular.every(
+    (n) => n.type === 'material' && (n.data as Record<string, unknown> | undefined)?.materialType === 'video',
+  );
+  if (!allVideos) {
+    return { ok: false, isPair: false, reason: 'not-video-pair' };
+  }
+  const merged = planQuickMergeVideos(regular, allNodes);
+  if (!merged.ok || merged.readyClips.length !== 2) {
+    return { ok: false, isPair: true, reason: 'need-two-ready-local-videos' };
+  }
+  const [first, second] = merged.readyClips;
+  if (!first || !second) {
+    return { ok: false, isPair: true, reason: 'need-two-ready-local-videos' };
+  }
+  return {
+    ok: true,
+    isPair: true,
+    readyClips: [first, second],
+    ...(merged.commonParentGroupId ? { commonParentGroupId: merged.commonParentGroupId } : {}),
   };
 }
 

@@ -24,7 +24,8 @@ export type VideoToolId =
   | 'multilingual-dub'
   | 'video-retime'
   | 'video-scene-split'
-  | 'video-transcribe';
+  | 'video-transcribe'
+  | 'video-compare-slowmo';
 
 export type VideoToolCategory = 'analysis' | 'edit' | 'audio' | 'creative';
 

@@ -6,6 +6,7 @@ import {
   planQuickConnectEdges,
   planQuickLipSync,
   planQuickMergeVideos,
+  planQuickCompareVideos,
   planQuickSendToClip,
   resolveMultiSelectFanInOptions,
 } from './planMultiSelectActions.ts';
@@ -163,4 +164,26 @@ test('planQuickLipSync: matches exact ready 1 image + 1 audio pair', () => {
   assert.equal(ready.image.nodeId, 'i1');
   assert.equal(ready.audio.nodeId, 'a1');
   assert.equal(ready.audio.durationSeconds, 6.2);
+});
+
+test('planQuickCompareVideos: matches exact 2 video nodes and requires both ready local', () => {
+  const v1 = materialNode('v1', 'video', 0, 0, { realPath: '/ws/a.mp4', status: 'ready', duration: 3 });
+  const v2 = materialNode('v2', 'video', 0, 300, { relativePath: 'b.mp4', status: 'completed', duration: 4 });
+  const v3 = materialNode('v3', 'video', 0, 600, { realPath: '/ws/c.mp4', status: 'ready' });
+  const vRemote = materialNode('v4', 'video', 0, 600, { mediaUrl: 'https://cdn.example.com/d.mp4', status: 'ready' });
+  const img = materialNode('i1', 'image', 0, 0, { realPath: '/ws/i.png', status: 'ready' });
+
+  assert.equal(planQuickCompareVideos([v1, img]).isPair, false);
+  assert.equal(planQuickCompareVideos([v1, v2, v3]).isPair, false);
+
+  const remotePair = planQuickCompareVideos([v1, vRemote]);
+  assert.equal(remotePair.isPair, true);
+  assert.equal(remotePair.ok, false);
+  assert.equal(remotePair.reason, 'need-two-ready-local-videos');
+
+  const ok = planQuickCompareVideos([{ ...v2, parentId: 'grp_x' }, { ...v1, parentId: 'grp_x' }]);
+  assert.equal(ok.isPair, true);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.commonParentGroupId, 'grp_x');
+  assert.deepEqual(ok.readyClips.map((c) => c.nodeId), ['v1', 'v2']);
 });

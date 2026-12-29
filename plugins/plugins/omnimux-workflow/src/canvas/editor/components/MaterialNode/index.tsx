@@ -142,6 +142,7 @@ import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoUpscaleModal } from '../VideoTools/VideoUpscaleModal';
 import { VideoMattingModal } from '../VideoTools/VideoMattingModal';
 import { VideoRetimeModal } from '../VideoTools/VideoRetimeModal';
+import { VideoSlowmoCompareModal } from '../VideoTools/VideoSlowmoCompareModal';
 import { VideoSceneSplitModal } from '../VideoTools/VideoSceneSplitModal';
 import { VideoDubbingModal } from '../VideoTools/VideoDubbingModal';
 import { VideoLipSyncModal } from '../VideoTools/VideoLipSyncModal';
@@ -185,6 +186,9 @@ import type { VideoRetimeDraft } from '../../../../shared/videoTools/videoRetime
 import { useVideoMergeAction } from '../../hooks/useVideoMergeAction';
 import { VIDEO_MERGE_ORIGIN } from '../../utils/planVideoMergeDownstream.ts';
 import type { VideoMergeDraft } from '../../../../shared/videoTools/videoMergeContract.ts';
+import { useVideoCompareAction } from '../../hooks/useVideoCompareAction';
+import { VIDEO_COMPARE_ORIGIN } from '../../utils/planVideoCompareDownstream.ts';
+import type { VideoCompareDraft } from '../../../../shared/videoTools/videoCompareContract.ts';
 import { useVideoSceneSplitAction } from '../../hooks/useVideoSceneSplitAction';
 import { pickLocalVideoPath } from '../../../../shared/videoTools/videoSceneSplitContract.ts';
 import { VIDEO_SCENE_SPLIT_ORIGIN, type SceneSplitSavedSegment } from '../../utils/planVideoSceneSplitDownstream.ts';
@@ -290,6 +294,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [videoUpscaleOpen, setVideoUpscaleOpen] = useState(false);
   const [videoMattingOpen, setVideoMattingOpen] = useState(false);
   const [videoRetimeOpen, setVideoRetimeOpen] = useState(false);
+  const [slowmoCompareOpen, setSlowmoCompareOpen] = useState(false);
   const [videoSceneSplitOpen, setVideoSceneSplitOpen] = useState(false);
   const [videoDubbingOpen, setVideoDubbingOpen] = useState(false);
   const [audioLipSyncOpen, setAudioLipSyncOpen] = useState(false);
@@ -1927,6 +1932,39 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
     t,
   });
+  const videoCompareAction = useVideoCompareAction({
+    nodeId: id,
+    label,
+    previewUrl,
+    mediaUrl,
+    realPath: nodeData.realPath,
+    relativePath: nodeData.relativePath,
+    sourceDurationSeconds:
+      typeof (nodeData as Record<string, unknown>).duration === 'number'
+        ? ((nodeData as Record<string, unknown>).duration as number)
+        : undefined,
+    retrySourceDurationSeconds:
+      typeof (nodeData as Record<string, unknown>).sourceVideoDuration === 'number'
+        ? ((nodeData as Record<string, unknown>).sourceVideoDuration as number)
+        : undefined,
+    savedDraft: (nodeData as Record<string, unknown>).compareDraft as Partial<VideoCompareDraft> | undefined,
+    sourceVideoNodeIds: Array.isArray((nodeData as Record<string, unknown>).sourceVideoNodeIds)
+      ? ((nodeData as Record<string, unknown>).sourceVideoNodeIds as string[])
+      : undefined,
+    sourceVideoPaths: Array.isArray((nodeData as Record<string, unknown>).sourceVideoPaths)
+      ? ((nodeData as Record<string, unknown>).sourceVideoPaths as string[])
+      : undefined,
+    aspectWidth: nodeData.dimensions?.width,
+    aspectHeight: nodeData.dimensions?.height,
+    getWorkspaceId: () => resolvedWorkspaceIdRef.current ?? null,
+    isTargetActive,
+    applyCanvasInputMutation,
+    onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
+    t,
+  });
+  useEffect(() => {
+    setSlowmoCompareOpen(false);
+  }, [resolvedWorkspaceId]);
   const videoSceneSplitAction = useVideoSceneSplitAction({
     nodeId: id,
     label,
@@ -2017,6 +2055,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onVideoRetime: () => setVideoRetimeOpen(true),
     onVideoSceneSplit: () => setVideoSceneSplitOpen(true),
     onVideoTranscribe: (format) => { void videoTranscribeAction.runTranscribe(format); },
+    onVideoCompareSlowmo: () => {
+      if (!videoCompareAction.resolveSelfLocalPath()) {
+        toast.warning(t('videoCompare.noLocalVideo'));
+        return;
+      }
+      setSlowmoCompareOpen(true);
+    },
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
     saveFileAction: saveFilePillAction,
@@ -2534,6 +2579,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       [VIDEO_MATTING_ORIGIN]: 'videoMatting.toast.interrupted',
       [VIDEO_RETIME_ORIGIN]: 'videoRetime.toast.interrupted',
       [VIDEO_MERGE_ORIGIN]: 'videoMerge.toast.interrupted',
+      [VIDEO_COMPARE_ORIGIN]: 'videoCompare.toast.interrupted',
       [VIDEO_SCENE_SPLIT_ORIGIN]: 'videoSceneSplit.toast.interrupted',
       [VIDEO_DUBBING_ORIGIN]: 'videoDub.toast.interrupted',
       [VIDEO_SEPARATE_VIDEO_ORIGIN]: 'separateAv.toast.interrupted',
@@ -2569,7 +2615,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           ? { content: '', transcribeModel: undefined, transcribeLanguage: undefined, transcribeDuration: undefined }
         : staleOrigin === AUDIO_TRANSLATE_ORIGIN
           ? { content: '', translateModel: undefined, translateDetectedLanguage: undefined, translateDuration: undefined }
-        : staleOrigin === AUDIO_SEPARATE_STEMS_ORIGIN || staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || staleOrigin === VIDEO_RETIME_ORIGIN || staleOrigin === VIDEO_MERGE_ORIGIN || staleOrigin === VIDEO_SCENE_SPLIT_ORIGIN || staleOrigin === VIDEO_DUBBING_ORIGIN
+        : staleOrigin === AUDIO_SEPARATE_STEMS_ORIGIN || staleOrigin === VIDEO_SEPARATE_VIDEO_ORIGIN || staleOrigin === VIDEO_SEPARATE_AUDIO_ORIGIN || staleOrigin === VIDEO_MATTING_ORIGIN || staleOrigin === VIDEO_RETIME_ORIGIN || staleOrigin === VIDEO_MERGE_ORIGIN || staleOrigin === VIDEO_COMPARE_ORIGIN || staleOrigin === VIDEO_SCENE_SPLIT_ORIGIN || staleOrigin === VIDEO_DUBBING_ORIGIN
         ? {
             realPath: undefined,
             real_path: undefined,
@@ -2606,7 +2652,14 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                       mergeNormalized: undefined,
                       mergeClipCount: undefined,
                     }
-                  : staleOrigin === VIDEO_SCENE_SPLIT_ORIGIN
+                  : staleOrigin === VIDEO_COMPARE_ORIGIN
+                    ? {
+                        duration: undefined,
+                        dimensions: undefined,
+                        compareLayout: undefined,
+                        compareDegraded: undefined,
+                      }
+                    : staleOrigin === VIDEO_SCENE_SPLIT_ORIGIN
                     ? {
                         duration: undefined,
                         dimensions: undefined,
@@ -2882,6 +2935,16 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         },
       };
     }
+    if (nodeData.origin === VIDEO_COMPARE_ORIGIN) {
+      return {
+        hint: t('node.offlineDerivedHint'),
+        action: {
+          label: t('node.regenerate'),
+          onClick: () => { void videoCompareAction.retryCompareVideo(); },
+          disabled: isDerivedTaskActive(VIDEO_COMPARE_ORIGIN, id),
+        },
+      };
+    }
     if (nodeData.origin === VIDEO_SCENE_SPLIT_ORIGIN) {
       return {
         hint: t('node.offlineDerivedHint'),
@@ -2946,6 +3009,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     videoDubbingAction,
     videoMattingAction,
     videoMergeAction,
+    videoCompareAction,
     videoRetimeAction,
     videoSceneSplitAction,
     videoSeparateAction,
@@ -3006,6 +3070,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       void videoMergeAction.retryMergeVideos();
       return;
     }
+    if (materialType === 'video' && nodeData.origin === VIDEO_COMPARE_ORIGIN) {
+      void videoCompareAction.retryCompareVideo();
+      return;
+    }
     if (materialType === 'video' && nodeData.origin === VIDEO_SCENE_SPLIT_ORIGIN) {
       void videoSceneSplitAction.retrySceneSplitShot();
       return;
@@ -3031,7 +3099,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       return;
     }
     handleGenerate();
-  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryDerivedImage, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCleanAction, videoCropAction, videoDubbingAction, videoMattingAction, videoSceneSplitAction, videoSeparateAction, videoTrimAction]);
+  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryDerivedImage, handleRetryFrameCapture, handleRetryVideoExtraction, materialType, nodeData, videoCleanAction, videoCompareAction, videoCropAction, videoDubbingAction, videoMattingAction, videoMergeAction, videoRetimeAction, videoSceneSplitAction, videoSeparateAction, videoTrimAction]);
 
   const attachedStyleRefs = useMemo(() => normalizeNodeStyleRefs(nodeData.styleRefs), [nodeData.styleRefs]);
 
@@ -3595,6 +3663,22 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
               void videoRetimeAction.runRetime(draft);
             }}
             onClose={() => setVideoRetimeOpen(false)}
+          />
+          <VideoSlowmoCompareModal
+            open={slowmoCompareOpen}
+            label={label}
+            durationSeconds={
+              typeof (nodeData as Record<string, unknown>).duration === 'number'
+                ? ((nodeData as Record<string, unknown>).duration as number)
+                : undefined
+            }
+            width={nodeData.dimensions?.width}
+            height={nodeData.dimensions?.height}
+            onConfirm={(draft) => {
+              setSlowmoCompareOpen(false);
+              void videoCompareAction.runRevealSlowmo(draft);
+            }}
+            onClose={() => setSlowmoCompareOpen(false)}
           />
           <VideoSceneSplitModal
             open={videoSceneSplitOpen}

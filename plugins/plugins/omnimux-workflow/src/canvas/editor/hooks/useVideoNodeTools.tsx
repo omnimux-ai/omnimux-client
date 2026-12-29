@@ -104,6 +104,7 @@ export interface UseVideoNodeToolsInput {
   onVideoRetime?: () => void;
   onVideoSceneSplit?: () => void;
   onVideoTranscribe?: (format: 'srt' | 'text') => void;
+  onVideoCompareSlowmo?: () => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -157,6 +158,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onVideoRetime,
     onVideoSceneSplit,
     onVideoTranscribe,
+    onVideoCompareSlowmo,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -229,6 +231,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'video-transcribe':
           onVideoTranscribe?.('srt');
           break;
+        case 'video-compare-slowmo':
+          onVideoCompareSlowmo?.();
+          break;
         default:
           break;
       }
@@ -255,6 +260,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onVideoRetime,
       onVideoSceneSplit,
       onVideoTranscribe,
+      onVideoCompareSlowmo,
     ],
   );
 
