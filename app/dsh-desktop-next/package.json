@@ -390,6 +390,15 @@
   "build": {
     "appId": "ai.omnimux.desktop",
     "productName": "OmniMux",
+    "protocols": [
+      {
+        "name": "OmniMux",
+        "role": "Viewer",
+        "schemes": [
+          "omnimux"
+        ]
+      }
+    ],
     "asar": true,
     "beforeBuild": "./scripts/before-build.ts",
     "beforePack": "./scripts/prepare-pack.ts",

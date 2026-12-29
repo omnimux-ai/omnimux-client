@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 
 export const DEV_BUNDLE_ID = 'ai.omnimux.desktop.dev'
 export const DEV_DISPLAY_NAME = 'OmniMux Dev'
+export const DEV_PROTOCOL_SCHEME = 'omnimux-dev'
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 
@@ -33,6 +34,24 @@ function setOrAddPlistString(plistPath, keyPath, value) {
     execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :${keyPath} ${value}`, plistPath], { stdio: 'ignore' })
   } catch {
     execFileSync('/usr/libexec/PlistBuddy', ['-c', `Add :${keyPath} string ${value}`, plistPath], { stdio: 'ignore' })
+  }
+}
+
+function setDevUrlScheme(plistPath) {
+  // Always drop inherited URL types first so a Dev bundle can never claim production `omnimux://`.
+  try {
+    execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Delete :CFBundleURLTypes', plistPath], { stdio: 'ignore' })
+  } catch { /* No pre-existing CFBundleURLTypes entry. */ }
+  const commands = [
+    'Add :CFBundleURLTypes array',
+    'Add :CFBundleURLTypes:0 dict',
+    `Add :CFBundleURLTypes:0:CFBundleURLName string ${DEV_DISPLAY_NAME}`,
+    'Add :CFBundleURLTypes:0:CFBundleTypeRole string Viewer',
+    'Add :CFBundleURLTypes:0:CFBundleURLSchemes array',
+    `Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string ${DEV_PROTOCOL_SCHEME}`,
+  ]
+  for (const command of commands) {
+    execFileSync('/usr/libexec/PlistBuddy', ['-c', command, plistPath], { stdio: 'ignore' })
   }
 }
 
@@ -62,6 +81,7 @@ export function stampNextDevApp(appPath = findCandidateApp()) {
 
   setOrAddPlistString(plistPath, 'CFBundleIdentifier', DEV_BUNDLE_ID)
   setOrAddPlistString(plistPath, 'CFBundleDisplayName', DEV_DISPLAY_NAME)
+  setDevUrlScheme(plistPath)
 
   try {
     execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Add :LSEnvironment dict', plistPath], { stdio: 'ignore' })

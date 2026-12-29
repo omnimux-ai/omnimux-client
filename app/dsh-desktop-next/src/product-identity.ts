@@ -19,6 +19,8 @@ export interface DesktopProductIdentity {
   /** electron-builder `productName`; also the macOS bundle and executable name. */
   readonly productName: string
   readonly appId: string
+  /** Custom OS URL protocol scheme isolated per release channel. */
+  readonly protocolScheme: 'omnimux' | 'omnimux-dev'
   /** Harness home under the user's home directory. */
   readonly homeDirectoryName: string
   /** Directory name under Electron's `appData` for the window/Chromium state. */
@@ -31,6 +33,7 @@ export const DESKTOP_RELEASE_IDENTITIES = Object.freeze({
     packageName: 'dsh-desktop-next',
     productName: 'OmniMux',
     appId: 'ai.omnimux.desktop',
+    protocolScheme: 'omnimux' as const,
     homeDirectoryName: '.omnimux',
     userDataDirectoryName: 'OmniMux',
   }),
@@ -43,6 +46,7 @@ export const DESKTOP_RELEASE_IDENTITIES = Object.freeze({
     // Dedicated macOS CFBundleIdentifier isolating Dev LaunchServices / Preferences
     // from the shipped production app (`ai.omnimux.desktop`).
     appId: 'ai.omnimux.desktop.dev',
+    protocolScheme: 'omnimux-dev' as const,
     homeDirectoryName: '.omnimux-dev',
     userDataDirectoryName: 'OmniMux-Dev',
   }),
@@ -68,6 +72,8 @@ export const DESKTOP_PACKAGE_NAMES: ReadonlySet<string> = new Set([
 export const DESKTOP_PRODUCT_NAME = DESKTOP_PRODUCT_IDENTITY.productName
 export const DESKTOP_APP_ID = DESKTOP_PRODUCT_IDENTITY.appId
 export const DESKTOP_DEV_APP_ID = DESKTOP_DEV_IDENTITY.appId
+export const DESKTOP_PROTOCOL_SCHEME = DESKTOP_PRODUCT_IDENTITY.protocolScheme
+export const DESKTOP_DEV_PROTOCOL_SCHEME = DESKTOP_DEV_IDENTITY.protocolScheme
 export const DESKTOP_DEV_DISPLAY_NAME = 'OmniMux Dev'
 export const DESKTOP_HOME_DIRECTORY_NAME = DESKTOP_PRODUCT_IDENTITY.homeDirectoryName
 export const DESKTOP_USER_DATA_DIRECTORY_NAME = DESKTOP_PRODUCT_IDENTITY.userDataDirectoryName

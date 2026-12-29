@@ -51,6 +51,7 @@ interface RuntimeOptions {
   onChange(): void
   onRestart(): void
   onTerminal(): void
+  onReveal?(): void
   onNotification(notification: DesktopNotification): void
   /** Tell the user once that a Host start allowed more than a minute is still going; the result withdraws the notice. */
   onStartupSlow?(notice: DesktopStartupNotice): () => void
@@ -659,7 +660,8 @@ export class NextDesktopRuntime {
       (chunk, stream, pid) => this.diagnostics.hostChunk(chunk, stream, pid), options.onTerminal, options.onPermission, options.onPlatformSession, options.onPlatformLogin,
       input => { if (input.event === 'spawn') this.memory.hostStarted(input.pid); if (input.event === 'exit') this.diagnostics.hostClosed(input.pid); this.diagnostics.record(input) },
       { memory: (usage, pid) => { this.memory.hostMemory(usage, pid) }, exited: (exit, pid) => { this.memory.hostExited(exit, pid) },
-        ...(this.operationHistory === undefined ? {} : { operation: this.operationHistory.host() }) })
+        ...(this.operationHistory === undefined ? {} : { operation: this.operationHistory.host() }) },
+      options.onReveal)
     this.hostProcess = host
     return {
       start: async (): Promise<void> => {
