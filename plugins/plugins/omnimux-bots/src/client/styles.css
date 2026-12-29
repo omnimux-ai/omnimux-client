@@ -271,7 +271,7 @@ body[data-ds-dark-theme] .omx-bot-row-sub[data-urgent='true'] {
 .omx-bot-line[data-has-waits='true'] .omx-waiting-trigger {
   margin-inline-start: 4px;
 }
-@media (hover: none) {
+@media (hover: none) and (pointer: coarse) {
   .omx-bot-hover-action,
   .omx-bot-row-end-controls {
     position: static;

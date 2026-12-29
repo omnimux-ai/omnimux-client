@@ -225,8 +225,6 @@ export function BotHoverCard({
       style={cardStyle}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
-      onMouseEnter={onPointerEnter}
-      onMouseLeave={onPointerLeave}
       onClick={event => event.stopPropagation()}
     >
       <div className="omx-hover-card-head">
