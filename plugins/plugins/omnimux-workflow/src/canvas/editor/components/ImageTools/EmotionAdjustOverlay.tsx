@@ -156,13 +156,9 @@ export const EmotionAdjustOverlay: React.FC<EmotionAdjustOverlayProps> = ({
         <div className="wf-imgtool-modal__head">
           <div>
             <h3 className="wf-imgtool-modal__title">{t('imgTool.emotion.title')}</h3>
-            <p className="wf-imgtool-modal__desc">
-              {step === 'select_face'
-                ? t('imgTool.emotion.selectHint')
-                : faceBox
-                  ? t('imgTool.emotion.targetedHint')
-                  : t('imgTool.emotion.fullImageHint')}
-            </p>
+            {step === 'select_face' ? (
+              <p className="wf-imgtool-modal__desc">{t('imgTool.emotion.selectHint')}</p>
+            ) : null}
           </div>
           <button
             type="button"
@@ -253,7 +249,12 @@ export const EmotionAdjustOverlay: React.FC<EmotionAdjustOverlayProps> = ({
         ) : (
           <div className="wf-imgtool-emotion-grid">
             <div className="wf-imgtool-emotion-left">
-              <EmotionFacePreview cell={activeCell} label={activeLabel} />
+              <EmotionFacePreview
+                cell={activeCell}
+                label={activeLabel}
+                imageUrl={imageUrl}
+                faceBox={faceBox}
+              />
               <button
                 type="button"
                 className="wf-imgtool-chip"
