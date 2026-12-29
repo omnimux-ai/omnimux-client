@@ -79,6 +79,10 @@ describe('virtual reference resolution via domain Cordis seats', () => {
       )
       await assert.rejects(
         () => assertLocalVideo('@product/prod_1'),
+        (error) => error instanceof VideoError && error.code === 'video-invalid-input' && /productsLibrary/.test(error.message),
+      )
+      await assert.rejects(
+        () => assertLocalVideo('@unknown/item_1'),
         (error) => error instanceof VideoError && error.code === 'video-invalid-input' && /unsupported virtual reference/.test(error.message),
       )
 

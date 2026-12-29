@@ -1,4 +1,5 @@
-import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams } from '../lib/host-kit.js'
+import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, createManagedMediaDirProvider, objectParams } from '../lib/host-kit.js'
+import { ensureInfluencerDirs } from './paths.js'
 import { createInfluencerGatewayService } from './gateway-service.js'
 import { registerInfluencerRoutes } from './http-routes.js'
 
@@ -28,6 +29,22 @@ export function apply(ctx, config = {}) {
   if (typeof ctx.provide === 'function') {
     ctx.provide('influencerService', service)
   }
+
+  const mountMediaProvider = (mediaCtx) => {
+    const resolver = mediaCtx.mediaResolver ?? mediaCtx.get?.('mediaResolver')
+    if (!resolver || typeof resolver.registerProvider !== 'function') return
+    const dirs = ensureInfluencerDirs(config)
+    const provider = createManagedMediaDirProvider({
+      scope: 'influencer-media',
+      buckets: { cache: dirs.cacheDir, outputs: dirs.outputsDir, uploads: dirs.uploadsDir },
+      bucketField: 'bucket',
+    })
+    const mount = () => resolver.registerProvider(provider)
+    if (typeof mediaCtx.effect === 'function') mediaCtx.effect(mount, 'omnimux-influencer: media resolver provider')
+    else mount()
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['mediaResolver'], mountMediaProvider)
+  else mountMediaProvider(ctx)
 
   const mountHttp = (httpCtx) => {
     const server = httpCtx.webServer ?? httpCtx.get?.('webServer')

@@ -56,6 +56,7 @@ import { createBotLlmBridge } from './bot-llm-bridge.js'
 import { mountComposerCommands } from './composer-commands.js'
 import { mountHostInjectedRoutes } from './http-wiring.js'
 import { reclaimLegacyManagedPluginSkills } from './legacy-skill-reclaim.js'
+import { createManagedMediaDirProvider } from '../../lib/host-kit.js'
 import { createMediaResolver } from './media-resolver.js'
 import { createModelSyncCoordinator } from './model-sync-coordinator.js'
 import { createNativeFilePicker } from './native-picker.js'
@@ -328,6 +329,18 @@ export function apply(ctx, config = {}) {
   const legacySettings = modelSync.start()
   if (legacySettings) httpDeps.settings = legacySettings
 
+  const mediaResolver = createMediaResolver()
+  const registerHubGenProvider = () => mediaResolver.registerProvider(createManagedMediaDirProvider({
+    scope: 'hub-generation',
+    roots: join(homeDir, 'omnimux', 'generations'),
+    urlPrefix: '/omnimux/api/media/file?name=',
+  }))
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(registerHubGenProvider, 'omnimux: hub-generation media provider')
+  } else {
+    registerHubGenProvider()
+  }
+
   const jsonOut = JSON_TOOL_OUTPUT
   const mediaDeps = {
     media: hub.media,
@@ -337,6 +350,7 @@ export function apply(ctx, config = {}) {
     sessionModel: sessionModelPreference,
     readReferenceStorageConfig,
     ffmpegResolver,
+    mediaResolver,
     getCredentials,
     resolveOfficialApiKey,
   }
@@ -350,10 +364,12 @@ export function apply(ctx, config = {}) {
     gate: hub.gate,
     store,
     jsonOut,
+    mediaResolver,
     getCredentials,
     resolveOfficialApiKey,
   })
   const textCompleteApi = mountTextComplete(ctx, hub, jsonOut, rethrow, {
+    mediaResolver,
     resolveOfficialApiKey: (env) => resolveOfficialApiKey({ env }),
   })
   if (textCompleteApi) {
@@ -419,7 +435,7 @@ export function apply(ctx, config = {}) {
     // this seam instead of shipping three copies of the JXA script.
     ctx.provide('nativeFilePicker', nativeFilePicker)
     // Federated cross-plugin media handle registry; domain plugins own bytes & ACLs.
-    ctx.provide('mediaResolver', createMediaResolver())
+    ctx.provide('mediaResolver', mediaResolver)
   }
   mountCatalogModelsTool(ctx, { listCatalog, gate: hub.gate, jsonOut })
   mountToolActivationCoordinator(ctx, { mailbox, jsonOut })

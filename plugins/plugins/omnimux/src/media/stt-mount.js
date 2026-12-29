@@ -38,6 +38,7 @@ export function mountSpeechToText(ctx, opts) {
         ...req,
         media,
         store,
+        mediaResolver: req?.mediaResolver ?? opts.mediaResolver ?? ctx.get?.('mediaResolver'),
         credentials: opts.getCredentials?.() ?? ctx.get?.('credentials'),
         ...(opts.resolveOfficialApiKey ? { resolveOfficialApiKey: opts.resolveOfficialApiKey } : {}),
       })
@@ -80,6 +81,8 @@ export function mountSpeechToText(ctx, opts) {
           operation: safeArgs.operation,
           language: safeArgs.language,
           response_format: safeArgs.response_format,
+          mediaResolver: opts.mediaResolver ?? ctx.get?.('mediaResolver'),
+          sessionId: exec?.agent?.session?.id,
           signal: exec?.signal,
         })
       } catch (error) {

@@ -20,11 +20,31 @@ export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 export interface UploadValidationOptions {
   /** Override home directory prefix checking (used by unit tests). */
   homeDir?: string | undefined
+  /** Override DSH_HOME root for managed media allowlist checks (used by unit tests). */
+  dshHome?: string | undefined
   /** Override maximum per-file byte limit (defaults to 50 MiB). */
   maxBytes?: number | undefined
 }
 
 const BLOCKED_HOME_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.dsh'])
+
+/** Explicitly allowlisted managed media subdirectories under `$DSH_HOME/omnimux/`. */
+const ALLOWED_MANAGED_MEDIA_SUBPATHS = [
+  'omnimux/assets/data/files',
+  'omnimux/assets/artifacts',
+  'omnimux/inspirations/media',
+  'omnimux/products/media',
+  'omnimux/clip/exports',
+  'omnimux/clip/snapshots',
+  'omnimux/workflow/media',
+  'omnimux/influencer/cache',
+  'omnimux/influencer/uploads',
+  'omnimux/influencer/outputs',
+  'omnimux/tiktok-selection/assets',
+  'omnimux/social/media/objects',
+  'omnimux/social/media/evidence',
+  'omnimux/generations',
+] as const
 
 const BLOCKED_SYSTEM_PREFIXES = [
   '/etc',
@@ -35,6 +55,9 @@ const BLOCKED_SYSTEM_PREFIXES = [
 
 const BLOCKED_EXACT_BASENAMES = new Set([
   '.env',
+  '.dsh-viewer-asset-key',
+  '.omnimux-video-preview-key',
+  '.credentials.yaml',
   'ext-bridge-token',
   '.netrc',
   '.npmrc',
@@ -60,9 +83,99 @@ function normalizeForCheck(targetPath: string): string {
   return resolved.length > 1 ? resolved.replace(/\/+$/, '') : resolved
 }
 
+function isAllowedManagedMediaPath(lowerPath: string, dshHomeLowers: readonly string[]): boolean {
+  for (const base of dshHomeLowers) {
+    if (!base) continue
+    for (const sub of ALLOWED_MANAGED_MEDIA_SUBPATHS) {
+      const prefix = `${base}/${sub}/`
+      if (lowerPath.startsWith(prefix)) return true
+    }
+  }
+  return false
+}
+
+function buildDshHomeLowers(homeLowers: readonly string[], explicitDshHome: string | undefined): string[] {
+  const out = new Set<string>()
+  const addWithMacAlias = (raw: string) => {
+    const norm = normalizeForCheck(raw).toLowerCase()
+    if (!norm) return
+    out.add(norm)
+    if (process.platform === 'darwin') {
+      if (norm.startsWith('/private/var/') || norm.startsWith('/private/tmp/')) out.add(norm.slice('/private'.length))
+      else if (norm.startsWith('/var/') || norm.startsWith('/tmp/')) out.add(`/private${norm}`)
+    }
+  }
+  if (explicitDshHome && explicitDshHome.trim()) {
+    addWithMacAlias(explicitDshHome.trim())
+    try {
+      addWithMacAlias(realpathSync(explicitDshHome.trim()))
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        console.debug('[omnimux-browser] upload DSH_HOME realpath failed:', (err as NodeJS.ErrnoException)?.code ?? 'unknown')
+      }
+    }
+  }
+  for (const homeLower of homeLowers) {
+    if (!homeLower) continue
+    addWithMacAlias(`${homeLower}/.dsh`)
+    addWithMacAlias(`${homeLower}/.omnimux`)
+    addWithMacAlias(`${homeLower}/.omnimux-dev`)
+  }
+  return [...out]
+}
+
 /** Check whether a normalized path hits any sensitive directory or filename policy. */
-function isSensitiveTarget(candidatePath: string, normalizedHomeLowers: readonly string[]): boolean {
+function isSensitiveTarget(
+  candidatePath: string,
+  normalizedHomeLowers: readonly string[],
+  dshHomeLowers: readonly string[],
+): boolean {
   const lower = normalizeForCheck(candidatePath).toLowerCase()
+
+  // Sensitive basenames and secret extensions ALWAYS apply, even inside managed media dirs.
+  const base = posix.basename(lower)
+  if (BLOCKED_EXACT_BASENAMES.has(base)) return true
+  for (const prefix of BLOCKED_PREFIX_BASENAMES) {
+    if (base.startsWith(prefix)) return true
+  }
+  for (const ext of BLOCKED_EXTENSIONS) {
+    if (base.endsWith(ext)) return true
+  }
+
+  // System prefixes (/etc, /private/etc, /var/run, /private/var/run).
+  for (const prefix of BLOCKED_SYSTEM_PREFIXES) {
+    if (lower === prefix || lower.startsWith(`${prefix}/`)) {
+      return true
+    }
+  }
+
+  const inAllowedManagedMedia = isAllowedManagedMediaPath(lower, dshHomeLowers)
+
+  // Always block credential directories even if nested inside an allowlisted path.
+  const segments = lower.split('/').filter(Boolean)
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i] ?? ''
+    if (seg === '.ssh' || seg === '.aws' || seg === '.gnupg') {
+      return true
+    }
+    if (seg === '.config' && segments[i + 1] === 'gh') {
+      return true
+    }
+    if (seg === 'library' && segments[i + 1] === 'keychains') {
+      return true
+    }
+  }
+
+  if (inAllowedManagedMedia) {
+    return false
+  }
+
+  // Explicit custom DSH_HOME outside $HOME is blocked unless inside allowlisted media roots.
+  for (const dshHomeLower of dshHomeLowers) {
+    if (dshHomeLower && (lower === dshHomeLower || lower.startsWith(`${dshHomeLower}/`))) {
+      return true
+    }
+  }
 
   // Home-anchored sensitive locations (check both syntactic and realpath-resolved $HOME).
   for (const normalizedHomeLower of normalizedHomeLowers) {
@@ -81,36 +194,11 @@ function isSensitiveTarget(candidatePath: string, normalizedHomeLowers: readonly
     }
   }
 
-  // System prefixes (/etc, /private/etc, /var/run, /private/var/run).
-  for (const prefix of BLOCKED_SYSTEM_PREFIXES) {
-    if (lower === prefix || lower.startsWith(`${prefix}/`)) {
-      return true
-    }
-  }
-
   // Segment checks independent of $HOME (catches mounted, symlinked, or alternate user homes).
-  const segments = lower.split('/').filter(Boolean)
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i] ?? ''
-    if (seg === '.ssh' || seg === '.aws' || seg === '.gnupg' || seg === '.dsh' || seg.startsWith('.omnimux')) {
+  for (const seg of segments) {
+    if (seg === '.dsh' || seg.startsWith('.omnimux')) {
       return true
     }
-    if (seg === '.config' && segments[i + 1] === 'gh') {
-      return true
-    }
-    if (seg === 'library' && segments[i + 1] === 'keychains') {
-      return true
-    }
-  }
-
-  // Sensitive basenames and secret extensions.
-  const base = posix.basename(lower)
-  if (BLOCKED_EXACT_BASENAMES.has(base)) return true
-  for (const prefix of BLOCKED_PREFIX_BASENAMES) {
-    if (base.startsWith(prefix)) return true
-  }
-  for (const ext of BLOCKED_EXTENSIONS) {
-    if (base.endsWith(ext)) return true
   }
 
   return false
@@ -137,10 +225,13 @@ export function validateUploadPaths(
   let realHomeLower = rawHomeLower
   try {
     realHomeLower = normalizeForCheck(realpathSync(rawHome)).toLowerCase()
-  } catch {
-    // Non-existent synthetic home directories in tests fall back to rawHomeLower.
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      console.debug('[omnimux-browser] upload homeDir realpath failed:', (err as NodeJS.ErrnoException)?.code ?? 'unknown')
+    }
   }
   const homeLowers = rawHomeLower === realHomeLower ? [rawHomeLower] : [rawHomeLower, realHomeLower]
+  const dshHomeLowers = buildDshHomeLowers(homeLowers, options?.dshHome ?? process.env.DSH_HOME)
   const canonicalPaths: string[] = []
 
   for (const rawPath of paths) {
@@ -150,7 +241,7 @@ export function validateUploadPaths(
     if (!isAbsolute(rawPath)) {
       throw new Error(`browser_upload needs absolute paths; "${rawPath}" is relative.`)
     }
-    if (isSensitiveTarget(rawPath, homeLowers)) {
+    if (isSensitiveTarget(rawPath, homeLowers, dshHomeLowers)) {
       throw new Error(`browser_upload: "${rawPath}" is blocked by upload security policy.`)
     }
 
@@ -161,7 +252,7 @@ export function validateUploadPaths(
       throw new Error(`browser_upload: "${rawPath}" does not exist or is not readable by this host.`)
     }
 
-    if (isSensitiveTarget(realPath, homeLowers)) {
+    if (isSensitiveTarget(realPath, homeLowers, dshHomeLowers)) {
       throw new Error(`browser_upload: "${rawPath}" targets a location blocked by upload security policy.`)
     }
 

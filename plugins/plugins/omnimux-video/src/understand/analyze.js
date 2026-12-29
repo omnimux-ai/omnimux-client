@@ -368,8 +368,10 @@ export async function executeVideoAnalyze(input) {
   }
 
   const packed = await assertLocalVideo(input.video, {
+    mediaResolver: input.mediaResolver,
     inspirationLibrary: input.inspirationLibrary,
     assetLibrary: input.assetLibrary,
+    productsLibrary: input.productsLibrary,
   })
   const model = typeof input.model === 'string' && input.model.trim()
     ? input.model.trim()

@@ -19,7 +19,7 @@ const hubRoot = resolve(here, '../..')
 
 test('E2E: retired plugins have zero active UI/runtime entry while session-prefill stays operational', async () => {
   assert.equal(WORKBENCH_OCCUPANTS.includes('omnimux-forms:tasks'), false)
-  assert.equal(WORKBENCH_OCCUPANTS.length, 8)
+  assert.equal(WORKBENCH_OCCUPANTS.length, 12)
   assert.equal(Object.hasOwn(WORKBENCH_TAB_TITLE_FALLBACKS, 'omnimux-forms:tasks'), false)
   assert.equal(Object.hasOwn(WORKBENCH_TAB_TITLE_FALLBACKS_EN, 'omnimux-forms:tasks'), false)
 

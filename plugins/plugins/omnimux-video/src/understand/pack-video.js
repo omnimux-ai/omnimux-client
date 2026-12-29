@@ -1,24 +1,39 @@
 import { stat } from 'node:fs/promises'
-import { basename, isAbsolute } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, isAbsolute, join } from 'node:path'
 import { VideoError } from '../errors.js'
 
 const VIDEO_EXT = new Set(['.mp4', '.m4v', '.webm', '.mov'])
 
 const VIRTUAL_VIDEO_SEATS = [
-  { prefixes: ['@inspiration/'], seatKey: 'inspirationLibrary', label: '@inspiration/...' },
-  { prefixes: ['@asset/', '@assets/'], seatKey: 'assetLibrary', label: '@asset/...' },
+  { prefixes: ['@inspiration/', '@materials/trending/', 'rival:'], seatKey: 'inspirationLibrary', label: '@inspiration/...' },
+  { prefixes: ['@asset/', '@assets/', '@materials/assets/', 'asset:', '@角色/', '@场景/', '@风格包/', '@道具/', '@知识包/', '@自定义/'], seatKey: 'assetLibrary', label: '@asset/...' },
+  { prefixes: ['@product/', '@products/', '@产品/', '@materials/products/'], seatKey: 'productsLibrary', label: '@product/...' },
 ]
+const LOCAL_AT_PATH_RE = /^@(?:"(\/(?:[^"\r\n\0]+)|~[\\/](?:[^"\r\n\0]+)|[A-Za-z]:[\\/](?:[^"\r\n\0]+))"|(\/(?:[^\s'"`<>\r\n\0]+)|~[\\/](?:[^\s'"`<>\r\n\0]+)|[A-Za-z]:[\\/](?:[^\s'"`<>\r\n\0]+)))$/
+const INTERNAL_MEDIA_URL_RE = /^\/(?:omnimux-workflow\/(?:api\/workspaces\/|media\/)|omnimux\/api\/media\/file\?|omnimux\/assets\/library\/preview)/i
+
+function unwrapVideoLocalAtPath(raw) {
+  const match = LOCAL_AT_PATH_RE.exec(raw)
+  if (!match) return null
+  const inner = match[1] ?? match[2] ?? ''
+  if (!inner || inner.includes('\0')) return null
+  if (inner.startsWith('~/') || inner.startsWith('~\\')) {
+    return join(homedir(), inner.slice(2))
+  }
+  return inner
+}
 
 /**
- * Resolve a supported `@inspiration/...` or `@asset/...` virtual reference via domain-owned Cordis seats,
+ * Resolve a supported virtual reference via Hub `mediaResolver` or domain-owned
+ * Cordis seats (`resolveManagedMedia` preferred over video-only `resolveLocalVideo`),
  * or validate a local video path / data URI before handing it to Hub `headlessSkill`.
- * Hub owns transport: it packs small videos inline and prepares oversized ones
- * through `video_inline_analysis_prepare`, so this plugin only checks shape
- * (virtual reference resolution / absolute path / extension / readable file) and never opens OmniMux HTTP.
  * @param {string} source
  * @param {{
- *   inspirationLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
- *   assetLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
+ *   mediaResolver?: { resolveReference?: (ref: string, auth?: object, signal?: AbortSignal) => Promise<any> },
+ *   inspirationLibrary?: { resolveManagedMedia?: Function, resolveLocalVideo?: Function },
+ *   assetLibrary?: { resolveManagedMedia?: Function, resolveLocalVideo?: Function },
+ *   productsLibrary?: { resolveManagedMedia?: Function },
  * }} [opts]
  */
 export async function assertLocalVideo(source, opts = {}) {
@@ -26,15 +41,34 @@ export async function assertLocalVideo(source, opts = {}) {
   if (!raw) {
     throw new VideoError('video-invalid-input', 'video is required')
   }
-  if (raw.startsWith('@')) {
+  const unwrappedAtPath = unwrapVideoLocalAtPath(raw)
+  if (unwrappedAtPath !== null) {
+    return assertLocalVideo(unwrappedAtPath)
+  }
+  if (raw.startsWith('@') || raw.startsWith('asset:') || raw.startsWith('rival:') || INTERNAL_MEDIA_URL_RE.test(raw)) {
+    if (typeof opts?.mediaResolver?.resolveReference === 'function') {
+      const resolved = await opts.mediaResolver.resolveReference(raw, {})
+      if (resolved?.ok && typeof resolved.path === 'string' && isAbsolute(resolved.path)) {
+        return assertLocalVideo(resolved.path)
+      }
+      if (resolved?.reason === 'not-managed' && typeof resolved.unwrappedPath === 'string' && isAbsolute(resolved.unwrappedPath)) {
+        return assertLocalVideo(resolved.unwrappedPath)
+      }
+      if (INTERNAL_MEDIA_URL_RE.test(raw)) {
+        throw new VideoError('video-invalid-input', resolved?.message || `failed to resolve media URL: ${raw}`)
+      }
+    }
     const entry = VIRTUAL_VIDEO_SEATS.find((item) => item.prefixes.some((prefix) => raw.startsWith(prefix)))
     if (!entry) {
       throw new VideoError(
         'video-invalid-input',
-        `unsupported virtual reference: ${raw}; video tools accept absolute local paths, data:video URIs, @inspiration/..., or @asset/...`,
+        `unsupported virtual reference: ${raw}; video tools accept absolute local paths, data:video URIs, @inspiration/..., @asset/..., or @product/...`,
       )
     }
-    const resolver = opts?.[entry.seatKey]?.resolveLocalVideo
+    const seat = opts?.[entry.seatKey]
+    const resolver = typeof seat?.resolveManagedMedia === 'function'
+      ? seat.resolveManagedMedia
+      : seat?.resolveLocalVideo
     if (typeof resolver !== 'function') {
       throw new VideoError(
         'video-invalid-input',

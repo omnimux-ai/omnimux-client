@@ -11,7 +11,11 @@ import type { ConversationAttachment } from './types.ts';
 test('formatPathReference: 规范化路径为 DSH @语法', () => {
   assert.equal(formatPathReference('.hilo/tables/node-01.htable'), '@.hilo/tables/node-01.htable');
   assert.equal(formatPathReference('assets\\videos\\shot 01.mp4'), '@"assets/videos/shot 01.mp4"');
-  assert.equal(formatPathReference('/leading/slash/path.png'), '@leading/slash/path.png');
+  assert.equal(formatPathReference('/leading/slash/path.png'), '@/leading/slash/path.png');
+  assert.equal(formatPathReference('/Users/demo/shot 01.mp4'), '@"/Users/demo/shot 01.mp4"');
+  assert.equal(formatPathReference('///'), '');
+  assert.equal(formatPathReference('@product/prd_1'), '@product/prd_1');
+  assert.equal(formatPathReference('@产品/降噪 耳机'), '@"产品/降噪 耳机"');
 });
 
 test('assemblePromptWithAttachments: 正确组装用户 Prompt 与多模态附件上下文', () => {

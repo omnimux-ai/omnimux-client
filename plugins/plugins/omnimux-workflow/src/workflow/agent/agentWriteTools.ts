@@ -508,6 +508,7 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
             materialType,
             assetsStore: deps.assetsStore,
             fetchLibraryDetail: deps.fetchLibraryDetail,
+            resolveMediaReference: deps.resolveMediaReference,
             resolveProjectRoot: deps.resolveAssetsRoot ?? (deps.projectStore
               ? (id) => deps.projectStore!.findByCanvasWorkspaceId(id)
               : undefined),
@@ -650,6 +651,7 @@ export function createWorkflowNodeUpdateTool(deps: WorkflowAgentDeps): AgentTool
             materialType: materialType as Exclude<MaterialType, 'text' | 'document'>,
             assetsStore: deps.assetsStore,
             fetchLibraryDetail: deps.fetchLibraryDetail,
+            resolveMediaReference: deps.resolveMediaReference,
             resolveProjectRoot: deps.resolveAssetsRoot ?? (deps.projectStore
               ? (id) => deps.projectStore!.findByCanvasWorkspaceId(id)
               : undefined),

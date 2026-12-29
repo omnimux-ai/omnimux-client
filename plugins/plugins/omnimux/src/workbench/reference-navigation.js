@@ -14,36 +14,12 @@
  * surface is introduced.
  */
 
-/** Unified reference namespaces owned by OmniMux. */
-const REFERENCE_NAMESPACES = ['inspiration', 'asset', 'product']
+import { extractVirtualReferences, isLikelyVideoReference } from './virtual-ref-parser.js'
 
-/**
- * Matches one unified reference. The tail deliberately excludes a trailing
- * dot so a sentence-ending period is not absorbed into the reference.
- */
-const REFERENCE_PATTERN = new RegExp(
-  `@(?:${REFERENCE_NAMESPACES.join('|')})/[A-Za-z0-9_\\-/.]*[A-Za-z0-9_\\-]`,
-  'g',
-)
-
-/** The tool that turns a reference into a breakdown; named in the navigation. */
+/** The tool that turns a video reference into a breakdown; named in the navigation. */
 export const RECOMMENDED_BREAKDOWN_TOOL = 'video_analyze'
 
-/**
- * Collect the unified references named in a block of text, de-duplicated and
- * in first-appearance order.
- *
- * @param {unknown} text
- * @returns {string[]}
- */
-export function extractVirtualReferences(text) {
-  if (typeof text !== 'string' || text.length === 0) return []
-  const seen = new Set()
-  for (const match of text.matchAll(REFERENCE_PATTERN)) {
-    seen.add(match[0])
-  }
-  return [...seen]
-}
+export { extractVirtualReferences }
 
 /**
  * Build the navigation block for a block of attached context.
@@ -54,11 +30,15 @@ export function extractVirtualReferences(text) {
 export function buildReferenceNavigationHint(text) {
   const references = extractVirtualReferences(text)
   if (references.length === 0) return ''
+  const hasLikelyVideo = references.some((ref) => isLikelyVideoReference(ref))
+  const usageLine = hasLikelyVideo
+    ? `请直接把这些引用原样作为工具入参使用（视频引用推荐先调 ${RECOMMENDED_BREAKDOWN_TOOL} 的 video 参数完成视听拆解），中枢会自动解析并读取对应素材。`
+    : '请直接把这些引用原样传给对应的商品、资产、画布、剪辑或媒体工具，中枢会自动解析并读取对应素材。'
   return [
     '<reference_navigation>',
     '本次会话附带以下统一虚拟引用：',
     ...references.map((reference) => `- ${reference}`),
-    `请直接把这些引用原样作为工具入参使用（推荐先调 ${RECOMMENDED_BREAKDOWN_TOOL} 的 video 参数完成视听拆解），中枢会自动解析并读取对应素材。`,
+    usageLine,
     '不要用 glob / find / bash 在本地磁盘查找它们的对应文件：它们不是磁盘上的普通文件，全盘搜索只会超时失败。',
     '</reference_navigation>',
   ].join('\n')

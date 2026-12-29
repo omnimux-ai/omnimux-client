@@ -266,7 +266,26 @@ function pickDefaultInspirationMedia(item) {
     })()
 }
 
-function lookupRecordMedia({ store, getRivalStore }, inspirationId, mediaKey = 'video') {
+const EXPLORE_UPLOAD_PREFIX = 'explore-upload:'
+const EXPLORE_UPLOAD_NAME_RE = /^[A-Za-z0-9._-]{1,160}$/
+
+function parseExploreUploadId(inspirationId) {
+  if (typeof inspirationId !== 'string' || !inspirationId.startsWith(EXPLORE_UPLOAD_PREFIX)) return null
+  const filename = inspirationId.slice(EXPLORE_UPLOAD_PREFIX.length)
+  if (!filename || !EXPLORE_UPLOAD_NAME_RE.test(filename) || filename.includes('..')) return null
+  return filename
+}
+
+function lookupRecordMedia({ store, getRivalStore, mediaDir }, inspirationId, mediaKey = 'video') {
+  const exploreFile = parseExploreUploadId(inspirationId)
+  if (exploreFile) {
+    if (!mediaDir) return { status: 'not_found' }
+    return {
+      status: 'ok',
+      path: join(mediaDir, 'explore-uploads', exploreFile),
+      displayName: exploreFile,
+    }
+  }
   const rivalRef = parseRivalInspirationId(inspirationId)
   if (rivalRef) {
     const rivalStore = getRivalStore?.()
@@ -319,17 +338,37 @@ function parseInspirationMediaRef(rawRef) {
   if (typeof rawRef !== 'string') {
     return { ok: false, reason: 'invalid-ref', message: 'inspiration virtual reference must be a string' }
   }
-  const trimmed = rawRef.trim()
+  let trimmed = rawRef.trim()
+  if (trimmed.startsWith('@materials/trending/')) {
+    trimmed = `@inspiration/${trimmed.slice('@materials/trending/'.length)}`
+  } else if (trimmed.startsWith('rival:')) {
+    trimmed = `@inspiration/${trimmed}`
+  }
   if (!trimmed.startsWith('@inspiration/')) {
     return { ok: false, reason: 'invalid-ref', message: `invalid inspiration virtual reference: ${rawRef}` }
   }
   const body = trimmed.slice('@inspiration/'.length)
-  if (!body || body.startsWith('/') || body.includes('\\') || body.includes(':') || CONTROL_CHAR_RE.test(body)) {
+  if (!body || body.startsWith('/') || body.includes('\\') || CONTROL_CHAR_RE.test(body)) {
     return { ok: false, reason: 'invalid-ref', message: `invalid inspiration virtual reference: ${rawRef}` }
   }
   const segments = body.split('/')
   if (segments.some((seg) => !seg || seg === '.' || seg === '..')) {
     return { ok: false, reason: 'invalid-ref', message: `invalid inspiration virtual reference path: ${rawRef}` }
+  }
+  if (segments[0].startsWith(RIVAL_PREFIX)) {
+    if (!parseRivalInspirationId(segments[0])) {
+      return { ok: false, reason: 'invalid-ref', message: `invalid rival inspiration reference: ${rawRef}` }
+    }
+    if (segments.length === 1) {
+      return { ok: true, kind: 'rival', inspirationId: segments[0], mediaKey: 'video' }
+    }
+    if (segments.length === 2 && (segments[1] === 'video' || segments[1] === 'cover')) {
+      return { ok: true, kind: 'rival', inspirationId: segments[0], mediaKey: segments[1] }
+    }
+    return { ok: false, reason: 'invalid-ref', message: `unsupported rival inspiration reference shape: ${rawRef}` }
+  }
+  if (body.includes(':')) {
+    return { ok: false, reason: 'invalid-ref', message: `invalid inspiration virtual reference: ${rawRef}` }
   }
   if (segments.length === 1) {
     return { ok: true, kind: 'single', key: segments[0] }
@@ -383,7 +422,7 @@ export function resolveInspirationManagedMedia(deps, rawRefOrPath) {
   }
   const raw = rawRefOrPath.trim()
 
-  if (raw.startsWith('@')) {
+  if (raw.startsWith('@') || raw.startsWith('rival:')) {
     const parsed = parseInspirationMediaRef(raw)
     if (!parsed.ok) return parsed
 
@@ -392,7 +431,16 @@ export function resolveInspirationManagedMedia(deps, rawRefOrPath) {
     let candidate = ''
     let displayName = ''
 
-    if (parsed.kind === 'single') {
+    if (parsed.kind === 'rival') {
+      const lookedUp = lookupRecordMedia({ store, getRivalStore, mediaDir }, parsed.inspirationId, parsed.mediaKey)
+      if (lookedUp.status !== 'ok') {
+        return { ok: false, reason: 'not-found', message: `rival inspiration media not found: ${parsed.inspirationId}` }
+      }
+      inspirationId = parsed.inspirationId
+      mediaKey = parsed.mediaKey
+      candidate = lookedUp.path
+      displayName = lookedUp.displayName
+    } else if (parsed.kind === 'single') {
       let item = store.get(parsed.key)
       if (!item) {
         const stem = stripMediaExt(parsed.key)
@@ -504,6 +552,23 @@ export function resolveInspirationManagedMedia(deps, rawRefOrPath) {
     }
   }
 
+  if (mediaDir) {
+    const exploreDir = join(mediaDir, 'explore-uploads')
+    const verifiedExplore = verifyContainedMediaFile(verifiedTarget.path, exploreDir)
+    if (verifiedExplore.ok) {
+      const fileName = basename(verifiedExplore.path)
+      if (EXPLORE_UPLOAD_NAME_RE.test(fileName) && !fileName.includes('..')) {
+        return {
+          ok: true,
+          inspirationId: `${EXPLORE_UPLOAD_PREFIX}${fileName}`,
+          mediaKey: 'media',
+          path: verifiedExplore.path,
+          displayName: fileName,
+        }
+      }
+    }
+  }
+
   return { ok: false, reason: 'not-managed', message: 'file is not registered in the inspiration library' }
 }
 
@@ -525,7 +590,7 @@ export function createInspirationMediaProvider(deps) {
 
   async function inspectTarget(handle, signal) {
     const mediaKey = handle.mediaKey ?? 'video'
-    const lookedUp = lookupRecordMedia({ store, getRivalStore }, handle.inspirationId, mediaKey)
+    const lookedUp = lookupRecordMedia({ store, getRivalStore, mediaDir }, handle.inspirationId, mediaKey)
     if (lookedUp.status !== 'ok') {
       return { status: 'not_found', error: mediaError('media-not-found', 'Inspiration media file was not found.') }
     }
@@ -586,6 +651,28 @@ export function createInspirationMediaProvider(deps) {
         }
       }
       return { status: target.status, exists: false }
+    },
+
+    async resolveRef(rawRef) {
+      const res = resolveInspirationManagedMedia({ store, paths: deps?.paths, getRivalStore, rivalPaths: deps?.rivalPaths }, rawRef)
+      if (!res?.ok) return res
+      return {
+        ok: true,
+        handle: { v: 1, scope: 'inspiration-media', inspirationId: res.inspirationId, mediaKey: res.mediaKey ?? 'video' },
+        path: res.path,
+        displayName: res.displayName,
+      }
+    },
+
+    async resolvePath(absPath) {
+      const res = resolveInspirationManagedMedia({ store, paths: deps?.paths, getRivalStore, rivalPaths: deps?.rivalPaths }, absPath)
+      if (!res?.ok) return res
+      return {
+        ok: true,
+        handle: { v: 1, scope: 'inspiration-media', inspirationId: res.inspirationId, mediaKey: res.mediaKey ?? 'video' },
+        path: res.path,
+        displayName: res.displayName,
+      }
     },
 
     async open(handle, _auth = {}, signal) {

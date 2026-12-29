@@ -134,14 +134,40 @@ function assertNotSensitivePath(targetPath) {
     throw new InfluencerError('forbidden-path', 'Local file targets a protected system directory', 403)
   }
   try {
-    const dshHome = realpathSync(resolveDshHome())
-    if (isUnderDir(targetPath, dshHome)) {
-      const allowedMediaRoots = [
-        resolve(dshHome, 'omnimux', 'assets'),
-        resolve(dshHome, 'omnimux', 'influencer', 'cache'),
-        resolve(dshHome, 'omnimux', 'influencer', 'uploads'),
-        resolve(dshHome, 'omnimux', 'influencer', 'outputs'),
+    const rawDshHome = resolveDshHome()
+    const dshHomes = new Set([resolve(rawDshHome)])
+    try {
+      dshHomes.add(realpathSync(rawDshHome))
+    } catch (err) {
+      if (err?.code !== 'ENOENT') {
+        console.debug('[omnimux-influencer] dshHome realpath failed:', err?.code ?? 'unknown')
+      }
+    }
+    if (process.platform === 'darwin') {
+      for (const h of [...dshHomes]) {
+        if (h.startsWith('/private/var/') || h.startsWith('/private/tmp/')) dshHomes.add(h.slice('/private'.length))
+        else if (h.startsWith('/var/') || h.startsWith('/tmp/')) dshHomes.add(`/private${h}`)
+      }
+    }
+    const matchingHome = [...dshHomes].find((h) => isUnderDir(targetPath, h))
+    if (matchingHome) {
+      const allowedSubpaths = [
+        ['omnimux', 'assets', 'data', 'files'],
+        ['omnimux', 'assets', 'artifacts'],
+        ['omnimux', 'inspirations', 'media'],
+        ['omnimux', 'products', 'media'],
+        ['omnimux', 'clip', 'exports'],
+        ['omnimux', 'clip', 'snapshots'],
+        ['omnimux', 'workflow', 'media'],
+        ['omnimux', 'influencer', 'cache'],
+        ['omnimux', 'influencer', 'uploads'],
+        ['omnimux', 'influencer', 'outputs'],
+        ['omnimux', 'tiktok-selection', 'assets'],
+        ['omnimux', 'social', 'media', 'objects'],
+        ['omnimux', 'social', 'media', 'evidence'],
+        ['omnimux', 'generations'],
       ]
+      const allowedMediaRoots = allowedSubpaths.map((parts) => resolve(matchingHome, ...parts))
       if (!allowedMediaRoots.some((root) => isUnderDir(targetPath, root))) {
         throw new InfluencerError('forbidden-path', 'Files inside DSH home must reside in managed media storage', 403)
       }

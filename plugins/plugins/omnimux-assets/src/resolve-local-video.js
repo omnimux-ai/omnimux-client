@@ -17,6 +17,17 @@ function isStrictlyInside(root, target) {
   return Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel)
 }
 
+const ASSET_CITE_TYPE_MAP = Object.freeze({
+  角色: 'character',
+  场景: 'scene',
+  风格包: 'style',
+  道具: 'prop',
+  知识包: 'knowledge',
+  自定义: 'custom',
+})
+const ARTIFACT_PREFIX = 'artifact:'
+const ARTIFACT_ID_RE = /^art_[A-Za-z0-9_-]{1,128}$/
+
 function parseAssetRef(rawRef) {
   if (typeof rawRef !== 'string') {
     return { ok: false, reason: 'invalid-ref', message: 'asset virtual reference must be a string' }
@@ -26,12 +37,29 @@ function parseAssetRef(rawRef) {
     return { ok: false, reason: 'invalid-ref', message: 'asset virtual reference is required' }
   }
   let body = trimmed
-  if (body.startsWith('@assets/')) {
+  let expectedType = null
+  if (body.startsWith('asset:')) {
+    body = body.slice('asset:'.length)
+  } else if (body.startsWith('@materials/assets/')) {
+    body = body.slice('@materials/assets/'.length)
+  } else if (body.startsWith('@assets/')) {
     body = body.slice('@assets/'.length)
   } else if (body.startsWith('@asset/')) {
     body = body.slice('@asset/'.length)
   } else if (body.startsWith('@')) {
-    return { ok: false, reason: 'invalid-ref', message: `invalid asset virtual reference: ${rawRef}` }
+    let matchedCite = false
+    for (const [label, assetType] of Object.entries(ASSET_CITE_TYPE_MAP)) {
+      const prefix = `@${label}/`
+      if (body.startsWith(prefix)) {
+        body = body.slice(prefix.length)
+        expectedType = assetType
+        matchedCite = true
+        break
+      }
+    }
+    if (!matchedCite) {
+      return { ok: false, reason: 'invalid-ref', message: `invalid asset virtual reference: ${rawRef}` }
+    }
   }
   if (body.startsWith('imported/')) {
     body = body.slice('imported/'.length)
@@ -47,6 +75,7 @@ function parseAssetRef(rawRef) {
     ok: true,
     idOrHandle: segments[0],
     requestedName: segments.length === 2 ? segments[1] : '',
+    expectedType,
   }
 }
 
@@ -198,7 +227,7 @@ export function verifyContainedVaultFile(candidate, vaultDir) {
  * @param {{ library: { getView: Function, list: Function, resolveEntryPath: Function }, paths?: { dir?: string } }} deps
  * @param {string} rawRefOrPath
  */
-export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
+export function resolveAssetManagedMedia({ library, artifacts, paths }, rawRefOrPath) {
   if (typeof rawRefOrPath !== 'string' || !rawRefOrPath.trim() || CONTROL_CHAR_RE.test(rawRefOrPath)) {
     return { ok: false, reason: 'invalid-ref', message: 'asset media reference is required' }
   }
@@ -213,15 +242,42 @@ export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
     && !/\.(?:svgz?|html?)$/i.test(file.original_name || '')
   )
 
-  if (raw.startsWith('@')) {
+  if (raw.startsWith('@') || raw.startsWith('asset:')) {
     const parsed = parseAssetRef(raw)
     if (!parsed.ok) return parsed
+
+    if (!parsed.requestedName && ARTIFACT_ID_RE.test(parsed.idOrHandle) && typeof artifacts?.get === 'function' && typeof paths?.dir === 'string' && typeof paths?.artifactsDir === 'string') {
+      const art = artifacts.get(parsed.idOrHandle)
+      if (art && typeof art.content_ref === 'string' && art.content_ref) {
+        const candidateArt = join(paths.dir, ...art.content_ref.split('/'))
+        const verifiedArt = verifyContainedVaultFile(candidateArt, paths.artifactsDir)
+        if (!verifiedArt.ok) return verifiedArt
+        if (/\.(?:svgz?|html?)$/i.test(verifiedArt.path) || !MEDIA_EXT_RE.test(verifiedArt.path)) {
+          return { ok: false, reason: 'unsupported-media', message: 'artifact file is not supported media' }
+        }
+        return {
+          ok: true,
+          libraryAssetId: `${ARTIFACT_PREFIX}${art.id}`,
+          fileId: 'content',
+          path: verifiedArt.path,
+          displayName: String(art.title || basename(verifiedArt.path)),
+        }
+      }
+    }
 
     let asset = library.getView(parsed.idOrHandle)
     if (!asset && !parsed.requestedName) {
       const extMatch = MEDIA_EXT_RE.exec(parsed.idOrHandle)
       if (extMatch) {
         asset = library.getView(parsed.idOrHandle.slice(0, -extMatch[0].length))
+      }
+    }
+    if (!asset && parsed.expectedType && typeof library.list === 'function') {
+      const list = library.list()
+      if (Array.isArray(list)) {
+        asset = list.find((row) => row && row.type === parsed.expectedType && row.name === parsed.idOrHandle)
+          || list.find((row) => row && row.name === parsed.idOrHandle)
+          || null
       }
     }
     if (!asset) {
@@ -251,14 +307,17 @@ export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
     if (!resolved || resolved.isDirectory) {
       return { ok: false, reason: 'no-local-media', assetId: asset.id, message: `asset ${asset.id} entry is not a regular file` }
     }
+    let realPath = resolved.absolutePath
     if (typeof paths?.dir === 'string' && paths.dir.trim()) {
       const verified = verifyContainedVaultFile(resolved.absolutePath, paths.dir)
       if (!verified.ok) return verified
+      realPath = verified.path
     }
     return {
       ok: true,
       libraryAssetId: asset.id,
       fileId: file.id,
+      path: realPath,
       displayName: String(asset.name || file.original_name || basename(file.real_path)),
     }
   }
@@ -283,6 +342,7 @@ export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
             ok: true,
             libraryAssetId: asset.id,
             fileId: file.id,
+            path: verifiedEntry.path,
             displayName: String(asset.name || file.original_name || basename(realTarget)),
           }
         }
@@ -291,6 +351,26 @@ export function resolveAssetManagedMedia({ library, paths }, rawRefOrPath) {
           continue
         }
         throw error
+      }
+    }
+  }
+
+  if (typeof artifacts?.list === 'function' && typeof paths?.artifactsDir === 'string' && paths.artifactsDir.trim()) {
+    const verifiedArtTarget = verifyContainedVaultFile(realTarget, paths.artifactsDir)
+    if (verifiedArtTarget.ok && MEDIA_EXT_RE.test(verifiedArtTarget.path) && !/\.(?:svgz?|html?)$/i.test(verifiedArtTarget.path)) {
+      for (const art of artifacts.list()) {
+        if (!art?.id || typeof art.content_ref !== 'string' || !art.content_ref) continue
+        const candidateArt = join(paths.dir, ...art.content_ref.split('/'))
+        const verifiedEntry = verifyContainedVaultFile(candidateArt, paths.artifactsDir)
+        if (verifiedEntry.ok && verifiedEntry.path === verifiedArtTarget.path) {
+          return {
+            ok: true,
+            libraryAssetId: `${ARTIFACT_PREFIX}${art.id}`,
+            fileId: 'content',
+            path: verifiedEntry.path,
+            displayName: String(art.title || basename(verifiedEntry.path)),
+          }
+        }
       }
     }
   }

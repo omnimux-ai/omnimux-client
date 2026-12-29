@@ -3,6 +3,7 @@ import { assertGuardOutput } from '../catalog/contract/submit-guard/index.js'
 import { parseTextConfig, resolveTextRoute, CHAT_MODEL_IDS } from './catalog.js'
 import { completeTextViaChat } from './chat.js'
 import { normalizeTextReferences } from './references.js'
+import { resolveHubMediaFields } from '../media/resolve-input.js'
 import { resolveScenarioChoice, readScenarioSettings, assertScenarioRequestIntent } from '../settings/runtime-mode.js'
 import { parseModelAndGroup, resolveRequestChannelIntent, ROUTING_STRATEGIES } from '../catalog/serving/channel-groups.js'
 import { buildModelCatalog } from '../catalog/list.js'
@@ -111,6 +112,11 @@ export async function executeOmnimuxText(input) {
   // multimodal deconstruction are never silently weakened.
   const reasoning = normalizeReasoningPolicy(input.reasoning)
   const text = parseTextConfig(input.text)
+  input = await resolveHubMediaFields(input, {
+    mediaResolver: input.mediaResolver,
+    sessionId: input.sessionId,
+    signal: input.signal,
+  })
   const references = normalizeTextReferences(input)
   // `minimal` exists for zero-side-effect text work only. Media analysis and
   // deconstruction must keep the route default: the repair retry is text-only,

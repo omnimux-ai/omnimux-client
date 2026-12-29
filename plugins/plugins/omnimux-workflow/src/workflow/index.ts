@@ -24,6 +24,7 @@ import type { WorkflowPaths } from './paths';
 import { resolveWorkflowPaths } from './paths';
 import { createComfyBackendService } from './comfyBackend/service.ts';
 import { createWorkflowClipService } from './clip/workflowClip.ts';
+import { createManagedMediaDirProvider } from '../../lib/host-kit.js';
 import { createWorkflowMediaSupport } from './media/workflowMediaProviders.ts';
 import { sessionToWorkspaceId, workspacePathToCanvasId } from '../shared/sessionWorkspaceId.ts';
 import { createWorkspaceStore } from './workspace/WorkspaceStore';
@@ -247,7 +248,15 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
       | undefined;
     if (!resolver || typeof resolver.registerProvider !== 'function') return;
     const mount = () => {
-      const registered = workflowMedia.providers.map((provider) => resolver.registerProvider!(provider));
+      const workflowMediaProvider = createManagedMediaDirProvider({
+        scope: 'workflow-media',
+        roots: paths.mediaDir,
+        urlPrefix: '/omnimux-workflow/media/',
+      });
+      const registered = [
+        ...workflowMedia.providers.map((provider) => resolver.registerProvider!(provider)),
+        resolver.registerProvider!(workflowMediaProvider),
+      ];
       const cleanup = () => {
         for (const dispose of registered) dispose();
       };
@@ -331,6 +340,13 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
           executionManager,
           mediaDir: paths.mediaDir,
           resolveAssetsRoot,
+          resolveMediaReference: (rawRef, auth, signal) => {
+            const resolver = typeof ctx.get === 'function' ? ctx.get('mediaResolver') as { resolveReference?: Function } | undefined : undefined;
+            if (!resolver || typeof resolver.resolveReference !== 'function') {
+              return Promise.resolve({ ok: false, reason: 'needs-provider', message: 'mediaResolver is unavailable' });
+            }
+            return resolver.resolveReference(rawRef, auth, signal);
+          },
           // Issue #2104：会话所属工作区目录里的画布必须能被项目页看到。
           // 目录从宿主 `agents` 服务反查（会话 header.cwd）；服务不可用时降级为 null。
           bindWorkspaceProject: createWorkspaceProjectBinder({

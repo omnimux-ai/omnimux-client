@@ -107,8 +107,10 @@ export async function executeVideoReversePrompt(input) {
   }
 
   const packed = await assertLocalVideo(input.video, {
+    mediaResolver: input.mediaResolver,
     inspirationLibrary: input.inspirationLibrary,
     assetLibrary: input.assetLibrary,
+    productsLibrary: input.productsLibrary,
   })
   const identityMode = resolveIdentityMode(input.identityMode ?? 'A')
   const model = typeof input.model === 'string' && input.model.trim()

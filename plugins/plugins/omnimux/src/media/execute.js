@@ -38,6 +38,7 @@ import {
 } from './submit-safety.js'
 import { evaluateMediaCostGuard, assertMediaBudget } from './cost-guard.js'
 import { hostLocalAssetsIfNeeded, isLocalMediaSource, isRemoteGateway } from './gateway-upload.js'
+import { resolveHubMediaFields } from './resolve-input.js'
 import { resolveScenarioChoice, assertScenarioRequestIntent } from '../settings/runtime-mode.js'
 import { resolveExecutionPlan } from './execution-plan.js'
 import { parseModelAndGroup, getModelChannelGroups } from '../catalog/serving/channel-groups.js'
@@ -240,6 +241,12 @@ export async function executeOmnimuxMedia(capability, input) {
       setActiveRoute: (route) => { activeRoute = route },
     })
   }
+
+  input = await resolveHubMediaFields(input, {
+    mediaResolver: input.mediaResolver,
+    sessionId: input.sessionId,
+    signal: input.signal,
+  })
 
   try { assertScenarioRequestIntent(input) }
   catch (cause) { throw new OmnimuxError('omnimux-invalid-request', cause.message) }
@@ -762,7 +769,7 @@ export async function executeOmnimuxMedia(capability, input) {
         sizeBytes: 0,
       },
     })
-    return { mode: 'live', taskId: submittedId, url, taskRef: pendingTaskRecord.taskRef }
+    return { mode: 'live', taskId: submittedId, url, dest: input.dest, taskRef: pendingTaskRecord.taskRef }
   } catch (submitError) {
     // 提交链路任何失败都要把占位记录标为 failed：否则账本永远停在 submitting，
     // 前端刷新续传时会误判为“已中断”（#3011）

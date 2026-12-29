@@ -6,6 +6,7 @@ import {
   isPublicMediaUrl,
   readLocalMediaFile,
 } from './source-loader.js'
+import { resolveHubMediaInput } from './resolve-input.js'
 
 // Remote audio shares the 200 MiB media-probe transport ceiling.
 export const MAX_REMOTE_AUDIO_BYTES = 200 * 1024 * 1024
@@ -38,13 +39,13 @@ export { isPublicMediaUrl as isPublicAudioUrl }
  * @returns {Promise<{ bytes: Buffer, filename: string, contentType: string }>}
  */
 export async function loadAudioBytes(audio, deps = {}) {
-  const value = typeof audio === 'string' ? audio.trim() : ''
-  if (!value) {
+  const raw = typeof audio === 'string' ? audio.trim() : ''
+  if (!raw) {
     throw new OmnimuxError('omnimux-invalid-request', 'audio is required (absolute path, http(s) URL, or data URI)')
   }
 
-  if (value.startsWith('data:')) {
-    const decoded = decodeMediaDataUri(value, {
+  if (raw.startsWith('data:')) {
+    const decoded = decodeMediaDataUri(raw, {
       label: 'audio',
       allowEmptyMediaType: true,
       rejectEmpty: true,
@@ -52,6 +53,16 @@ export async function loadAudioBytes(audio, deps = {}) {
       emptyMessage: 'audio data URI has no payload',
     })
     return audioFromBytes(decoded.data, decoded.mediaType || '', 'audio')
+  }
+
+  const resolved = await resolveHubMediaInput(raw, {
+    mediaResolver: deps.mediaResolver,
+    sessionId: deps.sessionId,
+    signal: deps.signal,
+  })
+  const value = typeof resolved === 'string' ? resolved.trim() : ''
+  if (!value) {
+    throw new OmnimuxError('omnimux-invalid-request', 'audio is required (absolute path, http(s) URL, or data URI)')
   }
 
   if (/^https?:\/\//i.test(value)) {

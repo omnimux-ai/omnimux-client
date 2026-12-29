@@ -44,6 +44,8 @@ const REVERSE_DESCRIPTION =
  *   explicitFfmpegPath?: string,
  *   getInspirationLibrary?: () => any,
  *   getAssetLibrary?: () => any,
+ *   getProductsLibrary?: () => any,
+ *   getMediaResolver?: () => any,
  * }} [options]
  */
 export function createVideoProcessApi(videoConfig, options = {}) {
@@ -57,6 +59,8 @@ export function createVideoProcessApi(videoConfig, options = {}) {
   const getFfmpegResolver = options.getFfmpegResolver
   const getInspirationLibrary = options.getInspirationLibrary
   const getAssetLibrary = options.getAssetLibrary
+  const getProductsLibrary = options.getProductsLibrary
+  const getMediaResolver = options.getMediaResolver
   const explicitFfmpegPath = typeof options.explicitFfmpegPath === 'string' ? options.explicitFfmpegPath.trim() : ''
 
   const raceWithSignals = (promise, reqSignal) => {
@@ -203,8 +207,10 @@ export function createVideoProcessApi(videoConfig, options = {}) {
           acquire,
           procs,
           videoConfig,
+          mediaResolver: typeof getMediaResolver === 'function' ? getMediaResolver() : undefined,
           inspirationLibrary: typeof getInspirationLibrary === 'function' ? getInspirationLibrary() : undefined,
           assetLibrary: typeof getAssetLibrary === 'function' ? getAssetLibrary() : undefined,
+          productsLibrary: typeof getProductsLibrary === 'function' ? getProductsLibrary() : undefined,
         })
       } catch (error) {
         if (disposed && (!(error instanceof VideoError) || error.code === 'video-canceled')) {
@@ -245,16 +251,32 @@ export function apply(ctx, config = {}) {
   const explicitFfmpegPath = typeof rawVideo?.ffmpegPath === 'string' ? rawVideo.ffmpegPath.trim() : ''
   const getInspirationLibrary = () => {
     const api = readSeat(ctx, 'inspirationLibrary')
-    if (api && typeof api === 'object' && typeof /** @type {any} */ (api).resolveLocalVideo === 'function') {
-      return /** @type {{ resolveLocalVideo: (ref: string) => Promise<any> | any }} */ (api)
+    if (api && typeof api === 'object' && (typeof /** @type {any} */ (api).resolveManagedMedia === 'function' || typeof /** @type {any} */ (api).resolveLocalVideo === 'function')) {
+      return /** @type {{ resolveManagedMedia?: (ref: string) => Promise<any> | any, resolveLocalVideo?: (ref: string) => Promise<any> | any }} */ (api)
     }
     return undefined
   }
 
   const getAssetLibrary = () => {
     const api = readSeat(ctx, 'assetLibrary')
-    if (api && typeof api === 'object' && typeof /** @type {any} */ (api).resolveLocalVideo === 'function') {
-      return /** @type {{ resolveLocalVideo: (ref: string) => Promise<any> | any }} */ (api)
+    if (api && typeof api === 'object' && (typeof /** @type {any} */ (api).resolveManagedMedia === 'function' || typeof /** @type {any} */ (api).resolveLocalVideo === 'function')) {
+      return /** @type {{ resolveManagedMedia?: (ref: string) => Promise<any> | any, resolveLocalVideo?: (ref: string) => Promise<any> | any }} */ (api)
+    }
+    return undefined
+  }
+
+  const getProductsLibrary = () => {
+    const api = readSeat(ctx, 'productsLibrary')
+    if (api && typeof api === 'object' && typeof /** @type {any} */ (api).resolveManagedMedia === 'function') {
+      return /** @type {{ resolveManagedMedia: (ref: string) => Promise<any> | any }} */ (api)
+    }
+    return undefined
+  }
+
+  const getMediaResolver = () => {
+    const api = readSeat(ctx, 'mediaResolver')
+    if (api && typeof api === 'object' && typeof /** @type {any} */ (api).resolveReference === 'function') {
+      return /** @type {{ resolveReference: (ref: string, auth?: object, signal?: AbortSignal) => Promise<any> }} */ (api)
     }
     return undefined
   }
@@ -264,6 +286,8 @@ export function apply(ctx, config = {}) {
     explicitFfmpegPath,
     getInspirationLibrary,
     getAssetLibrary,
+    getProductsLibrary,
+    getMediaResolver,
   })
   ctx.provide('videoProcess', processApi)
 
@@ -507,8 +531,10 @@ export function apply(ctx, config = {}) {
         sessionId: exec?.agent?.session?.id,
         signal: exec?.signal,
         headlessSkill: getHeadlessSkill(),
+        mediaResolver: getMediaResolver(),
         inspirationLibrary: getInspirationLibrary(),
         assetLibrary: getAssetLibrary(),
+        productsLibrary: getProductsLibrary(),
         understand: videoConfig.understand,
       }))
     },
@@ -580,8 +606,10 @@ export function apply(ctx, config = {}) {
         sessionId: exec?.agent?.session?.id,
         signal: exec?.signal,
         headlessSkill: getHeadlessSkill(),
+        mediaResolver: getMediaResolver(),
         inspirationLibrary: getInspirationLibrary(),
         assetLibrary: getAssetLibrary(),
+        productsLibrary: getProductsLibrary(),
         understand: videoConfig.understand,
       }))
     },

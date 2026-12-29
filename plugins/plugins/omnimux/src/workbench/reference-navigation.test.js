@@ -90,4 +90,24 @@ describe('Reference navigation', () => {
     assert.equal(withReferenceNavigation(''), '')
     assert.equal(withReferenceNavigation(undefined), '')
   })
+
+  it('extracts plural, localized, rival, and materials virtual references without suggesting video_analyze for non-video refs', () => {
+    const refs = extractVirtualReferences('看 @products/prd_1.json 和 @产品/降噪耳机 以及 @角色/林晓 还有 @inspiration/rival:acc_1:post_9/cover 和 @materials/trending/t_7.mp4')
+    assert.deepEqual(refs, [
+      '@products/prd_1.json',
+      '@产品/降噪耳机',
+      '@角色/林晓',
+      '@inspiration/rival:acc_1:post_9/cover',
+      '@materials/trending/t_7.mp4',
+    ])
+
+    const productHint = buildReferenceNavigationHint('- [产品]: @product/prd_42')
+    assert.match(productHint, /@product\/prd_42/)
+    assert.doesNotMatch(productHint, /video_analyze/)
+    assert.match(productHint, /不要用 glob \/ find \/ bash/)
+
+    const characterHint = buildReferenceNavigationHint('- [资产]: @角色/林晓')
+    assert.match(characterHint, /@角色\/林晓/)
+    assert.doesNotMatch(characterHint, /video_analyze/)
+  })
 })

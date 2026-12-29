@@ -149,12 +149,81 @@ function validateAssets(rawAssets, errors) {
 
     const hasLibrary = entry.libraryAssetId !== undefined
     const hasProject = entry.projectAssetId !== undefined
-    if (Number(hasLibrary) + Number(hasProject) !== 1) {
-      errors.push(`${label} must specify exactly one of libraryAssetId or projectAssetId`)
+    const hasProduct = entry.productId !== undefined
+    const hasInspiration = entry.inspirationId !== undefined
+    const hasCanvas = entry.canvasNodeId !== undefined
+    const hasRef = entry.ref !== undefined
+    if (Number(hasLibrary) + Number(hasProject) + Number(hasProduct) + Number(hasInspiration) + Number(hasCanvas) + Number(hasRef) !== 1) {
+      errors.push(`${label} must specify exactly one of libraryAssetId, projectAssetId, productId, inspirationId, canvasNodeId, or ref`)
       return
     }
     if (entry.path !== undefined || entry.sourceUrl !== undefined || entry.url !== undefined) {
       errors.push(`${label} must not pass raw filesystem paths or URLs`)
+      return
+    }
+    if (hasRef) {
+      if (typeof entry.ref !== 'string' || !entry.ref.trim() || (!entry.ref.trim().startsWith('@') && !entry.ref.trim().startsWith('asset:') && !entry.ref.trim().startsWith('rival:'))) {
+        errors.push(`${label}.ref must be a valid virtual media reference`)
+        return
+      }
+      normalized.push({ alias, kind: 'ref', ref: entry.ref.trim() })
+      return
+    }
+    if (hasProduct) {
+      if (typeof entry.productId !== 'string' || !REF_ID_RE.test(entry.productId)) {
+        errors.push(`${label}.productId is invalid`)
+        return
+      }
+      if (entry.productMediaId !== undefined && (typeof entry.productMediaId !== 'string' || !REF_ID_RE.test(entry.productMediaId))) {
+        errors.push(`${label}.productMediaId is invalid`)
+        return
+      }
+      normalized.push({
+        alias,
+        kind: 'product-media',
+        productId: entry.productId,
+        ...(entry.productMediaId !== undefined ? { productMediaId: entry.productMediaId } : {}),
+      })
+      return
+    }
+    if (hasInspiration) {
+      if (typeof entry.inspirationId !== 'string' || !REF_ID_RE.test(entry.inspirationId)) {
+        errors.push(`${label}.inspirationId is invalid`)
+        return
+      }
+      if (entry.mediaKey !== undefined && (typeof entry.mediaKey !== 'string' || !REF_ID_RE.test(entry.mediaKey))) {
+        errors.push(`${label}.mediaKey is invalid`)
+        return
+      }
+      normalized.push({
+        alias,
+        kind: 'inspiration-media',
+        inspirationId: entry.inspirationId,
+        ...(entry.mediaKey !== undefined ? { mediaKey: entry.mediaKey } : {}),
+      })
+      return
+    }
+    if (hasCanvas) {
+      if (typeof entry.canvasNodeId !== 'string' || !REF_ID_RE.test(entry.canvasNodeId)) {
+        errors.push(`${label}.canvasNodeId is invalid`)
+        return
+      }
+      if (typeof entry.workspaceId !== 'string' || !WORKSPACE_ID_RE.test(entry.workspaceId)) {
+        errors.push(`${label}.workspaceId is required and must be valid for canvasNodeId`)
+        return
+      }
+      const outputIndex = entry.outputIndex === undefined ? 0 : entry.outputIndex
+      if (!Number.isSafeInteger(outputIndex) || outputIndex < 0 || outputIndex > 256) {
+        errors.push(`${label}.outputIndex must be an integer between 0 and 256`)
+        return
+      }
+      normalized.push({
+        alias,
+        kind: 'canvas-node',
+        workspaceId: entry.workspaceId,
+        nodeId: entry.canvasNodeId,
+        outputIndex,
+      })
       return
     }
     if (hasLibrary) {

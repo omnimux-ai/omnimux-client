@@ -2,6 +2,7 @@ import { createExportJobs } from './export-jobs.js'
 import { createClipDispatcher, registerClipRoutes } from './http/routes.js'
 import { createClipCommandBroker } from './live/command-broker.js'
 import { createClipVaultMediaProvider } from './media/clipVault.js'
+import { createManagedMediaDirProvider } from '../lib/host-kit.js'
 import { createMediaIndexStore, createProjectAutoIndexer } from './media/mediaIndex.js'
 import { createMediaNotesStore } from './media/mediaNotes.js'
 import { resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
@@ -53,7 +54,7 @@ export function apply(ctx) {
   const broker = createClipCommandBroker({ getHubEvents, getWorkflowClip })
   const exportJobs = createExportJobs({ paths, getWorkflowClip })
   const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
-  const recipeBatch = createRecipeBatchService({ paths, store, recipeStore, getProductsLibrary })
+  const recipeBatch = createRecipeBatchService({ paths, store, recipeStore, getProductsLibrary, getMediaResolver })
   const motionService = createMotionClipService({ paths, getMediaResolver, getAssetLibrary, getWorkflowClip, getFfmpegResolver })
   const mediaNotes = createMediaNotesStore({ paths })
   const mediaIndex = createMediaIndexStore({ paths })
@@ -159,9 +160,21 @@ export function apply(ctx) {
   const mountVaultProvider = (mediaCtx) => {
     const resolver = mediaCtx.mediaResolver ?? mediaCtx.get?.('mediaResolver')
     if (!resolver || typeof resolver.registerProvider !== 'function') return
-    const provider = createClipVaultMediaProvider({ paths })
-    const mount = () => resolver.registerProvider(provider)
-    if (typeof mediaCtx.effect === 'function') mediaCtx.effect(mount, 'omnimux-clip: clip-vault media provider')
+    const vaultProvider = createClipVaultMediaProvider({ paths })
+    const outputProvider = createManagedMediaDirProvider({
+      scope: 'clip-output',
+      buckets: { exports: paths.exportsDir, snapshots: paths.snapshotsDir },
+      bucketField: 'category',
+    })
+    const mount = () => {
+      const disposeVault = resolver.registerProvider(vaultProvider)
+      const disposeOutput = resolver.registerProvider(outputProvider)
+      return () => {
+        disposeOutput?.()
+        disposeVault?.()
+      }
+    }
+    if (typeof mediaCtx.effect === 'function') mediaCtx.effect(mount, 'omnimux-clip: media providers')
     else mount()
   }
   if (typeof ctx.inject === 'function') ctx.inject(['mediaResolver'], mountVaultProvider)

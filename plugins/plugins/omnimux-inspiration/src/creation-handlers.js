@@ -177,8 +177,9 @@ export async function handleMaterializeCreationReferences(ctx) {
   if (!referenceCurrent()) return fail(409, '草稿或参考来源已变化，请重新准备')
   const capability = typeof ctx.composerAttachments === 'function' ? ctx.composerAttachments() : ctx.composerAttachments
   if (typeof capability?.registerSource !== 'function' || typeof capability?.materializeProduced !== 'function') return fail(503, '会话附件能力未就绪，请稍后重试')
+  let disposeSource = null
   try {
-    await capability.registerSource(SOURCE_PLUGIN, referenceRoot(ctx.paths))
+    disposeSource = await capability.registerSource(SOURCE_PLUGIN, referenceRoot(ctx.paths))
     const outcome = await capability.materializeProduced({ sessionId: body.sessionId, sourcePlugin: SOURCE_PLUGIN,
       requestId: `${receipt.id}-${sourceFingerprint(body.sessionId)}`, files: receipt.files.map((file) => ({ path: file.path, title: file.title })) }, { signal: ctx.signal })
     cancelled(ctx.signal)
@@ -203,5 +204,7 @@ export async function handleMaterializeCreationReferences(ctx) {
     if (code === 'disk-space-insufficient') return fail(507, '磁盘空间不足，无法带入参考文件')
     if (code === 'attachment-source-changed') return fail(409, '创作参考文件已变化，请重新准备')
     return fail(502, '参考文件带入会话失败，请重试')
+  } finally {
+    if (typeof disposeSource === 'function') disposeSource()
   }
 }

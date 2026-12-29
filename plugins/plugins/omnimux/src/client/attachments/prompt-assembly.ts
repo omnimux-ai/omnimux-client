@@ -14,14 +14,21 @@ const KIND_LABELS: Record<string, string> = {
 };
 
 /**
- * 格式化相对路径为标准 DSH @引用语法
+ * 格式化路径或虚拟引用为标准 DSH @引用语法；保留 POSIX 绝对路径前导 `/`。
  */
 export function formatPathReference(relativePath: string): string {
   if (!relativePath) return '';
-  // 规范化 POSIX 分隔符并去除前导斜杠
-  const normalized = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const slashed = relativePath.replace(/\\/g, '/');
+  if (!slashed || /^\/+$/.test(slashed)) return '';
+  if (slashed.startsWith('@')) {
+    if (slashed.startsWith('@"') && slashed.endsWith('"')) return slashed;
+    const inner = slashed.slice(1);
+    if (!inner || /^\/+$/.test(inner)) return '';
+    return /\s/.test(inner) ? `@"${inner}"` : slashed;
+  }
+  // 保留绝对路径前导斜杠（合并重复斜杠），避免把 /Users/... 破坏为 @Users/...
+  const normalized = slashed.startsWith('/') ? slashed.replace(/^\/+/, '/') : slashed;
   if (!normalized) return '';
-  // 如果路径包含空格，用引号包裹 @"path with spaces"
   if (/\s/.test(normalized)) {
     return `@"${normalized}"`;
   }

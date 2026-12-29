@@ -314,6 +314,7 @@ function viewOf(product, fs) {
     if (!live) continue
     visibleMedia.push({
       id: row.id,
+      ref: `@product/${product.id}/${row.id}`,
       sort_order: row.sort_order,
       is_primary: row.is_primary,
       ...live,
@@ -325,6 +326,7 @@ function viewOf(product, fs) {
     ?? null
   return {
     ...product,
+    ref: `@product/${product.id}`,
     media: visibleMedia,
     cover_media_id: cover ? cover.id : null,
     cover,
@@ -524,11 +526,36 @@ export function createLibraryStore(opts = {}) {
   }
 
   /**
+   * Normalize product IDs, handles, or virtual refs (`@product/...`, `@products/...`,
+   * `@产品/...`, `@materials/products/...`, optionally with `.json`/`.prd` or `/<mediaId>`).
+   * @param {string} idOrHandle
+   */
+  function normalizeProductLookupKey(idOrHandle) {
+    let key = str(idOrHandle).trim()
+    for (const prefix of ['@product/', '@products/', '@产品/', '@materials/products/']) {
+      if (key.startsWith(prefix)) {
+        key = key.slice(prefix.length)
+        const slashIdx = key.indexOf('/')
+        if (slashIdx !== -1) key = key.slice(0, slashIdx)
+        if (key.toLowerCase().endsWith('.json') || key.toLowerCase().endsWith('.prd')) {
+          key = key.slice(0, -key.length + key.lastIndexOf('.'))
+        }
+        return { key: key.trim(), fromVirtualRef: true }
+      }
+    }
+    return { key, fromVirtualRef: false }
+  }
+
+  /**
    * @param {string} idOrHandle
    */
   function get(idOrHandle) {
-    const key = str(idOrHandle)
-    const found = state.products.find((product) => product.id === key || product.handle === key)
+    const { key, fromVirtualRef } = normalizeProductLookupKey(idOrHandle)
+    const found = state.products.find((product) => (
+      product.id === key
+      || product.handle === key
+      || (fromVirtualRef && product.name === key)
+    ))
     return found
       ? {
           ...found,

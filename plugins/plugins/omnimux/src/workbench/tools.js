@@ -24,6 +24,11 @@ const TAB_LABELS = {
   'omnimux-clip:studio': '视频剪辑',
   'omnimux-market:plaza': '技能广场',
   'omnimux:media-viewer': '图像生成',
+  'omnimux-influencer:workbench': '角色工作台',
+  'omnimux-tiktok-selection:workbench': '跟爆选品',
+  'omnimux-social:workbench': '社媒运营',
+  'omnimux:asset-hub': '素材中心',
+  'omnimux-analytics:library': '数据分析',
 }
 
 /** 命中切换配额时的可读说明：说明原因 + 给出下一步动作。 */

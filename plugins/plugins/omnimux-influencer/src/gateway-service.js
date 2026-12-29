@@ -158,7 +158,36 @@ export function createInfluencerGatewayService(options = {}) {
     }
 
     let localFilePath = ''
-    if (raw.startsWith('asset:') || raw.startsWith('/omnimux/assets/library/preview')) {
+    if (raw.startsWith('@') || raw.startsWith('rival:') || raw.startsWith('/omnimux-workflow/') || raw.startsWith('/omnimux/api/media/file?')) {
+      const resolver = getService('mediaResolver')
+      if (resolver && typeof resolver.resolveReference === 'function') {
+        const res = await resolver.resolveReference(raw, {}, signal)
+        if (res?.ok && typeof res.path === 'string' && res.path) {
+          localFilePath = res.path
+        } else if (res?.reason === 'not-managed' && typeof res.unwrappedPath === 'string' && res.unwrappedPath) {
+          localFilePath = res.unwrappedPath
+        } else if (raw.startsWith('@') || raw.startsWith('rival:')) {
+          throw new InfluencerError('invalid-input', res?.message || `Unsupported media reference: ${raw}`, 400)
+        }
+      }
+      if (!localFilePath && raw.startsWith('@')) {
+        const seatLookup = raw.startsWith('@product/') || raw.startsWith('@products/') || raw.startsWith('@产品/') || raw.startsWith('@materials/products/')
+          ? getService('productsLibrary')?.resolveManagedMedia
+          : raw.startsWith('@inspiration/') || raw.startsWith('@materials/trending/')
+            ? getService('inspirationLibrary')?.resolveManagedMedia
+            : getService('assetLibrary')?.resolveManagedMedia
+        if (typeof seatLookup === 'function') {
+          const res = await seatLookup(raw)
+          if (res?.ok && typeof res.path === 'string' && res.path) localFilePath = res.path
+        }
+      }
+      if (!localFilePath && /^@(?:\/|~\/)/.test(raw)) {
+        localFilePath = raw.slice(1)
+      }
+      if (!localFilePath) {
+        throw new InfluencerError('invalid-input', `Unsupported media reference: ${raw}`, 400)
+      }
+    } else if (raw.startsWith('asset:') || raw.startsWith('/omnimux/assets/library/preview')) {
       localFilePath = resolveAssetIdFile(getService('assetLibrary'), raw)
     } else if (isAbsolute(raw)) {
       localFilePath = raw

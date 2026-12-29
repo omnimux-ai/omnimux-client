@@ -404,8 +404,10 @@ describe('OmniMux Tool Domain Taxonomy & Pure Helpers', () => {
     )
     assert.deepEqual(resolveDomainsForTabId('omnimux:media-viewer'), ['media_gen'])
     assert.deepEqual(resolveDomainsForTabId('omnimux-products:library'), ['products'])
-    assert.deepEqual(resolveDomainsForTabId('omnimux-influencer:studio'), ['influencer', 'media_gen', 'assets'])
+    assert.deepEqual(resolveDomainsForTabId('omnimux-influencer:workbench'), ['influencer', 'media_gen', 'assets'])
     assert.deepEqual(resolveDomainsForTabId('omnimux-tiktok-selection:workbench'), ['tiktok_selection', 'products', 'social_data'])
+    assert.deepEqual(resolveDomainsForTabId('omnimux:asset-hub'), ['assets', 'products', 'inspiration', 'media_gen'])
+    assert.deepEqual(resolveDomainsForTabId('omnimux-workflow:app'), ['workflow', 'media_gen', 'assets', 'products'])
     assert.deepEqual(resolveDomainsForTabId('unknown:tab'), [])
 
     assert.deepEqual(resolveDomainsForVirtualReferences('Compare @inspiration/v_1.mp4 with @asset/hero_2 and @product/sku_3.'), [
@@ -414,6 +416,13 @@ describe('OmniMux Tool Domain Taxonomy & Pure Helpers', () => {
       'assets',
       'products',
     ])
+    assert.deepEqual(resolveDomainsForVirtualReferences('Check @产品/降噪耳机 and @角色/林晓 and @assets/a_1 and @products/p_1.json and @materials/trending/t_1.mp4'), [
+      'products',
+      'media_gen',
+      'assets',
+      'inspiration',
+    ])
+    assert.deepEqual(resolveDomainsForVirtualReferences('Review @"/Users/demo/clip 01.mp4"'), ['media_gen'])
     assert.deepEqual(resolveDomainsForVirtualReferences('plain text without unified refs'), [])
 
     assert.deepEqual(resolveDomainsForSkill('  Clip-Craft '), ['clip', 'media_gen'])
@@ -762,7 +771,7 @@ describe('OmniMux Tool Activation Coordinator', () => {
 
     // Property across workbench tabs + overlapping delta calculation.
     const tabCases = [
-      { tabId: 'omnimux-assets:library', domains: ['assets', 'media_gen'], count: 3, sentinel: 'assets_list' },
+      { tabId: 'omnimux-assets:library', domains: ['assets', 'products', 'media_gen'], count: 5, sentinel: 'assets_list' },
       { tabId: 'omnimux-social:workbench', domains: ['social_ops', 'publish_accounts', 'analytics', 'social_data'], count: 5, sentinel: 'social_accounts_list' },
       { tabId: 'omnimux-workflow:library', domains: ['workflow', 'products'], count: 4, sentinel: 'workflow_list' },
       { tabId: 'omnimux-market:plaza', domains: ['market'], count: 1, sentinel: 'skillhub_search' },
@@ -792,8 +801,8 @@ describe('OmniMux Tool Activation Coordinator', () => {
     )
     assertNoticeMessage(openAssets.finalResult.additionalContexts[0], {
       trigger: 'workbench_open_tab',
-      expectedDomains: ['assets', 'media_gen'],
-      expectedCount: 3,
+      expectedDomains: ['assets', 'products', 'media_gen'],
+      expectedCount: 5,
     })
     const openClip = await h.completeToolCall(
       { agent: overlapAgent, name: 'workbench_open_tab', arguments: { tabId: 'omnimux-clip:studio' } },
