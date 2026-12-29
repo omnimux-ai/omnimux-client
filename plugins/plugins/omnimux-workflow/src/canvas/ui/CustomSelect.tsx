@@ -6,7 +6,7 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Check } from 'lucide-react';
-import { useCanvasDismissLayer } from '../editor/utils/canvasDismissLayer.ts';
+import { useCanvasDismissLayer, type CanvasDismissReason } from '../editor/utils/canvasDismissLayer.ts';
 
 export interface SelectOption<T = string | number> {
   value: T;
@@ -20,9 +20,12 @@ export interface SelectOption<T = string | number> {
 }
 
 export interface CustomSelectProps<T = string | number> {
+  id?: string;
+  ariaLabel?: string;
   value?: T;
   options: Array<SelectOption<T>>;
   onChange?: (value: T) => void;
+  onDismiss?: (reason: CanvasDismissReason) => void;
   className?: string;
   disabled?: boolean;
   popupMatchSelectWidth?: boolean;
@@ -31,9 +34,12 @@ export interface CustomSelectProps<T = string | number> {
 }
 
 export function CustomSelect<T extends string | number = string>({
+  id,
+  ariaLabel,
   value,
   options,
   onChange,
+  onDismiss,
   className = '',
   disabled = false,
   popupMatchSelectWidth = true,
@@ -104,7 +110,10 @@ export function CustomSelect<T extends string | number = string>({
     containsTarget: (target) => Boolean(
       triggerRef.current?.contains(target) || menuRef.current?.contains(target),
     ),
-    onDismiss: () => setOpen(false),
+    onDismiss: (reason) => {
+      setOpen(false);
+      onDismiss?.(reason);
+    },
     returnFocusRef: triggerRef,
   });
 
@@ -157,10 +166,12 @@ export function CustomSelect<T extends string | number = string>({
     <>
       <button
         ref={triggerRef}
+        id={id}
         type="button"
         className={triggerClassName}
         disabled={disabled}
         onClick={handleToggle}
+        aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
       >

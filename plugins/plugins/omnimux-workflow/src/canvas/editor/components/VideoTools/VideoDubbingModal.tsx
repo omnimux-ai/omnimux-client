@@ -19,6 +19,7 @@ import {
 } from '../../../../shared/videoTools/videoDubbingContract.ts';
 import type { VideoDubPrepareResult } from '../../../../workflow/videoDubbing/schema.ts';
 import { getLocale, useT } from '../../../i18n';
+import { CustomSelect } from '../../../ui/CustomSelect';
 import { useCanvasDismissLayer } from '../../utils/canvasDismissLayer';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
 import type { StartDubbingRenderPayload } from '../../hooks/useVideoDubbingAction';
@@ -65,6 +66,9 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
   const [editedScripts, setEditedScripts] = useState<Record<string, string>>({});
 
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const backdropMouseDownRef = useRef(false);
+  const suppressBackdropClickRef = useRef(false);
   const prevFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const openGenRef = useRef(0);
@@ -89,6 +93,8 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
       const defaultModel = defaultMode === 'clone' ? voiceSelection.defaultClone : voiceSelection.defaultTts;
       setSelectedModelId(defaultModel?.modelId ?? '');
       setSelectedVoice(defaultModel?.voiceOptions[0]?.value ?? '');
+      backdropMouseDownRef.current = false;
+      suppressBackdropClickRef.current = false;
       setPreserveBgm(true);
       setBgmVolume(DUBBING_DEFAULT_BGM_VOLUME);
       setPreparing(false);
@@ -101,7 +107,10 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
     }
     if (!open && wasOpen) {
       openGenRef.current += 1;
-      prevFocusRef.current?.focus();
+      if (prevFocusRef.current?.isConnected) {
+        prevFocusRef.current.focus();
+      }
+      prevFocusRef.current = null;
     }
   }, [open, voiceSelection.defaultClone, voiceSelection.defaultTts, voiceSelection.preferredMode]);
 
@@ -216,21 +225,46 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
     : '';
   const metaParts = [label || t('videoDub.sourceFallback'), durationText, t('videoDub.durationHint')].filter(Boolean);
 
+  const handleSelectDismiss = (reason: 'outside-pointer' | 'escape') => {
+    if (reason === 'outside-pointer') {
+      // Runs on window capture pointerdown before backdrop.onMouseDown; consume
+      // this same gesture so closing an open dropdown never dismisses the modal.
+      suppressBackdropClickRef.current = true;
+    }
+  };
+
   return createPortal(
     <div
       className="wf-video-dub-backdrop nodrag nopan"
       onMouseDown={(e) => {
         stopToolbarNativeEvent(e);
-        if (e.target === e.currentTarget && !preparing && !submitting) onClose();
+        if (suppressBackdropClickRef.current) {
+          suppressBackdropClickRef.current = false;
+          backdropMouseDownRef.current = false;
+          return;
+        }
+        backdropMouseDownRef.current = e.target === e.currentTarget;
       }}
       onPointerDown={stopToolbarNativeEvent}
+      onClick={(e) => {
+        e.stopPropagation();
+        const startedOnBackdrop = backdropMouseDownRef.current;
+        backdropMouseDownRef.current = false;
+        if (startedOnBackdrop && e.target === e.currentTarget && !preparing && !submitting) {
+          onClose();
+        }
+      }}
     >
       <div
+        ref={dialogRef}
         className="wf-video-dub-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="wf-video-dub-title"
-        onMouseDown={stopToolbarNativeEvent}
+        onMouseDown={(e) => {
+          suppressBackdropClickRef.current = false;
+          stopToolbarNativeEvent(e);
+        }}
       >
         <div className="wf-video-dub-header">
           <div className="wf-video-dub-header__text">
@@ -275,6 +309,7 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
                       <button
                         key={lang.code}
                         type="button"
+                        data-dub-lang-code={lang.code}
                         className={`wf-video-dub-lang-chip${active ? ' wf-video-dub-lang-chip--active' : ''}`}
                         aria-pressed={active}
                         disabled={disabled || preparing}
@@ -314,73 +349,81 @@ export const VideoDubbingModal: React.FC<VideoDubbingModalProps> = ({
                 </div>
                 <div className="wf-video-dub-field">
                   <label htmlFor="wf-dub-model" className="wf-video-dub-section__hint">{t('videoDub.modelLabel')}</label>
-                  <select
+                  <CustomSelect
                     id="wf-dub-model"
-                    className="wf-video-dub-select"
+                    variant="standard"
+                    className="wf-video-dub-select-trigger"
+                    ariaLabel={t('videoDub.modelLabel')}
                     disabled={activeModels.length === 0 || preparing}
                     value={activeModel?.modelId ?? ''}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
+                    placeholder={t('videoDub.noModelOption')}
+                    options={activeModels.map((m) => ({ value: m.modelId, label: m.label }))}
+                    onChange={(nextId) => {
                       setSelectedModelId(nextId);
                       const next = activeModels.find((m) => m.modelId === nextId);
                       setSelectedVoice(next?.voiceOptions[0]?.value ?? '');
                     }}
-                  >
-                    {activeModels.length === 0 ? (
-                      <option value="">{t('videoDub.noModelOption')}</option>
-                    ) : (
-                      activeModels.map((m) => (
-                        <option key={m.modelId} value={m.modelId}>{m.label}</option>
-                      ))
-                    )}
-                  </select>
+                    onDismiss={handleSelectDismiss}
+                  />
                 </div>
                 {activeModel && activeModel.voiceOptions.length > 0 && (
                   <div className="wf-video-dub-field">
                     <label htmlFor="wf-dub-voice" className="wf-video-dub-section__hint">{t('videoDub.voiceLabel')}</label>
-                    <select
+                    <CustomSelect
                       id="wf-dub-voice"
-                      className="wf-video-dub-select"
+                      variant="standard"
+                      className="wf-video-dub-select-trigger"
+                      ariaLabel={t('videoDub.voiceLabel')}
                       disabled={preparing}
                       value={selectedVoice}
-                      onChange={(e) => setSelectedVoice(e.target.value)}
-                    >
-                      {activeModel.voiceOptions.map((v) => (
-                        <option key={v.value} value={v.value}>{v.label}</option>
-                      ))}
-                    </select>
+                      options={activeModel.voiceOptions.map((v) => ({ value: v.value, label: v.label }))}
+                      onChange={(nextVoice) => setSelectedVoice(nextVoice)}
+                      onDismiss={handleSelectDismiss}
+                    />
                   </div>
                 )}
               </div>
 
               <div className="wf-video-dub-section">
-                <label className="wf-video-dub-toggle">
-                  <div>
-                    <div className="wf-video-dub-toggle__title">{t('videoDub.preserveBgmTitle')}</div>
-                    <div className="wf-video-dub-toggle__sub">{t('videoDub.preserveBgmHint')}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={preserveBgm}
-                    disabled={preparing}
-                    onChange={(e) => setPreserveBgm(e.target.checked)}
-                  />
-                </label>
-                {preserveBgm && (
-                  <div className="wf-video-dub-slider">
-                    <span className="wf-video-dub-section__hint">{t('videoDub.bgmVolumeLabel')}</span>
-                    <input
-                      type="range"
-                      aria-label={t('videoDub.bgmVolumeLabel')}
-                      min={0}
-                      max={100}
-                      value={Math.round(bgmVolume * 100)}
+                <div className="wf-video-dub-bgm-card">
+                  <div className="wf-video-dub-toggle">
+                    <div
+                      className="wf-video-dub-toggle__text"
+                      onClick={() => {
+                        if (!preparing) setPreserveBgm((prev) => !prev);
+                      }}
+                    >
+                      <div id="wf-dub-bgm-label" className="wf-video-dub-toggle__title">{t('videoDub.preserveBgmTitle')}</div>
+                      <div className="wf-video-dub-toggle__sub">{t('videoDub.preserveBgmHint')}</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={preserveBgm}
+                      aria-labelledby="wf-dub-bgm-label"
                       disabled={preparing}
-                      onChange={(e) => setBgmVolume(Number(e.target.value) / 100)}
-                    />
-                    <span className="wf-video-dub-slider__val">{Math.round(bgmVolume * 100)}%</span>
+                      className={`wf-video-dub-switch${preserveBgm ? ' wf-video-dub-switch--on' : ''}`}
+                      onClick={() => setPreserveBgm((prev) => !prev)}
+                    >
+                      <span className="wf-video-dub-switch__thumb" aria-hidden="true" />
+                    </button>
                   </div>
-                )}
+                  {preserveBgm && (
+                    <div className="wf-video-dub-slider">
+                      <span className="wf-video-dub-section__hint">{t('videoDub.bgmVolumeLabel')}</span>
+                      <input
+                        type="range"
+                        aria-label={t('videoDub.bgmVolumeLabel')}
+                        min={0}
+                        max={100}
+                        value={Math.round(bgmVolume * 100)}
+                        disabled={preparing}
+                        onChange={(e) => setBgmVolume(Number(e.target.value) / 100)}
+                      />
+                      <span className="wf-video-dub-slider__val">{Math.round(bgmVolume * 100)}%</span>
+                    </div>
+                  )}
+                </div>
               </div>
             </>
           ) : (
