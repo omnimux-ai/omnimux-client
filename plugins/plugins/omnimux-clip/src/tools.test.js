@@ -3016,7 +3016,7 @@ test('clip media tools and HTTP endpoints resolve product-media handles and deny
           return { ok: true, productId: 'prd_f3e745ff', mediaId: 'pm_2', displayName: 'Detail.png' }
         }
         if (trimmed === '@product/prd_bad') {
-          return { ok: false, reason: 'path-denied', message: `ENOENT: open '${workDir}/secret/private.png'` }
+          return { ok: false, reason: 'path-denied', message: `ENOENT: open '${workDir}/My Docs/private.png'` }
         }
         if (trimmed.startsWith('@product/') || trimmed.startsWith('@products/') || trimmed.startsWith('@产品/')) {
           return { ok: false, reason: 'not-found', message: 'product not found' }
@@ -3123,5 +3123,12 @@ test('clip media tools and HTTP endpoints resolve product-media handles and deny
   assert.equal((await h.http('POST', '/media/contact-sheet', { path: prodFile1 })).status, 403)
   assert.equal((await h.http('POST', '/media/index', { sourceUrl: prodFile1 })).status, 403)
   assert.equal((await h.http('POST', '/media/notes/resolve', { path: prodFile1 })).status, 403)
+  for (const endpoint of ['/media/contact-sheet', '/media/index', '/media/notes/resolve']) {
+    for (const badBody of [{ productId: 123 }, { productId: null }, { productId: 'prd_f3e745ff', productMediaId: 123 }]) {
+      const badRes = await h.http('POST', endpoint, badBody)
+      assert.equal(badRes.status, 400, `${endpoint} ${JSON.stringify(badBody)}`)
+      assert.equal(badRes.body.error, 'invalid-json')
+    }
+  }
   assert.deepEqual(readdirSync(h.paths.tmpDir), [])
 })

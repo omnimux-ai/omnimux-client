@@ -39,8 +39,8 @@
 - 证据引用：`plugins/plugins/omnimux-assets/src/media-provider.js`（`verifyContainedVaultFile` 与 `library-file` 提供器）
 - 证据等级：source-read
 - 许可证核验：仓内自有代码，直接对齐契约。
-- 借鉴点：逐级 `lstatSync` 检查非软链路径 containment（macOS 仅放行系统根软链 `/var -> /private/var` 与 `/tmp -> /private/tmp`）并校验根目录本身无非系统软链，同时在前 64 字节执行严格媒体魔数白名单校验（阻止 SVG、HTML、注释填充 HTML 与 `<iframe>` 伪装）。
-- 不采用及原因：商品库需同时支持图片与音视频魔数，故包装既有 `sniffProductMediaType` 并补齐 WAV/M4A/MP3/AAC/FLAC/OGG 魔数校验，而不复用纯后缀白名单。
+- 借鉴点：逐级 `lstatSync` 检查非软链路径 containment（macOS 仅放行系统根软链 `/var -> /private/var` 与 `/tmp -> /private/tmp`）并校验根目录本身无非系统软链，同时在前 64 字节执行与扩展名强绑定的媒体魔数白名单校验（阻止 SVG、HTML、注释填充 HTML、`<iframe>`、UTF-16LE BOM、短 ASCII 前缀及跨扩展名伪装，并按 `(dev, ino, size, mtimeNs)` 仅缓存头部字节避免硬链接跨扩展名 MIME 污染）。
+- 不采用及原因：商品库需同时支持图片与音视频魔数，故包装既有 `sniffProductMediaType`（补充 BMP 保留字段校验，`.mkv` 映射 `video/x-matroska`、`.m4v` 映射 `video/mp4`）并补齐受扩展名门控的 WAV/M4A/MP3(ID3v2/MPEG 帧头)/AAC(ADTS 帧头)/FLAC(STREAMINFO)/OGG(version 0) 魔数校验，而不复用纯后缀白名单。
 - 反面样本或已知限制：仅校验叶节点或仅对 canonicalized `realRoot` 做根目录软链检查，会漏掉指向外部目录的祖先或根目录软链。
 
 ### 备选方案与权衡
@@ -53,7 +53,7 @@
 ### 证伪条件与最小验证
 
 - 推翻条件：`product-media` 句柄被拒绝、`productsLibrary` 暴露写接口、非系统软链或伪装非媒体载荷通过校验，或 `omnimux-clip` 工具定义字符数超过预算上限。
-- 最小实验：单测覆盖 Hub `media-resolver`、`omnimux-products` provider/seam、`omnimux-clip` 全工具与 HTTP 路由，外加 `omnimux` + `omnimux-products` + `omnimux-clip` 进程内真实 ESM 三插件联动冒烟与 `test-agent-tools.mjs --budget`。
+- 最小实验：已提交单测覆盖 Hub `media-resolver`、`omnimux-products` provider/seam（含真实文件系统与魔数校验）、`omnimux-clip` 全工具与 HTTP 路由（mocked `productsLibrary`/`mediaResolver`），另以仓外临时脚本验证 `omnimux` + `omnimux-products` + `omnimux-clip` 进程内真实 ESM 三插件联动及 `test-agent-tools.mjs --budget`。
 - 原创与许可证声明：全部为仓内原创实现，未复制第三方代码或视觉资产。
 
 ## 旧标准变更

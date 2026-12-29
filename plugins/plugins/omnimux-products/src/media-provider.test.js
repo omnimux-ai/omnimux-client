@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
@@ -192,6 +192,101 @@ describe('omnimux-products product-media provider and managed media resolver', (
     const symRootResolve = resolveProductManagedMedia({ library, paths: { ...paths, mediaDir: symlinkMediaDir } }, `@product/${product.id}`)
     assert.equal(symRootResolve.ok, false)
     assert.equal(symRootResolve.reason, 'path-denied')
+  })
+
+  it('enforces strict magic-byte/extension matching, rejects UTF-16LE BOM and weak prefixes, prevents hardlink MIME poisoning, and honors rangeSignal', async () => {
+    const { paths, library, provider } = makeWorkspace()
+    const utf16Svg = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf16le')])
+    const weakId3 = Buffer.from('ID3<script>alert(1)</script>')
+    const weakFlac = Buffer.from('fLaC<script>alert(1)</script>')
+    const weakOgg = Buffer.from('OggS<script>alert(1)</script>')
+    const weakBmp = Buffer.from('BM<script>alert(1)</script>')
+    const wavMagic = Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'latin1')
+    const mkvMagic = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.from('matroska-test')])
+    const validId3 = Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00])
+    const validFlac = Buffer.from([0x66, 0x4c, 0x61, 0x43, 0x00, 0x00, 0x00, 0x22])
+    const validOgg = Buffer.from([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02, 0x00, 0x00])
+    const validBmp = Buffer.alloc(16, 0)
+    validBmp[0] = 0x42
+    validBmp[1] = 0x4d
+    const dotDotName = join(paths.mediaDir, '..lead.png')
+    const validPng = join(paths.mediaDir, 'real.png')
+    const hardlinkMp4 = join(paths.mediaDir, 'hardlink.mp4')
+    const pngPayload = Buffer.concat([PNG_MAGIC, Buffer.from('real-png-hardlink-data')])
+    writeFileSync(validPng, pngPayload)
+    linkSync(validPng, hardlinkMp4)
+    writeFileSync(dotDotName, pngPayload)
+
+    const badFiles = [
+      ['bom.mp3', utf16Svg],
+      ['bom.aac', utf16Svg],
+      ['bom.png', utf16Svg],
+      ['weak.mp3', weakId3],
+      ['weak.flac', weakFlac],
+      ['weak.ogg', weakOgg],
+      ['weak.bmp', weakBmp],
+      ['mismatch.mp3', pngPayload],
+      ['mismatch.mp4', wavMagic],
+    ]
+    const goodFiles = [
+      ['ok.mkv', mkvMagic, 'video/x-matroska'],
+      ['ok.mp3', validId3, 'audio/mpeg'],
+      ['ok.flac', validFlac, 'audio/flac'],
+      ['ok.ogg', validOgg, 'audio/ogg'],
+      ['ok.bmp', validBmp, 'image/bmp'],
+    ]
+    const mediaInputs = [
+      { real_path: validPng, original_name: 'real.png' },
+      { real_path: hardlinkMp4, original_name: 'hardlink.mp4' },
+      { real_path: dotDotName, original_name: '..lead.png' },
+    ]
+    for (const [name, buf] of badFiles) {
+      const p = join(paths.mediaDir, name)
+      writeFileSync(p, buf)
+      mediaInputs.push({ real_path: p, original_name: name })
+    }
+    for (const [name, buf] of goodFiles) {
+      const p = join(paths.mediaDir, name)
+      writeFileSync(p, buf)
+      mediaInputs.push({ real_path: p, original_name: name })
+    }
+
+    const product = library.add({ name: '魔数严检商品', selling_points: 'strict sniffing', media: mediaInputs })
+    const byName = new Map(product.media.map((m) => [m.original_name, m.id]))
+
+    // Hardlink opened as .png first must NOT poison .mp4.
+    assert.equal((await provider.stat({ v: 1, scope: 'product-media', productId: product.id, mediaId: byName.get('real.png') })).mimeType, 'image/png')
+    assert.equal((await provider.stat({ v: 1, scope: 'product-media', productId: product.id, mediaId: byName.get('hardlink.mp4') })).status, 'unsupported')
+
+    // Valid filename starting with `..` stays allowed (not mistaken for parent traversal).
+    assert.equal((await provider.stat({ v: 1, scope: 'product-media', productId: product.id, mediaId: byName.get('..lead.png') })).status, 'ok')
+
+    for (const [name] of badFiles) {
+      const st = await provider.stat({ v: 1, scope: 'product-media', productId: product.id, mediaId: byName.get(name) })
+      assert.equal(st.status, 'unsupported', name)
+    }
+    for (const [name, , expectedMime] of goodFiles) {
+      const st = await provider.stat({ v: 1, scope: 'product-media', productId: product.id, mediaId: byName.get(name) })
+      assert.equal(st.status, 'ok', name)
+      assert.equal(st.mimeType, expectedMime, name)
+    }
+
+    // Per-range abort signal cancels streaming cleanly.
+    const opened = await provider.open({ v: 1, scope: 'product-media', productId: product.id, mediaId: byName.get('real.png') })
+    const ac = new AbortController()
+    ac.abort(new Error('range-aborted'))
+    await assert.rejects(() => collectBytes(opened.openRange(0, 10, ac.signal)), /range-aborted/)
+
+    // macOS /var -> /private/var OS root alias check (without realpathSync).
+    if (process.platform === 'darwin') {
+      const rawHome = mkdtempSync(join(tmpdir(), 'omnimux-products-darwin-root-'))
+      temps.push(rawHome)
+      const rawPaths = resolveProductsPaths({ homeDir: rawHome })
+      mkdirSync(rawPaths.mediaDir, { recursive: true })
+      const rawFile = join(rawPaths.mediaDir, 'darwin.png')
+      writeFileSync(rawFile, pngPayload)
+      assert.equal(verifyContainedProductMediaFile(rawFile, rawPaths.mediaDir).ok, true)
+    }
   })
 
   it('wires productsLibrary.resolveManagedMedia and product-media provider in apply(ctx)', () => {

@@ -42,6 +42,7 @@ const MIME_BY_EXT = Object.freeze({
 
 const EXT_BY_MIME = Object.freeze({
   'video/mp4': '.mp4',
+  'video/x-m4v': '.m4v',
   'video/quicktime': '.mov',
   'video/webm': '.webm',
   'video/x-matroska': '.mkv',

@@ -74,28 +74,67 @@ function isStrictlyInside(root, target) {
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
 }
 
+function isOutside(rel) {
+  return !rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+}
+
 function sniffVerifiedProductMime(head, fileName) {
   if (!Buffer.isBuffer(head) || head.length < 4) return null
   const ext = extOf(fileName)
   if (!Object.hasOwn(ALLOWED_MEDIA_MIME_BY_EXT, ext)) return null
+  const expectedMime = ALLOWED_MEDIA_MIME_BY_EXT[ext]
+
   const detected = sniffProductMediaType(head)
   if (detected?.mime) {
-    if (detected.mime === 'video/mp4' && ext === '.m4a') return 'audio/mp4'
-    return detected.mime
+    // Reject short 2-byte `BM` prefix payloads (e.g. `BM<script>`) by verifying BMP reserved fields are zero.
+    if (detected.mime === 'image/bmp') {
+      if (head.length < 14 || head.readUInt16LE(6) !== 0 || head.readUInt16LE(8) !== 0) return null
+    }
+    let resolvedMime = detected.mime
+    if (resolvedMime === 'video/mp4' && ext === '.m4a') resolvedMime = 'audio/mp4'
+    else if (resolvedMime === 'video/x-m4v' && ext === '.m4v') resolvedMime = 'video/mp4'
+    else if (resolvedMime === 'video/webm' && ext === '.mkv') resolvedMime = 'video/x-matroska'
+    return resolvedMime === expectedMime ? resolvedMime : null
   }
-  // Additional container / audio magic bytes accepted by product media.
-  if (head.length >= 12 && head.subarray(0, 4).toString('ascii') === 'RIFF' && head.subarray(8, 12).toString('ascii') === 'WAVE') {
-    return 'audio/wav'
+
+  // Extension-gated container / audio magic bytes accepted by product media.
+  if (ext === '.wav' && head.length >= 12 && head.subarray(0, 4).toString('ascii') === 'RIFF' && head.subarray(8, 12).toString('ascii') === 'WAVE') {
+    return expectedMime
   }
-  if (head.length >= 12 && head.subarray(4, 8).toString('ascii') === 'ftyp') {
+  if (ext === '.m4a' && head.length >= 12 && head.subarray(4, 8).toString('ascii') === 'ftyp') {
     const brand = head.subarray(8, 12).toString('ascii').toLowerCase()
-    if (brand === 'm4a ') return 'audio/mp4'
+    if (['m4a ', 'm4b ', 'isom', 'iso2', 'mp42'].includes(brand)) return expectedMime
   }
-  if (head.subarray(0, 3).toString('ascii') === 'ID3' || (head[0] === 0xff && (head[1] & 0xe0) === 0xe0)) {
-    return ext === '.aac' ? 'audio/aac' : 'audio/mpeg'
+  if (ext === '.flac' && head.length >= 8 && head.subarray(0, 4).toString('ascii') === 'fLaC' && (head[4] & 0x7f) === 0) {
+    return expectedMime
   }
-  if (head.subarray(0, 4).toString('ascii') === 'fLaC') return 'audio/flac'
-  if (head.subarray(0, 4).toString('ascii') === 'OggS') return 'audio/ogg'
+  if ((ext === '.ogg' || ext === '.opus') && head.length >= 6 && head.subarray(0, 4).toString('ascii') === 'OggS' && head[4] === 0 && (head[5] & 0xf8) === 0) {
+    return expectedMime
+  }
+  if (ext === '.mp3') {
+    const isId3v2 = head.length >= 10
+      && head.subarray(0, 3).toString('ascii') === 'ID3'
+      && head[3] >= 2 && head[3] <= 4
+      && head[4] === 0
+      && (head[5] & 0x0f) === 0
+      && ((head[6] | head[7] | head[8] | head[9]) & 0x80) === 0
+    const isMpegFrame = head.length >= 4
+      && head[0] === 0xff
+      && (head[1] & 0xe0) === 0xe0
+      && head[1] !== 0xfe && head[1] !== 0xff
+      && ((head[1] >> 3) & 0x03) !== 1
+      && ((head[1] >> 1) & 0x03) !== 0
+      && ((head[2] >> 4) & 0x0f) !== 0x0f
+      && ((head[2] >> 2) & 0x03) !== 0x03
+    if (isId3v2 || isMpegFrame) return expectedMime
+  }
+  if (ext === '.aac') {
+    const isAdtsFrame = head.length >= 7
+      && head[0] === 0xff
+      && (head[1] & 0xf6) === 0xf0
+      && ((head[2] >> 2) & 0x0f) !== 0x0f
+    if (isAdtsFrame) return expectedMime
+  }
   return null
 }
 
@@ -107,7 +146,7 @@ function hasOsOnlySymlinkRoot(configuredRoot) {
     current = join(current, parts[i])
     const st = lstatSync(current)
     if (st.isSymbolicLink()) {
-      if (process.platform === 'darwin' && i === 0 && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
+      if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
         if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue
       }
       return false
@@ -128,16 +167,16 @@ export function verifyContainedProductMediaFile(candidate, mediaDir) {
   try {
     realRoot = realpathSync(mediaDir)
   } catch (error) {
-    console.warn('[omnimux-products] media directory unavailable:', error?.code ?? error?.message ?? error)
+    console.warn('[omnimux-products] media directory unavailable:', error?.code ?? 'unknown')
     return { ok: false, reason: 'path-denied', message: 'product media directory unavailable' }
   }
   const configuredRoot = resolve(mediaDir)
   const normalizedCandidate = resolve(candidate)
   let rel = relative(configuredRoot, normalizedCandidate)
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+  if (isOutside(rel)) {
     rel = relative(realRoot, normalizedCandidate)
   }
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+  if (isOutside(rel)) {
     return { ok: false, reason: 'path-denied', message: 'product media path escapes managed product directory' }
   }
   const parts = rel.split(sep).filter(Boolean)
@@ -172,7 +211,7 @@ export function verifyContainedProductMediaFile(candidate, mediaDir) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
       return { ok: false, reason: 'no-local-media', message: 'product media file was not found' }
     }
-    console.warn('[omnimux-products] media path verification failed:', error?.code ?? error?.message ?? error)
+    console.warn('[omnimux-products] media path verification failed:', error?.code ?? 'unknown')
     return { ok: false, reason: 'path-denied', message: 'product media path verification failed' }
   }
 }
@@ -192,7 +231,7 @@ async function readBlock(handle, start, size, signal) {
 
 const integrityCache = new Map()
 
-async function readFileIntegrity(realPath, displayName, signal) {
+async function readFileIntegrity(realPath, signal) {
   signal?.throwIfAborted()
   const info = await stat(realPath, { bigint: true })
   signal?.throwIfAborted()
@@ -211,17 +250,17 @@ async function readFileIntegrity(realPath, displayName, signal) {
     const size = Number(opened.size)
     const hash = createHash('sha256')
     const blocks = []
-    let verifiedMime = null
+    let head = Buffer.alloc(0)
     for (let start = 0; start < size; start += BLOCK_BYTES) {
       const block = await readBlock(handle, start, size, signal)
-      if (start === 0) verifiedMime = sniffVerifiedProductMime(block.subarray(0, 64), displayName || realPath)
+      if (start === 0) head = Buffer.from(block.subarray(0, 64))
       blocks.push(sha256Hex(block))
       hash.update(block)
     }
     if (fileIdentity(await handle.stat({ bigint: true })) !== identity) {
       throw mediaError('media-changed', 'Product media file changed during digest calculation.')
     }
-    const result = { digest: hash.digest('hex'), size, blocks, identity, verifiedMime }
+    const result = { digest: hash.digest('hex'), size, blocks, identity, head }
     if (info.ino) {
       if (integrityCache.size >= INTEGRITY_CACHE_CAPACITY) {
         integrityCache.delete(integrityCache.keys().next().value)
@@ -312,7 +351,7 @@ export function createProductMediaProvider({ library, paths }) {
     const displayName = String(entry.original_name || basename(verified.path))
     let integrity
     try {
-      integrity = await readFileIntegrity(verified.path, verified.path, signal)
+      integrity = await readFileIntegrity(verified.path, signal)
     } catch (error) {
       if (error?.code === 'ENOENT') {
         return { status: 'not_found', error: mediaError('media-not-found', 'Product media file was not found.') }
@@ -322,7 +361,8 @@ export function createProductMediaProvider({ library, paths }) {
       }
       throw error
     }
-    if (!integrity.verifiedMime) {
+    const verifiedMime = sniffVerifiedProductMime(integrity.head, verified.path)
+    if (!verifiedMime) {
       return { status: 'unsupported', error: mediaError('unsupported-media', 'Product media bytes do not match a supported media format.') }
     }
     const canonicalHandle = {
@@ -339,7 +379,7 @@ export function createProductMediaProvider({ library, paths }) {
         canonicalHandle,
         currentSha256: integrity.digest,
         size: integrity.size,
-        mimeType: integrity.verifiedMime,
+        mimeType: verifiedMime,
         displayName,
         error: mediaError('media-version-mismatch', 'Product media content no longer matches the recorded digest.'),
       }
@@ -350,7 +390,7 @@ export function createProductMediaProvider({ library, paths }) {
       canonicalHandle,
       currentSha256: integrity.digest,
       size: integrity.size,
-      mimeType: integrity.verifiedMime,
+      mimeType: verifiedMime,
       displayName,
       realPath: verified.path,
       integrity,
@@ -394,10 +434,13 @@ export function createProductMediaProvider({ library, paths }) {
         size,
         mimeType,
         displayName,
-        openRange(start = 0, end = size - 1) {
+        openRange(start = 0, end = size - 1, rangeSignal) {
           const safeStart = Math.max(0, Math.min(Number(start), size))
           const safeEnd = Math.max(safeStart - 1, Math.min(Number(end), size - 1))
-          return streamVerifiedBlocks(realPath, integrity, safeStart, safeEnd, signal)
+          const effectiveSignal = rangeSignal && signal
+            ? AbortSignal.any([signal, rangeSignal])
+            : (rangeSignal ?? signal)
+          return streamVerifiedBlocks(realPath, integrity, safeStart, safeEnd, effectiveSignal)
         },
       }
     },

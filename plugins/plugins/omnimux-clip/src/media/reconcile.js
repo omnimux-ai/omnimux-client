@@ -219,7 +219,7 @@ function matchUpstreamCandidates(item, upstreamSources, { workspaceId, handle, c
     return sameType.filter(source => recordedId === upstreamSourceId(source.canonicalHandle.workspaceId, upstreamKeyOf(source)))
   }
   const sourceId = item.omnimuxSource?.id
-  if (sourceId?.startsWith('library:') || sourceId?.startsWith('vault:') || sourceId?.startsWith('inspiration:')) return []
+  if (sourceId?.startsWith('library:') || sourceId?.startsWith('vault:') || sourceId?.startsWith('inspiration:') || sourceId?.startsWith('product:')) return []
 
   const fingerprint = item.sourceRef?.fingerprint
   const byIdentity = sameType.filter((source) => {

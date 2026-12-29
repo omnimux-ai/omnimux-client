@@ -23,6 +23,7 @@ const LEFT_PATH_DELIM_RE = /^[\s@'"`(\[{<（【「『《,;:，；：。、]$/u
 const RIGHT_PATH_DELIM_RE = /^[\s'"`)\]}>）】」』》,;:!?，；：。、！？]$/u
 const EXPECTED_MISSING_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'])
 const URL_SCHEME_RE = /^(?:[a-z][a-z\d+.-]*:\/\/|\/\/|(?:blob|data|file|javascript):)/i
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/u
 const DARWIN_OS_ROOT_SYMLINKS = new Map([
   ['/var', '/private/var'],
   ['/tmp', '/private/tmp'],
@@ -249,7 +250,9 @@ function canonicalSourceIdOf(handle) {
 function mapManagedLookupError(res, fallbackMessage) {
   const reason = res?.reason
   const rawMessage = typeof res?.message === 'string' && res.message.trim() ? res.message.trim() : fallbackMessage
-  const scrubbed = rawMessage.replace(/(?:[A-Za-z]:\\|(?:^|[\s'"`(])\/)[^\s'"`)]+['"`]?/g, ' [redacted]')
+  const scrubbed = rawMessage
+    .replace(/(['"`])(?:[A-Za-z]:\\|\\\\|\/|~\/)[^'"`]*\1/g, '$1[redacted]$1')
+    .replace(/(?:[A-Za-z]:\\|\\\\|(?:^|[\s=,(])(?:\/|~\/))[^\s'"`),]+/g, ' [redacted]')
   const message = safeClipLabel(scrubbed, fallbackMessage)
   if (reason === 'not-found' || reason === 'no-local-media' || reason === 'no-local-video') {
     return ClipDomainError.mediaMissing(message)
@@ -429,10 +432,10 @@ async function resolveSelectorHandle(selector, {
   }
 
   if (hasProduct) {
-    if (productId.includes('/') || productId.includes('\\') || productId === '.' || productId === '..') {
+    if (typeof productId !== 'string' || !productId || CONTROL_CHAR_RE.test(productId) || productId.includes('/') || productId.includes('\\') || productId === '.' || productId === '..') {
       throw ClipDomainError.invalidJson(`${label}.productId is invalid.`)
     }
-    if (productMediaId !== undefined && (productMediaId.includes('/') || productMediaId.includes('\\') || productMediaId === '.' || productMediaId === '..')) {
+    if (productMediaId !== undefined && (typeof productMediaId !== 'string' || !productMediaId || CONTROL_CHAR_RE.test(productMediaId) || productMediaId.includes('/') || productMediaId.includes('\\') || productMediaId === '.' || productMediaId === '..')) {
       throw ClipDomainError.invalidJson(`${label}.productMediaId is invalid.`)
     }
     const lib = getProductsLibrary?.()
