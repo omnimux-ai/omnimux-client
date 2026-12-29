@@ -1,15 +1,23 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { getGlobalMediaViewerStore, MEDIA_VIEWER_TAB_ID } from '@omnimux/client-shared/media-viewer-store';
+import {
+  MAX_VIDEO_FRAME_NOTES,
+  getGlobalMediaViewerStore,
+  MEDIA_VIEWER_TAB_ID,
+} from '@omnimux/client-shared/media-viewer-store';
 import { GeneratingStateCard } from './GeneratingStateCard.jsx';
 import { MediaViewerComposer } from './MediaViewerComposer.jsx';
+import { VideoFrameTimelineBar } from './VideoFrameTimelineBar.jsx';
 import { injectMediaViewerStyles } from './styles.js';
 import { injectFullscreenPreviewStyles } from './fullscreen-preview-styles.js';
 import {
   ANNOTATION_COLORS,
   compositeAnnotatedImage,
+  compositeAnnotatedVideoFrame,
+  formatVideoTimecode,
   renderStrokesToContext,
 } from './annotation-canvas.js';
+import { sendNotesToChat } from './send-notes-to-chat.js';
 import { submitDirectMediaGeneration } from './direct-submit.js';
 import { formatDisplayTitle, getSafeDownloadUrl, getSafeExternalUrl } from './fullscreen-utils.js';
 import { canRetryGeneration, resumePendingGenerations, runGenerationTask } from './generation-runner.js';
@@ -40,8 +48,11 @@ function FullscreenImagePreviewDialog({ t }) {
   const closeBtnRef = useRef(null);
   const stageRef = useRef(null);
   const imageRef = useRef(null);
+  const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const overlayRef = useRef(null);
+  const isVideo = activeItem?.type === 'video';
+  const activeMediaRef = isVideo ? videoRef : imageRef;
   const zoomWrapRef = useRef(null);
   const pointerDraggedRef = useRef(false);
   const mountedRef = useRef(true);
@@ -67,6 +78,13 @@ function FullscreenImagePreviewDialog({ t }) {
   const [stageRetryTick, setStageRetryTick] = useState(0);
   const [retryingIds, setRetryingIds] = useState(() => new Set());
   const [canvasRevision, setCanvasRevision] = useState(0);
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const [videoCurrentTime, setVideoCurrentTime] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(0);
+  const [videoNoteDraft, setVideoNoteDraft] = useState('');
+  const [freezeError, setFreezeError] = useState('');
+  const [sendFeedback, setSendFeedback] = useState(null); // { kind: 'ok' | 'warn' | 'error', text: string }
+  const [sendingToChat, setSendingToChat] = useState(false);
   strokesByIdRef.current = strokesById;
   toolModeRef.current = toolMode;
 
@@ -92,6 +110,12 @@ function FullscreenImagePreviewDialog({ t }) {
   const savedAnnotations = useMemo(
     () => annotations.filter((a) => a.status === 'saved'),
     [annotations],
+  );
+  const videoFrameNotes = useMemo(
+    () => (activeItemId && isVideo && typeof store.getVideoFrameNotes === 'function'
+      ? store.getVideoFrameNotes(activeItemId)
+      : []),
+    [activeItemId, isVideo, store, state.videoFrameNotesById],
   );
 
   useEffect(() => {
@@ -131,22 +155,43 @@ function FullscreenImagePreviewDialog({ t }) {
     setStageMediaError(false);
     setOpenPinId(null);
     setDraftText('');
-  }, [activeItemId, activeItem?.url]);
+    setVideoPlaying(false);
+    setVideoCurrentTime(0);
+    setVideoDuration(Number(activeItem?.durationSec) || 0);
+    setVideoNoteDraft('');
+    setFreezeError('');
+    setSendFeedback(null);
+  }, [activeItemId, activeItem?.url, activeItem?.durationSec]);
+
+  const pauseVideoIfPlaying = useCallback(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    try {
+      if (!vid.paused) vid.pause();
+    } catch (err) {
+      console.debug('[FullscreenPreview] video pause skipped:', err);
+    }
+    setVideoPlaying(false);
+  }, []);
 
   const handleClose = useCallback(() => {
+    pauseVideoIfPlaying();
     store.setAnnotating(false);
     store.closeFullscreenPreview();
-  }, [store]);
+  }, [pauseVideoIfPlaying, store]);
 
   const setModeExclusive = useCallback((nextMode) => {
     const resolved = toolMode === nextMode ? 'view' : nextMode;
+    if (isVideo && (resolved === 'annotate' || resolved === 'comment')) {
+      pauseVideoIfPlaying();
+    }
     setToolMode(resolved);
     store.setAnnotating(resolved === 'comment');
     if (resolved !== 'comment' && activeItemId) {
       store.cancelDraftAnnotation(activeItemId);
       setDraftText('');
     }
-  }, [toolMode, store, activeItemId]);
+  }, [toolMode, isVideo, pauseVideoIfPlaying, store, activeItemId]);
 
   const handleUndoStroke = useCallback(() => {
     if (!activeItemId) return;
@@ -253,9 +298,9 @@ function FullscreenImagePreviewDialog({ t }) {
   // 同步重绘 Canvas 标注层
   const redrawCanvas = useCallback(() => {
     const canvas = canvasRef.current;
-    const img = imageRef.current;
-    if (!canvas || !img) return;
-    const rect = img.getBoundingClientRect();
+    const mediaEl = activeMediaRef.current;
+    if (!canvas || !mediaEl) return;
+    const rect = mediaEl.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const dpr = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 1;
     const targetW = Math.max(1, Math.round(rect.width * dpr));
@@ -270,18 +315,19 @@ function FullscreenImagePreviewDialog({ t }) {
     ctx.clearRect(0, 0, rect.width, rect.height);
     const all = activeStroke ? [...currentStrokes, activeStroke] : currentStrokes;
     renderStrokesToContext(ctx, rect.width, rect.height, all);
-  }, [currentStrokes, activeStroke]);
+  }, [activeMediaRef, currentStrokes, activeStroke]);
 
   useLayoutEffect(() => {
     redrawCanvas();
-  }, [redrawCanvas, canvasRevision, zoomScale, activeItemId, activeItem?.url]);
+  }, [redrawCanvas, canvasRevision, zoomScale, activeItemId, activeItem?.url, isVideo]);
 
   useEffect(() => {
-    if (!fp.open || typeof ResizeObserver === 'undefined' || !imageRef.current) return undefined;
+    const mediaEl = activeMediaRef.current;
+    if (!fp.open || typeof ResizeObserver === 'undefined' || !mediaEl) return undefined;
     const observer = new ResizeObserver(() => redrawCanvas());
-    observer.observe(imageRef.current);
+    observer.observe(mediaEl);
     return () => observer.disconnect();
-  }, [fp.open, activeItemId, activeItem?.status, activeItem?.url, redrawCanvas]);
+  }, [fp.open, activeMediaRef, activeItemId, activeItem?.status, activeItem?.url, isVideo, redrawCanvas]);
 
   useEffect(() => {
     const onMouseUp = () => setIsDragging(false);
@@ -291,11 +337,11 @@ function FullscreenImagePreviewDialog({ t }) {
 
   // 计算当前绑定到输入框 Slot 1 的参考图（有画笔标注时实时尝试合成；跨域降级为原图 + 归一化坐标提示）
   const compositeResult = useMemo(() => {
-    if (!fp.open || !activeItem?.url || activeItem.status !== 'completed' || currentStrokes.length === 0) {
+    if (isVideo || !fp.open || !activeItem?.url || activeItem.status !== 'completed' || currentStrokes.length === 0) {
       return { dataUrl: null, mime: null, fallbackHint: '', tainted: false };
     }
     return compositeAnnotatedImage(imageRef.current, currentStrokes);
-  }, [fp.open, activeItem?.url, activeItem?.status, currentStrokes, canvasRevision]);
+  }, [isVideo, fp.open, activeItem?.url, activeItem?.status, currentStrokes, canvasRevision]);
 
   const pinnedPreviewAsset = useMemo(() => {
     if (!activeItem?.url || activeItem.status === 'generating' || activeItem.status === 'failed') {
@@ -384,9 +430,10 @@ function FullscreenImagePreviewDialog({ t }) {
   const handleImageClick = useCallback((event) => {
     if (toolMode !== 'comment' || !activeItemId) return;
     event.stopPropagation();
-    const img = imageRef.current;
-    if (!img) return;
-    const rect = img.getBoundingClientRect();
+    if (isVideo) pauseVideoIfPlaying();
+    const mediaEl = activeMediaRef.current;
+    if (!mediaEl) return;
+    const rect = mediaEl.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const xPercent = ((event.clientX - rect.left) / rect.width) * 100;
     const yPercent = ((event.clientY - rect.top) / rect.height) * 100;
@@ -394,12 +441,13 @@ function FullscreenImagePreviewDialog({ t }) {
     store.addDraftAnnotation(activeItemId, { xPercent, yPercent });
     setDraftText('');
     setOpenPinId(null);
-  }, [toolMode, activeItemId, store]);
+  }, [toolMode, activeItemId, isVideo, pauseVideoIfPlaying, activeMediaRef, store]);
 
   const handleCanvasPointerDown = useCallback((event) => {
     if (toolMode !== 'annotate' || !activeItemId) return;
     event.preventDefault();
     event.stopPropagation();
+    if (isVideo) pauseVideoIfPlaying();
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect || !rect.width || !rect.height) return;
     const pt = {
@@ -464,7 +512,7 @@ function FullscreenImagePreviewDialog({ t }) {
       const saved = store.addMedia({
         id: activeItem.id,
         url: activeItem.url,
-        type: 'image',
+        type: isVideo ? 'video' : 'image',
         title: activeItem.title || '',
         sessionId: fp.sessionId || activeItem.sessionId || undefined,
       });
@@ -476,7 +524,118 @@ function FullscreenImagePreviewDialog({ t }) {
       void openFn.call(wb, { tabId: MEDIA_VIEWER_TAB_ID, focus: 'split' });
     }
     handleClose();
-  }, [activeItem, fp.sessionId, store, handleClose]);
+  }, [activeItem, isVideo, fp.sessionId, store, handleClose]);
+
+  const handleTogglePlay = useCallback(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (vid.paused) {
+      Promise.resolve(vid.play()).then(() => setVideoPlaying(true)).catch((err) => {
+        console.warn('[FullscreenPreview] video play failed:', err);
+        setFreezeError('无法播放当前视频，请检查视频地址或格式');
+      });
+    } else {
+      pauseVideoIfPlaying();
+    }
+  }, [pauseVideoIfPlaying]);
+
+  const handleSeekVideo = useCallback((targetSec) => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    const safe = Number.isFinite(Number(targetSec)) && Number(targetSec) >= 0 ? Number(targetSec) : 0;
+    try {
+      vid.currentTime = safe;
+      setVideoCurrentTime(safe);
+    } catch (err) {
+      console.warn('[FullscreenPreview] video seek failed:', err);
+    }
+  }, []);
+
+  const handleFreezeCurrentFrame = useCallback(() => {
+    if (!isVideo || !activeItemId) return;
+    pauseVideoIfPlaying();
+    setFreezeError('');
+    setSendFeedback(null);
+    const vid = videoRef.current;
+    const ts = Number.isFinite(vid?.currentTime) ? vid.currentTime : videoCurrentTime;
+    const comp = compositeAnnotatedVideoFrame(vid, currentStrokes, savedAnnotations, { timestampSec: ts });
+    const added = store.addVideoFrameNote(activeItemId, {
+      timestampSec: ts,
+      timecode: formatVideoTimecode(ts),
+      strokes: currentStrokes.map((s) => ({ ...s, points: [...(s.points || [])] })),
+      pins: savedAnnotations.map((a) => ({
+        index: a.index,
+        xPercent: a.xPercent,
+        yPercent: a.yPercent,
+        text: a.text,
+      })),
+      comment: videoNoteDraft.trim() || savedAnnotations.map((a) => a.text).filter(Boolean).join('；'),
+      snapshotDataUrl: comp.dataUrl,
+      snapshotMime: comp.mime,
+      tainted: comp.tainted,
+      fallbackHint: comp.fallbackHint,
+    });
+    if (!added?.ok) {
+      setFreezeError(added?.error || '定格当前帧失败');
+      return;
+    }
+    setVideoNoteDraft('');
+    setStrokesById((prev) => ({ ...prev, [activeItemId]: [] }));
+    store.clearAnnotations(activeItemId);
+    setCanvasRevision((v) => v + 1);
+    if (comp.tainted) {
+      setSendFeedback({ kind: 'warn', text: '外链视频无法导出像素，已保存时间码与相对坐标' });
+    }
+  }, [isVideo, activeItemId, pauseVideoIfPlaying, videoCurrentTime, currentStrokes, savedAnnotations, store, videoNoteDraft]);
+
+  const handleSendToChat = useCallback(async () => {
+    if (sendingToChat || !activeItemId) return;
+    setSendingToChat(true);
+    setSendFeedback(null);
+    try {
+      const targetSessionId = fp.sessionId || activeItem?.sessionId || null;
+      let notesToSend = videoFrameNotes;
+      if (isVideo && notesToSend.length === 0 && (currentStrokes.length > 0 || savedAnnotations.length > 0 || videoNoteDraft.trim())) {
+        pauseVideoIfPlaying();
+        const ts = Number.isFinite(videoRef.current?.currentTime) ? videoRef.current.currentTime : videoCurrentTime;
+        const comp = compositeAnnotatedVideoFrame(videoRef.current, currentStrokes, savedAnnotations, { timestampSec: ts });
+        const draftNote = {
+          id: `vf_inline_${Date.now()}`,
+          mediaId: activeItemId,
+          timestampSec: ts,
+          timecode: formatVideoTimecode(ts),
+          strokes: currentStrokes,
+          pins: savedAnnotations,
+          comment: videoNoteDraft.trim() || savedAnnotations.map((a) => a.text).filter(Boolean).join('；'),
+          snapshotDataUrl: comp.dataUrl,
+          snapshotMime: comp.mime,
+          tainted: comp.tainted,
+          fallbackHint: comp.fallbackHint,
+        };
+        notesToSend = [draftNote];
+      }
+      const res = await sendNotesToChat({
+        windowObj: typeof window !== 'undefined' ? window : null,
+        sessionId: targetSessionId,
+        mediaType: isVideo ? 'video' : 'image',
+        title: displayTitle,
+        frameNotes: notesToSend,
+        imageComposite: isVideo ? null : compositeResult,
+        imageStrokes: isVideo ? [] : currentStrokes,
+        imagePins: isVideo ? [] : savedAnnotations,
+      });
+      if (!res?.ok) {
+        setSendFeedback({ kind: 'error', text: res?.error || '回传到对话失败' });
+        return;
+      }
+      if (isVideo && typeof store.clearVideoFrameNotes === 'function') {
+        store.clearVideoFrameNotes(activeItemId);
+      }
+      handleClose();
+    } finally {
+      setSendingToChat(false);
+    }
+  }, [sendingToChat, activeItemId, fp.sessionId, activeItem?.sessionId, videoFrameNotes, isVideo, currentStrokes, savedAnnotations, videoNoteDraft, pauseVideoIfPlaying, videoCurrentTime, compositeResult, store, handleClose]);
 
   const handleRetryFailure = useCallback((item) => {
     if (!item?.id || !canRetryGeneration(item) || retryingIds.has(item.id)) return;
@@ -534,10 +693,21 @@ function FullscreenImagePreviewDialog({ t }) {
   const hasRail = items.length > 1;
   const activeSafeUrl = getSafeExternalUrl(activeItem?.url);
   const activeDownloadUrl = getSafeDownloadUrl(activeItem?.url);
-  const displayTitle = formatDisplayTitle(activeItem?.title, tr('title.image', '图片'));
+  const displayTitle = formatDisplayTitle(activeItem?.title, isVideo ? tr('title.video', '视频') : tr('title.image', '图片'));
   const effectiveSrc = stageRetryTick > 0 && activeItem?.url && !activeItem.url.startsWith('blob:') && !activeItem.url.startsWith('data:')
     ? `${activeItem.url}${activeItem.url.includes('?') ? '&' : '?'}r=${stageRetryTick}`
     : activeItem?.url;
+  const isExternalHttpUrl = Boolean(
+    effectiveSrc
+    && /^https?:\/\//i.test(effectiveSrc)
+    && (typeof window === 'undefined' || !effectiveSrc.startsWith(window.location.origin)),
+  );
+  const hasSendablePayload = isVideo
+    ? (videoFrameNotes.length > 0 || currentStrokes.length > 0 || savedAnnotations.length > 0 || Boolean(videoNoteDraft.trim()))
+    : (currentStrokes.length > 0 || savedAnnotations.length > 0);
+  const sendBtnLabel = isVideo && videoFrameNotes.length > 0
+    ? `${tr('mediaViewer.fullscreen.sendToChat', '回传到对话')} (${videoFrameNotes.length} 帧)`
+    : tr('mediaViewer.fullscreen.sendToChat', '回传到对话');
 
   return createPortal(
     <div
@@ -545,7 +715,7 @@ function FullscreenImagePreviewDialog({ t }) {
       className="omx-fp-overlay"
       role="dialog"
       aria-modal="true"
-      aria-label={tr('mediaViewer.fullscreen.dialog', '全屏图片预览')}
+      aria-label={isVideo ? tr('mediaViewer.fullscreen.videoDialog', '全屏视频批注预览') : tr('mediaViewer.fullscreen.dialog', '全屏图片预览')}
       data-tool-mode={toolMode}
       data-source={fp.source || 'viewer'}
     >
@@ -753,17 +923,41 @@ function FullscreenImagePreviewDialog({ t }) {
             </div>
           ) : (
             <div className="omx-fp-image-frame">
-              <img
-                key={`${activeItemId}-${stageRetryTick}`}
-                ref={imageRef}
-                className={`omx-fp-image${toolMode === 'comment' ? ' is-commenting' : ''}`}
-                src={effectiveSrc}
-                alt={activeItem.title || tr('title.image', '图片')}
-                onLoad={redrawCanvas}
-                onError={() => setStageMediaError(true)}
-                onDoubleClick={handleImageDoubleClick}
-                onClick={handleImageClick}
-              />
+              {isVideo ? (
+                <video
+                  key={`${activeItemId}-${stageRetryTick}`}
+                  ref={videoRef}
+                  className={`omx-fp-video${toolMode === 'comment' ? ' is-commenting' : ''}`}
+                  src={effectiveSrc}
+                  poster={activeItem.posterUrl || undefined}
+                  crossOrigin={isExternalHttpUrl ? 'anonymous' : undefined}
+                  preload="metadata"
+                  playsInline
+                  onLoadedMetadata={(e) => {
+                    const dur = e.currentTarget.duration;
+                    if (Number.isFinite(dur) && dur > 0) setVideoDuration(dur);
+                    redrawCanvas();
+                  }}
+                  onTimeUpdate={(e) => setVideoCurrentTime(e.currentTarget.currentTime)}
+                  onPlay={() => setVideoPlaying(true)}
+                  onPause={() => setVideoPlaying(false)}
+                  onEnded={() => setVideoPlaying(false)}
+                  onError={() => setStageMediaError(true)}
+                  onClick={handleImageClick}
+                />
+              ) : (
+                <img
+                  key={`${activeItemId}-${stageRetryTick}`}
+                  ref={imageRef}
+                  className={`omx-fp-image${toolMode === 'comment' ? ' is-commenting' : ''}`}
+                  src={effectiveSrc}
+                  alt={activeItem.title || tr('title.image', '图片')}
+                  onLoad={redrawCanvas}
+                  onError={() => setStageMediaError(true)}
+                  onDoubleClick={handleImageDoubleClick}
+                  onClick={handleImageClick}
+                />
+              )}
               <canvas
                 ref={canvasRef}
                 className={`omx-fp-canvas${toolMode === 'annotate' ? ' is-drawing' : ''}`}
@@ -985,19 +1179,68 @@ function FullscreenImagePreviewDialog({ t }) {
               </button>
             </>
           ) : null}
+
+          {hasSendablePayload ? (
+            <>
+              <span className="omx-fp-tool-divider" aria-hidden="true" />
+              <button // exempt-ui01: 批注回传主对话按钮
+                type="button"
+                className="omx-fp-pill-btn"
+                disabled={sendingToChat}
+                onClick={() => { void handleSendToChat(); }}
+              >
+                {sendBtnLabel}
+              </button>
+            </>
+          ) : null}
         </div>
 
-        <div className="omx-fp-composer-dock">
-          <MediaViewerComposer
-            variant="fullscreen-preview"
-            pinnedPreviewAsset={pinnedPreviewAsset}
-            activeMediaIdOverride={activeItemId}
-            extraPromptHint={compositeResult.dataUrl ? '' : compositeResult.fallbackHint}
-            onDirectSubmit={handleDirectSubmit}
-            disabled={false}
-            t={t}
+        {sendFeedback ? (
+          <div
+            role={sendFeedback.kind === 'error' ? 'alert' : 'status'}
+            className={`omx-fp-send-status--${sendFeedback.kind}`}
+          >
+            {sendFeedback.text}
+          </div>
+        ) : null}
+
+        {isVideo && isCompletedImage ? (
+          <VideoFrameTimelineBar
+            playing={videoPlaying}
+            currentTime={videoCurrentTime}
+            duration={videoDuration}
+            frameNotes={videoFrameNotes}
+            noteDraft={videoNoteDraft}
+            onNoteDraftChange={setVideoNoteDraft}
+            onTogglePlay={handleTogglePlay}
+            onSeek={handleSeekVideo}
+            onFreezeFrame={handleFreezeCurrentFrame}
+            onJumpToNote={(note) => {
+              pauseVideoIfPlaying();
+              handleSeekVideo(note.timestampSec);
+            }}
+            onRemoveNote={(noteId) => {
+              if (activeItemId && typeof store.removeVideoFrameNote === 'function') {
+                store.removeVideoFrameNote(activeItemId, noteId);
+              }
+            }}
+            disabled={!isCompletedImage}
+            maxFrames={MAX_VIDEO_FRAME_NOTES}
+            freezeError={freezeError}
           />
-        </div>
+        ) : (
+          <div className="omx-fp-composer-dock">
+            <MediaViewerComposer
+              variant="fullscreen-preview"
+              pinnedPreviewAsset={pinnedPreviewAsset}
+              activeMediaIdOverride={activeItemId}
+              extraPromptHint={compositeResult.dataUrl ? '' : compositeResult.fallbackHint}
+              onDirectSubmit={handleDirectSubmit}
+              disabled={false}
+              t={t}
+            />
+          </div>
+        )}
       </div>
     </div>,
     document.body,

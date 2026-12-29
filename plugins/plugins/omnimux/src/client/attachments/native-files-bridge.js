@@ -125,6 +125,8 @@ export function confirmNativeFileNames(getAttachments, names, options = {}) {
  *   canAcceptDrop?: boolean | (() => boolean),
  *   getAttachments?: () => readonly any[] | undefined,
  *   addFiles?: (files: readonly File[]) => void,
+ *   removeAttachment?: (id: string) => void,
+ *   getMaxCount?: () => number | null | undefined,
  *   confirmTimeout?: number,
  *   confirmInterval?: number,
  * }} [options]
@@ -190,6 +192,38 @@ export function installNativeFilesBridge(windowObject, options = {}) {
         if (!actual.includes(name)) actual.push(name)
       }
       return actual
+    },
+    remainingCapacity() {
+      const rawMax = typeof options.getMaxCount === 'function' ? options.getMaxCount() : options.maxCount
+      const maxCount = Number(rawMax)
+      if (!Number.isFinite(maxCount) || maxCount <= 0) return null
+      prunePending()
+      const actual = readAttachments(options.getAttachments)
+      const count = new Set([...actual, ...pending.keys()]).size
+      return Math.max(0, Math.floor(maxCount) - count)
+    },
+    removeByNames(names) {
+      const targets = new Set((Array.isArray(names) ? names : []).filter(Boolean))
+      if (targets.size === 0) return { ok: true, removed: [] }
+      for (const name of targets) pending.delete(name)
+      const removeFn = options.removeAttachment
+      if (typeof removeFn !== 'function') {
+        return { ok: false, removed: [], reason: 'remove-unavailable' }
+      }
+      const list = typeof options.getAttachments === 'function' ? options.getAttachments() : []
+      const removed = []
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          const itemName = (item?.file && typeof item.file.name === 'string' && item.file.name)
+            || (typeof item?.title === 'string' ? item.title : '')
+          const itemId = item?.id
+          if (itemName && targets.has(itemName) && itemId !== undefined && itemId !== null && itemId !== '') {
+            removeFn(itemId)
+            removed.push(itemName)
+          }
+        }
+      }
+      return { ok: true, removed }
     },
   }
 

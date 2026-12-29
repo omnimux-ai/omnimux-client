@@ -214,6 +214,33 @@ function Viewer({ value, injected, t }: { value: DisplayValue; injected: ViewerC
     setZoomed(true)
   }, [value.kind, value.image?.attachmentId, value.image?.mediaType, value.mediaType, value.path, effectiveSrc, label])
 
+  const handleOpenVideoAnnotate = useCallback(() => {
+    if (value.kind !== 'video' || !effectiveSrc) return
+    const store = getGlobalMediaViewerStore()
+    if (typeof store.hasFullscreenHost !== 'function' || !store.hasFullscreenHost()) return
+    const workbench = typeof window !== 'undefined' ? (window as { __omnimuxWorkbench?: { getCurrentSessionId?: () => string | undefined } }).__omnimuxWorkbench : undefined
+    let sessionId: string | null = null
+    try {
+      sessionId = workbench?.getCurrentSessionId?.() || null
+    } catch {
+      sessionId = null
+    }
+    store.openFullscreenPreview({
+      item: {
+        id: `viewer-video-${value.path}`,
+        url: effectiveSrc,
+        type: 'video',
+        status: 'completed',
+        title: label,
+        mime: value.mediaType,
+        ...(value.path ? { localPath: value.path } : {}),
+        ...(sessionId ? { sessionId } : {}),
+      },
+      source: 'viewer-card-video',
+      sessionId,
+    })
+  }, [value.kind, value.mediaType, value.path, effectiveSrc, label])
+
   if (failed || mediaLoadError) {
     // Native button is required here: this client bundle intentionally avoids
     // importing dsh-ui-kit value dependencies.
@@ -242,7 +269,18 @@ function Viewer({ value, injected, t }: { value: DisplayValue; injected: ViewerC
     case 'video':
       // `preload="metadata"` so the scrub bar and duration appear without
       // pulling a whole film down the moment the card scrolls into view.
-      return <video key={mediaRetryTick} className={`${CSS}-video`} src={effectiveSrc} controls preload="metadata" onError={() => { setMediaLoadError(true) }}>{t('media.noVideo')}</video>
+      return (
+        <>
+          <video key={mediaRetryTick} className={`${CSS}-video`} src={effectiveSrc} controls preload="metadata" onError={() => { setMediaLoadError(true) }}>{t('media.noVideo')}</video>
+          <button // exempt-ui01 bundle-purity contract forbids the value import that dsh-ui-kit needs
+            type="button"
+            className={`${CSS}-link`}
+            onClick={handleOpenVideoAnnotate}
+          >
+            {t('mediaViewer.fullscreen.annotateVideo')}
+          </button>
+        </>
+      )
     case 'audio':
       return <audio key={mediaRetryTick} className={`${CSS}-audio`} src={effectiveSrc} controls preload="metadata" onError={() => { setMediaLoadError(true) }}>{t('media.noAudio')}</audio>
     case 'pdf':
