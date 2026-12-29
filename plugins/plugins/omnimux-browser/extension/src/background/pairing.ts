@@ -189,7 +189,20 @@ export function createPairingController({
     let code = ''
     try {
       const response = await loopbackFetch(`http://127.0.0.1:${port}/ext/pair/request`, { method: 'POST' })
-      if (!response.ok) throw new Error(String(response.status))
+      if (!response.ok) {
+        if (response.status === 403) {
+          const text = await response.text().catch(() => '')
+          if (text.includes('Browser access is disabled')) {
+            return {
+              ok: false,
+              message: zh
+                ? '本机 OmniMux 未开启「浏览器访问」，请先在桌面端「设置 > 远程访问」开启后再重试'
+                : 'Browser access is disabled in OmniMux Desktop. Enable it in Settings > Web access and retry.',
+            }
+          }
+        }
+        throw new Error(String(response.status))
+      }
       const body = await response.json() as { requestId?: unknown; approveUrl?: unknown; code?: unknown }
       requestId = typeof body.requestId === 'string' ? body.requestId : ''
       approveUrl = typeof body.approveUrl === 'string' ? body.approveUrl : ''

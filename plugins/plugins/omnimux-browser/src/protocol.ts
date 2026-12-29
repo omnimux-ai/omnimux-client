@@ -52,6 +52,12 @@ export interface BridgeStatus {
  */
 export const BRIDGE_PAIR_PATH = '/ext/pair'
 
+/** Pairing start landing/hop page: anonymous loopback top-level navigation entry. */
+export const BRIDGE_PAIR_START_PATH = '/ext/pair/start'
+
+/** Pairing pending lookup: host-authenticated loopback-only query for desktop approval UI. */
+export const BRIDGE_PAIR_PENDING_PATH = '/ext/pair/pending'
+
 /** Pairing handshake: the extension opens a pending request here. */
 export const BRIDGE_PAIR_REQUEST_PATH = '/ext/pair/request'
 
@@ -63,6 +69,19 @@ export const BRIDGE_PAIR_CANCEL_PATH = '/ext/pair/cancel'
 
 /** Pairing poll: the extension reads `pending | approved | expired | unknown`. */
 export const BRIDGE_PAIR_STATUS_PATH = '/ext/pair/status'
+
+/** One live pending pairing request returned to the authenticated Host approval overlay. */
+export interface PairingPendingInfo {
+  requestId: string
+  code: string
+  csrfToken: string
+  expiresAt: number
+}
+
+/** Body of the host-authenticated pending pairing lookup endpoint. */
+export interface PairingPendingResponse {
+  pending: PairingPendingInfo | null
+}
 
 /** Internal RPC used after an explicit tab handoff to seed the Agent's next step. */
 export const BRIDGE_INJECT_BROWSER_SNAPSHOT_METHOD = 'bridge.injectBrowserSnapshot'
