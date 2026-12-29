@@ -330,6 +330,7 @@ export function projectRow(model, ops, snapshot) {
     inputs: structuredClone(op.inputs ?? []),
     ...(op.parameters ? { parameters: structuredClone(op.parameters) } : {}),
     ...(Array.isArray(op.inputGroups) ? { inputGroups: structuredClone(op.inputGroups) } : {}),
+    ...(Array.isArray(op.aliases) && op.aliases.length > 0 ? { aliases: [...op.aliases] } : {}),
     listed: op.listed === true,
   }));
   if (model.parameters && typeof model.parameters === 'object') {

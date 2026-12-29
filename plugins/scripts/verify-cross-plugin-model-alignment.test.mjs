@@ -28,8 +28,8 @@ test('baseline repository contracts pass cross-plugin model alignment verificati
   assert.ok(report.alignment.aspectRatiosChecked >= 8);
   // #1789 / #3516：能力 seam 现在只有 whisper-1 以 listed speech_to_text 进入画布。
   assert.equal(report.alignment.capabilityModelsChecked, 1);
-  // presetWorkflows.js retains only gemini-3.8-flash on text-to-text; hardcoded video seedance-2.0 was removed.
-  assert.equal(report.alignment.templateModelsChecked, 1);
+  // presetWorkflows.js omits hardcoded text/video model ids so nodes follow live catalog defaults.
+  assert.equal(report.alignment.templateModelsChecked, 0);
   assert.ok(report.alignment.dynamicDefaultsChecked >= 8);
 });
 

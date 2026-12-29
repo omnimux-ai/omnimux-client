@@ -71,9 +71,8 @@ for (const appId of EXPECTED_APP_IDS) {
     if (node.data?.nodeKind === 'generate') {
       if (node.data.materialType === 'text') {
         assert.equal(node.data.selectedTool, 'text-to-text');
-        if (node.data.model) {
-          assert.equal(node.data.params?.model, node.data.model);
-        }
+        assert.equal(node.data.model, undefined, `presetWorkflows.js ${appId} 不得硬编码文本 data.model`);
+        assert.equal(node.data.params?.model, undefined, `presetWorkflows.js ${appId} 不得硬编码文本 params.model`);
       } else {
         assert.equal(node.data.selectedTool, 'omnimux_video_submit');
         assert.equal(node.data.model, undefined, `presetWorkflows.js ${appId} 不得硬编码视频 data.model`);

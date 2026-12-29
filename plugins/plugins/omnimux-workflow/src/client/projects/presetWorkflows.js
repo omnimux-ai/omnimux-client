@@ -152,9 +152,7 @@ export const PRESET_WORKFLOW_MAP = {
           "selectedTool": "text-to-text",
           "tool": "text-to-text",
           "label": "视频转提示词 提示词拆解内核",
-          "model": "gemini-3.8-flash",
           "params": {
-            "model": "gemini-3.8-flash",
             "analysisFocus": [
               "hook",
               "pacing"
