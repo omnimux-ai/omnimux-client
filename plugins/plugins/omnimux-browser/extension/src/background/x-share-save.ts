@@ -27,7 +27,7 @@ import type { XVariantLookup } from './x-video-variants.ts'
 export const X_SHARE_TO_INSPIRATION_MESSAGE = 'DSH_X_SHARE_TO_INSPIRATION'
 
 const LOCAL_CREATE_PATH = '/omnimux/inspiration/local'
-const STATUS_URL_RE = /^https?:\/\/[^/]+\/.*\/status\/(\d+)/i
+const STATUS_URL_RE = /^https?:\/\/(?:[a-z0-9-]+\.)?(?:x\.com|twitter\.com)\/.*\/status\/(\d+)/i
 const TWEET_ID_RE = /^\d{5,25}$/
 const CAPTURE_TIMEOUT_MS = 30_000
 const IMPORT_TIMEOUT_MS = 15_000
@@ -388,7 +388,44 @@ export async function saveXTweetToHost(
 
   let base = initialBase
 
-  // 1. Media-bearing posts go through `/capture` so host downloads media locally.
+  // 1. Video tweets with unresolved MP4 try host import-url first so mixed
+  //    video+photo posts do not silently drop the video.
+  if (payload.hasVideo && videoUrls.length === 0) {
+    const sent = await postWithReconnect(
+      deps,
+      base,
+      IMPORT_URL_PATH,
+      { url: payload.url, auto_analyze: false },
+      IMPORT_TIMEOUT_MS,
+      bridgeToken,
+    )
+    if ('outcome' in sent) {
+      if (sent.outcome.code === 'unreachable') return sent.outcome
+      // On timeout, fall through to capture (if photos exist) or direct create.
+      console.debug('[omnimux-browser] x-share-save import-url timed out; falling back')
+    } else {
+      base = sent.base
+      const body = await readJsonSafe(sent.response)
+      if (sent.response.status === 409 || body?.is_duplicate === true) {
+        return { ok: true, code: 'duplicate' }
+      }
+      if (sent.response.ok || sent.response.status === 200 || sent.response.status === 201 || sent.response.status === 202) {
+        await deps.cacheSavedPost({
+          url: payload.url,
+          title,
+          content,
+          type: 'video',
+          coverUrl,
+        })
+        return { ok: true, code: 'saved' }
+      }
+      if (sent.response.status === 431) return { ok: false, code: 'header-overflow' }
+      if (sent.response.status === 401 || sent.response.status === 403) return { ok: false, code: 'unauthorized' }
+      console.debug('[omnimux-browser] x-share-save import-url rejected; falling back:', sent.response.status)
+    }
+  }
+
+  // 2. Media-bearing posts (photos, or video with resolved MP4) go through `/capture` so host downloads locally.
   if (media.length > 0) {
     const captureBody = buildCaptureRequestBody(
       {
@@ -417,48 +454,12 @@ export async function saveXTweetToHost(
           url: payload.url,
           title,
           content,
-          type: videoUrls.length > 0 || payload.hasVideo ? 'video' : 'image',
+          type: videoUrls.length > 0 ? 'video' : 'image',
           coverUrl,
         })
         return { ok: true, code: outcome.existing ? 'duplicate' : 'saved' }
       }
       return mapStatusFailure(sent.response.status, body)
-    }
-  }
-
-  // 2. Video tweet where syndication yielded no progressive MP4: try host import-url first.
-  if (payload.hasVideo) {
-    const sent = await postWithReconnect(
-      deps,
-      base,
-      IMPORT_URL_PATH,
-      { url: payload.url, auto_analyze: false },
-      IMPORT_TIMEOUT_MS,
-      bridgeToken,
-    )
-    if ('outcome' in sent) {
-      if (sent.outcome.code === 'unreachable') return sent.outcome
-      // On timeout, fall through to direct create so tweet metadata and poster are still kept.
-      console.debug('[omnimux-browser] x-share-save import-url timed out; falling back to direct create')
-    } else {
-      base = sent.base
-      const body = await readJsonSafe(sent.response)
-      if (sent.response.status === 409 || body?.is_duplicate === true) {
-        return { ok: true, code: 'duplicate' }
-      }
-      if (sent.response.ok || sent.response.status === 200 || sent.response.status === 201 || sent.response.status === 202) {
-        await deps.cacheSavedPost({
-          url: payload.url,
-          title,
-          content,
-          type: 'video',
-          coverUrl,
-        })
-        return { ok: true, code: 'saved' }
-      }
-      if (sent.response.status === 431) return { ok: false, code: 'header-overflow' }
-      if (sent.response.status === 401 || sent.response.status === 403) return { ok: false, code: 'unauthorized' }
-      console.debug('[omnimux-browser] x-share-save import-url rejected; falling back to direct create:', sent.response.status)
     }
   }
 

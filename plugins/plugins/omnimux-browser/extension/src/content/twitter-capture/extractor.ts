@@ -59,8 +59,8 @@ const XDS_AUTHOR_SELECTOR = '[id$="-author"]'
 /** Verification badges across legacy and modern XDS markup. */
 const XDS_VERIFIED_SELECTOR = `${VERIFIED_SELECTOR}, [aria-label="认证账号"], [aria-label="Verified account"]`
 
-/** Exact standalone counter value (used when XDS buttons show only digits/units). */
-const STANDALONE_METRIC_RE = /^([\d.,]+(?:\s*[kKmMbB万])?)$/
+/** Exact standalone counter value (must start with a digit). */
+const STANDALONE_METRIC_RE = /^(\d[\d.,]*(?:\s*[kKmMbB万])?)$/
 
 /**
  * The quoted post in the shape the quote composer ships.
@@ -342,7 +342,7 @@ function isXdsPostImage(img: HTMLImageElement): boolean {
   const src = img.getAttribute('src') || ''
   if (src === '') return false
   if (src.includes('pbs.twimg.com/profile_images/')) return false
-  return src.includes('pbs.twimg.com/media/') || src.includes('pbs.twimg.com/card_img/')
+  return src.includes('pbs.twimg.com/media/')
 }
 
 /**
@@ -469,6 +469,19 @@ function postedAtOf(article: HTMLElement, quoteRoot: HTMLElement | null): string
   return null
 }
 
+function ownQuoteStatusUrl(quoteRoot: HTMLElement): string {
+  const dataHref = quoteRoot.getAttribute('data-href') || ''
+  if (/\/status\/\d+/.test(dataHref)) {
+    return dataHref.startsWith('http') ? dataHref : `https://x.com${dataHref}`
+  }
+  const statusLink = quoteRoot.querySelector<HTMLAnchorElement>('a[href*="/status/"]')
+  const href = statusLink?.getAttribute('href') || ''
+  if (/\/status\/\d+/.test(href)) {
+    return href.startsWith('http') ? href : `https://x.com${href}`
+  }
+  return ''
+}
+
 /** The quoted post, when the post nests one. */
 function quotedOf(quoteRoot: HTMLElement | null): QuotedTweet | undefined {
   if (quoteRoot === null) return undefined
@@ -480,7 +493,7 @@ function quotedOf(quoteRoot: HTMLElement | null): QuotedTweet | undefined {
   let handle = handleOf(legacyNameEl)
   let name = displayNameOf(legacyNameEl, handle)
   if (handle === '' && name === '') {
-    handle = xdsHandleOf(quoteRoot, null, extractTweetIdAndUrl(quoteRoot).url)
+    handle = xdsHandleOf(quoteRoot, null, ownQuoteStatusUrl(quoteRoot))
     name = xdsDisplayNameOf(quoteRoot, null, handle)
   }
   if (text === '' && name === '' && handle === '') return undefined

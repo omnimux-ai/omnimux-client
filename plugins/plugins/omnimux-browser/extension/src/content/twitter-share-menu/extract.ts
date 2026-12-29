@@ -7,13 +7,15 @@
  * @module
  */
 
+import { hasPostBody } from '../tweet-body.ts'
 import { titleFromText } from '../capture/helpers.ts'
 import { extractTweetCapture } from '../twitter-capture/extractor.ts'
 import { normalizePosterKey } from '../media-hover/video-source.ts'
 import type { XShareTweetPayload } from '../../background/x-share-save.ts'
 
-const STATUS_URL_RE = /^(?:https?:\/\/(?:[^/]+))?\/([^/?#]+(?:\/web)?)\/status\/(\d+)/i
+const STATUS_URL_RE = /^(?:https?:\/\/(?:[a-z0-9-]+\.)?(?:x\.com|twitter\.com))?\/([^/?#]+(?:\/web)?)\/status\/(\d+)/i
 const QUOTE_SELECTOR = '[data-testid="quoteTweet"], [data-slot="embedded-tweet-frame"]'
+const CARD_SELECTOR = '[data-testid="card.wrapper"]'
 
 function canonicalStatusFromUrl(raw: string): { url: string; tweetId: string; handle: string } | null {
   const match = raw.match(STATUS_URL_RE)
@@ -31,7 +33,24 @@ function canonicalStatusFromUrl(raw: string): { url: string; tweetId: string; ha
 
 function isInsideQuote(article: HTMLElement, el: Element): boolean {
   const quote = article.querySelector(QUOTE_SELECTOR)
-  return quote !== null && quote.contains(el)
+  if (quote !== null && quote.contains(el)) return true
+  const attachments = article.querySelector('[data-testid="attachments"]')
+  if (attachments !== null && hasPostBody(attachments) && attachments.contains(el)) return true
+  const owningArticle = el.closest('article, [role="article"]')
+  return owningArticle !== null && owningArticle !== article && article.contains(owningArticle)
+}
+
+function isFocalDetailArticle(article: HTMLElement, pageStatus: { tweetId: string }): boolean {
+  if (article.matches('article[tabindex="-1"][data-testid="tweet"]')) return true
+  // Avoid hijacking replies on a detail page: reject articles carrying a different status id.
+  for (const link of article.querySelectorAll<HTMLAnchorElement>('a[href*="/status/"]')) {
+    if (isInsideQuote(article, link)) continue
+    const match = (link.getAttribute('href') || '').match(/\/status\/(\d+)/)
+    if (match && match[1] !== pageStatus.tweetId) return false
+  }
+  const main = article.ownerDocument?.querySelector('main')
+  const firstArticle = main?.querySelector('article') ?? article.ownerDocument?.querySelector('article')
+  return firstArticle === article
 }
 
 function videoPostersOf(article: HTMLElement): string[] {
@@ -79,10 +98,7 @@ export function extractTweetForShareMenu(
 
   if (capture === null || status === null) {
     const pageStatus = canonicalStatusFromUrl(pageUrl)
-    if (pageStatus === null) return null
-    const isFocal = article.querySelector('[data-engagement-action="share"], [data-testid="share"]') !== null
-      || article.ownerDocument?.querySelector('article') === article
-    if (!isFocal) return null
+    if (pageStatus === null || !isFocalDetailArticle(article, pageStatus)) return null
     status = pageStatus
     const posters = videoPostersOf(article)
     const videoPresent = hasOwnVideo(article)
@@ -90,14 +106,23 @@ export function extractTweetForShareMenu(
     const posterKeys = new Set(posters.map((p) => normalizePosterKey(p)))
     for (const img of article.querySelectorAll<HTMLImageElement>('img')) {
       if (isInsideQuote(article, img)) continue
+      if (img.closest(CARD_SELECTOR) !== null) continue
       const src = (img.getAttribute('src') || '').trim()
       if (!/^https?:\/\//i.test(src)) continue
-      if (!src.includes('pbs.twimg.com/media/') && !src.includes('pbs.twimg.com/card_img/')) continue
+      if (!src.includes('pbs.twimg.com/media/')) continue
       if (posterKeys.has(normalizePosterKey(src))) continue
       if (!photos.includes(src)) photos.push(src)
     }
-    const textEl = article.querySelector('[data-testid="tweetText"], [id$="-text"], div[dir="auto"].whitespace-pre-wrap')
-    const text = textEl && !isInsideQuote(article, textEl) ? (textEl.textContent || '').trim() : ''
+    let text = ''
+    for (const candidate of article.querySelectorAll('[data-testid="tweetText"], [id$="-text"], div[dir="auto"].whitespace-pre-wrap')) {
+      if (isInsideQuote(article, candidate)) continue
+      if (candidate.closest('[id$="-author"]') !== null) continue
+      const value = (candidate.textContent || '').trim()
+      if (value !== '') {
+        text = value
+        break
+      }
+    }
     const authorHandle = pageStatus.handle
     const authorName = authorHandle
     const mediaUrls = videoPresent ? [...posters, ...photos] : photos

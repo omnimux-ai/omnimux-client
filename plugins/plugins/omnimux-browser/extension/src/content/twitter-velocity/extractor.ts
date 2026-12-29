@@ -100,9 +100,8 @@ function canonicalStatusUrl(href: string): { id: string; url: string } | null {
 }
 
 function isNestedInsideInnerArticle(link: Element, tweet: HTMLElement): boolean {
-  if (tweet.localName !== 'article') return false
-  const owning = link.closest('article')
-  return owning !== null && owning !== tweet
+  const owning = link.closest('article, [role="article"]')
+  return owning !== null && owning !== tweet && tweet.contains(owning)
 }
 
 export function extractTweetIdAndUrl(tweet: HTMLElement): { id: string; url: string } {

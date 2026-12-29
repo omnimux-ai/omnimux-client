@@ -234,11 +234,18 @@ describe.skipIf(!runnable)('[environment-unavailable] X share menu 加入灵感�
 
     try {
       const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker', { timeout: 20_000 })
+      // Wait past initial legacy bridgeUrl migration in worker boot before seeding test settings.
       await worker.evaluate(async ({ port, token }) => {
-        await chrome.storage.local.set({
-          dshSettings: { bridgeUrl: `ws://127.0.0.1:${port}/ext/ws`, token },
-          omnimux_target_port: port,
-        })
+        for (let attempt = 0; attempt < 10; attempt += 1) {
+          await chrome.storage.local.set({
+            dshSettings: { bridgeUrl: `ws://127.0.0.1:${port}/ext/ws`, token },
+            omnimux_target_port: port,
+          })
+          await new Promise((resolveDelay) => setTimeout(resolveDelay, 50))
+          const stored = await chrome.storage.local.get('dshSettings') as { dshSettings?: { token?: string } }
+          if (stored.dshSettings?.token === token) return
+        }
+        throw new Error('failed to persist test bridge token in chrome.storage.local')
       }, { port: hostPort, token: BRIDGE_TOKEN })
 
       await context.route('https://x.com/home', async (route) => {
@@ -324,6 +331,7 @@ describe.skipIf(!runnable)('[environment-unavailable] X share menu 加入灵感�
       expect(videoReq?.body.cover_url).toBe(VIDEO_POSTER_URL)
 
       // 5. Text-only tweet posts directly to /local with auto_analyze: false.
+      await page.evaluate(() => document.getElementById('omnimux-x-share-toast')?.remove())
       await page.click('#share-btn-text')
       await page.waitForSelector('[data-omnimux-share-inspiration="1"]')
       await page.click('[data-omnimux-share-inspiration="1"]')

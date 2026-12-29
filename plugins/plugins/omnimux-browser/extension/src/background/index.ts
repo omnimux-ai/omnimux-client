@@ -863,34 +863,40 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
       sendResponse({ ok: true, result: { ok: false, code: 'invalid-request' } })
       return
     }
-    void saveXTweetToHost(payload, {
-      resolveHostBase: (options) => hostSave.hostHttpBase(options),
-      clearCachedHostBase: () => hostSave.resetDiscoveredHostBase(),
-      getBridgeToken: async () => settings.token.trim() || (await readStoredBridgeToken()),
-      fetchImpl: loopbackFetch,
-      lookupXVariant,
-      cacheSavedPost: async (saved) => {
-        try {
-          await appendMediaInspiration({
-            id: `insp_${Date.now().toString(36)}`,
-            src: saved.coverUrl || saved.url,
-            type: saved.type,
-            pageUrl: saved.url,
-            pageTitle: saved.title,
-            alt: saved.content,
-            previewSrc: saved.coverUrl,
-            width: 0,
-            height: 0,
-            naturalWidth: 0,
-            naturalHeight: 0,
-            capturedAt: Date.now(),
-          })
-        } catch (error) {
-          console.debug('[omnimux-browser] x-share-save cache skipped:', error)
-        }
-      },
-      userAgent: navigator.userAgent,
-    }).then(
+    void (async () => {
+      await settingsReady
+      return saveXTweetToHost(payload, {
+        resolveHostBase: (options) => hostSave.hostHttpBase(options),
+        clearCachedHostBase: () => {
+          discoveredBridgeUrl = ''
+          hostSave.resetDiscoveredHostBase()
+        },
+        getBridgeToken: async () => settings.token.trim() || (await readStoredBridgeToken()),
+        fetchImpl: loopbackFetch,
+        lookupXVariant,
+        cacheSavedPost: async (saved) => {
+          try {
+            await appendMediaInspiration({
+              id: `insp_${Date.now().toString(36)}`,
+              src: saved.coverUrl || saved.url,
+              type: saved.type,
+              pageUrl: saved.url,
+              pageTitle: saved.title,
+              alt: saved.content,
+              previewSrc: saved.coverUrl,
+              width: 0,
+              height: 0,
+              naturalWidth: 0,
+              naturalHeight: 0,
+              capturedAt: Date.now(),
+            })
+          } catch (error) {
+            console.debug('[omnimux-browser] x-share-save cache skipped:', error)
+          }
+        },
+        userAgent: navigator.userAgent,
+      })
+    })().then(
       (result) => { sendResponse({ ok: true, result }) },
       (error) => {
         console.debug('[omnimux-browser] x-share-save handler error:', error)

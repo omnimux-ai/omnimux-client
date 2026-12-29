@@ -83,7 +83,7 @@ export function resolveOwningTweetFromMenu(
 /** Strictly verify that a menu popup is a tweet Share Menu (never More/Account/Sidebar). */
 export function isTweetShareMenu(
   menu: HTMLElement,
-  fallback: ShareTriggerContext | null,
+  _fallback: ShareTriggerContext | null,
   doc: Document,
 ): boolean {
   if (menu.hasAttribute('data-share-menu')) return true
@@ -111,13 +111,6 @@ export function isTweetShareMenu(
   }
 
   if (hasCopyLink && hasOtherShareSignal) return true
-  if (
-    fallback !== null
-    && Date.now() - fallback.at <= 1200
-    && hasCopyLink
-  ) {
-    return true
-  }
   return false
 }
 
@@ -205,6 +198,8 @@ export function injectShareMenuItem(
   const doc = menu.ownerDocument
   const bookmarkItem = findBookmarkFolderMenuItem(menu)
   const fallbackItem = menu.querySelector<HTMLElement>('[role="menuitem"]')
+  // Wait for async-populated menus to render their native items before injecting.
+  if (bookmarkItem === null && fallbackItem === null) return null
   const templateItem = bookmarkItem ?? fallbackItem
   const item = buildOmniMuxItem(doc, options.label, templateItem, options.onSelect)
 
@@ -244,7 +239,7 @@ export function injectShareMenuItem(
   return item
 }
 
-/** Close the currently open X share menu popup cleanly. */
+/** Close the currently open X share menu popup cleanly without dismissing parent modals. */
 export function closeShareMenu(menu: HTMLElement, doc: Document): void {
   const esc = new KeyboardEvent('keydown', {
     key: 'Escape',
@@ -253,10 +248,12 @@ export function closeShareMenu(menu: HTMLElement, doc: Document): void {
     cancelable: true,
   })
   menu.dispatchEvent(esc)
-  doc.dispatchEvent(new KeyboardEvent('keydown', {
-    key: 'Escape',
-    code: 'Escape',
-    bubbles: true,
-    cancelable: true,
-  }))
+  if (!esc.defaultPrevented && menu.isConnected) {
+    doc.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape',
+      code: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    }))
+  }
 }

@@ -64,6 +64,7 @@ export function initTwitterShareMenu(doc: Document = document): ShareMenuHandle 
   shell[HANDLE_SLOT]?.dispose()
 
   let lastTrigger: ShareTriggerContext | null = null
+  let disposed = false
   const inFlightUrls = new Set<string>()
   const toastTimers = new Set<number>()
 
@@ -71,7 +72,13 @@ export function initTwitterShareMenu(doc: Document = document): ShareMenuHandle 
     const target = event.target
     if (!(target instanceof Element)) return
     const trigger = isShareTriggerElement(target)
-    if (trigger === null) return
+    if (trigger === null) {
+      // Clear stale share context when user clicks elsewhere (outside the menu itself).
+      if (event.type === 'click' && target.closest(MENU_SELECTOR) === null) {
+        lastTrigger = null
+      }
+      return
+    }
     lastTrigger = {
       trigger,
       article: owningArticleOfTrigger(trigger),
@@ -82,15 +89,16 @@ export function initTwitterShareMenu(doc: Document = document): ShareMenuHandle 
   const handleSave = async (menu: HTMLElement): Promise<void> => {
     const copy = shareMenuCopy(detectShareMenuLocale(doc))
     const article = resolveOwningTweetFromMenu(menu, lastTrigger, doc)
+    lastTrigger = null
     closeShareMenu(menu, doc)
 
     if (article === null) {
-      showToast(doc, copy.noTweet)
+      if (!disposed) showToast(doc, copy.noTweet)
       return
     }
     const payload = extractTweetForShareMenu(article, doc.location?.href ?? '')
     if (payload === null) {
-      showToast(doc, copy.noTweet)
+      if (!disposed) showToast(doc, copy.noTweet)
       return
     }
     if (inFlightUrls.has(payload.url)) return
@@ -100,7 +108,7 @@ export function initTwitterShareMenu(doc: Document = document): ShareMenuHandle 
     if (win !== null) {
       savingTimer = win.setTimeout(() => {
         savingTimer = null
-        showToast(doc, copy.saving)
+        if (!disposed) showToast(doc, copy.saving)
       }, SAVING_TOAST_DELAY_MS)
       toastTimers.add(savingTimer)
     }
@@ -112,7 +120,7 @@ export function initTwitterShareMenu(doc: Document = document): ShareMenuHandle 
         toastTimers.delete(savingTimer)
         savingTimer = null
       }
-      showToast(doc, outcomeToastText(outcome, copy))
+      if (!disposed) showToast(doc, outcomeToastText(outcome, copy))
     } finally {
       if (savingTimer !== null && win !== null) {
         win.clearTimeout(savingTimer)
@@ -147,6 +155,10 @@ export function initTwitterShareMenu(doc: Document = document): ShareMenuHandle 
 
   const observer = new MutationObserver((mutations) => {
     for (const mutation of mutations) {
+      if (mutation.target instanceof Element) {
+        const enclosingMenu = mutation.target.closest<HTMLElement>(MENU_SELECTOR)
+        if (enclosingMenu !== null) inspectMenu(enclosingMenu)
+      }
       for (const added of mutation.addedNodes) {
         scanNode(added)
       }
@@ -162,6 +174,7 @@ export function initTwitterShareMenu(doc: Document = document): ShareMenuHandle 
 
   const handle: ShareMenuHandle = {
     dispose(): void {
+      disposed = true
       observer.disconnect()
       doc.removeEventListener('pointerdown', recordTrigger, true)
       doc.removeEventListener('click', recordTrigger, true)

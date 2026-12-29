@@ -429,4 +429,64 @@ describe('saveXTweetToHost routing and errors', () => {
     expect(outcomeToastText({ ok: false, code: 'unauthorized' }, zh)).toBe('未完成配对，请先打开扩展侧边栏连接 OmniMux')
     expect(outcomeToastText({ ok: false, code: 'header-overflow' }, zh)).toContain('127.0.0.1')
   })
+
+  it('covers review fixes: reply isolation, card_img exclusion, async menu wait, copy-link non-match, quote author isolation, mixed video+photo routing, lone punctuation stats, and non-X host rejection', async () => {
+    // 1. Reply on detail page must NOT be hijacked as focal parent tweet.
+    document.body.innerHTML = `<main>
+      <article id="parent"><span id="_p-text">Parent post</span></article>
+      <article id="reply"><span id="_r-text">Reply body</span><button data-engagement-action="share">分享</button></article>
+    </main>`
+    const reply = document.getElementById('reply')!
+    expect(extractTweetForShareMenu(reply, 'https://x.com/alice/status/2137494587354874351')).toBeNull()
+
+    // 2. card_img thumbnail must NOT become post photo media.
+    document.body.innerHTML = `<article role="none">
+      <div id="_c-author"><a href="/alice"><div>Alice</div></a></div>
+      <a id="_c-time" href="/alice/status/2137494587354874351">1h</a>
+      <span id="_c-text">Read article</span>
+      <img src="https://pbs.twimg.com/card_img/123/thumb?format=jpg&name=medium" alt="Preview" />
+      <button data-engagement-action="like">.</button>
+    </article>`
+    const cardCapture = extractTweetCapture(document.querySelector('article')!)
+    expect(cardCapture?.mediaUrls).toEqual([])
+    expect(cardCapture?.stats).toEqual({})
+
+    // 3. Empty async menu returns null until items mount; copy-link alone never matches even with recent fallback.
+    document.body.innerHTML = `<div role="menu" id="empty-menu" data-share-menu=""></div>
+      <div role="menu" id="other-copy"><div role="menuitem">复制链接</div></div>`
+    const emptyMenu = document.getElementById('empty-menu')!
+    expect(injectShareMenuItem(emptyMenu, { label: '加入灵感库', onSelect: () => {} })).toBeNull()
+    const otherCopy = document.getElementById('other-copy')!
+    const fakeFallback = { trigger: document.createElement('button'), article: null, at: Date.now() }
+    expect(isTweetShareMenu(otherCopy, fakeFallback, document)).toBe(false)
+
+    // 4. Quoted card without status link or author block must not inherit window.location handle.
+    window.history.pushState({}, '', '/outer/status/2137000000000000001')
+    document.body.innerHTML = `<article role="none">
+      <div id="_o-author"><a href="/outer"><div>Outer</div></a></div>
+      <a id="_o-time" href="/outer/status/2137000000000000001">2h</a>
+      <span id="_o-text">Outer text</span>
+      <div data-slot="embedded-tweet-frame"><span id="_q-text">Anon quoted</span></div>
+    </article>`
+    const quoted = extractTweetCapture(document.querySelector('article')!)?.quoted
+    expect(quoted?.author.handle).toBe('')
+    expect(quoted?.text).toBe('Anon quoted')
+
+    // 5. Non-X host rejected by message validator.
+    expect(readXShareTweetPayload({
+      type: X_SHARE_TO_INSPIRATION_MESSAGE,
+      payload: { ...BASE_PAYLOAD, url: 'https://evil.example/a/status/2137494587354874351' },
+    })).toBeNull()
+
+    // 6. Mixed video + photo post with unresolved MP4 tries /import-url first instead of dropping video.
+    const mixed = makeDeps()
+    const mixedRes = await saveXTweetToHost({
+      ...BASE_PAYLOAD,
+      shape: 'video',
+      hasVideo: true,
+      videoPosters: ['https://pbs.twimg.com/amplify_video_thumb/1/img/p.jpg'],
+    }, mixed.deps)
+    expect(mixedRes).toEqual({ ok: true, code: 'saved' })
+    expect(mixed.calls[0].url).toBe('http://127.0.0.1:43123/omnimux/inspiration/local/import-url')
+  })
 })
