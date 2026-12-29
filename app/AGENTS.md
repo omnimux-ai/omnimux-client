@@ -17,7 +17,8 @@ This `app/` subtree owns the desktop product around a pinned DeepSeek Harness ch
 - Run unit tests with `corepack yarn test`.
 - Run type checking with `corepack yarn typecheck`.
 - Run the complete headless gate with `corepack yarn check`.
-- `dsh-desktop-next/` is the sole OmniMux product shell, branded in-tree from the upstream Next shell. It carries the shipped identity (`OmniMux` / `ai.omnimux.desktop` / `~/.omnimux`) through `src/product-identity.ts` and serves root `dev` / `start` / `build` / `typecheck` / `test` / `check` / `package:dir` / `dist:*` commands and release workflows (legacy `dsh-plugin-desktop/` and `0.2.1-rc.3` have been retired and removed; upstream's `dsh-plugin-desktop-beta` variant remains deliberately absent).
+- Validate the pinned DSH vendored runtime (`vendor/dsh-runtime/0.4.0-rc.1/`) with `corepack yarn check:vendored-runtime`, and run non-intrusive background golden desktop E2E with `OMNIMUX_E2E_BACKGROUND=1 corepack yarn e2e:golden`.
+- `dsh-desktop-next/` is the sole OmniMux product shell, branded in-tree from the upstream Next shell. It carries the shipped identity (`OmniMux` / `ai.omnimux.desktop` / `~/.omnimux`) through `src/product-identity.ts` and serves root `dev` / `start` / `build` / `typecheck` / `test` / `check` / `package:dir` / `dist:*` commands and release workflows (legacy `dsh-plugin-desktop/`, `0.2.1-rc.3`, and `dsh-better-sidebar` have been retired and removed; the workbench now uses native `ui-sidebar-right`, and upstream's `dsh-plugin-desktop-beta` variant remains deliberately absent).
 - Run upstream operations through the root scripts, such as `corepack yarn upstream:build`.
 
 

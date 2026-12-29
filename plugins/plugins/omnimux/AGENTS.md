@@ -12,6 +12,7 @@ The hub is the only place OmniMux talks to providers. Root [AGENTS.md](../../AGE
 | Product chrome, sign-in, credentials and `OMNIMUX_*` secrets | Any domain plugin's store (`series/`, 货盘, `library.json`, …) |
 | Provider HTTP, polling, downloads, model routes (`src/media`, `src/text`, `src/headless`, `src/catalog`) | Domain workflow logic or domain UI |
 | Neutral seams (`ctx.provide`, incl. `headlessSkill`) and `omnimux_*` official-only tools | A second chat tool; chat stays on the `llm-pi-ai` `omnimux` route |
+| `mediaResolver` handle registry, `tools/pre-execute` guard (`src/tools/runtime-guard.js`), on-demand tool activation (`omnimux_activate_tools`), and cache-safe context (`src/session/{task-anchor,cache-telemetry}.js`) | Raw cross-plugin file reads bypassing `mediaResolver` or plugin-private prompt prefix mutation |
 | The composer model list (`cordis.patch.yml`) and canvas model catalog | Vendor-specific fields on a seam |
 
 ## Hard bounds
@@ -26,6 +27,10 @@ The hub is the only place OmniMux talks to providers. Root [AGENTS.md](../../AGE
 - Hub events go through the single event WebSocket (workbench sync); domain plugins emit via `ctx.get('hubEvents')`, never a private socket.
 - Background headless AI execution follows [headless-skill-execution.md](../../docs/contracts/headless-skill-execution.md): resolve prompts via `ctx.skills`, validate JSON Schema with at most one repair attempt, enforce per-modality concurrency, and emit `omnimux:headless-skill` via `hubEvents`.
 - The gateway publishes official model and group eligibility. Select the protocol from the effective contract and verify the consumer end to end with a previously unseen model ID. Onboarding a model on a supported protocol requires no client allowlist or model-specific adapter. Use [the cross-repo checks](../../docs/contracts/canvas-generation.md#跨仓验证与交接).
+- Read and propagate one gateway snapshot per call; resolve models by `explicit → toolModel → defaultAnalysisModel/defaultTextModel → session model → live snapshot default`, isolating BYOK channels by modality.
+- Expose cross-plugin managed media only through a `mediaResolver` provider and frozen read-only domain seam (`O_NOFOLLOW`, ancestor non-symlink, magic-byte sniffing); never bypass with raw directory reads.
+- Enforce credential denies and live-publish/high-cost media approvals in `src/tools/runtime-guard.js` (`tools/pre-execute`, [security contract §7](../../docs/contracts/plugin-security-boundaries.md#7-宿主-toolspre-execute-运行时硬护栏与高危操作审批)); emit `OmnimuxError` self-healing envelopes (`remediation` / `nextAction` / `missingPrerequisite`) on high-frequency tool failures.
+- Put session-varying prompt text in `systemPrompt.context(..., { interpolate: false })` instead of mutating static `systemPrompt.section` prefixes; gate vertical domain sections on tool activation via `host-kit`.
 
 ## Verify
 
@@ -37,4 +42,4 @@ Run from `plugins/` (or add `--dir plugins` from repository root):
 | Routes, providers, local paths | `pnpm verify:product-baseline` |
 | Model rows, operations, aliases | `pnpm verify:model-contracts` — already includes cross-plugin alignment (`verify:cross-plugin-models`), the modality matrix, the bundled-snapshot drop gate and the listed ↔ on-sale reconciliation |
 | On-sale truth (gateway snapshot) | `pnpm catalog:snapshot:check`; the snapshot is the membership floor, not `cordis.patch.yml` |
-| Agent tools | `pnpm test:agent-tools` |
+| Agent tools & eval | `pnpm test:agent-tools` (50-case coordinator replay); optional live trajectory eval: `pnpm eval:agent-tools:live` (explicit env vars required) |

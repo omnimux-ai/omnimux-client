@@ -12,7 +12,7 @@ Out-of-tree OmniMux product plugins for official DeepSeek Harness. This director
 
 - **Product baseline.** The baseline is a brand-new user's machine after install and sign-in, not the dev machine. Dev-only state (local model services, compat proxies, dev profiles, dev ports or model aliases, absolute checkout paths) MUST NOT be a default, first choice, or silent fallback — only an explicit opt-in that fails loudly (product baseline).
 - **No exclusive runtime modes.** Official account, local CLI, and user API are coexisting channels, never a global mutually exclusive mode; models bind per consumption scenario (chat / multimodal analysis / media generation) and the hub resolves the permitted channel for each call and honors explicit group selection. Never disable a capability because the chat model lacks it, never tell users to "switch mode", never swallow upstream errors in an empty `catch` (hub § channels).
-- **Hub owns integration.** Chrome, auth, credentials, provider HTTP, model routes, and execution seams live only in `plugins/omnimux/`; domain plugins use `ctx.get` / `omnimux_*` seams, own only their stores, and never import hub internals, ship provider clients, or store keys. Background AI analysis, extraction, or summary MUST read [headless-skill-execution.md](docs/contracts/headless-skill-execution.md) and call Hub `headlessSkill`. Hub-side rules: [plugins/omnimux/AGENTS.md](plugins/omnimux/AGENTS.md).
+- **Hub owns integration.** Chrome, auth, credentials, provider HTTP, model routes, and execution seams (incl. `mediaResolver` for cross-plugin managed media) live only in `plugins/omnimux/`; domain plugins use `ctx.get` / `omnimux_*` seams, gate vertical prompt sections via `host-kit`, put dynamic prompt state in `systemPrompt.context(..., { interpolate: false })`, own only their stores, and never import hub internals, ship provider clients, or store keys. Background AI analysis, extraction, or summary MUST read [headless-skill-execution.md](docs/contracts/headless-skill-execution.md) and call Hub `headlessSkill`. Hub-side rules: [plugins/omnimux/AGENTS.md](plugins/omnimux/AGENTS.md).
 - **Secrets and irreversible writes.** Never log secrets; inject runtime secrets via `omnimux tokens exec` or the process environment. Account, credential, publication, and production writes need explicit authorization; real-money transactions are human-only.
 - **Official DSH is read-only.** Product source stays here, never in `deepseek-harness/packages/` or upstream PRs; no `apps/desktop/` in the official clone. MUST NOT modify official DSH source, submodules, copies, or packages, including via patch/apply/reset scripts; use plugin/shell/config seams. Pin/RC changes follow harness-pin and the RC skill with its full report.
 - **Packaging.** Install through packaged `dsh plugin`; keep `@deepseek-ai/dsh-base`, `@deepseek-ai/dsh-web-app`, and `omnimux`. Configuration uses official Settings seats; app pages use workbench Tabs; libraries never `claimProductStage`.
@@ -27,6 +27,7 @@ Out-of-tree OmniMux product plugins for official DeepSeek Harness. This director
 - **Real verification boundary.** Image/audio real-task verification is agent-allowed; video-generation live verification requires task-level approval (plugin QA).
 - **State truth.** Degraded output (`ui` fixtures, cached results, fallbacks) is never reported as live or persisted; business-error or non-OK responses are failures even when the page still renders.
 - **Validated write paths & security boundaries.** Delete, publish, quota, credential, and account writes verify ownership and references first — no fallback IDs, default permissions, or silent `catch`; referenced assets are preserved, failed physical cleanup never erases the record. Plugin HTTP/WS routes, outbound fetches, file I/O, media/HTML rendering, and archive extraction MUST obey [plugin security boundaries](docs/contracts/plugin-security-boundaries.md).
+- **Native workbench & durable async tasks.** First-level app pages mount in native `ui-sidebar-right` via `__omnimuxWorkbench` (`dsh-better-sidebar` is retired; never add new `__omnimuxStage.claim`). Long-running background jobs and extracted/generated media MUST persist to project or managed storage with restart recovery.
 
 ## MVP scope
 
@@ -54,13 +55,14 @@ Run the `pnpm`/`scripts/` commands below from `plugins/` (or prefix `--dir plugi
 | Change | Required local evidence |
 | --- | --- |
 | Instructions / Markdown | `git diff --check`; changed links and commands resolve; `node --test scripts/verify-agents-md.test.mjs` for `AGENTS.md` |
-| Workflow contracts / gate scripts | `pnpm test:gates` plus tests for the changed script |
+| Workflow contracts / gate scripts | `pnpm test:gates`, `pnpm verify:decision-research`, `pnpm audit:specs`, `pnpm test:gate-mutations` plus tests for the changed script |
+| Skills & preset governance | `pnpm verify:skills` (incl. `verify:skill-quality`), `pnpm verify:preset-skills`, `pnpm verify:skill-kernel` |
 | Product paths / model routing / local state | `pnpm verify:product-baseline` |
 | Plugin behavior | `pnpm --filter <package> test` plus relevant boundary/registry checks from [package.json](package.json) |
-| Agent tools / schema | `pnpm test:agent-tools` |
+| Agent tools / schema | `pnpm test:agent-tools` (optional live LLM replay: `pnpm eval:agent-tools:live`) |
 | DSH contracts / inject | `pnpm verify:plugin-load` + `pnpm test:plugin-load` |
 | Model contracts | `pnpm verify:model-contracts` (incl. cross-plugin) + `pnpm catalog:snapshot:check`; refresh `pnpm hub:interfaces` |
-| Client / Stage / sidebar | Read [DESIGN.md](../DESIGN.md), UI guidelines, and copy standards first; `pnpm verify:stages` + `node --test scripts/verify-anti-slop.test.mjs`, then worktree browser evidence |
+| Client / Stage / sidebar | Read [DESIGN.md](../DESIGN.md) (v3.0, incl. `dsh-ui-kit` slim subpaths) and copy standards first; `pnpm verify:stages` + `pnpm verify:dsw-tokens` + `pnpm guard:popover` + `node --test scripts/verify-anti-slop.test.mjs`, then worktree browser evidence |
 
 - **Quality Loop (Spec → Code → Verify → Test → Green)**: Apply the [research and design process](../AGENTS.md#从需求到方案) in the task spec before choosing a solution. The existing `scripts/guard-quality-loop.mjs` checks for an active spec on business changes and prior verification evidence for E2E tests.
 - **Specs** live in the task's own worktree (`specs/<feature>.spec.md`, uncommitted or ahead of `origin/main`); never mirror drafts into the primary checkout, which stays a read-only mirror.

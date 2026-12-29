@@ -1,4 +1,4 @@
-<!-- reviewed-through: 7aa1a5aae72cdb6ff183533bc3045f7554324a3f (2026-12-15) -->
+<!-- reviewed-through: 7212de759849976e2a5996d56aecb9cde9dc5119 (2026-12-29) -->
 # Lessons from merged work
 
 改动源码或评审 PR 前先读本页活跃条目。本页只留可公开的工程反模式与正反例，**严禁写入密钥、内部地址、本机绝对路径或未公开信息**。
@@ -16,48 +16,34 @@
   - 正例：#31 `3b642a8`（补端到端 `jsonDocumentExecution.test.mjs`，旧 head 5 fail → 新 head 5 pass）。
   - #299 新增第九个 live QA stage 后合入，必需 CI 仍绿。`live-qa.test.mjs` 在静态门禁测试清单之外，本地 `test:gates` 在主干报 `9 !== 8`。#312 从阶段契约派生集合并验证内容和 adapter，定向测试 10/10。 [#310](https://github.com/omnimux-ai/omnimux-client/issues/310) [#312 评审](https://github.com/omnimux-ai/omnimux-client/pull/312#pullrequestreview-6068166075)
 
-- **样式与布局回归探针不得在夹具层注入宿主不存在的全局 CSS 重置，须还原宿主真实默认盒模型**（`seen 1` · 最近 `2026-11-23`）
-  - 为什么：测试夹具全局注入 `* { box-sizing: border-box }` 会在离线探针中静默抹平容器自身漏设 `border-box` 引发的溢出裁切，使缺陷逃过自动化检查直到真实宿主宽视口暴露。
-  - 反例：`plugins/scripts/test-fixtures/style-dom-probe.mjs:134` 全局注入 `* { box-sizing: border-box; margin: 0; padding: 0; }`，掩盖了 `.sh-mkt` 只写 `.sh-mkt *` 漏写自身导致的 `+40px` 右侧溢出。
-  - 正例：#224 `8d58f0c8`（补 `.sh-mkt { box-sizing: border-box }`，并在 `skills-expert-overflow.e2e.test.js` 用 `:where(...) { box-sizing: content-box }` 显式还原宿主默认盒模型完成双向证伪）。
-
-- **测试与冒烟脚本不得原地覆写已跟踪文件或写入未忽略目录，产物必须落临时目录或 `.gitignore` 路径**（`seen 1` · 最近 `2026-11-24`）
-  - 为什么：测试或冒烟脚本每次运行就弄脏已跟踪文件或未忽略目录，会持续阻断 `sync-main` 净室物化门禁。
-  - 反例：#247 之前 `chat-media-gallery-rail-height.e2e.test.js` 原地覆写已跟踪的 `plugins/.agent-reports/gallery-rail-height-2101/e2e-evidence.json`，且 `dev-smoke.mjs` 落盘到未忽略目录。
-  - 正例：#247 `39a96534`（单测证据默认写入 `os.tmpdir()` 并于用例结束清理，冒烟产物统一落 `.gitignore` 已忽略的 `.workbuddy/evidence/dev-smoke/`）。
-
-- **清理仍可能被异步任务写入的测试目录时，等待可控的写入方退出，为暂态文件系统错误设置有限重试，耗尽后保留失败**（`seen 1` · 最近 `2026-11-26`）
-  - 递归删除期间继续写入会让最后的 `rmdir` 报 `ENOTEMPTY`。#298 与 #312 的首次队列 CI 均因此出队，归为同一清理竞态。 [#298 的 CI](https://github.com/omnimux-ai/omnimux-client/actions/runs/45745200645) [#312 的 CI](https://github.com/omnimux-ai/omnimux-client/actions/runs/45749401355)
-  - #313 汇总 73 处清理到有限重试的 `fs.rm`。持续写入对照中旧路径 3/3 失败，新路径 3/3 清理成功。 [#313](https://github.com/omnimux-ai/omnimux-client/pull/313)
-
 - **测试汇总必须把 skip 当作独立判定维度：环境性 skip 必须显式标记并判非通过，设计性 skip 只能显示类别；须按测试运行器及报告格式解析，任何未分类 skip 都按 fail-closed 处理**（`seen 2` · 最近 `2026-11-28`）
   - 为什么：`judge()` 只统计 `fail`/`cancelled` 时，探针缺失或 Vitest skip 会以 `ok` 收场，直接违反「环境不可用不得伪装成 pass」；只用自由文本猜原因又会误伤合法平台跳过。
   - #284 `4002111a` 的 runner 在无 Chrome 时仍汇总通过。#298 已合入 `c5d64961`，补齐 `[environment-unavailable]`、suite skip 与 Vitest summary 解析，延续 #286 同一事件。
   - 正例：#298 的 `parseTap()` 将 `describe.skip` 的 `type:'suite'` 单独计数，`parseVitestSummary()` 对 `Tests ... skipped/todo` fail-closed；真实无 Chrome 运行 `omnimux-analytics` 为 `skip=3 (environment=3, by-design=0)` exit 1，真实 Chrome 为 136/136 exit 0。
   - #419 补齐 Vitest TAP 的嵌套 `SKIP`/`TODO`，单独覆盖缺少汇总数的报告。关联回归由 Quality Gate 执行。 [#419](https://github.com/omnimux-ai/omnimux-client/pull/419)
 
-- **脚本/物化夹具必须复现生产目录布局与最低运行时（含 macOS bash 3.2），不能只用扁平夹具或 CI 默认 bash 版本**（`seen 2` · 最近 `2026-12-02`）
-  - 为什么：扁平 `plugins/<name>` 夹具会把真实单仓 `plugins/plugins/<name>` 的解析错误藏到运行时；CI bash 5 也会掩盖 `set -u` 空数组在 bash 3.2 的崩溃。
-  - 反例：#269 `121cb7bc` 合入 #268 后触发 `materialize=failed`；#272 `22bc22e1` 在 0.4h 内修 B1 混合改动漏装、B2 macOS bash 3.2 空数组、B3 `plugins/.agents` 等目录误判，旧 worktree.sh 在新增 3 条用例上 8 pass / 3 fail。
-  - 正例：#272 使用真实 `plugins/plugins/<name>` 路径、`/bin/bash` 3.2 与混合改动用例，`worktree-primary-cleanliness 12/12`、`worktree-delivery + cleanup 62/62`。
-  - #578、#582、#586 先后为同一隔离环境补齐桌面归档布局、单仓插件定位和包内置插件读取。宿主布局及隔离启动的现有回归接入本地与 CI 门禁。 [#578](https://github.com/omnimux-ai/omnimux-client/pull/578) [#582](https://github.com/omnimux-ai/omnimux-client/pull/582) [#586](https://github.com/omnimux-ai/omnimux-client/pull/586)
-
 - **公开仓每个合并 PR 必须绑定可追踪 Issue（`Closes/Fixes #...`）或在正文记录明确豁免；完整新插件、发布链与大范围改动不得以无 Issue 状态进入合并队列**（`seen 2` · 最近 `2026-11-26`）
   - 为什么：无 Issue 时无法回溯需求、验收边界、责任与回滚决定。
   - #299 `a6482ddb` 交付完整 PiBrowse 插件，仅引用 spec。#316 `a9ec0206` 修订同插件的 IPC 契约和用户入口，正文仍无工单关联或豁免。 [#299](https://github.com/omnimux-ai/omnimux-client/pull/299) [#316](https://github.com/omnimux-ai/omnimux-client/pull/316)
   - #312 关联 #310 并随合入闭环，#308 为纯文档复盘记录了明确豁免。
 
-- **收紧共享契约（鉴权、CORS、SSRF、配置校验）前须全仓排查跨包调用方与编译产物，推分支前跑齐受影响跨包单测与基线门禁**（`seen 1`，最近 `2026-11-27`）
-  - 为什么：只跑本插件源码单测会漏掉消费同一接口的兄弟插件、`app/` 集成测试、已编译 `lib/` 测试及 `verify-product-baseline` 门禁，导致反复推修。
-  - 反例：#371 首推破坏 `app/dsh-plugin-desktop/tests/market-plugin-manager-integration.spec.ts`（报 503）；#388 连两次推分支因破坏 `omnimux-browser` `save-inspiration-rpc.spec.ts` 及触发 `verify-product-baseline` 失败；#390 首推在 `lib/tests/config-store.test.js` 失败；#392 因加固 `stt-audio` 时修改含顶层 helper 的 `stt-fallback.test.js` 暴露守卫死锁。
-  - 正例：收紧共享路由、来源或 URL 边界前先 `rg` 全仓调用方与测试夹具，构建 `build:all` 后联跑受影响跨包测试、`verify-product-baseline` 与 `workspace-check`。
-
 ### 契约与运行时边界
 
-- **安全边界改动须对照插件安全契约一次补齐纵深防护，避免首轮漏掉 DNS IP 固定、祖先符号链接或主动内容降级**（`seen 2`，最近 `2026-12-12`）
-  - 为什么：仅靠直觉手写防护易留 TOCTOU 重绑定、祖先目录符号链接绕过、标签走私或缺少 `attachment` 降级等二阶漏洞，且跨插件各自手写会造成实现参差。
-  - 反例：#384（二轮补修配对 CSRF/来源、Prompt 分隔符与 `postMessage`）、#385（二轮补修 Markdown 标签走私与 `installRoot` 祖先符号链接，且 `urlGuard.ts` 仍无 DNS IP 固定）、#387（二轮补修图标代理 DNS IP 固定与发布媒体 `attachment` 降级）、#383（`scraper-fallback.js` 仍为无固定 `fetch`）、#654（补收插件请求边界与官方发行说明校验）、#879（补齐 Hub 鉴权/目标地址守卫与 59 工具作用域漏洞）。
-  - 正例：新增或加固路由、出站请求、文件读写、富文本与归档解压时，按 [插件与宿主运行时安全边界契约](plugins/docs/contracts/plugin-security-boundaries.md) 逐项核对并附双向证伪回归测试。
+- **跨插件受管媒体一律经 Hub `mediaResolver` 与领域只读 seam 鉴权读取，禁止消费侧放行裸路径或仅凭后缀校验**（`seen 2` · 最近 `2026-12-29`）
+  - 为什么：跨插件直接放行目录路径会绕过登记鉴权与内容摘要校验，漏查祖先/根目录软链或魔数也会引入逃逸与伪装载荷风险。
+  - 正例：#1396（灵感/资产/视频受管媒体统一与 `clip_look_media` 边界）、#1404（会话用户本地媒体祖先非软链与魔数校验）、#1414（商品库 `product-media` 注册 `mediaResolver` 与冻结只读 `productsLibrary.resolveManagedMedia`，错误不泄露宿主机路径）。
+
+- **同一次模型或目录调用只解析并透传一份网关快照，全路径统一模型设置优先级并按模态隔离 BYOK**（`seen 2` · 最近 `2026-12-28`）
+  - 为什么：同一次调用内多次读取全局快照会造成目录/路由/计费口径分裂，散落的模型回退逻辑会让用户配置失效或把文本/社媒请求误派到仅支持媒体的渠道。
+  - 正例：#1232（文本与媒体路由单次快照透传）、#1235（补齐 6 处兄弟快照/BYOK 模态/语音分组缺口）、#1388（统一优先级 `explicit → toolModel → defaultAnalysisModel/defaultTextModel → session model → live snapshot default`）。
+
+- **长耗时后台任务与提取/生成媒体必须落盘持久化到项目或受管目录并具备重启恢复，不得依赖易失临时态或内存回调**（`seen 2` · 最近 `2026-12-27`）
+  - 为什么：只放临时目录或内存态会在会话切换、重启或插件重载后丢失结果并制造孤儿任务。
+  - 正例：#1244（工作流提取/导入媒体落盘项目目录）、#1286 / #1309 / #1312（分三批统一全插件异步任务恢复与持久化状态机）。
+
+- **垂直领域提示词须按工具激活门控，可变动态上下文一律走 `systemPrompt.context`（`interpolate: false`），禁止改写静态系统提示词前缀**（`seen 2` · 最近 `2026-12-28`）
+  - 为什么：无条件注入全部领域说明会挤爆上下文预算，把动态状态放进 `systemPrompt.section` 会破坏提示词缓存前缀命中率。
+  - 正例：#1049（对齐 `systemPrompt.section` 契约）、#1080 / #1084（`omnimux_activate_tools` 按需激活与隐式解锁通知）、#1368（`host-kit` 按工具激活门控提示词）、#1382（迁至 `systemPrompt.context` 并加 `omnimux:task-anchor` 与缓存命中遥测）。
 
 ### 打包与基线
 
@@ -81,3 +67,5 @@
 | 根 `bundle.lock.json` 已退役改为实时解析校验（避免跨插件并行冲突） | [AGENTS.md 工作区元数据](AGENTS.md#验证按改动边界选最小集) · [bundle-lock.mjs](scripts/bundle-lock.mjs) |
 | 插件入口与运行时回归挂接真实宿主包与代理（`seen 3`） | [AGENTS.md / 硬约束](AGENTS.md#硬约束) / [cli-reasoning-compat.test.mjs](app/scripts/cli-reasoning-compat.test.mjs)（#239 / #253 / #259 / #316 / #764 / #867 / #868） |
 | 异步交接带作用域与代际取消、重启恢复及主线程无同步 I/O（`seen 3`） | [AGENTS.md / 硬约束](AGENTS.md#硬约束)（#129 / #144 / #162 / #177 / #182 / #863–#936 / #996） |
+| 安全边界纵深防护与运行时前置护栏（`seen 3`） | [plugin-security-boundaries.md](plugins/docs/contracts/plugin-security-boundaries.md) · [runtime-guard.js](plugins/plugins/omnimux/src/tools/runtime-guard.js) · [verify-gate-mutations.mjs](plugins/scripts/verify-gate-mutations.mjs)（#1109 / #1114 / #1337 / #1377） |
+| 脚本与物化夹具复现单仓布局及最低运行时（`seen 3`） | `worktree-primary-cleanliness` · `worktree-delivery` · `host-runtime-layout` 门禁（#272 / #578 / #582 / #586 / #1148 / #1150） |
