@@ -1231,6 +1231,7 @@ export function App(): React.JSX.Element {
   /** Pairing card state: the in-flight approval and its last outcome. */
   const [pairBusy, setPairBusy] = useState(false)
   const [pairMessage, setPairMessage] = useState<string | null>(null)
+  const [pairLaunchUrl, setPairLaunchUrl] = useState<string | null>(null)
   const pairTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   /**
@@ -1238,13 +1239,14 @@ export function App(): React.JSX.Element {
    * `null` once the bridge is connected. The first outcome wins: a late
    * approval must not overwrite a card that already reported a timeout.
    */
-  function settlePairing(message: string | null): void {
+  function settlePairing(message: string | null, launchUrl: string | null = null): void {
     if (pairTimeoutRef.current !== null) {
       clearTimeout(pairTimeoutRef.current)
       pairTimeoutRef.current = null
     }
     setPairBusy(false)
     setPairMessage(message)
+    setPairLaunchUrl(launchUrl && /^omnimux(?:-dev)?:\/\/open$/u.test(launchUrl) ? launchUrl : null)
   }
   const [attachedMediaIds, setAttachedMediaIds] = useState<Set<string>>(() => new Set())
   /** Draft images delivered by the page-media hover capsule, by media id. */
@@ -4668,6 +4670,7 @@ export function App(): React.JSX.Element {
             onClick={() => {
               if (pairBusy) return
               setPairBusy(true)
+              setPairLaunchUrl(null)
               setPairMessage(locale === 'en' ? 'Waiting for approval…' : '等待授权…')
               // The background stops polling after 120s, and a restarted worker
               // reports nothing at all: this bound always gives the card a way out.
@@ -4679,14 +4682,18 @@ export function App(): React.JSX.Element {
                   : '连接超时，请确认应用已启动后重试')
               }, PAIR_APPROVAL_TIMEOUT_MS)
               void chrome.runtime?.sendMessage?.({ type: 'PAIR_START' })
-                .then((res: { ok?: boolean; message?: string; code?: string } | undefined) => {
+                .then((res: { ok?: boolean; message?: string; code?: string; launchDesktopUrl?: string } | undefined) => {
                   if (res?.ok === true) {
+                    setPairLaunchUrl(null)
                     setPairMessage(locale === 'en'
                       ? `Waiting for approval… code ${res.code ?? ''}`
                       : `等待授权… 授权码 ${res.code ?? ''}`)
                     return
                   }
-                  settlePairing(res?.message ?? (locale === 'en' ? 'Pairing failed' : '配对失败'))
+                  settlePairing(
+                    res?.message ?? (locale === 'en' ? 'Pairing failed' : '配对失败'),
+                    typeof res?.launchDesktopUrl === 'string' ? res.launchDesktopUrl : null,
+                  )
                 })
                 .catch(() => {
                   settlePairing(locale === 'en' ? 'Pairing failed' : '配对失败')
@@ -4694,6 +4701,11 @@ export function App(): React.JSX.Element {
             }}
           >{locale === 'en' ? 'Connect to local OmniMux' : '连接本机 OmniMux'}</button>
           {pairMessage !== null && <div className="pair-message">{pairMessage}</div>}
+          {pairLaunchUrl !== null && (
+            <a className="pair-launch-link" href={pairLaunchUrl}>
+              {locale === 'en' ? 'Open OmniMux Desktop' : '打开 OmniMux 桌面端'}
+            </a>
+          )}
         </div>
       )}
       {error !== null && <div className="error">{error}</div>}

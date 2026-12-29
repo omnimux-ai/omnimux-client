@@ -3217,3 +3217,83 @@ it('writes runtime-health.json across startup, renderer ready, and shutdown tran
     vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true })
   }
 })
+
+it('reveals and focuses the desktop window on onReveal with cooldown rate limiting and skips displayless mode', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'next-reveal-'))
+  vi.stubEnv('DSH_DESKTOP_NEXT_HOME', home)
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  try {
+    Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' })
+    const electron = await import('electron')
+    vi.mocked(electron.app.focus).mockClear()
+    await import('../src/main.ts')
+    await vi.waitFor(() => expect(fixture.windows).toHaveLength(1))
+    const win = fixture.windows[0]!
+    win.show.mockClear()
+
+    fixture.runtimeOptions!.onReveal?.()
+    expect(win.show).toHaveBeenCalledTimes(1)
+    expect(electron.app.focus).toHaveBeenCalledWith({ steal: true })
+
+    // Cooldown suppresses immediate repeat reveal from the Host.
+    fixture.runtimeOptions!.onReveal?.()
+    expect(win.show).toHaveBeenCalledTimes(1)
+    expect(electron.app.focus).toHaveBeenCalledTimes(1)
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+    vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('skips onReveal without a display', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'next-displayless-reveal-'))
+  try {
+    await launchWithoutDisplay(home, async () => {
+      const electron = await import('electron')
+      vi.mocked(electron.app.focus).mockClear()
+      await import('../src/main.ts')
+      await vi.waitFor(() => expect(fixture.start).toHaveBeenCalledOnce())
+      fixture.runtimeOptions!.onReveal?.()
+      expect(fixture.windows).toHaveLength(0)
+      expect(electron.app.focus).not.toHaveBeenCalled()
+    })
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('handles open-url deep links strictly by scheme and allowed action', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'next-open-url-'))
+  vi.stubEnv('DSH_DESKTOP_NEXT_HOME', home)
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  try {
+    Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' })
+    const electron = await import('electron')
+    vi.mocked(electron.app.focus).mockClear()
+    await import('../src/main.ts')
+    await vi.waitFor(() => expect(fixture.windows).toHaveLength(1))
+    const win = fixture.windows[0]!
+    win.show.mockClear()
+
+    // Invalid scheme and unknown action are prevented without focusing the window.
+    const badSchemeEvent = { preventDefault: vi.fn() }
+    electron.app.emit('open-url', badSchemeEvent, 'omnimux-dev://open')
+    expect(badSchemeEvent.preventDefault).toHaveBeenCalledOnce()
+    expect(win.show).not.toHaveBeenCalled()
+
+    const badActionEvent = { preventDefault: vi.fn() }
+    electron.app.emit('open-url', badActionEvent, 'omnimux://approve?request=abc')
+    expect(badActionEvent.preventDefault).toHaveBeenCalledOnce()
+    expect(win.show).not.toHaveBeenCalled()
+
+    // Valid matching deep link reveals and focuses the window.
+    const validEvent = { preventDefault: vi.fn() }
+    electron.app.emit('open-url', validEvent, 'omnimux://pair?request=5a9cbc41-bf3c-458f-ab03-dbd7b3d77be4')
+    expect(validEvent.preventDefault).toHaveBeenCalledOnce()
+    expect(win.show).toHaveBeenCalledTimes(1)
+    expect(electron.app.focus).toHaveBeenCalledWith({ steal: true })
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+    vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true })
+  }
+})

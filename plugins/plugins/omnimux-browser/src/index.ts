@@ -828,12 +828,34 @@ function mountBridge(
 
   // Pairing: the host's own page approves a pending request, and the extension
   // picks the token up from a loopback poll. Admission rules live in pairing.ts.
+  const readDesktopActions = (): { revealWindow?: () => void; protocolScheme?: unknown } | undefined => (
+    (ctx as unknown as { get?: (name: string) => unknown }).get?.('desktopActions') as
+      | { revealWindow?: () => void; protocolScheme?: unknown }
+      | undefined
+  )
+  const revealDesktop = (): void => {
+    try {
+      readDesktopActions()?.revealWindow?.()
+    } catch (err) {
+      const errorName = err instanceof Error ? err.name : 'Error'
+      const logger = (ctx as unknown as {
+        logger?: (name: string) => { warn?: (message: string) => void }
+      }).logger
+      logger?.('omnimux-browser')?.warn?.(`desktopActions.revealWindow failed (${errorName})`)
+    }
+  }
+  const desktopProtocolScheme = (): string | undefined => {
+    const scheme = readDesktopActions()?.protocolScheme
+    return scheme === 'omnimux' || scheme === 'omnimux-dev' ? scheme : undefined
+  }
   for (const route of createPairingRoutes({
     port: requirePort,
     token: () => tokenRes.token,
     isLoopback: isLoopbackAddress,
     locale: () => getDshHostLocale(),
     authorizeHost,
+    revealDesktop,
+    desktopProtocolScheme,
   })) {
     ctx.effect(() => ctx.webServer.register(route as unknown as WebRoute), `bridge-browser: ${route.path} route`)
   }

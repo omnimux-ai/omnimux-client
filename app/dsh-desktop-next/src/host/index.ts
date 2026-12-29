@@ -10,6 +10,7 @@ import { installOfficeSkillResolution, installOfficialCuaResolution, hostLaunchU
 import { installPackagedHubResolution, loadNextProfile, NEXT_PACKAGE, readNextProfilePatches } from '../profiles.ts'
 import { bundledPnpmInvocation } from '../bundled-pnpm.ts'
 import { configureNextBrowserAccess } from '../desktop-browser-access.ts'
+import { configureNextReleaseChannel } from '../deep-link.ts'
 import { parsePreferences } from '../desktop-preferences.ts'
 import { atomicJson } from '../private-files.ts'
 import type NextWebServer from '../webserver.ts'
@@ -86,6 +87,7 @@ export async function main(): Promise<void> {
   if (!Array.isArray(trustedHosts) || trustedHosts.some(host => typeof host !== 'string')) throw new Error('Invalid Next trusted hosts')
   const systemProxy = parseSystemProxyProbe(process.env[SYSTEM_PROXY_ENV])
   const releaseChannel = process.env.DSH_NEXT_RELEASE_CHANNEL
+  configureNextReleaseChannel(releaseChannel === 'development' ? 'development' : 'stable')
   configureNextBrowserAccess(process.env.DSH_NEXT_NATIVE_TOKEN, preferences.browserAccess)
   delete process.env.DSH_NEXT_NATIVE_TOKEN
   delete process.env.DSH_NEXT_PREFERENCES

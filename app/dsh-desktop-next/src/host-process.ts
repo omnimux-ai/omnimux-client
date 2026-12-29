@@ -78,7 +78,7 @@ export type { DesktopQuitInspection }
 /** Quit inspection deadline; a slower Host counts as unknown work and the shell asks before quitting. */
 export const QUIT_INSPECTION_DEADLINE_MS = 2_000
 
-type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | PlatformLoginEvent | InjectionsEvent | StartupEntriesEvent | QuitInspectionEvent | ({ readonly type: 'memory' } & HostMemoryUsage) | { type: 'permission'; requestId: number; action: DesktopPermissionAction; permission: DesktopPermission } | { type: 'logging-config'; requestId: number; error?: string } | { type: 'browser-access'; requestId: number; error?: string } | { type: 'selected-files'; requestId: number; error?: string } | { type: 'notification'; notification: DesktopNotification } | { readonly type: 'shutdown-complete' } | { readonly type: 'desktop-action'; readonly action: 'restart' | 'terminal' } | {
+type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | PlatformLoginEvent | InjectionsEvent | StartupEntriesEvent | QuitInspectionEvent | ({ readonly type: 'memory' } & HostMemoryUsage) | { type: 'permission'; requestId: number; action: DesktopPermissionAction; permission: DesktopPermission } | { type: 'logging-config'; requestId: number; error?: string } | { type: 'browser-access'; requestId: number; error?: string } | { type: 'selected-files'; requestId: number; error?: string } | { type: 'notification'; notification: DesktopNotification } | { readonly type: 'shutdown-complete' } | { readonly type: 'desktop-action'; readonly action: 'restart' | 'terminal' | 'reveal' } | {
   readonly type: 'update-tasks'
   readonly requestId: number
   readonly active?: boolean
@@ -132,7 +132,7 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
         && typeof candidate.action === 'string' && ['query', 'request', 'open-settings'].includes(candidate.action)
         && typeof candidate.permission === 'string' && ['microphone', 'screen', 'accessibility'].includes(candidate.permission)
     case 'desktop-action':
-      return candidate.action === 'restart' || candidate.action === 'terminal'
+      return candidate.action === 'restart' || candidate.action === 'terminal' || candidate.action === 'reveal'
     case 'update-tasks':
       return Number.isSafeInteger(candidate.requestId)
         && (candidate.active === undefined || typeof candidate.active === 'boolean')
@@ -337,6 +337,7 @@ export class DesktopHostProcess {
     private readonly onPlatformLogin?: (request: DesktopPlatformLoginRequest) => void,
     private readonly onDiagnostic?: (input: LogInput) => void,
     private readonly observer?: DesktopHostObserver,
+    private readonly onReveal?: () => void,
   ) {}
 
   /** Spawned Host child OS process ID, or undefined when idle. */
@@ -433,6 +434,7 @@ export class DesktopHostProcess {
       else if (message.type === 'desktop-action') {
         if (!this.stopping && !this.failureReported) {
           if (message.action === 'restart') this.onRestart?.()
+          else if (message.action === 'reveal') this.onReveal?.()
           else this.onTerminal?.()
         }
       }

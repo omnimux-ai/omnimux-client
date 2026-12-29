@@ -25,6 +25,7 @@ export interface PairingRequest {
   approved: boolean
   cancelled: boolean
   consumed: boolean
+  lastRevealedAt: number
 }
 
 /** Poll answer for the extension. */
@@ -104,8 +105,22 @@ export class PairingRequests {
       approved: false,
       cancelled: false,
       consumed: false,
+      lastRevealedAt: 0,
     }
     return this.current
+  }
+
+  /**
+   * Claim a rate-limited desktop reveal for a live pending request.
+   * Returns true only when active and outside the cooldown window.
+   */
+  claimReveal(id: string, cooldownMs = 2_000): boolean {
+    const request = this.live(id)
+    if (request === null || request.approved || request.cancelled) return false
+    const now = this.now()
+    if (now - request.lastRevealedAt < cooldownMs) return false
+    request.lastRevealedAt = now
+    return true
   }
 
   /** The live request with this id, or null when unknown, expired or consumed. */
@@ -330,6 +345,14 @@ export interface PairingPageOptions {
   locale?: string
   expired?: boolean
   status?: PairingPageStatus
+  deepLinkUrl?: string | undefined
+}
+
+const SAFE_DESKTOP_DEEP_LINK_RE = /^omnimux(?:-dev)?:\/\/pair\?request=[A-Za-z0-9%._-]+$/u
+
+/** Accept only validated `omnimux://` or `omnimux-dev://` pairing activation links. */
+export function isSafeDesktopDeepLink(raw: string | undefined): raw is string {
+  return typeof raw === 'string' && SAFE_DESKTOP_DEEP_LINK_RE.test(raw)
 }
 
 const PAIRING_COPY = {
@@ -350,7 +373,9 @@ const PAIRING_COPY = {
     desktopTitle: '请在 OmniMux 桌面端确认授权',
     desktopCodeLabel: '授权码',
     desktopHint: '切换到已打开的 OmniMux 桌面端窗口，核对授权码后点击确认授权',
+    desktopHintActivated: '已尝试切换至桌面端，核对授权码后点击确认授权',
     desktopSubhint: '若已在当前浏览器登录本机 OmniMux，可点击重新检测',
+    openDesktop: '打开 OmniMux 桌面端',
     recheck: '重新检测',
   },
   en: {
@@ -370,7 +395,9 @@ const PAIRING_COPY = {
     desktopTitle: 'Approve in OmniMux Desktop',
     desktopCodeLabel: 'Pairing code',
     desktopHint: 'Switch to the open OmniMux Desktop window, check the code, and click Authorize.',
+    desktopHintActivated: 'Switching to OmniMux Desktop. Check the code there and click Authorize.',
     desktopSubhint: 'If you are already signed in to local OmniMux in this browser, click Check again.',
+    openDesktop: 'Open OmniMux Desktop',
     recheck: 'Check again',
   },
 } as const
@@ -457,6 +484,8 @@ export function pairingDesktopGuidanceHtml(
   const idJson = escapeInlineScriptJson(safeId)
   const shown = escapeInlineScriptJson(safeCode)
   const recheckUrl = escapeInlineScriptJson(buildSameOriginStartHopUrl(safeId))
+  const deepLinkUrl = isSafeDesktopDeepLink(opts.deepLinkUrl) ? opts.deepLinkUrl : undefined
+  const hintText = deepLinkUrl !== undefined ? copy.desktopHintActivated : copy.desktopHint
 
   return `<!DOCTYPE html>
 <html lang="${htmlLang}"><head><meta charset="utf-8">
@@ -473,11 +502,13 @@ export function pairingDesktopGuidanceHtml(
  .title{font-size:18px;font-weight:600;margin:0 0 12px}
  .label{color:var(--muted);font-size:12.5px;margin-bottom:8px}
  .code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:30px;font-weight:700;letter-spacing:0.22em;text-indent:0.22em;margin:0 0 10px}
- .hint{color:var(--muted);font-size:13px;margin:0 0 6px}
+ .hint{color:var(--muted);font-size:13px;margin:0 0 6px;text-wrap:balance}
  .subhint{color:var(--muted);font-size:12px;margin:0 0 22px}
- .row{display:flex;justify-content:center}
- button{min-width:140px;font:inherit;font-weight:600;font-size:14px;border-radius:11px;padding:11px 20px;cursor:pointer;color:var(--fg);background:transparent;border:1px solid var(--border)}
- button:hover{transform:translateY(-1px)}
+ .row{display:flex;justify-content:center;flex-wrap:wrap;gap:10px}
+ .btn-primary,.btn-secondary{display:inline-flex;align-items:center;justify-content:center;min-width:140px;font:inherit;font-weight:600;font-size:14px;border-radius:11px;padding:11px 20px;cursor:pointer;text-decoration:none}
+ .btn-primary{background:var(--dsw-alias-button-contrast-fill,CanvasText);color:var(--dsw-alias-label-primary-inverted,Canvas);border:1px solid transparent}
+ .btn-secondary{color:var(--fg);background:transparent;border:1px solid var(--border)}
+ .btn-primary:hover,.btn-secondary:hover{transform:translateY(-1px)}
  #done{margin-top:20px;color:var(--muted);font-size:13px}
  #done.is-expired{color:var(--err)}
 </style></head><body>
@@ -491,10 +522,10 @@ ${isInactive
   : `  <h1 class="title">${copy.desktopTitle}</h1>
   <div class="label">${copy.desktopCodeLabel}</div>
   <div class="code" id="code"></div>
-  <p class="hint">${copy.desktopHint}</p>
+  <p class="hint">${hintText}</p>
   <p class="subhint">${copy.desktopSubhint}</p>
   <div class="row">
-    <button id="recheck" type="button">${copy.recheck}</button>
+${deepLinkUrl !== undefined ? `    <a id="open-desktop" class="btn-primary" href="${escapeHtmlAttr(deepLinkUrl)}">${copy.openDesktop}</a>\n` : ''}    <button id="recheck" class="btn-secondary" type="button">${copy.recheck}</button>
   </div>
 <script>
   const requestId = ${idJson};
