@@ -3279,7 +3279,7 @@
 
 .wf-audio-ctl-pill.is-active {
   border-color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
-  background: var(--omnimux-accent-soft, var(--dsw-alias-interactive-bg-hover));
+  background: var(--omnimux-accent-container, var(--dsw-alias-interactive-bg-hover));
 }
 
 .wf-audio-ctl-pill:disabled {

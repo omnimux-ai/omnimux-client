@@ -50,7 +50,7 @@ test('MaterialNode 提取素材胶囊契约：按钮纯触发、不切换进行�
 
 test('MaterialNode 提取素材先建下游占位卡并隔离执行，源文本节点零污染', () => {
   const start = nodeSrc.indexOf('const handleExtractVideo = useCallback');
-  const end = nodeSrc.indexOf('const handleSpeechToText = useCallback', start);
+  const end = nodeSrc.indexOf('const handleDeconstructVideo = useCallback', start);
   assert.ok(start >= 0 && end > start, 'handleExtractVideo block present');
   const fnSrc = nodeSrc.slice(start, end);
   assert.match(fnSrc, /planVideoExtractionProvisioning\(\{/);
