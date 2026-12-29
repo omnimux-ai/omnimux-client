@@ -28,3 +28,15 @@ export const MULTILINGUAL_DUB_VIDEO_TOOL: VideoToolDef = {
   category: 'audio',
   pinnable: true,
 };
+
+export const VIDEO_TRANSCRIBE_VIDEO_TOOL: VideoToolDef = {
+  id: 'video-transcribe',
+  labelKey: 'pill.videoTranscribe',
+  iconKey: 'Captions',
+  category: 'audio',
+  pinnable: true,
+  subItems: [
+    { id: 'video-transcribe-srt', labelKey: 'videoTranscribe.modeSrt', iconKey: 'Captions' },
+    { id: 'video-transcribe-text', labelKey: 'videoTranscribe.modeText', iconKey: 'FileText' },
+  ],
+};

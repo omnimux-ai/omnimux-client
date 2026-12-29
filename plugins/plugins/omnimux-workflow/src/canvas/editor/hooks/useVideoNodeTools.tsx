@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   AudioLines,
+  Captions,
   Clapperboard,
   Clock,
   Crop,
@@ -17,6 +18,7 @@ import {
   Eraser,
   Eye,
   FileSpreadsheet,
+  FileText,
   Film,
   Focus,
   Gauge,
@@ -50,7 +52,9 @@ import type { VideoFrameCaptureMode } from '../utils/planVideoFrameCaptureDownst
 export const VIDEO_TOOL_ICONS: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
   ArrowLeftRight,
   AudioLines,
+  Captions,
   FileSpreadsheet,
+  FileText,
   Film,
   Clapperboard,
   Clock,
@@ -99,6 +103,7 @@ export interface UseVideoNodeToolsInput {
   onMultilingualDub?: () => void;
   onVideoRetime?: () => void;
   onVideoSceneSplit?: () => void;
+  onVideoTranscribe?: (format: 'srt' | 'text') => void;
   onOpenPreview: () => void;
   onOpenCustomize: () => void;
   saveFileAction: FloatingPillAction;
@@ -151,6 +156,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
     onMultilingualDub,
     onVideoRetime,
     onVideoSceneSplit,
+    onVideoTranscribe,
     onOpenPreview,
     onOpenCustomize,
     saveFileAction,
@@ -220,6 +226,9 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         case 'video-scene-split':
           onVideoSceneSplit?.();
           break;
+        case 'video-transcribe':
+          onVideoTranscribe?.('srt');
+          break;
         default:
           break;
       }
@@ -245,6 +254,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
       onMultilingualDub,
       onVideoRetime,
       onVideoSceneSplit,
+      onVideoTranscribe,
     ],
   );
 
@@ -293,6 +303,16 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
             onClick: () => onSeparateAv?.(mode),
           };
         }
+        if (def.id === 'video-transcribe') {
+          const format: 'srt' | 'text' = sub.id === 'video-transcribe-text' ? 'text' : 'srt';
+          return {
+            key: sub.id,
+            label: t(sub.labelKey),
+            icon,
+            dividerBefore: sub.dividerBefore,
+            onClick: () => onVideoTranscribe?.(format),
+          };
+        }
         return {
           key: sub.id,
           label: t(sub.labelKey),
@@ -301,7 +321,7 @@ export function useVideoNodeTools(input: UseVideoNodeToolsInput): {
         };
       });
     },
-    [onCaptureFrame, onRemoveSubtitle, onSeparateAv, t],
+    [onCaptureFrame, onRemoveSubtitle, onSeparateAv, onVideoTranscribe, t],
   );
 
   const videoPillActions = useMemo<FloatingPillAction[]>(() => {

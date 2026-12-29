@@ -29,13 +29,14 @@ import { planVideoBreakdownProvisioning } from './planVideoBreakdownDownstream.t
 import { planVideoRetimeProvisioning } from './planVideoRetimeDownstream.ts';
 import { planVideoMergeProvisioning } from './planVideoMergeDownstream.ts';
 import { planVideoSceneSplitProvisioning } from './planVideoSceneSplitDownstream.ts';
+import { planVideoTranscribeProvisioning } from './planVideoTranscribeDownstream.ts';
 
-test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 24 个工具栏派生操作并满足统一契约', () => {
-  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 24);
+test('TOOLBAR_DERIVED_ACTION_REGISTRY: 覆盖全部 25 个工具栏派生操作并满足统一契约', () => {
+  assert.equal(TOOLBAR_DERIVED_ACTION_REGISTRY.length, 25);
   const origins = TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.origin);
   assert.deepEqual(origins, [...DERIVED_TASK_ORIGINS]);
   const ids = new Set(TOOLBAR_DERIVED_ACTION_REGISTRY.map((spec) => spec.id));
-  assert.equal(ids.size, 24);
+  assert.equal(ids.size, 25);
 
   for (const spec of TOOLBAR_DERIVED_ACTION_REGISTRY) {
     assert.equal(spec.spawnPolicy, 'always-create');
@@ -321,6 +322,20 @@ test('全部 7 个下游规划器连续调用两次均新建独立非重叠节�
           videoNodeWidth: 350,
           segments: [{ index: 1, startSeconds: 0, endSeconds: 2 }],
           keepAudio: true,
+          currentNodes: nodes,
+          currentEdges: edges,
+          createNodeId: () => id,
+        }),
+    },
+    {
+      name: 'video-transcribe',
+      run: (nodes, edges, id) =>
+        planVideoTranscribeProvisioning({
+          videoNodeId: source.id,
+          videoPosition: source.position,
+          videoNodeWidth: 350,
+          format: 'srt',
+          sourceVideoPath: '/ws/source.mp4',
           currentNodes: nodes,
           currentEdges: edges,
           createNodeId: () => id,

@@ -267,6 +267,22 @@ export function transcribeAudio(
   );
 }
 
+/** 视频节点：串联本地提取音频与语音识别，输出 SRT 字幕或纯文本。 */
+export function transcribeVideo(
+  workspaceId: string,
+  payload: import('../../shared/videoTools/videoTranscribeContract.ts').VideoTranscribeRequest,
+  options?: { signal?: AbortSignal },
+): Promise<ApiResult<import('../../shared/videoTools/videoTranscribeContract.ts').VideoTranscribeResponse>> {
+  return request<import('../../shared/videoTools/videoTranscribeContract.ts').VideoTranscribeResponse>(
+    WORKFLOW_API_ROUTES.transcribeVideo(encodeURIComponent(workspaceId)),
+    {
+      method: 'POST',
+      body: payload,
+      ...(options?.signal ? { signal: options.signal } : {}),
+    },
+  );
+}
+
 /** 文本节点：从社媒 URL 提取视频并下载到本地保存为视频节点 */
 export function extractVideoFromUrl(
   workspaceId: string,

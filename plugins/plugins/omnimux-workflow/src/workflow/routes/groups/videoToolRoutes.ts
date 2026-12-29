@@ -19,6 +19,7 @@ import { createVideoSceneSplitRoutes } from '../videoSceneSplitRoutes.ts';
 import { createImageCleanRegionRoutes } from '../imageCleanRegionRoutes.ts';
 import { createVideoDubbingRoutes } from '../videoDubbingRoutes.ts';
 import { createVideoSeparateAvRoutes } from '../videoSeparateAvRoutes.ts';
+import { createVideoTranscribeRoutes } from '../videoTranscribeRoutes.ts';
 import { createVideoReversePromptRoutes } from '../videoReversePromptRoutes.ts';
 import { createVideoBreakdownRoutes } from '../videoBreakdownRoutes.ts';
 import { resolveVideoAbsolutePath } from '../../videoDeconstruct/service.ts';
@@ -33,7 +34,7 @@ export interface VideoToolRouteGroupDeps {
 }
 
 /**
- * Assemble the 19 pre-assertLocalWrite media, video, and image-reverse-prompt
+ * Assemble the 20 pre-assertLocalWrite media, video, and image-reverse-prompt
  * route handlers in their original dispatch order.
  */
 export function createVideoToolRouteGroup(deps: VideoToolRouteGroupDeps) {
@@ -168,6 +169,12 @@ export function createVideoToolRouteGroup(deps: VideoToolRouteGroupDeps) {
     resolveProjectFile,
     persistProjectMedia,
   });
+  const videoTranscribeRoutes = createVideoTranscribeRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    resolveProjectFile,
+  });
   const videoReversePromptRoutes = createVideoReversePromptRoutes({
     store,
     mediaDir,
@@ -200,6 +207,7 @@ export function createVideoToolRouteGroup(deps: VideoToolRouteGroupDeps) {
     imageCleanRegionRoutes,
     videoDubbingRoutes,
     videoSeparateAvRoutes,
+    videoTranscribeRoutes,
     videoReversePromptRoutes,
     videoBreakdownRoutes,
   ];

@@ -17,6 +17,7 @@ import {
   EXTRACT_AUDIO_VIDEO_TOOL,
   MULTILINGUAL_DUB_VIDEO_TOOL,
   SEPARATE_AV_VIDEO_TOOL,
+  VIDEO_TRANSCRIBE_VIDEO_TOOL,
 } from './tools/audioTools.ts';
 import {
   CAPTURE_FRAME_VIDEO_TOOL,
@@ -59,6 +60,7 @@ export const VIDEO_TOOL_REGISTRY: readonly VideoToolDef[] = [
   MULTILINGUAL_DUB_VIDEO_TOOL,
   VIDEO_RETIME_VIDEO_TOOL,
   VIDEO_SCENE_SPLIT_VIDEO_TOOL,
+  VIDEO_TRANSCRIBE_VIDEO_TOOL,
 ] as const;
 
 const VIDEO_TOOL_MAP: ReadonlyMap<VideoToolId, VideoToolDef> = new Map(
