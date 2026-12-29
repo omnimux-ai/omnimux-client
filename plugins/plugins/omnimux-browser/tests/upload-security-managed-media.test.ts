@@ -74,10 +74,16 @@ describe('browser_upload managed-media allowlist', () => {
       const badNonMedia = join(customDsh, 'omnimux', 'settings.json')
       mkdirSync(join(customDsh, 'omnimux'), { recursive: true })
       writeFileSync(badNonMedia, '{}')
+      const badJsonInManaged = join(assetDir, 'index.json')
+      writeFileSync(badJsonInManaged, '{}')
+      const badHtmlInManaged = join(assetDir, 'evil.html')
+      writeFileSync(badHtmlInManaged, '<script>alert(1)</script>')
 
       assert.deepEqual(validateUploadPaths([okFile], { homeDir, dshHome: customDsh }), [okFile])
       assert.throws(() => validateUploadPaths([badFile], { homeDir, dshHome: customDsh }), /blocked by upload security policy/)
       assert.throws(() => validateUploadPaths([badNonMedia], { homeDir, dshHome: customDsh }), /blocked by upload security policy/)
+      assert.throws(() => validateUploadPaths([badJsonInManaged], { homeDir, dshHome: customDsh }), /blocked by upload security policy/)
+      assert.throws(() => validateUploadPaths([badHtmlInManaged], { homeDir, dshHome: customDsh }), /blocked by upload security policy/)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

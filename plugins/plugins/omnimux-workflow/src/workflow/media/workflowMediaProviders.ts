@@ -631,10 +631,14 @@ export function createWorkflowMediaSupport(deps: WorkflowMediaProvidersDeps) {
       if (typeof rawUrlOrPath !== 'string' || !rawUrlOrPath.trim()) {
         return { ok: false, reason: 'not-managed', message: 'not a workspace file URL' };
       }
+      const trimmed = rawUrlOrPath.trim();
       let parsed: URL;
       try {
-        parsed = new URL(rawUrlOrPath.trim(), 'http://127.0.0.1');
+        parsed = new URL(trimmed, 'http://127.0.0.1');
       } catch {
+        return { ok: false, reason: 'not-managed', message: 'not a workspace file URL' };
+      }
+      if ((!trimmed.startsWith('/') || trimmed.startsWith('//')) && !['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname.toLowerCase())) {
         return { ok: false, reason: 'not-managed', message: 'not a workspace file URL' };
       }
       const match = /^\/omnimux-workflow\/api\/workspaces\/([^/]+)\/file$/.exec(parsed.pathname);

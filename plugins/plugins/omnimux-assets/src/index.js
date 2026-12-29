@@ -132,10 +132,7 @@ async function resolveSingleAssetInput(raw, ctx) {
   const res = await resolver.resolveReference(candidate)
   if (res?.ok && typeof res.path === 'string' && res.path) return res.path
   if (res?.reason === 'not-managed' && typeof res.unwrappedPath === 'string' && res.unwrappedPath) return res.unwrappedPath
-  if (candidate.startsWith('@') || candidate.startsWith('rival:')) {
-    throw new AssetsError('invalid-ref', res?.message || 'failed to resolve virtual asset reference')
-  }
-  return raw
+  throw new AssetsError('invalid-ref', res?.message || 'failed to resolve virtual asset reference')
 }
 
 async function resolveAssetInputFiles(files, ctx) {

@@ -62,6 +62,7 @@ const BLOCKED_EXACT_BASENAMES = new Set([
   '.netrc',
   '.npmrc',
   '.pypirc',
+  '.git-credentials',
 ])
 
 const BLOCKED_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx'] as const
@@ -71,8 +72,15 @@ const BLOCKED_PREFIX_BASENAMES = [
   'id_rsa',
   'id_ed25519',
   'id_ecdsa',
+  'id_dsa',
   'credentials',
 ] as const
+
+const ALLOWED_MANAGED_MEDIA_EXTS = new Set([
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif', '.heic', '.heif', '.tiff',
+  '.mp4', '.m4v', '.mov', '.webm', '.mkv', '.avi', '.flv',
+  '.mp3', '.m4a', '.aac', '.wav', '.flac', '.ogg', '.opus', '.aiff',
+])
 
 /**
  * Normalize a path for case-insensitive segment/prefix checks without following
@@ -119,7 +127,6 @@ function buildDshHomeLowers(homeLowers: readonly string[], explicitDshHome: stri
     if (!homeLower) continue
     addWithMacAlias(`${homeLower}/.dsh`)
     addWithMacAlias(`${homeLower}/.omnimux`)
-    addWithMacAlias(`${homeLower}/.omnimux-dev`)
   }
   return [...out]
 }
@@ -155,7 +162,7 @@ function isSensitiveTarget(
   const segments = lower.split('/').filter(Boolean)
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i] ?? ''
-    if (seg === '.ssh' || seg === '.aws' || seg === '.gnupg') {
+    if (seg === '.ssh' || seg === '.aws' || seg === '.gnupg' || seg === '.kube' || seg === '.docker') {
       return true
     }
     if (seg === '.config' && segments[i + 1] === 'gh') {
@@ -167,7 +174,8 @@ function isSensitiveTarget(
   }
 
   if (inAllowedManagedMedia) {
-    return false
+    const ext = posix.extname(base)
+    return !ALLOWED_MANAGED_MEDIA_EXTS.has(ext)
   }
 
   // Explicit custom DSH_HOME outside $HOME is blocked unless inside allowlisted media roots.

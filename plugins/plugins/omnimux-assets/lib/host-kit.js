@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: 213e0c1d0969fc2d4a824cd4caeae562e0d97adec999256f4a3e1b6cfde8b91f
+// Generated from @omnimux/host-kit; source-sha256: ab4c0a5e6b72c9cb438a700a6c873650732998571924a6b413106726f7312aec
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -1678,7 +1678,7 @@ function sha256Hex(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 function fileIdentity(info) {
-  return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}`;
+  return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs ?? 0n}`;
 }
 function extOf(filePath) {
   return extname(String(filePath || "")).toLowerCase();
@@ -2097,8 +2097,10 @@ function createManagedMediaDirProvider(options) {
         mimeType,
         displayName,
         openRange(start = 0, end = size - 1, rangeSignal) {
-          const safeStart = Math.max(0, Math.min(Number(start), size));
-          const safeEnd = Math.max(safeStart - 1, Math.min(Number(end), size - 1));
+          const rawStart = Number(start);
+          const rawEnd = Number(end);
+          const safeStart = Number.isFinite(rawStart) ? Math.max(0, Math.min(rawStart, size)) : 0;
+          const safeEnd = Number.isFinite(rawEnd) ? Math.max(safeStart - 1, Math.min(rawEnd, size - 1)) : size - 1;
           const effectiveSignal = rangeSignal && signal ? AbortSignal.any([signal, rangeSignal]) : rangeSignal ?? signal;
           return streamVerifiedBlocks(realPath, integrity, safeStart, safeEnd, effectiveSignal);
         }
@@ -2129,7 +2131,10 @@ function createManagedMediaDirProvider(options) {
       for (const item of candidates) {
         const verified = verifyContainedFile(item.absPath, item.rootDir);
         if (!verified.ok) {
-          if (verified.reason === "path-denied") denial = verified;
+          if (verified.reason === "path-denied") {
+            if (matchedUrl?.rel) return verified;
+            denial = verified;
+          }
           continue;
         }
         if (!Object.hasOwn(ALLOWED_MANAGED_MEDIA_MIME_BY_EXT, extOf(verified.path))) {

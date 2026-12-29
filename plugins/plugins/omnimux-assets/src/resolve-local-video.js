@@ -1,5 +1,32 @@
 import { lstatSync, realpathSync } from 'node:fs'
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, isAbsolute, join, parse as parsePath, relative, resolve, sep } from 'node:path'
+
+const DARWIN_OS_ROOT_SYMLINKS = new Map([
+  ['/var', '/private/var'],
+  ['/tmp', '/private/tmp'],
+])
+
+function isOutside(rel) {
+  return !rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+}
+
+function hasOsOnlySymlinkRoot(configuredRoot) {
+  const { root } = parsePath(configuredRoot)
+  const parts = configuredRoot.slice(root.length).split(sep).filter(Boolean)
+  let current = root
+  for (let i = 0; i < parts.length; i += 1) {
+    current = join(current, parts[i])
+    const st = lstatSync(current)
+    if (st.isSymbolicLink()) {
+      if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
+        if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue
+      }
+      return false
+    }
+    if (!st.isDirectory()) return false
+  }
+  return true
+}
 
 const VIDEO_EXTS = new Set(['.mp4', '.m4v', '.webm', '.mov'])
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
@@ -184,11 +211,11 @@ export function verifyContainedVaultFile(candidate, vaultDir) {
   const configuredRoot = resolve(vaultDir)
   const normalizedCandidate = resolve(candidate)
   let rel = relative(configuredRoot, normalizedCandidate)
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+  if (isOutside(rel)) {
     rel = relative(realVault, normalizedCandidate)
   }
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
-    return { ok: false, reason: 'path-denied', message: 'asset media path escapes managed asset vault' }
+  if (isOutside(rel)) {
+    return { ok: false, reason: 'not-managed', message: 'asset media path is outside managed asset vault' }
   }
   const parts = rel.split(sep).filter(Boolean)
   if (parts.length === 0) {
@@ -196,14 +223,20 @@ export function verifyContainedVaultFile(candidate, vaultDir) {
   }
   let current = realVault
   try {
+    if (!hasOsOnlySymlinkRoot(configuredRoot)) {
+      return { ok: false, reason: 'path-denied', message: 'symlinked asset vault root is not allowed' }
+    }
     for (let i = 0; i < parts.length; i += 1) {
       current = join(current, parts[i])
       const st = lstatSync(current)
       if (st.isSymbolicLink()) {
         return { ok: false, reason: 'path-denied', message: 'symlinked asset vault path is not allowed' }
       }
-      if (i === parts.length - 1 && !st.isFile()) {
-        return { ok: false, reason: 'path-denied', message: 'asset vault path is not a regular file' }
+      if (i < parts.length - 1 && !st.isDirectory()) {
+        return { ok: false, reason: 'path-denied', message: 'asset vault ancestor is not a directory' }
+      }
+      if (i === parts.length - 1 && (!st.isFile() || st.size <= 0)) {
+        return { ok: false, reason: 'path-denied', message: 'asset vault path is not a readable regular file' }
       }
     }
     const realTarget = realpathSync(current)
@@ -324,6 +357,7 @@ export function resolveAssetManagedMedia({ library, artifacts, paths }, rawRefOr
 
   const verifiedTarget = verifyContainedVaultFile(raw, paths?.dir)
   if (!verifiedTarget.ok) {
+    if (verifiedTarget.reason === 'path-denied') return verifiedTarget
     return { ok: false, reason: 'not-managed', message: verifiedTarget.message }
   }
   const realTarget = verifiedTarget.path

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { URL } from 'node:url'
 import { atomicWriteFile } from '../lib/host-kit.js'
@@ -166,8 +167,8 @@ export function createInfluencerGatewayService(options = {}) {
           localFilePath = res.path
         } else if (res?.reason === 'not-managed' && typeof res.unwrappedPath === 'string' && res.unwrappedPath) {
           localFilePath = res.unwrappedPath
-        } else if (raw.startsWith('@') || raw.startsWith('rival:')) {
-          throw new InfluencerError('invalid-input', res?.message || `Unsupported media reference: ${raw}`, 400)
+        } else {
+          throw new InfluencerError('invalid-input', 'Unsupported or denied media reference', 400)
         }
       }
       if (!localFilePath && raw.startsWith('@')) {
@@ -181,18 +182,25 @@ export function createInfluencerGatewayService(options = {}) {
           if (res?.ok && typeof res.path === 'string' && res.path) localFilePath = res.path
         }
       }
-      if (!localFilePath && /^@(?:\/|~\/)/.test(raw)) {
-        localFilePath = raw.slice(1)
+      if (!localFilePath && raw.startsWith('@')) {
+        const rest = raw.slice(1)
+        const quoted = rest.length >= 2 && rest.startsWith('"') && rest.endsWith('"')
+        const inner = quoted ? rest.slice(1, -1) : rest
+        if (inner.startsWith('~/') || (inner.length >= 2 && inner[0] === '~' && inner.charCodeAt(1) === 92)) {
+          localFilePath = join(homedir(), inner.slice(2))
+        } else if (inner.startsWith('/')) {
+          localFilePath = inner
+        }
       }
       if (!localFilePath) {
-        throw new InfluencerError('invalid-input', `Unsupported media reference: ${raw}`, 400)
+        throw new InfluencerError('invalid-input', 'Unsupported media reference', 400)
       }
     } else if (raw.startsWith('asset:') || raw.startsWith('/omnimux/assets/library/preview')) {
       localFilePath = resolveAssetIdFile(getService('assetLibrary'), raw)
     } else if (isAbsolute(raw)) {
       localFilePath = raw
     } else {
-      throw new InfluencerError('invalid-input', `Unsupported media reference: ${raw}`, 400)
+      throw new InfluencerError('invalid-input', 'Unsupported media reference', 400)
     }
 
     const safeLocal = await assertSafeLocalMediaPath(localFilePath, kind === 'video' ? 'video' : 'image')

@@ -178,7 +178,7 @@ export function verifyContainedProductMediaFile(candidate, mediaDir) {
     rel = relative(realRoot, normalizedCandidate)
   }
   if (isOutside(rel)) {
-    return { ok: false, reason: 'path-denied', message: 'product media path escapes managed product directory' }
+    return { ok: false, reason: 'not-managed', message: 'product media path is outside managed product directory' }
   }
   const parts = rel.split(sep).filter(Boolean)
   if (parts.length === 0) {
@@ -535,6 +535,7 @@ export function resolveProductManagedMedia({ library, paths }, rawRefOrPath) {
 
   const verifiedTarget = verifyContainedProductMediaFile(raw, mediaDir)
   if (!verifiedTarget.ok) {
+    if (verifiedTarget.reason === 'path-denied') return verifiedTarget
     return { ok: false, reason: 'not-managed', message: verifiedTarget.message }
   }
   const realTarget = verifiedTarget.path

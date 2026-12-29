@@ -62,7 +62,7 @@ function sha256Hex(buffer) {
 }
 
 function fileIdentity(info) {
-  return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}`
+  return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs ?? 0n}`
 }
 
 function extOf(filePath) {
@@ -558,8 +558,10 @@ export function createManagedMediaDirProvider(options) {
         mimeType,
         displayName,
         openRange(start = 0, end = size - 1, rangeSignal) {
-          const safeStart = Math.max(0, Math.min(Number(start), size))
-          const safeEnd = Math.max(safeStart - 1, Math.min(Number(end), size - 1))
+          const rawStart = Number(start)
+          const rawEnd = Number(end)
+          const safeStart = Number.isFinite(rawStart) ? Math.max(0, Math.min(rawStart, size)) : 0
+          const safeEnd = Number.isFinite(rawEnd) ? Math.max(safeStart - 1, Math.min(rawEnd, size - 1)) : size - 1
           const effectiveSignal = rangeSignal && signal
             ? AbortSignal.any([signal, rangeSignal])
             : (rangeSignal ?? signal)
@@ -596,7 +598,10 @@ export function createManagedMediaDirProvider(options) {
       for (const item of candidates) {
         const verified = verifyContainedFile(item.absPath, item.rootDir)
         if (!verified.ok) {
-          if (verified.reason === 'path-denied') denial = verified
+          if (verified.reason === 'path-denied') {
+            if (matchedUrl?.rel) return verified
+            denial = verified
+          }
           continue
         }
         if (!Object.hasOwn(ALLOWED_MANAGED_MEDIA_MIME_BY_EXT, extOf(verified.path))) {

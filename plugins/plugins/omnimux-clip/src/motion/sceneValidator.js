@@ -162,11 +162,16 @@ function validateAssets(rawAssets, errors) {
       return
     }
     if (hasRef) {
-      if (typeof entry.ref !== 'string' || !entry.ref.trim() || (!entry.ref.trim().startsWith('@') && !entry.ref.trim().startsWith('asset:') && !entry.ref.trim().startsWith('rival:'))) {
+      const trimmedRef = typeof entry.ref === 'string' ? entry.ref.trim() : ''
+      const isLocalAtRef = trimmedRef.startsWith('@/')
+        || trimmedRef.startsWith('@~/')
+        || (trimmedRef.length >= 3 && trimmedRef[0] === '@' && trimmedRef[1] === '~' && trimmedRef.charCodeAt(2) === 92)
+        || /^@"[\\/~]|^@[A-Za-z]:[\\/]/.test(trimmedRef)
+      if (!trimmedRef || isLocalAtRef || (!trimmedRef.startsWith('@') && !trimmedRef.startsWith('asset:') && !trimmedRef.startsWith('rival:'))) {
         errors.push(`${label}.ref must be a valid virtual media reference`)
         return
       }
-      normalized.push({ alias, kind: 'ref', ref: entry.ref.trim() })
+      normalized.push({ alias, kind: 'ref', ref: trimmedRef })
       return
     }
     if (hasProduct) {

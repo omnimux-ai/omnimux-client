@@ -38,6 +38,10 @@ test('clip_motion_clip validator accepts productId and virtual ref while rejecti
     html: '<div>bad</div>',
     assets: [{ alias: 'bad', path: '/etc/passwd' }],
   }))
+  assert.throws(() => validateMotionRenderInput({
+    html: '<div>bad</div>',
+    assets: [{ alias: 'bad', ref: '@/etc/passwd' }],
+  }))
 })
 
 test('resolveAuthorizedMediaDigest allows legacy user-referenced out-of-workspace media', async (t) => {

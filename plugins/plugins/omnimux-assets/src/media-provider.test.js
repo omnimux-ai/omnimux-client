@@ -31,7 +31,10 @@ async function collectBytes(stream) {
 describe('omnimux-assets library-file media provider', () => {
   it('stats and streams verified video, audio, and raster image files with exact range slicing', async () => {
     const { dir, library, provider } = makeWorkspace()
-    const payload = Buffer.from('fake-mp3-audio-bytes-for-range-check')
+    const payload = Buffer.concat([
+      Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+      Buffer.from('fake-mp3-audio-bytes-for-range-check'),
+    ])
     const expectedSha = createHash('sha256').update(payload).digest('hex')
     const sourcePath = join(dir, 'bgm.mp3')
     writeFileSync(sourcePath, payload)
@@ -60,7 +63,10 @@ describe('omnimux-assets library-file media provider', () => {
   it('reports digest_mismatch and refuses open when requested sha256 differs from bytes on disk', async () => {
     const { dir, library, provider } = makeWorkspace()
     const sourcePath = join(dir, 'frame.png')
-    writeFileSync(sourcePath, Buffer.from('\x89PNG\r\n\x1a\n0123456789'))
+    writeFileSync(sourcePath, Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('0123456789'),
+    ]))
     const asset = await library.add({
       name: 'Hero Frame',
       type: 'scene',

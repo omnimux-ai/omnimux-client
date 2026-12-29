@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -40,4 +40,18 @@ test('products library resolves @产品/<name>, @products/<id>.json, and emits c
   assert.equal(resolved.productId, created.id)
   assert.equal(resolved.mediaId, created.media[0].id)
   assert.equal(resolved.path, imgPath)
+
+  // A symlink inside the managed root must fail closed with path-denied, never not-managed.
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'products-out-')))
+  t.after(() => rmSync(outside, { recursive: true, force: true }))
+  const outsidePng = join(outside, 'secret.png')
+  writeFileSync(outsidePng, PNG)
+  const symlinkPath = join(mediaDir, 'escape.png')
+  symlinkSync(outsidePng, symlinkPath)
+  const denied = resolveProductManagedMedia({ library, paths }, symlinkPath)
+  assert.equal(denied.ok, false)
+  assert.equal(denied.reason, 'path-denied')
+  const outsideRes = resolveProductManagedMedia({ library, paths }, outsidePng)
+  assert.equal(outsideRes.ok, false)
+  assert.equal(outsideRes.reason, 'not-managed')
 })

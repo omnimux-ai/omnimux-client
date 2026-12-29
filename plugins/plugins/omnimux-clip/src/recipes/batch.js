@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import * as nodeFs from 'node:fs'
-import { basename, join } from 'node:path'
+import { open as openAsync } from 'node:fs/promises'
+import { basename, dirname, join, parse as parseFsPath } from 'node:path'
 import { ClipDomainError } from '../errors.js'
 import { atomicWriteJsonSync } from '../../lib/host-kit.js'
 import { inspectStagedMedia, persistToClipVault } from '../media/clipVault.js'
@@ -16,6 +17,26 @@ export const BATCH_STATUSES = Object.freeze(['queued', 'running', 'done', 'parti
 export const BATCH_MAX_PRODUCTS = 20
 export const RECIPE_BATCHES_FILE = 'recipe-batches.json'
 const MAX_STORED_BATCHES = 100
+const MAX_BATCH_STAGE_BYTES = 512 * 1024 * 1024
+
+async function assertNoSymlinkAncestorsAsync(absPath) {
+  const { root } = parseFsPath(absPath)
+  let cursor = absPath
+  for (;;) {
+    const st = await nodeFs.promises.lstat(cursor)
+    if (st.isSymbolicLink()) {
+      const isMacRootAlias = process.platform === 'darwin'
+        && dirname(cursor) === '/'
+        && ((cursor === '/tmp' && (await nodeFs.promises.realpath(cursor)) === '/private/tmp')
+          || (cursor === '/var' && (await nodeFs.promises.realpath(cursor)) === '/private/var'))
+      if (!isMacRootAlias) {
+        throw new ClipDomainError('path-denied', 'Symbolic links are not permitted for batch product media.')
+      }
+    }
+    if (cursor === root || dirname(cursor) === cursor) break
+    cursor = dirname(cursor)
+  }
+}
 
 const ASPECT_DIMENSIONS = Object.freeze({
   '9:16': { width: 1080, height: 1920, frameRate: 30 },
@@ -152,7 +173,7 @@ function interpolateCopy(template, product, fallback, maxChars) {
   return truncateVisualWidth(chosen, cap) || fields.name || '商品展示'
 }
 
-async function stageProductMediaToVault({ fs, paths, productView, now, warnings, probeMedia, getMediaResolver }) {
+async function stageProductMediaToVault({ fs, paths, productView, now, warnings, probeMedia, getMediaResolver, signal }) {
   ensureClipDirs(paths, fs)
   const rawMedia = Array.isArray(productView?.media) ? productView.media : []
   const candidates = rawMedia.filter((row) => {
@@ -178,18 +199,56 @@ async function stageProductMediaToVault({ fs, paths, productView, now, warnings,
     const stagedTmp = join(paths.tmpDir, `batch-stage-${randomUUID()}-${safeBase.replace(/[^A-Za-z0-9._-]/g, '_')}`)
     try {
       if (resolver && typeof resolver.open === 'function' && item.id && productView?.id) {
-        const opened = await resolver.open({ v: 1, scope: 'product-media', productId: productView.id, mediaId: item.id })
-        const chunks = []
-        for await (const chunk of opened.openRange(0, opened.size - 1)) chunks.push(chunk)
-        fs.writeFileSync(stagedTmp, Buffer.concat(chunks), { mode: 0o600 })
-      } else {
-        const flags = nodeFs.constants.O_RDONLY | (nodeFs.constants.O_NOFOLLOW ?? 0)
-        const fd = fs.openSync(item.real_path, flags)
+        const opened = await resolver.open(
+          { v: 1, scope: 'product-media', productId: productView.id, mediaId: item.id },
+          {},
+          signal,
+        )
+        if (!Number.isFinite(opened?.size) || opened.size <= 0 || opened.size > MAX_BATCH_STAGE_BYTES) {
+          throw new ClipDomainError('media-too-large', 'Batch product media exceeds allowed size bounds.')
+        }
+        const out = await openAsync(stagedTmp, nodeFs.constants.O_WRONLY | nodeFs.constants.O_CREAT | nodeFs.constants.O_TRUNC | (nodeFs.constants.O_NOFOLLOW ?? 0), 0o600)
         try {
-          const data = fs.readFileSync(fd)
-          fs.writeFileSync(stagedTmp, data, { mode: 0o600 })
+          let written = 0
+          for await (const chunk of opened.openRange(0, opened.size - 1, signal)) {
+            signal?.throwIfAborted?.()
+            written += chunk.length
+            if (written > MAX_BATCH_STAGE_BYTES) {
+              throw new ClipDomainError('media-too-large', 'Batch product media exceeded allowed size bounds while streaming.')
+            }
+            await out.write(chunk)
+          }
         } finally {
-          fs.closeSync(fd)
+          await out.close()
+        }
+      } else {
+        await assertNoSymlinkAncestorsAsync(item.real_path)
+        const flags = nodeFs.constants.O_RDONLY | (nodeFs.constants.O_NOFOLLOW ?? 0)
+        const src = await openAsync(item.real_path, flags)
+        try {
+          const st = await src.stat()
+          if (!st.isFile() || st.size <= 0 || st.size > MAX_BATCH_STAGE_BYTES) {
+            throw new ClipDomainError('media-too-large', 'Batch product media exceeds allowed size bounds.')
+          }
+          const out = await openAsync(stagedTmp, nodeFs.constants.O_WRONLY | nodeFs.constants.O_CREAT | nodeFs.constants.O_TRUNC | (nodeFs.constants.O_NOFOLLOW ?? 0), 0o600)
+          try {
+            const buf = Buffer.allocUnsafe(256 * 1024)
+            let total = 0
+            for (;;) {
+              signal?.throwIfAborted?.()
+              const { bytesRead } = await src.read(buf, 0, buf.length, null)
+              if (bytesRead === 0) break
+              total += bytesRead
+              if (total > MAX_BATCH_STAGE_BYTES) {
+                throw new ClipDomainError('media-too-large', 'Batch product media exceeded allowed size bounds while reading.')
+              }
+              await out.write(buf.subarray(0, bytesRead))
+            }
+          } finally {
+            await out.close()
+          }
+        } finally {
+          await src.close()
         }
       }
       const inspected = await inspectStagedMedia({

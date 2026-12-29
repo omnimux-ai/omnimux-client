@@ -487,6 +487,8 @@ async function resolveSelectorHandle(selector, {
           }
           if (resolved?.reason === 'not-managed' && typeof resolved.unwrappedPath === 'string' && resolved.unwrappedPath) {
             candidatePath = resolved.unwrappedPath
+          } else if (resolved && resolved.reason !== 'not-managed') {
+            throw mapManagedLookupError(resolved, 'Could not resolve media reference.')
           }
         }
       }
@@ -547,6 +549,9 @@ async function resolveSelectorHandle(selector, {
             const managed = await resolver.resolveReference(candidatePath, { sessionId, projectBinding: command?.binding }, signal)
             if (managed?.ok && managed.handle) {
               return { kind: 'handle', handle: managed.handle, fallbackName: managed.displayName }
+            }
+            if (managed && managed.reason !== 'not-managed') {
+              throw mapManagedLookupError(managed, 'Media path is denied or unsupported.')
             }
           }
           const inspLib = getInspirationLibrary?.()

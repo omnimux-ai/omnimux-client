@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { sniffManagedMediaMime } from '../lib/host-kit.js'
 import { extOf } from './scanner.js'
 import { resolveAssetManagedMedia, verifyContainedVaultFile } from './resolve-local-video.js'
 
@@ -97,7 +98,7 @@ async function readFileIntegrity(realPath, signal) {
     let isSvg = false
     for (let start = 0; start < size; start += BLOCK_BYTES) {
       const block = await readBlock(handle, start, size, signal)
-      if (start === 0) isSvg = sniffUnsupportedSvg(block)
+      if (start === 0) isSvg = sniffUnsupportedSvg(block) || sniffManagedMediaMime(block, realPath) === null
       blocks.push(sha256Hex(block))
       hash.update(block)
     }

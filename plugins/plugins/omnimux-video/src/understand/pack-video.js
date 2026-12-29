@@ -41,22 +41,20 @@ export async function assertLocalVideo(source, opts = {}) {
   if (!raw) {
     throw new VideoError('video-invalid-input', 'video is required')
   }
-  const unwrappedAtPath = unwrapVideoLocalAtPath(raw)
-  if (unwrappedAtPath !== null) {
-    return assertLocalVideo(unwrappedAtPath)
-  }
   if (raw.startsWith('@') || raw.startsWith('asset:') || raw.startsWith('rival:') || INTERNAL_MEDIA_URL_RE.test(raw)) {
     if (typeof opts?.mediaResolver?.resolveReference === 'function') {
-      const resolved = await opts.mediaResolver.resolveReference(raw, {})
+      const resolved = await opts.mediaResolver.resolveReference(raw, opts.sessionId ? { sessionId: opts.sessionId } : {}, opts.signal)
       if (resolved?.ok && typeof resolved.path === 'string' && isAbsolute(resolved.path)) {
         return assertLocalVideo(resolved.path)
       }
       if (resolved?.reason === 'not-managed' && typeof resolved.unwrappedPath === 'string' && isAbsolute(resolved.unwrappedPath)) {
         return assertLocalVideo(resolved.unwrappedPath)
       }
-      if (INTERNAL_MEDIA_URL_RE.test(raw)) {
-        throw new VideoError('video-invalid-input', resolved?.message || `failed to resolve media URL: ${raw}`)
-      }
+      throw new VideoError('video-invalid-input', resolved?.message || `failed to resolve media reference: ${raw}`)
+    }
+    const unwrappedAtPath = unwrapVideoLocalAtPath(raw)
+    if (unwrappedAtPath !== null) {
+      return assertLocalVideo(unwrappedAtPath)
     }
     const entry = VIRTUAL_VIDEO_SEATS.find((item) => item.prefixes.some((prefix) => raw.startsWith(prefix)))
     if (!entry) {

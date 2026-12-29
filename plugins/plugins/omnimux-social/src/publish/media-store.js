@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, parse as parseFsPath, relative, sep } from 'node:path'
 import { SocialError } from '../errors.js'
 import { validateUserPath } from '../paths.js'
@@ -13,6 +14,7 @@ export const MAX_UPLOAD_BYTES = 128 * 1024 * 1024
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const WEBM_SIGNATURE = Buffer.from([0x1a, 0x45, 0xdf, 0xa3])
 const NON_VIDEO_ISOBMFF_BRANDS = new Set(['avif', 'avis', 'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'])
+const ALLOWED_VIDEO_ISOBMFF_BRANDS = new Set(['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'avc1', 'mp41', 'mp42', 'mp71', 'm4v ', 'f4v ', 'dash'])
 const EVIDENCE_ID_RE = /^ev_[a-z0-9_-]{8,64}\.(jpg|png)$/i
 const MAX_EVIDENCE_BYTES = 15 * 1024 * 1024
 const MAX_EVIDENCE_FILES = 200
@@ -65,7 +67,13 @@ export function sniffSafeMedia(bytes) {
     if (majorBrand === 'qt  ') {
       return { kind: 'video', ext: '.mov', mimeType: 'video/quicktime' }
     }
-    return { kind: 'video', ext: '.mp4', mimeType: 'video/mp4' }
+    if (NON_VIDEO_ISOBMFF_BRANDS.has(majorBrand)) {
+      return null
+    }
+    if (ALLOWED_VIDEO_ISOBMFF_BRANDS.has(majorBrand) || brands.some((b) => ALLOWED_VIDEO_ISOBMFF_BRANDS.has(b))) {
+      return { kind: 'video', ext: '.mp4', mimeType: 'video/mp4' }
+    }
+    return null
   }
   if (bytes.length >= 4 && bytes.subarray(0, 4).equals(WEBM_SIGNATURE)) {
     return { kind: 'video', ext: '.webm', mimeType: 'video/webm' }
@@ -132,7 +140,8 @@ async function assertNoSymlinkAncestors(absPath) {
     if (st.isSymbolicLink()) {
       const isMacRootAlias = process.platform === 'darwin'
         && dirname(cursor) === '/'
-        && (cursor === '/tmp' || cursor === '/var')
+        && ((cursor === '/tmp' && (await realpath(cursor)) === '/private/tmp')
+          || (cursor === '/var' && (await realpath(cursor)) === '/private/var'))
       if (!isMacRootAlias) {
         throw new SocialError('media-invalid', 'Media source must not traverse symbolic links')
       }
@@ -199,14 +208,21 @@ export function createMediaStore(opts) {
         } else {
           throw new SocialError('media-invalid', res?.message || 'Unable to resolve media reference')
         }
-      } else if (/^@(?:\/|~\/)/.test(candidate)) {
-        candidate = candidate.slice(1)
+      } else if (candidate.startsWith('@')) {
+        const rest = candidate.slice(1)
+        const quoted = rest.length >= 2 && rest.startsWith('"') && rest.endsWith('"')
+        const inner = quoted ? rest.slice(1, -1) : rest
+        if (inner.startsWith('~/') || (inner.length >= 2 && inner[0] === '~' && inner.charCodeAt(1) === 92)) {
+          candidate = join(homedir(), inner.slice(2))
+        } else if (inner.startsWith('/')) {
+          candidate = inner
+        }
       }
     }
     const validatedInput = validateUserPath(candidate, { label: 'sourcePath', requireAbsolute: true })
     const stat = await statIfExists(validatedInput)
     if (!stat) {
-      throw new SocialError('media-invalid', `Media file does not exist: ${validatedInput}`)
+      throw new SocialError('media-invalid', 'Media file does not exist')
     }
     if (stat.isSymbolicLink() || !stat.isFile()) {
       throw new SocialError('media-invalid', 'Media source must be a regular non-symlink file')
@@ -368,7 +384,7 @@ export function createMediaStore(opts) {
 
     const head = Buffer.alloc(32)
     let bytesRead = 0
-    const handle = await open(targetReal, 'r')
+    const handle = await open(targetReal, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
     try {
       const readRes = await handle.read(head, 0, head.length, 0)
       bytesRead = readRes.bytesRead
@@ -529,7 +545,7 @@ export function createMediaStore(opts) {
     assertInsideRoot(rootReal, targetReal)
     const head = Buffer.alloc(16)
     let bytesRead = 0
-    const handle = await open(targetReal, 'r')
+    const handle = await open(targetReal, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
     try {
       const readRes = await handle.read(head, 0, head.length, 0)
       bytesRead = readRes.bytesRead

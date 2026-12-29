@@ -10,7 +10,35 @@
 import { createHash } from 'node:crypto'
 import { constants as fsConstants, lstatSync, realpathSync } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, isAbsolute, join, parse as parsePath, relative, resolve, sep } from 'node:path'
+import { sniffManagedMediaMime } from '../lib/host-kit.js'
+
+const DARWIN_OS_ROOT_SYMLINKS = new Map([
+  ['/var', '/private/var'],
+  ['/tmp', '/private/tmp'],
+])
+
+function isOutside(rel) {
+  return !rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+}
+
+function hasOsOnlySymlinkRoot(configuredRoot) {
+  const { root } = parsePath(configuredRoot)
+  const parts = configuredRoot.slice(root.length).split(sep).filter(Boolean)
+  let current = root
+  for (let i = 0; i < parts.length; i += 1) {
+    current = join(current, parts[i])
+    const st = lstatSync(current)
+    if (st.isSymbolicLink()) {
+      if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
+        if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue
+      }
+      return false
+    }
+    if (!st.isDirectory()) return false
+  }
+  return true
+}
 
 const BLOCK_BYTES = 256 * 1024
 const INTEGRITY_CACHE_CAPACITY = 128
@@ -106,11 +134,11 @@ function verifyContainedMediaFile(candidate, mediaDir) {
   const normalizedCandidate = resolve(candidate)
   const configuredRoot = resolve(mediaDir)
   let rel = relative(configuredRoot, normalizedCandidate)
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+  if (isOutside(rel)) {
     rel = relative(realRoot, normalizedCandidate)
   }
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
-    return { ok: false, reason: 'path-denied', message: 'inspiration media path escapes managed media directory' }
+  if (isOutside(rel)) {
+    return { ok: false, reason: 'not-managed', message: 'inspiration media path is outside managed media directory' }
   }
 
   const parts = rel.split(sep).filter(Boolean)
@@ -119,6 +147,9 @@ function verifyContainedMediaFile(candidate, mediaDir) {
   }
 
   try {
+    if (!hasOsOnlySymlinkRoot(configuredRoot)) {
+      return { ok: false, reason: 'path-denied', message: 'symlinked inspiration media root is not allowed' }
+    }
     let current = realRoot
     for (let i = 0; i < parts.length; i += 1) {
       current = join(current, parts[i])
@@ -126,8 +157,11 @@ function verifyContainedMediaFile(candidate, mediaDir) {
       if (st.isSymbolicLink()) {
         return { ok: false, reason: 'path-denied', message: 'symlinked inspiration media path is not allowed' }
       }
-      if (i === parts.length - 1 && !st.isFile()) {
-        return { ok: false, reason: 'path-denied', message: 'inspiration media path is not a regular file' }
+      if (i < parts.length - 1 && !st.isDirectory()) {
+        return { ok: false, reason: 'path-denied', message: 'inspiration media ancestor is not a directory' }
+      }
+      if (i === parts.length - 1 && (!st.isFile() || st.size <= 0)) {
+        return { ok: false, reason: 'path-denied', message: 'inspiration media path is not a readable regular file' }
       }
     }
     const realTarget = realpathSync(current)
@@ -181,7 +215,7 @@ async function readFileIntegrity(realPath, signal) {
     let unsupported = false
     for (let start = 0; start < size; start += BLOCK_BYTES) {
       const block = await readBlock(handle, start, size, signal)
-      if (start === 0) unsupported = sniffUnsupportedActiveContent(block)
+      if (start === 0) unsupported = sniffUnsupportedActiveContent(block) || sniffManagedMediaMime(block, realPath) === null
       blocks.push(sha256Hex(block))
       hash.update(block)
     }
@@ -503,6 +537,7 @@ export function resolveInspirationManagedMedia(deps, rawRefOrPath) {
 
   const verifiedTarget = verifyContainedMediaFile(raw, mediaDir)
   if (!verifiedTarget.ok) {
+    if (verifiedTarget.reason === 'path-denied') return verifiedTarget
     return { ok: false, reason: 'not-managed', message: verifiedTarget.message }
   }
   if (!Object.hasOwn(ALLOWED_MEDIA_MIME_BY_EXT, extOf(verifiedTarget.path))) {

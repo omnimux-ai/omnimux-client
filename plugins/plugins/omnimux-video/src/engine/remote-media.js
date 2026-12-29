@@ -308,22 +308,20 @@ export async function materializeInput(input, tmpDir, label, opts = {}) {
   if (/[\0\r\n]/.test(s)) {
     throw new VideoError('video-invalid-input', 'media input path or URL contains invalid control characters')
   }
-  const unwrappedAtPath = unwrapVideoLocalAtPath(s)
-  if (unwrappedAtPath !== null) {
-    return unwrappedAtPath
-  }
   if (s.startsWith('@') || s.startsWith('asset:') || s.startsWith('rival:') || INTERNAL_MEDIA_URL_RE.test(s)) {
     if (typeof opts?.mediaResolver?.resolveReference === 'function') {
-      const resolved = await opts.mediaResolver.resolveReference(s, {}, opts.signal)
+      const resolved = await opts.mediaResolver.resolveReference(s, opts.sessionId ? { sessionId: opts.sessionId } : {}, opts.signal)
       if (resolved?.ok && typeof resolved.path === 'string' && isAbsolute(resolved.path)) {
         return resolved.path
       }
       if (resolved?.reason === 'not-managed' && typeof resolved.unwrappedPath === 'string' && isAbsolute(resolved.unwrappedPath)) {
         return resolved.unwrappedPath
       }
-      if (INTERNAL_MEDIA_URL_RE.test(s)) {
-        throw new VideoError('video-invalid-input', resolved?.message || `failed to resolve media URL: ${s}`)
-      }
+      throw new VideoError('video-invalid-input', resolved?.message || `failed to resolve media reference: ${s}`)
+    }
+    const unwrappedAtPath = unwrapVideoLocalAtPath(s)
+    if (unwrappedAtPath !== null) {
+      return unwrappedAtPath
     }
     const entry = VIRTUAL_MEDIA_SEATS.find((item) => item.prefixes.some((prefix) => s.startsWith(prefix)))
     if (!entry) {

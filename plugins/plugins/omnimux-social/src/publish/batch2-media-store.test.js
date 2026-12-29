@@ -21,6 +21,8 @@ test('social media store sniffs gif/bmp/avif/heic, resolves @product/..., and bl
   assert.equal(sniffSafeMedia(BMP)?.mimeType, 'image/bmp')
   assert.equal(sniffSafeMedia(AVIF)?.mimeType, 'image/avif')
   assert.equal(sniffSafeMedia(HEIC)?.mimeType, 'image/heic')
+  const unknownFtyp = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x78, 0x78, 0x78, 0x78, 0x00, 0x00, 0x00, 0x00])
+  assert.equal(sniffSafeMedia(unknownFtyp), null)
 
   const gifFile = join(srcDir, 'anim.gif')
   const svgSpoof = join(srcDir, 'fake.gif')

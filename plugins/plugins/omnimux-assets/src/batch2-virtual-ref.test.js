@@ -83,4 +83,8 @@ test('assets_create rejects unresolved virtual references instead of silently dr
     () => createTool.execute({ name: 'BadRef', type: 'character', files: ['@unknown/x'] }),
     (err) => err?.code === 'invalid-ref',
   )
+  await assert.rejects(
+    () => createTool.execute({ name: 'BadAssetUri', type: 'character', files: ['asset:denied'] }),
+    (err) => err?.code === 'invalid-ref',
+  )
 })
