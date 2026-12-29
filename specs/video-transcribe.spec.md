@@ -15,7 +15,7 @@
 
 ## 证伪方式
 
-在独立自动化测试中使用真实 `ffmpeg`/`ffprobe` 适配器桩（对齐 `omnimux-video` `audio_extract` 返回契约：非静音音频不返回 `result.duration`，静音视频返回 `no_audio_stream: true`；遵守跨插件边界门禁不直接 import 私有引擎源码）生成带音轨与纯静音两类 MP4，挂接模拟 `speechToText` 接缝，验证：① 有音轨 MP4 能产出非空 MP3 并被正确转写为 `srt` 与 `text`，随后临时目录被清理；② 静音 MP4 返回 `422 no-audio-stream` 并清理临时目录；③ 缺少 `speechToText` 接缝时在调用 `audio_extract` 之前即返回 `503 needs-provider`；④ 跨来源、私网地址、非白名单协议、虚拟媒体 `?path=` 走私与逃逸符号链接均返回拒收状态码；⑤ 在真实浏览器验证 `更多 -> 转文字 >` 级联子菜单、固定到顶栏下拉、390px 窄屏无横向溢出、下游卡片独立生成与错误原地重试不产生重复节点。
+在独立自动化测试中使用确定性 `audio_extract` 适配器桩（对齐 `omnimux-video` `audio_extract` 返回契约：非静音音频写入非空 MP3 且不返回 `result.duration`，静音视频返回 `no_audio_stream: true`；遵守跨插件边界门禁且避免 CI 无 `ffmpeg` 导致失败），同时本机已使用真实 `ffmpeg`/`ffprobe` 实测提取验证，挂接模拟 `speechToText` 接缝，验证：① 有音轨视频能产出非空 MP3 并被正确转写为 `srt` 与 `text`，随后临时目录被清理；② 静音视频返回 `422 no-audio-stream` 并清理临时目录；③ 缺少 `speechToText` 接缝时在调用 `audio_extract` 之前即返回 `503 needs-provider`；④ 跨来源、私网地址、非白名单协议、虚拟媒体 `?path=` 走私与逃逸符号链接均返回拒收状态码；⑤ 在真实浏览器验证 `更多 -> 转文字 >` 级联子菜单、固定到顶栏下拉、390px 窄屏无横向溢出、下游卡片独立生成与错误原地重试不产生重复节点。
 
 ## 开源对标与方案决策
 
@@ -52,7 +52,7 @@
 ### 证伪条件与最小验证
 
 - 推翻条件：若真实 `omnimux-video` 的 `audio_extract` 输出无法直接被 `speechToText` 读取，或静音 MP4 不返回 `no_audio_stream: true`，或跨插件模型对齐检查报漂移，则停止铺开并重评方案。
-- 最小实验：在 `videoTranscribe.test.mjs` 中使用真实 `ffmpeg`/`ffprobe` 适配器桩对齐 `audio_extract` 契约并挂接模拟 `speechToText`，验证 `srt`、`text` 与静音 `422 no-audio-stream` 三条主路径与临时目录清理。
+- 最小实验：在 `videoTranscribe.test.mjs` 中使用确定性 `audio_extract` 适配器桩对齐契约（本机另行用真实 `ffmpeg`/`ffprobe` 完成提取验证）并挂接模拟 `speechToText`，验证 `srt`、`text` 与静音 `422 no-audio-stream` 三条主路径与临时目录清理。
 - 原创与许可证声明：全部代码与交互界面均为本仓原创实现，未复制第三方源码或视觉资产；默认转写模型继续引用既有常量 `DEFAULT_SPEECH_TO_TEXT_MODEL`。
 
 ## 旧标准变更

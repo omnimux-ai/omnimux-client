@@ -1,34 +1,23 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { promisify } from 'node:util';
 import { DEFAULT_SPEECH_TO_TEXT_MODEL } from '../../shared/speechToText.ts';
 import { createVideoTranscribeRoutes } from '../routes/videoTranscribeRoutes.ts';
 import { WorkflowStoreError } from '../workspace/WorkflowStoreError.ts';
 import { parseVideoTranscribeRequest } from './schema.ts';
 
-const execFileAsync = promisify(execFile);
+// Minimal non-empty fake MP3 payload so CI runners without ffmpeg stay deterministic.
+const FAKE_MP3_BYTES = Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), Buffer.alloc(160, 0x55)]);
 
-async function runFfmpeg(args) {
-  await execFileAsync('ffmpeg', args, { timeout: 60_000 });
-}
-
-async function hasAudioStream(videoPath) {
-  const { stdout } = await execFileAsync('ffprobe', [
-    '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', videoPath,
-  ], { timeout: 15_000 });
-  return stdout.trim().length > 0;
-}
-
-async function extractAudioWithRealFfmpeg(req) {
+async function extractAudioAdapterStub(req) {
   req.signal?.throwIfAborted();
-  const hasAudio = await hasAudioStream(req.input.videoUrl);
-  if (!hasAudio) return { mode: 'live', result: { no_audio_stream: true } };
-  await runFfmpeg(['-v', 'error', '-i', req.input.videoUrl, '-vn', '-c:a', 'libmp3lame', '-y', req.dest]);
+  if (req.input.videoUrl.endsWith('silent.mp4')) {
+    return { mode: 'live', result: { no_audio_stream: true } };
+  }
+  await writeFile(req.dest, FAKE_MP3_BYTES);
   // Matches omnimux-video audio_extract contract: non-silent result omits duration.
   return { mode: 'live', result: { no_audio_stream: false } };
 }
@@ -84,15 +73,8 @@ before(async () => {
   outsideVideoPath = join(rootDir, 'outside.mp4');
   escapingSymlinkPath = join(workspaceDir, 'videos', 'escape.mp4');
 
-  await runFfmpeg([
-    '-f', 'lavfi', '-i', 'color=c=blue:s=320x240:d=1.2',
-    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1.2',
-    '-c:v', 'libx264', '-c:a', 'aac', '-shortest', '-y', audioVideoPath,
-  ]);
-  await runFfmpeg([
-    '-f', 'lavfi', '-i', 'color=c=black:s=320x240:d=1.0',
-    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-y', silentVideoPath,
-  ]);
+  await writeFile(audioVideoPath, 'fake-mp4-with-audio');
+  await writeFile(silentVideoPath, 'fake-silent-mp4');
   await writeFile(outsideVideoPath, 'not-a-workspace-file');
   await symlink(outsideVideoPath, escapingSymlinkPath);
 });
@@ -126,7 +108,7 @@ test('parseVideoTranscribeRequest validates defaults and rejects malformed input
   assert.throws(() => parseVideoTranscribeRequest({ nodeId: 'n1', videoPath: '/a.mp4', format: 'srt\t' }));
 });
 
-test('real ffmpeg audio_extract + fake speechToText E2E for srt, text, silent mp4, and temp cleanup', async () => {
+test('audio_extract adapter stub + fake speechToText E2E for srt, text, silent mp4, and temp cleanup', async () => {
   const beforeTemp = new Set(await listTempTranscribeDirs());
   const sttCalls = [];
   const routes = createVideoTranscribeRoutes({
@@ -135,7 +117,7 @@ test('real ffmpeg audio_extract + fake speechToText E2E for srt, text, silent mp
     getSeam: (name) => {
       if (name === 'videoProcess') {
         return {
-          execute: (req) => extractAudioWithRealFfmpeg(req),
+          execute: (req) => extractAudioAdapterStub(req),
         };
       }
       if (name === 'speechToText') {
@@ -238,7 +220,7 @@ test('security boundaries, fail-fast seam check, and abort cleanup', async () =>
     getSeam: (name) => {
       if (name === 'videoProcess') {
         return {
-          execute: (req) => extractAudioWithRealFfmpeg(req),
+          execute: (req) => extractAudioAdapterStub(req),
         };
       }
       if (name === 'speechToText') {
@@ -300,7 +282,7 @@ test('security boundaries, fail-fast seam check, and abort cleanup', async () =>
     getSeam: (name) => {
       if (name === 'videoProcess') {
         return {
-          execute: (req) => extractAudioWithRealFfmpeg(req),
+          execute: (req) => extractAudioAdapterStub(req),
         };
       }
       if (name === 'speechToText') {
@@ -352,7 +334,7 @@ test('security boundaries, fail-fast seam check, and abort cleanup', async () =>
     },
     getSeam: (name) =>
       name === 'videoProcess'
-        ? { execute: (req) => extractAudioWithRealFfmpeg(req) }
+        ? { execute: (req) => extractAudioAdapterStub(req) }
         : { execute: async () => ({ mode: 'live', model: DEFAULT_SPEECH_TO_TEXT_MODEL, text: 'ok' }) },
   });
   const dirRel = await dirRelRoutes.tryHandle(
@@ -373,7 +355,7 @@ test('security boundaries, fail-fast seam check, and abort cleanup', async () =>
           return {
             execute: async (req) => {
               if (videoErr) throw videoErr;
-              return extractAudioWithRealFfmpeg(req);
+              return extractAudioAdapterStub(req);
             },
           };
         }
