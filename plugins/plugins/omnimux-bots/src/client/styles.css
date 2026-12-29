@@ -369,12 +369,9 @@ input[type='checkbox']:focus-visible,
 
 .omx-bot-section-block {
   margin-top: 6px;
-  padding: 3px;
+  padding: 0;
   border-radius: var(--dsw-radius-sm, 8px);
-  background: var(--dsw-alias-bg-module-platform);
-}
-.omx-bot-section-block[data-color] {
-  background: color-mix(in srgb, var(--omnimux-bots-tint, var(--dsw-alias-bg-module-platform)) 10%, transparent);
+  background: transparent;
 }
 .omx-bot-section-block[data-collapsed='false'] {
   padding-bottom: 4px;
@@ -384,9 +381,6 @@ input[type='checkbox']:focus-visible,
   align-items: center;
   gap: 2px;
   min-width: 0;
-}
-.omx-bot-section-block[data-color] > .omx-bot-section-head .omx-bot-section-toggle:hover {
-  background: color-mix(in srgb, var(--omnimux-bots-tint) 14%, transparent);
 }
 .omx-bot-section-actions {
   display: inline-flex;
