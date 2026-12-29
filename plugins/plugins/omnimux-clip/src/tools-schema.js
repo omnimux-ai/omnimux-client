@@ -82,10 +82,12 @@ export const textFields = {
   startSec: seconds, endSec: seconds, durationSec: positive,
 }
 export const mediaSourceFields = {
-  path: { ...string(4096), description: 'Workspace path, @inspiration/<id>, or @asset/<id>.' },
+  path: { ...string(4096), description: 'Workspace path, @inspiration/<id>, @asset/<id>, or @product/<id>.' },
   sourceUrl: string(4096),
   inspirationId: { ...string(256), description: 'Inspiration or rival:<accountId>:<postId> ID.' },
   mediaKey: { ...string(64), description: 'Slot for inspirationId (default video).' },
+  productId: string(256),
+  productMediaId: string(256),
   libraryAssetId: string(256),
   fileId: string(256),
   canvasNodeId: string(256),

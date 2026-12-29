@@ -27,7 +27,8 @@ describe('omnimux-products read-only productsLibrary Cordis seam (#514)', () => 
     const seam = provided.get('productsLibrary')
     assert.ok(seam, 'productsLibrary seam must be provided')
     assert.equal(Object.isFrozen(seam), true)
-    assert.deepEqual(Object.keys(seam).sort(), ['getView', 'list'])
+    assert.deepEqual(Object.keys(seam).sort(), ['getView', 'list', 'resolveManagedMedia'])
+    assert.equal(typeof seam.resolveManagedMedia, 'function')
     assert.deepEqual(seam.list(), [])
     assert.equal(seam.getView('prd_missing'), null)
 

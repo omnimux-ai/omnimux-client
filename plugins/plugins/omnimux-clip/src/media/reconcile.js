@@ -66,6 +66,9 @@ function canonicalSourceIdOf(handle) {
   if (handle.scope === 'inspiration-media') {
     return safeSourceId(`inspiration:${handle.inspirationId}:${handle.mediaKey ?? 'video'}`, 'inspiration')
   }
+  if (handle.scope === 'product-media') {
+    return safeSourceId(`product:${handle.productId}:${handle.mediaId}`, 'product')
+  }
   const sourceKey = `${handle.nodeId}:${handle.outputIndex}`
   const id = `canvas:${handle.workspaceId}:${sourceKey}`
   return isReferenceId(id) ? id : upstreamSourceId(handle.workspaceId, sourceKey)
@@ -148,6 +151,9 @@ function sameHandleLocation(left, right) {
   if (left.scope === 'inspiration-media') {
     return left.inspirationId === right.inspirationId && (left.mediaKey ?? 'video') === (right.mediaKey ?? 'video')
   }
+  if (left.scope === 'product-media') {
+    return left.productId === right.productId && left.mediaId === right.mediaId
+  }
   return left.workspaceId === right.workspaceId && left.nodeId === right.nodeId && left.outputIndex === right.outputIndex
 }
 
@@ -213,7 +219,7 @@ function matchUpstreamCandidates(item, upstreamSources, { workspaceId, handle, c
     return sameType.filter(source => recordedId === upstreamSourceId(source.canonicalHandle.workspaceId, upstreamKeyOf(source)))
   }
   const sourceId = item.omnimuxSource?.id
-  if (sourceId?.startsWith('library:') || sourceId?.startsWith('vault:') || sourceId?.startsWith('inspiration:')) return []
+  if (sourceId?.startsWith('library:') || sourceId?.startsWith('vault:') || sourceId?.startsWith('inspiration:') || sourceId?.startsWith('product:')) return []
 
   const fingerprint = item.sourceRef?.fingerprint
   const byIdentity = sameType.filter((source) => {

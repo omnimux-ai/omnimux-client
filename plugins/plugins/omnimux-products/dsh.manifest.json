@@ -69,11 +69,12 @@
     "seamsProvided": [
       {
         "name": "productsLibrary",
-        "interfaceDoc": "ctx.get('productsLibrary').list(opts) / .getView(idOrHandle)"
+        "interfaceDoc": "ctx.get('productsLibrary').list(opts) / .getView(idOrHandle) / .resolveManagedMedia(refOrPath)"
       }
     ],
     "seamsConsumed": [
       "headlessSkill",
+      "mediaResolver",
       "pageFetch",
       "socialData"
     ],

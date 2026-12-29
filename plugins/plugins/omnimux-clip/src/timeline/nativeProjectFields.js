@@ -39,7 +39,7 @@ export function sha256Digest(value) {
   return typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value) ? value : undefined
 }
 
-export const MEDIA_HANDLE_SCOPES = ['project-asset', 'library-file', 'clip-vault', 'canvas-node', 'inspiration-media']
+export const MEDIA_HANDLE_SCOPES = ['project-asset', 'library-file', 'clip-vault', 'canvas-node', 'inspiration-media', 'product-media']
 
 const HANDLE_WORKSPACE_RE = /^ws_[A-Za-z0-9_-]{1,128}$/u
 const HANDLE_MIME_RE = /^(?:video|audio|image)\/[a-z0-9.+-]+$/iu
@@ -89,6 +89,16 @@ export function normalizeMediaHandle(value, workspaceId) {
       scope: 'inspiration-media',
       inspirationId: value.inspirationId,
       mediaKey,
+      ...(sha256 ? { sha256 } : {}),
+    }
+  }
+  if (value.scope === 'product-media') {
+    if (!isReferenceId(value.productId) || !isReferenceId(value.mediaId)) return undefined
+    return {
+      v: 1,
+      scope: 'product-media',
+      productId: value.productId,
+      mediaId: value.mediaId,
       ...(sha256 ? { sha256 } : {}),
     }
   }

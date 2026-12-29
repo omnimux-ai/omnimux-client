@@ -78,7 +78,7 @@ async function recoverMedia(
   let resolvedDigest = expectedDigest
   const canUseHostStream = Boolean(
     handle && expectedDigest
-    && (handle.scope === 'library-file' || handle.scope === 'inspiration-media' || handle.scope === 'clip-vault' || hasAuthenticatedClipHost()),
+    && (handle.scope === 'library-file' || handle.scope === 'inspiration-media' || handle.scope === 'product-media' || handle.scope === 'clip-vault' || hasAuthenticatedClipHost()),
   )
   if (!blob && canUseHostStream) {
     try {

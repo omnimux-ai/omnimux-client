@@ -30,6 +30,14 @@ describe('mediaResolver seam', () => {
       validateMediaHandle({ v: 1, scope: 'inspiration-media', inspirationId: 'rival:acc_1:post_1', mediaKey: 'cover', sha256: VALID_SHA }),
       { v: 1, scope: 'inspiration-media', inspirationId: 'rival:acc_1:post_1', mediaKey: 'cover', sha256: VALID_SHA },
     )
+    assert.deepEqual(
+      validateMediaHandle({ v: 1, scope: 'product-media', productId: 'prd_1', mediaId: 'med_1' }),
+      { v: 1, scope: 'product-media', productId: 'prd_1', mediaId: 'med_1' },
+    )
+    assert.deepEqual(
+      validateMediaHandle({ v: 1, scope: 'product-media', productId: 'prd_1', mediaId: 'med_1', sha256: VALID_SHA }),
+      { v: 1, scope: 'product-media', productId: 'prd_1', mediaId: 'med_1', sha256: VALID_SHA },
+    )
 
     for (const bad of [
       null,
@@ -45,6 +53,10 @@ describe('mediaResolver seam', () => {
       { v: 1, scope: 'inspiration-media', inspirationId: '' },
       { v: 1, scope: 'inspiration-media', inspirationId: 'https://evil' },
       { v: 1, scope: 'inspiration-media', inspirationId: 'insp_1', mediaKey: '../video' },
+      { v: 1, scope: 'product-media', productId: '', mediaId: 'med_1' },
+      { v: 1, scope: 'product-media', productId: 'https://evil', mediaId: 'med_1' },
+      { v: 1, scope: 'product-media', productId: 'prd_1', mediaId: '' },
+      { v: 1, scope: 'product-media', productId: 'prd_1', mediaId: '../med_1' },
     ]) {
       assert.throws(() => validateMediaHandle(bad), (err) => err instanceof MediaResolverError && err.code === 'invalid-media-handle')
     }

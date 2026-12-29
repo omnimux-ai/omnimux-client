@@ -42,6 +42,7 @@ const MIME_BY_EXT = Object.freeze({
 
 const EXT_BY_MIME = Object.freeze({
   'video/mp4': '.mp4',
+  'video/x-m4v': '.m4v',
   'video/quicktime': '.mov',
   'video/webm': '.webm',
   'video/x-matroska': '.mkv',
@@ -194,6 +195,8 @@ function selectorCounts(selector) {
     selector.path,
     selector.sourceUrl,
     selector.inspirationId,
+    selector.productId,
+    selector.productMediaId,
     selector.libraryAssetId,
     selector.canvasNodeId,
     selector.projectAssetId,
@@ -216,6 +219,7 @@ export async function resolveAuthorizedMediaFile(selector, {
   getWorkflowClip,
   getAssetLibrary,
   getInspirationLibrary,
+  getProductsLibrary,
   getMotionService,
   signal,
 }) {
@@ -224,7 +228,7 @@ export async function resolveAuthorizedMediaFile(selector, {
     throw ClipDomainError.invalidJson('Specify either projectId + mediaId or a single media selector, not both.')
   }
   if (!hasProjectMedia && !hasExternalSelector) {
-    throw ClipDomainError.invalidJson('Media selector is required: specify projectId + mediaId, inspirationId, libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or path/sourceUrl.')
+    throw ClipDomainError.invalidJson('Media selector is required: specify projectId + mediaId, inspirationId, productId, libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or path/sourceUrl.')
   }
 
   if (hasProjectMedia) {
@@ -291,6 +295,7 @@ export async function resolveAuthorizedMediaFile(selector, {
     getWorkflowClip,
     getAssetLibrary,
     getInspirationLibrary,
+    getProductsLibrary,
     getMotionService,
     signal,
     label: 'media',
@@ -332,6 +337,7 @@ export async function resolveAuthorizedMediaDigest(selector, {
   getWorkflowClip,
   getAssetLibrary,
   getInspirationLibrary,
+  getProductsLibrary,
   getMotionService,
   signal,
 }) {
@@ -407,6 +413,7 @@ export async function resolveAuthorizedMediaDigest(selector, {
     getWorkflowClip,
     getAssetLibrary,
     getInspirationLibrary,
+    getProductsLibrary,
     getMotionService,
     signal,
     label: 'media',
