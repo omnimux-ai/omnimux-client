@@ -138,6 +138,9 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: dual-video split compare or single-video reveal slow-mo via video_compare. */
   compareVideo: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/compare-video`,
+  /** POST: compose multiple local images with optional looping BGM via slideshow_export. */
+  imageSlideshow: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/image-slideshow`,
   /** POST: detect shot cut points locally via video_scene_detect. */
   videoSceneSplitDetect: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/split-video/detect`,

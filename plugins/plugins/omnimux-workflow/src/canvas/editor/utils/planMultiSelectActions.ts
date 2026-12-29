@@ -23,6 +23,10 @@ import {
 import { createDefaultVideoCompositionData } from '../../../shared/clip/videoCompositionStatus.ts';
 import type { VideoMergeClipSummary } from '../../../shared/videoTools/videoMergeContract.ts';
 import type { VideoCompareClipSummary } from '../../../shared/videoTools/videoCompareContract.ts';
+import type {
+  ImageSlideshowAudioSummary,
+  ImageSlideshowImageSummary,
+} from '../../../shared/videoTools/imageSlideshowContract.ts';
 import {
   toLipSyncCandidate,
   type LipSyncCanvasCandidate,
@@ -397,6 +401,156 @@ export function planQuickCompareVideos(
     isPair: true,
     readyClips: [first, second],
     ...(merged.commonParentGroupId ? { commonParentGroupId: merged.commonParentGroupId } : {}),
+  };
+}
+
+function pickLocalMediaPath(data: Record<string, unknown>, keys: readonly string[]): string {
+  for (const key of keys) {
+    const val = data[key];
+    if (typeof val !== 'string') continue;
+    const trimmed = val.trim();
+    if (!trimmed || REMOTE_OR_PROTOCOL_REL_RE.test(trimmed)) continue;
+    return trimmed;
+  }
+  return '';
+}
+
+function isNodeReadyForLocalTool(data: Record<string, unknown>): boolean {
+  const status = typeof data.status === 'string' ? data.status : '';
+  const execStatus = typeof data.executionStatus === 'string' ? data.executionStatus : '';
+  if (data.isMissing === true || status === 'offline' || status === 'generating' || status === 'failed') return false;
+  if (execStatus === 'running' || execStatus === 'error') return false;
+  return true;
+}
+
+export function listCanvasLocalAudioCandidates(
+  candidateNodes: readonly CanvasNode[],
+  allNodes?: readonly CanvasNode[],
+): ImageSlideshowAudioSummary[] {
+  const audioNodes = sortNodesDeterministically(
+    withAbsolutePositions(
+      candidateNodes.filter((n) => n.type === 'material' && (n.data as Record<string, unknown> | undefined)?.materialType === 'audio'),
+      allNodes ?? candidateNodes,
+    ),
+  );
+  const out: ImageSlideshowAudioSummary[] = [];
+  for (const node of audioNodes) {
+    const data = (node.data ?? {}) as Record<string, unknown>;
+    if (!isNodeReadyForLocalTool(data)) continue;
+    const audioPath = pickLocalMediaPath(data, ['realPath', 'audioPath', 'relativePath', 'mediaUrl', 'previewUrl']);
+    if (!audioPath) continue;
+    const label =
+      (typeof data.label === 'string' && data.label.trim())
+      || (typeof data.title === 'string' && data.title.trim())
+      || node.id;
+    const rawDuration = Number(data.duration ?? data.durationSeconds ?? data.durationSec);
+    const durationSeconds = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : undefined;
+    out.push({
+      nodeId: node.id,
+      audioPath,
+      label,
+      ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+    });
+  }
+  return out;
+}
+
+export type QuickSlideshowPlan =
+  | {
+      ok: true;
+      show: true;
+      imageCount: number;
+      readyImages: ImageSlideshowImageSummary[];
+      preselectedAudio?: ImageSlideshowAudioSummary;
+      commonParentGroupId?: string;
+    }
+  | {
+      ok: false;
+      show: boolean;
+      imageCount: number;
+      readyCount: number;
+      reason: 'need-two-images' | 'has-video-selection' | 'need-two-ready-local-images';
+    };
+
+export function planQuickSlideshow(
+  selectedNodes: readonly CanvasNode[],
+  allNodes?: readonly CanvasNode[],
+): QuickSlideshowPlan {
+  const regular = selectedNodes.filter((n) => n.type !== 'group' && n.type !== 'comfy-page');
+  const videoCount = regular.filter(
+    (n) => n.type === 'material' && (n.data as Record<string, unknown> | undefined)?.materialType === 'video',
+  ).length;
+  const imageNodes = sortNodesDeterministically(
+    withAbsolutePositions(
+      regular.filter((n) => n.type === 'material' && (n.data as Record<string, unknown> | undefined)?.materialType === 'image'),
+      allNodes ?? selectedNodes,
+    ),
+  );
+  if (imageNodes.length < 2) {
+    return { ok: false, show: false, imageCount: imageNodes.length, readyCount: 0, reason: 'need-two-images' };
+  }
+  if (videoCount > 0) {
+    return { ok: false, show: false, imageCount: imageNodes.length, readyCount: 0, reason: 'has-video-selection' };
+  }
+
+  const rawById = new Map(selectedNodes.map((n) => [n.id, n]));
+  const readyImages: ImageSlideshowImageSummary[] = [];
+  let commonParentGroupId: string | undefined;
+  let parentInit = false;
+
+  for (const node of imageNodes) {
+    const data = (node.data ?? {}) as Record<string, unknown>;
+    if (!isNodeReadyForLocalTool(data)) continue;
+    const imagePath = pickLocalMediaPath(data, ['realPath', 'relativePath', 'mediaUrl', 'previewUrl']);
+    if (!imagePath) continue;
+    const label =
+      (typeof data.label === 'string' && data.label.trim())
+      || (typeof data.title === 'string' && data.title.trim())
+      || node.id;
+    const dims = data.dimensions && typeof data.dimensions === 'object'
+      ? (data.dimensions as { width?: unknown; height?: unknown })
+      : undefined;
+    const width = typeof dims?.width === 'number' && Number.isFinite(dims.width) && dims.width > 0 ? dims.width : undefined;
+    const height = typeof dims?.height === 'number' && Number.isFinite(dims.height) && dims.height > 0 ? dims.height : undefined;
+    const previewUrl = typeof data.previewUrl === 'string' && data.previewUrl.trim() ? data.previewUrl.trim() : undefined;
+
+    readyImages.push({
+      nodeId: node.id,
+      imagePath,
+      label,
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {}),
+      ...(previewUrl ? { previewUrl } : {}),
+    });
+
+    const rawParent = rawById.get(node.id)?.parentId;
+    const parentId = typeof rawParent === 'string' && rawParent ? rawParent : undefined;
+    if (!parentInit) {
+      commonParentGroupId = parentId;
+      parentInit = true;
+    } else if (commonParentGroupId !== parentId) {
+      commonParentGroupId = undefined;
+    }
+  }
+
+  if (readyImages.length < 2) {
+    return {
+      ok: false,
+      show: true,
+      imageCount: imageNodes.length,
+      readyCount: readyImages.length,
+      reason: 'need-two-ready-local-images',
+    };
+  }
+
+  const preselectedAudio = listCanvasLocalAudioCandidates(regular)[0];
+  return {
+    ok: true,
+    show: true,
+    imageCount: imageNodes.length,
+    readyImages,
+    ...(preselectedAudio ? { preselectedAudio } : {}),
+    ...(commonParentGroupId ? { commonParentGroupId } : {}),
   };
 }
 

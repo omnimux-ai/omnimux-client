@@ -186,3 +186,53 @@ test('audio derived lineage edges (speech_to_text, audio_separate_stems, audio_t
   assert.deepEqual(subset.nodes.map((n) => n.id), ['stt_1']);
   assert.deepEqual(subset.edges, []);
 });
+
+test('image_slideshow derived lineage edges (image|audio -> video import) are non-executing', () => {
+  const imgSrc = {
+    id: 'img_1',
+    type: 'material',
+    data: { materialType: 'image', nodeKind: 'import', selectedTool: 'import' },
+  };
+  const audSrc = {
+    id: 'aud_1',
+    type: 'material',
+    data: { materialType: 'audio', nodeKind: 'import', selectedTool: 'import' },
+  };
+  const slideshow = {
+    id: 'ss_1',
+    type: 'material',
+    data: { materialType: 'video', nodeKind: 'import', selectedTool: 'import', origin: 'image_slideshow' },
+  };
+  const ordinaryVideo = {
+    id: 'vid_gen',
+    type: 'material',
+    data: { materialType: 'video', nodeKind: 'generate', selectedTool: 'video-generation' },
+  };
+  const nodeMap = new Map([imgSrc, audSrc, slideshow, ordinaryVideo].map((n) => [n.id, n]));
+  assert.equal(isNonExecutingLineageEdge({ source: 'img_1', target: 'ss_1' }, nodeMap), true);
+  assert.equal(isNonExecutingLineageEdge({ source: 'aud_1', target: 'ss_1' }, nodeMap), true);
+  assert.equal(isNonExecutingLineageEdge({ source: 'img_1', target: 'vid_gen' }, nodeMap), false);
+
+  const subset = resolveExecutionSubgraph({
+    nodes: [imgSrc, audSrc, slideshow],
+    edges: [
+      { id: 'e_i', source: 'img_1', target: 'ss_1' },
+      { id: 'e_a', source: 'aud_1', target: 'ss_1' },
+    ],
+    executionMode: 'subset',
+    nodeIds: ['ss_1'],
+  });
+  assert.deepEqual(subset.nodes.map((n) => n.id), ['ss_1']);
+  assert.deepEqual(subset.edges, []);
+
+  const full = resolveExecutionSubgraph({
+    nodes: [imgSrc, audSrc, slideshow],
+    edges: [
+      { id: 'e_i', source: 'img_1', target: 'ss_1' },
+      { id: 'e_a', source: 'aud_1', target: 'ss_1' },
+    ],
+    executionMode: 'full',
+    nodeIds: [],
+  });
+  assert.deepEqual(full.edges, []);
+});
