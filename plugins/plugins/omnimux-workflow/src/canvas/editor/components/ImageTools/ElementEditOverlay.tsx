@@ -22,6 +22,7 @@ import {
   type ElementPoint,
 } from '../../../../shared/imageTools/elementEditModel.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
 import { compositeElementGuideBlob } from './elementGuideCompositor.ts';
 
 export interface ElementEditSubmitPayload {
@@ -138,9 +139,7 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
   const activeModel = resolveImageEditModel(catalog, selectedModelId || undefined);
   const incompleteIds = listIncompleteMarkIds(marks);
   const activeMark = marks.find((m) => m.id === activeId) ?? null;
-  const portalRoot = typeof document !== 'undefined'
-    ? (document.querySelector('.wf-canvas-root') ?? document.body)
-    : null;
+  const portalRoot = getImageToolOverlayPortalRoot();
   if (!portalRoot) return null;
 
   const toPoint = (clientX: number, clientY: number): ElementPoint | null => {
@@ -212,7 +211,7 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
 
   return createPortal(
     <div
-      className="wf-imgtool-backdrop nodrag nowheel nopan"
+      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
       role="dialog"
       aria-modal="true"
       aria-label={t('imgTool.elEdit.title')}

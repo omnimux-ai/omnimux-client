@@ -6,7 +6,7 @@ export const HD_UPSCALE_IMAGE_TOOL: ImageToolMeta = Object.freeze({
   titleKey: 'imgTool.hdUpscale.title',
   category: 'more',
   placement: 'pinnable',
-  defaultPinned: false,
+  defaultPinned: true,
   order: 15,
 });
 

@@ -15,6 +15,7 @@ import {
   type MultiAngleShotScale,
 } from '../../../../shared/imageTools/multiAnglePrompt.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
 import { MultiAngleSphereGizmo } from './MultiAngleSphereGizmo';
 
 export interface MultiAnglePanelProps {
@@ -74,14 +75,12 @@ export const MultiAnglePanel: React.FC<MultiAnglePanelProps> = ({
   if (!open || !imageUrl) return null;
 
   const activeModel = resolveImageEditModel(catalog, selectedModelId || undefined);
-  const portalRoot = typeof document !== 'undefined'
-    ? (document.querySelector('.wf-canvas-root') ?? document.body)
-    : null;
+  const portalRoot = getImageToolOverlayPortalRoot();
   if (!portalRoot) return null;
 
   return createPortal(
     <div
-      className="wf-imgtool-backdrop nodrag nowheel nopan"
+      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
       role="dialog"
       aria-modal="true"
       aria-label={t('imgTool.multiAngle.title')}

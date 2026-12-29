@@ -22,6 +22,7 @@ import {
   type OutpaintRatioId,
 } from '../../../../shared/imageTools/outpaintMath.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
 import { compositeOutpaintCanvasBlob } from './outpaintCanvasCompositor.ts';
 
 export interface OutpaintSubmitPayload {
@@ -165,9 +166,7 @@ export const OutpaintOverlay: React.FC<OutpaintOverlayProps> = ({
   const previewLayout = naturalSize
     ? computeOutpaintCanvasSize(naturalSize.w, naturalSize.h, margins, 2048)
     : null;
-  const portalRoot = typeof document !== 'undefined'
-    ? (document.querySelector('.wf-canvas-root') ?? document.body)
-    : null;
+  const portalRoot = getImageToolOverlayPortalRoot();
   if (!portalRoot) return null;
 
   // Preview frame scales to stay inside both desktop and narrow (390px) viewports with handle margin.
@@ -235,7 +234,7 @@ export const OutpaintOverlay: React.FC<OutpaintOverlayProps> = ({
 
   return createPortal(
     <div
-      className="wf-imgtool-backdrop nodrag nowheel nopan"
+      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
       role="dialog"
       aria-modal="true"
       aria-label={t('imgTool.outpaint.title')}

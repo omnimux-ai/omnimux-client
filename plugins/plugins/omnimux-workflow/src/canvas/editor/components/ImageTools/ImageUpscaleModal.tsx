@@ -21,6 +21,7 @@ import { useT } from '../../../i18n';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useCanvasDismissLayer } from '../../utils/canvasDismissLayer';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
 
 export interface ImageUpscaleSubmitPayload {
   model: ResolvedImageUpscaleModel;
@@ -151,7 +152,8 @@ export const ImageUpscaleModal: React.FC<ImageUpscaleModalProps> = ({
     [models],
   );
 
-  if (!open || typeof document === 'undefined') return null;
+  const portalRoot = getImageToolOverlayPortalRoot();
+  if (!open || !portalRoot) return null;
 
   const hasDims = typeof width === 'number' && Number.isFinite(width) && width > 0
     && typeof height === 'number' && Number.isFinite(height) && height > 0;
@@ -163,7 +165,7 @@ export const ImageUpscaleModal: React.FC<ImageUpscaleModalProps> = ({
 
   return createPortal(
     <div
-      className="wf-imgtool-upscale-backdrop nodrag nowheel nopan"
+      className="wf-imgtool-upscale-backdrop wf-canvas-root nodrag nowheel nopan"
       role="presentation"
       onPointerDown={stopToolbarNativeEvent}
       onMouseDown={(e) => {
@@ -343,7 +345,7 @@ export const ImageUpscaleModal: React.FC<ImageUpscaleModalProps> = ({
         </div>
       </div>
     </div>,
-    document.body,
+    portalRoot,
   );
 };
 

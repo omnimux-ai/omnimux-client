@@ -21,6 +21,14 @@ function memoryStorage() {
   };
 }
 
+test('DEFAULT_PINNED_IMAGE_TOOL_IDS promotes hd_upscale and excludes duplicate replace', () => {
+  assert.deepEqual(
+    [...DEFAULT_PINNED_IMAGE_TOOL_IDS],
+    ['element_edit', 'hd_upscale', 'multi_angle', 'grid_split'],
+  );
+  assert.ok(!DEFAULT_PINNED_IMAGE_TOOL_IDS.includes('replace'));
+});
+
 test('normalizePinnedToolIds falls back to defaults for non-array input', () => {
   assert.deepEqual(normalizePinnedToolIds(null), [...DEFAULT_PINNED_IMAGE_TOOL_IDS]);
   assert.deepEqual(normalizePinnedToolIds('bad'), [...DEFAULT_PINNED_IMAGE_TOOL_IDS]);
