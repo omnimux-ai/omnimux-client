@@ -455,6 +455,7 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
       <div class="probe-sidebar" id="probe-sidebar">${markup}</div>
       <div class="omx-bot-create-menu" id="probe-menu"></div>
       <div class="omx-bot-hover-popover" id="probe-hover"></div>
+      <div class="omx-bot-options-menu" id="probe-options"></div>
     `,
     measure: () => {
       const parseColor = str => {
@@ -522,6 +523,12 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
         const minFont = Math.min(...[...tree.querySelectorAll('*')].map(el => parseFloat(getComputedStyle(el).fontSize)).filter(n => n > 0))
         const menuStyle = getComputedStyle(document.getElementById('probe-menu'))
         const hoverStyle = getComputedStyle(document.getElementById('probe-hover'))
+        const optionsMenuStyle = getComputedStyle(document.getElementById('probe-options'))
+        const optionsWrap = sidebar.querySelector('.omx-bots-options-wrap')
+        const optionsRestOpacity = optionsWrap ? Number(getComputedStyle(optionsWrap).opacity) : -1
+        if (optionsWrap) optionsWrap.setAttribute('data-revealed', 'true')
+        const optionsRevealedOpacity = optionsWrap ? Number(getComputedStyle(optionsWrap).opacity) : -1
+        if (optionsWrap) optionsWrap.removeAttribute('data-revealed')
         const secTest = sidebar.querySelector('.omx-bot-section-block[data-section-id="sec-test"]')
         const secPlain = sidebar.querySelector('.omx-bot-section-block[data-section-id="sec-plain"]')
         const secCollapsed = sidebar.querySelector('.omx-bot-section-block[data-section-id="sec-collapsed"]')
@@ -541,8 +548,12 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
           headerContrast: contrast(parseRgb(getComputedStyle(headerLabel).color), parseRgb(getComputedStyle(sidebar).backgroundColor)),
           menuBackdrop: menuStyle.backdropFilter || 'none',
           hoverBackdrop: hoverStyle.backdropFilter || 'none',
+          optionsBackdrop: optionsMenuStyle.backdropFilter || 'none',
           menuAlpha: parseColor(menuStyle.backgroundColor)?.a ?? -1,
           hoverAlpha: parseColor(hoverStyle.backgroundColor)?.a ?? -1,
+          optionsAlpha: parseColor(optionsMenuStyle.backgroundColor)?.a ?? -1,
+          optionsRestOpacity,
+          optionsRevealedOpacity,
           secTestBgRaw: secTestCs.backgroundColor,
           secTestBg: parseColor(secTestCs.backgroundColor),
           secPlainBgRaw: secPlainCs.backgroundColor,
@@ -576,8 +587,12 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
     assert.ok(m.headerContrast >= 4.5, `${label}: header contrast ${m.headerContrast.toFixed(2)} < 4.5`)
     assert.equal(m.menuBackdrop, 'none', `${label}: menu popover must not use backdrop-filter`)
     assert.equal(m.hoverBackdrop, 'none', `${label}: hover popover must not use backdrop-filter`)
+    assert.equal(m.optionsBackdrop, 'none', `${label}: options popover must not use backdrop-filter`)
     assert.ok(m.menuAlpha >= 0.94, `${label}: menu alpha ${m.menuAlpha} < 0.94`)
     assert.ok(m.hoverAlpha >= 0.94, `${label}: hover alpha ${m.hoverAlpha} < 0.94`)
+    assert.ok(m.optionsAlpha >= 0.94, `${label}: options alpha ${m.optionsAlpha} < 0.94`)
+    assert.equal(m.optionsRestOpacity, 0, `${label}: options toggle must be hidden at rest`)
+    assert.equal(m.optionsRevealedOpacity, 1, `${label}: options toggle must appear when revealed`)
     assert.ok(m.secTestBg !== null, `${label}: unrecognized colored section background "${m.secTestBgRaw}"`)
     assert.equal(m.secTestBg.a, 0, `${label}: colored section must have transparent resting background (got "${m.secTestBgRaw}")`)
     assert.ok(m.secPlainBg !== null, `${label}: unrecognized plain section background "${m.secPlainBgRaw}"`)
@@ -595,4 +610,204 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
       }
     }
   }
+})
+
+test('P0 Orca alignment: empty state hides orphan sections with skip/restore, Bot/Group inline rename, collapse-all, options menu, and drag-reorder undo', async t => {
+  const { dom, React, root, mod } = mountSidebar(t)
+  const doc = dom.window.document
+  const tr = makeTranslator(mod.zh)
+  const storage = new Map()
+  const prevStorage = Object.getOwnPropertyDescriptor(dom.window, 'localStorage')
+  Object.defineProperty(dom.window, 'localStorage', {
+    value: {
+      getItem: k => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, v),
+      removeItem: k => storage.delete(k),
+    },
+    configurable: true,
+  })
+  t.after(() => {
+    if (prevStorage) Object.defineProperty(dom.window, 'localStorage', prevStorage)
+  })
+
+  const calls = []
+  const groupRenames = []
+  const renderTree = (snap, sel = 's-main') => React.act(async () => {
+    root.render(React.createElement(mod.BotTree, {
+      t: tr,
+      wide: true,
+      expandSidebar() {},
+      useBots: fn => fn(snap),
+      useSessions: fn => fn({ ids: [sel], byId: { [sel]: { retainedBy: { mainView: 1 } } } }),
+      useWorkspaces: fn => fn({ items: [{ workspaceId: 'ws-1', title: 'Workspace' }] }),
+      useSessionStatus: fn => fn(new Map()),
+      run: async payload => { calls.push(payload); return { ok: true } },
+      refresh() {},
+      openSession() {},
+      openRoom() {},
+      createGroup: async () => ({}),
+      updateGroup: async (roomId, patch) => { groupRenames.push({ roomId, patch }); return { id: roomId, ...patch } },
+    }))
+  })
+
+  // 1. Empty state hides orphan section and supports Skip -> Restore
+  await renderTree({
+    phase: 'ready',
+    bots: [],
+    mainBotIds: [],
+    sections: [{ id: 'sec-test', name: '测试', color: 'blue', order: 0 }],
+    rooms: [],
+    roomRows: [],
+    privateArchives: [],
+    approvals: [],
+    pausedWorks: [],
+    waiting: {},
+    botActivity: {},
+  })
+  assert.ok(doc.querySelector('.omx-bot-onboard-card'))
+  assert.equal(doc.querySelectorAll('.omx-bot-onboard-mascot').length, 3)
+  assert.equal(doc.querySelectorAll('.omx-bot-section-block').length, 0)
+  assert.equal(doc.querySelector('[data-omx-collapse-all="true"]'), null)
+  assert.equal(doc.querySelector('[data-omx-options-toggle="true"]'), null)
+
+  const skipBtn = [...doc.querySelectorAll('.omx-bot-onboard-actions button')].find(el => el.textContent.trim() === '跳过')
+  assert.ok(skipBtn)
+  await React.act(async () => { skipBtn.click() })
+  assert.equal(doc.querySelector('.omx-bots-tree-stack')?.getAttribute('data-omnimux-bots-hidden'), 'true')
+  const restoreBtn = [...doc.querySelectorAll('.omx-bots-hidden-fallback button')].find(el => el.textContent.trim() === '开启 Bots 栏')
+  assert.ok(restoreBtn)
+  await React.act(async () => { restoreBtn.click() })
+  assert.equal(doc.querySelector('.omx-bots-tree-stack')?.getAttribute('data-omnimux-bots-hidden'), 'false')
+
+  // 2. Populated state: collapse-all/expand-all, Bot & Group inline rename, options menu, filter hint, drag-reorder undo
+  const now = Date.now()
+  const populated = {
+    phase: 'ready',
+    bots: [
+      {
+        id: 'b-main', name: '主 Bot', role: '统筹', color: 'orange', sectionId: 'sec-test', sessionId: 's-main',
+        tasks: [
+          { id: 't-run', title: '进行中任务', sessionId: 's-run', status: 'running' },
+          { id: 't-done', title: '已完成任务', sessionId: 's-done', status: 'done' },
+        ],
+      },
+      { id: 'b-idle', name: '视觉制作', role: '视觉', color: 'blue', sectionId: 'sec-test', sessionId: 's-idle', tasks: [] },
+      { id: 'b-wait', name: '社媒研究员', role: '研究', color: 'green', sectionId: 'sec-test', sessionId: 's-wait', tasks: [] },
+    ],
+    mainBotIds: ['b-main'],
+    sections: [{ id: 'sec-test', name: '测试', color: 'blue', order: 0 }],
+    rooms: [{ id: 'r-social', name: '社媒运营团队', sectionId: 'sec-test', members: ['b-main', 'b-wait'] }],
+    roomRows: [{ id: 'r-social', lastRow: { ts: now - 3600_000, text: '同步排期' } }],
+    privateArchives: [],
+    approvals: [{ id: 'ap-1', botId: 'b-wait', sessionId: 's-wait', toolName: 'bash', reason: '审批' }],
+    pausedWorks: [],
+    waiting: {},
+    botActivity: {
+      'b-main': { lastActivityAt: now - 60_000, runningTaskCount: 1 },
+      'b-idle': { lastActivityAt: now - 86_400_000 },
+      'b-wait': { lastActivityAt: now - 120_000, pendingApprovalCount: 1 },
+    },
+  }
+  await renderTree(populated)
+
+  // Collapse all -> Expand all
+  const collapseAllBtn = doc.querySelector('[data-omx-collapse-all="true"]')
+  assert.ok(collapseAllBtn)
+  await React.act(async () => { collapseAllBtn.click() })
+  assert.equal(collapseAllBtn.getAttribute('aria-label'), '全部展开')
+  assert.equal([...doc.querySelectorAll('.omx-bot-children')].filter(el => !el.parentElement.hasAttribute('hidden')).length, 0)
+  await React.act(async () => { collapseAllBtn.click() })
+  assert.equal(collapseAllBtn.getAttribute('aria-label'), '全部折叠')
+  assert.equal([...doc.querySelectorAll('.omx-bot-children')].filter(el => !el.parentElement.hasAttribute('hidden')).length, 3)
+
+  // Bot right-click inline rename commits updateBot and suppresses hover card
+  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set
+  const waitLine = doc.querySelector('.omx-bot-line button[data-bot-id="b-wait"]').closest('.omx-bot-line')
+  await React.act(async () => {
+    waitLine.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 80 }))
+  })
+  const firstMenuItem = doc.querySelector('.omx-bot-context-menu [role="menuitem"]')
+  assert.match(firstMenuItem.textContent, /重命名/)
+  await React.act(async () => { firstMenuItem.click() })
+  const findInlineRename = () => doc.querySelector('input.omx-bot-inline-rename-input, .omx-bot-inline-rename-input input')
+  const renameInput = findInlineRename()
+  assert.ok(renameInput)
+  assert.equal(doc.querySelector('.omx-bot-hover-popover'), null)
+  assert.equal(waitLine.getAttribute('draggable'), 'false')
+  await React.act(async () => {
+    setter.call(renameInput, '竞品研究员')
+    renameInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    renameInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  assert.ok(calls.some(c => c.action === 'updateBot' && c.botId === 'b-wait' && c.name === '竞品研究员'))
+
+  // Group F2 inline rename Escape cancels without calling updateGroup; Enter commits
+  const groupBtn = doc.querySelector('button[data-row-kind="group"][data-room-id="r-social"]')
+  await React.act(async () => {
+    groupBtn.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'F2', bubbles: true }))
+  })
+  const grpInput = findInlineRename()
+  assert.ok(grpInput)
+  await React.act(async () => {
+    setter.call(grpInput, '取消的群名')
+    grpInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    grpInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  assert.equal(groupRenames.length, 0)
+
+  const groupBtnAgain = doc.querySelector('button[data-row-kind="group"][data-room-id="r-social"]')
+  await React.act(async () => {
+    groupBtnAgain.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'F2', bubbles: true }))
+  })
+  const grpInput2 = findInlineRename()
+  await React.act(async () => {
+    setter.call(grpInput2, '核心运营群')
+    grpInput2.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    grpInput2.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  assert.deepEqual(groupRenames, [{ roomId: 'r-social', patch: { name: '核心运营群' } }])
+
+  // Options menu stays open when toggling filters, hides idle bot and done task
+  const optionsToggle = doc.querySelector('[data-omx-options-toggle="true"]')
+  await React.act(async () => { optionsToggle.click() })
+  const optionsMenu = doc.querySelector('.omx-bot-options-menu')
+  assert.ok(optionsMenu)
+  const hideIdleBtn = [...optionsMenu.querySelectorAll('[role="menuitemcheckbox"]')].find(el => el.textContent.includes('隐藏空闲 Bot'))
+  await React.act(async () => { hideIdleBtn.click() })
+  assert.ok(doc.querySelector('.omx-bot-options-menu'), 'options menu stays open on filter toggle')
+  assert.equal(doc.querySelector('button[data-bot-id="b-idle"]'), null)
+  assert.match(doc.querySelector('.omx-bot-filter-hint')?.textContent ?? '', /已隐藏 1 个 Bot/)
+
+  const hideTasksBtn = [...doc.querySelectorAll('.omx-bot-options-menu [role="menuitemcheckbox"]')].find(el => el.textContent.includes('隐藏已结束任务'))
+  await React.act(async () => { hideTasksBtn.click() })
+  const taskNames = () => [...doc.querySelectorAll('.omx-bot-children .omx-bot-session .omx-bot-row-name')].map(el => el.textContent)
+  assert.equal(taskNames().includes('已完成任务'), false)
+  assert.equal(taskNames().includes('进行中任务'), true)
+
+  const clearBtn = [...doc.querySelectorAll('.omx-bot-options-menu [role="menuitem"]')].find(el => el.textContent.includes('清除筛选'))
+  await React.act(async () => { clearBtn.click() })
+  assert.ok(doc.querySelector('button[data-bot-id="b-idle"]'))
+
+  // Drag-reorder out of smart sort switches to manual and Undo restores smart sort order
+  const srcLine = doc.querySelector('button[data-bot-id="b-idle"]').closest('.omx-bot-line')
+  const dstWrap = doc.querySelector('.omx-bot-row-wrap[data-bot-id="b-wait"]')
+  const dt = { data: {}, setData(k, v) { this.data[k] = v }, getData(k) { return this.data[k] || '' }, effectAllowed: '', dropEffect: '' }
+  const makeDrag = (type, init = {}) => {
+    const ev = new dom.window.Event(type, { bubbles: true, cancelable: true })
+    ev.dataTransfer = dt
+    ev.clientY = init.clientY ?? 0
+    return ev
+  }
+  await React.act(async () => {
+    srcLine.dispatchEvent(makeDrag('dragstart'))
+    dstWrap.dispatchEvent(makeDrag('dragover', { clientY: 0 }))
+    dstWrap.dispatchEvent(makeDrag('drop', { clientY: 0 }))
+    srcLine.dispatchEvent(makeDrag('dragend'))
+  })
+  assert.equal(doc.querySelector('.omx-bot-row-wrap')?.getAttribute('data-bot-id'), 'b-idle')
+  const undoBtn = doc.querySelector('.omx-bot-toast-action')
+  assert.ok(undoBtn)
+  assert.match(doc.querySelector('.omx-bot-toast')?.textContent ?? '', /已切换为手动排序/)
+  await React.act(async () => { undoBtn.click() })
+  assert.equal(doc.querySelector('.omx-bot-row-wrap')?.getAttribute('data-bot-id'), 'b-wait')
 })

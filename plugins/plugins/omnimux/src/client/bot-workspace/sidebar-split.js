@@ -1,10 +1,46 @@
 import { createElement, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  BOTS_HIDDEN_ATTR,
+  BOTS_HIDDEN_STORAGE_KEY,
+  BOTS_RESTORE_ATTR,
+  BOTS_VISIBILITY_EVENT,
+} from '../projects-collapse.js'
 
+export { BOTS_HIDDEN_STORAGE_KEY, BOTS_VISIBILITY_EVENT }
 export const SIDEBAR_BOTS_HEIGHT_STORAGE_KEY = 'omnimux:sidebar:bots-height'
 export const SIDEBAR_BOTS_MIN_HEIGHT = 88
 export const SIDEBAR_PROJECTS_MIN_LIST_HEIGHT = 120
 export const SIDEBAR_BOTS_KEYBOARD_STEP = 8
 const DEFAULT_PROJECTS_HEADER_HEIGHT = 36
+
+export function readPersistedBotsHidden(win = typeof window !== 'undefined' ? window : undefined) {
+  try {
+    return win?.localStorage?.getItem(BOTS_HIDDEN_STORAGE_KEY) === '1'
+  } catch (error) {
+    console.debug?.('[omnimux:sidebar-split] readPersistedBotsHidden failed', error)
+    return false
+  }
+}
+
+export function writePersistedBotsHidden(win, hidden) {
+  const next = Boolean(hidden)
+  try {
+    const storage = win?.localStorage
+    if (storage) {
+      if (next) storage.setItem(BOTS_HIDDEN_STORAGE_KEY, '1')
+      else storage.removeItem(BOTS_HIDDEN_STORAGE_KEY)
+    }
+  } catch (error) {
+    console.debug?.('[omnimux:sidebar-split] writePersistedBotsHidden failed', error)
+  }
+  try {
+    if (typeof win?.dispatchEvent === 'function' && typeof win?.CustomEvent === 'function') {
+      win.dispatchEvent(new win.CustomEvent(BOTS_VISIBILITY_EVENT, { detail: { hidden: next } }))
+    }
+  } catch (error) {
+    console.debug?.('[omnimux:sidebar-split] dispatch BOTS_VISIBILITY_EVENT failed', error)
+  }
+}
 
 /**
  * Clamp the custom Bots pane height inside `[88px, splitHeight - projectsHeaderHeight - 120px]`
@@ -66,18 +102,46 @@ function measureSplitHeight(splitEl) {
   return Number.isFinite(h) && h > 0 ? h : 0
 }
 
-export function SidebarBotsProjectsSplit({ botsSlot, projectsSlot, resizeLabel, resizeTooltip }) {
+export function SidebarBotsProjectsSplit({
+  botsSlot,
+  projectsSlot,
+  resizeLabel,
+  resizeTooltip,
+  restoreBotsLabel = 'Show Bots',
+}) {
   const splitRef = useRef(null)
   const botsPaneRef = useRef(null)
   const projectsPaneRef = useRef(null)
   const dragCleanupRef = useRef(null)
 
   const [customHeight, setCustomHeight] = useState(() => readPersistedBotsHeight())
+  const [botsHidden, setBotsHidden] = useState(() => readPersistedBotsHidden())
   const [dragging, setDragging] = useState(false)
   const [splitMetrics, setSplitMetrics] = useState({
     splitHeight: 0,
     projectsHeaderHeight: DEFAULT_PROJECTS_HEADER_HEIGHT,
   })
+
+  useEffect(() => {
+    const win = splitRef.current?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : undefined)
+    if (!win?.addEventListener) return undefined
+    const onVisibility = event => {
+      const detail = event?.detail
+      if (typeof detail?.hidden === 'boolean') setBotsHidden(detail.hidden)
+      else setBotsHidden(readPersistedBotsHidden(win))
+    }
+    const onStorage = event => {
+      if (event?.key === null || event?.key === BOTS_HIDDEN_STORAGE_KEY) {
+        setBotsHidden(readPersistedBotsHidden(win))
+      }
+    }
+    win.addEventListener(BOTS_VISIBILITY_EVENT, onVisibility)
+    win.addEventListener('storage', onStorage)
+    return () => {
+      win.removeEventListener(BOTS_VISIBILITY_EVENT, onVisibility)
+      win.removeEventListener('storage', onStorage)
+    }
+  }, [])
 
   useEffect(() => {
     const splitEl = splitRef.current
@@ -180,10 +244,17 @@ export function SidebarBotsProjectsSplit({ botsSlot, projectsSlot, resizeLabel, 
     writePersistedBotsHeight(win, next)
   }, [effectiveHeight, handleReset, splitMetrics.splitHeight])
 
+  const handleRestoreBots = useCallback(() => {
+    const win = splitRef.current?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : undefined)
+    setBotsHidden(false)
+    writePersistedBotsHidden(win, false)
+  }, [])
+
   return createElement('div', {
     ref: splitRef,
     className: 'omx-sidebar-split',
     'data-omnimux-split-custom': effectiveHeight !== null ? '1' : '0',
+    [BOTS_HIDDEN_ATTR]: botsHidden ? 'true' : 'false',
     style: effectiveHeight !== null ? { '--omnimux-sidebar-bots-height': `${effectiveHeight}px` } : undefined,
   },
     createElement('div', { ref: botsPaneRef, className: 'omx-sidebar-bots-pane' }, botsSlot),
@@ -203,5 +274,14 @@ export function SidebarBotsProjectsSplit({ botsSlot, projectsSlot, resizeLabel, 
       onKeyDown: handleKeyDown,
     }),
     createElement('div', { ref: projectsPaneRef, className: 'omx-sidebar-projects-pane' }, projectsSlot),
+    botsHidden && createElement('div', { className: 'omx-sidebar-bots-restore-bar' },
+      /* exempt-ui01: compact sidebar restore button matches native workspace row geometry with dsw tokens */
+      createElement('button', {
+        type: 'button',
+        className: 'omx-sidebar-bots-restore-btn',
+        [BOTS_RESTORE_ATTR]: '1',
+        onClick: handleRestoreBots,
+      }, restoreBotsLabel),
+    ),
   )
 }

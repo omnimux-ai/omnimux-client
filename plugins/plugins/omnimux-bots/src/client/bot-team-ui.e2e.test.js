@@ -887,9 +887,10 @@ test('empty state shows dual CTAs and disables 1-click default when no workspace
   const noWs = mountHarness(t, { initialWorkspaces: [] })
   await noWs.mount()
   const noWsBtns = [...noWs.container.querySelectorAll('.omx-bot-onboard-actions button')]
-  assert.deepEqual(noWsBtns.map(b => b.textContent.trim()), ['创建默认主 Bot', '自定义创建'])
+  assert.deepEqual(noWsBtns.map(b => b.textContent.trim()), ['创建主 Bot', '自定义', '跳过'])
   assert.equal(noWsBtns[0].disabled, true)
   assert.equal(noWsBtns[1].disabled, false)
+  assert.equal(noWsBtns[2].disabled, false)
   assert.match(noWs.container.textContent, /请先添加工作区/)
 })
 
@@ -1355,7 +1356,7 @@ test('BotTree treats only-hidden bots as no visible bots so custom creation defa
   await h.mount()
 
   const customBtn = [...h.container.querySelectorAll('.omx-bot-onboard-actions button')][1]
-  assert.equal(customBtn?.textContent?.trim(), '自定义创建')
+  assert.equal(customBtn?.textContent?.trim(), '自定义')
   await h.act(async () => { customBtn.click() })
   await h.flush()
 

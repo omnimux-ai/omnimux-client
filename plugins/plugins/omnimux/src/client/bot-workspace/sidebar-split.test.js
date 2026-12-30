@@ -4,6 +4,7 @@ import { createElement, act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import {
+  BOTS_HIDDEN_STORAGE_KEY,
   SIDEBAR_BOTS_HEIGHT_STORAGE_KEY,
   SIDEBAR_BOTS_KEYBOARD_STEP,
   SIDEBAR_BOTS_MIN_HEIGHT,
@@ -11,7 +12,9 @@ import {
   SidebarBotsProjectsSplit,
   clampBotsSplitHeight,
   readPersistedBotsHeight,
+  readPersistedBotsHidden,
   writePersistedBotsHeight,
+  writePersistedBotsHidden,
 } from './sidebar-split.js'
 import { PROJECTS_COLLAPSE_CSS } from '../projects-collapse.js'
 
@@ -170,11 +173,66 @@ test('SidebarBotsProjectsSplit supports mouse drag clamp, persistence, keyboard 
   })
 })
 
-test('PROJECTS_COLLAPSE_CSS includes dual-pane flex split, 4 fold states, bottom-pinned Projects, and zero forbidden tokens', () => {
+test('persisted Bots hidden state handles storage read, write, event broadcast, restore button, and throwing storage', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'http://localhost/',
+    pretendToBeVisual: true,
+  })
+  dom.window.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  }
+  assert.equal(readPersistedBotsHidden(dom.window), false)
+  writePersistedBotsHidden(dom.window, true)
+  assert.equal(dom.window.localStorage.getItem(BOTS_HIDDEN_STORAGE_KEY), '1')
+  assert.equal(readPersistedBotsHidden(dom.window), true)
+
+  await withDomGlobals(dom, async () => {
+    const container = dom.window.document.getElementById('root')
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(createElement(SidebarBotsProjectsSplit, {
+        botsSlot: createElement('div', { className: 'bots-inner' }, 'Bots'),
+        projectsSlot: createElement('div', { className: 'ws-inner' }, 'Projects'),
+        resizeLabel: 'Resize split',
+        resizeTooltip: 'Drag or double-click',
+        restoreBotsLabel: '开启 Bots 栏',
+      }))
+    })
+    const splitEl = container.querySelector('.omx-sidebar-split')
+    assert.equal(splitEl.getAttribute('data-omnimux-bots-hidden'), 'true')
+    const restoreBtn = container.querySelector('[data-omnimux-bots-restore="1"]')
+    assert.ok(restoreBtn)
+    assert.equal(restoreBtn.textContent, '开启 Bots 栏')
+
+    await act(async () => { restoreBtn.click() })
+    assert.equal(splitEl.getAttribute('data-omnimux-bots-hidden'), 'false')
+    assert.equal(container.querySelector('[data-omnimux-bots-restore="1"]'), null)
+    assert.equal(dom.window.localStorage.getItem(BOTS_HIDDEN_STORAGE_KEY), null)
+
+    await act(async () => { writePersistedBotsHidden(dom.window, true) })
+    assert.equal(splitEl.getAttribute('data-omnimux-bots-hidden'), 'true')
+    await act(async () => { root.unmount() })
+  })
+
+  const throwingWin = {
+    localStorage: {
+      getItem() { throw new Error('SecurityError') },
+      setItem() { throw new Error('QuotaExceededError') },
+      removeItem() { throw new Error('QuotaExceededError') },
+    },
+  }
+  assert.equal(readPersistedBotsHidden(throwingWin), false)
+  assert.doesNotThrow(() => writePersistedBotsHidden(throwingWin, true))
+})
+
+test('PROJECTS_COLLAPSE_CSS includes dual-pane flex split, natural collapsed Projects height, bots-hidden rules, and zero forbidden tokens', () => {
   assert.match(PROJECTS_COLLAPSE_CSS, /\[data-sidebar-scrollport\]:has\(\.omx-sidebar-split\)/)
   assert.match(PROJECTS_COLLAPSE_CSS, /--omnimux-sidebar-bots-max,\s*40%/)
   assert.match(PROJECTS_COLLAPSE_CSS, /--omnimux-sidebar-bots-height/)
-  assert.match(PROJECTS_COLLAPSE_CSS, /margin-top:\s*auto/)
+  assert.match(PROJECTS_COLLAPSE_CSS, /\[data-omnimux-projects-collapsed="true"\][^}]*flex:\s*none/)
+  assert.equal(/\[data-omnimux-projects-collapsed="true"\]\)\s*>\s*\.omx-sidebar-projects-pane\s*\{[^}]*margin-top:\s*auto/.test(PROJECTS_COLLAPSE_CSS), false)
+  assert.match(PROJECTS_COLLAPSE_CSS, /\[data-omnimux-bots-hidden="true"\]/)
   assert.match(PROJECTS_COLLAPSE_CSS, /\[data-omnimux-bots-collapsed="true"\]/)
   assert.equal(PROJECTS_COLLAPSE_CSS.includes('!important'), false)
   assert.equal(/#[0-9a-f]{3,8}\b|rgba?\(/i.test(PROJECTS_COLLAPSE_CSS), false)
