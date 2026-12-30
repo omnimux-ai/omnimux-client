@@ -1,0 +1,27 @@
+{
+  "task": "workbench-opt-in-keep-mounted",
+  "issue": 1577,
+  "date": "2026-12-30",
+  "scope": "opt-in keepMounted default false for OmniMux native sidebar tabs; explicit keepMounted true on omnimux-clip:studio",
+  "verification": {
+    "buildAll": {
+      "status": "pass",
+      "pluginsBuilt": 15
+    },
+    "unitTests": {
+      "clientSharedNativeTabRegistry": "7/7 pass",
+      "omnimuxClipWorkbenchSeat": "4/4 pass",
+      "omnimuxClipProxyTranscodeRerun": "9/9 pass",
+      "omnimuxWorkflowTargeted": "8/8 pass"
+    },
+    "pluginLoad": {
+      "verifyPluginLoad": "15/15 pass",
+      "testPluginLoad": "10/10 pass"
+    },
+    "worktreeWebQa": {
+      "target": "workflow",
+      "status": "pass",
+      "viewport": "1280x713"
+    }
+  }
+}
