@@ -64,3 +64,32 @@
 3. **HTTP 路由**：`GET /omnimux/assets/categories`、`POST /omnimux/assets/categories`（`action: create | rename | delete`）；`/state` 与 `/library` 同步返回 `categories` 与 `custom_categories`。
 4. **Agent 工具**：新增 `assets_manage_categories`（`list` / `create` / `rename` / `delete`，删除强制 `confirm: true`）；放宽 `assets_create`、`assets_update`、`assets_cloud_save` 的 `type` 枚举限制并由 `library.normalizeType` 统一校验；`assets_search` 按 `library.isKnownType(type)` 决定是否同时检索本地库。
 5. **引用兼容**：输出 `@风格/名称`、`@提示词/名称`、`@<自定义分类名>/名称`；所有 5 处解析器保留 `@风格包/`、`@知识包/`、`@素材/`、`@自定义/` 兼容解析。
+
+## 旧标准变更
+
+以下既有测试断言原本锁定「本地仅 6 类且 `material` 折叠到 `custom`」，因本需求将本地内置分类与云端 12 类动态对齐并支持用户自定义分类，按新契约更新：
+
+- `plugins/plugins/omnimux-assets/src/client/AssetsStage.test.js` :: `appends one chip per asset type, rendering only label without count`
+  - 原断言：匹配旧静态 `ASSET_TYPE_KEYS` 遍历渲染 6 个固定胶囊。
+  - 变更理由：本地导航改为动态读取 `resolvedCategories`（云端 12 类 + `提示词` + 自定义分类）并追加 `+ 自定义` 按钮。
+  - 新期望证据：校验 `resolvedCategories`、`resolveCategoryLabel` 与 `data-omnimux-add-custom-category`，且已在隔离浏览器 QA 与 `cloud-favorite-jump.e2e.test.js` 实测通过。
+- `plugins/plugins/omnimux-assets/src/cloud-catalog.test.js` :: `maps all 6 cloud categories to their target local library types`
+  - 原断言：仅覆盖 6 类并将 `material`/`audio` 折叠为 `custom`。
+  - 变更理由：需求要求云端保存到本地时完整保留云端真实分类 ID（含全部 12 类及未来新增分类 ID）。
+  - 新期望证据：覆盖全部 12 个云端分类及 `future_cat` 原样保留，单测通过。
+- `plugins/plugins/omnimux-influencer/src/asset-sync.test.js` :: `downloads character sheet, attaches multiview to root asset, and handles idempotency & name conflicts`
+  - 原断言：预期传入 `assetType: 'material'` 时保存类型为 `'custom'`。
+  - 变更理由：本地分类现已直接包含 `material`（特效素材），不再强制折叠到 `custom`。
+  - 新期望证据：预期保存结果为 `'material'`，`omnimux-influencer` 单测 10/10 通过。
+- `plugins/tests/integration/influencer-assets-sync.test.mjs` :: `auto-ingests character, multiview & styling sheets into real omnimux-assets, resolves preview uploads, and skips video auto-ingest`
+  - 原断言：预期 `influencer_save_asset` 传入 `assetType: 'material'` 时落库为 `'custom'` 且 `custom` 计 2 条。
+  - 变更理由：与本地 12 类对齐，不再将 `material` 改写为 `custom`。
+  - 新期望证据：预期落库为 `'material'`（`material` 计 1 条、`custom` 计 1 条），集成测试通过。
+- `plugins/plugins/omnimux-workflow/src/canvas/bridge/assetsLibraryMapper.test.mjs` :: `6. mapLibraryAssetToSubject 六类 + 未知 → custom`
+  - 原断言：仅识别 6 类且标签为 `风格包`/`知识包`/`自定义`。
+  - 变更理由：画布素材抽屉须与资产库本地 12 类 + `提示词` + `cat_*` 自定义分类及新标签对齐。
+  - 新期望证据：覆盖 14 个内置 ID、`cat_brand12` 自定义 ID、`未分类` 回落与新标签顺序，`omnimux-workflow` 4578/4578 通过。
+- `plugins/plugins/omnimux/src/client/components/asset-picker/picker-model.test.js` :: `keeps the six asset categories`
+  - 原断言：`ASSET_CATEGORIES` 仅含 6 类 `['character', 'scene', 'style', 'prop', 'knowledge', 'custom']`。
+  - 变更理由：对话引用选择器分类标签与本地 12 类 + `knowledge`（提示词）对齐，自定义分类由列表接口动态补充。
+  - 新期望证据：校验 13 项有序分类数组，`picker-model.test.js` 与隔离浏览器 QA 通过。

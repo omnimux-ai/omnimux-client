@@ -953,8 +953,10 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
   )
 
   const setInputValue = (el, val) => {
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
-    setter.call(el, val)
+    el.value = val
+    if (el._valueTracker && typeof el._valueTracker.setValue === 'function') {
+      el._valueTracker.setValue('__omx_prev__')
+    }
     el.dispatchEvent(new window.Event('input', { bubbles: true }))
     el.dispatchEvent(new window.Event('change', { bubbles: true }))
   }
