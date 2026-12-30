@@ -18,5 +18,5 @@
     "skipLibCheck": true,
     "types": []
   },
-  "include": ["src/client/**/*.ts", "src/client/**/*.tsx", "src/contract.ts"]
+  "include": ["src/client/**/*.ts", "src/client/**/*.tsx", "src/sidebar/**/*.ts", "src/sidebar/**/*.tsx", "src/contract.ts"]
 }

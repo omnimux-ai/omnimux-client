@@ -1,3 +1,7 @@
 export { ViewerCard } from './ViewerCard.tsx'
 export { MediaViewerTab } from '../media-viewer/MediaViewerTab.jsx'
 export { FullscreenImagePreview } from '../media-viewer/FullscreenImagePreview.jsx'
+export { SidebarMediaBody, SidebarVideoAction } from '../sidebar/SidebarMediaView.tsx'
+export { SidebarArchiveBody, SidebarSqliteBody, SidebarFontBody } from '../sidebar/SidebarInspectors.tsx'
+export { SidebarTextEditorBody, SidebarEditHeaderAction } from '../sidebar/SidebarTextEditor.tsx'
+export { SidebarUnpreviewableNote } from '../sidebar/SidebarUnpreviewableNote.tsx'

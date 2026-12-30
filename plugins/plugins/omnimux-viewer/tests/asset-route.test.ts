@@ -266,14 +266,21 @@ test('viewer apply() registers ASSET_ROUTE with auth: required and wires connect
     feedModel: false,
     supersedeReadImage: false,
   })
-  equal(registered.length, 1)
+  equal(registered.length, 6)
   equal(registered[0]!.path, ASSET_ROUTE)
-  equal(registered[0]!.auth, 'required')
+  for (const route of registered) {
+    equal(route.auth, 'required')
+  }
 
   const res = new PassThrough() as PassThrough & { statusCode: number; writeHead: (c: number) => unknown }
   res.statusCode = 0
   res.writeHead = (c: number) => { res.statusCode = c; return res }
   await registered[0]!.handler({ method: 'GET', url: ASSET_ROUTE, headers: {} }, res)
   equal(res.statusCode, 503)
+  const sidebarRes = new PassThrough() as PassThrough & { statusCode: number; writeHead: (c: number) => unknown }
+  sidebarRes.statusCode = 0
+  sidebarRes.writeHead = (c: number) => { sidebarRes.statusCode = c; return sidebarRes }
+  await registered[1]!.handler({ method: 'POST', url: registered[1]!.path, headers: {} }, sidebarRes)
+  equal(sidebarRes.statusCode, 503)
   for (const dispose of disposers) dispose()
 })

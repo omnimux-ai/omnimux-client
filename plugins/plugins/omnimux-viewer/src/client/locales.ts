@@ -47,6 +47,31 @@ export type ViewerKey =
   | 'mediaViewer.fullscreen.sendToChat' | 'mediaViewer.fullscreen.videoDialog'
   | 'mediaViewer.fullscreen.videoToolbar' | 'mediaViewer.fullscreen.downloadVideo'
   | 'mediaViewer.fullscreen.annotateVideo'
+  | 'sidebar.title.video' | 'sidebar.title.audio' | 'sidebar.title.image'
+  | 'sidebar.title.opendoc' | 'sidebar.title.archive' | 'sidebar.title.sqlite'
+  | 'sidebar.title.font' | 'sidebar.title.editor'
+  | 'sidebar.loading' | 'sidebar.loadFailed' | 'sidebar.truncated'
+  | 'sidebar.decoderUnavailable' | 'sidebar.converterUnavailable' | 'sidebar.remoteUnsupported'
+  | 'sidebar.videoCodecError' | 'sidebar.audioCodecError' | 'sidebar.audioLoop'
+  | 'sidebar.zoomFit' | 'sidebar.convertedPng' | 'sidebar.rtfTextFallback'
+  | 'sidebar.sendToClip' | 'sidebar.search' | 'sidebar.prevPage' | 'sidebar.nextPage'
+  | 'sidebar.colPath' | 'sidebar.colSize' | 'sidebar.colStatus' | 'sidebar.colName' | 'sidebar.colType'
+  | 'sidebar.archiveReadOnly' | 'sidebar.archiveItems' | 'sidebar.archiveUnsafeWarning'
+  | 'sidebar.archiveFilterPlaceholder' | 'sidebar.archivePathTraversal'
+  | 'sidebar.archiveEncrypted' | 'sidebar.archiveSafe' | 'sidebar.archiveUnavailable'
+  | 'sidebar.sqliteData' | 'sidebar.sqliteSchema' | 'sidebar.sqliteEmpty'
+  | 'sidebar.sqliteInvalid' | 'sidebar.sqliteSearchPlaceholder' | 'sidebar.sqlitePageInfo'
+  | 'sidebar.fontSamplePlaceholder'
+  | 'sidebar.editorTitle' | 'sidebar.editorOpen' | 'sidebar.editorSave' | 'sidebar.editorSaving'
+  | 'sidebar.editorSaved' | 'sidebar.editorSaveFailed' | 'sidebar.editorRevert'
+  | 'sidebar.editorDirty' | 'sidebar.editorReadOnly' | 'sidebar.editorConflict'
+  | 'sidebar.editorLoadLatest' | 'sidebar.editorOverwrite'
+  | 'sidebar.editorModeEdit' | 'sidebar.editorModeSplit' | 'sidebar.editorModePreview'
+  | 'sidebar.jsonValid' | 'sidebar.jsonInvalid'
+  | 'sidebar.csvGrid' | 'sidebar.csvSource' | 'sidebar.csvAddRow' | 'sidebar.csvAddCol' | 'sidebar.csvDeleteRow'
+  | 'sidebar.unpreviewable.label' | 'sidebar.unpreviewable.executable'
+  | 'sidebar.unpreviewable.diskImage' | 'sidebar.unpreviewable.design'
+  | 'sidebar.unpreviewable.iwork' | 'sidebar.unpreviewable.fontLegacy'
 
 /** Simplified Chinese copy. */
 export const zh: Record<ViewerKey, string> = {
@@ -144,6 +169,78 @@ export const zh: Record<ViewerKey, string> = {
   'mediaViewer.fullscreen.videoToolbar': '视频批注工具',
   'mediaViewer.fullscreen.downloadVideo': '下载视频',
   'mediaViewer.fullscreen.annotateVideo': '多帧批注',
+  'sidebar.title.video': '视频预览',
+  'sidebar.title.audio': '音频预览',
+  'sidebar.title.image': '图像预览',
+  'sidebar.title.opendoc': '文档预览',
+  'sidebar.title.archive': '压缩包目录',
+  'sidebar.title.sqlite': '数据库浏览',
+  'sidebar.title.font': '字体样例',
+  'sidebar.title.editor': '编辑',
+  'sidebar.loading': '正在加载内容',
+  'sidebar.loadFailed': '无法加载该文件预览',
+  'sidebar.truncated': '内容已按上限截断',
+  'sidebar.decoderUnavailable': '当前系统缺少该图片格式的解码器，请点击打开使用外部应用查看',
+  'sidebar.converterUnavailable': '当前环境缺少 LibreOffice 转换组件，请点击打开使用外部应用查看',
+  'sidebar.remoteUnsupported': '暂不支持在右侧直接预览或编辑远程主机文件',
+  'sidebar.videoCodecError': '当前浏览器内核不支持此视频编码，请点击右上角打开使用系统播放器查看',
+  'sidebar.audioCodecError': '当前浏览器内核不支持此音频编码，请点击右上角打开使用系统播放器查看',
+  'sidebar.audioLoop': '循环播放',
+  'sidebar.zoomFit': '适应',
+  'sidebar.convertedPng': '已转换预览',
+  'sidebar.rtfTextFallback': '纯文本提取视图',
+  'sidebar.sendToClip': '发送到剪辑',
+  'sidebar.search': '搜索',
+  'sidebar.prevPage': '上一页',
+  'sidebar.nextPage': '下一页',
+  'sidebar.colPath': '路径',
+  'sidebar.colSize': '大小',
+  'sidebar.colStatus': '状态',
+  'sidebar.colName': '列名',
+  'sidebar.colType': '类型',
+  'sidebar.archiveReadOnly': '只读目录（不解压落盘）',
+  'sidebar.archiveItems': '个条目',
+  'sidebar.archiveUnsafeWarning': '发现路径穿越风险',
+  'sidebar.archiveFilterPlaceholder': '按文件名筛选条目',
+  'sidebar.archivePathTraversal': '路径穿越',
+  'sidebar.archiveEncrypted': '已加密',
+  'sidebar.archiveSafe': '安全',
+  'sidebar.archiveUnavailable': '当前系统缺少该压缩格式的只读检视工具',
+  'sidebar.sqliteData': '数据',
+  'sidebar.sqliteSchema': '结构',
+  'sidebar.sqliteEmpty': '该数据库暂无表或视图',
+  'sidebar.sqliteInvalid': '该文件不是有效的 SQLite 3 数据库',
+  'sidebar.sqliteSearchPlaceholder': '在当前表中搜索关键词',
+  'sidebar.sqlitePageInfo': '显示第',
+  'sidebar.fontSamplePlaceholder': '输入自定义排版样例文字',
+  'sidebar.editorTitle': '文件编辑',
+  'sidebar.editorOpen': '编辑',
+  'sidebar.editorSave': '保存',
+  'sidebar.editorSaving': '保存中',
+  'sidebar.editorSaved': '已保存',
+  'sidebar.editorSaveFailed': '保存失败',
+  'sidebar.editorRevert': '还原',
+  'sidebar.editorDirty': '有未保存更改',
+  'sidebar.editorReadOnly': '该文件位于工作区根目录外，当前为只读模式',
+  'sidebar.editorConflict': '文件已在外部更新，直接保存会覆盖最新内容',
+  'sidebar.editorLoadLatest': '加载最新',
+  'sidebar.editorOverwrite': '强制覆盖保存',
+  'sidebar.editorModeEdit': '编辑',
+  'sidebar.editorModeSplit': '分栏',
+  'sidebar.editorModePreview': '预览',
+  'sidebar.jsonValid': 'JSON 有效',
+  'sidebar.jsonInvalid': 'JSON 语法错误',
+  'sidebar.csvGrid': '表格',
+  'sidebar.csvSource': '源码',
+  'sidebar.csvAddRow': '新增行',
+  'sidebar.csvAddCol': '新增列',
+  'sidebar.csvDeleteRow': '删除',
+  'sidebar.unpreviewable.label': '格式说明',
+  'sidebar.unpreviewable.executable': '可执行程序或编译产物不支持应用内预览',
+  'sidebar.unpreviewable.diskImage': '磁盘镜像文件不支持应用内预览，请使用系统工具打开',
+  'sidebar.unpreviewable.design': '专有设计稿文件不支持直接预览，请使用对应设计软件打开',
+  'sidebar.unpreviewable.iwork': '苹果办公文档格式暂不支持内嵌预览，请使用对应应用打开',
+  'sidebar.unpreviewable.fontLegacy': '该旧版字体格式不支持浏览器直接渲染',
 }
 
 /** English copy. */
@@ -242,4 +339,76 @@ export const en: Record<ViewerKey, string> = {
   'mediaViewer.fullscreen.videoToolbar': 'Video annotation tools',
   'mediaViewer.fullscreen.downloadVideo': 'Download video',
   'mediaViewer.fullscreen.annotateVideo': 'Annotate frames',
+  'sidebar.title.video': 'Video preview',
+  'sidebar.title.audio': 'Audio preview',
+  'sidebar.title.image': 'Image preview',
+  'sidebar.title.opendoc': 'Document preview',
+  'sidebar.title.archive': 'Archive contents',
+  'sidebar.title.sqlite': 'SQLite browser',
+  'sidebar.title.font': 'Font specimen',
+  'sidebar.title.editor': 'Edit',
+  'sidebar.loading': 'Loading content',
+  'sidebar.loadFailed': 'Unable to load preview',
+  'sidebar.truncated': 'Output truncated at limit',
+  'sidebar.decoderUnavailable': 'No local decoder is available for this image format. Open it in an external app.',
+  'sidebar.converterUnavailable': 'LibreOffice converter is unavailable. Open this file in an external app.',
+  'sidebar.remoteUnsupported': 'Remote host preview and editing are not supported here.',
+  'sidebar.videoCodecError': 'This browser engine cannot decode the video codec. Open it with a system player.',
+  'sidebar.audioCodecError': 'This browser engine cannot decode the audio codec. Open it with a system player.',
+  'sidebar.audioLoop': 'Loop',
+  'sidebar.zoomFit': 'Fit',
+  'sidebar.convertedPng': 'Converted preview',
+  'sidebar.rtfTextFallback': 'Extracted text view',
+  'sidebar.sendToClip': 'Send to Clip',
+  'sidebar.search': 'Search',
+  'sidebar.prevPage': 'Previous',
+  'sidebar.nextPage': 'Next',
+  'sidebar.colPath': 'Path',
+  'sidebar.colSize': 'Size',
+  'sidebar.colStatus': 'Status',
+  'sidebar.colName': 'Column',
+  'sidebar.colType': 'Type',
+  'sidebar.archiveReadOnly': 'Read-only listing (never extracts)',
+  'sidebar.archiveItems': 'entries',
+  'sidebar.archiveUnsafeWarning': 'Unsafe traversal entries detected',
+  'sidebar.archiveFilterPlaceholder': 'Filter entries by filename',
+  'sidebar.archivePathTraversal': 'Traversal',
+  'sidebar.archiveEncrypted': 'Encrypted',
+  'sidebar.archiveSafe': 'Safe',
+  'sidebar.archiveUnavailable': 'No list-only inspector is available for this archive format.',
+  'sidebar.sqliteData': 'Data',
+  'sidebar.sqliteSchema': 'Schema',
+  'sidebar.sqliteEmpty': 'No tables or views in this database',
+  'sidebar.sqliteInvalid': 'This file is not a valid SQLite 3 database.',
+  'sidebar.sqliteSearchPlaceholder': 'Search current table',
+  'sidebar.sqlitePageInfo': 'Rows',
+  'sidebar.fontSamplePlaceholder': 'Type custom specimen text',
+  'sidebar.editorTitle': 'File editor',
+  'sidebar.editorOpen': 'Edit',
+  'sidebar.editorSave': 'Save',
+  'sidebar.editorSaving': 'Saving',
+  'sidebar.editorSaved': 'Saved',
+  'sidebar.editorSaveFailed': 'Save failed',
+  'sidebar.editorRevert': 'Revert',
+  'sidebar.editorDirty': 'Unsaved changes',
+  'sidebar.editorReadOnly': 'This file is outside the workspace root and is read-only.',
+  'sidebar.editorConflict': 'File changed externally. Saving now would overwrite newer changes.',
+  'sidebar.editorLoadLatest': 'Load latest',
+  'sidebar.editorOverwrite': 'Overwrite anyway',
+  'sidebar.editorModeEdit': 'Edit',
+  'sidebar.editorModeSplit': 'Split',
+  'sidebar.editorModePreview': 'Preview',
+  'sidebar.jsonValid': 'Valid JSON',
+  'sidebar.jsonInvalid': 'Invalid JSON',
+  'sidebar.csvGrid': 'Table',
+  'sidebar.csvSource': 'Source',
+  'sidebar.csvAddRow': 'Add row',
+  'sidebar.csvAddCol': 'Add column',
+  'sidebar.csvDeleteRow': 'Delete',
+  'sidebar.unpreviewable.label': 'Format note',
+  'sidebar.unpreviewable.executable': 'Executable or compiled binary files cannot be previewed inline.',
+  'sidebar.unpreviewable.diskImage': 'Disk image files cannot be previewed inline. Open with a system utility.',
+  'sidebar.unpreviewable.design': 'Proprietary design files require their native editor.',
+  'sidebar.unpreviewable.iwork': 'Apple iWork documents are not supported inline. Open with the native app.',
+  'sidebar.unpreviewable.fontLegacy': 'Legacy font format is not supported by the browser renderer.',
 }
