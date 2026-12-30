@@ -37,6 +37,16 @@ function trimLru(map, limit) {
   }
 }
 
+function sliceWithoutSplittingSurrogate(text, maxLen) {
+  if (text.length <= maxLen) return text
+  let end = maxLen
+  if (end > 0) {
+    const code = text.charCodeAt(end - 1)
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1
+  }
+  return text.slice(0, end)
+}
+
 /**
  * Normalize untrusted text for single-line inclusion inside `<omnimux-context kind="fact">`.
  * Escapes embedded `omnimux-context` tags so reference content cannot break out of the fence.
@@ -51,7 +61,7 @@ export function sanitizeFactText(value, maxLen) {
     .replace(/\s+/g, ' ')
     .trim()
   if (!stripped) return ''
-  return stripped.length > maxLen ? `${stripped.slice(0, maxLen - 1)}…` : stripped
+  return stripped.length > maxLen ? `${sliceWithoutSplittingSurrogate(stripped, maxLen - 1)}…` : stripped
 }
 
 function canonicalize(value) {
@@ -128,9 +138,11 @@ function summarizeWorkflow(workflow) {
   return chain || `${count} nodes`
 }
 
-function normalizeResolvedEntry(detail) {
+function normalizeResolvedEntry(detail, fallbackId = '') {
+  const rawId = typeof detail?.id === 'string' ? detail.id.trim() : ''
+  const id = SAFE_ID_RE.test(rawId) ? rawId : (SAFE_ID_RE.test(fallbackId) ? fallbackId : sanitizeFactText(rawId || fallbackId, 128))
   return {
-    id: sanitizeFactText(detail?.id || '', 128),
+    id,
     digest: computeTemplateDigest(detail),
     title: sanitizeFactText(detail?.title || detail?.titleEn || detail?.id || '', 96),
     categorySlug: sanitizeFactText(detail?.categorySlug || '', 48),
@@ -169,7 +181,7 @@ export function createTemplatePrebindingStore({
       try {
         const detail = typeof resolveTemplate === 'function' ? resolveTemplate(id) : null
         if (detail && typeof detail === 'object') {
-          resolved.push(normalizeResolvedEntry({ ...detail, id: detail.id || id }))
+          resolved.push(normalizeResolvedEntry(detail, id))
         } else {
           unresolvedIds.push(id)
         }
@@ -238,7 +250,7 @@ export function formatTemplatePrebindingContext(binding) {
 
   const suffix = `\n…\n${CLOSING_TAG}`
   const bodyBudget = Math.max(0, MAX_PREBINDING_CHARS - suffix.length)
-  return `${text.slice(0, bodyBudget)}${suffix}`
+  return `${sliceWithoutSplittingSurrogate(text, bodyBudget)}${suffix}`
 }
 
 /**

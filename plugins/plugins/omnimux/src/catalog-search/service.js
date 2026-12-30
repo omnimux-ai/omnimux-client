@@ -424,9 +424,10 @@ export async function searchUnifiedCatalog(ctx, args = {}, exec = {}) {
               status: 'ok',
               total: res.total,
               items: res.items.map((item) => {
-                const previewUrl = sanitizePreviewUrl(item.thumbnailUrl)
+                const { thumbnailUrl, ...rest } = item
+                const previewUrl = sanitizePreviewUrl(thumbnailUrl)
                 return {
-                  ...item,
+                  ...rest,
                   ...(previewUrl ? { previewUrl } : {}),
                 }
               }),

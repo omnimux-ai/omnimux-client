@@ -32,17 +32,23 @@ export function buildReferenceNavigationHint(text) {
   if (references.length === 0) return ''
   const templateIds = []
   const nonTemplateRefs = []
+  let hasTemplateRef = false
   for (const ref of references) {
     const classified = classifyVirtualReference(ref)
-    if (classified.kind === 'template' && classified.templateId) {
-      templateIds.push(classified.templateId)
+    if (classified.kind === 'template') {
+      hasTemplateRef = true
+      if (classified.templateId) templateIds.push(classified.templateId)
     } else {
       nonTemplateRefs.push(ref)
     }
   }
-  const firstTemplateId = templateIds[0] || ''
-  const templateLine = templateIds.length > 0
-    ? `模板引用（.tpl）的摘要已作为只读参考事实预绑定到会话上下文；如需完整双语提示词、工作流或 manifest，请调用 omnimux_catalog_search({ detail_id: "${firstTemplateId}" }) 读取，不要把 .tpl 当作普通媒体文件传入生成或分析工具。`
+  const detailCalls = templateIds
+    .map((id) => `omnimux_catalog_search({ detail_id: "${id}" })`)
+    .join('、')
+  const templateLine = hasTemplateRef
+    ? (detailCalls
+        ? `模板引用（.tpl）的摘要已作为只读参考事实预绑定到会话上下文；如需完整双语提示词、工作流或 manifest，请调用 ${detailCalls} 读取，不要把 .tpl 当作普通媒体文件传入生成或分析工具。`
+        : '模板引用（.tpl）不是普通媒体文件，请勿传入生成或分析工具。')
     : ''
   if (nonTemplateRefs.length === 0) {
     return [

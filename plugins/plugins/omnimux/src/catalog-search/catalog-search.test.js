@@ -367,6 +367,7 @@ test('searchUnifiedCatalog exposes sanitized visual previews that resolve cleanl
   assert.equal(res.ok, true)
   const tplWithPreview = res.buckets.templates.items.find((it) => Boolean(it.previewUrl))
   assert.ok(tplWithPreview, 'template items should include sanitized previewUrl')
+  assert.equal(Object.hasOwn(tplWithPreview, 'thumbnailUrl'), false, 'raw thumbnailUrl must not be leaked alongside previewUrl')
   const cloudOk = res.buckets.assets.items.find((it) => it.id === 'cloud-ok-1')
   const cloudUnsafe = res.buckets.assets.items.find((it) => it.id === 'cloud-unsafe-1')
   const localAsset = res.buckets.assets.items.find((it) => it.id === 'asset-local-1')

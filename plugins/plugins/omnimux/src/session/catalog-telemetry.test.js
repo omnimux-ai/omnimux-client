@@ -103,6 +103,25 @@ test('createCatalogTelemetry tracks search hits, zero-hit, detail, instantiate, 
   assert.equal(serializedLogs.includes('ANOTHER_PRIVATE_QUERY'), false)
   assert.equal(serializedLogs.includes('SECRET_PROMPT_XYZ'), false)
   assert.equal(serializedLogs.includes('SECRET_TPL'), false)
+
+  // Failed workflow_templates, omnimux_catalog_search, and creative_brief calls are ignored
+  assert.equal(
+    telemetry.recordToolResult('sess-fail', 'workflow_templates', jsonResult({ error: 'confirmation-required', message: 'need confirm' })),
+    null,
+  )
+  assert.equal(
+    telemetry.recordToolResult('sess-fail', 'omnimux_catalog_search', jsonResult({ ok: false, error: 'invalid-limit' })),
+    null,
+  )
+  assert.equal(
+    telemetry.recordToolResult('sess-fail', 'omnimux_ask_creative_brief', jsonResult({ ok: false, error: 'no-interactive-client' })),
+    null,
+  )
+  telemetry.recordToolResult('sess-fail', 'omnimux_video_submit', jsonResult({ ok: true }))
+  const failStats = telemetry.getSessionStats('sess-fail')
+  assert.equal(failStats?.searchCalls, 0)
+  assert.equal(failStats?.briefCalls, 0)
+  assert.equal(failStats?.skippedDiscoveryGenerations, 1)
 })
 
 test('mountCatalogTelemetry subscribes to tools/result and cleans up on session/disposed', () => {

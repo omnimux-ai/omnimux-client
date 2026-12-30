@@ -410,13 +410,23 @@ export function createWorkflowTemplatesTool(deps: WorkflowAgentDeps): AgentToolS
         }
 
         let workspaceId: string;
+        let createdWorkspace = false;
+        let createdWorkspaceName: string | undefined;
         let existingNodes: readonly { position?: { x?: number; y?: number } }[] = [];
         if (args.create_workspace === true) {
           const wsName = readString(args, 'workspace_name') ?? found.name;
-          const created = deps.store.create(wsName);
-          workspaceId = created.id;
-          existingNodes = created.nodes;
-          await bindCanvasWorkspaceProject(deps, workspaceId, created.name, sessionContext);
+          if (wsName.length > MAX_TEMPLATE_NAME_LENGTH) {
+            return errorBody('invalid-args', `workspace_name must be at most ${MAX_TEMPLATE_NAME_LENGTH} characters`);
+          }
+          try {
+            const created = deps.store.create(wsName);
+            workspaceId = created.id;
+            createdWorkspace = true;
+            createdWorkspaceName = created.name;
+            existingNodes = created.nodes;
+          } catch (err) {
+            return errorBody('workspace-create-failed', err instanceof Error ? err.message : String(err));
+          }
         } else {
           const target = resolveTargetWorkspaceId(deps.store, args, resolveOpts);
           if ('error' in target) return target;
@@ -434,11 +444,22 @@ export function createWorkflowTemplatesTool(deps: WorkflowAgentDeps): AgentToolS
           mutationContext(deps),
         );
         if (!mutation.ok) {
+          if (createdWorkspace) {
+            try {
+              deps.store.remove(workspaceId);
+            } catch (err) {
+              console.debug('[omnimux-workflow] failed to rollback orphan workspace:', workspaceId, err instanceof Error ? err.message : String(err));
+            }
+          }
           return {
             error: mutation.error,
             message: mutation.message,
             ...(mutation.reasonCode ? { reasonCode: mutation.reasonCode } : {}),
           };
+        }
+
+        if (createdWorkspace) {
+          await bindCanvasWorkspaceProject(deps, workspaceId, createdWorkspaceName, sessionContext);
         }
 
         return {
@@ -490,6 +511,24 @@ export function createWorkflowTemplatesTool(deps: WorkflowAgentDeps): AgentToolS
         }
         const nodeIdSet = new Set(selectedNodes.map((n) => n.id));
         const selectedEdges = snapshot.edges.filter((e) => nodeIdSet.has(e.source) && nodeIdSet.has(e.target));
+        const cleanedNodes = cloneJson(selectedNodes).map((node) => {
+          const rawData = node.data && typeof node.data === 'object' && !Array.isArray(node.data)
+            ? ({ ...(node.data as Record<string, unknown>) })
+            : null;
+          if (!rawData?.upstreamBindings || typeof rawData.upstreamBindings !== 'object' || Array.isArray(rawData.upstreamBindings)) {
+            return node;
+          }
+          const keptBindings: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(rawData.upstreamBindings as Record<string, unknown>)) {
+            if (typeof v !== 'string' || nodeIdSet.has(v)) keptBindings[k] = v;
+          }
+          if (Object.keys(keptBindings).length > 0) {
+            rawData.upstreamBindings = keptBindings;
+          } else {
+            delete rawData.upstreamBindings;
+          }
+          return { ...node, data: rawData };
+        });
         const tags = Array.isArray(args.tags)
           ? args.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map((t) => t.trim())
           : undefined;
@@ -498,7 +537,7 @@ export function createWorkflowTemplatesTool(deps: WorkflowAgentDeps): AgentToolS
           name,
           description,
           ...(tags ? { tags } : {}),
-          nodes: cloneJson(selectedNodes) as unknown as WorkflowTemplate['nodes'],
+          nodes: cleanedNodes as unknown as WorkflowTemplate['nodes'],
           edges: cloneJson(selectedEdges) as unknown as WorkflowTemplate['edges'],
         });
         return {

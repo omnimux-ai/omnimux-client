@@ -63,6 +63,10 @@ test('sanitizeFactText and formatTemplatePrebindingContext guard tag breakout an
   assert.equal(escaped.includes('</omnimux-context>'), false)
   assert.equal(escaped.includes('<omnimux-context'), false)
 
+  // Truncation boundary landing on a UTF-16 emoji surrogate pair must not emit a lone surrogate
+  const emojiCut = sanitizeFactText('a😀b', 3)
+  assert.equal(emojiCut, 'a…')
+
   assert.equal(formatTemplatePrebindingContext(undefined), '')
   assert.equal(formatTemplatePrebindingContext({ resolved: [] }), '')
 

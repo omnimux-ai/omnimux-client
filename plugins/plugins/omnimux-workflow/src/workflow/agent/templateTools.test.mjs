@@ -76,7 +76,7 @@ test('workflow_templates tool schema stays compact and avoids forbidden DSH keyw
 });
 
 test('workflow_templates covers list, get, instantiate, save, and delete lifecycle safely', async () => {
-  const { store, templates, tool, cleanup } = makeDeps();
+  const { dir, store, templates, tool, cleanup } = makeDeps();
   try {
     // 1. list built-ins (10)
     const listAll = await tool.execute({ action: 'list' });
@@ -210,6 +210,61 @@ test('workflow_templates covers list, get, instantiate, save, and delete lifecyc
     });
     assert.equal(delOk.ok, true);
     assert.equal(templates.get(saved.template.id), null);
+
+    // 8. create_workspace rejects overlong workspace_name without throwing
+    const longNameOut = await tool.execute({
+      action: 'instantiate',
+      template_id: 'app-builtin-product-video',
+      create_workspace: true,
+      workspace_name: 'a'.repeat(201),
+    });
+    assert.equal(longNameOut.error, 'invalid-args');
+
+    // 9. save subset strips upstreamBindings targeting excluded nodes
+    const subsetSource = store.get(emptyWs.id);
+    const genNode = subsetSource.nodes.find((n) => n.data?.nodeKind === 'generate');
+    const keptOther = subsetSource.nodes.find((n) => n.id !== genNode.id && !Object.values(genNode.data.upstreamBindings).includes(n.id));
+    assert.ok(genNode && keptOther);
+    const subsetSaved = await tool.execute({
+      action: 'save',
+      workspace_id: emptyWs.id,
+      name: '裁剪子图绑定校验',
+      node_ids: [genNode.id, keptOther.id],
+    });
+    assert.equal(subsetSaved.ok, true);
+    const savedGen = templates.get(subsetSaved.template.id).nodes.find((n) => n.id === genNode.id);
+    assert.equal(savedGen.data.upstreamBindings, undefined);
+
+    // 10. create_workspace rolls back orphan workspace & skips project bind when mutation fails
+    const badTpl = templates.save({
+      name: '自环异常模板',
+      nodes: [
+        { id: 'x1', type: 'material', position: { x: 0, y: 0 }, data: { materialType: 'text', nodeKind: 'import' } },
+        { id: 'x2', type: 'material', position: { x: 200, y: 0 }, data: { materialType: 'text', nodeKind: 'import' } },
+      ],
+      edges: [
+        { id: 'e_self', source: 'x1', target: 'x1' },
+      ],
+    });
+    let bindCalled = 0;
+    const rollbackTool = createWorkflowTemplatesTool({
+      store,
+      templates,
+      executionManager: {},
+      mediaDir: join(dir, 'media'),
+      bindWorkspaceProject: async () => { bindCalled += 1; },
+      getCatalog: () => null,
+    });
+    const beforeCount = store.list().length;
+    const rollbackOut = await rollbackTool.execute({
+      action: 'instantiate',
+      template_id: badTpl.id,
+      create_workspace: true,
+      workspace_name: '应回滚画布',
+    });
+    assert.ok(rollbackOut.error);
+    assert.equal(store.list().length, beforeCount, 'failed instantiate must remove orphan workspace');
+    assert.equal(bindCalled, 0, 'failed instantiate must not bind orphan workspace to project');
   } finally {
     cleanup();
   }

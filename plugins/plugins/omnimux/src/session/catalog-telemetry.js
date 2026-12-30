@@ -74,7 +74,7 @@ function parseEnvelopeMeta(result, logger = null) {
         hitCount = parsed.items.length
       }
       return {
-        ok: typeof parsed.ok === 'boolean' ? parsed.ok : !result?.isError,
+        ok: typeof parsed.ok === 'boolean' ? parsed.ok : !(result?.isError || Boolean(parsed.error)),
         mode: typeof parsed.mode === 'string' ? parsed.mode : '',
         action: typeof parsed.action === 'string' ? parsed.action : '',
         status: typeof parsed.status === 'string' ? parsed.status : '',
@@ -91,26 +91,33 @@ function parseEnvelopeMeta(result, logger = null) {
 }
 
 function classifyToolOutcome(toolName, meta, isError) {
-  if (BRIEF_TOOLS.has(toolName)) {
-    return { kind: 'brief', status: meta?.status || (isError ? 'error' : '') }
-  }
   if (GENERATION_TOOLS.has(toolName)) {
     return { kind: 'generation' }
   }
+  const failed = isError || meta?.ok === false
+  if (BRIEF_TOOLS.has(toolName)) {
+    if (failed) return { kind: 'other' }
+    return { kind: 'brief', status: meta?.status || '' }
+  }
   if (toolName === 'omnimux_catalog_search') {
+    if (failed) return { kind: 'other' }
     if (meta?.mode === 'detail') return { kind: 'detail' }
-    return { kind: 'search', hitCount: meta?.hitCount ?? null }
+    if (meta?.mode === 'search') return { kind: 'search', hitCount: meta?.hitCount ?? null }
+    return { kind: 'other' }
   }
   if (toolName === 'workflow_templates') {
+    if (failed) return { kind: 'other' }
     if (meta?.action === 'get') return { kind: 'detail' }
-    if (meta?.action === 'instantiate') return { kind: 'instantiate', ok: meta?.ok === true && !isError }
-    if (meta?.action === 'save' || meta?.action === 'delete') return { kind: 'other' }
-    return { kind: 'search', hitCount: meta?.hitCount ?? null }
+    if (meta?.action === 'instantiate') return { kind: 'instantiate', ok: true }
+    if (meta?.action === 'list') return { kind: 'search', hitCount: meta?.hitCount ?? null }
+    return { kind: 'other' }
   }
   if (DISCOVERY_DETAIL_TOOLS.has(toolName)) {
+    if (failed) return { kind: 'other' }
     return { kind: 'detail' }
   }
   if (DISCOVERY_SEARCH_TOOLS.has(toolName)) {
+    if (failed) return { kind: 'other' }
     return { kind: 'search', hitCount: meta?.hitCount ?? null }
   }
   return { kind: 'other' }
