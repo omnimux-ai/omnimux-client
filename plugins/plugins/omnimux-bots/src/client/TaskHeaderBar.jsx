@@ -15,6 +15,7 @@ import {
   workerDockPillGlyph,
 } from './worker-dock-helpers.js'
 import { ApprovalRejectEditor } from './AttentionInbox.jsx'
+import { FirstRunBootCard } from './FirstRunBootCard.jsx'
 import { focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
 import { TaskReportModal, errorKey } from './commands.jsx'
 import {
@@ -767,9 +768,10 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
   </div>
 }
 
-export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsClientProp, openSession }) {
+export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks, botsClient: botsClientProp, openSession }) {
   const botsClient = botsClientProp ?? hooks?.bots
   const snapshot = useResolvedSnapshot(useBots, botsClient)
+  const sessionStatus = useResolvedStatus(useSessionStatus, sessionId)
   const bots = snapshot?.bots ?? []
   const match = ownSession(bots, sessionId)
   const botId = match?.bot?.id
@@ -1059,8 +1061,9 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
     return undefined
   }, [dockOpen, hasWorkerDock, openSteerTaskId, displayedTasks.length, displayedWorks.length, rejectingId, approvalIdx, pausedIdx])
 
+  const showFirstRunCard = Boolean(match?.bot && !match.task && match.bot.firstRun === true)
   if (!match || !snapshot) return null
-  if (!hasWorkerDock && paused.length === 0 && approvals.length === 0) return null
+  if (!showFirstRunCard && !hasWorkerDock && paused.length === 0 && approvals.length === 0) return null
 
   const readOnly = snapshot.readOnly === true
   const botNameById = new Map(bots.map(b => [b.id, b.name]))
@@ -1129,6 +1132,17 @@ export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsC
   }
 
   return <section className="omx-task-dock" aria-label={t('taskDockLabel')}>
+    {showFirstRunCard && (
+      <FirstRunBootCard
+        bot={match.bot}
+        activity={snapshot.botActivity?.[match.bot.id]}
+        sessionStatus={sessionStatus}
+        readOnly={readOnly}
+        botsClient={botsClient}
+        t={t}
+        lang={activeLang}
+      />
+    )}
     {readOnly && <p className="omx-bot-caption">{t('readOnlyWindowHint')}</p>}
     {actionError && <p className="omx-task-error" role="alert">{t(errorKey(actionError))}</p>}
 

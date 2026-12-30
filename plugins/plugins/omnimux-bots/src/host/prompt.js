@@ -25,6 +25,23 @@ const MAIN_RULES = [
   '- Call omnimux_bot_stop to interrupt a non-private Bot turn or background task when asked.',
 ].join('\n')
 
+const FIRST_RUN_RULES = [
+  '## First-run guidance',
+  '- This Bot is in its first-run session. Follow these rules only until the first real user turn finishes:',
+  '- On the synthetic first-run kickoff signal: do not call any tools, do not read files, do not repeat your name, role, or template summary, and do not list a feature menu. Reply with one warm, concise greeting sentence ending in a single focused question about what to work on first.',
+  '- On the user\'s first real message: if one key target (project, account, product link, or topic) is missing, ask only that one question. Otherwise immediately deliver one concrete, small, real result inside your read-only or draft boundaries.',
+  '- After delivering that first small result, call omnimux_bot_update (without bot_id) to save the agreed focus into your instructions while preserving any existing "## 边界约定" or "## Boundaries" section. Confirm in one short sentence that it is saved and editable anytime.',
+  '- Never give unsolicited feature tours or ask vague meta-questions such as how the user wants future reports formatted.',
+].join('\n')
+
+/** Return dynamic first-run rules strictly for active foreground own chats in first-run state. */
+export function renderFirstRunRules(owner) {
+  if (!owner || owner.blocked || !owner.bot) return ''
+  if (owner.foreground !== true || owner.task || owner.groupMember) return ''
+  if (owner.bot.firstRun !== true) return ''
+  return FIRST_RUN_RULES
+}
+
 export function formatExtraFoldersSection(dirs) {
   if (!Array.isArray(dirs) || dirs.length === 0) return ''
   const capped = dirs.slice(0, MAX_EXTRA_DIRS)
@@ -143,9 +160,24 @@ export function mountBotPrompts(ctx, { ownerOf, isMain, extraDirsOfSession, botO
     },
   })
 
+  // Dynamic per-turn first-run guidance uses systemPrompt.context exclusively so
+  // static TEAM_RULES and identity sections stay strictly cacheable.
+  const offFirstRun = typeof promptSvc.context === 'function'
+    ? promptSvc.context({
+        name: 'omnimux-bot-first-run',
+        order: 10310,
+        interpolate: false,
+        text: (context) => {
+          const hit = resolveActiveOwner(context)
+          return hit ? renderFirstRunRules(hit.owner) : ''
+        },
+      })
+    : undefined
+
   return {
     globalRegistered: true,
     close() {
+      offFirstRun?.()
       offIdentity?.()
       offExtraFolders?.()
       offTeamRules?.()

@@ -10,8 +10,8 @@ import { withMacSigningIdentity, type RunAppleCommand } from './sign-runtime.ts'
 
 const SECURITY = '/usr/bin/security'
 const CODESIGN = '/usr/bin/codesign'
-const PROBE_BUDGET_MS = 1_500
-const CLEANUP_BUDGET_MS = 175
+const PROBE_BUDGET_MS = 10_000
+const CLEANUP_BUDGET_MS = 2_000
 const DEVELOPER_ID_PREFIX = 'Developer ID Application: '
 
 interface Identity {
@@ -44,11 +44,12 @@ function readIdentities(run: RunAppleCommand, name?: string, keychain?: string):
 
 function runBefore(deadline: () => number, env: NodeJS.ProcessEnv): RunAppleCommand {
   return (command, args) => {
+    const step = command === SECURITY ? `security ${args[0] ?? ''}`.trim() : 'codesign'
     const remaining = Math.ceil(deadline() - performance.now())
-    if (remaining <= 0) throw new Error('macOS signing probe timed out. Unlock the signing Keychain and allow codesign to use the private key.')
+    if (remaining <= 0) throw new Error(`macOS signing probe timed out during ${step}. Unlock the signing Keychain and allow codesign to use the private key.`)
     const result = spawnSync(command, args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: remaining, killSignal: 'SIGKILL' })
     if (result.error !== undefined && (result.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
-      throw new Error('macOS signing probe timed out. Unlock the signing Keychain and allow codesign to use the private key.')
+      throw new Error(`macOS signing probe timed out during ${step}. Unlock the signing Keychain and allow codesign to use the private key.`)
     }
     if (result.status !== 0) {
       const diagnostic = `${result.stdout ?? ''}${result.stderr ?? ''}`
