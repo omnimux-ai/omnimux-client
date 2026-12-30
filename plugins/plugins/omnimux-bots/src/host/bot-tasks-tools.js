@@ -9,6 +9,7 @@ import { TITLE_MAX } from './bot-tasks-helpers.js'
 export function createBotTaskTools({
   ctx,
   botOf,
+  scheduler,
   startCallMemo,
   followUpToolRequests,
   coordDb,
@@ -166,8 +167,45 @@ export function createBotTaskTools({
       const scoped = (scope.bot.tasks ?? []).filter(t => (scope.roomId === undefined ? t.roomId === undefined : t.roomId === scope.roomId))
       const pending = typeof needInputWorksFor === 'function' ? needInputWorksFor(scope.bot.id) : []
       const pendingSection = formatPendingQuestionsSection(pending, { roomId: scope.roomId, botOf })
+      let delegationsSection = ''
+      if (hasCoordDb?.()) {
+        const db = coordDb()
+        const activeDelegations = (db.listWorks({ botId: scope.bot.id, activeOnly: true, limit: 50 }) ?? [])
+          .filter(w => {
+            if (!w || w.kind === 'foreground') return false
+            if (scope.roomId === undefined) return w.kind !== 'room_work'
+            return w.roomId === scope.roomId
+          })
+        if (activeDelegations.length > 0) {
+          const lines = activeDelegations.map(w => {
+            const diag = typeof scheduler?.explainQueuedWork === 'function'
+              ? scheduler.explainQueuedWork(w, { viewerBotId: scope.bot.id })
+              : { stage: w.status, waitingReason: null, blockerBotName: null, blockerWorkRef: null, queuedMs: 0, staleWait: false }
+            const incomingCall = typeof db.listCalls === 'function'
+              ? (db.listCalls({ childWorkId: w.workId, limit: 1 }) ?? [])[0]
+              : undefined
+            const callerId = incomingCall?.callerBotId
+              ?? (w.parentWorkId ? db.getWork(w.parentWorkId)?.botId : undefined)
+              ?? w.meta?.callerBotId
+            const callerBot = callerId ? botOf?.(callerId) : undefined
+            const callerLabel = callerBot
+              ? (callerBot.private === true && callerBot.id !== scope.bot.id ? 'private Bot' : callerBot.name)
+              : (callerId || 'system')
+            const ref = w.workRef ? `#${w.workRef}` : w.workId
+            const blocker = diag?.blockerBotName
+              ? ` (${diag.blockerBotName}${diag.blockerWorkRef ? ` #${String(diag.blockerWorkRef).replace(/^#/, '')}` : ''})`
+              : ''
+            const waitPart = diag?.waitingReason ? ` | waiting: ${diag.waitingReason}${blocker}` : ''
+            const agePart = diag?.stage === 'queued' ? ` | queued ${Math.round((diag.queuedMs ?? 0) / 1000)}s` : ''
+            const stalePart = diag?.staleWait ? ' [STALE]' : ''
+            return `${ref} | ${w.title ?? w.kind} | stage: ${diag?.stage ?? w.status} | from: ${callerLabel}${waitPart}${agePart}${stalePart}`
+          })
+          delegationsSection = `\n\nIncoming & active delegations:\n${lines.join('\n')}`
+        }
+      }
       if (scoped.length === 0) {
-        return pendingSection ? `No background tasks.${pendingSection}` : 'No background tasks.'
+        if (!pendingSection && !delegationsSection) return 'No background tasks.'
+        return `No background tasks.${delegationsSection}${pendingSection}`
       }
       return scoped
         .map(t => {
@@ -177,7 +215,7 @@ export function createBotTaskTools({
           const jobSuffix = jobCount > 0 ? ` | background jobs: ${jobCount}` : ''
           return `${t.id} | ${t.title} | ${t.status} | started ${new Date(t.startedAt ?? t.updatedAt ?? Date.now()).toISOString()}${jobSuffix}`
         })
-        .join('\n') + pendingSection
+        .join('\n') + delegationsSection + pendingSection
     },
   })
 

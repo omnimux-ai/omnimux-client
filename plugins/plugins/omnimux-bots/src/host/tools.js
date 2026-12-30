@@ -27,6 +27,7 @@ export function mountBotTeamTools(ctx, {
   runtimeEnv,
   teamBlueprint,
   workspaceSearch,
+  scheduler,
   extraFolders,
   getTeamDir,
   getDataRoots,
@@ -86,9 +87,10 @@ export function mountBotTeamTools(ctx, {
 
   const listTool = defineTool({
     name: 'omnimux_bot_list',
-    description: 'Inspect the team roster, current activity status, sections, and visible group chats.',
+    description: 'Inspect the team roster, current activity status, sections, visible group chats, and active delegation stages.',
     parameters: {
       bot: { type: 'string', description: 'Optional Bot id or exact name to inspect.' },
+      work: { type: 'string', description: 'Optional work ref (e.g. W1) or id to inspect live delegation stage and queue blocker.' },
       include_hidden: { type: 'boolean', description: 'Include hidden Bots when true.' },
     },
     isConcurrencySafe: () => true,
@@ -100,6 +102,63 @@ export function mountBotTeamTools(ctx, {
       const owner = resolveOwner(exec?.agent)
       if (!owner) throw new BotError('stale', 'Only active team Bot sessions can call omnimux_bot_list.')
       const state = getState()
+      const db = scheduler?.coordDb && !scheduler.coordDb.isClosed?.() ? scheduler.coordDb : undefined
+
+      const resolveCallerIdOfWork = (w) => {
+        const call = typeof db?.listCalls === 'function'
+          ? (db.listCalls({ childWorkId: w.workId, limit: 1 }) ?? [])[0]
+          : undefined
+        return call?.callerBotId
+          ?? (w.parentWorkId ? db?.getWork?.(w.parentWorkId)?.botId : undefined)
+          ?? w.meta?.callerBotId
+      }
+
+      const formatWorkSummaryLine = (w) => {
+        const diag = typeof scheduler?.explainQueuedWork === 'function'
+          ? scheduler.explainQueuedWork(w, { viewerBotId: owner.bot.id })
+          : { stage: w.status, waitingReason: null, blockerBotName: null, blockerWorkRef: null, queuedMs: 0, staleWait: false }
+        const callerId = resolveCallerIdOfWork(w)
+        const callerBot = callerId ? state.bots?.[callerId] : undefined
+        const targetBot = w.botId ? state.bots?.[w.botId] : undefined
+        const callerLabel = callerBot
+          ? (callerBot.private === true && callerBot.id !== owner.bot.id ? 'private Bot' : callerBot.name)
+          : (callerId || 'system')
+        const targetLabel = targetBot
+          ? (targetBot.private === true && targetBot.id !== owner.bot.id ? 'private Bot' : targetBot.name)
+          : (w.botId || 'unknown')
+        const ref = w.workRef ? `#${w.workRef}` : w.workId
+        const blocker = diag?.blockerBotName
+          ? ` (${diag.blockerBotName}${diag.blockerWorkRef ? ` #${String(diag.blockerWorkRef).replace(/^#/, '')}` : ''})`
+          : ''
+        const waitPart = diag?.waitingReason ? `, waiting: ${diag.waitingReason}${blocker}` : ''
+        const agePart = diag?.stage === 'queued' ? `, queued: ${Math.round((diag.queuedMs ?? 0) / 1000)}s` : ''
+        const stalePart = diag?.staleWait ? ' [STALE]' : ''
+        return `- ${ref} (${w.workId}): stage: ${diag?.stage ?? w.status}, from: ${callerLabel}, to: ${targetLabel}${waitPart}${agePart}${stalePart}`
+      }
+
+      if (typeof args?.work === 'string' && args.work.trim() !== '') {
+        if (!db) throw new BotError('unavailable', 'Coordination database is unavailable.')
+        const rawRef = args.work.trim()
+        const normalizedRef = rawRef.replace(/^#/, '').toUpperCase()
+        const found = db.getWork?.(rawRef)
+          ?? (db.listWorks?.({ limit: 500 }) ?? []).find(w => w && String(w.workRef ?? '').toUpperCase() === normalizedRef)
+        const isMain = roster.isMain(owner.bot.id)
+        const callerId = found ? resolveCallerIdOfWork(found) : undefined
+        const isParticipant = Boolean(found && (found.botId === owner.bot.id || callerId === owner.bot.id))
+        const targetBot = found?.botId ? state.bots?.[found.botId] : undefined
+        const callerBot = callerId ? state.bots?.[callerId] : undefined
+        const involvesPrivate = Boolean(found?.privacyScoped === true || targetBot?.private === true || callerBot?.private === true)
+        const isRoomMember = Boolean(found?.roomId && (state.rooms?.[found.roomId]?.members ?? []).includes(owner.bot.id))
+        if (!found) {
+          if (!isMain || owner.bot.private === true) throw new BotError('forbidden', 'Work not accessible.')
+          throw new BotError('not-found', `Work "${rawRef}" not found.`)
+        }
+        if (!isParticipant && (!isMain || involvesPrivate) && (!isRoomMember || involvesPrivate)) {
+          throw new BotError('forbidden', 'Work not accessible.')
+        }
+        return formatWorkSummaryLine(found)
+      }
+
       const allBots = Object.values(state.bots ?? {})
       if (allBots.length === 0) return 'No Bots yet.'
 
@@ -141,6 +200,22 @@ export function mountBotTeamTools(ctx, {
         }
       } else if (sections.length > 0) {
         lines.push('', `Sections: ${sections.map(s => `"${s.name}" (${s.id})`).join(', ')}`)
+      }
+      if (db) {
+        const isMain = roster.isMain(owner.bot.id)
+        const activeDelegations = (db.listWorks?.({ activeOnly: true, limit: 100 }) ?? []).filter(w => {
+          if (!w || w.kind === 'foreground') return false
+          const callerId = resolveCallerIdOfWork(w)
+          const isParticipant = w.botId === owner.bot.id || callerId === owner.bot.id
+          if (isParticipant) return true
+          if (!isMain) return false
+          const targetBot = w.botId ? state.bots?.[w.botId] : undefined
+          const callerBot = callerId ? state.bots?.[callerId] : undefined
+          return w.privacyScoped !== true && targetBot?.private !== true && callerBot?.private !== true
+        })
+        if (activeDelegations.length > 0) {
+          lines.push('', 'Active delegations:', ...activeDelegations.slice(0, 20).map(formatWorkSummaryLine))
+        }
       }
       if (typeof needInputWorksFor === 'function') {
         const pendingSection = formatPendingQuestionsSection(needInputWorksFor(owner.bot.id), {

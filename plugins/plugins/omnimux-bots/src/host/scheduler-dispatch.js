@@ -74,6 +74,7 @@ export function createSchedulerDispatch({
   activate,
   pendingBotIds,
   pendingWorkIds,
+  staleWaitMs = 120_000,
   isStopped,
   emitWorkSettled,
   applyDeliveryEffects,
@@ -219,17 +220,84 @@ export function createSchedulerDispatch({
     return busy
   }
 
-  function hasCanonicalWorkspaceConflict(work) {
-    if (work.kind === 'foreground' || work.workspaceMode !== 'write' || !work.workspaceDir) return false
+  function findCanonicalWorkspaceBlocker(work) {
+    if (!work || work.kind === 'foreground' || work.workspaceMode !== 'write' || !work.workspaceDir) return undefined
     const targetDir = canonicalDir(work.workspaceDir)
-    if (!targetDir) return false
+    if (!targetDir) return undefined
     for (const active of activeClaims.values()) {
       const runningWork = coordDb.getWork(active.workId)
       if (!runningWork || runningWork.workId === work.workId) continue
       if (runningWork.kind === 'foreground' || runningWork.workspaceMode !== 'write') continue
-      if (canonicalDir(runningWork.workspaceDir) === targetDir) return true
+      if (canonicalDir(runningWork.workspaceDir) === targetDir) return runningWork
     }
-    return false
+    return undefined
+  }
+
+  function hasCanonicalWorkspaceConflict(work) {
+    return Boolean(findCanonicalWorkspaceBlocker(work))
+  }
+
+  function redactBotLabel(botId) {
+    if (!botId) return null
+    const bot = botOf?.(botId)
+    if (!bot) return botId
+    return bot.private === true ? 'private Bot' : (bot.name || botId)
+  }
+
+  /** Explain live delegation execution stage and queue blocker without mutating scheduler state. */
+  function explainQueuedWork(work, { now = Date.now(), viewerBotId } = {}) {
+    if (!work) return null
+    const liveTurn = work.sessionId ? liveTurns.get(work.sessionId) : undefined
+    const hasClaim = activeWorkClaims.has(work.workId)
+    let stage = work.status
+    if (work.status === 'idle') {
+      stage = 'submitted'
+    } else if (work.status === 'running') {
+      stage = (liveTurn?.info?.coordWorkId === work.workId || !hasClaim) ? 'running' : 'claimed'
+    }
+    let waitingReason = null
+    let blockerWorkRef = null
+    let blockerBotName = null
+    if (stage === 'queued') {
+      if (work.meta?.pendingSessionBind === true) {
+        waitingReason = 'pending_session_bind'
+      } else {
+        const wsBlocker = coordDb && !coordDb.isClosed?.() ? findCanonicalWorkspaceBlocker(work) : undefined
+        if (wsBlocker) {
+          waitingReason = 'workspace_write_lock'
+          const blockerBot = wsBlocker.botId ? botOf?.(wsBlocker.botId) : undefined
+          const hideBlocker = blockerBot?.private === true && blockerBot.id !== viewerBotId
+          blockerWorkRef = hideBlocker ? null : (wsBlocker.workRef ?? wsBlocker.workId)
+          blockerBotName = hideBlocker ? 'private Bot' : redactBotLabel(wsBlocker.botId)
+        } else if (work.sessionId && collectBusySessions().has(work.sessionId)) {
+          waitingReason = 'target_session_busy'
+          const claim = activeClaims.get(work.sessionId)
+          const busyWork = claim && coordDb && !coordDb.isClosed?.() ? coordDb.getWork(claim.workId) : undefined
+          if (busyWork && busyWork.workId !== work.workId) {
+            const busyBot = busyWork.botId ? botOf?.(busyWork.botId) : undefined
+            const hideBusy = busyBot?.private === true && busyBot.id !== viewerBotId
+            blockerWorkRef = hideBusy ? null : (busyWork.workRef ?? busyWork.workId)
+            blockerBotName = hideBusy ? 'private Bot' : redactBotLabel(busyWork.botId)
+          }
+        } else {
+          waitingReason = 'ready_pending_dispatch'
+        }
+      }
+    }
+    const anchorAt = Number.isFinite(work.createdAt) ? work.createdAt : (Number.isFinite(work.updatedAt) ? work.updatedAt : now)
+    const queuedMs = stage === 'queued' ? Math.max(0, now - anchorAt) : 0
+    const staleWait = stage === 'queued' && Number.isFinite(staleWaitMs) && staleWaitMs > 0 && queuedMs >= staleWaitMs
+    return {
+      workId: work.workId,
+      workRef: work.workRef ?? null,
+      botId: work.botId,
+      stage,
+      waitingReason,
+      blockerWorkRef,
+      blockerBotName,
+      queuedMs,
+      staleWait,
+    }
   }
 
   function reportDispatch(workId, result) {
@@ -780,6 +848,7 @@ export function createSchedulerDispatch({
   return {
     collectBusySessions,
     hasCanonicalWorkspaceConflict,
+    explainQueuedWork,
     dispatchClaimedWork,
     kickScheduler,
     kickSchedulerSafe,
