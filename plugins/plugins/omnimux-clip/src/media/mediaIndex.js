@@ -147,6 +147,28 @@ function sanitizeStoredIndex(raw) {
   }
 }
 
+export function compactMediaIndexSummary(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return undefined
+  const sceneCuts = Array.isArray(record.sceneCuts)
+    ? record.sceneCuts.filter((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0)
+    : []
+  const visualTags = Array.isArray(record.visualTags)
+    ? record.visualTags.filter((t) => typeof t === 'string' && t.length > 0).slice(0, 24)
+    : []
+  return {
+    sceneCutCount: sceneCuts.length,
+    sceneCuts: sceneCuts.slice(0, 20),
+    ...(sceneCuts.length > 20 || record.sceneCutsTruncated === true ? { sceneCutsTruncated: true } : {}),
+    visualTags,
+    ...(record.videoQuality
+      ? { exposure: record.videoQuality.exposure, motionLevel: record.videoQuality.motionLevel }
+      : {}),
+    ...(record.audio?.available
+      ? { integratedLufs: record.audio.integratedLufs, silent: record.audio.silent }
+      : {}),
+  }
+}
+
 export function createMediaIndexStore({ paths, now = Date.now }) {
   const baseDir = paths.indexDir ?? join(paths.dir, 'index')
 

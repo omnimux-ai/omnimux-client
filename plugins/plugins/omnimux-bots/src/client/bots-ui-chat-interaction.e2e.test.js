@@ -568,8 +568,8 @@ test('PR 2: popovers, styles.css, SPDX, and paired locales stay compliant with D
   const pickerSrc = readFileSync(join(here, 'GroupReplyPicker.jsx'), 'utf8')
   assert.match(pickerSrc, /SPDX-License-Identifier:\s*AGPL-3\.0-only/)
   for (const sel of ['.omx-room-members-popover', '.omx-reply-picker-popover']) {
-    const re = new RegExp(`${sel.replace('.', '\\.')}\\s*\\{[^}]*background:\\s*var\\(--dsw-specific-menu,\\s*var\\(--dsw-alias-bg-layer-2\\)\\)`, 's')
-    assert.match(css, re, `${sel} must use opaque --dsw-specific-menu fallback`)
+    const re = new RegExp(`${sel.replace('.', '\\.')}\\s*\\{[^}]*background:\\s*var\\(--dsw-alias-bg-layer-2,\\s*var\\(--dsw-alias-bg-base\\)\\)`, 's')
+    assert.match(css, re, `${sel} must use opaque --dsw-alias-bg-layer-2 fallback`)
   }
   assert.equal(/#[0-9a-fA-F]{3,8}\b|rgba?\(/i.test(css), false)
   assert.equal(/backdrop-filter/i.test(css), false)

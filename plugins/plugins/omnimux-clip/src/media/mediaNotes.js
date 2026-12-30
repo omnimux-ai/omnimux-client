@@ -114,14 +114,19 @@ function sanitizeStoredNote(raw) {
   }
 }
 
-export function compactNoteProjection(note) {
+export function compactNoteProjection(note, { includeShots = false, maxShots = 20 } = {}) {
   if (!note) return undefined
-  return {
+  const out = {
     summary: note.summary,
     tags: note.tags,
     shotCount: note.shots.length,
     updatedAt: note.updatedAt,
   }
+  if (includeShots && note.shots.length > 0) {
+    out.shots = note.shots.slice(0, maxShots)
+    if (note.shots.length > maxShots) out.shotsTruncated = true
+  }
+  return out
 }
 
 export function createMediaNotesStore({ paths, now = () => Date.now() }) {

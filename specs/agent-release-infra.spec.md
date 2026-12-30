@@ -1,6 +1,6 @@
 # Agent 主导的本地桌面端发布控制面与解耦更新基建
 
-关联工单：#1553、#1569、#1585
+关联工单：#1553、#1569、#1585、#1598
 
 ## 假设
 
@@ -14,7 +14,7 @@
 
 - 决策级别：L2-Heavy
 - 决策类型：workflow, architecture
-- 决策边界：将 DSH 官方整包锁版、模块分层、一次打包多渠道晋升、单调放量与紧急止血回切方法论沉淀为本地 Agent 主导基建，复用现有 `beta` + `stable` 双渠道与自研 Manifest v2 + Ed25519 更新器；收口共享 `resolveCloudflareApiBaseUrl` 单一真源并拦截凭据/查询参数/片段/非 `/client/v4` 路径，补齐 `v1` 快照渠道一致性校验、损坏审计日志行号上下文、`partial-executed` 状态 `purgePending` 账本与人工清缓存恢复指引，以及异步子进程 UTF-8 编码与信号退出诊断；不修改桌面客户端运行时代码、不修改云端发布工作流、不执行真实生产发布。
+- 决策边界：将 DSH 官方整包锁版、模块分层、一次打包多渠道晋升、单调放量、自动快照归档与紧急止血回切方法论从本地控制面同步对齐至云端 `r2-publish.yml` 与 `release.yml` 工作流；新增可单测规划器 `r2-publish-plan.mjs`、按渠道裁剪的 `cf-purge-cache.mjs --channel`、R2 `api/desktop/snapshots/<channel>/v<version>/` 自动归档与云端 `stop-bleed` 远程快照拉取、`verify --expected-rollout-percentage`，并将市场索引与素材同步严格限定到 `publish` + `stable`；不修改桌面客户端运行时代码、不新增第三条渠道。
 
 ### 对标 1：deepseek-ai/deepseek-harness
 
@@ -43,12 +43,12 @@
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
 | 方案 A（基于现状最小改动） | 保留现有十余个独立脚本与 `channelForVersion` 硬绑定，仅在文档中提醒人工按步骤执行 | 无法把同一份 `x.y.z` 包先晋升 `beta` 再升 `stable`，`rollout` 仍被版本前进守卫拦截，本地演练仍需 sudo 改 hosts | Agent 无管理员权限无法跑演练；线上出事故无法通过受审计回切拦截未升级设备；灰度比例无法从 10% 推进至 100% | 放弃 |
-| 方案 B（推荐：Agent 主导本地发布控制面 + 渠道/放量解耦 + 零特权演练 + 防重放与模拟接口闭环） | 零客户端破坏复用 Manifest v2 与 `plugin-tiers.json`；脚本层支持渠道解耦、单调放量与受审计止血回切；`release-ctl` 提供不可变账本、快照防漂移、单次 `approvalHash` 防重放、部分执行锁定与异步子进程执行；`r2-dist-sync` / `cf-purge-cache` 通过回环白名单允许端到端模拟验证 | 本地脚本层需维护候选账本、执行标记与模拟 Cloudflare 子进程测试，暂不包含云端工作流自动对齐（拆入后续批次） | 零特权回环演练与本机模拟 Cloudflare 接口不覆盖真实系统公证、安装器覆盖与线上 CDN 边缘缓存传播，正式放量前仍须保留测试渠道实装验证 | 采用 |
+| 方案 B（推荐：Agent 主导本地控制面 + 云端 `r2-publish.yml` 全模式对齐 + 自动 R2 快照归档与按渠道清缓存） | 零客户端破坏复用 Manifest v2 与 `plugin-tiers.json`；本地与云端共用同一套渠道解耦、单调放量、R2 快照归档、远程验签止血回切与按渠道清缓存原语；所有云端输入约束下沉到可单测的 `r2-publish-plan.mjs` | 需维护云端规划器单测、按渠道清缓存与快照路径；线上 `stop-bleed` 仅拦未升级设备，仍需更高版本前向修复 | 零特权回环与模拟测试不替代真实 R2/CDN 实测，合入后须用已签名 `v2.0.44` 在隔离的 `beta` 渠道实跑 `publish 10%` 与 `rollout 100%` 并核验 `stable` 零改动 | 采用 |
 
 ### 证伪条件与最小验证
 
-- 推翻条件：若 `resolveCloudflareApiBaseUrl` 存在重复实现或放行凭据/查询串/非 `/client/v4` 路径，或 `v1` 快照在版本一致但渠道错配时仍落盘，或 `events.jsonl` 损坏缺少文件与行号上下文，或 `partial-executed` 未记录 `purgePending` 与人工清缓存恢复命令，则立即停止并修复设计。
-- 最小实验：在隔离工作树中运行收紧后的 `resolveCloudflareApiBaseUrl` 边界测试、`captureLiveChannelSnapshot` `v1` 渠道漂移测试、损坏 `events.jsonl` 定位测试与 `executePlan` `partial-executed` 恢复指引测试，再运行全套发布守卫、`release:drill --json` 与 `prepush:check --strict-research`。
+- 推翻条件：若 `beta` 云端发布/放量/清缓存触碰 `releases/latest/*`、`plugins/dsh-index.json` 或 `stable` 清单，或 `stop-bleed` 无法从 `api/desktop/snapshots/<channel>/v<version>/` 拉取并验签历史快照，或 `r2-publish-plan.mjs` 放行 `publish`/`partial` 的 `dry_run` 或越权分支，则立即停止并修复设计。
+- 最小实验：在隔离工作树中跑通 `r2-publish-plan.test.mjs`、`build-release-metadata.test.mjs`、`r2-dist-sync.test.mjs`（含 `snapshot-archive`、远程快照 `stop-bleed`、`verify --expected-rollout-percentage` 与 `--channel beta` 清缓存）、`release-ctl.test.mjs` 及 `prepush:check --strict-research`；合入 `main` 后用现行已签名 `2.0.44` 实跑两趟 `beta` 渠道工作流（`10%` -> `100%`）并对比 `stable` 基线字节一致性。
 - 原创与许可证声明：全部新增脚本、测试、技能与文档均为本仓原创实现；未复制第三方源码或资产，仅借鉴上述 MIT 开源项目的工程模式与不变量设计。
 
 ## 回归验证
@@ -79,5 +79,7 @@
 
 ## 旧标准变更
 
+- `app/scripts/r2-dist-sync.test.mjs` :: `live subprocess upload beta, rollout, stop-bleed, and cf-purge-cache work against loopback mock Cloudflare`
+  原断言检查 `rollout` 仅上传 `api/desktop/v2/stable.json.sig` 与 `stable.json`；本次新增 R2 自动快照归档，强化为断言先归档 `api/desktop/snapshots/stable/v2.0.45/stable.json.sig` 与 `stable.json`，再上传线上 `v2` 签名与清单，覆盖面严格增强。
 - `app/scripts/release-ctl.test.mjs` :: `executePlan live lifecycle enforces single-use approvalHash replay protection and partial-failure semantics`
-  原断言分别仅校验 `/cf-purge-cache\.mjs/` 与 `/partial-executed/`；本次因 `partial-executed` 报错与重放报错新增人工清缓存恢复指引，将两处 `assert.rejects` 强化为同时校验原错误关键词、`partial-executed` 锁定态与恢复命令 `node app/scripts/cf-purge-cache.mjs --version 2.0.45`，并新增 `partialMarker.purgePending`、`partialMarker.recoveryCommand` 与 `channels/stable/state.json` 的 `purgePending: true` 断言，覆盖面只增不减；同时移除未使用的 `OMNIMUX_TEST_NOOP` 测试环境变量。
+  原断言恢复命令仅含 `--version 2.0.45` 且 `rollout` 上传清单仅含线上 `v2` 两个键；本次清缓存支持 `--channel` 且 `rollout` 自动归档 R2 快照，强化为断言恢复命令带 `--channel stable` 且 `rollout` 先归档两个快照键再上传两个线上键，覆盖面严格增强。
