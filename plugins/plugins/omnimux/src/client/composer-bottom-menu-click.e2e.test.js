@@ -48,7 +48,7 @@ describe('e2e: 加号菜单跟随输入框位置', () => {
         <button aria-haspopup="listbox" aria-expanded="${expanded}" aria-label="指令"></button>
         <div class="overlayAnchor">
           <div data-trigger-menu class="iRJKyq_menu">
-            <button role="option">上传媒体或文件</button>
+            <button role="option">文件和文件夹</button>
           </div>
         </div>
       </div>
@@ -110,7 +110,7 @@ describe('e2e: 输入框底栏浮层单例互斥 (Overlay Mutual Exclusion)', ()
         <button data-omnimux-skill-picker class="sh-picker-trigger">技能</button>
         <div class="overlayAnchor">
           <div data-trigger-menu class="iRJKyq_menu">
-            <button role="option">上传媒体或文件</button>
+            <button role="option">文件和文件夹</button>
           </div>
         </div>
       </div>

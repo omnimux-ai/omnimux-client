@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
@@ -284,5 +284,172 @@ describe('ComposerAttachmentError', () => {
   it('is constructible with a code', () => {
     const error = new ComposerAttachmentError('path-denied', 'no')
     assert.equal(error.code, 'path-denied')
+  })
+})
+
+const VALID_PNG = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+])
+
+describe('composer-attachments /pick and /read-selected security contracts', () => {
+  it('returns classified file and directory entries from /pick and maps picker-unsupported to 501', async () => {
+    const root = tempDir('omx-att-pick-')
+    const folder = join(root, '磁力片小课堂-第1期')
+    const file = join(root, 'cover.png')
+    mkdirSync(folder)
+    writeFileSync(file, VALID_PNG)
+
+    const dispatcher = createComposerAttachmentsDispatcher({
+      getNativeFilePicker: () => ({
+        async pick(kind, options) {
+          assert.equal(kind, 'file-or-directory')
+          assert.equal(options.multiple, true)
+          return { path: folder, paths: [folder, file] }
+        },
+      }),
+    })
+    const ok = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/composer/attachments/pick',
+      body: { kind: 'file-or-directory', multiple: true },
+    })
+    assert.equal(ok.status, 200)
+    assert.deepEqual(ok.body.entries, [
+      { path: folder, kind: 'directory', name: '磁力片小课堂-第1期' },
+      { path: file, kind: 'file', name: 'cover.png' },
+    ])
+
+    const unsupported = createComposerAttachmentsDispatcher({
+      getNativeFilePicker: () => ({
+        async pick() {
+          throw Object.assign(new Error('not supported'), { code: 'picker-unsupported' })
+        },
+      }),
+    })
+    const res501 = await unsupported.dispatch({
+      method: 'POST',
+      url: '/omnimux/composer/attachments/pick',
+      body: { kind: 'file-or-directory' },
+    })
+    assert.equal(res501.status, 501)
+    assert.equal(res501.body.error, 'picker-unsupported')
+
+    // Reading the web-picked PNG succeeds once with security headers, then fails replay.
+    const readOnce = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/composer/attachments/read-selected',
+      body: { path: file },
+    })
+    assert.equal(readOnce.status, 200)
+    assert.equal(readOnce.headers['Content-Type'], 'image/png')
+    assert.equal(readOnce.headers['X-Content-Type-Options'], 'nosniff')
+    assert.equal(readOnce.headers['Content-Security-Policy'], "sandbox; default-src 'none'")
+    assert.equal(readOnce.headers['Cross-Origin-Resource-Policy'], 'same-origin')
+    assert.deepEqual(readOnce.rawBody, VALID_PNG)
+
+    const replay = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/composer/attachments/read-selected',
+      body: { path: file },
+    })
+    assert.equal(replay.status, 403)
+    assert.equal(replay.body.error, 'selection-not-authorized')
+  })
+
+  it('rejects unauthorized paths, symlinks, sensitive files, oversized files, and SVG disguised as PNG', async () => {
+    const root = tempDir('omx-att-read-sec-')
+    const rawPng = join(root, 'plain.png')
+    const svgPng = join(root, 'fake.png')
+    const bigPng = join(root, 'big.png')
+    const realFile = join(root, 'real.png')
+    const linkFile = join(root, 'link.png')
+    const envDir = join(root, '.ssh')
+    const envFile = join(envDir, 'id_rsa')
+    const omxCredDir = join(root, '.omnimux', 'credentials')
+    const omxCredFile = join(omxCredDir, 'token.png')
+    mkdirSync(envDir)
+    mkdirSync(omxCredDir, { recursive: true })
+    writeFileSync(rawPng, VALID_PNG)
+    writeFileSync(svgPng, '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    writeFileSync(bigPng, Buffer.concat([VALID_PNG, Buffer.alloc(20 * 1024 * 1024)]))
+    writeFileSync(realFile, VALID_PNG)
+    symlinkSync(realFile, linkFile)
+    writeFileSync(envFile, VALID_PNG)
+    writeFileSync(omxCredFile, VALID_PNG)
+
+    const dispatcher = createComposerAttachmentsDispatcher({})
+
+    // Unauthorized bare path
+    const unauth = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/composer/attachments/read-selected',
+      body: { path: rawPng },
+    })
+    assert.equal(unauth.status, 403)
+    assert.equal(unauth.body.error, 'selection-not-authorized')
+
+    // Sensitive path refused even if desktop claimed authorization
+    const sensitive = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/composer/attachments/read-selected',
+      body: { path: envFile },
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
+    })
+    assert.equal(sensitive.status, 403)
+    assert.equal(sensitive.body.error, 'path-denied')
+
+    // DSH / OmniMux credential store path refused even if desktop claimed authorization
+    const omxSensitive = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/composer/attachments/read-selected',
+      body: { path: omxCredFile },
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
+    })
+    assert.equal(omxSensitive.status, 403)
+    assert.equal(omxSensitive.body.error, 'path-denied')
+
+    // Symlink refused
+    const symlinkRes = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/composer/attachments/read-selected',
+      body: { path: linkFile },
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
+    })
+    assert.equal(symlinkRes.status, 403)
+    assert.equal(symlinkRes.body.error, 'path-denied')
+
+    // SVG disguised as PNG refused by magic bytes
+    const svgSt = statSync(svgPng)
+    const svgRes = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/composer/attachments/read-selected',
+      body: { path: svgPng },
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p, dev: svgSt.dev, ino: svgSt.ino })),
+    })
+    assert.equal(svgRes.status, 415)
+    assert.equal(svgRes.body.error, 'unsupported-media-type')
+
+    // Oversized image > 20 MB refused
+    const bigSt = statSync(bigPng)
+    const bigRes = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/composer/attachments/read-selected',
+      body: { path: bigPng },
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p, dev: bigSt.dev, ino: bigSt.ino })),
+    })
+    assert.equal(bigRes.status, 413)
+    assert.equal(bigRes.body.error, 'file-too-large')
+
+    // Cross-origin write refused
+    const cross = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/composer/attachments/read-selected',
+      body: { path: rawPng },
+      origin: 'https://evil.example',
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
+    })
+    assert.equal(cross.status, 403)
+    assert.equal(cross.body.error, 'not-local')
   })
 })

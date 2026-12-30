@@ -28,7 +28,7 @@ describe('e2e: 会话输入框原生回形针隐藏与加号菜单四项收敛',
     assert.match(css, /display:\s*none\s*!important/)
   })
 
-  it('点击「上传媒体或文件」菜单项能直接唤起输入框关联的原生文件选择器', () => {
+  it('点击「文件和文件夹」菜单项能直接唤起输入框关联的原生文件选择器', () => {
     const dom = new JSDOM(`<!DOCTYPE html><html><body>
       <div data-composer-card>
         <input type="file" multiple style="display:none" />
@@ -49,7 +49,7 @@ describe('e2e: 会话输入框原生回形针隐藏与加号菜单四项收敛',
 
   it('指令菜单仅严格保留加号四项，全量过滤原生底层指令', () => {
     const allHostRows = [
-      { name: 'add-file', description: '上传媒体或文件 / Add files' },
+      { name: 'add-file', description: '文件和文件夹 / Files and folders' },
       { name: 'add-from-library', description: '从资产库选择 / Add from library' },
       { name: 'add-from-product', description: '从商品库选择 / Choose from product library' },
       { name: 'add-from-inspiration', description: '从灵感库选择 / Choose from inspiration library' },
@@ -67,7 +67,7 @@ describe('e2e: 会话输入框原生回形针隐藏与加号菜单四项收敛',
     assert.equal(result.length, 4, '最终菜单条目必须严格为 4 项')
     assert.deepEqual(
       result.map((r) => r.name),
-      ['上传媒体或文件', '从资产库选择', '从商品库选择', '从灵感库选择']
+      ['文件和文件夹', '从资产库选择', '从商品库选择', '从灵感库选择']
     )
     assert.deepEqual(
       result.map((r) => r.rawName),
@@ -75,7 +75,7 @@ describe('e2e: 会话输入框原生回形针隐藏与加号菜单四项收敛',
     )
   })
 
-  it('当宿主尚未重启缺少 add-file 时，前端自愈补齐上传媒体或文件', () => {
+  it('当宿主尚未重启缺少 add-file 时，前端自愈补齐文件和文件夹', () => {
     const legacyHostRowsWithoutAddFile = [
       { name: 'add-from-library', description: '从资产库选择 / Add from library' },
       { name: 'compact', description: '压缩历史' },
@@ -88,12 +88,12 @@ describe('e2e: 会话输入框原生回形针隐藏与加号菜单四项收敛',
     const result = enhanceCommandCandidates(legacyHostRowsWithoutAddFile, { query: '' }, zhLocale)
 
     assert.equal(result[0].rawName, 'add-file')
-    assert.equal(result[0].name, '上传媒体或文件')
+    assert.equal(result[0].name, '文件和文件夹')
     assert.equal(result[0].icon, 'add-file')
     assert.ok(result.every((row) => row.rawName !== 'plan'))
   })
 
-  it('集成验证：installComposerAddCommands 同时注册上传媒体或文件与资产库两个动作并可调用', () => {
+  it('集成验证：installComposerAddCommands 同时注册文件和文件夹与资产库两个动作并可调用', () => {
     const decorations = new Map()
     const ctx = {
       commandUi: {

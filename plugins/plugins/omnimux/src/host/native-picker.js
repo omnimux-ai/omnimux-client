@@ -18,6 +18,7 @@ import { homedir } from 'node:os'
 export const PICKER_DEFAULT_PROMPTS = Object.freeze({
   file: '选择要导入的素材',
   directory: '选择要导入的文件夹',
+  'file-or-directory': '选择要添加的文件或文件夹',
 })
 
 /** Codes are part of the seam contract; callers map them to their own HTTP status. */
@@ -51,14 +52,15 @@ export class PickerError extends Error {
  *
  * Selected paths travel back as a single-line JSON string array so filenames
  * containing newlines, trailing spaces or tabs survive unchanged.
- * @param {'file' | 'directory'} kind
+ * @param {'file' | 'directory' | 'file-or-directory'} kind
  * @param {string} prompt
  * @param {{ extensions?: string[], multiple?: boolean }} [options]
  * @returns {string}
  */
 export function pickScript(kind, prompt, options = {}) {
-  const chooseFiles = kind === 'file'
-  const chooseDirectories = kind === 'directory'
+  const chooseFiles = kind === 'file' || kind === 'file-or-directory'
+  const chooseDirectories = kind === 'directory' || kind === 'file-or-directory'
+  const allowMultiple = kind === 'directory' ? true : options.multiple !== false
   return [
     "ObjC.import('Cocoa');",
     'function run() {',
@@ -68,8 +70,8 @@ export function pickScript(kind, prompt, options = {}) {
     '  var panel = $.NSOpenPanel.openPanel;',
     `  panel.setCanChooseFiles(${chooseFiles});`,
     `  panel.setCanChooseDirectories(${chooseDirectories});`,
-    `  panel.setAllowsMultipleSelection(${!chooseFiles || options.multiple !== false});`,
-    ...(chooseFiles && options.extensions?.length ? [`  panel.setAllowedFileTypes(${JSON.stringify(options.extensions)});`] : []),
+    `  panel.setAllowsMultipleSelection(${allowMultiple});`,
+    ...(kind === 'file' && options.extensions?.length ? [`  panel.setAllowedFileTypes(${JSON.stringify(options.extensions)});`] : []),
     `  panel.setMessage(${JSON.stringify(prompt)});`,
     '  panel.setPrompt("选取");',
     '  if (Number(panel.runModal) !== 1) return "";',
@@ -204,7 +206,7 @@ function describeFailure(code, stdout) {
  * @returns {Promise<{ path: string | null, paths: string[] }>}
  */
 export async function pickNativePath(kind, deps = {}) {
-  if (kind !== 'file' && kind !== 'directory') {
+  if (kind !== 'file' && kind !== 'directory' && kind !== 'file-or-directory') {
     throw new PickerError(PICKER_ERROR_CODES.invalidKind, `unknown pick kind: ${String(kind)}`)
   }
   const platform = deps.platform ?? process.platform
@@ -240,7 +242,7 @@ export async function pickNativePath(kind, deps = {}) {
   }
 }
 
-/** @typedef {{ pick: (kind: 'file' | 'directory', options?: { prompt?: string, extensions?: string[], multiple?: boolean }) => Promise<{ path: string | null, paths: string[] }> }} NativeFilePicker */
+/** @typedef {{ pick: (kind: 'file' | 'directory' | 'file-or-directory', options?: { prompt?: string, extensions?: string[], multiple?: boolean }) => Promise<{ path: string | null, paths: string[] }> }} NativeFilePicker */
 
 /**
  * Build the seam value registered as `ctx.provide('nativeFilePicker', …)`.

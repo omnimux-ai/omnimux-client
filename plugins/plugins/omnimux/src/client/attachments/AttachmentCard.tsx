@@ -28,6 +28,7 @@ interface AttachmentCardProps {
   onRemove: (id: string) => void;
   onOpen?: (attachment: ConversationAttachment) => void;
   isHighlighted?: boolean;
+  t?: (key: string, vars?: any) => string;
 }
 
 // 矢量 SVG 图标定义（杜绝 Emoji，消费 --dsw-*）
@@ -82,6 +83,13 @@ const AudioFileIcon = () => (
   </svg>
 );
 
+const FolderIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h2.6l1.3 1.5h5.7A1.2 1.2 0 0 1 14 5.7v6.1A1.2 1.2 0 0 1 12.8 13H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z" />
+    <path d="M2 6.6h12" />
+  </svg>
+);
+
 const VideoPlaceholderIcon: React.FC = () => (
   <svg
     width="16"
@@ -104,6 +112,7 @@ export const AttachmentCard: React.FC<AttachmentCardProps> = ({
   onRemove,
   onOpen,
   isHighlighted,
+  t,
 }) => {
   const [imgFailedUrl, setImgFailedUrl] = useState<string | null>(null);
   const [videoFailedUrl, setVideoFailedUrl] = useState<string | null>(null);
@@ -133,17 +142,31 @@ export const AttachmentCard: React.FC<AttachmentCardProps> = ({
   const hasRenderedMedia = effectiveMode === 'image' || effectiveMode === 'video';
 
   const fileIcon = useMemo(() => {
+    if (attachment.kind === 'folder') {
+      return <FolderIcon />;
+    }
     if (attachment.kind === 'table') {
       return <TableFileIcon />;
     }
     if (attachment.kind === 'inspiration') {
       return <SparklesIcon />;
     }
+    if (attachment.kind === 'video' || VIDEO_EXTENSIONS.has(ext)) {
+      return <VideoPlaceholderIcon />;
+    }
     if (attachment.kind === 'audio' || AUDIO_EXTENSIONS.has(ext)) {
       return <AudioFileIcon />;
     }
     return <DocFileIcon />;
   }, [attachment.kind, ext]);
+
+  const folderLabel = useMemo(() => {
+    if (typeof t === 'function') {
+      const value = t('attachments.folder');
+      if (typeof value === 'string' && value && value !== 'attachments.folder') return value;
+    }
+    return '文件夹';
+  }, [t]);
 
   const handleRemoveClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -208,6 +231,40 @@ export const AttachmentCard: React.FC<AttachmentCardProps> = ({
         <button /* exempt-ui01: 附件卡片角标关闭按钮 */
           type="button"
           className="omx-att-card__remove-btn omx-att-card__remove-btn--media"
+          onClick={handleRemoveClick}
+          aria-label={`移除 ${attachment.title}`}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+    );
+  }
+
+  if (attachment.kind === 'folder') {
+    const folderTitle = attachment.absolutePath || attachment.relativePath || attachment.title;
+    return (
+      <div
+        className={`omx-att-card omx-att-card--file omx-att-card--folder ${isHighlighted ? 'omx-att-card--highlight' : ''}`}
+        data-omnimux-attachment-id={attachment.id}
+        data-omnimux-attachment-kind="folder"
+        role="listitem"
+        title={folderTitle}
+      >
+        <div className="omx-att-card__file-icon omx-att-card__file-icon--folder">
+          <FolderIcon />
+        </div>
+        <div className="omx-att-card__file-info">
+          <span className="omx-att-card__file-title">
+            {attachment.title}
+          </span>
+          <span className="omx-att-card__file-ext omx-att-card__file-ext--folder">
+            {folderLabel}
+          </span>
+        </div>
+
+        <button /* exempt-ui01: 附件卡片角标关闭按钮 */
+          type="button"
+          className="omx-att-card__remove-btn"
           onClick={handleRemoveClick}
           aria-label={`移除 ${attachment.title}`}
         >
