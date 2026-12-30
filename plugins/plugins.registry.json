@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-30T14:44:49.424Z",
+  "updatedAt": "2026-12-30T15:44:12.227Z",
   "topology": {
     "tiers": [
       {
@@ -25,7 +25,7 @@
     "summary": {
       "totalPlugins": 15,
       "totalTools": 243,
-      "totalSeams": 20
+      "totalSeams": 21
     }
   },
   "plugins": [
@@ -495,6 +495,10 @@
           {
             "name": "omnimuxToolDomains",
             "interfaceDoc": "ctx.get('omnimuxToolDomains').isDomainActive(scope, domain) / .isManagedOmniAgent(scope) / .getActivatedDomains(scope)"
+          },
+          {
+            "name": "assetTrash",
+            "interfaceDoc": "ctx.get('assetTrash').registerRestorer(kind, handler) / .moveToTrash(input) / .list(filter?) / .getSettings() / .updateSettings(patch) / .restore(id) / .purge(id) / .empty(filter?) / .sweepExpired(nowMs?)"
           }
         ],
         "seamsConsumed": [],
@@ -509,7 +513,8 @@
           }
         ],
         "storageDomains": [
-          "$DSH_HOME/omnimux/"
+          "$DSH_HOME/omnimux/",
+          "$DSH_HOME/omnimux/trash/"
         ]
       },
       "skills": [],
@@ -606,6 +611,7 @@
           }
         ],
         "seamsConsumed": [
+          "assetTrash",
           "identity"
         ],
         "slots": [
@@ -1532,6 +1538,7 @@
         ],
         "seamsProvided": [],
         "seamsConsumed": [
+          "assetTrash",
           "reader",
           "headlessSkill",
           "hubEvents",
@@ -1927,6 +1934,7 @@
           }
         ],
         "seamsConsumed": [
+          "assetTrash",
           "headlessSkill",
           "mediaResolver",
           "pageFetch",
@@ -2406,7 +2414,7 @@
           },
           {
             "name": "workflow_page",
-            "summary": "按会话独立查询、切换、新建或重命名项目创作页",
+            "summary": "按会话独立查询、切换、新建、重命名或删除项目创作页（删除移入垃圾箱）",
             "category": "canvas",
             "isWriteOperation": true,
             "requiresAuth": false
@@ -2502,6 +2510,7 @@
         "seamsConsumed": [
           "agents",
           "assetLibrary",
+          "assetTrash",
           "audioGenerate",
           "connection",
           "headlessSkill",

@@ -28,6 +28,9 @@ import { ProductTab } from './ProductTab.jsx'
 import { ProductFormPage } from 'omnimux-products/ui'
 import { CreateProductMenu } from './CreateProductMenu.jsx'
 import { GenerationsCategoryNav, GenerationsView } from './GenerationsView.jsx'
+import { TrashView } from './TrashView.jsx'
+
+const TRASH_FILTER_KEY = '__trash__'
 
 const TAB_ID = 'omnimux-assets:library'
 export const CLOUD_ASSETS_ORIGIN = 'https://assets.omnimux.ai'
@@ -81,6 +84,9 @@ function AssetsActionRow(props) {
     )
   }
   if (sourceTab === 'cloud') {
+    return null
+  }
+  if (sourceTab === 'local' && feed.filterType === TRASH_FILTER_KEY) {
     return null
   }
   const onAdd = () => {
@@ -146,6 +152,18 @@ function LocalCategoryNav(props) {
             {row.label}
           </Button>
         ))}
+        <span className="omnimux-assets-local-nav-divider" aria-hidden="true" />
+        <Button
+          key={TRASH_FILTER_KEY}
+          variant="ghost"
+          size="sm"
+          className="omnimux-assets-cloud-chip omnimux-assets-trash-chip"
+          data-omnimux-trash-chip="true"
+          aria-pressed={filterType === TRASH_FILTER_KEY ? 'true' : 'false'}
+          onClick={() => onTypeChange(TRASH_FILTER_KEY)}
+        >
+          {t('trash.chipLabel') || '垃圾箱'}
+        </Button>
       </div>
     </div>
   )
@@ -212,7 +230,7 @@ function AssetsFilterBar(props) {
               onClear={() => feed.setQuery('')}
             />
           </div>
-          {sourceTab === 'local' ? (
+          {sourceTab === 'local' && feed.filterType !== TRASH_FILTER_KEY ? (
             <AssetsViewToggle t={t} viewMode={feed.viewMode} onViewModeChange={feed.setViewMode} />
           ) : null}
         </div>
@@ -452,6 +470,22 @@ function AssetsBody(props) {
             intent={productIntent}
             onViewChange={onProductViewChange}
             onOpenConversation={onOpenProductConversation}
+          />
+        </div>
+      </div>
+    )
+  }
+
+  if (sourceTab === 'local' && feed.filterType === TRASH_FILTER_KEY) {
+    return (
+      <div className="omnimux-assets-body">
+        <div className="omnimux-assets-main">
+          <TrashView
+            t={t}
+            query={feed.query}
+            onLocalAssetRestored={() => {
+              if (typeof feed.refreshState === 'function') void feed.refreshState(true)
+            }}
           />
         </div>
       </div>
@@ -985,7 +1019,7 @@ export function AssetsStage(props) {
           onTypeChange={setGenerationsType}
         />
       ) : null}
-      {sourceTab === 'local' ? <AssetsSelectionBar t={t} feed={feed} /> : null}
+      {sourceTab === 'local' && feed.filterType !== TRASH_FILTER_KEY ? <AssetsSelectionBar t={t} feed={feed} /> : null}
       {feed.error !== '' ? <p className="omnimux-assets-error">{feed.error}</p> : null}
       </div>
       <AssetsBody

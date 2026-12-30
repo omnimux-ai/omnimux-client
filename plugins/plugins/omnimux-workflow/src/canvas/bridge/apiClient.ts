@@ -640,3 +640,27 @@ export function renameProjectPage(
     { method: 'PATCH', body: { title } },
   );
 }
+
+export function deleteProjectPage(
+  workspaceId: string,
+  pageId: string,
+  sessionId?: string,
+): Promise<ApiResult<{
+  ok: boolean;
+  trashedId?: string | null;
+  project?: { pages?: ProjectPageDto[]; activePageId?: string };
+  nextPage?: ProjectPageDto | null;
+  nextWorkspaceId?: string | null;
+}>> {
+  const sid = typeof sessionId === 'string' && sessionId.trim() && sessionId.trim() !== 'default'
+    ? `?sessionId=${encodeURIComponent(sessionId.trim())}`
+    : '';
+  return request(
+    `${WORKFLOW_API_ROUTES.workspaceProjectPageItem(encodeURIComponent(workspaceId), encodeURIComponent(pageId))}${sid}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function fetchTrashSettings(): Promise<ApiResult<{ settings: { retentionDays: number } }>> {
+  return request<{ settings: { retentionDays: number } }>('/omnimux/trash/settings');
+}

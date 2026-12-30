@@ -2,8 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   IMAGE_MODAL_TOOL_MODES,
+  INLINE_MIGRATED_IMAGE_TOOL_MODES,
   isInlineImageToolMode,
+  isMigratedInlineImageToolMode,
   resolveImageToolCarrier,
+  resolveInlineBottomPanelWidth,
   resolveInlinePanelWidth,
 } from './inlineCarrier.ts';
 
@@ -42,4 +45,13 @@ test('resolveInlinePanelWidth clamps cleanly for narrow viewports and guards inv
   assert.equal(resolveInlinePanelWidth(480, 280), 320);
   assert.equal(resolveInlinePanelWidth(0, 1440), 320);
   assert.equal(resolveInlinePanelWidth(420, undefined), 420);
+});
+
+test('isMigratedInlineImageToolMode activates only crop and annotate in PR 2', () => {
+  assert.deepEqual([...INLINE_MIGRATED_IMAGE_TOOL_MODES].sort(), ['annotate', 'crop']);
+  assert.equal(isMigratedInlineImageToolMode('crop'), true);
+  assert.equal(isMigratedInlineImageToolMode('annotate'), true);
+  assert.equal(isMigratedInlineImageToolMode('erase'), false);
+  assert.equal(isMigratedInlineImageToolMode('multi_angle'), false);
+  assert.equal(resolveInlineBottomPanelWidth('crop'), undefined);
 });

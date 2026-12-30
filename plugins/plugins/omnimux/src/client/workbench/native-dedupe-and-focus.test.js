@@ -125,19 +125,19 @@ describe('native dedupeKey, rebound retry, and focus session fallback', () => {
     const focused = []
     sidebarRight.focus = (tabId) => { focused.push(tabId) }
     const sidebarRightTabs = {
-      get: (kind) => (kind === 'omnimux-clip:studio'
+      get: (kind) => (kind === 'omnimux-test:multi'
         ? { id: `omnimux-tab:${kind}`, kind, multiple: true }
         : undefined),
     }
     bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
     const disposeDedupe = globalThis.window.__omnimuxWorkbench.registerTabDedupeKey(
-      'omnimux-clip:studio',
+      'omnimux-test:multi',
       (tab) => (tab?.meta?.clip?.projectId ? `clip:${tab.meta.clip.projectId}` : undefined),
     )
 
     try {
       const firstOk = await openWorkbench({
-        tabId: 'omnimux-clip:studio',
+        tabId: 'omnimux-test:multi',
         title: 'Project A',
         meta: { clip: { mode: 'standalone', projectId: 'proj-a' } },
         preserveLayout: true,
@@ -148,7 +148,7 @@ describe('native dedupeKey, rebound retry, and focus session fallback', () => {
 
       // Re-opening same projectId focuses existing tab and updates overlay instead of minting a duplicate.
       const dupOk = await openWorkbench({
-        tabId: 'omnimux-clip:studio',
+        tabId: 'omnimux-test:multi',
         title: 'Project A Updated',
         meta: { clip: { mode: 'standalone', projectId: 'proj-a', requestId: 'r2' } },
         preserveLayout: true,
@@ -160,7 +160,7 @@ describe('native dedupeKey, rebound retry, and focus session fallback', () => {
 
       // Opening a different projectId opens a second tab.
       const secondOk = await openWorkbench({
-        tabId: 'omnimux-clip:studio',
+        tabId: 'omnimux-test:multi',
         title: 'Project B',
         meta: { clip: { mode: 'standalone', projectId: 'proj-b' } },
         preserveLayout: true,

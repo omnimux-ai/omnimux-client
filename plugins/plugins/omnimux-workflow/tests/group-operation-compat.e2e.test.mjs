@@ -256,6 +256,8 @@ async function compileMaterialNodeBundle() {
       export const useImageNodeTools = () => ({ mode: 'idle', pinnedIds: [], pillActions: [], savePins: () => {}, closeMode: () => {}, inlineHostSlots: {} });
       export const ImageToolsOverlayHost = () => null;
       export const ImageNodeInlineToolHost = () => null;
+      export const ImageInlineSlotsProvider = ({ children }) => children;
+      export const ImageInlineToolSession = () => null;
     `,
     'MaterialNodeHandles': `export function MaterialNodeHandles() { return null; }`,
     'GenerationStateContainer': `

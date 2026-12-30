@@ -7,6 +7,7 @@ import { ClipDomainError } from './errors.js'
 import {
   assertInsideClipRoot,
   assertProjectId,
+  assertShadowDraftId,
   assertSha256,
   ensureClipDirs,
   exportMp4Path,
@@ -14,6 +15,8 @@ import {
   projectJsonPath,
   resolveClipPaths,
   resolveDshHome,
+  shadowDraftFilePath,
+  shadowDraftProjectDir,
   snapshotPngPath,
 } from './paths.js'
 
@@ -26,6 +29,7 @@ describe('resolveClipPaths', () => {
     assert.equal(paths.snapshotsDir, join(paths.dir, 'snapshots'))
     assert.equal(paths.notesDir, join(paths.dir, 'notes'))
     assert.equal(paths.indexDir, join(paths.dir, 'index'))
+    assert.equal(paths.draftsDir, join(paths.dir, 'drafts'))
     assert.equal(paths.tmpDir, join(paths.dir, 'tmp'))
   })
 
@@ -49,6 +53,7 @@ describe('ensureClipDirs', () => {
       assert.equal(existsSync(paths.snapshotsDir), true)
       assert.equal(existsSync(paths.notesDir), true)
       assert.equal(existsSync(paths.indexDir), true)
+      assert.equal(existsSync(paths.draftsDir), true)
       assert.equal(existsSync(paths.tmpDir), true)
     } finally {
       rmSync(root, { recursive: true, force: true })
@@ -92,5 +97,20 @@ describe('path safety', () => {
     assert.equal(mp4, join(paths.exportsDir, 'demo-1.mp4'))
     const snap = snapshotPngPath(paths, 'demo-1', 1250)
     assert.equal(snap, join(paths.snapshotsDir, 'demo-1-1250.png'))
+    assert.equal(assertShadowDraftId('draft_abc123'), 'draft_abc123')
+    assert.throws(
+      () => assertShadowDraftId('a..b'),
+      (error) => error instanceof ClipDomainError && error.code === 'invalid-id',
+    )
+    assert.throws(
+      () => shadowDraftProjectDir(paths, '../escape'),
+      (error) => error instanceof ClipDomainError && error.code === 'invalid-id',
+    )
+    assert.throws(
+      () => shadowDraftFilePath(paths, 'demo-1', '../escape'),
+      (error) => error instanceof ClipDomainError && error.code === 'invalid-id',
+    )
+    assert.equal(shadowDraftProjectDir(paths, 'demo-1'), join(paths.draftsDir, 'demo-1'))
+    assert.equal(shadowDraftFilePath(paths, 'demo-1', 'draft_abc123'), join(paths.draftsDir, 'demo-1', 'draft_abc123.json'))
   })
 })

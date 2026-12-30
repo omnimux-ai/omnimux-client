@@ -5,7 +5,7 @@
  * - 新建会话：不碰 Files 种子，右侧栏保持宿主默认。
  * - 新建/打开项目：关掉官方 details，打开原生画布 tab，并对齐会话焦点。
  */
-import { forgetOpenAppTab, openAppTabIdFor } from './appLibrary.js'
+import { forgetOpenAppTab, openAppTabIdFor, registerOpenAppTab, rememberOpenAppManifest } from './appLibrary.js'
 
 export const CANVAS_TAB_ID = 'omnimux-workflow:canvas'
 export const APP_TAB_ID = 'omnimux-workflow:app'
@@ -382,6 +382,21 @@ export function enterFullscreenWhenBlankConversation(win = resolveHostWindow()) 
   }
 }
 
+function findAnyOpenAppTabId(sidebarRight, sessionId) {
+  const active = safeCall(sidebarRight, 'active')
+  const openTabs = sessionId ? readOpenTabsList(sidebarRight, sessionId) : null
+  if (active?.kind === APP_TAB_ID && active.id) {
+    if (!openTabs || openTabs.some((row) => row.tabId === active.id)) return active.id
+  }
+  if (!sessionId || !openTabs) return ''
+  for (const row of openTabs) {
+    if (row?.kind !== APP_TAB_ID || !row.tabId) continue
+    if (row.sessionId && row.sessionId !== sessionId) continue
+    return row.tabId
+  }
+  return ''
+}
+
 function findOpenAppTabId(sidebarRight, appId, win = resolveHostWindow()) {
   if (!appId) return ''
   const mountedId = mountedSessionOf({ sidebarRight }).sessionId
@@ -427,10 +442,16 @@ export function openAppTab(manifest = {}, opts = {}) {
   const title = manifest?.metadata?.name || opts?.title || 'AI 应用'
   if (!sidebarRight || typeof sidebarRight.openTab !== 'function') return false
   const win = resolveHostWindow()
-  const existingTabId = findOpenAppTabId(sidebarRight, appId, win)
+  if (appId && manifest?.appId) rememberOpenAppManifest(appId, manifest)
+  const mountedId = mountedSessionOf({ sidebarRight }).sessionId
+  const targetSessionId = mountedId || opts?.scope?.sessionId || ''
+  const existingTabId = findAnyOpenAppTabId(sidebarRight, targetSessionId) || findOpenAppTabId(sidebarRight, appId, win)
   if (existingTabId) {
     if (typeof sidebarRight.focus === 'function') sidebarRight.focus(existingTabId)
-    expandIfCollapsed(sidebarRight)
+    if (!isTabRenderedInFloat(existingTabId, mountedId, win?.document)) {
+      expandIfCollapsed(sidebarRight)
+    }
+    if (appId) registerOpenAppTab(existingTabId, appId)
     win?.__omnimuxWorkbench?.updateTab?.(existingTabId, { title, meta: { appId } })
     announceAppOpen(appId, title, manifest, existingTabId)
     enterFullscreenWhenBlankConversation()
@@ -449,9 +470,12 @@ export function openAppTab(manifest = {}, opts = {}) {
   const active = safeCall(sidebarRight, 'active')
   const openedTabId = active?.kind === APP_TAB_ID && active.id ? active.id : undefined
   if (openedTabId) {
+    if (appId) registerOpenAppTab(openedTabId, appId)
     win?.__omnimuxWorkbench?.updateTab?.(openedTabId, { title, meta: { appId } })
   }
-  expandIfCollapsed(sidebarRight)
+  if (!openedTabId || !isTabRenderedInFloat(openedTabId, mountedId, win?.document)) {
+    expandIfCollapsed(sidebarRight)
+  }
   announceAppOpen(appId, title, manifest, openedTabId)
   enterFullscreenWhenBlankConversation()
   return true

@@ -67,22 +67,29 @@ test('image channel switch retains ratio and narrows standard resolution/batch w
     await click('#paramSummaryTriggerBtn');
     await option('.omx-ratio-grid', '3:2');
     await option('.omx-subcol-clarity', '4K');
+    await option('.omx-subcol-quality', '高清');
     await option('.omx-subcol-sound', '4');
-    assert.deepEqual(state().params, { aspectRatio: '3:2', resolution: '4K', batch: '4', operation: '文生图' });
+    assert.deepEqual(state().params, { aspectRatio: '3:2', resolution: '4K', quality: 'hd', batch: '4', operation: '文生图' });
     await click('#paramSummaryTriggerBtn');
     await channel('标准版');
     await click('#paramSummaryTriggerBtn');
     assert.deepEqual(state().params, { aspectRatio: '3:2', resolution: '1K', batch: '4', operation: '文生图' });
-    assert.equal(document.querySelector('.omx-subcol-clarity'), null, '标准版仅 1K 单选项时隐藏冗余清晰度选择器');
+    const stdClarityBtn = document.querySelector('.omx-subcol-clarity button');
+    assert.ok(stdClarityBtn, '标准版仅 1K 单选项时仍应渲染只读清晰度胶囊');
+    assert.equal(stdClarityBtn.textContent.trim(), '1K');
+    assert.equal(stdClarityBtn.disabled, true);
+    assert.equal(stdClarityBtn.classList.contains('is-readonly'), true);
+    assert.equal(document.querySelector('.omx-subcol-quality'), null, '标准版禁用 quality 时应隐藏质量选择器');
     assert.deepEqual([...document.querySelectorAll('.omx-subcol-sound button')].map(b => b.textContent.trim()), ['1', '2', '4']);
     assert.equal(document.querySelectorAll('.omx-ratio-grid button').length, 9);
     await option('.omx-ratio-grid', '自适应');
     assert.equal(state().params.aspectRatio, 'auto');
     await click('#paramSummaryTriggerBtn');
-    // 经济版 is the remaining unconstrained image line; switching back to it must widen clarity/batch again.
+    // 经济版 is the remaining unconstrained image line; switching back to it must widen clarity/quality/batch again.
     await channel('经济版');
     await click('#paramSummaryTriggerBtn');
     assert.deepEqual([...document.querySelectorAll('.omx-subcol-clarity button')].map(b => b.textContent.trim()), ['1K', '2K', '4K']);
+    assert.deepEqual([...document.querySelectorAll('.omx-subcol-quality button')].map(b => b.textContent.trim()), ['标准', '高清']);
     assert.deepEqual([...document.querySelectorAll('.omx-subcol-sound button')].map(b => b.textContent.trim()), ['1', '2', '4']);
   } finally {
     if (root) { const { act } = require('react-dom/test-utils'); await act(async () => root.unmount()); }

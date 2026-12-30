@@ -646,9 +646,14 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
           if (!nextWorkDir) return Response.json({ ok: false, code: 'forbidden' }, { status: 403 })
         }
         for (const [k, v] of Object.entries(parsedBody)) {
-          if (k === 'action' || k === 'botId' || k === 'requestId') continue
+          if (k === 'action' || k === 'botId' || k === 'requestId' || k === 'section') continue
           if (v === null || (k === 'private' && v === false)) delete bot[k]
           else bot[k] = v
+        }
+        if (!parsedBody.sectionId && parsedBody.section) {
+          const secId = `sec-${++seq}`
+          db.sections.push({ id: secId, name: parsedBody.section, order: db.sections.length, color: 'blue' })
+          bot.sectionId = secId
         }
         if (turningPrivate) {
           bot.segments = [...(bot.segments ?? []), { sessionId: bot.sessionId, endedAt: Date.now() }]
@@ -950,16 +955,12 @@ test('custom creation modal loads catalogs, disables broken/unselectable options
   })
   await h.flush()
 
-  // Expand Advanced settings panel cleanly before accessing section/extraDirs controls
-  const advancedToggle = dialog.querySelector('.omx-bot-advanced-toggle')
-  assert.equal(advancedToggle?.getAttribute('aria-expanded'), 'false')
-  await h.act(async () => { advancedToggle.click() })
-  await h.flush()
-  assert.equal(advancedToggle?.getAttribute('aria-expanded'), 'true')
+  // Create mode omits the More options drawer
+  assert.equal(dialog.querySelector('.omx-bot-advanced-toggle'), null)
+  assert.equal(dialog.querySelector('.omx-bot-advanced-panel'), null)
 
-  // Fill name, large instructions (>24KB), extraDir, inline section
+  // Fill name and large instructions (>24KB), submit createBot via /actions
   const nameInput = dialog.querySelector('input[placeholder="输入 Bot 名称"]')
-  const extraInput = dialog.querySelector('input[placeholder="输入附加目录绝对路径"]')
   const instructionsArea = dialog.querySelector('textarea[placeholder="它是谁，负责什么"]')
   const setNativeValue = (el, val) => {
     const proto = el.tagName === 'TEXTAREA' ? h.dom.window.HTMLTextAreaElement.prototype : h.dom.window.HTMLInputElement.prototype
@@ -971,30 +972,9 @@ test('custom creation modal loads catalogs, disables broken/unselectable options
 
   await h.act(async () => {
     setNativeValue(nameInput, '文案编导')
-    setNativeValue(extraInput, '/projects/media')
-  })
-  const addDirBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === '添加目录')
-  await h.act(async () => {
-    addDirBtn.click()
     setNativeValue(instructionsArea, 'A'.repeat(26 * 1024))
   })
   await h.flush()
-
-  // Select "__new__" section
-  const sectionTrigger = dialog.querySelector('[aria-label="所属分组"]')
-  await h.act(async () => {
-    sectionTrigger.click()
-  })
-  await h.flush()
-  const newSecItem = [...h.dom.window.document.querySelectorAll('[role="menu"] button, [role="menu"] [role="menuitem"]')].find(el => el.textContent.includes('新建分组'))
-  await h.act(async () => {
-    newSecItem.click()
-  })
-  await h.flush()
-  const newSecInput = dialog.querySelector('input[placeholder="输入新分组名称"]')
-  await h.act(async () => {
-    setNativeValue(newSecInput, '内容团队')
-  })
 
   const submitBtn = h.dom.window.document.querySelector('button[type="submit"]')
   await h.act(async () => {
@@ -1005,8 +985,54 @@ test('custom creation modal loads catalogs, disables broken/unselectable options
   const postReq = h.requests.find(r => r.method === 'POST' && r.body?.action === 'createBot')
   assert.equal(postReq.path, '/omnimux/bots/actions')
   assert.equal(postReq.body.name, '文案编导')
-  assert.deepEqual(postReq.body.extraDirs, ['/projects/media'])
-  assert.equal(postReq.body.section, '内容团队')
+  assert.equal(postReq.body.instructions.length, 26 * 1024)
+  assert.equal(postReq.body.extraDirs, undefined)
+  assert.equal(postReq.body.section, undefined)
+
+  // Post-creation: configure extraDirs and new section in Edit Bot modal
+  const editBtn = h.container.querySelector('.omx-bot-inspector-header [aria-label="编辑 Bot"]')
+  assert.ok(editBtn)
+  await h.act(async () => { editBtn.click() })
+  await h.flush()
+  const editDialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.ok(editDialog?.querySelector('.omx-bot-advanced-panel'))
+  assert.equal(editDialog.querySelector('.omx-bot-advanced-panel').hidden, false)
+
+  const extraInput = editDialog.querySelector('input[placeholder="输入附加目录绝对路径"]')
+  await h.act(async () => {
+    setNativeValue(extraInput, '/projects/media')
+  })
+  const addDirBtn = [...editDialog.querySelectorAll('button')].find(b => b.textContent.trim() === '添加目录')
+  await h.act(async () => {
+    addDirBtn.click()
+  })
+  await h.flush()
+
+  // Select "__new__" section
+  const sectionTrigger = editDialog.querySelector('[aria-label="所属分组"]')
+  await h.act(async () => {
+    sectionTrigger.click()
+  })
+  await h.flush()
+  const newSecItem = [...h.dom.window.document.querySelectorAll('[role="menu"] button, [role="menu"] [role="menuitem"]')].find(el => el.textContent.includes('新建分组'))
+  await h.act(async () => {
+    newSecItem.click()
+  })
+  await h.flush()
+  const newSecInput = editDialog.querySelector('input[placeholder="输入新分组名称"]')
+  await h.act(async () => {
+    setNativeValue(newSecInput, '内容团队')
+  })
+
+  const editSubmitBtn = editDialog.querySelector('button[type="submit"]')
+  await h.act(async () => {
+    editSubmitBtn.click()
+  })
+  await h.flush()
+
+  const updateReq = h.requests.find(r => r.method === 'POST' && r.body?.action === 'updateBot')
+  assert.deepEqual(updateReq.body.extraDirs, ['/projects/media'])
+  assert.equal(updateReq.body.section, '内容团队')
 
   // Verify section renders and collapses cleanly
   const secToggle = h.container.querySelector('.omx-bot-section-toggle')
@@ -1374,8 +1400,19 @@ test('BotTree treats only-hidden bots as no visible bots so custom creation defa
 
   const dialog = h.dom.window.document.querySelector('[role="dialog"]')
   assert.ok(dialog)
-  const mainSwitch = dialog.querySelector('[role="switch"]')
-  assert.equal(mainSwitch?.getAttribute('aria-checked'), 'true')
+  assert.equal(dialog.querySelector('.omx-bot-advanced-panel'), null)
+  const nameInput = dialog.querySelector('input[placeholder="输入 Bot 名称"]')
+  await h.act(async () => {
+    typeInto(h.dom.window, nameInput, '首任主助理')
+    nameInput.dispatchEvent(new h.dom.window.Event('change', { bubbles: true }))
+  })
+  await h.flush()
+  await h.act(async () => {
+    dialog.querySelector('button[type="submit"]').click()
+  })
+  await h.flush()
+  const createReq = h.requests.find(r => r.method === 'POST' && r.body?.action === 'createBot')
+  assert.equal(createReq?.body?.main, true)
 })
 
 test('BotInspector resets modal state and remounts form cleanly when switching between Bots', async t => {
@@ -3137,60 +3174,102 @@ test('M5 BotFormModal locks privacy mode on first-Bot creation', async t => {
   await h0.act(async () => { customBtn.click() })
   await h0.flush()
   const firstDialog = h0.dom.window.document.querySelector('[role="dialog"]')
-  const firstPrivSwitch = firstDialog.querySelector('[role="switch"][aria-label="隐私模式"]')
+  assert.equal(firstDialog.querySelector('[role="switch"][aria-label="隐私模式"]'), null)
+  const firstName = firstDialog.querySelector('input[placeholder="输入 Bot 名称"]')
+  await h0.act(async () => {
+    typeInto(h0.dom.window, firstName, '首任主 Bot')
+    firstName.dispatchEvent(new h0.dom.window.Event('change', { bubbles: true }))
+  })
+  await h0.flush()
+  await h0.act(async () => { firstDialog.querySelector('button[type="submit"]').click() })
+  await h0.flush()
+  const createReq = h0.requests.find(r => r.method === 'POST' && r.body?.action === 'createBot')
+  assert.equal(createReq?.body?.main, true)
+  assert.equal(createReq?.body?.private, undefined)
+
+  // Post-creation: sole Main Bot privacy switch stays blocked in Edit Bot modal
+  const editBtn = h0.container.querySelector('.omx-bot-inspector-header [aria-label="编辑 Bot"]')
+  assert.ok(editBtn)
+  await h0.act(async () => { editBtn.click() })
+  await h0.flush()
+  const editDialog = h0.dom.window.document.querySelector('[role="dialog"]')
+  const firstPrivSwitch = editDialog.querySelector('[role="switch"][aria-label="隐私模式"]')
   assert.equal(firstPrivSwitch?.disabled, true)
-  assert.match(firstDialog.textContent, /首个创建的 Bot 会自动成为 Main Bot/)
+  assert.match(editDialog.textContent, /Main Bot 不可设为隐私 Bot/)
 })
 
 test('M5 BotFormModal enforces dedicated workDir, extraDirs/main disable, and never-preset filtering', async t => {
   const h = mountHarness(t, {
     initialSnapshot: {
       revision: 1,
-      bots: [{ id: 'bot-main', name: '主助理', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] }],
+      bots: [
+        { id: 'bot-main', name: '主助理', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] },
+        {
+          id: 'bot-legal',
+          name: '法务审校',
+          sessionId: 's-legal',
+          workDir: '/projects/legal-shared',
+          extraDirs: ['/projects/extra'],
+          permission: 'danger-full-access',
+          segments: [],
+          tasks: [],
+        },
+      ],
       mainBotIds: ['bot-main'],
       sections: [],
       rooms: [],
       privateArchives: [],
       prefs: {},
-      ownedSessionIds: ['s-main'],
+      ownedSessionIds: ['s-main', 's-legal'],
       blockedSessionIds: [],
     },
   })
   await h.mount()
-  const createMenuBtn = h.container.querySelector('button[aria-label="新建"]')
-  await h.act(async () => { createMenuBtn.click() })
+  const legalRow = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('法务审校'))
+  assert.ok(legalRow)
+  await h.act(async () => { legalRow.click() })
   await h.flush()
-  const createBtn = h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="新建 Bot"]')
-  await h.act(async () => { createBtn.click() })
+  const editBtn = h.container.querySelector('.omx-bot-inspector-header [aria-label="编辑 Bot"]')
+  assert.ok(editBtn)
+  await h.act(async () => { editBtn.click() })
   await h.flush()
 
   const dialog = h.dom.window.document.querySelector('[role="dialog"]')
-  const advancedToggle = dialog.querySelector('.omx-bot-advanced-toggle')
-  if (advancedToggle?.getAttribute('aria-expanded') !== 'true') {
-    await h.act(async () => { advancedToggle.click() })
-    await h.flush()
-  }
-  const nameInput = dialog.querySelector('input[placeholder="输入 Bot 名称"]')
-  const extraInput = dialog.querySelector('input[placeholder="输入附加目录绝对路径"]')
-  const addDirBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === '添加目录')
   const setVal = (el, val) => {
-    typeInto(h.dom.window, el, val)
+    const prev = el.value
+    el.value = val
+    el._valueTracker?.setValue(prev)
+    el.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
     el.dispatchEvent(new h.dom.window.Event('change', { bubbles: true }))
   }
 
-  await h.act(async () => {
-    setVal(nameInput, '法务审校')
-    setVal(extraInput, '/projects/extra')
-  })
-  await h.act(async () => { addDirBtn.click() })
-  await h.flush()
-  assert.equal(dialog.querySelectorAll('.omx-bot-dir-chip').length, 1)
-
+  // Initially blocked by existing extraDirs chip
   const privSwitch = dialog.querySelector('[role="switch"][aria-label="隐私模式"]')
   const mainSwitch = dialog.querySelector('[role="switch"][aria-label="设为团队主 Bot"]')
+  const extraInput = dialog.querySelector('input[placeholder="输入附加目录绝对路径"]')
+  assert.equal(dialog.querySelectorAll('.omx-bot-dir-chip').length, 1)
+  assert.equal(privSwitch?.disabled, true)
+  assert.match(dialog.textContent, /隐私 Bot 不能配置附加目录/)
+
+  // Remove extraDir chip -> privacy switch unlocks
+  await h.act(async () => {
+    dialog.querySelector('.omx-bot-dir-chip button').click()
+  })
+  await h.flush()
+  assert.equal(dialog.querySelectorAll('.omx-bot-dir-chip').length, 0)
   assert.equal(privSwitch?.disabled, false)
 
-  // Select 'danger-full-access' inside BotAgentPicker before toggling private -> should be cleared & disabled on private toggle
+  // Toggle privacy ON -> clears never preset, disables main & extraDirs
+  await h.act(async () => { privSwitch.click() })
+  await h.flush()
+  assert.equal(privSwitch.getAttribute('aria-checked'), 'true')
+  assert.equal(mainSwitch.disabled, true)
+  assert.equal(mainSwitch.getAttribute('aria-checked'), 'false')
+  assert.equal(extraInput.disabled, true)
+  const projectPill = dialog.querySelector('.omx-project-chip-trigger, .omx-project-pill-dashed')
+  assert.ok(projectPill)
+
+  // Permission dropdown inside BotAgentPicker disables 'danger-full-access'
   const agentTrigger = dialog.querySelector('[aria-label="智能体"]')
   await h.act(async () => { agentTrigger.click() })
   await h.flush()
@@ -3198,33 +3277,6 @@ test('M5 BotFormModal enforces dedicated workDir, extraDirs/main disable, and ne
   assert.ok(agentPop)
   const permTrigger = agentPop.querySelector('[aria-label="权限预设"]')
   await h.act(async () => { permTrigger.click() })
-  await h.flush()
-  const neverItem = [...h.dom.window.document.querySelectorAll('[role="menu"] button, [role="menu"] [role="menuitem"], [role="listbox"] [role="option"]')].find(el => el.textContent.includes('Full access'))
-  assert.ok(neverItem)
-  await h.act(async () => { neverItem.click() })
-  await h.flush()
-  await h.act(async () => {
-    h.dom.window.document.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-  })
-  await h.flush()
-
-  await h.act(async () => { privSwitch.click() })
-  await h.flush()
-  assert.equal(privSwitch.getAttribute('aria-checked'), 'true')
-  assert.equal(mainSwitch.disabled, true)
-  assert.equal(mainSwitch.getAttribute('aria-checked'), 'false')
-  assert.equal(extraInput.disabled, true)
-  assert.equal(dialog.querySelectorAll('.omx-bot-dir-chip').length, 0)
-  // Project link pill opens directly into custom dedicated directory input in private mode
-  const projectPill = dialog.querySelector('.omx-project-pill-dashed')
-  assert.ok(projectPill)
-
-  // Permission dropdown inside BotAgentPicker now disables 'danger-full-access'
-  await h.act(async () => { agentTrigger.click() })
-  await h.flush()
-  const agentPop2 = h.dom.window.document.body.querySelector('.omx-agent-picker-popover')
-  const permTrigger2 = agentPop2.querySelector('[aria-label="权限预设"]')
-  await h.act(async () => { permTrigger2.click() })
   await h.flush()
   const disabledNeverItem = [...h.dom.window.document.querySelectorAll('[role="menu"] button, [role="menu"] [role="menuitem"], [role="listbox"] [role="option"]')].find(el => el.textContent.includes('Full access'))
   assert.equal(disabledNeverItem?.getAttribute('aria-disabled') === 'true' || disabledNeverItem?.disabled === true, true)
@@ -3236,9 +3288,12 @@ test('M5 BotFormModal enforces dedicated workDir, extraDirs/main disable, and ne
   })
   await h.flush()
 
+  // Inline dedicated workDir is required when privacy mode is ON
   const workDirInput = dialog.querySelector('input[placeholder="输入本地目录绝对路径"]')
   assert.ok(workDirInput)
   const submitBtn = h.dom.window.document.querySelector('button[type="submit"]')
+  await h.act(async () => { setVal(workDirInput, '') })
+  await h.flush()
   assert.equal(submitBtn.disabled, true)
 
   await h.act(async () => { setVal(workDirInput, '/private/legal-vault') })
@@ -3248,13 +3303,12 @@ test('M5 BotFormModal enforces dedicated workDir, extraDirs/main disable, and ne
   await h.act(async () => { submitBtn.click() })
   await h.flush()
 
-  const createReq = h.requests.find(r => r.method === 'POST' && r.body?.action === 'createBot')
-  assert.equal(createReq.body.private, true)
-  assert.equal(createReq.body.workDir, '/private/legal-vault')
-  assert.equal(createReq.body.workspaceId, undefined)
-  assert.equal(createReq.body.extraDirs, undefined)
-  assert.equal(createReq.body.main, undefined)
-  assert.equal(createReq.body.permission, 'ask')
+  const updateReq = h.requests.find(r => r.method === 'POST' && r.body?.action === 'updateBot')
+  assert.equal(updateReq.body.botId, 'bot-legal')
+  assert.equal(updateReq.body.private, true)
+  assert.equal(updateReq.body.workDir, '/private/legal-vault')
+  assert.deepEqual(updateReq.body.extraDirs, [])
+  assert.equal(updateReq.body.permission, 'ask')
 })
 
 test('M5 BotInspector enforces privacy blockers, rotates sessionId via openSession, disables never permission, and isolates Tree/Group', async t => {
@@ -3738,21 +3792,17 @@ test('create dialog previews a random avatar, lets every trait be picked, and su
   assert.ok(parseAvatarShape(`g1:${preview.dataset.shape}.none.none.pill`), 'preview starts with a valid silhouette')
 
   const press = async label => {
-    const el = [...avPop.querySelectorAll('.omx-avatar-tab, .omx-avatar-tile')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label)
+    const el = [...avPop.querySelectorAll('.omx-avatar-tile')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label)
     assert.ok(el, `missing control ${label}`)
     await h.act(async () => { el.click() })
     await h.flush()
     return el
   }
+  assert.equal(avPop.querySelectorAll('.omx-avatar-tab, .omx-avatar-tabs').length, 0, 'prop tabs are removed')
+  assert.equal(avPop.querySelectorAll('.omx-avatar-tile').length, 4, 'picker exposes 4 core silhouettes')
   const catTile = await press('猫耳')
   assert.equal(catTile.getAttribute('aria-pressed'), 'true')
   assert.equal(avPop.querySelector('.omx-avatar-preview').dataset.shape, 'cat')
-  await press('配饰')
-  await press('光环')
-  await press('换装')
-  await press('围巾')
-  await press('眼神')
-  await press('开心')
   await h.act(async () => {
     doc.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   })
@@ -3764,7 +3814,7 @@ test('create dialog previews a random avatar, lets every trait be picked, and su
   await h.flush()
 
   const req = h.requests.find(r => r.method === 'POST' && r.body?.action === 'createBot')
-  assert.deepEqual(req.body.avatar, { shape: 'g1:cat.halo.scarf.happy' })
+  assert.deepEqual(req.body.avatar, { shape: 'g1:cat.none.none.pill' })
   const row = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('头像测试员'))
   assert.equal(row.querySelector('.omx-avatar')?.dataset.shape, 'cat', 'the sidebar row shows the chosen silhouette')
 })
@@ -3829,8 +3879,10 @@ test('edit dialog shows the derived avatar for legacy Bots, sends nothing when u
   await h.act(async () => { dialog.querySelector('.omx-bot-hero-avatar-btn').click() })
   await h.flush()
   avPop = h.dom.window.document.body.querySelector('.omx-avatar-popover')
-  const hornTile = [...avPop.querySelectorAll('.omx-avatar-tile')].find(b => b.getAttribute('aria-label') === '双角')
-  await h.act(async () => { hornTile.click() })
+  const nextVariant = avatarFromSeed('bot-legacy').variant === 'cat' ? 'mecha' : 'cat'
+  const nextLabel = nextVariant === 'cat' ? '猫耳' : '方糖'
+  const nextTile = [...avPop.querySelectorAll('.omx-avatar-tile')].find(b => b.getAttribute('aria-label') === nextLabel)
+  await h.act(async () => { nextTile.click() })
   await h.flush()
   await h.act(async () => {
     h.dom.window.document.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
@@ -3839,7 +3891,7 @@ test('edit dialog shows the derived avatar for legacy Bots, sends nothing when u
   await h.act(async () => { dialog.querySelector('button[type="submit"]').click() })
   await h.flush()
   const changed = h.requests.filter(r => r.method === 'POST' && r.body?.action === 'updateBot').at(-1)
-  assert.equal(parseAvatarShape(changed.body.avatar.shape).variant, 'horn')
+  assert.equal(parseAvatarShape(changed.body.avatar.shape).variant, nextVariant)
   assert.equal(h.db.bots[0].avatar.shape, changed.body.avatar.shape)
 })
 

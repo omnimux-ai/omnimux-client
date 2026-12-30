@@ -3,15 +3,18 @@ import test from 'node:test'
 import {
   AVATAR_ACCESSORIES,
   AVATAR_CODE_MAX,
+  AVATAR_CORE_VARIANTS,
   AVATAR_EYES,
   AVATAR_OUTFITS,
   AVATAR_VARIANTS,
   avatarFromSeed,
   avatarShapeForBot,
   encodeAvatarShape,
+  normalizeCoreAvatarDna,
   parseAvatarShape,
   randomAvatarDna,
   resolveAvatarDna,
+  resolveWoolVariant,
 } from './avatar.js'
 
 test('encode and parse round-trip every id in every group', () => {
@@ -54,16 +57,34 @@ test('avatarFromSeed is deterministic and always yields a valid DNA', () => {
 test('avatarFromSeed spreads silhouettes across a realistic roster', () => {
   const seen = new Set()
   for (let i = 0; i < 64; i += 1) seen.add(avatarFromSeed(`bot-${i}`).variant)
-  assert.ok(seen.size >= 6, `only ${seen.size} silhouettes across 64 Bots`)
+  assert.deepEqual([...seen].sort(), [...AVATAR_CORE_VARIANTS].sort())
 })
 
 test('avatarFromSeed keeps about half of the roster calm', () => {
   let calm = 0
   for (let i = 0; i < 400; i += 1) {
     const dna = avatarFromSeed(`calm-${i}`)
-    if (dna.accessory === 'none' && dna.outfit === 'none') calm += 1
+    if (dna.accessory === 'none' && dna.outfit === 'none' && dna.eye === 'pill') calm += 1
   }
-  assert.ok(calm > 60 && calm < 160, `calm Bots: ${calm}/400`)
+  assert.equal(calm, 400, 'all seeded avatars stay prop-free')
+})
+
+test('resolveWoolVariant maps legacy silhouettes to the 4 core wool shapes', () => {
+  assert.equal(resolveWoolVariant('classic'), 'classic')
+  assert.equal(resolveWoolVariant('chubby'), 'chubby')
+  assert.equal(resolveWoolVariant('mecha'), 'mecha')
+  assert.equal(resolveWoolVariant('cat'), 'cat')
+  assert.equal(resolveWoolVariant('cloud'), 'chubby')
+  assert.equal(resolveWoolVariant('flame'), 'classic')
+  assert.equal(resolveWoolVariant('octo'), 'classic')
+  assert.equal(resolveWoolVariant('horn'), 'cat')
+  assert.equal(resolveWoolVariant('unknown'), 'classic')
+  assert.deepEqual(normalizeCoreAvatarDna({ variant: 'horn', accessory: 'crown', outfit: 'cape', eye: 'wink' }), {
+    variant: 'cat',
+    accessory: 'none',
+    outfit: 'none',
+    eye: 'pill',
+  })
 })
 
 test('randomAvatarDna draws a valid avatar from the supplied generator', () => {

@@ -27,6 +27,27 @@ export const IMAGE_TOOL_CARRIER_MAP: Readonly<Record<ImageToolMode, ImageToolCar
 };
 
 /**
+ * Modes whose UI has migrated off `ImageToolsOverlayHost` modal portals into
+ * node-local `ImageNodeInlineToolHost` slots. Unmigrated modes keep using their
+ * existing overlay until their dedicated PR flips them on.
+ */
+export const INLINE_MIGRATED_IMAGE_TOOL_MODES: ReadonlySet<ImageToolMode> = new Set<ImageToolMode>([
+  'crop',
+  'annotate',
+]);
+
+export function isMigratedInlineImageToolMode(mode: ImageToolMode): boolean {
+  return INLINE_MIGRATED_IMAGE_TOOL_MODES.has(mode);
+}
+
+export const INLINE_BOTTOM_PANEL_WIDTHS: Readonly<Partial<Record<ImageToolMode, number>>> = {};
+
+export function resolveInlineBottomPanelWidth(mode: ImageToolMode): number | undefined {
+  const width = INLINE_BOTTOM_PANEL_WIDTHS[mode];
+  return typeof width === 'number' && Number.isFinite(width) && width > 0 ? width : undefined;
+}
+
+/**
  * Only global toolbar customization and fullscreen read-only lightbox preview
  * belong in fullscreen modal backdrops; all creative tools render on-canvas.
  */

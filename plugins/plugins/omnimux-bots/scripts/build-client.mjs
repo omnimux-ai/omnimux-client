@@ -3,8 +3,10 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { writePluginHostKitBundle } from '../../../packages/host-kit/scripts/bundle.mjs'
 import { buildSplitClientBundles, wrapChunkFactory, wrapEntryFactory } from '../../../scripts/shared-chunk-bridge.mjs'
+import { syncWoolAssets } from './sync-wool-assets.mjs'
 
 const root = new URL('../', import.meta.url)
+await syncWoolAssets(fileURLToPath(root))
 const sharedExternal = ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-primitives']
 const split = await buildSplitClientBundles({
   esbuild,
