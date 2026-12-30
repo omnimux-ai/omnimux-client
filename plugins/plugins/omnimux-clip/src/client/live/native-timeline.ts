@@ -1,4 +1,4 @@
-import { ClipDomainError } from '../../errors.js'
+import { ClipDomainError, safeClipLabel } from '../../errors.js'
 import { ActionExecutor } from '../openreel/core/actions/action-executor'
 import { DEFAULT_ESSENTIAL_SOUND_OPTIONS } from '../openreel/core/audio/essential-sound'
 import { createClipFragment, prepareClipSplit } from '../openreel/core/editing/clip-fragments'
@@ -178,14 +178,33 @@ export function requireClearConfirmation(before: Project, draft: NativeDraft): v
   if (!draft.confirmDestructive && hasItems(before) && !hasItems(draft.project)) throw destructive()
 }
 
-function requireSourceRange(project: Project, clip: Pick<Clip, 'mediaId' | 'metadata' | 'outPoint'>, start: number, end: number): void {
+function requireSourceRange(
+  project: Project,
+  clip: Pick<Clip, 'mediaId' | 'metadata' | 'outPoint'> & { id?: string },
+  start: number,
+  end: number,
+): void {
   const media = project.mediaLibrary.items.find(item => item.id === clip.mediaId)
   const compoundId = getCompoundClipId(clip)
   const compound = project.compoundClips?.find(item => item.id === compoundId)
   const restricted = mediaTrimBounds(media)
+  const sourceMin = restricted?.min ?? 0
   const sourceEnd = restricted?.max ?? (media?.type === 'image' ? Infinity : compound?.content.duration ?? media?.metadata.duration ?? clip.outPoint)
   if (!Number.isFinite(start) || !Number.isFinite(end) || !(end > start + EPS)
-    || start < (restricted?.min ?? 0) - EPS || end > sourceEnd + EPS) invalid('The edit exceeds the source bounds')
+    || start < sourceMin - EPS || end > sourceEnd + EPS) {
+    const fmtSec = (value: number) => (Number.isFinite(value) ? `${Number(value.toFixed(3))}s` : 'unbounded')
+    const label = safeClipLabel(media?.name, '')
+    const parts = [`mediaId=${clip.mediaId}${label ? ` "${label}"` : ''}`]
+    if (clip.id) parts.push(`clipId=${clip.id}`)
+    const reasons: string[] = []
+    if (!Number.isFinite(start) || !Number.isFinite(end)) reasons.push('range must be finite seconds')
+    else {
+      if (!(end > start + EPS)) reasons.push('requested range must have positive duration')
+      if (start < sourceMin - EPS) reasons.push(`underflows start by ${fmtSec(sourceMin - start)}`)
+      if (end > sourceEnd + EPS) reasons.push(`exceeds end by ${fmtSec(end - sourceEnd)}`)
+    }
+    invalid(`The edit exceeds the source bounds (${parts.join(', ')}; requested ${fmtSec(start)}..${fmtSec(end)}, available ${fmtSec(sourceMin)}..${fmtSec(sourceEnd)}; ${reasons.join(', ')}). Clamp sourceInSec/sourceOutSec or durationSec within available bounds.`)
+  }
 }
 
 function mediaTrackAccepts(track: Track, media: MediaItem): boolean {

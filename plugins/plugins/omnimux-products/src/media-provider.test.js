@@ -324,4 +324,43 @@ describe('omnimux-products product-media provider and managed media resolver', (
       else process.env.DSH_HOME = prevHome
     }
   })
+
+  it('returns not-managed for outside paths and no-local-media for inside paths when mediaDir does not exist yet', () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'omnimux-products-uninit-')))
+    temps.push(home)
+    const paths = resolveProductsPaths({ homeDir: home })
+    const library = createLibraryStore({ paths })
+    const outsideFile = join(home, 'external.mp4')
+    writeFileSync(outsideFile, MP4_MAGIC)
+    const insideFile = join(paths.mediaDir, 'missing.mp4')
+
+    const outsideCheck = verifyContainedProductMediaFile(outsideFile, paths.mediaDir)
+    assert.equal(outsideCheck.ok, false)
+    assert.equal(outsideCheck.reason, 'not-managed')
+    assert.equal(outsideCheck.message.includes(home), false)
+
+    const outsideResolved = resolveProductManagedMedia({ library, paths }, outsideFile)
+    assert.equal(outsideResolved.ok, false)
+    assert.equal(outsideResolved.reason, 'not-managed')
+    assert.equal(outsideResolved.message.includes(home), false)
+
+    const insideCheck = verifyContainedProductMediaFile(insideFile, paths.mediaDir)
+    assert.equal(insideCheck.ok, false)
+    assert.equal(insideCheck.reason, 'no-local-media')
+
+    const insideResolved = resolveProductManagedMedia({ library, paths }, insideFile)
+    assert.equal(insideResolved.ok, false)
+    assert.equal(insideResolved.reason, 'not-managed')
+
+    const brokenRoot = join(home, 'broken-media-root')
+    symlinkSync(join(home, 'nonexistent-target'), brokenRoot)
+    const brokenCheck = verifyContainedProductMediaFile(outsideFile, brokenRoot)
+    assert.equal(brokenCheck.ok, false)
+    assert.equal(brokenCheck.reason, 'path-denied')
+    assert.equal(brokenCheck.message.includes(home), false)
+
+    const brokenResolved = resolveProductManagedMedia({ library, paths: { ...paths, mediaDir: brokenRoot } }, outsideFile)
+    assert.equal(brokenResolved.ok, false)
+    assert.equal(brokenResolved.reason, 'path-denied')
+  })
 })

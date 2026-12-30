@@ -50,7 +50,13 @@ export function cssColor(value: unknown, key: string): string {
 }
 
 export function onlyKeys(input: Fields, allowed: readonly string[], name: string): void {
-  if (Object.keys(input).some(key => !allowed.includes(key))) invalid(`${name} contains an unsupported field`)
+  const unsupported = Object.keys(input).filter(key => !allowed.includes(key))
+  if (unsupported.length === 1) {
+    invalid(`${name} contains an unsupported field "${unsupported[0]}". Allowed fields: ${allowed.join(', ')}`)
+  }
+  if (unsupported.length > 1) {
+    invalid(`${name} contains unsupported fields: ${unsupported.map(key => `"${key}"`).join(', ')}. Allowed fields: ${allowed.join(', ')}`)
+  }
 }
 
 const sourceFields = new Set(['path', 'sourceurl', 'url', 'source', 'sourceref', 'assetid', 'mediaref', 'assetref', 'resolvedmedia', 'file', 'filehandle', 'blob', 'nativesource', 'sourcefile', 'originalurl'])

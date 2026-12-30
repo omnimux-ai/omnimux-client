@@ -28,6 +28,47 @@ function hasOsOnlySymlinkRoot(configuredRoot) {
   return true
 }
 
+function inspectUninitializedRoot(configuredRoot) {
+  const { root } = parsePath(configuredRoot)
+  const parts = configuredRoot.slice(root.length).split(sep).filter(Boolean)
+  let current = root
+  let existingPrefix = root
+  let missingStart = parts.length
+  for (let i = 0; i < parts.length; i += 1) {
+    current = join(current, parts[i])
+    let st
+    try {
+      st = lstatSync(current)
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+        missingStart = i
+        break
+      }
+      return { ok: false }
+    }
+    if (st.isSymbolicLink()) {
+      if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
+        if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) {
+          existingPrefix = current
+          continue
+        }
+      }
+      return { ok: false }
+    }
+    if (!st.isDirectory()) return { ok: false }
+    existingPrefix = current
+  }
+  try {
+    const realExisting = realpathSync(existingPrefix)
+    const canonicalRoot = missingStart < parts.length
+      ? join(realExisting, ...parts.slice(missingStart))
+      : realExisting
+    return { ok: true, canonicalRoot }
+  } catch {
+    return { ok: false }
+  }
+}
+
 const VIDEO_EXTS = new Set(['.mp4', '.m4v', '.webm', '.mov'])
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
 
@@ -201,15 +242,33 @@ export function verifyContainedVaultFile(candidate, vaultDir) {
   if (typeof candidate !== 'string' || !candidate.trim() || CONTROL_CHAR_RE.test(candidate) || !isAbsolute(candidate)) {
     return { ok: false, reason: 'path-denied', message: 'asset media path must be an absolute path' }
   }
+  const configuredRoot = resolve(vaultDir)
+  const normalizedCandidate = resolve(candidate)
   let realVault
   try {
     realVault = realpathSync(vaultDir)
   } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+      const uninit = inspectUninitializedRoot(configuredRoot)
+      if (!uninit.ok) {
+        return { ok: false, reason: 'path-denied', message: 'symlinked asset vault root is not allowed' }
+      }
+      let relMissing = relative(configuredRoot, normalizedCandidate)
+      if (isOutside(relMissing)) {
+        relMissing = relative(uninit.canonicalRoot, normalizedCandidate)
+      }
+      if (isOutside(relMissing)) {
+        return { ok: false, reason: 'not-managed', message: 'asset media path is outside managed asset vault' }
+      }
+      const missingParts = relMissing.split(sep).filter(Boolean)
+      if (missingParts.length === 0) {
+        return { ok: false, reason: 'path-denied', message: 'asset media path must point to a file' }
+      }
+      return { ok: false, reason: 'no-local-media', message: 'asset media file was not found' }
+    }
     console.warn('[omnimux-assets] vault directory unavailable:', error?.code ?? error?.message ?? error)
     return { ok: false, reason: 'path-denied', message: 'asset vault directory unavailable' }
   }
-  const configuredRoot = resolve(vaultDir)
-  const normalizedCandidate = resolve(candidate)
   let rel = relative(configuredRoot, normalizedCandidate)
   if (isOutside(rel)) {
     rel = relative(realVault, normalizedCandidate)

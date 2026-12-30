@@ -1393,4 +1393,92 @@ describe('P3-A primitives: look presets, grading, freeze, reverse, detach, dupli
       )
     }
   })
+
+  it('reports media bounds and allowed nested keys on source-range and onlyKeys errors', async (t) => {
+    const h = setupHarness(t)
+    writeFileSync(join(h.workspaceDir, 'vo.wav'), makeSampleWav(2, 8000))
+    writeFileSync(join(h.workspaceDir, 'hero.png'), makeSamplePng(16, 16))
+    const created = await h.execute('clip_create', { name: 'Bounds Diagnostics', resolution: 'portrait', fps: 30 })
+
+    const imported = await h.execute('clip_edit', {
+      projectId: created.projectId,
+      baseRevision: created.revision,
+      baseRevisionEpoch: 0,
+      description: 'Import 2s audio clip and PNG visual media',
+      operations: [
+        { type: 'import_media', mediaId: 'med-vo', path: 'vo.wav', startSec: 0, placeOnTimeline: false },
+        { type: 'import_media', mediaId: 'med-hero', path: 'hero.png', durationSec: 2, startSec: 0, placeOnTimeline: false },
+      ],
+    }, h.execWithCwd)
+    const audioTrackId = h.store.load(created.projectId).project.timeline.tracks.find((tr) => tr.type === 'audio').id
+    const videoTrackId = h.store.load(created.projectId).project.timeline.tracks.find((tr) => tr.type === 'video').id
+
+    await assert.rejects(
+      () => h.execute('clip_edit', {
+        projectId: created.projectId,
+        baseRevision: imported.revision,
+        baseRevisionEpoch: 0,
+        description: 'Add clip beyond source duration',
+        operations: [{ type: 'add_clip', trackId: audioTrackId, mediaId: 'med-vo', sourceInSec: 0, sourceOutSec: 5 }],
+      }, h.execWithCwd),
+      (err) => {
+        assert.equal(err.code, 'invalid-json')
+        assert.match(err.message, /The edit exceeds the source bounds/)
+        assert.match(err.message, /mediaId=med-vo/)
+        assert.match(err.message, /requested 0s\.\.5s/)
+        assert.match(err.message, /available 0s\.\.2s/)
+        assert.match(err.message, /exceeds end by 3s/)
+        assert.equal(err.message.includes(h.home), false)
+        return true
+      },
+    )
+
+    const placed = await h.execute('clip_edit', {
+      projectId: created.projectId,
+      baseRevision: imported.revision,
+      baseRevisionEpoch: 0,
+      description: 'Place valid audio clip and visual media clip',
+      operations: [
+        { type: 'add_clip', trackId: audioTrackId, mediaId: 'med-vo', clipId: 'clip-vo', startSec: 0, sourceInSec: 0, sourceOutSec: 1.5 },
+        { type: 'add_clip', trackId: videoTrackId, mediaId: 'med-hero', clipId: 'clip-hero', startSec: 0, durationSec: 1.5 },
+      ],
+    }, h.execWithCwd)
+
+    await assert.rejects(
+      () => h.execute('clip_edit', {
+        projectId: created.projectId,
+        baseRevision: placed.revision,
+        baseRevisionEpoch: 0,
+        description: 'Trim clip past end',
+        operations: [{ type: 'trim_clip', clipId: 'clip-vo', sourceOutSec: 3.5 }],
+      }, h.execWithCwd),
+      (err) => {
+        assert.equal(err.code, 'invalid-json')
+        assert.match(err.message, /The edit exceeds the source bounds/)
+        assert.match(err.message, /clipId=clip-vo/)
+        assert.match(err.message, /exceeds end by 1\.5s/)
+        return true
+      },
+    )
+
+    const runner = createHeadlessEditRunner({
+      store: h.store,
+      hasLiveLease: () => false,
+    })
+    await assert.rejects(
+      () => runner.runHeadlessEdit({
+        projectId: created.projectId,
+        baseRevision: placed.revision,
+        baseRevisionEpoch: 0,
+        description: 'Invalid nested crop key hitting native onlyKeys',
+        operations: [{ type: 'set_transform', clipId: 'clip-hero', crop: { x: 0, y: 0, width: 1, height: 1, extraField: 1 } }],
+      }, { sessionId: 'chat-a' }),
+      (err) => {
+        assert.equal(err.code, 'invalid-json')
+        assert.match(err.message, /"extraField"/)
+        assert.match(err.message, /Allowed fields: x, y, width, height/)
+        return true
+      },
+    )
+  })
 })

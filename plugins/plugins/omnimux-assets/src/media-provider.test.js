@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 import { createLibraryStore } from './library.js'
 import { createLibraryMediaProvider } from './media-provider.js'
-import { resolveAssetManagedMedia } from './resolve-local-video.js'
+import { resolveAssetManagedMedia, verifyContainedVaultFile } from './resolve-local-video.js'
 import { resolveAssetsPaths } from './paths.js'
 
 const temps = []
@@ -158,5 +158,40 @@ describe('omnimux-assets library-file media provider', () => {
     const handle = { v: 1, scope: 'library-file', libraryAssetId: asset.id, fileId }
     assert.equal((await provider.stat(handle)).status, 'access_denied')
     await assert.rejects(() => provider.open(handle), (err) => err.code === 'access-denied')
+  })
+
+  it('returns not-managed for outside paths and no-local-media for inside paths when vault dir does not exist yet', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omnimux-assets-uninit-'))
+    temps.push(dir)
+    const paths = resolveAssetsPaths({ homeDir: dir })
+    const library = createLibraryStore({ paths })
+    const outsideFile = join(dir, 'external.mp4')
+    writeFileSync(outsideFile, Buffer.from('external-video'))
+    const insideFile = join(paths.dir, 'missing.mp4')
+
+    const outsideCheck = verifyContainedVaultFile(outsideFile, paths.dir)
+    assert.equal(outsideCheck.ok, false)
+    assert.equal(outsideCheck.reason, 'not-managed')
+    assert.equal(outsideCheck.message.includes(dir), false)
+
+    const outsideResolved = resolveAssetManagedMedia({ library, paths }, outsideFile)
+    assert.equal(outsideResolved.ok, false)
+    assert.equal(outsideResolved.reason, 'not-managed')
+    assert.equal(outsideResolved.message.includes(dir), false)
+
+    const insideCheck = verifyContainedVaultFile(insideFile, paths.dir)
+    assert.equal(insideCheck.ok, false)
+    assert.equal(insideCheck.reason, 'no-local-media')
+
+    const brokenRoot = join(dir, 'broken-vault-root')
+    symlinkSync(join(dir, 'nonexistent-target'), brokenRoot)
+    const brokenCheck = verifyContainedVaultFile(outsideFile, brokenRoot)
+    assert.equal(brokenCheck.ok, false)
+    assert.equal(brokenCheck.reason, 'path-denied')
+    assert.equal(brokenCheck.message.includes(dir), false)
+
+    const brokenResolved = resolveAssetManagedMedia({ library, paths: { ...paths, dir: brokenRoot } }, outsideFile)
+    assert.equal(brokenResolved.ok, false)
+    assert.equal(brokenResolved.reason, 'path-denied')
   })
 })

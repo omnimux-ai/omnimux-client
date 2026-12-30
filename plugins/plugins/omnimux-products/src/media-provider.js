@@ -175,6 +175,47 @@ function hasOsOnlySymlinkRoot(configuredRoot) {
   return true
 }
 
+function inspectUninitializedRoot(configuredRoot) {
+  const { root } = parsePath(configuredRoot)
+  const parts = configuredRoot.slice(root.length).split(sep).filter(Boolean)
+  let current = root
+  let existingPrefix = root
+  let missingStart = parts.length
+  for (let i = 0; i < parts.length; i += 1) {
+    current = join(current, parts[i])
+    let st
+    try {
+      st = lstatSync(current)
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+        missingStart = i
+        break
+      }
+      return { ok: false }
+    }
+    if (st.isSymbolicLink()) {
+      if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
+        if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) {
+          existingPrefix = current
+          continue
+        }
+      }
+      return { ok: false }
+    }
+    if (!st.isDirectory()) return { ok: false }
+    existingPrefix = current
+  }
+  try {
+    const realExisting = realpathSync(existingPrefix)
+    const canonicalRoot = missingStart < parts.length
+      ? join(realExisting, ...parts.slice(missingStart))
+      : realExisting
+    return { ok: true, canonicalRoot }
+  } catch {
+    return { ok: false }
+  }
+}
+
 export function verifyContainedProductMediaFile(candidate, mediaDir) {
   if (typeof mediaDir !== 'string' || !mediaDir.trim()) {
     return { ok: false, reason: 'path-denied', message: 'product media directory is not configured' }
@@ -182,15 +223,33 @@ export function verifyContainedProductMediaFile(candidate, mediaDir) {
   if (typeof candidate !== 'string' || !candidate.trim() || CONTROL_CHAR_RE.test(candidate) || !isAbsolute(candidate)) {
     return { ok: false, reason: 'path-denied', message: 'product media path must be an absolute path' }
   }
+  const configuredRoot = resolve(mediaDir)
+  const normalizedCandidate = resolve(candidate)
   let realRoot
   try {
     realRoot = realpathSync(mediaDir)
   } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+      const uninit = inspectUninitializedRoot(configuredRoot)
+      if (!uninit.ok) {
+        return { ok: false, reason: 'path-denied', message: 'symlinked product media root is not allowed' }
+      }
+      let relMissing = relative(configuredRoot, normalizedCandidate)
+      if (isOutside(relMissing)) {
+        relMissing = relative(uninit.canonicalRoot, normalizedCandidate)
+      }
+      if (isOutside(relMissing)) {
+        return { ok: false, reason: 'not-managed', message: 'product media path is outside managed product directory' }
+      }
+      const missingParts = relMissing.split(sep).filter(Boolean)
+      if (missingParts.length === 0) {
+        return { ok: false, reason: 'path-denied', message: 'product media path must point to a file' }
+      }
+      return { ok: false, reason: 'no-local-media', message: 'product media file was not found' }
+    }
     console.warn('[omnimux-products] media directory unavailable:', error?.code ?? 'unknown')
     return { ok: false, reason: 'path-denied', message: 'product media directory unavailable' }
   }
-  const configuredRoot = resolve(mediaDir)
-  const normalizedCandidate = resolve(candidate)
   let rel = relative(configuredRoot, normalizedCandidate)
   if (isOutside(rel)) {
     rel = relative(realRoot, normalizedCandidate)

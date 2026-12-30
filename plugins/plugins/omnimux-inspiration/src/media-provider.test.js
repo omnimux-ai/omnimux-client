@@ -287,4 +287,34 @@ describe('omnimux-inspiration inspiration-media provider and managed media resol
       else process.env.DSH_HOME = prevDshHome
     }
   })
+
+  it('returns not-managed for outside paths when mediaDir does not exist yet while denying dangling symlink roots', () => {
+    const home = mkdtempSync(join(tmpdir(), 'omnimux-inspiration-uninit-'))
+    temps.push(home)
+    const paths = resolveInspirationPaths({ homeDir: home })
+    const rivalPaths = resolveRivalPaths({ paths })
+    const store = createLocalStore({ paths })
+    const rivalStore = createRivalAccountsStore({ paths: rivalPaths })
+    const outsideFile = join(home, 'external.mp4')
+    writeFileSync(outsideFile, Buffer.from('external'))
+
+    const outsideResolved = resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths }, outsideFile)
+    assert.equal(outsideResolved.ok, false)
+    assert.equal(outsideResolved.reason, 'not-managed')
+    assert.equal(outsideResolved.message.includes(home), false)
+
+    const insideResolved = resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths }, join(paths.videosDir, 'missing.mp4'))
+    assert.equal(insideResolved.ok, false)
+    assert.equal(insideResolved.reason, 'not-managed')
+
+    const brokenRoot = join(home, 'broken-media-root')
+    symlinkSync(join(home, 'nonexistent-target'), brokenRoot)
+    const brokenResolved = resolveInspirationManagedMedia(
+      { store, paths: { ...paths, mediaDir: brokenRoot }, rivalStore, rivalPaths },
+      outsideFile,
+    )
+    assert.equal(brokenResolved.ok, false)
+    assert.equal(brokenResolved.reason, 'path-denied')
+    assert.equal(brokenResolved.message.includes(home), false)
+  })
 })

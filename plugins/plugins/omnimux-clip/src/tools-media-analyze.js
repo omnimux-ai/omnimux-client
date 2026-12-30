@@ -30,6 +30,25 @@ export const LOOK_MEDIA_OUTPUT = {
  * Create handlers for media contact-sheet inspection (`clip_look_media`), SHA-256 visual notes
  * (`clip_note_media`), and timeline/media analysis (`clip_analyze`).
  */
+const SUPPORTED_ANALYZE_PARAMS_BY_MODE = {
+  media_index: 'projectId (whole project, optional limit 1-25) or a media selector (mediaId, path, sourceUrl, inspirationId, mediaKey, productId, productMediaId, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId, motionClipId), sceneThreshold, maxSceneCuts, force',
+  plan: 'projectId (required), style, targetDurationSec, aspectRatio, beats, maxClips, targetLufs',
+  improve: 'projectId (required), targetLufs, maxStaticShotSec, minPauseSec, keepPauseSec, focus',
+  search: 'projectId (required), query (required), limit',
+  transcript: 'projectId, windowInstanceId, captionTrackId, minPauseSec, keepPauseSec, fillerPhrases, query',
+  beats: 'projectId, windowInstanceId, clipId, mediaId, minBpm, maxBpm, sensitivity, subdivision, snapToDownbeats, limit',
+  highlights: 'projectId, windowInstanceId, clipId, mediaId, captionTrackId, targetClipCount, minClipDurationSec, maxClipDurationSec',
+}
+
+function rejectUnsupportedAnalyzeParam(mode, baseMessage, extraHint = '') {
+  const supported = Object.hasOwn(SUPPORTED_ANALYZE_PARAMS_BY_MODE, mode)
+    ? SUPPORTED_ANALYZE_PARAMS_BY_MODE[mode]
+    : ''
+  const hint = extraHint ? ` ${extraHint}` : ''
+  const suffix = supported ? ` Supported parameters for mode="${mode}": ${supported}.` : ''
+  throw ClipDomainError.invalidJson(`${baseMessage}${hint}${suffix}`)
+}
+
 export function createMediaAnalyzeHandlers({
   store,
   notesStore,
@@ -179,7 +198,7 @@ export function createMediaAnalyzeHandlers({
 
     if (args.mode === 'media_index') {
       for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query', 'clipId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId', ...plannerOnlyKeys]) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in media_index analysis mode.`)
+        if (args[key] !== undefined) rejectUnsupportedAnalyzeParam('media_index', `${key} is not supported in media_index analysis mode.`)
       }
       validateMediaIndexOptions({
         sceneThreshold: args.sceneThreshold,
@@ -274,11 +293,14 @@ export function createMediaAnalyzeHandlers({
       }
     }
     for (const key of mediaIndexOnlyKeys) {
-      if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is only supported in media_index analysis mode.`)
+      if (args[key] !== undefined) rejectUnsupportedAnalyzeParam(args.mode, `${key} is only supported in media_index analysis mode.`, 'Use mode="media_index" to index individual assets.')
     }
     if (args.mode === 'plan') {
       for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId', 'maxStaticShotSec', 'focus']) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in plan analysis mode.`)
+        if (args[key] !== undefined) {
+          const hint = key === 'mediaId' ? 'Use mode="media_index" to inspect individual assets, or pass projectId alone to mode="plan".' : ''
+          rejectUnsupportedAnalyzeParam('plan', `${key} is not supported in plan analysis mode.`, hint)
+        }
       }
       if (!args.projectId) throw ClipDomainError.invalidJson('projectId is required in plan analysis mode.')
       const loaded = loadAuthorizedProject(args.projectId, exec)
@@ -296,7 +318,10 @@ export function createMediaAnalyzeHandlers({
     }
     if (args.mode === 'improve') {
       for (const key of ['captionTrackId', 'fillerPhrases', 'query', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId', 'style', 'targetDurationSec', 'aspectRatio', 'beats', 'maxClips']) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in improve analysis mode.`)
+        if (args[key] !== undefined) {
+          const hint = key === 'mediaId' ? 'Use mode="media_index" to inspect individual assets, or pass projectId alone to mode="improve".' : ''
+          rejectUnsupportedAnalyzeParam('improve', `${key} is not supported in improve analysis mode.`, hint)
+        }
       }
       if (!args.projectId) throw ClipDomainError.invalidJson('projectId is required in improve analysis mode.')
       const loaded = loadAuthorizedProject(args.projectId, exec)
@@ -313,11 +338,11 @@ export function createMediaAnalyzeHandlers({
       })
     }
     for (const key of plannerOnlyKeys) {
-      if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is only supported in plan/improve analysis modes.`)
+      if (args[key] !== undefined) rejectUnsupportedAnalyzeParam(args.mode, `${key} is only supported in plan/improve analysis modes.`)
     }
     if (args.mode === 'search') {
       for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId']) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in search analysis mode.`)
+        if (args[key] !== undefined) rejectUnsupportedAnalyzeParam('search', `${key} is not supported in search analysis mode.`)
       }
       if (!args.projectId) throw ClipDomainError.invalidJson('projectId is required in search analysis mode.')
       if (args.query === undefined || !String(args.query).trim()) {
@@ -340,7 +365,7 @@ export function createMediaAnalyzeHandlers({
     }
     if (args.mode === 'transcript') {
       for (const key of ['clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec']) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in transcript analysis mode.`)
+        if (args[key] !== undefined) rejectUnsupportedAnalyzeParam('transcript', `${key} is not supported in transcript analysis mode.`)
       }
       targetFor(args)
       const result = await live('clip_analyze', 15_000, args, exec, { savedFallback: true, validateResult: validateAnalyze })
@@ -356,11 +381,11 @@ export function createMediaAnalyzeHandlers({
       }
     }
     for (const key of ['minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query']) {
-      if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is only supported in transcript analysis mode.`)
+      if (args[key] !== undefined) rejectUnsupportedAnalyzeParam(args.mode, `${key} is only supported in transcript analysis mode.`)
     }
     if (args.mode === 'beats') {
       for (const key of ['captionTrackId', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec']) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in beats analysis mode.`)
+        if (args[key] !== undefined) rejectUnsupportedAnalyzeParam('beats', `${key} is not supported in beats analysis mode.`)
       }
       if (args.minBpm !== undefined && args.maxBpm !== undefined && args.maxBpm < args.minBpm) {
         throw ClipDomainError.invalidJson('maxBpm must be at least minBpm.')
@@ -370,7 +395,7 @@ export function createMediaAnalyzeHandlers({
       }
     } else {
       for (const key of ['minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit']) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in highlights analysis mode.`)
+        if (args[key] !== undefined) rejectUnsupportedAnalyzeParam('highlights', `${key} is not supported in highlights analysis mode.`)
       }
       if (args.minClipDurationSec !== undefined && args.maxClipDurationSec !== undefined && args.maxClipDurationSec < args.minClipDurationSec) {
         throw ClipDomainError.invalidJson('maxClipDurationSec must be at least minClipDurationSec.')
