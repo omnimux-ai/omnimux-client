@@ -760,7 +760,9 @@ export function createHeadlessSnapshotRunner({
       for (const mediaId of mediaIds) {
         const item = mediaById.get(mediaId)
         if (!item || item.isPlaceholder) {
-          throw ClipDomainError.mediaMissing('Relink the missing frame source in Clip')
+          throw ClipDomainError.mediaMissing(
+            `Relink the missing frame source in Clip (mediaId=${mediaId}). Run clip_diagnostics({ projectId }) for relinkGuidance, then call clip_edit(relink_media).`,
+          )
         }
         let resolved
         try {
@@ -783,7 +785,9 @@ export function createHeadlessSnapshotRunner({
           )
         } catch (error) {
           if (error instanceof ClipDomainError && ['media_missing', 'media-not-found'].includes(error.code)) {
-            throw ClipDomainError.mediaMissing('Relink the missing frame source in Clip')
+            throw ClipDomainError.mediaMissing(
+              `Relink the missing frame source in Clip (mediaId=${mediaId}). Run clip_diagnostics({ projectId }) for relinkGuidance, then call clip_edit(relink_media).`,
+            )
           }
           throw error
         }

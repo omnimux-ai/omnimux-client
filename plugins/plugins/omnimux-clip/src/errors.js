@@ -163,6 +163,7 @@ export const CLIP_STATUS_BY_CODE = {
   'export-loudness-no-audio': 422,
   'export-loudness-silent': 422,
   'export-loudness-failed': 500,
+  'export-verification-failed': 422,
   'invalid-export-media': 415,
   'snapshot-save-failed': 500,
   'snapshot-chrome-missing': 503,

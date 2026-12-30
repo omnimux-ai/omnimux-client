@@ -55,10 +55,10 @@ function probeForPath(filePath, overrides = {}) {
   }
   return {
     streams: [
-      { codec_type: 'video', codec_name: 'h264', width: 640, height: 360, avg_frame_rate: '24/1', r_frame_rate: '24/1' },
+      { codec_type: 'video', codec_name: 'h264', pix_fmt: 'yuv420p', width: 640, height: 360, avg_frame_rate: '24/1', r_frame_rate: '24/1', duration: '3.000' },
       { codec_type: 'audio', codec_name: 'aac' },
     ],
-    format: { duration: '3.000' },
+    format: { format_name: 'mov,mp4,m4a,3gp,3g2,mj2', duration: '3.000' },
   }
 }
 
@@ -73,6 +73,11 @@ export function createFakeMediaFfmpeg({
   loudnessStats = {},
   loudnessFailPass1 = false,
   loudnessFailPass2 = false,
+  verifyDecodeFrames,
+  verifyDecodeFail = false,
+  verifyDecodeStderr = 'Error while decoding stream #0:0: Invalid data found when processing input',
+  verifySeekFail = false,
+  verifySeekFailAt = null,
 } = {}) {
   const calls = []
   let lastCellDims = { w: 320, h: 180 }
@@ -140,6 +145,43 @@ export function createFakeMediaFfmpeg({
           writeFileSync(outPath, Buffer.concat([inputBytes, FREE_LOUDNORM_BOX]))
         }
         return { code: 0, stdout: '', stderr: 'Output #0, mp4' }
+      }
+
+      const outFormat = flagValue(args, '-f')
+      if (outFormat === 'null' && args.at(-1) === '-' && !af.includes('loudnorm=') && args.includes('-progress')) {
+        if (verifyDecodeFail) {
+          return { code: 1, stdout: '', stderr: verifyDecodeStderr }
+        }
+        const inputPath = flagValue(args, '-i')
+        const probe = probeForPath(inputPath, { probes })
+        const videoStream = (probe?.streams ?? []).find((s) => s.codec_type === 'video')
+        const duration = Number(videoStream?.duration ?? probe?.format?.duration ?? 0)
+        const rateStr = String(videoStream?.avg_frame_rate ?? videoStream?.r_frame_rate ?? '24/1')
+        const parts = rateStr.split('/').map(Number)
+        const fps = parts.length === 2 && parts[1] > 0 ? parts[0] / parts[1] : (parts[0] || 24)
+        const frames = verifyDecodeFrames !== undefined
+          ? verifyDecodeFrames
+          : Math.max(1, Math.round(duration * fps))
+        return {
+          code: 0,
+          stdout: `frame=${frames}\nprogress=end\n`,
+          stderr: '',
+        }
+      }
+
+      if (outFormat === 'framemd5' && args.at(-1) === 'pipe:1') {
+        const seekAt = flagValue(args, '-ss')
+        const shouldFail = verifySeekFail
+          || (verifySeekFailAt !== null && Number(seekAt) === Number(verifySeekFailAt))
+          || (typeof verifySeekFailAt === 'function' && verifySeekFailAt(Number(seekAt)))
+        if (shouldFail) {
+          return { code: 1, stdout: '', stderr: `Error while decoding frame at ${seekAt}s` }
+        }
+        return {
+          code: 0,
+          stdout: '#format: frame checksums\n#version: 2\n0,          0,          0,        1,      384, 449f1aa73405fb30c333533ce279a095\n',
+          stderr: '',
+        }
       }
 
       const vf = String(flagValue(args, '-vf') || '')

@@ -195,14 +195,16 @@ test('canvas failure preserves the MP4 and retries the original binding without 
   assert.equal(failed.fileSaved, true)
   assert.equal(failed.canvasCommitted, false)
   assert.equal(failed.bytes, MP4.length)
-  assert.deepEqual(failed.output, {
-    videoPath: failed.output.videoPath,
-    revision: failed.output.revision,
-    sha256: createHash('sha256').update(MP4).digest('hex'),
-    durationMs: 1000,
-    width: 16,
-    height: 16,
-  })
+  const expectedSha = createHash('sha256').update(MP4).digest('hex')
+  assert.equal(failed.output.videoPath, failed.output.videoPath)
+  assert.equal(failed.output.sha256, expectedSha)
+  assert.equal(failed.output.durationMs, 1000)
+  assert.equal(failed.output.width, 16)
+  assert.equal(failed.output.height, 16)
+  assert.equal(failed.output.verification.scope, 'technical')
+  assert.ok(['passed', 'blocked'].includes(failed.output.verification.status))
+  assert.equal(failed.output.verification.sha256, expectedSha)
+  assert.ok(Array.isArray(failed.output.verification.remainingChecks) && failed.output.verification.remainingChecks.length > 0)
   assert.deepEqual(readFileSync(failed.output.videoPath), MP4)
   const rebooted = h.open()
   assert.deepEqual(rebooted.get(job.exportJobId), failed)

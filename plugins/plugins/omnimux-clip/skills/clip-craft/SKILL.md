@@ -15,8 +15,8 @@ description: "OmniMux Clip 专业剪辑判断层。用于剪视频、修时间�
 2. `clip_get` 默认给 `summary`，需要位置或素材用 `tracks`、`clips`、`full`，查某时刻前到后叠加层用 `atSec` / `view: "layers"`（`index 0` 在最前、更高 `index` 在后，字幕总在所有轨上）。出现 `AMBIGUOUS_TARGET` 时按候选核对指向。`project-not-materialized` 表示画布节点未初始化。画布节点（`mode: "canvas"`）仅在用户要求或需预览/截帧/导出时 `clip_open`；独立工程（`mode: "standalone"`）新建或装配交审可 `clip_open`（后台会话或 `presentation: "background"` 返回 `status: "queued"` 不抢焦点）。独立工程无头 `clip_edit` 落盘后右侧栏展开时会自动跟随。
 3. 一次剪辑意图收成一批 `clip_edit`，写清 `description`，将 `clip_get` 的 `revision`/`revisionEpoch` 传给 `baseRevision`/`baseRevisionEpoch`。复杂变更先 `validateOnly: true` 预演，或用 `draft: { action: 'stage'|'inspect'|'commit'|'discard', draftId? }` 在影子草稿多轮试验（Host 落盘 24h 跨重启，实时内存 2h）并配 `clip_get({ draftId })` 读回，最终 `commit` 仅产生 1 步撤销（`isNoop: true` 自动跳过）。真实写入用稳定 `requestId`。删非空整轨或清空时间轴须先确认用户要求并传 `confirmDestructive: true`。
 4. `REVISION_CONFLICT` 时重读原生快照，按新时间轴重算。`outcome-unknown` 时用原 `requestId` 和相同参数复查。在 `EDITOR_OFFLINE`、`EDITOR_NOT_VISIBLE` 或 `PREVIEW_NOT_READY` 时说明当前阻断。界面恢复后先核对目标和版本。
-5. 编辑后用 `clip_get` 检查最新时间轴。已同步到 Host 后用 `clip_diagnostics` 查黑场、重叠、越界和缺失素材（按 `reason` 与 `recoverable` 区分缓存可自愈、存量升级、源漂移或真离线；需重连时用 `clip_edit(relink_media)`，源已更新时显式传 `allowVersionUpdate: true`）。`clip_snapshot` 优先在可见编辑器抽帧；无前台窗口时可传 `projectId`（及可选 `draftId` 影子草稿）经隔离无头 Chromium 直接渲染合成帧检查字幕遮挡和切点，不抢焦点。
-6. 用户明确要求成片才调用 `clip_export`，传 `confirm: true`。只有 `fileSaved` 为真才能交付 MP4，画布是否已回写读 `canvasCommitted`。`superseded` 表示该任务已有更新版本，按已确认的最新结果汇报。
+5. 编辑后用 `clip_get` 检查最新时间轴。已同步到 Host 后用 `clip_diagnostics` 查黑场、重叠、越界和缺失素材（按 `relinkGuidance` 与 `relinkSummary` 区分可自愈、存量升级、源漂移或真离线；漂移需显式传 `allowVersionUpdate: true` 重连）。`clip_snapshot` 优先可见编辑器；无前台窗口时可传 `projectId`（及可选 `draftId`）经隔离无头 Chromium 渲染合成帧检查遮挡和切点，不抢焦点。
+6. 用户明确要求成片才调用 `clip_export`，传 `confirm: true`。只有 `fileSaved` 为真才能交付 MP4，画布是否回写读 `canvasCommitted`，技术解码/寻址核验与人工视听复核分别读 `output.verification` 与 `remainingChecks`。`superseded` 表示已有更新版本。
 
 ## 时间轴感知
 
