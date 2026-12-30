@@ -164,9 +164,25 @@ function firstNumber(...values) {
   return values.find((value) => Number.isFinite(value)) ?? null;
 }
 
-/** 模型原始记录上、输出类型匹配的操作。 */
-export function operationsOf(model, kind) {
+/** 模型或当前线路上、输出类型匹配的操作。 */
+export function operationsOf(model, kind, channel) {
   if (!model) return [];
+  if (kind === 'video' && Array.isArray(channel?.effectiveOperations) && channel.effectiveOperations.length > 0) {
+    const byId = new Map();
+    for (const op of channel.effectiveOperations) {
+      if (!op || typeof op !== 'object' || op.listed === false) continue;
+      if (op.output?.type && op.output.type !== 'video') continue;
+      const existing = byId.get(op.id);
+      if (!existing) {
+        byId.set(op.id, op);
+        continue;
+      }
+      const existingMax = (existing.inputs || []).reduce((acc, inp) => acc + (Number.isFinite(inp?.max) ? inp.max : 0), 0);
+      const nextMax = (op.inputs || []).reduce((acc, inp) => acc + (Number.isFinite(inp?.max) ? inp.max : 0), 0);
+      if (nextMax > existingMax) byId.set(op.id, op);
+    }
+    if (byId.size > 0) return [...byId.values()];
+  }
   const raw = model?.raw ?? model;
   const direct = (raw?.operations ?? model?.operations ?? []).filter(
     (operation) => !operation?.output?.type || operation.output.type === kind
@@ -182,8 +198,8 @@ export function operationsOf(model, kind) {
  * @param {object | Array} [buckets]
  * @returns {object | null}
  */
-export function deriveAdaptiveOperation(model, kind, buckets = {}, hintOpId = '') {
-  const operations = operationsOf(model, kind);
+export function deriveAdaptiveOperation(model, kind, buckets = {}, hintOpId = '', channel) {
+  const operations = operationsOf(model, kind, channel);
   if (operations.length === 0) return null;
 
   let allItems = [];
@@ -285,8 +301,8 @@ export function deriveAdaptiveOperation(model, kind, buckets = {}, hintOpId = ''
  * 当前该用哪个操作。
  * 图像优先用带参考图的操作；视频用调用方选中的模式，选中的不存在就用第一个。
  */
-export function activeOperation(model, kind, selectedId) {
-  const operations = operationsOf(model, kind);
+export function activeOperation(model, kind, selectedId, channel) {
+  const operations = operationsOf(model, kind, channel);
   if (operations.length === 0) return null;
   if (selectedId) {
     const selected = operations.find((operation) => operation.id === selectedId);
@@ -305,11 +321,11 @@ export function activeOperation(model, kind, selectedId) {
  * 为图像模式纯文生图常驻提供 1 个 1:1 虚线空卡槽，为视频模式提供首尾帧引导槽。
  * @returns {Array<{ key: string, slot: string, type: 'image'|'video'|'audio', role: string, max: number|null, durationMax: number|null, label: string }>}
  */
-export function slotPlan(model, kind, selectedOperationId) {
-  const operations = operationsOf(model, kind);
+export function slotPlan(model, kind, selectedOperationId, channel) {
+  const operations = operationsOf(model, kind, channel);
   if (operations.length === 0) return [];
 
-  const operation = activeOperation(model, kind, selectedOperationId);
+  const operation = activeOperation(model, kind, selectedOperationId, channel);
   const groups = slotGroups(operation);
 
   if (kind === 'image') {

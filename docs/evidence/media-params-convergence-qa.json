@@ -1,0 +1,67 @@
+{
+  "task": "media-params-convergence",
+  "issue": 1630,
+  "components": [
+    "@omnimux/generation-capabilities/src/projection.js",
+    "@omnimux/client-shared/src/model-contracts/{parameter-policy,aspect-geometry,pricing-estimate}.js",
+    "omnimux-viewer/MediaConfigControls",
+    "omnimux-viewer/MediaViewerComposer",
+    "omnimux-viewer/direct-submit",
+    "omnimux-viewer/session-lineage",
+    "omnimux-workflow/{aspectRatioGeometry,imageParamAdapter,lineConstraints}"
+  ],
+  "date": "2026-12-30",
+  "browserVerification": {
+    "tool": "ego-browser",
+    "surface": "compiled-real-components-local-harness",
+    "themesChecked": ["dark", "light"],
+    "viewportsCheckedPx": [1180, 390],
+    "statesChecked": [
+      "dark-image-multi-dim-tiered-pricing",
+      "dark-video-grouped-effectiveOperations-readonly-720p-no-sound",
+      "light-video-switchable-sound-bordered-auto-duration",
+      "light-narrow-390-five-quality-tiles-readonly-2k-range-pricing",
+      "light-settled-popover-opacity-1-opaque-background"
+    ],
+    "assertions": {
+      "middotAbsent": true,
+      "desktopOverflow": false,
+      "narrow390Overflow": false,
+      "narrow390PanelBoundsPx": { "left": 34, "right": 356, "width": 321, "clientWidth": 390 },
+      "ratioWireframesNonCollapsed": true,
+      "imageTieredCostDelta": "0.2 -> 3.2 points",
+      "videoPerSecondCostDelta": "3.2 (4s) -> 8 (10s) points",
+      "videoRangeOrTieredSoundCostObserved": "12 points (720p, sound on, 10s)",
+      "imageRangeCostObserved": "0.8-5.6 points (batch 2)",
+      "readonlySingleResolutionDisabled": true,
+      "undeclaredSoundSwitchHidden": true,
+      "autoDurationPillBorderStyle": "solid",
+      "popoverSettledOpacity": "1"
+    },
+    "defectFoundAndFixed": "At 390px narrow viewport, .omx-params-panel initially overflowed to right edge 555px because .omx-popover-anchor kept position: relative. Fixed in styles.js @media (max-width: 520px) by wrapping .omx-mv-toolbar-bar and .omx-media-config-controls, hiding .omx-capsule-divider, switching .omx-popover-anchor to position: static, and clamping .omx-params-panel / .omx-cascade-panel to left: 0; right: 0; width: 100%. Re-verified scrollWidth === clientWidth === 390 and settled opacity === 1."
+  },
+  "automatedVerification": {
+    "buildAll": "15/15 plugins built cleanly",
+    "omnimuxViewerUnit": "383 pass, 0 fail, 2 skipped (LibreOffice not installed)",
+    "omnimuxViewerTargetedE2e": "9/9 pass (gpt-image-gateway-3071, media-config-controls)",
+    "omnimuxViewerTypecheckAndInvariants": "pass",
+    "generationCapabilitiesTests": "pass",
+    "clientSharedTestsAndTypecheck": "pass",
+    "modelContractAndBundleGates": "pass (26/26 tests)",
+    "omnimuxWorkflowParamTests": "201/201 pass"
+  },
+  "independentReview": {
+    "verdict": "PASS",
+    "headSha": "0bbb87343f2ef5af0c1f91f5b5026f272e4c9c86",
+    "round1FindingsResolved": [
+      "P1-1: sanitizePricingTiers preserves boolean and finite numeric tiers[].when dimensions",
+      "P1-2: grouped video useEffect/params scope to effectiveVariant.parameters and updateVideoParam uses videoOptions.operationId",
+      "P2: pricing-estimate unitUsd fallback, projection fixed-silent/duration/caseInsensitive fixes, readonly useQualityTiles guard, handleSwitchMode channelRef, choice-tile ellipsis"
+    ]
+  },
+  "untested": [
+    "Pre-existing omnimux-viewer test:e2e suites that fail on baseline (missing local historical report JSONs, missing mountFullscreenPreviewHost export, Modal/Tooltip export mismatch in dsh-client-ui-primitives@0.4.0-rc.1, and 3054 browser space cleanup assertion) were not modified.",
+    "Live authenticated gateway generation calls against production endpoints were not executed in this offline worktree QA.",
+    "Fullscreen preview edit composer host mount was exercised via unit/shared component contracts rather than a live Electron desktop Dev session."
+  ]
+}

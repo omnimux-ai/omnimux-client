@@ -230,3 +230,4 @@ npm test              # 宿主机与客户端测试
 - **四大统一入口**：`ViewerCard` 工具卡图片（`display_file` / `read_image`）、聊天纯图片附件（`AttachmentTray`）、对话生图尾卡（`assistant-media-tail`，悬浮「画布」按钮与视频项仍走 `focus: 'split'`）以及「图像生成」Tab 工具栏（`MediaViewerTab`）。
 - **图下快捷工具条**：提供「标注」（Canvas 画笔自由涂鸦与矩形框选、3 色笔刷、撤销/清空，提交前合成到参考图，跨域污点画布自动降级为原图并附归一化坐标提示）与「添加评论」（打点编号评论并同步提示词）。
 - **底部就地编辑与版本对比**：复用 `MediaViewerComposer`（`variant="fullscreen-preview"`，隐藏左侧图像/视频模式轨）与共享 `src/media-viewer/direct-submit.js`（支持 `blob:` 预览图物化提交）；生成结果留在全屏内并通过左侧 1:1 版本缩略图条对比切换，经跨包 `Symbol.for('omnimux.mediaViewer.store')` 同步回会话 `mediaList`。关闭态返回 `null`，零空闲目录请求。
+- **共享契约驱动参数与实时维度计费**：独立媒体生成面板与全屏编辑统一复用 `@omnimux/generation-capabilities`（参数域合并、线路收窄与分组视频变体协调）及 `@omnimux/client-shared/model-contracts`（核心精选参数表、质量与背景中文文案、动态比例线框几何、结构化报价估算）。图像模式完整透传比例、清晰度、质量、背景与输出格式（加本地张数 1/2/4）；视频模式消费分组 `effectiveOperations`、无假兜底、单档固定值呈只读高亮、声音开关仅在支持切换时显示，并按清晰度、质量、张数与视频时长实时联动预估消耗。
