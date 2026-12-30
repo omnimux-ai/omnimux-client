@@ -399,9 +399,9 @@ superseded_by: null
 | 仅主 Bot 可用：立即中止目标非隐私 Bot 的运行回合或后台任务并静默记录原因 | 停止 Bot / `POST /omnimux/bots/bots/:id/stop` | `omnimux_bot_stop` | L1 | `Implemented` | 否 |
 | 查询可用于 Bot 的模型清单（含本地 CLI 引擎与思考强度档位） | 模型选择器 / `GET /omnimux/bots/models` | `omnimux_bot_list_models` | L2 | `Implemented` | 否 |
 | 仅主 Bot 可用：按精确 ID 删除一个空白侧栏分组（不移动或删除条目） | 侧栏分组清理 | `omnimux_bot_delete_section` | L1 | `Implemented` | 否 (仅删除空分组，不移动或删除条目) |
-| 枚举指定工作区或查看 Bot 已绑定生效技能及断链、循环符号链接与无效元数据告警（隐私 Bot 对他人拦截） | 检查器技能来源 / `GET /omnimux/bots/skills`、`POST /omnimux/bots/skills/scan` | `omnimux_bot_workspace_skills` | L2 | `Implemented` | 否 |
+| 枚举指定工作区或查看 Bot 已绑定生效技能及断链、循环符号链接、无效元数据与声明式能力预检告警（`requires_tools`/`requires_models`/`requires_env_profile` 与需审批/付费提示的候选替代；隐私 Bot 对他人拦截） | 检查器技能来源 / `GET /omnimux/bots/skills`、`POST /omnimux/bots/skills/scan` | `omnimux_bot_workspace_skills` | L2 | `Implemented` | 否 |
 | 列出、查看、校验或（仅主 Bot）保存与删除共享非敏感运行环境配置和声明式探针（删除需二次确认并清理 Bot/群绑定） | 团队设置「运行环境」 / `GET/POST /omnimux/bots/env-profiles`、`DELETE /omnimux/bots/env-profiles/:id`、`POST /omnimux/bots/env-profiles/:id/check` | `omnimux_bot_env` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
-| 原子创建完整 Bot 团队（主 Bot，预检与前置目录审批、失败仅回滚新建实体），查看三态就绪度或记录业务验证证据 | 群聊抽屉「团队就绪状态」 / `POST /omnimux/bots/teams`、`GET /omnimux/bots/teams/:id/readiness`、`POST /omnimux/bots/teams/:id/readiness/check`、`POST /omnimux/bots/teams/:id/readiness/verify` | `omnimux_bot_team` | L1 | `Implemented` | 否 |
+| 原子创建完整 Bot 团队（主 Bot，预检与前置目录审批、失败仅回滚新建实体），查看三态就绪度（含技能声明式能力预检）或记录业务验证证据 | 群聊抽屉「团队就绪状态」 / `POST /omnimux/bots/teams`、`GET /omnimux/bots/teams/:id/readiness`、`POST /omnimux/bots/teams/:id/readiness/check`、`POST /omnimux/bots/teams/:id/readiness/verify` | `omnimux_bot_team` | L1 | `Implemented` | 否 |
 | 在受控工作区内异步检索文件路径或正文（覆盖 `.agents`/`.venv`/`.dsh` 等非噪声隐藏目录与有效符号链接，带环检测与逐项隐私拦截） | `POST /omnimux/bots/workspace/search` | `omnimux_bot_workspace_search` | L2 | `Implemented` | 否 |
 | 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告、工作目录与共享技能目录并返回完整成员名映射与配置回执 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 主 Bot 或群管理员可用：修改群聊名称、成员、管理员、回复策略与公告（目录、技能目录与分组仅主 Bot 可改）并返回完整成员名映射与配置回执 | 群聊设置 / `PATCH /omnimux/bots/groups/:id` | `omnimux_bot_group_update` | L1 | `Implemented` | 否 (外部目录走审批) |

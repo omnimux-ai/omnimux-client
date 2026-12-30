@@ -8,7 +8,7 @@ import { cleanAvatarInput } from './roster.js'
 import { isPrivateProtectedPath } from './runtime-env.js'
 import { workspaceDirectoryOf } from './sessions.js'
 import { BotError } from './state.js'
-import { cleanSkillDirs } from './workspace-skills.js'
+import { auditSkillCapabilities, cleanSkillDirs } from './workspace-skills.js'
 
 const MAX_VERIFICATION_RECORDS = 20
 const VERIFICATION_KINDS = new Set(['handoff', 'end_to_end', 'publish', 'custom'])
@@ -398,7 +398,7 @@ export function createTeamBlueprintService({
     }
   }
 
-  async function evaluateTeamReadiness(roomRef, { runProbes = false, signal } = {}) {
+  async function evaluateTeamReadiness(roomRef, { runProbes = false, signal, availableTools, availableModels } = {}) {
     if (runProbes && scheduler?.isReadOnly?.()) {
       throw new BotError('readonly', 'The Bot runtime is read-only.')
     }
@@ -496,14 +496,12 @@ export function createTeamBlueprintService({
     }
 
     const skillWarnings = []
-    let skillCount = 0
+    const seenSkills = new Map()
     if (workspaceSkills) {
-      const seenSkills = new Set()
       const recordScan = (scan) => {
         for (const s of scan?.skills ?? []) {
           if (s?.path && !seenSkills.has(s.path)) {
-            seenSkills.add(s.path)
-            skillCount += 1
+            seenSkills.set(s.path, s)
           }
         }
         for (const w of scan?.warnings ?? []) {
@@ -518,6 +516,7 @@ export function createTeamBlueprintService({
         recordScan(await workspaceSkills.scanForTarget({ botId: bot.id, signal }).catch(err => ({ skills: [], warnings: [{ kind: 'missing-root', message: String(err?.message ?? err?.code ?? 'scan failed') }] })))
       }
     }
+    const skillCount = seenSkills.size
 
     const allEnvIds = new Set()
     if (room.envProfileId) allEnvIds.add(room.envProfileId)
@@ -562,11 +561,46 @@ export function createTeamBlueprintService({
       }
     }
 
+    const effectiveEnvProfilesMap = {}
+    for (const [id, profile] of Object.entries(stateObj.envProfiles ?? {})) {
+      if (!profile) continue
+      const override = probeOverrides.get(id)
+      effectiveEnvProfilesMap[id] = override
+        ? { ...profile, overrideStatus: override.status }
+        : profile
+    }
+    let effectiveTools = availableTools
+    if (effectiveTools === undefined && typeof ctx.tools?.getAll === 'function') {
+      const gathered = new Set()
+      let sawLiveAgent = false
+      for (const bot of members) {
+        const agent = ctx.agents?.get?.(bot.sessionId)
+        if (!agent) continue
+        sawLiveAgent = true
+        for (const tool of ctx.tools.getAll(agent) ?? []) {
+          if (tool?.name) gathered.add(tool.name)
+        }
+      }
+      if (sawLiveAgent) effectiveTools = [...gathered]
+    }
+    let effectiveModels = availableModels
+    if (effectiveModels === undefined && ctx.get?.('omnimuxBotLlmBridge') && typeof runtimeConfig?.listSelectableModels === 'function') {
+      effectiveModels = await runtimeConfig.listSelectableModels({ includeUnavailable: false }).catch(() => undefined)
+    }
+    const skillCapabilityAudit = auditSkillCapabilities([...seenSkills.values()], {
+      availableTools: effectiveTools,
+      availableModels: effectiveModels,
+      envProfiles: effectiveEnvProfilesMap,
+      boundEnvProfileIds: [...allEnvIds],
+    })
+
     const hasEnvFailure = directoryIssues.length > 0
       || skillWarnings.length > 0
+      || skillCapabilityAudit.blockedCount > 0
       || envProfiles.some(p => p.status === 'failed' || p.status === 'missing')
     const hasEnvUnchecked = envProfiles.length === 0
       || envProfiles.some(p => p.status === 'unchecked')
+      || skillCapabilityAudit.uncheckedCount > 0
     const envStatus = hasEnvFailure ? 'failed' : (hasEnvUnchecked ? 'unchecked' : 'ready')
     const env_ready = {
       status: envStatus,
@@ -575,6 +609,8 @@ export function createTeamBlueprintService({
       skillCount,
       skillWarningCount: skillWarnings.length,
       skillWarnings: skillWarnings.slice(0, 10),
+      blockedSkillCount: skillCapabilityAudit.blockedCount,
+      skillCapabilityAudit,
       envProfiles,
       ...(envStatus === 'unchecked' && envProfiles.length === 0 ? { reason: 'no-env-profile-bound' } : {}),
     }

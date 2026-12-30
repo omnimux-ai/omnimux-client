@@ -1,0 +1,348 @@
+import assert from 'node:assert/strict'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { ToolsService } from '@deepseek-ai/dsh-tools'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
+import { createBotRuntime } from './index.js'
+import {
+  auditSkillCapabilities,
+  normalizeSkillMetadata,
+  parseSkillFrontmatter,
+} from './workspace-skills.js'
+
+function writeSkillFile(root, folder, lines) {
+  const dir = join(root, folder)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'SKILL.md'), lines.join('\n') + '\n', 'utf8')
+}
+
+test('parseSkillFrontmatter and normalizeSkillMetadata parse optional capability arrays backward-compatibly', () => {
+  const plain = normalizeSkillMetadata(parseSkillFrontmatter([
+    '---',
+    'name: plain-skill',
+    'description: Legacy skill without capability fields.',
+    '---',
+    'Body.',
+  ].join('\n')))
+  assert.equal(plain.error, undefined)
+  assert.equal('capabilities' in plain, false)
+
+  const declared = normalizeSkillMetadata(parseSkillFrontmatter([
+    '---',
+    'name: render-pipeline',
+    'description: Run declarative 3D render pipeline.',
+    'requires_tools: [omnimux_bot_env, "render,export"]',
+    'optional_tools:',
+    '  - optional_preview',
+    'requires_models:',
+    '  - vendor/video-pro',
+    'optional_models: [vendor/fast-preview]',
+    'requires_env_profile: blender-lts',
+    '---',
+    'Guide.',
+  ].join('\n')))
+  assert.equal(declared.error, undefined)
+  assert.deepEqual(declared.capabilities, {
+    requires_tools: ['omnimux_bot_env', 'render,export'],
+    optional_tools: ['optional_preview'],
+    requires_models: ['vendor/video-pro'],
+    optional_models: ['vendor/fast-preview'],
+    requires_env_profile: 'blender-lts',
+  })
+
+  const boolEnv = normalizeSkillMetadata(parseSkillFrontmatter([
+    '---',
+    'name: env-any',
+    'description: Needs any bound env profile.',
+    'requires_env_profile: true',
+    '---',
+    'Body.',
+  ].join('\n')))
+  assert.deepEqual(boolEnv.capabilities, { requires_env_profile: true })
+
+  const disabledEnv = normalizeSkillMetadata(parseSkillFrontmatter([
+    '---',
+    'name: env-none',
+    'description: False env profile flag.',
+    'requires_env_profile: false',
+    '---',
+    'Body.',
+  ].join('\n')))
+  assert.equal('capabilities' in disabledEnv, false)
+})
+
+test('auditSkillCapabilities classifies available, missing_required, missing_optional, unchecked, and gates alternatives', () => {
+  const skills = [
+    { name: 'legacy', path: '/s/legacy/SKILL.md' },
+    {
+      name: 'blocked-skill',
+      path: '/s/blocked/SKILL.md',
+      capabilities: {
+        requires_tools: ['blender_render'],
+        requires_models: ['acme/video-gen-v2'],
+        requires_env_profile: 'blender-lts',
+      },
+    },
+    {
+      name: 'degraded-skill',
+      path: '/s/degraded/SKILL.md',
+      capabilities: {
+        requires_tools: ['omnimux_bot_list'],
+        optional_tools: ['optional_hud'],
+      },
+    },
+    {
+      name: 'unchecked-skill',
+      path: '/s/unchecked/SKILL.md',
+      capabilities: {
+        requires_tools: ['omnimux_bot_list'],
+        requires_env_profile: true,
+      },
+    },
+  ]
+
+  const audit = auditSkillCapabilities(skills, {
+    availableTools: ['omnimux_bot_list'],
+    availableModels: [
+      { ref: 'openai/gpt-image-1', id: 'gpt-image-1', name: 'GPT Image 1' },
+    ],
+    envProfiles: {
+      'blender-lts': { id: 'blender-lts', name: 'Blender LTS', lastCheck: { status: 'failed' } },
+      'p-unchecked': { id: 'p-unchecked', name: 'Pending Env', lastCheck: { status: 'unchecked' } },
+    },
+    boundEnvProfileIds: ['p-unchecked'],
+    alternatives: {
+      blender_render: [{ label: 'Cloud Render Service', modelId: 'cloud/render-v1' }],
+    },
+  })
+
+  assert.equal(audit.declaredCount, 3)
+  assert.equal(audit.readyCount, 1)
+  assert.equal(audit.degradedCount, 1)
+  assert.equal(audit.uncheckedCount, 1)
+  assert.equal(audit.blockedCount, 1)
+  assert.equal(audit.hasBlocked, true)
+
+  const blocked = audit.skills.find(s => s.name === 'blocked-skill')
+  assert.equal(blocked.status, 'blocked')
+  assert.deepEqual(
+    blocked.missingRequired.map(c => `${c.kind}:${c.name}:${c.status}`),
+    [
+      'tool:blender_render:missing_required',
+      'model:acme/video-gen-v2:missing_required',
+      'env_profile:blender-lts:missing_required',
+    ],
+  )
+  assert.equal(blocked.alternatives.length, 2)
+  const toolAlt = blocked.alternatives.find(a => a.kind === 'tool')
+  assert.equal(toolAlt.modelId, 'cloud/render-v1')
+  assert.equal(toolAlt.advisoryOnly, true)
+  assert.equal(toolAlt.requiresUserApproval, true)
+  assert.equal(toolAlt.mayIncurCost, true)
+  const modelAlt = blocked.alternatives.find(a => a.kind === 'model')
+  assert.equal(modelAlt.requested, 'acme/video-gen-v2')
+  assert.equal(modelAlt.modelId, 'openai/gpt-image-1')
+  assert.notEqual(modelAlt.modelId, modelAlt.requested)
+  assert.equal(modelAlt.advisoryOnly, true)
+  assert.equal(modelAlt.requiresUserApproval, true)
+  assert.equal(modelAlt.mayIncurCost, true)
+
+  const degraded = audit.skills.find(s => s.name === 'degraded-skill')
+  assert.equal(degraded.status, 'degraded')
+  assert.equal(degraded.missingOptional[0].status, 'missing_optional')
+
+  const unchecked = audit.skills.find(s => s.name === 'unchecked-skill')
+  assert.equal(unchecked.status, 'unchecked')
+  assert.equal(unchecked.unchecked[0].kind, 'env_profile')
+
+  const unknownAvail = auditSkillCapabilities([skills[2]], {})
+  assert.equal(unknownAvail.skills[0].status, 'unchecked')
+  assert.equal(unknownAvail.skills[0].unchecked.length, 2)
+})
+
+test('workspace_skills tool and team readiness enforce capability blocking without disturbing legacy skills', async (t) => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-cap-audit-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh')
+  const wsDir = join(rootDir, 'ws')
+  const skillRoot = join(rootDir, 'skills')
+  const plainSkillRoot = join(rootDir, 'plain-skills')
+  const binDir = join(rootDir, 'bin')
+  for (const d of [dshHome, wsDir, skillRoot, plainSkillRoot, binDir]) mkdirSync(d, { recursive: true })
+
+  const probeBin = join(binDir, 'ok-bin')
+  writeFileSync(probeBin, '#!/bin/sh\necho "OK 1.0"\n', 'utf8')
+  chmodSync(probeBin, 0o755)
+
+  writeSkillFile(plainSkillRoot, 'simple-guide', [
+    '---',
+    'name: simple-guide',
+    'description: Legacy skill without capability fields.',
+    '---',
+    'Guide body.',
+  ])
+
+  writeSkillFile(skillRoot, 'studio-render', [
+    '---',
+    'name: studio-render',
+    'description: Needs specialized tool and model.',
+    'requires_tools: [missing_specialized_tool]',
+    'requires_models: [vendor/missing-video]',
+    'requires_env_profile: true',
+    '---',
+    'Guide body.',
+  ])
+
+  const root = new Context()
+  const dataFiber = root.plugin(PersistedSessionDataService)
+  const projFiber = root.plugin(SessionProjectionRegistry)
+  const promptFiber = root.plugin(SystemPrompt)
+  const toolsFiber = root.plugin(ToolsService)
+  await dataFiber
+  await projFiber
+  await promptFiber
+  await toolsFiber
+  const nativeToolsFiber = root.plugin(NativeToolRegistry)
+  await nativeToolsFiber
+  const loopFiber = root.plugin({ name: 'test-loop-cap', inject: ['systemPrompt', 'tools'], apply() {} })
+  await loopFiber
+  t.after(async () => {
+    await loopFiber.dispose()
+    await nativeToolsFiber.dispose()
+    await toolsFiber.dispose()
+    await promptFiber.dispose()
+    await projFiber.dispose()
+    await dataFiber.dispose()
+  })
+
+  const agentsMap = new Map()
+  const sessionsMap = new Map()
+  const makeAgent = (sid, cwd = wsDir) => {
+    if (!agentsMap.has(sid)) {
+      const scope = createScope(loopFiber.ctx, { id: sid })
+      const session = { id: sid, header: { id: sid, cwd }, events: [], snapshotEvents: () => [] }
+      sessionsMap.set(sid, session)
+      agentsMap.set(sid, {
+        id: sid,
+        sessionId: sid,
+        status: 'idle',
+        inbox: { nextTurn: [], nextStep: [] },
+        session,
+        ctx: scope.ctx,
+        cancel() {},
+        whenIdle: async () => {},
+      })
+    }
+    return agentsMap.get(sid)
+  }
+
+  let savedState
+  const fakeCtx = {
+    get: name => {
+      if (name === 'dshHome') return dshHome
+      if (name === 'systemPrompt') return root.systemPrompt
+      if (name === 'omnimuxBotLlmBridge') {
+        return {
+          listSelectableModels: async () => [
+            { ref: 'alt/cheaper-model', id: 'cheaper-model', name: 'Alt Model' },
+          ],
+        }
+      }
+      return undefined
+    },
+    systemPrompt: root.systemPrompt,
+    logger: { warn() {} },
+    tools: root.tools,
+    on: () => () => {},
+    agents: { get: id => agentsMap.get(id), list: () => [...agentsMap.values()] },
+    sessions: { get: id => sessionsMap.get(id), async flush() { return true } },
+    storageDomain: {
+      async open(spec) {
+        return {
+          global: {
+            get: () => spec.global.schema.parse(savedState ?? spec.global.initial),
+            async set(next) { savedState = spec.global.schema.parse(structuredClone(next)) },
+          },
+          async close() {},
+        }
+      },
+    },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }),
+    sessionQuery: {
+      observeSession: async () => {
+        throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+      },
+    },
+    sessionController: {
+      create: async ({ sessionId, cwd }) => { makeAgent(sessionId, cwd); return { sessionId } },
+      resolveAgent: async id => ({ agent: makeAgent(id) }),
+      rename: async () => {},
+      cancel: async () => {},
+      prompt: async () => ({ accepted: true, deferred: true }),
+    },
+  }
+
+  const runtime = await createBotRuntime(fakeCtx)
+  t.after(() => runtime.close())
+
+  const main = await runtime.run({ requestId: 'cap-main', action: 'createBot', name: 'Chief', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+  const worker = await runtime.run({ requestId: 'cap-worker', action: 'createBot', name: 'Worker', workspaceId: 'ws-1', role: 'Maker', instructions: 'Make', skillDirs: [skillRoot] })
+  const envSaved = await runtime.handleHttpRequest({
+    method: 'POST',
+    subpath: 'env-profiles',
+    body: {
+      id: 'env-ok',
+      name: 'Verified Env',
+      probes: [{ id: 'p1', label: 'OK Bin', kind: 'binary', target: probeBin, versionArgs: [], expectedSubstr: 'OK' }],
+    },
+  })
+  const envProfile = envSaved.envProfile
+  await runtime.handleHttpRequest({ method: 'POST', subpath: `env-profiles/${envProfile.id}/check`, body: {} })
+
+  const mainAgent = agentsMap.get(main.sessionId)
+  const skillsTool = root.tools.get('omnimux_bot_workspace_skills', mainAgent)
+  const scanOutput = await skillsTool.execute({ bot: worker.botId }, { agent: mainAgent, callId: 'sk-1' })
+  assert.match(scanOutput, /studio-render \[bot-linked, blocked\]/)
+  assert.match(scanOutput, /Capability audit \(blocked: 1,/)
+  assert.match(scanOutput, /missing_required tool:missing_specialized_tool/)
+  assert.match(scanOutput, /missing_required model:vendor\/missing-video/)
+  assert.match(scanOutput, /Advisory alternative \(requires user approval, may incur cost, modelId: alt\/cheaper-model\)/)
+
+  // Team with blocked skill fails env_ready
+  const blockedTeam = await runtime.handleHttpRequest({
+    method: 'POST',
+    subpath: 'teams',
+    body: {
+      name: 'BlockedTeam',
+      members: [main.botId, worker.botId],
+      admin: main.botId,
+      env_profile: envProfile.id,
+    },
+  })
+  assert.equal(blockedTeam.readiness.env_ready.status, 'failed')
+  assert.equal(blockedTeam.readiness.env_ready.blockedSkillCount, 1)
+  assert.equal(blockedTeam.readiness.env_ready.skillCapabilityAudit.blockedCount, 1)
+
+  // Team with plain legacy skill passes env_ready cleanly
+  const plainWorker = await runtime.run({ requestId: 'cap-plain', action: 'createBot', name: 'PlainWorker', workspaceId: 'ws-1', role: 'Writer', instructions: 'Write', skillDirs: [plainSkillRoot] })
+  const plainTeam = await runtime.handleHttpRequest({
+    method: 'POST',
+    subpath: 'teams',
+    body: {
+      name: 'PlainTeam',
+      members: [main.botId, plainWorker.botId],
+      admin: main.botId,
+      env_profile: envProfile.id,
+    },
+  })
+  assert.equal(plainTeam.readiness.env_ready.status, 'ready')
+  assert.equal(plainTeam.readiness.env_ready.blockedSkillCount, 0)
+})

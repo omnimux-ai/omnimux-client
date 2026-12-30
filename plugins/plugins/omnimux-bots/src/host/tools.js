@@ -6,6 +6,7 @@ import { formatPendingQuestionsSection, sliceSafe } from './delivery.js'
 import { formatBotDetailBlock, formatBotMutationReceipt } from './bot-readback.js'
 import { BotError } from './state.js'
 import {
+  auditSkillCapabilities,
   cleanSkillDirs,
   resolveEffectiveBotSkillDirs,
   scanMultipleSkillDirs,
@@ -480,7 +481,20 @@ export function mountBotTeamTools(ctx, {
         rooms: state.rooms,
         privateArchives: state.privateArchives,
       }
-      const formatResult = (header, boundDirs, skills, warnings) => {
+      const availableTools = typeof ctx.tools?.getAll === 'function'
+        ? ctx.tools.getAll(exec?.agent).map(tool => tool?.name).filter(Boolean)
+        : undefined
+      const availableModels = ctx.get?.('omnimuxBotLlmBridge') && typeof runtimeConfig?.listSelectableModels === 'function'
+        ? await runtimeConfig.listSelectableModels({ includeUnavailable: false }).catch(() => undefined)
+        : undefined
+      const formatResult = (header, boundDirs, skills, warnings, boundEnvProfileIds) => {
+        const audit = auditSkillCapabilities(skills, {
+          availableTools,
+          availableModels,
+          envProfiles: state.envProfiles,
+          boundEnvProfileIds,
+        })
+        const auditByPath = new Map(audit.skills.map(entry => [entry.path ?? entry.name, entry]))
         const lines = [header]
         if (boundDirs) {
           lines.push(`Bound skillDirs: ${boundDirs.length > 0 ? boundDirs.join(', ') : 'none'}`)
@@ -490,8 +504,28 @@ export function mountBotTeamTools(ctx, {
         } else {
           lines.push(`Skills (${skills.length}):`)
           for (const skill of skills) {
-            const flags = [skill.source, skill.symlinked ? 'symlink' : ''].filter(Boolean).join(', ')
+            const auditEntry = auditByPath.get(skill.path ?? skill.name)
+            const flags = [
+              skill.source,
+              skill.symlinked ? 'symlink' : '',
+              auditEntry?.declared ? auditEntry.status : '',
+            ].filter(Boolean).join(', ')
             lines.push(`- ${skill.name} [${flags}]: ${skill.description}`)
+          }
+        }
+        if (audit.declaredCount > 0) {
+          lines.push(`Capability audit (blocked: ${audit.blockedCount}, unchecked: ${audit.uncheckedCount}, degraded: ${audit.degradedCount}, ready: ${audit.readyCount}):`)
+          for (const entry of audit.skills) {
+            if (!entry.declared) continue
+            const detail = [
+              ...entry.missingRequired.map(item => `missing_required ${item.kind}:${item.name}`),
+              ...entry.missingOptional.map(item => `missing_optional ${item.kind}:${item.name}`),
+              ...entry.unchecked.map(item => `unchecked ${item.kind}:${item.name}`),
+            ]
+            lines.push(`- ${entry.name} [${entry.status}]${detail.length > 0 ? `: ${detail.join(', ')}` : ': all declared capabilities available'}`)
+            for (const alt of entry.alternatives) {
+              lines.push(`  - Advisory alternative (requires user approval, may incur cost${alt.modelId ? `, modelId: ${alt.modelId}` : ''}): ${alt.label}`)
+            }
           }
         }
         if (warnings.length > 0) {
@@ -514,6 +548,7 @@ export function mountBotTeamTools(ctx, {
           undefined,
           scanned.skills,
           scanned.warnings,
+          undefined,
         )
       }
 
@@ -530,11 +565,13 @@ export function mountBotTeamTools(ctx, {
         isPrivate: target.private === true,
         excludeBotId: target.id,
       })
+      const boundEnvProfileIds = [target.envProfileId, room?.envProfileId].filter(Boolean)
       return formatResult(
         `Effective skills for ${target.name} (${target.id}):`,
         dirs,
         scanned.skills,
         scanned.warnings,
+        boundEnvProfileIds,
       )
     },
   })

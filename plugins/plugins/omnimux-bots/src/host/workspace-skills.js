@@ -47,6 +47,75 @@ function parseBool(value) {
   return undefined
 }
 
+function splitInlineArray(raw) {
+  const inner = raw.slice(1, -1).trim()
+  if (!inner) return []
+  const items = []
+  let current = ''
+  let quote = null
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < inner.length) {
+        current += ch + inner[i + 1]
+        i += 1
+        continue
+      }
+      if (ch === quote) {
+        if (quote === "'" && inner[i + 1] === "'") {
+          current += "''"
+          i += 1
+          continue
+        }
+        quote = null
+      }
+      current += ch
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      current += ch
+      continue
+    }
+    if (ch === ',') {
+      const cleaned = stripQuotes(current)
+      if (cleaned) items.push(cleaned)
+      current = ''
+      continue
+    }
+    current += ch
+  }
+  const tail = stripQuotes(current)
+  if (tail) items.push(tail)
+  return items
+}
+
+function toStringList(raw) {
+  const source = Array.isArray(raw)
+    ? raw
+    : (typeof raw === 'string' && raw.trim() !== '' ? raw.split(',') : [])
+  const out = []
+  const seen = new Set()
+  for (const item of source) {
+    const val = String(item ?? '').trim()
+    if (!val || seen.has(val)) continue
+    seen.add(val)
+    out.push(val)
+  }
+  return out
+}
+
+function parseRequiresEnvProfile(raw) {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw === 'boolean') return raw ? true : undefined
+  const text = String(raw).trim()
+  if (!text) return undefined
+  const parsedBool = parseBool(text)
+  if (parsedBool === true) return true
+  if (parsedBool === false) return undefined
+  return text
+}
+
 /** Parse leading YAML frontmatter from SKILL.md without extra runtime dependencies. */
 export function parseSkillFrontmatter(text) {
   const raw = String(text ?? '').replace(/^\uFEFF/, '')
@@ -85,6 +154,31 @@ export function parseSkillFrontmatter(text) {
         ? blockLines.map(item => item.trim()).filter(Boolean).join(' ')
         : blockLines.join('\n').trim()
       metadata[key] = joined
+    } else if (rest === '') {
+      const listItems = []
+      let j = i + 1
+      let sawList = false
+      while (j < lines.length) {
+        const next = lines[j]
+        if (!next.trim() || /^\s*#/.test(next)) {
+          j += 1
+          continue
+        }
+        const itemMatch = /^[ \t]*-[ \t]+(.*)$/.exec(next)
+        if (!itemMatch) break
+        sawList = true
+        const val = stripQuotes(itemMatch[1])
+        if (val) listItems.push(val)
+        j += 1
+      }
+      if (sawList) {
+        metadata[key] = listItems
+        i = j - 1
+      } else {
+        metadata[key] = ''
+      }
+    } else if (rest.startsWith('[') && rest.endsWith(']')) {
+      metadata[key] = splitInlineArray(rest)
     } else {
       metadata[key] = stripQuotes(rest)
     }
@@ -113,6 +207,25 @@ export function normalizeSkillMetadata(parsed, fallbackDirName) {
   const whenToUse = String(meta.when_to_use ?? meta.whenToUse ?? '').replace(/\s+/g, ' ').trim()
   const disableModel = parseBool(meta['disable-model-invocation'] ?? meta.disableModelInvocation) === true
   const userInvocableRaw = parseBool(meta['user-invocable'] ?? meta.userInvocable)
+  const requiresTools = toStringList(meta.requires_tools ?? meta.requiresTools)
+  const optionalTools = toStringList(meta.optional_tools ?? meta.optionalTools)
+  const requiresModels = toStringList(meta.requires_models ?? meta.requiresModels)
+  const optionalModels = toStringList(meta.optional_models ?? meta.optionalModels)
+  const requiresEnvProfile = parseRequiresEnvProfile(meta.requires_env_profile ?? meta.requiresEnvProfile)
+  const hasCapabilities = requiresTools.length > 0
+    || optionalTools.length > 0
+    || requiresModels.length > 0
+    || optionalModels.length > 0
+    || requiresEnvProfile !== undefined
+  const capabilities = hasCapabilities
+    ? {
+        ...(requiresTools.length > 0 ? { requires_tools: requiresTools } : {}),
+        ...(optionalTools.length > 0 ? { optional_tools: optionalTools } : {}),
+        ...(requiresModels.length > 0 ? { requires_models: requiresModels } : {}),
+        ...(optionalModels.length > 0 ? { optional_models: optionalModels } : {}),
+        ...(requiresEnvProfile !== undefined ? { requires_env_profile: requiresEnvProfile } : {}),
+      }
+    : undefined
   return {
     name: rawName,
     description: rawDesc,
@@ -121,7 +234,291 @@ export function normalizeSkillMetadata(parsed, fallbackDirName) {
       modelInvocable: !disableModel,
       userInvocable: userInvocableRaw !== false,
     },
+    ...(capabilities ? { capabilities } : {}),
     metadata: meta,
+  }
+}
+
+function normalizeAvailableTools(availableTools) {
+  if (availableTools === undefined || availableTools === null) return undefined
+  const out = new Set()
+  for (const entry of availableTools) {
+    const name = typeof entry === 'string' ? entry.trim() : String(entry?.name ?? '').trim()
+    if (name) out.add(name)
+  }
+  return out
+}
+
+function normalizeAvailableModels(availableModels) {
+  if (availableModels === undefined || availableModels === null) return undefined
+  const out = []
+  const seen = new Set()
+  for (const entry of availableModels) {
+    if (typeof entry === 'string') {
+      const ref = entry.trim()
+      if (!ref || seen.has(ref)) continue
+      seen.add(ref)
+      out.push({ ref, id: ref, name: ref })
+      continue
+    }
+    if (!entry || typeof entry !== 'object') continue
+    const ref = String(entry.ref ?? entry.id ?? '').trim()
+    if (!ref || seen.has(ref)) continue
+    seen.add(ref)
+    out.push({
+      ref,
+      id: String(entry.id ?? ref).trim(),
+      name: String(entry.name ?? ref).trim(),
+    })
+  }
+  return out
+}
+
+function matchesModel(requested, models) {
+  const exact = models.find(item => item.ref === requested || item.id === requested)
+  if (exact) return exact
+  const folded = requested.toLowerCase()
+  return models.find(item => (
+    item.ref.toLowerCase() === folded
+    || item.id.toLowerCase() === folded
+    || item.name.toLowerCase() === folded
+  ))
+}
+
+function sanitizeAlternative(alt, fallbackKind, fallbackRequested) {
+  if (!alt || typeof alt !== 'object') return undefined
+  const modelId = typeof alt.modelId === 'string' && alt.modelId.trim()
+    ? alt.modelId.trim()
+    : (typeof alt.candidateModelId === 'string' && alt.candidateModelId.trim() ? alt.candidateModelId.trim() : undefined)
+  const label = String(alt.label ?? modelId ?? alt.id ?? '').trim()
+  if (!label) return undefined
+  return {
+    kind: alt.kind ?? fallbackKind,
+    requested: alt.requested ?? fallbackRequested,
+    ...(modelId ? { modelId } : {}),
+    label,
+    advisoryOnly: true,
+    requiresUserApproval: true,
+    mayIncurCost: true,
+    reason: String(alt.reason ?? 'Advisory alternative only; requires explicit user approval before switching or incurring cost.').trim(),
+  }
+}
+
+/**
+ * Audit optional declarative capability requirements on scanned skills.
+ * Missing required items mark a skill `blocked`; unknown availability inputs mark it `unchecked`.
+ * Advisory alternatives are never auto-invoked and always carry explicit cost/approval flags.
+ */
+export function auditSkillCapabilities(skills, {
+  availableTools,
+  availableModels,
+  envProfiles,
+  boundEnvProfileIds,
+  alternatives,
+} = {}) {
+  const toolSet = normalizeAvailableTools(availableTools)
+  const modelList = normalizeAvailableModels(availableModels)
+  const profilesMap = envProfiles && typeof envProfiles === 'object' ? envProfiles : undefined
+  const boundSet = Array.isArray(boundEnvProfileIds)
+    ? new Set(boundEnvProfileIds.map(id => String(id ?? '').trim()).filter(Boolean))
+    : undefined
+
+  const lookupExplicitAlternatives = (kind, requested) => {
+    if (!alternatives) return []
+    const rawList = Array.isArray(alternatives)
+      ? alternatives.filter(item => item && (!item.requested || item.requested === requested))
+      : (Array.isArray(alternatives[requested]) ? alternatives[requested] : [])
+    return rawList.map(item => sanitizeAlternative(item, kind, requested)).filter(Boolean)
+  }
+
+  const results = []
+  let blockedCount = 0
+  let uncheckedCount = 0
+  let degradedCount = 0
+  let readyCount = 0
+  let declaredCount = 0
+
+  for (const skill of skills ?? []) {
+    const caps = skill?.capabilities
+    if (!caps || typeof caps !== 'object') {
+      readyCount += 1
+      results.push({
+        name: skill?.name ?? '',
+        ...(skill?.path ? { path: skill.path } : {}),
+        status: 'ready',
+        declared: false,
+        checks: [],
+        missingRequired: [],
+        missingOptional: [],
+        unchecked: [],
+        alternatives: [],
+      })
+      continue
+    }
+
+    declaredCount += 1
+    const checks = []
+    const missingRequired = []
+    const missingOptional = []
+    const unchecked = []
+    const skillAlternatives = []
+    const seenAltKeys = new Set()
+
+    const pushAlternative = (alt) => {
+      if (!alt) return
+      const key = `${alt.kind}:${alt.requested}:${alt.modelId ?? alt.label}`
+      if (seenAltKeys.has(key)) return
+      seenAltKeys.add(key)
+      skillAlternatives.push(alt)
+    }
+
+    const checkToolList = (items, required) => {
+      for (const name of items ?? []) {
+        if (!toolSet) {
+          const entry = { kind: 'tool', name, required, status: 'unchecked', reason: 'tool-availability-unavailable' }
+          checks.push(entry)
+          unchecked.push(entry)
+          continue
+        }
+        if (toolSet.has(name)) {
+          checks.push({ kind: 'tool', name, required, status: 'available' })
+          continue
+        }
+        const status = required ? 'missing_required' : 'missing_optional'
+        const entry = { kind: 'tool', name, required, status }
+        checks.push(entry)
+        if (required) missingRequired.push(entry)
+        else missingOptional.push(entry)
+        for (const alt of lookupExplicitAlternatives('tool', name)) pushAlternative(alt)
+      }
+    }
+
+    const checkModelList = (items, required) => {
+      for (const name of items ?? []) {
+        if (!modelList) {
+          const entry = { kind: 'model', name, required, status: 'unchecked', reason: 'model-availability-unavailable' }
+          checks.push(entry)
+          unchecked.push(entry)
+          continue
+        }
+        const matched = matchesModel(name, modelList)
+        if (matched) {
+          checks.push({ kind: 'model', name, required, status: 'available', modelId: matched.ref })
+          continue
+        }
+        const status = required ? 'missing_required' : 'missing_optional'
+        const entry = { kind: 'model', name, required, status }
+        checks.push(entry)
+        if (required) missingRequired.push(entry)
+        else missingOptional.push(entry)
+        const explicit = lookupExplicitAlternatives('model', name)
+        if (explicit.length > 0) {
+          for (const alt of explicit) pushAlternative(alt)
+        } else {
+          for (const candidate of modelList.slice(0, 3)) {
+            pushAlternative(sanitizeAlternative({
+              kind: 'model',
+              requested: name,
+              modelId: candidate.ref,
+              label: candidate.name || candidate.ref,
+              reason: `Requested model "${name}" is unavailable; "${candidate.ref}" is an advisory selectable alternative only and requires user approval before use or incurring cost.`,
+            }, 'model', name))
+          }
+        }
+      }
+    }
+
+    checkToolList(caps.requires_tools, true)
+    checkToolList(caps.optional_tools, false)
+    checkModelList(caps.requires_models, true)
+    checkModelList(caps.optional_models, false)
+
+    if (caps.requires_env_profile !== undefined) {
+      const req = caps.requires_env_profile
+      if (!profilesMap) {
+        const entry = { kind: 'env_profile', name: req === true ? '*' : req, required: true, status: 'unchecked', reason: 'env-profiles-unavailable' }
+        checks.push(entry)
+        unchecked.push(entry)
+      } else if (req === true) {
+        const candidates = boundSet
+          ? [...boundSet].map(id => profilesMap[id]).filter(Boolean)
+          : Object.values(profilesMap).filter(Boolean)
+        const effectiveStatusOf = p => p.overrideStatus ?? p.lastCheck?.status ?? 'unchecked'
+        if (candidates.length === 0) {
+          const entry = { kind: 'env_profile', name: '*', required: true, status: 'missing_required', reason: 'no-bound-env-profile' }
+          checks.push(entry)
+          missingRequired.push(entry)
+        } else if (candidates.some(p => effectiveStatusOf(p) === 'ready')) {
+          checks.push({ kind: 'env_profile', name: '*', required: true, status: 'available' })
+        } else if (candidates.some(p => effectiveStatusOf(p) === 'unchecked')) {
+          const entry = { kind: 'env_profile', name: '*', required: true, status: 'unchecked', reason: 'env-profile-unchecked' }
+          checks.push(entry)
+          unchecked.push(entry)
+        } else {
+          const entry = { kind: 'env_profile', name: '*', required: true, status: 'missing_required', reason: 'env-profile-failed' }
+          checks.push(entry)
+          missingRequired.push(entry)
+        }
+      } else {
+        const target = Object.hasOwn(profilesMap, req)
+          ? profilesMap[req]
+          : Object.values(profilesMap).find(p => p && String(p.name ?? '').trim().toLowerCase() === req.toLowerCase())
+        if (!target) {
+          const entry = { kind: 'env_profile', name: req, required: true, status: 'missing_required', reason: 'env-profile-not-found' }
+          checks.push(entry)
+          missingRequired.push(entry)
+        } else {
+          const eff = target.overrideStatus ?? target.lastCheck?.status ?? 'unchecked'
+          if (eff === 'ready') {
+            checks.push({ kind: 'env_profile', name: req, required: true, status: 'available', profileId: target.id })
+          } else if (eff === 'failed') {
+            const entry = { kind: 'env_profile', name: req, required: true, status: 'missing_required', reason: 'env-profile-failed', profileId: target.id }
+            checks.push(entry)
+            missingRequired.push(entry)
+          } else {
+            const entry = { kind: 'env_profile', name: req, required: true, status: 'unchecked', reason: 'env-profile-unchecked', profileId: target.id }
+            checks.push(entry)
+            unchecked.push(entry)
+          }
+        }
+      }
+    }
+
+    let status = 'ready'
+    if (missingRequired.length > 0) {
+      status = 'blocked'
+      blockedCount += 1
+    } else if (unchecked.length > 0) {
+      status = 'unchecked'
+      uncheckedCount += 1
+    } else if (missingOptional.length > 0) {
+      status = 'degraded'
+      degradedCount += 1
+    } else {
+      readyCount += 1
+    }
+
+    results.push({
+      name: skill.name,
+      ...(skill.path ? { path: skill.path } : {}),
+      status,
+      declared: true,
+      checks,
+      missingRequired,
+      missingOptional,
+      unchecked,
+      alternatives: skillAlternatives,
+    })
+  }
+
+  return {
+    skills: results,
+    declaredCount,
+    readyCount,
+    degradedCount,
+    uncheckedCount,
+    blockedCount,
+    hasBlocked: blockedCount > 0,
   }
 }
 
@@ -428,6 +825,7 @@ export async function scanWorkspaceSkills(rootPath, {
             description: normalized.description,
             ...(normalized.whenToUse ? { whenToUse: normalized.whenToUse } : {}),
             invocation: normalized.invocation,
+            ...(normalized.capabilities ? { capabilities: normalized.capabilities } : {}),
             metadata: normalized.metadata,
             source: sourceLabel,
             path: realFile,
@@ -589,6 +987,7 @@ export function createBotSkillProvider(sessionId, {
           description: skill.description,
           whenToUse: skill.whenToUse,
           invocation: skill.invocation,
+          ...(skill.capabilities ? { capabilities: skill.capabilities } : {}),
           metadata: skill.metadata,
         },
         ...(skill.metadata ? { metadata: skill.metadata } : {}),
@@ -644,6 +1043,7 @@ export function createBotSkillProvider(sessionId, {
         description: normalized.description,
         ...(normalized.whenToUse ? { whenToUse: normalized.whenToUse } : {}),
         invocation: normalized.invocation,
+        ...(normalized.capabilities ? { capabilities: normalized.capabilities } : {}),
         source: 'bot-linked',
         provider: BOT_LINKED_SKILLS_PROVIDER,
         path: realFile,
