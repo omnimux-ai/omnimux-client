@@ -650,8 +650,8 @@ test('BotTree renders Bots and Groups side-by-side, creates Group via modal, and
   assert.ok(sectionBlock)
   assert.equal(sectionBlock.getAttribute('data-color'), null)
   assert.equal(sectionBlock.getAttribute('data-collapsed'), 'false')
-  assert.equal(sectionBlock.querySelector('[data-row-kind="group"]')?.getAttribute('data-room-id'), 'room-1')
-  const ungroupedFirst = [...h.container.querySelectorAll('.omx-bots-scroll > [data-row-kind]')][0]
+  assert.equal(h.container.querySelector(`[data-bot-parent-folder="${sectionBlock.getAttribute('data-section-id')}"] [data-row-kind="group"]`)?.getAttribute('data-room-id'), 'room-1')
+  const ungroupedFirst = [...h.container.querySelectorAll('.omx-bots-scroll > [data-row-kind="bot"], .omx-bots-scroll > [data-row-kind="group"]')][0]
   assert.equal(ungroupedFirst?.getAttribute('data-row-kind'), 'bot')
   assert.match(ungroupedFirst?.textContent ?? '', /主编/)
   assert.equal(ungroupedFirst?.querySelector('.omx-bot-row-top .omx-bot-role-tag'), null)

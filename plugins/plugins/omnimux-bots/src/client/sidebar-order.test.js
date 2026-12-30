@@ -171,7 +171,7 @@ test('arrangeSidebarEntries handles smart, manual, recent, name sort and idle-bo
   )
   assert.equal(smart.hiddenByFilterCount, 0)
 
-  // hideIdleBots hides only unselected idle bot
+  // hideIdleBots hides only unselected, unpinned idle bot
   const filtered = arrangeSidebarEntries({
     entries,
     view: { sortBy: 'smart', hideIdleBots: true },
@@ -182,6 +182,18 @@ test('arrangeSidebarEntries handles smart, manual, recent, name sort and idle-bo
     ['bot:b-wait', 'bot:b-run', 'group:r-team', 'bot:b-selected-idle'],
   )
   assert.equal(filtered.hiddenByFilterCount, 1)
+
+  // Individually pinned idle bot remains visible under hideIdleBots
+  const withPinnedIdle = arrangeSidebarEntries({
+    entries,
+    view: { sortBy: 'smart', hideIdleBots: true },
+    pinnedKeys: ['bot:b-idle'],
+    getEntryMeta,
+  })
+  assert.equal(withPinnedIdle.visible.some(e => sidebarEntryKey(e) === 'bot:b-idle'), true)
+  assert.equal(withPinnedIdle.hiddenByFilterCount, 0)
+  assert.equal(sidebarEntryKey({ kind: 'section', section: { id: 'sec-1' } }), 'section:sec-1')
+  assert.equal(sidebarEntryKey({ kind: 'folder', id: 'sec-2' }), 'section:sec-2')
 
   // Manual sort respects saved order and appends unseen keys stably
   const manual = arrangeSidebarEntries({
