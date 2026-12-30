@@ -2,7 +2,7 @@
   "$schema": "omnimux.preset-shelf/v1",
   "presetId": "omni-agent",
   "name": "OmniMux",
-  "description": "Content e-commerce and cross-border creative & operations skills.",
+  "description": "Social marketing content automation skills spanning overseas social growth and commerce workflows.",
   "categories": [
     {
       "id": "创作视频",
@@ -24,13 +24,13 @@
   "targets": {
     "omni-agent": {
       "presetId": "omni-agent",
-      "name": "全域社媒操盘手",
-      "description": "全域社媒创作、选品调研、达人复盘与跨境电商运营"
+      "name": "全域社媒营销自动化操盘手",
+      "description": "覆盖海外社媒增长（X/YouTube/LinkedIn/Instagram）、多平台内容生产与 TikTok 带货全流程"
     },
     "tiktok-agent": {
       "presetId": "tiktok-agent",
-      "name": "TikTok 运营操盘手",
-      "description": "TikTok 短视频创作、电商图文、选品需求与社媒运营"
+      "name": "TikTok 带货专题操盘手",
+      "description": "TikTok 短视频带货、电商图文、选品调研与橱窗合规"
     }
   },
   "entries": [
