@@ -15,15 +15,8 @@ import {
   FolderPlusGlyph,
   PinGlyph,
   PinOffGlyph,
+  SECTION_COLOR_KEYS,
 } from './BotFolderCard.jsx'
-
-const SECTION_COLOR_KEYS = Object.freeze({
-  blue: 'colorBlue',
-  orange: 'colorOrange',
-  green: 'colorGreen',
-  violet: 'colorViolet',
-  rose: 'colorRose',
-})
 
 const SECTION_COLOR_OPTIONS = Object.freeze([
   { id: '', key: 'colorNone' },

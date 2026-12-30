@@ -28,6 +28,7 @@ async function compileSidebarBundle() {
     stdin: {
       contents: `
         export { BotTree } from './tree.jsx'
+        export { SectionFormModal } from './commands.jsx'
         export { zh, en } from './locales.js'
       `,
       resolveDir: here,
@@ -631,4 +632,201 @@ test('real Chromium: pinned rows, 54px folder cards, 12px member indent, contras
       assert.ok(p.alpha >= 0.94, `${label}: ${p.id} alpha ${p.alpha} < 0.94`)
     }
   }
+})
+
+test('SectionFormModal polish: headless icon chrome, autofocus, create/rename, en locale, 40px non-overlapping swatches, and no-color slash (#1584)', async t => {
+  const { dom, React, root, mod } = mountSidebar(t)
+  const doc = dom.window.document
+  const tr = makeTranslator(mod.zh)
+  const calls = []
+  const renderTree = makeRenderTree(React, root, mod, tr, calls)
+  const baseSnap = {
+    phase: 'ready',
+    bots: [{ id: 'b-1', name: '助手', color: 'blue', sessionId: 's-1', tasks: [] }],
+    mainBotIds: [],
+    sections: [{ id: 'sec-1', name: '已有分组', color: 'orange', order: 0, collapsed: false }],
+    rooms: [],
+    roomRows: [],
+    privateArchives: [],
+    approvals: [],
+    pausedWorks: [],
+    waiting: {},
+    botActivity: {},
+  }
+  await renderTree(baseSnap)
+
+  // 1. Create mode (zh): icon chrome, borderless ghost close, autofocus on input, localized swatches, live label.
+  await React.act(async () => { doc.querySelector('button[aria-label="新建"]').click() })
+  await React.act(async () => { doc.body.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="新建分组"]').click() })
+
+  const dlg = doc.body.querySelector('[role="dialog"].omx-bot-section-dialog')
+  assert.ok(dlg, 'SectionFormModal must render with .omx-bot-section-dialog class')
+  const createIconHtml = dlg.querySelector('h2 svg')?.innerHTML ?? ''
+  assert.equal(dlg.querySelectorAll('h2 svg path').length, 2, 'create mode must render FolderPlusGlyph SVG')
+
+  const closeBtn = dlg.querySelector('button[aria-label="关闭"]')
+  assert.ok(closeBtn, 'SectionFormModal must expose accessible close button')
+  assert.match(closeBtn.className, /dshUk-Button-ghost/, 'close button must use borderless ghost IconButton variant')
+
+  const nameInput = dlg.querySelector('input[placeholder="例如 内容团队"]')
+  assert.ok(nameInput, 'section name input must exist')
+  assert.equal(nameInput.getAttribute('data-modal-autofocus'), '', 'section name input must declare data-modal-autofocus')
+  assert.equal(doc.activeElement === nameInput, true, 'opening SectionFormModal must land focus on section name input')
+
+  const swatches = [...dlg.querySelectorAll('.omx-bot-swatches .omx-bot-swatch')]
+  assert.deepEqual(
+    swatches.map(el => el.getAttribute('aria-label')),
+    ['默认无色', '蓝色', '橙色', '绿色', '紫罗兰', '玫瑰'],
+    'swatches must use localized Chinese aria-labels without raw English color keys',
+  )
+  assert.deepEqual(
+    swatches.map(el => el.getAttribute('title')),
+    ['默认无色', '蓝色', '橙色', '绿色', '紫罗兰', '玫瑰'],
+    'swatches must expose localized title tooltips',
+  )
+  assert.equal(dlg.querySelector('.omx-bot-section-color-value')?.textContent, '默认无色')
+
+  await React.act(async () => { swatches[1].click() })
+  assert.equal(dlg.querySelector('.omx-bot-section-color-value')?.textContent, '蓝色')
+  assert.equal(swatches[1].getAttribute('aria-pressed'), 'true')
+  await React.act(async () => { closeBtn.click() })
+
+  // 2. SidebarContextMenu none swatch + SectionFormModal rename mode (FolderLayersGlyph, pre-filled values, save label).
+  const folderLine = doc.querySelector('[data-bot-folder="sec-1"] .omx-bot-section-head')
+  await React.act(async () => {
+    folderLine.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 120 }))
+  })
+  const ctxNoneSwatch = doc.body.querySelector('.omx-bot-context-menu .omx-bot-ctx-swatch[data-color="none"]')
+  assert.ok(ctxNoneSwatch, 'context menu must render data-color="none" swatch')
+  assert.equal(ctxNoneSwatch.getAttribute('aria-label'), '默认无色')
+  assert.equal(ctxNoneSwatch.getAttribute('title'), '默认无色')
+  await React.act(async () => {
+    root.render(React.createElement(mod.SectionFormModal, {
+      key: 'rename-zh',
+      open: true,
+      mode: 'rename',
+      section: { id: 'sec-1', name: '已有分组', color: 'orange' },
+      run: async () => ({}),
+      t: tr,
+      onClose: () => {},
+      onSaved: () => {},
+    }))
+  })
+  const renameDlg = doc.body.querySelector('[role="dialog"].omx-bot-section-dialog')
+  assert.ok(renameDlg, 'rename mode must render .omx-bot-section-dialog')
+  const renameIconHtml = renameDlg.querySelector('h2 svg')?.innerHTML ?? ''
+  assert.ok(renameIconHtml && renameIconHtml !== createIconHtml, 'rename mode must render FolderLayersGlyph distinct from create mode FolderPlusGlyph')
+  assert.equal(renameDlg.querySelector('input[placeholder="例如 内容团队"]')?.value, '已有分组')
+  assert.equal(renameDlg.querySelector('.omx-bot-section-color-value')?.textContent, '橙色')
+  assert.ok([...renameDlg.querySelectorAll('button')].some(b => b.textContent.trim() === '保存'))
+  await React.act(async () => { renameDlg.querySelector('button[aria-label="关闭"]').click() })
+
+  // 3. English locale renders clean English labels and tooltips.
+  const enTr = makeTranslator(mod.en)
+  await React.act(async () => {
+    root.render(React.createElement(mod.SectionFormModal, {
+      key: 'create-en',
+      open: true,
+      mode: 'create',
+      run: async () => ({}),
+      t: enTr,
+      onClose: () => {},
+      onSaved: () => {},
+    }))
+  })
+  const enDlg = doc.body.querySelector('[role="dialog"].omx-bot-section-dialog')
+  const enSwatches = [...enDlg.querySelectorAll('.omx-bot-swatches .omx-bot-swatch')]
+  assert.deepEqual(enSwatches.map(el => el.getAttribute('aria-label')), ['No color', 'Blue', 'Orange', 'Green', 'Violet', 'Rose'])
+  assert.deepEqual(enSwatches.map(el => el.getAttribute('title')), ['No color', 'Blue', 'Orange', 'Green', 'Violet', 'Rose'])
+  assert.equal(enDlg.querySelector('.omx-bot-section-color-value')?.textContent, 'No color')
+
+  // 4. CSS + Real Chromium geometry probe: 28px swatches, 40px non-overlapping hit target, slash ::before, no scrollbars/clipping, ring-gap scoping.
+  const css = readFileSync(join(here, 'styles.css'), 'utf8')
+  assert.match(css, /\.omx-inset-group-card\s*\{[^}]*--omx-swatch-ring-gap:\s*var\(--dsw-alias-card-fill\)/s, 'inspector card must scope --omx-swatch-ring-gap to card fill')
+  assert.match(css, /\.omx-avatar-popover\s*\{[^}]*--omx-swatch-ring-gap:\s*var\(--dsw-specific-menu,\s*var\(--dsw-alias-bg-layer-2\)\)/s, 'avatar popover must scope --omx-swatch-ring-gap to menu surface')
+  assert.match(css, /button\.omx-bot-swatch\.omx-bot-swatch:hover:not\(:disabled\):not\(:active\)/, 'hover scale must yield to active press feedback')
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*button\.omx-bot-swatch\.omx-bot-swatch\s*\{\s*transition:\s*none;\s*\}\s*button\.omx-bot-swatch\.omx-bot-swatch:hover:not\(:disabled\):not\(:active\)\s*\{\s*transform:\s*none;/s, 'reduced-motion hover override must match specificity')
+
+  const geo = runStyleDomProbe({
+    name: 'bots-section-modal-polish',
+    styles: `
+      :root {
+        --dsw-alias-bg-layer-2: rgb(44, 44, 46);
+        --dsw-alias-card-fill: rgb(33, 33, 35);
+        --dsw-specific-menu: rgba(48, 49, 54, 0.94);
+        --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+        --dsw-alias-border-l3: rgba(255, 255, 255, 0.2);
+        --dsw-alias-label-tertiary: rgb(173, 178, 184);
+        --dsw-alias-state-business-primary: rgb(155, 150, 246);
+        --omnimux-accent-ring: rgb(155, 150, 246);
+      }
+      ${css}
+    `,
+    viewportWidth: 640,
+    viewportHeight: 480,
+    html: `
+      <div class="omx-bot-section-dialog" role="dialog" style="width:380px;background:#242427;overflow:hidden;border-radius:16px">
+        <div class="omx-bot-form" style="padding:16px 24px">
+          <div class="omx-bot-swatches" role="group">
+            <button type="button" class="omx-bot-swatch" data-color="none" aria-pressed="true"></button>
+            <button type="button" class="omx-bot-swatch" data-color="blue" aria-pressed="false"></button>
+            <button type="button" class="omx-bot-swatch" data-color="orange" aria-pressed="false"></button>
+          </div>
+        </div>
+      </div>
+      <div class="omx-bot-ctx-colors">
+        <button type="button" class="omx-bot-ctx-swatch" data-color="none" aria-pressed="true"></button>
+      </div>
+    `,
+    measure: () => {
+      const dlg = document.querySelector('.omx-bot-section-dialog')
+      const wrap = dlg.querySelector('.omx-bot-swatches')
+      const sws = [...wrap.querySelectorAll('.omx-bot-swatch')]
+      const rects = sws.map(el => el.getBoundingClientRect())
+      const afters = sws.map(el => {
+        const r = el.getBoundingClientRect()
+        const ecs = getComputedStyle(el)
+        const bl = parseFloat(ecs.borderLeftWidth) || 0
+        const br = parseFloat(ecs.borderRightWidth) || 0
+        const bt = parseFloat(ecs.borderTopWidth) || 0
+        const bb = parseFloat(ecs.borderBottomWidth) || 0
+        const cs = getComputedStyle(el, '::after')
+        const inset = parseFloat(cs.top)
+        const l = r.left + bl + inset
+        const ri = r.right - br - inset
+        const t = r.top + bt + inset
+        const b = r.bottom - bb - inset
+        return { l, r: ri, t, b, w: ri - l, h: b - t }
+      })
+      const overlaps = []
+      let prev = null
+      for (const box of afters) {
+        if (prev && prev.r > box.l + 0.01) overlaps.push({ prevRight: prev.r, nextLeft: box.l })
+        prev = box
+      }
+      const wRect = wrap.getBoundingClientRect()
+      const firstSwatch = sws.at(0)
+      const firstRect = rects.at(0)
+      const noneBefore = getComputedStyle(firstSwatch, '::before').content
+      const ctxBefore = getComputedStyle(document.querySelector('.omx-bot-ctx-swatch[data-color="none"]'), '::before').content
+      return {
+        swatchSizes: rects.map(r => [Math.round(r.width), Math.round(r.height)]),
+        hitSizes: afters.map(a => [Math.round(a.w), Math.round(a.h)]),
+        overlaps,
+        scrollV: wrap.scrollHeight > wrap.clientHeight + 1 || dlg.scrollHeight > dlg.clientHeight + 1,
+        ringClipped: firstRect.top - 4 < wRect.top - 0.5 || firstRect.bottom + 4 > wRect.bottom + 0.5 || firstRect.left - 4 < wRect.left - 0.5 || firstRect.right + 4 > wRect.right + 0.5,
+        noneBefore,
+        ctxBefore,
+        dlgBorderW: getComputedStyle(dlg).borderTopWidth,
+      }
+    },
+  })
+  assert.deepEqual(geo.swatchSizes, [[28, 28], [28, 28], [28, 28]])
+  assert.deepEqual(geo.hitSizes, [[38, 38], [38, 38], [38, 38]])
+  assert.deepEqual(geo.overlaps, [], 'adjacent 38px swatch hit targets must not overlap')
+  assert.equal(geo.scrollV, false, 'swatches container and dialog must have zero vertical overflow')
+  assert.equal(geo.ringClipped, false, 'selected swatch 4px ring must not clip inside swatches container')
+  assert.notEqual(geo.noneBefore, 'none', 'modal none swatch must paint ::before diagonal slash')
+  assert.notEqual(geo.ctxBefore, 'none', 'context menu none swatch must paint ::before diagonal slash')
+  assert.equal(geo.dlgBorderW, '1px', 'SectionFormModal must render 1px outer border')
 })
